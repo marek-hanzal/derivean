@@ -1,8 +1,11 @@
 #include "GpuContractTestHelpers.hpp"
 #include "GpuContractTests.hpp"
 
+#include "math/fn/Vector3DoubleOperations.hpp"
+
 #include <cmath>
 #include <cstdio>
+#include <vector>
 
 namespace derivean::application::test {
 
@@ -81,6 +84,73 @@ bool verifyAsyncPlanetReadbackSurvival(const render::device::GraphicsDevice& gra
             static_cast<unsigned long long>(worldState.currentPlanetState.completedStepCount),
             static_cast<unsigned long long>(expectedSnapshotStepCount),
             worldState.latestPlanetDiagnostics.maximumFlowSpeedMetersPerSecond
+        );
+        return false;
+    }
+
+    // Regression 2 (#75 review): landing-triggered blocking planet sync between async submit and poll must
+    // retire the earlier pending async snapshot and NEVER roll CPU metadata backward to step 31 over step 32 bytes.
+    engine::world::SimulationWorldState landingWorld = engine::world::createInitialSimulationWorld(42ULL);
+    engine::world::switchActiveViewMode(landingWorld, engine::camera::ViewMode::SurfaceVoxels);
+    render::simulation::GpuSimulationEngine landingEngine;
+    if (!landingEngine.initialize(graphicsDevice, landingWorld)) {
+        return false;
+    }
+    auto submitLandingFrame = [&](bool requestPlanetSnapshot, bool pollAfterSubmit, bool waitAfterSubmit) {
+        landingEngine.preparePendingSurfaceTransition(landingWorld);
+        const double stepSeconds = engine::world::consumeFrameSimulationDeltaSeconds(landingWorld, 0.016);
+        SDL_GPUCommandBuffer* commandBuffer = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
+        landingEngine.dispatchFrameSimulation(
+            commandBuffer,
+            landingWorld,
+            stepSeconds,
+            glm::vec3{0.0f, 2.0f, 0.0f},
+            glm::vec3{0.0f, -0.5f, -0.866f},
+            requestPlanetSnapshot
+        );
+        SDL_GPUFence* fence = SDL_SubmitGPUCommandBufferAndAcquireFence(commandBuffer);
+        landingEngine.trackSubmittedFence(fence, requestPlanetSnapshot);
+        if (pollAfterSubmit) {
+            landingEngine.pollCompletedReadbacks(landingWorld, waitAfterSubmit);
+        }
+    };
+
+    submitLandingFrame(true, true, true);
+    for (int frameIndex = 1; frameIndex < 30; ++frameIndex) {
+        submitLandingFrame(false, true, false);
+    }
+    // Submit async planet copy at step 31 (0.496 s), then probe-only step 32 (0.512 s).
+    submitLandingFrame(true, false, false);
+    submitLandingFrame(false, false, false);
+    const double step32TimeSeconds = landingWorld.elapsedSimulationSeconds;
+    const std::uint64_t step32Count = landingWorld.completedSimulationSteps;
+
+    // Pause, request unvisited antipodal landing, run desktop non-blocking poll then blocking transition sync.
+    landingWorld.isSimulationPaused = true;
+    const auto antipodeDirection = derivean::simulation::math::scaleVector(landingWorld.surfaceAnchor.anchorDirection, -1.0);
+    engine::world::switchActiveViewMode(landingWorld, engine::camera::ViewMode::OrbitalGlobe);
+    engine::world::landAtPlanetDirection(landingWorld, antipodeDirection);
+    landingEngine.pollCompletedReadbacks(landingWorld, false);
+    landingEngine.preparePendingSurfaceTransition(landingWorld);
+    const std::vector<double> momentumAfterBlockingSync = landingWorld.currentPlanetState.momentumComponentX;
+
+    // Now run blocking poll: CPU snapshot must remain at step 32 (0.512 s), never rolled back to step 31 (0.496 s).
+    landingEngine.pollCompletedReadbacks(landingWorld, true);
+    const bool stayedAtStep32 =
+        std::abs(landingWorld.lastSyncedPlanetTimeSeconds - step32TimeSeconds) < 1.0e-6 &&
+        std::abs(landingWorld.currentPlanetState.elapsedTimeSeconds - step32TimeSeconds) < 1.0e-6 &&
+        landingWorld.currentPlanetState.completedStepCount == step32Count &&
+        landingWorld.latestPlanetDiagnostics.completedStepCount == step32Count &&
+        landingWorld.currentPlanetState.momentumComponentX == momentumAfterBlockingSync;
+    landingEngine.shutdown();
+    if (!stayedAtStep32) {
+        std::fprintf(
+            stderr,
+            "[test-gpu] FAILED (#75 landing-between-submit-and-poll): syncedTime=%.4f (expected %.4f), step=%llu (expected %llu)\n",
+            landingWorld.lastSyncedPlanetTimeSeconds,
+            step32TimeSeconds,
+            static_cast<unsigned long long>(landingWorld.currentPlanetState.completedStepCount),
+            static_cast<unsigned long long>(step32Count)
         );
         return false;
     }

@@ -15,6 +15,10 @@ struct CouplingRefluxUniforms {
     float coarseCellAreaSquareMeters;
     float reservedPadding0;
     float reservedPadding1;
+    uint ringMinimumEastIndex;
+    uint ringMaximumEastIndex;
+    uint ringMinimumNorthIndex;
+    uint ringMaximumNorthIndex;
 };
 
 #ifdef DERIVEAN_DXIL
@@ -33,24 +37,27 @@ RWStructuredBuffer<float4> domainBoundaryLedger;
 
 static const uint kDomainDimension = 512u;
 static const uint kCellsPerDomain = 512u * 512u;
-static const uint kExteriorRingCellCount = 260u; // [223..288]^2 \ [224..287]^2 = 66 + 66 + 64 + 64 cells
 
 groupshared float sharedFineVolumeSum[256];
 groupshared float sharedFineEnthalpySum[256];
 groupshared float sharedCoarseVolumeSum[256];
 groupshared float sharedCoarseEnthalpySum[256];
 
-uint2 resolveExteriorRingCoordinates(uint ringIndex) {
-    if (ringIndex < 66u) {
-        return uint2(223u + ringIndex, 223u);
+// Resolves strictly-uncovered coarse border ring coordinates around the shifted fine footprint
+// [ringMinE..ringMaxE] x [ringMinN..ringMaxN] so every reflux cell has 100% exposed composite area.
+uint2 resolveExteriorRingCoordinates(uint ringIndex, uint minE, uint maxE, uint minN, uint maxN) {
+    const uint width = maxE - minE + 1u;
+    const uint innerHeight = maxN - minN - 1u;
+    if (ringIndex < width) {
+        return uint2(minE + ringIndex, minN);
     }
-    if (ringIndex < 132u) {
-        return uint2(223u + (ringIndex - 66u), 288u);
+    if (ringIndex < 2u * width) {
+        return uint2(minE + (ringIndex - width), maxN);
     }
-    if (ringIndex < 196u) {
-        return uint2(223u, 224u + (ringIndex - 132u));
+    if (ringIndex < 2u * width + innerHeight) {
+        return uint2(minE, minN + 1u + (ringIndex - 2u * width));
     }
-    return uint2(288u, 224u + (ringIndex - 196u));
+    return uint2(maxE, minN + 1u + (ringIndex - 2u * width - innerHeight));
 }
 
 // Conservative AMR interface reflux (Berger & Colella 1989):
@@ -94,8 +101,14 @@ void csMain(uint3 localThreadIdentifier : SV_GroupThreadID) {
         domainBoundaryLedger[uniforms.fineDomainIndex] = fineLedger;
     }
 
+    const uint minE = uniforms.ringMinimumEastIndex;
+    const uint maxE = uniforms.ringMaximumEastIndex;
+    const uint minN = uniforms.ringMinimumNorthIndex;
+    const uint maxN = uniforms.ringMaximumNorthIndex;
+    const uint exteriorRingCellCount = 2u * (maxE - minE + 1u) + 2u * (maxN - minN - 1u);
+
     const float coarseCellArea = uniforms.coarseCellAreaSquareMeters;
-    const float totalRingArea = float(kExteriorRingCellCount) * coarseCellArea;
+    const float totalRingArea = float(exteriorRingCellCount) * coarseCellArea;
     const float deltaDepthPerRingCell = -totalFineDeltaVolume / totalRingArea;
     const float deltaEnthalpyPerRingCell = -totalFineDeltaEnthalpy / totalRingArea;
     const float minimumCoarseDepth = max(1.0e-3, uniforms.coarseReferenceDepthMeters * 0.2);
@@ -103,8 +116,8 @@ void csMain(uint3 localThreadIdentifier : SV_GroupThreadID) {
     float localCoarseDeltaVolume = 0.0;
     float localCoarseDeltaEnthalpy = 0.0;
 
-    for (uint ringIndex = laneIndex; ringIndex < kExteriorRingCellCount; ringIndex += 256u) {
-        const uint2 coarseCoordinate = resolveExteriorRingCoordinates(ringIndex);
+    for (uint ringIndex = laneIndex; ringIndex < exteriorRingCellCount; ringIndex += 256u) {
+        const uint2 coarseCoordinate = resolveExteriorRingCoordinates(ringIndex, minE, maxE, minN, maxN);
         const uint flatIndex =
             uniforms.coarseDomainIndex * kCellsPerDomain + coarseCoordinate.y * kDomainDimension + coarseCoordinate.x;
         SurfaceCellState coarseState = surfaceStates[flatIndex];

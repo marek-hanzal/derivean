@@ -56,15 +56,17 @@ float computeOutgoingRadiativeFluxWattsPerSquareMeter(
            (temperatureSquared * temperatureSquared - spaceSquared * spaceSquared);
 }
 
-// Applies requested radiative enthalpy loss to FP32 conservedEnthalpy in exact IEEE-754 1-ULP quanta
-// of initialEnthalpy, retaining the unapplied sub-ULP fraction in radiativeResidual (#76).
-// Because every subtracted quantum is an exact multiple of ULP(initialEnthalpy):
+// Applies requested radiative enthalpy loss to FP32 conservedEnthalpy AND cumulativeRadiatedEnthalpy in exact
+// IEEE-754 power-of-two quanta >= max(ULP(initialEnthalpy), ULP(cumulativeRadiated + pending)), retaining the
+// unapplied sub-quantum fraction in radiativeResidual (#76).
+// Because every transferred quantum is an exact integer multiple of both operands' ULP:
 //  1) initialEnthalpy - exactDecrement is bit-exact with zero rounding error (immune to Metal fast-math),
-//  2) E_thermal + E_radiated == E_0 closes to FP32 machine precision (< 1e-10),
-//  3) cumulative cooling matches the FP64 reference to < 1 ULP with zero secular drift across any dt.
+//  2) cumulativeRadiated + exactDecrement is ALSO bit-exact even after multi-year jumps when R >> H,
+//  3) E_thermal + E_radiated == E_0 closes bit-for-bit across jump-to-live boundaries with zero secular bias.
 void applyCompensatedRadiativeCooling(
     float initialEnthalpy,
     float minimumEnthalpy,
+    float cumulativeRadiatedEnthalpy,
     float requestedRadiatedEnthalpy,
     inout float radiativeResidual,
     out float cooledEnthalpyOut,
@@ -86,8 +88,12 @@ void applyCompensatedRadiativeCooling(
         return;
     }
 
-    const uint enthalpyBits = asuint(max(initialEnthalpy, 1.0));
-    const int unbiasedExponent = int((enthalpyBits >> 23u) & 255u) - 127;
+    const float governingMagnitude = max(
+        max(initialEnthalpy, cumulativeRadiatedEnthalpy + pendingRadiatedEnthalpy),
+        1.0
+    );
+    const uint magnitudeBits = asuint(governingMagnitude);
+    const int unbiasedExponent = int((magnitudeBits >> 23u) & 255u) - 127;
     const float ulpQuantum = asfloat(uint(max(unbiasedExponent - 23 + 127, 1)) << 23u);
     const float quantizedDecrement = floor(pendingRadiatedEnthalpy / ulpQuantum) * ulpQuantum;
 

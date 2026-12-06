@@ -110,6 +110,16 @@ void GpuSimulationEngine::dispatchFrameSimulation(
     }
 
     if (worldState.requiresGpuPlanetReset) {
+        if (resources_.pendingPlanetReadbackFence != nullptr) {
+            SDL_WaitForGPUFences(resources_.gpuDevice, true, &resources_.pendingPlanetReadbackFence, 1U);
+            if (resources_.pendingPlanetReadbackFence != resources_.pendingProbeFence) {
+                SDL_ReleaseGPUFence(resources_.gpuDevice, resources_.pendingPlanetReadbackFence);
+            }
+            resources_.pendingPlanetReadbackFence = nullptr;
+            resources_.pendingPlanetReadbackGeneration = 0ULL;
+        }
+        resources_.publishedPlanetReadbackGeneration = resources_.nextPlanetReadbackGeneration++;
+
         const auto resetPlanetStates = engine::gpu::buildGpuPlanetInitialCellStates(worldState.initialPlanetState);
         uploadBufferWithinCommandBuffer(
             resources_.gpuDevice, commandBuffer,
@@ -219,6 +229,7 @@ void GpuSimulationEngine::dispatchFrameSimulation(
         resources_.lastDispatchedIncludedPlanetSnapshot = true;
         resources_.lastDispatchedPlanetReadbackElapsedSeconds = worldState.elapsedSimulationSeconds;
         resources_.lastDispatchedPlanetReadbackStepCount = worldState.completedSimulationSteps;
+        resources_.lastDispatchedPlanetReadbackGeneration = resources_.nextPlanetReadbackGeneration++;
     }
     SDL_EndGPUCopyPass(readbackCopyPass);
 }
@@ -243,6 +254,7 @@ void GpuSimulationEngine::trackSubmittedFence(SDL_GPUFence* submittedFence, bool
         resources_.pendingPlanetReadbackFence = submittedFence;
         resources_.pendingPlanetReadbackElapsedSeconds = resources_.lastDispatchedPlanetReadbackElapsedSeconds;
         resources_.pendingPlanetReadbackStepCount = resources_.lastDispatchedPlanetReadbackStepCount;
+        resources_.pendingPlanetReadbackGeneration = resources_.lastDispatchedPlanetReadbackGeneration;
     }
     resources_.lastDispatchedIncludedPlanetSnapshot = false;
 }
@@ -284,22 +296,27 @@ void GpuSimulationEngine::pollCompletedReadbacks(engine::world::SimulationWorldS
         }
 
         if (planetReady) {
-            const std::uint32_t planetBytes = resources_.planetCellCount * static_cast<std::uint32_t>(sizeof(engine::gpu::GpuPlanetCellState));
-            if (void* mappedPlanet = SDL_MapGPUTransferBuffer(resources_.gpuDevice, resources_.planetDownloadBuffer, false)) {
-                std::memcpy(resources_.planetReadbackScratch.data(), mappedPlanet, planetBytes);
-                SDL_UnmapGPUTransferBuffer(resources_.gpuDevice, resources_.planetDownloadBuffer);
-                applyPlanetSnapshotToWorldState(
-                    resources_,
-                    worldState,
-                    resources_.planetReadbackScratch,
-                    resources_.pendingPlanetReadbackElapsedSeconds,
-                    resources_.pendingPlanetReadbackStepCount
-                );
+            if (resources_.pendingPlanetReadbackGeneration > resources_.publishedPlanetReadbackGeneration) {
+                const std::uint32_t planetBytes =
+                    resources_.planetCellCount * static_cast<std::uint32_t>(sizeof(engine::gpu::GpuPlanetCellState));
+                if (void* mappedPlanet = SDL_MapGPUTransferBuffer(resources_.gpuDevice, resources_.planetDownloadBuffer, false)) {
+                    std::memcpy(resources_.planetReadbackScratch.data(), mappedPlanet, planetBytes);
+                    SDL_UnmapGPUTransferBuffer(resources_.gpuDevice, resources_.planetDownloadBuffer);
+                    applyPlanetSnapshotToWorldState(
+                        resources_,
+                        worldState,
+                        resources_.planetReadbackScratch,
+                        resources_.pendingPlanetReadbackElapsedSeconds,
+                        resources_.pendingPlanetReadbackStepCount
+                    );
+                    resources_.publishedPlanetReadbackGeneration = resources_.pendingPlanetReadbackGeneration;
+                }
             }
             if (resources_.pendingPlanetReadbackFence != resources_.pendingProbeFence) {
                 SDL_ReleaseGPUFence(resources_.gpuDevice, resources_.pendingPlanetReadbackFence);
             }
             resources_.pendingPlanetReadbackFence = nullptr;
+            resources_.pendingPlanetReadbackGeneration = 0ULL;
         }
     }
 }

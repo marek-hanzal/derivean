@@ -108,10 +108,11 @@ void landAtPlanetDirection(
         glm::vec3{0.0f, worldState.cameraState.eyeHeightAboveSurfaceMeters, 0.0f};
 
     // Case 1: Re-landing at the same committed spot preserves live evolved GPU surface state untouched.
-    if (greatCircleMeters < 1.0 &&
-        !worldState.pendingSurfaceTransition.pendingRegionSwitch &&
-        !worldState.pendingSurfaceTransition.isReplayInProgress) {
-        worldState.activeViewMode = camera::ViewMode::SurfaceVoxels;
+    // If that same spot is already mid-replay, let the active replay finish without resetting it.
+    if (greatCircleMeters < 1.0 && !worldState.pendingSurfaceTransition.pendingRegionSwitch) {
+        if (!worldState.pendingSurfaceTransition.isReplayInProgress) {
+            worldState.activeViewMode = camera::ViewMode::SurfaceVoxels;
+        }
         return;
     }
 

@@ -55,20 +55,52 @@ inline DomainIntegratedBudgets integrateSurfaceBudgets(
 }
 
 inline CompositePhysicalBudget integrateCompositeNonOverlappingBudget(
-    const std::vector<engine::gpu::GpuSurfaceCellState>& surfaceStates
+    const std::vector<engine::gpu::GpuSurfaceCellState>& surfaceStates,
+    const glm::vec4& domainRemainderEastMeters = glm::vec4{0.0f, 0.0f, 0.0f, 0.0f},
+    const glm::vec4& domainRemainderNorthMeters = glm::vec4{0.0f, 0.0f, 0.0f, 0.0f}
 ) noexcept {
     CompositePhysicalBudget budget{};
     for (std::uint32_t domainIndex = 0U; domainIndex < engine::gpu::gpuSurfaceDomainCount; ++domainIndex) {
         const double spacing = static_cast<double>(engine::gpu::gpuSurfaceDomainSpacingMeters[domainIndex]);
         const double cellArea = spacing * spacing;
+        const double coarseRemEast = static_cast<double>(domainRemainderEastMeters[static_cast<int>(domainIndex)]);
+        const double coarseRemNorth = static_cast<double>(domainRemainderNorthMeters[static_cast<int>(domainIndex)]);
+
+        double fineMinEast = 0.0, fineMaxEast = 0.0, fineMinNorth = 0.0, fineMaxNorth = 0.0;
+        if (domainIndex > 0U) {
+            const double fineSpacing = static_cast<double>(engine::gpu::gpuSurfaceDomainSpacingMeters[domainIndex - 1U]);
+            const double fineHalfSpan = 256.0 * fineSpacing;
+            const double fineRemEast = static_cast<double>(domainRemainderEastMeters[static_cast<int>(domainIndex - 1U)]);
+            const double fineRemNorth = static_cast<double>(domainRemainderNorthMeters[static_cast<int>(domainIndex - 1U)]);
+            fineMinEast = -fineHalfSpan - fineRemEast;
+            fineMaxEast = fineHalfSpan - fineRemEast;
+            fineMinNorth = -fineHalfSpan - fineRemNorth;
+            fineMaxNorth = fineHalfSpan - fineRemNorth;
+        }
+
         for (std::uint32_t north = 0U; north < engine::gpu::gpuSurfaceDomainDimension; ++north) {
+            const double cellMinNorth = (static_cast<double>(north) - 256.0) * spacing - coarseRemNorth;
+            const double cellMaxNorth = cellMinNorth + spacing;
+            const double overlapNorth = (domainIndex > 0U)
+                ? std::max(0.0, std::min(cellMaxNorth, fineMaxNorth) - std::max(cellMinNorth, fineMinNorth))
+                : 0.0;
+
             for (std::uint32_t east = 0U; east < engine::gpu::gpuSurfaceDomainDimension; ++east) {
-                if (domainIndex > 0U && east >= 224U && east < 288U && north >= 224U && north < 288U) {
+                double exposedAreaSquareMeters = cellArea;
+                if (overlapNorth > 0.0) {
+                    const double cellMinEast = (static_cast<double>(east) - 256.0) * spacing - coarseRemEast;
+                    const double cellMaxEast = cellMinEast + spacing;
+                    const double overlapEast =
+                        std::max(0.0, std::min(cellMaxEast, fineMaxEast) - std::max(cellMinEast, fineMinEast));
+                    exposedAreaSquareMeters = std::max(0.0, cellArea - overlapEast * overlapNorth);
+                }
+                if (exposedAreaSquareMeters <= 0.0) {
                     continue;
                 }
                 const auto& cell = surfaceStates[flatSurfaceIndex(domainIndex, east, north)];
-                budget.volumeCubicMeters += static_cast<double>(cell.fluidDepthMeters) * cellArea;
-                budget.enthalpyKelvinCubicMeters += static_cast<double>(cell.depthTemperatureProduct) * cellArea;
+                budget.volumeCubicMeters += static_cast<double>(cell.fluidDepthMeters) * exposedAreaSquareMeters;
+                budget.enthalpyKelvinCubicMeters +=
+                    static_cast<double>(cell.depthTemperatureProduct) * exposedAreaSquareMeters;
             }
         }
     }

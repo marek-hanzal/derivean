@@ -176,6 +176,18 @@ bool syncCurrentPlanetStateBlocking(
     GpuSimulationResources& resources,
     engine::world::SimulationWorldState& worldState
 ) {
+    // Retire any earlier in-flight async planet readback before reusing planetDownloadBuffer (#75).
+    // Waiting on its fence guarantees the GPU has finished any earlier copy into planetDownloadBuffer,
+    // and clearing the pending fence ensures a later poll cannot publish stale metadata over newer bytes.
+    if (resources.pendingPlanetReadbackFence != nullptr) {
+        SDL_WaitForGPUFences(resources.gpuDevice, true, &resources.pendingPlanetReadbackFence, 1U);
+        if (resources.pendingPlanetReadbackFence != resources.pendingProbeFence) {
+            SDL_ReleaseGPUFence(resources.gpuDevice, resources.pendingPlanetReadbackFence);
+        }
+        resources.pendingPlanetReadbackFence = nullptr;
+        resources.pendingPlanetReadbackGeneration = 0ULL;
+    }
+
     const std::uint32_t planetBytes =
         resources.planetCellCount * static_cast<std::uint32_t>(sizeof(engine::gpu::GpuPlanetCellState));
     if (!downloadBufferBlocking(
@@ -187,6 +199,7 @@ bool syncCurrentPlanetStateBlocking(
         )) {
         return false;
     }
+    const std::uint64_t syncGeneration = resources.nextPlanetReadbackGeneration++;
     applyPlanetSnapshotToWorldState(
         resources,
         worldState,
@@ -194,6 +207,7 @@ bool syncCurrentPlanetStateBlocking(
         worldState.elapsedSimulationSeconds,
         worldState.completedSimulationSteps
     );
+    resources.publishedPlanetReadbackGeneration = syncGeneration;
     return true;
 }
 

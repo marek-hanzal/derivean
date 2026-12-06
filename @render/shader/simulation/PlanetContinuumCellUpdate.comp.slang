@@ -151,6 +151,7 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
         applyCompensatedRadiativeCooling(
             advectedConservedEnthalpy,
             minimumEnthalpy,
+            cumulativeRadiatedDepthEnthalpy,
             updatedDepth * specificEnthalpyDrop,
             radiativeResidualDepthEnthalpy,
             cooledEnthalpy,

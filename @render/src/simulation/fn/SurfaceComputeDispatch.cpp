@@ -50,7 +50,9 @@ void dispatchCouplingReflux(
     std::uint32_t fineDomainIndex,
     std::uint32_t coarseDomainIndex,
     std::uint32_t scratchStartOffset,
-    std::uint32_t scratchEntryCount
+    std::uint32_t scratchEntryCount,
+    double relativeOffsetEastCoarseCells,
+    double relativeOffsetNorthCoarseCells
 ) noexcept {
     SDL_GPUStorageBufferReadWriteBinding rwBindings[2] = {
         SDL_GPUStorageBufferReadWriteBinding{resources.surfaceCellStateBuffers[resources.activeSurfaceBufferIndex], false},
@@ -61,6 +63,12 @@ void dispatchCouplingReflux(
     SDL_GPUBuffer* readOnlyBuffers[2] = {resources.groupFluxScratchBuffer, resources.materialTableBuffer};
     SDL_BindGPUComputeStorageBuffers(refluxPass, 0U, readOnlyBuffers, 2U);
 
+    constexpr double kBoundaryEpsilon = 1.0e-5;
+    const double fineBoxMinEast = 224.0 + relativeOffsetEastCoarseCells;
+    const double fineBoxMaxEast = 288.0 + relativeOffsetEastCoarseCells;
+    const double fineBoxMinNorth = 224.0 + relativeOffsetNorthCoarseCells;
+    const double fineBoxMaxNorth = 288.0 + relativeOffsetNorthCoarseCells;
+
     const float coarseSpacing = engine::gpu::gpuSurfaceDomainSpacingMeters[coarseDomainIndex];
     SurfaceCouplingRefluxUniforms refluxUniforms{};
     refluxUniforms.fineDomainIndex = fineDomainIndex;
@@ -69,6 +77,14 @@ void dispatchCouplingReflux(
     refluxUniforms.scratchEntryCount = scratchEntryCount;
     refluxUniforms.coarseReferenceDepthMeters = engine::gpu::gpuSurfaceDomainReferenceDepthMeters[coarseDomainIndex];
     refluxUniforms.coarseCellAreaSquareMeters = coarseSpacing * coarseSpacing;
+    refluxUniforms.ringMinimumEastIndex =
+        static_cast<std::uint32_t>(std::floor(fineBoxMinEast + kBoundaryEpsilon) - 1.0);
+    refluxUniforms.ringMaximumEastIndex =
+        static_cast<std::uint32_t>(std::ceil(fineBoxMaxEast - kBoundaryEpsilon));
+    refluxUniforms.ringMinimumNorthIndex =
+        static_cast<std::uint32_t>(std::floor(fineBoxMinNorth + kBoundaryEpsilon) - 1.0);
+    refluxUniforms.ringMaximumNorthIndex =
+        static_cast<std::uint32_t>(std::ceil(fineBoxMaxNorth - kBoundaryEpsilon));
     SDL_PushGPUComputeUniformData(commandBuffer, 0U, &refluxUniforms, sizeof(refluxUniforms));
     SDL_DispatchGPUCompute(refluxPass, 1U, 1U, 1U);
     SDL_EndGPUComputePass(refluxPass);
@@ -85,6 +101,15 @@ void dispatchSurfaceCouplingPair(
     const std::uint32_t dispatchGroupsX = (couplingDirection == 0U) ? kHaloPerimeterGroupCount : 8U;
     const std::uint32_t dispatchGroupsY = (couplingDirection == 0U) ? 1U : 8U;
     const float targetSpacing = engine::gpu::gpuSurfaceDomainSpacingMeters[targetDomainIndex];
+    const double coarseSpacing = static_cast<double>(engine::gpu::gpuSurfaceDomainSpacingMeters[coarseDomainIndex]);
+    const double relativeOffsetEastCoarseCells =
+        (resources.domainShiftRemainderEastMeters[coarseDomainIndex] -
+         resources.domainShiftRemainderEastMeters[fineDomainIndex]) /
+        coarseSpacing;
+    const double relativeOffsetNorthCoarseCells =
+        (resources.domainShiftRemainderNorthMeters[coarseDomainIndex] -
+         resources.domainShiftRemainderNorthMeters[fineDomainIndex]) /
+        coarseSpacing;
 
     SDL_GPUStorageBufferReadWriteBinding rwBindings[2] = {
         SDL_GPUStorageBufferReadWriteBinding{resources.surfaceCellStateBuffers[resources.activeSurfaceBufferIndex], false},
@@ -103,12 +128,23 @@ void dispatchSurfaceCouplingPair(
     uniforms.boundaryBlendWeight = 0.45f;
     uniforms.restrictionBlendWeight = 0.35f;
     uniforms.targetDomainCellAreaSquareMeters = targetSpacing * targetSpacing;
+    uniforms.relativeOffsetEastCoarseCells = static_cast<float>(relativeOffsetEastCoarseCells);
+    uniforms.relativeOffsetNorthCoarseCells = static_cast<float>(relativeOffsetNorthCoarseCells);
     SDL_PushGPUComputeUniformData(commandBuffer, 0U, &uniforms, sizeof(uniforms));
     SDL_DispatchGPUCompute(pass, dispatchGroupsX, dispatchGroupsY, 1U);
     SDL_EndGPUComputePass(pass);
 
     if (couplingDirection == 0U) {
-        dispatchCouplingReflux(commandBuffer, resources, fineDomainIndex, coarseDomainIndex, 0U, dispatchGroupsX * dispatchGroupsY);
+        dispatchCouplingReflux(
+            commandBuffer,
+            resources,
+            fineDomainIndex,
+            coarseDomainIndex,
+            0U,
+            dispatchGroupsX * dispatchGroupsY,
+            relativeOffsetEastCoarseCells,
+            relativeOffsetNorthCoarseCells
+        );
     } else {
         dispatchLedgerAccumulation(commandBuffer, resources, targetDomainIndex, 0U, dispatchGroupsX * dispatchGroupsY);
     }

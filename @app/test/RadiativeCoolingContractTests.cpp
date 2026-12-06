@@ -138,6 +138,80 @@ bool verifyLiveGpuRadiativeCoolingUnbiased76(const render::device::GraphicsDevic
         );
         return false;
     }
+    // Regression 2 (#76 review): after a +10y jump (where cumulativeRadiated >> remainingEnthalpy,
+    // so ULP(R) > ULP(H)), live cooling must transfer exact shared-ULP quanta so thermal loss and
+    // cumulative radiation growth match identically (zero lost heat across the jump-to-live boundary).
+    {
+        engine::world::SimulationWorldState postJumpWorld = buildUniformStationaryWorld();
+        render::simulation::GpuSimulationEngine postJumpEngine;
+        if (!postJumpEngine.initialize(graphicsDevice, postJumpWorld)) {
+            return false;
+        }
+        {
+            SDL_GPUCommandBuffer* jumpBuffer = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
+            postJumpEngine.dispatchRadiativeTimeJump(jumpBuffer, postJumpWorld, 10.0 * 365.25 * 86400.0);
+            SDL_SubmitGPUCommandBuffer(jumpBuffer);
+            SDL_WaitForGPUIdle(graphicsDevice.deviceHandle());
+        }
+        if (!postJumpEngine.syncCurrentPlanetStateBlocking(postJumpWorld)) {
+            postJumpEngine.shutdown();
+            return false;
+        }
+        const double postJumpThermalJoules = postJumpWorld.latestPlanetDiagnostics.totalThermalEnergyJoules;
+        const double postJumpRadiatedJoules = postJumpWorld.latestPlanetDiagnostics.totalRadiatedEnergyJoules;
+        const double postJumpBudgetDrift = postJumpWorld.latestPlanetDiagnostics.relativeEnergyBudgetDrift;
+
+        // Advance 360 s of live 30 Hz planet + surface frames (10,800 steps) so multiple R-ULP quanta fire.
+        constexpr int postJumpLiveSteps = 10800;
+        constexpr double postJumpStepSeconds = 1.0 / 30.0;
+        for (int batchStart = 0; batchStart < postJumpLiveSteps; batchStart += 300) {
+            const int batchEnd = std::min(batchStart + 300, postJumpLiveSteps);
+            SDL_GPUCommandBuffer* commandBuffer = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
+            for (int stepIndex = batchStart; stepIndex < batchEnd; ++stepIndex) {
+                const double consumed = engine::world::consumeFrameSimulationDeltaSeconds(postJumpWorld, postJumpStepSeconds);
+                postJumpEngine.dispatchFrameSimulation(
+                    commandBuffer,
+                    postJumpWorld,
+                    consumed,
+                    glm::vec3{0.0f, 2.0f, 0.0f},
+                    glm::vec3{0.0f, -0.5f, -0.866f},
+                    false
+                );
+            }
+            SDL_SubmitGPUCommandBuffer(commandBuffer);
+        }
+        SDL_WaitForGPUIdle(graphicsDevice.deviceHandle());
+        const bool syncedAfterLive = postJumpEngine.syncCurrentPlanetStateBlocking(postJumpWorld);
+        postJumpEngine.shutdown();
+        if (!syncedAfterLive) {
+            return false;
+        }
+
+        const double liveThermalLossJoules =
+            postJumpThermalJoules - postJumpWorld.latestPlanetDiagnostics.totalThermalEnergyJoules;
+        const double liveRadiatedGainJoules =
+            postJumpWorld.latestPlanetDiagnostics.totalRadiatedEnergyJoules - postJumpRadiatedJoules;
+        const double liveLedgerMismatchRelative =
+            std::abs(liveThermalLossJoules - liveRadiatedGainJoules) /
+            std::max(std::abs(liveThermalLossJoules), 1.0);
+        const double budgetDriftChange =
+            std::abs(postJumpWorld.latestPlanetDiagnostics.relativeEnergyBudgetDrift - postJumpBudgetDrift);
+
+        if (liveThermalLossJoules <= 0.0 ||
+            liveRadiatedGainJoules <= 0.0 ||
+            liveLedgerMismatchRelative > 1.0e-6 ||
+            budgetDriftChange > 1.0e-12) {
+            std::fprintf(
+                stderr,
+                "[test-gpu] FAILED (#76 post-10y jump-to-live ledger): loss=%.6e J gain=%.6e J mismatch=%.3e driftDelta=%.3e\n",
+                liveThermalLossJoules,
+                liveRadiatedGainJoules,
+                liveLedgerMismatchRelative,
+                budgetDriftChange
+            );
+            return false;
+        }
+    }
     return true;
 }
 

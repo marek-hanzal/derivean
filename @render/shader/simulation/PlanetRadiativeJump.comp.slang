@@ -58,6 +58,7 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
     applyCompensatedRadiativeCooling(
         initialEnthalpy,
         minimumEnthalpy,
+        cellState.radiativeBudget.x,
         fluidDepthMeters * specificEnthalpyDrop,
         radiativeResidual,
         cooledEnthalpy,

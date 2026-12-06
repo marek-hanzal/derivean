@@ -14,8 +14,8 @@ struct SurfaceCouplingUniforms {
     float boundaryBlendWeight = 0.45f;
     float restrictionBlendWeight = 0.35f;
     float targetDomainCellAreaSquareMeters = 0.015625f;
-    float reservedPadding0 = 0.0f;
-    float reservedPadding1 = 0.0f;
+    float relativeOffsetEastCoarseCells = 0.0f;
+    float relativeOffsetNorthCoarseCells = 0.0f;
     float reservedPadding2 = 0.0f;
 };
 

@@ -227,14 +227,15 @@ void preparePendingSurfaceTransition(
     }
 
     const VisitedSurfaceRegionHistory departingHistory = persistence.activeRegionHistory;
-    if (!persistence.replayState.isActive) {
+    const bool wasReplayActive = persistence.replayState.isActive;
+    if (!wasReplayActive) {
         saveDepartingRegionToCache(resources, persistence, worldState, transition, executedStepCount);
     }
-    persistence.replayState = PendingSurfaceReplayState{};
 
     // Path A: Hot RAM cache hit.
     if (auto cachedTarget = findCached(transition.targetAnchor);
         cachedTarget != persistence.surfaceRegionCache.end()) {
+        persistence.replayState = PendingSurfaceReplayState{};
         cachedTarget->lastUsedSequenceNumber = ++persistence.cacheAccessSequenceCounter;
         resources.domainShiftRemainderEastMeters = cachedTarget->domainShiftRemainderEastMeters;
         resources.domainShiftRemainderNorthMeters = cachedTarget->domainShiftRemainderNorthMeters;
@@ -254,6 +255,7 @@ void preparePendingSurfaceTransition(
     // Path B: Evicted visited region deterministic reconstruction from compact origin + shift history.
     if (const VisitedSurfaceRegionHistory* evictedHistory =
             findVisitedRegionHistory(persistence, transition.targetAnchor, planetRadius)) {
+        persistence.replayState = PendingSurfaceReplayState{};
         persistence.activeRegionHistory = *evictedHistory;
         resources.domainShiftRemainderEastMeters.fill(0.0);
         resources.domainShiftRemainderNorthMeters.fill(0.0);
@@ -283,6 +285,9 @@ void preparePendingSurfaceTransition(
 
     // Path C: Nearby unvisited landing (< 12 km): coordinate-preserving live GPU shift from departing buffers.
     if (transition.isNearbyFootprintShift) {
+        if (std::abs(worldState.elapsedSimulationSeconds - worldState.lastSyncedPlanetTimeSeconds) > 1.0e-9) {
+            syncCurrentPlanetStateBlocking(resources, worldState);
+        }
         const auto anchorSample = derivean::simulation::planet::samplePlanetContinuousAtDirection(
             worldState.planetGrid,
             worldState.planetConfiguration,
@@ -297,6 +302,27 @@ void preparePendingSurfaceTransition(
             ),
             static_cast<float>(anchorSample.bedrockElevationMeters),
         };
+        const RecordedSurfaceShift nearbyShift{
+            executedStepCount,
+            transition.nearbyDeltaEastMeters,
+            transition.nearbyDeltaNorthMeters,
+            fallbackState,
+        };
+
+        persistence.activeRegionHistory = departingHistory;
+        persistence.activeRegionHistory.currentAnchor = transition.targetAnchor;
+        persistence.activeRegionHistory.appliedShifts.push_back(nearbyShift);
+        upsertVisitedRegionHistory(persistence, persistence.activeRegionHistory, planetRadius);
+
+        // If the departing site is still catching up via an active replay (#72), keep that replay running
+        // and schedule this nearby shift at the target epoch instead of publishing a partially replayed buffer.
+        if (wasReplayActive) {
+            persistence.replayState.replayShifts.push_back(nearbyShift);
+            worldState.pendingSurfaceTransition.isReplayInProgress = true;
+            worldState.activeViewMode = engine::camera::ViewMode::OrbitalGlobe;
+            return;
+        }
+
         SDL_GPUCommandBuffer* shiftCommandBuffer = SDL_AcquireGPUCommandBuffer(resources.gpuDevice);
         dispatchSurfaceShift(
             shiftCommandBuffer,
@@ -311,16 +337,6 @@ void preparePendingSurfaceTransition(
             SDL_ReleaseGPUFence(resources.gpuDevice, fence);
         }
 
-        persistence.activeRegionHistory = departingHistory;
-        persistence.activeRegionHistory.currentAnchor = transition.targetAnchor;
-        persistence.activeRegionHistory.appliedShifts.push_back(RecordedSurfaceShift{
-            executedStepCount,
-            transition.nearbyDeltaEastMeters,
-            transition.nearbyDeltaNorthMeters,
-            fallbackState,
-        });
-        upsertVisitedRegionHistory(persistence, persistence.activeRegionHistory, planetRadius);
-
         worldState.pendingSurfaceTransition.isReplayInProgress = false;
         worldState.pendingSurfaceTransition.replayProgressFraction = 1.0;
         worldState.activeViewMode = engine::camera::ViewMode::SurfaceVoxels;
@@ -328,6 +344,7 @@ void preparePendingSurfaceTransition(
     }
 
     // Path D: Brand-new distant unvisited region initialized from live synced planet state.
+    persistence.replayState = PendingSurfaceReplayState{};
     resources.domainShiftRemainderEastMeters.fill(0.0);
     resources.domainShiftRemainderNorthMeters.fill(0.0);
     if (std::abs(worldState.elapsedSimulationSeconds - worldState.lastSyncedPlanetTimeSeconds) > 1.0e-9) {

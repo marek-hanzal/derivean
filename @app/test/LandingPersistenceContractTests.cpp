@@ -13,6 +13,8 @@
 
 namespace derivean::application::test {
 
+bool verifyRedirectedReplayAndShiftedCouplingBudget72(const render::device::GraphicsDevice& graphicsDevice);
+
 namespace {
 
 bool verifyNearbyRoundTripAndRemainderProbe(
@@ -325,7 +327,9 @@ bool verifyLandingPersistenceAndWorldAccounting(const render::device::GraphicsDe
     const bool nearbyPassed = verifyNearbyRoundTripAndRemainderProbe(graphicsDevice, detourEngine, detourWorld, siteADirection);
     referenceEngine.shutdown();
     detourEngine.shutdown();
-    return nearbyPassed && verifySixSiteCacheEvictionSurvival(graphicsDevice);
+    return nearbyPassed &&
+           verifySixSiteCacheEvictionSurvival(graphicsDevice) &&
+           verifyRedirectedReplayAndShiftedCouplingBudget72(graphicsDevice);
 }
 
 } // namespace derivean::application::test

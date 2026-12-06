@@ -13,6 +13,10 @@ struct SurfaceCouplingRefluxUniforms {
     float coarseCellAreaSquareMeters = 1.0f;
     float reservedPadding0 = 0.0f;
     float reservedPadding1 = 0.0f;
+    std::uint32_t ringMinimumEastIndex = 223U;
+    std::uint32_t ringMaximumEastIndex = 288U;
+    std::uint32_t ringMinimumNorthIndex = 223U;
+    std::uint32_t ringMaximumNorthIndex = 288U;
 };
 
 } // namespace derivean::render::simulation

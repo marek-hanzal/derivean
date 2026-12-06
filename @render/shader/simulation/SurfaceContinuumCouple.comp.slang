@@ -14,8 +14,8 @@ struct CouplingUniforms {
     float boundaryBlendWeight;
     float restrictionBlendWeight;
     float targetDomainCellAreaSquareMeters;
-    float reservedPadding0;
-    float reservedPadding1;
+    float relativeOffsetEastCoarseCells;
+    float relativeOffsetNorthCoarseCells;
     float reservedPadding2;
 };
 
@@ -84,8 +84,10 @@ void csMain(
                 min(northIndex, kDomainDimension - 1u - northIndex)
             );
             if (edgeDistance < 16u) {
-                const float coarseContinuousEast = 224.0 + (float(eastIndex) + 0.5) * 0.125 - 0.5;
-                const float coarseContinuousNorth = 224.0 + (float(northIndex) + 0.5) * 0.125 - 0.5;
+                const float coarseContinuousEast =
+                    224.0 + uniforms.relativeOffsetEastCoarseCells + (float(eastIndex) + 0.5) * 0.125 - 0.5;
+                const float coarseContinuousNorth =
+                    224.0 + uniforms.relativeOffsetNorthCoarseCells + (float(northIndex) + 0.5) * 0.125 - 0.5;
                 const uint coarseEastBase = uint(floor(coarseContinuousEast));
                 const uint coarseNorthBase = uint(floor(coarseContinuousNorth));
                 const float weightEast = coarseContinuousEast - float(coarseEastBase);
@@ -172,8 +174,16 @@ void csMain(
         const uint coarseEastIndex = 226u + dispatchThreadIdentifier.x;
         const uint coarseNorthIndex = 226u + dispatchThreadIdentifier.y;
         if (coarseEastIndex < 286u && coarseNorthIndex < 286u) {
-            const uint fineStartEast = (coarseEastIndex - 224u) * 8u;
-            const uint fineStartNorth = (coarseNorthIndex - 224u) * 8u;
+            const uint fineStartEast = uint(clamp(
+                int(round((float(coarseEastIndex) - 224.0 - uniforms.relativeOffsetEastCoarseCells) * 8.0)),
+                0,
+                504
+            ));
+            const uint fineStartNorth = uint(clamp(
+                int(round((float(coarseNorthIndex) - 224.0 - uniforms.relativeOffsetNorthCoarseCells) * 8.0)),
+                0,
+                504
+            ));
 
             float anomalySumMeters = 0.0;
             float temperatureSumKelvin = 0.0;

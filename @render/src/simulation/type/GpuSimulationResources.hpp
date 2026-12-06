@@ -50,9 +50,13 @@ struct GpuSimulationResources {
     SDL_GPUFence* pendingPlanetReadbackFence = nullptr;
     double pendingPlanetReadbackElapsedSeconds = 0.0;
     std::uint64_t pendingPlanetReadbackStepCount = 0ULL;
+    std::uint64_t pendingPlanetReadbackGeneration = 0ULL;
+    std::uint64_t nextPlanetReadbackGeneration = 1ULL;
+    std::uint64_t publishedPlanetReadbackGeneration = 0ULL;
     bool lastDispatchedIncludedPlanetSnapshot = false;
     double lastDispatchedPlanetReadbackElapsedSeconds = 0.0;
     std::uint64_t lastDispatchedPlanetReadbackStepCount = 0ULL;
+    std::uint64_t lastDispatchedPlanetReadbackGeneration = 0ULL;
     std::uint32_t pendingProbeBufferIndex = 0U;
     std::uint32_t nextProbeBufferIndex = 0U;
 
