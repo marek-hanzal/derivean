@@ -4,6 +4,7 @@ struct SurfaceCellState {
     float4 depthMomentumTemperature;
     float4 enthalpyAndRates;
     float4 substrateAndMaterial;
+    float4 precisionAndThermodynamics;
 };
 
 struct ShiftUniforms {
@@ -14,7 +15,7 @@ struct ShiftUniforms {
     float4 preShiftRemainderEastMeters;
     float4 preShiftRemainderNorthMeters;
     float4 planetFallbackState;          // x = depthAnomalyMeters, y = temperatureKelvin, z = gpuMaterialIndex, w = bedrockMeters
-    float4 planetFallbackThermodynamics; // x = specificEnthalpyK, y = solidFraction, zw = reserved
+    float4 planetFallbackThermodynamics; // x = specificEnthalpyK, y = solidFraction, z = thermoMaterialIndex, w = thermalColumnDepthMeters
 };
 
 #ifdef DERIVEAN_DXIL
@@ -118,10 +119,10 @@ void csMain(
                 // Interpolate conserved column enthalpy (h * theta) directly and re-equilibrate phase
                 // so newly exposed finer cells across a phase boundary stay thermodynamically consistent (#78).
                 const float parentDepthEnthalpy =
-                    weightSouthWest * sampleSouthWest.enthalpyAndRates.x +
-                    weightSouthEast * sampleSouthEast.enthalpyAndRates.x +
-                    weightNorthWest * sampleNorthWest.enthalpyAndRates.x +
-                    weightNorthEast * sampleNorthEast.enthalpyAndRates.x;
+                    weightSouthWest * (sampleSouthWest.enthalpyAndRates.x + sampleSouthWest.precisionAndThermodynamics.x) +
+                    weightSouthEast * (sampleSouthEast.enthalpyAndRates.x + sampleSouthEast.precisionAndThermodynamics.x) +
+                    weightNorthWest * (sampleNorthWest.enthalpyAndRates.x + sampleNorthWest.precisionAndThermodynamics.x) +
+                    weightNorthEast * (sampleNorthEast.enthalpyAndRates.x + sampleNorthEast.precisionAndThermodynamics.x);
                 const float parentSpecificEnthalpy = parentDepthEnthalpy / safeParentDepth;
                 const float parentVelocityEast =
                     (weightSouthWest * sampleSouthWest.depthMomentumTemperature.y +
@@ -140,7 +141,9 @@ void csMain(
                     weightNorthEast * sampleNorthEast.substrateAndMaterial.x;
 
                 const uint parentMaterialIndex = clamp(uint(sampleSouthWest.substrateAndMaterial.y + 0.5), 0u, 127u);
-                const uint thermoMaterialIndex = resolveThermodynamicMaterialIndex(parentMaterialIndex, materialTable);
+                const uint thermoMaterialIndex = resolveStoredThermodynamicMaterialIndex(
+                    sampleSouthWest.precisionAndThermodynamics.z, parentMaterialIndex, materialTable
+                );
                 const GpuMaterialParameters thermoMaterial = materialTable[thermoMaterialIndex];
                 const float minimumEnthalpy = computeMinimumSpecificEnthalpyEquivalentKelvin(thermoMaterial);
                 const float maximumEnthalpy = computeMaximumSpecificEnthalpyEquivalentKelvin(thermoMaterial);
@@ -153,7 +156,7 @@ void csMain(
                 equilibratePhaseFromEnthalpy(
                     clampedSpecificEnthalpy,
                     thermoMaterial,
-                    parentMaterialIndex,
+                    thermoMaterialIndex,
                     equilibratedTemperature,
                     equilibratedSolidFraction,
                     equilibratedMaterialIndex,
@@ -183,6 +186,12 @@ void csMain(
                     sampleSouthWest.substrateAndMaterial.z,
                     0.0
                 );
+                resolvedState.precisionAndThermodynamics = float4(
+                    0.0,
+                    0.0,
+                    float(thermoMaterialIndex),
+                    sampleSouthWest.precisionAndThermodynamics.w
+                );
                 sampledFromParentDomain = true;
                 break;
             }
@@ -193,6 +202,8 @@ void csMain(
             const float fallbackTemperature = uniforms.planetFallbackState.y;
             const float fallbackSpecificEnthalpy = uniforms.planetFallbackThermodynamics.x;
             const float fallbackSolidFraction = uniforms.planetFallbackThermodynamics.y;
+            const float fallbackThermoMaterialIndex = uniforms.planetFallbackThermodynamics.z;
+            const float fallbackThermalColumnDepth = uniforms.planetFallbackThermodynamics.w;
             resolvedState.depthMomentumTemperature = float4(fallbackDepth, 0.0, 0.0, fallbackTemperature);
             resolvedState.enthalpyAndRates = float4(fallbackDepth * fallbackSpecificEnthalpy, 0.0, 0.0, fallbackSolidFraction);
             resolvedState.substrateAndMaterial = float4(
@@ -200,6 +211,12 @@ void csMain(
                 uniforms.planetFallbackState.z,
                 0.0,
                 0.0
+            );
+            resolvedState.precisionAndThermodynamics = float4(
+                0.0,
+                0.0,
+                fallbackThermoMaterialIndex,
+                fallbackThermalColumnDepth
             );
         }
     }
@@ -209,8 +226,12 @@ void csMain(
     const float cellSpacing = uniforms.domainSpacingsMeters[domainIndex];
     const float cellArea = cellSpacing * cellSpacing;
     sharedDeltaVolume[groupIndex] = (resolvedState.depthMomentumTemperature.x - previousDestinationState.depthMomentumTemperature.x) * cellArea;
-    sharedDeltaEnthalpy[groupIndex] = (resolvedState.enthalpyAndRates.x - previousDestinationState.enthalpyAndRates.x) * cellArea;
-    sharedDeltaRadiatedEnthalpy[groupIndex] = (resolvedState.substrateAndMaterial.w - previousDestinationState.substrateAndMaterial.w) * cellArea;
+    sharedDeltaEnthalpy[groupIndex] =
+        ((resolvedState.enthalpyAndRates.x + resolvedState.precisionAndThermodynamics.x) -
+         (previousDestinationState.enthalpyAndRates.x + previousDestinationState.precisionAndThermodynamics.x)) * cellArea;
+    sharedDeltaRadiatedEnthalpy[groupIndex] =
+        ((resolvedState.substrateAndMaterial.w + resolvedState.precisionAndThermodynamics.y) -
+         (previousDestinationState.substrateAndMaterial.w + previousDestinationState.precisionAndThermodynamics.y)) * cellArea;
     GroupMemoryBarrierWithGroupSync();
 
     for (uint stride = 32u; stride > 0u; stride >>= 1u) {

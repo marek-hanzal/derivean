@@ -33,7 +33,11 @@ GpuMaterialParameters packGpuMaterialEntry(
             ? static_cast<float>(properties.vogelFulcherConstantA)
             : static_cast<float>(properties.referenceDynamicViscosityPascalSeconds);
 
-    const float minimumTemperature = static_cast<float>(planetConfiguration.minimumTemperatureKelvin);
+    const double effectiveMinimumTemperatureKelvin =
+        planetConfiguration.enableRadiativeCoolingToSpace
+            ? std::min(planetConfiguration.minimumTemperatureKelvin, planetConfiguration.spaceBackgroundTemperatureKelvin)
+            : planetConfiguration.minimumTemperatureKelvin;
+    const float minimumTemperature = static_cast<float>(effectiveMinimumTemperatureKelvin);
     const float maximumTemperature = static_cast<float>(planetConfiguration.maximumTemperatureKelvin);
     const double safeDensity = std::max(properties.referenceDensityKilogramsPerCubicMeter, 1.0);
     const double safeSpecificHeat = std::max(properties.specificHeatCapacityJoulesPerKilogramKelvin, 1.0);

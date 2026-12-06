@@ -2,6 +2,7 @@ struct SurfaceCellState {
     float4 depthMomentumTemperature;
     float4 enthalpyAndRates;
     float4 substrateAndMaterial;
+    float4 precisionAndThermodynamics;
 };
 
 struct SurfaceProbeResult {

@@ -51,7 +51,8 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
 
     PlanetCellState cellState = planetCellStates[cellIndex];
     const uint currentMaterialIndex = min(uint(cellState.substrateAndMaterial.z + 0.5), 127u);
-    const uint thermoMaterialIndex = resolveThermodynamicMaterialIndex(currentMaterialIndex, materialTable);
+    const uint thermoMaterialIndex =
+        resolveStoredThermodynamicMaterialIndex(cellState.doubleSingleLow.w, currentMaterialIndex, materialTable);
     const GpuMaterialParameters material = materialTable[thermoMaterialIndex];
 
     const float fluidDepthMeters = max(cellState.depthAndMomentum.x, 1.0e-3);
@@ -120,7 +121,7 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
     equilibratePhaseFromEnthalpy(
         updatedSpecificEnthalpy,
         material,
-        currentMaterialIndex,
+        thermoMaterialIndex,
         updatedTemperature,
         updatedSolidFraction,
         updatedMaterialIndex,
@@ -150,5 +151,6 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
     cellState.doubleSingleLow.x = enthalpyLow;
     cellState.doubleSingleLow.y = radiatedLow;
     cellState.doubleSingleLow.z = solarLow;
+    cellState.doubleSingleLow.w = float(thermoMaterialIndex);
     planetCellStates[cellIndex] = cellState;
 }

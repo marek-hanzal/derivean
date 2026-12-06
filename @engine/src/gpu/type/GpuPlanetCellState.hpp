@@ -28,7 +28,7 @@ struct GpuPlanetCellState {
     float depthTemperatureProductLow = 0.0f;
     float cumulativeRadiatedDepthTemperatureLow = 0.0f;
     float cumulativeAbsorbedSolarDepthTemperatureLow = 0.0f;
-    float reservedLowPadding1 = 0.0f;
+    float thermodynamicMaterialIndex = -1.0f; // Retained thermodynamic parent slot (<0 = infer from gpuMaterialIndex, #89)
 };
 static_assert(sizeof(GpuPlanetCellState) == 80U, "GpuPlanetCellState must be 5 x float4 (80 bytes)");
 

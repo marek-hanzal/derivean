@@ -340,7 +340,7 @@ void dispatchSurfaceShift(
     shiftUniforms.planetFallbackThermodynamics = glm::vec4{
         static_cast<float>(fallbackSpecificEnthalpy),
         static_cast<float>(fallbackEquilibrium.solidFraction),
-        0.0f,
+        static_cast<float>(fallbackMaterialSlot),
         0.0f,
     };
     const std::uint32_t nextSurfaceIndex = 1U - resources.activeSurfaceBufferIndex;

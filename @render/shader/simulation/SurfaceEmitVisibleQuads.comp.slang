@@ -1,14 +1,17 @@
+// Cohesive GPU surface frustum-culling, translated fine-footprint seam clipping, and indirect quad emission shader (315 lines).
 struct SurfaceCellState {
     float4 depthMomentumTemperature;
     float4 enthalpyAndRates;
     float4 substrateAndMaterial;
+    float4 precisionAndThermodynamics;
 };
 
 // Compact 32-byte GPU render quad emitted exclusively for frustum-visible, exposed faces.
-// boundsAndPackedFaceMaterial.w packs (faceSlot + gpuMaterialIndex * 8.0) losslessly in FP32.
+// boundsAndExtents stores (minEast, minWorldSouth, extentEast, extentSouth) for exact seam clipping (#88).
+// heightsThermalMeta.w packs ((materialIndex << 11) | (faceSlot << 8) | aoByte) losslessly in FP32 (18 bits).
 struct SurfaceRenderQuad {
-    float4 boundsAndPackedFaceMaterial;
-    float4 heightsThermalOcclusion;
+    float4 boundsAndExtents;
+    float4 heightsThermalMeta;
 };
 
 struct SurfaceCullUniforms {
@@ -78,7 +81,13 @@ float computeQuantizedCurvedHeight(
     return quantizedOffset - computeCurvatureDropMeters(centerEastMeters, centerNorthMeters, planetRadiusMeters);
 }
 
+float packFaceMaterialOcclusion(uint materialIndex, uint faceSlot, float ambientOcclusion) {
+    const uint aoByte = uint(clamp(round(ambientOcclusion * 255.0), 0.0, 255.0));
+    return float((materialIndex << 11u) | ((faceSlot & 7u) << 8u) | aoByte);
+}
+
 // GPU-driven frustum + back-face + exposed-riser culling across all 1,048,576 columns (Gribb & Hartmann 2001).
+// Clips coarse cells against the actual translated finer domain footprint so walking reanchors never open holes (#88).
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
@@ -86,10 +95,6 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
     const uint northCell = dispatchThreadIdentifier.y;
     const uint domainIndex = dispatchThreadIdentifier.z;
     if (eastCell >= kDomainDimension || northCell >= kDomainDimension || domainIndex >= 4u) {
-        return;
-    }
-
-    if (domainIndex > 0u && eastCell >= 224u && eastCell < 288u && northCell >= 224u && northCell < 288u) {
         return;
     }
 
@@ -108,6 +113,75 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
     const float maximumNorthMeters = minimumNorthMeters + cellSpacingMeters;
     const float minimumWorldSouthMeters = -maximumNorthMeters;
     const float maximumWorldSouthMeters = -minimumNorthMeters;
+
+    const float clipEpsilon = 1.0e-5;
+    float4 visiblePieces[4];
+    uint pieceCount = 0u;
+
+    if (domainIndex == 0u) {
+        visiblePieces[0] = float4(minimumEastMeters, minimumWorldSouthMeters, cellSpacingMeters, cellSpacingMeters);
+        pieceCount = 1u;
+    } else {
+        const uint fineDomain = domainIndex - 1u;
+        const float fineHalfSpan = 256.0 * uniforms.domainSpacingsMeters[fineDomain];
+        const float fineMinEast = -fineHalfSpan - uniforms.domainRemainderEastMeters[fineDomain];
+        const float fineMaxEast = fineHalfSpan - uniforms.domainRemainderEastMeters[fineDomain];
+        const float fineMinNorth = -fineHalfSpan - uniforms.domainRemainderNorthMeters[fineDomain];
+        const float fineMaxNorth = fineHalfSpan - uniforms.domainRemainderNorthMeters[fineDomain];
+        const float fineMinWorldSouth = -fineMaxNorth;
+        const float fineMaxWorldSouth = -fineMinNorth;
+
+        const float overlapMinEast = max(minimumEastMeters, fineMinEast);
+        const float overlapMaxEast = min(maximumEastMeters, fineMaxEast);
+        const float overlapMinSouth = max(minimumWorldSouthMeters, fineMinWorldSouth);
+        const float overlapMaxSouth = min(maximumWorldSouthMeters, fineMaxWorldSouth);
+
+        if (overlapMinEast >= overlapMaxEast - clipEpsilon || overlapMinSouth >= overlapMaxSouth - clipEpsilon) {
+            visiblePieces[0] = float4(minimumEastMeters, minimumWorldSouthMeters, cellSpacingMeters, cellSpacingMeters);
+            pieceCount = 1u;
+        } else if (overlapMinEast <= minimumEastMeters + clipEpsilon &&
+                   overlapMaxEast >= maximumEastMeters - clipEpsilon &&
+                   overlapMinSouth <= minimumWorldSouthMeters + clipEpsilon &&
+                   overlapMaxSouth >= maximumWorldSouthMeters - clipEpsilon) {
+            return;
+        } else {
+            if (overlapMinEast > minimumEastMeters + clipEpsilon) {
+                visiblePieces[pieceCount++] = float4(
+                    minimumEastMeters,
+                    minimumWorldSouthMeters,
+                    overlapMinEast - minimumEastMeters,
+                    maximumWorldSouthMeters - minimumWorldSouthMeters
+                );
+            }
+            if (maximumEastMeters > overlapMaxEast + clipEpsilon) {
+                visiblePieces[pieceCount++] = float4(
+                    overlapMaxEast,
+                    minimumWorldSouthMeters,
+                    maximumEastMeters - overlapMaxEast,
+                    maximumWorldSouthMeters - minimumWorldSouthMeters
+                );
+            }
+            if (overlapMinSouth > minimumWorldSouthMeters + clipEpsilon) {
+                visiblePieces[pieceCount++] = float4(
+                    overlapMinEast,
+                    minimumWorldSouthMeters,
+                    overlapMaxEast - overlapMinEast,
+                    overlapMinSouth - minimumWorldSouthMeters
+                );
+            }
+            if (maximumWorldSouthMeters > overlapMaxSouth + clipEpsilon) {
+                visiblePieces[pieceCount++] = float4(
+                    overlapMinEast,
+                    overlapMaxSouth,
+                    overlapMaxEast - overlapMinEast,
+                    maximumWorldSouthMeters - overlapMaxSouth
+                );
+            }
+            if (pieceCount == 0u) {
+                return;
+            }
+        }
+    }
 
     const float centerEastMeters = minimumEastMeters + 0.5 * cellSpacingMeters;
     const float centerNorthMeters = minimumNorthMeters + 0.5 * cellSpacingMeters;
@@ -151,8 +225,17 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
     const bool emitNorthWall = (surfaceElevationMeters > northNeighborHeight + 1.0e-4) && (cameraPosition.z < minimumWorldSouthMeters);
     const bool emitSouthWall = (surfaceElevationMeters > southNeighborHeight + 1.0e-4) && (cameraPosition.z > maximumWorldSouthMeters);
 
-    const uint emittedQuadCount =
-        1u + (emitEastWall ? 1u : 0u) + (emitWestWall ? 1u : 0u) + (emitNorthWall ? 1u : 0u) + (emitSouthWall ? 1u : 0u);
+    uint emittedQuadCount = 0u;
+    for (uint pieceIndex = 0u; pieceIndex < pieceCount; ++pieceIndex) {
+        const float4 piece = visiblePieces[pieceIndex];
+        const float pieceMaxEast = piece.x + piece.z;
+        const float pieceMaxSouth = piece.y + piece.w;
+        emittedQuadCount += 1u;
+        if (emitEastWall && pieceMaxEast >= maximumEastMeters - clipEpsilon) emittedQuadCount += 1u;
+        if (emitWestWall && piece.x <= minimumEastMeters + clipEpsilon) emittedQuadCount += 1u;
+        if (emitNorthWall && piece.y <= minimumWorldSouthMeters + clipEpsilon) emittedQuadCount += 1u;
+        if (emitSouthWall && pieceMaxSouth >= maximumWorldSouthMeters - clipEpsilon) emittedQuadCount += 1u;
+    }
 
     uint baseVertexOffset = 0u;
     InterlockedAdd(indirectDrawCommandWords[0], emittedQuadCount * 6u, baseVertexOffset);
@@ -161,40 +244,72 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
         return;
     }
 
-    const float packedMaterialBase = floor(gpuMaterialIndex + 0.5) * 8.0;
+    const uint materialIndex = min(uint(gpuMaterialIndex + 0.5), 127u);
     const float raisedNeighborCount =
         (eastNeighborHeight > surfaceElevationMeters + 0.002 ? 1.0 : 0.0) +
         (westNeighborHeight > surfaceElevationMeters + 0.002 ? 1.0 : 0.0) +
         (northNeighborHeight > surfaceElevationMeters + 0.002 ? 1.0 : 0.0) +
         (southNeighborHeight > surfaceElevationMeters + 0.002 ? 1.0 : 0.0);
+    const float topAo = 1.0 - 0.08 * raisedNeighborCount;
 
-    SurfaceRenderQuad topQuad;
-    topQuad.boundsAndPackedFaceMaterial = float4(minimumEastMeters, minimumWorldSouthMeters, cellSpacingMeters, packedMaterialBase + 0.0);
-    topQuad.heightsThermalOcclusion = float4(surfaceElevationMeters, surfaceElevationMeters, temperatureKelvin, 1.0 - 0.08 * raisedNeighborCount);
-    visibleQuads[writeQuadIndex++] = topQuad;
+    for (uint pieceIndex = 0u; pieceIndex < pieceCount; ++pieceIndex) {
+        const float4 piece = visiblePieces[pieceIndex];
+        const float pieceMaxEast = piece.x + piece.z;
+        const float pieceMaxSouth = piece.y + piece.w;
 
-    if (emitEastWall) {
-        SurfaceRenderQuad sideQuad;
-        sideQuad.boundsAndPackedFaceMaterial = float4(minimumEastMeters, minimumWorldSouthMeters, cellSpacingMeters, packedMaterialBase + 1.0);
-        sideQuad.heightsThermalOcclusion = float4(eastNeighborHeight, surfaceElevationMeters, temperatureKelvin, 0.94);
-        visibleQuads[writeQuadIndex++] = sideQuad;
-    }
-    if (emitWestWall) {
-        SurfaceRenderQuad sideQuad;
-        sideQuad.boundsAndPackedFaceMaterial = float4(minimumEastMeters, minimumWorldSouthMeters, cellSpacingMeters, packedMaterialBase + 2.0);
-        sideQuad.heightsThermalOcclusion = float4(westNeighborHeight, surfaceElevationMeters, temperatureKelvin, 0.92);
-        visibleQuads[writeQuadIndex++] = sideQuad;
-    }
-    if (emitNorthWall) {
-        SurfaceRenderQuad sideQuad;
-        sideQuad.boundsAndPackedFaceMaterial = float4(minimumEastMeters, minimumWorldSouthMeters, cellSpacingMeters, packedMaterialBase + 3.0);
-        sideQuad.heightsThermalOcclusion = float4(northNeighborHeight, surfaceElevationMeters, temperatureKelvin, 0.93);
-        visibleQuads[writeQuadIndex++] = sideQuad;
-    }
-    if (emitSouthWall) {
-        SurfaceRenderQuad sideQuad;
-        sideQuad.boundsAndPackedFaceMaterial = float4(minimumEastMeters, minimumWorldSouthMeters, cellSpacingMeters, packedMaterialBase + 4.0);
-        sideQuad.heightsThermalOcclusion = float4(southNeighborHeight, surfaceElevationMeters, temperatureKelvin, 0.95);
-        visibleQuads[writeQuadIndex++] = sideQuad;
+        SurfaceRenderQuad topQuad;
+        topQuad.boundsAndExtents = piece;
+        topQuad.heightsThermalMeta = float4(
+            surfaceElevationMeters,
+            surfaceElevationMeters,
+            temperatureKelvin,
+            packFaceMaterialOcclusion(materialIndex, 0u, topAo)
+        );
+        visibleQuads[writeQuadIndex++] = topQuad;
+
+        if (emitEastWall && pieceMaxEast >= maximumEastMeters - clipEpsilon) {
+            SurfaceRenderQuad sideQuad;
+            sideQuad.boundsAndExtents = piece;
+            sideQuad.heightsThermalMeta = float4(
+                eastNeighborHeight,
+                surfaceElevationMeters,
+                temperatureKelvin,
+                packFaceMaterialOcclusion(materialIndex, 1u, 0.94)
+            );
+            visibleQuads[writeQuadIndex++] = sideQuad;
+        }
+        if (emitWestWall && piece.x <= minimumEastMeters + clipEpsilon) {
+            SurfaceRenderQuad sideQuad;
+            sideQuad.boundsAndExtents = piece;
+            sideQuad.heightsThermalMeta = float4(
+                westNeighborHeight,
+                surfaceElevationMeters,
+                temperatureKelvin,
+                packFaceMaterialOcclusion(materialIndex, 2u, 0.92)
+            );
+            visibleQuads[writeQuadIndex++] = sideQuad;
+        }
+        if (emitNorthWall && piece.y <= minimumWorldSouthMeters + clipEpsilon) {
+            SurfaceRenderQuad sideQuad;
+            sideQuad.boundsAndExtents = piece;
+            sideQuad.heightsThermalMeta = float4(
+                northNeighborHeight,
+                surfaceElevationMeters,
+                temperatureKelvin,
+                packFaceMaterialOcclusion(materialIndex, 3u, 0.93)
+            );
+            visibleQuads[writeQuadIndex++] = sideQuad;
+        }
+        if (emitSouthWall && pieceMaxSouth >= maximumWorldSouthMeters - clipEpsilon) {
+            SurfaceRenderQuad sideQuad;
+            sideQuad.boundsAndExtents = piece;
+            sideQuad.heightsThermalMeta = float4(
+                southNeighborHeight,
+                surfaceElevationMeters,
+                temperatureKelvin,
+                packFaceMaterialOcclusion(materialIndex, 4u, 0.95)
+            );
+            visibleQuads[writeQuadIndex++] = sideQuad;
+        }
     }
 }

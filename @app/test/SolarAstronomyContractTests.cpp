@@ -175,6 +175,70 @@ bool verifySolarAstronomyAndCoriolis79(const render::device::GraphicsDevice& gra
         }
     }
 
+    // 3. GPU octant right-ascension day/night boundary check (#82):
+    //    At t = orbitalPeriodSeconds / 8 with default 23.4393 deg obliquity, zero Voronoi cells may disagree
+    //    on day/night sign vs the tilted-orbit right-ascension solar vector.
+    {
+        engine::world::SimulationWorldState octantWorld = engine::world::createInitialSimulationWorld(42ULL);
+        const double stepSeconds = 0.016;
+        const double midpointSeconds = octantWorld.planetConfiguration.astronomyConfiguration.orbitalPeriodSeconds * 0.125;
+        octantWorld.elapsedSimulationSeconds = midpointSeconds - 0.5 * stepSeconds;
+        octantWorld.initialPlanetState.elapsedTimeSeconds = octantWorld.elapsedSimulationSeconds;
+        octantWorld.currentPlanetState.elapsedTimeSeconds = octantWorld.elapsedSimulationSeconds;
+
+        render::simulation::GpuSimulationEngine octantEngine;
+        if (!octantEngine.initialize(graphicsDevice, octantWorld)) {
+            return false;
+        }
+        {
+            const double dt = engine::world::consumeFrameSimulationDeltaSeconds(octantWorld, stepSeconds);
+            SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
+            octantEngine.dispatchFrameSimulation(
+                cmd, octantWorld, dt, glm::vec3{0.0f, 2.0f, 0.0f}, glm::vec3{0.0f, -1.0f, 0.0f}, false
+            );
+            SDL_SubmitGPUCommandBuffer(cmd);
+            SDL_WaitForGPUIdle(graphicsDevice.deviceHandle());
+        }
+        const bool synced = octantEngine.syncCurrentPlanetStateBlocking(octantWorld);
+        octantEngine.shutdown();
+        if (!synced) {
+            return false;
+        }
+
+        const auto& orbit = octantWorld.planetConfiguration.astronomyConfiguration;
+        const auto expectedAstronomy = astronomy::evaluatePlanetaryAstronomy(orbit, midpointSeconds);
+        const double expectedLambda = orbit.initialOrbitalLongitudeRadians +
+            (2.0 * 3.14159265358979323846 / orbit.orbitalPeriodSeconds) * midpointSeconds;
+        const double expectedDecl = std::asin(std::sin(orbit.axialObliquityRadians) * std::sin(expectedLambda));
+        const double expectedRA = std::atan2(
+            std::cos(orbit.axialObliquityRadians) * std::sin(expectedLambda), std::cos(expectedLambda)
+        );
+        const double expectedSubsolarWest =
+            orbit.initialSpinPhaseRadians + expectedAstronomy.integratedSpinAngleRadians - expectedRA;
+        const math::Vector3Double referenceSun = math::normalizeVector(math::Vector3Double{
+            std::cos(expectedDecl) * std::cos(expectedSubsolarWest),
+            std::sin(expectedDecl),
+            std::cos(expectedDecl) * std::sin(expectedSubsolarWest),
+        });
+
+        std::uint32_t mismatchedDayNightCells = 0U;
+        for (std::uint32_t cellIndex = 0U; cellIndex < octantWorld.planetGrid.totalCellCount; ++cellIndex) {
+            const double cosZenith = math::computeDotProduct(octantWorld.planetGrid.cellDirections[cellIndex], referenceSun);
+            const double gpuShortwave = octantWorld.currentPlanetState.incomingShortwaveFluxWattsPerSquareMeter[cellIndex];
+            if ((cosZenith > 1.0e-4 && gpuShortwave <= 0.0) || (cosZenith < -1.0e-4 && gpuShortwave > 0.0)) {
+                ++mismatchedDayNightCells;
+            }
+        }
+        if (mismatchedDayNightCells > 0U) {
+            std::fprintf(
+                stderr,
+                "[test-gpu] FAILED (#82 GPU octant terminator): %u cells disagreed on day/night side\n",
+                mismatchedDayNightCells
+            );
+            return false;
+        }
+    }
+
     return true;
 }
 

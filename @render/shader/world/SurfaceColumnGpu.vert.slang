@@ -7,8 +7,8 @@ struct SurfaceVertexUniforms {
 };
 
 struct SurfaceRenderQuad {
-    float4 boundsAndPackedFaceMaterial;
-    float4 heightsThermalOcclusion;
+    float4 boundsAndExtents;
+    float4 heightsThermalMeta;
 };
 
 #ifdef DERIVEAN_DXIL
@@ -47,19 +47,17 @@ VertexOutput vsMain(uint vertexIdentifier : SV_VertexID) {
     }
 
     const SurfaceRenderQuad quad = visibleQuads[quadIndex];
-    const float minimumEastMeters = quad.boundsAndPackedFaceMaterial.x;
-    const float minimumWorldSouthMeters = quad.boundsAndPackedFaceMaterial.y;
-    const float cellSpacingMeters = quad.boundsAndPackedFaceMaterial.z;
-    const uint packedFaceAndMaterial = uint(quad.boundsAndPackedFaceMaterial.w + 0.5);
-    const uint faceSlot = packedFaceAndMaterial & 7u;
-    const float materialTableIndex = float(packedFaceAndMaterial >> 3u);
-
-    const float maximumEastMeters = minimumEastMeters + cellSpacingMeters;
-    const float maximumWorldSouthMeters = minimumWorldSouthMeters + cellSpacingMeters;
-    const float bottomHeightMeters = quad.heightsThermalOcclusion.x;
-    const float topHeightMeters = quad.heightsThermalOcclusion.y;
-    const float temperatureKelvin = quad.heightsThermalOcclusion.z;
-    const float topAmbientOcclusion = quad.heightsThermalOcclusion.w;
+    const float minimumEastMeters = quad.boundsAndExtents.x;
+    const float minimumWorldSouthMeters = quad.boundsAndExtents.y;
+    const float maximumEastMeters = minimumEastMeters + quad.boundsAndExtents.z;
+    const float maximumWorldSouthMeters = minimumWorldSouthMeters + quad.boundsAndExtents.w;
+    const float bottomHeightMeters = quad.heightsThermalMeta.x;
+    const float topHeightMeters = quad.heightsThermalMeta.y;
+    const float temperatureKelvin = quad.heightsThermalMeta.z;
+    const uint packedMeta = uint(quad.heightsThermalMeta.w + 0.5);
+    const float topAmbientOcclusion = float(packedMeta & 255u) / 255.0;
+    const uint faceSlot = (packedMeta >> 8u) & 7u;
+    const float materialTableIndex = float(packedMeta >> 11u);
 
     static const uint kQuadCornerLookup[6] = {0u, 1u, 2u, 0u, 2u, 3u};
     const uint cornerIndex = kQuadCornerLookup[cornerVertexInQuad];

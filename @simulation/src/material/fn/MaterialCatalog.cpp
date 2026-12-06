@@ -272,7 +272,7 @@ MaterialProperties getMaterialProperties(MaterialIdentifier materialIdentifier) 
             ? kBaseMaterialCatalog[baseIndex]
             : kBaseMaterialCatalog[static_cast<std::size_t>(MaterialIdentifier::SilicateMagma)];
 
-    if (isMoltenMaterial(materialIdentifier) && materialIdentifier != MaterialIdentifier::SilicateMagma) {
+    if (isMoltenMaterial(materialIdentifier) && extractBaseMaterial(materialIdentifier) != MaterialIdentifier::SilicateMagma) {
         // Molten rock preserves its parent lithology's chemistry and VFT viscosity constants while
         // switching to liquid silicate melt density (~12% melt expansion) and zero yield strength.
         properties.phase = MaterialPhase::Liquid;

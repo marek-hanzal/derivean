@@ -58,9 +58,15 @@ bool verifyBudgetedReplayFrameTime74(
     const render::device::GraphicsDevice& graphicsDevice
 );
 
-// Verifies Slice 3 (#79): GPU Faint Young Sun insolation, continuous tidal spin-down, axial obliquity
-// polar caps on a sunlit Water world, 48-bit E_thermal + E_radiated - E_solar == E_0 conservation, and Coriolis.
+// Verifies Slice 3 (#79 & #82): GPU Faint Young Sun insolation, continuous tidal spin-down, axial obliquity
+// polar caps on a sunlit Water world, right-ascension terminator alignment, 48-bit conservation, and Coriolis.
 bool verifySolarAstronomyAndCoriolis79(
+    const render::device::GraphicsDevice& graphicsDevice
+);
+
+// Verifies #88 (zero holes at surface resolution seams after walking reanchors), #89 (SilicateMagma
+// thermodynamic identity preserved through lockup), and #90 (physical Domain 3 boundary without 32 km wrap).
+bool verifySurfaceSeamsMaterialIdentityAndBoundary88To90(
     const render::device::GraphicsDevice& graphicsDevice
 );
 

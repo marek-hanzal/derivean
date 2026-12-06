@@ -5,6 +5,7 @@ struct SurfaceCellState {
     float4 depthMomentumTemperature;
     float4 enthalpyAndRates;
     float4 substrateAndMaterial;
+    float4 precisionAndThermodynamics;
 };
 
 struct CouplingUniforms {
@@ -63,8 +64,9 @@ float constrainScaleToExteriorFaceCell(
         return 0.0;
     }
     const uint faceMatSlot = min(uint(faceCell.substrateAndMaterial.y + 0.5), 127u);
-    const GpuMaterialParameters faceMat =
-        materialTable[resolveThermodynamicMaterialIndex(faceMatSlot, materialTable)];
+    const GpuMaterialParameters faceMat = materialTable[
+        resolveStoredThermodynamicMaterialIndex(faceCell.precisionAndThermodynamics.z, faceMatSlot, materialTable)
+    ];
     const float faceMinTheta = computeMinimumSpecificEnthalpyEquivalentKelvin(faceMat);
     const float faceMaxTheta = computeMaximumSpecificEnthalpyEquivalentKelvin(faceMat);
 
@@ -264,8 +266,10 @@ void csMain(
                         const float updatedSpecificEnthalpy = updatedEnthalpy / max(updatedDepthMeters, 1.0e-3);
 
                         const uint fineMatIndex = min(uint(fineState.substrateAndMaterial.y + 0.5), 127u);
-                        const GpuMaterialParameters fineMaterial =
-                            materialTable[resolveThermodynamicMaterialIndex(fineMatIndex, materialTable)];
+                        const uint fineThermoIndex = resolveStoredThermodynamicMaterialIndex(
+                            fineState.precisionAndThermodynamics.z, fineMatIndex, materialTable
+                        );
+                        const GpuMaterialParameters fineMaterial = materialTable[fineThermoIndex];
                         float equilibratedTemperature = updatedSpecificEnthalpy;
                         float equilibratedSolidFraction = fineState.enthalpyAndRates.w;
                         uint equilibratedMatIndex = fineMatIndex;
@@ -273,7 +277,7 @@ void csMain(
                         equilibratePhaseFromEnthalpy(
                             updatedSpecificEnthalpy,
                             fineMaterial,
-                            fineMatIndex,
+                            fineThermoIndex,
                             equilibratedTemperature,
                             equilibratedSolidFraction,
                             equilibratedMatIndex,
@@ -295,6 +299,8 @@ void csMain(
                         fineState.enthalpyAndRates.x = updatedEnthalpy;
                         fineState.enthalpyAndRates.w = equilibratedSolidFraction;
                         fineState.substrateAndMaterial.y = float(equilibratedMatIndex);
+                        fineState.precisionAndThermodynamics.x = 0.0;
+                        fineState.precisionAndThermodynamics.z = float(fineThermoIndex);
                         surfaceStates[fineFlatIndex] = fineState;
 
                         localDeltaVolumeCubicMeters = (updatedDepthMeters - previousDepthMeters) * cellArea;
@@ -377,6 +383,7 @@ void csMain(
             );
             coarseState.enthalpyAndRates.x = updatedCoarseEnthalpy;
             coarseState.enthalpyAndRates.w = updatedCoarseSolidFraction;
+            coarseState.precisionAndThermodynamics.x = 0.0;
             surfaceStates[coarseFlatIndex] = coarseState;
 
             localDeltaVolumeCubicMeters = (updatedCoarseDepth - previousDepthMeters) * cellArea;

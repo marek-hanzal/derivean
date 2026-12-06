@@ -28,7 +28,7 @@ uint resolveThermodynamicMaterialIndex(
     }
     const uint baseIndex = currentMaterialIndex & 63u;
     if (baseIndex == kSilicateMagmaMaterialIndex) {
-        return kSilicateMagmaMaterialIndex;
+        return kSilicateMagmaMaterialIndex | 64u;
     }
     const GpuMaterialParameters baseMaterial = materialTable[baseIndex];
     const uint baseRheology = uint(baseMaterial.rheologyParameters.x + 0.5);
@@ -37,6 +37,20 @@ uint resolveThermodynamicMaterialIndex(
         return baseIndex | 64u;
     }
     return currentMaterialIndex;
+}
+
+// Prefers an explicitly retained per-cell thermodynamic parent slot when populated (>= 0), falling back
+// to inference from the visible/rheological slot for legacy or zero-initialized fixtures (#89).
+uint resolveStoredThermodynamicMaterialIndex(
+    float storedThermodynamicMaterialIndex,
+    uint currentMaterialIndex,
+    StructuredBuffer<GpuMaterialParameters> materialTable
+) {
+    if (storedThermodynamicMaterialIndex >= 0.0) {
+        const uint storedSlot = min(uint(storedThermodynamicMaterialIndex + 0.5), 127u);
+        return resolveThermodynamicMaterialIndex(storedSlot, materialTable);
+    }
+    return resolveThermodynamicMaterialIndex(currentMaterialIndex, materialTable);
 }
 
 float computeLatentTemperatureEquivalentKelvin(GpuMaterialParameters material) {
@@ -130,7 +144,7 @@ void equilibratePhaseFromEnthalpy(
     if (baseIndex == kWaterMaterialIndex || baseIndex == kIceMaterialIndex) {
         updatedMaterialIndexOut = isRheologicallyLockedOut ? kIceMaterialIndex : kWaterMaterialIndex;
     } else if (baseIndex == kSilicateMagmaMaterialIndex) {
-        updatedMaterialIndexOut = isRheologicallyLockedOut ? kBasaltMaterialIndex : kSilicateMagmaMaterialIndex;
+        updatedMaterialIndexOut = isRheologicallyLockedOut ? kBasaltMaterialIndex : (kSilicateMagmaMaterialIndex | 64u);
     } else if (currentMaterialIndex >= 64u || rheologyModel == 1u || rheologyModel == 3u) {
         updatedMaterialIndexOut = isRheologicallyLockedOut ? baseIndex : (baseIndex | 64u);
     } else {

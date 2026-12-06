@@ -236,6 +236,57 @@ int runPlanetaryAstronomyAndCoriolisTests() {
         );
     }
 
+    // 6. Right ascension & octant day/night terminator geometry (#82):
+    //    At t = orbitalPeriodSeconds / 8 (lambda = 45 deg, obliquity = 23.4393 deg), right ascension is
+    //    atan2(cos(eps)*sin(45), cos(45)) = 42.535822 deg (2.464 deg less than lambda), placing equatorial
+    //    124.916941 deg E at solar altitude +1.182341 deg (daylight), while zero obliquity removes the offset.
+    {
+        const astronomy::PlanetaryOrbitConfiguration orbit{};
+        const double octantTimeSeconds = orbit.orbitalPeriodSeconds * 0.125;
+        const astronomy::PlanetaryAstronomyState octantState =
+            astronomy::evaluatePlanetaryAstronomy(orbit, octantTimeSeconds);
+
+        const double expectedLambda = std::numbers::pi * 0.25;
+        const double expectedDeclination =
+            std::asin(std::sin(orbit.axialObliquityRadians) * std::sin(expectedLambda));
+        const double expectedRightAscension =
+            std::atan2(std::cos(orbit.axialObliquityRadians) * std::sin(expectedLambda), std::cos(expectedLambda));
+        const double expectedSubsolarWest =
+            orbit.initialSpinPhaseRadians + octantState.integratedSpinAngleRadians - expectedRightAscension;
+        const math::Vector3Double expectedSun = math::normalizeVector(math::Vector3Double{
+            std::cos(expectedDeclination) * std::cos(expectedSubsolarWest),
+            std::sin(expectedDeclination),
+            std::cos(expectedDeclination) * std::sin(expectedSubsolarWest),
+        });
+        const double angularErrorRad =
+            std::acos(std::clamp(math::computeDotProduct(octantState.sunDirectionUnit, expectedSun), -1.0, 1.0));
+
+        // Equatorial normal at 124.916941 deg E (east = -Z in planet frame => lonE = atan2(-z, x)):
+        const double probeLonEastRad = 124.916941 * (std::numbers::pi / 180.0);
+        const math::Vector3Double equatorialProbe{std::cos(probeLonEastRad), 0.0, -std::sin(probeLonEastRad)};
+        const double solarAltitudeDeg =
+            std::asin(std::clamp(math::computeDotProduct(equatorialProbe, octantState.sunDirectionUnit), -1.0, 1.0)) *
+            (180.0 / std::numbers::pi);
+
+        astronomy::PlanetaryOrbitConfiguration zeroTiltOrbit = orbit;
+        zeroTiltOrbit.axialObliquityRadians = 0.0;
+        const astronomy::PlanetaryAstronomyState zeroTiltState =
+            astronomy::evaluatePlanetaryAstronomy(zeroTiltOrbit, octantTimeSeconds);
+        const double zeroTiltSubsolarWest =
+            zeroTiltOrbit.initialSpinPhaseRadians + zeroTiltState.integratedSpinAngleRadians - expectedLambda;
+        const math::Vector3Double expectedZeroTiltSun{std::cos(zeroTiltSubsolarWest), 0.0, std::sin(zeroTiltSubsolarWest)};
+        const double zeroTiltErrorRad =
+            std::acos(std::clamp(math::computeDotProduct(zeroTiltState.sunDirectionUnit, expectedZeroTiltSun), -1.0, 1.0));
+
+        failures += checkAstronomyCondition(
+            angularErrorRad < 1.0e-12 &&
+                std::abs(octantState.solarDeclinationRadians - expectedDeclination) < 1.0e-12 &&
+                solarAltitudeDeg > 1.15 && solarAltitudeDeg < 1.22 &&
+                zeroTiltErrorRad < 1.0e-12,
+            "#82: Tilted-orbit right ascension places octant subsolar longitude & 124.917E horizon crossing accurately"
+        );
+    }
+
     return failures;
 }
 

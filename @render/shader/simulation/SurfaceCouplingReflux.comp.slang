@@ -2,9 +2,10 @@
 #include "simulation/PhaseEquilibriumCommon.slang"
 
 struct SurfaceCellState {
-    float4 depthMomentumTemperature; // x = fluidDepth, y = momentumEast, z = momentumNorth, w = temperatureKelvin
-    float4 enthalpyAndRates;         // x = depth*T, y = dh/dt, z = dT/dt, w = solidFraction
-    float4 substrateAndMaterial;     // x = bedrockElevation, y = gpuMaterialIndex, z = poreMoisture, w = cumulativeRadiatedDepthT
+    float4 depthMomentumTemperature;   // x = fluidDepth, y = momentumEast, z = momentumNorth, w = temperatureKelvin
+    float4 enthalpyAndRates;           // x = depth*T (high), y = dh/dt, z = dT/dt, w = solidFraction
+    float4 substrateAndMaterial;       // x = bedrockElevation, y = gpuMaterialIndex, z = poreMoisture, w = cumulativeRadiatedDepthT (high)
+    float4 precisionAndThermodynamics; // x = depth*T (low), y = cumulativeRadiated (low), z = thermoMaterialIndex, w = thermalColumnDepthMeters
 };
 
 struct CouplingRefluxUniforms {
@@ -195,8 +196,9 @@ void csMain(uint3 localThreadIdentifier : SV_GroupThreadID) {
             previousDepth + (targetCoarseDeltaVolume * normalizedVolumeWeight) / coarseCellArea
         );
         const uint currentMaterialIndex = min(uint(coarseState.substrateAndMaterial.y + 0.5), 127u);
-        const GpuMaterialParameters material =
-            materialTable[resolveThermodynamicMaterialIndex(currentMaterialIndex, materialTable)];
+        const GpuMaterialParameters material = materialTable[
+            resolveStoredThermodynamicMaterialIndex(coarseState.precisionAndThermodynamics.z, currentMaterialIndex, materialTable)
+        ];
         const float minColumnEnthalpy = updatedDepth * computeMinimumSpecificEnthalpyEquivalentKelvin(material);
         const float maxColumnEnthalpy = updatedDepth * computeMaximumSpecificEnthalpyEquivalentKelvin(material);
         const float previousEnthalpy = coarseState.enthalpyAndRates.x;
@@ -243,7 +245,9 @@ void csMain(uint3 localThreadIdentifier : SV_GroupThreadID) {
             continue;
         }
         const uint currentMaterialIndex = min(uint(coarseState.substrateAndMaterial.y + 0.5), 127u);
-        const uint thermoMaterialIndex = resolveThermodynamicMaterialIndex(currentMaterialIndex, materialTable);
+        const uint thermoMaterialIndex = resolveStoredThermodynamicMaterialIndex(
+            coarseState.precisionAndThermodynamics.z, currentMaterialIndex, materialTable
+        );
         const GpuMaterialParameters material = materialTable[thermoMaterialIndex];
 
         const float previousDepth = coarseState.depthMomentumTemperature.x;
@@ -298,7 +302,7 @@ void csMain(uint3 localThreadIdentifier : SV_GroupThreadID) {
         equilibratePhaseFromEnthalpy(
             clampedSpecificEnthalpy,
             material,
-            currentMaterialIndex,
+            thermoMaterialIndex,
             updatedTemperature,
             updatedSolidFraction,
             updatedMaterialIndex,
@@ -316,6 +320,8 @@ void csMain(uint3 localThreadIdentifier : SV_GroupThreadID) {
         coarseState.enthalpyAndRates.x = conservedEnthalpy;
         coarseState.enthalpyAndRates.w = updatedSolidFraction;
         coarseState.substrateAndMaterial.y = float(updatedMaterialIndex);
+        coarseState.precisionAndThermodynamics.x = 0.0;
+        coarseState.precisionAndThermodynamics.z = float(thermoMaterialIndex);
         surfaceStates[flatIndex] = coarseState;
 
         localCoarseDeltaVolume += (updatedDepth - previousDepth) * coarseCellArea;

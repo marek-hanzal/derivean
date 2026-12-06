@@ -72,7 +72,8 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
     const PlanetCellTopology topology = planetTopologies[cellIndex];
     const PlanetCellState currentState = planetCellStatesInput[cellIndex];
     const uint currentMaterialIndex = min(uint(currentState.substrateAndMaterial.z + 0.5), 127u);
-    const uint thermoMaterialIndex = resolveThermodynamicMaterialIndex(currentMaterialIndex, materialTable);
+    const uint thermoMaterialIndex =
+        resolveStoredThermodynamicMaterialIndex(currentState.doubleSingleLow.w, currentMaterialIndex, materialTable);
     const GpuMaterialParameters material = materialTable[thermoMaterialIndex];
 
     const uint edgeIndices[6] = {
@@ -197,7 +198,7 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
     equilibratePhaseFromEnthalpy(
         updatedSpecificEnthalpy,
         material,
-        currentMaterialIndex,
+        thermoMaterialIndex,
         updatedTemperature,
         updatedSolidFraction,
         updatedMaterialIndex,
@@ -263,7 +264,7 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
         conservedEnthalpyLow,
         cumulativeRadiatedLow,
         cumulativeSolarLow,
-        0.0
+        float(thermoMaterialIndex)
     );
     planetCellStatesOutput[cellIndex] = outputState;
 }

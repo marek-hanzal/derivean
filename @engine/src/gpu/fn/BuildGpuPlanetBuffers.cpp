@@ -83,6 +83,8 @@ std::vector<GpuPlanetCellState> buildGpuPlanetInitialCellStates(
                 : planetState.primaryFluidMaterial;
         const float gpuMaterialIndex =
             static_cast<float>(simulation::material::computeGpuMaterialTableIndex(cellMaterial));
+        const float thermodynamicMaterialIndex =
+            static_cast<float>(simulation::material::computeGpuMaterialTableIndex(planetState.primaryFluidMaterial));
         const float cellSolidFraction =
             (cellIndex < planetState.solidFraction.size())
                 ? static_cast<float>(planetState.solidFraction[cellIndex])
@@ -132,7 +134,7 @@ std::vector<GpuPlanetCellState> buildGpuPlanetInitialCellStates(
             depthEnthalpyLow,
             cumulativeRadiatedLow,
             cumulativeAbsorbedSolarLow,
-            0.0f,
+            thermodynamicMaterialIndex,
         };
     }
     return states;

@@ -42,15 +42,21 @@ bool verifyEnthalpyHandoffAcrossPhaseBoundaries78(const render::device::Graphics
             baryDepth += weight * state.fluidDepthMeters[cell];
             baryDepthEnthalpy += weight * state.depthTemperatureProduct[cell];
         }
-        const double minimumEnthalpy =
+        const double initMinimumEnthalpy =
             material::computeSpecificEnthalpyEquivalentKelvin(config.minimumTemperatureKelvin, config.primaryFluidMaterial);
+        const double effectiveFloorTemp =
+            config.enableRadiativeCoolingToSpace
+                ? std::min(config.minimumTemperatureKelvin, config.spaceBackgroundTemperatureKelvin)
+                : config.minimumTemperatureKelvin;
+        const double effectiveFloorEnthalpy =
+            material::computeSpecificEnthalpyEquivalentKelvin(effectiveFloorTemp, config.primaryFluidMaterial);
         const double maximumEnthalpy =
             material::computeSpecificEnthalpyEquivalentKelvin(config.maximumTemperatureKelvin, config.primaryFluidMaterial);
-        const double expectedAnchorEnthalpy = std::clamp(
-            baryDepthEnthalpy / std::max(baryDepth, 1.0e-6),
-            minimumEnthalpy,
-            maximumEnthalpy
-        );
+        const double expectedAnchorEnthalpy = baryDepthEnthalpy / std::max(baryDepth, 1.0e-6);
+        const double expectedCellMinEnthalpy =
+            (expectedAnchorEnthalpy >= initMinimumEnthalpy) ? initMinimumEnthalpy : effectiveFloorEnthalpy;
+        const double expectedCellMinTemp =
+            (expectedAnchorEnthalpy >= initMinimumEnthalpy) ? config.minimumTemperatureKelvin : effectiveFloorTemp;
 
         const auto anchor = engine::voxel::buildSurfaceAnchorAtDirection(grid, unitDirection);
         const auto domains = engine::gpu::buildGpuInitialSurfaceDomains(
@@ -65,21 +71,23 @@ bool verifyEnthalpyHandoffAcrossPhaseBoundaries78(const render::device::Graphics
             for (std::size_t offset = 0U; offset < engine::gpu::gpuSurfaceCellsPerDomain; ++offset) {
                 const auto& cell = domains[domainStart + offset];
                 const double depth = static_cast<double>(cell.fluidDepthMeters);
-                const double cellTheta = static_cast<double>(cell.depthTemperatureProduct) / std::max(depth, 1.0e-9);
-                if (cellTheta < minimumEnthalpy - 1.0e-2 || cellTheta > maximumEnthalpy + 1.0e-2 ||
-                    static_cast<double>(cell.temperatureKelvin) < config.minimumTemperatureKelvin - 1.0e-2 ||
+                const double cellTheta =
+                    (static_cast<double>(cell.depthTemperatureProduct) + static_cast<double>(cell.depthTemperatureProductLow)) /
+                    std::max(depth, 1.0e-9);
+                if (cellTheta < expectedCellMinEnthalpy - 1.0e-2 || cellTheta > maximumEnthalpy + 1.0e-2 ||
+                    static_cast<double>(cell.temperatureKelvin) < expectedCellMinTemp - 1.0e-2 ||
                     static_cast<double>(cell.temperatureKelvin) > config.maximumTemperatureKelvin + 1.0e-2) {
                     std::fprintf(
                         stderr,
                         "[test-gpu] FAILED (#78 %s domain %u): cellTheta=%.4f T=%.4f out of bounds (theta=[%.4f, %.4f], T=[%.4f, %.4f])\n",
                         label, domainIndex, cellTheta, cell.temperatureKelvin,
-                        minimumEnthalpy, maximumEnthalpy,
-                        config.minimumTemperatureKelvin, config.maximumTemperatureKelvin
+                        expectedCellMinEnthalpy, maximumEnthalpy,
+                        expectedCellMinTemp, config.maximumTemperatureKelvin
                     );
                     return false;
                 }
                 depthSum += depth;
-                enthalpySum += static_cast<double>(cell.depthTemperatureProduct);
+                enthalpySum += static_cast<double>(cell.depthTemperatureProduct) + static_cast<double>(cell.depthTemperatureProductLow);
                 solidDepthSum += depth * static_cast<double>(cell.solidFraction);
             }
             const double domainMeanEnthalpy = enthalpySum / std::max(depthSum, 1.0e-9);
@@ -389,6 +397,117 @@ bool verifyEnthalpyHandoffAcrossPhaseBoundaries78(const render::device::Graphics
                 stderr,
                 "[test-gpu] FAILED (#78 configured hot-world 3600K shift): theta=%.4f (exp %.4f) T=%.3f (exp 3600.0)\n",
                 actualTheta, expectedHotTheta, cell32.temperatureKelvin
+            );
+            return false;
+        }
+    }
+
+    // 7. Radiative cooling below initialization minimumTemperatureKelvin + fresh landing (#78 review):
+    //    Seed 42 Peridotite, minimumTemperatureKelvin = 1800 K, initialMean = 1400 K, anomaly = 280 K, solar disabled.
+    //    Jump 25 days in orbital view (planet cools to ~1698 K / theta ~1863.8 K), then land at the unvisited antipode
+    //    while paused: every landed domain must match the synced planetary enthalpy directly (NOT lifted back to 1800 K),
+    //    and a subsequent live 16 ms step must keep the cooled enthalpy intact.
+    {
+        engine::world::SimulationWorldState cooledWorld = engine::world::createInitialSimulationWorld(42ULL);
+        cooledWorld.planetConfiguration.minimumTemperatureKelvin = 1800.0;
+        cooledWorld.planetConfiguration.initialMeanTemperatureKelvin = 1400.0;
+        cooledWorld.planetConfiguration.initialTemperatureAnomalyKelvin = 280.0;
+        cooledWorld.planetConfiguration.astronomyConfiguration.enableSolarInsolation = false;
+        cooledWorld.initialPlanetState =
+            planet::initializePlanetState(cooledWorld.planetGrid, cooledWorld.planetConfiguration);
+        cooledWorld.currentPlanetState = cooledWorld.initialPlanetState;
+        cooledWorld.isSimulationPaused = true;
+
+        render::simulation::GpuSimulationEngine cooledEngine;
+        if (!cooledEngine.initialize(graphicsDevice, cooledWorld)) {
+            return false;
+        }
+
+        engine::world::switchActiveViewMode(cooledWorld, engine::camera::ViewMode::OrbitalGlobe);
+        {
+            SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
+            cooledWorld.pendingRadiativeTimeJumpSeconds = 25.0 * 86400.0;
+            cooledEngine.dispatchFrameSimulation(
+                cmd, cooledWorld, 0.0, glm::vec3{0.0f, 2.0f, 0.0f}, glm::vec3{0.0f, -1.0f, 0.0f}, false
+            );
+            SDL_SubmitGPUCommandBuffer(cmd);
+            SDL_WaitForGPUIdle(graphicsDevice.deviceHandle());
+        }
+
+        const auto antipodeDirection = math::scaleVector(cooledWorld.surfaceAnchor.anchorDirection, -1.0);
+        engine::world::landAtPlanetDirection(cooledWorld, antipodeDirection);
+        cooledEngine.preparePendingSurfaceTransition(cooledWorld);
+
+        const auto syncedSample = planet::samplePlanetContinuousAtDirection(
+            cooledWorld.planetGrid,
+            cooledWorld.planetConfiguration,
+            cooledWorld.currentPlanetState,
+            antipodeDirection
+        );
+
+        std::vector<engine::gpu::GpuSurfaceCellState> landedStates;
+        const bool downloaded = cooledEngine.downloadActiveSurfaceStates(landedStates);
+        if (!downloaded || syncedSample.temperatureKelvin >= 1750.0) {
+            cooledEngine.shutdown();
+            std::fprintf(
+                stderr,
+                "[test-gpu] FAILED (#78 post-jump landing setup): downloaded=%d syncedT=%.3f K\n",
+                downloaded ? 1 : 0, syncedSample.temperatureKelvin
+            );
+            return false;
+        }
+
+        for (std::uint32_t domainIndex = 0U; domainIndex < engine::gpu::gpuSurfaceDomainCount; ++domainIndex) {
+            const std::size_t domainStart = static_cast<std::size_t>(domainIndex) * engine::gpu::gpuSurfaceCellsPerDomain;
+            double depthSum = 0.0;
+            double enthalpySum = 0.0;
+            for (std::size_t offset = 0U; offset < engine::gpu::gpuSurfaceCellsPerDomain; ++offset) {
+                const auto& cell = landedStates[domainStart + offset];
+                depthSum += static_cast<double>(cell.fluidDepthMeters);
+                enthalpySum += static_cast<double>(cell.depthTemperatureProduct) + static_cast<double>(cell.depthTemperatureProductLow);
+            }
+            const double domainMeanTheta = enthalpySum / std::max(depthSum, 1.0e-9);
+            if (std::abs(domainMeanTheta - syncedSample.specificEnthalpyEquivalentKelvin) > 0.05) {
+                cooledEngine.shutdown();
+                std::fprintf(
+                    stderr,
+                    "[test-gpu] FAILED (#78 post-jump landing domain %u): domainTheta=%.4f K (synced planet %.4f K, T=%.3f K)\n",
+                    domainIndex, domainMeanTheta, syncedSample.specificEnthalpyEquivalentKelvin, syncedSample.temperatureKelvin
+                );
+                return false;
+            }
+        }
+
+        // Verify one live 16 ms step after landing does not lift cooled enthalpy back up to 1800 K.
+        cooledWorld.isSimulationPaused = false;
+        {
+            const double dt = engine::world::consumeFrameSimulationDeltaSeconds(cooledWorld, 0.016);
+            SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
+            cooledEngine.dispatchFrameSimulation(
+                cmd, cooledWorld, dt, glm::vec3{0.0f, 2.0f, 0.0f}, glm::vec3{0.0f, -1.0f, 0.0f}, false
+            );
+            SDL_SubmitGPUCommandBuffer(cmd);
+            SDL_WaitForGPUIdle(graphicsDevice.deviceHandle());
+        }
+        std::vector<engine::gpu::GpuSurfaceCellState> postStepStates;
+        const bool downloadedPostStep = cooledEngine.downloadActiveSurfaceStates(postStepStates);
+        cooledEngine.shutdown();
+        if (!downloadedPostStep) {
+            return false;
+        }
+        double d0DepthSum = 0.0;
+        double d0EnthalpySum = 0.0;
+        for (std::size_t offset = 0U; offset < engine::gpu::gpuSurfaceCellsPerDomain; ++offset) {
+            const auto& cell = postStepStates[offset];
+            d0DepthSum += static_cast<double>(cell.fluidDepthMeters);
+            d0EnthalpySum += static_cast<double>(cell.depthTemperatureProduct) + static_cast<double>(cell.depthTemperatureProductLow);
+        }
+        const double postStepMeanTheta = d0EnthalpySum / std::max(d0DepthSum, 1.0e-9);
+        if (std::abs(postStepMeanTheta - syncedSample.specificEnthalpyEquivalentKelvin) > 0.25) {
+            std::fprintf(
+                stderr,
+                "[test-gpu] FAILED (#78 post-jump live step lifted floor): postStepTheta=%.4f K (synced %.4f K)\n",
+                postStepMeanTheta, syncedSample.specificEnthalpyEquivalentKelvin
             );
             return false;
         }

@@ -1,9 +1,10 @@
 #include "simulation/SolarInsolationCommon.slang"
 
 struct SurfaceCellState {
-    float4 depthMomentumTemperature; // x = fluidDepth, y = momentumEast, z = momentumNorth, w = temperatureKelvin
-    float4 enthalpyAndRates;         // x = depth*T, y = dh/dt, z = dT/dt, w = solidFraction
-    float4 substrateAndMaterial;     // x = bedrockElevation, y = gpuMaterialIndex, z = poreMoisture, w = cumulativeRadiatedDepthT
+    float4 depthMomentumTemperature;   // x = fluidDepth, y = momentumEast, z = momentumNorth, w = temperatureKelvin
+    float4 enthalpyAndRates;           // x = depth*T (high), y = dh/dt, z = dT/dt, w = solidFraction
+    float4 substrateAndMaterial;       // x = bedrockElevation, y = gpuMaterialIndex, z = poreMoisture, w = cumulativeRadiatedDepthT (high)
+    float4 precisionAndThermodynamics; // x = depth*T (low), y = cumulativeRadiated (low), z = thermoMaterialIndex, w = thermalColumnDepthMeters
 };
 
 struct RadiativeJumpUniforms {
@@ -45,7 +46,8 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
     const uint flatIndex = domainIndex * kCellsPerDomain + northIndex * kDomainDimension + eastIndex;
     SurfaceCellState cellState = surfaceCellStates[flatIndex];
     const uint currentMaterialIndex = min(uint(cellState.substrateAndMaterial.y + 0.5), 127u);
-    const uint thermoMaterialIndex = resolveThermodynamicMaterialIndex(currentMaterialIndex, materialTable);
+    const uint thermoMaterialIndex =
+        resolveStoredThermodynamicMaterialIndex(cellState.precisionAndThermodynamics.z, currentMaterialIndex, materialTable);
     const GpuMaterialParameters material = materialTable[thermoMaterialIndex];
 
     const float fluidDepthMeters = max(cellState.depthMomentumTemperature.x, 1.0e-3);
@@ -101,7 +103,7 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
     equilibratePhaseFromEnthalpy(
         updatedSpecificEnthalpy,
         material,
-        currentMaterialIndex,
+        thermoMaterialIndex,
         updatedTemperature,
         updatedSolidFraction,
         updatedMaterialIndex,
@@ -125,5 +127,6 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
     cellState.enthalpyAndRates.w = updatedSolidFraction;
     cellState.substrateAndMaterial.y = float(updatedMaterialIndex);
     cellState.substrateAndMaterial.w += appliedNetRadiativeOutflow;
+    cellState.precisionAndThermodynamics.z = float(thermoMaterialIndex);
     surfaceCellStates[flatIndex] = cellState;
 }

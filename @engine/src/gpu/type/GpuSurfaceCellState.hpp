@@ -2,8 +2,8 @@
 
 namespace derivean::engine::gpu {
 
-// 48-byte (3 x float4) authoritative per-column surface continuum state for all 4 two-way coupled
-// 512 x 512 GPU compute domains (1,048,576 live cells from 0.125 m voxels to 32.8 km horizon).
+// 64-byte (4 x float4, cache-line aligned) authoritative per-column surface continuum state for all 4 two-way
+// coupled 512 x 512 GPU compute domains (1,048,576 live cells from 0.125 m voxels to 32.8 km horizon).
 struct GpuSurfaceCellState {
     float fluidDepthMeters = 4.0f;
     float momentumEastMetersSquaredPerSecond = 0.0f;
@@ -16,10 +16,16 @@ struct GpuSurfaceCellState {
     float solidFraction = 0.0f;
 
     float bedrockElevationMeters = 0.0f;
-    float gpuMaterialIndex = 83.0f; // Dense [0..127] index into GPU MaterialParameters table
+    float gpuMaterialIndex = 83.0f; // Dense [0..127] visible/rheological slot into GPU MaterialParameters table
     float poreMoistureFraction = 0.0f;
     float cumulativeRadiatedDepthTemperature = 0.0f;
+
+    // Double-single low parts (#86), retained thermodynamic parent material (#89), and physical thermal column depth (#85).
+    float depthTemperatureProductLow = 0.0f;
+    float cumulativeRadiatedDepthTemperatureLow = 0.0f;
+    float thermodynamicMaterialIndex = -1.0f; // <0 = infer from gpuMaterialIndex
+    float thermalColumnDepthMeters = 0.0f;    // <=0 = use planetary reference depth
 };
-static_assert(sizeof(GpuSurfaceCellState) == 48U, "GpuSurfaceCellState must be 3 x float4 (48 bytes)");
+static_assert(sizeof(GpuSurfaceCellState) == 64U, "GpuSurfaceCellState must be 4 x float4 (64 bytes)");
 
 } // namespace derivean::engine::gpu

@@ -122,15 +122,27 @@ PlanetaryAstronomyState evaluatePlanetaryAstronomy(
 
     state.orbitalLongitudeRadians =
         configuration.initialOrbitalLongitudeRadians + orbitalAngularRate * elapsedSeconds;
-    const double sinDeclination =
-        std::clamp(std::sin(configuration.axialObliquityRadians) * std::sin(state.orbitalLongitudeRadians), -1.0, 1.0);
+    const double sinObliquity = std::sin(configuration.axialObliquityRadians);
+    const double cosObliquity = std::cos(configuration.axialObliquityRadians);
+    const double sinLambda = std::sin(state.orbitalLongitudeRadians);
+    const double cosLambda = std::cos(state.orbitalLongitudeRadians);
+    const double sinDeclination = std::clamp(sinObliquity * sinLambda, -1.0, 1.0);
     const double cosDeclination = std::sqrt(std::max(0.0, 1.0 - sinDeclination * sinDeclination));
     state.solarDeclinationRadians = std::asin(sinDeclination);
+
+    // USNO solar coordinates: smooth unwrapped equatorial right ascension alpha(lambda) on the tilted circular orbit.
+    // alpha - lambda = atan2((cos(eps) - 1) * sin(lambda) * cos(lambda), cos^2(lambda) + cos(eps) * sin^2(lambda))
+    // avoids 2*pi wraps over Gyr while matching atan2(cos(eps) * sin(lambda), cos(lambda)) identically (#82).
+    const double rightAscensionReductionRadians = std::atan2(
+        (cosObliquity - 1.0) * sinLambda * cosLambda,
+        cosLambda * cosLambda + cosObliquity * sinLambda * sinLambda
+    );
+    const double rightAscensionRadians = state.orbitalLongitudeRadians + rightAscensionReductionRadians;
 
     // Planet rotates eastward (+Y right-hand spin => east = cross(+Y, n)); at (1,0,0), east is -Z and west is +Z.
     // Increasing subsolarWestAngle sweeps the subsolar point westward so the Sun rises in the East and sets in the West.
     const double subsolarWestAngle =
-        configuration.initialSpinPhaseRadians + state.integratedSpinAngleRadians - state.orbitalLongitudeRadians;
+        configuration.initialSpinPhaseRadians + state.integratedSpinAngleRadians - rightAscensionRadians;
     state.sunDirectionUnit = math::normalizeVector(math::Vector3Double{
         cosDeclination * std::cos(subsolarWestAngle),
         sinDeclination,

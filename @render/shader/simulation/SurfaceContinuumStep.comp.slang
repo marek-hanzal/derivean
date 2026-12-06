@@ -1,9 +1,10 @@
 #include "simulation/PhaseEquilibriumCommon.slang"
 
 struct SurfaceCellState {
-    float4 depthMomentumTemperature; // x = fluidDepth, y = momentumEast, z = momentumNorth, w = temperatureKelvin
-    float4 enthalpyAndRates;         // x = depth*T, y = dh/dt, z = dT/dt, w = solidFraction
-    float4 substrateAndMaterial;     // x = bedrockElevation, y = gpuMaterialIndex, z = poreMoisture, w = reserved
+    float4 depthMomentumTemperature;   // x = fluidDepth, y = momentumEast, z = momentumNorth, w = temperatureKelvin
+    float4 enthalpyAndRates;           // x = depth*T (high), y = dh/dt, z = dT/dt, w = solidFraction
+    float4 substrateAndMaterial;       // x = bedrockElevation, y = gpuMaterialIndex, z = poreMoisture, w = cumulativeRadiatedDepthT (high)
+    float4 precisionAndThermodynamics; // x = depth*T (low), y = cumulativeRadiated (low), z = thermoMaterialIndex, w = thermalColumnDepthMeters
 };
 
 struct SurfaceStepUniforms {
@@ -29,7 +30,19 @@ static const uint kDomainDimension = 512u;
 static const uint kCellsPerDomain = 512u * 512u;
 
 uint computeCellFlatIndex(uint domainIndex, uint eastIndex, uint northIndex) {
-    return domainIndex * kCellsPerDomain + (northIndex & 511u) * kDomainDimension + (eastIndex & 511u);
+    return domainIndex * kCellsPerDomain + northIndex * kDomainDimension + eastIndex;
+}
+
+// Well-balanced reflective outer boundary ghost (LeVeque 2002, §7.3.3): zero normal mass/enthalpy flux,
+// exact lake-at-rest pressure balance, and zero non-physical wraparound across opposite 32 km domain edges (#90).
+SurfaceCellState makeReflectiveBoundaryGhost(SurfaceCellState interiorState, bool interfaceAlongEast) {
+    SurfaceCellState ghost = interiorState;
+    if (interfaceAlongEast) {
+        ghost.depthMomentumTemperature.y = -interiorState.depthMomentumTemperature.y;
+    } else {
+        ghost.depthMomentumTemperature.z = -interiorState.depthMomentumTemperature.z;
+    }
+    return ghost;
 }
 
 // Well-balanced Audusse et al. (2004) hydrostatic reconstruction + LeVeque (2002) Rusanov flux.
@@ -112,13 +125,22 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
 
     const uint centerIndex = computeCellFlatIndex(domainIndex, eastIndex, northIndex);
     const SurfaceCellState centerState = surfaceStatesInput[centerIndex];
-    const SurfaceCellState eastNeighbor = surfaceStatesInput[computeCellFlatIndex(domainIndex, eastIndex + 1u, northIndex)];
-    const SurfaceCellState westNeighbor = surfaceStatesInput[computeCellFlatIndex(domainIndex, eastIndex + 511u, northIndex)];
-    const SurfaceCellState northNeighbor = surfaceStatesInput[computeCellFlatIndex(domainIndex, eastIndex, northIndex + 1u)];
-    const SurfaceCellState southNeighbor = surfaceStatesInput[computeCellFlatIndex(domainIndex, eastIndex, northIndex + 511u)];
+    const SurfaceCellState eastNeighbor = (eastIndex + 1u < kDomainDimension)
+        ? surfaceStatesInput[computeCellFlatIndex(domainIndex, eastIndex + 1u, northIndex)]
+        : makeReflectiveBoundaryGhost(centerState, true);
+    const SurfaceCellState westNeighbor = (eastIndex > 0u)
+        ? surfaceStatesInput[computeCellFlatIndex(domainIndex, eastIndex - 1u, northIndex)]
+        : makeReflectiveBoundaryGhost(centerState, true);
+    const SurfaceCellState northNeighbor = (northIndex + 1u < kDomainDimension)
+        ? surfaceStatesInput[computeCellFlatIndex(domainIndex, eastIndex, northIndex + 1u)]
+        : makeReflectiveBoundaryGhost(centerState, false);
+    const SurfaceCellState southNeighbor = (northIndex > 0u)
+        ? surfaceStatesInput[computeCellFlatIndex(domainIndex, eastIndex, northIndex - 1u)]
+        : makeReflectiveBoundaryGhost(centerState, false);
 
     const uint currentMaterialIndex = min(uint(centerState.substrateAndMaterial.y + 0.5), 127u);
-    const uint thermoMaterialIndex = resolveThermodynamicMaterialIndex(currentMaterialIndex, materialTable);
+    const uint thermoMaterialIndex =
+        resolveStoredThermodynamicMaterialIndex(centerState.precisionAndThermodynamics.z, currentMaterialIndex, materialTable);
     const GpuMaterialParameters material = materialTable[thermoMaterialIndex];
 
     float eastLeftPressure, eastRightPressure;
@@ -139,8 +161,10 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
 
     const float minimumDepth = max(1.0e-3, referenceDepthMeters * 0.15);
     const float updatedDepth = max(minimumDepth, centerState.depthMomentumTemperature.x + stepSeconds * depthRate);
-    const float updatedEnthalpy = centerState.enthalpyAndRates.x + stepSeconds * enthalpyRate;
-    const float rawSpecificEnthalpy = updatedEnthalpy / updatedDepth;
+    float conservedEnthalpyHigh = centerState.enthalpyAndRates.x;
+    float conservedEnthalpyLow = centerState.precisionAndThermodynamics.x;
+    addDoubleSingleFastMathSafe(conservedEnthalpyHigh, conservedEnthalpyLow, stepSeconds * enthalpyRate);
+    const float rawSpecificEnthalpy = (conservedEnthalpyHigh + conservedEnthalpyLow) / updatedDepth;
     const float minimumSpecificEnthalpy = computeMinimumSpecificEnthalpyEquivalentKelvin(material);
     const float maximumSpecificEnthalpy = computeMaximumSpecificEnthalpyEquivalentKelvin(material);
     const float clampedSpecificEnthalpy = clamp(
@@ -148,8 +172,10 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
         minimumSpecificEnthalpy,
         maximumSpecificEnthalpy
     );
-    const float conservedEnthalpy =
-        (clampedSpecificEnthalpy == rawSpecificEnthalpy) ? updatedEnthalpy : (updatedDepth * clampedSpecificEnthalpy);
+    if (clampedSpecificEnthalpy != rawSpecificEnthalpy) {
+        conservedEnthalpyHigh = updatedDepth * clampedSpecificEnthalpy;
+        conservedEnthalpyLow = 0.0;
+    }
 
     // Mandatory Equilibration pass: derive true T, solidFraction, and material phase from conserved enthalpy.
     float updatedTemperature = clampedSpecificEnthalpy;
@@ -159,7 +185,7 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
     equilibratePhaseFromEnthalpy(
         clampedSpecificEnthalpy,
         material,
-        currentMaterialIndex,
+        thermoMaterialIndex,
         updatedTemperature,
         updatedSolidFraction,
         updatedMaterialIndex,
@@ -210,12 +236,18 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
 
     SurfaceCellState outputState;
     outputState.depthMomentumTemperature = float4(updatedDepth, updatedMomentumEast, updatedMomentumNorth, updatedTemperature);
-    outputState.enthalpyAndRates = float4(conservedEnthalpy, depthRate, temperatureRate, updatedSolidFraction);
+    outputState.enthalpyAndRates = float4(conservedEnthalpyHigh, depthRate, temperatureRate, updatedSolidFraction);
     outputState.substrateAndMaterial = float4(
         centerState.substrateAndMaterial.x,
         float(updatedMaterialIndex),
         centerState.substrateAndMaterial.z,
         centerState.substrateAndMaterial.w
+    );
+    outputState.precisionAndThermodynamics = float4(
+        conservedEnthalpyLow,
+        centerState.precisionAndThermodynamics.y,
+        float(thermoMaterialIndex),
+        centerState.precisionAndThermodynamics.w
     );
     surfaceStatesOutput[centerIndex] = outputState;
 }

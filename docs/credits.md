@@ -87,6 +87,8 @@ Every physical equation, reference constant, numerical scheme, and library used 
   - **Informs:** Present-day 1 AU total solar irradiance constant ($S_{\text{now}} = 1361.0\ \text{W/m}^2$) in `@simulation/src/astronomy/type/PlanetaryOrbitConfiguration.hpp`.
 - **Berger, A. (1978).** *Long-Term Variations of Daily Insolation and Quaternary Climatic Changes.* Journal of the Atmospheric Sciences, 35(12), 2362–2367. https://doi.org/10.1175/1520-0469(1978)035<2362:LTVODI>2.0.CO;2
   - **Informs:** Axial obliquity ($\varepsilon = 23.4393^\circ$) solar declination and exact Milankovitch daily-mean insolation with sunset hour angle $H_0 = \arccos(-\tan\phi\tan\delta)$ across normal day/night, polar day, and polar night in `@simulation/src/astronomy/fn/PlanetaryAstronomy.cpp` and `@render/shader/simulation/SolarInsolationCommon.slang`.
+- **United States Naval Observatory (USNO) Astronomical Applications Department.** *Approximate Solar Coordinates & Computing Altitude and Azimuth from Right Ascension and Declination.* https://aa.usno.navy.mil/faq/sun_approx and https://aa.usno.navy.mil/faq/alt_az
+  - **Informs:** Equatorial right ascension transformation $\alpha = \operatorname{atan2}(\cos\varepsilon \sin\lambda, \cos\lambda)$ (evaluated in smooth unwrapped form) and local solar hour angle for the tilted circular orbit in `@simulation/src/astronomy/fn/PlanetaryAstronomy.cpp`.
 
 ## Third-Party Libraries & Fonts
 
