@@ -1,4 +1,4 @@
-// Cohesive GPU planet continuum step, continuous solar arc radiative jump dispatch, and epoch-stamped readback sync (312 lines).
+// Cohesive GPU planet continuum step, continuous solar arc radiative jump dispatch, and epoch-stamped readback sync (339 lines).
 #include "simulation/fn/PlanetComputeDispatch.hpp"
 
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
@@ -71,6 +71,17 @@ RadiativeJumpUniforms buildRadiativeJumpUniforms(
     return jumpUniforms;
 }
 
+void beginPlanetWriteOnCommandBuffer(
+    GpuSimulationResources& resources,
+    SDL_GPUCommandBuffer* commandBuffer
+) noexcept {
+    if (commandBuffer != nullptr && commandBuffer != resources.activeRecordingCommandBuffer) {
+        resources.activeRecordingCommandBuffer = commandBuffer;
+        resources.preRecordPlanetElapsedSeconds = resources.gpuPlanetCommittedElapsedSeconds;
+        resources.preRecordPlanetStepCount = resources.gpuPlanetCommittedStepCount;
+    }
+}
+
 void dispatchPlanetContinuumStep(
     SDL_GPUCommandBuffer* commandBuffer,
     GpuSimulationResources& resources,
@@ -81,6 +92,7 @@ void dispatchPlanetContinuumStep(
     if (resources.gpuDevice == nullptr || commandBuffer == nullptr || stepDeltaSeconds <= 0.0) {
         return;
     }
+    beginPlanetWriteOnCommandBuffer(resources, commandBuffer);
 
     resources.lastPlanetStepDeltaSeconds = stepDeltaSeconds;
 
@@ -168,6 +180,7 @@ void dispatchPlanetRadiativeCoolingPass(
     if (resources.gpuDevice == nullptr || commandBuffer == nullptr || jumpDeltaSeconds <= 0.0) {
         return;
     }
+    beginPlanetWriteOnCommandBuffer(resources, commandBuffer);
     if (worldState.planetConfiguration.enableRadiativeCoolingToSpace) {
         SDL_GPUStorageBufferReadWriteBinding planetBinding{
             resources.planetCellStateBuffers[resources.activePlanetBufferIndex],
@@ -270,7 +283,8 @@ void applyPlanetSnapshotToWorldState(
 
 bool syncCurrentPlanetStateBlocking(
     GpuSimulationResources& resources,
-    engine::world::SimulationWorldState& worldState
+    engine::world::SimulationWorldState& worldState,
+    SDL_GPUCommandBuffer* unsubmittedCommandBuffer
 ) {
     // Retire any earlier in-flight async planet readback before reusing planetDownloadBuffer (#75).
     // Waiting on its fence guarantees the GPU has finished any earlier copy into planetDownloadBuffer,
@@ -295,15 +309,28 @@ bool syncCurrentPlanetStateBlocking(
         )) {
         return false;
     }
+    const bool hasUnsubmittedWritesOnCallerBuffer =
+        (unsubmittedCommandBuffer != nullptr &&
+         unsubmittedCommandBuffer == resources.activeRecordingCommandBuffer);
+    const double residentElapsedSeconds = hasUnsubmittedWritesOnCallerBuffer
+        ? resources.preRecordPlanetElapsedSeconds
+        : resources.gpuPlanetCommittedElapsedSeconds;
+    const std::uint64_t residentStepCount = hasUnsubmittedWritesOnCallerBuffer
+        ? resources.preRecordPlanetStepCount
+        : resources.gpuPlanetCommittedStepCount;
+    if (!hasUnsubmittedWritesOnCallerBuffer) {
+        resources.activeRecordingCommandBuffer = nullptr;
+    }
+
     const std::uint64_t syncGeneration = resources.nextPlanetReadbackGeneration++;
-    // Stamp with the epoch actually resident in the GPU planet buffer rather than worldState's potentially
-    // pre-incremented live clock so pre-step shift syncs never mask a subsequent live step (#87).
+    // Stamp strictly with the epoch actually submitted and resident in the GPU planet buffer, never
+    // with metadata from unsubmitted compute passes recorded on an open command buffer (#87).
     applyPlanetSnapshotToWorldState(
         resources,
         worldState,
         resources.planetReadbackScratch,
-        resources.gpuPlanetCommittedElapsedSeconds,
-        resources.gpuPlanetCommittedStepCount
+        residentElapsedSeconds,
+        residentStepCount
     );
     resources.publishedPlanetReadbackGeneration = syncGeneration;
     return true;

@@ -1,4 +1,4 @@
-// Cohesive RAII facade coordinating GPU planet/surface steps, canonical macro-step jumps, orbital time-warp, and epoch-synced readbacks (447 lines).
+// Cohesive RAII facade coordinating GPU planet/surface steps, canonical macro-step jumps, orbital time-warp, and epoch-synced readbacks (465 lines).
 #include "simulation/service/GpuSimulationEngine.hpp"
 
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
@@ -38,6 +38,9 @@ bool GpuSimulationEngine::initialize(
     }
     worldState.requiresGpuPlanetReset = false;
     worldState.requiresGpuSurfaceReset = false;
+    resources_.activeRecordingCommandBuffer = nullptr;
+    resources_.preRecordPlanetElapsedSeconds = worldState.elapsedSimulationSeconds;
+    resources_.preRecordPlanetStepCount = worldState.completedSimulationSteps;
     resources_.gpuPlanetCommittedElapsedSeconds = worldState.elapsedSimulationSeconds;
     resources_.gpuPlanetCommittedStepCount = worldState.completedSimulationSteps;
     resetSurfaceRegionPersistence(persistence_, worldState, true);
@@ -201,6 +204,7 @@ void GpuSimulationEngine::dispatchFrameSimulation(
         worldState.lastSyncedPlanetTimeSeconds = worldState.initialPlanetState.elapsedTimeSeconds;
 
         const auto resetPlanetStates = engine::gpu::buildGpuPlanetInitialCellStates(worldState.initialPlanetState);
+        beginPlanetWriteOnCommandBuffer(resources_, commandBuffer);
         uploadBufferWithinCommandBuffer(
             resources_.gpuDevice, commandBuffer,
             resources_.planetCellStateBuffers[resources_.activePlanetBufferIndex],
@@ -240,19 +244,32 @@ void GpuSimulationEngine::dispatchFrameSimulation(
         worldState.requiresGpuSurfaceReset = false;
     }
 
-    if (!persistence_.replayState.isActive &&
-        (std::abs(worldState.pendingGpuShiftEastMeters) > 1.0e-6 ||
-         std::abs(worldState.pendingGpuShiftNorthMeters) > 1.0e-6)) {
+    const bool activeSurfaceStale = (worldState.orbitalMacroEpoch != persistence_.activeSurfaceBufferMacroEpoch);
+    if (activeSurfaceStale) {
+        // Discard any pre-warp walking shift targeting a superseded surface buffer; returning to SurfaceVoxels
+        // rebuilds the entire 4-domain surface directly from the evolved authoritative GPU planet (#87).
+        worldState.pendingGpuShiftEastMeters = 0.0;
+        worldState.pendingGpuShiftNorthMeters = 0.0;
+    } else if (!persistence_.replayState.isActive &&
+               (std::abs(worldState.pendingGpuShiftEastMeters) > 1.0e-6 ||
+                std::abs(worldState.pendingGpuShiftNorthMeters) > 1.0e-6)) {
         const double shiftEast = worldState.pendingGpuShiftEastMeters;
         const double shiftNorth = worldState.pendingGpuShiftNorthMeters;
         worldState.pendingGpuShiftEastMeters = 0.0;
         worldState.pendingGpuShiftNorthMeters = 0.0;
 
-        // Guarantee walking reanchors sample the authoritative GPU planet buffer actually resident
-        // at the pre-step shift epoch (#87), never a stale HUD snapshot or a pre-incremented live clock.
-        if (std::abs(resources_.gpuPlanetCommittedElapsedSeconds - worldState.lastSyncedPlanetTimeSeconds) > 1.0e-9 ||
-            worldState.currentPlanetState.completedStepCount != resources_.gpuPlanetCommittedStepCount) {
-            simulation::syncCurrentPlanetStateBlocking(resources_, worldState);
+        // Guarantee walking reanchors sample the submitted GPU planet epoch actually resident right now (#87),
+        // never a stale HUD snapshot or unsubmitted writes recorded on this open commandBuffer.
+        const bool hasUnsubmittedOnThisBuffer = (commandBuffer == resources_.activeRecordingCommandBuffer);
+        const double readablePlanetElapsed = hasUnsubmittedOnThisBuffer
+            ? resources_.preRecordPlanetElapsedSeconds
+            : resources_.gpuPlanetCommittedElapsedSeconds;
+        const std::uint64_t readablePlanetSteps = hasUnsubmittedOnThisBuffer
+            ? resources_.preRecordPlanetStepCount
+            : resources_.gpuPlanetCommittedStepCount;
+        if (std::abs(readablePlanetElapsed - worldState.lastSyncedPlanetTimeSeconds) > 1.0e-9 ||
+            worldState.currentPlanetState.completedStepCount != readablePlanetSteps) {
+            simulation::syncCurrentPlanetStateBlocking(resources_, worldState, commandBuffer);
         }
 
         const auto anchorSample = derivean::simulation::planet::samplePlanetContinuousAtDirection(
@@ -345,6 +362,7 @@ void GpuSimulationEngine::dispatchFrameSimulation(
 }
 
 void GpuSimulationEngine::trackSubmittedFence(SDL_GPUFence* submittedFence, bool includedPlanetDiagnosticsCopy) noexcept {
+    resources_.activeRecordingCommandBuffer = nullptr;
     if (submittedFence == nullptr) {
         return;
     }

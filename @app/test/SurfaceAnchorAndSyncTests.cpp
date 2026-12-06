@@ -1,4 +1,4 @@
-// Cohesive GPU contract tests for #81 (replay-owned historical anchor) and #87 (epoch-synced walking reanchor & idle-orbit return) (399 lines).
+// Cohesive GPU contract tests for #81 (replay-owned historical anchor) and #87 (epoch-synced walking reanchor & idle-orbit return) (466 lines).
 #include "GpuContractTestHelpers.hpp"
 #include "GpuContractTests.hpp"
 
@@ -382,6 +382,73 @@ bool verifyWalkingReanchorSyncsPostJumpPlanet87(const render::device::GraphicsDe
                 stderr,
                 "[test-gpu] FAILED (#87 live walk then paused D3 expose): exposed=%.6f K retained=%.6f K\n",
                 exposedD3.temperatureKelvin, retainedD3.temperatureKelvin
+            );
+            return false;
+        }
+    }
+
+    // 6. Pending walking shift + orbital warp on the SAME command buffer followed by immediate Tab return
+    //    while the warp frame's fence is still pending (#87 review):
+    //    Unsubmitted planet writes on the open command buffer must never cause a separate blocking download
+    //    to stamp pre-warp lava with the post-warp epoch.
+    {
+        engine::world::SimulationWorldState combinedWorld = engine::world::createInitialSimulationWorld(42ULL);
+        combinedWorld.planetConfiguration.referenceFluidDepthMeters = 2000.0;
+        combinedWorld.planetConfiguration.initialMeanTemperatureKelvin = 2250.0;
+        combinedWorld.planetConfiguration.initialWaveAmplitudeMeters = 0.0;
+        combinedWorld.planetConfiguration.initialTemperatureAnomalyKelvin = 0.0;
+        combinedWorld.planetConfiguration.astronomyConfiguration.enableSolarInsolation = false;
+        combinedWorld.initialPlanetState =
+            planet::initializePlanetState(combinedWorld.planetGrid, combinedWorld.planetConfiguration);
+        combinedWorld.currentPlanetState = combinedWorld.initialPlanetState;
+        combinedWorld.isSimulationPaused = true;
+        engine::world::switchActiveViewMode(combinedWorld, engine::camera::ViewMode::SurfaceVoxels);
+
+        render::simulation::GpuSimulationEngine combinedEngine;
+        if (!combinedEngine.initialize(graphicsDevice, combinedWorld)) {
+            return false;
+        }
+
+        // Desktop frame 1 order: walk 4 m east, then queue +10y orbital warp in the SAME frame.
+        engine::world::moveSurfaceCameraAndReanchor(combinedWorld, 4.0f, 0.0f, 0.0f);
+        engine::world::queueOrbitalTimeWarpDuration(combinedWorld, 10.0 * 365.25 * 86400.0);
+        combinedEngine.preparePendingSurfaceTransition(combinedWorld);
+        {
+            SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
+            combinedEngine.dispatchOrbitalTimeWarpBudget(cmd, combinedWorld, 1.0 / 60.0, 8U);
+            combinedEngine.dispatchFrameSimulation(
+                cmd, combinedWorld, 0.0, glm::vec3{0.0f, 2.0f, 0.0f}, glm::vec3{0.0f, -1.0f, 0.0f}, false
+            );
+            SDL_GPUFence* fence = SDL_SubmitGPUCommandBufferAndAcquireFence(cmd);
+            combinedEngine.trackSubmittedFence(fence, false);
+        }
+
+        // Desktop frame 2 immediately without waiting for idle: nonblocking poll + Tab return to SurfaceVoxels.
+        combinedEngine.pollCompletedReadbacks(combinedWorld, false);
+        engine::world::switchActiveViewMode(combinedWorld, engine::camera::ViewMode::SurfaceVoxels);
+        combinedEngine.preparePendingSurfaceTransition(combinedWorld);
+
+        std::vector<engine::gpu::GpuSurfaceCellState> rebuiltStates;
+        const bool okSurface = combinedEngine.downloadActiveSurfaceStates(rebuiltStates);
+        const bool okPlanet = combinedEngine.syncCurrentPlanetStateBlocking(combinedWorld);
+        combinedEngine.shutdown();
+        if (!okSurface || !okPlanet) {
+            return false;
+        }
+        const auto planetSample = planet::samplePlanetContinuousAtDirection(
+            combinedWorld.planetGrid,
+            combinedWorld.planetConfiguration,
+            combinedWorld.currentPlanetState,
+            combinedWorld.surfaceAnchor.anchorDirection
+        );
+        const auto& d0Center = rebuiltStates[flatSurfaceIndex(0U, 256U, 256U)];
+        if (combinedWorld.activeViewMode != engine::camera::ViewMode::SurfaceVoxels ||
+            std::abs(static_cast<double>(d0Center.temperatureKelvin) - planetSample.temperatureKelvin) > 0.5 ||
+            d0Center.temperatureKelvin > 1500.0f) {
+            std::fprintf(
+                stderr,
+                "[test-gpu] FAILED (#87 combined walk+warp immediate Tab return): D0=%.3f K vs planet=%.3f K\n",
+                d0Center.temperatureKelvin, planetSample.temperatureKelvin
             );
             return false;
         }

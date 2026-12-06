@@ -46,10 +46,19 @@ void applyPlanetSnapshotToWorldState(
     std::uint64_t capturedStepCount
 );
 
+// Snapshots pre-record GPU planet epoch before recording planet writes onto a new unsubmitted command buffer (#87).
+void beginPlanetWriteOnCommandBuffer(
+    GpuSimulationResources& resources,
+    SDL_GPUCommandBuffer* commandBuffer
+) noexcept;
+
 // Blocking GPU -> CPU download of the active global SCVT planet buffer into worldState.
+// When called while `unsubmittedCommandBuffer` is still open and has recorded planet writes, stamps
+// the pre-record submitted epoch rather than metadata from unsubmitted work (#87).
 bool syncCurrentPlanetStateBlocking(
     GpuSimulationResources& resources,
-    engine::world::SimulationWorldState& worldState
+    engine::world::SimulationWorldState& worldState,
+    SDL_GPUCommandBuffer* unsubmittedCommandBuffer = nullptr
 );
 
 } // namespace derivean::render::simulation
