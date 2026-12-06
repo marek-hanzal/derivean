@@ -1,5 +1,6 @@
 #pragma once
 
+#include "astronomy/type/PlanetaryOrbitConfiguration.hpp"
 #include "material/constant/ThermodynamicConstants.hpp"
 #include "material/type/MaterialIdentifier.hpp"
 
@@ -32,6 +33,9 @@ struct PlanetConfiguration {
     // Slice 1: Stefan-Boltzmann radiative cooling to empty space (Stefan 1879; Boltzmann 1884; Fixsen 2009).
     bool enableRadiativeCoolingToSpace = true;
     double spaceBackgroundTemperatureKelvin = material::cosmicMicrowaveBackgroundTemperatureKelvin;
+
+    // Slice 3: Stellar insolation (Faint Young Sun), continuous Earth-Moon tidal spin-down, axial obliquity, and Coriolis.
+    astronomy::PlanetaryOrbitConfiguration astronomyConfiguration{};
 
     // Dimensionless quadratic basal turbulent drag coefficient for deep continuum flow.
     double turbulentBasalDragCoefficient = 0.0025;

@@ -71,6 +71,23 @@ Every physical equation, reference constant, numerical scheme, and library used 
 - **Gribb, G., & Hartmann, K. (2001).** *Fast Extraction of Viewing Frustum Planes from the World-View-Projection Matrix.* Game Developers Conference / DirectX Technical Paper.
   - **Informs:** Reversed-Z clip-space frustum plane extraction for GPU Compute frustum culling (`SurfaceEmitVisibleQuads.comp.slang`) in `@render/src/world/service/WorldRenderer.cpp`.
 
+## Planetary Astronomy, Tidal Spin Evolution & Insolation
+
+- **Darwin, G. H. (1879).** *On the precession of a viscous spheroid, and on the remote history of the Earth.* Philosophical Transactions of the Royal Society of London, 170, 447–538. https://doi.org/10.1098/rstl.1879.0073
+  - **Informs:** Continuous Earth–Moon tidal recession ODE ($da/dt \propto a^{-11/2}$) and spin–orbit angular momentum exchange driving smooth planetary spin-down in `@simulation/src/astronomy/fn/PlanetaryAstronomy.cpp`.
+- **Goldreich, P., & Soter, S. (1966).** *Q in the Solar System.* Icarus, 5(1–6), 375–389. https://doi.org/10.1016/0019-1035(66)90051-0
+  - **Informs:** Tidal dissipation $Q$ formulation of continuous lunar semi-major axis evolution $a(t) = (a_0^{13/2} + \frac{13}{2}\kappa t)^{2/13}$ and exact analytical spin phase integration in `@simulation/src/astronomy/fn/PlanetaryAstronomy.cpp`.
+- **Farhat, M., Auclair-Desrotour, P., Boué, G., & Laskar, J. (2022).** *The resonant tidal evolution of the Earth-Moon distance.* Astronomy & Astrophysics, 665, L1. https://doi.org/10.1051/0004-6361/202243445
+  - **Informs:** Post-Theia initial Earth–Moon distance ($a_0 \approx 4 R_\oplus$) and continuous 4.5 Gyr spin-down calibration from ~5.18 h early Hadean day to 24.0 h present day in `@simulation/src/astronomy/type/PlanetaryOrbitConfiguration.hpp` and `@simulation/src/astronomy/fn/PlanetaryAstronomy.cpp`.
+- **Williams, J. G. (1994).** *Contributions to the Earth's obliquity rate, precession, and nutation.* The Astronomical Journal, 108(2), 711–724. https://doi.org/10.1086/117108
+  - **Informs:** Earth principal moment of inertia ($I_\oplus \approx 8.034 \times 10^{37}\ \text{kg}\cdot\text{m}^2$) and present sidereal rotation rate ($\Omega_{\text{now}} = 7.2921159 \times 10^{-5}\ \text{rad/s}$) in `@simulation/src/astronomy/type/PlanetaryOrbitConfiguration.hpp`.
+- **Gough, D. O. (1981).** *Solar interior structure and luminosity variations.* Solar Physics, 74, 21–34. https://doi.org/10.1007/BF00151270
+  - **Informs:** Continuous Faint Young Sun main-sequence solar constant evolution $S(t) = S_{\text{now}} / [1 + \frac{2}{5}(1 - t / t_\odot)]$ (~972 W/m² at Year 0 to 1361 W/m² at 4.568 Gyr) in `@simulation/src/astronomy/fn/PlanetaryAstronomy.cpp`.
+- **Kopp, G., & Lean, J. L. (2011).** *A new, lower value of total solar irradiance: Evidence and climate significance.* Geophysical Research Letters, 38(1), L01706. https://doi.org/10.1029/2010GL045777
+  - **Informs:** Present-day 1 AU total solar irradiance constant ($S_{\text{now}} = 1361.0\ \text{W/m}^2$) in `@simulation/src/astronomy/type/PlanetaryOrbitConfiguration.hpp`.
+- **Berger, A. (1978).** *Long-Term Variations of Daily Insolation and Quaternary Climatic Changes.* Journal of the Atmospheric Sciences, 35(12), 2362–2367. https://doi.org/10.1175/1520-0469(1978)035<2362:LTVODI>2.0.CO;2
+  - **Informs:** Axial obliquity ($\varepsilon = 23.4393^\circ$) solar declination and exact Milankovitch daily-mean insolation with sunset hour angle $H_0 = \arccos(-\tan\phi\tan\delta)$ across normal day/night, polar day, and polar night in `@simulation/src/astronomy/fn/PlanetaryAstronomy.cpp` and `@render/shader/simulation/SolarInsolationCommon.slang`.
+
 ## Third-Party Libraries & Fonts
 
 - **SDL3** (`libsdl3`, zlib License) — Native windowing, input, and `SDL_GPU` hardware graphics & compute abstraction. https://libsdl.org/

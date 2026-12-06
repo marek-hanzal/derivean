@@ -1,9 +1,11 @@
 // Cohesive GPU surface compute pass dispatchers: substepped physics, two-way coupling, reflux, shift, cooling, and probe (437 lines).
 #include "simulation/fn/SurfaceComputeDispatch.hpp"
 
+#include "astronomy/fn/PlanetaryAstronomy.hpp"
 #include "gpu/constant/GpuSurfaceDomainConstants.hpp"
 #include "material/fn/PhaseEquilibrium.hpp"
 #include "material/type/MaterialIdentifier.hpp"
+#include "simulation/fn/PlanetComputeDispatch.hpp"
 #include "simulation/type/RadiativeJumpUniforms.hpp"
 #include "simulation/type/SurfaceCouplingRefluxUniforms.hpp"
 #include "simulation/type/SurfaceCouplingUniforms.hpp"
@@ -188,6 +190,7 @@ void dispatchSurfacePhysicsSubsteps(
     SDL_GPUCommandBuffer* commandBuffer,
     GpuSimulationResources& resources,
     const engine::world::SimulationWorldState& worldState,
+    double startElapsedSeconds,
     double stepDeltaSeconds
 ) noexcept {
     if (stepDeltaSeconds <= 0.0) {
@@ -228,10 +231,22 @@ void dispatchSurfacePhysicsSubsteps(
         coarseDomainDeltaSeconds,
         coarseDomainDeltaSeconds,
     };
+    const auto& orbitConfig = worldState.planetConfiguration.astronomyConfiguration;
+    const auto midAstronomy = derivean::simulation::astronomy::evaluatePlanetaryAstronomy(
+        orbitConfig, startElapsedSeconds + 0.5 * stepDeltaSeconds
+    );
+    const float localCoriolisParameterF =
+        orbitConfig.enableCoriolisForce
+            ? static_cast<float>(
+                  2.0 * midAstronomy.spinAngularVelocityRadiansPerSecond *
+                  worldState.surfaceAnchor.anchorDirection.coordinateY
+              )
+            : 0.0f;
+
     stepUniforms.physicsParameters = glm::vec4{
         static_cast<float>(worldState.planetConfiguration.surfaceGravityMetersPerSecondSquared),
         static_cast<float>(worldState.planetConfiguration.turbulentBasalDragCoefficient),
-        0.0f,
+        localCoriolisParameterF,
         0.0f,
     };
 
@@ -354,6 +369,7 @@ void dispatchSurfaceRadiativeCoolingPass(
     SDL_GPUCommandBuffer* commandBuffer,
     const GpuSimulationResources& resources,
     const engine::world::SimulationWorldState& worldState,
+    double startElapsedSeconds,
     double jumpDeltaSeconds
 ) noexcept {
     if (resources.gpuDevice == nullptr || commandBuffer == nullptr || jumpDeltaSeconds <= 0.0 ||
@@ -370,13 +386,9 @@ void dispatchSurfaceRadiativeCoolingPass(
     SDL_GPUBuffer* materialBuffer = resources.materialTableBuffer;
     SDL_BindGPUComputeStorageBuffers(jumpPass, 0U, &materialBuffer, 1U);
 
-    RadiativeJumpUniforms jumpUniforms{};
-    jumpUniforms.elementCount = engine::gpu::gpuSurfaceTotalCellCount;
-    jumpUniforms.jumpDeltaSeconds = static_cast<float>(jumpDeltaSeconds);
-    jumpUniforms.spaceBackgroundTemperatureKelvin =
-        static_cast<float>(worldState.planetConfiguration.spaceBackgroundTemperatureKelvin);
-    jumpUniforms.thermalMixedLayerReferenceDepthMeters =
-        static_cast<float>(worldState.planetConfiguration.referenceFluidDepthMeters);
+    const RadiativeJumpUniforms jumpUniforms = buildRadiativeJumpUniforms(
+        engine::gpu::gpuSurfaceTotalCellCount, worldState, startElapsedSeconds, jumpDeltaSeconds
+    );
     SDL_PushGPUComputeUniformData(commandBuffer, 0U, &jumpUniforms, sizeof(jumpUniforms));
     SDL_DispatchGPUCompute(jumpPass, 64U, 64U, engine::gpu::gpuSurfaceDomainCount);
     SDL_EndGPUComputePass(jumpPass);

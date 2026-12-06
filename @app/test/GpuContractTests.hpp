@@ -58,4 +58,10 @@ bool verifyBudgetedReplayFrameTime74(
     const render::device::GraphicsDevice& graphicsDevice
 );
 
+// Verifies Slice 3 (#79): GPU Faint Young Sun insolation, continuous tidal spin-down, axial obliquity
+// polar caps on a sunlit Water world, 48-bit E_thermal + E_radiated - E_solar == E_0 conservation, and Coriolis.
+bool verifySolarAstronomyAndCoriolis79(
+    const render::device::GraphicsDevice& graphicsDevice
+);
+
 } // namespace derivean::application::test

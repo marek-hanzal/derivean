@@ -61,13 +61,14 @@ void GpuSimulationEngine::dispatchRadiativeTimeJump(
     if (resources_.gpuDevice == nullptr || commandBuffer == nullptr || jumpDeltaSeconds <= 0.0) {
         return;
     }
+    const double jumpStartSeconds = worldState.elapsedSimulationSeconds;
     worldState.elapsedSimulationSeconds += jumpDeltaSeconds;
     worldState.completedSimulationSteps += 1ULL;
-    persistence_.committedSimulationEvents.push_back(CommittedSimulationEvent{jumpDeltaSeconds, true});
+    persistence_.committedSimulationEvents.push_back(CommittedSimulationEvent{jumpStartSeconds, jumpDeltaSeconds, true});
 
-    dispatchPlanetRadiativeCoolingPass(commandBuffer, resources_, worldState, jumpDeltaSeconds);
+    dispatchPlanetRadiativeCoolingPass(commandBuffer, resources_, worldState, jumpStartSeconds, jumpDeltaSeconds);
     if (!persistence_.replayState.isActive) {
-        dispatchSurfaceRadiativeCoolingPass(commandBuffer, resources_, worldState, jumpDeltaSeconds);
+        dispatchSurfaceRadiativeCoolingPass(commandBuffer, resources_, worldState, jumpStartSeconds, jumpDeltaSeconds);
     }
 }
 
@@ -192,19 +193,21 @@ void GpuSimulationEngine::dispatchFrameSimulation(
     }
 
     if (stepDeltaSeconds > 0.0) {
-        persistence_.committedSimulationEvents.push_back(CommittedSimulationEvent{stepDeltaSeconds, false});
-        dispatchPlanetContinuumStep(commandBuffer, resources_, worldState, stepDeltaSeconds);
+        const double stepStartSeconds = std::max(0.0, worldState.elapsedSimulationSeconds - stepDeltaSeconds);
+        persistence_.committedSimulationEvents.push_back(CommittedSimulationEvent{stepStartSeconds, stepDeltaSeconds, false});
+        dispatchPlanetContinuumStep(commandBuffer, resources_, worldState, stepStartSeconds, stepDeltaSeconds);
         if (!persistence_.replayState.isActive) {
-            dispatchSurfacePhysicsSubsteps(commandBuffer, resources_, worldState, stepDeltaSeconds);
+            dispatchSurfacePhysicsSubsteps(commandBuffer, resources_, worldState, stepStartSeconds, stepDeltaSeconds);
         }
         if (worldState.planetConfiguration.enableRadiativeCoolingToSpace) {
             persistence_.accumulatedSurfaceRadiationSeconds += stepDeltaSeconds;
             if (persistence_.accumulatedSurfaceRadiationSeconds >= 2.0) {
                 const double radiationDelta = persistence_.accumulatedSurfaceRadiationSeconds;
+                const double radiationStartSeconds = std::max(0.0, worldState.elapsedSimulationSeconds - radiationDelta);
                 persistence_.accumulatedSurfaceRadiationSeconds = 0.0;
-                persistence_.committedSimulationEvents.push_back(CommittedSimulationEvent{radiationDelta, true});
+                persistence_.committedSimulationEvents.push_back(CommittedSimulationEvent{radiationStartSeconds, radiationDelta, true});
                 if (!persistence_.replayState.isActive) {
-                    dispatchSurfaceRadiativeCoolingPass(commandBuffer, resources_, worldState, radiationDelta);
+                    dispatchSurfaceRadiativeCoolingPass(commandBuffer, resources_, worldState, radiationStartSeconds, radiationDelta);
                 }
             }
         }

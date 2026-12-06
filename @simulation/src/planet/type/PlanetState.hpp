@@ -19,6 +19,8 @@ struct PlanetState {
     double initialTotalThermalEnergyJoules = 0.0;
     double cumulativeRadiatedEnergyJoules = 0.0;
     double lastInstantaneousRadiatedPowerWatts = 0.0;
+    double cumulativeAbsorbedSolarEnergyJoules = 0.0;
+    double lastInstantaneousAbsorbedSolarPowerWatts = 0.0;
     double lastCourantFriedrichsLewyNumber = 0.0;
 
     std::vector<double> fluidDepthMeters;
@@ -36,6 +38,8 @@ struct PlanetState {
     std::vector<double> temperatureRateKelvinPerSecond;
     std::vector<double> outgoingLongwaveFluxWattsPerSquareMeter;
     std::vector<double> cumulativeRadiatedDepthTemperature;
+    std::vector<double> incomingShortwaveFluxWattsPerSquareMeter;
+    std::vector<double> cumulativeAbsorbedSolarDepthTemperature;
 
     // Scratch buffers reused across substeps to avoid per-step heap allocations.
     std::vector<double> scratchVelocityX;

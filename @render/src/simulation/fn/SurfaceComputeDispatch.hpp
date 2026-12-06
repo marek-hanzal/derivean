@@ -16,11 +16,12 @@ void dispatchTwoWaySurfaceCoupling(
     const GpuSimulationResources& resources
 ) noexcept;
 
-// Executes substepped 4-domain surface shallow-continuum finite-volume steps followed by V-cycle coupling.
+// Executes substepped 4-domain surface shallow-continuum finite-volume steps + f-plane Coriolis followed by V-cycle coupling.
 void dispatchSurfacePhysicsSubsteps(
     SDL_GPUCommandBuffer* commandBuffer,
     GpuSimulationResources& resources,
     const engine::world::SimulationWorldState& worldState,
+    double startElapsedSeconds,
     double stepDeltaSeconds
 ) noexcept;
 
@@ -33,11 +34,12 @@ void dispatchSurfaceShift(
     const glm::vec4& planetFallbackState
 ) noexcept;
 
-// Executes closed-form Stefan-Boltzmann radiative cooling across all 1,048,576 surface columns.
+// Executes closed-form Stefan-Boltzmann + solar radiative balance across all 1,048,576 surface columns.
 void dispatchSurfaceRadiativeCoolingPass(
     SDL_GPUCommandBuffer* commandBuffer,
     const GpuSimulationResources& resources,
     const engine::world::SimulationWorldState& worldState,
+    double startElapsedSeconds,
     double jumpDeltaSeconds
 ) noexcept;
 

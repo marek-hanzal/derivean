@@ -1,5 +1,7 @@
 #pragma once
 
+#include "math/type/Vector3Double.hpp"
+
 #include <cstdint>
 
 namespace derivean::simulation::planet {
@@ -13,6 +15,8 @@ struct PlanetDiagnostics {
     double totalThermalEnergyJoules = 0.0;
     double totalRadiatedEnergyJoules = 0.0;
     double instantaneousRadiatedPowerWatts = 0.0;
+    double totalAbsorbedSolarEnergyJoules = 0.0;
+    double instantaneousAbsorbedSolarPowerWatts = 0.0;
     double relativeThermalEnergyDrift = 0.0;
     double relativeEnergyBudgetDrift = 0.0;
     double totalMechanicalEnergyJoules = 0.0;
@@ -28,6 +32,13 @@ struct PlanetDiagnostics {
 
     double maximumFlowSpeedMetersPerSecond = 0.0;
     double courantFriedrichsLewyNumber = 0.0;
+
+    // Slice 3 astronomy telemetry (continuous Faint Young Sun, tidal spin-down, and axial obliquity).
+    double solarConstantWattsPerSquareMeter = 0.0;
+    double solarDaySeconds = 86400.0;
+    double earthMoonDistanceMeters = 3.844e8;
+    double solarDeclinationDegrees = 0.0;
+    math::Vector3Double sunDirectionUnit{1.0, 0.0, 0.0};
 };
 
 } // namespace derivean::simulation::planet

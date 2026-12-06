@@ -1,10 +1,12 @@
 #include "simulation/fn/ComputeGpuPlanetDiagnostics.hpp"
 
+#include "astronomy/fn/PlanetaryAstronomy.hpp"
 #include "material/fn/MaterialCatalog.hpp"
 
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <numbers>
 #include <vector>
 
 namespace derivean::render::simulation {
@@ -18,6 +20,8 @@ struct ReductionChunk {
     double totalDepthSolidFractionArea = 0.0;
     double totalRadiatedDepthTemperatureArea = 0.0;
     double totalInstantaneousRadiatedPowerWatts = 0.0;
+    double totalAbsorbedSolarDepthTemperatureArea = 0.0;
+    double totalInstantaneousAbsorbedSolarPowerWatts = 0.0;
     double totalKineticEnergy = 0.0;
     double totalPotentialEnergy = 0.0;
     double minimumDepthMeters = std::numeric_limits<double>::max();
@@ -84,6 +88,11 @@ derivean::simulation::planet::PlanetDiagnostics computeGpuPlanetDiagnostics(
                  static_cast<double>(state.cumulativeRadiatedDepthTemperatureLow)) * area;
             local.totalInstantaneousRadiatedPowerWatts +=
                 static_cast<double>(state.outgoingLongwaveFluxWattsPerSquareMeter) * area;
+            local.totalAbsorbedSolarDepthTemperatureArea +=
+                (static_cast<double>(state.cumulativeAbsorbedSolarDepthTemperature) +
+                 static_cast<double>(state.cumulativeAbsorbedSolarDepthTemperatureLow)) * area;
+            local.totalInstantaneousAbsorbedSolarPowerWatts +=
+                static_cast<double>(state.incomingShortwaveFluxWattsPerSquareMeter) * area;
             local.totalKineticEnergy += 0.5 * density * (momentumSquared / depth) * area;
             local.totalPotentialEnergy += 0.5 * density * gravity * depth * depth * area;
             local.minimumDepthMeters = std::min(local.minimumDepthMeters, depth);
@@ -114,6 +123,8 @@ derivean::simulation::planet::PlanetDiagnostics computeGpuPlanetDiagnostics(
         combined.totalDepthSolidFractionArea += chunk.totalDepthSolidFractionArea;
         combined.totalRadiatedDepthTemperatureArea += chunk.totalRadiatedDepthTemperatureArea;
         combined.totalInstantaneousRadiatedPowerWatts += chunk.totalInstantaneousRadiatedPowerWatts;
+        combined.totalAbsorbedSolarDepthTemperatureArea += chunk.totalAbsorbedSolarDepthTemperatureArea;
+        combined.totalInstantaneousAbsorbedSolarPowerWatts += chunk.totalInstantaneousAbsorbedSolarPowerWatts;
         combined.totalKineticEnergy += chunk.totalKineticEnergy;
         combined.totalPotentialEnergy += chunk.totalPotentialEnergy;
         combined.minimumDepthMeters = std::min(combined.minimumDepthMeters, chunk.minimumDepthMeters);
@@ -130,6 +141,8 @@ derivean::simulation::planet::PlanetDiagnostics computeGpuPlanetDiagnostics(
     diagnostics.totalThermalEnergyJoules = density * specificHeat * combined.totalDepthEnthalpyArea;
     diagnostics.totalRadiatedEnergyJoules = density * specificHeat * combined.totalRadiatedDepthTemperatureArea;
     diagnostics.instantaneousRadiatedPowerWatts = combined.totalInstantaneousRadiatedPowerWatts;
+    diagnostics.totalAbsorbedSolarEnergyJoules = density * specificHeat * combined.totalAbsorbedSolarDepthTemperatureArea;
+    diagnostics.instantaneousAbsorbedSolarPowerWatts = combined.totalInstantaneousAbsorbedSolarPowerWatts;
     diagnostics.totalMechanicalEnergyJoules = combined.totalKineticEnergy + combined.totalPotentialEnergy;
     if (initialTotalMassKilograms > 0.0) {
         diagnostics.relativeMassDrift =
@@ -139,10 +152,19 @@ derivean::simulation::planet::PlanetDiagnostics computeGpuPlanetDiagnostics(
         diagnostics.relativeThermalEnergyDrift =
             (diagnostics.totalThermalEnergyJoules - initialTotalThermalEnergyJoules) / initialTotalThermalEnergyJoules;
         diagnostics.relativeEnergyBudgetDrift =
-            ((diagnostics.totalThermalEnergyJoules + diagnostics.totalRadiatedEnergyJoules) -
+            ((diagnostics.totalThermalEnergyJoules + diagnostics.totalRadiatedEnergyJoules -
+              diagnostics.totalAbsorbedSolarEnergyJoules) -
              initialTotalThermalEnergyJoules) /
             initialTotalThermalEnergyJoules;
     }
+    const auto astronomyState = derivean::simulation::astronomy::evaluatePlanetaryAstronomy(
+        planetConfiguration.astronomyConfiguration, elapsedTimeSeconds
+    );
+    diagnostics.solarConstantWattsPerSquareMeter = astronomyState.solarConstantWattsPerSquareMeter;
+    diagnostics.solarDaySeconds = astronomyState.solarDaySeconds;
+    diagnostics.earthMoonDistanceMeters = astronomyState.earthMoonDistanceMeters;
+    diagnostics.solarDeclinationDegrees = astronomyState.solarDeclinationRadians * (180.0 / std::numbers::pi);
+    diagnostics.sunDirectionUnit = astronomyState.sunDirectionUnit;
     diagnostics.minimumDepthMeters = combined.minimumDepthMeters;
     diagnostics.maximumDepthMeters = combined.maximumDepthMeters;
     diagnostics.meanDepthMeters =

@@ -125,13 +125,26 @@ void applyTelemetryReportToDocument(
     setDocumentElementText(document, "global-thermal", formattedText);
     std::snprintf(formattedText, sizeof(formattedText), "%.4e J", report.planetDiagnostics.totalRadiatedEnergyJoules);
     setDocumentElementText(document, "global-radiated-energy", formattedText);
-    std::snprintf(formattedText, sizeof(formattedText), "%.3e W", report.planetDiagnostics.instantaneousRadiatedPowerWatts);
+    std::snprintf(formattedText, sizeof(formattedText), "%.4e J", report.planetDiagnostics.totalAbsorbedSolarEnergyJoules);
+    setDocumentElementText(document, "global-solar-energy", formattedText);
+    std::snprintf(formattedText, sizeof(formattedText), "%.2e / %.2e W",
+                  report.planetDiagnostics.instantaneousRadiatedPowerWatts,
+                  report.planetDiagnostics.instantaneousAbsorbedSolarPowerWatts);
     setDocumentElementText(document, "global-radiated-power", formattedText);
     std::snprintf(formattedText, sizeof(formattedText), "%+.2e", report.planetDiagnostics.relativeEnergyBudgetDrift);
     setDocumentElementText(document, "global-thermal-drift", formattedText);
 
     std::snprintf(formattedText, sizeof(formattedText), "%.4e J", report.planetDiagnostics.totalMechanicalEnergyJoules);
     setDocumentElementText(document, "global-mechanical", formattedText);
+
+    std::snprintf(formattedText, sizeof(formattedText), "%.0f W/m^2 · %.2f h",
+                  report.planetDiagnostics.solarConstantWattsPerSquareMeter,
+                  report.planetDiagnostics.solarDaySeconds / 3600.0);
+    setDocumentElementText(document, "global-astronomy-spin", formattedText);
+    std::snprintf(formattedText, sizeof(formattedText), "%+.1f deg · %.1f R_E",
+                  report.planetDiagnostics.solarDeclinationDegrees,
+                  report.planetDiagnostics.earthMoonDistanceMeters / 6371000.0);
+    setDocumentElementText(document, "global-astronomy-orbit", formattedText);
 
     std::snprintf(formattedText, sizeof(formattedText), "%.1f / %.1f / %.1f m",
                   report.planetDiagnostics.minimumDepthMeters,

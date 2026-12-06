@@ -34,4 +34,26 @@ double advanceEnthalpyRadiativeCooling(
     double deltaSeconds
 ) noexcept;
 
+struct NetRadiativeBalanceResult {
+    double updatedSpecificEnthalpyEquivalentKelvin = 0.0;
+    double absorbedSolarEnthalpyEquivalentKelvin = 0.0;
+    double radiatedEnthalpyEquivalentKelvin = 0.0;
+};
+
+// Broadband linear solar albedo derived from the material's linear reflectance (ITU-R BT.709 luminance).
+double computeSurfaceSolarAlbedo(const MaterialProperties& materialProperties) noexcept;
+
+// Piecewise-exact 3-regime analytical Stefan-Boltzmann + solar insolation integrator on conserved
+// specific enthalpy theta = T + phi_m * (L_f / c_p) [K] across Liquid <-> Mush <-> Solid in both
+// cooling (T > T_eq) and warming/melting (T < T_eq) directions, satisfying the exact conservation
+// identity: updated + radiated - absorbed == initial to machine precision.
+NetRadiativeBalanceResult advanceEnthalpyNetRadiativeBalance(
+    double initialSpecificEnthalpyEquivalentKelvin,
+    const MaterialProperties& materialProperties,
+    double layerDepthMeters,
+    double absorbedSolarFluxWattsPerSquareMeter,
+    double spaceTemperatureKelvin,
+    double deltaSeconds
+) noexcept;
+
 } // namespace derivean::simulation::material

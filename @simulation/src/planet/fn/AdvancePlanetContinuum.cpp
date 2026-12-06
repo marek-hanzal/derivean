@@ -1,6 +1,7 @@
 // Cohesive material-agnostic conservative SCVT continuum solver with phase-aware hydrostatic reconstruction (359 lines).
 #include "planet/fn/AdvancePlanetContinuum.hpp"
 
+#include "astronomy/fn/PlanetaryAstronomy.hpp"
 #include "material/fn/MaterialCatalog.hpp"
 #include "material/fn/PhaseEquilibrium.hpp"
 #include "material/fn/RadiativeTransfer.hpp"
@@ -183,13 +184,28 @@ void executeSingleContinuumSubstep(
     const double dragCoefficient = std::max(configuration.turbulentBasalDragCoefficient, materialProperties.basalDragCoefficient);
     const double coulombFrictionTangent = material::computeCoulombFrictionTangent(state.primaryFluidMaterial);
     const bool applyRadiativeCooling = configuration.enableRadiativeCoolingToSpace && (materialProperties.thermalEmissivity > 0.0);
+    const bool applySolarInsolation = applyRadiativeCooling && configuration.astronomyConfiguration.enableSolarInsolation;
+    const bool applyCoriolis = configuration.astronomyConfiguration.enableCoriolisForce;
+    const astronomy::PlanetaryAstronomyState astronomyState =
+        astronomy::evaluatePlanetaryAstronomy(configuration.astronomyConfiguration, state.elapsedTimeSeconds + 0.5 * substepDeltaSeconds);
+    const double spinAngularVelocity = astronomyState.spinAngularVelocityRadiansPerSecond;
 
     double substepRadiatedEnergyJoules = 0.0;
+    double substepAbsorbedSolarEnergyJoules = 0.0;
     double instantaneousPowerWatts = 0.0;
+    double instantaneousSolarPowerWatts = 0.0;
+
+    if (state.incomingShortwaveFluxWattsPerSquareMeter.size() < cellCount) {
+        state.incomingShortwaveFluxWattsPerSquareMeter.resize(cellCount, 0.0);
+    }
+    if (state.cumulativeAbsorbedSolarDepthTemperature.size() < cellCount) {
+        state.cumulativeAbsorbedSolarDepthTemperature.resize(cellCount, 0.0);
+    }
 
     for (std::uint32_t cellIndex = 0; cellIndex < cellCount; ++cellIndex) {
         const double cellArea = grid.cellAreasSquareMeters[cellIndex];
         const double inverseArea = grid.cellInverseAreasPerSquareMeter[cellIndex];
+        const math::Vector3Double& unitNormal = grid.cellDirections[cellIndex];
         const double depthRate = depthFluxAccumulator[cellIndex] * inverseArea;
         const double enthalpyRate = enthalpyFluxAccumulator[cellIndex] * inverseArea;
 
@@ -203,18 +219,43 @@ void executeSingleContinuumSubstep(
 
         double cooledSpecificEnthalpy = advectedSpecificEnthalpy;
         double updatedDepthEnthalpy = advectedDepthEnthalpy;
+        double cellSolarFlux = 0.0;
         if (applyRadiativeCooling) {
-            cooledSpecificEnthalpy = material::advanceEnthalpyRadiativeCooling(
+            if (applySolarInsolation) {
+                const material::MaterialIdentifier cellMaterialId =
+                    (cellIndex < state.cellMaterialIdentifiers.size())
+                        ? state.cellMaterialIdentifiers[cellIndex]
+                        : state.primaryFluidMaterial;
+                const double surfaceAlbedo =
+                    material::computeSurfaceSolarAlbedo(material::getMaterialProperties(cellMaterialId));
+                cellSolarFlux = astronomy::computeIntervalAbsorbedSolarFluxWattsPerSquareMeter(
+                    configuration.astronomyConfiguration,
+                    unitNormal,
+                    state.elapsedTimeSeconds,
+                    substepDeltaSeconds,
+                    surfaceAlbedo
+                );
+            }
+            const material::NetRadiativeBalanceResult balance = material::advanceEnthalpyNetRadiativeBalance(
                 advectedSpecificEnthalpy,
                 materialProperties,
                 updatedDepth,
+                cellSolarFlux,
                 configuration.spaceBackgroundTemperatureKelvin,
                 substepDeltaSeconds
             );
+            cooledSpecificEnthalpy = balance.updatedSpecificEnthalpyEquivalentKelvin;
             updatedDepthEnthalpy = updatedDepth * cooledSpecificEnthalpy;
-            const double radiatedDepthEnthalpy = advectedDepthEnthalpy - updatedDepthEnthalpy;
+            const double absorbedDepthEnthalpy = updatedDepth * balance.absorbedSolarEnthalpyEquivalentKelvin;
+            const double radiatedDepthEnthalpy = updatedDepth * balance.radiatedEnthalpyEquivalentKelvin;
+            state.cumulativeAbsorbedSolarDepthTemperature[cellIndex] += absorbedDepthEnthalpy;
             state.cumulativeRadiatedDepthTemperature[cellIndex] += radiatedDepthEnthalpy;
+            substepAbsorbedSolarEnergyJoules += absorbedDepthEnthalpy * cellArea * volumetricHeatCapacity;
             substepRadiatedEnergyJoules += radiatedDepthEnthalpy * cellArea * volumetricHeatCapacity;
+            state.incomingShortwaveFluxWattsPerSquareMeter[cellIndex] = cellSolarFlux;
+            instantaneousSolarPowerWatts += cellArea * cellSolarFlux;
+        } else {
+            state.incomingShortwaveFluxWattsPerSquareMeter[cellIndex] = 0.0;
         }
 
         // Mandatory Equilibration pass: derive true T, solidFraction, and material phase from conserved enthalpy.
@@ -257,7 +298,6 @@ void executeSingleContinuumSubstep(
         double updatedMomentumZ = state.momentumComponentZ[cellIndex] +
                                   substepDeltaSeconds * momentumFluxZ[cellIndex] * inverseArea;
 
-        const math::Vector3Double& unitNormal = grid.cellDirections[cellIndex];
         const double radialComponent =
             updatedMomentumX * unitNormal.coordinateX +
             updatedMomentumY * unitNormal.coordinateY +
@@ -265,6 +305,19 @@ void executeSingleContinuumSubstep(
         updatedMomentumX -= radialComponent * unitNormal.coordinateX;
         updatedMomentumY -= radialComponent * unitNormal.coordinateY;
         updatedMomentumZ -= radialComponent * unitNormal.coordinateZ;
+
+        // Exact energy-conserving tangent-plane Coriolis rotation by -2 * Omega * sin(lat) * dt (Slice 3).
+        if (applyCoriolis && spinAngularVelocity > 0.0) {
+            const double coriolisAngle = 2.0 * spinAngularVelocity * unitNormal.coordinateY * substepDeltaSeconds;
+            const double cosAngle = std::cos(coriolisAngle);
+            const double sinAngle = std::sin(coriolisAngle);
+            const double crossX = unitNormal.coordinateY * updatedMomentumZ - unitNormal.coordinateZ * updatedMomentumY;
+            const double crossY = unitNormal.coordinateZ * updatedMomentumX - unitNormal.coordinateX * updatedMomentumZ;
+            const double crossZ = unitNormal.coordinateX * updatedMomentumY - unitNormal.coordinateY * updatedMomentumX;
+            updatedMomentumX = cosAngle * updatedMomentumX - sinAngle * crossX;
+            updatedMomentumY = cosAngle * updatedMomentumY - sinAngle * crossY;
+            updatedMomentumZ = cosAngle * updatedMomentumZ - sinAngle * crossZ;
+        }
 
         // Material-driven rheology: Newtonian, VFT + Roscoe crystal suspension, or Coulomb granular friction.
         const double viscosityPascalSeconds = material::computeSuspensionDynamicViscosityPascalSeconds(
@@ -311,6 +364,8 @@ void executeSingleContinuumSubstep(
 
     state.cumulativeRadiatedEnergyJoules += substepRadiatedEnergyJoules;
     state.lastInstantaneousRadiatedPowerWatts = instantaneousPowerWatts;
+    state.cumulativeAbsorbedSolarEnergyJoules += substepAbsorbedSolarEnergyJoules;
+    state.lastInstantaneousAbsorbedSolarPowerWatts = instantaneousSolarPowerWatts;
     state.elapsedTimeSeconds += substepDeltaSeconds;
     state.completedStepCount += 1ULL;
 }

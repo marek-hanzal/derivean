@@ -43,9 +43,13 @@ void advanceReplayBudgetOnCommandBuffer(
             const CommittedSimulationEvent& event =
                 persistence.committedSimulationEvents[static_cast<std::size_t>(replay.replayEventCursor)];
             if (event.isRadiativeCoolingEvent) {
-                dispatchSurfaceRadiativeCoolingPass(commandBuffer, resources, worldState, event.deltaSeconds);
+                dispatchSurfaceRadiativeCoolingPass(
+                    commandBuffer, resources, worldState, event.startElapsedSeconds, event.deltaSeconds
+                );
             } else {
-                dispatchSurfacePhysicsSubsteps(commandBuffer, resources, worldState, event.deltaSeconds);
+                dispatchSurfacePhysicsSubsteps(
+                    commandBuffer, resources, worldState, event.startElapsedSeconds, event.deltaSeconds
+                );
             }
             ++replay.replayEventCursor;
             ++executedThisCall;

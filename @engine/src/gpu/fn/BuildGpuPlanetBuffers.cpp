@@ -101,6 +101,17 @@ std::vector<GpuPlanetCellState> buildGpuPlanetInitialCellStates(
             (cellIndex < planetState.outgoingLongwaveFluxWattsPerSquareMeter.size())
                 ? static_cast<float>(planetState.outgoingLongwaveFluxWattsPerSquareMeter[cellIndex])
                 : 0.0f;
+        const float incomingFlux =
+            (cellIndex < planetState.incomingShortwaveFluxWattsPerSquareMeter.size())
+                ? static_cast<float>(planetState.incomingShortwaveFluxWattsPerSquareMeter[cellIndex])
+                : 0.0f;
+        const double cumulativeAbsorbedSolarDouble =
+            (cellIndex < planetState.cumulativeAbsorbedSolarDepthTemperature.size())
+                ? planetState.cumulativeAbsorbedSolarDepthTemperature[cellIndex]
+                : 0.0;
+        const float cumulativeAbsorbedSolarHigh = static_cast<float>(cumulativeAbsorbedSolarDouble);
+        const float cumulativeAbsorbedSolarLow =
+            static_cast<float>(cumulativeAbsorbedSolarDouble - static_cast<double>(cumulativeAbsorbedSolarHigh));
         states[cellIndex] = GpuPlanetCellState{
             static_cast<float>(planetState.fluidDepthMeters[cellIndex]),
             static_cast<float>(planetState.momentumComponentX[cellIndex]),
@@ -116,11 +127,11 @@ std::vector<GpuPlanetCellState> buildGpuPlanetInitialCellStates(
             0.0f,
             cumulativeRadiatedHigh,
             outgoingFlux,
-            0.0f,
-            0.0f,
+            incomingFlux,
+            cumulativeAbsorbedSolarHigh,
             depthEnthalpyLow,
             cumulativeRadiatedLow,
-            0.0f,
+            cumulativeAbsorbedSolarLow,
             0.0f,
         };
     }

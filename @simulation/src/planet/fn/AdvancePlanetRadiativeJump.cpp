@@ -1,5 +1,6 @@
 #include "planet/fn/AdvancePlanetContinuum.hpp"
 
+#include "astronomy/fn/PlanetaryAstronomy.hpp"
 #include "material/fn/MaterialCatalog.hpp"
 #include "material/fn/PhaseEquilibrium.hpp"
 #include "material/fn/RadiativeTransfer.hpp"
@@ -26,9 +27,20 @@ void advancePlanetRadiativeJump(
         materialProperties.specificHeatCapacityJoulesPerKilogramKelvin;
     const bool applyRadiativeCooling =
         configuration.enableRadiativeCoolingToSpace && (materialProperties.thermalEmissivity > 0.0);
+    const bool applySolarInsolation =
+        applyRadiativeCooling && configuration.astronomyConfiguration.enableSolarInsolation;
+
+    if (state.incomingShortwaveFluxWattsPerSquareMeter.size() < grid.totalCellCount) {
+        state.incomingShortwaveFluxWattsPerSquareMeter.resize(grid.totalCellCount, 0.0);
+    }
+    if (state.cumulativeAbsorbedSolarDepthTemperature.size() < grid.totalCellCount) {
+        state.cumulativeAbsorbedSolarDepthTemperature.resize(grid.totalCellCount, 0.0);
+    }
 
     double jumpRadiatedEnergyJoules = 0.0;
+    double jumpAbsorbedSolarEnergyJoules = 0.0;
     double instantaneousPowerWatts = 0.0;
+    double instantaneousSolarPowerWatts = 0.0;
     for (std::uint32_t cellIndex = 0U; cellIndex < grid.totalCellCount; ++cellIndex) {
         const double depth = std::max(state.fluidDepthMeters[cellIndex], kMinimumSafeDepthMeters);
         const double previousDepthEnthalpy = state.depthTemperatureProduct[cellIndex];
@@ -36,26 +48,51 @@ void advancePlanetRadiativeJump(
         const double previousTemperature = state.temperatureKelvin[cellIndex];
         const double cellArea = grid.cellAreasSquareMeters[cellIndex];
 
-        double cooledSpecificEnthalpy = previousSpecificEnthalpy;
+        double updatedSpecificEnthalpy = previousSpecificEnthalpy;
+        double cellSolarFlux = 0.0;
         if (applyRadiativeCooling) {
-            cooledSpecificEnthalpy = material::advanceEnthalpyRadiativeCooling(
+            if (applySolarInsolation) {
+                const material::MaterialIdentifier cellMaterialId =
+                    (cellIndex < state.cellMaterialIdentifiers.size())
+                        ? state.cellMaterialIdentifiers[cellIndex]
+                        : state.primaryFluidMaterial;
+                const double surfaceAlbedo =
+                    material::computeSurfaceSolarAlbedo(material::getMaterialProperties(cellMaterialId));
+                cellSolarFlux = astronomy::computeIntervalAbsorbedSolarFluxWattsPerSquareMeter(
+                    configuration.astronomyConfiguration,
+                    grid.cellDirections[cellIndex],
+                    state.elapsedTimeSeconds,
+                    jumpDurationSeconds,
+                    surfaceAlbedo
+                );
+            }
+            const material::NetRadiativeBalanceResult balance = material::advanceEnthalpyNetRadiativeBalance(
                 previousSpecificEnthalpy,
                 materialProperties,
                 depth,
+                cellSolarFlux,
                 configuration.spaceBackgroundTemperatureKelvin,
                 jumpDurationSeconds
             );
-            const double updatedDepthEnthalpy = depth * cooledSpecificEnthalpy;
-            const double radiatedDepthEnthalpy = previousDepthEnthalpy - updatedDepthEnthalpy;
+            updatedSpecificEnthalpy = balance.updatedSpecificEnthalpyEquivalentKelvin;
+            const double updatedDepthEnthalpy = depth * updatedSpecificEnthalpy;
+            const double absorbedDepthEnthalpy = depth * balance.absorbedSolarEnthalpyEquivalentKelvin;
+            const double radiatedDepthEnthalpy = depth * balance.radiatedEnthalpyEquivalentKelvin;
 
             state.depthTemperatureProduct[cellIndex] = updatedDepthEnthalpy;
+            state.cumulativeAbsorbedSolarDepthTemperature[cellIndex] += absorbedDepthEnthalpy;
             state.cumulativeRadiatedDepthTemperature[cellIndex] += radiatedDepthEnthalpy;
+            jumpAbsorbedSolarEnergyJoules += absorbedDepthEnthalpy * cellArea * volumetricHeatCapacity;
             jumpRadiatedEnergyJoules += radiatedDepthEnthalpy * cellArea * volumetricHeatCapacity;
+            state.incomingShortwaveFluxWattsPerSquareMeter[cellIndex] = cellSolarFlux;
+            instantaneousSolarPowerWatts += cellArea * cellSolarFlux;
+        } else {
+            state.incomingShortwaveFluxWattsPerSquareMeter[cellIndex] = 0.0;
         }
 
         // Mandatory Equilibration pass: derive true T, solidFraction, and material phase from conserved enthalpy.
         const material::PhaseEquilibriumState equilibrium =
-            material::equilibratePhaseFromEnthalpy(cooledSpecificEnthalpy, state.primaryFluidMaterial);
+            material::equilibratePhaseFromEnthalpy(updatedSpecificEnthalpy, state.primaryFluidMaterial);
         state.temperatureKelvin[cellIndex] = equilibrium.temperatureKelvin;
         state.solidFraction[cellIndex] = equilibrium.solidFraction;
         state.cellMaterialIdentifiers[cellIndex] = equilibrium.effectiveMaterialIdentifier;
@@ -81,6 +118,8 @@ void advancePlanetRadiativeJump(
 
     state.cumulativeRadiatedEnergyJoules += jumpRadiatedEnergyJoules;
     state.lastInstantaneousRadiatedPowerWatts = instantaneousPowerWatts;
+    state.cumulativeAbsorbedSolarEnergyJoules += jumpAbsorbedSolarEnergyJoules;
+    state.lastInstantaneousAbsorbedSolarPowerWatts = instantaneousSolarPowerWatts;
     state.elapsedTimeSeconds += jumpDurationSeconds;
     state.completedStepCount += 1ULL;
 }

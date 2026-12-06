@@ -7,7 +7,7 @@
     <div class="top-bar">
         <div class="title-group">
             <span class="brand-tag">DeRivean</span>
-            <span class="slice-tag">Slice 2 · Phase Transitions, Latent Heat &amp; Solidification</span>
+            <span class="slice-tag">Slice 3 · Sun, Continuous Tidal Spin-Down, Axial Tilt &amp; Coriolis</span>
             <span id="view-badge" class="badge badge-accent">Orbital Planet Globe</span>
         </div>
         <div class="title-group">
@@ -29,9 +29,13 @@
         <div class="metric-row"><span class="metric-label">Mass Drift (delta / initial)</span><span id="global-mass-drift" class="metric-good">-</span></div>
         <div class="metric-row"><span class="metric-label">Total Thermal Energy</span><span id="global-thermal" class="metric-value">-</span></div>
         <div class="metric-row"><span class="metric-label">Radiated to Space</span><span id="global-radiated-energy" class="metric-warm">-</span></div>
-        <div class="metric-row"><span class="metric-label">Radiative Power</span><span id="global-radiated-power" class="metric-value">-</span></div>
+        <div class="metric-row"><span class="metric-label">Absorbed Solar Energy</span><span id="global-solar-energy" class="metric-warm">-</span></div>
+        <div class="metric-row"><span class="metric-label">Radiative / Solar Power</span><span id="global-radiated-power" class="metric-value">-</span></div>
         <div class="metric-row"><span class="metric-label">Energy Budget Drift</span><span id="global-thermal-drift" class="metric-good">-</span></div>
         <div class="metric-row"><span class="metric-label">Mechanical Energy</span><span id="global-mechanical" class="metric-value">-</span></div>
+        <div class="section-divider"></div>
+        <div class="metric-row"><span class="metric-label">Sun / Solar Day (Tidal)</span><span id="global-astronomy-spin" class="metric-value">-</span></div>
+        <div class="metric-row"><span class="metric-label">Subsolar Lat / Moon Dist</span><span id="global-astronomy-orbit" class="metric-value">-</span></div>
         <div class="section-divider"></div>
         <div class="metric-row"><span class="metric-label">Depth min / mean / max</span><span id="global-depth-range" class="metric-value">-</span></div>
         <div class="metric-row"><span class="metric-label">Temperature min / mean / max</span><span id="global-temperature-range" class="metric-warm">-</span></div>

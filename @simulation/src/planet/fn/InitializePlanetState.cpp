@@ -80,6 +80,8 @@ PlanetState initializePlanetState(
     state.temperatureRateKelvinPerSecond.resize(totalCellCount, 0.0);
     state.outgoingLongwaveFluxWattsPerSquareMeter.resize(totalCellCount, 0.0);
     state.cumulativeRadiatedDepthTemperature.resize(totalCellCount, 0.0);
+    state.incomingShortwaveFluxWattsPerSquareMeter.resize(totalCellCount, 0.0);
+    state.cumulativeAbsorbedSolarDepthTemperature.resize(totalCellCount, 0.0);
 
     state.scratchVelocityX.resize(totalCellCount, 0.0);
     state.scratchVelocityY.resize(totalCellCount, 0.0);

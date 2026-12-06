@@ -1,4 +1,4 @@
-#include "simulation/PhaseEquilibriumCommon.slang"
+#include "simulation/SolarInsolationCommon.slang"
 
 struct PlanetCellTopology {
     float4 directionAndInverseArea;
@@ -38,8 +38,9 @@ struct CellUpdateUniforms {
     float minimumTurbulentDragCoefficient;
     float spaceBackgroundTemperatureKelvin;
     float radiativeCoolingEnabledFlag;
-    float reservedPadding0;
+    float coriolisSpinAngularVelocityRadiansPerSecond;
     float reservedPadding1;
+    float4 sunDirectionAndSolarConstant;
 };
 
 #ifdef DERIVEAN_DXIL
@@ -135,35 +136,58 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
         conservedEnthalpyLow = 0.0;
     }
 
-    // Slice 1 + 2 + #76: 3-regime Stefan-Boltzmann radiative enthalpy cooling with 48-bit fast-math-safe
-    // double-single accounting so both immediate cooling and lifetime E_thermal + E_radiated == E_0 stay exact.
+    // Slice 1 + 2 + 3 + #76: 3-regime Stefan-Boltzmann + solar insolation net radiative balance with 48-bit
+    // double-single accounting so E_thermal + E_radiated - E_solar == E_0 holds across 60 Hz steps and +10y jumps.
     float cumulativeRadiatedHigh = currentState.radiativeBudget.x;
     float cumulativeRadiatedLow = currentState.doubleSingleLow.y;
+    float cumulativeSolarHigh = currentState.radiativeBudget.w;
+    float cumulativeSolarLow = currentState.doubleSingleLow.z;
     const float spaceTemperature = max(uniforms.spaceBackgroundTemperatureKelvin, 0.1);
+    const float3 unitNormal = topology.directionAndInverseArea.xyz;
+    float incomingShortwaveFlux = 0.0;
 
     if (uniforms.radiativeCoolingEnabledFlag > 0.5) {
-        const float specificEnthalpyDrop = computeRadiativeEnthalpyDropKelvin(
+        const float surfaceAlbedo = computeSurfaceSolarAlbedoGpu(materialTable[currentMaterialIndex]);
+        incomingShortwaveFlux = computeInstantaneousSolarFluxGpu(
+            unitNormal,
+            uniforms.sunDirectionAndSolarConstant.xyz,
+            uniforms.sunDirectionAndSolarConstant.w,
+            surfaceAlbedo
+        );
+        float netDeltaTheta = 0.0;
+        float absorbedSolarTheta = 0.0;
+        float radiatedTheta = 0.0;
+        computeNetRadiativeBalanceEnthalpyGpu(
             clampedAdvectedSpecificEnthalpy,
             material,
             updatedDepth,
+            incomingShortwaveFlux,
             spaceTemperature,
-            stepSeconds
+            stepSeconds,
+            netDeltaTheta,
+            absorbedSolarTheta,
+            radiatedTheta
         );
-        const float minimumEnthalpy = updatedDepth * spaceTemperature;
-        applyDoubleSingleRadiativeCooling(
+        const float minimumEnthalpy = updatedDepth * min(spaceTemperature, minimumSpecificEnthalpy);
+        const float maximumEnthalpy = updatedDepth * maximumSpecificEnthalpy;
+        applyDoubleSingleNetRadiativeBalance(
             conservedEnthalpyHigh,
             conservedEnthalpyLow,
             cumulativeRadiatedHigh,
             cumulativeRadiatedLow,
+            cumulativeSolarHigh,
+            cumulativeSolarLow,
             minimumEnthalpy,
-            updatedDepth * specificEnthalpyDrop
+            maximumEnthalpy,
+            updatedDepth * netDeltaTheta,
+            updatedDepth * absorbedSolarTheta
         );
     }
 
     // Mandatory Equilibration pass: derive true T, solidFraction, and material phase from conserved enthalpy.
     const float updatedSpecificEnthalpy = clamp(
         (conservedEnthalpyHigh + conservedEnthalpyLow) / updatedDepth,
-        spaceTemperature,
+        min(spaceTemperature, minimumSpecificEnthalpy),
         maximumSpecificEnthalpy
     );
     float updatedTemperature = updatedSpecificEnthalpy;
@@ -192,8 +216,14 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
     float3 updatedMomentum = float3(0.0, 0.0, 0.0);
     if (!isRheologicallyLocked) {
         updatedMomentum = currentState.depthAndMomentum.yzw + stepSeconds * accumulatedMomentumFlux * inverseArea;
-        const float3 unitNormal = topology.directionAndInverseArea.xyz;
         updatedMomentum -= unitNormal * dot(updatedMomentum, unitNormal);
+
+        // Slice 3: Exact energy-conserving 3D tangent-plane Coriolis rotation by -2 * Omega * sin(lat) * dt.
+        if (uniforms.coriolisSpinAngularVelocityRadiansPerSecond > 0.0) {
+            const float coriolisAngle =
+                2.0 * uniforms.coriolisSpinAngularVelocityRadiansPerSecond * unitNormal.y * stepSeconds;
+            updatedMomentum = cos(coriolisAngle) * updatedMomentum - sin(coriolisAngle) * cross(unitNormal, updatedMomentum);
+        }
 
         const float viscosity = evaluateSuspensionViscosityPascalSeconds(material, updatedTemperature, updatedSolidFraction);
         const float kinematicViscosity = viscosity * material.densityAndThermodynamics.y;
@@ -226,13 +256,13 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
     outputState.radiativeBudget = float4(
         cumulativeRadiatedHigh,
         outgoingLongwaveFlux,
-        currentState.radiativeBudget.z,
-        0.0
+        incomingShortwaveFlux,
+        cumulativeSolarHigh
     );
     outputState.doubleSingleLow = float4(
         conservedEnthalpyLow,
         cumulativeRadiatedLow,
-        0.0,
+        cumulativeSolarLow,
         0.0
     );
     planetCellStatesOutput[cellIndex] = outputState;

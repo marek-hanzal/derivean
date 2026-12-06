@@ -1,0 +1,21 @@
+#pragma once
+
+#include "math/type/Vector3Double.hpp"
+
+namespace derivean::simulation::astronomy {
+
+// Authoritative instantaneous planetary astronomy state at elapsedSimulationSeconds.
+struct PlanetaryAstronomyState {
+    double geologicalAgeSeconds = 0.0;
+    double solarConstantWattsPerSquareMeter = 972.142857;
+    double earthMoonDistanceMeters = 25484000.0;
+    double spinAngularVelocityRadiansPerSecond = 3.3695e-4;
+    double siderealDaySeconds = 18647.0;
+    double solarDaySeconds = 18658.0;
+    double integratedSpinAngleRadians = 0.0;
+    double orbitalLongitudeRadians = 0.0;
+    double solarDeclinationRadians = 0.0;
+    math::Vector3Double sunDirectionUnit{1.0, 0.0, 0.0};
+};
+
+} // namespace derivean::simulation::astronomy

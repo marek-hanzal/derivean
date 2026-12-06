@@ -1,4 +1,4 @@
-#include "simulation/PhaseEquilibriumCommon.slang"
+#include "simulation/SolarInsolationCommon.slang"
 
 struct SurfaceCellState {
     float4 depthMomentumTemperature; // x = fluidDepth, y = momentumEast, z = momentumNorth, w = temperatureKelvin
@@ -11,6 +11,11 @@ struct RadiativeJumpUniforms {
     float jumpDeltaSeconds;
     float spaceBackgroundTemperatureKelvin;
     float thermalMixedLayerReferenceDepthMeters;
+    float4 sunDirectionAndSolarConstant;
+    float4 seasonalDeclinationsRadians;
+    float4 seasonalWeights;
+    float4 solarJumpModeAndAnchor;
+    float4 surfaceAnchorDirection;
 };
 
 #ifdef DERIVEAN_DXIL
@@ -48,22 +53,43 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
     const float initialEnthalpy = cellState.enthalpyAndRates.x;
     const float initialSpecificEnthalpy = initialEnthalpy / fluidDepthMeters;
     const float spaceTemperature = max(uniforms.spaceBackgroundTemperatureKelvin, 0.1);
+    const float minimumSpecificEnthalpy = computeMinimumSpecificEnthalpyEquivalentKelvin(material);
     const float maximumSpecificEnthalpy = computeMaximumSpecificEnthalpyEquivalentKelvin(material);
 
-    const float specificEnthalpyDrop = computeRadiativeEnthalpyDropKelvin(
+    const float surfaceAlbedo = computeSurfaceSolarAlbedoGpu(materialTable[currentMaterialIndex]);
+    const float absorbedSolarFlux = computeJumpSolarFluxGpu(
+        uniforms.surfaceAnchorDirection.xyz,
+        uniforms.sunDirectionAndSolarConstant,
+        uniforms.seasonalDeclinationsRadians,
+        uniforms.seasonalWeights,
+        uniforms.solarJumpModeAndAnchor,
+        surfaceAlbedo
+    );
+
+    float netDeltaTheta = 0.0;
+    float absorbedSolarTheta = 0.0;
+    float radiatedTheta = 0.0;
+    computeNetRadiativeBalanceEnthalpyGpu(
         initialSpecificEnthalpy,
         material,
         thermalLayerDepthMeters,
+        absorbedSolarFlux,
         spaceTemperature,
-        uniforms.jumpDeltaSeconds
+        uniforms.jumpDeltaSeconds,
+        netDeltaTheta,
+        absorbedSolarTheta,
+        radiatedTheta
     );
 
-    const float minimumEnthalpy = fluidDepthMeters * spaceTemperature;
-    const float cooledEnthalpy = max(minimumEnthalpy, initialEnthalpy - fluidDepthMeters * specificEnthalpyDrop);
-    const float appliedRadiatedEnthalpy = max(0.0, initialEnthalpy - cooledEnthalpy);
+    const float minEnthalpy = fluidDepthMeters * min(spaceTemperature, minimumSpecificEnthalpy);
+    const float maxEnthalpy = fluidDepthMeters * maximumSpecificEnthalpy;
+    const float updatedEnthalpy = clamp(initialEnthalpy + fluidDepthMeters * netDeltaTheta, minEnthalpy, maxEnthalpy);
+    // Track net radiative exchange (radiated - absorbed solar) in substrateAndMaterial.w so
+    // domain enthalpy + cumulativeNetRadiativeLoss == initial + boundaryLedger remains exact under sunlight.
+    const float appliedNetRadiativeOutflow = initialEnthalpy - updatedEnthalpy;
     const float updatedSpecificEnthalpy = clamp(
-        cooledEnthalpy / fluidDepthMeters,
-        spaceTemperature,
+        updatedEnthalpy / fluidDepthMeters,
+        min(spaceTemperature, minimumSpecificEnthalpy),
         maximumSpecificEnthalpy
     );
 
@@ -87,17 +113,17 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
         updatedTemperature,
         spaceTemperature
     );
-    const float instantaneousCoolingRate =
-        -outgoingFlux * material.heatCapacityAndConductivity.y / thermalLayerDepthMeters;
+    const float instantaneousNetRate =
+        (absorbedSolarFlux - outgoingFlux) * material.heatCapacityAndConductivity.y / thermalLayerDepthMeters;
 
     if (isRheologicallyLocked) {
         cellState.depthMomentumTemperature.yz = float2(0.0, 0.0);
     }
     cellState.depthMomentumTemperature.w = updatedTemperature;
-    cellState.enthalpyAndRates.x = cooledEnthalpy;
-    cellState.enthalpyAndRates.z = instantaneousCoolingRate;
+    cellState.enthalpyAndRates.x = updatedEnthalpy;
+    cellState.enthalpyAndRates.z = instantaneousNetRate;
     cellState.enthalpyAndRates.w = updatedSolidFraction;
     cellState.substrateAndMaterial.y = float(updatedMaterialIndex);
-    cellState.substrateAndMaterial.w += appliedRadiatedEnthalpy;
+    cellState.substrateAndMaterial.w += appliedNetRadiativeOutflow;
     surfaceCellStates[flatIndex] = cellState;
 }

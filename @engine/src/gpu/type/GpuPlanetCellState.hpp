@@ -23,11 +23,11 @@ struct GpuPlanetCellState {
     float cumulativeRadiatedDepthTemperature = 0.0f;
     float outgoingLongwaveFluxWattsPerSquareMeter = 0.0f;
     float incomingShortwaveFluxWattsPerSquareMeter = 0.0f;
-    float radiativeResidualDepthTemperature = 0.0f;
+    float cumulativeAbsorbedSolarDepthTemperature = 0.0f;
 
     float depthTemperatureProductLow = 0.0f;
     float cumulativeRadiatedDepthTemperatureLow = 0.0f;
-    float reservedLowPadding0 = 0.0f;
+    float cumulativeAbsorbedSolarDepthTemperatureLow = 0.0f;
     float reservedLowPadding1 = 0.0f;
 };
 static_assert(sizeof(GpuPlanetCellState) == 80U, "GpuPlanetCellState must be 5 x float4 (80 bytes)");

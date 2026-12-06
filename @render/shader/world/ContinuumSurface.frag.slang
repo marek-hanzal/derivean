@@ -55,8 +55,11 @@ float4 fsMain(VertexOutput input) : SV_Target {
     const GpuMaterialParameters material = materialTable[materialIndex];
 
     const float3 unitNormal = normalize(input.normalDirection);
-    const float3 lightDirection = normalize(worldFragmentUniforms.shadingDirection.xyz);
-    const float hemisphereShade = 0.62 + 0.38 * max(dot(unitNormal, lightDirection), 0.0);
+    const float3 sunDirection = normalize(worldFragmentUniforms.shadingDirection.xyz);
+    const float sunCosine = dot(unitNormal, sunDirection);
+    const float directSunFactor = max(sunCosine, 0.0);
+    // Smooth twilight transition across the physical day/night terminator (-0.08..+0.05 rad).
+    const float terminatorEnvelope = smoothstep(-0.10, 0.08, sunCosine);
 
     const bool isOrbitalGlobeView = (worldFragmentUniforms.viewFlags.x > 0.5);
     const float borderDistance = min(
@@ -67,16 +70,16 @@ float4 fsMain(VertexOutput input) : SV_Target {
         ? lerp(0.88, 1.0, smoothstep(0.0, 0.08, borderDistance))
         : lerp(0.965, 1.0, smoothstep(0.0, 0.04, borderDistance));
 
-    const float directionalWeight = isOrbitalGlobeView
-        ? (0.84 + 0.16 * hemisphereShade)
-        : (0.68 + 0.32 * hemisphereShade);
-
-    // Universal material shading: reflected surface albedo + physical Planck thermal blackbody emission.
-    const float3 reflectedRadiance = material.opticalSurfaceAndEmission.xyz * (0.28 + 0.72 * max(dot(unitNormal, lightDirection), 0.0));
+    // Universal material shading: authoritative solar reflected radiance (with subtle starlight ambient
+    // on the night hemisphere) + physical Planck thermal blackbody emission (visible on both day & night sides).
+    const float3 twilightTint = float3(1.0, 0.72, 0.48) * (0.08 * terminatorEnvelope * (1.0 - directSunFactor));
+    const float3 reflectedRadiance =
+        material.opticalSurfaceAndEmission.xyz * (0.045 + 1.05 * directSunFactor) +
+        material.opticalSurfaceAndEmission.xyz * twilightTint;
     const float3 thermalEmissionRadiance =
         computePhysicalBlackbodyLinearColor(input.temperatureKelvin) * material.opticalSurfaceAndEmission.w;
     const float3 shadedRadiance =
-        (reflectedRadiance * 0.35 + thermalEmissionRadiance) * directionalWeight * input.ambientOcclusionFactor * edgeFactor;
+        (reflectedRadiance * 0.55 + thermalEmissionRadiance) * input.ambientOcclusionFactor * edgeFactor;
 
     // Reinhard (2002) photographic luminance compression.
     float3 linearColor = shadedRadiance / (1.0 + shadedRadiance);

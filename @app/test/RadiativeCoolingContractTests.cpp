@@ -24,6 +24,8 @@ bool verifyLiveGpuRadiativeCoolingUnbiased76(const render::device::GraphicsDevic
         world.planetConfiguration.initialTemperatureAnomalyKelvin = 0.0;
         world.planetConfiguration.initialMeanTemperatureKelvin = 2250.0;
         world.planetConfiguration.referenceFluidDepthMeters = 2000.0;
+        // Isolate pure Stefan-Boltzmann cooling for the #76 radiative-residual benchmark.
+        world.planetConfiguration.astronomyConfiguration.enableSolarInsolation = false;
         world.initialPlanetState = derivean::simulation::planet::initializePlanetState(
             world.planetGrid,
             world.planetConfiguration

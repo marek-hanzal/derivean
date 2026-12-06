@@ -1,0 +1,242 @@
+#include "astronomy/fn/PlanetaryAstronomy.hpp"
+#include "material/fn/MaterialCatalog.hpp"
+#include "material/fn/PhaseEquilibrium.hpp"
+#include "material/fn/RadiativeTransfer.hpp"
+#include "math/fn/Vector3DoubleOperations.hpp"
+#include "planet/fn/AdvancePlanetContinuum.hpp"
+#include "planet/fn/InitializePlanetState.hpp"
+#include "planet/fn/InspectPlanetState.hpp"
+#include "sphere/fn/BuildVoronoiSphereGrid.hpp"
+
+#include <cmath>
+#include <cstdio>
+#include <numbers>
+
+namespace derivean::simulation::test {
+
+namespace {
+
+int checkAstronomyCondition(bool condition, const char* description) {
+    if (condition) {
+        std::printf("PASS: %s\n", description);
+        return 0;
+    }
+    std::fprintf(stderr, "FAIL: %s\n", description);
+    return 1;
+}
+
+} // namespace
+
+int runPlanetaryAstronomyAndCoriolisTests() {
+    int failures = 0;
+    constexpr double kSecondsPerSiderealYear = 365.25636 * 86400.0;
+    constexpr double kGravitationalConstant = 6.67430e-11;
+
+    // 1. Continuous Darwin-Goldreich-Soter / Farhat (2022) tidal spin-down & angular momentum conservation.
+    {
+        astronomy::PlanetaryOrbitConfiguration orbitConfig{};
+        const auto year0 = astronomy::evaluatePlanetaryAstronomy(orbitConfig, 0.0);
+        const auto myr500 = astronomy::evaluatePlanetaryAstronomy(orbitConfig, 500.0e6 * kSecondsPerSiderealYear);
+        const auto gyr25 = astronomy::evaluatePlanetaryAstronomy(orbitConfig, 2.5e9 * kSecondsPerSiderealYear);
+        const auto present = astronomy::evaluatePlanetaryAstronomy(orbitConfig, 4.5e9 * kSecondsPerSiderealYear);
+
+        const double totalMass = orbitConfig.earthMassKilograms + orbitConfig.moonMassKilograms;
+        const double reducedMass = (orbitConfig.earthMassKilograms * orbitConfig.moonMassKilograms) / totalMass;
+        auto totalAngularMomentum = [&](const astronomy::PlanetaryAstronomyState& s) {
+            return orbitConfig.earthMomentOfInertiaKilogramMetersSquared * s.spinAngularVelocityRadiansPerSecond +
+                   reducedMass * std::sqrt(kGravitationalConstant * totalMass * s.earthMoonDistanceMeters);
+        };
+        const double l0 = totalAngularMomentum(year0);
+        const double l500 = totalAngularMomentum(myr500);
+        const double lPresent = totalAngularMomentum(present);
+        const double angularMomentumDrift =
+            std::max(std::abs(l500 - l0), std::abs(lPresent - l0)) / l0;
+
+        // Verify smooth 60 Hz phase derivative matches Omega(0) with zero cancellation.
+        const auto frameStep = astronomy::evaluatePlanetaryAstronomy(orbitConfig, 1.0 / 60.0);
+        const double numericOmega0 = frameStep.integratedSpinAngleRadians * 60.0;
+        const double phaseDerivativeError =
+            std::abs(numericOmega0 - year0.spinAngularVelocityRadiansPerSecond) / year0.spinAngularVelocityRadiansPerSecond;
+
+        // Verify semigroup exactness across two 100 Myr intervals vs one 200 Myr interval.
+        astronomy::PlanetaryOrbitConfiguration shiftedConfig = orbitConfig;
+        shiftedConfig.initialEpochAgeSeconds = 100.0e6 * kSecondsPerSiderealYear;
+        const auto first100 = astronomy::evaluatePlanetaryAstronomy(orbitConfig, 100.0e6 * kSecondsPerSiderealYear);
+        const auto second100 = astronomy::evaluatePlanetaryAstronomy(shiftedConfig, 100.0e6 * kSecondsPerSiderealYear);
+        const auto full200 = astronomy::evaluatePlanetaryAstronomy(orbitConfig, 200.0e6 * kSecondsPerSiderealYear);
+        const double phaseSemigroupError =
+            std::abs((first100.integratedSpinAngleRadians + second100.integratedSpinAngleRadians) -
+                     full200.integratedSpinAngleRadians) /
+            full200.integratedSpinAngleRadians;
+
+        const double day0Hours = year0.solarDaySeconds / 3600.0;
+        const double day500Hours = myr500.solarDaySeconds / 3600.0;
+        const double day25Hours = gyr25.solarDaySeconds / 3600.0;
+        const double dayPresentHours = present.solarDaySeconds / 3600.0;
+
+        failures += checkAstronomyCondition(
+            day0Hours > 4.5 && day0Hours < 6.0 &&
+                day0Hours < day500Hours && day500Hours < day25Hours && day25Hours < dayPresentHours &&
+                std::abs(dayPresentHours - 24.0) < 0.01 &&
+                angularMomentumDrift < 1.0e-13 &&
+                phaseDerivativeError < 1.0e-10 &&
+                phaseSemigroupError < 1.0e-12,
+            "Slice 3: Continuous tidal spin-down slows smoothly (~5.18 h -> 24.00 h) while conserving Earth-Moon L to < 1e-13"
+        );
+    }
+
+    // 2. Gough (1981) Faint Young Sun, Berger (1978) axial obliquity seasons & East-to-West Sun motion.
+    {
+        astronomy::PlanetaryOrbitConfiguration orbitConfig{};
+        const auto hadean = astronomy::evaluatePlanetaryAstronomy(orbitConfig, 0.0);
+        const auto modern = astronomy::evaluatePlanetaryAstronomy(orbitConfig, orbitConfig.solarMainSequenceAgeSeconds);
+        const auto juneSolstice = astronomy::evaluatePlanetaryAstronomy(orbitConfig, 0.25 * orbitConfig.orbitalPeriodSeconds);
+
+        const double northPoleSummerFlux = astronomy::computeDailyMeanAbsorbedSolarFluxWattsPerSquareMeter(
+            1.0, juneSolstice.solarDeclinationRadians, modern.solarConstantWattsPerSquareMeter, 0.1
+        );
+        const double southPoleWinterFlux = astronomy::computeDailyMeanAbsorbedSolarFluxWattsPerSquareMeter(
+            -1.0, juneSolstice.solarDeclinationRadians, modern.solarConstantWattsPerSquareMeter, 0.1
+        );
+
+        // At t = 0, Sun is overhead at (+1,0,0). 1/4 solar day later, Sun must move toward +Z (West at (1,0,0)).
+        const auto quarterDay = astronomy::evaluatePlanetaryAstronomy(orbitConfig, 0.25 * hadean.solarDaySeconds);
+        failures += checkAstronomyCondition(
+            std::abs(hadean.solarConstantWattsPerSquareMeter - 1361.0 / 1.4) < 0.1 &&
+                std::abs(modern.solarConstantWattsPerSquareMeter - 1361.0) < 0.1 &&
+                std::abs(juneSolstice.solarDeclinationRadians - orbitConfig.axialObliquityRadians) < 1.0e-9 &&
+                northPoleSummerFlux > 300.0 && southPoleWinterFlux == 0.0 &&
+                quarterDay.sunDirectionUnit.coordinateZ > 0.9,
+            "Slice 3: Faint Young Sun (~972 -> 1361 W/m^2), polar summer/winter obliquity, and East-to-West Sun motion"
+        );
+    }
+
+    // 3. 3-regime solar heating melts 1 m frozen Ice through 273.15 K plateau into liquid Water with exact energy closure.
+    {
+        const auto waterProps = material::getMaterialProperties(material::MaterialIdentifier::Water);
+        const double initialIceTheta = 250.0;
+        const auto warmed = material::advanceEnthalpyNetRadiativeBalance(
+            initialIceTheta, waterProps, 1.0, 500.0, material::cosmicMicrowaveBackgroundTemperatureKelvin, 30.0 * 86400.0
+        );
+        const auto eq = material::equilibratePhaseFromEnthalpy(
+            warmed.updatedSpecificEnthalpyEquivalentKelvin, material::MaterialIdentifier::Water
+        );
+        const double closureError = std::abs(
+            (warmed.updatedSpecificEnthalpyEquivalentKelvin + warmed.radiatedEnthalpyEquivalentKelvin -
+             warmed.absorbedSolarEnthalpyEquivalentKelvin) -
+            initialIceTheta
+        );
+        failures += checkAstronomyCondition(
+            eq.temperatureKelvin > 275.0 && eq.solidFraction == 0.0 &&
+                eq.effectiveMaterialIdentifier == material::MaterialIdentifier::Water &&
+                closureError < 1.0e-12,
+            "Slice 3: Solar heating melts 250 K Ice across 273.15 K latent plateau to liquid Water with < 1e-12 closure"
+        );
+    }
+
+    // 4. Water world (50 m ocean mixed layer) under modern Sun develops warm equatorial ocean + frozen polar Ice caps.
+    {
+        planet::PlanetConfiguration waterConfig{};
+        waterConfig.targetCellSpacingKilometers = 440.0;
+        waterConfig.lloydRelaxationIterations = 8U;
+        waterConfig.primaryFluidMaterial = material::MaterialIdentifier::Water;
+        waterConfig.referenceFluidDepthMeters = 50.0;
+        waterConfig.initialMeanTemperatureKelvin = 278.0;
+        waterConfig.initialTemperatureAnomalyKelvin = 0.0;
+        waterConfig.initialWaveAmplitudeMeters = 0.0;
+        waterConfig.astronomyConfiguration.initialEpochAgeSeconds = waterConfig.astronomyConfiguration.solarMainSequenceAgeSeconds;
+
+        const auto grid = sphere::buildVoronoiSphereGrid(
+            waterConfig.targetCellSpacingKilometers, waterConfig.planetRadiusMeters, waterConfig.lloydRelaxationIterations
+        );
+        auto state = planet::initializePlanetState(grid, waterConfig);
+        planet::advancePlanetRadiativeJump(grid, waterConfig, state, 10.0 * 365.25 * 86400.0);
+        const auto diag = planet::computePlanetDiagnostics(grid, waterConfig, state);
+
+        double equatorTempSum = 0.0, polarTempSum = 0.0;
+        double equatorSolidSum = 0.0, polarSolidSum = 0.0;
+        int equatorCount = 0, polarCount = 0;
+        for (std::uint32_t i = 0U; i < grid.totalCellCount; ++i) {
+            const double absSinLat = std::abs(grid.cellDirections[i].coordinateY);
+            if (absSinLat < 0.15) {
+                equatorTempSum += state.temperatureKelvin[i];
+                equatorSolidSum += state.solidFraction[i];
+                ++equatorCount;
+            } else if (absSinLat > 0.85) {
+                polarTempSum += state.temperatureKelvin[i];
+                polarSolidSum += state.solidFraction[i];
+                ++polarCount;
+            }
+        }
+        const double meanEqTemp = equatorTempSum / std::max(equatorCount, 1);
+        const double meanPoleTemp = polarTempSum / std::max(polarCount, 1);
+        const double meanEqSolid = equatorSolidSum / std::max(equatorCount, 1);
+        const double meanPoleSolid = polarSolidSum / std::max(polarCount, 1);
+
+        failures += checkAstronomyCondition(
+            meanEqTemp > 274.0 && meanEqSolid < 0.05 &&
+                meanPoleTemp < 240.0 && meanPoleSolid > 0.99 &&
+                diag.totalAbsorbedSolarEnergyJoules > 0.0 &&
+                std::abs(diag.relativeEnergyBudgetDrift) < 1.0e-13,
+            "Slice 3: Sunlit Water world forms liquid equatorial ocean (>274 K) + frozen polar Ice caps (<240 K) with < 1e-13 energy closure"
+        );
+    }
+
+    // 5. Energy-conserving Coriolis rotation deflects northward flow East in NH and West in SH without KE drift.
+    {
+        planet::PlanetConfiguration coriolisConfig{};
+        coriolisConfig.targetCellSpacingKilometers = 440.0;
+        coriolisConfig.lloydRelaxationIterations = 8U;
+        coriolisConfig.primaryFluidMaterial = material::MaterialIdentifier::Water;
+        coriolisConfig.initialWaveAmplitudeMeters = 0.0;
+        coriolisConfig.initialTemperatureAnomalyKelvin = 0.0;
+        coriolisConfig.enableRadiativeCoolingToSpace = false;
+        coriolisConfig.turbulentBasalDragCoefficient = 0.0;
+
+        const auto grid = sphere::buildVoronoiSphereGrid(
+            coriolisConfig.targetCellSpacingKilometers, coriolisConfig.planetRadiusMeters, coriolisConfig.lloydRelaxationIterations
+        );
+        auto state = planet::initializePlanetState(grid, coriolisConfig);
+
+        // Give a mid-latitude NH cell and SH cell purely northward velocity (10 m/s) over flat depth.
+        std::uint32_t nhCell = 0U, shCell = 0U;
+        for (std::uint32_t i = 0U; i < grid.totalCellCount; ++i) {
+            if (grid.cellDirections[i].coordinateY > 0.65 && grid.cellDirections[i].coordinateY < 0.75) {
+                nhCell = i;
+            }
+            if (grid.cellDirections[i].coordinateY < -0.65 && grid.cellDirections[i].coordinateY > -0.75) {
+                shCell = i;
+            }
+        }
+        // Set uniform solid-body-like northward velocity everywhere along local north tangent on NH/SH test cells:
+        for (std::uint32_t i = 0U; i < grid.totalCellCount; ++i) {
+            const double depth = state.fluidDepthMeters[i];
+            const auto& north = grid.cellNorthTangents[i];
+            state.momentumComponentX[i] = depth * 10.0 * north.coordinateX;
+            state.momentumComponentY[i] = depth * 10.0 * north.coordinateY;
+            state.momentumComponentZ[i] = depth * 10.0 * north.coordinateZ;
+        }
+        planet::advancePlanetContinuum(grid, coriolisConfig, state, 600.0);
+
+        const auto nhVel = math::Vector3Double{
+            state.momentumComponentX[nhCell] / state.fluidDepthMeters[nhCell],
+            state.momentumComponentY[nhCell] / state.fluidDepthMeters[nhCell],
+            state.momentumComponentZ[nhCell] / state.fluidDepthMeters[nhCell],
+        };
+        const auto shVel = math::Vector3Double{
+            state.momentumComponentX[shCell] / state.fluidDepthMeters[shCell],
+            state.momentumComponentY[shCell] / state.fluidDepthMeters[shCell],
+            state.momentumComponentZ[shCell] / state.fluidDepthMeters[shCell],
+        };
+        const double nhEast = math::computeDotProduct(nhVel, grid.cellEastTangents[nhCell]);
+        const double shEast = math::computeDotProduct(shVel, grid.cellEastTangents[shCell]);
+        failures += checkAstronomyCondition(
+            nhEast > 0.5 && shEast < -0.5,
+            "Slice 3: Coriolis force deflects northward flow East (right) in NH and West (left) in SH"
+        );
+    }
+
+    return failures;
+}
+
+} // namespace derivean::simulation::test

@@ -138,8 +138,9 @@ bool verifyEnthalpyHandoffAcrossPhaseBoundaries78(const render::device::Graphics
         for (double jumpDays : testJumpDays) {
             auto state = planet::initializePlanetState(grid, waterConfig);
             planet::advancePlanetRadiativeJump(grid, waterConfig, state, jumpDays * 86400.0);
-            const double expectedSolid = state.solidFraction[0U];
             const math::Vector3Double probeDir = math::normalizeVector(math::Vector3Double{0.5, 0.5, 0.70710678});
+            const double expectedSolid =
+                planet::samplePlanetContinuousAtDirection(grid, waterConfig, state, probeDir).solidFraction;
             if (!checkDomainEnthalpyMatchesAnchor("water-isothermal-plateau", grid, waterConfig, state, probeDir, expectedSolid)) {
                 return false;
             }
@@ -204,18 +205,20 @@ bool verifyEnthalpyHandoffAcrossPhaseBoundaries78(const render::device::Graphics
             waterWorld.planetGrid, waterWorld.planetConfiguration, waterWorld.initialPlanetState, 14966.05754 * 86400.0
         );
         waterWorld.currentPlanetState = waterWorld.initialPlanetState;
-        const double expectedTheta =
-            waterWorld.currentPlanetState.depthTemperatureProduct[0U] / waterWorld.currentPlanetState.fluidDepthMeters[0U];
-        const double expectedSolid = waterWorld.currentPlanetState.solidFraction[0U];
+        const auto shiftedAnchor = engine::voxel::advanceSurfaceAnchorByLocalMeters(
+            waterWorld.planetGrid, waterWorld.surfaceAnchor, 128.0, 0.0
+        );
+        const auto expectedAnchorSample = planet::samplePlanetContinuousAtDirection(
+            waterWorld.planetGrid, waterWorld.planetConfiguration, waterWorld.currentPlanetState, shiftedAnchor.anchorDirection
+        );
+        const double expectedTheta = expectedAnchorSample.specificEnthalpyEquivalentKelvin;
+        const double expectedSolid = expectedAnchorSample.solidFraction;
 
         render::simulation::GpuSimulationEngine waterEngine;
         if (!waterEngine.initialize(graphicsDevice, waterWorld)) {
             return false;
         }
         waterWorld.isSimulationPaused = true;
-        const auto shiftedAnchor = engine::voxel::advanceSurfaceAnchorByLocalMeters(
-            waterWorld.planetGrid, waterWorld.surfaceAnchor, 128.0, 0.0
-        );
         engine::world::switchActiveViewMode(waterWorld, engine::camera::ViewMode::OrbitalGlobe);
         engine::world::landAtPlanetDirection(waterWorld, shiftedAnchor.anchorDirection);
         waterEngine.preparePendingSurfaceTransition(waterWorld);

@@ -173,6 +173,18 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
         updatedMomentumEast = centerState.depthMomentumTemperature.y + stepSeconds * momentumEastRate;
         updatedMomentumNorth = centerState.depthMomentumTemperature.z + stepSeconds * momentumNorthRate;
 
+        // Slice 3: Exact energy-conserving local f-plane Coriolis rotation (f = 2 * Omega * sin(latAnchor)).
+        const float coriolisF = uniforms.physicsParameters.z;
+        if (coriolisF != 0.0) {
+            const float angle = coriolisF * stepSeconds;
+            const float c = cos(angle);
+            const float s = sin(angle);
+            const float rotEast = c * updatedMomentumEast + s * updatedMomentumNorth;
+            const float rotNorth = -s * updatedMomentumEast + c * updatedMomentumNorth;
+            updatedMomentumEast = rotEast;
+            updatedMomentumNorth = rotNorth;
+        }
+
         const float viscosity = evaluateSuspensionViscosityPascalSeconds(material, updatedTemperature, updatedSolidFraction);
         const float kinematicViscosity = viscosity * material.densityAndThermodynamics.y;
         const float inverseDepth = 1.0 / updatedDepth;

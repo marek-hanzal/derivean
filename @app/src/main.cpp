@@ -1,6 +1,8 @@
+#include "astronomy/fn/PlanetaryAstronomy.hpp"
 #include "camera/fn/CameraOperations.hpp"
 #include "device/service/GraphicsDevice.hpp"
 #include "input/fn/DesktopInputHandler.hpp"
+#include "math/fn/Vector3DoubleOperations.hpp"
 #include "simulation/service/GpuSimulationEngine.hpp"
 #include "ui/service/DiagnosticHud.hpp"
 #include "world/fn/SimulationWorldFunctions.hpp"
@@ -175,9 +177,26 @@ int main(int /*argumentCount*/, char** /*argumentValues*/) {
                 engine::camera::computeCameraViewMatrix(worldState.cameraState, worldState.activeViewMode);
             const glm::vec3 cameraPosition =
                 engine::camera::computeActiveCameraPosition(worldState.cameraState, worldState.activeViewMode);
-            const glm::vec3 shadingDirection = (worldState.activeViewMode == engine::camera::ViewMode::OrbitalGlobe)
-                ? glm::normalize(cameraPosition)
-                : glm::normalize(glm::vec3{0.42f, 0.85f, 0.32f});
+            const auto astronomyState = derivean::simulation::astronomy::evaluatePlanetaryAstronomy(
+                worldState.planetConfiguration.astronomyConfiguration,
+                worldState.elapsedSimulationSeconds
+            );
+            const auto& sunEcef = astronomyState.sunDirectionUnit;
+            glm::vec3 shadingDirection{
+                static_cast<float>(sunEcef.coordinateX),
+                static_cast<float>(sunEcef.coordinateY),
+                static_cast<float>(sunEcef.coordinateZ),
+            };
+            if (worldState.activeViewMode != engine::camera::ViewMode::OrbitalGlobe) {
+                const double localEast = derivean::simulation::math::computeDotProduct(sunEcef, worldState.surfaceAnchor.eastAxis);
+                const double localUp = derivean::simulation::math::computeDotProduct(sunEcef, worldState.surfaceAnchor.upAxis);
+                const double localNorth = derivean::simulation::math::computeDotProduct(sunEcef, worldState.surfaceAnchor.northAxis);
+                shadingDirection = glm::normalize(glm::vec3{
+                    static_cast<float>(localEast),
+                    static_cast<float>(localUp),
+                    static_cast<float>(-localNorth),
+                });
+            }
 
             worldRenderer.drawWorld(
                 commandBuffer,

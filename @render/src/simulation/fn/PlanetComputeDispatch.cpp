@@ -1,5 +1,6 @@
 #include "simulation/fn/PlanetComputeDispatch.hpp"
 
+#include "astronomy/fn/PlanetaryAstronomy.hpp"
 #include "material/type/MaterialIdentifier.hpp"
 #include "simulation/fn/ComputeGpuPlanetDiagnostics.hpp"
 #include "simulation/fn/GpuTransferOperations.hpp"
@@ -8,14 +9,81 @@
 #include "simulation/type/RadiativeJumpUniforms.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 
 namespace derivean::render::simulation {
+
+RadiativeJumpUniforms buildRadiativeJumpUniforms(
+    std::uint32_t elementCount,
+    const engine::world::SimulationWorldState& worldState,
+    double startElapsedSeconds,
+    double jumpDeltaSeconds
+) noexcept {
+    RadiativeJumpUniforms jumpUniforms{};
+    jumpUniforms.elementCount = elementCount;
+    jumpUniforms.jumpDeltaSeconds = static_cast<float>(jumpDeltaSeconds);
+    jumpUniforms.spaceBackgroundTemperatureKelvin =
+        static_cast<float>(worldState.planetConfiguration.spaceBackgroundTemperatureKelvin);
+    jumpUniforms.thermalMixedLayerReferenceDepthMeters =
+        static_cast<float>(worldState.planetConfiguration.referenceFluidDepthMeters);
+
+    const auto& orbitConfig = worldState.planetConfiguration.astronomyConfiguration;
+    const auto midAstronomy = derivean::simulation::astronomy::evaluatePlanetaryAstronomy(
+        orbitConfig, startElapsedSeconds + 0.5 * jumpDeltaSeconds
+    );
+    const float solarConstant =
+        (worldState.planetConfiguration.enableRadiativeCoolingToSpace && orbitConfig.enableSolarInsolation)
+            ? static_cast<float>(midAstronomy.solarConstantWattsPerSquareMeter)
+            : 0.0f;
+
+    jumpUniforms.sunDirectionAndSolarConstant = glm::vec4{
+        static_cast<float>(midAstronomy.sunDirectionUnit.coordinateX),
+        static_cast<float>(midAstronomy.sunDirectionUnit.coordinateY),
+        static_cast<float>(midAstronomy.sunDirectionUnit.coordinateZ),
+        solarConstant,
+    };
+
+    float mode = 0.0f;
+    if (jumpDeltaSeconds >= std::max(orbitConfig.orbitalPeriodSeconds, 1.0)) {
+        mode = 2.0f;
+    } else if (jumpDeltaSeconds > 300.0) {
+        mode = 1.0f;
+        constexpr std::array<double, 4> kGaussNodes = {
+            -0.8611363115940526, -0.3399810435848563, 0.3399810435848563, 0.8611363115940526
+        };
+        constexpr std::array<double, 4> kGaussWeights = {
+            0.3478548451374538, 0.6521451548625461, 0.6521451548625461, 0.3478548451374538
+        };
+        for (int idx = 0; idx < 4; ++idx) {
+            const double sampleTime = startElapsedSeconds + 0.5 * (1.0 + kGaussNodes[idx]) * jumpDeltaSeconds;
+            const auto sampleState = derivean::simulation::astronomy::evaluatePlanetaryAstronomy(orbitConfig, sampleTime);
+            jumpUniforms.seasonalDeclinationsRadians[idx] = static_cast<float>(sampleState.solarDeclinationRadians);
+            jumpUniforms.seasonalWeights[idx] = static_cast<float>(0.5 * kGaussWeights[idx]);
+        }
+    }
+
+    const auto& anchorDir = worldState.surfaceAnchor.anchorDirection;
+    jumpUniforms.solarJumpModeAndAnchor = glm::vec4{
+        mode,
+        static_cast<float>(anchorDir.coordinateY),
+        static_cast<float>(orbitConfig.axialObliquityRadians),
+        0.0f,
+    };
+    jumpUniforms.surfaceAnchorDirection = glm::vec4{
+        static_cast<float>(anchorDir.coordinateX),
+        static_cast<float>(anchorDir.coordinateY),
+        static_cast<float>(anchorDir.coordinateZ),
+        0.0f,
+    };
+    return jumpUniforms;
+}
 
 void dispatchPlanetContinuumStep(
     SDL_GPUCommandBuffer* commandBuffer,
     GpuSimulationResources& resources,
     const engine::world::SimulationWorldState& worldState,
+    double startElapsedSeconds,
     double stepDeltaSeconds
 ) noexcept {
     if (resources.gpuDevice == nullptr || commandBuffer == nullptr || stepDeltaSeconds <= 0.0) {
@@ -59,6 +127,15 @@ void dispatchPlanetContinuumStep(
         };
         SDL_BindGPUComputeStorageBuffers(cellPass, 0U, readOnlyBuffers, 5U);
 
+        const auto& orbitConfig = worldState.planetConfiguration.astronomyConfiguration;
+        const auto midAstronomy = derivean::simulation::astronomy::evaluatePlanetaryAstronomy(
+            orbitConfig, startElapsedSeconds + 0.5 * stepDeltaSeconds
+        );
+        const float solarConstant =
+            (worldState.planetConfiguration.enableRadiativeCoolingToSpace && orbitConfig.enableSolarInsolation)
+                ? static_cast<float>(midAstronomy.solarConstantWattsPerSquareMeter)
+                : 0.0f;
+
         PlanetCellUpdateUniforms cellUniforms{};
         cellUniforms.cellCount = resources.planetCellCount;
         cellUniforms.stepDeltaSeconds = static_cast<float>(stepDeltaSeconds);
@@ -70,6 +147,16 @@ void dispatchPlanetContinuumStep(
             static_cast<float>(worldState.planetConfiguration.spaceBackgroundTemperatureKelvin);
         cellUniforms.radiativeCoolingEnabledFlag =
             worldState.planetConfiguration.enableRadiativeCoolingToSpace ? 1.0f : 0.0f;
+        cellUniforms.coriolisSpinAngularVelocityRadiansPerSecond =
+            orbitConfig.enableCoriolisForce
+                ? static_cast<float>(midAstronomy.spinAngularVelocityRadiansPerSecond)
+                : 0.0f;
+        cellUniforms.sunDirectionAndSolarConstant = glm::vec4{
+            static_cast<float>(midAstronomy.sunDirectionUnit.coordinateX),
+            static_cast<float>(midAstronomy.sunDirectionUnit.coordinateY),
+            static_cast<float>(midAstronomy.sunDirectionUnit.coordinateZ),
+            solarConstant,
+        };
         SDL_PushGPUComputeUniformData(commandBuffer, 0U, &cellUniforms, sizeof(cellUniforms));
         SDL_DispatchGPUCompute(cellPass, (resources.planetCellCount + 63U) / 64U, 1U, 1U);
         SDL_EndGPUComputePass(cellPass);
@@ -81,6 +168,7 @@ void dispatchPlanetRadiativeCoolingPass(
     SDL_GPUCommandBuffer* commandBuffer,
     const GpuSimulationResources& resources,
     const engine::world::SimulationWorldState& worldState,
+    double startElapsedSeconds,
     double jumpDeltaSeconds
 ) noexcept {
     if (resources.gpuDevice == nullptr || commandBuffer == nullptr || jumpDeltaSeconds <= 0.0 ||
@@ -94,16 +182,12 @@ void dispatchPlanetRadiativeCoolingPass(
     };
     SDL_GPUComputePass* jumpPass = SDL_BeginGPUComputePass(commandBuffer, nullptr, 0U, &planetBinding, 1U);
     SDL_BindGPUComputePipeline(jumpPass, resources.planetRadiativeJumpPipeline);
-    SDL_GPUBuffer* materialBuffer = resources.materialTableBuffer;
-    SDL_BindGPUComputeStorageBuffers(jumpPass, 0U, &materialBuffer, 1U);
+    SDL_GPUBuffer* readOnlyBuffers[2] = {resources.materialTableBuffer, resources.planetTopologyBuffer};
+    SDL_BindGPUComputeStorageBuffers(jumpPass, 0U, readOnlyBuffers, 2U);
 
-    RadiativeJumpUniforms jumpUniforms{};
-    jumpUniforms.elementCount = resources.planetCellCount;
-    jumpUniforms.jumpDeltaSeconds = static_cast<float>(jumpDeltaSeconds);
-    jumpUniforms.spaceBackgroundTemperatureKelvin =
-        static_cast<float>(worldState.planetConfiguration.spaceBackgroundTemperatureKelvin);
-    jumpUniforms.thermalMixedLayerReferenceDepthMeters =
-        static_cast<float>(worldState.planetConfiguration.referenceFluidDepthMeters);
+    const RadiativeJumpUniforms jumpUniforms = buildRadiativeJumpUniforms(
+        resources.planetCellCount, worldState, startElapsedSeconds, jumpDeltaSeconds
+    );
     SDL_PushGPUComputeUniformData(commandBuffer, 0U, &jumpUniforms, sizeof(jumpUniforms));
     SDL_DispatchGPUCompute(jumpPass, (resources.planetCellCount + 63U) / 64U, 1U, 1U);
     SDL_EndGPUComputePass(jumpPass);
@@ -132,6 +216,12 @@ void applyPlanetSnapshotToWorldState(
     if (livePlanet.outgoingLongwaveFluxWattsPerSquareMeter.size() < cellCount) {
         livePlanet.outgoingLongwaveFluxWattsPerSquareMeter.resize(cellCount, 0.0);
     }
+    if (livePlanet.incomingShortwaveFluxWattsPerSquareMeter.size() < cellCount) {
+        livePlanet.incomingShortwaveFluxWattsPerSquareMeter.resize(cellCount, 0.0);
+    }
+    if (livePlanet.cumulativeAbsorbedSolarDepthTemperature.size() < cellCount) {
+        livePlanet.cumulativeAbsorbedSolarDepthTemperature.resize(cellCount, 0.0);
+    }
     for (std::size_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
         const engine::gpu::GpuPlanetCellState& gpuState = snapshot[cellIndex];
         livePlanet.fluidDepthMeters[cellIndex] = static_cast<double>(gpuState.fluidDepthMeters);
@@ -157,6 +247,11 @@ void applyPlanetSnapshotToWorldState(
             static_cast<double>(gpuState.cumulativeRadiatedDepthTemperatureLow);
         livePlanet.outgoingLongwaveFluxWattsPerSquareMeter[cellIndex] =
             static_cast<double>(gpuState.outgoingLongwaveFluxWattsPerSquareMeter);
+        livePlanet.incomingShortwaveFluxWattsPerSquareMeter[cellIndex] =
+            static_cast<double>(gpuState.incomingShortwaveFluxWattsPerSquareMeter);
+        livePlanet.cumulativeAbsorbedSolarDepthTemperature[cellIndex] =
+            static_cast<double>(gpuState.cumulativeAbsorbedSolarDepthTemperature) +
+            static_cast<double>(gpuState.cumulativeAbsorbedSolarDepthTemperatureLow);
     }
 
     worldState.lastSyncedPlanetTimeSeconds = capturedElapsedTimeSeconds;
@@ -173,6 +268,8 @@ void applyPlanetSnapshotToWorldState(
     );
     livePlanet.cumulativeRadiatedEnergyJoules = worldState.latestPlanetDiagnostics.totalRadiatedEnergyJoules;
     livePlanet.lastInstantaneousRadiatedPowerWatts = worldState.latestPlanetDiagnostics.instantaneousRadiatedPowerWatts;
+    livePlanet.cumulativeAbsorbedSolarEnergyJoules = worldState.latestPlanetDiagnostics.totalAbsorbedSolarEnergyJoules;
+    livePlanet.lastInstantaneousAbsorbedSolarPowerWatts = worldState.latestPlanetDiagnostics.instantaneousAbsorbedSolarPowerWatts;
 }
 
 bool syncCurrentPlanetStateBlocking(

@@ -2,6 +2,7 @@
 
 #include "gpu/type/GpuPlanetCellState.hpp"
 #include "simulation/type/GpuSimulationResources.hpp"
+#include "simulation/type/RadiativeJumpUniforms.hpp"
 #include "world/type/SimulationWorldState.hpp"
 
 #include <SDL3/SDL_gpu.h>
@@ -9,19 +10,29 @@
 
 namespace derivean::render::simulation {
 
-// Executes one explicit global SCVT planet GPU step: Pass A (edge fluxes) -> Pass B (cell update + cooling).
+// Builds unified solar-insolation + radiative jump uniforms for both global SCVT and local surface passes.
+RadiativeJumpUniforms buildRadiativeJumpUniforms(
+    std::uint32_t elementCount,
+    const engine::world::SimulationWorldState& worldState,
+    double startElapsedSeconds,
+    double jumpDeltaSeconds
+) noexcept;
+
+// Executes one explicit global SCVT planet GPU step: Pass A (edge fluxes) -> Pass B (cell update + solar/cooling + Coriolis).
 void dispatchPlanetContinuumStep(
     SDL_GPUCommandBuffer* commandBuffer,
     GpuSimulationResources& resources,
     const engine::world::SimulationWorldState& worldState,
+    double startElapsedSeconds,
     double stepDeltaSeconds
 ) noexcept;
 
-// Executes an instant closed-form Stefan-Boltzmann radiative cooling jump across all global SCVT cells.
+// Executes an instant closed-form Stefan-Boltzmann + solar radiative jump across all global SCVT cells.
 void dispatchPlanetRadiativeCoolingPass(
     SDL_GPUCommandBuffer* commandBuffer,
     const GpuSimulationResources& resources,
     const engine::world::SimulationWorldState& worldState,
+    double startElapsedSeconds,
     double jumpDeltaSeconds
 ) noexcept;
 

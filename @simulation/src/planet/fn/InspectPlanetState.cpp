@@ -1,5 +1,6 @@
 #include "planet/fn/InspectPlanetState.hpp"
 
+#include "astronomy/fn/PlanetaryAstronomy.hpp"
 #include "material/fn/MaterialCatalog.hpp"
 #include "material/fn/PhaseEquilibrium.hpp"
 #include "math/fn/Vector3DoubleOperations.hpp"
@@ -8,6 +9,7 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <numbers>
 
 namespace derivean::simulation::planet {
 
@@ -74,6 +76,8 @@ PlanetDiagnostics computePlanetDiagnostics(
     diagnostics.totalThermalEnergyJoules = totalDepthEnthalpyVolume * referenceDensity * specificHeat;
     diagnostics.totalRadiatedEnergyJoules = state.cumulativeRadiatedEnergyJoules;
     diagnostics.instantaneousRadiatedPowerWatts = state.lastInstantaneousRadiatedPowerWatts;
+    diagnostics.totalAbsorbedSolarEnergyJoules = state.cumulativeAbsorbedSolarEnergyJoules;
+    diagnostics.instantaneousAbsorbedSolarPowerWatts = state.lastInstantaneousAbsorbedSolarPowerWatts;
     diagnostics.totalMechanicalEnergyJoules = totalPotentialEnergyJoules + totalKineticEnergyJoules;
 
     if (state.initialTotalFluidMassKilograms > 0.0) {
@@ -86,10 +90,19 @@ PlanetDiagnostics computePlanetDiagnostics(
             (diagnostics.totalThermalEnergyJoules - state.initialTotalThermalEnergyJoules) /
             state.initialTotalThermalEnergyJoules;
         diagnostics.relativeEnergyBudgetDrift =
-            ((diagnostics.totalThermalEnergyJoules + diagnostics.totalRadiatedEnergyJoules) -
+            ((diagnostics.totalThermalEnergyJoules + diagnostics.totalRadiatedEnergyJoules -
+              diagnostics.totalAbsorbedSolarEnergyJoules) -
              state.initialTotalThermalEnergyJoules) /
             state.initialTotalThermalEnergyJoules;
     }
+
+    const astronomy::PlanetaryAstronomyState astronomyState =
+        astronomy::evaluatePlanetaryAstronomy(configuration.astronomyConfiguration, state.elapsedTimeSeconds);
+    diagnostics.solarConstantWattsPerSquareMeter = astronomyState.solarConstantWattsPerSquareMeter;
+    diagnostics.solarDaySeconds = astronomyState.solarDaySeconds;
+    diagnostics.earthMoonDistanceMeters = astronomyState.earthMoonDistanceMeters;
+    diagnostics.solarDeclinationDegrees = astronomyState.solarDeclinationRadians * (180.0 / std::numbers::pi);
+    diagnostics.sunDirectionUnit = astronomyState.sunDirectionUnit;
 
     diagnostics.meanDepthMeters = totalVolumeCubicMeters / grid.totalSurfaceAreaSquareMeters;
     diagnostics.meanTemperatureKelvin = totalDepthTemperatureVolume / std::max(totalVolumeCubicMeters, 1.0e-9);
