@@ -46,11 +46,11 @@ derivean::simulation::planet::PlanetDiagnostics computeGpuPlanetDiagnostics(
         return diagnostics;
     }
 
-    const auto magmaProperties = derivean::simulation::material::getMaterialProperties(
-        derivean::simulation::material::MaterialIdentifier::SilicateMagma
+    const auto materialProperties = derivean::simulation::material::getMaterialProperties(
+        planetConfiguration.primaryFluidMaterial
     );
-    const double density = magmaProperties.referenceDensityKilogramsPerCubicMeter;
-    const double specificHeat = magmaProperties.specificHeatCapacityJoulesPerKilogramKelvin;
+    const double density = materialProperties.referenceDensityKilogramsPerCubicMeter;
+    const double specificHeat = materialProperties.specificHeatCapacityJoulesPerKilogramKelvin;
     const double gravity = planetConfiguration.surfaceGravityMetersPerSecondSquared;
     const std::uint32_t workerCount =
         (efficiencyThreadPool != nullptr) ? std::max(1U, efficiencyThreadPool->workerCount()) : 1U;
@@ -61,7 +61,7 @@ derivean::simulation::planet::PlanetDiagnostics computeGpuPlanetDiagnostics(
         for (std::size_t cellIndex = beginIndex; cellIndex < endIndex; ++cellIndex) {
             const engine::gpu::GpuPlanetCellState& state = gpuCellStates[cellIndex];
             const double area = planetGrid.cellAreasSquareMeters[cellIndex];
-            const double depth = std::max(static_cast<double>(state.magmaDepthMeters), 1.0);
+            const double depth = std::max(static_cast<double>(state.fluidDepthMeters), 1.0e-3);
             const double temperature = static_cast<double>(state.temperatureKelvin);
             const double momentumX = static_cast<double>(state.momentumComponentX);
             const double momentumY = static_cast<double>(state.momentumComponentY);
@@ -110,12 +110,12 @@ derivean::simulation::planet::PlanetDiagnostics computeGpuPlanetDiagnostics(
             std::max(combined.maximumWaveSpeedMetersPerSecond, chunk.maximumWaveSpeedMetersPerSecond);
     }
 
-    diagnostics.totalMagmaMassKilograms = density * combined.totalVolumeCubicMeters;
+    diagnostics.totalFluidMassKilograms = density * combined.totalVolumeCubicMeters;
     diagnostics.totalThermalEnergyJoules = density * specificHeat * combined.totalDepthTemperatureArea;
     diagnostics.totalMechanicalEnergyJoules = combined.totalKineticEnergy + combined.totalPotentialEnergy;
     if (initialTotalMassKilograms > 0.0) {
         diagnostics.relativeMassDrift =
-            (diagnostics.totalMagmaMassKilograms - initialTotalMassKilograms) / initialTotalMassKilograms;
+            (diagnostics.totalFluidMassKilograms - initialTotalMassKilograms) / initialTotalMassKilograms;
     }
     if (initialTotalThermalEnergyJoules > 0.0) {
         diagnostics.relativeThermalEnergyDrift =
@@ -126,7 +126,7 @@ derivean::simulation::planet::PlanetDiagnostics computeGpuPlanetDiagnostics(
     diagnostics.meanDepthMeters =
         (planetGrid.totalSurfaceAreaSquareMeters > 0.0)
             ? (combined.totalVolumeCubicMeters / planetGrid.totalSurfaceAreaSquareMeters)
-            : planetConfiguration.referenceMagmaDepthMeters;
+            : planetConfiguration.referenceFluidDepthMeters;
     diagnostics.minimumTemperatureKelvin = combined.minimumTemperatureKelvin;
     diagnostics.maximumTemperatureKelvin = combined.maximumTemperatureKelvin;
     diagnostics.meanTemperatureKelvin =

@@ -5,12 +5,13 @@ struct GlobeVertexUniforms {
 
 struct PlanetGlobeVertex {
     float4 directionAndCoordinateU;
-    float4 normalAndCellIndexBits; // xyz = normal, w = asfloat(cellIndex)
+    float4 normalAndCellIndexBits;
 };
 
 struct PlanetCellState {
     float4 depthAndMomentum;
     float4 thermalAndRates;
+    float4 substrateAndMaterial;
 };
 
 #ifdef DERIVEAN_DXIL
@@ -28,7 +29,7 @@ struct VertexOutput {
     float3 normalDirection : TEXCOORD0;
     float temperatureKelvin : TEXCOORD1;
     float elevationOffsetMeters : TEXCOORD2;
-    float flowSpeedMetersPerSecond : TEXCOORD3;
+    float materialTableIndex : TEXCOORD3;
     float ambientOcclusionFactor : TEXCOORD4;
     float2 cellCoordinate : TEXCOORD5;
 };
@@ -39,10 +40,10 @@ VertexOutput vsMain(uint vertexIdentifier : SV_VertexID) {
     const uint cellIndex = asuint(sourceVertex.normalAndCellIndexBits.w);
     const PlanetCellState cellState = planetCellStates[cellIndex];
 
-    const float depthMeters = max(cellState.depthAndMomentum.x, 1.0);
-    const float elevationOffset = depthMeters - uniforms.globeParameters.y;
+    const float depthMeters = max(cellState.depthAndMomentum.x, 1.0e-3);
+    const float elevationOffset =
+        cellState.substrateAndMaterial.x + depthMeters - uniforms.globeParameters.y;
     const float temperatureKelvin = cellState.thermalAndRates.y;
-    const float flowSpeed = length(cellState.depthAndMomentum.yzw) / depthMeters;
 
     const bool isLandedCell = (cellIndex == uint(uniforms.globeParameters.w + 0.5));
     const float renderRadius =
@@ -53,7 +54,7 @@ VertexOutput vsMain(uint vertexIdentifier : SV_VertexID) {
     output.normalDirection = sourceVertex.normalAndCellIndexBits.xyz;
     output.temperatureKelvin = temperatureKelvin;
     output.elevationOffsetMeters = elevationOffset;
-    output.flowSpeedMetersPerSecond = flowSpeed;
+    output.materialTableIndex = cellState.substrateAndMaterial.z;
     output.ambientOcclusionFactor = isLandedCell ? 1.35 : 1.0;
     output.cellCoordinate = float2(sourceVertex.directionAndCoordinateU.w, 0.5);
     return output;

@@ -2,18 +2,23 @@
 
 namespace derivean::engine::gpu {
 
-// 32-byte (2 x float4) authoritative per-column surface state for all 4 two-way coupled
-// 512 x 512 GPU compute domains (1,048,576 live simulated cells from 0.125 m voxels to 32.8 km horizon).
+// 48-byte (3 x float4) authoritative per-column surface continuum state for all 4 two-way coupled
+// 512 x 512 GPU compute domains (1,048,576 live cells from 0.125 m voxels to 32.8 km horizon).
 struct GpuSurfaceCellState {
-    float fluidDepthMeters = 2.0f;
+    float fluidDepthMeters = 4.0f;
     float momentumEastMetersSquaredPerSecond = 0.0f;
     float momentumNorthMetersSquaredPerSecond = 0.0f;
     float temperatureKelvin = 2250.0f;
 
-    float depthTemperatureProduct = 4500.0f;
+    float depthTemperatureProduct = 9000.0f;
     float depthRateMetersPerSecond = 0.0f;
     float temperatureRateKelvinPerSecond = 0.0f;
-    float materialPhaseFraction = 1.0f; // 1.0 = molten magma, reserved for solid crust / ocean / granular phases
+    float solidFraction = 0.0f;
+
+    float bedrockElevationMeters = 0.0f;
+    float gpuMaterialIndex = 83.0f; // Dense [0..127] index into GPU MaterialParameters table
+    float poreMoistureFraction = 0.0f;
+    float reservedChannel = 0.0f;
 };
 
 } // namespace derivean::engine::gpu

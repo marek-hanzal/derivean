@@ -86,7 +86,11 @@ bool verifyDeterministicSurfaceCouplingOverlap(
                     depthMeters * temperatureKelvin,
                     0.0f,
                     0.0f,
-                    1.0f,
+                    0.0f,
+                    0.0f,
+                    83.0f,
+                    0.0f,
+                    0.0f,
                 };
             }
         }
@@ -243,9 +247,9 @@ bool verifyLandingPersistenceAndWorldAccounting(const render::device::GraphicsDe
     ) == 0);
 
     const double massBudgetDelta =
-        std::abs(detourWorld.latestPlanetDiagnostics.totalMagmaMassKilograms -
-                 referenceWorld.latestPlanetDiagnostics.totalMagmaMassKilograms) /
-        referenceWorld.latestPlanetDiagnostics.totalMagmaMassKilograms;
+        std::abs(detourWorld.latestPlanetDiagnostics.totalFluidMassKilograms -
+                 referenceWorld.latestPlanetDiagnostics.totalFluidMassKilograms) /
+        referenceWorld.latestPlanetDiagnostics.totalFluidMassKilograms;
     const double thermalBudgetDelta =
         std::abs(detourWorld.latestPlanetDiagnostics.totalThermalEnergyJoules -
                  referenceWorld.latestPlanetDiagnostics.totalThermalEnergyJoules) /

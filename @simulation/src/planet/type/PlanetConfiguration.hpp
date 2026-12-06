@@ -1,5 +1,7 @@
 #pragma once
 
+#include "material/type/MaterialIdentifier.hpp"
+
 #include <cstdint>
 
 namespace derivean::simulation::planet {
@@ -14,13 +16,19 @@ struct PlanetConfiguration {
     double planetRadiusMeters = 6371000.0;
     double surfaceGravityMetersPerSecondSquared = 9.80665;
 
-    // Year-0 post-Theia terrestrial magma ocean baseline (Solomatov 2000; Elkins-Tanton 2012).
-    double referenceMagmaDepthMeters = 2000.0;
+    // Default initial planetary continuum material (Year-0 post-Theia molten ultramafic silicate mantle,
+    // Solomatov 2000; Elkins-Tanton 2012). Switching to Water or Sand runs the exact same continuum solver.
+    material::MaterialIdentifier primaryFluidMaterial =
+        material::makeMoltenMaterial(material::MaterialIdentifier::Peridotite);
+
+    double referenceFluidDepthMeters = 2000.0;
     double initialMeanTemperatureKelvin = 2250.0;
     double initialWaveAmplitudeMeters = 45.0;
     double initialTemperatureAnomalyKelvin = 280.0;
+    double minimumTemperatureKelvin = 1650.0;
+    double maximumTemperatureKelvin = 2750.0;
 
-    // Dimensionless quadratic basal turbulent drag coefficient for deep magma ocean flow.
+    // Dimensionless quadratic basal turbulent drag coefficient for deep continuum flow.
     double turbulentBasalDragCoefficient = 0.0025;
     double maximumCourantNumber = 0.42;
 };

@@ -264,14 +264,17 @@ FrameDiagnosticReport buildFrameDiagnosticReport(
                 static_cast<double>(voxelTopIndex) * voxel::voxelSizeMeters +
                 static_cast<double>(sixteenths) * voxel::surfaceLayerStepMeters;
             sample.continuousSurfaceHeightMeters = surfaceHeightMeters;
-            sample.materialIdentifier = simulation::material::MaterialIdentifier::SilicateMagma;
-            sample.magmaDepthMeters = static_cast<double>(probeResult.fluidDepthMeters);
+            sample.materialIdentifier = worldState.currentPlanetState.primaryFluidMaterial;
+            sample.fluidDepthMeters = static_cast<double>(probeResult.fluidDepthMeters);
             sample.temperatureKelvin = temperatureKelvin;
             sample.densityKilogramsPerCubicMeter = simulation::material::computeMaterialDensityKilogramsPerCubicMeter(
                 sample.materialIdentifier,
                 temperatureKelvin
             );
-            sample.viscosityPascalSeconds = simulation::material::computeSilicateMeltViscosityPascalSeconds(temperatureKelvin);
+            sample.viscosityPascalSeconds = simulation::material::computeDynamicViscosityPascalSeconds(
+                sample.materialIdentifier,
+                temperatureKelvin
+            );
             sample.flowEastMetersPerSecond = velocityEast;
             sample.flowNorthMetersPerSecond = velocityNorth;
             sample.flowSpeedMetersPerSecond = std::sqrt(velocityEast * velocityEast + velocityNorth * velocityNorth);

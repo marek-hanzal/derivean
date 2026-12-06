@@ -1,5 +1,6 @@
 #pragma once
 
+#include "gpu/type/GpuMaterialParameters.hpp"
 #include "gpu/type/GpuPlanetCellState.hpp"
 #include "gpu/type/GpuPlanetCellTopology.hpp"
 #include "gpu/type/GpuPlanetEdgeGeometry.hpp"
@@ -14,6 +15,10 @@
 #include <vector>
 
 namespace derivean::engine::gpu {
+
+// Builds the 128-entry GPU material parameters table ([0..63] native phase, [64..127] molten phase)
+// projected directly from @simulation MaterialCatalog (zero hardcoded materials in GPU shaders).
+std::vector<GpuMaterialParameters> buildGpuMaterialParametersTable();
 
 std::vector<GpuPlanetEdgeGeometry> buildGpuPlanetEdgeGeometry(
     const simulation::sphere::VoronoiSphereGrid& planetGrid

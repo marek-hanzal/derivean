@@ -8,8 +8,9 @@ struct PlanetEdgeGeometry {
 };
 
 struct PlanetCellState {
-    float4 depthAndMomentum;      // x = depth, yzw = momentum (m^2/s)
+    float4 depthAndMomentum;      // x = fluidDepth, yzw = momentum (m^2/s)
     float4 thermalAndRates;       // x = depth*T, y = T, z = dh/dt, w = dT/dt
+    float4 substrateAndMaterial;  // x = bedrockElevation, y = solidFraction, z = gpuMaterialIndex, w = poreMoisture
 };
 
 struct PlanetEdgeFlux {
@@ -20,8 +21,8 @@ struct PlanetEdgeFlux {
 struct EdgeFluxUniforms {
     uint edgeCount;
     float gravityMetersPerSecondSquared;
-    uint padding0;
-    uint padding1;
+    uint reservedPadding0;
+    uint reservedPadding1;
 };
 
 #ifdef DERIVEAN_DXIL
@@ -36,10 +37,12 @@ StructuredBuffer<PlanetCellState> planetCellStates;
 RWStructuredBuffer<PlanetEdgeFlux> planetEdgeFluxes;
 #endif
 
+// Material-agnostic SCVT continuum edge flux with Audusse et al. (2004) well-balanced hydrostatic
+// reconstruction over bedrock topography and LeVeque (2002) Local Lax-Friedrichs (Rusanov) flux.
 [shader("compute")]
 [numthreads(64, 1, 1)]
-void csMain(uint3 dispatchThreadId : SV_DispatchThreadID) {
-    const uint edgeIndex = dispatchThreadId.x;
+void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
+    const uint edgeIndex = dispatchThreadIdentifier.x;
     if (edgeIndex >= uniforms.edgeCount) {
         return;
     }
@@ -51,8 +54,15 @@ void csMain(uint3 dispatchThreadId : SV_DispatchThreadID) {
     const float gravity = uniforms.gravityMetersPerSecondSquared;
     const float halfGravity = 0.5 * gravity;
 
-    const float firstDepth = max(firstState.depthAndMomentum.x, 1.0);
-    const float secondDepth = max(secondState.depthAndMomentum.x, 1.0);
+    const float firstDepth = max(firstState.depthAndMomentum.x, 1.0e-3);
+    const float secondDepth = max(secondState.depthAndMomentum.x, 1.0e-3);
+    const float firstBedrock = firstState.substrateAndMaterial.x;
+    const float secondBedrock = secondState.substrateAndMaterial.x;
+
+    const float interfaceBedrock = max(firstBedrock, secondBedrock);
+    const float firstReconstructedDepth = max(0.0, firstDepth + firstBedrock - interfaceBedrock);
+    const float secondReconstructedDepth = max(0.0, secondDepth + secondBedrock - interfaceBedrock);
+
     const float3 firstVelocity = firstState.depthAndMomentum.yzw / firstDepth;
     const float3 secondVelocity = secondState.depthAndMomentum.yzw / secondDepth;
 
@@ -63,21 +73,23 @@ void csMain(uint3 dispatchThreadId : SV_DispatchThreadID) {
     const float secondNormalVelocity = -dot(secondVelocity, secondTangent);
 
     const float rusanovWaveSpeed = max(
-        abs(firstNormalVelocity) + sqrt(gravity * firstDepth),
-        abs(secondNormalVelocity) + sqrt(gravity * secondDepth)
+        abs(firstNormalVelocity) + sqrt(gravity * firstReconstructedDepth),
+        abs(secondNormalVelocity) + sqrt(gravity * secondReconstructedDepth)
     );
 
-    const float firstNormalFlux = firstDepth * firstNormalVelocity;
-    const float secondNormalFlux = secondDepth * secondNormalVelocity;
+    const float firstNormalFlux = firstReconstructedDepth * firstNormalVelocity;
+    const float secondNormalFlux = secondReconstructedDepth * secondNormalVelocity;
     const float volumeFlux =
-        edge.edgeLengthMeters * (0.5 * (firstNormalFlux + secondNormalFlux) - 0.5 * rusanovWaveSpeed * (secondDepth - firstDepth));
+        edge.edgeLengthMeters *
+        (0.5 * (firstNormalFlux + secondNormalFlux) -
+         0.5 * rusanovWaveSpeed * (secondReconstructedDepth - firstReconstructedDepth));
 
     const bool flowFirstToSecond = (volumeFlux >= 0.0);
     const float upwindTemperature = flowFirstToSecond ? firstState.thermalAndRates.y : secondState.thermalAndRates.y;
     const float enthalpyFlux = volumeFlux * upwindTemperature;
 
-    const float firstPressure = halfGravity * firstDepth * firstDepth;
-    const float secondPressure = halfGravity * secondDepth * secondDepth;
+    const float firstPressure = halfGravity * firstReconstructedDepth * firstReconstructedDepth;
+    const float secondPressure = halfGravity * secondReconstructedDepth * secondReconstructedDepth;
     const float normalMomentumFlux =
         0.5 * (firstNormalFlux * firstNormalVelocity + firstPressure +
                secondNormalFlux * secondNormalVelocity + secondPressure) -

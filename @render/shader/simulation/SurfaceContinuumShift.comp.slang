@@ -1,6 +1,7 @@
 struct SurfaceCellState {
     float4 depthMomentumTemperature;
-    float4 enthalpyRatesPhase;
+    float4 enthalpyAndRates;
+    float4 substrateAndMaterial;
 };
 
 struct ShiftUniforms {
@@ -23,10 +24,10 @@ static const uint kCellsPerDomain = 512u * 512u;
 
 [shader("compute")]
 [numthreads(8, 8, 1)]
-void csMain(uint3 dispatchThreadId : SV_DispatchThreadID) {
-    const uint eastIndex = dispatchThreadId.x;
-    const uint northIndex = dispatchThreadId.y;
-    const uint domainIndex = dispatchThreadId.z;
+void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
+    const uint eastIndex = dispatchThreadIdentifier.x;
+    const uint northIndex = dispatchThreadIdentifier.y;
+    const uint domainIndex = dispatchThreadIdentifier.z;
     if (eastIndex >= kDomainDimension || northIndex >= kDomainDimension || domainIndex >= 4u) {
         return;
     }

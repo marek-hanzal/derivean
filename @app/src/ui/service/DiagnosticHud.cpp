@@ -132,7 +132,7 @@ void DiagnosticHud::updateTelemetry(const engine::world::FrameDiagnosticReport& 
     );
     setElementText("performance-badge", formattedText);
 
-    std::snprintf(formattedText, sizeof(formattedText), "%.4e kg", report.planetDiagnostics.totalMagmaMassKilograms);
+    std::snprintf(formattedText, sizeof(formattedText), "%.4e kg", report.planetDiagnostics.totalFluidMassKilograms);
     setElementText("global-mass", formattedText);
     std::snprintf(formattedText, sizeof(formattedText), "%+.2e", report.planetDiagnostics.relativeMassDrift);
     setElementText("global-mass-drift", formattedText);
@@ -210,7 +210,7 @@ void DiagnosticHud::updateTelemetry(const engine::world::FrameDiagnosticReport& 
     }
 
     if (report.activeViewMode == engine::camera::ViewMode::SurfaceVoxels) {
-        setElementText("inspector-heading", "MAGMA SURFACE INSPECTOR (CROSSHAIR)");
+        setElementText("inspector-heading", "SURFACE CONTINUUM INSPECTOR (CROSSHAIR)");
         const auto& sample = report.inspectedVoxelColumn;
         if (sample.hasValidHit) {
             std::snprintf(formattedText, sizeof(formattedText), "E %+.1f m, N %+.1f m",
@@ -218,8 +218,11 @@ void DiagnosticHud::updateTelemetry(const engine::world::FrameDiagnosticReport& 
             setElementText("inspect-location", formattedText);
 
             const auto properties = simulation::material::getMaterialProperties(sample.materialIdentifier);
-            std::snprintf(formattedText, sizeof(formattedText), "%.*s (Molten)",
-                          static_cast<int>(properties.displayName.size()), properties.displayName.data());
+            const char* phaseTag = simulation::material::isMoltenMaterial(sample.materialIdentifier)
+                ? "Molten"
+                : (properties.phase == simulation::material::MaterialPhase::Liquid ? "Liquid" : "Solid");
+            std::snprintf(formattedText, sizeof(formattedText), "%.*s (%s)",
+                          static_cast<int>(properties.displayName.size()), properties.displayName.data(), phaseTag);
             setElementText("inspect-material", formattedText);
 
             std::snprintf(formattedText, sizeof(formattedText), "voxel %+d + %u/16 (%.2f mm)",
@@ -227,7 +230,7 @@ void DiagnosticHud::updateTelemetry(const engine::world::FrameDiagnosticReport& 
             setElementText("inspect-voxel-layer", formattedText);
 
             std::snprintf(formattedText, sizeof(formattedText), "%.2f m (%+.3f m)",
-                          sample.magmaDepthMeters, sample.continuousSurfaceHeightMeters);
+                          sample.fluidDepthMeters, sample.continuousSurfaceHeightMeters);
             setElementText("inspect-depth", formattedText);
 
             std::snprintf(formattedText, sizeof(formattedText), "%+.4f m/s", sample.depthRateMetersPerSecond);
@@ -265,11 +268,17 @@ void DiagnosticHud::updateTelemetry(const engine::world::FrameDiagnosticReport& 
             std::snprintf(formattedText, sizeof(formattedText), "SCVT #%u (%u-gon) · %+.1f, %+.1f deg",
                           cell.cellIndex, static_cast<unsigned int>(cell.polygonVertexCount), cell.latitudeDegrees, cell.longitudeDegrees);
             setElementText("inspect-location", formattedText);
-            setElementText("inspect-material", "Silicate Magma (Global Ocean)");
+            const auto cellProperties = simulation::material::getMaterialProperties(cell.materialIdentifier);
+            const char* cellPhaseTag = simulation::material::isMoltenMaterial(cell.materialIdentifier)
+                ? "Molten Ocean"
+                : "Global Continuum";
+            std::snprintf(formattedText, sizeof(formattedText), "%.*s (%s)",
+                          static_cast<int>(cellProperties.displayName.size()), cellProperties.displayName.data(), cellPhaseTag);
+            setElementText("inspect-material", formattedText);
             std::snprintf(formattedText, sizeof(formattedText), "area %.0f km^2", cell.cellAreaSquareMeters * 1.0e-6);
             setElementText("inspect-voxel-layer", formattedText);
             std::snprintf(formattedText, sizeof(formattedText), "%.2f m (%+.2f m)",
-                          cell.magmaDepthMeters, cell.surfaceElevationOffsetMeters);
+                          cell.fluidDepthMeters, cell.surfaceElevationOffsetMeters);
             setElementText("inspect-depth", formattedText);
             std::snprintf(formattedText, sizeof(formattedText), "%+.3e m/s", cell.depthRateMetersPerSecond);
             setElementText("inspect-depth-rate", formattedText);

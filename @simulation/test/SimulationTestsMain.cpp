@@ -2,7 +2,7 @@
 #include "material/fn/MaterialCatalog.hpp"
 #include "math/fn/DeterministicHash.hpp"
 #include "math/fn/Vector3DoubleOperations.hpp"
-#include "planet/fn/AdvancePlanetMagmaOcean.hpp"
+#include "planet/fn/AdvancePlanetContinuum.hpp"
 #include "planet/fn/InitializePlanetState.hpp"
 #include "planet/fn/InspectPlanetState.hpp"
 #include "sphere/fn/BuildVoronoiSphereGrid.hpp"
@@ -159,7 +159,7 @@ void testMagmaOceanConservationAndStability() {
         planet::computePlanetDiagnostics(grid, configuration, state);
 
     for (int stepIndex = 0; stepIndex < 120; ++stepIndex) {
-        planet::advancePlanetMagmaOcean(grid, configuration, state, 120.0);
+        planet::advancePlanetContinuum(grid, configuration, state, 120.0);
     }
 
     const planet::PlanetDiagnostics finalDiagnostics =
@@ -203,25 +203,42 @@ void testWellBalancedRestState() {
     );
     planet::PlanetState state = planet::initializePlanetState(grid, configuration);
 
+    // Test both flat rest state AND variable mountainous bedrock (b + h == constant -> Audusse et al. 2004 well-balanced).
+    for (std::uint32_t cellIndex = 0; cellIndex < grid.totalCellCount; ++cellIndex) {
+        const double bedrockMeters = 450.0 * grid.cellDirections[cellIndex].coordinateY;
+        state.bedrockElevationMeters[cellIndex] = bedrockMeters;
+        state.fluidDepthMeters[cellIndex] = configuration.referenceFluidDepthMeters - bedrockMeters;
+        state.depthTemperatureProduct[cellIndex] =
+            state.fluidDepthMeters[cellIndex] * state.temperatureKelvin[cellIndex];
+    }
+
     for (int stepIndex = 0; stepIndex < 20; ++stepIndex) {
-        planet::advancePlanetMagmaOcean(grid, configuration, state, 60.0);
+        planet::advancePlanetContinuum(grid, configuration, state, 60.0);
     }
 
     const planet::PlanetDiagnostics diagnostics =
         planet::computePlanetDiagnostics(grid, configuration, state);
     requireCondition(
         diagnostics.maximumFlowSpeedMetersPerSecond < 1.0e-12,
-        "Uniform magma ocean at rest remains identically stationary (well-balanced property)"
+        "Continuum at rest over mountainous bedrock (b + h = const) remains stationary (Audusse 2004 well-balanced)"
     );
 }
 
 void testMaterialViscosityAndBlackbody() {
     using namespace derivean::simulation;
-    const double viscosityCool = material::computeSilicateMeltViscosityPascalSeconds(1600.0);
-    const double viscosityHot = material::computeSilicateMeltViscosityPascalSeconds(2400.0);
+    const auto moltenPeridotite = material::makeMoltenMaterial(material::MaterialIdentifier::Peridotite);
+    const double viscosityCool = material::computeDynamicViscosityPascalSeconds(moltenPeridotite, 1600.0);
+    const double viscosityHot = material::computeDynamicViscosityPascalSeconds(moltenPeridotite, 2400.0);
     requireCondition(
         viscosityCool > viscosityHot * 100.0 && viscosityHot > 0.0,
-        "Giordano-Russell-Dingwell viscosity increases strongly as melt cools"
+        "Giordano-Russell-Dingwell VFT viscosity increases strongly as molten silicate cools"
+    );
+
+    const double waterViscosity = material::computeDynamicViscosityPascalSeconds(material::MaterialIdentifier::Water, 293.15);
+    const double sandFrictionTangent = material::computeCoulombFrictionTangent(material::MaterialIdentifier::Sand);
+    requireCondition(
+        waterViscosity > 0.0008 && waterViscosity < 0.0012 && sandFrictionTangent > 0.60 && sandFrictionTangent < 0.70,
+        "Material catalog provides realistic Water Newtonian viscosity (~1e-3 Pa*s) and Sand Coulomb friction (~tan 33 deg)"
     );
 
     const material::LinearRgbColor colorCool = material::computeBlackbodyLinearRgb(1600.0);
@@ -229,6 +246,57 @@ void testMaterialViscosityAndBlackbody() {
     requireCondition(
         colorHot.redChannel > colorCool.redChannel && colorHot.greenChannel > colorCool.greenChannel,
         "Planck blackbody emission intensity increases monotonically with temperature"
+    );
+}
+
+void testMaterialAgnosticWaterOceanAndGranularCoulomb() {
+    using namespace derivean::simulation;
+    // Same continuum solver running a liquid Water ocean (290 K, Newtonian 1e-3 Pa*s) with zero solver changes.
+    planet::PlanetConfiguration waterConfiguration{};
+    waterConfiguration.targetCellSpacingKilometers = 880.0;
+    waterConfiguration.primaryFluidMaterial = material::MaterialIdentifier::Water;
+    waterConfiguration.referenceFluidDepthMeters = 3500.0;
+    waterConfiguration.initialMeanTemperatureKelvin = 290.0;
+    waterConfiguration.initialTemperatureAnomalyKelvin = 12.0;
+    waterConfiguration.minimumTemperatureKelvin = 273.15;
+    waterConfiguration.maximumTemperatureKelvin = 320.0;
+    waterConfiguration.initialWaveAmplitudeMeters = 25.0;
+
+    const sphere::VoronoiSphereGrid grid = sphere::buildVoronoiSphereGrid(
+        waterConfiguration.targetCellSpacingKilometers,
+        waterConfiguration.planetRadiusMeters,
+        8U
+    );
+    planet::PlanetState waterState = planet::initializePlanetState(grid, waterConfiguration);
+    for (int stepIndex = 0; stepIndex < 40; ++stepIndex) {
+        planet::advancePlanetContinuum(grid, waterConfiguration, waterState, 60.0);
+    }
+    const planet::PlanetDiagnostics waterDiagnostics =
+        planet::computePlanetDiagnostics(grid, waterConfiguration, waterState);
+    requireCondition(
+        std::abs(waterDiagnostics.relativeMassDrift) < 1.0e-13 &&
+            std::abs(waterDiagnostics.relativeThermalEnergyDrift) < 1.0e-13 &&
+            waterDiagnostics.maximumFlowSpeedMetersPerSecond > 0.01 &&
+            waterDiagnostics.minimumTemperatureKelvin >= 273.15 &&
+            waterDiagnostics.maximumTemperatureKelvin <= 320.0,
+        "Same continuum solver runs a conservative liquid Water ocean (< 1e-13 drift) strictly from MaterialCatalog"
+    );
+
+    // Same continuum solver running Granular Sand: Coulomb friction arrests mild slopes compared to Water.
+    planet::PlanetConfiguration sandConfiguration = waterConfiguration;
+    sandConfiguration.primaryFluidMaterial = material::MaterialIdentifier::Sand;
+    sandConfiguration.referenceFluidDepthMeters = 100.0;
+    sandConfiguration.initialWaveAmplitudeMeters = 15.0;
+    planet::PlanetState sandState = planet::initializePlanetState(grid, sandConfiguration);
+    for (int stepIndex = 0; stepIndex < 15; ++stepIndex) {
+        planet::advancePlanetContinuum(grid, sandConfiguration, sandState, 60.0);
+    }
+    const planet::PlanetDiagnostics sandDiagnostics =
+        planet::computePlanetDiagnostics(grid, sandConfiguration, sandState);
+    requireCondition(
+        std::abs(sandDiagnostics.relativeMassDrift) < 1.0e-13 &&
+            sandDiagnostics.maximumFlowSpeedMetersPerSecond < waterDiagnostics.maximumFlowSpeedMetersPerSecond * 0.05,
+        "Same continuum solver arrests mild Granular Sand slopes via Savage-Hutter Coulomb friction"
     );
 }
 
@@ -247,12 +315,12 @@ void testDeterminism() {
     planet::PlanetState secondState = planet::initializePlanetState(grid, configuration);
 
     for (int stepIndex = 0; stepIndex < 15; ++stepIndex) {
-        planet::advancePlanetMagmaOcean(grid, configuration, firstState, 60.0);
-        planet::advancePlanetMagmaOcean(grid, configuration, secondState, 60.0);
+        planet::advancePlanetContinuum(grid, configuration, firstState, 60.0);
+        planet::advancePlanetContinuum(grid, configuration, secondState, 60.0);
     }
 
     const bool identical =
-        firstState.magmaDepthMeters == secondState.magmaDepthMeters &&
+        firstState.fluidDepthMeters == secondState.fluidDepthMeters &&
         firstState.temperatureKelvin == secondState.temperatureKelvin &&
         firstState.momentumComponentX == secondState.momentumComponentX;
     requireCondition(identical, "Simulation is bit-identical across repeated runs with identical seed");
@@ -273,7 +341,7 @@ void testSubstepBudgetHonorsCflStability() {
     // 1) Ordinary call completes within budget and matches requested duration.
     planet::PlanetState ordinaryState = planet::initializePlanetState(grid, configuration);
     const planet::PlanetStepMetrics ordinaryMetrics =
-        planet::advancePlanetMagmaOcean(grid, configuration, ordinaryState, 60.0, 64U);
+        planet::advancePlanetContinuum(grid, configuration, ordinaryState, 60.0, 64U);
     requireCondition(
         !ordinaryMetrics.substepBudgetExhausted &&
             std::abs(ordinaryMetrics.executedDeltaSeconds - 60.0) < 1.0e-12 &&
@@ -287,13 +355,13 @@ void testSubstepBudgetHonorsCflStability() {
     constexpr double fortyEightHoursSeconds = 172800.0;
     planet::PlanetState boundedState = planet::initializePlanetState(grid, configuration);
     const planet::PlanetStepMetrics boundedMetrics =
-        planet::advancePlanetMagmaOcean(grid, configuration, boundedState, fortyEightHoursSeconds, 64U);
+        planet::advancePlanetContinuum(grid, configuration, boundedState, fortyEightHoursSeconds, 64U);
     const planet::PlanetDiagnostics boundedDiagnostics =
         planet::computePlanetDiagnostics(grid, configuration, boundedState);
 
     bool allFinite = true;
     for (std::uint32_t cellIndex = 0; cellIndex < grid.totalCellCount; ++cellIndex) {
-        if (!std::isfinite(boundedState.magmaDepthMeters[cellIndex]) ||
+        if (!std::isfinite(boundedState.fluidDepthMeters[cellIndex]) ||
             !std::isfinite(boundedState.temperatureKelvin[cellIndex])) {
             allFinite = false;
             break;
@@ -318,7 +386,7 @@ void testSubstepBudgetHonorsCflStability() {
     std::uint32_t continuationCalls = 0U;
     while (carriedRemainingSeconds > 0.0 && continuationCalls < 64U) {
         const planet::PlanetStepMetrics continuationMetrics =
-            planet::advancePlanetMagmaOcean(grid, configuration, boundedState, carriedRemainingSeconds, 64U);
+            planet::advancePlanetContinuum(grid, configuration, boundedState, carriedRemainingSeconds, 64U);
         carriedRemainingSeconds = continuationMetrics.remainingDeltaSeconds;
         continuationCalls += 1U;
     }
@@ -340,6 +408,7 @@ int main() {
     testMagmaOceanConservationAndStability();
     testWellBalancedRestState();
     testMaterialViscosityAndBlackbody();
+    testMaterialAgnosticWaterOceanAndGranularCoulomb();
     testDeterminism();
     testSubstepBudgetHonorsCflStability();
 

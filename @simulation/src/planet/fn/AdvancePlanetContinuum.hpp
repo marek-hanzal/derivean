@@ -9,17 +9,16 @@
 
 namespace derivean::simulation::planet {
 
-// Advances the Year-0 global silicate magma ocean using conservative finite-volume
-// Local Lax-Friedrichs (Rusanov) shallow-water equations (LeVeque 2002), conservative
-// upwind enthalpy advection, and implicit Giordano-Russell-Dingwell (2008) viscous drag
-// over orthogonal Spherical Centroidal Voronoi edges (Ringler et al. 2010 MPAS).
+// Material-agnostic conservative finite-volume planetary continuum solver on orthogonal SCVT Voronoi
+// edges (Ringler et al. 2010 MPAS). Uses well-balanced hydrostatic reconstruction over arbitrary
+// bedrock topography (Audusse et al. 2004), Local Lax-Friedrichs (Rusanov) interface fluxes
+// (LeVeque 2002), upwind conservative enthalpy advection, and material-driven constitutive rheology
+// (Newtonian water, VFT silicate melts per Giordano et al. 2008, or Coulomb granular flows per
+// Savage & Hutter 1989).
 //
 // Stability contract: each committed substep computes its own CFL-bounded step size
 // dt <= configuration.maximumCourantNumber * minimumCellWidthMeters / maximumWaveSpeed.
-// When maximumSubstepBudget > 0 and the budget fills before requestedDeltaSeconds is
-// exhausted, the solver stops cleanly without violating CFL and reports the exact
-// executedDeltaSeconds and remainingDeltaSeconds so callers can carry or reject the remainder.
-PlanetStepMetrics advancePlanetMagmaOcean(
+PlanetStepMetrics advancePlanetContinuum(
     const sphere::VoronoiSphereGrid& grid,
     const PlanetConfiguration& configuration,
     PlanetState& state,

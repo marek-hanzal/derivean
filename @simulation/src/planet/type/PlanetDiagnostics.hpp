@@ -8,7 +8,7 @@ struct PlanetDiagnostics {
     double elapsedTimeSeconds = 0.0;
     std::uint64_t completedStepCount = 0;
 
-    double totalMagmaMassKilograms = 0.0;
+    double totalFluidMassKilograms = 0.0;
     double relativeMassDrift = 0.0;
     double totalThermalEnergyJoules = 0.0;
     double relativeThermalEnergyDrift = 0.0;

@@ -18,7 +18,7 @@
 
     <div class="panel-left">
         <div class="panel-heading">GLOBAL CONSERVATION &amp; GPU TELEMETRY</div>
-        <div class="metric-row"><span class="metric-label">Total Magma Mass</span><span id="global-mass" class="metric-value">-</span></div>
+        <div class="metric-row"><span class="metric-label">Total Continuum Mass</span><span id="global-mass" class="metric-value">-</span></div>
         <div class="metric-row"><span class="metric-label">Mass Drift (delta / initial)</span><span id="global-mass-drift" class="metric-good">-</span></div>
         <div class="metric-row"><span class="metric-label">Total Thermal Energy</span><span id="global-thermal" class="metric-value">-</span></div>
         <div class="metric-row"><span class="metric-label">Thermal Drift (delta / initial)</span><span id="global-thermal-drift" class="metric-good">-</span></div>
@@ -38,13 +38,13 @@
         <div class="metric-row"><span class="metric-label">Target Location</span><span id="inspect-location" class="metric-value">-</span></div>
         <div class="metric-row"><span class="metric-label">Material &amp; Phase</span><span id="inspect-material" class="metric-warm">-</span></div>
         <div class="metric-row"><span class="metric-label">Voxel / 1/16 Layer</span><span id="inspect-voxel-layer" class="metric-value">-</span></div>
-        <div class="metric-row"><span class="metric-label">Magma Depth / Offset</span><span id="inspect-depth" class="metric-value">-</span></div>
+        <div class="metric-row"><span class="metric-label">Layer Depth / Offset</span><span id="inspect-depth" class="metric-value">-</span></div>
         <div class="metric-row"><span class="metric-label">Surface Rate</span><span id="inspect-depth-rate" class="metric-value">-</span></div>
         <div class="section-divider"></div>
         <div class="metric-row"><span class="metric-label">Temperature</span><span id="inspect-temperature" class="metric-warm">-</span></div>
         <div class="metric-row"><span class="metric-label">Thermal Rate</span><span id="inspect-temperature-rate" class="metric-value">-</span></div>
         <div class="metric-row"><span class="metric-label">Density</span><span id="inspect-density" class="metric-value">-</span></div>
-        <div class="metric-row"><span class="metric-label">Viscosity (VFT 2008)</span><span id="inspect-viscosity" class="metric-value">-</span></div>
+        <div class="metric-row"><span class="metric-label">Dynamic Viscosity</span><span id="inspect-viscosity" class="metric-value">-</span></div>
         <div class="metric-row"><span class="metric-label">Velocity (East / North / Speed)</span><span id="inspect-velocity" class="metric-value">-</span></div>
     </div>
 

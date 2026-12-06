@@ -1,20 +1,26 @@
 #pragma once
 
+#include "material/type/MaterialIdentifier.hpp"
+
 #include <cstdint>
 #include <vector>
 
 namespace derivean::simulation::planet {
 
-// Structure-of-Arrays authoritative global planetary state on the Spherical Centroidal Voronoi Tessellation grid.
+// Structure-of-Arrays authoritative global planetary continuum state on the SCVT Voronoi sphere.
+// Supports any liquid or granular material over arbitrary bedrock topography b(x, y).
 struct PlanetState {
+    material::MaterialIdentifier primaryFluidMaterial =
+        material::makeMoltenMaterial(material::MaterialIdentifier::Peridotite);
     double elapsedTimeSeconds = 0.0;
     std::uint64_t completedStepCount = 0;
 
-    double initialTotalMagmaMassKilograms = 0.0;
+    double initialTotalFluidMassKilograms = 0.0;
     double initialTotalThermalEnergyJoules = 0.0;
     double lastCourantFriedrichsLewyNumber = 0.0;
 
-    std::vector<double> magmaDepthMeters;
+    std::vector<double> fluidDepthMeters;
+    std::vector<double> bedrockElevationMeters;
     std::vector<double> momentumComponentX;
     std::vector<double> momentumComponentY;
     std::vector<double> momentumComponentZ;
@@ -25,7 +31,7 @@ struct PlanetState {
     std::vector<double> depthRateMetersPerSecond;
     std::vector<double> temperatureRateKelvinPerSecond;
 
-    // Scratch buffers reused across substeps to avoid per-step heap allocations and redundant sqrt/divides.
+    // Scratch buffers reused across substeps to avoid per-step heap allocations.
     std::vector<double> scratchVelocityX;
     std::vector<double> scratchVelocityY;
     std::vector<double> scratchVelocityZ;

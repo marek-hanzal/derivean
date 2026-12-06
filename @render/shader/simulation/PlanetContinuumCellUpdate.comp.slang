@@ -1,10 +1,17 @@
+struct GpuMaterialParameters {
+    float4 densityAndThermodynamics; // x = refDensity, y = invRefDensity, z = solidusK, w = liquidusK
+    float4 rheologyParameters;       // x = model (0=Newtonian,1=VFT,2=Coulomb,3=Solid), y = vftA/refVisc, z = vftB, w = vftC
+    float4 dragAndTemperatureBounds; // x = basalDrag, y = coulombTangent, z = minTempK, w = maxTempK
+    float4 opticalSurfaceAndEmission;// xyz = linearAlbedo, w = thermalEmissivity
+};
+
 struct PlanetCellTopology {
-    float4 directionAndInverseArea; // xyz = unit normal, w = 1 / area
-    float4 areaAndCounts;           // x = area, y = refDepth, z = incidentEdgeCount, w = pad
-    uint4 incidentEdgesLow;         // edges 0..3
-    uint4 incidentEdgesHigh;        // edges 4..5, polygonVertexCount, pad
-    float4 incidentSignsLow;        // signs 0..3 (+1 if firstCell, -1 if secondCell)
-    float4 incidentSignsHigh;       // signs 4..5
+    float4 directionAndInverseArea;
+    float4 areaAndCounts;
+    uint4 incidentEdgesLow;
+    uint4 incidentEdgesHigh;
+    float4 incidentSignsLow;
+    float4 incidentSignsHigh;
 };
 
 struct PlanetEdgeGeometry {
@@ -19,6 +26,7 @@ struct PlanetEdgeGeometry {
 struct PlanetCellState {
     float4 depthAndMomentum;
     float4 thermalAndRates;
+    float4 substrateAndMaterial;
 };
 
 struct PlanetEdgeFlux {
@@ -29,8 +37,8 @@ struct PlanetEdgeFlux {
 struct CellUpdateUniforms {
     uint cellCount;
     float stepDeltaSeconds;
-    float turbulentDragCoefficient;
-    float inverseReferenceDensity;
+    float gravityMetersPerSecondSquared;
+    float minimumTurbulentDragCoefficient;
 };
 
 #ifdef DERIVEAN_DXIL
@@ -39,6 +47,7 @@ StructuredBuffer<PlanetCellTopology> planetTopologies : register(t0, space0);
 StructuredBuffer<PlanetEdgeGeometry> planetEdges : register(t1, space0);
 StructuredBuffer<PlanetCellState> planetCellStatesInput : register(t2, space0);
 StructuredBuffer<PlanetEdgeFlux> planetEdgeFluxes : register(t3, space0);
+StructuredBuffer<GpuMaterialParameters> materialTable : register(t4, space0);
 RWStructuredBuffer<PlanetCellState> planetCellStatesOutput : register(u0, space1);
 #else
 ConstantBuffer<CellUpdateUniforms> uniforms;
@@ -46,26 +55,43 @@ StructuredBuffer<PlanetCellTopology> planetTopologies;
 StructuredBuffer<PlanetEdgeGeometry> planetEdges;
 StructuredBuffer<PlanetCellState> planetCellStatesInput;
 StructuredBuffer<PlanetEdgeFlux> planetEdgeFluxes;
+StructuredBuffer<GpuMaterialParameters> materialTable;
 RWStructuredBuffer<PlanetCellState> planetCellStatesOutput;
 #endif
 
-// Vogel-Fulcher-Tammann silicate melt viscosity model (Giordano, Russell & Dingwell 2008).
-float computeSilicateMeltViscosityPascalSeconds(float temperatureKelvin) {
-    const float clampedTemperature = max(temperatureKelvin, 700.0);
-    const float log10Viscosity = clamp(-4.55 + 5200.0 / (clampedTemperature - 580.0), -3.0, 12.0);
-    return exp(log10Viscosity * 2.302585093);
+// Universal constitutive viscosity from GPU MaterialTable (Newtonian / VFT Giordano et al. 2008 / Granular).
+float evaluateDynamicViscosityPascalSeconds(GpuMaterialParameters material, float temperatureKelvin) {
+    const uint rheologyModel = uint(material.rheologyParameters.x + 0.5);
+    if (rheologyModel == 1u) {
+        const float clampedTemperature = max(temperatureKelvin, material.rheologyParameters.w + 120.0);
+        const float log10Viscosity = clamp(
+            material.rheologyParameters.y + material.rheologyParameters.z / (clampedTemperature - material.rheologyParameters.w),
+            -3.0,
+            12.0
+        );
+        return exp(log10Viscosity * 2.302585093);
+    }
+    if (rheologyModel == 0u) {
+        return max(material.rheologyParameters.y, 1.0e-6);
+    }
+    if (rheologyModel == 2u) {
+        return max(material.rheologyParameters.y, 0.1);
+    }
+    return 1.0e12;
 }
 
 [shader("compute")]
 [numthreads(64, 1, 1)]
-void csMain(uint3 dispatchThreadId : SV_DispatchThreadID) {
-    const uint cellIndex = dispatchThreadId.x;
+void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
+    const uint cellIndex = dispatchThreadIdentifier.x;
     if (cellIndex >= uniforms.cellCount) {
         return;
     }
 
     const PlanetCellTopology topology = planetTopologies[cellIndex];
     const PlanetCellState currentState = planetCellStatesInput[cellIndex];
+    const uint materialIndex = min(uint(currentState.substrateAndMaterial.z + 0.5), 127u);
+    const GpuMaterialParameters material = materialTable[materialIndex];
 
     const uint edgeIndices[6] = {
         topology.incidentEdgesLow.x,
@@ -95,7 +121,6 @@ void csMain(uint3 dispatchThreadId : SV_DispatchThreadID) {
         const PlanetEdgeFlux flux = planetEdgeFluxes[edgeIndex];
         const PlanetEdgeGeometry edge = planetEdges[edgeIndex];
 
-        // Exact antisymmetry: firstCell subtracts volumeFlux (+1 sign -> -flux), secondCell adds (-1 sign -> +flux).
         accumulatedVolumeFlux -= edgeSign * flux.scalarAndNormalFluxes.x;
         accumulatedEnthalpyFlux -= edgeSign * flux.scalarAndNormalFluxes.y;
 
@@ -111,26 +136,40 @@ void csMain(uint3 dispatchThreadId : SV_DispatchThreadID) {
     const float depthRate = accumulatedVolumeFlux * inverseArea;
     const float enthalpyRate = accumulatedEnthalpyFlux * inverseArea;
 
-    const float updatedDepth = max(1.0, currentState.depthAndMomentum.x + stepSeconds * depthRate);
+    const float updatedDepth = max(1.0e-3, currentState.depthAndMomentum.x + stepSeconds * depthRate);
     const float updatedDepthTemperature = currentState.thermalAndRates.x + stepSeconds * enthalpyRate;
-    const float updatedTemperature = clamp(updatedDepthTemperature / updatedDepth, 1200.0, 3200.0);
+    const float updatedTemperature = clamp(
+        updatedDepthTemperature / updatedDepth,
+        material.dragAndTemperatureBounds.z,
+        material.dragAndTemperatureBounds.w
+    );
     const float temperatureRate = (updatedTemperature - currentState.thermalAndRates.y) / max(stepSeconds, 1.0e-5);
 
     float3 updatedMomentum = currentState.depthAndMomentum.yzw + stepSeconds * accumulatedMomentumFlux * inverseArea;
     const float3 unitNormal = topology.directionAndInverseArea.xyz;
     updatedMomentum -= unitNormal * dot(updatedMomentum, unitNormal);
 
-    const float viscosity = computeSilicateMeltViscosityPascalSeconds(updatedTemperature);
-    const float kinematicViscosity = viscosity * uniforms.inverseReferenceDensity;
+    const float viscosity = evaluateDynamicViscosityPascalSeconds(material, updatedTemperature);
+    const float kinematicViscosity = viscosity * material.densityAndThermodynamics.y;
     const float inverseDepth = 1.0 / updatedDepth;
     const float flowSpeed = length(updatedMomentum) * inverseDepth;
+    const float dragCoefficient = max(uniforms.minimumTurbulentDragCoefficient, material.dragAndTemperatureBounds.x);
     const float molecularDrag = 3.0 * kinematicViscosity * inverseDepth * inverseDepth;
-    const float turbulentDrag = uniforms.turbulentDragCoefficient * flowSpeed * inverseDepth;
+    const float turbulentDrag = dragCoefficient * flowSpeed * inverseDepth;
     const float dampingScale = 1.0 / (1.0 + stepSeconds * (molecularDrag + turbulentDrag));
     updatedMomentum *= dampingScale;
+
+    // Savage & Hutter (1989) Coulomb basal friction for granular materials.
+    const float coulombTangent = material.dragAndTemperatureBounds.y;
+    if (coulombTangent > 0.0 && flowSpeed > 0.0) {
+        const float dampedSpeed = flowSpeed * dampingScale;
+        const float coulombDeceleration = coulombTangent * uniforms.gravityMetersPerSecondSquared * stepSeconds;
+        updatedMomentum *= (dampedSpeed <= coulombDeceleration) ? 0.0 : ((dampedSpeed - coulombDeceleration) / dampedSpeed);
+    }
 
     PlanetCellState outputState;
     outputState.depthAndMomentum = float4(updatedDepth, updatedMomentum);
     outputState.thermalAndRates = float4(updatedDepth * updatedTemperature, updatedTemperature, depthRate, temperatureRate);
+    outputState.substrateAndMaterial = currentState.substrateAndMaterial;
     planetCellStatesOutput[cellIndex] = outputState;
 }

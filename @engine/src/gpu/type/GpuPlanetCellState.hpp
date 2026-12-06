@@ -2,9 +2,9 @@
 
 namespace derivean::engine::gpu {
 
-// 32-byte (2 x float4) authoritative per-cell SCVT planet state living directly in GPU VRAM.
+// 48-byte (3 x float4) authoritative per-cell SCVT planetary continuum state living in GPU VRAM.
 struct GpuPlanetCellState {
-    float magmaDepthMeters = 2000.0f;
+    float fluidDepthMeters = 2000.0f;
     float momentumComponentX = 0.0f;
     float momentumComponentY = 0.0f;
     float momentumComponentZ = 0.0f;
@@ -13,6 +13,11 @@ struct GpuPlanetCellState {
     float temperatureKelvin = 2250.0f;
     float depthRateMetersPerSecond = 0.0f;
     float temperatureRateKelvinPerSecond = 0.0f;
+
+    float bedrockElevationMeters = 0.0f;
+    float solidFraction = 0.0f;
+    float gpuMaterialIndex = 83.0f; // Default: molten Peridotite (19 + 64)
+    float poreMoistureFraction = 0.0f;
 };
 
 } // namespace derivean::engine::gpu

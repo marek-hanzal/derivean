@@ -4,6 +4,7 @@
 #include "math/fn/DeterministicHash.hpp"
 #include "math/fn/Vector3DoubleOperations.hpp"
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <numbers>
@@ -53,8 +54,10 @@ PlanetState initializePlanetState(
 ) {
     PlanetState state{};
     const std::uint32_t totalCellCount = grid.totalCellCount;
+    state.primaryFluidMaterial = configuration.primaryFluidMaterial;
 
-    state.magmaDepthMeters.resize(totalCellCount, configuration.referenceMagmaDepthMeters);
+    state.fluidDepthMeters.resize(totalCellCount, configuration.referenceFluidDepthMeters);
+    state.bedrockElevationMeters.resize(totalCellCount, 0.0);
     state.momentumComponentX.resize(totalCellCount, 0.0);
     state.momentumComponentY.resize(totalCellCount, 0.0);
     state.momentumComponentZ.resize(totalCellCount, 0.0);
@@ -77,7 +80,6 @@ PlanetState initializePlanetState(
     const auto elevationModes = buildSeededWaveModes(configuration.randomSeed, 100ULL);
     const auto temperatureModes = buildSeededWaveModes(configuration.randomSeed, 500ULL);
 
-    // Compute zero-mean area-weighted wave perturbation so initial mean depth equals referenceMagmaDepthMeters.
     double areaWeightedElevationSum = 0.0;
     std::vector<double> rawElevationPerturbations(totalCellCount, 0.0);
 
@@ -93,8 +95,8 @@ PlanetState initializePlanetState(
     }
 
     const double meanElevationPerturbation = areaWeightedElevationSum / grid.totalSurfaceAreaSquareMeters;
-    const material::MaterialProperties magmaProperties =
-        material::getMaterialProperties(material::MaterialIdentifier::SilicateMagma);
+    const material::MaterialProperties materialProperties =
+        material::getMaterialProperties(configuration.primaryFluidMaterial);
 
     double totalVolumeCubicMeters = 0.0;
     double totalDepthTemperatureVolume = 0.0;
@@ -102,8 +104,8 @@ PlanetState initializePlanetState(
     for (std::uint32_t cellIndex = 0; cellIndex < totalCellCount; ++cellIndex) {
         const math::Vector3Double& direction = grid.cellDirections[cellIndex];
         const double depthMeters = std::max(
-            50.0,
-            configuration.referenceMagmaDepthMeters + rawElevationPerturbations[cellIndex] - meanElevationPerturbation
+            1.0,
+            configuration.referenceFluidDepthMeters + rawElevationPerturbations[cellIndex] - meanElevationPerturbation
         );
 
         double temperatureSignal = 0.0;
@@ -113,11 +115,11 @@ PlanetState initializePlanetState(
         }
         const double temperatureKelvin = std::clamp(
             configuration.initialMeanTemperatureKelvin + temperatureSignal * configuration.initialTemperatureAnomalyKelvin,
-            1650.0,
-            2750.0
+            configuration.minimumTemperatureKelvin,
+            configuration.maximumTemperatureKelvin
         );
 
-        state.magmaDepthMeters[cellIndex] = depthMeters;
+        state.fluidDepthMeters[cellIndex] = depthMeters;
         state.temperatureKelvin[cellIndex] = temperatureKelvin;
         state.depthTemperatureProduct[cellIndex] = depthMeters * temperatureKelvin;
 
@@ -126,12 +128,12 @@ PlanetState initializePlanetState(
         totalDepthTemperatureVolume += cellArea * depthMeters * temperatureKelvin;
     }
 
-    state.initialTotalMagmaMassKilograms =
-        totalVolumeCubicMeters * magmaProperties.referenceDensityKilogramsPerCubicMeter;
+    state.initialTotalFluidMassKilograms =
+        totalVolumeCubicMeters * materialProperties.referenceDensityKilogramsPerCubicMeter;
     state.initialTotalThermalEnergyJoules =
         totalDepthTemperatureVolume *
-        magmaProperties.referenceDensityKilogramsPerCubicMeter *
-        magmaProperties.specificHeatCapacityJoulesPerKilogramKelvin;
+        materialProperties.referenceDensityKilogramsPerCubicMeter *
+        materialProperties.specificHeatCapacityJoulesPerKilogramKelvin;
 
     return state;
 }

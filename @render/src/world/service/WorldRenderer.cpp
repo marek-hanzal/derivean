@@ -109,10 +109,10 @@ bool WorldRenderer::initialize(const device::GraphicsDevice& graphicsDevice) {
         .uniformBufferCount = 1U,
     });
     SDL_GPUShader* fragmentShader = graphicsDevice.createEmbeddedShader(device::ShaderLoadSpecification{
-        .resourcePath = "shader/world/VoxelSurface.frag",
+        .resourcePath = "shader/world/ContinuumSurface.frag",
         .shaderStage = SDL_GPU_SHADERSTAGE_FRAGMENT,
         .samplerCount = 0U,
-        .storageBufferCount = 0U,
+        .storageBufferCount = 1U,
         .uniformBufferCount = 1U,
     });
 
@@ -290,6 +290,11 @@ void WorldRenderer::drawWorld(
     fragmentUniforms.shadingDirection = glm::vec4{shadingDirectionUnit, 0.0f};
     SDL_PushGPUFragmentUniformData(commandBuffer, 0U, &fragmentUniforms, sizeof(fragmentUniforms));
 
+    SDL_GPUBuffer* materialTableBuffer = gpuSimulationEngine.materialTableBuffer();
+    if (materialTableBuffer != nullptr) {
+        SDL_BindGPUFragmentStorageBuffers(renderPass, 0U, &materialTableBuffer, 1U);
+    }
+
     if (isOrbitalGlobe) {
         if (orbitalGlobePipeline_ != nullptr && gpuSimulationEngine.planetGlobeVertexCount() > 0U) {
             SDL_BindGPUGraphicsPipeline(renderPass, orbitalGlobePipeline_);
@@ -303,7 +308,7 @@ void WorldRenderer::drawWorld(
             globeUniforms.viewProjectionMatrix = viewProjectionMatrix;
             globeUniforms.globeParameters = glm::vec4{
                 kOrbitalGlobeRenderRadius,
-                static_cast<float>(worldState.planetConfiguration.referenceMagmaDepthMeters),
+                static_cast<float>(worldState.planetConfiguration.referenceFluidDepthMeters),
                 kOrbitalGlobeRadialReliefScale,
                 static_cast<float>(worldState.surfaceAnchor.hostingPlanetCellIndex),
             };

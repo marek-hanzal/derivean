@@ -1,4 +1,5 @@
-#include "planet/fn/AdvancePlanetMagmaOcean.hpp"
+#include "material/fn/MaterialCatalog.hpp"
+#include "planet/fn/AdvancePlanetContinuum.hpp"
 #include "planet/fn/InitializePlanetState.hpp"
 #include "planet/fn/InspectPlanetState.hpp"
 #include "sphere/fn/BuildVoronoiSphereGrid.hpp"
@@ -59,7 +60,7 @@ int main(int argumentCount, char** argumentValues) {
     std::uint64_t budgetExhaustedStepCount = 0ULL;
     for (std::uint64_t stepIndex = 0; stepIndex < stepCount; ++stepIndex) {
         const planet::PlanetStepMetrics metrics =
-            planet::advancePlanetMagmaOcean(grid, configuration, state, stepDeltaSeconds, maximumSubstepBudget);
+            planet::advancePlanetContinuum(grid, configuration, state, stepDeltaSeconds, maximumSubstepBudget);
         totalSubsteps += metrics.executedSubstepCount;
         totalRemainingSeconds += metrics.remainingDeltaSeconds;
         if (metrics.substepBudgetExhausted) {
@@ -79,7 +80,10 @@ int main(int argumentCount, char** argumentValues) {
     const planet::PlanetCellSample probeSample =
         planet::samplePlanetAtDirection(grid, configuration, state, probeDirection);
 
-    std::printf("=== DeRivean Slice 0: Year-0 Post-Theia Magma Ocean (SCVT Voronoi) ===\n");
+    const auto activeMaterialProperties = material::getMaterialProperties(state.primaryFluidMaterial);
+    std::printf("=== DeRivean Slice 0: Global Continuum Diagnostics (%.*s on SCVT Voronoi) ===\n",
+                static_cast<int>(activeMaterialProperties.displayName.size()),
+                activeMaterialProperties.displayName.data());
     std::printf("Grid: SCVT %.1f km mean spacing (%u Lloyd iters, built in %.2f ms) = %u cells (%zu orthogonal edges), area max/min = %.4f, max centroid err = %.3f%%, min spacing = %.1f km\n",
                 grid.meanCellSpacingKilometers,
                 grid.lloydRelaxationIterations,
@@ -101,7 +105,7 @@ int main(int argumentCount, char** argumentValues) {
                 totalMilliseconds,
                 microsecondsPerSubstep);
     std::printf("Mass Conservation:    M = %.6e kg | dM/M0 = %+.3e\n",
-                finalDiagnostics.totalMagmaMassKilograms,
+                finalDiagnostics.totalFluidMassKilograms,
                 finalDiagnostics.relativeMassDrift);
     std::printf("Thermal Conservation: E = %.6e J  | dE/E0 = %+.3e\n",
                 finalDiagnostics.totalThermalEnergyJoules,
@@ -129,7 +133,7 @@ int main(int argumentCount, char** argumentValues) {
                 probeSample.cellIndex,
                 static_cast<unsigned int>(probeSample.polygonVertexCount));
     std::printf("  Depth = %.3f m (offset %+.3f m, dh/dt = %+.4e m/s)\n",
-                probeSample.magmaDepthMeters,
+                probeSample.fluidDepthMeters,
                 probeSample.surfaceElevationOffsetMeters,
                 probeSample.depthRateMetersPerSecond);
     std::printf("  Temperature = %.2f K (dT/dt = %+.4e K/s) | Density = %.1f kg/m^3 | Viscosity = %.4f Pa*s\n",

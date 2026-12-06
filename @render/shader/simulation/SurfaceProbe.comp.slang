@@ -1,6 +1,7 @@
 struct SurfaceCellState {
     float4 depthMomentumTemperature;
-    float4 enthalpyRatesPhase;
+    float4 enthalpyAndRates;
+    float4 substrateAndMaterial;
 };
 
 struct SurfaceProbeResult {
@@ -11,11 +12,11 @@ struct SurfaceProbeResult {
 };
 
 struct ProbeUniforms {
-    float4 rayOriginMeters;           // xyz = camera origin, w = planetRadiusMeters
-    float4 rayDirectionUnit;          // xyz = unit crosshair ray, w = maximumDistanceMeters
+    float4 rayOriginMeters;
+    float4 rayDirectionUnit;
     float4 domainSpacingsMeters;
     float4 domainReferenceDepthsMeters;
-    float4 playerPositionAndPadding;  // x = playerEast, y = playerNorth
+    float4 playerPositionAndPadding;
 };
 
 #ifdef DERIVEAN_DXIL
@@ -51,13 +52,14 @@ SurfaceCellState fetchSurfaceState(float eastMeters, float northMeters, out uint
 
 float evaluateCurvedSurfaceHeight(float eastMeters, float northMeters, out SurfaceCellState sampledState, out uint sampledDomain) {
     sampledState = fetchSurfaceState(eastMeters, northMeters, sampledDomain);
-    const float anomalyMeters = sampledState.depthMomentumTemperature.x - uniforms.domainReferenceDepthsMeters[sampledDomain];
+    const float freeSurfaceOffsetMeters =
+        sampledState.substrateAndMaterial.x + sampledState.depthMomentumTemperature.x - uniforms.domainReferenceDepthsMeters[sampledDomain];
     const float planetRadiusMeters = uniforms.rayOriginMeters.w;
     const float distanceSquaredMeters = eastMeters * eastMeters + northMeters * northMeters;
     const float curvatureDropMeters =
         (distanceSquaredMeters / (2.0 * planetRadiusMeters)) *
         (1.0 - distanceSquaredMeters / (12.0 * planetRadiusMeters * planetRadiusMeters));
-    return anomalyMeters - curvatureDropMeters;
+    return freeSurfaceOffsetMeters - curvatureDropMeters;
 }
 
 [shader("compute")]
@@ -73,7 +75,6 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
     result.ratesFootAndDomain = float4(0.0, 0.0, 0.0, 0.0);
     result.summaryRanges = float4(0.0, 0.0, 0.0, 0.0);
 
-    // Exact surface elevation under player's feet (for Walk mode).
     SurfaceCellState footState;
     uint footDomain = 0u;
     const float footSurfaceHeightMeters = evaluateCurvedSurfaceHeight(
@@ -84,7 +85,6 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
     );
     result.ratesFootAndDomain.z = footSurfaceHeightMeters;
 
-    // Adaptive raymarch across all 4 live GPU surface domains out to 16.35 km radius (32.8 km diameter).
     const float3 rayOrigin = uniforms.rayOriginMeters.xyz;
     const float3 rayDirection = uniforms.rayDirectionUnit.xyz;
     const float maximumDistanceMeters = min(uniforms.rayDirectionUnit.w, 16300.0);
@@ -128,8 +128,9 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
             SurfaceCellState finalState;
             uint finalDomain = 0u;
             evaluateCurvedSurfaceHeight(hitEastMeters, hitNorthMeters, finalState, finalDomain);
-            const float depthMeters = max(finalState.depthMomentumTemperature.x, 0.05);
-            const float anomalyMeters = depthMeters - uniforms.domainReferenceDepthsMeters[finalDomain];
+            const float depthMeters = max(finalState.depthMomentumTemperature.x, 1.0e-3);
+            const float anomalyMeters =
+                finalState.substrateAndMaterial.x + depthMeters - uniforms.domainReferenceDepthsMeters[finalDomain];
 
             result.hitCoordinatesAndHeight = float4(1.0, hitEastMeters, hitNorthMeters, anomalyMeters);
             result.depthTemperatureVelocity = float4(
@@ -139,10 +140,16 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
                 finalState.depthMomentumTemperature.z / depthMeters
             );
             result.ratesFootAndDomain = float4(
-                finalState.enthalpyRatesPhase.y,
-                finalState.enthalpyRatesPhase.z,
+                finalState.enthalpyAndRates.y,
+                finalState.enthalpyAndRates.z,
                 footSurfaceHeightMeters,
                 float(finalDomain)
+            );
+            result.summaryRanges = float4(
+                finalState.substrateAndMaterial.x,
+                finalState.substrateAndMaterial.y,
+                finalState.enthalpyAndRates.w,
+                finalState.substrateAndMaterial.z
             );
             break;
         }

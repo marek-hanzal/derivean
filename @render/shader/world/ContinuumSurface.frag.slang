@@ -3,23 +3,40 @@ struct WorldFragmentUniforms {
     float4 shadingDirection; // xyz = normalized key orientation vector
 };
 
-[[vk::binding(0, 3)]] ConstantBuffer<WorldFragmentUniforms> worldFragmentUniforms : register(b0, space3);
+struct GpuMaterialParameters {
+    float4 densityAndThermodynamics;
+    float4 rheologyParameters;
+    float4 dragAndTemperatureBounds;
+    float4 opticalSurfaceAndEmission; // xyz = linearAlbedo, w = thermalEmissivity
+};
+
+#ifdef DERIVEAN_DXIL
+ConstantBuffer<WorldFragmentUniforms> worldFragmentUniforms : register(b0, space3);
+StructuredBuffer<GpuMaterialParameters> materialTable : register(t0, space2);
+#else
+ConstantBuffer<WorldFragmentUniforms> worldFragmentUniforms;
+StructuredBuffer<GpuMaterialParameters> materialTable;
+#endif
 
 struct VertexOutput {
     float4 clipPosition : SV_Position;
     float3 normalDirection : TEXCOORD0;
     float temperatureKelvin : TEXCOORD1;
     float elevationOffsetMeters : TEXCOORD2;
-    float flowSpeedMetersPerSecond : TEXCOORD3;
+    float materialTableIndex : TEXCOORD3;
     float ambientOcclusionFactor : TEXCOORD4;
     float2 cellCoordinate : TEXCOORD5;
 };
 
-// Planck spectral radiance B_lambda(wavelengthMeters, temperatureKelvin) relative to 2200 K reference (Planck 1901).
+// Planck spectral radiance B_lambda(wavelengthMeters, temperatureKelvin) relative to 2200 K (Planck 1901).
+// Naturally evaluates to 0.0 for ambient-temperature materials (Water, Sand, Snow, cooled Basalt) and
+// radiates incandescent blackbody light for any hot matter (> 800 K).
 float evaluateNormalizedPlanckBand(float wavelengthMeters, float temperatureKelvin) {
+    if (temperatureKelvin < 700.0) {
+        return 0.0;
+    }
     const float secondRadiationConstant = 0.0143877688;
-    const float clampedTemperature = max(temperatureKelvin, 700.0);
-    const float exponent = min(secondRadiationConstant / (wavelengthMeters * clampedTemperature), 60.0);
+    const float exponent = min(secondRadiationConstant / (wavelengthMeters * temperatureKelvin), 60.0);
     const float referenceExponent = secondRadiationConstant / (wavelengthMeters * 2200.0);
     return (exp(referenceExponent) - 1.0) / max(exp(exponent) - 1.0, 1.0e-6);
 }
@@ -33,6 +50,9 @@ float3 computePhysicalBlackbodyLinearColor(float temperatureKelvin) {
 
 [shader("fragment")]
 float4 fsMain(VertexOutput input) : SV_Target {
+    const uint materialIndex = min(uint(input.materialTableIndex + 0.5), 127u);
+    const GpuMaterialParameters material = materialTable[materialIndex];
+
     const float3 unitNormal = normalize(input.normalDirection);
     const float3 lightDirection = normalize(worldFragmentUniforms.shadingDirection.xyz);
     const float hemisphereShade = 0.62 + 0.38 * max(dot(unitNormal, lightDirection), 0.0);
@@ -42,22 +62,24 @@ float4 fsMain(VertexOutput input) : SV_Target {
         min(input.cellCoordinate.x, 1.0 - input.cellCoordinate.x),
         min(input.cellCoordinate.y, 1.0 - input.cellCoordinate.y)
     );
-
-    // Subtle crisp Voronoi cell border on the orbital globe; clean relief shading on the surface (no grid lines).
     const float edgeFactor = isOrbitalGlobeView
         ? lerp(0.88, 1.0, smoothstep(0.0, 0.08, borderDistance))
         : lerp(0.965, 1.0, smoothstep(0.0, 0.04, borderDistance));
 
-    const float3 emissionRadiance = computePhysicalBlackbodyLinearColor(input.temperatureKelvin);
     const float directionalWeight = isOrbitalGlobeView
         ? (0.84 + 0.16 * hemisphereShade)
         : (0.68 + 0.32 * hemisphereShade);
-    const float3 shadedRadiance = emissionRadiance * directionalWeight * input.ambientOcclusionFactor * edgeFactor;
 
-    // Reinhard (2002) photographic luminance compression for incandescent molten silicate emission.
+    // Universal material shading: reflected surface albedo + physical Planck thermal blackbody emission.
+    const float3 reflectedRadiance = material.opticalSurfaceAndEmission.xyz * (0.28 + 0.72 * max(dot(unitNormal, lightDirection), 0.0));
+    const float3 thermalEmissionRadiance =
+        computePhysicalBlackbodyLinearColor(input.temperatureKelvin) * material.opticalSurfaceAndEmission.w;
+    const float3 shadedRadiance =
+        (reflectedRadiance * 0.35 + thermalEmissionRadiance) * directionalWeight * input.ambientOcclusionFactor * edgeFactor;
+
+    // Reinhard (2002) photographic luminance compression.
     float3 linearColor = shadedRadiance / (1.0 + shadedRadiance);
 
-    // Highlight landed Voronoi cell outline cleanly on the orbital globe.
     if (isOrbitalGlobeView && input.ambientOcclusionFactor > 1.2 && borderDistance < 0.12) {
         linearColor = float3(0.15, 0.95, 1.0);
     }

@@ -68,6 +68,7 @@ public:
     SDL_GPUBuffer* activeSurfaceCellStateBuffer() const noexcept {
         return surfaceCellStateBuffers_[activeSurfaceBufferIndex_];
     }
+    SDL_GPUBuffer* materialTableBuffer() const noexcept { return materialTableBuffer_; }
     const engine::gpu::GpuSurfaceProbeResult& latestProbeResult() const noexcept { return latestProbeResult_; }
 
 private:
@@ -103,6 +104,7 @@ private:
     SDL_GPUComputePipeline* surfaceFluidShiftPipeline_ = nullptr;
     SDL_GPUComputePipeline* surfaceProbePipeline_ = nullptr;
 
+    SDL_GPUBuffer* materialTableBuffer_ = nullptr;
     SDL_GPUBuffer* planetEdgeBuffer_ = nullptr;
     SDL_GPUBuffer* planetTopologyBuffer_ = nullptr;
     SDL_GPUBuffer* planetGlobeVertexBuffer_ = nullptr;

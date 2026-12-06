@@ -7,8 +7,8 @@ struct SurfaceVertexUniforms {
 };
 
 struct SurfaceRenderQuad {
-    float4 boundsAndFaceSlot;       // x = minEast, y = minWorldSouth, z = cellSpacingMeters, w = faceSlotFloat
-    float4 heightsThermalOcclusion; // x = bottomHeight, y = topHeight, z = temperatureKelvin, w = ambientOcclusionFactor
+    float4 boundsAndPackedFaceMaterial;
+    float4 heightsThermalOcclusion;
 };
 
 #ifdef DERIVEAN_DXIL
@@ -24,12 +24,11 @@ struct VertexOutput {
     float3 normalDirection : TEXCOORD0;
     float temperatureKelvin : TEXCOORD1;
     float elevationOffsetMeters : TEXCOORD2;
-    float flowSpeedMetersPerSecond : TEXCOORD3;
+    float materialTableIndex : TEXCOORD3;
     float ambientOcclusionFactor : TEXCOORD4;
     float2 cellCoordinate : TEXCOORD5;
 };
 
-// Ultra-thin indirect vertex puller reading 1 compact 32-byte frustum-culled quad from GPU compute output.
 [shader("vertex")]
 VertexOutput vsMain(uint vertexIdentifier : SV_VertexID) {
     const uint quadIndex = vertexIdentifier / 6u;
@@ -41,20 +40,22 @@ VertexOutput vsMain(uint vertexIdentifier : SV_VertexID) {
         degenerateOutput.normalDirection = float3(0.0, 1.0, 0.0);
         degenerateOutput.temperatureKelvin = 2250.0;
         degenerateOutput.elevationOffsetMeters = 0.0;
-        degenerateOutput.flowSpeedMetersPerSecond = 0.0;
+        degenerateOutput.materialTableIndex = 83.0;
         degenerateOutput.ambientOcclusionFactor = 1.0;
         degenerateOutput.cellCoordinate = float2(0.5, 0.5);
         return degenerateOutput;
     }
 
     const SurfaceRenderQuad quad = visibleQuads[quadIndex];
-    const float minimumEastMeters = quad.boundsAndFaceSlot.x;
-    const float minimumWorldSouthMeters = quad.boundsAndFaceSlot.y;
-    const float cellSpacingMeters = quad.boundsAndFaceSlot.z;
-    const uint faceSlot = uint(quad.boundsAndFaceSlot.w + 0.5);
+    const float minimumEastMeters = quad.boundsAndPackedFaceMaterial.x;
+    const float minimumWorldSouthMeters = quad.boundsAndPackedFaceMaterial.y;
+    const float cellSpacingMeters = quad.boundsAndPackedFaceMaterial.z;
+    const uint packedFaceAndMaterial = uint(quad.boundsAndPackedFaceMaterial.w + 0.5);
+    const uint faceSlot = packedFaceAndMaterial & 7u;
+    const float materialTableIndex = float(packedFaceAndMaterial >> 3u);
+
     const float maximumEastMeters = minimumEastMeters + cellSpacingMeters;
     const float maximumWorldSouthMeters = minimumWorldSouthMeters + cellSpacingMeters;
-
     const float bottomHeightMeters = quad.heightsThermalOcclusion.x;
     const float topHeightMeters = quad.heightsThermalOcclusion.y;
     const float temperatureKelvin = quad.heightsThermalOcclusion.z;
@@ -111,7 +112,7 @@ VertexOutput vsMain(uint vertexIdentifier : SV_VertexID) {
     output.normalDirection = vertexNormal;
     output.temperatureKelvin = temperatureKelvin;
     output.elevationOffsetMeters = topHeightMeters;
-    output.flowSpeedMetersPerSecond = 0.0;
+    output.materialTableIndex = materialTableIndex;
     output.ambientOcclusionFactor = ambientOcclusionFactor;
     output.cellCoordinate = kQuadTextureCoordinates[cornerIndex];
     return output;

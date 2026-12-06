@@ -76,7 +76,7 @@ bool GpuSimulationEngine::initialize(
     }
 
     planetEdgeFluxPipeline_ = graphicsDevice.createEmbeddedComputePipeline(device::ComputePipelineSpecification{
-        .resourcePath = "shader/simulation/PlanetMagmaEdgeFlux.comp",
+        .resourcePath = "shader/simulation/PlanetContinuumEdgeFlux.comp",
         .readOnlyStorageBufferCount = 2U,
         .readWriteStorageBufferCount = 1U,
         .uniformBufferCount = 1U,
@@ -85,8 +85,8 @@ bool GpuSimulationEngine::initialize(
         .threadCountZ = 1U,
     });
     planetCellUpdatePipeline_ = graphicsDevice.createEmbeddedComputePipeline(device::ComputePipelineSpecification{
-        .resourcePath = "shader/simulation/PlanetMagmaCellUpdate.comp",
-        .readOnlyStorageBufferCount = 4U,
+        .resourcePath = "shader/simulation/PlanetContinuumCellUpdate.comp",
+        .readOnlyStorageBufferCount = 5U,
         .readWriteStorageBufferCount = 1U,
         .uniformBufferCount = 1U,
         .threadCountX = 64U,
@@ -94,8 +94,8 @@ bool GpuSimulationEngine::initialize(
         .threadCountZ = 1U,
     });
     surfaceFluidStepPipeline_ = graphicsDevice.createEmbeddedComputePipeline(device::ComputePipelineSpecification{
-        .resourcePath = "shader/simulation/SurfaceFluidStep.comp",
-        .readOnlyStorageBufferCount = 1U,
+        .resourcePath = "shader/simulation/SurfaceContinuumStep.comp",
+        .readOnlyStorageBufferCount = 2U,
         .readWriteStorageBufferCount = 1U,
         .uniformBufferCount = 1U,
         .threadCountX = 8U,
@@ -103,7 +103,7 @@ bool GpuSimulationEngine::initialize(
         .threadCountZ = 1U,
     });
     surfaceFluidCouplePipeline_ = graphicsDevice.createEmbeddedComputePipeline(device::ComputePipelineSpecification{
-        .resourcePath = "shader/simulation/SurfaceFluidCouple.comp",
+        .resourcePath = "shader/simulation/SurfaceContinuumCouple.comp",
         .readOnlyStorageBufferCount = 0U,
         .readWriteStorageBufferCount = 1U,
         .uniformBufferCount = 1U,
@@ -112,7 +112,7 @@ bool GpuSimulationEngine::initialize(
         .threadCountZ = 1U,
     });
     surfaceFluidShiftPipeline_ = graphicsDevice.createEmbeddedComputePipeline(device::ComputePipelineSpecification{
-        .resourcePath = "shader/simulation/SurfaceFluidShift.comp",
+        .resourcePath = "shader/simulation/SurfaceContinuumShift.comp",
         .readOnlyStorageBufferCount = 1U,
         .readWriteStorageBufferCount = 1U,
         .uniformBufferCount = 1U,
@@ -137,6 +137,7 @@ bool GpuSimulationEngine::initialize(
         return false;
     }
 
+    const auto materialTable = engine::gpu::buildGpuMaterialParametersTable();
     const auto edgeGeometry = engine::gpu::buildGpuPlanetEdgeGeometry(worldState.planetGrid);
     const auto cellTopology = engine::gpu::buildGpuPlanetCellTopology(worldState.planetGrid, worldState.planetConfiguration);
     const auto initialPlanetStates = engine::gpu::buildGpuPlanetInitialCellStates(worldState.initialPlanetState);
@@ -155,6 +156,8 @@ bool GpuSimulationEngine::initialize(
     planetGlobeVertexCount_ = static_cast<std::uint32_t>(globeVertices.size());
     planetReadbackScratch_.resize(planetCellCount_);
 
+    const std::uint32_t materialTableBytes =
+        static_cast<std::uint32_t>(materialTable.size() * sizeof(engine::gpu::GpuMaterialParameters));
     const std::uint32_t edgeBytes = static_cast<std::uint32_t>(edgeGeometry.size() * sizeof(engine::gpu::GpuPlanetEdgeGeometry));
     const std::uint32_t topologyBytes = static_cast<std::uint32_t>(cellTopology.size() * sizeof(engine::gpu::GpuPlanetCellTopology));
     const std::uint32_t globeVertexBytes = static_cast<std::uint32_t>(globeVertices.size() * sizeof(engine::gpu::GpuPlanetGlobeVertex));
@@ -165,6 +168,11 @@ bool GpuSimulationEngine::initialize(
     const SDL_GPUBufferUsageFlags storageUsage =
         SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ | SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE | SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ;
 
+    materialTableBuffer_ = graphicsDevice.createInitializedStorageBuffer(
+        SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ | SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ,
+        materialTable.data(),
+        materialTableBytes
+    );
     planetEdgeBuffer_ = graphicsDevice.createInitializedStorageBuffer(SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ, edgeGeometry.data(), edgeBytes);
     planetTopologyBuffer_ = graphicsDevice.createInitializedStorageBuffer(SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ, cellTopology.data(), topologyBytes);
     planetGlobeVertexBuffer_ = graphicsDevice.createInitializedStorageBuffer(SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ, globeVertices.data(), globeVertexBytes);
@@ -200,7 +208,7 @@ bool GpuSimulationEngine::initialize(
     planetDownloadBuffer_ = SDL_CreateGPUTransferBuffer(gpuDevice_, &planetDownloadInfo);
     surfaceDownloadBuffer_ = SDL_CreateGPUTransferBuffer(gpuDevice_, &surfaceDownloadInfo);
 
-    if (planetEdgeBuffer_ == nullptr || planetTopologyBuffer_ == nullptr || planetGlobeVertexBuffer_ == nullptr ||
+    if (materialTableBuffer_ == nullptr || planetEdgeBuffer_ == nullptr || planetTopologyBuffer_ == nullptr || planetGlobeVertexBuffer_ == nullptr ||
         planetEdgeFluxBuffer_ == nullptr || planetCellStateBuffers_[0] == nullptr || planetCellStateBuffers_[1] == nullptr ||
         surfaceCellStateBuffers_[0] == nullptr || surfaceCellStateBuffers_[1] == nullptr || probeOutputBuffer_ == nullptr ||
         planetUploadStagingBuffer_ == nullptr || surfaceUploadStagingBuffer_ == nullptr ||
@@ -236,6 +244,7 @@ void GpuSimulationEngine::shutdown() noexcept {
     releasePipelineIfValid(gpuDevice_, surfaceFluidShiftPipeline_);
     releasePipelineIfValid(gpuDevice_, surfaceProbePipeline_);
 
+    releaseBufferIfValid(gpuDevice_, materialTableBuffer_);
     releaseBufferIfValid(gpuDevice_, planetEdgeBuffer_);
     releaseBufferIfValid(gpuDevice_, planetTopologyBuffer_);
     releaseBufferIfValid(gpuDevice_, planetGlobeVertexBuffer_);
@@ -335,9 +344,6 @@ void GpuSimulationEngine::dispatchSurfacePhysicsSubsteps(
         static_cast<float>(stepDeltaSeconds / static_cast<double>(domainZeroSubsteps));
     const float coarseDomainDeltaSeconds = static_cast<float>(stepDeltaSeconds);
 
-    const auto magmaProperties = derivean::simulation::material::getMaterialProperties(
-        derivean::simulation::material::MaterialIdentifier::SilicateMagma
-    );
     SurfaceStepUniforms stepUniforms{};
     stepUniforms.domainSpacingsMeters = glm::vec4{
         engine::gpu::gpuSurfaceDomainSpacingMeters[0],
@@ -360,7 +366,7 @@ void GpuSimulationEngine::dispatchSurfacePhysicsSubsteps(
     stepUniforms.physicsParameters = glm::vec4{
         static_cast<float>(worldState.planetConfiguration.surfaceGravityMetersPerSecondSquared),
         static_cast<float>(worldState.planetConfiguration.turbulentBasalDragCoefficient),
-        static_cast<float>(1.0 / magmaProperties.referenceDensityKilogramsPerCubicMeter),
+        0.0f,
         0.0f,
     };
 
@@ -371,8 +377,11 @@ void GpuSimulationEngine::dispatchSurfacePhysicsSubsteps(
         SDL_GPUStorageBufferReadWriteBinding outputBinding{surfaceCellStateBuffers_[nextSurfaceIndex], false};
         SDL_GPUComputePass* stepPass = SDL_BeginGPUComputePass(commandBuffer, nullptr, 0U, &outputBinding, 1U);
         SDL_BindGPUComputePipeline(stepPass, surfaceFluidStepPipeline_);
-        SDL_GPUBuffer* inputBuffer = surfaceCellStateBuffers_[activeSurfaceBufferIndex_];
-        SDL_BindGPUComputeStorageBuffers(stepPass, 0U, &inputBuffer, 1U);
+        SDL_GPUBuffer* readOnlyBuffers[2] = {
+            surfaceCellStateBuffers_[activeSurfaceBufferIndex_],
+            materialTableBuffer_,
+        };
+        SDL_BindGPUComputeStorageBuffers(stepPass, 0U, readOnlyBuffers, 2U);
         SDL_PushGPUComputeUniformData(commandBuffer, 0U, &stepUniforms, sizeof(stepUniforms));
         SDL_DispatchGPUCompute(stepPass, 64U, 64U, dispatchDomainCount);
         SDL_EndGPUComputePass(stepPass);
@@ -448,7 +457,8 @@ void GpuSimulationEngine::applyPlanetSnapshotToWorldState(
     livePlanet.completedStepCount = worldState.completedSimulationSteps;
     for (std::size_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
         const engine::gpu::GpuPlanetCellState& gpuState = snapshot[cellIndex];
-        livePlanet.magmaDepthMeters[cellIndex] = static_cast<double>(gpuState.magmaDepthMeters);
+        livePlanet.fluidDepthMeters[cellIndex] = static_cast<double>(gpuState.fluidDepthMeters);
+        livePlanet.bedrockElevationMeters[cellIndex] = static_cast<double>(gpuState.bedrockElevationMeters);
         livePlanet.momentumComponentX[cellIndex] = static_cast<double>(gpuState.momentumComponentX);
         livePlanet.momentumComponentY[cellIndex] = static_cast<double>(gpuState.momentumComponentY);
         livePlanet.momentumComponentZ[cellIndex] = static_cast<double>(gpuState.momentumComponentZ);
@@ -462,7 +472,7 @@ void GpuSimulationEngine::applyPlanetSnapshotToWorldState(
         worldState.planetGrid,
         worldState.planetConfiguration,
         snapshot,
-        worldState.initialPlanetState.initialTotalMagmaMassKilograms,
+        worldState.initialPlanetState.initialTotalFluidMassKilograms,
         worldState.initialPlanetState.initialTotalThermalEnergyJoules,
         worldState.elapsedSimulationSeconds,
         worldState.completedSimulationSteps,
@@ -709,24 +719,22 @@ void GpuSimulationEngine::dispatchFrameSimulation(
             SDL_GPUStorageBufferReadWriteBinding cellBinding{planetCellStateBuffers_[nextPlanetIndex], false};
             SDL_GPUComputePass* cellPass = SDL_BeginGPUComputePass(commandBuffer, nullptr, 0U, &cellBinding, 1U);
             SDL_BindGPUComputePipeline(cellPass, planetCellUpdatePipeline_);
-            SDL_GPUBuffer* readOnlyBuffers[4] = {
+            SDL_GPUBuffer* readOnlyBuffers[5] = {
                 planetTopologyBuffer_,
                 planetEdgeBuffer_,
                 planetCellStateBuffers_[activePlanetBufferIndex_],
                 planetEdgeFluxBuffer_,
+                materialTableBuffer_,
             };
-            SDL_BindGPUComputeStorageBuffers(cellPass, 0U, readOnlyBuffers, 4U);
+            SDL_BindGPUComputeStorageBuffers(cellPass, 0U, readOnlyBuffers, 5U);
 
-            const auto magmaProperties = derivean::simulation::material::getMaterialProperties(
-                derivean::simulation::material::MaterialIdentifier::SilicateMagma
-            );
             PlanetCellUpdateUniforms cellUniforms{};
             cellUniforms.cellCount = planetCellCount_;
             cellUniforms.stepDeltaSeconds = static_cast<float>(stepDeltaSeconds);
-            cellUniforms.turbulentDragCoefficient =
+            cellUniforms.gravityMetersPerSecondSquared =
+                static_cast<float>(worldState.planetConfiguration.surfaceGravityMetersPerSecondSquared);
+            cellUniforms.minimumTurbulentDragCoefficient =
                 static_cast<float>(worldState.planetConfiguration.turbulentBasalDragCoefficient);
-            cellUniforms.inverseReferenceDensity =
-                static_cast<float>(1.0 / magmaProperties.referenceDensityKilogramsPerCubicMeter);
             SDL_PushGPUComputeUniformData(commandBuffer, 0U, &cellUniforms, sizeof(cellUniforms));
             SDL_DispatchGPUCompute(cellPass, (planetCellCount_ + 63U) / 64U, 1U, 1U);
             SDL_EndGPUComputePass(cellPass);

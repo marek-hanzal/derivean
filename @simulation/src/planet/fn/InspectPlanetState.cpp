@@ -25,12 +25,12 @@ PlanetDiagnostics computePlanetDiagnostics(
     diagnostics.minimumTemperatureKelvin = std::numeric_limits<double>::max();
     diagnostics.maximumTemperatureKelvin = std::numeric_limits<double>::lowest();
 
-    const material::MaterialProperties magmaProperties =
-        material::getMaterialProperties(material::MaterialIdentifier::SilicateMagma);
-    const double referenceDensity = magmaProperties.referenceDensityKilogramsPerCubicMeter;
-    const double specificHeat = magmaProperties.specificHeatCapacityJoulesPerKilogramKelvin;
+    const material::MaterialProperties materialProperties =
+        material::getMaterialProperties(state.primaryFluidMaterial);
+    const double referenceDensity = materialProperties.referenceDensityKilogramsPerCubicMeter;
+    const double specificHeat = materialProperties.specificHeatCapacityJoulesPerKilogramKelvin;
     const double gravity = configuration.surfaceGravityMetersPerSecondSquared;
-    const double referenceDepth = configuration.referenceMagmaDepthMeters;
+    const double referenceDepth = configuration.referenceFluidDepthMeters;
 
     double totalVolumeCubicMeters = 0.0;
     double totalDepthTemperatureVolume = 0.0;
@@ -39,7 +39,8 @@ PlanetDiagnostics computePlanetDiagnostics(
 
     for (std::uint32_t cellIndex = 0; cellIndex < grid.totalCellCount; ++cellIndex) {
         const double cellArea = grid.cellAreasSquareMeters[cellIndex];
-        const double depth = state.magmaDepthMeters[cellIndex];
+        const double depth = state.fluidDepthMeters[cellIndex];
+        const double bedrock = state.bedrockElevationMeters[cellIndex];
         const double temperature = state.temperatureKelvin[cellIndex];
         const double inverseDepth = 1.0 / std::max(depth, 1.0e-6);
 
@@ -49,10 +50,10 @@ PlanetDiagnostics computePlanetDiagnostics(
         const double flowSpeedSquared = velocityX * velocityX + velocityY * velocityY + velocityZ * velocityZ;
         const double flowSpeed = std::sqrt(flowSpeedSquared);
 
-        const double depthAnomaly = depth - referenceDepth;
+        const double surfaceAnomaly = (bedrock + depth) - referenceDepth;
         totalVolumeCubicMeters += cellArea * depth;
         totalDepthTemperatureVolume += cellArea * state.depthTemperatureProduct[cellIndex];
-        totalPotentialEnergyJoules += 0.5 * referenceDensity * gravity * cellArea * depthAnomaly * depthAnomaly;
+        totalPotentialEnergyJoules += 0.5 * referenceDensity * gravity * cellArea * surfaceAnomaly * surfaceAnomaly;
         totalKineticEnergyJoules += 0.5 * referenceDensity * cellArea * depth * flowSpeedSquared;
 
         diagnostics.minimumDepthMeters = std::min(diagnostics.minimumDepthMeters, depth);
@@ -62,14 +63,14 @@ PlanetDiagnostics computePlanetDiagnostics(
         diagnostics.maximumFlowSpeedMetersPerSecond = std::max(diagnostics.maximumFlowSpeedMetersPerSecond, flowSpeed);
     }
 
-    diagnostics.totalMagmaMassKilograms = totalVolumeCubicMeters * referenceDensity;
+    diagnostics.totalFluidMassKilograms = totalVolumeCubicMeters * referenceDensity;
     diagnostics.totalThermalEnergyJoules = totalDepthTemperatureVolume * referenceDensity * specificHeat;
     diagnostics.totalMechanicalEnergyJoules = totalPotentialEnergyJoules + totalKineticEnergyJoules;
 
-    if (state.initialTotalMagmaMassKilograms > 0.0) {
+    if (state.initialTotalFluidMassKilograms > 0.0) {
         diagnostics.relativeMassDrift =
-            (diagnostics.totalMagmaMassKilograms - state.initialTotalMagmaMassKilograms) /
-            state.initialTotalMagmaMassKilograms;
+            (diagnostics.totalFluidMassKilograms - state.initialTotalFluidMassKilograms) /
+            state.initialTotalFluidMassKilograms;
     }
     if (state.initialTotalThermalEnergyJoules > 0.0) {
         diagnostics.relativeThermalEnergyDrift =
@@ -93,7 +94,8 @@ PlanetCellSample samplePlanetCellByIndex(
     const sphere::GeographicCoordinatesDegrees geographic =
         sphere::computeGeographicCoordinatesDegrees(unitDirection);
 
-    const double depth = state.magmaDepthMeters[clampedIndex];
+    const double depth = state.fluidDepthMeters[clampedIndex];
+    const double bedrock = state.bedrockElevationMeters[clampedIndex];
     const double temperature = state.temperatureKelvin[clampedIndex];
     const double inverseDepth = 1.0 / std::max(depth, 1.0e-6);
 
@@ -106,18 +108,23 @@ PlanetCellSample samplePlanetCellByIndex(
     PlanetCellSample sample{};
     sample.cellIndex = clampedIndex;
     sample.polygonVertexCount = grid.cellPolygonVertexCounts[clampedIndex];
+    sample.materialIdentifier = state.primaryFluidMaterial;
     sample.latitudeDegrees = geographic.latitudeDegrees;
     sample.longitudeDegrees = geographic.longitudeDegrees;
     sample.unitDirection = unitDirection;
     sample.cellAreaSquareMeters = grid.cellAreasSquareMeters[clampedIndex];
-    sample.magmaDepthMeters = depth;
-    sample.surfaceElevationOffsetMeters = depth - configuration.referenceMagmaDepthMeters;
+    sample.fluidDepthMeters = depth;
+    sample.bedrockElevationMeters = bedrock;
+    sample.surfaceElevationOffsetMeters = (bedrock + depth) - configuration.referenceFluidDepthMeters;
     sample.temperatureKelvin = temperature;
     sample.densityKilogramsPerCubicMeter = material::computeMaterialDensityKilogramsPerCubicMeter(
-        material::MaterialIdentifier::SilicateMagma,
+        state.primaryFluidMaterial,
         temperature
     );
-    sample.viscosityPascalSeconds = material::computeSilicateMeltViscosityPascalSeconds(temperature);
+    sample.viscosityPascalSeconds = material::computeDynamicViscosityPascalSeconds(
+        state.primaryFluidMaterial,
+        temperature
+    );
     sample.flowSpeedMetersPerSecond = math::computeVectorLength(velocityVector);
     sample.flowEastMetersPerSecond = math::computeDotProduct(velocityVector, grid.cellEastTangents[clampedIndex]);
     sample.flowNorthMetersPerSecond = math::computeDotProduct(velocityVector, grid.cellNorthTangents[clampedIndex]);
@@ -152,9 +159,14 @@ PlanetContinuousSample interpolateFromDelaunayLocation(
     const double weight2 = location.barycentricWeights[2];
 
     const double depth =
-        weight0 * state.magmaDepthMeters[index0] +
-        weight1 * state.magmaDepthMeters[index1] +
-        weight2 * state.magmaDepthMeters[index2];
+        weight0 * state.fluidDepthMeters[index0] +
+        weight1 * state.fluidDepthMeters[index1] +
+        weight2 * state.fluidDepthMeters[index2];
+
+    const double bedrock =
+        weight0 * state.bedrockElevationMeters[index0] +
+        weight1 * state.bedrockElevationMeters[index1] +
+        weight2 * state.bedrockElevationMeters[index2];
 
     const double temperature =
         weight0 * state.temperatureKelvin[index0] +
@@ -162,7 +174,7 @@ PlanetContinuousSample interpolateFromDelaunayLocation(
         weight2 * state.temperatureKelvin[index2];
 
     const auto cellSpeed = [&](std::uint32_t cellIndex) noexcept -> double {
-        const double inverseDepth = 1.0 / std::max(state.magmaDepthMeters[cellIndex], 1.0e-6);
+        const double inverseDepth = 1.0 / std::max(state.fluidDepthMeters[cellIndex], 1.0e-6);
         const double velocityX = state.momentumComponentX[cellIndex] * inverseDepth;
         const double velocityY = state.momentumComponentY[cellIndex] * inverseDepth;
         const double velocityZ = state.momentumComponentZ[cellIndex] * inverseDepth;
@@ -176,7 +188,8 @@ PlanetContinuousSample interpolateFromDelaunayLocation(
 
     return PlanetContinuousSample{
         depth,
-        depth - configuration.referenceMagmaDepthMeters,
+        bedrock,
+        (bedrock + depth) - configuration.referenceFluidDepthMeters,
         temperature,
         flowSpeed,
     };

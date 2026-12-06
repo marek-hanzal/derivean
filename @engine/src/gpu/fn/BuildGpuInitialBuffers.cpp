@@ -1,6 +1,7 @@
 #include "gpu/fn/BuildGpuInitialBuffers.hpp"
 
 #include "gpu/constant/GpuSurfaceDomainConstants.hpp"
+#include "material/fn/MaterialCatalog.hpp"
 #include "math/fn/DeterministicHash.hpp"
 #include "planet/fn/InspectPlanetState.hpp"
 #include "voxel/fn/SurfaceAnchorFunctions.hpp"
@@ -11,6 +12,69 @@
 #include <numbers>
 
 namespace derivean::engine::gpu {
+
+namespace {
+
+float srgbChannelToLinear(std::uint32_t channelByte) noexcept {
+    const float normalized = static_cast<float>(channelByte) / 255.0f;
+    return std::pow(normalized, 2.2f);
+}
+
+GpuMaterialParameters packGpuMaterialEntry(simulation::material::MaterialIdentifier identifier) noexcept {
+    const auto properties = simulation::material::getMaterialProperties(identifier);
+    const double coulombTangent = simulation::material::computeCoulombFrictionTangent(identifier);
+
+    const std::uint32_t colorHex = properties.drySurfaceColorHex;
+    const float linearRed = srgbChannelToLinear((colorHex >> 16U) & 0xFFU);
+    const float linearGreen = srgbChannelToLinear((colorHex >> 8U) & 0xFFU);
+    const float linearBlue = srgbChannelToLinear(colorHex & 0xFFU);
+
+    const float vftAOrViscosity =
+        (properties.rheologyModel == simulation::material::RheologyModel::VogelFulcherTammannMelt)
+            ? static_cast<float>(properties.vogelFulcherConstantA)
+            : static_cast<float>(properties.referenceDynamicViscosityPascalSeconds);
+
+    const float minimumTemperature =
+        (properties.rheologyModel == simulation::material::RheologyModel::NewtonianFluid) ? 200.0f : 300.0f;
+    const float maximumTemperature = 3400.0f;
+
+    return GpuMaterialParameters{
+        static_cast<float>(properties.referenceDensityKilogramsPerCubicMeter),
+        static_cast<float>(1.0 / std::max(properties.referenceDensityKilogramsPerCubicMeter, 1.0)),
+        static_cast<float>(properties.solidusTemperatureKelvin),
+        static_cast<float>(properties.liquidusTemperatureKelvin),
+        static_cast<float>(static_cast<std::uint32_t>(properties.rheologyModel)),
+        vftAOrViscosity,
+        static_cast<float>(properties.vogelFulcherConstantB),
+        static_cast<float>(properties.vogelFulcherConstantC),
+        static_cast<float>(properties.basalDragCoefficient),
+        static_cast<float>(coulombTangent),
+        minimumTemperature,
+        maximumTemperature,
+        linearRed,
+        linearGreen,
+        linearBlue,
+        static_cast<float>(properties.thermalEmissivity),
+    };
+}
+
+} // namespace
+
+std::vector<GpuMaterialParameters> buildGpuMaterialParametersTable() {
+    std::vector<GpuMaterialParameters> table(simulation::material::gpuMaterialTableSlotCount);
+    const std::uint32_t baseCount =
+        static_cast<std::uint32_t>(simulation::material::MaterialIdentifier::BaseMaterialCount);
+    for (std::uint32_t baseIndex = 0U; baseIndex < simulation::material::maximumBaseMaterialSlots; ++baseIndex) {
+        const auto identifier =
+            (baseIndex < baseCount)
+                ? static_cast<simulation::material::MaterialIdentifier>(baseIndex)
+                : simulation::material::MaterialIdentifier::SilicateMagma;
+        table[baseIndex] = packGpuMaterialEntry(identifier);
+        table[baseIndex + simulation::material::maximumBaseMaterialSlots] =
+            packGpuMaterialEntry(simulation::material::makeMoltenMaterial(identifier));
+    }
+    return table;
+}
 
 std::vector<GpuPlanetEdgeGeometry> buildGpuPlanetEdgeGeometry(
     const simulation::sphere::VoronoiSphereGrid& planetGrid
@@ -55,7 +119,7 @@ std::vector<GpuPlanetCellTopology> buildGpuPlanetCellTopology(
             static_cast<float>(direction.coordinateZ),
             static_cast<float>(planetGrid.cellInverseAreasPerSquareMeter[cellIndex]),
             static_cast<float>(planetGrid.cellAreasSquareMeters[cellIndex]),
-            static_cast<float>(planetConfiguration.referenceMagmaDepthMeters),
+            static_cast<float>(planetConfiguration.referenceFluidDepthMeters),
             static_cast<float>(vertexCount),
             0.0f,
             incidentEdges[0],
@@ -82,11 +146,13 @@ std::vector<GpuPlanetCellTopology> buildGpuPlanetCellTopology(
 std::vector<GpuPlanetCellState> buildGpuPlanetInitialCellStates(
     const simulation::planet::PlanetState& planetState
 ) {
-    const std::size_t cellCount = planetState.magmaDepthMeters.size();
+    const std::size_t cellCount = planetState.fluidDepthMeters.size();
+    const float gpuMaterialIndex =
+        static_cast<float>(simulation::material::computeGpuMaterialTableIndex(planetState.primaryFluidMaterial));
     std::vector<GpuPlanetCellState> states(cellCount);
     for (std::size_t cellIndex = 0; cellIndex < cellCount; ++cellIndex) {
         states[cellIndex] = GpuPlanetCellState{
-            static_cast<float>(planetState.magmaDepthMeters[cellIndex]),
+            static_cast<float>(planetState.fluidDepthMeters[cellIndex]),
             static_cast<float>(planetState.momentumComponentX[cellIndex]),
             static_cast<float>(planetState.momentumComponentY[cellIndex]),
             static_cast<float>(planetState.momentumComponentZ[cellIndex]),
@@ -94,6 +160,10 @@ std::vector<GpuPlanetCellState> buildGpuPlanetInitialCellStates(
             static_cast<float>(planetState.temperatureKelvin[cellIndex]),
             static_cast<float>(planetState.depthRateMetersPerSecond[cellIndex]),
             static_cast<float>(planetState.temperatureRateKelvinPerSecond[cellIndex]),
+            static_cast<float>(planetState.bedrockElevationMeters[cellIndex]),
+            0.0f,
+            gpuMaterialIndex,
+            0.0f,
         };
     }
     return states;
@@ -263,7 +333,13 @@ std::vector<GpuSurfaceCellState> buildGpuInitialSurfaceDomains(
             }
 
             const double depthMeters = std::max(referenceDepthMeters * 0.25, referenceDepthMeters + surfaceElevationAnomalyMeters);
-            const double temperatureKelvin = std::clamp(anchorSample.temperatureKelvin + temperatureAnomalyKelvin, 1700.0, 2700.0);
+            const double temperatureKelvin = std::clamp(
+                anchorSample.temperatureKelvin + temperatureAnomalyKelvin,
+                planetConfiguration.minimumTemperatureKelvin,
+                planetConfiguration.maximumTemperatureKelvin
+            );
+            const float gpuMaterialIndex =
+                static_cast<float>(simulation::material::computeGpuMaterialTableIndex(livePlanetState.primaryFluidMaterial));
 
             allDomainStates[baseOffset + eastIndex] = GpuSurfaceCellState{
                 static_cast<float>(depthMeters),
@@ -273,7 +349,11 @@ std::vector<GpuSurfaceCellState> buildGpuInitialSurfaceDomains(
                 static_cast<float>(depthMeters * temperatureKelvin),
                 0.0f,
                 0.0f,
-                1.0f,
+                0.0f,
+                0.0f,
+                gpuMaterialIndex,
+                0.0f,
+                0.0f,
             };
         }
     });

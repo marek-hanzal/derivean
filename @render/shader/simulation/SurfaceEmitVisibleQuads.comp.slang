@@ -1,12 +1,14 @@
 struct SurfaceCellState {
     float4 depthMomentumTemperature;
-    float4 enthalpyRatesPhase;
+    float4 enthalpyAndRates;
+    float4 substrateAndMaterial;
 };
 
 // Compact 32-byte GPU render quad emitted exclusively for frustum-visible, exposed faces.
+// boundsAndPackedFaceMaterial.w packs (faceSlot + gpuMaterialIndex * 8.0) losslessly in FP32.
 struct SurfaceRenderQuad {
-    float4 boundsAndFaceSlot;        // x = minEast, y = minWorldSouth, z = cellSpacingMeters, w = faceSlotFloat (0..4)
-    float4 heightsThermalOcclusion;  // x = bottomHeight, y = topHeight, z = temperatureKelvin, w = ambientOcclusionFactor
+    float4 boundsAndPackedFaceMaterial;
+    float4 heightsThermalOcclusion;
 };
 
 struct SurfaceCullUniforms {
@@ -15,7 +17,7 @@ struct SurfaceCullUniforms {
     float4 domainReferenceDepthsMeters;
     float4 domainQuantizationMeters;
     float4 domainSealDropsMeters;
-    float4 cameraPositionAndPlanetRadius; // xyz = cameraPositionMeters, w = planetRadiusMeters
+    float4 cameraPositionAndPlanetRadius;
     uint maximumQuadCapacity;
     uint reservedPadding0;
     uint reservedPadding1;
@@ -51,15 +53,16 @@ float computeQuantizedCurvedHeight(
     float referenceDepthMeters,
     float verticalQuantizationMeters,
     float planetRadiusMeters,
-    out float temperatureKelvinOut
+    out float temperatureKelvinOut,
+    out float gpuMaterialIndexOut
 ) {
     const uint clampedEast = uint(clamp(eastCell, 0, 511));
     const uint clampedNorth = uint(clamp(northCell, 0, 511));
     const uint flatIndex = domainIndex * kCellsPerDomain + clampedNorth * kDomainDimension + clampedEast;
     const SurfaceCellState state = surfaceStates[flatIndex];
 
-    const float depthMeters = max(state.depthMomentumTemperature.x, 0.05);
-    const float rawElevationOffset = depthMeters - referenceDepthMeters;
+    const float depthMeters = max(state.depthMomentumTemperature.x, 1.0e-3);
+    const float rawElevationOffset = state.substrateAndMaterial.x + depthMeters - referenceDepthMeters;
     const float quantizedOffset = floor(rawElevationOffset / verticalQuantizationMeters) * verticalQuantizationMeters;
 
     const float halfSpanMeters = 256.0 * cellSpacingMeters;
@@ -67,11 +70,11 @@ float computeQuantizedCurvedHeight(
     const float centerNorthMeters = (float(clampedNorth) + 0.5) * cellSpacingMeters - halfSpanMeters;
 
     temperatureKelvinOut = state.depthMomentumTemperature.w;
+    gpuMaterialIndexOut = state.substrateAndMaterial.y;
     return quantizedOffset - computeCurvatureDropMeters(centerEastMeters, centerNorthMeters, planetRadiusMeters);
 }
 
 // GPU-driven frustum + back-face + exposed-riser culling across all 1,048,576 columns (Gribb & Hartmann 2001).
-// Eliminates 30x redundant vertex-shader neighbor fetches and ~85% of invisible/behind-camera geometry.
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
@@ -82,7 +85,6 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
         return;
     }
 
-    // Exact 8:1 flush cutout for Domains 1..3: inner 64x64 cells [224..287] are rendered at 8x finer resolution.
     if (domainIndex > 0u && eastCell >= 224u && eastCell < 288u && northCell >= 224u && northCell < 288u) {
         return;
     }
@@ -107,7 +109,6 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
     const float3 boundingSphereCenter = float3(centerEastMeters, approximateHeightMeters, -centerNorthMeters);
     const float boundingSphereRadius = cellSpacingMeters * 0.9 + 6.0;
 
-    // Early 6-plane frustum cull before fetching any neighbor states from GPU VRAM.
     [unroll]
     for (uint planeIndex = 0u; planeIndex < 6u; ++planeIndex) {
         const float4 plane = uniforms.frustumPlanes[planeIndex];
@@ -117,23 +118,25 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
     }
 
     float temperatureKelvin = 2250.0;
+    float gpuMaterialIndex = 83.0;
     const float surfaceElevationMeters = computeQuantizedCurvedHeight(
         domainIndex, int(eastCell), int(northCell), cellSpacingMeters, referenceDepthMeters,
-        verticalQuantizationMeters, planetRadiusMeters, temperatureKelvin
+        verticalQuantizationMeters, planetRadiusMeters, temperatureKelvin, gpuMaterialIndex
     );
 
     float ignoredTemperature = 0.0;
+    float ignoredMaterialIndex = 0.0;
     const float eastNeighborHeight = (eastCell + 1u < kDomainDimension)
-        ? computeQuantizedCurvedHeight(domainIndex, int(eastCell) + 1, int(northCell), cellSpacingMeters, referenceDepthMeters, verticalQuantizationMeters, planetRadiusMeters, ignoredTemperature)
+        ? computeQuantizedCurvedHeight(domainIndex, int(eastCell) + 1, int(northCell), cellSpacingMeters, referenceDepthMeters, verticalQuantizationMeters, planetRadiusMeters, ignoredTemperature, ignoredMaterialIndex)
         : (surfaceElevationMeters - sealDropMeters);
     const float westNeighborHeight = (eastCell > 0u)
-        ? computeQuantizedCurvedHeight(domainIndex, int(eastCell) - 1, int(northCell), cellSpacingMeters, referenceDepthMeters, verticalQuantizationMeters, planetRadiusMeters, ignoredTemperature)
+        ? computeQuantizedCurvedHeight(domainIndex, int(eastCell) - 1, int(northCell), cellSpacingMeters, referenceDepthMeters, verticalQuantizationMeters, planetRadiusMeters, ignoredTemperature, ignoredMaterialIndex)
         : (surfaceElevationMeters - sealDropMeters);
     const float northNeighborHeight = (northCell + 1u < kDomainDimension)
-        ? computeQuantizedCurvedHeight(domainIndex, int(eastCell), int(northCell) + 1, cellSpacingMeters, referenceDepthMeters, verticalQuantizationMeters, planetRadiusMeters, ignoredTemperature)
+        ? computeQuantizedCurvedHeight(domainIndex, int(eastCell), int(northCell) + 1, cellSpacingMeters, referenceDepthMeters, verticalQuantizationMeters, planetRadiusMeters, ignoredTemperature, ignoredMaterialIndex)
         : (surfaceElevationMeters - sealDropMeters);
     const float southNeighborHeight = (northCell > 0u)
-        ? computeQuantizedCurvedHeight(domainIndex, int(eastCell), int(northCell) - 1, cellSpacingMeters, referenceDepthMeters, verticalQuantizationMeters, planetRadiusMeters, ignoredTemperature)
+        ? computeQuantizedCurvedHeight(domainIndex, int(eastCell), int(northCell) - 1, cellSpacingMeters, referenceDepthMeters, verticalQuantizationMeters, planetRadiusMeters, ignoredTemperature, ignoredMaterialIndex)
         : (surfaceElevationMeters - sealDropMeters);
 
     const float3 cameraPosition = uniforms.cameraPositionAndPlanetRadius.xyz;
@@ -152,6 +155,7 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
         return;
     }
 
+    const float packedMaterialBase = floor(gpuMaterialIndex + 0.5) * 8.0;
     const float raisedNeighborCount =
         (eastNeighborHeight > surfaceElevationMeters + 0.002 ? 1.0 : 0.0) +
         (westNeighborHeight > surfaceElevationMeters + 0.002 ? 1.0 : 0.0) +
@@ -159,36 +163,31 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
         (southNeighborHeight > surfaceElevationMeters + 0.002 ? 1.0 : 0.0);
 
     SurfaceRenderQuad topQuad;
-    topQuad.boundsAndFaceSlot = float4(minimumEastMeters, minimumWorldSouthMeters, cellSpacingMeters, 0.0);
-    topQuad.heightsThermalOcclusion = float4(
-        surfaceElevationMeters,
-        surfaceElevationMeters,
-        temperatureKelvin,
-        1.0 - 0.08 * raisedNeighborCount
-    );
+    topQuad.boundsAndPackedFaceMaterial = float4(minimumEastMeters, minimumWorldSouthMeters, cellSpacingMeters, packedMaterialBase + 0.0);
+    topQuad.heightsThermalOcclusion = float4(surfaceElevationMeters, surfaceElevationMeters, temperatureKelvin, 1.0 - 0.08 * raisedNeighborCount);
     visibleQuads[writeQuadIndex++] = topQuad;
 
     if (emitEastWall) {
         SurfaceRenderQuad sideQuad;
-        sideQuad.boundsAndFaceSlot = float4(minimumEastMeters, minimumWorldSouthMeters, cellSpacingMeters, 1.0);
+        sideQuad.boundsAndPackedFaceMaterial = float4(minimumEastMeters, minimumWorldSouthMeters, cellSpacingMeters, packedMaterialBase + 1.0);
         sideQuad.heightsThermalOcclusion = float4(eastNeighborHeight, surfaceElevationMeters, temperatureKelvin, 0.94);
         visibleQuads[writeQuadIndex++] = sideQuad;
     }
     if (emitWestWall) {
         SurfaceRenderQuad sideQuad;
-        sideQuad.boundsAndFaceSlot = float4(minimumEastMeters, minimumWorldSouthMeters, cellSpacingMeters, 2.0);
+        sideQuad.boundsAndPackedFaceMaterial = float4(minimumEastMeters, minimumWorldSouthMeters, cellSpacingMeters, packedMaterialBase + 2.0);
         sideQuad.heightsThermalOcclusion = float4(westNeighborHeight, surfaceElevationMeters, temperatureKelvin, 0.92);
         visibleQuads[writeQuadIndex++] = sideQuad;
     }
     if (emitNorthWall) {
         SurfaceRenderQuad sideQuad;
-        sideQuad.boundsAndFaceSlot = float4(minimumEastMeters, minimumWorldSouthMeters, cellSpacingMeters, 3.0);
+        sideQuad.boundsAndPackedFaceMaterial = float4(minimumEastMeters, minimumWorldSouthMeters, cellSpacingMeters, packedMaterialBase + 3.0);
         sideQuad.heightsThermalOcclusion = float4(northNeighborHeight, surfaceElevationMeters, temperatureKelvin, 0.93);
         visibleQuads[writeQuadIndex++] = sideQuad;
     }
     if (emitSouthWall) {
         SurfaceRenderQuad sideQuad;
-        sideQuad.boundsAndFaceSlot = float4(minimumEastMeters, minimumWorldSouthMeters, cellSpacingMeters, 4.0);
+        sideQuad.boundsAndPackedFaceMaterial = float4(minimumEastMeters, minimumWorldSouthMeters, cellSpacingMeters, packedMaterialBase + 4.0);
         sideQuad.heightsThermalOcclusion = float4(southNeighborHeight, surfaceElevationMeters, temperatureKelvin, 0.95);
         visibleQuads[writeQuadIndex++] = sideQuad;
     }

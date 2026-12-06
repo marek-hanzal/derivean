@@ -1,6 +1,7 @@
 struct SurfaceCellState {
     float4 depthMomentumTemperature;
-    float4 enthalpyRatesPhase;
+    float4 enthalpyAndRates;
+    float4 substrateAndMaterial;
 };
 
 struct CouplingUniforms {
@@ -30,9 +31,7 @@ uint computeFlatCellIndex(uint domainIndex, uint eastIndex, uint northIndex) {
 }
 
 // Race-free two-way Adaptive Mesh Refinement coupling between 8:1 power-of-two 512x512 GPU domains
-// (Berger & Oliger 1984). Dispatched in two separate compute passes with an automatic SDL_GPU barrier:
-//   Direction 0: Coarse -> Fine outer 16-cell halo relaxation (reads coarseDomain only, writes fineDomain only).
-//   Direction 1: Fine -> Coarse inner 60x60 conservative 8x8 restriction (reads fineDomain only, writes coarseDomain only).
+// (Berger & Oliger 1984), dispatched across explicit SDL_GPU compute-pass boundaries.
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
@@ -54,7 +53,6 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
             return;
         }
 
-        // Fine [0..511] spans exactly coarse [224..287] (center 64x64 of the coarser 512x512 domain).
         const float coarseContinuousEast = 224.0 + (float(eastIndex) + 0.5) * 0.125 - 0.5;
         const float coarseContinuousNorth = 224.0 + (float(northIndex) + 0.5) * 0.125 - 0.5;
         const uint coarseEastBase = uint(floor(coarseContinuousEast));
@@ -115,13 +113,12 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
             updatedDepthMeters * updatedVelocityNorth,
             updatedTemperatureKelvin
         );
-        fineState.enthalpyRatesPhase.x = updatedDepthMeters * updatedTemperatureKelvin;
+        fineState.enthalpyAndRates.x = updatedDepthMeters * updatedTemperatureKelvin;
         surfaceStates[fineFlatIndex] = fineState;
         return;
     }
 
-    // Direction 1: Fine -> Coarse conservative 8x8 restriction on the interior overlapping region (coarse [226..285]).
-    // Dispatched tightly as (8, 8, 1) threadgroups covering 60 x 60 cells (64x fewer thread launches).
+    // Direction 1: Fine -> Coarse conservative 8x8 restriction on coarse [226..285] via tight (8, 8, 1) dispatch.
     const uint coarseEastIndex = 226u + dispatchThreadIdentifier.x;
     const uint coarseNorthIndex = 226u + dispatchThreadIdentifier.y;
     if (coarseEastIndex >= 286u || coarseNorthIndex >= 286u) {
@@ -175,6 +172,6 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
         updatedCoarseDepth * updatedCoarseVelocityNorth,
         updatedCoarseTemperature
     );
-    coarseState.enthalpyRatesPhase.x = updatedCoarseDepth * updatedCoarseTemperature;
+    coarseState.enthalpyAndRates.x = updatedCoarseDepth * updatedCoarseTemperature;
     surfaceStates[coarseFlatIndex] = coarseState;
 }

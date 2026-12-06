@@ -1,17 +1,63 @@
 #pragma once
 
+#include "material/type/MaterialOrigin.hpp"
+#include "material/type/MaterialPhase.hpp"
+#include "material/type/RheologyModel.hpp"
+#include "material/type/WeatheringProducts.hpp"
+
+#include <cstdint>
 #include <string_view>
 
 namespace derivean::simulation::material {
 
+// Unified physical, mechanical, hydrological, thermodynamic, rheological, and optical properties
+// owned exclusively by @simulation and projected into GPU StructuredBuffers for continuum compute & rendering.
 struct MaterialProperties {
     std::string_view displayName;
-    double referenceTemperatureKelvin = 2200.0;
-    double referenceDensityKilogramsPerCubicMeter = 2900.0;
+    MaterialPhase phase = MaterialPhase::Solid;
+    MaterialOrigin origin = MaterialOrigin::Void;
+    RheologyModel rheologyModel = RheologyModel::RigidSolid;
+
+    // Optical appearance (linear reflectance, roughness, thermal emissivity, transparency).
+    std::uint32_t drySurfaceColorHex = 0x808080U;
+    double surfaceRoughness = 0.85;
+    double thermalEmissivity = 0.92;
+    double transparencyFactor = 0.0;
+
+    // Bulk mechanics & granular friction (Schon 2015; Savage & Hutter 1989).
+    double referenceDensityKilogramsPerCubicMeter = 2700.0;
     double thermalExpansionPerKelvin = 3.0e-5;
-    double specificHeatCapacityJoulesPerKilogramKelvin = 1200.0;
+    double compressiveStrengthMegapascals = 0.0;
+    double cohesionKilopascals = 0.0;
+    double frictionAngleDegrees = 32.0;
+    double slidingFrictionCoefficient = 0.6;
+    double loadCapacityKilograms = 0.0;
+    double stableSlopeDegrees = 32.0;
+
+    // Hydrology & pore storage.
+    double porosityFraction = 0.0;
+    double hydraulicConductivityMetersPerSecond = 0.0;
+
+    // Thermodynamics & phase transitions.
+    double referenceTemperatureKelvin = 290.0;
+    double thermalConductivityWattsPerMeterKelvin = 2.0;
+    double specificHeatCapacityJoulesPerKilogramKelvin = 900.0;
     double solidusTemperatureKelvin = 1400.0;
     double liquidusTemperatureKelvin = 1750.0;
+    double latentHeatFusionJoulesPerKilogram = 4.0e5;
+
+    // Continuum rheology (Newtonian / VFT Giordano et al. 2008 / Granular Coulomb).
+    double referenceDynamicViscosityPascalSeconds = 1.0e-3;
+    double vogelFulcherConstantA = -4.55;
+    double vogelFulcherConstantB = 5200.0;
+    double vogelFulcherConstantC = 580.0;
+    double surfaceTensionNewtonsPerMeter = 0.0;
+    double basalDragCoefficient = 0.0025;
+
+    // Geomorphology & surface weathering.
+    double erodibilityCoefficient = 0.0;
+    double grainSizeMeters = 0.0;
+    WeatheringProducts weatheringProducts{};
 };
 
 } // namespace derivean::simulation::material
