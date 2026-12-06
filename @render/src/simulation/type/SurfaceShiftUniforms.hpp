@@ -7,6 +7,11 @@ namespace derivean::render::simulation {
 struct SurfaceShiftUniforms {
     glm::ivec4 shiftColumnsEastPerDomain{0, 0, 0, 0};
     glm::ivec4 shiftColumnsNorthPerDomain{0, 0, 0, 0};
+    glm::vec4 domainSpacingsMeters{0.125f, 1.0f, 8.0f, 64.0f};
+    glm::vec4 domainReferenceDepthsMeters{4.0f, 16.0f, 64.0f, 256.0f};
+    glm::vec4 preShiftRemainderEastMeters{0.0f, 0.0f, 0.0f, 0.0f};
+    glm::vec4 preShiftRemainderNorthMeters{0.0f, 0.0f, 0.0f, 0.0f};
+    glm::vec4 planetFallbackState{0.0f, 2250.0f, 83.0f, 0.0f};
 };
 
 } // namespace derivean::render::simulation

@@ -138,11 +138,14 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
 
     const float updatedDepth = max(1.0e-3, currentState.depthAndMomentum.x + stepSeconds * depthRate);
     const float updatedDepthTemperature = currentState.thermalAndRates.x + stepSeconds * enthalpyRate;
+    const float rawUpdatedTemperature = updatedDepthTemperature / updatedDepth;
     const float updatedTemperature = clamp(
-        updatedDepthTemperature / updatedDepth,
+        rawUpdatedTemperature,
         material.dragAndTemperatureBounds.z,
         material.dragAndTemperatureBounds.w
     );
+    const float conservedEnthalpy =
+        (updatedTemperature == rawUpdatedTemperature) ? updatedDepthTemperature : (updatedDepth * updatedTemperature);
     const float temperatureRate = (updatedTemperature - currentState.thermalAndRates.y) / max(stepSeconds, 1.0e-5);
 
     float3 updatedMomentum = currentState.depthAndMomentum.yzw + stepSeconds * accumulatedMomentumFlux * inverseArea;
@@ -169,7 +172,7 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
 
     PlanetCellState outputState;
     outputState.depthAndMomentum = float4(updatedDepth, updatedMomentum);
-    outputState.thermalAndRates = float4(updatedDepth * updatedTemperature, updatedTemperature, depthRate, temperatureRate);
+    outputState.thermalAndRates = float4(conservedEnthalpy, updatedTemperature, depthRate, temperatureRate);
     outputState.substrateAndMaterial = currentState.substrateAndMaterial;
     planetCellStatesOutput[cellIndex] = outputState;
 }

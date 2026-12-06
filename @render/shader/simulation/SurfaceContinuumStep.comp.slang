@@ -154,11 +154,14 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
     const float minimumDepth = max(1.0e-3, referenceDepthMeters * 0.15);
     const float updatedDepth = max(minimumDepth, centerState.depthMomentumTemperature.x + stepSeconds * depthRate);
     const float updatedEnthalpy = centerState.enthalpyAndRates.x + stepSeconds * enthalpyRate;
+    const float rawUpdatedTemperature = updatedEnthalpy / updatedDepth;
     const float updatedTemperature = clamp(
-        updatedEnthalpy / updatedDepth,
+        rawUpdatedTemperature,
         material.dragAndTemperatureBounds.z,
         material.dragAndTemperatureBounds.w
     );
+    const float conservedEnthalpy =
+        (updatedTemperature == rawUpdatedTemperature) ? updatedEnthalpy : (updatedDepth * updatedTemperature);
     const float temperatureRate = (updatedTemperature - centerState.depthMomentumTemperature.w) / max(stepSeconds, 1.0e-5);
 
     float updatedMomentumEast = centerState.depthMomentumTemperature.y + stepSeconds * momentumEastRate;
@@ -188,7 +191,7 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
 
     SurfaceCellState outputState;
     outputState.depthMomentumTemperature = float4(updatedDepth, updatedMomentumEast, updatedMomentumNorth, updatedTemperature);
-    outputState.enthalpyAndRates = float4(updatedDepth * updatedTemperature, depthRate, temperatureRate, centerState.enthalpyAndRates.w);
+    outputState.enthalpyAndRates = float4(conservedEnthalpy, depthRate, temperatureRate, centerState.enthalpyAndRates.w);
     outputState.substrateAndMaterial = centerState.substrateAndMaterial;
     surfaceStatesOutput[centerIndex] = outputState;
 }

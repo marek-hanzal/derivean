@@ -304,8 +304,8 @@ int main(int /*argumentCount*/, char** /*argumentValues*/) {
             }
         }
 
-        const double simulationStepSeconds = engine::world::consumeFrameSimulationDeltaSeconds(worldState, frameDeltaSeconds);
         gpuSimulationEngine.preparePendingSurfaceTransition(worldState);
+        const double simulationStepSeconds = engine::world::consumeFrameSimulationDeltaSeconds(worldState, frameDeltaSeconds);
         const engine::world::FrameDiagnosticReport report = engine::world::buildFrameDiagnosticReport(
             worldState,
             gpuSimulationEngine.latestProbeResult(),

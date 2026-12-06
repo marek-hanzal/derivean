@@ -8,11 +8,15 @@ struct SurfaceCouplingUniforms {
     std::uint32_t fineDomainIndex = 0U;
     std::uint32_t coarseDomainIndex = 1U;
     std::uint32_t couplingDirection = 0U;
-    std::uint32_t reservedPadding = 0U;
+    std::uint32_t dispatchGroupCountX = 64U;
     float fineReferenceDepthMeters = 4.0f;
     float coarseReferenceDepthMeters = 16.0f;
     float boundaryBlendWeight = 0.45f;
     float restrictionBlendWeight = 0.35f;
+    float targetDomainCellAreaSquareMeters = 0.015625f;
+    float reservedPadding0 = 0.0f;
+    float reservedPadding1 = 0.0f;
+    float reservedPadding2 = 0.0f;
 };
 
 } // namespace derivean::render::simulation

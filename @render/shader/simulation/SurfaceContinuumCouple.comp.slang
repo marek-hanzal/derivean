@@ -8,170 +8,210 @@ struct CouplingUniforms {
     uint fineDomainIndex;
     uint coarseDomainIndex;
     uint couplingDirection; // 0 = Coarse -> Fine halo relaxation, 1 = Fine -> Coarse conservative 8x8 restriction
-    uint reservedPadding;
+    uint dispatchGroupCountX;
     float fineReferenceDepthMeters;
     float coarseReferenceDepthMeters;
     float boundaryBlendWeight;
     float restrictionBlendWeight;
+    float targetDomainCellAreaSquareMeters;
+    float reservedPadding0;
+    float reservedPadding1;
+    float reservedPadding2;
 };
 
 #ifdef DERIVEAN_DXIL
 ConstantBuffer<CouplingUniforms> uniforms : register(b0, space2);
 RWStructuredBuffer<SurfaceCellState> surfaceStates : register(u0, space1);
+RWStructuredBuffer<float4> groupFluxScratch : register(u1, space1);
 #else
 ConstantBuffer<CouplingUniforms> uniforms;
 RWStructuredBuffer<SurfaceCellState> surfaceStates;
+RWStructuredBuffer<float4> groupFluxScratch;
 #endif
 
 static const uint kDomainDimension = 512u;
 static const uint kCellsPerDomain = 512u * 512u;
+
+groupshared float sharedDeltaVolume[64];
+groupshared float sharedDeltaEnthalpy[64];
 
 uint computeFlatCellIndex(uint domainIndex, uint eastIndex, uint northIndex) {
     return domainIndex * kCellsPerDomain + (northIndex & 511u) * kDomainDimension + (eastIndex & 511u);
 }
 
 // Race-free two-way Adaptive Mesh Refinement coupling between 8:1 power-of-two 512x512 GPU domains
-// (Berger & Oliger 1984), dispatched across explicit SDL_GPU compute-pass boundaries.
+// (Berger & Oliger 1984) with exact workgroup-reduced boundary volume & enthalpy accounting.
 [shader("compute")]
 [numthreads(8, 8, 1)]
-void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
-    const uint eastIndex = dispatchThreadIdentifier.x;
-    const uint northIndex = dispatchThreadIdentifier.y;
-    if (eastIndex >= kDomainDimension || northIndex >= kDomainDimension) {
-        return;
-    }
+void csMain(
+    uint3 dispatchThreadIdentifier : SV_DispatchThreadID,
+    uint3 groupIdentifier : SV_GroupID,
+    uint groupIndex : SV_GroupIndex
+) {
+    float localDeltaVolumeCubicMeters = 0.0;
+    float localDeltaEnthalpyKelvinCubicMeters = 0.0;
 
     const uint fineDomain = uniforms.fineDomainIndex;
     const uint coarseDomain = uniforms.coarseDomainIndex;
+    const float cellArea = uniforms.targetDomainCellAreaSquareMeters;
 
     if (uniforms.couplingDirection == 0u) {
-        const uint edgeDistance = min(
-            min(eastIndex, kDomainDimension - 1u - eastIndex),
-            min(northIndex, kDomainDimension - 1u - northIndex)
-        );
-        if (edgeDistance >= 16u) {
-            return;
+        const uint eastIndex = dispatchThreadIdentifier.x;
+        const uint northIndex = dispatchThreadIdentifier.y;
+        if (eastIndex < kDomainDimension && northIndex < kDomainDimension) {
+            const uint edgeDistance = min(
+                min(eastIndex, kDomainDimension - 1u - eastIndex),
+                min(northIndex, kDomainDimension - 1u - northIndex)
+            );
+            if (edgeDistance < 16u) {
+                const float coarseContinuousEast = 224.0 + (float(eastIndex) + 0.5) * 0.125 - 0.5;
+                const float coarseContinuousNorth = 224.0 + (float(northIndex) + 0.5) * 0.125 - 0.5;
+                const uint coarseEastBase = uint(floor(coarseContinuousEast));
+                const uint coarseNorthBase = uint(floor(coarseContinuousNorth));
+                const float weightEast = coarseContinuousEast - float(coarseEastBase);
+                const float weightNorth = coarseContinuousNorth - float(coarseNorthBase);
+
+                const SurfaceCellState sampleSouthWest = surfaceStates[computeFlatCellIndex(coarseDomain, coarseEastBase, coarseNorthBase)];
+                const SurfaceCellState sampleSouthEast = surfaceStates[computeFlatCellIndex(coarseDomain, coarseEastBase + 1u, coarseNorthBase)];
+                const SurfaceCellState sampleNorthWest = surfaceStates[computeFlatCellIndex(coarseDomain, coarseEastBase, coarseNorthBase + 1u)];
+                const SurfaceCellState sampleNorthEast = surfaceStates[computeFlatCellIndex(coarseDomain, coarseEastBase + 1u, coarseNorthBase + 1u)];
+
+                const float weightSouthWest = (1.0 - weightEast) * (1.0 - weightNorth);
+                const float weightSouthEast = weightEast * (1.0 - weightNorth);
+                const float weightNorthWest = (1.0 - weightEast) * weightNorth;
+                const float weightNorthEast = weightEast * weightNorth;
+
+                const float coarseDepthMeters =
+                    weightSouthWest * sampleSouthWest.depthMomentumTemperature.x +
+                    weightSouthEast * sampleSouthEast.depthMomentumTemperature.x +
+                    weightNorthWest * sampleNorthWest.depthMomentumTemperature.x +
+                    weightNorthEast * sampleNorthEast.depthMomentumTemperature.x;
+                const float coarseTemperatureKelvin =
+                    weightSouthWest * sampleSouthWest.depthMomentumTemperature.w +
+                    weightSouthEast * sampleSouthEast.depthMomentumTemperature.w +
+                    weightNorthWest * sampleNorthWest.depthMomentumTemperature.w +
+                    weightNorthEast * sampleNorthEast.depthMomentumTemperature.w;
+                const float safeCoarseDepth = max(coarseDepthMeters, 0.5);
+                const float coarseVelocityEast =
+                    (weightSouthWest * sampleSouthWest.depthMomentumTemperature.y +
+                     weightSouthEast * sampleSouthEast.depthMomentumTemperature.y +
+                     weightNorthWest * sampleNorthWest.depthMomentumTemperature.y +
+                     weightNorthEast * sampleNorthEast.depthMomentumTemperature.y) / safeCoarseDepth;
+                const float coarseVelocityNorth =
+                    (weightSouthWest * sampleSouthWest.depthMomentumTemperature.z +
+                     weightSouthEast * sampleSouthEast.depthMomentumTemperature.z +
+                     weightNorthWest * sampleNorthWest.depthMomentumTemperature.z +
+                     weightNorthEast * sampleNorthEast.depthMomentumTemperature.z) / safeCoarseDepth;
+
+                const float coarseAnomalyMeters = coarseDepthMeters - uniforms.coarseReferenceDepthMeters;
+                const float targetFineDepthMeters =
+                    max(uniforms.fineReferenceDepthMeters * 0.2, uniforms.fineReferenceDepthMeters + coarseAnomalyMeters);
+
+                const float haloRamp = 1.0 - float(edgeDistance) / 16.0;
+                const float blendFactor = clamp(haloRamp * haloRamp * uniforms.boundaryBlendWeight, 0.0, 0.85);
+
+                const uint fineFlatIndex = computeFlatCellIndex(fineDomain, eastIndex, northIndex);
+                SurfaceCellState fineState = surfaceStates[fineFlatIndex];
+                const float previousDepthMeters = fineState.depthMomentumTemperature.x;
+                const float previousEnthalpy = fineState.enthalpyAndRates.x;
+
+                const float safeFineDepth = max(previousDepthMeters, 0.05);
+                const float updatedDepthMeters = lerp(previousDepthMeters, targetFineDepthMeters, blendFactor);
+                const float updatedTemperatureKelvin = lerp(fineState.depthMomentumTemperature.w, coarseTemperatureKelvin, blendFactor);
+                const float updatedVelocityEast = lerp(fineState.depthMomentumTemperature.y / safeFineDepth, coarseVelocityEast, blendFactor);
+                const float updatedVelocityNorth = lerp(fineState.depthMomentumTemperature.z / safeFineDepth, coarseVelocityNorth, blendFactor);
+                const float updatedEnthalpy = updatedDepthMeters * updatedTemperatureKelvin;
+
+                fineState.depthMomentumTemperature = float4(
+                    updatedDepthMeters,
+                    updatedDepthMeters * updatedVelocityEast,
+                    updatedDepthMeters * updatedVelocityNorth,
+                    updatedTemperatureKelvin
+                );
+                fineState.enthalpyAndRates.x = updatedEnthalpy;
+                surfaceStates[fineFlatIndex] = fineState;
+
+                localDeltaVolumeCubicMeters = (updatedDepthMeters - previousDepthMeters) * cellArea;
+                localDeltaEnthalpyKelvinCubicMeters = (updatedEnthalpy - previousEnthalpy) * cellArea;
+            }
         }
+    } else {
+        const uint coarseEastIndex = 226u + dispatchThreadIdentifier.x;
+        const uint coarseNorthIndex = 226u + dispatchThreadIdentifier.y;
+        if (coarseEastIndex < 286u && coarseNorthIndex < 286u) {
+            const uint fineStartEast = (coarseEastIndex - 224u) * 8u;
+            const uint fineStartNorth = (coarseNorthIndex - 224u) * 8u;
 
-        const float coarseContinuousEast = 224.0 + (float(eastIndex) + 0.5) * 0.125 - 0.5;
-        const float coarseContinuousNorth = 224.0 + (float(northIndex) + 0.5) * 0.125 - 0.5;
-        const uint coarseEastBase = uint(floor(coarseContinuousEast));
-        const uint coarseNorthBase = uint(floor(coarseContinuousNorth));
-        const float weightEast = coarseContinuousEast - float(coarseEastBase);
-        const float weightNorth = coarseContinuousNorth - float(coarseNorthBase);
+            float anomalySumMeters = 0.0;
+            float temperatureSumKelvin = 0.0;
+            float velocityEastSum = 0.0;
+            float velocityNorthSum = 0.0;
 
-        const SurfaceCellState sampleSouthWest = surfaceStates[computeFlatCellIndex(coarseDomain, coarseEastBase, coarseNorthBase)];
-        const SurfaceCellState sampleSouthEast = surfaceStates[computeFlatCellIndex(coarseDomain, coarseEastBase + 1u, coarseNorthBase)];
-        const SurfaceCellState sampleNorthWest = surfaceStates[computeFlatCellIndex(coarseDomain, coarseEastBase, coarseNorthBase + 1u)];
-        const SurfaceCellState sampleNorthEast = surfaceStates[computeFlatCellIndex(coarseDomain, coarseEastBase + 1u, coarseNorthBase + 1u)];
+            for (uint offsetNorth = 0u; offsetNorth < 8u; ++offsetNorth) {
+                for (uint offsetEast = 0u; offsetEast < 8u; ++offsetEast) {
+                    const SurfaceCellState fineSample =
+                        surfaceStates[computeFlatCellIndex(fineDomain, fineStartEast + offsetEast, fineStartNorth + offsetNorth)];
+                    const float fineDepthMeters = max(fineSample.depthMomentumTemperature.x, 0.05);
+                    anomalySumMeters += fineDepthMeters - uniforms.fineReferenceDepthMeters;
+                    temperatureSumKelvin += fineSample.depthMomentumTemperature.w;
+                    velocityEastSum += fineSample.depthMomentumTemperature.y / fineDepthMeters;
+                    velocityNorthSum += fineSample.depthMomentumTemperature.z / fineDepthMeters;
+                }
+            }
 
-        const float weightSouthWest = (1.0 - weightEast) * (1.0 - weightNorth);
-        const float weightSouthEast = weightEast * (1.0 - weightNorth);
-        const float weightNorthWest = (1.0 - weightEast) * weightNorth;
-        const float weightNorthEast = weightEast * weightNorth;
+            const float inverseBlockCellCount = 1.0 / 64.0;
+            const float meanAnomalyMeters = anomalySumMeters * inverseBlockCellCount;
+            const float meanTemperatureKelvin = temperatureSumKelvin * inverseBlockCellCount;
+            const float meanVelocityEast = velocityEastSum * inverseBlockCellCount;
+            const float meanVelocityNorth = velocityNorthSum * inverseBlockCellCount;
 
-        const float coarseDepthMeters =
-            weightSouthWest * sampleSouthWest.depthMomentumTemperature.x +
-            weightSouthEast * sampleSouthEast.depthMomentumTemperature.x +
-            weightNorthWest * sampleNorthWest.depthMomentumTemperature.x +
-            weightNorthEast * sampleNorthEast.depthMomentumTemperature.x;
-        const float coarseTemperatureKelvin =
-            weightSouthWest * sampleSouthWest.depthMomentumTemperature.w +
-            weightSouthEast * sampleSouthEast.depthMomentumTemperature.w +
-            weightNorthWest * sampleNorthWest.depthMomentumTemperature.w +
-            weightNorthEast * sampleNorthEast.depthMomentumTemperature.w;
-        const float safeCoarseDepth = max(coarseDepthMeters, 0.5);
-        const float coarseVelocityEast =
-            (weightSouthWest * sampleSouthWest.depthMomentumTemperature.y +
-             weightSouthEast * sampleSouthEast.depthMomentumTemperature.y +
-             weightNorthWest * sampleNorthWest.depthMomentumTemperature.y +
-             weightNorthEast * sampleNorthEast.depthMomentumTemperature.y) / safeCoarseDepth;
-        const float coarseVelocityNorth =
-            (weightSouthWest * sampleSouthWest.depthMomentumTemperature.z +
-             weightSouthEast * sampleSouthEast.depthMomentumTemperature.z +
-             weightNorthWest * sampleNorthWest.depthMomentumTemperature.z +
-             weightNorthEast * sampleNorthEast.depthMomentumTemperature.z) / safeCoarseDepth;
+            const uint coarseFlatIndex = computeFlatCellIndex(coarseDomain, coarseEastIndex, coarseNorthIndex);
+            SurfaceCellState coarseState = surfaceStates[coarseFlatIndex];
+            const float previousDepthMeters = coarseState.depthMomentumTemperature.x;
+            const float previousEnthalpy = coarseState.enthalpyAndRates.x;
 
-        const float coarseAnomalyMeters = coarseDepthMeters - uniforms.coarseReferenceDepthMeters;
-        const float targetFineDepthMeters =
-            max(uniforms.fineReferenceDepthMeters * 0.2, uniforms.fineReferenceDepthMeters + coarseAnomalyMeters);
+            const float targetCoarseDepthMeters = max(
+                uniforms.coarseReferenceDepthMeters * 0.2,
+                uniforms.coarseReferenceDepthMeters + meanAnomalyMeters
+            );
+            const float restrictionBlend = uniforms.restrictionBlendWeight;
+            const float safeOldCoarseDepth = max(previousDepthMeters, 0.5);
+            const float updatedCoarseDepth = lerp(previousDepthMeters, targetCoarseDepthMeters, restrictionBlend);
+            const float updatedCoarseTemperature = lerp(coarseState.depthMomentumTemperature.w, meanTemperatureKelvin, restrictionBlend);
+            const float updatedCoarseVelocityEast =
+                lerp(coarseState.depthMomentumTemperature.y / safeOldCoarseDepth, meanVelocityEast, restrictionBlend);
+            const float updatedCoarseVelocityNorth =
+                lerp(coarseState.depthMomentumTemperature.z / safeOldCoarseDepth, meanVelocityNorth, restrictionBlend);
+            const float updatedCoarseEnthalpy = updatedCoarseDepth * updatedCoarseTemperature;
 
-        const float haloRamp = 1.0 - float(edgeDistance) / 16.0;
-        const float blendFactor = clamp(haloRamp * haloRamp * uniforms.boundaryBlendWeight, 0.0, 0.85);
+            coarseState.depthMomentumTemperature = float4(
+                updatedCoarseDepth,
+                updatedCoarseDepth * updatedCoarseVelocityEast,
+                updatedCoarseDepth * updatedCoarseVelocityNorth,
+                updatedCoarseTemperature
+            );
+            coarseState.enthalpyAndRates.x = updatedCoarseEnthalpy;
+            surfaceStates[coarseFlatIndex] = coarseState;
 
-        const uint fineFlatIndex = computeFlatCellIndex(fineDomain, eastIndex, northIndex);
-        SurfaceCellState fineState = surfaceStates[fineFlatIndex];
-        const float safeFineDepth = max(fineState.depthMomentumTemperature.x, 0.05);
-        const float updatedDepthMeters = lerp(fineState.depthMomentumTemperature.x, targetFineDepthMeters, blendFactor);
-        const float updatedTemperatureKelvin = lerp(fineState.depthMomentumTemperature.w, coarseTemperatureKelvin, blendFactor);
-        const float updatedVelocityEast = lerp(fineState.depthMomentumTemperature.y / safeFineDepth, coarseVelocityEast, blendFactor);
-        const float updatedVelocityNorth = lerp(fineState.depthMomentumTemperature.z / safeFineDepth, coarseVelocityNorth, blendFactor);
-
-        fineState.depthMomentumTemperature = float4(
-            updatedDepthMeters,
-            updatedDepthMeters * updatedVelocityEast,
-            updatedDepthMeters * updatedVelocityNorth,
-            updatedTemperatureKelvin
-        );
-        fineState.enthalpyAndRates.x = updatedDepthMeters * updatedTemperatureKelvin;
-        surfaceStates[fineFlatIndex] = fineState;
-        return;
-    }
-
-    // Direction 1: Fine -> Coarse conservative 8x8 restriction on coarse [226..285] via tight (8, 8, 1) dispatch.
-    const uint coarseEastIndex = 226u + dispatchThreadIdentifier.x;
-    const uint coarseNorthIndex = 226u + dispatchThreadIdentifier.y;
-    if (coarseEastIndex >= 286u || coarseNorthIndex >= 286u) {
-        return;
-    }
-
-    const uint fineStartEast = (coarseEastIndex - 224u) * 8u;
-    const uint fineStartNorth = (coarseNorthIndex - 224u) * 8u;
-
-    float anomalySumMeters = 0.0;
-    float temperatureSumKelvin = 0.0;
-    float velocityEastSum = 0.0;
-    float velocityNorthSum = 0.0;
-
-    for (uint offsetNorth = 0u; offsetNorth < 8u; ++offsetNorth) {
-        for (uint offsetEast = 0u; offsetEast < 8u; ++offsetEast) {
-            const SurfaceCellState fineSample =
-                surfaceStates[computeFlatCellIndex(fineDomain, fineStartEast + offsetEast, fineStartNorth + offsetNorth)];
-            const float fineDepthMeters = max(fineSample.depthMomentumTemperature.x, 0.05);
-            anomalySumMeters += fineDepthMeters - uniforms.fineReferenceDepthMeters;
-            temperatureSumKelvin += fineSample.depthMomentumTemperature.w;
-            velocityEastSum += fineSample.depthMomentumTemperature.y / fineDepthMeters;
-            velocityNorthSum += fineSample.depthMomentumTemperature.z / fineDepthMeters;
+            localDeltaVolumeCubicMeters = (updatedCoarseDepth - previousDepthMeters) * cellArea;
+            localDeltaEnthalpyKelvinCubicMeters = (updatedCoarseEnthalpy - previousEnthalpy) * cellArea;
         }
     }
 
-    const float inverseBlockCellCount = 1.0 / 64.0;
-    const float meanAnomalyMeters = anomalySumMeters * inverseBlockCellCount;
-    const float meanTemperatureKelvin = temperatureSumKelvin * inverseBlockCellCount;
-    const float meanVelocityEast = velocityEastSum * inverseBlockCellCount;
-    const float meanVelocityNorth = velocityNorthSum * inverseBlockCellCount;
+    sharedDeltaVolume[groupIndex] = localDeltaVolumeCubicMeters;
+    sharedDeltaEnthalpy[groupIndex] = localDeltaEnthalpyKelvinCubicMeters;
+    GroupMemoryBarrierWithGroupSync();
 
-    const uint coarseFlatIndex = computeFlatCellIndex(coarseDomain, coarseEastIndex, coarseNorthIndex);
-    SurfaceCellState coarseState = surfaceStates[coarseFlatIndex];
-    const float targetCoarseDepthMeters = max(
-        uniforms.coarseReferenceDepthMeters * 0.2,
-        uniforms.coarseReferenceDepthMeters + meanAnomalyMeters
-    );
-    const float restrictionBlend = uniforms.restrictionBlendWeight;
-    const float safeOldCoarseDepth = max(coarseState.depthMomentumTemperature.x, 0.5);
-    const float updatedCoarseDepth = lerp(coarseState.depthMomentumTemperature.x, targetCoarseDepthMeters, restrictionBlend);
-    const float updatedCoarseTemperature = lerp(coarseState.depthMomentumTemperature.w, meanTemperatureKelvin, restrictionBlend);
-    const float updatedCoarseVelocityEast =
-        lerp(coarseState.depthMomentumTemperature.y / safeOldCoarseDepth, meanVelocityEast, restrictionBlend);
-    const float updatedCoarseVelocityNorth =
-        lerp(coarseState.depthMomentumTemperature.z / safeOldCoarseDepth, meanVelocityNorth, restrictionBlend);
+    for (uint stride = 32u; stride > 0u; stride >>= 1u) {
+        if (groupIndex < stride) {
+            sharedDeltaVolume[groupIndex] += sharedDeltaVolume[groupIndex + stride];
+            sharedDeltaEnthalpy[groupIndex] += sharedDeltaEnthalpy[groupIndex + stride];
+        }
+        GroupMemoryBarrierWithGroupSync();
+    }
 
-    coarseState.depthMomentumTemperature = float4(
-        updatedCoarseDepth,
-        updatedCoarseDepth * updatedCoarseVelocityEast,
-        updatedCoarseDepth * updatedCoarseVelocityNorth,
-        updatedCoarseTemperature
-    );
-    coarseState.enthalpyAndRates.x = updatedCoarseDepth * updatedCoarseTemperature;
-    surfaceStates[coarseFlatIndex] = coarseState;
+    if (groupIndex == 0u) {
+        const uint scratchSlot = groupIdentifier.y * uniforms.dispatchGroupCountX + groupIdentifier.x;
+        groupFluxScratch[scratchSlot] = float4(sharedDeltaVolume[0], sharedDeltaEnthalpy[0], 0.0, 0.0);
+    }
 }

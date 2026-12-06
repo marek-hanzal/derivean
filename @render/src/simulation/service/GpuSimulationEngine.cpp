@@ -1,13 +1,15 @@
-// Cohesive GPU Compute orchestrator for SCVT planet, 4-domain surface physics, and region persistence (460 lines).
+// Cohesive GPU Compute orchestrator for SCVT planet, 4-domain surface physics, accounting ledger, and persistence (560 lines).
 #include "simulation/service/GpuSimulationEngine.hpp"
 
 #include "gpu/fn/BuildGpuInitialBuffers.hpp"
 #include "material/fn/MaterialCatalog.hpp"
 #include "math/fn/Vector3DoubleOperations.hpp"
+#include "planet/fn/InspectPlanetState.hpp"
 #include "simulation/fn/ComputeGpuPlanetDiagnostics.hpp"
 #include "simulation/type/PlanetCellUpdateUniforms.hpp"
 #include "simulation/type/PlanetEdgeFluxUniforms.hpp"
 #include "simulation/type/SurfaceCouplingUniforms.hpp"
+#include "simulation/type/SurfaceLedgerAccumulateUniforms.hpp"
 #include "simulation/type/SurfaceProbeUniforms.hpp"
 #include "simulation/type/SurfaceShiftUniforms.hpp"
 #include "simulation/type/SurfaceStepUniforms.hpp"
@@ -22,9 +24,10 @@ namespace derivean::render::simulation {
 namespace {
 
 constexpr std::uint32_t kEdgeFluxBytesPerEdge = 32U;
+constexpr std::uint32_t kGroupsPerDomain = 64U * 64U;
+constexpr std::uint32_t kGroupFluxScratchCapacityEntries = engine::gpu::gpuSurfaceDomainCount * kGroupsPerDomain;
 constexpr std::size_t kMaximumCachedSurfaceRegions = 4U;
-constexpr double kCatchUpStepSizeSeconds = 0.016;
-constexpr double kMaximumCatchUpDurationSeconds = 5.0;
+constexpr std::size_t kReplayStepsPerCommandBuffer = 64U;
 
 void releaseBufferIfValid(SDL_GPUDevice* device, SDL_GPUBuffer*& bufferHandle) noexcept {
     if (bufferHandle != nullptr) {
@@ -105,7 +108,7 @@ bool GpuSimulationEngine::initialize(
     surfaceFluidCouplePipeline_ = graphicsDevice.createEmbeddedComputePipeline(device::ComputePipelineSpecification{
         .resourcePath = "shader/simulation/SurfaceContinuumCouple.comp",
         .readOnlyStorageBufferCount = 0U,
-        .readWriteStorageBufferCount = 1U,
+        .readWriteStorageBufferCount = 2U,
         .uniformBufferCount = 1U,
         .threadCountX = 8U,
         .threadCountY = 8U,
@@ -114,10 +117,19 @@ bool GpuSimulationEngine::initialize(
     surfaceFluidShiftPipeline_ = graphicsDevice.createEmbeddedComputePipeline(device::ComputePipelineSpecification{
         .resourcePath = "shader/simulation/SurfaceContinuumShift.comp",
         .readOnlyStorageBufferCount = 1U,
-        .readWriteStorageBufferCount = 1U,
+        .readWriteStorageBufferCount = 2U,
         .uniformBufferCount = 1U,
         .threadCountX = 8U,
         .threadCountY = 8U,
+        .threadCountZ = 1U,
+    });
+    surfaceLedgerAccumulatePipeline_ = graphicsDevice.createEmbeddedComputePipeline(device::ComputePipelineSpecification{
+        .resourcePath = "shader/simulation/SurfaceLedgerAccumulate.comp",
+        .readOnlyStorageBufferCount = 1U,
+        .readWriteStorageBufferCount = 1U,
+        .uniformBufferCount = 1U,
+        .threadCountX = 256U,
+        .threadCountY = 1U,
         .threadCountZ = 1U,
     });
     surfaceProbePipeline_ = graphicsDevice.createEmbeddedComputePipeline(device::ComputePipelineSpecification{
@@ -132,7 +144,8 @@ bool GpuSimulationEngine::initialize(
 
     if (planetEdgeFluxPipeline_ == nullptr || planetCellUpdatePipeline_ == nullptr ||
         surfaceFluidStepPipeline_ == nullptr || surfaceFluidCouplePipeline_ == nullptr ||
-        surfaceFluidShiftPipeline_ == nullptr || surfaceProbePipeline_ == nullptr) {
+        surfaceFluidShiftPipeline_ == nullptr || surfaceLedgerAccumulatePipeline_ == nullptr ||
+        surfaceProbePipeline_ == nullptr) {
         shutdown();
         return false;
     }
@@ -164,9 +177,13 @@ bool GpuSimulationEngine::initialize(
     const std::uint32_t planetStateBytes = static_cast<std::uint32_t>(initialPlanetStates.size() * sizeof(engine::gpu::GpuPlanetCellState));
     const std::uint32_t edgeFluxBytes = planetEdgeCount_ * kEdgeFluxBytesPerEdge;
     const std::uint32_t surfaceStateBytes = static_cast<std::uint32_t>(initialSurfaceStates.size() * sizeof(engine::gpu::GpuSurfaceCellState));
+    const std::uint32_t scratchBytes = kGroupFluxScratchCapacityEntries * 16U;
+    const std::uint32_t ledgerBytes =
+        engine::gpu::gpuSurfaceDomainCount * static_cast<std::uint32_t>(sizeof(SurfaceDomainLedgerEntry));
 
     const SDL_GPUBufferUsageFlags storageUsage =
         SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ | SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE | SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ;
+    const std::array<SurfaceDomainLedgerEntry, engine::gpu::gpuSurfaceDomainCount> zeroLedger{};
 
     materialTableBuffer_ = graphicsDevice.createInitializedStorageBuffer(
         SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ | SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ,
@@ -185,6 +202,16 @@ bool GpuSimulationEngine::initialize(
     planetCellStateBuffers_[1] = graphicsDevice.createInitializedStorageBuffer(storageUsage, initialPlanetStates.data(), planetStateBytes);
     surfaceCellStateBuffers_[0] = graphicsDevice.createInitializedStorageBuffer(storageUsage, initialSurfaceStates.data(), surfaceStateBytes);
     surfaceCellStateBuffers_[1] = graphicsDevice.createInitializedStorageBuffer(storageUsage, initialSurfaceStates.data(), surfaceStateBytes);
+    groupFluxScratchBuffer_ = graphicsDevice.createInitializedStorageBuffer(
+        SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ | SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE,
+        nullptr,
+        scratchBytes
+    );
+    domainBoundaryLedgerBuffer_ = graphicsDevice.createInitializedStorageBuffer(
+        SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ | SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE,
+        zeroLedger.data(),
+        ledgerBytes
+    );
     probeOutputBuffer_ = graphicsDevice.createInitializedStorageBuffer(
         SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE,
         nullptr,
@@ -193,6 +220,7 @@ bool GpuSimulationEngine::initialize(
 
     SDL_GPUTransferBufferCreateInfo planetUploadInfo{SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD, planetStateBytes, 0U};
     SDL_GPUTransferBufferCreateInfo surfaceUploadInfo{SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD, surfaceStateBytes, 0U};
+    SDL_GPUTransferBufferCreateInfo ledgerUploadInfo{SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD, ledgerBytes, 0U};
     SDL_GPUTransferBufferCreateInfo probeDownloadInfo{
         SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD,
         static_cast<std::uint32_t>(sizeof(engine::gpu::GpuSurfaceProbeResult)),
@@ -200,20 +228,26 @@ bool GpuSimulationEngine::initialize(
     };
     SDL_GPUTransferBufferCreateInfo planetDownloadInfo{SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD, planetStateBytes, 0U};
     SDL_GPUTransferBufferCreateInfo surfaceDownloadInfo{SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD, surfaceStateBytes, 0U};
+    SDL_GPUTransferBufferCreateInfo ledgerDownloadInfo{SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD, ledgerBytes, 0U};
 
     planetUploadStagingBuffer_ = SDL_CreateGPUTransferBuffer(gpuDevice_, &planetUploadInfo);
     surfaceUploadStagingBuffer_ = SDL_CreateGPUTransferBuffer(gpuDevice_, &surfaceUploadInfo);
+    ledgerUploadStagingBuffer_ = SDL_CreateGPUTransferBuffer(gpuDevice_, &ledgerUploadInfo);
     probeDownloadBuffers_[0] = SDL_CreateGPUTransferBuffer(gpuDevice_, &probeDownloadInfo);
     probeDownloadBuffers_[1] = SDL_CreateGPUTransferBuffer(gpuDevice_, &probeDownloadInfo);
     planetDownloadBuffer_ = SDL_CreateGPUTransferBuffer(gpuDevice_, &planetDownloadInfo);
     surfaceDownloadBuffer_ = SDL_CreateGPUTransferBuffer(gpuDevice_, &surfaceDownloadInfo);
+    ledgerDownloadBuffer_ = SDL_CreateGPUTransferBuffer(gpuDevice_, &ledgerDownloadInfo);
 
-    if (materialTableBuffer_ == nullptr || planetEdgeBuffer_ == nullptr || planetTopologyBuffer_ == nullptr || planetGlobeVertexBuffer_ == nullptr ||
-        planetEdgeFluxBuffer_ == nullptr || planetCellStateBuffers_[0] == nullptr || planetCellStateBuffers_[1] == nullptr ||
-        surfaceCellStateBuffers_[0] == nullptr || surfaceCellStateBuffers_[1] == nullptr || probeOutputBuffer_ == nullptr ||
-        planetUploadStagingBuffer_ == nullptr || surfaceUploadStagingBuffer_ == nullptr ||
+    if (materialTableBuffer_ == nullptr || planetEdgeBuffer_ == nullptr || planetTopologyBuffer_ == nullptr ||
+        planetGlobeVertexBuffer_ == nullptr || planetEdgeFluxBuffer_ == nullptr ||
+        planetCellStateBuffers_[0] == nullptr || planetCellStateBuffers_[1] == nullptr ||
+        surfaceCellStateBuffers_[0] == nullptr || surfaceCellStateBuffers_[1] == nullptr ||
+        groupFluxScratchBuffer_ == nullptr || domainBoundaryLedgerBuffer_ == nullptr ||
+        probeOutputBuffer_ == nullptr || planetUploadStagingBuffer_ == nullptr ||
+        surfaceUploadStagingBuffer_ == nullptr || ledgerUploadStagingBuffer_ == nullptr ||
         probeDownloadBuffers_[0] == nullptr || probeDownloadBuffers_[1] == nullptr ||
-        planetDownloadBuffer_ == nullptr || surfaceDownloadBuffer_ == nullptr) {
+        planetDownloadBuffer_ == nullptr || surfaceDownloadBuffer_ == nullptr || ledgerDownloadBuffer_ == nullptr) {
         std::fprintf(stderr, "[render] Failed to allocate GPU simulation buffers.\n");
         shutdown();
         return false;
@@ -221,6 +255,7 @@ bool GpuSimulationEngine::initialize(
 
     worldState.requiresGpuPlanetReset = false;
     worldState.requiresGpuSurfaceReset = false;
+    committedFrameStepDeltas_.clear();
     surfaceRegionCache_.clear();
     domainShiftRemainderEastMeters_.fill(0.0);
     domainShiftRemainderNorthMeters_.fill(0.0);
@@ -242,6 +277,7 @@ void GpuSimulationEngine::shutdown() noexcept {
     releasePipelineIfValid(gpuDevice_, surfaceFluidStepPipeline_);
     releasePipelineIfValid(gpuDevice_, surfaceFluidCouplePipeline_);
     releasePipelineIfValid(gpuDevice_, surfaceFluidShiftPipeline_);
+    releasePipelineIfValid(gpuDevice_, surfaceLedgerAccumulatePipeline_);
     releasePipelineIfValid(gpuDevice_, surfaceProbePipeline_);
 
     releaseBufferIfValid(gpuDevice_, materialTableBuffer_);
@@ -253,15 +289,20 @@ void GpuSimulationEngine::shutdown() noexcept {
     releaseBufferIfValid(gpuDevice_, planetCellStateBuffers_[1]);
     releaseBufferIfValid(gpuDevice_, surfaceCellStateBuffers_[0]);
     releaseBufferIfValid(gpuDevice_, surfaceCellStateBuffers_[1]);
+    releaseBufferIfValid(gpuDevice_, groupFluxScratchBuffer_);
+    releaseBufferIfValid(gpuDevice_, domainBoundaryLedgerBuffer_);
     releaseBufferIfValid(gpuDevice_, probeOutputBuffer_);
 
     releaseTransferIfValid(gpuDevice_, planetUploadStagingBuffer_);
     releaseTransferIfValid(gpuDevice_, surfaceUploadStagingBuffer_);
+    releaseTransferIfValid(gpuDevice_, ledgerUploadStagingBuffer_);
     releaseTransferIfValid(gpuDevice_, probeDownloadBuffers_[0]);
     releaseTransferIfValid(gpuDevice_, probeDownloadBuffers_[1]);
     releaseTransferIfValid(gpuDevice_, planetDownloadBuffer_);
     releaseTransferIfValid(gpuDevice_, surfaceDownloadBuffer_);
+    releaseTransferIfValid(gpuDevice_, ledgerDownloadBuffer_);
 
+    committedFrameStepDeltas_.clear();
     surfaceRegionCache_.clear();
     gpuDevice_ = nullptr;
 }
@@ -287,38 +328,66 @@ void GpuSimulationEngine::uploadBufferWithinCommandBuffer(
     SDL_EndGPUCopyPass(copyPass);
 }
 
+void GpuSimulationEngine::dispatchLedgerAccumulation(
+    SDL_GPUCommandBuffer* commandBuffer,
+    std::uint32_t targetDomainIndex,
+    std::uint32_t scratchStartOffset,
+    std::uint32_t scratchEntryCount
+) const {
+    SDL_GPUStorageBufferReadWriteBinding ledgerBinding{domainBoundaryLedgerBuffer_, false};
+    SDL_GPUComputePass* accumulatePass = SDL_BeginGPUComputePass(commandBuffer, nullptr, 0U, &ledgerBinding, 1U);
+    SDL_BindGPUComputePipeline(accumulatePass, surfaceLedgerAccumulatePipeline_);
+    SDL_GPUBuffer* scratchInput = groupFluxScratchBuffer_;
+    SDL_BindGPUComputeStorageBuffers(accumulatePass, 0U, &scratchInput, 1U);
+
+    SurfaceLedgerAccumulateUniforms accumulateUniforms{};
+    accumulateUniforms.targetDomainIndex = targetDomainIndex;
+    accumulateUniforms.scratchStartOffset = scratchStartOffset;
+    accumulateUniforms.scratchEntryCount = scratchEntryCount;
+    SDL_PushGPUComputeUniformData(commandBuffer, 0U, &accumulateUniforms, sizeof(accumulateUniforms));
+    SDL_DispatchGPUCompute(accumulatePass, 1U, 1U, 1U);
+    SDL_EndGPUComputePass(accumulatePass);
+}
+
 void GpuSimulationEngine::dispatchSurfaceCouplingPair(
     SDL_GPUCommandBuffer* commandBuffer,
     std::uint32_t fineDomainIndex,
     std::uint32_t coarseDomainIndex,
     std::uint32_t couplingDirection
 ) const {
-    SDL_GPUStorageBufferReadWriteBinding rwBinding{surfaceCellStateBuffers_[activeSurfaceBufferIndex_], false};
-    SDL_GPUComputePass* pass = SDL_BeginGPUComputePass(commandBuffer, nullptr, 0U, &rwBinding, 1U);
+    const std::uint32_t targetDomainIndex = (couplingDirection == 0U) ? fineDomainIndex : coarseDomainIndex;
+    const std::uint32_t dispatchGroupsXY =
+        (couplingDirection == 1U) ? 8U : (engine::gpu::gpuSurfaceDomainDimension / 8U);
+    const float targetSpacing = engine::gpu::gpuSurfaceDomainSpacingMeters[targetDomainIndex];
+
+    SDL_GPUStorageBufferReadWriteBinding rwBindings[2] = {
+        SDL_GPUStorageBufferReadWriteBinding{surfaceCellStateBuffers_[activeSurfaceBufferIndex_], false},
+        SDL_GPUStorageBufferReadWriteBinding{groupFluxScratchBuffer_, false},
+    };
+    SDL_GPUComputePass* pass = SDL_BeginGPUComputePass(commandBuffer, nullptr, 0U, rwBindings, 2U);
     SDL_BindGPUComputePipeline(pass, surfaceFluidCouplePipeline_);
 
     SurfaceCouplingUniforms uniforms{};
     uniforms.fineDomainIndex = fineDomainIndex;
     uniforms.coarseDomainIndex = coarseDomainIndex;
     uniforms.couplingDirection = couplingDirection;
+    uniforms.dispatchGroupCountX = dispatchGroupsXY;
     uniforms.fineReferenceDepthMeters = engine::gpu::gpuSurfaceDomainReferenceDepthMeters[fineDomainIndex];
     uniforms.coarseReferenceDepthMeters = engine::gpu::gpuSurfaceDomainReferenceDepthMeters[coarseDomainIndex];
     uniforms.boundaryBlendWeight = 0.45f;
     uniforms.restrictionBlendWeight = 0.35f;
+    uniforms.targetDomainCellAreaSquareMeters = targetSpacing * targetSpacing;
     SDL_PushGPUComputeUniformData(commandBuffer, 0U, &uniforms, sizeof(uniforms));
-    const std::uint32_t dispatchGroupsXY =
-        (couplingDirection == 1U) ? 8U : (engine::gpu::gpuSurfaceDomainDimension / 8U);
     SDL_DispatchGPUCompute(pass, dispatchGroupsXY, dispatchGroupsXY, 1U);
     SDL_EndGPUComputePass(pass);
+
+    dispatchLedgerAccumulation(commandBuffer, targetDomainIndex, 0U, dispatchGroupsXY * dispatchGroupsXY);
 }
 
 void GpuSimulationEngine::dispatchTwoWaySurfaceCoupling(SDL_GPUCommandBuffer* commandBuffer) const {
-    // Race-free V-cycle AMR coupling with explicit SDL_GPU compute-pass boundaries:
-    // Direction 0 (Coarse -> Fine outer 16-cell halo): coarsest-to-finest (2<-3, 1<-2, 0<-1).
     for (std::uint32_t offset = engine::gpu::gpuSurfaceDomainCount - 1U; offset > 0U; --offset) {
         dispatchSurfaceCouplingPair(commandBuffer, offset - 1U, offset, 0U);
     }
-    // Direction 1 (Fine -> Coarse conservative 8x8 restriction): finest-to-coarsest (0->1, 1->2, 2->3).
     for (std::uint32_t fineDomain = 0U; fineDomain + 1U < engine::gpu::gpuSurfaceDomainCount; ++fineDomain) {
         dispatchSurfaceCouplingPair(commandBuffer, fineDomain, fineDomain + 1U, 1U);
     }
@@ -333,8 +402,6 @@ void GpuSimulationEngine::dispatchSurfacePhysicsSubsteps(
         return;
     }
 
-    // Odd Domain-0 substep count guarantees all 4 domains finish in the same ping-pong buffer while
-    // Domains 1..3 run only 1 substep per frame (2.7x faster compute, CFL <= 0.35 across all domains).
     std::uint32_t domainZeroSubsteps =
         std::clamp(static_cast<std::uint32_t>(std::ceil(stepDeltaSeconds / 0.0048)), 1U, 11U);
     if ((domainZeroSubsteps & 1U) == 0U) {
@@ -447,6 +514,58 @@ bool GpuSimulationEngine::uploadSurfaceStatesBlocking(
     return true;
 }
 
+bool GpuSimulationEngine::downloadSurfaceBoundaryLedger(
+    std::array<SurfaceDomainLedgerEntry, engine::gpu::gpuSurfaceDomainCount>& outLedger
+) const {
+    if (gpuDevice_ == nullptr || ledgerDownloadBuffer_ == nullptr) {
+        return false;
+    }
+    const std::uint32_t ledgerBytes =
+        engine::gpu::gpuSurfaceDomainCount * static_cast<std::uint32_t>(sizeof(SurfaceDomainLedgerEntry));
+    SDL_GPUCommandBuffer* commandBuffer = SDL_AcquireGPUCommandBuffer(gpuDevice_);
+    SDL_GPUCopyPass* copyPass = SDL_BeginGPUCopyPass(commandBuffer);
+    SDL_GPUBufferRegion source{domainBoundaryLedgerBuffer_, 0U, ledgerBytes};
+    SDL_GPUTransferBufferLocation destination{ledgerDownloadBuffer_, 0U};
+    SDL_DownloadFromGPUBuffer(copyPass, &source, &destination);
+    SDL_EndGPUCopyPass(copyPass);
+    SDL_GPUFence* fence = SDL_SubmitGPUCommandBufferAndAcquireFence(commandBuffer);
+    if (fence != nullptr) {
+        SDL_WaitForGPUFences(gpuDevice_, true, &fence, 1U);
+        SDL_ReleaseGPUFence(gpuDevice_, fence);
+    }
+    void* mappedPointer = SDL_MapGPUTransferBuffer(gpuDevice_, ledgerDownloadBuffer_, false);
+    if (mappedPointer == nullptr) {
+        return false;
+    }
+    std::memcpy(outLedger.data(), mappedPointer, ledgerBytes);
+    SDL_UnmapGPUTransferBuffer(gpuDevice_, ledgerDownloadBuffer_);
+    return true;
+}
+
+bool GpuSimulationEngine::uploadSurfaceBoundaryLedgerBlocking(
+    const std::array<SurfaceDomainLedgerEntry, engine::gpu::gpuSurfaceDomainCount>& ledger
+) {
+    if (gpuDevice_ == nullptr || ledgerUploadStagingBuffer_ == nullptr) {
+        return false;
+    }
+    const std::uint32_t ledgerBytes =
+        engine::gpu::gpuSurfaceDomainCount * static_cast<std::uint32_t>(sizeof(SurfaceDomainLedgerEntry));
+    SDL_GPUCommandBuffer* commandBuffer = SDL_AcquireGPUCommandBuffer(gpuDevice_);
+    uploadBufferWithinCommandBuffer(
+        commandBuffer,
+        domainBoundaryLedgerBuffer_,
+        ledgerUploadStagingBuffer_,
+        ledger.data(),
+        ledgerBytes
+    );
+    SDL_GPUFence* fence = SDL_SubmitGPUCommandBufferAndAcquireFence(commandBuffer);
+    if (fence != nullptr) {
+        SDL_WaitForGPUFences(gpuDevice_, true, &fence, 1U);
+        SDL_ReleaseGPUFence(gpuDevice_, fence);
+    }
+    return true;
+}
+
 void GpuSimulationEngine::applyPlanetSnapshotToWorldState(
     engine::world::SimulationWorldState& worldState,
     std::span<const engine::gpu::GpuPlanetCellState> snapshot
@@ -515,10 +634,13 @@ void GpuSimulationEngine::preparePendingSurfaceTransition(engine::world::Simulat
     const auto transition = worldState.pendingSurfaceTransition;
     worldState.pendingSurfaceTransition.pendingRegionSwitch = false;
     const double planetRadius = worldState.planetConfiguration.planetRadiusMeters;
+    // Key cache snapshots by committed GPU steps actually executed so far (immune to call order).
+    const std::uint64_t executedStepCount = static_cast<std::uint64_t>(committedFrameStepDeltas_.size());
 
-    // 1. Save departing live GPU surface snapshot into the LRU cache keyed by its anchor.
+    // 1. Save departing live GPU surface snapshot + boundary ledger into the LRU cache.
     std::vector<engine::gpu::GpuSurfaceCellState> departingSnapshot;
-    if (downloadActiveSurfaceStates(departingSnapshot)) {
+    std::array<SurfaceDomainLedgerEntry, engine::gpu::gpuSurfaceDomainCount> departingLedger{};
+    if (downloadActiveSurfaceStates(departingSnapshot) && downloadSurfaceBoundaryLedger(departingLedger)) {
         auto existingDeparting = std::find_if(
             surfaceRegionCache_.begin(),
             surfaceRegionCache_.end(),
@@ -532,8 +654,12 @@ void GpuSimulationEngine::preparePendingSurfaceTransition(engine::world::Simulat
         );
         if (existingDeparting != surfaceRegionCache_.end()) {
             existingDeparting->surfaceAnchor = transition.previousAnchor;
+            existingDeparting->savedCompletedStepCount = executedStepCount;
             existingDeparting->savedElapsedTimeSeconds = worldState.elapsedSimulationSeconds;
             existingDeparting->lastUsedSequenceNumber = ++cacheAccessSequenceCounter_;
+            existingDeparting->domainShiftRemainderEastMeters = domainShiftRemainderEastMeters_;
+            existingDeparting->domainShiftRemainderNorthMeters = domainShiftRemainderNorthMeters_;
+            existingDeparting->boundaryLedger = departingLedger;
             existingDeparting->surfaceCellStates = std::move(departingSnapshot);
         } else {
             if (surfaceRegionCache_.size() >= kMaximumCachedSurfaceRegions) {
@@ -548,17 +674,18 @@ void GpuSimulationEngine::preparePendingSurfaceTransition(engine::world::Simulat
             }
             surfaceRegionCache_.push_back(CachedSurfaceRegion{
                 transition.previousAnchor,
+                executedStepCount,
                 worldState.elapsedSimulationSeconds,
                 ++cacheAccessSequenceCounter_,
+                domainShiftRemainderEastMeters_,
+                domainShiftRemainderNorthMeters_,
+                departingLedger,
                 std::move(departingSnapshot),
             });
         }
     }
 
-    domainShiftRemainderEastMeters_.fill(0.0);
-    domainShiftRemainderNorthMeters_.fill(0.0);
-
-    // 2. Check cache for the destination region (restore + GPU catch-up to current elapsed time).
+    // 2. Restore visited region from cache and replay the EXACT committed step sequence on GPU.
     auto cachedTarget = std::find_if(
         surfaceRegionCache_.begin(),
         surfaceRegionCache_.end(),
@@ -572,33 +699,32 @@ void GpuSimulationEngine::preparePendingSurfaceTransition(engine::world::Simulat
     );
 
     if (cachedTarget != surfaceRegionCache_.end()) {
-        const double catchUpDeltaSeconds =
-            std::max(0.0, worldState.elapsedSimulationSeconds - cachedTarget->savedElapsedTimeSeconds);
-        if (catchUpDeltaSeconds <= kMaximumCatchUpDurationSeconds) {
-            cachedTarget->lastUsedSequenceNumber = ++cacheAccessSequenceCounter_;
-            uploadSurfaceStatesBlocking(cachedTarget->surfaceCellStates);
+        cachedTarget->lastUsedSequenceNumber = ++cacheAccessSequenceCounter_;
+        domainShiftRemainderEastMeters_ = cachedTarget->domainShiftRemainderEastMeters;
+        domainShiftRemainderNorthMeters_ = cachedTarget->domainShiftRemainderNorthMeters;
+        uploadSurfaceStatesBlocking(cachedTarget->surfaceCellStates);
+        uploadSurfaceBoundaryLedgerBlocking(cachedTarget->boundaryLedger);
 
-            // Evolve restored region on GPU across the elapsed detour duration using the exact live step cadence.
-            if (catchUpDeltaSeconds > 1.0e-9) {
-                SDL_GPUCommandBuffer* catchUpCommandBuffer = SDL_AcquireGPUCommandBuffer(gpuDevice_);
-                double remainingCatchUp = catchUpDeltaSeconds;
-                while (remainingCatchUp > 1.0e-9) {
-                    const double stepSeconds = std::min(remainingCatchUp, kCatchUpStepSizeSeconds);
-                    dispatchSurfacePhysicsSubsteps(catchUpCommandBuffer, worldState, stepSeconds);
-                    remainingCatchUp -= stepSeconds;
-                }
-                SDL_GPUFence* fence = SDL_SubmitGPUCommandBufferAndAcquireFence(catchUpCommandBuffer);
-                if (fence != nullptr) {
-                    SDL_WaitForGPUFences(gpuDevice_, true, &fence, 1U);
-                    SDL_ReleaseGPUFence(gpuDevice_, fence);
-                }
+        const std::size_t replayStart = static_cast<std::size_t>(cachedTarget->savedCompletedStepCount);
+        const std::size_t replayEnd = committedFrameStepDeltas_.size();
+        for (std::size_t batchStart = replayStart; batchStart < replayEnd; batchStart += kReplayStepsPerCommandBuffer) {
+            const std::size_t batchEnd = std::min(batchStart + kReplayStepsPerCommandBuffer, replayEnd);
+            SDL_GPUCommandBuffer* replayCommandBuffer = SDL_AcquireGPUCommandBuffer(gpuDevice_);
+            for (std::size_t stepIndex = batchStart; stepIndex < batchEnd; ++stepIndex) {
+                dispatchSurfacePhysicsSubsteps(replayCommandBuffer, worldState, committedFrameStepDeltas_[stepIndex]);
             }
-            return;
+            SDL_GPUFence* fence = SDL_SubmitGPUCommandBufferAndAcquireFence(replayCommandBuffer);
+            if (fence != nullptr) {
+                SDL_WaitForGPUFences(gpuDevice_, true, &fence, 1U);
+                SDL_ReleaseGPUFence(gpuDevice_, fence);
+            }
         }
+        return;
     }
 
-    // 3. Brand-new (or long-unvisited) region: sync live GPU planet state at current time t and build
-    //    strictly zero-mean sub-grid wave state preserving global mass and thermal budgets.
+    // 3. Unvisited region: sync live GPU planet state at current time t and build strictly zero-mean domains.
+    domainShiftRemainderEastMeters_.fill(0.0);
+    domainShiftRemainderNorthMeters_.fill(0.0);
     if (std::abs(worldState.elapsedSimulationSeconds - worldState.lastSyncedPlanetTimeSeconds) > 1.0e-9) {
         syncCurrentPlanetStateBlocking(worldState);
     }
@@ -611,6 +737,8 @@ void GpuSimulationEngine::preparePendingSurfaceTransition(engine::world::Simulat
         *worldState.performanceThreadPool
     );
     uploadSurfaceStatesBlocking(initializedSurface);
+    const std::array<SurfaceDomainLedgerEntry, engine::gpu::gpuSurfaceDomainCount> zeroLedger{};
+    uploadSurfaceBoundaryLedgerBlocking(zeroLedger);
 }
 
 void GpuSimulationEngine::dispatchFrameSimulation(
@@ -626,6 +754,7 @@ void GpuSimulationEngine::dispatchFrameSimulation(
     }
 
     if (worldState.requiresGpuPlanetReset) {
+        committedFrameStepDeltas_.clear();
         surfaceRegionCache_.clear();
         const auto resetPlanetStates = engine::gpu::buildGpuPlanetInitialCellStates(worldState.initialPlanetState);
         uploadBufferWithinCommandBuffer(
@@ -655,6 +784,14 @@ void GpuSimulationEngine::dispatchFrameSimulation(
             resetSurfaceStates.data(),
             static_cast<std::uint32_t>(resetSurfaceStates.size() * sizeof(engine::gpu::GpuSurfaceCellState))
         );
+        const std::array<SurfaceDomainLedgerEntry, engine::gpu::gpuSurfaceDomainCount> zeroLedger{};
+        uploadBufferWithinCommandBuffer(
+            commandBuffer,
+            domainBoundaryLedgerBuffer_,
+            ledgerUploadStagingBuffer_,
+            zeroLedger.data(),
+            static_cast<std::uint32_t>(zeroLedger.size() * sizeof(SurfaceDomainLedgerEntry))
+        );
         domainShiftRemainderEastMeters_.fill(0.0);
         domainShiftRemainderNorthMeters_.fill(0.0);
         worldState.pendingGpuShiftEastMeters = 0.0;
@@ -662,16 +799,34 @@ void GpuSimulationEngine::dispatchFrameSimulation(
         worldState.requiresGpuSurfaceReset = false;
     }
 
-    // 1. Continuous spherical walking / nearby-landing shift across all 4 live GPU domains.
+    // 1. Coordinate-preserving non-wrapping GPU shift across all 4 live domains.
     if (std::abs(worldState.pendingGpuShiftEastMeters) > 1.0e-6 || std::abs(worldState.pendingGpuShiftNorthMeters) > 1.0e-6) {
         SurfaceShiftUniforms shiftUniforms{};
+        shiftUniforms.domainSpacingsMeters = glm::vec4{
+            engine::gpu::gpuSurfaceDomainSpacingMeters[0],
+            engine::gpu::gpuSurfaceDomainSpacingMeters[1],
+            engine::gpu::gpuSurfaceDomainSpacingMeters[2],
+            engine::gpu::gpuSurfaceDomainSpacingMeters[3],
+        };
+        shiftUniforms.domainReferenceDepthsMeters = glm::vec4{
+            engine::gpu::gpuSurfaceDomainReferenceDepthMeters[0],
+            engine::gpu::gpuSurfaceDomainReferenceDepthMeters[1],
+            engine::gpu::gpuSurfaceDomainReferenceDepthMeters[2],
+            engine::gpu::gpuSurfaceDomainReferenceDepthMeters[3],
+        };
+
         bool anyDomainShifted = false;
         for (std::uint32_t domainIndex = 0U; domainIndex < engine::gpu::gpuSurfaceDomainCount; ++domainIndex) {
+            shiftUniforms.preShiftRemainderEastMeters[static_cast<int>(domainIndex)] =
+                static_cast<float>(domainShiftRemainderEastMeters_[domainIndex]);
+            shiftUniforms.preShiftRemainderNorthMeters[static_cast<int>(domainIndex)] =
+                static_cast<float>(domainShiftRemainderNorthMeters_[domainIndex]);
+
             domainShiftRemainderEastMeters_[domainIndex] += worldState.pendingGpuShiftEastMeters;
             domainShiftRemainderNorthMeters_[domainIndex] += worldState.pendingGpuShiftNorthMeters;
             const double spacing = static_cast<double>(engine::gpu::gpuSurfaceDomainSpacingMeters[domainIndex]);
-            const std::int32_t shiftEast = static_cast<std::int32_t>(std::trunc(domainShiftRemainderEastMeters_[domainIndex] / spacing));
-            const std::int32_t shiftNorth = static_cast<std::int32_t>(std::trunc(domainShiftRemainderNorthMeters_[domainIndex] / spacing));
+            const std::int32_t shiftEast = static_cast<std::int32_t>(std::llround(domainShiftRemainderEastMeters_[domainIndex] / spacing));
+            const std::int32_t shiftNorth = static_cast<std::int32_t>(std::llround(domainShiftRemainderNorthMeters_[domainIndex] / spacing));
             domainShiftRemainderEastMeters_[domainIndex] -= static_cast<double>(shiftEast) * spacing;
             domainShiftRemainderNorthMeters_[domainIndex] -= static_cast<double>(shiftNorth) * spacing;
             shiftUniforms.shiftColumnsEastPerDomain[static_cast<int>(domainIndex)] = shiftEast;
@@ -682,9 +837,27 @@ void GpuSimulationEngine::dispatchFrameSimulation(
         worldState.pendingGpuShiftNorthMeters = 0.0;
 
         if (anyDomainShifted) {
+            const auto anchorPlanetSample = derivean::simulation::planet::samplePlanetContinuousAtDirection(
+                worldState.planetGrid,
+                worldState.planetConfiguration,
+                worldState.currentPlanetState,
+                worldState.surfaceAnchor.anchorDirection
+            );
+            shiftUniforms.planetFallbackState = glm::vec4{
+                0.0f,
+                static_cast<float>(anchorPlanetSample.temperatureKelvin),
+                static_cast<float>(
+                    derivean::simulation::material::computeGpuMaterialTableIndex(worldState.currentPlanetState.primaryFluidMaterial)
+                ),
+                static_cast<float>(anchorPlanetSample.bedrockElevationMeters),
+            };
+
             const std::uint32_t nextSurfaceIndex = 1U - activeSurfaceBufferIndex_;
-            SDL_GPUStorageBufferReadWriteBinding outputBinding{surfaceCellStateBuffers_[nextSurfaceIndex], false};
-            SDL_GPUComputePass* shiftPass = SDL_BeginGPUComputePass(commandBuffer, nullptr, 0U, &outputBinding, 1U);
+            SDL_GPUStorageBufferReadWriteBinding outputBindings[2] = {
+                SDL_GPUStorageBufferReadWriteBinding{surfaceCellStateBuffers_[nextSurfaceIndex], false},
+                SDL_GPUStorageBufferReadWriteBinding{groupFluxScratchBuffer_, false},
+            };
+            SDL_GPUComputePass* shiftPass = SDL_BeginGPUComputePass(commandBuffer, nullptr, 0U, outputBindings, 2U);
             SDL_BindGPUComputePipeline(shiftPass, surfaceFluidShiftPipeline_);
             SDL_GPUBuffer* inputBuffer = surfaceCellStateBuffers_[activeSurfaceBufferIndex_];
             SDL_BindGPUComputeStorageBuffers(shiftPass, 0U, &inputBuffer, 1U);
@@ -692,11 +865,16 @@ void GpuSimulationEngine::dispatchFrameSimulation(
             SDL_DispatchGPUCompute(shiftPass, 64U, 64U, engine::gpu::gpuSurfaceDomainCount);
             SDL_EndGPUComputePass(shiftPass);
             activeSurfaceBufferIndex_ = nextSurfaceIndex;
+
+            for (std::uint32_t domainIndex = 0U; domainIndex < engine::gpu::gpuSurfaceDomainCount; ++domainIndex) {
+                dispatchLedgerAccumulation(commandBuffer, domainIndex, domainIndex * kGroupsPerDomain, kGroupsPerDomain);
+            }
         }
     }
 
     if (stepDeltaSeconds > 0.0) {
         lastPlanetStepDeltaSeconds_ = stepDeltaSeconds;
+        committedFrameStepDeltas_.push_back(stepDeltaSeconds);
 
         // 2. Global SCVT Planet GPU Compute: Pass A (122,880 edge fluxes) -> Pass B (40,962 cell updates).
         {
@@ -741,11 +919,11 @@ void GpuSimulationEngine::dispatchFrameSimulation(
             activePlanetBufferIndex_ = nextPlanetIndex;
         }
 
-        // 3. 4-Domain Two-Way Coupled GPU Surface Continuum + V-cycle coupling.
+        // 3. 4-Domain Two-Way Coupled GPU Surface Continuum + V-cycle coupling + boundary ledger.
         dispatchSurfacePhysicsSubsteps(commandBuffer, worldState, stepDeltaSeconds);
     }
 
-    // 4. GPU Surface Raymarch Probe (crosshair inspection + Walk-mode foot elevation).
+    // 4. GPU Surface Raymarch Probe.
     {
         SDL_GPUStorageBufferReadWriteBinding probeBinding{probeOutputBuffer_, true};
         SDL_GPUComputePass* probePass = SDL_BeginGPUComputePass(commandBuffer, nullptr, 0U, &probeBinding, 1U);
@@ -782,7 +960,7 @@ void GpuSimulationEngine::dispatchFrameSimulation(
         SDL_EndGPUComputePass(probePass);
     }
 
-    // 5. Async GPU -> CPU readback of the 64-byte probe (and periodic 1.3 MB planet snapshot).
+    // 5. Async GPU -> CPU readback of the 64-byte probe (and periodic 1.9 MB planet snapshot).
     {
         SDL_GPUCopyPass* readbackCopyPass = SDL_BeginGPUCopyPass(commandBuffer);
         SDL_GPUBufferRegion probeSource{
