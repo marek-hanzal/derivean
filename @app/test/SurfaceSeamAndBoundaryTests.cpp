@@ -1,4 +1,4 @@
-// Cohesive GPU contract tests for #88 (seam clipping), #89 (SilicateMagma identity), and #90 (Domain 3 boundary) (298 lines).
+// Cohesive GPU contract tests for #88 (top-down & side-on seam clipping), #89 (SilicateMagma identity), and #90 (Domain 3 boundary) (542 lines).
 #include "GpuContractTestHelpers.hpp"
 #include "GpuContractTests.hpp"
 
@@ -136,11 +136,168 @@ bool verifySeamRenderingZeroHoles88(const render::device::GraphicsDevice& graphi
         if (clearPixels > 0U) {
             std::fprintf(
                 stderr,
-                "[test-gpu] FAILED (#88 seam %s at E=%.1f N=%.1f): %u / %u clear hole pixels\n",
+                "[test-gpu] FAILED (#88 top-down seam %s at E=%.1f N=%.1f): %u / %u clear hole pixels\n",
                 view.label, view.centerEastMeters, view.centerNorthMeters, clearPixels, kSize * kSize
             );
             allClear = false;
             break;
+        }
+    }
+
+    // Side-on clipped-seam vertical riser verification (#88 review):
+    // 1) All 4 cardinal clipped D1/D2 seams (+4 m coarse step above flat fine surface) + player-anchor 60 deg
+    //    perspective view + camera inside clipped column's occluded half (x = 254 m facing clipped wall at x = 256 m).
+    // 2) Reverse fine > coarse step (+6 m on D0 exceeding domainSealDropsMeters[0] = 2 m) facing lower D1.
+    if (allClear) {
+        std::vector<engine::gpu::GpuSurfaceCellState> baseStates;
+        if (!engine.downloadActiveSurfaceStates(baseStates)) {
+            allClear = false;
+        } else {
+            for (std::uint32_t d = 0U; d < engine::gpu::gpuSurfaceDomainCount; ++d) {
+                const float refDepth = engine::gpu::gpuSurfaceDomainReferenceDepthMeters[d];
+                const std::size_t base = static_cast<std::size_t>(d) * engine::gpu::gpuSurfaceCellsPerDomain;
+                for (std::size_t idx = 0U; idx < engine::gpu::gpuSurfaceCellsPerDomain; ++idx) {
+                    auto& cell = baseStates[base + idx];
+                    cell.fluidDepthMeters = refDepth;
+                    cell.bedrockElevationMeters = 0.0f;
+                    cell.temperatureKelvin = 2250.0f;
+                }
+            }
+
+            auto renderAndCountClear = [&](const glm::mat4& proj, const glm::vec3& camPos, const glm::vec3& target,
+                                           std::uint32_t rowBegin, std::uint32_t rowEnd, std::uint32_t& outClear) -> bool {
+                const glm::mat4 viewMat = glm::lookAtRH(camPos, target, glm::vec3{0.0f, 1.0f, 0.0f});
+                SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
+                renderer.drawWorld(
+                    cmd, colorTex, depthTex, engine, world, proj * viewMat, camPos,
+                    glm::normalize(glm::vec3{0.3f, 0.9f, 0.3f})
+                );
+                SDL_GPUCopyPass* copyPass = SDL_BeginGPUCopyPass(cmd);
+                SDL_GPUTextureRegion srcRegion{colorTex, 0U, 0U, 0U, 0U, 0U, kSize, kSize, 1U};
+                SDL_GPUTextureTransferInfo dstInfo{downloadBuf, 0U, kSize, kSize};
+                SDL_DownloadFromGPUTexture(copyPass, &srcRegion, &dstInfo);
+                SDL_EndGPUCopyPass(copyPass);
+                SDL_SubmitGPUCommandBuffer(cmd);
+                SDL_WaitForGPUIdle(graphicsDevice.deviceHandle());
+
+                const auto* pixels = static_cast<const std::uint8_t*>(
+                    SDL_MapGPUTransferBuffer(graphicsDevice.deviceHandle(), downloadBuf, false)
+                );
+                if (pixels == nullptr) {
+                    return false;
+                }
+                outClear = 0U;
+                for (std::uint32_t y = rowBegin; y < rowEnd; ++y) {
+                    for (std::uint32_t x = 0U; x < kSize; ++x) {
+                        const std::size_t i = static_cast<std::size_t>(y) * kSize + x;
+                        if (pixels[i * 4U + 0U] <= 12U && pixels[i * 4U + 1U] <= 12U && pixels[i * 4U + 2U] <= 12U) {
+                            ++outClear;
+                        }
+                    }
+                }
+                SDL_UnmapGPUTransferBuffer(graphicsDevice.deviceHandle(), downloadBuf);
+                return true;
+            };
+
+            const glm::mat4 sideOrtho = glm::orthoRH_ZO(-1.0f, 1.0f, -1.0f, 1.0f, 30.0f, 1.0f);
+            // 10 deg FOV at 128x128 matches the exact 0.35 m/px angular pitch of 60 deg FOV at 768x768 so
+            // the center 8 rows at 256 m distance span y in [0.6 m, 3.4 m], strictly inside the +4 m wall.
+            const glm::mat4 perspWallBand = glm::perspectiveRH_ZO(glm::radians(10.0f), 1.0f, 1000.0f, 0.2f);
+            const glm::mat4 persp60 = glm::perspectiveRH_ZO(glm::radians(60.0f), 1.0f, 1000.0f, 0.2f);
+
+            // Case 1: D2 east clipped seam (x = 256 m inside D2 col 287 [252..260]), +4 m step in D2 cols >= 287.
+            {
+                auto states = baseStates;
+                for (std::uint32_t north = 0U; north < engine::gpu::gpuSurfaceDomainDimension; ++north) {
+                    for (std::uint32_t east = 287U; east < engine::gpu::gpuSurfaceDomainDimension; ++east) {
+                        states[flatSurfaceIndex(2U, east, north)].bedrockElevationMeters = 4.0f;
+                    }
+                }
+                if (!engine.uploadSurfaceStatesBlocking(states)) {
+                    allClear = false;
+                } else {
+                    std::uint32_t clearOrtho = 0U, clearClose = 0U, clearPersp60 = 0U, clearPerspBand = 0U;
+                    if (!renderAndCountClear(sideOrtho, glm::vec3{250.0f, 2.0f, -0.5f}, glm::vec3{256.0f, 2.0f, -0.5f}, 0U, kSize, clearOrtho) ||
+                        !renderAndCountClear(sideOrtho, glm::vec3{254.0f, 2.0f, -0.5f}, glm::vec3{256.0f, 2.0f, -0.5f}, 0U, kSize, clearClose) ||
+                        !renderAndCountClear(persp60, glm::vec3{0.0f, 2.0f, 0.0f}, glm::vec3{256.0f, 2.0f, 0.0f}, 63U, 65U, clearPersp60) ||
+                        !renderAndCountClear(perspWallBand, glm::vec3{0.0f, 2.0f, 0.0f}, glm::vec3{256.0f, 2.0f, 0.0f}, 60U, 68U, clearPerspBand)) {
+                        allClear = false;
+                    } else if (clearOrtho > 0U || clearClose > 0U || clearPersp60 > 0U || clearPerspBand > 0U) {
+                        std::fprintf(
+                            stderr,
+                            "[test-gpu] FAILED (#88 side-on D1/D2 east clipped riser): ortho=%u close=%u persp60=%u perspBand=%u\n",
+                            clearOrtho, clearClose, clearPersp60, clearPerspBand
+                        );
+                        allClear = false;
+                    }
+                }
+            }
+
+            // Case 2: D2 west clipped seam (x = -256 m inside D2 col 223 [-260..-252]), +4 m step in D2 cols <= 223.
+            if (allClear) {
+                auto states = baseStates;
+                for (std::uint32_t north = 0U; north < engine::gpu::gpuSurfaceDomainDimension; ++north) {
+                    for (std::uint32_t east = 0U; east <= 223U; ++east) {
+                        states[flatSurfaceIndex(2U, east, north)].bedrockElevationMeters = 4.0f;
+                    }
+                }
+                std::uint32_t clearWest = 0U;
+                if (!engine.uploadSurfaceStatesBlocking(states) ||
+                    !renderAndCountClear(sideOrtho, glm::vec3{-250.0f, 2.0f, -0.5f}, glm::vec3{-256.0f, 2.0f, -0.5f}, 0U, kSize, clearWest) ||
+                    clearWest > 0U) {
+                    std::fprintf(stderr, "[test-gpu] FAILED (#88 side-on D1/D2 west clipped riser): clear=%u\n", clearWest);
+                    allClear = false;
+                }
+            }
+
+            // Case 3: D2 north clipped seam (north = +256 m -> z = -256 m inside D2 row 287), +4 m step in D2 rows >= 287.
+            if (allClear) {
+                auto states = baseStates;
+                for (std::uint32_t north = 287U; north < engine::gpu::gpuSurfaceDomainDimension; ++north) {
+                    for (std::uint32_t east = 0U; east < engine::gpu::gpuSurfaceDomainDimension; ++east) {
+                        states[flatSurfaceIndex(2U, east, north)].bedrockElevationMeters = 4.0f;
+                    }
+                }
+                std::uint32_t clearNorth = 0U;
+                if (!engine.uploadSurfaceStatesBlocking(states) ||
+                    !renderAndCountClear(sideOrtho, glm::vec3{0.5f, 2.0f, -250.0f}, glm::vec3{0.5f, 2.0f, -256.0f}, 0U, kSize, clearNorth) ||
+                    clearNorth > 0U) {
+                    std::fprintf(stderr, "[test-gpu] FAILED (#88 side-on D1/D2 north clipped riser): clear=%u\n", clearNorth);
+                    allClear = false;
+                }
+            }
+
+            // Case 4: D2 south clipped seam (north = -256 m -> z = +256 m inside D2 row 223), +4 m step in D2 rows <= 223.
+            if (allClear) {
+                auto states = baseStates;
+                for (std::uint32_t north = 0U; north <= 223U; ++north) {
+                    for (std::uint32_t east = 0U; east < engine::gpu::gpuSurfaceDomainDimension; ++east) {
+                        states[flatSurfaceIndex(2U, east, north)].bedrockElevationMeters = 4.0f;
+                    }
+                }
+                std::uint32_t clearSouth = 0U;
+                if (!engine.uploadSurfaceStatesBlocking(states) ||
+                    !renderAndCountClear(sideOrtho, glm::vec3{0.5f, 2.0f, 250.0f}, glm::vec3{0.5f, 2.0f, 256.0f}, 0U, kSize, clearSouth) ||
+                    clearSouth > 0U) {
+                    std::fprintf(stderr, "[test-gpu] FAILED (#88 side-on D1/D2 south clipped riser): clear=%u\n", clearSouth);
+                    allClear = false;
+                }
+            }
+
+            // Case 5: Reverse fine > coarse step (+6 m on D0 exceeding D0 sealDrop=2 m) overlooking lower D1 at x = 64 m.
+            if (allClear) {
+                auto states = baseStates;
+                for (std::size_t idx = 0U; idx < engine::gpu::gpuSurfaceCellsPerDomain; ++idx) {
+                    states[idx].bedrockElevationMeters = 6.0f;
+                }
+                std::uint32_t clearFineStep = 0U;
+                if (!engine.uploadSurfaceStatesBlocking(states) ||
+                    !renderAndCountClear(sideOrtho, glm::vec3{70.0f, 3.0f, -0.5f}, glm::vec3{64.0f, 3.0f, -0.5f}, 0U, kSize, clearFineStep) ||
+                    clearFineStep > 0U) {
+                    std::fprintf(stderr, "[test-gpu] FAILED (#88 side-on D0/D1 fine>coarse +6m riser): clear=%u\n", clearFineStep);
+                    allClear = false;
+                }
+            }
         }
     }
 
