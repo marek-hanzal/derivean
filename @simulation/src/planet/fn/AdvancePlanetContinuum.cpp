@@ -1,4 +1,4 @@
-// Cohesive material-agnostic conservative SCVT continuum solver with phase-aware hydrostatic reconstruction & interior heat coupling (529 lines).
+// Cohesive material-agnostic conservative SCVT continuum solver with phase-aware hydrostatic reconstruction & 2-layer interior heat coupling (599 lines).
 #include "planet/fn/AdvancePlanetContinuum.hpp"
 
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
@@ -68,19 +68,33 @@ void executeSingleContinuumSubstep(
     if (state.scratchMantleFluxAccumulator.size() < cellCount) {
         state.scratchMantleFluxAccumulator.resize(cellCount, 0.0);
     }
+    if (state.scratchLowerMantleFluxAccumulator.size() < cellCount) {
+        state.scratchLowerMantleFluxAccumulator.resize(cellCount, 0.0);
+    }
+    if (state.scratchBroadMantleFluxAccumulator.size() < cellCount) {
+        state.scratchBroadMantleFluxAccumulator.resize(cellCount, 0.0);
+    }
     std::fill(state.scratchMantleFluxAccumulator.begin(), state.scratchMantleFluxAccumulator.end(), 0.0);
+    std::fill(state.scratchLowerMantleFluxAccumulator.begin(), state.scratchLowerMantleFluxAccumulator.end(), 0.0);
+    std::fill(state.scratchBroadMantleFluxAccumulator.begin(), state.scratchBroadMantleFluxAccumulator.end(), 0.0);
+    const auto& interiorEdgeConfig = configuration.interiorConfiguration;
+    const bool twoLayerMantleActive =
+        interior::isTwoLayerMantleConvectionActive(interiorEdgeConfig) &&
+        state.mantleTemperatureDeltaKelvin.size() >= cellCount &&
+        state.lowerMantleTemperatureDeltaKelvin.size() >= cellCount &&
+        state.broadUpperMantleDeltaKelvin.size() >= cellCount;
     const bool applyLateralMantleDiffusion =
-        configuration.interiorConfiguration.enableInteriorGeothermalHeat &&
-        configuration.interiorConfiguration.enableMantleConvectionAndPlumes &&
-        (configuration.interiorConfiguration.mantleLateralConvectiveDiffusivitySquareMetersPerSecond > 0.0 ||
-         configuration.interiorConfiguration.mantleConvectiveReturnDiffusivitySquareMetersPerSecond > 0.0) &&
-        state.mantleTemperatureDeltaKelvin.size() >= cellCount;
-    const double* mantleDeltas = applyLateralMantleDiffusion ? state.mantleTemperatureDeltaKelvin.data() : nullptr;
-    const double* mantleConvectivePotentials =
-        (applyLateralMantleDiffusion && state.mantleConvectivePotentialKelvin.size() >= cellCount)
-            ? state.mantleConvectivePotentialKelvin.data()
-            : nullptr;
+        twoLayerMantleActive &&
+        (interiorEdgeConfig.upperMantleLateralDiffusivitySquareMetersPerSecond > 0.0 ||
+         interiorEdgeConfig.lowerMantleLateralDiffusivitySquareMetersPerSecond > 0.0 ||
+         interiorEdgeConfig.broadInhibitionDiffusivitySquareMetersPerSecond > 0.0);
+    const double* upperMantleDeltas = applyLateralMantleDiffusion ? state.mantleTemperatureDeltaKelvin.data() : nullptr;
+    const double* lowerMantleDeltas =
+        applyLateralMantleDiffusion ? state.lowerMantleTemperatureDeltaKelvin.data() : nullptr;
+    const double* broadMantleDeltas = applyLateralMantleDiffusion ? state.broadUpperMantleDeltaKelvin.data() : nullptr;
     double* mantleFluxAccumulator = state.scratchMantleFluxAccumulator.data();
+    double* lowerMantleFluxAccumulator = state.scratchLowerMantleFluxAccumulator.data();
+    double* broadMantleFluxAccumulator = state.scratchBroadMantleFluxAccumulator.data();
 
     const double* depths = state.fluidDepthMeters.data();
     const double* bedrockElevations = state.bedrockElevationMeters.data();
@@ -100,25 +114,45 @@ void executeSingleContinuumSubstep(
         const std::uint32_t firstIndex = edge.firstCellIndex;
         const std::uint32_t secondIndex = edge.secondCellIndex;
 
-        // Slice 4.2: Conservative lateral mantle heat transport runs even beneath solidified surface crust.
+        // Slice 4.2b: Conservative passive lateral diffusion across upper, lower, and broad-inhibition mantle layers.
         if (applyLateralMantleDiffusion) {
             const double minIncidentArea = std::min(
                 grid.cellAreasSquareMeters[firstIndex],
                 grid.cellAreasSquareMeters[secondIndex]
             );
-            const double mantleHeatFlux = interior::computeLateralMantleEdgeHeatFlux(
-                configuration.interiorConfiguration,
-                mantleDeltas[firstIndex],
-                mantleDeltas[secondIndex],
-                mantleConvectivePotentials != nullptr ? mantleConvectivePotentials[firstIndex] : 0.0,
-                mantleConvectivePotentials != nullptr ? mantleConvectivePotentials[secondIndex] : 0.0,
+            const double upperFlux = interior::computePassiveMantleEdgeDiffusiveFlux(
+                interiorEdgeConfig.upperMantleLateralDiffusivitySquareMetersPerSecond,
+                upperMantleDeltas[firstIndex],
+                upperMantleDeltas[secondIndex],
                 edge.edgeLengthMeters,
                 edge.centerDistanceMeters,
                 minIncidentArea,
                 substepDeltaSeconds
             );
-            mantleFluxAccumulator[firstIndex] -= mantleHeatFlux;
-            mantleFluxAccumulator[secondIndex] += mantleHeatFlux;
+            const double lowerFlux = interior::computePassiveMantleEdgeDiffusiveFlux(
+                interiorEdgeConfig.lowerMantleLateralDiffusivitySquareMetersPerSecond,
+                lowerMantleDeltas[firstIndex],
+                lowerMantleDeltas[secondIndex],
+                edge.edgeLengthMeters,
+                edge.centerDistanceMeters,
+                minIncidentArea,
+                substepDeltaSeconds
+            );
+            const double broadFlux = interior::computePassiveMantleEdgeDiffusiveFlux(
+                interiorEdgeConfig.broadInhibitionDiffusivitySquareMetersPerSecond,
+                broadMantleDeltas[firstIndex],
+                broadMantleDeltas[secondIndex],
+                edge.edgeLengthMeters,
+                edge.centerDistanceMeters,
+                minIncidentArea,
+                substepDeltaSeconds
+            );
+            mantleFluxAccumulator[firstIndex] -= upperFlux;
+            mantleFluxAccumulator[secondIndex] += upperFlux;
+            lowerMantleFluxAccumulator[firstIndex] -= lowerFlux;
+            lowerMantleFluxAccumulator[secondIndex] += lowerFlux;
+            broadMantleFluxAccumulator[firstIndex] -= broadFlux;
+            broadMantleFluxAccumulator[secondIndex] += broadFlux;
         }
 
         const double firstDepth = std::max(depths[firstIndex], kMinimumSafeDepthMeters);
@@ -264,6 +298,12 @@ void executeSingleContinuumSubstep(
     if (state.mantleTemperatureDeltaKelvin.size() < cellCount) {
         state.mantleTemperatureDeltaKelvin.resize(cellCount, 0.0);
     }
+    if (state.lowerMantleTemperatureDeltaKelvin.size() < cellCount) {
+        state.lowerMantleTemperatureDeltaKelvin.resize(cellCount, 0.0);
+    }
+    if (state.broadUpperMantleDeltaKelvin.size() < cellCount) {
+        state.broadUpperMantleDeltaKelvin.resize(cellCount, 0.0);
+    }
     if (state.crustThicknessMeters.size() < cellCount) {
         state.crustThicknessMeters.resize(cellCount, 0.0);
     }
@@ -333,12 +373,30 @@ void executeSingleContinuumSubstep(
             state.incomingShortwaveFluxWattsPerSquareMeter[cellIndex] = 0.0;
         }
 
-        // Slice 4.1: Coupled deep mantle reservoir, 4-isotope radiogenic heating, conductive/convective geothermal
-        // heat flux, and Stefan crustal growth before mandatory final phase equilibration.
+        // Slice 4.1 + 4.2b: 2-layer emergent Rayleigh-Benard mantle convection, 4-isotope radiogenic heating,
+        // conductive/heat-pipe geothermal flux, and Stefan crustal growth before mandatory final phase equilibration.
         if (applyInteriorGeothermal) {
-            const double diffusedMantleDeltaKelvin =
+            double upperMantleDeltaKelvin =
                 state.mantleTemperatureDeltaKelvin[cellIndex] +
                 (applyLateralMantleDiffusion ? (substepDeltaSeconds * mantleFluxAccumulator[cellIndex] * inverseArea) : 0.0);
+            double lowerMantleDeltaKelvin =
+                state.lowerMantleTemperatureDeltaKelvin[cellIndex] +
+                (applyLateralMantleDiffusion ? (substepDeltaSeconds * lowerMantleFluxAccumulator[cellIndex] * inverseArea) : 0.0);
+            double broadMantleDeltaKelvin =
+                state.broadUpperMantleDeltaKelvin[cellIndex] +
+                (applyLateralMantleDiffusion ? (substepDeltaSeconds * broadMantleFluxAccumulator[cellIndex] * inverseArea) : 0.0);
+            if (twoLayerMantleActive) {
+                broadMantleDeltaKelvin = interior::advanceBroadInhibitionRelaxationKelvin(
+                    interiorConfig, broadMantleDeltaKelvin, upperMantleDeltaKelvin, substepDeltaSeconds
+                );
+                interior::advanceTwoLayerRayleighBenardVerticalExchange(
+                    interiorConfig,
+                    upperMantleDeltaKelvin,
+                    lowerMantleDeltaKelvin,
+                    broadMantleDeltaKelvin,
+                    substepDeltaSeconds
+                );
+            }
             const material::PhaseEquilibriumState preGeothermalEquilibrium =
                 material::equilibratePhaseFromEnthalpy(cooledSpecificEnthalpy, state.primaryFluidMaterial);
             const interior::InteriorThermalStepResult interiorStep = interior::advanceCellInteriorThermalExchange(
@@ -348,7 +406,7 @@ void executeSingleContinuumSubstep(
                 cooledSpecificEnthalpy,
                 preGeothermalEquilibrium.temperatureKelvin,
                 preGeothermalEquilibrium.solidFraction,
-                diffusedMantleDeltaKelvin,
+                upperMantleDeltaKelvin,
                 state.crustThicknessMeters[cellIndex],
                 substepRadiogenicMantleDeltaKelvin,
                 minimumSpecificEnthalpy,
@@ -358,6 +416,11 @@ void executeSingleContinuumSubstep(
             cooledSpecificEnthalpy = interiorStep.updatedSurfaceSpecificEnthalpyEquivalentKelvin;
             updatedDepthEnthalpy = updatedDepth * cooledSpecificEnthalpy;
             state.mantleTemperatureDeltaKelvin[cellIndex] = interiorStep.updatedMantleTemperatureDeltaKelvin;
+            if (twoLayerMantleActive) {
+                state.lowerMantleTemperatureDeltaKelvin[cellIndex] =
+                    lowerMantleDeltaKelvin + interiorStep.radiogenicMantleDeltaTemperatureKelvin;
+                state.broadUpperMantleDeltaKelvin[cellIndex] = broadMantleDeltaKelvin;
+            }
             state.crustThicknessMeters[cellIndex] = interiorStep.updatedCrustThicknessMeters;
             state.basalGeothermalFluxWattsPerSquareMeter[cellIndex] = interiorStep.basalGeothermalFluxWattsPerSquareMeter;
             state.cumulativeRadiogenicMantleDeltaKelvin[cellIndex] += interiorStep.radiogenicMantleDeltaTemperatureKelvin;

@@ -5,6 +5,7 @@
 #include "gpu/type/GpuPlanetCellTopology.hpp"
 #include "gpu/type/GpuPlanetEdgeGeometry.hpp"
 #include "gpu/type/GpuPlanetGlobeVertex.hpp"
+#include "gpu/type/GpuPlanetMantleLayerState.hpp"
 #include "gpu/type/GpuSurfaceCellState.hpp"
 #include "planet/type/PlanetConfiguration.hpp"
 #include "planet/type/PlanetState.hpp"
@@ -34,6 +35,10 @@ std::vector<GpuPlanetCellTopology> buildGpuPlanetCellTopology(
 );
 
 std::vector<GpuPlanetCellState> buildGpuPlanetInitialCellStates(
+    const simulation::planet::PlanetState& planetState
+);
+
+std::vector<GpuPlanetMantleLayerState> buildGpuPlanetInitialMantleLayerStates(
     const simulation::planet::PlanetState& planetState
 );
 

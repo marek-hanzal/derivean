@@ -1,7 +1,7 @@
 #pragma once
-// Cohesive Slice 4.1 + 4.2 deep interior mantle reservoir, 4-isotope radiogenic heating, buoyant plumes/heat-pipe,
-// lateral SCVT convective return flow & diffusion, and continuous Stefan growth/erosion in 48-bit double-single precision (352 lines).
-// References: Turcotte & Schubert (2014); Korenaga (2008); Dye (2012); Morgan (1971); Sleep (1990); Schubert et al. (2001); Moore & Webb (2013); Corless & Jeffrey (2002).
+// Cohesive Slice 4.1 + 4.2b deep interior mantle reservoir, 4-isotope radiogenic heating, 2-layer emergent Rayleigh-Benard
+// convection & Turing lateral inhibition, heat-pipe, and continuous Stefan growth/erosion in 48-bit double-single precision (441 lines).
+// References: Turcotte & Schubert (2014); Korenaga (2008); Dye (2012); Chandrasekhar (1961); Turing (1952); Sleep (1990); Schubert et al. (2001); Moore & Webb (2013); Corless & Jeffrey (2002).
 #include "simulation/PhaseEquilibriumCommon.slang"
 
 float computeOneMinusExpMinusXGpu(float x) {
@@ -31,10 +31,10 @@ float solveWrightOmegaGpu(float r) {
 }
 
 float computeEffectiveBoundaryLayerThicknessGpu(
-    float4 reservoirParameters,
     float4 crustParameters,
     float4 convectionParameters,
     float4 plumeParameters,
+    float4 twoLayerParameters,
     float mantleTemperatureKelvin
 ) {
     const float baseThickness = max(crustParameters.y, 1.0);
@@ -44,7 +44,8 @@ float computeEffectiveBoundaryLayerThicknessGpu(
     if (!enablePlumes || thinningSensitivity <= 0.0) {
         return baseThickness;
     }
-    const float anomalyKelvin = mantleTemperatureKelvin - reservoirParameters.x;
+    const float referenceTemperatureKelvin = twoLayerParameters.y;
+    const float anomalyKelvin = mantleTemperatureKelvin - referenceTemperatureKelvin;
     const float exponent = clamp(-thinningSensitivity * (anomalyKelvin / 500.0), -3.5, 2.0);
     return clamp(baseThickness * exp(exponent), 1.0, baseThickness * 8.0);
 }
@@ -67,63 +68,101 @@ float computePlumeHeatPipeConductanceGpu(
     }
     const float normalizedThickness = max(0.0, crustThicknessMeters) / 500.0;
     const float lithosphereTransmission = 1.0 / (1.0 + normalizedThickness * normalizedThickness);
-    const float normalizedExcess = excessAboveThreshold / 200.0;
+    const float normalizedExcess = excessAboveThreshold / 150.0;
     return referenceConductance * normalizedExcess * normalizedExcess * lithosphereTransmission;
 }
 
-float computeLateralMantleEdgeHeatFluxGpu(
-    float lateralDiffusivity,
-    float convectiveReturnDiffusivity,
-    float initialMantlePotentialTemperatureKelvin,
-    float crustSolidusTemperatureKelvin,
-    float firstMantleDelta,
-    float secondMantleDelta,
-    float firstConvectivePotential,
-    float secondConvectivePotential,
+float computePassiveMantleEdgeDiffusiveFluxGpu(
+    float diffusivitySquareMetersPerSecond,
+    float firstScalarKelvin,
+    float secondScalarKelvin,
     float edgeLengthMeters,
     float centerDistanceMeters,
     float minimumIncidentAreaSquareMeters,
     float deltaSeconds
 ) {
-    const float thermalDiffusivity = max(0.0, lateralDiffusivity);
-    const float returnDiffusivity = max(0.0, convectiveReturnDiffusivity);
-    const float totalDiffusivity = thermalDiffusivity + returnDiffusivity;
-    if (totalDiffusivity <= 0.0 || edgeLengthMeters <= 0.0 || centerDistanceMeters <= 0.0 || deltaSeconds <= 0.0) {
+    if (diffusivitySquareMetersPerSecond <= 0.0 ||
+        edgeLengthMeters <= 0.0 || centerDistanceMeters <= 0.0 || deltaSeconds <= 0.0) {
         return 0.0;
     }
     const float geometricFactor = edgeLengthMeters / max(centerDistanceMeters, 1.0);
-    float stabilityScale = 1.0;
+    float effectiveDiffusivity = diffusivitySquareMetersPerSecond;
     if (minimumIncidentAreaSquareMeters > 0.0) {
         const float maxStableDiffusivity =
             (0.18 * minimumIncidentAreaSquareMeters) / max(6.0 * geometricFactor * deltaSeconds, 1.0e-12);
-        if (totalDiffusivity > maxStableDiffusivity) {
-            stabilityScale = maxStableDiffusivity / totalDiffusivity;
-        }
+        effectiveDiffusivity = min(effectiveDiffusivity, maxStableDiffusivity);
     }
-    const float effectiveThermalDiffusivity = thermalDiffusivity * stabilityScale;
-    const float effectiveReturnDiffusivity = returnDiffusivity * stabilityScale;
+    return geometricFactor * effectiveDiffusivity * (firstScalarKelvin - secondScalarKelvin);
+}
 
-    const float meanEdgeMantleTemperature =
-        initialMantlePotentialTemperatureKelvin + 0.5 * (firstMantleDelta + secondMantleDelta);
-    const float superSolidusSpan = max(initialMantlePotentialTemperatureKelvin - crustSolidusTemperatureKelvin, 1.0);
-    const float vigorScale = clamp(
-        (meanEdgeMantleTemperature - crustSolidusTemperatureKelvin) / superSolidusSpan,
-        0.0,
-        1.0
-    );
-    const float thermalGradient = firstMantleDelta - secondMantleDelta;
-    const float ambientGradient =
-        (firstMantleDelta - vigorScale * firstConvectivePotential) -
-        (secondMantleDelta - vigorScale * secondConvectivePotential);
-    return geometricFactor *
-           (effectiveThermalDiffusivity * thermalGradient + effectiveReturnDiffusivity * ambientGradient);
+float advanceBroadInhibitionRelaxationGpu(
+    float4 twoLayerParameters,
+    float4 rayleighBenardParameters,
+    float broadUpperMantleDeltaKelvin,
+    float upperMantleDeltaKelvin,
+    float deltaSeconds
+) {
+    const float broadDiffusivity = twoLayerParameters.w;
+    const float broadLengthMeters = rayleighBenardParameters.x;
+    if (deltaSeconds <= 0.0 || broadDiffusivity <= 0.0 || broadLengthMeters <= 0.0) {
+        return broadUpperMantleDeltaKelvin;
+    }
+    const float safeLength = max(broadLengthMeters, 1.0);
+    const float inverseTau = broadDiffusivity / (safeLength * safeLength);
+    const float relaxationFactor = computeOneMinusExpMinusXGpu(inverseTau * deltaSeconds);
+    return broadUpperMantleDeltaKelvin + relaxationFactor * (upperMantleDeltaKelvin - broadUpperMantleDeltaKelvin);
+}
+
+void advanceTwoLayerRayleighBenardVerticalExchangeGpu(
+    float4 reservoirParameters,
+    float4 twoLayerParameters,
+    float4 rayleighBenardParameters,
+    float broadUpperMantleDeltaKelvin,
+    float deltaSeconds,
+    inout float upperMantleDeltaHigh,
+    inout float upperMantleDeltaLow,
+    inout float lowerMantleDeltaHigh,
+    inout float lowerMantleDeltaLow
+) {
+    const float totalHeatCapacity = reservoirParameters.z;
+    const float upperFraction = clamp(twoLayerParameters.x, 0.01, 0.99);
+    const float lowerFraction = 1.0 - upperFraction;
+    const float plumeConductanceRef = rayleighBenardParameters.z;
+    const float plumeConductanceMax = max(rayleighBenardParameters.w, 0.0);
+    if (deltaSeconds <= 0.0 || totalHeatCapacity <= 0.0 || plumeConductanceRef <= 0.0) {
+        return;
+    }
+    const float upperDelta = upperMantleDeltaHigh + upperMantleDeltaLow;
+    const float lowerDelta = lowerMantleDeltaHigh + lowerMantleDeltaLow;
+    const float verticalDeltaT = lowerDelta - upperDelta;
+    const float supercriticalExcess = (upperDelta - broadUpperMantleDeltaKelvin) - rayleighBenardParameters.y;
+    if (verticalDeltaT <= 0.0 || supercriticalExcess <= 0.0) {
+        return;
+    }
+    const float normalizedExcess = supercriticalExcess / 15.0;
+    const float conduitConductance = min(plumeConductanceRef * normalizedExcess * normalizedExcess, plumeConductanceMax);
+    if (conduitConductance <= 0.0) {
+        return;
+    }
+    const float reducedHeatCapacity = upperFraction * lowerFraction * totalHeatCapacity;
+    const float relaxationFactor =
+        computeOneMinusExpMinusXGpu((conduitConductance * deltaSeconds) / max(reducedHeatCapacity, 1.0));
+    const float exchangeDelta = verticalDeltaT * relaxationFactor;
+    const float upperIncrement = lowerFraction * exchangeDelta;
+    const float lowerDecrement = upperFraction * exchangeDelta;
+    if (upperIncrement != 0.0) {
+        addDoubleSingleFastMathSafe(upperMantleDeltaHigh, upperMantleDeltaLow, upperIncrement);
+    }
+    if (lowerDecrement != 0.0) {
+        addDoubleSingleFastMathSafe(lowerMantleDeltaHigh, lowerMantleDeltaLow, -lowerDecrement);
+    }
 }
 
 float computeRawActiveEquilibriumTotalThicknessGpu(
-    float4 reservoirParameters,
     float4 crustParameters,
     float4 convectionParameters,
     float4 plumeParameters,
+    float4 twoLayerParameters,
     float currentCrustThicknessMeters,
     float mantleTemperatureKelvin,
     float surfaceTemperatureKelvin,
@@ -131,7 +170,7 @@ float computeRawActiveEquilibriumTotalThicknessGpu(
 ) {
     const float crustConductivity = crustParameters.x;
     boundaryLayerThicknessOut = computeEffectiveBoundaryLayerThicknessGpu(
-        reservoirParameters, crustParameters, convectionParameters, plumeParameters, mantleTemperatureKelvin
+        crustParameters, convectionParameters, plumeParameters, twoLayerParameters, mantleTemperatureKelvin
     );
     const float maximumLithosphereThickness = crustParameters.w;
     const float convectiveReferenceTemperature = convectionParameters.x;
@@ -156,10 +195,10 @@ float computeRawActiveEquilibriumTotalThicknessGpu(
 }
 
 float advanceCrustThicknessGpu(
-    float4 reservoirParameters,
     float4 crustParameters,
     float4 convectionParameters,
     float4 plumeParameters,
+    float4 twoLayerParameters,
     float crustSolidusTemperatureKelvin,
     float currentCrustThicknessMeters,
     float mantleTemperatureKelvin,
@@ -190,7 +229,7 @@ float advanceCrustThicknessGpu(
 
     float boundaryLayerThickness = 1.0;
     const float rawEquilibriumTotalThickness = computeRawActiveEquilibriumTotalThicknessGpu(
-        reservoirParameters, crustParameters, convectionParameters, plumeParameters,
+        crustParameters, convectionParameters, plumeParameters, twoLayerParameters,
         clampedCrust, mantleTemperatureKelvin, surfaceTemperatureKelvin, boundaryLayerThickness
     );
     const float equilibriumThickness = clamp(
@@ -221,16 +260,60 @@ float advanceCrustThicknessGpu(
     return clampedCrust;
 }
 
+// Fast-math-safe 12-bit mantissa truncation so 12-bit x 12-bit products fit exactly in IEEE-754 FP32 (24 bits).
+float truncateFloatMantissa12Gpu(float value) {
+    return asfloat(asuint(value) & 0xFFFFF000u);
+}
+
+// Subtracts exact surface energy (surfaceDepthDeltaTheta * rho_s * c_p,s) / C_u from 48-bit (mantleDeltaHigh, Low)
+// using fast-math-safe 12x12-bit exact products so multi-kyr 2-layer GPU closure stays < 1e-11.
+void subtractFastMathSafeSurfaceEnergyFromMantleGpu(
+    float surfaceDepthDeltaTheta,
+    float volumetricHeatCapacity,
+    float4 inverseUpperHeatCapacitySplit,
+    inout float mantleDeltaHigh,
+    inout float mantleDeltaLow
+) {
+    const float sHi = truncateFloatMantissa12Gpu(surfaceDepthDeltaTheta);
+    const float sLo = surfaceDepthDeltaTheta - sHi;
+    const float vHi = truncateFloatMantissa12Gpu(volumetricHeatCapacity);
+    const float vLo = volumetricHeatCapacity - vHi;
+
+    const float e0 = sHi * vHi;
+    const float eRem = (sHi * vLo + sLo * vHi) + (sLo * vLo);
+    const float e0Hi = truncateFloatMantissa12Gpu(e0);
+    const float e0Lo = e0 - e0Hi;
+    const float eRemHi = truncateFloatMantissa12Gpu(eRem);
+    const float eRemLo = eRem - eRemHi;
+
+    const float invHi = inverseUpperHeatCapacitySplit.x;
+    const float invMid = inverseUpperHeatCapacitySplit.y;
+    const float invLow = inverseUpperHeatCapacitySplit.z;
+
+    addDoubleSingleFastMathSafe(mantleDeltaHigh, mantleDeltaLow, -e0Hi * invHi);
+    addDoubleSingleFastMathSafe(mantleDeltaHigh, mantleDeltaLow, -e0Lo * invHi);
+    addDoubleSingleFastMathSafe(mantleDeltaHigh, mantleDeltaLow, -e0Hi * invMid);
+    addDoubleSingleFastMathSafe(mantleDeltaHigh, mantleDeltaLow, -e0Lo * invMid);
+    addDoubleSingleFastMathSafe(mantleDeltaHigh, mantleDeltaLow, -e0 * invLow);
+    addDoubleSingleFastMathSafe(mantleDeltaHigh, mantleDeltaLow, -eRemHi * invHi);
+    addDoubleSingleFastMathSafe(mantleDeltaHigh, mantleDeltaLow, -eRemLo * invHi);
+    addDoubleSingleFastMathSafe(mantleDeltaHigh, mantleDeltaLow, -eRem * invMid);
+}
+
 // Applies exact energy-conserving 48-bit two-reservoir interior thermal exchange for one SCVT cell:
-//   reservoirParameters  = (initialMantleTempK, minMantleTempK, mantleArealHeatCap [J/(m^2*K)], radiogenicDeltaT [K])
+//   reservoirParameters  = (initialMantleTempK, minMantleTempK, totalMantleArealHeatCap [J/(m^2*K)], radiogenicDeltaT [K])
 //   crustParameters      = (crustConductivity, boundaryLayerMinThickness, crustDiffusivity, maxLithosphereThickness)
-//   convectionParameters = (convRefTempK, convRefFlux, convNusseltExp, flags: bit0=geothermal, bit1=crust, bit2=plumes)
-//   plumeParameters      = (heatPipeThresholdK, heatPipeRefConductance, boundaryLayerThinningSens, lateralDiffusivity)
+//   convectionParameters = (convRefTempK, convRefFlux, convNusseltExp, flags: bit0=geothermal, bit1=crust, bit2=plumes, bit3=twoLayer)
+//   plumeParameters      = (heatPipeThresholdK, heatPipeRefConductance, boundaryLayerThinningSens, upperLateralDiffusivity)
+//   twoLayerParameters   = (activeUpperHeatCapFraction, upperMantleRefTempK, lowerLateralDiffusivity, broadInhibitionDiffusivity)
+//   inverseUpperHeatCapacitySplit = (invCuHigh12, invCuMid12, invCuLow24, 0)
 void applyInteriorGeothermalExchangeGpu(
     float4 reservoirParameters,
     float4 crustParameters,
     float4 convectionParameters,
     float4 plumeParameters,
+    float4 twoLayerParameters,
+    float4 inverseUpperHeatCapacitySplit,
     float crustSolidusTemperatureKelvin,
     GpuMaterialParameters thermoMaterial,
     uint thermoMaterialIndex,
@@ -252,7 +335,8 @@ void applyInteriorGeothermalExchangeGpu(
     basalGeothermalFluxOut = 0.0;
     const uint interiorFlags = uint(convectionParameters.w + 0.5);
     const bool enableGeothermal = ((interiorFlags & 1u) != 0u);
-    const float mantleArealHeatCapacity = reservoirParameters.z;
+    const float activeUpperFraction = clamp(twoLayerParameters.x, 0.01, 1.0);
+    const float mantleArealHeatCapacity = reservoirParameters.z * activeUpperFraction;
     const float invVolHeatCap = thermoMaterial.heatCapacityAndConductivity.y;
     if (!enableGeothermal || deltaSeconds <= 0.0 || mantleArealHeatCapacity <= 0.0 || invVolHeatCap <= 0.0) {
         return;
@@ -262,7 +346,7 @@ void applyInteriorGeothermalExchangeGpu(
     const float minimumMantleTemperature = reservoirParameters.y;
     const float radiogenicDeltaKelvin = max(0.0, reservoirParameters.w);
 
-    // 1. Add precomputed exact analytical radiogenic heating symmetrically to mantle & radiogenic ledger.
+    // 1. Add precomputed exact analytical radiogenic heating symmetrically to upper mantle & radiogenic ledger.
     if (radiogenicDeltaKelvin > 0.0) {
         addDoubleSingleFastMathSafe(mantleDeltaHigh, mantleDeltaLow, radiogenicDeltaKelvin);
         addDoubleSingleFastMathSafe(cumulativeRadiogenicHigh, cumulativeRadiogenicLow, radiogenicDeltaKelvin);
@@ -292,10 +376,10 @@ void applyInteriorGeothermalExchangeGpu(
 
     const float previousCrustThickness = max(0.0, crustThicknessMeters);
     const float updatedCrustThickness = advanceCrustThicknessGpu(
-        reservoirParameters,
         crustParameters,
         convectionParameters,
         plumeParameters,
+        twoLayerParameters,
         crustSolidusTemperatureKelvin,
         previousCrustThickness,
         mantleTemperatureAfterRadiogenic,
@@ -307,7 +391,7 @@ void applyInteriorGeothermalExchangeGpu(
 
     const float midpointCrustThickness = 0.5 * (previousCrustThickness + updatedCrustThickness);
     const float boundaryLayerThickness = computeEffectiveBoundaryLayerThicknessGpu(
-        reservoirParameters, crustParameters, convectionParameters, plumeParameters, mantleTemperatureAfterRadiogenic
+        crustParameters, convectionParameters, plumeParameters, twoLayerParameters, mantleTemperatureAfterRadiogenic
     );
     const float effectiveThickness = max(midpointCrustThickness + boundaryLayerThickness, 1.0);
     const float conductiveConductance = crustParameters.x / effectiveThickness;
@@ -338,15 +422,20 @@ void applyInteriorGeothermalExchangeGpu(
         min(maxSurfaceGainJPerM2, maxMantleLossJPerM2)
     );
 
-    // 4. Symmetric 48-bit transfer: rho_s*c_p,s * delta(h*theta) + C_m * delta(T_m) == 0 identically.
+    // 4. Symmetric 48-bit transfer: rho_s*c_p,s * delta(h*theta) + C_u * delta(T_u) == 0 to < 1e-11 even under fast-math.
     const float surfaceDepthDeltaTheta = appliedExchangeJPerM2 * invVolHeatCap;
-    const float mantleDeltaFromExchange = -appliedExchangeJPerM2 / mantleArealHeatCapacity;
+    const float volumetricHeatCapacity =
+        thermoMaterial.densityAndThermodynamics.x * thermoMaterial.heatCapacityAndConductivity.x;
     if (surfaceDepthDeltaTheta != 0.0) {
         addDoubleSingleFastMathSafe(surfaceEnthalpyHigh, surfaceEnthalpyLow, surfaceDepthDeltaTheta);
         addDoubleSingleFastMathSafe(cumulativeGeothermalHigh, cumulativeGeothermalLow, surfaceDepthDeltaTheta);
-    }
-    if (mantleDeltaFromExchange != 0.0) {
-        addDoubleSingleFastMathSafe(mantleDeltaHigh, mantleDeltaLow, mantleDeltaFromExchange);
+        subtractFastMathSafeSurfaceEnergyFromMantleGpu(
+            surfaceDepthDeltaTheta,
+            volumetricHeatCapacity,
+            inverseUpperHeatCapacitySplit,
+            mantleDeltaHigh,
+            mantleDeltaLow
+        );
     }
     basalGeothermalFluxOut = appliedExchangeJPerM2 / deltaSeconds;
 }

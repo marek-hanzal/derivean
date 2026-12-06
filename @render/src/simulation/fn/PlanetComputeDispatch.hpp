@@ -1,6 +1,7 @@
 #pragma once
 
 #include "gpu/type/GpuPlanetCellState.hpp"
+#include "gpu/type/GpuPlanetMantleLayerState.hpp"
 #include "simulation/type/GpuSimulationResources.hpp"
 #include "simulation/type/RadiativeJumpUniforms.hpp"
 #include "world/type/SimulationWorldState.hpp"
@@ -37,11 +38,12 @@ void dispatchPlanetRadiativeCoolingPass(
     double jumpDeltaSeconds
 ) noexcept;
 
-// Projects a downloaded GPU planet cell snapshot onto CPU worldState with the exact captured time and step.
+// Projects a downloaded GPU planet cell & mantle-layer snapshot onto CPU worldState with the exact captured time and step.
 void applyPlanetSnapshotToWorldState(
     const GpuSimulationResources& resources,
     engine::world::SimulationWorldState& worldState,
     std::span<const engine::gpu::GpuPlanetCellState> snapshot,
+    std::span<const engine::gpu::GpuPlanetMantleLayerState> mantleLayerSnapshot,
     double capturedElapsedTimeSeconds,
     std::uint64_t capturedStepCount
 );

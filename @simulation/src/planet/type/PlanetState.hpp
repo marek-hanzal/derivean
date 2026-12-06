@@ -45,10 +45,12 @@ struct PlanetState {
     std::vector<double> incomingShortwaveFluxWattsPerSquareMeter;
     std::vector<double> cumulativeAbsorbedSolarDepthTemperature;
 
-    // Slice 4.1 + 4.2: Per-cell deep interior mantle reservoir (zero-origin delta T for exact 60 Hz & deep-time conservation),
-    // zero-mean convective upwelling potential (deep-mantle return flow), and conductive/convective lithosphere thickness + geothermal flux.
+    // Slice 4.1 + 4.2b: Per-cell 2-layer deep interior mantle reservoirs (upper asthenosphere delta T_u and
+    // deep convecting lower mantle delta T_l, both referenced to initialMantlePotentialTemperatureKelvin for
+    // exact 60 Hz & deep-time conservation), Stokes lateral-inhibition field delta T_broad, and crust/geothermal flux.
     std::vector<double> mantleTemperatureDeltaKelvin;
-    std::vector<double> mantleConvectivePotentialKelvin;
+    std::vector<double> lowerMantleTemperatureDeltaKelvin;
+    std::vector<double> broadUpperMantleDeltaKelvin;
     std::vector<double> crustThicknessMeters;
     std::vector<double> basalGeothermalFluxWattsPerSquareMeter;
     std::vector<double> cumulativeRadiogenicMantleDeltaKelvin;
@@ -66,6 +68,8 @@ struct PlanetState {
     std::vector<double> scratchMomentumFluxY;
     std::vector<double> scratchMomentumFluxZ;
     std::vector<double> scratchMantleFluxAccumulator;
+    std::vector<double> scratchLowerMantleFluxAccumulator;
+    std::vector<double> scratchBroadMantleFluxAccumulator;
 };
 
 } // namespace derivean::simulation::planet

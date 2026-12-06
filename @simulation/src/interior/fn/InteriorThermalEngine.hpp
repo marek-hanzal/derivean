@@ -6,8 +6,33 @@
 
 namespace derivean::simulation::interior {
 
-// Returns mantle areal heat capacity C_mantle = rho_m * c_p,m * H_m [J / (m^2 * K)].
+// Returns total BSE mantle areal heat capacity C_tot = rho_m * c_p,m * H_m [J / (m^2 * K)].
 double computeMantleArealHeatCapacityJoulesPerSquareMeterKelvin(
+    const PlanetInteriorConfiguration& configuration
+) noexcept;
+
+// Returns true when 2-layer Rayleigh-Benard mantle convection is active (splits C_tot into f_u and 1 - f_u).
+bool isTwoLayerMantleConvectionActive(
+    const PlanetInteriorConfiguration& configuration
+) noexcept;
+
+// Returns active upper-mantle heat capacity fraction f_u in (0, 1] (1.0 in 1-layer homogeneous mode).
+double computeActiveUpperMantleHeatCapacityFraction(
+    const PlanetInteriorConfiguration& configuration
+) noexcept;
+
+// Returns active upper-mantle areal heat capacity C_u = f_u * C_tot [J / (m^2 * K)].
+double computeActiveUpperMantleArealHeatCapacityJoulesPerSquareMeterKelvin(
+    const PlanetInteriorConfiguration& configuration
+) noexcept;
+
+// Returns initial reference temperature [K] of the upper asthenosphere (T_m0 + offset in 2-layer mode, T_m0 in 1-layer).
+double computeUpperMantleInitialReferenceTemperatureKelvin(
+    const PlanetInteriorConfiguration& configuration
+) noexcept;
+
+// Returns initial reference temperature [K] of the deep lower mantle so f_u*T_u0 + (1-f_u)*T_l0 == T_m0 identically.
+double computeLowerMantleInitialReferenceTemperatureKelvin(
     const PlanetInteriorConfiguration& configuration
 ) noexcept;
 
@@ -49,18 +74,35 @@ double computePlumeHeatPipeConductanceWattsPerSquareMeterKelvin(
     double crustThicknessMeters
 ) noexcept;
 
-// Returns antisymmetric orthogonal Voronoi-Delaunay lateral mantle heat flux [K * m^2 / s]
-// from cell 1 to cell 2 combining thermal diffusion and deep-mantle buoyant convective return flow
-// with proportional explicit stability clamping (Schubert et al. 2001; Sleep 1990).
-double computeLateralMantleEdgeHeatFlux(
-    const PlanetInteriorConfiguration& configuration,
-    double firstMantleTemperatureDeltaKelvin,
-    double secondMantleTemperatureDeltaKelvin,
-    double firstConvectivePotentialKelvin,
-    double secondConvectivePotentialKelvin,
+// Returns strictly antisymmetric orthogonal Voronoi-Delaunay passive lateral diffusive flux [K * m^2 / s]
+// from cell 1 to cell 2 with per-edge explicit stability clamping (conserves area-weighted scalar sum identically).
+double computePassiveMantleEdgeDiffusiveFlux(
+    double diffusivitySquareMetersPerSecond,
+    double firstScalarKelvin,
+    double secondScalarKelvin,
     double edgeLengthMeters,
     double centerDistanceMeters,
     double minimumIncidentCellAreaSquareMeters,
+    double deltaSeconds
+) noexcept;
+
+// Advances unconditionally-stable Helmholtz lateral-inhibition relaxation for broadUpperMantleDeltaKelvin
+// toward upperMantleDeltaKelvin over scale broadInhibitionLengthMeters (Turing 1952; Schubert et al. 2001).
+double advanceBroadInhibitionRelaxationKelvin(
+    const PlanetInteriorConfiguration& configuration,
+    double broadUpperMantleDeltaKelvin,
+    double upperMantleDeltaKelvin,
+    double deltaSeconds
+) noexcept;
+
+// Advances exact energy-conserving vertical Rayleigh-Benard Arrhenius plume conduit exchange between the
+// lower convecting mantle (1 - f_u) and upper asthenosphere (f_u) when local buoyancy exceeds the critical
+// Rayleigh threshold (Chandrasekhar 1961; Schubert et al. 2001). Guarantees f_u * dT_u + (1 - f_u) * dT_l == 0.
+void advanceTwoLayerRayleighBenardVerticalExchange(
+    const PlanetInteriorConfiguration& configuration,
+    double& upperMantleDeltaKelvin,
+    double& lowerMantleDeltaKelvin,
+    double broadUpperMantleDeltaKelvin,
     double deltaSeconds
 ) noexcept;
 

@@ -1,4 +1,4 @@
-// Cohesive RAII facade coordinating GPU planet/surface steps, canonical macro-step jumps, orbital time-warp, and epoch-synced readbacks (510 lines).
+// Cohesive RAII facade coordinating GPU planet/surface steps, canonical macro-step jumps, orbital time-warp, and epoch-synced readbacks (527 lines).
 #include "simulation/service/GpuSimulationEngine.hpp"
 
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
@@ -47,6 +47,8 @@ void applyPendingGpuResetsOnCommandBuffer(
         worldState.lastSyncedPlanetTimeSeconds = worldState.initialPlanetState.elapsedTimeSeconds;
 
         const auto resetPlanetStates = engine::gpu::buildGpuPlanetInitialCellStates(worldState.initialPlanetState);
+        const auto resetMantleLayerStates =
+            engine::gpu::buildGpuPlanetInitialMantleLayerStates(worldState.initialPlanetState);
         beginPlanetWriteOnCommandBuffer(resources, commandBuffer);
         uploadBufferWithinCommandBuffer(
             resources.gpuDevice, commandBuffer,
@@ -54,6 +56,13 @@ void applyPendingGpuResetsOnCommandBuffer(
             resources.planetUploadStagingBuffer,
             resetPlanetStates.data(),
             static_cast<std::uint32_t>(resetPlanetStates.size() * sizeof(engine::gpu::GpuPlanetCellState))
+        );
+        uploadBufferWithinCommandBuffer(
+            resources.gpuDevice, commandBuffer,
+            resources.planetMantleLayerBuffers[resources.activePlanetBufferIndex],
+            resources.planetMantleLayerUploadStagingBuffer,
+            resetMantleLayerStates.data(),
+            static_cast<std::uint32_t>(resetMantleLayerStates.size() * sizeof(engine::gpu::GpuPlanetMantleLayerState))
         );
         resources.gpuPlanetCommittedElapsedSeconds = worldState.initialPlanetState.elapsedTimeSeconds;
         resources.gpuPlanetCommittedStepCount = worldState.initialPlanetState.completedStepCount;
@@ -386,9 +395,14 @@ void GpuSimulationEngine::dispatchFrameSimulation(
     if (wantsPlanetReadback) {
         if (resources_.pendingPlanetReadbackFence == nullptr) {
             const std::uint32_t planetBytes = resources_.planetCellCount * static_cast<std::uint32_t>(sizeof(engine::gpu::GpuPlanetCellState));
+            const std::uint32_t mantleLayerBytes =
+                resources_.planetCellCount * static_cast<std::uint32_t>(sizeof(engine::gpu::GpuPlanetMantleLayerState));
             SDL_GPUBufferRegion planetSource{resources_.planetCellStateBuffers[resources_.activePlanetBufferIndex], 0U, planetBytes};
             SDL_GPUTransferBufferLocation planetDestination{resources_.planetDownloadBuffer, 0U};
             SDL_DownloadFromGPUBuffer(readbackCopyPass, &planetSource, &planetDestination);
+            SDL_GPUBufferRegion mantleLayerSource{resources_.planetMantleLayerBuffers[resources_.activePlanetBufferIndex], 0U, mantleLayerBytes};
+            SDL_GPUTransferBufferLocation mantleLayerDestination{resources_.planetMantleLayerDownloadBuffer, 0U};
+            SDL_DownloadFromGPUBuffer(readbackCopyPass, &mantleLayerSource, &mantleLayerDestination);
             resources_.lastDispatchedIncludedPlanetSnapshot = true;
             resources_.deferredPlanetReadbackRequested = false;
             resources_.lastDispatchedPlanetReadbackElapsedSeconds = resources_.gpuPlanetCommittedElapsedSeconds;
@@ -480,13 +494,21 @@ void GpuSimulationEngine::pollCompletedReadbacks(engine::world::SimulationWorldS
             if (resources_.pendingPlanetReadbackGeneration > resources_.publishedPlanetReadbackGeneration) {
                 const std::uint32_t planetBytes =
                     resources_.planetCellCount * static_cast<std::uint32_t>(sizeof(engine::gpu::GpuPlanetCellState));
+                const std::uint32_t mantleLayerBytes =
+                    resources_.planetCellCount * static_cast<std::uint32_t>(sizeof(engine::gpu::GpuPlanetMantleLayerState));
                 if (void* mappedPlanet = SDL_MapGPUTransferBuffer(resources_.gpuDevice, resources_.planetDownloadBuffer, false)) {
                     std::memcpy(resources_.planetReadbackScratch.data(), mappedPlanet, planetBytes);
                     SDL_UnmapGPUTransferBuffer(resources_.gpuDevice, resources_.planetDownloadBuffer);
+                    if (void* mappedMantleLayer = SDL_MapGPUTransferBuffer(
+                            resources_.gpuDevice, resources_.planetMantleLayerDownloadBuffer, false)) {
+                        std::memcpy(resources_.planetMantleLayerReadbackScratch.data(), mappedMantleLayer, mantleLayerBytes);
+                        SDL_UnmapGPUTransferBuffer(resources_.gpuDevice, resources_.planetMantleLayerDownloadBuffer);
+                    }
                     applyPlanetSnapshotToWorldState(
                         resources_,
                         worldState,
                         resources_.planetReadbackScratch,
+                        resources_.planetMantleLayerReadbackScratch,
                         resources_.pendingPlanetReadbackElapsedSeconds,
                         resources_.pendingPlanetReadbackStepCount
                     );

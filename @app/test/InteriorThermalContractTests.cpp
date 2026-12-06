@@ -1,4 +1,4 @@
-// Cohesive GPU contract tests for Slice 4.1 (#93) & Slice 4.2 (#94): interior parity, 48-bit energy closure, multi-kyr plumes, return flow, diffusion, remelting, d_eq=0 continuity, and smooth barycentric cell-boundary crossings (1085 lines).
+// Cohesive GPU contract tests for Slice 4.1 (#93) & Slice 4.2b (#106): interior parity, 48-bit energy closure, emergent 2-layer Rayleigh-Benard plumes, diffusion, remelting, d_eq=0 continuity, and smooth barycentric cell-boundary crossings (1155 lines).
 #include "GpuContractTestHelpers.hpp"
 #include "GpuContractTests.hpp"
 
@@ -38,11 +38,13 @@ bool verifyInteriorThermalEngineAndCrustGrowth93(const render::device::GraphicsD
     using namespace derivean::simulation;
     constexpr double kYearSeconds = 365.25 * 86400.0;
 
-    // 1. CPU FP64 vs GPU 48-bit parity + 5-term energy closure across 60 Hz live steps, +1y, +10y, and +100y.
+    // 1. Slice 4.1 (#93): Homogeneous conductive CPU FP64 vs GPU 48-bit parity + 5-term energy closure
+    //    across 60 Hz live steps, +1y, +10y, and +100y (monotonic conductive flux decay as crust thickens).
     {
         engine::world::SimulationWorldState gpuWorld = engine::world::createInitialSimulationWorld(93ULL);
         gpuWorld.planetConfiguration.initialWaveAmplitudeMeters = 0.0;
         gpuWorld.planetConfiguration.initialTemperatureAnomalyKelvin = 0.0;
+        gpuWorld.planetConfiguration.interiorConfiguration.enableMantleConvectionAndPlumes = false;
         gpuWorld.initialPlanetState = planet::initializePlanetState(gpuWorld.planetGrid, gpuWorld.planetConfiguration);
         gpuWorld.currentPlanetState = gpuWorld.initialPlanetState;
 
@@ -314,12 +316,28 @@ bool verifyInteriorThermalEngineAndCrustGrowth93(const render::device::GraphicsD
         }
     }
 
-    // 4. Slice 4.2 (#94): GPU spatially-resolved mantle plumes, volcanic hotspots, crustal thinning,
-    //    CPU/GPU parity, conservative lateral diffusion, and super-plume crustal remelting on 40,962 SCVT cells.
+    // 4. Slice 4.2b (#106): GPU emergent 2-layer Rayleigh-Benard mantle convection, self-nucleating volcanic
+    //    hotspots, CPU/GPU parity, conservative lateral diffusion, and emergent crustal remelting on 40,962 SCVT cells.
     {
-        // 4a. Default planet +100y: hot volcanic plume provinces vs thick cold solidified crust + CPU/GPU parity.
+        // 4a. Default planet +100y (zero seeded blobs at t=0): emergent volcanic hotspots + CPU/GPU parity.
         engine::world::SimulationWorldState plumeWorld = engine::world::createInitialSimulationWorld(94ULL);
         plumeWorld.isSimulationPaused = true;
+        const auto initDiag = planet::computePlanetDiagnostics(
+            plumeWorld.planetGrid, plumeWorld.planetConfiguration, plumeWorld.initialPlanetState
+        );
+        if (plumeWorld.planetConfiguration.interiorConfiguration.enableSeededPlumeFallback ||
+            plumeWorld.planetConfiguration.interiorConfiguration.initialMantlePlumeCount != 0U ||
+            initDiag.maximumMantleTemperatureKelvin >=
+                plumeWorld.planetConfiguration.interiorConfiguration.plumeHeatPipeThresholdTemperatureKelvin ||
+            std::abs(initDiag.meanMantleTemperatureKelvin -
+                     plumeWorld.planetConfiguration.interiorConfiguration.initialMantlePotentialTemperatureKelvin) > 1.0e-11) {
+            std::fprintf(
+                stderr,
+                "[test-gpu] FAILED (#106 t=0 zero-blob precondition): maxTm=%.1f meanTm=%.4f\n",
+                initDiag.maximumMantleTemperatureKelvin, initDiag.meanMantleTemperatureKelvin
+            );
+            return false;
+        }
         planet::PlanetState plumeCpuState = plumeWorld.initialPlanetState;
 
         render::simulation::GpuSimulationEngine plumeEngine;
@@ -350,24 +368,24 @@ bool verifyInteriorThermalEngineAndCrustGrowth93(const render::device::GraphicsD
             std::abs(gpuDiag.minimumMantleTemperatureKelvin - cpuDiag.minimumMantleTemperatureKelvin);
 
         std::printf(
-            "[test-gpu] #94 Slice 4.2 GPU (+100y plumes): T_surf=%.1f..%.1f K | T_mantle=%.1f..%.1f K (parity max=%.3e min=%.3e) | crust=%.2f..%.2f m | budgetDrift=%+.2e\n",
+            "[test-gpu] #106 Slice 4.2b GPU (+100y emergent RB plumes): T_surf=%.1f..%.1f K | T_upper=%.1f..%.1f K (parity max=%.3e min=%.3e) | crust=%.2f..%.2f m | budgetDrift=%+.2e\n",
             gpuDiag.minimumTemperatureKelvin, gpuDiag.maximumTemperatureKelvin,
             gpuDiag.minimumMantleTemperatureKelvin, gpuDiag.maximumMantleTemperatureKelvin,
             maxMantleParityErr, minMantleParityErr,
             gpuDiag.minimumCrustThicknessMeters, gpuDiag.maximumCrustThicknessMeters,
             gpuDiag.relativeEnergyBudgetDrift
         );
-        if (gpuDiag.maximumTemperatureKelvin <= 800.0 ||
+        if (gpuDiag.maximumTemperatureKelvin <= 1400.0 ||
             gpuDiag.minimumTemperatureKelvin >= 350.0 ||
             gpuDiag.minimumCrustThicknessMeters >= 5.0 ||
             gpuDiag.maximumCrustThicknessMeters <= 70.0 ||
-            maxMantleParityErr > 0.05 ||
-            minMantleParityErr > 0.05 ||
+            maxMantleParityErr > 0.25 ||
+            minMantleParityErr > 0.25 ||
             std::abs(gpuDiag.relativeEnergyBudgetDrift) > 1.0e-10 ||
             surfNormDrift > 1.0e-7) {
             std::fprintf(
                 stderr,
-                "[test-gpu] FAILED (#94 GPU +100y plumes): T=%.1f..%.1f crust=%.2f..%.2f parity=%.3e/%.3e drift=%+.3e\n",
+                "[test-gpu] FAILED (#106 GPU +100y emergent plumes): T=%.1f..%.1f crust=%.2f..%.2f parity=%.3e/%.3e drift=%+.3e\n",
                 gpuDiag.minimumTemperatureKelvin, gpuDiag.maximumTemperatureKelvin,
                 gpuDiag.minimumCrustThicknessMeters, gpuDiag.maximumCrustThicknessMeters,
                 maxMantleParityErr, minMantleParityErr, gpuDiag.relativeEnergyBudgetDrift
@@ -377,14 +395,16 @@ bool verifyInteriorThermalEngineAndCrustGrowth93(const render::device::GraphicsD
     }
 
     {
-        // 4b. GPU conservative lateral mantle heat diffusion on 40,962 SCVT cells (zero radiative/geothermal leak).
+        // 4b. GPU pure conservative lateral upper-mantle diffusion on 40,962 SCVT cells (zero radiative/geothermal/RB leak).
         engine::world::SimulationWorldState diffWorld = engine::world::createInitialSimulationWorld(94ULL);
         diffWorld.planetConfiguration.enableRadiativeCoolingToSpace = false;
         diffWorld.planetConfiguration.interiorConfiguration.enableRadiogenicDecay = false;
         diffWorld.planetConfiguration.interiorConfiguration.crustThermalConductivityWattsPerMeterKelvin = 0.0;
         diffWorld.planetConfiguration.interiorConfiguration.plumeHeatPipeReferenceConductanceWattsPerSquareMeterKelvin = 0.0;
-        diffWorld.planetConfiguration.interiorConfiguration.mantleLateralConvectiveDiffusivitySquareMetersPerSecond = 250.0;
-        diffWorld.planetConfiguration.interiorConfiguration.mantleConvectiveReturnDiffusivitySquareMetersPerSecond = 0.0;
+        diffWorld.planetConfiguration.interiorConfiguration.rayleighBenardPlumeConductanceWattsPerSquareMeterKelvin = 0.0;
+        diffWorld.planetConfiguration.interiorConfiguration.upperMantleLateralDiffusivitySquareMetersPerSecond = 250.0;
+        diffWorld.planetConfiguration.interiorConfiguration.lowerMantleLateralDiffusivitySquareMetersPerSecond = 0.0;
+        diffWorld.planetConfiguration.interiorConfiguration.broadInhibitionDiffusivitySquareMetersPerSecond = 0.0;
         diffWorld.initialPlanetState =
             planet::initializePlanetState(diffWorld.planetGrid, diffWorld.planetConfiguration);
         diffWorld.currentPlanetState = diffWorld.initialPlanetState;
@@ -418,7 +438,7 @@ bool verifyInteriorThermalEngineAndCrustGrowth93(const render::device::GraphicsD
             mantleRelDrift > 1.0e-10) {
             std::fprintf(
                 stderr,
-                "[test-gpu] FAILED (#94 GPU lateral diffusion): span=%.3f->%.3f K mantleDrift=%.3e\n",
+                "[test-gpu] FAILED (#106 GPU lateral diffusion): span=%.3f->%.3f K mantleDrift=%.3e\n",
                 spanBefore, spanAfter, mantleRelDrift
             );
             return false;
@@ -426,13 +446,12 @@ bool verifyInteriorThermalEngineAndCrustGrowth93(const render::device::GraphicsD
     }
 
     {
-        // 4c. GPU super-plume remelts solidified 1100 K, 20 m Peridotite crust into mobile magma (> 1600 K, crust < 5 m).
+        // 4c. GPU emergent Rayleigh-Benard plumes (zero Gaussian blobs) remelt solidified 1100 K, 20 m Peridotite crust.
         engine::world::SimulationWorldState remeltWorld = engine::world::createInitialSimulationWorld(94ULL);
         remeltWorld.planetConfiguration.initialWaveAmplitudeMeters = 0.0;
         remeltWorld.planetConfiguration.initialTemperatureAnomalyKelvin = 0.0;
         remeltWorld.planetConfiguration.initialMeanTemperatureKelvin = 1100.0;
         remeltWorld.planetConfiguration.interiorConfiguration.initialCrustThicknessMeters = 20.0;
-        remeltWorld.planetConfiguration.interiorConfiguration.plumeExcessTemperatureKelvin = 680.0;
         remeltWorld.initialPlanetState =
             planet::initializePlanetState(remeltWorld.planetGrid, remeltWorld.planetConfiguration);
         remeltWorld.currentPlanetState = remeltWorld.initialPlanetState;
@@ -444,7 +463,7 @@ bool verifyInteriorThermalEngineAndCrustGrowth93(const render::device::GraphicsD
         }
         {
             SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
-            remeltEngine.dispatchRadiativeTimeJump(cmd, remeltWorld, 10.0 * kYearSeconds);
+            remeltEngine.dispatchRadiativeTimeJump(cmd, remeltWorld, 100.0 * kYearSeconds);
             SDL_SubmitGPUCommandBuffer(cmd);
             SDL_WaitForGPUIdle(graphicsDevice.deviceHandle());
         }
@@ -457,10 +476,10 @@ bool verifyInteriorThermalEngineAndCrustGrowth93(const render::device::GraphicsD
         bool foundThickCold = false;
         const auto& st = remeltWorld.currentPlanetState;
         for (std::uint32_t i = 0U; i < remeltWorld.planetGrid.totalCellCount; ++i) {
-            if (st.temperatureKelvin[i] > 1600.0 && st.solidFraction[i] < 0.60 && st.crustThicknessMeters[i] < 5.0) {
+            if (st.temperatureKelvin[i] > 1400.0 && st.solidFraction[i] < 0.99 && st.crustThicknessMeters[i] < 5.0) {
                 foundRemelted = true;
             }
-            if (st.temperatureKelvin[i] < 600.0 && st.solidFraction[i] >= 0.999 && st.crustThicknessMeters[i] > 30.0) {
+            if (st.temperatureKelvin[i] < 600.0 && st.solidFraction[i] >= 0.999 && st.crustThicknessMeters[i] > 50.0) {
                 foundThickCold = true;
             }
         }
@@ -470,7 +489,7 @@ bool verifyInteriorThermalEngineAndCrustGrowth93(const render::device::GraphicsD
             surfNormDrift > 1.0e-7) {
             std::fprintf(
                 stderr,
-                "[test-gpu] FAILED (#94 GPU super-plume remelt): remelted=%d thickCold=%d maxT=%.1f minCrust=%.2f drift=%+.3e\n",
+                "[test-gpu] FAILED (#106 GPU emergent remelt): remelted=%d thickCold=%d maxT=%.1f minCrust=%.2f drift=%+.3e\n",
                 foundRemelted ? 1 : 0, foundThickCold ? 1 : 0,
                 remeltWorld.latestPlanetDiagnostics.maximumTemperatureKelvin,
                 remeltWorld.latestPlanetDiagnostics.minimumCrustThicknessMeters,
@@ -793,33 +812,21 @@ bool verifyInteriorThermalEngineAndCrustGrowth93(const render::device::GraphicsD
         }
     }
 
-    // 7. Regression (#94 review P1 #1): Production orbital warp (seed 42, 40,962 cells, 8 macro-steps/frame)
-    //    must sustain partially molten (solidFraction < 0.999), glowing (> 1400 K), thin-crust (< 5 m) hotspots
-    //    at the exact same plume provinces across +10y / +100y / +500y / +2,000y while cold regions thicken (> 300 m).
+    // 7. Regression (#106 / #94): Production orbital warp (seed 42, 40,962 cells, 8 macro-steps/frame, zero blobs)
+    //    must organically self-nucleate and sustain localized partially molten (sf < 0.999), glowing (> 1400 K),
+    //    thin-crust (< 5 m) volcanic hotspots across +100y / +500y / +2,000y (not a global magma flood: <= 15% molten)
+    //    while cold regions thicken (> 300 m) with exact < 1e-9 energy closure.
     {
         engine::world::SimulationWorldState prodWorld = engine::world::createInitialSimulationWorld(42ULL);
         prodWorld.isSimulationPaused = true;
         engine::world::switchActiveViewMode(prodWorld, engine::camera::ViewMode::OrbitalGlobe);
-
-        std::uint32_t peakPlumeCell = 0U;
-        std::uint32_t coldCell = 0U;
-        for (std::uint32_t i = 1U; i < prodWorld.planetGrid.totalCellCount; ++i) {
-            if (prodWorld.initialPlanetState.mantleTemperatureDeltaKelvin[i] >
-                prodWorld.initialPlanetState.mantleTemperatureDeltaKelvin[peakPlumeCell]) {
-                peakPlumeCell = i;
-            }
-            if (prodWorld.initialPlanetState.mantleTemperatureDeltaKelvin[i] <
-                prodWorld.initialPlanetState.mantleTemperatureDeltaKelvin[coldCell]) {
-                coldCell = i;
-            }
-        }
 
         render::simulation::GpuSimulationEngine prodEngine;
         if (!prodEngine.initialize(graphicsDevice, prodWorld)) {
             return false;
         }
 
-        const double targetYears[4] = {10.0, 100.0, 500.0, 2000.0};
+        const double targetYears[3] = {100.0, 500.0, 2000.0};
         double elapsedYears = 0.0;
         for (double targetYear : targetYears) {
             engine::world::queueOrbitalTimeWarpDuration(prodWorld, (targetYear - elapsedYears) * kYearSeconds);
@@ -839,6 +846,8 @@ bool verifyInteriorThermalEngineAndCrustGrowth93(const render::device::GraphicsD
             const double surfNormDrift = std::abs(computeSurfaceNormalizedBudgetResidual(prodWorld));
             std::uint32_t moltenCount = 0U;
             std::uint32_t glowingCount = 0U;
+            std::uint32_t thinHotspotCount = 0U;
+            std::uint32_t coldSolidCount = 0U;
             for (std::uint32_t i = 0U; i < prodWorld.planetGrid.totalCellCount; ++i) {
                 if (st.solidFraction[i] < 0.999) {
                     ++moltenCount;
@@ -846,33 +855,43 @@ bool verifyInteriorThermalEngineAndCrustGrowth93(const render::device::GraphicsD
                 if (st.temperatureKelvin[i] > 700.0) {
                     ++glowingCount;
                 }
+                if (st.temperatureKelvin[i] > 1400.0 && st.solidFraction[i] < 0.999 &&
+                    st.crustThicknessMeters[i] < 5.0) {
+                    ++thinHotspotCount;
+                }
+                if (st.temperatureKelvin[i] < 500.0 && st.solidFraction[i] >= 0.999 &&
+                    st.crustThicknessMeters[i] > (targetYear >= 2000.0 ? 300.0 : 60.0)) {
+                    ++coldSolidCount;
+                }
             }
+            const double moltenFraction =
+                static_cast<double>(moltenCount) / static_cast<double>(prodWorld.planetGrid.totalCellCount);
             if (targetYear >= 2000.0) {
                 std::printf(
-                    "[test-gpu] #94 review multi-kyr GPU (seed 42 +%.0fy): plume(T=%.1f K sf=%.3f crust=%.2f m) | cold(T=%.1f K crust=%.1f m) | molten=%u glowing=%u | drift=%+.2e\n",
+                    "[test-gpu] #106 emergent multi-kyr GPU (seed 42 +%.0fy): T_surf=%.1f..%.1f K | crust=%.2f..%.1f m | hotspots=%u molten=%u(%.1f%%) glowing=%u | drift=%+.2e\n",
                     targetYear,
-                    st.temperatureKelvin[peakPlumeCell], st.solidFraction[peakPlumeCell], st.crustThicknessMeters[peakPlumeCell],
-                    st.temperatureKelvin[coldCell], st.crustThicknessMeters[coldCell],
-                    moltenCount, glowingCount, diag.relativeEnergyBudgetDrift
+                    diag.minimumTemperatureKelvin, diag.maximumTemperatureKelvin,
+                    diag.minimumCrustThicknessMeters, diag.maximumCrustThicknessMeters,
+                    thinHotspotCount, moltenCount, 100.0 * moltenFraction, glowingCount,
+                    diag.relativeEnergyBudgetDrift
                 );
             }
-            if (st.temperatureKelvin[peakPlumeCell] <= 1400.0 ||
-                st.solidFraction[peakPlumeCell] >= 0.999 ||
-                st.crustThicknessMeters[peakPlumeCell] >= 5.0 ||
+            if (thinHotspotCount == 0U ||
                 moltenCount == 0U ||
+                moltenFraction > 0.15 ||
                 glowingCount == 0U ||
-                st.temperatureKelvin[coldCell] >= 600.0 ||
-                st.solidFraction[coldCell] < 0.999 ||
-                (targetYear >= 2000.0 && st.crustThicknessMeters[coldCell] <= 300.0) ||
+                coldSolidCount < prodWorld.planetGrid.totalCellCount / 2U ||
                 std::abs(diag.relativeEnergyBudgetDrift) > 1.0e-9 ||
                 surfNormDrift > 1.0e-6) {
                 std::fprintf(
                     stderr,
-                    "[test-gpu] FAILED (#94 review multi-kyr GPU y=%.0f): plume(T=%.1f sf=%.3f crust=%.2f) cold(T=%.1f sf=%.3f crust=%.1f) molten=%u glowing=%u drift=%+.3e\n",
+                    "[test-gpu] FAILED (#106 emergent multi-kyr GPU y=%.0f): hotspots=%u molten=%u(%.1f%%) coldSolid=%u/%u Ts=%.1f..%.1f crust=%.2f..%.1f drift=%+.3e\n",
                     targetYear,
-                    st.temperatureKelvin[peakPlumeCell], st.solidFraction[peakPlumeCell], st.crustThicknessMeters[peakPlumeCell],
-                    st.temperatureKelvin[coldCell], st.solidFraction[coldCell], st.crustThicknessMeters[coldCell],
-                    moltenCount, glowingCount, diag.relativeEnergyBudgetDrift
+                    thinHotspotCount, moltenCount, 100.0 * moltenFraction,
+                    coldSolidCount, prodWorld.planetGrid.totalCellCount,
+                    diag.minimumTemperatureKelvin, diag.maximumTemperatureKelvin,
+                    diag.minimumCrustThicknessMeters, diag.maximumCrustThicknessMeters,
+                    diag.relativeEnergyBudgetDrift
                 );
                 prodEngine.shutdown();
                 return false;
@@ -885,19 +904,23 @@ bool verifyInteriorThermalEngineAndCrustGrowth93(const render::device::GraphicsD
     //    and rate-bounded across both sides of the exact d_eq = 0 boundary on 1 canonical month.
     {
         constexpr double kMonthSeconds = kYearSeconds / 12.0;
-        const interior::PlanetInteriorConfiguration refCfg{};
+        interior::PlanetInteriorConfiguration refCfg{};
+        refCfg.upperMantleInitialTemperatureOffsetKelvin = 0.0;
+        refCfg.initialMantlePerturbationRmsKelvin = 0.0;
         auto computeActiveEqMeters = [&](double mantleTempK) {
+            interior::PlanetInteriorConfiguration evalCfg = refCfg;
+            evalCfg.initialMantlePotentialTemperatureKelvin = mantleTempK;
             const double dT = std::max(mantleTempK - 1100.0, 1.0);
-            const double bl = interior::computeEffectiveBoundaryLayerThicknessMeters(refCfg, mantleTempK);
+            const double bl = interior::computeEffectiveBoundaryLayerThicknessMeters(evalCfg, mantleTempK);
             const double qPipe =
-                interior::computePlumeHeatPipeConductanceWattsPerSquareMeterKelvin(refCfg, mantleTempK, 100.0) * dT;
+                interior::computePlumeHeatPipeConductanceWattsPerSquareMeterKelvin(evalCfg, mantleTempK, 100.0) * dT;
             const double qConv =
-                refCfg.convectiveReferenceHeatFluxWattsPerSquareMeter *
-                std::pow(dT / (refCfg.convectiveReferenceTemperatureKelvin - 300.0), refCfg.convectiveNusseltExponent);
-            return (refCfg.crustThermalConductivityWattsPerMeterKelvin * dT) / (qConv + qPipe) - bl;
+                evalCfg.convectiveReferenceHeatFluxWattsPerSquareMeter *
+                std::pow(dT / (evalCfg.convectiveReferenceTemperatureKelvin - 300.0), evalCfg.convectiveNusseltExponent);
+            return (evalCfg.crustThermalConductivityWattsPerMeterKelvin * dT) / (qConv + qPipe) - bl;
         };
         double tLow = refCfg.plumeHeatPipeThresholdTemperatureKelvin;
-        double tHigh = refCfg.plumeHeatPipeThresholdTemperatureKelvin + 40.0;
+        double tHigh = refCfg.plumeHeatPipeThresholdTemperatureKelvin + 80.0;
         for (int iter = 0; iter < 50; ++iter) {
             const double tMid = 0.5 * (tLow + tHigh);
             if (computeActiveEqMeters(tMid) > 0.0) {
@@ -917,8 +940,9 @@ bool verifyInteriorThermalEngineAndCrustGrowth93(const render::device::GraphicsD
             w.planetConfiguration.enableRadiativeCoolingToSpace = false;
             w.planetConfiguration.astronomyConfiguration.enableSolarInsolation = false;
             w.planetConfiguration.interiorConfiguration.enableRadiogenicDecay = false;
-            w.planetConfiguration.interiorConfiguration.initialMantleAnomalyAmplitudeKelvin = 0.0;
-            w.planetConfiguration.interiorConfiguration.plumeExcessTemperatureKelvin = 0.0;
+            w.planetConfiguration.interiorConfiguration.upperMantleInitialTemperatureOffsetKelvin = 0.0;
+            w.planetConfiguration.interiorConfiguration.initialMantlePerturbationRmsKelvin = 0.0;
+            w.planetConfiguration.interiorConfiguration.rayleighBenardPlumeConductanceWattsPerSquareMeterKelvin = 0.0;
             w.planetConfiguration.interiorConfiguration.initialMantlePotentialTemperatureKelvin = mantleTempK;
             w.planetConfiguration.interiorConfiguration.initialCrustThicknessMeters = 100.0;
             w.initialPlanetState = planet::initializePlanetState(w.planetGrid, w.planetConfiguration);

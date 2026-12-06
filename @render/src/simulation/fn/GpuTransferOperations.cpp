@@ -65,6 +65,8 @@ void releaseGpuSimulationResources(GpuSimulationResources& resources) noexcept {
     releaseBufferIfValid(device, resources.planetEdgeFluxBuffer);
     releaseBufferIfValid(device, resources.planetCellStateBuffers[0]);
     releaseBufferIfValid(device, resources.planetCellStateBuffers[1]);
+    releaseBufferIfValid(device, resources.planetMantleLayerBuffers[0]);
+    releaseBufferIfValid(device, resources.planetMantleLayerBuffers[1]);
     releaseBufferIfValid(device, resources.surfaceCellStateBuffers[0]);
     releaseBufferIfValid(device, resources.surfaceCellStateBuffers[1]);
     releaseBufferIfValid(device, resources.groupFluxScratchBuffer);
@@ -72,11 +74,13 @@ void releaseGpuSimulationResources(GpuSimulationResources& resources) noexcept {
     releaseBufferIfValid(device, resources.probeOutputBuffer);
 
     releaseTransferIfValid(device, resources.planetUploadStagingBuffer);
+    releaseTransferIfValid(device, resources.planetMantleLayerUploadStagingBuffer);
     releaseTransferIfValid(device, resources.surfaceUploadStagingBuffer);
     releaseTransferIfValid(device, resources.ledgerUploadStagingBuffer);
     releaseTransferIfValid(device, resources.probeDownloadBuffers[0]);
     releaseTransferIfValid(device, resources.probeDownloadBuffers[1]);
     releaseTransferIfValid(device, resources.planetDownloadBuffer);
+    releaseTransferIfValid(device, resources.planetMantleLayerDownloadBuffer);
     releaseTransferIfValid(device, resources.surfaceDownloadBuffer);
     releaseTransferIfValid(device, resources.ledgerDownloadBuffer);
 

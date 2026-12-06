@@ -1,4 +1,4 @@
-// Cohesive global SCVT planet diagnostics reduction, single-cell inspector, and continuous Delaunay sampler (377 lines).
+// Cohesive global SCVT planet diagnostics reduction, single-cell inspector, and continuous Delaunay sampler (387 lines).
 #include "planet/fn/InspectPlanetState.hpp"
 
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
@@ -52,6 +52,13 @@ PlanetDiagnostics computePlanetDiagnostics(
     double maximumCrustThicknessMeters = 0.0;
     double totalGeothermalPowerWatts = 0.0;
 
+    const auto& interiorConfig = configuration.interiorConfiguration;
+    const bool twoLayerMantleActive =
+        interior::isTwoLayerMantleConvectionActive(interiorConfig) &&
+        state.lowerMantleTemperatureDeltaKelvin.size() >= grid.totalCellCount;
+    const double upperFraction = interior::computeActiveUpperMantleHeatCapacityFraction(interiorConfig);
+    const double lowerFraction = 1.0 - upperFraction;
+
     for (std::uint32_t cellIndex = 0; cellIndex < grid.totalCellCount; ++cellIndex) {
         const double cellArea = grid.cellAreasSquareMeters[cellIndex];
         const double depth = state.fluidDepthMeters[cellIndex];
@@ -75,8 +82,12 @@ PlanetDiagnostics computePlanetDiagnostics(
         totalPotentialEnergyJoules += 0.5 * referenceDensity * gravity * cellArea * surfaceAnomaly * surfaceAnomaly;
         totalKineticEnergyJoules += 0.5 * referenceDensity * cellArea * depth * flowSpeedSquared;
 
-        const double cellMantleDeltaKelvin =
+        const double cellUpperMantleDeltaKelvin =
             (cellIndex < state.mantleTemperatureDeltaKelvin.size()) ? state.mantleTemperatureDeltaKelvin[cellIndex] : 0.0;
+        const double cellCombinedMantleDeltaKelvin = twoLayerMantleActive
+            ? (upperFraction * cellUpperMantleDeltaKelvin +
+               lowerFraction * state.lowerMantleTemperatureDeltaKelvin[cellIndex])
+            : cellUpperMantleDeltaKelvin;
         const double cellRadiogenicDeltaKelvin =
             (cellIndex < state.cumulativeRadiogenicMantleDeltaKelvin.size())
                 ? state.cumulativeRadiogenicMantleDeltaKelvin[cellIndex]
@@ -87,11 +98,11 @@ PlanetDiagnostics computePlanetDiagnostics(
             (cellIndex < state.basalGeothermalFluxWattsPerSquareMeter.size())
                 ? state.basalGeothermalFluxWattsPerSquareMeter[cellIndex]
                 : 0.0;
-        totalMantleDeltaTemperatureArea += cellArea * cellMantleDeltaKelvin;
+        totalMantleDeltaTemperatureArea += cellArea * cellCombinedMantleDeltaKelvin;
         totalRadiogenicDeltaTemperatureArea += cellArea * cellRadiogenicDeltaKelvin;
         totalCrustThicknessArea += cellArea * cellCrustMeters;
-        minimumMantleDeltaKelvin = std::min(minimumMantleDeltaKelvin, cellMantleDeltaKelvin);
-        maximumMantleDeltaKelvin = std::max(maximumMantleDeltaKelvin, cellMantleDeltaKelvin);
+        minimumMantleDeltaKelvin = std::min(minimumMantleDeltaKelvin, cellUpperMantleDeltaKelvin);
+        maximumMantleDeltaKelvin = std::max(maximumMantleDeltaKelvin, cellUpperMantleDeltaKelvin);
         minimumCrustThicknessMeters = std::min(minimumCrustThicknessMeters, cellCrustMeters);
         maximumCrustThicknessMeters = std::max(maximumCrustThicknessMeters, cellCrustMeters);
         totalGeothermalPowerWatts += cellArea * cellGeothermalFlux;
@@ -103,7 +114,6 @@ PlanetDiagnostics computePlanetDiagnostics(
         diagnostics.maximumFlowSpeedMetersPerSecond = std::max(diagnostics.maximumFlowSpeedMetersPerSecond, flowSpeed);
     }
 
-    const auto& interiorConfig = configuration.interiorConfiguration;
     const double mantleArealHeatCapacity =
         interior::computeMantleArealHeatCapacityJoulesPerSquareMeterKelvin(interiorConfig);
     const double totalMantleMassKilograms =

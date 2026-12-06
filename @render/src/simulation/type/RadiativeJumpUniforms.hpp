@@ -29,9 +29,15 @@ struct RadiativeJumpUniforms {
     glm::vec4 interiorConvectionParameters{1600.0f, 0.080f, 2.5f, 7.0f};
     // x = anchorMantleDeltaK, y = anchorCrustThicknessMeters, z = crustSolidusTemperatureKelvin, w = reserved.
     glm::vec4 surfaceInteriorAnchorState{0.0f, 0.0f, 1400.0f, 0.0f};
-    // Slice 4.2 plume/convection parameters:
-    // x = heatPipeThresholdK, y = heatPipeRefConductance, z = boundaryLayerThinningSensitivity, w = lateralDiffusivity
-    glm::vec4 interiorPlumeParameters{2380.0f, 55.0f, 2.4f, 0.01f};
+    // Slice 4.2b plume/convection parameters:
+    // x = heatPipeThresholdK, y = heatPipeRefConductance, z = boundaryLayerThinningSensitivity, w = upperLateralDiffusivity
+    glm::vec4 interiorPlumeParameters{2040.0f, 320.0f, 2.4f, 0.25f};
+    // x = activeUpperHeatCapFraction, y = upperMantleReferenceTempK, z = lowerLateralDiffusivity, w = broadInhibitionDiffusivity
+    glm::vec4 interiorTwoLayerParameters{0.15625f, 1850.0f, 160.0f, 160.0f};
+    // x = broadInhibitionLengthMeters, y = rbCriticalAnomalyK, z = rbPlumeConductance, w = rbMaxPlumeConductance
+    glm::vec4 interiorRayleighBenardParameters{1400000.0f, 15.5f, 800.0f, 6000.0f};
+    // Exact fast-math-safe 48-bit split of 1 / C_u (12-bit hi, 12-bit mid, 24-bit lo) for < 1e-11 multi-kyr closure.
+    glm::vec4 interiorInverseHeatCapacitySplit{0.0f, 0.0f, 0.0f, 0.0f};
 };
 
 } // namespace derivean::render::simulation

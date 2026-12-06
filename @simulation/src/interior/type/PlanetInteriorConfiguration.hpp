@@ -54,20 +54,33 @@ struct PlanetInteriorConfiguration {
     // equilibrium lithosphere for pre-solidified or liquid-water surface regimes.
     double initialCrustThicknessMeters = -1.0;
 
-    // Slice 4.2: Spatially resolved mantle convection, buoyant thermal plumes/hotspots, and magmatic heat piping
-    // (Morgan 1971; Sleep 1990; Schubert, Turcotte & Olson 2001; Moore & Webb 2013).
+    // Slice 4.2b (#106): Emergent 2-layer Rayleigh-Benard mantle convection & self-nucleating volcanic plumes
+    // (Chandrasekhar 1961; Turing 1952; Schubert, Turcotte & Olson 2001; Sleep 1990; Moore & Webb 2013).
+    // Splits total BSE mantle heat capacity C_tot = rho_m * c_p,m * H_m into upper asthenosphere (f_u * C_tot)
+    // and deep convecting lower mantle ((1 - f_u) * C_tot) with exact mass-weighted initial mean T_m0 = 2250 K.
     bool enableMantleConvectionAndPlumes = true;
-    double initialMantleAnomalyAmplitudeKelvin = 180.0;
+    // Exact binary dyadic fraction 5/32 = 0.15625 (H_u ~= 276 km asthenosphere, H_l ~= 1491 km lower mantle)
+    // so f_u and (1 - f_u) = 27/32 are bit-exact in both FP64 and GPU FP32 (zero systematic 2-layer exchange drift).
+    double upperMantleHeatCapacityFraction = 0.15625;
+    double upperMantleInitialTemperatureOffsetKelvin = -400.0;
+    double initialMantlePerturbationRmsKelvin = 7.0;
+    double initialMantlePerturbationSmoothingLengthMeters = 450000.0;
+    double broadInhibitionLengthMeters = 1400000.0;
+    double upperMantleLateralDiffusivitySquareMetersPerSecond = 0.25;
+    double lowerMantleLateralDiffusivitySquareMetersPerSecond = 160.0;
+    double broadInhibitionDiffusivitySquareMetersPerSecond = 160.0;
+    double rayleighBenardCriticalAnomalyKelvin = 15.5;
+    double rayleighBenardPlumeConductanceWattsPerSquareMeterKelvin = 800.0;
+    double rayleighBenardMaxPlumeConductanceWattsPerSquareMeterKelvin = 6000.0;
+    double plumeHeatPipeThresholdTemperatureKelvin = 2040.0;
+    double plumeHeatPipeReferenceConductanceWattsPerSquareMeterKelvin = 320.0;
+    double plumeBoundaryLayerThinningSensitivity = 2.4;
+
+    // Optional legacy seeded Gaussian plume fallback (disabled by default: plumes self-nucleate organically).
+    bool enableSeededPlumeFallback = false;
+    std::uint32_t initialMantlePlumeCount = 0U;
     double plumeExcessTemperatureKelvin = 420.0;
     double plumeAngularRadiusRadians = 0.10;
-    std::uint32_t initialMantlePlumeCount = 6U;
-    double mantleLateralConvectiveDiffusivitySquareMetersPerSecond = 0.01;
-    // Deep-mantle buoyant return-flow diffusivity replenishing rising plumes from the global mantle reservoir
-    // via strictly antisymmetric edge fluxes (conserving total mantle energy identically; Schubert et al. 2001).
-    double mantleConvectiveReturnDiffusivitySquareMetersPerSecond = 200.0;
-    double plumeHeatPipeThresholdTemperatureKelvin = 2380.0;
-    double plumeHeatPipeReferenceConductanceWattsPerSquareMeterKelvin = 160.0;
-    double plumeBoundaryLayerThinningSensitivity = 2.4;
 };
 
 } // namespace derivean::simulation::interior

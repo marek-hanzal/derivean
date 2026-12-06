@@ -1,4 +1,4 @@
-// Cohesive canonical macro-step planetary radiative, continuous solar, lateral mantle diffusion, and plume/crust jump solver (271 lines).
+// Cohesive canonical macro-step planetary radiative, continuous solar, 2-layer Rayleigh-Benard mantle convection, and plume/crust jump solver (335 lines).
 #include "planet/fn/AdvancePlanetContinuum.hpp"
 
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
@@ -72,6 +72,12 @@ void advancePlanetRadiativeJump(
     if (state.mantleTemperatureDeltaKelvin.size() < grid.totalCellCount) {
         state.mantleTemperatureDeltaKelvin.resize(grid.totalCellCount, 0.0);
     }
+    if (state.lowerMantleTemperatureDeltaKelvin.size() < grid.totalCellCount) {
+        state.lowerMantleTemperatureDeltaKelvin.resize(grid.totalCellCount, 0.0);
+    }
+    if (state.broadUpperMantleDeltaKelvin.size() < grid.totalCellCount) {
+        state.broadUpperMantleDeltaKelvin.resize(grid.totalCellCount, 0.0);
+    }
     if (state.crustThicknessMeters.size() < grid.totalCellCount) {
         state.crustThicknessMeters.resize(grid.totalCellCount, 0.0);
     }
@@ -87,13 +93,18 @@ void advancePlanetRadiativeJump(
     if (state.scratchMantleFluxAccumulator.size() < grid.totalCellCount) {
         state.scratchMantleFluxAccumulator.resize(grid.totalCellCount, 0.0);
     }
+    if (state.scratchLowerMantleFluxAccumulator.size() < grid.totalCellCount) {
+        state.scratchLowerMantleFluxAccumulator.resize(grid.totalCellCount, 0.0);
+    }
+    if (state.scratchBroadMantleFluxAccumulator.size() < grid.totalCellCount) {
+        state.scratchBroadMantleFluxAccumulator.resize(grid.totalCellCount, 0.0);
+    }
+    const bool twoLayerMantleActive = interior::isTwoLayerMantleConvectionActive(interiorConfig);
     const bool applyLateralMantleDiffusion =
-        applyInteriorGeothermal &&
-        interiorConfig.enableMantleConvectionAndPlumes &&
-        (interiorConfig.mantleLateralConvectiveDiffusivitySquareMetersPerSecond > 0.0 ||
-         interiorConfig.mantleConvectiveReturnDiffusivitySquareMetersPerSecond > 0.0);
-    const bool hasConvectivePotentials =
-        state.mantleConvectivePotentialKelvin.size() >= grid.totalCellCount;
+        twoLayerMantleActive &&
+        (interiorConfig.upperMantleLateralDiffusivitySquareMetersPerSecond > 0.0 ||
+         interiorConfig.lowerMantleLateralDiffusivitySquareMetersPerSecond > 0.0 ||
+         interiorConfig.broadInhibitionDiffusivitySquareMetersPerSecond > 0.0);
 
     // Advance via canonical deterministic macro-step quanta (<= 1/12 year seasonal steps for deep time,
     // <= 6 h diurnal steps for <= 1 d) so 1x(+10y) == 10x(+1y) and orbital time-warp are bit-identical (#80, #83).
@@ -112,6 +123,12 @@ void advancePlanetRadiativeJump(
 
         if (applyLateralMantleDiffusion) {
             std::fill(state.scratchMantleFluxAccumulator.begin(), state.scratchMantleFluxAccumulator.end(), 0.0);
+            std::fill(
+                state.scratchLowerMantleFluxAccumulator.begin(), state.scratchLowerMantleFluxAccumulator.end(), 0.0
+            );
+            std::fill(
+                state.scratchBroadMantleFluxAccumulator.begin(), state.scratchBroadMantleFluxAccumulator.end(), 0.0
+            );
             for (const sphere::VoronoiSphereEdge& edge : grid.edges) {
                 const std::uint32_t firstIndex = edge.firstCellIndex;
                 const std::uint32_t secondIndex = edge.secondCellIndex;
@@ -119,19 +136,39 @@ void advancePlanetRadiativeJump(
                     grid.cellAreasSquareMeters[firstIndex],
                     grid.cellAreasSquareMeters[secondIndex]
                 );
-                const double mantleHeatFlux = interior::computeLateralMantleEdgeHeatFlux(
-                    interiorConfig,
+                const double upperFlux = interior::computePassiveMantleEdgeDiffusiveFlux(
+                    interiorConfig.upperMantleLateralDiffusivitySquareMetersPerSecond,
                     state.mantleTemperatureDeltaKelvin[firstIndex],
                     state.mantleTemperatureDeltaKelvin[secondIndex],
-                    hasConvectivePotentials ? state.mantleConvectivePotentialKelvin[firstIndex] : 0.0,
-                    hasConvectivePotentials ? state.mantleConvectivePotentialKelvin[secondIndex] : 0.0,
                     edge.edgeLengthMeters,
                     edge.centerDistanceMeters,
                     minIncidentArea,
                     stepSeconds
                 );
-                state.scratchMantleFluxAccumulator[firstIndex] -= mantleHeatFlux;
-                state.scratchMantleFluxAccumulator[secondIndex] += mantleHeatFlux;
+                const double lowerFlux = interior::computePassiveMantleEdgeDiffusiveFlux(
+                    interiorConfig.lowerMantleLateralDiffusivitySquareMetersPerSecond,
+                    state.lowerMantleTemperatureDeltaKelvin[firstIndex],
+                    state.lowerMantleTemperatureDeltaKelvin[secondIndex],
+                    edge.edgeLengthMeters,
+                    edge.centerDistanceMeters,
+                    minIncidentArea,
+                    stepSeconds
+                );
+                const double broadFlux = interior::computePassiveMantleEdgeDiffusiveFlux(
+                    interiorConfig.broadInhibitionDiffusivitySquareMetersPerSecond,
+                    state.broadUpperMantleDeltaKelvin[firstIndex],
+                    state.broadUpperMantleDeltaKelvin[secondIndex],
+                    edge.edgeLengthMeters,
+                    edge.centerDistanceMeters,
+                    minIncidentArea,
+                    stepSeconds
+                );
+                state.scratchMantleFluxAccumulator[firstIndex] -= upperFlux;
+                state.scratchMantleFluxAccumulator[secondIndex] += upperFlux;
+                state.scratchLowerMantleFluxAccumulator[firstIndex] -= lowerFlux;
+                state.scratchLowerMantleFluxAccumulator[secondIndex] += lowerFlux;
+                state.scratchBroadMantleFluxAccumulator[firstIndex] -= broadFlux;
+                state.scratchBroadMantleFluxAccumulator[secondIndex] += broadFlux;
             }
         }
 
@@ -187,14 +224,31 @@ void advancePlanetRadiativeJump(
                 state.incomingShortwaveFluxWattsPerSquareMeter[cellIndex] = 0.0;
             }
 
-            // Slice 4.1: Coupled mantle reservoir, 4-isotope radiogenic decay, geothermal exchange, and crust growth.
+            // Slice 4.1 + 4.2b: 2-layer emergent Rayleigh-Benard mantle convection, 4-isotope radiogenic decay,
+            // geothermal / heat-pipe exchange, and Stefan crust growth.
             if (applyInteriorGeothermal) {
-                const double diffusedMantleDeltaKelvin =
+                const double inverseArea = grid.cellInverseAreasPerSquareMeter[cellIndex];
+                double upperMantleDeltaKelvin =
                     state.mantleTemperatureDeltaKelvin[cellIndex] +
-                    (applyLateralMantleDiffusion
-                         ? (stepSeconds * state.scratchMantleFluxAccumulator[cellIndex] *
-                            grid.cellInverseAreasPerSquareMeter[cellIndex])
-                         : 0.0);
+                    (applyLateralMantleDiffusion ? (stepSeconds * state.scratchMantleFluxAccumulator[cellIndex] * inverseArea) : 0.0);
+                double lowerMantleDeltaKelvin =
+                    state.lowerMantleTemperatureDeltaKelvin[cellIndex] +
+                    (applyLateralMantleDiffusion ? (stepSeconds * state.scratchLowerMantleFluxAccumulator[cellIndex] * inverseArea) : 0.0);
+                double broadMantleDeltaKelvin =
+                    state.broadUpperMantleDeltaKelvin[cellIndex] +
+                    (applyLateralMantleDiffusion ? (stepSeconds * state.scratchBroadMantleFluxAccumulator[cellIndex] * inverseArea) : 0.0);
+                if (twoLayerMantleActive) {
+                    broadMantleDeltaKelvin = interior::advanceBroadInhibitionRelaxationKelvin(
+                        interiorConfig, broadMantleDeltaKelvin, upperMantleDeltaKelvin, stepSeconds
+                    );
+                    interior::advanceTwoLayerRayleighBenardVerticalExchange(
+                        interiorConfig,
+                        upperMantleDeltaKelvin,
+                        lowerMantleDeltaKelvin,
+                        broadMantleDeltaKelvin,
+                        stepSeconds
+                    );
+                }
                 const material::PhaseEquilibriumState preGeothermalEquilibrium =
                     material::equilibratePhaseFromEnthalpy(updatedSpecificEnthalpy, state.primaryFluidMaterial);
                 const interior::InteriorThermalStepResult interiorStep = interior::advanceCellInteriorThermalExchange(
@@ -204,7 +258,7 @@ void advancePlanetRadiativeJump(
                     updatedSpecificEnthalpy,
                     preGeothermalEquilibrium.temperatureKelvin,
                     preGeothermalEquilibrium.solidFraction,
-                    diffusedMantleDeltaKelvin,
+                    upperMantleDeltaKelvin,
                     state.crustThicknessMeters[cellIndex],
                     stepRadiogenicMantleDeltaKelvin,
                     minimumSpecificEnthalpy,
@@ -214,6 +268,11 @@ void advancePlanetRadiativeJump(
                 updatedSpecificEnthalpy = interiorStep.updatedSurfaceSpecificEnthalpyEquivalentKelvin;
                 state.depthTemperatureProduct[cellIndex] = depth * updatedSpecificEnthalpy;
                 state.mantleTemperatureDeltaKelvin[cellIndex] = interiorStep.updatedMantleTemperatureDeltaKelvin;
+                if (twoLayerMantleActive) {
+                    state.lowerMantleTemperatureDeltaKelvin[cellIndex] =
+                        lowerMantleDeltaKelvin + interiorStep.radiogenicMantleDeltaTemperatureKelvin;
+                    state.broadUpperMantleDeltaKelvin[cellIndex] = broadMantleDeltaKelvin;
+                }
                 state.crustThicknessMeters[cellIndex] = interiorStep.updatedCrustThicknessMeters;
                 state.basalGeothermalFluxWattsPerSquareMeter[cellIndex] = interiorStep.basalGeothermalFluxWattsPerSquareMeter;
                 state.cumulativeRadiogenicMantleDeltaKelvin[cellIndex] +=

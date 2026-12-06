@@ -1,4 +1,4 @@
-// Cohesive parallel E-core GPU planet snapshot conservation & deep interior diagnostics reduction (280 lines).
+// Cohesive parallel E-core GPU planet snapshot conservation & deep interior diagnostics reduction (295 lines).
 #include "simulation/fn/ComputeGpuPlanetDiagnostics.hpp"
 
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
@@ -48,6 +48,7 @@ derivean::simulation::planet::PlanetDiagnostics computeGpuPlanetDiagnostics(
     const derivean::simulation::sphere::VoronoiSphereGrid& planetGrid,
     const derivean::simulation::planet::PlanetConfiguration& planetConfiguration,
     std::span<const engine::gpu::GpuPlanetCellState> gpuCellStates,
+    std::span<const engine::gpu::GpuPlanetMantleLayerState> gpuMantleLayerStates,
     double initialTotalMassKilograms,
     double initialTotalThermalEnergyJoules,
     double initialTotalMantleEnergyJoules,
@@ -64,6 +65,14 @@ derivean::simulation::planet::PlanetDiagnostics computeGpuPlanetDiagnostics(
     if (cellCount == 0U) {
         return diagnostics;
     }
+
+    const auto& interiorConfigForReduction = planetConfiguration.interiorConfiguration;
+    const bool twoLayerMantleActive =
+        derivean::simulation::interior::isTwoLayerMantleConvectionActive(interiorConfigForReduction) &&
+        gpuMantleLayerStates.size() >= cellCount;
+    const double upperFraction =
+        derivean::simulation::interior::computeActiveUpperMantleHeatCapacityFraction(interiorConfigForReduction);
+    const double lowerFraction = 1.0 - upperFraction;
 
     const auto materialProperties = derivean::simulation::material::getMaterialProperties(
         planetConfiguration.primaryFluidMaterial
@@ -104,12 +113,18 @@ derivean::simulation::planet::PlanetDiagnostics computeGpuPlanetDiagnostics(
                  static_cast<double>(state.cumulativeAbsorbedSolarDepthTemperatureLow)) * area;
             local.totalInstantaneousAbsorbedSolarPowerWatts +=
                 static_cast<double>(state.incomingShortwaveFluxWattsPerSquareMeter) * area;
-            const double cellMantleDelta =
+            const double cellUpperMantleDelta =
                 static_cast<double>(state.mantleTemperatureDeltaHigh) +
                 static_cast<double>(state.mantleTemperatureDeltaLow);
-            local.totalMantleDeltaTemperatureArea += cellMantleDelta * area;
-            local.minimumMantleDeltaKelvin = std::min(local.minimumMantleDeltaKelvin, cellMantleDelta);
-            local.maximumMantleDeltaKelvin = std::max(local.maximumMantleDeltaKelvin, cellMantleDelta);
+            const double cellCombinedMantleDelta = twoLayerMantleActive
+                ? (upperFraction * cellUpperMantleDelta +
+                   lowerFraction *
+                       (static_cast<double>(gpuMantleLayerStates[cellIndex].lowerMantleDeltaHigh) +
+                        static_cast<double>(gpuMantleLayerStates[cellIndex].lowerMantleDeltaLow)))
+                : cellUpperMantleDelta;
+            local.totalMantleDeltaTemperatureArea += cellCombinedMantleDelta * area;
+            local.minimumMantleDeltaKelvin = std::min(local.minimumMantleDeltaKelvin, cellUpperMantleDelta);
+            local.maximumMantleDeltaKelvin = std::max(local.maximumMantleDeltaKelvin, cellUpperMantleDelta);
             local.totalRadiogenicDeltaTemperatureArea +=
                 (static_cast<double>(state.cumulativeRadiogenicMantleDeltaHigh) +
                  static_cast<double>(state.cumulativeRadiogenicMantleDeltaLow)) * area;

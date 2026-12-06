@@ -2,6 +2,7 @@
 
 #include "gpu/constant/GpuSurfaceDomainConstants.hpp"
 #include "gpu/type/GpuPlanetCellState.hpp"
+#include "gpu/type/GpuPlanetMantleLayerState.hpp"
 #include "gpu/type/GpuSurfaceProbeResult.hpp"
 
 #include <SDL3/SDL_gpu.h>
@@ -33,16 +34,19 @@ struct GpuSimulationResources {
     SDL_GPUBuffer* planetGlobeVertexBuffer = nullptr;
     SDL_GPUBuffer* planetEdgeFluxBuffer = nullptr;
     std::array<SDL_GPUBuffer*, 2> planetCellStateBuffers{nullptr, nullptr};
+    std::array<SDL_GPUBuffer*, 2> planetMantleLayerBuffers{nullptr, nullptr};
     std::array<SDL_GPUBuffer*, 2> surfaceCellStateBuffers{nullptr, nullptr};
     SDL_GPUBuffer* groupFluxScratchBuffer = nullptr;
     SDL_GPUBuffer* domainBoundaryLedgerBuffer = nullptr;
     SDL_GPUBuffer* probeOutputBuffer = nullptr;
 
     SDL_GPUTransferBuffer* planetUploadStagingBuffer = nullptr;
+    SDL_GPUTransferBuffer* planetMantleLayerUploadStagingBuffer = nullptr;
     SDL_GPUTransferBuffer* surfaceUploadStagingBuffer = nullptr;
     SDL_GPUTransferBuffer* ledgerUploadStagingBuffer = nullptr;
     std::array<SDL_GPUTransferBuffer*, 2> probeDownloadBuffers{nullptr, nullptr};
     SDL_GPUTransferBuffer* planetDownloadBuffer = nullptr;
+    SDL_GPUTransferBuffer* planetMantleLayerDownloadBuffer = nullptr;
     SDL_GPUTransferBuffer* surfaceDownloadBuffer = nullptr;
     SDL_GPUTransferBuffer* ledgerDownloadBuffer = nullptr;
 
@@ -78,6 +82,7 @@ struct GpuSimulationResources {
 
     engine::gpu::GpuSurfaceProbeResult latestProbeResult{};
     std::vector<engine::gpu::GpuPlanetCellState> planetReadbackScratch;
+    std::vector<engine::gpu::GpuPlanetMantleLayerState> planetMantleLayerReadbackScratch;
 };
 
 } // namespace derivean::render::simulation

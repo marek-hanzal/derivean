@@ -1,4 +1,4 @@
-// Cohesive SCVT planet continuum update: advection, solar/radiative balance, interior geothermal exchange, equilibration & rheology (334 lines).
+// Cohesive SCVT planet continuum update: advection, solar/radiative balance, 2-layer Rayleigh-Benard mantle convection, equilibration & rheology (447 lines).
 #include "simulation/InteriorThermalCommon.slang"
 #include "simulation/SolarInsolationCommon.slang"
 
@@ -30,6 +30,10 @@ struct PlanetCellState {
     float4 interiorEnergyLedger; // x = cumRadiogenic high, y = low, z = cumGeothermal high, w = low
 };
 
+struct PlanetMantleLayerState {
+    float4 lowerAndBroadState; // x = lowerMantleDelta high, y = lowerMantleDelta low, z = broadUpperMantleDelta, w = reserved
+};
+
 struct PlanetEdgeFlux {
     float4 scalarAndNormalFluxes;
     float4 tangentialFlux;
@@ -49,6 +53,9 @@ struct CellUpdateUniforms {
     float4 interiorCrustParameters;
     float4 interiorConvectionParameters;
     float4 interiorPlumeParameters;
+    float4 interiorTwoLayerParameters;
+    float4 interiorRayleighBenardParameters;
+    float4 interiorInverseHeatCapacitySplit;
 };
 
 #ifdef DERIVEAN_DXIL
@@ -58,7 +65,9 @@ StructuredBuffer<PlanetEdgeGeometry> planetEdges : register(t1, space0);
 StructuredBuffer<PlanetCellState> planetCellStatesInput : register(t2, space0);
 StructuredBuffer<PlanetEdgeFlux> planetEdgeFluxes : register(t3, space0);
 StructuredBuffer<GpuMaterialParameters> materialTable : register(t4, space0);
+StructuredBuffer<PlanetMantleLayerState> planetMantleLayerStatesInput : register(t5, space0);
 RWStructuredBuffer<PlanetCellState> planetCellStatesOutput : register(u0, space1);
+RWStructuredBuffer<PlanetMantleLayerState> planetMantleLayerStatesOutput : register(u1, space1);
 #else
 ConstantBuffer<CellUpdateUniforms> uniforms;
 StructuredBuffer<PlanetCellTopology> planetTopologies;
@@ -66,7 +75,9 @@ StructuredBuffer<PlanetEdgeGeometry> planetEdges;
 StructuredBuffer<PlanetCellState> planetCellStatesInput;
 StructuredBuffer<PlanetEdgeFlux> planetEdgeFluxes;
 StructuredBuffer<GpuMaterialParameters> materialTable;
+StructuredBuffer<PlanetMantleLayerState> planetMantleLayerStatesInput;
 RWStructuredBuffer<PlanetCellState> planetCellStatesOutput;
+RWStructuredBuffer<PlanetMantleLayerState> planetMantleLayerStatesOutput;
 #endif
 
 [shader("compute")]
@@ -104,7 +115,6 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
     const uint incidentCount = min(uint(topology.areaAndCounts.z + 0.5), 6u);
     float accumulatedVolumeFlux = 0.0;
     float accumulatedEnthalpyFlux = 0.0;
-    float accumulatedMantleFlux = 0.0;
     float3 accumulatedMomentumFlux = float3(0.0, 0.0, 0.0);
 
     for (uint slotIndex = 0u; slotIndex < incidentCount; ++slotIndex) {
@@ -115,7 +125,6 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
 
         accumulatedVolumeFlux -= edgeSign * flux.scalarAndNormalFluxes.x;
         accumulatedEnthalpyFlux -= edgeSign * flux.scalarAndNormalFluxes.y;
-        accumulatedMantleFlux -= edgeSign * flux.tangentialFlux.w;
 
         if (edgeSign > 0.0) {
             accumulatedMomentumFlux -= flux.scalarAndNormalFluxes.z * edge.outwardFirst.xyz + flux.tangentialFlux.xyz;
@@ -195,14 +204,102 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
         );
     }
 
-    // Slice 4.1 + 4.2: Lateral mantle diffusion, deep interior reservoir, 4-isotope radiogenic heating,
+    // Slice 4.1 + 4.2b: 2-layer emergent Rayleigh-Benard mantle convection, 4-isotope radiogenic heating,
     // plume heat-pipe / conductive geothermal flux, and Stefan crustal growth before mandatory equilibration.
     float mantleDeltaHigh = currentState.interiorThermalState.x;
     float mantleDeltaLow = currentState.interiorThermalState.y;
-    const float lateralMantleDelta = stepSeconds * accumulatedMantleFlux * inverseArea;
-    if (lateralMantleDelta != 0.0) {
-        addDoubleSingleFastMathSafe(mantleDeltaHigh, mantleDeltaLow, lateralMantleDelta);
+    const PlanetMantleLayerState currentMantleLayer = planetMantleLayerStatesInput[cellIndex];
+    float lowerMantleDeltaHigh = currentMantleLayer.lowerAndBroadState.x;
+    float lowerMantleDeltaLow = currentMantleLayer.lowerAndBroadState.y;
+    float broadUpperMantleDelta = currentMantleLayer.lowerAndBroadState.z;
+
+    const uint interiorFlags = uint(uniforms.interiorConvectionParameters.w + 0.5);
+    const bool twoLayerMantleActive = ((interiorFlags & 1u) != 0u) && ((interiorFlags & 8u) != 0u);
+    const bool applyLateralDiffusion =
+        twoLayerMantleActive &&
+        (uniforms.interiorPlumeParameters.w > 0.0 ||
+         uniforms.interiorTwoLayerParameters.z > 0.0 ||
+         uniforms.interiorTwoLayerParameters.w > 0.0);
+    if (applyLateralDiffusion) {
+        float accumulatedUpperFluxHigh = 0.0;
+        float accumulatedUpperFluxLow = 0.0;
+        float accumulatedLowerFluxHigh = 0.0;
+        float accumulatedLowerFluxLow = 0.0;
+        float accumulatedBroadFlux = 0.0;
+        for (uint slotIndex = 0u; slotIndex < incidentCount; ++slotIndex) {
+            const PlanetEdgeGeometry edge = planetEdges[edgeIndices[slotIndex]];
+            const PlanetCellState firstState = planetCellStatesInput[edge.firstCellIndex];
+            const PlanetCellState secondState = planetCellStatesInput[edge.secondCellIndex];
+            const PlanetMantleLayerState firstLayer = planetMantleLayerStatesInput[edge.firstCellIndex];
+            const PlanetMantleLayerState secondLayer = planetMantleLayerStatesInput[edge.secondCellIndex];
+            const PlanetCellTopology firstTopology = planetTopologies[edge.firstCellIndex];
+            const PlanetCellTopology secondTopology = planetTopologies[edge.secondCellIndex];
+            const float minIncidentArea = min(firstTopology.areaAndCounts.x, secondTopology.areaAndCounts.x);
+
+            const float firstUpper = firstState.interiorThermalState.x + firstState.interiorThermalState.y;
+            const float secondUpper = secondState.interiorThermalState.x + secondState.interiorThermalState.y;
+            const float firstLower = firstLayer.lowerAndBroadState.x + firstLayer.lowerAndBroadState.y;
+            const float secondLower = secondLayer.lowerAndBroadState.x + secondLayer.lowerAndBroadState.y;
+            const float firstBroad = firstLayer.lowerAndBroadState.z;
+            const float secondBroad = secondLayer.lowerAndBroadState.z;
+
+            const float upperFlux = computePassiveMantleEdgeDiffusiveFluxGpu(
+                uniforms.interiorPlumeParameters.w, firstUpper, secondUpper,
+                edge.edgeLengthMeters, edge.centerDistanceMeters, minIncidentArea, stepSeconds
+            );
+            const float lowerFlux = computePassiveMantleEdgeDiffusiveFluxGpu(
+                uniforms.interiorTwoLayerParameters.z, firstLower, secondLower,
+                edge.edgeLengthMeters, edge.centerDistanceMeters, minIncidentArea, stepSeconds
+            );
+            const float broadFlux = computePassiveMantleEdgeDiffusiveFluxGpu(
+                uniforms.interiorTwoLayerParameters.w, firstBroad, secondBroad,
+                edge.edgeLengthMeters, edge.centerDistanceMeters, minIncidentArea, stepSeconds
+            );
+            const float edgeSign = edgeSigns[slotIndex];
+            addDoubleSingleFastMathSafe(accumulatedUpperFluxHigh, accumulatedUpperFluxLow, -edgeSign * upperFlux);
+            addDoubleSingleFastMathSafe(accumulatedLowerFluxHigh, accumulatedLowerFluxLow, -edgeSign * lowerFlux);
+            accumulatedBroadFlux -= edgeSign * broadFlux;
+        }
+        const float timeOverArea = stepSeconds * inverseArea;
+        const float upperLateralHigh = accumulatedUpperFluxHigh * timeOverArea;
+        const float upperLateralLow = accumulatedUpperFluxLow * timeOverArea;
+        const float lowerLateralHigh = accumulatedLowerFluxHigh * timeOverArea;
+        const float lowerLateralLow = accumulatedLowerFluxLow * timeOverArea;
+        if (upperLateralHigh != 0.0) {
+            addDoubleSingleFastMathSafe(mantleDeltaHigh, mantleDeltaLow, upperLateralHigh);
+        }
+        if (upperLateralLow != 0.0) {
+            addDoubleSingleFastMathSafe(mantleDeltaHigh, mantleDeltaLow, upperLateralLow);
+        }
+        if (lowerLateralHigh != 0.0) {
+            addDoubleSingleFastMathSafe(lowerMantleDeltaHigh, lowerMantleDeltaLow, lowerLateralHigh);
+        }
+        if (lowerLateralLow != 0.0) {
+            addDoubleSingleFastMathSafe(lowerMantleDeltaHigh, lowerMantleDeltaLow, lowerLateralLow);
+        }
+        broadUpperMantleDelta += accumulatedBroadFlux * timeOverArea;
     }
+    if (twoLayerMantleActive) {
+        broadUpperMantleDelta = advanceBroadInhibitionRelaxationGpu(
+            uniforms.interiorTwoLayerParameters,
+            uniforms.interiorRayleighBenardParameters,
+            broadUpperMantleDelta,
+            mantleDeltaHigh + mantleDeltaLow,
+            stepSeconds
+        );
+        advanceTwoLayerRayleighBenardVerticalExchangeGpu(
+            uniforms.interiorReservoirParameters,
+            uniforms.interiorTwoLayerParameters,
+            uniforms.interiorRayleighBenardParameters,
+            broadUpperMantleDelta,
+            stepSeconds,
+            mantleDeltaHigh,
+            mantleDeltaLow,
+            lowerMantleDeltaHigh,
+            lowerMantleDeltaLow
+        );
+    }
+
     float crustThicknessMeters = currentState.interiorThermalState.z;
     float basalGeothermalFlux = 0.0;
     float cumulativeRadiogenicHigh = currentState.interiorEnergyLedger.x;
@@ -217,6 +314,8 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
             uniforms.interiorCrustParameters,
             uniforms.interiorConvectionParameters,
             uniforms.interiorPlumeParameters,
+            uniforms.interiorTwoLayerParameters,
+            uniforms.interiorInverseHeatCapacitySplit,
             uniforms.crustSolidusTemperatureKelvin,
             material,
             thermoMaterialIndex,
@@ -235,6 +334,12 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
             cumulativeGeothermalHigh,
             cumulativeGeothermalLow
         );
+        if (twoLayerMantleActive) {
+            const float radiogenicDeltaKelvin = max(0.0, uniforms.interiorReservoirParameters.w);
+            if (radiogenicDeltaKelvin > 0.0) {
+                addDoubleSingleFastMathSafe(lowerMantleDeltaHigh, lowerMantleDeltaLow, radiogenicDeltaKelvin);
+            }
+        }
     }
 
     // Mandatory Equilibration pass: derive true T, solidFraction, and material phase from conserved enthalpy.
@@ -331,4 +436,12 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
         cumulativeGeothermalLow
     );
     planetCellStatesOutput[cellIndex] = outputState;
+    PlanetMantleLayerState outputMantleLayer;
+    outputMantleLayer.lowerAndBroadState = float4(
+        lowerMantleDeltaHigh,
+        lowerMantleDeltaLow,
+        broadUpperMantleDelta,
+        0.0
+    );
+    planetMantleLayerStatesOutput[cellIndex] = outputMantleLayer;
 }

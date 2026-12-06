@@ -1,5 +1,5 @@
-// Cohesive Bulk Silicate Earth deep interior heat engine: 4-isotope radiogenic integral, mantle plumes/heat-pipe,
-// buoyant convective return flow, continuous Stefan crust growth/erosion (Wright omega), and two-reservoir exchange (481 lines).
+// Cohesive Bulk Silicate Earth deep interior heat engine: 4-isotope radiogenic integral, 2-layer Rayleigh-Benard
+// convection & Turing lateral inhibition, heat-pipe, continuous Stefan crust growth/erosion (Wright omega), and two-reservoir exchange (567 lines).
 #include "interior/fn/InteriorThermalEngine.hpp"
 
 #include "material/fn/PhaseEquilibrium.hpp"
@@ -60,6 +60,65 @@ double computeMantleArealHeatCapacityJoulesPerSquareMeterKelvin(
     return std::max(0.0, configuration.mantleReferenceDensityKilogramsPerCubicMeter) *
            std::max(0.0, configuration.mantleSpecificHeatCapacityJoulesPerKilogramKelvin) *
            std::max(0.0, configuration.mantleEffectiveThermalThicknessMeters);
+}
+
+bool isTwoLayerMantleConvectionActive(
+    const PlanetInteriorConfiguration& configuration
+) noexcept {
+    return configuration.enableInteriorGeothermalHeat &&
+           configuration.enableMantleConvectionAndPlumes &&
+           configuration.upperMantleHeatCapacityFraction > 0.0 &&
+           configuration.upperMantleHeatCapacityFraction < 1.0;
+}
+
+double computeActiveUpperMantleHeatCapacityFraction(
+    const PlanetInteriorConfiguration& configuration
+) noexcept {
+    if (!isTwoLayerMantleConvectionActive(configuration)) {
+        return 1.0;
+    }
+    return std::clamp(configuration.upperMantleHeatCapacityFraction, 0.01, 0.99);
+}
+
+double computeActiveUpperMantleArealHeatCapacityJoulesPerSquareMeterKelvin(
+    const PlanetInteriorConfiguration& configuration
+) noexcept {
+    return computeMantleArealHeatCapacityJoulesPerSquareMeterKelvin(configuration) *
+           computeActiveUpperMantleHeatCapacityFraction(configuration);
+}
+
+double computeUpperMantleInitialReferenceTemperatureKelvin(
+    const PlanetInteriorConfiguration& configuration
+) noexcept {
+    if (!isTwoLayerMantleConvectionActive(configuration)) {
+        return std::max(
+            configuration.initialMantlePotentialTemperatureKelvin,
+            configuration.minimumMantleTemperatureKelvin
+        );
+    }
+    return std::max(
+        configuration.initialMantlePotentialTemperatureKelvin + configuration.upperMantleInitialTemperatureOffsetKelvin,
+        configuration.minimumMantleTemperatureKelvin
+    );
+}
+
+double computeLowerMantleInitialReferenceTemperatureKelvin(
+    const PlanetInteriorConfiguration& configuration
+) noexcept {
+    if (!isTwoLayerMantleConvectionActive(configuration)) {
+        return std::max(
+            configuration.initialMantlePotentialTemperatureKelvin,
+            configuration.minimumMantleTemperatureKelvin
+        );
+    }
+    const double upperFraction = computeActiveUpperMantleHeatCapacityFraction(configuration);
+    const double lowerFraction = 1.0 - upperFraction;
+    const double upperReference = computeUpperMantleInitialReferenceTemperatureKelvin(configuration);
+    const double actualUpperOffset = upperReference - configuration.initialMantlePotentialTemperatureKelvin;
+    return std::max(
+        configuration.initialMantlePotentialTemperatureKelvin - (upperFraction / lowerFraction) * actualUpperOffset,
+        configuration.minimumMantleTemperatureKelvin
+    );
 }
 
 double computeInstantaneousRadiogenicPowerWattsPerKilogram(
@@ -137,7 +196,8 @@ double computeEffectiveBoundaryLayerThicknessMeters(
     if (!configuration.enableMantleConvectionAndPlumes || configuration.plumeBoundaryLayerThinningSensitivity <= 0.0) {
         return baseThickness;
     }
-    const double anomalyKelvin = mantleTemperatureKelvin - configuration.initialMantlePotentialTemperatureKelvin;
+    const double referenceTemperatureKelvin = computeUpperMantleInitialReferenceTemperatureKelvin(configuration);
+    const double anomalyKelvin = mantleTemperatureKelvin - referenceTemperatureKelvin;
     const double exponent = std::clamp(
         -configuration.plumeBoundaryLayerThinningSensitivity * (anomalyKelvin / 500.0),
         -3.5,
@@ -163,66 +223,91 @@ double computePlumeHeatPipeConductanceWattsPerSquareMeterKelvin(
     constexpr double kHeatPipeLithosphereScaleMeters = 500.0;
     const double normalizedThickness = std::max(0.0, crustThicknessMeters) / kHeatPipeLithosphereScaleMeters;
     const double lithosphereTransmission = 1.0 / (1.0 + normalizedThickness * normalizedThickness);
-    const double normalizedExcess = excessAboveThreshold / 200.0;
+    const double normalizedExcess = excessAboveThreshold / 150.0;
     return configuration.plumeHeatPipeReferenceConductanceWattsPerSquareMeterKelvin *
            normalizedExcess * normalizedExcess * lithosphereTransmission;
 }
 
-double computeLateralMantleEdgeHeatFlux(
-    const PlanetInteriorConfiguration& configuration,
-    double firstMantleTemperatureDeltaKelvin,
-    double secondMantleTemperatureDeltaKelvin,
-    double firstConvectivePotentialKelvin,
-    double secondConvectivePotentialKelvin,
+double computePassiveMantleEdgeDiffusiveFlux(
+    double diffusivitySquareMetersPerSecond,
+    double firstScalarKelvin,
+    double secondScalarKelvin,
     double edgeLengthMeters,
     double centerDistanceMeters,
     double minimumIncidentCellAreaSquareMeters,
     double deltaSeconds
 ) noexcept {
-    const double thermalDiffusivity =
-        std::max(0.0, configuration.mantleLateralConvectiveDiffusivitySquareMetersPerSecond);
-    const double returnDiffusivity =
-        std::max(0.0, configuration.mantleConvectiveReturnDiffusivitySquareMetersPerSecond);
-    const double totalDiffusivity = thermalDiffusivity + returnDiffusivity;
-    if (!configuration.enableInteriorGeothermalHeat ||
-        !configuration.enableMantleConvectionAndPlumes ||
-        totalDiffusivity <= 0.0 ||
+    if (diffusivitySquareMetersPerSecond <= 0.0 ||
         edgeLengthMeters <= 0.0 || centerDistanceMeters <= 0.0 || deltaSeconds <= 0.0) {
         return 0.0;
     }
     const double geometricFactor = edgeLengthMeters / std::max(centerDistanceMeters, 1.0);
-    double stabilityScale = 1.0;
-    // Symmetric per-edge explicit stability limit applied proportionally to (diffusion + return flow).
+    double effectiveDiffusivity = diffusivitySquareMetersPerSecond;
+    // Symmetric per-edge explicit stability limit preserves strict maximum principle and antisymmetry J_ij = -J_ji.
     if (minimumIncidentCellAreaSquareMeters > 0.0) {
         const double maxStableDiffusivity =
             (0.18 * minimumIncidentCellAreaSquareMeters) / (6.0 * geometricFactor * deltaSeconds);
-        if (totalDiffusivity > maxStableDiffusivity) {
-            stabilityScale = maxStableDiffusivity / totalDiffusivity;
-        }
+        effectiveDiffusivity = std::min(effectiveDiffusivity, maxStableDiffusivity);
     }
-    const double effectiveThermalDiffusivity = thermalDiffusivity * stabilityScale;
-    const double effectiveReturnDiffusivity = returnDiffusivity * stabilityScale;
+    return geometricFactor * effectiveDiffusivity * (firstScalarKelvin - secondScalarKelvin);
+}
 
-    // Symmetric vigor attenuation in [0, 1] tapers convective return flow smoothly as the mantle
-    // cools toward the silicate solidus while preserving exact antisymmetry J_ij = -J_ji.
-    const double meanEdgeMantleTemperature =
-        configuration.initialMantlePotentialTemperatureKelvin +
-        0.5 * (firstMantleTemperatureDeltaKelvin + secondMantleTemperatureDeltaKelvin);
-    const double superSolidusSpan = std::max(
-        configuration.initialMantlePotentialTemperatureKelvin - configuration.crustSolidusTemperatureKelvin,
-        1.0
+double advanceBroadInhibitionRelaxationKelvin(
+    const PlanetInteriorConfiguration& configuration,
+    double broadUpperMantleDeltaKelvin,
+    double upperMantleDeltaKelvin,
+    double deltaSeconds
+) noexcept {
+    if (!isTwoLayerMantleConvectionActive(configuration) || deltaSeconds <= 0.0 ||
+        configuration.broadInhibitionDiffusivitySquareMetersPerSecond <= 0.0 ||
+        configuration.broadInhibitionLengthMeters <= 0.0) {
+        return broadUpperMantleDeltaKelvin;
+    }
+    const double lengthScale = std::max(configuration.broadInhibitionLengthMeters, 1.0);
+    const double inverseTau =
+        configuration.broadInhibitionDiffusivitySquareMetersPerSecond / (lengthScale * lengthScale);
+    const double relaxationFactor = computeOneMinusExpMinusX(inverseTau * deltaSeconds);
+    return broadUpperMantleDeltaKelvin + relaxationFactor * (upperMantleDeltaKelvin - broadUpperMantleDeltaKelvin);
+}
+
+void advanceTwoLayerRayleighBenardVerticalExchange(
+    const PlanetInteriorConfiguration& configuration,
+    double& upperMantleDeltaKelvin,
+    double& lowerMantleDeltaKelvin,
+    double broadUpperMantleDeltaKelvin,
+    double deltaSeconds
+) noexcept {
+    if (!isTwoLayerMantleConvectionActive(configuration) || deltaSeconds <= 0.0 ||
+        configuration.rayleighBenardPlumeConductanceWattsPerSquareMeterKelvin <= 0.0) {
+        return;
+    }
+    const double verticalDeltaT = lowerMantleDeltaKelvin - upperMantleDeltaKelvin;
+    const double supercriticalExcess =
+        (upperMantleDeltaKelvin - broadUpperMantleDeltaKelvin) - configuration.rayleighBenardCriticalAnomalyKelvin;
+    if (verticalDeltaT <= 0.0 || supercriticalExcess <= 0.0) {
+        return;
+    }
+    const double totalHeatCapacity = computeMantleArealHeatCapacityJoulesPerSquareMeterKelvin(configuration);
+    if (totalHeatCapacity <= 0.0) {
+        return;
+    }
+    const double upperFraction = computeActiveUpperMantleHeatCapacityFraction(configuration);
+    const double lowerFraction = 1.0 - upperFraction;
+    const double reducedHeatCapacity = upperFraction * lowerFraction * totalHeatCapacity;
+    const double normalizedExcess = supercriticalExcess / 15.0;
+    const double conduitConductance = std::min(
+        configuration.rayleighBenardPlumeConductanceWattsPerSquareMeterKelvin * normalizedExcess * normalizedExcess,
+        std::max(configuration.rayleighBenardMaxPlumeConductanceWattsPerSquareMeterKelvin, 0.0)
     );
-    const double vigorScale = std::clamp(
-        (meanEdgeMantleTemperature - configuration.crustSolidusTemperatureKelvin) / superSolidusSpan,
-        0.0,
-        1.0
-    );
-    const double thermalGradient = firstMantleTemperatureDeltaKelvin - secondMantleTemperatureDeltaKelvin;
-    const double ambientGradient =
-        (firstMantleTemperatureDeltaKelvin - vigorScale * firstConvectivePotentialKelvin) -
-        (secondMantleTemperatureDeltaKelvin - vigorScale * secondConvectivePotentialKelvin);
-    return geometricFactor *
-           (effectiveThermalDiffusivity * thermalGradient + effectiveReturnDiffusivity * ambientGradient);
+    if (conduitConductance <= 0.0) {
+        return;
+    }
+    // Exact exponential two-layer exchange conserving f_u * dT_u + (1 - f_u) * dT_l == 0 identically (Chandrasekhar 1961).
+    const double relaxationFactor =
+        computeOneMinusExpMinusX((conduitConductance * deltaSeconds) / std::max(reducedHeatCapacity, 1.0));
+    const double exchangeDelta = verticalDeltaT * relaxationFactor;
+    upperMantleDeltaKelvin += lowerFraction * exchangeDelta;
+    lowerMantleDeltaKelvin -= upperFraction * exchangeDelta;
 }
 
 double computeConvectiveEquilibriumCrustThicknessMeters(
@@ -398,7 +483,8 @@ InteriorThermalStepResult advanceCellInteriorThermalExchange(
     result.updatedMantleTemperatureDeltaKelvin = mantleTemperatureDeltaKelvin;
     result.updatedCrustThicknessMeters = crustThicknessMeters;
 
-    const double mantleArealHeatCapacity = computeMantleArealHeatCapacityJoulesPerSquareMeterKelvin(configuration);
+    const double mantleArealHeatCapacity =
+        computeActiveUpperMantleArealHeatCapacityJoulesPerSquareMeterKelvin(configuration);
     const double surfaceVolumetricHeatCapacity =
         surfaceMaterialProperties.referenceDensityKilogramsPerCubicMeter *
         surfaceMaterialProperties.specificHeatCapacityJoulesPerKilogramKelvin;

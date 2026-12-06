@@ -22,17 +22,17 @@ bool createSimulationPipelines(
 ) {
     resources.planetEdgeFluxPipeline = graphicsDevice.createEmbeddedComputePipeline({
         .resourcePath = "shader/simulation/PlanetContinuumEdgeFlux.comp",
-        .readOnlyStorageBufferCount = 3U, .readWriteStorageBufferCount = 1U, .uniformBufferCount = 1U,
+        .readOnlyStorageBufferCount = 2U, .readWriteStorageBufferCount = 1U, .uniformBufferCount = 1U,
         .threadCountX = 64U, .threadCountY = 1U, .threadCountZ = 1U,
     });
     resources.planetCellUpdatePipeline = graphicsDevice.createEmbeddedComputePipeline({
         .resourcePath = "shader/simulation/PlanetContinuumCellUpdate.comp",
-        .readOnlyStorageBufferCount = 5U, .readWriteStorageBufferCount = 1U, .uniformBufferCount = 1U,
+        .readOnlyStorageBufferCount = 6U, .readWriteStorageBufferCount = 2U, .uniformBufferCount = 1U,
         .threadCountX = 64U, .threadCountY = 1U, .threadCountZ = 1U,
     });
     resources.planetRadiativeJumpPipeline = graphicsDevice.createEmbeddedComputePipeline({
         .resourcePath = "shader/simulation/PlanetRadiativeJump.comp",
-        .readOnlyStorageBufferCount = 4U, .readWriteStorageBufferCount = 1U, .uniformBufferCount = 1U,
+        .readOnlyStorageBufferCount = 5U, .readWriteStorageBufferCount = 2U, .uniformBufferCount = 1U,
         .threadCountX = 64U, .threadCountY = 1U, .threadCountZ = 1U,
     });
     resources.surfaceFluidStepPipeline = graphicsDevice.createEmbeddedComputePipeline({
@@ -102,6 +102,8 @@ bool initializeGpuSimulationResources(
         worldState.planetGrid, worldState.planetConfiguration, worldState.initialPlanetState
     );
     const auto initialPlanetStates = engine::gpu::buildGpuPlanetInitialCellStates(worldState.initialPlanetState);
+    const auto initialMantleLayerStates =
+        engine::gpu::buildGpuPlanetInitialMantleLayerStates(worldState.initialPlanetState);
     const auto globeVertices = engine::gpu::buildGpuPlanetGlobeVertices(worldState.planetGrid);
     const auto initialSurfaceStates = engine::gpu::buildGpuInitialSurfaceDomains(
         worldState.planetGrid,
@@ -116,12 +118,15 @@ bool initializeGpuSimulationResources(
     resources.planetEdgeCount = static_cast<std::uint32_t>(edgeGeometry.size());
     resources.planetGlobeVertexCount = static_cast<std::uint32_t>(globeVertices.size());
     resources.planetReadbackScratch.resize(resources.planetCellCount);
+    resources.planetMantleLayerReadbackScratch.resize(resources.planetCellCount);
 
     const std::uint32_t materialTableBytes = static_cast<std::uint32_t>(materialTable.size() * sizeof(engine::gpu::GpuMaterialParameters));
     const std::uint32_t edgeBytes = static_cast<std::uint32_t>(edgeGeometry.size() * sizeof(engine::gpu::GpuPlanetEdgeGeometry));
     const std::uint32_t topologyBytes = static_cast<std::uint32_t>(cellTopology.size() * sizeof(engine::gpu::GpuPlanetCellTopology));
     const std::uint32_t globeVertexBytes = static_cast<std::uint32_t>(globeVertices.size() * sizeof(engine::gpu::GpuPlanetGlobeVertex));
     const std::uint32_t planetStateBytes = static_cast<std::uint32_t>(initialPlanetStates.size() * sizeof(engine::gpu::GpuPlanetCellState));
+    const std::uint32_t mantleLayerBytes =
+        static_cast<std::uint32_t>(initialMantleLayerStates.size() * sizeof(engine::gpu::GpuPlanetMantleLayerState));
     const std::uint32_t edgeFluxBytes = resources.planetEdgeCount * kEdgeFluxBytesPerEdge;
     const std::uint32_t surfaceStateBytes = static_cast<std::uint32_t>(initialSurfaceStates.size() * sizeof(engine::gpu::GpuSurfaceCellState));
     const std::uint32_t scratchBytes = kGroupFluxScratchCapacityEntries * 16U;
@@ -129,6 +134,8 @@ bool initializeGpuSimulationResources(
 
     const SDL_GPUBufferUsageFlags storageUsage =
         SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ | SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE | SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ;
+    const SDL_GPUBufferUsageFlags computeStorageUsage =
+        SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ | SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE;
     const std::array<SurfaceDomainLedgerEntry, engine::gpu::gpuSurfaceDomainCount> zeroLedger{};
 
     resources.materialTableBuffer = graphicsDevice.createInitializedStorageBuffer(
@@ -139,41 +146,49 @@ bool initializeGpuSimulationResources(
     resources.planetEdgeBuffer = graphicsDevice.createInitializedStorageBuffer(SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ, edgeGeometry.data(), edgeBytes);
     resources.planetTopologyBuffer = graphicsDevice.createInitializedStorageBuffer(SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ, cellTopology.data(), topologyBytes);
     resources.planetGlobeVertexBuffer = graphicsDevice.createInitializedStorageBuffer(SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ, globeVertices.data(), globeVertexBytes);
-    resources.planetEdgeFluxBuffer = graphicsDevice.createInitializedStorageBuffer(SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ | SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE, nullptr, edgeFluxBytes);
+    resources.planetEdgeFluxBuffer = graphicsDevice.createInitializedStorageBuffer(computeStorageUsage, nullptr, edgeFluxBytes);
     resources.planetCellStateBuffers[0] = graphicsDevice.createInitializedStorageBuffer(storageUsage, initialPlanetStates.data(), planetStateBytes);
     resources.planetCellStateBuffers[1] = graphicsDevice.createInitializedStorageBuffer(storageUsage, initialPlanetStates.data(), planetStateBytes);
+    resources.planetMantleLayerBuffers[0] = graphicsDevice.createInitializedStorageBuffer(computeStorageUsage, initialMantleLayerStates.data(), mantleLayerBytes);
+    resources.planetMantleLayerBuffers[1] = graphicsDevice.createInitializedStorageBuffer(computeStorageUsage, initialMantleLayerStates.data(), mantleLayerBytes);
     resources.surfaceCellStateBuffers[0] = graphicsDevice.createInitializedStorageBuffer(storageUsage, initialSurfaceStates.data(), surfaceStateBytes);
     resources.surfaceCellStateBuffers[1] = graphicsDevice.createInitializedStorageBuffer(storageUsage, initialSurfaceStates.data(), surfaceStateBytes);
-    resources.groupFluxScratchBuffer = graphicsDevice.createInitializedStorageBuffer(SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ | SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE, nullptr, scratchBytes);
-    resources.domainBoundaryLedgerBuffer = graphicsDevice.createInitializedStorageBuffer(SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ | SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE, zeroLedger.data(), ledgerBytes);
+    resources.groupFluxScratchBuffer = graphicsDevice.createInitializedStorageBuffer(computeStorageUsage, nullptr, scratchBytes);
+    resources.domainBoundaryLedgerBuffer = graphicsDevice.createInitializedStorageBuffer(computeStorageUsage, zeroLedger.data(), ledgerBytes);
     resources.probeOutputBuffer = graphicsDevice.createInitializedStorageBuffer(SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE, nullptr, static_cast<std::uint32_t>(sizeof(engine::gpu::GpuSurfaceProbeResult)));
 
     SDL_GPUTransferBufferCreateInfo planetUploadInfo{SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD, planetStateBytes, 0U};
+    SDL_GPUTransferBufferCreateInfo mantleLayerUploadInfo{SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD, mantleLayerBytes, 0U};
     SDL_GPUTransferBufferCreateInfo surfaceUploadInfo{SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD, surfaceStateBytes, 0U};
     SDL_GPUTransferBufferCreateInfo ledgerUploadInfo{SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD, ledgerBytes, 0U};
     SDL_GPUTransferBufferCreateInfo probeDownloadInfo{SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD, static_cast<std::uint32_t>(sizeof(engine::gpu::GpuSurfaceProbeResult)), 0U};
     SDL_GPUTransferBufferCreateInfo planetDownloadInfo{SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD, planetStateBytes, 0U};
+    SDL_GPUTransferBufferCreateInfo mantleLayerDownloadInfo{SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD, mantleLayerBytes, 0U};
     SDL_GPUTransferBufferCreateInfo surfaceDownloadInfo{SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD, surfaceStateBytes, 0U};
     SDL_GPUTransferBufferCreateInfo ledgerDownloadInfo{SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD, ledgerBytes, 0U};
 
     resources.planetUploadStagingBuffer = SDL_CreateGPUTransferBuffer(resources.gpuDevice, &planetUploadInfo);
+    resources.planetMantleLayerUploadStagingBuffer = SDL_CreateGPUTransferBuffer(resources.gpuDevice, &mantleLayerUploadInfo);
     resources.surfaceUploadStagingBuffer = SDL_CreateGPUTransferBuffer(resources.gpuDevice, &surfaceUploadInfo);
     resources.ledgerUploadStagingBuffer = SDL_CreateGPUTransferBuffer(resources.gpuDevice, &ledgerUploadInfo);
     resources.probeDownloadBuffers[0] = SDL_CreateGPUTransferBuffer(resources.gpuDevice, &probeDownloadInfo);
     resources.probeDownloadBuffers[1] = SDL_CreateGPUTransferBuffer(resources.gpuDevice, &probeDownloadInfo);
     resources.planetDownloadBuffer = SDL_CreateGPUTransferBuffer(resources.gpuDevice, &planetDownloadInfo);
+    resources.planetMantleLayerDownloadBuffer = SDL_CreateGPUTransferBuffer(resources.gpuDevice, &mantleLayerDownloadInfo);
     resources.surfaceDownloadBuffer = SDL_CreateGPUTransferBuffer(resources.gpuDevice, &surfaceDownloadInfo);
     resources.ledgerDownloadBuffer = SDL_CreateGPUTransferBuffer(resources.gpuDevice, &ledgerDownloadInfo);
 
     if (resources.materialTableBuffer == nullptr || resources.planetEdgeBuffer == nullptr ||
         resources.planetTopologyBuffer == nullptr || resources.planetGlobeVertexBuffer == nullptr ||
         resources.planetEdgeFluxBuffer == nullptr || resources.planetCellStateBuffers[0] == nullptr ||
-        resources.planetCellStateBuffers[1] == nullptr || resources.surfaceCellStateBuffers[0] == nullptr ||
+        resources.planetCellStateBuffers[1] == nullptr || resources.planetMantleLayerBuffers[0] == nullptr ||
+        resources.planetMantleLayerBuffers[1] == nullptr || resources.surfaceCellStateBuffers[0] == nullptr ||
         resources.surfaceCellStateBuffers[1] == nullptr || resources.groupFluxScratchBuffer == nullptr ||
         resources.domainBoundaryLedgerBuffer == nullptr || resources.probeOutputBuffer == nullptr ||
-        resources.planetUploadStagingBuffer == nullptr || resources.surfaceUploadStagingBuffer == nullptr ||
-        resources.ledgerUploadStagingBuffer == nullptr || resources.probeDownloadBuffers[0] == nullptr ||
-        resources.probeDownloadBuffers[1] == nullptr || resources.planetDownloadBuffer == nullptr ||
+        resources.planetUploadStagingBuffer == nullptr || resources.planetMantleLayerUploadStagingBuffer == nullptr ||
+        resources.surfaceUploadStagingBuffer == nullptr || resources.ledgerUploadStagingBuffer == nullptr ||
+        resources.probeDownloadBuffers[0] == nullptr || resources.probeDownloadBuffers[1] == nullptr ||
+        resources.planetDownloadBuffer == nullptr || resources.planetMantleLayerDownloadBuffer == nullptr ||
         resources.surfaceDownloadBuffer == nullptr || resources.ledgerDownloadBuffer == nullptr) {
         std::fprintf(stderr, "[render] Failed to allocate GPU simulation buffers.\n");
         releaseGpuSimulationResources(resources);

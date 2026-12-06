@@ -1,3 +1,4 @@
+// Cohesive GPU SCVT planet buffer builders: edge geometry, topology, 112-byte cell state, 16-byte mantle layer state, and globe vertices (254 lines).
 #include "gpu/fn/BuildGpuInitialBuffers.hpp"
 
 #include "material/fn/MaterialCatalog.hpp"
@@ -41,10 +42,7 @@ std::vector<GpuPlanetCellTopology> buildGpuPlanetCellTopology(
         const auto& incidentEdges = planetGrid.cellIncidentEdgeIndices[cellIndex];
         const auto& incidentSigns = planetGrid.cellIncidentEdgeSigns[cellIndex];
         const std::uint8_t vertexCount = planetGrid.cellPolygonVertexCounts[cellIndex];
-        const float convectivePotential =
-            (cellIndex < initialPlanetState.mantleConvectivePotentialKelvin.size())
-                ? static_cast<float>(initialPlanetState.mantleConvectivePotentialKelvin[cellIndex])
-                : 0.0f;
+        (void)initialPlanetState;
 
         topologies[cellIndex] = GpuPlanetCellTopology{
             static_cast<float>(direction.coordinateX),
@@ -54,7 +52,7 @@ std::vector<GpuPlanetCellTopology> buildGpuPlanetCellTopology(
             static_cast<float>(planetGrid.cellAreasSquareMeters[cellIndex]),
             static_cast<float>(planetConfiguration.referenceFluidDepthMeters),
             static_cast<float>(vertexCount),
-            convectivePotential,
+            0.0f,
             incidentEdges[0],
             incidentEdges[1],
             incidentEdges[2],
@@ -179,6 +177,32 @@ std::vector<GpuPlanetCellState> buildGpuPlanetInitialCellStates(
         };
     }
     return states;
+}
+
+std::vector<GpuPlanetMantleLayerState> buildGpuPlanetInitialMantleLayerStates(
+    const simulation::planet::PlanetState& planetState
+) {
+    const std::size_t cellCount = planetState.fluidDepthMeters.size();
+    std::vector<GpuPlanetMantleLayerState> layerStates(cellCount);
+    for (std::size_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+        const double lowerDeltaDouble =
+            (cellIndex < planetState.lowerMantleTemperatureDeltaKelvin.size())
+                ? planetState.lowerMantleTemperatureDeltaKelvin[cellIndex]
+                : 0.0;
+        const float lowerDeltaHigh = static_cast<float>(lowerDeltaDouble);
+        const float lowerDeltaLow = static_cast<float>(lowerDeltaDouble - static_cast<double>(lowerDeltaHigh));
+        const float broadDelta =
+            (cellIndex < planetState.broadUpperMantleDeltaKelvin.size())
+                ? static_cast<float>(planetState.broadUpperMantleDeltaKelvin[cellIndex])
+                : 0.0f;
+        layerStates[cellIndex] = GpuPlanetMantleLayerState{
+            lowerDeltaHigh,
+            lowerDeltaLow,
+            broadDelta,
+            0.0f,
+        };
+    }
+    return layerStates;
 }
 
 std::vector<GpuPlanetGlobeVertex> buildGpuPlanetGlobeVertices(

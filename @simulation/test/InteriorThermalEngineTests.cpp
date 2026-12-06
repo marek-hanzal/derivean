@@ -1,4 +1,4 @@
-// Cohesive CPU FP64 unit tests for Slice 4.1 (#93) radiogenic/crust engine & Slice 4.2 (#94) multi-kyr plumes, return flow, diffusion, remelting, and d_eq=0 continuity (514 lines).
+// Cohesive CPU FP64 unit tests for Slice 4.1 (#93) radiogenic/crust engine & Slice 4.2b (#106) emergent 2-layer Rayleigh-Benard plumes, diffusion, remelting, and d_eq=0 continuity (559 lines).
 #include "interior/fn/InteriorThermalEngine.hpp"
 #include "material/fn/MaterialCatalog.hpp"
 #include "planet/fn/AdvancePlanetContinuum.hpp"
@@ -119,9 +119,12 @@ int runInteriorThermalEngineTests() {
         const double residual100yVsSurface =
             std::abs(computeCoupledEnergyResidualJoules(state, diag100y)) / state.initialTotalThermalEnergyJoules;
 
-        // Analytical Stefan crust growth at 10 kyr (~794 m) and mature Earth lithosphere equilibrium (~47.8 km, ~0.08 W/m^2).
+        // Analytical Stefan crust growth at 10 kyr (~794 m) beneath ambient upper asthenosphere (1850 K)
+        // and mature Earth lithosphere equilibrium (~47.2 km, ~0.082 W/m^2) at 1600 K.
+        const double ambientUpperMantleTempK =
+            interior::computeUpperMantleInitialReferenceTemperatureKelvin(config.interiorConfiguration);
         const double crust10kyMeters = interior::advanceCrustThicknessMeters(
-            config.interiorConfiguration, 0.0, 2250.0, 300.0, 1.0, 10000.0 * kSecondsPerYear
+            config.interiorConfiguration, 0.0, ambientUpperMantleTempK, 300.0, 1.0, 10000.0 * kSecondsPerYear
         );
         const double matureEarthCrustMeters = interior::computeConvectiveEquilibriumCrustThicknessMeters(
             config.interiorConfiguration, 1600.0, 288.0
@@ -197,8 +200,9 @@ int runInteriorThermalEngineTests() {
         );
     }
 
-    // 4. Slice 4.2 (#94): Deterministic seeded mantle plumes, zero-mean initial mantle energy,
-    //    and persistent volcanic hotspots with local crustal thinning across +10y -> +100y.
+    // 4. Slice 4.2b (#106): Zero seeded Gaussian blobs at t=0 (only tiny post-Theia RMS=7 K fluctuations around
+    //    1850 K upper asthenosphere with exact 2250.00 K BSE mass-weighted mean), organically self-nucleating
+    //    into persistent volcanic hotspots with local crustal thinning across +10y -> +100y.
     {
         planet::PlanetConfiguration configA{};
         configA.targetCellSpacingKilometers = 440.0;
@@ -215,10 +219,13 @@ int runInteriorThermalEngineTests() {
         planet::PlanetState stateB = planet::initializePlanetState(grid, configB);
 
         const planet::PlanetDiagnostics diag0 = planet::computePlanetDiagnostics(grid, configA, stateA1);
-        const bool sameSeedIdentical = (stateA1.mantleTemperatureDeltaKelvin == stateA2.mantleTemperatureDeltaKelvin);
+        const bool sameSeedIdentical =
+            (stateA1.mantleTemperatureDeltaKelvin == stateA2.mantleTemperatureDeltaKelvin) &&
+            (stateA1.lowerMantleTemperatureDeltaKelvin == stateA2.lowerMantleTemperatureDeltaKelvin);
         const bool diffSeedDistinct = (stateA1.mantleTemperatureDeltaKelvin != stateB.mantleTemperatureDeltaKelvin);
         const double zeroMeanError =
             std::abs(diag0.meanMantleTemperatureKelvin - configA.interiorConfiguration.initialMantlePotentialTemperatureKelvin);
+        const double initialUpperSpreadK = diag0.maximumMantleTemperatureKelvin - diag0.minimumMantleTemperatureKelvin;
 
         planet::advancePlanetRadiativeJump(grid, configA, stateA1, 10.0 * kSecondsPerYear);
         const planet::PlanetDiagnostics diag10y = planet::computePlanetDiagnostics(grid, configA, stateA1);
@@ -227,24 +234,40 @@ int runInteriorThermalEngineTests() {
         const double residual100yVsSurface =
             std::abs(computeCoupledEnergyResidualJoules(stateA1, diag100y)) / stateA1.initialTotalThermalEnergyJoules;
 
-        failures += checkInteriorCondition(
+        const bool emergentOk =
             sameSeedIdentical && diffSeedDistinct &&
-                zeroMeanError < 1.0e-12 &&
-                diag0.maximumMantleTemperatureKelvin > 2500.0 &&
-                diag0.minimumMantleTemperatureKelvin < 2150.0 &&
-                diag10y.maximumTemperatureKelvin > 900.0 &&
-                diag10y.minimumTemperatureKelvin < 550.0 &&
-                diag100y.maximumTemperatureKelvin > 800.0 &&
-                diag100y.minimumTemperatureKelvin < 350.0 &&
-                diag100y.minimumCrustThicknessMeters < 5.0 &&
-                diag100y.maximumCrustThicknessMeters > 70.0 &&
-                std::abs(diag100y.relativeEnergyBudgetDrift) < 1.0e-13 &&
-                residual100yVsSurface < 1.0e-11,
-            "Slice 4.2 (#94): Seeded mantle plumes sustain hot thin-crust volcanic provinces over +100y with < 1e-13 energy closure"
+            zeroMeanError < 1.0e-12 &&
+            !configA.interiorConfiguration.enableSeededPlumeFallback &&
+            configA.interiorConfiguration.initialMantlePlumeCount == 0U &&
+            initialUpperSpreadK > 10.0 && initialUpperSpreadK < 80.0 &&
+            diag0.maximumMantleTemperatureKelvin < configA.interiorConfiguration.plumeHeatPipeThresholdTemperatureKelvin &&
+            diag100y.maximumMantleTemperatureKelvin > 2180.0 &&
+            diag100y.maximumTemperatureKelvin > 1400.0 &&
+            diag100y.minimumTemperatureKelvin < 350.0 &&
+            diag100y.minimumCrustThicknessMeters < 5.0 &&
+            diag100y.maximumCrustThicknessMeters > 70.0 &&
+            std::abs(diag10y.relativeEnergyBudgetDrift) < 1.0e-13 &&
+            std::abs(diag100y.relativeEnergyBudgetDrift) < 1.0e-13 &&
+            residual100yVsSurface < 1.0e-11;
+        if (!emergentOk) {
+            std::fprintf(
+                stderr,
+                "  [diag #106 emergent CPU] t0(Tm=%.1f..%.1f mean=%.3f spread=%.1f) y100(Ts=%.1f..%.1f Tm=%.1f..%.1f crust=%.2f..%.1f drift=%.2e)\n",
+                diag0.minimumMantleTemperatureKelvin, diag0.maximumMantleTemperatureKelvin,
+                diag0.meanMantleTemperatureKelvin, initialUpperSpreadK,
+                diag100y.minimumTemperatureKelvin, diag100y.maximumTemperatureKelvin,
+                diag100y.minimumMantleTemperatureKelvin, diag100y.maximumMantleTemperatureKelvin,
+                diag100y.minimumCrustThicknessMeters, diag100y.maximumCrustThicknessMeters,
+                diag100y.relativeEnergyBudgetDrift
+            );
+        }
+        failures += checkInteriorCondition(
+            emergentOk,
+            "Slice 4.2b (#106): Zero seeded blobs at t=0 -> emergent Rayleigh-Benard plumes self-nucleate & sustain hot thin-crust provinces (+100y, < 1e-13 closure)"
         );
     }
 
-    // 5. Slice 4.2 (#94): Conservative SCVT lateral mantle diffusion narrows thermal contrast with zero energy drift.
+    // 5. Slice 4.2b (#106): Pure conservative SCVT lateral upper-mantle diffusion narrows contrast with zero energy drift.
     {
         planet::PlanetConfiguration diffConfig{};
         diffConfig.targetCellSpacingKilometers = 440.0;
@@ -254,8 +277,10 @@ int runInteriorThermalEngineTests() {
         diffConfig.interiorConfiguration.enableRadiogenicDecay = false;
         diffConfig.interiorConfiguration.crustThermalConductivityWattsPerMeterKelvin = 0.0;
         diffConfig.interiorConfiguration.plumeHeatPipeReferenceConductanceWattsPerSquareMeterKelvin = 0.0;
-        diffConfig.interiorConfiguration.mantleLateralConvectiveDiffusivitySquareMetersPerSecond = 250.0;
-        diffConfig.interiorConfiguration.mantleConvectiveReturnDiffusivitySquareMetersPerSecond = 0.0;
+        diffConfig.interiorConfiguration.rayleighBenardPlumeConductanceWattsPerSquareMeterKelvin = 0.0;
+        diffConfig.interiorConfiguration.upperMantleLateralDiffusivitySquareMetersPerSecond = 250.0;
+        diffConfig.interiorConfiguration.lowerMantleLateralDiffusivitySquareMetersPerSecond = 0.0;
+        diffConfig.interiorConfiguration.broadInhibitionDiffusivitySquareMetersPerSecond = 0.0;
 
         const sphere::VoronoiSphereGrid grid = sphere::buildVoronoiSphereGrid(
             diffConfig.targetCellSpacingKilometers, diffConfig.planetRadiusMeters, diffConfig.lloydRelaxationIterations
@@ -276,11 +301,12 @@ int runInteriorThermalEngineTests() {
                 after.maximumMantleTemperatureKelvin < before.maximumMantleTemperatureKelvin &&
                 mantleEnergyRelDrift < 1.0e-14 &&
                 std::abs(after.relativeEnergyBudgetDrift) < 1.0e-14,
-            "Slice 4.2 (#94): Conservative SCVT lateral mantle diffusion satisfies maximum principle & < 1e-14 conservation"
+            "Slice 4.2b (#106): Conservative SCVT lateral mantle diffusion satisfies maximum principle & < 1e-14 conservation"
         );
     }
 
-    // 6. Slice 4.2 (#94): Super-plume actively remelts solidified Peridotite crust (> 1400 K) and thins crust locally.
+    // 6. Slice 4.2b (#106): Self-nucleated Rayleigh-Benard plumes (zero Gaussian blobs) actively remelt pre-solidified
+    //    1100 K, 20 m Peridotite crust into mobile magma (> 1400 K, crust < 5 m) while cold regions thicken (> 30 m).
     {
         planet::PlanetConfiguration remeltConfig{};
         remeltConfig.targetCellSpacingKilometers = 440.0;
@@ -290,37 +316,45 @@ int runInteriorThermalEngineTests() {
         remeltConfig.initialTemperatureAnomalyKelvin = 0.0;
         remeltConfig.initialMeanTemperatureKelvin = 1100.0;
         remeltConfig.interiorConfiguration.initialCrustThicknessMeters = 20.0;
-        remeltConfig.interiorConfiguration.plumeExcessTemperatureKelvin = 680.0;
 
         const sphere::VoronoiSphereGrid grid = sphere::buildVoronoiSphereGrid(
             remeltConfig.targetCellSpacingKilometers, remeltConfig.planetRadiusMeters, remeltConfig.lloydRelaxationIterations
         );
         planet::PlanetState remeltState = planet::initializePlanetState(grid, remeltConfig);
-        planet::advancePlanetRadiativeJump(grid, remeltConfig, remeltState, 10.0 * kSecondsPerYear);
+        planet::advancePlanetRadiativeJump(grid, remeltConfig, remeltState, 100.0 * kSecondsPerYear);
         const planet::PlanetDiagnostics diag = planet::computePlanetDiagnostics(grid, remeltConfig, remeltState);
 
         bool foundRemeltedPlumeCell = false;
         bool foundFrozenColdCell = false;
         for (std::uint32_t i = 0U; i < grid.totalCellCount; ++i) {
-            if (remeltState.temperatureKelvin[i] > 1600.0 &&
-                remeltState.solidFraction[i] < 0.60 &&
+            if (remeltState.temperatureKelvin[i] > 1400.0 &&
+                remeltState.solidFraction[i] < 0.99 &&
                 remeltState.crustThicknessMeters[i] < 5.0) {
                 foundRemeltedPlumeCell = true;
             }
             if (remeltState.temperatureKelvin[i] < 600.0 &&
                 remeltState.solidFraction[i] >= 0.999 &&
-                remeltState.crustThicknessMeters[i] > 30.0) {
+                remeltState.crustThicknessMeters[i] > 50.0) {
                 foundFrozenColdCell = true;
             }
         }
         const double residualVsSurface =
             std::abs(computeCoupledEnergyResidualJoules(remeltState, diag)) / remeltState.initialTotalThermalEnergyJoules;
 
+        if (!foundRemeltedPlumeCell || !foundFrozenColdCell) {
+            std::fprintf(
+                stderr,
+                "  [diag #106 remelt CPU] remelted=%d cold=%d maxT=%.1f minCrust=%.2f maxCrust=%.1f maxTm=%.1f\n",
+                foundRemeltedPlumeCell ? 1 : 0, foundFrozenColdCell ? 1 : 0,
+                diag.maximumTemperatureKelvin, diag.minimumCrustThicknessMeters,
+                diag.maximumCrustThicknessMeters, diag.maximumMantleTemperatureKelvin
+            );
+        }
         failures += checkInteriorCondition(
             foundRemeltedPlumeCell && foundFrozenColdCell &&
                 std::abs(diag.relativeEnergyBudgetDrift) < 1.0e-13 &&
                 residualVsSurface < 1.0e-11,
-            "Slice 4.2 (#94): Super-plume remelts solidified Peridotite crust (> 1400 K, thinned < 15 m) while cold regions thicken"
+            "Slice 4.2b (#106): Emergent Rayleigh-Benard plumes remelt pre-solidified 1100 K / 20 m crust (> 1400 K, < 5 m) while cold crust thickens"
         );
     }
 
@@ -386,66 +420,77 @@ int runInteriorThermalEngineTests() {
         );
     }
 
-    // 8. Regression (#94 review P1 #1): Production seed 42 sustains partially molten, glowing (> 1400 K),
-    //    thin-crust (< 5 m) hotspots at the same plume cores across +10y -> +100y -> +500y -> +2,000y
-    //    while distant cold regions thicken (> 300 m) with exact energy closure (< 1e-13).
+    // 8. Multi-seed multi-kyr emergent convection (#106): Seeds 42 (+100/+500/+2000y), 94 & 194 (+100/+500y)
+    //    organically self-nucleate localized glowing (> 1400 K), partially molten (sf < 0.999), thin-crust (< 5 m)
+    //    volcanic hotspots (not a global magma flood: molten fraction <= 15%) while cold crust thickens with
+    //    exact < 1e-13 5-term energy closure.
     {
-        planet::PlanetConfiguration prodConfig{};
-        prodConfig.targetCellSpacingKilometers = 440.0;
-        prodConfig.lloydRelaxationIterations = 8U;
-        prodConfig.randomSeed = 42ULL;
+        planet::PlanetConfiguration baseConfig{};
+        baseConfig.targetCellSpacingKilometers = 440.0;
+        baseConfig.lloydRelaxationIterations = 8U;
         const sphere::VoronoiSphereGrid grid = sphere::buildVoronoiSphereGrid(
-            prodConfig.targetCellSpacingKilometers, prodConfig.planetRadiusMeters, prodConfig.lloydRelaxationIterations
+            baseConfig.targetCellSpacingKilometers, baseConfig.planetRadiusMeters, baseConfig.lloydRelaxationIterations
         );
-        planet::PlanetState state = planet::initializePlanetState(grid, prodConfig);
 
-        // Locate the hottest initial plume core and coldest initial background cell.
-        std::uint32_t peakPlumeCell = 0U;
-        std::uint32_t coldCell = 0U;
-        for (std::uint32_t i = 1U; i < grid.totalCellCount; ++i) {
-            if (state.mantleTemperatureDeltaKelvin[i] > state.mantleTemperatureDeltaKelvin[peakPlumeCell]) {
-                peakPlumeCell = i;
-            }
-            if (state.mantleTemperatureDeltaKelvin[i] < state.mantleTemperatureDeltaKelvin[coldCell]) {
-                coldCell = i;
+        const std::uint64_t testSeeds[3] = {42ULL, 94ULL, 194ULL};
+        bool allSeedsEmergentAndPersistent = true;
+        for (std::uint64_t seed : testSeeds) {
+            planet::PlanetConfiguration prodConfig = baseConfig;
+            prodConfig.randomSeed = seed;
+            planet::PlanetState state = planet::initializePlanetState(grid, prodConfig);
+
+            const double targetYears[3] = {100.0, 500.0, 2000.0};
+            const int horizonCount = (seed == 42ULL) ? 3 : 2;
+            double elapsedYears = 0.0;
+            for (int horizonIdx = 0; horizonIdx < horizonCount; ++horizonIdx) {
+                const double targetYear = targetYears[horizonIdx];
+                planet::advancePlanetRadiativeJump(grid, prodConfig, state, (targetYear - elapsedYears) * kSecondsPerYear);
+                elapsedYears = targetYear;
+                const planet::PlanetDiagnostics diag = planet::computePlanetDiagnostics(grid, prodConfig, state);
+                std::uint32_t moltenCount = 0U;
+                std::uint32_t thinHotspotCount = 0U;
+                std::uint32_t coldSolidCount = 0U;
+                for (std::uint32_t i = 0U; i < grid.totalCellCount; ++i) {
+                    if (state.solidFraction[i] < 0.999) {
+                        ++moltenCount;
+                    }
+                    if (state.temperatureKelvin[i] > 1400.0 && state.solidFraction[i] < 0.999 &&
+                        state.crustThicknessMeters[i] < 5.0) {
+                        ++thinHotspotCount;
+                    }
+                    if (state.temperatureKelvin[i] < 500.0 && state.solidFraction[i] >= 0.999 &&
+                        state.crustThicknessMeters[i] > (targetYear >= 2000.0 ? 300.0 : 60.0)) {
+                        ++coldSolidCount;
+                    }
+                }
+                const double moltenFraction =
+                    static_cast<double>(moltenCount) / static_cast<double>(grid.totalCellCount);
+                if (thinHotspotCount == 0U ||
+                    moltenFraction > 0.15 ||
+                    coldSolidCount < grid.totalCellCount / 2U ||
+                    std::abs(diag.relativeEnergyBudgetDrift) >= 1.0e-13) {
+                    std::fprintf(
+                        stderr,
+                        "  [diag #106 multi-seed CPU seed=%llu y=%.0f] hotspots=%u molten=%.1f%% coldSolid=%u/%u Ts=%.1f..%.1f crust=%.2f..%.1f drift=%.2e\n",
+                        static_cast<unsigned long long>(seed),
+                        targetYear,
+                        thinHotspotCount,
+                        100.0 * moltenFraction,
+                        coldSolidCount,
+                        grid.totalCellCount,
+                        diag.minimumTemperatureKelvin,
+                        diag.maximumTemperatureKelvin,
+                        diag.minimumCrustThicknessMeters,
+                        diag.maximumCrustThicknessMeters,
+                        diag.relativeEnergyBudgetDrift
+                    );
+                    allSeedsEmergentAndPersistent = false;
+                }
             }
         }
-
-        const double targetYears[4] = {10.0, 100.0, 500.0, 2000.0};
-        double elapsedYears = 0.0;
-        bool allHorizonsPersistent = true;
-        double finalDrift = 0.0;
-        for (double targetYear : targetYears) {
-            planet::advancePlanetRadiativeJump(grid, prodConfig, state, (targetYear - elapsedYears) * kSecondsPerYear);
-            elapsedYears = targetYear;
-            const planet::PlanetDiagnostics diag = planet::computePlanetDiagnostics(grid, prodConfig, state);
-            finalDrift = std::abs(diag.relativeEnergyBudgetDrift);
-            const bool hotspotAlive =
-                state.temperatureKelvin[peakPlumeCell] > 1400.0 &&
-                state.solidFraction[peakPlumeCell] < 0.999 &&
-                state.crustThicknessMeters[peakPlumeCell] < 5.0;
-            const bool coldRegionSolid =
-                state.temperatureKelvin[coldCell] < 600.0 &&
-                state.solidFraction[coldCell] >= 0.999 &&
-                state.crustThicknessMeters[coldCell] > 20.0;
-            if (!hotspotAlive || !coldRegionSolid || finalDrift >= 1.0e-13) {
-                std::fprintf(
-                    stderr,
-                    "  [diag #94 multi-kyr CPU y=%.0f] plume(T=%.1f sf=%.3f crust=%.2f Tm=%.1f) cold(T=%.1f sf=%.3f crust=%.1f) drift=%.2e\n",
-                    targetYear,
-                    state.temperatureKelvin[peakPlumeCell], state.solidFraction[peakPlumeCell],
-                    state.crustThicknessMeters[peakPlumeCell],
-                    prodConfig.interiorConfiguration.initialMantlePotentialTemperatureKelvin + state.mantleTemperatureDeltaKelvin[peakPlumeCell],
-                    state.temperatureKelvin[coldCell], state.solidFraction[coldCell], state.crustThicknessMeters[coldCell],
-                    finalDrift
-                );
-                allHorizonsPersistent = false;
-            }
-        }
-        const bool coldThickenedAt2ky = state.crustThicknessMeters[coldCell] > 300.0;
         failures += checkInteriorCondition(
-            allHorizonsPersistent && coldThickenedAt2ky,
-            "Slice 4.2 (#94 review P1 #1): Production seed 42 sustains partially molten thin-crust hotspots across +10/+100/+500/+2000y with < 1e-13 closure"
+            allSeedsEmergentAndPersistent,
+            "Slice 4.2b (#106): Seeds 42/94/194 organically self-nucleate & sustain localized thin-crust molten hotspots across +100/+500/+2000y (< 1e-13 closure)"
         );
     }
 

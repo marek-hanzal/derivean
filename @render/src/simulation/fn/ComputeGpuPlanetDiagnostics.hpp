@@ -1,6 +1,7 @@
 #pragma once
 
 #include "gpu/type/GpuPlanetCellState.hpp"
+#include "gpu/type/GpuPlanetMantleLayerState.hpp"
 #include "planet/type/PlanetConfiguration.hpp"
 #include "planet/type/PlanetDiagnostics.hpp"
 #include "sphere/type/VoronoiSphereGrid.hpp"
@@ -16,6 +17,7 @@ derivean::simulation::planet::PlanetDiagnostics computeGpuPlanetDiagnostics(
     const derivean::simulation::sphere::VoronoiSphereGrid& planetGrid,
     const derivean::simulation::planet::PlanetConfiguration& planetConfiguration,
     std::span<const engine::gpu::GpuPlanetCellState> gpuCellStates,
+    std::span<const engine::gpu::GpuPlanetMantleLayerState> gpuMantleLayerStates,
     double initialTotalMassKilograms,
     double initialTotalThermalEnergyJoules,
     double initialTotalMantleEnergyJoules,
