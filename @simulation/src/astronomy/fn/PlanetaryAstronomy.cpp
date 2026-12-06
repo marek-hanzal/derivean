@@ -1,3 +1,5 @@
+// Cohesive planetary astronomy module: Gough (1981) Faint Young Sun, Darwin/Goldreich-Soter continuous tidal spin-down,
+// USNO unwrapped right ascension (#82), continuous phase-aware sunlit arc integral (#80), and canonical macro quanta (381 lines).
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
 
 #include "math/fn/Vector3DoubleOperations.hpp"
@@ -13,7 +15,89 @@ namespace {
 
 constexpr double kGravitationalConstantCubicMetersPerKilogramSecondSquared = 6.67430e-11;
 constexpr double kTwoPi = 2.0 * std::numbers::pi;
-constexpr double kInstantaneousInsolationCutoffSeconds = 300.0;
+constexpr double kQuarterDaySeconds = 21600.0;
+constexpr double kFullDaySeconds = 86400.0;
+constexpr double kCanonicalJulianMonthSeconds = 2629800.0; // Exact 1/12 of a 365.25-day Julian year (30.4375 d)
+
+double wrapAngleToMinusPiPi(double angleRadians) noexcept {
+    double wrapped = std::remainder(angleRadians, kTwoPi);
+    if (wrapped <= -std::numbers::pi) {
+        wrapped += kTwoPi;
+    } else if (wrapped > std::numbers::pi) {
+        wrapped -= kTwoPi;
+    }
+    return wrapped;
+}
+
+double computeUnwrappedRightAscension(double orbitalLongitudeRadians, double axialObliquityRadians) noexcept {
+    const double cosObliquity = std::cos(axialObliquityRadians);
+    const double sinLambda = std::sin(orbitalLongitudeRadians);
+    const double cosLambda = std::cos(orbitalLongitudeRadians);
+    const double reductionRadians = std::atan2(
+        (cosObliquity - 1.0) * sinLambda * cosLambda,
+        cosLambda * cosLambda + cosObliquity * sinLambda * sinLambda
+    );
+    return orbitalLongitudeRadians + reductionRadians;
+}
+
+// Integrates max(0, sinLat*sinDec + cosLat*cosDec*cos(H)) dH over a single sub-interval [hStart, hEnd] in [-pi, +pi].
+// Uses sin(b) - sin(a) = 2 * cos((a+b)/2) * sin((b-a)/2) to eliminate FP cancellation on tiny 60 Hz arcs (#80).
+double integrateSunlitHourAngleArc(
+    double hStart,
+    double hEnd,
+    double sinLatSinDec,
+    double cosLatCosDec,
+    double sunsetHourAngleRadians
+) noexcept {
+    const double clampedStart = std::max(hStart, -sunsetHourAngleRadians);
+    const double clampedEnd = std::min(hEnd, sunsetHourAngleRadians);
+    if (clampedEnd <= clampedStart) {
+        return 0.0;
+    }
+    const double span = clampedEnd - clampedStart;
+    const double midpoint = 0.5 * (clampedStart + clampedEnd);
+    const double sinDifference = 2.0 * std::cos(midpoint) * std::sin(0.5 * span);
+    return sinLatSinDec * span + cosLatCosDec * sinDifference;
+}
+
+double evaluateContinuousArcMeanCosineZenith(
+    const math::Vector3Double& unitSurfaceNormal,
+    const SolarIntervalArcParameters& arc
+) noexcept {
+    const double sinLat = std::clamp(unitSurfaceNormal.coordinateY, -1.0, 1.0);
+    const double cosLat = std::sqrt(std::max(0.0, 1.0 - sinLat * sinLat));
+    const double sinDec = std::sin(arc.midpointDeclinationRadians);
+    const double cosDec = std::cos(arc.midpointDeclinationRadians);
+    const double sinLatSinDec = sinLat * sinDec;
+    const double cosLatCosDec = cosLat * cosDec;
+
+    double sunsetHourAngle = 0.0;
+    if (cosLatCosDec <= 1.0e-12) {
+        sunsetHourAngle = (sinLatSinDec >= 0.0) ? std::numbers::pi : 0.0;
+    } else {
+        sunsetHourAngle = std::acos(std::clamp(-sinLatSinDec / cosLatCosDec, -1.0, 1.0));
+    }
+
+    const double cellWestLongitude =
+        (cosLat > 1.0e-12) ? std::atan2(unitSurfaceNormal.coordinateZ, unitSurfaceNormal.coordinateX) : 0.0;
+    const double h0 = wrapAngleToMinusPiPi(arc.startSubsolarWestRadians - cellWestLongitude);
+    if (arc.totalDeltaHourAngleRadians <= 1.0e-12) {
+        return std::max(0.0, sinLatSinDec + cosLatCosDec * std::cos(h0));
+    }
+
+    const double fullDayIntegral =
+        2.0 * (sinLatSinDec * sunsetHourAngle + cosLatCosDec * std::sin(sunsetHourAngle));
+    const double h1 = h0 + arc.remainderDeltaHourAngleRadians;
+    double remainderIntegral = 0.0;
+    if (h1 <= std::numbers::pi) {
+        remainderIntegral = integrateSunlitHourAngleArc(h0, h1, sinLatSinDec, cosLatCosDec, sunsetHourAngle);
+    } else {
+        remainderIntegral =
+            integrateSunlitHourAngleArc(h0, std::numbers::pi, sinLatSinDec, cosLatCosDec, sunsetHourAngle) +
+            integrateSunlitHourAngleArc(-std::numbers::pi, h1 - kTwoPi, sinLatSinDec, cosLatCosDec, sunsetHourAngle);
+    }
+    return std::max(0.0, (arc.fullSolarDayCount * fullDayIntegral + remainderIntegral) / arc.totalDeltaHourAngleRadians);
+}
 
 // Evaluates Earth-Moon tidal spin state and exact closed-form integrated rotation phase over [0, elapsedSeconds].
 // Darwin (1879) / Goldreich & Soter (1966) recession ODE da/dt = kappa * a^(-11/2) integrates analytically to
@@ -123,32 +207,86 @@ PlanetaryAstronomyState evaluatePlanetaryAstronomy(
     state.orbitalLongitudeRadians =
         configuration.initialOrbitalLongitudeRadians + orbitalAngularRate * elapsedSeconds;
     const double sinObliquity = std::sin(configuration.axialObliquityRadians);
-    const double cosObliquity = std::cos(configuration.axialObliquityRadians);
     const double sinLambda = std::sin(state.orbitalLongitudeRadians);
-    const double cosLambda = std::cos(state.orbitalLongitudeRadians);
     const double sinDeclination = std::clamp(sinObliquity * sinLambda, -1.0, 1.0);
     const double cosDeclination = std::sqrt(std::max(0.0, 1.0 - sinDeclination * sinDeclination));
     state.solarDeclinationRadians = std::asin(sinDeclination);
 
-    // USNO solar coordinates: smooth unwrapped equatorial right ascension alpha(lambda) on the tilted circular orbit.
-    // alpha - lambda = atan2((cos(eps) - 1) * sin(lambda) * cos(lambda), cos^2(lambda) + cos(eps) * sin^2(lambda))
-    // avoids 2*pi wraps over Gyr while matching atan2(cos(eps) * sin(lambda), cos(lambda)) identically (#82).
-    const double rightAscensionReductionRadians = std::atan2(
-        (cosObliquity - 1.0) * sinLambda * cosLambda,
-        cosLambda * cosLambda + cosObliquity * sinLambda * sinLambda
-    );
-    const double rightAscensionRadians = state.orbitalLongitudeRadians + rightAscensionReductionRadians;
+    // USNO solar coordinates: smooth unwrapped equatorial right ascension alpha(lambda) on the tilted circular orbit (#82).
+    const double rightAscensionRadians =
+        computeUnwrappedRightAscension(state.orbitalLongitudeRadians, configuration.axialObliquityRadians);
 
     // Planet rotates eastward (+Y right-hand spin => east = cross(+Y, n)); at (1,0,0), east is -Z and west is +Z.
     // Increasing subsolarWestAngle sweeps the subsolar point westward so the Sun rises in the East and sets in the West.
-    const double subsolarWestAngle =
+    state.subsolarWestAngleRadians =
         configuration.initialSpinPhaseRadians + state.integratedSpinAngleRadians - rightAscensionRadians;
     state.sunDirectionUnit = math::normalizeVector(math::Vector3Double{
-        cosDeclination * std::cos(subsolarWestAngle),
+        cosDeclination * std::cos(state.subsolarWestAngleRadians),
         sinDeclination,
-        cosDeclination * std::sin(subsolarWestAngle),
+        cosDeclination * std::sin(state.subsolarWestAngleRadians),
     });
     return state;
+}
+
+SolarIntervalArcParameters computeSolarIntervalArcParameters(
+    const PlanetaryOrbitConfiguration& configuration,
+    double startElapsedSeconds,
+    double deltaSeconds
+) noexcept {
+    SolarIntervalArcParameters arc{};
+    if (!configuration.enableSolarInsolation || deltaSeconds <= 0.0) {
+        return arc;
+    }
+
+    const double clampedStart = std::max(0.0, startElapsedSeconds);
+    const PlanetaryAstronomyState startState = evaluatePlanetaryAstronomy(configuration, clampedStart);
+    const PlanetaryAstronomyState midState = evaluatePlanetaryAstronomy(configuration, clampedStart + 0.5 * deltaSeconds);
+
+    // Compute exact spin-angle delta over [clampedStart, clampedStart + deltaSeconds] by advancing from
+    // shifted epoch age so FP64 cancellation never degrades small intervals even at 4.5 Gyr (#80).
+    PlanetaryOrbitConfiguration shiftedConfig = configuration;
+    shiftedConfig.initialEpochAgeSeconds = std::max(0.0, configuration.initialEpochAgeSeconds) + clampedStart;
+    double ignoredDistance = 0.0;
+    double ignoredSpinRate = 0.0;
+    double spinAngleDelta = 0.0;
+    evaluateTidalSpinAndPhase(shiftedConfig, deltaSeconds, ignoredDistance, ignoredSpinRate, spinAngleDelta);
+
+    const double orbitalAngularRate = kTwoPi / std::max(configuration.orbitalPeriodSeconds, 1.0);
+    const double startLambda = startState.orbitalLongitudeRadians;
+    const double endLambda = startLambda + orbitalAngularRate * deltaSeconds;
+    const double startRA = computeUnwrappedRightAscension(startLambda, configuration.axialObliquityRadians);
+    const double endRA = computeUnwrappedRightAscension(endLambda, configuration.axialObliquityRadians);
+    const double totalDeltaH = std::max(0.0, spinAngleDelta - (endRA - startRA));
+
+    const double fullDays = std::floor(totalDeltaH / kTwoPi);
+    const double remDeltaH = std::max(0.0, totalDeltaH - fullDays * kTwoPi);
+
+    arc.solarConstantWattsPerSquareMeter = midState.solarConstantWattsPerSquareMeter;
+    arc.midpointDeclinationRadians = midState.solarDeclinationRadians;
+    arc.startSubsolarWestRadians = wrapAngleToMinusPiPi(startState.subsolarWestAngleRadians);
+    arc.fullSolarDayCount = fullDays;
+    arc.remainderDeltaHourAngleRadians = remDeltaH;
+    arc.totalDeltaHourAngleRadians = totalDeltaH;
+    return arc;
+}
+
+double computeCanonicalMacroStepQuantumSeconds(
+    const PlanetaryOrbitConfiguration& /*configuration*/,
+    double remainingSeconds
+) noexcept {
+    if (remainingSeconds <= 0.0) {
+        return 0.0;
+    }
+    if (remainingSeconds >= kCanonicalJulianMonthSeconds - 1.0e-3) {
+        return std::min(remainingSeconds, kCanonicalJulianMonthSeconds);
+    }
+    if (remainingSeconds > kFullDaySeconds + 1.0e-3) {
+        return kFullDaySeconds;
+    }
+    if (remainingSeconds > kQuarterDaySeconds + 1.0e-3) {
+        return kQuarterDaySeconds;
+    }
+    return remainingSeconds;
 }
 
 double computeInstantaneousAbsorbedSolarFluxWattsPerSquareMeter(
@@ -195,6 +333,36 @@ double computeDailyMeanAbsorbedSolarFluxWattsPerSquareMeter(
     return absorptivity * solarConstantWattsPerSquareMeter * std::max(0.0, dailyMeanCosineZenith);
 }
 
+double computeIntervalIncidentSolarFluxWattsPerSquareMeter(
+    const PlanetaryOrbitConfiguration& configuration,
+    const math::Vector3Double& unitSurfaceNormal,
+    double startElapsedSeconds,
+    double deltaSeconds
+) noexcept {
+    if (!configuration.enableSolarInsolation || deltaSeconds <= 0.0) {
+        return 0.0;
+    }
+
+    // Integrate exact continuous phase-aware sunlit arcs across sub-segments (<= 6 h for sub-day/day accuracy,
+    // or <= 1/12 orbital year for seasonal fidelity) with zero threshold discontinuity at 300 s (#80).
+    const double maxSegmentSeconds =
+        (deltaSeconds <= kFullDaySeconds + 1.0e-3)
+            ? kQuarterDaySeconds
+            : (std::max(configuration.orbitalPeriodSeconds, kFullDaySeconds) / 12.0);
+    const int segmentCount =
+        std::clamp(static_cast<int>(std::ceil(deltaSeconds / maxSegmentSeconds)), 1, 144);
+    const double segmentDelta = deltaSeconds / static_cast<double>(segmentCount);
+
+    double weightedFluxSum = 0.0;
+    for (int seg = 0; seg < segmentCount; ++seg) {
+        const double segStart = startElapsedSeconds + static_cast<double>(seg) * segmentDelta;
+        const SolarIntervalArcParameters arc = computeSolarIntervalArcParameters(configuration, segStart, segmentDelta);
+        weightedFluxSum += arc.solarConstantWattsPerSquareMeter *
+                           evaluateContinuousArcMeanCosineZenith(unitSurfaceNormal, arc);
+    }
+    return weightedFluxSum / static_cast<double>(segmentCount);
+}
+
 double computeIntervalAbsorbedSolarFluxWattsPerSquareMeter(
     const PlanetaryOrbitConfiguration& configuration,
     const math::Vector3Double& unitSurfaceNormal,
@@ -205,45 +373,9 @@ double computeIntervalAbsorbedSolarFluxWattsPerSquareMeter(
     if (!configuration.enableSolarInsolation || deltaSeconds <= 0.0) {
         return 0.0;
     }
-    if (deltaSeconds <= kInstantaneousInsolationCutoffSeconds) {
-        const PlanetaryAstronomyState midState =
-            evaluatePlanetaryAstronomy(configuration, startElapsedSeconds + 0.5 * deltaSeconds);
-        return computeInstantaneousAbsorbedSolarFluxWattsPerSquareMeter(
-            unitSurfaceNormal, midState.sunDirectionUnit, midState.solarConstantWattsPerSquareMeter, surfaceAlbedo
-        );
-    }
-
-    // 4-point Gauss-Legendre quadrature over the interval using Berger (1978) daily-mean insolation.
-    // For multi-year jumps, evaluate one full orbital year of 12 seasonal midpoint samples at mid-interval S(t).
-    const double latitudeSine = std::clamp(unitSurfaceNormal.coordinateY, -1.0, 1.0);
-    const double orbitalPeriod = std::max(configuration.orbitalPeriodSeconds, 1.0);
-    if (deltaSeconds >= orbitalPeriod) {
-        const PlanetaryAstronomyState midState =
-            evaluatePlanetaryAstronomy(configuration, startElapsedSeconds + 0.5 * deltaSeconds);
-        constexpr int kSeasonalSamples = 12;
-        double seasonalSum = 0.0;
-        for (int sampleIndex = 0; sampleIndex < kSeasonalSamples; ++sampleIndex) {
-            const double lambda = (static_cast<double>(sampleIndex) + 0.5) * (kTwoPi / static_cast<double>(kSeasonalSamples));
-            const double decl = std::asin(std::clamp(std::sin(configuration.axialObliquityRadians) * std::sin(lambda), -1.0, 1.0));
-            seasonalSum += computeDailyMeanAbsorbedSolarFluxWattsPerSquareMeter(
-                latitudeSine, decl, midState.solarConstantWattsPerSquareMeter, surfaceAlbedo
-            );
-        }
-        return seasonalSum / static_cast<double>(kSeasonalSamples);
-    }
-
-    constexpr std::array<double, 4> kGaussNodes = {-0.8611363115940526, -0.3399810435848563, 0.3399810435848563, 0.8611363115940526};
-    constexpr std::array<double, 4> kGaussWeights = {0.3478548451374538, 0.6521451548625461, 0.6521451548625461, 0.3478548451374538};
-
-    double weightedFluxSum = 0.0;
-    for (std::size_t idx = 0U; idx < kGaussNodes.size(); ++idx) {
-        const double sampleTime = startElapsedSeconds + 0.5 * (1.0 + kGaussNodes[idx]) * deltaSeconds;
-        const PlanetaryAstronomyState sampleState = evaluatePlanetaryAstronomy(configuration, sampleTime);
-        weightedFluxSum += 0.5 * kGaussWeights[idx] * computeDailyMeanAbsorbedSolarFluxWattsPerSquareMeter(
-            latitudeSine, sampleState.solarDeclinationRadians, sampleState.solarConstantWattsPerSquareMeter, surfaceAlbedo
-        );
-    }
-    return weightedFluxSum;
+    const double absorptivity = std::clamp(1.0 - surfaceAlbedo, 0.0, 1.0);
+    return absorptivity *
+           computeIntervalIncidentSolarFluxWattsPerSquareMeter(configuration, unitSurfaceNormal, startElapsedSeconds, deltaSeconds);
 }
 
 } // namespace derivean::simulation::astronomy

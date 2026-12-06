@@ -1,5 +1,7 @@
+// Cohesive RAII facade coordinating GPU planet/surface steps, canonical macro-step jumps, orbital time-warp, and epoch-synced readbacks (431 lines).
 #include "simulation/service/GpuSimulationEngine.hpp"
 
+#include "astronomy/fn/PlanetaryAstronomy.hpp"
 #include "gpu/fn/BuildGpuInitialBuffers.hpp"
 #include "material/fn/MaterialCatalog.hpp"
 #include "pipeline/fn/CompileSimulationGraph.hpp"
@@ -61,15 +63,87 @@ void GpuSimulationEngine::dispatchRadiativeTimeJump(
     if (resources_.gpuDevice == nullptr || commandBuffer == nullptr || jumpDeltaSeconds <= 0.0) {
         return;
     }
-    const double jumpStartSeconds = worldState.elapsedSimulationSeconds;
-    worldState.elapsedSimulationSeconds += jumpDeltaSeconds;
-    worldState.completedSimulationSteps += 1ULL;
-    persistence_.committedSimulationEvents.push_back(CommittedSimulationEvent{jumpStartSeconds, jumpDeltaSeconds, true});
 
-    dispatchPlanetRadiativeCoolingPass(commandBuffer, resources_, worldState, jumpStartSeconds, jumpDeltaSeconds);
-    if (!persistence_.replayState.isActive) {
-        dispatchSurfaceRadiativeCoolingPass(commandBuffer, resources_, worldState, jumpStartSeconds, jumpDeltaSeconds);
+    // Decompose into canonical deterministic macro-step quanta (#80, #83) so 1x(+10y), 10x(+1y),
+    // and visible orbital time-warp execute the exact same sequence of canonical steps.
+    const auto& orbitConfig = worldState.planetConfiguration.astronomyConfiguration;
+    double remainingSeconds = jumpDeltaSeconds;
+    while (remainingSeconds > 1.0e-9) {
+        const double stepSeconds =
+            derivean::simulation::astronomy::computeCanonicalMacroStepQuantumSeconds(orbitConfig, remainingSeconds);
+        const double stepStartSeconds = worldState.elapsedSimulationSeconds;
+        worldState.elapsedSimulationSeconds += stepSeconds;
+        worldState.completedSimulationSteps += 1ULL;
+        persistence_.committedSimulationEvents.push_back(CommittedSimulationEvent{stepStartSeconds, stepSeconds, true});
+
+        dispatchPlanetRadiativeCoolingPass(commandBuffer, resources_, worldState, stepStartSeconds, stepSeconds);
+        if (!persistence_.replayState.isActive) {
+            dispatchSurfaceRadiativeCoolingPass(
+                commandBuffer, resources_, worldState, worldState.surfaceAnchor, stepStartSeconds, stepSeconds
+            );
+        }
+        remainingSeconds -= stepSeconds;
     }
+}
+
+std::uint32_t GpuSimulationEngine::dispatchOrbitalTimeWarpBudget(
+    SDL_GPUCommandBuffer* commandBuffer,
+    engine::world::SimulationWorldState& worldState,
+    double frameDeltaSeconds,
+    std::uint32_t maxMacroStepsPerFrame
+) {
+    if (resources_.gpuDevice == nullptr || commandBuffer == nullptr ||
+        worldState.activeViewMode != engine::camera::ViewMode::OrbitalGlobe || maxMacroStepsPerFrame == 0U) {
+        return 0U;
+    }
+
+    const auto& orbitConfig = worldState.planetConfiguration.astronomyConfiguration;
+    if (!worldState.isSimulationPaused && worldState.orbitalWarpRateSecondsPerRealSecond > 0.0) {
+        worldState.pendingOrbitalWarpSeconds +=
+            worldState.orbitalWarpRateSecondsPerRealSecond * std::clamp(frameDeltaSeconds, 0.0, 0.1);
+    }
+
+    if (worldState.pendingOrbitalWarpSeconds <= 1.0e-9) {
+        return 0U;
+    }
+
+    // For continuous warp rates, hold sub-quantum fractional remainder in pendingOrbitalWarpSeconds so
+    // every executed step is a fixed canonical quantum (100% FPS-independent determinism).
+    const bool isContinuousWarp = (!worldState.isSimulationPaused && worldState.orbitalWarpRateSecondsPerRealSecond > 0.0);
+    const double minimumContinuousQuantum =
+        isContinuousWarp
+            ? derivean::simulation::astronomy::computeCanonicalMacroStepQuantumSeconds(
+                  orbitConfig, worldState.orbitalWarpRateSecondsPerRealSecond
+              )
+            : 0.0;
+
+    std::uint32_t executedSteps = 0U;
+    while (executedSteps < maxMacroStepsPerFrame && worldState.pendingOrbitalWarpSeconds > 1.0e-9) {
+        if (isContinuousWarp && worldState.pendingOrbitalWarpSeconds < minimumContinuousQuantum - 1.0e-6) {
+            break;
+        }
+        const double stepSeconds = isContinuousWarp
+            ? minimumContinuousQuantum
+            : derivean::simulation::astronomy::computeCanonicalMacroStepQuantumSeconds(
+                  orbitConfig, worldState.pendingOrbitalWarpSeconds
+              );
+        if (stepSeconds <= 0.0) {
+            break;
+        }
+        const double stepStartSeconds = worldState.elapsedSimulationSeconds;
+        worldState.elapsedSimulationSeconds += stepSeconds;
+        worldState.completedSimulationSteps += 1ULL;
+        worldState.pendingOrbitalWarpSeconds = std::max(0.0, worldState.pendingOrbitalWarpSeconds - stepSeconds);
+
+        dispatchPlanetRadiativeCoolingPass(commandBuffer, resources_, worldState, stepStartSeconds, stepSeconds);
+        ++executedSteps;
+    }
+
+    if (executedSteps > 0U) {
+        worldState.orbitalMacroEpoch += 1ULL;
+        resources_.deferredPlanetReadbackRequested = true;
+    }
+    return executedSteps;
 }
 
 bool GpuSimulationEngine::downloadActiveSurfaceStates(
@@ -170,6 +244,13 @@ void GpuSimulationEngine::dispatchFrameSimulation(
         worldState.pendingGpuShiftEastMeters = 0.0;
         worldState.pendingGpuShiftNorthMeters = 0.0;
 
+        // Guarantee walking reanchors sample the authoritative planet at the committed shift epoch (#87),
+        // never a stale HUD async diagnostics snapshot from before a time jump.
+        if (std::abs(worldState.elapsedSimulationSeconds - worldState.lastSyncedPlanetTimeSeconds) > 1.0e-9 ||
+            worldState.currentPlanetState.completedStepCount != worldState.completedSimulationSteps) {
+            simulation::syncCurrentPlanetStateBlocking(resources_, worldState);
+        }
+
         const auto anchorSample = derivean::simulation::planet::samplePlanetContinuousAtDirection(
             worldState.planetGrid, worldState.planetConfiguration, worldState.currentPlanetState,
             worldState.surfaceAnchor.anchorDirection
@@ -180,8 +261,12 @@ void GpuSimulationEngine::dispatchFrameSimulation(
             static_cast<float>(derivean::simulation::material::computeGpuMaterialTableIndex(worldState.currentPlanetState.primaryFluidMaterial)),
             static_cast<float>(anchorSample.bedrockElevationMeters),
         };
-        dispatchSurfaceShift(commandBuffer, resources_, shiftEast, shiftNorth, fallbackState);
-        recordActiveRegionShift(persistence_, worldState.surfaceAnchor, shiftEast, shiftNorth, fallbackState);
+        dispatchSurfaceShift(
+            commandBuffer, resources_, shiftEast, shiftNorth, fallbackState, anchorSample.fluidDepthMeters
+        );
+        recordActiveRegionShift(
+            persistence_, worldState.surfaceAnchor, shiftEast, shiftNorth, fallbackState, anchorSample.fluidDepthMeters
+        );
     }
 
     bool forcePlanetDiagnosticsReadback = requestPlanetDiagnosticsReadback;
@@ -197,18 +282,15 @@ void GpuSimulationEngine::dispatchFrameSimulation(
         persistence_.committedSimulationEvents.push_back(CommittedSimulationEvent{stepStartSeconds, stepDeltaSeconds, false});
         dispatchPlanetContinuumStep(commandBuffer, resources_, worldState, stepStartSeconds, stepDeltaSeconds);
         if (!persistence_.replayState.isActive) {
-            dispatchSurfacePhysicsSubsteps(commandBuffer, resources_, worldState, stepStartSeconds, stepDeltaSeconds);
-        }
-        if (worldState.planetConfiguration.enableRadiativeCoolingToSpace) {
-            persistence_.accumulatedSurfaceRadiationSeconds += stepDeltaSeconds;
-            if (persistence_.accumulatedSurfaceRadiationSeconds >= 2.0) {
-                const double radiationDelta = persistence_.accumulatedSurfaceRadiationSeconds;
-                const double radiationStartSeconds = std::max(0.0, worldState.elapsedSimulationSeconds - radiationDelta);
-                persistence_.accumulatedSurfaceRadiationSeconds = 0.0;
-                persistence_.committedSimulationEvents.push_back(CommittedSimulationEvent{radiationStartSeconds, radiationDelta, true});
-                if (!persistence_.replayState.isActive) {
-                    dispatchSurfaceRadiativeCoolingPass(commandBuffer, resources_, worldState, radiationStartSeconds, radiationDelta);
-                }
+            dispatchSurfacePhysicsSubsteps(
+                commandBuffer, resources_, worldState, worldState.surfaceAnchor, stepStartSeconds, stepDeltaSeconds
+            );
+            // Apply live surface radiative exchange synchronously inside each step with 48-bit double-single
+            // precision (#84, #86) — zero deferred 2-second batch shifting pre-jump heating into the future.
+            if (worldState.planetConfiguration.enableRadiativeCoolingToSpace) {
+                dispatchSurfaceRadiativeCoolingPass(
+                    commandBuffer, resources_, worldState, worldState.surfaceAnchor, stepStartSeconds, stepDeltaSeconds
+                );
             }
         }
     }
@@ -227,15 +309,21 @@ void GpuSimulationEngine::dispatchFrameSimulation(
     SDL_DownloadFromGPUBuffer(readbackCopyPass, &probeSource, &probeDestination);
 
     resources_.lastDispatchedIncludedPlanetSnapshot = false;
-    if (forcePlanetDiagnosticsReadback && resources_.pendingPlanetReadbackFence == nullptr) {
-        const std::uint32_t planetBytes = resources_.planetCellCount * static_cast<std::uint32_t>(sizeof(engine::gpu::GpuPlanetCellState));
-        SDL_GPUBufferRegion planetSource{resources_.planetCellStateBuffers[resources_.activePlanetBufferIndex], 0U, planetBytes};
-        SDL_GPUTransferBufferLocation planetDestination{resources_.planetDownloadBuffer, 0U};
-        SDL_DownloadFromGPUBuffer(readbackCopyPass, &planetSource, &planetDestination);
-        resources_.lastDispatchedIncludedPlanetSnapshot = true;
-        resources_.lastDispatchedPlanetReadbackElapsedSeconds = worldState.elapsedSimulationSeconds;
-        resources_.lastDispatchedPlanetReadbackStepCount = worldState.completedSimulationSteps;
-        resources_.lastDispatchedPlanetReadbackGeneration = resources_.nextPlanetReadbackGeneration++;
+    const bool wantsPlanetReadback = forcePlanetDiagnosticsReadback || resources_.deferredPlanetReadbackRequested;
+    if (wantsPlanetReadback) {
+        if (resources_.pendingPlanetReadbackFence == nullptr) {
+            const std::uint32_t planetBytes = resources_.planetCellCount * static_cast<std::uint32_t>(sizeof(engine::gpu::GpuPlanetCellState));
+            SDL_GPUBufferRegion planetSource{resources_.planetCellStateBuffers[resources_.activePlanetBufferIndex], 0U, planetBytes};
+            SDL_GPUTransferBufferLocation planetDestination{resources_.planetDownloadBuffer, 0U};
+            SDL_DownloadFromGPUBuffer(readbackCopyPass, &planetSource, &planetDestination);
+            resources_.lastDispatchedIncludedPlanetSnapshot = true;
+            resources_.deferredPlanetReadbackRequested = false;
+            resources_.lastDispatchedPlanetReadbackElapsedSeconds = worldState.elapsedSimulationSeconds;
+            resources_.lastDispatchedPlanetReadbackStepCount = worldState.completedSimulationSteps;
+            resources_.lastDispatchedPlanetReadbackGeneration = resources_.nextPlanetReadbackGeneration++;
+        } else if (forcePlanetDiagnosticsReadback) {
+            resources_.deferredPlanetReadbackRequested = true;
+        }
     }
     SDL_EndGPUCopyPass(readbackCopyPass);
 }

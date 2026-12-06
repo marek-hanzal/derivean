@@ -1,0 +1,574 @@
+// Cohesive GPU contract tests for #80 (continuous solar), #83 (ice-albedo + orbital warp determinism),
+// #84 (synchronous surface radiation), #85 (physical thermal column depth), and #86 (48-bit surface radiation) (574 lines).
+#include "GpuContractTestHelpers.hpp"
+#include "GpuContractTests.hpp"
+
+#include "astronomy/fn/PlanetaryAstronomy.hpp"
+
+#include "material/fn/MaterialCatalog.hpp"
+#include "material/fn/PhaseEquilibrium.hpp"
+#include "material/fn/RadiativeTransfer.hpp"
+#include "math/fn/Vector3DoubleOperations.hpp"
+#include "planet/fn/AdvancePlanetContinuum.hpp"
+#include "planet/fn/InitializePlanetState.hpp"
+#include "planet/fn/InspectPlanetState.hpp"
+#include "voxel/fn/SurfaceAnchorFunctions.hpp"
+#include "world/fn/SimulationWorldFunctions.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <vector>
+
+namespace derivean::application::test {
+
+namespace {
+
+bool verifyContinuousSolarArcGpu80(const render::device::GraphicsDevice& graphicsDevice) {
+    using namespace derivean::simulation;
+    auto buildSolarWorld = []() {
+        engine::world::SimulationWorldState w = engine::world::createInitialSimulationWorld(79ULL);
+        w.planetConfiguration.primaryFluidMaterial = material::MaterialIdentifier::Water;
+        w.planetConfiguration.referenceFluidDepthMeters = 50.0;
+        w.planetConfiguration.initialMeanTemperatureKelvin = 280.0;
+        w.planetConfiguration.initialTemperatureAnomalyKelvin = 0.0;
+        w.planetConfiguration.initialWaveAmplitudeMeters = 0.0;
+        w.planetConfiguration.astronomyConfiguration.axialObliquityRadians = 0.0;
+        w.planetConfiguration.astronomyConfiguration.initialEpochAgeSeconds =
+            w.planetConfiguration.astronomyConfiguration.solarMainSequenceAgeSeconds;
+        w.initialPlanetState = planet::initializePlanetState(w.planetGrid, w.planetConfiguration);
+        w.currentPlanetState = w.initialPlanetState;
+        w.isSimulationPaused = true;
+        return w;
+    };
+
+    engine::world::SimulationWorldState world300 = buildSolarWorld();
+    engine::world::SimulationWorldState world301 = buildSolarWorld();
+    const auto astro0 = astronomy::evaluatePlanetaryAstronomy(world300.planetConfiguration.astronomyConfiguration, 0.0);
+    const std::uint32_t antisolarCell = engine::voxel::buildSurfaceAnchorAtDirection(
+        world300.planetGrid,
+        math::Vector3Double{
+            -astro0.sunDirectionUnit.coordinateX,
+            -astro0.sunDirectionUnit.coordinateY,
+            -astro0.sunDirectionUnit.coordinateZ,
+        }
+    ).hostingPlanetCellIndex;
+
+    render::simulation::GpuSimulationEngine eng300, eng301;
+    if (!eng300.initialize(graphicsDevice, world300) || !eng301.initialize(graphicsDevice, world301)) {
+        eng300.shutdown();
+        eng301.shutdown();
+        return false;
+    }
+    {
+        SDL_GPUCommandBuffer* cmd300 = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
+        eng300.dispatchRadiativeTimeJump(cmd300, world300, 300.0);
+        SDL_SubmitGPUCommandBuffer(cmd300);
+
+        SDL_GPUCommandBuffer* cmd301 = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
+        eng301.dispatchRadiativeTimeJump(cmd301, world301, 301.0);
+        SDL_SubmitGPUCommandBuffer(cmd301);
+        SDL_WaitForGPUIdle(graphicsDevice.deviceHandle());
+    }
+    const bool syncedShort =
+        eng300.syncCurrentPlanetStateBlocking(world300) &&
+        eng301.syncCurrentPlanetStateBlocking(world301);
+    eng300.shutdown();
+    eng301.shutdown();
+    if (!syncedShort) {
+        return false;
+    }
+
+    const double initialDarkTheta =
+        world300.initialPlanetState.depthTemperatureProduct[antisolarCell] /
+        std::max(world300.initialPlanetState.fluidDepthMeters[antisolarCell], 1.0e-3);
+    const double darkTheta300 =
+        world300.currentPlanetState.depthTemperatureProduct[antisolarCell] /
+        std::max(world300.currentPlanetState.fluidDepthMeters[antisolarCell], 1.0e-3);
+    const double darkTheta301 =
+        world301.currentPlanetState.depthTemperatureProduct[antisolarCell] /
+        std::max(world301.currentPlanetState.fluidDepthMeters[antisolarCell], 1.0e-3);
+    if (darkTheta300 >= initialDarkTheta || darkTheta301 >= darkTheta300 ||
+        std::abs(darkTheta301 - darkTheta300) > 1.0e-4) {
+        std::fprintf(
+            stderr,
+            "[test-gpu] FAILED (#80 GPU dark-side 300s/301s continuity): init=%.9f dark300=%.9f dark301=%.9f\n",
+            initialDarkTheta, darkTheta300, darkTheta301
+        );
+        return false;
+    }
+
+    // Compare GPU 1 x +1d vs 288 x 300 s across all 40,962 planet cells (#80).
+    engine::world::SimulationWorldState daySingle = buildSolarWorld();
+    engine::world::SimulationWorldState dayChunked = buildSolarWorld();
+    render::simulation::GpuSimulationEngine engDay, engChunked;
+    if (!engDay.initialize(graphicsDevice, daySingle) || !engChunked.initialize(graphicsDevice, dayChunked)) {
+        engDay.shutdown();
+        engChunked.shutdown();
+        return false;
+    }
+    {
+        SDL_GPUCommandBuffer* cmdDay = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
+        engDay.dispatchRadiativeTimeJump(cmdDay, daySingle, 86400.0);
+        SDL_SubmitGPUCommandBuffer(cmdDay);
+    }
+    for (int batch = 0; batch < 12; ++batch) {
+        SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
+        for (int s = 0; s < 24; ++s) {
+            engChunked.dispatchRadiativeTimeJump(cmd, dayChunked, 300.0);
+        }
+        SDL_SubmitGPUCommandBuffer(cmd);
+    }
+    SDL_WaitForGPUIdle(graphicsDevice.deviceHandle());
+    const bool syncedDay =
+        engDay.syncCurrentPlanetStateBlocking(daySingle) &&
+        engChunked.syncCurrentPlanetStateBlocking(dayChunked);
+    engDay.shutdown();
+    engChunked.shutdown();
+    if (!syncedDay) {
+        return false;
+    }
+    double maxDayDiffK = 0.0;
+    for (std::uint32_t i = 0U; i < daySingle.planetGrid.totalCellCount; ++i) {
+        maxDayDiffK = std::max(
+            maxDayDiffK,
+            std::abs(daySingle.currentPlanetState.temperatureKelvin[i] -
+                     dayChunked.currentPlanetState.temperatureKelvin[i])
+        );
+    }
+    if (maxDayDiffK > 0.05) {
+        std::fprintf(stderr, "[test-gpu] FAILED (#80 GPU 1x+1d vs 288x300s): maxDiff=%.6f K\n", maxDayDiffK);
+        return false;
+    }
+    return true;
+}
+
+bool verifyIceAlbedoAndOrbitalWarpDeterminism83(const render::device::GraphicsDevice& graphicsDevice) {
+    using namespace derivean::simulation;
+    auto buildWaterWorld = [](double obliquityRad) {
+        engine::world::SimulationWorldState w = engine::world::createInitialSimulationWorld(79ULL);
+        w.planetConfiguration.primaryFluidMaterial = material::MaterialIdentifier::Water;
+        w.planetConfiguration.referenceFluidDepthMeters = 50.0;
+        w.planetConfiguration.initialMeanTemperatureKelvin = 278.0;
+        w.planetConfiguration.initialTemperatureAnomalyKelvin = 0.0;
+        w.planetConfiguration.initialWaveAmplitudeMeters = 0.0;
+        w.planetConfiguration.astronomyConfiguration.axialObliquityRadians = obliquityRad;
+        w.planetConfiguration.astronomyConfiguration.initialEpochAgeSeconds =
+            w.planetConfiguration.astronomyConfiguration.solarMainSequenceAgeSeconds;
+        w.initialPlanetState = planet::initializePlanetState(w.planetGrid, w.planetConfiguration);
+        w.currentPlanetState = w.initialPlanetState;
+        w.isSimulationPaused = true;
+        return w;
+    };
+
+    const double yearSec = 365.25 * 86400.0;
+
+    // 1. Zero-obliquity Water world: 1 x +10y vs 10 x +1y must agree across all 40,962 cells (#83).
+    engine::world::SimulationWorldState oneJumpWorld = buildWaterWorld(0.0);
+    engine::world::SimulationWorldState tenJumpWorld = buildWaterWorld(0.0);
+    render::simulation::GpuSimulationEngine oneEngine, tenEngine;
+    if (!oneEngine.initialize(graphicsDevice, oneJumpWorld) ||
+        !tenEngine.initialize(graphicsDevice, tenJumpWorld)) {
+        oneEngine.shutdown();
+        tenEngine.shutdown();
+        return false;
+    }
+    {
+        SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
+        oneEngine.dispatchRadiativeTimeJump(cmd, oneJumpWorld, 10.0 * yearSec);
+        SDL_SubmitGPUCommandBuffer(cmd);
+        SDL_WaitForGPUIdle(graphicsDevice.deviceHandle());
+    }
+    for (int y = 0; y < 10; ++y) {
+        SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
+        tenEngine.dispatchRadiativeTimeJump(cmd, tenJumpWorld, yearSec);
+        SDL_SubmitGPUCommandBuffer(cmd);
+    }
+    SDL_WaitForGPUIdle(graphicsDevice.deviceHandle());
+    const bool synced =
+        oneEngine.syncCurrentPlanetStateBlocking(oneJumpWorld) &&
+        tenEngine.syncCurrentPlanetStateBlocking(tenJumpWorld);
+    oneEngine.shutdown();
+    tenEngine.shutdown();
+    if (!synced) {
+        return false;
+    }
+
+    double maxCellDiffK = 0.0;
+    for (std::uint32_t i = 0U; i < oneJumpWorld.planetGrid.totalCellCount; ++i) {
+        maxCellDiffK = std::max(
+            maxCellDiffK,
+            std::abs(oneJumpWorld.currentPlanetState.temperatureKelvin[i] -
+                     tenJumpWorld.currentPlanetState.temperatureKelvin[i])
+        );
+    }
+    if (maxCellDiffK > 1.0e-3 ||
+        std::abs(oneJumpWorld.latestPlanetDiagnostics.meanTemperatureKelvin -
+                 tenJumpWorld.latestPlanetDiagnostics.meanTemperatureKelvin) > 1.0e-3) {
+        std::fprintf(
+            stderr,
+            "[test-gpu] FAILED (#83 GPU 1x10y vs 10x1y): maxCellDiff=%.6f K mean1=%.4f mean10=%.4f\n",
+            maxCellDiffK,
+            oneJumpWorld.latestPlanetDiagnostics.meanTemperatureKelvin,
+            tenJumpWorld.latestPlanetDiagnostics.meanTemperatureKelvin
+        );
+        return false;
+    }
+
+    // 2. Visible Orbital Time-Warp multi-frame determinism (2 steps/frame vs 8 steps/frame on tilted 23.44 deg orbit):
+    //    Both must end bit-identically and match a fresh landing afterward!
+    engine::world::SimulationWorldState warpFast = buildWaterWorld(0.40909280422232897);
+    engine::world::SimulationWorldState warpSlow = buildWaterWorld(0.40909280422232897);
+    engine::world::queueOrbitalTimeWarpDuration(warpFast, yearSec);
+    engine::world::queueOrbitalTimeWarpDuration(warpSlow, yearSec);
+
+    render::simulation::GpuSimulationEngine fastEngine, slowEngine;
+    if (!fastEngine.initialize(graphicsDevice, warpFast) || !slowEngine.initialize(graphicsDevice, warpSlow)) {
+        fastEngine.shutdown();
+        slowEngine.shutdown();
+        return false;
+    }
+    while (warpFast.pendingOrbitalWarpSeconds > 1.0e-6) {
+        SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
+        fastEngine.dispatchOrbitalTimeWarpBudget(cmd, warpFast, 1.0 / 60.0, 8U);
+        SDL_SubmitGPUCommandBuffer(cmd);
+    }
+    while (warpSlow.pendingOrbitalWarpSeconds > 1.0e-6) {
+        SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
+        slowEngine.dispatchOrbitalTimeWarpBudget(cmd, warpSlow, 1.0 / 60.0, 2U);
+        SDL_SubmitGPUCommandBuffer(cmd);
+    }
+    SDL_WaitForGPUIdle(graphicsDevice.deviceHandle());
+    const bool warpSynced =
+        fastEngine.syncCurrentPlanetStateBlocking(warpFast) &&
+        slowEngine.syncCurrentPlanetStateBlocking(warpSlow);
+    fastEngine.shutdown();
+    slowEngine.shutdown();
+    if (!warpSynced || warpFast.orbitalMacroEpoch == 0ULL) {
+        return false;
+    }
+    double maxWarpDiffK = 0.0;
+    for (std::uint32_t i = 0U; i < warpFast.planetGrid.totalCellCount; ++i) {
+        maxWarpDiffK = std::max(
+            maxWarpDiffK,
+            std::abs(warpFast.currentPlanetState.temperatureKelvin[i] -
+                     warpSlow.currentPlanetState.temperatureKelvin[i])
+        );
+    }
+    if (maxWarpDiffK > 1.0e-5) {
+        std::fprintf(stderr, "[test-gpu] FAILED (orbital time-warp determinism): maxDiff=%.6e K\n", maxWarpDiffK);
+        return false;
+    }
+    return true;
+}
+
+bool verifyNoDeferredSurfaceRadiationShift84(const render::device::GraphicsDevice& graphicsDevice) {
+    using namespace derivean::simulation;
+    auto buildSiteWorld = []() {
+        engine::world::SimulationWorldState w = engine::world::createInitialSimulationWorld(42ULL);
+        w.planetConfiguration.primaryFluidMaterial = material::MaterialIdentifier::Water;
+        w.planetConfiguration.referenceFluidDepthMeters = 4.0;
+        w.planetConfiguration.initialMeanTemperatureKelvin = 278.0;
+        w.planetConfiguration.initialTemperatureAnomalyKelvin = 0.0;
+        w.planetConfiguration.initialWaveAmplitudeMeters = 0.0;
+        w.planetConfiguration.astronomyConfiguration.axialObliquityRadians = 0.0;
+        w.initialPlanetState = planet::initializePlanetState(w.planetGrid, w.planetConfiguration);
+        w.currentPlanetState = w.initialPlanetState;
+        w.surfaceAnchor = engine::voxel::buildSurfaceAnchorAtDirection(w.planetGrid, math::Vector3Double{1.0, 0.0, 0.0});
+        return w;
+    };
+
+    // Exact #84 reproduction: 124 frames (1.984 s) + jump 1d + 1 frame (0.016 s) vs 125 frames (2.0 s) + jump 1d.
+    // Both reach t = 86,402 s and must agree in net radiative exchange (zero shifted daytime heating).
+    engine::world::SimulationWorldState controlWorld = buildSiteWorld();
+    engine::world::SimulationWorldState splitWorld = buildSiteWorld();
+    render::simulation::GpuSimulationEngine controlEngine, splitEngine;
+    if (!controlEngine.initialize(graphicsDevice, controlWorld) ||
+        !splitEngine.initialize(graphicsDevice, splitWorld)) {
+        controlEngine.shutdown();
+        splitEngine.shutdown();
+        return false;
+    }
+
+    auto runFrames = [&](render::simulation::GpuSimulationEngine& eng, engine::world::SimulationWorldState& w, int count) {
+        SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
+        for (int i = 0; i < count; ++i) {
+            const double dt = engine::world::consumeFrameSimulationDeltaSeconds(w, 0.016);
+            eng.dispatchFrameSimulation(cmd, w, dt, glm::vec3{0.0f, 2.0f, 0.0f}, glm::vec3{0.0f, -1.0f, 0.0f}, false);
+        }
+        SDL_SubmitGPUCommandBuffer(cmd);
+        SDL_WaitForGPUIdle(graphicsDevice.deviceHandle());
+    };
+
+    runFrames(controlEngine, controlWorld, 125);
+    controlWorld.isSimulationPaused = true;
+    {
+        SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
+        controlWorld.pendingRadiativeTimeJumpSeconds = 86400.0;
+        controlEngine.dispatchFrameSimulation(cmd, controlWorld, 0.0, glm::vec3{0.0f, 2.0f, 0.0f}, glm::vec3{0.0f, -1.0f, 0.0f}, false);
+        SDL_SubmitGPUCommandBuffer(cmd);
+        SDL_WaitForGPUIdle(graphicsDevice.deviceHandle());
+    }
+
+    runFrames(splitEngine, splitWorld, 124);
+    splitWorld.isSimulationPaused = true;
+    {
+        SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
+        splitWorld.pendingRadiativeTimeJumpSeconds = 86400.0;
+        splitEngine.dispatchFrameSimulation(cmd, splitWorld, 0.0, glm::vec3{0.0f, 2.0f, 0.0f}, glm::vec3{0.0f, -1.0f, 0.0f}, false);
+        SDL_SubmitGPUCommandBuffer(cmd);
+        SDL_WaitForGPUIdle(graphicsDevice.deviceHandle());
+    }
+    splitWorld.isSimulationPaused = false;
+    runFrames(splitEngine, splitWorld, 1);
+
+    std::vector<engine::gpu::GpuSurfaceCellState> ctrlStates, splitStates;
+    const bool ok =
+        controlEngine.downloadActiveSurfaceStates(ctrlStates) &&
+        splitEngine.downloadActiveSurfaceStates(splitStates);
+    controlEngine.shutdown();
+    splitEngine.shutdown();
+    if (!ok) {
+        return false;
+    }
+
+    const auto& cCell = ctrlStates[flatSurfaceIndex(0U, 256U, 256U)];
+    const auto& sCell = splitStates[flatSurfaceIndex(0U, 256U, 256U)];
+    const double ctrlRad =
+        static_cast<double>(cCell.cumulativeRadiatedDepthTemperature) + static_cast<double>(cCell.cumulativeRadiatedDepthTemperatureLow);
+    const double splitRad =
+        static_cast<double>(sCell.cumulativeRadiatedDepthTemperature) + static_cast<double>(sCell.cumulativeRadiatedDepthTemperatureLow);
+    if (std::abs(ctrlRad - splitRad) > 0.02) {
+        std::fprintf(
+            stderr,
+            "[test-gpu] FAILED (#84 pre-jump pending radiation): ctrlRad=%.6f splitRad=%.6f\n",
+            ctrlRad, splitRad
+        );
+        return false;
+    }
+    return true;
+}
+
+bool verifyPhysicalThermalColumnDepthAcrossDomains85(const render::device::GraphicsDevice& graphicsDevice) {
+    using namespace derivean::simulation;
+    engine::world::SimulationWorldState world = engine::world::createInitialSimulationWorld(79ULL);
+    world.planetConfiguration.primaryFluidMaterial = material::MaterialIdentifier::Water;
+    world.planetConfiguration.referenceFluidDepthMeters = 50.0;
+    world.planetConfiguration.initialMeanTemperatureKelvin = 278.0;
+    world.planetConfiguration.initialTemperatureAnomalyKelvin = 0.0;
+    world.planetConfiguration.initialWaveAmplitudeMeters = 0.0;
+    world.planetConfiguration.astronomyConfiguration.enableSolarInsolation = false;
+    world.initialPlanetState = planet::initializePlanetState(world.planetGrid, world.planetConfiguration);
+    world.currentPlanetState = world.initialPlanetState;
+    world.surfaceAnchor = engine::voxel::buildSurfaceAnchorAtDirection(world.planetGrid, math::Vector3Double{1.0, 0.0, 0.0});
+    world.isSimulationPaused = true;
+
+    render::simulation::GpuSimulationEngine engine;
+    if (!engine.initialize(graphicsDevice, world)) {
+        return false;
+    }
+    const double yearSec = 365.25 * 86400.0;
+    for (int y = 0; y < 2; ++y) {
+        SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
+        world.pendingRadiativeTimeJumpSeconds = yearSec;
+        engine.dispatchFrameSimulation(cmd, world, 0.0, glm::vec3{0.0f, 2.0f, 0.0f}, glm::vec3{0.0f, -1.0f, 0.0f}, false);
+        SDL_SubmitGPUCommandBuffer(cmd);
+    }
+    SDL_WaitForGPUIdle(graphicsDevice.deviceHandle());
+    if (!engine.syncCurrentPlanetStateBlocking(world)) {
+        engine.shutdown();
+        return false;
+    }
+    std::vector<engine::gpu::GpuSurfaceCellState> states;
+    const bool downloaded = engine.downloadActiveSurfaceStates(states);
+    engine.shutdown();
+    if (!downloaded) {
+        return false;
+    }
+
+    const auto planetSample = planet::samplePlanetContinuousAtDirection(
+        world.planetGrid, world.planetConfiguration, world.currentPlanetState, world.surfaceAnchor.anchorDirection
+    );
+    const double planetTheta = planetSample.specificEnthalpyEquivalentKelvin;
+    for (std::uint32_t d = 0U; d < engine::gpu::gpuSurfaceDomainCount; ++d) {
+        const auto& cell = states[flatSurfaceIndex(d, 256U, 256U)];
+        const double cellTheta =
+            (static_cast<double>(cell.depthTemperatureProduct) + static_cast<double>(cell.depthTemperatureProductLow)) /
+            std::max(static_cast<double>(cell.fluidDepthMeters), 1.0e-3);
+        if (std::abs(cellTheta - planetTheta) > 0.05 ||
+            std::abs(static_cast<double>(cell.solidFraction) - planetSample.solidFraction) > 1.0e-3) {
+            std::fprintf(
+                stderr,
+                "[test-gpu] FAILED (#85 domain %u vs 50 m planet): cellTheta=%.4f (planet %.4f) solid=%.4f (planet %.4f)\n",
+                d, cellTheta, planetTheta, cell.solidFraction, planetSample.solidFraction
+            );
+            return false;
+        }
+    }
+    return true;
+}
+
+bool verifyDoubleSingleSurfaceRadiationPrecision86(const render::device::GraphicsDevice& graphicsDevice) {
+    using namespace derivean::simulation;
+    const double testTemps[2] = {1200.0, 2250.0};
+
+    for (double startTemp : testTemps) {
+        engine::world::SimulationWorldState world = engine::world::createInitialSimulationWorld(42ULL);
+        world.planetConfiguration.referenceFluidDepthMeters = 2000.0;
+        world.planetConfiguration.initialMeanTemperatureKelvin = startTemp;
+        world.planetConfiguration.initialTemperatureAnomalyKelvin = 0.0;
+        world.planetConfiguration.initialWaveAmplitudeMeters = 0.0;
+        world.planetConfiguration.astronomyConfiguration.enableSolarInsolation = false;
+        world.initialPlanetState = planet::initializePlanetState(world.planetGrid, world.planetConfiguration);
+        world.currentPlanetState = world.initialPlanetState;
+
+        const auto props = material::getMaterialProperties(world.planetConfiguration.primaryFluidMaterial);
+        const double initialTheta =
+            material::computeSpecificEnthalpyEquivalentKelvin(startTemp, world.planetConfiguration.primaryFluidMaterial);
+        const double fp64After =
+            material::advanceEnthalpyRadiativeCooling(initialTheta, props, 2000.0, 2.7255, 12.0);
+        const double fp64ExpectedDeltaTheta = initialTheta - fp64After;
+
+        render::simulation::GpuSimulationEngine engine;
+        if (!engine.initialize(graphicsDevice, world)) {
+            return false;
+        }
+        std::vector<engine::gpu::GpuSurfaceCellState> initialStates;
+        if (!engine.downloadActiveSurfaceStates(initialStates)) {
+            engine.shutdown();
+            return false;
+        }
+        const auto initialComposite = integrateCompositeNonOverlappingBudget(initialStates);
+
+        for (int batch = 0; batch < 10; ++batch) {
+            SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
+            for (int f = 0; f < 60; ++f) {
+                const double dt = engine::world::consumeFrameSimulationDeltaSeconds(world, 0.020);
+                engine.dispatchFrameSimulation(cmd, world, dt, glm::vec3{0.0f, 2.0f, 0.0f}, glm::vec3{0.0f, -1.0f, 0.0f}, false);
+            }
+            SDL_SubmitGPUCommandBuffer(cmd);
+        }
+        SDL_WaitForGPUIdle(graphicsDevice.deviceHandle());
+
+        std::vector<engine::gpu::GpuSurfaceCellState> finalStates;
+        std::array<render::simulation::SurfaceDomainLedgerEntry, engine::gpu::gpuSurfaceDomainCount> finalLedger{};
+        const bool downloaded =
+            engine.downloadActiveSurfaceStates(finalStates) &&
+            engine.downloadSurfaceBoundaryLedger(finalLedger);
+        engine.shutdown();
+        if (!downloaded) {
+            return false;
+        }
+        const auto initialBudgets = integrateSurfaceBudgets(initialStates);
+        const auto finalBudgets = integrateSurfaceBudgets(finalStates);
+        const auto finalComposite = integrateCompositeNonOverlappingBudget(finalStates);
+
+        if (!verifyLedgerMatchesIntegratedChange("#86 600x20ms live surface radiation", initialBudgets, finalBudgets, finalLedger)) {
+            return false;
+        }
+
+        // 1. On locked solid crust (zero wave volume oscillation across AMR boundaries), every domain's
+        //    live enthalpy drop and radiated ledger must match FP64 to < 0.2% (#86).
+        if (startTemp < 1300.0) {
+            for (std::uint32_t d = 0U; d < engine::gpu::gpuSurfaceDomainCount; ++d) {
+                const double domainRadiatedDeltaTheta =
+                    finalBudgets.radiatedEnthalpyKelvinCubicMeters[d] / std::max(finalBudgets.volumeCubicMeters[d], 1.0e-3);
+                const double radRelErr =
+                    std::abs(domainRadiatedDeltaTheta - fp64ExpectedDeltaTheta) / std::max(fp64ExpectedDeltaTheta, 1.0e-12);
+                const double domainFinalTheta =
+                    finalBudgets.enthalpyKelvinCubicMeters[d] / std::max(finalBudgets.volumeCubicMeters[d], 1.0e-3);
+                const double domainEnthalpyDeltaTheta = initialTheta - domainFinalTheta;
+                const double enthalpyRelErr =
+                    std::abs(domainEnthalpyDeltaTheta - fp64ExpectedDeltaTheta) / std::max(fp64ExpectedDeltaTheta, 1.0e-12);
+                if (radRelErr > 0.002 || enthalpyRelErr > 0.002) {
+                    std::fprintf(
+                        stderr,
+                        "[test-gpu] FAILED (#86 T=%.0f K domain %u solid live): thetaDrop=%.9f radDrop=%.9f fp64=%.9f\n",
+                        startTemp, d, domainEnthalpyDeltaTheta, domainRadiatedDeltaTheta, fp64ExpectedDeltaTheta
+                    );
+                    return false;
+                }
+            }
+        }
+
+        // 2. Non-overlapping composite radiated energy / composite volume and total energy closure (#86).
+        const double compositeRadiatedDeltaTheta =
+            finalComposite.radiatedEnthalpyKelvinCubicMeters / std::max(finalComposite.volumeCubicMeters, 1.0e-3);
+        const double compositeRelErr =
+            std::abs(compositeRadiatedDeltaTheta - fp64ExpectedDeltaTheta) / std::max(fp64ExpectedDeltaTheta, 1.0e-12);
+        const double compositeClosureRelErr =
+            std::abs(initialComposite.enthalpyKelvinCubicMeters -
+                     finalComposite.enthalpyKelvinCubicMeters -
+                     finalComposite.radiatedEnthalpyKelvinCubicMeters) /
+            std::max(std::abs(initialComposite.enthalpyKelvinCubicMeters), 1.0);
+        if (compositeRelErr > 0.002 || compositeClosureRelErr > 1.0e-5) {
+            std::fprintf(
+                stderr,
+                "[test-gpu] FAILED (#86 T=%.0f K composite): radDeltaTheta=%.9f fp64=%.9f relErr=%.5f closureErr=%.3e\n",
+                startTemp, compositeRadiatedDeltaTheta, fp64ExpectedDeltaTheta, compositeRelErr, compositeClosureRelErr
+            );
+            return false;
+        }
+
+        // 3. Direct 600 x 20 ms pure radiative accumulation on stationary molten/solid columns (zero wave depth noise):
+        //    proves 48-bit double-single enthalpy + radiated precision matches FP64 to < 0.1% across all 4 domains (#86).
+        engine::world::SimulationWorldState pureRadWorld = engine::world::createInitialSimulationWorld(42ULL);
+        pureRadWorld.planetConfiguration.referenceFluidDepthMeters = 2000.0;
+        pureRadWorld.planetConfiguration.initialMeanTemperatureKelvin = startTemp;
+        pureRadWorld.planetConfiguration.initialTemperatureAnomalyKelvin = 0.0;
+        pureRadWorld.planetConfiguration.initialWaveAmplitudeMeters = 0.0;
+        pureRadWorld.planetConfiguration.astronomyConfiguration.enableSolarInsolation = false;
+        pureRadWorld.initialPlanetState = planet::initializePlanetState(pureRadWorld.planetGrid, pureRadWorld.planetConfiguration);
+        pureRadWorld.currentPlanetState = pureRadWorld.initialPlanetState;
+        pureRadWorld.isSimulationPaused = true;
+
+        render::simulation::GpuSimulationEngine pureRadEngine;
+        if (!pureRadEngine.initialize(graphicsDevice, pureRadWorld)) {
+            return false;
+        }
+        for (int batch = 0; batch < 10; ++batch) {
+            SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
+            for (int f = 0; f < 60; ++f) {
+                pureRadEngine.dispatchRadiativeTimeJump(cmd, pureRadWorld, 0.020);
+            }
+            SDL_SubmitGPUCommandBuffer(cmd);
+        }
+        SDL_WaitForGPUIdle(graphicsDevice.deviceHandle());
+        std::vector<engine::gpu::GpuSurfaceCellState> pureRadStates;
+        const bool downloadedPure = pureRadEngine.downloadActiveSurfaceStates(pureRadStates);
+        pureRadEngine.shutdown();
+        if (!downloadedPure) {
+            return false;
+        }
+        const auto pureBudgets = integrateSurfaceBudgets(pureRadStates);
+        for (std::uint32_t d = 0U; d < engine::gpu::gpuSurfaceDomainCount; ++d) {
+            const double pureThetaDrop =
+                initialTheta - (pureBudgets.enthalpyKelvinCubicMeters[d] / std::max(pureBudgets.volumeCubicMeters[d], 1.0e-3));
+            const double pureRadDrop =
+                pureBudgets.radiatedEnthalpyKelvinCubicMeters[d] / std::max(pureBudgets.volumeCubicMeters[d], 1.0e-3);
+            const double thetaErr = std::abs(pureThetaDrop - fp64ExpectedDeltaTheta) / std::max(fp64ExpectedDeltaTheta, 1.0e-12);
+            const double radErr = std::abs(pureRadDrop - fp64ExpectedDeltaTheta) / std::max(fp64ExpectedDeltaTheta, 1.0e-12);
+            if (thetaErr > 0.001 || radErr > 0.001) {
+                std::fprintf(
+                    stderr,
+                    "[test-gpu] FAILED (#86 T=%.0f K domain %u pure 600x20ms): thetaDrop=%.9f radDrop=%.9f fp64=%.9f\n",
+                    startTemp, d, pureThetaDrop, pureRadDrop, fp64ExpectedDeltaTheta
+                );
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
+} // namespace
+
+bool verifyTimeEngineAndRadiativeContracts80To86(const render::device::GraphicsDevice& graphicsDevice) {
+    return verifyContinuousSolarArcGpu80(graphicsDevice) &&
+           verifyIceAlbedoAndOrbitalWarpDeterminism83(graphicsDevice) &&
+           verifyNoDeferredSurfaceRadiationShift84(graphicsDevice) &&
+           verifyPhysicalThermalColumnDepthAcrossDomains85(graphicsDevice) &&
+           verifyDoubleSingleSurfaceRadiationPrecision86(graphicsDevice);
+}
+
+} // namespace derivean::application::test

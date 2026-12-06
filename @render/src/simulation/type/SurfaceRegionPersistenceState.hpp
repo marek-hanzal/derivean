@@ -14,6 +14,7 @@ struct PendingSurfaceReplayState {
     std::uint64_t replayEventCursor = 0ULL;
     std::uint64_t replayStartEventIndex = 0ULL;
     std::size_t shiftHistoryCursor = 0U;
+    engine::voxel::SurfaceAnchor replayAnchor{}; // Replay-owned historical anchor (#81)
     std::vector<RecordedSurfaceShift> replayShifts;
 };
 
@@ -21,7 +22,7 @@ struct PendingSurfaceReplayState {
 // GPU snapshot LRU cache, compact eviction-recovery origin journals, and frame-budgeted replay state.
 struct SurfaceRegionPersistenceState {
     std::vector<CommittedSimulationEvent> committedSimulationEvents;
-    double accumulatedSurfaceRadiationSeconds = 0.0;
+    std::uint64_t cachedOrbitalMacroEpoch = 0ULL;
     std::vector<CachedSurfaceRegion> surfaceRegionCache;
     std::vector<VisitedSurfaceRegionHistory> visitedRegionHistories;
     VisitedSurfaceRegionHistory activeRegionHistory{};

@@ -16,6 +16,8 @@ struct FrameDiagnosticReport {
     bool isWalkModeEnabled = true;
     bool isLandingTransitionInProgress = false;
     double landingTransitionProgressFraction = 1.0;
+    bool isOrbitalWarpActive = false;
+    double orbitalWarpRateSecondsPerRealSecond = 0.0;
 
     double frameRateFramesPerSecond = 0.0;
     double gpuDispatchMilliseconds = 0.0;

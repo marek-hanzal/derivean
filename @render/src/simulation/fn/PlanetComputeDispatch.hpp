@@ -10,10 +10,11 @@
 
 namespace derivean::render::simulation {
 
-// Builds unified solar-insolation + radiative jump uniforms for both global SCVT and local surface passes.
+// Builds unified continuous phase-aware solar-insolation + radiative jump uniforms for planet and surface passes.
 RadiativeJumpUniforms buildRadiativeJumpUniforms(
     std::uint32_t elementCount,
     const engine::world::SimulationWorldState& worldState,
+    const engine::voxel::SurfaceAnchor& surfaceAnchor,
     double startElapsedSeconds,
     double jumpDeltaSeconds
 ) noexcept;

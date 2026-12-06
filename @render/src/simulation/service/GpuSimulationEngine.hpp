@@ -52,6 +52,13 @@ public:
         engine::world::SimulationWorldState& worldState,
         double jumpDeltaSeconds
     );
+    // Advances visible orbit-only planetary evolution by up to maxMacroSteps canonical quanta per frame.
+    std::uint32_t dispatchOrbitalTimeWarpBudget(
+        SDL_GPUCommandBuffer* commandBuffer,
+        engine::world::SimulationWorldState& worldState,
+        double frameDeltaSeconds,
+        std::uint32_t maxMacroStepsPerFrame = 8U
+    );
 
     bool downloadActiveSurfaceStates(std::vector<engine::gpu::GpuSurfaceCellState>& outStates) const;
     bool uploadSurfaceStatesBlocking(std::span<const engine::gpu::GpuSurfaceCellState> states);

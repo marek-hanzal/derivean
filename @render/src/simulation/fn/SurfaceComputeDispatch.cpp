@@ -1,4 +1,4 @@
-// Cohesive GPU surface compute pass dispatchers: substepped physics, two-way coupling, reflux, shift, cooling, and probe (437 lines).
+// Cohesive GPU surface compute pass dispatchers: substepped physics, two-way coupling, reflux, shift, cooling, and probe (454 lines).
 #include "simulation/fn/SurfaceComputeDispatch.hpp"
 
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
@@ -190,6 +190,7 @@ void dispatchSurfacePhysicsSubsteps(
     SDL_GPUCommandBuffer* commandBuffer,
     GpuSimulationResources& resources,
     const engine::world::SimulationWorldState& worldState,
+    const engine::voxel::SurfaceAnchor& surfaceAnchor,
     double startElapsedSeconds,
     double stepDeltaSeconds
 ) noexcept {
@@ -239,7 +240,7 @@ void dispatchSurfacePhysicsSubsteps(
         orbitConfig.enableCoriolisForce
             ? static_cast<float>(
                   2.0 * midAstronomy.spinAngularVelocityRadiansPerSecond *
-                  worldState.surfaceAnchor.anchorDirection.coordinateY
+                  surfaceAnchor.anchorDirection.coordinateY
               )
             : 0.0f;
 
@@ -278,7 +279,8 @@ void dispatchSurfaceShift(
     GpuSimulationResources& resources,
     double shiftDeltaEastMeters,
     double shiftDeltaNorthMeters,
-    const glm::vec4& planetFallbackState
+    const glm::vec4& planetFallbackState,
+    double fallbackThermalColumnDepthMeters
 ) noexcept {
     SurfaceShiftUniforms shiftUniforms{};
     shiftUniforms.domainSpacingsMeters = glm::vec4{
@@ -341,7 +343,7 @@ void dispatchSurfaceShift(
         static_cast<float>(fallbackSpecificEnthalpy),
         static_cast<float>(fallbackEquilibrium.solidFraction),
         static_cast<float>(fallbackMaterialSlot),
-        0.0f,
+        static_cast<float>(std::max(fallbackThermalColumnDepthMeters, 0.0)),
     };
     const std::uint32_t nextSurfaceIndex = 1U - resources.activeSurfaceBufferIndex;
     SDL_GPUStorageBufferReadWriteBinding outputBindings[2] = {
@@ -369,6 +371,7 @@ void dispatchSurfaceRadiativeCoolingPass(
     SDL_GPUCommandBuffer* commandBuffer,
     const GpuSimulationResources& resources,
     const engine::world::SimulationWorldState& worldState,
+    const engine::voxel::SurfaceAnchor& surfaceAnchor,
     double startElapsedSeconds,
     double jumpDeltaSeconds
 ) noexcept {
@@ -387,7 +390,7 @@ void dispatchSurfaceRadiativeCoolingPass(
     SDL_BindGPUComputeStorageBuffers(jumpPass, 0U, &materialBuffer, 1U);
 
     const RadiativeJumpUniforms jumpUniforms = buildRadiativeJumpUniforms(
-        engine::gpu::gpuSurfaceTotalCellCount, worldState, startElapsedSeconds, jumpDeltaSeconds
+        engine::gpu::gpuSurfaceTotalCellCount, worldState, surfaceAnchor, startElapsedSeconds, jumpDeltaSeconds
     );
     SDL_PushGPUComputeUniformData(commandBuffer, 0U, &jumpUniforms, sizeof(jumpUniforms));
     SDL_DispatchGPUCompute(jumpPass, 64U, 64U, engine::gpu::gpuSurfaceDomainCount);

@@ -12,6 +12,7 @@
 #include <SDL3/SDL_gpu.h>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <vector>
 
 namespace derivean::application::ui {
@@ -38,6 +39,7 @@ public:
     bool processMouseButtonDown(float logicalPositionX, float logicalPositionY, int buttonIndex);
     bool processMouseButtonUp(float logicalPositionX, float logicalPositionY, int buttonIndex);
     double consumePendingTimeJumpSeconds() noexcept;
+    std::optional<double> consumePendingWarpRateSecondsPerRealSecond() noexcept;
 
     void updateTelemetry(const engine::world::FrameDiagnosticReport& report);
     void renderOverlay(SDL_GPUCommandBuffer* commandBuffer, SDL_GPUTexture* colorTargetTexture);
@@ -54,7 +56,19 @@ private:
         double jumpDurationSeconds_ = 0.0;
     };
 
+    class WarpRateButtonListener final : public Rml::EventListener {
+    public:
+        WarpRateButtonListener(std::optional<double>& pendingRate, double warpRateSecondsPerRealSecond) noexcept
+            : pendingRate_(pendingRate), warpRateSecondsPerRealSecond_(warpRateSecondsPerRealSecond) {}
+        void ProcessEvent(Rml::Event& event) override;
+
+    private:
+        std::optional<double>& pendingRate_;
+        double warpRateSecondsPerRealSecond_ = 0.0;
+    };
+
     void attachTimeJumpButton(const char* elementIdentifier, double jumpDurationSeconds);
+    void attachWarpRateButton(const char* elementIdentifier, double warpRateSecondsPerRealSecond);
     bool isHoveringInteractiveElement() const noexcept;
 
     InterfaceSystemBackend systemBackend_;
@@ -63,11 +77,13 @@ private:
     Rml::Context* context_ = nullptr;
     Rml::ElementDocument* document_ = nullptr;
     std::vector<std::unique_ptr<TimeJumpButtonListener>> timeJumpListeners_;
+    std::vector<std::unique_ptr<WarpRateButtonListener>> warpRateListeners_;
     bool interfaceLibraryInitialized_ = false;
     std::uint32_t viewportWidthPixels_ = 1280;
     std::uint32_t viewportHeightPixels_ = 720;
     float displayDensityScale_ = 1.0f;
     double pendingTimeJumpSeconds_ = 0.0;
+    std::optional<double> pendingWarpRateSecondsPerRealSecond_;
 };
 
 } // namespace derivean::application::ui

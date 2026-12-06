@@ -65,10 +65,15 @@ void addDoubleSingleFastMathSafe(inout float hi, inout float lo, float delta) {
     const float peakMagnitude = max(max(abs(hi), abs(hi + sumLo)), 1.0);
     const uint peakBits = asuint(peakMagnitude);
     const int unbiasedExponent = int((peakBits >> 23u) & 255u) - 127;
-    // Because trunc(sumLo / q) * q stays between 0 and sumLo, |hi + carry| <= peakMagnitude,
-    // so 1 * ULP(peakMagnitude) guarantees `hi += carry` is bit-exact under fast-math.
-    const float carryQuantum = asfloat(uint(max(unbiasedExponent - 23 + 127, 1)) << 23u);
-    const float carry = trunc(sumLo / carryQuantum) * carryQuantum;
+    // Center `lo` around zero with round-to-nearest integer multiples of carryQuantum so rounding errors
+    // are symmetric and |lo| stays <= 0.5 * ULP(hi). Guard power-of-two boundary with exact double quantum.
+    float carryQuantum = asfloat(uint(max(unbiasedExponent - 23 + 127, 1)) << 23u);
+    float carry = round(sumLo / carryQuantum) * carryQuantum;
+    const float nextPowerOfTwo = asfloat(uint(min(unbiasedExponent + 1 + 127, 254)) << 23u);
+    if (abs(hi + carry) >= nextPowerOfTwo) {
+        carryQuantum *= 2.0;
+        carry = trunc(sumLo / carryQuantum) * carryQuantum;
+    }
     hi += carry;
     lo = sumLo - carry;
 }

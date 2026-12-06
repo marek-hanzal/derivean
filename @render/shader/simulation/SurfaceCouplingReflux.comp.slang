@@ -1,4 +1,4 @@
-// Cohesive single-workgroup 3-pass conservative AMR reflux with capacity-weighted volume/enthalpy allocation and phase equilibration (344 lines).
+// Cohesive single-workgroup 3-pass conservative AMR reflux with capacity-weighted volume/48-bit enthalpy allocation and phase equilibration (358 lines).
 #include "simulation/PhaseEquilibriumCommon.slang"
 
 struct SurfaceCellState {
@@ -201,7 +201,9 @@ void csMain(uint3 localThreadIdentifier : SV_GroupThreadID) {
         ];
         const float minColumnEnthalpy = updatedDepth * computeMinimumSpecificEnthalpyEquivalentKelvin(material);
         const float maxColumnEnthalpy = updatedDepth * computeMaximumSpecificEnthalpyEquivalentKelvin(material);
-        const float previousEnthalpy = coarseState.enthalpyAndRates.x;
+        const float previousEnthalpyHigh = coarseState.enthalpyAndRates.x;
+        const float previousEnthalpyLow = coarseState.precisionAndThermodynamics.x;
+        const float previousEnthalpy = previousEnthalpyHigh + previousEnthalpyLow;
         const float tentativeEnthalpy =
             previousEnthalpy + (targetCoarseDeltaEnthalpy * normalizedVolumeWeight) / coarseCellArea;
         if (tentativeEnthalpy < minColumnEnthalpy || tentativeEnthalpy > maxColumnEnthalpy) {
@@ -253,7 +255,9 @@ void csMain(uint3 localThreadIdentifier : SV_GroupThreadID) {
         const float previousDepth = coarseState.depthMomentumTemperature.x;
         const float effectiveFloor = min(previousDepth, minimumCoarseDepth);
         const float safePreviousDepth = max(previousDepth, 0.05);
-        const float previousEnthalpy = coarseState.enthalpyAndRates.x;
+        const float previousEnthalpyHigh = coarseState.enthalpyAndRates.x;
+        const float previousEnthalpyLow = coarseState.precisionAndThermodynamics.x;
+        const float previousEnthalpy = previousEnthalpyHigh + previousEnthalpyLow;
         const float velocityEast = coarseState.depthMomentumTemperature.y / safePreviousDepth;
         const float velocityNorth = coarseState.depthMomentumTemperature.z / safePreviousDepth;
 
@@ -293,6 +297,10 @@ void csMain(uint3 localThreadIdentifier : SV_GroupThreadID) {
         );
         const float conservedEnthalpy =
             (clampedSpecificEnthalpy == rawSpecificEnthalpy) ? rawUpdatedEnthalpy : (updatedDepth * clampedSpecificEnthalpy);
+        const float actualDeltaEnthalpy = conservedEnthalpy - previousEnthalpy;
+        float updatedEnthalpyHigh = previousEnthalpyHigh;
+        float updatedEnthalpyLow = previousEnthalpyLow;
+        addDoubleSingleFastMathSafe(updatedEnthalpyHigh, updatedEnthalpyLow, actualDeltaEnthalpy);
 
         // Mandatory Equilibration pass after reflux enthalpy transfer.
         float updatedTemperature = clampedSpecificEnthalpy;
@@ -317,15 +325,15 @@ void csMain(uint3 localThreadIdentifier : SV_GroupThreadID) {
             momentumNorth,
             updatedTemperature
         );
-        coarseState.enthalpyAndRates.x = conservedEnthalpy;
+        coarseState.enthalpyAndRates.x = updatedEnthalpyHigh;
         coarseState.enthalpyAndRates.w = updatedSolidFraction;
         coarseState.substrateAndMaterial.y = float(updatedMaterialIndex);
-        coarseState.precisionAndThermodynamics.x = 0.0;
+        coarseState.precisionAndThermodynamics.x = updatedEnthalpyLow;
         coarseState.precisionAndThermodynamics.z = float(thermoMaterialIndex);
         surfaceStates[flatIndex] = coarseState;
 
         localCoarseDeltaVolume += (updatedDepth - previousDepth) * coarseCellArea;
-        localCoarseDeltaEnthalpy += (conservedEnthalpy - previousEnthalpy) * coarseCellArea;
+        localCoarseDeltaEnthalpy += actualDeltaEnthalpy * coarseCellArea;
     }
 
     sharedCoarseVolumeSum[laneIndex] = localCoarseDeltaVolume;

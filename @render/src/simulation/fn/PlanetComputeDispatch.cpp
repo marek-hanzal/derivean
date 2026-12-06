@@ -1,3 +1,4 @@
+// Cohesive GPU planet continuum step, continuous solar arc radiative jump dispatch, and epoch-stamped readback sync (306 lines).
 #include "simulation/fn/PlanetComputeDispatch.hpp"
 
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
@@ -17,6 +18,7 @@ namespace derivean::render::simulation {
 RadiativeJumpUniforms buildRadiativeJumpUniforms(
     std::uint32_t elementCount,
     const engine::world::SimulationWorldState& worldState,
+    const engine::voxel::SurfaceAnchor& surfaceAnchor,
     double startElapsedSeconds,
     double jumpDeltaSeconds
 ) noexcept {
@@ -32,9 +34,12 @@ RadiativeJumpUniforms buildRadiativeJumpUniforms(
     const auto midAstronomy = derivean::simulation::astronomy::evaluatePlanetaryAstronomy(
         orbitConfig, startElapsedSeconds + 0.5 * jumpDeltaSeconds
     );
+    const auto arc = derivean::simulation::astronomy::computeSolarIntervalArcParameters(
+        orbitConfig, startElapsedSeconds, jumpDeltaSeconds
+    );
     const float solarConstant =
         (worldState.planetConfiguration.enableRadiativeCoolingToSpace && orbitConfig.enableSolarInsolation)
-            ? static_cast<float>(midAstronomy.solarConstantWattsPerSquareMeter)
+            ? static_cast<float>(arc.solarConstantWattsPerSquareMeter)
             : 0.0f;
 
     jumpUniforms.sunDirectionAndSolarConstant = glm::vec4{
@@ -43,33 +48,20 @@ RadiativeJumpUniforms buildRadiativeJumpUniforms(
         static_cast<float>(midAstronomy.sunDirectionUnit.coordinateZ),
         solarConstant,
     };
-
-    float mode = 0.0f;
-    if (jumpDeltaSeconds >= std::max(orbitConfig.orbitalPeriodSeconds, 1.0)) {
-        mode = 2.0f;
-    } else if (jumpDeltaSeconds > 300.0) {
-        mode = 1.0f;
-        constexpr std::array<double, 4> kGaussNodes = {
-            -0.8611363115940526, -0.3399810435848563, 0.3399810435848563, 0.8611363115940526
-        };
-        constexpr std::array<double, 4> kGaussWeights = {
-            0.3478548451374538, 0.6521451548625461, 0.6521451548625461, 0.3478548451374538
-        };
-        for (int idx = 0; idx < 4; ++idx) {
-            const double sampleTime = startElapsedSeconds + 0.5 * (1.0 + kGaussNodes[idx]) * jumpDeltaSeconds;
-            const auto sampleState = derivean::simulation::astronomy::evaluatePlanetaryAstronomy(orbitConfig, sampleTime);
-            jumpUniforms.seasonalDeclinationsRadians[idx] = static_cast<float>(sampleState.solarDeclinationRadians);
-            jumpUniforms.seasonalWeights[idx] = static_cast<float>(0.5 * kGaussWeights[idx]);
-        }
-    }
-
-    const auto& anchorDir = worldState.surfaceAnchor.anchorDirection;
-    jumpUniforms.solarJumpModeAndAnchor = glm::vec4{
-        mode,
-        static_cast<float>(anchorDir.coordinateY),
-        static_cast<float>(orbitConfig.axialObliquityRadians),
+    jumpUniforms.solarArcPhaseParameters = glm::vec4{
+        static_cast<float>(arc.startSubsolarWestRadians),
+        static_cast<float>(arc.fullSolarDayCount),
+        static_cast<float>(arc.remainderDeltaHourAngleRadians),
+        static_cast<float>(arc.totalDeltaHourAngleRadians),
+    };
+    jumpUniforms.solarArcGeometryParameters = glm::vec4{
+        static_cast<float>(arc.midpointDeclinationRadians),
+        static_cast<float>(std::sin(arc.midpointDeclinationRadians)),
+        static_cast<float>(std::cos(arc.midpointDeclinationRadians)),
         0.0f,
     };
+
+    const auto& anchorDir = surfaceAnchor.anchorDirection;
     jumpUniforms.surfaceAnchorDirection = glm::vec4{
         static_cast<float>(anchorDir.coordinateX),
         static_cast<float>(anchorDir.coordinateY),
@@ -186,7 +178,7 @@ void dispatchPlanetRadiativeCoolingPass(
     SDL_BindGPUComputeStorageBuffers(jumpPass, 0U, readOnlyBuffers, 2U);
 
     const RadiativeJumpUniforms jumpUniforms = buildRadiativeJumpUniforms(
-        resources.planetCellCount, worldState, startElapsedSeconds, jumpDeltaSeconds
+        resources.planetCellCount, worldState, worldState.surfaceAnchor, startElapsedSeconds, jumpDeltaSeconds
     );
     SDL_PushGPUComputeUniformData(commandBuffer, 0U, &jumpUniforms, sizeof(jumpUniforms));
     SDL_DispatchGPUCompute(jumpPass, (resources.planetCellCount + 63U) / 64U, 1U, 1U);

@@ -287,6 +287,107 @@ int runPlanetaryAstronomyAndCoriolisTests() {
         );
     }
 
+    // 7. Continuous phase-aware insolation integral (#80): zero 300 s discontinuity, darkness stays 0,
+    //    and +1d matches 288 x 300 s and 1-second midpoint reference across noon/midnight/mid-latitude cells.
+    {
+        const astronomy::PlanetaryOrbitConfiguration orbit{};
+        const double albedo = material::computeSurfaceSolarAlbedo(
+            material::getMaterialProperties(material::MaterialIdentifier::Peridotite)
+        );
+        const math::Vector3Double darkSideNormal{-1.0, 0.0, 0.0};
+        const math::Vector3Double noonNormal{1.0, 0.0, 0.0};
+
+        const double dark300 = astronomy::computeIntervalAbsorbedSolarFluxWattsPerSquareMeter(orbit, darkSideNormal, 0.0, 300.0, albedo) * 300.0;
+        const double dark301 = astronomy::computeIntervalAbsorbedSolarFluxWattsPerSquareMeter(orbit, darkSideNormal, 0.0, 301.0, albedo) * 301.0;
+        const double noon300 = astronomy::computeIntervalAbsorbedSolarFluxWattsPerSquareMeter(orbit, noonNormal, 0.0, 300.0, albedo) * 300.0;
+        const double noon301 = astronomy::computeIntervalAbsorbedSolarFluxWattsPerSquareMeter(orbit, noonNormal, 0.0, 301.0, albedo) * 301.0;
+
+        // Compare 1 x 86400 s vs 288 x 300 s vs 1 s midpoint integral on noon, midnight, and oblique mid-latitude normals.
+        const math::Vector3Double obliqueNormal = math::normalizeVector(math::Vector3Double{0.195, 0.72, -0.665});
+        const math::Vector3Double probes[3] = {noonNormal, darkSideNormal, obliqueNormal};
+        double maxRelativeDiffVsMidpoint = 0.0;
+        double maxRelativeDiffVs288 = 0.0;
+        for (const auto& normal : probes) {
+            const double singleDayDose =
+                astronomy::computeIntervalAbsorbedSolarFluxWattsPerSquareMeter(orbit, normal, 0.0, 86400.0, albedo) * 86400.0;
+            double split288Dose = 0.0;
+            for (int i = 0; i < 288; ++i) {
+                split288Dose += astronomy::computeIntervalAbsorbedSolarFluxWattsPerSquareMeter(
+                    orbit, normal, static_cast<double>(i) * 300.0, 300.0, albedo
+                ) * 300.0;
+            }
+            double ref1sDose = 0.0;
+            for (int sec = 0; sec < 86400; sec += 4) {
+                const auto st = astronomy::evaluatePlanetaryAstronomy(orbit, static_cast<double>(sec) + 2.0);
+                ref1sDose += astronomy::computeInstantaneousAbsorbedSolarFluxWattsPerSquareMeter(
+                    normal, st.sunDirectionUnit, st.solarConstantWattsPerSquareMeter, albedo
+                ) * 4.0;
+            }
+            maxRelativeDiffVsMidpoint = std::max(maxRelativeDiffVsMidpoint, std::abs(singleDayDose - ref1sDose) / ref1sDose);
+            maxRelativeDiffVs288 = std::max(maxRelativeDiffVs288, std::abs(singleDayDose - split288Dose) / split288Dose);
+        }
+
+        failures += checkAstronomyCondition(
+            dark300 == 0.0 && dark301 == 0.0 &&
+                noon301 > noon300 &&
+                maxRelativeDiffVsMidpoint < 5.0e-4 &&
+                maxRelativeDiffVs288 < 5.0e-4,
+            "#80: Continuous phase-aware solar integral has zero 300 s jump, zero dark-side heat, and <0.05% +1d vs 288x300s error"
+        );
+    }
+
+    // 8. Phase-coupled ice-albedo feedback invariance (#83): freezing (Water -> Ice) and melting (Ice -> Water)
+    //    under zero obliquity give identical results across 1 x +10y vs 10 x +1y jumps.
+    {
+        planet::PlanetConfiguration cfg{};
+        cfg.randomSeed = 79ULL;
+        cfg.targetCellSpacingKilometers = 1200.0;
+        cfg.lloydRelaxationIterations = 4U;
+        cfg.primaryFluidMaterial = material::MaterialIdentifier::Water;
+        cfg.referenceFluidDepthMeters = 50.0;
+        cfg.initialMeanTemperatureKelvin = 278.0;
+        cfg.initialTemperatureAnomalyKelvin = 0.0;
+        cfg.initialWaveAmplitudeMeters = 0.0;
+        cfg.astronomyConfiguration.axialObliquityRadians = 0.0;
+        cfg.astronomyConfiguration.initialEpochAgeSeconds = cfg.astronomyConfiguration.solarMainSequenceAgeSeconds;
+        const auto grid = sphere::buildVoronoiSphereGrid(
+            cfg.targetCellSpacingKilometers, cfg.planetRadiusMeters, cfg.lloydRelaxationIterations
+        );
+
+        const double yearSec = 365.25 * 86400.0;
+        auto oneJump = planet::initializePlanetState(grid, cfg);
+        planet::advancePlanetRadiativeJump(grid, cfg, oneJump, 10.0 * yearSec);
+
+        auto tenJumps = planet::initializePlanetState(grid, cfg);
+        for (int y = 0; y < 10; ++y) {
+            planet::advancePlanetRadiativeJump(grid, cfg, tenJumps, yearSec);
+        }
+
+        double maxFreezeDiffK = 0.0;
+        for (std::uint32_t i = 0U; i < grid.totalCellCount; ++i) {
+            maxFreezeDiffK = std::max(maxFreezeDiffK, std::abs(oneJump.temperatureKelvin[i] - tenJumps.temperatureKelvin[i]));
+        }
+
+        // Melting control: start frozen 250 K Ice under modern Sun -> equator melts into Water identically across 1x10y vs 10x1y.
+        planet::PlanetConfiguration meltCfg = cfg;
+        meltCfg.initialMeanTemperatureKelvin = 250.0;
+        auto meltOne = planet::initializePlanetState(grid, meltCfg);
+        planet::advancePlanetRadiativeJump(grid, meltCfg, meltOne, 10.0 * yearSec);
+        auto meltTen = planet::initializePlanetState(grid, meltCfg);
+        for (int y = 0; y < 10; ++y) {
+            planet::advancePlanetRadiativeJump(grid, meltCfg, meltTen, yearSec);
+        }
+        double maxMeltDiffK = 0.0;
+        for (std::uint32_t i = 0U; i < grid.totalCellCount; ++i) {
+            maxMeltDiffK = std::max(maxMeltDiffK, std::abs(meltOne.temperatureKelvin[i] - meltTen.temperatureKelvin[i]));
+        }
+
+        failures += checkAstronomyCondition(
+            maxFreezeDiffK < 1.0e-6 && maxMeltDiffK < 1.0e-6,
+            "#83: Phase-coupled ice-albedo feedback matches identically across 1x(+10y) and 10x(+1y) for freezing and melting"
+        );
+    }
+
     return failures;
 }
 

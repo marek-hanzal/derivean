@@ -1,4 +1,4 @@
-// Cohesive GPU surface frustum-culling, translated fine-footprint seam clipping, and indirect quad emission shader (315 lines).
+// Cohesive GPU surface frustum-culling, translated fine-footprint seam clipping, and indirect quad emission shader (320 lines).
 struct SurfaceCellState {
     float4 depthMomentumTemperature;
     float4 enthalpyAndRates;
@@ -115,7 +115,12 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
     const float maximumWorldSouthMeters = -minimumNorthMeters;
 
     const float clipEpsilon = 1.0e-5;
-    float4 visiblePieces[4];
+    float4 visiblePieces[4] = {
+        float4(0.0, 0.0, 0.0, 0.0),
+        float4(0.0, 0.0, 0.0, 0.0),
+        float4(0.0, 0.0, 0.0, 0.0),
+        float4(0.0, 0.0, 0.0, 0.0),
+    };
     uint pieceCount = 0u;
 
     if (domainIndex == 0u) {

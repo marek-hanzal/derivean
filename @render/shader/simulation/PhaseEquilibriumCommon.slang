@@ -1,5 +1,5 @@
 #pragma once
-// Cohesive GPU total-enthalpy phase equilibrium, Roscoe viscosity, and 3-regime cooling helpers (305 lines).
+// Cohesive GPU total-enthalpy phase equilibrium, Roscoe viscosity, optical phase slots, and 3-regime cooling helpers (338 lines).
 #include "simulation/RadiativeTransferCommon.slang"
 
 struct GpuMaterialParameters {
@@ -51,6 +51,25 @@ uint resolveStoredThermodynamicMaterialIndex(
         return resolveThermodynamicMaterialIndex(storedSlot, materialTable);
     }
     return resolveThermodynamicMaterialIndex(currentMaterialIndex, materialTable);
+}
+
+// Resolves the liquid (unlocked) and solid (locked) optical material slots for phase-coupled albedo (#83).
+void resolvePhaseOpticalMaterialIndices(
+    uint thermoMaterialIndex,
+    out uint liquidSlotOut,
+    out uint solidSlotOut
+) {
+    const uint baseIndex = thermoMaterialIndex & 63u;
+    if (baseIndex == kWaterMaterialIndex || baseIndex == kIceMaterialIndex) {
+        liquidSlotOut = kWaterMaterialIndex;
+        solidSlotOut = kIceMaterialIndex;
+    } else if (baseIndex == kSilicateMagmaMaterialIndex) {
+        liquidSlotOut = kSilicateMagmaMaterialIndex | 64u;
+        solidSlotOut = kBasaltMaterialIndex;
+    } else {
+        liquidSlotOut = baseIndex | 64u;
+        solidSlotOut = baseIndex;
+    }
 }
 
 float computeLatentTemperatureEquivalentKelvin(GpuMaterialParameters material) {

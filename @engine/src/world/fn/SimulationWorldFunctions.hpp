@@ -32,6 +32,18 @@ double consumeFrameSimulationDeltaSeconds(
     double frameDeltaSeconds
 ) noexcept;
 
+// Deterministic fixed-quantum (1/60 s) micro-step accumulator for FPS-independent desktop execution.
+inline constexpr double kCanonicalMicroStepSeconds = 1.0 / 60.0;
+std::uint32_t consumeDeterministicMicroStepCount(
+    SimulationWorldState& worldState,
+    double frameDeltaSeconds,
+    std::uint32_t maximumStepsPerFrame = 4U
+) noexcept;
+
+// Queues visible frame-budgeted orbital evolution (switches to OrbitalGlobe if invoked on the surface).
+void queueOrbitalTimeWarpDuration(SimulationWorldState& worldState, double durationSeconds) noexcept;
+void setOrbitalWarpRate(SimulationWorldState& worldState, double rateSecondsPerRealSecond) noexcept;
+
 // Applies GPU-readback surface probe height (for Walk mode) and builds the live HUD telemetry report.
 FrameDiagnosticReport buildFrameDiagnosticReport(
     SimulationWorldState& worldState,

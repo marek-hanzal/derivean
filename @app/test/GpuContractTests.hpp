@@ -70,4 +70,17 @@ bool verifySurfaceSeamsMaterialIdentityAndBoundary88To90(
     const render::device::GraphicsDevice& graphicsDevice
 );
 
+// Verifies #80/#83/#84/#85/#86 & Orbital Time-Warp: phase-coupled ice-albedo feedback invariance,
+// multi-frame orbital time-warp determinism, zero deferred 2 s radiation shift, physical thermal column depth,
+// and 48-bit double-single live surface radiation accuracy on cold solid and hot molten Peridotite.
+bool verifyTimeEngineAndRadiativeContracts80To86(
+    const render::device::GraphicsDevice& graphicsDevice
+);
+
+// Verifies #81 (replay-owned historical anchor during mid-replay redirects) and #87 (epoch-synchronized
+// walking reanchor fallback even while an earlier pre-jump async HUD readback is in flight).
+bool verifyReplayAnchorAndPostJumpSync81And87(
+    const render::device::GraphicsDevice& graphicsDevice
+);
+
 } // namespace derivean::application::test

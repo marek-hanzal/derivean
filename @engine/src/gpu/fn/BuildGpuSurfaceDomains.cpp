@@ -1,4 +1,4 @@
-// Cohesive multi-domain surface continuum initializer with bounded zero-mean mass/enthalpy normalization (258 lines).
+// Cohesive multi-domain surface continuum initializer with bounded zero-mean mass/enthalpy normalization and physical column depth (288 lines).
 #include "gpu/fn/BuildGpuInitialBuffers.hpp"
 
 #include "gpu/constant/GpuSurfaceDomainConstants.hpp"
@@ -32,7 +32,8 @@ std::vector<GpuSurfaceCellState> buildGpuInitialSurfaceDomains(
         livePlanetState.primaryFluidMaterial,
         surfaceAnchor,
         elapsedSimulationSeconds,
-        performanceThreadPool
+        performanceThreadPool,
+        anchorSample.fluidDepthMeters
     );
 }
 
@@ -42,7 +43,8 @@ std::vector<GpuSurfaceCellState> buildGpuInitialSurfaceDomainsFromAnchorConditio
     simulation::material::MaterialIdentifier primaryFluidMaterial,
     const voxel::SurfaceAnchor& surfaceAnchor,
     double elapsedSimulationSeconds,
-    threading::NativeThreadPool& performanceThreadPool
+    threading::NativeThreadPool& performanceThreadPool,
+    double anchorThermalColumnDepthMeters
 ) {
     std::vector<GpuSurfaceCellState> allDomainStates(gpuSurfaceTotalCellCount);
 
@@ -113,8 +115,10 @@ std::vector<GpuSurfaceCellState> buildGpuInitialSurfaceDomainsFromAnchorConditio
         (targetMeanEnthalpy >= initMinimumEnthalpy) ? initMinimumEnthalpy : effectiveFloorEnthalpy;
     const float thermodynamicMaterialIndex =
         static_cast<float>(simulation::material::computeGpuMaterialTableIndex(primaryFluidMaterial));
-    const float physicalThermalColumnDepthMeters =
-        static_cast<float>(std::max(planetConfiguration.referenceFluidDepthMeters, 1.0e-3));
+    const float physicalThermalColumnDepthMeters = static_cast<float>(std::max(
+        (anchorThermalColumnDepthMeters > 0.0) ? anchorThermalColumnDepthMeters : planetConfiguration.referenceFluidDepthMeters,
+        1.0e-3
+    ));
     const double thermalAnomalyScale =
         (planetConfiguration.initialTemperatureAnomalyKelvin > 0.0)
             ? (planetConfiguration.initialTemperatureAnomalyKelvin / 250.0)

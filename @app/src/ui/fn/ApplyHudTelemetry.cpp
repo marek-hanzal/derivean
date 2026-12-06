@@ -1,4 +1,4 @@
-// Cohesive RmlUi telemetry formatter for global conservation and orbital/surface phase inspectors (258 lines).
+// Cohesive RmlUi telemetry formatter for global conservation, orbital time-warp state, and surface phase inspectors (273 lines).
 #include "ui/fn/ApplyHudTelemetry.hpp"
 
 #include "material/fn/MaterialCatalog.hpp"
@@ -102,7 +102,9 @@ void applyTelemetryReportToDocument(
     }
 
     const double elapsedSeconds = report.planetDiagnostics.elapsedTimeSeconds;
-    const char* clockStatus = report.isSimulationPaused ? "[PAUSED]" : "[LIVE]";
+    const char* clockStatus = report.isSimulationPaused
+        ? "[PAUSED]"
+        : (report.isOrbitalWarpActive ? "[WARP]" : "[LIVE]");
     if (elapsedSeconds >= kSecondsPerJulianYear) {
         std::snprintf(formattedText, sizeof(formattedText), "%s t = %.2f y", clockStatus, elapsedSeconds / kSecondsPerJulianYear);
     } else if (elapsedSeconds >= kSecondsPerDay) {

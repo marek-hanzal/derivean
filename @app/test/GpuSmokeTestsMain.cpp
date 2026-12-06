@@ -224,6 +224,10 @@ int main(int /*argumentCount*/, char** /*argumentValues*/) {
         application::test::verifySolarAstronomyAndCoriolis79(graphicsDevice);
     const bool seamsIdentityBoundaryVerified =
         application::test::verifySurfaceSeamsMaterialIdentityAndBoundary88To90(graphicsDevice);
+    const bool timeEngineVerified =
+        application::test::verifyTimeEngineAndRadiativeContracts80To86(graphicsDevice);
+    const bool replayAnchorSyncVerified =
+        application::test::verifyReplayAnchorAndPostJumpSync81And87(graphicsDevice);
 
     // Measure deep-time radiative jump GPU latency across all 1,089,538 cells (planet + 4 surface domains).
     const auto jumpBenchStart = std::chrono::steady_clock::now();
@@ -251,6 +255,8 @@ int main(int /*argumentCount*/, char** /*argumentValues*/) {
         budgetedReplayVerified &&
         solarAstronomyVerified &&
         seamsIdentityBoundaryVerified &&
+        timeEngineVerified &&
+        replayAnchorSyncVerified &&
         finalReport.inspectedVoxelColumn.hasValidHit &&
         finalReport.inspectedVoxelColumn.temperatureKelvin >= 1700.0 &&
         finalReport.inspectedVoxelColumn.temperatureKelvin <= 2700.0 &&
@@ -258,7 +264,7 @@ int main(int /*argumentCount*/, char** /*argumentValues*/) {
         std::abs(finalReport.planetDiagnostics.relativeEnergyBudgetDrift) < 1.0e-5;
 
     std::printf(
-        "[gpu-tests] OK=%s | couplingOverlap73=%s | landingPersistence72=%s | radiativeSlice1And76=%s | asyncReadback75=%s | phaseTransition77=%s | enthalpyHandoff78=%s | budgetedReplay74=%s | solarSlice3And79=%s | seamsIdBoundary88To90=%s | gpuPlanetMassDrift=%+.2e | gpuBudgetDrift=%+.2e | gpuComputeMs=%.3f | gpuRenderMs=%.3f | gpuTotalMs=%.3f | gpuJumpMs=%.3f | planetCells=%u | surfaceCells=%u | pCores=%u | eCores=%u | probeHit=%s (%.2f K)\n",
+        "[gpu-tests] OK=%s | couplingOverlap73=%s | landingPersistence72=%s | radiativeSlice1And76=%s | asyncReadback75=%s | phaseTransition77=%s | enthalpyHandoff78=%s | budgetedReplay74=%s | solarSlice3And79=%s | seamsIdBoundary88To90=%s | timeEngine80To86=%s | anchorSync81And87=%s | gpuPlanetMassDrift=%+.2e | gpuBudgetDrift=%+.2e | gpuComputeMs=%.3f | gpuRenderMs=%.3f | gpuTotalMs=%.3f | gpuJumpMs=%.3f | planetCells=%u | surfaceCells=%u | pCores=%u | eCores=%u | probeHit=%s (%.2f K)\n",
         gpuTestsPassed ? "true" : "false",
         couplingContractVerified ? "PASS" : "FAIL",
         landingPersistenceVerified ? "PASS" : "FAIL",
@@ -269,6 +275,8 @@ int main(int /*argumentCount*/, char** /*argumentValues*/) {
         budgetedReplayVerified ? "PASS" : "FAIL",
         solarAstronomyVerified ? "PASS" : "FAIL",
         seamsIdentityBoundaryVerified ? "PASS" : "FAIL",
+        timeEngineVerified ? "PASS" : "FAIL",
+        replayAnchorSyncVerified ? "PASS" : "FAIL",
         finalReport.planetDiagnostics.relativeMassDrift,
         finalReport.planetDiagnostics.relativeEnergyBudgetDrift,
         averageGpuComputeMilliseconds,

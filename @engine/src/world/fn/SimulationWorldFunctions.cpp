@@ -1,3 +1,4 @@
+// Cohesive world lifecycle, landing transitions, deterministic 1/60 s micro-step accumulator, and orbital time-warp queue (400 lines).
 #include "world/fn/SimulationWorldFunctions.hpp"
 
 #include "camera/fn/CameraOperations.hpp"
@@ -79,6 +80,10 @@ void resetSimulationWorld(SimulationWorldState& worldState) {
     worldState.completedSimulationSteps = 0ULL;
     worldState.pendingSingleStepCount = 0U;
     worldState.pendingRadiativeTimeJumpSeconds = 0.0;
+    worldState.microStepAccumulatorSeconds = 0.0;
+    worldState.orbitalWarpRateSecondsPerRealSecond = 0.0;
+    worldState.pendingOrbitalWarpSeconds = 0.0;
+    worldState.orbitalMacroEpoch = 0ULL;
     worldState.pendingGpuShiftEastMeters = 0.0;
     worldState.pendingGpuShiftNorthMeters = 0.0;
     worldState.pendingSurfaceTransition = SurfaceLandingTransition{};
@@ -160,6 +165,28 @@ void landAtPlanetDirection(
 
 void switchActiveViewMode(SimulationWorldState& worldState, camera::ViewMode targetViewMode) {
     worldState.activeViewMode = targetViewMode;
+    if (targetViewMode != camera::ViewMode::OrbitalGlobe) {
+        // Macro deep-time warp runs strictly in OrbitalGlobe view.
+        worldState.orbitalWarpRateSecondsPerRealSecond = 0.0;
+        worldState.pendingOrbitalWarpSeconds = 0.0;
+    }
+}
+
+void queueOrbitalTimeWarpDuration(SimulationWorldState& worldState, double durationSeconds) noexcept {
+    if (durationSeconds <= 0.0) {
+        return;
+    }
+    worldState.activeViewMode = camera::ViewMode::OrbitalGlobe;
+    worldState.pendingOrbitalWarpSeconds += durationSeconds;
+}
+
+void setOrbitalWarpRate(SimulationWorldState& worldState, double rateSecondsPerRealSecond) noexcept {
+    const double clampedRate = std::max(0.0, rateSecondsPerRealSecond);
+    worldState.orbitalWarpRateSecondsPerRealSecond = clampedRate;
+    if (clampedRate > 0.0) {
+        worldState.activeViewMode = camera::ViewMode::OrbitalGlobe;
+        worldState.isSimulationPaused = false;
+    }
 }
 
 void moveSurfaceCameraAndReanchor(
@@ -222,6 +249,34 @@ double consumeFrameSimulationDeltaSeconds(
     return deltaSeconds;
 }
 
+std::uint32_t consumeDeterministicMicroStepCount(
+    SimulationWorldState& worldState,
+    double frameDeltaSeconds,
+    std::uint32_t maximumStepsPerFrame
+) noexcept {
+    if (worldState.pendingSingleStepCount > 0U) {
+        worldState.pendingSingleStepCount -= 1U;
+        worldState.microStepAccumulatorSeconds = 0.0;
+        return 1U;
+    }
+    if (worldState.isSimulationPaused) {
+        return 0U;
+    }
+    const double clampedFrame = std::clamp(frameDeltaSeconds, 0.0, 0.1);
+    worldState.microStepAccumulatorSeconds += clampedFrame;
+    std::uint32_t stepCount = 0U;
+    while (worldState.microStepAccumulatorSeconds >= kCanonicalMicroStepSeconds &&
+           stepCount < maximumStepsPerFrame) {
+        worldState.microStepAccumulatorSeconds -= kCanonicalMicroStepSeconds;
+        ++stepCount;
+    }
+    if (stepCount == maximumStepsPerFrame &&
+        worldState.microStepAccumulatorSeconds > kCanonicalMicroStepSeconds) {
+        worldState.microStepAccumulatorSeconds = kCanonicalMicroStepSeconds;
+    }
+    return stepCount;
+}
+
 FrameDiagnosticReport buildFrameDiagnosticReport(
     SimulationWorldState& worldState,
     const gpu::GpuSurfaceProbeResult& probeResult,
@@ -246,6 +301,11 @@ FrameDiagnosticReport buildFrameDiagnosticReport(
         worldState.pendingSurfaceTransition.pendingRegionSwitch ||
         worldState.pendingSurfaceTransition.isReplayInProgress;
     report.landingTransitionProgressFraction = worldState.pendingSurfaceTransition.replayProgressFraction;
+    report.isOrbitalWarpActive =
+        worldState.activeViewMode == camera::ViewMode::OrbitalGlobe &&
+        (worldState.pendingOrbitalWarpSeconds > 0.0 ||
+         (!worldState.isSimulationPaused && worldState.orbitalWarpRateSecondsPerRealSecond > 0.0));
+    report.orbitalWarpRateSecondsPerRealSecond = worldState.orbitalWarpRateSecondsPerRealSecond;
     report.frameRateFramesPerSecond = frameRateFramesPerSecond;
     report.gpuDispatchMilliseconds = worldState.lastGpuDispatchMilliseconds;
     report.gpuPlanetCellCount = worldState.planetGrid.totalCellCount;

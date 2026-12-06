@@ -1,3 +1,4 @@
+// Cohesive SDL3 desktop input router for orbital/surface camera controls, continuous orbital time-warp, and time jumps (292 lines).
 #include "input/fn/DesktopInputHandler.hpp"
 
 #include "camera/fn/CameraOperations.hpp"
@@ -105,15 +106,33 @@ void handleDesktopEvent(
         } else if (keyCode == SDLK_0 || keyCode == SDLK_P) {
             worldState.isSimulationPaused = !worldState.isSimulationPaused;
         } else if (keyCode == SDLK_1) {
-            worldState.pendingRadiativeTimeJumpSeconds += kSecondsPerDay;
+            engine::world::queueOrbitalTimeWarpDuration(worldState, kSecondsPerDay);
+            applyViewModePointerCapture(mainWindow, worldState.activeViewMode);
         } else if (keyCode == SDLK_2) {
-            worldState.pendingRadiativeTimeJumpSeconds += 10.0 * kSecondsPerDay;
+            engine::world::queueOrbitalTimeWarpDuration(worldState, 10.0 * kSecondsPerDay);
+            applyViewModePointerCapture(mainWindow, worldState.activeViewMode);
         } else if (keyCode == SDLK_3) {
-            worldState.pendingRadiativeTimeJumpSeconds += 100.0 * kSecondsPerDay;
+            engine::world::queueOrbitalTimeWarpDuration(worldState, 100.0 * kSecondsPerDay);
+            applyViewModePointerCapture(mainWindow, worldState.activeViewMode);
         } else if (keyCode == SDLK_4) {
-            worldState.pendingRadiativeTimeJumpSeconds += kSecondsPerJulianYear;
+            engine::world::queueOrbitalTimeWarpDuration(worldState, kSecondsPerJulianYear);
+            applyViewModePointerCapture(mainWindow, worldState.activeViewMode);
         } else if (keyCode == SDLK_5) {
-            worldState.pendingRadiativeTimeJumpSeconds += 10.0 * kSecondsPerJulianYear;
+            engine::world::queueOrbitalTimeWarpDuration(worldState, 10.0 * kSecondsPerJulianYear);
+            applyViewModePointerCapture(mainWindow, worldState.activeViewMode);
+        } else if (keyCode == SDLK_LEFTBRACKET || keyCode == SDLK_RIGHTBRACKET) {
+            constexpr double kWarpLadder[5] = {
+                0.0, kSecondsPerDay, kSecondsPerJulianYear / 12.0, kSecondsPerJulianYear, 10.0 * kSecondsPerJulianYear
+            };
+            int currentIdx = 0;
+            for (int i = 0; i < 5; ++i) {
+                if (worldState.orbitalWarpRateSecondsPerRealSecond >= kWarpLadder[i] - 1.0) {
+                    currentIdx = i;
+                }
+            }
+            const int nextIdx = std::clamp(currentIdx + ((keyCode == SDLK_RIGHTBRACKET) ? 1 : -1), 0, 4);
+            engine::world::setOrbitalWarpRate(worldState, kWarpLadder[nextIdx]);
+            applyViewModePointerCapture(mainWindow, worldState.activeViewMode);
         } else if (keyCode == SDLK_PERIOD) {
             worldState.isSimulationPaused = true;
             worldState.pendingSingleStepCount += 1U;

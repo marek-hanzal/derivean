@@ -1,4 +1,4 @@
-// Cohesive LRU cache and eviction-recovery origin history for planetary landing transitions (315 lines).
+// Cohesive LRU cache, orbital macro-epoch invalidation, and eviction-recovery origin history for planetary landing transitions (431 lines).
 #include "simulation/fn/SurfaceRegionPersistence.hpp"
 
 #include "gpu/fn/BuildGpuInitialBuffers.hpp"
@@ -153,8 +153,8 @@ void resetSurfaceRegionPersistence(
 ) {
     if (clearCommittedTimeline) {
         persistence.committedSimulationEvents.clear();
-        persistence.accumulatedSurfaceRadiationSeconds = 0.0;
     }
+    persistence.cachedOrbitalMacroEpoch = worldState.orbitalMacroEpoch;
     persistence.surfaceRegionCache.clear();
     persistence.visitedRegionHistories.clear();
     persistence.replayState = PendingSurfaceReplayState{};
@@ -171,6 +171,7 @@ void resetSurfaceRegionPersistence(
         static_cast<std::uint64_t>(persistence.committedSimulationEvents.size()),
         worldState.elapsedSimulationSeconds,
         anchorSample.specificEnthalpyEquivalentKelvin,
+        anchorSample.fluidDepthMeters,
         worldState.currentPlanetState.primaryFluidMaterial,
         {},
     };
@@ -182,7 +183,8 @@ void recordActiveRegionShift(
     const engine::voxel::SurfaceAnchor& updatedAnchor,
     double shiftDeltaEastMeters,
     double shiftDeltaNorthMeters,
-    const glm::vec4& planetFallbackState
+    const glm::vec4& planetFallbackState,
+    double planetThermalColumnDepthMeters
 ) {
     persistence.activeRegionHistory.currentAnchor = updatedAnchor;
     persistence.activeRegionHistory.appliedShifts.push_back(RecordedSurfaceShift{
@@ -190,6 +192,8 @@ void recordActiveRegionShift(
         shiftDeltaEastMeters,
         shiftDeltaNorthMeters,
         planetFallbackState,
+        planetThermalColumnDepthMeters,
+        updatedAnchor,
     });
 }
 
@@ -198,7 +202,29 @@ void preparePendingSurfaceTransition(
     SurfaceRegionPersistenceState& persistence,
     engine::world::SimulationWorldState& worldState
 ) {
-    if (resources.gpuDevice == nullptr || !worldState.pendingSurfaceTransition.pendingRegionSwitch) {
+    if (resources.gpuDevice == nullptr) {
+        return;
+    }
+
+    // If orbit-only macro time-warp advanced the planetary epoch, pre-warp 12 cm surface caches are
+    // superseded and must be rebuilt deterministically from the evolved authoritative GPU planet.
+    const bool macroEpochSuperseded = (worldState.orbitalMacroEpoch != persistence.cachedOrbitalMacroEpoch);
+    if (macroEpochSuperseded) {
+        persistence.surfaceRegionCache.clear();
+        persistence.visitedRegionHistories.clear();
+        persistence.replayState = PendingSurfaceReplayState{};
+        persistence.committedSimulationEvents.clear();
+        persistence.cachedOrbitalMacroEpoch = worldState.orbitalMacroEpoch;
+        if (!worldState.pendingSurfaceTransition.pendingRegionSwitch &&
+            worldState.activeViewMode == engine::camera::ViewMode::SurfaceVoxels) {
+            worldState.pendingSurfaceTransition.previousAnchor = worldState.surfaceAnchor;
+            worldState.pendingSurfaceTransition.targetAnchor = worldState.surfaceAnchor;
+            worldState.pendingSurfaceTransition.isNearbyFootprintShift = false;
+            worldState.pendingSurfaceTransition.pendingRegionSwitch = true;
+        }
+    }
+
+    if (!worldState.pendingSurfaceTransition.pendingRegionSwitch) {
         return;
     }
 
@@ -228,7 +254,7 @@ void preparePendingSurfaceTransition(
 
     const VisitedSurfaceRegionHistory departingHistory = persistence.activeRegionHistory;
     const bool wasReplayActive = persistence.replayState.isActive;
-    if (!wasReplayActive) {
+    if (!wasReplayActive && !macroEpochSuperseded) {
         saveDepartingRegionToCache(resources, persistence, worldState, transition, executedStepCount);
     }
 
@@ -249,7 +275,15 @@ void preparePendingSurfaceTransition(
         } else {
             persistence.activeRegionHistory.currentAnchor = cachedTarget->surfaceAnchor;
         }
-        queueOrCompleteSurfaceReplay(resources, persistence, worldState, cachedTarget->savedCompletedStepCount, executedStepCount, {});
+        queueOrCompleteSurfaceReplay(
+            resources,
+            persistence,
+            worldState,
+            cachedTarget->surfaceAnchor,
+            cachedTarget->savedCompletedStepCount,
+            executedStepCount,
+            {}
+        );
         return;
     }
 
@@ -268,7 +302,8 @@ void preparePendingSurfaceTransition(
             evictedHistory->creationPrimaryMaterial,
             evictedHistory->creationAnchor,
             evictedHistory->creationElapsedTimeSeconds,
-            *worldState.performanceThreadPool
+            *worldState.performanceThreadPool,
+            evictedHistory->creationThermalColumnDepthMeters
         );
         uploadActiveSurfaceStatesBlocking(resources, reconstructedInitial);
         const std::array<SurfaceDomainLedgerEntry, engine::gpu::gpuSurfaceDomainCount> zeroLedger{};
@@ -278,6 +313,7 @@ void preparePendingSurfaceTransition(
             resources,
             persistence,
             worldState,
+            evictedHistory->creationAnchor,
             evictedHistory->creationEventIndex,
             executedStepCount,
             evictedHistory->appliedShifts
@@ -286,7 +322,7 @@ void preparePendingSurfaceTransition(
     }
 
     // Path C: Nearby unvisited landing (< 12 km): coordinate-preserving live GPU shift from departing buffers.
-    if (transition.isNearbyFootprintShift) {
+    if (transition.isNearbyFootprintShift && !macroEpochSuperseded) {
         if (std::abs(worldState.elapsedSimulationSeconds - worldState.lastSyncedPlanetTimeSeconds) > 1.0e-9) {
             syncCurrentPlanetStateBlocking(resources, worldState);
         }
@@ -309,6 +345,8 @@ void preparePendingSurfaceTransition(
             transition.nearbyDeltaEastMeters,
             transition.nearbyDeltaNorthMeters,
             fallbackState,
+            anchorSample.fluidDepthMeters,
+            transition.targetAnchor,
         };
 
         persistence.activeRegionHistory = departingHistory;
@@ -316,8 +354,8 @@ void preparePendingSurfaceTransition(
         persistence.activeRegionHistory.appliedShifts.push_back(nearbyShift);
         upsertVisitedRegionHistory(persistence, persistence.activeRegionHistory, planetRadius);
 
-        // If the departing site is still catching up via an active replay (#72), keep that replay running
-        // and schedule this nearby shift at the target epoch instead of publishing a partially replayed buffer.
+        // If the departing site is still catching up via an active replay (#72, #81), keep that replay running
+        // with its historical replayAnchor and schedule this nearby shift at the target epoch.
         if (wasReplayActive) {
             persistence.replayState.replayShifts.push_back(nearbyShift);
             worldState.pendingSurfaceTransition.isReplayInProgress = true;
@@ -331,7 +369,8 @@ void preparePendingSurfaceTransition(
             resources,
             transition.nearbyDeltaEastMeters,
             transition.nearbyDeltaNorthMeters,
-            fallbackState
+            fallbackState,
+            anchorSample.fluidDepthMeters
         );
         SDL_GPUFence* fence = SDL_SubmitGPUCommandBufferAndAcquireFence(shiftCommandBuffer);
         if (fence != nullptr) {
@@ -349,7 +388,8 @@ void preparePendingSurfaceTransition(
     persistence.replayState = PendingSurfaceReplayState{};
     resources.domainShiftRemainderEastMeters.fill(0.0);
     resources.domainShiftRemainderNorthMeters.fill(0.0);
-    if (std::abs(worldState.elapsedSimulationSeconds - worldState.lastSyncedPlanetTimeSeconds) > 1.0e-9) {
+    if (std::abs(worldState.elapsedSimulationSeconds - worldState.lastSyncedPlanetTimeSeconds) > 1.0e-9 ||
+        worldState.currentPlanetState.completedStepCount != worldState.completedSimulationSteps) {
         syncCurrentPlanetStateBlocking(resources, worldState);
     }
     const auto anchorSample = derivean::simulation::planet::samplePlanetContinuousAtDirection(
@@ -364,7 +404,8 @@ void preparePendingSurfaceTransition(
         worldState.currentPlanetState.primaryFluidMaterial,
         transition.targetAnchor,
         worldState.elapsedSimulationSeconds,
-        *worldState.performanceThreadPool
+        *worldState.performanceThreadPool,
+        anchorSample.fluidDepthMeters
     );
     uploadActiveSurfaceStatesBlocking(resources, initializedSurface);
     const std::array<SurfaceDomainLedgerEntry, engine::gpu::gpuSurfaceDomainCount> zeroLedger{};
@@ -376,6 +417,7 @@ void preparePendingSurfaceTransition(
         executedStepCount,
         worldState.elapsedSimulationSeconds,
         anchorSample.specificEnthalpyEquivalentKelvin,
+        anchorSample.fluidDepthMeters,
         worldState.currentPlanetState.primaryFluidMaterial,
         {},
     };

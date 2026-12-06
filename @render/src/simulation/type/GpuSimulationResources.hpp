@@ -53,6 +53,7 @@ struct GpuSimulationResources {
     std::uint64_t pendingPlanetReadbackGeneration = 0ULL;
     std::uint64_t nextPlanetReadbackGeneration = 1ULL;
     std::uint64_t publishedPlanetReadbackGeneration = 0ULL;
+    bool deferredPlanetReadbackRequested = false; // Retains forced/jump readback when an earlier fence is pending (#87)
     bool lastDispatchedIncludedPlanetSnapshot = false;
     double lastDispatchedPlanetReadbackElapsedSeconds = 0.0;
     std::uint64_t lastDispatchedPlanetReadbackStepCount = 0ULL;

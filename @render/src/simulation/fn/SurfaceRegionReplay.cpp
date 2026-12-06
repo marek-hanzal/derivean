@@ -23,6 +23,7 @@ void advanceReplayBudgetOnCommandBuffer(
 
     // Budget recorded surface shifts alongside simulation events (#74) so arbitrarily long same-epoch
     // shift histories (evicted sites or queued redirects) never drain unboundedly inside one frame.
+    // Every replayed event uses replay.replayAnchor rather than worldState.surfaceAnchor (#81).
     while (executedThisCall < maxReplayEvents) {
         if (replay.shiftHistoryCursor < replay.replayShifts.size() &&
             replay.replayShifts[replay.shiftHistoryCursor].eventIndex <= replay.replayEventCursor) {
@@ -32,8 +33,10 @@ void advanceReplayBudgetOnCommandBuffer(
                 resources,
                 recordedShift.deltaEastMeters,
                 recordedShift.deltaNorthMeters,
-                recordedShift.planetFallbackState
+                recordedShift.planetFallbackState,
+                recordedShift.planetThermalColumnDepthMeters
             );
+            replay.replayAnchor = recordedShift.targetAnchor;
             ++replay.shiftHistoryCursor;
             ++executedThisCall;
             continue;
@@ -44,12 +47,32 @@ void advanceReplayBudgetOnCommandBuffer(
                 persistence.committedSimulationEvents[static_cast<std::size_t>(replay.replayEventCursor)];
             if (event.isRadiativeCoolingEvent) {
                 dispatchSurfaceRadiativeCoolingPass(
-                    commandBuffer, resources, worldState, event.startElapsedSeconds, event.deltaSeconds
+                    commandBuffer,
+                    resources,
+                    worldState,
+                    replay.replayAnchor,
+                    event.startElapsedSeconds,
+                    event.deltaSeconds
                 );
             } else {
                 dispatchSurfacePhysicsSubsteps(
-                    commandBuffer, resources, worldState, event.startElapsedSeconds, event.deltaSeconds
+                    commandBuffer,
+                    resources,
+                    worldState,
+                    replay.replayAnchor,
+                    event.startElapsedSeconds,
+                    event.deltaSeconds
                 );
+                if (worldState.planetConfiguration.enableRadiativeCoolingToSpace) {
+                    dispatchSurfaceRadiativeCoolingPass(
+                        commandBuffer,
+                        resources,
+                        worldState,
+                        replay.replayAnchor,
+                        event.startElapsedSeconds,
+                        event.deltaSeconds
+                    );
+                }
             }
             ++replay.replayEventCursor;
             ++executedThisCall;
@@ -91,6 +114,7 @@ void queueOrCompleteSurfaceReplay(
     GpuSimulationResources& resources,
     SurfaceRegionPersistenceState& persistence,
     engine::world::SimulationWorldState& worldState,
+    const engine::voxel::SurfaceAnchor& initialReplayAnchor,
     std::uint64_t replayStartEvent,
     std::uint64_t executedStepCount,
     std::vector<RecordedSurfaceShift> shiftsToReplay
@@ -109,6 +133,7 @@ void queueOrCompleteSurfaceReplay(
     persistence.replayState.replayEventCursor = replayStartEvent;
     persistence.replayState.replayStartEventIndex = replayStartEvent;
     persistence.replayState.shiftHistoryCursor = 0U;
+    persistence.replayState.replayAnchor = initialReplayAnchor;
     persistence.replayState.replayShifts = std::move(shiftsToReplay);
     worldState.pendingSurfaceTransition.isReplayInProgress = true;
     worldState.pendingSurfaceTransition.replayProgressFraction = 0.0;

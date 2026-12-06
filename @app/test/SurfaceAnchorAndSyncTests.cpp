@@ -1,0 +1,231 @@
+// Cohesive GPU contract tests for #81 (replay-owned historical anchor) and #87 (epoch-synced walking reanchor) (198 lines).
+#include "GpuContractTestHelpers.hpp"
+#include "GpuContractTests.hpp"
+
+#include "material/type/MaterialIdentifier.hpp"
+#include "math/fn/Vector3DoubleOperations.hpp"
+#include "planet/fn/InitializePlanetState.hpp"
+#include "sphere/fn/BuildVoronoiSphereGrid.hpp"
+#include "voxel/fn/SurfaceAnchorFunctions.hpp"
+#include "world/fn/SimulationWorldFunctions.hpp"
+
+#include <cmath>
+#include <cstdio>
+#include <vector>
+
+namespace derivean::application::test {
+
+namespace {
+
+bool verifyMidReplayRedirectHistoricalAnchor81(const render::device::GraphicsDevice& graphicsDevice) {
+    using namespace derivean::simulation;
+    auto buildWaterWorld = []() {
+        engine::world::SimulationWorldState w = engine::world::createInitialSimulationWorld(42ULL);
+        w.planetConfiguration.primaryFluidMaterial = material::MaterialIdentifier::Water;
+        w.planetConfiguration.referenceFluidDepthMeters = 50.0;
+        w.planetConfiguration.initialMeanTemperatureKelvin = 278.0;
+        w.planetConfiguration.initialTemperatureAnomalyKelvin = 0.0;
+        w.planetConfiguration.initialWaveAmplitudeMeters = 0.0;
+        w.planetConfiguration.astronomyConfiguration.enableCoriolisForce = false;
+        w.planetConfiguration.astronomyConfiguration.initialEpochAgeSeconds =
+            w.planetConfiguration.astronomyConfiguration.solarMainSequenceAgeSeconds;
+        w.initialPlanetState = planet::initializePlanetState(w.planetGrid, w.planetConfiguration);
+        w.currentPlanetState = w.initialPlanetState;
+        const auto siteA = sphere::computeDirectionFromGeographicDegrees(45.0, 0.0);
+        w.surfaceAnchor = engine::voxel::buildSurfaceAnchorAtDirection(w.planetGrid, siteA);
+        return w;
+    };
+
+    const double yearSec = 365.25 * 86400.0;
+    engine::world::SimulationWorldState refWorld = buildWaterWorld();
+    engine::world::SimulationWorldState redirWorld = buildWaterWorld();
+
+    const auto siteADir = refWorld.surfaceAnchor.anchorDirection;
+    const auto siteBDir = math::scaleVector(siteADir, -1.0);
+    const auto siteCAnchor = engine::voxel::advanceSurfaceAnchorByLocalMeters(
+        refWorld.planetGrid, refWorld.surfaceAnchor, 0.0, 11000.0
+    );
+    const auto siteCDir = siteCAnchor.anchorDirection;
+
+    render::simulation::GpuSimulationEngine refEngine, redirEngine;
+    if (!refEngine.initialize(graphicsDevice, refWorld) || !redirEngine.initialize(graphicsDevice, redirWorld)) {
+        refEngine.shutdown();
+        redirEngine.shutdown();
+        return false;
+    }
+
+    // Reference: 12 frames of 16 ms at A, pause, +10y jump, then land 11 km north at C.
+    for (int f = 0; f < 12; ++f) {
+        const double dt = engine::world::consumeFrameSimulationDeltaSeconds(refWorld, 0.016);
+        SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
+        refEngine.dispatchFrameSimulation(cmd, refWorld, dt, glm::vec3{0.0f, 2.0f, 0.0f}, glm::vec3{0.0f, -1.0f, 0.0f}, false);
+        SDL_SubmitGPUCommandBuffer(cmd);
+    }
+    refWorld.isSimulationPaused = true;
+    {
+        SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
+        refWorld.pendingRadiativeTimeJumpSeconds = 10.0 * yearSec;
+        refEngine.dispatchFrameSimulation(cmd, refWorld, 0.0, glm::vec3{0.0f, 2.0f, 0.0f}, glm::vec3{0.0f, -1.0f, 0.0f}, false);
+        SDL_SubmitGPUCommandBuffer(cmd);
+        SDL_WaitForGPUIdle(graphicsDevice.deviceHandle());
+    }
+    engine::world::switchActiveViewMode(refWorld, engine::camera::ViewMode::OrbitalGlobe);
+    engine::world::landAtPlanetDirection(refWorld, siteCDir);
+    refEngine.preparePendingSurfaceTransition(refWorld);
+
+    // Redirect run: land at antipode B before the same 12 frames & +10y jump, return to A (replay active),
+    // run 1 catch-up frame, redirect to C while replay is active, and let replay complete while paused.
+    engine::world::switchActiveViewMode(redirWorld, engine::camera::ViewMode::OrbitalGlobe);
+    engine::world::landAtPlanetDirection(redirWorld, siteBDir);
+    redirEngine.preparePendingSurfaceTransition(redirWorld);
+    for (int f = 0; f < 12; ++f) {
+        const double dt = engine::world::consumeFrameSimulationDeltaSeconds(redirWorld, 0.016);
+        SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
+        redirEngine.dispatchFrameSimulation(cmd, redirWorld, dt, glm::vec3{0.0f, 2.0f, 0.0f}, glm::vec3{0.0f, -1.0f, 0.0f}, false);
+        SDL_SubmitGPUCommandBuffer(cmd);
+    }
+    redirWorld.isSimulationPaused = true;
+    {
+        SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
+        redirWorld.pendingRadiativeTimeJumpSeconds = 10.0 * yearSec;
+        redirEngine.dispatchFrameSimulation(cmd, redirWorld, 0.0, glm::vec3{0.0f, 2.0f, 0.0f}, glm::vec3{0.0f, -1.0f, 0.0f}, false);
+        SDL_SubmitGPUCommandBuffer(cmd);
+        SDL_WaitForGPUIdle(graphicsDevice.deviceHandle());
+    }
+
+    engine::world::switchActiveViewMode(redirWorld, engine::camera::ViewMode::OrbitalGlobe);
+    engine::world::landAtPlanetDirection(redirWorld, siteADir);
+    redirEngine.preparePendingSurfaceTransition(redirWorld);
+    if (!redirEngine.isSurfaceTransitionInProgress()) {
+        refEngine.shutdown();
+        redirEngine.shutdown();
+        std::fprintf(stderr, "[test-gpu] FAILED (#81 setup): expected multi-frame replay after +10y detour\n");
+        return false;
+    }
+
+    // Run 1 catch-up frame, then redirect to C mid-replay.
+    {
+        SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
+        redirEngine.dispatchFrameSimulation(cmd, redirWorld, 0.0, glm::vec3{0.0f, 2.0f, 0.0f}, glm::vec3{0.0f, -1.0f, 0.0f}, false);
+        SDL_SubmitGPUCommandBuffer(cmd);
+        SDL_WaitForGPUIdle(graphicsDevice.deviceHandle());
+    }
+    engine::world::landAtPlanetDirection(redirWorld, siteCDir);
+    redirEngine.preparePendingSurfaceTransition(redirWorld);
+
+    int guard = 0;
+    while (redirEngine.isSurfaceTransitionInProgress() && guard < 200) {
+        SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
+        redirEngine.dispatchFrameSimulation(cmd, redirWorld, 0.0, glm::vec3{0.0f, 2.0f, 0.0f}, glm::vec3{0.0f, -1.0f, 0.0f}, false);
+        SDL_SubmitGPUCommandBuffer(cmd);
+        ++guard;
+    }
+    SDL_WaitForGPUIdle(graphicsDevice.deviceHandle());
+
+    std::vector<engine::gpu::GpuSurfaceCellState> refStates, redirStates;
+    const bool ok =
+        refEngine.downloadActiveSurfaceStates(refStates) &&
+        redirEngine.downloadActiveSurfaceStates(redirStates);
+    refEngine.shutdown();
+    redirEngine.shutdown();
+    if (!ok || redirEngine.isSurfaceTransitionInProgress()) {
+        return false;
+    }
+
+    double maxThetaDiff = 0.0;
+    for (std::size_t i = 0U; i < refStates.size(); ++i) {
+        const double refTheta =
+            (static_cast<double>(refStates[i].depthTemperatureProduct) + static_cast<double>(refStates[i].depthTemperatureProductLow)) /
+            std::max(static_cast<double>(refStates[i].fluidDepthMeters), 1.0e-3);
+        const double redirTheta =
+            (static_cast<double>(redirStates[i].depthTemperatureProduct) + static_cast<double>(redirStates[i].depthTemperatureProductLow)) /
+            std::max(static_cast<double>(redirStates[i].fluidDepthMeters), 1.0e-3);
+        maxThetaDiff = std::max(maxThetaDiff, std::abs(refTheta - redirTheta));
+    }
+    if (maxThetaDiff > 1.0e-4) {
+        std::fprintf(stderr, "[test-gpu] FAILED (#81 mid-replay redirect anchor): maxThetaDiff=%.6f K\n", maxThetaDiff);
+        return false;
+    }
+    return true;
+}
+
+bool verifyWalkingReanchorSyncsPostJumpPlanet87(const render::device::GraphicsDevice& graphicsDevice) {
+    using namespace derivean::simulation;
+    engine::world::SimulationWorldState world = engine::world::createInitialSimulationWorld(42ULL);
+    world.planetConfiguration.initialWaveAmplitudeMeters = 0.0;
+    world.planetConfiguration.initialTemperatureAnomalyKelvin = 0.0;
+    world.planetConfiguration.astronomyConfiguration.enableSolarInsolation = false;
+    world.initialPlanetState = planet::initializePlanetState(world.planetGrid, world.planetConfiguration);
+    world.currentPlanetState = world.initialPlanetState;
+    world.isSimulationPaused = true;
+
+    render::simulation::GpuSimulationEngine engine;
+    if (!engine.initialize(graphicsDevice, world)) {
+        return false;
+    }
+
+    // 1. Move east in 7 x 4 m reanchors; request ordinary async planet readback on the last frame at t = 0.
+    for (int step = 0; step < 7; ++step) {
+        engine::world::moveSurfaceCameraAndReanchor(world, 4.0f, 0.0f, 0.0f);
+        const bool requestAsync = (step == 6);
+        SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
+        engine.dispatchFrameSimulation(cmd, world, 0.0, glm::vec3{0.0f, 2.0f, 0.0f}, glm::vec3{0.0f, -1.0f, 0.0f}, requestAsync);
+        SDL_GPUFence* fence = SDL_SubmitGPUCommandBufferAndAcquireFence(cmd);
+        engine.trackSubmittedFence(fence, requestAsync);
+        engine.pollCompletedReadbacks(world, false);
+    }
+
+    // 2. Submit +10y jump while the earlier async snapshot may still be pending.
+    {
+        SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
+        world.pendingRadiativeTimeJumpSeconds = 10.0 * 365.25 * 86400.0;
+        engine.dispatchFrameSimulation(cmd, world, 0.0, glm::vec3{0.0f, 2.0f, 0.0f}, glm::vec3{0.0f, -1.0f, 0.0f}, false);
+        SDL_GPUFence* fence = SDL_SubmitGPUCommandBufferAndAcquireFence(cmd);
+        engine.trackSubmittedFence(fence, false);
+        SDL_WaitForGPUIdle(graphicsDevice.deviceHandle());
+        engine.pollCompletedReadbacks(world, false);
+    }
+
+    // 3. Move east by another 4 m to expose Domain 3 column 511.
+    engine::world::moveSurfaceCameraAndReanchor(world, 4.0f, 0.0f, 0.0f);
+    {
+        SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
+        engine.dispatchFrameSimulation(cmd, world, 0.0, glm::vec3{0.0f, 2.0f, 0.0f}, glm::vec3{0.0f, -1.0f, 0.0f}, false);
+        SDL_SubmitGPUCommandBuffer(cmd);
+        SDL_WaitForGPUIdle(graphicsDevice.deviceHandle());
+    }
+
+    std::vector<engine::gpu::GpuSurfaceCellState> states;
+    const bool downloaded = engine.downloadActiveSurfaceStates(states);
+    engine.shutdown();
+    if (!downloaded) {
+        return false;
+    }
+
+    const auto& exposedEdge = states[flatSurfaceIndex(3U, 511U, 256U)];
+    const auto& retainedAdj = states[flatSurfaceIndex(3U, 510U, 256U)];
+    const std::uint32_t exposedSlot = static_cast<std::uint32_t>(std::lround(exposedEdge.gpuMaterialIndex));
+    const std::uint32_t expectedSolidPeridotite =
+        material::computeGpuMaterialTableIndex(material::MaterialIdentifier::Peridotite);
+
+    if (std::abs(exposedEdge.temperatureKelvin - retainedAdj.temperatureKelvin) > 0.25f ||
+        exposedEdge.temperatureKelvin > 600.0f ||
+        exposedSlot != expectedSolidPeridotite) {
+        std::fprintf(
+            stderr,
+            "[test-gpu] FAILED (#87 post-jump walk reanchor): exposed T=%.3f K (slot %u) vs adjacent T=%.3f K\n",
+            exposedEdge.temperatureKelvin, exposedSlot, retainedAdj.temperatureKelvin
+        );
+        return false;
+    }
+    return true;
+}
+
+} // namespace
+
+bool verifyReplayAnchorAndPostJumpSync81And87(const render::device::GraphicsDevice& graphicsDevice) {
+    return verifyMidReplayRedirectHistoricalAnchor81(graphicsDevice) &&
+           verifyWalkingReanchorSyncsPostJumpPlanet87(graphicsDevice);
+}
+
+} // namespace derivean::application::test

@@ -21,6 +21,10 @@ void DiagnosticHud::TimeJumpButtonListener::ProcessEvent(Rml::Event& /*event*/) 
     pendingTargetSeconds_ += jumpDurationSeconds_;
 }
 
+void DiagnosticHud::WarpRateButtonListener::ProcessEvent(Rml::Event& /*event*/) {
+    pendingRate_ = warpRateSecondsPerRealSecond_;
+}
+
 DiagnosticHud::~DiagnosticHud() {
     shutdown();
 }
@@ -68,6 +72,11 @@ bool DiagnosticHud::initialize(
         shutdown();
         return false;
     }
+    attachWarpRateButton("warp-1x", 0.0);
+    attachWarpRateButton("warp-1d", kSecondsPerDay);
+    attachWarpRateButton("warp-1mo", kSecondsPerJulianYear / 12.0);
+    attachWarpRateButton("warp-1y", kSecondsPerJulianYear);
+    attachWarpRateButton("warp-10y", 10.0 * kSecondsPerJulianYear);
     attachTimeJumpButton("jump-1d", kSecondsPerDay);
     attachTimeJumpButton("jump-10d", 10.0 * kSecondsPerDay);
     attachTimeJumpButton("jump-100d", 100.0 * kSecondsPerDay);
@@ -88,6 +97,25 @@ void DiagnosticHud::attachTimeJumpButton(const char* elementIdentifier, double j
     }
 }
 
+void DiagnosticHud::attachWarpRateButton(const char* elementIdentifier, double warpRateSecondsPerRealSecond) {
+    if (document_ == nullptr) {
+        return;
+    }
+    if (Rml::Element* buttonElement = document_->GetElementById(elementIdentifier)) {
+        auto listener = std::make_unique<WarpRateButtonListener>(
+            pendingWarpRateSecondsPerRealSecond_, warpRateSecondsPerRealSecond
+        );
+        buttonElement->AddEventListener(Rml::EventId::Click, listener.get());
+        warpRateListeners_.push_back(std::move(listener));
+    }
+}
+
+std::optional<double> DiagnosticHud::consumePendingWarpRateSecondsPerRealSecond() noexcept {
+    const std::optional<double> rate = pendingWarpRateSecondsPerRealSecond_;
+    pendingWarpRateSecondsPerRealSecond_.reset();
+    return rate;
+}
+
 void DiagnosticHud::shutdown() noexcept {
     if (document_ != nullptr) {
         document_->Close();
@@ -102,6 +130,7 @@ void DiagnosticHud::shutdown() noexcept {
         interfaceLibraryInitialized_ = false;
     }
     timeJumpListeners_.clear();
+    warpRateListeners_.clear();
     renderBackend_.shutdown();
 }
 

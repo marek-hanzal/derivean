@@ -61,7 +61,8 @@ std::vector<GpuSurfaceCellState> buildGpuInitialSurfaceDomainsFromAnchorConditio
     simulation::material::MaterialIdentifier primaryFluidMaterial,
     const voxel::SurfaceAnchor& surfaceAnchor,
     double elapsedSimulationSeconds,
-    threading::NativeThreadPool& performanceThreadPool
+    threading::NativeThreadPool& performanceThreadPool,
+    double anchorThermalColumnDepthMeters = 0.0
 );
 
 } // namespace derivean::engine::gpu

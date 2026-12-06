@@ -1,3 +1,4 @@
+// Cohesive desktop application loop owning fixed 1/60 s micro-stepping, orbit-only time-warp dispatch, and SDL_GPU presentation (276 lines).
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
 #include "camera/fn/CameraOperations.hpp"
 #include "device/service/GraphicsDevice.hpp"
@@ -125,9 +126,23 @@ int main(int /*argumentCount*/, char** /*argumentValues*/) {
 
         const auto dispatchStartTime = std::chrono::steady_clock::now();
         const engine::camera::ViewMode viewModeBeforeTransition = worldState.activeViewMode;
-        worldState.pendingRadiativeTimeJumpSeconds += diagnosticOverlay.consumePendingTimeJumpSeconds();
+        const double hudJumpSeconds = diagnosticOverlay.consumePendingTimeJumpSeconds();
+        if (hudJumpSeconds > 0.0) {
+            engine::world::queueOrbitalTimeWarpDuration(worldState, hudJumpSeconds);
+        }
+        if (const auto requestedWarpRate = diagnosticOverlay.consumePendingWarpRateSecondsPerRealSecond()) {
+            engine::world::setOrbitalWarpRate(worldState, *requestedWarpRate);
+        }
         gpuSimulationEngine.preparePendingSurfaceTransition(worldState);
-        const double simulationStepSeconds = engine::world::consumeFrameSimulationDeltaSeconds(worldState, frameDeltaSeconds);
+
+        const bool orbitalWarpPending =
+            worldState.activeViewMode == engine::camera::ViewMode::OrbitalGlobe &&
+            (worldState.pendingOrbitalWarpSeconds > 0.0 ||
+             (!worldState.isSimulationPaused && worldState.orbitalWarpRateSecondsPerRealSecond > 0.0));
+        const std::uint32_t fixedMicroStepCount = orbitalWarpPending
+            ? 0U
+            : engine::world::consumeDeterministicMicroStepCount(worldState, frameDeltaSeconds);
+
         const engine::world::FrameDiagnosticReport report = engine::world::buildFrameDiagnosticReport(
             worldState,
             gpuSimulationEngine.latestProbeResult(),
@@ -158,14 +173,40 @@ int main(int /*argumentCount*/, char** /*argumentValues*/) {
                 0.5f
             );
 
-            gpuSimulationEngine.dispatchFrameSimulation(
-                commandBuffer,
-                worldState,
-                simulationStepSeconds,
-                crosshairRay.origin,
-                crosshairRay.directionUnit,
-                requestPlanetSnapshot
-            );
+            if (orbitalWarpPending) {
+                gpuSimulationEngine.dispatchOrbitalTimeWarpBudget(commandBuffer, worldState, frameDeltaSeconds, 8U);
+                gpuSimulationEngine.dispatchFrameSimulation(
+                    commandBuffer,
+                    worldState,
+                    0.0,
+                    crosshairRay.origin,
+                    crosshairRay.directionUnit,
+                    requestPlanetSnapshot
+                );
+            } else if (fixedMicroStepCount == 0U) {
+                gpuSimulationEngine.dispatchFrameSimulation(
+                    commandBuffer,
+                    worldState,
+                    0.0,
+                    crosshairRay.origin,
+                    crosshairRay.directionUnit,
+                    requestPlanetSnapshot
+                );
+            } else {
+                for (std::uint32_t microStep = 0U; microStep < fixedMicroStepCount; ++microStep) {
+                    worldState.elapsedSimulationSeconds += engine::world::kCanonicalMicroStepSeconds;
+                    worldState.completedSimulationSteps += 1ULL;
+                    const bool isLastMicroStep = (microStep + 1U == fixedMicroStepCount);
+                    gpuSimulationEngine.dispatchFrameSimulation(
+                        commandBuffer,
+                        worldState,
+                        engine::world::kCanonicalMicroStepSeconds,
+                        crosshairRay.origin,
+                        crosshairRay.directionUnit,
+                        isLastMicroStep && requestPlanetSnapshot
+                    );
+                }
+            }
 
             const glm::mat4 projectionMatrix = engine::camera::computeReversedZProjectionMatrix(
                 worldState.cameraState.verticalFieldOfViewRadians,

@@ -291,6 +291,12 @@ bool verifyRadiativeCoolingAndDeepTimeJump(const render::device::GraphicsDevice&
     engine::world::landAtPlanetDirection(detourWorld, siteADirection);
     stepEngineDesktopOrder(graphicsDevice, referenceEngine, referenceWorld, 0.016);
     stepEngineDesktopOrder(graphicsDevice, detourEngine, detourWorld, 0.016);
+    int replayDrainGuard = 0;
+    while (detourEngine.isSurfaceTransitionInProgress() && replayDrainGuard < 64) {
+        stepEngineDesktopOrder(graphicsDevice, referenceEngine, referenceWorld, 0.016);
+        stepEngineDesktopOrder(graphicsDevice, detourEngine, detourWorld, 0.016);
+        ++replayDrainGuard;
+    }
 
     std::vector<engine::gpu::GpuSurfaceCellState> referenceSurfaceAfterJump;
     std::vector<engine::gpu::GpuSurfaceCellState> detourSurfaceAfterJump;

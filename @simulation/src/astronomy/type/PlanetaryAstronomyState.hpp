@@ -15,6 +15,7 @@ struct PlanetaryAstronomyState {
     double integratedSpinAngleRadians = 0.0;
     double orbitalLongitudeRadians = 0.0;
     double solarDeclinationRadians = 0.0;
+    double subsolarWestAngleRadians = 0.0; // Smooth unwrapped phi_init + phi_rot(t) - alpha(lambda(t))
     math::Vector3Double sunDirectionUnit{1.0, 0.0, 0.0};
 };
 

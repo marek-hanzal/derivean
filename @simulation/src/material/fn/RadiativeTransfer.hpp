@@ -56,4 +56,18 @@ NetRadiativeBalanceResult advanceEnthalpyNetRadiativeBalance(
     double deltaSeconds
 ) noexcept;
 
+// Phase-coupled net radiative balance (Budyko 1969 ice-albedo feedback, #83): analytically splits the step at
+// the exact rheological lockup enthalpy threshold theta_lockup whenever a column freezes or melts across an
+// optical albedo change (e.g., Water 0.242 <-> Ice 0.731), conserving updated + radiated - absorbed == initial.
+NetRadiativeBalanceResult advanceEnthalpyPhaseCoupledRadiativeBalance(
+    double initialSpecificEnthalpyEquivalentKelvin,
+    const MaterialProperties& materialProperties,
+    double layerDepthMeters,
+    double incidentSolarFluxWattsPerSquareMeter,
+    double liquidSurfaceAlbedo,
+    double solidSurfaceAlbedo,
+    double spaceTemperatureKelvin,
+    double deltaSeconds
+) noexcept;
+
 } // namespace derivean::simulation::material

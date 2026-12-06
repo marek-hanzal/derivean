@@ -23,7 +23,8 @@ void recordActiveRegionShift(
     const engine::voxel::SurfaceAnchor& updatedAnchor,
     double shiftDeltaEastMeters,
     double shiftDeltaNorthMeters,
-    const glm::vec4& planetFallbackState
+    const glm::vec4& planetFallbackState,
+    double planetThermalColumnDepthMeters = 0.0
 );
 
 // Initiates any pending planetary landing switch: protects target before LRU eviction, saves departing

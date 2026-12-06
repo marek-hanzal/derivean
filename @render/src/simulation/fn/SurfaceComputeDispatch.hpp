@@ -21,6 +21,7 @@ void dispatchSurfacePhysicsSubsteps(
     SDL_GPUCommandBuffer* commandBuffer,
     GpuSimulationResources& resources,
     const engine::world::SimulationWorldState& worldState,
+    const engine::voxel::SurfaceAnchor& surfaceAnchor,
     double startElapsedSeconds,
     double stepDeltaSeconds
 ) noexcept;
@@ -31,7 +32,8 @@ void dispatchSurfaceShift(
     GpuSimulationResources& resources,
     double shiftDeltaEastMeters,
     double shiftDeltaNorthMeters,
-    const glm::vec4& planetFallbackState
+    const glm::vec4& planetFallbackState,
+    double fallbackThermalColumnDepthMeters = 0.0
 ) noexcept;
 
 // Executes closed-form Stefan-Boltzmann + solar radiative balance across all 1,048,576 surface columns.
@@ -39,6 +41,7 @@ void dispatchSurfaceRadiativeCoolingPass(
     SDL_GPUCommandBuffer* commandBuffer,
     const GpuSimulationResources& resources,
     const engine::world::SimulationWorldState& worldState,
+    const engine::voxel::SurfaceAnchor& surfaceAnchor,
     double startElapsedSeconds,
     double jumpDeltaSeconds
 ) noexcept;

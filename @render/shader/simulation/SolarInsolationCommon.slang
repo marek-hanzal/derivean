@@ -1,8 +1,86 @@
 #pragma once
-// Cohesive GPU solar insolation (Berger 1978), 3-regime net radiative balance, and 48-bit double-single budget helpers (336 lines).
+// Cohesive GPU continuous phase-aware solar arc (Berger 1978; NOAA), 3-regime phase-coupled albedo balance (Budyko 1969), and 48-bit budget helpers (492 lines).
 #include "simulation/PhaseEquilibriumCommon.slang"
 
 static const float kPi = 3.14159265358979323846;
+static const float kTwoPi = 6.28318530717958647692;
+
+float wrapAngleMinusPiPiGpu(float angleRadians) {
+    float wrapped = angleRadians - kTwoPi * floor((angleRadians + kPi) / kTwoPi);
+    if (wrapped <= -kPi) {
+        wrapped += kTwoPi;
+    } else if (wrapped > kPi) {
+        wrapped -= kTwoPi;
+    }
+    return wrapped;
+}
+
+float integrateSunlitArcGpu(
+    float hStart,
+    float hEnd,
+    float sinLatSinDec,
+    float cosLatCosDec,
+    float sunsetHourAngle
+) {
+    const float a = max(hStart, -sunsetHourAngle);
+    const float b = min(hEnd, sunsetHourAngle);
+    if (b <= a) {
+        return 0.0;
+    }
+    const float span = b - a;
+    const float midpoint = 0.5 * (a + b);
+    const float sinDiff = 2.0 * cos(midpoint) * sin(0.5 * span);
+    return sinLatSinDec * span + cosLatCosDec * sinDiff;
+}
+
+// Continuous phase-aware top-of-atmosphere INCIDENT solar flux [W/m^2] (before surface albedo)
+// over [t0, t0 + dt] with zero 300 s branch discontinuity (Berger 1978; NOAA solar geometry, #80).
+float computeContinuousArcIncidentSolarFluxGpu(
+    float3 unitNormal,
+    float4 sunDirectionAndSolarConstant,
+    float4 solarArcPhaseParameters,
+    float4 solarArcGeometryParameters
+) {
+    const float solarConstant = sunDirectionAndSolarConstant.w;
+    if (solarConstant <= 0.0) {
+        return 0.0;
+    }
+    const float sinLat = clamp(unitNormal.y, -1.0, 1.0);
+    const float cosLat = sqrt(max(0.0, 1.0 - sinLat * sinLat));
+    const float sinDec = solarArcGeometryParameters.y;
+    const float cosDec = solarArcGeometryParameters.z;
+    const float sinLatSinDec = sinLat * sinDec;
+    const float cosLatCosDec = cosLat * cosDec;
+
+    float sunsetHourAngle = 0.0;
+    if (cosLatCosDec <= 1.0e-6) {
+        sunsetHourAngle = (sinLatSinDec >= 0.0) ? kPi : 0.0;
+    } else {
+        sunsetHourAngle = acos(clamp(-sinLatSinDec / cosLatCosDec, -1.0, 1.0));
+    }
+
+    const float cellWestLongitude = (cosLat > 1.0e-6) ? atan2(unitNormal.z, unitNormal.x) : 0.0;
+    const float h0 = wrapAngleMinusPiPiGpu(solarArcPhaseParameters.x - cellWestLongitude);
+    const float totalDeltaH = solarArcPhaseParameters.w;
+    if (totalDeltaH <= 1.0e-7) {
+        return solarConstant * max(0.0, sinLatSinDec + cosLatCosDec * cos(h0));
+    }
+
+    const float fullDayIntegral = 2.0 * (sinLatSinDec * sunsetHourAngle + cosLatCosDec * sin(sunsetHourAngle));
+    const float fullDays = solarArcPhaseParameters.y;
+    const float remDeltaH = solarArcPhaseParameters.z;
+    const float h1 = h0 + remDeltaH;
+    float remainderIntegral = 0.0;
+    if (h1 <= kPi) {
+        remainderIntegral = integrateSunlitArcGpu(h0, h1, sinLatSinDec, cosLatCosDec, sunsetHourAngle);
+    } else {
+        remainderIntegral =
+            integrateSunlitArcGpu(h0, kPi, sinLatSinDec, cosLatCosDec, sunsetHourAngle) +
+            integrateSunlitArcGpu(-kPi, h1 - kTwoPi, sinLatSinDec, cosLatCosDec, sunsetHourAngle);
+    }
+    const float meanCosZenith = max(0.0, (fullDays * fullDayIntegral + remainderIntegral) / totalDeltaH);
+    return solarConstant * meanCosZenith;
+}
 
 float computeSurfaceSolarAlbedoGpu(GpuMaterialParameters material) {
     return clamp(dot(material.opticalSurfaceAndEmission.xyz, float3(0.2126, 0.7152, 0.0722)), 0.0, 0.95);
@@ -20,67 +98,6 @@ float computeInstantaneousSolarFluxGpu(
     const float absorptivity = clamp(1.0 - surfaceAlbedo, 0.0, 1.0);
     const float cosineZenith = max(0.0, dot(unitNormal, sunDirectionUnit));
     return absorptivity * solarConstantWattsPerSquareMeter * cosineZenith;
-}
-
-// Berger (1978) eq. 1 exact Milankovitch daily-mean absorbed solar flux [W/m^2].
-float computeDailyMeanSolarFluxGpu(
-    float latitudeSine,
-    float solarDeclinationRadians,
-    float solarConstantWattsPerSquareMeter,
-    float surfaceAlbedo
-) {
-    if (solarConstantWattsPerSquareMeter <= 0.0) {
-        return 0.0;
-    }
-    const float absorptivity = clamp(1.0 - surfaceAlbedo, 0.0, 1.0);
-    const float sinLat = clamp(latitudeSine, -1.0, 1.0);
-    const float cosLat = sqrt(max(0.0, 1.0 - sinLat * sinLat));
-    const float sinDec = sin(solarDeclinationRadians);
-    const float cosDec = cos(solarDeclinationRadians);
-    const float denom = cosLat * cosDec;
-
-    float sunsetHourAngle = 0.0;
-    if (denom <= 1.0e-6) {
-        sunsetHourAngle = (sinLat * sinDec >= 0.0) ? kPi : 0.0;
-    } else {
-        sunsetHourAngle = acos(clamp(-(sinLat * sinDec) / denom, -1.0, 1.0));
-    }
-    const float dailyMeanCos = (sunsetHourAngle * sinLat * sinDec + cosLat * cosDec * sin(sunsetHourAngle)) / kPi;
-    return absorptivity * solarConstantWattsPerSquareMeter * max(0.0, dailyMeanCos);
-}
-
-float computeJumpSolarFluxGpu(
-    float3 unitNormal,
-    float4 sunDirectionAndSolarConstant,
-    float4 seasonalDeclinationsRadians,
-    float4 seasonalWeights,
-    float4 solarJumpModeAndAnchor,
-    float surfaceAlbedo
-) {
-    const float solarConstant = sunDirectionAndSolarConstant.w;
-    if (solarConstant <= 0.0) {
-        return 0.0;
-    }
-    const float mode = solarJumpModeAndAnchor.x;
-    if (mode < 0.5) {
-        return computeInstantaneousSolarFluxGpu(unitNormal, sunDirectionAndSolarConstant.xyz, solarConstant, surfaceAlbedo);
-    }
-    const float sinLat = clamp(unitNormal.y, -1.0, 1.0);
-    if (mode > 1.5) {
-        // 12-point full orbital year average matching CPU PlanetaryAstronomy.cpp.
-        const float sinObliquity = sin(solarJumpModeAndAnchor.z);
-        float sumFlux = 0.0;
-        for (int idx = 0; idx < 12; ++idx) {
-            const float lambda = (float(idx) + 0.5) * (2.0 * kPi / 12.0);
-            const float decl = asin(clamp(sinObliquity * sin(lambda), -1.0, 1.0));
-            sumFlux += computeDailyMeanSolarFluxGpu(sinLat, decl, solarConstant, surfaceAlbedo);
-        }
-        return sumFlux / 12.0;
-    }
-    return seasonalWeights.x * computeDailyMeanSolarFluxGpu(sinLat, seasonalDeclinationsRadians.x, solarConstant, surfaceAlbedo) +
-           seasonalWeights.y * computeDailyMeanSolarFluxGpu(sinLat, seasonalDeclinationsRadians.y, solarConstant, surfaceAlbedo) +
-           seasonalWeights.z * computeDailyMeanSolarFluxGpu(sinLat, seasonalDeclinationsRadians.z, solarConstant, surfaceAlbedo) +
-           seasonalWeights.w * computeDailyMeanSolarFluxGpu(sinLat, seasonalDeclinationsRadians.w, solarConstant, surfaceAlbedo);
 }
 
 float evaluateRadiativeBalanceAntiderivativeGpu(float normalizedTemperature) {
@@ -302,6 +319,145 @@ void computeNetRadiativeBalanceEnthalpyGpu(
     netDeltaThetaOut = theta - initialTheta;
     absorbedSolarThetaOut = absorbedSolarTheta;
     radiatedThetaOut = absorbedSolarTheta - netDeltaThetaOut;
+}
+
+// Phase-coupled analytical net radiative balance (Budyko 1969 ice-albedo feedback, #83):
+// splits the step exactly at theta_lockup whenever freezing or melting crosses an optical albedo change.
+void computePhaseCoupledRadiativeBalanceGpu(
+    float initialTheta,
+    GpuMaterialParameters thermoMaterial,
+    float thermalLayerDepthMeters,
+    float incidentSolarFluxWattsPerSquareMeter,
+    float liquidSurfaceAlbedo,
+    float solidSurfaceAlbedo,
+    float spaceTemperatureKelvin,
+    float deltaSeconds,
+    out float netDeltaThetaOut,
+    out float absorbedSolarThetaOut,
+    out float radiatedThetaOut
+) {
+    const float incidentFlux = max(0.0, incidentSolarFluxWattsPerSquareMeter);
+    const float emissivity = thermoMaterial.opticalSurfaceAndEmission.w;
+    const float invVolHeatCap = thermoMaterial.heatCapacityAndConductivity.y;
+    const float latentTemp = computeLatentTemperatureEquivalentKelvin(thermoMaterial);
+    const float solidus = thermoMaterial.densityAndThermodynamics.z;
+    const float liquidus = max(thermoMaterial.densityAndThermodynamics.w, solidus);
+    const float enthalpySolidus = solidus;
+    const float enthalpyLiquidus = liquidus + latentTemp;
+    const float lockupMeltFraction = 1.0 - kRheologicalLockupSolidFraction;
+    const float enthalpyLockup = enthalpySolidus + lockupMeltFraction * (enthalpyLiquidus - enthalpySolidus);
+    const float lockupTemperature = solidus + lockupMeltFraction * (liquidus - solidus);
+
+    const bool startsLocked = (latentTemp > 0.0) && (initialTheta <= enthalpyLockup);
+    const float startAlbedo = startsLocked ? solidSurfaceAlbedo : liquidSurfaceAlbedo;
+    const float flux1 = clamp(1.0 - startAlbedo, 0.0, 1.0) * incidentFlux;
+
+    if (deltaSeconds <= 0.0 || emissivity <= 0.0 || invVolHeatCap <= 0.0 || thermalLayerDepthMeters <= 0.0 ||
+        latentTemp <= 0.0 || incidentFlux <= 0.0 || abs(liquidSurfaceAlbedo - solidSurfaceAlbedo) <= 1.0e-5) {
+        computeNetRadiativeBalanceEnthalpyGpu(
+            initialTheta, thermoMaterial, thermalLayerDepthMeters, flux1, spaceTemperatureKelvin, deltaSeconds,
+            netDeltaThetaOut, absorbedSolarThetaOut, radiatedThetaOut
+        );
+        return;
+    }
+
+    const float baseRate =
+        (emissivity * kStefanBoltzmannConstantWattsPerSquareMeterKelvinFourth * invVolHeatCap) / thermalLayerDepthMeters;
+    const float spaceSq = spaceTemperatureKelvin * spaceTemperatureKelvin;
+    const float teq1 = pow(
+        spaceSq * spaceSq + flux1 / (emissivity * kStefanBoltzmannConstantWattsPerSquareMeterKelvinFourth),
+        0.25
+    );
+    const float meltingInterval = liquidus - solidus;
+    const float theta0 = max(initialTheta, spaceTemperatureKelvin);
+
+    float timeToLockup = 1.0e38;
+    if (!startsLocked && theta0 > enthalpyLockup) {
+        if (meltingInterval <= 1.0e-4) {
+            const float netOut =
+                computeOutgoingRadiativeFluxWattsPerSquareMeter(emissivity, solidus, spaceTemperatureKelvin) - flux1;
+            if (netOut > 0.0) {
+                float tLiq = 0.0;
+                if (theta0 > enthalpyLiquidus) {
+                    tLiq = computeTimeToReachTemperatureGpu(theta0 - latentTemp, liquidus, teq1, baseRate);
+                }
+                const float tMush = (min(theta0, enthalpyLiquidus) - enthalpyLockup) / (netOut * invVolHeatCap / thermalLayerDepthMeters);
+                timeToLockup = tLiq + tMush;
+            }
+        } else if (teq1 < lockupTemperature) {
+            float tLiq = 0.0;
+            if (theta0 > enthalpyLiquidus) {
+                tLiq = computeTimeToReachTemperatureGpu(theta0 - latentTemp, liquidus, teq1, baseRate);
+            }
+            const float effScale = 1.0 + latentTemp / meltingInterval;
+            const float mushTemp = (theta0 >= enthalpyLiquidus)
+                ? liquidus
+                : (solidus + ((theta0 - enthalpySolidus) / max(enthalpyLiquidus - enthalpySolidus, 1.0e-6)) * meltingInterval);
+            const float tMush = computeTimeToReachTemperatureGpu(mushTemp, lockupTemperature, teq1, baseRate / effScale);
+            timeToLockup = tLiq + tMush;
+        }
+    } else if (startsLocked && theta0 < enthalpyLockup) {
+        if (meltingInterval <= 1.0e-4) {
+            const float netIn =
+                flux1 - computeOutgoingRadiativeFluxWattsPerSquareMeter(emissivity, solidus, spaceTemperatureKelvin);
+            if (netIn > 0.0) {
+                float tSol = 0.0;
+                if (theta0 < enthalpySolidus) {
+                    tSol = computeTimeToReachTemperatureGpu(theta0, solidus, teq1, baseRate);
+                }
+                const float tMush = (enthalpyLockup - max(theta0, enthalpySolidus)) / (netIn * invVolHeatCap / thermalLayerDepthMeters);
+                timeToLockup = tSol + tMush;
+            }
+        } else if (teq1 > lockupTemperature) {
+            float tSol = 0.0;
+            if (theta0 < enthalpySolidus) {
+                tSol = computeTimeToReachTemperatureGpu(theta0, solidus, teq1, baseRate);
+            }
+            const float effScale = 1.0 + latentTemp / meltingInterval;
+            const float mushTemp = (theta0 <= enthalpySolidus)
+                ? solidus
+                : (solidus + ((theta0 - enthalpySolidus) / max(enthalpyLiquidus - enthalpySolidus, 1.0e-6)) * meltingInterval);
+            const float tMush = computeTimeToReachTemperatureGpu(mushTemp, lockupTemperature, teq1, baseRate / effScale);
+            timeToLockup = tSol + tMush;
+        }
+    }
+
+    if (timeToLockup >= deltaSeconds) {
+        computeNetRadiativeBalanceEnthalpyGpu(
+            initialTheta, thermoMaterial, thermalLayerDepthMeters, flux1, spaceTemperatureKelvin, deltaSeconds,
+            netDeltaThetaOut, absorbedSolarThetaOut, radiatedThetaOut
+        );
+        return;
+    }
+
+    const float clampedCross = clamp(timeToLockup, 0.0, deltaSeconds);
+    const float absorbed1 = (flux1 * invVolHeatCap / thermalLayerDepthMeters) * clampedCross;
+    const float delta1 = enthalpyLockup - initialTheta;
+    const float remainingSeconds = deltaSeconds - clampedCross;
+    const float switchedAlbedo = startsLocked ? liquidSurfaceAlbedo : solidSurfaceAlbedo;
+    const float flux2 = clamp(1.0 - switchedAlbedo, 0.0, 1.0) * incidentFlux;
+    const float lockupOutFlux =
+        computeOutgoingRadiativeFluxWattsPerSquareMeter(emissivity, lockupTemperature, spaceTemperatureKelvin);
+    const bool continuesPastLockup =
+        (!startsLocked && flux2 < lockupOutFlux) || (startsLocked && flux2 > lockupOutFlux);
+
+    if (continuesPastLockup && remainingSeconds > 0.0) {
+        float netDelta2 = 0.0;
+        float absorbed2 = 0.0;
+        float radiated2 = 0.0;
+        computeNetRadiativeBalanceEnthalpyGpu(
+            enthalpyLockup, thermoMaterial, thermalLayerDepthMeters, flux2, spaceTemperatureKelvin, remainingSeconds,
+            netDelta2, absorbed2, radiated2
+        );
+        netDeltaThetaOut = delta1 + netDelta2;
+        absorbedSolarThetaOut = absorbed1 + absorbed2;
+        radiatedThetaOut = absorbedSolarThetaOut - netDeltaThetaOut;
+    } else {
+        const float eqThetaFlux = (lockupOutFlux * invVolHeatCap / thermalLayerDepthMeters) * remainingSeconds;
+        netDeltaThetaOut = delta1;
+        absorbedSolarThetaOut = absorbed1 + eqThetaFlux;
+        radiatedThetaOut = absorbedSolarThetaOut - netDeltaThetaOut;
+    }
 }
 
 // Applies exact symmetric 48-bit double-single updates to H, R, and S:

@@ -1,3 +1,4 @@
+// Cohesive Audusse (2004) well-balanced surface shallow-water + Coriolis + 48-bit enthalpy continuum shader (254 lines).
 #include "simulation/PhaseEquilibriumCommon.slang"
 
 struct SurfaceCellState {
@@ -93,8 +94,8 @@ float4 computeInterfaceFlux(
 
     const bool flowPositive = (depthFlux >= 0.0);
     const float upwindSpecificEnthalpy = flowPositive
-        ? (leftState.enthalpyAndRates.x / leftDepth)
-        : (rightState.enthalpyAndRates.x / rightDepth);
+        ? ((leftState.enthalpyAndRates.x + leftState.precisionAndThermodynamics.x) / leftDepth)
+        : ((rightState.enthalpyAndRates.x + rightState.precisionAndThermodynamics.x) / rightDepth);
     const float enthalpyFlux = depthFlux * upwindSpecificEnthalpy;
 
     leftPressureOut = halfGravity * leftReconstructedDepth * leftReconstructedDepth;

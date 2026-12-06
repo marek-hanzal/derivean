@@ -16,6 +16,8 @@ struct RecordedSurfaceShift {
     double deltaEastMeters = 0.0;
     double deltaNorthMeters = 0.0;
     glm::vec4 planetFallbackState{0.0f, 2583.3333f, 83.0f, 0.0f};
+    double planetThermalColumnDepthMeters = 0.0;
+    engine::voxel::SurfaceAnchor targetAnchor{};
 };
 
 // Compact (~160 B) deterministic origin + shift journal retained for every visited region so even after
@@ -26,6 +28,7 @@ struct VisitedSurfaceRegionHistory {
     std::uint64_t creationEventIndex = 0ULL;
     double creationElapsedTimeSeconds = 0.0;
     double creationAnchorSpecificEnthalpyEquivalentKelvin = 2583.3333333333335;
+    double creationThermalColumnDepthMeters = 0.0;
     derivean::simulation::material::MaterialIdentifier creationPrimaryMaterial =
         derivean::simulation::material::MaterialIdentifier::SilicateMagma;
     std::vector<RecordedSurfaceShift> appliedShifts;

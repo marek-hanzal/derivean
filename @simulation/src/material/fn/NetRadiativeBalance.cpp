@@ -1,4 +1,4 @@
-// Cohesive 3-regime analytical Stefan-Boltzmann + solar insolation radiative balance solver (288 lines).
+// Cohesive 3-regime analytical Stefan-Boltzmann + solar insolation + phase-coupled ice-albedo balance solver (441 lines).
 #include "material/fn/RadiativeTransfer.hpp"
 
 #include "material/constant/ThermodynamicConstants.hpp"
@@ -283,6 +283,159 @@ NetRadiativeBalanceResult advanceEnthalpyNetRadiativeBalance(
     result.radiatedEnthalpyEquivalentKelvin =
         absorbedSolarTheta - (theta - initialSpecificEnthalpyEquivalentKelvin);
     return result;
+}
+
+NetRadiativeBalanceResult advanceEnthalpyPhaseCoupledRadiativeBalance(
+    double initialSpecificEnthalpyEquivalentKelvin,
+    const MaterialProperties& materialProperties,
+    double layerDepthMeters,
+    double incidentSolarFluxWattsPerSquareMeter,
+    double liquidSurfaceAlbedo,
+    double solidSurfaceAlbedo,
+    double spaceTemperatureKelvin,
+    double deltaSeconds
+) noexcept {
+    const double incidentFlux = std::max(0.0, incidentSolarFluxWattsPerSquareMeter);
+    const double latentTemp = computeLatentTemperatureEquivalentKelvin(materialProperties);
+    const double volumetricHeatCapacity =
+        materialProperties.referenceDensityKilogramsPerCubicMeter *
+        materialProperties.specificHeatCapacityJoulesPerKilogramKelvin;
+    const double emissivity = materialProperties.thermalEmissivity;
+
+    const double solidus = materialProperties.solidusTemperatureKelvin;
+    const double liquidus = std::max(materialProperties.liquidusTemperatureKelvin, solidus);
+    const double enthalpySolidus = solidus;
+    const double enthalpyLiquidus = liquidus + latentTemp;
+    const double lockupMeltFraction = 1.0 - rheologicalLockupSolidFraction;
+    const double enthalpyLockup = enthalpySolidus + lockupMeltFraction * (enthalpyLiquidus - enthalpySolidus);
+    const double lockupTemperature = solidus + lockupMeltFraction * (liquidus - solidus);
+
+    const bool startsLocked = (latentTemp > 0.0) && (initialSpecificEnthalpyEquivalentKelvin <= enthalpyLockup);
+    const double startingAlbedo = startsLocked ? solidSurfaceAlbedo : liquidSurfaceAlbedo;
+    const double flux1 = std::clamp(1.0 - startingAlbedo, 0.0, 1.0) * incidentFlux;
+
+    if (deltaSeconds <= 0.0 || emissivity <= 0.0 || volumetricHeatCapacity <= 0.0 || layerDepthMeters <= 0.0 ||
+        latentTemp <= 0.0 || incidentFlux <= 0.0 || std::abs(liquidSurfaceAlbedo - solidSurfaceAlbedo) <= 1.0e-6) {
+        return advanceEnthalpyNetRadiativeBalance(
+            initialSpecificEnthalpyEquivalentKelvin,
+            materialProperties,
+            layerDepthMeters,
+            flux1,
+            spaceTemperatureKelvin,
+            deltaSeconds
+        );
+    }
+
+    const double baseRate =
+        (emissivity * stefanBoltzmannConstantWattsPerSquareMeterKelvinFourth) /
+        (volumetricHeatCapacity * layerDepthMeters);
+    const double spaceSq = spaceTemperatureKelvin * spaceTemperatureKelvin;
+    const double teq1 = std::pow(
+        spaceSq * spaceSq + flux1 / (emissivity * stefanBoltzmannConstantWattsPerSquareMeterKelvinFourth),
+        0.25
+    );
+    const double meltingInterval = liquidus - solidus;
+    const double theta0 = std::max(initialSpecificEnthalpyEquivalentKelvin, spaceTemperatureKelvin);
+
+    // Compute exact analytical crossing time tCross to reach enthalpyLockup under flux1.
+    double timeToLockup = std::numeric_limits<double>::infinity();
+    if (!startsLocked && theta0 > enthalpyLockup) {
+        if (meltingInterval <= 1.0e-6) {
+            const double netOut =
+                computeRadiativeHeatFluxWattsPerSquareMeter(emissivity, solidus, spaceTemperatureKelvin) - flux1;
+            if (netOut > 0.0) {
+                double tLiq = 0.0;
+                if (theta0 > enthalpyLiquidus) {
+                    tLiq = computeTimeToReachTemperature(theta0 - latentTemp, liquidus, teq1, baseRate);
+                }
+                const double thetaMushStart = std::min(theta0, enthalpyLiquidus);
+                const double tMush = (thetaMushStart - enthalpyLockup) / (netOut / (volumetricHeatCapacity * layerDepthMeters));
+                timeToLockup = tLiq + tMush;
+            }
+        } else if (teq1 < lockupTemperature) {
+            double tLiq = 0.0;
+            if (theta0 > enthalpyLiquidus) {
+                tLiq = computeTimeToReachTemperature(theta0 - latentTemp, liquidus, teq1, baseRate);
+            }
+            const double effScale = 1.0 + latentTemp / meltingInterval;
+            const double mushTemp = (theta0 >= enthalpyLiquidus)
+                ? liquidus
+                : (solidus + ((theta0 - enthalpySolidus) / (enthalpyLiquidus - enthalpySolidus)) * meltingInterval);
+            const double tMush = computeTimeToReachTemperature(mushTemp, lockupTemperature, teq1, baseRate / effScale);
+            timeToLockup = tLiq + tMush;
+        }
+    } else if (startsLocked && theta0 < enthalpyLockup) {
+        if (meltingInterval <= 1.0e-6) {
+            const double netIn =
+                flux1 - computeRadiativeHeatFluxWattsPerSquareMeter(emissivity, solidus, spaceTemperatureKelvin);
+            if (netIn > 0.0) {
+                double tSol = 0.0;
+                if (theta0 < enthalpySolidus) {
+                    tSol = computeTimeToReachTemperature(theta0, solidus, teq1, baseRate);
+                }
+                const double thetaMushStart = std::max(theta0, enthalpySolidus);
+                const double tMush = (enthalpyLockup - thetaMushStart) / (netIn / (volumetricHeatCapacity * layerDepthMeters));
+                timeToLockup = tSol + tMush;
+            }
+        } else if (teq1 > lockupTemperature) {
+            double tSol = 0.0;
+            if (theta0 < enthalpySolidus) {
+                tSol = computeTimeToReachTemperature(theta0, solidus, teq1, baseRate);
+            }
+            const double effScale = 1.0 + latentTemp / meltingInterval;
+            const double mushTemp = (theta0 <= enthalpySolidus)
+                ? solidus
+                : (solidus + ((theta0 - enthalpySolidus) / (enthalpyLiquidus - enthalpySolidus)) * meltingInterval);
+            const double tMush = computeTimeToReachTemperature(mushTemp, lockupTemperature, teq1, baseRate / effScale);
+            timeToLockup = tSol + tMush;
+        }
+    }
+
+    if (!std::isfinite(timeToLockup) || timeToLockup >= deltaSeconds) {
+        return advanceEnthalpyNetRadiativeBalance(
+            initialSpecificEnthalpyEquivalentKelvin,
+            materialProperties,
+            layerDepthMeters,
+            flux1,
+            spaceTemperatureKelvin,
+            deltaSeconds
+        );
+    }
+
+    const double clampedCross = std::clamp(timeToLockup, 0.0, deltaSeconds);
+    const double absorbed1 = (flux1 / (volumetricHeatCapacity * layerDepthMeters)) * clampedCross;
+    const double radiated1 = absorbed1 - (enthalpyLockup - initialSpecificEnthalpyEquivalentKelvin);
+
+    const double remainingSeconds = deltaSeconds - clampedCross;
+    const double switchedAlbedo = startsLocked ? liquidSurfaceAlbedo : solidSurfaceAlbedo;
+    const double flux2 = std::clamp(1.0 - switchedAlbedo, 0.0, 1.0) * incidentFlux;
+    const double lockupOutgoingFlux =
+        computeRadiativeHeatFluxWattsPerSquareMeter(emissivity, lockupTemperature, spaceTemperatureKelvin);
+    const bool continuesPastLockup =
+        (!startsLocked && flux2 < lockupOutgoingFlux) || (startsLocked && flux2 > lockupOutgoingFlux);
+
+    if (continuesPastLockup && remainingSeconds > 0.0) {
+        const NetRadiativeBalanceResult part2 = advanceEnthalpyNetRadiativeBalance(
+            enthalpyLockup,
+            materialProperties,
+            layerDepthMeters,
+            flux2,
+            spaceTemperatureKelvin,
+            remainingSeconds
+        );
+        return NetRadiativeBalanceResult{
+            part2.updatedSpecificEnthalpyEquivalentKelvin,
+            absorbed1 + part2.absorbedSolarEnthalpyEquivalentKelvin,
+            radiated1 + part2.radiatedEnthalpyEquivalentKelvin,
+        };
+    }
+
+    const double equilibriumThetaFlux = (lockupOutgoingFlux / (volumetricHeatCapacity * layerDepthMeters)) * remainingSeconds;
+    return NetRadiativeBalanceResult{
+        enthalpyLockup,
+        absorbed1 + equilibriumThetaFlux,
+        radiated1 + equilibriumThetaFlux,
+    };
 }
 
 } // namespace derivean::simulation::material

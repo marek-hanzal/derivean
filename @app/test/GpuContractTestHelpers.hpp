@@ -28,6 +28,7 @@ struct DomainIntegratedBudgets {
 struct CompositePhysicalBudget {
     double volumeCubicMeters = 0.0;
     double enthalpyKelvinCubicMeters = 0.0;
+    double radiatedEnthalpyKelvinCubicMeters = 0.0;
 };
 
 inline DomainIntegratedBudgets integrateSurfaceBudgets(
@@ -44,8 +45,10 @@ inline DomainIntegratedBudgets integrateSurfaceBudgets(
         for (std::size_t cellIndex = 0U; cellIndex < engine::gpu::gpuSurfaceCellsPerDomain; ++cellIndex) {
             const auto& cell = surfaceStates[offset + cellIndex];
             volumeSum += static_cast<double>(cell.fluidDepthMeters) * cellArea;
-            enthalpySum += static_cast<double>(cell.depthTemperatureProduct) * cellArea;
-            radiatedSum += static_cast<double>(cell.cumulativeRadiatedDepthTemperature) * cellArea;
+            enthalpySum += (static_cast<double>(cell.depthTemperatureProduct) +
+                            static_cast<double>(cell.depthTemperatureProductLow)) * cellArea;
+            radiatedSum += (static_cast<double>(cell.cumulativeRadiatedDepthTemperature) +
+                            static_cast<double>(cell.cumulativeRadiatedDepthTemperatureLow)) * cellArea;
         }
         budgets.volumeCubicMeters[domainIndex] = volumeSum;
         budgets.enthalpyKelvinCubicMeters[domainIndex] = enthalpySum;
@@ -100,7 +103,11 @@ inline CompositePhysicalBudget integrateCompositeNonOverlappingBudget(
                 const auto& cell = surfaceStates[flatSurfaceIndex(domainIndex, east, north)];
                 budget.volumeCubicMeters += static_cast<double>(cell.fluidDepthMeters) * exposedAreaSquareMeters;
                 budget.enthalpyKelvinCubicMeters +=
-                    static_cast<double>(cell.depthTemperatureProduct) * exposedAreaSquareMeters;
+                    (static_cast<double>(cell.depthTemperatureProduct) +
+                     static_cast<double>(cell.depthTemperatureProductLow)) * exposedAreaSquareMeters;
+                budget.radiatedEnthalpyKelvinCubicMeters +=
+                    (static_cast<double>(cell.cumulativeRadiatedDepthTemperature) +
+                     static_cast<double>(cell.cumulativeRadiatedDepthTemperatureLow)) * exposedAreaSquareMeters;
             }
         }
     }

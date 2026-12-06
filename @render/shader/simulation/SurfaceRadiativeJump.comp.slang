@@ -13,9 +13,8 @@ struct RadiativeJumpUniforms {
     float spaceBackgroundTemperatureKelvin;
     float thermalMixedLayerReferenceDepthMeters;
     float4 sunDirectionAndSolarConstant;
-    float4 seasonalDeclinationsRadians;
-    float4 seasonalWeights;
-    float4 solarJumpModeAndAnchor;
+    float4 solarArcPhaseParameters;
+    float4 solarArcGeometryParameters;
     float4 surfaceAnchorDirection;
 };
 
@@ -51,31 +50,44 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
     const GpuMaterialParameters material = materialTable[thermoMaterialIndex];
 
     const float fluidDepthMeters = max(cellState.depthMomentumTemperature.x, 1.0e-3);
-    const float thermalLayerDepthMeters = max(fluidDepthMeters, uniforms.thermalMixedLayerReferenceDepthMeters);
-    const float initialEnthalpy = cellState.enthalpyAndRates.x;
-    const float initialSpecificEnthalpy = initialEnthalpy / fluidDepthMeters;
+    // Physical planetary mixed-layer thermal column depth (Cyriac et al., #85), independent of local AMR wave depth.
+    const float thermalLayerDepthMeters = max(
+        (cellState.precisionAndThermodynamics.w > 0.0)
+            ? cellState.precisionAndThermodynamics.w
+            : uniforms.thermalMixedLayerReferenceDepthMeters,
+        1.0e-3
+    );
+    float enthalpyHigh = cellState.enthalpyAndRates.x;
+    float enthalpyLow = cellState.precisionAndThermodynamics.x;
+    float netRadiatedHigh = cellState.substrateAndMaterial.w;
+    float netRadiatedLow = cellState.precisionAndThermodynamics.y;
+    const float initialSpecificEnthalpy = (enthalpyHigh + enthalpyLow) / fluidDepthMeters;
     const float spaceTemperature = max(uniforms.spaceBackgroundTemperatureKelvin, 0.1);
     const float minimumSpecificEnthalpy = computeMinimumSpecificEnthalpyEquivalentKelvin(material);
     const float maximumSpecificEnthalpy = computeMaximumSpecificEnthalpyEquivalentKelvin(material);
 
-    const float surfaceAlbedo = computeSurfaceSolarAlbedoGpu(materialTable[currentMaterialIndex]);
-    const float absorbedSolarFlux = computeJumpSolarFluxGpu(
+    uint liquidOpticalSlot = currentMaterialIndex;
+    uint solidOpticalSlot = currentMaterialIndex;
+    resolvePhaseOpticalMaterialIndices(thermoMaterialIndex, liquidOpticalSlot, solidOpticalSlot);
+    const float liquidAlbedo = computeSurfaceSolarAlbedoGpu(materialTable[liquidOpticalSlot]);
+    const float solidAlbedo = computeSurfaceSolarAlbedoGpu(materialTable[solidOpticalSlot]);
+    const float incidentSolarFlux = computeContinuousArcIncidentSolarFluxGpu(
         uniforms.surfaceAnchorDirection.xyz,
         uniforms.sunDirectionAndSolarConstant,
-        uniforms.seasonalDeclinationsRadians,
-        uniforms.seasonalWeights,
-        uniforms.solarJumpModeAndAnchor,
-        surfaceAlbedo
+        uniforms.solarArcPhaseParameters,
+        uniforms.solarArcGeometryParameters
     );
 
     float netDeltaTheta = 0.0;
     float absorbedSolarTheta = 0.0;
     float radiatedTheta = 0.0;
-    computeNetRadiativeBalanceEnthalpyGpu(
+    computePhaseCoupledRadiativeBalanceGpu(
         initialSpecificEnthalpy,
         material,
         thermalLayerDepthMeters,
-        absorbedSolarFlux,
+        incidentSolarFlux,
+        liquidAlbedo,
+        solidAlbedo,
         spaceTemperature,
         uniforms.jumpDeltaSeconds,
         netDeltaTheta,
@@ -83,14 +95,20 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
         radiatedTheta
     );
 
+    // 48-bit double-single surface radiative update (#86): preserves tiny 60 Hz transfers on cold solid crust
+    // and eliminates FP32 rounding bias on hot molten columns while keeping enthalpy + netRadiated == initial exact.
     const float minEnthalpy = fluidDepthMeters * min(spaceTemperature, minimumSpecificEnthalpy);
     const float maxEnthalpy = fluidDepthMeters * maximumSpecificEnthalpy;
-    const float updatedEnthalpy = clamp(initialEnthalpy + fluidDepthMeters * netDeltaTheta, minEnthalpy, maxEnthalpy);
-    // Track net radiative exchange (radiated - absorbed solar) in substrateAndMaterial.w so
-    // domain enthalpy + cumulativeNetRadiativeLoss == initial + boundaryLedger remains exact under sunlight.
-    const float appliedNetRadiativeOutflow = initialEnthalpy - updatedEnthalpy;
+    const float maxDropAvailable = max(0.0, (enthalpyHigh - minEnthalpy) + enthalpyLow);
+    const float maxGainAvailable = max(0.0, (maxEnthalpy - enthalpyHigh) - enthalpyLow);
+    const float appliedNetDelta = clamp(fluidDepthMeters * netDeltaTheta, -maxDropAvailable, maxGainAvailable);
+    if (appliedNetDelta != 0.0) {
+        addDoubleSingleFastMathSafe(enthalpyHigh, enthalpyLow, appliedNetDelta);
+        addDoubleSingleFastMathSafe(netRadiatedHigh, netRadiatedLow, -appliedNetDelta);
+    }
+
     const float updatedSpecificEnthalpy = clamp(
-        updatedEnthalpy / fluidDepthMeters,
+        (enthalpyHigh + enthalpyLow) / fluidDepthMeters,
         min(spaceTemperature, minimumSpecificEnthalpy),
         maximumSpecificEnthalpy
     );
@@ -115,18 +133,25 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
         updatedTemperature,
         spaceTemperature
     );
+    const float meanAbsorbedSolarFlux =
+        (material.heatCapacityAndConductivity.y > 0.0 && uniforms.jumpDeltaSeconds > 0.0)
+            ? ((absorbedSolarTheta * thermalLayerDepthMeters) / (material.heatCapacityAndConductivity.y * uniforms.jumpDeltaSeconds))
+            : 0.0;
     const float instantaneousNetRate =
-        (absorbedSolarFlux - outgoingFlux) * material.heatCapacityAndConductivity.y / thermalLayerDepthMeters;
+        (meanAbsorbedSolarFlux - outgoingFlux) * material.heatCapacityAndConductivity.y / thermalLayerDepthMeters;
 
     if (isRheologicallyLocked) {
         cellState.depthMomentumTemperature.yz = float2(0.0, 0.0);
     }
     cellState.depthMomentumTemperature.w = updatedTemperature;
-    cellState.enthalpyAndRates.x = updatedEnthalpy;
+    cellState.enthalpyAndRates.x = enthalpyHigh;
     cellState.enthalpyAndRates.z = instantaneousNetRate;
     cellState.enthalpyAndRates.w = updatedSolidFraction;
     cellState.substrateAndMaterial.y = float(updatedMaterialIndex);
-    cellState.substrateAndMaterial.w += appliedNetRadiativeOutflow;
+    cellState.substrateAndMaterial.w = netRadiatedHigh;
+    cellState.precisionAndThermodynamics.x = enthalpyLow;
+    cellState.precisionAndThermodynamics.y = netRadiatedLow;
     cellState.precisionAndThermodynamics.z = float(thermoMaterialIndex);
+    cellState.precisionAndThermodynamics.w = thermalLayerDepthMeters;
     surfaceCellStates[flatIndex] = cellState;
 }
