@@ -1,6 +1,8 @@
 #pragma once
 
 #include "geometry/fn/TangentAnchor.hpp"
+#include "geomorphology/type/CascadeTile.hpp"
+#include "geomorphology/type/RollingHistory.hpp"
 #include "planet/type/World.hpp"
 #include "planet/type/WorldSample.hpp"
 #include "planet/type/WorldSnapshot.hpp"
@@ -88,6 +90,10 @@ terrain::TerrainColumn samplePlanetTerrain(const Planet& planet, geometry::Vec3 
 terrain::TerrainColumn samplePlanetTerrain(const World& world, geometry::Vec3 unitDir,
                                            QueryHint* hint = nullptr, double filterMeters = 0.0,
                                            terrain::TerrainBreakdown* breakdown = nullptr);
+// Root cubed-sphere cascade parent sampler exporting authoritative natural topography, explicit
+// water identity, ordered stratigraphy, and structural/tectonic forcing from immutable Planet.
+geomorphology::CascadeSurfaceSample samplePlanetCascade(const Planet& planet, geometry::Vec3 unitDir) noexcept;
+const geomorphology::RollingHistoryWindow* planetRollingHistory(const Planet& planet) noexcept;
 double sampleWorldMeanTemperatureK(const World& world, geometry::Vec3 unitDir, QueryHint* hint = nullptr);
 PlanetMacroClimate samplePlanetMacroClimate(const Planet& planet, geometry::Vec3 unitDir, QueryHint* hint = nullptr);
 double samplePlanetMarineSeaIce(const Planet& planet, geometry::Vec3 unitDir, double seaLevel, QueryHint* hint = nullptr);

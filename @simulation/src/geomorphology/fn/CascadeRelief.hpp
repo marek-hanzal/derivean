@@ -16,6 +16,11 @@ double streamPowerIncisionFactor(double dischargeM3Yr, double slope,
 
 namespace detail {
 
+// Authoritative tectonic/structural sub-grid relief synthesis for real planetary tiles
+// (collisional strike ridges, Andersonian fault-block escarpments + facets, volcanic edifices).
+void applyStructuralTectonicRelief(CascadeTile& tile, const CascadeBuildScratch& scratch,
+                                   const CascadeBuildOptions& options, core::Workers* workers);
+
 // Sphere-native mountain relief, fault-block range front sharpening (straight escarpments,
 // perpendicular mountain-front catchments, triangular facets, coalescing alluvial fans),
 // differential lithologic erosion, and Roering et al. (1999) nonlinear hillslope creep

@@ -54,16 +54,58 @@ struct CascadeRiverCrossing {
     bool operator==(const CascadeRiverCrossing&) const noexcept = default;
 };
 
+inline constexpr double CascadeDryHeadM = -1.0e5;
+
+struct RollingHistoryWindow;
+
+// Tectonic regime tag projected from Planet::StructuralContract (Neutral falls back to slope heuristic).
+enum class CascadeTectonicRegime : uint8_t {
+    Neutral = 0,
+    Oceanic = 1,
+    StableInterior = 2,
+    PassiveMargin = 3,
+    ActiveRift = 4,
+    VolcanicArc = 5,
+    CollisionalOrogen = 6,
+    TransformBelt = 7,
+};
+
+// Authoritative structural, tectonic, and climate forcing projected top-down from Planet into CascadeTile.
+struct CascadeStructuralForcing {
+    geometry::Vec3 strikeAxis{};     // unit tangent strike vector on S^2 (orogenic/fault strike)
+    double orogenIntensity{};        // 0..1 active orogenic mountain-building intensity
+    double faultThrowM{};            // m signed cumulative dip-slip throw of nearest fault
+    double faultSignedDistM{};       // m signed geodesic distance to nearest fault (+ hanging wall)
+    double convergenceRate{};        // >0 compressive shortening, <0 extensional rifting
+    double crustThicknessM{};        // m solid crust thickness (felsic + basalt)
+    double exhumationM{};            // m cumulative tectonic exhumation
+    double volcanicEdificeM{};       // m cumulative volcanic edifice footprint
+    double groundTempK{288.15};      // K authoritative ground mean temperature
+    double precipMYr{0.8};           // m/yr authoritative annual precipitation
+    CascadeTectonicRegime regime{CascadeTectonicRegime::Neutral};
+    bool valid{false};
+};
+
 // Point query returned by `sampleCascadeTile` and root parent sources.
 struct CascadeSurfaceSample {
     double elevationM{};
     double bedrockM{};
     double sedimentM{};
     double waterDepthM{};
+    double marineHeadM{CascadeDryHeadM};
+    double freshwaterDepthM{};
+    double riverHeadM{CascadeDryHeadM};
+    bool isMarineConnected{false};
+    bool hasWaterIdentity{false};
     double iceThicknessM{};
     double riverDischargeM3Yr{};
     double slope{};
     CascadeLithology lithology{};
+    double topLayerCompetence{0.5};
+    double subLayerCompetence{0.5};
+    double contactDepthM{0.0};
+    bool hasStratigraphy{false};
+    CascadeStructuralForcing structural{};
     double seaLevelM{};
     bool valid{false};
 };
@@ -81,6 +123,7 @@ struct CascadeParentSource {
     double ageYears{};
     const void* sampleCtx{nullptr};
     CascadeSampleFn sampleFn{nullptr};
+    const RollingHistoryWindow* rollingHistory{nullptr};
     std::vector<CascadeRiverCrossing> riverCrossings;
 };
 
@@ -99,13 +142,26 @@ struct CascadeConservationBudget {
 
 // Build parameters controlling tile resolution, apron width, and deterministic refinement amplitude.
 struct CascadeBuildOptions {
-    uint32_t intervals{16u}; // interior intervals per side -> (intervals + 1) interior nodes per side
-    uint32_t apron{2u};      // 3D ECEF apron rings beyond [0..intervals] for seamless boundary stencils
+    uint32_t intervals{0u};        // if > 0, overrides per-tier defaults below
+    uint32_t regionIntervals{24u}; // ~13 km spacing on RegionLevel (5)
+    uint32_t localIntervals{36u};  // ~540 m spacing on LocalLevel (9)
+    uint32_t siteIntervals{48u};   // ~25 m spacing on SiteLevel (13)
+    uint32_t apron{2u};            // 3D ECEF apron rings beyond [0..intervals] for seamless boundary stencils
     double reliefAmplitudeM{45.0};
     double fluvialIncisionM{18.0};
     double glacialReliefM{16.0};
     double coastalShelfM{8.0};
     double volcanicReliefM{14.0};
+
+    [[nodiscard]] constexpr uint32_t intervalsForTier(CascadeTier tier) const noexcept {
+        if (intervals > 0u) return intervals;
+        switch (tier) {
+            case CascadeTier::Region: return regionIntervals;
+            case CascadeTier::Local:  return localIntervals;
+            case CascadeTier::Site:   return siteIntervals;
+        }
+        return regionIntervals;
+    }
 };
 
 // In-place physical-field tile on the equiangular cubed-sphere quadtree.
@@ -114,7 +170,7 @@ struct CascadeBuildOptions {
 struct CascadeTile {
     geometry::TileKey key{};
     CascadeTier tier{CascadeTier::Region};
-    uint32_t intervals{16u};
+    uint32_t intervals{24u};
     uint32_t apron{2u};
     uint64_t seed{};
     uint64_t snapshotRevision{};
@@ -122,6 +178,12 @@ struct CascadeTile {
     double seaLevelM{};
     double planetRadiusM{geometry::PlanetRadius};
     double ageYears{};
+    double bedrockToSedimentIntegral{};
+    uint32_t historyStepCount{};
+    double historySeaLevelDeltaM{};
+    bool hasWaterIdentity{false};
+    bool hasStratigraphy{false};
+    bool hasStructuralForcing{false};
 
     CascadeConservationBudget parentBudget{};
     std::vector<CascadeRiverCrossing> riverCrossings;
@@ -130,10 +192,18 @@ struct CascadeTile {
     std::vector<double> bedrockM;
     std::vector<double> sedimentM;
     std::vector<double> waterDepthM;
+    std::vector<double> marineHeadM;
+    std::vector<double> freshwaterDepthM;
+    std::vector<double> riverDepthM;
+    std::vector<uint8_t> isMarineConnected;
     std::vector<double> iceThicknessM;
     std::vector<double> riverDischargeM3Yr;
     std::vector<double> slope;
     std::vector<CascadeLithology> lithology;
+    std::vector<double> topLayerCompetence;
+    std::vector<double> subLayerCompetence;
+    std::vector<double> contactDepthM;
+    std::vector<CascadeStructuralForcing> structural;
     std::vector<double> nodeWeight; // spherical quadrature area on interior nodes, 0 on apron
 
     [[nodiscard]] uint32_t stride() const noexcept { return intervals + 1u + 2u * apron; }
@@ -145,9 +215,12 @@ struct CascadeTile {
         const size_t n = nodeCount();
         return geometry::isValidTileKey(key) && intervals > 0u && n > 0u
             && elevationM.size() == n && bedrockM.size() == n && sedimentM.size() == n
-            && waterDepthM.size() == n && iceThicknessM.size() == n
-            && riverDischargeM3Yr.size() == n && slope.size() == n
-            && lithology.size() == n && nodeWeight.size() == n;
+            && waterDepthM.size() == n && marineHeadM.size() == n && freshwaterDepthM.size() == n
+            && riverDepthM.size() == n && isMarineConnected.size() == n
+            && iceThicknessM.size() == n && riverDischargeM3Yr.size() == n && slope.size() == n
+            && lithology.size() == n && topLayerCompetence.size() == n
+            && subLayerCompetence.size() == n && contactDepthM.size() == n
+            && structural.size() == n && nodeWeight.size() == n;
     }
 };
 

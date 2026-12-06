@@ -39,6 +39,15 @@ struct RollingHistoryWindow {
         const size_t oldest = (count < cap) ? 0u : size_t(writeIndex);
         return (oldest + logicalIndex) % cap;
     }
+
+    // Canonical logical comparison oldest-to-newest (independent of ring wrap offset).
+    bool operator==(const RollingHistoryWindow& o) const noexcept {
+        if (capacity != o.capacity || count != o.count) return false;
+        for (size_t i = 0; i < size_t(count); ++i) {
+            if (!(slots[physicalIndex(i)] == o.slots[o.physicalIndex(i)])) return false;
+        }
+        return true;
+    }
 };
 
 inline void clearRollingHistory(RollingHistoryWindow& win) noexcept {

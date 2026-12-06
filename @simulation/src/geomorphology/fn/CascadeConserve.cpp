@@ -103,28 +103,58 @@ void projectLithologyConserved(std::vector<CascadeLithology>& lith,
 
 void runCascadeConservePass(CascadeTile& tile, const CascadeBuildScratch& scratch, core::Workers* /*workers*/) {
     // Deterministic canonical row-major conservation projection (bit-identical on 1 vs N threads).
-    projectNonNegativeConserved(tile.sedimentM, scratch.baseSedimentM, tile.nodeWeight, scratch.boundaryMask);
-    projectNonNegativeConserved(tile.waterDepthM, scratch.baseWaterDepthM, tile.nodeWeight, scratch.boundaryMask);
+    const size_t n = tile.nodeCount();
     projectNonNegativeConserved(tile.iceThicknessM, scratch.baseIceThicknessM, tile.nodeWeight, scratch.boundaryMask);
     projectNonNegativeConserved(tile.riverDischargeM3Yr, scratch.baseDischargeM3Yr, tile.nodeWeight, scratch.boundaryMask);
     projectLithologyConserved(tile.lithology, scratch.baseLithology, tile.nodeWeight, scratch.boundaryMask);
 
-    // Exact signed bedrock AuthorizedDelta projection preserving boundary seam lock (m = 0 on edges & apron).
-    double residual = 0.0;
+    // Coupled solid mass conservation (`sum(bedrockM + sedimentM)` exact, preserving newly eroded
+    // glacial moraines, fluvial deposits, and scree via tracked `bedrock -> sediment` conversion).
+    double solidResidual = 0.0;
     double maskArea = 0.0;
-    const size_t n = tile.nodeCount();
+    double sedDeltaInt = 0.0;
     for (size_t i = 0; i < n; ++i) {
+        const double m = scratch.boundaryMask[i];
+        tile.sedimentM[i] = (m > 0.0)
+            ? ((1.0 - m) * scratch.baseSedimentM[i] + m * std::max(0.0, tile.sedimentM[i]))
+            : scratch.baseSedimentM[i];
         const double w = tile.nodeWeight[i];
         if (!(w > 0.0)) continue;
-        const double m = scratch.boundaryMask[i];
-        residual += w * (tile.bedrockM[i] - scratch.baseBedrockM[i]);
+        const double curSolid = tile.bedrockM[i] + tile.sedimentM[i];
+        const double baseSolid = scratch.baseBedrockM[i] + scratch.baseSedimentM[i];
+        solidResidual += w * (curSolid - baseSolid);
+        sedDeltaInt += w * (tile.sedimentM[i] - scratch.baseSedimentM[i]);
         maskArea += w * m;
     }
-    const double shift = (maskArea > 1.0e-30) ? (residual / maskArea) : 0.0;
+    const double shift = (maskArea > 1.0e-30) ? (solidResidual / maskArea) : 0.0;
     for (size_t i = 0; i < n; ++i) {
         const double m = scratch.boundaryMask[i];
         tile.bedrockM[i] = (m > 0.0) ? (tile.bedrockM[i] - shift * m) : scratch.baseBedrockM[i];
         tile.elevationM[i] = tile.bedrockM[i] + tile.sedimentM[i] + tile.iceThicknessM[i];
+    }
+    tile.bedrockToSedimentIntegral = sedDeltaInt;
+
+    // Liquid water conservation preserving distinct marine, freshwater, and river identities.
+    if (tile.hasWaterIdentity) {
+        projectNonNegativeConserved(tile.freshwaterDepthM, scratch.baseFreshwaterDepthM, tile.nodeWeight, scratch.boundaryMask);
+        projectNonNegativeConserved(tile.riverDepthM, scratch.baseRiverDepthM, tile.nodeWeight, scratch.boundaryMask);
+        double curWaterInt = 0.0, baseWaterInt = 0.0;
+        for (size_t i = 0; i < n; ++i) {
+            const double mHead = tile.marineHeadM[i];
+            const double dMarine = (mHead > CascadeDryHeadM * 0.5 && mHead > tile.elevationM[i])
+                ? (mHead - tile.elevationM[i]) : 0.0;
+            tile.waterDepthM[i] = std::max({dMarine, tile.freshwaterDepthM[i], tile.riverDepthM[i]});
+            if (tile.nodeWeight[i] > 0.0 && scratch.boundaryMask[i] > 0.0) {
+                curWaterInt += tile.nodeWeight[i] * scratch.boundaryMask[i] * tile.waterDepthM[i];
+                baseWaterInt += tile.nodeWeight[i] * scratch.boundaryMask[i] * scratch.baseWaterDepthM[i];
+            }
+        }
+        const double tol = 1.0e-13 * std::max(tile.parentBudget.areaSum, 1.0e-30);
+        if (std::abs(curWaterInt - baseWaterInt) > tol) {
+            projectNonNegativeConserved(tile.waterDepthM, scratch.baseWaterDepthM, tile.nodeWeight, scratch.boundaryMask);
+        }
+    } else {
+        projectNonNegativeConserved(tile.waterDepthM, scratch.baseWaterDepthM, tile.nodeWeight, scratch.boundaryMask);
     }
 }
 

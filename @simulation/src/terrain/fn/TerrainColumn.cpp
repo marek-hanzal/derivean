@@ -63,9 +63,7 @@ TerrainColumn sampleTerrain(const TerrainContext& ctx, const grid::TriangleSampl
     column.basement = primordial ? petrology::Basement::Primordial : ctx.crust.basement[cell];
     if (!primordial && column.basement == petrology::Basement::Primordial) column.basement = petrology::Basement::Oceanic;
     column.felsicM = thickness(grid, ctx.crust.felsic, tri);
-    // Match ColumnLoad mechanical basalt thickness under metamorphic P-T densification
-    // (compressedBasaltVol = basalt * BasaltDensity / effBasaltDensity) so sampled crust base
-    // and Moho align identically with mechanical column load (0 m mismatch).
+    // Match ColumnLoad mechanical basalt thickness under metamorphic P-T densification (0 m Moho mismatch).
     const bool canEvalLoad = !primordial && ctx.mantleTemp.size() == size_t(grid.cells)
                           && ctx.topography.elevation.size() == size_t(grid.cells);
     if (breakdown && canEvalLoad) {
@@ -204,9 +202,12 @@ TerrainColumn sampleTerrain(const TerrainContext& ctx, const grid::TriangleSampl
         column.rock = column.ground;
         column.surface = material::moltenMaterial(material::Material::Basalt);
     }
+    applyCascadeSample(column, ctx, u, filterMeters, primordial, breakdown);
     const double naturalBed = column.ground;
     applyVolcanicDeposit(column, ctx.volcanicDeposits, u, filterMeters, gradient);
     if (breakdown) breakdown->volcanicDepositOffsetM = column.ground - naturalBed;
+    if (column.freshwaterLevel <= column.ground) column.freshwaterLevel = ocean::DryWaterLevel;
+    if (column.riverLevel <= column.ground) column.riverLevel = ocean::DryWaterLevel;
     if (!primordial && waterSurface(column) == ocean::DryWaterLevel && ctx.riverWater) {
         const auto channel = channels::sampleRiver({ctx.grid, ctx.landform, ctx.riverWater}, tri, u, filterMeters, coarseFace);
         if (channel.depthM > 0.0 && naturalBed + channel.depthM > column.ground) {
@@ -215,7 +216,6 @@ TerrainColumn sampleTerrain(const TerrainContext& ctx, const grid::TriangleSampl
             if (breakdown) breakdown->riverDepthM = channel.depthM;
         }
     }
-    applyCascadeSample(column, ctx, u, filterMeters, primordial, breakdown);
     applyFloatingSeaIce(column, ctx, tri, primordial);
     if (breakdown) breakdown->finalGroundM = column.ground;
     return column;

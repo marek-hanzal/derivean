@@ -3,6 +3,7 @@
 #include "geometry/fn/CubedSphere.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 
 namespace derivean::geomorphology {
@@ -48,24 +49,92 @@ CascadeSurfaceSample sampleCascadeTile(const CascadeTile& tile, geometry::Vec3 u
     const double tx = std::clamp(cx - double(x0), 0.0, 1.0);
     const double tz = std::clamp(cz - double(z0), 0.0, 1.0);
 
-    const size_t i00 = size_t(z0) * size_t(s) + size_t(x0);
-    const size_t i10 = size_t(z0) * size_t(s) + size_t(x1);
-    const size_t i01 = size_t(z1) * size_t(s) + size_t(x0);
-    const size_t i11 = size_t(z1) * size_t(s) + size_t(x1);
+    const std::array<size_t, 4> idx{
+        size_t(z0) * size_t(s) + size_t(x0), size_t(z0) * size_t(s) + size_t(x1),
+        size_t(z1) * size_t(s) + size_t(x0), size_t(z1) * size_t(s) + size_t(x1),
+    };
+    const std::array<double, 4> wt{(1.0 - tx) * (1.0 - tz), tx * (1.0 - tz), (1.0 - tx) * tz, tx * tz};
 
-    out.bedrockM = bilerp(tile.bedrockM[i00], tile.bedrockM[i10], tile.bedrockM[i01], tile.bedrockM[i11], tx, tz);
-    out.sedimentM = std::max(0.0, bilerp(tile.sedimentM[i00], tile.sedimentM[i10], tile.sedimentM[i01], tile.sedimentM[i11], tx, tz));
-    out.waterDepthM = std::max(0.0, bilerp(tile.waterDepthM[i00], tile.waterDepthM[i10], tile.waterDepthM[i01], tile.waterDepthM[i11], tx, tz));
-    out.iceThicknessM = std::max(0.0, bilerp(tile.iceThicknessM[i00], tile.iceThicknessM[i10], tile.iceThicknessM[i01], tile.iceThicknessM[i11], tx, tz));
-    out.riverDischargeM3Yr = std::max(0.0, bilerp(tile.riverDischargeM3Yr[i00], tile.riverDischargeM3Yr[i10], tile.riverDischargeM3Yr[i01], tile.riverDischargeM3Yr[i11], tx, tz));
-    out.slope = std::max(0.0, bilerp(tile.slope[i00], tile.slope[i10], tile.slope[i01], tile.slope[i11], tx, tz));
+    out.bedrockM = bilerp(tile.bedrockM[idx[0]], tile.bedrockM[idx[1]], tile.bedrockM[idx[2]], tile.bedrockM[idx[3]], tx, tz);
+    out.sedimentM = std::max(0.0, bilerp(tile.sedimentM[idx[0]], tile.sedimentM[idx[1]], tile.sedimentM[idx[2]], tile.sedimentM[idx[3]], tx, tz));
+    out.waterDepthM = std::max(0.0, bilerp(tile.waterDepthM[idx[0]], tile.waterDepthM[idx[1]], tile.waterDepthM[idx[2]], tile.waterDepthM[idx[3]], tx, tz));
+    out.iceThicknessM = std::max(0.0, bilerp(tile.iceThicknessM[idx[0]], tile.iceThicknessM[idx[1]], tile.iceThicknessM[idx[2]], tile.iceThicknessM[idx[3]], tx, tz));
+    out.riverDischargeM3Yr = std::max(0.0, bilerp(tile.riverDischargeM3Yr[idx[0]], tile.riverDischargeM3Yr[idx[1]], tile.riverDischargeM3Yr[idx[2]], tile.riverDischargeM3Yr[idx[3]], tx, tz));
+    out.slope = std::max(0.0, bilerp(tile.slope[idx[0]], tile.slope[idx[1]], tile.slope[idx[2]], tile.slope[idx[3]], tx, tz));
     out.elevationM = out.bedrockM + out.sedimentM + out.iceThicknessM;
+
+    if (tile.hasWaterIdentity) {
+        out.hasWaterIdentity = true;
+        out.freshwaterDepthM = std::max(0.0, bilerp(
+            tile.freshwaterDepthM[idx[0]], tile.freshwaterDepthM[idx[1]],
+            tile.freshwaterDepthM[idx[2]], tile.freshwaterDepthM[idx[3]], tx, tz));
+        const double rDepth = std::max(0.0, bilerp(
+            tile.riverDepthM[idx[0]], tile.riverDepthM[idx[1]],
+            tile.riverDepthM[idx[2]], tile.riverDepthM[idx[3]], tx, tz));
+        out.riverHeadM = (rDepth > 1.0e-4) ? (out.elevationM + rDepth) : CascadeDryHeadM;
+        double mHeadSum = 0.0, mHeadW = 0.0, connW = 0.0;
+        for (size_t k = 0; k < 4u; ++k) {
+            if (tile.marineHeadM[idx[k]] > CascadeDryHeadM * 0.5) {
+                mHeadSum += wt[k] * tile.marineHeadM[idx[k]];
+                mHeadW += wt[k];
+            }
+            if (tile.isMarineConnected[idx[k]] != 0u) connW += wt[k];
+        }
+        out.isMarineConnected = (connW >= 0.5);
+        out.marineHeadM = (mHeadW >= 0.5) ? (mHeadSum / mHeadW) : CascadeDryHeadM;
+    }
+    if (tile.hasStratigraphy) {
+        out.hasStratigraphy = true;
+        out.topLayerCompetence = std::clamp(bilerp(
+            tile.topLayerCompetence[idx[0]], tile.topLayerCompetence[idx[1]],
+            tile.topLayerCompetence[idx[2]], tile.topLayerCompetence[idx[3]], tx, tz), 0.05, 0.98);
+        out.subLayerCompetence = std::clamp(bilerp(
+            tile.subLayerCompetence[idx[0]], tile.subLayerCompetence[idx[1]],
+            tile.subLayerCompetence[idx[2]], tile.subLayerCompetence[idx[3]], tx, tz), 0.05, 0.98);
+        out.contactDepthM = std::max(0.0, bilerp(
+            tile.contactDepthM[idx[0]], tile.contactDepthM[idx[1]],
+            tile.contactDepthM[idx[2]], tile.contactDepthM[idx[3]], tx, tz));
+    }
+    if (tile.hasStructuralForcing) {
+        CascadeStructuralForcing sf{};
+        geometry::Vec3 strikeSum{};
+        double validW = 0.0;
+        size_t domK = 0u;
+        for (size_t k = 0; k < 4u; ++k) {
+            if (wt[k] > wt[domK]) domK = k;
+            const auto& c = tile.structural[idx[k]];
+            if (!c.valid) continue;
+            validW += wt[k];
+            const geometry::Vec3 st = (geometry::dot(strikeSum, c.strikeAxis) < 0.0) ? (c.strikeAxis * -1.0) : c.strikeAxis;
+            strikeSum = strikeSum + st * wt[k];
+            sf.orogenIntensity += wt[k] * c.orogenIntensity;
+            sf.faultThrowM += wt[k] * c.faultThrowM;
+            sf.faultSignedDistM += wt[k] * c.faultSignedDistM;
+            sf.convergenceRate += wt[k] * c.convergenceRate;
+            sf.crustThicknessM += wt[k] * c.crustThicknessM;
+            sf.exhumationM += wt[k] * c.exhumationM;
+            sf.volcanicEdificeM += wt[k] * c.volcanicEdificeM;
+            sf.groundTempK += wt[k] * c.groundTempK;
+            sf.precipMYr += wt[k] * c.precipMYr;
+        }
+        if (validW > 0.5) {
+            const double invW = 1.0 / validW;
+            const geometry::Vec3 stTan = strikeSum - unitDir * geometry::dot(strikeSum, unitDir);
+            sf.strikeAxis = (geometry::length(stTan) > 1.0e-12) ? geometry::normalized(stTan) : geometry::Vec3{};
+            sf.orogenIntensity *= invW; sf.faultThrowM *= invW; sf.faultSignedDistM *= invW;
+            sf.convergenceRate *= invW; sf.crustThicknessM *= invW; sf.exhumationM *= invW;
+            sf.volcanicEdificeM *= invW; sf.groundTempK *= invW; sf.precipMYr *= invW;
+            sf.regime = tile.structural[idx[domK]].regime;
+            sf.valid = true;
+            out.structural = sf;
+        }
+    }
 
     double lithSum = 0.0;
     for (size_t c = 0; c < 4u; ++c) {
         const double v = std::max(0.0, bilerp(
-            tile.lithology[i00].shares[c], tile.lithology[i10].shares[c],
-            tile.lithology[i01].shares[c], tile.lithology[i11].shares[c], tx, tz));
+            tile.lithology[idx[0]].shares[c], tile.lithology[idx[1]].shares[c],
+            tile.lithology[idx[2]].shares[c], tile.lithology[idx[3]].shares[c], tx, tz));
         out.lithology.shares[c] = v;
         lithSum += v;
     }
@@ -94,9 +163,7 @@ CascadeConservationBudget measureCascadeBudget(const CascadeTile& tile) noexcept
         b.waterIntegral += w * tile.waterDepthM[idx];
         b.iceIntegral += w * tile.iceThicknessM[idx];
         b.dischargeIntegral += w * tile.riverDischargeM3Yr[idx];
-        for (size_t c = 0; c < 4u; ++c) {
-            b.lithologyIntegral[c] += w * tile.lithology[idx].shares[c];
-        }
+        for (size_t c = 0; c < 4u; ++c) b.lithologyIntegral[c] += w * tile.lithology[idx].shares[c];
     }
     return b;
 }
@@ -108,8 +175,12 @@ double cascadeConservationError(const CascadeTile& tile) noexcept {
     const double areaScale = std::max(target.areaSum, 1.0e-30);
     double maxErr = 0.0;
     maxErr = std::max(maxErr, relErr(actual.elevationIntegral, target.elevationIntegral, areaScale));
-    maxErr = std::max(maxErr, relErr(actual.bedrockIntegral, target.bedrockIntegral, areaScale));
-    maxErr = std::max(maxErr, relErr(actual.sedimentIntegral, target.sedimentIntegral, areaScale));
+    // Coupled solid mass conservation: bedrock <-> sediment conversion preserves sum(bedrock + sediment).
+    const double actualSolid = actual.bedrockIntegral + actual.sedimentIntegral;
+    const double targetSolid = target.bedrockIntegral + target.sedimentIntegral;
+    maxErr = std::max(maxErr, relErr(actualSolid, targetSolid, areaScale));
+    maxErr = std::max(maxErr, relErr(actual.bedrockIntegral + tile.bedrockToSedimentIntegral, target.bedrockIntegral, areaScale));
+    maxErr = std::max(maxErr, relErr(actual.sedimentIntegral - tile.bedrockToSedimentIntegral, target.sedimentIntegral, areaScale));
     maxErr = std::max(maxErr, relErr(actual.waterIntegral, target.waterIntegral, areaScale));
     maxErr = std::max(maxErr, relErr(actual.iceIntegral, target.iceIntegral, areaScale));
     maxErr = std::max(maxErr, relErr(actual.dischargeIntegral, target.dischargeIntegral, areaScale));

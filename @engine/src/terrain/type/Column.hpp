@@ -27,6 +27,7 @@ struct ColumnRequest {
     std::vector<std::pair<int, ChunkEdits>> edits;
     std::vector<int> refreshLevels;  // regenerate these existing chunks from the same natural snapshot
     std::shared_ptr<const geomorphology::CascadeSampleProvider> cascade;
+    uint64_t cascadeRevision{};
 };
 
 struct ColumnChunk {
@@ -39,6 +40,7 @@ struct ColumnResult {
     int x{}, z{};
     uint64_t ticket{};
     uint64_t epoch{};
+    uint64_t cascadeRevision{};
     bool surface{};
     int low{}, high{-1};
     int sky{};

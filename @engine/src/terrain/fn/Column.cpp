@@ -2,6 +2,7 @@
 // edits & volcanic contact alteration, compresses chunks, and pre-meshes with per-voxel thermal
 // encoding for molten columns (288 lines).
 #include "terrain/type/Column.hpp"
+#include "geomorphology/fn/CascadeSample.hpp"
 #include "planet/fn/WorldQuery.hpp"
 #include "planet/fn/WorldSnapshot.hpp"
 #include "terrain/fn/Terrain.hpp"
@@ -206,9 +207,10 @@ ColumnResult generateColumn(const planet::Planet& planet, const ColumnRequest& r
     result.z = request.z;
     result.ticket = request.ticket;
     result.epoch = request.epoch;
+    const geomorphology::CascadeSampleProvider* cascade = request.cascade.get();
+    result.cascadeRevision = cascade ? cascade->cascadeRevision() : request.cascadeRevision;
     result.surface = request.surface;
 
-    const geomorphology::CascadeSampleProvider* cascade = request.cascade.get();
     std::map<int, Slab> slabs;
     const int floor = request.floorLevel;
     const auto untouched = [&](int level) {

@@ -2,6 +2,7 @@
 #include "game/type/Frame.hpp"
 #include "game/type/Game.hpp"
 #include "game/type/Player.hpp"
+#include "geometry/fn/CubedSphere.hpp"
 #include "granular/type/Sand.hpp"
 #include "ocean/constant/SeaLevel.hpp"
 #include "particles/type/VoxelContact.hpp"
@@ -672,6 +673,165 @@ void liveCascadeWiringAndHorizonLod() {
            "Teleport must trigger an async distant HorizonMeshData rebuild against the new cascade tiles");
 }
 
+void crossBorderSiteTilePublicationRebuildsLoadedVoxels() {
+    core::Workers workers(std::max(1u, std::thread::hardware_concurrency()));
+    planet::Planet land = planet::evolveStandardPlanet(1420, 1.0e6, &workers);
+    const auto& g = *land.grid;
+    const size_t n = size_t(g.cells);
+    land.state.magmaOceanClosed = true;
+    land.crust.magmaShare.assign(n, 0.0f);
+    land.crust.basement.assign(n, petrology::Basement::Orogen);
+    land.lid.solidLid.assign(n, 100'000.0f);
+    land.topography.elevation.resize(n);
+    land.crust.felsic.resize(n);
+    land.crust.basalt.resize(n);
+    land.crust.sediment.resize(n);
+    land.crust.basaltSediment.assign(n, 0.0);
+    land.climate.surfaceKelvin = 286.0;
+    land.climate.temperature.assign(n, 286.0f);
+    land.climate.precipitation.assign(n, 1.3f);
+    land.ocean.seaLevel = 0.0;
+    land.ocean.salinity = 35.0;
+    land.ocean.surfaceWater = 0.0;
+    land.ocean.oceanWet.assign(n, 0);
+    land.ocean.oceanMask.assign(n, 0.0f);
+    land.ocean.marinePoolLevel.assign(n, ocean::DryWaterLevel);
+    land.ocean.marineCellM3.assign(n, 0.0);
+    land.ocean.seaIce.assign(n, 0.0f);
+    land.hydrology.freshwaterVolume = 0.0;
+    land.hydrology.freshwaterCellM3.assign(n, 0.0);
+    land.hydrology.freshwaterLevel.assign(n, ocean::DryWaterLevel);
+    land.hydrology.riverDischarge.assign(n, 4.0e7f);
+    land.ledger.waterInventory = 0.0;
+    land.riverWater.reset();
+    land.ice.thicknessM.assign(n, 0.0f);
+    land.landform.reset();
+    land.tectonics.fabric.cells.resize(n);
+
+    // Pick a Site-tile border between siteA and its neighbour siteB on face 0.
+    const geometry::TileKey siteA{0u, uint8_t(geometry::SiteLevel), 4096u, 4096u};
+    const geometry::TileKey siteB{0u, uint8_t(geometry::SiteLevel), 4097u, 4096u};
+    const geometry::TileBounds bA = geometry::tileBounds(siteA);
+    const double etaMid = 0.5 * (bA.etaMin + bA.etaMax);
+    const geometry::Vec3 borderDir = geometry::faceXiEtaToUnit(0u, bA.xiMax, etaMid);
+    const geometry::Vec3 centerA = geometry::tileCenterUnit(siteA);
+    const geometry::Vec3 intoA = geometry::normalized(centerA - borderDir * geometry::dot(centerA, borderDir));
+    // Place the player ~6 m inside siteA so loaded voxel columns (36 m radius) straddle into siteB.
+    const geometry::Vec3 startDir = geometry::normalized(borderDir + intoA * (6.0 / geometry::PlanetRadius));
+    expect(geometry::tileKeyForUnitDir(startDir, uint8_t(geometry::SiteLevel)) == siteA,
+           "Landing point must sit strictly inside siteA near the siteA/siteB border");
+
+    const geometry::Vec3 strikeRef = geometry::normalized(geometry::cross({0.0, 0.0, 1.0}, borderDir));
+    for (size_t i = 0; i < n; ++i) {
+        land.topography.elevation[i] = float(1400.0 + 120.0 * g.centre[i].z);
+        land.crust.felsic[i] = 40'000.0 * g.area[i];
+        land.crust.basalt[i] = 10'000.0 * g.area[i];
+        land.crust.sediment[i] = 4.0 * g.area[i];
+        auto& cf = land.tectonics.fabric.cells[i];
+        cf.regime = tectonics::TectonicRegime::CollisionalOrogen;
+        cf.principalAxis = strikeRef;
+        cf.anisotropy = 0.8f;
+        cf.cumulativeExhumationM = 3200.0f;
+    }
+
+    PlanetOptions opts{};
+    opts.seed = 1420;
+    opts.age = land.time + land.pendingYears;
+    opts.cubeReach = 64;
+    opts.checkpointPublished = true;
+    opts.landingSphere = startDir;
+    Game game(opts, &land);
+
+    // Swap in a deterministic zero-background-thread CascadeCacheService with ONLY siteA ready
+    // (simulating the exact moment before neighbouring siteB finishes in the background).
+    if (game.cascade) game.cascade->stop();
+    CascadeCacheConfig detCfg{};
+    detCfg.maxDiskBytes = 0u;
+    detCfg.backgroundThreads = 0u;
+    game.cascade = std::make_shared<CascadeCacheService>(detCfg);
+    game.nature.sphere.cascade = game.cascade;
+    (void)game.cascade->buildLandingStack(game.anchor.up, game.cascadeSource, &workers);
+    game.cascadeRevision = game.cascade->cascadeRevision();
+    game.lastPlayerSiteTile = game.cascade->tryGetActiveTile(game.anchor.up, geomorphology::CascadeTier::Site).get();
+    resetStream(game.stream, game.world, ++game.anchorEpoch);
+
+    Command cmd{};
+    cmd.active = false;
+    cmd.elapsed = 1.0 / 60.0;
+    cmd.direction = {0, 0, -1};
+    for (int i = 0; i < 200; ++i) {
+        (void)advance(game, cmd);
+        if (game.stream.missing == 0 && game.stream.flying == 0 && !game.stream.columns.empty()) break;
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+
+    // Locate an already-loaded voxel column across the border inside siteB.
+    Cell crossCol{};
+    geometry::Vec3 crossColDir{};
+    bool foundCross = false;
+    for (const auto& [col, state] : game.stream.columns) {
+        if (!state.resolved) continue;
+        const double cx = (double(col.x) + 0.5) * ChunkMeters;
+        const double cz = (double(col.z) + 0.5) * ChunkMeters;
+        const geometry::Vec3 u = geometry::normalized(
+            game.anchor.up * game.anchor.radius + game.anchor.east * cx + game.anchor.south * cz);
+        if (geometry::tileKeyForUnitDir(u, uint8_t(geometry::SiteLevel)) == siteB) {
+            crossCol = col;
+            crossColDir = u;
+            foundCross = true;
+            break;
+        }
+    }
+    expect(foundCross, "Streamed columns around near-border player must include a loaded column inside neighbouring siteB");
+    expect(!game.cascade->hasReadyTile(crossColDir, geomorphology::CascadeTier::Site),
+           "Neighbouring siteB must not yet be ready before background publication");
+
+    auto topSolidAltitudeAt = [&](Cell col) -> double {
+        const auto it = game.stream.columns.find(col);
+        if (it == game.stream.columns.end()) return -1e9;
+        const int vx = col.x * ChunkSide + ChunkSide / 2;
+        const int vz = col.z * ChunkSide + ChunkSide / 2;
+        const int maxVy = (it->second.high + 1) * ChunkSide;
+        const int minVy = it->second.low * ChunkSide;
+        for (int vy = maxVy; vy >= minVy; --vy) {
+            if (materialAt(game.world, {vx, vy, vz}) != Material::Air) return double(vy + 1) * double(VoxelSize);
+        }
+        return -1e9;
+    };
+
+    const uint64_t colRevBefore = game.stream.columns.at(crossCol).cascadeRevision;
+    const double expectedBefore = planet::samplePlanetTerrain(game.nature.sphere, crossColDir).ground;
+    const double voxelBefore = topSolidAltitudeAt(crossCol);
+    expect(std::abs(voxelBefore - expectedBefore) <= 2.0 * double(VoxelSize) + 0.5,
+           "Loaded cross-border column must initially match pre-siteB surface");
+
+    // Publish neighbouring siteB while player remains strictly on siteA (lastPlayerSiteTile unchanged!).
+    (void)game.cascade->buildLandingStack(crossColDir, game.cascadeSource, &workers);
+    expect(game.cascade->hasReadyTile(crossColDir, geomorphology::CascadeTier::Site),
+           "Neighbouring siteB must now be published in CascadeCacheService");
+    const uint64_t publishedRev = game.cascade->cascadeRevision();
+    const double expectedAfter = planet::samplePlanetTerrain(game.nature.sphere, crossColDir).ground;
+
+    // Advance Game until the invalidated cross-border columns finish rebuilding.
+    for (int i = 0; i < 200; ++i) {
+        (void)advance(game, cmd);
+        if (game.cascadeRevision == publishedRev && refreshedTerrain(game.stream) && game.stream.flying == 0) break;
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+
+    const Position feetNow = game.physics.feet();
+    const geometry::Vec3 playerDir = geometry::normalized(
+        game.anchor.up * game.anchor.radius + game.anchor.east * feetNow[0] + game.anchor.south * feetNow[2]);
+    expect(geometry::tileKeyForUnitDir(playerDir, uint8_t(geometry::SiteLevel)) == siteA,
+           "Player must remain on siteA while neighbouring siteB publishes");
+    expect(game.stream.columns.at(crossCol).cascadeRevision >= publishedRev
+               && game.stream.columns.at(crossCol).cascadeRevision > colRevBefore,
+           "Publishing neighbouring siteB must invalidate and rebuild intersecting loaded columns");
+    const double voxelAfter = topSolidAltitudeAt(crossCol);
+    expect(std::abs(voxelAfter - expectedAfter) <= 2.0 * double(VoxelSize) + 0.5,
+           "Rebuilt cross-border voxel column must match the newly published siteB surface");
+}
+
 } // namespace
 
 void testWorld() {
@@ -687,5 +847,6 @@ void testWorld() {
     activeGlobalEventFrameProjection();
     frozenOceanSpawnAndSeaIceCollision();
     liveCascadeWiringAndHorizonLod();
-    std::cout << "world: passed (incl. frozenOceanSpawnAndSeaIceCollision, liveCascadeWiringAndHorizonLod)\n";
+    crossBorderSiteTilePublicationRebuildsLoadedVoxels();
+    std::cout << "world: passed (incl. frozenOceanSpawnAndSeaIceCollision, liveCascadeWiringAndHorizonLod, crossBorderSiteTilePublicationRebuildsLoadedVoxels)\n";
 }

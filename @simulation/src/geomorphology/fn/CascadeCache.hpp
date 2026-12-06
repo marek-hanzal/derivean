@@ -14,7 +14,7 @@ namespace derivean::geomorphology {
 
 inline constexpr uint32_t CascadeTileMagic = 0x54565244u;    // 'DRVT'
 inline constexpr uint32_t CascadeHistoryMagic = 0x48565244u; // 'DRVH'
-inline constexpr uint32_t CascadeCacheSchemaVersion = 1u;
+inline constexpr uint32_t CascadeCacheSchemaVersion = 2u;
 
 // Deterministic compressed binary codec for physical-field CascadeTiles (magic 'DRVT',
 // schema/physics/geometry versioning, IEEE CRC-32 header + payload checksums, LZ block compression).

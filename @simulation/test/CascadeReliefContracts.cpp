@@ -11,7 +11,11 @@
 #include "geomorphology/fn/CascadeRelief.hpp"
 #include "geomorphology/fn/CascadeSample.hpp"
 #include "geomorphology/fn/CascadeStability.hpp"
+#include "ocean/constant/SeaLevel.hpp"
 #include "physics/constant/Earth.hpp"
+#include "planet/fn/Planet.hpp"
+#include "planet/fn/WorldQuery.hpp"
+#include "tectonics/fn/StructuralFabric.hpp"
 
 #include <algorithm>
 #include <array>
@@ -740,6 +744,370 @@ void testReliefCascadeContractsAndAblation() {
     require(geomorphology::cascadeConservationError(s1) < 1.0e-12, "Site tile conservation must be < 1e-12");
 }
 
+// 9. Coupled solid conservation: bare-bedrock glacial moraines & fluvial sediment survive full default pipeline (#15 Finding 5).
+void testBareBedrockMoraineAndFluvialSedimentSurviveDefaultPipeline() {
+    // 9a. Bare bedrock (sedimentM == 0) + glacier tapering to ice-free foreland.
+    const geometry::TileKey gKey = geometry::tileKeyForUnitDir(geometry::normalized({0.32, 0.38, 0.87}), uint8_t(geometry::SiteLevel));
+    const LocalFrame gF = frameAt(gKey);
+    geomorphology::CascadeParentSource gSrc{};
+    gSrc.seed = 1505u;
+    gSrc.seaLevelM = -500.0;
+    gSrc.ageYears = 4.5e9;
+    gSrc.sampleCtx = &gF;
+    gSrc.sampleFn = [](const void* p, geometry::Vec3 u) noexcept {
+        const auto& fr = *static_cast<const LocalFrame*>(p);
+        const double x = localX(fr, u), y = localY(fr, u);
+        // Bare granite valley sloping down in -y; glacier present for y > -80 m, ice-free foreland for y <= -80 m.
+        const double bed = 2200.0 + 0.08 * (y + 500.0) + 0.0005 * x * x;
+        const double ice = (y > -80.0)
+            ? (260.0 * core::exact::exp(-(x * x) / (150.0 * 150.0)) * std::clamp((y + 80.0) / 260.0, 0.0, 1.0))
+            : 0.0;
+        geomorphology::CascadeSurfaceSample s{};
+        s.bedrockM = bed;
+        s.sedimentM = 0.0; // strictly bare bedrock!
+        s.iceThicknessM = ice;
+        s.elevationM = bed + ice;
+        s.lithology = {{0.75, 0.05, 0.05, 0.15}};
+        s.valid = true;
+        return s;
+    };
+    const auto gTile = geomorphology::buildCascadeRegionTile(gKey, gSrc, {.intervals = 32u, .apron = 2u, .glacialReliefM = 28.0});
+    require(gTile.valid() && geomorphology::cascadeConservationError(gTile) < 1e-12,
+            "bare-bedrock glacial tile must be valid and conserve coupled solid mass < 1e-12");
+    double maxIceFreeMoraineM = 0.0;
+    double maxAnyMoraineM = 0.0;
+    const uint32_t gs = gTile.stride();
+    for (int gz = int(gTile.apron) + 2; gz <= int(gTile.apron + gTile.intervals) - 2; ++gz) {
+        for (int gx = int(gTile.apron) + 2; gx <= int(gTile.apron + gTile.intervals) - 2; ++gx) {
+            const size_t i = size_t(gz) * size_t(gs) + size_t(gx);
+            maxAnyMoraineM = std::max(maxAnyMoraineM, gTile.sedimentM[i]);
+            if (gTile.iceThicknessM[i] <= 1.0) maxIceFreeMoraineM = std::max(maxIceFreeMoraineM, gTile.sedimentM[i]);
+        }
+    }
+    require(gTile.bedrockToSedimentIntegral > 0.0 && maxIceFreeMoraineM > 1.0 && maxAnyMoraineM > 3.0,
+            "glacial till on bare bedrock must deposit and survive final conservation on ice-free terminus foreland");
+
+    // 9b. Bare basalt fluvial channel flattening into alluvial toe (sedimentM == 0 on parent).
+    const geometry::TileKey fKey = geometry::tileKeyForUnitDir(geometry::normalized({0.84, 0.30, 0.45}), uint8_t(geometry::LocalLevel));
+    const LocalFrame fF = frameAt(fKey);
+    geomorphology::CascadeParentSource fSrc{};
+    fSrc.seed = 1506u;
+    fSrc.seaLevelM = -500.0;
+    fSrc.ageYears = 4.5e9;
+    fSrc.sampleCtx = &fF;
+    fSrc.sampleFn = [](const void* p, geometry::Vec3 u) noexcept {
+        const auto& fr = *static_cast<const LocalFrame*>(p);
+        const double x = localX(fr, u), y = localY(fr, u);
+        // Steep bare-basalt headwaters (x < 0) emptying onto gentle alluvial toe (x > 0).
+        const double bed = 1100.0 + ((x < 0.0) ? (-0.10 * x) : (-0.015 * x)) + 0.025 * std::abs(y);
+        const double onChan = core::exact::exp(-(y * y) / (1400.0 * 1400.0));
+        geomorphology::CascadeSurfaceSample s{};
+        s.bedrockM = bed;
+        s.sedimentM = 0.0; // strictly bare basalt!
+        s.elevationM = bed;
+        s.riverDischargeM3Yr = 8.0e7 * onChan + 5.0e5;
+        s.waterDepthM = 2.5 * onChan;
+        s.lithology = {{0.0, 1.0, 0.0, 0.0}};
+        s.valid = true;
+        return s;
+    };
+    const auto fTile = geomorphology::buildCascadeRegionTile(fKey, fSrc, {.intervals = 32u, .apron = 2u, .fluvialIncisionM = 36.0});
+    require(fTile.valid() && geomorphology::cascadeConservationError(fTile) < 1e-12,
+            "bare-basalt fluvial tile must conserve coupled solid mass < 1e-12");
+    double sedVolM3 = 0.0;
+    const double r2 = fTile.planetRadiusM * fTile.planetRadiusM;
+    for (size_t i = 0; i < fTile.nodeCount(); ++i) {
+        if (fTile.nodeWeight[i] > 0.0) sedVolM3 += (fTile.nodeWeight[i] * r2) * fTile.sedimentM[i];
+    }
+    std::cout << "  [Audit BareBedrock] iceFreeMoraine=" << maxIceFreeMoraineM << "m maxMoraine=" << maxAnyMoraineM
+              << "m fluvialSedVol=" << sedVolM3 << " m^3\n";
+    require(sedVolM3 > 1.0e5, "bare-basalt fluvial channel must retain substantial eroded fluvial sediment volume in final tile");
+}
+
+// 10. Ordered stratigraphic bedding through landed samplePlanetCascade: sandstone-over-shale vs swapped (#15 Finding 6).
+void testOrderedStratigraphicBeddingWaterfall() {
+    auto makeBeddedPlanet = [](bool sandstoneOnTop) {
+        planet::Planet p = planet::evolvePlanet(1507, 0.0, grid::PlanetaryGridSpec::fromLevels(2, 2, 4));
+        const size_t n = size_t(p.grid->cells);
+        p.state.magmaOceanClosed = true;
+        p.crust.magmaShare.assign(n, 0.0f);
+        p.crust.basement.assign(n, petrology::Basement::Craton);
+        p.lid.solidLid.assign(n, 80'000.0f);
+        p.ocean.seaLevel = -500.0;
+        p.ocean.surfaceWater = 0.0;
+        p.ocean.oceanWet.assign(n, 0);
+        p.ocean.oceanMask.assign(n, 0.0f);
+        p.ocean.marinePoolLevel.assign(n, ocean::DryWaterLevel);
+        p.hydrology.freshwaterLevel.assign(n, ocean::DryWaterLevel);
+        p.hydrology.riverDischarge.assign(n, 5.0e7f);
+        p.ice.thicknessM.assign(n, 0.0f);
+        p.climate.temperature.assign(n, 286.0f);
+        p.climate.precipitation.assign(n, 1.2f);
+        p.landform.reset();
+
+        const geometry::Vec3 cDir = geometry::normalized({0.80, 0.36, 0.48});
+        const geometry::Vec3 east = geometry::normalized(geometry::cross({0.0, 0.0, 1.0}, cDir));
+        p.topography.elevation.resize(n);
+        p.crust.felsic.resize(n);
+        p.crust.basalt.resize(n);
+        p.crust.sediment.resize(n);
+        p.crust.basaltSediment.assign(n, 0.0);
+        p.tectonics.fabric.cells.resize(n);
+
+        tectonics::StratigraphicUnit sandstone{};
+        sandstone.unitId = 101u;
+        sandstone.lithology = tectonics::StratigraphicLithology::Sandstone;
+        sandstone.thicknessM = 28.0;
+        sandstone.competence = 0.88f;
+        sandstone.cementation = 0.85f;
+        sandstone.depositionAgeYears = sandstoneOnTop ? 2.0e8f : 1.0e8f;
+
+        tectonics::StratigraphicUnit shale{};
+        shale.unitId = 102u;
+        shale.lithology = tectonics::StratigraphicLithology::Mudstone;
+        shale.thicknessM = 180.0;
+        shale.competence = 0.18f;
+        shale.cementation = 0.50f;
+        shale.depositionAgeYears = sandstoneOnTop ? 1.0e8f : 2.0e8f;
+
+        for (size_t i = 0; i < n; ++i) {
+            const double x = geometry::dot(p.grid->centre[i] - cDir, east) * geometry::PlanetRadius;
+            p.topography.elevation[i] = float(900.0 - 0.05 * x);
+            p.crust.felsic[i] = 28'000.0 * p.grid->area[i];
+            p.crust.basalt[i] = 8'000.0 * p.grid->area[i];
+            p.crust.sediment[i] = 2.0 * p.grid->area[i];
+            auto& cf = p.tectonics.fabric.cells[i];
+            cf.regime = tectonics::TectonicRegime::StableInterior;
+            cf.strataCount = 2u;
+            cf.strata[0] = sandstoneOnTop ? shale : sandstone;
+            cf.strata[1] = sandstoneOnTop ? sandstone : shale;
+        }
+        return p;
+    };
+
+    const geometry::Vec3 focus = geometry::normalized({0.80, 0.36, 0.48});
+    const geometry::TileKey sKey = geometry::tileKeyForUnitDir(focus, uint8_t(geometry::SiteLevel));
+    const auto fluvialOnly = geomorphology::compileCascadePipeline({
+        .disabledProcesses = {"relief", "glacial", "coastal", "volcanic"},
+    });
+
+    const planet::Planet pCap = makeBeddedPlanet(true);
+    const planet::Planet pSwap = makeBeddedPlanet(false);
+    auto buildFromPlanet = [&](const planet::Planet& p) {
+        geomorphology::CascadeParentSource src{};
+        src.seed = 1507u;
+        src.seaLevelM = p.ocean.seaLevel;
+        src.sampleCtx = &p;
+        src.sampleFn = [](const void* ctx, geometry::Vec3 u) noexcept {
+            return planet::samplePlanetCascade(*static_cast<const planet::Planet*>(ctx), u);
+        };
+        return geomorphology::buildCascadeRegionTile(sKey, src, {.intervals = 32u, .apron = 2u, .fluvialIncisionM = 36.0}, &fluvialOnly);
+    };
+
+    const auto tCap = buildFromPlanet(pCap);
+    const auto tSwap = buildFromPlanet(pSwap);
+    require(tCap.hasStratigraphy && tSwap.hasStratigraphy, "landed parent sampler must export ordered stratigraphy");
+    require(geomorphology::cascadeConservationError(tCap) < 1e-12 && geomorphology::cascadeConservationError(tSwap) < 1e-12,
+            "stratigraphic waterfall tiles must conserve mass < 1e-12");
+
+    auto maxChannelDropRatio = [](const geomorphology::CascadeTile& t, double& maxDropOut) {
+        const uint32_t s = t.stride();
+        const int ap = int(t.apron), iv = int(t.intervals), midZ = ap + iv / 2;
+        double maxDrop = 0.0, sumDrop = 0.0;
+        int cnt = 0;
+        for (int gx = ap + 4; gx < ap + iv - 4; ++gx) {
+            const size_t i0 = size_t(midZ) * size_t(s) + size_t(gx);
+            const size_t i1 = size_t(midZ) * size_t(s) + size_t(gx + 1);
+            const double d = std::abs(t.elevationM[i0] - t.elevationM[i1]);
+            maxDrop = std::max(maxDrop, d);
+            sumDrop += d;
+            ++cnt;
+        }
+        maxDropOut = maxDrop;
+        return (cnt > 0 && sumDrop > 0.0) ? (maxDrop / (sumDrop / double(cnt))) : 1.0;
+    };
+    double maxDropCap = 0.0, maxDropSwap = 0.0;
+    const double ratioCap = maxChannelDropRatio(tCap, maxDropCap);
+    const double ratioSwap = maxChannelDropRatio(tSwap, maxDropSwap);
+    std::cout << "  [Audit StratOrder] sandstoneOverShale maxDrop=" << maxDropCap << "m (ratio=" << ratioCap
+              << ") vs shaleOverSandstone maxDrop=" << maxDropSwap << "m (ratio=" << ratioSwap << ")\n";
+    require(ratioCap > 1.7 && maxDropCap > maxDropSwap * 1.45,
+            "sandstone-over-shale must produce a sharp caprock waterfall step that disappears when stratigraphic order is swapped");
+}
+
+// 11. Default coarse Region tile (4*avgStepM > 4500 m) & submerged periglacial gate (#15 Findings 7 & 8).
+void testDefaultRegionClampAndSubmergedPeriglacialGate() {
+    // 11a. Default Region tile (~312 km wide, avgStepM ~ 13..19 km -> 4*dx > 4500 m) must never violate std::clamp.
+    const geometry::TileKey regKey{0u, uint8_t(geometry::RegionLevel), 16u, 16u};
+    const LocalFrame rf = frameAt(regKey);
+    geomorphology::CascadeParentSource rSrc{};
+    rSrc.seed = 1508u;
+    rSrc.seaLevelM = 0.0;
+    rSrc.sampleCtx = &rf;
+    rSrc.sampleFn = [](const void* p, geometry::Vec3 u) noexcept {
+        const auto& fr = *static_cast<const LocalFrame*>(p);
+        const double x = localX(fr, u);
+        geomorphology::CascadeSurfaceSample s{};
+        s.bedrockM = (x > 0.0) ? (1100.0 + std::min(2200.0, 0.25 * x)) : 1100.0;
+        s.sedimentM = (x > 0.0) ? 10.0 : 80.0;
+        s.elevationM = s.bedrockM + s.sedimentM;
+        s.lithology = {{0.65, 0.05, 0.15, 0.15}};
+        s.valid = true;
+        return s;
+    };
+    const auto regDefault = geomorphology::buildCascadeRegionTile(regKey, rSrc);
+    const auto regCoarse16 = geomorphology::buildCascadeRegionTile(regKey, rSrc, {.intervals = 16u, .apron = 2u});
+    require(regDefault.valid() && regCoarse16.valid()
+            && geomorphology::cascadeConservationError(regDefault) < 1e-12
+            && geomorphology::cascadeConservationError(regCoarse16) < 1e-12,
+            "default and coarse-16 Region tiles must build cleanly without std::clamp UB and conserve mass < 1e-12");
+
+    // 11b. Identical polar permafrost ground exposed vs submerged under 100 m standing water (#15 Finding 8).
+    const geometry::Vec3 polarDir = geometry::normalized({0.18, 0.15, 0.97});
+    const geometry::TileKey pKey = geometry::tileKeyForUnitDir(polarDir, uint8_t(geometry::SiteLevel));
+    const auto glacOnly = geomorphology::compileCascadePipeline({
+        .disabledProcesses = {"relief", "fluvial", "coastal", "volcanic"},
+    });
+    auto runPolar = [&](double waterDepthM, bool marine) {
+        struct Ctx { double waterDepthM; bool marine; };
+        Ctx ctx{waterDepthM, marine};
+        geomorphology::CascadeParentSource src{};
+        src.seed = 1509u;
+        src.seaLevelM = marine ? 304.5 : 0.0;
+        src.ageYears = 20500.0;
+        src.sampleCtx = &ctx;
+        src.sampleFn = [](const void* p, geometry::Vec3) noexcept {
+            const auto& c = *static_cast<const Ctx*>(p);
+            geomorphology::CascadeSurfaceSample s{};
+            s.bedrockM = 200.0;
+            s.sedimentM = 4.5;
+            s.elevationM = 204.5;
+            s.waterDepthM = c.waterDepthM;
+            s.hasWaterIdentity = true;
+            s.isMarineConnected = c.marine;
+            s.marineHeadM = c.marine ? (204.5 + c.waterDepthM) : geomorphology::CascadeDryHeadM;
+            s.freshwaterDepthM = c.marine ? 0.0 : c.waterDepthM;
+            s.lithology = {{0.35, 0.15, 0.35, 0.15}};
+            s.valid = true;
+            return s;
+        };
+        return geomorphology::buildCascadeRegionTile(pKey, src, {.intervals = 24u, .apron = 2u}, &glacOnly);
+    };
+    const auto exposed = runPolar(0.0, false);
+    const auto subFresh = runPolar(100.0, false);
+    const auto subMarine = runPolar(100.0, true);
+    auto sortSpread = [](const geomorphology::CascadeTile& t, double& sedRange) {
+        double loL = 1.0, hiL = 0.0, loS = 1e9, hiS = -1e9;
+        for (size_t i = 0; i < t.nodeCount(); ++i) {
+            if (!(t.nodeWeight[i] > 0.0)) continue;
+            loL = std::min(loL, t.lithology[i].shares[2]); hiL = std::max(hiL, t.lithology[i].shares[2]);
+            loS = std::min(loS, t.sedimentM[i]); hiS = std::max(hiS, t.sedimentM[i]);
+        }
+        sedRange = std::max(0.0, hiS - loS);
+        return std::max(0.0, hiL - loL);
+    };
+    double sedExp = 0.0, sedFresh = 0.0, sedMarine = 0.0;
+    const double sortExp = sortSpread(exposed, sedExp);
+    const double sortFresh = sortSpread(subFresh, sedFresh);
+    const double sortMarine = sortSpread(subMarine, sedMarine);
+    require(sortExp > 0.01 && sedExp > 0.02, "exposed polar permafrost must exhibit freeze-thaw sorting");
+    require(sortFresh < 1e-12 && sedFresh < 1e-12 && sortMarine < 1e-12 && sedMarine < 1e-12,
+            "polar ground submerged under 100 m standing water must have strictly 0 frost heave and 0 sorting");
+}
+
+// 12. Real-planet smooth L6 orogen -> full Region -> Local -> Site cascade yields real mountains (#228).
+void testRealPlanetSmoothOrogenRelief() {
+    planet::Planet p = planet::evolvePlanet(1510, 0.0, grid::PlanetaryGridSpec::fromLevels(2, 2, 4));
+    const size_t n = size_t(p.grid->cells);
+    p.state.magmaOceanClosed = true;
+    p.crust.magmaShare.assign(n, 0.0f);
+    p.crust.basement.assign(n, petrology::Basement::Orogen);
+    p.lid.solidLid.assign(n, 110'000.0f);
+    p.lid.divergence.assign(n, -4.5e-8f); // active convergence
+    p.ocean.seaLevel = 0.0;
+    p.ocean.surfaceWater = 0.0;
+    p.ocean.oceanWet.assign(n, 0);
+    p.ocean.oceanMask.assign(n, 0.0f);
+    p.ocean.marinePoolLevel.assign(n, ocean::DryWaterLevel);
+    p.hydrology.freshwaterLevel.assign(n, ocean::DryWaterLevel);
+    p.hydrology.riverDischarge.assign(n, 3.0e7f);
+    p.ice.thicknessM.assign(n, 0.0f);
+    p.climate.temperature.assign(n, 278.0f);
+    p.climate.precipitation.assign(n, 1.4f);
+    p.landform.reset();
+
+    const geometry::Vec3 orogenDir = geometry::normalized({0.62, 0.54, 0.57});
+    const geometry::Vec3 strikeRef = geometry::normalized(geometry::cross({0.0, 0.0, 1.0}, orogenDir));
+    const geometry::Vec3 dipRef = geometry::normalized(geometry::cross(orogenDir, strikeRef));
+    p.topography.elevation.resize(n);
+    p.crust.felsic.resize(n);
+    p.crust.basalt.resize(n);
+    p.crust.sediment.resize(n);
+    p.crust.basaltSediment.assign(n, 0.0);
+    p.tectonics.fabric.cells.resize(n);
+    for (size_t i = 0; i < n; ++i) {
+        // Deliberately smooth L6 planetary ramp (~2.5 deg macro slope, lap0 ~ 0 — NO synthetic steep bumps!).
+        const double dDip = geometry::dot(p.grid->centre[i] - orogenDir, dipRef) * geometry::PlanetRadius;
+        p.topography.elevation[i] = float(2200.0 + 0.04 * dDip);
+        p.crust.felsic[i] = 42'000.0 * p.grid->area[i];
+        p.crust.basalt[i] = 10'000.0 * p.grid->area[i];
+        p.crust.sediment[i] = 6.0 * p.grid->area[i];
+        auto& cf = p.tectonics.fabric.cells[i];
+        cf.regime = tectonics::TectonicRegime::CollisionalOrogen;
+        cf.principalAxis = strikeRef;
+        cf.anisotropy = 0.78f;
+        cf.cumulativeThrustM = 4200.0f;
+        cf.cumulativeExhumationM = 3500.0f;
+    }
+
+    geomorphology::CascadeParentSource src{};
+    src.seed = 1510u;
+    src.seaLevelM = 0.0;
+    src.ageYears = 4.5e9;
+    src.sampleCtx = &p;
+    src.sampleFn = [](const void* ctx, geometry::Vec3 u) noexcept {
+        return planet::samplePlanetCascade(*static_cast<const planet::Planet*>(ctx), u);
+    };
+
+    const auto rKey = geometry::tileKeyForUnitDir(orogenDir, uint8_t(geometry::RegionLevel));
+    const auto lKey = geometry::tileKeyForUnitDir(orogenDir, uint8_t(geometry::LocalLevel));
+    const auto sKey = geometry::tileKeyForUnitDir(orogenDir, uint8_t(geometry::SiteLevel));
+    const auto reg = geomorphology::buildCascadeRegionTile(rKey, src);
+    const auto loc = geomorphology::buildCascadeChildTile(lKey, reg);
+    const auto site = geomorphology::buildCascadeChildTile(sKey, loc);
+
+    require(reg.valid() && loc.valid() && site.valid(), "real-planet orogen stack must build cleanly");
+    require(site.intervals >= 48u && loc.intervals >= 36u && reg.intervals >= 24u,
+            "default tier resolutions must be Region>=24, Local>=36, Site>=48");
+    require(geomorphology::cascadeConservationError(reg) < 1e-12
+            && geomorphology::cascadeConservationError(loc) < 1e-12
+            && geomorphology::cascadeConservationError(site) < 1e-12,
+            "real-planet orogen stack must conserve coupled solid mass < 1e-12");
+
+    double minZ = 1e30, maxZ = -1e30, sumDeg = 0.0, maxDeg = 0.0;
+    int cnt = 0;
+    const uint32_t s = site.stride();
+    const int ap = int(site.apron), iv = int(site.intervals);
+    for (int gz = ap + 2; gz <= ap + iv - 2; ++gz) {
+        for (int gx = ap + 2; gx <= ap + iv - 2; ++gx) {
+            const size_t i = size_t(gz) * size_t(s) + size_t(gx);
+            minZ = std::min(minZ, site.elevationM[i]);
+            maxZ = std::max(maxZ, site.elevationM[i]);
+            const double deg = interiorSlopeDeg(site, gx, gz);
+            sumDeg += deg;
+            maxDeg = std::max(maxDeg, deg);
+            ++cnt;
+        }
+    }
+    const double reliefM = maxZ - minZ;
+    const double meanDeg = (cnt > 0) ? (sumDeg / double(cnt)) : 0.0;
+    std::cout << "  [Audit RealOrogen] Site intervals=" << site.intervals << " relief=" << reliefM
+              << "m meanSlope=" << meanDeg << " deg maxSlope=" << maxDeg << " deg\n";
+    require(reliefM >= 200.0, "smooth real-planet L6 orogen must produce >= 200 m of local Site relief");
+    require(meanDeg >= 15.0, "smooth real-planet L6 orogen must produce realistic mountain mean slope >= 15 deg");
+    require(maxDeg >= 45.0, "smooth real-planet L6 orogen must produce steep rock walls >= 45 deg");
+}
+
 } // namespace
 
 void testCascadeReliefContracts() {
@@ -751,4 +1119,8 @@ void testCascadeReliefContracts() {
     testCaprockOverShaleWaterfall();
     testPeriglacialPatternedGround();
     testReliefCascadeContractsAndAblation();
+    testBareBedrockMoraineAndFluvialSedimentSurviveDefaultPipeline();
+    testOrderedStratigraphicBeddingWaterfall();
+    testDefaultRegionClampAndSubmergedPeriglacialGate();
+    testRealPlanetSmoothOrogenRelief();
 }

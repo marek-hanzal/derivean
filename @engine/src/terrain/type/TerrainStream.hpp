@@ -1,10 +1,12 @@
 #pragma once
 
+#include "geometry/type/CubedSphere.hpp"
 #include "nature/type/Mailbox.hpp"
 #include "terrain/type/Column.hpp"
 #include "terrain/type/TerrainRegion.hpp"
 
 #include <deque>
+#include <span>
 
 namespace derivean {
 
@@ -27,6 +29,8 @@ struct StreamColumn {
     bool refreshing{};
     uint64_t editRevision{};
     uint64_t requestedEditRevision{};
+    uint64_t cascadeRevision{};
+    uint64_t requestedCascadeRevision{};
 };
 
 struct LoadedChunk {
@@ -68,6 +72,9 @@ void advanceStream(TerrainStream& stream, Nature& nature, const geometry::Tangen
                    VoxelWorld& world, const EditStore& edits, Position feet, double speed);
 void resetStream(TerrainStream& stream, VoxelWorld& world, uint64_t newEpoch);
 void invalidateTerrain(TerrainStream& stream, std::span<const TerrainRegion> regions);
+void invalidateTerrainForCascadeTiles(TerrainStream& stream, const geometry::TangentAnchor& anchor,
+                                      std::span<const geometry::TileKey> tileKeys,
+                                      uint64_t newCascadeRevision, bool fullReset);
 bool refreshedTerrain(const TerrainStream& stream);
 void noteEdited(TerrainStream& stream, Cell chunk);
 

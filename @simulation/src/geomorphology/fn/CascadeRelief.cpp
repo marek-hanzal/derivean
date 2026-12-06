@@ -52,6 +52,11 @@ namespace detail {
 
 void runCascadeReliefPass(CascadeTile& tile, const CascadeBuildScratch& scratch,
                           const CascadeBuildOptions& options, core::Workers* workers) {
+    if (tile.hasStructuralForcing) {
+        applyStructuralTectonicRelief(tile, scratch, options, workers);
+        if (!scratch.hasExplicitStabilityNode) runCascadeStabilityPass(tile, scratch, options, workers);
+        return;
+    }
     const uint32_t s = tile.stride();
     const size_t n = tile.nodeCount();
     const double radiusScale = tile.planetRadiusM / geometry::PlanetRadius;
@@ -134,9 +139,12 @@ void runCascadeReliefPass(CascadeTile& tile, const CascadeBuildScratch& scratch,
         ? geometry::normalized(meanGrad * -1.0)
         : geometry::normalized(geometry::cross(tileCenter, {0.0, 0.0, 1.0}));
     const geometry::Vec3 strikeAxis = geometry::normalized(geometry::cross(tileCenter, dipAxis));
-    const double canyonSpacingM = std::clamp(2.0 * reliefM, 4.0 * avgStepM, 4500.0);
+    const bool resolveFrontFacets = (4.0 * avgStepM <= 4500.0);
+    const double canyonSpacingM = resolveFrontFacets
+        ? std::clamp(2.0 * reliefM, 4.0 * avgStepM, 4500.0)
+        : (4.0 * avgStepM);
     double faultFootDipM = -1.0e30;
-    if (isFaultFront) {
+    if (isFaultFront && resolveFrontFacets) {
         for (size_t i = 0; i < n; ++i) {
             if (tile.nodeWeight[i] > 0.0 && slope0[i] > 0.14)
                 faultFootDipM = std::max(faultFootDipM, geometry::dot(scratch.unitDirs[i] - tileCenter, dipAxis) * tile.planetRadiusM);
@@ -155,7 +163,7 @@ void runCascadeReliefPass(CascadeTile& tile, const CascadeBuildScratch& scratch,
                 const double strength = std::clamp(1.0 - tile.lithology[i].shares[2], 0.0, 1.0);
                 const double relH = (reliefM > 1.0) ? std::clamp((z0[i] - minZ) / reliefM, 0.0, 1.0) : 0.5;
 
-                if (isFaultFront) {
+                if (isFaultFront && resolveFrontFacets) {
                     // Fault-block range front (Talling et al. 1997; Ellis et al. 1999; Petit et al. 2009).
                     const double strikeM = geometry::dot(scratch.unitDirs[i] - tileCenter, strikeAxis) * tile.planetRadiusM;
                     const double dipM = geometry::dot(scratch.unitDirs[i] - tileCenter, dipAxis) * tile.planetRadiusM;

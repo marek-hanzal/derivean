@@ -2,10 +2,19 @@
 #include "core/service/Workers.hpp"
 #include "geometry/constant/Sphere.hpp"
 #include "geometry/fn/CubedSphere.hpp"
+#include "geometry/fn/TangentAnchor.hpp"
 #include "geomorphology/fn/CascadeBuild.hpp"
 #include "geomorphology/fn/CascadeCache.hpp"
 #include "geomorphology/fn/CascadePipeline.hpp"
 #include "geomorphology/fn/CascadeSample.hpp"
+#include "ocean/constant/SeaLevel.hpp"
+#include "planet/fn/Checkpoint.hpp"
+#include "planet/fn/Planet.hpp"
+#include "planet/fn/WorldQuery.hpp"
+#include "terrain/fn/Terrain.hpp"
+#include "terrain/type/TerrainBreakdown.hpp"
+#include "volcanism/fn/VolcanicDeposit.hpp"
+#include "volcanism/fn/VolcanicFlow.hpp"
 
 #include <cmath>
 #include <cstdlib>
@@ -435,6 +444,173 @@ void testCacheHistoryAndDeterminism() {
     require(!geomorphology::decodeRollingHistory(badHist).has_value(), "corrupted rolling history must be rejected");
 }
 
+struct SingleTileCascadeProvider final : geomorphology::CascadeSampleProvider {
+    geomorphology::CascadeTile tile;
+    uint64_t rev{1u};
+    SingleTileCascadeProvider(geomorphology::CascadeTile t, uint64_t r) : tile(std::move(t)), rev(r) {}
+    geomorphology::CascadeSurfaceSample sampleCascade(geometry::Vec3 u, double) const noexcept override {
+        return geomorphology::sampleCascadeTile(tile, u);
+    }
+    uint64_t cascadeRevision() const noexcept override { return rev; }
+};
+
+void testOceanWaterIdentityAndLiveLavaDeposit() {
+    // 1. Ocean bathymetry refinement must NEVER create phantom freshwater above seaLevel (#14 Finding 1).
+    planet::Planet oceanP = planet::evolvePlanet(1411, 0.0, grid::PlanetaryGridSpec::fromLevels(2, 2, 4));
+    const size_t n = size_t(oceanP.grid->cells);
+    oceanP.state.magmaOceanClosed = true;
+    oceanP.crust.magmaShare.assign(n, 0.0f);
+    oceanP.crust.basement.assign(n, petrology::Basement::Oceanic);
+    oceanP.lid.solidLid.assign(n, 50'000.0f);
+    oceanP.topography.elevation.assign(n, -100.0f);
+    oceanP.crust.felsic.assign(n, 0.0);
+    oceanP.crust.basalt.resize(n);
+    for (size_t i = 0; i < n; ++i) oceanP.crust.basalt[i] = 7'000.0 * oceanP.grid->area[i];
+    oceanP.crust.sediment.assign(n, 0.0);
+    oceanP.crust.basaltSediment.assign(n, 0.0);
+    oceanP.ocean.seaLevel = 0.0;
+    oceanP.ocean.surfaceWater = 1.0e18;
+    oceanP.ocean.oceanWet.assign(n, 1);
+    oceanP.ocean.oceanMask.assign(n, 1.0f);
+    oceanP.ocean.marinePoolLevel.assign(n, ocean::DryWaterLevel);
+    oceanP.ocean.seaIce.assign(n, 0.0f);
+    oceanP.hydrology.freshwaterLevel.assign(n, ocean::DryWaterLevel);
+    oceanP.hydrology.riverDischarge.assign(n, 0.0f);
+    oceanP.ice.thicknessM.assign(n, 0.0f);
+    oceanP.climate.temperature.assign(n, 286.0f);
+    oceanP.climate.precipitation.assign(n, 1.0f);
+    oceanP.landform.reset();
+
+    const geometry::Vec3 seaDir = geometry::normalized({0.72, 0.48, 0.50});
+    geomorphology::CascadeParentSource seaSrc{};
+    seaSrc.seed = 1411u;
+    seaSrc.seaLevelM = 0.0;
+    seaSrc.sampleCtx = &oceanP;
+    seaSrc.sampleFn = [](const void* ctx, geometry::Vec3 u) noexcept {
+        return planet::samplePlanetCascade(*static_cast<const planet::Planet*>(ctx), u);
+    };
+    const auto rKey = geometry::tileKeyForUnitDir(seaDir, uint8_t(geometry::RegionLevel));
+    const auto lKey = geometry::tileKeyForUnitDir(seaDir, uint8_t(geometry::LocalLevel));
+    const auto sKey = geometry::tileKeyForUnitDir(seaDir, uint8_t(geometry::SiteLevel));
+    const auto rTile = geomorphology::buildCascadeRegionTile(rKey, seaSrc);
+    const auto lTile = geomorphology::buildCascadeChildTile(lKey, rTile);
+    const auto sTile = geomorphology::buildCascadeChildTile(sKey, lTile);
+    require(geomorphology::cascadeConservationError(rTile) < 1e-12
+            && geomorphology::cascadeConservationError(lTile) < 1e-12
+            && geomorphology::cascadeConservationError(sTile) < 1e-12,
+            "ocean bathymetry cascade tiles must conserve liquid and solid mass < 1e-12");
+
+    SingleTileCascadeProvider seaProv{sTile, 1u};
+    bool sawRefinedUpward = false;
+    const uint32_t st = sTile.stride();
+    for (int gz = int(sTile.apron) + 2; gz <= int(sTile.apron + sTile.intervals) - 2; gz += 3) {
+        for (int gx = int(sTile.apron) + 2; gx <= int(sTile.apron + sTile.intervals) - 2; gx += 3) {
+            const geometry::Vec3 u = geometry::tileGridNodeUnit(sKey, gx - int(sTile.apron), gz - int(sTile.apron), int(sTile.intervals));
+            const auto col = planet::samplePlanetTerrain(oceanP, u, nullptr, 0.0, &seaProv);
+            if (col.ground > -99.5) sawRefinedUpward = true;
+            require(col.freshwaterLevel == ocean::DryWaterLevel && col.riverLevel == ocean::DryWaterLevel,
+                    "refined ocean seabed must NEVER produce freshwater or river surface above ocean");
+            require(std::abs(terrain::waterSurface(col) - 0.0) < 1e-9 && std::abs(terrain::marineSurface(col) - 0.0) < 1e-9,
+                    "refined ocean seabed water surface must remain strictly marine at seaLevel=0 m");
+        }
+    }
+    require(sawRefinedUpward, "ocean basalt seabed test must include upward-refined bathymetry nodes");
+
+    // 2. Ready pre-deposit cascade tile must NEVER erase live 2.5 m lava deposit (#14 Finding 2).
+    planet::Planet landP = oceanP;
+    landP.crust.basement.assign(n, petrology::Basement::Craton);
+    landP.topography.elevation.assign(n, 350.0f);
+    for (size_t i = 0; i < n; ++i) landP.crust.felsic[i] = 28'000.0 * landP.grid->area[i];
+    landP.ocean.surfaceWater = 0.0;
+    landP.ocean.oceanWet.assign(n, 0);
+    landP.ocean.oceanMask.assign(n, 0.0f);
+
+    geomorphology::CascadeParentSource landSrc{};
+    landSrc.seed = 1412u;
+    landSrc.seaLevelM = 0.0;
+    landSrc.sampleCtx = &landP;
+    landSrc.sampleFn = [](const void* ctx, geometry::Vec3 u) noexcept {
+        return planet::samplePlanetCascade(*static_cast<const planet::Planet*>(ctx), u);
+    };
+    const auto lr = geomorphology::buildCascadeRegionTile(rKey, landSrc);
+    const auto ll = geomorphology::buildCascadeChildTile(lKey, lr);
+    const auto ls = geomorphology::buildCascadeChildTile(sKey, ll);
+    SingleTileCascadeProvider preDepositProv{ls, 1u};
+    const auto colBefore = planet::samplePlanetTerrain(landP, seaDir, nullptr, 0.0, &preDepositProv);
+
+    // Paint a 2.5 m cooled basalt deposit around seaDir while preDepositProv still holds the pre-deposit tile.
+    auto depSnap = std::make_shared<volcanism::VolcanicDepositSnapshot>();
+    depSnap->revision = 1u;
+    auto depReg = std::make_shared<volcanism::VolcanicDepositRegion>();
+    depReg->anchor = geometry::anchorAt(seaDir, geometry::PlanetRadius);
+    for (int dz = -2; dz <= 2; ++dz) {
+        for (int dx = -2; dx <= 2; ++dx) {
+            const uint32_t cell = uint32_t((volcanism::VolcanicFlowHalfCells + dz) * volcanism::VolcanicFlowSide
+                                         + (volcanism::VolcanicFlowHalfCells + dx));
+            auto& c = volcanism::editVolcanicDepositCell(*depReg, cell);
+            c.lavaM = 2.5f;
+            c.surfaceMaterial = material::Material::Basalt;
+            c.lavaMaterial = material::Material::Basalt;
+            c.ambientKelvin = 288.0f;
+        }
+    }
+    depSnap->regions.push_back(depReg);
+    landP.volcanicDeposits = depSnap;
+
+    terrain::TerrainBreakdown bd{};
+    const auto colAfter = planet::samplePlanetTerrain(landP, seaDir, nullptr, 0.0, &preDepositProv, &bd);
+    require(std::abs((colAfter.ground - colBefore.ground) - 2.5) < 1e-6,
+            "live 2.5 m lava deposit must raise column.ground by 2.5 m on top of a ready pre-deposit cascade tile");
+    require(std::abs(bd.volcanicDepositOffsetM - 2.5) < 1e-6,
+            "TerrainBreakdown must report exact 2.5 m volcanicDepositOffsetM");
+    require(terrain::solidAt(colAfter, seaDir, colBefore.ground + 2.40) == material::Material::Basalt
+            && terrain::solidAt(colAfter, seaDir, colBefore.ground + 2.60) == material::Material::Air,
+            "solidAt must expose the 2.5 m cooled basalt deposit above the ready cascade bed");
+
+    // Rebuilding the cascade tile AFTER the deposit exists must NOT double-count the 2.5 m deposit.
+    const auto lr2 = geomorphology::buildCascadeRegionTile(rKey, landSrc);
+    const auto ll2 = geomorphology::buildCascadeChildTile(lKey, lr2);
+    const auto ls2 = geomorphology::buildCascadeChildTile(sKey, ll2);
+    SingleTileCascadeProvider postDepositProv{ls2, 2u};
+    const auto colRebuilt = planet::samplePlanetTerrain(landP, seaDir, nullptr, 0.0, &postDepositProv);
+    require(std::abs(colRebuilt.ground - colAfter.ground) < 1e-6,
+            "rebuilding cascade tile with existing live volcanic deposit must not double-count deposit height");
+}
+
+void testPlanetRollingHistoryWiringAndCheckpoint() {
+    // 3. RollingHistoryWindow must record committed steps on Planet, round-trip in Checkpoint v37,
+    //    and propagate into CascadeBuild (#14 Finding 4).
+    const auto spec = grid::PlanetaryGridSpec::fromLevels(2, 2, 4);
+    planet::Planet evolved = planet::evolvePlanet(1413, 3.0e6, spec);
+    require(!evolved.rollingHistory.empty(), "evolved Planet must record committed steps in rollingHistory");
+    const auto* latest = geomorphology::rollingHistoryLatest(evolved.rollingHistory);
+    require(latest != nullptr && latest->dtYears > 0.0
+            && latest->upliftM.size() == size_t(evolved.grid->cells)
+            && latest->divergence.size() == size_t(evolved.grid->cells)
+            && latest->precipMYr.size() == size_t(evolved.grid->cells),
+            "committed RollingHistoryStep must record per-cell uplift, divergence, and precipitation");
+
+    const std::vector<uint8_t> ckpt = planet::serializePlanet(evolved);
+    const auto loaded = planet::deserializePlanet(ckpt);
+    require(loaded.has_value() && loaded->rollingHistory == evolved.rollingHistory,
+            "Planet RollingHistoryWindow must round-trip bit-identically through Checkpoint");
+
+    geomorphology::CascadeParentSource src{};
+    src.seed = evolved.seed;
+    src.seaLevelM = evolved.ocean.seaLevel;
+    src.ageYears = evolved.time;
+    src.sampleCtx = &evolved;
+    src.sampleFn = [](const void* ctx, geometry::Vec3 u) noexcept {
+        return planet::samplePlanetCascade(*static_cast<const planet::Planet*>(ctx), u);
+    };
+    src.rollingHistory = planet::planetRollingHistory(evolved);
+    const geometry::Vec3 dir = geometry::normalized({0.6, 0.5, 0.62});
+    const auto reg = geomorphology::buildCascadeRegionTile(geometry::tileKeyForUnitDir(dir, uint8_t(geometry::RegionLevel)), src);
+    const auto loc = geomorphology::buildCascadeChildTile(geometry::tileKeyForUnitDir(dir, uint8_t(geometry::LocalLevel)), reg);
+    require(reg.historyStepCount == evolved.rollingHistory.count && loc.historyStepCount == evolved.rollingHistory.count,
+            "CascadeBuild must consume and propagate Planet RollingHistoryWindow metadata across tiers");
+}
+
 } // namespace
 
 void testCascadeContracts() {
@@ -444,4 +620,6 @@ void testCascadeContracts() {
     testCascadePipelineContracts();
     testZeroDriftConservation();
     testCacheHistoryAndDeterminism();
+    testOceanWaterIdentityAndLiveLavaDeposit();
+    testPlanetRollingHistoryWiringAndCheckpoint();
 }

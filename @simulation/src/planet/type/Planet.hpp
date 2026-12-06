@@ -1,6 +1,7 @@
 #pragma once
 
 #include "carbon/type/CarbonState.hpp"
+#include "geomorphology/type/RollingHistory.hpp"
 #include "glaciology/type/IceState.hpp"
 #include "grid/type/IcoGrid.hpp"
 #include "grid/type/PlanetaryGrids.hpp"
@@ -76,6 +77,7 @@ struct Planet {
     EventLedger events;
     PlanetLedger ledger;
     PlanetaryState state;
+    geomorphology::RollingHistoryWindow rollingHistory{};
     radiation::RadiativeBenchmarkOverride radiativeBenchmark{};
 
     // Remaining W4 opaque refinement snapshots.

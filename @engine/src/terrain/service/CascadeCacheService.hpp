@@ -64,6 +64,14 @@ struct CascadeCacheStats {
     uint64_t cascadeRevision{};
 };
 
+struct CascadePublicationEvent {
+    uint64_t revision{};
+    geometry::TileKey key{};
+    geometry::Vec3 centerDir{};
+    double chordRadiusM{};
+    bool fullReset{false};
+};
+
 // Manages priority P-core landing builds, background E-core precomputation (`QOS_CLASS_BACKGROUND` on macOS,
 // `THREAD_PRIORITY_LOWEST` on Windows), compressed atomic disk caching, LRU eviction, instant teleport
 // reprioritization, and concurrent shared-lock `CascadeSampleProvider` reads for the cubed-sphere cascade.
@@ -101,6 +109,11 @@ public:
     [[nodiscard]] uint64_t cascadeRevision() const noexcept override {
         return cascadeRevision_.load(std::memory_order_acquire);
     }
+
+    // Returns all tile publication/eviction events with revision > `afterRevision`, updates
+    // `latestRevisionOut`, and sets `overflowedOut` if a global reset or ring overflow occurred.
+    std::vector<CascadePublicationEvent> publishedSince(
+        uint64_t afterRevision, uint64_t& latestRevisionOut, bool& overflowedOut) const;
 
     [[nodiscard]] bool hasReadyTile(geometry::Vec3 unitDir,
                                     geomorphology::CascadeTier tier) const noexcept;
@@ -181,6 +194,8 @@ private:
     uint64_t totalDiskBytes_{0};
     std::vector<uint64_t> pinnedKeys_;
     std::deque<BackgroundJob> pendingJobs_;
+    std::deque<CascadePublicationEvent> publishedEvents_;
+    uint64_t oldestDroppedEventRevision_{0};
 
     std::atomic<uint64_t> memoryHits_{0};
     std::atomic<uint64_t> diskHits_{0};

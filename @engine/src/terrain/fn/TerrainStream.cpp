@@ -1,5 +1,7 @@
-// Cohesive asynchronous voxel column planning, publication and localized refresh (about 270 lines).
+// Cohesive asynchronous voxel column planning, publication and localized refresh (about 300 lines).
 #include "terrain/type/TerrainStream.hpp"
+#include "geometry/fn/CubedSphere.hpp"
+#include "geomorphology/fn/CascadeSample.hpp"
 #include "nature/service/Nature.hpp"
 #include "particles/type/VoxelContact.hpp"
 #include "planet/fn/WorldQuery.hpp"
@@ -52,6 +54,13 @@ void commit(TerrainStream& stream, VoxelWorld& world, ColumnResult&& result) {
         stream.planned = false;
         return;
     }
+    if (result.cascadeRevision < state.cascadeRevision) {
+        // Reject stale completed jobs that sampled an older cascade tile view for this column.
+        state.dirty = true;
+        stream.planned = false;
+        return;
+    }
+    state.cascadeRevision = std::max(state.cascadeRevision, result.cascadeRevision);
     if (state.dirty) stream.planned = false;
     for (ColumnChunk& chunk : result.chunks) {
         ChunkVoxels& voxels = chunk.voxels;
@@ -96,9 +105,11 @@ void submit(TerrainStream& stream, Nature& nature, const geometry::TangentAnchor
     }
     if (refresh) request.refreshLevels = state.levels;
     request.cascade = nature.sphere.cascade;
+    request.cascadeRevision = nature.sphere.cascade ? nature.sphere.cascade->cascadeRevision() : 0u;
     if (surface) state.dirty = false;
     state.refreshing = refresh;
     state.requestedEditRevision = state.editRevision;
+    state.requestedCascadeRevision = request.cascadeRevision;
     state.ticket = request.ticket;
     ++stream.flying;
     nature.crew->submit([planet = nature.planetSnapshot, box = stream.finished, request = std::move(request)] {
@@ -143,8 +154,8 @@ void order(TerrainStream& stream, Nature& nature, const geometry::TangentAnchor&
         if (item.refresh) {
             if (found == stream.columns.end() || !found->second.dirty || found->second.ticket) continue;
         } else {
-            if (found != stream.columns.end()) continue;
-            found = stream.columns.try_emplace(item.column).first;
+            if (found != stream.columns.end() && (found->second.resolved || found->second.ticket)) continue;
+            if (found == stream.columns.end()) found = stream.columns.try_emplace(item.column).first;
         }
         StreamColumn& state = found->second;
         // Reuse ground already computed in plan() instead of re-sampling terrain a second time.
@@ -198,7 +209,9 @@ void plan(TerrainStream& stream, Nature& nature, const geometry::TangentAnchor& 
             const double ground = groundAtColumn(nature.sphere, anchor, column, hint);
             if (feet[1] - ground > LoadHeight) continue;
             ++stream.missing;
-            if (found == stream.columns.end()) wanted.push_back({dx * dx + dz * dz, {column, float(ground)}});
+            if (found == stream.columns.end() || (!found->second.resolved && !found->second.ticket)) {
+                wanted.push_back({dx * dx + dz * dz, {column, float(ground)}});
+            }
         }
     stream.backlog.clear();
     if (speed > StreamSpeed) return;
@@ -257,6 +270,42 @@ void invalidateTerrain(TerrainStream& stream, std::span<const TerrainRegion> reg
         })) continue;
         column.dirty = true;
         stream.planned = false;
+    }
+}
+
+void invalidateTerrainForCascadeTiles(TerrainStream& stream, const geometry::TangentAnchor& anchor,
+                                      std::span<const geometry::TileKey> tileKeys,
+                                      uint64_t newCascadeRevision, bool fullReset) {
+    if (!fullReset && tileKeys.empty()) return;
+    for (auto& [key, column] : stream.columns) {
+        bool hit = fullReset;
+        if (!hit) {
+            const double xMin = double(key.x) * ChunkMeters - double(VoxelSize);
+            const double xMax = double(key.x + 1) * ChunkMeters + double(VoxelSize);
+            const double zMin = double(key.z) * ChunkMeters - double(VoxelSize);
+            const double zMax = double(key.z + 1) * ChunkMeters + double(VoxelSize);
+            const double xMid = 0.5 * (xMin + xMax);
+            const double zMid = 0.5 * (zMin + zMax);
+            const std::array<std::pair<double, double>, 5> pts{{
+                {xMid, zMid}, {xMin, zMin}, {xMax, zMin}, {xMin, zMax}, {xMax, zMax},
+            }};
+            for (const auto& [lx, lz] : pts) {
+                const geometry::Vec3 u = geometry::normalized(
+                    anchor.up * anchor.radius + anchor.east * lx + anchor.south * lz);
+                for (const geometry::TileKey tk : tileKeys) {
+                    if (geometry::isValidTileKey(tk) && geometry::tileKeyForUnitDir(u, tk.level) == tk) {
+                        hit = true;
+                        break;
+                    }
+                }
+                if (hit) break;
+            }
+        }
+        if (hit) {
+            column.dirty = true;
+            column.cascadeRevision = std::max(column.cascadeRevision, newCascadeRevision);
+            stream.planned = false;
+        }
     }
 }
 

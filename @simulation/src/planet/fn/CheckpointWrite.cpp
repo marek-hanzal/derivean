@@ -5,6 +5,7 @@
 #include "planet/fn/WorldSnapshot.hpp"
 
 #include "core/fn/ByteCodec.hpp"
+#include "geomorphology/fn/CascadeCache.hpp"
 #include "landform/type/Landform.hpp"
 #include "channels/type/Channels.hpp"
 #include "channels/type/RiverWater.hpp"
@@ -202,6 +203,7 @@ std::vector<uint8_t> serializePlanet(const Planet& p, uint32_t physicsModelVersi
     writeIceState(w, p.ice);
     writeStructuralFabric(w, p.tectonics.fabric);
     writeVolcanicDeposits(w, p.volcanicDeposits);
+    w.vecPod(geomorphology::encodeRollingHistory(p.rollingHistory));
 
     const uint32_t crc = core::crc32Bytes(w.buf);
     const std::vector<uint8_t> compressed = core::compressBlock(w.buf);

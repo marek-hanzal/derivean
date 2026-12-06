@@ -42,35 +42,7 @@ struct PlanetCascadeSource final : geomorphology::CascadeParentSource {
 geomorphology::CascadeSurfaceSample samplePlanetForCascade(const void* ctx, geometry::Vec3 unitDir) noexcept {
     const auto* planet = static_cast<const planet::Planet*>(ctx);
     if (!planet) return {};
-    const terrain::TerrainColumn col = planet::samplePlanetTerrain(*planet, unitDir, nullptr, 0.0, nullptr);
-    geomorphology::CascadeSurfaceSample out{};
-    out.elevationM = col.ground;
-    const bool hasVolc = (col.volcanicDeposit.lavaM + col.volcanicDeposit.pyroclastM) > 0.0;
-    const bool molten = col.geologicalLavaM > 0.0 || col.basement == petrology::Basement::Primordial;
-    out.iceThicknessM = (!molten && col.iceThicknessM > 0.0) ? col.iceThicknessM : 0.0;
-    out.sedimentM = (!molten && !hasVolc && col.sedimentCoverM > 0.0) ? col.sedimentCoverM : 0.0;
-    out.bedrockM = out.elevationM - out.sedimentM - out.iceThicknessM;
-    const double wSurf = terrain::waterSurface(col);
-    out.waterDepthM = (wSurf > col.ground && wSurf > ocean::DryWaterLevel * 0.5) ? (wSurf - col.ground) : 0.0;
-    out.riverDischargeM3Yr = std::max(0.0, col.riverDischarge);
-    out.slope = std::max(0.0, col.slope);
-    out.seaLevelM = col.seaLevel;
-
-    double felsic = std::max(0.0, col.felsicM);
-    double mafic = std::max(0.0, col.basaltM + col.geologicalLavaM + col.volcanicDeposit.lavaM);
-    double sed = std::max(0.0, col.sedimentCoverM * 40.0);
-    double meta = 0.0;
-    if (col.basement == petrology::Basement::Orogen) {
-        meta = 0.65 * felsic;
-        felsic *= 0.35;
-    }
-    const double sum = felsic + mafic + sed + meta;
-    if (sum > 1.0e-9) {
-        const double inv = 1.0 / sum;
-        out.lithology.shares = {felsic * inv, mafic * inv, sed * inv, meta * inv};
-    }
-    out.valid = true;
-    return out;
+    return planet::samplePlanetCascade(*planet, unitDir);
 }
 
 std::shared_ptr<const geomorphology::CascadeParentSource> makeCascadeParentSource(const Nature& nature) {
@@ -87,6 +59,7 @@ std::shared_ptr<const geomorphology::CascadeParentSource> makeCascadeParentSourc
     src->ageYears = snap.metadata.committedGeologyTimeYears;
     src->sampleCtx = src->planet.get();
     src->sampleFn = &samplePlanetForCascade;
+    src->rollingHistory = planet::planetRollingHistory(*src->planet);
     if (snap.riverCrossings) {
         src->riverCrossings.reserve(snap.riverCrossings->size());
         for (const planet::RiverCrossingContract& rc : *snap.riverCrossings) {
@@ -1126,18 +1099,24 @@ Frame advance(Game& game, const Command& command) {
         game.lastVelY = 0.0;
     }
     if (game.cascade) {
-        const uint64_t liveRev = game.cascade->cascadeRevision();
+        uint64_t liveRev = game.cascadeRevision;
+        bool overflowed = false;
+        const std::vector<CascadePublicationEvent> events = game.cascade->publishedSince(
+            game.cascadeRevision, liveRev, overflowed);
         if (liveRev != game.cascadeRevision) {
             game.cascadeRevision = liveRev;
             const Position feetNow = game.physics.feet();
             const geometry::Vec3 playerDir = geometry::normalized(
                 game.anchor.up * game.anchor.radius + game.anchor.east * feetNow[0] + game.anchor.south * feetNow[2]);
             const auto siteTile = game.cascade->tryGetActiveTile(playerDir, geomorphology::CascadeTier::Site);
-            if (siteTile && siteTile.get() != game.lastPlayerSiteTile) {
-                game.lastPlayerSiteTile = siteTile.get();
-                const double r = double(LoadRadius) * ChunkMeters;
-                const std::array<TerrainRegion, 1> localRegion{{{feetNow[0] - r, feetNow[0] + r, feetNow[2] - r, feetNow[2] + r}}};
-                invalidateTerrain(game.stream, localRegion);
+            if (siteTile) game.lastPlayerSiteTile = siteTile.get();
+            std::vector<geometry::TileKey> publishedKeys;
+            publishedKeys.reserve(events.size());
+            for (const auto& ev : events) {
+                if (!ev.fullReset && geometry::isValidTileKey(ev.key)) publishedKeys.push_back(ev.key);
+            }
+            if (overflowed || !publishedKeys.empty()) {
+                invalidateTerrainForCascadeTiles(game.stream, game.anchor, publishedKeys, liveRev, overflowed);
             }
         }
     }

@@ -13,12 +13,16 @@ double milankovitchElaOffsetM(double ageYears) noexcept;
 double estimateGroundTemperatureK(geometry::Vec3 unitDir, double elevAboveSeaM,
                                   double ageYears) noexcept;
 
-// Active-layer freeze-thaw sorting intensity in [0, 1] for permafrost patterned ground
-// (Kessler & Werner 2003, Science 299; peaks in seasonal-thaw permafrost 256..273 K, zero under
-// thick glacier ice or warm unfrozen ground).
-double freezeThawSortingIndex(double groundTempK, double iceThicknessM) noexcept;
+// Active-layer freeze-thaw sorting intensity in [0, 1] for subaerial permafrost patterned ground
+// (Kessler & Werner 2003, Science 299; peaks in seasonal-thaw permafrost 256..273 K, strictly zero
+// under standing water (> 0.05 m), thick glacier ice (>= 5 m), arid ground, or warm unfrozen ground).
+double freezeThawSortingIndex(double groundTempK, double iceThicknessM,
+                              double waterDepthM = 0.0, double poreMoisture = 1.0) noexcept;
 
 namespace detail {
+
+void applyPeriglacialPatternedGround(CascadeTile& tile, const CascadeBuildScratch& scratch,
+                                     core::Workers* workers);
 
 // Sphere-native Milankovitch glacial & periglacial refinement pass:
 //   1. Mass-conserving snow shedding off > 40 deg headwalls onto valley glaciers (Gruber 2007).

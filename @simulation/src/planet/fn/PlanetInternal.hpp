@@ -49,6 +49,8 @@ void applySurfaceStratigraphyStep(Planet& planet, std::span<const tectonics::Sur
 
 void measureLidSpeedSummary(Planet& planet) noexcept;
 
+void recordRollingHistoryStep(Planet& committedNext, Planet& committedPrev, double dtYears);
+
 void settlePlanetStandingWater(Planet& planet, profile::StepProfile* prof, core::Workers* workers,
                                bool fastDrawdown);
 

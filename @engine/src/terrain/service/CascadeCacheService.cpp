@@ -238,6 +238,21 @@ CascadeCacheStats CascadeCacheService::stats() const {
     };
 }
 
+std::vector<CascadePublicationEvent> CascadeCacheService::publishedSince(
+    uint64_t afterRevision, uint64_t& latestRevisionOut, bool& overflowedOut) const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    latestRevisionOut = cascadeRevision_.load(std::memory_order_acquire);
+    overflowedOut = (afterRevision < oldestDroppedEventRevision_);
+    std::vector<CascadePublicationEvent> out;
+    for (const auto& ev : publishedEvents_) {
+        if (ev.revision > afterRevision) {
+            if (ev.fullReset) overflowedOut = true;
+            out.push_back(ev);
+        }
+    }
+    return out;
+}
+
 std::shared_ptr<const geomorphology::CascadeTile> CascadeCacheService::resolveTile(
     geometry::TileKey key, const geomorphology::CascadeParentSource& source,
     const geomorphology::CascadeTile* parentTile, core::Workers* workers,
@@ -297,7 +312,9 @@ void CascadeCacheService::activateIdentityLocked(
             activeTiles_[id.packedKey] = entry.tile;
         }
     }
-    cascadeRevision_.fetch_add(1u, std::memory_order_release);
+    const uint64_t rev = cascadeRevision_.fetch_add(1u, std::memory_order_release) + 1u;
+    publishedEvents_.clear();
+    publishedEvents_.push_back(CascadePublicationEvent{rev, {}, {}, 0.0, true});
 }
 
 void CascadeCacheService::storeMemory(const CacheId& id, std::shared_ptr<const geomorphology::CascadeTile> tile) {
@@ -315,23 +332,39 @@ void CascadeCacheService::storeMemory(const CacheId& id, std::shared_ptr<const g
         evicted.push_back(oldest->first);
         memoryCache_.erase(oldest);
     }
-    std::unique_lock<std::shared_mutex> rlock(readMutex_);
-    bool activeChanged = false;
-    for (const CacheId& ev : evicted) {
-        if (activeIdentitySet_ && ev.seed == activeSeed_ && ev.revision == activeSnapshotRevision_
-            && ev.physicsVersion == activePhysicsVersion_) {
-            if (activeTiles_.erase(ev.packedKey) > 0u) activeChanged = true;
+    std::vector<geometry::TileKey> changedKeys;
+    {
+        std::unique_lock<std::shared_mutex> rlock(readMutex_);
+        for (const CacheId& ev : evicted) {
+            if (activeIdentitySet_ && ev.seed == activeSeed_ && ev.revision == activeSnapshotRevision_
+                && ev.physicsVersion == activePhysicsVersion_) {
+                if (activeTiles_.erase(ev.packedKey) > 0u) {
+                    changedKeys.push_back(geometry::unpackTileKey(ev.packedKey));
+                }
+            }
+        }
+        if (activeIdentitySet_ && id.seed == activeSeed_ && id.revision == activeSnapshotRevision_
+            && id.physicsVersion == activePhysicsVersion_) {
+            auto it = activeTiles_.find(id.packedKey);
+            if (it == activeTiles_.end() || it->second.get() != tile.get()) {
+                changedKeys.push_back(tile->key);
+                activeTiles_[id.packedKey] = std::move(tile);
+            }
         }
     }
-    if (activeIdentitySet_ && id.seed == activeSeed_ && id.revision == activeSnapshotRevision_
-        && id.physicsVersion == activePhysicsVersion_) {
-        auto it = activeTiles_.find(id.packedKey);
-        if (it == activeTiles_.end() || it->second.get() != tile.get()) {
-            activeTiles_[id.packedKey] = std::move(tile);
-            activeChanged = true;
+    if (!changedKeys.empty()) {
+        const uint64_t rev = cascadeRevision_.fetch_add(1u, std::memory_order_release) + 1u;
+        constexpr size_t MaxPublishedEvents = 512u;
+        for (const geometry::TileKey k : changedKeys) {
+            if (!geometry::isValidTileKey(k)) continue;
+            publishedEvents_.push_back(CascadePublicationEvent{
+                rev, k, geometry::tileCenterUnit(k), geometry::tileChordRadiusM(k), false});
+            while (publishedEvents_.size() > MaxPublishedEvents) {
+                oldestDroppedEventRevision_ = std::max(oldestDroppedEventRevision_, publishedEvents_.front().revision);
+                publishedEvents_.pop_front();
+            }
         }
     }
-    if (activeChanged) cascadeRevision_.fetch_add(1u, std::memory_order_release);
 }
 
 void CascadeCacheService::persistDisk(const geomorphology::CascadeTile& tile) {

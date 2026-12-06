@@ -40,11 +40,12 @@ struct DetachedVecPair {
 };
 
 void copyPlanetParallel(Planet& dst, Planet& src, core::Workers* workers) {
+    struct RollGuard {
+        geomorphology::RollingHistoryWindow& ref; geomorphology::RollingHistoryWindow saved;
+        explicit RollGuard(geomorphology::RollingHistoryWindow& r) noexcept : ref(r), saved(std::move(r)) {}
+        ~RollGuard() noexcept { ref = std::move(saved); }
+    } rollGuard(src.rollingHistory);
     if (!workers || src.tectonics.fabric.cells.size() < 2048) { dst = src; return; }
-    // RAII-detach the largest trivially-copyable flat buffers (preserving dst capacities).
-    // Perform ALL heap allocations (vector resizes + remaining Planet::operator= including
-    // non-trivial SlabPath underthrust vectors) on the calling thread BEFORE entering noexcept
-    // worker slots so OOM throws std::bad_alloc cleanly to WorldLoader instead of std::terminate.
     DetachedVecPair fabCells(src.tectonics.fabric.cells, dst.tectonics.fabric.cells);
     DetachedVecPair slabBas(src.tectonics.slabBasalt, dst.tectonics.slabBasalt);
     DetachedVecPair slabPull(src.tectonics.slabPullMass, dst.tectonics.slabPullMass);
@@ -74,18 +75,13 @@ void copyPlanetParallel(Planet& dst, Planet& src, core::Workers* workers) {
                 const size_t s = size_t(task);
                 memcpySlice(fabCells.dst, fabCells.src, (nFab * s) / FabSlices, (nFab * (s + 1)) / FabSlices);
             } else if (task == FabSlices) {
-                memcpyFull(slabBas.dst, slabBas.src);
-                memcpyFull(slabPull.dst, slabPull.src);
-                memcpyFull(slabTherm.dst, slabTherm.src);
-                memcpyFull(slabWat.dst, slabWat.src);
+                memcpyFull(slabBas.dst, slabBas.src); memcpyFull(slabPull.dst, slabPull.src);
+                memcpyFull(slabTherm.dst, slabTherm.src); memcpyFull(slabWat.dst, slabWat.src);
             } else if (task == FabSlices + 1) {
-                memcpyFull(magma.dst, magma.src);
-                memcpyFull(altered.dst, altered.src);
+                memcpyFull(magma.dst, magma.src); memcpyFull(altered.dst, altered.src);
             } else {
-                memcpyFull(faults.dst, faults.src);
-                memcpyFull(edges.dst, edges.src);
-                memcpyFull(faultOff.dst, faultOff.src);
-                memcpyFull(faultIdx.dst, faultIdx.src);
+                memcpyFull(faults.dst, faults.src); memcpyFull(edges.dst, edges.src);
+                memcpyFull(faultOff.dst, faultOff.src); memcpyFull(faultIdx.dst, faultIdx.src);
             }
         }
     }, 1);
@@ -235,6 +231,7 @@ GeologyStepStatus commitTransactionalStep(Planet& committed, double requestedDtY
         lastRheoErr = out.rheologyForceError; lastFlexRes = out.flexureResidual; lastHydroM = out.hydroCoupledDeltaM;
         if (out.ok) {
             buffers.trial.lastGeologyStatus = {true, GeologyFailureReason::None, attemptDt, attemptDt, attempt, lastRheoErr, lastFlexRes, out.crustSubsteps, lastHydroM};
+            recordRollingHistoryStep(buffers.trial, committed, attemptDt);
             std::swap(committed, buffers.trial);
             return committed.lastGeologyStatus;
         }
