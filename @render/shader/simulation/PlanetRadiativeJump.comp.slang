@@ -5,6 +5,7 @@ struct PlanetCellState {
     float4 thermalAndRates;
     float4 substrateAndMaterial;
     float4 radiativeBudget;
+    float4 doubleSingleLow;
 };
 
 struct RadiativeJumpUniforms {
@@ -38,8 +39,11 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
     const GpuMaterialParameters material = materialTable[thermoMaterialIndex];
 
     const float fluidDepthMeters = max(cellState.depthAndMomentum.x, 1.0e-3);
-    const float initialEnthalpy = cellState.thermalAndRates.x;
-    const float initialSpecificEnthalpy = initialEnthalpy / fluidDepthMeters;
+    float enthalpyHigh = cellState.thermalAndRates.x;
+    float enthalpyLow = cellState.doubleSingleLow.x;
+    float radiatedHigh = cellState.radiativeBudget.x;
+    float radiatedLow = cellState.doubleSingleLow.y;
+    const float initialSpecificEnthalpy = (enthalpyHigh + enthalpyLow) / fluidDepthMeters;
     const float spaceTemperature = max(uniforms.spaceBackgroundTemperatureKelvin, 0.1);
     const float maximumSpecificEnthalpy = computeMaximumSpecificEnthalpyEquivalentKelvin(material);
 
@@ -52,22 +56,18 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
     );
 
     const float minimumEnthalpy = fluidDepthMeters * spaceTemperature;
-    float radiativeResidual = cellState.radiativeBudget.w;
-    float cooledEnthalpy = initialEnthalpy;
-    float appliedRadiatedEnthalpy = 0.0;
-    applyCompensatedRadiativeCooling(
-        initialEnthalpy,
+    applyDoubleSingleRadiativeCooling(
+        enthalpyHigh,
+        enthalpyLow,
+        radiatedHigh,
+        radiatedLow,
         minimumEnthalpy,
-        cellState.radiativeBudget.x,
-        fluidDepthMeters * specificEnthalpyDrop,
-        radiativeResidual,
-        cooledEnthalpy,
-        appliedRadiatedEnthalpy
+        fluidDepthMeters * specificEnthalpyDrop
     );
 
     // Mandatory Equilibration pass: derive true T, solidFraction, and material phase from conserved enthalpy.
     const float updatedSpecificEnthalpy = clamp(
-        cooledEnthalpy / fluidDepthMeters,
+        (enthalpyHigh + enthalpyLow) / fluidDepthMeters,
         spaceTemperature,
         maximumSpecificEnthalpy
     );
@@ -96,13 +96,15 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
     if (isRheologicallyLocked) {
         cellState.depthAndMomentum.yzw = float3(0.0, 0.0, 0.0);
     }
-    cellState.thermalAndRates.x = cooledEnthalpy;
+    cellState.thermalAndRates.x = enthalpyHigh;
     cellState.thermalAndRates.y = updatedTemperature;
     cellState.thermalAndRates.w = instantaneousCoolingRate;
     cellState.substrateAndMaterial.y = updatedSolidFraction;
     cellState.substrateAndMaterial.z = float(updatedMaterialIndex);
-    cellState.radiativeBudget.x += appliedRadiatedEnthalpy;
+    cellState.radiativeBudget.x = radiatedHigh;
     cellState.radiativeBudget.y = outgoingFlux;
-    cellState.radiativeBudget.w = radiativeResidual;
+    cellState.radiativeBudget.w = 0.0;
+    cellState.doubleSingleLow.x = enthalpyLow;
+    cellState.doubleSingleLow.y = radiatedLow;
     planetCellStates[cellIndex] = cellState;
 }

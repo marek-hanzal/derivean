@@ -237,6 +237,7 @@ void preparePendingSurfaceTransition(
         cachedTarget != persistence.surfaceRegionCache.end()) {
         persistence.replayState = PendingSurfaceReplayState{};
         cachedTarget->lastUsedSequenceNumber = ++persistence.cacheAccessSequenceCounter;
+        worldState.surfaceAnchor = cachedTarget->surfaceAnchor;
         resources.domainShiftRemainderEastMeters = cachedTarget->domainShiftRemainderEastMeters;
         resources.domainShiftRemainderNorthMeters = cachedTarget->domainShiftRemainderNorthMeters;
         uploadActiveSurfaceStatesBlocking(resources, cachedTarget->surfaceCellStates);
@@ -246,7 +247,7 @@ void preparePendingSurfaceTransition(
                 findVisitedRegionHistory(persistence, transition.targetAnchor, planetRadius)) {
             persistence.activeRegionHistory = *targetHistory;
         } else {
-            persistence.activeRegionHistory.currentAnchor = transition.targetAnchor;
+            persistence.activeRegionHistory.currentAnchor = cachedTarget->surfaceAnchor;
         }
         queueOrCompleteSurfaceReplay(resources, persistence, worldState, cachedTarget->savedCompletedStepCount, executedStepCount, {});
         return;
@@ -257,6 +258,7 @@ void preparePendingSurfaceTransition(
             findVisitedRegionHistory(persistence, transition.targetAnchor, planetRadius)) {
         persistence.replayState = PendingSurfaceReplayState{};
         persistence.activeRegionHistory = *evictedHistory;
+        worldState.surfaceAnchor = evictedHistory->currentAnchor;
         resources.domainShiftRemainderEastMeters.fill(0.0);
         resources.domainShiftRemainderNorthMeters.fill(0.0);
 

@@ -19,6 +19,10 @@ struct CouplingUniforms {
     float relativeOffsetEastCoarseCells;
     float relativeOffsetNorthCoarseCells;
     float reservedPadding2;
+    uint ringMinimumEastIndex;
+    uint ringMaximumEastIndex;
+    uint ringMinimumNorthIndex;
+    uint ringMaximumNorthIndex;
 };
 
 #ifdef DERIVEAN_DXIL
@@ -146,19 +150,67 @@ void csMain(
 
                 const uint fineFlatIndex = computeFlatCellIndex(fineDomain, eastIndex, northIndex);
                 SurfaceCellState fineState = surfaceStates[fineFlatIndex];
-                // Gate cross-resolution mass/enthalpy halo transfer by mobile liquid fraction (#77):
-                // rheologically locked solid crust (solidFraction >= 0.60) has zero physical mass flux
-                // and must not creep across AMR boundaries during live steps.
+                // Gate cross-resolution mass/enthalpy halo transfer by mobile fraction AND exposed exterior
+                // reflux-ring eligibility + capacity (#77, Berger & Colella 1989 §3):
+                // a molten fine interior surrounded by a frozen exterior coarse ring cannot create mass or
+                // enthalpy that the exposed reflux ring is unable to supply.
                 const float fineMobileFraction = computeMobileLiquidFraction(fineState.enthalpyAndRates.w);
                 const float coarseMobileFraction = computeMobileLiquidFraction(coarseSolidFraction);
-                const float blendFactor = baseBlendFactor * min(fineMobileFraction, coarseMobileFraction);
+                const float minimumCoarseDepth = max(1.0e-3, uniforms.coarseReferenceDepthMeters * 0.2);
+
+                const uint faceCoarseEast = uint(clamp(
+                    int(floor(224.0 + uniforms.relativeOffsetEastCoarseCells + (float(eastIndex) + 0.5) * 0.125)),
+                    int(uniforms.ringMinimumEastIndex + 1u),
+                    int(uniforms.ringMaximumEastIndex - 1u)
+                ));
+                const uint faceCoarseNorth = uint(clamp(
+                    int(floor(224.0 + uniforms.relativeOffsetNorthCoarseCells + (float(northIndex) + 0.5) * 0.125)),
+                    int(uniforms.ringMinimumNorthIndex + 1u),
+                    int(uniforms.ringMaximumNorthIndex - 1u)
+                ));
+
+                float exteriorRingMobileFraction = 1.0;
+                float availableExteriorDepth = 1.0e6;
+                if (eastIndex < 16u) {
+                    const SurfaceCellState faceCell = surfaceStates[computeFlatCellIndex(coarseDomain, uniforms.ringMinimumEastIndex, faceCoarseNorth)];
+                    const float faceMobile = computeMobileLiquidFraction(faceCell.enthalpyAndRates.w);
+                    exteriorRingMobileFraction = min(exteriorRingMobileFraction, faceMobile);
+                    availableExteriorDepth = min(availableExteriorDepth, max(0.0, faceCell.depthMomentumTemperature.x - minimumCoarseDepth) * faceMobile);
+                }
+                if (eastIndex >= 496u) {
+                    const SurfaceCellState faceCell = surfaceStates[computeFlatCellIndex(coarseDomain, uniforms.ringMaximumEastIndex, faceCoarseNorth)];
+                    const float faceMobile = computeMobileLiquidFraction(faceCell.enthalpyAndRates.w);
+                    exteriorRingMobileFraction = min(exteriorRingMobileFraction, faceMobile);
+                    availableExteriorDepth = min(availableExteriorDepth, max(0.0, faceCell.depthMomentumTemperature.x - minimumCoarseDepth) * faceMobile);
+                }
+                if (northIndex < 16u) {
+                    const SurfaceCellState faceCell = surfaceStates[computeFlatCellIndex(coarseDomain, faceCoarseEast, uniforms.ringMinimumNorthIndex)];
+                    const float faceMobile = computeMobileLiquidFraction(faceCell.enthalpyAndRates.w);
+                    exteriorRingMobileFraction = min(exteriorRingMobileFraction, faceMobile);
+                    availableExteriorDepth = min(availableExteriorDepth, max(0.0, faceCell.depthMomentumTemperature.x - minimumCoarseDepth) * faceMobile);
+                }
+                if (northIndex >= 496u) {
+                    const SurfaceCellState faceCell = surfaceStates[computeFlatCellIndex(coarseDomain, faceCoarseEast, uniforms.ringMaximumNorthIndex)];
+                    const float faceMobile = computeMobileLiquidFraction(faceCell.enthalpyAndRates.w);
+                    exteriorRingMobileFraction = min(exteriorRingMobileFraction, faceMobile);
+                    availableExteriorDepth = min(availableExteriorDepth, max(0.0, faceCell.depthMomentumTemperature.x - minimumCoarseDepth) * faceMobile);
+                }
+
+                const float blendFactor =
+                    baseBlendFactor * min(fineMobileFraction, min(coarseMobileFraction, exteriorRingMobileFraction));
 
                 if (blendFactor > 0.0) {
                     const float previousDepthMeters = fineState.depthMomentumTemperature.x;
                     const float previousEnthalpy = fineState.enthalpyAndRates.x;
 
                     const float safeFineDepth = max(previousDepthMeters, 0.05);
-                    const float updatedDepthMeters = lerp(previousDepthMeters, targetFineDepthMeters, blendFactor);
+                    float updatedDepthMeters = lerp(previousDepthMeters, targetFineDepthMeters, blendFactor);
+                    // Cap fine draw so total halo inflow across 128 facing fine cells stays well within the
+                    // exterior ring cell's available mobile depth above minimumCoarseDepth.
+                    const float maxSupportedDepthIncrease = 0.25 * availableExteriorDepth;
+                    if (updatedDepthMeters > previousDepthMeters + maxSupportedDepthIncrease) {
+                        updatedDepthMeters = previousDepthMeters + maxSupportedDepthIncrease;
+                    }
                     const float updatedTemperatureKelvin = lerp(fineState.depthMomentumTemperature.w, coarseTemperatureKelvin, blendFactor);
                     const float updatedSpecificEnthalpy = lerp(previousEnthalpy / safeFineDepth, coarseSpecificEnthalpy, blendFactor);
                     const float updatedSolidFraction = lerp(fineState.enthalpyAndRates.w, coarseSolidFraction, blendFactor);

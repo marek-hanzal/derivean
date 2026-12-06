@@ -75,11 +75,13 @@ derivean::simulation::planet::PlanetDiagnostics computeGpuPlanetDiagnostics(
             const double waveSpeed = flowSpeed + std::sqrt(gravity * depth);
 
             local.totalVolumeCubicMeters += depth * area;
-            local.totalDepthEnthalpyArea += static_cast<double>(state.depthTemperatureProduct) * area;
+            local.totalDepthEnthalpyArea +=
+                (static_cast<double>(state.depthTemperatureProduct) + static_cast<double>(state.depthTemperatureProductLow)) * area;
             local.totalDepthTemperatureArea += depth * temperature * area;
             local.totalDepthSolidFractionArea += depth * std::clamp(static_cast<double>(state.solidFraction), 0.0, 1.0) * area;
             local.totalRadiatedDepthTemperatureArea +=
-                static_cast<double>(state.cumulativeRadiatedDepthTemperature) * area;
+                (static_cast<double>(state.cumulativeRadiatedDepthTemperature) +
+                 static_cast<double>(state.cumulativeRadiatedDepthTemperatureLow)) * area;
             local.totalInstantaneousRadiatedPowerWatts +=
                 static_cast<double>(state.outgoingLongwaveFluxWattsPerSquareMeter) * area;
             local.totalKineticEnergy += 0.5 * density * (momentumSquared / depth) * area;

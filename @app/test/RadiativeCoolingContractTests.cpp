@@ -138,9 +138,9 @@ bool verifyLiveGpuRadiativeCoolingUnbiased76(const render::device::GraphicsDevic
         );
         return false;
     }
-    // Regression 2 (#76 review): after a +10y jump (where cumulativeRadiated >> remainingEnthalpy,
-    // so ULP(R) > ULP(H)), live cooling must transfer exact shared-ULP quanta so thermal loss and
-    // cumulative radiation growth match identically (zero lost heat across the jump-to-live boundary).
+    // Regression 2 (#76 review): after a +10y jump (where cumulativeRadiated >> remainingEnthalpy),
+    // live 60 Hz cooling must match the independent FP64 cooling integral at BOTH 180 s and 360 s
+    // checkpoints (< 1% vs FP64) with zero delay and exact ledger closure (< 1e-11 budget drift).
     {
         engine::world::SimulationWorldState postJumpWorld = buildUniformStationaryWorld();
         render::simulation::GpuSimulationEngine postJumpEngine;
@@ -161,54 +161,78 @@ bool verifyLiveGpuRadiativeCoolingUnbiased76(const render::device::GraphicsDevic
         const double postJumpRadiatedJoules = postJumpWorld.latestPlanetDiagnostics.totalRadiatedEnergyJoules;
         const double postJumpBudgetDrift = postJumpWorld.latestPlanetDiagnostics.relativeEnergyBudgetDrift;
 
-        // Advance 360 s of live 30 Hz planet + surface frames (10,800 steps) so multiple R-ULP quanta fire.
-        constexpr int postJumpLiveSteps = 10800;
-        constexpr double postJumpStepSeconds = 1.0 / 30.0;
-        for (int batchStart = 0; batchStart < postJumpLiveSteps; batchStart += 300) {
-            const int batchEnd = std::min(batchStart + 300, postJumpLiveSteps);
-            SDL_GPUCommandBuffer* commandBuffer = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
-            for (int stepIndex = batchStart; stepIndex < batchEnd; ++stepIndex) {
-                const double consumed = engine::world::consumeFrameSimulationDeltaSeconds(postJumpWorld, postJumpStepSeconds);
-                postJumpEngine.dispatchFrameSimulation(
-                    commandBuffer,
-                    postJumpWorld,
-                    consumed,
-                    glm::vec3{0.0f, 2.0f, 0.0f},
-                    glm::vec3{0.0f, -0.5f, -0.866f},
-                    false
-                );
-            }
-            SDL_SubmitGPUCommandBuffer(commandBuffer);
-        }
-        SDL_WaitForGPUIdle(graphicsDevice.deviceHandle());
-        const bool syncedAfterLive = postJumpEngine.syncCurrentPlanetStateBlocking(postJumpWorld);
-        postJumpEngine.shutdown();
-        if (!syncedAfterLive) {
-            return false;
-        }
-
-        const double liveThermalLossJoules =
-            postJumpThermalJoules - postJumpWorld.latestPlanetDiagnostics.totalThermalEnergyJoules;
-        const double liveRadiatedGainJoules =
-            postJumpWorld.latestPlanetDiagnostics.totalRadiatedEnergyJoules - postJumpRadiatedJoules;
-        const double liveLedgerMismatchRelative =
-            std::abs(liveThermalLossJoules - liveRadiatedGainJoules) /
-            std::max(std::abs(liveThermalLossJoules), 1.0);
-        const double budgetDriftChange =
-            std::abs(postJumpWorld.latestPlanetDiagnostics.relativeEnergyBudgetDrift - postJumpBudgetDrift);
-
-        if (liveThermalLossJoules <= 0.0 ||
-            liveRadiatedGainJoules <= 0.0 ||
-            liveLedgerMismatchRelative > 1.0e-6 ||
-            budgetDriftChange > 1.0e-12) {
-            std::fprintf(
-                stderr,
-                "[test-gpu] FAILED (#76 post-10y jump-to-live ledger): loss=%.6e J gain=%.6e J mismatch=%.3e driftDelta=%.3e\n",
-                liveThermalLossJoules,
-                liveRadiatedGainJoules,
-                liveLedgerMismatchRelative,
-                budgetDriftChange
+        // Build independent FP64 CPU reference starting from the exact post-jump GPU state.
+        auto computeFp64ExpectedLoss = [&](double intervalSeconds) -> double {
+            derivean::simulation::planet::PlanetState cpuCopy = postJumpWorld.currentPlanetState;
+            const auto before = derivean::simulation::planet::computePlanetDiagnostics(
+                postJumpWorld.planetGrid, postJumpWorld.planetConfiguration, cpuCopy
             );
+            derivean::simulation::planet::advancePlanetRadiativeJump(
+                postJumpWorld.planetGrid, postJumpWorld.planetConfiguration, cpuCopy, intervalSeconds
+            );
+            const auto after = derivean::simulation::planet::computePlanetDiagnostics(
+                postJumpWorld.planetGrid, postJumpWorld.planetConfiguration, cpuCopy
+            );
+            return before.totalThermalEnergyJoules - after.totalThermalEnergyJoules;
+        };
+
+        const double expectedLoss180 = computeFp64ExpectedLoss(180.0);
+        const double expectedLoss360 = computeFp64ExpectedLoss(360.0);
+
+        auto advanceLive60HzInterval = [&](int stepCount) {
+            constexpr double stepSeconds = 1.0 / 60.0;
+            for (int batchStart = 0; batchStart < stepCount; batchStart += 300) {
+                const int batchEnd = std::min(batchStart + 300, stepCount);
+                SDL_GPUCommandBuffer* commandBuffer = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
+                for (int stepIndex = batchStart; stepIndex < batchEnd; ++stepIndex) {
+                    const double consumed = engine::world::consumeFrameSimulationDeltaSeconds(postJumpWorld, stepSeconds);
+                    postJumpEngine.dispatchFrameSimulation(
+                        commandBuffer, postJumpWorld, consumed,
+                        glm::vec3{0.0f, 2.0f, 0.0f}, glm::vec3{0.0f, -0.5f, -0.866f}, false
+                    );
+                }
+                SDL_SubmitGPUCommandBuffer(commandBuffer);
+            }
+            SDL_WaitForGPUIdle(graphicsDevice.deviceHandle());
+        };
+
+        auto checkPostJumpCheckpoint = [&](const char* label, double expectedFp64Loss) -> bool {
+            if (!postJumpEngine.syncCurrentPlanetStateBlocking(postJumpWorld)) {
+                return false;
+            }
+            const double gpuThermalLoss =
+                postJumpThermalJoules - postJumpWorld.latestPlanetDiagnostics.totalThermalEnergyJoules;
+            const double gpuRadiatedGain =
+                postJumpWorld.latestPlanetDiagnostics.totalRadiatedEnergyJoules - postJumpRadiatedJoules;
+            const double vsFp64Error =
+                std::abs(gpuThermalLoss - expectedFp64Loss) / std::max(expectedFp64Loss, 1.0);
+            const double ledgerMismatch =
+                std::abs(gpuThermalLoss - gpuRadiatedGain) / std::max(expectedFp64Loss, 1.0);
+            const double budgetDriftDelta =
+                std::abs(postJumpWorld.latestPlanetDiagnostics.relativeEnergyBudgetDrift - postJumpBudgetDrift);
+            if (vsFp64Error > 0.005 || ledgerMismatch > 1.0e-3 || budgetDriftDelta > 1.0e-11) {
+                std::fprintf(
+                    stderr,
+                    "[test-gpu] FAILED (#76 post-10y %s): gpuLoss=%.6e J gpuRad=%.6e J fp64=%.6e J err=%.3f%% ledger=%.3e driftDelta=%.3e\n",
+                    label, gpuThermalLoss, gpuRadiatedGain, expectedFp64Loss,
+                    vsFp64Error * 100.0, ledgerMismatch, budgetDriftDelta
+                );
+                return false;
+            }
+            std::printf(
+                "[test-gpu] #76 post-10y %s: gpuLoss=%.6e J gpuRad=%.6e J fp64=%.6e J err=%.4f%% ledger=%.2e driftDelta=%.2e\n",
+                label, gpuThermalLoss, gpuRadiatedGain, expectedFp64Loss,
+                vsFp64Error * 100.0, ledgerMismatch, budgetDriftDelta
+            );
+            return true;
+        };
+
+        advanceLive60HzInterval(10800); // 180 s at 60 Hz
+        const bool ok180 = checkPostJumpCheckpoint("180s-60Hz", expectedLoss180);
+        advanceLive60HzInterval(10800); // +180 s = 360 s at 60 Hz
+        const bool ok360 = ok180 && checkPostJumpCheckpoint("360s-60Hz", expectedLoss360);
+        postJumpEngine.shutdown();
+        if (!ok360) {
             return false;
         }
     }

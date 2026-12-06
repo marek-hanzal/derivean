@@ -56,55 +56,42 @@ float computeOutgoingRadiativeFluxWattsPerSquareMeter(
            (temperatureSquared * temperatureSquared - spaceSquared * spaceSquared);
 }
 
-// Applies requested radiative enthalpy loss to FP32 conservedEnthalpy AND cumulativeRadiatedEnthalpy in exact
-// IEEE-754 power-of-two quanta >= max(ULP(initialEnthalpy), ULP(cumulativeRadiated + pending)), retaining the
-// unapplied sub-quantum fraction in radiativeResidual (#76).
-// Because every transferred quantum is an exact integer multiple of both operands' ULP:
-//  1) initialEnthalpy - exactDecrement is bit-exact with zero rounding error (immune to Metal fast-math),
-//  2) cumulativeRadiated + exactDecrement is ALSO bit-exact even after multi-year jumps when R >> H,
-//  3) E_thermal + E_radiated == E_0 closes bit-for-bit across jump-to-live boundaries with zero secular bias.
-void applyCompensatedRadiativeCooling(
-    float initialEnthalpy,
+// Fast-math-safe 48-bit double-single accumulation: (hi, lo) += delta (#76).
+// Extracts an exact IEEE-754 power-of-two carry quantum = 2 * ULP(max(|hi|, |hi + sumLo|, 1.0)) so
+// `hi += carry` is strictly bit-exact with zero rounding error even under Metal fast-math, while `lo`
+// retains full FP32 sub-quantum precision without delaying thermal cooling or biasing cumulative ledgers.
+void addDoubleSingleFastMathSafe(inout float hi, inout float lo, float delta) {
+    const float sumLo = lo + delta;
+    const float peakMagnitude = max(max(abs(hi), abs(hi + sumLo)), 1.0);
+    const uint peakBits = asuint(peakMagnitude);
+    const int unbiasedExponent = int((peakBits >> 23u) & 255u) - 127;
+    // Because trunc(sumLo / q) * q stays between 0 and sumLo, |hi + carry| <= peakMagnitude,
+    // so 1 * ULP(peakMagnitude) guarantees `hi += carry` is bit-exact under fast-math.
+    const float carryQuantum = asfloat(uint(max(unbiasedExponent - 23 + 127, 1)) << 23u);
+    const float carry = trunc(sumLo / carryQuantum) * carryQuantum;
+    hi += carry;
+    lo = sumLo - carry;
+}
+
+// Applies radiative enthalpy drop symmetrically to both double-single registers:
+//   (H_hi, H_lo) -= appliedDrop,  (R_hi, R_lo) += appliedDrop
+// guaranteeing 48-bit precision for both immediate cooling and lifetime energy closure across any dt.
+void applyDoubleSingleRadiativeCooling(
+    inout float enthalpyHigh,
+    inout float enthalpyLow,
+    inout float radiatedHigh,
+    inout float radiatedLow,
     float minimumEnthalpy,
-    float cumulativeRadiatedEnthalpy,
-    float requestedRadiatedEnthalpy,
-    inout float radiativeResidual,
-    out float cooledEnthalpyOut,
-    out float appliedRadiatedEnthalpyOut
+    float requestedRadiatedEnthalpy
 ) {
-    const float pendingRadiatedEnthalpy = radiativeResidual + requestedRadiatedEnthalpy;
-    if (pendingRadiatedEnthalpy <= 0.0) {
-        cooledEnthalpyOut = initialEnthalpy;
-        appliedRadiatedEnthalpyOut = 0.0;
-        radiativeResidual = pendingRadiatedEnthalpy;
+    if (requestedRadiatedEnthalpy <= 0.0) {
         return;
     }
-
-    const float maximumAvailableRadiation = max(0.0, initialEnthalpy - minimumEnthalpy);
-    if (pendingRadiatedEnthalpy >= maximumAvailableRadiation) {
-        cooledEnthalpyOut = minimumEnthalpy;
-        appliedRadiatedEnthalpyOut = maximumAvailableRadiation;
-        radiativeResidual = 0.0;
+    const float maximumAvailableRadiation = max(0.0, (enthalpyHigh - minimumEnthalpy) + enthalpyLow);
+    const float appliedRadiatedEnthalpy = min(requestedRadiatedEnthalpy, maximumAvailableRadiation);
+    if (appliedRadiatedEnthalpy <= 0.0) {
         return;
     }
-
-    const float governingMagnitude = max(
-        max(initialEnthalpy, cumulativeRadiatedEnthalpy + pendingRadiatedEnthalpy),
-        1.0
-    );
-    const uint magnitudeBits = asuint(governingMagnitude);
-    const int unbiasedExponent = int((magnitudeBits >> 23u) & 255u) - 127;
-    const float ulpQuantum = asfloat(uint(max(unbiasedExponent - 23 + 127, 1)) << 23u);
-    const float quantizedDecrement = floor(pendingRadiatedEnthalpy / ulpQuantum) * ulpQuantum;
-
-    if (quantizedDecrement <= 0.0) {
-        cooledEnthalpyOut = initialEnthalpy;
-        appliedRadiatedEnthalpyOut = 0.0;
-        radiativeResidual = pendingRadiatedEnthalpy;
-        return;
-    }
-
-    cooledEnthalpyOut = initialEnthalpy - quantizedDecrement;
-    appliedRadiatedEnthalpyOut = quantizedDecrement;
-    radiativeResidual = pendingRadiatedEnthalpy - quantizedDecrement;
+    addDoubleSingleFastMathSafe(enthalpyHigh, enthalpyLow, -appliedRadiatedEnthalpy);
+    addDoubleSingleFastMathSafe(radiatedHigh, radiatedLow, appliedRadiatedEnthalpy);
 }

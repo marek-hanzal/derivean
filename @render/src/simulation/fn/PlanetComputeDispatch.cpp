@@ -139,7 +139,9 @@ void applyPlanetSnapshotToWorldState(
         livePlanet.momentumComponentX[cellIndex] = static_cast<double>(gpuState.momentumComponentX);
         livePlanet.momentumComponentY[cellIndex] = static_cast<double>(gpuState.momentumComponentY);
         livePlanet.momentumComponentZ[cellIndex] = static_cast<double>(gpuState.momentumComponentZ);
-        livePlanet.depthTemperatureProduct[cellIndex] = static_cast<double>(gpuState.depthTemperatureProduct);
+        livePlanet.depthTemperatureProduct[cellIndex] =
+            static_cast<double>(gpuState.depthTemperatureProduct) +
+            static_cast<double>(gpuState.depthTemperatureProductLow);
         livePlanet.temperatureKelvin[cellIndex] = static_cast<double>(gpuState.temperatureKelvin);
         livePlanet.solidFraction[cellIndex] =
             std::clamp(static_cast<double>(gpuState.solidFraction), 0.0, 1.0);
@@ -151,7 +153,8 @@ void applyPlanetSnapshotToWorldState(
         livePlanet.depthRateMetersPerSecond[cellIndex] = static_cast<double>(gpuState.depthRateMetersPerSecond);
         livePlanet.temperatureRateKelvinPerSecond[cellIndex] = static_cast<double>(gpuState.temperatureRateKelvinPerSecond);
         livePlanet.cumulativeRadiatedDepthTemperature[cellIndex] =
-            static_cast<double>(gpuState.cumulativeRadiatedDepthTemperature);
+            static_cast<double>(gpuState.cumulativeRadiatedDepthTemperature) +
+            static_cast<double>(gpuState.cumulativeRadiatedDepthTemperatureLow);
         livePlanet.outgoingLongwaveFluxWattsPerSquareMeter[cellIndex] =
             static_cast<double>(gpuState.outgoingLongwaveFluxWattsPerSquareMeter);
     }

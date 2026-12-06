@@ -22,7 +22,8 @@ struct PlanetCellState {
     float4 depthAndMomentum;
     float4 thermalAndRates;
     float4 substrateAndMaterial;
-    float4 radiativeBudget; // x = cumulativeRadiatedDepthT, y = outgoingLongwaveFlux, z = incomingShortwave, w = residual
+    float4 radiativeBudget; // x = cumulativeRadiated high, y = outgoingLongwaveFlux, z = incomingShortwave, w = reserved
+    float4 doubleSingleLow; // x = depth*theta low, y = cumulativeRadiated low, zw = reserved
 };
 
 struct PlanetEdgeFlux {
@@ -117,24 +118,26 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
     const float enthalpyRate = accumulatedEnthalpyFlux * inverseArea;
 
     const float updatedDepth = max(1.0e-3, currentState.depthAndMomentum.x + stepSeconds * depthRate);
-    const float advectedDepthEnthalpy = currentState.thermalAndRates.x + stepSeconds * enthalpyRate;
-    const float rawAdvectedSpecificEnthalpy = advectedDepthEnthalpy / updatedDepth;
+    float conservedEnthalpyHigh = currentState.thermalAndRates.x;
+    float conservedEnthalpyLow = currentState.doubleSingleLow.x;
+    addDoubleSingleFastMathSafe(conservedEnthalpyHigh, conservedEnthalpyLow, stepSeconds * enthalpyRate);
+
+    const float rawAdvectedSpecificEnthalpy = (conservedEnthalpyHigh + conservedEnthalpyLow) / updatedDepth;
     const float maximumSpecificEnthalpy = computeMaximumSpecificEnthalpyEquivalentKelvin(material);
     const float clampedAdvectedSpecificEnthalpy = clamp(
         rawAdvectedSpecificEnthalpy,
         material.dragAndTemperatureBounds.z,
         maximumSpecificEnthalpy
     );
-    const float advectedConservedEnthalpy =
-        (clampedAdvectedSpecificEnthalpy == rawAdvectedSpecificEnthalpy)
-            ? advectedDepthEnthalpy
-            : (updatedDepth * clampedAdvectedSpecificEnthalpy);
+    if (clampedAdvectedSpecificEnthalpy != rawAdvectedSpecificEnthalpy) {
+        conservedEnthalpyHigh = updatedDepth * clampedAdvectedSpecificEnthalpy;
+        conservedEnthalpyLow = 0.0;
+    }
 
-    // Slice 1 + 2: 3-regime Stefan-Boltzmann radiative enthalpy cooling with exact IEEE-754 1-ULP
-    // residual accounting so E_thermal + E_radiated == E_0 holds across Liquid -> Mush -> Solid.
-    float conservedEnthalpy = advectedConservedEnthalpy;
-    float cumulativeRadiatedDepthEnthalpy = currentState.radiativeBudget.x;
-    float radiativeResidualDepthEnthalpy = currentState.radiativeBudget.w;
+    // Slice 1 + 2 + #76: 3-regime Stefan-Boltzmann radiative enthalpy cooling with 48-bit fast-math-safe
+    // double-single accounting so both immediate cooling and lifetime E_thermal + E_radiated == E_0 stay exact.
+    float cumulativeRadiatedHigh = currentState.radiativeBudget.x;
+    float cumulativeRadiatedLow = currentState.doubleSingleLow.y;
     const float spaceTemperature = max(uniforms.spaceBackgroundTemperatureKelvin, 0.1);
 
     if (uniforms.radiativeCoolingEnabledFlag > 0.5) {
@@ -146,24 +149,19 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
             stepSeconds
         );
         const float minimumEnthalpy = updatedDepth * spaceTemperature;
-        float cooledEnthalpy = advectedConservedEnthalpy;
-        float appliedRadiatedEnthalpy = 0.0;
-        applyCompensatedRadiativeCooling(
-            advectedConservedEnthalpy,
+        applyDoubleSingleRadiativeCooling(
+            conservedEnthalpyHigh,
+            conservedEnthalpyLow,
+            cumulativeRadiatedHigh,
+            cumulativeRadiatedLow,
             minimumEnthalpy,
-            cumulativeRadiatedDepthEnthalpy,
-            updatedDepth * specificEnthalpyDrop,
-            radiativeResidualDepthEnthalpy,
-            cooledEnthalpy,
-            appliedRadiatedEnthalpy
+            updatedDepth * specificEnthalpyDrop
         );
-        conservedEnthalpy = cooledEnthalpy;
-        cumulativeRadiatedDepthEnthalpy += appliedRadiatedEnthalpy;
     }
 
     // Mandatory Equilibration pass: derive true T, solidFraction, and material phase from conserved enthalpy.
     const float updatedSpecificEnthalpy = clamp(
-        conservedEnthalpy / updatedDepth,
+        (conservedEnthalpyHigh + conservedEnthalpyLow) / updatedDepth,
         spaceTemperature,
         maximumSpecificEnthalpy
     );
@@ -217,7 +215,7 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
 
     PlanetCellState outputState;
     outputState.depthAndMomentum = float4(updatedDepth, updatedMomentum);
-    outputState.thermalAndRates = float4(conservedEnthalpy, updatedTemperature, depthRate, temperatureRate);
+    outputState.thermalAndRates = float4(conservedEnthalpyHigh, updatedTemperature, depthRate, temperatureRate);
     outputState.substrateAndMaterial = float4(
         currentState.substrateAndMaterial.x,
         updatedSolidFraction,
@@ -225,10 +223,16 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
         currentState.substrateAndMaterial.w
     );
     outputState.radiativeBudget = float4(
-        cumulativeRadiatedDepthEnthalpy,
+        cumulativeRadiatedHigh,
         outgoingLongwaveFlux,
         currentState.radiativeBudget.z,
-        radiativeResidualDepthEnthalpy
+        0.0
+    );
+    outputState.doubleSingleLow = float4(
+        conservedEnthalpyLow,
+        cumulativeRadiatedLow,
+        0.0,
+        0.0
     );
     planetCellStatesOutput[cellIndex] = outputState;
 }

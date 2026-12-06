@@ -191,6 +191,104 @@ bool verifyRedirectedReplayAndShiftedCouplingBudget72(const render::device::Grap
         }
     }
 
+    // --- Regression 3 (#72 review): Polar nearby landing (89.95 deg N, non-parallel geographic bases) ---
+    // Placing a 280 m marker in Domain 3 cell (300, 256) at A=(sin 0.05 deg, cos 0.05 deg, 0) and landing
+    // nearby at B=(0, cos 0.05 deg, sin 0.05 deg) (~7.86 km across the pole) must keep the marker at its
+    // exact world-space direction in B's parallel-transported frame (not rotated 14.23 km away).
+    {
+        constexpr double degToRad = 3.14159265358979323846 / 180.0;
+        const double theta = 0.05 * degToRad;
+        const derivean::simulation::math::Vector3Double dirA{std::sin(theta), std::cos(theta), 0.0};
+        const derivean::simulation::math::Vector3Double dirB{0.0, std::cos(theta), std::sin(theta)};
+
+        engine::world::SimulationWorldState polarWorld = engine::world::createInitialSimulationWorld(42ULL);
+        polarWorld.surfaceAnchor = engine::voxel::buildSurfaceAnchorAtDirection(polarWorld.planetGrid, dirA);
+        polarWorld.isSimulationPaused = true;
+        engine::world::switchActiveViewMode(polarWorld, engine::camera::ViewMode::SurfaceVoxels);
+
+        render::simulation::GpuSimulationEngine polarEngine;
+        if (!polarEngine.initialize(graphicsDevice, polarWorld)) {
+            return false;
+        }
+
+        // Plant a 280 m marker in uncovered Domain 3 cell (300, 256), center = (+2848 m east, +32 m north) in A.
+        std::vector<engine::gpu::GpuSurfaceCellState> markedStates;
+        if (!polarEngine.downloadActiveSurfaceStates(markedStates)) {
+            polarEngine.shutdown();
+            return false;
+        }
+        auto& markerCell = markedStates[flatSurfaceIndex(3U, 300U, 256U)];
+        const float specificEnthalpy = markerCell.depthTemperatureProduct / std::max(markerCell.fluidDepthMeters, 1.0f);
+        markerCell.fluidDepthMeters = 280.0f;
+        markerCell.depthTemperatureProduct = 280.0f * specificEnthalpy;
+        if (!polarEngine.uploadSurfaceStatesBlocking(markedStates)) {
+            polarEngine.shutdown();
+            return false;
+        }
+
+        // Compute the marker's true world-space direction on S^2 before moving to B.
+        const auto markerWorldDirection =
+            engine::voxel::convertLocalOffsetToPlanetDirection(polarWorld.surfaceAnchor, 2848.0, 32.0);
+
+        auto probeDownAt = [&](float eastMeters, float northMeters) -> engine::gpu::GpuSurfaceProbeResult {
+            SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
+            polarEngine.dispatchFrameSimulation(
+                cmd, polarWorld, 0.0,
+                glm::vec3{eastMeters, 100.0f, -northMeters},
+                glm::vec3{0.0f, -1.0f, 0.0f},
+                false
+            );
+            SDL_GPUFence* fence = SDL_SubmitGPUCommandBufferAndAcquireFence(cmd);
+            polarEngine.trackSubmittedFence(fence, false);
+            polarEngine.pollCompletedReadbacks(polarWorld, true);
+            return polarEngine.latestProbeResult();
+        };
+
+        const auto probeBefore = probeDownAt(2848.0f, 32.0f);
+        if (probeBefore.hitFoundFlag < 0.5f || std::abs(probeBefore.fluidDepthMeters - 280.0f) > 0.1f) {
+            std::fprintf(stderr, "[test-gpu] FAILED (#72 polar marker setup): before depth=%.3f m\n", probeBefore.fluidDepthMeters);
+            polarEngine.shutdown();
+            return false;
+        }
+
+        // Perform the 7.86 km nearby landing to B across the North Pole at dt = 0.
+        engine::world::switchActiveViewMode(polarWorld, engine::camera::ViewMode::OrbitalGlobe);
+        engine::world::landAtPlanetDirection(polarWorld, dirB);
+        polarEngine.preparePendingSurfaceTransition(polarWorld);
+
+        // Project markerWorldDirection into B's authoritative anchor basis and probe directly down there.
+        const double cosMarker = std::clamp(
+            derivean::simulation::math::computeDotProduct(polarWorld.surfaceAnchor.anchorDirection, markerWorldDirection),
+            -1.0,
+            1.0
+        );
+        const double markerArcMeters = std::acos(cosMarker) * polarWorld.planetConfiguration.planetRadiusMeters;
+        const auto markerTangent = derivean::simulation::math::subtractVectors(
+            markerWorldDirection,
+            derivean::simulation::math::scaleVector(polarWorld.surfaceAnchor.anchorDirection, cosMarker)
+        );
+        const auto markerUnitTangent = derivean::simulation::math::normalizeVector(markerTangent);
+        const float expectedEastInB = static_cast<float>(
+            derivean::simulation::math::computeDotProduct(markerUnitTangent, polarWorld.surfaceAnchor.eastAxis) * markerArcMeters
+        );
+        const float expectedNorthInB = static_cast<float>(
+            derivean::simulation::math::computeDotProduct(markerUnitTangent, polarWorld.surfaceAnchor.northAxis) * markerArcMeters
+        );
+
+        const auto probeAfter = probeDownAt(expectedEastInB, expectedNorthInB);
+        polarEngine.shutdown();
+        if (probeAfter.hitFoundFlag < 0.5f || std::abs(probeAfter.fluidDepthMeters - 280.0f) > 0.1f) {
+            std::fprintf(
+                stderr,
+                "[test-gpu] FAILED (#72 polar basis): expected 280m marker at B=(%.2f m, %.2f m), probed depth=%.3f m\n",
+                expectedEastInB,
+                expectedNorthInB,
+                probeAfter.fluidDepthMeters
+            );
+            return false;
+        }
+    }
+
     return true;
 }
 

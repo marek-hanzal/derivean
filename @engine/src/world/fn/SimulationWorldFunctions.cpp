@@ -119,22 +119,32 @@ void landAtPlanetDirection(
     // Case 2: Any new planetary landing (nearby or distant) goes through the region transition manager so
     // the departing site's live fine detail is ALWAYS cached before shifting or switching, and any catch-up
     // replay is budgeted across frames before publishing SurfaceVoxels.
-    const simulation::math::Vector3Double chordDifference =
-        simulation::math::subtractVectors(normalizedTarget, previousAnchor.anchorDirection);
-    const double deltaEastMeters =
-        simulation::math::computeDotProduct(chordDifference, previousAnchor.eastAxis) *
-        worldState.planetConfiguration.planetRadiusMeters;
-    const double deltaNorthMeters =
-        simulation::math::computeDotProduct(chordDifference, previousAnchor.northAxis) *
-        worldState.planetConfiguration.planetRadiusMeters;
+    // Project geodesic arc displacement into previousAnchor's tangent basis, and parallel-transport the
+    // local basis on nearby shifts (< 12 km) so world-space coordinates stay locked even across poles (#72).
+    const simulation::math::Vector3Double tangentDisplacement = simulation::math::subtractVectors(
+        normalizedTarget,
+        simulation::math::scaleVector(previousAnchor.anchorDirection, cosineAngle)
+    );
+    const double tangentLength = simulation::math::computeVectorLength(tangentDisplacement);
+    double deltaEastMeters = 0.0;
+    double deltaNorthMeters = 0.0;
+    if (tangentLength > 1.0e-12) {
+        const simulation::math::Vector3Double unitGeodesicTangent =
+            simulation::math::scaleVector(tangentDisplacement, 1.0 / tangentLength);
+        deltaEastMeters =
+            simulation::math::computeDotProduct(unitGeodesicTangent, previousAnchor.eastAxis) * greatCircleMeters;
+        deltaNorthMeters =
+            simulation::math::computeDotProduct(unitGeodesicTangent, previousAnchor.northAxis) * greatCircleMeters;
+    }
     constexpr double liveShiftRadiusMeters = 12000.0;
     const bool isNearbyFootprintShift =
         greatCircleMeters < liveShiftRadiusMeters &&
         std::abs(deltaEastMeters) < liveShiftRadiusMeters &&
         std::abs(deltaNorthMeters) < liveShiftRadiusMeters;
 
-    const voxel::SurfaceAnchor targetAnchor =
-        voxel::buildSurfaceAnchorAtDirection(worldState.planetGrid, normalizedTarget);
+    const voxel::SurfaceAnchor targetAnchor = isNearbyFootprintShift
+        ? voxel::transportSurfaceAnchorToDirection(worldState.planetGrid, previousAnchor, normalizedTarget)
+        : voxel::buildSurfaceAnchorAtDirection(worldState.planetGrid, normalizedTarget);
     if (!worldState.pendingSurfaceTransition.pendingRegionSwitch) {
         worldState.pendingSurfaceTransition.previousAnchor = previousAnchor;
     }

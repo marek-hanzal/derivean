@@ -2,7 +2,8 @@
 
 namespace derivean::engine::gpu {
 
-// 64-byte (4 x float4) authoritative per-cell SCVT planetary continuum state living in GPU VRAM.
+// 80-byte (5 x float4) authoritative per-cell SCVT planetary continuum state living in GPU VRAM.
+// Double-single low parts (enthalpyLow, radiatedLow) preserve 48-bit precision across 60 Hz steps and +10y jumps (#76).
 struct GpuPlanetCellState {
     float fluidDepthMeters = 2000.0f;
     float momentumComponentX = 0.0f;
@@ -23,7 +24,12 @@ struct GpuPlanetCellState {
     float outgoingLongwaveFluxWattsPerSquareMeter = 0.0f;
     float incomingShortwaveFluxWattsPerSquareMeter = 0.0f;
     float radiativeResidualDepthTemperature = 0.0f;
+
+    float depthTemperatureProductLow = 0.0f;
+    float cumulativeRadiatedDepthTemperatureLow = 0.0f;
+    float reservedLowPadding0 = 0.0f;
+    float reservedLowPadding1 = 0.0f;
 };
-static_assert(sizeof(GpuPlanetCellState) == 64U, "GpuPlanetCellState must be 4 x float4 (64 bytes)");
+static_assert(sizeof(GpuPlanetCellState) == 80U, "GpuPlanetCellState must be 5 x float4 (80 bytes)");
 
 } // namespace derivean::engine::gpu

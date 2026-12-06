@@ -87,10 +87,16 @@ std::vector<GpuPlanetCellState> buildGpuPlanetInitialCellStates(
             (cellIndex < planetState.solidFraction.size())
                 ? static_cast<float>(planetState.solidFraction[cellIndex])
                 : 0.0f;
-        const float cumulativeRadiated =
+        const double exactDepthEnthalpy = planetState.depthTemperatureProduct[cellIndex];
+        const float depthEnthalpyHigh = static_cast<float>(exactDepthEnthalpy);
+        const float depthEnthalpyLow = static_cast<float>(exactDepthEnthalpy - static_cast<double>(depthEnthalpyHigh));
+        const double exactCumulativeRadiated =
             (cellIndex < planetState.cumulativeRadiatedDepthTemperature.size())
-                ? static_cast<float>(planetState.cumulativeRadiatedDepthTemperature[cellIndex])
-                : 0.0f;
+                ? planetState.cumulativeRadiatedDepthTemperature[cellIndex]
+                : 0.0;
+        const float cumulativeRadiatedHigh = static_cast<float>(exactCumulativeRadiated);
+        const float cumulativeRadiatedLow =
+            static_cast<float>(exactCumulativeRadiated - static_cast<double>(cumulativeRadiatedHigh));
         const float outgoingFlux =
             (cellIndex < planetState.outgoingLongwaveFluxWattsPerSquareMeter.size())
                 ? static_cast<float>(planetState.outgoingLongwaveFluxWattsPerSquareMeter[cellIndex])
@@ -100,7 +106,7 @@ std::vector<GpuPlanetCellState> buildGpuPlanetInitialCellStates(
             static_cast<float>(planetState.momentumComponentX[cellIndex]),
             static_cast<float>(planetState.momentumComponentY[cellIndex]),
             static_cast<float>(planetState.momentumComponentZ[cellIndex]),
-            static_cast<float>(planetState.depthTemperatureProduct[cellIndex]),
+            depthEnthalpyHigh,
             static_cast<float>(planetState.temperatureKelvin[cellIndex]),
             static_cast<float>(planetState.depthRateMetersPerSecond[cellIndex]),
             static_cast<float>(planetState.temperatureRateKelvinPerSecond[cellIndex]),
@@ -108,8 +114,12 @@ std::vector<GpuPlanetCellState> buildGpuPlanetInitialCellStates(
             cellSolidFraction,
             gpuMaterialIndex,
             0.0f,
-            cumulativeRadiated,
+            cumulativeRadiatedHigh,
             outgoingFlux,
+            0.0f,
+            0.0f,
+            depthEnthalpyLow,
+            cumulativeRadiatedLow,
             0.0f,
             0.0f,
         };

@@ -119,6 +119,9 @@ void GpuSimulationEngine::dispatchFrameSimulation(
             resources_.pendingPlanetReadbackGeneration = 0ULL;
         }
         resources_.publishedPlanetReadbackGeneration = resources_.nextPlanetReadbackGeneration++;
+        // Guarantee planet reset and any subsequent surface reset consume the exact same initial epoch (#75).
+        worldState.currentPlanetState = worldState.initialPlanetState;
+        worldState.lastSyncedPlanetTimeSeconds = worldState.initialPlanetState.elapsedTimeSeconds;
 
         const auto resetPlanetStates = engine::gpu::buildGpuPlanetInitialCellStates(worldState.initialPlanetState);
         uploadBufferWithinCommandBuffer(
@@ -287,6 +290,19 @@ void GpuSimulationEngine::pollCompletedReadbacks(engine::world::SimulationWorldS
     }
 
     if (resources_.pendingPlanetReadbackFence != nullptr) {
+        // If a CPU world reset is already pending (#75), any in-flight or completed pre-reset GPU snapshot is
+        // obsolete and must be retired without publishing stale bytes into the reset world state.
+        if (worldState.requiresGpuPlanetReset) {
+            SDL_WaitForGPUFences(resources_.gpuDevice, true, &resources_.pendingPlanetReadbackFence, 1U);
+            if (resources_.pendingPlanetReadbackFence != resources_.pendingProbeFence) {
+                SDL_ReleaseGPUFence(resources_.gpuDevice, resources_.pendingPlanetReadbackFence);
+            }
+            resources_.pendingPlanetReadbackFence = nullptr;
+            resources_.pendingPlanetReadbackGeneration = 0ULL;
+            resources_.publishedPlanetReadbackGeneration = resources_.nextPlanetReadbackGeneration++;
+            return;
+        }
+
         bool planetReady = false;
         if (waitForCompletion) {
             SDL_WaitForGPUFences(resources_.gpuDevice, true, &resources_.pendingPlanetReadbackFence, 1U);

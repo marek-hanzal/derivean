@@ -154,6 +154,80 @@ bool verifyAsyncPlanetReadbackSurvival(const render::device::GraphicsDevice& gra
         );
         return false;
     }
+
+    // Regression 3 (#75 review): completed-but-unpublished pre-reset +10y snapshot must be discarded
+    // when R triggers resetSimulationWorld before pollCompletedReadbacks, leaving BOTH planet and surface hot.
+    {
+        engine::world::SimulationWorldState resetWorld = engine::world::createInitialSimulationWorld(42ULL);
+        engine::world::switchActiveViewMode(resetWorld, engine::camera::ViewMode::SurfaceVoxels);
+        render::simulation::GpuSimulationEngine resetEngine;
+        if (!resetEngine.initialize(graphicsDevice, resetWorld)) {
+            return false;
+        }
+        const double initialMeanTemp = resetWorld.latestPlanetDiagnostics.meanTemperatureKelvin;
+
+        // Pause, queue +10y jump, submit & track forced planet copy, wait for GPU idle WITHOUT polling yet.
+        resetWorld.isSimulationPaused = true;
+        resetWorld.pendingRadiativeTimeJumpSeconds = 10.0 * 365.25 * 86400.0;
+        {
+            SDL_GPUCommandBuffer* jumpCommandBuffer = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
+            resetEngine.dispatchFrameSimulation(
+                jumpCommandBuffer, resetWorld, 0.0,
+                glm::vec3{0.0f, 2.0f, 0.0f}, glm::vec3{0.0f, -0.5f, -0.866f}, false
+            );
+            SDL_GPUFence* jumpFence = SDL_SubmitGPUCommandBufferAndAcquireFence(jumpCommandBuffer);
+            resetEngine.trackSubmittedFence(jumpFence, true);
+            SDL_WaitForGPUIdle(graphicsDevice.deviceHandle());
+        }
+
+        // Next frame desktop order: 'R' runs resetSimulationWorld BEFORE pollCompletedReadbacks and reset dispatch.
+        engine::world::resetSimulationWorld(resetWorld);
+        resetEngine.pollCompletedReadbacks(resetWorld, false);
+        const bool pollPreservedResetWorld =
+            std::abs(resetWorld.latestPlanetDiagnostics.meanTemperatureKelvin - initialMeanTemp) < 0.1 &&
+            resetWorld.currentPlanetState.elapsedTimeSeconds == 0.0 &&
+            resetWorld.currentPlanetState.completedStepCount == 0ULL;
+
+        {
+            SDL_GPUCommandBuffer* resetCommandBuffer = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
+            resetEngine.dispatchFrameSimulation(
+                resetCommandBuffer, resetWorld, 0.0,
+                glm::vec3{0.0f, 2.0f, 0.0f}, glm::vec3{0.0f, -0.5f, -0.866f}, false
+            );
+            SDL_GPUFence* resetFence = SDL_SubmitGPUCommandBufferAndAcquireFence(resetCommandBuffer);
+            resetEngine.trackSubmittedFence(resetFence, false);
+            resetEngine.pollCompletedReadbacks(resetWorld, true);
+        }
+
+        std::vector<engine::gpu::GpuSurfaceCellState> resetSurfaceStates;
+        const bool syncedAfterReset =
+            resetEngine.syncCurrentPlanetStateBlocking(resetWorld) &&
+            resetEngine.downloadActiveSurfaceStates(resetSurfaceStates);
+        resetEngine.shutdown();
+        if (!syncedAfterReset) {
+            return false;
+        }
+
+        std::uint32_t frozenSurfaceCount = 0U;
+        for (const auto& cell : resetSurfaceStates) {
+            if (cell.solidFraction >= 0.60f || cell.temperatureKelvin < 1500.0f) {
+                frozenSurfaceCount += 1U;
+            }
+        }
+        if (!pollPreservedResetWorld ||
+            std::abs(resetWorld.latestPlanetDiagnostics.meanTemperatureKelvin - initialMeanTemp) > 0.1 ||
+            frozenSurfaceCount > 0U) {
+            std::fprintf(
+                stderr,
+                "[test-gpu] FAILED (#75 pre-reset readback leak): pollPreserved=%s planetMeanT=%.2f K (expected %.2f K) frozenSurfaceCells=%u\n",
+                pollPreservedResetWorld ? "true" : "false",
+                resetWorld.latestPlanetDiagnostics.meanTemperatureKelvin,
+                initialMeanTemp,
+                frozenSurfaceCount
+            );
+            return false;
+        }
+    }
     return true;
 }
 

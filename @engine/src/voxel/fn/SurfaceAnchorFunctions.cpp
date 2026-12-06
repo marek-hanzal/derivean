@@ -65,6 +65,52 @@ simulation::math::Vector3Double convertLocalOffsetToPlanetDirection(
     return simulation::math::normalizeVector(displacedDirection);
 }
 
+SurfaceAnchor transportSurfaceAnchorToDirection(
+    const simulation::sphere::VoronoiSphereGrid& grid,
+    const SurfaceAnchor& currentAnchor,
+    const simulation::math::Vector3Double& targetUnitDirection
+) noexcept {
+    const simulation::math::Vector3Double sourceUp = simulation::math::normalizeVector(currentAnchor.upAxis);
+    const simulation::math::Vector3Double targetUp = simulation::math::normalizeVector(targetUnitDirection);
+    const double cosineAngle = simulation::math::computeDotProduct(sourceUp, targetUp);
+    if (cosineAngle <= -0.999999) {
+        return buildSurfaceAnchorAtDirection(grid, targetUp);
+    }
+
+    const simulation::math::Vector3Double sumUp = simulation::math::addVectors(sourceUp, targetUp);
+    const double denominator = 1.0 + cosineAngle;
+    auto transportTangent = [&](const simulation::math::Vector3Double& tangent) noexcept {
+        const double projection = simulation::math::computeDotProduct(tangent, targetUp) / denominator;
+        const simulation::math::Vector3Double transported = simulation::math::subtractVectors(
+            tangent,
+            simulation::math::scaleVector(sumUp, projection)
+        );
+        // Re-orthogonalize against targetUp to eliminate floating-point drift across repeated shifts.
+        const double residualUp = simulation::math::computeDotProduct(transported, targetUp);
+        return simulation::math::normalizeVector(
+            simulation::math::subtractVectors(transported, simulation::math::scaleVector(targetUp, residualUp))
+        );
+    };
+
+    const simulation::math::Vector3Double transportedEast = transportTangent(currentAnchor.eastAxis);
+    const simulation::math::Vector3Double transportedNorth =
+        simulation::math::normalizeVector(simulation::math::computeCrossProduct(targetUp, transportedEast));
+    const std::uint32_t hostingCellIndex = simulation::sphere::locateVoronoiCell(grid, targetUp);
+    const simulation::sphere::GeographicCoordinatesDegrees geographic =
+        simulation::sphere::computeGeographicCoordinatesDegrees(targetUp);
+
+    return SurfaceAnchor{
+        targetUp,
+        transportedEast,
+        transportedNorth,
+        targetUp,
+        grid.planetRadiusMeters,
+        geographic.latitudeDegrees,
+        geographic.longitudeDegrees,
+        hostingCellIndex,
+    };
+}
+
 SurfaceAnchor advanceSurfaceAnchorByLocalMeters(
     const simulation::sphere::VoronoiSphereGrid& grid,
     const SurfaceAnchor& currentAnchor,
@@ -73,7 +119,7 @@ SurfaceAnchor advanceSurfaceAnchorByLocalMeters(
 ) noexcept {
     const simulation::math::Vector3Double movedDirection =
         convertLocalOffsetToPlanetDirection(currentAnchor, deltaEastMeters, deltaNorthMeters);
-    return buildSurfaceAnchorAtDirection(grid, movedDirection);
+    return transportSurfaceAnchorToDirection(grid, currentAnchor, movedDirection);
 }
 
 double computeSphericalCurvatureDropMeters(

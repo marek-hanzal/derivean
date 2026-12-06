@@ -11,9 +11,10 @@ struct PlanetEdgeGeometry {
 
 struct PlanetCellState {
     float4 depthAndMomentum;      // x = fluidDepth, yzw = momentum (m^2/s)
-    float4 thermalAndRates;       // x = depth*T, y = T, z = dh/dt, w = dT/dt
+    float4 thermalAndRates;       // x = depth*theta high, y = T, z = dh/dt, w = dT/dt
     float4 substrateAndMaterial;  // x = bedrockElevation, y = solidFraction, z = gpuMaterialIndex, w = poreMoisture
-    float4 radiativeBudget;       // x = cumulativeRadiatedDepthT, y = outgoingLongwaveFlux, z = incomingShortwave, w = residual
+    float4 radiativeBudget;       // x = cumulativeRadiated high, y = outgoingLongwaveFlux, z = incomingShortwave, w = reserved
+    float4 doubleSingleLow;       // x = depth*theta low, y = cumulativeRadiated low, zw = reserved
 };
 
 struct PlanetEdgeFlux {
@@ -102,8 +103,8 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
 
     const bool flowFirstToSecond = (volumeFlux >= 0.0);
     const float upwindSpecificEnthalpy = flowFirstToSecond
-        ? (firstState.thermalAndRates.x / firstDepth)
-        : (secondState.thermalAndRates.x / secondDepth);
+        ? ((firstState.thermalAndRates.x + firstState.doubleSingleLow.x) / firstDepth)
+        : ((secondState.thermalAndRates.x + secondState.doubleSingleLow.x) / secondDepth);
     const float enthalpyFlux = volumeFlux * upwindSpecificEnthalpy;
 
     const float firstPressure = halfGravity * firstReconstructedDepth * firstReconstructedDepth;

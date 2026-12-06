@@ -118,6 +118,20 @@ void dispatchSurfaceCouplingPair(
     SDL_GPUComputePass* pass = SDL_BeginGPUComputePass(commandBuffer, nullptr, 0U, rwBindings, 2U);
     SDL_BindGPUComputePipeline(pass, resources.surfaceFluidCouplePipeline);
 
+    constexpr double kBoundaryEpsilon = 1.0e-5;
+    const double fineBoxMinEast = 224.0 + relativeOffsetEastCoarseCells;
+    const double fineBoxMaxEast = 288.0 + relativeOffsetEastCoarseCells;
+    const double fineBoxMinNorth = 224.0 + relativeOffsetNorthCoarseCells;
+    const double fineBoxMaxNorth = 288.0 + relativeOffsetNorthCoarseCells;
+    const std::uint32_t ringMinEast =
+        static_cast<std::uint32_t>(std::floor(fineBoxMinEast + kBoundaryEpsilon) - 1.0);
+    const std::uint32_t ringMaxEast =
+        static_cast<std::uint32_t>(std::ceil(fineBoxMaxEast - kBoundaryEpsilon));
+    const std::uint32_t ringMinNorth =
+        static_cast<std::uint32_t>(std::floor(fineBoxMinNorth + kBoundaryEpsilon) - 1.0);
+    const std::uint32_t ringMaxNorth =
+        static_cast<std::uint32_t>(std::ceil(fineBoxMaxNorth - kBoundaryEpsilon));
+
     SurfaceCouplingUniforms uniforms{};
     uniforms.fineDomainIndex = fineDomainIndex;
     uniforms.coarseDomainIndex = coarseDomainIndex;
@@ -130,6 +144,10 @@ void dispatchSurfaceCouplingPair(
     uniforms.targetDomainCellAreaSquareMeters = targetSpacing * targetSpacing;
     uniforms.relativeOffsetEastCoarseCells = static_cast<float>(relativeOffsetEastCoarseCells);
     uniforms.relativeOffsetNorthCoarseCells = static_cast<float>(relativeOffsetNorthCoarseCells);
+    uniforms.ringMinimumEastIndex = ringMinEast;
+    uniforms.ringMaximumEastIndex = ringMaxEast;
+    uniforms.ringMinimumNorthIndex = ringMinNorth;
+    uniforms.ringMaximumNorthIndex = ringMaxNorth;
     SDL_PushGPUComputeUniformData(commandBuffer, 0U, &uniforms, sizeof(uniforms));
     SDL_DispatchGPUCompute(pass, dispatchGroupsX, dispatchGroupsY, 1U);
     SDL_EndGPUComputePass(pass);

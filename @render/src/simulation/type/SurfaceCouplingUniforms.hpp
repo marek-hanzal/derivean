@@ -17,6 +17,10 @@ struct SurfaceCouplingUniforms {
     float relativeOffsetEastCoarseCells = 0.0f;
     float relativeOffsetNorthCoarseCells = 0.0f;
     float reservedPadding2 = 0.0f;
+    std::uint32_t ringMinimumEastIndex = 223U;
+    std::uint32_t ringMaximumEastIndex = 288U;
+    std::uint32_t ringMinimumNorthIndex = 223U;
+    std::uint32_t ringMaximumNorthIndex = 288U;
 };
 
 } // namespace derivean::render::simulation
