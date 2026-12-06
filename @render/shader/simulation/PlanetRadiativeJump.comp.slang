@@ -1,3 +1,4 @@
+#include "simulation/InteriorThermalCommon.slang"
 #include "simulation/SolarInsolationCommon.slang"
 
 struct PlanetCellTopology {
@@ -15,6 +16,8 @@ struct PlanetCellState {
     float4 substrateAndMaterial;
     float4 radiativeBudget;
     float4 doubleSingleLow;
+    float4 interiorThermalState;
+    float4 interiorEnergyLedger;
 };
 
 struct RadiativeJumpUniforms {
@@ -26,6 +29,10 @@ struct RadiativeJumpUniforms {
     float4 solarArcPhaseParameters;
     float4 solarArcGeometryParameters;
     float4 surfaceAnchorDirection;
+    float4 interiorReservoirParameters;
+    float4 interiorCrustParameters;
+    float4 interiorConvectionParameters;
+    float4 surfaceInteriorAnchorState;
 };
 
 #ifdef DERIVEAN_DXIL
@@ -67,52 +74,88 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
     const float maximumSpecificEnthalpy = computeMaximumSpecificEnthalpyEquivalentKelvin(material);
 
     const float3 unitNormal = planetTopology[cellIndex].directionAndInverseArea.xyz;
-    uint liquidOpticalSlot = currentMaterialIndex;
-    uint solidOpticalSlot = currentMaterialIndex;
-    resolvePhaseOpticalMaterialIndices(thermoMaterialIndex, liquidOpticalSlot, solidOpticalSlot);
-    const float liquidAlbedo = computeSurfaceSolarAlbedoGpu(materialTable[liquidOpticalSlot]);
-    const float solidAlbedo = computeSurfaceSolarAlbedoGpu(materialTable[solidOpticalSlot]);
-    const float incidentSolarFlux = computeContinuousArcIncidentSolarFluxGpu(
-        unitNormal,
-        uniforms.sunDirectionAndSolarConstant,
-        uniforms.solarArcPhaseParameters,
-        uniforms.solarArcGeometryParameters
-    );
-
-    float netDeltaTheta = 0.0;
-    float absorbedSolarTheta = 0.0;
-    float radiatedTheta = 0.0;
-    computePhaseCoupledRadiativeBalanceGpu(
-        initialSpecificEnthalpy,
-        material,
-        fluidDepthMeters,
-        incidentSolarFlux,
-        liquidAlbedo,
-        solidAlbedo,
-        spaceTemperature,
-        uniforms.jumpDeltaSeconds,
-        netDeltaTheta,
-        absorbedSolarTheta,
-        radiatedTheta
-    );
-    const float meanAbsorbedSolarFlux =
-        (material.heatCapacityAndConductivity.y > 0.0 && uniforms.jumpDeltaSeconds > 0.0)
-            ? ((absorbedSolarTheta * fluidDepthMeters) / (material.heatCapacityAndConductivity.y * uniforms.jumpDeltaSeconds))
-            : 0.0;
-
+    const bool applyRadiativeCooling = (uniforms.surfaceAnchorDirection.w > 0.5);
     const float minimumEnthalpy = fluidDepthMeters * min(spaceTemperature, minimumSpecificEnthalpy);
     const float maximumEnthalpy = fluidDepthMeters * maximumSpecificEnthalpy;
-    applyDoubleSingleNetRadiativeBalance(
-        enthalpyHigh,
-        enthalpyLow,
-        radiatedHigh,
-        radiatedLow,
-        solarHigh,
-        solarLow,
+    float meanAbsorbedSolarFlux = 0.0;
+
+    if (applyRadiativeCooling) {
+        uint liquidOpticalSlot = currentMaterialIndex;
+        uint solidOpticalSlot = currentMaterialIndex;
+        resolvePhaseOpticalMaterialIndices(thermoMaterialIndex, liquidOpticalSlot, solidOpticalSlot);
+        const float liquidAlbedo = computeSurfaceSolarAlbedoGpu(materialTable[liquidOpticalSlot]);
+        const float solidAlbedo = computeSurfaceSolarAlbedoGpu(materialTable[solidOpticalSlot]);
+        const float incidentSolarFlux = computeContinuousArcIncidentSolarFluxGpu(
+            unitNormal,
+            uniforms.sunDirectionAndSolarConstant,
+            uniforms.solarArcPhaseParameters,
+            uniforms.solarArcGeometryParameters
+        );
+
+        float netDeltaTheta = 0.0;
+        float absorbedSolarTheta = 0.0;
+        float radiatedTheta = 0.0;
+        computePhaseCoupledRadiativeBalanceGpu(
+            initialSpecificEnthalpy,
+            material,
+            fluidDepthMeters,
+            incidentSolarFlux,
+            liquidAlbedo,
+            solidAlbedo,
+            spaceTemperature,
+            uniforms.jumpDeltaSeconds,
+            netDeltaTheta,
+            absorbedSolarTheta,
+            radiatedTheta
+        );
+        meanAbsorbedSolarFlux =
+            (material.heatCapacityAndConductivity.y > 0.0 && uniforms.jumpDeltaSeconds > 0.0)
+                ? ((absorbedSolarTheta * fluidDepthMeters) / (material.heatCapacityAndConductivity.y * uniforms.jumpDeltaSeconds))
+                : 0.0;
+
+        applyDoubleSingleNetRadiativeBalance(
+            enthalpyHigh,
+            enthalpyLow,
+            radiatedHigh,
+            radiatedLow,
+            solarHigh,
+            solarLow,
+            minimumEnthalpy,
+            maximumEnthalpy,
+            fluidDepthMeters * netDeltaTheta,
+            fluidDepthMeters * absorbedSolarTheta
+        );
+    }
+
+    // Slice 4.1: Deep interior mantle reservoir, 4-isotope radiogenic decay, geothermal exchange, and crust growth.
+    float mantleDeltaHigh = cellState.interiorThermalState.x;
+    float mantleDeltaLow = cellState.interiorThermalState.y;
+    float crustThicknessMeters = cellState.interiorThermalState.z;
+    float basalGeothermalFlux = 0.0;
+    float cumulativeRadiogenicHigh = cellState.interiorEnergyLedger.x;
+    float cumulativeRadiogenicLow = cellState.interiorEnergyLedger.y;
+    float cumulativeGeothermalHigh = cellState.interiorEnergyLedger.z;
+    float cumulativeGeothermalLow = cellState.interiorEnergyLedger.w;
+    applyInteriorGeothermalExchangeGpu(
+        uniforms.interiorReservoirParameters,
+        uniforms.interiorCrustParameters,
+        uniforms.interiorConvectionParameters,
+        material,
+        thermoMaterialIndex,
+        fluidDepthMeters,
         minimumEnthalpy,
         maximumEnthalpy,
-        fluidDepthMeters * netDeltaTheta,
-        fluidDepthMeters * absorbedSolarTheta
+        uniforms.jumpDeltaSeconds,
+        enthalpyHigh,
+        enthalpyLow,
+        mantleDeltaHigh,
+        mantleDeltaLow,
+        crustThicknessMeters,
+        basalGeothermalFlux,
+        cumulativeRadiogenicHigh,
+        cumulativeRadiogenicLow,
+        cumulativeGeothermalHigh,
+        cumulativeGeothermalLow
     );
 
     // Mandatory Equilibration pass: derive true T, solidFraction, and material phase from conserved enthalpy.
@@ -135,13 +178,15 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
         isRheologicallyLocked
     );
 
-    const float outgoingFlux = computeOutgoingRadiativeFluxWattsPerSquareMeter(
-        material.opticalSurfaceAndEmission.w,
-        updatedTemperature,
-        spaceTemperature
-    );
+    const float outgoingFlux = applyRadiativeCooling
+        ? computeOutgoingRadiativeFluxWattsPerSquareMeter(
+              material.opticalSurfaceAndEmission.w,
+              updatedTemperature,
+              spaceTemperature
+          )
+        : 0.0;
     const float instantaneousNetRate =
-        (meanAbsorbedSolarFlux - outgoingFlux) * material.heatCapacityAndConductivity.y / fluidDepthMeters;
+        (meanAbsorbedSolarFlux + basalGeothermalFlux - outgoingFlux) * material.heatCapacityAndConductivity.y / fluidDepthMeters;
 
     if (isRheologicallyLocked) {
         cellState.depthAndMomentum.yzw = float3(0.0, 0.0, 0.0);
@@ -159,5 +204,17 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
     cellState.doubleSingleLow.y = radiatedLow;
     cellState.doubleSingleLow.z = solarLow;
     cellState.doubleSingleLow.w = float(thermoMaterialIndex);
+    cellState.interiorThermalState = float4(
+        mantleDeltaHigh,
+        mantleDeltaLow,
+        crustThicknessMeters,
+        basalGeothermalFlux
+    );
+    cellState.interiorEnergyLedger = float4(
+        cumulativeRadiogenicHigh,
+        cumulativeRadiogenicLow,
+        cumulativeGeothermalHigh,
+        cumulativeGeothermalLow
+    );
     planetCellStates[cellIndex] = cellState;
 }

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "astronomy/type/PlanetaryOrbitConfiguration.hpp"
+#include "interior/type/PlanetInteriorConfiguration.hpp"
 #include "material/constant/ThermodynamicConstants.hpp"
 #include "material/type/MaterialIdentifier.hpp"
 
@@ -36,6 +37,9 @@ struct PlanetConfiguration {
 
     // Slice 3: Stellar insolation (Faint Young Sun), continuous Earth-Moon tidal spin-down, axial obliquity, and Coriolis.
     astronomy::PlanetaryOrbitConfiguration astronomyConfiguration{};
+
+    // Slice 4.1: Deep interior mantle reservoir, 4-isotope radiogenic decay (U/Th/K), and conductive/convective crust.
+    interior::PlanetInteriorConfiguration interiorConfiguration{};
 
     // Dimensionless quadratic basal turbulent drag coefficient for deep continuum flow.
     double turbulentBasalDragCoefficient = 0.0025;

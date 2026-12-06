@@ -26,6 +26,7 @@ bool verifyLiveGpuRadiativeCoolingUnbiased76(const render::device::GraphicsDevic
         world.planetConfiguration.referenceFluidDepthMeters = 2000.0;
         // Isolate pure Stefan-Boltzmann cooling for the #76 radiative-residual benchmark.
         world.planetConfiguration.astronomyConfiguration.enableSolarInsolation = false;
+        world.planetConfiguration.interiorConfiguration.enableInteriorGeothermalHeat = false;
         world.initialPlanetState = derivean::simulation::planet::initializePlanetState(
             world.planetGrid,
             world.planetConfiguration

@@ -1,3 +1,5 @@
+// Cohesive SCVT planet continuum update: advection, solar/radiative balance, interior geothermal exchange, equilibration & rheology (325 lines).
+#include "simulation/InteriorThermalCommon.slang"
 #include "simulation/SolarInsolationCommon.slang"
 
 struct PlanetCellTopology {
@@ -22,8 +24,10 @@ struct PlanetCellState {
     float4 depthAndMomentum;
     float4 thermalAndRates;
     float4 substrateAndMaterial;
-    float4 radiativeBudget; // x = cumulativeRadiated high, y = outgoingLongwaveFlux, z = incomingShortwave, w = reserved
-    float4 doubleSingleLow; // x = depth*theta low, y = cumulativeRadiated low, zw = reserved
+    float4 radiativeBudget; // x = cumulativeRadiated high, y = outgoingLongwaveFlux, z = incomingShortwave, w = cumulativeSolar high
+    float4 doubleSingleLow; // x = depth*theta low, y = cumulativeRadiated low, z = cumulativeSolar low, w = thermoMaterialIndex
+    float4 interiorThermalState; // x = mantleDeltaT high, y = mantleDeltaT low, z = crustThicknessMeters, w = basalGeothermalFlux
+    float4 interiorEnergyLedger; // x = cumRadiogenic high, y = low, z = cumGeothermal high, w = low
 };
 
 struct PlanetEdgeFlux {
@@ -41,6 +45,9 @@ struct CellUpdateUniforms {
     float coriolisSpinAngularVelocityRadiansPerSecond;
     float reservedPadding1;
     float4 sunDirectionAndSolarConstant;
+    float4 interiorReservoirParameters;
+    float4 interiorCrustParameters;
+    float4 interiorConvectionParameters;
 };
 
 #ifdef DERIVEAN_DXIL
@@ -185,6 +192,42 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
         );
     }
 
+    // Slice 4.1: Deep interior mantle reservoir, 4-isotope radiogenic heating, conductive/convective geothermal
+    // flux, and Stefan crustal growth before mandatory final phase equilibration.
+    float mantleDeltaHigh = currentState.interiorThermalState.x;
+    float mantleDeltaLow = currentState.interiorThermalState.y;
+    float crustThicknessMeters = currentState.interiorThermalState.z;
+    float basalGeothermalFlux = 0.0;
+    float cumulativeRadiogenicHigh = currentState.interiorEnergyLedger.x;
+    float cumulativeRadiogenicLow = currentState.interiorEnergyLedger.y;
+    float cumulativeGeothermalHigh = currentState.interiorEnergyLedger.z;
+    float cumulativeGeothermalLow = currentState.interiorEnergyLedger.w;
+    {
+        const float minimumEnthalpy = updatedDepth * min(spaceTemperature, minimumSpecificEnthalpy);
+        const float maximumEnthalpy = updatedDepth * maximumSpecificEnthalpy;
+        applyInteriorGeothermalExchangeGpu(
+            uniforms.interiorReservoirParameters,
+            uniforms.interiorCrustParameters,
+            uniforms.interiorConvectionParameters,
+            material,
+            thermoMaterialIndex,
+            updatedDepth,
+            minimumEnthalpy,
+            maximumEnthalpy,
+            stepSeconds,
+            conservedEnthalpyHigh,
+            conservedEnthalpyLow,
+            mantleDeltaHigh,
+            mantleDeltaLow,
+            crustThicknessMeters,
+            basalGeothermalFlux,
+            cumulativeRadiogenicHigh,
+            cumulativeRadiogenicLow,
+            cumulativeGeothermalHigh,
+            cumulativeGeothermalLow
+        );
+    }
+
     // Mandatory Equilibration pass: derive true T, solidFraction, and material phase from conserved enthalpy.
     const float updatedSpecificEnthalpy = clamp(
         (conservedEnthalpyHigh + conservedEnthalpyLow) / updatedDepth,
@@ -265,6 +308,18 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
         cumulativeRadiatedLow,
         cumulativeSolarLow,
         float(thermoMaterialIndex)
+    );
+    outputState.interiorThermalState = float4(
+        mantleDeltaHigh,
+        mantleDeltaLow,
+        crustThicknessMeters,
+        basalGeothermalFlux
+    );
+    outputState.interiorEnergyLedger = float4(
+        cumulativeRadiogenicHigh,
+        cumulativeRadiogenicLow,
+        cumulativeGeothermalHigh,
+        cumulativeGeothermalLow
     );
     planetCellStatesOutput[cellIndex] = outputState;
 }

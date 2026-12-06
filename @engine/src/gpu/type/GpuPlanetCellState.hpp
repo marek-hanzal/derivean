@@ -2,8 +2,8 @@
 
 namespace derivean::engine::gpu {
 
-// 80-byte (5 x float4) authoritative per-cell SCVT planetary continuum state living in GPU VRAM.
-// Double-single low parts (enthalpyLow, radiatedLow) preserve 48-bit precision across 60 Hz steps and +10y jumps (#76).
+// 112-byte (7 x float4) authoritative per-cell SCVT planetary continuum & deep interior state living in GPU VRAM.
+// Double-single low parts preserve 48-bit precision across 60 Hz steps and multi-year jumps (#76, #93).
 struct GpuPlanetCellState {
     float fluidDepthMeters = 2000.0f;
     float momentumComponentX = 0.0f;
@@ -29,7 +29,19 @@ struct GpuPlanetCellState {
     float cumulativeRadiatedDepthTemperatureLow = 0.0f;
     float cumulativeAbsorbedSolarDepthTemperatureLow = 0.0f;
     float thermodynamicMaterialIndex = -1.0f; // Retained thermodynamic parent slot (<0 = infer from gpuMaterialIndex, #89)
+
+    // Slice 4.1: Deep interior mantle reservoir (zero-origin delta T for cancellation-free 48-bit conservation)
+    // and conductive/convective lithosphere thickness + geothermal heat flux.
+    float mantleTemperatureDeltaHigh = 0.0f;
+    float mantleTemperatureDeltaLow = 0.0f;
+    float crustThicknessMeters = 0.0f;
+    float basalGeothermalFluxWattsPerSquareMeter = 0.0f;
+
+    float cumulativeRadiogenicMantleDeltaHigh = 0.0f;
+    float cumulativeRadiogenicMantleDeltaLow = 0.0f;
+    float cumulativeGeothermalDepthTemperatureHigh = 0.0f;
+    float cumulativeGeothermalDepthTemperatureLow = 0.0f;
 };
-static_assert(sizeof(GpuPlanetCellState) == 80U, "GpuPlanetCellState must be 5 x float4 (80 bytes)");
+static_assert(sizeof(GpuPlanetCellState) == 112U, "GpuPlanetCellState must be 7 x float4 (112 bytes)");
 
 } // namespace derivean::engine::gpu

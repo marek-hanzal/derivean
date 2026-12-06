@@ -18,6 +18,7 @@ derivean::simulation::planet::PlanetDiagnostics computeGpuPlanetDiagnostics(
     std::span<const engine::gpu::GpuPlanetCellState> gpuCellStates,
     double initialTotalMassKilograms,
     double initialTotalThermalEnergyJoules,
+    double initialTotalMantleEnergyJoules,
     double elapsedTimeSeconds,
     std::uint64_t completedStepCount,
     double lastStepDeltaSeconds,

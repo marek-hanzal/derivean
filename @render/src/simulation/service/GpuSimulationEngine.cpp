@@ -1,4 +1,4 @@
-// Cohesive RAII facade coordinating GPU planet/surface steps, canonical macro-step jumps, orbital time-warp, and epoch-synced readbacks (487 lines).
+// Cohesive RAII facade coordinating GPU planet/surface steps, canonical macro-step jumps, orbital time-warp, and epoch-synced readbacks (500 lines).
 #include "simulation/service/GpuSimulationEngine.hpp"
 
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
@@ -157,7 +157,13 @@ void GpuSimulationEngine::dispatchRadiativeTimeJump(
         dispatchPlanetRadiativeCoolingPass(commandBuffer, resources_, worldState, stepStartSeconds, stepSeconds);
         if (!persistence_.replayState.isActive) {
             dispatchSurfaceRadiativeCoolingPass(
-                commandBuffer, resources_, worldState, worldState.surfaceAnchor, stepStartSeconds, stepSeconds
+                commandBuffer,
+                resources_,
+                worldState,
+                worldState.surfaceAnchor,
+                persistence_.activeSurfaceInteriorColumn,
+                stepStartSeconds,
+                stepSeconds
             );
         }
         remainingSeconds -= stepSeconds;
@@ -340,11 +346,18 @@ void GpuSimulationEngine::dispatchFrameSimulation(
             dispatchSurfacePhysicsSubsteps(
                 commandBuffer, resources_, worldState, worldState.surfaceAnchor, stepStartSeconds, stepDeltaSeconds
             );
-            // Apply live surface radiative exchange synchronously inside each step with 48-bit double-single
-            // precision (#84, #86) — zero deferred 2-second batch shifting pre-jump heating into the future.
-            if (worldState.planetConfiguration.enableRadiativeCoolingToSpace) {
+            // Apply live surface radiative + interior geothermal exchange synchronously inside each step with 48-bit
+            // double-single precision (#84, #86, #93) — zero deferred 2-second batch shifting pre-jump heating.
+            if (worldState.planetConfiguration.enableRadiativeCoolingToSpace ||
+                worldState.planetConfiguration.interiorConfiguration.enableInteriorGeothermalHeat) {
                 dispatchSurfaceRadiativeCoolingPass(
-                    commandBuffer, resources_, worldState, worldState.surfaceAnchor, stepStartSeconds, stepDeltaSeconds
+                    commandBuffer,
+                    resources_,
+                    worldState,
+                    worldState.surfaceAnchor,
+                    persistence_.activeSurfaceInteriorColumn,
+                    stepStartSeconds,
+                    stepDeltaSeconds
                 );
             }
         }

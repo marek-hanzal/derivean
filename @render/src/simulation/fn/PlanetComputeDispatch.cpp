@@ -1,7 +1,8 @@
-// Cohesive GPU planet continuum step, continuous solar arc radiative jump dispatch, and epoch-stamped readback sync (339 lines).
+// Cohesive GPU planet continuum step, continuous solar/interior jump dispatch, and epoch-stamped readback sync (434 lines).
 #include "simulation/fn/PlanetComputeDispatch.hpp"
 
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
+#include "interior/fn/InteriorThermalEngine.hpp"
 #include "material/type/MaterialIdentifier.hpp"
 #include "simulation/fn/ComputeGpuPlanetDiagnostics.hpp"
 #include "simulation/fn/GpuTransferOperations.hpp"
@@ -14,6 +15,52 @@
 #include <cmath>
 
 namespace derivean::render::simulation {
+
+namespace {
+
+void packInteriorUniformVectors(
+    const derivean::simulation::planet::PlanetConfiguration& planetConfiguration,
+    double startElapsedSeconds,
+    double deltaSeconds,
+    glm::vec4& outReservoirParameters,
+    glm::vec4& outCrustParameters,
+    glm::vec4& outConvectionParameters
+) noexcept {
+    const auto& interior = planetConfiguration.interiorConfiguration;
+    const double mantleArealHeatCapacity =
+        derivean::simulation::interior::computeMantleArealHeatCapacityJoulesPerSquareMeterKelvin(interior);
+    const double startAgeSeconds =
+        planetConfiguration.astronomyConfiguration.initialEpochAgeSeconds + startElapsedSeconds;
+    const double radiogenicDeltaKelvin = interior.enableInteriorGeothermalHeat
+        ? derivean::simulation::interior::computeIntervalRadiogenicMantleDeltaTemperatureKelvin(
+              interior, startAgeSeconds, deltaSeconds
+          )
+        : 0.0;
+    const std::uint32_t flags =
+        (interior.enableInteriorGeothermalHeat ? 1U : 0U) |
+        (interior.enableCrustalGrowth ? 2U : 0U);
+
+    outReservoirParameters = glm::vec4{
+        static_cast<float>(interior.initialMantlePotentialTemperatureKelvin),
+        static_cast<float>(interior.minimumMantleTemperatureKelvin),
+        static_cast<float>(mantleArealHeatCapacity),
+        static_cast<float>(radiogenicDeltaKelvin),
+    };
+    outCrustParameters = glm::vec4{
+        static_cast<float>(interior.crustThermalConductivityWattsPerMeterKelvin),
+        static_cast<float>(interior.convectiveBoundaryLayerMinimumThicknessMeters),
+        static_cast<float>(interior.crustThermalDiffusivitySquareMetersPerSecond),
+        static_cast<float>(interior.maximumLithosphereThicknessMeters),
+    };
+    outConvectionParameters = glm::vec4{
+        static_cast<float>(interior.convectiveReferenceTemperatureKelvin),
+        static_cast<float>(interior.convectiveReferenceHeatFluxWattsPerSquareMeter),
+        static_cast<float>(interior.convectiveNusseltExponent),
+        static_cast<float>(flags),
+    };
+}
+
+} // namespace
 
 RadiativeJumpUniforms buildRadiativeJumpUniforms(
     std::uint32_t elementCount,
@@ -66,8 +113,16 @@ RadiativeJumpUniforms buildRadiativeJumpUniforms(
         static_cast<float>(anchorDir.coordinateX),
         static_cast<float>(anchorDir.coordinateY),
         static_cast<float>(anchorDir.coordinateZ),
-        0.0f,
+        worldState.planetConfiguration.enableRadiativeCoolingToSpace ? 1.0f : 0.0f,
     };
+    packInteriorUniformVectors(
+        worldState.planetConfiguration,
+        startElapsedSeconds,
+        jumpDeltaSeconds,
+        jumpUniforms.interiorReservoirParameters,
+        jumpUniforms.interiorCrustParameters,
+        jumpUniforms.interiorConvectionParameters
+    );
     return jumpUniforms;
 }
 
@@ -161,6 +216,14 @@ void dispatchPlanetContinuumStep(
             static_cast<float>(midAstronomy.sunDirectionUnit.coordinateZ),
             solarConstant,
         };
+        packInteriorUniformVectors(
+            worldState.planetConfiguration,
+            startElapsedSeconds,
+            stepDeltaSeconds,
+            cellUniforms.interiorReservoirParameters,
+            cellUniforms.interiorCrustParameters,
+            cellUniforms.interiorConvectionParameters
+        );
         SDL_PushGPUComputeUniformData(commandBuffer, 0U, &cellUniforms, sizeof(cellUniforms));
         SDL_DispatchGPUCompute(cellPass, (resources.planetCellCount + 63U) / 64U, 1U, 1U);
         SDL_EndGPUComputePass(cellPass);
@@ -181,7 +244,8 @@ void dispatchPlanetRadiativeCoolingPass(
         return;
     }
     beginPlanetWriteOnCommandBuffer(resources, commandBuffer);
-    if (worldState.planetConfiguration.enableRadiativeCoolingToSpace) {
+    if (worldState.planetConfiguration.enableRadiativeCoolingToSpace ||
+        worldState.planetConfiguration.interiorConfiguration.enableInteriorGeothermalHeat) {
         SDL_GPUStorageBufferReadWriteBinding planetBinding{
             resources.planetCellStateBuffers[resources.activePlanetBufferIndex],
             false,
@@ -231,6 +295,21 @@ void applyPlanetSnapshotToWorldState(
     if (livePlanet.cumulativeAbsorbedSolarDepthTemperature.size() < cellCount) {
         livePlanet.cumulativeAbsorbedSolarDepthTemperature.resize(cellCount, 0.0);
     }
+    if (livePlanet.mantleTemperatureDeltaKelvin.size() < cellCount) {
+        livePlanet.mantleTemperatureDeltaKelvin.resize(cellCount, 0.0);
+    }
+    if (livePlanet.crustThicknessMeters.size() < cellCount) {
+        livePlanet.crustThicknessMeters.resize(cellCount, 0.0);
+    }
+    if (livePlanet.basalGeothermalFluxWattsPerSquareMeter.size() < cellCount) {
+        livePlanet.basalGeothermalFluxWattsPerSquareMeter.resize(cellCount, 0.0);
+    }
+    if (livePlanet.cumulativeRadiogenicMantleDeltaKelvin.size() < cellCount) {
+        livePlanet.cumulativeRadiogenicMantleDeltaKelvin.resize(cellCount, 0.0);
+    }
+    if (livePlanet.cumulativeGeothermalDepthTemperature.size() < cellCount) {
+        livePlanet.cumulativeGeothermalDepthTemperature.resize(cellCount, 0.0);
+    }
     for (std::size_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
         const engine::gpu::GpuPlanetCellState& gpuState = snapshot[cellIndex];
         livePlanet.fluidDepthMeters[cellIndex] = static_cast<double>(gpuState.fluidDepthMeters);
@@ -261,6 +340,18 @@ void applyPlanetSnapshotToWorldState(
         livePlanet.cumulativeAbsorbedSolarDepthTemperature[cellIndex] =
             static_cast<double>(gpuState.cumulativeAbsorbedSolarDepthTemperature) +
             static_cast<double>(gpuState.cumulativeAbsorbedSolarDepthTemperatureLow);
+        livePlanet.mantleTemperatureDeltaKelvin[cellIndex] =
+            static_cast<double>(gpuState.mantleTemperatureDeltaHigh) +
+            static_cast<double>(gpuState.mantleTemperatureDeltaLow);
+        livePlanet.crustThicknessMeters[cellIndex] = static_cast<double>(gpuState.crustThicknessMeters);
+        livePlanet.basalGeothermalFluxWattsPerSquareMeter[cellIndex] =
+            static_cast<double>(gpuState.basalGeothermalFluxWattsPerSquareMeter);
+        livePlanet.cumulativeRadiogenicMantleDeltaKelvin[cellIndex] =
+            static_cast<double>(gpuState.cumulativeRadiogenicMantleDeltaHigh) +
+            static_cast<double>(gpuState.cumulativeRadiogenicMantleDeltaLow);
+        livePlanet.cumulativeGeothermalDepthTemperature[cellIndex] =
+            static_cast<double>(gpuState.cumulativeGeothermalDepthTemperatureHigh) +
+            static_cast<double>(gpuState.cumulativeGeothermalDepthTemperatureLow);
     }
 
     worldState.lastSyncedPlanetTimeSeconds = capturedElapsedTimeSeconds;
@@ -270,6 +361,7 @@ void applyPlanetSnapshotToWorldState(
         snapshot,
         worldState.initialPlanetState.initialTotalFluidMassKilograms,
         worldState.initialPlanetState.initialTotalThermalEnergyJoules,
+        worldState.initialPlanetState.initialTotalMantleEnergyJoules,
         capturedElapsedTimeSeconds,
         capturedStepCount,
         resources.lastPlanetStepDeltaSeconds,
@@ -279,6 +371,9 @@ void applyPlanetSnapshotToWorldState(
     livePlanet.lastInstantaneousRadiatedPowerWatts = worldState.latestPlanetDiagnostics.instantaneousRadiatedPowerWatts;
     livePlanet.cumulativeAbsorbedSolarEnergyJoules = worldState.latestPlanetDiagnostics.totalAbsorbedSolarEnergyJoules;
     livePlanet.lastInstantaneousAbsorbedSolarPowerWatts = worldState.latestPlanetDiagnostics.instantaneousAbsorbedSolarPowerWatts;
+    livePlanet.cumulativeRadiogenicEnergyJoules = worldState.latestPlanetDiagnostics.totalRadiogenicEnergyJoules;
+    livePlanet.lastInstantaneousRadiogenicPowerWatts = worldState.latestPlanetDiagnostics.instantaneousRadiogenicPowerWatts;
+    livePlanet.lastInstantaneousGeothermalPowerWatts = worldState.latestPlanetDiagnostics.instantaneousGeothermalPowerWatts;
 }
 
 bool syncCurrentPlanetStateBlocking(

@@ -1,0 +1,53 @@
+#pragma once
+
+#include "material/constant/ThermodynamicConstants.hpp"
+
+namespace derivean::simulation::interior {
+
+// Authoritative Bulk Silicate Earth (BSE) deep interior heat engine parameters
+// (Turcotte & Schubert 2014 Ch. 4 & 6; Korenaga 2008; Dye 2012; Solomatov 2000).
+struct PlanetInteriorConfiguration {
+    bool enableInteriorGeothermalHeat = true;
+    bool enableRadiogenicDecay = true;
+    bool enableCrustalGrowth = true;
+
+    // Effective mantle reservoir column parameters:
+    // M_mantle = 4 * pi * R_earth^2 * rho_m * H_m ~= 4.01e24 kg (Turcotte & Schubert 2014).
+    // C_mantle = rho_m * c_p,m * H_m ~= 9.827e12 J / (m^2 * K).
+    double mantleReferenceDensityKilogramsPerCubicMeter = 4450.0;
+    double mantleSpecificHeatCapacityJoulesPerKilogramKelvin = 1250.0;
+    double mantleEffectiveThermalThicknessMeters = 1766700.0;
+    double initialMantlePotentialTemperatureKelvin = 2250.0;
+    double minimumMantleTemperatureKelvin = material::cosmicMicrowaveBackgroundTemperatureKelvin;
+
+    // Present-day (t_ref = 4.568 Gyr) Bulk Silicate Earth 4-isotope radiogenic specific powers [W/kg]
+    // and half-lives [s] (Turcotte & Schubert 2014 Table 4.2; Dye 2012; Korenaga 2008):
+    // Present-day total = 5.218e-12 W/kg (~20.9 TW); Year-0 (4.568 Ga) = ~26.1e-12 W/kg (~105 TW).
+    double radiogenicReferenceAgeSeconds = 4.568e9 * 365.25 * 86400.0;
+    double uranium238PresentPowerWattsPerKilogram = 2.02e-12;
+    double uranium238HalfLifeSeconds = 4.468e9 * 365.25 * 86400.0;
+    double uranium235PresentPowerWattsPerKilogram = 0.088e-12;
+    double uranium235HalfLifeSeconds = 0.7038e9 * 365.25 * 86400.0;
+    double thorium232PresentPowerWattsPerKilogram = 2.21e-12;
+    double thorium232HalfLifeSeconds = 14.05e9 * 365.25 * 86400.0;
+    double potassium40PresentPowerWattsPerKilogram = 0.90e-12;
+    double potassium40HalfLifeSeconds = 1.251e9 * 365.25 * 86400.0;
+
+    // Series thermal resistance between mantle and surface:
+    // G = k_crust / (d_crust + d_boundaryLayer) (Turcotte & Schubert 2014 Ch. 4).
+    // Convective lithosphere equilibrium scales with mantle temperature via Nusselt parameterization
+    // q_conv(T_m, T_s) = q_ref * ((T_m - T_s) / (T_ref - 300))^n (Korenaga 2008).
+    double crustThermalConductivityWattsPerMeterKelvin = 3.0;
+    double convectiveBoundaryLayerMinimumThicknessMeters = 250.0;
+    double convectiveReferenceTemperatureKelvin = 1600.0;
+    double convectiveReferenceHeatFluxWattsPerSquareMeter = 0.080;
+    double convectiveNusseltExponent = 2.5;
+    double crustThermalDiffusivitySquareMetersPerSecond = 1.0e-6;
+    double maximumLithosphereThicknessMeters = 150000.0;
+
+    // Negative sentinel auto-initializes 0 m crust for molten silicate magma oceans and convective
+    // equilibrium lithosphere for pre-solidified or liquid-water surface regimes.
+    double initialCrustThicknessMeters = -1.0;
+};
+
+} // namespace derivean::simulation::interior

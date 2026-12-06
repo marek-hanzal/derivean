@@ -1,6 +1,8 @@
+// Cohesive parallel E-core GPU planet snapshot conservation & deep interior diagnostics reduction (262 lines).
 #include "simulation/fn/ComputeGpuPlanetDiagnostics.hpp"
 
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
+#include "interior/fn/InteriorThermalEngine.hpp"
 #include "material/fn/MaterialCatalog.hpp"
 
 #include <algorithm>
@@ -22,6 +24,11 @@ struct ReductionChunk {
     double totalInstantaneousRadiatedPowerWatts = 0.0;
     double totalAbsorbedSolarDepthTemperatureArea = 0.0;
     double totalInstantaneousAbsorbedSolarPowerWatts = 0.0;
+    double totalMantleDeltaTemperatureArea = 0.0;
+    double totalRadiogenicDeltaTemperatureArea = 0.0;
+    double totalCrustThicknessArea = 0.0;
+    double maximumCrustThicknessMeters = 0.0;
+    double totalGeothermalPowerWatts = 0.0;
     double totalKineticEnergy = 0.0;
     double totalPotentialEnergy = 0.0;
     double minimumDepthMeters = std::numeric_limits<double>::max();
@@ -40,6 +47,7 @@ derivean::simulation::planet::PlanetDiagnostics computeGpuPlanetDiagnostics(
     std::span<const engine::gpu::GpuPlanetCellState> gpuCellStates,
     double initialTotalMassKilograms,
     double initialTotalThermalEnergyJoules,
+    double initialTotalMantleEnergyJoules,
     double elapsedTimeSeconds,
     std::uint64_t completedStepCount,
     double lastStepDeltaSeconds,
@@ -93,6 +101,17 @@ derivean::simulation::planet::PlanetDiagnostics computeGpuPlanetDiagnostics(
                  static_cast<double>(state.cumulativeAbsorbedSolarDepthTemperatureLow)) * area;
             local.totalInstantaneousAbsorbedSolarPowerWatts +=
                 static_cast<double>(state.incomingShortwaveFluxWattsPerSquareMeter) * area;
+            local.totalMantleDeltaTemperatureArea +=
+                (static_cast<double>(state.mantleTemperatureDeltaHigh) +
+                 static_cast<double>(state.mantleTemperatureDeltaLow)) * area;
+            local.totalRadiogenicDeltaTemperatureArea +=
+                (static_cast<double>(state.cumulativeRadiogenicMantleDeltaHigh) +
+                 static_cast<double>(state.cumulativeRadiogenicMantleDeltaLow)) * area;
+            const double cellCrustMeters = static_cast<double>(state.crustThicknessMeters);
+            local.totalCrustThicknessArea += cellCrustMeters * area;
+            local.maximumCrustThicknessMeters = std::max(local.maximumCrustThicknessMeters, cellCrustMeters);
+            local.totalGeothermalPowerWatts +=
+                static_cast<double>(state.basalGeothermalFluxWattsPerSquareMeter) * area;
             local.totalKineticEnergy += 0.5 * density * (momentumSquared / depth) * area;
             local.totalPotentialEnergy += 0.5 * density * gravity * depth * depth * area;
             local.minimumDepthMeters = std::min(local.minimumDepthMeters, depth);
@@ -125,6 +144,12 @@ derivean::simulation::planet::PlanetDiagnostics computeGpuPlanetDiagnostics(
         combined.totalInstantaneousRadiatedPowerWatts += chunk.totalInstantaneousRadiatedPowerWatts;
         combined.totalAbsorbedSolarDepthTemperatureArea += chunk.totalAbsorbedSolarDepthTemperatureArea;
         combined.totalInstantaneousAbsorbedSolarPowerWatts += chunk.totalInstantaneousAbsorbedSolarPowerWatts;
+        combined.totalMantleDeltaTemperatureArea += chunk.totalMantleDeltaTemperatureArea;
+        combined.totalRadiogenicDeltaTemperatureArea += chunk.totalRadiogenicDeltaTemperatureArea;
+        combined.totalCrustThicknessArea += chunk.totalCrustThicknessArea;
+        combined.maximumCrustThicknessMeters =
+            std::max(combined.maximumCrustThicknessMeters, chunk.maximumCrustThicknessMeters);
+        combined.totalGeothermalPowerWatts += chunk.totalGeothermalPowerWatts;
         combined.totalKineticEnergy += chunk.totalKineticEnergy;
         combined.totalPotentialEnergy += chunk.totalPotentialEnergy;
         combined.minimumDepthMeters = std::min(combined.minimumDepthMeters, chunk.minimumDepthMeters);
@@ -137,12 +162,47 @@ derivean::simulation::planet::PlanetDiagnostics computeGpuPlanetDiagnostics(
             std::max(combined.maximumWaveSpeedMetersPerSecond, chunk.maximumWaveSpeedMetersPerSecond);
     }
 
+    const auto& interiorConfig = planetConfiguration.interiorConfiguration;
+    const double mantleArealHeatCapacity =
+        derivean::simulation::interior::computeMantleArealHeatCapacityJoulesPerSquareMeterKelvin(interiorConfig);
+    const double totalMantleMassKilograms =
+        planetGrid.totalSurfaceAreaSquareMeters *
+        interiorConfig.mantleReferenceDensityKilogramsPerCubicMeter *
+        interiorConfig.mantleEffectiveThermalThicknessMeters;
+    const double currentPlanetaryAgeSeconds =
+        planetConfiguration.astronomyConfiguration.initialEpochAgeSeconds + elapsedTimeSeconds;
+
     diagnostics.totalFluidMassKilograms = density * combined.totalVolumeCubicMeters;
     diagnostics.totalThermalEnergyJoules = density * specificHeat * combined.totalDepthEnthalpyArea;
     diagnostics.totalRadiatedEnergyJoules = density * specificHeat * combined.totalRadiatedDepthTemperatureArea;
     diagnostics.instantaneousRadiatedPowerWatts = combined.totalInstantaneousRadiatedPowerWatts;
     diagnostics.totalAbsorbedSolarEnergyJoules = density * specificHeat * combined.totalAbsorbedSolarDepthTemperatureArea;
     diagnostics.instantaneousAbsorbedSolarPowerWatts = combined.totalInstantaneousAbsorbedSolarPowerWatts;
+    diagnostics.totalMantleEnergyDeltaJoules = mantleArealHeatCapacity * combined.totalMantleDeltaTemperatureArea;
+    diagnostics.totalMantleThermalEnergyJoules =
+        initialTotalMantleEnergyJoules + diagnostics.totalMantleEnergyDeltaJoules;
+    diagnostics.totalRadiogenicEnergyJoules = mantleArealHeatCapacity * combined.totalRadiogenicDeltaTemperatureArea;
+    diagnostics.instantaneousRadiogenicPowerWatts = interiorConfig.enableInteriorGeothermalHeat
+        ? (totalMantleMassKilograms *
+           derivean::simulation::interior::computeInstantaneousRadiogenicPowerWattsPerKilogram(
+               interiorConfig, currentPlanetaryAgeSeconds
+           ))
+        : 0.0;
+    diagnostics.instantaneousGeothermalPowerWatts = combined.totalGeothermalPowerWatts;
+    diagnostics.meanMantleTemperatureKelvin =
+        interiorConfig.initialMantlePotentialTemperatureKelvin +
+        (planetGrid.totalSurfaceAreaSquareMeters > 0.0
+             ? (combined.totalMantleDeltaTemperatureArea / planetGrid.totalSurfaceAreaSquareMeters)
+             : 0.0);
+    diagnostics.meanCrustThicknessMeters =
+        (planetGrid.totalSurfaceAreaSquareMeters > 0.0)
+            ? (combined.totalCrustThicknessArea / planetGrid.totalSurfaceAreaSquareMeters)
+            : 0.0;
+    diagnostics.maximumCrustThicknessMeters = combined.maximumCrustThicknessMeters;
+    diagnostics.meanBasalGeothermalFluxWattsPerSquareMeter =
+        (planetGrid.totalSurfaceAreaSquareMeters > 0.0)
+            ? (combined.totalGeothermalPowerWatts / planetGrid.totalSurfaceAreaSquareMeters)
+            : 0.0;
     diagnostics.totalMechanicalEnergyJoules = combined.totalKineticEnergy + combined.totalPotentialEnergy;
     if (initialTotalMassKilograms > 0.0) {
         diagnostics.relativeMassDrift =
@@ -151,11 +211,21 @@ derivean::simulation::planet::PlanetDiagnostics computeGpuPlanetDiagnostics(
     if (initialTotalThermalEnergyJoules > 0.0) {
         diagnostics.relativeThermalEnergyDrift =
             (diagnostics.totalThermalEnergyJoules - initialTotalThermalEnergyJoules) / initialTotalThermalEnergyJoules;
-        diagnostics.relativeEnergyBudgetDrift =
-            ((diagnostics.totalThermalEnergyJoules + diagnostics.totalRadiatedEnergyJoules -
-              diagnostics.totalAbsorbedSolarEnergyJoules) -
-             initialTotalThermalEnergyJoules) /
-            initialTotalThermalEnergyJoules;
+        const double surfaceAndRadiationDeltaJoules =
+            (diagnostics.totalThermalEnergyJoules - initialTotalThermalEnergyJoules) +
+            diagnostics.totalRadiatedEnergyJoules -
+            diagnostics.totalAbsorbedSolarEnergyJoules;
+        if (interiorConfig.enableInteriorGeothermalHeat && initialTotalMantleEnergyJoules > 0.0) {
+            const double coupledResidualJoules =
+                surfaceAndRadiationDeltaJoules +
+                diagnostics.totalMantleEnergyDeltaJoules -
+                diagnostics.totalRadiogenicEnergyJoules;
+            diagnostics.relativeEnergyBudgetDrift =
+                coupledResidualJoules / (initialTotalThermalEnergyJoules + initialTotalMantleEnergyJoules);
+        } else {
+            diagnostics.relativeEnergyBudgetDrift =
+                surfaceAndRadiationDeltaJoules / initialTotalThermalEnergyJoules;
+        }
     }
     const auto astronomyState = derivean::simulation::astronomy::evaluatePlanetaryAstronomy(
         planetConfiguration.astronomyConfiguration, elapsedTimeSeconds

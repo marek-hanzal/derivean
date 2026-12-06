@@ -1,6 +1,7 @@
 #pragma once
 
 #include "simulation/type/GpuSimulationResources.hpp"
+#include "simulation/type/SurfaceAnchorInteriorColumn.hpp"
 #include "world/type/SimulationWorldState.hpp"
 
 #include <SDL3/SDL_gpu.h>
@@ -37,12 +38,14 @@ void dispatchSurfaceShift(
     double fallbackThermalColumnDepthMeters = 0.0
 ) noexcept;
 
-// Executes closed-form Stefan-Boltzmann + solar radiative balance across all 1,048,576 surface columns.
+// Executes closed-form Stefan-Boltzmann + solar + deep-interior geothermal exchange across all 1,048,576 surface columns
+// and advances the 1-cell hosting interior column mirror in lockstep (#87, #93).
 void dispatchSurfaceRadiativeCoolingPass(
     SDL_GPUCommandBuffer* commandBuffer,
     const GpuSimulationResources& resources,
     const engine::world::SimulationWorldState& worldState,
     const engine::voxel::SurfaceAnchor& surfaceAnchor,
+    SurfaceAnchorInteriorColumn& anchorInteriorColumn,
     double startElapsedSeconds,
     double jumpDeltaSeconds
 ) noexcept;

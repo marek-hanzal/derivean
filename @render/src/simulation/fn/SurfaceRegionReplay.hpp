@@ -27,6 +27,7 @@ void queueOrCompleteSurfaceReplay(
     SurfaceRegionPersistenceState& persistence,
     engine::world::SimulationWorldState& worldState,
     const engine::voxel::SurfaceAnchor& initialReplayAnchor,
+    const SurfaceAnchorInteriorColumn& initialReplayInteriorColumn,
     std::uint64_t replayStartEvent,
     std::uint64_t executedStepCount,
     std::vector<RecordedSurfaceShift> shiftsToReplay

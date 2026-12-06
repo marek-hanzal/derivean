@@ -4,6 +4,7 @@
 
 namespace derivean::simulation::test {
 int runPlanetaryAstronomyAndCoriolisTests();
+int runInteriorThermalEngineTests();
 } // namespace derivean::simulation::test
 #include "material/fn/MaterialCatalog.hpp"
 #include "material/fn/RadiativeTransfer.hpp"
@@ -156,6 +157,7 @@ void testMagmaOceanConservationAndStability() {
     configuration.lloydRelaxationIterations = 10U;
     configuration.randomSeed = 1337ULL;
     configuration.enableRadiativeCoolingToSpace = false; // Slice 0 adiabatic limit check
+    configuration.interiorConfiguration.enableInteriorGeothermalHeat = false;
 
     const sphere::VoronoiSphereGrid grid = sphere::buildVoronoiSphereGrid(
         configuration.targetCellSpacingKilometers,
@@ -264,6 +266,7 @@ void testMaterialAgnosticWaterOceanAndGranularCoulomb() {
     waterConfiguration.targetCellSpacingKilometers = 880.0;
     waterConfiguration.primaryFluidMaterial = material::MaterialIdentifier::Water;
     waterConfiguration.enableRadiativeCoolingToSpace = false;
+    waterConfiguration.interiorConfiguration.enableInteriorGeothermalHeat = false;
     waterConfiguration.referenceFluidDepthMeters = 3500.0;
     waterConfiguration.initialMeanTemperatureKelvin = 290.0;
     waterConfiguration.initialTemperatureAnomalyKelvin = 12.0;
@@ -494,6 +497,7 @@ int main() {
     testSlice1StefanBoltzmannRadiativeCoolingAndEnergyAccounting();
     failureCount += derivean::simulation::test::runPhaseEquilibriumAndPassDagTests();
     failureCount += derivean::simulation::test::runPlanetaryAstronomyAndCoriolisTests();
+    failureCount += derivean::simulation::test::runInteriorThermalEngineTests();
 
     if (failureCount > 0) {
         std::fprintf(stderr, "Simulation tests FAILED with %d failure(s).\n", failureCount);

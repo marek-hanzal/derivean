@@ -30,6 +30,9 @@ struct PlanetCellSample {
     double depthRateMetersPerSecond = 0.0;
     double temperatureRateKelvinPerSecond = 0.0;
     double outgoingLongwaveFluxWattsPerSquareMeter = 0.0;
+    double mantleTemperatureKelvin = 0.0;
+    double crustThicknessMeters = 0.0;
+    double basalGeothermalFluxWattsPerSquareMeter = 0.0;
 };
 
 } // namespace derivean::simulation::planet

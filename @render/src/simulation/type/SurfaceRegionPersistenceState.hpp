@@ -2,6 +2,7 @@
 
 #include "simulation/type/CachedSurfaceRegion.hpp"
 #include "simulation/type/CommittedSimulationEvent.hpp"
+#include "simulation/type/SurfaceAnchorInteriorColumn.hpp"
 #include "simulation/type/VisitedSurfaceRegionHistory.hpp"
 
 #include <cstdint>
@@ -15,6 +16,7 @@ struct PendingSurfaceReplayState {
     std::uint64_t replayStartEventIndex = 0ULL;
     std::size_t shiftHistoryCursor = 0U;
     engine::voxel::SurfaceAnchor replayAnchor{}; // Replay-owned historical anchor (#81)
+    SurfaceAnchorInteriorColumn replayInteriorColumn{};
     std::vector<RecordedSurfaceShift> replayShifts;
 };
 
@@ -24,6 +26,7 @@ struct SurfaceRegionPersistenceState {
     std::vector<CommittedSimulationEvent> committedSimulationEvents;
     std::uint64_t cachedOrbitalMacroEpoch = 0ULL;
     std::uint64_t activeSurfaceBufferMacroEpoch = 0ULL; // Epoch currently resident in active GPU surface buffer (#87)
+    SurfaceAnchorInteriorColumn activeSurfaceInteriorColumn{};
     std::vector<CachedSurfaceRegion> surfaceRegionCache;
     std::vector<VisitedSurfaceRegionHistory> visitedRegionHistories;
     VisitedSurfaceRegionHistory activeRegionHistory{};

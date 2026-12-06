@@ -1,4 +1,4 @@
-// Cohesive LRU cache, orbital macro-epoch invalidation, and eviction-recovery origin history for planetary landing transitions (445 lines).
+// Cohesive LRU cache, orbital macro-epoch invalidation, and eviction-recovery origin history for planetary landing transitions (481 lines).
 #include "simulation/fn/SurfaceRegionPersistence.hpp"
 
 #include "gpu/fn/BuildGpuInitialBuffers.hpp"
@@ -105,6 +105,7 @@ void saveDepartingRegionToCache(
         existingDeparting->domainShiftRemainderEastMeters = resources.domainShiftRemainderEastMeters;
         existingDeparting->domainShiftRemainderNorthMeters = resources.domainShiftRemainderNorthMeters;
         existingDeparting->boundaryLedger = departingLedger;
+        existingDeparting->interiorColumn = persistence.activeSurfaceInteriorColumn;
         existingDeparting->surfaceCellStates = std::move(departingSnapshot);
         return;
     }
@@ -140,6 +141,7 @@ void saveDepartingRegionToCache(
         resources.domainShiftRemainderEastMeters,
         resources.domainShiftRemainderNorthMeters,
         departingLedger,
+        persistence.activeSurfaceInteriorColumn,
         std::move(departingSnapshot),
     });
 }
@@ -167,6 +169,21 @@ void resetSurfaceRegionPersistence(
         worldState.currentPlanetState,
         worldState.surfaceAnchor.anchorDirection
     );
+    const std::uint32_t anchorCellIndex = std::min(
+        worldState.surfaceAnchor.hostingPlanetCellIndex,
+        worldState.planetGrid.totalCellCount > 0U ? (worldState.planetGrid.totalCellCount - 1U) : 0U
+    );
+    const SurfaceAnchorInteriorColumn initialInteriorColumn{
+        anchorSample.specificEnthalpyEquivalentKelvin,
+        anchorSample.fluidDepthMeters,
+        (anchorCellIndex < worldState.currentPlanetState.mantleTemperatureDeltaKelvin.size())
+            ? worldState.currentPlanetState.mantleTemperatureDeltaKelvin[anchorCellIndex]
+            : 0.0,
+        (anchorCellIndex < worldState.currentPlanetState.crustThicknessMeters.size())
+            ? worldState.currentPlanetState.crustThicknessMeters[anchorCellIndex]
+            : 0.0,
+    };
+    persistence.activeSurfaceInteriorColumn = initialInteriorColumn;
     persistence.activeRegionHistory = VisitedSurfaceRegionHistory{
         worldState.surfaceAnchor,
         worldState.surfaceAnchor,
@@ -175,6 +192,7 @@ void resetSurfaceRegionPersistence(
         anchorSample.specificEnthalpyEquivalentKelvin,
         anchorSample.fluidDepthMeters,
         worldState.currentPlanetState.primaryFluidMaterial,
+        initialInteriorColumn,
         {},
     };
     persistence.visitedRegionHistories.push_back(persistence.activeRegionHistory);
@@ -289,6 +307,7 @@ void preparePendingSurfaceTransition(
             persistence,
             worldState,
             cachedTarget->surfaceAnchor,
+            cachedTarget->interiorColumn,
             cachedTarget->savedCompletedStepCount,
             executedStepCount,
             {}
@@ -323,6 +342,7 @@ void preparePendingSurfaceTransition(
             persistence,
             worldState,
             evictedHistory->creationAnchor,
+            evictedHistory->creationInteriorColumn,
             evictedHistory->creationEventIndex,
             executedStepCount,
             evictedHistory->appliedShifts
@@ -423,6 +443,21 @@ void preparePendingSurfaceTransition(
     const std::array<SurfaceDomainLedgerEntry, engine::gpu::gpuSurfaceDomainCount> zeroLedger{};
     uploadSurfaceBoundaryLedgerBlocking(resources, zeroLedger);
 
+    const std::uint32_t newAnchorCellIndex = std::min(
+        transition.targetAnchor.hostingPlanetCellIndex,
+        worldState.planetGrid.totalCellCount > 0U ? (worldState.planetGrid.totalCellCount - 1U) : 0U
+    );
+    const SurfaceAnchorInteriorColumn newInteriorColumn{
+        anchorSample.specificEnthalpyEquivalentKelvin,
+        anchorSample.fluidDepthMeters,
+        (newAnchorCellIndex < worldState.currentPlanetState.mantleTemperatureDeltaKelvin.size())
+            ? worldState.currentPlanetState.mantleTemperatureDeltaKelvin[newAnchorCellIndex]
+            : 0.0,
+        (newAnchorCellIndex < worldState.currentPlanetState.crustThicknessMeters.size())
+            ? worldState.currentPlanetState.crustThicknessMeters[newAnchorCellIndex]
+            : 0.0,
+    };
+    persistence.activeSurfaceInteriorColumn = newInteriorColumn;
     persistence.activeRegionHistory = VisitedSurfaceRegionHistory{
         transition.targetAnchor,
         transition.targetAnchor,
@@ -431,6 +466,7 @@ void preparePendingSurfaceTransition(
         anchorSample.specificEnthalpyEquivalentKelvin,
         anchorSample.fluidDepthMeters,
         worldState.currentPlanetState.primaryFluidMaterial,
+        newInteriorColumn,
         {},
     };
     upsertVisitedRegionHistory(persistence, persistence.activeRegionHistory, planetRadius);

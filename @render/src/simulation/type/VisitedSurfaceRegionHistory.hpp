@@ -1,6 +1,7 @@
 #pragma once
 
 #include "material/type/MaterialIdentifier.hpp"
+#include "simulation/type/SurfaceAnchorInteriorColumn.hpp"
 #include "voxel/type/SurfaceAnchor.hpp"
 
 #include <cstdint>
@@ -32,6 +33,7 @@ struct VisitedSurfaceRegionHistory {
     double creationThermalColumnDepthMeters = 0.0;
     derivean::simulation::material::MaterialIdentifier creationPrimaryMaterial =
         derivean::simulation::material::MaterialIdentifier::SilicateMagma;
+    SurfaceAnchorInteriorColumn creationInteriorColumn{};
     std::vector<RecordedSurfaceShift> appliedShifts;
 };
 

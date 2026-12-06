@@ -1,7 +1,8 @@
-// Cohesive material-agnostic conservative SCVT continuum solver with phase-aware hydrostatic reconstruction (359 lines).
+// Cohesive material-agnostic conservative SCVT continuum solver with phase-aware hydrostatic reconstruction & interior heat coupling (496 lines).
 #include "planet/fn/AdvancePlanetContinuum.hpp"
 
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
+#include "interior/fn/InteriorThermalEngine.hpp"
 #include "material/fn/MaterialCatalog.hpp"
 #include "material/fn/PhaseEquilibrium.hpp"
 #include "material/fn/RadiativeTransfer.hpp"
@@ -185,21 +186,58 @@ void executeSingleContinuumSubstep(
     const double coulombFrictionTangent = material::computeCoulombFrictionTangent(state.primaryFluidMaterial);
     const bool applyRadiativeCooling = configuration.enableRadiativeCoolingToSpace && (materialProperties.thermalEmissivity > 0.0);
     const bool applySolarInsolation = applyRadiativeCooling && configuration.astronomyConfiguration.enableSolarInsolation;
+    const bool applyInteriorGeothermal = configuration.interiorConfiguration.enableInteriorGeothermalHeat;
     const bool applyCoriolis = configuration.astronomyConfiguration.enableCoriolisForce;
     const astronomy::PlanetaryAstronomyState astronomyState =
         astronomy::evaluatePlanetaryAstronomy(configuration.astronomyConfiguration, state.elapsedTimeSeconds + 0.5 * substepDeltaSeconds);
     const double spinAngularVelocity = astronomyState.spinAngularVelocityRadiansPerSecond;
+    const auto& interiorConfig = configuration.interiorConfiguration;
+    const double mantleArealHeatCapacity =
+        interior::computeMantleArealHeatCapacityJoulesPerSquareMeterKelvin(interiorConfig);
+    const double startPlanetaryAgeSeconds =
+        configuration.astronomyConfiguration.initialEpochAgeSeconds + state.elapsedTimeSeconds;
+    const double substepRadiogenicMantleDeltaKelvin = applyInteriorGeothermal
+        ? interior::computeIntervalRadiogenicMantleDeltaTemperatureKelvin(
+              interiorConfig, startPlanetaryAgeSeconds, substepDeltaSeconds
+          )
+        : 0.0;
+    const double minimumSpecificEnthalpy = std::min(
+        configuration.spaceBackgroundTemperatureKelvin,
+        material::computeSpecificEnthalpyEquivalentKelvin(
+            configuration.minimumTemperatureKelvin, state.primaryFluidMaterial
+        )
+    );
+    const double maximumSpecificEnthalpy = material::computeSpecificEnthalpyEquivalentKelvin(
+        configuration.maximumTemperatureKelvin, state.primaryFluidMaterial
+    );
 
     double substepRadiatedEnergyJoules = 0.0;
     double substepAbsorbedSolarEnergyJoules = 0.0;
+    double substepRadiogenicEnergyJoules = 0.0;
     double instantaneousPowerWatts = 0.0;
     double instantaneousSolarPowerWatts = 0.0;
+    double instantaneousGeothermalPowerWatts = 0.0;
 
     if (state.incomingShortwaveFluxWattsPerSquareMeter.size() < cellCount) {
         state.incomingShortwaveFluxWattsPerSquareMeter.resize(cellCount, 0.0);
     }
     if (state.cumulativeAbsorbedSolarDepthTemperature.size() < cellCount) {
         state.cumulativeAbsorbedSolarDepthTemperature.resize(cellCount, 0.0);
+    }
+    if (state.mantleTemperatureDeltaKelvin.size() < cellCount) {
+        state.mantleTemperatureDeltaKelvin.resize(cellCount, 0.0);
+    }
+    if (state.crustThicknessMeters.size() < cellCount) {
+        state.crustThicknessMeters.resize(cellCount, 0.0);
+    }
+    if (state.basalGeothermalFluxWattsPerSquareMeter.size() < cellCount) {
+        state.basalGeothermalFluxWattsPerSquareMeter.resize(cellCount, 0.0);
+    }
+    if (state.cumulativeRadiogenicMantleDeltaKelvin.size() < cellCount) {
+        state.cumulativeRadiogenicMantleDeltaKelvin.resize(cellCount, 0.0);
+    }
+    if (state.cumulativeGeothermalDepthTemperature.size() < cellCount) {
+        state.cumulativeGeothermalDepthTemperature.resize(cellCount, 0.0);
     }
 
     for (std::uint32_t cellIndex = 0; cellIndex < cellCount; ++cellIndex) {
@@ -256,6 +294,40 @@ void executeSingleContinuumSubstep(
             instantaneousSolarPowerWatts += cellArea * cellSolarFlux;
         } else {
             state.incomingShortwaveFluxWattsPerSquareMeter[cellIndex] = 0.0;
+        }
+
+        // Slice 4.1: Coupled deep mantle reservoir, 4-isotope radiogenic heating, conductive/convective geothermal
+        // heat flux, and Stefan crustal growth before mandatory final phase equilibration.
+        if (applyInteriorGeothermal) {
+            const material::PhaseEquilibriumState preGeothermalEquilibrium =
+                material::equilibratePhaseFromEnthalpy(cooledSpecificEnthalpy, state.primaryFluidMaterial);
+            const interior::InteriorThermalStepResult interiorStep = interior::advanceCellInteriorThermalExchange(
+                interiorConfig,
+                materialProperties,
+                updatedDepth,
+                cooledSpecificEnthalpy,
+                preGeothermalEquilibrium.temperatureKelvin,
+                preGeothermalEquilibrium.solidFraction,
+                state.mantleTemperatureDeltaKelvin[cellIndex],
+                state.crustThicknessMeters[cellIndex],
+                substepRadiogenicMantleDeltaKelvin,
+                minimumSpecificEnthalpy,
+                maximumSpecificEnthalpy,
+                substepDeltaSeconds
+            );
+            cooledSpecificEnthalpy = interiorStep.updatedSurfaceSpecificEnthalpyEquivalentKelvin;
+            updatedDepthEnthalpy = updatedDepth * cooledSpecificEnthalpy;
+            state.mantleTemperatureDeltaKelvin[cellIndex] = interiorStep.updatedMantleTemperatureDeltaKelvin;
+            state.crustThicknessMeters[cellIndex] = interiorStep.updatedCrustThicknessMeters;
+            state.basalGeothermalFluxWattsPerSquareMeter[cellIndex] = interiorStep.basalGeothermalFluxWattsPerSquareMeter;
+            state.cumulativeRadiogenicMantleDeltaKelvin[cellIndex] += interiorStep.radiogenicMantleDeltaTemperatureKelvin;
+            state.cumulativeGeothermalDepthTemperature[cellIndex] +=
+                updatedDepth * interiorStep.geothermalSurfaceDeltaEnthalpyEquivalentKelvin;
+            substepRadiogenicEnergyJoules +=
+                cellArea * mantleArealHeatCapacity * interiorStep.radiogenicMantleDeltaTemperatureKelvin;
+            instantaneousGeothermalPowerWatts += cellArea * interiorStep.basalGeothermalFluxWattsPerSquareMeter;
+        } else {
+            state.basalGeothermalFluxWattsPerSquareMeter[cellIndex] = 0.0;
         }
 
         // Mandatory Equilibration pass: derive true T, solidFraction, and material phase from conserved enthalpy.
@@ -366,6 +438,16 @@ void executeSingleContinuumSubstep(
     state.lastInstantaneousRadiatedPowerWatts = instantaneousPowerWatts;
     state.cumulativeAbsorbedSolarEnergyJoules += substepAbsorbedSolarEnergyJoules;
     state.lastInstantaneousAbsorbedSolarPowerWatts = instantaneousSolarPowerWatts;
+    state.cumulativeRadiogenicEnergyJoules += substepRadiogenicEnergyJoules;
+    state.lastInstantaneousGeothermalPowerWatts = instantaneousGeothermalPowerWatts;
+    const double endPlanetaryAgeSeconds =
+        configuration.astronomyConfiguration.initialEpochAgeSeconds + state.elapsedTimeSeconds + substepDeltaSeconds;
+    state.lastInstantaneousRadiogenicPowerWatts = applyInteriorGeothermal
+        ? (grid.totalSurfaceAreaSquareMeters *
+           interiorConfig.mantleReferenceDensityKilogramsPerCubicMeter *
+           interiorConfig.mantleEffectiveThermalThicknessMeters *
+           interior::computeInstantaneousRadiogenicPowerWattsPerKilogram(interiorConfig, endPlanetaryAgeSeconds))
+        : 0.0;
     state.elapsedTimeSeconds += substepDeltaSeconds;
     state.completedStepCount += 1ULL;
 }

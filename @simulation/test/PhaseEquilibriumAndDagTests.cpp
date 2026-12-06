@@ -39,14 +39,18 @@ void testSimulationPassDagValidation() {
     const CompiledSimulationGraph surfaceGraph = buildCanonicalSurfaceStepGraph();
     requireTest(
         planetGraph.isValid && jumpGraph.isValid && surfaceGraph.isValid &&
-            planetGraph.orderedPasses.size() == 5U && jumpGraph.orderedPasses.size() == 2U &&
+            planetGraph.orderedPasses.size() == 6U && jumpGraph.orderedPasses.size() == 3U &&
             surfaceGraph.orderedPasses.size() == 5U,
         "Pass DAG: canonical planet, radiative-jump, and surface step graphs compile cleanly"
     );
 
-    // Ablation: disabling an optional Process pass is valid, while disabling an Equilibration pass is rejected.
-    const std::array<std::string_view, 1> disableRadiative = {"planet_radiative_cooling"};
-    const CompiledSimulationGraph ablatedGraph = buildCanonicalPlanetStepGraph(disableRadiative);
+    // Ablation: disabling an optional Process pass (radiative or interior geothermal) is valid,
+    // while disabling an Equilibration pass is rejected.
+    const std::array<std::string_view, 2> disableOptionalProcesses = {
+        "planet_radiative_cooling",
+        "planet_interior_geothermal",
+    };
+    const CompiledSimulationGraph ablatedGraph = buildCanonicalPlanetStepGraph(disableOptionalProcesses);
     const std::array<std::string_view, 1> disableEquilibration = {"planet_thermodynamic_equilibration"};
     const CompiledSimulationGraph invalidAblation = buildCanonicalPlanetStepGraph(disableEquilibration);
     requireTest(

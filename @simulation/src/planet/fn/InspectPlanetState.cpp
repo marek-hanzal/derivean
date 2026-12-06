@@ -1,6 +1,8 @@
+// Cohesive global SCVT planet diagnostics reduction, single-cell inspector, and continuous Delaunay sampler (345 lines).
 #include "planet/fn/InspectPlanetState.hpp"
 
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
+#include "interior/fn/InteriorThermalEngine.hpp"
 #include "material/fn/MaterialCatalog.hpp"
 #include "material/fn/PhaseEquilibrium.hpp"
 #include "math/fn/Vector3DoubleOperations.hpp"
@@ -41,6 +43,11 @@ PlanetDiagnostics computePlanetDiagnostics(
     double totalDepthSolidFractionVolume = 0.0;
     double totalPotentialEnergyJoules = 0.0;
     double totalKineticEnergyJoules = 0.0;
+    double totalMantleDeltaTemperatureArea = 0.0;
+    double totalRadiogenicDeltaTemperatureArea = 0.0;
+    double totalCrustThicknessArea = 0.0;
+    double maximumCrustThicknessMeters = 0.0;
+    double totalGeothermalPowerWatts = 0.0;
 
     for (std::uint32_t cellIndex = 0; cellIndex < grid.totalCellCount; ++cellIndex) {
         const double cellArea = grid.cellAreasSquareMeters[cellIndex];
@@ -65,6 +72,24 @@ PlanetDiagnostics computePlanetDiagnostics(
         totalPotentialEnergyJoules += 0.5 * referenceDensity * gravity * cellArea * surfaceAnomaly * surfaceAnomaly;
         totalKineticEnergyJoules += 0.5 * referenceDensity * cellArea * depth * flowSpeedSquared;
 
+        const double cellMantleDeltaKelvin =
+            (cellIndex < state.mantleTemperatureDeltaKelvin.size()) ? state.mantleTemperatureDeltaKelvin[cellIndex] : 0.0;
+        const double cellRadiogenicDeltaKelvin =
+            (cellIndex < state.cumulativeRadiogenicMantleDeltaKelvin.size())
+                ? state.cumulativeRadiogenicMantleDeltaKelvin[cellIndex]
+                : 0.0;
+        const double cellCrustMeters =
+            (cellIndex < state.crustThicknessMeters.size()) ? state.crustThicknessMeters[cellIndex] : 0.0;
+        const double cellGeothermalFlux =
+            (cellIndex < state.basalGeothermalFluxWattsPerSquareMeter.size())
+                ? state.basalGeothermalFluxWattsPerSquareMeter[cellIndex]
+                : 0.0;
+        totalMantleDeltaTemperatureArea += cellArea * cellMantleDeltaKelvin;
+        totalRadiogenicDeltaTemperatureArea += cellArea * cellRadiogenicDeltaKelvin;
+        totalCrustThicknessArea += cellArea * cellCrustMeters;
+        maximumCrustThicknessMeters = std::max(maximumCrustThicknessMeters, cellCrustMeters);
+        totalGeothermalPowerWatts += cellArea * cellGeothermalFlux;
+
         diagnostics.minimumDepthMeters = std::min(diagnostics.minimumDepthMeters, depth);
         diagnostics.maximumDepthMeters = std::max(diagnostics.maximumDepthMeters, depth);
         diagnostics.minimumTemperatureKelvin = std::min(diagnostics.minimumTemperatureKelvin, temperature);
@@ -72,12 +97,41 @@ PlanetDiagnostics computePlanetDiagnostics(
         diagnostics.maximumFlowSpeedMetersPerSecond = std::max(diagnostics.maximumFlowSpeedMetersPerSecond, flowSpeed);
     }
 
+    const auto& interiorConfig = configuration.interiorConfiguration;
+    const double mantleArealHeatCapacity =
+        interior::computeMantleArealHeatCapacityJoulesPerSquareMeterKelvin(interiorConfig);
+    const double totalMantleMassKilograms =
+        grid.totalSurfaceAreaSquareMeters *
+        interiorConfig.mantleReferenceDensityKilogramsPerCubicMeter *
+        interiorConfig.mantleEffectiveThermalThicknessMeters;
+    const double currentPlanetaryAgeSeconds =
+        configuration.astronomyConfiguration.initialEpochAgeSeconds + state.elapsedTimeSeconds;
+
     diagnostics.totalFluidMassKilograms = totalVolumeCubicMeters * referenceDensity;
     diagnostics.totalThermalEnergyJoules = totalDepthEnthalpyVolume * referenceDensity * specificHeat;
     diagnostics.totalRadiatedEnergyJoules = state.cumulativeRadiatedEnergyJoules;
     diagnostics.instantaneousRadiatedPowerWatts = state.lastInstantaneousRadiatedPowerWatts;
     diagnostics.totalAbsorbedSolarEnergyJoules = state.cumulativeAbsorbedSolarEnergyJoules;
     diagnostics.instantaneousAbsorbedSolarPowerWatts = state.lastInstantaneousAbsorbedSolarPowerWatts;
+    diagnostics.totalMantleEnergyDeltaJoules = mantleArealHeatCapacity * totalMantleDeltaTemperatureArea;
+    diagnostics.totalMantleThermalEnergyJoules =
+        state.initialTotalMantleEnergyJoules + diagnostics.totalMantleEnergyDeltaJoules;
+    diagnostics.totalRadiogenicEnergyJoules = mantleArealHeatCapacity * totalRadiogenicDeltaTemperatureArea;
+    diagnostics.instantaneousRadiogenicPowerWatts = interiorConfig.enableInteriorGeothermalHeat
+        ? (totalMantleMassKilograms *
+           interior::computeInstantaneousRadiogenicPowerWattsPerKilogram(interiorConfig, currentPlanetaryAgeSeconds))
+        : 0.0;
+    diagnostics.instantaneousGeothermalPowerWatts = totalGeothermalPowerWatts;
+    diagnostics.meanMantleTemperatureKelvin =
+        interiorConfig.initialMantlePotentialTemperatureKelvin +
+        (grid.totalSurfaceAreaSquareMeters > 0.0
+             ? (totalMantleDeltaTemperatureArea / grid.totalSurfaceAreaSquareMeters)
+             : 0.0);
+    diagnostics.meanCrustThicknessMeters =
+        (grid.totalSurfaceAreaSquareMeters > 0.0) ? (totalCrustThicknessArea / grid.totalSurfaceAreaSquareMeters) : 0.0;
+    diagnostics.maximumCrustThicknessMeters = maximumCrustThicknessMeters;
+    diagnostics.meanBasalGeothermalFluxWattsPerSquareMeter =
+        (grid.totalSurfaceAreaSquareMeters > 0.0) ? (totalGeothermalPowerWatts / grid.totalSurfaceAreaSquareMeters) : 0.0;
     diagnostics.totalMechanicalEnergyJoules = totalPotentialEnergyJoules + totalKineticEnergyJoules;
 
     if (state.initialTotalFluidMassKilograms > 0.0) {
@@ -89,11 +143,21 @@ PlanetDiagnostics computePlanetDiagnostics(
         diagnostics.relativeThermalEnergyDrift =
             (diagnostics.totalThermalEnergyJoules - state.initialTotalThermalEnergyJoules) /
             state.initialTotalThermalEnergyJoules;
-        diagnostics.relativeEnergyBudgetDrift =
-            ((diagnostics.totalThermalEnergyJoules + diagnostics.totalRadiatedEnergyJoules -
-              diagnostics.totalAbsorbedSolarEnergyJoules) -
-             state.initialTotalThermalEnergyJoules) /
-            state.initialTotalThermalEnergyJoules;
+        const double surfaceAndRadiationDeltaJoules =
+            (diagnostics.totalThermalEnergyJoules - state.initialTotalThermalEnergyJoules) +
+            diagnostics.totalRadiatedEnergyJoules -
+            diagnostics.totalAbsorbedSolarEnergyJoules;
+        if (interiorConfig.enableInteriorGeothermalHeat && state.initialTotalMantleEnergyJoules > 0.0) {
+            const double coupledResidualJoules =
+                surfaceAndRadiationDeltaJoules +
+                diagnostics.totalMantleEnergyDeltaJoules -
+                diagnostics.totalRadiogenicEnergyJoules;
+            diagnostics.relativeEnergyBudgetDrift =
+                coupledResidualJoules / (state.initialTotalThermalEnergyJoules + state.initialTotalMantleEnergyJoules);
+        } else {
+            diagnostics.relativeEnergyBudgetDrift =
+                surfaceAndRadiationDeltaJoules / state.initialTotalThermalEnergyJoules;
+        }
     }
 
     const astronomy::PlanetaryAstronomyState astronomyState =
@@ -169,6 +233,17 @@ PlanetCellSample samplePlanetCellByIndex(
     sample.outgoingLongwaveFluxWattsPerSquareMeter =
         (clampedIndex < state.outgoingLongwaveFluxWattsPerSquareMeter.size())
             ? state.outgoingLongwaveFluxWattsPerSquareMeter[clampedIndex]
+            : 0.0;
+    sample.mantleTemperatureKelvin =
+        configuration.interiorConfiguration.initialMantlePotentialTemperatureKelvin +
+        ((clampedIndex < state.mantleTemperatureDeltaKelvin.size())
+             ? state.mantleTemperatureDeltaKelvin[clampedIndex]
+             : 0.0);
+    sample.crustThicknessMeters =
+        (clampedIndex < state.crustThicknessMeters.size()) ? state.crustThicknessMeters[clampedIndex] : 0.0;
+    sample.basalGeothermalFluxWattsPerSquareMeter =
+        (clampedIndex < state.basalGeothermalFluxWattsPerSquareMeter.size())
+            ? state.basalGeothermalFluxWattsPerSquareMeter[clampedIndex]
             : 0.0;
     return sample;
 }

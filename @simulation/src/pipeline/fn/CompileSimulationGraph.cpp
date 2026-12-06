@@ -1,3 +1,4 @@
+// Cohesive Pass DAG validator (Kahn topological sort, cycle check, mandatory Equilibration enforcement) and canonical planet/surface graphs (262 lines).
 #include "pipeline/fn/CompileSimulationGraph.hpp"
 
 #include <algorithm>
@@ -149,7 +150,7 @@ CompiledSimulationGraph buildCanonicalPlanetStepGraph(
 ) {
     using F = SimulationFieldMask;
     using K = SimulationPassKind;
-    constexpr std::array<SimulationPassSpecification, 5> passes = {{
+    constexpr std::array<SimulationPassSpecification, 6> passes = {{
         {
             "planet_edge_flux", K::Process,
             F::FluidDepth | F::Momentum | F::TotalEnthalpy | F::SolidFraction | F::BedrockElevation,
@@ -169,10 +170,16 @@ CompiledSimulationGraph buildCanonicalPlanetStepGraph(
             {"planet_continuum_advection"}, F::TotalEnthalpy, F::None,
         },
         {
+            "planet_interior_geothermal", K::Process,
+            F::FluidDepth | F::TotalEnthalpy | F::MantleThermalReservoir | F::CrustThickness,
+            F::TotalEnthalpy | F::MantleThermalReservoir | F::CrustThickness,
+            {"planet_radiative_cooling"}, F::TotalEnthalpy, F::None,
+        },
+        {
             "planet_thermodynamic_equilibration", K::Equilibration,
             F::FluidDepth | F::TotalEnthalpy,
             F::Temperature | F::SolidFraction | F::MaterialPhase,
-            {"planet_radiative_cooling"}, F::None, F::TotalEnthalpy,
+            {"planet_interior_geothermal"}, F::None, F::TotalEnthalpy,
         },
         {
             "planet_rheology_drag", K::Process,
@@ -189,7 +196,7 @@ CompiledSimulationGraph buildCanonicalRadiativeJumpGraph(
 ) {
     using F = SimulationFieldMask;
     using K = SimulationPassKind;
-    constexpr std::array<SimulationPassSpecification, 2> passes = {{
+    constexpr std::array<SimulationPassSpecification, 3> passes = {{
         {
             "radiative_cooling_jump", K::Process,
             F::FluidDepth | F::TotalEnthalpy | F::RadiativeBudget,
@@ -197,10 +204,16 @@ CompiledSimulationGraph buildCanonicalRadiativeJumpGraph(
             {}, F::TotalEnthalpy, F::None,
         },
         {
+            "planet_interior_geothermal", K::Process,
+            F::FluidDepth | F::TotalEnthalpy | F::MantleThermalReservoir | F::CrustThickness,
+            F::TotalEnthalpy | F::MantleThermalReservoir | F::CrustThickness,
+            {"radiative_cooling_jump"}, F::TotalEnthalpy, F::None,
+        },
+        {
             "thermodynamic_phase_equilibration", K::Equilibration,
             F::FluidDepth | F::TotalEnthalpy,
             F::Temperature | F::SolidFraction | F::MaterialPhase,
-            {"radiative_cooling_jump"}, F::None, F::TotalEnthalpy,
+            {"planet_interior_geothermal"}, F::None, F::TotalEnthalpy,
         },
     }};
     return compileSimulationGraph(passes, disabledProcessIdentifiers);

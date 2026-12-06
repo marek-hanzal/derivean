@@ -114,6 +114,34 @@ std::vector<GpuPlanetCellState> buildGpuPlanetInitialCellStates(
         const float cumulativeAbsorbedSolarHigh = static_cast<float>(cumulativeAbsorbedSolarDouble);
         const float cumulativeAbsorbedSolarLow =
             static_cast<float>(cumulativeAbsorbedSolarDouble - static_cast<double>(cumulativeAbsorbedSolarHigh));
+        const double mantleDeltaDouble =
+            (cellIndex < planetState.mantleTemperatureDeltaKelvin.size())
+                ? planetState.mantleTemperatureDeltaKelvin[cellIndex]
+                : 0.0;
+        const float mantleDeltaHigh = static_cast<float>(mantleDeltaDouble);
+        const float mantleDeltaLow = static_cast<float>(mantleDeltaDouble - static_cast<double>(mantleDeltaHigh));
+        const float crustThickness =
+            (cellIndex < planetState.crustThicknessMeters.size())
+                ? static_cast<float>(planetState.crustThicknessMeters[cellIndex])
+                : 0.0f;
+        const float basalGeothermalFlux =
+            (cellIndex < planetState.basalGeothermalFluxWattsPerSquareMeter.size())
+                ? static_cast<float>(planetState.basalGeothermalFluxWattsPerSquareMeter[cellIndex])
+                : 0.0f;
+        const double cumulativeRadiogenicDouble =
+            (cellIndex < planetState.cumulativeRadiogenicMantleDeltaKelvin.size())
+                ? planetState.cumulativeRadiogenicMantleDeltaKelvin[cellIndex]
+                : 0.0;
+        const float cumulativeRadiogenicHigh = static_cast<float>(cumulativeRadiogenicDouble);
+        const float cumulativeRadiogenicLow =
+            static_cast<float>(cumulativeRadiogenicDouble - static_cast<double>(cumulativeRadiogenicHigh));
+        const double cumulativeGeothermalDouble =
+            (cellIndex < planetState.cumulativeGeothermalDepthTemperature.size())
+                ? planetState.cumulativeGeothermalDepthTemperature[cellIndex]
+                : 0.0;
+        const float cumulativeGeothermalHigh = static_cast<float>(cumulativeGeothermalDouble);
+        const float cumulativeGeothermalLow =
+            static_cast<float>(cumulativeGeothermalDouble - static_cast<double>(cumulativeGeothermalHigh));
         states[cellIndex] = GpuPlanetCellState{
             static_cast<float>(planetState.fluidDepthMeters[cellIndex]),
             static_cast<float>(planetState.momentumComponentX[cellIndex]),
@@ -135,6 +163,14 @@ std::vector<GpuPlanetCellState> buildGpuPlanetInitialCellStates(
             cumulativeRadiatedLow,
             cumulativeAbsorbedSolarLow,
             thermodynamicMaterialIndex,
+            mantleDeltaHigh,
+            mantleDeltaLow,
+            crustThickness,
+            basalGeothermalFlux,
+            cumulativeRadiogenicHigh,
+            cumulativeRadiogenicLow,
+            cumulativeGeothermalHigh,
+            cumulativeGeothermalLow,
         };
     }
     return states;

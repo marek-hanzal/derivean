@@ -39,6 +39,17 @@ struct PlanetDiagnostics {
     double earthMoonDistanceMeters = 3.844e8;
     double solarDeclinationDegrees = 0.0;
     math::Vector3Double sunDirectionUnit{1.0, 0.0, 0.0};
+
+    // Slice 4.1 deep interior thermal engine & crustal growth telemetry.
+    double totalMantleThermalEnergyJoules = 0.0;
+    double totalMantleEnergyDeltaJoules = 0.0;
+    double totalRadiogenicEnergyJoules = 0.0;
+    double instantaneousRadiogenicPowerWatts = 0.0;
+    double instantaneousGeothermalPowerWatts = 0.0;
+    double meanMantleTemperatureKelvin = 0.0;
+    double meanCrustThicknessMeters = 0.0;
+    double maximumCrustThicknessMeters = 0.0;
+    double meanBasalGeothermalFluxWattsPerSquareMeter = 0.0;
 };
 
 } // namespace derivean::simulation::planet

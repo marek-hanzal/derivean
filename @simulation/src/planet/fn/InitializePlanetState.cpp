@@ -1,5 +1,6 @@
 #include "planet/fn/InitializePlanetState.hpp"
 
+#include "interior/fn/InteriorThermalEngine.hpp"
 #include "material/fn/MaterialCatalog.hpp"
 #include "material/fn/PhaseEquilibrium.hpp"
 #include "material/fn/RadiativeTransfer.hpp"
@@ -82,6 +83,11 @@ PlanetState initializePlanetState(
     state.cumulativeRadiatedDepthTemperature.resize(totalCellCount, 0.0);
     state.incomingShortwaveFluxWattsPerSquareMeter.resize(totalCellCount, 0.0);
     state.cumulativeAbsorbedSolarDepthTemperature.resize(totalCellCount, 0.0);
+    state.mantleTemperatureDeltaKelvin.resize(totalCellCount, 0.0);
+    state.crustThicknessMeters.resize(totalCellCount, 0.0);
+    state.basalGeothermalFluxWattsPerSquareMeter.resize(totalCellCount, 0.0);
+    state.cumulativeRadiogenicMantleDeltaKelvin.resize(totalCellCount, 0.0);
+    state.cumulativeGeothermalDepthTemperature.resize(totalCellCount, 0.0);
 
     state.scratchVelocityX.resize(totalCellCount, 0.0);
     state.scratchVelocityY.resize(totalCellCount, 0.0);
@@ -118,6 +124,11 @@ PlanetState initializePlanetState(
     double totalVolumeCubicMeters = 0.0;
     double totalDepthTemperatureVolume = 0.0;
     double initialRadiatedPowerWatts = 0.0;
+    double initialGeothermalPowerWatts = 0.0;
+    const auto& interiorConfig = configuration.interiorConfiguration;
+    const bool isMoltenSilicateRegime = material::isMoltenMaterial(configuration.primaryFluidMaterial);
+    const double mantleArealHeatCapacity =
+        interior::computeMantleArealHeatCapacityJoulesPerSquareMeterKelvin(interiorConfig);
 
     for (std::uint32_t cellIndex = 0; cellIndex < totalCellCount; ++cellIndex) {
         const math::Vector3Double& direction = grid.cellDirections[cellIndex];
@@ -159,11 +170,40 @@ PlanetState initializePlanetState(
         state.outgoingLongwaveFluxWattsPerSquareMeter[cellIndex] = cellOutgoingFlux;
         initialRadiatedPowerWatts += cellArea * cellOutgoingFlux;
 
+        const double initialCrustMeters = interior::resolveInitialCrustThicknessMeters(
+            interiorConfig,
+            interiorConfig.initialMantlePotentialTemperatureKelvin,
+            equilibrium.temperatureKelvin,
+            equilibrium.solidFraction,
+            isMoltenSilicateRegime
+        );
+        const double initialGeothermalFlux = interior::computeInstantaneousGeothermalFluxWattsPerSquareMeter(
+            interiorConfig,
+            interiorConfig.initialMantlePotentialTemperatureKelvin,
+            equilibrium.temperatureKelvin,
+            initialCrustMeters
+        );
+        state.mantleTemperatureDeltaKelvin[cellIndex] = 0.0;
+        state.crustThicknessMeters[cellIndex] = initialCrustMeters;
+        state.basalGeothermalFluxWattsPerSquareMeter[cellIndex] = initialGeothermalFlux;
+        initialGeothermalPowerWatts += cellArea * initialGeothermalFlux;
+
         totalVolumeCubicMeters += cellArea * depthMeters;
         totalDepthTemperatureVolume += cellArea * depthMeters * specificEnthalpyEquivalentKelvin;
     }
 
     state.lastInstantaneousRadiatedPowerWatts = initialRadiatedPowerWatts;
+    state.lastInstantaneousGeothermalPowerWatts = initialGeothermalPowerWatts;
+    const double initialPlanetaryAgeSeconds = configuration.astronomyConfiguration.initialEpochAgeSeconds;
+    const double initialRadiogenicSpecificPower =
+        interiorConfig.enableInteriorGeothermalHeat
+            ? interior::computeInstantaneousRadiogenicPowerWattsPerKilogram(interiorConfig, initialPlanetaryAgeSeconds)
+            : 0.0;
+    const double totalMantleMassKilograms =
+        grid.totalSurfaceAreaSquareMeters *
+        interiorConfig.mantleReferenceDensityKilogramsPerCubicMeter *
+        interiorConfig.mantleEffectiveThermalThicknessMeters;
+    state.lastInstantaneousRadiogenicPowerWatts = totalMantleMassKilograms * initialRadiogenicSpecificPower;
 
     state.initialTotalFluidMassKilograms =
         totalVolumeCubicMeters * materialProperties.referenceDensityKilogramsPerCubicMeter;
@@ -171,6 +211,10 @@ PlanetState initializePlanetState(
         totalDepthTemperatureVolume *
         materialProperties.referenceDensityKilogramsPerCubicMeter *
         materialProperties.specificHeatCapacityJoulesPerKilogramKelvin;
+    state.initialTotalMantleEnergyJoules =
+        grid.totalSurfaceAreaSquareMeters *
+        mantleArealHeatCapacity *
+        interiorConfig.initialMantlePotentialTemperatureKelvin;
 
     return state;
 }

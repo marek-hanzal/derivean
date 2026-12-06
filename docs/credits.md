@@ -98,6 +98,15 @@ Every physical equation, reference constant, numerical scheme, and library used 
 - **Cyriac, A., McPhaden, M. J., Phillips, H. E., Bindoff, N. L., & Feng, M. (2019).** *Seasonal evolution of the surface layer heat balance in the eastern subtropical Indian Ocean.* Journal of Geophysical Research: Oceans, 124, 6459–6477 (NOAA Institutional Repository). https://repository.library.noaa.gov/view/noaa/52941/noaa_52941_DS1.pdf
   - **Informs:** Resolution-independent physical mixed-layer thermal column depth carried per surface column (`thermalColumnDepthMeters`) so radiative heat storage does not depend on local shallow-water wave reference depths across AMR domains in `@engine/src/gpu/fn/BuildGpuSurfaceDomains.cpp` and `@render/shader/simulation/SurfaceRadiativeJump.comp.slang`.
 
+## Deep Interior Heat Engine, Radiogenic Decay & Lithospheric Conduction
+
+- **Turcotte, D. L., & Schubert, G. (2014).** *Geodynamics* (3rd ed., Chapters 4 & 6). Cambridge University Press. https://doi.org/10.1017/CBO9780511843877
+  - **Informs:** Bulk Silicate Earth (BSE) mantle reservoir mass and heat capacity ($M_m \approx 4.01 \times 10^{24}\ \text{kg}$, $C_m = \rho_m c_{p,m} H_m$), 4-isotope radiogenic decay constants and specific heat production ($^{238}\text{U}$, $^{235}\text{U}$, $^{232}\text{Th}$, $^{40}\text{K}$), Fourier conductive crust heat flux $q = k \Delta T / (d_{\text{crust}} + d_{\text{BL}})$, and half-space Stefan lithospheric cooling ($d \propto \sqrt{2 \kappa t}$) in `@simulation/src/interior/type/PlanetInteriorConfiguration.hpp`, `@simulation/src/interior/fn/InteriorThermalEngine.cpp`, and `@render/shader/simulation/InteriorThermalCommon.slang`.
+- **Korenaga, J. (2008).** *Urey ratio and the structure and evolution of Earth's mantle.* Reviews of Geophysics, 46(2), RG2007. https://doi.org/10.1029/2007RG000241
+  - **Informs:** Parameterized mantle convective heat flux scaling $q_{\text{conv}}(T_m, T_s) = q_{\text{ref}} [(T_m - T_s) / (T_{\text{ref}} - 300)]^n$ and equilibrium lithosphere thickness coupling secular mantle cooling with radiogenic heat production in `@simulation/src/interior/fn/InteriorThermalEngine.cpp` and `@render/shader/simulation/InteriorThermalCommon.slang`.
+- **Dye, S. T. (2012).** *Geoneutrinos and the radioactive power of the Earth.* Reviews of Geophysics, 50(3), RG3007. https://doi.org/10.1029/2012RG000400
+  - **Informs:** Present-day Bulk Silicate Earth radiogenic power budget (~20.9 TW across $^{238}\text{U}$, $^{235}\text{U}$, $^{232}\text{Th}$, and $^{40}\text{K}$, rising to ~105 TW at Year 0) in `@simulation/src/interior/type/PlanetInteriorConfiguration.hpp` and `@simulation/test/InteriorThermalEngineTests.cpp`.
+
 ## Third-Party Libraries & Fonts
 
 - **SDL3** (`libsdl3`, zlib License) — Native windowing, input, and `SDL_GPU` hardware graphics & compute abstraction. https://libsdl.org/

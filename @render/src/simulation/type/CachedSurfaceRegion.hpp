@@ -2,6 +2,7 @@
 
 #include "gpu/constant/GpuSurfaceDomainConstants.hpp"
 #include "gpu/type/GpuSurfaceCellState.hpp"
+#include "simulation/type/SurfaceAnchorInteriorColumn.hpp"
 #include "simulation/type/SurfaceDomainLedgerEntry.hpp"
 #include "voxel/type/SurfaceAnchor.hpp"
 
@@ -19,6 +20,7 @@ struct CachedSurfaceRegion {
     std::array<double, engine::gpu::gpuSurfaceDomainCount> domainShiftRemainderEastMeters{0.0, 0.0, 0.0, 0.0};
     std::array<double, engine::gpu::gpuSurfaceDomainCount> domainShiftRemainderNorthMeters{0.0, 0.0, 0.0, 0.0};
     std::array<SurfaceDomainLedgerEntry, engine::gpu::gpuSurfaceDomainCount> boundaryLedger{};
+    SurfaceAnchorInteriorColumn interiorColumn{};
     std::vector<engine::gpu::GpuSurfaceCellState> surfaceCellStates;
 };
 

@@ -18,6 +18,13 @@ struct PlanetCellUpdateUniforms {
 
     // xyz = authoritative ECEF sunDirectionUnit, w = current solarConstant [W/m^2] (0 if solar disabled).
     glm::vec4 sunDirectionAndSolarConstant{1.0f, 0.0f, 0.0f, 0.0f};
+    // Slice 4.1 deep interior parameters:
+    // x = initialMantleTempK, y = minMantleTempK, z = mantleArealHeatCap [J/(m^2*K)], w = radiogenicDeltaT [K]
+    glm::vec4 interiorReservoirParameters{2250.0f, 2.7255f, 9.827e12f, 0.0f};
+    // x = crustConductivity, y = boundaryLayerMinThickness, z = crustDiffusivity, w = maxLithosphereThickness
+    glm::vec4 interiorCrustParameters{3.0f, 250.0f, 1.0e-6f, 150000.0f};
+    // x = convRefTempK, y = convRefFlux, z = convNusseltExp, w = flags (bit0: geothermal, bit1: crust growth)
+    glm::vec4 interiorConvectionParameters{1600.0f, 0.080f, 2.5f, 3.0f};
 };
 
 } // namespace derivean::render::simulation

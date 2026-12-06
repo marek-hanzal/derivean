@@ -17,10 +17,14 @@ struct PlanetState {
 
     double initialTotalFluidMassKilograms = 0.0;
     double initialTotalThermalEnergyJoules = 0.0;
+    double initialTotalMantleEnergyJoules = 0.0;
     double cumulativeRadiatedEnergyJoules = 0.0;
     double lastInstantaneousRadiatedPowerWatts = 0.0;
     double cumulativeAbsorbedSolarEnergyJoules = 0.0;
     double lastInstantaneousAbsorbedSolarPowerWatts = 0.0;
+    double cumulativeRadiogenicEnergyJoules = 0.0;
+    double lastInstantaneousRadiogenicPowerWatts = 0.0;
+    double lastInstantaneousGeothermalPowerWatts = 0.0;
     double lastCourantFriedrichsLewyNumber = 0.0;
 
     std::vector<double> fluidDepthMeters;
@@ -40,6 +44,14 @@ struct PlanetState {
     std::vector<double> cumulativeRadiatedDepthTemperature;
     std::vector<double> incomingShortwaveFluxWattsPerSquareMeter;
     std::vector<double> cumulativeAbsorbedSolarDepthTemperature;
+
+    // Slice 4.1: Per-cell deep interior mantle reservoir (zero-origin delta T for exact 60 Hz & deep-time conservation)
+    // and conductive/convective lithosphere thickness + geothermal heat flux.
+    std::vector<double> mantleTemperatureDeltaKelvin;
+    std::vector<double> crustThicknessMeters;
+    std::vector<double> basalGeothermalFluxWattsPerSquareMeter;
+    std::vector<double> cumulativeRadiogenicMantleDeltaKelvin;
+    std::vector<double> cumulativeGeothermalDepthTemperature;
 
     // Scratch buffers reused across substeps to avoid per-step heap allocations.
     std::vector<double> scratchVelocityX;
