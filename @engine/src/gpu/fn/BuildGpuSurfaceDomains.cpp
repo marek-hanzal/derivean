@@ -1,4 +1,4 @@
-// Cohesive multi-domain surface continuum initializer with bounded zero-mean mass/enthalpy normalization (255 lines).
+// Cohesive multi-domain surface continuum initializer with bounded zero-mean mass/enthalpy normalization (258 lines).
 #include "gpu/fn/BuildGpuInitialBuffers.hpp"
 
 #include "gpu/constant/GpuSurfaceDomainConstants.hpp"
@@ -89,12 +89,15 @@ std::vector<GpuSurfaceCellState> buildGpuInitialSurfaceDomainsFromAnchorConditio
         };
     }
 
+    const double minimumEnthalpy = simulation::material::computeSpecificEnthalpyEquivalentKelvin(
+        planetConfiguration.minimumTemperatureKelvin, primaryFluidMaterial
+    );
     const double maximumEnthalpy = simulation::material::computeSpecificEnthalpyEquivalentKelvin(
         planetConfiguration.maximumTemperatureKelvin, primaryFluidMaterial
     );
     const double targetMeanEnthalpy = std::clamp(
         anchorSpecificEnthalpyEquivalentKelvin,
-        planetConfiguration.minimumTemperatureKelvin,
+        minimumEnthalpy,
         maximumEnthalpy
     );
     const double thermalAnomalyScale =
@@ -182,7 +185,7 @@ std::vector<GpuSurfaceCellState> buildGpuInitialSurfaceDomainsFromAnchorConditio
     // Enforce exact discrete zero-mean sub-grid mass and total enthalpy (sensible + latent) per domain
     // without clipping drift near configured temperature/enthalpy bounds (#78).
     const double upperHeadroom = std::max(0.0, maximumEnthalpy - targetMeanEnthalpy);
-    const double lowerHeadroom = std::max(0.0, targetMeanEnthalpy - planetConfiguration.minimumTemperatureKelvin);
+    const double lowerHeadroom = std::max(0.0, targetMeanEnthalpy - minimumEnthalpy);
 
     performanceThreadPool.executeParallelFor(gpuSurfaceDomainCount, [&](std::uint32_t domainIndex) {
         const std::size_t domainStart = static_cast<std::size_t>(domainIndex) * gpuSurfaceCellsPerDomain;
@@ -232,7 +235,7 @@ std::vector<GpuSurfaceCellState> buildGpuInitialSurfaceDomainsFromAnchorConditio
             const double centeredDelta = rawEnthalpyAnomalies[domainStart + offset] - meanAnomaly;
             const double correctedEnthalpy = std::clamp(
                 targetMeanEnthalpy + boundedAnomalyScale * centeredDelta,
-                planetConfiguration.minimumTemperatureKelvin,
+                minimumEnthalpy,
                 maximumEnthalpy
             );
             const auto equilibrium =

@@ -1,5 +1,5 @@
 #pragma once
-// Cohesive GPU total-enthalpy phase equilibrium, Roscoe viscosity, and 3-regime cooling helpers (284 lines).
+// Cohesive GPU total-enthalpy phase equilibrium, Roscoe viscosity, and 3-regime cooling helpers (305 lines).
 #include "simulation/RadiativeTransferCommon.slang"
 
 struct GpuMaterialParameters {
@@ -50,8 +50,29 @@ float computeLatentTemperatureEquivalentKelvin(GpuMaterialParameters material) {
     return material.heatCapacityAndConductivity.w / material.heatCapacityAndConductivity.x;
 }
 
+float computeSpecificEnthalpyEquivalentKelvin(float temperatureKelvin, GpuMaterialParameters material) {
+    const float latentTemp = computeLatentTemperatureEquivalentKelvin(material);
+    if (latentTemp <= 0.0) {
+        return temperatureKelvin;
+    }
+    const float solidus = material.densityAndThermodynamics.z;
+    const float liquidus = max(material.densityAndThermodynamics.w, solidus);
+    if (temperatureKelvin <= solidus) {
+        return temperatureKelvin;
+    }
+    if (temperatureKelvin >= liquidus) {
+        return temperatureKelvin + latentTemp;
+    }
+    const float meltFraction = (temperatureKelvin - solidus) / max(liquidus - solidus, 1.0e-6);
+    return temperatureKelvin + meltFraction * latentTemp;
+}
+
+float computeMinimumSpecificEnthalpyEquivalentKelvin(GpuMaterialParameters material) {
+    return computeSpecificEnthalpyEquivalentKelvin(material.dragAndTemperatureBounds.z, material);
+}
+
 float computeMaximumSpecificEnthalpyEquivalentKelvin(GpuMaterialParameters material) {
-    return material.dragAndTemperatureBounds.w + computeLatentTemperatureEquivalentKelvin(material);
+    return computeSpecificEnthalpyEquivalentKelvin(material.dragAndTemperatureBounds.w, material);
 }
 
 float computeMobileLiquidFraction(float solidFraction) {

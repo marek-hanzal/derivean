@@ -142,7 +142,7 @@ void csMain(
                 const uint parentMaterialIndex = clamp(uint(sampleSouthWest.substrateAndMaterial.y + 0.5), 0u, 127u);
                 const uint thermoMaterialIndex = resolveThermodynamicMaterialIndex(parentMaterialIndex, materialTable);
                 const GpuMaterialParameters thermoMaterial = materialTable[thermoMaterialIndex];
-                const float minimumEnthalpy = thermoMaterial.dragAndTemperatureBounds.z;
+                const float minimumEnthalpy = computeMinimumSpecificEnthalpyEquivalentKelvin(thermoMaterial);
                 const float maximumEnthalpy = computeMaximumSpecificEnthalpyEquivalentKelvin(thermoMaterial);
                 const float clampedSpecificEnthalpy = clamp(parentSpecificEnthalpy, minimumEnthalpy, maximumEnthalpy);
 

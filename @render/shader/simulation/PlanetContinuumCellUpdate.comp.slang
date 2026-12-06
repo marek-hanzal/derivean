@@ -123,10 +123,11 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
     addDoubleSingleFastMathSafe(conservedEnthalpyHigh, conservedEnthalpyLow, stepSeconds * enthalpyRate);
 
     const float rawAdvectedSpecificEnthalpy = (conservedEnthalpyHigh + conservedEnthalpyLow) / updatedDepth;
+    const float minimumSpecificEnthalpy = computeMinimumSpecificEnthalpyEquivalentKelvin(material);
     const float maximumSpecificEnthalpy = computeMaximumSpecificEnthalpyEquivalentKelvin(material);
     const float clampedAdvectedSpecificEnthalpy = clamp(
         rawAdvectedSpecificEnthalpy,
-        material.dragAndTemperatureBounds.z,
+        minimumSpecificEnthalpy,
         maximumSpecificEnthalpy
     );
     if (clampedAdvectedSpecificEnthalpy != rawAdvectedSpecificEnthalpy) {

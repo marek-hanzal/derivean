@@ -1,3 +1,4 @@
+// Cohesive two-way AMR halo coupling and 8x8 restriction shader with two-sided volume/enthalpy realizability gating (403 lines).
 #include "simulation/PhaseEquilibriumCommon.slang"
 
 struct SurfaceCellState {
@@ -27,10 +28,12 @@ struct CouplingUniforms {
 
 #ifdef DERIVEAN_DXIL
 ConstantBuffer<CouplingUniforms> uniforms : register(b0, space2);
+StructuredBuffer<GpuMaterialParameters> materialTable : register(t0, space0);
 RWStructuredBuffer<SurfaceCellState> surfaceStates : register(u0, space1);
 RWStructuredBuffer<float4> groupFluxScratch : register(u1, space1);
 #else
 ConstantBuffer<CouplingUniforms> uniforms;
+StructuredBuffer<GpuMaterialParameters> materialTable;
 RWStructuredBuffer<SurfaceCellState> surfaceStates;
 RWStructuredBuffer<float4> groupFluxScratch;
 #endif
@@ -43,6 +46,50 @@ groupshared float sharedDeltaEnthalpy[64];
 
 uint computeFlatCellIndex(uint domainIndex, uint eastIndex, uint northIndex) {
     return domainIndex * kCellsPerDomain + (northIndex & 511u) * kDomainDimension + (eastIndex & 511u);
+}
+
+// Bounds a fine halo cell's proposed (rawDeltaDepth, rawDeltaEnthalpy) against a facing exposed exterior
+// coarse ring cell so total ring reflux across all <= 128 facing fine cells (area <= 2 * A_coarse) is
+// mathematically guaranteed to remain realizable without hitting depth or enthalpy bounds (#77).
+float constrainScaleToExteriorFaceCell(
+    float currentScale,
+    SurfaceCellState faceCell,
+    float minimumCoarseDepth,
+    float rawDeltaDepth,
+    float rawDeltaEnthalpy
+) {
+    const float faceMobile = computeMobileLiquidFraction(faceCell.enthalpyAndRates.w);
+    if (faceMobile <= 0.0) {
+        return 0.0;
+    }
+    const uint faceMatSlot = min(uint(faceCell.substrateAndMaterial.y + 0.5), 127u);
+    const GpuMaterialParameters faceMat =
+        materialTable[resolveThermodynamicMaterialIndex(faceMatSlot, materialTable)];
+    const float faceMinTheta = computeMinimumSpecificEnthalpyEquivalentKelvin(faceMat);
+    const float faceMaxTheta = computeMaximumSpecificEnthalpyEquivalentKelvin(faceMat);
+
+    const float faceDepth = faceCell.depthMomentumTemperature.x;
+    const float faceEnthalpy = faceCell.enthalpyAndRates.x;
+    float scale = currentScale;
+
+    if (rawDeltaDepth > 0.0) {
+        const float depthDonateHeadroom = max(0.0, faceDepth - minimumCoarseDepth) * faceMobile;
+        scale = min(scale, (0.25 * depthDonateHeadroom) / rawDeltaDepth);
+    }
+
+    const float upperDemand = faceMaxTheta * rawDeltaDepth - rawDeltaEnthalpy;
+    if (upperDemand > 0.0) {
+        const float upperHeadroom = max(0.0, faceDepth * faceMaxTheta - faceEnthalpy) * faceMobile;
+        scale = min(scale, (0.25 * upperHeadroom) / upperDemand);
+    }
+
+    const float lowerDemand = rawDeltaEnthalpy - faceMinTheta * rawDeltaDepth;
+    if (lowerDemand > 0.0) {
+        const float lowerHeadroom = max(0.0, faceEnthalpy - faceDepth * faceMinTheta) * faceMobile;
+        scale = min(scale, (0.25 * lowerHeadroom) / lowerDemand);
+    }
+
+    return clamp(scale, 0.0, 1.0);
 }
 
 // Maps compact 1D perimeter workgroup index [0..495] to its 2D (groupEast, groupNorth) tile covering
@@ -114,22 +161,18 @@ void csMain(
                     weightSouthEast * sampleSouthEast.depthMomentumTemperature.x +
                     weightNorthWest * sampleNorthWest.depthMomentumTemperature.x +
                     weightNorthEast * sampleNorthEast.depthMomentumTemperature.x;
-                const float coarseTemperatureKelvin =
-                    weightSouthWest * sampleSouthWest.depthMomentumTemperature.w +
-                    weightSouthEast * sampleSouthEast.depthMomentumTemperature.w +
-                    weightNorthWest * sampleNorthWest.depthMomentumTemperature.w +
-                    weightNorthEast * sampleNorthEast.depthMomentumTemperature.w;
-                const float coarseSpecificEnthalpy =
-                    weightSouthWest * (sampleSouthWest.enthalpyAndRates.x / max(sampleSouthWest.depthMomentumTemperature.x, 0.05)) +
-                    weightSouthEast * (sampleSouthEast.enthalpyAndRates.x / max(sampleSouthEast.depthMomentumTemperature.x, 0.05)) +
-                    weightNorthWest * (sampleNorthWest.enthalpyAndRates.x / max(sampleNorthWest.depthMomentumTemperature.x, 0.05)) +
-                    weightNorthEast * (sampleNorthEast.enthalpyAndRates.x / max(sampleNorthEast.depthMomentumTemperature.x, 0.05));
+                const float safeCoarseDepth = max(coarseDepthMeters, 0.05);
+                const float coarseDepthEnthalpy =
+                    weightSouthWest * sampleSouthWest.enthalpyAndRates.x +
+                    weightSouthEast * sampleSouthEast.enthalpyAndRates.x +
+                    weightNorthWest * sampleNorthWest.enthalpyAndRates.x +
+                    weightNorthEast * sampleNorthEast.enthalpyAndRates.x;
+                const float coarseSpecificEnthalpy = coarseDepthEnthalpy / safeCoarseDepth;
                 const float coarseSolidFraction =
                     weightSouthWest * sampleSouthWest.enthalpyAndRates.w +
                     weightSouthEast * sampleSouthEast.enthalpyAndRates.w +
                     weightNorthWest * sampleNorthWest.enthalpyAndRates.w +
                     weightNorthEast * sampleNorthEast.enthalpyAndRates.w;
-                const float safeCoarseDepth = max(coarseDepthMeters, 0.5);
                 const float coarseVelocityEast =
                     (weightSouthWest * sampleSouthWest.depthMomentumTemperature.y +
                      weightSouthEast * sampleSouthEast.depthMomentumTemperature.y +
@@ -141,22 +184,21 @@ void csMain(
                      weightNorthWest * sampleNorthWest.depthMomentumTemperature.z +
                      weightNorthEast * sampleNorthEast.depthMomentumTemperature.z) / safeCoarseDepth;
 
+                const uint fineFlatIndex = computeFlatCellIndex(fineDomain, eastIndex, northIndex);
+                SurfaceCellState fineState = surfaceStates[fineFlatIndex];
+                const float previousDepthMeters = fineState.depthMomentumTemperature.x;
+                const float previousEnthalpy = fineState.enthalpyAndRates.x;
+                const float minimumFineDepth = max(1.0e-3, min(previousDepthMeters, uniforms.fineReferenceDepthMeters * 0.15));
                 const float coarseAnomalyMeters = coarseDepthMeters - uniforms.coarseReferenceDepthMeters;
                 const float targetFineDepthMeters =
-                    max(uniforms.fineReferenceDepthMeters * 0.2, uniforms.fineReferenceDepthMeters + coarseAnomalyMeters);
+                    max(minimumFineDepth, uniforms.fineReferenceDepthMeters + coarseAnomalyMeters);
 
                 const float haloRamp = 1.0 - float(edgeDistance) / 16.0;
                 const float baseBlendFactor = clamp(haloRamp * haloRamp * uniforms.boundaryBlendWeight, 0.0, 0.85);
 
-                const uint fineFlatIndex = computeFlatCellIndex(fineDomain, eastIndex, northIndex);
-                SurfaceCellState fineState = surfaceStates[fineFlatIndex];
-                // Gate cross-resolution mass/enthalpy halo transfer by mobile fraction AND exposed exterior
-                // reflux-ring eligibility + capacity (#77, Berger & Colella 1989 §3):
-                // a molten fine interior surrounded by a frozen exterior coarse ring cannot create mass or
-                // enthalpy that the exposed reflux ring is unable to supply.
                 const float fineMobileFraction = computeMobileLiquidFraction(fineState.enthalpyAndRates.w);
                 const float coarseMobileFraction = computeMobileLiquidFraction(coarseSolidFraction);
-                const float minimumCoarseDepth = max(1.0e-3, uniforms.coarseReferenceDepthMeters * 0.2);
+                const float minimumCoarseDepth = max(1.0e-3, uniforms.coarseReferenceDepthMeters * 0.15);
 
                 const uint faceCoarseEast = uint(clamp(
                     int(floor(224.0 + uniforms.relativeOffsetEastCoarseCells + (float(eastIndex) + 0.5) * 0.125)),
@@ -170,66 +212,94 @@ void csMain(
                 ));
 
                 float exteriorRingMobileFraction = 1.0;
-                float availableExteriorDepth = 1.0e6;
                 if (eastIndex < 16u) {
                     const SurfaceCellState faceCell = surfaceStates[computeFlatCellIndex(coarseDomain, uniforms.ringMinimumEastIndex, faceCoarseNorth)];
-                    const float faceMobile = computeMobileLiquidFraction(faceCell.enthalpyAndRates.w);
-                    exteriorRingMobileFraction = min(exteriorRingMobileFraction, faceMobile);
-                    availableExteriorDepth = min(availableExteriorDepth, max(0.0, faceCell.depthMomentumTemperature.x - minimumCoarseDepth) * faceMobile);
+                    exteriorRingMobileFraction = min(exteriorRingMobileFraction, computeMobileLiquidFraction(faceCell.enthalpyAndRates.w));
                 }
                 if (eastIndex >= 496u) {
                     const SurfaceCellState faceCell = surfaceStates[computeFlatCellIndex(coarseDomain, uniforms.ringMaximumEastIndex, faceCoarseNorth)];
-                    const float faceMobile = computeMobileLiquidFraction(faceCell.enthalpyAndRates.w);
-                    exteriorRingMobileFraction = min(exteriorRingMobileFraction, faceMobile);
-                    availableExteriorDepth = min(availableExteriorDepth, max(0.0, faceCell.depthMomentumTemperature.x - minimumCoarseDepth) * faceMobile);
+                    exteriorRingMobileFraction = min(exteriorRingMobileFraction, computeMobileLiquidFraction(faceCell.enthalpyAndRates.w));
                 }
                 if (northIndex < 16u) {
                     const SurfaceCellState faceCell = surfaceStates[computeFlatCellIndex(coarseDomain, faceCoarseEast, uniforms.ringMinimumNorthIndex)];
-                    const float faceMobile = computeMobileLiquidFraction(faceCell.enthalpyAndRates.w);
-                    exteriorRingMobileFraction = min(exteriorRingMobileFraction, faceMobile);
-                    availableExteriorDepth = min(availableExteriorDepth, max(0.0, faceCell.depthMomentumTemperature.x - minimumCoarseDepth) * faceMobile);
+                    exteriorRingMobileFraction = min(exteriorRingMobileFraction, computeMobileLiquidFraction(faceCell.enthalpyAndRates.w));
                 }
                 if (northIndex >= 496u) {
                     const SurfaceCellState faceCell = surfaceStates[computeFlatCellIndex(coarseDomain, faceCoarseEast, uniforms.ringMaximumNorthIndex)];
-                    const float faceMobile = computeMobileLiquidFraction(faceCell.enthalpyAndRates.w);
-                    exteriorRingMobileFraction = min(exteriorRingMobileFraction, faceMobile);
-                    availableExteriorDepth = min(availableExteriorDepth, max(0.0, faceCell.depthMomentumTemperature.x - minimumCoarseDepth) * faceMobile);
+                    exteriorRingMobileFraction = min(exteriorRingMobileFraction, computeMobileLiquidFraction(faceCell.enthalpyAndRates.w));
                 }
 
                 const float blendFactor =
                     baseBlendFactor * min(fineMobileFraction, min(coarseMobileFraction, exteriorRingMobileFraction));
 
                 if (blendFactor > 0.0) {
-                    const float previousDepthMeters = fineState.depthMomentumTemperature.x;
-                    const float previousEnthalpy = fineState.enthalpyAndRates.x;
-
                     const float safeFineDepth = max(previousDepthMeters, 0.05);
-                    float updatedDepthMeters = lerp(previousDepthMeters, targetFineDepthMeters, blendFactor);
-                    // Cap fine draw so total halo inflow across 128 facing fine cells stays well within the
-                    // exterior ring cell's available mobile depth above minimumCoarseDepth.
-                    const float maxSupportedDepthIncrease = 0.25 * availableExteriorDepth;
-                    if (updatedDepthMeters > previousDepthMeters + maxSupportedDepthIncrease) {
-                        updatedDepthMeters = previousDepthMeters + maxSupportedDepthIncrease;
+                    const float proposedDepthMeters = lerp(previousDepthMeters, targetFineDepthMeters, blendFactor);
+                    const float proposedSpecificEnthalpy = lerp(previousEnthalpy / safeFineDepth, coarseSpecificEnthalpy, blendFactor);
+                    const float proposedEnthalpy = proposedDepthMeters * proposedSpecificEnthalpy;
+                    const float rawDeltaDepth = proposedDepthMeters - previousDepthMeters;
+                    const float rawDeltaEnthalpy = proposedEnthalpy - previousEnthalpy;
+
+                    float realizableScale = 1.0;
+                    if (eastIndex < 16u) {
+                        const SurfaceCellState faceCell = surfaceStates[computeFlatCellIndex(coarseDomain, uniforms.ringMinimumEastIndex, faceCoarseNorth)];
+                        realizableScale = constrainScaleToExteriorFaceCell(realizableScale, faceCell, minimumCoarseDepth, rawDeltaDepth, rawDeltaEnthalpy);
                     }
-                    const float updatedTemperatureKelvin = lerp(fineState.depthMomentumTemperature.w, coarseTemperatureKelvin, blendFactor);
-                    const float updatedSpecificEnthalpy = lerp(previousEnthalpy / safeFineDepth, coarseSpecificEnthalpy, blendFactor);
-                    const float updatedSolidFraction = lerp(fineState.enthalpyAndRates.w, coarseSolidFraction, blendFactor);
-                    const float updatedVelocityEast = lerp(fineState.depthMomentumTemperature.y / safeFineDepth, coarseVelocityEast, blendFactor);
-                    const float updatedVelocityNorth = lerp(fineState.depthMomentumTemperature.z / safeFineDepth, coarseVelocityNorth, blendFactor);
-                    const float updatedEnthalpy = updatedDepthMeters * updatedSpecificEnthalpy;
+                    if (eastIndex >= 496u) {
+                        const SurfaceCellState faceCell = surfaceStates[computeFlatCellIndex(coarseDomain, uniforms.ringMaximumEastIndex, faceCoarseNorth)];
+                        realizableScale = constrainScaleToExteriorFaceCell(realizableScale, faceCell, minimumCoarseDepth, rawDeltaDepth, rawDeltaEnthalpy);
+                    }
+                    if (northIndex < 16u) {
+                        const SurfaceCellState faceCell = surfaceStates[computeFlatCellIndex(coarseDomain, faceCoarseEast, uniforms.ringMinimumNorthIndex)];
+                        realizableScale = constrainScaleToExteriorFaceCell(realizableScale, faceCell, minimumCoarseDepth, rawDeltaDepth, rawDeltaEnthalpy);
+                    }
+                    if (northIndex >= 496u) {
+                        const SurfaceCellState faceCell = surfaceStates[computeFlatCellIndex(coarseDomain, faceCoarseEast, uniforms.ringMaximumNorthIndex)];
+                        realizableScale = constrainScaleToExteriorFaceCell(realizableScale, faceCell, minimumCoarseDepth, rawDeltaDepth, rawDeltaEnthalpy);
+                    }
 
-                    fineState.depthMomentumTemperature = float4(
-                        updatedDepthMeters,
-                        updatedDepthMeters * updatedVelocityEast,
-                        updatedDepthMeters * updatedVelocityNorth,
-                        updatedTemperatureKelvin
-                    );
-                    fineState.enthalpyAndRates.x = updatedEnthalpy;
-                    fineState.enthalpyAndRates.w = updatedSolidFraction;
-                    surfaceStates[fineFlatIndex] = fineState;
+                    if (realizableScale > 0.0) {
+                        const float updatedDepthMeters = previousDepthMeters + realizableScale * rawDeltaDepth;
+                        const float updatedEnthalpy = previousEnthalpy + realizableScale * rawDeltaEnthalpy;
+                        const float updatedSpecificEnthalpy = updatedEnthalpy / max(updatedDepthMeters, 1.0e-3);
 
-                    localDeltaVolumeCubicMeters = (updatedDepthMeters - previousDepthMeters) * cellArea;
-                    localDeltaEnthalpyKelvinCubicMeters = (updatedEnthalpy - previousEnthalpy) * cellArea;
+                        const uint fineMatIndex = min(uint(fineState.substrateAndMaterial.y + 0.5), 127u);
+                        const GpuMaterialParameters fineMaterial =
+                            materialTable[resolveThermodynamicMaterialIndex(fineMatIndex, materialTable)];
+                        float equilibratedTemperature = updatedSpecificEnthalpy;
+                        float equilibratedSolidFraction = fineState.enthalpyAndRates.w;
+                        uint equilibratedMatIndex = fineMatIndex;
+                        bool isFineLocked = false;
+                        equilibratePhaseFromEnthalpy(
+                            updatedSpecificEnthalpy,
+                            fineMaterial,
+                            fineMatIndex,
+                            equilibratedTemperature,
+                            equilibratedSolidFraction,
+                            equilibratedMatIndex,
+                            isFineLocked
+                        );
+
+                        const float effectiveBlend = blendFactor * realizableScale;
+                        const float updatedVelocityEast =
+                            isFineLocked ? 0.0 : lerp(fineState.depthMomentumTemperature.y / safeFineDepth, coarseVelocityEast, effectiveBlend);
+                        const float updatedVelocityNorth =
+                            isFineLocked ? 0.0 : lerp(fineState.depthMomentumTemperature.z / safeFineDepth, coarseVelocityNorth, effectiveBlend);
+
+                        fineState.depthMomentumTemperature = float4(
+                            updatedDepthMeters,
+                            updatedDepthMeters * updatedVelocityEast,
+                            updatedDepthMeters * updatedVelocityNorth,
+                            equilibratedTemperature
+                        );
+                        fineState.enthalpyAndRates.x = updatedEnthalpy;
+                        fineState.enthalpyAndRates.w = equilibratedSolidFraction;
+                        fineState.substrateAndMaterial.y = float(equilibratedMatIndex);
+                        surfaceStates[fineFlatIndex] = fineState;
+
+                        localDeltaVolumeCubicMeters = (updatedDepthMeters - previousDepthMeters) * cellArea;
+                        localDeltaEnthalpyKelvinCubicMeters = (updatedEnthalpy - previousEnthalpy) * cellArea;
+                    }
                 }
             }
         }

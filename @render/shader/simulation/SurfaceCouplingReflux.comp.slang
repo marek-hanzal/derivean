@@ -1,4 +1,4 @@
-// Cohesive single-workgroup 3-pass conservative AMR reflux with capacity-weighted volume/enthalpy allocation and phase equilibration (324 lines).
+// Cohesive single-workgroup 3-pass conservative AMR reflux with capacity-weighted volume/enthalpy allocation and phase equilibration (344 lines).
 #include "simulation/PhaseEquilibriumCommon.slang"
 
 struct SurfaceCellState {
@@ -45,7 +45,9 @@ groupshared float sharedCoarseVolumeSum[256];
 groupshared float sharedCoarseEnthalpySum[256];
 groupshared float sharedRingWeightSum[256];
 groupshared float sharedEnthalpyClipFlag[256];
-groupshared float sharedEnthalpyCapacitySum[256];
+groupshared float sharedBaseEnthalpyShiftSum[256];
+groupshared float sharedUpperEnthalpyHeadroomSum[256];
+groupshared float sharedLowerEnthalpyHeadroomSum[256];
 
 // Resolves strictly-uncovered coarse border ring coordinates around the shifted fine footprint
 // [ringMinE..ringMaxE] x [ringMinN..ringMaxN] so every reflux cell has 100% exposed composite area.
@@ -123,15 +125,16 @@ void csMain(uint3 localThreadIdentifier : SV_GroupThreadID) {
     }
 
     const float coarseCellArea = uniforms.coarseCellAreaSquareMeters;
-    const float minimumCoarseDepth = max(1.0e-3, uniforms.coarseReferenceDepthMeters * 0.2);
+    const float minimumCoarseDepth = max(1.0e-3, uniforms.coarseReferenceDepthMeters * 0.15);
     const bool ringDonatesVolume = (totalFineDeltaVolume > 0.0);
     const float targetCoarseDeltaVolume = -totalFineDeltaVolume;
     const float targetCoarseDeltaEnthalpy = -totalFineDeltaEnthalpy;
 
     // Pass 1: Compute capacity-weighted donor/receiver weights across mobile exterior ring cells (#77).
-    // When donating volume (targetCoarseDeltaVolume < 0), weighting by each cell's available mobile
-    // headroom (h - h_min) * mobile * A guarantees zero cells clip at minimumCoarseDepth because
-    // Direction 0 bounds totalFineDeltaVolume <= 0.50 * sum(cap_i).
+    // When donating volume (targetCoarseDeltaVolume < 0), weighting by available mobile headroom
+    // (h - h_min) * mobile * A guarantees zero cells clip at effectiveFloor = min(h, h_min).
+    // When receiving volume (targetCoarseDeltaVolume >= 0), weighting by h * mobile * A never lifts
+    // shallow receivers that started below minimumCoarseDepth.
     float localRingWeight = 0.0;
     for (uint ringIndex = laneIndex; ringIndex < exteriorRingCellCount; ringIndex += 256u) {
         const uint2 coarseCoordinate = resolveExteriorRingCoordinates(ringIndex, minE, maxE, minN, maxN);
@@ -165,10 +168,13 @@ void csMain(uint3 localThreadIdentifier : SV_GroupThreadID) {
         return;
     }
 
-    // Pass 2: Verify whether volume-proportional enthalpy allocation stays strictly within thermal
-    // bounds on every donor/receiver cell, and reduce fallback enthalpy headroom in case any cell clips.
+    // Pass 2: Check whether volume-proportional enthalpy allocation stays inside [L_i, U_i] for every
+    // mobile cell, and simultaneously reduce base-clamped shift + exact upper/lower enthalpy headroom
+    // so fallback allocation preserves both cell temperature contrast and exact ring conservation.
     float localEnthalpyClipFlag = 0.0;
-    float localEnthalpyCapacity = 0.0;
+    float localBaseEnthalpyShift = 0.0;
+    float localUpperEnthalpyHeadroom = 0.0;
+    float localLowerEnthalpyHeadroom = 0.0;
     for (uint ringIndex = laneIndex; ringIndex < exteriorRingCellCount; ringIndex += 256u) {
         const uint2 coarseCoordinate = resolveExteriorRingCoordinates(ringIndex, minE, maxE, minN, maxN);
         const uint flatIndex =
@@ -179,18 +185,19 @@ void csMain(uint3 localThreadIdentifier : SV_GroupThreadID) {
             continue;
         }
         const float previousDepth = coarseState.depthMomentumTemperature.x;
+        const float effectiveFloor = min(previousDepth, minimumCoarseDepth);
         const float cellWeight = ringDonatesVolume
             ? (max(0.0, previousDepth - minimumCoarseDepth) * mobileFraction * coarseCellArea)
             : (max(previousDepth, 0.05) * mobileFraction * coarseCellArea);
         const float normalizedVolumeWeight = cellWeight / totalRingWeight;
         const float updatedDepth = max(
-            minimumCoarseDepth,
+            effectiveFloor,
             previousDepth + (targetCoarseDeltaVolume * normalizedVolumeWeight) / coarseCellArea
         );
         const uint currentMaterialIndex = min(uint(coarseState.substrateAndMaterial.y + 0.5), 127u);
         const GpuMaterialParameters material =
             materialTable[resolveThermodynamicMaterialIndex(currentMaterialIndex, materialTable)];
-        const float minColumnEnthalpy = updatedDepth * material.dragAndTemperatureBounds.z;
+        const float minColumnEnthalpy = updatedDepth * computeMinimumSpecificEnthalpyEquivalentKelvin(material);
         const float maxColumnEnthalpy = updatedDepth * computeMaximumSpecificEnthalpyEquivalentKelvin(material);
         const float previousEnthalpy = coarseState.enthalpyAndRates.x;
         const float tentativeEnthalpy =
@@ -198,29 +205,34 @@ void csMain(uint3 localThreadIdentifier : SV_GroupThreadID) {
         if (tentativeEnthalpy < minColumnEnthalpy || tentativeEnthalpy > maxColumnEnthalpy) {
             localEnthalpyClipFlag = 1.0;
         }
-        if (targetCoarseDeltaEnthalpy < 0.0) {
-            localEnthalpyCapacity += max(0.0, previousEnthalpy - minColumnEnthalpy) * coarseCellArea;
-        } else if (targetCoarseDeltaEnthalpy > 0.0) {
-            localEnthalpyCapacity += max(0.0, maxColumnEnthalpy - previousEnthalpy) * coarseCellArea;
-        }
+        const float baseEnthalpy = clamp(previousEnthalpy, minColumnEnthalpy, maxColumnEnthalpy);
+        localBaseEnthalpyShift += (baseEnthalpy - previousEnthalpy) * coarseCellArea;
+        localUpperEnthalpyHeadroom += max(0.0, maxColumnEnthalpy - baseEnthalpy) * coarseCellArea;
+        localLowerEnthalpyHeadroom += max(0.0, baseEnthalpy - minColumnEnthalpy) * coarseCellArea;
     }
     sharedEnthalpyClipFlag[laneIndex] = localEnthalpyClipFlag;
-    sharedEnthalpyCapacitySum[laneIndex] = localEnthalpyCapacity;
+    sharedBaseEnthalpyShiftSum[laneIndex] = localBaseEnthalpyShift;
+    sharedUpperEnthalpyHeadroomSum[laneIndex] = localUpperEnthalpyHeadroom;
+    sharedLowerEnthalpyHeadroomSum[laneIndex] = localLowerEnthalpyHeadroom;
     GroupMemoryBarrierWithGroupSync();
     for (uint stride = 128u; stride > 0u; stride >>= 1u) {
         if (laneIndex < stride) {
             sharedEnthalpyClipFlag[laneIndex] = max(sharedEnthalpyClipFlag[laneIndex], sharedEnthalpyClipFlag[laneIndex + stride]);
-            sharedEnthalpyCapacitySum[laneIndex] += sharedEnthalpyCapacitySum[laneIndex + stride];
+            sharedBaseEnthalpyShiftSum[laneIndex] += sharedBaseEnthalpyShiftSum[laneIndex + stride];
+            sharedUpperEnthalpyHeadroomSum[laneIndex] += sharedUpperEnthalpyHeadroomSum[laneIndex + stride];
+            sharedLowerEnthalpyHeadroomSum[laneIndex] += sharedLowerEnthalpyHeadroomSum[laneIndex + stride];
         }
         GroupMemoryBarrierWithGroupSync();
     }
-    const float totalEnthalpyCapacity = sharedEnthalpyCapacitySum[0];
-    const bool useEnthalpyCapacityWeights = (sharedEnthalpyClipFlag[0] > 0.5) && (totalEnthalpyCapacity > 0.0);
+    const bool useFeasibleHeadroomAllocation = (sharedEnthalpyClipFlag[0] > 0.5);
+    const float remainingDeltaEnthalpy = targetCoarseDeltaEnthalpy - sharedBaseEnthalpyShiftSum[0];
+    const float totalUpperHeadroom = sharedUpperEnthalpyHeadroomSum[0];
+    const float totalLowerHeadroom = sharedLowerEnthalpyHeadroomSum[0];
 
     float localCoarseDeltaVolume = 0.0;
     float localCoarseDeltaEnthalpy = 0.0;
 
-    // Pass 3: Apply exact capacity-weighted volume and enthalpy reflux and equilibrate phase.
+    // Pass 3: Apply exact capacity-weighted volume and feasible enthalpy reflux and equilibrate phase.
     for (uint ringIndex = laneIndex; ringIndex < exteriorRingCellCount; ringIndex += 256u) {
         const uint2 coarseCoordinate = resolveExteriorRingCoordinates(ringIndex, minE, maxE, minN, maxN);
         const uint flatIndex =
@@ -235,6 +247,7 @@ void csMain(uint3 localThreadIdentifier : SV_GroupThreadID) {
         const GpuMaterialParameters material = materialTable[thermoMaterialIndex];
 
         const float previousDepth = coarseState.depthMomentumTemperature.x;
+        const float effectiveFloor = min(previousDepth, minimumCoarseDepth);
         const float safePreviousDepth = max(previousDepth, 0.05);
         const float previousEnthalpy = coarseState.enthalpyAndRates.x;
         const float velocityEast = coarseState.depthMomentumTemperature.y / safePreviousDepth;
@@ -245,26 +258,33 @@ void csMain(uint3 localThreadIdentifier : SV_GroupThreadID) {
             : (max(previousDepth, 0.05) * mobileFraction * coarseCellArea);
         const float normalizedVolumeWeight = cellWeight / totalRingWeight;
         const float updatedDepth = max(
-            minimumCoarseDepth,
+            effectiveFloor,
             previousDepth + (targetCoarseDeltaVolume * normalizedVolumeWeight) / coarseCellArea
         );
 
+        const float minimumSpecificEnthalpy = computeMinimumSpecificEnthalpyEquivalentKelvin(material);
         const float maximumSpecificEnthalpy = computeMaximumSpecificEnthalpyEquivalentKelvin(material);
-        float normalizedEnthalpyWeight = normalizedVolumeWeight;
-        if (useEnthalpyCapacityWeights) {
-            const float minColumnEnthalpy = updatedDepth * material.dragAndTemperatureBounds.z;
-            const float maxColumnEnthalpy = updatedDepth * maximumSpecificEnthalpy;
-            const float cellEnthalpyCapacity = (targetCoarseDeltaEnthalpy < 0.0)
-                ? (max(0.0, previousEnthalpy - minColumnEnthalpy) * coarseCellArea)
-                : (max(0.0, maxColumnEnthalpy - previousEnthalpy) * coarseCellArea);
-            normalizedEnthalpyWeight = cellEnthalpyCapacity / totalEnthalpyCapacity;
+        const float minColumnEnthalpy = updatedDepth * minimumSpecificEnthalpy;
+        const float maxColumnEnthalpy = updatedDepth * maximumSpecificEnthalpy;
+
+        float rawUpdatedEnthalpy =
+            previousEnthalpy + (targetCoarseDeltaEnthalpy * normalizedVolumeWeight) / coarseCellArea;
+        if (useFeasibleHeadroomAllocation) {
+            const float baseEnthalpy = clamp(previousEnthalpy, minColumnEnthalpy, maxColumnEnthalpy);
+            if (remainingDeltaEnthalpy > 0.0 && totalUpperHeadroom > 0.0) {
+                const float fraction = clamp(remainingDeltaEnthalpy / totalUpperHeadroom, 0.0, 1.0);
+                rawUpdatedEnthalpy = baseEnthalpy + fraction * max(0.0, maxColumnEnthalpy - baseEnthalpy);
+            } else if (remainingDeltaEnthalpy < 0.0 && totalLowerHeadroom > 0.0) {
+                const float fraction = clamp((-remainingDeltaEnthalpy) / totalLowerHeadroom, 0.0, 1.0);
+                rawUpdatedEnthalpy = baseEnthalpy - fraction * max(0.0, baseEnthalpy - minColumnEnthalpy);
+            } else {
+                rawUpdatedEnthalpy = baseEnthalpy;
+            }
         }
-        const float rawUpdatedEnthalpy =
-            previousEnthalpy + (targetCoarseDeltaEnthalpy * normalizedEnthalpyWeight) / coarseCellArea;
         const float rawSpecificEnthalpy = rawUpdatedEnthalpy / updatedDepth;
         const float clampedSpecificEnthalpy = clamp(
             rawSpecificEnthalpy,
-            material.dragAndTemperatureBounds.z,
+            minimumSpecificEnthalpy,
             maximumSpecificEnthalpy
         );
         const float conservedEnthalpy =

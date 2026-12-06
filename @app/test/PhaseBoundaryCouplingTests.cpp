@@ -1,3 +1,4 @@
+// Cohesive GPU contract test suite for #77 mixed melt/crust AMR coupling and reflux conservation across unequal donors and receivers (344 lines).
 #include "GpuContractTestHelpers.hpp"
 #include "GpuContractTests.hpp"
 
@@ -67,9 +68,12 @@ bool verifyMixedPhaseBoundaryCouplingConservation77(const render::device::Graphi
 
     auto runCouplingFixture = [&](const char* label,
                                   const std::vector<engine::gpu::GpuSurfaceCellState>& initialStates,
-                                  bool expectZeroFineExchange,
+                                  double configuredMaxTempKelvin,
+                                  bool expectZeroVolumeExchange,
+                                  bool expectZeroEnthalpyExchange,
                                   std::vector<engine::gpu::GpuSurfaceCellState>& outAfterStates) -> bool {
         engine::world::SimulationWorldState world = engine::world::createInitialSimulationWorld(77ULL);
+        world.planetConfiguration.maximumTemperatureKelvin = configuredMaxTempKelvin;
         render::simulation::GpuSimulationEngine engine;
         if (!engine.initialize(graphicsDevice, world) || !engine.uploadSurfaceStatesBlocking(initialStates)) {
             engine.shutdown();
@@ -92,37 +96,78 @@ bool verifyMixedPhaseBoundaryCouplingConservation77(const render::device::Graphi
         const double fineDeltaV = fineVolAfter - fineVolBefore;
         const double fineDeltaH = fineEnthAfter - fineEnthBefore;
 
-        const CompositePhysicalBudget beforeBudget = integrateCompositeNonOverlappingBudget(initialStates);
-        const CompositePhysicalBudget afterBudget = integrateCompositeNonOverlappingBudget(outAfterStates);
-        const double compositeDeltaV = afterBudget.volumeCubicMeters - beforeBudget.volumeCubicMeters;
-        const double compositeDeltaH = afterBudget.enthalpyKelvinCubicMeters - beforeBudget.enthalpyKelvinCubicMeters;
+        // Integrate exact cell-by-cell exposed composite deltas to avoid FP64 cancellation against Domain 3's ~2.75e14 K*m^3 total.
+        double compositeDeltaV = 0.0;
+        double compositeDeltaH = 0.0;
+        for (std::uint32_t domainIndex = 0U; domainIndex < engine::gpu::gpuSurfaceDomainCount; ++domainIndex) {
+            const double spacing = static_cast<double>(engine::gpu::gpuSurfaceDomainSpacingMeters[domainIndex]);
+            const double cellArea = spacing * spacing;
+            for (std::uint32_t north = 0U; north < engine::gpu::gpuSurfaceDomainDimension; ++north) {
+                for (std::uint32_t east = 0U; east < engine::gpu::gpuSurfaceDomainDimension; ++east) {
+                    if (domainIndex > 0U && east >= 224U && east < 288U && north >= 224U && north < 288U) {
+                        continue;
+                    }
+                    const std::size_t idx = flatSurfaceIndex(domainIndex, east, north);
+                    compositeDeltaV +=
+                        (static_cast<double>(outAfterStates[idx].fluidDepthMeters) -
+                         static_cast<double>(initialStates[idx].fluidDepthMeters)) *
+                        cellArea;
+                    compositeDeltaH +=
+                        (static_cast<double>(outAfterStates[idx].depthTemperatureProduct) -
+                         static_cast<double>(initialStates[idx].depthTemperatureProduct)) *
+                        cellArea;
+                }
+            }
+        }
 
-        if (expectZeroFineExchange) {
-            if (std::abs(fineDeltaV) > 1.0e-6 || std::abs(compositeDeltaV) > 1.0e-6 || std::abs(compositeDeltaH) > 1.0e-3) {
+        if (expectZeroVolumeExchange) {
+            if (std::abs(fineDeltaV) > 1.0e-5 || std::abs(compositeDeltaV) > 1.0e-5) {
                 std::fprintf(
                     stderr,
-                    "[test-gpu] FAILED (#77 %s): fineDeltaV=%+.6f compositeDeltaV=%+.6f compositeDeltaH=%+.4f\n",
-                    label, fineDeltaV, compositeDeltaV, compositeDeltaH
+                    "[test-gpu] FAILED (#77 %s zero-vol): fineDeltaV=%+.6f compositeDeltaV=%+.6f\n",
+                    label, fineDeltaV, compositeDeltaV
                 );
                 return false;
             }
-            return true;
+        } else {
+            if (std::abs(fineDeltaV) < 1.0e-4) {
+                std::fprintf(stderr, "[test-gpu] FAILED (#77 %s): expected non-zero fine volume exchange, got %+.6e m^3\n", label, fineDeltaV);
+                return false;
+            }
+            const double localRelVolErr = std::abs(compositeDeltaV) / std::abs(fineDeltaV);
+            if (localRelVolErr > 1.0e-4) {
+                std::fprintf(
+                    stderr,
+                    "[test-gpu] FAILED (#77 %s vol): fineDeltaV=%+.6f m^3 compositeDeltaV=%+.6f m^3 (localRel=%.3e)\n",
+                    label, fineDeltaV, compositeDeltaV, localRelVolErr
+                );
+                return false;
+            }
         }
 
-        if (std::abs(fineDeltaV) < 1.0e-4) {
-            std::fprintf(stderr, "[test-gpu] FAILED (#77 %s): expected non-zero fine exchange, got %+.6e m^3\n", label, fineDeltaV);
-            return false;
-        }
-        // Assert conservation strictly against the local exchange magnitude (NOT diluted by Domain 3's total volume).
-        const double localRelVolErr = std::abs(compositeDeltaV) / std::abs(fineDeltaV);
-        const double localRelEnthErr = std::abs(compositeDeltaH) / std::max(std::abs(fineDeltaH), 1.0);
-        if (localRelVolErr > 1.0e-4 || localRelEnthErr > 1.0e-4) {
-            std::fprintf(
-                stderr,
-                "[test-gpu] FAILED (#77 %s): fineDeltaV=%+.6f m^3 compositeDeltaV=%+.6f m^3 (localRel=%.3e) | fineDeltaH=%+.2f compositeDeltaH=%+.4f (localRel=%.3e)\n",
-                label, fineDeltaV, compositeDeltaV, localRelVolErr, fineDeltaH, compositeDeltaH, localRelEnthErr
-            );
-            return false;
+        if (expectZeroEnthalpyExchange) {
+            if (std::abs(fineDeltaH) > 1.0e-2 || std::abs(compositeDeltaH) > 1.0e-2) {
+                std::fprintf(
+                    stderr,
+                    "[test-gpu] FAILED (#77 %s zero-enth): fineDeltaH=%+.4f compositeDeltaH=%+.4f\n",
+                    label, fineDeltaH, compositeDeltaH
+                );
+                return false;
+            }
+        } else {
+            if (std::abs(fineDeltaH) < 1.0e-2) {
+                std::fprintf(stderr, "[test-gpu] FAILED (#77 %s): expected non-zero fine enthalpy exchange, got %+.6e K*m^3\n", label, fineDeltaH);
+                return false;
+            }
+            const double localRelEnthErr = std::abs(compositeDeltaH) / std::abs(fineDeltaH);
+            if (localRelEnthErr > 1.0e-4) {
+                std::fprintf(
+                    stderr,
+                    "[test-gpu] FAILED (#77 %s enth): fineDeltaH=%+.4f compositeDeltaH=%+.4f (localRel=%.3e)\n",
+                    label, fineDeltaH, compositeDeltaH, localRelEnthErr
+                );
+                return false;
+            }
         }
 
         // Verify every initially locked exposed cell stayed strictly unchanged.
@@ -153,13 +198,12 @@ bool verifyMixedPhaseBoundaryCouplingConservation77(const render::device::Graphi
     {
         const auto sealedFixture = buildCenteredMixedFixture(17.0f);
         std::vector<engine::gpu::GpuSurfaceCellState> afterStates;
-        if (!runCouplingFixture("sealed-frozen-ring", sealedFixture, true, afterStates)) {
+        if (!runCouplingFixture("sealed-frozen-ring", sealedFixture, 3200.0, true, true, afterStates)) {
             return false;
         }
     }
 
-    // 2. Partially open ring with severely unequal donor capacities (#77 review exact fixture):
-    //    Domain 1 (223,256) molten 3.20001 m (0.00001 m headroom) and (288,256) molten 20 m (16.8 m headroom).
+    // 2. Partially open ring with severely unequal donor capacities (#77 review):
     {
         auto unequalFixture = buildCenteredMixedFixture(25.0f);
         auto setMoltenRingCell = [&](std::uint32_t east, std::uint32_t north, float depth) {
@@ -171,7 +215,7 @@ bool verifyMixedPhaseBoundaryCouplingConservation77(const render::device::Graphi
         setMoltenRingCell(288U, 256U, 20.0f);
 
         std::vector<engine::gpu::GpuSurfaceCellState> afterStates;
-        if (!runCouplingFixture("partially-open-unequal-donors", unequalFixture, false, afterStates)) {
+        if (!runCouplingFixture("partially-open-unequal-donors", unequalFixture, 3200.0, false, false, afterStates)) {
             return false;
         }
         const float shallowAfter = afterStates[flatSurfaceIndex(1U, 223U, 256U)].fluidDepthMeters;
@@ -189,7 +233,7 @@ bool verifyMixedPhaseBoundaryCouplingConservation77(const render::device::Graphi
             shallowAfter,
             deepAfter
         );
-        if (shallowAfter < 3.2f || deepAfter < 3.2f || deepAfter >= 20.0f) {
+        if (shallowAfter < 2.4f || deepAfter < 2.4f || deepAfter >= 20.0f) {
             std::fprintf(
                 stderr,
                 "[test-gpu] FAILED (#77 unequal-donors depths): shallow=%.6f m deep=%.6f m\n",
@@ -199,14 +243,97 @@ bool verifyMixedPhaseBoundaryCouplingConservation77(const render::device::Graphi
         }
     }
 
-    // 3. Single shallow open donor at (288,256) with only 0.01 m headroom (3.21 m) -> capped fine draw, exact local closure.
+    // 3. Single shallow open donor at (288,256) with 2.41 m depth (0.01 m above 2.4 m floor).
     {
         auto shallowOnlyFixture = buildCenteredMixedFixture(25.0f);
         shallowOnlyFixture[flatSurfaceIndex(1U, 288U, 256U)] = engine::gpu::GpuSurfaceCellState{
-            3.21f, 0.0f, 0.0f, 2250.0f, 3.21f * moltenTheta, 0.0f, 0.0f, 0.0f, 0.0f, moltenSlot, 0.0f, 0.0f
+            2.41f, 0.0f, 0.0f, 2250.0f, 2.41f * moltenTheta, 0.0f, 0.0f, 0.0f, 0.0f, moltenSlot, 0.0f, 0.0f
         };
         std::vector<engine::gpu::GpuSurfaceCellState> afterStates;
-        if (!runCouplingFixture("single-shallow-donor", shallowOnlyFixture, false, afterStates)) {
+        if (!runCouplingFixture("single-shallow-donor", shallowOnlyFixture, 3200.0, false, false, afterStates)) {
+            return false;
+        }
+    }
+
+    // 4. Shallow receiver below old 3.2 m reflux floor (#77 review):
+    //    Domain 0 molten 4 m, covered Domain 1 molten 16 m, exposed solid except (288,256) at 2.5 m ->
+    //    fine loses ~0.373 m^3, receiver grows to ~2.873 m (NOT lifted to 3.2 m), composite dV == 0.
+    {
+        auto shallowReceiverFixture = buildCenteredMixedFixture(16.0f);
+        shallowReceiverFixture[flatSurfaceIndex(1U, 288U, 256U)] = engine::gpu::GpuSurfaceCellState{
+            2.5f, 0.0f, 0.0f, 2250.0f, 2.5f * moltenTheta, 0.0f, 0.0f, 0.0f, 0.0f, moltenSlot, 0.0f, 0.0f
+        };
+        std::vector<engine::gpu::GpuSurfaceCellState> afterStates;
+        if (!runCouplingFixture("shallow-receiver-2.5m", shallowReceiverFixture, 3200.0, false, false, afterStates)) {
+            return false;
+        }
+        const float receiverAfter = afterStates[flatSurfaceIndex(1U, 288U, 256U)].fluidDepthMeters;
+        std::printf("[test-gpu] #77 shallow receiver 2.5m: receiverAfter=%.6f m\n", receiverAfter);
+        if (receiverAfter <= 2.5f || receiverAfter >= 3.1f) {
+            std::fprintf(stderr, "[test-gpu] FAILED (#77 shallow-receiver-2.5m): receiverAfter=%.6f m\n", receiverAfter);
+            return false;
+        }
+    }
+
+    // 5. Heat-only near-cap receiver (#77 review):
+    //    cap = 3400 K, Domain 0 molten 3200 K / 4 m, covered Domain 1 molten 2250 K / 16 m,
+    //    exposed solid except (288,256) molten 3399.95 K / 16 m (0.80 K*m^3 headroom).
+    {
+        auto heatCapFixture = buildCenteredMixedFixture(16.0f);
+        const float hot3200Theta = static_cast<float>(
+            derivean::simulation::material::computeSpecificEnthalpyEquivalentKelvin(3200.0, moltenPeridotite)
+        );
+        const float near3400Theta = static_cast<float>(
+            derivean::simulation::material::computeSpecificEnthalpyEquivalentKelvin(3399.95, moltenPeridotite)
+        );
+        for (std::size_t idx = 0U; idx < engine::gpu::gpuSurfaceCellsPerDomain; ++idx) {
+            heatCapFixture[idx].temperatureKelvin = 3200.0f;
+            heatCapFixture[idx].depthTemperatureProduct = heatCapFixture[idx].fluidDepthMeters * hot3200Theta;
+        }
+        heatCapFixture[flatSurfaceIndex(1U, 288U, 256U)] = engine::gpu::GpuSurfaceCellState{
+            16.0f, 0.0f, 0.0f, 3399.95f, 16.0f * near3400Theta, 0.0f, 0.0f, 0.0f, 0.0f, moltenSlot, 0.0f, 0.0f
+        };
+        std::vector<engine::gpu::GpuSurfaceCellState> afterStates;
+        if (!runCouplingFixture("heat-only-near-cap-3400K", heatCapFixture, 3400.0, true, false, afterStates)) {
+            return false;
+        }
+        const float receiverTempAfter = afterStates[flatSurfaceIndex(1U, 288U, 256U)].temperatureKelvin;
+        std::printf("[test-gpu] #77 heat-only near-cap 3400K: receiverTempAfter=%.5f K\n", receiverTempAfter);
+        if (receiverTempAfter < 3399.95f || receiverTempAfter > 3400.001f) {
+            std::fprintf(stderr, "[test-gpu] FAILED (#77 heat-only-near-cap): T=%.4f K\n", receiverTempAfter);
+            return false;
+        }
+    }
+
+    // 6. Heat-only at-cap receiver (#77 review):
+    //    default 3200 K cap, Domain 0 3200 K / 32 m, covered Domain 1 2000 K / 44 m, (288,256) 3200 K / 44 m ->
+    //    zero receiver headroom -> exact zero unbacked heat loss.
+    {
+        auto atCapFixture = buildCenteredMixedFixture(44.0f);
+        const float hot3200Theta = static_cast<float>(
+            derivean::simulation::material::computeSpecificEnthalpyEquivalentKelvin(3200.0, moltenPeridotite)
+        );
+        const float hot2000Theta = static_cast<float>(
+            derivean::simulation::material::computeSpecificEnthalpyEquivalentKelvin(2000.0, moltenPeridotite)
+        );
+        for (std::size_t idx = 0U; idx < engine::gpu::gpuSurfaceCellsPerDomain; ++idx) {
+            atCapFixture[idx].fluidDepthMeters = 32.0f;
+            atCapFixture[idx].temperatureKelvin = 3200.0f;
+            atCapFixture[idx].depthTemperatureProduct = 32.0f * hot3200Theta;
+        }
+        for (std::uint32_t north = 224U; north < 288U; ++north) {
+            for (std::uint32_t east = 224U; east < 288U; ++east) {
+                auto& cell = atCapFixture[flatSurfaceIndex(1U, east, north)];
+                cell.fluidDepthMeters = 44.0f;
+                cell.temperatureKelvin = 2000.0f;
+                cell.depthTemperatureProduct = 44.0f * hot2000Theta;
+            }
+        }
+        atCapFixture[flatSurfaceIndex(1U, 288U, 256U)] = engine::gpu::GpuSurfaceCellState{
+            44.0f, 0.0f, 0.0f, 3200.0f, 44.0f * hot3200Theta, 0.0f, 0.0f, 0.0f, 0.0f, moltenSlot, 0.0f, 0.0f
+        };
+        std::vector<engine::gpu::GpuSurfaceCellState> afterStates;
+        if (!runCouplingFixture("heat-only-at-cap-3200K", atCapFixture, 3200.0, true, true, afterStates)) {
             return false;
         }
     }

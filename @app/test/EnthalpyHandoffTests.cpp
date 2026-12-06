@@ -1,4 +1,4 @@
-// Cohesive GPU contract test suite for #78 conserved enthalpy handoff, bounded normalization, and parent-shift phase equilibrium (368 lines).
+// Cohesive GPU contract test suite for #78 conserved enthalpy handoff, bounded normalization, and parent-shift phase equilibrium (397 lines).
 #include "GpuContractTestHelpers.hpp"
 #include "GpuContractTests.hpp"
 
@@ -42,11 +42,13 @@ bool verifyEnthalpyHandoffAcrossPhaseBoundaries78(const render::device::Graphics
             baryDepth += weight * state.fluidDepthMeters[cell];
             baryDepthEnthalpy += weight * state.depthTemperatureProduct[cell];
         }
+        const double minimumEnthalpy =
+            material::computeSpecificEnthalpyEquivalentKelvin(config.minimumTemperatureKelvin, config.primaryFluidMaterial);
         const double maximumEnthalpy =
             material::computeSpecificEnthalpyEquivalentKelvin(config.maximumTemperatureKelvin, config.primaryFluidMaterial);
         const double expectedAnchorEnthalpy = std::clamp(
             baryDepthEnthalpy / std::max(baryDepth, 1.0e-6),
-            config.minimumTemperatureKelvin,
+            minimumEnthalpy,
             maximumEnthalpy
         );
 
@@ -64,11 +66,15 @@ bool verifyEnthalpyHandoffAcrossPhaseBoundaries78(const render::device::Graphics
                 const auto& cell = domains[domainStart + offset];
                 const double depth = static_cast<double>(cell.fluidDepthMeters);
                 const double cellTheta = static_cast<double>(cell.depthTemperatureProduct) / std::max(depth, 1.0e-9);
-                if (cellTheta < config.minimumTemperatureKelvin - 1.0e-2 || cellTheta > maximumEnthalpy + 1.0e-2) {
+                if (cellTheta < minimumEnthalpy - 1.0e-2 || cellTheta > maximumEnthalpy + 1.0e-2 ||
+                    static_cast<double>(cell.temperatureKelvin) < config.minimumTemperatureKelvin - 1.0e-2 ||
+                    static_cast<double>(cell.temperatureKelvin) > config.maximumTemperatureKelvin + 1.0e-2) {
                     std::fprintf(
                         stderr,
-                        "[test-gpu] FAILED (#78 %s domain %u): cellTheta=%.4f out of bounds [%.4f, %.4f]\n",
-                        label, domainIndex, cellTheta, config.minimumTemperatureKelvin, maximumEnthalpy
+                        "[test-gpu] FAILED (#78 %s domain %u): cellTheta=%.4f T=%.4f out of bounds (theta=[%.4f, %.4f], T=[%.4f, %.4f])\n",
+                        label, domainIndex, cellTheta, cell.temperatureKelvin,
+                        minimumEnthalpy, maximumEnthalpy,
+                        config.minimumTemperatureKelvin, config.maximumTemperatureKelvin
                     );
                     return false;
                 }
@@ -167,6 +173,20 @@ bool verifyEnthalpyHandoffAcrossPhaseBoundaries78(const render::device::Graphics
             boundedConfig.initialTemperatureAnomalyKelvin = 250.0;
             const auto state = planet::initializePlanetState(grid, boundedConfig);
             if (!checkDomainEnthalpyMatchesAnchor(boundCase.label, grid, boundedConfig, state, antipodeDir, -1.0)) {
+                return false;
+            }
+        }
+
+        // 3b. Lower bound inside the Peridotite two-phase interval (#78 review):
+        //     minimumTemperatureKelvin = 1800 K, initialMean = 1400 K, anomaly = 280 K.
+        //     Every landed cell must honor T >= 1800 K (theta >= 2022.2222 K) and match anchor enthalpy.
+        {
+            planet::PlanetConfiguration mushFloorConfig = baseConfig;
+            mushFloorConfig.minimumTemperatureKelvin = 1800.0;
+            mushFloorConfig.initialMeanTemperatureKelvin = 1400.0;
+            mushFloorConfig.initialTemperatureAnomalyKelvin = 280.0;
+            const auto state = planet::initializePlanetState(grid, mushFloorConfig);
+            if (!checkDomainEnthalpyMatchesAnchor("mush-floor-1800K", grid, mushFloorConfig, state, antipodeDir, -1.0)) {
                 return false;
             }
         }

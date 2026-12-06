@@ -47,7 +47,7 @@ bool createSimulationPipelines(
     });
     resources.surfaceFluidCouplePipeline = graphicsDevice.createEmbeddedComputePipeline({
         .resourcePath = "shader/simulation/SurfaceContinuumCouple.comp",
-        .readOnlyStorageBufferCount = 0U, .readWriteStorageBufferCount = 2U, .uniformBufferCount = 1U,
+        .readOnlyStorageBufferCount = 1U, .readWriteStorageBufferCount = 2U, .uniformBufferCount = 1U,
         .threadCountX = 8U, .threadCountY = 8U, .threadCountZ = 1U,
     });
     resources.surfaceCouplingRefluxPipeline = graphicsDevice.createEmbeddedComputePipeline({

@@ -141,10 +141,11 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
     const float updatedDepth = max(minimumDepth, centerState.depthMomentumTemperature.x + stepSeconds * depthRate);
     const float updatedEnthalpy = centerState.enthalpyAndRates.x + stepSeconds * enthalpyRate;
     const float rawSpecificEnthalpy = updatedEnthalpy / updatedDepth;
+    const float minimumSpecificEnthalpy = computeMinimumSpecificEnthalpyEquivalentKelvin(material);
     const float maximumSpecificEnthalpy = computeMaximumSpecificEnthalpyEquivalentKelvin(material);
     const float clampedSpecificEnthalpy = clamp(
         rawSpecificEnthalpy,
-        material.dragAndTemperatureBounds.z,
+        minimumSpecificEnthalpy,
         maximumSpecificEnthalpy
     );
     const float conservedEnthalpy =

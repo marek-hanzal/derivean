@@ -117,6 +117,8 @@ void dispatchSurfaceCouplingPair(
     };
     SDL_GPUComputePass* pass = SDL_BeginGPUComputePass(commandBuffer, nullptr, 0U, rwBindings, 2U);
     SDL_BindGPUComputePipeline(pass, resources.surfaceFluidCouplePipeline);
+    SDL_GPUBuffer* materialBuffer = resources.materialTableBuffer;
+    SDL_BindGPUComputeStorageBuffers(pass, 0U, &materialBuffer, 1U);
 
     constexpr double kBoundaryEpsilon = 1.0e-5;
     const double fineBoxMinEast = 224.0 + relativeOffsetEastCoarseCells;
