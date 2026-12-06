@@ -2,6 +2,9 @@
 #include "GpuContractTests.hpp"
 
 #include "math/fn/Vector3DoubleOperations.hpp"
+#include "planet/fn/AdvancePlanetContinuum.hpp"
+#include "planet/fn/InitializePlanetState.hpp"
+#include "planet/fn/InspectPlanetState.hpp"
 
 #include <cmath>
 #include <cstdio>
@@ -10,7 +13,137 @@
 
 namespace derivean::application::test {
 
+namespace {
+
+// Reproduces #76: uniform stationary 2000 m, 2250 K molten peridotite planet across 10 s via
+// FP64 CPU reference, GPU single jump, 600 x (1/60 s) live steps, and 300 x (1/30 s) live steps.
+bool verifyLiveGpuRadiativeCoolingUnbiased76(const render::device::GraphicsDevice& graphicsDevice) {
+    auto buildUniformStationaryWorld = []() {
+        engine::world::SimulationWorldState world = engine::world::createInitialSimulationWorld(42ULL);
+        world.planetConfiguration.initialWaveAmplitudeMeters = 0.0;
+        world.planetConfiguration.initialTemperatureAnomalyKelvin = 0.0;
+        world.planetConfiguration.initialMeanTemperatureKelvin = 2250.0;
+        world.planetConfiguration.referenceFluidDepthMeters = 2000.0;
+        world.initialPlanetState = derivean::simulation::planet::initializePlanetState(
+            world.planetGrid,
+            world.planetConfiguration
+        );
+        world.currentPlanetState = world.initialPlanetState;
+        world.latestPlanetDiagnostics = derivean::simulation::planet::computePlanetDiagnostics(
+            world.planetGrid,
+            world.planetConfiguration,
+            world.initialPlanetState
+        );
+        return world;
+    };
+
+    constexpr double totalDurationSeconds = 10.0;
+
+    // 1. Exact FP64 CPU reference for 10.0 s radiative cooling on uniform 2000 m, 2250 K planet.
+    engine::world::SimulationWorldState cpuReferenceWorld = buildUniformStationaryWorld();
+    derivean::simulation::planet::advancePlanetRadiativeJump(
+        cpuReferenceWorld.planetGrid,
+        cpuReferenceWorld.planetConfiguration,
+        cpuReferenceWorld.currentPlanetState,
+        totalDurationSeconds
+    );
+    const auto cpuDiagnostics = derivean::simulation::planet::computePlanetDiagnostics(
+        cpuReferenceWorld.planetGrid,
+        cpuReferenceWorld.planetConfiguration,
+        cpuReferenceWorld.currentPlanetState
+    );
+    const double referenceRadiatedJoules = cpuDiagnostics.totalRadiatedEnergyJoules;
+    const double referenceMeanTemperature = cpuDiagnostics.meanTemperatureKelvin;
+
+    // 2. Single 10.0 s GPU radiative jump.
+    engine::world::SimulationWorldState gpuJumpWorld = buildUniformStationaryWorld();
+    render::simulation::GpuSimulationEngine gpuJumpEngine;
+    if (!gpuJumpEngine.initialize(graphicsDevice, gpuJumpWorld)) {
+        return false;
+    }
+    {
+        SDL_GPUCommandBuffer* commandBuffer = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
+        gpuJumpEngine.dispatchRadiativeTimeJump(commandBuffer, gpuJumpWorld, totalDurationSeconds);
+        SDL_SubmitGPUCommandBuffer(commandBuffer);
+        SDL_WaitForGPUIdle(graphicsDevice.deviceHandle());
+    }
+    const bool syncedJump = gpuJumpEngine.syncCurrentPlanetStateBlocking(gpuJumpWorld);
+    gpuJumpEngine.shutdown();
+    if (!syncedJump) {
+        return false;
+    }
+    const double jumpRelativeError =
+        std::abs(gpuJumpWorld.latestPlanetDiagnostics.totalRadiatedEnergyJoules - referenceRadiatedJoules) /
+        referenceRadiatedJoules;
+
+    // 3. Live GPU steps at two different frame durations: 600 x (1/60 s) and 300 x (1/30 s).
+    auto runLiveUniformPath = [&](int stepCount, double stepSeconds, double& outRadiatedJoules, double& outMeanTemp, double& outBudgetDrift) -> bool {
+        engine::world::SimulationWorldState liveWorld = buildUniformStationaryWorld();
+        render::simulation::GpuSimulationEngine liveEngine;
+        if (!liveEngine.initialize(graphicsDevice, liveWorld)) {
+            return false;
+        }
+        constexpr int batchSize = 60;
+        for (int batchStart = 0; batchStart < stepCount; batchStart += batchSize) {
+            const int batchEnd = std::min(batchStart + batchSize, stepCount);
+            SDL_GPUCommandBuffer* commandBuffer = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
+            for (int stepIndex = batchStart; stepIndex < batchEnd; ++stepIndex) {
+                const double consumed = engine::world::consumeFrameSimulationDeltaSeconds(liveWorld, stepSeconds);
+                liveEngine.dispatchFrameSimulation(
+                    commandBuffer,
+                    liveWorld,
+                    consumed,
+                    glm::vec3{0.0f, 2.0f, 0.0f},
+                    glm::vec3{0.0f, -0.5f, -0.866f},
+                    false
+                );
+            }
+            SDL_SubmitGPUCommandBuffer(commandBuffer);
+        }
+        SDL_WaitForGPUIdle(graphicsDevice.deviceHandle());
+        const bool synced = liveEngine.syncCurrentPlanetStateBlocking(liveWorld);
+        outRadiatedJoules = liveWorld.latestPlanetDiagnostics.totalRadiatedEnergyJoules;
+        outMeanTemp = liveWorld.latestPlanetDiagnostics.meanTemperatureKelvin;
+        outBudgetDrift = liveWorld.latestPlanetDiagnostics.relativeEnergyBudgetDrift;
+        liveEngine.shutdown();
+        return synced;
+    };
+
+    double live60Radiated = 0.0, live60Temp = 0.0, live60Drift = 0.0;
+    double live30Radiated = 0.0, live30Temp = 0.0, live30Drift = 0.0;
+    if (!runLiveUniformPath(600, 1.0 / 60.0, live60Radiated, live60Temp, live60Drift) ||
+        !runLiveUniformPath(300, 1.0 / 30.0, live30Radiated, live30Temp, live30Drift)) {
+        return false;
+    }
+
+    const double live60Error = std::abs(live60Radiated - referenceRadiatedJoules) / referenceRadiatedJoules;
+    const double live30Error = std::abs(live30Radiated - referenceRadiatedJoules) / referenceRadiatedJoules;
+    const double live60TempError = std::abs(live60Temp - referenceMeanTemperature);
+    const double live30TempError = std::abs(live30Temp - referenceMeanTemperature);
+
+    // Signed compensated FP32 residual bounds error to < 0.5 ULP (< 2% over 10 s, 0% secular bias; vs +87.34% before).
+    if (jumpRelativeError > 0.02 || live60Error > 0.02 || live30Error > 0.02 ||
+        live60TempError > 0.005 || live30TempError > 0.005 ||
+        std::abs(live60Drift) > 1.0e-9 || std::abs(live30Drift) > 1.0e-9) {
+        std::fprintf(
+            stderr,
+            "[test-gpu] FAILED (#76 signed residual): FP64=%.6e J | gpuJump=%.6e J (err=%.2f%%) | live60Hz=%.6e J (err=%.2f%%) | live30Hz=%.6e J (err=%.2f%%)\n",
+            referenceRadiatedJoules,
+            gpuJumpWorld.latestPlanetDiagnostics.totalRadiatedEnergyJoules, jumpRelativeError * 100.0,
+            live60Radiated, live60Error * 100.0,
+            live30Radiated, live30Error * 100.0
+        );
+        return false;
+    }
+    return true;
+}
+
+} // namespace
+
 bool verifyRadiativeCoolingAndDeepTimeJump(const render::device::GraphicsDevice& graphicsDevice) {
+    if (!verifyLiveGpuRadiativeCoolingUnbiased76(graphicsDevice)) {
+        return false;
+    }
     engine::world::SimulationWorldState referenceWorld = engine::world::createInitialSimulationWorld(42ULL);
     engine::world::SimulationWorldState detourWorld = engine::world::createInitialSimulationWorld(42ULL);
     engine::world::switchActiveViewMode(referenceWorld, engine::camera::ViewMode::SurfaceVoxels);

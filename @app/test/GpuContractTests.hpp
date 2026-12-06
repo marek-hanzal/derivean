@@ -19,10 +19,16 @@ bool verifyLandingPersistenceAndWorldAccounting(
     const render::device::GraphicsDevice& graphicsDevice
 );
 
-// Verifies Slice 1: live GPU Stefan-Boltzmann radiative cooling and multi-month/multi-year deep-time
+// Verifies Slice 1 & #76: live GPU Stefan-Boltzmann radiative cooling and multi-month/multi-year deep-time
 // jumps conserve E_thermal + E_radiated == E_0 across the global SCVT planet and all 4 surface domains,
-// cool planet and surface coherently, and preserve bit-identical detour replay across deep-time jumps.
+// match the FP64 reference across live frame durations without ULP residual bias, and preserve detour replay.
 bool verifyRadiativeCoolingAndDeepTimeJump(
+    const render::device::GraphicsDevice& graphicsDevice
+);
+
+// Verifies #75: an in-flight planet diagnostics readback survives subsequent probe-only frames without
+// being dropped and stamps the CPU planet state with the exact captured step count and timestamp.
+bool verifyAsyncPlanetReadbackSurvival(
     const render::device::GraphicsDevice& graphicsDevice
 );
 

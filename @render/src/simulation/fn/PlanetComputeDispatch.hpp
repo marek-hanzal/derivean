@@ -25,11 +25,13 @@ void dispatchPlanetRadiativeCoolingPass(
     double jumpDeltaSeconds
 ) noexcept;
 
-// Projects a downloaded GPU planet cell snapshot onto CPU worldState and runs E-core diagnostics.
+// Projects a downloaded GPU planet cell snapshot onto CPU worldState with the exact captured time and step.
 void applyPlanetSnapshotToWorldState(
     const GpuSimulationResources& resources,
     engine::world::SimulationWorldState& worldState,
-    std::span<const engine::gpu::GpuPlanetCellState> snapshot
+    std::span<const engine::gpu::GpuPlanetCellState> snapshot,
+    double capturedElapsedTimeSeconds,
+    std::uint64_t capturedStepCount
 );
 
 // Blocking GPU -> CPU download of the active global SCVT planet buffer into worldState.

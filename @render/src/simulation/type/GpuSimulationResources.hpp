@@ -46,9 +46,13 @@ struct GpuSimulationResources {
     SDL_GPUTransferBuffer* surfaceDownloadBuffer = nullptr;
     SDL_GPUTransferBuffer* ledgerDownloadBuffer = nullptr;
 
-    SDL_GPUFence* pendingReadbackFence = nullptr;
-    bool pendingReadbackIncludesPlanetSnapshot = false;
+    SDL_GPUFence* pendingProbeFence = nullptr;
+    SDL_GPUFence* pendingPlanetReadbackFence = nullptr;
+    double pendingPlanetReadbackElapsedSeconds = 0.0;
+    std::uint64_t pendingPlanetReadbackStepCount = 0ULL;
     bool lastDispatchedIncludedPlanetSnapshot = false;
+    double lastDispatchedPlanetReadbackElapsedSeconds = 0.0;
+    std::uint64_t lastDispatchedPlanetReadbackStepCount = 0ULL;
     std::uint32_t pendingProbeBufferIndex = 0U;
     std::uint32_t nextProbeBufferIndex = 0U;
 

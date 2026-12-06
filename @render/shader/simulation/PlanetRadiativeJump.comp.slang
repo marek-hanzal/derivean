@@ -58,10 +58,18 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
         uniforms.jumpDeltaSeconds
     );
 
-    const float pendingRadiatedEnthalpy = cellState.radiativeBudget.w + fluidDepthMeters * temperatureDrop;
     const float minimumEnthalpy = fluidDepthMeters * spaceTemperature;
-    const float cooledEnthalpy = max(minimumEnthalpy, initialEnthalpy - pendingRadiatedEnthalpy);
-    const float appliedRadiatedEnthalpy = max(0.0, initialEnthalpy - cooledEnthalpy);
+    float radiativeResidual = cellState.radiativeBudget.w;
+    float cooledEnthalpy = initialEnthalpy;
+    float appliedRadiatedEnthalpy = 0.0;
+    applyCompensatedRadiativeCooling(
+        initialEnthalpy,
+        minimumEnthalpy,
+        fluidDepthMeters * temperatureDrop,
+        radiativeResidual,
+        cooledEnthalpy,
+        appliedRadiatedEnthalpy
+    );
     const float updatedTemperature = clamp(
         cooledEnthalpy / fluidDepthMeters,
         spaceTemperature,
@@ -80,6 +88,6 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
     cellState.thermalAndRates.w = instantaneousCoolingRate;
     cellState.radiativeBudget.x += appliedRadiatedEnthalpy;
     cellState.radiativeBudget.y = outgoingFlux;
-    cellState.radiativeBudget.w = max(0.0, pendingRadiatedEnthalpy - appliedRadiatedEnthalpy);
+    cellState.radiativeBudget.w = radiativeResidual;
     planetCellStates[cellIndex] = cellState;
 }

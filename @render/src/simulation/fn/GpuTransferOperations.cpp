@@ -35,11 +35,17 @@ void releaseGpuSimulationResources(GpuSimulationResources& resources) noexcept {
         return;
     }
     SDL_WaitForGPUIdle(device);
-    if (resources.pendingReadbackFence != nullptr) {
-        SDL_ReleaseGPUFence(device, resources.pendingReadbackFence);
-        resources.pendingReadbackFence = nullptr;
-        resources.pendingReadbackIncludesPlanetSnapshot = false;
+    if (resources.pendingProbeFence != nullptr) {
+        if (resources.pendingProbeFence != resources.pendingPlanetReadbackFence) {
+            SDL_ReleaseGPUFence(device, resources.pendingProbeFence);
+        }
+        resources.pendingProbeFence = nullptr;
     }
+    if (resources.pendingPlanetReadbackFence != nullptr) {
+        SDL_ReleaseGPUFence(device, resources.pendingPlanetReadbackFence);
+        resources.pendingPlanetReadbackFence = nullptr;
+    }
+    resources.lastDispatchedIncludedPlanetSnapshot = false;
 
     releasePipelineIfValid(device, resources.planetEdgeFluxPipeline);
     releasePipelineIfValid(device, resources.planetCellUpdatePipeline);

@@ -29,16 +29,16 @@ struct VertexOutput {
     float2 cellCoordinate : TEXCOORD5;
 };
 
-// Planck spectral radiance B_lambda(wavelengthMeters, temperatureKelvin) relative to 2200 K (Planck 1901).
-// Naturally evaluates to 0.0 for ambient-temperature materials (Water, Sand, Snow, cooled Basalt) and
-// radiates incandescent blackbody light for any hot matter (> 800 K).
+// Planck spectral radiance B_lambda(wavelengthMeters, temperatureKelvin) exposed at 1800 K (Planck 1901).
+// Naturally evaluates to 0.0 for ambient-temperature materials (Water, Sand, Snow, cooled rock) while
+// preserving visible incandescence from cherry-red (~1250 K) through orange (~1600 K) to yellow-white (>2300 K).
 float evaluateNormalizedPlanckBand(float wavelengthMeters, float temperatureKelvin) {
     if (temperatureKelvin < 700.0) {
         return 0.0;
     }
     const float secondRadiationConstant = 0.0143877688;
     const float exponent = min(secondRadiationConstant / (wavelengthMeters * temperatureKelvin), 60.0);
-    const float referenceExponent = secondRadiationConstant / (wavelengthMeters * 2200.0);
+    const float referenceExponent = secondRadiationConstant / (wavelengthMeters * 1800.0);
     return (exp(referenceExponent) - 1.0) / max(exp(exponent) - 1.0, 1.0e-6);
 }
 
@@ -46,7 +46,7 @@ float3 computePhysicalBlackbodyLinearColor(float temperatureKelvin) {
     const float redBand = evaluateNormalizedPlanckBand(6.50e-7, temperatureKelvin);
     const float greenBand = evaluateNormalizedPlanckBand(5.45e-7, temperatureKelvin);
     const float blueBand = evaluateNormalizedPlanckBand(4.60e-7, temperatureKelvin);
-    return float3(redBand * 1.55, greenBand * 0.42, blueBand * 0.075);
+    return float3(redBand * 1.45, greenBand * 0.32, blueBand * 0.045);
 }
 
 [shader("fragment")]

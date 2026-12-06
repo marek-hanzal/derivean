@@ -110,12 +110,14 @@ void dispatchPlanetRadiativeCoolingPass(
 void applyPlanetSnapshotToWorldState(
     const GpuSimulationResources& resources,
     engine::world::SimulationWorldState& worldState,
-    std::span<const engine::gpu::GpuPlanetCellState> snapshot
+    std::span<const engine::gpu::GpuPlanetCellState> snapshot,
+    double capturedElapsedTimeSeconds,
+    std::uint64_t capturedStepCount
 ) {
     const std::size_t cellCount = std::min<std::size_t>(snapshot.size(), worldState.planetGrid.totalCellCount);
     auto& livePlanet = worldState.currentPlanetState;
-    livePlanet.elapsedTimeSeconds = worldState.elapsedSimulationSeconds;
-    livePlanet.completedStepCount = worldState.completedSimulationSteps;
+    livePlanet.elapsedTimeSeconds = capturedElapsedTimeSeconds;
+    livePlanet.completedStepCount = capturedStepCount;
     if (livePlanet.cumulativeRadiatedDepthTemperature.size() < cellCount) {
         livePlanet.cumulativeRadiatedDepthTemperature.resize(cellCount, 0.0);
     }
@@ -139,15 +141,15 @@ void applyPlanetSnapshotToWorldState(
             static_cast<double>(gpuState.outgoingLongwaveFluxWattsPerSquareMeter);
     }
 
-    worldState.lastSyncedPlanetTimeSeconds = worldState.elapsedSimulationSeconds;
+    worldState.lastSyncedPlanetTimeSeconds = capturedElapsedTimeSeconds;
     worldState.latestPlanetDiagnostics = computeGpuPlanetDiagnostics(
         worldState.planetGrid,
         worldState.planetConfiguration,
         snapshot,
         worldState.initialPlanetState.initialTotalFluidMassKilograms,
         worldState.initialPlanetState.initialTotalThermalEnergyJoules,
-        worldState.elapsedSimulationSeconds,
-        worldState.completedSimulationSteps,
+        capturedElapsedTimeSeconds,
+        capturedStepCount,
         resources.lastPlanetStepDeltaSeconds,
         worldState.efficiencyThreadPool.get()
     );
@@ -170,7 +172,13 @@ bool syncCurrentPlanetStateBlocking(
         )) {
         return false;
     }
-    applyPlanetSnapshotToWorldState(resources, worldState, resources.planetReadbackScratch);
+    applyPlanetSnapshotToWorldState(
+        resources,
+        worldState,
+        resources.planetReadbackScratch,
+        worldState.elapsedSimulationSeconds,
+        worldState.completedSimulationSteps
+    );
     return true;
 }
 

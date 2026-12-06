@@ -175,10 +175,17 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
             spaceTemperature,
             stepSeconds
         );
-        const float pendingRadiatedEnthalpy = radiativeResidualDepthTemperature + updatedDepth * temperatureDrop;
         const float minimumEnthalpy = updatedDepth * spaceTemperature;
-        const float cooledEnthalpy = max(minimumEnthalpy, advectedConservedEnthalpy - pendingRadiatedEnthalpy);
-        const float appliedRadiatedEnthalpy = max(0.0, advectedConservedEnthalpy - cooledEnthalpy);
+        float cooledEnthalpy = advectedConservedEnthalpy;
+        float appliedRadiatedEnthalpy = 0.0;
+        applyCompensatedRadiativeCooling(
+            advectedConservedEnthalpy,
+            minimumEnthalpy,
+            updatedDepth * temperatureDrop,
+            radiativeResidualDepthTemperature,
+            cooledEnthalpy,
+            appliedRadiatedEnthalpy
+        );
         conservedEnthalpy = cooledEnthalpy;
         updatedTemperature = clamp(
             conservedEnthalpy / updatedDepth,
@@ -186,7 +193,6 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
             material.dragAndTemperatureBounds.w
         );
         cumulativeRadiatedDepthTemperature += appliedRadiatedEnthalpy;
-        radiativeResidualDepthTemperature = max(0.0, pendingRadiatedEnthalpy - appliedRadiatedEnthalpy);
         outgoingLongwaveFlux = computeOutgoingRadiativeFluxWattsPerSquareMeter(
             material.opticalSurfaceAndEmission.w,
             updatedTemperature,
