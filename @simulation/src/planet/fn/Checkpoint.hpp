@@ -15,7 +15,7 @@ namespace derivean::planet {
 inline constexpr uint32_t CheckpointSchemaVersion = 39;
 // Planetary physics model version (bumped whenever planetary physics equations, constants,
 // or order-of-operations change so stale disk checkpoints are never silently resumed).
-inline constexpr uint32_t PhysicsModelVersion = 24;
+inline constexpr uint32_t PhysicsModelVersion = 25;
 // Fixed byte size of the binary checkpoint header preceding the compressed payload.
 inline constexpr size_t CheckpointHeaderBytes = 60;
 
