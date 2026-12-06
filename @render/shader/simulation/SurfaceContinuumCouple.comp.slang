@@ -1,3 +1,5 @@
+#include "simulation/PhaseEquilibriumCommon.slang"
+
 struct SurfaceCellState {
     float4 depthMomentumTemperature;
     float4 enthalpyAndRates;
@@ -140,34 +142,43 @@ void csMain(
                     max(uniforms.fineReferenceDepthMeters * 0.2, uniforms.fineReferenceDepthMeters + coarseAnomalyMeters);
 
                 const float haloRamp = 1.0 - float(edgeDistance) / 16.0;
-                const float blendFactor = clamp(haloRamp * haloRamp * uniforms.boundaryBlendWeight, 0.0, 0.85);
+                const float baseBlendFactor = clamp(haloRamp * haloRamp * uniforms.boundaryBlendWeight, 0.0, 0.85);
 
                 const uint fineFlatIndex = computeFlatCellIndex(fineDomain, eastIndex, northIndex);
                 SurfaceCellState fineState = surfaceStates[fineFlatIndex];
-                const float previousDepthMeters = fineState.depthMomentumTemperature.x;
-                const float previousEnthalpy = fineState.enthalpyAndRates.x;
+                // Gate cross-resolution mass/enthalpy halo transfer by mobile liquid fraction (#77):
+                // rheologically locked solid crust (solidFraction >= 0.60) has zero physical mass flux
+                // and must not creep across AMR boundaries during live steps.
+                const float fineMobileFraction = computeMobileLiquidFraction(fineState.enthalpyAndRates.w);
+                const float coarseMobileFraction = computeMobileLiquidFraction(coarseSolidFraction);
+                const float blendFactor = baseBlendFactor * min(fineMobileFraction, coarseMobileFraction);
 
-                const float safeFineDepth = max(previousDepthMeters, 0.05);
-                const float updatedDepthMeters = lerp(previousDepthMeters, targetFineDepthMeters, blendFactor);
-                const float updatedTemperatureKelvin = lerp(fineState.depthMomentumTemperature.w, coarseTemperatureKelvin, blendFactor);
-                const float updatedSpecificEnthalpy = lerp(previousEnthalpy / safeFineDepth, coarseSpecificEnthalpy, blendFactor);
-                const float updatedSolidFraction = lerp(fineState.enthalpyAndRates.w, coarseSolidFraction, blendFactor);
-                const float updatedVelocityEast = lerp(fineState.depthMomentumTemperature.y / safeFineDepth, coarseVelocityEast, blendFactor);
-                const float updatedVelocityNorth = lerp(fineState.depthMomentumTemperature.z / safeFineDepth, coarseVelocityNorth, blendFactor);
-                const float updatedEnthalpy = updatedDepthMeters * updatedSpecificEnthalpy;
+                if (blendFactor > 0.0) {
+                    const float previousDepthMeters = fineState.depthMomentumTemperature.x;
+                    const float previousEnthalpy = fineState.enthalpyAndRates.x;
 
-                fineState.depthMomentumTemperature = float4(
-                    updatedDepthMeters,
-                    updatedDepthMeters * updatedVelocityEast,
-                    updatedDepthMeters * updatedVelocityNorth,
-                    updatedTemperatureKelvin
-                );
-                fineState.enthalpyAndRates.x = updatedEnthalpy;
-                fineState.enthalpyAndRates.w = updatedSolidFraction;
-                surfaceStates[fineFlatIndex] = fineState;
+                    const float safeFineDepth = max(previousDepthMeters, 0.05);
+                    const float updatedDepthMeters = lerp(previousDepthMeters, targetFineDepthMeters, blendFactor);
+                    const float updatedTemperatureKelvin = lerp(fineState.depthMomentumTemperature.w, coarseTemperatureKelvin, blendFactor);
+                    const float updatedSpecificEnthalpy = lerp(previousEnthalpy / safeFineDepth, coarseSpecificEnthalpy, blendFactor);
+                    const float updatedSolidFraction = lerp(fineState.enthalpyAndRates.w, coarseSolidFraction, blendFactor);
+                    const float updatedVelocityEast = lerp(fineState.depthMomentumTemperature.y / safeFineDepth, coarseVelocityEast, blendFactor);
+                    const float updatedVelocityNorth = lerp(fineState.depthMomentumTemperature.z / safeFineDepth, coarseVelocityNorth, blendFactor);
+                    const float updatedEnthalpy = updatedDepthMeters * updatedSpecificEnthalpy;
 
-                localDeltaVolumeCubicMeters = (updatedDepthMeters - previousDepthMeters) * cellArea;
-                localDeltaEnthalpyKelvinCubicMeters = (updatedEnthalpy - previousEnthalpy) * cellArea;
+                    fineState.depthMomentumTemperature = float4(
+                        updatedDepthMeters,
+                        updatedDepthMeters * updatedVelocityEast,
+                        updatedDepthMeters * updatedVelocityNorth,
+                        updatedTemperatureKelvin
+                    );
+                    fineState.enthalpyAndRates.x = updatedEnthalpy;
+                    fineState.enthalpyAndRates.w = updatedSolidFraction;
+                    surfaceStates[fineFlatIndex] = fineState;
+
+                    localDeltaVolumeCubicMeters = (updatedDepthMeters - previousDepthMeters) * cellArea;
+                    localDeltaEnthalpyKelvinCubicMeters = (updatedEnthalpy - previousEnthalpy) * cellArea;
+                }
             }
         }
     } else {

@@ -42,6 +42,7 @@ groupshared float sharedFineVolumeSum[256];
 groupshared float sharedFineEnthalpySum[256];
 groupshared float sharedCoarseVolumeSum[256];
 groupshared float sharedCoarseEnthalpySum[256];
+groupshared float sharedMobileRingCount[256];
 
 // Resolves strictly-uncovered coarse border ring coordinates around the shifted fine footprint
 // [ringMinE..ringMaxE] x [ringMinN..ringMaxN] so every reflux cell has 100% exposed composite area.
@@ -107,10 +108,49 @@ void csMain(uint3 localThreadIdentifier : SV_GroupThreadID) {
     const uint maxN = uniforms.ringMaximumNorthIndex;
     const uint exteriorRingCellCount = 2u * (maxE - minE + 1u) + 2u * (maxN - minN - 1u);
 
+    // If zero physical flux crossed the coarse-fine halo (e.g. locked solid crust, #77),
+    // leave every exposed exterior coarse ring cell strictly untouched.
+    if (totalFineDeltaVolume == 0.0 && totalFineDeltaEnthalpy == 0.0) {
+        if (laneIndex == 0u) {
+            float4 coarseLedger = domainBoundaryLedger[uniforms.coarseDomainIndex];
+            coarseLedger.w += 1.0;
+            domainBoundaryLedger[uniforms.coarseDomainIndex] = coarseLedger;
+        }
+        return;
+    }
+
+    // Count mobile (non-locked) exterior ring cells so reflux never redistributes mass onto frozen crust.
+    float localMobileCount = 0.0;
+    for (uint ringIndex = laneIndex; ringIndex < exteriorRingCellCount; ringIndex += 256u) {
+        const uint2 coarseCoordinate = resolveExteriorRingCoordinates(ringIndex, minE, maxE, minN, maxN);
+        const uint flatIndex =
+            uniforms.coarseDomainIndex * kCellsPerDomain + coarseCoordinate.y * kDomainDimension + coarseCoordinate.x;
+        if (surfaceStates[flatIndex].enthalpyAndRates.w < kRheologicalLockupSolidFraction) {
+            localMobileCount += 1.0;
+        }
+    }
+    sharedMobileRingCount[laneIndex] = localMobileCount;
+    GroupMemoryBarrierWithGroupSync();
+    for (uint stride = 128u; stride > 0u; stride >>= 1u) {
+        if (laneIndex < stride) {
+            sharedMobileRingCount[laneIndex] += sharedMobileRingCount[laneIndex + stride];
+        }
+        GroupMemoryBarrierWithGroupSync();
+    }
+    const float totalMobileRingCount = sharedMobileRingCount[0];
+    if (totalMobileRingCount <= 0.0) {
+        if (laneIndex == 0u) {
+            float4 coarseLedger = domainBoundaryLedger[uniforms.coarseDomainIndex];
+            coarseLedger.w += 1.0;
+            domainBoundaryLedger[uniforms.coarseDomainIndex] = coarseLedger;
+        }
+        return;
+    }
+
     const float coarseCellArea = uniforms.coarseCellAreaSquareMeters;
-    const float totalRingArea = float(exteriorRingCellCount) * coarseCellArea;
-    const float deltaDepthPerRingCell = -totalFineDeltaVolume / totalRingArea;
-    const float deltaEnthalpyPerRingCell = -totalFineDeltaEnthalpy / totalRingArea;
+    const float totalActiveRingArea = totalMobileRingCount * coarseCellArea;
+    const float deltaDepthPerRingCell = -totalFineDeltaVolume / totalActiveRingArea;
+    const float deltaEnthalpyPerRingCell = -totalFineDeltaEnthalpy / totalActiveRingArea;
     const float minimumCoarseDepth = max(1.0e-3, uniforms.coarseReferenceDepthMeters * 0.2);
 
     float localCoarseDeltaVolume = 0.0;
@@ -121,6 +161,9 @@ void csMain(uint3 localThreadIdentifier : SV_GroupThreadID) {
         const uint flatIndex =
             uniforms.coarseDomainIndex * kCellsPerDomain + coarseCoordinate.y * kDomainDimension + coarseCoordinate.x;
         SurfaceCellState coarseState = surfaceStates[flatIndex];
+        if (coarseState.enthalpyAndRates.w >= kRheologicalLockupSolidFraction) {
+            continue;
+        }
         const uint currentMaterialIndex = min(uint(coarseState.substrateAndMaterial.y + 0.5), 127u);
         const uint thermoMaterialIndex = resolveThermodynamicMaterialIndex(currentMaterialIndex, materialTable);
         const GpuMaterialParameters material = materialTable[thermoMaterialIndex];

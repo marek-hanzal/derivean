@@ -72,10 +72,16 @@ bool verifyPhaseTransitionAndSolidification77(const render::device::GraphicsDevi
     }
 
     // 3. Jump +1 year to freeze planet + all 4 landed surface domains completely below 1400 K solidus,
-    //    then run 10 live continuum frames to prove solid crust remains immobilized and mass/energy conserved.
+    //    snapshot immediately after freeze, then run 10 + 1 live continuum frames and verify every exposed
+    //    frozen column keeps bit-exact fixed elevation (zero AMR halo creep) as well as 0 m/s speed (#77).
     world.pendingRadiativeTimeJumpSeconds += 365.25 * 86400.0;
     stepEngineDesktopOrder(graphicsDevice, engine, world, 0.016);
-    for (int stepIndex = 0; stepIndex < 10; ++stepIndex) {
+    std::vector<engine::gpu::GpuSurfaceCellState> surfaceRightAfterFreeze;
+    if (!engine.downloadActiveSurfaceStates(surfaceRightAfterFreeze)) {
+        engine.shutdown();
+        return false;
+    }
+    for (int stepIndex = 0; stepIndex < 11; ++stepIndex) {
         stepEngineDesktopOrder(graphicsDevice, engine, world, 0.016);
     }
     // Dispatch one final probe frame through the real trackSubmittedFence + pollCompletedReadbacks path.
@@ -92,6 +98,39 @@ bool verifyPhaseTransitionAndSolidification77(const render::device::GraphicsDevi
     std::vector<engine::gpu::GpuSurfaceCellState> solidSurfaceStates;
     if (!engine.syncCurrentPlanetStateBlocking(world) ||
         !engine.downloadActiveSurfaceStates(solidSurfaceStates)) {
+        engine.shutdown();
+        return false;
+    }
+
+    // Verify exposed frozen terrain elevation stayed strictly fixed across all 4 domains over 11 live frames.
+    float maxExposedFrozenHeightDriftMeters = 0.0f;
+    std::uint32_t exposedFrozenCellsMovedCount = 0U;
+    for (std::uint32_t domainIndex = 0U; domainIndex < engine::gpu::gpuSurfaceDomainCount; ++domainIndex) {
+        for (std::uint32_t north = 0U; north < engine::gpu::gpuSurfaceDomainDimension; ++north) {
+            for (std::uint32_t east = 0U; east < engine::gpu::gpuSurfaceDomainDimension; ++east) {
+                if (domainIndex > 0U && east >= 224U && east < 288U && north >= 224U && north < 288U) {
+                    continue; // Covered interior coarse cells derive passively from the finer domain.
+                }
+                const std::size_t idx = flatSurfaceIndex(domainIndex, east, north);
+                const float heightBefore =
+                    surfaceRightAfterFreeze[idx].bedrockElevationMeters + surfaceRightAfterFreeze[idx].fluidDepthMeters;
+                const float heightAfter =
+                    solidSurfaceStates[idx].bedrockElevationMeters + solidSurfaceStates[idx].fluidDepthMeters;
+                const float deltaHeight = std::abs(heightAfter - heightBefore);
+                maxExposedFrozenHeightDriftMeters = std::max(maxExposedFrozenHeightDriftMeters, deltaHeight);
+                if (deltaHeight > 0.0f) {
+                    exposedFrozenCellsMovedCount += 1U;
+                }
+            }
+        }
+    }
+    if (exposedFrozenCellsMovedCount > 0U || maxExposedFrozenHeightDriftMeters > 0.0f) {
+        std::fprintf(
+            stderr,
+            "[test-gpu] FAILED (#77 frozen crust immobility): %u exposed frozen cells changed height across 11 live frames (maxDelta=%.6f m)\n",
+            exposedFrozenCellsMovedCount,
+            maxExposedFrozenHeightDriftMeters
+        );
         engine.shutdown();
         return false;
     }
