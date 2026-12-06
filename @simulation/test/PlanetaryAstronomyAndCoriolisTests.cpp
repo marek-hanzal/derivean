@@ -386,6 +386,43 @@ int runPlanetaryAstronomyAndCoriolisTests() {
             maxFreezeDiffK < 1.0e-6 && maxMeltDiffK < 1.0e-6,
             "#83: Phase-coupled ice-albedo feedback matches identically across 1x(+10y) and 10x(+1y) for freezing and melting"
         );
+
+        // Exact lockup-threshold equality + immediate melting (#83 review):
+        // Starting at theta == enthalpyLockup under 1300 W/m^2 sunlight must immediately unlock at t = 0+
+        // and match both 2 x 3 h and starting 1 ULP below the threshold.
+        const auto waterProps = material::getMaterialProperties(material::MaterialIdentifier::Water);
+        const auto iceProps = material::getMaterialProperties(material::MaterialIdentifier::Ice);
+        const double liquidAlbedo = material::computeSurfaceSolarAlbedo(waterProps);
+        const double solidAlbedo = material::computeSurfaceSolarAlbedo(iceProps);
+        const double latentTheta = material::computeLatentTemperatureEquivalentKelvin(waterProps);
+        const double enthalpyLockup =
+            waterProps.solidusTemperatureKelvin +
+            (1.0 - material::rheologicalLockupSolidFraction) *
+                (waterProps.liquidusTemperatureKelvin + latentTheta - waterProps.solidusTemperatureKelvin);
+        const double sixHours = 6.0 * 3600.0;
+        const double threeHours = 3.0 * 3600.0;
+        const auto single6h = material::advanceEnthalpyPhaseCoupledRadiativeBalance(
+            enthalpyLockup, waterProps, 50.0, 1300.0, liquidAlbedo, solidAlbedo, 2.7255, sixHours
+        );
+        const auto splitFirst = material::advanceEnthalpyPhaseCoupledRadiativeBalance(
+            enthalpyLockup, waterProps, 50.0, 1300.0, liquidAlbedo, solidAlbedo, 2.7255, threeHours
+        );
+        const auto splitSecond = material::advanceEnthalpyPhaseCoupledRadiativeBalance(
+            splitFirst.updatedSpecificEnthalpyEquivalentKelvin, waterProps, 50.0, 1300.0, liquidAlbedo, solidAlbedo, 2.7255, threeHours
+        );
+        const auto justBelow = material::advanceEnthalpyPhaseCoupledRadiativeBalance(
+            std::nextafter(enthalpyLockup, 0.0), waterProps, 50.0, 1300.0, liquidAlbedo, solidAlbedo, 2.7255, sixHours
+        );
+        const double expectedLiquidAbsorbed =
+            ((1.0 - liquidAlbedo) * 1300.0 /
+             (waterProps.referenceDensityKilogramsPerCubicMeter * waterProps.specificHeatCapacityJoulesPerKilogramKelvin * 50.0)) *
+            sixHours;
+        failures += checkAstronomyCondition(
+            std::abs(single6h.updatedSpecificEnthalpyEquivalentKelvin - splitSecond.updatedSpecificEnthalpyEquivalentKelvin) < 1.0e-9 &&
+            std::abs(single6h.updatedSpecificEnthalpyEquivalentKelvin - justBelow.updatedSpecificEnthalpyEquivalentKelvin) < 1.0e-9 &&
+            std::abs(single6h.absorbedSolarEnthalpyEquivalentKelvin - expectedLiquidAbsorbed) < 1.0e-9,
+            "#83: Exact lockup-threshold equality unlocks immediately at t=0+ under melting flux (1x6h == 2x3h == just-below)"
+        );
     }
 
     return failures;

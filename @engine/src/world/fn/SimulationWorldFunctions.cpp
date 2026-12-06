@@ -1,4 +1,4 @@
-// Cohesive world lifecycle, landing transitions, deterministic 1/60 s micro-step accumulator, and orbital time-warp queue (400 lines).
+// Cohesive world lifecycle, landing transitions, deterministic 1/60 s micro-step accumulator, and orbital time-warp queue (430 lines).
 #include "world/fn/SimulationWorldFunctions.hpp"
 
 #include "camera/fn/CameraOperations.hpp"
@@ -84,6 +84,7 @@ void resetSimulationWorld(SimulationWorldState& worldState) {
     worldState.orbitalWarpRateSecondsPerRealSecond = 0.0;
     worldState.pendingOrbitalWarpSeconds = 0.0;
     worldState.orbitalMacroEpoch = 0ULL;
+    worldState.activeSurfaceBufferMacroEpoch = 0ULL;
     worldState.pendingGpuShiftEastMeters = 0.0;
     worldState.pendingGpuShiftNorthMeters = 0.0;
     worldState.pendingSurfaceTransition = SurfaceLandingTransition{};
@@ -112,9 +113,24 @@ void landAtPlanetDirection(
     worldState.cameraState.surfacePositionMeters =
         glm::vec3{0.0f, worldState.cameraState.eyeHeightAboveSurfaceMeters, 0.0f};
 
-    // Case 1: Re-landing at the same committed spot preserves live evolved GPU surface state untouched.
-    // If that same spot is already mid-replay, let the active replay finish without resetting it.
+    // Case 1: Re-landing at the same committed spot preserves live evolved GPU surface state untouched
+    // ONLY if the active GPU surface buffer matches the current orbital macro epoch (#87).
+    // If orbital time-warp advanced the planet while in orbit, force a fresh surface rebuild before entering SurfaceVoxels.
+    const bool activeSurfaceStale =
+        (worldState.activeSurfaceBufferMacroEpoch != worldState.orbitalMacroEpoch);
     if (greatCircleMeters < 1.0 && !worldState.pendingSurfaceTransition.pendingRegionSwitch) {
+        if (activeSurfaceStale) {
+            worldState.pendingSurfaceTransition.previousAnchor = previousAnchor;
+            worldState.pendingSurfaceTransition.targetAnchor = previousAnchor;
+            worldState.pendingSurfaceTransition.isNearbyFootprintShift = false;
+            worldState.pendingSurfaceTransition.nearbyDeltaEastMeters = 0.0;
+            worldState.pendingSurfaceTransition.nearbyDeltaNorthMeters = 0.0;
+            worldState.pendingSurfaceTransition.pendingRegionSwitch = true;
+            worldState.surfaceAnchor = previousAnchor;
+            worldState.pendingGpuShiftEastMeters = 0.0;
+            worldState.pendingGpuShiftNorthMeters = 0.0;
+            return;
+        }
         if (!worldState.pendingSurfaceTransition.isReplayInProgress) {
             worldState.activeViewMode = camera::ViewMode::SurfaceVoxels;
         }
@@ -164,12 +180,26 @@ void landAtPlanetDirection(
 }
 
 void switchActiveViewMode(SimulationWorldState& worldState, camera::ViewMode targetViewMode) {
-    worldState.activeViewMode = targetViewMode;
     if (targetViewMode != camera::ViewMode::OrbitalGlobe) {
         // Macro deep-time warp runs strictly in OrbitalGlobe view.
         worldState.orbitalWarpRateSecondsPerRealSecond = 0.0;
         worldState.pendingOrbitalWarpSeconds = 0.0;
     }
+    if (targetViewMode == camera::ViewMode::SurfaceVoxels &&
+        worldState.activeSurfaceBufferMacroEpoch != worldState.orbitalMacroEpoch) {
+        // Keep OrbitalGlobe visible until preparePendingSurfaceTransition rebuilds the active surface buffer
+        // from the evolved authoritative GPU planet (#87).
+        if (!worldState.pendingSurfaceTransition.pendingRegionSwitch) {
+            worldState.pendingSurfaceTransition.previousAnchor = worldState.surfaceAnchor;
+            worldState.pendingSurfaceTransition.targetAnchor = worldState.surfaceAnchor;
+            worldState.pendingSurfaceTransition.isNearbyFootprintShift = false;
+            worldState.pendingSurfaceTransition.nearbyDeltaEastMeters = 0.0;
+            worldState.pendingSurfaceTransition.nearbyDeltaNorthMeters = 0.0;
+            worldState.pendingSurfaceTransition.pendingRegionSwitch = true;
+        }
+        return;
+    }
+    worldState.activeViewMode = targetViewMode;
 }
 
 void queueOrbitalTimeWarpDuration(SimulationWorldState& worldState, double durationSeconds) noexcept {

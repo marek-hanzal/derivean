@@ -1,4 +1,4 @@
-// Cohesive 3-regime analytical Stefan-Boltzmann + solar insolation + phase-coupled ice-albedo balance solver (441 lines).
+// Cohesive 3-regime analytical Stefan-Boltzmann + solar insolation + phase-coupled ice-albedo balance solver (445 lines).
 #include "material/fn/RadiativeTransfer.hpp"
 
 #include "material/constant/ThermodynamicConstants.hpp"
@@ -364,7 +364,7 @@ NetRadiativeBalanceResult advanceEnthalpyPhaseCoupledRadiativeBalance(
             const double tMush = computeTimeToReachTemperature(mushTemp, lockupTemperature, teq1, baseRate / effScale);
             timeToLockup = tLiq + tMush;
         }
-    } else if (startsLocked && theta0 < enthalpyLockup) {
+    } else if (startsLocked && theta0 <= enthalpyLockup) {
         if (meltingInterval <= 1.0e-6) {
             const double netIn =
                 flux1 - computeRadiativeHeatFluxWattsPerSquareMeter(emissivity, solidus, spaceTemperatureKelvin);
@@ -374,7 +374,9 @@ NetRadiativeBalanceResult advanceEnthalpyPhaseCoupledRadiativeBalance(
                     tSol = computeTimeToReachTemperature(theta0, solidus, teq1, baseRate);
                 }
                 const double thetaMushStart = std::max(theta0, enthalpySolidus);
-                const double tMush = (enthalpyLockup - thetaMushStart) / (netIn / (volumetricHeatCapacity * layerDepthMeters));
+                const double tMush = (theta0 >= enthalpyLockup)
+                    ? 0.0
+                    : ((enthalpyLockup - thetaMushStart) / (netIn / (volumetricHeatCapacity * layerDepthMeters)));
                 timeToLockup = tSol + tMush;
             }
         } else if (teq1 > lockupTemperature) {
@@ -386,7 +388,9 @@ NetRadiativeBalanceResult advanceEnthalpyPhaseCoupledRadiativeBalance(
             const double mushTemp = (theta0 <= enthalpySolidus)
                 ? solidus
                 : (solidus + ((theta0 - enthalpySolidus) / (enthalpyLiquidus - enthalpySolidus)) * meltingInterval);
-            const double tMush = computeTimeToReachTemperature(mushTemp, lockupTemperature, teq1, baseRate / effScale);
+            const double tMush = (theta0 >= enthalpyLockup || mushTemp >= lockupTemperature)
+                ? 0.0
+                : computeTimeToReachTemperature(mushTemp, lockupTemperature, teq1, baseRate / effScale);
             timeToLockup = tSol + tMush;
         }
     }

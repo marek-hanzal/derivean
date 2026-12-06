@@ -1,5 +1,5 @@
 #pragma once
-// Cohesive GPU continuous phase-aware solar arc (Berger 1978; NOAA), 3-regime phase-coupled albedo balance (Budyko 1969), and 48-bit budget helpers (492 lines).
+// Cohesive GPU continuous phase-aware solar arc (Berger 1978; NOAA), 3-regime phase-coupled albedo balance (Budyko 1969), and 48-bit budget helpers (506 lines).
 #include "simulation/PhaseEquilibriumCommon.slang"
 
 static const float kPi = 3.14159265358979323846;
@@ -15,20 +15,30 @@ float wrapAngleMinusPiPiGpu(float angleRadians) {
     return wrapped;
 }
 
-float integrateSunlitArcGpu(
+// Integrates max(0, sinLat*sinDec + cosLat*cosDec*cos(h)) over [hStart, hStart + deltaH]
+// while preserving short FP32 arc spans (e.g. 60 Hz live steps where deltaH ~ 1.2e-6 rad) without
+// forming (hStart + deltaH) - hStart cancellation (#80).
+float integrateSunlitArcSpanGpu(
     float hStart,
-    float hEnd,
+    float deltaH,
     float sinLatSinDec,
     float cosLatCosDec,
     float sunsetHourAngle
 ) {
-    const float a = max(hStart, -sunsetHourAngle);
-    const float b = min(hEnd, sunsetHourAngle);
-    if (b <= a) {
+    if (deltaH <= 0.0 || hStart >= sunsetHourAngle) {
         return 0.0;
     }
-    const float span = b - a;
-    const float midpoint = 0.5 * (a + b);
+    const float trimStart = max(0.0, -sunsetHourAngle - hStart);
+    if (trimStart >= deltaH) {
+        return 0.0;
+    }
+    const float maxSpanBeforeSunset = max(0.0, sunsetHourAngle - hStart);
+    const float span = min(deltaH, maxSpanBeforeSunset) - trimStart;
+    if (span <= 0.0) {
+        return 0.0;
+    }
+    const float clipStart = (hStart < -sunsetHourAngle) ? (-sunsetHourAngle) : hStart;
+    const float midpoint = clipStart + 0.5 * span;
     const float sinDiff = 2.0 * cos(midpoint) * sin(0.5 * span);
     return sinLatSinDec * span + cosLatCosDec * sinDiff;
 }
@@ -63,20 +73,20 @@ float computeContinuousArcIncidentSolarFluxGpu(
     const float h0 = wrapAngleMinusPiPiGpu(solarArcPhaseParameters.x - cellWestLongitude);
     const float totalDeltaH = solarArcPhaseParameters.w;
     if (totalDeltaH <= 1.0e-7) {
-        return solarConstant * max(0.0, sinLatSinDec + cosLatCosDec * cos(h0));
+        return solarConstant * max(0.0, sinLatSinDec + cosLatCosDec * cos(h0 + 0.5 * totalDeltaH));
     }
 
     const float fullDayIntegral = 2.0 * (sinLatSinDec * sunsetHourAngle + cosLatCosDec * sin(sunsetHourAngle));
     const float fullDays = solarArcPhaseParameters.y;
     const float remDeltaH = solarArcPhaseParameters.z;
-    const float h1 = h0 + remDeltaH;
+    const float distToPi = max(0.0, kPi - h0);
     float remainderIntegral = 0.0;
-    if (h1 <= kPi) {
-        remainderIntegral = integrateSunlitArcGpu(h0, h1, sinLatSinDec, cosLatCosDec, sunsetHourAngle);
+    if (remDeltaH <= distToPi) {
+        remainderIntegral = integrateSunlitArcSpanGpu(h0, remDeltaH, sinLatSinDec, cosLatCosDec, sunsetHourAngle);
     } else {
         remainderIntegral =
-            integrateSunlitArcGpu(h0, kPi, sinLatSinDec, cosLatCosDec, sunsetHourAngle) +
-            integrateSunlitArcGpu(-kPi, h1 - kTwoPi, sinLatSinDec, cosLatCosDec, sunsetHourAngle);
+            integrateSunlitArcSpanGpu(h0, distToPi, sinLatSinDec, cosLatCosDec, sunsetHourAngle) +
+            integrateSunlitArcSpanGpu(-kPi, remDeltaH - distToPi, sinLatSinDec, cosLatCosDec, sunsetHourAngle);
     }
     const float meanCosZenith = max(0.0, (fullDays * fullDayIntegral + remainderIntegral) / totalDeltaH);
     return solarConstant * meanCosZenith;
@@ -396,7 +406,7 @@ void computePhaseCoupledRadiativeBalanceGpu(
             const float tMush = computeTimeToReachTemperatureGpu(mushTemp, lockupTemperature, teq1, baseRate / effScale);
             timeToLockup = tLiq + tMush;
         }
-    } else if (startsLocked && theta0 < enthalpyLockup) {
+    } else if (startsLocked && theta0 <= enthalpyLockup) {
         if (meltingInterval <= 1.0e-4) {
             const float netIn =
                 flux1 - computeOutgoingRadiativeFluxWattsPerSquareMeter(emissivity, solidus, spaceTemperatureKelvin);
@@ -405,7 +415,9 @@ void computePhaseCoupledRadiativeBalanceGpu(
                 if (theta0 < enthalpySolidus) {
                     tSol = computeTimeToReachTemperatureGpu(theta0, solidus, teq1, baseRate);
                 }
-                const float tMush = (enthalpyLockup - max(theta0, enthalpySolidus)) / (netIn * invVolHeatCap / thermalLayerDepthMeters);
+                const float tMush = (theta0 >= enthalpyLockup)
+                    ? 0.0
+                    : ((enthalpyLockup - max(theta0, enthalpySolidus)) / (netIn * invVolHeatCap / thermalLayerDepthMeters));
                 timeToLockup = tSol + tMush;
             }
         } else if (teq1 > lockupTemperature) {
@@ -417,7 +429,9 @@ void computePhaseCoupledRadiativeBalanceGpu(
             const float mushTemp = (theta0 <= enthalpySolidus)
                 ? solidus
                 : (solidus + ((theta0 - enthalpySolidus) / max(enthalpyLiquidus - enthalpySolidus, 1.0e-6)) * meltingInterval);
-            const float tMush = computeTimeToReachTemperatureGpu(mushTemp, lockupTemperature, teq1, baseRate / effScale);
+            const float tMush = (theta0 >= enthalpyLockup || mushTemp >= lockupTemperature)
+                ? 0.0
+                : computeTimeToReachTemperatureGpu(mushTemp, lockupTemperature, teq1, baseRate / effScale);
             timeToLockup = tSol + tMush;
         }
     }

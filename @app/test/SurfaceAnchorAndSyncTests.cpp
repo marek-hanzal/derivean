@@ -1,10 +1,11 @@
-// Cohesive GPU contract tests for #81 (replay-owned historical anchor) and #87 (epoch-synced walking reanchor) (198 lines).
+// Cohesive GPU contract tests for #81 (replay-owned historical anchor) and #87 (epoch-synced walking reanchor & idle-orbit return) (337 lines).
 #include "GpuContractTestHelpers.hpp"
 #include "GpuContractTests.hpp"
 
 #include "material/type/MaterialIdentifier.hpp"
 #include "math/fn/Vector3DoubleOperations.hpp"
 #include "planet/fn/InitializePlanetState.hpp"
+#include "planet/fn/InspectPlanetState.hpp"
 #include "sphere/fn/BuildVoronoiSphereGrid.hpp"
 #include "voxel/fn/SurfaceAnchorFunctions.hpp"
 #include "world/fn/SimulationWorldFunctions.hpp"
@@ -217,6 +218,111 @@ bool verifyWalkingReanchorSyncsPostJumpPlanet87(const render::device::GraphicsDe
             exposedEdge.temperatureKelvin, exposedSlot, retainedAdj.temperatureKelvin
         );
         return false;
+    }
+
+    // 4. Desktop +10y orbital time-warp -> idle OrbitalGlobe frames -> same-spot landing & Tab return (#87 review):
+    //    Active GPU surface buffer epoch stays distinct from cache invalidation until rebuilt from evolved planet.
+    {
+        engine::world::SimulationWorldState warpWorld = engine::world::createInitialSimulationWorld(42ULL);
+        warpWorld.planetConfiguration.initialWaveAmplitudeMeters = 0.0;
+        warpWorld.planetConfiguration.initialTemperatureAnomalyKelvin = 0.0;
+        warpWorld.planetConfiguration.astronomyConfiguration.enableSolarInsolation = false;
+        warpWorld.initialPlanetState = planet::initializePlanetState(warpWorld.planetGrid, warpWorld.planetConfiguration);
+        warpWorld.currentPlanetState = warpWorld.initialPlanetState;
+        warpWorld.isSimulationPaused = true;
+        engine::world::switchActiveViewMode(warpWorld, engine::camera::ViewMode::SurfaceVoxels);
+        const auto originalDir = warpWorld.surfaceAnchor.anchorDirection;
+
+        render::simulation::GpuSimulationEngine warpEngine;
+        if (!warpEngine.initialize(graphicsDevice, warpWorld)) {
+            return false;
+        }
+
+        // Queue +10y via standard desktop orbital warp route and drain 8-macro-step frames.
+        const double yearSec = 365.25 * 86400.0;
+        engine::world::queueOrbitalTimeWarpDuration(warpWorld, 10.0 * yearSec);
+        while (warpWorld.pendingOrbitalWarpSeconds > 1.0e-6) {
+            warpEngine.preparePendingSurfaceTransition(warpWorld);
+            SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
+            warpEngine.dispatchOrbitalTimeWarpBudget(cmd, warpWorld, 1.0 / 60.0, 8U);
+            warpEngine.dispatchFrameSimulation(cmd, warpWorld, 0.0, glm::vec3{0.0f, 2.0f, 0.0f}, glm::vec3{0.0f, -1.0f, 0.0f}, false);
+            SDL_SubmitGPUCommandBuffer(cmd);
+        }
+        SDL_WaitForGPUIdle(graphicsDevice.deviceHandle());
+
+        // Spend 2 idle paused frames in OrbitalGlobe before landing back at the original anchor.
+        for (int idle = 0; idle < 2; ++idle) {
+            warpEngine.preparePendingSurfaceTransition(warpWorld);
+            SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
+            warpEngine.dispatchFrameSimulation(cmd, warpWorld, 0.0, glm::vec3{0.0f, 2.0f, 0.0f}, glm::vec3{0.0f, -1.0f, 0.0f}, false);
+            SDL_SubmitGPUCommandBuffer(cmd);
+        }
+        SDL_WaitForGPUIdle(graphicsDevice.deviceHandle());
+
+        // Same-spot landing must rebuild the active surface buffer from the Year-10 cooled planet, NOT Year-0 lava.
+        engine::world::landAtPlanetDirection(warpWorld, originalDir);
+        warpEngine.preparePendingSurfaceTransition(warpWorld);
+        if (!warpEngine.syncCurrentPlanetStateBlocking(warpWorld)) {
+            warpEngine.shutdown();
+            return false;
+        }
+        std::vector<engine::gpu::GpuSurfaceCellState> landedStates;
+        const bool ok1 = warpEngine.downloadActiveSurfaceStates(landedStates);
+        if (!ok1) {
+            warpEngine.shutdown();
+            return false;
+        }
+        const auto planet10y = planet::samplePlanetContinuousAtDirection(
+            warpWorld.planetGrid, warpWorld.planetConfiguration, warpWorld.currentPlanetState, originalDir
+        );
+        const auto& d0Center10y = landedStates[flatSurfaceIndex(0U, 256U, 256U)];
+        const std::uint32_t d0Slot10y = static_cast<std::uint32_t>(std::lround(d0Center10y.gpuMaterialIndex));
+        if (warpWorld.activeViewMode != engine::camera::ViewMode::SurfaceVoxels ||
+            std::abs(static_cast<double>(d0Center10y.temperatureKelvin) - planet10y.temperatureKelvin) > 0.25 ||
+            d0Center10y.temperatureKelvin > 600.0f ||
+            d0Slot10y != expectedSolidPeridotite) {
+            std::fprintf(
+                stderr,
+                "[test-gpu] FAILED (#87 idle-orbit same-spot landing after +10y warp): D0=%.3f K (slot %u) vs planet=%.3f K\n",
+                d0Center10y.temperatureKelvin, d0Slot10y, planet10y.temperatureKelvin
+            );
+            warpEngine.shutdown();
+            return false;
+        }
+
+        // Also test Tab / switchActiveViewMode(SurfaceVoxels) after another +1y warp + 1 idle orbital frame.
+        engine::world::queueOrbitalTimeWarpDuration(warpWorld, yearSec);
+        while (warpWorld.pendingOrbitalWarpSeconds > 1.0e-6) {
+            warpEngine.preparePendingSurfaceTransition(warpWorld);
+            SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
+            warpEngine.dispatchOrbitalTimeWarpBudget(cmd, warpWorld, 1.0 / 60.0, 8U);
+            warpEngine.dispatchFrameSimulation(cmd, warpWorld, 0.0, glm::vec3{0.0f, 2.0f, 0.0f}, glm::vec3{0.0f, -1.0f, 0.0f}, false);
+            SDL_SubmitGPUCommandBuffer(cmd);
+        }
+        SDL_WaitForGPUIdle(graphicsDevice.deviceHandle());
+        warpEngine.preparePendingSurfaceTransition(warpWorld);
+        engine::world::switchActiveViewMode(warpWorld, engine::camera::ViewMode::SurfaceVoxels);
+        warpEngine.preparePendingSurfaceTransition(warpWorld);
+        const bool synced11y = warpEngine.syncCurrentPlanetStateBlocking(warpWorld);
+        std::vector<engine::gpu::GpuSurfaceCellState> tabStates;
+        const bool ok2 = synced11y && warpEngine.downloadActiveSurfaceStates(tabStates);
+        warpEngine.shutdown();
+        if (!ok2) {
+            return false;
+        }
+        const auto planet11y = planet::samplePlanetContinuousAtDirection(
+            warpWorld.planetGrid, warpWorld.planetConfiguration, warpWorld.currentPlanetState, originalDir
+        );
+        const auto& d0Center11y = tabStates[flatSurfaceIndex(0U, 256U, 256U)];
+        if (warpWorld.activeViewMode != engine::camera::ViewMode::SurfaceVoxels ||
+            std::abs(static_cast<double>(d0Center11y.temperatureKelvin) - planet11y.temperatureKelvin) > 0.25) {
+            std::fprintf(
+                stderr,
+                "[test-gpu] FAILED (#87 idle-orbit Tab return after +1y warp): D0=%.3f K vs planet=%.3f K\n",
+                d0Center11y.temperatureKelvin, planet11y.temperatureKelvin
+            );
+            return false;
+        }
     }
     return true;
 }

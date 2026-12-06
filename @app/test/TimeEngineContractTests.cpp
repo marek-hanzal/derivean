@@ -1,5 +1,5 @@
 // Cohesive GPU contract tests for #80 (continuous solar), #83 (ice-albedo + orbital warp determinism),
-// #84 (synchronous surface radiation), #85 (physical thermal column depth), and #86 (48-bit surface radiation) (574 lines).
+// #84 (synchronous surface radiation), #85 (physical thermal column depth), and #86 (48-bit surface radiation) (784 lines).
 #include "GpuContractTestHelpers.hpp"
 #include "GpuContractTests.hpp"
 
@@ -140,6 +140,68 @@ bool verifyContinuousSolarArcGpu80(const render::device::GraphicsDevice& graphic
         std::fprintf(stderr, "[test-gpu] FAILED (#80 GPU 1x+1d vs 288x300s): maxDiff=%.6f K\n", maxDayDiffK);
         return false;
     }
+
+    // Compare 60 Hz live surface short-arc insolation against FP64 away from noon (60 deg W) and near terminator (89.99 deg W) (#80 review).
+    const double testWestLongitudesDeg[2] = {60.0, 89.99};
+    const auto waterProps = material::getMaterialProperties(material::MaterialIdentifier::Water);
+    const double waterAlbedo = material::computeSurfaceSolarAlbedo(waterProps);
+    const double volHeatCap =
+        waterProps.referenceDensityKilogramsPerCubicMeter * waterProps.specificHeatCapacityJoulesPerKilogramKelvin;
+    const double outgoing280 = material::computeRadiativeHeatFluxWattsPerSquareMeter(
+        waterProps.thermalEmissivity, 280.0, 2.7255
+    );
+    const double stepDt = 1.0 / 60.0;
+    for (double westLonDeg : testWestLongitudesDeg) {
+        engine::world::SimulationWorldState surfWorld = buildSolarWorld();
+        surfWorld.planetConfiguration.randomSeed = 42ULL;
+        const double lonRad = westLonDeg * (3.14159265358979323846 / 180.0);
+        const math::Vector3Double anchorDir{std::cos(lonRad), 0.0, std::sin(lonRad)};
+        surfWorld.surfaceAnchor = engine::voxel::buildSurfaceAnchorAtDirection(surfWorld.planetGrid, anchorDir);
+        surfWorld.isSimulationPaused = false;
+
+        render::simulation::GpuSimulationEngine surfEng;
+        if (!surfEng.initialize(graphicsDevice, surfWorld)) {
+            return false;
+        }
+        {
+            SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
+            const double dt = engine::world::consumeFrameSimulationDeltaSeconds(surfWorld, stepDt);
+            surfEng.dispatchFrameSimulation(cmd, surfWorld, dt, glm::vec3{0.0f, 2.0f, 0.0f}, glm::vec3{0.0f, -1.0f, 0.0f}, false);
+            SDL_SubmitGPUCommandBuffer(cmd);
+            SDL_WaitForGPUIdle(graphicsDevice.deviceHandle());
+        }
+        std::vector<engine::gpu::GpuSurfaceCellState> states;
+        const bool ok = surfEng.downloadActiveSurfaceStates(states);
+        surfEng.shutdown();
+        if (!ok) {
+            return false;
+        }
+        const auto& center = states[flatSurfaceIndex(0U, 256U, 256U)];
+        const double netRadTheta =
+            (static_cast<double>(center.cumulativeRadiatedDepthTemperature) +
+             static_cast<double>(center.cumulativeRadiatedDepthTemperatureLow)) /
+            std::max(static_cast<double>(center.fluidDepthMeters), 1.0e-3);
+        const double netGainFlux = (-netRadTheta) * volHeatCap * 50.0 / stepDt;
+        const double impliedAbsorbedShortwave = netGainFlux + outgoing280;
+
+        const double fp64Incident = astronomy::computeIntervalIncidentSolarFluxWattsPerSquareMeter(
+            surfWorld.planetConfiguration.astronomyConfiguration,
+            surfWorld.surfaceAnchor.anchorDirection,
+            0.0,
+            stepDt
+        );
+        const double fp64Absorbed = (1.0 - waterAlbedo) * fp64Incident;
+        const double absErr = std::abs(impliedAbsorbedShortwave - fp64Absorbed);
+        const double relErr = absErr / std::max(fp64Absorbed, 1.0);
+        if (absErr > 0.5 || (fp64Absorbed > 10.0 && relErr > 1.0e-3)) {
+            std::fprintf(
+                stderr,
+                "[test-gpu] FAILED (#80 GPU 60Hz surface arc lon=%.2fW): gpu=%.6f W/m^2 fp64=%.6f W/m^2 (absErr=%.6f relErr=%.6f)\n",
+                westLonDeg, impliedAbsorbedShortwave, fp64Absorbed, absErr, relErr
+            );
+            return false;
+        }
+    }
     return true;
 }
 
@@ -258,6 +320,83 @@ bool verifyIceAlbedoAndOrbitalWarpDeterminism83(const render::device::GraphicsDe
     if (maxWarpDiffK > 1.0e-5) {
         std::fprintf(stderr, "[test-gpu] FAILED (orbital time-warp determinism): maxDiff=%.6e K\n", maxWarpDiffK);
         return false;
+    }
+
+    // 3. GPU exact lockup-threshold equality + immediate melting (#83 review):
+    //    Starting exactly at theta == enthalpyLockup (60% solid Ice) at sunlit equator must unlock at t = 0+
+    //    so 1 x 3 h matches 2 x 1.5 h and uses liquid Water albedo rather than staying locked on Ice albedo.
+    {
+        const auto waterProps = material::getMaterialProperties(material::MaterialIdentifier::Water);
+        const double latentTheta = material::computeLatentTemperatureEquivalentKelvin(waterProps);
+        const double enthalpyLockup =
+            waterProps.solidusTemperatureKelvin +
+            (1.0 - material::rheologicalLockupSolidFraction) *
+                (waterProps.liquidusTemperatureKelvin + latentTheta - waterProps.solidusTemperatureKelvin);
+        const float iceSlot = static_cast<float>(material::computeGpuMaterialTableIndex(material::MaterialIdentifier::Ice));
+        const float waterThermoSlot =
+            static_cast<float>(material::computeGpuMaterialTableIndex(material::MaterialIdentifier::Water));
+
+        auto runGpuLockupStep = [&](int splitCount, double& outFinalTheta, float& outSolidFraction) -> bool {
+            engine::world::SimulationWorldState w = buildWaterWorld(0.0);
+            w.surfaceAnchor = engine::voxel::buildSurfaceAnchorAtDirection(w.planetGrid, math::Vector3Double{1.0, 0.0, 0.0});
+            render::simulation::GpuSimulationEngine eng;
+            if (!eng.initialize(graphicsDevice, w)) {
+                return false;
+            }
+            std::vector<engine::gpu::GpuSurfaceCellState> initStates;
+            if (!eng.downloadActiveSurfaceStates(initStates)) {
+                eng.shutdown();
+                return false;
+            }
+            for (auto& cell : initStates) {
+                const double exactH = static_cast<double>(cell.fluidDepthMeters) * enthalpyLockup;
+                cell.depthTemperatureProduct = static_cast<float>(exactH);
+                cell.depthTemperatureProductLow = static_cast<float>(exactH - static_cast<double>(cell.depthTemperatureProduct));
+                cell.temperatureKelvin = static_cast<float>(waterProps.solidusTemperatureKelvin);
+                cell.solidFraction = static_cast<float>(material::rheologicalLockupSolidFraction);
+                cell.gpuMaterialIndex = iceSlot;
+                cell.thermodynamicMaterialIndex = waterThermoSlot;
+                cell.thermalColumnDepthMeters = 50.0f;
+            }
+            if (!eng.uploadSurfaceStatesBlocking(initStates)) {
+                eng.shutdown();
+                return false;
+            }
+            const double stepSec = (3.0 * 3600.0) / static_cast<double>(splitCount);
+            for (int k = 0; k < splitCount; ++k) {
+                SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
+                eng.dispatchRadiativeTimeJump(cmd, w, stepSec);
+                SDL_SubmitGPUCommandBuffer(cmd);
+            }
+            SDL_WaitForGPUIdle(graphicsDevice.deviceHandle());
+            std::vector<engine::gpu::GpuSurfaceCellState> finalStates;
+            const bool ok = eng.downloadActiveSurfaceStates(finalStates);
+            eng.shutdown();
+            if (!ok) {
+                return false;
+            }
+            const auto& c = finalStates[flatSurfaceIndex(0U, 256U, 256U)];
+            outFinalTheta =
+                (static_cast<double>(c.depthTemperatureProduct) + static_cast<double>(c.depthTemperatureProductLow)) /
+                std::max(static_cast<double>(c.fluidDepthMeters), 1.0e-3);
+            outSolidFraction = c.solidFraction;
+            return true;
+        };
+
+        double thetaSingle = 0.0, thetaSplit = 0.0;
+        float solidSingle = 1.0f, solidSplit = 1.0f;
+        if (!runGpuLockupStep(1, thetaSingle, solidSingle) || !runGpuLockupStep(2, thetaSplit, solidSplit)) {
+            return false;
+        }
+        const double singleGain = thetaSingle - enthalpyLockup;
+        if (std::abs(thetaSingle - thetaSplit) > 1.0e-3 || singleGain < 0.02 || solidSingle >= 0.60f) {
+            std::fprintf(
+                stderr,
+                "[test-gpu] FAILED (#83 GPU lockup-equality melt): single=%.6f (gain=%.6f solid=%.4f) split=%.6f\n",
+                thetaSingle, singleGain, solidSingle, thetaSplit
+            );
+            return false;
+        }
     }
     return true;
 }
@@ -556,6 +695,77 @@ bool verifyDoubleSingleSurfaceRadiationPrecision86(const render::device::Graphic
                 );
                 return false;
             }
+        }
+    }
+
+    // 4. Paused walking reanchor parent-to-child 48-bit enthalpy inheritance (#86 review):
+    //    After a 2 s radiative jump on uniform 1200 K solid Peridotite and a paused 4 m east reanchor,
+    //    newly exposed D0 cell (511, 256) must retain nonzero low enthalpy and match parent D1 and
+    //    retained D0 cell (479, 256) to < 1e-6 K.
+    {
+        engine::world::SimulationWorldState shiftWorld = engine::world::createInitialSimulationWorld(42ULL);
+        shiftWorld.planetConfiguration.referenceFluidDepthMeters = 2000.0;
+        shiftWorld.planetConfiguration.initialMeanTemperatureKelvin = 1200.0;
+        shiftWorld.planetConfiguration.initialTemperatureAnomalyKelvin = 0.0;
+        shiftWorld.planetConfiguration.initialWaveAmplitudeMeters = 0.0;
+        shiftWorld.planetConfiguration.astronomyConfiguration.enableSolarInsolation = false;
+        shiftWorld.initialPlanetState = planet::initializePlanetState(shiftWorld.planetGrid, shiftWorld.planetConfiguration);
+        shiftWorld.currentPlanetState = shiftWorld.initialPlanetState;
+        shiftWorld.isSimulationPaused = true;
+
+        render::simulation::GpuSimulationEngine shiftEngine;
+        if (!shiftEngine.initialize(graphicsDevice, shiftWorld)) {
+            return false;
+        }
+        {
+            SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
+            shiftEngine.dispatchRadiativeTimeJump(cmd, shiftWorld, 2.0);
+            SDL_SubmitGPUCommandBuffer(cmd);
+            SDL_WaitForGPUIdle(graphicsDevice.deviceHandle());
+        }
+        std::vector<engine::gpu::GpuSurfaceCellState> beforeStates;
+        if (!shiftEngine.downloadActiveSurfaceStates(beforeStates)) {
+            shiftEngine.shutdown();
+            return false;
+        }
+        const auto& parentD1Before = beforeStates[flatSurfaceIndex(1U, 288U, 256U)];
+        const double parentTheta =
+            (static_cast<double>(parentD1Before.depthTemperatureProduct) +
+             static_cast<double>(parentD1Before.depthTemperatureProductLow)) /
+            std::max(static_cast<double>(parentD1Before.fluidDepthMeters), 1.0e-3);
+
+        engine::world::moveSurfaceCameraAndReanchor(shiftWorld, 4.0f, 0.0f, 0.0f);
+        {
+            SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
+            shiftEngine.dispatchFrameSimulation(cmd, shiftWorld, 0.0, glm::vec3{0.0f, 2.0f, 0.0f}, glm::vec3{0.0f, -1.0f, 0.0f}, false);
+            SDL_SubmitGPUCommandBuffer(cmd);
+            SDL_WaitForGPUIdle(graphicsDevice.deviceHandle());
+        }
+        std::vector<engine::gpu::GpuSurfaceCellState> afterStates;
+        const bool ok = shiftEngine.downloadActiveSurfaceStates(afterStates);
+        shiftEngine.shutdown();
+        if (!ok) {
+            return false;
+        }
+        const auto& retainedD0 = afterStates[flatSurfaceIndex(0U, 479U, 256U)];
+        const auto& exposedD0 = afterStates[flatSurfaceIndex(0U, 511U, 256U)];
+        const double retainedTheta =
+            (static_cast<double>(retainedD0.depthTemperatureProduct) +
+             static_cast<double>(retainedD0.depthTemperatureProductLow)) /
+            std::max(static_cast<double>(retainedD0.fluidDepthMeters), 1.0e-3);
+        const double exposedTheta =
+            (static_cast<double>(exposedD0.depthTemperatureProduct) +
+             static_cast<double>(exposedD0.depthTemperatureProductLow)) /
+            std::max(static_cast<double>(exposedD0.fluidDepthMeters), 1.0e-3);
+        if (std::abs(exposedTheta - parentTheta) > 1.0e-6 ||
+            std::abs(exposedTheta - retainedTheta) > 1.0e-6 ||
+            exposedD0.depthTemperatureProductLow == 0.0f) {
+            std::fprintf(
+                stderr,
+                "[test-gpu] FAILED (#86 paused shift 48-bit inheritance): parent=%.12f retained=%.12f exposed=%.12f exposedLo=%.9e\n",
+                parentTheta, retainedTheta, exposedTheta, exposedD0.depthTemperatureProductLow
+            );
+            return false;
         }
     }
     return true;

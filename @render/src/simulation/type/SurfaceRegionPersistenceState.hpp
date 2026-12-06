@@ -23,6 +23,7 @@ struct PendingSurfaceReplayState {
 struct SurfaceRegionPersistenceState {
     std::vector<CommittedSimulationEvent> committedSimulationEvents;
     std::uint64_t cachedOrbitalMacroEpoch = 0ULL;
+    std::uint64_t activeSurfaceBufferMacroEpoch = 0ULL; // Epoch currently resident in active GPU surface buffer (#87)
     std::vector<CachedSurfaceRegion> surfaceRegionCache;
     std::vector<VisitedSurfaceRegionHistory> visitedRegionHistories;
     VisitedSurfaceRegionHistory activeRegionHistory{};

@@ -1,3 +1,4 @@
+// Cohesive coordinate-preserving GPU surface domain shift with 48-bit parent enthalpy inheritance and shift ledger (309 lines).
 #include "simulation/PhaseEquilibriumCommon.slang"
 
 struct SurfaceCellState {
@@ -44,6 +45,25 @@ uint computeFlatIndexClamped(uint domainIndex, int eastIndex, int northIndex) {
     const uint clampedEast = uint(clamp(eastIndex, 0, 511));
     const uint clampedNorth = uint(clamp(northIndex, 0, 511));
     return domainIndex * kCellsPerDomain + clampedNorth * kDomainDimension + clampedEast;
+}
+
+// Fast-math-safe 48-bit product (hi, lo) = a * b + residual using exact 12-bit Veltkamp mantissa splitting (#86).
+void computeDoubleSingleProductPlusResidual(
+    float factorA,
+    float factorB,
+    float residualTerm,
+    out float highOut,
+    out float lowOut
+) {
+    const float aHigh = asfloat(asuint(factorA) & 0xFFFFF000u);
+    const float aLow = factorA - aHigh;
+    const float bHigh = asfloat(asuint(factorB) & 0xFFFFF000u);
+    const float bLow = factorB - bHigh;
+    highOut = aHigh * bHigh;
+    lowOut = 0.0;
+    addDoubleSingleFastMathSafe(highOut, lowOut, aHigh * bLow + aLow * bHigh);
+    addDoubleSingleFastMathSafe(highOut, lowOut, aLow * bLow);
+    addDoubleSingleFastMathSafe(highOut, lowOut, residualTerm);
 }
 
 // Physical coordinate-preserving domain shift:
@@ -116,14 +136,29 @@ void csMain(
                     weightNorthWest * sampleNorthWest.depthMomentumTemperature.x +
                     weightNorthEast * sampleNorthEast.depthMomentumTemperature.x;
                 const float safeParentDepth = max(parentDepth, 1.0e-3);
-                // Interpolate conserved column enthalpy (h * theta) directly and re-equilibrate phase
-                // so newly exposed finer cells across a phase boundary stay thermodynamically consistent (#78).
-                const float parentDepthEnthalpy =
-                    weightSouthWest * (sampleSouthWest.enthalpyAndRates.x + sampleSouthWest.precisionAndThermodynamics.x) +
-                    weightSouthEast * (sampleSouthEast.enthalpyAndRates.x + sampleSouthEast.precisionAndThermodynamics.x) +
-                    weightNorthWest * (sampleNorthWest.enthalpyAndRates.x + sampleNorthWest.precisionAndThermodynamics.x) +
-                    weightNorthEast * (sampleNorthEast.enthalpyAndRates.x + sampleNorthEast.precisionAndThermodynamics.x);
-                const float parentSpecificEnthalpy = parentDepthEnthalpy / safeParentDepth;
+                // Interpolate conserved 48-bit column enthalpy (hi, lo) relative to baseTheta without FP32 collapse
+                // so newly exposed finer cells retain the parent's exact sub-ULP thermal residual (#78, #86).
+                const float baseTheta =
+                    sampleSouthWest.enthalpyAndRates.x / max(sampleSouthWest.depthMomentumTemperature.x, 1.0e-3);
+                const float residualEnthalpySW =
+                    (sampleSouthWest.enthalpyAndRates.x - sampleSouthWest.depthMomentumTemperature.x * baseTheta) +
+                    sampleSouthWest.precisionAndThermodynamics.x;
+                const float residualEnthalpySE =
+                    (sampleSouthEast.enthalpyAndRates.x - sampleSouthEast.depthMomentumTemperature.x * baseTheta) +
+                    sampleSouthEast.precisionAndThermodynamics.x;
+                const float residualEnthalpyNW =
+                    (sampleNorthWest.enthalpyAndRates.x - sampleNorthWest.depthMomentumTemperature.x * baseTheta) +
+                    sampleNorthWest.precisionAndThermodynamics.x;
+                const float residualEnthalpyNE =
+                    (sampleNorthEast.enthalpyAndRates.x - sampleNorthEast.depthMomentumTemperature.x * baseTheta) +
+                    sampleNorthEast.precisionAndThermodynamics.x;
+                const float parentResidualEnthalpy =
+                    weightSouthWest * residualEnthalpySW +
+                    weightSouthEast * residualEnthalpySE +
+                    weightNorthWest * residualEnthalpyNW +
+                    weightNorthEast * residualEnthalpyNE;
+                const float parentResidualTheta = parentResidualEnthalpy / safeParentDepth;
+                const float parentSpecificEnthalpy = baseTheta + parentResidualTheta;
                 const float parentVelocityEast =
                     (weightSouthWest * sampleSouthWest.depthMomentumTemperature.y +
                      weightSouthEast * sampleSouthEast.depthMomentumTemperature.y +
@@ -148,6 +183,8 @@ void csMain(
                 const float minimumEnthalpy = computeMinimumSpecificEnthalpyEquivalentKelvin(thermoMaterial);
                 const float maximumEnthalpy = computeMaximumSpecificEnthalpyEquivalentKelvin(thermoMaterial);
                 const float clampedSpecificEnthalpy = clamp(parentSpecificEnthalpy, minimumEnthalpy, maximumEnthalpy);
+                const bool wasClamped =
+                    (parentSpecificEnthalpy < minimumEnthalpy) || (parentSpecificEnthalpy > maximumEnthalpy);
 
                 float equilibratedTemperature = 0.0;
                 float equilibratedSolidFraction = 0.0;
@@ -168,6 +205,18 @@ void csMain(
                 const float resolvedVelocityEast = isRheologicallyLocked ? 0.0 : parentVelocityEast;
                 const float resolvedVelocityNorth = isRheologicallyLocked ? 0.0 : parentVelocityNorth;
 
+                float resolvedEnthalpyHigh = 0.0;
+                float resolvedEnthalpyLow = 0.0;
+                if (wasClamped) {
+                    computeDoubleSingleProductPlusResidual(
+                        resolvedDepth, clampedSpecificEnthalpy, 0.0, resolvedEnthalpyHigh, resolvedEnthalpyLow
+                    );
+                } else {
+                    computeDoubleSingleProductPlusResidual(
+                        resolvedDepth, baseTheta, resolvedDepth * parentResidualTheta, resolvedEnthalpyHigh, resolvedEnthalpyLow
+                    );
+                }
+
                 resolvedState.depthMomentumTemperature = float4(
                     resolvedDepth,
                     resolvedDepth * resolvedVelocityEast,
@@ -175,7 +224,7 @@ void csMain(
                     equilibratedTemperature
                 );
                 resolvedState.enthalpyAndRates = float4(
-                    resolvedDepth * clampedSpecificEnthalpy,
+                    resolvedEnthalpyHigh,
                     0.0,
                     0.0,
                     equilibratedSolidFraction
@@ -187,7 +236,7 @@ void csMain(
                     0.0
                 );
                 resolvedState.precisionAndThermodynamics = float4(
-                    0.0,
+                    resolvedEnthalpyLow,
                     0.0,
                     float(thermoMaterialIndex),
                     sampleSouthWest.precisionAndThermodynamics.w
@@ -204,8 +253,13 @@ void csMain(
             const float fallbackSolidFraction = uniforms.planetFallbackThermodynamics.y;
             const float fallbackThermoMaterialIndex = uniforms.planetFallbackThermodynamics.z;
             const float fallbackThermalColumnDepth = uniforms.planetFallbackThermodynamics.w;
+            float fallbackEnthalpyHigh = 0.0;
+            float fallbackEnthalpyLow = 0.0;
+            computeDoubleSingleProductPlusResidual(
+                fallbackDepth, fallbackSpecificEnthalpy, 0.0, fallbackEnthalpyHigh, fallbackEnthalpyLow
+            );
             resolvedState.depthMomentumTemperature = float4(fallbackDepth, 0.0, 0.0, fallbackTemperature);
-            resolvedState.enthalpyAndRates = float4(fallbackDepth * fallbackSpecificEnthalpy, 0.0, 0.0, fallbackSolidFraction);
+            resolvedState.enthalpyAndRates = float4(fallbackEnthalpyHigh, 0.0, 0.0, fallbackSolidFraction);
             resolvedState.substrateAndMaterial = float4(
                 uniforms.planetFallbackState.w,
                 uniforms.planetFallbackState.z,
@@ -213,7 +267,7 @@ void csMain(
                 0.0
             );
             resolvedState.precisionAndThermodynamics = float4(
-                0.0,
+                fallbackEnthalpyLow,
                 0.0,
                 fallbackThermoMaterialIndex,
                 fallbackThermalColumnDepth
@@ -227,11 +281,11 @@ void csMain(
     const float cellArea = cellSpacing * cellSpacing;
     sharedDeltaVolume[groupIndex] = (resolvedState.depthMomentumTemperature.x - previousDestinationState.depthMomentumTemperature.x) * cellArea;
     sharedDeltaEnthalpy[groupIndex] =
-        ((resolvedState.enthalpyAndRates.x + resolvedState.precisionAndThermodynamics.x) -
-         (previousDestinationState.enthalpyAndRates.x + previousDestinationState.precisionAndThermodynamics.x)) * cellArea;
+        ((resolvedState.enthalpyAndRates.x - previousDestinationState.enthalpyAndRates.x) +
+         (resolvedState.precisionAndThermodynamics.x - previousDestinationState.precisionAndThermodynamics.x)) * cellArea;
     sharedDeltaRadiatedEnthalpy[groupIndex] =
-        ((resolvedState.substrateAndMaterial.w + resolvedState.precisionAndThermodynamics.y) -
-         (previousDestinationState.substrateAndMaterial.w + previousDestinationState.precisionAndThermodynamics.y)) * cellArea;
+        ((resolvedState.substrateAndMaterial.w - previousDestinationState.substrateAndMaterial.w) +
+         (resolvedState.precisionAndThermodynamics.y - previousDestinationState.precisionAndThermodynamics.y)) * cellArea;
     GroupMemoryBarrierWithGroupSync();
 
     for (uint stride = 32u; stride > 0u; stride >>= 1u) {

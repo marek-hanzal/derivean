@@ -1,4 +1,4 @@
-// Cohesive LRU cache, orbital macro-epoch invalidation, and eviction-recovery origin history for planetary landing transitions (431 lines).
+// Cohesive LRU cache, orbital macro-epoch invalidation, and eviction-recovery origin history for planetary landing transitions (440 lines).
 #include "simulation/fn/SurfaceRegionPersistence.hpp"
 
 #include "gpu/fn/BuildGpuInitialBuffers.hpp"
@@ -148,13 +148,15 @@ void saveDepartingRegionToCache(
 
 void resetSurfaceRegionPersistence(
     SurfaceRegionPersistenceState& persistence,
-    const engine::world::SimulationWorldState& worldState,
+    engine::world::SimulationWorldState& worldState,
     bool clearCommittedTimeline
 ) {
     if (clearCommittedTimeline) {
         persistence.committedSimulationEvents.clear();
     }
     persistence.cachedOrbitalMacroEpoch = worldState.orbitalMacroEpoch;
+    persistence.activeSurfaceBufferMacroEpoch = worldState.orbitalMacroEpoch;
+    worldState.activeSurfaceBufferMacroEpoch = worldState.orbitalMacroEpoch;
     persistence.surfaceRegionCache.clear();
     persistence.visitedRegionHistories.clear();
     persistence.replayState = PendingSurfaceReplayState{};
@@ -206,22 +208,27 @@ void preparePendingSurfaceTransition(
         return;
     }
 
-    // If orbit-only macro time-warp advanced the planetary epoch, pre-warp 12 cm surface caches are
-    // superseded and must be rebuilt deterministically from the evolved authoritative GPU planet.
-    const bool macroEpochSuperseded = (worldState.orbitalMacroEpoch != persistence.cachedOrbitalMacroEpoch);
-    if (macroEpochSuperseded) {
+    // 1. If orbit-only macro time-warp advanced the planetary epoch, immediately invalidate pre-warp
+    //    surface RAM caches and origin histories, while keeping activeSurfaceBufferMacroEpoch distinct
+    //    until the GPU active surface buffer is actually rebuilt from the evolved planet (#87).
+    if (worldState.orbitalMacroEpoch != persistence.cachedOrbitalMacroEpoch) {
         persistence.surfaceRegionCache.clear();
         persistence.visitedRegionHistories.clear();
         persistence.replayState = PendingSurfaceReplayState{};
         persistence.committedSimulationEvents.clear();
         persistence.cachedOrbitalMacroEpoch = worldState.orbitalMacroEpoch;
-        if (!worldState.pendingSurfaceTransition.pendingRegionSwitch &&
-            worldState.activeViewMode == engine::camera::ViewMode::SurfaceVoxels) {
-            worldState.pendingSurfaceTransition.previousAnchor = worldState.surfaceAnchor;
-            worldState.pendingSurfaceTransition.targetAnchor = worldState.surfaceAnchor;
-            worldState.pendingSurfaceTransition.isNearbyFootprintShift = false;
-            worldState.pendingSurfaceTransition.pendingRegionSwitch = true;
-        }
+    }
+
+    const bool activeSurfaceStale = (worldState.orbitalMacroEpoch != persistence.activeSurfaceBufferMacroEpoch);
+    if (activeSurfaceStale &&
+        !worldState.pendingSurfaceTransition.pendingRegionSwitch &&
+        worldState.activeViewMode == engine::camera::ViewMode::SurfaceVoxels) {
+        worldState.pendingSurfaceTransition.previousAnchor = worldState.surfaceAnchor;
+        worldState.pendingSurfaceTransition.targetAnchor = worldState.surfaceAnchor;
+        worldState.pendingSurfaceTransition.isNearbyFootprintShift = false;
+        worldState.pendingSurfaceTransition.nearbyDeltaEastMeters = 0.0;
+        worldState.pendingSurfaceTransition.nearbyDeltaNorthMeters = 0.0;
+        worldState.pendingSurfaceTransition.pendingRegionSwitch = true;
     }
 
     if (!worldState.pendingSurfaceTransition.pendingRegionSwitch) {
@@ -254,7 +261,7 @@ void preparePendingSurfaceTransition(
 
     const VisitedSurfaceRegionHistory departingHistory = persistence.activeRegionHistory;
     const bool wasReplayActive = persistence.replayState.isActive;
-    if (!wasReplayActive && !macroEpochSuperseded) {
+    if (!wasReplayActive && !activeSurfaceStale) {
         saveDepartingRegionToCache(resources, persistence, worldState, transition, executedStepCount);
     }
 
@@ -322,7 +329,7 @@ void preparePendingSurfaceTransition(
     }
 
     // Path C: Nearby unvisited landing (< 12 km): coordinate-preserving live GPU shift from departing buffers.
-    if (transition.isNearbyFootprintShift && !macroEpochSuperseded) {
+    if (transition.isNearbyFootprintShift && !activeSurfaceStale) {
         if (std::abs(worldState.elapsedSimulationSeconds - worldState.lastSyncedPlanetTimeSeconds) > 1.0e-9) {
             syncCurrentPlanetStateBlocking(resources, worldState);
         }
@@ -423,6 +430,8 @@ void preparePendingSurfaceTransition(
     };
     upsertVisitedRegionHistory(persistence, persistence.activeRegionHistory, planetRadius);
 
+    persistence.activeSurfaceBufferMacroEpoch = worldState.orbitalMacroEpoch;
+    worldState.activeSurfaceBufferMacroEpoch = worldState.orbitalMacroEpoch;
     worldState.pendingSurfaceTransition.isReplayInProgress = false;
     worldState.pendingSurfaceTransition.replayProgressFraction = 1.0;
     worldState.activeViewMode = engine::camera::ViewMode::SurfaceVoxels;

@@ -13,7 +13,7 @@ namespace derivean::render::simulation {
 // Clears all caches/histories and seeds the active region origin record for the current anchor.
 void resetSurfaceRegionPersistence(
     SurfaceRegionPersistenceState& persistence,
-    const engine::world::SimulationWorldState& worldState,
+    engine::world::SimulationWorldState& worldState,
     bool clearCommittedTimeline
 );
 
