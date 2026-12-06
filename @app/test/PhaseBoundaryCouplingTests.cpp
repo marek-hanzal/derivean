@@ -1,4 +1,4 @@
-// Cohesive GPU contract test suite for #77 mixed melt/crust AMR coupling and reflux conservation across unequal donors and receivers (344 lines).
+// Cohesive GPU contract test suite for #77 mixed melt/crust AMR coupling, conservative restriction equilibration, and reflux (419 lines).
 #include "GpuContractTestHelpers.hpp"
 #include "GpuContractTests.hpp"
 
@@ -334,6 +334,81 @@ bool verifyMixedPhaseBoundaryCouplingConservation77(const render::device::Graphi
         };
         std::vector<engine::gpu::GpuSurfaceCellState> afterStates;
         if (!runCouplingFixture("heat-only-at-cap-3200K", atCapFixture, 3200.0, true, true, afterStates)) {
+            return false;
+        }
+    }
+
+    // 7. Unequal-depth mixed solid/liquid 8x8 fine-to-coarse restriction equilibration (#77 review):
+    //    Domain 1 (256, 256) starts at 16 m / 1000 K solid Peridotite; its 8x8 Domain 0 children
+    //    x=256..263, y=256..263 have western half = 2 m / 1000 K (solid) and eastern half = 6 m / 2250 K (molten).
+    //    Depth-weighted fine specific enthalpy = 2187.5 K -> 35% restriction yields theta = 1415.625 K,
+    //    and derived T, solidFraction, and material slot must exactly match CPU phase equilibrium.
+    {
+        auto restrictionFixture = buildCenteredMixedFixture(16.0f);
+        const auto solidEq = derivean::simulation::material::equilibratePhaseFromEnthalpy(
+            static_cast<double>(solidTheta), MaterialIdentifier::Peridotite
+        );
+        const auto moltenEq = derivean::simulation::material::equilibratePhaseFromEnthalpy(
+            static_cast<double>(moltenTheta), MaterialIdentifier::Peridotite
+        );
+        const float solidMatSlot = static_cast<float>(computeGpuMaterialTableIndex(solidEq.effectiveMaterialIdentifier));
+        const float moltenMatSlot = static_cast<float>(computeGpuMaterialTableIndex(moltenEq.effectiveMaterialIdentifier));
+
+        restrictionFixture[flatSurfaceIndex(1U, 256U, 256U)] = engine::gpu::GpuSurfaceCellState{
+            16.0f, 0.0f, 0.0f, static_cast<float>(solidEq.temperatureKelvin),
+            16.0f * solidTheta, 0.0f, 0.0f, static_cast<float>(solidEq.solidFraction),
+            0.0f, solidMatSlot, 0.0f, 0.0f, 0.0f, 0.0f, solidSlot, 2000.0f
+        };
+        for (std::uint32_t north = 256U; north < 264U; ++north) {
+            for (std::uint32_t east = 256U; east < 264U; ++east) {
+                const bool isWestHalf = (east < 260U);
+                const float childDepth = isWestHalf ? 2.0f : 6.0f;
+                const float childTheta = isWestHalf ? solidTheta : moltenTheta;
+                const auto& eq = isWestHalf ? solidEq : moltenEq;
+                const float slot = isWestHalf ? solidMatSlot : moltenMatSlot;
+                const float velEast = isWestHalf ? 0.0f : 1.5f;
+                restrictionFixture[flatSurfaceIndex(0U, east, north)] = engine::gpu::GpuSurfaceCellState{
+                    childDepth, childDepth * velEast, 0.0f, static_cast<float>(eq.temperatureKelvin),
+                    childDepth * childTheta, 0.0f, 0.0f, static_cast<float>(eq.solidFraction),
+                    0.0f, slot, 0.0f, 0.0f, 0.0f, 0.0f, solidSlot, 2000.0f
+                };
+            }
+        }
+
+        std::vector<engine::gpu::GpuSurfaceCellState> afterStates;
+        if (!runCouplingFixture("unequal-depth-mixed-restriction", restrictionFixture, 3200.0, true, true, afterStates)) {
+            return false;
+        }
+        const auto& coarseCell = afterStates[flatSurfaceIndex(1U, 256U, 256U)];
+        const double actualTheta =
+            (static_cast<double>(coarseCell.depthTemperatureProduct) +
+             static_cast<double>(coarseCell.depthTemperatureProductLow)) /
+            std::max(static_cast<double>(coarseCell.fluidDepthMeters), 1.0e-3);
+        const double expectedFineTheta =
+            (2.0 * static_cast<double>(solidTheta) + 6.0 * static_cast<double>(moltenTheta)) / 8.0;
+        const double expectedCoarseTheta =
+            static_cast<double>(solidTheta) + 0.35 * (expectedFineTheta - static_cast<double>(solidTheta));
+        const auto expectedEq = derivean::simulation::material::equilibratePhaseFromEnthalpy(
+            expectedCoarseTheta, MaterialIdentifier::Peridotite
+        );
+        const std::uint32_t expectedSlot = computeGpuMaterialTableIndex(expectedEq.effectiveMaterialIdentifier);
+        const std::uint32_t actualSlot = static_cast<std::uint32_t>(std::lround(coarseCell.gpuMaterialIndex));
+
+        std::printf(
+            "[test-gpu] #77 mixed restriction D1(256,256): theta=%.4f (exp %.4f) T=%.4f (exp %.4f) solid=%.5f (exp %.5f) slot=%u (exp %u)\n",
+            actualTheta, expectedCoarseTheta,
+            coarseCell.temperatureKelvin, expectedEq.temperatureKelvin,
+            coarseCell.solidFraction, expectedEq.solidFraction,
+            actualSlot, expectedSlot
+        );
+        if (std::abs(actualTheta - expectedCoarseTheta) > 0.05 ||
+            std::abs(static_cast<double>(coarseCell.temperatureKelvin) - expectedEq.temperatureKelvin) > 0.05 ||
+            std::abs(static_cast<double>(coarseCell.solidFraction) - expectedEq.solidFraction) > 1.0e-4 ||
+            actualSlot != expectedSlot ||
+            (expectedEq.isRheologicallyLocked &&
+             (std::abs(coarseCell.momentumEastMetersSquaredPerSecond) > 0.0f ||
+              std::abs(coarseCell.momentumNorthMetersSquaredPerSecond) > 0.0f))) {
+            std::fprintf(stderr, "[test-gpu] FAILED (#77 unequal-depth-mixed-restriction phase/enthalpy mismatch)\n");
             return false;
         }
     }

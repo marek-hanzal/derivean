@@ -1,4 +1,4 @@
-// Cohesive two-way AMR halo coupling and 8x8 restriction shader with 48-bit enthalpy preservation and two-sided realizability gating (444 lines).
+// Cohesive two-way AMR halo coupling and conservative 8x8 restriction shader with 48-bit enthalpy and mandatory phase equilibration (470 lines).
 #include "simulation/PhaseEquilibriumCommon.slang"
 
 struct SurfaceCellState {
@@ -351,56 +351,49 @@ void csMain(
             const float previousEnthalpyLow = coarseState.precisionAndThermodynamics.x;
             const float baseCoarseTheta = previousEnthalpyHigh / safeOldCoarseDepth;
 
+            float fineDepthSum = 0.0;
             float anomalySumMeters = 0.0;
-            float temperatureSumKelvin = 0.0;
             float relativeEnthalpySum = 0.0;
-            float solidFractionSum = 0.0;
-            float velocityEastSum = 0.0;
-            float velocityNorthSum = 0.0;
+            float momentumEastSum = 0.0;
+            float momentumNorthSum = 0.0;
+            float fineMaxMobileFraction = 0.0;
 
+            // Reduce conserved child fields (h, h * deltaTheta, h * u, h * v) over the 8x8 fine block
+            // so coarse restriction is depth-weighted and thermodynamically conservative (#77).
             for (uint offsetNorth = 0u; offsetNorth < 8u; ++offsetNorth) {
                 for (uint offsetEast = 0u; offsetEast < 8u; ++offsetEast) {
                     const SurfaceCellState fineSample =
                         surfaceStates[computeFlatCellIndex(fineDomain, fineStartEast + offsetEast, fineStartNorth + offsetNorth)];
                     const float fineDepthMeters = max(fineSample.depthMomentumTemperature.x, 0.05);
+                    fineDepthSum += fineDepthMeters;
                     anomalySumMeters += fineDepthMeters - uniforms.fineReferenceDepthMeters;
-                    temperatureSumKelvin += fineSample.depthMomentumTemperature.w;
                     relativeEnthalpySum +=
-                        ((fineSample.enthalpyAndRates.x - fineDepthMeters * baseCoarseTheta) +
-                         fineSample.precisionAndThermodynamics.x) /
-                        fineDepthMeters;
-                    solidFractionSum += fineSample.enthalpyAndRates.w;
-                    velocityEastSum += fineSample.depthMomentumTemperature.y / fineDepthMeters;
-                    velocityNorthSum += fineSample.depthMomentumTemperature.z / fineDepthMeters;
+                        (fineSample.enthalpyAndRates.x - fineDepthMeters * baseCoarseTheta) +
+                        fineSample.precisionAndThermodynamics.x;
+                    momentumEastSum += fineSample.depthMomentumTemperature.y;
+                    momentumNorthSum += fineSample.depthMomentumTemperature.z;
+                    fineMaxMobileFraction = max(fineMaxMobileFraction, computeMobileLiquidFraction(fineSample.enthalpyAndRates.w));
                 }
             }
 
             const float inverseBlockCellCount = 1.0 / 64.0;
+            const float safeFineDepthSum = max(fineDepthSum, 1.0e-3);
             const float meanAnomalyMeters = anomalySumMeters * inverseBlockCellCount;
-            const float meanTemperatureKelvin = temperatureSumKelvin * inverseBlockCellCount;
-            const float meanFineRelativeTheta = relativeEnthalpySum * inverseBlockCellCount;
-            const float meanSolidFraction = solidFractionSum * inverseBlockCellCount;
-            const float meanVelocityEast = velocityEastSum * inverseBlockCellCount;
-            const float meanVelocityNorth = velocityNorthSum * inverseBlockCellCount;
+            const float conservativeFineRelativeTheta = relativeEnthalpySum / safeFineDepthSum;
+            const float conservativeFineVelocityEast = momentumEastSum / safeFineDepthSum;
+            const float conservativeFineVelocityNorth = momentumNorthSum / safeFineDepthSum;
 
-            // Locked solid rock/ice undergoes zero hydrodynamic restriction; skip to preserve exact 48-bit thermodynamics (#86).
+            // Locked solid rock/ice with all-locked children undergoes zero hydrodynamic restriction (#86).
             const float coarseMobileFraction = computeMobileLiquidFraction(coarseState.enthalpyAndRates.w);
-            const float fineMobileFraction = computeMobileLiquidFraction(meanSolidFraction);
-            if (coarseMobileFraction > 0.0 || fineMobileFraction > 0.0) {
+            if (coarseMobileFraction > 0.0 || fineMaxMobileFraction > 0.0) {
                 const float targetCoarseDepthMeters = max(
                     uniforms.coarseReferenceDepthMeters * 0.2,
                     uniforms.coarseReferenceDepthMeters + meanAnomalyMeters
                 );
                 const float restrictionBlend = uniforms.restrictionBlendWeight;
                 const float updatedCoarseDepth = lerp(previousDepthMeters, targetCoarseDepthMeters, restrictionBlend);
-                const float updatedCoarseTemperature = lerp(coarseState.depthMomentumTemperature.w, meanTemperatureKelvin, restrictionBlend);
                 const float coarseRelativeTheta = previousEnthalpyLow / safeOldCoarseDepth;
-                const float blendedRelativeTheta = lerp(coarseRelativeTheta, meanFineRelativeTheta, restrictionBlend);
-                const float updatedCoarseSolidFraction = lerp(coarseState.enthalpyAndRates.w, meanSolidFraction, restrictionBlend);
-                const float updatedCoarseVelocityEast =
-                    lerp(coarseState.depthMomentumTemperature.y / safeOldCoarseDepth, meanVelocityEast, restrictionBlend);
-                const float updatedCoarseVelocityNorth =
-                    lerp(coarseState.depthMomentumTemperature.z / safeOldCoarseDepth, meanVelocityNorth, restrictionBlend);
+                const float blendedRelativeTheta = lerp(coarseRelativeTheta, conservativeFineRelativeTheta, restrictionBlend);
                 const float deltaCoarseEnthalpy =
                     (updatedCoarseDepth - previousDepthMeters) * (baseCoarseTheta + blendedRelativeTheta) +
                     previousDepthMeters * (blendedRelativeTheta - coarseRelativeTheta);
@@ -408,15 +401,48 @@ void csMain(
                 float updatedCoarseEnthalpyLow = previousEnthalpyLow;
                 addDoubleSingleFastMathSafe(updatedCoarseEnthalpyHigh, updatedCoarseEnthalpyLow, deltaCoarseEnthalpy);
 
+                const float updatedCoarseSpecificEnthalpy =
+                    (updatedCoarseEnthalpyHigh + updatedCoarseEnthalpyLow) / max(updatedCoarseDepth, 1.0e-3);
+                const uint coarseMatIndex = min(uint(coarseState.substrateAndMaterial.y + 0.5), 127u);
+                const uint coarseThermoIndex = resolveStoredThermodynamicMaterialIndex(
+                    coarseState.precisionAndThermodynamics.z, coarseMatIndex, materialTable
+                );
+                const GpuMaterialParameters coarseMaterial = materialTable[coarseThermoIndex];
+
+                // Mandatory Equilibration pass: derive coarse T, solidFraction, and material strictly from
+                // the updated conserved enthalpy rather than averaging intensive phase fields (#77).
+                float equilibratedTemperature = updatedCoarseSpecificEnthalpy;
+                float equilibratedSolidFraction = coarseState.enthalpyAndRates.w;
+                uint equilibratedMatIndex = coarseMatIndex;
+                bool isCoarseLocked = false;
+                equilibratePhaseFromEnthalpy(
+                    updatedCoarseSpecificEnthalpy,
+                    coarseMaterial,
+                    coarseThermoIndex,
+                    equilibratedTemperature,
+                    equilibratedSolidFraction,
+                    equilibratedMatIndex,
+                    isCoarseLocked
+                );
+
+                const float updatedCoarseVelocityEast = isCoarseLocked
+                    ? 0.0
+                    : lerp(coarseState.depthMomentumTemperature.y / safeOldCoarseDepth, conservativeFineVelocityEast, restrictionBlend);
+                const float updatedCoarseVelocityNorth = isCoarseLocked
+                    ? 0.0
+                    : lerp(coarseState.depthMomentumTemperature.z / safeOldCoarseDepth, conservativeFineVelocityNorth, restrictionBlend);
+
                 coarseState.depthMomentumTemperature = float4(
                     updatedCoarseDepth,
                     updatedCoarseDepth * updatedCoarseVelocityEast,
                     updatedCoarseDepth * updatedCoarseVelocityNorth,
-                    updatedCoarseTemperature
+                    equilibratedTemperature
                 );
                 coarseState.enthalpyAndRates.x = updatedCoarseEnthalpyHigh;
-                coarseState.enthalpyAndRates.w = updatedCoarseSolidFraction;
+                coarseState.enthalpyAndRates.w = equilibratedSolidFraction;
+                coarseState.substrateAndMaterial.y = float(equilibratedMatIndex);
                 coarseState.precisionAndThermodynamics.x = updatedCoarseEnthalpyLow;
+                coarseState.precisionAndThermodynamics.z = float(coarseThermoIndex);
                 surfaceStates[coarseFlatIndex] = coarseState;
 
                 localDeltaVolumeCubicMeters = (updatedCoarseDepth - previousDepthMeters) * cellArea;
