@@ -68,9 +68,10 @@ CraterReliefBounds craterReliefBounds(const ImpactCrater& c) {
         : 0.0;
     inNeg += gougeNeg;
 
-    const double hBal = computeOuterBalancingHeight(c, R, f, depth, peakH, ringH, obliq);
-    const double outPos = maxOutRim + (hBal > 0.0 ? 0.56 * hBal : 0.0);
-    const double outNeg = (hBal < 0.0 ? 0.56 * (-hBal) : 0.0) + gougeNeg;
+    const double hBal = computeOuterBalancingHeight(c, R, f, depth, peakH, ringH, obliq, hasFlightAxis);
+    // max_{rho in [1, 3.1]} psi(rho) = 0.56212 at rho ~ 1.315; 0.565 is a strict upper bound.
+    const double outPos = maxOutRim + (hBal > 0.0 ? 0.565 * hBal : 0.0);
+    const double outNeg = (hBal < 0.0 ? 0.565 * (-hBal) : 0.0) + gougeNeg;
 
     b.activeRadiusM = std::min(3.1 * aSemi, 0.99 * c.ejectaRadiusM);
     b.maxPositiveM = std::max(inPos, outPos) * 1.001;
@@ -173,7 +174,7 @@ ImpactRelief evaluateImpactRelief(const std::vector<ImpactCrater>& craters, geom
             ? evaluateInnerCraterProfile(c, R, rhoEff, f, depth, terrDepth, rimH, dRimDphi,
                                          peakH, ringH, butterfly, reachEnv, hasFlightAxis, cosPhi, planetAgeYears, out)
             : evaluateOuterEjectaProfile(c, R, rhoEff, f, depth, peakH, ringH, obliq,
-                                         butterfly, dButterflyDphi, reachEnv, out);
+                                         hasFlightAxis, butterfly, dButterflyDphi, reachEnv, out);
 
         double h = profile.h;
         const double dhdrho = profile.dhdrho;

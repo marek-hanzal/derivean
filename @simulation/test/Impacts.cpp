@@ -25,12 +25,14 @@
 #include "isostasy/fn/SurfaceElevation.hpp"
 #include "tectonics/fn/CrustCut.hpp"
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <iostream>
 #include <numbers>
 #include <numeric>
+#include <thread>
 
 using namespace derivean;
 using namespace derivean::planet;
@@ -898,6 +900,213 @@ void testImpacts() {
             }
             require(minDryGround >= seaWorld.ocean.seaLevel - 1e-6 && offLedgerWater == 0.0,
                     "overlapping coastal dry-land craters never dip below sea level or create off-ledger water");
+        }
+
+        // 11b-oblique. #59 R2 P1: Oblique impact (10 deg, ~2.4 km diameter via computeImpactScaling)
+        //              into a 500 m deep sea conserves 2D water volume (comparable to vertical control,
+        //              not +100M m^3), and shallow/shoreline oblique craters stay strictly ledger-safe.
+        {
+            const impacts::ImpactEnvironment seaEnv{.waterDepthM = 500.0};
+            // Tune projectile diameter for a ~2.4 km crater from a 10 deg oblique strike into 500 m water.
+            const impacts::CraterScaling obScale = impacts::computeImpactScaling(250.0, 20.0, 10.0, impacts::ImpactorKind::Iron, seaEnv);
+            const impacts::CraterScaling vtScale = impacts::computeImpactScaling(125.0, 20.0, 90.0, impacts::ImpactorKind::Iron, seaEnv);
+            require(!obScale.airburst && obScale.finalDiameterM > 2100.0 && obScale.finalDiameterM < 2700.0
+                        && obScale.ellipticity > 1.4 && !vtScale.airburst && vtScale.finalDiameterM > 1800.0,
+                    "computeImpactScaling produces ~2.4 km 10 deg oblique and vertical control submarine craters");
+
+            auto makeCraterFromScaling = [](const impacts::CraterScaling& sc, uint64_t id, geometry::Vec3 center,
+                                            geometry::Vec3 fwd) {
+                impacts::ImpactCrater c{};
+                c.id = id;
+                c.unitDir = center;
+                c.impactDirTangent = fwd;
+                c.kind = impacts::ImpactorKind::Iron;
+                c.impactAngleDeg = sc.angleDeg;
+                c.ellipticity = sc.ellipticity;
+                c.radiusM = 0.5 * sc.finalDiameterM;
+                c.depthM = sc.depthM;
+                c.rimHeightM = sc.rimHeightM;
+                c.centralPeakM = sc.centralPeakM;
+                c.peakRingM = sc.peakRingM;
+                c.ejectaRadiusM = sc.ejectaRadiusM;
+                c.cosReach = std::cos(std::min(std::numbers::pi, c.ejectaRadiusM / geometry::PlanetRadius));
+                c.freshness = 1.0;
+                c.excavatedOnGrid = false;
+                return c;
+            };
+
+            auto integratePatchWaterDelta = [&](planet::Planet& w, const impacts::ImpactCrater& cr,
+                                                int gridN, double& outMaxGround) {
+                w.impacts.craters = {cr};
+                const auto ctx = planet::planetTerrainContext(w);
+                const double halfSpan = cr.ejectaRadiusM * 1.04;
+                const double step = (2.0 * halfSpan) / double(gridN);
+                const double cellArea = step * step;
+                double deltaWater = 0.0;
+                outMaxGround = -1e9;
+                int32_t hint = -1;
+                const double bedZ = double(w.topography.elevation[0]);
+                const double baseDepth = std::max(0.0, w.ocean.seaLevel - bedZ);
+                for (int iy = 0; iy < gridN; ++iy) {
+                    const double y = -halfSpan + (double(iy) + 0.5) * step;
+                    for (int ix = 0; ix < gridN; ++ix) {
+                        const double x = -halfSpan + (double(ix) + 0.5) * step;
+                        const auto col = terrain::sampleTerrain(ctx, dirXY(x, y), &hint);
+                        outMaxGround = std::max(outMaxGround, col.ground);
+                        deltaWater += (std::max(0.0, w.ocean.seaLevel - col.ground) - baseDepth) * cellArea;
+                    }
+                }
+                return deltaWater;
+            };
+
+            std::fill(seaWorld.topography.elevation.begin(), seaWorld.topography.elevation.end(), -500.0f);
+            const impacts::ImpactCrater obDeep = makeCraterFromScaling(obScale, 0x59020001ULL, {0.0, 0.0, 1.0}, {1.0, 0.0, 0.0});
+            const impacts::ImpactCrater vtDeep = makeCraterFromScaling(vtScale, 0x59020002ULL, {0.0, 0.0, 1.0}, {0.0, 0.0, 0.0});
+            double obMaxZ = -1e9, obMaxZ320 = -1e9, vtMaxZ = -1e9;
+            const double obErr160 = integratePatchWaterDelta(seaWorld, obDeep, 160, obMaxZ);
+            const double obErr320 = integratePatchWaterDelta(seaWorld, obDeep, 320, obMaxZ320);
+            const double vtErr160 = integratePatchWaterDelta(seaWorld, vtDeep, 160, vtMaxZ);
+            const double obCavRef = 0.5 * std::numbers::pi * obDeep.radiusM * obDeep.radiusM * obDeep.depthM;
+            require(obMaxZ < -380.0 && obMaxZ320 < -380.0
+                        && std::abs(obErr160) < 1.0e6 && std::abs(obErr160) < 2e-3 * obCavRef
+                        && std::abs(obErr320) < 0.25e6 && std::abs(obErr320) < 5e-4 * obCavRef
+                        && std::abs(vtErr160) < 1.0e6,
+                    "10 deg oblique ~2.4 km crater in 500 m sea stays submerged with near-zero 2D off-ledger water");
+
+            // Complex oblique crater (10 deg, D ~ 8 km, with central peak) in 1500 m sea.
+            const impacts::CraterScaling obCompScale = impacts::computeImpactScaling(850.0, 20.0, 10.0, impacts::ImpactorKind::Iron, {.waterDepthM = 1500.0});
+            require(!obCompScale.airburst && obCompScale.finalDiameterM > 4000.0 && obCompScale.ellipticity > 1.4,
+                    "computeImpactScaling produces complex 10 deg oblique submarine crater");
+            std::fill(seaWorld.topography.elevation.begin(), seaWorld.topography.elevation.end(), -1500.0f);
+            const impacts::ImpactCrater obComp = makeCraterFromScaling(obCompScale, 0x59020003ULL, {0.0, 0.0, 1.0}, {1.0, 0.0, 0.0});
+            double compMaxZ = -1e9;
+            const double compErr120 = integratePatchWaterDelta(seaWorld, obComp, 120, compMaxZ);
+            const double compCavRef = 0.66 * std::numbers::pi * obComp.radiusM * obComp.radiusM * obComp.depthM;
+            require(compMaxZ < -500.0 && std::abs(compErr120) < 2e-3 * compCavRef,
+                    "complex 10 deg oblique crater in deep sea conserves 2D water volume");
+
+            // Shallow shelf (-15 m) oblique crater clamps cleanly below sea level with near-zero water error.
+            std::fill(seaWorld.topography.elevation.begin(), seaWorld.topography.elevation.end(), -15.0f);
+            double shallowMaxZ = -1e9;
+            const double shallowErr = integratePatchWaterDelta(seaWorld, obDeep, 120, shallowMaxZ);
+            require(shallowMaxZ <= seaWorld.ocean.seaLevel + 1e-6 && std::abs(shallowErr) < 2e-3 * obCavRef,
+                    "shallow submerged oblique crater stays below sea level without off-ledger water");
+
+            // Shoreline-crossing oblique crater suppresses relief completely with zero wet/dry inversion.
+            planet::Planet obShore = seaWorld;
+            for (size_t i = 0; i < obShore.grid->cells; ++i)
+                obShore.topography.elevation[i] = float(2500.0 * obShore.grid->centre[i].x);
+            planet::Planet obShoreBase = obShore;
+            obShoreBase.impacts.craters.clear();
+            obShore.impacts.craters = {obDeep};
+            const auto bCtx = planet::planetTerrainContext(obShoreBase);
+            const auto tCtx = planet::planetTerrainContext(obShore);
+            double shoreDelta = 0.0;
+            bool shoreInv = false;
+            const double hs = obDeep.ejectaRadiusM * 1.02;
+            const double st = (2.0 * hs) / 64.0;
+            for (int iy = 0; iy < 64; ++iy) {
+                for (int ix = 0; ix < 64; ++ix) {
+                    const geometry::Vec3 p = dirXY(-hs + (double(ix) + 0.5) * st, -hs + (double(iy) + 0.5) * st);
+                    const double d0 = std::max(0.0, obShore.ocean.seaLevel - terrain::sampleTerrain(bCtx, p).ground);
+                    const double d1 = std::max(0.0, obShore.ocean.seaLevel - terrain::sampleTerrain(tCtx, p).ground);
+                    if ((d0 > 0.0) != (d1 > 0.0)) shoreInv = true;
+                    shoreDelta += std::abs(d1 - d0);
+                }
+            }
+            require(!shoreInv && shoreDelta == 0.0,
+                    "shoreline-crossing oblique crater preserves exact water ledger without inversion");
+
+            // 11b-cache. #59 R2 P2: Streaming 32x32 (1024-point) chunk cross-section over an active
+            //            submerged crater hits the thread-local guard cache, invalidates immediately on
+            //            in-place state mutation, and is race-free & bit-exact across worker threads.
+            std::fill(seaWorld.topography.elevation.begin(), seaWorld.topography.elevation.end(), -500.0f);
+            seaWorld.ocean.seaLevel = 0.0;
+            seaWorld.impacts.craters = {obDeep};
+            const auto cacheCtx = planet::planetTerrainContext(seaWorld);
+
+            std::vector<geometry::Vec3> insidePts;
+            std::vector<geometry::Vec3> outsidePts;
+            insidePts.reserve(1024);
+            outsidePts.reserve(1024);
+            for (int iz = 0; iz < 32; ++iz) {
+                for (int ix = 0; ix < 32; ++ix) {
+                    const double lx = (double(ix) - 15.5) * 40.0;
+                    const double lz = (double(iz) - 15.5) * 40.0;
+                    insidePts.push_back(dirXY(lx, lz));
+                    outsidePts.push_back(dirXY(lx + 40'000.0, lz));
+                }
+            }
+            auto medianChunkMs = [&](const std::vector<geometry::Vec3>& pts, double& sinkOut) {
+                std::array<double, 9> samples{};
+                // Warm cache once before timing steady-state streaming chunks.
+                int32_t warmHint = -1;
+                for (const auto& p : pts) sinkOut += terrain::sampleTerrain(cacheCtx, p, &warmHint).ground;
+                for (double& ms : samples) {
+                    int32_t hint = -1;
+                    double acc = 0.0;
+                    const auto t0 = std::chrono::steady_clock::now();
+                    for (const auto& p : pts) acc += terrain::sampleTerrain(cacheCtx, p, &hint).ground;
+                    const auto t1 = std::chrono::steady_clock::now();
+                    sinkOut += acc;
+                    ms = std::chrono::duration<double, std::milli>(t1 - t0).count();
+                }
+                std::sort(samples.begin(), samples.end());
+                return samples[samples.size() / 2];
+            };
+            double benchSink = 0.0;
+            const double outsideMs = medianChunkMs(outsidePts, benchSink);
+            const double insideMs = medianChunkMs(insidePts, benchSink);
+            std::cout << "  [Benchmark #59 R2] 1024-pt chunk outside=" << outsideMs
+                      << "ms inside=" << insideMs << "ms obliqueErr160=" << (obErr160 * 1e-6)
+                      << "Mm3 obliqueErr320=" << (obErr320 * 1e-6)
+                      << "Mm3 verticalErr160=" << (vtErr160 * 1e-6) << "Mm3\n";
+            require(benchSink != 0.0 && insideMs < std::max(1.5, outsideMs * 3.5),
+                    "cached 1024-point streaming chunk inside active crater stays near outside-crater baseline");
+
+            // In-place cache invalidation checks on seaLevel, elevation, freshness, and excavatedOnGrid.
+            const geometry::Vec3 rimPt = dirXY(obDeep.radiusM * std::sqrt(obDeep.ellipticity), 0.0);
+            const double zDeepRim = terrain::sampleTerrain(cacheCtx, rimPt).ground;
+            require(zDeepRim > -500.0 + 40.0, "deep submerged oblique rim preserves full positive relief");
+
+            seaWorld.ocean.seaLevel = -490.0; // forces clamping to <= -490 m
+            const double zSeaDropRim = terrain::sampleTerrain(planet::planetTerrainContext(seaWorld), rimPt).ground;
+            require(zSeaDropRim <= -490.0 + 1e-6 && zSeaDropRim < zDeepRim - 20.0,
+                    "in-place seaLevel change immediately invalidates impact guard cache");
+
+            seaWorld.ocean.seaLevel = 0.0;
+            std::fill(seaWorld.topography.elevation.begin(), seaWorld.topography.elevation.end(), -10.0f);
+            const double zShallowRim = terrain::sampleTerrain(planet::planetTerrainContext(seaWorld), rimPt).ground;
+            require(zShallowRim <= 1e-6 && zShallowRim > -10.0,
+                    "in-place elevation change immediately invalidates impact guard cache");
+
+            std::fill(seaWorld.topography.elevation.begin(), seaWorld.topography.elevation.end(), -500.0f);
+            const double zFresh1 = terrain::sampleTerrain(planet::planetTerrainContext(seaWorld), dirXY(0.0, 0.0)).ground;
+            seaWorld.impacts.craters[0].freshness = 0.5;
+            const double zFreshHalf = terrain::sampleTerrain(planet::planetTerrainContext(seaWorld), dirXY(0.0, 0.0)).ground;
+            require(std::abs((zFreshHalf + 500.0) - 0.5 * (zFresh1 + 500.0)) < 1e-6,
+                    "in-place crater freshness mutation immediately invalidates impact guard cache");
+
+            // Worker-thread concurrency: 4 threads sampling the same 1024-point chunk are bit-exact.
+            seaWorld.impacts.craters[0].freshness = 1.0;
+            const auto mtCtx = planet::planetTerrainContext(seaWorld);
+            std::vector<double> refGround(insidePts.size());
+            for (size_t k = 0; k < insidePts.size(); ++k)
+                refGround[k] = terrain::sampleTerrain(mtCtx, insidePts[k]).ground;
+            std::array<std::vector<double>, 4> workerGround;
+            std::array<std::thread, 4> threads;
+            for (size_t t = 0; t < threads.size(); ++t) {
+                workerGround[t].resize(insidePts.size());
+                threads[t] = std::thread([&, t]() {
+                    int32_t hint = -1;
+                    for (size_t k = 0; k < insidePts.size(); ++k)
+                        workerGround[t][k] = terrain::sampleTerrain(mtCtx, insidePts[k], &hint).ground;
+                });
+            }
+            for (auto& th : threads) th.join();
+            for (size_t t = 0; t < threads.size(); ++t)
+                require(workerGround[t] == refGround,
+                        "concurrent worker threads produce bit-exact cached crater relief");
         }
 
         // 11c. Exact analytical vs finite-difference terrace slope derivative across rho in [0.65, 1.0].

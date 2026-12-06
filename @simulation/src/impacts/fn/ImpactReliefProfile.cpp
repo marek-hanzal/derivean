@@ -14,81 +14,11 @@ namespace {
 constexpr double kSecondsPerYear = astronomy::JulianYear;
 constexpr double kRockThermalDiff = mantle::SilicateThermalDiffusivity;
 
-// Volume-conserving constants for sub-cell crater relief and zero-mean DoG features.
-constexpr double ComplexWallCavInt = 0.33165999916666561;
-constexpr double CentralPeakInt = 0.0097999714936583583;
-constexpr double PeakRingInt = 0.072316073755222282;
+// Zero-mean DoG constants for already-excavated complex crater central peak and peak ring.
 constexpr double ExcPeakBeta = 0.27400460794354503;
 constexpr double ExcRingBeta = 0.52126484957024877;
 
 } // namespace
-
-double computeOuterBalancingHeight(const ImpactCrater& c, double R, double f,
-                                   double depth, double peakH, double ringH, double obliq) {
-    const double rimScale = c.rimHeightM * f;
-    const bool complex = (2.0 * R) >= 3200.0;
-    double meanB = 1.0;
-    if (obliq > 1e-4) {
-        constexpr int NAz = 12;
-        double bSum = 0.0;
-        for (int k = 0; k < NAz; ++k) {
-            const double a = (double(k) + 0.5) * (2.0 * std::numbers::pi / double(NAz));
-            const double cA = core::exact::cos(a);
-            const double sA = core::exact::sin(a);
-            const double rb = 1.0 + obliq * (0.45 * (sA * sA - 0.5) + 0.35 * cA
-                                             - 0.55 * smooth01(-0.35, -0.95, cA));
-            bSum += std::max(0.12, rb);
-        }
-        meanB = bSum / double(NAz);
-    }
-    const double meanRimFactor = 0.75 + 0.25 * meanB;
-    const double iIn = !complex
-        ? (-0.25 * depth + (1.0 / 6.0) * rimScale * meanRimFactor)
-        : (-ComplexWallCavInt * depth + (0.5 - ComplexWallCavInt) * rimScale * meanRimFactor
-           + (peakH > 1.0 ? CentralPeakInt * peakH : 0.0)
-           + (ringH > 1.0 ? PeakRingInt * ringH : 0.0));
-    // Piecewise 4-point Gauss-Legendre quadrature across smooth01 knots on [1.0, rMax].
-    const double reachRatio = c.ejectaRadiusM / R;
-    const double rMax = std::min(3.1, 0.99 * reachRatio);
-    double kEj = 0.0;
-    double kPsi = 0.0;
-    if (rMax > 1.0) {
-        double knots[6];
-        int nKnots = 0;
-        knots[nKnots++] = 1.0;
-        for (double kVal : {1.35, 1.45, 2.2, 0.82 * reachRatio}) {
-            if (kVal > 1.0 + 1e-9 && kVal < rMax - 1e-9) knots[nKnots++] = kVal;
-        }
-        knots[nKnots++] = rMax;
-        std::sort(knots, knots + nKnots);
-        static constexpr double GlX[4] = {
-            -0.86113631159405257, -0.33998104358485626,
-             0.33998104358485626,  0.86113631159405257
-        };
-        static constexpr double GlW[4] = {
-             0.34785484513745386,  0.65214515486254614,
-             0.65214515486254614,  0.34785484513745386
-        };
-        for (int seg = 0; seg + 1 < nKnots; ++seg) {
-            const double a = knots[seg];
-            const double b = knots[seg + 1];
-            if (b - a <= 1e-12) continue;
-            const double mid = 0.5 * (a + b);
-            const double half = 0.5 * (b - a);
-            for (int q = 0; q < 4; ++q) {
-                const double rq = mid + half * GlX[q];
-                const double wq = half * GlW[q];
-                const double reQ = 1.0 - smooth01(0.82 * reachRatio, 0.99 * reachRatio, rq);
-                const double tapQ = 1.0 - smooth01(2.2, 3.1, rq);
-                const double obQ = smooth01(1.0, 1.45, rq);
-                const double ofQ = meanRimFactor + obQ * 0.75 * (meanB - 1.0);
-                kEj += wq * ofQ * (1.0 / (rq * rq)) * tapQ * reQ;
-                kPsi += wq * smooth01(1.0, 1.35, rq) * tapQ * reQ / rq;
-            }
-        }
-    }
-    return kPsi > 1e-9 ? -(iIn + rimScale * kEj) / kPsi : 0.0;
-}
 
 CraterProfileSample evaluateInnerCraterProfile(
     const ImpactCrater& c, double R, double rhoEff, double f,
@@ -200,7 +130,7 @@ CraterProfileSample evaluateInnerCraterProfile(
 CraterProfileSample evaluateOuterEjectaProfile(
     const ImpactCrater& c, double R, double rhoEff, double f,
     double depth, double peakH, double ringH, double obliq,
-    double butterfly, double dButterflyDphi, double reachEnv,
+    bool hasFlightAxis, double butterfly, double dButterflyDphi, double reachEnv,
     ImpactRelief& out) {
     CraterProfileSample s{};
     const double taper = 1.0 - smooth01(2.2, 3.1, rhoEff);
@@ -226,7 +156,7 @@ CraterProfileSample evaluateOuterEjectaProfile(
         const double psi = psiRise * taper * invRho2;
         const double dPsi = (dPsiRise * taper + psiRise * dTaper) * invRho2 - 2.0 * psi / rhoEff;
         if (psi > 0.0 || dPsi != 0.0) {
-            const double hBal = computeOuterBalancingHeight(c, R, f, depth, peakH, ringH, obliq);
+            const double hBal = computeOuterBalancingHeight(c, R, f, depth, peakH, ringH, obliq, hasFlightAxis);
             if (hBal != 0.0) {
                 s.h += hBal * psi;
                 s.dhdrho += hBal * dPsi;

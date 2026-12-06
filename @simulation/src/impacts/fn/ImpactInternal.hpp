@@ -35,7 +35,8 @@ struct CraterProfileSample {
 };
 
 double computeOuterBalancingHeight(const ImpactCrater& c, double R, double f,
-                                   double depth, double peakH, double ringH, double obliq);
+                                   double depth, double peakH, double ringH,
+                                   double obliq, bool hasFlightAxis);
 
 CraterProfileSample evaluateInnerCraterProfile(
     const ImpactCrater& c, double R, double rhoEff, double f,
@@ -47,7 +48,7 @@ CraterProfileSample evaluateInnerCraterProfile(
 CraterProfileSample evaluateOuterEjectaProfile(
     const ImpactCrater& c, double R, double rhoEff, double f,
     double depth, double peakH, double ringH, double obliq,
-    double butterfly, double dButterflyDphi, double reachEnv,
+    bool hasFlightAxis, double butterfly, double dButterflyDphi, double reachEnv,
     ImpactRelief& out);
 
 } // namespace derivean::impacts
