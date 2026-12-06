@@ -208,7 +208,7 @@ constexpr std::array<MaterialProperties, static_cast<std::size_t>(MaterialIdenti
     set(MaterialIdentifier::Leaf, makeGranular("Leaf", 0x3d6b2eU, 0.94, 280.0, 36.0, 0.5, 0.70, 5.0e-4, 0.15, 2200.0, 0.0, 0.0, 1.0e-2));
     set(MaterialIdentifier::Bedrock, makeIgneousRock("Bedrock", 0x2c2f36U, 0.86, 3050.0, 240.0, 52.0, 3.0, 820.0, 1400.0, 1950.0, -4.55, 6200.0, 580.0));
     set(MaterialIdentifier::Sand, makeGranular("Sand", 0xc3a478U, 0.98, 1600.0, 33.0, 0.0, 0.35, 1.0e-4, 0.30, 830.0, 1450.0, 1900.0, 5.0e-4));
-    set(MaterialIdentifier::Water, makeLiquid("Water", RheologyModel::NewtonianFluid, 0x2f939bU, 0.12, 0.78, 998.0, 293.15, 0.598, 4182.0, 273.15, 373.15, 3.34e5, 1.002e-3, 0.0728, 0.0, 0.0, 0.0));
+    set(MaterialIdentifier::Water, makeLiquid("Water", RheologyModel::NewtonianFluid, 0x2f939bU, 0.12, 0.78, 998.0, 293.15, 0.598, 4182.0, 273.15, 273.15, 3.34e5, 1.002e-3, 0.0728, 0.0, 0.0, 0.0));
 
     // Igneous & metamorphic core rocks
     set(MaterialIdentifier::Granite, makeIgneousRock("Granite", 0x9b948bU, 0.80, 2680.0, 160.0, 48.0, 2.9, 790.0, 980.0, 1320.0, -4.55, 9200.0, 520.0));

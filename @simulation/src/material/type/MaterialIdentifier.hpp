@@ -86,4 +86,14 @@ constexpr std::uint32_t computeGpuMaterialTableIndex(MaterialIdentifier identifi
     return isMoltenMaterial(identifier) ? (baseIndex + maximumBaseMaterialSlots) : baseIndex;
 }
 
+// Inverse map from a GPU [0..127] material table slot back to the authoritative MaterialIdentifier.
+constexpr MaterialIdentifier decodeGpuMaterialTableIndex(std::uint32_t gpuMaterialTableIndex) noexcept {
+    const std::uint32_t baseIndex = gpuMaterialTableIndex & 63U;
+    const std::uint32_t baseCount = static_cast<std::uint32_t>(MaterialIdentifier::BaseMaterialCount);
+    const MaterialIdentifier baseMaterial =
+        (baseIndex < baseCount) ? static_cast<MaterialIdentifier>(baseIndex) : MaterialIdentifier::SilicateMagma;
+    const bool isMoltenSlot = (gpuMaterialTableIndex >= maximumBaseMaterialSlots);
+    return isMoltenSlot ? makeMoltenMaterial(baseMaterial) : baseMaterial;
+}
+
 } // namespace derivean::simulation::material

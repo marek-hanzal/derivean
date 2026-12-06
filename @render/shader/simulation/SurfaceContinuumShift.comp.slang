@@ -11,7 +11,8 @@ struct ShiftUniforms {
     float4 domainReferenceDepthsMeters;
     float4 preShiftRemainderEastMeters;
     float4 preShiftRemainderNorthMeters;
-    float4 planetFallbackState; // x = depthAnomalyMeters, y = temperatureKelvin, z = gpuMaterialIndex, w = bedrockMeters
+    float4 planetFallbackState;          // x = depthAnomalyMeters, y = temperatureKelvin, z = gpuMaterialIndex, w = bedrockMeters
+    float4 planetFallbackThermodynamics; // x = specificEnthalpyK, y = solidFraction, zw = reserved
 };
 
 #ifdef DERIVEAN_DXIL
@@ -114,6 +115,16 @@ void csMain(
                     weightSouthEast * sampleSouthEast.depthMomentumTemperature.w +
                     weightNorthWest * sampleNorthWest.depthMomentumTemperature.w +
                     weightNorthEast * sampleNorthEast.depthMomentumTemperature.w;
+                const float parentSpecificEnthalpy =
+                    weightSouthWest * (sampleSouthWest.enthalpyAndRates.x / max(sampleSouthWest.depthMomentumTemperature.x, 0.05)) +
+                    weightSouthEast * (sampleSouthEast.enthalpyAndRates.x / max(sampleSouthEast.depthMomentumTemperature.x, 0.05)) +
+                    weightNorthWest * (sampleNorthWest.enthalpyAndRates.x / max(sampleNorthWest.depthMomentumTemperature.x, 0.05)) +
+                    weightNorthEast * (sampleNorthEast.enthalpyAndRates.x / max(sampleNorthEast.depthMomentumTemperature.x, 0.05));
+                const float parentSolidFraction =
+                    weightSouthWest * sampleSouthWest.enthalpyAndRates.w +
+                    weightSouthEast * sampleSouthEast.enthalpyAndRates.w +
+                    weightNorthWest * sampleNorthWest.enthalpyAndRates.w +
+                    weightNorthEast * sampleNorthEast.enthalpyAndRates.w;
                 const float safeParentDepth = max(parentDepth, 0.05);
                 const float parentVelocityEast =
                     (weightSouthWest * sampleSouthWest.depthMomentumTemperature.y +
@@ -141,10 +152,10 @@ void csMain(
                     parentTemperature
                 );
                 resolvedState.enthalpyAndRates = float4(
-                    resolvedDepth * parentTemperature,
+                    resolvedDepth * parentSpecificEnthalpy,
                     0.0,
                     0.0,
-                    sampleSouthWest.enthalpyAndRates.w
+                    parentSolidFraction
                 );
                 resolvedState.substrateAndMaterial = float4(
                     parentBedrock,
@@ -160,8 +171,10 @@ void csMain(
         if (!sampledFromParentDomain) {
             const float fallbackDepth = max(targetReferenceDepth * 0.2, targetReferenceDepth + uniforms.planetFallbackState.x);
             const float fallbackTemperature = uniforms.planetFallbackState.y;
+            const float fallbackSpecificEnthalpy = uniforms.planetFallbackThermodynamics.x;
+            const float fallbackSolidFraction = uniforms.planetFallbackThermodynamics.y;
             resolvedState.depthMomentumTemperature = float4(fallbackDepth, 0.0, 0.0, fallbackTemperature);
-            resolvedState.enthalpyAndRates = float4(fallbackDepth * fallbackTemperature, 0.0, 0.0, 0.0);
+            resolvedState.enthalpyAndRates = float4(fallbackDepth * fallbackSpecificEnthalpy, 0.0, 0.0, fallbackSolidFraction);
             resolvedState.substrateAndMaterial = float4(
                 uniforms.planetFallbackState.w,
                 uniforms.planetFallbackState.z,

@@ -1,12 +1,4 @@
-#include "simulation/RadiativeTransferCommon.slang"
-
-struct GpuMaterialParameters {
-    float4 densityAndThermodynamics;   // x = refDensity, y = invRefDensity, z = solidusK, w = liquidusK
-    float4 rheologyParameters;         // x = model (0=Newtonian,1=VFT,2=Coulomb,3=Solid), y = vftA/refVisc, z = vftB, w = vftC
-    float4 dragAndTemperatureBounds;   // x = basalDrag, y = coulombTangent, z = minTempK, w = maxTempK
-    float4 opticalSurfaceAndEmission;  // xyz = linearAlbedo, w = thermalEmissivity
-    float4 heatCapacityAndConductivity;// x = specificHeat, y = invVolumetricHeatCap, z = conductivity, w = latentHeat
-};
+#include "simulation/PhaseEquilibriumCommon.slang"
 
 struct PlanetCellTopology {
     float4 directionAndInverseArea;
@@ -67,27 +59,6 @@ StructuredBuffer<GpuMaterialParameters> materialTable;
 RWStructuredBuffer<PlanetCellState> planetCellStatesOutput;
 #endif
 
-// Universal constitutive viscosity from GPU MaterialTable (Newtonian / VFT Giordano et al. 2008 / Granular).
-float evaluateDynamicViscosityPascalSeconds(GpuMaterialParameters material, float temperatureKelvin) {
-    const uint rheologyModel = uint(material.rheologyParameters.x + 0.5);
-    if (rheologyModel == 1u) {
-        const float clampedTemperature = max(temperatureKelvin, material.rheologyParameters.w + 120.0);
-        const float log10Viscosity = clamp(
-            material.rheologyParameters.y + material.rheologyParameters.z / (clampedTemperature - material.rheologyParameters.w),
-            -3.0,
-            12.0
-        );
-        return exp(log10Viscosity * 2.302585093);
-    }
-    if (rheologyModel == 0u) {
-        return max(material.rheologyParameters.y, 1.0e-6);
-    }
-    if (rheologyModel == 2u) {
-        return max(material.rheologyParameters.y, 0.1);
-    }
-    return 1.0e12;
-}
-
 [shader("compute")]
 [numthreads(64, 1, 1)]
 void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
@@ -98,8 +69,9 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
 
     const PlanetCellTopology topology = planetTopologies[cellIndex];
     const PlanetCellState currentState = planetCellStatesInput[cellIndex];
-    const uint materialIndex = min(uint(currentState.substrateAndMaterial.z + 0.5), 127u);
-    const GpuMaterialParameters material = materialTable[materialIndex];
+    const uint currentMaterialIndex = min(uint(currentState.substrateAndMaterial.z + 0.5), 127u);
+    const uint thermoMaterialIndex = resolveThermodynamicMaterialIndex(currentMaterialIndex, materialTable);
+    const GpuMaterialParameters material = materialTable[thermoMaterialIndex];
 
     const uint edgeIndices[6] = {
         topology.incidentEdgesLow.x,
@@ -145,32 +117,30 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
     const float enthalpyRate = accumulatedEnthalpyFlux * inverseArea;
 
     const float updatedDepth = max(1.0e-3, currentState.depthAndMomentum.x + stepSeconds * depthRate);
-    const float advectedDepthTemperature = currentState.thermalAndRates.x + stepSeconds * enthalpyRate;
-    const float rawAdvectedTemperature = advectedDepthTemperature / updatedDepth;
-    const float clampedAdvectedTemperature = clamp(
-        rawAdvectedTemperature,
+    const float advectedDepthEnthalpy = currentState.thermalAndRates.x + stepSeconds * enthalpyRate;
+    const float rawAdvectedSpecificEnthalpy = advectedDepthEnthalpy / updatedDepth;
+    const float maximumSpecificEnthalpy = computeMaximumSpecificEnthalpyEquivalentKelvin(material);
+    const float clampedAdvectedSpecificEnthalpy = clamp(
+        rawAdvectedSpecificEnthalpy,
         material.dragAndTemperatureBounds.z,
-        material.dragAndTemperatureBounds.w
+        maximumSpecificEnthalpy
     );
     const float advectedConservedEnthalpy =
-        (clampedAdvectedTemperature == rawAdvectedTemperature)
-            ? advectedDepthTemperature
-            : (updatedDepth * clampedAdvectedTemperature);
+        (clampedAdvectedSpecificEnthalpy == rawAdvectedSpecificEnthalpy)
+            ? advectedDepthEnthalpy
+            : (updatedDepth * clampedAdvectedSpecificEnthalpy);
 
-    // Slice 1: Stefan-Boltzmann radiative cooling to space with compensated FP32 residual accounting
-    // so E_thermal + E_radiated == E_0 holds exactly at both 60 Hz real-time steps and multi-year jumps.
+    // Slice 1 + 2: 3-regime Stefan-Boltzmann radiative enthalpy cooling with exact IEEE-754 1-ULP
+    // residual accounting so E_thermal + E_radiated == E_0 holds across Liquid -> Mush -> Solid.
     float conservedEnthalpy = advectedConservedEnthalpy;
-    float updatedTemperature = clampedAdvectedTemperature;
-    float cumulativeRadiatedDepthTemperature = currentState.radiativeBudget.x;
-    float radiativeResidualDepthTemperature = currentState.radiativeBudget.w;
-    float outgoingLongwaveFlux = 0.0;
+    float cumulativeRadiatedDepthEnthalpy = currentState.radiativeBudget.x;
+    float radiativeResidualDepthEnthalpy = currentState.radiativeBudget.w;
+    const float spaceTemperature = max(uniforms.spaceBackgroundTemperatureKelvin, 0.1);
 
     if (uniforms.radiativeCoolingEnabledFlag > 0.5) {
-        const float spaceTemperature = max(uniforms.spaceBackgroundTemperatureKelvin, 0.1);
-        const float temperatureDrop = computeRadiativeTemperatureDropKelvin(
-            clampedAdvectedTemperature,
-            material.opticalSurfaceAndEmission.w,
-            material.heatCapacityAndConductivity.y,
+        const float specificEnthalpyDrop = computeRadiativeEnthalpyDropKelvin(
+            clampedAdvectedSpecificEnthalpy,
+            material,
             updatedDepth,
             spaceTemperature,
             stepSeconds
@@ -181,58 +151,83 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
         applyCompensatedRadiativeCooling(
             advectedConservedEnthalpy,
             minimumEnthalpy,
-            updatedDepth * temperatureDrop,
-            radiativeResidualDepthTemperature,
+            updatedDepth * specificEnthalpyDrop,
+            radiativeResidualDepthEnthalpy,
             cooledEnthalpy,
             appliedRadiatedEnthalpy
         );
         conservedEnthalpy = cooledEnthalpy;
-        updatedTemperature = clamp(
-            conservedEnthalpy / updatedDepth,
-            spaceTemperature,
-            material.dragAndTemperatureBounds.w
-        );
-        cumulativeRadiatedDepthTemperature += appliedRadiatedEnthalpy;
-        outgoingLongwaveFlux = computeOutgoingRadiativeFluxWattsPerSquareMeter(
-            material.opticalSurfaceAndEmission.w,
-            updatedTemperature,
-            spaceTemperature
-        );
+        cumulativeRadiatedDepthEnthalpy += appliedRadiatedEnthalpy;
     }
 
+    // Mandatory Equilibration pass: derive true T, solidFraction, and material phase from conserved enthalpy.
+    const float updatedSpecificEnthalpy = clamp(
+        conservedEnthalpy / updatedDepth,
+        spaceTemperature,
+        maximumSpecificEnthalpy
+    );
+    float updatedTemperature = updatedSpecificEnthalpy;
+    float updatedSolidFraction = 0.0;
+    uint updatedMaterialIndex = currentMaterialIndex;
+    bool isRheologicallyLocked = false;
+    equilibratePhaseFromEnthalpy(
+        updatedSpecificEnthalpy,
+        material,
+        currentMaterialIndex,
+        updatedTemperature,
+        updatedSolidFraction,
+        updatedMaterialIndex,
+        isRheologicallyLocked
+    );
+
+    const float outgoingLongwaveFlux = (uniforms.radiativeCoolingEnabledFlag > 0.5)
+        ? computeOutgoingRadiativeFluxWattsPerSquareMeter(
+              material.opticalSurfaceAndEmission.w,
+              updatedTemperature,
+              spaceTemperature
+          )
+        : 0.0;
     const float temperatureRate = (updatedTemperature - currentState.thermalAndRates.y) / max(stepSeconds, 1.0e-5);
 
-    float3 updatedMomentum = currentState.depthAndMomentum.yzw + stepSeconds * accumulatedMomentumFlux * inverseArea;
-    const float3 unitNormal = topology.directionAndInverseArea.xyz;
-    updatedMomentum -= unitNormal * dot(updatedMomentum, unitNormal);
+    float3 updatedMomentum = float3(0.0, 0.0, 0.0);
+    if (!isRheologicallyLocked) {
+        updatedMomentum = currentState.depthAndMomentum.yzw + stepSeconds * accumulatedMomentumFlux * inverseArea;
+        const float3 unitNormal = topology.directionAndInverseArea.xyz;
+        updatedMomentum -= unitNormal * dot(updatedMomentum, unitNormal);
 
-    const float viscosity = evaluateDynamicViscosityPascalSeconds(material, updatedTemperature);
-    const float kinematicViscosity = viscosity * material.densityAndThermodynamics.y;
-    const float inverseDepth = 1.0 / updatedDepth;
-    const float flowSpeed = length(updatedMomentum) * inverseDepth;
-    const float dragCoefficient = max(uniforms.minimumTurbulentDragCoefficient, material.dragAndTemperatureBounds.x);
-    const float molecularDrag = 3.0 * kinematicViscosity * inverseDepth * inverseDepth;
-    const float turbulentDrag = dragCoefficient * flowSpeed * inverseDepth;
-    const float dampingScale = 1.0 / (1.0 + stepSeconds * (molecularDrag + turbulentDrag));
-    updatedMomentum *= dampingScale;
+        const float viscosity = evaluateSuspensionViscosityPascalSeconds(material, updatedTemperature, updatedSolidFraction);
+        const float kinematicViscosity = viscosity * material.densityAndThermodynamics.y;
+        const float inverseDepth = 1.0 / updatedDepth;
+        const float flowSpeed = length(updatedMomentum) * inverseDepth;
+        const float dragCoefficient = max(uniforms.minimumTurbulentDragCoefficient, material.dragAndTemperatureBounds.x);
+        const float molecularDrag = 3.0 * kinematicViscosity * inverseDepth * inverseDepth;
+        const float turbulentDrag = dragCoefficient * flowSpeed * inverseDepth;
+        const float dampingScale = 1.0 / (1.0 + stepSeconds * (molecularDrag + turbulentDrag));
+        updatedMomentum *= dampingScale;
 
-    // Savage & Hutter (1989) Coulomb basal friction for granular materials.
-    const float coulombTangent = material.dragAndTemperatureBounds.y;
-    if (coulombTangent > 0.0 && flowSpeed > 0.0) {
-        const float dampedSpeed = flowSpeed * dampingScale;
-        const float coulombDeceleration = coulombTangent * uniforms.gravityMetersPerSecondSquared * stepSeconds;
-        updatedMomentum *= (dampedSpeed <= coulombDeceleration) ? 0.0 : ((dampedSpeed - coulombDeceleration) / dampedSpeed);
+        // Savage & Hutter (1989) Coulomb basal friction for granular materials.
+        const float coulombTangent = material.dragAndTemperatureBounds.y;
+        if (coulombTangent > 0.0 && flowSpeed > 0.0) {
+            const float dampedSpeed = flowSpeed * dampingScale;
+            const float coulombDeceleration = coulombTangent * uniforms.gravityMetersPerSecondSquared * stepSeconds;
+            updatedMomentum *= (dampedSpeed <= coulombDeceleration) ? 0.0 : ((dampedSpeed - coulombDeceleration) / dampedSpeed);
+        }
     }
 
     PlanetCellState outputState;
     outputState.depthAndMomentum = float4(updatedDepth, updatedMomentum);
     outputState.thermalAndRates = float4(conservedEnthalpy, updatedTemperature, depthRate, temperatureRate);
-    outputState.substrateAndMaterial = currentState.substrateAndMaterial;
+    outputState.substrateAndMaterial = float4(
+        currentState.substrateAndMaterial.x,
+        updatedSolidFraction,
+        float(updatedMaterialIndex),
+        currentState.substrateAndMaterial.w
+    );
     outputState.radiativeBudget = float4(
-        cumulativeRadiatedDepthTemperature,
+        cumulativeRadiatedDepthEnthalpy,
         outgoingLongwaveFlux,
         currentState.radiativeBudget.z,
-        radiativeResidualDepthTemperature
+        radiativeResidualDepthEnthalpy
     );
     planetCellStatesOutput[cellIndex] = outputState;
 }

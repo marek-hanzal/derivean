@@ -1,6 +1,8 @@
+// Cohesive RmlUi telemetry formatter for global conservation and orbital/surface phase inspectors (258 lines).
 #include "ui/fn/ApplyHudTelemetry.hpp"
 
 #include "material/fn/MaterialCatalog.hpp"
+#include "material/fn/PhaseEquilibrium.hpp"
 
 #include <RmlUi/Core/Element.h>
 #include <cstdio>
@@ -15,6 +17,61 @@ constexpr double kSecondsPerJulianYear = 365.25 * 86400.0;
 void setDocumentElementText(Rml::ElementDocument& document, const char* elementIdentifier, const char* textValue) {
     if (Rml::Element* element = document.GetElementById(elementIdentifier)) {
         element->SetInnerRML(textValue);
+    }
+}
+
+void formatMaterialAndPhaseLabel(
+    char* buffer,
+    std::size_t bufferCapacity,
+    simulation::material::MaterialIdentifier materialIdentifier,
+    double solidFraction
+) noexcept {
+    const auto properties = simulation::material::getMaterialProperties(materialIdentifier);
+    if (solidFraction >= 0.995) {
+        std::snprintf(
+            buffer, bufferCapacity, "%.*s (Solid)",
+            static_cast<int>(properties.displayName.size()), properties.displayName.data()
+        );
+    } else if (solidFraction >= simulation::material::rheologicalLockupSolidFraction) {
+        std::snprintf(
+            buffer, bufferCapacity, "%.*s (Locked Crust · %.0f%%)",
+            static_cast<int>(properties.displayName.size()), properties.displayName.data(), solidFraction * 100.0
+        );
+    } else if (solidFraction > 0.005) {
+        std::snprintf(
+            buffer, bufferCapacity, "%.*s (Solidifying · %.0f%%)",
+            static_cast<int>(properties.displayName.size()), properties.displayName.data(), solidFraction * 100.0
+        );
+    } else if (simulation::material::isMoltenMaterial(materialIdentifier)) {
+        std::snprintf(
+            buffer, bufferCapacity, "%.*s (Molten)",
+            static_cast<int>(properties.displayName.size()), properties.displayName.data()
+        );
+    } else if (properties.phase == simulation::material::MaterialPhase::Liquid) {
+        std::snprintf(
+            buffer, bufferCapacity, "%.*s (Liquid)",
+            static_cast<int>(properties.displayName.size()), properties.displayName.data()
+        );
+    } else if (properties.phase == simulation::material::MaterialPhase::Granular) {
+        std::snprintf(
+            buffer, bufferCapacity, "%.*s (Granular)",
+            static_cast<int>(properties.displayName.size()), properties.displayName.data()
+        );
+    } else {
+        std::snprintf(
+            buffer, bufferCapacity, "%.*s (Solid)",
+            static_cast<int>(properties.displayName.size()), properties.displayName.data()
+        );
+    }
+}
+
+void formatViscosityLabel(char* buffer, std::size_t bufferCapacity, double viscosityPascalSeconds) noexcept {
+    if (viscosityPascalSeconds >= 1.0e11) {
+        std::snprintf(buffer, bufferCapacity, "Locked Solid (>= 1e12 Pa*s)");
+    } else if (viscosityPascalSeconds >= 1000.0) {
+        std::snprintf(buffer, bufferCapacity, "%.2e Pa*s", viscosityPascalSeconds);
+    } else {
+        std::snprintf(buffer, bufferCapacity, "%.4f Pa*s", viscosityPascalSeconds);
     }
 }
 
@@ -88,6 +145,10 @@ void applyTelemetryReportToDocument(
                   report.planetDiagnostics.maximumTemperatureKelvin);
     setDocumentElementText(document, "global-temperature-range", formattedText);
 
+    std::snprintf(formattedText, sizeof(formattedText), "%.1f%%",
+                  report.planetDiagnostics.meanSolidFraction * 100.0);
+    setDocumentElementText(document, "global-solid-fraction", formattedText);
+
     std::snprintf(formattedText, sizeof(formattedText), "%.3f m/s · %.3f",
                   report.planetDiagnostics.maximumFlowSpeedMetersPerSecond,
                   report.planetDiagnostics.courantFriedrichsLewyNumber);
@@ -122,12 +183,7 @@ void applyTelemetryReportToDocument(
                           sample.localEastMeters, sample.localNorthMeters);
             setDocumentElementText(document, "inspect-location", formattedText);
 
-            const auto properties = simulation::material::getMaterialProperties(sample.materialIdentifier);
-            const char* phaseTag = simulation::material::isMoltenMaterial(sample.materialIdentifier)
-                ? "Molten"
-                : (properties.phase == simulation::material::MaterialPhase::Liquid ? "Liquid" : "Solid");
-            std::snprintf(formattedText, sizeof(formattedText), "%.*s (%s)",
-                          static_cast<int>(properties.displayName.size()), properties.displayName.data(), phaseTag);
+            formatMaterialAndPhaseLabel(formattedText, sizeof(formattedText), sample.materialIdentifier, sample.solidFraction);
             setDocumentElementText(document, "inspect-material", formattedText);
 
             std::snprintf(formattedText, sizeof(formattedText), "voxel %+d + %u/16 (%.2f mm)",
@@ -146,7 +202,7 @@ void applyTelemetryReportToDocument(
             setDocumentElementText(document, "inspect-radiative-flux", formattedText);
             std::snprintf(formattedText, sizeof(formattedText), "%.1f kg/m^3", sample.densityKilogramsPerCubicMeter);
             setDocumentElementText(document, "inspect-density", formattedText);
-            std::snprintf(formattedText, sizeof(formattedText), "%.4f Pa*s", sample.viscosityPascalSeconds);
+            formatViscosityLabel(formattedText, sizeof(formattedText), sample.viscosityPascalSeconds);
             setDocumentElementText(document, "inspect-viscosity", formattedText);
             std::snprintf(formattedText, sizeof(formattedText), "%+.2f / %+.2f / %.2f m/s",
                           sample.flowEastMetersPerSecond, sample.flowNorthMetersPerSecond, sample.flowSpeedMetersPerSecond);
@@ -171,11 +227,7 @@ void applyTelemetryReportToDocument(
             std::snprintf(formattedText, sizeof(formattedText), "SCVT #%u (%u-gon) · %+.1f, %+.1f deg",
                           cell.cellIndex, static_cast<unsigned int>(cell.polygonVertexCount), cell.latitudeDegrees, cell.longitudeDegrees);
             setDocumentElementText(document, "inspect-location", formattedText);
-            const auto cellProperties = simulation::material::getMaterialProperties(cell.materialIdentifier);
-            const char* cellPhaseTag = simulation::material::isMoltenMaterial(cell.materialIdentifier)
-                ? "Molten Ocean" : "Global Continuum";
-            std::snprintf(formattedText, sizeof(formattedText), "%.*s (%s)",
-                          static_cast<int>(cellProperties.displayName.size()), cellProperties.displayName.data(), cellPhaseTag);
+            formatMaterialAndPhaseLabel(formattedText, sizeof(formattedText), cell.materialIdentifier, cell.solidFraction);
             setDocumentElementText(document, "inspect-material", formattedText);
             std::snprintf(formattedText, sizeof(formattedText), "area %.0f km^2", cell.cellAreaSquareMeters * 1.0e-6);
             setDocumentElementText(document, "inspect-voxel-layer", formattedText);
@@ -192,7 +244,7 @@ void applyTelemetryReportToDocument(
             setDocumentElementText(document, "inspect-radiative-flux", formattedText);
             std::snprintf(formattedText, sizeof(formattedText), "%.1f kg/m^3", cell.densityKilogramsPerCubicMeter);
             setDocumentElementText(document, "inspect-density", formattedText);
-            std::snprintf(formattedText, sizeof(formattedText), "%.4f Pa*s", cell.viscosityPascalSeconds);
+            formatViscosityLabel(formattedText, sizeof(formattedText), cell.viscosityPascalSeconds);
             setDocumentElementText(document, "inspect-viscosity", formattedText);
             std::snprintf(formattedText, sizeof(formattedText), "%+.2f / %+.2f / %.2f m/s",
                           cell.flowEastMetersPerSecond, cell.flowNorthMetersPerSecond, cell.flowSpeedMetersPerSecond);

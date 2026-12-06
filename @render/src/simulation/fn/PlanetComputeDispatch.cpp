@@ -1,5 +1,6 @@
 #include "simulation/fn/PlanetComputeDispatch.hpp"
 
+#include "material/type/MaterialIdentifier.hpp"
 #include "simulation/fn/ComputeGpuPlanetDiagnostics.hpp"
 #include "simulation/fn/GpuTransferOperations.hpp"
 #include "simulation/type/PlanetCellUpdateUniforms.hpp"
@@ -7,6 +8,7 @@
 #include "simulation/type/RadiativeJumpUniforms.hpp"
 
 #include <algorithm>
+#include <cmath>
 
 namespace derivean::render::simulation {
 
@@ -118,6 +120,12 @@ void applyPlanetSnapshotToWorldState(
     auto& livePlanet = worldState.currentPlanetState;
     livePlanet.elapsedTimeSeconds = capturedElapsedTimeSeconds;
     livePlanet.completedStepCount = capturedStepCount;
+    if (livePlanet.solidFraction.size() < cellCount) {
+        livePlanet.solidFraction.resize(cellCount, 0.0);
+    }
+    if (livePlanet.cellMaterialIdentifiers.size() < cellCount) {
+        livePlanet.cellMaterialIdentifiers.resize(cellCount, livePlanet.primaryFluidMaterial);
+    }
     if (livePlanet.cumulativeRadiatedDepthTemperature.size() < cellCount) {
         livePlanet.cumulativeRadiatedDepthTemperature.resize(cellCount, 0.0);
     }
@@ -133,6 +141,13 @@ void applyPlanetSnapshotToWorldState(
         livePlanet.momentumComponentZ[cellIndex] = static_cast<double>(gpuState.momentumComponentZ);
         livePlanet.depthTemperatureProduct[cellIndex] = static_cast<double>(gpuState.depthTemperatureProduct);
         livePlanet.temperatureKelvin[cellIndex] = static_cast<double>(gpuState.temperatureKelvin);
+        livePlanet.solidFraction[cellIndex] =
+            std::clamp(static_cast<double>(gpuState.solidFraction), 0.0, 1.0);
+        const std::uint32_t gpuMaterialSlot = static_cast<std::uint32_t>(
+            std::clamp(std::lround(static_cast<double>(gpuState.gpuMaterialIndex)), 0L, 127L)
+        );
+        livePlanet.cellMaterialIdentifiers[cellIndex] =
+            derivean::simulation::material::decodeGpuMaterialTableIndex(gpuMaterialSlot);
         livePlanet.depthRateMetersPerSecond[cellIndex] = static_cast<double>(gpuState.depthRateMetersPerSecond);
         livePlanet.temperatureRateKelvinPerSecond[cellIndex] = static_cast<double>(gpuState.temperatureRateKelvinPerSecond);
         livePlanet.cumulativeRadiatedDepthTemperature[cellIndex] =

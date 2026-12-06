@@ -1,7 +1,8 @@
-// Cohesive material-agnostic conservative SCVT continuum solver with hydrostatic reconstruction (265 lines).
+// Cohesive material-agnostic conservative SCVT continuum solver with phase-aware hydrostatic reconstruction (359 lines).
 #include "planet/fn/AdvancePlanetContinuum.hpp"
 
 #include "material/fn/MaterialCatalog.hpp"
+#include "material/fn/PhaseEquilibrium.hpp"
 #include "material/fn/RadiativeTransfer.hpp"
 
 #include <algorithm>
@@ -24,6 +25,10 @@ double prepareCellDerivedFieldsAndMaximumSpeed(
     double maximumWaveSpeed = 1.0e-3;
     for (std::size_t cellIndex = 0; cellIndex < cellCount; ++cellIndex) {
         const double depth = std::max(state.fluidDepthMeters[cellIndex], kMinimumSafeDepthMeters);
+        const double solidFraction =
+            (cellIndex < state.solidFraction.size()) ? state.solidFraction[cellIndex] : 0.0;
+        const double mobileFraction = material::computeMobileLiquidFraction(solidFraction);
+        const double mobileDepth = depth * mobileFraction;
         const double inverseDepth = 1.0 / depth;
         const double velocityX = state.momentumComponentX[cellIndex] * inverseDepth;
         const double velocityY = state.momentumComponentY[cellIndex] * inverseDepth;
@@ -32,10 +37,10 @@ double prepareCellDerivedFieldsAndMaximumSpeed(
         state.scratchVelocityX[cellIndex] = velocityX;
         state.scratchVelocityY[cellIndex] = velocityY;
         state.scratchVelocityZ[cellIndex] = velocityZ;
-        state.scratchHydrostaticPressure[cellIndex] = halfGravity * depth * depth;
+        state.scratchHydrostaticPressure[cellIndex] = halfGravity * mobileDepth * mobileDepth;
 
         const double speed = std::sqrt(velocityX * velocityX + velocityY * velocityY + velocityZ * velocityZ);
-        const double gravityWaveSpeed = std::sqrt(gravity * depth);
+        const double gravityWaveSpeed = std::sqrt(gravity * mobileDepth);
         const double cellWaveSpeed = speed + gravityWaveSpeed;
         state.scratchWaveSpeedMetersPerSecond[cellIndex] = cellWaveSpeed;
         maximumWaveSpeed = std::max(maximumWaveSpeed, cellWaveSpeed);
@@ -61,11 +66,11 @@ void executeSingleContinuumSubstep(
 
     const double* depths = state.fluidDepthMeters.data();
     const double* bedrockElevations = state.bedrockElevationMeters.data();
-    const double* temperatures = state.temperatureKelvin.data();
+    const double* depthEnthalpyProducts = state.depthTemperatureProduct.data();
+    const double* solidFractions = state.solidFraction.data();
     const double* velocitiesX = state.scratchVelocityX.data();
     const double* velocitiesY = state.scratchVelocityY.data();
     const double* velocitiesZ = state.scratchVelocityZ.data();
-    const double* pressures = state.scratchHydrostaticPressure.data();
 
     double* depthFluxAccumulator = state.scratchDepthFluxAccumulator.data();
     double* enthalpyFluxAccumulator = state.scratchEnthalpyFluxAccumulator.data();
@@ -79,13 +84,20 @@ void executeSingleContinuumSubstep(
 
         const double firstDepth = std::max(depths[firstIndex], kMinimumSafeDepthMeters);
         const double secondDepth = std::max(depths[secondIndex], kMinimumSafeDepthMeters);
-        const double firstBedrock = bedrockElevations[firstIndex];
-        const double secondBedrock = bedrockElevations[secondIndex];
+        const double firstMobileDepth = firstDepth * material::computeMobileLiquidFraction(solidFractions[firstIndex]);
+        const double secondMobileDepth = secondDepth * material::computeMobileLiquidFraction(solidFractions[secondIndex]);
+        if (firstMobileDepth <= 0.0 && secondMobileDepth <= 0.0) {
+            continue;
+        }
 
-        // Well-balanced hydrostatic reconstruction over bedrock topography (Audusse et al. 2004).
-        const double interfaceBedrock = std::max(firstBedrock, secondBedrock);
-        const double firstReconstructedDepth = std::max(0.0, firstDepth + firstBedrock - interfaceBedrock);
-        const double secondReconstructedDepth = std::max(0.0, secondDepth + secondBedrock - interfaceBedrock);
+        // Solidified crust thickness (h - h_mobile) joins bedrock so b_eff + h_mobile == b + h exactly
+        // while locking immobilized solid regions against Audusse et al. (2004) free-surface flux leakage.
+        const double firstEffectiveBedrock = bedrockElevations[firstIndex] + (firstDepth - firstMobileDepth);
+        const double secondEffectiveBedrock = bedrockElevations[secondIndex] + (secondDepth - secondMobileDepth);
+
+        const double interfaceBedrock = std::max(firstEffectiveBedrock, secondEffectiveBedrock);
+        const double firstReconstructedDepth = std::max(0.0, firstMobileDepth + firstEffectiveBedrock - interfaceBedrock);
+        const double secondReconstructedDepth = std::max(0.0, secondMobileDepth + secondEffectiveBedrock - interfaceBedrock);
 
         const double firstVelocityX = velocitiesX[firstIndex];
         const double firstVelocityY = velocitiesY[firstIndex];
@@ -122,8 +134,10 @@ void executeSingleContinuumSubstep(
         depthFluxAccumulator[secondIndex] += volumeFlux;
 
         const bool flowFirstToSecond = (volumeFlux >= 0.0);
-        const double upwindTemperature = flowFirstToSecond ? temperatures[firstIndex] : temperatures[secondIndex];
-        const double enthalpyFlux = volumeFlux * upwindTemperature;
+        const double upwindSpecificEnthalpy = flowFirstToSecond
+            ? (depthEnthalpyProducts[firstIndex] / firstDepth)
+            : (depthEnthalpyProducts[secondIndex] / secondDepth);
+        const double enthalpyFlux = volumeFlux * upwindSpecificEnthalpy;
         enthalpyFluxAccumulator[firstIndex] -= enthalpyFlux;
         enthalpyFluxAccumulator[secondIndex] += enthalpyFlux;
 
@@ -134,8 +148,6 @@ void executeSingleContinuumSubstep(
                    secondNormalFlux * secondNormalVelocity + secondReconstructedPressure) -
             0.5 * rusanovWaveSpeed * (secondNormalFlux - firstNormalFlux);
 
-        // Exact Audusse et al. (2004) well-balanced hydrostatic reconstruction:
-        // F_i - p_i + (p_i - p_i*) == normalMomentumFlux - p_i* == 0 identically whenever b + h == const and u == 0!
         const double netNormalFirst = (normalMomentumFlux - firstReconstructedPressure) * edge.edgeLengthMeters;
         const double netNormalSecond = (normalMomentumFlux - secondReconstructedPressure) * edge.edgeLengthMeters;
 
@@ -185,29 +197,34 @@ void executeSingleContinuumSubstep(
             kMinimumSafeDepthMeters,
             state.fluidDepthMeters[cellIndex] + substepDeltaSeconds * depthRate
         );
-        const double advectedDepthTemperature =
+        const double advectedDepthEnthalpy =
             state.depthTemperatureProduct[cellIndex] + substepDeltaSeconds * enthalpyRate;
-        const double advectedTemperature = advectedDepthTemperature / updatedDepth;
+        const double advectedSpecificEnthalpy = advectedDepthEnthalpy / updatedDepth;
 
-        double updatedTemperature = advectedTemperature;
-        double updatedDepthTemperature = advectedDepthTemperature;
+        double cooledSpecificEnthalpy = advectedSpecificEnthalpy;
+        double updatedDepthEnthalpy = advectedDepthEnthalpy;
         if (applyRadiativeCooling) {
-            updatedTemperature = material::advanceTemperatureRadiativeCooling(
-                advectedTemperature,
-                materialProperties.thermalEmissivity,
-                volumetricHeatCapacity,
+            cooledSpecificEnthalpy = material::advanceEnthalpyRadiativeCooling(
+                advectedSpecificEnthalpy,
+                materialProperties,
                 updatedDepth,
                 configuration.spaceBackgroundTemperatureKelvin,
                 substepDeltaSeconds
             );
-            updatedDepthTemperature = updatedDepth * updatedTemperature;
-            const double radiatedDepthTemperature = advectedDepthTemperature - updatedDepthTemperature;
-            state.cumulativeRadiatedDepthTemperature[cellIndex] += radiatedDepthTemperature;
-            substepRadiatedEnergyJoules += radiatedDepthTemperature * cellArea * volumetricHeatCapacity;
+            updatedDepthEnthalpy = updatedDepth * cooledSpecificEnthalpy;
+            const double radiatedDepthEnthalpy = advectedDepthEnthalpy - updatedDepthEnthalpy;
+            state.cumulativeRadiatedDepthTemperature[cellIndex] += radiatedDepthEnthalpy;
+            substepRadiatedEnergyJoules += radiatedDepthEnthalpy * cellArea * volumetricHeatCapacity;
+        }
 
+        // Mandatory Equilibration pass: derive true T, solidFraction, and material phase from conserved enthalpy.
+        const material::PhaseEquilibriumState equilibrium =
+            material::equilibratePhaseFromEnthalpy(cooledSpecificEnthalpy, state.primaryFluidMaterial);
+
+        if (applyRadiativeCooling) {
             const double cellOutgoingFlux = material::computeRadiativeHeatFluxWattsPerSquareMeter(
                 materialProperties.thermalEmissivity,
-                updatedTemperature,
+                equilibrium.temperatureKelvin,
                 configuration.spaceBackgroundTemperatureKelvin
             );
             state.outgoingLongwaveFluxWattsPerSquareMeter[cellIndex] = cellOutgoingFlux;
@@ -218,11 +235,20 @@ void executeSingleContinuumSubstep(
 
         state.depthRateMetersPerSecond[cellIndex] = depthRate;
         state.temperatureRateKelvinPerSecond[cellIndex] =
-            (updatedTemperature - state.temperatureKelvin[cellIndex]) / substepDeltaSeconds;
+            (equilibrium.temperatureKelvin - state.temperatureKelvin[cellIndex]) / substepDeltaSeconds;
 
         state.fluidDepthMeters[cellIndex] = updatedDepth;
-        state.depthTemperatureProduct[cellIndex] = updatedDepthTemperature;
-        state.temperatureKelvin[cellIndex] = updatedTemperature;
+        state.depthTemperatureProduct[cellIndex] = updatedDepthEnthalpy;
+        state.temperatureKelvin[cellIndex] = equilibrium.temperatureKelvin;
+        state.solidFraction[cellIndex] = equilibrium.solidFraction;
+        state.cellMaterialIdentifiers[cellIndex] = equilibrium.effectiveMaterialIdentifier;
+
+        if (equilibrium.isRheologicallyLocked) {
+            state.momentumComponentX[cellIndex] = 0.0;
+            state.momentumComponentY[cellIndex] = 0.0;
+            state.momentumComponentZ[cellIndex] = 0.0;
+            continue;
+        }
 
         double updatedMomentumX = state.momentumComponentX[cellIndex] +
                                   substepDeltaSeconds * momentumFluxX[cellIndex] * inverseArea;
@@ -240,9 +266,12 @@ void executeSingleContinuumSubstep(
         updatedMomentumY -= radialComponent * unitNormal.coordinateY;
         updatedMomentumZ -= radialComponent * unitNormal.coordinateZ;
 
-        // Material-driven rheology: Newtonian water, VFT silicate melt, or Coulomb granular friction.
-        const double viscosityPascalSeconds =
-            material::computeDynamicViscosityPascalSeconds(state.primaryFluidMaterial, updatedTemperature);
+        // Material-driven rheology: Newtonian, VFT + Roscoe crystal suspension, or Coulomb granular friction.
+        const double viscosityPascalSeconds = material::computeSuspensionDynamicViscosityPascalSeconds(
+            state.primaryFluidMaterial,
+            equilibrium.temperatureKelvin,
+            equilibrium.solidFraction
+        );
         const double kinematicViscosity = viscosityPascalSeconds * inverseReferenceDensity;
         const double inverseUpdatedDepth = 1.0 / updatedDepth;
         const double flowSpeed = std::sqrt(
@@ -325,66 +354,6 @@ PlanetStepMetrics advancePlanetContinuum(
     metrics.substepBudgetExhausted = (metrics.remainingDeltaSeconds > 0.0);
     state.lastCourantFriedrichsLewyNumber = metrics.maximumCourantNumber;
     return metrics;
-}
-
-void advancePlanetRadiativeJump(
-    const sphere::VoronoiSphereGrid& grid,
-    const PlanetConfiguration& configuration,
-    PlanetState& state,
-    double jumpDurationSeconds
-) noexcept {
-    if (jumpDurationSeconds <= 0.0 || grid.totalCellCount == 0U) {
-        return;
-    }
-
-    const material::MaterialProperties materialProperties =
-        material::getMaterialProperties(state.primaryFluidMaterial);
-    const double volumetricHeatCapacity =
-        materialProperties.referenceDensityKilogramsPerCubicMeter *
-        materialProperties.specificHeatCapacityJoulesPerKilogramKelvin;
-    const bool applyRadiativeCooling =
-        configuration.enableRadiativeCoolingToSpace && (materialProperties.thermalEmissivity > 0.0);
-
-    double jumpRadiatedEnergyJoules = 0.0;
-    double instantaneousPowerWatts = 0.0;
-    for (std::uint32_t cellIndex = 0U; cellIndex < grid.totalCellCount; ++cellIndex) {
-        const double depth = std::max(state.fluidDepthMeters[cellIndex], kMinimumSafeDepthMeters);
-        const double previousDepthTemperature = state.depthTemperatureProduct[cellIndex];
-        const double previousTemperature = previousDepthTemperature / depth;
-        const double cellArea = grid.cellAreasSquareMeters[cellIndex];
-
-        if (applyRadiativeCooling) {
-            const double updatedTemperature = material::advanceTemperatureRadiativeCooling(
-                previousTemperature,
-                materialProperties.thermalEmissivity,
-                volumetricHeatCapacity,
-                depth,
-                configuration.spaceBackgroundTemperatureKelvin,
-                jumpDurationSeconds
-            );
-            const double updatedDepthTemperature = depth * updatedTemperature;
-            const double radiatedDepthTemperature = previousDepthTemperature - updatedDepthTemperature;
-
-            state.temperatureKelvin[cellIndex] = updatedTemperature;
-            state.depthTemperatureProduct[cellIndex] = updatedDepthTemperature;
-            state.temperatureRateKelvinPerSecond[cellIndex] = (updatedTemperature - previousTemperature) / jumpDurationSeconds;
-            state.cumulativeRadiatedDepthTemperature[cellIndex] += radiatedDepthTemperature;
-            jumpRadiatedEnergyJoules += radiatedDepthTemperature * cellArea * volumetricHeatCapacity;
-
-            const double cellOutgoingFlux = material::computeRadiativeHeatFluxWattsPerSquareMeter(
-                materialProperties.thermalEmissivity,
-                updatedTemperature,
-                configuration.spaceBackgroundTemperatureKelvin
-            );
-            state.outgoingLongwaveFluxWattsPerSquareMeter[cellIndex] = cellOutgoingFlux;
-            instantaneousPowerWatts += cellArea * cellOutgoingFlux;
-        }
-    }
-
-    state.cumulativeRadiatedEnergyJoules += jumpRadiatedEnergyJoules;
-    state.lastInstantaneousRadiatedPowerWatts = instantaneousPowerWatts;
-    state.elapsedTimeSeconds += jumpDurationSeconds;
-    state.completedStepCount += 1ULL;
 }
 
 } // namespace derivean::simulation::planet

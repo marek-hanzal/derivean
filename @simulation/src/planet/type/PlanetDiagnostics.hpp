@@ -24,6 +24,7 @@ struct PlanetDiagnostics {
     double minimumTemperatureKelvin = 0.0;
     double meanTemperatureKelvin = 0.0;
     double maximumTemperatureKelvin = 0.0;
+    double meanSolidFraction = 0.0;
 
     double maximumFlowSpeedMetersPerSecond = 0.0;
     double courantFriedrichsLewyNumber = 0.0;

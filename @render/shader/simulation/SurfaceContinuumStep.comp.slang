@@ -1,10 +1,4 @@
-struct GpuMaterialParameters {
-    float4 densityAndThermodynamics;
-    float4 rheologyParameters;
-    float4 dragAndTemperatureBounds;
-    float4 opticalSurfaceAndEmission;
-    float4 heatCapacityAndConductivity;
-};
+#include "simulation/PhaseEquilibriumCommon.slang"
 
 struct SurfaceCellState {
     float4 depthMomentumTemperature; // x = fluidDepth, y = momentumEast, z = momentumNorth, w = temperatureKelvin
@@ -51,12 +45,20 @@ float4 computeInterfaceFlux(
     const float halfGravity = 0.5 * gravity;
     const float leftDepth = max(leftState.depthMomentumTemperature.x, 1.0e-3);
     const float rightDepth = max(rightState.depthMomentumTemperature.x, 1.0e-3);
-    const float leftBedrock = leftState.substrateAndMaterial.x;
-    const float rightBedrock = rightState.substrateAndMaterial.x;
+    const float leftMobileDepth = leftDepth * computeMobileLiquidFraction(leftState.enthalpyAndRates.w);
+    const float rightMobileDepth = rightDepth * computeMobileLiquidFraction(rightState.enthalpyAndRates.w);
+    if (leftMobileDepth <= 0.0 && rightMobileDepth <= 0.0) {
+        leftPressureOut = 0.0;
+        rightPressureOut = 0.0;
+        return float4(0.0, 0.0, 0.0, 0.0);
+    }
 
-    const float interfaceBedrock = max(leftBedrock, rightBedrock);
-    const float leftReconstructedDepth = max(0.0, leftDepth + leftBedrock - interfaceBedrock);
-    const float rightReconstructedDepth = max(0.0, rightDepth + rightBedrock - interfaceBedrock);
+    const float leftEffectiveBedrock = leftState.substrateAndMaterial.x + (leftDepth - leftMobileDepth);
+    const float rightEffectiveBedrock = rightState.substrateAndMaterial.x + (rightDepth - rightMobileDepth);
+
+    const float interfaceBedrock = max(leftEffectiveBedrock, rightEffectiveBedrock);
+    const float leftReconstructedDepth = max(0.0, leftMobileDepth + leftEffectiveBedrock - interfaceBedrock);
+    const float rightReconstructedDepth = max(0.0, rightMobileDepth + rightEffectiveBedrock - interfaceBedrock);
 
     const float leftVelocityNormal =
         (interfaceAlongEast ? leftState.depthMomentumTemperature.y : leftState.depthMomentumTemperature.z) / leftDepth;
@@ -77,8 +79,10 @@ float4 computeInterfaceFlux(
     const float depthFlux = 0.5 * (leftFlux + rightFlux) - 0.5 * waveSpeed * (rightReconstructedDepth - leftReconstructedDepth);
 
     const bool flowPositive = (depthFlux >= 0.0);
-    const float upwindTemperature = flowPositive ? leftState.depthMomentumTemperature.w : rightState.depthMomentumTemperature.w;
-    const float enthalpyFlux = depthFlux * upwindTemperature;
+    const float upwindSpecificEnthalpy = flowPositive
+        ? (leftState.enthalpyAndRates.x / leftDepth)
+        : (rightState.enthalpyAndRates.x / rightDepth);
+    const float enthalpyFlux = depthFlux * upwindSpecificEnthalpy;
 
     leftPressureOut = halfGravity * leftReconstructedDepth * leftReconstructedDepth;
     rightPressureOut = halfGravity * rightReconstructedDepth * rightReconstructedDepth;
@@ -88,26 +92,6 @@ float4 computeInterfaceFlux(
     const float tangentMomentumFlux = depthFlux * (flowPositive ? leftVelocityTangent : rightVelocityTangent);
 
     return float4(depthFlux, normalMomentumFlux, tangentMomentumFlux, enthalpyFlux);
-}
-
-float evaluateDynamicViscosityPascalSeconds(GpuMaterialParameters material, float temperatureKelvin) {
-    const uint rheologyModel = uint(material.rheologyParameters.x + 0.5);
-    if (rheologyModel == 1u) {
-        const float clampedTemperature = max(temperatureKelvin, material.rheologyParameters.w + 120.0);
-        const float log10Viscosity = clamp(
-            material.rheologyParameters.y + material.rheologyParameters.z / (clampedTemperature - material.rheologyParameters.w),
-            -3.0,
-            12.0
-        );
-        return exp(log10Viscosity * 2.302585093);
-    }
-    if (rheologyModel == 0u) {
-        return max(material.rheologyParameters.y, 1.0e-6);
-    }
-    if (rheologyModel == 2u) {
-        return max(material.rheologyParameters.y, 0.1);
-    }
-    return 1.0e12;
 }
 
 [shader("compute")]
@@ -133,8 +117,9 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
     const SurfaceCellState northNeighbor = surfaceStatesInput[computeCellFlatIndex(domainIndex, eastIndex, northIndex + 1u)];
     const SurfaceCellState southNeighbor = surfaceStatesInput[computeCellFlatIndex(domainIndex, eastIndex, northIndex + 511u)];
 
-    const uint materialIndex = min(uint(centerState.substrateAndMaterial.y + 0.5), 127u);
-    const GpuMaterialParameters material = materialTable[materialIndex];
+    const uint currentMaterialIndex = min(uint(centerState.substrateAndMaterial.y + 0.5), 127u);
+    const uint thermoMaterialIndex = resolveThermodynamicMaterialIndex(currentMaterialIndex, materialTable);
+    const GpuMaterialParameters material = materialTable[thermoMaterialIndex];
 
     float eastLeftPressure, eastRightPressure;
     float westLeftPressure, westRightPressure;
@@ -155,44 +140,69 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
     const float minimumDepth = max(1.0e-3, referenceDepthMeters * 0.15);
     const float updatedDepth = max(minimumDepth, centerState.depthMomentumTemperature.x + stepSeconds * depthRate);
     const float updatedEnthalpy = centerState.enthalpyAndRates.x + stepSeconds * enthalpyRate;
-    const float rawUpdatedTemperature = updatedEnthalpy / updatedDepth;
-    const float updatedTemperature = clamp(
-        rawUpdatedTemperature,
+    const float rawSpecificEnthalpy = updatedEnthalpy / updatedDepth;
+    const float maximumSpecificEnthalpy = computeMaximumSpecificEnthalpyEquivalentKelvin(material);
+    const float clampedSpecificEnthalpy = clamp(
+        rawSpecificEnthalpy,
         material.dragAndTemperatureBounds.z,
-        material.dragAndTemperatureBounds.w
+        maximumSpecificEnthalpy
     );
     const float conservedEnthalpy =
-        (updatedTemperature == rawUpdatedTemperature) ? updatedEnthalpy : (updatedDepth * updatedTemperature);
+        (clampedSpecificEnthalpy == rawSpecificEnthalpy) ? updatedEnthalpy : (updatedDepth * clampedSpecificEnthalpy);
+
+    // Mandatory Equilibration pass: derive true T, solidFraction, and material phase from conserved enthalpy.
+    float updatedTemperature = clampedSpecificEnthalpy;
+    float updatedSolidFraction = 0.0;
+    uint updatedMaterialIndex = currentMaterialIndex;
+    bool isRheologicallyLocked = false;
+    equilibratePhaseFromEnthalpy(
+        clampedSpecificEnthalpy,
+        material,
+        currentMaterialIndex,
+        updatedTemperature,
+        updatedSolidFraction,
+        updatedMaterialIndex,
+        isRheologicallyLocked
+    );
     const float temperatureRate = (updatedTemperature - centerState.depthMomentumTemperature.w) / max(stepSeconds, 1.0e-5);
 
-    float updatedMomentumEast = centerState.depthMomentumTemperature.y + stepSeconds * momentumEastRate;
-    float updatedMomentumNorth = centerState.depthMomentumTemperature.z + stepSeconds * momentumNorthRate;
+    float updatedMomentumEast = 0.0;
+    float updatedMomentumNorth = 0.0;
+    if (!isRheologicallyLocked) {
+        updatedMomentumEast = centerState.depthMomentumTemperature.y + stepSeconds * momentumEastRate;
+        updatedMomentumNorth = centerState.depthMomentumTemperature.z + stepSeconds * momentumNorthRate;
 
-    const float viscosity = evaluateDynamicViscosityPascalSeconds(material, updatedTemperature);
-    const float kinematicViscosity = viscosity * material.densityAndThermodynamics.y;
-    const float inverseDepth = 1.0 / updatedDepth;
-    const float flowSpeed = sqrt(updatedMomentumEast * updatedMomentumEast + updatedMomentumNorth * updatedMomentumNorth) * inverseDepth;
-    const float dragCoefficient = max(uniforms.physicsParameters.y, material.dragAndTemperatureBounds.x);
-    const float molecularDrag = 3.0 * kinematicViscosity * inverseDepth * inverseDepth;
-    const float turbulentDrag = dragCoefficient * flowSpeed * inverseDepth;
-    const float dampingScale = 1.0 / (1.0 + stepSeconds * (molecularDrag + turbulentDrag));
+        const float viscosity = evaluateSuspensionViscosityPascalSeconds(material, updatedTemperature, updatedSolidFraction);
+        const float kinematicViscosity = viscosity * material.densityAndThermodynamics.y;
+        const float inverseDepth = 1.0 / updatedDepth;
+        const float flowSpeed = sqrt(updatedMomentumEast * updatedMomentumEast + updatedMomentumNorth * updatedMomentumNorth) * inverseDepth;
+        const float dragCoefficient = max(uniforms.physicsParameters.y, material.dragAndTemperatureBounds.x);
+        const float molecularDrag = 3.0 * kinematicViscosity * inverseDepth * inverseDepth;
+        const float turbulentDrag = dragCoefficient * flowSpeed * inverseDepth;
+        const float dampingScale = 1.0 / (1.0 + stepSeconds * (molecularDrag + turbulentDrag));
 
-    updatedMomentumEast *= dampingScale;
-    updatedMomentumNorth *= dampingScale;
+        updatedMomentumEast *= dampingScale;
+        updatedMomentumNorth *= dampingScale;
 
-    // Savage & Hutter (1989) Coulomb basal friction for granular materials (sand, snow, avalanches).
-    const float coulombTangent = material.dragAndTemperatureBounds.y;
-    if (coulombTangent > 0.0 && flowSpeed > 0.0) {
-        const float dampedSpeed = flowSpeed * dampingScale;
-        const float coulombDeceleration = coulombTangent * gravity * stepSeconds;
-        const float granularScale = (dampedSpeed <= coulombDeceleration) ? 0.0 : ((dampedSpeed - coulombDeceleration) / dampedSpeed);
-        updatedMomentumEast *= granularScale;
-        updatedMomentumNorth *= granularScale;
+        // Savage & Hutter (1989) Coulomb basal friction for granular materials (sand, snow, avalanches).
+        const float coulombTangent = material.dragAndTemperatureBounds.y;
+        if (coulombTangent > 0.0 && flowSpeed > 0.0) {
+            const float dampedSpeed = flowSpeed * dampingScale;
+            const float coulombDeceleration = coulombTangent * gravity * stepSeconds;
+            const float granularScale = (dampedSpeed <= coulombDeceleration) ? 0.0 : ((dampedSpeed - coulombDeceleration) / dampedSpeed);
+            updatedMomentumEast *= granularScale;
+            updatedMomentumNorth *= granularScale;
+        }
     }
 
     SurfaceCellState outputState;
     outputState.depthMomentumTemperature = float4(updatedDepth, updatedMomentumEast, updatedMomentumNorth, updatedTemperature);
-    outputState.enthalpyAndRates = float4(conservedEnthalpy, depthRate, temperatureRate, centerState.enthalpyAndRates.w);
-    outputState.substrateAndMaterial = centerState.substrateAndMaterial;
+    outputState.enthalpyAndRates = float4(conservedEnthalpy, depthRate, temperatureRate, updatedSolidFraction);
+    outputState.substrateAndMaterial = float4(
+        centerState.substrateAndMaterial.x,
+        float(updatedMaterialIndex),
+        centerState.substrateAndMaterial.z,
+        centerState.substrateAndMaterial.w
+    );
     surfaceStatesOutput[centerIndex] = outputState;
 }

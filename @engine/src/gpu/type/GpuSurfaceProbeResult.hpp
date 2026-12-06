@@ -19,10 +19,10 @@ struct GpuSurfaceProbeResult {
     float playerFootSurfaceHeightMeters = 0.0f;
     float hitDomainIndex = 0.0f;
 
-    float minimumDepthMeters = 0.0f;
-    float maximumDepthMeters = 0.0f;
-    float minimumTemperatureKelvin = 0.0f;
-    float maximumTemperatureKelvin = 0.0f;
+    float bedrockElevationMeters = 0.0f;
+    float gpuMaterialIndex = 83.0f;
+    float solidFraction = 0.0f;
+    float poreMoistureFraction = 0.0f;
 };
 
 } // namespace derivean::engine::gpu

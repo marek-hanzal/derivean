@@ -1,6 +1,7 @@
 #include "planet/fn/InspectPlanetState.hpp"
 
 #include "material/fn/MaterialCatalog.hpp"
+#include "material/fn/PhaseEquilibrium.hpp"
 #include "math/fn/Vector3DoubleOperations.hpp"
 #include "sphere/fn/BuildVoronoiSphereGrid.hpp"
 
@@ -33,7 +34,9 @@ PlanetDiagnostics computePlanetDiagnostics(
     const double referenceDepth = configuration.referenceFluidDepthMeters;
 
     double totalVolumeCubicMeters = 0.0;
+    double totalDepthEnthalpyVolume = 0.0;
     double totalDepthTemperatureVolume = 0.0;
+    double totalDepthSolidFractionVolume = 0.0;
     double totalPotentialEnergyJoules = 0.0;
     double totalKineticEnergyJoules = 0.0;
 
@@ -42,6 +45,8 @@ PlanetDiagnostics computePlanetDiagnostics(
         const double depth = state.fluidDepthMeters[cellIndex];
         const double bedrock = state.bedrockElevationMeters[cellIndex];
         const double temperature = state.temperatureKelvin[cellIndex];
+        const double cellSolidFraction =
+            (cellIndex < state.solidFraction.size()) ? state.solidFraction[cellIndex] : 0.0;
         const double inverseDepth = 1.0 / std::max(depth, 1.0e-6);
 
         const double velocityX = state.momentumComponentX[cellIndex] * inverseDepth;
@@ -52,7 +57,9 @@ PlanetDiagnostics computePlanetDiagnostics(
 
         const double surfaceAnomaly = (bedrock + depth) - referenceDepth;
         totalVolumeCubicMeters += cellArea * depth;
-        totalDepthTemperatureVolume += cellArea * state.depthTemperatureProduct[cellIndex];
+        totalDepthEnthalpyVolume += cellArea * state.depthTemperatureProduct[cellIndex];
+        totalDepthTemperatureVolume += cellArea * depth * temperature;
+        totalDepthSolidFractionVolume += cellArea * depth * cellSolidFraction;
         totalPotentialEnergyJoules += 0.5 * referenceDensity * gravity * cellArea * surfaceAnomaly * surfaceAnomaly;
         totalKineticEnergyJoules += 0.5 * referenceDensity * cellArea * depth * flowSpeedSquared;
 
@@ -64,7 +71,7 @@ PlanetDiagnostics computePlanetDiagnostics(
     }
 
     diagnostics.totalFluidMassKilograms = totalVolumeCubicMeters * referenceDensity;
-    diagnostics.totalThermalEnergyJoules = totalDepthTemperatureVolume * referenceDensity * specificHeat;
+    diagnostics.totalThermalEnergyJoules = totalDepthEnthalpyVolume * referenceDensity * specificHeat;
     diagnostics.totalRadiatedEnergyJoules = state.cumulativeRadiatedEnergyJoules;
     diagnostics.instantaneousRadiatedPowerWatts = state.lastInstantaneousRadiatedPowerWatts;
     diagnostics.totalMechanicalEnergyJoules = totalPotentialEnergyJoules + totalKineticEnergyJoules;
@@ -86,6 +93,7 @@ PlanetDiagnostics computePlanetDiagnostics(
 
     diagnostics.meanDepthMeters = totalVolumeCubicMeters / grid.totalSurfaceAreaSquareMeters;
     diagnostics.meanTemperatureKelvin = totalDepthTemperatureVolume / std::max(totalVolumeCubicMeters, 1.0e-9);
+    diagnostics.meanSolidFraction = totalDepthSolidFractionVolume / std::max(totalVolumeCubicMeters, 1.0e-9);
     return diagnostics;
 }
 
@@ -111,10 +119,17 @@ PlanetCellSample samplePlanetCellByIndex(
         state.momentumComponentZ[clampedIndex] * inverseDepth,
     };
 
+    const double cellSolidFraction =
+        (clampedIndex < state.solidFraction.size()) ? state.solidFraction[clampedIndex] : 0.0;
+    const material::MaterialIdentifier cellMaterial =
+        (clampedIndex < state.cellMaterialIdentifiers.size())
+            ? state.cellMaterialIdentifiers[clampedIndex]
+            : state.primaryFluidMaterial;
+
     PlanetCellSample sample{};
     sample.cellIndex = clampedIndex;
     sample.polygonVertexCount = grid.cellPolygonVertexCounts[clampedIndex];
-    sample.materialIdentifier = state.primaryFluidMaterial;
+    sample.materialIdentifier = cellMaterial;
     sample.latitudeDegrees = geographic.latitudeDegrees;
     sample.longitudeDegrees = geographic.longitudeDegrees;
     sample.unitDirection = unitDirection;
@@ -123,13 +138,15 @@ PlanetCellSample samplePlanetCellByIndex(
     sample.bedrockElevationMeters = bedrock;
     sample.surfaceElevationOffsetMeters = (bedrock + depth) - configuration.referenceFluidDepthMeters;
     sample.temperatureKelvin = temperature;
+    sample.solidFraction = cellSolidFraction;
     sample.densityKilogramsPerCubicMeter = material::computeMaterialDensityKilogramsPerCubicMeter(
-        state.primaryFluidMaterial,
+        cellMaterial,
         temperature
     );
-    sample.viscosityPascalSeconds = material::computeDynamicViscosityPascalSeconds(
+    sample.viscosityPascalSeconds = material::computeSuspensionDynamicViscosityPascalSeconds(
         state.primaryFluidMaterial,
-        temperature
+        temperature,
+        cellSolidFraction
     );
     sample.flowSpeedMetersPerSecond = math::computeVectorLength(velocityVector);
     sample.flowEastMetersPerSecond = math::computeDotProduct(velocityVector, grid.cellEastTangents[clampedIndex]);

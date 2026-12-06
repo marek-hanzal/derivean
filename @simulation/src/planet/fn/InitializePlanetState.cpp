@@ -1,12 +1,15 @@
 #include "planet/fn/InitializePlanetState.hpp"
 
 #include "material/fn/MaterialCatalog.hpp"
+#include "material/fn/PhaseEquilibrium.hpp"
 #include "material/fn/RadiativeTransfer.hpp"
 #include "math/fn/DeterministicHash.hpp"
 #include "math/fn/Vector3DoubleOperations.hpp"
+#include "pipeline/fn/CompileSimulationGraph.hpp"
 
 #include <algorithm>
 #include <array>
+#include <cassert>
 #include <cmath>
 #include <numbers>
 
@@ -53,6 +56,13 @@ PlanetState initializePlanetState(
     const sphere::VoronoiSphereGrid& grid,
     const PlanetConfiguration& configuration
 ) {
+    // Validate the canonical planet step and radiative-jump Pass DAG invariants on startup.
+    const auto planetStepGraph = pipeline::buildCanonicalPlanetStepGraph();
+    const auto radiativeJumpGraph = pipeline::buildCanonicalRadiativeJumpGraph();
+    assert(planetStepGraph.isValid && radiativeJumpGraph.isValid);
+    (void)planetStepGraph;
+    (void)radiativeJumpGraph;
+
     PlanetState state{};
     const std::uint32_t totalCellCount = grid.totalCellCount;
     state.primaryFluidMaterial = configuration.primaryFluidMaterial;
@@ -64,6 +74,8 @@ PlanetState initializePlanetState(
     state.momentumComponentZ.resize(totalCellCount, 0.0);
     state.depthTemperatureProduct.resize(totalCellCount, 0.0);
     state.temperatureKelvin.resize(totalCellCount, configuration.initialMeanTemperatureKelvin);
+    state.solidFraction.resize(totalCellCount, 0.0);
+    state.cellMaterialIdentifiers.resize(totalCellCount, configuration.primaryFluidMaterial);
     state.depthRateMetersPerSecond.resize(totalCellCount, 0.0);
     state.temperatureRateKelvinPerSecond.resize(totalCellCount, 0.0);
     state.outgoingLongwaveFluxWattsPerSquareMeter.resize(totalCellCount, 0.0);
@@ -123,15 +135,22 @@ PlanetState initializePlanetState(
             configuration.maximumTemperatureKelvin
         );
 
+        const double specificEnthalpyEquivalentKelvin =
+            material::computeSpecificEnthalpyEquivalentKelvin(temperatureKelvin, configuration.primaryFluidMaterial);
+        const material::PhaseEquilibriumState equilibrium =
+            material::equilibratePhaseFromEnthalpy(specificEnthalpyEquivalentKelvin, configuration.primaryFluidMaterial);
+
         state.fluidDepthMeters[cellIndex] = depthMeters;
-        state.temperatureKelvin[cellIndex] = temperatureKelvin;
-        state.depthTemperatureProduct[cellIndex] = depthMeters * temperatureKelvin;
+        state.depthTemperatureProduct[cellIndex] = depthMeters * specificEnthalpyEquivalentKelvin;
+        state.temperatureKelvin[cellIndex] = equilibrium.temperatureKelvin;
+        state.solidFraction[cellIndex] = equilibrium.solidFraction;
+        state.cellMaterialIdentifiers[cellIndex] = equilibrium.effectiveMaterialIdentifier;
 
         const double cellArea = grid.cellAreasSquareMeters[cellIndex];
         const double cellOutgoingFlux = configuration.enableRadiativeCoolingToSpace
             ? material::computeRadiativeHeatFluxWattsPerSquareMeter(
                   materialProperties.thermalEmissivity,
-                  temperatureKelvin,
+                  equilibrium.temperatureKelvin,
                   configuration.spaceBackgroundTemperatureKelvin
               )
             : 0.0;
@@ -139,7 +158,7 @@ PlanetState initializePlanetState(
         initialRadiatedPowerWatts += cellArea * cellOutgoingFlux;
 
         totalVolumeCubicMeters += cellArea * depthMeters;
-        totalDepthTemperatureVolume += cellArea * depthMeters * temperatureKelvin;
+        totalDepthTemperatureVolume += cellArea * depthMeters * specificEnthalpyEquivalentKelvin;
     }
 
     state.lastInstantaneousRadiatedPowerWatts = initialRadiatedPowerWatts;

@@ -1,6 +1,9 @@
+// Cohesive GPU surface compute pass dispatchers: substepped physics, two-way coupling, reflux, shift, cooling, and probe (381 lines).
 #include "simulation/fn/SurfaceComputeDispatch.hpp"
 
 #include "gpu/constant/GpuSurfaceDomainConstants.hpp"
+#include "material/fn/PhaseEquilibrium.hpp"
+#include "material/type/MaterialIdentifier.hpp"
 #include "simulation/type/RadiativeJumpUniforms.hpp"
 #include "simulation/type/SurfaceCouplingRefluxUniforms.hpp"
 #include "simulation/type/SurfaceCouplingUniforms.hpp"
@@ -135,14 +138,20 @@ void dispatchSurfacePhysicsSubsteps(
         return;
     }
 
+    // Domain 1 (dx = 1.0 m, h = 16 m, c = 12.53 m/s) requires dt <= 0.024 s for 2D explicit Rusanov CFL <= 0.30.
+    // Subdivide coarse passes whenever frame delta exceeds 0.024 s (e.g. <= 40 FPS), keeping 60 FPS single-pass.
+    const std::uint32_t coarseSubstepCount =
+        std::clamp(static_cast<std::uint32_t>(std::ceil(stepDeltaSeconds / 0.024)), 1U, 4U);
+    const double perCoarseDeltaSeconds = stepDeltaSeconds / static_cast<double>(coarseSubstepCount);
+
     std::uint32_t domainZeroSubsteps =
-        std::clamp(static_cast<std::uint32_t>(std::ceil(stepDeltaSeconds / 0.0048)), 1U, 11U);
+        std::clamp(static_cast<std::uint32_t>(std::ceil(perCoarseDeltaSeconds / 0.0048)), 1U, 11U);
     if ((domainZeroSubsteps & 1U) == 0U) {
         domainZeroSubsteps += 1U;
     }
     const float domainZeroDeltaSeconds =
-        static_cast<float>(stepDeltaSeconds / static_cast<double>(domainZeroSubsteps));
-    const float coarseDomainDeltaSeconds = static_cast<float>(stepDeltaSeconds);
+        static_cast<float>(perCoarseDeltaSeconds / static_cast<double>(domainZeroSubsteps));
+    const float coarseDomainDeltaSeconds = static_cast<float>(perCoarseDeltaSeconds);
 
     SurfaceStepUniforms stepUniforms{};
     stepUniforms.domainSpacingsMeters = glm::vec4{
@@ -170,22 +179,24 @@ void dispatchSurfacePhysicsSubsteps(
         0.0f,
     };
 
-    for (std::uint32_t substepIndex = 0U; substepIndex < domainZeroSubsteps; ++substepIndex) {
-        const std::uint32_t nextSurfaceIndex = 1U - resources.activeSurfaceBufferIndex;
-        const std::uint32_t dispatchDomainCount =
-            (substepIndex == 0U) ? engine::gpu::gpuSurfaceDomainCount : 1U;
-        SDL_GPUStorageBufferReadWriteBinding outputBinding{resources.surfaceCellStateBuffers[nextSurfaceIndex], false};
-        SDL_GPUComputePass* stepPass = SDL_BeginGPUComputePass(commandBuffer, nullptr, 0U, &outputBinding, 1U);
-        SDL_BindGPUComputePipeline(stepPass, resources.surfaceFluidStepPipeline);
-        SDL_GPUBuffer* readOnlyBuffers[2] = {
-            resources.surfaceCellStateBuffers[resources.activeSurfaceBufferIndex],
-            resources.materialTableBuffer,
-        };
-        SDL_BindGPUComputeStorageBuffers(stepPass, 0U, readOnlyBuffers, 2U);
-        SDL_PushGPUComputeUniformData(commandBuffer, 0U, &stepUniforms, sizeof(stepUniforms));
-        SDL_DispatchGPUCompute(stepPass, 64U, 64U, dispatchDomainCount);
-        SDL_EndGPUComputePass(stepPass);
-        resources.activeSurfaceBufferIndex = nextSurfaceIndex;
+    for (std::uint32_t coarsePass = 0U; coarsePass < coarseSubstepCount; ++coarsePass) {
+        for (std::uint32_t substepIndex = 0U; substepIndex < domainZeroSubsteps; ++substepIndex) {
+            const std::uint32_t nextSurfaceIndex = 1U - resources.activeSurfaceBufferIndex;
+            const std::uint32_t dispatchDomainCount =
+                (substepIndex == 0U) ? engine::gpu::gpuSurfaceDomainCount : 1U;
+            SDL_GPUStorageBufferReadWriteBinding outputBinding{resources.surfaceCellStateBuffers[nextSurfaceIndex], false};
+            SDL_GPUComputePass* stepPass = SDL_BeginGPUComputePass(commandBuffer, nullptr, 0U, &outputBinding, 1U);
+            SDL_BindGPUComputePipeline(stepPass, resources.surfaceFluidStepPipeline);
+            SDL_GPUBuffer* readOnlyBuffers[2] = {
+                resources.surfaceCellStateBuffers[resources.activeSurfaceBufferIndex],
+                resources.materialTableBuffer,
+            };
+            SDL_BindGPUComputeStorageBuffers(stepPass, 0U, readOnlyBuffers, 2U);
+            SDL_PushGPUComputeUniformData(commandBuffer, 0U, &stepUniforms, sizeof(stepUniforms));
+            SDL_DispatchGPUCompute(stepPass, 64U, 64U, dispatchDomainCount);
+            SDL_EndGPUComputePass(stepPass);
+            resources.activeSurfaceBufferIndex = nextSurfaceIndex;
+        }
     }
 
     dispatchTwoWaySurfaceCoupling(commandBuffer, resources);
@@ -237,7 +248,31 @@ void dispatchSurfaceShift(
         return;
     }
 
-    shiftUniforms.planetFallbackState = planetFallbackState;
+    const std::uint32_t fallbackMaterialSlot = static_cast<std::uint32_t>(
+        std::clamp(std::lround(static_cast<double>(planetFallbackState.z)), 0L, 127L)
+    );
+    const auto fallbackMaterial = derivean::simulation::material::decodeGpuMaterialTableIndex(fallbackMaterialSlot);
+    const double fallbackSpecificEnthalpy = derivean::simulation::material::computeSpecificEnthalpyEquivalentKelvin(
+        static_cast<double>(planetFallbackState.y),
+        fallbackMaterial
+    );
+    const auto fallbackEquilibrium =
+        derivean::simulation::material::equilibratePhaseFromEnthalpy(fallbackSpecificEnthalpy, fallbackMaterial);
+
+    shiftUniforms.planetFallbackState = glm::vec4{
+        planetFallbackState.x,
+        static_cast<float>(fallbackEquilibrium.temperatureKelvin),
+        static_cast<float>(
+            derivean::simulation::material::computeGpuMaterialTableIndex(fallbackEquilibrium.effectiveMaterialIdentifier)
+        ),
+        planetFallbackState.w,
+    };
+    shiftUniforms.planetFallbackThermodynamics = glm::vec4{
+        static_cast<float>(fallbackSpecificEnthalpy),
+        static_cast<float>(fallbackEquilibrium.solidFraction),
+        0.0f,
+        0.0f,
+    };
     const std::uint32_t nextSurfaceIndex = 1U - resources.activeSurfaceBufferIndex;
     SDL_GPUStorageBufferReadWriteBinding outputBindings[2] = {
         SDL_GPUStorageBufferReadWriteBinding{resources.surfaceCellStateBuffers[nextSurfaceIndex], false},

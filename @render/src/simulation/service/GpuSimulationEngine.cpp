@@ -2,6 +2,7 @@
 
 #include "gpu/fn/BuildGpuInitialBuffers.hpp"
 #include "material/fn/MaterialCatalog.hpp"
+#include "pipeline/fn/CompileSimulationGraph.hpp"
 #include "planet/fn/InspectPlanetState.hpp"
 #include "simulation/fn/GpuResourceFactory.hpp"
 #include "simulation/fn/GpuTransferOperations.hpp"
@@ -23,6 +24,13 @@ bool GpuSimulationEngine::initialize(
     const device::GraphicsDevice& graphicsDevice,
     engine::world::SimulationWorldState& worldState
 ) {
+    // Validate canonical Pass DAG invariants (cycles + mandatory Equilibration) before creating GPU pipelines.
+    const auto planetGraph = derivean::simulation::pipeline::buildCanonicalPlanetStepGraph();
+    const auto jumpGraph = derivean::simulation::pipeline::buildCanonicalRadiativeJumpGraph();
+    const auto surfaceGraph = derivean::simulation::pipeline::buildCanonicalSurfaceStepGraph();
+    if (!planetGraph.isValid || !jumpGraph.isValid || !surfaceGraph.isValid) {
+        return false;
+    }
     if (!initializeGpuSimulationResources(graphicsDevice, worldState, resources_)) {
         return false;
     }

@@ -28,7 +28,7 @@ int main(int /*argumentCount*/, char** /*argumentValues*/) {
     }
 
     SDL_Window* mainWindow = SDL_CreateWindow(
-        "DeRivean - Slice 1: Radiative Cooling & Deep-Time Continuum",
+        "DeRivean - Slice 2: Phase Transitions, Latent Heat & Solidification",
         1440,
         900,
         SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY

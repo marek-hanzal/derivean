@@ -214,6 +214,8 @@ int main(int /*argumentCount*/, char** /*argumentValues*/) {
         application::test::verifyRadiativeCoolingAndDeepTimeJump(graphicsDevice);
     const bool asyncReadbackVerified =
         application::test::verifyAsyncPlanetReadbackSurvival(graphicsDevice);
+    const bool phaseTransitionVerified =
+        application::test::verifyPhaseTransitionAndSolidification77(graphicsDevice);
 
     // Measure deep-time radiative jump GPU latency across all 1,089,538 cells (planet + 4 surface domains).
     const auto jumpBenchStart = std::chrono::steady_clock::now();
@@ -236,6 +238,7 @@ int main(int /*argumentCount*/, char** /*argumentValues*/) {
         landingPersistenceVerified &&
         radiativeCoolingVerified &&
         asyncReadbackVerified &&
+        phaseTransitionVerified &&
         finalReport.inspectedVoxelColumn.hasValidHit &&
         finalReport.inspectedVoxelColumn.temperatureKelvin >= 1700.0 &&
         finalReport.inspectedVoxelColumn.temperatureKelvin <= 2700.0 &&
@@ -243,12 +246,13 @@ int main(int /*argumentCount*/, char** /*argumentValues*/) {
         std::abs(finalReport.planetDiagnostics.relativeEnergyBudgetDrift) < 1.0e-5;
 
     std::printf(
-        "[gpu-tests] OK=%s | couplingOverlap73=%s | landingPersistence72=%s | radiativeSlice1And76=%s | asyncReadback75=%s | gpuPlanetMassDrift=%+.2e | gpuBudgetDrift=%+.2e | gpuComputeMs=%.3f | gpuRenderMs=%.3f | gpuTotalMs=%.3f | gpuJumpMs=%.3f | planetCells=%u | surfaceCells=%u | pCores=%u | eCores=%u | probeHit=%s (%.2f K)\n",
+        "[gpu-tests] OK=%s | couplingOverlap73=%s | landingPersistence72=%s | radiativeSlice1And76=%s | asyncReadback75=%s | phaseTransition77=%s | gpuPlanetMassDrift=%+.2e | gpuBudgetDrift=%+.2e | gpuComputeMs=%.3f | gpuRenderMs=%.3f | gpuTotalMs=%.3f | gpuJumpMs=%.3f | planetCells=%u | surfaceCells=%u | pCores=%u | eCores=%u | probeHit=%s (%.2f K)\n",
         gpuTestsPassed ? "true" : "false",
         couplingContractVerified ? "PASS" : "FAIL",
         landingPersistenceVerified ? "PASS" : "FAIL",
         radiativeCoolingVerified ? "PASS" : "FAIL",
         asyncReadbackVerified ? "PASS" : "FAIL",
+        phaseTransitionVerified ? "PASS" : "FAIL",
         finalReport.planetDiagnostics.relativeMassDrift,
         finalReport.planetDiagnostics.relativeEnergyBudgetDrift,
         averageGpuComputeMilliseconds,

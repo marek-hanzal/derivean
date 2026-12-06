@@ -1,10 +1,4 @@
-struct GpuMaterialParameters {
-    float4 densityAndThermodynamics;
-    float4 rheologyParameters;
-    float4 dragAndTemperatureBounds;
-    float4 opticalSurfaceAndEmission;
-    float4 heatCapacityAndConductivity;
-};
+#include "simulation/PhaseEquilibriumCommon.slang"
 
 struct SurfaceCellState {
     float4 depthMomentumTemperature; // x = fluidDepth, y = momentumEast, z = momentumNorth, w = temperatureKelvin
@@ -114,8 +108,9 @@ void csMain(uint3 localThreadIdentifier : SV_GroupThreadID) {
         const uint flatIndex =
             uniforms.coarseDomainIndex * kCellsPerDomain + coarseCoordinate.y * kDomainDimension + coarseCoordinate.x;
         SurfaceCellState coarseState = surfaceStates[flatIndex];
-        const uint materialIndex = min(uint(coarseState.substrateAndMaterial.y + 0.5), 127u);
-        const GpuMaterialParameters material = materialTable[materialIndex];
+        const uint currentMaterialIndex = min(uint(coarseState.substrateAndMaterial.y + 0.5), 127u);
+        const uint thermoMaterialIndex = resolveThermodynamicMaterialIndex(currentMaterialIndex, materialTable);
+        const GpuMaterialParameters material = materialTable[thermoMaterialIndex];
 
         const float previousDepth = coarseState.depthMomentumTemperature.x;
         const float safePreviousDepth = max(previousDepth, 0.05);
@@ -125,22 +120,42 @@ void csMain(uint3 localThreadIdentifier : SV_GroupThreadID) {
 
         const float updatedDepth = max(minimumCoarseDepth, previousDepth + deltaDepthPerRingCell);
         const float rawUpdatedEnthalpy = previousEnthalpy + deltaEnthalpyPerRingCell;
-        const float rawUpdatedTemperature = rawUpdatedEnthalpy / updatedDepth;
-        const float updatedTemperature = clamp(
-            rawUpdatedTemperature,
+        const float rawSpecificEnthalpy = rawUpdatedEnthalpy / updatedDepth;
+        const float maximumSpecificEnthalpy = computeMaximumSpecificEnthalpyEquivalentKelvin(material);
+        const float clampedSpecificEnthalpy = clamp(
+            rawSpecificEnthalpy,
             material.dragAndTemperatureBounds.z,
-            material.dragAndTemperatureBounds.w
+            maximumSpecificEnthalpy
         );
         const float conservedEnthalpy =
-            (updatedTemperature == rawUpdatedTemperature) ? rawUpdatedEnthalpy : (updatedDepth * updatedTemperature);
+            (clampedSpecificEnthalpy == rawSpecificEnthalpy) ? rawUpdatedEnthalpy : (updatedDepth * clampedSpecificEnthalpy);
 
+        // Mandatory Equilibration pass after reflux enthalpy transfer.
+        float updatedTemperature = clampedSpecificEnthalpy;
+        float updatedSolidFraction = 0.0;
+        uint updatedMaterialIndex = currentMaterialIndex;
+        bool isRheologicallyLocked = false;
+        equilibratePhaseFromEnthalpy(
+            clampedSpecificEnthalpy,
+            material,
+            currentMaterialIndex,
+            updatedTemperature,
+            updatedSolidFraction,
+            updatedMaterialIndex,
+            isRheologicallyLocked
+        );
+
+        const float momentumEast = isRheologicallyLocked ? 0.0 : (updatedDepth * velocityEast);
+        const float momentumNorth = isRheologicallyLocked ? 0.0 : (updatedDepth * velocityNorth);
         coarseState.depthMomentumTemperature = float4(
             updatedDepth,
-            updatedDepth * velocityEast,
-            updatedDepth * velocityNorth,
+            momentumEast,
+            momentumNorth,
             updatedTemperature
         );
         coarseState.enthalpyAndRates.x = conservedEnthalpy;
+        coarseState.enthalpyAndRates.w = updatedSolidFraction;
+        coarseState.substrateAndMaterial.y = float(updatedMaterialIndex);
         surfaceStates[flatIndex] = coarseState;
 
         localCoarseDeltaVolume += (updatedDepth - previousDepth) * coarseCellArea;

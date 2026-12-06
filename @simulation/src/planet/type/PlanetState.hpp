@@ -28,6 +28,8 @@ struct PlanetState {
     std::vector<double> momentumComponentZ;
     std::vector<double> depthTemperatureProduct;
     std::vector<double> temperatureKelvin;
+    std::vector<double> solidFraction;
+    std::vector<material::MaterialIdentifier> cellMaterialIdentifiers;
 
     // Cached per-step tendencies and radiative fluxes for live diagnostics inspection.
     std::vector<double> depthRateMetersPerSecond;

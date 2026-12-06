@@ -111,6 +111,16 @@ void csMain(
                     weightSouthEast * sampleSouthEast.depthMomentumTemperature.w +
                     weightNorthWest * sampleNorthWest.depthMomentumTemperature.w +
                     weightNorthEast * sampleNorthEast.depthMomentumTemperature.w;
+                const float coarseSpecificEnthalpy =
+                    weightSouthWest * (sampleSouthWest.enthalpyAndRates.x / max(sampleSouthWest.depthMomentumTemperature.x, 0.05)) +
+                    weightSouthEast * (sampleSouthEast.enthalpyAndRates.x / max(sampleSouthEast.depthMomentumTemperature.x, 0.05)) +
+                    weightNorthWest * (sampleNorthWest.enthalpyAndRates.x / max(sampleNorthWest.depthMomentumTemperature.x, 0.05)) +
+                    weightNorthEast * (sampleNorthEast.enthalpyAndRates.x / max(sampleNorthEast.depthMomentumTemperature.x, 0.05));
+                const float coarseSolidFraction =
+                    weightSouthWest * sampleSouthWest.enthalpyAndRates.w +
+                    weightSouthEast * sampleSouthEast.enthalpyAndRates.w +
+                    weightNorthWest * sampleNorthWest.enthalpyAndRates.w +
+                    weightNorthEast * sampleNorthEast.enthalpyAndRates.w;
                 const float safeCoarseDepth = max(coarseDepthMeters, 0.5);
                 const float coarseVelocityEast =
                     (weightSouthWest * sampleSouthWest.depthMomentumTemperature.y +
@@ -138,9 +148,11 @@ void csMain(
                 const float safeFineDepth = max(previousDepthMeters, 0.05);
                 const float updatedDepthMeters = lerp(previousDepthMeters, targetFineDepthMeters, blendFactor);
                 const float updatedTemperatureKelvin = lerp(fineState.depthMomentumTemperature.w, coarseTemperatureKelvin, blendFactor);
+                const float updatedSpecificEnthalpy = lerp(previousEnthalpy / safeFineDepth, coarseSpecificEnthalpy, blendFactor);
+                const float updatedSolidFraction = lerp(fineState.enthalpyAndRates.w, coarseSolidFraction, blendFactor);
                 const float updatedVelocityEast = lerp(fineState.depthMomentumTemperature.y / safeFineDepth, coarseVelocityEast, blendFactor);
                 const float updatedVelocityNorth = lerp(fineState.depthMomentumTemperature.z / safeFineDepth, coarseVelocityNorth, blendFactor);
-                const float updatedEnthalpy = updatedDepthMeters * updatedTemperatureKelvin;
+                const float updatedEnthalpy = updatedDepthMeters * updatedSpecificEnthalpy;
 
                 fineState.depthMomentumTemperature = float4(
                     updatedDepthMeters,
@@ -149,6 +161,7 @@ void csMain(
                     updatedTemperatureKelvin
                 );
                 fineState.enthalpyAndRates.x = updatedEnthalpy;
+                fineState.enthalpyAndRates.w = updatedSolidFraction;
                 surfaceStates[fineFlatIndex] = fineState;
 
                 localDeltaVolumeCubicMeters = (updatedDepthMeters - previousDepthMeters) * cellArea;
@@ -164,6 +177,8 @@ void csMain(
 
             float anomalySumMeters = 0.0;
             float temperatureSumKelvin = 0.0;
+            float specificEnthalpySum = 0.0;
+            float solidFractionSum = 0.0;
             float velocityEastSum = 0.0;
             float velocityNorthSum = 0.0;
 
@@ -174,6 +189,8 @@ void csMain(
                     const float fineDepthMeters = max(fineSample.depthMomentumTemperature.x, 0.05);
                     anomalySumMeters += fineDepthMeters - uniforms.fineReferenceDepthMeters;
                     temperatureSumKelvin += fineSample.depthMomentumTemperature.w;
+                    specificEnthalpySum += fineSample.enthalpyAndRates.x / fineDepthMeters;
+                    solidFractionSum += fineSample.enthalpyAndRates.w;
                     velocityEastSum += fineSample.depthMomentumTemperature.y / fineDepthMeters;
                     velocityNorthSum += fineSample.depthMomentumTemperature.z / fineDepthMeters;
                 }
@@ -182,6 +199,8 @@ void csMain(
             const float inverseBlockCellCount = 1.0 / 64.0;
             const float meanAnomalyMeters = anomalySumMeters * inverseBlockCellCount;
             const float meanTemperatureKelvin = temperatureSumKelvin * inverseBlockCellCount;
+            const float meanSpecificEnthalpy = specificEnthalpySum * inverseBlockCellCount;
+            const float meanSolidFraction = solidFractionSum * inverseBlockCellCount;
             const float meanVelocityEast = velocityEastSum * inverseBlockCellCount;
             const float meanVelocityNorth = velocityNorthSum * inverseBlockCellCount;
 
@@ -198,11 +217,14 @@ void csMain(
             const float safeOldCoarseDepth = max(previousDepthMeters, 0.5);
             const float updatedCoarseDepth = lerp(previousDepthMeters, targetCoarseDepthMeters, restrictionBlend);
             const float updatedCoarseTemperature = lerp(coarseState.depthMomentumTemperature.w, meanTemperatureKelvin, restrictionBlend);
+            const float updatedCoarseSpecificEnthalpy =
+                lerp(previousEnthalpy / safeOldCoarseDepth, meanSpecificEnthalpy, restrictionBlend);
+            const float updatedCoarseSolidFraction = lerp(coarseState.enthalpyAndRates.w, meanSolidFraction, restrictionBlend);
             const float updatedCoarseVelocityEast =
                 lerp(coarseState.depthMomentumTemperature.y / safeOldCoarseDepth, meanVelocityEast, restrictionBlend);
             const float updatedCoarseVelocityNorth =
                 lerp(coarseState.depthMomentumTemperature.z / safeOldCoarseDepth, meanVelocityNorth, restrictionBlend);
-            const float updatedCoarseEnthalpy = updatedCoarseDepth * updatedCoarseTemperature;
+            const float updatedCoarseEnthalpy = updatedCoarseDepth * updatedCoarseSpecificEnthalpy;
 
             coarseState.depthMomentumTemperature = float4(
                 updatedCoarseDepth,
@@ -211,6 +233,7 @@ void csMain(
                 updatedCoarseTemperature
             );
             coarseState.enthalpyAndRates.x = updatedCoarseEnthalpy;
+            coarseState.enthalpyAndRates.w = updatedCoarseSolidFraction;
             surfaceStates[coarseFlatIndex] = coarseState;
 
             localDeltaVolumeCubicMeters = (updatedCoarseDepth - previousDepthMeters) * cellArea;

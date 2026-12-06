@@ -1,12 +1,4 @@
-#include "simulation/RadiativeTransferCommon.slang"
-
-struct GpuMaterialParameters {
-    float4 densityAndThermodynamics;
-    float4 rheologyParameters;
-    float4 dragAndTemperatureBounds;
-    float4 opticalSurfaceAndEmission;
-    float4 heatCapacityAndConductivity;
-};
+#include "simulation/PhaseEquilibriumCommon.slang"
 
 struct PlanetCellState {
     float4 depthAndMomentum;
@@ -41,18 +33,19 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
     }
 
     PlanetCellState cellState = planetCellStates[cellIndex];
-    const uint materialIndex = min(uint(cellState.substrateAndMaterial.z + 0.5), 127u);
-    const GpuMaterialParameters material = materialTable[materialIndex];
+    const uint currentMaterialIndex = min(uint(cellState.substrateAndMaterial.z + 0.5), 127u);
+    const uint thermoMaterialIndex = resolveThermodynamicMaterialIndex(currentMaterialIndex, materialTable);
+    const GpuMaterialParameters material = materialTable[thermoMaterialIndex];
 
     const float fluidDepthMeters = max(cellState.depthAndMomentum.x, 1.0e-3);
     const float initialEnthalpy = cellState.thermalAndRates.x;
-    const float initialTemperature = cellState.thermalAndRates.y;
+    const float initialSpecificEnthalpy = initialEnthalpy / fluidDepthMeters;
     const float spaceTemperature = max(uniforms.spaceBackgroundTemperatureKelvin, 0.1);
+    const float maximumSpecificEnthalpy = computeMaximumSpecificEnthalpyEquivalentKelvin(material);
 
-    const float temperatureDrop = computeRadiativeTemperatureDropKelvin(
-        initialTemperature,
-        material.opticalSurfaceAndEmission.w,
-        material.heatCapacityAndConductivity.y,
+    const float specificEnthalpyDrop = computeRadiativeEnthalpyDropKelvin(
+        initialSpecificEnthalpy,
+        material,
         fluidDepthMeters,
         spaceTemperature,
         uniforms.jumpDeltaSeconds
@@ -65,16 +58,32 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
     applyCompensatedRadiativeCooling(
         initialEnthalpy,
         minimumEnthalpy,
-        fluidDepthMeters * temperatureDrop,
+        fluidDepthMeters * specificEnthalpyDrop,
         radiativeResidual,
         cooledEnthalpy,
         appliedRadiatedEnthalpy
     );
-    const float updatedTemperature = clamp(
+
+    // Mandatory Equilibration pass: derive true T, solidFraction, and material phase from conserved enthalpy.
+    const float updatedSpecificEnthalpy = clamp(
         cooledEnthalpy / fluidDepthMeters,
         spaceTemperature,
-        material.dragAndTemperatureBounds.w
+        maximumSpecificEnthalpy
     );
+    float updatedTemperature = updatedSpecificEnthalpy;
+    float updatedSolidFraction = 0.0;
+    uint updatedMaterialIndex = currentMaterialIndex;
+    bool isRheologicallyLocked = false;
+    equilibratePhaseFromEnthalpy(
+        updatedSpecificEnthalpy,
+        material,
+        currentMaterialIndex,
+        updatedTemperature,
+        updatedSolidFraction,
+        updatedMaterialIndex,
+        isRheologicallyLocked
+    );
+
     const float outgoingFlux = computeOutgoingRadiativeFluxWattsPerSquareMeter(
         material.opticalSurfaceAndEmission.w,
         updatedTemperature,
@@ -83,9 +92,14 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
     const float instantaneousCoolingRate =
         -outgoingFlux * material.heatCapacityAndConductivity.y / fluidDepthMeters;
 
+    if (isRheologicallyLocked) {
+        cellState.depthAndMomentum.yzw = float3(0.0, 0.0, 0.0);
+    }
     cellState.thermalAndRates.x = cooledEnthalpy;
     cellState.thermalAndRates.y = updatedTemperature;
     cellState.thermalAndRates.w = instantaneousCoolingRate;
+    cellState.substrateAndMaterial.y = updatedSolidFraction;
+    cellState.substrateAndMaterial.z = float(updatedMaterialIndex);
     cellState.radiativeBudget.x += appliedRadiatedEnthalpy;
     cellState.radiativeBudget.y = outgoingFlux;
     cellState.radiativeBudget.w = radiativeResidual;

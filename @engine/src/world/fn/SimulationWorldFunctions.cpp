@@ -4,6 +4,7 @@
 #include "globe/fn/RaycastPlanetGlobe.hpp"
 #include "gpu/constant/GpuSurfaceDomainConstants.hpp"
 #include "material/fn/MaterialCatalog.hpp"
+#include "material/fn/PhaseEquilibrium.hpp"
 #include "material/fn/RadiativeTransfer.hpp"
 #include "math/fn/Vector3DoubleOperations.hpp"
 #include "planet/fn/InitializePlanetState.hpp"
@@ -270,16 +271,22 @@ FrameDiagnosticReport buildFrameDiagnosticReport(
                 static_cast<double>(voxelTopIndex) * voxel::voxelSizeMeters +
                 static_cast<double>(sixteenths) * voxel::surfaceLayerStepMeters;
             sample.continuousSurfaceHeightMeters = surfaceHeightMeters;
-            sample.materialIdentifier = worldState.currentPlanetState.primaryFluidMaterial;
+            const std::uint32_t gpuMaterialSlot = static_cast<std::uint32_t>(
+                std::clamp(std::lround(static_cast<double>(probeResult.gpuMaterialIndex)), 0L, 127L)
+            );
+            sample.materialIdentifier = simulation::material::decodeGpuMaterialTableIndex(gpuMaterialSlot);
             sample.fluidDepthMeters = static_cast<double>(probeResult.fluidDepthMeters);
+            sample.bedrockElevationMeters = static_cast<double>(probeResult.bedrockElevationMeters);
             sample.temperatureKelvin = temperatureKelvin;
+            sample.solidFraction = std::clamp(static_cast<double>(probeResult.solidFraction), 0.0, 1.0);
             sample.densityKilogramsPerCubicMeter = simulation::material::computeMaterialDensityKilogramsPerCubicMeter(
                 sample.materialIdentifier,
                 temperatureKelvin
             );
-            sample.viscosityPascalSeconds = simulation::material::computeDynamicViscosityPascalSeconds(
-                sample.materialIdentifier,
-                temperatureKelvin
+            sample.viscosityPascalSeconds = simulation::material::computeSuspensionDynamicViscosityPascalSeconds(
+                worldState.currentPlanetState.primaryFluidMaterial,
+                temperatureKelvin,
+                sample.solidFraction
             );
             sample.flowEastMetersPerSecond = velocityEast;
             sample.flowNorthMetersPerSecond = velocityNorth;

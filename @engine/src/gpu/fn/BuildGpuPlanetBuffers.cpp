@@ -75,10 +75,18 @@ std::vector<GpuPlanetCellState> buildGpuPlanetInitialCellStates(
     const simulation::planet::PlanetState& planetState
 ) {
     const std::size_t cellCount = planetState.fluidDepthMeters.size();
-    const float gpuMaterialIndex =
-        static_cast<float>(simulation::material::computeGpuMaterialTableIndex(planetState.primaryFluidMaterial));
     std::vector<GpuPlanetCellState> states(cellCount);
     for (std::size_t cellIndex = 0; cellIndex < cellCount; ++cellIndex) {
+        const simulation::material::MaterialIdentifier cellMaterial =
+            (cellIndex < planetState.cellMaterialIdentifiers.size())
+                ? planetState.cellMaterialIdentifiers[cellIndex]
+                : planetState.primaryFluidMaterial;
+        const float gpuMaterialIndex =
+            static_cast<float>(simulation::material::computeGpuMaterialTableIndex(cellMaterial));
+        const float cellSolidFraction =
+            (cellIndex < planetState.solidFraction.size())
+                ? static_cast<float>(planetState.solidFraction[cellIndex])
+                : 0.0f;
         const float cumulativeRadiated =
             (cellIndex < planetState.cumulativeRadiatedDepthTemperature.size())
                 ? static_cast<float>(planetState.cumulativeRadiatedDepthTemperature[cellIndex])
@@ -97,7 +105,7 @@ std::vector<GpuPlanetCellState> buildGpuPlanetInitialCellStates(
             static_cast<float>(planetState.depthRateMetersPerSecond[cellIndex]),
             static_cast<float>(planetState.temperatureRateKelvinPerSecond[cellIndex]),
             static_cast<float>(planetState.bedrockElevationMeters[cellIndex]),
-            0.0f,
+            cellSolidFraction,
             gpuMaterialIndex,
             0.0f,
             cumulativeRadiated,

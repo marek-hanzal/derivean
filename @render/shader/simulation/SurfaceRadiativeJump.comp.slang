@@ -1,12 +1,4 @@
-#include "simulation/RadiativeTransferCommon.slang"
-
-struct GpuMaterialParameters {
-    float4 densityAndThermodynamics;
-    float4 rheologyParameters;
-    float4 dragAndTemperatureBounds;
-    float4 opticalSurfaceAndEmission;
-    float4 heatCapacityAndConductivity;
-};
+#include "simulation/PhaseEquilibriumCommon.slang"
 
 struct SurfaceCellState {
     float4 depthMomentumTemperature; // x = fluidDepth, y = momentumEast, z = momentumNorth, w = temperatureKelvin
@@ -47,31 +39,47 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
 
     const uint flatIndex = domainIndex * kCellsPerDomain + northIndex * kDomainDimension + eastIndex;
     SurfaceCellState cellState = surfaceCellStates[flatIndex];
-    const uint materialIndex = min(uint(cellState.substrateAndMaterial.y + 0.5), 127u);
-    const GpuMaterialParameters material = materialTable[materialIndex];
+    const uint currentMaterialIndex = min(uint(cellState.substrateAndMaterial.y + 0.5), 127u);
+    const uint thermoMaterialIndex = resolveThermodynamicMaterialIndex(currentMaterialIndex, materialTable);
+    const GpuMaterialParameters material = materialTable[thermoMaterialIndex];
 
     const float fluidDepthMeters = max(cellState.depthMomentumTemperature.x, 1.0e-3);
     const float thermalLayerDepthMeters = max(fluidDepthMeters, uniforms.thermalMixedLayerReferenceDepthMeters);
     const float initialEnthalpy = cellState.enthalpyAndRates.x;
-    const float initialTemperature = cellState.depthMomentumTemperature.w;
+    const float initialSpecificEnthalpy = initialEnthalpy / fluidDepthMeters;
     const float spaceTemperature = max(uniforms.spaceBackgroundTemperatureKelvin, 0.1);
+    const float maximumSpecificEnthalpy = computeMaximumSpecificEnthalpyEquivalentKelvin(material);
 
-    const float temperatureDrop = computeRadiativeTemperatureDropKelvin(
-        initialTemperature,
-        material.opticalSurfaceAndEmission.w,
-        material.heatCapacityAndConductivity.y,
+    const float specificEnthalpyDrop = computeRadiativeEnthalpyDropKelvin(
+        initialSpecificEnthalpy,
+        material,
         thermalLayerDepthMeters,
         spaceTemperature,
         uniforms.jumpDeltaSeconds
     );
 
     const float minimumEnthalpy = fluidDepthMeters * spaceTemperature;
-    const float cooledEnthalpy = max(minimumEnthalpy, initialEnthalpy - fluidDepthMeters * temperatureDrop);
+    const float cooledEnthalpy = max(minimumEnthalpy, initialEnthalpy - fluidDepthMeters * specificEnthalpyDrop);
     const float appliedRadiatedEnthalpy = max(0.0, initialEnthalpy - cooledEnthalpy);
-    const float updatedTemperature = clamp(
+    const float updatedSpecificEnthalpy = clamp(
         cooledEnthalpy / fluidDepthMeters,
         spaceTemperature,
-        material.dragAndTemperatureBounds.w
+        maximumSpecificEnthalpy
+    );
+
+    // Mandatory Equilibration pass: derive true T, solidFraction, and material phase from conserved enthalpy.
+    float updatedTemperature = updatedSpecificEnthalpy;
+    float updatedSolidFraction = 0.0;
+    uint updatedMaterialIndex = currentMaterialIndex;
+    bool isRheologicallyLocked = false;
+    equilibratePhaseFromEnthalpy(
+        updatedSpecificEnthalpy,
+        material,
+        currentMaterialIndex,
+        updatedTemperature,
+        updatedSolidFraction,
+        updatedMaterialIndex,
+        isRheologicallyLocked
     );
 
     const float outgoingFlux = computeOutgoingRadiativeFluxWattsPerSquareMeter(
@@ -82,9 +90,14 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
     const float instantaneousCoolingRate =
         -outgoingFlux * material.heatCapacityAndConductivity.y / thermalLayerDepthMeters;
 
+    if (isRheologicallyLocked) {
+        cellState.depthMomentumTemperature.yz = float2(0.0, 0.0);
+    }
     cellState.depthMomentumTemperature.w = updatedTemperature;
     cellState.enthalpyAndRates.x = cooledEnthalpy;
     cellState.enthalpyAndRates.z = instantaneousCoolingRate;
+    cellState.enthalpyAndRates.w = updatedSolidFraction;
+    cellState.substrateAndMaterial.y = float(updatedMaterialIndex);
     cellState.substrateAndMaterial.w += appliedRadiatedEnthalpy;
     surfaceCellStates[flatIndex] = cellState;
 }

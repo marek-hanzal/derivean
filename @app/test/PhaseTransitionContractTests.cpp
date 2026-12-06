@@ -1,0 +1,204 @@
+#include "GpuContractTestHelpers.hpp"
+#include "GpuContractTests.hpp"
+
+#include "material/type/MaterialIdentifier.hpp"
+#include "math/fn/Vector3DoubleOperations.hpp"
+#include "planet/fn/InspectPlanetState.hpp"
+#include "world/fn/SimulationWorldFunctions.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <vector>
+
+namespace derivean::application::test {
+
+bool verifyPhaseTransitionAndSolidification77(const render::device::GraphicsDevice& graphicsDevice) {
+    using derivean::simulation::material::MaterialIdentifier;
+    using derivean::simulation::material::computeGpuMaterialTableIndex;
+    using derivean::simulation::material::makeMoltenMaterial;
+
+    engine::world::SimulationWorldState world = engine::world::createInitialSimulationWorld(77ULL);
+    engine::world::switchActiveViewMode(world, engine::camera::ViewMode::SurfaceVoxels);
+
+    render::simulation::GpuSimulationEngine engine;
+    if (!engine.initialize(graphicsDevice, world)) {
+        return false;
+    }
+
+    // 1. Run 40 live frames (2.0 s) in molten regime: confirm molten Peridotite, minimal crust, active flow.
+    for (int stepIndex = 0; stepIndex < 40; ++stepIndex) {
+        stepEngineDesktopOrder(graphicsDevice, engine, world, 0.05);
+    }
+    if (!engine.syncCurrentPlanetStateBlocking(world)) {
+        engine.shutdown();
+        return false;
+    }
+    const auto moltenDiagnostics = world.latestPlanetDiagnostics;
+    if (moltenDiagnostics.meanSolidFraction > 0.05 ||
+        moltenDiagnostics.maximumFlowSpeedMetersPerSecond <= 1.0e-4) {
+        std::fprintf(
+            stderr,
+            "[test-gpu] FAILED (#77 initial molten): meanSolid=%.4f maxSpeed=%.4e\n",
+            moltenDiagnostics.meanSolidFraction,
+            moltenDiagnostics.maximumFlowSpeedMetersPerSecond
+        );
+        engine.shutdown();
+        return false;
+    }
+
+    // 2. Jump +60 days into Peridotite mush zone (1400..2000 K): confirm partial solidification (0 < solidFraction < 1).
+    world.pendingRadiativeTimeJumpSeconds += 60.0 * 86400.0;
+    stepEngineDesktopOrder(graphicsDevice, engine, world, 0.016);
+    if (!engine.syncCurrentPlanetStateBlocking(world)) {
+        engine.shutdown();
+        return false;
+    }
+    const auto mushDiagnostics = world.latestPlanetDiagnostics;
+    if (mushDiagnostics.meanTemperatureKelvin <= 1400.0 ||
+        mushDiagnostics.meanTemperatureKelvin >= 2000.0 ||
+        mushDiagnostics.meanSolidFraction <= 0.1 ||
+        mushDiagnostics.meanSolidFraction >= 0.9 ||
+        std::abs(mushDiagnostics.relativeEnergyBudgetDrift) > 1.0e-5) {
+        std::fprintf(
+            stderr,
+            "[test-gpu] FAILED (#77 mush +60d): meanT=%.2f K meanSolid=%.4f budgetDrift=%+.3e\n",
+            mushDiagnostics.meanTemperatureKelvin,
+            mushDiagnostics.meanSolidFraction,
+            mushDiagnostics.relativeEnergyBudgetDrift
+        );
+        engine.shutdown();
+        return false;
+    }
+
+    // 3. Jump +1 year to freeze planet + all 4 landed surface domains completely below 1400 K solidus,
+    //    then run 10 live continuum frames to prove solid crust remains immobilized and mass/energy conserved.
+    world.pendingRadiativeTimeJumpSeconds += 365.25 * 86400.0;
+    stepEngineDesktopOrder(graphicsDevice, engine, world, 0.016);
+    for (int stepIndex = 0; stepIndex < 10; ++stepIndex) {
+        stepEngineDesktopOrder(graphicsDevice, engine, world, 0.016);
+    }
+    // Dispatch one final probe frame through the real trackSubmittedFence + pollCompletedReadbacks path.
+    {
+        SDL_GPUCommandBuffer* probeCommandBuffer = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
+        engine.dispatchFrameSimulation(
+            probeCommandBuffer, world, 0.0,
+            glm::vec3{0.0f, 3.0f, 0.0f}, glm::vec3{0.0f, -0.7071f, -0.7071f}, false
+        );
+        SDL_GPUFence* probeFence = SDL_SubmitGPUCommandBufferAndAcquireFence(probeCommandBuffer);
+        engine.trackSubmittedFence(probeFence, false);
+        engine.pollCompletedReadbacks(world, true);
+    }
+    std::vector<engine::gpu::GpuSurfaceCellState> solidSurfaceStates;
+    if (!engine.syncCurrentPlanetStateBlocking(world) ||
+        !engine.downloadActiveSurfaceStates(solidSurfaceStates)) {
+        engine.shutdown();
+        return false;
+    }
+
+    const auto solidDiagnostics = world.latestPlanetDiagnostics;
+    const auto anchorPlanetSample = derivean::simulation::planet::samplePlanetCellByIndex(
+        world.planetGrid,
+        world.planetConfiguration,
+        world.currentPlanetState,
+        world.surfaceAnchor.hostingPlanetCellIndex
+    );
+
+    const float expectedSolidPeridotiteSlot =
+        static_cast<float>(computeGpuMaterialTableIndex(MaterialIdentifier::Peridotite));
+    bool allSurfaceCellsSolidAndArrested = true;
+    float worstSurfaceTemp = 0.0f;
+    float worstSurfaceSpeed = 0.0f;
+    float lowestSurfaceSolidFraction = 1.0f;
+    std::uint32_t nonSolidMaterialCount = 0U;
+    for (const auto& cell : solidSurfaceStates) {
+        worstSurfaceTemp = std::max(worstSurfaceTemp, cell.temperatureKelvin);
+        lowestSurfaceSolidFraction = std::min(lowestSurfaceSolidFraction, cell.solidFraction);
+        const float safeDepth = std::max(cell.fluidDepthMeters, 1.0e-3f);
+        const float speed = std::sqrt(
+            cell.momentumEastMetersSquaredPerSecond * cell.momentumEastMetersSquaredPerSecond +
+            cell.momentumNorthMetersSquaredPerSecond * cell.momentumNorthMetersSquaredPerSecond
+        ) / safeDepth;
+        worstSurfaceSpeed = std::max(worstSurfaceSpeed, speed);
+        if (std::abs(cell.gpuMaterialIndex - expectedSolidPeridotiteSlot) > 0.25f) {
+            nonSolidMaterialCount += 1U;
+        }
+    }
+    if (worstSurfaceTemp >= 1400.0f || lowestSurfaceSolidFraction < 0.999f ||
+        worstSurfaceSpeed > 1.0e-6f || nonSolidMaterialCount > 0U) {
+        allSurfaceCellsSolidAndArrested = false;
+    }
+
+    // Verify landed surface probe inspector reports identical solid Peridotite phase as global planet cell.
+    const engine::world::FrameDiagnosticReport solidReport = engine::world::buildFrameDiagnosticReport(
+        world, engine.latestProbeResult(), 16.0f / 9.0f, 0.5f, 0.5f, 60.0
+    );
+    const bool inspectorConsistent =
+        solidReport.inspectedVoxelColumn.hasValidHit &&
+        solidReport.inspectedVoxelColumn.materialIdentifier == MaterialIdentifier::Peridotite &&
+        solidReport.inspectedVoxelColumn.solidFraction >= 0.999 &&
+        solidReport.inspectedVoxelColumn.temperatureKelvin < 1400.0 &&
+        anchorPlanetSample.materialIdentifier == MaterialIdentifier::Peridotite &&
+        anchorPlanetSample.solidFraction >= 0.999;
+
+    if (solidDiagnostics.maximumTemperatureKelvin >= 1400.0 ||
+        solidDiagnostics.meanSolidFraction < 0.999 ||
+        solidDiagnostics.maximumFlowSpeedMetersPerSecond > 1.0e-6 ||
+        std::abs(solidDiagnostics.relativeMassDrift) > 1.0e-5 ||
+        std::abs(solidDiagnostics.relativeEnergyBudgetDrift) > 1.0e-5 ||
+        !allSurfaceCellsSolidAndArrested ||
+        !inspectorConsistent) {
+        std::fprintf(
+            stderr,
+            "[test-gpu] FAILED (#77 solid +1y): planetMaxT=%.2f K solid=%.4f maxSpeed=%.3e massDrift=%+.3e budgetDrift=%+.3e | surfaceMaxT=%.2f K minSolid=%.4f maxSpeed=%.3e nonSolidMat=%u | inspectorConsistent=%s\n",
+            solidDiagnostics.maximumTemperatureKelvin,
+            solidDiagnostics.meanSolidFraction,
+            solidDiagnostics.maximumFlowSpeedMetersPerSecond,
+            solidDiagnostics.relativeMassDrift,
+            solidDiagnostics.relativeEnergyBudgetDrift,
+            worstSurfaceTemp,
+            lowestSurfaceSolidFraction,
+            worstSurfaceSpeed,
+            nonSolidMaterialCount,
+            inspectorConsistent ? "true" : "false"
+        );
+        engine.shutdown();
+        return false;
+    }
+
+    // 4. Verify fresh landing onto an already-frozen planet initializes solid Peridotite crust with zero wave speed.
+    const auto frozenSiteDirection = derivean::simulation::math::scaleVector(world.surfaceAnchor.anchorDirection, -1.0);
+    engine::world::switchActiveViewMode(world, engine::camera::ViewMode::OrbitalGlobe);
+    engine::world::landAtPlanetDirection(world, frozenSiteDirection);
+    stepEngineDesktopOrder(graphicsDevice, engine, world, 0.016);
+    std::vector<engine::gpu::GpuSurfaceCellState> freshlyLandedFrozenSurface;
+    if (!engine.downloadActiveSurfaceStates(freshlyLandedFrozenSurface)) {
+        engine.shutdown();
+        return false;
+    }
+    const auto& sampleFreshCell = freshlyLandedFrozenSurface[0U];
+    const bool freshLandingSolid =
+        sampleFreshCell.temperatureKelvin < 1400.0f &&
+        sampleFreshCell.solidFraction >= 0.999f &&
+        std::abs(sampleFreshCell.gpuMaterialIndex - expectedSolidPeridotiteSlot) < 0.25f &&
+        std::abs(sampleFreshCell.momentumEastMetersSquaredPerSecond) < 1.0e-6f &&
+        std::abs(sampleFreshCell.momentumNorthMetersSquaredPerSecond) < 1.0e-6f;
+    if (!freshLandingSolid) {
+        std::fprintf(
+            stderr,
+            "[test-gpu] FAILED (#77 fresh landing on frozen planet): T=%.2f K solid=%.3f mat=%.0f mom=(%.3e, %.3e)\n",
+            sampleFreshCell.temperatureKelvin,
+            sampleFreshCell.solidFraction,
+            sampleFreshCell.gpuMaterialIndex,
+            sampleFreshCell.momentumEastMetersSquaredPerSecond,
+            sampleFreshCell.momentumNorthMetersSquaredPerSecond
+        );
+        engine.shutdown();
+        return false;
+    }
+
+    engine.shutdown();
+    return true;
+}
+
+} // namespace derivean::application::test

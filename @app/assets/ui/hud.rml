@@ -7,7 +7,7 @@
     <div class="top-bar">
         <div class="title-group">
             <span class="brand-tag">DeRivean</span>
-            <span class="slice-tag">Slice 1 · Radiative Cooling &amp; Deep-Time Continuum</span>
+            <span class="slice-tag">Slice 2 · Phase Transitions, Latent Heat &amp; Solidification</span>
             <span id="view-badge" class="badge badge-accent">Orbital Planet Globe</span>
         </div>
         <div class="title-group">
@@ -35,6 +35,7 @@
         <div class="section-divider"></div>
         <div class="metric-row"><span class="metric-label">Depth min / mean / max</span><span id="global-depth-range" class="metric-value">-</span></div>
         <div class="metric-row"><span class="metric-label">Temperature min / mean / max</span><span id="global-temperature-range" class="metric-warm">-</span></div>
+        <div class="metric-row"><span class="metric-label">Solid Crust Fraction</span><span id="global-solid-fraction" class="metric-value">-</span></div>
         <div class="metric-row"><span class="metric-label">Max Flow Speed / Courant</span><span id="global-flow-courant" class="metric-value">-</span></div>
         <div class="section-divider"></div>
         <div class="metric-row"><span class="metric-label">Landed Anchor</span><span id="anchor-coordinates" class="metric-value">-</span></div>

@@ -24,6 +24,7 @@ struct VoxelColumnSample {
     double fluidDepthMeters = 0.0;
     double bedrockElevationMeters = 0.0;
     double temperatureKelvin = 0.0;
+    double solidFraction = 0.0;
     double densityKilogramsPerCubicMeter = 0.0;
     double viscosityPascalSeconds = 0.0;
     double flowSpeedMetersPerSecond = 0.0;

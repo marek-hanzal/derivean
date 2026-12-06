@@ -1,5 +1,6 @@
 #include "material/constant/ThermodynamicConstants.hpp"
 #include "material/fn/BlackbodyRadiation.hpp"
+#include "PhaseEquilibriumAndDagTests.hpp"
 #include "material/fn/MaterialCatalog.hpp"
 #include "material/fn/RadiativeTransfer.hpp"
 #include "math/fn/DeterministicHash.hpp"
@@ -487,6 +488,7 @@ int main() {
     testDeterminism();
     testSubstepBudgetHonorsCflStability();
     testSlice1StefanBoltzmannRadiativeCoolingAndEnergyAccounting();
+    failureCount += derivean::simulation::test::runPhaseEquilibriumAndPassDagTests();
 
     if (failureCount > 0) {
         std::fprintf(stderr, "Simulation tests FAILED with %d failure(s).\n", failureCount);
