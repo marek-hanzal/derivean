@@ -1,8 +1,9 @@
-// Cohesive GPU contract tests for Slice 4.1 (#93) & Slice 4.2 (#94): interior parity, 48-bit energy closure, multi-kyr plumes, return flow, diffusion, remelting, d_eq=0 continuity, and cell-boundary crossings (963 lines).
+// Cohesive GPU contract tests for Slice 4.1 (#93) & Slice 4.2 (#94): interior parity, 48-bit energy closure, multi-kyr plumes, return flow, diffusion, remelting, d_eq=0 continuity, and smooth barycentric cell-boundary crossings (1085 lines).
 #include "GpuContractTestHelpers.hpp"
 #include "GpuContractTests.hpp"
 
 #include "interior/fn/InteriorThermalEngine.hpp"
+#include "math/fn/Vector3DoubleOperations.hpp"
 #include "planet/fn/AdvancePlanetContinuum.hpp"
 #include "planet/fn/InitializePlanetState.hpp"
 #include "planet/fn/InspectPlanetState.hpp"
@@ -681,8 +682,9 @@ bool verifyInteriorThermalEngineAndCrustGrowth93(const render::device::GraphicsD
             }
         }
 
-        // Path 4: Walking reanchor across the A -> B cell boundary, then +1y jump.
+        // Path 4: Walking reanchor across the A -> B cell boundary, compared against direct landing at the exact walked anchor.
         double walkDeltaK = 0.0;
+        double directAtWalkedAnchorDeltaK = 0.0;
         {
             // Find the exact east-west boundary between cellA and cellB on the equator by binary search.
             engine::world::SimulationWorldState probeWorld = buildTwoCrustWorld(dirA);
@@ -735,6 +737,7 @@ bool verifyInteriorThermalEngineAndCrustGrowth93(const render::device::GraphicsD
                 walkEngine.shutdown();
                 return false;
             }
+            const math::Vector3Double walkedDirection = walkWorld.surfaceAnchor.anchorDirection;
             {
                 SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
                 walkEngine.dispatchFrameSimulation(
@@ -749,25 +752,42 @@ bool verifyInteriorThermalEngineAndCrustGrowth93(const render::device::GraphicsD
                 SDL_SubmitGPUCommandBuffer(cmd);
                 SDL_WaitForGPUIdle(graphicsDevice.deviceHandle());
             }
-            const bool ok = readCenterD0TempDelta(walkEngine, walkDeltaK);
+            const bool walkOk = readCenterD0TempDelta(walkEngine, walkDeltaK);
             walkEngine.shutdown();
-            if (!ok) {
+            if (!walkOk) {
+                return false;
+            }
+
+            engine::world::SimulationWorldState directWalkedWorld = buildTwoCrustWorld(walkedDirection);
+            render::simulation::GpuSimulationEngine directWalkedEngine;
+            if (!directWalkedEngine.initialize(graphicsDevice, directWalkedWorld)) {
+                return false;
+            }
+            {
+                SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
+                directWalkedEngine.dispatchRadiativeTimeJump(cmd, directWalkedWorld, kYearSeconds);
+                SDL_SubmitGPUCommandBuffer(cmd);
+                SDL_WaitForGPUIdle(graphicsDevice.deviceHandle());
+            }
+            const bool directWalkedOk = readCenterD0TempDelta(directWalkedEngine, directAtWalkedAnchorDeltaK);
+            directWalkedEngine.shutdown();
+            if (!directWalkedOk) {
                 return false;
             }
         }
 
         std::printf(
-            "[test-gpu] #93 review boundary crossing (B 50km crust +1y): direct=+%.9f K | nearby=+%.9f K | evictedReplay=+%.9f K | walk=+%.9f K\n",
-            directDeltaK, nearbyDeltaK, evictedReplayDeltaK, walkDeltaK
+            "[test-gpu] #93 review boundary crossing (+1y): B(direct=+%.9f nearby=+%.9f evictedReplay=+%.9f K) | walked(direct=+%.9f walk=+%.9f K)\n",
+            directDeltaK, nearbyDeltaK, evictedReplayDeltaK, directAtWalkedAnchorDeltaK, walkDeltaK
         );
-        if (directDeltaK <= 1.0e-4 || directDeltaK >= 1.0e-3 ||
+        if (directDeltaK <= 1.0e-4 || directDeltaK >= 2.0e-3 ||
             std::abs(nearbyDeltaK - directDeltaK) > 1.0e-6 ||
             std::abs(evictedReplayDeltaK - directDeltaK) > 1.0e-6 ||
-            std::abs(walkDeltaK - directDeltaK) > 1.0e-6) {
+            std::abs(walkDeltaK - directAtWalkedAnchorDeltaK) > 1.0e-6) {
             std::fprintf(
                 stderr,
-                "[test-gpu] FAILED (#93 review boundary crossing): direct=%.9f nearby=%.9f replay=%.9f walk=%.9f\n",
-                directDeltaK, nearbyDeltaK, evictedReplayDeltaK, walkDeltaK
+                "[test-gpu] FAILED (#93 review boundary crossing): direct=%.9f nearby=%.9f replay=%.9f walk=%.9f directWalked=%.9f\n",
+                directDeltaK, nearbyDeltaK, evictedReplayDeltaK, walkDeltaK, directAtWalkedAnchorDeltaK
             );
             return false;
         }
@@ -952,6 +972,154 @@ bool verifyInteriorThermalEngineAndCrustGrowth93(const render::device::GraphicsD
                 stderr,
                 "[test-gpu] FAILED (#94 review d_eq=0 boundary): below(CPU=%.5f GPU=%.5f) above(CPU=%.5f GPU=%.5f)\n",
                 cpuBelow, gpuBelow, cpuAbove, gpuAbove
+            );
+            return false;
+        }
+    }
+
+    // 9. Regression (#93 follow-up review): Two surface anchors 4 m on opposite sides of a steep SCVT
+    //    hotspot Voronoi boundary (seed 42, +100y orbital warp on Metal) must receive continuously
+    //    interpolated geothermal heat flux rather than a discontinuous cell-to-cell cliff.
+    {
+        engine::world::SimulationWorldState evolvedWorld = engine::world::createInitialSimulationWorld(42ULL);
+        evolvedWorld.isSimulationPaused = true;
+        engine::world::switchActiveViewMode(evolvedWorld, engine::camera::ViewMode::OrbitalGlobe);
+        {
+            render::simulation::GpuSimulationEngine evoEngine;
+            if (!evoEngine.initialize(graphicsDevice, evolvedWorld)) {
+                return false;
+            }
+            engine::world::queueOrbitalTimeWarpDuration(evolvedWorld, 100.0 * kYearSeconds);
+            while (evolvedWorld.pendingOrbitalWarpSeconds > 1.0e-6) {
+                SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
+                evoEngine.dispatchOrbitalTimeWarpBudget(cmd, evolvedWorld, 1.0 / 60.0, 8U);
+                SDL_SubmitGPUCommandBuffer(cmd);
+            }
+            SDL_WaitForGPUIdle(graphicsDevice.deviceHandle());
+            const bool synced = evoEngine.syncCurrentPlanetStateBlocking(evolvedWorld);
+            evoEngine.shutdown();
+            if (!synced) {
+                return false;
+            }
+        }
+
+        // Locate the Voronoi edge with the largest cell-to-cell geothermal flux contrast on the +100y globe.
+        const auto& grid = evolvedWorld.planetGrid;
+        const auto& st = evolvedWorld.currentPlanetState;
+        const auto& intCfg = evolvedWorld.planetConfiguration.interiorConfiguration;
+        std::uint32_t steepCell0 = 0U;
+        std::uint32_t steepCell1 = 0U;
+        double maxRawFluxContrast = 0.0;
+        for (const auto& edge : grid.edges) {
+            const double q0 = st.basalGeothermalFluxWattsPerSquareMeter[edge.firstCellIndex];
+            const double q1 = st.basalGeothermalFluxWattsPerSquareMeter[edge.secondCellIndex];
+            const double contrast = std::abs(q0 - q1);
+            if (contrast > maxRawFluxContrast && q0 > 1.0e3 && q1 > 1.0e3) {
+                maxRawFluxContrast = contrast;
+                steepCell0 = edge.firstCellIndex;
+                steepCell1 = edge.secondCellIndex;
+            }
+        }
+
+        const math::Vector3Double dir0 = grid.cellDirections[steepCell0];
+        const math::Vector3Double dir1 = grid.cellDirections[steepCell1];
+        const math::Vector3Double midpointDir = math::normalizeVector(math::addVectors(dir0, dir1));
+        const math::Vector3Double axisDir = math::normalizeVector(math::subtractVectors(dir1, dir0));
+        const double offsetRadians = 4.0 / evolvedWorld.planetConfiguration.planetRadiusMeters;
+        const math::Vector3Double side0Dir =
+            math::normalizeVector(math::subtractVectors(midpointDir, math::scaleVector(axisDir, offsetRadians)));
+        const math::Vector3Double side1Dir =
+            math::normalizeVector(math::addVectors(midpointDir, math::scaleVector(axisDir, offsetRadians)));
+        const std::uint32_t loc0 = sphere::locateVoronoiCell(grid, side0Dir);
+        const std::uint32_t loc1 = sphere::locateVoronoiCell(grid, side1Dir);
+
+        const auto sample0 = planet::samplePlanetContinuousAtDirection(grid, evolvedWorld.planetConfiguration, st, side0Dir);
+        const auto sample1 = planet::samplePlanetContinuousAtDirection(grid, evolvedWorld.planetConfiguration, st, side1Dir);
+        const double contFlux0 = interior::computeInstantaneousGeothermalFluxWattsPerSquareMeter(
+            intCfg,
+            intCfg.initialMantlePotentialTemperatureKelvin + sample0.mantleTemperatureDeltaKelvin,
+            sample0.temperatureKelvin,
+            sample0.crustThicknessMeters
+        );
+        const double contFlux1 = interior::computeInstantaneousGeothermalFluxWattsPerSquareMeter(
+            intCfg,
+            intCfg.initialMantlePotentialTemperatureKelvin + sample1.mantleTemperatureDeltaKelvin,
+            sample1.temperatureKelvin,
+            sample1.crustThicknessMeters
+        );
+
+        auto measureIsolatedLocalGeothermalGain = [&](const math::Vector3Double& anchorDir, double& outGainK) -> bool {
+            engine::world::SimulationWorldState localWorld = engine::world::createInitialSimulationWorld(42ULL);
+            localWorld.planetConfiguration = evolvedWorld.planetConfiguration;
+            localWorld.planetConfiguration.enableRadiativeCoolingToSpace = false;
+            localWorld.planetConfiguration.astronomyConfiguration.enableSolarInsolation = false;
+            localWorld.planetConfiguration.interiorConfiguration.enableRadiogenicDecay = false;
+            localWorld.planetConfiguration.initialWaveAmplitudeMeters = 0.0;
+            localWorld.planetConfiguration.initialTemperatureAnomalyKelvin = 0.0;
+            localWorld.initialPlanetState = evolvedWorld.currentPlanetState;
+            localWorld.currentPlanetState = evolvedWorld.currentPlanetState;
+            localWorld.elapsedSimulationSeconds = evolvedWorld.elapsedSimulationSeconds;
+            localWorld.surfaceAnchor = engine::voxel::buildSurfaceAnchorAtDirection(localWorld.planetGrid, anchorDir);
+            localWorld.isSimulationPaused = true;
+            engine::world::switchActiveViewMode(localWorld, engine::camera::ViewMode::SurfaceVoxels);
+
+            render::simulation::GpuSimulationEngine localEngine;
+            if (!localEngine.initialize(graphicsDevice, localWorld)) {
+                return false;
+            }
+            std::vector<engine::gpu::GpuSurfaceCellState> beforeStates;
+            if (!localEngine.downloadActiveSurfaceStates(beforeStates)) {
+                localEngine.shutdown();
+                return false;
+            }
+            {
+                SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
+                localEngine.dispatchRadiativeTimeJump(cmd, localWorld, 1.0 / 60.0);
+                SDL_SubmitGPUCommandBuffer(cmd);
+                SDL_WaitForGPUIdle(graphicsDevice.deviceHandle());
+            }
+            std::vector<engine::gpu::GpuSurfaceCellState> afterStates;
+            const bool ok = localEngine.downloadActiveSurfaceStates(afterStates);
+            localEngine.shutdown();
+            if (!ok) {
+                return false;
+            }
+            const auto& b = beforeStates[flatSurfaceIndex(0U, 256U, 256U)];
+            const auto& a = afterStates[flatSurfaceIndex(0U, 256U, 256U)];
+            const double beforeTheta =
+                (static_cast<double>(b.depthTemperatureProduct) + static_cast<double>(b.depthTemperatureProductLow)) /
+                std::max(static_cast<double>(b.fluidDepthMeters), 1.0e-3);
+            const double afterTheta =
+                (static_cast<double>(a.depthTemperatureProduct) + static_cast<double>(a.depthTemperatureProductLow)) /
+                std::max(static_cast<double>(a.fluidDepthMeters), 1.0e-3);
+            outGainK = afterTheta - beforeTheta;
+            return true;
+        };
+
+        double gain0K = 0.0;
+        double gain1K = 0.0;
+        if (!measureIsolatedLocalGeothermalGain(side0Dir, gain0K) ||
+            !measureIsolatedLocalGeothermalGain(side1Dir, gain1K)) {
+            return false;
+        }
+        const double relGainDiff =
+            std::abs(gain0K - gain1K) / std::max(std::max(std::abs(gain0K), std::abs(gain1K)), 1.0e-15);
+
+        std::printf(
+            "[test-gpu] #93 follow-up ±4m boundary continuity (cells %u/%u, rawDiff=%.1f W/m^2): contFlux=%.1f vs %.1f W/m^2 (diff=%.2f W/m^2) | local 1/60s gain=%.4e vs %.4e K (rel=%.3e)\n",
+            steepCell0, steepCell1, maxRawFluxContrast, contFlux0, contFlux1, std::abs(contFlux0 - contFlux1),
+            gain0K, gain1K, relGainDiff
+        );
+        if (loc0 != steepCell0 || loc1 != steepCell1 ||
+            maxRawFluxContrast < 5000.0 ||
+            std::abs(contFlux0 - contFlux1) > 100.0 ||
+            gain0K <= 0.0 || gain1K <= 0.0 ||
+            relGainDiff > 5.0e-3) {
+            std::fprintf(
+                stderr,
+                "[test-gpu] FAILED (#93 follow-up ±4m continuity): loc=%u/%u exp=%u/%u rawDiff=%.1f contDiff=%.2f gain=%.4e/%.4e rel=%.3e\n",
+                loc0, loc1, steepCell0, steepCell1, maxRawFluxContrast, std::abs(contFlux0 - contFlux1),
+                gain0K, gain1K, relGainDiff
             );
             return false;
         }

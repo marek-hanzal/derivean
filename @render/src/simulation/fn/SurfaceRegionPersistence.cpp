@@ -152,27 +152,22 @@ SurfaceAnchorInteriorColumn sampleAuthoritativeHostInteriorColumn(
     const engine::world::SimulationWorldState& worldState,
     const engine::voxel::SurfaceAnchor& anchor
 ) noexcept {
-    const auto& planetState = worldState.currentPlanetState;
-    const std::uint32_t cellCount = static_cast<std::uint32_t>(planetState.fluidDepthMeters.size());
+    // Sample the same continuous barycentric planetary field used for surface temperature/enthalpy
+    // so crossing an SCVT Voronoi boundary never creates a discontinuous geothermal cliff (#93).
+    const auto continuousSample = derivean::simulation::planet::samplePlanetContinuousAtDirection(
+        worldState.planetGrid,
+        worldState.planetConfiguration,
+        worldState.currentPlanetState,
+        anchor.anchorDirection
+    );
+    const std::uint32_t cellCount = static_cast<std::uint32_t>(worldState.currentPlanetState.fluidDepthMeters.size());
     const std::uint32_t cellIndex =
         (cellCount > 0U) ? std::min(anchor.hostingPlanetCellIndex, cellCount - 1U) : 0U;
-    const double depth = (cellIndex < planetState.fluidDepthMeters.size())
-        ? std::max(planetState.fluidDepthMeters[cellIndex], 1.0e-3)
-        : worldState.planetConfiguration.referenceFluidDepthMeters;
-    const double specificEnthalpy = (cellIndex < planetState.depthTemperatureProduct.size())
-        ? (planetState.depthTemperatureProduct[cellIndex] / depth)
-        : worldState.planetConfiguration.initialMeanTemperatureKelvin;
-    const double mantleDelta = (cellIndex < planetState.mantleTemperatureDeltaKelvin.size())
-        ? planetState.mantleTemperatureDeltaKelvin[cellIndex]
-        : 0.0;
-    const double crustThickness = (cellIndex < planetState.crustThicknessMeters.size())
-        ? planetState.crustThicknessMeters[cellIndex]
-        : 0.0;
     return SurfaceAnchorInteriorColumn{
-        specificEnthalpy,
-        depth,
-        mantleDelta,
-        crustThickness,
+        continuousSample.specificEnthalpyEquivalentKelvin,
+        std::max(continuousSample.fluidDepthMeters, 1.0e-3),
+        continuousSample.mantleTemperatureDeltaKelvin,
+        continuousSample.crustThicknessMeters,
         cellIndex,
     };
 }
@@ -393,8 +388,6 @@ void preparePendingSurfaceTransition(
         };
         const SurfaceAnchorInteriorColumn targetInteriorColumn =
             sampleAuthoritativeHostInteriorColumn(worldState, transition.targetAnchor);
-        const bool hostingCellChanged =
-            (transition.targetAnchor.hostingPlanetCellIndex != transition.previousAnchor.hostingPlanetCellIndex);
         const RecordedSurfaceShift nearbyShift{
             executedStepCount,
             transition.nearbyDeltaEastMeters,
@@ -404,7 +397,7 @@ void preparePendingSurfaceTransition(
             anchorSample.fluidDepthMeters,
             transition.targetAnchor,
             targetInteriorColumn,
-            hostingCellChanged,
+            true,
         };
 
         persistence.activeRegionHistory = departingHistory;
@@ -421,10 +414,8 @@ void preparePendingSurfaceTransition(
             return;
         }
 
-        // Adopt the new hosting SCVT cell's authoritative interior thermal state on boundary crossing (#93).
-        if (hostingCellChanged) {
-            persistence.activeSurfaceInteriorColumn = targetInteriorColumn;
-        }
+        // Continuously track the target anchor's barycentric interior thermal state across shifts (#93).
+        persistence.activeSurfaceInteriorColumn = targetInteriorColumn;
 
         SDL_GPUCommandBuffer* shiftCommandBuffer = SDL_AcquireGPUCommandBuffer(resources.gpuDevice);
         dispatchSurfaceShift(

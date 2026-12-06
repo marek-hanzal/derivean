@@ -312,12 +312,7 @@ void GpuSimulationEngine::dispatchFrameSimulation(
         };
         const SurfaceAnchorInteriorColumn hostInteriorColumn =
             sampleAuthoritativeHostInteriorColumn(worldState, worldState.surfaceAnchor);
-        const bool hostingCellChanged =
-            (worldState.surfaceAnchor.hostingPlanetCellIndex !=
-             persistence_.activeSurfaceInteriorColumn.hostingPlanetCellIndex);
-        if (hostingCellChanged) {
-            persistence_.activeSurfaceInteriorColumn = hostInteriorColumn;
-        }
+        persistence_.activeSurfaceInteriorColumn = hostInteriorColumn;
         dispatchSurfaceShift(
             commandBuffer,
             resources_,
@@ -336,7 +331,7 @@ void GpuSimulationEngine::dispatchFrameSimulation(
             anchorSample.specificEnthalpyEquivalentKelvin,
             anchorSample.fluidDepthMeters,
             hostInteriorColumn,
-            hostingCellChanged
+            true
         );
     }
 
