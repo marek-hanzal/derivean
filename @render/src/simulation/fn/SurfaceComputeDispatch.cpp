@@ -288,10 +288,9 @@ void dispatchSurfaceShift(
         std::clamp(std::lround(static_cast<double>(planetFallbackState.z)), 0L, 127L)
     );
     const auto fallbackMaterial = derivean::simulation::material::decodeGpuMaterialTableIndex(fallbackMaterialSlot);
-    const double fallbackSpecificEnthalpy = derivean::simulation::material::computeSpecificEnthalpyEquivalentKelvin(
-        static_cast<double>(planetFallbackState.y),
-        fallbackMaterial
-    );
+    // planetFallbackState.y carries conserved specific enthalpy equivalent Kelvin directly (#78)
+    // so exposed shift cells preserve exact latent heat across phase boundaries and isothermal plateaus.
+    const double fallbackSpecificEnthalpy = static_cast<double>(planetFallbackState.y);
     const auto fallbackEquilibrium =
         derivean::simulation::material::equilibratePhaseFromEnthalpy(fallbackSpecificEnthalpy, fallbackMaterial);
 

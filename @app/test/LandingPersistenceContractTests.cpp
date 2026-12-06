@@ -165,6 +165,9 @@ bool verifySixSiteCacheEvictionSurvival(const render::device::GraphicsDevice& gr
     engine::world::switchActiveViewMode(evictionWorld, engine::camera::ViewMode::OrbitalGlobe);
     engine::world::landAtPlanetDirection(evictionWorld, siteADirection);
     evictionEngine.preparePendingSurfaceTransition(evictionWorld);
+    while (evictionEngine.isSurfaceTransitionInProgress()) {
+        stepEngineDesktopOrder(graphicsDevice, evictionEngine, evictionWorld, 0.016);
+    }
 
     std::vector<engine::gpu::GpuSurfaceCellState> siteAAfterReturn;
     const bool downloaded = evictionEngine.downloadActiveSurfaceStates(siteAAfterReturn);
@@ -243,6 +246,10 @@ bool verifyLandingPersistenceAndWorldAccounting(const render::device::GraphicsDe
     engine::world::landAtPlanetDirection(detourWorld, siteADirection);
     stepEngineDesktopOrder(graphicsDevice, referenceEngine, referenceWorld, 0.016);
     stepEngineDesktopOrder(graphicsDevice, detourEngine, detourWorld, 0.016);
+    while (detourEngine.isSurfaceTransitionInProgress()) {
+        stepEngineDesktopOrder(graphicsDevice, referenceEngine, referenceWorld, 0.016);
+        stepEngineDesktopOrder(graphicsDevice, detourEngine, detourWorld, 0.016);
+    }
 
     std::vector<engine::gpu::GpuSurfaceCellState> refAfterVarDetour;
     std::vector<engine::gpu::GpuSurfaceCellState> detAfterVarDetour;

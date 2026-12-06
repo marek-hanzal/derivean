@@ -172,7 +172,7 @@ void GpuSimulationEngine::dispatchFrameSimulation(
         );
         const glm::vec4 fallbackState{
             0.0f,
-            static_cast<float>(anchorSample.temperatureKelvin),
+            static_cast<float>(anchorSample.specificEnthalpyEquivalentKelvin),
             static_cast<float>(derivean::simulation::material::computeGpuMaterialTableIndex(worldState.currentPlanetState.primaryFluidMaterial)),
             static_cast<float>(anchorSample.bedrockElevationMeters),
         };

@@ -7,6 +7,8 @@ struct PlanetContinuousSample {
     double bedrockElevationMeters = 0.0;
     double surfaceElevationOffsetMeters = 0.0;
     double temperatureKelvin = 0.0;
+    double specificEnthalpyEquivalentKelvin = 0.0;
+    double solidFraction = 0.0;
     double flowSpeedMetersPerSecond = 0.0;
 };
 

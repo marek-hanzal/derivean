@@ -10,11 +10,12 @@
 namespace derivean::render::simulation {
 
 // Single kinematic shift recorded for a surface region at a specific committed timeline index.
+// planetFallbackState = {depthAnomalyMeters, specificEnthalpyEquivalentKelvin, gpuMaterialIndex, bedrockMeters}.
 struct RecordedSurfaceShift {
     std::uint64_t eventIndex = 0ULL;
     double deltaEastMeters = 0.0;
     double deltaNorthMeters = 0.0;
-    glm::vec4 planetFallbackState{0.0f, 2250.0f, 83.0f, 0.0f};
+    glm::vec4 planetFallbackState{0.0f, 2583.3333f, 83.0f, 0.0f};
 };
 
 // Compact (~160 B) deterministic origin + shift journal retained for every visited region so even after
@@ -24,7 +25,7 @@ struct VisitedSurfaceRegionHistory {
     engine::voxel::SurfaceAnchor creationAnchor{};
     std::uint64_t creationEventIndex = 0ULL;
     double creationElapsedTimeSeconds = 0.0;
-    double creationAnchorTemperatureKelvin = 2250.0;
+    double creationAnchorSpecificEnthalpyEquivalentKelvin = 2583.3333333333335;
     derivean::simulation::material::MaterialIdentifier creationPrimaryMaterial =
         derivean::simulation::material::MaterialIdentifier::SilicateMagma;
     std::vector<RecordedSurfaceShift> appliedShifts;

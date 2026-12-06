@@ -39,4 +39,16 @@ bool verifyPhaseTransitionAndSolidification77(
     const render::device::GraphicsDevice& graphicsDevice
 );
 
+// Verifies #78: fresh landings, replay origins, and exposed shift fallback cells hand off authoritative
+// conserved column enthalpy across Peridotite liquidus boundaries and isothermal Water freezing plateaus.
+bool verifyEnthalpyHandoffAcrossPhaseBoundaries78(
+    const render::device::GraphicsDevice& graphicsDevice
+);
+
+// Verifies #74: returning to a cached region after short (320-step) and long (1280-step) detours stays O(1)
+// non-blocking on the caller thread, advances catch-up within an explicit per-frame budget, and matches bit-identically.
+bool verifyBudgetedReplayFrameTime74(
+    const render::device::GraphicsDevice& graphicsDevice
+);
+
 } // namespace derivean::application::test

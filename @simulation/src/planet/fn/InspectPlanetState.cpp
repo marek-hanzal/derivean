@@ -195,10 +195,15 @@ PlanetContinuousSample interpolateFromDelaunayLocation(
         weight1 * state.bedrockElevationMeters[index1] +
         weight2 * state.bedrockElevationMeters[index2];
 
-    const double temperature =
-        weight0 * state.temperatureKelvin[index0] +
-        weight1 * state.temperatureKelvin[index1] +
-        weight2 * state.temperatureKelvin[index2];
+    // Interpolate conserved column enthalpy (h * theta) directly so phase boundaries and
+    // isothermal latent-heat plateaus never lose or invent thermal energy across handoff (#78).
+    const double depthEnthalpy =
+        weight0 * state.depthTemperatureProduct[index0] +
+        weight1 * state.depthTemperatureProduct[index1] +
+        weight2 * state.depthTemperatureProduct[index2];
+    const double specificEnthalpyEquivalentKelvin = depthEnthalpy / std::max(depth, 1.0e-6);
+    const material::PhaseEquilibriumState equilibrium =
+        material::equilibratePhaseFromEnthalpy(specificEnthalpyEquivalentKelvin, state.primaryFluidMaterial);
 
     const auto cellSpeed = [&](std::uint32_t cellIndex) noexcept -> double {
         const double inverseDepth = 1.0 / std::max(state.fluidDepthMeters[cellIndex], 1.0e-6);
@@ -217,7 +222,9 @@ PlanetContinuousSample interpolateFromDelaunayLocation(
         depth,
         bedrock,
         (bedrock + depth) - configuration.referenceFluidDepthMeters,
-        temperature,
+        equilibrium.temperatureKelvin,
+        specificEnthalpyEquivalentKelvin,
+        equilibrium.solidFraction,
         flowSpeed,
     };
 }

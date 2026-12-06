@@ -170,7 +170,7 @@ void resetSurfaceRegionPersistence(
         worldState.surfaceAnchor,
         static_cast<std::uint64_t>(persistence.committedSimulationEvents.size()),
         worldState.elapsedSimulationSeconds,
-        anchorSample.temperatureKelvin,
+        anchorSample.specificEnthalpyEquivalentKelvin,
         worldState.currentPlanetState.primaryFluidMaterial,
         {},
     };
@@ -262,7 +262,7 @@ void preparePendingSurfaceTransition(
 
         const auto reconstructedInitial = engine::gpu::buildGpuInitialSurfaceDomainsFromAnchorConditions(
             worldState.planetConfiguration,
-            evictedHistory->creationAnchorTemperatureKelvin,
+            evictedHistory->creationAnchorSpecificEnthalpyEquivalentKelvin,
             evictedHistory->creationPrimaryMaterial,
             evictedHistory->creationAnchor,
             evictedHistory->creationElapsedTimeSeconds,
@@ -296,7 +296,7 @@ void preparePendingSurfaceTransition(
         );
         const glm::vec4 fallbackState{
             0.0f,
-            static_cast<float>(anchorSample.temperatureKelvin),
+            static_cast<float>(anchorSample.specificEnthalpyEquivalentKelvin),
             static_cast<float>(
                 derivean::simulation::material::computeGpuMaterialTableIndex(worldState.currentPlanetState.primaryFluidMaterial)
             ),
@@ -358,7 +358,7 @@ void preparePendingSurfaceTransition(
     );
     const auto initializedSurface = engine::gpu::buildGpuInitialSurfaceDomainsFromAnchorConditions(
         worldState.planetConfiguration,
-        anchorSample.temperatureKelvin,
+        anchorSample.specificEnthalpyEquivalentKelvin,
         worldState.currentPlanetState.primaryFluidMaterial,
         transition.targetAnchor,
         worldState.elapsedSimulationSeconds,
@@ -373,7 +373,7 @@ void preparePendingSurfaceTransition(
         transition.targetAnchor,
         executedStepCount,
         worldState.elapsedSimulationSeconds,
-        anchorSample.temperatureKelvin,
+        anchorSample.specificEnthalpyEquivalentKelvin,
         worldState.currentPlanetState.primaryFluidMaterial,
         {},
     };

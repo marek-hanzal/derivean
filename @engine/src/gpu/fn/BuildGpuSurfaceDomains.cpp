@@ -27,7 +27,7 @@ std::vector<GpuSurfaceCellState> buildGpuInitialSurfaceDomains(
         );
     return buildGpuInitialSurfaceDomainsFromAnchorConditions(
         planetConfiguration,
-        anchorSample.temperatureKelvin,
+        anchorSample.specificEnthalpyEquivalentKelvin,
         livePlanetState.primaryFluidMaterial,
         surfaceAnchor,
         elapsedSimulationSeconds,
@@ -37,7 +37,7 @@ std::vector<GpuSurfaceCellState> buildGpuInitialSurfaceDomains(
 
 std::vector<GpuSurfaceCellState> buildGpuInitialSurfaceDomainsFromAnchorConditions(
     const simulation::planet::PlanetConfiguration& planetConfiguration,
-    double anchorTemperatureKelvin,
+    double anchorSpecificEnthalpyEquivalentKelvin,
     simulation::material::MaterialIdentifier primaryFluidMaterial,
     const voxel::SurfaceAnchor& surfaceAnchor,
     double elapsedSimulationSeconds,
@@ -88,6 +88,19 @@ std::vector<GpuSurfaceCellState> buildGpuInitialSurfaceDomainsFromAnchorConditio
         };
     }
 
+    const double maximumEnthalpy = simulation::material::computeSpecificEnthalpyEquivalentKelvin(
+        planetConfiguration.maximumTemperatureKelvin, primaryFluidMaterial
+    );
+    const double targetMeanEnthalpy = std::clamp(
+        anchorSpecificEnthalpyEquivalentKelvin,
+        planetConfiguration.minimumTemperatureKelvin,
+        maximumEnthalpy
+    );
+    const double thermalAnomalyScale =
+        (planetConfiguration.initialTemperatureAnomalyKelvin > 0.0)
+            ? (planetConfiguration.initialTemperatureAnomalyKelvin / 250.0)
+            : 0.0;
+
     const std::uint32_t totalRowWorkItems = gpuSurfaceDomainCount * gpuSurfaceDomainDimension;
     performanceThreadPool.executeParallelFor(totalRowWorkItems, [&](std::uint32_t rowWorkIndex) {
         const std::uint32_t domainIndex = rowWorkIndex / gpuSurfaceDomainDimension;
@@ -109,7 +122,7 @@ std::vector<GpuSurfaceCellState> buildGpuInitialSurfaceDomainsFromAnchorConditio
             double surfaceElevationAnomalyMeters = 0.0;
             double velocityEastMetersPerSecond = 0.0;
             double velocityNorthMetersPerSecond = 0.0;
-            double temperatureAnomalyKelvin = 0.0;
+            double enthalpyAnomalyKelvin = 0.0;
 
             for (std::size_t modeIndex = 0; modeIndex < modeCount; ++modeIndex) {
                 if (wavelengthsMeters[modeIndex] < minimumResolvableWavelength) {
@@ -137,17 +150,15 @@ std::vector<GpuSurfaceCellState> buildGpuInitialSurfaceDomainsFromAnchorConditio
                     mode.waveVectorNorthRadiansPerMeter * centerNorthMeters -
                     mode.waveSpeedMetersPerSecond * elapsedSimulationSeconds * 0.25 +
                     mode.temperaturePhaseRadians;
-                temperatureAnomalyKelvin += mode.temperatureAmplitudeKelvin * std::sin(temperaturePhase);
+                enthalpyAnomalyKelvin += mode.temperatureAmplitudeKelvin * thermalAnomalyScale * std::sin(temperaturePhase);
             }
 
             const double depthMeters = std::max(referenceDepthMeters * 0.25, referenceDepthMeters + surfaceElevationAnomalyMeters);
-            const double temperatureKelvin = std::clamp(
-                anchorTemperatureKelvin + temperatureAnomalyKelvin,
+            const double specificEnthalpy = std::clamp(
+                targetMeanEnthalpy + enthalpyAnomalyKelvin,
                 planetConfiguration.minimumTemperatureKelvin,
-                planetConfiguration.maximumTemperatureKelvin
+                maximumEnthalpy
             );
-            const double specificEnthalpy =
-                simulation::material::computeSpecificEnthalpyEquivalentKelvin(temperatureKelvin, primaryFluidMaterial);
             const auto equilibrium =
                 simulation::material::equilibratePhaseFromEnthalpy(specificEnthalpy, primaryFluidMaterial);
             const double mobileFraction =
@@ -172,18 +183,7 @@ std::vector<GpuSurfaceCellState> buildGpuInitialSurfaceDomainsFromAnchorConditio
         }
     });
 
-    // Enforce exact discrete zero-mean sub-grid mass and total enthalpy (sensible + latent) per domain.
-    const double targetMeanTemperature = std::clamp(
-        anchorTemperatureKelvin,
-        planetConfiguration.minimumTemperatureKelvin,
-        planetConfiguration.maximumTemperatureKelvin
-    );
-    const double targetMeanEnthalpy =
-        simulation::material::computeSpecificEnthalpyEquivalentKelvin(targetMeanTemperature, primaryFluidMaterial);
-    const double maximumEnthalpy = simulation::material::computeSpecificEnthalpyEquivalentKelvin(
-        planetConfiguration.maximumTemperatureKelvin, primaryFluidMaterial
-    );
-
+    // Enforce exact discrete zero-mean sub-grid mass and total enthalpy (sensible + latent) per domain (#78).
     for (std::uint32_t domainIndex = 0U; domainIndex < gpuSurfaceDomainCount; ++domainIndex) {
         const std::size_t domainStart = static_cast<std::size_t>(domainIndex) * gpuSurfaceCellsPerDomain;
         const double referenceDepth = static_cast<double>(gpuSurfaceDomainReferenceDepthMeters[domainIndex]);
