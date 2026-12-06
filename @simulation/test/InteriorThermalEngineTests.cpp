@@ -1,4 +1,4 @@
-// Cohesive CPU FP64 unit tests for Slice 4.1 (#93) radiogenic/crust engine & Slice 4.2 (#94) mantle plumes, lateral diffusion, and remelting (329 lines).
+// Cohesive CPU FP64 unit tests for Slice 4.1 (#93) radiogenic/crust engine & Slice 4.2 (#94) mantle plumes, lateral diffusion, and remelting (377 lines).
 #include "interior/fn/InteriorThermalEngine.hpp"
 #include "material/fn/MaterialCatalog.hpp"
 #include "planet/fn/AdvancePlanetContinuum.hpp"
@@ -320,6 +320,68 @@ int runInteriorThermalEngineTests() {
                 std::abs(diag.relativeEnergyBudgetDrift) < 1.0e-13 &&
                 residualVsSurface < 1.0e-11,
             "Slice 4.2 (#94): Super-plume remelts solidified Peridotite crust (> 1400 K, thinned < 15 m) while cold regions thicken"
+        );
+    }
+
+    // 7. Regression (#93 review): Liquid Water at 280 K must NEVER melt underlying silicate rock crust.
+    //    (a) Isothermal 280 K Water + 280 K mantle + 20 m crust -> stays 20.0 m at 280 K, 0 W/m^2 over +10y.
+    //    (b) 280 K Water + 2250 K mantle + 20 m crust -> silicate crust THICKENS (> 30 m) rather than melting to 0 m.
+    {
+        planet::PlanetConfiguration waterIsoConfig{};
+        waterIsoConfig.targetCellSpacingKilometers = 880.0;
+        waterIsoConfig.lloydRelaxationIterations = 8U;
+        waterIsoConfig.randomSeed = 93ULL;
+        waterIsoConfig.primaryFluidMaterial = material::MaterialIdentifier::Water;
+        waterIsoConfig.referenceFluidDepthMeters = 50.0;
+        waterIsoConfig.initialWaveAmplitudeMeters = 0.0;
+        waterIsoConfig.initialTemperatureAnomalyKelvin = 0.0;
+        waterIsoConfig.initialMeanTemperatureKelvin = 280.0;
+        waterIsoConfig.enableRadiativeCoolingToSpace = false;
+        waterIsoConfig.astronomyConfiguration.enableSolarInsolation = false;
+        waterIsoConfig.interiorConfiguration.enableRadiogenicDecay = false;
+        waterIsoConfig.interiorConfiguration.enableMantleConvectionAndPlumes = false;
+        waterIsoConfig.interiorConfiguration.initialMantlePotentialTemperatureKelvin = 280.0;
+        waterIsoConfig.interiorConfiguration.initialCrustThicknessMeters = 20.0;
+
+        const sphere::VoronoiSphereGrid grid = sphere::buildVoronoiSphereGrid(
+            waterIsoConfig.targetCellSpacingKilometers,
+            waterIsoConfig.planetRadiusMeters,
+            waterIsoConfig.lloydRelaxationIterations
+        );
+        planet::PlanetState isoState = planet::initializePlanetState(grid, waterIsoConfig);
+        planet::advancePlanetRadiativeJump(grid, waterIsoConfig, isoState, 10.0 * kSecondsPerYear);
+        const planet::PlanetDiagnostics isoDiag = planet::computePlanetDiagnostics(grid, waterIsoConfig, isoState);
+
+        planet::PlanetConfiguration waterHotMantleConfig = waterIsoConfig;
+        waterHotMantleConfig.interiorConfiguration.initialMantlePotentialTemperatureKelvin = 2250.0;
+        planet::PlanetState hotMantleState = planet::initializePlanetState(grid, waterHotMantleConfig);
+        planet::advancePlanetRadiativeJump(grid, waterHotMantleConfig, hotMantleState, 10.0 * kSecondsPerYear);
+        const planet::PlanetDiagnostics hotMantleDiag =
+            planet::computePlanetDiagnostics(grid, waterHotMantleConfig, hotMantleState);
+
+        const bool waterCrustOk =
+            std::abs(isoDiag.meanCrustThicknessMeters - 20.0) < 1.0e-12 &&
+            std::abs(isoDiag.meanTemperatureKelvin - 280.0) < 1.0e-12 &&
+            std::abs(isoDiag.meanBasalGeothermalFluxWattsPerSquareMeter) < 1.0e-12 &&
+            hotMantleDiag.meanCrustThicknessMeters > 30.0 &&
+            hotMantleDiag.meanCrustThicknessMeters < 35.0 &&
+            hotMantleDiag.meanTemperatureKelvin > 280.0 &&
+            std::abs(hotMantleDiag.relativeEnergyBudgetDrift) < 1.0e-13;
+        if (!waterCrustOk) {
+            std::fprintf(
+                stderr,
+                "  [diag #93 water] iso(crust=%.6f T=%.6f flux=%.3e) hot(crust=%.6f T=%.6f drift=%+.3e)\n",
+                isoDiag.meanCrustThicknessMeters,
+                isoDiag.meanTemperatureKelvin,
+                isoDiag.meanBasalGeothermalFluxWattsPerSquareMeter,
+                hotMantleDiag.meanCrustThicknessMeters,
+                hotMantleDiag.meanTemperatureKelvin,
+                hotMantleDiag.relativeEnergyBudgetDrift
+            );
+        }
+        failures += checkInteriorCondition(
+            waterCrustOk,
+            "Slice 4.1 (#93 review): Liquid 280 K Water preserves 20 m silicate crust at zero flux and thickens it (> 30 m) over 2250 K mantle"
         );
     }
 

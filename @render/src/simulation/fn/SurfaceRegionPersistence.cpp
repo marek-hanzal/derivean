@@ -1,4 +1,4 @@
-// Cohesive LRU cache, orbital macro-epoch invalidation, and eviction-recovery origin history for planetary landing transitions (465 lines).
+// Cohesive LRU cache, orbital macro-epoch invalidation, and eviction-recovery origin history for planetary landing transitions (501 lines).
 #include "simulation/fn/SurfaceRegionPersistence.hpp"
 
 #include "gpu/fn/BuildGpuInitialBuffers.hpp"
@@ -148,6 +148,35 @@ void saveDepartingRegionToCache(
 
 } // namespace
 
+SurfaceAnchorInteriorColumn sampleAuthoritativeHostInteriorColumn(
+    const engine::world::SimulationWorldState& worldState,
+    const engine::voxel::SurfaceAnchor& anchor
+) noexcept {
+    const auto& planetState = worldState.currentPlanetState;
+    const std::uint32_t cellCount = static_cast<std::uint32_t>(planetState.fluidDepthMeters.size());
+    const std::uint32_t cellIndex =
+        (cellCount > 0U) ? std::min(anchor.hostingPlanetCellIndex, cellCount - 1U) : 0U;
+    const double depth = (cellIndex < planetState.fluidDepthMeters.size())
+        ? std::max(planetState.fluidDepthMeters[cellIndex], 1.0e-3)
+        : worldState.planetConfiguration.referenceFluidDepthMeters;
+    const double specificEnthalpy = (cellIndex < planetState.depthTemperatureProduct.size())
+        ? (planetState.depthTemperatureProduct[cellIndex] / depth)
+        : worldState.planetConfiguration.initialMeanTemperatureKelvin;
+    const double mantleDelta = (cellIndex < planetState.mantleTemperatureDeltaKelvin.size())
+        ? planetState.mantleTemperatureDeltaKelvin[cellIndex]
+        : 0.0;
+    const double crustThickness = (cellIndex < planetState.crustThicknessMeters.size())
+        ? planetState.crustThicknessMeters[cellIndex]
+        : 0.0;
+    return SurfaceAnchorInteriorColumn{
+        specificEnthalpy,
+        depth,
+        mantleDelta,
+        crustThickness,
+        cellIndex,
+    };
+}
+
 void resetSurfaceRegionPersistence(
     SurfaceRegionPersistenceState& persistence,
     engine::world::SimulationWorldState& worldState,
@@ -169,12 +198,8 @@ void resetSurfaceRegionPersistence(
         worldState.currentPlanetState,
         worldState.surfaceAnchor.anchorDirection
     );
-    const SurfaceAnchorInteriorColumn initialInteriorColumn{
-        anchorSample.specificEnthalpyEquivalentKelvin,
-        anchorSample.fluidDepthMeters,
-        anchorSample.mantleTemperatureDeltaKelvin,
-        anchorSample.crustThicknessMeters,
-    };
+    const SurfaceAnchorInteriorColumn initialInteriorColumn =
+        sampleAuthoritativeHostInteriorColumn(worldState, worldState.surfaceAnchor);
     persistence.activeSurfaceInteriorColumn = initialInteriorColumn;
     persistence.activeRegionHistory = VisitedSurfaceRegionHistory{
         worldState.surfaceAnchor,
@@ -197,7 +222,9 @@ void recordActiveRegionShift(
     double shiftDeltaNorthMeters,
     const glm::vec4& planetFallbackState,
     double planetFallbackSpecificEnthalpyEquivalentKelvin,
-    double planetThermalColumnDepthMeters
+    double planetThermalColumnDepthMeters,
+    const SurfaceAnchorInteriorColumn& targetInteriorColumn,
+    bool updatesInteriorColumn
 ) {
     persistence.activeRegionHistory.currentAnchor = updatedAnchor;
     persistence.activeRegionHistory.appliedShifts.push_back(RecordedSurfaceShift{
@@ -208,6 +235,8 @@ void recordActiveRegionShift(
         planetFallbackSpecificEnthalpyEquivalentKelvin,
         planetThermalColumnDepthMeters,
         updatedAnchor,
+        targetInteriorColumn,
+        updatesInteriorColumn,
     });
 }
 
@@ -362,6 +391,10 @@ void preparePendingSurfaceTransition(
             ),
             static_cast<float>(anchorSample.bedrockElevationMeters),
         };
+        const SurfaceAnchorInteriorColumn targetInteriorColumn =
+            sampleAuthoritativeHostInteriorColumn(worldState, transition.targetAnchor);
+        const bool hostingCellChanged =
+            (transition.targetAnchor.hostingPlanetCellIndex != transition.previousAnchor.hostingPlanetCellIndex);
         const RecordedSurfaceShift nearbyShift{
             executedStepCount,
             transition.nearbyDeltaEastMeters,
@@ -370,6 +403,8 @@ void preparePendingSurfaceTransition(
             anchorSample.specificEnthalpyEquivalentKelvin,
             anchorSample.fluidDepthMeters,
             transition.targetAnchor,
+            targetInteriorColumn,
+            hostingCellChanged,
         };
 
         persistence.activeRegionHistory = departingHistory;
@@ -384,6 +419,11 @@ void preparePendingSurfaceTransition(
             worldState.pendingSurfaceTransition.isReplayInProgress = true;
             worldState.activeViewMode = engine::camera::ViewMode::OrbitalGlobe;
             return;
+        }
+
+        // Adopt the new hosting SCVT cell's authoritative interior thermal state on boundary crossing (#93).
+        if (hostingCellChanged) {
+            persistence.activeSurfaceInteriorColumn = targetInteriorColumn;
         }
 
         SDL_GPUCommandBuffer* shiftCommandBuffer = SDL_AcquireGPUCommandBuffer(resources.gpuDevice);
@@ -435,12 +475,8 @@ void preparePendingSurfaceTransition(
     const std::array<SurfaceDomainLedgerEntry, engine::gpu::gpuSurfaceDomainCount> zeroLedger{};
     uploadSurfaceBoundaryLedgerBlocking(resources, zeroLedger);
 
-    const SurfaceAnchorInteriorColumn newInteriorColumn{
-        anchorSample.specificEnthalpyEquivalentKelvin,
-        anchorSample.fluidDepthMeters,
-        anchorSample.mantleTemperatureDeltaKelvin,
-        anchorSample.crustThicknessMeters,
-    };
+    const SurfaceAnchorInteriorColumn newInteriorColumn =
+        sampleAuthoritativeHostInteriorColumn(worldState, transition.targetAnchor);
     persistence.activeSurfaceInteriorColumn = newInteriorColumn;
     persistence.activeRegionHistory = VisitedSurfaceRegionHistory{
         transition.targetAnchor,

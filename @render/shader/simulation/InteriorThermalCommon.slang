@@ -1,6 +1,6 @@
 #pragma once
 // Cohesive Slice 4.1 + 4.2 deep interior mantle reservoir, 4-isotope radiogenic heating, buoyant plumes/heat-pipe,
-// lateral SCVT diffusion, and Stefan crustal growth in 48-bit double-single precision (277 lines).
+// lateral SCVT diffusion, and Stefan crustal growth in 48-bit double-single precision (286 lines).
 // References: Turcotte & Schubert (2014); Korenaga (2008); Dye (2012); Morgan (1971); Sleep (1990); Schubert et al. (2001); Moore & Webb (2013).
 #include "simulation/PhaseEquilibriumCommon.slang"
 
@@ -114,6 +114,7 @@ float advanceCrustThicknessGpu(
     float4 crustParameters,
     float4 convectionParameters,
     float4 plumeParameters,
+    float crustSolidusTemperatureKelvin,
     float currentCrustThicknessMeters,
     float mantleTemperatureKelvin,
     float surfaceTemperatureKelvin,
@@ -131,8 +132,14 @@ float advanceCrustThicknessGpu(
 
     const float twoKappaDt = 2.0 * crustDiffusivity * deltaSeconds;
     const float currentSquared = clampedCrust * clampedCrust;
-    if (surfaceSolidFraction < kRheologicalLockupSolidFraction) {
+    const bool isMoltenSilicateSurface =
+        (surfaceSolidFraction < kRheologicalLockupSolidFraction) &&
+        (surfaceTemperatureKelvin >= crustSolidusTemperatureKelvin);
+    if (isMoltenSilicateSurface) {
         return sqrt(max(0.0, currentSquared - twoKappaDt));
+    }
+    if (mantleTemperatureKelvin - surfaceTemperatureKelvin <= 1.0e-3) {
+        return clampedCrust;
     }
 
     const float equilibriumThickness = computeActiveEquilibriumCrustThicknessGpu(
@@ -158,6 +165,7 @@ void applyInteriorGeothermalExchangeGpu(
     float4 crustParameters,
     float4 convectionParameters,
     float4 plumeParameters,
+    float crustSolidusTemperatureKelvin,
     GpuMaterialParameters thermoMaterial,
     uint thermoMaterialIndex,
     float surfaceDepthMeters,
@@ -222,6 +230,7 @@ void applyInteriorGeothermalExchangeGpu(
         crustParameters,
         convectionParameters,
         plumeParameters,
+        crustSolidusTemperatureKelvin,
         previousCrustThickness,
         mantleTemperatureAfterRadiogenic,
         preSurfaceTemp,

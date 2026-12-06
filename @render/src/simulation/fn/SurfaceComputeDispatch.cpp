@@ -408,7 +408,7 @@ void dispatchSurfaceRadiativeCoolingPass(
     jumpUniforms.surfaceInteriorAnchorState = glm::vec4{
         static_cast<float>(anchorInteriorColumn.mantleTemperatureDeltaKelvin),
         static_cast<float>(anchorInteriorColumn.crustThicknessMeters),
-        0.0f,
+        static_cast<float>(planetConfig.interiorConfiguration.crustSolidusTemperatureKelvin),
         0.0f,
     };
     SDL_PushGPUComputeUniformData(commandBuffer, 0U, &jumpUniforms, sizeof(jumpUniforms));

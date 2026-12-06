@@ -38,6 +38,9 @@ void advanceReplayBudgetOnCommandBuffer(
                 recordedShift.planetThermalColumnDepthMeters
             );
             replay.replayAnchor = recordedShift.targetAnchor;
+            if (recordedShift.updatesInteriorColumn) {
+                replay.replayInteriorColumn = recordedShift.targetInteriorColumn;
+            }
             ++replay.shiftHistoryCursor;
             ++executedThisCall;
             continue;

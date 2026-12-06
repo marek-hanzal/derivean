@@ -1,4 +1,4 @@
-// Cohesive GPU planet continuum step, continuous solar/interior jump dispatch, and epoch-stamped readback sync (457 lines).
+// Cohesive GPU planet continuum step, continuous solar/interior jump dispatch, and epoch-stamped readback sync (465 lines).
 #include "simulation/fn/PlanetComputeDispatch.hpp"
 
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
@@ -132,6 +132,12 @@ RadiativeJumpUniforms buildRadiativeJumpUniforms(
         jumpUniforms.interiorConvectionParameters,
         jumpUniforms.interiorPlumeParameters
     );
+    jumpUniforms.surfaceInteriorAnchorState = glm::vec4{
+        0.0f,
+        0.0f,
+        static_cast<float>(worldState.planetConfiguration.interiorConfiguration.crustSolidusTemperatureKelvin),
+        0.0f,
+    };
     return jumpUniforms;
 }
 
@@ -225,6 +231,8 @@ void dispatchPlanetContinuumStep(
             orbitConfig.enableCoriolisForce
                 ? static_cast<float>(midAstronomy.spinAngularVelocityRadiansPerSecond)
                 : 0.0f;
+        cellUniforms.crustSolidusTemperatureKelvin =
+            static_cast<float>(worldState.planetConfiguration.interiorConfiguration.crustSolidusTemperatureKelvin);
         cellUniforms.sunDirectionAndSolarConstant = glm::vec4{
             static_cast<float>(midAstronomy.sunDirectionUnit.coordinateX),
             static_cast<float>(midAstronomy.sunDirectionUnit.coordinateY),

@@ -1,10 +1,12 @@
-// Cohesive GPU contract tests for Slice 4.1 (#93) & Slice 4.2 (#94): interior parity, 48-bit energy closure, mantle plumes, lateral diffusion, and remelting (481 lines).
+// Cohesive GPU contract tests for Slice 4.1 (#93) & Slice 4.2 (#94): interior parity, 48-bit energy closure, mantle plumes, lateral diffusion, remelting, and cell-boundary crossings (777 lines).
 #include "GpuContractTestHelpers.hpp"
 #include "GpuContractTests.hpp"
 
 #include "planet/fn/AdvancePlanetContinuum.hpp"
 #include "planet/fn/InitializePlanetState.hpp"
 #include "planet/fn/InspectPlanetState.hpp"
+#include "sphere/fn/BuildVoronoiSphereGrid.hpp"
+#include "voxel/fn/SurfaceAnchorFunctions.hpp"
 #include "world/fn/SimulationWorldFunctions.hpp"
 
 #include <algorithm>
@@ -470,6 +472,300 @@ bool verifyInteriorThermalEngineAndCrustGrowth93(const render::device::GraphicsD
                 remeltWorld.latestPlanetDiagnostics.maximumTemperatureKelvin,
                 remeltWorld.latestPlanetDiagnostics.minimumCrustThicknessMeters,
                 remeltWorld.latestPlanetDiagnostics.relativeEnergyBudgetDrift
+            );
+            return false;
+        }
+    }
+
+    // 5. Regression (#93 review): Liquid 280 K Water must NEVER melt silicate rock crust on GPU.
+    {
+        auto runWaterCrustCase = [&](double mantleTempKelvin, double& outCrustMeters, double& outWaterTempKelvin,
+                                     double& outGeoFlux, double& outBudgetDrift) -> bool {
+            engine::world::SimulationWorldState w = engine::world::createInitialSimulationWorld(93ULL);
+            w.planetConfiguration.primaryFluidMaterial = material::MaterialIdentifier::Water;
+            w.planetConfiguration.referenceFluidDepthMeters = 50.0;
+            w.planetConfiguration.initialWaveAmplitudeMeters = 0.0;
+            w.planetConfiguration.initialTemperatureAnomalyKelvin = 0.0;
+            w.planetConfiguration.initialMeanTemperatureKelvin = 280.0;
+            w.planetConfiguration.enableRadiativeCoolingToSpace = false;
+            w.planetConfiguration.astronomyConfiguration.enableSolarInsolation = false;
+            w.planetConfiguration.interiorConfiguration.enableRadiogenicDecay = false;
+            w.planetConfiguration.interiorConfiguration.enableMantleConvectionAndPlumes = false;
+            w.planetConfiguration.interiorConfiguration.initialMantlePotentialTemperatureKelvin = mantleTempKelvin;
+            w.planetConfiguration.interiorConfiguration.initialCrustThicknessMeters = 20.0;
+            w.initialPlanetState = planet::initializePlanetState(w.planetGrid, w.planetConfiguration);
+            w.currentPlanetState = w.initialPlanetState;
+            w.isSimulationPaused = true;
+
+            render::simulation::GpuSimulationEngine eng;
+            if (!eng.initialize(graphicsDevice, w)) {
+                return false;
+            }
+            {
+                SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
+                eng.dispatchRadiativeTimeJump(cmd, w, 10.0 * kYearSeconds);
+                SDL_SubmitGPUCommandBuffer(cmd);
+                SDL_WaitForGPUIdle(graphicsDevice.deviceHandle());
+            }
+            const bool synced = eng.syncCurrentPlanetStateBlocking(w);
+            eng.shutdown();
+            if (!synced) {
+                return false;
+            }
+            outCrustMeters = w.latestPlanetDiagnostics.meanCrustThicknessMeters;
+            outWaterTempKelvin = w.latestPlanetDiagnostics.meanTemperatureKelvin;
+            outGeoFlux = w.latestPlanetDiagnostics.meanBasalGeothermalFluxWattsPerSquareMeter;
+            outBudgetDrift = w.latestPlanetDiagnostics.relativeEnergyBudgetDrift;
+            return true;
+        };
+
+        double isoCrust = 0.0, isoTemp = 0.0, isoFlux = 0.0, isoDrift = 0.0;
+        double hotCrust = 0.0, hotTemp = 0.0, hotFlux = 0.0, hotDrift = 0.0;
+        if (!runWaterCrustCase(280.0, isoCrust, isoTemp, isoFlux, isoDrift) ||
+            !runWaterCrustCase(2250.0, hotCrust, hotTemp, hotFlux, hotDrift)) {
+            return false;
+        }
+        if (std::abs(isoCrust - 20.0) > 1.0e-4 ||
+            std::abs(isoTemp - 280.0) > 1.0e-4 ||
+            std::abs(isoFlux) > 1.0e-6 ||
+            hotCrust <= 30.0 || hotCrust >= 35.0 ||
+            hotTemp <= 280.0 ||
+            std::abs(hotDrift) > 1.0e-10) {
+            std::fprintf(
+                stderr,
+                "[test-gpu] FAILED (#93 review GPU Water crust): iso(crust=%.4f T=%.4f flux=%.3e) hot(crust=%.4f T=%.4f drift=%+.3e)\n",
+                isoCrust, isoTemp, isoFlux, hotCrust, hotTemp, hotDrift
+            );
+            return false;
+        }
+    }
+
+    // 6. Regression (#93 review): Crossing SCVT cell boundaries (A: 250 m crust -> B: 50 km crust) via nearby
+    //    landing, evicted-journal replay, and walking reanchor must adopt cell B's authoritative geothermal flux.
+    {
+        const auto dirA = sphere::computeDirectionFromGeographicDegrees(0.0, 0.50);
+        const auto dirB = sphere::computeDirectionFromGeographicDegrees(0.0, 0.55);
+
+        auto buildTwoCrustWorld = [&](const math::Vector3Double& startDir) {
+            engine::world::SimulationWorldState w = engine::world::createInitialSimulationWorld(93ULL);
+            w.planetConfiguration.initialWaveAmplitudeMeters = 0.0;
+            w.planetConfiguration.initialTemperatureAnomalyKelvin = 0.0;
+            w.planetConfiguration.initialMeanTemperatureKelvin = 1200.0;
+            w.planetConfiguration.referenceFluidDepthMeters = 2000.0;
+            w.planetConfiguration.enableRadiativeCoolingToSpace = false;
+            w.planetConfiguration.astronomyConfiguration.enableSolarInsolation = false;
+            w.planetConfiguration.interiorConfiguration.enableRadiogenicDecay = false;
+            w.planetConfiguration.interiorConfiguration.enableCrustalGrowth = false;
+            w.planetConfiguration.interiorConfiguration.enableMantleConvectionAndPlumes = false;
+            w.planetConfiguration.interiorConfiguration.initialMantlePotentialTemperatureKelvin = 2250.0;
+            w.planetConfiguration.interiorConfiguration.initialCrustThicknessMeters = 250.0;
+            w.initialPlanetState = planet::initializePlanetState(w.planetGrid, w.planetConfiguration);
+
+            const std::uint32_t cellA = sphere::locateVoronoiCell(w.planetGrid, dirA);
+            const std::uint32_t cellB = sphere::locateVoronoiCell(w.planetGrid, dirB);
+            w.initialPlanetState.crustThicknessMeters[cellA] = 250.0;
+            w.initialPlanetState.crustThicknessMeters[cellB] = 50000.0;
+            w.currentPlanetState = w.initialPlanetState;
+            w.surfaceAnchor = engine::voxel::buildSurfaceAnchorAtDirection(w.planetGrid, startDir);
+            w.isSimulationPaused = true;
+            engine::world::switchActiveViewMode(w, engine::camera::ViewMode::SurfaceVoxels);
+            return w;
+        };
+
+        auto readCenterD0TempDelta = [&](render::simulation::GpuSimulationEngine& eng, double& outDeltaK) -> bool {
+            std::vector<engine::gpu::GpuSurfaceCellState> states;
+            if (!eng.downloadActiveSurfaceStates(states)) {
+                return false;
+            }
+            const auto& c = states[flatSurfaceIndex(0U, 256U, 256U)];
+            const double exactTheta =
+                (static_cast<double>(c.depthTemperatureProduct) + static_cast<double>(c.depthTemperatureProductLow)) /
+                std::max(static_cast<double>(c.fluidDepthMeters), 1.0e-3);
+            outDeltaK = exactTheta - 1200.0;
+            return true;
+        };
+
+        // Path 1: Direct start in B (50 km crust) + 1y jump.
+        double directDeltaK = 0.0;
+        {
+            engine::world::SimulationWorldState directWorld = buildTwoCrustWorld(dirB);
+            render::simulation::GpuSimulationEngine directEngine;
+            if (!directEngine.initialize(graphicsDevice, directWorld)) {
+                return false;
+            }
+            {
+                SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
+                directEngine.dispatchRadiativeTimeJump(cmd, directWorld, kYearSeconds);
+                SDL_SubmitGPUCommandBuffer(cmd);
+                SDL_WaitForGPUIdle(graphicsDevice.deviceHandle());
+            }
+            const bool ok = readCenterD0TempDelta(directEngine, directDeltaK);
+            directEngine.shutdown();
+            if (!ok) {
+                return false;
+            }
+        }
+
+        // Path 2: Start in A (250 m crust) -> nearby landing in B (50 km crust) -> +1y jump.
+        double nearbyDeltaK = 0.0;
+        {
+            engine::world::SimulationWorldState nearbyWorld = buildTwoCrustWorld(dirA);
+            render::simulation::GpuSimulationEngine nearbyEngine;
+            if (!nearbyEngine.initialize(graphicsDevice, nearbyWorld)) {
+                return false;
+            }
+            engine::world::switchActiveViewMode(nearbyWorld, engine::camera::ViewMode::OrbitalGlobe);
+            engine::world::landAtPlanetDirection(nearbyWorld, dirB);
+            nearbyEngine.preparePendingSurfaceTransition(nearbyWorld);
+            {
+                SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
+                nearbyEngine.dispatchRadiativeTimeJump(cmd, nearbyWorld, kYearSeconds);
+                SDL_SubmitGPUCommandBuffer(cmd);
+                SDL_WaitForGPUIdle(graphicsDevice.deviceHandle());
+            }
+            const bool ok = readCenterD0TempDelta(nearbyEngine, nearbyDeltaK);
+            nearbyEngine.shutdown();
+            if (!ok) {
+                return false;
+            }
+        }
+
+        // Path 3: Start in A -> nearby landing in B -> visit 5 distant sites (evicting B from 4-slot LRU cache) ->
+        //         +1y jump while away -> return to B (reconstructing from origin + RecordedSurfaceShift replay).
+        double evictedReplayDeltaK = 0.0;
+        {
+            engine::world::SimulationWorldState replayWorld = buildTwoCrustWorld(dirA);
+            render::simulation::GpuSimulationEngine replayEngine;
+            if (!replayEngine.initialize(graphicsDevice, replayWorld)) {
+                return false;
+            }
+            engine::world::switchActiveViewMode(replayWorld, engine::camera::ViewMode::OrbitalGlobe);
+            engine::world::landAtPlanetDirection(replayWorld, dirB);
+            replayEngine.preparePendingSurfaceTransition(replayWorld);
+
+            const double evictionLongitudes[5] = {45.0, 95.0, 145.0, -145.0, -95.0};
+            for (double lonDeg : evictionLongitudes) {
+                engine::world::switchActiveViewMode(replayWorld, engine::camera::ViewMode::OrbitalGlobe);
+                engine::world::landAtPlanetDirection(
+                    replayWorld, sphere::computeDirectionFromGeographicDegrees(0.0, lonDeg)
+                );
+                replayEngine.preparePendingSurfaceTransition(replayWorld);
+            }
+            {
+                SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
+                replayEngine.dispatchRadiativeTimeJump(cmd, replayWorld, kYearSeconds);
+                SDL_SubmitGPUCommandBuffer(cmd);
+                SDL_WaitForGPUIdle(graphicsDevice.deviceHandle());
+            }
+            engine::world::switchActiveViewMode(replayWorld, engine::camera::ViewMode::OrbitalGlobe);
+            engine::world::landAtPlanetDirection(replayWorld, dirB);
+            replayEngine.preparePendingSurfaceTransition(replayWorld);
+            int guard = 0;
+            while (replayEngine.isSurfaceTransitionInProgress() && guard < 64) {
+                SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
+                replayEngine.dispatchFrameSimulation(
+                    cmd, replayWorld, 0.0, glm::vec3{0.0f, 2.0f, 0.0f}, glm::vec3{0.0f, -1.0f, 0.0f}, false
+                );
+                SDL_SubmitGPUCommandBuffer(cmd);
+                SDL_WaitForGPUIdle(graphicsDevice.deviceHandle());
+                ++guard;
+            }
+            const bool ok = !replayEngine.isSurfaceTransitionInProgress() &&
+                            readCenterD0TempDelta(replayEngine, evictedReplayDeltaK);
+            replayEngine.shutdown();
+            if (!ok) {
+                std::fprintf(stderr, "[test-gpu] FAILED (#93 review Path 3 evictedReplay): guard=%d\n", guard);
+                return false;
+            }
+        }
+
+        // Path 4: Walking reanchor across the A -> B cell boundary, then +1y jump.
+        double walkDeltaK = 0.0;
+        {
+            // Find the exact east-west boundary between cellA and cellB on the equator by binary search.
+            engine::world::SimulationWorldState probeWorld = buildTwoCrustWorld(dirA);
+            const std::uint32_t cellA = sphere::locateVoronoiCell(probeWorld.planetGrid, dirA);
+            const std::uint32_t cellB = sphere::locateVoronoiCell(probeWorld.planetGrid, dirB);
+            double lonLow = 0.50;
+            double lonHigh = 0.55;
+            for (int iter = 0; iter < 30; ++iter) {
+                const double lonMid = 0.5 * (lonLow + lonHigh);
+                const std::uint32_t cellMid = sphere::locateVoronoiCell(
+                    probeWorld.planetGrid, sphere::computeDirectionFromGeographicDegrees(0.0, lonMid)
+                );
+                if (cellMid == cellA) {
+                    lonLow = lonMid;
+                } else {
+                    lonHigh = lonMid;
+                }
+            }
+            // Start in cellA right beside the Voronoi boundary and walk 8 m across it into cellB.
+            const auto boundaryAnchor = engine::voxel::buildSurfaceAnchorAtDirection(
+                probeWorld.planetGrid, sphere::computeDirectionFromGeographicDegrees(0.0, lonLow)
+            );
+            const float walkStepEastMeters =
+                (engine::voxel::advanceSurfaceAnchorByLocalMeters(
+                     probeWorld.planetGrid, boundaryAnchor, 8.0, 0.0
+                 ).hostingPlanetCellIndex == cellB)
+                    ? 8.0f
+                    : -8.0f;
+            engine::world::SimulationWorldState walkWorld =
+                buildTwoCrustWorld(boundaryAnchor.anchorDirection);
+            if (walkWorld.surfaceAnchor.hostingPlanetCellIndex != cellA) {
+                std::fprintf(
+                    stderr,
+                    "[test-gpu] FAILED (#93 review Path 4 start): got cell %u expected cellA=%u (cellB=%u lonLow=%.8f)\n",
+                    walkWorld.surfaceAnchor.hostingPlanetCellIndex, cellA, cellB, lonLow
+                );
+                return false;
+            }
+            render::simulation::GpuSimulationEngine walkEngine;
+            if (!walkEngine.initialize(graphicsDevice, walkWorld)) {
+                return false;
+            }
+            engine::world::moveSurfaceCameraAndReanchor(walkWorld, walkStepEastMeters, 0.0f, 0.0f);
+            if (walkWorld.surfaceAnchor.hostingPlanetCellIndex != cellB) {
+                std::fprintf(
+                    stderr,
+                    "[test-gpu] FAILED (#93 review Path 4 walk): after 8m east got cell %u expected cellB=%u (cellA=%u lon=%.8f)\n",
+                    walkWorld.surfaceAnchor.hostingPlanetCellIndex, cellB, cellA, walkWorld.surfaceAnchor.longitudeDegrees
+                );
+                walkEngine.shutdown();
+                return false;
+            }
+            {
+                SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
+                walkEngine.dispatchFrameSimulation(
+                    cmd, walkWorld, 0.0, glm::vec3{0.0f, 2.0f, 0.0f}, glm::vec3{0.0f, -1.0f, 0.0f}, false
+                );
+                SDL_SubmitGPUCommandBuffer(cmd);
+                SDL_WaitForGPUIdle(graphicsDevice.deviceHandle());
+            }
+            {
+                SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
+                walkEngine.dispatchRadiativeTimeJump(cmd, walkWorld, kYearSeconds);
+                SDL_SubmitGPUCommandBuffer(cmd);
+                SDL_WaitForGPUIdle(graphicsDevice.deviceHandle());
+            }
+            const bool ok = readCenterD0TempDelta(walkEngine, walkDeltaK);
+            walkEngine.shutdown();
+            if (!ok) {
+                return false;
+            }
+        }
+
+        std::printf(
+            "[test-gpu] #93 review boundary crossing (B 50km crust +1y): direct=+%.9f K | nearby=+%.9f K | evictedReplay=+%.9f K | walk=+%.9f K\n",
+            directDeltaK, nearbyDeltaK, evictedReplayDeltaK, walkDeltaK
+        );
+        if (directDeltaK <= 1.0e-4 || directDeltaK >= 1.0e-3 ||
+            std::abs(nearbyDeltaK - directDeltaK) > 1.0e-6 ||
+            std::abs(evictedReplayDeltaK - directDeltaK) > 1.0e-6 ||
+            std::abs(walkDeltaK - directDeltaK) > 1.0e-6) {
+            std::fprintf(
+                stderr,
+                "[test-gpu] FAILED (#93 review boundary crossing): direct=%.9f nearby=%.9f replay=%.9f walk=%.9f\n",
+                directDeltaK, nearbyDeltaK, evictedReplayDeltaK, walkDeltaK
             );
             return false;
         }

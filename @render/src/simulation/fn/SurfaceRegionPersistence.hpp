@@ -17,6 +17,12 @@ void resetSurfaceRegionPersistence(
     bool clearCommittedTimeline
 );
 
+// Samples the authoritative hosting SCVT planet cell's interior thermal column at `anchor` (#93).
+SurfaceAnchorInteriorColumn sampleAuthoritativeHostInteriorColumn(
+    const engine::world::SimulationWorldState& worldState,
+    const engine::voxel::SurfaceAnchor& anchor
+) noexcept;
+
 // Records an incremental kinematic shift (e.g. player walking) into the active region's history.
 void recordActiveRegionShift(
     SurfaceRegionPersistenceState& persistence,
@@ -25,7 +31,9 @@ void recordActiveRegionShift(
     double shiftDeltaNorthMeters,
     const glm::vec4& planetFallbackState,
     double planetFallbackSpecificEnthalpyEquivalentKelvin,
-    double planetThermalColumnDepthMeters = 0.0
+    double planetThermalColumnDepthMeters = 0.0,
+    const SurfaceAnchorInteriorColumn& targetInteriorColumn = {},
+    bool updatesInteriorColumn = false
 );
 
 // Initiates any pending planetary landing switch: protects target before LRU eviction, saves departing

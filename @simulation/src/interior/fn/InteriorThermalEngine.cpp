@@ -1,4 +1,4 @@
-// Cohesive Bulk Silicate Earth deep interior heat engine: 4-isotope radiogenic integral, mantle plumes/heat-pipe, Stefan crust growth, and two-reservoir exchange (398 lines).
+// Cohesive Bulk Silicate Earth deep interior heat engine: 4-isotope radiogenic integral, mantle plumes/heat-pipe, Stefan crust growth, and two-reservoir exchange (407 lines).
 #include "interior/fn/InteriorThermalEngine.hpp"
 
 #include "material/fn/PhaseEquilibrium.hpp"
@@ -212,7 +212,9 @@ double resolveInitialCrustThicknessMeters(
             configuration.initialCrustThicknessMeters, 0.0, configuration.maximumLithosphereThicknessMeters
         );
     }
-    if (isMoltenSilicateRegime && surfaceSolidFraction < material::rheologicalLockupSolidFraction) {
+    if (isMoltenSilicateRegime &&
+        surfaceSolidFraction < material::rheologicalLockupSolidFraction &&
+        surfaceTemperatureKelvin >= configuration.crustSolidusTemperatureKelvin) {
         return 0.0;
     }
     return computeConvectiveEquilibriumCrustThicknessMeters(
@@ -239,9 +241,16 @@ double advanceCrustThicknessMeters(
     const double twoKappaDt = 2.0 * configuration.crustThermalDiffusivitySquareMetersPerSecond * deltaSeconds;
     const double currentSquared = clampedCrust * clampedCrust;
 
-    if (surfaceSolidFraction < material::rheologicalLockupSolidFraction) {
-        // Molten/mush surface melts back any thin conductive crust quadratically toward 0 m (semigroup-exact).
+    // Silicate crust erodes from above only when mobile surface matter is actually molten silicate
+    // (above silicate solidus), never beneath cold liquid oceans such as 280 K Water (#93).
+    const bool isMoltenSilicateSurface =
+        (surfaceSolidFraction < material::rheologicalLockupSolidFraction) &&
+        (surfaceTemperatureKelvin >= configuration.crustSolidusTemperatureKelvin);
+    if (isMoltenSilicateSurface) {
         return std::sqrt(std::max(0.0, currentSquared - twoKappaDt));
+    }
+    if (mantleTemperatureKelvin - surfaceTemperatureKelvin <= 1.0e-3) {
+        return clampedCrust;
     }
 
     // Semigroup-exact Stefan half-space cooling ODE in u = d^2 toward active equilibrium lithosphere u_eq:

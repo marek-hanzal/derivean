@@ -46,6 +46,9 @@ struct PlanetInteriorConfiguration {
     double convectiveNusseltExponent = 2.5;
     double crustThermalDiffusivitySquareMetersPerSecond = 1.0e-6;
     double maximumLithosphereThicknessMeters = 150000.0;
+    // Silicate solidus threshold above which mobile surface melt can erode solidified silicate crust
+    // (prevents cold liquid Water at ~280 K from melting silicate rock crust, #93).
+    double crustSolidusTemperatureKelvin = 1400.0;
 
     // Negative sentinel auto-initializes 0 m crust for molten silicate magma oceans and convective
     // equilibrium lithosphere for pre-solidified or liquid-water surface regimes.

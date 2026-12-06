@@ -1,4 +1,4 @@
-// Cohesive ping-pong deep-time planetary radiative + solar + lateral mantle diffusion + plume heat-pipe shader (291 lines).
+// Cohesive ping-pong deep-time planetary radiative + solar + lateral mantle diffusion + plume heat-pipe shader (292 lines).
 #include "simulation/InteriorThermalCommon.slang"
 #include "simulation/SolarInsolationCommon.slang"
 
@@ -211,6 +211,7 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
         uniforms.interiorCrustParameters,
         uniforms.interiorConvectionParameters,
         uniforms.interiorPlumeParameters,
+        uniforms.surfaceInteriorAnchorState.z,
         material,
         thermoMaterialIndex,
         fluidDepthMeters,

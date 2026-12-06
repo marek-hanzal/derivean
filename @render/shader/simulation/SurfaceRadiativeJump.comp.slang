@@ -135,6 +135,7 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
             uniforms.interiorCrustParameters,
             uniforms.interiorConvectionParameters,
             uniforms.interiorPlumeParameters,
+            uniforms.surfaceInteriorAnchorState.z,
             material,
             thermoMaterialIndex,
             thermalLayerDepthMeters,

@@ -20,6 +20,8 @@ struct RecordedSurfaceShift {
     double planetFallbackSpecificEnthalpyEquivalentKelvin = 2583.3333333333335; // Full FP64 fallback enthalpy (#86)
     double planetThermalColumnDepthMeters = 0.0;
     engine::voxel::SurfaceAnchor targetAnchor{};
+    SurfaceAnchorInteriorColumn targetInteriorColumn{};
+    bool updatesInteriorColumn = false;
 };
 
 // Compact (~160 B) deterministic origin + shift journal retained for every visited region so even after

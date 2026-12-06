@@ -1,4 +1,4 @@
-// Cohesive SCVT planet continuum update: advection, solar/radiative balance, interior geothermal exchange, equilibration & rheology (333 lines).
+// Cohesive SCVT planet continuum update: advection, solar/radiative balance, interior geothermal exchange, equilibration & rheology (334 lines).
 #include "simulation/InteriorThermalCommon.slang"
 #include "simulation/SolarInsolationCommon.slang"
 
@@ -43,7 +43,7 @@ struct CellUpdateUniforms {
     float spaceBackgroundTemperatureKelvin;
     float radiativeCoolingEnabledFlag;
     float coriolisSpinAngularVelocityRadiansPerSecond;
-    float reservedPadding1;
+    float crustSolidusTemperatureKelvin;
     float4 sunDirectionAndSolarConstant;
     float4 interiorReservoirParameters;
     float4 interiorCrustParameters;
@@ -217,6 +217,7 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
             uniforms.interiorCrustParameters,
             uniforms.interiorConvectionParameters,
             uniforms.interiorPlumeParameters,
+            uniforms.crustSolidusTemperatureKelvin,
             material,
             thermoMaterialIndex,
             updatedDepth,

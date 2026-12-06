@@ -1,4 +1,4 @@
-// Cohesive RAII facade coordinating GPU planet/surface steps, canonical macro-step jumps, orbital time-warp, and epoch-synced readbacks (500 lines).
+// Cohesive RAII facade coordinating GPU planet/surface steps, canonical macro-step jumps, orbital time-warp, and epoch-synced readbacks (510 lines).
 #include "simulation/service/GpuSimulationEngine.hpp"
 
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
@@ -310,6 +310,14 @@ void GpuSimulationEngine::dispatchFrameSimulation(
             static_cast<float>(derivean::simulation::material::computeGpuMaterialTableIndex(worldState.currentPlanetState.primaryFluidMaterial)),
             static_cast<float>(anchorSample.bedrockElevationMeters),
         };
+        const SurfaceAnchorInteriorColumn hostInteriorColumn =
+            sampleAuthoritativeHostInteriorColumn(worldState, worldState.surfaceAnchor);
+        const bool hostingCellChanged =
+            (worldState.surfaceAnchor.hostingPlanetCellIndex !=
+             persistence_.activeSurfaceInteriorColumn.hostingPlanetCellIndex);
+        if (hostingCellChanged) {
+            persistence_.activeSurfaceInteriorColumn = hostInteriorColumn;
+        }
         dispatchSurfaceShift(
             commandBuffer,
             resources_,
@@ -326,7 +334,9 @@ void GpuSimulationEngine::dispatchFrameSimulation(
             shiftNorth,
             fallbackState,
             anchorSample.specificEnthalpyEquivalentKelvin,
-            anchorSample.fluidDepthMeters
+            anchorSample.fluidDepthMeters,
+            hostInteriorColumn,
+            hostingCellChanged
         );
     }
 
