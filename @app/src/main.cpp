@@ -2,7 +2,6 @@
 #include "camera/fn/CameraOperations.hpp"
 #include "device/service/GraphicsDevice.hpp"
 #include "globe/fn/RaycastPlanetGlobe.hpp"
-#include "runtime/fn/SmokeVerification.hpp"
 #include "simulation/service/GpuSimulationEngine.hpp"
 #include "ui/service/DiagnosticHud.hpp"
 #include "world/fn/SimulationWorldFunctions.hpp"
@@ -15,7 +14,6 @@
 #include <cmath>
 #include <cstdio>
 #include <glm/geometric.hpp>
-#include <string_view>
 
 namespace {
 
@@ -40,14 +38,8 @@ float computeDisplayPixelScale(SDL_Window* window) noexcept {
 
 } // namespace
 
-int main(int argumentCount, char** argumentValues) {
+int main(int /*argumentCount*/, char** /*argumentValues*/) {
     using namespace derivean;
-
-    for (int argumentIndex = 1; argumentIndex < argumentCount; ++argumentIndex) {
-        if (std::string_view(argumentValues[argumentIndex]) == "--smoke") {
-            return application::runtime::runHeadlessSmokeVerification();
-        }
-    }
 
     if (!SDL_Init(SDL_INIT_VIDEO)) {
         std::fprintf(stderr, "[application] SDL_Init failed: %s\n", SDL_GetError());

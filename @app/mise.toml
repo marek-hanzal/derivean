@@ -2,7 +2,7 @@
 "github:shader-slang/slang" = "2026.23"
 
 [tasks.build]
-description = "Build standalone single-binary native DeRivean desktop application (release)"
+description = "Build standalone single-binary native DeRivean desktop application (release, zero test code)"
 run = "xmake f -m release -y && xmake build derivean"
 
 [tasks.build-debug]
@@ -15,9 +15,8 @@ depends = ["build"]
 run = "../.out/app/derivean"
 
 [tasks.smoke]
-description = "Headless smoke verification of simulation, voxel meshing, GPU pipelines, and embedded RmlUi"
-depends = ["build"]
-run = "../.out/app/derivean --smoke"
+description = "Build and run separate GPU contract and headless smoke test binary (never linked into derivean)"
+run = "xmake f -m release -y && xmake build derivean-gpu-tests && ../.out/app/derivean-gpu-tests"
 
 [tasks.verify-single-binary]
 description = "Verify zero non-system dynamic library dependencies on macOS"

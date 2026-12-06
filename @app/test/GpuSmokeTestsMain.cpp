@@ -1,30 +1,30 @@
-#include "runtime/fn/SmokeVerification.hpp"
+#include "GpuContractTests.hpp"
 
 #include "camera/fn/CameraOperations.hpp"
 #include "device/service/GraphicsDevice.hpp"
-#include "simulation/fn/VerifyGpuSimulationContracts.hpp"
 #include "simulation/service/GpuSimulationEngine.hpp"
 #include "ui/service/DiagnosticHud.hpp"
 #include "world/fn/SimulationWorldFunctions.hpp"
 #include "world/service/WorldRenderer.hpp"
 
 #include <SDL3/SDL.h>
+#include <SDL3/SDL_main.h>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <glm/geometric.hpp>
 
-namespace derivean::application::runtime {
+int main(int /*argumentCount*/, char** /*argumentValues*/) {
+    using namespace derivean;
 
-int runHeadlessSmokeVerification() {
     if (!SDL_Init(SDL_INIT_VIDEO)) {
-        std::fprintf(stderr, "[smoke] SDL_Init failed: %s\n", SDL_GetError());
+        std::fprintf(stderr, "[test-gpu] SDL_Init failed: %s\n", SDL_GetError());
         return 1;
     }
 
-    SDL_Window* hiddenWindow = SDL_CreateWindow("DeRivean Smoke", 640, 360, SDL_WINDOW_HIDDEN);
+    SDL_Window* hiddenWindow = SDL_CreateWindow("DeRivean GPU Test Suite", 640, 360, SDL_WINDOW_HIDDEN);
     if (hiddenWindow == nullptr) {
-        std::fprintf(stderr, "[smoke] SDL_CreateWindow failed: %s\n", SDL_GetError());
+        std::fprintf(stderr, "[test-gpu] SDL_CreateWindow failed: %s\n", SDL_GetError());
         SDL_Quit();
         return 1;
     }
@@ -57,7 +57,7 @@ int runHeadlessSmokeVerification() {
         return 1;
     }
 
-    ui::DiagnosticHud diagnosticHud;
+    application::ui::DiagnosticHud diagnosticHud;
     if (!diagnosticHud.initialize(graphicsDevice, 640U, 360U, 1.0f)) {
         worldRenderer.shutdown();
         gpuSimulationEngine.shutdown();
@@ -79,10 +79,9 @@ int runHeadlessSmokeVerification() {
     SDL_GPUTexture* offscreenColor = SDL_CreateGPUTexture(graphicsDevice.deviceHandle(), &colorTargetInfo);
     graphicsDevice.ensureDepthTargetSize(640U, 360U);
 
-    bool renderSucceeded = (offscreenColor != nullptr);
+    const bool renderSucceeded = (offscreenColor != nullptr);
     const double initialLatitude = worldState.surfaceAnchor.latitudeDegrees;
 
-    // Benchmark 30 full GPU frames split into Compute-only and Render-only so Pass 1 vs Pass 2 savings are exact.
     constexpr int benchmarkFrameCount = 30;
     const engine::camera::CameraRay initialCrosshairRay = engine::camera::computeCameraRayFromNormalizedScreen(
         worldState.cameraState,
@@ -154,7 +153,6 @@ int runHeadlessSmokeVerification() {
         std::chrono::duration<double, std::milli>(renderOnlyEnd - renderOnlyStart).count() /
         static_cast<double>(benchmarkFrameCount);
 
-    // Also render one OrbitalGlobe frame + HUD overlay to verify the SCVT globe vertex-pulling pipeline.
     if (renderSucceeded) {
         engine::world::switchActiveViewMode(worldState, engine::camera::ViewMode::OrbitalGlobe);
         const engine::world::FrameDiagnosticReport globeReport = engine::world::buildFrameDiagnosticReport(
@@ -209,11 +207,12 @@ int runHeadlessSmokeVerification() {
     );
 
     const bool couplingContractVerified =
-        render::simulation::verifyDeterministicSurfaceCouplingOverlap(graphicsDevice, gpuSimulationEngine);
+        application::test::verifyDeterministicSurfaceCouplingOverlap(graphicsDevice, gpuSimulationEngine);
     const bool landingPersistenceVerified =
-        render::simulation::verifyLandingPersistenceAndWorldAccounting(graphicsDevice);
+        application::test::verifyLandingPersistenceAndWorldAccounting(graphicsDevice);
 
-    const bool gpuConservationHealthy =
+    const bool gpuTestsPassed =
+        renderSucceeded &&
         walkMovedOnSphere &&
         couplingContractVerified &&
         landingPersistenceVerified &&
@@ -224,8 +223,8 @@ int runHeadlessSmokeVerification() {
         std::abs(finalReport.planetDiagnostics.relativeThermalEnergyDrift) < 1.0e-5;
 
     std::printf(
-        "[smoke] OK=%s | couplingOverlap73=%s | landingPersistence72=%s | gpuPlanetMassDrift=%+.2e | gpuThermalDrift=%+.2e | gpuComputeMs=%.3f | gpuRenderMs=%.3f | gpuTotalMs=%.3f | planetCells=%u | surfaceCells=%u | pCores=%u | eCores=%u | probeHit=%s (%.2f K)\n",
-        (renderSucceeded && gpuConservationHealthy) ? "true" : "false",
+        "[gpu-tests] OK=%s | couplingOverlap73=%s | landingPersistence72=%s | gpuPlanetMassDrift=%+.2e | gpuThermalDrift=%+.2e | gpuComputeMs=%.3f | gpuRenderMs=%.3f | gpuTotalMs=%.3f | planetCells=%u | surfaceCells=%u | pCores=%u | eCores=%u | probeHit=%s (%.2f K)\n",
+        gpuTestsPassed ? "true" : "false",
         couplingContractVerified ? "PASS" : "FAIL",
         landingPersistenceVerified ? "PASS" : "FAIL",
         finalReport.planetDiagnostics.relativeMassDrift,
@@ -247,7 +246,5 @@ int runHeadlessSmokeVerification() {
     graphicsDevice.shutdown();
     SDL_DestroyWindow(hiddenWindow);
     SDL_Quit();
-    return (renderSucceeded && gpuConservationHealthy) ? 0 : 1;
+    return gpuTestsPassed ? 0 : 1;
 }
-
-} // namespace derivean::application::runtime

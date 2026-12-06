@@ -1,4 +1,5 @@
 -- Standalone single-binary native C++20 desktop application (`derivean`): SDL3 + SDL_GPU + Slang + RmlUi.
+-- Verification and GPU smoke tests live strictly in the separate `derivean-gpu-tests` binary (never linked into `derivean`).
 set_xmakever("3.1.2")
 set_project("derivean")
 set_allowedplats("macosx", "windows")
@@ -20,21 +21,7 @@ includes("../@simulation", "../@engine", "../@render")
 
 add_requires("rmlui 6.3", {configs = {shared = false, freetype = true, lua = false, svg = false}})
 
-target("derivean")
-    set_kind("binary")
-    add_files("src/**.cpp")
-    add_includedirs("src")
-    add_deps("derivean-engine", "derivean-render")
-    add_packages("libsdl3", "rmlui")
-    set_targetdir("../.out/app")
-
-    if is_plat("macosx") then
-        add_frameworks("Cocoa", "Metal", "QuartzCore", "IOKit", "CoreVideo")
-        if is_mode("release") then
-            add_ldflags("-Wl,-dead_strip", {force = true})
-        end
-    end
-
+rule("embed-application-resources")
     on_load(function (target)
         local embeddedOutputPath = path.join(os.scriptdir(), "../.out/embedded/ApplicationResources.cpp")
         if not os.isfile(embeddedOutputPath) then
@@ -99,3 +86,36 @@ target("derivean")
             io.writefile(embeddedOutputPath, generatedContent)
         end
     end)
+
+target("derivean")
+    set_kind("binary")
+    add_rules("embed-application-resources")
+    add_files("src/**.cpp")
+    add_includedirs("src")
+    add_deps("derivean-engine", "derivean-render")
+    add_packages("libsdl3", "rmlui")
+    set_targetdir("../.out/app")
+
+    if is_plat("macosx") then
+        add_frameworks("Cocoa", "Metal", "QuartzCore", "IOKit", "CoreVideo")
+        if is_mode("release") then
+            add_ldflags("-Wl,-dead_strip", {force = true})
+        end
+    end
+
+target("derivean-gpu-tests")
+    set_kind("binary")
+    set_default(false)
+    add_rules("embed-application-resources")
+    add_files("test/**.cpp", "src/ui/**.cpp")
+    add_includedirs("src", "test")
+    add_deps("derivean-engine", "derivean-render")
+    add_packages("libsdl3", "rmlui")
+    set_targetdir("../.out/app")
+
+    if is_plat("macosx") then
+        add_frameworks("Cocoa", "Metal", "QuartzCore", "IOKit", "CoreVideo")
+        if is_mode("release") then
+            add_ldflags("-Wl,-dead_strip", {force = true})
+        end
+    end

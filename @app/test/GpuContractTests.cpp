@@ -1,16 +1,17 @@
-#include "simulation/fn/VerifyGpuSimulationContracts.hpp"
+#include "GpuContractTests.hpp"
 
 #include "gpu/constant/GpuSurfaceDomainConstants.hpp"
 #include "gpu/fn/BuildGpuInitialBuffers.hpp"
 #include "math/fn/Vector3DoubleOperations.hpp"
 #include "world/fn/SimulationWorldFunctions.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <vector>
 
-namespace derivean::render::simulation {
+namespace derivean::application::test {
 
 namespace {
 
@@ -21,15 +22,15 @@ std::size_t flatSurfaceIndex(std::uint32_t domainIndex, std::uint32_t eastIndex,
 }
 
 void stepEngineFixedFrame(
-    const device::GraphicsDevice& graphicsDevice,
-    GpuSimulationEngine& engine,
+    const render::device::GraphicsDevice& graphicsDevice,
+    render::simulation::GpuSimulationEngine& simulationEngine,
     engine::world::SimulationWorldState& worldState,
     double stepDeltaSeconds
 ) {
-    engine.preparePendingSurfaceTransition(worldState);
+    simulationEngine.preparePendingSurfaceTransition(worldState);
     const double consumedSeconds = engine::world::consumeFrameSimulationDeltaSeconds(worldState, stepDeltaSeconds);
     SDL_GPUCommandBuffer* commandBuffer = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
-    engine.dispatchFrameSimulation(
+    simulationEngine.dispatchFrameSimulation(
         commandBuffer,
         worldState,
         consumedSeconds,
@@ -47,12 +48,9 @@ void stepEngineFixedFrame(
 } // namespace
 
 bool verifyDeterministicSurfaceCouplingOverlap(
-    const device::GraphicsDevice& graphicsDevice,
-    GpuSimulationEngine& gpuSimulationEngine
+    const render::device::GraphicsDevice& graphicsDevice,
+    render::simulation::GpuSimulationEngine& gpuSimulationEngine
 ) {
-    // Construct nonuniform overlap state matching issue #73:
-    // Fine cell (15, 256) reads coarse cells (225..226, 255..256), while coarse cell (226, 256)
-    // is written by Direction 1 (Fine -> Coarse 8x8 restriction).
     std::vector<engine::gpu::GpuSurfaceCellState> initialStates(engine::gpu::gpuSurfaceTotalCellCount);
 
     for (std::uint32_t domainIndex = 0U; domainIndex < engine::gpu::gpuSurfaceDomainCount; ++domainIndex) {
@@ -120,13 +118,12 @@ bool verifyDeterministicSurfaceCouplingOverlap(
                     repeatedRunOutput.data(),
                     firstRunOutput.size() * sizeof(engine::gpu::GpuSurfaceCellState)
                 ) != 0) {
-                std::fprintf(stderr, "[verify-#73] FAILED: non-deterministic coupling output across repeated runs!\n");
+                std::fprintf(stderr, "[test-gpu] FAILED (#73): non-deterministic coupling output across repeated runs!\n");
                 return false;
             }
         }
     }
 
-    // Analytical check at fine (15, 256): Direction 0 must read the committed pre-restriction coarse state.
     const float haloRamp = 1.0f - (15.0f / 16.0f);
     const float blendFactor = haloRamp * haloRamp * 0.45f;
     const float expectedCoarseSampleDepth = 16.01f + 0.4375f * 0.01f;
@@ -134,7 +131,6 @@ bool verifyDeterministicSurfaceCouplingOverlap(
     const float expectedFineDepth = 3.0f + (expectedTargetFineDepth - 3.0f) * blendFactor;
     const float actualFineDepth = firstRunOutput[flatSurfaceIndex(0U, 15U, 256U)].fluidDepthMeters;
 
-    // Analytical check at coarse (226, 256): Direction 1 restricts fine interior [16..23] x [256..263] (all 5.5 m).
     const float initialCoarse226Depth = 16.02f;
     const float expectedTargetCoarseDepth = 16.0f + (5.5f - 4.0f);
     const float expectedCoarseDepth = initialCoarse226Depth + (expectedTargetCoarseDepth - initialCoarse226Depth) * 0.35f;
@@ -145,7 +141,7 @@ bool verifyDeterministicSurfaceCouplingOverlap(
     if (!fineMatchesCommittedPreRestriction || !coarseMatchesRestriction) {
         std::fprintf(
             stderr,
-            "[verify-#73] FAILED: fine(15,256)=%.6f (expected %.6f), coarse(226,256)=%.6f (expected %.6f)\n",
+            "[test-gpu] FAILED (#73): fine(15,256)=%.6f (expected %.6f), coarse(226,256)=%.6f (expected %.6f)\n",
             actualFineDepth,
             expectedFineDepth,
             actualCoarseDepth,
@@ -156,13 +152,12 @@ bool verifyDeterministicSurfaceCouplingOverlap(
     return true;
 }
 
-bool verifyLandingPersistenceAndWorldAccounting(const device::GraphicsDevice& graphicsDevice) {
+bool verifyLandingPersistenceAndWorldAccounting(const render::device::GraphicsDevice& graphicsDevice) {
     engine::world::SimulationWorldState referenceWorld = engine::world::createInitialSimulationWorld(42ULL);
     engine::world::SimulationWorldState detourWorld = engine::world::createInitialSimulationWorld(42ULL);
     engine::world::switchActiveViewMode(referenceWorld, engine::camera::ViewMode::SurfaceVoxels);
     engine::world::switchActiveViewMode(detourWorld, engine::camera::ViewMode::SurfaceVoxels);
 
-    // 1. Verify exact discrete zero-mean sub-grid accounting on initial surface domains.
     const auto initialZeroMeanCheck = engine::gpu::buildGpuInitialSurfaceDomains(
         referenceWorld.planetGrid,
         referenceWorld.planetConfiguration,
@@ -180,28 +175,26 @@ bool verifyLandingPersistenceAndWorldAccounting(const device::GraphicsDevice& gr
         const double meanDepth = depthSum / static_cast<double>(engine::gpu::gpuSurfaceCellsPerDomain);
         const double referenceDepth = static_cast<double>(engine::gpu::gpuSurfaceDomainReferenceDepthMeters[domainIndex]);
         if (std::abs(meanDepth - referenceDepth) > 1.0e-4) {
-            std::fprintf(stderr, "[verify-#72] FAILED: domain %u initial mean depth %.6f != %.6f\n", domainIndex, meanDepth, referenceDepth);
+            std::fprintf(stderr, "[test-gpu] FAILED (#72): domain %u initial mean depth %.6f != %.6f\n", domainIndex, meanDepth, referenceDepth);
             return false;
         }
     }
 
-    GpuSimulationEngine referenceEngine;
-    GpuSimulationEngine detourEngine;
+    render::simulation::GpuSimulationEngine referenceEngine;
+    render::simulation::GpuSimulationEngine detourEngine;
     if (!referenceEngine.initialize(graphicsDevice, referenceWorld) ||
         !detourEngine.initialize(graphicsDevice, detourWorld)) {
         return false;
     }
 
     const auto siteADirection = detourWorld.surfaceAnchor.anchorDirection;
-    const auto siteBDirection = derivean::simulation::math::scaleVector(siteADirection, -1.0); // Exact antipode
+    const auto siteBDirection = derivean::simulation::math::scaleVector(siteADirection, -1.0);
 
-    // Advance both worlds 10 steps (0.16 s) at Site A.
     for (int stepIndex = 0; stepIndex < 10; ++stepIndex) {
         stepEngineFixedFrame(graphicsDevice, referenceEngine, referenceWorld, 0.016);
         stepEngineFixedFrame(graphicsDevice, detourEngine, detourWorld, 0.016);
     }
 
-    // 2. Verify same-site re-landing at committed instant preserves evolved state bit-identically.
     std::vector<engine::gpu::GpuSurfaceCellState> beforeSameSiteReland;
     std::vector<engine::gpu::GpuSurfaceCellState> afterSameSiteReland;
     if (!detourEngine.downloadActiveSurfaceStates(beforeSameSiteReland)) {
@@ -220,11 +213,10 @@ bool verifyLandingPersistenceAndWorldAccounting(const device::GraphicsDevice& gr
             afterSameSiteReland.data(),
             beforeSameSiteReland.size() * sizeof(engine::gpu::GpuSurfaceCellState)
         ) != 0) {
-        std::fprintf(stderr, "[verify-#72] FAILED: same-site re-landing altered live evolved surface state!\n");
+        std::fprintf(stderr, "[test-gpu] FAILED (#72): same-site re-landing altered live evolved surface state!\n");
         return false;
     }
 
-    // 3. Detour to antipode Site B, advance 10 steps (0.16 s -> t = 0.32 s), then return to Site A.
     engine::world::switchActiveViewMode(detourWorld, engine::camera::ViewMode::OrbitalGlobe);
     engine::world::landAtPlanetDirection(detourWorld, siteBDirection);
     for (int stepIndex = 0; stepIndex < 10; ++stepIndex) {
@@ -235,7 +227,6 @@ bool verifyLandingPersistenceAndWorldAccounting(const device::GraphicsDevice& gr
     engine::world::landAtPlanetDirection(detourWorld, siteADirection);
     detourEngine.preparePendingSurfaceTransition(detourWorld);
 
-    // Compare Site A surface states and global planet mass/thermal budgets against no-detour reference.
     std::vector<engine::gpu::GpuSurfaceCellState> referenceSurfaceAtT2;
     std::vector<engine::gpu::GpuSurfaceCellState> returnedSurfaceAtT2;
     if (!referenceEngine.downloadActiveSurfaceStates(referenceSurfaceAtT2) ||
@@ -263,7 +254,7 @@ bool verifyLandingPersistenceAndWorldAccounting(const device::GraphicsDevice& gr
     if (!returnedSurfaceBitIdentical || massBudgetDelta > 1.0e-12 || thermalBudgetDelta > 1.0e-12) {
         std::fprintf(
             stderr,
-            "[verify-#72] FAILED: detourMatch=%s | massBudgetDelta=%.3e | thermalBudgetDelta=%.3e\n",
+            "[test-gpu] FAILED (#72): detourMatch=%s | massBudgetDelta=%.3e | thermalBudgetDelta=%.3e\n",
             returnedSurfaceBitIdentical ? "true" : "false",
             massBudgetDelta,
             thermalBudgetDelta
@@ -276,4 +267,4 @@ bool verifyLandingPersistenceAndWorldAccounting(const device::GraphicsDevice& gr
     return true;
 }
 
-} // namespace derivean::render::simulation
+} // namespace derivean::application::test
