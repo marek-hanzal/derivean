@@ -151,6 +151,7 @@ ArcFractionationOutput fractionateArcIntrusive(
         out.earlyMaficCumulate = std::min({out.maficIntrusive.volume, remainingArcBasalt,
                                            arcIntrusiveVol * shallowEarlyShare * waterEligibility});
         const double earlyHeat = out.maficIntrusive.enthalpy * (out.earlyMaficCumulate / out.maficIntrusive.volume);
+        out.earlyMaficCumulateEnthalpy = earlyHeat;
         out.maficIntrusive.volume -= out.earlyMaficCumulate;
         out.maficIntrusive.enthalpy -= earlyHeat;
         transfer.heatAtSurface += earlyHeat;

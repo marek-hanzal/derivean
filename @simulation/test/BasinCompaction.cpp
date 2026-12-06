@@ -6,10 +6,12 @@
 #include "hydrology/fn/Rivers.hpp"
 #include "isostasy/fn/SurfaceElevation.hpp"
 #include "magmatism/fn/HeatPipes.hpp"
+#include "magmatism/fn/HeatPipesInternal.hpp"
 #include "mantle/constant/Mantle.hpp"
 #include "ocean/constant/SeaLevel.hpp"
 #include "ocean/fn/SeaLevel.hpp"
 #include "petrology/constant/Crust.hpp"
+#include "petrology/constant/Silicate.hpp"
 #include "petrology/fn/SedimentCompaction.hpp"
 #include "physics/constant/Earth.hpp"
 #include "physics/constant/Water.hpp"
@@ -995,6 +997,283 @@ void checkPullApartGateAgreement() {
               << "), damaged=(" << dmgSub << "," << dmgTag << ")\n";
 }
 
+void checkUnderplateStepSplitInvariance() {
+    // Issue #48 Round-2 Finding 1: surviving molten intrusion with ZERO new magma inflow must
+    // heat `underplateAnomalyK` strictly from enthalpy actually released by crystallization
+    // during `dt`, never re-charging surviving `hot.intrusion.volume` across substeps.
+    const auto makeCratonWithIntrusion = [](double existingBasaltM, double intrusionM) {
+        auto p = planet::evolvePlanet(42, 0.0, grid::PlanetaryGridSpec::fromLevels(2, 2, 4));
+        const std::size_t n = std::size_t(p.grid->cells);
+        const double a0 = p.grid->area[0];
+        p.time = 2.0e9;
+        p.state.magmaOceanClosed = true;
+        p.state.lithosphereM = 150'000.0;
+        p.lid.solidLid.assign(n, 150'000.0f);
+        p.crust.cratonKeel.assign(n, 0.8f);
+        p.crust.meltTime.assign(n, 0.0f);
+        p.crust.underplateAnomalyK.assign(n, 0.0f);
+        p.crust.alteredCrust.assign(n, {});
+        p.crust.magmaticCrust.assign(n, {});
+        p.climate.surfaceKelvin = 288.0;
+        p.state.surfaceThermalResponse = 0.0;
+        p.state.mantlePotentialKelvin = 1480.0;
+        p.state.surfacePressurePa = 101325.0;
+        p.state.boilingKelvin = 373.15;
+        std::fill(p.mantle.temp.begin(), p.mantle.temp.end(), 0.0f);
+        std::fill(p.mantle.divergence.begin(), p.mantle.divergence.end(), 0.0f);
+        for (std::size_t i = 0; i < n; ++i) {
+            const double a = p.grid->area[i];
+            p.crust.felsic[i] = 35'000.0 * a;
+            p.crust.basalt[i] = 0.0;
+            p.ledger.initialFelsic += p.crust.felsic[i];
+        }
+        p.crust.basalt[0] = existingBasaltM * a0;
+        const double intrVol = intrusionM * a0;
+        const double intrH = intrVol * petrology::BasaltDensity
+            * (petrology::SilicateFusionJkg
+               + petrology::SilicateHeatCapacity * (petrology::PrimordialSolidusK - p.climate.surfaceKelvin));
+        p.crust.magmaticCrust[0].intrusion = {intrVol, intrH, 0.0, 0.0};
+        return p;
+    };
+
+    const auto runEmplaceZeroInflow = [](planet::Planet p, double totalYears, int steps) {
+        const std::size_t n = std::size_t(p.grid->cells);
+        const double dtYears = totalYears / double(steps);
+        const double seconds = dtYears * astronomy::JulianYear;
+        const double diffDepth = std::sqrt(mantle::SilicateThermalDiffusivity * seconds);
+        std::vector<magmatism::MeltSupply> zeroArrival(n);
+        std::vector<double> emptyArcWater;
+        std::vector<double> waterAtVent;
+        std::vector<magmatism::ActiveVolcanicCell> active;
+        for (int s = 0; s < steps; ++s) {
+            magmatism::MeltTransfer transfer{};
+            double localErupted = 0.0;
+            auto hpCtx = planet::planetHeatPipesContext(p);
+            magmatism::emplaceHeatPipesBlock(
+                hpCtx, 0, 1, zeroArrival, emptyArcWater,
+                0.0, 0.0, 0.0, dtYears, seconds, diffDepth,
+                transfer, waterAtVent, localErupted, active);
+            p.time += dtYears;
+        }
+        return p;
+    };
+
+    // Case 1: 8 km existing basalt + 2 km molten intrusion, ZERO inflow.
+    const auto base = makeCratonWithIntrusion(8'000.0, 2'000.0);
+    const double a0 = base.grid->area[0];
+
+    // 1-year step vs 6 split substeps: almost zero crystallization -> tiny, step-invariant anomaly
+    // (previously jumped from 161 K in 1 step to 567 K when split!).
+    const auto yr1 = runEmplaceZeroInflow(base, 1.0, 1);
+    const auto yr4 = runEmplaceZeroInflow(base, 1.0, 4);
+    const auto yr6 = runEmplaceZeroInflow(base, 1.0, 6);
+    const double k1yr_1 = double(yr1.crust.underplateAnomalyK[0]);
+    const double k1yr_4 = double(yr4.crust.underplateAnomalyK[0]);
+    const double k1yr_6 = double(yr6.crust.underplateAnomalyK[0]);
+    require(k1yr_1 > 0.0 && k1yr_1 < 0.05,
+            "1-year cooling of existing molten intrusion must produce tiny physical heating, not phantom ~161 K");
+    require(std::abs(k1yr_4 - k1yr_1) <= 1.0e-4 * k1yr_1
+            && std::abs(k1yr_6 - k1yr_1) <= 1.0e-4 * k1yr_1,
+            "splitting 1-year zero-inflow emplacement into 4 or 6 substeps must preserve underplateAnomalyK");
+
+    // 400 kyr: 1x400 kyr vs 2x200 kyr vs 4x100 kyr (previously jumped +51% from 159 K to 240 K).
+    const auto ky1 = runEmplaceZeroInflow(base, 400'000.0, 1);
+    const auto ky2 = runEmplaceZeroInflow(base, 400'000.0, 2);
+    const auto ky4 = runEmplaceZeroInflow(base, 400'000.0, 4);
+    const double k400_1 = double(ky1.crust.underplateAnomalyK[0]);
+    const double k400_2 = double(ky2.crust.underplateAnomalyK[0]);
+    const double k400_4 = double(ky4.crust.underplateAnomalyK[0]);
+    const double cryst1 = (ky1.crust.basalt[0] - base.crust.basalt[0]) / a0;
+    const double cryst2 = (ky2.crust.basalt[0] - base.crust.basalt[0]) / a0;
+    const double cryst4 = (ky4.crust.basalt[0] - base.crust.basalt[0]) / a0;
+    require(k400_1 > 1.0 && cryst1 > 50.0,
+            "400 kyr crystallization of 2 km intrusion must release meaningful lower-crustal heat");
+    require(k400_2 <= k400_1 && k400_4 <= k400_2,
+            "splitting 400 kyr zero-inflow emplacement must never phantom-heat surviving melt upward");
+    require(std::abs((k400_2 / cryst2) - (k400_1 / cryst1)) <= 0.005 * (k400_1 / cryst1)
+            && std::abs((k400_4 / cryst4) - (k400_1 / cryst1)) <= 0.005 * (k400_1 / cryst1),
+            "heating per crystallized meter must conserve enthalpy across 1, 2, and 4 substeps");
+
+    // Conductive sill regime (50 m sill, Nu == 1): direct 1x400 kyr vs 2x200 kyr vs 4x100 kyr
+    // step-splitting invariance on underplateAnomalyK itself (< 0.1% relative).
+    const auto thinBase = makeCratonWithIntrusion(8'000.0, 50.0);
+    const auto thin1 = runEmplaceZeroInflow(thinBase, 400'000.0, 1);
+    const auto thin2 = runEmplaceZeroInflow(thinBase, 400'000.0, 2);
+    const auto thin4 = runEmplaceZeroInflow(thinBase, 400'000.0, 4);
+    const double kThin1 = double(thin1.crust.underplateAnomalyK[0]);
+    const double kThin2 = double(thin2.crust.underplateAnomalyK[0]);
+    const double kThin4 = double(thin4.crust.underplateAnomalyK[0]);
+    require(kThin1 > 0.01
+            && std::abs(kThin2 - kThin1) <= 1.0e-3 * kThin1
+            && std::abs(kThin4 - kThin1) <= 1.0e-3 * kThin1,
+            "conductive-regime 400 kyr underplate heating must be step-splitting invariant to < 0.1%");
+
+    // Case 2: zero existing basalt + 2 km molten intrusion over 1 yr (1 vs 4 steps): must not jump to solidus.
+    const auto bareBase = makeCratonWithIntrusion(0.0, 2'000.0);
+    const auto bare1 = runEmplaceZeroInflow(bareBase, 1.0, 1);
+    const auto bare4 = runEmplaceZeroInflow(bareBase, 1.0, 4);
+    require(bare1.crust.underplateAnomalyK[0] > 0.0f && bare1.crust.underplateAnomalyK[0] < 0.1f
+            && std::abs(double(bare4.crust.underplateAnomalyK[0]) - double(bare1.crust.underplateAnomalyK[0]))
+                   <= 1.0e-4 * double(bare1.crust.underplateAnomalyK[0]),
+            "zero-basalt craton with surviving intrusion must stay proportional to 1-year crystallized energy");
+
+    // Case 3: full crystallization endpoint invariance (10x4 Myr vs 40x1 Myr) converges to exact enthalpy limit.
+    const auto full10 = runEmplaceZeroInflow(base, 40.0e6, 10);
+    const auto full40 = runEmplaceZeroInflow(base, 40.0e6, 40);
+    require(full10.crust.magmaticCrust[0].intrusion.volume < 10.0 * a0
+            && std::abs(double(full10.crust.underplateAnomalyK[0]) - double(full40.crust.underplateAnomalyK[0]))
+                   <= 0.01 * double(full10.crust.underplateAnomalyK[0]),
+            "complete intrusion crystallization converges to the same thermal anomaly independent of step count");
+
+    std::cout << "  Probe 10 (Underplate step-split invariance): 1yr=[" << k1yr_1 << ", " << k1yr_4 << ", " << k1yr_6
+              << "] K, 400kyr=[" << k400_1 << ", " << k400_2 << ", " << k400_4
+              << "] K (cryst=" << cryst1 << " m), full=[" << full10.crust.underplateAnomalyK[0]
+              << ", " << full40.crust.underplateAnomalyK[0] << "] K\n";
+}
+
+void checkStratigraphicPoreConservationAndWaterOverburden() {
+    // Issue #48 Round-2 Finding 2: production `updateStructuralFabric` must
+    // (a) conserve exact recorded `sedimentPoreWater` across lithology-specific strata (653.52 m,
+    //     not 694.34 m on a 1 km felsic Mudstone), and
+    // (b) include standing marine/freshwater overburden (`ocean::surfaceOverburden`, +29.43 MPa
+    //     for 3 km of seawater) in both `cell.peakPressurePa` and stratigraphic unit pressures.
+    const auto makeMudstonePlanet = [](double marineDepthM) {
+        auto p = planet::evolvePlanet(42, 0.0, grid::PlanetaryGridSpec::fromLevels(1, 1, 3));
+        const std::size_t n = std::size_t(p.grid->cells);
+        const double area = p.grid->area[0];
+        p.lid.solidLid.assign(n, 100'000.0f);
+        p.lid.velocity.assign(n, {});
+        p.crust.magmaShare.assign(n, 0.0f);
+        p.climate.surfaceKelvin = 288.0;
+        p.state.surfaceThermalResponse = 0.0;
+        p.state.surfacePressurePa = 101325.0;
+        p.state.boilingKelvin = 373.15;
+        p.crust.geotherm.assign(n, 0.025f);
+        p.crust.sediment.assign(n, 0.0);
+        p.crust.basaltSediment.assign(n, 0.0);
+        p.crust.sediment[0] = 1000.0 * area;
+        p.crust.alteredCrust.assign(n, {});
+        const auto bulkComp = petrology::compactSedimentColumn(1000.0, 0.0, physics::LiquidEquivalentDensity);
+        p.crust.alteredCrust[0].sedimentPoreWater = bulkComp.poreHeightM * area;
+        p.topography.elevation.assign(n, 500.0f);
+        p.topography.elevation[0] = marineDepthM > 0.0 ? float(-marineDepthM) : 100.0f;
+        p.ocean.marineCellM3.assign(n, 0.0);
+        p.ocean.oceanWet.assign(n, 0);
+        p.ocean.marinePoolLevel.assign(n, ocean::DryWaterLevel);
+        p.hydrology.freshwaterCellM3.assign(n, 0.0);
+        p.hydrology.freshwaterLevel.assign(n, ocean::DryWaterLevel);
+        p.hydrology.freshwaterVolume = 0.0;
+        if (marineDepthM > 0.0) {
+            p.ocean.marineCellM3[0] = marineDepthM * area;
+            p.ocean.surfaceWater = p.ocean.marineCellM3[0];
+            p.ocean.seaLevel = 0.0;
+            p.ocean.oceanWet[0] = 1;
+        } else {
+            p.ocean.surfaceWater = 0.0;
+            p.ocean.seaLevel = ocean::DryWaterLevel;
+        }
+        p.tectonics.fabric.cells.assign(n, tectonics::CellFabric{});
+        tectonics::depositStratigraphicUnit(p.tectonics.fabric.cells[0], {
+            .unitId = 1, .lithology = tectonics::StratigraphicLithology::Hornfels,
+            .grainClass = tectonics::StratigraphicGrainClass::FelsicFine,
+            .depositionAgeYears = 1.0e8f, .thicknessM = 1.0, .porosity = 0.0f, .cementation = 0.9f,
+        });
+        tectonics::depositStratigraphicUnit(p.tectonics.fabric.cells[0], {
+            .unitId = 2, .lithology = tectonics::StratigraphicLithology::Mudstone,
+            .grainClass = tectonics::StratigraphicGrainClass::FelsicFine,
+            .depositionAgeYears = 2.0e8f, .thicknessM = 1000.0, .porosity = 0.56f, .cementation = 0.15f,
+        });
+        return p;
+    };
+
+    auto pDry = makeMudstonePlanet(0.0);
+    auto pMarine = makeMudstonePlanet(3000.0);
+    const double area0 = pDry.grid->area[0];
+    const double recordedPoreM = pDry.crust.alteredCrust[0].sedimentPoreWater / area0;
+    const double p0 = pDry.state.surfacePressurePa;
+
+    tectonics::updateStructuralFabric(planet::planetTectonicsContext(pDry), 1.0e6, {});
+    tectonics::updateStructuralFabric(planet::planetTectonicsContext(pMarine), 1.0e6, {});
+
+    const auto& dryCell = pDry.tectonics.fabric.cells[0];
+    const auto& marCell = pMarine.tectonics.fabric.cells[0];
+    const double expectedMudLoadPa = physics::Gravity * (1000.0 * 2720.0 + recordedPoreM * physics::LiquidEquivalentDensity);
+    const double expectedBaseDryPa = p0 + expectedMudLoadPa + 0.5 * physics::Gravity * 2750.0;
+    const double expectedTopDryPa = p0 + 0.5 * expectedMudLoadPa;
+    const double inferredPoreM = (double(dryCell.strata[0].peakPressurePa) - p0
+        - physics::Gravity * (1000.0 * 2720.0 + 0.5 * 2750.0))
+        / (physics::Gravity * physics::LiquidEquivalentDensity);
+
+    require(std::abs(recordedPoreM - 653.52) < 0.05,
+            "1 km solid felsic sediment bulk pore capacity reference is ~653.52 m");
+    require(std::abs(inferredPoreM - recordedPoreM) < 0.01,
+            "stratigraphic overburden pore-water mass must match exact recorded sedimentPoreWater (~653.52 m, not 694.34 m)");
+    require(std::abs(double(dryCell.strata[0].peakPressurePa) - expectedBaseDryPa) <= 1.0e-5 * expectedBaseDryPa
+            && std::abs(double(dryCell.strata[1].peakPressurePa) - expectedTopDryPa) <= 1.0e-5 * expectedTopDryPa,
+            "dry-surface Mudstone & Hornfels burial pressures must match exact grain + recorded pore-water load");
+
+    const double expectedWaterLoadPa = physics::Gravity * physics::LiquidEquivalentDensity * 3000.0;
+    const double dBasePa = double(marCell.strata[0].peakPressurePa) - double(dryCell.strata[0].peakPressurePa);
+    const double dTopPa = double(marCell.strata[1].peakPressurePa) - double(dryCell.strata[1].peakPressurePa);
+    const double dCellPa = double(marCell.peakPressurePa) - double(dryCell.peakPressurePa);
+    require(std::abs(dBasePa - expectedWaterLoadPa) <= 1.0e-5 * expectedWaterLoadPa
+            && std::abs(dTopPa - expectedWaterLoadPa) <= 1.0e-5 * expectedWaterLoadPa
+            && std::abs(dCellPa - expectedWaterLoadPa) <= 1.0e-5 * expectedWaterLoadPa,
+            "3 km marine water column must add exact rho_w * g * 3000 m (~29.43 MPa) to stratigraphic and cell peak pressure");
+
+    // Multi-layer check (500 m Mudstone over 500 m Sandstone, total pore cap > 653.52 m):
+    // total allocated pore water across both distinct lithologies still equals exact recorded stock.
+    auto pMulti = makeMudstonePlanet(0.0);
+    pMulti.tectonics.fabric.cells[0] = tectonics::CellFabric{};
+    tectonics::depositStratigraphicUnit(pMulti.tectonics.fabric.cells[0], {
+        .unitId = 1, .lithology = tectonics::StratigraphicLithology::Hornfels,
+        .grainClass = tectonics::StratigraphicGrainClass::FelsicFine,
+        .depositionAgeYears = 1.0e8f, .thicknessM = 1.0, .porosity = 0.0f, .cementation = 0.9f,
+    });
+    tectonics::depositStratigraphicUnit(pMulti.tectonics.fabric.cells[0], {
+        .unitId = 2, .lithology = tectonics::StratigraphicLithology::Sandstone,
+        .grainClass = tectonics::StratigraphicGrainClass::FelsicCoarse,
+        .depositionAgeYears = 2.0e8f, .thicknessM = 500.0, .porosity = 0.49f, .cementation = 0.15f,
+    });
+    tectonics::depositStratigraphicUnit(pMulti.tectonics.fabric.cells[0], {
+        .unitId = 3, .lithology = tectonics::StratigraphicLithology::Mudstone,
+        .grainClass = tectonics::StratigraphicGrainClass::FelsicFine,
+        .depositionAgeYears = 2.5e8f, .thicknessM = 500.0, .porosity = 0.56f, .cementation = 0.15f,
+    });
+    tectonics::updateStructuralFabric(planet::planetTectonicsContext(pMulti), 1.0e6, {});
+    const double expectedMultiBasePa = p0
+        + physics::Gravity * (500.0 * 2650.0 + 500.0 * 2720.0 + recordedPoreM * physics::LiquidEquivalentDensity + 0.5 * 2750.0);
+    require(std::abs(double(pMulti.tectonics.fabric.cells[0].strata[0].peakPressurePa) - expectedMultiBasePa)
+                <= 1.0e-5 * expectedMultiBasePa,
+            "multi-layer Mudstone+Sandstone stack must conserve exact recorded sedimentPoreWater across all layers");
+
+    // Low-porosity Evaporite cap check: saturation caps at 1.0 when recorded stock exceeds evaporite pore capacity.
+    auto pEvap = makeMudstonePlanet(0.0);
+    pEvap.tectonics.fabric.cells[0] = tectonics::CellFabric{};
+    tectonics::depositStratigraphicUnit(pEvap.tectonics.fabric.cells[0], {
+        .unitId = 1, .lithology = tectonics::StratigraphicLithology::Hornfels,
+        .grainClass = tectonics::StratigraphicGrainClass::FelsicFine,
+        .depositionAgeYears = 1.0e8f, .thicknessM = 1.0, .porosity = 0.0f, .cementation = 0.9f,
+    });
+    tectonics::depositStratigraphicUnit(pEvap.tectonics.fabric.cells[0], {
+        .unitId = 2, .lithology = tectonics::StratigraphicLithology::Evaporite,
+        .grainClass = tectonics::StratigraphicGrainClass::Chemical,
+        .depositionAgeYears = 2.0e8f, .thicknessM = 1000.0, .porosity = 0.08f, .cementation = 0.5f,
+    });
+    tectonics::updateStructuralFabric(planet::planetTectonicsContext(pEvap), 1.0e6, {});
+    const auto evapComp = petrology::compactSedimentColumn(1000.0, {0.08, 1500.0, 2160.0}, physics::LiquidEquivalentDensity);
+    const double expectedEvapBasePa = p0
+        + physics::Gravity * (1000.0 * 2160.0 + evapComp.poreHeightM * physics::LiquidEquivalentDensity + 0.5 * 2750.0);
+    require(evapComp.poreHeightM < recordedPoreM
+            && std::abs(double(pEvap.tectonics.fabric.cells[0].strata[0].peakPressurePa) - expectedEvapBasePa)
+                   <= 1.0e-5 * expectedEvapBasePa,
+            "low-porosity strata must cap allocated pore water at full layer pore capacity");
+
+    std::cout << "  Probe 11 (Stratigraphic pore conservation & water overburden): recordedPore=" << recordedPoreM
+              << " m, inferredPore=" << inferredPoreM << " m, dryBaseP=" << (dryCell.strata[0].peakPressurePa * 1.0e-6)
+              << " MPa, marine3km_dP=" << (dBasePa * 1.0e-6) << " MPa (exp " << (expectedWaterLoadPa * 1.0e-6) << " MPa)\n";
+}
+
 } // namespace
 
 void testBasinCompaction() {
@@ -1007,4 +1286,6 @@ void testBasinCompaction() {
     checkFreshwaterBasinPoreUptakeAndClosure();
     checkStratigraphicBurialGeometryAndStress();
     checkPullApartGateAgreement();
+    checkUnderplateStepSplitInvariance();
+    checkStratigraphicPoreConservationAndWaterOverburden();
 }

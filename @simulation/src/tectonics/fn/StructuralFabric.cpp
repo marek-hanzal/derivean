@@ -4,9 +4,9 @@
 #include "core/fn/Exact.hpp"
 #include "core/service/Workers.hpp"
 #include "grid/type/IcoGrid.hpp"
+#include "ocean/fn/Marine.hpp"
 #include "petrology/constant/Crust.hpp"
 #include "petrology/constant/Silicate.hpp"
-#include "petrology/fn/SedimentCompaction.hpp"
 #include "physics/constant/Earth.hpp"
 #include "rheology/type/LidState.hpp"
 #include "tectonics/fn/BasinSubsidence.hpp"
@@ -213,7 +213,11 @@ void updateStructuralFabric(const TectonicsContext& ctx, double dtYears,
             if (sedSolidM > double(cell.currentBurialM)) cell.currentBurialM = float(sedSolidM);
             cell.peakBurialM = std::max(cell.peakBurialM, cell.currentBurialM);
             const double geotherm = (hasGeotherm && ctx.crust.geotherm[idx] > 0.0f) ? double(ctx.crust.geotherm[idx]) : 0.025;
-            const double curP = std::max(0.0, ctx.surfacePressurePa) + petrology::FelsicDensity * physics::Gravity * double(cell.currentBurialM);
+            const bool hasSurfWater = (ctx.ocean.marineCellM3.size() == nCells) || (hasElev && ctx.ocean.marineCellM3.empty());
+            const double topP = std::max(0.0, hasSurfWater
+                ? ocean::surfaceOverburden(ctx.surfacePressurePa, ctx.ocean, grid.area, ctx.elevation, ctx.freshwaterCellM3, ctx.freshwaterLevel, idx)
+                : ctx.surfacePressurePa);
+            const double curP = topP + petrology::FelsicDensity * physics::Gravity * double(cell.currentBurialM);
             const double curT = std::max(150.0, ctx.surfaceKelvin) + geotherm * double(cell.currentBurialM);
             cell.peakPressurePa = std::max(cell.peakPressurePa, float(curP));
             cell.peakTempK = std::max(cell.peakTempK, float(curT));
@@ -221,10 +225,9 @@ void updateStructuralFabric(const TectonicsContext& ctx, double dtYears,
             constexpr double FoldBeltRampWidthM = 100'000.0;
             const double tiltRad = (cellThrust + cellNormal) > 0.0
                 ? std::clamp((cellThrust + 0.5 * cellNormal) / FoldBeltRampWidthM, 0.0, 0.35) : 0.0;
-            const auto sedComp = compactedSedimentAt(ctx.crust, idx, area);
-            const double poreSat = (sedComp.poreHeightM > 0.0 && !ctx.crust.alteredCrust.empty() && area > 0.0)
-                ? std::clamp(ctx.crust.alteredCrust[idx].sedimentPoreWater / (sedComp.poreHeightM * area), 0.0, 1.0) : 0.0;
-            updateStratigraphicBurialAndDiagenesis(cell, ctx.surfaceKelvin, geotherm, ctx.surfacePressurePa, tiltRad, tiltStrike, dt, poreSat);
+            const double poreWaterM = (!ctx.crust.alteredCrust.empty() && area > 0.0)
+                ? std::max(0.0, ctx.crust.alteredCrust[idx].sedimentPoreWater / area) : 0.0;
+            updateStratigraphicBurialAndDiagenesis(cell, ctx.surfaceKelvin, geotherm, topP, tiltRad, tiltStrike, dt, 0.0, poreWaterM);
             const double felM = (hasFelsic && area > 0.0) ? (ctx.crust.felsic[idx] / area) : 0.0;
             const double dmg = ctx.tectonics.damage.size() == nCells ? double(ctx.tectonics.damage[idx]) : 0.0;
             const double lidM = ctx.lid.solidLid.size() == nCells ? double(ctx.lid.solidLid[idx]) : 0.0;

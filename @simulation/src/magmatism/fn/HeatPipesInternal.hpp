@@ -94,6 +94,7 @@ struct ArcFractionationOutput {
     tectonics::MagmaticStock maficIntrusive;
     tectonics::MagmaticStock arcFelsicIncoming;
     double earlyMaficCumulate{};
+    double earlyMaficCumulateEnthalpy{};
 };
 
 double magmaChamberNusselt(double densityKgM3, double deltaTK, double thicknessM, double viscosityPaS);
@@ -150,7 +151,8 @@ void exsolveAndCommitCellMagma(
 
 void recordUnderplateThermalAnomaly(
     const HeatPipesContext& ctx, int cell, double area, double depth,
-    double localSurface, double mantleAnomalyK, double intrusiveAddedVol,
+    double localSurface, double mantleAnomalyK, double intrusiveCrystVol,
+    double intrusiveReleasedEnthalpyJ, double maficVolBefore,
     double remainingIntrusionVol, const tectonics::CrustAlteration* alteration);
 
 void emplaceHeatPipesBlock(const HeatPipesContext& ctx, int begin, int end,

@@ -7,6 +7,7 @@
 #include "physics/constant/Water.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <numbers>
 
@@ -133,37 +134,62 @@ void applyHydrothermalIntrusivePulse(CellFabric& cell, double pulseTempK, double
 void updateStratigraphicBurialAndDiagenesis(CellFabric& cell, double surfaceTempK, double geothermKPerM,
                                             double surfacePressurePa, double tectonicTiltRad,
                                             geometry::Vec3 tiltStrike, double dtYears,
-                                            double poreSaturation) {
+                                            double poreSaturation, double recordedPoreWaterM) {
     const uint8_t n = std::min<uint8_t>(cell.strataCount, uint8_t(MaxStratigraphicUnits));
     if (n == 0) return;
     const double safeTs = std::max(150.0, surfaceTempK);
     const double safeGrad = std::clamp(geothermKPerM, 0.005, 0.15);
     const double safeP0 = std::max(0.0, surfacePressurePa);
-    const double poreFluidRho = std::clamp(poreSaturation, 0.0, 1.0) * physics::LiquidEquivalentDensity;
     const double diagStep = dtYears > 0.0 ? -core::exact::expm1(-dtYears / DiagenesisTimeScaleYears) : 0.0;
 
     double totalStrataSolidM = 0.0;
     for (uint8_t i = 0; i < n; ++i) totalStrataSolidM += std::max(0.0, double(cell.strata[i].thicknessM));
-    double overburdenM = std::max(0.0, double(cell.currentBurialM) - totalStrataSolidM);
-    double overburdenLoadPa = safeP0 + petrology::FelsicDensity * physics::Gravity * overburdenM;
+    const double extraOverburdenM = std::max(0.0, double(cell.currentBurialM) - totalStrataSolidM);
+
+    // Pass 1: Sclater & Christie (1980) exact top-down irreversible layer compaction to compute
+    // each unit's geometric thickness and pore capacity before allocating recorded pore water.
+    std::array<double, MaxStratigraphicUnits> layerGrainRho{};
+    std::array<double, MaxStratigraphicUnits> layerGeomM{};
+    std::array<double, MaxStratigraphicUnits> layerPoreM{};
+    double overburdenM = extraOverburdenM;
+    double totalPoreCapM = 0.0;
     for (int i = int(n) - 1; i >= 0; --i) {
-        auto& u = cell.strata[std::size_t(i)];
+        const std::size_t idx = std::size_t(i);
+        auto& u = cell.strata[idx];
         const double hSolid = std::max(0.0, double(u.thicknessM));
         double phi0 = 0.5, zScaleM = 2500.0, grainRho = 2680.0;
         compactionParamsFor(u.lithology, phi0, zScaleM, grainRho);
-        // Sclater & Christie (1980) exact layer compaction integral from top geometric depth `overburdenM`:
-        // h_solid = h_geom - phi(z_top) * z_c * (1 - exp(-h_geom / z_c)), with irreversible compaction
-        // preserving prior deeper compaction and exact grain + pore-water overburden stress.
         const double phiTop = petrology::sedimentPorosityAtDepth(overburdenM, phi0, zScaleM);
         const auto eqComp = hSolid > 0.0
-            ? petrology::compactSedimentColumn(hSolid, {phiTop, zScaleM, grainRho}, poreFluidRho)
+            ? petrology::compactSedimentColumn(hSolid, {phiTop, zScaleM, grainRho}, 0.0)
             : petrology::CompactedSediment{};
         const double eqPhi = hSolid > 0.0 ? eqComp.meanPorosity : phiTop;
         const double phi = std::min(std::clamp(double(u.porosity), 0.0, 0.95), eqPhi);
         u.porosity = float(phi);
         const double hGeom = hSolid / std::max(0.05, 1.0 - phi);
         const double hPore = std::max(0.0, hGeom - hSolid);
-        const double layerLoadPa = physics::Gravity * (hSolid * grainRho + hPore * poreFluidRho);
+        layerGrainRho[idx] = grainRho;
+        layerGeomM[idx] = hGeom;
+        layerPoreM[idx] = hPore;
+        overburdenM += hGeom;
+        totalPoreCapM += hPore;
+    }
+
+    const double effSat = recordedPoreWaterM >= 0.0
+        ? (totalPoreCapM > 0.0 ? std::clamp(recordedPoreWaterM / totalPoreCapM, 0.0, 1.0) : 0.0)
+        : std::clamp(poreSaturation, 0.0, 1.0);
+    const double poreFluidRho = effSat * physics::LiquidEquivalentDensity;
+
+    // Pass 2: integrate conserved grain + allocated pore-water overburden stress, T, and diagenesis.
+    overburdenM = extraOverburdenM;
+    double overburdenLoadPa = safeP0 + petrology::FelsicDensity * physics::Gravity * extraOverburdenM;
+    for (int i = int(n) - 1; i >= 0; --i) {
+        const std::size_t idx = std::size_t(i);
+        auto& u = cell.strata[idx];
+        const double hSolid = std::max(0.0, double(u.thicknessM));
+        const double hGeom = layerGeomM[idx];
+        const double hPore = layerPoreM[idx];
+        const double layerLoadPa = physics::Gravity * (hSolid * layerGrainRho[idx] + hPore * poreFluidRho);
         const double zMid = overburdenM + 0.5 * hGeom;
         const double pMid = overburdenLoadPa + 0.5 * layerLoadPa;
         const double tMid = safeTs + safeGrad * zMid;

@@ -52,6 +52,8 @@ void emplaceHeatPipesBlock(const HeatPipesContext& ctx, int begin, int end,
         }
         const double area = grid.area[i];
         drainSubLidMagma(hot, area, depth, transfer);
+        const double maficVolBefore = ctx.crust.basalt[i] + hot.intrusion.volume
+            + (ctx.crust.alteredCrust.empty() ? 0.0 : ctx.crust.alteredCrust[i].granulite);
 
         const double volume = fraction * arrival[i].magma.volume;
         const double enthalpy = fraction * arrival[i].magma.enthalpy;
@@ -198,8 +200,11 @@ void emplaceHeatPipesBlock(const HeatPipesContext& ctx, int begin, int end,
                                   emplacementDepth, coverMass, felsicCover, sedimentCover, surfacePressure,
                                   alteration, transfer, waterAtVent);
         drainSubLidMagma(hot, area, depth, transfer);
+        const double intrusiveReleasedH = std::max(0.0,
+            crystallizedIntrusion.enthalpy - basalMelt.enthalpy + reaction.conductedHeat + fracOut.earlyMaficCumulateEnthalpy);
         recordUnderplateThermalAnomaly(ctx, i, area, depth, localSurface, std::max(anomaly, plumeHit.excessKelvin),
-                                       crystallizedIntrusion.volume + fracOut.earlyMaficCumulate, hot.intrusion.volume, alteration);
+                                       crystallizedIntrusion.volume + fracOut.earlyMaficCumulate,
+                                       intrusiveReleasedH, maficVolBefore, hot.intrusion.volume, alteration);
         transfer.waterInMagma += hot.intrusion.water + hot.lava.water + hot.felsic.water;
         transfer.carbonInMagma += hot.intrusion.carbonMol + hot.lava.carbonMol + hot.felsic.carbonMol;
         transfer.molten |= hot.intrusion.volume > 0.0 || hot.lava.volume > 0.0 || hot.felsic.volume > 0.0;
