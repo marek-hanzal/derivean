@@ -28,7 +28,7 @@ bool runAndersonPicard(const RheologyContext& ctx, const LidMomentumGeometry& ge
     ws.bestRates.resize(nSize); ws.bestLengths.resize(nSize);
     ws.aaLogX.resize(nSize); ws.aaPrevX.resize(nSize); ws.aaPrevF.resize(nSize);
     ws.aaActive.assign(nSize, 0);
-    constexpr int MaxPicardPasses = 384;
+    constexpr int MaxPicardPasses = 224;
     ws.aaX.resize(nSize); ws.aaF.resize(nSize);
     const int blocks = lidBlockCount(n);
     ws.gramBlocks.resize(std::size_t(blocks));
@@ -149,7 +149,8 @@ bool runAndersonPicard(const RheologyContext& ctx, const LidMomentumGeometry& ge
                 } else if (localHasSaved) {
                     ++passesSinceBest;
                 }
-                if (pass == MaxPicardPasses) {
+                // Bail out of Picard limit cycles once past Anderson/tolScale tightening with no improvement.
+                if (pass == MaxPicardPasses || (pass >= 144 && passesSinceBest >= 48 && localBestErr > 2.5)) {
                     if (!localHasSaved) {
                         localBestErr = error;
                         saveBestTeam(nextLen);

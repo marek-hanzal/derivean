@@ -96,20 +96,32 @@ void Workers::setCurrentThreadHints(WorkerQos qos, const char* name) {
 
 void Workers::TeamBarrier::sync(int teamSize) {
     if (teamSize <= 1) return;
-    const uint64_t next = epoch.load(std::memory_order_relaxed) + 1;
+    // Pack generation in bits [63:1] and a parked-waiter flag in bit 0: uncontended barriers
+    // skip notify_all(), while contended threads park via atomic::wait instead of convoy-spinning.
+    const uint64_t nextGen = (epoch.load(std::memory_order_relaxed) >> 1) + 1;
+    const uint64_t nextEpoch = nextGen << 1;
     if (arrived.fetch_add(1, std::memory_order_acq_rel) + 1 == teamSize) {
         arrived.store(0, std::memory_order_relaxed);
-        epoch.store(next, std::memory_order_release);
-    } else {
-        int spins = 0;
-        while (epoch.load(std::memory_order_acquire) < next) {
-            if (++spins >= 4096) {
-                spins = 0;
-                std::this_thread::yield();
-            } else {
-                detail::cpuPause();
-            }
+        if (epoch.exchange(nextEpoch, std::memory_order_acq_rel) & 1ULL) epoch.notify_all();
+        return;
+    }
+    for (int spins = 0; spins < 2048; ++spins) {
+        if ((epoch.load(std::memory_order_acquire) >> 1) >= nextGen) return;
+        detail::cpuPause();
+    }
+    for (int yields = 0; yields < 2; ++yields) {
+        std::this_thread::yield();
+        if ((epoch.load(std::memory_order_acquire) >> 1) >= nextGen) return;
+    }
+    while (true) {
+        uint64_t obs = epoch.load(std::memory_order_acquire);
+        if ((obs >> 1) >= nextGen) return;
+        if ((obs & 1ULL) == 0) {
+            if (epoch.compare_exchange_strong(obs, obs | 1ULL, std::memory_order_acq_rel, std::memory_order_acquire))
+                obs |= 1ULL;
+            else if ((obs >> 1) >= nextGen) return;
         }
+        epoch.wait(obs, std::memory_order_acquire);
     }
 }
 

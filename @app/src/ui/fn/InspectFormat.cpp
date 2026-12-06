@@ -37,8 +37,10 @@ std::string formatEpochLabel(double ageYears) {
     const double clamped = std::isfinite(ageYears) ? std::max(0.0, ageYears) : 4.6e9;
     if (clamped >= 1.0e9) {
         std::snprintf(buf, sizeof(buf), "%.2f Gyr", clamped * 1e-9);
-    } else if (clamped >= 1.0e6) {
+    } else if (clamped >= 100.0e6) {
         std::snprintf(buf, sizeof(buf), "%.0f Myr", clamped * 1e-6);
+    } else if (clamped >= 1.0e6) {
+        std::snprintf(buf, sizeof(buf), "%.1f Myr", clamped * 1e-6);
     } else if (clamped >= 1.0e3) {
         std::snprintf(buf, sizeof(buf), "%.0f kyr", clamped * 1e-3);
     } else {

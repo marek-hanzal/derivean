@@ -494,7 +494,10 @@ void testStormLightningFx() {
 
 void testInspectorAndEpochs() {
     using namespace derivean::app;
-    expect(formatEpochLabel(5.0e6) == "5 Myr", "Hadean age formats in Myr");
+    expect(formatEpochLabel(5.0e6) == "5.0 Myr"
+           && formatEpochLabel(45.1e6) == "45.1 Myr"
+           && formatEpochLabel(250.0e6) == "250 Myr",
+           "Myr ages format with 0.1 Myr precision under 100 Myr and integer Myr at >= 100 Myr");
     expect(formatEpochLabel(4.6e9) == "4.60 Gyr", "Present Earth age formats in Gyr");
     expect(formatEpochLabel(25000.0) == "25 kyr", "kyr age formats cleanly");
     expect(formatEpochLabel(0.0) == "0 yr" && formatEpochLabel(-100.0) == "0 yr", "zero/negative age clamps cleanly");

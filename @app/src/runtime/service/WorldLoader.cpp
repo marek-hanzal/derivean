@@ -162,7 +162,7 @@ void WorldLoader::launchEvolutionLocked(Request request, std::shared_ptr<const p
             double eta = -1.0;
             const double progressedYears = currentYears - startYears;
             const bool pastWarmup = progressedYears >= 0.5e6 || runFrac >= 0.05;
-            if (ph == LoaderPhase::Evolving && pastWarmup && elapsed >= 0.5 && runFrac > 0.02 && runFrac < 0.999) {
+            if (ph == LoaderPhase::Evolving && pastWarmup && elapsed >= 1.0 && runFrac > 1e-4 && runFrac < 0.999) {
                 const double avgRate = runFrac / elapsed;
                 const double rate = emaRate > 0.0 ? (0.65 * emaRate + 0.35 * avgRate) : avgRate;
                 if (rate > 1e-6) eta = std::max(0.0, (1.0 - runFrac) / rate);
@@ -210,11 +210,11 @@ void WorldLoader::launchEvolutionLocked(Request request, std::shared_ptr<const p
             // Match coordinator thread QoS to Interactive pool workers so tid=0 stays on P-cores.
             core::Workers::setCurrentThreadHints(core::WorkerQos::Interactive, "derivean-ldr");
             // Workers participates on the calling thread; during interactive live-globe evolution (!autoLand)
-            // reserve 1 P-core for main/UI/Metal to avoid P-core oversubscription against spin barriers.
+            // reserve P-core headroom for main/UI/Metal/Audio to avoid P-core oversubscription.
             const unsigned threads = backgroundThreads();
-            const unsigned workerThreads = (!request.autoLand && threads >= 4)
-                ? (threads - 2)
-                : (threads > 1 ? threads - 1 : 0);
+            const unsigned reserve = (!request.autoLand && threads >= 8) ? 2u
+                : ((!request.autoLand && threads >= 4) ? 1u : 0u);
+            const unsigned workerThreads = threads > (1u + reserve) ? (threads - 1u - reserve) : 0u;
             core::Workers pool(workerThreads, core::WorkerQos::Interactive, "derivean-evo");
 
             // Check on-disk checkpoint store only when disk cache reads are enabled and strictly newer than

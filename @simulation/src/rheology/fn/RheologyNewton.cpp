@@ -94,12 +94,14 @@ bool runNewtonGmresFallback(const RheologyContext& ctx, const LidMomentumGeometr
         }
     };
 
-    constexpr int MaxNewtonIters = 28;
+    constexpr int MaxNewtonIters = 12;
     constexpr int MaxGmres = 32;
     double curErr = std::numeric_limits<double>::infinity();
     double fNorm = evalResidual(x, f, curErr, bestError < 10.0 ? 5.0e-5 : 5.0e-4, true);
     if (curErr <= 1.0) return commitConverged(curErr);
     recordBest(curErr);
+    double errRef = std::min(curErr, bestError), fNormRef = fNorm;
+    int stalledIters = 0;
 
     std::vector<std::vector<double>> krylovV(MaxGmres + 1, std::vector<double>(nSize, 0.0));
     std::vector<double> wVec(nSize, 0.0);
@@ -233,6 +235,14 @@ bool runNewtonGmresFallback(const RheologyContext& ctx, const LidMomentumGeometr
             if (curErr <= 1.0) return commitConverged(curErr);
             recordBest(curErr);
         }
+        // Early-bail stalled Newton cycles so the outer step controller halves dt and converges fast.
+        const double stepErr = std::min(curErr, bestError);
+        const bool errProgress = (stepErr <= 1.25) ? (stepErr < errRef) : (stepErr <= 0.94 * errRef);
+        const bool normProgress = fNorm <= 0.75 * fNormRef;
+        if (errProgress) errRef = stepErr;
+        if (normProgress) fNormRef = fNorm;
+        if (errProgress || normProgress) stalledIters = 0;
+        else if (++stalledIters >= (stepErr > 1.5 ? 2 : 3)) break;
     }
     return false;
 }
