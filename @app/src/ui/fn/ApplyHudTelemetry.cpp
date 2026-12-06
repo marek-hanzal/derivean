@@ -114,7 +114,7 @@ void applyTelemetryReportToDocument(
     }
     setDocumentElementText(document, "time-badge", formattedText);
 
-    std::snprintf(formattedText, sizeof(formattedText), "%.0f FPS · GPU %.2f ms",
+    std::snprintf(formattedText, sizeof(formattedText), "%3.0f FPS · GPU %5.2f ms",
                   report.frameRateFramesPerSecond, report.gpuDispatchMilliseconds);
     setDocumentElementText(document, "performance-badge", formattedText);
 

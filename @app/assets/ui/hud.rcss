@@ -60,6 +60,16 @@ body {
     color: #ffd3a8;
 }
 
+#time-badge,
+#performance-badge {
+    display: inline-block;
+    box-sizing: border-box;
+    width: 192dp;
+    flex-shrink: 0;
+    text-align: center;
+    white-space: pre;
+}
+
 .time-jump-group {
     display: flex;
     flex-direction: row;
