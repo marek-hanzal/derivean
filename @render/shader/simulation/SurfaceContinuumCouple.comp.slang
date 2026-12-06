@@ -1,4 +1,4 @@
-// Cohesive two-way AMR halo coupling and conservative 8x8 restriction shader with 48-bit enthalpy and mandatory phase equilibration (470 lines).
+// Cohesive two-way AMR halo coupling and conservative 8x8 restriction shader with 48-bit enthalpy and mandatory phase equilibration (473 lines).
 #include "simulation/PhaseEquilibriumCommon.slang"
 
 struct SurfaceCellState {
@@ -346,7 +346,7 @@ void csMain(
             const uint coarseFlatIndex = computeFlatCellIndex(coarseDomain, coarseEastIndex, coarseNorthIndex);
             SurfaceCellState coarseState = surfaceStates[coarseFlatIndex];
             const float previousDepthMeters = coarseState.depthMomentumTemperature.x;
-            const float safeOldCoarseDepth = max(previousDepthMeters, 0.5);
+            const float safeOldCoarseDepth = max(previousDepthMeters, 1.0e-3);
             const float previousEnthalpyHigh = coarseState.enthalpyAndRates.x;
             const float previousEnthalpyLow = coarseState.precisionAndThermodynamics.x;
             const float baseCoarseTheta = previousEnthalpyHigh / safeOldCoarseDepth;
@@ -392,11 +392,13 @@ void csMain(
                 );
                 const float restrictionBlend = uniforms.restrictionBlendWeight;
                 const float updatedCoarseDepth = lerp(previousDepthMeters, targetCoarseDepthMeters, restrictionBlend);
-                const float coarseRelativeTheta = previousEnthalpyLow / safeOldCoarseDepth;
-                const float blendedRelativeTheta = lerp(coarseRelativeTheta, conservativeFineRelativeTheta, restrictionBlend);
-                const float deltaCoarseEnthalpy =
-                    (updatedCoarseDepth - previousDepthMeters) * (baseCoarseTheta + blendedRelativeTheta) +
-                    previousDepthMeters * (blendedRelativeTheta - coarseRelativeTheta);
+                // Blend conserved column enthalpy (h * theta) directly (Berger & Colella 1989 §3) in
+                // cancellation-free 48-bit form relative to baseCoarseTheta (#77, #86).
+                const float deltaCoarseEnthalpy = restrictionBlend * (
+                    (targetCoarseDepthMeters - previousDepthMeters) * baseCoarseTheta +
+                    targetCoarseDepthMeters * conservativeFineRelativeTheta -
+                    previousEnthalpyLow
+                );
                 float updatedCoarseEnthalpyHigh = previousEnthalpyHigh;
                 float updatedCoarseEnthalpyLow = previousEnthalpyLow;
                 addDoubleSingleFastMathSafe(updatedCoarseEnthalpyHigh, updatedCoarseEnthalpyLow, deltaCoarseEnthalpy);
@@ -425,17 +427,18 @@ void csMain(
                     isCoarseLocked
                 );
 
-                const float updatedCoarseVelocityEast = isCoarseLocked
+                // Blend conserved momentum (h * u, h * v) directly (Berger & Colella 1989 §3).
+                const float updatedCoarseMomentumEast = isCoarseLocked
                     ? 0.0
-                    : lerp(coarseState.depthMomentumTemperature.y / safeOldCoarseDepth, conservativeFineVelocityEast, restrictionBlend);
-                const float updatedCoarseVelocityNorth = isCoarseLocked
+                    : lerp(coarseState.depthMomentumTemperature.y, targetCoarseDepthMeters * conservativeFineVelocityEast, restrictionBlend);
+                const float updatedCoarseMomentumNorth = isCoarseLocked
                     ? 0.0
-                    : lerp(coarseState.depthMomentumTemperature.z / safeOldCoarseDepth, conservativeFineVelocityNorth, restrictionBlend);
+                    : lerp(coarseState.depthMomentumTemperature.z, targetCoarseDepthMeters * conservativeFineVelocityNorth, restrictionBlend);
 
                 coarseState.depthMomentumTemperature = float4(
                     updatedCoarseDepth,
-                    updatedCoarseDepth * updatedCoarseVelocityEast,
-                    updatedCoarseDepth * updatedCoarseVelocityNorth,
+                    updatedCoarseMomentumEast,
+                    updatedCoarseMomentumNorth,
                     equilibratedTemperature
                 );
                 coarseState.enthalpyAndRates.x = updatedCoarseEnthalpyHigh;

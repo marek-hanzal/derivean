@@ -1,4 +1,4 @@
-// Cohesive GPU contract test suite for #77 mixed melt/crust AMR coupling, conservative restriction equilibration, and reflux (419 lines).
+// Cohesive GPU contract test suite for #77 mixed melt/crust AMR coupling, conservative restriction equilibration, and reflux (546 lines).
 #include "GpuContractTestHelpers.hpp"
 #include "GpuContractTests.hpp"
 
@@ -409,6 +409,133 @@ bool verifyMixedPhaseBoundaryCouplingConservation77(const render::device::Graphi
              (std::abs(coarseCell.momentumEastMetersSquaredPerSecond) > 0.0f ||
               std::abs(coarseCell.momentumNorthMetersSquaredPerSecond) > 0.0f))) {
             std::fprintf(stderr, "[test-gpu] FAILED (#77 unequal-depth-mixed-restriction phase/enthalpy mismatch)\n");
+            return false;
+        }
+    }
+
+    // 8. Conserved-state (h, h*theta, h*u, h*v) 8x8 restriction when BOTH projected depth and specific enthalpy change (#77 review):
+    //    Domain 1 (256, 256) starts at 16 m / theta = 1440 K (locked mushy crust, momentum = 0); its 8x8 Domain 0 children
+    //    x=256..263, y=256..263 have western half = 2 m / 1000 K (solid, u=0) and eastern half = 14 m / 2250 K (molten, u=1.5 m/s).
+    //    Child projection gives targetH = 20 m, targetEnthalpy = 47,708.333 K*m, targetMomEast = 26.25 m^2/s.
+    //    Direct conserved-state 35% blend yields depth = 17.4 m, columnEnthalpy = 31,673.917 K*m,
+    //    theta = 1820.340 K -> solidFraction = 54.9636% (mobile molten slot), momentumEast = 9.1875 m^2/s,
+    //    whereas separate intensive blending would wrongly freeze the cell at 60.26% solid with zero momentum.
+    {
+        auto depthChangeFixture = buildCenteredMixedFixture(16.0f);
+        const float initialCoarseTheta = 1440.0f;
+        const auto initialCoarseEq = derivean::simulation::material::equilibratePhaseFromEnthalpy(
+            static_cast<double>(initialCoarseTheta), MaterialIdentifier::Peridotite
+        );
+        const auto solidEq = derivean::simulation::material::equilibratePhaseFromEnthalpy(
+            static_cast<double>(solidTheta), MaterialIdentifier::Peridotite
+        );
+        const auto moltenEq = derivean::simulation::material::equilibratePhaseFromEnthalpy(
+            static_cast<double>(moltenTheta), MaterialIdentifier::Peridotite
+        );
+        const float initialCoarseSlot =
+            static_cast<float>(computeGpuMaterialTableIndex(initialCoarseEq.effectiveMaterialIdentifier));
+        const float solidMatSlot = static_cast<float>(computeGpuMaterialTableIndex(solidEq.effectiveMaterialIdentifier));
+        const float moltenMatSlot = static_cast<float>(computeGpuMaterialTableIndex(moltenEq.effectiveMaterialIdentifier));
+
+        depthChangeFixture[flatSurfaceIndex(1U, 256U, 256U)] = engine::gpu::GpuSurfaceCellState{
+            16.0f, 0.0f, 0.0f, static_cast<float>(initialCoarseEq.temperatureKelvin),
+            16.0f * initialCoarseTheta, 0.0f, 0.0f, static_cast<float>(initialCoarseEq.solidFraction),
+            0.0f, initialCoarseSlot, 0.0f, 0.0f, 0.0f, 0.0f, solidSlot, 2000.0f
+        };
+        for (std::uint32_t north = 256U; north < 264U; ++north) {
+            for (std::uint32_t east = 256U; east < 264U; ++east) {
+                const bool isWestHalf = (east < 260U);
+                const float childDepth = isWestHalf ? 2.0f : 14.0f;
+                const float childTheta = isWestHalf ? solidTheta : moltenTheta;
+                const auto& eq = isWestHalf ? solidEq : moltenEq;
+                const float slot = isWestHalf ? solidMatSlot : moltenMatSlot;
+                const float velEast = isWestHalf ? 0.0f : 1.5f;
+                depthChangeFixture[flatSurfaceIndex(0U, east, north)] = engine::gpu::GpuSurfaceCellState{
+                    childDepth, childDepth * velEast, 0.0f, static_cast<float>(eq.temperatureKelvin),
+                    childDepth * childTheta, 0.0f, 0.0f, static_cast<float>(eq.solidFraction),
+                    0.0f, slot, 0.0f, 0.0f, 0.0f, 0.0f, solidSlot, 2000.0f
+                };
+            }
+        }
+
+        std::vector<engine::gpu::GpuSurfaceCellState> afterStates;
+        if (!runCouplingFixture("conserved-state-depth-changing-restriction", depthChangeFixture, 3200.0, true, true, afterStates)) {
+            return false;
+        }
+
+        // Verify exact exposed exterior-ring totals around Domain 1's [224..287] footprint.
+        double ringDeltaV = 0.0;
+        double ringDeltaH = 0.0;
+        const double domain1CellArea =
+            static_cast<double>(engine::gpu::gpuSurfaceDomainSpacingMeters[1]) *
+            static_cast<double>(engine::gpu::gpuSurfaceDomainSpacingMeters[1]);
+        for (std::uint32_t north = 223U; north <= 288U; ++north) {
+            for (std::uint32_t east = 223U; east <= 288U; ++east) {
+                if (east >= 224U && east <= 287U && north >= 224U && north <= 287U) {
+                    continue;
+                }
+                const std::size_t idx = flatSurfaceIndex(1U, east, north);
+                ringDeltaV +=
+                    (static_cast<double>(afterStates[idx].fluidDepthMeters) -
+                     static_cast<double>(depthChangeFixture[idx].fluidDepthMeters)) *
+                    domain1CellArea;
+                ringDeltaH +=
+                    ((static_cast<double>(afterStates[idx].depthTemperatureProduct) +
+                      static_cast<double>(afterStates[idx].depthTemperatureProductLow)) -
+                     (static_cast<double>(depthChangeFixture[idx].depthTemperatureProduct) +
+                      static_cast<double>(depthChangeFixture[idx].depthTemperatureProductLow))) *
+                    domain1CellArea;
+            }
+        }
+
+        const auto& coarseCell = afterStates[flatSurfaceIndex(1U, 256U, 256U)];
+        const double actualDepth = static_cast<double>(coarseCell.fluidDepthMeters);
+        const double actualColumnEnthalpy =
+            static_cast<double>(coarseCell.depthTemperatureProduct) +
+            static_cast<double>(coarseCell.depthTemperatureProductLow);
+        const double actualTheta = actualColumnEnthalpy / std::max(actualDepth, 1.0e-3);
+        const double actualMomEast = static_cast<double>(coarseCell.momentumEastMetersSquaredPerSecond);
+        const double actualMomNorth = static_cast<double>(coarseCell.momentumNorthMetersSquaredPerSecond);
+
+        const double expectedFineTheta =
+            (2.0 * static_cast<double>(solidTheta) + 14.0 * static_cast<double>(moltenTheta)) / 16.0;
+        const double expectedFineVelEast = (14.0 * 1.5) / 16.0;
+        const double expectedTargetDepth = 16.0 + (((2.0 + 14.0) * 0.5) - 4.0);
+        const double expectedDepth = 0.65 * 16.0 + 0.35 * expectedTargetDepth;
+        const double expectedColumnEnthalpy =
+            0.65 * (16.0 * static_cast<double>(initialCoarseTheta)) + 0.35 * (expectedTargetDepth * expectedFineTheta);
+        const double expectedTheta = expectedColumnEnthalpy / expectedDepth;
+        const double expectedMomEast = 0.35 * (expectedTargetDepth * expectedFineVelEast);
+        const auto expectedEq = derivean::simulation::material::equilibratePhaseFromEnthalpy(
+            expectedTheta, MaterialIdentifier::Peridotite
+        );
+        const std::uint32_t expectedSlot = computeGpuMaterialTableIndex(expectedEq.effectiveMaterialIdentifier);
+        const std::uint32_t actualSlot = static_cast<std::uint32_t>(std::lround(coarseCell.gpuMaterialIndex));
+
+        std::printf(
+            "[test-gpu] #77 conserved restriction D1(256,256): h=%.6f (exp %.6f) H=%.3f (exp %.3f) theta=%.4f (exp %.4f) "
+            "solid=%.6f (exp %.6f) slot=%u (exp %u) hu=%.6f (exp %.6f) ringDeltaV=%+.3e ringDeltaH=%+.3e\n",
+            actualDepth, expectedDepth,
+            actualColumnEnthalpy, expectedColumnEnthalpy,
+            actualTheta, expectedTheta,
+            coarseCell.solidFraction, expectedEq.solidFraction,
+            actualSlot, expectedSlot,
+            actualMomEast, expectedMomEast,
+            ringDeltaV, ringDeltaH
+        );
+        if (std::abs(actualDepth - expectedDepth) > 1.0e-4 ||
+            std::abs(actualColumnEnthalpy - expectedColumnEnthalpy) > 0.05 ||
+            std::abs(actualTheta - expectedTheta) > 0.05 ||
+            std::abs(static_cast<double>(coarseCell.temperatureKelvin) - expectedEq.temperatureKelvin) > 0.05 ||
+            std::abs(static_cast<double>(coarseCell.solidFraction) - expectedEq.solidFraction) > 1.0e-4 ||
+            expectedEq.isRheologicallyLocked ||
+            actualSlot != expectedSlot ||
+            actualSlot != static_cast<std::uint32_t>(std::lround(moltenMatSlot)) ||
+            std::abs(actualMomEast - expectedMomEast) > 1.0e-3 ||
+            std::abs(actualMomNorth) > 1.0e-5 ||
+            std::abs(ringDeltaV) > 1.0e-5 ||
+            std::abs(ringDeltaH) > 1.0e-2) {
+            std::fprintf(stderr, "[test-gpu] FAILED (#77 conserved-state-depth-changing-restriction mismatch)\n");
             return false;
         }
     }
