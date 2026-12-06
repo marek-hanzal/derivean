@@ -237,82 +237,8 @@ bool verifyPhaseTransitionAndSolidification77(const render::device::GraphicsDevi
         return false;
     }
 
-    // 5. Mixed melt/crust boundary coupling conservation (#77 review fixture):
-    //    Domain 0 molten (2250 K, 4 m), covered Domain 1 [224..287]^2 molten (2250 K, 17 m),
-    //    all exposed Domain 1..3 cells solid (1000 K, ref depth). Single dispatchTwoWaySurfaceCoupling
-    //    at dt = 0 must conserve area-weighted non-overlapping composite volume & enthalpy to < 1e-6
-    //    and leave every locked exterior cell untouched.
-    {
-        const MaterialIdentifier moltenPeridotite = makeMoltenMaterial(MaterialIdentifier::Peridotite);
-        const float moltenSlot = static_cast<float>(computeGpuMaterialTableIndex(moltenPeridotite));
-        const float solidSlot = static_cast<float>(computeGpuMaterialTableIndex(MaterialIdentifier::Peridotite));
-        const float moltenTheta = static_cast<float>(
-            derivean::simulation::material::computeSpecificEnthalpyEquivalentKelvin(2250.0, moltenPeridotite)
-        );
-        const float solidTheta = static_cast<float>(
-            derivean::simulation::material::computeSpecificEnthalpyEquivalentKelvin(1000.0, moltenPeridotite)
-        );
-
-        std::vector<engine::gpu::GpuSurfaceCellState> mixedFixture(engine::gpu::gpuSurfaceTotalCellCount);
-        for (std::uint32_t domainIndex = 0U; domainIndex < engine::gpu::gpuSurfaceDomainCount; ++domainIndex) {
-            const float refDepth = engine::gpu::gpuSurfaceDomainReferenceDepthMeters[domainIndex];
-            for (std::uint32_t north = 0U; north < engine::gpu::gpuSurfaceDomainDimension; ++north) {
-                for (std::uint32_t east = 0U; east < engine::gpu::gpuSurfaceDomainDimension; ++east) {
-                    const bool isMolten =
-                        (domainIndex == 0U) ||
-                        (domainIndex == 1U && east >= 224U && east < 288U && north >= 224U && north < 288U);
-                    const float depth = (domainIndex == 1U && isMolten) ? 17.0f : refDepth;
-                    const float temp = isMolten ? 2250.0f : 1000.0f;
-                    const float theta = isMolten ? moltenTheta : solidTheta;
-                    const float solid = isMolten ? 0.0f : 1.0f;
-                    const float slot = isMolten ? moltenSlot : solidSlot;
-                    mixedFixture[flatSurfaceIndex(domainIndex, east, north)] = engine::gpu::GpuSurfaceCellState{
-                        depth, 0.0f, 0.0f, temp, depth * theta, 0.0f, 0.0f, solid, 0.0f, slot, 0.0f, 0.0f
-                    };
-                }
-            }
-        }
-
-        engine::world::SimulationWorldState mixedWorld = engine::world::createInitialSimulationWorld(77ULL);
-        render::simulation::GpuSimulationEngine mixedEngine;
-        if (!mixedEngine.initialize(graphicsDevice, mixedWorld) ||
-            !mixedEngine.uploadSurfaceStatesBlocking(mixedFixture)) {
-            mixedEngine.shutdown();
-            engine.shutdown();
-            return false;
-        }
-        const CompositePhysicalBudget beforeMixed = integrateCompositeNonOverlappingBudget(mixedFixture);
-
-        SDL_GPUCommandBuffer* coupleCmd = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
-        mixedEngine.dispatchTwoWaySurfaceCoupling(coupleCmd);
-        SDL_SubmitGPUCommandBuffer(coupleCmd);
-        SDL_WaitForGPUIdle(graphicsDevice.deviceHandle());
-
-        std::vector<engine::gpu::GpuSurfaceCellState> afterMixedStates;
-        const bool downloadedMixed = mixedEngine.downloadActiveSurfaceStates(afterMixedStates);
-        mixedEngine.shutdown();
-        if (!downloadedMixed) {
-            engine.shutdown();
-            return false;
-        }
-        const CompositePhysicalBudget afterMixed = integrateCompositeNonOverlappingBudget(afterMixedStates);
-        const double mixedDeltaV = afterMixed.volumeCubicMeters - beforeMixed.volumeCubicMeters;
-        const double mixedDeltaH = afterMixed.enthalpyKelvinCubicMeters - beforeMixed.enthalpyKelvinCubicMeters;
-        const double mixedRelV = std::abs(mixedDeltaV) / std::max(beforeMixed.volumeCubicMeters, 1.0);
-        const double mixedRelH = std::abs(mixedDeltaH) / std::max(beforeMixed.enthalpyKelvinCubicMeters, 1.0);
-        if (mixedRelV > 1.0e-6 || mixedRelH > 1.0e-6) {
-            std::fprintf(
-                stderr,
-                "[test-gpu] FAILED (#77 mixed melt/crust boundary): composite dV=%+.5f m^3 (rel=%.3e) dH=%+.2f K*m^3 (rel=%.3e)\n",
-                mixedDeltaV, mixedRelV, mixedDeltaH, mixedRelH
-            );
-            engine.shutdown();
-            return false;
-        }
-    }
-
     engine.shutdown();
-    return true;
+    return verifyMixedPhaseBoundaryCouplingConservation77(graphicsDevice);
 }
 
 } // namespace derivean::application::test

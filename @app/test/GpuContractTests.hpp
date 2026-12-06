@@ -39,6 +39,13 @@ bool verifyPhaseTransitionAndSolidification77(
     const render::device::GraphicsDevice& graphicsDevice
 );
 
+// Verifies #77 mixed melt/crust AMR coupling conservation: sealed frozen rings, partially-open rings
+// with unequal donor capacities, and single shallow donors conserve composite volume & enthalpy relative
+// to the local exchange size without moving locked exterior crust cells.
+bool verifyMixedPhaseBoundaryCouplingConservation77(
+    const render::device::GraphicsDevice& graphicsDevice
+);
+
 // Verifies #78: fresh landings, replay origins, and exposed shift fallback cells hand off authoritative
 // conserved column enthalpy across Peridotite liquidus boundaries and isothermal Water freezing plateaus.
 bool verifyEnthalpyHandoffAcrossPhaseBoundaries78(
