@@ -462,8 +462,13 @@ void reanchorLoadedFrame(Game& game, const geometry::TangentAnchor& prevAnchor, 
     game.horizonJobs.inFlight = false;
     game.horizonJobs.dirty = true;
     game.horizonJobs.latest.reset();
+    game.horizonJobs.publishedEpoch = 0;
+    game.horizonJobs.publishedGeologyRevision = 0;
+    game.horizonJobs.publishedCascadeRevision = 0;
+    game.horizonJobs.publishedTicket = 0;
     game.horizonJobs.lastCenterX = 1e30;
     game.horizonJobs.lastCenterZ = 1e30;
+    game.horizonJobs.lastCascadeBuildClock = -1e9;
     resetCubes(game.cubes, game.anchorEpoch, frame.cubes);
 }
 
@@ -729,6 +734,7 @@ constexpr uint64_t packHorizonTerrainRevision(uint64_t geologyRev,
 void advanceHorizonMesh(Game& game, Frame& frame, bool forceRebuild) {
     constexpr double RebuildMoveMeters = 96.0;
     constexpr double CenterSnapMeters = 16.0;
+    constexpr double CascadeCoalesceSeconds = 0.35;
 
     // Publish any unthrottled planet snapshot update BEFORE revision comparison so stationary observers
     // immediately observe authoritative surface/deposit updates without breaking GroundFlows' publication cadence.
@@ -750,14 +756,40 @@ void advanceHorizonMesh(Game& game, Frame& frame, bool forceRebuild) {
 
     if (hq.finished) {
         for (auto& res : hq.finished->collect()) {
-            if (res.ticket != hq.tickets) continue;
-            hq.inFlight = false;
-            if (res.anchorEpoch == game.anchorEpoch
-                && res.geologyRevision == terrainRev
-                && res.cascadeRevision == casRev
-                && res.mesh && !res.mesh->empty()) {
+            if (res.ticket == hq.tickets) {
+                hq.inFlight = false;
+            }
+            if (res.anchorEpoch != game.anchorEpoch || !res.mesh || res.mesh->empty()) {
+                continue;
+            }
+            const bool hasPublished = (hq.latest && hq.publishedEpoch == game.anchorEpoch);
+            const bool terrainCurrent = (res.geologyRevision == terrainRev);
+            if (!terrainCurrent && hasPublished) {
+                continue;
+            }
+            bool accept = false;
+            if (!hasPublished) {
+                // Never starve an empty horizon when cascadeRevision advances while an async build is in flight.
+                accept = true;
+            } else if (res.ticket > hq.publishedTicket) {
+                const bool originChanged =
+                    std::abs(res.mesh->origin[0] - hq.latest->origin[0]) > 1e-3
+                    || std::abs(res.mesh->origin[2] - hq.latest->origin[2]) > 1e-3;
+                const bool terrainAdvanced = (res.geologyRevision != hq.publishedGeologyRevision);
+                const bool cascadeAdvanced = (res.cascadeRevision > hq.publishedCascadeRevision);
+                const bool cascadeCurrent = (res.cascadeRevision == casRev);
+                const bool cascadeNonRegressing = (res.cascadeRevision >= hq.publishedCascadeRevision);
+                if (cascadeNonRegressing && (terrainAdvanced || cascadeAdvanced || cascadeCurrent || originChanged)) {
+                    accept = true;
+                }
+            }
+            if (accept) {
                 hq.latest = std::move(res.mesh);
                 ++hq.publishedRevision;
+                hq.publishedEpoch = res.anchorEpoch;
+                hq.publishedGeologyRevision = res.geologyRevision;
+                hq.publishedCascadeRevision = res.cascadeRevision;
+                hq.publishedTicket = res.ticket;
             }
         }
     }
@@ -765,10 +797,17 @@ void advanceHorizonMesh(Game& game, Frame& frame, bool forceRebuild) {
     const double eyeX = frame.eye[0];
     const double eyeZ = frame.eye[2];
     const double moved = std::hypot(eyeX - hq.lastCenterX, eyeZ - hq.lastCenterZ);
-    const bool snapshotStale = (hq.lastGeologyRevision != terrainRev);
-    const bool cascadeStale = (hq.lastCascadeRevision != casRev);
-    const bool hardStale = forceRebuild || hq.dirty || (hq.lastEpoch != game.anchorEpoch) || snapshotStale;
-    const bool needBuild = hardStale || cascadeStale || moved > RebuildMoveMeters;
+    const bool hasPublished = (hq.latest && hq.publishedEpoch == game.anchorEpoch);
+    const bool snapshotStale = (hq.lastGeologyRevision != terrainRev)
+        || (!hq.inFlight && hasPublished && hq.publishedGeologyRevision != terrainRev);
+    const bool cascadeStale = (hq.lastCascadeRevision != casRev)
+        || (!hq.inFlight && hasPublished && hq.publishedCascadeRevision != casRev);
+    const bool cascadeDue = cascadeStale
+        && ((game.clock - hq.lastCascadeBuildClock) >= CascadeCoalesceSeconds);
+    const bool movedFar = moved > RebuildMoveMeters;
+    const bool hardStale = forceRebuild || hq.dirty || !hasPublished
+        || (hq.lastEpoch != game.anchorEpoch) || snapshotStale;
+    const bool needBuild = hardStale || movedFar || cascadeDue;
 
     if (needBuild && (!hq.inFlight || hardStale)) {
         if (auto planetSnap = game.nature.planetSnapshot) {
@@ -784,9 +823,11 @@ void advanceHorizonMesh(Game& game, Frame& frame, bool forceRebuild) {
             hq.lastEpoch = epoch;
             hq.lastGeologyRevision = terrainRev;
             hq.lastCascadeRevision = casRev;
+            hq.lastCascadeBuildClock = game.clock;
 
             core::Workers* pool = game.nature.crew ? &*game.nature.crew : game.nature.bgCrew();
-            if (pool && hq.finished) {
+            const bool buildSync = !hasPublished || !pool || !hq.finished;
+            if (!buildSync) {
                 hq.inFlight = true;
                 auto mailbox = hq.finished;
                 pool->submit([planetSnap = std::move(planetSnap), cascadeSnap = std::move(cascadeSnap),
@@ -799,12 +840,19 @@ void advanceHorizonMesh(Game& game, Frame& frame, bool forceRebuild) {
                     mailbox->post(HorizonMeshJobResult{ticket, epoch, terrainRev, casRev, std::move(mesh)});
                 }, 2);
             } else {
+                hq.inFlight = false;
                 auto mesh = std::make_shared<HorizonMeshData>(
                     buildHorizonMesh(*planetSnap, anchor, cx, cz, HorizonMeshConfig{}, cascadeSnap.get()));
                 mesh->anchorEpoch = epoch;
                 mesh->revision = ticket;
-                hq.latest = std::move(mesh);
-                ++hq.publishedRevision;
+                if (!mesh->empty()) {
+                    hq.latest = std::move(mesh);
+                    ++hq.publishedRevision;
+                    hq.publishedEpoch = epoch;
+                    hq.publishedGeologyRevision = terrainRev;
+                    hq.publishedCascadeRevision = casRev;
+                    hq.publishedTicket = ticket;
+                }
             }
         }
     }

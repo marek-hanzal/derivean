@@ -128,10 +128,16 @@ float4 fsMain(FSIn i) : SV_Target0 {
         }
 
         // Authoritative exposed magma / Hadean lava incandescence (Gibson, Tsai & Parr 1998; NIST SP 250-43).
+        // Matches Cube.frag.slang 500..1802 K crust-to-magma thermal encoding carried in fadeRough.y.
         if (moltenW > 0.005) {
-            float tempK = uSky.lavaLightMeta.y > 600.0 ? uSky.lavaLightMeta.y : 1420.0;
-            float3 lavaGlow = lavaBlackbody(tempK) * 0.72;
-            radiance = lerp(radiance, radiance * 0.30 + lavaGlow, moltenW);
+            float voxelK = 500.0 + saturate(i.fadeRough.y) * 1302.0;
+            float crustMask = 1.0 - smoothstep(820.0, 1280.0, voxelK);
+            float rimHeat = smoothstep(610.0, 960.0, voxelK) * crustMask;
+            float3 emberRim = float3(0.18, 0.016, 0.001) * rimHeat;
+            float glow = smoothstep(690.0, 1020.0, voxelK);
+            float3 incand = lavaBlackbody(voxelK) * (glow * 0.85);
+            float3 thermalRad = (radiance + emberRim) * (1.0 - 0.85 * smoothstep(940.0, 1400.0, voxelK)) + incand;
+            radiance = lerp(radiance, thermalRad, moltenW);
         }
     }
 

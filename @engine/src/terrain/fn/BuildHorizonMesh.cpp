@@ -1,13 +1,15 @@
 // Cohesive authoritative concentric clipmap horizon mesh builder (Losasso & Hoppe 2004): exact ECEF curvature
-// projection, T-junction-free 2:1 ring stitching, inner/outer skirts, and material/water/ice encoding (388 lines).
+// projection, T-junction-free 2:1 ring stitching, inner/outer skirts, and material/water/ice/thermal encoding (426 lines).
 #include "terrain/fn/BuildHorizonMesh.hpp"
 
 #include "geometry/fn/TangentAnchor.hpp"
+#include "horizon/type/CubeChunk.hpp"
 #include "ocean/constant/SeaLevel.hpp"
 #include "planet/fn/WorldQuery.hpp"
 #include "planet/fn/WorldSnapshot.hpp"
 #include "terrain/fn/Terrain.hpp"
 #include "voxel/constant/Materials.hpp"
+#include "voxel/type/Cover.hpp"
 
 #include <algorithm>
 #include <array>
@@ -64,6 +66,7 @@ HorizonVertex sampleHorizonVertex(const planet::Planet& planet,
                                   double filterMeters,
                                   double innerHalfM,
                                   double outerHalfM,
+                                  double bulkLavaK,
                                   planet::QueryHint& hint,
                                   const geomorphology::CascadeSampleProvider* cascade) {
     const double R = localAnchor.radius;
@@ -131,9 +134,16 @@ HorizonVertex sampleHorizonVertex(const planet::Planet& planet,
         return v;
     }
 
-    const Material surfMat = terrain::surfaceMaterial(col);
-    const bool isMolten = material::voxelIsMolten(surfMat)
-        || (col.primordialMeltFraction > 0.50 && col.primordialExposure > 0.50);
+    Material surfMat = terrain::surfaceMaterial(col);
+    if (col.geologicalLavaM > 0.0 && material::voxelIsMolten(surfMat)
+        && col.volcanicDeposit.lavaM + col.volcanicDeposit.pyroclastM <= 0.0) {
+        // Match FarCubes (CubeChunk.cpp) and local voxel sampling: trace sub-slab geologicalLavaM
+        // averages do not turn dry rock/sediment continents into glowing molten sheets.
+        surfMat = terrain::solidAt(col, u, col.ground - 0.5 * yEdgeOf(CoarsestCubes));
+    }
+    const bool surfMolten = material::voxelIsMolten(surfMat);
+    const bool primordialCrust = !surfMolten && col.primordialMeltFraction > 0.35;
+    const bool isMolten = surfMolten || primordialCrust;
     bool isIce = (surfMat == Material::Ice || surfMat == Material::Snow
                   || col.seaIceThicknessM > 0.0 || col.iceThicknessM > 0.15);
 
@@ -151,8 +161,33 @@ HorizonVertex sampleHorizonVertex(const planet::Planet& planet,
 
     if (isMolten) {
         v.flags |= HorizonFlagMolten;
-        v.color = {0.06f, 0.03f, 0.02f};
-        v.roughness = 0.45f;
+        const geometry::Vec3 ecef = u * (R + solidH);
+        double skinK = 1420.0;
+        if (col.volcanicDeposit.lavaM > 0.0 && col.volcanicDeposit.contactTemperatureK > 600.0) {
+            skinK = std::clamp(col.volcanicDeposit.contactTemperatureK, 700.0, 1580.0);
+        } else if (surfMolten) {
+            skinK = convectiveLavaKelvin(
+                ecef.x, ecef.y, ecef.z, bulkLavaK, moltenSolidusKelvin(surfMat),
+                filterMeters, 1, col.primordialExposure);
+            const double coarseW = std::clamp((filterMeters - 32.0) / 160.0, 0.0, 1.0);
+            const double avgK = 700.0 + 340.0 * std::clamp(col.primordialExposure, 0.0, 1.0);
+            skinK = skinK * (1.0 - coarseW) + avgK * coarseW;
+        } else {
+            skinK = thinCrustOverLavaKelvin(
+                ecef.x, ecef.y, ecef.z, bulkLavaK, moltenSolidusKelvin(surfMat),
+                filterMeters, 1, col.primordialExposure);
+            const double coarseW = std::clamp((filterMeters - 32.0) / 160.0, 0.0, 1.0);
+            const double avgK = 570.0 + 180.0 * std::clamp(col.primordialExposure, 0.0, 1.0);
+            skinK = skinK * (1.0 - coarseW) + avgK * coarseW;
+        }
+        const std::array<float, 3> darkCrust{
+            0.036f * 0.70f + albedo[0] * 0.42f * 0.30f,
+            0.031f * 0.70f + albedo[1] * 0.42f * 0.30f,
+            0.030f * 0.70f + albedo[2] * 0.42f * 0.30f,
+        };
+        const float crustBlend = surfMolten ? 1.0f : std::clamp(float((skinK - 540.0) / 240.0), 0.0f, 1.0f);
+        v.color = lerpRgb(albedo, darkCrust, crustBlend);
+        v.roughness = std::clamp(float((skinK - 500.0) / 1302.0), 0.0f, 1.0f);
     } else if (isIce) {
         v.flags |= HorizonFlagIce;
         v.color = albedo;
@@ -217,6 +252,7 @@ HorizonMeshData buildHorizonMesh(const planet::Planet& planet,
         : geometry::transportAnchor(anchor, centerDir, R);
 
     const planet::PlanetSummary meta = planet::planetMeta(planet);
+    const double bulkLavaK = std::clamp(meta.surfaceKelvin, 1320.0, 1780.0);
 
     HorizonMeshData out{};
     out.origin = {centerX, 0.0, centerZ};
@@ -263,7 +299,7 @@ HorizonMeshData buildHorizonMesh(const planet::Planet& planet,
                 out.vertices.push_back(sampleHorizonVertex(
                     planet, anchor, localAnchor, centerX, centerZ,
                     double(ix) * step, double(iz) * step,
-                    filterM, innerHalfM, outerHalfM, hint, cascade));
+                    filterM, innerHalfM, outerHalfM, bulkLavaK, hint, cascade));
                 cur[gridPos(ix, iz)] = vIdx;
             }
         }

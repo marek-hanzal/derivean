@@ -1,4 +1,4 @@
-// Cohesive runtime Game state aggregate owning Nature pools, voxel World, physics, and async job mailboxes (304 lines).
+// Cohesive runtime Game state aggregate owning Nature pools, voxel World, physics, and async job mailboxes (340 lines).
 #pragma once
 
 #include "game/type/AshFall.hpp"
@@ -160,10 +160,15 @@ struct HorizonMeshQueue {
     std::shared_ptr<Mailbox<HorizonMeshJobResult>> finished;
     uint64_t tickets{};
     uint64_t publishedRevision{};
+    uint64_t publishedEpoch{};
+    uint64_t publishedGeologyRevision{};
+    uint64_t publishedCascadeRevision{};
+    uint64_t publishedTicket{};
     bool inFlight{};
     bool dirty{true};
     double lastCenterX{1e30};
     double lastCenterZ{1e30};
+    double lastCascadeBuildClock{-1e9};
     uint64_t lastEpoch{};
     uint64_t lastGeologyRevision{};
     uint64_t lastCascadeRevision{};

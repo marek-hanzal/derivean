@@ -764,6 +764,70 @@ void testMesh() {
             expect(frame.horizonMeshRevision > revBeforeCascadeStale,
                    "Stationary observer must rebuild HorizonMesh when cascadeRevision advances");
 
+            // Verify rapid cascadeRevision increments while an async HorizonMesh job is in flight do NOT starve
+            // `frame.horizonMesh` (completed newer same-epoch job must be accepted even when casRev bumped mid-flight).
+            {
+                const uint64_t revBeforeStorm = frame.horizonMeshRevision;
+                const uint64_t baseCasRev = game.cascadeRevision;
+                const uint64_t midFlightTicket = ++game.horizonJobs.tickets;
+                game.horizonJobs.inFlight = true;
+                game.horizonJobs.lastCascadeRevision = baseCasRev + 1;
+                game.horizonJobs.lastCascadeBuildClock = game.clock;
+                auto midFlightMesh = std::make_shared<HorizonMeshData>(*frame.horizonMesh);
+                midFlightMesh->revision = midFlightTicket;
+                // Simulate background E-cores advancing cascadeRevision multiple times BEFORE the in-flight job returns.
+                game.cascadeRevision = baseCasRev + 5;
+                game.horizonJobs.finished->post(HorizonMeshJobResult{
+                    midFlightTicket,
+                    game.anchorEpoch,
+                    game.horizonJobs.lastGeologyRevision,
+                    baseCasRev + 1, // older than current cascadeRevision (+5), but strictly newer than published!
+                    midFlightMesh,
+                });
+                frame = advance(game, stationary);
+                expect(frame.horizonMesh != nullptr && frame.horizonMeshRevision > revBeforeStorm,
+                       "Rapid cascadeRevision increments during an in-flight HorizonMesh build must NOT starve publication");
+                expect(game.horizonJobs.publishedCascadeRevision >= baseCasRev + 1,
+                       "Published cascadeRevision must advance when a mid-flight job completes under cascade churn");
+
+                // Also verify an empty horizon (e.g. right after recenter/landing) NEVER starves under cascade churn.
+                const uint64_t revBeforeEmpty = frame.horizonMeshRevision;
+                const uint64_t emptyTicket = ++game.horizonJobs.tickets;
+                game.horizonJobs.latest.reset();
+                game.horizonJobs.publishedEpoch = 0;
+                game.horizonJobs.inFlight = true;
+                game.cascadeRevision = baseCasRev + 9;
+                game.horizonJobs.finished->post(HorizonMeshJobResult{
+                    emptyTicket,
+                    game.anchorEpoch,
+                    game.horizonJobs.lastGeologyRevision,
+                    baseCasRev + 6,
+                    midFlightMesh,
+                });
+                frame = advance(game, stationary);
+                expect(frame.horizonMesh != nullptr && frame.horizonMeshRevision > revBeforeEmpty,
+                       "Empty horizon must adopt the first valid same-epoch mesh even if cascadeRevision bumped in flight");
+            }
+
+            // Verify trace sub-slab geologicalLavaM (< 0.5 * yEdgeOf(CoarsestCubes)) does NOT flag a cool continent molten.
+            {
+                planet::Planet traceLava = p;
+                traceLava.crust.magmaticCrust.resize(n);
+                for (size_t i = 0; i < n; ++i) {
+                    traceLava.crust.magmaticCrust[i].lava.volume = 0.002 * g.area[i]; // 2 mm residual trace melt
+                }
+                HorizonMeshConfig traceCfg{};
+                traceCfg.ringCount = 4;
+                traceCfg.cellsPerHalfRing = 6;
+                const HorizonMeshData traceMesh = buildHorizonMesh(traceLava, game.anchor, 0.0, 0.0, traceCfg);
+                size_t traceMolten = 0;
+                for (const HorizonVertex& v : traceMesh.vertices) {
+                    if ((v.flags & HorizonFlagMolten) != 0u) ++traceMolten;
+                }
+                expect(traceMolten == 0,
+                       "Sub-slab trace geologicalLavaM must resolve to solid rock in HorizonMesh matching FarCubes");
+            }
+
             std::cout << "horizon-handoff: settledSteps=" << settledSteps
                       << " (sawLoading=" << (sawLoadingOrPartial ? "yes" : "no") << ")"
                       << ", maxCubeHalf=" << maxCubeHalfExtent << " m"
