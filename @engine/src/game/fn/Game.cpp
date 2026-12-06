@@ -659,6 +659,10 @@ struct CalendarAdvance {
 };
 
 CalendarAdvance turnCalendar(Game& game, const Command& command) {
+    const double closeoutDt = (std::isfinite(command.calendarCloseout) && command.calendarCloseout > 0.0)
+        ? std::min(command.calendarCloseout, MaxCalendarStepSeconds)
+        : 0.0;
+    game.calendar.seconds += closeoutDt;
     const double before = game.calendar.seconds;
     if (command.calendarTarget && std::isfinite(*command.calendarTarget))
         game.calendar.seconds = std::max(game.calendar.seconds, *command.calendarTarget);

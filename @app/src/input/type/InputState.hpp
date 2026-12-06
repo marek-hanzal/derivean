@@ -1,5 +1,6 @@
 #pragma once
 
+#include "calendar/fn/DayTimeClock.hpp"
 #include "game/type/Command.hpp"
 #include "game/type/Frame.hpp"
 #include "map/service/GlobeRenderer.hpp"
@@ -71,8 +72,12 @@ void handleInputEvent(InputState& in, const SDL_Event& ev, SDL_Window* window,
 
 // Polls continuous keyboard state and emits one authoritative `@engine::Command` matching original WorldControls 1:1.
 // `dt` is the bounded physics step; optional `calendarDt` supplies the exact 1x wall-clock Day-Time delta.
+// When `closeActiveCalendar` is true (active -> pause/menu/globe transition), `calendarDt` is routed into
+// `Command::calendarCloseout` so the final active interval is preserved while controls/physics pause.
 derivean::Command buildEngineCommand(InputState& in, double dt, bool flying,
-                                     std::optional<double> calendarDt = std::nullopt);
+                                     std::optional<double> calendarDt = std::nullopt,
+                                     bool closeActiveCalendar = false);
+derivean::Command buildEngineCommand(InputState& in, const FrameTimeSlice& slice, bool flying);
 
 // Projects observer yaw smoothly across ENU tangent basis changes (polar parallel transport & globe teleport; DREV-034).
 float reprojectYaw(float yaw, const derivean::Position& prevEast, const derivean::Position& prevSouth,

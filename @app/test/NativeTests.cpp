@@ -41,6 +41,7 @@
 #include <fstream>
 #include <string_view>
 #include <thread>
+#include <tuple>
 
 namespace {
 
@@ -1205,8 +1206,10 @@ void testStartupMenuAndNoLiveSpeedUp() {
     // 5. DayTimeClock + buildEngineCommand + Game::advance:
     //    - Ten 100 ms frames advance 1x Day-Time by exact 1.0 s while keeping physics substeps bounded (<= 50 ms/frame).
     //    - Nonuniform intervals (sub-ms, 16 ms, 125 ms, 310 ms) track exact 1x wall time with zero loss.
-    //    - Pause (timeRate = 0 or menu/globe inactive) halts accumulation and rebases on resume (zero pause leakage).
-    //    - Suspend gap (> kDayTimeSuspendRebaseSec) triggers explicit rebase (0 s calendar advance for suspended gap).
+    //    - Active -> pause transition after a stall (Esc menu, M/I globe, 0/HUD timeRate=0) preserves the final
+    //      elapsed active wall-clock slice (<= kDayTimeSuspendRebaseSec), keeps physics bounded/paused, zeroes
+    //      subsequent paused frames, and rebases cleanly on resume with zero pause leakage.
+    //    - Suspend gap (> kDayTimeSuspendRebaseSec) triggers explicit rebase (0 s calendar advance), including on pause.
     {
         DayTimeClock wallClock{};
         InputState simIn{};
@@ -1214,90 +1217,214 @@ void testStartupMenuAndNoLiveSpeedUp() {
         simIn.globeOpen = false;
         simIn.timeRate = 1.0;
 
+        auto dispatchFrame = [&](double wallNow, double rawDt) {
+            const bool simActive = !simIn.menuOpen && !simIn.globeOpen;
+            const auto slice = sampleDayTimeClock(wallClock, wallNow, rawDt, simActive, simIn.timeRate);
+            const auto cmd = buildEngineCommand(simIn, slice, false);
+            const double clkBefore = game.clock;
+            const double calBefore = game.calendar.seconds;
+            const auto frame = derivean::advance(game, cmd);
+            expect((game.clock - clkBefore) <= kMaxPhysicsFrameSec + 1.0 / 120.0 + 1e-6,
+                   "Physics substeps stay strictly bounded to <= 50 ms per frame");
+            return std::tuple{slice, cmd, frame, game.calendar.seconds - calBefore, game.clock - clkBefore};
+        };
+
         double nowSec = 10.0;
         const auto startSlice = sampleDayTimeClock(wallClock, nowSec, 1.0 / 60.0, true, simIn.timeRate);
-        expect(startSlice.rebased && startSlice.calendarDt == 0.0 && wallClock.rebaseCount == 1,
+        expect(startSlice.rebased && startSlice.calendarDt == 0.0 && !startSlice.closingActive && wallClock.rebaseCount == 1,
                "DayTimeClock rebases cleanly on initial start");
 
         const double calStart = game.calendar.seconds;
         const double physStart = game.clock;
         for (int i = 0; i < 10; ++i) {
             nowSec += 0.100;
-            const auto slice = sampleDayTimeClock(wallClock, nowSec, 0.100, true, simIn.timeRate);
-            expect(!slice.rebased && std::abs(slice.physicsDt - kMaxPhysicsFrameSec) < 1e-12
-                       && std::abs(slice.calendarDt - 0.100) < 1e-12,
+            const auto [slice, cmd, frame, dCal, dClk] = dispatchFrame(nowSec, 0.100);
+            expect(!slice.rebased && !slice.closingActive
+                       && std::abs(slice.physicsDt - kMaxPhysicsFrameSec) < 1e-12
+                       && std::abs(slice.calendarDt - 0.100) < 1e-12
+                       && std::abs(dCal - 0.100) < 1e-9,
                    "100 ms stalled frame clamps physicsDt to 50 ms while keeping exact 100 ms calendarDt");
-            const auto cmd = buildEngineCommand(simIn, slice.physicsDt, false, slice.calendarDt);
-            const double clkBefore = game.clock;
-            derivean::advance(game, cmd);
-            expect((game.clock - clkBefore) <= kMaxPhysicsFrameSec + 1e-6,
-                   "Physics substeps stay bounded to <= 50 ms per 100 ms stalled frame");
+            (void)cmd; (void)frame; (void)dClk;
         }
         expect(std::abs((game.calendar.seconds - calStart) - 1.0) < 1e-6,
                "Ten 100 ms frames advance Day-Time by exact 1.0 s at 1x");
         expect(std::abs((game.clock - physStart) - 0.5) < 1.0 / 120.0 + 1e-6,
                "Ten 100 ms frames advance bounded physics clock by ~0.5 s");
 
-        // Pause via timeRate = 0 for 4.5 s, then resume: zero pause duration may leak into Day-Time.
-        const double calBeforePause = game.calendar.seconds;
-        simIn.timeRate = 0.0;
-        for (double step : {0.10, 1.40, 3.00}) {
-            nowSec += step;
-            const auto pSlice = sampleDayTimeClock(wallClock, nowSec, step, true, simIn.timeRate);
-            expect(pSlice.calendarDt == 0.0, "Paused DayTimeClock emits 0 s calendar advance");
-            derivean::advance(game, buildEngineCommand(simIn, pSlice.physicsDt, false, pSlice.calendarDt));
+        // Long active frame (4.0 s stall) -> Esc pause menu -> paused frames -> Esc resume:
+        // verifies the 4.0 s active slice is preserved, paused frames add 0 s, and resume rebases cleanly.
+        {
+            nowSec += 0.016;
+            const auto [s0, c0, f0, dCal0, dClk0] = dispatchFrame(nowSec, 0.016);
+            expect(std::abs(dCal0 - 0.016) < 1e-9 && !s0.closingActive, "Active 16 ms frame before Esc stall advances 16 ms");
+            (void)c0; (void)f0; (void)dClk0;
+
+            // 4 s stall ends with Esc pressed (event processed before wall-clock sampling, matching main.cpp).
+            SDL_Event escEv{};
+            escEv.type = SDL_EVENT_KEY_DOWN;
+            escEv.key.key = SDLK_ESCAPE;
+            handleInputEvent(simIn, escEv, nullptr, false, /*worldActive=*/true, false, true);
+            expect(simIn.menuOpen, "Esc opens pause menu");
+
+            nowSec += 4.0;
+            const auto [escSlice, escCmd, escFrame, escDCal, escDClk] = dispatchFrame(nowSec, 4.0);
+            expect(!escSlice.rebased && escSlice.closingActive
+                       && std::abs(escSlice.calendarDt - 4.0) < 1e-12
+                       && std::abs(escSlice.physicsDt - kMaxPhysicsFrameSec) < 1e-12
+                       && !escCmd.active && std::abs(escCmd.calendarCloseout - 4.0) < 1e-12
+                       && !escFrame.timeJumped && std::abs(escDCal - 4.0) < 1e-9
+                       && std::abs(escDClk) < 1e-12,
+                   "4 s active stall -> Esc preserves exact 4.0 s active Day-Time slice and pauses physics");
+
+            const double calPaused = game.calendar.seconds;
+            for (double step : {0.10, 1.40, 3.00}) {
+                nowSec += step;
+                const auto [pSlice, pCmd, pFrame, pDCal, pDClk] = dispatchFrame(nowSec, step);
+                expect(pSlice.calendarDt == 0.0 && !pSlice.closingActive && std::abs(pDCal) < 1e-12,
+                       "Subsequent Esc-paused frames emit 0 s calendar advance");
+                (void)pCmd; (void)pFrame; (void)pDClk;
+            }
+            expect(std::abs(game.calendar.seconds - calPaused) < 1e-12,
+                   "4.5 s in Esc pause menu keeps Day-Time completely still");
+
+            handleInputEvent(simIn, escEv, nullptr, false, /*worldActive=*/true, false, true);
+            expect(!simIn.menuOpen, "Second Esc closes pause menu");
+            nowSec += 2.0;
+            const auto [resSlice, resCmd, resFrame, resDCal, resDClk] = dispatchFrame(nowSec, 2.0);
+            expect(resSlice.rebased && resSlice.calendarDt == 0.0 && std::abs(resDCal) < 1e-12,
+                   "Resuming from Esc pause rebases cleanly (0 s paused time leaked)");
+            (void)resCmd; (void)resFrame; (void)resDClk;
+
+            nowSec += 0.016;
+            const auto [postSlice, postCmd, postFrame, postDCal, postDClk] = dispatchFrame(nowSec, 0.016);
+            expect(!postSlice.rebased && std::abs(postDCal - 0.016) < 1e-9,
+                   "Active 16 ms frame after Esc resume advances exact 16 ms");
+            (void)postCmd; (void)postFrame; (void)postDClk;
         }
-        expect(std::abs(game.calendar.seconds - calBeforePause) < 1e-12,
-               "4.5 s pause keeps Day-Time completely still");
 
-        // Resume: first frame rebases (0 s advance), subsequent nonuniform frames track exact wall sum.
-        simIn.timeRate = 1.0;
-        nowSec += 0.016;
-        const auto resumeSlice = sampleDayTimeClock(wallClock, nowSec, 0.016, true, simIn.timeRate);
-        expect(resumeSlice.rebased && resumeSlice.calendarDt == 0.0,
-               "Resuming from pause rebases DayTimeClock so paused time never leaks");
-        derivean::advance(game, buildEngineCommand(simIn, resumeSlice.physicsDt, false, resumeSlice.calendarDt));
+        // Long active frame (4.0 s stall) -> Globe toggle (M) -> paused frames -> close globe:
+        {
+            SDL_Event globeEv{};
+            globeEv.type = SDL_EVENT_KEY_DOWN;
+            globeEv.key.key = SDLK_M;
+            handleInputEvent(simIn, globeEv, nullptr, false, /*worldActive=*/true, false, true);
+            expect(simIn.globeOpen, "M opens player globe");
 
-        const double nonuniform[] = {0.0004, 0.0166, 0.125, 0.310, 0.042, 0.180};
-        double expectedNonuniform = 0.0;
-        for (double raw : nonuniform) {
-            nowSec += raw;
-            const auto slice = sampleDayTimeClock(wallClock, nowSec, raw, true, simIn.timeRate);
-            const auto cmd = buildEngineCommand(simIn, slice.physicsDt, false, slice.calendarDt);
-            const double clkBefore = game.clock;
-            derivean::advance(game, cmd);
-            expect((game.clock - clkBefore) <= kMaxPhysicsFrameSec + 1.0 / 120.0 + 1e-6,
-                   "Nonuniform intervals (0.4 ms..310 ms) keep physics substeps bounded");
-            expectedNonuniform += raw;
+            nowSec += 4.0;
+            const auto [gSlice, gCmd, gFrame, gDCal, gDClk] = dispatchFrame(nowSec, 4.0);
+            expect(!gSlice.rebased && gSlice.closingActive
+                       && std::abs(gSlice.calendarDt - 4.0) < 1e-12
+                       && !gCmd.active && std::abs(gCmd.calendarCloseout - 4.0) < 1e-12
+                       && !gFrame.timeJumped && std::abs(gDCal - 4.0) < 1e-9 && std::abs(gDClk) < 1e-12,
+                   "4 s active stall -> Globe open preserves exact 4.0 s active Day-Time slice");
+
+            const double calGlobe = game.calendar.seconds;
+            for (double step : {0.50, 2.50}) {
+                nowSec += step;
+                const auto [pSlice, pCmd, pFrame, pDCal, pDClk] = dispatchFrame(nowSec, step);
+                expect(pSlice.calendarDt == 0.0 && std::abs(pDCal) < 1e-12,
+                       "Subsequent globe frames emit 0 s calendar advance");
+                (void)pCmd; (void)pFrame; (void)pDClk;
+            }
+            expect(std::abs(game.calendar.seconds - calGlobe) < 1e-12,
+                   "Time spent on globe keeps Day-Time completely still");
+
+            handleInputEvent(simIn, globeEv, nullptr, false, /*worldActive=*/true, false, true);
+            expect(!simIn.globeOpen, "Second M closes player globe");
+            nowSec += 1.5;
+            const auto [resSlice, resCmd, resFrame, resDCal, resDClk] = dispatchFrame(nowSec, 1.5);
+            expect(resSlice.rebased && resSlice.calendarDt == 0.0 && std::abs(resDCal) < 1e-12,
+                   "Closing globe rebases cleanly (0 s globe time leaked)");
+            (void)resCmd; (void)resFrame; (void)resDClk;
         }
-        expect(std::abs((game.calendar.seconds - calBeforePause) - expectedNonuniform) < 1e-6,
-               "Nonuniform frames after resume advance Day-Time by exact wall-clock sum (including sub-ms and >50 ms stalls)");
 
-        // Menu/globe inactive pause rebases cleanly too.
-        simIn.menuOpen = true;
-        nowSec += 2.0;
-        const auto menuSlice = sampleDayTimeClock(wallClock, nowSec, 2.0, false, simIn.timeRate);
-        expect(menuSlice.calendarDt == 0.0, "Menu/globe inactive state halts DayTimeClock");
-        simIn.menuOpen = false;
-        nowSec += 0.016;
-        const auto menuResume = sampleDayTimeClock(wallClock, nowSec, 0.016, true, simIn.timeRate);
-        expect(menuResume.rebased && menuResume.calendarDt == 0.0,
-               "Closing menu/globe rebases DayTimeClock cleanly");
+        // Long active frame (4.0 s stall) -> timeRate=0 pause ('0' hotkey / HUD pause) -> paused frames -> resume:
+        {
+            nowSec += 0.016;
+            const auto [aSlice, aCmd, aFrame, aDCal, aDClk] = dispatchFrame(nowSec, 0.016);
+            expect(std::abs(aDCal - 0.016) < 1e-9, "Active 16 ms frame before timeRate=0 stall advances 16 ms");
+            (void)aSlice; (void)aCmd; (void)aFrame; (void)aDClk;
 
-        // Suspend / debugger pause gap (> kDayTimeSuspendRebaseSec) rebases instead of fast-forwarding.
+            SDL_Event pauseEv{};
+            pauseEv.type = SDL_EVENT_KEY_DOWN;
+            pauseEv.key.key = SDLK_0;
+            handleInputEvent(simIn, pauseEv, nullptr, false, /*worldActive=*/true, false, true);
+            expect(simIn.timeRate == 0.0, "'0' hotkey transitions timeRate 1.0 -> 0.0");
+
+            nowSec += 4.0;
+            const auto [tSlice, tCmd, tFrame, tDCal, tDClk] = dispatchFrame(nowSec, 4.0);
+            expect(!tSlice.rebased && tSlice.closingActive
+                       && std::abs(tSlice.calendarDt - 4.0) < 1e-12
+                       && std::abs(tSlice.physicsDt - kMaxPhysicsFrameSec) < 1e-12
+                       && tCmd.active && tCmd.timeRate == 0.0
+                       && std::abs(tCmd.calendarCloseout - 4.0) < 1e-12
+                       && !tFrame.timeJumped && std::abs(tDCal - 4.0) < 1e-9
+                       && tDClk <= kMaxPhysicsFrameSec + 1.0 / 120.0 + 1e-6,
+                   "4 s active stall -> timeRate=0 pause preserves exact 4.0 s Day-Time slice with bounded physics");
+
+            const double calBeforePause = game.calendar.seconds;
+            for (double step : {0.10, 1.40, 3.00}) {
+                nowSec += step;
+                const auto [pSlice, pCmd, pFrame, pDCal, pDClk] = dispatchFrame(nowSec, step);
+                expect(pSlice.calendarDt == 0.0 && !pSlice.closingActive && std::abs(pDCal) < 1e-12,
+                       "Paused DayTimeClock emits 0 s calendar advance");
+                (void)pCmd; (void)pFrame; (void)pDClk;
+            }
+            expect(std::abs(game.calendar.seconds - calBeforePause) < 1e-12,
+                   "4.5 s pause keeps Day-Time completely still");
+
+            // Resume: first frame rebases (0 s advance), subsequent nonuniform frames track exact wall sum.
+            handleInputEvent(simIn, pauseEv, nullptr, false, /*worldActive=*/true, false, true);
+            expect(simIn.timeRate == 1.0, "Second '0' hotkey resumes timeRate=1.0");
+            nowSec += 0.016;
+            const auto [resumeSlice, resumeCmd, resumeFrame, resumeDCal, resumeDClk] = dispatchFrame(nowSec, 0.016);
+            expect(resumeSlice.rebased && resumeSlice.calendarDt == 0.0 && std::abs(resumeDCal) < 1e-12,
+                   "Resuming from pause rebases DayTimeClock so paused time never leaks");
+            (void)resumeCmd; (void)resumeFrame; (void)resumeDClk;
+
+            const double nonuniform[] = {0.0004, 0.0166, 0.125, 0.310, 0.042, 0.180};
+            double expectedNonuniform = 0.0;
+            for (double raw : nonuniform) {
+                nowSec += raw;
+                const auto [slice, cmd, frame, dCal, dClk] = dispatchFrame(nowSec, raw);
+                expect(!slice.closingActive && std::abs(dCal - raw) < 1e-9,
+                       "Nonuniform intervals (0.4 ms..310 ms) preserve exact 1x Day-Time");
+                (void)cmd; (void)frame; (void)dClk;
+                expectedNonuniform += raw;
+            }
+            expect(std::abs((game.calendar.seconds - calBeforePause) - expectedNonuniform) < 1e-6,
+                   "Nonuniform frames after resume advance Day-Time by exact wall-clock sum (including sub-ms and >50 ms stalls)");
+        }
+
+        // Suspend / debugger pause gap (> kDayTimeSuspendRebaseSec) rebases instead of fast-forwarding,
+        // both during active play and when pausing right after wake.
         const double calBeforeSuspend = game.calendar.seconds;
         nowSec += kDayTimeSuspendRebaseSec + 35.0;
-        const auto suspendSlice = sampleDayTimeClock(wallClock, nowSec, kDayTimeSuspendRebaseSec + 35.0, true, simIn.timeRate);
-        expect(suspendSlice.rebased && suspendSlice.calendarDt == 0.0,
+        const auto [suspendSlice, suspendCmd, suspendFrame, suspendDCal, suspendDClk] =
+            dispatchFrame(nowSec, kDayTimeSuspendRebaseSec + 35.0);
+        expect(suspendSlice.rebased && suspendSlice.calendarDt == 0.0 && !suspendSlice.closingActive
+                   && std::abs(suspendDCal) < 1e-12,
                "Gap > kDayTimeSuspendRebaseSec triggers explicit suspend rebase (0 s advance)");
-        derivean::advance(game, buildEngineCommand(simIn, suspendSlice.physicsDt, false, suspendSlice.calendarDt));
+        (void)suspendCmd; (void)suspendFrame; (void)suspendDClk;
         expect(std::abs(game.calendar.seconds - calBeforeSuspend) < 1e-12,
                "Suspend gap does not jump Day-Time");
         nowSec += 0.150;
-        const auto postSuspend = sampleDayTimeClock(wallClock, nowSec, 0.150, true, simIn.timeRate);
-        derivean::advance(game, buildEngineCommand(simIn, postSuspend.physicsDt, false, postSuspend.calendarDt));
+        const auto [postSuspend, postSCmd, postSFrame, postSDCal, postSDClk] = dispatchFrame(nowSec, 0.150);
         expect(std::abs((game.calendar.seconds - calBeforeSuspend) - 0.150) < 1e-6,
                "1x Day-Time resumes exact wall-clock tracking immediately after suspend rebase");
+        (void)postSuspend; (void)postSCmd; (void)postSFrame; (void)postSDClk;
+
+        // Suspend gap (> kDayTimeSuspendRebaseSec) ending with Esc pause must STILL rebase (0 s advance).
+        const double calBeforeSleepEsc = game.calendar.seconds;
+        simIn.menuOpen = true;
+        nowSec += kDayTimeSuspendRebaseSec + 15.0;
+        const auto [sleepEscSlice, sleepEscCmd, sleepEscFrame, sleepEscDCal, sleepEscDClk] =
+            dispatchFrame(nowSec, kDayTimeSuspendRebaseSec + 15.0);
+        expect(sleepEscSlice.rebased && sleepEscSlice.calendarDt == 0.0 && !sleepEscSlice.closingActive
+                   && std::abs(sleepEscDCal) < 1e-12
+                   && std::abs(game.calendar.seconds - calBeforeSleepEsc) < 1e-12,
+               "Suspend gap > kDayTimeSuspendRebaseSec followed by Esc pause still triggers suspend rebase (0 s)");
+        (void)sleepEscCmd; (void)sleepEscFrame; (void)sleepEscDClk;
     }
 
     // 6. Startup/Pause WorldFormState validation & submission:

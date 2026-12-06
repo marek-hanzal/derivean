@@ -17,7 +17,8 @@ inline constexpr double MaxCalendarStepSeconds = 10.0;
 
 struct Command {
     double elapsed{};                       // simulation/physics frame delta (s), clamped to MaxPhysicsStepSeconds
-    std::optional<double> calendarElapsed;  // wall-clock delta (s) for 1x Day-Time; defaults to `elapsed` when unset
+    std::optional<double> calendarElapsed;  // wall-clock delta (s) for active 1x Day-Time; defaults to `elapsed` when unset
+    double calendarCloseout{};              // final active 1x wall-clock slice (s) closed out on active -> pause/menu/globe transition
     float x{}, z{};
     bool jump{}, sprint{}, active{};
     Position direction{};

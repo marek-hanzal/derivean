@@ -462,7 +462,7 @@ int main(int argc, char** argv) {
                 const auto timeSlice = derivean::app::sampleDayTimeClock(
                     dayTimeClock, nowWallSec, rawDt, simActive, input.timeRate);
                 derivean::Command nextCmd = derivean::app::buildEngineCommand(
-                    input, timeSlice.physicsDt, simFlying, timeSlice.calendarDt);
+                    input, timeSlice, simFlying);
                 if (bench.enabled() && bench.fly && !input.globeOpen) {
                     input.yaw += 0.004f;
                     const float cy = std::cos(input.yaw), sy = std::sin(input.yaw);

@@ -1019,6 +1019,35 @@ void testDayTimeRealTimeAccounting() {
            "Oversized elapsed still caps physics substeps to MaxPhysicsStepSeconds (0.1 s)");
     expect(std::abs((game.calendar.seconds - cal2) - 0.40) < 1e-6,
            "Oversized ordinary elapsed preserves 1x Day-Time up to MaxCalendarStepSeconds");
+
+    // 4. Pause-transition calendarCloseout preserves the final active slice for both inactive (menu/globe)
+    //    and timeRate=0 transitions while keeping physics paused or strictly bounded and respecting the cap.
+    const double cal3 = game.calendar.seconds;
+    const double clk3 = game.clock;
+    const Frame menuClose = advance(game, Command{
+        .elapsed = 0.05, .calendarElapsed = 0.0, .calendarCloseout = 4.0,
+        .active = false, .direction = {0, 0, -1}, .timeRate = 1.0});
+    expect(!menuClose.timeJumped && std::abs((game.calendar.seconds - cal3) - 4.0) < 1e-6,
+           "Menu/globe pause closeout preserves exact 4 s active Day-Time slice without timeJumped");
+    expect(std::abs(game.clock - clk3) < 1e-12,
+           "Menu/globe pause closeout keeps physics paused (0 s physics advance)");
+
+    const double cal4 = game.calendar.seconds;
+    const double clk4 = game.clock;
+    const Frame rateClose = advance(game, Command{
+        .elapsed = 0.05, .calendarElapsed = 0.0, .calendarCloseout = 4.0,
+        .active = true, .direction = {0, 0, -1}, .timeRate = 0.0});
+    expect(!rateClose.timeJumped && std::abs((game.calendar.seconds - cal4) - 4.0) < 1e-6,
+           "timeRate=0 pause closeout preserves exact 4 s active Day-Time slice without timeJumped");
+    expect((game.clock - clk4) <= 0.05 + 1.0 / 120.0 + 1e-6,
+           "timeRate=0 pause closeout keeps physics substeps strictly bounded to <= 50 ms");
+
+    const double cal5 = game.calendar.seconds;
+    advance(game, Command{
+        .elapsed = 0.05, .calendarElapsed = 0.0, .calendarCloseout = MaxCalendarStepSeconds + 15.0,
+        .active = false, .direction = {0, 0, -1}, .timeRate = 1.0});
+    expect(std::abs((game.calendar.seconds - cal5) - MaxCalendarStepSeconds) < 1e-6,
+           "Direct engine calendarCloseout is capped to MaxCalendarStepSeconds");
     std::printf("  [SphereEngine] 1x Day-Time wall-clock & bounded physics substeps verified\n");
 }
 
