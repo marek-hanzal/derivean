@@ -1,5 +1,6 @@
 #pragma once
 
+#include "gpu/type/SurfacePlanetSpatialPatch.hpp"
 #include "simulation/type/GpuSimulationResources.hpp"
 #include "simulation/type/SurfaceAnchorInteriorColumn.hpp"
 #include "world/type/SimulationWorldState.hpp"
@@ -35,7 +36,8 @@ void dispatchSurfaceShift(
     double shiftDeltaNorthMeters,
     const glm::vec4& planetFallbackState,
     double fallbackSpecificEnthalpyEquivalentKelvin,
-    double fallbackThermalColumnDepthMeters = 0.0
+    double fallbackThermalColumnDepthMeters = 0.0,
+    const engine::gpu::SurfacePlanetSpatialPatch* planetSpatialPatch = nullptr
 ) noexcept;
 
 // Executes closed-form Stefan-Boltzmann + solar + deep-interior geothermal exchange across all 1,048,576 surface columns

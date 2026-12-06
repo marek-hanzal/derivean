@@ -1,6 +1,7 @@
 struct WorldFragmentUniforms {
-    float4 viewFlags;        // x = isOrbitalGlobeView [0/1]
+    float4 viewFlags;        // x = isOrbitalGlobe [0/1], y = isSurfaceHorizon [0/1], z = domain3ClipHalfSpanMeters
     float4 shadingDirection; // xyz = normalized key orientation vector
+    float4 horizonClipCenter;// xy = (-remEast3, -remNorth3) center of translated D3 footprint
 };
 
 struct GpuMaterialParameters {
@@ -62,13 +63,26 @@ float4 fsMain(VertexOutput input) : SV_Target {
     const float terminatorEnvelope = smoothstep(-0.10, 0.08, sunCosine);
 
     const bool isOrbitalGlobeView = (worldFragmentUniforms.viewFlags.x > 0.5);
+    const bool isSurfaceHorizonPass = (worldFragmentUniforms.viewFlags.y > 0.5);
+    if (isSurfaceHorizonPass) {
+        const float2 relativeToDomain3Center =
+            input.cellCoordinate - worldFragmentUniforms.horizonClipCenter.xy;
+        const float clipHalfSpan = worldFragmentUniforms.viewFlags.z;
+        if (abs(relativeToDomain3Center.x) < clipHalfSpan &&
+            abs(relativeToDomain3Center.y) < clipHalfSpan) {
+            discard;
+        }
+    }
+
     const float borderDistance = min(
         min(input.cellCoordinate.x, 1.0 - input.cellCoordinate.x),
         min(input.cellCoordinate.y, 1.0 - input.cellCoordinate.y)
     );
-    const float edgeFactor = isOrbitalGlobeView
-        ? lerp(0.88, 1.0, smoothstep(0.0, 0.08, borderDistance))
-        : lerp(0.965, 1.0, smoothstep(0.0, 0.04, borderDistance));
+    const float edgeFactor = isSurfaceHorizonPass
+        ? 1.0
+        : (isOrbitalGlobeView
+            ? lerp(0.88, 1.0, smoothstep(0.0, 0.08, borderDistance))
+            : lerp(0.965, 1.0, smoothstep(0.0, 0.04, borderDistance)));
 
     // Universal material shading: authoritative solar reflected radiance (with subtle starlight ambient
     // on the night hemisphere) + physical Planck thermal blackbody emission (visible on both day & night sides).

@@ -35,7 +35,8 @@ void advanceReplayBudgetOnCommandBuffer(
                 recordedShift.deltaNorthMeters,
                 recordedShift.planetFallbackState,
                 recordedShift.planetFallbackSpecificEnthalpyEquivalentKelvin,
-                recordedShift.planetThermalColumnDepthMeters
+                recordedShift.planetThermalColumnDepthMeters,
+                recordedShift.planetSpatialPatch.hasSpatialSamples ? &recordedShift.planetSpatialPatch : nullptr
             );
             replay.replayAnchor = recordedShift.targetAnchor;
             if (recordedShift.updatesInteriorColumn) {

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "gpu/type/SurfacePlanetSpatialPatch.hpp"
 #include "material/type/MaterialIdentifier.hpp"
 #include "simulation/type/SurfaceAnchorInteriorColumn.hpp"
 #include "voxel/type/SurfaceAnchor.hpp"
@@ -22,9 +23,10 @@ struct RecordedSurfaceShift {
     engine::voxel::SurfaceAnchor targetAnchor{};
     SurfaceAnchorInteriorColumn targetInteriorColumn{};
     bool updatesInteriorColumn = false;
+    engine::gpu::SurfacePlanetSpatialPatch planetSpatialPatch{};
 };
 
-// Compact (~160 B) deterministic origin + shift journal retained for every visited region so even after
+// Compact deterministic origin + shift journal retained for every visited region so even after
 // hot 50 MB RAM LRU cache eviction, returning to any visited site reconstructs its exact state bit-identically.
 struct VisitedSurfaceRegionHistory {
     engine::voxel::SurfaceAnchor currentAnchor{};
@@ -36,6 +38,7 @@ struct VisitedSurfaceRegionHistory {
     derivean::simulation::material::MaterialIdentifier creationPrimaryMaterial =
         derivean::simulation::material::MaterialIdentifier::SilicateMagma;
     SurfaceAnchorInteriorColumn creationInteriorColumn{};
+    engine::gpu::SurfacePlanetSpatialPatch creationSpatialPatch{};
     std::vector<RecordedSurfaceShift> appliedShifts;
 };
 

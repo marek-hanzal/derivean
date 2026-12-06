@@ -1,5 +1,6 @@
 #pragma once
 
+#include "gpu/type/SurfacePlanetSpatialPatch.hpp"
 #include "simulation/type/GpuSimulationResources.hpp"
 #include "simulation/type/SurfaceRegionPersistenceState.hpp"
 #include "world/type/SimulationWorldState.hpp"
@@ -33,7 +34,8 @@ void recordActiveRegionShift(
     double planetFallbackSpecificEnthalpyEquivalentKelvin,
     double planetThermalColumnDepthMeters = 0.0,
     const SurfaceAnchorInteriorColumn& targetInteriorColumn = {},
-    bool updatesInteriorColumn = false
+    bool updatesInteriorColumn = false,
+    const engine::gpu::SurfacePlanetSpatialPatch& planetSpatialPatch = {}
 );
 
 // Initiates any pending planetary landing switch: protects target before LRU eviction, saves departing

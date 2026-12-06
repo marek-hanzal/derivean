@@ -1,4 +1,4 @@
-// Cohesive LRU cache, orbital macro-epoch invalidation, and eviction-recovery origin history for planetary landing transitions (501 lines).
+// Cohesive LRU cache, orbital macro-epoch invalidation, and eviction-recovery origin history for planetary landing transitions (518 lines).
 #include "simulation/fn/SurfaceRegionPersistence.hpp"
 
 #include "gpu/fn/BuildGpuInitialBuffers.hpp"
@@ -193,6 +193,12 @@ void resetSurfaceRegionPersistence(
         worldState.currentPlanetState,
         worldState.surfaceAnchor.anchorDirection
     );
+    const engine::gpu::SurfacePlanetSpatialPatch initialSpatialPatch = engine::gpu::sampleSurfacePlanetSpatialPatch(
+        worldState.planetGrid,
+        worldState.planetConfiguration,
+        worldState.currentPlanetState,
+        worldState.surfaceAnchor
+    );
     const SurfaceAnchorInteriorColumn initialInteriorColumn =
         sampleAuthoritativeHostInteriorColumn(worldState, worldState.surfaceAnchor);
     persistence.activeSurfaceInteriorColumn = initialInteriorColumn;
@@ -205,6 +211,7 @@ void resetSurfaceRegionPersistence(
         anchorSample.fluidDepthMeters,
         worldState.currentPlanetState.primaryFluidMaterial,
         initialInteriorColumn,
+        initialSpatialPatch,
         {},
     };
     persistence.visitedRegionHistories.push_back(persistence.activeRegionHistory);
@@ -219,7 +226,8 @@ void recordActiveRegionShift(
     double planetFallbackSpecificEnthalpyEquivalentKelvin,
     double planetThermalColumnDepthMeters,
     const SurfaceAnchorInteriorColumn& targetInteriorColumn,
-    bool updatesInteriorColumn
+    bool updatesInteriorColumn,
+    const engine::gpu::SurfacePlanetSpatialPatch& planetSpatialPatch
 ) {
     persistence.activeRegionHistory.currentAnchor = updatedAnchor;
     persistence.activeRegionHistory.appliedShifts.push_back(RecordedSurfaceShift{
@@ -232,6 +240,7 @@ void recordActiveRegionShift(
         updatedAnchor,
         targetInteriorColumn,
         updatesInteriorColumn,
+        planetSpatialPatch,
     });
 }
 
@@ -347,7 +356,8 @@ void preparePendingSurfaceTransition(
             evictedHistory->creationAnchor,
             evictedHistory->creationElapsedTimeSeconds,
             *worldState.performanceThreadPool,
-            evictedHistory->creationThermalColumnDepthMeters
+            evictedHistory->creationThermalColumnDepthMeters,
+            evictedHistory->creationSpatialPatch.hasSpatialSamples ? &evictedHistory->creationSpatialPatch : nullptr
         );
         uploadActiveSurfaceStatesBlocking(resources, reconstructedInitial);
         const std::array<SurfaceDomainLedgerEntry, engine::gpu::gpuSurfaceDomainCount> zeroLedger{};
@@ -378,13 +388,19 @@ void preparePendingSurfaceTransition(
             worldState.currentPlanetState,
             transition.targetAnchor.anchorDirection
         );
+        const engine::gpu::SurfacePlanetSpatialPatch nearbySpatialPatch = engine::gpu::sampleSurfacePlanetSpatialPatch(
+            worldState.planetGrid,
+            worldState.planetConfiguration,
+            worldState.currentPlanetState,
+            transition.targetAnchor
+        );
         const glm::vec4 fallbackState{
             0.0f,
             static_cast<float>(anchorSample.specificEnthalpyEquivalentKelvin),
             static_cast<float>(
                 derivean::simulation::material::computeGpuMaterialTableIndex(worldState.currentPlanetState.primaryFluidMaterial)
             ),
-            static_cast<float>(anchorSample.bedrockElevationMeters),
+            static_cast<float>(anchorSample.surfaceElevationOffsetMeters),
         };
         const SurfaceAnchorInteriorColumn targetInteriorColumn =
             sampleAuthoritativeHostInteriorColumn(worldState, transition.targetAnchor);
@@ -398,6 +414,7 @@ void preparePendingSurfaceTransition(
             transition.targetAnchor,
             targetInteriorColumn,
             true,
+            nearbySpatialPatch,
         };
 
         persistence.activeRegionHistory = departingHistory;
@@ -425,7 +442,8 @@ void preparePendingSurfaceTransition(
             transition.nearbyDeltaNorthMeters,
             fallbackState,
             anchorSample.specificEnthalpyEquivalentKelvin,
-            anchorSample.fluidDepthMeters
+            anchorSample.fluidDepthMeters,
+            &nearbySpatialPatch
         );
         SDL_GPUFence* fence = SDL_SubmitGPUCommandBufferAndAcquireFence(shiftCommandBuffer);
         if (fence != nullptr) {
@@ -453,6 +471,12 @@ void preparePendingSurfaceTransition(
         worldState.currentPlanetState,
         transition.targetAnchor.anchorDirection
     );
+    const engine::gpu::SurfacePlanetSpatialPatch newSpatialPatch = engine::gpu::sampleSurfacePlanetSpatialPatch(
+        worldState.planetGrid,
+        worldState.planetConfiguration,
+        worldState.currentPlanetState,
+        transition.targetAnchor
+    );
     const auto initializedSurface = engine::gpu::buildGpuInitialSurfaceDomainsFromAnchorConditions(
         worldState.planetConfiguration,
         anchorSample.specificEnthalpyEquivalentKelvin,
@@ -460,7 +484,8 @@ void preparePendingSurfaceTransition(
         transition.targetAnchor,
         worldState.elapsedSimulationSeconds,
         *worldState.performanceThreadPool,
-        anchorSample.fluidDepthMeters
+        anchorSample.fluidDepthMeters,
+        &newSpatialPatch
     );
     uploadActiveSurfaceStatesBlocking(resources, initializedSurface);
     const std::array<SurfaceDomainLedgerEntry, engine::gpu::gpuSurfaceDomainCount> zeroLedger{};
@@ -478,6 +503,7 @@ void preparePendingSurfaceTransition(
         anchorSample.fluidDepthMeters,
         worldState.currentPlanetState.primaryFluidMaterial,
         newInteriorColumn,
+        newSpatialPatch,
         {},
     };
     upsertVisitedRegionHistory(persistence, persistence.activeRegionHistory, planetRadius);

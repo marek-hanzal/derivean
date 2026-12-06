@@ -7,6 +7,7 @@
 #include "gpu/type/GpuPlanetGlobeVertex.hpp"
 #include "gpu/type/GpuPlanetMantleLayerState.hpp"
 #include "gpu/type/GpuSurfaceCellState.hpp"
+#include "gpu/type/SurfacePlanetSpatialPatch.hpp"
 #include "planet/type/PlanetConfiguration.hpp"
 #include "planet/type/PlanetState.hpp"
 #include "sphere/type/VoronoiSphereGrid.hpp"
@@ -47,6 +48,15 @@ std::vector<GpuPlanetGlobeVertex> buildGpuPlanetGlobeVertices(
     const simulation::sphere::VoronoiSphereGrid& planetGrid
 );
 
+// Samples a compact 3x3 continuous Delaunay barycentric patch covering Domain 3's +-16.384 km footprint
+// around `surfaceAnchor` for spatially resolved surface initialization, travel shifts, and replay (#107).
+SurfacePlanetSpatialPatch sampleSurfacePlanetSpatialPatch(
+    const simulation::sphere::VoronoiSphereGrid& planetGrid,
+    const simulation::planet::PlanetConfiguration& planetConfiguration,
+    const simulation::planet::PlanetState& livePlanetState,
+    const voxel::SurfaceAnchor& surfaceAnchor
+) noexcept;
+
 // Initializes all 4 two-way coupled 512 x 512 GPU surface domains (1,048,576 cells from 0.125 m to 32.8 km)
 // in parallel on CPU P-cores from the live planetary state at elapsedSimulationSeconds with exact discrete
 // zero-mean sub-grid anomalies so opening or closing a local region preserves global mass and enthalpy budgets.
@@ -68,7 +78,8 @@ std::vector<GpuSurfaceCellState> buildGpuInitialSurfaceDomainsFromAnchorConditio
     const voxel::SurfaceAnchor& surfaceAnchor,
     double elapsedSimulationSeconds,
     threading::NativeThreadPool& performanceThreadPool,
-    double anchorThermalColumnDepthMeters = 0.0
+    double anchorThermalColumnDepthMeters = 0.0,
+    const SurfacePlanetSpatialPatch* spatialPatch = nullptr
 );
 
 } // namespace derivean::engine::gpu

@@ -8,6 +8,9 @@ namespace derivean::render::world {
 struct GlobeVertexUniforms {
     glm::mat4 viewProjectionMatrix{1.0f};
     glm::vec4 globeParameters{10.0f, 2000.0f, 0.008f, 0.0f};
+    glm::vec4 surfaceAnchorEastAndMode{1.0f, 0.0f, 0.0f, 0.0f};    // xyz = anchor east ECEF, w = isSurfaceHorizonMode [0/1]
+    glm::vec4 surfaceAnchorUpAndRadius{0.0f, 1.0f, 0.0f, 6371000.0f}; // xyz = anchor up ECEF, w = planetRadiusMeters
+    glm::vec4 surfaceAnchorNorthAndBias{0.0f, 0.0f, 1.0f, -2.0f};  // xyz = anchor north ECEF, w = horizonRadialBiasMeters
 };
 
 } // namespace derivean::render::world

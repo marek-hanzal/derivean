@@ -1,4 +1,4 @@
-// Cohesive coordinate-preserving GPU surface domain shift with 48-bit parent enthalpy inheritance and shift ledger (316 lines).
+// Cohesive coordinate-preserving GPU surface domain shift with 48-bit parent enthalpy inheritance, 3x3 spatial planet patch, and shift ledger (417 lines).
 #include "simulation/PhaseEquilibriumCommon.slang"
 
 struct SurfaceCellState {
@@ -18,6 +18,10 @@ struct ShiftUniforms {
     float4 planetFallbackState;          // x = depthAnomalyMeters, y = temperatureKelvin, z = gpuMaterialIndex, w = bedrockMeters
     float4 planetFallbackThermodynamics; // x = specificEnthalpyHigh, y = solidFraction, z = thermoMaterialIndex, w = thermalColumnDepthMeters
     float4 planetFallbackPrecision;      // x = specificEnthalpyLow (#86), yzw = reserved
+    float4 postShiftRemainderEastMeters;
+    float4 postShiftRemainderNorthMeters;
+    float4 planetPatchElevationAndThermalDepth[9]; // x = surfaceElevationOffsetMeters, y = thermalColumnDepthMeters, z = hasPatchFlag (slot 0)
+    float4 planetPatchEnthalpyHighLow[9];          // x = specificEnthalpyHigh, y = specificEnthalpyLow
 };
 
 #ifdef DERIVEAN_DXIL
@@ -250,35 +254,132 @@ void csMain(
 
         if (!sampledFromParentDomain) {
             const float fallbackDepth = max(targetReferenceDepth * 0.2, targetReferenceDepth + uniforms.planetFallbackState.x);
-            const float fallbackTemperature = uniforms.planetFallbackState.y;
-            const float fallbackSpecificEnthalpyHigh = uniforms.planetFallbackThermodynamics.x;
-            const float fallbackSpecificEnthalpyLow = uniforms.planetFallbackPrecision.x;
-            const float fallbackSolidFraction = uniforms.planetFallbackThermodynamics.y;
-            const float fallbackThermoMaterialIndex = uniforms.planetFallbackThermodynamics.z;
-            const float fallbackThermalColumnDepth = uniforms.planetFallbackThermodynamics.w;
-            float fallbackEnthalpyHigh = 0.0;
-            float fallbackEnthalpyLow = 0.0;
-            computeDoubleSingleProductPlusResidual(
-                fallbackDepth,
-                fallbackSpecificEnthalpyHigh,
-                fallbackDepth * fallbackSpecificEnthalpyLow,
-                fallbackEnthalpyHigh,
-                fallbackEnthalpyLow
-            );
-            resolvedState.depthMomentumTemperature = float4(fallbackDepth, 0.0, 0.0, fallbackTemperature);
-            resolvedState.enthalpyAndRates = float4(fallbackEnthalpyHigh, 0.0, 0.0, fallbackSolidFraction);
-            resolvedState.substrateAndMaterial = float4(
-                uniforms.planetFallbackState.w,
-                uniforms.planetFallbackState.z,
-                0.0,
-                0.0
-            );
-            resolvedState.precisionAndThermodynamics = float4(
-                fallbackEnthalpyLow,
-                0.0,
-                fallbackThermoMaterialIndex,
-                fallbackThermalColumnDepth
-            );
+            if (uniforms.planetPatchElevationAndThermalDepth[0].z > 0.5) {
+                // Sample the 3x3 continuous Delaunay planetary patch at the cell's physical post-shift
+                // coordinates relative to the new anchor so traveling across the planet exposes real
+                // planetary relief, temperature gradients, and volcanic hotspots (#107).
+                const float newEastMeters =
+                    (float(eastIndex) + 0.5 - 256.0) * cellSpacing - uniforms.postShiftRemainderEastMeters[domainIndex];
+                const float newNorthMeters =
+                    (float(northIndex) + 0.5 - 256.0) * cellSpacing - uniforms.postShiftRemainderNorthMeters[domainIndex];
+                const float patchU = clamp((newEastMeters + 16384.0) / 16384.0, 0.0, 2.0);
+                const float patchV = clamp((newNorthMeters + 16384.0) / 16384.0, 0.0, 2.0);
+                const int i0 = min(int(floor(patchU)), 1);
+                const int j0 = min(int(floor(patchV)), 1);
+                const float tx = patchU - float(i0);
+                const float ty = patchV - float(j0);
+                const float w00 = (1.0 - tx) * (1.0 - ty);
+                const float w10 = tx * (1.0 - ty);
+                const float w01 = (1.0 - tx) * ty;
+                const float w11 = tx * ty;
+
+                const uint idx00 = uint(j0 * 3 + i0);
+                const uint idx10 = idx00 + 1u;
+                const uint idx01 = idx00 + 3u;
+                const uint idx11 = idx01 + 1u;
+
+                const float4 elevDepth00 = uniforms.planetPatchElevationAndThermalDepth[idx00];
+                const float4 elevDepth10 = uniforms.planetPatchElevationAndThermalDepth[idx10];
+                const float4 elevDepth01 = uniforms.planetPatchElevationAndThermalDepth[idx01];
+                const float4 elevDepth11 = uniforms.planetPatchElevationAndThermalDepth[idx11];
+                const float localBedrockElevation =
+                    w00 * elevDepth00.x + w10 * elevDepth10.x + w01 * elevDepth01.x + w11 * elevDepth11.x;
+                const float localThermalColumnDepth = max(
+                    w00 * elevDepth00.y + w10 * elevDepth10.y + w01 * elevDepth01.y + w11 * elevDepth11.y,
+                    0.0
+                );
+
+                const float4 h00 = uniforms.planetPatchEnthalpyHighLow[idx00];
+                const float4 h10 = uniforms.planetPatchEnthalpyHighLow[idx10];
+                const float4 h01 = uniforms.planetPatchEnthalpyHighLow[idx01];
+                const float4 h11 = uniforms.planetPatchEnthalpyHighLow[idx11];
+                const float baseTheta = h00.x;
+                const float r00 = h00.y;
+                const float r10 = (h10.x - baseTheta) + h10.y;
+                const float r01 = (h01.x - baseTheta) + h01.y;
+                const float r11 = (h11.x - baseTheta) + h11.y;
+                const float residualTheta = w00 * r00 + w10 * r10 + w01 * r01 + w11 * r11;
+                const float localSpecificEnthalpy = baseTheta + residualTheta;
+
+                const uint thermoMaterialIndex = clamp(uint(uniforms.planetFallbackThermodynamics.z + 0.5), 0u, 127u);
+                const GpuMaterialParameters thermoMaterial = materialTable[thermoMaterialIndex];
+                const float minimumEnthalpy = computeMinimumSpecificEnthalpyEquivalentKelvin(thermoMaterial);
+                const float maximumEnthalpy = computeMaximumSpecificEnthalpyEquivalentKelvin(thermoMaterial);
+                const float clampedSpecificEnthalpy = clamp(localSpecificEnthalpy, minimumEnthalpy, maximumEnthalpy);
+                const bool wasClamped =
+                    (localSpecificEnthalpy < minimumEnthalpy) || (localSpecificEnthalpy > maximumEnthalpy);
+
+                float equilibratedTemperature = 0.0;
+                float equilibratedSolidFraction = 0.0;
+                uint equilibratedMaterialIndex = thermoMaterialIndex;
+                bool isRheologicallyLocked = false;
+                equilibratePhaseFromEnthalpy(
+                    clampedSpecificEnthalpy,
+                    thermoMaterial,
+                    thermoMaterialIndex,
+                    equilibratedTemperature,
+                    equilibratedSolidFraction,
+                    equilibratedMaterialIndex,
+                    isRheologicallyLocked
+                );
+
+                float localEnthalpyHigh = 0.0;
+                float localEnthalpyLow = 0.0;
+                if (wasClamped) {
+                    computeDoubleSingleProductPlusResidual(
+                        fallbackDepth, clampedSpecificEnthalpy, 0.0, localEnthalpyHigh, localEnthalpyLow
+                    );
+                } else {
+                    computeDoubleSingleProductPlusResidual(
+                        fallbackDepth, baseTheta, fallbackDepth * residualTheta, localEnthalpyHigh, localEnthalpyLow
+                    );
+                }
+
+                resolvedState.depthMomentumTemperature = float4(fallbackDepth, 0.0, 0.0, equilibratedTemperature);
+                resolvedState.enthalpyAndRates = float4(localEnthalpyHigh, 0.0, 0.0, equilibratedSolidFraction);
+                resolvedState.substrateAndMaterial = float4(
+                    localBedrockElevation,
+                    float(equilibratedMaterialIndex),
+                    0.0,
+                    0.0
+                );
+                resolvedState.precisionAndThermodynamics = float4(
+                    localEnthalpyLow,
+                    0.0,
+                    float(thermoMaterialIndex),
+                    localThermalColumnDepth
+                );
+            } else {
+                const float fallbackTemperature = uniforms.planetFallbackState.y;
+                const float fallbackSpecificEnthalpyHigh = uniforms.planetFallbackThermodynamics.x;
+                const float fallbackSpecificEnthalpyLow = uniforms.planetFallbackPrecision.x;
+                const float fallbackSolidFraction = uniforms.planetFallbackThermodynamics.y;
+                const float fallbackThermoMaterialIndex = uniforms.planetFallbackThermodynamics.z;
+                const float fallbackThermalColumnDepth = uniforms.planetFallbackThermodynamics.w;
+                float fallbackEnthalpyHigh = 0.0;
+                float fallbackEnthalpyLow = 0.0;
+                computeDoubleSingleProductPlusResidual(
+                    fallbackDepth,
+                    fallbackSpecificEnthalpyHigh,
+                    fallbackDepth * fallbackSpecificEnthalpyLow,
+                    fallbackEnthalpyHigh,
+                    fallbackEnthalpyLow
+                );
+                resolvedState.depthMomentumTemperature = float4(fallbackDepth, 0.0, 0.0, fallbackTemperature);
+                resolvedState.enthalpyAndRates = float4(fallbackEnthalpyHigh, 0.0, 0.0, fallbackSolidFraction);
+                resolvedState.substrateAndMaterial = float4(
+                    uniforms.planetFallbackState.w,
+                    uniforms.planetFallbackState.z,
+                    0.0,
+                    0.0
+                );
+                resolvedState.precisionAndThermodynamics = float4(
+                    fallbackEnthalpyLow,
+                    0.0,
+                    fallbackThermoMaterialIndex,
+                    fallbackThermalColumnDepth
+                );
+            }
         }
     }
 

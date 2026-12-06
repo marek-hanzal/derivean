@@ -1,4 +1,4 @@
-// Cohesive world lifecycle, landing transitions, deterministic 1/60 s micro-step accumulator, and orbital time-warp queue (430 lines).
+// Cohesive world lifecycle, landing transitions, deterministic 1/60 s micro-step accumulator, and orbital time-warp queue (452 lines).
 #include "world/fn/SimulationWorldFunctions.hpp"
 
 #include "camera/fn/CameraOperations.hpp"
@@ -56,9 +56,16 @@ SimulationWorldState createInitialSimulationWorld(std::uint64_t randomSeed) {
     const simulation::math::Vector3Double initialLandingDirection =
         simulation::sphere::computeDirectionFromGeographicDegrees(14.0, 22.0);
     worldState.surfaceAnchor = voxel::buildSurfaceAnchorAtDirection(worldState.planetGrid, initialLandingDirection);
+    const auto initialLandingSample = simulation::planet::samplePlanetContinuousAtDirection(
+        worldState.planetGrid, worldState.planetConfiguration, worldState.initialPlanetState, initialLandingDirection
+    );
     worldState.pendingSurfaceTransition = SurfaceLandingTransition{};
-    worldState.cameraState.surfacePositionMeters =
-        glm::vec3{0.0f, worldState.cameraState.eyeHeightAboveSurfaceMeters, 0.0f};
+    worldState.cameraState.surfacePositionMeters = glm::vec3{
+        0.0f,
+        static_cast<float>(initialLandingSample.surfaceElevationOffsetMeters) +
+            worldState.cameraState.eyeHeightAboveSurfaceMeters,
+        0.0f,
+    };
     worldState.requiresGpuPlanetReset = true;
     worldState.requiresGpuSurfaceReset = true;
     return worldState;
@@ -109,9 +116,16 @@ void landAtPlanetDirection(
     const double greatCircleMeters =
         std::acos(cosineAngle) * worldState.planetConfiguration.planetRadiusMeters;
 
+    const auto landingSample = simulation::planet::samplePlanetContinuousAtDirection(
+        worldState.planetGrid, worldState.planetConfiguration, worldState.currentPlanetState, normalizedTarget
+    );
     worldState.cameraState.surfacePitchRadians = -0.14f;
-    worldState.cameraState.surfacePositionMeters =
-        glm::vec3{0.0f, worldState.cameraState.eyeHeightAboveSurfaceMeters, 0.0f};
+    worldState.cameraState.surfacePositionMeters = glm::vec3{
+        0.0f,
+        static_cast<float>(landingSample.surfaceElevationOffsetMeters) +
+            worldState.cameraState.eyeHeightAboveSurfaceMeters,
+        0.0f,
+    };
 
     // Case 1: Re-landing at the same committed spot preserves live evolved GPU surface state untouched
     // ONLY if the active GPU surface buffer matches the current orbital macro epoch (#87).
@@ -255,8 +269,16 @@ void moveSurfaceCameraAndReanchor(
     }
 
     if (!worldState.cameraState.isWalkModeEnabled) {
-        worldState.cameraState.surfacePositionMeters.y =
-            std::clamp(worldState.cameraState.surfacePositionMeters.y + deltaUpMeters, 0.5f, 50000.0f);
+        const auto anchorGroundSample = simulation::planet::samplePlanetContinuousAtDirection(
+            worldState.planetGrid, worldState.planetConfiguration, worldState.currentPlanetState,
+            worldState.surfaceAnchor.anchorDirection
+        );
+        const float groundElevation = static_cast<float>(anchorGroundSample.surfaceElevationOffsetMeters);
+        worldState.cameraState.surfacePositionMeters.y = std::clamp(
+            worldState.cameraState.surfacePositionMeters.y + deltaUpMeters,
+            groundElevation + 0.5f,
+            groundElevation + 50000.0f
+        );
     }
 }
 

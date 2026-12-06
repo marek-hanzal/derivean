@@ -212,7 +212,7 @@ int main(int /*argumentCount*/, char** /*argumentValues*/) {
                 worldState.cameraState.verticalFieldOfViewRadians,
                 swapchainAspect,
                 0.08f,
-                400000.0f
+                20000000.0f
             );
             const glm::mat4 viewMatrix =
                 engine::camera::computeCameraViewMatrix(worldState.cameraState, worldState.activeViewMode);

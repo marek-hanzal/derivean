@@ -1,4 +1,4 @@
-// Cohesive RAII facade coordinating GPU planet/surface steps, canonical macro-step jumps, orbital time-warp, and epoch-synced readbacks (527 lines).
+// Cohesive RAII facade coordinating GPU planet/surface steps, canonical macro-step jumps, orbital time-warp, and epoch-synced readbacks (533 lines).
 #include "simulation/service/GpuSimulationEngine.hpp"
 
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
@@ -313,11 +313,15 @@ void GpuSimulationEngine::dispatchFrameSimulation(
             worldState.planetGrid, worldState.planetConfiguration, worldState.currentPlanetState,
             worldState.surfaceAnchor.anchorDirection
         );
+        const engine::gpu::SurfacePlanetSpatialPatch shiftSpatialPatch = engine::gpu::sampleSurfacePlanetSpatialPatch(
+            worldState.planetGrid, worldState.planetConfiguration, worldState.currentPlanetState,
+            worldState.surfaceAnchor
+        );
         const glm::vec4 fallbackState{
             0.0f,
             static_cast<float>(anchorSample.specificEnthalpyEquivalentKelvin),
             static_cast<float>(derivean::simulation::material::computeGpuMaterialTableIndex(worldState.currentPlanetState.primaryFluidMaterial)),
-            static_cast<float>(anchorSample.bedrockElevationMeters),
+            static_cast<float>(anchorSample.surfaceElevationOffsetMeters),
         };
         const SurfaceAnchorInteriorColumn hostInteriorColumn =
             sampleAuthoritativeHostInteriorColumn(worldState, worldState.surfaceAnchor);
@@ -329,7 +333,8 @@ void GpuSimulationEngine::dispatchFrameSimulation(
             shiftNorth,
             fallbackState,
             anchorSample.specificEnthalpyEquivalentKelvin,
-            anchorSample.fluidDepthMeters
+            anchorSample.fluidDepthMeters,
+            &shiftSpatialPatch
         );
         recordActiveRegionShift(
             persistence_,
@@ -340,7 +345,8 @@ void GpuSimulationEngine::dispatchFrameSimulation(
             anchorSample.specificEnthalpyEquivalentKelvin,
             anchorSample.fluidDepthMeters,
             hostInteriorColumn,
-            true
+            true,
+            shiftSpatialPatch
         );
     }
 

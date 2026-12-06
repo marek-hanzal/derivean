@@ -1,4 +1,4 @@
-// Cohesive GPU surface compute pass dispatchers: substepped physics, two-way coupling, reflux, shift, cooling/geothermal, and probe (551 lines).
+// Cohesive GPU surface compute pass dispatchers: substepped physics, two-way coupling, reflux, shift, cooling/geothermal, and probe (571 lines).
 #include "simulation/fn/SurfaceComputeDispatch.hpp"
 
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
@@ -284,7 +284,8 @@ void dispatchSurfaceShift(
     double shiftDeltaNorthMeters,
     const glm::vec4& planetFallbackState,
     double fallbackSpecificEnthalpyEquivalentKelvin,
-    double fallbackThermalColumnDepthMeters
+    double fallbackThermalColumnDepthMeters,
+    const engine::gpu::SurfacePlanetSpatialPatch* planetSpatialPatch
 ) noexcept {
     SurfaceShiftUniforms shiftUniforms{};
     shiftUniforms.domainSpacingsMeters = glm::vec4{
@@ -318,11 +319,30 @@ void dispatchSurfaceShift(
         resources.domainShiftRemainderNorthMeters[domainIndex] -= static_cast<double>(shiftNorth) * spacing;
         shiftUniforms.shiftColumnsEastPerDomain[static_cast<int>(domainIndex)] = shiftEast;
         shiftUniforms.shiftColumnsNorthPerDomain[static_cast<int>(domainIndex)] = shiftNorth;
+        shiftUniforms.postShiftRemainderEastMeters[static_cast<int>(domainIndex)] =
+            static_cast<float>(resources.domainShiftRemainderEastMeters[domainIndex]);
+        shiftUniforms.postShiftRemainderNorthMeters[static_cast<int>(domainIndex)] =
+            static_cast<float>(resources.domainShiftRemainderNorthMeters[domainIndex]);
         anyDomainShifted = anyDomainShifted || (shiftEast != 0 || shiftNorth != 0);
     }
 
     if (!anyDomainShifted) {
         return;
+    }
+
+    if (planetSpatialPatch != nullptr && planetSpatialPatch->hasSpatialSamples) {
+        for (std::size_t nodeIndex = 0U; nodeIndex < 9U; ++nodeIndex) {
+            const double exactTheta = planetSpatialPatch->specificEnthalpyEquivalentKelvin[nodeIndex];
+            const float thetaHigh = static_cast<float>(exactTheta);
+            const float thetaLow = static_cast<float>(exactTheta - static_cast<double>(thetaHigh));
+            shiftUniforms.planetPatchElevationAndThermalDepth[nodeIndex] = glm::vec4{
+                static_cast<float>(planetSpatialPatch->surfaceElevationOffsetMeters[nodeIndex]),
+                static_cast<float>(std::max(planetSpatialPatch->thermalColumnDepthMeters[nodeIndex], 0.0)),
+                (nodeIndex == 0U) ? 1.0f : 0.0f,
+                0.0f,
+            };
+            shiftUniforms.planetPatchEnthalpyHighLow[nodeIndex] = glm::vec4{thetaHigh, thetaLow, 0.0f, 0.0f};
+        }
     }
 
     const std::uint32_t fallbackMaterialSlot = static_cast<std::uint32_t>(

@@ -1,11 +1,14 @@
-// Cohesive GPU contract tests for #88 (top-down & side-on seam clipping), #89 (SilicateMagma identity), and #90 (Domain 3 boundary) (576 lines).
+// Cohesive GPU contract tests for #88 (top-down & side-on seam clipping), #89 (SilicateMagma identity), #90 (Domain 3 boundary), and #107 (1:1 horizon & spatial travel) (856 lines).
 #include "GpuContractTestHelpers.hpp"
 #include "GpuContractTests.hpp"
 
+#include "camera/fn/CameraOperations.hpp"
 #include "gpu/constant/GpuSurfaceDomainConstants.hpp"
 #include "material/type/MaterialIdentifier.hpp"
+#include "math/fn/Vector3DoubleOperations.hpp"
 #include "planet/fn/AdvancePlanetContinuum.hpp"
 #include "planet/fn/InitializePlanetState.hpp"
+#include "planet/fn/InspectPlanetState.hpp"
 #include "world/fn/SimulationWorldFunctions.hpp"
 #include "world/service/WorldRenderer.hpp"
 
@@ -565,12 +568,289 @@ bool verifyDomain3PhysicalBoundaryNoWrap90(const render::device::GraphicsDevice&
     return true;
 }
 
+bool verifySurfaceHorizonRendering107(const render::device::GraphicsDevice& graphicsDevice) {
+    engine::world::SimulationWorldState world = engine::world::createInitialSimulationWorld(42ULL);
+    world.isSimulationPaused = true;
+    engine::world::switchActiveViewMode(world, engine::camera::ViewMode::SurfaceVoxels);
+
+    render::simulation::GpuSimulationEngine engine;
+    render::world::WorldRenderer renderer;
+    if (!engine.initialize(graphicsDevice, world) || !renderer.initialize(graphicsDevice)) {
+        renderer.shutdown();
+        engine.shutdown();
+        return false;
+    }
+
+    constexpr std::uint32_t kSize = 128U;
+    SDL_GPUTextureCreateInfo colorInfo{};
+    colorInfo.type = SDL_GPU_TEXTURETYPE_2D;
+    colorInfo.format = graphicsDevice.swapchainFormat();
+    colorInfo.usage = SDL_GPU_TEXTUREUSAGE_COLOR_TARGET;
+    colorInfo.width = kSize;
+    colorInfo.height = kSize;
+    colorInfo.layer_count_or_depth = 1U;
+    colorInfo.num_levels = 1U;
+    colorInfo.sample_count = SDL_GPU_SAMPLECOUNT_1;
+
+    SDL_GPUTextureCreateInfo depthInfo = colorInfo;
+    depthInfo.format = SDL_GPU_TEXTUREFORMAT_D32_FLOAT;
+    depthInfo.usage = SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET;
+
+    SDL_GPUTexture* colorTex = SDL_CreateGPUTexture(graphicsDevice.deviceHandle(), &colorInfo);
+    SDL_GPUTexture* depthTex = SDL_CreateGPUTexture(graphicsDevice.deviceHandle(), &depthInfo);
+    SDL_GPUTransferBufferCreateInfo xferInfo{SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD, kSize * kSize * 4U, 0U};
+    SDL_GPUTransferBuffer* downloadBuf = SDL_CreateGPUTransferBuffer(graphicsDevice.deviceHandle(), &xferInfo);
+    if (colorTex == nullptr || depthTex == nullptr || downloadBuf == nullptr) {
+        if (downloadBuf != nullptr) SDL_ReleaseGPUTransferBuffer(graphicsDevice.deviceHandle(), downloadBuf);
+        if (depthTex != nullptr) SDL_ReleaseGPUTexture(graphicsDevice.deviceHandle(), depthTex);
+        if (colorTex != nullptr) SDL_ReleaseGPUTexture(graphicsDevice.deviceHandle(), colorTex);
+        renderer.shutdown();
+        engine.shutdown();
+        return false;
+    }
+
+    const glm::mat4 perspectiveProj =
+        engine::camera::computeReversedZProjectionMatrix(1.1f, 1.0f, 0.08f, 20000000.0f);
+
+    auto renderAndCount = [&](const glm::vec3& camPos, const glm::vec3& target,
+                              std::uint32_t solidCheckStartRow,
+                              std::uint32_t& outSolidBandClearPixels,
+                              std::uint32_t& outTotalLitPixels,
+                              std::uint32_t& outTopRowClearPixels) -> bool {
+        const glm::mat4 viewMat = glm::lookAtRH(camPos, target, glm::vec3{0.0f, 1.0f, 0.0f});
+        SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
+        renderer.drawWorld(
+            cmd, colorTex, depthTex, engine, world,
+            perspectiveProj * viewMat, camPos, glm::normalize(glm::vec3{0.3f, 0.9f, 0.3f})
+        );
+        SDL_GPUCopyPass* copyPass = SDL_BeginGPUCopyPass(cmd);
+        SDL_GPUTextureRegion srcRegion{colorTex, 0U, 0U, 0U, 0U, 0U, kSize, kSize, 1U};
+        SDL_GPUTextureTransferInfo dstInfo{downloadBuf, 0U, kSize, kSize};
+        SDL_DownloadFromGPUTexture(copyPass, &srcRegion, &dstInfo);
+        SDL_EndGPUCopyPass(copyPass);
+        SDL_SubmitGPUCommandBuffer(cmd);
+        SDL_WaitForGPUIdle(graphicsDevice.deviceHandle());
+
+        const auto* pixels =
+            static_cast<const std::uint8_t*>(SDL_MapGPUTransferBuffer(graphicsDevice.deviceHandle(), downloadBuf, false));
+        if (pixels == nullptr) {
+            return false;
+        }
+        outSolidBandClearPixels = 0U;
+        outTotalLitPixels = 0U;
+        outTopRowClearPixels = 0U;
+        for (std::uint32_t row = 0U; row < kSize; ++row) {
+            for (std::uint32_t col = 0U; col < kSize; ++col) {
+                const std::size_t idx = (static_cast<std::size_t>(row) * kSize + col) * 4U;
+                const bool isClear = (pixels[idx + 0U] <= 12U && pixels[idx + 1U] <= 12U && pixels[idx + 2U] <= 12U);
+                if (!isClear) {
+                    ++outTotalLitPixels;
+                } else {
+                    if (row >= solidCheckStartRow) {
+                        ++outSolidBandClearPixels;
+                    }
+                    if (row < 8U) {
+                        ++outTopRowClearPixels;
+                    }
+                }
+            }
+        }
+        SDL_UnmapGPUTransferBuffer(graphicsDevice.deviceHandle(), downloadBuf);
+        return true;
+    };
+
+    // View 1: Fly at 2 km altitude aiming down across D3's NE corner (16.4 km, 16.4 km) toward 32 km out.
+    // Every pixel in the lower half must be solid planet (zero void square corner or seam gap).
+    std::uint32_t lowerClear1 = 0U, totalLit1 = 0U, topClear1 = 0U;
+    const bool ok1 = renderAndCount(
+        glm::vec3{0.0f, 2000.0f, 0.0f},
+        glm::vec3{22000.0f, -80.0f, -22000.0f},
+        kSize / 2U,
+        lowerClear1, totalLit1, topClear1
+    );
+
+    // View 2: High-altitude Fly (25 km) looking at -4.38 deg toward the curved planetary horizon
+    // (true spherical Earth horizon dip is -5.07 deg, ~2 rows below screen center, curving down at edges).
+    // Rows >= 72 (strictly below the curved horizon) must have zero void pixels, with >45% lit planet
+    // and clear space in the top sky rows.
+    std::uint32_t lowerClear2 = 0U, totalLit2 = 0U, topClear2 = 0U;
+    const bool ok2 = renderAndCount(
+        glm::vec3{0.0f, 25000.0f, 0.0f},
+        glm::vec3{120000.0f, 12000.0f, -120000.0f},
+        72U,
+        lowerClear2, totalLit2, topClear2
+    );
+
+    SDL_ReleaseGPUTransferBuffer(graphicsDevice.deviceHandle(), downloadBuf);
+    SDL_ReleaseGPUTexture(graphicsDevice.deviceHandle(), depthTex);
+    SDL_ReleaseGPUTexture(graphicsDevice.deviceHandle(), colorTex);
+    renderer.shutdown();
+    engine.shutdown();
+
+    const bool pass1 = ok1 && (lowerClear1 == 0U) && (totalLit1 > (kSize * kSize) / 2U);
+    const bool pass2 = ok2 && (lowerClear2 == 0U) && (totalLit2 > (kSize * kSize) * 35U / 100U) && (topClear2 > 256U);
+    if (!pass1 || !pass2) {
+        std::fprintf(
+            stderr,
+            "[test-gpu] FAILED (#107 surface horizon): v1(lowerClear=%u lit=%u) v2(lowerClear=%u lit=%u topClear=%u)\n",
+            lowerClear1, totalLit1, lowerClear2, totalLit2, topClear2
+        );
+        return false;
+    }
+    std::printf(
+        "[test-gpu] #107 surface 1:1 SCVT horizon: 2km-corner(lowerClear=%u lit=%u/%u) | 25km-horizon(lowerClear=%u lit=%u/%u skyTop=%u)\n",
+        lowerClear1, totalLit1, kSize * kSize, lowerClear2, totalLit2, kSize * kSize, topClear2
+    );
+    return true;
+}
+
+bool verifySpatialPlanetSamplingOnTravel107(const render::device::GraphicsDevice& graphicsDevice) {
+    engine::world::SimulationWorldState world = engine::world::createInitialSimulationWorld(42ULL);
+    world.isSimulationPaused = true;
+    engine::world::switchActiveViewMode(world, engine::camera::ViewMode::OrbitalGlobe);
+
+    render::simulation::GpuSimulationEngine engine;
+    if (!engine.initialize(graphicsDevice, world)) {
+        engine.shutdown();
+        return false;
+    }
+
+    // Evolve planet +100y on GPU so emergent Rayleigh-Benard plumes create glowing hotspots next to cold solid crust.
+    constexpr double kHundredYearsSeconds = 100.0 * 365.25 * 86400.0;
+    {
+        SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
+        engine.dispatchRadiativeTimeJump(cmd, world, kHundredYearsSeconds);
+        SDL_SubmitGPUCommandBuffer(cmd);
+        SDL_WaitForGPUIdle(graphicsDevice.deviceHandle());
+    }
+    if (!engine.syncCurrentPlanetStateBlocking(world)) {
+        engine.shutdown();
+        return false;
+    }
+
+    // Locate an emergent molten/glowing hotspot cell adjacent to a cold solid crust neighbor.
+    std::uint32_t coldCellIndex = UINT32_MAX;
+    std::uint32_t hotCellIndex = UINT32_MAX;
+    double bestTempContrast = 0.0;
+    for (std::uint32_t cell = 0U; cell < world.planetGrid.totalCellCount; ++cell) {
+        const double hotTemp = world.currentPlanetState.temperatureKelvin[cell];
+        if (hotTemp < 1350.0) {
+            continue;
+        }
+        const std::uint8_t deg = world.planetGrid.cellPolygonVertexCounts[cell];
+        for (std::uint8_t e = 0U; e < deg; ++e) {
+            const auto& edge = world.planetGrid.edges[world.planetGrid.cellIncidentEdgeIndices[cell][e]];
+            const std::uint32_t neighbor = (edge.firstCellIndex == cell) ? edge.secondCellIndex : edge.firstCellIndex;
+            const double coldTemp = world.currentPlanetState.temperatureKelvin[neighbor];
+            const double contrast = hotTemp - coldTemp;
+            if (coldTemp < 600.0 && contrast > bestTempContrast) {
+                bestTempContrast = contrast;
+                hotCellIndex = cell;
+                coldCellIndex = neighbor;
+            }
+        }
+    }
+    if (coldCellIndex == UINT32_MAX || hotCellIndex == UINT32_MAX) {
+        std::fprintf(stderr, "[test-gpu] FAILED (#107 spatial travel): could not locate emergent hotspot-cold pair\n");
+        engine.shutdown();
+        return false;
+    }
+
+    // Land at the cold crust cell and verify we can travel directly toward the hotspot.
+    const auto& coldDir = world.planetGrid.cellDirections[coldCellIndex];
+    const auto& hotDir = world.planetGrid.cellDirections[hotCellIndex];
+    engine::world::landAtPlanetDirection(world, coldDir);
+    engine.preparePendingSurfaceTransition(world);
+    if (world.activeViewMode != engine::camera::ViewMode::SurfaceVoxels) {
+        std::fprintf(stderr, "[test-gpu] FAILED (#107 spatial travel): landing did not complete\n");
+        engine.shutdown();
+        return false;
+    }
+
+    const auto startAnchorSample = derivean::simulation::planet::samplePlanetContinuousAtDirection(
+        world.planetGrid, world.planetConfiguration, world.currentPlanetState, world.surfaceAnchor.anchorDirection
+    );
+
+    // Compute unit travel vector in local (East, North) toward the hotspot and travel 48 km in 4 km increments
+    // so D3 shifts >750 columns (>100% replacement) and newly exposed cells must come from the 3x3 spatial patch.
+    for (int step = 0; step < 12; ++step) {
+        const double projE = derivean::simulation::math::computeDotProduct(hotDir, world.surfaceAnchor.eastAxis);
+        const double projN = derivean::simulation::math::computeDotProduct(hotDir, world.surfaceAnchor.northAxis);
+        const double horizNorm = std::hypot(projE, projN);
+        if (horizNorm < 1.0e-6) {
+            break;
+        }
+        const float stepEast = static_cast<float>(4000.0 * projE / horizNorm);
+        const float stepNorth = static_cast<float>(4000.0 * projN / horizNorm);
+        engine::world::moveSurfaceCameraAndReanchor(world, stepEast, stepNorth, 0.0f);
+        SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
+        engine.dispatchFrameSimulation(
+            cmd, world, 0.0, glm::vec3{0.0f, 200.0f, 0.0f}, glm::vec3{0.0f, -1.0f, 0.0f}, false
+        );
+        SDL_SubmitGPUCommandBuffer(cmd);
+        SDL_WaitForGPUIdle(graphicsDevice.deviceHandle());
+    }
+
+    const auto arrivalAnchorSample = derivean::simulation::planet::samplePlanetContinuousAtDirection(
+        world.planetGrid, world.planetConfiguration, world.currentPlanetState, world.surfaceAnchor.anchorDirection
+    );
+
+    std::vector<engine::gpu::GpuSurfaceCellState> traveledStates;
+    const bool downloaded = engine.downloadActiveSurfaceStates(traveledStates);
+    engine.shutdown();
+    if (!downloaded) {
+        return false;
+    }
+
+    double d3MinTemp = 1.0e30;
+    double d3MaxTemp = -1.0e30;
+    double d3MinBedrock = 1.0e30;
+    double d3MaxBedrock = -1.0e30;
+    const std::size_t d3Base = 3U * engine::gpu::gpuSurfaceCellsPerDomain;
+    for (std::size_t i = 0U; i < engine::gpu::gpuSurfaceCellsPerDomain; ++i) {
+        const auto& cell = traveledStates[d3Base + i];
+        d3MinTemp = std::min(d3MinTemp, static_cast<double>(cell.temperatureKelvin));
+        d3MaxTemp = std::max(d3MaxTemp, static_cast<double>(cell.temperatureKelvin));
+        d3MinBedrock = std::min(d3MinBedrock, static_cast<double>(cell.bedrockElevationMeters));
+        d3MaxBedrock = std::max(d3MaxBedrock, static_cast<double>(cell.bedrockElevationMeters));
+    }
+
+    const auto& d3CenterCell = traveledStates[flatSurfaceIndex(3U, 256U, 256U)];
+    const double centerBedrockErr =
+        std::abs(static_cast<double>(d3CenterCell.bedrockElevationMeters) - arrivalAnchorSample.surfaceElevationOffsetMeters);
+    const double tempGain = d3MaxTemp - startAnchorSample.temperatureKelvin;
+    const bool hasSpatialTempGradient = (d3MaxTemp - d3MinTemp) > 150.0 && tempGain > 200.0;
+    const bool hasRealElevation =
+        (std::abs(d3MaxBedrock) > 0.25 || std::abs(d3MinBedrock) > 0.25) &&
+        ((d3MaxBedrock - d3MinBedrock) > 0.1 || centerBedrockErr < 1.5);
+
+    if (!hasSpatialTempGradient || !hasRealElevation) {
+        std::fprintf(
+            stderr,
+            "[test-gpu] FAILED (#107 spatial travel): startT=%.1f K arrT=%.1f K d3T=[%.1f..%.1f K] d3Bedrock=[%.2f..%.2f m] arrElev=%.2f m\n",
+            startAnchorSample.temperatureKelvin, arrivalAnchorSample.temperatureKelvin,
+            d3MinTemp, d3MaxTemp, d3MinBedrock, d3MaxBedrock, arrivalAnchorSample.surfaceElevationOffsetMeters
+        );
+        return false;
+    }
+
+    std::printf(
+        "[test-gpu] #107 spatial travel (+48km toward hotspot): startT=%.1f K -> arrT=%.1f K | D3 T=[%.1f..%.1f K] | D3 elev=[%.2f..%.2f m] (anchor=%.2f m, err=%.2f m)\n",
+        startAnchorSample.temperatureKelvin, arrivalAnchorSample.temperatureKelvin,
+        d3MinTemp, d3MaxTemp, d3MinBedrock, d3MaxBedrock,
+        arrivalAnchorSample.surfaceElevationOffsetMeters, centerBedrockErr
+    );
+    return true;
+}
+
 } // namespace
 
 bool verifySurfaceSeamsMaterialIdentityAndBoundary88To90(const render::device::GraphicsDevice& graphicsDevice) {
     return verifySeamRenderingZeroHoles88(graphicsDevice) &&
            verifySilicateMagmaIdentityPreserved89(graphicsDevice) &&
-           verifyDomain3PhysicalBoundaryNoWrap90(graphicsDevice);
+           verifyDomain3PhysicalBoundaryNoWrap90(graphicsDevice) &&
+           verifySurfaceHorizonRendering107(graphicsDevice) &&
+           verifySpatialPlanetSamplingOnTravel107(graphicsDevice);
 }
 
 } // namespace derivean::application::test

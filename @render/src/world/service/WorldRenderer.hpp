@@ -44,6 +44,16 @@ private:
     SDL_GPUBuffer* visibleQuadsBuffer_ = nullptr;
     SDL_GPUBuffer* indirectDrawCommandBuffer_ = nullptr;
     SDL_GPUTransferBuffer* indirectResetTransferBuffer_ = nullptr;
+
+    // Cached 25-degree SCVT spherical cap around the active surface anchor so the 1:1 surface horizon
+    // pass draws ~140k subdivided vertices (<0.3 ms) instead of the entire 40,962-cell sphere (#107).
+    mutable SDL_GPUBuffer* horizonGlobeVertexBuffer_ = nullptr;
+    mutable SDL_GPUTransferBuffer* horizonGlobeUploadBuffer_ = nullptr;
+    mutable std::uint32_t horizonGlobeVertexCapacity_ = 0U;
+    mutable std::uint32_t horizonGlobeVertexCount_ = 0U;
+    mutable glm::vec3 cachedHorizonCapAnchor_{0.0f, 0.0f, 0.0f};
+    mutable std::uint32_t cachedHorizonPlanetCellCount_ = 0U;
+    mutable glm::vec3 cachedHorizonFirstCellDirection_{0.0f, 0.0f, 0.0f};
 };
 
 } // namespace derivean::render::world
