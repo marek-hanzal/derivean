@@ -96,7 +96,7 @@ bool initializeGpuSimulationResources(
         return false;
     }
 
-    const auto materialTable = engine::gpu::buildGpuMaterialParametersTable();
+    const auto materialTable = engine::gpu::buildGpuMaterialParametersTable(worldState.planetConfiguration);
     const auto edgeGeometry = engine::gpu::buildGpuPlanetEdgeGeometry(worldState.planetGrid);
     const auto cellTopology = engine::gpu::buildGpuPlanetCellTopology(worldState.planetGrid, worldState.planetConfiguration);
     const auto initialPlanetStates = engine::gpu::buildGpuPlanetInitialCellStates(worldState.initialPlanetState);

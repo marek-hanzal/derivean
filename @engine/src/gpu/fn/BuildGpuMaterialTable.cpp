@@ -16,7 +16,10 @@ float srgbChannelToLinear(std::uint32_t channelByte) noexcept {
     return std::pow(normalized, 2.2f);
 }
 
-GpuMaterialParameters packGpuMaterialEntry(simulation::material::MaterialIdentifier identifier) noexcept {
+GpuMaterialParameters packGpuMaterialEntry(
+    simulation::material::MaterialIdentifier identifier,
+    const simulation::planet::PlanetConfiguration& planetConfiguration
+) noexcept {
     const auto properties = simulation::material::getMaterialProperties(identifier);
     const double coulombTangent = simulation::material::computeCoulombFrictionTangent(identifier);
 
@@ -30,9 +33,8 @@ GpuMaterialParameters packGpuMaterialEntry(simulation::material::MaterialIdentif
             ? static_cast<float>(properties.vogelFulcherConstantA)
             : static_cast<float>(properties.referenceDynamicViscosityPascalSeconds);
 
-    const float minimumTemperature =
-        static_cast<float>(simulation::material::cosmicMicrowaveBackgroundTemperatureKelvin);
-    const float maximumTemperature = 3400.0f;
+    const float minimumTemperature = static_cast<float>(planetConfiguration.minimumTemperatureKelvin);
+    const float maximumTemperature = static_cast<float>(planetConfiguration.maximumTemperatureKelvin);
     const double safeDensity = std::max(properties.referenceDensityKilogramsPerCubicMeter, 1.0);
     const double safeSpecificHeat = std::max(properties.specificHeatCapacityJoulesPerKilogramKelvin, 1.0);
 
@@ -62,7 +64,9 @@ GpuMaterialParameters packGpuMaterialEntry(simulation::material::MaterialIdentif
 
 } // namespace
 
-std::vector<GpuMaterialParameters> buildGpuMaterialParametersTable() {
+std::vector<GpuMaterialParameters> buildGpuMaterialParametersTable(
+    const simulation::planet::PlanetConfiguration& planetConfiguration
+) {
     std::vector<GpuMaterialParameters> table(simulation::material::gpuMaterialTableSlotCount);
     const std::uint32_t baseCount =
         static_cast<std::uint32_t>(simulation::material::MaterialIdentifier::BaseMaterialCount);
@@ -71,9 +75,9 @@ std::vector<GpuMaterialParameters> buildGpuMaterialParametersTable() {
             (baseIndex < baseCount)
                 ? static_cast<simulation::material::MaterialIdentifier>(baseIndex)
                 : simulation::material::MaterialIdentifier::SilicateMagma;
-        table[baseIndex] = packGpuMaterialEntry(identifier);
+        table[baseIndex] = packGpuMaterialEntry(identifier, planetConfiguration);
         table[baseIndex + simulation::material::maximumBaseMaterialSlots] =
-            packGpuMaterialEntry(simulation::material::makeMoltenMaterial(identifier));
+            packGpuMaterialEntry(simulation::material::makeMoltenMaterial(identifier), planetConfiguration);
     }
     return table;
 }

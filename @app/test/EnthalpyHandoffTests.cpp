@@ -1,4 +1,4 @@
-// Cohesive GPU contract test suite for #78 conserved enthalpy handoff, bounded normalization, and parent-shift phase equilibrium (324 lines).
+// Cohesive GPU contract test suite for #78 conserved enthalpy handoff, bounded normalization, and parent-shift phase equilibrium (368 lines).
 #include "GpuContractTestHelpers.hpp"
 #include "GpuContractTests.hpp"
 
@@ -313,6 +313,59 @@ bool verifyEnthalpyHandoffAcrossPhaseBoundaries78(const render::device::Graphics
                 cell32.temperatureKelvin, expectedEq.temperatureKelvin,
                 cell32.solidFraction, expectedEq.solidFraction,
                 actualMatSlot, expectedMatSlot
+            );
+            return false;
+        }
+    }
+
+    // 6. Configured hot-world shift regression (#78 review):
+    //    maximumTemperatureKelvin = 3800 K, initialMeanTemperatureKelvin = 3600 K, zero thermal anomalies.
+    //    Pause at 0 s, land at unvisited antipode, then land 80 m east: newly exposed Domain 0 cell (32, 256)
+    //    must preserve the parent's full theta = 3933.3333 K and T = 3600 K (not clipped at 3400 K).
+    {
+        engine::world::SimulationWorldState hotWorld = engine::world::createInitialSimulationWorld(42ULL);
+        hotWorld.planetConfiguration.maximumTemperatureKelvin = 3800.0;
+        hotWorld.planetConfiguration.initialMeanTemperatureKelvin = 3600.0;
+        hotWorld.planetConfiguration.initialTemperatureAnomalyKelvin = 0.0;
+        hotWorld.initialPlanetState = planet::initializePlanetState(hotWorld.planetGrid, hotWorld.planetConfiguration);
+        hotWorld.currentPlanetState = hotWorld.initialPlanetState;
+        hotWorld.isSimulationPaused = true;
+
+        render::simulation::GpuSimulationEngine hotEngine;
+        if (!hotEngine.initialize(graphicsDevice, hotWorld)) {
+            return false;
+        }
+
+        const auto antipodeDirection = math::scaleVector(hotWorld.surfaceAnchor.anchorDirection, -1.0);
+        engine::world::switchActiveViewMode(hotWorld, engine::camera::ViewMode::OrbitalGlobe);
+        engine::world::landAtPlanetDirection(hotWorld, antipodeDirection);
+        hotEngine.preparePendingSurfaceTransition(hotWorld);
+
+        const auto east80Anchor = engine::voxel::advanceSurfaceAnchorByLocalMeters(
+            hotWorld.planetGrid, hotWorld.surfaceAnchor, 80.0, 0.0
+        );
+        engine::world::switchActiveViewMode(hotWorld, engine::camera::ViewMode::OrbitalGlobe);
+        engine::world::landAtPlanetDirection(hotWorld, east80Anchor.anchorDirection);
+        hotEngine.preparePendingSurfaceTransition(hotWorld);
+
+        std::vector<engine::gpu::GpuSurfaceCellState> hotShiftedStates;
+        const bool downloaded = hotEngine.downloadActiveSurfaceStates(hotShiftedStates);
+        hotEngine.shutdown();
+        if (!downloaded) {
+            return false;
+        }
+
+        const double expectedHotTheta =
+            material::computeSpecificEnthalpyEquivalentKelvin(3600.0, hotWorld.planetConfiguration.primaryFluidMaterial);
+        const auto& cell32 = hotShiftedStates[flatSurfaceIndex(0U, 32U, 256U)];
+        const double actualTheta =
+            static_cast<double>(cell32.depthTemperatureProduct) / std::max(static_cast<double>(cell32.fluidDepthMeters), 1.0e-3);
+        if (std::abs(actualTheta - expectedHotTheta) > 0.05 ||
+            std::abs(static_cast<double>(cell32.temperatureKelvin) - 3600.0) > 0.05) {
+            std::fprintf(
+                stderr,
+                "[test-gpu] FAILED (#78 configured hot-world 3600K shift): theta=%.4f (exp %.4f) T=%.3f (exp 3600.0)\n",
+                actualTheta, expectedHotTheta, cell32.temperatureKelvin
             );
             return false;
         }
