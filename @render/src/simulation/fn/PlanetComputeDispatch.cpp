@@ -1,4 +1,4 @@
-// Cohesive GPU planet continuum step, continuous solar/interior/Slice 4.3 jump dispatch, and atomic split-clock async/blocking planet+mantle readback harvest & sync (1106 lines).
+// Cohesive GPU planet continuum step, continuous solar/interior/Slice 4.3 jump dispatch, and atomic split-clock async/blocking planet+mantle readback harvest & sync (1137 lines).
 #include "simulation/fn/PlanetComputeDispatch.hpp"
 
 #include "gpu/fn/GpuCrustAgeEncoding.hpp"
@@ -1004,13 +1004,58 @@ bool harvestCompletedPlanetReadback(
     return publishedSnapshot;
 }
 
+namespace {
+
+bool hasUnsubmittedPlanetWrites(
+    const GpuSimulationResources& resources,
+    SDL_GPUCommandBuffer* unsubmittedCommandBuffer
+) noexcept {
+    return unsubmittedCommandBuffer != nullptr && unsubmittedCommandBuffer == resources.activeRecordingCommandBuffer;
+}
+
+PlanetReadbackMetadata resolveBlockingPlanetReadbackMetadata(
+    const GpuSimulationResources& resources,
+    bool hasUnsubmittedWrites
+) noexcept {
+    using derivean::simulation::time::resolveSynchronizedSimulationClock;
+    if (hasUnsubmittedWrites) {
+        return {
+            resolveSynchronizedSimulationClock(resources.preRecordPlanetClock, resources.preRecordPlanetElapsedSeconds),
+            resources.preRecordPlanetStepCount,
+            resources.preRecordPlanetContinuumStepDurationSeconds,
+        };
+    }
+    return {
+        resolveSynchronizedSimulationClock(resources.gpuPlanetCommittedClock, resources.gpuPlanetCommittedElapsedSeconds),
+        resources.gpuPlanetCommittedStepCount,
+        resources.planetContinuumStepDurationSeconds,
+    };
+}
+
+} // namespace
+
+bool hasCurrentPlanetSnapshot(
+    const GpuSimulationResources& resources,
+    const engine::world::SimulationWorldState& worldState,
+    SDL_GPUCommandBuffer* unsubmittedCommandBuffer
+) noexcept {
+    using namespace derivean::simulation::time;
+    const auto metadata = resolveBlockingPlanetReadbackMetadata(
+        resources, hasUnsubmittedPlanetWrites(resources, unsubmittedCommandBuffer)
+    );
+    const auto synchronizedClock = resolveSynchronizedSimulationClock(
+        worldState.lastSynchronizedPlanetClock, worldState.lastSyncedPlanetTimeSeconds
+    );
+    return worldState.currentPlanetState.completedStepCount == metadata.completedStepCount &&
+        std::abs(computeSimulationClockDifferenceSeconds(metadata.elapsedClock, synchronizedClock)) <= 1.0e-9;
+}
+
 bool syncCurrentPlanetStateBlocking(
     GpuSimulationResources& resources,
     engine::world::SimulationWorldState& worldState,
     SDL_GPUCommandBuffer* unsubmittedCommandBuffer
 ) {
-    const bool hasUnsubmittedWritesOnCallerBuffer =
-        unsubmittedCommandBuffer != nullptr && unsubmittedCommandBuffer == resources.activeRecordingCommandBuffer;
+    const bool hasUnsubmittedWritesOnCallerBuffer = hasUnsubmittedPlanetWrites(resources, unsubmittedCommandBuffer);
     const std::uint32_t residentPlanetBufferIndex = hasUnsubmittedWritesOnCallerBuffer
         ? resources.protectedPreRecordPlanetBufferIndex
         : resources.activePlanetBufferIndex;
@@ -1059,21 +1104,7 @@ bool syncCurrentPlanetStateBlocking(
         }
         return false;
     }
-    const PlanetReadbackMetadata metadata = hasUnsubmittedWritesOnCallerBuffer
-        ? PlanetReadbackMetadata{
-              derivean::simulation::time::resolveSynchronizedSimulationClock(
-                  resources.preRecordPlanetClock, resources.preRecordPlanetElapsedSeconds
-              ),
-              resources.preRecordPlanetStepCount,
-              resources.preRecordPlanetContinuumStepDurationSeconds,
-          }
-        : PlanetReadbackMetadata{
-              derivean::simulation::time::resolveSynchronizedSimulationClock(
-                  resources.gpuPlanetCommittedClock, resources.gpuPlanetCommittedElapsedSeconds
-              ),
-              resources.gpuPlanetCommittedStepCount,
-              resources.planetContinuumStepDurationSeconds,
-          };
+    const auto metadata = resolveBlockingPlanetReadbackMetadata(resources, hasUnsubmittedWritesOnCallerBuffer);
 
     const auto planetCellSnapshot = std::span<const engine::gpu::GpuPlanetCellState>{
         resources.planetReadbackScratch.data(), planetCellCount

@@ -1,4 +1,4 @@
-// Cohesive LRU cache with warm in-place slot reuse, frame-budgeted async departing-region capture, orbital macro-epoch invalidation, epoch-deduplicated vertex snapshot compaction, complete resident replay memory accounting, bounded event ledger compaction, and transactional GPU-initialized landing transitions (1725 lines).
+// Cohesive LRU cache with warm in-place slot reuse, frame-budgeted async departing-region capture, orbital macro-epoch invalidation, epoch-deduplicated vertex snapshot compaction, complete resident replay memory accounting, bounded event ledger compaction, and transactional GPU-initialized landing transitions (1712 lines).
 #include "simulation/fn/SurfaceRegionPersistence.hpp"
 
 #include "gpu/fn/BuildGpuInitialBuffers.hpp"
@@ -1345,19 +1345,12 @@ void preparePendingSurfaceTransition(
             std::abs(nearbyShiftDeltaNorthMeters) < liveShiftRadiusMeters;
     }
     if (canExecuteNearbyShiftPathC) {
-        bool performedBlockingPlanetSync = false;
-        const auto committedPlanetClock = derivean::simulation::time::resolveSynchronizedSimulationClock(
-            resources.gpuPlanetCommittedClock, resources.gpuPlanetCommittedElapsedSeconds
-        );
-        const auto synchronizedPlanetClock = derivean::simulation::time::resolveSynchronizedSimulationClock(
-            worldState.lastSynchronizedPlanetClock, worldState.lastSyncedPlanetTimeSeconds
-        );
-        if (std::abs(derivean::simulation::time::computeSimulationClockDifferenceSeconds(
-                committedPlanetClock, synchronizedPlanetClock
-            )) > 1.0e-9 ||
-            worldState.currentPlanetState.completedStepCount != resources.gpuPlanetCommittedStepCount) {
-            syncCurrentPlanetStateBlocking(resources, worldState);
-            performedBlockingPlanetSync = true;
+        const bool needsBlockingPlanetSync = !hasCurrentPlanetSnapshot(resources, worldState);
+        if (needsBlockingPlanetSync && !syncCurrentPlanetStateBlocking(resources, worldState)) {
+            std::fprintf(stderr, "[render] Nearby landing is waiting for a usable planetary snapshot.\n");
+            restoreDepartingDepartureLedgerState();
+            worldState.pendingSurfaceTransition = transition;
+            return;
         }
         const std::uint64_t nearbySnapshotEpoch = resolveCurrentPlanetSnapshotEpoch(persistence, worldState);
         const auto anchorSample = derivean::simulation::planet::samplePlanetContinuousAtDirection(
@@ -1429,7 +1422,7 @@ void preparePendingSurfaceTransition(
             persistence.activeRegionHistory.appliedShifts.push_back(nearbyShift);
             upsertVisitedRegionHistory(persistence, persistence.activeRegionHistory, planetRadius);
             persistence.replayState.replayShifts.push_back(nearbyShift);
-            if (performedBlockingPlanetSync) {
+            if (needsBlockingPlanetSync) {
                 persistence.replayState.deferReplayWorkThisFrame = true;
             }
             worldState.surfaceAnchor = transition.targetAnchor;
@@ -1590,17 +1583,11 @@ void preparePendingSurfaceTransition(
     }
 
     // Path D: Brand-new distant unvisited region initialized directly on GPU from live synced planet state (#112, #111).
-    const auto committedPlanetClockPathD = derivean::simulation::time::resolveSynchronizedSimulationClock(
-        resources.gpuPlanetCommittedClock, resources.gpuPlanetCommittedElapsedSeconds
-    );
-    const auto synchronizedPlanetClockPathD = derivean::simulation::time::resolveSynchronizedSimulationClock(
-        worldState.lastSynchronizedPlanetClock, worldState.lastSyncedPlanetTimeSeconds
-    );
-    if (std::abs(derivean::simulation::time::computeSimulationClockDifferenceSeconds(
-            committedPlanetClockPathD, synchronizedPlanetClockPathD
-        )) > 1.0e-9 ||
-        worldState.currentPlanetState.completedStepCount != resources.gpuPlanetCommittedStepCount) {
-        syncCurrentPlanetStateBlocking(resources, worldState);
+    if (!hasCurrentPlanetSnapshot(resources, worldState) && !syncCurrentPlanetStateBlocking(resources, worldState)) {
+        std::fprintf(stderr, "[render] New landing is waiting for a usable planetary snapshot.\n");
+        restoreDepartingDepartureLedgerState();
+        worldState.pendingSurfaceTransition = transition;
+        return;
     }
     const std::uint64_t newRegionSnapshotEpoch = resolveCurrentPlanetSnapshotEpoch(persistence, worldState);
     const auto anchorSample = derivean::simulation::planet::samplePlanetContinuousAtDirection(
