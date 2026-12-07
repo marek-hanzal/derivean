@@ -1,8 +1,9 @@
 // Cohesive Audusse et al. (2004) elevation-shift-invariant hydrostatic reconstruction, LeVeque (2002) Rusanov flux,
 // Zalesak (1979) donor total-outflow-sum positivity limiter with exact workgroup CFL fast-path bound (#131), shared
 // tile halo indexers, Coriolis rotation, Savage-Hutter (1989) Coulomb friction, and 48-bit enthalpy cell update
-// shared by single and dual-substep shaders (500 lines, #130, #131, #226).
+// shared by single and dual-substep shaders (479 lines, #130, #131, #226).
 #include "simulation/ContinuumViscosity.slang"
+#include "simulation/HydrostaticReconstruction.slang"
 
 struct SurfaceCellState {
     float4 depthMomentumTemperature;   // x = fluidDepth, y = momentumEast, z = momentumNorth, w = temperatureKelvin
@@ -110,28 +111,6 @@ CompactStencilCell makeReflectiveBoundaryGhost(CompactStencilCell interiorCell, 
         ghostCell.kinematicsAndEnthalpy.z = -interiorCell.kinematicsAndEnthalpy.z;
     }
     return ghostCell;
-}
-
-// Elevation-shift-invariant Audusse et al. (2004, §2.1-2.2) hydrostatic depth reconstruction (Sterbenz 1974; #131).
-// Evaluates the effective-bedrock step via pairwise differences (b_R - b_L) + (s_R - s_L) instead of
-// (h_mobile + b) - max(b_L, b_R) so that elevated flat beds cancel to exact 0.0 and elevated slopes preserve full
-// FP32 mobile-depth precision while guaranteeing 0 <= reconstructedDepth <= mobileDepth unconditionally.
-void reconstructHydrostaticInterfaceDepths(
-    float leftMobileDepth,
-    float rightMobileDepth,
-    float leftImmobilizedDepth,
-    float rightImmobilizedDepth,
-    float leftBedrockElevation,
-    float rightBedrockElevation,
-    out float leftReconstructedDepthOut,
-    out float rightReconstructedDepthOut
-) {
-    const float effectiveBedrockRiseToRight =
-        (rightBedrockElevation - leftBedrockElevation) + (rightImmobilizedDepth - leftImmobilizedDepth);
-    const float bedrockStepUpForLeft = max(0.0, effectiveBedrockRiseToRight);
-    const float bedrockStepUpForRight = max(0.0, -effectiveBedrockRiseToRight);
-    leftReconstructedDepthOut = min(leftMobileDepth, max(0.0, leftMobileDepth - bedrockStepUpForLeft));
-    rightReconstructedDepthOut = min(rightMobileDepth, max(0.0, rightMobileDepth - bedrockStepUpForRight));
 }
 
 // Raw Audusse et al. (2004, §2.1-2.2) hydrostatic-reconstruction + LeVeque (2002) Rusanov interface depth flux.

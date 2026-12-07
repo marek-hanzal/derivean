@@ -1,3 +1,4 @@
+#include "simulation/HydrostaticReconstruction.slang"
 #include "simulation/PhaseEquilibriumCommon.slang"
 
 struct PlanetEdgeGeometry {
@@ -60,8 +61,8 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
     const float gravity = uniforms.gravityMetersPerSecondSquared;
     const float halfGravity = 0.5 * gravity;
 
-    const float firstDepth = max(firstState.depthAndMomentum.x, 1.0e-3);
-    const float secondDepth = max(secondState.depthAndMomentum.x, 1.0e-3);
+    const float firstDepth = max(firstState.depthAndMomentum.x, 0.0);
+    const float secondDepth = max(secondState.depthAndMomentum.x, 0.0);
     const float firstMobileDepth = firstDepth * computeMobileLiquidFraction(firstState.substrateAndMaterial.y);
     const float secondMobileDepth = secondDepth * computeMobileLiquidFraction(secondState.substrateAndMaterial.y);
 
@@ -73,17 +74,22 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
         return;
     }
 
-    // Solidified crust thickness (h - h_mobile) joins bedrock so b_eff + h_mobile == b + h identically
-    // while locking immobilized solid crust against Audusse et al. (2004) free-surface flux leakage.
-    const float firstEffectiveBedrock = firstState.substrateAndMaterial.x + (firstDepth - firstMobileDepth);
-    const float secondEffectiveBedrock = secondState.substrateAndMaterial.x + (secondDepth - secondMobileDepth);
+    float firstReconstructedDepth;
+    float secondReconstructedDepth;
+    reconstructHydrostaticInterfaceDepths(
+        firstMobileDepth,
+        secondMobileDepth,
+        firstDepth - firstMobileDepth,
+        secondDepth - secondMobileDepth,
+        firstState.substrateAndMaterial.x,
+        secondState.substrateAndMaterial.x,
+        firstReconstructedDepth,
+        secondReconstructedDepth
+    );
 
-    const float interfaceBedrock = max(firstEffectiveBedrock, secondEffectiveBedrock);
-    const float firstReconstructedDepth = max(0.0, firstMobileDepth + firstEffectiveBedrock - interfaceBedrock);
-    const float secondReconstructedDepth = max(0.0, secondMobileDepth + secondEffectiveBedrock - interfaceBedrock);
-
-    const float3 firstVelocity = firstState.depthAndMomentum.yzw / firstDepth;
-    const float3 secondVelocity = secondState.depthAndMomentum.yzw / secondDepth;
+    // Velocity denominators retain the established floor; reconstruction and flux use physical depth.
+    const float3 firstVelocity = firstDepth > 0.0 ? firstState.depthAndMomentum.yzw / max(firstDepth, 1.0e-3) : 0.0;
+    const float3 secondVelocity = secondDepth > 0.0 ? secondState.depthAndMomentum.yzw / max(secondDepth, 1.0e-3) : 0.0;
 
     const float3 firstTangent = edge.outwardFirst.xyz;
     const float3 secondTangent = edge.outwardSecond.xyz;
@@ -104,9 +110,11 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
          0.5 * rusanovWaveSpeed * (secondReconstructedDepth - firstReconstructedDepth));
 
     const bool flowFirstToSecond = (volumeFlux >= 0.0);
-    const float upwindSpecificEnthalpy = flowFirstToSecond
-        ? ((firstState.thermalAndRates.x + firstState.doubleSingleLow.x) / firstDepth)
-        : ((secondState.thermalAndRates.x + secondState.doubleSingleLow.x) / secondDepth);
+    const float donorDepth = flowFirstToSecond ? firstDepth : secondDepth;
+    const float donorEnthalpy = flowFirstToSecond
+        ? (firstState.thermalAndRates.x + firstState.doubleSingleLow.x)
+        : (secondState.thermalAndRates.x + secondState.doubleSingleLow.x);
+    const float upwindSpecificEnthalpy = donorDepth > 0.0 ? donorEnthalpy / donorDepth : 0.0;
     const float enthalpyFlux = volumeFlux * upwindSpecificEnthalpy;
 
     const float firstPressure = halfGravity * firstReconstructedDepth * firstReconstructedDepth;
