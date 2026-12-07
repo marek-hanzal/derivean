@@ -1,4 +1,4 @@
-// Cohesive RAII facade coordinating GPU planet/surface steps, canonical macro-step jumps, orbital time-warp, 4-slot probe ring, and D3-gated epoch-synced readbacks (758 lines).
+// Cohesive RAII facade coordinating GPU planet/surface steps, canonical macro-step jumps, orbital time-warp, 4-slot probe ring, and D3-gated epoch-synced readbacks (767 lines).
 #include "simulation/service/GpuSimulationEngine.hpp"
 
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
@@ -478,7 +478,16 @@ void dispatchFrameSimulation(
             sampleAuthoritativeHostInteriorColumn(worldState, worldState.surfaceAnchor);
         const engine::gpu::GpuCrustReliefParams shiftCrustRelief =
             engine::gpu::buildSurfaceCrustReliefParams(worldState.planetConfiguration, worldState.surfaceAnchor);
-        if (dispatchSurfaceShift(
+        const bool canUploadInteriorColumn =
+            (resources.surfaceAnchorInteriorBuffer != nullptr) &&
+            (resources.surfaceAnchorInteriorUploadBuffer != nullptr);
+        const bool canUploadShiftSpatialPatch =
+            !shiftSpatialPatch.hasSpatialSamples ||
+            (resources.surfacePlanetPatchBuffer != nullptr &&
+             resources.surfacePlanetPatchUploadBuffer != nullptr);
+        if (canUploadInteriorColumn && canUploadShiftSpatialPatch &&
+            uploadSurfaceAnchorInteriorWithinCommandBuffer(commandBuffer, resources, hostInteriorColumn) &&
+            dispatchSurfaceShift(
                 commandBuffer,
                 resources,
                 shiftEast,
@@ -491,8 +500,6 @@ void dispatchFrameSimulation(
             )) {
             worldState.pendingGpuShiftEastMeters = 0.0;
             worldState.pendingGpuShiftNorthMeters = 0.0;
-            const bool interiorColumnUploaded =
-                uploadSurfaceAnchorInteriorWithinCommandBuffer(commandBuffer, resources, hostInteriorColumn);
             recordActiveRegionShift(
                 persistence,
                 worldState.surfaceAnchor,
@@ -502,7 +509,7 @@ void dispatchFrameSimulation(
                 anchorSample.specificEnthalpyEquivalentKelvin,
                 anchorSample.fluidDepthMeters,
                 hostInteriorColumn,
-                interiorColumnUploaded,
+                true,
                 shiftSnapshotEpoch,
                 worldState.currentPlanetState.primaryFluidMaterial,
                 shiftSpatialPatch.hasSpatialSamples,
@@ -512,7 +519,7 @@ void dispatchFrameSimulation(
         } else {
             std::fprintf(
                 stderr,
-                "[render] Live GPU surface shift dispatch failed; preserving pending shift for retry.\n"
+                "[render] Live GPU surface shift or interior column upload failed; preserving pending shift for retry.\n"
             );
         }
     }

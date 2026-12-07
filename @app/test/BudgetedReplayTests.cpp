@@ -1,4 +1,4 @@
-// Cohesive GPU contract test suite for #74/#111/#112 frame-budgeted replay, transactional Path A-D & live-shift rollback, and authoritative GPU origin foot height parity (1461 lines).
+// Cohesive GPU contract test suite for #74/#111/#112 frame-budgeted replay, transactional Path A-D & live-shift rollback, and authoritative GPU origin foot height parity (1717 lines).
 #include "GpuContractTestHelpers.hpp"
 #include "GpuContractTests.hpp"
 
@@ -1242,6 +1242,262 @@ bool verifyBudgetedReplayFrameTime74(const render::device::GraphicsDevice& graph
                     std::fprintf(
                         stderr,
                         "[test-gpu] FAILED (#111 P2 live-move unpaused frame 2): retried surface or history diverged from reference!\n"
+                    );
+                    return false;
+                }
+            }
+
+            // C5c (#111 review P2 live counterpart of C4): Live +4.0 m East shift on seed-42 0->8 m step
+            // with +120 K synchronous mantle delta while hiding ONLY surfaceAnchorInteriorUploadBuffer.
+            // Must defer the shift, anchor commit, ledger update, interior upload, and probe dispatch
+            // until Frame 2 retry, then match a clean uninterrupted reference run bit-for-bit across
+            // GPU interior column, GPU boundary ledger, GPU surface VRAM, probe, and shift history.
+            {
+                auto prepareSteppedInteriorWorld = [&](engine::world::SimulationWorldState& targetWorld,
+                                                       render::simulation::GpuSimulationResources& targetResources,
+                                                       render::simulation::SurfaceRegionPersistenceState& targetPersistence,
+                                                       std::vector<engine::gpu::GpuSurfaceCellState>& initialCellsOut) -> bool {
+                    targetWorld = engine::world::createInitialSimulationWorld(42ULL);
+                    targetWorld.isSimulationPaused = true;
+                    engine::world::switchActiveViewMode(targetWorld, engine::camera::ViewMode::SurfaceVoxels);
+                    if (!render::simulation::initializeGpuSimulationResources(graphicsDevice, targetWorld, targetResources)) {
+                        return false;
+                    }
+                    targetWorld.requiresGpuPlanetReset = false;
+                    targetWorld.requiresGpuSurfaceReset = false;
+                    targetResources.gpuPlanetCommittedElapsedSeconds = targetWorld.elapsedSimulationSeconds;
+                    targetResources.gpuPlanetCommittedStepCount = targetWorld.currentPlanetState.completedStepCount;
+                    render::simulation::resetSurfaceRegionPersistence(targetPersistence, targetWorld, true);
+
+                    if (!render::simulation::downloadActiveSurfaceStates(targetResources, initialCellsOut)) {
+                        return false;
+                    }
+                    const float domain0ReferenceDepthMeters = engine::gpu::gpuSurfaceDomainReferenceDepthMeters[0U];
+                    const float planetReferenceDepthMeters =
+                        static_cast<float>(targetWorld.planetConfiguration.referenceFluidDepthMeters);
+                    for (std::uint32_t northCell = 0U; northCell < engine::gpu::gpuSurfaceDomainDimension; ++northCell) {
+                        for (std::uint32_t eastCell = 0U; eastCell < engine::gpu::gpuSurfaceDomainDimension; ++eastCell) {
+                            auto& surfaceCell = initialCellsOut[flatSurfaceIndex(0U, eastCell, northCell)];
+                            surfaceCell.bedrockElevationMeters = (eastCell >= 272U) ? 8.0f : 0.0f;
+                            surfaceCell.fluidDepthMeters = domain0ReferenceDepthMeters;
+                            surfaceCell.thermalColumnDepthMeters = planetReferenceDepthMeters;
+                            surfaceCell.solidFraction = 1.0f;
+                        }
+                    }
+                    if (!render::simulation::uploadActiveSurfaceStatesBlocking(targetResources, initialCellsOut)) {
+                        return false;
+                    }
+                    for (double& mantleTemperatureDelta : targetWorld.currentPlanetState.mantleTemperatureDeltaKelvin) {
+                        mantleTemperatureDelta += 120.0;
+                    }
+                    targetWorld.cameraState.surfacePositionMeters = glm::vec3{0.0f, 20.0f, 0.0f};
+                    return true;
+                };
+
+                engine::world::SimulationWorldState cleanInteriorWorld{};
+                engine::world::SimulationWorldState faultInteriorWorld{};
+                render::simulation::GpuSimulationResources cleanInteriorResources{};
+                render::simulation::GpuSimulationResources faultInteriorResources{};
+                render::simulation::SurfaceRegionPersistenceState cleanInteriorPersistence{};
+                render::simulation::SurfaceRegionPersistenceState faultInteriorPersistence{};
+                std::vector<engine::gpu::GpuSurfaceCellState> cleanInitialCells;
+                std::vector<engine::gpu::GpuSurfaceCellState> faultInitialCells;
+                if (!prepareSteppedInteriorWorld(
+                        cleanInteriorWorld, cleanInteriorResources, cleanInteriorPersistence, cleanInitialCells
+                    ) ||
+                    !prepareSteppedInteriorWorld(
+                        faultInteriorWorld, faultInteriorResources, faultInteriorPersistence, faultInitialCells
+                    )) {
+                    render::simulation::releaseGpuSimulationResources(cleanInteriorResources);
+                    render::simulation::releaseGpuSimulationResources(faultInteriorResources);
+                    return false;
+                }
+
+                const glm::vec3 probeRayOriginMeters{0.0f, 20.0f, 0.0f};
+                const glm::vec3 probeRayDirectionUnit{0.0f, -1.0f, 0.0f};
+                bool cleanBaselineProbe = false;
+                bool faultBaselineProbe = false;
+                if (!dispatchSubmitAndHarvestProbe(
+                        cleanInteriorResources, cleanInteriorPersistence, cleanInteriorWorld,
+                        0.0, probeRayOriginMeters, probeRayDirectionUnit, cleanBaselineProbe
+                    ) ||
+                    !dispatchSubmitAndHarvestProbe(
+                        faultInteriorResources, faultInteriorPersistence, faultInteriorWorld,
+                        0.0, probeRayOriginMeters, probeRayDirectionUnit, faultBaselineProbe
+                    ) ||
+                    !cleanBaselineProbe || !faultBaselineProbe) {
+                    render::simulation::releaseGpuSimulationResources(cleanInteriorResources);
+                    render::simulation::releaseGpuSimulationResources(faultInteriorResources);
+                    return false;
+                }
+
+                std::vector<engine::gpu::GpuSurfaceCellState> preShiftSurfaceCells;
+                render::simulation::SurfaceAnchorInteriorColumn preShiftInteriorColumn{};
+                std::array<render::simulation::SurfaceDomainLedgerEntry, engine::gpu::gpuSurfaceDomainCount>
+                    preShiftBoundaryLedger{};
+                if (!render::simulation::downloadActiveSurfaceAndLedger(
+                        faultInteriorResources,
+                        preShiftSurfaceCells,
+                        preShiftBoundaryLedger,
+                        preShiftInteriorColumn
+                    )) {
+                    render::simulation::releaseGpuSimulationResources(cleanInteriorResources);
+                    render::simulation::releaseGpuSimulationResources(faultInteriorResources);
+                    return false;
+                }
+
+                const auto initialAnchor = faultInteriorWorld.surfaceAnchor;
+                const std::uint32_t initialBufferIndex = faultInteriorResources.activeSurfaceBufferIndex;
+
+                engine::world::moveSurfaceCameraAndReanchor(cleanInteriorWorld, 4.0f, 0.0f, 0.0f);
+                engine::world::moveSurfaceCameraAndReanchor(faultInteriorWorld, 4.0f, 0.0f, 0.0f);
+
+                // Clean reference commits immediately on Frame 1.
+                bool cleanShiftProbe = false;
+                if (!dispatchSubmitAndHarvestProbe(
+                        cleanInteriorResources, cleanInteriorPersistence, cleanInteriorWorld,
+                        0.0, probeRayOriginMeters, probeRayDirectionUnit, cleanShiftProbe
+                    ) ||
+                    !cleanShiftProbe) {
+                    render::simulation::releaseGpuSimulationResources(cleanInteriorResources);
+                    render::simulation::releaseGpuSimulationResources(faultInteriorResources);
+                    return false;
+                }
+
+                // Fault Frame 1: hide ONLY surfaceAnchorInteriorUploadBuffer during live shift attempt.
+                SDL_GPUTransferBuffer* savedInteriorUploadBuffer =
+                    faultInteriorResources.surfaceAnchorInteriorUploadBuffer;
+                faultInteriorResources.surfaceAnchorInteriorUploadBuffer = nullptr;
+                bool faultFrame1Probe = true;
+                const bool faultFrame1Dispatched = dispatchSubmitAndHarvestProbe(
+                    faultInteriorResources, faultInteriorPersistence, faultInteriorWorld,
+                    0.0, probeRayOriginMeters, probeRayDirectionUnit, faultFrame1Probe
+                );
+                faultInteriorResources.surfaceAnchorInteriorUploadBuffer = savedInteriorUploadBuffer;
+
+                render::simulation::SurfaceAnchorInteriorColumn afterFaultInteriorColumn{};
+                std::array<render::simulation::SurfaceDomainLedgerEntry, engine::gpu::gpuSurfaceDomainCount>
+                    afterFaultBoundaryLedger{};
+                std::vector<engine::gpu::GpuSurfaceCellState> afterFaultSurfaceCells;
+                const bool faultFrame1Untouched =
+                    faultFrame1Dispatched &&
+                    !faultFrame1Probe &&
+                    std::abs(faultInteriorWorld.pendingGpuShiftEastMeters - 4.0) < 1.0e-9 &&
+                    faultInteriorResources.activeSurfaceBufferIndex == initialBufferIndex &&
+                    faultInteriorPersistence.activeRegionHistory.appliedShifts.empty() &&
+                    anchorsMatchExactly(faultInteriorPersistence.activeRegionHistory.currentAnchor, initialAnchor) &&
+                    faultInteriorWorld.latestSurfaceProbeResult.probeAnchorGeneration == 1ULL &&
+                    render::simulation::downloadActiveSurfaceAndLedger(
+                        faultInteriorResources,
+                        afterFaultSurfaceCells,
+                        afterFaultBoundaryLedger,
+                        afterFaultInteriorColumn
+                    ) &&
+                    std::memcmp(&afterFaultInteriorColumn, &preShiftInteriorColumn, sizeof(preShiftInteriorColumn)) == 0 &&
+                    std::memcmp(
+                        afterFaultBoundaryLedger.data(),
+                        preShiftBoundaryLedger.data(),
+                        sizeof(preShiftBoundaryLedger)
+                    ) == 0 &&
+                    std::memcmp(
+                        afterFaultSurfaceCells.data(),
+                        preShiftSurfaceCells.data(),
+                        preShiftSurfaceCells.size() * sizeof(engine::gpu::GpuSurfaceCellState)
+                    ) == 0;
+
+                if (!faultFrame1Untouched) {
+                    std::fprintf(
+                        stderr,
+                        "[test-gpu] FAILED (#111 review P2 C5c interior-upload fault frame 1): probe=%d pendingEast=%.4f shifts=%zu probeGen=%llu\n",
+                        faultFrame1Probe ? 1 : 0,
+                        faultInteriorWorld.pendingGpuShiftEastMeters,
+                        faultInteriorPersistence.activeRegionHistory.appliedShifts.size(),
+                        static_cast<unsigned long long>(faultInteriorWorld.latestSurfaceProbeResult.probeAnchorGeneration)
+                    );
+                    render::simulation::releaseGpuSimulationResources(cleanInteriorResources);
+                    render::simulation::releaseGpuSimulationResources(faultInteriorResources);
+                    return false;
+                }
+
+                // Fault Frame 2 retry with restored interior staging buffer: must match clean reference bit-for-bit.
+                bool faultFrame2Probe = false;
+                const bool faultFrame2Dispatched = dispatchSubmitAndHarvestProbe(
+                    faultInteriorResources, faultInteriorPersistence, faultInteriorWorld,
+                    0.0, probeRayOriginMeters, probeRayDirectionUnit, faultFrame2Probe
+                );
+                render::simulation::SurfaceAnchorInteriorColumn cleanFinalInteriorColumn{};
+                render::simulation::SurfaceAnchorInteriorColumn faultFinalInteriorColumn{};
+                std::array<render::simulation::SurfaceDomainLedgerEntry, engine::gpu::gpuSurfaceDomainCount>
+                    cleanFinalBoundaryLedger{};
+                std::array<render::simulation::SurfaceDomainLedgerEntry, engine::gpu::gpuSurfaceDomainCount>
+                    faultFinalBoundaryLedger{};
+                std::vector<engine::gpu::GpuSurfaceCellState> cleanFinalSurfaceCells;
+                std::vector<engine::gpu::GpuSurfaceCellState> faultFinalSurfaceCells;
+
+                const bool retryMatchesCleanBitExact =
+                    faultFrame2Dispatched &&
+                    faultFrame2Probe &&
+                    std::abs(faultInteriorWorld.pendingGpuShiftEastMeters) < 1.0e-9 &&
+                    faultInteriorPersistence.activeRegionHistory.appliedShifts.size() == 1U &&
+                    faultInteriorPersistence.activeRegionHistory.appliedShifts[0U].updatesInteriorColumn &&
+                    anchorsMatchExactly(
+                        faultInteriorPersistence.activeRegionHistory.currentAnchor,
+                        faultInteriorWorld.surfaceAnchor
+                    ) &&
+                    faultInteriorWorld.latestSurfaceProbeResult.probeAnchorGeneration == 2ULL &&
+                    std::abs(faultInteriorWorld.latestSurfaceProbeResult.playerFootSurfaceHeightMeters - 8.0f) < 1.0e-4f &&
+                    render::simulation::downloadActiveSurfaceAndLedger(
+                        cleanInteriorResources,
+                        cleanFinalSurfaceCells,
+                        cleanFinalBoundaryLedger,
+                        cleanFinalInteriorColumn
+                    ) &&
+                    render::simulation::downloadActiveSurfaceAndLedger(
+                        faultInteriorResources,
+                        faultFinalSurfaceCells,
+                        faultFinalBoundaryLedger,
+                        faultFinalInteriorColumn
+                    ) &&
+                    std::memcmp(&faultFinalInteriorColumn, &cleanFinalInteriorColumn, sizeof(cleanFinalInteriorColumn)) == 0 &&
+                    std::abs(
+                        (static_cast<double>(faultFinalInteriorColumn.mantleTemperatureDeltaHigh) +
+                         static_cast<double>(faultFinalInteriorColumn.mantleTemperatureDeltaLow)) -
+                        (static_cast<double>(preShiftInteriorColumn.mantleTemperatureDeltaHigh) +
+                         static_cast<double>(preShiftInteriorColumn.mantleTemperatureDeltaLow)) -
+                        120.0
+                    ) < 1.0e-2 &&
+                    std::memcmp(
+                        faultFinalBoundaryLedger.data(),
+                        cleanFinalBoundaryLedger.data(),
+                        sizeof(cleanFinalBoundaryLedger)
+                    ) == 0 &&
+                    std::memcmp(
+                        faultFinalSurfaceCells.data(),
+                        cleanFinalSurfaceCells.data(),
+                        cleanFinalSurfaceCells.size() * sizeof(engine::gpu::GpuSurfaceCellState)
+                    ) == 0;
+
+                std::printf(
+                    "[test-gpu] #111 review P2 C5c live interior-upload failure & retry: "
+                    "preMantle=%.5f K -> afterRetry=%.5f K (clean=%.5f K) | updatesInterior=%d | bitExactVsClean=%d\n",
+                    static_cast<double>(preShiftInteriorColumn.mantleTemperatureDeltaHigh) +
+                        static_cast<double>(preShiftInteriorColumn.mantleTemperatureDeltaLow),
+                    static_cast<double>(faultFinalInteriorColumn.mantleTemperatureDeltaHigh) +
+                        static_cast<double>(faultFinalInteriorColumn.mantleTemperatureDeltaLow),
+                    static_cast<double>(cleanFinalInteriorColumn.mantleTemperatureDeltaHigh) +
+                        static_cast<double>(cleanFinalInteriorColumn.mantleTemperatureDeltaLow),
+                    (faultInteriorPersistence.activeRegionHistory.appliedShifts.size() == 1U &&
+                     faultInteriorPersistence.activeRegionHistory.appliedShifts[0U].updatesInteriorColumn)
+                        ? 1
+                        : 0,
+                    retryMatchesCleanBitExact ? 1 : 0
+                );
+                render::simulation::releaseGpuSimulationResources(cleanInteriorResources);
+                render::simulation::releaseGpuSimulationResources(faultInteriorResources);
+                if (!retryMatchesCleanBitExact) {
+                    std::fprintf(
+                        stderr,
+                        "[test-gpu] FAILED (#111 review P2 C5c live interior-upload retry diverged from clean reference!)\n"
                     );
                     return false;
                 }
