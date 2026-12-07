@@ -1,4 +1,4 @@
-// Cohesive GPU contract test suite for Slice 2.1 radiative cooling, #76 48-bit residual precision, #133 unified constant-forcing background/solar/zero-background radiative balance, deep-time jump replay, and ledger conservation (1018 lines).
+// Cohesive GPU contract test suite for Slice 2.1 radiative cooling, #76 48-bit residual precision, #133 unified constant-forcing background/solar/sub-background/zero-background radiative balance, deep-time jump replay, and ledger conservation (1260 lines).
 #include "GpuContractTestHelpers.hpp"
 #include "GpuContractTests.hpp"
 
@@ -469,6 +469,224 @@ bool verifyBackgroundAndNearEquilibriumRadiativeContract133(const render::device
         }
     }
 
+    // 1b. Sub-background continuous warming (T < T_background) with zero solar and tiny positive solar (#133 review):
+    //     - Zero solar: solid Peridotite 900 K, T_bg = 1000 K, 0.1 m layer, 2149.112448 s -> 970.0 K (1x, 2x, 8x split + signed flux + radiative ledger).
+    //     - Tiny solar (0.001 W/m^2, 0.1 s): continuous warming from 900 K without instantaneous pre-snap to 1000 K (1x & 2x split + thermal balance).
+    {
+        constexpr double initialTemperatureKelvin = 900.0;
+        constexpr double backgroundTemperatureKelvin = 1000.0;
+        constexpr double targetTemperatureKelvin = 970.0;
+        constexpr double thermalLayerDepthMeters = 0.1;
+        const double coolingRateCoefficient =
+            (solidEmissivity * stefanBoltzmannConstant) / (volumetricHeatCapacity * thermalLayerDepthMeters);
+        const auto evaluateExactWarmingAntiderivative = [](double normalizedTemperature) {
+            return 0.25 * std::log((1.0 + normalizedTemperature) / (1.0 - normalizedTemperature)) +
+                   0.5 * std::atan(normalizedTemperature);
+        };
+        const double analyticWarmingDurationSeconds =
+            (evaluateExactWarmingAntiderivative(targetTemperatureKelvin / backgroundTemperatureKelvin) -
+             evaluateExactWarmingAntiderivative(initialTemperatureKelvin / backgroundTemperatureKelvin)) /
+            (coolingRateCoefficient * backgroundTemperatureKelvin * backgroundTemperatureKelvin *
+             backgroundTemperatureKelvin);
+        if (std::abs(analyticWarmingDurationSeconds - 2149.112448) > 1.0e-3) {
+            std::fprintf(
+                stderr,
+                "[test-gpu] FAILED (#133 sub-background warming setup): duration=%.6f s (expected ~2149.112448 s)\n",
+                analyticWarmingDurationSeconds
+            );
+            return false;
+        }
+
+        const double expectedSignedOutgoingFlux =
+            solidEmissivity * stefanBoltzmannConstant *
+            (targetTemperatureKelvin - backgroundTemperatureKelvin) *
+            (targetTemperatureKelvin + backgroundTemperatureKelvin) *
+            (targetTemperatureKelvin * targetTemperatureKelvin +
+             backgroundTemperatureKelvin * backgroundTemperatureKelvin);
+
+        engine::world::SimulationWorldState singleWarmWorld;
+        engine::world::SimulationWorldState twoHalfWarmWorld;
+        engine::world::SimulationWorldState eightSubWarmWorld;
+        if (!runRadiativeJumpSubdivisions(
+                initialTemperatureKelvin, backgroundTemperatureKelvin, thermalLayerDepthMeters,
+                false, 0.0, 7.2921159e-5, analyticWarmingDurationSeconds, 1, singleWarmWorld
+            ) ||
+            !runRadiativeJumpSubdivisions(
+                initialTemperatureKelvin, backgroundTemperatureKelvin, thermalLayerDepthMeters,
+                false, 0.0, 7.2921159e-5, analyticWarmingDurationSeconds, 2, twoHalfWarmWorld
+            ) ||
+            !runRadiativeJumpSubdivisions(
+                initialTemperatureKelvin, backgroundTemperatureKelvin, thermalLayerDepthMeters,
+                false, 0.0, 7.2921159e-5, analyticWarmingDurationSeconds, 8, eightSubWarmWorld
+            )) {
+            return false;
+        }
+
+        const double expectedThermalGainJoules =
+            volumetricHeatCapacity * thermalLayerDepthMeters *
+            singleWarmWorld.planetGrid.totalSurfaceAreaSquareMeters *
+            (targetTemperatureKelvin - initialTemperatureKelvin);
+        const double expectedRadiatedLedgerJoules = -expectedThermalGainJoules;
+        const double singleWarmTemperature = singleWarmWorld.latestPlanetDiagnostics.meanTemperatureKelvin;
+        const double twoHalfWarmTemperature = twoHalfWarmWorld.latestPlanetDiagnostics.meanTemperatureKelvin;
+        const double eightSubWarmTemperature = eightSubWarmWorld.latestPlanetDiagnostics.meanTemperatureKelvin;
+        const double singleWarmThermalGain =
+            singleWarmWorld.latestPlanetDiagnostics.totalThermalEnergyJoules -
+            singleWarmWorld.initialPlanetState.initialTotalThermalEnergyJoules;
+        const double singleWarmRadiatedLedger = singleWarmWorld.latestPlanetDiagnostics.totalRadiatedEnergyJoules;
+        const double twoHalfWarmRadiatedLedger = twoHalfWarmWorld.latestPlanetDiagnostics.totalRadiatedEnergyJoules;
+        const double singleWarmThermalError =
+            std::abs(singleWarmThermalGain - expectedThermalGainJoules) / expectedThermalGainJoules;
+        const double singleWarmLedgerError =
+            std::abs(singleWarmRadiatedLedger - expectedRadiatedLedgerJoules) / expectedThermalGainJoules;
+        const double splitWarmLedgerDifference =
+            std::abs(singleWarmRadiatedLedger - twoHalfWarmRadiatedLedger) / expectedThermalGainJoules;
+        const double singleWarmOutgoingFlux =
+            singleWarmWorld.currentPlanetState.outgoingLongwaveFluxWattsPerSquareMeter[0U];
+        const double warmFluxRelativeError =
+            std::abs(singleWarmOutgoingFlux - expectedSignedOutgoingFlux) / std::abs(expectedSignedOutgoingFlux);
+        const double maximumWarmBudgetDrift = std::max({
+            std::abs(singleWarmWorld.latestPlanetDiagnostics.relativeEnergyBudgetDrift),
+            std::abs(twoHalfWarmWorld.latestPlanetDiagnostics.relativeEnergyBudgetDrift),
+            std::abs(eightSubWarmWorld.latestPlanetDiagnostics.relativeEnergyBudgetDrift),
+        });
+
+        std::printf(
+            "[test-gpu] #133 sub-background warming (900->970 K @ T_bg=1000 K, solar=0, dt=%.3f s): 1x=%.4f K | 2x=%.4f K | 8x=%.4f K | heatErr=%.4f%% | fluxErr=%.4f%% | drift=%.2e\n",
+            analyticWarmingDurationSeconds,
+            singleWarmTemperature,
+            twoHalfWarmTemperature,
+            eightSubWarmTemperature,
+            singleWarmLedgerError * 100.0,
+            warmFluxRelativeError * 100.0,
+            maximumWarmBudgetDrift
+        );
+        if (std::abs(singleWarmTemperature - targetTemperatureKelvin) > 0.01 ||
+            std::abs(twoHalfWarmTemperature - targetTemperatureKelvin) > 0.01 ||
+            std::abs(eightSubWarmTemperature - targetTemperatureKelvin) > 0.01 ||
+            std::abs(singleWarmTemperature - twoHalfWarmTemperature) > 0.005 ||
+            std::abs(singleWarmTemperature - eightSubWarmTemperature) > 0.005 ||
+            singleWarmThermalError > 2.0e-4 ||
+            singleWarmLedgerError > 2.0e-4 ||
+            splitWarmLedgerDifference > 1.0e-4 ||
+            !(singleWarmRadiatedLedger < 0.0) ||
+            !(singleWarmOutgoingFlux < 0.0) ||
+            warmFluxRelativeError > 5.0e-4 ||
+            maximumWarmBudgetDrift > 1.0e-7) {
+            std::fprintf(
+                stderr,
+                "[test-gpu] FAILED (#133 sub-background zero-solar warming): 1x=%.6f K 2x=%.6f K 8x=%.6f K thermErr=%.3e ledger=%.3e (err=%.3e split=%.3e) flux=%.3e (err=%.3e) drift=%.3e\n",
+                singleWarmTemperature,
+                twoHalfWarmTemperature,
+                eightSubWarmTemperature,
+                singleWarmThermalError,
+                singleWarmRadiatedLedger,
+                singleWarmLedgerError,
+                splitWarmLedgerDifference,
+                singleWarmOutgoingFlux,
+                warmFluxRelativeError,
+                maximumWarmBudgetDrift
+            );
+            return false;
+        }
+
+        // Tiny positive solar (0.001 W/m^2) over 0.1 s from 900 K @ T_bg = 1000 K: must warm continuously (~+0.00526 K),
+        // never instantaneously snap sunlit columns to 1000 K.
+        constexpr double tinySolarConstantWattsPerSquareMeter = 0.001;
+        constexpr double shortDurationSeconds = 0.1;
+        engine::world::SimulationWorldState tinySolarSingleWorld;
+        engine::world::SimulationWorldState tinySolarSplitWorld;
+        if (!runRadiativeJumpSubdivisions(
+                initialTemperatureKelvin, backgroundTemperatureKelvin, thermalLayerDepthMeters,
+                true, tinySolarConstantWattsPerSquareMeter, 7.2921159e-5, shortDurationSeconds, 1, tinySolarSingleWorld
+            ) ||
+            !runRadiativeJumpSubdivisions(
+                initialTemperatureKelvin, backgroundTemperatureKelvin, thermalLayerDepthMeters,
+                true, tinySolarConstantWattsPerSquareMeter, 7.2921159e-5, shortDurationSeconds, 2, tinySolarSplitWorld
+            )) {
+            return false;
+        }
+
+        const double initialBackgroundWarmingFlux =
+            solidEmissivity * stefanBoltzmannConstant *
+            (backgroundTemperatureKelvin - initialTemperatureKelvin) *
+            (backgroundTemperatureKelvin + initialTemperatureKelvin) *
+            (backgroundTemperatureKelvin * backgroundTemperatureKelvin +
+             initialTemperatureKelvin * initialTemperatureKelvin);
+        const double initialStiffness =
+            4.0 * coolingRateCoefficient *
+            initialTemperatureKelvin * initialTemperatureKelvin * initialTemperatureKelvin *
+            shortDurationSeconds;
+        const double expectedShortBackgroundDeltaKelvin =
+            (initialBackgroundWarmingFlux / (volumetricHeatCapacity * thermalLayerDepthMeters)) *
+            shortDurationSeconds * (1.0 - 0.5 * initialStiffness);
+        const double expectedShortFinalTemperatureKelvin =
+            initialTemperatureKelvin + expectedShortBackgroundDeltaKelvin;
+        const double expectedShortThermalGainJoules =
+            volumetricHeatCapacity * thermalLayerDepthMeters *
+            tinySolarSingleWorld.planetGrid.totalSurfaceAreaSquareMeters *
+            expectedShortBackgroundDeltaKelvin;
+
+        const double tinySolarSingleMeanTemperature = tinySolarSingleWorld.latestPlanetDiagnostics.meanTemperatureKelvin;
+        const double tinySolarSingleMaxTemperature = tinySolarSingleWorld.latestPlanetDiagnostics.maximumTemperatureKelvin;
+        const double tinySolarSplitMeanTemperature = tinySolarSplitWorld.latestPlanetDiagnostics.meanTemperatureKelvin;
+        const double tinySolarSingleThermalGain =
+            tinySolarSingleWorld.latestPlanetDiagnostics.totalThermalEnergyJoules -
+            tinySolarSingleWorld.initialPlanetState.initialTotalThermalEnergyJoules;
+        const double tinySolarSplitThermalGain =
+            tinySolarSplitWorld.latestPlanetDiagnostics.totalThermalEnergyJoules -
+            tinySolarSplitWorld.initialPlanetState.initialTotalThermalEnergyJoules;
+        const double tinySolarSingleAbsorbedSolar =
+            tinySolarSingleWorld.latestPlanetDiagnostics.totalAbsorbedSolarEnergyJoules;
+        const double tinySolarSingleRadiatedLedger =
+            tinySolarSingleWorld.latestPlanetDiagnostics.totalRadiatedEnergyJoules;
+        const double tinySolarGainRelativeError =
+            std::abs(tinySolarSingleThermalGain - expectedShortThermalGainJoules) / expectedShortThermalGainJoules;
+        const double tinySolarSplitRelativeDifference =
+            std::abs(tinySolarSingleThermalGain - tinySolarSplitThermalGain) / expectedShortThermalGainJoules;
+        const double tinySolarLedgerConsistencyError =
+            std::abs((tinySolarSingleThermalGain + tinySolarSingleRadiatedLedger) - tinySolarSingleAbsorbedSolar) /
+            expectedShortThermalGainJoules;
+        const double tinySolarMaximumBudgetDrift = std::max(
+            std::abs(tinySolarSingleWorld.latestPlanetDiagnostics.relativeEnergyBudgetDrift),
+            std::abs(tinySolarSplitWorld.latestPlanetDiagnostics.relativeEnergyBudgetDrift)
+        );
+
+        std::printf(
+            "[test-gpu] #133 sub-background tiny-solar (900 K @ T_bg=1000 K, S=0.001 W/m^2, dt=0.1 s): mean=%.6f K max=%.6f K exp=%.6f K gainErr=%.4f%% split=%.2e drift=%.2e\n",
+            tinySolarSingleMeanTemperature,
+            tinySolarSingleMaxTemperature,
+            expectedShortFinalTemperatureKelvin,
+            tinySolarGainRelativeError * 100.0,
+            tinySolarSplitRelativeDifference,
+            tinySolarMaximumBudgetDrift
+        );
+        if (std::abs(tinySolarSingleMeanTemperature - expectedShortFinalTemperatureKelvin) > 1.0e-4 ||
+            std::abs(tinySolarSingleMaxTemperature - expectedShortFinalTemperatureKelvin) > 1.0e-4 ||
+            std::abs(tinySolarSplitMeanTemperature - expectedShortFinalTemperatureKelvin) > 1.0e-4 ||
+            tinySolarGainRelativeError > 5.0e-4 ||
+            tinySolarSplitRelativeDifference > 2.0e-4 ||
+            tinySolarLedgerConsistencyError > 1.0e-5 ||
+            !(tinySolarSingleAbsorbedSolar > 0.0) ||
+            !(tinySolarSingleRadiatedLedger < 0.0) ||
+            tinySolarMaximumBudgetDrift > 1.0e-7) {
+            std::fprintf(
+                stderr,
+                "[test-gpu] FAILED (#133 sub-background tiny-solar warming): mean=%.6f K max=%.6f K split=%.6f K exp=%.6f K gainErr=%.3e splitDiff=%.3e ledgerErr=%.3e solar=%.3e drift=%.3e\n",
+                tinySolarSingleMeanTemperature,
+                tinySolarSingleMaxTemperature,
+                tinySolarSplitMeanTemperature,
+                expectedShortFinalTemperatureKelvin,
+                tinySolarGainRelativeError,
+                tinySolarSplitRelativeDifference,
+                tinySolarLedgerConsistencyError,
+                tinySolarSingleAbsorbedSolar,
+                tinySolarMaximumBudgetDrift
+            );
+            return false;
+        }
+    }
+
     // 2. Near-equilibrium pure-background cooling tightly inside & outside legacy 1e-5 snap bound and 1e-3 Bernoulli boundary.
     {
         constexpr double backgroundTemperatureKelvin = 1000.0;
@@ -626,6 +844,12 @@ bool verifyBackgroundAndNearEquilibriumRadiativeContract133(const render::device
             +9.5e-6, +1.05e-5, +9.8e-4, +1.02e-3
         };
         std::array<double, 8> measuredCellDeltaTemperature{};
+        const float equilibriumTemperatureFloat = static_cast<float>(solarEquilibriumTemperatureKelvin);
+        const double equilibriumTemperatureUnitInLastPlace =
+            static_cast<double>(std::nextafter(equilibriumTemperatureFloat, equilibriumTemperatureFloat + 1.0f)) -
+            static_cast<double>(equilibriumTemperatureFloat);
+        double maximumDeltaRelativeError = 0.0;
+        double maximumSolarFluxRelativeError = 0.0;
 
         for (std::size_t caseIndex = 0U; caseIndex < signedDeviations.size(); ++caseIndex) {
             const double normalizedDeviation = signedDeviations[caseIndex];
@@ -645,6 +869,11 @@ bool verifyBackgroundAndNearEquilibriumRadiativeContract133(const render::device
 
             const auto& singleState = singleTwoDayWorld.currentPlanetState;
             const auto& splitState = splitTwoDayWorld.currentPlanetState;
+            const double gpuAbsorbedSolarFlux =
+                singleState.incomingShortwaveFluxWattsPerSquareMeter[equatorialCellIndex];
+            const double solarFluxRelativeError =
+                std::abs(gpuAbsorbedSolarFlux - absorbedDailyMeanSolarFlux) / absorbedDailyMeanSolarFlux;
+            maximumSolarFluxRelativeError = std::max(maximumSolarFluxRelativeError, solarFluxRelativeError);
             const double singleCellNetDeltaKelvin =
                 (singleState.cumulativeAbsorbedSolarDepthTemperature[equatorialCellIndex] -
                  singleState.cumulativeRadiatedDepthTemperature[equatorialCellIndex]) /
@@ -667,6 +896,14 @@ bool verifyBackgroundAndNearEquilibriumRadiativeContract133(const render::device
                 (normalizedDeviation > 0.0) ? (singleCellNetDeltaKelvin < 0.0) : (singleCellNetDeltaKelvin > 0.0);
             const double deltaRelativeError =
                 std::abs(singleCellNetDeltaKelvin - expectedDeltaKelvin) / std::abs(expectedDeltaKelvin);
+            maximumDeltaRelativeError = std::max(maximumDeltaRelativeError, deltaRelativeError);
+            // Newton-refined sqrt(sqrt(T_eq^4)) keeps T_eq within <= 1.5 FP32 ULPs across Metal & DXIL
+            // (1 ULP at 558.035 K = 6.10e-5 K ~ 1.04% of |T_0 - T_eq| at |eta| = 1.05e-5).
+            const double allowedDeltaRelativeError = std::max(
+                0.005,
+                1.75 * equilibriumTemperatureUnitInLastPlace /
+                    std::abs(uploadedInitialTemperature - solarEquilibriumTemperatureKelvin)
+            );
             const double splitRelativeDifference =
                 std::abs(singleCellNetDeltaKelvin - splitCellNetDeltaKelvin) / std::abs(expectedDeltaKelvin);
             const double maximumBudgetDrift = std::max(
@@ -676,17 +913,20 @@ bool verifyBackgroundAndNearEquilibriumRadiativeContract133(const render::device
             const bool snappedPrematurely =
                 std::abs(singleCellNetDeltaKelvin) > 0.5 * std::abs(uploadedInitialTemperature - solarEquilibriumTemperatureKelvin);
 
-            if (!correctDirection || snappedPrematurely || deltaRelativeError > 0.02 ||
+            if (!correctDirection || snappedPrematurely || solarFluxRelativeError > 1.0e-5 ||
+                deltaRelativeError > allowedDeltaRelativeError ||
                 splitRelativeDifference > 0.01 || maximumBudgetDrift > 1.0e-7) {
                 std::fprintf(
                     stderr,
-                    "[test-gpu] FAILED (#133 solar near-eq eta=%+.2e, Teq=%.3f K): single=%+.6e K split=%+.6e K exp=%+.6e K err=%.3e splitDiff=%.3e drift=%.3e\n",
+                    "[test-gpu] FAILED (#133 solar near-eq eta=%+.2e, Teq=%.3f K): single=%+.6e K split=%+.6e K exp=%+.6e K err=%.3e (tol=%.3e) solarErr=%.3e splitDiff=%.3e drift=%.3e\n",
                     normalizedDeviation,
                     solarEquilibriumTemperatureKelvin,
                     singleCellNetDeltaKelvin,
                     splitCellNetDeltaKelvin,
                     expectedDeltaKelvin,
                     deltaRelativeError,
+                    allowedDeltaRelativeError,
+                    solarFluxRelativeError,
                     splitRelativeDifference,
                     maximumBudgetDrift
                 );
@@ -731,8 +971,10 @@ bool verifyBackgroundAndNearEquilibriumRadiativeContract133(const render::device
         const double hotRelaxedTemperature = hotRelaxedWorld.currentPlanetState.temperatureKelvin[equatorialCellIndex];
         const double coldRelaxedTemperature = coldRelaxedWorld.currentPlanetState.temperatureKelvin[equatorialCellIndex];
         std::printf(
-            "[test-gpu] #133 solar near-eq (Teq=%.3f K): cool/warm +/-9.5e-6..1.02e-3 PASS | longRelax hot=%.4f K cold=%.4f K\n",
+            "[test-gpu] #133 solar near-eq (Teq=%.3f K): cool/warm +/-9.5e-6..1.02e-3 PASS (maxDeltaErr=%.3f%%, solarFluxErr=%.2e) | longRelax hot=%.4f K cold=%.4f K\n",
             solarEquilibriumTemperatureKelvin,
+            maximumDeltaRelativeError * 100.0,
+            maximumSolarFluxRelativeError,
             hotRelaxedTemperature,
             coldRelaxedTemperature
         );

@@ -1,5 +1,5 @@
 #pragma once
-// Cohesive GPU continuous phase-aware evolving-declination solar arc (Berger 1978; NOAA; Abramowitz & Stegun 1964), small-angle sinc accuracy (#128), unified 3-regime cancellation-free radiative balance (#109, #133), phase-coupled albedo/emissivity balance (Budyko 1969; #118), and 48-bit budget helpers (1055 lines).
+// Cohesive GPU continuous phase-aware evolving-declination solar arc (Berger 1978; NOAA; Abramowitz & Stegun 1964), small-angle sinc accuracy (#128), unified 3-regime cancellation-free radiative balance (#109, #133), phase-coupled albedo/emissivity balance (Budyko 1969; #118), and 48-bit budget helpers (1042 lines).
 #include "simulation/PhaseEquilibriumCommon.slang"
 
 static const float kPi = 3.14159265358979323846;
@@ -74,9 +74,13 @@ float computeDailyMeanCosineZenithAtDeclinationGpu(
         // Exact polar day: sunset hour angle is pi, sin(pi) = 0, daily mean = latitudeSine * sineDeclination.
         return max(0.0, sineProduct);
     }
-    const float sunsetHourAngleRadians = acos(clamp(-sineProduct / cosineProduct, -1.0, 1.0));
+    const float sunsetHourAngleCosine = clamp(-sineProduct / cosineProduct, -1.0, 1.0);
+    const float sunsetHourAngleRadians = acos(sunsetHourAngleCosine);
+    // Exact algebraic sin(acos(c)) = sqrt((1 - c)(1 + c)) avoids D3D12 hardware sin SFU error (<= 0.0008, #133).
+    const float sunsetHourAngleSine =
+        sqrt(max(0.0, (1.0 - sunsetHourAngleCosine) * (1.0 + sunsetHourAngleCosine)));
     const float dailyMeanCosineZenith =
-        (sineProduct * sunsetHourAngleRadians + cosineProduct * sin(sunsetHourAngleRadians)) / kPi;
+        (sineProduct * sunsetHourAngleRadians + cosineProduct * sunsetHourAngleSine) / kPi;
     return max(0.0, dailyMeanCosineZenith);
 }
 
@@ -438,8 +442,11 @@ float computeContinuousArcIncidentSolarFluxGpu(
                     latitudeCosine * cosineDeclination * cos(startHourAngleRadians + 0.5 * totalDeltaHourAngleRadians)
             );
         }
+        const float fullDayFraction = (remainderDeltaHourAngleRadians <= 0.0)
+            ? 1.0
+            : (kTwoPi * fullSolarDayCount / totalDeltaHourAngleRadians);
         const float fullDayContribution = (fullSolarDayCount > 0.0)
-            ? ((kTwoPi * fullSolarDayCount / totalDeltaHourAngleRadians) *
+            ? (fullDayFraction *
                computeDailyMeanCosineZenithAtDeclinationGpu(latitudeSine, latitudeCosine, midpointSineDeclination))
             : 0.0;
         const float remainderIntegral = integrateSunlitRemainderArcAtDeclinationGpu(
@@ -534,15 +541,11 @@ void computeNetRadiativeBalanceEnthalpyGpu(
     const float solarFluxWattsPerSquareMeter = max(0.0, absorbedSolarFluxWattsPerSquareMeter);
     const float absorbedSolarEnthalpy =
         (solarFluxWattsPerSquareMeter * inverseVolumetricHeatCapacity / thermalLayerDepthMeters) * deltaSeconds;
-    const float spaceTemperatureSquared = clampedSpaceTemperatureKelvin * clampedSpaceTemperatureKelvin;
-    const float equilibriumTemperatureKelvin = (solarFluxWattsPerSquareMeter > 0.0)
-        ? pow(
-              spaceTemperatureSquared * spaceTemperatureSquared +
-                  solarFluxWattsPerSquareMeter /
-                      (thermalEmissivity * kStefanBoltzmannConstantWattsPerSquareMeterKelvinFourth),
-              0.25
-          )
-        : clampedSpaceTemperatureKelvin;
+    const float equilibriumTemperatureKelvin = computeRadiativeEquilibriumTemperatureKelvinGpu(
+        clampedSpaceTemperatureKelvin,
+        solarFluxWattsPerSquareMeter,
+        thermalEmissivity
+    );
     const float baseCoolingRate =
         (thermalEmissivity * kStefanBoltzmannConstantWattsPerSquareMeterKelvinFourth * inverseVolumetricHeatCapacity) /
         thermalLayerDepthMeters;
@@ -560,23 +563,9 @@ void computeNetRadiativeBalanceEnthalpyGpu(
         latentTemperatureEquivalent -
         0.5 * (1.0 - solidHeatCapacityRatio) * (solidusTemperatureKelvin + liquidusTemperatureKelvin);
     const float enthalpyLiquidus = liquidusTemperatureKelvin + liquidEnthalpyOffset;
-    const float spaceSpecificEnthalpy = (latentTemperatureEquivalent <= 0.0)
-        ? clampedSpaceTemperatureKelvin
-        : ((clampedSpaceTemperatureKelvin <= solidusTemperatureKelvin)
-               ? (solidHeatCapacityRatio * clampedSpaceTemperatureKelvin)
-               : ((clampedSpaceTemperatureKelvin >= liquidusTemperatureKelvin)
-                      ? (clampedSpaceTemperatureKelvin + liquidEnthalpyOffset)
-                      : (enthalpySolidus +
-                         ((clampedSpaceTemperatureKelvin - solidusTemperatureKelvin) /
-                          max(meltingIntervalKelvin, 1.0e-6)) *
-                             (enthalpyLiquidus - enthalpySolidus))));
 
-    if (solarFluxWattsPerSquareMeter <= 0.0 && initialSpecificEnthalpyEquivalentKelvin <= spaceSpecificEnthalpy) {
-        return;
-    }
-
-    float currentEnthalpy = max(initialSpecificEnthalpyEquivalentKelvin, spaceSpecificEnthalpy);
-    float totalNetDeltaEnthalpy = currentEnthalpy - initialSpecificEnthalpyEquivalentKelvin;
+    float currentEnthalpy = max(initialSpecificEnthalpyEquivalentKelvin, 0.0);
+    float totalNetDeltaEnthalpy = 0.0;
     float startTemperatureKelvin = currentEnthalpy;
     if (latentTemperatureEquivalent > 0.0) {
         if (currentEnthalpy <= enthalpySolidus) {
@@ -608,19 +597,27 @@ void computeNetRadiativeBalanceEnthalpyGpu(
                : ((startsInMush && meltingIntervalKelvin > 1.0e-4)
                       ? (mushSensibleHeatCapacityRatio + latentTemperatureEquivalent / meltingIntervalKelvin)
                       : 1.0));
+    const float initialEffectiveCoolingRate = baseCoolingRate / effectiveHeatCapacityScale0;
     const float initialStiffness = startsInIsothermalPlateau
         ? 0.0
-        : ((4.0 * (baseCoolingRate / effectiveHeatCapacityScale0)) *
+        : ((4.0 * initialEffectiveCoolingRate) *
            ((startTemperatureKelvin * startTemperatureKelvin) * startTemperatureKelvin) * deltaSeconds);
+    const float stiffnessReferenceTemperatureKelvin = max(startTemperatureKelvin, equilibriumTemperatureKelvin);
+    const float stiffnessBound = startsInIsothermalPlateau
+        ? 0.0
+        : ((4.0 * initialEffectiveCoolingRate) *
+           ((stiffnessReferenceTemperatureKelvin * stiffnessReferenceTemperatureKelvin) *
+            stiffnessReferenceTemperatureKelvin) *
+           deltaSeconds);
     const bool staysInsideRegime = (latentTemperatureEquivalent <= 0.0) ||
         (currentEnthalpy > enthalpyLiquidus + abs(linearDeltaEnthalpy)) ||
         (currentEnthalpy < enthalpySolidus - abs(linearDeltaEnthalpy)) ||
         (startsInMush &&
          currentEnthalpy + linearDeltaEnthalpy > enthalpySolidus &&
          currentEnthalpy + linearDeltaEnthalpy < enthalpyLiquidus);
-    if (abs(linearDeltaEnthalpy) <
-            1.0e-3 * max(startTemperatureKelvin * min(effectiveHeatCapacityScale0, 1.0), 1.0) &&
-        initialStiffness < 1.0e-3 && staysInsideRegime) {
+    if (abs(linearDeltaEnthalpy) <=
+            1.0e-3 * stiffnessReferenceTemperatureKelvin * min(effectiveHeatCapacityScale0, 1.0) &&
+        stiffnessBound < 1.0e-3 && staysInsideRegime) {
         netDeltaEnthalpyOut = totalNetDeltaEnthalpy + linearDeltaEnthalpy * (1.0 - 0.5 * initialStiffness);
         absorbedSolarEnthalpyOut = absorbedSolarEnthalpy;
         radiatedEnthalpyOut = absorbedSolarEnthalpy - netDeltaEnthalpyOut;
@@ -861,22 +858,12 @@ void computePhaseCoupledRadiativeBalanceGpu(
         const float baseRate =
             (startEmissivity * kStefanBoltzmannConstantWattsPerSquareMeterKelvinFourth * invVolHeatCap) /
             thermalLayerDepthMeters;
-        const float spaceTemperatureSquared = clampedSpaceTemperatureKelvin * clampedSpaceTemperatureKelvin;
-        const float initialEquilibriumTemperatureKelvin = (flux1 > 0.0)
-            ? pow(
-                  spaceTemperatureSquared * spaceTemperatureSquared +
-                      flux1 / (startEmissivity * kStefanBoltzmannConstantWattsPerSquareMeterKelvinFourth),
-                  0.25
-              )
-            : clampedSpaceTemperatureKelvin;
-        const float spaceSpecificEnthalpy = (clampedSpaceTemperatureKelvin <= solidus)
-            ? (solidHeatCapacityRatio * clampedSpaceTemperatureKelvin)
-            : ((clampedSpaceTemperatureKelvin >= liquidus)
-                   ? (clampedSpaceTemperatureKelvin + liquidEnthalpyOffset)
-                   : (enthalpySolidus +
-                      ((clampedSpaceTemperatureKelvin - solidus) / max(meltingInterval, 1.0e-6)) *
-                          (enthalpyLiquidus - enthalpySolidus)));
-        const float theta0 = max(initialTheta, spaceSpecificEnthalpy);
+        const float initialEquilibriumTemperatureKelvin = computeRadiativeEquilibriumTemperatureKelvinGpu(
+            clampedSpaceTemperatureKelvin,
+            flux1,
+            startEmissivity
+        );
+        const float theta0 = max(initialTheta, 0.0);
 
         float timeToLockup = 1.0e38;
         if (!startsLocked && theta0 > enthalpyLockup) {

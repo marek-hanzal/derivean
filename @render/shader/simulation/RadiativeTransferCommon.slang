@@ -1,6 +1,6 @@
 #pragma once
 // Cohesive GPU single-phase Stefan-Boltzmann radiative transfer primitives, unified constant-forcing analytical
-// integrator, cancellation-free flux, accurate sinc, and 48-bit double-single accounting (487 lines).
+// integrator, cancellation-free signed flux, accurate sinc, and 48-bit double-single accounting (527 lines).
 
 // Evaluates sinc(x) = sin(x) / x with full 24-bit FP32 relative precision for all finite angles (#128, #129).
 // Direct3D / HLSL hardware sin(x) only guarantees an absolute error bound (<= 0.0008 per the Microsoft
@@ -23,6 +23,42 @@ float computeAccurateSincGpu(float angleRadians) {
 
 static const float kRadiativePi = 3.14159265358979323846;
 static const float kStefanBoltzmannConstantWattsPerSquareMeterKelvinFourth = 5.670374419e-8;
+
+// Computes radiative equilibrium temperature T_eq = (T_bg^4 + absorbedSolar / (emissivity * sigma))^(1/4)
+// to <= 1 FP32 ULP identically across Metal and DXIL (#133). Replaces pow(x, 0.25) -> exp2(0.25 * log2(x))
+// which loses 3-6 ULPs on D3D12 21-bit log2/exp2 hardware (Microsoft Direct3D 11.3 Functional Spec §3.2.1).
+// One safeguarded Newton step on t^4 = x eliminates even worst-case +/-2 ULP hardware sqrt variance.
+float computeRadiativeEquilibriumTemperatureKelvinGpu(
+    float spaceTemperatureKelvin,
+    float absorbedSolarFluxWattsPerSquareMeter,
+    float thermalEmissivity
+) {
+    const float clampedSpaceTemperatureKelvin = max(spaceTemperatureKelvin, 0.0);
+    const float clampedSolarFluxWattsPerSquareMeter = max(absorbedSolarFluxWattsPerSquareMeter, 0.0);
+    if (clampedSolarFluxWattsPerSquareMeter <= 0.0 || thermalEmissivity <= 0.0) {
+        return clampedSpaceTemperatureKelvin;
+    }
+    const float spaceTemperatureSquared = clampedSpaceTemperatureKelvin * clampedSpaceTemperatureKelvin;
+    const float equilibriumTemperatureFourth =
+        spaceTemperatureSquared * spaceTemperatureSquared +
+        clampedSolarFluxWattsPerSquareMeter /
+            (thermalEmissivity * kStefanBoltzmannConstantWattsPerSquareMeterKelvinFourth);
+    const float initialFourthRoot = sqrt(sqrt(max(equilibriumTemperatureFourth, 0.0)));
+    if (initialFourthRoot <= 0.0) {
+        return 0.0;
+    }
+#ifdef DERIVEAN_DXIL
+    precise float squaredEstimate = initialFourthRoot * initialFourthRoot;
+    precise float refinedQuotient = (equilibriumTemperatureFourth / squaredEstimate) / initialFourthRoot;
+    precise float refinedCorrection = 0.25 * (refinedQuotient - initialFourthRoot);
+    precise float refinedFourthRoot = initialFourthRoot + refinedCorrection;
+    return refinedFourthRoot;
+#else
+    const float refinedQuotient =
+        (equilibriumTemperatureFourth / (initialFourthRoot * initialFourthRoot)) / initialFourthRoot;
+    return initialFourthRoot + 0.25 * (refinedQuotient - initialFourthRoot);
+#endif
+}
 
 // Shifted cooling antiderivative parameterized in normalized excess eta = (T - T_eq) / T_eq > 0
 // (Gradshteyn & Ryzhik 2014, §2.143; Abramowitz & Stegun 1964; Sterbenz 1974; #109, #133):
@@ -139,11 +175,13 @@ float computeSinglePhaseRadiativeTemperatureDeltaKelvinGpu(
             deltaSeconds;
         const float fourDimensionlessTime = 4.0 * dimensionlessTime;
         float exponentialDecayComplement = 0.0;
-        if (fourDimensionlessTime < 1.0e-3) {
+        if (fourDimensionlessTime < 0.05) {
             exponentialDecayComplement = fourDimensionlessTime * (
                 1.0 - fourDimensionlessTime * (
                     0.5 - fourDimensionlessTime * (
-                        (1.0 / 6.0) - fourDimensionlessTime * (1.0 / 24.0)
+                        (1.0 / 6.0) - fourDimensionlessTime * (
+                            (1.0 / 24.0) - fourDimensionlessTime * (1.0 / 120.0)
+                        )
                     )
                 )
             );
@@ -388,7 +426,9 @@ float computeRadiativeTemperatureDropKelvin(
     return max(0.0, -temperatureDeltaKelvin);
 }
 
-// Cancellation-free net outgoing Stefan-Boltzmann radiative flux q = eps * sigma * (T - T_bg)(T + T_bg)(T^2 + T_bg^2)
+// Cancellation-free signed net outgoing Stefan-Boltzmann radiative flux:
+//   q = eps * sigma * (T - T_bg)(T + T_bg)(T^2 + T_bg^2)
+// Positive for T > T_bg (net radiative cooling), negative for T < T_bg (net radiative background warming),
 // preserving full 24-bit FP32 mantissa precision near equilibrium (Sterbenz 1974; Higham 2002; #133).
 float computeOutgoingRadiativeFluxWattsPerSquareMeter(
     float thermalEmissivity,
@@ -399,9 +439,9 @@ float computeOutgoingRadiativeFluxWattsPerSquareMeter(
         return 0.0;
     }
     const float clampedSpaceTemperatureKelvin = max(spaceTemperatureKelvin, 0.0);
-    const float clampedTemperatureKelvin = max(temperatureKelvin, clampedSpaceTemperatureKelvin);
+    const float clampedTemperatureKelvin = max(temperatureKelvin, 0.0);
     const float temperatureDifference = clampedTemperatureKelvin - clampedSpaceTemperatureKelvin;
-    if (temperatureDifference <= 0.0) {
+    if (temperatureDifference == 0.0) {
         return 0.0;
     }
     const float temperatureSum = clampedTemperatureKelvin + clampedSpaceTemperatureKelvin;
