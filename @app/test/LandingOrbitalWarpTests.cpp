@@ -1,7 +1,8 @@
-// Cohesive GPU landing transition tests for authoritative surface control and orbital warp cancellation (319 lines).
+// Cohesive GPU landing transition tests for authoritative surface control and orbital warp cancellation (328 lines).
 #include "GpuContractTests.hpp"
 
 #include "math/fn/Vector3DoubleOperations.hpp"
+#include "player/fn/ComputePlayerMapPose.hpp"
 #include "player/fn/StepPlayerLocomotion.hpp"
 #include "time/fn/SimulationClockOperations.hpp"
 #include "world/fn/SimulationWorldFunctions.hpp"
@@ -280,7 +281,10 @@ bool verifySurfaceControlWaitsForLanding(const GraphicsDevice& graphicsDevice) {
         return true;
     };
 
-    if (!verifyTabStaysInOrbit("replay at zero")) {
+    const auto arrowPositionDuringReplay = engine::player::computePlayerMapPose(worldState).positionDirection;
+    if (!verifyTabStaysInOrbit("replay at zero") ||
+        simulation::math::computeDotProduct(arrowPositionDuringReplay, oppositeDirection) < 0.999999999) {
+        std::fprintf(stderr, "[test-gpu] #247 the arrow moved from the departing player to an unconfirmed landing\n");
         return false;
     }
     // Keep preparePendingSurfaceTransition out of this interval so it cannot consume the final arrival probe.
@@ -297,6 +301,11 @@ bool verifySurfaceControlWaitsForLanding(const GraphicsDevice& graphicsDevice) {
         return false;
     }
     simulationEngine.preparePendingSurfaceTransition(worldState);
+    const auto arrowPositionAfterArrival = engine::player::computePlayerMapPose(worldState).positionDirection;
+    if (simulation::math::computeDotProduct(arrowPositionAfterArrival, initialDirection) < 0.999999999) {
+        std::fprintf(stderr, "[test-gpu] #247 the arrow did not update after publication of the arrival probe\n");
+        return false;
+    }
     const float fieldOfViewBeforeControl = worldState.playerLocomotion.currentFieldOfViewRadians;
     engine::player::stepPlayerLocomotion(worldState, playerInput, kCanonicalMicroStepSeconds);
     if (simulationEngine.isSurfaceTransitionInProgress() || worldState.pendingSurfaceTransition.isReplayInProgress ||

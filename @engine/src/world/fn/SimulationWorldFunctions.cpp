@@ -1,4 +1,4 @@
-// Cohesive world lifecycle, landing transitions, live surface clock inputs, split simulation clock operations, deterministic 1/60 s micro-step accumulator, orbital time-warp queue, relief envelope, and derived horizon crosshair fallback (876 lines).
+// Cohesive world lifecycle, landing transitions, live surface clock inputs, split simulation clock operations, deterministic 1/60 s micro-step accumulator, orbital time-warp queue, relief envelope, and derived horizon crosshair fallback (879 lines).
 #include "world/fn/SimulationWorldFunctions.hpp"
 
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
@@ -216,6 +216,9 @@ void switchActiveViewMode(SimulationWorldState& worldState, camera::ViewMode tar
         (landing.pendingRegionSwitch || landing.isReplayInProgress)) {
         // The landing commits the surface view after the replay and its authoritative foot probe.
         return;
+    }
+    if (targetViewMode == camera::ViewMode::SurfaceVoxels) {
+        worldState.pendingSurfaceTransition.departingPlayerMapPose.reset();
     }
     worldState.activeViewMode = targetViewMode;
 }

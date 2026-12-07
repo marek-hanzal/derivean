@@ -1,4 +1,5 @@
 #include "FlatMapProjectionContractTests.hpp"
+#include "OrbitalPlayerArrowContractTests.hpp"
 
 #include "camera/fn/CameraOperations.hpp"
 #include "device/service/GraphicsDevice.hpp"
@@ -224,7 +225,11 @@ bool verifyFlatMapProjection(const render::device::GraphicsDevice& graphicsDevic
     }
     // Coverage alone passes when the marker is displaced. The center must change visibly.
     std::printf("[test-gpu] flat map picked polar marker: color difference=%d\n", markerColorDifference);
-    return passed && markerColorDifference >= 80;
+    const bool playerArrowPassed = verifyOrbitalPlayerArrow(
+        world, imageWidth, imageHeight,
+        [&](auto& image) { return capture(OrbitalDiagnosticOverlayMode::ThermalState, image); }
+    );
+    return passed && markerColorDifference >= 80 && playerArrowPassed;
 }
 
 } // namespace derivean::application::test

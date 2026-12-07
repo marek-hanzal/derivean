@@ -1,4 +1,4 @@
-// Cohesive LRU cache with warm in-place slot reuse, frame-budgeted async departing-region capture, orbital macro-epoch invalidation, epoch-deduplicated vertex snapshot compaction, complete resident replay memory accounting, bounded event ledger compaction, and transactional GPU-initialized landing transitions (1720 lines).
+// Cohesive LRU cache with warm in-place slot reuse, frame-budgeted async departing-region capture, orbital macro-epoch invalidation, epoch-deduplicated vertex snapshot compaction, complete resident replay memory accounting, bounded event ledger compaction, and transactional GPU-initialized landing transitions (1725 lines).
 #include "simulation/fn/SurfaceRegionPersistence.hpp"
 
 #include "gpu/fn/BuildGpuInitialBuffers.hpp"
@@ -7,6 +7,7 @@
 #include "material/fn/PhaseEquilibrium.hpp"
 #include "math/fn/Vector3DoubleOperations.hpp"
 #include "planet/fn/InspectPlanetState.hpp"
+#include "player/fn/ComputePlayerMapPose.hpp"
 #include "simulation/fn/CommittedSimulationEventLedger.hpp"
 #include "simulation/fn/GpuTransferOperations.hpp"
 #include "simulation/fn/PlanetComputeDispatch.hpp"
@@ -1054,6 +1055,10 @@ void preparePendingSurfaceTransition(
         return;
     }
 
+    // A replay can move the simulation anchor before the authoritative arrival probe permits surface play.
+    if (!worldState.pendingSurfaceTransition.departingPlayerMapPose) {
+        worldState.pendingSurfaceTransition.departingPlayerMapPose = engine::player::computePlayerMapPose(worldState);
+    }
     const auto transition = worldState.pendingSurfaceTransition;
     const double planetRadius = worldState.planetConfiguration.planetRadiusMeters;
     const bool wasReplayActive = persistence.replayState.isActive;

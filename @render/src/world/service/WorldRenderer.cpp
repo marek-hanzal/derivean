@@ -1,4 +1,4 @@
-// Records the world render passes together so the globe, local surface, horizon, shadows and sky share the same camera and render targets (1164 lines).
+// Records the world render passes together so the globe, local surface, horizon, shadows and sky share the same camera and render targets (1192 lines).
 #include "world/service/WorldRenderer.hpp"
 
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
@@ -12,6 +12,7 @@
 #include "material/fn/MaterialCatalog.hpp"
 #include "material/type/MaterialIdentifier.hpp"
 #include "math/fn/Vector3DoubleOperations.hpp"
+#include "player/fn/ComputePlayerMapPose.hpp"
 #include "sphere/fn/BuildVoronoiSphereGrid.hpp"
 #include "voxel/constant/VoxelConstants.hpp"
 #include "world/fn/AtmosphericOpticalDepth.hpp"
@@ -895,12 +896,39 @@ void WorldRenderer::drawWorld(
     fragmentUniforms.skySideRadiance = glm::vec4{skyLight.skySide, 0.0f};
     fragmentUniforms.skyAntiRadiance = glm::vec4{skyLight.skyAnti, 0.0f};
     fragmentUniforms.groundBounceRadiance = glm::vec4{skyLight.groundBounce, static_cast<float>(solarIrradianceScale)};
-    fragmentUniforms.orbitalAnchorAndUnlit = glm::vec4{
-        static_cast<float>(worldState.surfaceAnchor.anchorDirection.coordinateX),
-        static_cast<float>(worldState.surfaceAnchor.anchorDirection.coordinateY),
-        static_cast<float>(worldState.surfaceAnchor.anchorDirection.coordinateZ),
-        worldState.cameraState.orbitalUnlitEnabled ? 1.0f : 0.0f,
-    };
+    if (isOrbitalGlobe) {
+        const auto playerMapPose = engine::player::computePlayerMapPose(worldState);
+        fragmentUniforms.orbitalPlayerAndUnlit = glm::vec4{
+            static_cast<float>(playerMapPose.positionDirection.coordinateX),
+            static_cast<float>(playerMapPose.positionDirection.coordinateY),
+            static_cast<float>(playerMapPose.positionDirection.coordinateZ),
+            worldState.cameraState.orbitalUnlitEnabled ? 1.0f : 0.0f,
+        };
+        fragmentUniforms.orbitalPlayerHeading = glm::vec4{
+            static_cast<float>(playerMapPose.headingDirection.coordinateX),
+            static_cast<float>(playerMapPose.headingDirection.coordinateY),
+            static_cast<float>(playerMapPose.headingDirection.coordinateZ),
+            0.0f,
+        };
+        if (worldState.cameraState.orbitalFlatMapEnabled) {
+            const auto& position = playerMapPose.positionDirection;
+            const double cosineLatitude = std::hypot(position.coordinateX, position.coordinateZ);
+            const double longitude = cosineLatitude > 1.0e-7
+                ? std::atan2(-position.coordinateZ, position.coordinateX)
+                : 0.0;
+            const double latitude = std::atan2(position.coordinateY, cosineLatitude);
+            const derivean::simulation::math::Vector3Double east{-std::sin(longitude), 0.0, -std::cos(longitude)};
+            const auto north = derivean::simulation::math::computeCrossProduct(position, east);
+            // Common cos(latitude) scale preserves the bearing as longitude stretches toward the pole.
+            fragmentUniforms.orbitalPlayerFlatPose = glm::vec4{
+                static_cast<float>(longitude),
+                static_cast<float>(latitude),
+                static_cast<float>(derivean::simulation::math::computeDotProduct(playerMapPose.headingDirection, east)),
+                static_cast<float>(std::max(cosineLatitude, 1.0e-7) *
+                    derivean::simulation::math::computeDotProduct(playerMapPose.headingDirection, north)),
+            };
+        }
+    }
     fragmentUniforms.orbitalFlatParams = glm::vec4{
         worldState.cameraState.orbitalFlatMapEnabled ? 1.0f : 0.0f,
         worldState.cameraState.orbitalFlatCenterLonRadians,

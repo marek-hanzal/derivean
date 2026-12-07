@@ -4,8 +4,9 @@
 // rock micro-normal relief, Schlick (1994) grazing Fresnel sheen, Planck (1901) + Wyman, Sloan &
 // Shirley (2013) CIE 1931 380-780 nm blackbody emission, submerged underside Snell-window & Beer-Lambert
 // fluid attenuation (Pope & Fry 1997), Orbital Lit/Unlit + 2:1 Flat Map, and Troy Sobotka AgX (16.5 EV)
-// tone mapping, and GPU-only Orbital Diagnostic Map Overlays (#97) (909 lines).
+// tone mapping, and GPU-only Orbital Diagnostic Map Overlays (#97) (914 lines).
 #include "simulation/PhaseEquilibriumCommon.slang"
+#include "world/OrbitalPlayerArrow.slang"
 #include "world/PhysicalBlackbodyCommon.slang"
 #include "world/ScientificColormapCommon.slang"
 #include "world/WorldSurfaceVertex.slang"
@@ -21,8 +22,10 @@ struct WorldFragmentUniforms {
     float4 skySideRadiance;      // rgb = sunward horizon sky fill, w = submergedFluidMaterialIndex (#127)
     float4 skyAntiRadiance;      // rgb = anti-solar horizon sky fill, w = submergedFluidTemperatureKelvin (#127)
     float4 groundBounceRadiance; // rgb = sunlit ground bounce, w = authoritative solarIrradianceScale (#126)
-    float4 orbitalAnchorAndUnlit;// xyz = landed anchor unit ECEF, w = orbitalUnlitEnabled [0/1]
+    float4 orbitalPlayerAndUnlit; // xyz = player position unit ECEF, w = orbitalUnlitEnabled [0/1]
     float4 orbitalFlatParams;    // x = isFlatMap [0/1], y = centerEastLonRad, z = centerLatRad, w = flatZoom
+    float4 orbitalPlayerHeading; // xyz = horizontal player heading in ECEF
+    float4 orbitalPlayerFlatPose; // xy = longitude and latitude, zw = heading in chart coordinates
     float4 orbitalDiagnosticParameters; // x = orbitalDiagnosticOverlayMode [0..9]
 };
 
@@ -597,7 +600,7 @@ float3 linearToSrgb(float3 c) {
 float4 fsMain(VertexOutput input, bool isFrontFace : SV_IsFrontFace) : SV_Target {
     const bool isOrbitalGlobeView = (worldFragmentUniforms.viewFlags.x > 0.5);
     const bool isSurfaceHorizonPass = (worldFragmentUniforms.viewFlags.y > 0.5);
-    const bool isOrbitalUnlit = isOrbitalGlobeView && (worldFragmentUniforms.orbitalAnchorAndUnlit.w > 0.5);
+    const bool isOrbitalUnlit = isOrbitalGlobeView && (worldFragmentUniforms.orbitalPlayerAndUnlit.w > 0.5);
     const bool isOrbitalFlatMap = isOrbitalGlobeView && (worldFragmentUniforms.orbitalFlatParams.x > 0.5);
     const uint orbitalDiagnosticOverlayMode =
         isOrbitalGlobeView ? uint(worldFragmentUniforms.orbitalDiagnosticParameters.x + 0.5) : 0u;
@@ -894,15 +897,17 @@ float4 fsMain(VertexOutput input, bool isFrontFace : SV_IsFrontFace) : SV_Target
             linearColor = lerp(linearColor, float3(0.45, 0.58, 0.72), gridLine * 0.14);
         }
 
-        // Anti-aliased cyan landing site ring (works identically on 3D Globe and 2:1 Flat Map).
-        const float3 landedDirection = normalize(worldFragmentUniforms.orbitalAnchorAndUnlit.xyz);
-        const float angularDistance = 2.0 * asin(saturate(length(orbitalRadialDirection - landedDirection) * 0.5));
-        const float zoomScale = isOrbitalFlatMap ? max(worldFragmentUniforms.orbitalFlatParams.w, 1.0) : 1.0;
-        const float ringRadius = 0.015 / sqrt(zoomScale);
-        const float ringWidth = max(fwidth(angularDistance) * 1.35, 0.0022 / sqrt(zoomScale));
-        const float ringMask = 1.0 - smoothstep(ringWidth * 0.5, ringWidth * 1.6, abs(angularDistance - ringRadius));
-        const float dotMask = 1.0 - smoothstep(ringWidth * 0.4, ringWidth * 1.2, angularDistance);
-        linearColor = lerp(linearColor, float3(0.15, 0.95, 1.0), saturate(max(ringMask, dotMask * 0.85)));
+        const float3 playerDirection = worldFragmentUniforms.orbitalPlayerAndUnlit.xyz;
+        const float3 playerHeading = worldFragmentUniforms.orbitalPlayerHeading.xyz;
+        const float arrowDistance = isOrbitalFlatMap
+            ? flatMapPlayerArrowDistance(
+                float2(flatMapLongitudeRadians, flatMapLatitudeRadians), worldFragmentUniforms.orbitalPlayerFlatPose
+            )
+            : globePlayerArrowDistance(
+                input.cellCoordinate.x, orbitalRadialDirection, worldFragmentUniforms.cameraPositionMeters.xyz,
+                playerDirection, playerHeading
+            );
+        linearColor = shadeOrbitalPlayerArrow(linearColor, arrowDistance);
     }
 
     return float4(linearToSrgb(linearColor), 1.0);

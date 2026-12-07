@@ -387,7 +387,7 @@ VertexOutput vsMain(uint vertexIdentifier : SV_VertexID) {
         const float scaledRelief = clamp(elevationOffset * uniforms.globeParameters.z, -0.22, 0.30);
         const float renderRadius = uniforms.globeParameters.x + scaledRelief;
         output.clipPosition = mul(uniforms.viewProjectionMatrix, float4(unitDirection * renderRadius, 1.0));
-        output.cellCoordinate = float2(0.5, 0.5);
+        output.cellCoordinate = float2(renderRadius, 0.0); // Orbital globe has no chart coordinates.
     }
     return output;
 }
