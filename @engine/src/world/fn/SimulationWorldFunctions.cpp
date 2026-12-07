@@ -1,4 +1,4 @@
-// Cohesive world lifecycle, landing transitions, deterministic 1/60 s micro-step accumulator, orbital time-warp queue, relief envelope, and derived horizon crosshair fallback (774 lines).
+// Cohesive world lifecycle, landing transitions, deterministic 1/60 s micro-step accumulator, orbital time-warp queue, relief envelope, and derived horizon crosshair fallback (776 lines).
 #include "world/fn/SimulationWorldFunctions.hpp"
 
 #include "camera/fn/CameraOperations.hpp"
@@ -449,7 +449,9 @@ FrameDiagnosticReport buildFrameDiagnosticReport(
     report.landedAnchor = worldState.surfaceAnchor;
 
     if (worldState.activeViewMode == camera::ViewMode::SurfaceVoxels) {
-        if (probeResult.hitFoundFlag > 0.5f) {
+        const double cameraHeightMeters = static_cast<double>(worldState.cameraState.surfacePositionMeters.y);
+        const bool localDomainsVisible = gpu::isLocalSurfaceDomainsVisibleAtCameraHeight(cameraHeightMeters);
+        if (localDomainsVisible && probeResult.hitFoundFlag > 0.5f) {
             const double surfaceHeightMeters = static_cast<double>(probeResult.hitSurfaceHeightMeters);
             const std::int64_t totalSixteenths =
                 static_cast<std::int64_t>(std::floor(surfaceHeightMeters / voxel::surfaceLayerStepMeters));
@@ -520,14 +522,14 @@ FrameDiagnosticReport buildFrameDiagnosticReport(
             const double dz = static_cast<double>(crosshairRay.directionUnit.z);
 
             // Exclude Domain 3's active horizontal footprint while local domains D0..D3 are rendered (altitude <= 40 km),
-            // reading the exact shared clip half-extent (16,320 m = D3 half-extent - 1 D3 cell overlap) and shifted
-            // center (-remE3, -remN3) matching WorldRenderer. Above 40 km D3 is unrendered so full-sphere rays start at 0.
+            // sharing the exact visibility predicate with WorldRenderer and the GPU probe branch above. Above 40 km
+            // D0..D3 are hidden so full-sphere planetary horizon rays start at 0 m even within the 45 km probe range (#120).
             const double e0 = ox;
             const double n0 = -oz;
             const double de = dx;
             const double dn = -dz;
             double tStart = 0.0;
-            if (h0 <= gpu::gpuSurfaceLocalDomainsMaxAltitudeMeters) {
+            if (localDomainsVisible) {
                 const double d3CenterE = -static_cast<double>(probeResult.domain3RemainderEastMeters);
                 const double d3CenterN = -static_cast<double>(probeResult.domain3RemainderNorthMeters);
                 const double d3HalfExtent = gpu::gpuSurfaceHorizonClipHalfExtentMeters;

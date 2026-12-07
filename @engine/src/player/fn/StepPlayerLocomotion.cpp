@@ -1,4 +1,4 @@
-// Cohesive 1:1 original DeRivean Walk/Jump/Gravity/Buoyancy-Swim, multi-scale swept fine (+/-2 m) & coarse (+/-16 m) capsule collision, derived-envelope Fly, Z-zoom, and strict click-ray-dispatched Shift+Click teleport controller (709 lines).
+// Cohesive 1:1 original DeRivean Walk/Jump/Gravity/Buoyancy-Swim, multi-scale swept fine (+/-2 m) & coarse (+/-16 m) capsule collision, derived-envelope Fly, Z-zoom, and strict click-ray-dispatched Shift+Click teleport controller (721 lines).
 #include "player/fn/StepPlayerLocomotion.hpp"
 
 #include "camera/fn/CameraOperations.hpp"
@@ -598,7 +598,13 @@ bool doesProbeMatchTeleportRay(
 bool executeCrosshairTeleportFromProbe(world::SimulationWorldState& worldState) {
     const auto& probe = worldState.latestSurfaceProbeResult;
     worldState.pendingCrosshairTeleport = false;
-    if (probe.hitFoundFlag < 0.5f) {
+    const double currentCameraHeightMeters = static_cast<double>(worldState.cameraState.surfacePositionMeters.y);
+    const double probeOriginHeightMeters = probe.hasRayMetadata
+        ? static_cast<double>(probe.probeRayOriginY)
+        : currentCameraHeightMeters;
+    if (!gpu::isLocalSurfaceDomainsVisibleAtCameraHeight(currentCameraHeightMeters) ||
+        !gpu::isLocalSurfaceDomainsVisibleAtCameraHeight(probeOriginHeightMeters) ||
+        probe.hitFoundFlag < 0.5f) {
         return false;
     }
 
@@ -634,7 +640,9 @@ bool executeCrosshairTeleportFromProbe(world::SimulationWorldState& worldState) 
 } // namespace
 
 bool teleportPlayerToCrosshairTarget(world::SimulationWorldState& worldState) {
-    if (worldState.activeViewMode != camera::ViewMode::SurfaceVoxels) {
+    const double cameraHeightMeters = static_cast<double>(worldState.cameraState.surfacePositionMeters.y);
+    if (worldState.activeViewMode != camera::ViewMode::SurfaceVoxels ||
+        !gpu::isLocalSurfaceDomainsVisibleAtCameraHeight(cameraHeightMeters)) {
         worldState.pendingCrosshairTeleport = false;
         return false;
     }
@@ -669,8 +677,12 @@ bool completePendingCrosshairTeleport(world::SimulationWorldState& worldState) {
     if (!worldState.pendingCrosshairTeleport) {
         return false;
     }
+    const double currentCameraHeightMeters = static_cast<double>(worldState.cameraState.surfacePositionMeters.y);
+    const double pendingOriginHeightMeters = static_cast<double>(worldState.pendingTeleportRayOriginMeters.y);
     if (worldState.activeViewMode != camera::ViewMode::SurfaceVoxels ||
-        worldState.pendingTeleportAnchorGeneration != worldState.surfaceAnchorGeneration) {
+        worldState.pendingTeleportAnchorGeneration != worldState.surfaceAnchorGeneration ||
+        !gpu::isLocalSurfaceDomainsVisibleAtCameraHeight(currentCameraHeightMeters) ||
+        !gpu::isLocalSurfaceDomainsVisibleAtCameraHeight(pendingOriginHeightMeters)) {
         worldState.pendingCrosshairTeleport = false;
         return false;
     }

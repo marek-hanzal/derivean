@@ -53,8 +53,18 @@ inline constexpr double gpuSurfaceHorizonClipHalfExtentMeters =
 inline constexpr double gpuSurfaceLocalDomainsMaxAltitudeMeters = 40000.0;
 
 // Maximum GPU SurfaceProbe raymarch reach [m] inside D0..D3: bounded by 256 adaptive steps * 180 m max step = 46,080 m
-// in SurfaceProbe.comp.slang, covering D3's full corner diagonal (23.17 km) from ground up to local-domain altitudes.
+// in SurfaceProbe.comp.slang, covering slanted rays to Domain 3's outer extent from just below the 40 km local-domain
+// visibility cutoff (e.g. sqrt(39^2 + 16.384^2) = 42.3 km <= 45 km) as well as vertical rays into deep -5 km basins.
 inline constexpr float gpuSurfaceProbeMaxDistanceMeters = 45000.0f;
+
+// Shared visibility predicate matching WorldRenderer's local-domain cutoff (cameraHeightMeters <= 40,000 m).
+// Because gpuSurfaceProbeMaxDistanceMeters (45 km) intentionally exceeds gpuSurfaceLocalDomainsMaxAltitudeMeters (40 km)
+// to cover slanted rays from <= 40 km altitude, rays from (40 km, 45 km] still record a raw local hit in VRAM even
+// though WorldRenderer hides D0..D3 and renders only the planetary Delaunay mesh. HUD inspection and crosshair targeting
+// MUST gate on this predicate so they always evaluate the exact geometry currently rendered (#120).
+constexpr bool isLocalSurfaceDomainsVisibleAtCameraHeight(double cameraHeightMeters) noexcept {
+    return cameraHeightMeters <= gpuSurfaceLocalDomainsMaxAltitudeMeters;
+}
 
 // Maximum supported SurfaceVoxels flight altitude [m] above local ground (30,000 km; matches WorldRenderer Tier-2
 // full-sphere orbital horizon rendering and moveSurfaceCameraAndReanchor vertical ceiling).

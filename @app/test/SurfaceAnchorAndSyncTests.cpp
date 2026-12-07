@@ -1,4 +1,4 @@
-// Cohesive GPU contract tests for #81 (replay-owned historical anchor), #87 (epoch-synced reanchor), #91 (same-frame reset+warp), and #120 (derived probe/horizon/flight limits) (909 lines).
+// Cohesive GPU contract tests for #81 (replay-owned historical anchor), #87 (epoch-synced reanchor), #91 (same-frame reset+warp), and #120 (derived probe/horizon/flight limits) (1131 lines).
 #include "GpuContractTestHelpers.hpp"
 #include "GpuContractTests.hpp"
 
@@ -891,6 +891,228 @@ bool verifyDerivedProbeHorizonAndFlightLimits120(const render::device::GraphicsD
         std::printf(
             "[test-gpu] #120 derived flight collision limits: safeCeiling=%.1f m | 2kmAGL-5kmCliff=PASS | -3kmBasin-2.5kmAGL=PASS | boundary+diveClamp+reanchor=PASS\n",
             safeFeetY
+        );
+    }
+
+    // 3. Exact 40 km local-domain visibility gate vs 45 km GPU SurfaceProbe reach (#120 P2 review finding):
+    //    Seed 42 with +500 m injected local relief across D0..D3, aiming straight down and diagonally into D3.
+    //    - <= 40 km (39 km, 40 km, and slanted ~41.5 km ray into D3 from 39 km): local domains are visible, so
+    //      HUD reports the GPU local hit (~ +488.6 m).
+    //    - > 40 km (40,001 m and 41,000 m, both strictly inside 45 km GPU probe reach): GPU probe still records a
+    //      raw local hit in VRAM, but HUD ignores the hidden local hit and reports the planetary surface (~ -11.36 m),
+    //      and Shift+Click crosshair teleport refuses the hidden local hit.
+    {
+        world::SimulationWorldState boundaryWorld = world::createInitialSimulationWorld(42ULL);
+        boundaryWorld.isSimulationPaused = true;
+        world::switchActiveViewMode(boundaryWorld, camera::ViewMode::SurfaceVoxels);
+        boundaryWorld.cameraState.isWalkModeEnabled = false;
+
+        render::simulation::GpuSimulationEngine boundaryEngine;
+        if (!boundaryEngine.initialize(graphicsDevice, boundaryWorld)) {
+            return false;
+        }
+
+        std::vector<gpu::GpuSurfaceCellState> localSurfaceStates;
+        if (!boundaryEngine.downloadActiveSurfaceStates(localSurfaceStates)) {
+            boundaryEngine.shutdown();
+            return false;
+        }
+        constexpr float injectedLocalReliefMeters = 500.0f;
+        for (gpu::GpuSurfaceCellState& surfaceCell : localSurfaceStates) {
+            surfaceCell.bedrockElevationMeters += injectedLocalReliefMeters;
+        }
+        if (!boundaryEngine.uploadSurfaceStatesBlocking(localSurfaceStates)) {
+            boundaryEngine.shutdown();
+            return false;
+        }
+
+        const auto anchorPlanetarySample = simulation::planet::samplePlanetContinuousAtDirection(
+            boundaryWorld.planetGrid,
+            boundaryWorld.planetConfiguration,
+            boundaryWorld.currentPlanetState,
+            boundaryWorld.surfaceAnchor.anchorDirection
+        );
+        const double expectedPlanetaryElevationMeters = anchorPlanetarySample.surfaceElevationOffsetMeters;
+        const double expectedLocalElevationMeters =
+            expectedPlanetaryElevationMeters + static_cast<double>(injectedLocalReliefMeters);
+
+        auto probeAndBuildReport = [&](
+            float cameraHeightMeters,
+            float cameraYawRadians,
+            float cameraPitchRadians,
+            gpu::GpuSurfaceProbeResult& outputProbeResult
+        ) {
+            boundaryWorld.cameraState.surfacePositionMeters = glm::vec3{0.0f, cameraHeightMeters, 0.0f};
+            boundaryWorld.cameraState.surfaceYawRadians = cameraYawRadians;
+            boundaryWorld.cameraState.surfacePitchRadians = cameraPitchRadians;
+            const camera::CameraRay probeRay = camera::computeCameraRayFromNormalizedScreen(
+                boundaryWorld.cameraState,
+                camera::ViewMode::SurfaceVoxels,
+                16.0f / 10.0f,
+                0.5f,
+                0.5f
+            );
+            SDL_GPUCommandBuffer* commandBuffer = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
+            boundaryEngine.dispatchFrameSimulation(
+                commandBuffer,
+                boundaryWorld,
+                0.0,
+                probeRay.origin,
+                probeRay.directionUnit,
+                false
+            );
+            SDL_GPUFence* submittedFence = SDL_SubmitGPUCommandBufferAndAcquireFence(commandBuffer);
+            boundaryEngine.trackSubmittedFence(submittedFence, false);
+            boundaryEngine.pollCompletedReadbacks(boundaryWorld, true);
+            outputProbeResult = boundaryEngine.latestProbeResult();
+            return world::buildFrameDiagnosticReport(
+                boundaryWorld,
+                outputProbeResult,
+                16.0f / 10.0f,
+                0.5f,
+                0.5f,
+                60.0
+            );
+        };
+
+        // 0.0055 deg from exact nadir avoids cross((0,-1,0),(0,1,0)) degeneracy while hitting ~4 m from anchor in D0.
+        constexpr float straightDownPitchRadians = -1.5707f;
+        gpu::GpuSurfaceProbeResult probeAt39Kilometers{};
+        gpu::GpuSurfaceProbeResult probeAt40Kilometers{};
+        gpu::GpuSurfaceProbeResult probeAt40001Meters{};
+        gpu::GpuSurfaceProbeResult probeAt41Kilometers{};
+
+        const auto reportAt39Kilometers =
+            probeAndBuildReport(39000.0f, 0.0f, straightDownPitchRadians, probeAt39Kilometers);
+        const auto reportAt40Kilometers =
+            probeAndBuildReport(40000.0f, 0.0f, straightDownPitchRadians, probeAt40Kilometers);
+        const auto reportAt40001Meters =
+            probeAndBuildReport(40001.0f, 0.0f, straightDownPitchRadians, probeAt40001Meters);
+        const auto reportAt41Kilometers =
+            probeAndBuildReport(41000.0f, 0.0f, straightDownPitchRadians, probeAt41Kilometers);
+
+        const double reportedElevationAt39Kilometers =
+            reportAt39Kilometers.inspectedVoxelColumn.continuousSurfaceHeightMeters;
+        const double reportedElevationAt40Kilometers =
+            reportAt40Kilometers.inspectedVoxelColumn.continuousSurfaceHeightMeters;
+        const double reportedElevationAt40001Meters =
+            reportAt40001Meters.inspectedVoxelColumn.continuousSurfaceHeightMeters;
+        const double reportedElevationAt41Kilometers =
+            reportAt41Kilometers.inspectedVoxelColumn.continuousSurfaceHeightMeters;
+
+        const bool belowBoundaryPassed =
+            (probeAt39Kilometers.hitFoundFlag > 0.5f) &&
+            reportAt39Kilometers.inspectedVoxelColumn.hasValidHit &&
+            (std::abs(reportedElevationAt39Kilometers - expectedLocalElevationMeters) < 5.0) &&
+            (probeAt40Kilometers.hitFoundFlag > 0.5f) &&
+            reportAt40Kilometers.inspectedVoxelColumn.hasValidHit &&
+            (std::abs(reportedElevationAt40Kilometers - expectedLocalElevationMeters) < 5.0);
+
+        const bool aboveBoundaryOverlapPassed =
+            (probeAt40001Meters.hitFoundFlag > 0.5f) &&
+            (std::abs(static_cast<double>(probeAt40001Meters.hitSurfaceHeightMeters) - expectedLocalElevationMeters) < 5.0) &&
+            reportAt40001Meters.inspectedVoxelColumn.hasValidHit &&
+            (std::abs(reportedElevationAt40001Meters - expectedPlanetaryElevationMeters) < 5.0) &&
+            (probeAt41Kilometers.hitFoundFlag > 0.5f) &&
+            (std::abs(static_cast<double>(probeAt41Kilometers.hitSurfaceHeightMeters) - expectedLocalElevationMeters) < 5.0) &&
+            reportAt41Kilometers.inspectedVoxelColumn.hasValidHit &&
+            (std::abs(reportedElevationAt41Kilometers - expectedPlanetaryElevationMeters) < 5.0) &&
+            (std::abs(static_cast<double>(probeAt41Kilometers.hitSurfaceHeightMeters) - reportedElevationAt41Kilometers) > 495.0);
+
+        // Shift+Click crosshair teleport must also refuse the hidden local probe hit above 40 km.
+        boundaryWorld.cameraState.surfacePositionMeters = glm::vec3{0.0f, 41000.0f, 0.0f};
+        boundaryWorld.latestSurfaceProbeResult = probeAt41Kilometers;
+        const bool immediateTeleportAt41Kilometers = player::teleportPlayerToCrosshairTarget(boundaryWorld);
+        boundaryWorld.pendingCrosshairTeleport = true;
+        boundaryWorld.pendingTeleportRayOriginMeters = glm::vec3{0.0f, 41000.0f, 0.0f};
+        boundaryWorld.pendingTeleportRayDirectionUnit = glm::vec3{0.0f, -1.0f, 0.0f};
+        boundaryWorld.pendingTeleportAnchorGeneration = boundaryWorld.surfaceAnchorGeneration;
+        const bool pendingTeleportAt41Kilometers = player::completePendingCrosshairTeleport(boundaryWorld);
+        const bool teleportGatePassed =
+            !immediateTeleportAt41Kilometers &&
+            !pendingTeleportAt41Kilometers &&
+            !boundaryWorld.pendingCrosshairTeleport &&
+            (std::abs(boundaryWorld.cameraState.surfacePositionMeters.y - 41000.0f) < 0.01f);
+
+        // Slanted ray from 39 km altitude aiming into unmorphed Domain 3 at (E = +11 km, N = +11 km):
+        // slant distance ~41.5 km (> 40 km visibility altitude, < 45 km probe reach), while local domains are visible.
+        const float slantedTargetHorizontalMeters = std::hypot(11000.0f, 11000.0f);
+        const float slantedTargetDropMeters = 39000.0f - static_cast<float>(expectedLocalElevationMeters);
+        const float slantedYawRadians = 0.25f * std::numbers::pi_v<float>;
+        const float slantedPitchRadians = -std::atan2(slantedTargetDropMeters, slantedTargetHorizontalMeters);
+        gpu::GpuSurfaceProbeResult probeSlantedAt39Kilometers{};
+        const auto reportSlantedAt39Kilometers =
+            probeAndBuildReport(39000.0f, slantedYawRadians, slantedPitchRadians, probeSlantedAt39Kilometers);
+        const double slantedDistanceMeters = std::hypot(
+            39000.0 - reportSlantedAt39Kilometers.inspectedVoxelColumn.continuousSurfaceHeightMeters,
+            std::hypot(
+                reportSlantedAt39Kilometers.inspectedVoxelColumn.localEastMeters,
+                reportSlantedAt39Kilometers.inspectedVoxelColumn.localNorthMeters
+            )
+        );
+        const auto slantedTargetAnchor = voxel::advanceSurfaceAnchorByLocalMeters(
+            boundaryWorld.planetGrid,
+            boundaryWorld.surfaceAnchor,
+            reportSlantedAt39Kilometers.inspectedVoxelColumn.localEastMeters,
+            reportSlantedAt39Kilometers.inspectedVoxelColumn.localNorthMeters
+        );
+        const auto slantedPlanetarySample = simulation::planet::samplePlanetContinuousAtDirection(
+            boundaryWorld.planetGrid,
+            boundaryWorld.planetConfiguration,
+            boundaryWorld.currentPlanetState,
+            slantedTargetAnchor.anchorDirection
+        );
+        const double expectedSlantedLocalElevationMeters =
+            slantedPlanetarySample.surfaceElevationOffsetMeters + static_cast<double>(injectedLocalReliefMeters);
+        const bool slantedDomain3Passed =
+            (probeSlantedAt39Kilometers.hitFoundFlag > 0.5f) &&
+            (std::abs(probeSlantedAt39Kilometers.hitDomainIndex - 3.0f) < 0.5f) &&
+            reportSlantedAt39Kilometers.inspectedVoxelColumn.hasValidHit &&
+            (slantedDistanceMeters > gpu::gpuSurfaceLocalDomainsMaxAltitudeMeters) &&
+            (slantedDistanceMeters < static_cast<double>(gpu::gpuSurfaceProbeMaxDistanceMeters)) &&
+            (std::abs(
+                 reportSlantedAt39Kilometers.inspectedVoxelColumn.continuousSurfaceHeightMeters -
+                 expectedSlantedLocalElevationMeters
+             ) < 25.0);
+
+        if (!belowBoundaryPassed || !aboveBoundaryOverlapPassed || !teleportGatePassed || !slantedDomain3Passed) {
+            std::fprintf(
+                stderr,
+                "[test-gpu] FAILED (#120 40km visibility gate): planet=%.3f local=%.3f | 39km(gpu=%.0f hud=%.3f) 40km(gpu=%.0f hud=%.3f) 40001m(gpu=%.0f/%.3f hud=%.3f) 41km(gpu=%.0f/%.3f hud=%.3f) teleportPassed=%d slanted39km(gpu=%.0f dom=%.0f dist=%.1fm hud=%.3f exp=%.3f)\n",
+                expectedPlanetaryElevationMeters,
+                expectedLocalElevationMeters,
+                probeAt39Kilometers.hitFoundFlag,
+                reportedElevationAt39Kilometers,
+                probeAt40Kilometers.hitFoundFlag,
+                reportedElevationAt40Kilometers,
+                probeAt40001Meters.hitFoundFlag,
+                probeAt40001Meters.hitSurfaceHeightMeters,
+                reportedElevationAt40001Meters,
+                probeAt41Kilometers.hitFoundFlag,
+                probeAt41Kilometers.hitSurfaceHeightMeters,
+                reportedElevationAt41Kilometers,
+                teleportGatePassed ? 1 : 0,
+                probeSlantedAt39Kilometers.hitFoundFlag,
+                probeSlantedAt39Kilometers.hitDomainIndex,
+                slantedDistanceMeters,
+                reportSlantedAt39Kilometers.inspectedVoxelColumn.continuousSurfaceHeightMeters,
+                expectedSlantedLocalElevationMeters
+            );
+            boundaryEngine.shutdown();
+            return false;
+        }
+
+        boundaryEngine.shutdown();
+        std::printf(
+            "[test-gpu] #120 40km local-domain visibility gate: 39km(hud=%.3fm) 40km(hud=%.3fm) 40001m(rawGpu=%.3fm->hud=%.3fm) 41km(rawGpu=%.3fm->hud=%.3fm, teleportBlocked=1) slanted39kmD3(dist=%.1fm hud=%.3fm)=PASS\n",
+            reportedElevationAt39Kilometers,
+            reportedElevationAt40Kilometers,
+            probeAt40001Meters.hitSurfaceHeightMeters,
+            reportedElevationAt40001Meters,
+            probeAt41Kilometers.hitSurfaceHeightMeters,
+            reportedElevationAt41Kilometers,
+            slantedDistanceMeters,
+            reportSlantedAt39Kilometers.inspectedVoxelColumn.continuousSurfaceHeightMeters
         );
     }
 
