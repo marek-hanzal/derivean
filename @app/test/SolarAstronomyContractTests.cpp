@@ -304,6 +304,72 @@ bool verifySolarAstronomyAndCoriolis79(const render::device::GraphicsDevice& gra
         }
     }
 
+    // 5. GPU low-nonzero-solar FP32 radiative cancellation regression (#109 review finding):
+    //    Old unshifted Psi(u) = 0.5*atan(u) + 0.25*ln((u-1)/(u+1)) suffered catastrophic FP32 cancellation
+    //    for tiny positive solar flux (u = T/T_eq >> 1), producing a 553 K drop vs exact zero solar.
+    //    Verify presentSolarConstant in {1e-5, 1e-3, 0.5} W/m^2 receives nonzero sunlit flux and matches
+    //    exact zero-solar cooling cell-by-cell within < 0.1 K across all 40,962 cells over 30 x 1-day jumps.
+    {
+        auto run30DayOrbitalGpu = [&](bool enableSolar, double presentSolarConstant,
+                                      std::vector<double>& outTemps, double& outMaxSolarFlux) -> bool {
+            engine::world::SimulationWorldState w = engine::world::createInitialSimulationWorld(42ULL);
+            w.planetConfiguration.astronomyConfiguration.enableSolarInsolation = enableSolar;
+            w.planetConfiguration.astronomyConfiguration.presentSolarConstantWattsPerSquareMeter = presentSolarConstant;
+            render::simulation::GpuSimulationEngine eng;
+            if (!eng.initialize(graphicsDevice, w)) {
+                return false;
+            }
+            for (int day = 0; day < 30; ++day) {
+                SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
+                eng.dispatchRadiativeTimeJump(cmd, w, 86400.0);
+                SDL_SubmitGPUCommandBuffer(cmd);
+                SDL_WaitForGPUIdle(graphicsDevice.deviceHandle());
+            }
+            const bool synced = eng.syncCurrentPlanetStateBlocking(w);
+            eng.shutdown();
+            if (!synced) {
+                return false;
+            }
+            outTemps = w.currentPlanetState.temperatureKelvin;
+            outMaxSolarFlux = 0.0;
+            for (double flux : w.currentPlanetState.incomingShortwaveFluxWattsPerSquareMeter) {
+                outMaxSolarFlux = std::max(outMaxSolarFlux, flux);
+            }
+            return true;
+        };
+
+        std::vector<double> zeroSolarTemps;
+        double zeroSolarMaxFlux = 0.0;
+        if (!run30DayOrbitalGpu(false, 0.0, zeroSolarTemps, zeroSolarMaxFlux)) {
+            return false;
+        }
+
+        constexpr double kLowSolarConstants[3] = {1.0e-5, 1.0e-3, 0.5};
+        for (double solarConst : kLowSolarConstants) {
+            std::vector<double> lowSolarTemps;
+            double maxFlux = 0.0;
+            if (!run30DayOrbitalGpu(true, solarConst, lowSolarTemps, maxFlux)) {
+                return false;
+            }
+            double maxAbsDiffK = 0.0;
+            for (std::size_t i = 0U; i < zeroSolarTemps.size(); ++i) {
+                maxAbsDiffK = std::max(maxAbsDiffK, std::abs(lowSolarTemps[i] - zeroSolarTemps[i]));
+            }
+            std::printf(
+                "[test-gpu] #109 GPU low-nonzero-solar (S0=%.1e W/m^2): maxSunlitFlux=%.3e W/m^2 max|dT_vs_zero|=%.5f K\n",
+                solarConst, maxFlux, maxAbsDiffK
+            );
+            if (!(maxFlux > 0.0) || !(maxAbsDiffK < 0.1)) {
+                std::fprintf(
+                    stderr,
+                    "[test-gpu] FAILED (#109 GPU low-nonzero-solar S0=%.1e): maxFlux=%.3e max|dT|=%.5f K (limit 0.1 K)\n",
+                    solarConst, maxFlux, maxAbsDiffK
+                );
+                return false;
+            }
+        }
+    }
+
     return true;
 }
 
