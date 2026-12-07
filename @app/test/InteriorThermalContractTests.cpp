@@ -2568,18 +2568,20 @@ bool verifyInteriorThermalEngineAndCrustGrowth93(const render::device::GraphicsD
             (std::abs(deferredAddedMass - immediateAddedMass) <= 1.0e-5) &&
             (std::abs(stage2ReplenishedFertileFraction - stage1ReplenishedFertileFraction) < 1.0e-12) &&
             (std::abs(stage2DepletedMeltMass - stage1DepletedMeltMass) < 1.0e-7) &&
-            (std::abs(stage2ReplenishedDepletedMeltMass - deferredAddedMass) <= 1.0e-5) &&
-            (std::abs(stage2ReplenishedDepletedMeltMass - expectedReplenishedMeltMass) <= 2.0e-6) &&
+            (std::abs(stage2ReplenishedDepletedMeltMass - deferredAddedMass) <= 1.0e-9) &&
+            (stage2ReplenishedDepletedMeltMass <= expectedReplenishedMeltMass + 1.0e-9) &&
+            (std::abs(stage2ReplenishedDepletedMeltMass - expectedReplenishedMeltMass) <= 1.0e-5) &&
             (stage3LidMeters > stage2LidMeters + 1.0e-3) &&
             (stage3AddedMass == 0.0) &&
             (partialIntermediateAddedMass > 0.25 * immediateAddedMass &&
              partialIntermediateAddedMass < 0.90 * immediateAddedMass) &&
             (std::abs(partialIntermediateReplenishedFraction - stage1ReplenishedFertileFraction) < 1.0e-12) &&
-            (std::abs(partialIntermediateReplenishedDepletedMass - partialIntermediateAddedMass) <= 1.0e-5) &&
+            (std::abs(partialIntermediateReplenishedDepletedMass - partialIntermediateAddedMass) <= 1.0e-9) &&
             (std::abs(partialFinalAddedMass - immediateAddedMass) <= 2.0e-5) &&
             (std::abs(partialFinalReplenishedFraction - stage1ReplenishedFertileFraction) < 1.0e-12) &&
-            (std::abs(partialFinalReplenishedDepletedMass - partialFinalAddedMass) <= 1.0e-5) &&
-            (std::abs(partialFinalReplenishedDepletedMass - expectedReplenishedMeltMass) <= 2.0e-6) &&
+            (std::abs(partialFinalReplenishedDepletedMass - partialFinalAddedMass) <= 1.0e-9) &&
+            (partialFinalReplenishedDepletedMass <= expectedReplenishedMeltMass + 1.0e-9) &&
+            (std::abs(partialFinalReplenishedDepletedMass - expectedReplenishedMeltMass) <= 1.0e-5) &&
             (stage3MassDrift < 1.0e-6) &&
             (stage3FelsicDrift < 1.0e-6) &&
             (partialFinalMassDrift < 1.0e-6) &&
@@ -2705,8 +2707,9 @@ bool verifyInteriorThermalEngineAndCrustGrowth93(const render::device::GraphicsD
             (std::abs(warmedEarlyTotalAddedMass - expectedWarmedReplenishedMeltMass) <= 1.0e-5) &&
             (std::abs(warmedEarlyReplenishedFraction - stage1ReplenishedFertileFraction) < 1.0e-12) &&
             (std::abs(warmedEarlyReplenishedDepletedMass - warmedDeferredReplenishedDepletedMass) < 1.0e-7) &&
-            (std::abs(warmedEarlyReplenishedDepletedMass - expectedWarmedReplenishedMeltMass) <= 2.0e-6) &&
-            (std::abs(warmedEarlyReplenishedDepletedMass - warmedEarlyTotalAddedMass) <= 1.0e-5) &&
+            (warmedEarlyReplenishedDepletedMass <= expectedWarmedReplenishedMeltMass + 1.0e-9) &&
+            (std::abs(warmedEarlyReplenishedDepletedMass - expectedWarmedReplenishedMeltMass) <= 1.0e-5) &&
+            (std::abs(warmedEarlyReplenishedDepletedMass - warmedEarlyTotalAddedMass) <= 1.0e-9) &&
             (warmedEarlyClosureLidMeters > warmedEarlyLidMeters + 1.0e-3) &&
             (warmedEarlyClosureAddedMass == 0.0) &&
             (warmedEarlyMassDrift < 1.0e-6) &&
@@ -2715,6 +2718,166 @@ bool verifyInteriorThermalEngineAndCrustGrowth93(const render::device::GraphicsD
             (warmedDeferredFelsicDrift < 1.0e-6) &&
             (warmedEarlyEnergyDrift < 1.0e-9);
 
+        // 12g. FP32 crust quantization & two-pool depletion closure (#95 review P2):
+        //      At existing crustMass = 1,000,000 kg/m^2 (FP32 ULP = 0.0625 kg/m^2, half-ULP = 0.03125 kg/m^2),
+        //      fixed temperature 1761.529750 K, convection disabled:
+        //      - Repeated pulses below half-ULP (0.020 kg/m^2) and above half-ULP (0.040 kg/m^2) must leave
+        //        crust, mantle source delta, and both melt-depletion pools strictly unchanged (0.0).
+        //      - Repeated pulses below 1.5*ULP (0.080 kg/m^2) and above 1.5*ULP (0.100 kg/m^2) must extract
+        //        exactly +0.0625 kg/m^2 on pulse 1 with exact closure across crust, mantle source, and pools,
+        //        and 0.0 on pulse 2 — verified for replenished pool, resident pool, and combined two-pool split.
+        constexpr double highCrustMassKilogramsPerSquareMeter = 1.0e6;
+        constexpr double highCrustUnitInLastPlace = 0.0625;
+        const double referenceBatchMeltFractionAtControlledTemp =
+            evaluateIndependentNearSolidusKatzFraction(controlledWarmingTemperatureKelvin);
+        const double referenceFullColumnEquilibriumMelt =
+            referenceBatchMeltFractionAtControlledTemp * initialSourceMass;
+
+        struct QuantizedPulseResult {
+            double totalCrustAdded = 0.0;
+            double totalSourceDeltaChange = 0.0;
+            double totalResidentDepletionDelta = 0.0;
+            double totalReplenishedDepletionDelta = 0.0;
+            double finalPulseAdded = 0.0;
+        };
+        auto runQuantizedPulseScenario = [&](double residentSupplyKilogramsPerSquareMeter,
+                                             double replenishedSupplyKilogramsPerSquareMeter,
+                                             int pulseCount,
+                                             QuantizedPulseResult& resultOut) -> bool {
+            engine::world::SimulationWorldState scenarioWorld = buildNearSolidusWorld(false);
+            scenarioWorld.planetConfiguration.interiorConfiguration.primaryCrustExtractionFraction =
+                defaultPrimaryExtractionFraction;
+            const auto& scenarioInterior = scenarioWorld.planetConfiguration.interiorConfiguration;
+            constexpr double initialQuantizedFelsicFraction = 0.25;
+            const double initialCrustDensity =
+                interior::computeCrustBulkDensityKilogramsPerCubicMeter(scenarioInterior, initialQuantizedFelsicFraction);
+            scenarioWorld.initialPlanetState.mantleTemperatureDeltaKelvin[reviewerCellIndex] =
+                controlledWarmingTemperatureKelvin - scenarioInterior.initialMantlePotentialTemperatureKelvin;
+            scenarioWorld.initialPlanetState.lowerMantleTemperatureDeltaKelvin[reviewerCellIndex] =
+                controlledWarmingTemperatureKelvin - scenarioInterior.initialMantlePotentialTemperatureKelvin;
+            scenarioWorld.initialPlanetState.crustThicknessMeters[reviewerCellIndex] = 5.0;
+            scenarioWorld.initialPlanetState.chemicalCrustThicknessMeters[reviewerCellIndex] =
+                highCrustMassKilogramsPerSquareMeter / initialCrustDensity;
+            scenarioWorld.initialPlanetState.crustFelsicFraction[reviewerCellIndex] = initialQuantizedFelsicFraction;
+            scenarioWorld.initialPlanetState.chemicalCrustMassKilogramsPerSquareMeter[reviewerCellIndex] =
+                highCrustMassKilogramsPerSquareMeter;
+            scenarioWorld.initialPlanetState.mantleSourceMassDeltaKilogramsPerSquareMeter[reviewerCellIndex] =
+                -highCrustMassKilogramsPerSquareMeter;
+            scenarioWorld.initialPlanetState.mantleFelsicMassDeltaKilogramsPerSquareMeter[reviewerCellIndex] =
+                -(highCrustMassKilogramsPerSquareMeter * initialQuantizedFelsicFraction);
+
+            const double replenishedFraction = (replenishedSupplyKilogramsPerSquareMeter > 0.0)
+                ? std::clamp(replenishedSupplyKilogramsPerSquareMeter / referenceFullColumnEquilibriumMelt, 0.0, 0.5)
+                : 0.0;
+            const double residentFraction = 1.0 - replenishedFraction;
+            const double residentPotential = residentFraction * referenceFullColumnEquilibriumMelt;
+            const double initialResidentDepletedMass = (residentSupplyKilogramsPerSquareMeter > 0.0)
+                ? std::max(0.0, residentPotential - residentSupplyKilogramsPerSquareMeter)
+                : (residentPotential + 1.0e6);
+            scenarioWorld.initialPlanetState.upperMantleReplenishedFertileFraction[reviewerCellIndex] =
+                replenishedFraction;
+            scenarioWorld.initialPlanetState.upperMantleDepletedMeltMassKilogramsPerSquareMeter[reviewerCellIndex] =
+                initialResidentDepletedMass;
+            scenarioWorld.initialPlanetState
+                .upperMantleReplenishedDepletedMeltMassKilogramsPerSquareMeter[reviewerCellIndex] = 0.0;
+            scenarioWorld.currentPlanetState = scenarioWorld.initialPlanetState;
+
+            double previousCrustMass = highCrustMassKilogramsPerSquareMeter;
+            resultOut = QuantizedPulseResult{};
+            for (int pulseIndex = 0; pulseIndex < pulseCount; ++pulseIndex) {
+                scenarioWorld.initialPlanetState = scenarioWorld.currentPlanetState;
+                scenarioWorld.initialPlanetState.mantleTemperatureDeltaKelvin[reviewerCellIndex] =
+                    controlledWarmingTemperatureKelvin - scenarioInterior.initialMantlePotentialTemperatureKelvin;
+                scenarioWorld.currentPlanetState = scenarioWorld.initialPlanetState;
+                if (!runNearSolidusSchedule({sixHoursSeconds}, scenarioWorld)) {
+                    return false;
+                }
+                const double currentCrustMass =
+                    scenarioWorld.currentPlanetState.chemicalCrustMassKilogramsPerSquareMeter[reviewerCellIndex];
+                resultOut.finalPulseAdded = currentCrustMass - previousCrustMass;
+                previousCrustMass = currentCrustMass;
+            }
+            resultOut.totalCrustAdded =
+                scenarioWorld.currentPlanetState.chemicalCrustMassKilogramsPerSquareMeter[reviewerCellIndex] -
+                highCrustMassKilogramsPerSquareMeter;
+            resultOut.totalSourceDeltaChange =
+                scenarioWorld.currentPlanetState.mantleSourceMassDeltaKilogramsPerSquareMeter[reviewerCellIndex] -
+                (-highCrustMassKilogramsPerSquareMeter);
+            resultOut.totalResidentDepletionDelta =
+                scenarioWorld.currentPlanetState
+                    .upperMantleDepletedMeltMassKilogramsPerSquareMeter[reviewerCellIndex] -
+                initialResidentDepletedMass;
+            resultOut.totalReplenishedDepletionDelta =
+                scenarioWorld.currentPlanetState
+                    .upperMantleReplenishedDepletedMeltMassKilogramsPerSquareMeter[reviewerCellIndex];
+            return true;
+        };
+
+        QuantizedPulseResult replenishedBelowHalfStep{};
+        QuantizedPulseResult replenishedAboveHalfStep{};
+        QuantizedPulseResult replenishedBelowOneAndHalfStep{};
+        QuantizedPulseResult replenishedAboveOneAndHalfStep{};
+        QuantizedPulseResult residentBelowHalfStep{};
+        QuantizedPulseResult residentAboveHalfStep{};
+        QuantizedPulseResult residentBelowOneAndHalfStep{};
+        QuantizedPulseResult residentAboveOneAndHalfStep{};
+        QuantizedPulseResult combinedTwoPoolResult{};
+        if (!runQuantizedPulseScenario(0.0, 0.020, 3, replenishedBelowHalfStep) ||
+            !runQuantizedPulseScenario(0.0, 0.040, 3, replenishedAboveHalfStep) ||
+            !runQuantizedPulseScenario(0.0, 0.080, 2, replenishedBelowOneAndHalfStep) ||
+            !runQuantizedPulseScenario(0.0, 0.100, 2, replenishedAboveOneAndHalfStep) ||
+            !runQuantizedPulseScenario(0.020, 0.0, 2, residentBelowHalfStep) ||
+            !runQuantizedPulseScenario(0.040, 0.0, 2, residentAboveHalfStep) ||
+            !runQuantizedPulseScenario(0.080, 0.0, 2, residentBelowOneAndHalfStep) ||
+            !runQuantizedPulseScenario(0.100, 0.0, 2, residentAboveOneAndHalfStep) ||
+            !runQuantizedPulseScenario(0.040, 0.040, 2, combinedTwoPoolResult)) {
+            return false;
+        }
+        auto checkExactClosure = [](const QuantizedPulseResult& result,
+                                    double expectedCrustAdded,
+                                    double residentSupplyBound,
+                                    double replenishedSupplyBound) -> bool {
+            return (std::abs(result.totalCrustAdded - expectedCrustAdded) < 1.0e-9) &&
+                   (std::abs(result.totalSourceDeltaChange + result.totalCrustAdded) < 1.0e-9) &&
+                   (std::abs((result.totalResidentDepletionDelta + result.totalReplenishedDepletionDelta) -
+                             result.totalCrustAdded) < 1.0e-6) &&
+                   (result.totalResidentDepletionDelta >= -1.0e-9) &&
+                   (result.totalReplenishedDepletionDelta >= -1.0e-9) &&
+                   (result.totalResidentDepletionDelta <= residentSupplyBound + 1.0e-6) &&
+                   (result.totalReplenishedDepletionDelta <= replenishedSupplyBound + 1.0e-6) &&
+                   (result.finalPulseAdded == 0.0);
+        };
+        const bool quantizedClosurePassed =
+            checkExactClosure(replenishedBelowHalfStep, 0.0, 0.0, 0.020) &&
+            checkExactClosure(replenishedAboveHalfStep, 0.0, 0.0, 0.040) &&
+            checkExactClosure(replenishedBelowOneAndHalfStep, highCrustUnitInLastPlace, 0.0, 0.080) &&
+            checkExactClosure(replenishedAboveOneAndHalfStep, highCrustUnitInLastPlace, 0.0, 0.100) &&
+            checkExactClosure(residentBelowHalfStep, 0.0, 0.020, 0.0) &&
+            checkExactClosure(residentAboveHalfStep, 0.0, 0.040, 0.0) &&
+            checkExactClosure(residentBelowOneAndHalfStep, highCrustUnitInLastPlace, 0.080, 0.0) &&
+            checkExactClosure(residentAboveOneAndHalfStep, highCrustUnitInLastPlace, 0.100, 0.0) &&
+            checkExactClosure(combinedTwoPoolResult, highCrustUnitInLastPlace, 0.040, 0.040) &&
+            (combinedTwoPoolResult.totalResidentDepletionDelta > 0.020) &&
+            (combinedTwoPoolResult.totalReplenishedDepletionDelta > 0.020);
+
+        std::printf(
+            "[test-gpu] #95 review P2 FP32 crust quantization (1e6 kg/m^2, ULP=0.0625): "
+            "rep[0.020=+%.6f(D=%.6f) 0.040=+%.6f(D=%.6f) 0.080=+%.6f(D=%.6f) 0.100=+%.6f(D=%.6f)] | "
+            "res[0.020=+%.6f(D=%.6f) 0.040=+%.6f(D=%.6f) 0.080=+%.6f(D=%.6f) 0.100=+%.6f(D=%.6f)] | "
+            "mix080=+%.6f(Dres=%.6f Drep=%.6f)\n",
+            replenishedBelowHalfStep.totalCrustAdded, replenishedBelowHalfStep.totalReplenishedDepletionDelta,
+            replenishedAboveHalfStep.totalCrustAdded, replenishedAboveHalfStep.totalReplenishedDepletionDelta,
+            replenishedBelowOneAndHalfStep.totalCrustAdded, replenishedBelowOneAndHalfStep.totalReplenishedDepletionDelta,
+            replenishedAboveOneAndHalfStep.totalCrustAdded, replenishedAboveOneAndHalfStep.totalReplenishedDepletionDelta,
+            residentBelowHalfStep.totalCrustAdded, residentBelowHalfStep.totalResidentDepletionDelta,
+            residentAboveHalfStep.totalCrustAdded, residentAboveHalfStep.totalResidentDepletionDelta,
+            residentBelowOneAndHalfStep.totalCrustAdded, residentBelowOneAndHalfStep.totalResidentDepletionDelta,
+            residentAboveOneAndHalfStep.totalCrustAdded, residentAboveOneAndHalfStep.totalResidentDepletionDelta,
+            combinedTwoPoolResult.totalCrustAdded,
+            combinedTwoPoolResult.totalResidentDepletionDelta,
+            combinedTwoPoolResult.totalReplenishedDepletionDelta
+        );
+
         const bool nearSolidusLimitPassed =
             sweepPassed &&
             stagnantMultiStepBounded &&
@@ -2722,6 +2885,7 @@ bool verifyInteriorThermalEngineAndCrustGrowth93(const render::device::GraphicsD
             convectiveReplenishmentPassed &&
             deferredExtractionClosurePassed &&
             postExtractionWarmingPathIndependentPassed &&
+            quantizedClosurePassed &&
             (maximumShawCompositionError < 1.0e-4) &&
             (maximumMassConservationDrift < 1.0e-6) &&
             (maximumFelsicConservationDrift < 1.0e-6);
@@ -2756,13 +2920,14 @@ bool verifyInteriorThermalEngineAndCrustGrowth93(const render::device::GraphicsD
         if (!nearSolidusLimitPassed) {
             std::fprintf(
                 stderr,
-                "[test-gpu] FAILED (#95 review P2 near-solidus melt limit: sweep=%s multi=%s warm=%s rbIso=%s deferred=%s warmPath=%s shaw=%.2e drift=%.2e/%.2e)\n",
+                "[test-gpu] FAILED (#95 review P2 near-solidus melt limit: sweep=%s multi=%s warm=%s rbIso=%s deferred=%s warmPath=%s quant=%s shaw=%.2e drift=%.2e/%.2e)\n",
                 sweepPassed ? "PASS" : "FAIL",
                 stagnantMultiStepBounded ? "PASS" : "FAIL",
                 newMeltingReplenishmentPassed ? "PASS" : "FAIL",
                 convectiveReplenishmentPassed ? "PASS" : "FAIL",
                 deferredExtractionClosurePassed ? "PASS" : "FAIL",
                 postExtractionWarmingPathIndependentPassed ? "PASS" : "FAIL",
+                quantizedClosurePassed ? "PASS" : "FAIL",
                 maximumShawCompositionError,
                 maximumMassConservationDrift,
                 maximumFelsicConservationDrift

@@ -1,6 +1,6 @@
 #pragma once
 // Cohesive Slice 4.1 + 4.2b + 4.3 deep interior mantle reservoir, 4-isotope radiogenic heating, 2-layer emergent Rayleigh-Benard
-// convection & Turing lateral inhibition, heat-pipe, continuous Stefan growth/erosion, 3-layer separation, Shaw (1970) & Katz et al. (2003) melt-capped batch melting, felsic conservation & Airy isostasy (1117 lines).
+// convection & Turing lateral inhibition, heat-pipe, continuous Stefan growth/erosion, 3-layer separation, Shaw (1970) & Katz et al. (2003) melt-capped batch melting, felsic conservation & Airy isostasy (1196 lines).
 // References: Rayleigh (1916); Malkus & Veronis (1958); Chandrasekhar (1961); Turing (1952); Solomatov (1995, 2000); Turcotte & Schubert (2014); Korenaga (2008); Dye (2012); Sleep (1990); Schubert et al. (2001); Moore & Webb (2013); Corless & Jeffrey (2002); Airy (1855); McKenzie & Bickle (1988); Katz et al. (2003); Shaw (1970); Taylor & McLennan (1985); Hawkesworth & Kemp (2006).
 #include "simulation/PhaseEquilibriumCommon.slang"
 
@@ -663,6 +663,72 @@ void scaleDownNonNegativeDoubleSingleGpu(
     }
 }
 
+// Fast-math-safe downward-quantized FP32 crust mass addition (#95).
+// Derives a single storable FP32 increment `actualAddedMassOut <= maximumExtractableMass` such that
+// `newCrustMassOut == oldCrustMass + actualAddedMassOut` is stored directly into FP32 crust mass
+// without fast-math `(a + b) - a -> b` folding and without round-to-nearest-even exceeding supply.
+void computeQuantizedCrustMassAdditionGpu(
+    float oldCrustMass,
+    float maximumExtractableMass,
+    out float newCrustMassOut,
+    out float actualAddedMassOut
+) {
+    newCrustMassOut = oldCrustMass;
+    actualAddedMassOut = 0.0;
+    if (maximumExtractableMass <= 0.0) {
+        return;
+    }
+    if (oldCrustMass <= 0.0) {
+        newCrustMassOut = maximumExtractableMass;
+        actualAddedMassOut = maximumExtractableMass;
+        return;
+    }
+    const uint oldCrustMassBits = asuint(oldCrustMass);
+    const int oldUnbiasedExponent = int((oldCrustMassBits >> 23u) & 255u) - 127;
+    const float oldUnitInLastPlace = asfloat(uint(max(oldUnbiasedExponent - 23 + 127, 1)) << 23u);
+    if (maximumExtractableMass < oldUnitInLastPlace) {
+        return;
+    }
+    const float nextPowerOfTwo = asfloat(uint(min(oldUnbiasedExponent + 1 + 127, 254)) << 23u);
+    const float headroomToNextBinade = nextPowerOfTwo - oldCrustMass;
+    if (maximumExtractableMass <= headroomToNextBinade) {
+        const float quantizedStepCount = floor(maximumExtractableMass / oldUnitInLastPlace);
+        const float quantizedAddedMass = quantizedStepCount * oldUnitInLastPlace;
+        if (quantizedAddedMass > 0.0) {
+            newCrustMassOut = oldCrustMass + quantizedAddedMass;
+            actualAddedMassOut = quantizedAddedMass;
+        }
+        return;
+    }
+    const float excessAboveNextPowerOfTwo = maximumExtractableMass - headroomToNextBinade;
+    const float nextUnitInLastPlace = 2.0 * oldUnitInLastPlace;
+    if (excessAboveNextPowerOfTwo <= oldCrustMass) {
+        const float excessStepCount = floor(excessAboveNextPowerOfTwo / nextUnitInLastPlace);
+        const float quantizedExcessMass = excessStepCount * nextUnitInLastPlace;
+        const float candidateAddedMass = headroomToNextBinade + quantizedExcessMass;
+        if (candidateAddedMass > 0.0 && candidateAddedMass <= maximumExtractableMass) {
+            newCrustMassOut = nextPowerOfTwo + quantizedExcessMass;
+            actualAddedMassOut = candidateAddedMass;
+        }
+        return;
+    }
+    const float rawSum = oldCrustMass + maximumExtractableMass;
+    const uint rawSumBits = asuint(rawSum);
+    const int sumUnbiasedExponent = int((rawSumBits >> 23u) & 255u) - 127;
+    const float sumUnitInLastPlace = asfloat(uint(max(sumUnbiasedExponent - 23 + 127, 1)) << 23u);
+    const float oldQuotient = floor(oldCrustMass / sumUnitInLastPlace) * sumUnitInLastPlace;
+    const float oldRemainder = max(0.0, oldCrustMass - oldQuotient);
+    const float extractQuotient = floor(maximumExtractableMass / sumUnitInLastPlace) * sumUnitInLastPlace;
+    const float extractRemainder = max(0.0, maximumExtractableMass - extractQuotient);
+    const float carryQuantum = ((oldRemainder + extractRemainder) >= sumUnitInLastPlace) ? sumUnitInLastPlace : 0.0;
+    const float quantizedSum = oldQuotient + extractQuotient + carryQuantum;
+    const float quantizedAddedMass = min(maximumExtractableMass, max(0.0, extractQuotient + (carryQuantum - oldRemainder)));
+    if (quantizedSum > oldCrustMass && quantizedAddedMass > 0.0) {
+        newCrustMassOut = quantizedSum;
+        actualAddedMassOut = quantizedAddedMass;
+    }
+}
+
 void advanceCrustalDifferentiationAndIsostasyGpu(
     float4 reservoirParams,
     float4 crustParams,
@@ -970,8 +1036,14 @@ void advanceCrustalDifferentiationAndIsostasyGpu(
                 }
                 if (extractedMass > 0.0) {
                     const float oldCrustMass = crustMass;
-                    const float newCrustMass = oldCrustMass + extractedMass;
-                    const float actualAddedMass = max(0.0, newCrustMass - oldCrustMass);
+                    float newCrustMass = oldCrustMass;
+                    float actualAddedMass = 0.0;
+                    computeQuantizedCrustMassAdditionGpu(
+                        oldCrustMass,
+                        extractedMass,
+                        newCrustMass,
+                        actualAddedMass
+                    );
                     if (actualAddedMass > 0.0) {
                         const float scaledFelsicMass = extractedFelsicMass * (actualAddedMass / extractedMass);
                         const float actualMinFelsic = max(0.0, actualAddedMass - availableMantleUltramaficMass);
@@ -994,12 +1066,11 @@ void advanceCrustalDifferentiationAndIsostasyGpu(
                         felsicFrac = newFelsicFrac;
                         mantleSourceMassDelta -= actualAddedMass;
                         mantleFelsicMassDelta -= recordedFelsicDelta;
-                        // Record exact cumulative melt depletion per pool while preserving retained replenished
-                        // rock fraction phi_replenished so subsequent warming extracts the exact remaining
-                        // equilibrium melt potential (#95):
+                        // Record exact cumulative melt depletion per pool from the single stored FP32 crust
+                        // mass increment while keeping each pool strictly within its equilibrium supply (#95):
                         //   D_resident'' = D_resident' + residentAddedMass
                         //   D_replenished'' = D_replenished' + replenishedAddedMass
-                        //   phi_replenished'' = phi_replenished'
+                        //   residentAddedMass + replenishedAddedMass == actualAddedMass
                         float residentAddedMass = 0.0;
                         float replenishedAddedMass = 0.0;
                         if (residentEquilibriumMeltMass <= 0.0) {
@@ -1009,8 +1080,16 @@ void advanceCrustalDifferentiationAndIsostasyGpu(
                         } else if (combinedEquilibriumMeltMass > 0.0) {
                             const float replenishedShare =
                                 replenishedEquilibriumMeltMass / combinedEquilibriumMeltMass;
-                            replenishedAddedMass = actualAddedMass * replenishedShare;
-                            residentAddedMass = actualAddedMass - replenishedAddedMass;
+                            const float minimumReplenishedAddedMass =
+                                max(0.0, actualAddedMass - residentEquilibriumMeltMass);
+                            const float maximumReplenishedAddedMass =
+                                min(actualAddedMass, replenishedEquilibriumMeltMass);
+                            replenishedAddedMass = clamp(
+                                actualAddedMass * replenishedShare,
+                                minimumReplenishedAddedMass,
+                                maximumReplenishedAddedMass
+                            );
+                            residentAddedMass = max(0.0, actualAddedMass - replenishedAddedMass);
                         } else {
                             residentAddedMass = actualAddedMass;
                         }
