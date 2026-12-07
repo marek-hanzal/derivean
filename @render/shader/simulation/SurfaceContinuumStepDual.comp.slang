@@ -74,7 +74,6 @@ void csMain(
         (localEast >= 1u && localEast <= 14u && localNorth >= 1u && localNorth <= 14u);
 
     const float spacingMeters = uniforms.domainSpacingsMeters[domainIndex];
-    const float referenceDepthMeters = uniforms.domainReferenceDepthsMeters[domainIndex];
     const float stepSeconds = uniforms.domainStepDeltaSeconds[domainIndex];
     const float inverseSpacing = 1.0 / spacingMeters;
 
@@ -104,8 +103,8 @@ void csMain(
             westNeighbor,
             northNeighbor,
             southNeighbor,
+            spacingMeters,
             inverseSpacing,
-            referenceDepthMeters,
             stepSeconds,
             uniforms.physicsParameters.x,
             uniforms.physicsParameters.y,
@@ -148,8 +147,8 @@ void csMain(
         secondWestNeighbor,
         secondNorthNeighbor,
         secondSouthNeighbor,
+        spacingMeters,
         inverseSpacing,
-        referenceDepthMeters,
         stepSeconds,
         uniforms.physicsParameters.x,
         uniforms.physicsParameters.y,

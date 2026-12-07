@@ -1,5 +1,6 @@
-// Cohesive Audusse (2004) hydrostatic reconstruction, LeVeque (2002) Rusanov flux, Coriolis rotation,
-// Savage-Hutter (1989) Coulomb friction, and 48-bit enthalpy cell update shared by single and dual-substep shaders (254 lines, #130).
+// Cohesive Audusse et al. (2004) hydrostatic reconstruction with positivity-preserving flux limiting (#131),
+// LeVeque (2002) Rusanov flux, Coriolis rotation, Savage-Hutter (1989) Coulomb friction, and 48-bit enthalpy
+// cell update shared by single and dual-substep shaders (306 lines, #130, #131).
 #include "simulation/PhaseEquilibriumCommon.slang"
 
 struct SurfaceCellState {
@@ -23,6 +24,13 @@ struct CompactStencilCell {
 
 static const uint kDomainDimension = 512u;
 static const uint kCellsPerDomain = 512u * 512u;
+// Division-only depth floor for velocity and basal-drag denominators; never applied to authoritative fluid depth (#131).
+static const float kVelocityDivisionDepthFloorMeters = 1.0e-3;
+// Dry-cell cutoff below which fluid mass is zero for specific-enthalpy division and momentum retention (#131).
+static const float kDryDepthThresholdMeters = 1.0e-12;
+// Symmetric per-face donor capacity share (4 * 0.2499 = 0.9996 < 1) guaranteeing FP32-safe non-negative depth
+// across all 4 cardinal faces while remaining inactive below CFL 0.4998 (Audusse et al. 2004 §2-3, #131).
+static const float kMaximumFaceOutflowFraction = 0.2499;
 
 uint computeCellFlatIndex(uint domainIndex, uint eastIndex, uint northIndex) {
     return domainIndex * kCellsPerDomain + northIndex * kDomainDimension + eastIndex;
@@ -57,22 +65,24 @@ CompactStencilCell makeReflectiveBoundaryGhost(CompactStencilCell interiorCell, 
     return ghostCell;
 }
 
-// Well-balanced Audusse et al. (2004) hydrostatic reconstruction + LeVeque (2002) Rusanov flux.
+// Well-balanced Audusse et al. (2004, §2-3) hydrostatic reconstruction + LeVeque (2002) Rusanov flux with
+// shared symmetric positivity-preserving outflow limiting (#131).
 // Calling this identically from both sides guarantees bit-exact antisymmetric mass and enthalpy exchange.
 float4 computeInterfaceFlux(
     CompactStencilCell leftCell,
     CompactStencilCell rightCell,
     bool interfaceAlongEast,
     float gravity,
+    float maximumFaceOutflowPerDepth,
     out float leftPressureOut,
     out float rightPressureOut
 ) {
     const float halfGravity = 0.5 * gravity;
-    const float leftDepth = max(leftCell.kinematicsAndEnthalpy.x, 1.0e-3);
-    const float rightDepth = max(rightCell.kinematicsAndEnthalpy.x, 1.0e-3);
+    const float leftDepth = max(leftCell.kinematicsAndEnthalpy.x, 0.0);
+    const float rightDepth = max(rightCell.kinematicsAndEnthalpy.x, 0.0);
     const float leftMobileDepth = leftDepth * computeMobileLiquidFraction(leftCell.thermodynamicsAndBedrock.x);
     const float rightMobileDepth = rightDepth * computeMobileLiquidFraction(rightCell.thermodynamicsAndBedrock.x);
-    if (leftMobileDepth <= 0.0 && rightMobileDepth <= 0.0) {
+    if (leftMobileDepth <= kDryDepthThresholdMeters && rightMobileDepth <= kDryDepthThresholdMeters) {
         leftPressureOut = 0.0;
         rightPressureOut = 0.0;
         return float4(0.0, 0.0, 0.0, 0.0);
@@ -85,14 +95,18 @@ float4 computeInterfaceFlux(
     const float leftReconstructedDepth = max(0.0, leftMobileDepth + leftEffectiveBedrock - interfaceBedrock);
     const float rightReconstructedDepth = max(0.0, rightMobileDepth + rightEffectiveBedrock - interfaceBedrock);
 
+    const float leftInverseVelocityDepth =
+        (leftDepth > kDryDepthThresholdMeters) ? (1.0 / max(leftDepth, kVelocityDivisionDepthFloorMeters)) : 0.0;
+    const float rightInverseVelocityDepth =
+        (rightDepth > kDryDepthThresholdMeters) ? (1.0 / max(rightDepth, kVelocityDivisionDepthFloorMeters)) : 0.0;
     const float leftVelocityNormal =
-        (interfaceAlongEast ? leftCell.kinematicsAndEnthalpy.y : leftCell.kinematicsAndEnthalpy.z) / leftDepth;
+        (interfaceAlongEast ? leftCell.kinematicsAndEnthalpy.y : leftCell.kinematicsAndEnthalpy.z) * leftInverseVelocityDepth;
     const float rightVelocityNormal =
-        (interfaceAlongEast ? rightCell.kinematicsAndEnthalpy.y : rightCell.kinematicsAndEnthalpy.z) / rightDepth;
+        (interfaceAlongEast ? rightCell.kinematicsAndEnthalpy.y : rightCell.kinematicsAndEnthalpy.z) * rightInverseVelocityDepth;
     const float leftVelocityTangent =
-        (interfaceAlongEast ? leftCell.kinematicsAndEnthalpy.z : leftCell.kinematicsAndEnthalpy.y) / leftDepth;
+        (interfaceAlongEast ? leftCell.kinematicsAndEnthalpy.z : leftCell.kinematicsAndEnthalpy.y) * leftInverseVelocityDepth;
     const float rightVelocityTangent =
-        (interfaceAlongEast ? rightCell.kinematicsAndEnthalpy.z : rightCell.kinematicsAndEnthalpy.y) / rightDepth;
+        (interfaceAlongEast ? rightCell.kinematicsAndEnthalpy.z : rightCell.kinematicsAndEnthalpy.y) * rightInverseVelocityDepth;
 
     const float waveSpeed = max(
         abs(leftVelocityNormal) + sqrt(gravity * leftReconstructedDepth),
@@ -101,22 +115,41 @@ float4 computeInterfaceFlux(
 
     const float leftFlux = leftReconstructedDepth * leftVelocityNormal;
     const float rightFlux = rightReconstructedDepth * rightVelocityNormal;
-    const float depthFlux = 0.5 * (leftFlux + rightFlux) - 0.5 * waveSpeed * (rightReconstructedDepth - leftReconstructedDepth);
+    const float rawDepthFlux =
+        0.5 * (leftFlux + rightFlux) - 0.5 * waveSpeed * (rightReconstructedDepth - leftReconstructedDepth);
 
-    const bool flowPositive = (depthFlux >= 0.0);
-    const float upwindSpecificEnthalpy = flowPositive
-        ? ((leftCell.kinematicsAndEnthalpy.w + leftCell.thermodynamicsAndBedrock.z) / leftDepth)
-        : ((rightCell.kinematicsAndEnthalpy.w + rightCell.thermodynamicsAndBedrock.z) / rightDepth);
-    const float enthalpyFlux = depthFlux * upwindSpecificEnthalpy;
+    const bool flowPositive = (rawDepthFlux >= 0.0);
+    const float donorDepth = flowPositive ? leftDepth : rightDepth;
+    const float donorMobileDepth =
+        (donorDepth > kDryDepthThresholdMeters) ? (flowPositive ? leftMobileDepth : rightMobileDepth) : 0.0;
+    const float absoluteRawDepthFlux = abs(rawDepthFlux);
+    float limitedDepthFlux = rawDepthFlux;
+    float fluxLimitScale = 1.0;
+    if (maximumFaceOutflowPerDepth > 0.0 && absoluteRawDepthFlux > 0.0) {
+        const float maximumOutflowFlux = donorMobileDepth * maximumFaceOutflowPerDepth;
+        if (absoluteRawDepthFlux > maximumOutflowFlux) {
+            fluxLimitScale = maximumOutflowFlux / absoluteRawDepthFlux;
+            limitedDepthFlux = flowPositive ? maximumOutflowFlux : -maximumOutflowFlux;
+        }
+    }
+
+    const float donorEnthalpy = flowPositive
+        ? (leftCell.kinematicsAndEnthalpy.w + leftCell.thermodynamicsAndBedrock.z)
+        : (rightCell.kinematicsAndEnthalpy.w + rightCell.thermodynamicsAndBedrock.z);
+    const float upwindSpecificEnthalpy =
+        (donorDepth > kDryDepthThresholdMeters) ? (donorEnthalpy / donorDepth) : 0.0;
+    const float enthalpyFlux = limitedDepthFlux * upwindSpecificEnthalpy;
 
     leftPressureOut = halfGravity * leftReconstructedDepth * leftReconstructedDepth;
     rightPressureOut = halfGravity * rightReconstructedDepth * rightReconstructedDepth;
-    const float normalMomentumFlux =
-        0.5 * (leftFlux * leftVelocityNormal + leftPressureOut + rightFlux * rightVelocityNormal + rightPressureOut) -
+    const float hydrostaticPressureFlux = 0.5 * (leftPressureOut + rightPressureOut);
+    const float dynamicNormalMomentumFlux =
+        0.5 * (leftFlux * leftVelocityNormal + rightFlux * rightVelocityNormal) -
         0.5 * waveSpeed * (rightFlux - leftFlux);
-    const float tangentMomentumFlux = depthFlux * (flowPositive ? leftVelocityTangent : rightVelocityTangent);
+    const float normalMomentumFlux = hydrostaticPressureFlux + fluxLimitScale * dynamicNormalMomentumFlux;
+    const float tangentMomentumFlux = limitedDepthFlux * (flowPositive ? leftVelocityTangent : rightVelocityTangent);
 
-    return float4(depthFlux, normalMomentumFlux, tangentMomentumFlux, enthalpyFlux);
+    return float4(limitedDepthFlux, normalMomentumFlux, tangentMomentumFlux, enthalpyFlux);
 }
 
 SurfaceCellState advanceSurfaceCellSubstep(
@@ -126,8 +159,8 @@ SurfaceCellState advanceSurfaceCellSubstep(
     CompactStencilCell westNeighbor,
     CompactStencilCell northNeighbor,
     CompactStencilCell southNeighbor,
+    float spacingMeters,
     float inverseSpacing,
-    float referenceDepthMeters,
     float stepSeconds,
     float gravity,
     float minimumTurbulentDragCoefficient,
@@ -138,15 +171,26 @@ SurfaceCellState advanceSurfaceCellSubstep(
     const uint thermodynamicMaterialIndex =
         resolveStoredThermodynamicMaterialIndex(centerState.precisionAndThermodynamics.z, currentMaterialIndex, materialTable);
     const GpuMaterialParameters material = materialTable[thermodynamicMaterialIndex];
+    const float centerDepth = max(centerState.depthMomentumTemperature.x, 0.0);
+    const float maximumFaceOutflowPerDepth =
+        (stepSeconds > 0.0) ? (kMaximumFaceOutflowFraction * spacingMeters / stepSeconds) : 0.0;
 
     float eastLeftPressure, eastRightPressure;
     float westLeftPressure, westRightPressure;
     float northLeftPressure, northRightPressure;
     float southLeftPressure, southRightPressure;
-    const float4 fluxEast = computeInterfaceFlux(centerStencil, eastNeighbor, true, gravity, eastLeftPressure, eastRightPressure);
-    const float4 fluxWest = computeInterfaceFlux(westNeighbor, centerStencil, true, gravity, westLeftPressure, westRightPressure);
-    const float4 fluxNorth = computeInterfaceFlux(centerStencil, northNeighbor, false, gravity, northLeftPressure, northRightPressure);
-    const float4 fluxSouth = computeInterfaceFlux(southNeighbor, centerStencil, false, gravity, southLeftPressure, southRightPressure);
+    const float4 fluxEast = computeInterfaceFlux(
+        centerStencil, eastNeighbor, true, gravity, maximumFaceOutflowPerDepth, eastLeftPressure, eastRightPressure
+    );
+    const float4 fluxWest = computeInterfaceFlux(
+        westNeighbor, centerStencil, true, gravity, maximumFaceOutflowPerDepth, westLeftPressure, westRightPressure
+    );
+    const float4 fluxNorth = computeInterfaceFlux(
+        centerStencil, northNeighbor, false, gravity, maximumFaceOutflowPerDepth, northLeftPressure, northRightPressure
+    );
+    const float4 fluxSouth = computeInterfaceFlux(
+        southNeighbor, centerStencil, false, gravity, maximumFaceOutflowPerDepth, southLeftPressure, southRightPressure
+    );
 
     const float depthRate = ((fluxWest.x - fluxEast.x) + (fluxSouth.x - fluxNorth.x)) * inverseSpacing;
     const float momentumEastRate =
@@ -155,49 +199,56 @@ SurfaceCellState advanceSurfaceCellSubstep(
         ((fluxWest.z - fluxEast.z) + ((fluxSouth.y - southRightPressure) - (fluxNorth.y - northLeftPressure))) * inverseSpacing;
     const float enthalpyRate = ((fluxWest.w - fluxEast.w) + (fluxSouth.w - fluxNorth.w)) * inverseSpacing;
 
-    const float minimumDepth = max(1.0e-3, referenceDepthMeters * 0.15);
-    const float updatedDepth = max(minimumDepth, centerState.depthMomentumTemperature.x + stepSeconds * depthRate);
+    // Shared symmetric outflow limiting guarantees centerDepth + stepSeconds * depthRate >= 0;
+    // max(0.0, ...) guards only against signed -0.0 without injecting fluid mass (Audusse et al. 2004 §2-3, #131).
+    const float updatedDepth = max(0.0, centerDepth + stepSeconds * depthRate);
     float conservedEnthalpyHigh = centerState.enthalpyAndRates.x;
     float conservedEnthalpyLow = centerState.precisionAndThermodynamics.x;
     addDoubleSingleFastMathSafe(conservedEnthalpyHigh, conservedEnthalpyLow, stepSeconds * enthalpyRate);
-    const float rawSpecificEnthalpy = (conservedEnthalpyHigh + conservedEnthalpyLow) / updatedDepth;
-    const float minimumSpecificEnthalpy = computeMinimumSpecificEnthalpyEquivalentKelvin(material);
-    const float maximumSpecificEnthalpy = computeMaximumSpecificEnthalpyEquivalentKelvin(material);
-    const float clampedSpecificEnthalpy = clamp(
-        rawSpecificEnthalpy,
-        minimumSpecificEnthalpy,
-        maximumSpecificEnthalpy
-    );
-    if (clampedSpecificEnthalpy != rawSpecificEnthalpy) {
-        conservedEnthalpyHigh = updatedDepth * clampedSpecificEnthalpy;
+
+    float updatedTemperature = centerState.depthMomentumTemperature.w;
+    float updatedSolidFraction = centerState.enthalpyAndRates.w;
+    uint updatedMaterialIndex = currentMaterialIndex;
+    bool isRheologicallyLocked = (updatedSolidFraction >= kRheologicalLockupSolidFraction);
+    if (updatedDepth > kDryDepthThresholdMeters) {
+        const float rawSpecificEnthalpy = (conservedEnthalpyHigh + conservedEnthalpyLow) / updatedDepth;
+        const float minimumSpecificEnthalpy = computeMinimumSpecificEnthalpyEquivalentKelvin(material);
+        const float maximumSpecificEnthalpy = computeMaximumSpecificEnthalpyEquivalentKelvin(material);
+        const float clampedSpecificEnthalpy = clamp(
+            rawSpecificEnthalpy,
+            minimumSpecificEnthalpy,
+            maximumSpecificEnthalpy
+        );
+        if (clampedSpecificEnthalpy != rawSpecificEnthalpy) {
+            conservedEnthalpyHigh = updatedDepth * clampedSpecificEnthalpy;
+            conservedEnthalpyLow = 0.0;
+        }
+
+        // Mandatory Equilibration pass: derive true temperature, solidFraction, and material phase from conserved enthalpy.
+        equilibratePhaseFromEnthalpy(
+            clampedSpecificEnthalpy,
+            material,
+            thermodynamicMaterialIndex,
+            updatedTemperature,
+            updatedSolidFraction,
+            updatedMaterialIndex,
+            isRheologicallyLocked
+        );
+        updatedMaterialIndex = preserveDifferentiatedSolidMaterialIndex(
+            currentMaterialIndex,
+            centerState.enthalpyAndRates.w,
+            updatedMaterialIndex,
+            isRheologicallyLocked
+        );
+    } else if (updatedDepth <= 0.0) {
+        conservedEnthalpyHigh = 0.0;
         conservedEnthalpyLow = 0.0;
     }
-
-    // Mandatory Equilibration pass: derive true temperature, solidFraction, and material phase from conserved enthalpy.
-    float updatedTemperature = clampedSpecificEnthalpy;
-    float updatedSolidFraction = 0.0;
-    uint updatedMaterialIndex = currentMaterialIndex;
-    bool isRheologicallyLocked = false;
-    equilibratePhaseFromEnthalpy(
-        clampedSpecificEnthalpy,
-        material,
-        thermodynamicMaterialIndex,
-        updatedTemperature,
-        updatedSolidFraction,
-        updatedMaterialIndex,
-        isRheologicallyLocked
-    );
-    updatedMaterialIndex = preserveDifferentiatedSolidMaterialIndex(
-        currentMaterialIndex,
-        centerState.enthalpyAndRates.w,
-        updatedMaterialIndex,
-        isRheologicallyLocked
-    );
     const float temperatureRate = (updatedTemperature - centerState.depthMomentumTemperature.w) / max(stepSeconds, 1.0e-5);
 
     float updatedMomentumEast = 0.0;
     float updatedMomentumNorth = 0.0;
-    if (!isRheologicallyLocked) {
+    if (!isRheologicallyLocked && updatedDepth > kDryDepthThresholdMeters) {
         updatedMomentumEast = centerState.depthMomentumTemperature.y + stepSeconds * momentumEastRate;
         updatedMomentumNorth = centerState.depthMomentumTemperature.z + stepSeconds * momentumNorthRate;
 
@@ -214,11 +265,12 @@ SurfaceCellState advanceSurfaceCellSubstep(
 
         const float viscosity = evaluateSuspensionViscosityPascalSeconds(material, updatedTemperature, updatedSolidFraction);
         const float kinematicViscosity = viscosity * material.densityAndThermodynamics.y;
-        const float inverseDepth = 1.0 / updatedDepth;
-        const float flowSpeed = sqrt(updatedMomentumEast * updatedMomentumEast + updatedMomentumNorth * updatedMomentumNorth) * inverseDepth;
+        const float inverseDragDepth = 1.0 / max(updatedDepth, kVelocityDivisionDepthFloorMeters);
+        const float flowSpeed =
+            sqrt(updatedMomentumEast * updatedMomentumEast + updatedMomentumNorth * updatedMomentumNorth) * inverseDragDepth;
         const float dragCoefficient = max(minimumTurbulentDragCoefficient, material.dragAndTemperatureBounds.x);
-        const float molecularDrag = 3.0 * kinematicViscosity * inverseDepth * inverseDepth;
-        const float turbulentDrag = dragCoefficient * flowSpeed * inverseDepth;
+        const float molecularDrag = 3.0 * kinematicViscosity * inverseDragDepth * inverseDragDepth;
+        const float turbulentDrag = dragCoefficient * flowSpeed * inverseDragDepth;
         const float dampingScale = 1.0 / (1.0 + stepSeconds * (molecularDrag + turbulentDrag));
 
         updatedMomentumEast *= dampingScale;
