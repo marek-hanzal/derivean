@@ -1,4 +1,4 @@
-// Planetary astronomy maps split-clock epochs and intervals to the common Sun geometry for the sky, Coriolis and GPU heating (474 lines).
+// Planetary astronomy maps split-clock epochs and intervals to the common Sun geometry for the sky, Coriolis and GPU heating (477 lines).
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
 
 #include "astronomy/fn/DoubleDoubleAstronomyMath.hpp"
@@ -88,8 +88,9 @@ PlanetaryAstronomyState evaluatePlanetaryAstronomy(
     const double clampedOrbitalPeriodSeconds = std::max(configuration.orbitalPeriodSeconds, 1.0);
     const double orbitalAngularRate = kTwoPi / clampedOrbitalPeriodSeconds;
     state.siderealDaySeconds = kTwoPi / std::max(state.spinAngularVelocityRadiansPerSecond, 1.0e-12);
-    const double synodicRate = std::max(state.spinAngularVelocityRadiansPerSecond - orbitalAngularRate, 1.0e-12);
-    state.solarDaySeconds = kTwoPi / synodicRate;
+    const double synodicAngularSpeedRadiansPerSecond =
+        std::max(std::abs(state.spinAngularVelocityRadiansPerSecond - orbitalAngularRate), 1.0e-12);
+    state.solarDaySeconds = kTwoPi / synodicAngularSpeedRadiansPerSecond;
 
     const DoubleDoubleValue orbitRevolutionsDoubleDouble =
         divideDoubleDouble(elapsedSecondsDoubleDouble, makeDoubleDouble(clampedOrbitalPeriodSeconds));
@@ -214,14 +215,16 @@ SolarIntervalArcParameters computeSolarIntervalArcParameters(
         deltaOrbitalLongitudeDoubleDouble,
         makeDoubleDoubleFromSum(endRightAscensionReductionRadians, -startRightAscensionReductionRadians)
     );
-    const DoubleDoubleValue totalDeltaHourAngleDoubleDouble =
-        maxDoubleDouble(subtractDoubleDouble(spinAngleDeltaDoubleDouble, deltaRightAscensionDoubleDouble), zero);
-    const double totalDeltaHourAngleRadians = toDoubleValue(totalDeltaHourAngleDoubleDouble);
+    const DoubleDoubleValue signedDeltaHourAngle =
+        subtractDoubleDouble(spinAngleDeltaDoubleDouble, deltaRightAscensionDoubleDouble);
+    const DoubleDoubleValue hourAngleTravel = compareDoubleDouble(signedDeltaHourAngle, zero) < 0
+        ? negateDoubleDouble(signedDeltaHourAngle)
+        : signedDeltaHourAngle;
 
     double fullSolarDayCount =
-        std::floor(toDoubleValue(divideDoubleDouble(totalDeltaHourAngleDoubleDouble, kTwoPiDoubleDouble)));
+        std::floor(toDoubleValue(divideDoubleDouble(hourAngleTravel, kTwoPiDoubleDouble)));
     DoubleDoubleValue remainderDeltaHourAngleDoubleDouble = subtractDoubleDouble(
-        totalDeltaHourAngleDoubleDouble,
+        hourAngleTravel,
         multiplyDoubleDouble(makeDoubleDouble(fullSolarDayCount), kTwoPiDoubleDouble)
     );
     if (remainderDeltaHourAngleDoubleDouble.highPart < 0.0 && fullSolarDayCount > 0.0) {
@@ -243,7 +246,7 @@ SolarIntervalArcParameters computeSolarIntervalArcParameters(
     arcParameters.startSubsolarWestRadians = startState.wrappedSubsolarWestAngleRadians;
     arcParameters.fullSolarDayCount = fullSolarDayCount;
     arcParameters.remainderDeltaHourAngleRadians = remainderDeltaHourAngleRadians;
-    arcParameters.totalDeltaHourAngleRadians = totalDeltaHourAngleRadians;
+    arcParameters.totalDeltaHourAngleRadians = toDoubleValue(signedDeltaHourAngle);
     return arcParameters;
 }
 

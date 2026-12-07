@@ -15,7 +15,8 @@ struct RadiativeJumpUniforms {
     // xyz = ECEF sunDirectionUnit (midpoint), w = mid-interval solarConstant [W/m^2].
     glm::vec4 sunDirectionAndSolarConstant{1.0f, 0.0f, 0.0f, 0.0f};
     // Continuous phase-aware sunlit arc parameters (#80):
-    // x = wrappedStartSubsolarWestRadians (-pi, pi], y = fullSolarDayCount, z = remainderDeltaHourAngleRadians [0, 2pi), w = totalDeltaHourAngleRadians.
+    // x = start subsolar west angle (-pi, pi], y = full day count,
+    // z = remainder magnitude [0, 2pi), w = signed total hour-angle change.
     glm::vec4 solarArcPhaseParameters{0.0f, 0.0f, 0.0f, 0.0f};
     // Evolving orbital declination geometry across [t0, t0 + dt] (#79):
     // x = wrappedStartOrbitalLongitudeRadians (-pi, pi], y = deltaOrbitalLongitudeRadians, z = sineAxialObliquity, w = midpointSineDeclination.
