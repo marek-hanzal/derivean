@@ -19,6 +19,13 @@ inline constexpr float kPlayerCapsuleRadiusMeters = 0.32f;
 inline constexpr float kPlayerDefaultFovRadians = 1.082104f; // 62 deg
 inline constexpr float kPlayerZoomFovRadians = 0.279253f;    // 16 deg
 
+// Minimum feet elevation [m] (above reference sphere planetRadiusMeters) strictly above all possible planetary
+// terrain relief + local floor/cliff clearance, above which leaving verified collision patch coverage is provably safe (#120).
+float computeSafeUnprobedFlightFeetElevationMeters(
+    const world::SimulationWorldState& worldState,
+    float localGroundElevationMeters
+) noexcept;
+
 // Advances physical player Walk (gravity, jump, step-up, cliff capsule collision, fluid drag/drift)
 // or Fly (3D look-vector flight, altitude-scaled Ctrl turbo boost, floor collision) and smooth Z zoom (#110).
 void stepPlayerLocomotion(

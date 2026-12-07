@@ -1,4 +1,4 @@
-// Cohesive GPU-driven SCVT globe (N=2 3D sphere + 3-strip 2:1 flat map), 4-cascade curved-horizon CSM shadow pass, adaptive N=48 near-collar + 3-tier watertight 1:1 Delaunay surface-to-space horizon sphere, live seam patch, and indirect frustum-culled surface renderer (919 lines).
+// Cohesive GPU-driven SCVT globe (N=2 3D sphere + 3-strip 2:1 flat map), 4-cascade curved-horizon CSM shadow pass, adaptive N=48 near-collar + 3-tier watertight 1:1 Delaunay surface-to-space horizon sphere, live seam patch, and indirect frustum-culled surface renderer (933 lines).
 #include "world/service/WorldRenderer.hpp"
 
 #include "globe/fn/RaycastPlanetGlobe.hpp"
@@ -389,7 +389,9 @@ void WorldRenderer::drawWorld(
     const float cameraAltitudeMeters = std::max(0.0f, cameraPositionMeters.y);
     const std::uint32_t targetHorizonTier =
         (cameraAltitudeMeters > 400000.0f) ? 2U : ((cameraAltitudeMeters > 60000.0f) ? 1U : 0U);
-    const bool drawLocalSurfaceDomains = (cameraAltitudeMeters <= 40000.0f);
+    const float localDomainsMaxAltitudeMeters =
+        static_cast<float>(engine::gpu::gpuSurfaceLocalDomainsMaxAltitudeMeters);
+    const bool drawLocalSurfaceDomains = (cameraAltitudeMeters <= localDomainsMaxAltitudeMeters);
 
     // GPU-driven frustum + back-face + exposed-riser culling pass before the surface render pass.
     if (!isOrbitalGlobe && surfaceEmitQuadsPipeline_ != nullptr) {
@@ -720,7 +722,7 @@ void WorldRenderer::drawWorld(
     };
 
     const SkyLightingState skyLight = evaluateSkyLighting(shadingDirectionUnit);
-    const float spaceBlendT = std::clamp((cameraAltitudeMeters - 40000.0f) / 80000.0f, 0.0f, 1.0f);
+    const float spaceBlendT = std::clamp((cameraAltitudeMeters - localDomainsMaxAltitudeMeters) / 80000.0f, 0.0f, 1.0f);
     const float spaceBlendSmooth = spaceBlendT * spaceBlendT * (3.0f - 2.0f * spaceBlendT);
     const float atmosphericWeight = isOrbitalGlobe ? 0.0f : (1.0f - spaceBlendSmooth);
 
@@ -839,7 +841,8 @@ void WorldRenderer::drawWorld(
         // Render the 1:1 authoritative dual Delaunay planet sphere (25 deg 16x near ground, 55 deg 4x mid-altitude,
         // full 360 deg 1x planet globe from orbital space) so flying from ground to space is 100% seamless (#107, #108).
         if (orbitalGlobePipeline_ != nullptr && horizonGlobeVertexBuffer_ != nullptr && horizonGlobeVertexCount_ > 0U) {
-            const float clipHalfSpanMeters = drawLocalSurfaceDomains ? 16320.0f : 0.0f;
+            const float clipHalfSpanMeters =
+                drawLocalSurfaceDomains ? static_cast<float>(engine::gpu::gpuSurfaceHorizonClipHalfExtentMeters) : 0.0f;
             const float horizonRadialBiasMeters = drawLocalSurfaceDomains ? -0.5f : 0.0f;
             const std::uint32_t subdivMultiplier =
                 (targetHorizonTier == 0U) ? 16U : ((targetHorizonTier == 1U) ? 4U : 1U);

@@ -17,6 +17,8 @@ struct ProbeSlotDispatchMetadata {
     std::uint64_t anchorGeneration = 0ULL;
     glm::vec3 rayOriginMeters{0.0f, 0.0f, 0.0f};
     glm::vec3 rayDirectionUnit{0.0f, 0.0f, -1.0f};
+    float domain3RemainderEastMeters = 0.0f;
+    float domain3RemainderNorthMeters = 0.0f;
 };
 
 // Plain POD handle container for GPU Compute pipelines, VRAM storage buffers, transfer staging buffers,

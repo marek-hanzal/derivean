@@ -9,8 +9,12 @@ namespace derivean::engine::gpu {
 constexpr std::uint32_t kGpuSurfaceProbePatchDimension = 32U;
 constexpr std::size_t kGpuSurfaceProbePatchCellCount =
     static_cast<std::size_t>(kGpuSurfaceProbePatchDimension) * kGpuSurfaceProbePatchDimension; // 1024 cells
-constexpr float kGpuSurfaceProbePatchSpacingMeters = 0.125f;       // Fine patch: +/- 2.0 m
-constexpr float kGpuSurfaceProbeCoarsePatchSpacingMeters = 1.0f;   // Coarse max-pooled patch: +/- 16.0 m
+constexpr float kGpuSurfaceProbePatchSpacingMeters = 0.125f;       // Fine patch spacing [m]
+constexpr float kGpuSurfaceProbeCoarsePatchSpacingMeters = 1.0f;   // Coarse max-pooled patch spacing [m]
+constexpr float kGpuSurfaceProbeFinePatchHalfSpanMeters =
+    0.5f * static_cast<float>(kGpuSurfaceProbePatchDimension) * kGpuSurfaceProbePatchSpacingMeters;   // +/- 2.0 m
+constexpr float kGpuSurfaceProbeCoarsePatchHalfSpanMeters =
+    0.5f * static_cast<float>(kGpuSurfaceProbePatchDimension) * kGpuSurfaceProbeCoarsePatchSpacingMeters; // +/- 16.0 m
 // Exact byte size written by SurfaceProbe.comp.slang: 7 x float4 header (112 B) + fine (4096 B) + coarse (4096 B).
 constexpr std::size_t kGpuSurfaceProbeGpuByteSize = 112U + 2U * kGpuSurfaceProbePatchCellCount * sizeof(float);
 
@@ -69,6 +73,10 @@ struct GpuSurfaceProbeResult {
     float probeRayDirX = 0.0f;
     float probeRayDirY = 0.0f;
     float probeRayDirZ = -1.0f;
+    // Domain 3 sub-cell shift remainder [m] active when this probe was dispatched (strictly in [-32, +32] m).
+    // Centers the shared D3 exclusion / horizon clip box at (-domain3RemainderEastMeters, -domain3RemainderNorthMeters).
+    float domain3RemainderEastMeters = 0.0f;
+    float domain3RemainderNorthMeters = 0.0f;
 };
 
 static_assert(offsetof(GpuSurfaceProbeResult, localSolidHeightPatch) == 112U);

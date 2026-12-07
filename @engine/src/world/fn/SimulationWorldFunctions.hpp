@@ -44,6 +44,17 @@ std::uint32_t consumeDeterministicMicroStepCount(
 void queueOrbitalTimeWarpDuration(SimulationWorldState& worldState, double durationSeconds) noexcept;
 void setOrbitalWarpRate(SimulationWorldState& worldState, double rateSecondsPerRealSecond) noexcept;
 
+// Authoritative planetary surface elevation envelope [m] relative to reference sphere planetRadiusMeters (datum = 0 m).
+// Derived from PlanetConfiguration + PlanetInteriorConfiguration physical bounds and observed latestPlanetDiagnostics (#120).
+struct SurfaceReliefEnvelope {
+    double minSurfaceElevationMeters = -11256.0;
+    double maxSurfaceElevationMeters = 11256.0;
+};
+
+// Computes the conservative global surface elevation envelope [m] (relative to planetRadiusMeters) shared by
+// the planetary horizon crosshair probe and flight collision clearance checks (#120).
+SurfaceReliefEnvelope computePlanetarySurfaceReliefEnvelope(const SimulationWorldState& worldState) noexcept;
+
 // Applies GPU-readback surface probe height (for Walk mode) and builds the live HUD telemetry report.
 FrameDiagnosticReport buildFrameDiagnosticReport(
     SimulationWorldState& worldState,

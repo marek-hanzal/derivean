@@ -1,4 +1,4 @@
-// Cohesive world lifecycle, landing transitions, deterministic 1/60 s micro-step accumulator, orbital time-warp queue, and displaced horizon crosshair fallback (703 lines).
+// Cohesive world lifecycle, landing transitions, deterministic 1/60 s micro-step accumulator, orbital time-warp queue, relief envelope, and derived horizon crosshair fallback (786 lines).
 #include "world/fn/SimulationWorldFunctions.hpp"
 
 #include "camera/fn/CameraOperations.hpp"
@@ -319,7 +319,7 @@ void moveSurfaceCameraAndReanchor(
         worldState.cameraState.surfacePositionMeters.y = std::clamp(
             worldState.cameraState.surfacePositionMeters.y + deltaUpMeters,
             groundElevation + worldState.cameraState.eyeHeightAboveSurfaceMeters + 0.18f,
-            groundElevation + 30000000.0f
+            groundElevation + static_cast<float>(gpu::gpuSurfaceMaxFlyAltitudeMeters)
         );
     }
 }
@@ -369,6 +369,58 @@ std::uint32_t consumeDeterministicMicroStepCount(
         worldState.microStepAccumulatorSeconds = kCanonicalMicroStepSeconds;
     }
     return stepCount;
+}
+
+SurfaceReliefEnvelope computePlanetarySurfaceReliefEnvelope(const SimulationWorldState& worldState) noexcept {
+    const auto& config = worldState.planetConfiguration;
+    const auto& interior = config.interiorConfiguration;
+    const double planetRadius = std::max(config.planetRadiusMeters, 1.0);
+
+    // Bedrock elevation is clamped to [-maxRelief, +maxRelief] in InteriorThermalCommon.slang;
+    // also include the Airy chemical-crust buoyancy upper bound for custom crust configurations.
+    const double isostaticReliefBound = std::max(interior.maximumIsostaticReliefMeters, 100.0);
+    const double mantleDensity = std::max(interior.mantleReferenceAsthenosphereDensityKilogramsPerCubicMeter, 1000.0);
+    const double felsicDensity = std::clamp(
+        interior.felsicCrustReferenceDensityKilogramsPerCubicMeter,
+        100.0,
+        mantleDensity
+    );
+    const double airyCrustBuoyancyBound =
+        std::max(0.0, interior.maximumChemicalCrustThicknessMeters) * ((mantleDensity - felsicDensity) / mantleDensity);
+    const double bedrockHalfRangeMeters = std::max(isostaticReliefBound, airyCrustBuoyancyBound);
+
+    // Surface elevation offset is (bedrock + fluidDepth) - referenceFluidDepthMeters.
+    // Account for dry columns (-refDepth), basin fluid pooling / wave crests (+max(refDepth, 4 * waveAmp)),
+    // and D3's local Airy reference depth wave headroom (256 m).
+    const double referenceFluidDepthMeters = std::max(config.referenceFluidDepthMeters, 0.0);
+    const double fluidMaxExcessMeters = std::max(
+        referenceFluidDepthMeters,
+        4.0 * std::abs(config.initialWaveAmplitudeMeters)
+    );
+    const double localDomainHeadroomMeters = static_cast<double>(gpu::gpuSurfaceDomainReferenceDepthMeters[3U]);
+
+    double minElevationMeters = -(bedrockHalfRangeMeters + referenceFluidDepthMeters + localDomainHeadroomMeters);
+    double maxElevationMeters = bedrockHalfRangeMeters + fluidMaxExcessMeters + localDomainHeadroomMeters;
+
+    const auto& diag = worldState.latestPlanetDiagnostics;
+    if (diag.maximumDepthMeters > 0.0 ||
+        diag.maximumBedrockElevationMeters != 0.0 ||
+        diag.minimumBedrockElevationMeters != 0.0) {
+        const double observedMax =
+            diag.maximumBedrockElevationMeters +
+            std::max(diag.maximumDepthMeters - referenceFluidDepthMeters, 0.0) +
+            localDomainHeadroomMeters;
+        const double observedMin =
+            diag.minimumBedrockElevationMeters +
+            std::min(diag.minimumDepthMeters - referenceFluidDepthMeters, 0.0) -
+            localDomainHeadroomMeters;
+        maxElevationMeters = std::max(maxElevationMeters, observedMax);
+        minElevationMeters = std::min(minElevationMeters, observedMin);
+    }
+
+    // Keep inner envelope sphere radius R_min = planetRadius + minElevationMeters >= 1.0 m.
+    minElevationMeters = std::max(minElevationMeters, -(planetRadius - 1.0));
+    return SurfaceReliefEnvelope{minElevationMeters, maxElevationMeters};
 }
 
 FrameDiagnosticReport buildFrameDiagnosticReport(
@@ -479,40 +531,65 @@ FrameDiagnosticReport buildFrameDiagnosticReport(
             const double dy = static_cast<double>(crosshairRay.directionUnit.y);
             const double dz = static_cast<double>(crosshairRay.directionUnit.z);
 
-            // Compute exit distance past Domain 3's horizontal footprint so fallback hits never land inside D3.
-            constexpr double d3FallbackMinHalfExtentMeters = 16300.0;
+            // Exclude Domain 3's active horizontal footprint while local domains D0..D3 are rendered (altitude <= 40 km),
+            // reading the exact shared clip half-extent (16,320 m = D3 half-extent - 1 D3 cell overlap) and shifted
+            // center (-remE3, -remN3) matching WorldRenderer. Above 40 km D3 is unrendered so full-sphere rays start at 0.
             const double e0 = ox;
             const double n0 = -oz;
             const double de = dx;
             const double dn = -dz;
             double tStart = 0.0;
-            if (std::abs(e0) < d3FallbackMinHalfExtentMeters && std::abs(n0) < d3FallbackMinHalfExtentMeters) {
-                const double tExitE = (std::abs(de) > 1.0e-9)
-                    ? (((de > 0.0 ? d3FallbackMinHalfExtentMeters : -d3FallbackMinHalfExtentMeters) - e0) / de)
-                    : 1.0e30;
-                const double tExitN = (std::abs(dn) > 1.0e-9)
-                    ? (((dn > 0.0 ? d3FallbackMinHalfExtentMeters : -d3FallbackMinHalfExtentMeters) - n0) / dn)
-                    : 1.0e30;
-                tStart = std::min(tExitE, tExitN);
+            if (h0 <= gpu::gpuSurfaceLocalDomainsMaxAltitudeMeters) {
+                const double d3CenterE = -static_cast<double>(probeResult.domain3RemainderEastMeters);
+                const double d3CenterN = -static_cast<double>(probeResult.domain3RemainderNorthMeters);
+                const double d3HalfExtent = gpu::gpuSurfaceHorizonClipHalfExtentMeters;
+                const double d3MinE = d3CenterE - d3HalfExtent;
+                const double d3MaxE = d3CenterE + d3HalfExtent;
+                const double d3MinN = d3CenterN - d3HalfExtent;
+                const double d3MaxN = d3CenterN + d3HalfExtent;
+                if (e0 > d3MinE && e0 < d3MaxE && n0 > d3MinN && n0 < d3MaxN) {
+                    const double tExitE = (std::abs(de) > 1.0e-9)
+                        ? (((de > 0.0 ? d3MaxE : d3MinE) - e0) / de)
+                        : 1.0e30;
+                    const double tExitN = (std::abs(dn) > 1.0e-9)
+                        ? (((dn > 0.0 ? d3MaxN : d3MinN) - n0) / dn)
+                        : 1.0e30;
+                    tStart = std::min(tExitE, tExitN);
+                }
             }
 
-            constexpr double maxTerrainReliefBandMeters = 30000.0;
-            constexpr double maxHorizonRayDistanceMeters = 3000000.0;
+            // Analytic ray-sphere bracket against the derived planetary relief shell [R + minElev, R + maxElev] (#120).
+            // Units: meters; reference datum: 0 m == planetRadiusMeters. Valid for all supported SurfaceVoxels flight
+            // altitudes (0 .. gpuSurfaceMaxFlyAltitudeMeters = 30,000 km) and planetary configurations whose geometric
+            // limb distance stays within gpuSurfaceRenderFarPlaneMeters (60,000 km).
+            // Measurable CPU cost cap: 0 planet samples for true-sky rays missing the outer relief sphere;
+            // at most 1 + kHorizonRayMarchMaxSteps (64) + kHorizonRayBisectionIterations (10) = 75 samples worst-case.
+            const SurfaceReliefEnvelope reliefEnvelope = computePlanetarySurfaceReliefEnvelope(worldState);
+            const double maxReliefMeters = reliefEnvelope.maxSurfaceElevationMeters;
+            const double minReliefMeters = reliefEnvelope.minSurfaceElevationMeters;
             const double b = ox * dx + oy * dy + oz * dz;
             const double cOuter =
                 (ox * ox + oz * oz) +
-                (h0 - maxTerrainReliefBandMeters) * (2.0 * planetRadius + h0 + maxTerrainReliefBandMeters);
+                (h0 - maxReliefMeters) * (2.0 * planetRadius + h0 + maxReliefMeters);
             const double discOuter = b * b - cOuter;
-            if (tStart < maxHorizonRayDistanceMeters && discOuter >= 0.0) {
+
+            const double cInner =
+                (ox * ox + oz * oz) +
+                (h0 - minReliefMeters) * (2.0 * planetRadius + h0 + minReliefMeters);
+            const double reliefShellChordSquared =
+                (maxReliefMeters - minReliefMeters) * (2.0 * planetRadius + maxReliefMeters + minReliefMeters);
+            const double geometricHorizonLimitMeters =
+                std::sqrt(std::max(0.0, cInner)) + std::sqrt(std::max(0.0, reliefShellChordSquared));
+            const double maxReachableRayDistanceMeters =
+                std::min(geometricHorizonLimitMeters, gpu::gpuSurfaceRenderFarPlaneMeters);
+
+            if (tStart < maxReachableRayDistanceMeters && discOuter >= 0.0) {
                 const double sqrtOuter = std::sqrt(discOuter);
                 const double tEnterOuter = -b - sqrtOuter;
                 const double tExitOuter = -b + sqrtOuter;
                 const double tBegin = std::max(tStart, tEnterOuter);
-                double tEnd = std::min(tExitOuter, maxHorizonRayDistanceMeters);
+                double tEnd = std::min(tExitOuter, maxReachableRayDistanceMeters);
 
-                const double cInner =
-                    (ox * ox + oz * oz) +
-                    (h0 + maxTerrainReliefBandMeters) * (2.0 * planetRadius + h0 - maxTerrainReliefBandMeters);
                 const double discInner = b * b - cInner;
                 if (discInner >= 0.0) {
                     const double tEnterInner = -b - std::sqrt(discInner);
@@ -571,10 +648,16 @@ FrameDiagnosticReport buildFrameDiagnosticReport(
                         hitNorth = prevNorth;
                         hitPlanetSample = prevSample;
                     } else {
-                        constexpr int marchSteps = 64;
-                        for (int stepIndex = 1; stepIndex <= marchSteps; ++stepIndex) {
-                            const double u = static_cast<double>(stepIndex) / static_cast<double>(marchSteps);
-                            const double currT = tBegin + (tEnd - tBegin) * (u * u);
+                        constexpr int kHorizonRayMarchMaxSteps = 64;
+                        constexpr int kHorizonRayBisectionIterations = 10;
+                        // When entering the relief shell from outside (e.g. high altitude / orbital space), step
+                        // uniformly across [tEnterOuter, tEnd] so grazing limb rays keep <= ~3 m chord sagitta;
+                        // when starting inside the shell near D3, cluster quadratically near tStart.
+                        const bool startsOutsideReliefShell = (tEnterOuter >= tStart);
+                        for (int stepIndex = 1; stepIndex <= kHorizonRayMarchMaxSteps; ++stepIndex) {
+                            const double u = static_cast<double>(stepIndex) / static_cast<double>(kHorizonRayMarchMaxSteps);
+                            const double weight = startsOutsideReliefShell ? u : (u * u);
+                            const double currT = tBegin + (tEnd - tBegin) * weight;
                             double currEast = 0.0;
                             double currNorth = 0.0;
                             simulation::planet::PlanetContinuousSample currSample{};
@@ -583,7 +666,7 @@ FrameDiagnosticReport buildFrameDiagnosticReport(
                             if (prevClearance > 0.0 && currClearance <= 0.0) {
                                 double lo = prevT;
                                 double hi = currT;
-                                for (int iter = 0; iter < 10; ++iter) {
+                                for (int iter = 0; iter < kHorizonRayBisectionIterations; ++iter) {
                                     const double mid = 0.5 * (lo + hi);
                                     double midEast = 0.0;
                                     double midNorth = 0.0;

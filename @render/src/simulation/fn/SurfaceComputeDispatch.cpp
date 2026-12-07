@@ -1,4 +1,4 @@
-// Cohesive GPU surface compute pass dispatchers: domain initialization, substepped physics, two-way coupling, reflux, shift, cooling/geothermal, and probe (884 lines).
+// Cohesive GPU surface compute pass dispatchers: domain initialization, substepped physics, two-way coupling, reflux, shift, cooling/geothermal, and probe (885 lines).
 #include "simulation/fn/SurfaceComputeDispatch.hpp"
 
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
@@ -845,7 +845,8 @@ void dispatchSurfaceRaymarchProbe(
         cameraRayOriginMeters,
         static_cast<float>(worldState.planetConfiguration.planetRadiusMeters),
     };
-    probeUniforms.rayDirectionUnit = glm::vec4{cameraRayDirectionUnit, 45000.0f};
+    probeUniforms.rayDirectionUnit =
+        glm::vec4{cameraRayDirectionUnit, engine::gpu::gpuSurfaceProbeMaxDistanceMeters};
     probeUniforms.domainSpacingsMeters = glm::vec4{
         engine::gpu::gpuSurfaceDomainSpacingMeters[0],
         engine::gpu::gpuSurfaceDomainSpacingMeters[1],

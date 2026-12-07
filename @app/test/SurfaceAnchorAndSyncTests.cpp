@@ -1,17 +1,21 @@
-// Cohesive GPU contract tests for #81 (replay-owned historical anchor), #87 (epoch-synced reanchor), and #91 (same-frame reset+warp) (577 lines).
+// Cohesive GPU contract tests for #81 (replay-owned historical anchor), #87 (epoch-synced reanchor), #91 (same-frame reset+warp), and #120 (derived probe/horizon/flight limits) (909 lines).
 #include "GpuContractTestHelpers.hpp"
 #include "GpuContractTests.hpp"
 
+#include "camera/fn/CameraOperations.hpp"
+#include "gpu/constant/GpuSurfaceDomainConstants.hpp"
 #include "material/type/MaterialIdentifier.hpp"
 #include "math/fn/Vector3DoubleOperations.hpp"
 #include "planet/fn/InitializePlanetState.hpp"
 #include "planet/fn/InspectPlanetState.hpp"
+#include "player/fn/StepPlayerLocomotion.hpp"
 #include "sphere/fn/BuildVoronoiSphereGrid.hpp"
 #include "voxel/fn/SurfaceAnchorFunctions.hpp"
 #include "world/fn/SimulationWorldFunctions.hpp"
 
 #include <cmath>
 #include <cstdio>
+#include <numbers>
 #include <vector>
 
 namespace derivean::application::test {
@@ -566,12 +570,340 @@ bool verifyResetAndOrbitalJumpSameFrame91(const render::device::GraphicsDevice& 
     return true;
 }
 
+bool verifyDerivedProbeHorizonAndFlightLimits120(const render::device::GraphicsDevice& graphicsDevice) {
+    using namespace derivean::engine;
+
+    // 1. Exact #120 reproduction (seed 42, Fly, camera 1,000 km above local origin):
+    //    - Real Metal GPU SurfaceProbe misses D3 for both rays.
+    //    - Pitch -0.5501911 rad (~2,800 km sphere hit) AND -0.5332897 rad (~3,200 km sphere hit) BOTH report HUD hits.
+    //    - True sky above horizon limb reports miss; nadir hits cleanly from 1,000 km and 30,000 km max flight altitude.
+    //    - Shifted D3 boundary (non-zero remainder) transitions seamlessly from GPU probe to horizon fallback.
+    {
+        world::SimulationWorldState world = world::createInitialSimulationWorld(42ULL);
+        world.isSimulationPaused = true;
+        world::switchActiveViewMode(world, camera::ViewMode::SurfaceVoxels);
+        world.cameraState.isWalkModeEnabled = false;
+        world.cameraState.surfaceYawRadians = 0.0f;
+
+        render::simulation::GpuSimulationEngine eng;
+        if (!eng.initialize(graphicsDevice, world)) {
+            return false;
+        }
+
+        auto runProbeAndReport = [&](float altitudeMeters, float yawRadians, float pitchRadians,
+                                     gpu::GpuSurfaceProbeResult& outGpuProbe) {
+            world.cameraState.surfacePositionMeters = glm::vec3{0.0f, altitudeMeters, 0.0f};
+            world.cameraState.surfaceYawRadians = yawRadians;
+            world.cameraState.surfacePitchRadians = pitchRadians;
+            const auto ray = camera::computeCameraRayFromNormalizedScreen(
+                world.cameraState, camera::ViewMode::SurfaceVoxels, 16.0f / 10.0f, 0.5f, 0.5f
+            );
+            SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
+            eng.dispatchFrameSimulation(cmd, world, 0.0, ray.origin, ray.directionUnit, false);
+            SDL_GPUFence* fence = SDL_SubmitGPUCommandBufferAndAcquireFence(cmd);
+            eng.trackSubmittedFence(fence, false);
+            eng.pollCompletedReadbacks(world, true);
+            outGpuProbe = eng.latestProbeResult();
+            return world::buildFrameDiagnosticReport(world, outGpuProbe, 16.0f / 10.0f, 0.5f, 0.5f, 60.0);
+        };
+
+        gpu::GpuSurfaceProbeResult probe2800{}, probe3200{}, probeSky1000{}, probeNadir1000{}, probeNadir30000{}, probeSky30000{};
+        const auto rep2800 = runProbeAndReport(1000000.0f, 0.0f, -0.5501911f, probe2800);
+        const auto rep3200 = runProbeAndReport(1000000.0f, 0.0f, -0.5332897f, probe3200);
+        const auto repSky1000 = runProbeAndReport(1000000.0f, 0.0f, -0.45f, probeSky1000);
+        const auto repNadir1000 = runProbeAndReport(1000000.0f, 0.0f, -1.55f, probeNadir1000);
+        const auto repNadir30000 = runProbeAndReport(30000000.0f, 0.0f, -1.55f, probeNadir30000);
+        const auto repSky30000 = runProbeAndReport(30000000.0f, 0.0f, -1.20f, probeSky30000);
+
+        const double horiz2800Km =
+            std::hypot(rep2800.inspectedVoxelColumn.localEastMeters, rep2800.inspectedVoxelColumn.localNorthMeters) * 1.0e-3;
+        const double horiz3200Km =
+            std::hypot(rep3200.inspectedVoxelColumn.localEastMeters, rep3200.inspectedVoxelColumn.localNorthMeters) * 1.0e-3;
+        if (probe2800.hitFoundFlag >= 0.5f || probe3200.hitFoundFlag >= 0.5f ||
+            !rep2800.inspectedVoxelColumn.hasValidHit || horiz2800Km < 2200.0 || horiz2800Km > 2600.0 ||
+            !rep3200.inspectedVoxelColumn.hasValidHit || horiz3200Km < 2550.0 || horiz3200Km > 2950.0 ||
+            repSky1000.inspectedVoxelColumn.hasValidHit ||
+            !repNadir1000.inspectedVoxelColumn.hasValidHit ||
+            !repNadir30000.inspectedVoxelColumn.hasValidHit ||
+            repSky30000.inspectedVoxelColumn.hasValidHit) {
+            std::fprintf(
+                stderr,
+                "[test-gpu] FAILED (#120 horizon raycast): gpu=(%.0f,%.0f) hit2800=%d(%.1f km) hit3200=%d(%.1f km) sky1000=%d nadir1000=%d nadir30000=%d sky30000=%d\n",
+                probe2800.hitFoundFlag, probe3200.hitFoundFlag,
+                rep2800.inspectedVoxelColumn.hasValidHit ? 1 : 0, horiz2800Km,
+                rep3200.inspectedVoxelColumn.hasValidHit ? 1 : 0, horiz3200Km,
+                repSky1000.inspectedVoxelColumn.hasValidHit ? 1 : 0,
+                repNadir1000.inspectedVoxelColumn.hasValidHit ? 1 : 0,
+                repNadir30000.inspectedVoxelColumn.hasValidHit ? 1 : 0,
+                repSky30000.inspectedVoxelColumn.hasValidHit ? 1 : 0
+            );
+            eng.shutdown();
+            return false;
+        }
+
+        // Shift anchor East by 20 m (5 x 4 m reanchors) so Domain 3 has non-zero shift remainder (~+20 m),
+        // then verify D3 handoff just inside vs just outside the shifted East edge at 5 km altitude.
+        world.cameraState.surfacePositionMeters = glm::vec3{0.0f, 5000.0f, 0.0f};
+        for (int s = 0; s < 5; ++s) {
+            world::moveSurfaceCameraAndReanchor(world, 4.0f, 0.0f, 0.0f);
+        }
+        gpu::GpuSurfaceProbeResult probeInsideD3{}, probeOutsideD3{};
+        const float eastYaw = 0.5f * std::numbers::pi_v<float>;
+        const float pitchInsideD3 = -std::atan2(5000.0f, 15800.0f);
+        const float pitchOutsideD3 = -std::atan2(5000.0f, 16600.0f);
+        const auto repInsideD3 = runProbeAndReport(5000.0f, eastYaw, pitchInsideD3, probeInsideD3);
+        const auto repOutsideD3 = runProbeAndReport(5000.0f, eastYaw, pitchOutsideD3, probeOutsideD3);
+        if (std::abs(probeInsideD3.domain3RemainderEastMeters - 20.0f) > 1.0f ||
+            probeInsideD3.hitFoundFlag < 0.5f || !repInsideD3.inspectedVoxelColumn.hasValidHit ||
+            probeOutsideD3.hitFoundFlag >= 0.5f || !repOutsideD3.inspectedVoxelColumn.hasValidHit ||
+            repOutsideD3.inspectedVoxelColumn.localEastMeters < 16300.0) {
+            std::fprintf(
+                stderr,
+                "[test-gpu] FAILED (#120 shifted D3 transition): remE3=%.2f inside(gpu=%.0f,hud=%d,E=%.1f) outside(gpu=%.0f,hud=%d,E=%.1f)\n",
+                probeInsideD3.domain3RemainderEastMeters,
+                probeInsideD3.hitFoundFlag, repInsideD3.inspectedVoxelColumn.hasValidHit ? 1 : 0,
+                repInsideD3.inspectedVoxelColumn.localEastMeters,
+                probeOutsideD3.hitFoundFlag, repOutsideD3.inspectedVoxelColumn.hasValidHit ? 1 : 0,
+                repOutsideD3.inspectedVoxelColumn.localEastMeters
+            );
+            eng.shutdown();
+            return false;
+        }
+        eng.shutdown();
+        std::printf(
+            "[test-gpu] #120 derived horizon raycast: 1000km(-0.5502=%.1fkm, -0.5333=%.1fkm, sky=0, nadir=1) | 30000km(nadir=1, sky=0) | shiftedD3(remE=%.0fm)=PASS\n",
+            horiz2800Km, horiz3200Km, probeInsideD3.domain3RemainderEastMeters
+        );
+    }
+
+    // 2. Derived flight collision boundary, steep 5,000 m cliff at 2,000 m AGL, basin-below-datum cliff at 2,500 m AGL,
+    //    exact safeUnprobedFeetY boundary & steep dive clamping, and anchor reanchor continuity (#120).
+    {
+        world::SimulationWorldState flyWorld = world::createInitialSimulationWorld(42ULL);
+        flyWorld.isSimulationPaused = true;
+        world::switchActiveViewMode(flyWorld, camera::ViewMode::SurfaceVoxels);
+
+        const float safeFeetY = player::computeSafeUnprobedFlightFeetElevationMeters(flyWorld, 0.0f);
+        if (safeFeetY <= 11000.0f) {
+            std::fprintf(stderr, "[test-gpu] FAILED (#120 safe ceiling too low): safeFeetY=%.2f m\n", safeFeetY);
+            return false;
+        }
+
+        render::simulation::GpuSimulationEngine eng;
+        if (!eng.initialize(graphicsDevice, flyWorld)) {
+            return false;
+        }
+        std::vector<gpu::GpuSurfaceCellState> states;
+        if (!eng.downloadActiveSurfaceStates(states)) {
+            eng.shutdown();
+            return false;
+        }
+
+        auto uploadBedrockProfile = [&](auto bedrockFn) -> bool {
+            const float planetRefDepthF = static_cast<float>(flyWorld.planetConfiguration.referenceFluidDepthMeters);
+            for (std::uint32_t d = 0U; d < gpu::gpuSurfaceDomainCount; ++d) {
+                const float dx = gpu::gpuSurfaceDomainSpacingMeters[d];
+                const float halfSpan = static_cast<float>(gpu::computeGpuSurfaceDomainHalfExtentMeters(d));
+                const float refD = gpu::gpuSurfaceDomainReferenceDepthMeters[d];
+                const std::size_t base = static_cast<std::size_t>(d) * gpu::gpuSurfaceCellsPerDomain;
+                for (std::uint32_t n = 0U; n < gpu::gpuSurfaceDomainDimension; ++n) {
+                    for (std::uint32_t e = 0U; e < gpu::gpuSurfaceDomainDimension; ++e) {
+                        const float eastM = (static_cast<float>(e) + 0.5f) * dx - halfSpan;
+                        auto& c = states[base + static_cast<std::size_t>(n) * gpu::gpuSurfaceDomainDimension + e];
+                        c.fluidDepthMeters = refD;
+                        c.bedrockElevationMeters = bedrockFn(eastM);
+                        c.temperatureKelvin = 320.0f;
+                        c.solidFraction = 1.0f;
+                        c.thermalColumnDepthMeters = planetRefDepthF;
+                        c.momentumEastMetersSquaredPerSecond = 0.0f;
+                        c.momentumNorthMetersSquaredPerSecond = 0.0f;
+                    }
+                }
+            }
+            return eng.uploadSurfaceStatesBlocking(states);
+        };
+
+        auto syncProbe = [&]() {
+            const auto r = camera::computeCameraRayFromNormalizedScreen(
+                flyWorld.cameraState, camera::ViewMode::SurfaceVoxels, 16.0f / 10.0f, 0.5f, 0.5f
+            );
+            SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
+            eng.dispatchFrameSimulation(cmd, flyWorld, 0.0, r.origin, r.directionUnit, false);
+            SDL_GPUFence* fence = SDL_SubmitGPUCommandBufferAndAcquireFence(cmd);
+            eng.trackSubmittedFence(fence, false);
+            eng.pollCompletedReadbacks(flyWorld, true);
+        };
+
+        const float eyeH = flyWorld.cameraState.eyeHeightAboveSurfaceMeters;
+        const double R = flyWorld.planetConfiguration.planetRadiusMeters;
+
+        // 2a. Steep 5,000 m cliff at E >= +20.0 m (beyond coarse +/-16 m patch) while flying at 2,000 m AGL!
+        //     Old code disabled verified coverage at 2,000 m AGL; derived coverage must reanchor & stop before E = 20 m.
+        if (!uploadBedrockProfile([](float eastM) { return (eastM >= 20.0f) ? 5000.0f : 0.0f; })) {
+            eng.shutdown();
+            return false;
+        }
+        const auto startAnchor2a = flyWorld.surfaceAnchor;
+        const std::uint64_t startGen2a = flyWorld.surfaceAnchorGeneration;
+        flyWorld.cameraState.isWalkModeEnabled = false;
+        flyWorld.cameraState.surfaceYawRadians = 0.0f;
+        flyWorld.cameraState.surfacePitchRadians = 0.0f;
+        flyWorld.cameraState.surfaceMoveSpeedMetersPerSecond = 2400.0f; // 40 m/frame @ 60 Hz
+        flyWorld.cameraState.surfacePositionMeters = glm::vec3{-1.0f, 2000.0f + eyeH, 0.0f};
+        for (int step = 0; step < 3; ++step) {
+            syncProbe();
+            player::PlayerLocomotionCommand flyEast{};
+            flyEast.rightInput = 1.0f;
+            player::stepPlayerLocomotion(flyWorld, flyEast, 1.0 / 60.0);
+            const auto deltaDir = simulation::math::subtractVectors(
+                flyWorld.surfaceAnchor.anchorDirection, startAnchor2a.anchorDirection
+            );
+            const double worldEast =
+                simulation::math::computeDotProduct(deltaDir, startAnchor2a.eastAxis) * R +
+                static_cast<double>(flyWorld.cameraState.surfacePositionMeters.x);
+            if (worldEast >= 20.0 || (step == 0 && worldEast > 15.0)) {
+                std::fprintf(
+                    stderr,
+                    "[test-gpu] FAILED (#120 2km AGL 5km cliff): step=%d worldEast=%.3f m (must stay < 20.0, step0 <= 15.0)\n",
+                    step, worldEast
+                );
+                eng.shutdown();
+                return false;
+            }
+        }
+        if (flyWorld.surfaceAnchorGeneration <= startGen2a) {
+            std::fprintf(stderr, "[test-gpu] FAILED (#120 2km AGL expected anchor reanchor during approach)\n");
+            eng.shutdown();
+            return false;
+        }
+
+        // 2b. Deep basin (-3,000 m) next to 0 m plateau at E >= +10.0 m: at feetY = -500 m (2,500 m AGL > 2,000 m!),
+        //     verified coverage MUST stay active and block penetration into the 0 m continental wall.
+        flyWorld.pendingGpuShiftEastMeters = 0.0;
+        flyWorld.pendingGpuShiftNorthMeters = 0.0;
+        if (!uploadBedrockProfile([](float eastM) { return (eastM >= 10.0f) ? 0.0f : -3000.0f; })) {
+            eng.shutdown();
+            return false;
+        }
+        const auto startAnchor2b = flyWorld.surfaceAnchor;
+        flyWorld.cameraState.surfacePositionMeters = glm::vec3{0.0f, -500.0f + eyeH, 0.0f};
+        flyWorld.cameraState.surfaceMoveSpeedMetersPerSecond = 2400.0f;
+        syncProbe();
+        {
+            player::PlayerLocomotionCommand flyEast{};
+            flyEast.rightInput = 1.0f;
+            player::stepPlayerLocomotion(flyWorld, flyEast, 1.0 / 60.0);
+            const auto deltaDir = simulation::math::subtractVectors(
+                flyWorld.surfaceAnchor.anchorDirection, startAnchor2b.anchorDirection
+            );
+            const double worldEast =
+                simulation::math::computeDotProduct(deltaDir, startAnchor2b.eastAxis) * R +
+                static_cast<double>(flyWorld.cameraState.surfacePositionMeters.x);
+            if (worldEast >= 10.0) {
+                std::fprintf(
+                    stderr,
+                    "[test-gpu] FAILED (#120 -3km basin 2.5km AGL wall): worldEast=%.3f m (must < 10.0)\n",
+                    worldEast
+                );
+                eng.shutdown();
+                return false;
+            }
+        }
+
+        // 2c. Exact safeUnprobedFeetY boundary & steep dive clamping & fast high-altitude reanchor:
+        if (!uploadBedrockProfile([](float /*eastM*/) { return 0.0f; })) {
+            eng.shutdown();
+            return false;
+        }
+        flyWorld.cameraState.surfaceMoveSpeedMetersPerSecond = 10000.0f; // 166.67 m/frame @ 60 Hz
+
+        // Just below safeFeetY: horizontal step clamped to coarse verified radius <= 15.68 m.
+        const auto preBelowAnchor = flyWorld.surfaceAnchor;
+        flyWorld.cameraState.surfacePositionMeters = glm::vec3{0.0f, (safeFeetY - 10.0f) + eyeH, 0.0f};
+        syncProbe();
+        {
+            player::PlayerLocomotionCommand flyEast{};
+            flyEast.rightInput = 1.0f;
+            player::stepPlayerLocomotion(flyWorld, flyEast, 1.0 / 60.0);
+            const auto d = simulation::math::subtractVectors(
+                flyWorld.surfaceAnchor.anchorDirection, preBelowAnchor.anchorDirection
+            );
+            const double movedBelow =
+                simulation::math::computeDotProduct(d, preBelowAnchor.eastAxis) * R +
+                static_cast<double>(flyWorld.cameraState.surfacePositionMeters.x);
+            if (movedBelow > 15.70 || movedBelow < 10.0) {
+                std::fprintf(
+                    stderr,
+                    "[test-gpu] FAILED (#120 just-below ceiling cap): moved=%.3f m (expected in [10, 15.68])\n",
+                    movedBelow
+                );
+                eng.shutdown();
+                return false;
+            }
+        }
+
+        // Just above safeFeetY: unprobed fast flight (> 150 m/frame) succeeds across anchor reanchor.
+        const auto preAboveAnchor = flyWorld.surfaceAnchor;
+        const std::uint64_t preAboveGen = flyWorld.surfaceAnchorGeneration;
+        flyWorld.cameraState.surfacePositionMeters = glm::vec3{0.0f, (safeFeetY + 100.0f) + eyeH, 0.0f};
+        {
+            player::PlayerLocomotionCommand flyEast{};
+            flyEast.rightInput = 1.0f;
+            player::stepPlayerLocomotion(flyWorld, flyEast, 1.0 / 60.0);
+            const auto d = simulation::math::subtractVectors(
+                flyWorld.surfaceAnchor.anchorDirection, preAboveAnchor.anchorDirection
+            );
+            const double movedAbove =
+                simulation::math::computeDotProduct(d, preAboveAnchor.eastAxis) * R +
+                static_cast<double>(flyWorld.cameraState.surfacePositionMeters.x);
+            if (movedAbove < 150.0 || flyWorld.surfaceAnchorGeneration <= preAboveGen) {
+                std::fprintf(
+                    stderr,
+                    "[test-gpu] FAILED (#120 above ceiling fast flight): moved=%.2f m gen=%llu->%llu\n",
+                    movedAbove, static_cast<unsigned long long>(preAboveGen),
+                    static_cast<unsigned long long>(flyWorld.surfaceAnchorGeneration)
+                );
+                eng.shutdown();
+                return false;
+            }
+        }
+
+        // Steep high-speed dive from above safeFeetY: arrival clamps cleanly to safeFeetY before entering envelope.
+        flyWorld.cameraState.surfacePositionMeters = glm::vec3{0.0f, (safeFeetY + 400.0f) + eyeH, 0.0f};
+        flyWorld.cameraState.surfaceMoveSpeedMetersPerSecond = 60000.0f; // 1,000 m/frame @ 60 Hz
+        {
+            player::PlayerLocomotionCommand diveDown{};
+            diveDown.ascendInput = -1.0f;
+            player::stepPlayerLocomotion(flyWorld, diveDown, 1.0 / 60.0);
+            const float landedFeetY = flyWorld.cameraState.surfacePositionMeters.y - eyeH;
+            if (std::abs(landedFeetY - safeFeetY) > 0.05f) {
+                std::fprintf(
+                    stderr,
+                    "[test-gpu] FAILED (#120 dive clamp at ceiling): landedFeetY=%.2f m (expected %.2f m)\n",
+                    landedFeetY, safeFeetY
+                );
+                eng.shutdown();
+                return false;
+            }
+        }
+
+        eng.shutdown();
+        std::printf(
+            "[test-gpu] #120 derived flight collision limits: safeCeiling=%.1f m | 2kmAGL-5kmCliff=PASS | -3kmBasin-2.5kmAGL=PASS | boundary+diveClamp+reanchor=PASS\n",
+            safeFeetY
+        );
+    }
+
+    return true;
+}
+
 } // namespace
 
 bool verifyReplayAnchorAndPostJumpSync81And87(const render::device::GraphicsDevice& graphicsDevice) {
     return verifyMidReplayRedirectHistoricalAnchor81(graphicsDevice) &&
            verifyWalkingReanchorSyncsPostJumpPlanet87(graphicsDevice) &&
-           verifyResetAndOrbitalJumpSameFrame91(graphicsDevice);
+           verifyResetAndOrbitalJumpSameFrame91(graphicsDevice) &&
+           verifyDerivedProbeHorizonAndFlightLimits120(graphicsDevice);
 }
 
 } // namespace derivean::application::test

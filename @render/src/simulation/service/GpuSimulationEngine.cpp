@@ -1,4 +1,4 @@
-// Cohesive RAII facade coordinating GPU planet/surface steps, canonical macro-step jumps, orbital time-warp, 4-slot probe ring, and D3-gated epoch-synced readbacks (732 lines).
+// Cohesive RAII facade coordinating GPU planet/surface steps, canonical macro-step jumps, orbital time-warp, 4-slot probe ring, and D3-gated epoch-synced readbacks (736 lines).
 #include "simulation/service/GpuSimulationEngine.hpp"
 
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
@@ -208,6 +208,8 @@ bool harvestCompletedProbeSlots(
             resources.latestProbeResult.probeRayDirX = meta.rayDirectionUnit.x;
             resources.latestProbeResult.probeRayDirY = meta.rayDirectionUnit.y;
             resources.latestProbeResult.probeRayDirZ = meta.rayDirectionUnit.z;
+            resources.latestProbeResult.domain3RemainderEastMeters = meta.domain3RemainderEastMeters;
+            resources.latestProbeResult.domain3RemainderNorthMeters = meta.domain3RemainderNorthMeters;
             resources.publishedProbeSequence = maxRetiredSequence;
             worldState.latestSurfaceProbeResult = resources.latestProbeResult;
             published = true;
@@ -594,6 +596,8 @@ void GpuSimulationEngine::dispatchFrameSimulation(
         worldState.surfaceAnchorGeneration,
         cameraRayOriginMeters,
         cameraRayDirectionUnit,
+        static_cast<float>(resources_.domainShiftRemainderEastMeters[3U]),
+        static_cast<float>(resources_.domainShiftRemainderNorthMeters[3U]),
     };
     resources_.lastDispatchedProbeSlot = probeSlot;
     resources_.lastDispatchedIncludedProbe = true;

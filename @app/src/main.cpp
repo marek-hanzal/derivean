@@ -1,7 +1,8 @@
-// Cohesive desktop application loop owning fixed 1/60 s micro-stepping, orbit-only time-warp dispatch, adaptive ground-to-space projection, and SDL_GPU presentation (280 lines).
+// Cohesive desktop application loop owning fixed 1/60 s micro-stepping, orbit-only time-warp dispatch, adaptive ground-to-space projection, and SDL_GPU presentation (294 lines).
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
 #include "camera/fn/CameraOperations.hpp"
 #include "device/service/GraphicsDevice.hpp"
+#include "gpu/constant/GpuSurfaceDomainConstants.hpp"
 #include "input/fn/DesktopInputHandler.hpp"
 #include "math/fn/Vector3DoubleOperations.hpp"
 #include "player/fn/StepPlayerLocomotion.hpp"
@@ -229,7 +230,7 @@ int main(int /*argumentCount*/, char** /*argumentValues*/) {
                 worldState.cameraState.verticalFieldOfViewRadians,
                 swapchainAspect,
                 nearPlaneMeters,
-                60000000.0f
+                static_cast<float>(engine::gpu::gpuSurfaceRenderFarPlaneMeters)
             );
             const glm::mat4 viewMatrix =
                 engine::camera::computeCameraViewMatrix(worldState.cameraState, worldState.activeViewMode);

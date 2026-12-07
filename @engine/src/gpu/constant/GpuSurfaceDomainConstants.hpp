@@ -9,6 +9,7 @@ namespace derivean::engine::gpu {
 // Exact 8:1 power-of-two nesting (inner 64 x 64 cells of domain D+1 == full 512 x 512 of domain D).
 inline constexpr std::uint32_t gpuSurfaceDomainCount = 4U;
 inline constexpr std::uint32_t gpuSurfaceDomainDimension = 512U;
+inline constexpr std::uint32_t gpuSurfaceDomainHalfDimension = gpuSurfaceDomainDimension / 2U;
 inline constexpr std::uint32_t gpuSurfaceCellsPerDomain = gpuSurfaceDomainDimension * gpuSurfaceDomainDimension;
 inline constexpr std::uint32_t gpuSurfaceTotalCellCount = gpuSurfaceDomainCount * gpuSurfaceCellsPerDomain;
 
@@ -22,5 +23,45 @@ inline constexpr std::array<float, gpuSurfaceDomainCount> gpuSurfaceDomainSpacin
 inline constexpr std::array<float, gpuSurfaceDomainCount> gpuSurfaceDomainReferenceDepthMeters = {
     4.0f, 16.0f, 64.0f, 256.0f
 };
+
+// Nominal half-extent [m] of domain D centered at (-domainShiftRemainderEast[D], -domainShiftRemainderNorth[D]).
+constexpr double computeGpuSurfaceDomainHalfExtentMeters(std::uint32_t domainIndex) noexcept {
+    return static_cast<double>(gpuSurfaceDomainHalfDimension) *
+           static_cast<double>(gpuSurfaceDomainSpacingMeters[domainIndex]);
+}
+
+// Nominal Domain 3 half-extent [m]: 256 * 64.0 m = 16,384.0 m.
+inline constexpr double gpuSurfaceDomain3HalfExtentMeters = computeGpuSurfaceDomainHalfExtentMeters(3U);
+
+// Exact bound [m] on Domain 3's sub-cell shift remainder (SurfaceComputeDispatch rounds by llround(rem / spacing),
+// keeping remainder strictly inside [-32.0, +32.0] m).
+inline constexpr double gpuSurfaceDomain3MaxShiftRemainderMeters =
+    0.5 * static_cast<double>(gpuSurfaceDomainSpacingMeters[3U]);
+
+// Intentional 1-D3-cell (64.0 m) inward overlap of the planetary Delaunay horizon clip beneath D3's outer
+// Delaunay-morphed cell ring (100% morphed by 16,384 - 2 * 64 = 16,256 m; SurfaceEmitVisibleQuads & SurfaceProbe).
+// Shared by WorldRenderer (fragment discard box centered at (-remE3, -remN3)) and SimulationWorldFunctions
+// (CPU horizon fallback D3 exclusion box) so neither rasterization cracks nor probe dead-zones occur across the seam.
+inline constexpr double gpuSurfaceHorizonClipOverlapCells = 1.0;
+inline constexpr double gpuSurfaceHorizonClipHalfExtentMeters =
+    gpuSurfaceDomain3HalfExtentMeters -
+    gpuSurfaceHorizonClipOverlapCells * static_cast<double>(gpuSurfaceDomainSpacingMeters[3U]); // 16,320.0 m
+
+// Maximum camera altitude [m] above the reference sphere datum (0 m) at which local domains D0..D3 are rendered
+// and probed as the authoritative near-field surface. Above this altitude WorldRenderer draws only the full
+// planetary Delaunay sphere (clipHalfSpan = 0) and SimulationWorldFunctions disables the D3 exclusion box (#120).
+inline constexpr double gpuSurfaceLocalDomainsMaxAltitudeMeters = 40000.0;
+
+// Maximum GPU SurfaceProbe raymarch reach [m] inside D0..D3: bounded by 256 adaptive steps * 180 m max step = 46,080 m
+// in SurfaceProbe.comp.slang, covering D3's full corner diagonal (23.17 km) from ground up to local-domain altitudes.
+inline constexpr float gpuSurfaceProbeMaxDistanceMeters = 45000.0f;
+
+// Maximum supported SurfaceVoxels flight altitude [m] above local ground (30,000 km; matches WorldRenderer Tier-2
+// full-sphere orbital horizon rendering and moveSurfaceCameraAndReanchor vertical ceiling).
+inline constexpr double gpuSurfaceMaxFlyAltitudeMeters = 30000000.0;
+
+// SurfaceVoxels Reversed-Z render far plane [m] (60,000 km): covers full planet limb distance from max flight altitude
+// across Earth/Super-Earth planetary radii (e.g. R = 6,371 km + 30,000 km => horizon limb ~36,370 km < 60,000 km).
+inline constexpr double gpuSurfaceRenderFarPlaneMeters = 60000000.0;
 
 } // namespace derivean::engine::gpu

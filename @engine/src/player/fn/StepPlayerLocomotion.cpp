@@ -1,7 +1,8 @@
-// Cohesive 1:1 original DeRivean Walk/Jump/Gravity/Buoyancy-Swim, multi-scale swept fine (+/-2 m) & coarse (+/-16 m) capsule collision, Fly, Z-zoom, and strict click-ray-dispatched Shift+Click teleport controller (633 lines).
+// Cohesive 1:1 original DeRivean Walk/Jump/Gravity/Buoyancy-Swim, multi-scale swept fine (+/-2 m) & coarse (+/-16 m) capsule collision, derived-envelope Fly, Z-zoom, and strict click-ray-dispatched Shift+Click teleport controller (709 lines).
 #include "player/fn/StepPlayerLocomotion.hpp"
 
 #include "camera/fn/CameraOperations.hpp"
+#include "gpu/constant/GpuSurfaceDomainConstants.hpp"
 #include "math/fn/Vector3DoubleOperations.hpp"
 #include "planet/fn/InspectPlanetState.hpp"
 #include "voxel/fn/SurfaceAnchorFunctions.hpp"
@@ -20,8 +21,29 @@ constexpr float kFloatRangeMeters = 0.4f;
 constexpr float kMaxBuoyancyLift = 1.6f;
 constexpr float kSwimVerticalSpeedMetersPerSecond = 3.1f;
 constexpr float kSwimSprintVerticalSpeedMetersPerSecond = 4.4f;
+constexpr float kFlyFloorClearanceMeters = 0.18f;
 constexpr float kFlyCliffThresholdAboveFeetMeters = 0.50f;
 constexpr float kSweepMaxSubstepMeters = 0.05f;
+constexpr float kNearGroundFinePatchHeightMeters = 15.0f;
+constexpr float kNearGroundProbeLatencyMarginMeters = 0.18f;
+// Fine +/-2.0 m patch half-span minus 0.32 m capsule radius minus 0.18 m 1-frame latency margin = 1.50 m/frame.
+constexpr float kNearGroundFineStepCapMeters =
+    gpu::kGpuSurfaceProbeFinePatchHalfSpanMeters - kPlayerCapsuleRadiusMeters - kNearGroundProbeLatencyMarginMeters;
+// Coarse +/-16.0 m max-pooled patch half-span minus 0.32 m capsule radius = 15.68 m/frame.
+// Keeps the circular capsule 100% inside verified coarse coverage AND bounds sweepCapsuleHorizontal substep
+// size to <= 15.68 / 256 = 0.06125 m (< 0.5 * 0.125 m D0 voxel), preventing thin-cliff tunneling (#120).
+constexpr float kCoarsePatchVerifiedStepCapMeters =
+    gpu::kGpuSurfaceProbeCoarsePatchHalfSpanMeters - kPlayerCapsuleRadiusMeters;
+// Vertical climb/descent cap inside the terrain elevation envelope (descent is strictly clamped by localFloorY).
+constexpr float kTerrainEnvelopeVerticalStepCapMeters = 350.0f;
+// Above the planetary terrain envelope (inside <= 40 km local surface domain band), cap per-frame step to
+// 48 D3 cells (3,072 m = 18.75% of D3 half-extent 16,384 m) so live reanchors retain > 81% D3 overlap (#120).
+constexpr float kHighAltitudeLocalDomainStepCapMeters =
+    48.0f * gpu::gpuSurfaceDomainSpacingMeters[3U];
+// Above local surface domains (> 40 km orbital space), cap per-frame step to maxFlyAltitude / 120 (250,000 m,
+// crossing 30,000 km in 2 s @ 60 Hz and < 2.3 deg Earth central angle per frame for exact anchor parallel transport).
+constexpr float kOrbitalFlightStepCapMeters =
+    static_cast<float>(gpu::gpuSurfaceMaxFlyAltitudeMeters / 120.0);
 
 struct CapsuleSolidSample {
     bool hasSample = false;
@@ -274,6 +296,18 @@ void sweepCapsuleHorizontal(
 
 } // namespace
 
+float computeSafeUnprobedFlightFeetElevationMeters(
+    const world::SimulationWorldState& worldState,
+    float localGroundElevationMeters
+) noexcept {
+    const world::SurfaceReliefEnvelope envelope = world::computePlanetarySurfaceReliefEnvelope(worldState);
+    const float maxTerrainElevationMeters = std::max(
+        static_cast<float>(envelope.maxSurfaceElevationMeters),
+        localGroundElevationMeters
+    );
+    return maxTerrainElevationMeters + kFlyFloorClearanceMeters + kFlyCliffThresholdAboveFeetMeters;
+}
+
 void stepPlayerLocomotion(
     world::SimulationWorldState& worldState,
     const PlayerLocomotionCommand& command,
@@ -318,6 +352,13 @@ void stepPlayerLocomotion(
         const float thrustLen = glm::length(thrust);
 
         const float altitudeAboveGround = std::max(0.0f, feetY - groundY);
+        const float safeUnprobedFeetY = computeSafeUnprobedFlightFeetElevationMeters(worldState, groundY);
+        const float orbitalFlightFeetY = std::max(
+            safeUnprobedFeetY,
+            static_cast<float>(gpu::gpuSurfaceLocalDomainsMaxAltitudeMeters)
+        );
+        const bool startsAboveTerrainEnvelope = (feetY > safeUnprobedFeetY);
+
         const float cruiseBase = std::max(kPlayerFlySpeedMetersPerSecond, cam.surfaceMoveSpeedMetersPerSecond);
         float speed = cruiseBase;
         if (command.boostHeld) {
@@ -330,33 +371,68 @@ void stepPlayerLocomotion(
             speed = std::max(cruiseBase, altitudeAboveGround * 0.45f);
         }
 
-        // Below 15 m altitude, cap per-frame Fly step to 1.5 m (90 m/s at 60 Hz) so swept capsule
-        // (1.5 + 0.32 = 1.82 m) stays strictly inside the +/-2.0 m GPU solid-height collision patch even at 30 Hz.
-        const float perFrameCap =
-            (altitudeAboveGround > 40000.0f)
-                ? 250000.0f
-                : ((altitudeAboveGround > 2000.0f) ? 3000.0f : ((altitudeAboveGround < 15.0f) ? 1.5f : 350.0f));
         if (thrustLen > 1.0e-4f) {
             const glm::vec3 normalizedThrust = thrust / std::max(1.0f, thrustLen);
-            glm::vec3 displacement = normalizedThrust * std::min(speed * dt, perFrameCap);
+            float perFrameStepCap = kTerrainEnvelopeVerticalStepCapMeters;
+            if (startsAboveTerrainEnvelope) {
+                perFrameStepCap = (feetY > orbitalFlightFeetY)
+                    ? kOrbitalFlightStepCapMeters
+                    : kHighAltitudeLocalDomainStepCapMeters;
+            } else if (altitudeAboveGround < kNearGroundFinePatchHeightMeters) {
+                perFrameStepCap = kNearGroundFineStepCapMeters;
+            }
+            glm::vec3 displacement = normalizedThrust * std::min(speed * dt, perFrameStepCap);
             float deltaEast = displacement.x;
             float deltaNorth = -displacement.z;
             float deltaUp = displacement.y;
 
-            // Block horizontal cliff penetration at the player's flight altitude via multi-scale swept capsule test
-            // (fine +/-2 m + coarse +/-16 m max-pooled; require verified coverage below 2 km altitude, #110).
-            const float flyCliffThresholdY = feetY + std::max(0.0f, deltaUp) + kFlyCliffThresholdAboveFeetMeters;
-            const bool requireVerifiedCoverage = (altitudeAboveGround < 2000.0f);
-            CapsuleSolidSample finalSolid{};
-            sweepCapsuleHorizontal(
-                probe, startEast, startNorth, deltaEast, deltaNorth, flyCliffThresholdY, requireVerifiedCoverage, finalSolid
+            // Leaving verified collision coverage is provably safe ONLY when the entire frame segment
+            // [feetY, feetY + deltaUp] stays strictly above safeUnprobedFeetY (the maximum possible planetary
+            // relief envelope + clearance; planetary curvature bends strictly downward from the anchor).
+            // When diving from above into the terrain envelope, clamp arrival to safeUnprobedFeetY so the next
+            // frame engages verified collision coverage before descending into potential mountain relief (#120).
+            const bool requireVerifiedCoverage = !startsAboveTerrainEnvelope;
+            if (startsAboveTerrainEnvelope && (feetY + deltaUp) < safeUnprobedFeetY) {
+                const float diveFraction = std::clamp((feetY - safeUnprobedFeetY) / (-deltaUp), 0.0f, 1.0f);
+                deltaEast *= diveFraction;
+                deltaNorth *= diveFraction;
+                deltaUp = safeUnprobedFeetY - feetY;
+            }
+
+            if (requireVerifiedCoverage) {
+                const float horizontalCap = (altitudeAboveGround < kNearGroundFinePatchHeightMeters)
+                    ? kNearGroundFineStepCapMeters
+                    : kCoarsePatchVerifiedStepCapMeters;
+                const float horizontalDist = std::hypot(deltaEast, deltaNorth);
+                if (horizontalDist > horizontalCap) {
+                    const float scale = horizontalCap / horizontalDist;
+                    deltaEast *= scale;
+                    deltaNorth *= scale;
+                }
+            }
+
+            // Block horizontal cliff penetration inside the terrain elevation envelope via multi-scale swept
+            // capsule test (fine +/-2 m + coarse +/-16 m max-pooled), testing against the lowest elevation
+            // reached during the frame so steep dives cannot clip tall cliffs (#110, #120).
+            const float lowestSegmentFeetY = std::min(
+                feetY,
+                std::max(feetY + deltaUp, groundY + kFlyFloorClearanceMeters)
             );
+            const float flyCliffThresholdY =
+                (requireVerifiedCoverage ? lowestSegmentFeetY : (feetY + std::max(0.0f, deltaUp))) +
+                kFlyCliffThresholdAboveFeetMeters;
+            CapsuleSolidSample finalSolid{};
+            if (requireVerifiedCoverage) {
+                sweepCapsuleHorizontal(
+                    probe, startEast, startNorth, deltaEast, deltaNorth, flyCliffThresholdY, true, finalSolid
+                );
+            }
 
             float localFloorY = groundY;
             if (finalSolid.hasSample && finalSolid.maxSolidHeightMeters <= flyCliffThresholdY) {
                 localFloorY = std::max(localFloorY, finalSolid.maxSolidHeightMeters);
             }
-            const float minimumFlyFeetY = localFloorY + 0.18f;
+            const float minimumFlyFeetY = localFloorY + kFlyFloorClearanceMeters;
             if (feetY + deltaUp < minimumFlyFeetY) {
                 deltaUp = minimumFlyFeetY - feetY;
             }
@@ -369,8 +445,8 @@ void stepPlayerLocomotion(
                 worldState.surfaceAnchor.eastAxis,
                 worldState.surfaceAnchor.northAxis
             );
-        } else if (feetY < groundY + 0.18f) {
-            cam.surfacePositionMeters.y = groundY + 0.18f + eyeHeight;
+        } else if (feetY < groundY + kFlyFloorClearanceMeters) {
+            cam.surfacePositionMeters.y = groundY + kFlyFloorClearanceMeters + eyeHeight;
         }
         return;
     }
