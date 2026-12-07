@@ -1,4 +1,4 @@
-// Cohesive GPU planet continuum step, continuous solar/interior/Slice 4.3 jump dispatch, and atomic split-clock async/blocking planet+mantle readback harvest & sync (920 lines).
+// Cohesive GPU planet continuum step, continuous solar/interior/Slice 4.3 jump dispatch, and atomic split-clock async/blocking planet+mantle readback harvest & sync (922 lines).
 #include "simulation/fn/PlanetComputeDispatch.hpp"
 
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
@@ -67,7 +67,7 @@ void packInteriorUniformVectors(
         derivean::simulation::interior::isTwoLayerMantleConvectionActive(interior);
     const double startAgeSeconds =
         planetConfiguration.astronomyConfiguration.initialEpochAgeSeconds + startElapsedSeconds;
-    const double radiogenicDeltaKelvin = interior.enableInteriorGeothermalHeat
+    const double radiogenicDeltaKelvin = mantleArealHeatCapacity > 0.0
         ? derivean::simulation::interior::computeIntervalRadiogenicMantleDeltaTemperatureKelvin(
               interior, startAgeSeconds, deltaSeconds
           )
@@ -446,8 +446,10 @@ void dispatchPlanetRadiativeCoolingPass(
         return;
     }
     beginPlanetWriteOnCommandBuffer(resources, commandBuffer);
-    if (worldState.planetConfiguration.enableRadiativeCoolingToSpace ||
-        worldState.planetConfiguration.interiorConfiguration.enableInteriorGeothermalHeat) {
+    const auto& configuration = worldState.planetConfiguration;
+    const auto& interior = configuration.interiorConfiguration;
+    if (configuration.enableRadiativeCoolingToSpace ||
+        interior.enableInteriorGeothermalHeat || interior.enableRadiogenicDecay) {
         const bool mantleDiffusionAppliedExternally = dispatchPlanetMantleDiffusionChebyshevIfNeeded(
             commandBuffer, resources, worldState.planetConfiguration, jumpDeltaSeconds
         );

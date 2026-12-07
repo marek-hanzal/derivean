@@ -372,7 +372,7 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
     {
         const float minimumEnthalpy = updatedDepth * min(spaceSpecificEnthalpy, minimumSpecificEnthalpy);
         const float maximumEnthalpy = updatedDepth * maximumSpecificEnthalpy;
-        applyInteriorGeothermalExchangeGpu(
+        advanceInteriorThermalColumnGpu(
             uniforms.interiorReservoirParameters,
             uniforms.interiorCrustParameters,
             uniforms.interiorConvectionParameters,

@@ -1,4 +1,4 @@
-// Cohesive GPU contract test suite for Slice 2.2 phase transitions: latent heat plateaus, rock freezing/melting, equal-mass Water<->Ice fusion, sensible heat & optical emissivity (#118), basalt-granite lithology, and #146 water drag at both scales (1177 lines).
+// Cohesive GPU contract test suite for Slice 2.2 phase transitions: latent heat plateaus, rock freezing/melting, equal-mass Water<->Ice fusion, sensible heat & optical emissivity (#118), basalt-granite lithology, and #146 water drag at both scales (1183 lines).
 #include "GpuContractTestHelpers.hpp"
 #include "GpuContractTests.hpp"
 
@@ -261,6 +261,7 @@ bool verifyPhaseTransitionAndSolidification77(const render::device::GraphicsDevi
         restWorld.planetConfiguration.initialTemperatureAnomalyKelvin = 0.0;
         restWorld.planetConfiguration.enableRadiativeCoolingToSpace = false;
         restWorld.planetConfiguration.interiorConfiguration.enableInteriorGeothermalHeat = false;
+        restWorld.planetConfiguration.interiorConfiguration.enableRadiogenicDecay = false;
         restWorld.initialPlanetState =
             simulation::planet::initializePlanetState(restWorld.planetGrid, restWorld.planetConfiguration);
         for (std::uint32_t i = 0U; i < restWorld.planetGrid.totalCellCount; ++i) {
@@ -309,6 +310,7 @@ bool verifyPhaseTransitionAndSolidification77(const render::device::GraphicsDevi
             matWorld.planetConfiguration.primaryFluidMaterial = materialId;
             matWorld.planetConfiguration.enableRadiativeCoolingToSpace = false;
             matWorld.planetConfiguration.interiorConfiguration.enableInteriorGeothermalHeat = false;
+            matWorld.planetConfiguration.interiorConfiguration.enableRadiogenicDecay = false;
             matWorld.planetConfiguration.referenceFluidDepthMeters = refDepth;
             matWorld.planetConfiguration.initialMeanTemperatureKelvin = 290.0;
             matWorld.planetConfiguration.initialTemperatureAnomalyKelvin = 10.0;
@@ -436,6 +438,7 @@ bool verifyPhaseTransitionAndSolidification77(const render::device::GraphicsDevi
         waterWorld.planetConfiguration.enableRadiativeCoolingToSpace = true;
         waterWorld.planetConfiguration.astronomyConfiguration.enableSolarInsolation = false;
         waterWorld.planetConfiguration.interiorConfiguration.enableInteriorGeothermalHeat = false;
+        waterWorld.planetConfiguration.interiorConfiguration.enableRadiogenicDecay = false;
         waterWorld.planetGrid = simulation::sphere::buildVoronoiSphereGrid(
             waterWorld.planetConfiguration.targetCellSpacingKilometers,
             waterWorld.planetConfiguration.planetRadiusMeters,
@@ -544,6 +547,7 @@ bool verifyPhaseTransitionAndSolidification77(const render::device::GraphicsDevi
         iceWorld.planetConfiguration.astronomyConfiguration.axialObliquityRadians = 0.0;
         iceWorld.planetConfiguration.astronomyConfiguration.presentSolarConstantWattsPerSquareMeter = 7000.0;
         iceWorld.planetConfiguration.interiorConfiguration.enableInteriorGeothermalHeat = false;
+        iceWorld.planetConfiguration.interiorConfiguration.enableRadiogenicDecay = false;
         iceWorld.planetGrid = waterWorld.planetGrid;
         iceWorld.initialPlanetState =
             simulation::planet::initializePlanetState(iceWorld.planetGrid, iceWorld.planetConfiguration);
@@ -720,6 +724,7 @@ bool verifyPhaseTransitionAndSolidification77(const render::device::GraphicsDevi
             coolingWorld.planetConfiguration.enableRadiativeCoolingToSpace = true;
             coolingWorld.planetConfiguration.astronomyConfiguration.enableSolarInsolation = false;
             coolingWorld.planetConfiguration.interiorConfiguration.enableInteriorGeothermalHeat = false;
+            coolingWorld.planetConfiguration.interiorConfiguration.enableRadiogenicDecay = false;
             coolingWorld.planetGrid = waterWorld.planetGrid;
             coolingWorld.initialPlanetState =
                 simulation::planet::initializePlanetState(coolingWorld.planetGrid, coolingWorld.planetConfiguration);
@@ -861,6 +866,7 @@ bool verifyPhaseTransitionAndSolidification77(const render::device::GraphicsDevi
             liveIceWorld.planetConfiguration.enableRadiativeCoolingToSpace = true;
             liveIceWorld.planetConfiguration.astronomyConfiguration.enableSolarInsolation = false;
             liveIceWorld.planetConfiguration.interiorConfiguration.enableInteriorGeothermalHeat = false;
+            liveIceWorld.planetConfiguration.interiorConfiguration.enableRadiogenicDecay = false;
             liveIceWorld.planetGrid = waterWorld.planetGrid;
             liveIceWorld.initialPlanetState =
                 simulation::planet::initializePlanetState(liveIceWorld.planetGrid, liveIceWorld.planetConfiguration);

@@ -178,7 +178,7 @@ void csMain(
         float dummyRadLow = 0.0;
         float geothermalColumnDeltaHigh = 0.0;
         float geothermalColumnDeltaLow = 0.0;
-        applyInteriorGeothermalExchangeGpu(
+        advanceInteriorThermalColumnGpu(
             uniforms.interiorReservoirParameters,
             uniforms.interiorCrustParameters,
             uniforms.interiorConvectionParameters,

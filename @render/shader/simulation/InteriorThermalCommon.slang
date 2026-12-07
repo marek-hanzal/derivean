@@ -1,7 +1,7 @@
 #pragma once
 // Cohesive Slice 4.1 + 4.2b + 4.3 deep interior mantle reservoir, 4-isotope radiogenic heating, 2-layer emergent Rayleigh-Benard
 // convection & Turing lateral inhibition, heat-pipe, continuous Stefan growth/erosion, piecewise enthalpy-regime geothermal exchange (#141),
-// 3-layer separation, Shaw (1970) & Katz et al. (2003) melt-capped batch melting, felsic conservation & Airy isostasy (1431 lines).
+// 3-layer separation, Shaw (1970) & Katz et al. (2003) melt-capped batch melting, felsic conservation & Airy isostasy (1446 lines).
 // References: Rayleigh (1916); Malkus & Veronis (1958); Chandrasekhar (1961); Turing (1952); Solomatov (1995, 2000); Turcotte & Schubert (2014); Korenaga (2008); Dye (2012); Sleep (1990); Schubert et al. (2001); Moore & Webb (2013); Corless & Jeffrey (2002); Voller, Cross & Markatos (1987); Airy (1855); McKenzie & Bickle (1988); Katz et al. (2003); Shaw (1970); Taylor & McLennan (1985); Hawkesworth & Kemp (2006).
 #include "simulation/PhaseEquilibriumCommon.slang"
 
@@ -565,14 +565,28 @@ float computePiecewiseGeothermalExchangeJoulesPerSquareMeterGpu(
         : -accumulatedEnergyMagnitudeJoulesPerSquareMeter;
 }
 
-// Applies exact energy-conserving 48-bit two-reservoir interior thermal exchange for one SCVT cell:
+// The volumetric source heats the mantle and its ledger even with an insulated surface.
+void applyRadiogenicMantleHeatingGpu(
+    float radiogenicDeltaKelvin,
+    inout float mantleDeltaHigh,
+    inout float mantleDeltaLow,
+    inout float cumulativeRadiogenicHigh,
+    inout float cumulativeRadiogenicLow
+) {
+    if (radiogenicDeltaKelvin > 0.0) {
+        addDoubleSingleFastMathSafe(mantleDeltaHigh, mantleDeltaLow, radiogenicDeltaKelvin);
+        addDoubleSingleFastMathSafe(cumulativeRadiogenicHigh, cumulativeRadiogenicLow, radiogenicDeltaKelvin);
+    }
+}
+
+// Applies radiogenic heating and exact energy-conserving 48-bit thermal exchange for one column:
 //   reservoirParameters  = (initialMantleTempK, minMantleTempK, totalMantleArealHeatCap [J/(m^2*K)], radiogenicDeltaT [K])
 //   crustParameters      = (crustConductivity, boundaryLayerMinThickness, crustDiffusivity, maxLithosphereThickness)
 //   convectionParameters = (convRefTempK, convRefFlux, convNusseltExp, flags: bit0=geothermal, bit1=crust, bit2=plumes, bit3=twoLayer)
 //   plumeParameters      = (heatPipeThresholdK, heatPipeRefConductance, boundaryLayerThinningSens, upperLateralDiffusivity)
 //   twoLayerParameters   = (activeUpperHeatCapFraction, upperMantleRefTempK, lowerLateralDiffusivity, broadInhibitionDiffusivity)
 //   inverseUpperHeatCapacitySplit = (invCuHigh12, invCuMid12, invCuLow24, initialMantleTemperatureLow)
-void applyInteriorGeothermalExchangeGpu(
+void advanceInteriorThermalColumnGpu(
     float4 reservoirParameters,
     float4 crustParameters,
     float4 convectionParameters,
@@ -598,25 +612,26 @@ void applyInteriorGeothermalExchangeGpu(
     inout float cumulativeGeothermalLow
 ) {
     basalGeothermalFluxOut = 0.0;
-    const uint interiorFlags = uint(convectionParameters.w + 0.5);
-    const bool enableGeothermal = ((interiorFlags & 1u) != 0u);
     const float activeUpperFraction = clamp(twoLayerParameters.x, 0.01, 1.0);
     const float mantleArealHeatCapacity = reservoirParameters.z * activeUpperFraction;
+    if (deltaSeconds <= 0.0 || mantleArealHeatCapacity <= 0.0) {
+        return;
+    }
+
+    // 1. Deposit radiogenic heat before exchanging energy with the surface.
+    applyRadiogenicMantleHeatingGpu(
+        reservoirParameters.w, mantleDeltaHigh, mantleDeltaLow, cumulativeRadiogenicHigh, cumulativeRadiogenicLow
+    );
+
+    const uint interiorFlags = uint(convectionParameters.w + 0.5);
+    const bool enableGeothermal = ((interiorFlags & 1u) != 0u);
     const float invVolHeatCap = thermoMaterial.heatCapacityAndConductivity.y;
-    if (!enableGeothermal || deltaSeconds <= 0.0 || mantleArealHeatCapacity <= 0.0 || invVolHeatCap <= 0.0) {
+    if (!enableGeothermal || invVolHeatCap <= 0.0) {
         return;
     }
 
     const float initialMantleTemperature = reservoirParameters.x;
     const float minimumMantleTemperature = reservoirParameters.y;
-    const float radiogenicDeltaKelvin = max(0.0, reservoirParameters.w);
-
-    // 1. Add precomputed exact analytical radiogenic heating symmetrically to upper mantle & radiogenic ledger.
-    if (radiogenicDeltaKelvin > 0.0) {
-        addDoubleSingleFastMathSafe(mantleDeltaHigh, mantleDeltaLow, radiogenicDeltaKelvin);
-        addDoubleSingleFastMathSafe(cumulativeRadiogenicHigh, cumulativeRadiogenicLow, radiogenicDeltaKelvin);
-    }
-
     const float mantleTemperatureAfterRadiogenic = max(
         initialMantleTemperature + (mantleDeltaHigh + mantleDeltaLow),
         minimumMantleTemperature

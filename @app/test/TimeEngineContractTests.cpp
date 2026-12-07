@@ -1,6 +1,6 @@
 // Cohesive GPU contract tests for #80 (continuous solar), #83 (ice-albedo + orbital warp determinism),
 // #84 (synchronous surface radiation), #85 (physical thermal column depth), #86 (48-bit surface radiation),
-// #128 (D3D12/SFU small-angle short-arc live solar flux accuracy), and #132 (split geological clock live 1x & replay) (1364 lines).
+// #128 (D3D12/SFU small-angle short-arc live solar flux accuracy), and #132 (split geological clock live 1x & replay) (1369 lines).
 #include "GpuContractTestHelpers.hpp"
 #include "GpuContractTests.hpp"
 
@@ -545,6 +545,7 @@ bool verifyPhysicalThermalColumnDepthAcrossDomains85(const render::device::Graph
     world.planetConfiguration.initialWaveAmplitudeMeters = 0.0;
     world.planetConfiguration.astronomyConfiguration.enableSolarInsolation = false;
     world.planetConfiguration.interiorConfiguration.enableInteriorGeothermalHeat = false;
+    world.planetConfiguration.interiorConfiguration.enableRadiogenicDecay = false;
     world.initialPlanetState = planet::initializePlanetState(world.planetGrid, world.planetConfiguration);
     world.currentPlanetState = world.initialPlanetState;
     world.surfaceAnchor = engine::voxel::buildSurfaceAnchorAtDirection(world.planetGrid, math::Vector3Double{1.0, 0.0, 0.0});
@@ -607,6 +608,7 @@ bool verifyDoubleSingleSurfaceRadiationPrecision86(const render::device::Graphic
         world.planetConfiguration.initialWaveAmplitudeMeters = 0.0;
         world.planetConfiguration.astronomyConfiguration.enableSolarInsolation = false;
         world.planetConfiguration.interiorConfiguration.enableInteriorGeothermalHeat = false;
+        world.planetConfiguration.interiorConfiguration.enableRadiogenicDecay = false;
         world.initialPlanetState = planet::initializePlanetState(world.planetGrid, world.planetConfiguration);
         world.currentPlanetState = world.initialPlanetState;
 
@@ -714,6 +716,7 @@ bool verifyDoubleSingleSurfaceRadiationPrecision86(const render::device::Graphic
         pureRadWorld.planetConfiguration.initialWaveAmplitudeMeters = 0.0;
         pureRadWorld.planetConfiguration.astronomyConfiguration.enableSolarInsolation = false;
         pureRadWorld.planetConfiguration.interiorConfiguration.enableInteriorGeothermalHeat = false;
+        pureRadWorld.planetConfiguration.interiorConfiguration.enableRadiogenicDecay = false;
         pureRadWorld.initialPlanetState = planet::initializePlanetState(pureRadWorld.planetGrid, pureRadWorld.planetConfiguration);
         pureRadWorld.currentPlanetState = pureRadWorld.initialPlanetState;
         pureRadWorld.isSimulationPaused = true;
@@ -767,6 +770,7 @@ bool verifyDoubleSingleSurfaceRadiationPrecision86(const render::device::Graphic
         shiftWorld.planetConfiguration.initialWaveAmplitudeMeters = 0.0;
         shiftWorld.planetConfiguration.astronomyConfiguration.enableSolarInsolation = false;
         shiftWorld.planetConfiguration.interiorConfiguration.enableInteriorGeothermalHeat = false;
+        shiftWorld.planetConfiguration.interiorConfiguration.enableRadiogenicDecay = false;
         shiftWorld.initialPlanetState = planet::initializePlanetState(shiftWorld.planetGrid, shiftWorld.planetConfiguration);
         shiftWorld.currentPlanetState = shiftWorld.initialPlanetState;
         shiftWorld.isSimulationPaused = true;
@@ -925,6 +929,7 @@ bool verifyGeologicalClockLiveResumeAndReplay132(const render::device::GraphicsD
         worldState.planetConfiguration.astronomyConfiguration.enableSolarInsolation = true;
         worldState.planetConfiguration.enableRadiativeCoolingToSpace = true;
         worldState.planetConfiguration.interiorConfiguration.enableInteriorGeothermalHeat = false;
+        worldState.planetConfiguration.interiorConfiguration.enableRadiogenicDecay = false;
         worldState.initialPlanetState =
             planet::initializePlanetState(worldState.planetGrid, worldState.planetConfiguration);
         worldState.currentPlanetState = worldState.initialPlanetState;
