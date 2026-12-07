@@ -1,8 +1,9 @@
-// Cohesive native GPU test runner and benchmark harness with --fast, --only <suite> filter, and per-suite timings (545 lines).
+// Cohesive native GPU test runner and benchmark harness with --fast, --only <suite> filter, and per-suite timings (552 lines).
 #include "FlatMapProjectionContractTests.hpp"
 #include "GpuContractTests.hpp"
 #include "LandingMaterializationRollbackTests.hpp"
 #include "ProductionPassPlanContractTests.hpp"
+#include "ShiftHistoryRollbackTests.hpp"
 #include "SurfaceBedrockEditTests.hpp"
 #include "SurfaceProbeSamplingTests.hpp"
 #include "SurfaceReadbackRetryTests.hpp"
@@ -134,6 +135,8 @@ int main(int argumentCount, char** argumentValues) {
             ok = application::test::verifyGeologicalWarpOverlaysAndAblation97(graphicsDevice);
         } else if (std::strcmp(suiteName, "replay") == 0) {
             ok = application::test::verifyBudgetedReplayFrameTime74(graphicsDevice);
+        } else if (std::strcmp(suiteName, "shift-history-rollback") == 0) {
+            ok = application::test::verifyShiftHistoryFrameRollback(graphicsDevice);
         } else if (std::strcmp(suiteName, "replay-journal") == 0) {
             ok = application::test::verifyReplayJournalFrameRollback(graphicsDevice);
         } else if (std::strcmp(suiteName, "ledger") == 0) {
@@ -387,6 +390,9 @@ int main(int argumentCount, char** argumentValues) {
     const bool enthalpyHandoffVerified = runTimedSuite("enthalpyHandoff78", [&]() {
         return application::test::verifyEnthalpyHandoffAcrossPhaseBoundaries78(graphicsDevice);
     });
+    const bool shiftHistoryRollbackVerified = runTimedSuite("shiftHistoryRollback180", [&]() {
+        return application::test::verifyShiftHistoryFrameRollback(graphicsDevice);
+    });
     const bool replayJournalVerified = runTimedSuite("replayJournal219", [&]() {
         return application::test::verifyReplayJournalFrameRollback(graphicsDevice);
     });
@@ -480,6 +486,7 @@ int main(int argumentCount, char** argumentValues) {
         phaseTransitionVerified &&
         surfaceProbeViscosityVerified &&
         enthalpyHandoffVerified &&
+        shiftHistoryRollbackVerified &&
         replayJournalVerified &&
         budgetedReplayVerified &&
         solarAstronomyVerified &&

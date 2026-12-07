@@ -81,6 +81,8 @@ The surface HUD calendar starts at 1 January 2000, 12:00 at the prime meridian a
 
 An open GPU frame appends replay events to the journal. Compaction waits for a successful submission, so a cancelled frame can truncate its appended events and restore the previous tail clock without changing any confirmed event. The retained run limit applies at submission boundaries. The open frame may temporarily add runs for the events it records.
 
+Live anchor shifts append to the region history under the same submission boundary. The origin and retained shift prefix can be compacted after a successful submission. Cancelling leaves the confirmed origin and prefix available for replay.
+
 ## HUD GPU uploads
 
 RmlUi geometry and textures keep their source bytes until the frame containing their copy pass is submitted. The same command buffer can draw the copies after that pass. If staging fails, the HUD draws its resident resources and retries live pending uploads in a later frame. Deferred releases keep resources referenced by that frame alive through submission or cancellation. Any retry drops the released resources and their source bytes. See the [SDL3 credits](credits.md#third-party-libraries--fonts) for the upload and release contracts.
