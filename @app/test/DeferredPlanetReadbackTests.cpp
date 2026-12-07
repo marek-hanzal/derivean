@@ -1,5 +1,8 @@
 #include "GpuContractTests.hpp"
 
+#include "simulation/fn/GpuResourceFactory.hpp"
+#include "simulation/fn/GpuTransferOperations.hpp"
+#include "simulation/fn/PlanetComputeDispatch.hpp"
 #include "world/fn/SimulationWorldFunctions.hpp"
 
 #include <cmath>
@@ -8,7 +11,117 @@
 
 namespace derivean::application::test {
 
+namespace {
+
+bool verifyFailedPlanetReadbackSubmission(const render::device::GraphicsDevice& graphicsDevice) {
+    namespace renderer = render::simulation;
+    struct ScopedSimulationResources {
+        renderer::GpuSimulationResources state{};
+
+        ~ScopedSimulationResources() {
+            renderer::releaseGpuSimulationResources(state);
+        }
+    } scopedResources;
+    auto& resources = scopedResources.state;
+    renderer::SurfaceRegionPersistenceState persistence;
+    auto worldState = engine::world::createInitialSimulationWorld(42ULL);
+    if (!renderer::initializeGpuSimulationResources(graphicsDevice, worldState, resources)) {
+        return false;
+    }
+    worldState.requiresGpuPlanetReset = false;
+    worldState.requiresGpuSurfaceReset = false;
+    const auto initialGeneration = resources.publishedPlanetReadbackGeneration;
+    const auto initialNextGeneration = resources.nextPlanetReadbackGeneration;
+    const auto initialPlanetEnthalpy = worldState.currentPlanetState.depthTemperatureProduct;
+    const auto initialMantleTemperature = worldState.currentPlanetState.lowerMantleTemperatureDeltaKelvin;
+    const auto recordFrame = [&](double durationSeconds, bool requestPlanetSnapshot) -> SDL_GPUCommandBuffer* {
+        SDL_GPUCommandBuffer* commandBuffer = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
+        if (commandBuffer != nullptr) {
+            if (durationSeconds > 0.0) {
+                engine::world::advanceWorldSimulationClock(worldState, durationSeconds);
+                ++worldState.completedSimulationSteps;
+            }
+            renderer::dispatchFrameSimulation(
+                commandBuffer, resources, persistence, worldState, durationSeconds,
+                glm::vec3{0.0f, 2.0f, 0.0f}, glm::vec3{0.0f, -1.0f, 0.0f}, requestPlanetSnapshot
+            );
+        }
+        return commandBuffer;
+    };
+
+    constexpr double rejectedStepSeconds = 0.1;
+    SDL_GPUCommandBuffer* rejectedCommandBuffer = recordFrame(rejectedStepSeconds, true);
+    if (rejectedCommandBuffer == nullptr) {
+        return false;
+    }
+    const bool copyRecorded = resources.recordedPlanetReadback.has_value() &&
+        resources.recordedPlanetReadback->completedStepCount == 1ULL;
+    SDL_GPUFence* rejectedFence = SDL_SubmitGPUCommandBufferAndAcquireFence(rejectedCommandBuffer);
+    if (rejectedFence == nullptr) {
+        renderer::trackSubmittedFence(resources, persistence, nullptr, true, &worldState);
+        return false;
+    }
+    // Let the rejected frame populate staging so a phantom fence can publish actual stale bytes.
+    const bool rejectedCopyCompleted = SDL_WaitForGPUFences(graphicsDevice.deviceHandle(), true, &rejectedFence, 1U);
+    SDL_ReleaseGPUFence(graphicsDevice.deviceHandle(), rejectedFence);
+    renderer::trackSubmittedFence(resources, persistence, nullptr, true, &worldState);
+    const bool retryQueued = resources.deferredPlanetReadbackRequested;
+    if (!copyRecorded || !rejectedCopyCompleted || resources.recordedPlanetReadback ||
+        resources.gpuPlanetCommittedElapsedSeconds != 0.0 || worldState.completedSimulationSteps != 0ULL) {
+        std::fprintf(stderr, "[test-gpu] FAILED (#199 rejected copy or rollback)\n");
+        return false;
+    }
+
+    SDL_GPUTransferBuffer* mantleDownloadBuffer = resources.planetMantleLayerDownloadBuffer;
+    resources.planetMantleLayerDownloadBuffer = nullptr;
+    SDL_GPUCommandBuffer* skippedCopyCommandBuffer = recordFrame(0.0, true);
+    resources.planetMantleLayerDownloadBuffer = mantleDownloadBuffer;
+    if (skippedCopyCommandBuffer == nullptr) {
+        return false;
+    }
+    SDL_GPUFence* skippedCopyFence = SDL_SubmitGPUCommandBufferAndAcquireFence(skippedCopyCommandBuffer);
+    renderer::trackSubmittedFence(resources, persistence, skippedCopyFence, true, &worldState);
+    if (skippedCopyFence == nullptr || resources.pendingPlanetReadbackFence != nullptr ||
+        renderer::harvestCompletedPlanetReadback(resources, worldState, true) ||
+        resources.publishedPlanetReadbackGeneration != initialGeneration ||
+        resources.nextPlanetReadbackGeneration != initialNextGeneration ||
+        worldState.lastSyncedPlanetTimeSeconds != 0.0 || worldState.currentPlanetState.completedStepCount != 0ULL ||
+        worldState.currentPlanetState.depthTemperatureProduct != initialPlanetEnthalpy ||
+        worldState.currentPlanetState.lowerMantleTemperatureDeltaKelvin != initialMantleTemperature) {
+        std::fprintf(stderr, "[test-gpu] FAILED (#199 successful frame without a copy changed the publication)\n");
+        return false;
+    }
+    if (!retryQueued) {
+        std::fprintf(stderr, "[test-gpu] FAILED (#199 rejected frame lost its new readback request)\n");
+        return false;
+    }
+
+    constexpr double retryStepSeconds = engine::world::kCanonicalMicroStepSeconds;
+    SDL_GPUCommandBuffer* retryCommandBuffer = recordFrame(retryStepSeconds, false);
+    if (retryCommandBuffer == nullptr) {
+        return false;
+    }
+    SDL_GPUFence* retryFence = SDL_SubmitGPUCommandBufferAndAcquireFence(retryCommandBuffer);
+    renderer::trackSubmittedFence(resources, persistence, retryFence, false, &worldState);
+    const bool retryPublished = retryFence != nullptr && resources.pendingPlanetReadbackFence == retryFence &&
+        renderer::harvestCompletedPlanetReadback(resources, worldState, true);
+    if (!retryPublished || resources.publishedPlanetReadbackGeneration != initialNextGeneration ||
+        worldState.lastSyncedPlanetTimeSeconds != retryStepSeconds ||
+        worldState.currentPlanetState.completedStepCount != 1ULL ||
+        worldState.latestPlanetDiagnostics.elapsedTimeSeconds != retryStepSeconds) {
+        std::fprintf(stderr, "[test-gpu] FAILED (#199 deferred retry did not publish the new snapshot)\n");
+        return false;
+    }
+    std::printf("[test-gpu] #199 rejected copy, successful frame without a copy, and deferred retry: PASS\n");
+    return true;
+}
+
+} // namespace
+
 bool verifyDeferredPlanetReadbackAcrossFrameSteps(const render::device::GraphicsDevice& graphicsDevice) {
+    if (!verifyFailedPlanetReadbackSubmission(graphicsDevice)) {
+        return false;
+    }
     auto worldState = engine::world::createInitialSimulationWorld(42ULL);
     render::simulation::GpuSimulationEngine simulationEngine;
     if (!simulationEngine.initialize(graphicsDevice, worldState)) {
