@@ -632,57 +632,53 @@ FrameDiagnosticReport buildFrameDiagnosticReport(
                     double prevNorth = 0.0;
                     simulation::planet::PlanetContinuousSample prevSample{};
                     double prevClearance = evaluateHorizonClearance(prevT, prevSample, prevEast, prevNorth);
-                    if (prevClearance <= 0.0 && dy < 0.0) {
-                        foundHorizonHit = true;
-                        hitEast = prevEast;
-                        hitNorth = prevNorth;
-                        hitPlanetSample = prevSample;
-                    } else {
-                        constexpr int kHorizonRayMarchMaxSteps = 64;
-                        constexpr int kHorizonRayBisectionIterations = 10;
-                        // When entering the relief shell from outside (e.g. high altitude / orbital space), step
-                        // uniformly across [tEnterOuter, tEnd] so grazing limb rays keep <= ~3 m chord sagitta;
-                        // when starting inside the shell near D3, cluster quadratically near tStart.
-                        const bool startsOutsideReliefShell = (tEnterOuter >= tStart);
-                        for (int stepIndex = 1; stepIndex <= kHorizonRayMarchMaxSteps; ++stepIndex) {
-                            const double u = static_cast<double>(stepIndex) / static_cast<double>(kHorizonRayMarchMaxSteps);
-                            const double weight = startsOutsideReliefShell ? u : (u * u);
-                            const double currT = tBegin + (tEnd - tBegin) * weight;
-                            double currEast = 0.0;
-                            double currNorth = 0.0;
-                            simulation::planet::PlanetContinuousSample currSample{};
-                            const double currClearance =
-                                evaluateHorizonClearance(currT, currSample, currEast, currNorth);
-                            if (prevClearance > 0.0 && currClearance <= 0.0) {
-                                double lo = prevT;
-                                double hi = currT;
-                                for (int iter = 0; iter < kHorizonRayBisectionIterations; ++iter) {
-                                    const double mid = 0.5 * (lo + hi);
-                                    double midEast = 0.0;
-                                    double midNorth = 0.0;
-                                    simulation::planet::PlanetContinuousSample midSample{};
-                                    const double midClearance =
-                                        evaluateHorizonClearance(mid, midSample, midEast, midNorth);
-                                    if (midClearance <= 0.0) {
-                                        hi = mid;
-                                        hitEast = midEast;
-                                        hitNorth = midNorth;
-                                        hitPlanetSample = midSample;
-                                    } else {
-                                        lo = mid;
-                                    }
+                    // Never treat an already-underground D3 exit boundary (prevClearance <= 0 at tBegin)
+                    // as a planetary surface intersection: only genuine above-to-below crossings along
+                    // the planetary ray beyond D3 qualify as valid horizon hits (#120).
+                    constexpr int kHorizonRayMarchMaxSteps = 64;
+                    constexpr int kHorizonRayBisectionIterations = 10;
+                    // When entering the relief shell from outside (e.g. high altitude / orbital space), step
+                    // uniformly across [tEnterOuter, tEnd] so grazing limb rays keep <= ~3 m chord sagitta;
+                    // when starting inside the shell near D3, cluster quadratically near tStart.
+                    const bool startsOutsideReliefShell = (tEnterOuter >= tStart);
+                    for (int stepIndex = 1; stepIndex <= kHorizonRayMarchMaxSteps; ++stepIndex) {
+                        const double u = static_cast<double>(stepIndex) / static_cast<double>(kHorizonRayMarchMaxSteps);
+                        const double weight = startsOutsideReliefShell ? u : (u * u);
+                        const double currT = tBegin + (tEnd - tBegin) * weight;
+                        double currEast = 0.0;
+                        double currNorth = 0.0;
+                        simulation::planet::PlanetContinuousSample currSample{};
+                        const double currClearance =
+                            evaluateHorizonClearance(currT, currSample, currEast, currNorth);
+                        if (prevClearance > 0.0 && currClearance <= 0.0) {
+                            double lo = prevT;
+                            double hi = currT;
+                            for (int iter = 0; iter < kHorizonRayBisectionIterations; ++iter) {
+                                const double mid = 0.5 * (lo + hi);
+                                double midEast = 0.0;
+                                double midNorth = 0.0;
+                                simulation::planet::PlanetContinuousSample midSample{};
+                                const double midClearance =
+                                    evaluateHorizonClearance(mid, midSample, midEast, midNorth);
+                                if (midClearance <= 0.0) {
+                                    hi = mid;
+                                    hitEast = midEast;
+                                    hitNorth = midNorth;
+                                    hitPlanetSample = midSample;
+                                } else {
+                                    lo = mid;
                                 }
-                                if (hi == currT) {
-                                    hitEast = currEast;
-                                    hitNorth = currNorth;
-                                    hitPlanetSample = currSample;
-                                }
-                                foundHorizonHit = true;
-                                break;
                             }
-                            prevT = currT;
-                            prevClearance = currClearance;
+                            if (hi == currT) {
+                                hitEast = currEast;
+                                hitNorth = currNorth;
+                                hitPlanetSample = currSample;
+                            }
+                            foundHorizonHit = true;
+                            break;
                         }
+                        prevT = currT;
+                        prevClearance = currClearance;
                     }
 
                     if (foundHorizonHit) {

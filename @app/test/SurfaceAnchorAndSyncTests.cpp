@@ -1075,10 +1075,140 @@ bool verifyDerivedProbeHorizonAndFlightLimits120(const render::device::GraphicsD
                  expectedSlantedLocalElevationMeters
              ) < 25.0);
 
-        if (!belowBoundaryPassed || !aboveBoundaryOverlapPassed || !teleportGatePassed || !slantedDomain3Passed) {
+        // Exact #120 P2 review reproduction: from local origin at 37.5 km and exact 40,000 m altitude,
+        // aim obliquely at the visible Domain 3 corner (E = 16,000 m, N = 16,000 m, slant ~45.8 km > 45 km).
+        // GPU probe MUST hit D3 near E = N = 16,000 m (NOT miss and let HUD report a false exit hit at 16,320 m).
+        auto aimPitchToDomain3Point = [&](
+            double cameraHeightMeters,
+            double targetEastMeters,
+            double targetNorthMeters,
+            double targetElevationMeters
+        ) noexcept -> float {
+            const double horizontalMeters = std::hypot(targetEastMeters, targetNorthMeters);
+            const double planetRadius = boundaryWorld.planetConfiguration.planetRadiusMeters;
+            const double curvatureDropMeters = (horizontalMeters * horizontalMeters) / (2.0 * planetRadius);
+            const double curvedTargetHeightMeters = targetElevationMeters - curvatureDropMeters;
+            return -static_cast<float>(std::atan2(cameraHeightMeters - curvedTargetHeightMeters, horizontalMeters));
+        };
+
+        const auto cornerAnchor = voxel::advanceSurfaceAnchorByLocalMeters(
+            boundaryWorld.planetGrid, boundaryWorld.surfaceAnchor, 16000.0, 16000.0
+        );
+        const auto cornerPlanetarySample = simulation::planet::samplePlanetContinuousAtDirection(
+            boundaryWorld.planetGrid,
+            boundaryWorld.planetConfiguration,
+            boundaryWorld.currentPlanetState,
+            cornerAnchor.anchorDirection
+        );
+        // At E = N = 16,000 m, D3 is inside its outer Delaunay morph collar (morphed to planetary elevation by 16,256 m).
+        const double expectedCornerSurfaceElevationMeters = cornerPlanetarySample.surfaceElevationOffsetMeters;
+
+        const float cornerYawRadians = 0.25f * std::numbers::pi_v<float>;
+        const float cornerPitchAt37500Meters =
+            aimPitchToDomain3Point(37500.0, 16000.0, 16000.0, expectedCornerSurfaceElevationMeters);
+        const float cornerPitchAt40000Meters =
+            aimPitchToDomain3Point(40000.0, 16000.0, 16000.0, expectedCornerSurfaceElevationMeters);
+
+        gpu::GpuSurfaceProbeResult probeCornerAt37500Meters{};
+        gpu::GpuSurfaceProbeResult probeCornerAt40000Meters{};
+        const auto reportCornerAt37500Meters =
+            probeAndBuildReport(37500.0f, cornerYawRadians, cornerPitchAt37500Meters, probeCornerAt37500Meters);
+        const auto reportCornerAt40000Meters =
+            probeAndBuildReport(40000.0f, cornerYawRadians, cornerPitchAt40000Meters, probeCornerAt40000Meters);
+        const double corner40KilometersSlantMeters = std::hypot(
+            40000.0 - reportCornerAt40000Meters.inspectedVoxelColumn.continuousSurfaceHeightMeters,
+            std::hypot(
+                reportCornerAt40000Meters.inspectedVoxelColumn.localEastMeters,
+                reportCornerAt40000Meters.inspectedVoxelColumn.localNorthMeters
+            )
+        );
+
+        const bool cornerAt40KilometersPassed =
+            (probeCornerAt37500Meters.hitFoundFlag > 0.5f) &&
+            (std::abs(probeCornerAt37500Meters.hitDomainIndex - 3.0f) < 0.5f) &&
+            (std::abs(reportCornerAt37500Meters.inspectedVoxelColumn.localEastMeters - 16000.0) < 40.0) &&
+            (std::abs(reportCornerAt37500Meters.inspectedVoxelColumn.localNorthMeters - 16000.0) < 40.0) &&
+            (probeCornerAt40000Meters.hitFoundFlag > 0.5f) &&
+            (std::abs(probeCornerAt40000Meters.hitDomainIndex - 3.0f) < 0.5f) &&
+            reportCornerAt40000Meters.inspectedVoxelColumn.hasValidHit &&
+            (corner40KilometersSlantMeters > 45500.0) &&
+            (std::abs(reportCornerAt40000Meters.inspectedVoxelColumn.localEastMeters - 16000.0) < 40.0) &&
+            (std::abs(reportCornerAt40000Meters.inspectedVoxelColumn.localNorthMeters - 16000.0) < 40.0) &&
+            (std::abs(
+                 reportCornerAt40000Meters.inspectedVoxelColumn.continuousSurfaceHeightMeters -
+                 expectedCornerSurfaceElevationMeters
+             ) < 50.0);
+
+        // Planetary fallback branch must NEVER fabricate a hit at the D3 clip exit boundary (E = N = 16,320 m)
+        // when the ray exits D3 already strictly underground (prevClearance <= 0 at tBegin).
+        gpu::GpuSurfaceProbeResult missedProbeAt40Kilometers = probeCornerAt40000Meters;
+        missedProbeAt40Kilometers.hitFoundFlag = 0.0f;
+        boundaryWorld.cameraState.surfacePositionMeters = glm::vec3{0.0f, 40000.0f, 0.0f};
+        boundaryWorld.cameraState.surfaceYawRadians = cornerYawRadians;
+        boundaryWorld.cameraState.surfacePitchRadians = cornerPitchAt40000Meters;
+        const auto undergroundExitReport = world::buildFrameDiagnosticReport(
+            boundaryWorld,
+            missedProbeAt40Kilometers,
+            16.0f / 10.0f,
+            0.5f,
+            0.5f,
+            60.0
+        );
+        const bool undergroundExitRejected = !undergroundExitReport.inspectedVoxelColumn.hasValidHit;
+
+        // Deep negative relief (-8,000 m basin) + non-zero D3 shift remainder (+24 m E/N) from exact 40,000 m altitude
+        // aiming at unmorphed D3 corner (E = N = 14,800 m, slant ~52.4 km > 52 km): GPU probe MUST still hit D3.
+        for (gpu::GpuSurfaceCellState& surfaceCell : localSurfaceStates) {
+            surfaceCell.bedrockElevationMeters -= (injectedLocalReliefMeters + 8000.0f);
+        }
+        if (!boundaryEngine.uploadSurfaceStatesBlocking(localSurfaceStates)) {
+            boundaryEngine.shutdown();
+            return false;
+        }
+        world::moveSurfaceCameraAndReanchor(boundaryWorld, 24.0f, 0.0f, -24.0f);
+        {
+            SDL_GPUCommandBuffer* shiftCommandBuffer = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
+            boundaryEngine.dispatchFrameSimulation(
+                shiftCommandBuffer, boundaryWorld, 0.0, glm::vec3{0.0f, 40000.0f, 0.0f}, glm::vec3{0.0f, -1.0f, 0.0f}, false
+            );
+            SDL_GPUFence* shiftFence = SDL_SubmitGPUCommandBufferAndAcquireFence(shiftCommandBuffer);
+            boundaryEngine.trackSubmittedFence(shiftFence, false);
+            boundaryEngine.pollCompletedReadbacks(boundaryWorld, true);
+        }
+        const double expectedNegativeBasinElevationMeters = expectedPlanetaryElevationMeters - 8000.0;
+        // Aim at unmorphed D3 corner (E = N = 11,200 m, inside D3's 0.70 * 16,384 = 11,469 m morph onset)
+        // with -8,000 m relief and +24 m E/N shift remainder: slant distance ~= 50.6 km (> 50 km, > 45 km old limit).
+        const float negativeCornerPitchAt40000Meters =
+            aimPitchToDomain3Point(40000.0, 11200.0, 11200.0, expectedNegativeBasinElevationMeters);
+        gpu::GpuSurfaceProbeResult probeNegativeCornerAt40000Meters{};
+        const auto reportNegativeCornerAt40000Meters = probeAndBuildReport(
+            40000.0f, cornerYawRadians, negativeCornerPitchAt40000Meters, probeNegativeCornerAt40000Meters
+        );
+        const double negativeCornerSlantMeters = std::hypot(
+            40000.0 - reportNegativeCornerAt40000Meters.inspectedVoxelColumn.continuousSurfaceHeightMeters,
+            std::hypot(
+                reportNegativeCornerAt40000Meters.inspectedVoxelColumn.localEastMeters,
+                reportNegativeCornerAt40000Meters.inspectedVoxelColumn.localNorthMeters
+            )
+        );
+        const bool negativeBasinCornerPassed =
+            (probeNegativeCornerAt40000Meters.hitFoundFlag > 0.5f) &&
+            (std::abs(probeNegativeCornerAt40000Meters.hitDomainIndex - 3.0f) < 0.5f) &&
+            reportNegativeCornerAt40000Meters.inspectedVoxelColumn.hasValidHit &&
+            (negativeCornerSlantMeters > 50000.0) &&
+            (std::abs(reportNegativeCornerAt40000Meters.inspectedVoxelColumn.localEastMeters - 11200.0) < 80.0) &&
+            (std::abs(reportNegativeCornerAt40000Meters.inspectedVoxelColumn.localNorthMeters - 11200.0) < 80.0) &&
+            (std::abs(
+                 reportNegativeCornerAt40000Meters.inspectedVoxelColumn.continuousSurfaceHeightMeters -
+                 expectedNegativeBasinElevationMeters
+             ) < 50.0);
+
+        if (!belowBoundaryPassed || !aboveBoundaryOverlapPassed || !teleportGatePassed ||
+            !slantedDomain3Passed || !cornerAt40KilometersPassed ||
+            !undergroundExitRejected || !negativeBasinCornerPassed) {
             std::fprintf(
                 stderr,
-                "[test-gpu] FAILED (#120 40km visibility gate): planet=%.3f local=%.3f | 39km(gpu=%.0f hud=%.3f) 40km(gpu=%.0f hud=%.3f) 40001m(gpu=%.0f/%.3f hud=%.3f) 41km(gpu=%.0f/%.3f hud=%.3f) teleportPassed=%d slanted39km(gpu=%.0f dom=%.0f dist=%.1fm hud=%.3f exp=%.3f)\n",
+                "[test-gpu] FAILED (#120 40km visibility gate): planet=%.3f local=%.3f | 39km(gpu=%.0f hud=%.3f) 40km(gpu=%.0f hud=%.3f) 40001m(gpu=%.0f/%.3f hud=%.3f) 41km(gpu=%.0f/%.3f hud=%.3f) teleportPassed=%d slanted39km(gpu=%.0f dom=%.0f dist=%.1fm hud=%.3f exp=%.3f) corner40km(gpu=%.0f dom=%.0f slant=%.1fm E=%.1f N=%.1f hud=%.3f exp=%.3f) undergroundExitRejected=%d negBasinCorner(gpu=%.0f dom=%.0f slant=%.1fm E=%.1f N=%.1f hud=%.3f exp=%.3f)\n",
                 expectedPlanetaryElevationMeters,
                 expectedLocalElevationMeters,
                 probeAt39Kilometers.hitFoundFlag,
@@ -1096,7 +1226,22 @@ bool verifyDerivedProbeHorizonAndFlightLimits120(const render::device::GraphicsD
                 probeSlantedAt39Kilometers.hitDomainIndex,
                 slantedDistanceMeters,
                 reportSlantedAt39Kilometers.inspectedVoxelColumn.continuousSurfaceHeightMeters,
-                expectedSlantedLocalElevationMeters
+                expectedSlantedLocalElevationMeters,
+                probeCornerAt40000Meters.hitFoundFlag,
+                probeCornerAt40000Meters.hitDomainIndex,
+                corner40KilometersSlantMeters,
+                reportCornerAt40000Meters.inspectedVoxelColumn.localEastMeters,
+                reportCornerAt40000Meters.inspectedVoxelColumn.localNorthMeters,
+                reportCornerAt40000Meters.inspectedVoxelColumn.continuousSurfaceHeightMeters,
+                expectedCornerSurfaceElevationMeters,
+                undergroundExitRejected ? 1 : 0,
+                probeNegativeCornerAt40000Meters.hitFoundFlag,
+                probeNegativeCornerAt40000Meters.hitDomainIndex,
+                negativeCornerSlantMeters,
+                reportNegativeCornerAt40000Meters.inspectedVoxelColumn.localEastMeters,
+                reportNegativeCornerAt40000Meters.inspectedVoxelColumn.localNorthMeters,
+                reportNegativeCornerAt40000Meters.inspectedVoxelColumn.continuousSurfaceHeightMeters,
+                expectedNegativeBasinElevationMeters
             );
             boundaryEngine.shutdown();
             return false;
@@ -1104,15 +1249,19 @@ bool verifyDerivedProbeHorizonAndFlightLimits120(const render::device::GraphicsD
 
         boundaryEngine.shutdown();
         std::printf(
-            "[test-gpu] #120 40km local-domain visibility gate: 39km(hud=%.3fm) 40km(hud=%.3fm) 40001m(rawGpu=%.3fm->hud=%.3fm) 41km(rawGpu=%.3fm->hud=%.3fm, teleportBlocked=1) slanted39kmD3(dist=%.1fm hud=%.3fm)=PASS\n",
+            "[test-gpu] #120 40km local-domain visibility gate: 39km(hud=%.3fm) 40km(hud=%.3fm) 40001m(rawGpu=%.3fm->hud=%.3fm) 41km(rawGpu=%.3fm->hud=%.3fm, teleportBlocked=1) corner40kmD3(E=%.1fm N=%.1fm hud=%.3fm) negBasinCorner(slant=%.1fm E=%.1fm N=%.1fm) undergroundExitRejected=1=PASS\n",
             reportedElevationAt39Kilometers,
             reportedElevationAt40Kilometers,
             probeAt40001Meters.hitSurfaceHeightMeters,
             reportedElevationAt40001Meters,
             probeAt41Kilometers.hitSurfaceHeightMeters,
             reportedElevationAt41Kilometers,
-            slantedDistanceMeters,
-            reportSlantedAt39Kilometers.inspectedVoxelColumn.continuousSurfaceHeightMeters
+            reportCornerAt40000Meters.inspectedVoxelColumn.localEastMeters,
+            reportCornerAt40000Meters.inspectedVoxelColumn.localNorthMeters,
+            reportCornerAt40000Meters.inspectedVoxelColumn.continuousSurfaceHeightMeters,
+            negativeCornerSlantMeters,
+            reportNegativeCornerAt40000Meters.inspectedVoxelColumn.localEastMeters,
+            reportNegativeCornerAt40000Meters.inspectedVoxelColumn.localNorthMeters
         );
     }
 

@@ -382,7 +382,9 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
 
     const float3 rayOrigin = uniforms.rayOriginMeters.xyz;
     const float3 rayDirection = uniforms.rayDirectionUnit.xyz;
-    const float maximumDistanceMeters = min(uniforms.rayDirectionUnit.w, 45000.0);
+    // Authoritative derived slant reach from GpuSurfaceDomainConstants (covers D3 diagonal corners,
+    // shift remainder, and negative relief from <= 40 km visibility altitude, #120).
+    const float maximumDistanceMeters = max(uniforms.rayDirectionUnit.w, 1.0);
 
     const float d3HalfSpan = 256.0 * uniforms.domainSpacingsMeters[3];
     const float d3MinE = -d3HalfSpan - uniforms.domainRemainderEastMeters[3];
@@ -394,7 +396,7 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
     float currentDistanceMeters = 0.05;
     bool hitD3Boundary = false;
 
-    for (uint stepIndex = 0u; stepIndex < 256u; ++stepIndex) {
+    for (uint stepIndex = 0u; stepIndex < 384u; ++stepIndex) {
         if (currentDistanceMeters > maximumDistanceMeters) {
             break;
         }
@@ -485,7 +487,7 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
         const float adaptiveStepMeters = clamp(
             0.35 * altitudeAboveSurfaceMeters + 0.008 * currentDistanceMeters,
             0.05,
-            180.0
+            256.0
         );
         currentDistanceMeters += adaptiveStepMeters;
     }

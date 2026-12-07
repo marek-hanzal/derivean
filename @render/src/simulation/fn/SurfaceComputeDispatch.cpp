@@ -20,6 +20,7 @@
 #include "simulation/type/SurfaceProbeUniforms.hpp"
 #include "simulation/type/SurfaceShiftUniforms.hpp"
 #include "simulation/type/SurfaceStepUniforms.hpp"
+#include "world/fn/SimulationWorldFunctions.hpp"
 
 #include <algorithm>
 #include <array>
@@ -971,13 +972,22 @@ void dispatchSurfaceRaymarchProbe(
     float seamCountBits = 0.0f;
     std::memcpy(&seamCountBits, &resources.probeHorizonSeamTriangleCount, sizeof(seamCountBits));
 
+    const auto reliefEnvelope = engine::world::computePlanetarySurfaceReliefEnvelope(worldState);
+    const float derivedProbeMaxDistanceMeters = engine::gpu::computeDerivedGpuSurfaceProbeMaxDistanceMeters(
+        static_cast<double>(cameraRayOriginMeters.y),
+        static_cast<double>(cameraRayOriginMeters.x),
+        static_cast<double>(-cameraRayOriginMeters.z),
+        reliefEnvelope.minSurfaceElevationMeters,
+        worldState.planetConfiguration.planetRadiusMeters
+    );
+
     SurfaceProbeUniforms probeUniforms{};
     probeUniforms.rayOriginMeters = glm::vec4{
         cameraRayOriginMeters,
         static_cast<float>(worldState.planetConfiguration.planetRadiusMeters),
     };
     probeUniforms.rayDirectionUnit =
-        glm::vec4{cameraRayDirectionUnit, engine::gpu::gpuSurfaceProbeMaxDistanceMeters};
+        glm::vec4{cameraRayDirectionUnit, derivedProbeMaxDistanceMeters};
     probeUniforms.domainSpacingsMeters = glm::vec4{
         engine::gpu::gpuSurfaceDomainSpacingMeters[0],
         engine::gpu::gpuSurfaceDomainSpacingMeters[1],
