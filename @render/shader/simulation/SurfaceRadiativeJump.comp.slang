@@ -1,4 +1,4 @@
-// Cohesive 4-domain GPU surface radiative cooling, group-shared anchor solar insolation, and basal geothermal exchange shader (279 lines).
+// Cohesive 4-domain GPU surface radiative cooling, group-shared anchor solar insolation, and basal geothermal exchange shader (287 lines).
 #include "simulation/InteriorThermalCommon.slang"
 #include "simulation/SolarInsolationCommon.slang"
 
@@ -86,12 +86,20 @@ void csMain(
 
     const uint flatIndex = domainIndex * kCellsPerDomain + northIndex * kDomainDimension + eastIndex;
     SurfaceCellState cellState = surfaceCellStates[flatIndex];
+    const float fluidDepthMeters = cellState.depthMomentumTemperature.x;
+    if (fluidDepthMeters <= 0.0) {
+        // A dry bed retains its substrate phase, temperature, and heat ledger. The mobile reservoir is empty.
+        cellState.depthMomentumTemperature.xyz = float3(0.0, 0.0, 0.0);
+        cellState.enthalpyAndRates.xz = float2(0.0, 0.0);
+        cellState.precisionAndThermodynamics.x = 0.0;
+        surfaceCellStates[flatIndex] = cellState;
+        return;
+    }
     const uint currentMaterialIndex = min(uint(cellState.substrateAndMaterial.y + 0.5), 127u);
     const uint thermoMaterialIndex =
         resolveStoredThermodynamicMaterialIndex(cellState.precisionAndThermodynamics.z, currentMaterialIndex, materialTable);
     const GpuMaterialParameters material = materialTable[thermoMaterialIndex];
 
-    const float fluidDepthMeters = max(cellState.depthMomentumTemperature.x, 1.0e-3);
     // Physical planetary mixed-layer thermal column depth (Cyriac et al., #85), independent of local AMR wave depth.
     const float thermalLayerDepthMeters = max(
         (cellState.precisionAndThermodynamics.w > 0.0)
