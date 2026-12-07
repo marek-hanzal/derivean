@@ -1,4 +1,4 @@
-// Cohesive RAII facade coordinating GPU planet/surface steps, atomic reset uploads and rollback, split-clock canonical macro-step jumps and orbital time-warp, 4-slot probe ring, D3-gated epoch-synced readbacks, and completion-gated fence retirement (1651 lines).
+// Cohesive RAII facade coordinating GPU planet/surface steps, atomic reset uploads and rollback, split-clock canonical macro-step jumps and frame-budgeted orbital time-warp, 4-slot probe ring, D3-gated epoch-synced readbacks, and completion-gated fence retirement (1677 lines).
 #include "simulation/service/GpuSimulationEngine.hpp"
 
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
@@ -12,6 +12,7 @@
 #include "simulation/fn/GpuResourceFactory.hpp"
 #include "simulation/fn/GpuTransferOperations.hpp"
 #include "simulation/fn/PlanetComputeDispatch.hpp"
+#include "simulation/fn/PlanetMantleDiffusionDispatch.hpp"
 #include "simulation/fn/SurfaceComputeDispatch.hpp"
 #include "simulation/fn/SurfaceLocalModificationPersistence.hpp"
 #include "simulation/fn/SurfaceRadiativeCoolingDispatch.hpp"
@@ -579,6 +580,7 @@ void capturePendingFrameSubmissionSnapshot(
     snapshot.worldMicroStepAccumulatorSeconds = worldState.microStepAccumulatorSeconds;
     snapshot.worldPendingSingleStepCount = worldState.pendingSingleStepCount;
     snapshot.worldPendingOrbitalWarpSeconds = worldState.pendingOrbitalWarpSeconds;
+    snapshot.worldPendingContinuousOrbitalWarpSeconds = worldState.pendingContinuousOrbitalWarpSeconds;
     snapshot.worldIsPendingOrbitalWarpGeological = worldState.isPendingOrbitalWarpGeological;
     snapshot.worldOrbitalMacroEpoch = worldState.orbitalMacroEpoch;
     snapshot.worldPendingRadiativeTimeJumpSeconds = worldState.pendingRadiativeTimeJumpSeconds;
@@ -654,6 +656,7 @@ void rollbackPendingFrameSubmission(
         targetWorldState->microStepAccumulatorSeconds = snapshot.worldMicroStepAccumulatorSeconds;
         targetWorldState->pendingSingleStepCount = snapshot.worldPendingSingleStepCount;
         targetWorldState->pendingOrbitalWarpSeconds = snapshot.worldPendingOrbitalWarpSeconds;
+        targetWorldState->pendingContinuousOrbitalWarpSeconds = snapshot.worldPendingContinuousOrbitalWarpSeconds;
         targetWorldState->isPendingOrbitalWarpGeological = snapshot.worldIsPendingOrbitalWarpGeological;
         targetWorldState->orbitalMacroEpoch = snapshot.worldOrbitalMacroEpoch;
         targetWorldState->pendingRadiativeTimeJumpSeconds = snapshot.worldPendingRadiativeTimeJumpSeconds;
@@ -988,7 +991,6 @@ std::uint32_t GpuSimulationEngine::dispatchOrbitalTimeWarpBudget(
         return 0U;
     }
 
-    const auto& orbitConfig = worldState.planetConfiguration.astronomyConfiguration;
     const double addedContinuousWarpSeconds =
         (!worldState.isSimulationPaused && worldState.orbitalWarpRateSecondsPerRealSecond > 0.0)
             ? (worldState.orbitalWarpRateSecondsPerRealSecond * std::clamp(frameDeltaSeconds, 0.0, 0.1))
@@ -1000,6 +1002,8 @@ std::uint32_t GpuSimulationEngine::dispatchOrbitalTimeWarpBudget(
         return 0U;
     }
 
+    const double candidatePendingContinuousWarpSeconds =
+        worldState.pendingContinuousOrbitalWarpSeconds + addedContinuousWarpSeconds;
     const bool candidateIsPendingOrbitalWarpGeological =
         worldState.isPendingOrbitalWarpGeological ||
         derivean::simulation::astronomy::isGeologicalWarpDurationSeconds(
@@ -1011,17 +1015,17 @@ std::uint32_t GpuSimulationEngine::dispatchOrbitalTimeWarpBudget(
     // boundary-clamped remainders < 100 y) hold sub-quantum credits in pendingOrbitalWarpSeconds so
     // every executed step follows ONE strictly rate- and chunking-independent epoch schedule (#97, #107).
     const double firstStepSeconds =
-        derivean::simulation::astronomy::computeCanonicalOrbitalWarpStepQuantumSeconds(
-            orbitConfig,
-            engine::world::readWorldSimulationClock(worldState),
+        engine::world::computeReadyOrbitalWarpStepSeconds(
+            worldState,
             candidatePendingOrbitalWarpSeconds,
-            worldState.orbitalWarpRateSecondsPerRealSecond,
+            candidatePendingContinuousWarpSeconds,
             candidateIsPendingOrbitalWarpGeological
         );
     if (!std::isfinite(firstStepSeconds) || firstStepSeconds <= 0.0) {
         if (addedContinuousWarpSeconds > 0.0) {
             capturePendingFrameSubmissionSnapshot(commandBuffer, resources_, persistence_, worldState);
             worldState.pendingOrbitalWarpSeconds = candidatePendingOrbitalWarpSeconds;
+            worldState.pendingContinuousOrbitalWarpSeconds = candidatePendingContinuousWarpSeconds;
             worldState.isPendingOrbitalWarpGeological = candidateIsPendingOrbitalWarpGeological;
         }
         return 0U;
@@ -1034,11 +1038,30 @@ std::uint32_t GpuSimulationEngine::dispatchOrbitalTimeWarpBudget(
         return 0U;
     }
     worldState.pendingOrbitalWarpSeconds = candidatePendingOrbitalWarpSeconds;
+    worldState.pendingContinuousOrbitalWarpSeconds = candidatePendingContinuousWarpSeconds;
     worldState.isPendingOrbitalWarpGeological = candidateIsPendingOrbitalWarpGeological;
 
+    // Express the frame allowance in full-grid diffusion passes on the default globe. On finer grids
+    // each pass spends proportionally more. On coarser grids retain the cap on recorded passes.
+    constexpr std::uint64_t referencePlanetCellCount = 40'962ULL;
+    constexpr std::uint64_t maximumEquivalentDiffusionPassesPerFrame = 160ULL;
+    constexpr std::uint64_t frameWorkLimit = maximumEquivalentDiffusionPassesPerFrame * referencePlanetCellCount;
+    constexpr std::uint64_t radiativePassWeight = 4ULL;
+    const std::uint64_t chargedCellCount = std::max<std::uint64_t>(referencePlanetCellCount, resources_.planetCellCount);
+    std::uint64_t recordedWork = 0ULL;
     std::uint32_t executedSteps = 0U;
     double stepSeconds = firstStepSeconds;
     while (executedSteps < maxMacroStepsPerFrame && std::isfinite(stepSeconds) && stepSeconds > 0.0) {
+        const std::uint32_t diffusionPassCount =
+            preparePlanetMantleDiffusionStages(resources_, worldState.planetConfiguration, stepSeconds);
+        const std::uint64_t stepWork = chargedCellCount * (radiativePassWeight + diffusionPassCount);
+        // A whole canonical quantum is the minimum unit of progress, even on a grid where it alone
+        // exceeds the allowance. Deferred quanta keep their duration and queued simulation time.
+        if (executedSteps > 0U && recordedWork + stepWork > frameWorkLimit) {
+            break;
+        }
+        recordedWork += stepWork;
+
         const auto stepStartClock = engine::world::resolveWorldSimulationClock(worldState);
         const double remainderSnapToleranceSeconds =
             derivean::simulation::astronomy::computeStepAlignmentToleranceSeconds(stepStartClock, stepSeconds);
@@ -1047,9 +1070,13 @@ std::uint32_t GpuSimulationEngine::dispatchOrbitalTimeWarpBudget(
         const double remainingPendingSeconds = worldState.pendingOrbitalWarpSeconds - stepSeconds;
         if (remainingPendingSeconds <= remainderSnapToleranceSeconds) {
             worldState.pendingOrbitalWarpSeconds = 0.0;
+            worldState.pendingContinuousOrbitalWarpSeconds = 0.0;
             worldState.isPendingOrbitalWarpGeological = false;
         } else {
             worldState.pendingOrbitalWarpSeconds = remainingPendingSeconds;
+            // Spend explicitly queued time first. A paused jump leaves whole continuous credits queued.
+            worldState.pendingContinuousOrbitalWarpSeconds =
+                std::min(worldState.pendingContinuousOrbitalWarpSeconds, remainingPendingSeconds);
         }
 
         dispatchPlanetRadiativeCoolingPass(commandBuffer, resources_, worldState, stepStartClock, stepSeconds);
@@ -1059,11 +1086,10 @@ std::uint32_t GpuSimulationEngine::dispatchOrbitalTimeWarpBudget(
         if (executedSteps >= maxMacroStepsPerFrame || worldState.pendingOrbitalWarpSeconds <= 1.0e-9) {
             break;
         }
-        stepSeconds = derivean::simulation::astronomy::computeCanonicalOrbitalWarpStepQuantumSeconds(
-            orbitConfig,
-            engine::world::readWorldSimulationClock(worldState),
+        stepSeconds = engine::world::computeReadyOrbitalWarpStepSeconds(
+            worldState,
             worldState.pendingOrbitalWarpSeconds,
-            worldState.orbitalWarpRateSecondsPerRealSecond,
+            worldState.pendingContinuousOrbitalWarpSeconds,
             worldState.isPendingOrbitalWarpGeological
         );
     }

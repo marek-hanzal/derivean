@@ -1,6 +1,6 @@
 // Cohesive Metal GPU contract suite for Slice 4.4 (#97): rate-independent bit-identical geological time-warp across warp speeds and
 // frame budgets, authoritative GPU diagnostic map overlays (3D globe & 2:1 flat map), area-weighted elevation histogram
-// invariants, same-seed GPU A/B ablation comparison (#144), orbital warp rollback (#107), and Pass 2 macOS arm64 / Metal performance profiling (2167 lines).
+// invariants, same-seed GPU A/B ablation comparison (#144), orbital warp rollback (#107), and Pass 2 macOS arm64 / Metal performance profiling (2169 lines).
 #include "AblationExperimentDurationContractTests.hpp"
 #include "GpuContractTests.hpp"
 
@@ -788,6 +788,10 @@ bool verifyOrbitalTimeWarpSubmissionRollback107(const render::device::GraphicsDe
 bool verifyGeologicalWarpOverlaysAndAblation97(
     const render::device::GraphicsDevice& graphicsDevice
 ) {
+    if (!verifyOrbitalWarpWorkBudget(graphicsDevice)) {
+        return false;
+    }
+
     // 1a. Direct cross-rate bit-identical GPU contract (#97 P2 regression):
     //     Seed 42, default initial state, budget 32 steps/frame -> advance via production dispatchOrbitalTimeWarpBudget
     //     to exact +1,000.000000000 years at 100y/s, 1ky/s, 100ky/s, 1My/s, discrete +1ky, 10 x +100y,
@@ -1992,9 +1996,7 @@ bool verifyGeologicalWarpOverlaysAndAblation97(
         double warpRateYearsPerSecond,
         std::uint32_t benchmarkFrames
     ) -> double {
-        targetWorld.isSimulationPaused = false;
-        targetWorld.pendingOrbitalWarpSeconds = 0.0;
-        targetWorld.isPendingOrbitalWarpGeological = false;
+        engine::world::setOrbitalWarpRate(targetWorld, 0.0);
         engine::world::setOrbitalWarpRate(targetWorld, warpRateYearsPerSecond * kSecondsPerJulianYear);
         const auto startClock = std::chrono::steady_clock::now();
         for (std::uint32_t frameIndex = 0U; frameIndex < benchmarkFrames; ++frameIndex) {

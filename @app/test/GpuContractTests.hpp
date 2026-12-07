@@ -116,6 +116,8 @@ bool verifyGeologicalWarpOverlaysAndAblation97(
     const render::device::GraphicsDevice& graphicsDevice
 );
 
+bool verifyOrbitalWarpWorkBudget(const render::device::GraphicsDevice& graphicsDevice);
+
 // Verifies #113: route-independent & anchor-orientation-independent base terrain (including near the North Pole)
 // and physical-location persistence of local surface modifications across flight beyond D3, orbital cache hit,
 // LRU cache eviction, elapsed simulation time, and repeated revisits without duplication.

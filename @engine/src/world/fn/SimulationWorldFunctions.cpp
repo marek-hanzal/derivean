@@ -1,4 +1,4 @@
-// Cohesive world lifecycle, landing transitions, split simulation clock operations, deterministic 1/60 s micro-step accumulator, orbital time-warp queue, relief envelope, and derived horizon crosshair fallback (871 lines).
+// Cohesive world lifecycle, landing transitions, split simulation clock operations, deterministic 1/60 s micro-step accumulator, orbital time-warp queue, relief envelope, and derived horizon crosshair fallback (890 lines).
 #include "world/fn/SimulationWorldFunctions.hpp"
 
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
@@ -96,6 +96,7 @@ void resetSimulationWorld(SimulationWorldState& worldState) {
     worldState.microStepAccumulatorSeconds = 0.0;
     worldState.orbitalWarpRateSecondsPerRealSecond = 0.0;
     worldState.pendingOrbitalWarpSeconds = 0.0;
+    worldState.pendingContinuousOrbitalWarpSeconds = 0.0;
     worldState.isPendingOrbitalWarpGeological = false;
     worldState.orbitalMacroEpoch = 0ULL;
     worldState.activeSurfaceBufferMacroEpoch = 0ULL;
@@ -202,6 +203,7 @@ void switchActiveViewMode(SimulationWorldState& worldState, camera::ViewMode tar
         // Macro deep-time warp runs strictly in OrbitalGlobe view.
         worldState.orbitalWarpRateSecondsPerRealSecond = 0.0;
         worldState.pendingOrbitalWarpSeconds = 0.0;
+        worldState.pendingContinuousOrbitalWarpSeconds = 0.0;
         worldState.isPendingOrbitalWarpGeological = false;
     }
     if (targetViewMode == camera::ViewMode::SurfaceVoxels &&
@@ -244,11 +246,32 @@ void setOrbitalWarpRate(SimulationWorldState& worldState, double rateSecondsPerR
             worldState.isPendingOrbitalWarpGeological = true;
         }
     } else {
-        // Returning explicitly to live 1x cancels any held sub-quantum orbital warp credit
-        // so it neither stalls live 1x stepping nor flushes off-schedule sub-quantum steps (#97).
+        // Returning explicitly to live 1x clears queued warp work and held sub-quantum credit (#97).
         worldState.pendingOrbitalWarpSeconds = 0.0;
+        worldState.pendingContinuousOrbitalWarpSeconds = 0.0;
         worldState.isPendingOrbitalWarpGeological = false;
     }
+}
+
+double computeReadyOrbitalWarpStepSeconds(
+    const SimulationWorldState& worldState,
+    double pendingWarpSeconds,
+    double pendingContinuousWarpSeconds,
+    bool isPendingWarpGeological
+) noexcept {
+    const auto& configuration = worldState.planetConfiguration.astronomyConfiguration;
+    const auto clock = readWorldSimulationClock(worldState);
+    const double warpRate = worldState.orbitalWarpRateSecondsPerRealSecond;
+    if (worldState.isSimulationPaused && pendingContinuousWarpSeconds > 0.0 &&
+        simulation::astronomy::computeCanonicalOrbitalWarpStepQuantumSeconds(
+            configuration, clock, pendingContinuousWarpSeconds, warpRate, isPendingWarpGeological
+        ) > 0.0) {
+        // A whole continuous quantum is paused work. A held fraction may still complete an explicit jump (#97).
+        pendingWarpSeconds -= pendingContinuousWarpSeconds;
+    }
+    return simulation::astronomy::computeCanonicalOrbitalWarpStepQuantumSeconds(
+        configuration, clock, pendingWarpSeconds, warpRate, isPendingWarpGeological
+    );
 }
 
 bool hasActiveOrbitalTimeWarpWork(const SimulationWorldState& worldState) noexcept {
@@ -258,17 +281,13 @@ bool hasActiveOrbitalTimeWarpWork(const SimulationWorldState& worldState) noexce
     if (!worldState.isSimulationPaused && worldState.orbitalWarpRateSecondsPerRealSecond > 0.0) {
         return true;
     }
-    if (worldState.pendingOrbitalWarpSeconds <= 1.0e-9) {
-        return false;
-    }
-    const double nextStepSeconds = simulation::astronomy::computeCanonicalOrbitalWarpStepQuantumSeconds(
-        worldState.planetConfiguration.astronomyConfiguration,
-        readWorldSimulationClock(worldState),
-        worldState.pendingOrbitalWarpSeconds,
-        worldState.orbitalWarpRateSecondsPerRealSecond,
-        worldState.isPendingOrbitalWarpGeological
-    );
-    return std::isfinite(nextStepSeconds) && nextStepSeconds > 0.0;
+    return worldState.pendingOrbitalWarpSeconds > 1.0e-9 &&
+        computeReadyOrbitalWarpStepSeconds(
+            worldState,
+            worldState.pendingOrbitalWarpSeconds,
+            worldState.pendingContinuousOrbitalWarpSeconds,
+            worldState.isPendingOrbitalWarpGeological
+        ) > 0.0;
 }
 
 void moveSurfaceCameraAndReanchor(
