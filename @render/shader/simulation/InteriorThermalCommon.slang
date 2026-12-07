@@ -1,17 +1,33 @@
 #pragma once
 // Cohesive Slice 4.1 + 4.2b + 4.3 deep interior mantle reservoir, 4-isotope radiogenic heating, 2-layer emergent Rayleigh-Benard
-// convection & Turing lateral inhibition, heat-pipe, continuous Stefan growth/erosion, 3-layer separation, Shaw (1970) & Katz et al. (2003) melt-capped batch melting, felsic conservation & Airy isostasy (1192 lines).
-// References: Rayleigh (1916); Malkus & Veronis (1958); Chandrasekhar (1961); Turing (1952); Solomatov (1995, 2000); Turcotte & Schubert (2014); Korenaga (2008); Dye (2012); Sleep (1990); Schubert et al. (2001); Moore & Webb (2013); Corless & Jeffrey (2002); Airy (1855); McKenzie & Bickle (1988); Katz et al. (2003); Shaw (1970); Taylor & McLennan (1985); Hawkesworth & Kemp (2006).
+// convection & Turing lateral inhibition, heat-pipe, continuous Stefan growth/erosion, piecewise enthalpy-regime geothermal exchange (#141),
+// 3-layer separation, Shaw (1970) & Katz et al. (2003) melt-capped batch melting, felsic conservation & Airy isostasy (1431 lines).
+// References: Rayleigh (1916); Malkus & Veronis (1958); Chandrasekhar (1961); Turing (1952); Solomatov (1995, 2000); Turcotte & Schubert (2014); Korenaga (2008); Dye (2012); Sleep (1990); Schubert et al. (2001); Moore & Webb (2013); Corless & Jeffrey (2002); Voller, Cross & Markatos (1987); Airy (1855); McKenzie & Bickle (1988); Katz et al. (2003); Shaw (1970); Taylor & McLennan (1985); Hawkesworth & Kemp (2006).
 #include "simulation/PhaseEquilibriumCommon.slang"
 
 float computeOneMinusExpMinusXGpu(float x) {
     if (x <= 0.0) {
         return 0.0;
     }
-    if (x < 1.0e-3) {
-        return x * (1.0 - x * (0.5 - x * (1.0 / 6.0)));
+    if (x < 0.0625) {
+        return x * (1.0 - x * (0.5 - x * ((1.0 / 6.0) - x * ((1.0 / 24.0) - x * (1.0 / 120.0)))));
     }
     return 1.0 - exp(-x);
+}
+
+// Evaluates -ln(1 - fraction) without catastrophic cancellation for small fraction in [0, 1).
+float computeNegativeLogarithmOneMinusFractionGpu(float fraction) {
+    if (fraction <= 0.0) {
+        return 0.0;
+    }
+    if (fraction < 0.0625) {
+        return fraction *
+            (1.0 + fraction *
+                (0.5 + fraction *
+                    ((1.0 / 3.0) + fraction *
+                        (0.25 + fraction * (0.2 + fraction * (1.0 / 6.0))))));
+    }
+    return -log(max(1.0 - fraction, 1.0e-30));
 }
 
 // Solves w + ln(w) = r (Wright omega function, w > 0) for semigroup-exact Stefan basal thermal erosion.
@@ -336,6 +352,219 @@ void subtractFastMathSafeSurfaceEnergyFromMantleGpu(
     addDoubleSingleFastMathSafe(mantleDeltaHigh, mantleDeltaLow, -eRem * invMid);
 }
 
+// Advances exact two-reservoir exponential geothermal heat exchange across one constant-capacity
+// enthalpy regime (solid, finite-width mush, isothermal phase plateau, or liquid; Voller, Cross & Markatos 1987).
+void advanceGeothermalExchangeRegimeGpu(
+    float conductanceWattsPerSquareMeterKelvin,
+    float reducedHeatCapacityJoulesPerSquareMeterKelvin,
+    bool hasPhaseBoundary,
+    float boundaryEnergyMagnitudeJoulesPerSquareMeter,
+    inout float remainingSeconds,
+    inout float remainingTemperatureContrastMagnitudeKelvin,
+    inout float accumulatedEnergyMagnitudeJoulesPerSquareMeter
+) {
+    if (remainingSeconds <= 0.0 ||
+        remainingTemperatureContrastMagnitudeKelvin <= 0.0 ||
+        reducedHeatCapacityJoulesPerSquareMeterKelvin <= 0.0) {
+        return;
+    }
+    if (hasPhaseBoundary && boundaryEnergyMagnitudeJoulesPerSquareMeter <= 0.0) {
+        return;
+    }
+
+    const float asymptoticEnergyJoulesPerSquareMeter =
+        reducedHeatCapacityJoulesPerSquareMeterKelvin * remainingTemperatureContrastMagnitudeKelvin;
+    const float relaxationArgument =
+        (conductanceWattsPerSquareMeterKelvin * remainingSeconds) /
+        reducedHeatCapacityJoulesPerSquareMeterKelvin;
+    const float unconstrainedEnergyJoulesPerSquareMeter =
+        asymptoticEnergyJoulesPerSquareMeter * computeOneMinusExpMinusXGpu(relaxationArgument);
+
+    if (hasPhaseBoundary &&
+        boundaryEnergyMagnitudeJoulesPerSquareMeter < asymptoticEnergyJoulesPerSquareMeter &&
+        unconstrainedEnergyJoulesPerSquareMeter > boundaryEnergyMagnitudeJoulesPerSquareMeter) {
+        const float boundaryFraction = clamp(
+            boundaryEnergyMagnitudeJoulesPerSquareMeter / asymptoticEnergyJoulesPerSquareMeter,
+            0.0,
+            1.0
+        );
+        const float boundaryCrossingSeconds =
+            (reducedHeatCapacityJoulesPerSquareMeterKelvin / conductanceWattsPerSquareMeterKelvin) *
+            computeNegativeLogarithmOneMinusFractionGpu(boundaryFraction);
+        accumulatedEnergyMagnitudeJoulesPerSquareMeter += boundaryEnergyMagnitudeJoulesPerSquareMeter;
+        remainingTemperatureContrastMagnitudeKelvin =
+            max(0.0, remainingTemperatureContrastMagnitudeKelvin * (1.0 - boundaryFraction));
+        remainingSeconds = max(0.0, remainingSeconds - boundaryCrossingSeconds);
+        return;
+    }
+
+    accumulatedEnergyMagnitudeJoulesPerSquareMeter += unconstrainedEnergyJoulesPerSquareMeter;
+    remainingTemperatureContrastMagnitudeKelvin = max(
+        0.0,
+        remainingTemperatureContrastMagnitudeKelvin -
+            (unconstrainedEnergyJoulesPerSquareMeter / reducedHeatCapacityJoulesPerSquareMeterKelvin)
+    );
+    remainingSeconds = 0.0;
+}
+
+float computeReducedTwoReservoirHeatCapacityGpu(
+    float surfaceArealHeatCapacityJoulesPerSquareMeterKelvin,
+    float mantleArealHeatCapacityJoulesPerSquareMeterKelvin
+) {
+    if (surfaceArealHeatCapacityJoulesPerSquareMeterKelvin <= 0.0 ||
+        mantleArealHeatCapacityJoulesPerSquareMeterKelvin <= 0.0) {
+        return 0.0;
+    }
+    return surfaceArealHeatCapacityJoulesPerSquareMeterKelvin /
+        (1.0 + surfaceArealHeatCapacityJoulesPerSquareMeterKelvin / mantleArealHeatCapacityJoulesPerSquareMeterKelvin);
+}
+
+// Integrates exact two-reservoir geothermal heat exchange across piecewise enthalpy regimes
+// (solid, isothermal or finite-width mushy phase transition, and liquid) in both heating and cooling
+// directions using a single-call-site 3-stage loop to avoid 7x shader inlining across Metal/DXIL
+// while preserving semigroup-exact latent heat and phase crossings (Voller, Cross & Markatos 1987).
+float computePiecewiseGeothermalExchangeJoulesPerSquareMeterGpu(
+    GpuMaterialParameters thermodynamicMaterial,
+    float safeDepthMeters,
+    float inverseVolumetricHeatCapacity,
+    float surfaceEnthalpyHigh,
+    float surfaceEnthalpyLow,
+    float mantleArealHeatCapacityJoulesPerSquareMeterKelvin,
+    float initialTemperatureContrastKelvin,
+    float conductanceWattsPerSquareMeterKelvin,
+    float deltaSeconds
+) {
+    if (conductanceWattsPerSquareMeterKelvin <= 0.0 ||
+        deltaSeconds <= 0.0 ||
+        mantleArealHeatCapacityJoulesPerSquareMeterKelvin <= 0.0 ||
+        inverseVolumetricHeatCapacity <= 0.0 ||
+        initialTemperatureContrastKelvin == 0.0) {
+        return 0.0;
+    }
+
+    const float surfaceReferenceArealHeatCapacity = safeDepthMeters / inverseVolumetricHeatCapacity;
+    const float liquidReducedHeatCapacity = computeReducedTwoReservoirHeatCapacityGpu(
+        surfaceReferenceArealHeatCapacity,
+        mantleArealHeatCapacityJoulesPerSquareMeterKelvin
+    );
+
+    const bool isHeatingDirection = (initialTemperatureContrastKelvin > 0.0);
+    const float latentTemperatureEquivalentKelvin =
+        computeLatentTemperatureEquivalentKelvin(thermodynamicMaterial);
+    const bool hasPhaseTransition = (latentTemperatureEquivalentKelvin > 0.0);
+
+    float firstStageReducedHeatCapacity = liquidReducedHeatCapacity;
+    float secondStageReducedHeatCapacity = liquidReducedHeatCapacity;
+    float thirdStageReducedHeatCapacity = liquidReducedHeatCapacity;
+    bool firstStageHasPhaseBoundary = false;
+    bool firstStageActive = true;
+    bool secondStageActive = false;
+    float firstStageBoundaryEnergyJoulesPerSquareMeter = 0.0;
+    float secondStageBoundaryEnergyJoulesPerSquareMeter = 0.0;
+
+    if (hasPhaseTransition) {
+        const float solidHeatCapacityRatio = computeSolidSpecificHeatCapacityRatio(thermodynamicMaterial);
+        const float solidusTemperatureKelvin = thermodynamicMaterial.densityAndThermodynamics.z;
+        const float liquidusTemperatureKelvin =
+            max(thermodynamicMaterial.densityAndThermodynamics.w, solidusTemperatureKelvin);
+        const float meltingIntervalKelvin = liquidusTemperatureKelvin - solidusTemperatureKelvin;
+        const bool isIsothermalPhaseTransition = (meltingIntervalKelvin <= 1.0e-4);
+
+        const float solidusSpecificEnthalpy = solidHeatCapacityRatio * solidusTemperatureKelvin;
+        const float liquidusSpecificEnthalpy =
+            computeLiquidusSpecificEnthalpyEquivalentKelvin(thermodynamicMaterial);
+        const float solidusDepthEnthalpy = safeDepthMeters * solidusSpecificEnthalpy;
+        const float liquidusDepthEnthalpy = safeDepthMeters * liquidusSpecificEnthalpy;
+        const float totalMushEnergyJoulesPerSquareMeter =
+            max(0.0, liquidusDepthEnthalpy - solidusDepthEnthalpy) / inverseVolumetricHeatCapacity;
+
+        const float solidReducedHeatCapacity = computeReducedTwoReservoirHeatCapacityGpu(
+            surfaceReferenceArealHeatCapacity * solidHeatCapacityRatio,
+            mantleArealHeatCapacityJoulesPerSquareMeterKelvin
+        );
+
+        // On an isothermal plateau (T_solidus == T_liquidus), surface temperature stays constant while latent heat
+        // changes (C_surface -> infinity), so mantle relaxes exponentially with C_mantle alone.
+        // On a finite-width melting interval (T_solidus < T_liquidus), effective surface heat capacity in the mush
+        // is C_surface,ref * (enthalpy_liquidus - enthalpy_solidus) / (T_liquidus - T_solidus).
+        float mushReducedHeatCapacity = mantleArealHeatCapacityJoulesPerSquareMeterKelvin;
+        if (!isIsothermalPhaseTransition) {
+            const float mushEffectiveHeatCapacityRatio =
+                max(liquidusSpecificEnthalpy - solidusSpecificEnthalpy, 0.0) / meltingIntervalKelvin;
+            mushReducedHeatCapacity = computeReducedTwoReservoirHeatCapacityGpu(
+                surfaceReferenceArealHeatCapacity * mushEffectiveHeatCapacityRatio,
+                mantleArealHeatCapacityJoulesPerSquareMeterKelvin
+            );
+        }
+
+        const float depthEnthalpyBelowSolidus =
+            (solidusDepthEnthalpy - surfaceEnthalpyHigh) - surfaceEnthalpyLow;
+        const float depthEnthalpyAboveLiquidus =
+            (surfaceEnthalpyHigh - liquidusDepthEnthalpy) + surfaceEnthalpyLow;
+
+        // Heating traverses Solid -> Mush/Isothermal -> Liquid; cooling traverses Liquid -> Mush/Isothermal -> Solid.
+        const float firstBoundaryDepthEnthalpy =
+            isHeatingDirection ? depthEnthalpyBelowSolidus : depthEnthalpyAboveLiquidus;
+        const float secondBoundaryDepthEnthalpy =
+            isHeatingDirection ? (-depthEnthalpyAboveLiquidus) : (-depthEnthalpyBelowSolidus);
+
+        firstStageReducedHeatCapacity = isHeatingDirection ? solidReducedHeatCapacity : liquidReducedHeatCapacity;
+        secondStageReducedHeatCapacity = mushReducedHeatCapacity;
+        thirdStageReducedHeatCapacity = isHeatingDirection ? liquidReducedHeatCapacity : solidReducedHeatCapacity;
+        firstStageHasPhaseBoundary = true;
+        firstStageActive = (firstBoundaryDepthEnthalpy > 0.0);
+        secondStageActive = (secondBoundaryDepthEnthalpy > 0.0);
+        firstStageBoundaryEnergyJoulesPerSquareMeter =
+            firstStageActive ? (firstBoundaryDepthEnthalpy / inverseVolumetricHeatCapacity) : 0.0;
+        secondStageBoundaryEnergyJoulesPerSquareMeter = secondStageActive
+            ? (firstStageActive
+                   ? totalMushEnergyJoulesPerSquareMeter
+                   : (secondBoundaryDepthEnthalpy / inverseVolumetricHeatCapacity))
+            : 0.0;
+    }
+
+    float remainingSeconds = deltaSeconds;
+    float remainingContrastMagnitudeKelvin = abs(initialTemperatureContrastKelvin);
+    float accumulatedEnergyMagnitudeJoulesPerSquareMeter = 0.0;
+
+    for (int regimeStageIndex = 0; regimeStageIndex < 3; ++regimeStageIndex) {
+        if (remainingSeconds <= 0.0 || remainingContrastMagnitudeKelvin <= 0.0) {
+            break;
+        }
+        bool stageActive = true;
+        bool stageHasPhaseBoundary = false;
+        float stageReducedHeatCapacity = thirdStageReducedHeatCapacity;
+        float stageBoundaryEnergyJoulesPerSquareMeter = 0.0;
+        if (regimeStageIndex == 0) {
+            stageActive = firstStageActive;
+            stageHasPhaseBoundary = firstStageHasPhaseBoundary;
+            stageReducedHeatCapacity = firstStageReducedHeatCapacity;
+            stageBoundaryEnergyJoulesPerSquareMeter = firstStageBoundaryEnergyJoulesPerSquareMeter;
+        } else if (regimeStageIndex == 1) {
+            stageActive = secondStageActive;
+            stageHasPhaseBoundary = true;
+            stageReducedHeatCapacity = secondStageReducedHeatCapacity;
+            stageBoundaryEnergyJoulesPerSquareMeter = secondStageBoundaryEnergyJoulesPerSquareMeter;
+        }
+        if (!stageActive) {
+            continue;
+        }
+        advanceGeothermalExchangeRegimeGpu(
+            conductanceWattsPerSquareMeterKelvin,
+            stageReducedHeatCapacity,
+            stageHasPhaseBoundary,
+            stageBoundaryEnergyJoulesPerSquareMeter,
+            remainingSeconds,
+            remainingContrastMagnitudeKelvin,
+            accumulatedEnergyMagnitudeJoulesPerSquareMeter
+        );
+    }
+
+    return isHeatingDirection
+        ? accumulatedEnergyMagnitudeJoulesPerSquareMeter
+        : -accumulatedEnergyMagnitudeJoulesPerSquareMeter;
+}
+
 // Applies exact energy-conserving 48-bit two-reservoir interior thermal exchange for one SCVT cell:
 //   reservoirParameters  = (initialMantleTempK, minMantleTempK, totalMantleArealHeatCap [J/(m^2*K)], radiogenicDeltaT [K])
 //   crustParameters      = (crustConductivity, boundaryLayerMinThickness, crustDiffusivity, maxLithosphereThickness)
@@ -436,25 +665,35 @@ void applyInteriorGeothermalExchangeGpu(
     );
     const float conductance = conductiveConductance + heatPipeConductance;
 
-    // 3. Exact unconditionally-stable two-reservoir exponential exchange (overflow-safe reduced heat capacity).
-    // Uses solid-phase areal heat capacity when the surface layer is solid so large steps never overshoot T_mantle.
-    const float solidHeatCapacityRatio = computeSolidSpecificHeatCapacityRatio(thermoMaterial);
-    const float enthalpySolidus = computeSolidusSpecificEnthalpyEquivalentKelvin(thermoMaterial);
-    const float surfaceHeatCapacityRatio = (preSpecificEnthalpy <= enthalpySolidus) ? solidHeatCapacityRatio : 1.0;
-    const float surfaceArealHeatCapacity = (safeDepthMeters * surfaceHeatCapacityRatio) / invVolHeatCap;
-    const float reducedHeatCapacity =
-        surfaceArealHeatCapacity / (1.0 + surfaceArealHeatCapacity / mantleArealHeatCapacity);
-    const float relaxationArgument = (conductance * deltaSeconds) / max(reducedHeatCapacity, 1.0);
-    const float exchangeFactor = computeOneMinusExpMinusXGpu(relaxationArgument);
-    const float requestedExchangeJPerM2 =
-        reducedHeatCapacity * (mantleTemperatureAfterRadiogenic - preSurfaceTemp) * exchangeFactor;
+    // 3. Exact piecewise enthalpy-regime two-reservoir exponential exchange (Voller, Cross & Markatos 1987).
+    // Integrates across solid, isothermal/finite-width mushy, and liquid regimes in both heating and cooling directions.
+    const float rawMantleDeltaKelvin =
+        (mantleDeltaHigh + mantleDeltaLow) + inverseUpperHeatCapacitySplit.w;
+    const bool isMantleAtMinimumFloor =
+        (initialMantleTemperature + rawMantleDeltaKelvin <= minimumMantleTemperature);
+    const float initialTemperatureContrastKelvin = isMantleAtMinimumFloor
+        ? (minimumMantleTemperature - preSurfaceTemp)
+        : ((initialMantleTemperature - preSurfaceTemp) + rawMantleDeltaKelvin);
+    const float requestedExchangeJPerM2 = computePiecewiseGeothermalExchangeJoulesPerSquareMeterGpu(
+        thermoMaterial,
+        safeDepthMeters,
+        invVolHeatCap,
+        surfaceEnthalpyHigh,
+        surfaceEnthalpyLow,
+        mantleArealHeatCapacity,
+        initialTemperatureContrastKelvin,
+        conductance,
+        deltaSeconds
+    );
 
     const float maxSurfaceGainEnthalpy = max(0.0, (maximumSurfaceEnthalpy - surfaceEnthalpyHigh) - surfaceEnthalpyLow);
     const float maxSurfaceLossEnthalpy = max(0.0, (surfaceEnthalpyHigh - minimumSurfaceEnthalpy) + surfaceEnthalpyLow);
     const float maxSurfaceGainJPerM2 = maxSurfaceGainEnthalpy / invVolHeatCap;
     const float maxSurfaceLossJPerM2 = maxSurfaceLossEnthalpy / invVolHeatCap;
-    const float maxMantleLossJPerM2 =
-        max(0.0, mantleTemperatureAfterRadiogenic - minimumMantleTemperature) * mantleArealHeatCapacity;
+    const float mantleHeadroomAboveMinimumKelvin = isMantleAtMinimumFloor
+        ? 0.0
+        : max(0.0, (initialMantleTemperature - minimumMantleTemperature) + rawMantleDeltaKelvin);
+    const float maxMantleLossJPerM2 = mantleHeadroomAboveMinimumKelvin * mantleArealHeatCapacity;
 
     const float appliedExchangeJPerM2 = clamp(
         requestedExchangeJPerM2,
