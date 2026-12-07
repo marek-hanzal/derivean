@@ -36,6 +36,8 @@ bool verifyAsyncPlanetReadbackSurvival(
     const render::device::GraphicsDevice& graphicsDevice
 );
 
+bool verifyLiveTemperatureRate(const render::device::GraphicsDevice& graphicsDevice);
+
 bool verifyCrustAgePrecision(const render::device::GraphicsDevice& graphicsDevice);
 bool verifyPlanetReadbackStepDuration171(const render::device::GraphicsDevice& graphicsDevice);
 

@@ -1,7 +1,8 @@
-// Cohesive SCVT planet continuum update: advection, solar/radiative balance, 2-layer Rayleigh-Benard mantle convection, Slice 4.3 differentiation/isostasy, equilibration & rheology (569 lines).
+// Cohesive SCVT planet continuum update: advection, solar/radiative balance, 2-layer Rayleigh-Benard mantle convection, Slice 4.3 differentiation/isostasy, equilibration & rheology (580 lines).
 #include "simulation/PlanetMantleLayerState.slang"
 #include "simulation/ContinuumViscosity.slang"
 #include "simulation/InteriorThermalCommon.slang"
+#include "simulation/PlanetTemperatureRate.slang"
 #include "simulation/SolarInsolationCommon.slang"
 
 struct PlanetCellTopology {
@@ -407,10 +408,10 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
     }
 
     // Mandatory Equilibration pass: derive true T, solidFraction, and material phase from conserved enthalpy.
+    const float rawUpdatedSpecificEnthalpy = (conservedEnthalpyHigh + conservedEnthalpyLow) / updatedDepth;
+    const float equilibriumMinimumSpecificEnthalpy = min(spaceSpecificEnthalpy, minimumSpecificEnthalpy);
     const float updatedSpecificEnthalpy = clamp(
-        (conservedEnthalpyHigh + conservedEnthalpyLow) / updatedDepth,
-        min(spaceSpecificEnthalpy, minimumSpecificEnthalpy),
-        maximumSpecificEnthalpy
+        rawUpdatedSpecificEnthalpy, equilibriumMinimumSpecificEnthalpy, maximumSpecificEnthalpy
     );
     float updatedTemperature = updatedSpecificEnthalpy;
     float updatedSolidFraction = 0.0;
@@ -432,7 +433,17 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
         isRheologicallyLocked
     );
 
-    const float temperatureRate = (updatedTemperature - currentState.thermalAndRates.y) / max(stepSeconds, 1.0e-5);
+    const float temperatureRate = computePlanetMeanTemperatureRate(
+        float2(currentState.thermalAndRates.x, currentState.doubleSingleLow.x),
+        currentState.depthAndMomentum.x,
+        float2(conservedEnthalpyHigh, conservedEnthalpyLow),
+        updatedDepth,
+        rawUpdatedSpecificEnthalpy,
+        equilibriumMinimumSpecificEnthalpy,
+        maximumSpecificEnthalpy,
+        stepSeconds,
+        material
+    );
 
     float3 updatedMomentum = float3(0.0, 0.0, 0.0);
     if (!isRheologicallyLocked) {
