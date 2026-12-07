@@ -46,46 +46,67 @@ float valueNoise2D(float2 p) {
     return lerp(lerp(a, b, u.x), lerp(c, d, u.x), u.y);
 }
 
-float evaluateWorldAnchoredSurfaceGrain(float3 worldPosMeters, float3 unitNormal) {
+// 37-degree rotation matrix breaks axis-aligned grid artifacts across multi-scale noise octaves.
+float2 rotateOctave(float2 p) {
+    return float2(0.7986355 * p.x - 0.6018150 * p.y, 0.6018150 * p.x + 0.7986355 * p.y);
+}
+
+float evaluateWorldAnchoredSurfaceGrain(float3 worldPosMeters, float3 unitNormal, out float organicMacroOut) {
     // 1. Per-voxel 0.125 m lattice tone + subtle bevel seam + sub-voxel mineral specks (original DeRivean trick).
     const float3 voxelCell = worldPosMeters * 8.0;
     const float voxelFootprint = max(max(fwidth(voxelCell.x), fwidth(voxelCell.y)), fwidth(voxelCell.z));
     float tone = 1.0;
-    if (voxelFootprint < 0.65) {
+    if (voxelFootprint < 0.70) {
         const float3 cube = floor(voxelCell);
         const float own = hash3ToUnit(cube - 2048.0 * floor(cube / 2048.0));
         const float3 f = frac(voxelCell);
         const float3 within = min(f, 1.0 - f) + abs(unitNormal);
-        const float seam = smoothstep(0.02, 0.10, min(min(within.x, within.y), within.z));
-        const float voxelFade = 1.0 - smoothstep(0.16, 0.65, voxelFootprint);
-        tone += voxelFade * ((own - 0.5) * 0.16 - (1.0 - seam) * 0.045);
+        const float seam = smoothstep(0.02, 0.11, min(min(within.x, within.y), within.z));
+        const float voxelFade = 1.0 - smoothstep(0.16, 0.70, voxelFootprint);
+        tone += voxelFade * ((own - 0.5) * 0.22 - (1.0 - seam) * 0.06);
     }
-    if (voxelFootprint < 0.14) {
+    if (voxelFootprint < 0.15) {
         const float3 c4 = floor(voxelCell * 4.0);
         const float coarse = hash3ToUnit(c4 - 4096.0 * floor(c4 / 4096.0));
-        const float specks = (coarse - 0.5) * 0.6 + step(0.92, coarse) * 0.45 - step(coarse, 0.08) * 0.45;
-        tone += specks * (1.0 - smoothstep(0.04, 0.14, voxelFootprint)) * 0.11;
+        const float specks = (coarse - 0.5) * 0.65 + step(0.92, coarse) * 0.45 - step(coarse, 0.08) * 0.45;
+        tone += specks * (1.0 - smoothstep(0.04, 0.15, voxelFootprint)) * 0.14;
     }
 
-    // 2. Multi-scale Nyquist-filtered rock/crust mottling (1 m, 8 m, 64 m) so hills, ridges, and travel speed
-    // remain crisp and legible across D0..D3 and the distant horizon without aliasing or swimming.
+    // 2. Rotated multi-scale Nyquist-filtered organic mottling (1.3 m, 7.5 m, 42 m — zero axis-aligned grid squares).
     const float2 xz = worldPosMeters.xz;
     const float fp1m = max(fwidth(xz.x), fwidth(xz.y));
-    if (fp1m < 0.85) {
-        const float n1 = valueNoise2D(xz);
-        tone += (n1 - 0.5) * 0.12 * (1.0 - smoothstep(0.20, 0.85, fp1m));
+    float macroAccum = 0.5;
+    float macroWeight = 0.0;
+
+    const float2 p1 = rotateOctave(xz * 0.77 + float2(3.1, 7.4));
+    const float fpA = fp1m * 0.77;
+    if (fpA < 0.80) {
+        const float wA = 1.0 - smoothstep(0.18, 0.80, fpA);
+        const float nA = valueNoise2D(p1);
+        tone += (nA - 0.5) * 0.14 * wA;
+        macroAccum += (nA - 0.5) * 0.35 * wA;
+        macroWeight += 0.35 * wA;
     }
-    const float fp8m = fp1m * 0.125;
-    if (fp8m < 0.85) {
-        const float n8 = valueNoise2D(xz * 0.125 + float2(17.3, 9.1));
-        tone += (n8 - 0.5) * 0.15 * (1.0 - smoothstep(0.20, 0.85, fp8m));
+    const float2 p2 = rotateOctave(rotateOctave(xz * 0.133 + float2(17.3, 9.1)));
+    const float fpB = fp1m * 0.133;
+    if (fpB < 0.80) {
+        const float wB = 1.0 - smoothstep(0.18, 0.80, fpB);
+        const float nB = valueNoise2D(p2);
+        tone += (nB - 0.5) * 0.16 * wB;
+        macroAccum += (nB - 0.5) * 0.55 * wB;
+        macroWeight += 0.55 * wB;
     }
-    const float fp64m = fp1m * 0.015625;
-    if (fp64m < 0.85) {
-        const float n64 = valueNoise2D(xz * 0.015625 + float2(43.7, 29.4));
-        tone += (n64 - 0.5) * 0.14 * (1.0 - smoothstep(0.20, 0.85, fp64m));
+    const float2 p3 = rotateOctave(rotateOctave(rotateOctave(xz * 0.024 + float2(43.7, 29.4))));
+    const float fpC = fp1m * 0.024;
+    if (fpC < 0.80) {
+        const float wC = 1.0 - smoothstep(0.18, 0.80, fpC);
+        const float nC = valueNoise2D(p3);
+        tone += (nC - 0.5) * 0.14 * wC;
+        macroAccum += (nC - 0.5) * 0.45 * wC;
+        macroWeight += 0.45 * wC;
     }
-    return clamp(tone, 0.68, 1.32);
+    organicMacroOut = saturate(macroAccum);
+    return clamp(tone, 0.62, 1.38);
 }
 
 // Planck spectral radiance B_lambda(wavelengthMeters, temperatureKelvin) exposed at 1800 K (Planck 1901).
@@ -164,15 +185,16 @@ float4 fsMain(VertexOutput input) : SV_Target {
             ? lerp(0.88, 1.0, smoothstep(0.0, 0.08, borderDistance))
             : lerp(voxelEdgeFactor, 1.0, clamp(input.smoothSurfaceFactor, 0.0, 1.0)));
 
-    // World-anchored per-voxel grain and multi-scale rock/crust mottling (never applied on orbital globe).
+    // World-anchored per-voxel grain and rotated organic rock/crust mottling (never applied on orbital globe).
     const float3 worldAnchoredPos = input.surfaceLocalPosition + float3(
         worldFragmentUniforms.grainOriginMeters.x,
         0.0,
         -worldFragmentUniforms.grainOriginMeters.y
     );
+    float organicMacroNoise = 0.5;
     const float surfaceGrainTone = isOrbitalGlobeView
         ? 1.0
-        : evaluateWorldAnchoredSurfaceGrain(worldAnchoredPos, unitNormal);
+        : evaluateWorldAnchoredSurfaceGrain(worldAnchoredPos, unitNormal, organicMacroNoise);
     const float3 texturedAlbedo = material.opticalSurfaceAndEmission.xyz * surfaceGrainTone;
 
     // Universal material shading: authoritative solar reflected radiance + subtle sky-hemisphere slope
@@ -183,16 +205,29 @@ float4 fsMain(VertexOutput input) : SV_Target {
         texturedAlbedo * (hemisphereFill + 1.25 * directSunFactor) +
         texturedAlbedo * twilightTint;
 
-    // On hot molten magma (> 1400 K), modulate Planck blackbody radiance by physical wave-slope directional
-    // contrast and world-anchored cooling-skin mottling so rolling magma swells stay vivid orange-gold instead
-    // of clipping uniformly to flat cream-white under Reinhard tone mapping.
-    const float magmaSlopeContrast = isOrbitalGlobeView
-        ? 1.0
-        : (0.68 + 0.48 * saturate(dot(unitNormal, sunDirection) * 0.5 + 0.5) + 0.14 * (surfaceGrainTone - 1.0));
-    const float magmaExposureScale = isOrbitalGlobeView ? 1.0 : 0.48;
-    const float3 thermalEmissionRadiance =
-        computePhysicalBlackbodyLinearColor(surfaceTemperatureKelvin) *
-        material.opticalSurfaceAndEmission.w * magmaExposureScale * magmaSlopeContrast;
+    // Physical Planck blackbody radiance: on surface view, log-compress extreme >2000 K intensity so
+    // Reinhard never washes magma out to flat beige-cream, keeping fiery orange-gold swells, cooling
+    // thermal skin veins, and per-voxel grain clearly legible at 2000..2500 K.
+    const float3 rawBlackbody =
+        computePhysicalBlackbodyLinearColor(surfaceTemperatureKelvin) * material.opticalSurfaceAndEmission.w;
+    float3 thermalEmissionRadiance = rawBlackbody;
+    if (!isOrbitalGlobeView && rawBlackbody.x > 1.0e-5) {
+        const float3 chromaticity = rawBlackbody / max(rawBlackbody.x, 1.0e-5);
+        // Log exposure keeps 1300 K cherry-red, 1700 K molten orange, 2300 K vivid golden-orange without clipping.
+        const float exposedIntensity = log(1.0 + rawBlackbody.x * 0.28) * 0.95;
+        // Cooling skin veins + wave-slope directional relief + strong per-voxel grain on molten surface.
+        const float skinContrast = lerp(0.32, 1.32, smoothstep(0.18, 0.82, organicMacroNoise));
+        const float slopeContrast = 0.55 + 0.75 * saturate(dot(unitNormal, sunDirection) * 0.5 + 0.5);
+        const float voxelMagmaMod = clamp(1.0 + (surfaceGrainTone - 1.0) * 1.45, 0.55, 1.45);
+        const float moltenColorShift = clamp(skinContrast * slopeContrast * voxelMagmaMod, 0.20, 2.2);
+        // Shift cooler magma skin veins deeper red-orange (physical Wien shift) while crests glow bright gold.
+        const float3 magmaHue = float3(
+            chromaticity.x,
+            chromaticity.y * lerp(0.45, 1.15, saturate(moltenColorShift * 0.7)),
+            chromaticity.z * lerp(0.15, 0.85, saturate(moltenColorShift * 0.6))
+        );
+        thermalEmissionRadiance = magmaHue * exposedIntensity * moltenColorShift;
+    }
     const float3 shadedRadiance =
         (reflectedRadiance * 0.55 + thermalEmissionRadiance) * input.ambientOcclusionFactor * edgeFactor;
 

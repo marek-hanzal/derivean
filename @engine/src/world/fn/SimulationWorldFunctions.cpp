@@ -277,10 +277,13 @@ void moveSurfaceCameraAndReanchor(
             worldState.planetGrid, worldState.planetConfiguration, worldState.currentPlanetState,
             worldState.surfaceAnchor.anchorDirection
         );
-        const float groundElevation = static_cast<float>(anchorGroundSample.surfaceElevationOffsetMeters);
+        const float groundElevation = std::max(
+            static_cast<float>(anchorGroundSample.surfaceElevationOffsetMeters),
+            worldState.latestSurfaceProbeResult.playerFootSurfaceHeightMeters
+        );
         worldState.cameraState.surfacePositionMeters.y = std::clamp(
             worldState.cameraState.surfacePositionMeters.y + deltaUpMeters,
-            groundElevation + 0.5f,
+            groundElevation + 0.8f,
             groundElevation + 30000000.0f
         );
     }

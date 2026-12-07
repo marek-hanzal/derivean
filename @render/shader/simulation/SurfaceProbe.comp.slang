@@ -102,7 +102,7 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
 
     const float3 rayOrigin = uniforms.rayOriginMeters.xyz;
     const float3 rayDirection = uniforms.rayDirectionUnit.xyz;
-    const float maximumDistanceMeters = min(uniforms.rayDirectionUnit.w, 16300.0);
+    const float maximumDistanceMeters = min(uniforms.rayDirectionUnit.w, 45000.0);
 
     float previousDistanceMeters = 0.05;
     float currentDistanceMeters = 0.05;

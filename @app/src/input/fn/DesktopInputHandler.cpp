@@ -285,7 +285,9 @@ void applySurfaceKeyboardMovement(
     const float perFrameCap =
         (!worldState.cameraState.isWalkModeEnabled && worldState.cameraState.surfacePositionMeters.y > 40000.0f)
             ? 250000.0f
-            : 10000.0f;
+            : ((!worldState.cameraState.isWalkModeEnabled && worldState.cameraState.surfacePositionMeters.y > 2000.0f)
+                   ? 3000.0f
+                   : 350.0f);
     const float travelMeters = std::min(
         baseSpeed * sprintMultiplier * static_cast<float>(frameDeltaSeconds),
         perFrameCap

@@ -515,9 +515,20 @@ void preparePendingSurfaceTransition(
     worldState.activeSurfaceBufferMacroEpoch = worldState.orbitalMacroEpoch;
     worldState.pendingSurfaceTransition.isReplayInProgress = false;
     worldState.pendingSurfaceTransition.replayProgressFraction = 1.0;
+    const std::size_t d0CenterIndex = 256U * engine::gpu::gpuSurfaceDomainDimension + 256U;
+    const auto& d0CenterCell = initializedSurface[d0CenterIndex];
+    const float planetRefDepthF = static_cast<float>(worldState.planetConfiguration.referenceFluidDepthMeters);
+    const float d0CenterPlanetOffset =
+        (d0CenterCell.thermalColumnDepthMeters > 0.0f && planetRefDepthF > 0.0f)
+            ? (d0CenterCell.thermalColumnDepthMeters - planetRefDepthF)
+            : 0.0f;
+    const float actualCenterSurfaceHeight =
+        d0CenterCell.bedrockElevationMeters + d0CenterPlanetOffset +
+        (d0CenterCell.fluidDepthMeters - engine::gpu::gpuSurfaceDomainReferenceDepthMeters[0]);
     resources.latestProbeResult = engine::gpu::GpuSurfaceProbeResult{};
-    resources.latestProbeResult.playerFootSurfaceHeightMeters =
-        static_cast<float>(anchorSample.surfaceElevationOffsetMeters);
+    resources.latestProbeResult.playerFootSurfaceHeightMeters = actualCenterSurfaceHeight;
+    worldState.cameraState.surfacePositionMeters.y =
+        actualCenterSurfaceHeight + worldState.cameraState.eyeHeightAboveSurfaceMeters;
     worldState.activeViewMode = engine::camera::ViewMode::SurfaceVoxels;
 }
 

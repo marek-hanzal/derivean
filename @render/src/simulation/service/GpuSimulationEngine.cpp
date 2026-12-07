@@ -92,13 +92,19 @@ void applyPendingGpuResetsOnCommandBuffer(
         resources.domainShiftRemainderNorthMeters.fill(0.0);
         worldState.pendingGpuShiftEastMeters = 0.0;
         worldState.pendingGpuShiftNorthMeters = 0.0;
-        const auto resetAnchorSample = derivean::simulation::planet::samplePlanetContinuousAtDirection(
-            worldState.planetGrid, worldState.planetConfiguration, worldState.currentPlanetState,
-            worldState.surfaceAnchor.anchorDirection
-        );
+        const auto& d0CenterReset = resetSurfaceStates[256U * engine::gpu::gpuSurfaceDomainDimension + 256U];
+        const float resetPlanetRefDepth = static_cast<float>(worldState.planetConfiguration.referenceFluidDepthMeters);
+        const float resetPlanetOffset =
+            (d0CenterReset.thermalColumnDepthMeters > 0.0f && resetPlanetRefDepth > 0.0f)
+                ? (d0CenterReset.thermalColumnDepthMeters - resetPlanetRefDepth)
+                : 0.0f;
+        const float actualResetFootHeight =
+            d0CenterReset.bedrockElevationMeters + resetPlanetOffset +
+            (d0CenterReset.fluidDepthMeters - engine::gpu::gpuSurfaceDomainReferenceDepthMeters[0]);
         resources.latestProbeResult = engine::gpu::GpuSurfaceProbeResult{};
-        resources.latestProbeResult.playerFootSurfaceHeightMeters =
-            static_cast<float>(resetAnchorSample.surfaceElevationOffsetMeters);
+        resources.latestProbeResult.playerFootSurfaceHeightMeters = actualResetFootHeight;
+        worldState.cameraState.surfacePositionMeters.y =
+            actualResetFootHeight + worldState.cameraState.eyeHeightAboveSurfaceMeters;
         resetSurfaceRegionPersistence(persistence, worldState, false);
         worldState.requiresGpuSurfaceReset = false;
     }

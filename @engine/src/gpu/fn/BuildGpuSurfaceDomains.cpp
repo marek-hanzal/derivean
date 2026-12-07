@@ -277,10 +277,8 @@ std::vector<GpuSurfaceCellState> buildGpuInitialSurfaceDomainsFromAnchorConditio
 
     const double gravity = planetConfiguration.surfaceGravityMetersPerSecondSquared;
     const double twoPi = 2.0 * std::numbers::pi;
-    const double reliefAmplitudeScale =
-        (planetConfiguration.initialWaveAmplitudeMeters > 0.0)
-            ? std::clamp(planetConfiguration.initialWaveAmplitudeMeters / 1.1, 0.1, 3.0)
-            : 0.0;
+    // Keep wave sum <= 1.80 m so D0's 4.0 m fluid depth never clamps across domain seams.
+    const double reliefAmplitudeScale = (planetConfiguration.initialWaveAmplitudeMeters > 0.0) ? 1.0 : 0.0;
     const std::uint64_t seedValue =
         planetConfiguration.randomSeed ^ (static_cast<std::uint64_t>(surfaceAnchor.hostingPlanetCellIndex) * 0x9E3779B97F4A7C15ULL);
 
