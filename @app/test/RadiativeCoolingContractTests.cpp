@@ -1,4 +1,4 @@
-// Cohesive GPU contract test suite for Slice 2.1 radiative cooling, Stefan-Boltzmann flux, GPU semigroup consistency, Audusse well-balanced rest, and Coulomb friction bounds (393 lines).
+// Cohesive GPU contract test suite for Slice 2.1 radiative cooling, Stefan-Boltzmann flux, GPU semigroup consistency, Audusse well-balanced rest, and Coulomb friction bounds (397 lines).
 #include "GpuContractTestHelpers.hpp"
 #include "GpuContractTests.hpp"
 
@@ -171,12 +171,16 @@ bool verifyLiveGpuRadiativeCoolingUnbiased76(const render::device::GraphicsDevic
         const double postJumpRadiatedJoules = postJumpWorld.latestPlanetDiagnostics.totalRadiatedEnergyJoules;
         const double postJumpBudgetDrift = postJumpWorld.latestPlanetDiagnostics.relativeEnergyBudgetDrift;
 
-        // Analytic Stefan-Boltzmann energy loss expectation from the exact post-jump GPU temperature
-        // (over 180-360 s at ~400 K, dT ~ 1e-5 K so A * eps * sigma * (T^4 - T_space^4) * dt is exact to < 1e-5).
+        // Analytic Stefan-Boltzmann energy loss expectation from the exact post-jump GPU temperature and optical phase
+        // (after +10y the column is solid Peridotite with catalog emissivity 0.94; over 180-360 s at ~400 K,
+        // dT ~ 1e-5 K so A * eps_optical * sigma * (T^4 - T_space^4) * dt is exact to < 1e-5).
         const double postJumpMeanTempKelvin = postJumpWorld.latestPlanetDiagnostics.meanTemperatureKelvin;
+        const auto postJumpOpticalProperties = derivean::simulation::material::getMaterialProperties(
+            postJumpWorld.currentPlanetState.cellMaterialIdentifiers[0U]
+        );
         const double postJumpFluxWattsPerSquareMeter =
             derivean::simulation::material::computeRadiativeHeatFluxWattsPerSquareMeter(
-                primaryProperties.thermalEmissivity,
+                postJumpOpticalProperties.thermalEmissivity,
                 postJumpMeanTempKelvin,
                 postJumpWorld.planetConfiguration.spaceBackgroundTemperatureKelvin
             );

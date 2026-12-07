@@ -1,4 +1,4 @@
-// Cohesive 4-domain GPU surface radiative cooling, group-shared anchor solar insolation, and basal geothermal exchange shader (266 lines).
+// Cohesive 4-domain GPU surface radiative cooling, group-shared anchor solar insolation, and basal geothermal exchange shader (272 lines).
 #include "simulation/InteriorThermalCommon.slang"
 #include "simulation/SolarInsolationCommon.slang"
 
@@ -120,8 +120,12 @@ void csMain(
         uint liquidOpticalSlot = currentMaterialIndex;
         uint solidOpticalSlot = currentMaterialIndex;
         resolvePhaseOpticalMaterialIndices(thermoMaterialIndex, liquidOpticalSlot, solidOpticalSlot);
-        const float liquidAlbedo = computeSurfaceSolarAlbedoGpu(materialTable[liquidOpticalSlot]);
-        const float solidAlbedo = computeSurfaceSolarAlbedoGpu(materialTable[solidOpticalSlot]);
+        const GpuMaterialParameters liquidOpticalMaterial = materialTable[liquidOpticalSlot];
+        const GpuMaterialParameters solidOpticalMaterial = materialTable[solidOpticalSlot];
+        const float liquidAlbedo = computeSurfaceSolarAlbedoGpu(liquidOpticalMaterial);
+        const float solidAlbedo = computeSurfaceSolarAlbedoGpu(solidOpticalMaterial);
+        const float liquidThermalEmissivity = liquidOpticalMaterial.opticalSurfaceAndEmission.w;
+        const float solidThermalEmissivity = solidOpticalMaterial.opticalSurfaceAndEmission.w;
         const float incidentSolarFlux = sharedAnchorIncidentSolarFlux;
 
         computePhaseCoupledRadiativeBalanceGpu(
@@ -131,6 +135,8 @@ void csMain(
             incidentSolarFlux,
             liquidAlbedo,
             solidAlbedo,
+            liquidThermalEmissivity,
+            solidThermalEmissivity,
             spaceTemperature,
             uniforms.jumpDeltaSeconds,
             netDeltaTheta,
@@ -232,7 +238,7 @@ void csMain(
 
     const float outgoingFlux = applyRadiativeCooling
         ? computeOutgoingRadiativeFluxWattsPerSquareMeter(
-              material.opticalSurfaceAndEmission.w,
+              materialTable[updatedMaterialIndex].opticalSurfaceAndEmission.w,
               updatedTemperature,
               spaceTemperature
           )

@@ -1,4 +1,4 @@
-// Cohesive ping-pong deep-time planetary radiative + solar + 2-layer Rayleigh-Benard mantle convection + Slice 4.3 differentiation/isostasy shader (456 lines).
+// Cohesive ping-pong deep-time planetary radiative + solar + 2-layer Rayleigh-Benard mantle convection + Slice 4.3 differentiation/isostasy shader (462 lines).
 #include "simulation/InteriorThermalCommon.slang"
 #include "simulation/SolarInsolationCommon.slang"
 
@@ -128,8 +128,12 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
         uint liquidOpticalSlot = currentMaterialIndex;
         uint solidOpticalSlot = currentMaterialIndex;
         resolvePhaseOpticalMaterialIndices(thermoMaterialIndex, liquidOpticalSlot, solidOpticalSlot);
-        const float liquidAlbedo = computeSurfaceSolarAlbedoGpu(materialTable[liquidOpticalSlot]);
-        const float solidAlbedo = computeSurfaceSolarAlbedoGpu(materialTable[solidOpticalSlot]);
+        const GpuMaterialParameters liquidOpticalMaterial = materialTable[liquidOpticalSlot];
+        const GpuMaterialParameters solidOpticalMaterial = materialTable[solidOpticalSlot];
+        const float liquidAlbedo = computeSurfaceSolarAlbedoGpu(liquidOpticalMaterial);
+        const float solidAlbedo = computeSurfaceSolarAlbedoGpu(solidOpticalMaterial);
+        const float liquidThermalEmissivity = liquidOpticalMaterial.opticalSurfaceAndEmission.w;
+        const float solidThermalEmissivity = solidOpticalMaterial.opticalSurfaceAndEmission.w;
         const float incidentSolarFlux = computeContinuousArcIncidentSolarFluxGpu(
             unitNormal,
             uniforms.sunDirectionAndSolarConstant,
@@ -147,6 +151,8 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
             incidentSolarFlux,
             liquidAlbedo,
             solidAlbedo,
+            liquidThermalEmissivity,
+            solidThermalEmissivity,
             spaceTemperature,
             uniforms.jumpDeltaSeconds,
             netDeltaTheta,
@@ -361,7 +367,7 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
 
     const float outgoingFlux = applyRadiativeCooling
         ? computeOutgoingRadiativeFluxWattsPerSquareMeter(
-              material.opticalSurfaceAndEmission.w,
+              materialTable[updatedMaterialIndex].opticalSurfaceAndEmission.w,
               updatedTemperature,
               spaceTemperature
           )

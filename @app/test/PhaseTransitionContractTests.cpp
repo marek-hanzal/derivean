@@ -1,7 +1,9 @@
-// Cohesive GPU contract test suite for Slice 2.2 phase transitions: latent heat plateaus, rock freezing/melting, equal-mass Water<->Ice fusion & two-sided sensible heat (#118), and basalt-granite lithology invariants (704 lines).
+// Cohesive GPU contract test suite for Slice 2.2 phase transitions: latent heat plateaus, rock freezing/melting, equal-mass Water<->Ice fusion, sensible heat & optical emissivity (#118), and basalt-granite lithology invariants (978 lines).
 #include "GpuContractTestHelpers.hpp"
 #include "GpuContractTests.hpp"
 
+#include "material/constant/ThermodynamicConstants.hpp"
+#include "material/fn/BlackbodyRadiation.hpp"
 #include "material/fn/MaterialCatalog.hpp"
 #include "material/fn/PhaseEquilibrium.hpp"
 #include "material/type/MaterialIdentifier.hpp"
@@ -369,7 +371,43 @@ bool verifyPhaseTransitionAndSolidification77(const render::device::GraphicsDevi
             thermodynamicWaterProperties.specificHeatCapacityJoulesPerKilogramKelvin;
         const double solidIceSpecificHeat =
             solidIceProperties.specificHeatCapacityJoulesPerKilogramKelvin;
+        const double liquidWaterThermalEmissivity = thermodynamicWaterProperties.thermalEmissivity;
+        const double solidIceThermalEmissivity = solidIceProperties.thermalEmissivity;
+        const double referenceDensityKilogramsPerCubicMeter =
+            thermodynamicWaterProperties.referenceDensityKilogramsPerCubicMeter;
         const double meltingPointTemperatureKelvin = thermodynamicWaterProperties.solidusTemperatureKelvin;
+        const double spaceBackgroundTemperatureKelvin =
+            simulation::material::cosmicMicrowaveBackgroundTemperatureKelvin;
+        const double stefanBoltzmannConstant =
+            simulation::material::stefanBoltzmannConstantWattsPerSquareMeterKelvinFourth;
+
+        auto computeBlackbodyFluxDifferenceWattsPerSquareMeter = [&](double temperatureKelvin) -> double {
+            return simulation::material::computeRadiativeHeatFluxWattsPerSquareMeter(
+                1.0, temperatureKelvin, spaceBackgroundTemperatureKelvin
+            );
+        };
+        auto computeImpliedIntegratedEmissivity = [&](double initialTemperatureKelvin,
+                                                      double finalTemperatureKelvin,
+                                                      double phaseSpecificHeatJoulesPerKilogramKelvin,
+                                                      double durationSeconds) -> double {
+            // Exact FP64 power-series integral of dT / (T^4 - T_space^4) over [T_final, T_initial].
+            const double spaceFourthPower =
+                spaceBackgroundTemperatureKelvin * spaceBackgroundTemperatureKelvin *
+                spaceBackgroundTemperatureKelvin * spaceBackgroundTemperatureKelvin;
+            double integralInverseTemperatureCubed = 0.0;
+            double spacePowerFactor = 1.0;
+            for (int seriesIndex = 0; seriesIndex <= 3; ++seriesIndex) {
+                const int exponent = 4 * seriesIndex + 3;
+                const double term =
+                    (std::pow(finalTemperatureKelvin, -exponent) - std::pow(initialTemperatureKelvin, -exponent)) /
+                    static_cast<double>(exponent);
+                integralInverseTemperatureCubed += spacePowerFactor * term;
+                spacePowerFactor *= spaceFourthPower;
+            }
+            const double arealHeatCapacity =
+                referenceDensityKilogramsPerCubicMeter * phaseSpecificHeatJoulesPerKilogramKelvin * columnDepthMeters;
+            return (arealHeatCapacity * integralInverseTemperatureCubed) / (stefanBoltzmannConstant * durationSeconds);
+        };
 
         auto dispatchJumpAndSync = [&](render::simulation::GpuSimulationEngine& simulationEngine,
                                        engine::world::SimulationWorldState& targetWorld,
@@ -415,14 +453,20 @@ bool verifyPhaseTransitionAndSolidification77(const render::device::GraphicsDevi
             return false;
         }
         const auto waterMidDiagnostics = waterWorld.latestPlanetDiagnostics;
+        const double waterMidReportedEmissivity =
+            waterWorld.currentPlanetState.outgoingLongwaveFluxWattsPerSquareMeter[0U] /
+            computeBlackbodyFluxDifferenceWattsPerSquareMeter(waterWorld.currentPlanetState.temperatureKelvin[0U]);
         if (std::abs(waterMidDiagnostics.meanTemperatureKelvin - 273.15) > 0.05 ||
             waterMidDiagnostics.meanSolidFraction <= 0.35 ||
-            waterMidDiagnostics.meanSolidFraction >= 0.65) {
+            waterMidDiagnostics.meanSolidFraction >= 0.65 ||
+            std::abs(waterMidReportedEmissivity - liquidWaterThermalEmissivity) > 1.0e-4) {
             std::fprintf(
                 stderr,
-                "[test-gpu] FAILED (#118 Water freezing plateau): meanT=%.3f K meanSolid=%.4f\n",
+                "[test-gpu] FAILED (#118 Water freezing plateau): meanT=%.3f K meanSolid=%.4f eps=%.6f (expected %.3f)\n",
                 waterMidDiagnostics.meanTemperatureKelvin,
-                waterMidDiagnostics.meanSolidFraction
+                waterMidDiagnostics.meanSolidFraction,
+                waterMidReportedEmissivity,
+                liquidWaterThermalEmissivity
             );
             waterEngine.shutdown();
             return false;
@@ -435,6 +479,9 @@ bool verifyPhaseTransitionAndSolidification77(const render::device::GraphicsDevi
             return false;
         }
         const auto frozenDiagnostics = waterWorld.latestPlanetDiagnostics;
+        const double frozenIceReportedEmissivity =
+            waterWorld.currentPlanetState.outgoingLongwaveFluxWattsPerSquareMeter[0U] /
+            computeBlackbodyFluxDifferenceWattsPerSquareMeter(waterWorld.currentPlanetState.temperatureKelvin[0U]);
         const double freezeSensibleJoules =
             waterInitialMassKilograms *
             (liquidWaterSpecificHeat * (274.0 - meltingPointTemperatureKelvin) +
@@ -444,7 +491,39 @@ bool verifyPhaseTransitionAndSolidification77(const render::device::GraphicsDevi
         const bool allCellsFrozenToIce =
             frozenDiagnostics.meanSolidFraction >= 0.999 &&
             frozenDiagnostics.maximumTemperatureKelvin < 273.15 &&
-            waterWorld.currentPlanetState.cellMaterialIdentifiers[0U] == MaterialIdentifier::Ice;
+            waterWorld.currentPlanetState.cellMaterialIdentifiers[0U] == MaterialIdentifier::Ice &&
+            std::abs(frozenIceReportedEmissivity - solidIceThermalEmissivity) <= 1.0e-4;
+
+        // Verify single-step 685-day freezing jump matches the two-stage (325d + 360d) jump across the lockup emissivity transition.
+        engine::world::SimulationWorldState singleFreezeWorld = engine::world::createInitialSimulationWorld(118ULL);
+        singleFreezeWorld.planetConfiguration = waterWorld.planetConfiguration;
+        singleFreezeWorld.planetGrid = waterWorld.planetGrid;
+        singleFreezeWorld.initialPlanetState = waterWorld.initialPlanetState;
+        singleFreezeWorld.currentPlanetState = waterWorld.initialPlanetState;
+        render::simulation::GpuSimulationEngine singleFreezeEngine;
+        if (!singleFreezeEngine.initialize(graphicsDevice, singleFreezeWorld)) {
+            return false;
+        }
+        const bool singleFreezeSynced = dispatchJumpAndSync(singleFreezeEngine, singleFreezeWorld, 685.0 * 86400.0);
+        singleFreezeEngine.shutdown();
+        if (!singleFreezeSynced) {
+            return false;
+        }
+        const double singleVsStagedFreezeTemperatureDifferenceKelvin = std::abs(
+            singleFreezeWorld.latestPlanetDiagnostics.meanTemperatureKelvin - frozenDiagnostics.meanTemperatureKelvin
+        );
+        if (singleVsStagedFreezeTemperatureDifferenceKelvin > 0.05 ||
+            std::abs(singleFreezeWorld.latestPlanetDiagnostics.relativeEnergyBudgetDrift) > 1.0e-5) {
+            std::fprintf(
+                stderr,
+                "[test-gpu] FAILED (#118 Water->Ice lockup semigroup): singleT=%.4f K stagedT=%.4f K diff=%.4f K drift=%+.3e\n",
+                singleFreezeWorld.latestPlanetDiagnostics.meanTemperatureKelvin,
+                frozenDiagnostics.meanTemperatureKelvin,
+                singleVsStagedFreezeTemperatureDifferenceKelvin,
+                singleFreezeWorld.latestPlanetDiagnostics.relativeEnergyBudgetDrift
+            );
+            return false;
+        }
 
         // 6b. Solid Ice (272 K) at EQUAL MASS melting across 273.15 K plateau into liquid Water (solar heating).
         engine::world::SimulationWorldState iceWorld = engine::world::createInitialSimulationWorld(118ULL);
@@ -468,14 +547,19 @@ bool verifyPhaseTransitionAndSolidification77(const render::device::GraphicsDevi
         iceWorld.currentPlanetState = iceWorld.initialPlanetState;
         const double iceInitialMassKilograms = iceWorld.initialPlanetState.initialTotalFluidMassKilograms;
 
-        // Verify equal planetary column mass between Water and Ice worlds.
+        // Verify equal planetary column mass and initial solid Ice optical emissivity between Water and Ice worlds.
+        const double initialIceReportedEmissivity =
+            iceWorld.initialPlanetState.outgoingLongwaveFluxWattsPerSquareMeter[0U] /
+            computeBlackbodyFluxDifferenceWattsPerSquareMeter(iceWorld.initialPlanetState.temperatureKelvin[0U]);
         if (std::abs(iceInitialMassKilograms - waterInitialMassKilograms) / waterInitialMassKilograms > 1.0e-12 ||
-            iceWorld.initialPlanetState.cellMaterialIdentifiers[0U] != MaterialIdentifier::Ice) {
+            iceWorld.initialPlanetState.cellMaterialIdentifiers[0U] != MaterialIdentifier::Ice ||
+            std::abs(initialIceReportedEmissivity - solidIceThermalEmissivity) > 1.0e-5) {
             std::fprintf(
                 stderr,
-                "[test-gpu] FAILED (#118 equal-mass Ice setup): iceMass=%.6e waterMass=%.6e\n",
+                "[test-gpu] FAILED (#118 equal-mass Ice setup): iceMass=%.6e waterMass=%.6e initEps=%.6f\n",
                 iceInitialMassKilograms,
-                waterInitialMassKilograms
+                waterInitialMassKilograms,
+                initialIceReportedEmissivity
             );
             return false;
         }
@@ -512,13 +596,20 @@ bool verifyPhaseTransitionAndSolidification77(const render::device::GraphicsDevi
         }
         const auto meltedDiagnostics = iceWorld.latestPlanetDiagnostics;
         std::uint32_t fullyMeltedCellCount = 0U;
+        std::uint32_t remainingSolidIceCellCount = 0U;
         double sumMeasuredMeltLatentJoulesPerKilogram = 0.0;
         double maximumMeltLatentRelativeError = 0.0;
+        double maximumMeltedWaterEmissivityError = 0.0;
+        double maximumPolarIceEmissivityError = 0.0;
         for (std::uint32_t cellIndex = 0U; cellIndex < iceWorld.planetGrid.totalCellCount; ++cellIndex) {
+            const double cellTemperatureKelvin = iceWorld.currentPlanetState.temperatureKelvin[cellIndex];
+            const double cellReportedEmissivity =
+                iceWorld.currentPlanetState.outgoingLongwaveFluxWattsPerSquareMeter[cellIndex] /
+                computeBlackbodyFluxDifferenceWattsPerSquareMeter(cellTemperatureKelvin);
             if (iceWorld.currentPlanetState.solidFraction[cellIndex] <= 1.0e-5 &&
                 iceWorld.currentPlanetState.cellMaterialIdentifiers[cellIndex] == MaterialIdentifier::Water &&
-                iceWorld.currentPlanetState.temperatureKelvin[cellIndex] > 273.2 &&
-                iceWorld.currentPlanetState.temperatureKelvin[cellIndex] < 359.0) {
+                cellTemperatureKelvin > 273.2 &&
+                cellTemperatureKelvin < 359.0) {
                 const double cellDepth = iceWorld.currentPlanetState.fluidDepthMeters[cellIndex];
                 const double netEnthalpyDeltaKelvin =
                     (iceWorld.currentPlanetState.cumulativeAbsorbedSolarDepthTemperature[cellIndex] -
@@ -526,15 +617,26 @@ bool verifyPhaseTransitionAndSolidification77(const render::device::GraphicsDevi
                     cellDepth;
                 const double cellSensibleHeatingJoulesPerKilogram =
                     solidIceSpecificHeat * (meltingPointTemperatureKelvin - 272.0) +
-                    liquidWaterSpecificHeat * (iceWorld.currentPlanetState.temperatureKelvin[cellIndex] - meltingPointTemperatureKelvin);
+                    liquidWaterSpecificHeat * (cellTemperatureKelvin - meltingPointTemperatureKelvin);
                 const double cellMeasuredLatentJoulesPerKilogram =
                     liquidWaterSpecificHeat * netEnthalpyDeltaKelvin - cellSensibleHeatingJoulesPerKilogram;
                 const double relativeError =
                     std::abs(cellMeasuredLatentJoulesPerKilogram - expectedLatentHeatJoulesPerKilogram) /
                     expectedLatentHeatJoulesPerKilogram;
                 maximumMeltLatentRelativeError = std::max(maximumMeltLatentRelativeError, relativeError);
+                maximumMeltedWaterEmissivityError = std::max(
+                    maximumMeltedWaterEmissivityError,
+                    std::abs(cellReportedEmissivity - liquidWaterThermalEmissivity)
+                );
                 sumMeasuredMeltLatentJoulesPerKilogram += cellMeasuredLatentJoulesPerKilogram;
                 fullyMeltedCellCount += 1U;
+            } else if (iceWorld.currentPlanetState.solidFraction[cellIndex] >= 0.999 &&
+                       iceWorld.currentPlanetState.cellMaterialIdentifiers[cellIndex] == MaterialIdentifier::Ice) {
+                maximumPolarIceEmissivityError = std::max(
+                    maximumPolarIceEmissivityError,
+                    std::abs(cellReportedEmissivity - solidIceThermalEmissivity)
+                );
+                remainingSolidIceCellCount += 1U;
             }
         }
         const double meanMeasuredMeltLatentJoulesPerKilogram =
@@ -549,38 +651,59 @@ bool verifyPhaseTransitionAndSolidification77(const render::device::GraphicsDevi
             expectedLatentHeatJoulesPerKilogram;
 
         std::printf(
-            "[test-gpu] #118 Water<->Ice equal-mass GPU phase fusion: L_freeze=%.1f J/kg (err=%.3e) L_melt=%.1f J/kg (maxCellErr=%.3e, %u melted cells) freezeBudgetDrift=%+.3e meltBudgetDrift=%+.3e\n",
+            "[test-gpu] #118 Water<->Ice equal-mass GPU phase fusion: L_freeze=%.1f J/kg (err=%.3e, eps=%.6f->%.6f) L_melt=%.1f J/kg (maxCellErr=%.3e, %u melted waterEpsErr=%.2e, %u polar iceEpsErr=%.2e) freezeBudgetDrift=%+.3e meltBudgetDrift=%+.3e\n",
             measuredFreezeLatentJoulesPerKilogram,
             freezeRelativeError,
+            waterMidReportedEmissivity,
+            frozenIceReportedEmissivity,
             meanMeasuredMeltLatentJoulesPerKilogram,
             maximumMeltLatentRelativeError,
             fullyMeltedCellCount,
+            maximumMeltedWaterEmissivityError,
+            remainingSolidIceCellCount,
+            maximumPolarIceEmissivityError,
             frozenDiagnostics.relativeEnergyBudgetDrift,
             meltedDiagnostics.relativeEnergyBudgetDrift
         );
         if (!allCellsFrozenToIce ||
             fullyMeltedCellCount == 0U ||
+            remainingSolidIceCellCount == 0U ||
             freezeRelativeError > 1.0e-3 ||
             maximumMeltLatentRelativeError > 1.0e-3 ||
             freezeVsMeltRelativeDifference > 1.0e-3 ||
+            maximumMeltedWaterEmissivityError > 1.0e-4 ||
+            maximumPolarIceEmissivityError > 1.0e-4 ||
             std::abs(frozenDiagnostics.relativeEnergyBudgetDrift) > 1.0e-5 ||
             std::abs(meltedDiagnostics.relativeEnergyBudgetDrift) > 1.0e-5) {
-            std::fprintf(stderr, "[test-gpu] FAILED (#118 Water<->Ice equal-mass GPU fusion energy mismatch)\n");
+            std::fprintf(stderr, "[test-gpu] FAILED (#118 Water<->Ice equal-mass GPU fusion energy or emissivity mismatch)\n");
             return false;
         }
 
-        // 6c. Issue #118 P2 regression: Equal-mass sensible heat capacity on BOTH sides of the 273.15 K
-        //     phase threshold under 30-day pure radiative cooling (solar & geothermal disabled).
-        //     - Solid Ice starting at 260 K must cool with Ice Ih c_p = 2097 J/(kg*K) (Feistel & Wagner 2006).
-        //     - Liquid Water starting at 290 K (identical mass) must cool with liquid Water c_p = 4182 J/(kg*K).
+        // 6c. Issue #118 P2 regression: Equal-mass sensible heat capacity AND optical-phase longwave emissivity
+        //     on BOTH sides of the 273.15 K threshold across planetary jump, surface jump, and live 60 Hz paths.
+        //     - Solid Ice (260 K): c_p = 2097 J/(kg*K) (Feistel & Wagner 2006) AND emissivity = 0.970 (Dozier & Warren 1982).
+        //     - Liquid Water (290 K, equal mass): c_p = 4182 J/(kg*K) AND emissivity = 0.960 (Salisbury & D'Aria 1992).
+        constexpr double sensibleCoolingDurationSeconds = 30.0 * 86400.0;
+        struct SensibleCoolingMeasurement {
+            double initialMassKilograms = 0.0;
+            double finalTemperatureKelvin = 0.0;
+            double meanSolidFraction = 0.0;
+            double radiatedEnergyJoules = 0.0;
+            double energyBudgetDrift = 0.0;
+            double reportedOutgoingFluxWattsPerSquareMeter = 0.0;
+            double meanReportedOutgoingFluxWattsPerSquareMeter = 0.0;
+            double worstSurfaceTemperatureDifferenceKelvin = 0.0;
+            double surfaceCenterTemperatureKelvin = 0.0;
+            double surfaceCenterRadiatedEnthalpyKelvin = 0.0;
+            double surfaceCenterTemperatureRateKelvinPerSecond = 0.0;
+            double surfaceCenterSolidFraction = 0.0;
+            std::uint32_t surfaceCenterMaterialSlot = 0U;
+            MaterialIdentifier finalMaterialIdentifier = MaterialIdentifier::Air;
+        };
+
         auto runPureSensibleCoolingJump = [&](MaterialIdentifier materialIdentifier,
                                               double initialTemperatureKelvin,
-                                              double& outInitialMassKilograms,
-                                              double& outFinalTemperatureKelvin,
-                                              double& outMeanSolidFraction,
-                                              double& outRadiatedEnergyJoules,
-                                              double& outEnergyBudgetDrift,
-                                              MaterialIdentifier& outFinalMaterialIdentifier) -> bool {
+                                              SensibleCoolingMeasurement& measurementOut) -> bool {
             engine::world::SimulationWorldState coolingWorld = engine::world::createInitialSimulationWorld(118ULL);
             coolingWorld.planetConfiguration.targetCellSpacingKilometers = 440.0;
             coolingWorld.planetConfiguration.lloydRelaxationIterations = 8U;
@@ -598,101 +721,252 @@ bool verifyPhaseTransitionAndSolidification77(const render::device::GraphicsDevi
             coolingWorld.initialPlanetState =
                 simulation::planet::initializePlanetState(coolingWorld.planetGrid, coolingWorld.planetConfiguration);
             coolingWorld.currentPlanetState = coolingWorld.initialPlanetState;
-            outInitialMassKilograms = coolingWorld.initialPlanetState.initialTotalFluidMassKilograms;
+            engine::world::switchActiveViewMode(coolingWorld, engine::camera::ViewMode::SurfaceVoxels);
+            measurementOut.initialMassKilograms = coolingWorld.initialPlanetState.initialTotalFluidMassKilograms;
 
             render::simulation::GpuSimulationEngine coolingEngine;
             if (!coolingEngine.initialize(graphicsDevice, coolingWorld)) {
                 return false;
             }
-            const bool synced = dispatchJumpAndSync(coolingEngine, coolingWorld, 30.0 * 86400.0);
+            const bool synced = dispatchJumpAndSync(coolingEngine, coolingWorld, sensibleCoolingDurationSeconds);
+            std::vector<engine::gpu::GpuSurfaceCellState> surfaceStates;
+            const bool downloadedSurface = synced && coolingEngine.downloadActiveSurfaceStates(surfaceStates);
             coolingEngine.shutdown();
-            if (!synced) {
+            if (!downloadedSurface) {
                 return false;
             }
-            outFinalTemperatureKelvin = coolingWorld.latestPlanetDiagnostics.meanTemperatureKelvin;
-            outMeanSolidFraction = coolingWorld.latestPlanetDiagnostics.meanSolidFraction;
-            outRadiatedEnergyJoules = coolingWorld.latestPlanetDiagnostics.totalRadiatedEnergyJoules;
-            outEnergyBudgetDrift = coolingWorld.latestPlanetDiagnostics.relativeEnergyBudgetDrift;
-            outFinalMaterialIdentifier = coolingWorld.currentPlanetState.cellMaterialIdentifiers[0U];
+            measurementOut.finalTemperatureKelvin = coolingWorld.latestPlanetDiagnostics.meanTemperatureKelvin;
+            measurementOut.meanSolidFraction = coolingWorld.latestPlanetDiagnostics.meanSolidFraction;
+            measurementOut.radiatedEnergyJoules = coolingWorld.latestPlanetDiagnostics.totalRadiatedEnergyJoules;
+            measurementOut.energyBudgetDrift = coolingWorld.latestPlanetDiagnostics.relativeEnergyBudgetDrift;
+            measurementOut.reportedOutgoingFluxWattsPerSquareMeter =
+                coolingWorld.currentPlanetState.outgoingLongwaveFluxWattsPerSquareMeter[0U];
+            measurementOut.meanReportedOutgoingFluxWattsPerSquareMeter =
+                coolingWorld.latestPlanetDiagnostics.instantaneousRadiatedPowerWatts /
+                coolingWorld.planetGrid.totalSurfaceAreaSquareMeters;
+            measurementOut.finalMaterialIdentifier = coolingWorld.currentPlanetState.cellMaterialIdentifiers[0U];
+
+            double worstSurfaceDifferenceKelvin = 0.0;
+            for (std::uint32_t domainIndex = 0U; domainIndex < engine::gpu::gpuSurfaceDomainCount; ++domainIndex) {
+                const auto& centerCell = surfaceStates[flatSurfaceIndex(domainIndex, 256U, 256U)];
+                worstSurfaceDifferenceKelvin = std::max(
+                    worstSurfaceDifferenceKelvin,
+                    std::abs(static_cast<double>(centerCell.temperatureKelvin) - measurementOut.finalTemperatureKelvin)
+                );
+            }
+            const auto& domainZeroCenter = surfaceStates[flatSurfaceIndex(0U, 256U, 256U)];
+            const double domainZeroDepthMeters = std::max(static_cast<double>(domainZeroCenter.fluidDepthMeters), 1.0e-3);
+            measurementOut.worstSurfaceTemperatureDifferenceKelvin = worstSurfaceDifferenceKelvin;
+            measurementOut.surfaceCenterTemperatureKelvin = static_cast<double>(domainZeroCenter.temperatureKelvin);
+            measurementOut.surfaceCenterRadiatedEnthalpyKelvin =
+                (static_cast<double>(domainZeroCenter.cumulativeRadiatedDepthTemperature) +
+                 static_cast<double>(domainZeroCenter.cumulativeRadiatedDepthTemperatureLow)) /
+                domainZeroDepthMeters;
+            measurementOut.surfaceCenterTemperatureRateKelvinPerSecond =
+                static_cast<double>(domainZeroCenter.temperatureRateKelvinPerSecond);
+            measurementOut.surfaceCenterSolidFraction = static_cast<double>(domainZeroCenter.solidFraction);
+            measurementOut.surfaceCenterMaterialSlot = static_cast<std::uint32_t>(
+                std::lround(static_cast<double>(domainZeroCenter.gpuMaterialIndex))
+            );
             return true;
         };
 
-        double solidIceMassKilograms = 0.0;
-        double solidIceFinalTemperatureKelvin = 0.0;
-        double solidIceMeanSolidFraction = 0.0;
-        double solidIceRadiatedJoules = 0.0;
-        double solidIceBudgetDrift = 0.0;
-        MaterialIdentifier solidIceFinalMaterial = MaterialIdentifier::Air;
-        if (!runPureSensibleCoolingJump(
-                MaterialIdentifier::Ice,
-                260.0,
-                solidIceMassKilograms,
-                solidIceFinalTemperatureKelvin,
-                solidIceMeanSolidFraction,
-                solidIceRadiatedJoules,
-                solidIceBudgetDrift,
-                solidIceFinalMaterial)) {
+        SensibleCoolingMeasurement solidIceMeasurement{};
+        if (!runPureSensibleCoolingJump(MaterialIdentifier::Ice, 260.0, solidIceMeasurement)) {
+            return false;
+        }
+        SensibleCoolingMeasurement liquidWaterMeasurement{};
+        if (!runPureSensibleCoolingJump(MaterialIdentifier::Water, 290.0, liquidWaterMeasurement)) {
             return false;
         }
 
-        double liquidWaterMassKilograms = 0.0;
-        double liquidWaterFinalTemperatureKelvin = 0.0;
-        double liquidWaterMeanSolidFraction = 0.0;
-        double liquidWaterRadiatedJoules = 0.0;
-        double liquidWaterBudgetDrift = 0.0;
-        MaterialIdentifier liquidWaterFinalMaterial = MaterialIdentifier::Air;
-        if (!runPureSensibleCoolingJump(
-                MaterialIdentifier::Water,
-                290.0,
-                liquidWaterMassKilograms,
-                liquidWaterFinalTemperatureKelvin,
-                liquidWaterMeanSolidFraction,
-                liquidWaterRadiatedJoules,
-                liquidWaterBudgetDrift,
-                liquidWaterFinalMaterial)) {
-            return false;
-        }
-
-        const double solidIceTemperatureDropKelvin = 260.0 - solidIceFinalTemperatureKelvin;
-        const double liquidWaterTemperatureDropKelvin = 290.0 - liquidWaterFinalTemperatureKelvin;
+        const double solidIceTemperatureDropKelvin = 260.0 - solidIceMeasurement.finalTemperatureKelvin;
+        const double liquidWaterTemperatureDropKelvin = 290.0 - liquidWaterMeasurement.finalTemperatureKelvin;
         const double measuredSolidIceSpecificHeat =
-            solidIceRadiatedJoules / (solidIceMassKilograms * std::max(solidIceTemperatureDropKelvin, 1.0e-9));
+            solidIceMeasurement.radiatedEnergyJoules /
+            (solidIceMeasurement.initialMassKilograms * std::max(solidIceTemperatureDropKelvin, 1.0e-9));
         const double measuredLiquidWaterSpecificHeat =
-            liquidWaterRadiatedJoules / (liquidWaterMassKilograms * std::max(liquidWaterTemperatureDropKelvin, 1.0e-9));
+            liquidWaterMeasurement.radiatedEnergyJoules /
+            (liquidWaterMeasurement.initialMassKilograms * std::max(liquidWaterTemperatureDropKelvin, 1.0e-9));
         const double solidIceSpecificHeatRelativeError =
             std::abs(measuredSolidIceSpecificHeat - solidIceSpecificHeat) / solidIceSpecificHeat;
         const double liquidWaterSpecificHeatRelativeError =
             std::abs(measuredLiquidWaterSpecificHeat - liquidWaterSpecificHeat) / liquidWaterSpecificHeat;
         const double equalMassRelativeDifference =
-            std::abs(solidIceMassKilograms - liquidWaterMassKilograms) / std::max(liquidWaterMassKilograms, 1.0);
+            std::abs(solidIceMeasurement.initialMassKilograms - liquidWaterMeasurement.initialMassKilograms) /
+            std::max(liquidWaterMeasurement.initialMassKilograms, 1.0);
+
+        const double solidIceBlackbodyFlux =
+            computeBlackbodyFluxDifferenceWattsPerSquareMeter(solidIceMeasurement.finalTemperatureKelvin);
+        const double liquidWaterBlackbodyFlux =
+            computeBlackbodyFluxDifferenceWattsPerSquareMeter(liquidWaterMeasurement.finalTemperatureKelvin);
+        const double solidIceInstantaneousEmissivity =
+            solidIceMeasurement.reportedOutgoingFluxWattsPerSquareMeter / solidIceBlackbodyFlux;
+        const double solidIceMeanInstantaneousEmissivity =
+            solidIceMeasurement.meanReportedOutgoingFluxWattsPerSquareMeter / solidIceBlackbodyFlux;
+        const double liquidWaterInstantaneousEmissivity =
+            liquidWaterMeasurement.reportedOutgoingFluxWattsPerSquareMeter / liquidWaterBlackbodyFlux;
+        const double solidIceIntegratedEmissivity = computeImpliedIntegratedEmissivity(
+            260.0, solidIceMeasurement.finalTemperatureKelvin, solidIceSpecificHeat, sensibleCoolingDurationSeconds
+        );
+        const double liquidWaterIntegratedEmissivity = computeImpliedIntegratedEmissivity(
+            290.0, liquidWaterMeasurement.finalTemperatureKelvin, liquidWaterSpecificHeat, sensibleCoolingDurationSeconds
+        );
+
+        const double surfaceSolidIceIntegratedEmissivity = computeImpliedIntegratedEmissivity(
+            260.0, solidIceMeasurement.surfaceCenterTemperatureKelvin, solidIceSpecificHeat, sensibleCoolingDurationSeconds
+        );
+        const double surfaceLiquidWaterIntegratedEmissivity = computeImpliedIntegratedEmissivity(
+            290.0, liquidWaterMeasurement.surfaceCenterTemperatureKelvin, liquidWaterSpecificHeat, sensibleCoolingDurationSeconds
+        );
+        const double surfaceSolidIceInstantaneousFlux =
+            -solidIceMeasurement.surfaceCenterTemperatureRateKelvinPerSecond *
+            referenceDensityKilogramsPerCubicMeter * solidIceSpecificHeat * columnDepthMeters;
+        const double surfaceSolidIceInstantaneousEmissivity =
+            surfaceSolidIceInstantaneousFlux /
+            computeBlackbodyFluxDifferenceWattsPerSquareMeter(solidIceMeasurement.surfaceCenterTemperatureKelvin);
+        const double surfaceLiquidWaterInstantaneousFlux =
+            -liquidWaterMeasurement.surfaceCenterTemperatureRateKelvinPerSecond *
+            referenceDensityKilogramsPerCubicMeter * liquidWaterSpecificHeat * columnDepthMeters;
+        const double surfaceLiquidWaterInstantaneousEmissivity =
+            surfaceLiquidWaterInstantaneousFlux /
+            computeBlackbodyFluxDifferenceWattsPerSquareMeter(liquidWaterMeasurement.surfaceCenterTemperatureKelvin);
+        const double surfaceSolidIceSpecificHeat =
+            (liquidWaterSpecificHeat * solidIceMeasurement.surfaceCenterRadiatedEnthalpyKelvin) /
+            std::max(260.0 - solidIceMeasurement.surfaceCenterTemperatureKelvin, 1.0e-9);
+        const double surfaceLiquidWaterSpecificHeat =
+            (liquidWaterSpecificHeat * liquidWaterMeasurement.surfaceCenterRadiatedEnthalpyKelvin) /
+            std::max(290.0 - liquidWaterMeasurement.surfaceCenterTemperatureKelvin, 1.0e-9);
+        const std::uint32_t expectedIceMaterialSlot = computeGpuMaterialTableIndex(MaterialIdentifier::Ice);
+        const std::uint32_t expectedWaterMaterialSlot = computeGpuMaterialTableIndex(MaterialIdentifier::Water);
+
+        // Live 60 Hz planetary continuum check (PlanetContinuumCellUpdate.comp.slang) on solid Ice at 260 K.
+        double liveSolidIceInstantaneousEmissivity = 0.0;
+        double liveSolidIceIntegratedEmissivity = 0.0;
+        double liveSolidIceBudgetDrift = 0.0;
+        {
+            engine::world::SimulationWorldState liveIceWorld = engine::world::createInitialSimulationWorld(118ULL);
+            liveIceWorld.planetConfiguration.targetCellSpacingKilometers = 440.0;
+            liveIceWorld.planetConfiguration.lloydRelaxationIterations = 8U;
+            liveIceWorld.planetConfiguration.primaryFluidMaterial = MaterialIdentifier::Ice;
+            liveIceWorld.planetConfiguration.referenceFluidDepthMeters = columnDepthMeters;
+            liveIceWorld.planetConfiguration.initialMeanTemperatureKelvin = 260.0;
+            liveIceWorld.planetConfiguration.initialTemperatureAnomalyKelvin = 0.0;
+            liveIceWorld.planetConfiguration.initialWaveAmplitudeMeters = 0.0;
+            liveIceWorld.planetConfiguration.minimumTemperatureKelvin = 200.0;
+            liveIceWorld.planetConfiguration.maximumTemperatureKelvin = 360.0;
+            liveIceWorld.planetConfiguration.enableRadiativeCoolingToSpace = true;
+            liveIceWorld.planetConfiguration.astronomyConfiguration.enableSolarInsolation = false;
+            liveIceWorld.planetConfiguration.interiorConfiguration.enableInteriorGeothermalHeat = false;
+            liveIceWorld.planetGrid = waterWorld.planetGrid;
+            liveIceWorld.initialPlanetState =
+                simulation::planet::initializePlanetState(liveIceWorld.planetGrid, liveIceWorld.planetConfiguration);
+            liveIceWorld.currentPlanetState = liveIceWorld.initialPlanetState;
+
+            render::simulation::GpuSimulationEngine liveIceEngine;
+            if (!liveIceEngine.initialize(graphicsDevice, liveIceWorld)) {
+                return false;
+            }
+            constexpr int liveStepCount = 60;
+            constexpr double liveStepSeconds = 1.0 / 60.0;
+            {
+                SDL_GPUCommandBuffer* commandBuffer = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
+                for (int stepIndex = 0; stepIndex < liveStepCount; ++stepIndex) {
+                    const double consumedSeconds =
+                        engine::world::consumeFrameSimulationDeltaSeconds(liveIceWorld, liveStepSeconds);
+                    liveIceEngine.dispatchFrameSimulation(
+                        commandBuffer,
+                        liveIceWorld,
+                        consumedSeconds,
+                        glm::vec3{0.0f, 2.0f, 0.0f},
+                        glm::vec3{0.0f, -1.0f, 0.0f},
+                        false
+                    );
+                }
+                SDL_SubmitGPUCommandBuffer(commandBuffer);
+                SDL_WaitForGPUIdle(graphicsDevice.deviceHandle());
+            }
+            const bool syncedLiveIce = liveIceEngine.syncCurrentPlanetStateBlocking(liveIceWorld);
+            liveIceEngine.shutdown();
+            if (!syncedLiveIce) {
+                return false;
+            }
+            const double liveFinalTemperatureKelvin = liveIceWorld.latestPlanetDiagnostics.meanTemperatureKelvin;
+            const double liveBlackbodyFlux = computeBlackbodyFluxDifferenceWattsPerSquareMeter(liveFinalTemperatureKelvin);
+            liveSolidIceInstantaneousEmissivity =
+                liveIceWorld.currentPlanetState.outgoingLongwaveFluxWattsPerSquareMeter[0U] / liveBlackbodyFlux;
+            const double liveMeanFluxFromRadiatedEnergy =
+                liveIceWorld.latestPlanetDiagnostics.totalRadiatedEnergyJoules /
+                (liveIceWorld.planetGrid.totalSurfaceAreaSquareMeters *
+                 std::max(liveIceWorld.elapsedSimulationSeconds, 1.0e-9));
+            liveSolidIceIntegratedEmissivity =
+                liveMeanFluxFromRadiatedEnergy / computeBlackbodyFluxDifferenceWattsPerSquareMeter(260.0);
+            liveSolidIceBudgetDrift = liveIceWorld.latestPlanetDiagnostics.relativeEnergyBudgetDrift;
+        }
 
         std::printf(
-            "[test-gpu] #118 sensible cooling (30d equal-mass): Ice(260K->%.4fK, solid=%.6f) c_p=%.2f J/(kg*K) (err=%.3e, drift=%+.3e) | Water(290K->%.4fK, solid=%.6f) c_p=%.2f J/(kg*K) (err=%.3e, drift=%+.3e)\n",
-            solidIceFinalTemperatureKelvin,
-            solidIceMeanSolidFraction,
+            "[test-gpu] #118 sensible cooling & optical emissivity (30d equal-mass): "
+            "Ice(260K->%.4fK, solid=%.6f, c_p=%.2f err=%.2e, flux=%.4f W/m^2, epsInst=%.6f epsInt=%.6f, surfEpsInst=%.6f surfEpsInt=%.6f surfCp=%.2f, live60Eps=%.6f/%.6f, drift=%+.2e) | "
+            "Water(290K->%.4fK, solid=%.6f, c_p=%.2f err=%.2e, flux=%.4f W/m^2, epsInst=%.6f epsInt=%.6f, surfEpsInst=%.6f surfEpsInt=%.6f surfCp=%.2f, drift=%+.2e)\n",
+            solidIceMeasurement.finalTemperatureKelvin,
+            solidIceMeasurement.meanSolidFraction,
             measuredSolidIceSpecificHeat,
             solidIceSpecificHeatRelativeError,
-            solidIceBudgetDrift,
-            liquidWaterFinalTemperatureKelvin,
-            liquidWaterMeanSolidFraction,
+            solidIceMeasurement.reportedOutgoingFluxWattsPerSquareMeter,
+            solidIceInstantaneousEmissivity,
+            solidIceIntegratedEmissivity,
+            surfaceSolidIceInstantaneousEmissivity,
+            surfaceSolidIceIntegratedEmissivity,
+            surfaceSolidIceSpecificHeat,
+            liveSolidIceInstantaneousEmissivity,
+            liveSolidIceIntegratedEmissivity,
+            solidIceMeasurement.energyBudgetDrift,
+            liquidWaterMeasurement.finalTemperatureKelvin,
+            liquidWaterMeasurement.meanSolidFraction,
             measuredLiquidWaterSpecificHeat,
             liquidWaterSpecificHeatRelativeError,
-            liquidWaterBudgetDrift
+            liquidWaterMeasurement.reportedOutgoingFluxWattsPerSquareMeter,
+            liquidWaterInstantaneousEmissivity,
+            liquidWaterIntegratedEmissivity,
+            surfaceLiquidWaterInstantaneousEmissivity,
+            surfaceLiquidWaterIntegratedEmissivity,
+            surfaceLiquidWaterSpecificHeat,
+            liquidWaterMeasurement.energyBudgetDrift
         );
         if (equalMassRelativeDifference > 1.0e-12 ||
-            solidIceFinalMaterial != MaterialIdentifier::Ice ||
-            liquidWaterFinalMaterial != MaterialIdentifier::Water ||
-            solidIceMeanSolidFraction < 0.999999 ||
-            liquidWaterMeanSolidFraction > 1.0e-6 ||
+            solidIceMeasurement.finalMaterialIdentifier != MaterialIdentifier::Ice ||
+            liquidWaterMeasurement.finalMaterialIdentifier != MaterialIdentifier::Water ||
+            solidIceMeasurement.meanSolidFraction < 0.999999 ||
+            liquidWaterMeasurement.meanSolidFraction > 1.0e-6 ||
             solidIceTemperatureDropKelvin <= 4.0 ||
-            liquidWaterFinalTemperatureKelvin <= meltingPointTemperatureKelvin ||
+            liquidWaterMeasurement.finalTemperatureKelvin <= meltingPointTemperatureKelvin ||
             solidIceSpecificHeatRelativeError > 1.0e-3 ||
             liquidWaterSpecificHeatRelativeError > 1.0e-3 ||
-            std::abs(solidIceBudgetDrift) > 1.0e-6 ||
-            std::abs(liquidWaterBudgetDrift) > 1.0e-6) {
+            std::abs(solidIceInstantaneousEmissivity - solidIceThermalEmissivity) > 1.0e-4 ||
+            std::abs(solidIceMeanInstantaneousEmissivity - solidIceThermalEmissivity) > 1.0e-4 ||
+            std::abs(solidIceIntegratedEmissivity - solidIceThermalEmissivity) > 5.0e-4 ||
+            std::abs(liquidWaterInstantaneousEmissivity - liquidWaterThermalEmissivity) > 1.0e-4 ||
+            std::abs(liquidWaterIntegratedEmissivity - liquidWaterThermalEmissivity) > 5.0e-4 ||
+            solidIceMeasurement.worstSurfaceTemperatureDifferenceKelvin > 1.0e-3 ||
+            liquidWaterMeasurement.worstSurfaceTemperatureDifferenceKelvin > 1.0e-3 ||
+            solidIceMeasurement.surfaceCenterSolidFraction < 0.999999 ||
+            liquidWaterMeasurement.surfaceCenterSolidFraction > 1.0e-6 ||
+            solidIceMeasurement.surfaceCenterMaterialSlot != expectedIceMaterialSlot ||
+            liquidWaterMeasurement.surfaceCenterMaterialSlot != expectedWaterMaterialSlot ||
+            std::abs(surfaceSolidIceInstantaneousEmissivity - solidIceThermalEmissivity) > 1.0e-4 ||
+            std::abs(surfaceSolidIceIntegratedEmissivity - solidIceThermalEmissivity) > 5.0e-4 ||
+            std::abs(surfaceLiquidWaterInstantaneousEmissivity - liquidWaterThermalEmissivity) > 1.0e-4 ||
+            std::abs(surfaceLiquidWaterIntegratedEmissivity - liquidWaterThermalEmissivity) > 5.0e-4 ||
+            std::abs(surfaceSolidIceSpecificHeat - solidIceSpecificHeat) / solidIceSpecificHeat > 1.0e-3 ||
+            std::abs(surfaceLiquidWaterSpecificHeat - liquidWaterSpecificHeat) / liquidWaterSpecificHeat > 1.0e-3 ||
+            std::abs(liveSolidIceInstantaneousEmissivity - solidIceThermalEmissivity) > 1.0e-4 ||
+            std::abs(liveSolidIceIntegratedEmissivity - solidIceThermalEmissivity) > 5.0e-4 ||
+            std::abs(liveSolidIceBudgetDrift) > 1.0e-6 ||
+            std::abs(solidIceMeasurement.energyBudgetDrift) > 1.0e-6 ||
+            std::abs(liquidWaterMeasurement.energyBudgetDrift) > 1.0e-6) {
             std::fprintf(
                 stderr,
-                "[test-gpu] FAILED (#118 sensible heat capacity on solid Ice vs liquid Water)\n"
+                "[test-gpu] FAILED (#118 sensible heat capacity or optical thermal emissivity on solid Ice vs liquid Water)\n"
             );
             return false;
         }

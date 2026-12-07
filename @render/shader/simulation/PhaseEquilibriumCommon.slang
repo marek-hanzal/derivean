@@ -1,5 +1,5 @@
 #pragma once
-// Cohesive GPU total-enthalpy phase equilibrium, Roscoe viscosity, optical phase slots, and 3-regime cooling helpers (469 lines).
+// Cohesive GPU total-enthalpy phase equilibrium, Roscoe viscosity, optical phase slots, and 3-regime cooling helpers (470 lines).
 #include "simulation/RadiativeTransferCommon.slang"
 
 struct GpuMaterialParameters {
@@ -54,7 +54,7 @@ uint resolveStoredThermodynamicMaterialIndex(
     return resolveThermodynamicMaterialIndex(currentMaterialIndex, materialTable);
 }
 
-// Resolves the liquid (unlocked) and solid (locked) optical material slots for phase-coupled albedo (#83).
+// Resolves the liquid (unlocked) and solid (locked) optical material slots for phase-coupled albedo and emissivity (#83, #118).
 void resolvePhaseOpticalMaterialIndices(
     uint thermoMaterialIndex,
     out uint liquidSlotOut,
@@ -310,17 +310,18 @@ float evaluateSuspensionViscosityPascalSeconds(
 }
 
 // Piecewise-exact 3-regime analytical Stefan-Boltzmann radiative enthalpy drop (Liquid -> Mush -> Solid).
+// Uses the caller-supplied optical-phase thermalEmissivity rather than the thermodynamic parent slot (#118).
 // Accumulates regime drops directly without subtracting large FP32 enthalpies, preserving full 60 Hz precision.
 float computeRadiativeEnthalpyDropKelvin(
     float initialSpecificEnthalpyEquivalentKelvin,
     GpuMaterialParameters thermoMaterial,
+    float thermalEmissivity,
     float thermalLayerDepthMeters,
     float spaceTemperatureKelvin,
     float deltaSeconds
 ) {
-    const float emissivity = thermoMaterial.opticalSurfaceAndEmission.w;
     const float invVolHeatCap = thermoMaterial.heatCapacityAndConductivity.y;
-    if (deltaSeconds <= 0.0 || emissivity <= 0.0 || invVolHeatCap <= 0.0 || thermalLayerDepthMeters <= 0.0) {
+    if (deltaSeconds <= 0.0 || thermalEmissivity <= 0.0 || invVolHeatCap <= 0.0 || thermalLayerDepthMeters <= 0.0) {
         return 0.0;
     }
 
@@ -328,7 +329,7 @@ float computeRadiativeEnthalpyDropKelvin(
     if (latentTemp <= 0.0) {
         return computeRadiativeTemperatureDropKelvin(
             initialSpecificEnthalpyEquivalentKelvin,
-            emissivity,
+            thermalEmissivity,
             invVolHeatCap,
             thermalLayerDepthMeters,
             spaceTemperatureKelvin,
@@ -354,7 +355,7 @@ float computeRadiativeEnthalpyDropKelvin(
                    max(liquidusTemperatureKelvin - solidusTemperatureKelvin, 1.0e-6)) *
                       (enthalpyLiquidus - enthalpySolidus)));
     const float baseCoolingRate =
-        (emissivity * kStefanBoltzmannConstantWattsPerSquareMeterKelvinFourth * invVolHeatCap) /
+        (thermalEmissivity * kStefanBoltzmannConstantWattsPerSquareMeterKelvinFourth * invVolHeatCap) /
         thermalLayerDepthMeters;
 
     float theta = max(initialSpecificEnthalpyEquivalentKelvin, spaceSpecificEnthalpy);
@@ -384,7 +385,7 @@ float computeRadiativeEnthalpyDropKelvin(
             remainingSeconds -= timeToLiquidus;
         } else {
             totalEnthalpyDrop += computeRadiativeTemperatureDropKelvin(
-                temperature, emissivity, invVolHeatCap, thermalLayerDepthMeters, spaceTemperatureKelvin, remainingSeconds
+                temperature, thermalEmissivity, invVolHeatCap, thermalLayerDepthMeters, spaceTemperatureKelvin, remainingSeconds
             );
             remainingSeconds = 0.0;
         }
@@ -397,7 +398,7 @@ float computeRadiativeEnthalpyDropKelvin(
             // Isothermal pure-substance freezing plateau (e.g. Water at 273.15 K, L_f = 333,500 J/kg).
             if (solidusTemperatureKelvin > spaceTemperatureKelvin) {
                 const float flux = computeOutgoingRadiativeFluxWattsPerSquareMeter(
-                    emissivity, solidusTemperatureKelvin, spaceTemperatureKelvin
+                    thermalEmissivity, solidusTemperatureKelvin, spaceTemperatureKelvin
                 );
                 const float thetaRate = flux * invVolHeatCap / thermalLayerDepthMeters;
                 const float availableLatent = theta - enthalpySolidus;
@@ -439,7 +440,7 @@ float computeRadiativeEnthalpyDropKelvin(
             } else {
                 const float temperatureDrop = computeRadiativeTemperatureDropKelvin(
                     temperature,
-                    emissivity,
+                    thermalEmissivity,
                     invVolHeatCap / effectiveHeatCapacityScale,
                     thermalLayerDepthMeters,
                     spaceTemperatureKelvin,
@@ -456,7 +457,7 @@ float computeRadiativeEnthalpyDropKelvin(
         const float solidTemperatureKelvin = theta / solidHeatCapacityRatio;
         const float solidTemperatureDropKelvin = computeRadiativeTemperatureDropKelvin(
             solidTemperatureKelvin,
-            emissivity,
+            thermalEmissivity,
             invVolHeatCap / solidHeatCapacityRatio,
             thermalLayerDepthMeters,
             spaceTemperatureKelvin,

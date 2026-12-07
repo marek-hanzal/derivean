@@ -1,4 +1,4 @@
-// Cohesive SCVT planet continuum update: advection, solar/radiative balance, 2-layer Rayleigh-Benard mantle convection, Slice 4.3 differentiation/isostasy, equilibration & rheology (515 lines).
+// Cohesive SCVT planet continuum update: advection, solar/radiative balance, 2-layer Rayleigh-Benard mantle convection, Slice 4.3 differentiation/isostasy, equilibration & rheology (518 lines).
 #include "simulation/InteriorThermalCommon.slang"
 #include "simulation/SolarInsolationCommon.slang"
 
@@ -178,7 +178,9 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
     float incomingShortwaveFlux = 0.0;
 
     if (uniforms.radiativeCoolingEnabledFlag > 0.5) {
-        const float surfaceAlbedo = computeSurfaceSolarAlbedoGpu(materialTable[currentMaterialIndex]);
+        const GpuMaterialParameters opticalMaterial = materialTable[currentMaterialIndex];
+        const float surfaceAlbedo = computeSurfaceSolarAlbedoGpu(opticalMaterial);
+        const float thermalEmissivity = opticalMaterial.opticalSurfaceAndEmission.w;
         incomingShortwaveFlux = computeInstantaneousSolarFluxGpu(
             unitNormal,
             uniforms.sunDirectionAndSolarConstant.xyz,
@@ -191,6 +193,7 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
         computeNetRadiativeBalanceEnthalpyGpu(
             clampedAdvectedSpecificEnthalpy,
             material,
+            thermalEmissivity,
             updatedDepth,
             incomingShortwaveFlux,
             spaceTemperature,
@@ -391,7 +394,7 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
 
     const float outgoingLongwaveFlux = (uniforms.radiativeCoolingEnabledFlag > 0.5)
         ? computeOutgoingRadiativeFluxWattsPerSquareMeter(
-              material.opticalSurfaceAndEmission.w,
+              materialTable[updatedMaterialIndex].opticalSurfaceAndEmission.w,
               updatedTemperature,
               spaceTemperature
           )

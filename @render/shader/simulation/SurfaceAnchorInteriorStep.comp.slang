@@ -76,8 +76,12 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
         uint liquidOpticalSlot = currentMaterialIndex;
         uint solidOpticalSlot = currentMaterialIndex;
         resolvePhaseOpticalMaterialIndices(thermoMaterialIndex, liquidOpticalSlot, solidOpticalSlot);
-        const float liquidAlbedo = computeSurfaceSolarAlbedoGpu(materialTable[liquidOpticalSlot]);
-        const float solidAlbedo = computeSurfaceSolarAlbedoGpu(materialTable[solidOpticalSlot]);
+        const GpuMaterialParameters liquidOpticalMaterial = materialTable[liquidOpticalSlot];
+        const GpuMaterialParameters solidOpticalMaterial = materialTable[solidOpticalSlot];
+        const float liquidAlbedo = computeSurfaceSolarAlbedoGpu(liquidOpticalMaterial);
+        const float solidAlbedo = computeSurfaceSolarAlbedoGpu(solidOpticalMaterial);
+        const float liquidThermalEmissivity = liquidOpticalMaterial.opticalSurfaceAndEmission.w;
+        const float solidThermalEmissivity = solidOpticalMaterial.opticalSurfaceAndEmission.w;
         const float incidentSolarFlux = computeContinuousArcIncidentSolarFluxGpu(
             uniforms.surfaceAnchorDirection.xyz,
             uniforms.sunDirectionAndSolarConstant,
@@ -95,6 +99,8 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
             incidentSolarFlux,
             liquidAlbedo,
             solidAlbedo,
+            liquidThermalEmissivity,
+            solidThermalEmissivity,
             spaceTemperature,
             uniforms.jumpDeltaSeconds,
             netDeltaTheta,

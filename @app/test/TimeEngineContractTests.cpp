@@ -573,8 +573,11 @@ bool verifyDoubleSingleSurfaceRadiationPrecision86(const render::device::Graphic
         const auto props = material::getMaterialProperties(world.planetConfiguration.primaryFluidMaterial);
         const double initialTheta =
             material::computeSpecificEnthalpyEquivalentKelvin(startTemp, world.planetConfiguration.primaryFluidMaterial);
+        const auto initialEquilibrium =
+            material::equilibratePhaseFromEnthalpy(initialTheta, world.planetConfiguration.primaryFluidMaterial);
+        const auto opticalProperties = material::getMaterialProperties(initialEquilibrium.effectiveMaterialIdentifier);
         const double analyticFluxWattsPerSquareMeter =
-            material::computeRadiativeHeatFluxWattsPerSquareMeter(props.thermalEmissivity, startTemp, 2.7255);
+            material::computeRadiativeHeatFluxWattsPerSquareMeter(opticalProperties.thermalEmissivity, startTemp, 2.7255);
         const double fp64ExpectedDeltaTheta =
             (analyticFluxWattsPerSquareMeter * 12.0) /
             (props.referenceDensityKilogramsPerCubicMeter *

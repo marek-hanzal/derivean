@@ -1,4 +1,4 @@
-// Cohesive deterministic SCVT planet initializer: seeded waves, surface temperatures, emergent 2-layer post-Theia mantle fluctuations & CG Helmholtz equilibrium, initial crust & Slice 4.3 3-layer baseline (495 lines).
+// Cohesive deterministic SCVT planet initializer: seeded waves, surface temperatures, emergent 2-layer post-Theia mantle fluctuations & CG Helmholtz equilibrium, initial crust & Slice 4.3 3-layer baseline (497 lines).
 #include "planet/fn/InitializePlanetState.hpp"
 
 #include "interior/fn/InteriorProperties.hpp"
@@ -407,9 +407,11 @@ PlanetState initializePlanetState(
         state.cellMaterialIdentifiers[cellIndex] = equilibrium.effectiveMaterialIdentifier;
 
         const double cellArea = grid.cellAreasSquareMeters[cellIndex];
+        const material::MaterialProperties opticalMaterialProperties =
+            material::getMaterialProperties(equilibrium.effectiveMaterialIdentifier);
         const double cellOutgoingFlux = configuration.enableRadiativeCoolingToSpace
             ? material::computeRadiativeHeatFluxWattsPerSquareMeter(
-                  materialProperties.thermalEmissivity,
+                  opticalMaterialProperties.thermalEmissivity,
                   equilibrium.temperatureKelvin,
                   configuration.spaceBackgroundTemperatureKelvin
               )
