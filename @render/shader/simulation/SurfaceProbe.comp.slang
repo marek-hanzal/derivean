@@ -1,7 +1,7 @@
 // Cohesive GPU crosshair raymarch (with exact D1..D3 smooth bilinear heightfield & live Delaunay D3
 // outer-collar morph matching SurfaceEmitVisibleQuads #108), density-coupled fluid buoyancy state, and
 // exact D0-complete 32x32 fine (+/-2 m) + 32x32 coarse max-pooled (+/-16 m) solid + free-surface wave
-// collision patch probe (#110, #120, #127) (965 lines).
+// collision patch probe (#110, #120, #127) (1110 lines).
 #include "simulation/PhaseEquilibriumCommon.slang"
 
 struct SurfaceCellState {
@@ -250,6 +250,45 @@ float evaluateCurvedSurfaceHeightWithOffset(
 float evaluateCurvedSurfaceHeight(float eastMeters, float northMeters, out SurfaceCellState sampledState, out uint sampledDomain) {
     float rawElev = 0.0;
     return evaluateCurvedSurfaceHeightWithOffset(eastMeters, northMeters, sampledState, sampledDomain, rawElev);
+}
+
+// Evaluates raw free-surface elevation offset (including D3 live Delaunay outer-collar morph already
+// baked into the corner heights) directly from a fixed D3 hit-owner dual quad with zero buffer fetches,
+// avoiding floor() boundary snapping across cliff/smooth discontinuities at long slant ranges (#120).
+float evaluateDomain3OwnerQuadRawElevationOffset(
+    float eastMeters,
+    float northMeters,
+    int quadEastStart,
+    int quadNorthStart,
+    bool isSmoothBilinear,
+    float height00,
+    float height10,
+    float height01,
+    float height11,
+    float cellRawElevationOffset
+) {
+    if (!isSmoothBilinear) {
+        return cellRawElevationOffset;
+    }
+    const float domain3SpacingMeters = uniforms.domainSpacingsMeters[3];
+    const float domain3HalfSpanMeters = 256.0 * domain3SpacingMeters;
+    const float bilinearFractionEast = clamp(
+        (((eastMeters + uniforms.domainRemainderEastMeters[3]) + domain3HalfSpanMeters) / domain3SpacingMeters - 0.5) -
+            float(quadEastStart),
+        0.0,
+        1.0
+    );
+    const float bilinearFractionNorth = clamp(
+        (((northMeters + uniforms.domainRemainderNorthMeters[3]) + domain3HalfSpanMeters) / domain3SpacingMeters - 0.5) -
+            float(quadNorthStart),
+        0.0,
+        1.0
+    );
+    return lerp(
+        lerp(height00, height10, bilinearFractionEast),
+        lerp(height01, height11, bilinearFractionEast),
+        bilinearFractionNorth
+    );
 }
 
 void evaluateCurvedObstacleAndSurfaceHeights(
@@ -577,6 +616,23 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
     float currentDistanceMeters = 0.05;
     bool hitD3Boundary = false;
 
+    // Hoisted outside the 1280-step loop so D3 hit-owner fields are zero-initialized once rather than
+    // per DDA cell traversal (#120 Pass 2).
+    bool hitOwnerIsOneSidedBoundary = false;
+    bool hitOwnerIsSmoothBilinear = false;
+    int hitOwnerQuadEastStart = 0;
+    int hitOwnerQuadNorthStart = 0;
+    float hitOwnerHeight00 = 0.0;
+    float hitOwnerHeight10 = 0.0;
+    float hitOwnerHeight01 = 0.0;
+    float hitOwnerHeight11 = 0.0;
+    float hitOwnerCellRawElevationOffset = 0.0;
+    SurfaceCellState hitOwnerCellState;
+    hitOwnerCellState.depthMomentumTemperature = float4(0.0, 0.0, 0.0, 0.0);
+    hitOwnerCellState.enthalpyAndRates = float4(0.0, 0.0, 0.0, 0.0);
+    hitOwnerCellState.substrateAndMaterial = float4(0.0, 0.0, 0.0, 0.0);
+    hitOwnerCellState.precisionAndThermodynamics = float4(0.0, 0.0, 0.0, 0.0);
+
     for (uint stepIndex = 0u; stepIndex < 1280u; ++stepIndex) {
         if (currentDistanceMeters > maximumDistanceMeters) {
             break;
@@ -614,6 +670,7 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
         float bracketLowerDistanceMeters = previousDistanceMeters;
         float bracketUpperDistanceMeters = currentDistanceMeters;
         float surfaceHeightMeters = 0.0;
+        bool hasDomain3HitOwner = false;
 
         if (currentDomain == 3u && !hitD3Boundary) {
             // Exact 2D Amanatides-Woo (1987) DDA cell traversal across Domain 3 (64 m cells):
@@ -759,10 +816,25 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
                             startRawHeight - computeCurvatureDropMeters(subStartEast, subStartNorth, planetRadiusMeters);
                         if (subStartPoint.y <= startCurvedHeight) {
                             foundHitBracket = true;
-                            bracketLowerDistanceMeters = previousSubDistance;
-                            bracketUpperDistanceMeters = (subIntervalIndex == 0u)
-                                ? subStartDistance
-                                : min(subEndDistance, subStartDistance + min(1.0e-3, 0.25 * (subEndDistance - subStartDistance)));
+                            if (subIntervalIndex == 0u) {
+                                bracketLowerDistanceMeters = previousSubDistance;
+                                bracketUpperDistanceMeters = subStartDistance;
+                                hasDomain3HitOwner = false;
+                            } else {
+                                hasDomain3HitOwner = true;
+                                hitOwnerIsOneSidedBoundary = true;
+                                hitOwnerIsSmoothBilinear = isSmoothBilinearQuad;
+                                hitOwnerQuadEastStart = quadEast0;
+                                hitOwnerQuadNorthStart = quadNorth0;
+                                hitOwnerHeight00 = height00;
+                                hitOwnerHeight10 = height10;
+                                hitOwnerHeight01 = height01;
+                                hitOwnerHeight11 = height11;
+                                hitOwnerCellRawElevationOffset = cellRawElevationOffset;
+                                hitOwnerCellState = cellState;
+                                bracketLowerDistanceMeters = subStartDistance;
+                                bracketUpperDistanceMeters = subStartDistance;
+                            }
                             break;
                         }
                         previousSubDistance = subStartDistance;
@@ -815,6 +887,17 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
                                 computeCurvatureDropMeters(stationaryPoint.x, -stationaryPoint.z, planetRadiusMeters);
                             if (stationaryPoint.y <= stationaryCurvedHeight) {
                                 foundHitBracket = true;
+                                hasDomain3HitOwner = true;
+                                hitOwnerIsOneSidedBoundary = false;
+                                hitOwnerIsSmoothBilinear = isSmoothBilinearQuad;
+                                hitOwnerQuadEastStart = quadEast0;
+                                hitOwnerQuadNorthStart = quadNorth0;
+                                hitOwnerHeight00 = height00;
+                                hitOwnerHeight10 = height10;
+                                hitOwnerHeight01 = height01;
+                                hitOwnerHeight11 = height11;
+                                hitOwnerCellRawElevationOffset = cellRawElevationOffset;
+                                hitOwnerCellState = cellState;
                                 bracketLowerDistanceMeters = previousSubDistance;
                                 bracketUpperDistanceMeters = stationaryDistance;
                                 break;
@@ -831,6 +914,17 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
                         endRawHeight - computeCurvatureDropMeters(subEndEast, subEndNorth, planetRadiusMeters);
                     if (subEndPoint.y <= endCurvedHeight) {
                         foundHitBracket = true;
+                        hasDomain3HitOwner = true;
+                        hitOwnerIsOneSidedBoundary = false;
+                        hitOwnerIsSmoothBilinear = isSmoothBilinearQuad;
+                        hitOwnerQuadEastStart = quadEast0;
+                        hitOwnerQuadNorthStart = quadNorth0;
+                        hitOwnerHeight00 = height00;
+                        hitOwnerHeight10 = height10;
+                        hitOwnerHeight01 = height01;
+                        hitOwnerHeight11 = height11;
+                        hitOwnerCellRawElevationOffset = cellRawElevationOffset;
+                        hitOwnerCellState = cellState;
                         bracketLowerDistanceMeters = previousSubDistance;
                         bracketUpperDistanceMeters = subEndDistance;
                         break;
@@ -841,7 +935,8 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
 
             if (!foundHitBracket) {
                 previousDistanceMeters = tCellExit;
-                const float nextDistance = max(tCellExit + 0.005, currentDistanceMeters + 0.05);
+                const float cellAdvanceEpsilonMeters = max(0.005, tCellExit * 2.5e-7);
+                const float nextDistance = max(tCellExit + cellAdvanceEpsilonMeters, currentDistanceMeters + 0.05);
                 if (tCellExit >= maximumDistanceMeters - 1.0e-4) {
                     break;
                 }
@@ -862,15 +957,47 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
         if (foundHitBracket) {
             float lowerDistanceMeters = bracketLowerDistanceMeters;
             float upperDistanceMeters = bracketUpperDistanceMeters;
-            for (uint refinementIndex = 0u; refinementIndex < 12u; ++refinementIndex) {
-                const float midpointDistanceMeters = 0.5 * (lowerDistanceMeters + upperDistanceMeters);
-                const float3 midpointPosition = rayOrigin + rayDirection * midpointDistanceMeters;
-                SurfaceCellState midpointState;
-                uint midpointDomain = 0u;
-                if (midpointPosition.y <= evaluateCurvedSurfaceHeight(midpointPosition.x, -midpointPosition.z, midpointState, midpointDomain)) {
-                    upperDistanceMeters = midpointDistanceMeters;
-                } else {
-                    lowerDistanceMeters = midpointDistanceMeters;
+            if (hasDomain3HitOwner) {
+                if (!hitOwnerIsOneSidedBoundary) {
+                    const float planetRadiusMeters = max(uniforms.rayOriginMeters.w, 1.0);
+                    for (uint refinementIndex = 0u; refinementIndex < 12u; ++refinementIndex) {
+                        const float midpointDistanceMeters = 0.5 * (lowerDistanceMeters + upperDistanceMeters);
+                        const float3 midpointPosition = rayOrigin + rayDirection * midpointDistanceMeters;
+                        const float midpointEastMeters = midpointPosition.x;
+                        const float midpointNorthMeters = -midpointPosition.z;
+                        const float midpointRawHeightMeters = evaluateDomain3OwnerQuadRawElevationOffset(
+                            midpointEastMeters,
+                            midpointNorthMeters,
+                            hitOwnerQuadEastStart,
+                            hitOwnerQuadNorthStart,
+                            hitOwnerIsSmoothBilinear,
+                            hitOwnerHeight00,
+                            hitOwnerHeight10,
+                            hitOwnerHeight01,
+                            hitOwnerHeight11,
+                            hitOwnerCellRawElevationOffset
+                        );
+                        const float midpointCurvedHeightMeters =
+                            midpointRawHeightMeters -
+                            computeCurvatureDropMeters(midpointEastMeters, midpointNorthMeters, planetRadiusMeters);
+                        if (midpointPosition.y <= midpointCurvedHeightMeters) {
+                            upperDistanceMeters = midpointDistanceMeters;
+                        } else {
+                            lowerDistanceMeters = midpointDistanceMeters;
+                        }
+                    }
+                }
+            } else {
+                for (uint refinementIndex = 0u; refinementIndex < 12u; ++refinementIndex) {
+                    const float midpointDistanceMeters = 0.5 * (lowerDistanceMeters + upperDistanceMeters);
+                    const float3 midpointPosition = rayOrigin + rayDirection * midpointDistanceMeters;
+                    SurfaceCellState midpointState;
+                    uint midpointDomain = 0u;
+                    if (midpointPosition.y <= evaluateCurvedSurfaceHeight(midpointPosition.x, -midpointPosition.z, midpointState, midpointDomain)) {
+                        upperDistanceMeters = midpointDistanceMeters;
+                    } else {
+                        lowerDistanceMeters = midpointDistanceMeters;
+                    }
                 }
             }
 
@@ -880,7 +1007,24 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
             SurfaceCellState finalState;
             uint finalDomain = 0u;
             float morphedAnomalyMeters = 0.0;
-            evaluateCurvedSurfaceHeightWithOffset(hitEastMeters, hitNorthMeters, finalState, finalDomain, morphedAnomalyMeters);
+            if (hasDomain3HitOwner) {
+                finalState = hitOwnerCellState;
+                finalDomain = 3u;
+                morphedAnomalyMeters = evaluateDomain3OwnerQuadRawElevationOffset(
+                    hitEastMeters,
+                    hitNorthMeters,
+                    hitOwnerQuadEastStart,
+                    hitOwnerQuadNorthStart,
+                    hitOwnerIsSmoothBilinear,
+                    hitOwnerHeight00,
+                    hitOwnerHeight10,
+                    hitOwnerHeight01,
+                    hitOwnerHeight11,
+                    hitOwnerCellRawElevationOffset
+                );
+            } else {
+                evaluateCurvedSurfaceHeightWithOffset(hitEastMeters, hitNorthMeters, finalState, finalDomain, morphedAnomalyMeters);
+            }
             const float depthMeters = max(finalState.depthMomentumTemperature.x, 1.0e-3);
 
             hitCoordinatesAndHeight = float4(1.0, hitEastMeters, hitNorthMeters, morphedAnomalyMeters);
@@ -916,7 +1060,7 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
             180.0
         );
         float nextDistanceMeters = currentDistanceMeters + adaptiveStepMeters;
-        // Clamp D2 -> D3 transition onto the exact D2 exit boundary (+5 mm into the first D3 cell)
+        // Clamp D2 -> D3 transition onto the exact D2 exit boundary (ULP-safe epsilon into the first D3 cell)
         // so DDA starts on the very first traversed D3 cell without skipping a corner (#120 P2).
         const float3 candidateNextPoint = rayOrigin + rayDirection * nextDistanceMeters;
         if (selectDomainForOffset(candidateNextPoint.x, -candidateNextPoint.z) == 3u) {
@@ -926,7 +1070,8 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
             if (dirN > 1.0e-7) tExitD2 = min(tExitD2, (d2MaxN - origN) / dirN);
             else if (dirN < -1.0e-7) tExitD2 = min(tExitD2, (d2MinN - origN) / dirN);
             if (tExitD2 > currentDistanceMeters) {
-                nextDistanceMeters = min(nextDistanceMeters, tExitD2 + 0.005);
+                const float domain3EntryEpsilonMeters = max(0.005, tExitD2 * 2.5e-7);
+                nextDistanceMeters = min(nextDistanceMeters, tExitD2 + domain3EntryEpsilonMeters);
             }
         }
         currentDistanceMeters = nextDistanceMeters;

@@ -1,4 +1,4 @@
-// Cohesive GPU contract tests for #81 (replay-owned historical anchor), #87 (epoch-synced reanchor), #91 (same-frame reset+warp), and #120 (derived probe/horizon/flight limits) (1643 lines).
+// Cohesive GPU contract tests for #81 (replay-owned historical anchor), #87 (epoch-synced reanchor), #91 (same-frame reset+warp), and #120 (derived probe/horizon/flight limits) (1760 lines).
 #include "GpuContractTestHelpers.hpp"
 #include "GpuContractTests.hpp"
 
@@ -1563,17 +1563,115 @@ bool verifyDerivedProbeHorizonAndFlightLimits120(const render::device::GraphicsD
                     (westward28mProbe.hitFoundFlag < 0.5f);
             }
 
+            // 3f. #120 P2 review regression: bidirectional ~39.6 km oblique cliff-to-smooth centerline hits.
+            //     At ~39.6 km slant distance (1 FP32 ULP = 3.90625 mm), a +1 mm nudge rounds back onto E = 7904.0 m
+            //     and would snap floor() onto the adjacent lower cliff quad (0.0 m raw instead of ~30.0 m).
+            //     Verify BOTH orientations against short-range controls:
+            //       - Unmirrored ((378,323)=1000 m, (379,323)=120 m) from West (0, 39000, 4272) -> (7904, 22, 4272)
+            //       - Mirrored   ((379,323)=120 m,  (380,323)=1000 m) from East (15000, 39000, 4272) -> (7904, 22, 4272)
+            const glm::vec3 targetPositionMeters{7904.0f, 22.0f, -4272.0f};
+            gpu::GpuSurfaceProbeResult unmirroredShortControlProbe{};
+            gpu::GpuSurfaceProbeResult unmirroredOblique39KilometersProbe{};
+            gpu::GpuSurfaceProbeResult mirroredShortControlProbe{};
+            gpu::GpuSurfaceProbeResult mirroredOblique39KilometersProbe{};
+            bool obliqueCliffToSmoothPassed = cliffToSmoothPassed;
+            if (obliqueCliffToSmoothPassed) {
+                const glm::vec3 unmirroredShortOriginMeters{7870.0f, 150.0f, -4272.0f};
+                const glm::vec3 unmirroredLongOriginMeters{0.0f, 39000.0f, -4272.0f};
+                dispatchExplicitProbeRay(
+                    unmirroredShortOriginMeters,
+                    targetPositionMeters - unmirroredShortOriginMeters,
+                    unmirroredShortControlProbe
+                );
+                dispatchExplicitProbeRay(
+                    unmirroredLongOriginMeters,
+                    targetPositionMeters - unmirroredLongOriginMeters,
+                    unmirroredOblique39KilometersProbe
+                );
+
+                // Upload mirrored 3e profile: (379,323)=120 m, (380,323)=1000 m on flat 0 m plane.
+                for (std::uint32_t domainIndex = 0U; domainIndex < gpu::gpuSurfaceDomainCount; ++domainIndex) {
+                    const float referenceDepthMeters = gpu::gpuSurfaceDomainReferenceDepthMeters[domainIndex];
+                    const std::size_t domainBase = static_cast<std::size_t>(domainIndex) * gpu::gpuSurfaceCellsPerDomain;
+                    for (std::uint32_t northIndex = 0U; northIndex < gpu::gpuSurfaceDomainDimension; ++northIndex) {
+                        for (std::uint32_t eastIndex = 0U; eastIndex < gpu::gpuSurfaceDomainDimension; ++eastIndex) {
+                            auto& cell =
+                                ridgeStates[domainBase + static_cast<std::size_t>(northIndex) * gpu::gpuSurfaceDomainDimension + eastIndex];
+                            float bedrockElevation = 0.0f;
+                            if (domainIndex == 3U && northIndex == 323U) {
+                                if (eastIndex == 379U) {
+                                    bedrockElevation = 120.0f;
+                                } else if (eastIndex == 380U) {
+                                    bedrockElevation = 1000.0f;
+                                }
+                            }
+                            cell.fluidDepthMeters = referenceDepthMeters;
+                            cell.bedrockElevationMeters = bedrockElevation;
+                            cell.temperatureKelvin = 320.0f;
+                            cell.solidFraction = 1.0f;
+                            cell.thermalColumnDepthMeters = planetRefDepthMeters;
+                        }
+                    }
+                }
+                obliqueCliffToSmoothPassed = ridgeEngine.uploadSurfaceStatesBlocking(ridgeStates);
+                if (obliqueCliffToSmoothPassed) {
+                    const glm::vec3 mirroredShortOriginMeters{7938.0f, 150.0f, -4272.0f};
+                    const glm::vec3 mirroredLongOriginMeters{15000.0f, 39000.0f, -4272.0f};
+                    dispatchExplicitProbeRay(
+                        mirroredShortOriginMeters,
+                        targetPositionMeters - mirroredShortOriginMeters,
+                        mirroredShortControlProbe
+                    );
+                    dispatchExplicitProbeRay(
+                        mirroredLongOriginMeters,
+                        targetPositionMeters - mirroredLongOriginMeters,
+                        mirroredOblique39KilometersProbe
+                    );
+
+                    const bool unmirroredPassed =
+                        (unmirroredShortControlProbe.hitFoundFlag > 0.5f) &&
+                        (std::abs(unmirroredShortControlProbe.hitDomainIndex - 3.0f) < 0.5f) &&
+                        (std::abs(unmirroredShortControlProbe.hitEastMeters - 7904.0f) < 0.25f) &&
+                        (std::abs(unmirroredShortControlProbe.hitSurfaceHeightMeters - 30.0f) < 0.1f) &&
+                        (unmirroredOblique39KilometersProbe.hitFoundFlag > 0.5f) &&
+                        (std::abs(unmirroredOblique39KilometersProbe.hitDomainIndex - 3.0f) < 0.5f) &&
+                        (std::abs(unmirroredOblique39KilometersProbe.hitEastMeters - 7904.0f) < 0.25f) &&
+                        (std::abs(unmirroredOblique39KilometersProbe.hitSurfaceHeightMeters - 30.0f) < 0.1f) &&
+                        (std::abs(
+                             unmirroredOblique39KilometersProbe.hitSurfaceHeightMeters -
+                             unmirroredShortControlProbe.hitSurfaceHeightMeters
+                         ) < 0.1f);
+                    const bool mirroredPassed =
+                        (mirroredShortControlProbe.hitFoundFlag > 0.5f) &&
+                        (std::abs(mirroredShortControlProbe.hitDomainIndex - 3.0f) < 0.5f) &&
+                        (std::abs(mirroredShortControlProbe.hitEastMeters - 7904.0f) < 0.25f) &&
+                        (std::abs(mirroredShortControlProbe.hitSurfaceHeightMeters - 30.0f) < 0.1f) &&
+                        (mirroredOblique39KilometersProbe.hitFoundFlag > 0.5f) &&
+                        (std::abs(mirroredOblique39KilometersProbe.hitDomainIndex - 3.0f) < 0.5f) &&
+                        (std::abs(mirroredOblique39KilometersProbe.hitEastMeters - 7904.0f) < 0.25f) &&
+                        (std::abs(mirroredOblique39KilometersProbe.hitSurfaceHeightMeters - 30.0f) < 0.1f) &&
+                        (std::abs(
+                             mirroredOblique39KilometersProbe.hitSurfaceHeightMeters -
+                             mirroredShortControlProbe.hitSurfaceHeightMeters
+                         ) < 0.1f);
+                    obliqueCliffToSmoothPassed = unmirroredPassed && mirroredPassed;
+                }
+            }
+
             ridgeEngine.shutdown();
-            if (!ridge7872Passed || !ridge9856Passed || !cornerClipAllPassed || !bilinearSaddlePassed || !cliffToSmoothPassed) {
+            if (!ridge7872Passed || !ridge9856Passed || !cornerClipAllPassed || !bilinearSaddlePassed ||
+                !cliffToSmoothPassed || !obliqueCliffToSmoothPassed) {
                 std::fprintf(
                     stderr,
-                    "[test-gpu] FAILED (#120 P2 shallow 64m D3 ridge/pillar/saddle/transition): hit7872=%d(%.2f m) hit9856=%d(%.2f m) cornerClips=%d saddle=%d transition=%d "
-                    "(before=%.3f after=%.3f east22=%.0f@%.3f west22=%.0f@%.3f east8=%.0f@%.3f miss28=%.0f/%.0f)\n",
+                    "[test-gpu] FAILED (#120 P2 shallow 64m D3 ridge/pillar/saddle/transition): hit7872=%d(%.2f m) hit9856=%d(%.2f m) cornerClips=%d saddle=%d transition=%d oblique39km=%d "
+                    "(before=%.3f after=%.3f east22=%.0f@%.3f west22=%.0f@%.3f east8=%.0f@%.3f miss28=%.0f/%.0f | "
+                    "westShort=%.0f@%.3f(h=%.3f) west39km=%.0f@%.3f(h=%.3f) eastShort=%.0f@%.3f(h=%.3f) east39km=%.0f@%.3f(h=%.3f))\n",
                     ridge7872Passed ? 1 : 0, ridgeHitEast7872,
                     ridge9856Passed ? 1 : 0, ridgeHitEast9856,
                     cornerClipAllPassed ? 1 : 0,
                     bilinearSaddlePassed ? 1 : 0,
                     cliffToSmoothPassed ? 1 : 0,
+                    obliqueCliffToSmoothPassed ? 1 : 0,
                     beforeEdgeCurvedY,
                     afterEdgeCurvedY,
                     eastward22mProbe.hitFoundFlag,
@@ -1583,7 +1681,19 @@ bool verifyDerivedProbeHorizonAndFlightLimits120(const render::device::GraphicsD
                     eastward8mProbe.hitFoundFlag,
                     eastward8mProbe.hitEastMeters,
                     eastward28mProbe.hitFoundFlag,
-                    westward28mProbe.hitFoundFlag
+                    westward28mProbe.hitFoundFlag,
+                    unmirroredShortControlProbe.hitFoundFlag,
+                    unmirroredShortControlProbe.hitEastMeters,
+                    unmirroredShortControlProbe.hitSurfaceHeightMeters,
+                    unmirroredOblique39KilometersProbe.hitFoundFlag,
+                    unmirroredOblique39KilometersProbe.hitEastMeters,
+                    unmirroredOblique39KilometersProbe.hitSurfaceHeightMeters,
+                    mirroredShortControlProbe.hitFoundFlag,
+                    mirroredShortControlProbe.hitEastMeters,
+                    mirroredShortControlProbe.hitSurfaceHeightMeters,
+                    mirroredOblique39KilometersProbe.hitFoundFlag,
+                    mirroredOblique39KilometersProbe.hitEastMeters,
+                    mirroredOblique39KilometersProbe.hitSurfaceHeightMeters
                 );
                 boundaryEngine.shutdown();
                 return false;
@@ -1592,7 +1702,8 @@ bool verifyDerivedProbeHorizonAndFlightLimits120(const render::device::GraphicsD
                 "[test-gpu] #120 P2 shallow 64m D3 DDA ridge, corner-clip, bilinear saddle & cliff-smooth transition: "
                 "E7872=%.2f m | E9856=%.2f m | maxCornerErr=%.2f m | "
                 "saddle(peakRaw=%.5fm curved=%.5fm graze-30cm=HIT@(%.1f,%.1f) graze-2cm=HIT@(%.1f,%.1f) +5cm=MISS +50cm=MISS) | "
-                "cliff->smooth(7903m=%.3fm -> 7905m=%.3fm | E@22m=%.3fm W@22m=%.3fm E@8m=%.3fm 28m=MISS/MISS) (PASS)\n",
+                "cliff->smooth(7903m=%.3fm -> 7905m=%.3fm | E@22m=%.3fm W@22m=%.3fm E@8m=%.3fm 28m=MISS/MISS | "
+                "oblique39km W=%.3fm@%.3fm[ctrl=%.3fm] E=%.3fm@%.3fm[ctrl=%.3fm]) (PASS)\n",
                 ridgeHitEast7872,
                 ridgeHitEast9856,
                 worstCornerNorthErrorMeters,
@@ -1606,7 +1717,13 @@ bool verifyDerivedProbeHorizonAndFlightLimits120(const render::device::GraphicsD
                 afterEdgeCurvedY,
                 eastward22mProbe.hitEastMeters,
                 westward22mProbe.hitEastMeters,
-                eastward8mProbe.hitEastMeters
+                eastward8mProbe.hitEastMeters,
+                unmirroredOblique39KilometersProbe.hitSurfaceHeightMeters,
+                unmirroredOblique39KilometersProbe.hitEastMeters,
+                unmirroredShortControlProbe.hitSurfaceHeightMeters,
+                mirroredOblique39KilometersProbe.hitSurfaceHeightMeters,
+                mirroredOblique39KilometersProbe.hitEastMeters,
+                mirroredShortControlProbe.hitSurfaceHeightMeters
             );
         }
 
