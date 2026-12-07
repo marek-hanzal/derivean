@@ -1,4 +1,4 @@
-// Cohesive frame-budgeted surface replay, shared command-buffer & adaptive paused physics time-budgeting (#130), split-clock event interval replay (#132), bounded run-length ledger playback (#137), submission-committed departure boundary ledger restoration, and arrival probe finalization (776 lines).
+// Cohesive frame-budgeted surface replay, shared command-buffer & adaptive paused physics time-budgeting (#130), split-clock event interval replay (#132), bounded run-length ledger playback (#137), submission-committed departure boundary ledger restoration, and arrival probe finalization (777 lines).
 #include "simulation/fn/SurfaceRegionReplay.hpp"
 
 #include "gpu/fn/BuildGpuInitialBuffers.hpp"
@@ -10,6 +10,7 @@
 #include "simulation/fn/SurfaceModificationDispatch.hpp"
 #include "simulation/fn/SurfaceRadiativeCoolingDispatch.hpp"
 #include "time/fn/SimulationClockOperations.hpp"
+#include "world/fn/SimulationWorldFunctions.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -289,7 +290,7 @@ bool completePendingArrivalProbeIfReady(
     replay.pendingSubmissionSnapshot = ReplaySubmissionRollbackSnapshot{};
     worldState.pendingSurfaceTransition.isReplayInProgress = false;
     worldState.pendingSurfaceTransition.replayProgressFraction = 1.0;
-    worldState.activeViewMode = engine::camera::ViewMode::SurfaceVoxels;
+    engine::world::switchActiveViewMode(worldState, engine::camera::ViewMode::SurfaceVoxels);
     return true;
 }
 
@@ -682,7 +683,7 @@ void queueOrCompleteSurfaceReplay(
         if (compositedMissingSites && publishAuthoritativeGpuOriginFootProbe(resources, worldState, true)) {
             worldState.pendingSurfaceTransition.isReplayInProgress = false;
             worldState.pendingSurfaceTransition.replayProgressFraction = 1.0;
-            worldState.activeViewMode = engine::camera::ViewMode::SurfaceVoxels;
+            engine::world::switchActiveViewMode(worldState, engine::camera::ViewMode::SurfaceVoxels);
         } else {
             persistence.replayState = PendingSurfaceReplayState{};
             persistence.replayState.isActive = true;

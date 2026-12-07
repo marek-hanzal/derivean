@@ -154,7 +154,7 @@ void landAtPlanetDirection(
         worldState.playerLocomotion.verticalVelocityMetersPerSecond = 0.0f;
         worldState.playerLocomotion.isGrounded = true;
         if (!worldState.pendingSurfaceTransition.isReplayInProgress) {
-            worldState.activeViewMode = camera::ViewMode::SurfaceVoxels;
+            switchActiveViewMode(worldState, camera::ViewMode::SurfaceVoxels);
         }
         return;
     }

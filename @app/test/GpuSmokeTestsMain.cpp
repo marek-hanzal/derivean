@@ -1,4 +1,4 @@
-// Cohesive native GPU test runner and benchmark harness with --fast, --only <suite> filter, and per-suite timings (433 lines).
+// Cohesive native GPU test runner and benchmark harness with --fast, --only <suite> filter, and per-suite timings (439 lines).
 #include "FlatMapProjectionContractTests.hpp"
 #include "GpuContractTests.hpp"
 #include "SurfaceBedrockEditTests.hpp"
@@ -57,6 +57,8 @@ int main(int argumentCount, char** argumentValues) {
             ok = application::test::verifyFastPhysicsAndMathContracts(graphicsDevice);
         } else if (std::strcmp(suiteName, "landing") == 0) {
             ok = application::test::verifyLandingPersistenceAndWorldAccounting(graphicsDevice);
+        } else if (std::strcmp(suiteName, "landing-warp") == 0) {
+            ok = application::test::verifyLandingCancelsOrbitalWarp(graphicsDevice);
         } else if (std::strcmp(suiteName, "radiative") == 0) {
             ok = application::test::verifyRadiativeCoolingAndDeepTimeJump(graphicsDevice);
         } else if (std::strcmp(suiteName, "readback") == 0) {
@@ -296,6 +298,9 @@ int main(int argumentCount, char** argumentValues) {
     const bool landingPersistenceVerified = runTimedSuite("landingPersistence72", [&]() {
         return application::test::verifyLandingPersistenceAndWorldAccounting(graphicsDevice);
     });
+    const bool landingWarpVerified = runTimedSuite("landingWarp214", [&]() {
+        return application::test::verifyLandingCancelsOrbitalWarp(graphicsDevice);
+    });
     const bool radiativeCoolingVerified = runTimedSuite("radiativeSlice1And76", [&]() {
         return application::test::verifyRadiativeCoolingAndDeepTimeJump(graphicsDevice);
     });
@@ -370,6 +375,7 @@ int main(int argumentCount, char** argumentValues) {
         walkMovedOnSphere &&
         couplingContractVerified &&
         landingPersistenceVerified &&
+        landingWarpVerified &&
         radiativeCoolingVerified &&
         asyncReadbackVerified &&
         phaseTransitionVerified &&

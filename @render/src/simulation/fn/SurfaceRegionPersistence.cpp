@@ -1552,7 +1552,7 @@ void preparePendingSurfaceTransition(
         if (publishAuthoritativeGpuOriginFootProbe(resources, worldState, true)) {
             worldState.pendingSurfaceTransition.isReplayInProgress = false;
             worldState.pendingSurfaceTransition.replayProgressFraction = 1.0;
-            worldState.activeViewMode = engine::camera::ViewMode::SurfaceVoxels;
+            engine::world::switchActiveViewMode(worldState, engine::camera::ViewMode::SurfaceVoxels);
             advancePendingAsyncSurfaceCacheCapture(resources, persistence, true);
         } else {
             persistence.replayState = PendingSurfaceReplayState{};
@@ -1687,7 +1687,7 @@ void preparePendingSurfaceTransition(
     if (pathDSiteCompositeSucceeded && publishAuthoritativeGpuOriginFootProbe(resources, worldState, true)) {
         worldState.pendingSurfaceTransition.isReplayInProgress = false;
         worldState.pendingSurfaceTransition.replayProgressFraction = 1.0;
-        worldState.activeViewMode = engine::camera::ViewMode::SurfaceVoxels;
+        engine::world::switchActiveViewMode(worldState, engine::camera::ViewMode::SurfaceVoxels);
         advancePendingAsyncSurfaceCacheCapture(resources, persistence, true);
     } else {
         persistence.replayState.isActive = true;

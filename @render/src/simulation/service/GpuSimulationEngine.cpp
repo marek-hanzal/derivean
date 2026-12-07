@@ -1,4 +1,4 @@
-// Cohesive RAII facade coordinating GPU planet/surface steps, atomic reset uploads and rollback, split-clock canonical macro-step jumps and frame-budgeted orbital time-warp, 4-slot probe ring, D3-gated epoch-synced readbacks, and completion-gated fence retirement (1714 lines).
+// Cohesive RAII facade coordinating GPU planet/surface steps, atomic reset uploads and rollback, split-clock canonical macro-step jumps and frame-budgeted orbital time-warp, 4-slot probe ring, D3-gated epoch-synced readbacks, and completion-gated fence retirement (1717 lines).
 #include "simulation/service/GpuSimulationEngine.hpp"
 
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
@@ -1391,13 +1391,16 @@ void dispatchFrameSimulation(
     const engine::voxel::SurfaceAnchor& committedSurfaceAnchor =
         hasUnsyncedLiveSurfaceShift ? persistence.activeRegionHistory.currentAnchor : worldState.surfaceAnchor;
 
-    if (completePendingArrivalProbeIfReady(resources, persistence, worldState) &&
-        persistence.pendingFrameSubmissionSnapshot.isValid &&
-        persistence.pendingFrameSubmissionSnapshot.commandBuffer == commandBuffer) {
-        // Arrival finalization executed and committed on its own blocking GPU probe submission;
-        // preserve that committed landing view state if the open frame command buffer later rolls back (#107).
-        persistence.pendingFrameSubmissionSnapshot.worldPendingSurfaceTransition = worldState.pendingSurfaceTransition;
-        persistence.pendingFrameSubmissionSnapshot.worldActiveViewMode = worldState.activeViewMode;
+    auto& frameSnapshot = persistence.pendingFrameSubmissionSnapshot;
+    if (!activeSurfaceStale && completePendingArrivalProbeIfReady(resources, persistence, worldState) &&
+        frameSnapshot.isValid && frameSnapshot.commandBuffer == commandBuffer) {
+        // The arrival probe commits independently of the open frame. Keep the landing and its
+        // warp cancellation together if the open frame rolls back.
+        frameSnapshot.worldPendingSurfaceTransition = worldState.pendingSurfaceTransition;
+        frameSnapshot.worldActiveViewMode = worldState.activeViewMode;
+        frameSnapshot.worldPendingOrbitalWarpSeconds = worldState.pendingOrbitalWarpSeconds;
+        frameSnapshot.worldPendingContinuousOrbitalWarpSeconds = worldState.pendingContinuousOrbitalWarpSeconds;
+        frameSnapshot.worldIsPendingOrbitalWarpGeological = worldState.isPendingOrbitalWarpGeological;
     }
 
     bool forcePlanetDiagnosticsReadback = requestPlanetDiagnosticsReadback;
