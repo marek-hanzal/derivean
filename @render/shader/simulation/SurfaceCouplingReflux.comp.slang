@@ -1,4 +1,4 @@
-// Cohesive single-workgroup conservative AMR reflux (Berger & Colella 1989 §3) with capacity-weighted volume, 48-bit enthalpy, paired momentum allocation, and phase equilibration (465 lines).
+// Cohesive single-workgroup conservative AMR reflux (Berger & Colella 1989 §3) with capacity-weighted volume, 48-bit enthalpy, paired wet-column momentum allocation, and phase equilibration (488 lines).
 #include "simulation/PhaseEquilibriumCommon.slang"
 
 struct SurfaceCellState {
@@ -39,6 +39,7 @@ RWStructuredBuffer<float4> domainBoundaryLedger;
 
 static const uint kDomainDimension = 512u;
 static const uint kCellsPerDomain = 512u * 512u;
+static const float kDryDepthThresholdMeters = 1.0e-12;
 
 groupshared float sharedFineVolumeSum[256];
 groupshared float sharedFineEnthalpySum[256];
@@ -55,14 +56,21 @@ groupshared float sharedBaseEnthalpyShiftSum[256];
 groupshared float sharedUpperEnthalpyHeadroomSum[256];
 groupshared float sharedLowerEnthalpyHeadroomSum[256];
 
+float computeWetColumnDepthMeters(float fluidDepthMeters) {
+    return (fluidDepthMeters > kDryDepthThresholdMeters) ? fluidDepthMeters : 0.0;
+}
+
 float computeAdvectedMomentum(float previousMomentum, float previousDepth, float updatedDepth) {
+    if (updatedDepth <= kDryDepthThresholdMeters) {
+        return 0.0;
+    }
     if (updatedDepth == previousDepth) {
         return previousMomentum;
     }
-    if (previousDepth > 1.0e-6) {
+    if (previousDepth > kDryDepthThresholdMeters) {
         return previousMomentum * (updatedDepth / previousDepth);
     }
-    return previousMomentum;
+    return 0.0;
 }
 
 // Resolves strictly-uncovered coarse border ring coordinates around the shifted fine footprint
@@ -181,11 +189,12 @@ void csMain(uint3 localThreadIdentifier : SV_GroupThreadID) {
         if (mobileFraction <= 0.0) {
             continue;
         }
+        const float wetDepth = computeWetColumnDepthMeters(coarseState.depthMomentumTemperature.x);
         const float cellWeight = ringDonatesVolume
             ? (max(0.0, coarseState.depthMomentumTemperature.x - minimumCoarseDepth) * mobileFraction * coarseCellArea)
-            : (max(coarseState.depthMomentumTemperature.x, 0.05) * mobileFraction * coarseCellArea);
+            : ((wetDepth > 0.0 ? max(wetDepth, 0.05) : 0.0) * mobileFraction * coarseCellArea);
         localRingWeight += cellWeight;
-        localInitialMobileWeight += max(coarseState.depthMomentumTemperature.x, 1.0e-3) * mobileFraction * coarseCellArea;
+        localInitialMobileWeight += wetDepth * mobileFraction * coarseCellArea;
     }
     sharedRingWeightSum[laneIndex] = localRingWeight;
     sharedMomentumWeightSum[laneIndex] = localInitialMobileWeight;
@@ -209,8 +218,9 @@ void csMain(uint3 localThreadIdentifier : SV_GroupThreadID) {
     }
 
     // Pure momentum reflux fast path (zero volume and zero enthalpy transfer, #135):
-    // distributes -DeltaMomentum across mobile ring cells in proportion to column mass (h * mobile * A)
-    // so depth, enthalpy, temperature, and phase remain bit-exact while every fully mobile cell
+    // distributes -DeltaMomentum across wet mobile ring cells in proportion to authoritative column
+    // mass (h * mobile * A with #131 dry cutoff 1e-12 m) so dry cells stay strictly zero-momentum
+    // and depth, enthalpy, temperature, and phase remain bit-exact while every wet mobile cell
     // receives an equal velocity impulse.
     if (!hasVolumeOrEnthalpyTransfer) {
         for (uint ringIndex = laneIndex; ringIndex < exteriorRingCellCount; ringIndex += 256u) {
@@ -223,7 +233,10 @@ void csMain(uint3 localThreadIdentifier : SV_GroupThreadID) {
                 continue;
             }
             const float momentumCellWeight =
-                max(coarseState.depthMomentumTemperature.x, 1.0e-3) * mobileFraction * coarseCellArea;
+                computeWetColumnDepthMeters(coarseState.depthMomentumTemperature.x) * mobileFraction * coarseCellArea;
+            if (momentumCellWeight <= 0.0) {
+                continue;
+            }
             const float normalizedMomentumWeight = momentumCellWeight / totalInitialMobileWeight;
             coarseState.depthMomentumTemperature.y +=
                 (targetCoarseDeltaMomentumEast * normalizedMomentumWeight) / coarseCellArea;
@@ -240,9 +253,9 @@ void csMain(uint3 localThreadIdentifier : SV_GroupThreadID) {
     }
 
     // Pass 2: Check whether volume-proportional enthalpy allocation stays inside [L_i, U_i] for every
-    // mobile cell, reduce base-clamped shift + exact upper/lower enthalpy headroom, and reduce
+    // wet mobile cell, reduce base-clamped shift + exact upper/lower enthalpy headroom, and reduce
     // volume-advected momentum + post-reflux column-mass weights so paired momentum conservation holds
-    // exactly even across non-uniform depths (#77, #135).
+    // exactly even across non-uniform depths and shoreline dry cells (#77, #131, #135).
     float localEnthalpyClipFlag = 0.0;
     float localBaseEnthalpyShift = 0.0;
     float localUpperEnthalpyHeadroom = 0.0;
@@ -260,15 +273,20 @@ void csMain(uint3 localThreadIdentifier : SV_GroupThreadID) {
             continue;
         }
         const float previousDepth = coarseState.depthMomentumTemperature.x;
+        const float previousWetDepth = computeWetColumnDepthMeters(previousDepth);
         const float effectiveFloor = min(previousDepth, minimumCoarseDepth);
         const float cellWeight = ringDonatesVolume
             ? (max(0.0, previousDepth - minimumCoarseDepth) * mobileFraction * coarseCellArea)
-            : (max(previousDepth, 0.05) * mobileFraction * coarseCellArea);
+            : ((previousWetDepth > 0.0 ? max(previousWetDepth, 0.05) : 0.0) * mobileFraction * coarseCellArea);
         const float normalizedVolumeWeight = (totalRingWeight > 0.0) ? (cellWeight / totalRingWeight) : 0.0;
         const float updatedDepth = max(
             effectiveFloor,
             previousDepth + (targetCoarseDeltaVolume * normalizedVolumeWeight) / coarseCellArea
         );
+        const float updatedWetDepth = computeWetColumnDepthMeters(updatedDepth);
+        if (updatedWetDepth <= 0.0) {
+            continue;
+        }
         const uint currentMaterialIndex = min(uint(coarseState.substrateAndMaterial.y + 0.5), 127u);
         const GpuMaterialParameters material = materialTable[
             resolveStoredThermodynamicMaterialIndex(coarseState.precisionAndThermodynamics.z, currentMaterialIndex, materialTable)
@@ -294,7 +312,7 @@ void csMain(uint3 localThreadIdentifier : SV_GroupThreadID) {
         const float advectedMomentumNorth = computeAdvectedMomentum(previousMomentumNorth, previousDepth, updatedDepth);
         localAdvectedMomentumEast += (advectedMomentumEast - previousMomentumEast) * coarseCellArea;
         localAdvectedMomentumNorth += (advectedMomentumNorth - previousMomentumNorth) * coarseCellArea;
-        localMomentumWeight += max(updatedDepth, 1.0e-3) * mobileFraction * coarseCellArea;
+        localMomentumWeight += updatedWetDepth * mobileFraction * coarseCellArea;
     }
     sharedEnthalpyClipFlag[laneIndex] = localEnthalpyClipFlag;
     sharedBaseEnthalpyShiftSum[laneIndex] = localBaseEnthalpyShift;
@@ -346,6 +364,7 @@ void csMain(uint3 localThreadIdentifier : SV_GroupThreadID) {
         const GpuMaterialParameters material = materialTable[thermoMaterialIndex];
 
         const float previousDepth = coarseState.depthMomentumTemperature.x;
+        const float previousWetDepth = computeWetColumnDepthMeters(previousDepth);
         const float effectiveFloor = min(previousDepth, minimumCoarseDepth);
         const float previousEnthalpyHigh = coarseState.enthalpyAndRates.x;
         const float previousEnthalpyLow = coarseState.precisionAndThermodynamics.x;
@@ -355,12 +374,16 @@ void csMain(uint3 localThreadIdentifier : SV_GroupThreadID) {
 
         const float cellWeight = ringDonatesVolume
             ? (max(0.0, previousDepth - minimumCoarseDepth) * mobileFraction * coarseCellArea)
-            : (max(previousDepth, 0.05) * mobileFraction * coarseCellArea);
+            : ((previousWetDepth > 0.0 ? max(previousWetDepth, 0.05) : 0.0) * mobileFraction * coarseCellArea);
         const float normalizedVolumeWeight = (totalRingWeight > 0.0) ? (cellWeight / totalRingWeight) : 0.0;
         const float updatedDepth = max(
             effectiveFloor,
             previousDepth + (targetCoarseDeltaVolume * normalizedVolumeWeight) / coarseCellArea
         );
+        const float updatedWetDepth = computeWetColumnDepthMeters(updatedDepth);
+        if (updatedWetDepth <= 0.0) {
+            continue;
+        }
 
         const float minimumSpecificEnthalpy = computeMinimumSpecificEnthalpyEquivalentKelvin(material);
         const float maximumSpecificEnthalpy = computeMaximumSpecificEnthalpyEquivalentKelvin(material);
@@ -417,13 +440,13 @@ void csMain(uint3 localThreadIdentifier : SV_GroupThreadID) {
 
         const float advectedMomentumEast = computeAdvectedMomentum(previousMomentumEast, previousDepth, updatedDepth);
         const float advectedMomentumNorth = computeAdvectedMomentum(previousMomentumNorth, previousDepth, updatedDepth);
-        const float momentumCellWeight = max(updatedDepth, 1.0e-3) * mobileFraction * coarseCellArea;
+        const float momentumCellWeight = updatedWetDepth * mobileFraction * coarseCellArea;
         const float normalizedMomentumWeight =
-            (totalMomentumWeight > 0.0) ? (momentumCellWeight / totalMomentumWeight) : 0.0;
-        const float momentumEast = isRheologicallyLocked
+            (totalMomentumWeight > 0.0 && momentumCellWeight > 0.0) ? (momentumCellWeight / totalMomentumWeight) : 0.0;
+        const float momentumEast = (isRheologicallyLocked || momentumCellWeight <= 0.0)
             ? 0.0
             : (advectedMomentumEast + (residualCoarseDeltaMomentumEast * normalizedMomentumWeight) / coarseCellArea);
-        const float momentumNorth = isRheologicallyLocked
+        const float momentumNorth = (isRheologicallyLocked || momentumCellWeight <= 0.0)
             ? 0.0
             : (advectedMomentumNorth + (residualCoarseDeltaMomentumNorth * normalizedMomentumWeight) / coarseCellArea);
         coarseState.depthMomentumTemperature = float4(

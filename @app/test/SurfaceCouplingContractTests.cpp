@@ -1,4 +1,4 @@
-// Cohesive GPU contract tests for #73 (deterministic two-way AMR coupling overlap & reflux volume/enthalpy) and #135 (paired momentum-conserving coupling & reflux in both directions, multi-level East/North, zero-forcing repeated transfer, low-available-depth coarse-edge control, and uniform-velocity advective consistency) (638 lines).
+// Cohesive GPU contract tests for #73 (deterministic two-way AMR coupling overlap & reflux volume/enthalpy) and #135 (paired momentum-conserving coupling & reflux in both directions, multi-level East/North, zero-forcing repeated transfer, low-available-depth coarse-edge control, uniform-velocity advective consistency, and authoritative dry-cell / sub-mm wet-film shoreline reflux) (746 lines).
 #include "GpuContractTestHelpers.hpp"
 #include "GpuContractTests.hpp"
 
@@ -499,6 +499,114 @@ bool verifyPairedMomentumConservation135(
                 stderr,
                 "[test-gpu] FAILED (#135 uniform-velocity advective consistency): maxVelDev=%.3e relPx=%.3e relPy=%.3e\n",
                 maximumVelocityDeviation, relativeMomentumEastError, relativeMomentumNorthError
+            );
+            return false;
+        }
+    }
+
+    // Case 6: Authoritative dry cells (h = 0.0, solidFraction = 0.0) and sub-millimeter wet film (h = 2e-4 m)
+    // on the exterior coarse ring during both pure-momentum and volume+enthalpy+momentum coupling (#131/#135).
+    for (int subcaseIndex = 0; subcaseIndex < 3; ++subcaseIndex) {
+        const bool isPureMomentumCase = (subcaseIndex == 0);
+        const bool isCoarseDonorCase = (subcaseIndex == 1);
+        std::vector<engine::gpu::GpuSurfaceCellState> initialStates(engine::gpu::gpuSurfaceTotalCellCount);
+        for (std::uint32_t domainIndex = 0U; domainIndex < engine::gpu::gpuSurfaceDomainCount; ++domainIndex) {
+            const float referenceDepthMeters = engine::gpu::gpuSurfaceDomainReferenceDepthMeters[domainIndex];
+            for (std::uint32_t northIndex = 0U; northIndex < engine::gpu::gpuSurfaceDomainDimension; ++northIndex) {
+                for (std::uint32_t eastIndex = 0U; eastIndex < engine::gpu::gpuSurfaceDomainDimension; ++eastIndex) {
+                    float depthMeters = referenceDepthMeters;
+                    float velocityEast = 2.0f;
+                    float velocityNorth = -0.5f;
+                    float temperatureKelvin = 2200.0f;
+                    if (domainIndex == 0U) {
+                        depthMeters = isPureMomentumCase ? 4.0f : (isCoarseDonorCase ? 0.6f : 5.2f);
+                        velocityEast = 0.0f;
+                        velocityNorth = 0.25f;
+                        temperatureKelvin = isPureMomentumCase ? 2200.0f : 2150.0f;
+                    } else if (domainIndex == 1U) {
+                        const bool isWestExteriorRing = (eastIndex == 223U && northIndex >= 223U && northIndex <= 288U);
+                        const bool isSubmillimeterFilmCell = (eastIndex == 288U && northIndex == 256U);
+                        if (isWestExteriorRing) {
+                            depthMeters = 0.0f;
+                            velocityEast = 0.0f;
+                            velocityNorth = 0.0f;
+                        } else if (isSubmillimeterFilmCell) {
+                            depthMeters = 2.0e-4f;
+                        }
+                    }
+                    initialStates[flatSurfaceIndex(domainIndex, eastIndex, northIndex)] =
+                        makeMobileSurfaceCellState(depthMeters, velocityEast, velocityNorth, temperatureKelvin);
+                }
+            }
+        }
+        std::vector<engine::gpu::GpuSurfaceCellState> coupledStates;
+        if (!runStaticCouplingPasses(graphicsDevice, gpuSimulationEngine, initialStates, 1, coupledStates)) {
+            return false;
+        }
+        for (std::uint32_t northIndex = 223U; northIndex <= 288U; ++northIndex) {
+            const auto& dryRingCell = coupledStates[flatSurfaceIndex(1U, 223U, northIndex)];
+            const bool isDryCellFinite =
+                std::isfinite(dryRingCell.fluidDepthMeters) &&
+                std::isfinite(dryRingCell.momentumEastMetersSquaredPerSecond) &&
+                std::isfinite(dryRingCell.momentumNorthMetersSquaredPerSecond) &&
+                std::isfinite(dryRingCell.depthTemperatureProduct) &&
+                std::isfinite(dryRingCell.temperatureKelvin);
+            if (!isDryCellFinite ||
+                dryRingCell.fluidDepthMeters != 0.0f ||
+                dryRingCell.momentumEastMetersSquaredPerSecond != 0.0f ||
+                dryRingCell.momentumNorthMetersSquaredPerSecond != 0.0f ||
+                dryRingCell.depthTemperatureProduct != 0.0f) {
+                std::fprintf(
+                    stderr,
+                    "[test-gpu] FAILED (#135 dry ring cell subcase %d at north=%u): h=%.3e hu=%.3e hv=%.3e hT=%.3e T=%.3e\n",
+                    subcaseIndex, northIndex,
+                    dryRingCell.fluidDepthMeters,
+                    dryRingCell.momentumEastMetersSquaredPerSecond,
+                    dryRingCell.momentumNorthMetersSquaredPerSecond,
+                    dryRingCell.depthTemperatureProduct,
+                    dryRingCell.temperatureKelvin
+                );
+                return false;
+            }
+        }
+        if (isPureMomentumCase) {
+            const auto& filmCell = coupledStates[flatSurfaceIndex(1U, 288U, 256U)];
+            const auto& deepRingCell = coupledStates[flatSurfaceIndex(1U, 288U, 257U)];
+            const float filmVelocityEast = filmCell.momentumEastMetersSquaredPerSecond / filmCell.fluidDepthMeters;
+            const float deepVelocityEast = deepRingCell.momentumEastMetersSquaredPerSecond / deepRingCell.fluidDepthMeters;
+            if (!std::isfinite(filmVelocityEast) || std::abs(filmVelocityEast - deepVelocityEast) > 1.0e-4f) {
+                std::fprintf(
+                    stderr,
+                    "[test-gpu] FAILED (#135 sub-mm film uniform velocity impulse): filmU=%.6f vs deepU=%.6f\n",
+                    filmVelocityEast, deepVelocityEast
+                );
+                return false;
+            }
+        }
+        const CompositeMomentumBudget initialBudget =
+            integrateCompositeNonOverlappingMomentumBudget(initialStates, remainderEastMeters, remainderNorthMeters);
+        const CompositeMomentumBudget coupledBudget =
+            integrateCompositeNonOverlappingMomentumBudget(coupledStates, remainderEastMeters, remainderNorthMeters);
+        const double relativeVolumeError =
+            std::abs(coupledBudget.volumeCubicMeters - initialBudget.volumeCubicMeters) /
+            std::max(initialBudget.volumeCubicMeters, 1.0);
+        const double relativeEnthalpyError =
+            std::abs(coupledBudget.enthalpyKelvinCubicMeters - initialBudget.enthalpyKelvinCubicMeters) /
+            std::max(initialBudget.enthalpyKelvinCubicMeters, 1.0);
+        const double relativeMomentumEastError =
+            std::abs(coupledBudget.integratedMomentumEast - initialBudget.integratedMomentumEast) /
+            std::max(std::abs(initialBudget.integratedMomentumEast), 1.0);
+        const double relativeMomentumNorthError =
+            std::abs(coupledBudget.integratedMomentumNorth - initialBudget.integratedMomentumNorth) /
+            std::max(std::abs(initialBudget.integratedMomentumNorth), 1.0);
+        if (relativeVolumeError > 1.0e-6 ||
+            relativeEnthalpyError > 1.0e-6 ||
+            relativeMomentumEastError > 1.0e-6 ||
+            relativeMomentumNorthError > 1.0e-6) {
+            std::fprintf(
+                stderr,
+                "[test-gpu] FAILED (#135 dry-ring conservation subcase %d): relV=%.3e relH=%.3e relPx=%.3e relPy=%.3e\n",
+                subcaseIndex, relativeVolumeError, relativeEnthalpyError, relativeMomentumEastError, relativeMomentumNorthError
             );
             return false;
         }
