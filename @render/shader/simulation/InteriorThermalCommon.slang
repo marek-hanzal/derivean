@@ -1,7 +1,7 @@
 #pragma once
 // Cohesive Slice 4.1 + 4.2b + 4.3 deep interior mantle reservoir, 4-isotope radiogenic heating, 2-layer emergent Rayleigh-Benard
-// convection & Turing lateral inhibition, heat-pipe, continuous Stefan growth/erosion, 3-layer separation, Shaw (1970) felsic conservation & Airy isostasy (725 lines).
-// References: Rayleigh (1916); Malkus & Veronis (1958); Chandrasekhar (1961); Turing (1952); Solomatov (1995, 2000); Turcotte & Schubert (2014); Korenaga (2008); Dye (2012); Sleep (1990); Schubert et al. (2001); Moore & Webb (2013); Corless & Jeffrey (2002); Airy (1855); McKenzie & Bickle (1988); Taylor & McLennan (1985); Hawkesworth & Kemp (2006).
+// convection & Turing lateral inhibition, heat-pipe, continuous Stefan growth/erosion, 3-layer separation, Shaw (1970) & Katz et al. (2003) batch melting, felsic conservation & Airy isostasy (774 lines).
+// References: Rayleigh (1916); Malkus & Veronis (1958); Chandrasekhar (1961); Turing (1952); Solomatov (1995, 2000); Turcotte & Schubert (2014); Korenaga (2008); Dye (2012); Sleep (1990); Schubert et al. (2001); Moore & Webb (2013); Corless & Jeffrey (2002); Airy (1855); McKenzie & Bickle (1988); Katz et al. (2003); Shaw (1970); Taylor & McLennan (1985); Hawkesworth & Kemp (2006).
 #include "simulation/PhaseEquilibriumCommon.slang"
 
 float computeOneMinusExpMinusXGpu(float x) {
@@ -497,6 +497,24 @@ float computeAsthenosphereLog10ViscosityGpu(
     return clamp(log10Ref + deltaLog10, 18.0, 25.0);
 }
 
+// Dry upper-mantle peridotite equilibrium batch partial-melt fraction F(T_u) in [0.01, 1.0]
+// at P = 3.5 GPa (~108 km upper-asthenosphere melting zone):
+//   T_sol(3.5 GPa) = 1358.85 + 132.9*3.5 - 5.1*3.5^2 = 1761.525 K (Katz et al. 2003 Table 2)
+//   T_liq(3.5 GPa) = 2053.15 + 45.0*3.5 - 2.0*3.5^2  = 2186.15 K  (Katz et al. 2003 Table 2)
+//   dT_latent      = T_ref * dS / c_p = 1850 * 400 / 1250 = 592.0 K (McKenzie & Bickle 1988)
+//   F(T_u)         = clamp(((T_u - T_sol) / ((T_liq - T_sol) + dT_latent))^1.5, 0.01, 1.0)
+float computeMantleBatchMeltFractionGpu(float upperMantleTempKelvin) {
+    const float dryPeridotiteSolidus35GPa = 1761.525;
+    const float effectiveEnthalpySpanKelvin = 1016.625;
+    const float supersolidusNormalized = clamp(
+        (upperMantleTempKelvin - dryPeridotiteSolidus35GPa) / effectiveEnthalpySpanKelvin,
+        0.0,
+        1.0
+    );
+    const float meltFraction = supersolidusNormalized * sqrt(supersolidusNormalized);
+    return clamp(meltFraction, 0.01, 1.0);
+}
+
 float computeMechanicalLithosphereThicknessGpu(
     float4 crustParams,
     float4 isostasyBoundsParams,
@@ -553,7 +571,7 @@ void advanceCrustalDifferentiationAndIsostasyGpu(
     const float safeLid = max(updatedConductiveLidMeters, 0.0);
     const float initialMantleSourceMass = max(diffDensityParams.y, 1.0e6);
     const float initialMantleFelsicMass = 0.10 * initialMantleSourceMass;
-    const float felsicPartitionD = 1.0 / 9.0; // Shaw (1970): f_m=0.10 -> f_ext=0.50
+    const float felsicPartitionD = 1.0 / 9.0; // Shaw (1970) bulk solid/melt partition coefficient D for incompatible felsic component
 
     // Shared mass/volume/composition authority (identical on CPU and GPU, #95): never destructively
     // clamp stored thickness on input; derive thickness strictly from authoritative crust mass & density.
@@ -601,9 +619,11 @@ void advanceCrustalDifferentiationAndIsostasyGpu(
         const bool activeRemelt = (!isRheologicallyLocked && surfaceTempKelvin > crustSolidusTempKelvin && crustMass > 0.0);
         if (activeRemelt && volcanicExtractMeters <= 0.0) {
             const float remeltDecay = computeOneMinusExpMinusXGpu(deltaSeconds / 1.57788e9); // 50 yr
-            const float returnedMass = (0.5 * remeltDecay) * crustMass;
+            const float requestedReturnMass = (0.5 * remeltDecay) * crustMass;
+            const float newCrustMass = max(0.0, crustMass - requestedReturnMass);
+            const float returnedMass = max(0.0, crustMass - newCrustMass);
             const float returnedFelsicMass = returnedMass * felsicFrac;
-            crustMass -= returnedMass;
+            crustMass = newCrustMass;
             mantleSourceMassDelta += returnedMass;
             mantleFelsicMassDelta += returnedFelsicMass;
             crustAge *= (1.0 - remeltDecay);
@@ -621,9 +641,13 @@ void advanceCrustalDifferentiationAndIsostasyGpu(
             const float availableMantleUltramaficMass = max(0.0, availableMantleMass - availableMantleFelsicMass);
             const float mantleFelsicFrac =
                 (availableMantleMass > 1.0e-6) ? (availableMantleFelsicMass / availableMantleMass) : 0.0;
+            // Shaw (1970) Eq. (11) equilibrium batch melting: C_liquid = C_source / (F + D * (1 - F)),
+            // where F is the local thermodynamic batch partial-melt fraction of upper-mantle peridotite
+            // (Katz et al. 2003; McKenzie & Bickle 1988), independent of C_source and step size dt.
+            const float batchMeltFraction = computeMantleBatchMeltFractionGpu(upperMantleTemp);
             const float extractFelsicTarget = (mantleFelsicFrac > 0.0)
                 ? clamp(
-                      mantleFelsicFrac / (mantleFelsicFrac + felsicPartitionD * (1.0 - mantleFelsicFrac)),
+                      mantleFelsicFrac / (batchMeltFraction + felsicPartitionD * (1.0 - batchMeltFraction)),
                       0.0,
                       1.0
                   )
@@ -650,12 +674,32 @@ void advanceCrustalDifferentiationAndIsostasyGpu(
                 if (extractedMass > 0.0) {
                     const float oldCrustMass = crustMass;
                     const float newCrustMass = oldCrustMass + extractedMass;
-                    felsicFrac = clamp((oldCrustMass * felsicFrac + extractedFelsicMass) / newCrustMass, 0.0, 1.0);
-                    const float survivingFrac = oldCrustMass / newCrustMass;
-                    crustAge = (crustAge + deltaSeconds) * survivingFrac;
-                    crustMass = newCrustMass;
-                    mantleSourceMassDelta -= extractedMass;
-                    mantleFelsicMassDelta -= extractedFelsicMass;
+                    const float actualAddedMass = max(0.0, newCrustMass - oldCrustMass);
+                    if (actualAddedMass > 0.0) {
+                        const float scaledFelsicMass = extractedFelsicMass * (actualAddedMass / extractedMass);
+                        const float actualMinFelsic = max(0.0, actualAddedMass - availableMantleUltramaficMass);
+                        const float actualMaxFelsic = min(actualAddedMass, availableMantleFelsicMass);
+                        const float targetAddedFelsic = clamp(scaledFelsicMass, actualMinFelsic, actualMaxFelsic);
+                        const float newFelsicFrac = clamp(
+                            felsicFrac + (targetAddedFelsic - actualAddedMass * felsicFrac) / newCrustMass,
+                            0.0,
+                            1.0
+                        );
+                        // Exact cancellation-free FP32 crust felsic delta matching (newCrustMass, newFelsicFrac).
+                        const float recordedFelsicDelta = clamp(
+                            actualAddedMass * felsicFrac + newCrustMass * (newFelsicFrac - felsicFrac),
+                            actualMinFelsic,
+                            actualMaxFelsic
+                        );
+                        const float survivingFrac = oldCrustMass / newCrustMass;
+                        crustAge = (crustAge + deltaSeconds) * survivingFrac;
+                        crustMass = newCrustMass;
+                        felsicFrac = newFelsicFrac;
+                        mantleSourceMassDelta -= actualAddedMass;
+                        mantleFelsicMassDelta -= recordedFelsicDelta;
+                    } else if (isRheologicallyLocked) {
+                        crustAge += deltaSeconds;
+                    }
                 } else if (isRheologicallyLocked) {
                     crustAge += deltaSeconds;
                 }
@@ -682,10 +726,16 @@ void advanceCrustalDifferentiationAndIsostasyGpu(
                 const float conservedFelsicMass = crustMass * felsicFrac;
                 const float reworkedCrustMass = conservedFelsicMass / updatedFelsic;
                 const float delaminatedMass = max(0.0, crustMass - reworkedCrustMass);
-                crustMass = reworkedCrustMass;
-                mantleSourceMassDelta += delaminatedMass;
-                cumulativeDelaminated += delaminatedMass;
-                felsicFrac = updatedFelsic;
+                if (delaminatedMass > 0.0 && reworkedCrustMass > 0.0) {
+                    const float quantizedFelsic = clamp(conservedFelsicMass / reworkedCrustMass, felsicFrac, 0.85);
+                    const float felsicResidual =
+                        reworkedCrustMass * (quantizedFelsic - felsicFrac) - delaminatedMass * felsicFrac;
+                    crustMass = reworkedCrustMass;
+                    mantleSourceMassDelta += delaminatedMass;
+                    cumulativeDelaminated += delaminatedMass;
+                    mantleFelsicMassDelta -= felsicResidual;
+                    felsicFrac = quantizedFelsic;
+                }
             }
         }
     }
