@@ -131,6 +131,8 @@ bool verifyHudPreservesReanchoredCollisionProbe(const render::device::GraphicsDe
 bool verifyPlayerLocomotionAndCollision110(
     const render::device::GraphicsDevice& graphicsDevice
 );
+bool verifyFlyFootSupportRate228(const render::device::GraphicsDevice& graphicsDevice);
+
 bool verifyPlayerSupportBySurfaceMaterial(const render::device::GraphicsDevice& graphicsDevice);
 bool verifySurfaceProbeColumnMeasurements(const render::device::GraphicsDevice& graphicsDevice);
 

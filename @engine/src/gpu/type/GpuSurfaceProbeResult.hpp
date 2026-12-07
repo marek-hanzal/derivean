@@ -63,7 +63,8 @@ struct GpuSurfaceProbeResult {
     float patchCenterNorthMeters = 0.0f;
     float patchValidFlag = 0.0f;
 
-    // Live free-surface vertical rate dh/dt [m/s], foot temperature [K], and center surface height [m] (#127).
+    // The free-surface rate belongs to playerFootSurfaceHeightMeters. Temperature and center height
+    // are sampled at the middle of the footprint.
     float footSurfaceRateMetersPerSecond = 0.0f;
     float footTemperatureKelvin = 2250.0f;
     float footCenterSurfaceHeightMeters = 0.0f;

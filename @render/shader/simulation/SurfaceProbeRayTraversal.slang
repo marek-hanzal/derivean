@@ -1,5 +1,5 @@
 // Nested-grid ray traversal and continuous height intersection form one first-hit query. The entry
-// and exit of each grid cell also bound its height patches and determine hit ownership (360 lines).
+// and exit of each grid cell also bound its height patches and determine hit ownership (361 lines).
 struct SurfaceProbeRayHit {
     float distanceMeters;
     float rawElevationOffsetMeters;
@@ -29,7 +29,7 @@ float probeBoundaryDistance(float origin, float direction, float coordinate, flo
 
 float probePatchClearance(float3 point, float4 cornerHeightsMeters, float2 fraction, float planetRadiusMeters) {
     return point.z + computeCurvatureDropMeters(point.x, point.y, planetRadiusMeters) -
-        evaluateSurfaceHeightPatch(cornerHeightsMeters, fraction);
+        interpolateSurfaceProbePatch(cornerHeightsMeters, fraction);
 }
 
 bool intersectProbeHeightPatch(
@@ -105,7 +105,8 @@ bool traceProbeCell(
 ) {
     hit = (SurfaceProbeRayHit)0;
     SurfaceCellState cellState;
-    const float cellElevationMeters = evaluateCellRawElevationOffset(domainIndex, cell.x, cell.y, cellState);
+    const float2 cellDynamics = evaluateCellRawSurfaceDynamics(domainIndex, cell.x, cell.y, cellState);
+    const float cellElevationMeters = cellDynamics.x;
     const float3 startPoint = rayOrigin + rayDirection * cellDistances.x;
     const float3 endPoint = rayOrigin + rayDirection * cellDistances.y;
     const float2 horizontalChange = endPoint.xy - startPoint.xy;
@@ -146,7 +147,7 @@ bool traceProbeCell(
         const float2 startCoordinate = computeSurfaceCellCoordinate(domainIndex, intervalStart.xy);
         const float2 endCoordinate = computeSurfaceCellCoordinate(domainIndex, intervalEnd.xy);
         const SurfaceHeightPatch patch = readSurfaceHeightPatch(
-            domainIndex, 0.5 * (startCoordinate + endCoordinate), cellElevationMeters
+            domainIndex, 0.5 * (startCoordinate + endCoordinate), cellDynamics
         );
         const float2 startFraction = computeSurfaceHeightPatchFraction(patch, startCoordinate);
         const float2 endFraction = computeSurfaceHeightPatchFraction(patch, endCoordinate);
@@ -156,7 +157,7 @@ bool traceProbeCell(
             )) {
             hit.distanceMeters = lerp(startDistance, endDistance, hitFraction);
             const float2 hitPatchFraction = lerp(startFraction, endFraction, hitFraction);
-            hit.rawElevationOffsetMeters = evaluateSurfaceHeightPatch(patch.cornerHeightsMeters, hitPatchFraction);
+            hit.rawElevationOffsetMeters = interpolateSurfaceProbePatch(patch.cornerHeightsMeters, hitPatchFraction);
             hit.domainIndex = domainIndex;
             hit.cellState = sampleProbeCrosshairColumn(domainIndex, patch, hitPatchFraction, cellState);
             return true;
@@ -235,7 +236,7 @@ bool traceVerticalSurfaceProbe(float3 rayOrigin, float directionUp, float maximu
     SurfaceCellState cellState;
     float2 hitPatchFraction;
     const SurfaceHeightPatch patch = readSurfaceHeightPatchAtPoint(rayOrigin.xy, cellState, domainIndex, hitPatchFraction);
-    const float rawHeightMeters = evaluateSurfaceHeightPatch(patch.cornerHeightsMeters, hitPatchFraction);
+    const float rawHeightMeters = interpolateSurfaceProbePatch(patch.cornerHeightsMeters, hitPatchFraction);
     const float heightMeters = rawHeightMeters -
         computeCurvatureDropMeters(rayOrigin.x, rayOrigin.y, uniforms.rayOriginMeters.w);
     const float minimumDistance = 0.05;

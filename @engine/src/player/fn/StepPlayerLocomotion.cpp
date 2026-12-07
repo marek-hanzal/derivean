@@ -1,4 +1,4 @@
-// Player movement controller (1181 lines). Walking, swimming, flying and teleporting share the
+// Player movement controller (1184 lines). Walking, swimming, flying and teleporting share the
 // surface probe, locomotion state and anchor-relative camera position.
 #include "player/fn/StepPlayerLocomotion.hpp"
 
@@ -635,6 +635,9 @@ void stepPlayerLocomotion(
     const float waveRiseLeadMeters = computeWaveRiseLatencyLeadMeters(probe);
 
     if (!cam.isWalkModeEnabled) {
+        const float predictedFootSurfaceHeightMeters = std::isfinite(probe.playerFootSurfaceHeightMeters)
+            ? probe.playerFootSurfaceHeightMeters + waveRiseLeadMeters
+            : groundY;
         // Original DeRivean 3D flight with swept solid-cliff collision & swept wave-crest clearance (#110, #127).
         loco.verticalVelocityMetersPerSecond = 0.0f;
         loco.isGrounded = false;
@@ -734,12 +737,12 @@ void stepPlayerLocomotion(
                 flyCliffThresholdY
             );
 
-            float localFloorY = groundY + waveRiseLeadMeters;
+            float localFloorY = predictedFootSurfaceHeightMeters;
             if (finalSolid.hasSample && finalSolid.maxHeightMeters <= flyCliffThresholdY) {
                 localFloorY = std::max(localFloorY, finalSolid.maxHeightMeters);
             }
             if (sweptWaveSurface.hasSample) {
-                localFloorY = std::max(localFloorY, sweptWaveSurface.maxHeightMeters + waveRiseLeadMeters);
+                localFloorY = std::max(localFloorY, sweptWaveSurface.maxHeightMeters);
             }
             const float minimumFlyFeetY = localFloorY + kFlyFloorClearanceMeters;
             if (feetY + deltaUp < minimumFlyFeetY) {
@@ -758,7 +761,7 @@ void stepPlayerLocomotion(
             const CapsuleHeightSample hoverSurface = sampleCapsuleSurfacePatch(
                 probe, startEast, startNorth, kPlayerCapsuleRadiusMeters
             );
-            float hoverFloorY = groundY + waveRiseLeadMeters;
+            float hoverFloorY = predictedFootSurfaceHeightMeters;
             if (hoverSurface.hasSample) {
                 const float hoverCliffThresholdY = feetY + kFlyCliffThresholdAboveFeetMeters;
                 bool useHoverSurfaceHeight = (hoverSurface.maxHeightMeters <= hoverCliffThresholdY);
@@ -771,7 +774,7 @@ void stepPlayerLocomotion(
                         (hoverSurface.maxHeightMeters > hoverSolidHeight + kLiquidSurfaceSeparationThresholdMeters);
                 }
                 if (useHoverSurfaceHeight) {
-                    hoverFloorY = std::max(hoverFloorY, hoverSurface.maxHeightMeters + waveRiseLeadMeters);
+                    hoverFloorY = std::max(hoverFloorY, hoverSurface.maxHeightMeters);
                 }
             }
             if (feetY < hoverFloorY + kFlyFloorClearanceMeters) {

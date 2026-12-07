@@ -1,4 +1,4 @@
-// Cohesive native GPU test runner and benchmark harness with --fast, --only <suite> filter, and per-suite timings (481 lines).
+// Cohesive native GPU test runner and benchmark harness with --fast, --only <suite> filter, and per-suite timings (487 lines).
 #include "FlatMapProjectionContractTests.hpp"
 #include "GpuContractTests.hpp"
 #include "ProductionPassPlanContractTests.hpp"
@@ -90,6 +90,8 @@ int main(int argumentCount, char** argumentValues) {
             ok = application::test::verifySurfaceSeamsMaterialIdentityAndBoundary88To90(graphicsDevice);
         } else if (std::strcmp(suiteName, "anchor") == 0) {
             ok = application::test::verifyReplayAnchorAndPostJumpSync81And87(graphicsDevice);
+        } else if (std::strcmp(suiteName, "fly-support") == 0) {
+            ok = application::test::verifyFlyFootSupportRate228(graphicsDevice);
         } else if (std::strcmp(suiteName, "player") == 0) {
             ok = application::test::verifyPlayerLocomotionAndCollision110(graphicsDevice);
         } else if (std::strcmp(suiteName, "probe-column") == 0) {
@@ -366,6 +368,9 @@ int main(int argumentCount, char** argumentValues) {
     const bool crustAgeVerified = runTimedSuite("crustAge167", [&]() {
         return application::test::verifyCrustAgePrecision(graphicsDevice);
     });
+    const bool flyFootSupportVerified = runTimedSuite("flyFootSupport228", [&]() {
+        return application::test::verifyFlyFootSupportRate228(graphicsDevice);
+    });
     const bool playerLocomotionVerified = runTimedSuite("playerLocomotion110", [&]() {
         return application::test::verifyPlayerLocomotionAndCollision110(graphicsDevice);
     });
@@ -427,6 +432,7 @@ int main(int argumentCount, char** argumentValues) {
         interiorThermalVerified &&
         liveTemperatureRateVerified &&
         crustAgeVerified &&
+        flyFootSupportVerified &&
         playerLocomotionVerified &&
         lightingAndShadowsVerified &&
         skyAndSunVerified &&
