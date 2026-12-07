@@ -81,7 +81,6 @@ struct GpuSimulationResources {
     std::uint64_t publishedProbeSequence = 0ULL;
     std::uint32_t lastDispatchedProbeSlot = 0U;
     bool lastDispatchedIncludedProbe = false;
-    bool snapCameraToNextOriginProbe = false; // Snaps arrival camera Y onto authoritative GPU probe once multi-frame replay ends (#112)
     SDL_GPUFence* pendingPlanetReadbackFence = nullptr;
     double pendingPlanetReadbackElapsedSeconds = 0.0;
     std::uint64_t pendingPlanetReadbackStepCount = 0ULL;

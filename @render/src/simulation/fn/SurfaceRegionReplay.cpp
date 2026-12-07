@@ -2,8 +2,6 @@
 
 #include "gpu/fn/BuildGpuInitialBuffers.hpp"
 #include "gpu/fn/BuildSurfaceCrustReliefParams.hpp"
-#include "material/fn/PhaseEquilibrium.hpp"
-#include "planet/fn/InspectPlanetState.hpp"
 #include "simulation/fn/GpuTransferOperations.hpp"
 #include "simulation/fn/SurfaceComputeDispatch.hpp"
 
@@ -11,60 +9,34 @@
 
 namespace derivean::render::simulation {
 
-namespace {
-
-void publishProvisionalReplayArrivalHeight(
+bool completePendingArrivalProbeIfReady(
     GpuSimulationResources& resources,
+    SurfaceRegionPersistenceState& persistence,
     engine::world::SimulationWorldState& worldState
 ) noexcept {
-    // Provisional height for the single frame between multi-frame replay completion on an open command buffer
-    // and the authoritative SurfaceProbe readback encoded on that exact same command buffer (#112).
-    const auto arrivalSample = derivean::simulation::planet::samplePlanetContinuousAtDirection(
-        worldState.planetGrid,
-        worldState.planetConfiguration,
-        worldState.currentPlanetState,
-        worldState.surfaceAnchor.anchorDirection
-    );
-    const auto arrivalEq = derivean::simulation::material::equilibratePhaseFromEnthalpy(
-        arrivalSample.specificEnthalpyEquivalentKelvin,
-        worldState.currentPlanetState.primaryFluidMaterial
-    );
-    const bool differentiationActive =
-        worldState.planetConfiguration.interiorConfiguration.enableInteriorGeothermalHeat &&
-        worldState.planetConfiguration.interiorConfiguration.enableDifferentiationAndIsostasy;
-    const double crustMaturityScale =
-        differentiationActive ? std::clamp(arrivalSample.chemicalCrustThicknessMeters / 200.0, 0.0, 1.0) : 0.0;
-    const double solidScale =
-        (1.0 - derivean::simulation::material::computeMobileLiquidFraction(arrivalEq.solidFraction)) *
-        crustMaturityScale;
-    const auto reliefParams =
-        engine::gpu::buildSurfaceCrustReliefParams(worldState.planetConfiguration, worldState.surfaceAnchor);
-    const double reliefM = (solidScale > 0.0)
-        ? (solidScale * engine::gpu::evaluateSurfaceCrustReliefMeters(
-              reliefParams, 0.0, 0.0, worldState.planetConfiguration.planetRadiusMeters
-          ))
-        : 0.0;
-    const float footH = static_cast<float>(arrivalSample.surfaceElevationOffsetMeters + reliefM);
-    resources.latestProbeResult = engine::gpu::GpuSurfaceProbeResult{};
-    resources.latestProbeResult.probeAnchorGeneration = worldState.surfaceAnchorGeneration;
-    resources.latestProbeResult.playerFootSurfaceHeightMeters = footH;
-    resources.latestProbeResult.footEastSurfaceHeightMeters = footH;
-    resources.latestProbeResult.footWestSurfaceHeightMeters = footH;
-    resources.latestProbeResult.footNorthSurfaceHeightMeters = footH;
-    resources.latestProbeResult.footSouthSurfaceHeightMeters = footH;
-    resources.latestProbeResult.footSolidFraction = static_cast<float>(arrivalEq.solidFraction);
-    resources.publishedProbeSequence = resources.nextProbeSequence++;
-    resources.snapCameraToNextOriginProbe = true;
-    worldState.latestSurfaceProbeResult = resources.latestProbeResult;
-    worldState.cameraState.surfacePitchRadians = -0.14f;
-    worldState.cameraState.surfacePositionMeters = glm::vec3{
-        0.0f, footH + worldState.cameraState.eyeHeightAboveSurfaceMeters, 0.0f
-    };
-    worldState.playerLocomotion.verticalVelocityMetersPerSecond = 0.0f;
-    worldState.playerLocomotion.isGrounded = true;
+    auto& replay = persistence.replayState;
+    if (!replay.isActive || !replay.awaitingArrivalProbe) {
+        return false;
+    }
+    const std::uint64_t totalEvents = static_cast<std::uint64_t>(persistence.committedSimulationEvents.size());
+    const bool allEventsReplayed = replay.replayEventCursor >= totalEvents;
+    const bool allDueShiftsReplayed =
+        replay.shiftHistoryCursor >= replay.replayShifts.size() ||
+        replay.replayShifts[replay.shiftHistoryCursor].eventIndex > totalEvents;
+    if (!allEventsReplayed || !allDueShiftsReplayed) {
+        replay.awaitingArrivalProbe = false;
+        return false;
+    }
+    if (!publishAuthoritativeGpuOriginFootProbe(resources, worldState, true)) {
+        return false;
+    }
+    replay.isActive = false;
+    replay.awaitingArrivalProbe = false;
+    worldState.pendingSurfaceTransition.isReplayInProgress = false;
+    worldState.pendingSurfaceTransition.replayProgressFraction = 1.0;
+    worldState.activeViewMode = engine::camera::ViewMode::SurfaceVoxels;
+    return true;
 }
-
-} // namespace
 
 void advanceReplayBudgetOnCommandBuffer(
     SDL_GPUCommandBuffer* commandBuffer,
@@ -199,11 +171,12 @@ void advanceReplayBudgetOnCommandBuffer(
         replay.replayShifts[replay.shiftHistoryCursor].eventIndex > totalEvents;
 
     if (allEventsReplayed && allDueShiftsReplayed) {
-        replay.isActive = false;
-        worldState.pendingSurfaceTransition.isReplayInProgress = false;
-        worldState.pendingSurfaceTransition.replayProgressFraction = 1.0;
-        publishProvisionalReplayArrivalHeight(resources, worldState);
-        worldState.activeViewMode = engine::camera::ViewMode::SurfaceVoxels;
+        // Never publish a CPU height estimate on an open command buffer (#112): keep OrbitalGlobe active
+        // until the final replay command buffer is submitted and the authoritative GPU SurfaceProbe completes.
+        replay.awaitingArrivalProbe = true;
+        worldState.pendingSurfaceTransition.isReplayInProgress = true;
+        worldState.pendingSurfaceTransition.replayProgressFraction = 0.99;
+        worldState.activeViewMode = engine::camera::ViewMode::OrbitalGlobe;
     } else {
         const std::uint64_t totalEventWork =
             (totalEvents > replay.replayStartEventIndex) ? (totalEvents - replay.replayStartEventIndex) : 0ULL;
@@ -241,14 +214,27 @@ void queueOrCompleteSurfaceReplay(
         if (applyDepartureLedger) {
             uploadSurfaceBoundaryLedgerBlocking(resources, persistence.activeRegionHistory.departureBoundaryLedger);
         }
-        worldState.pendingSurfaceTransition.isReplayInProgress = false;
-        worldState.pendingSurfaceTransition.replayProgressFraction = 1.0;
-        publishAuthoritativeGpuOriginFootProbe(resources, worldState, true);
-        worldState.activeViewMode = engine::camera::ViewMode::SurfaceVoxels;
+        if (publishAuthoritativeGpuOriginFootProbe(resources, worldState, true)) {
+            worldState.pendingSurfaceTransition.isReplayInProgress = false;
+            worldState.pendingSurfaceTransition.replayProgressFraction = 1.0;
+            worldState.activeViewMode = engine::camera::ViewMode::SurfaceVoxels;
+        } else {
+            persistence.replayState.isActive = true;
+            persistence.replayState.awaitingArrivalProbe = true;
+            persistence.replayState.replayEventCursor = executedStepCount;
+            persistence.replayState.replayStartEventIndex = executedStepCount;
+            persistence.replayState.shiftHistoryCursor = 0U;
+            persistence.replayState.replayAnchor = initialReplayAnchor;
+            persistence.replayState.replayShifts.clear();
+            worldState.pendingSurfaceTransition.isReplayInProgress = true;
+            worldState.pendingSurfaceTransition.replayProgressFraction = 0.99;
+            worldState.activeViewMode = engine::camera::ViewMode::OrbitalGlobe;
+        }
         return;
     }
 
     persistence.replayState.isActive = true;
+    persistence.replayState.awaitingArrivalProbe = false;
     persistence.replayState.replayEventCursor = replayStartEvent;
     persistence.replayState.replayStartEventIndex = replayStartEvent;
     persistence.replayState.shiftHistoryCursor = 0U;
@@ -281,7 +267,7 @@ void queueOrCompleteSurfaceReplay(
             SDL_WaitForGPUFences(resources.gpuDevice, true, &fence, 1U);
             SDL_ReleaseGPUFence(resources.gpuDevice, fence);
         }
-        publishAuthoritativeGpuOriginFootProbe(resources, worldState, true);
+        completePendingArrivalProbeIfReady(resources, persistence, worldState);
     }
 }
 

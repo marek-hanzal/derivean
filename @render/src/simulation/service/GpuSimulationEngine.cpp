@@ -184,18 +184,6 @@ bool harvestCompletedProbeSlots(
             resources.latestProbeResult.domain3RemainderNorthMeters = meta.domain3RemainderNorthMeters;
             resources.publishedProbeSequence = maxRetiredSequence;
             worldState.latestSurfaceProbeResult = resources.latestProbeResult;
-            if (resources.snapCameraToNextOriginProbe) {
-                worldState.cameraState.surfacePitchRadians = -0.14f;
-                worldState.cameraState.surfacePositionMeters = glm::vec3{
-                    0.0f,
-                    resources.latestProbeResult.playerFootSurfaceHeightMeters +
-                        worldState.cameraState.eyeHeightAboveSurfaceMeters,
-                    0.0f,
-                };
-                worldState.playerLocomotion.verticalVelocityMetersPerSecond = 0.0f;
-                worldState.playerLocomotion.isGrounded = true;
-                resources.snapCameraToNextOriginProbe = false;
-            }
             published = true;
         }
     } else if (maxRetiredSequence > resources.publishedProbeSequence) {
@@ -500,6 +488,8 @@ void GpuSimulationEngine::dispatchFrameSimulation(
             resources_.domainShiftRemainderNorthMeters
         );
     }
+
+    completePendingArrivalProbeIfReady(resources_, persistence_, worldState);
 
     bool forcePlanetDiagnosticsReadback = requestPlanetDiagnosticsReadback;
     if (worldState.pendingRadiativeTimeJumpSeconds > 0.0) {

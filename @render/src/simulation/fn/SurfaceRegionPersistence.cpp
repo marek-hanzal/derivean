@@ -514,6 +514,7 @@ void preparePendingSurfaceTransition(
     }
 
     if (!worldState.pendingSurfaceTransition.pendingRegionSwitch) {
+        completePendingArrivalProbeIfReady(resources, persistence, worldState);
         return;
     }
 
@@ -802,10 +803,21 @@ void preparePendingSurfaceTransition(
         compactActiveRegionShiftHistoryIfFullyEvicted(persistence);
         upsertVisitedRegionHistory(persistence, persistence.activeRegionHistory, planetRadius);
 
-        worldState.pendingSurfaceTransition.isReplayInProgress = false;
-        worldState.pendingSurfaceTransition.replayProgressFraction = 1.0;
-        publishAuthoritativeGpuOriginFootProbe(resources, worldState, true);
-        worldState.activeViewMode = engine::camera::ViewMode::SurfaceVoxels;
+        if (publishAuthoritativeGpuOriginFootProbe(resources, worldState, true)) {
+            worldState.pendingSurfaceTransition.isReplayInProgress = false;
+            worldState.pendingSurfaceTransition.replayProgressFraction = 1.0;
+            worldState.activeViewMode = engine::camera::ViewMode::SurfaceVoxels;
+        } else {
+            persistence.replayState = PendingSurfaceReplayState{};
+            persistence.replayState.isActive = true;
+            persistence.replayState.awaitingArrivalProbe = true;
+            persistence.replayState.replayEventCursor = executedStepCount;
+            persistence.replayState.replayStartEventIndex = executedStepCount;
+            persistence.replayState.replayAnchor = transition.targetAnchor;
+            worldState.pendingSurfaceTransition.isReplayInProgress = true;
+            worldState.pendingSurfaceTransition.replayProgressFraction = 0.99;
+            worldState.activeViewMode = engine::camera::ViewMode::OrbitalGlobe;
+        }
         return;
     }
 
@@ -879,10 +891,20 @@ void preparePendingSurfaceTransition(
 
     persistence.activeSurfaceBufferMacroEpoch = worldState.orbitalMacroEpoch;
     worldState.activeSurfaceBufferMacroEpoch = worldState.orbitalMacroEpoch;
-    worldState.pendingSurfaceTransition.isReplayInProgress = false;
-    worldState.pendingSurfaceTransition.replayProgressFraction = 1.0;
-    publishAuthoritativeGpuOriginFootProbe(resources, worldState, true);
-    worldState.activeViewMode = engine::camera::ViewMode::SurfaceVoxels;
+    if (publishAuthoritativeGpuOriginFootProbe(resources, worldState, true)) {
+        worldState.pendingSurfaceTransition.isReplayInProgress = false;
+        worldState.pendingSurfaceTransition.replayProgressFraction = 1.0;
+        worldState.activeViewMode = engine::camera::ViewMode::SurfaceVoxels;
+    } else {
+        persistence.replayState.isActive = true;
+        persistence.replayState.awaitingArrivalProbe = true;
+        persistence.replayState.replayEventCursor = executedStepCount;
+        persistence.replayState.replayStartEventIndex = executedStepCount;
+        persistence.replayState.replayAnchor = transition.targetAnchor;
+        worldState.pendingSurfaceTransition.isReplayInProgress = true;
+        worldState.pendingSurfaceTransition.replayProgressFraction = 0.99;
+        worldState.activeViewMode = engine::camera::ViewMode::OrbitalGlobe;
+    }
 }
 
 } // namespace derivean::render::simulation

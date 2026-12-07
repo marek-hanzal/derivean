@@ -747,33 +747,100 @@ bool publishAuthoritativeGpuOriginFootProbe(
     engine::world::SimulationWorldState& worldState,
     bool resetCameraHorizontalAndPitch
 ) noexcept {
-    float footHeightMeters = 0.0f;
-    float footSolidFraction = 0.0f;
-    if (!sampleAuthoritativeGpuOriginSurfaceFoot(
-            resources,
-            worldState.planetConfiguration.referenceFluidDepthMeters,
-            footHeightMeters,
-            footSolidFraction
-        )) {
+    const std::uint32_t probeSlot = resources.nextProbeBufferIndex;
+    if (resources.gpuDevice == nullptr ||
+        resources.surfaceProbePipeline == nullptr ||
+        resources.probeOutputBuffer == nullptr ||
+        resources.probeDownloadBuffers[probeSlot] == nullptr ||
+        resources.surfaceCellStateBuffers[resources.activeSurfaceBufferIndex] == nullptr ||
+        resources.planetCellStateBuffers[resources.activePlanetBufferIndex] == nullptr ||
+        resources.probeHorizonSeamPatchBuffer == nullptr) {
         return false;
     }
-    resources.latestProbeResult = engine::gpu::GpuSurfaceProbeResult{};
-    resources.latestProbeResult.probeAnchorGeneration = worldState.surfaceAnchorGeneration;
-    resources.latestProbeResult.playerFootSurfaceHeightMeters = footHeightMeters;
-    resources.latestProbeResult.footEastSurfaceHeightMeters = footHeightMeters;
-    resources.latestProbeResult.footWestSurfaceHeightMeters = footHeightMeters;
-    resources.latestProbeResult.footNorthSurfaceHeightMeters = footHeightMeters;
-    resources.latestProbeResult.footSouthSurfaceHeightMeters = footHeightMeters;
-    resources.latestProbeResult.footSolidFraction = footSolidFraction;
-    resources.latestProbeResult.domain3RemainderEastMeters =
-        static_cast<float>(resources.domainShiftRemainderEastMeters[3U]);
-    resources.latestProbeResult.domain3RemainderNorthMeters =
-        static_cast<float>(resources.domainShiftRemainderNorthMeters[3U]);
+
+    if (resources.probeFences[probeSlot] != nullptr) {
+        SDL_GPUFence* pendingFence = resources.probeFences[probeSlot];
+        SDL_WaitForGPUFences(resources.gpuDevice, true, &pendingFence, 1U);
+        resources.probeFences[probeSlot] = nullptr;
+        resources.probeSequences[probeSlot] = 0ULL;
+        if (pendingFence != resources.pendingPlanetReadbackFence &&
+            !isFenceReferencedByProbeRing(resources, pendingFence)) {
+            SDL_ReleaseGPUFence(resources.gpuDevice, pendingFence);
+        }
+    }
+
+    const float savedCameraPositionX = worldState.cameraState.surfacePositionMeters.x;
+    const float savedCameraPositionZ = worldState.cameraState.surfacePositionMeters.z;
+    const float probeEastMeters = resetCameraHorizontalAndPitch ? 0.0f : savedCameraPositionX;
+    const float probeNorthMeters = resetCameraHorizontalAndPitch ? 0.0f : -savedCameraPositionZ;
+    if (resetCameraHorizontalAndPitch) {
+        worldState.cameraState.surfacePositionMeters.x = 0.0f;
+        worldState.cameraState.surfacePositionMeters.z = 0.0f;
+    }
+
+    SDL_GPUCommandBuffer* commandBuffer = SDL_AcquireGPUCommandBuffer(resources.gpuDevice);
+    if (commandBuffer == nullptr) {
+        worldState.cameraState.surfacePositionMeters.x = savedCameraPositionX;
+        worldState.cameraState.surfacePositionMeters.z = savedCameraPositionZ;
+        return false;
+    }
+
+    dispatchSurfaceRaymarchProbe(
+        commandBuffer,
+        resources,
+        worldState,
+        glm::vec3{probeEastMeters, 1000.0f, -probeNorthMeters},
+        glm::vec3{0.0f, -1.0f, 0.0f}
+    );
+
+    SDL_GPUCopyPass* copyPass = SDL_BeginGPUCopyPass(commandBuffer);
+    if (copyPass == nullptr) {
+        SDL_CancelGPUCommandBuffer(commandBuffer);
+        worldState.cameraState.surfacePositionMeters.x = savedCameraPositionX;
+        worldState.cameraState.surfacePositionMeters.z = savedCameraPositionZ;
+        return false;
+    }
+    SDL_GPUBufferRegion probeSource{
+        resources.probeOutputBuffer,
+        0U,
+        static_cast<std::uint32_t>(engine::gpu::kGpuSurfaceProbeGpuByteSize)
+    };
+    SDL_GPUTransferBufferLocation probeDestination{resources.probeDownloadBuffers[probeSlot], 0U};
+    SDL_DownloadFromGPUBuffer(copyPass, &probeSource, &probeDestination);
+    SDL_EndGPUCopyPass(copyPass);
+
+    SDL_GPUFence* fence = SDL_SubmitGPUCommandBufferAndAcquireFence(commandBuffer);
+    if (fence == nullptr) {
+        worldState.cameraState.surfacePositionMeters.x = savedCameraPositionX;
+        worldState.cameraState.surfacePositionMeters.z = savedCameraPositionZ;
+        return false;
+    }
+    SDL_WaitForGPUFences(resources.gpuDevice, true, &fence, 1U);
+    SDL_ReleaseGPUFence(resources.gpuDevice, fence);
+
+    void* mappedProbe = SDL_MapGPUTransferBuffer(resources.gpuDevice, resources.probeDownloadBuffers[probeSlot], false);
+    if (mappedProbe == nullptr) {
+        worldState.cameraState.surfacePositionMeters.x = savedCameraPositionX;
+        worldState.cameraState.surfacePositionMeters.z = savedCameraPositionZ;
+        return false;
+    }
+    engine::gpu::GpuSurfaceProbeResult probeResult{};
+    std::memcpy(&probeResult, mappedProbe, engine::gpu::kGpuSurfaceProbeGpuByteSize);
+    SDL_UnmapGPUTransferBuffer(resources.gpuDevice, resources.probeDownloadBuffers[probeSlot]);
+
+    probeResult.hasRayMetadata = false;
+    probeResult.probeAnchorGeneration = worldState.surfaceAnchorGeneration;
+    probeResult.domain3RemainderEastMeters = static_cast<float>(resources.domainShiftRemainderEastMeters[3U]);
+    probeResult.domain3RemainderNorthMeters = static_cast<float>(resources.domainShiftRemainderNorthMeters[3U]);
+
+    resources.latestProbeResult = probeResult;
     resources.publishedProbeSequence = resources.nextProbeSequence++;
-    resources.snapCameraToNextOriginProbe = false;
+    resources.nextProbeBufferIndex =
+        static_cast<std::uint32_t>((probeSlot + 1U) % GpuSimulationResources::kProbeRingSlotCount);
     worldState.latestSurfaceProbeResult = resources.latestProbeResult;
 
-    const float targetEyeY = footHeightMeters + worldState.cameraState.eyeHeightAboveSurfaceMeters;
+    const float targetEyeY =
+        probeResult.playerFootSurfaceHeightMeters + worldState.cameraState.eyeHeightAboveSurfaceMeters;
     if (resetCameraHorizontalAndPitch) {
         worldState.cameraState.surfacePitchRadians = -0.14f;
         worldState.cameraState.surfacePositionMeters = glm::vec3{0.0f, targetEyeY, 0.0f};

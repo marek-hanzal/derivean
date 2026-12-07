@@ -81,7 +81,7 @@ bool verifyRedirectedReplayAndShiftedCouplingBudget72(const render::device::Grap
         }
 
         int guardFrames = 0;
-        while (detourEngine.isSurfaceTransitionInProgress() && guardFrames < 64) {
+        while (detourEngine.isSurfaceTransitionInProgress() && guardFrames < 80) {
             stepEngineDesktopOrder(graphicsDevice, detourEngine, detourWorld, 0.016);
             guardFrames += 1;
         }

@@ -76,8 +76,9 @@ bool dispatchSurfaceShift(
     const engine::gpu::GpuCrustReliefParams* crustReliefParams = nullptr
 ) noexcept;
 
-// Reads the authoritative 4-cell Domain 0 origin footprint (256 B) directly from the active GPU surface buffer
-// and publishes playerFootSurfaceHeightMeters, footSolidFraction, and grounded camera Y (#112).
+// Dispatches the authoritative GPU SurfaceProbe.comp shader at the player/origin footprint,
+// reads back the exact 8,304-byte GpuSurfaceProbeResult (nearest D0 voxel + capsule max + 32x32
+// fine/coarse collision patches), and publishes it together with the grounded camera elevation (#112).
 bool publishAuthoritativeGpuOriginFootProbe(
     GpuSimulationResources& resources,
     engine::world::SimulationWorldState& worldState,

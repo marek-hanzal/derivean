@@ -15,6 +15,7 @@ namespace derivean::render::simulation {
 struct PendingSurfaceReplayState {
     bool isActive = false;
     bool deferReplayWorkThisFrame = false; // Avoids stacking GPU replay steps onto a frame that already ran a blocking planet sync (#111)
+    bool awaitingArrivalProbe = false;     // Defers SurfaceVoxels switch until authoritative GPU SurfaceProbe completes (#112)
     std::uint64_t replayEventCursor = 0ULL;
     std::uint64_t replayStartEventIndex = 0ULL;
     std::size_t shiftHistoryCursor = 0U;

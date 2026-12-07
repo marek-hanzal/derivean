@@ -10,8 +10,16 @@
 
 namespace derivean::render::simulation {
 
+// Finalizes a completed multi-frame replay once its final GPU command buffer has been submitted by
+// running the authoritative GPU SurfaceProbe.comp shader and switching into SurfaceVoxels (#112).
+bool completePendingArrivalProbeIfReady(
+    GpuSimulationResources& resources,
+    SurfaceRegionPersistenceState& persistence,
+    engine::world::SimulationWorldState& worldState
+) noexcept;
+
 // Executes up to maxReplayEvents on commandBuffer without blocking fences, interleaving any
-// recorded shifts at their exact committed event indices, and publishes SurfaceVoxels when caught up.
+// recorded shifts at their exact committed event indices, and marks arrival probe pending when caught up.
 void advanceReplayBudgetOnCommandBuffer(
     SDL_GPUCommandBuffer* commandBuffer,
     GpuSimulationResources& resources,
