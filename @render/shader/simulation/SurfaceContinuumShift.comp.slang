@@ -1,6 +1,6 @@
 // Cohesive coordinate-preserving GPU surface domain shift with route-independent differential base-terrain
 // inheritance (#113), 48-bit conservative parent enthalpy handoff, exact GPU Delaunay patch, sphere-anchored
-// crust relief, and shift ledger (628 lines).
+// crust relief, and shift ledger (617 lines).
 #include "simulation/PhaseEquilibriumCommon.slang"
 #include "simulation/SurfaceDelaunayPatchCommon.slang"
 #include "simulation/SurfaceThermalDepth.slang"
@@ -221,19 +221,7 @@ void csMain(
                 float resolvedThermalColumnDepth = 0.0;
                 uint resolvedBaseMaterialForNearestParent = nearestParentMaterialIndex;
                 bool hasRouteIndependentChildBase = false;
-                SurfaceDelaunaySample childDelaunaySample;
-                childDelaunaySample.bedrockElevationMeters = 0.0;
-                childDelaunaySample.thermalColumnDepthMeters = 0.0;
-                childDelaunaySample.baseTheta = 0.0;
-                childDelaunaySample.residualTheta = 0.0;
-                childDelaunaySample.chemicalCrustMeters = 0.0;
-                childDelaunaySample.felsicFraction = 0.0;
-                childDelaunaySample.basaltSlot = -1.0;
-                childDelaunaySample.graniteSlot = -1.0;
-                childDelaunaySample.differentiationActive = false;
-                childDelaunaySample.matchedTriangleIndex = 0u;
-                childDelaunaySample.barycentricWeights = float3(0.0, 0.0, 0.0);
-                childDelaunaySample.queryDirectionInAnchor = float3(0.0, 0.0, 1.0);
+                uint childPlanetMaterialIndex = planetThermodynamicMaterialIndex;
 
                 if (patchTriangleCountForParent > 0u) {
                     // Full differential parent inheritance (#108, #113): subtract exact sphere-intrinsic base
@@ -250,32 +238,32 @@ void csMain(
 
                     const AuthoritativeBaseSurfaceSample childBase = evaluateAuthoritativeBaseSurfaceSampleCommon(
                         planetPatchTriangles, patchTriangleCountForParent, newEastMeters, newNorthMeters, planetRadius,
-                        planetThermodynamicMaterial, planetThermodynamicMaterialIndex, planetEffectiveFloor, planetMaximumEnthalpy, true,
+                        materialTable, planetThermodynamicMaterial, planetThermodynamicMaterialIndex, planetEffectiveFloor, planetMaximumEnthalpy, true,
                         uniforms.crustReliefWaveVectorAndPhase, uniforms.crustReliefAmplitudes03, uniforms.crustReliefAmplitudes47,
                         0xFFFFFFFFu
                     );
-                    childDelaunaySample = childBase.delaunaySample;
+                    childPlanetMaterialIndex = childBase.delaunaySample.selectedMaterialIndex;
                     const AuthoritativeBaseSurfaceSample parentBaseSouthWest = evaluateAuthoritativeBaseSurfaceSampleCommon(
                         planetPatchTriangles, patchTriangleCountForParent, parentNewEast0, parentNewNorth0, planetRadius,
-                        planetThermodynamicMaterial, planetThermodynamicMaterialIndex, planetEffectiveFloor, planetMaximumEnthalpy, true,
+                        materialTable, planetThermodynamicMaterial, planetThermodynamicMaterialIndex, planetEffectiveFloor, planetMaximumEnthalpy, true,
                         uniforms.crustReliefWaveVectorAndPhase, uniforms.crustReliefAmplitudes03, uniforms.crustReliefAmplitudes47,
                         childBase.matchedTriangleIndex
                     );
                     const AuthoritativeBaseSurfaceSample parentBaseSouthEast = evaluateAuthoritativeBaseSurfaceSampleCommon(
                         planetPatchTriangles, patchTriangleCountForParent, parentNewEast1, parentNewNorth0, planetRadius,
-                        planetThermodynamicMaterial, planetThermodynamicMaterialIndex, planetEffectiveFloor, planetMaximumEnthalpy, true,
+                        materialTable, planetThermodynamicMaterial, planetThermodynamicMaterialIndex, planetEffectiveFloor, planetMaximumEnthalpy, true,
                         uniforms.crustReliefWaveVectorAndPhase, uniforms.crustReliefAmplitudes03, uniforms.crustReliefAmplitudes47,
                         childBase.matchedTriangleIndex
                     );
                     const AuthoritativeBaseSurfaceSample parentBaseNorthWest = evaluateAuthoritativeBaseSurfaceSampleCommon(
                         planetPatchTriangles, patchTriangleCountForParent, parentNewEast0, parentNewNorth1, planetRadius,
-                        planetThermodynamicMaterial, planetThermodynamicMaterialIndex, planetEffectiveFloor, planetMaximumEnthalpy, true,
+                        materialTable, planetThermodynamicMaterial, planetThermodynamicMaterialIndex, planetEffectiveFloor, planetMaximumEnthalpy, true,
                         uniforms.crustReliefWaveVectorAndPhase, uniforms.crustReliefAmplitudes03, uniforms.crustReliefAmplitudes47,
                         childBase.matchedTriangleIndex
                     );
                     const AuthoritativeBaseSurfaceSample parentBaseNorthEast = evaluateAuthoritativeBaseSurfaceSampleCommon(
                         planetPatchTriangles, patchTriangleCountForParent, parentNewEast1, parentNewNorth1, planetRadius,
-                        planetThermodynamicMaterial, planetThermodynamicMaterialIndex, planetEffectiveFloor, planetMaximumEnthalpy, true,
+                        materialTable, planetThermodynamicMaterial, planetThermodynamicMaterialIndex, planetEffectiveFloor, planetMaximumEnthalpy, true,
                         uniforms.crustReliefWaveVectorAndPhase, uniforms.crustReliefAmplitudes03, uniforms.crustReliefAmplitudes47,
                         childBase.matchedTriangleIndex
                     );
@@ -440,8 +428,9 @@ void csMain(
                     if (parentHasCustomSolidMaterial && isRheologicallyLocked) {
                         equilibratedMaterialIndex = nearestParentMaterialIndex;
                     } else if (thermodynamicMaterialIndex == planetThermodynamicMaterialIndex) {
-                        equilibratedMaterialIndex = resolveDifferentiatedSolidSlotCommon(
-                            equilibratedMaterialIndex, isRheologicallyLocked, childDelaunaySample
+                        equilibratedMaterialIndex = resolvePlanetSurfaceMaterialIndex(
+                            childPlanetMaterialIndex, thermodynamicMaterialIndex, equilibratedMaterialIndex,
+                            isRheologicallyLocked, materialTable
                         );
                     } else {
                         equilibratedMaterialIndex = preserveDifferentiatedSolidMaterialIndex(
@@ -522,7 +511,7 @@ void csMain(
 
                 const AuthoritativeBaseSurfaceSample baseSample = evaluateAuthoritativeBaseSurfaceSampleCommon(
                     planetPatchTriangles, patchTriangleCount, newEastMeters, newNorthMeters, planetRadius,
-                    thermodynamicMaterial, thermodynamicMaterialIndex, effectiveFloorEnthalpy, maximumEnthalpy, true,
+                    materialTable, thermodynamicMaterial, thermodynamicMaterialIndex, effectiveFloorEnthalpy, maximumEnthalpy, true,
                     uniforms.crustReliefWaveVectorAndPhase, uniforms.crustReliefAmplitudes03, uniforms.crustReliefAmplitudes47,
                     0xFFFFFFFFu
                 );

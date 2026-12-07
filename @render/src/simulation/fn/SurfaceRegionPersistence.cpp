@@ -1,4 +1,4 @@
-// Cohesive LRU cache with warm in-place slot reuse, frame-budgeted async departing-region capture, orbital macro-epoch invalidation, epoch-deduplicated vertex snapshot compaction, complete resident replay memory accounting, bounded event ledger compaction, and transactional GPU-initialized landing transitions (1736 lines).
+// Cohesive LRU cache with warm in-place slot reuse, frame-budgeted async departing-region capture, orbital macro-epoch invalidation, epoch-deduplicated vertex snapshot compaction, complete resident replay memory accounting, bounded event ledger compaction, and transactional GPU-initialized landing transitions (1735 lines).
 #include "simulation/fn/SurfaceRegionPersistence.hpp"
 
 #include "gpu/fn/BuildGpuInitialBuffers.hpp"
@@ -1267,7 +1267,6 @@ void preparePendingSurfaceTransition(
             creationSpatialPatch = engine::gpu::reconstructSurfacePlanetSpatialPatchFromSnapshots(
                 worldState.planetGrid,
                 worldState.planetConfiguration,
-                evictedHistory->creationPrimaryMaterial,
                 evictedHistory->creationAnchor,
                 evictedHistory->creationPlanetSnapshotEpoch,
                 persistence.recordedPlanetCellSnapshots

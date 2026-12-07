@@ -4,8 +4,8 @@
 // rock micro-normal relief, Schlick (1994) grazing Fresnel sheen, Planck (1901) + Wyman, Sloan &
 // Shirley (2013) CIE 1931 380-780 nm blackbody emission, submerged underside Snell-window & Beer-Lambert
 // fluid attenuation (Pope & Fry 1997), Orbital Lit/Unlit + 2:1 Flat Map, and Troy Sobotka AgX (16.5 EV)
-// display transform shared with the sky, and GPU-only Orbital Diagnostic Map Overlays (#97) (847 lines).
-#include "simulation/PhaseEquilibriumCommon.slang"
+// display transform shared with the sky, and GPU-only Orbital Diagnostic Map Overlays (#97) (836 lines).
+#include "simulation/PlanetSurfaceMaterialCommon.slang"
 #include "world/CameraDisplayTransform.slang"
 #include "world/OrbitalPlayerArrow.slang"
 #include "world/PhysicalBlackbodyCommon.slang"
@@ -624,24 +624,13 @@ float4 fsMain(VertexOutput input, bool isFrontFace : SV_IsFrontFace) : SV_Target
             equilibriumMaterialIndex,
             isLocked
         );
-        const uint selectedMaterialIndex = selectHorizonMaterialIndex(
-            input.orbitalColorAndEmissivityOrHorizonWeights.xyz, input.packedHorizonMaterialIndices
+        const uint selectedMaterialIndex = selectDominantPlanetSurfaceMaterialIndex(
+            input.orbitalColorAndEmissivityOrHorizonWeights.xyz,
+            unpackHorizonMaterialIndices(input.packedHorizonMaterialIndices)
         );
-        const uint selectedBaseIndex = selectedMaterialIndex & 63u;
-        materialIndex = equilibriumMaterialIndex;
-        // Match the inspector: enthalpy decides phase, while compatible rock keeps its lithology.
-        if (selectedBaseIndex != (thermoMaterialIndex & 63u) && thermoMaterialIndex != kWaterMaterialIndex) {
-            if (thermoMaterialIndex < 64u) {
-                materialIndex = selectedMaterialIndex;
-            } else if (isLocked) {
-                uint liquidSlot = 0u;
-                resolvePhaseOpticalMaterialIndices(
-                    thermoMaterialIndex, selectedBaseIndex, materialTable, liquidSlot, materialIndex
-                );
-            } else if (resolveThermodynamicMaterialIndex(selectedBaseIndex, materialTable) >= 64u) {
-                materialIndex = selectedBaseIndex | 64u;
-            }
-        }
+        materialIndex = resolvePlanetSurfaceMaterialIndex(
+            selectedMaterialIndex, thermoMaterialIndex, equilibriumMaterialIndex, isLocked, materialTable
+        );
     }
     const GpuMaterialParameters material = materialTable[materialIndex];
 

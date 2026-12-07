@@ -24,14 +24,10 @@ uint packHorizonMaterialIndices(float3 indices) {
     return slots.x | (slots.y << kHorizonMaterialIndexBits) | (slots.z << (2u * kHorizonMaterialIndexBits));
 }
 
-uint selectHorizonMaterialIndex(float3 weights, uint packedIndices) {
-    const uint firstSlot = packedIndices & kHorizonMaterialIndexMask;
-    const uint secondSlot = (packedIndices >> kHorizonMaterialIndexBits) & kHorizonMaterialIndexMask;
-    const uint thirdSlot = packedIndices >> (2u * kHorizonMaterialIndexBits);
-    // Keep this categorical rule in sync with InspectPlanetState.cpp.
-    const float greatestWeight = max(weights.x, max(weights.y, weights.z));
-    uint selectedSlot = weights.x == greatestWeight ? firstSlot : kHorizonMaterialIndexMask;
-    if (weights.y == greatestWeight) selectedSlot = min(selectedSlot, secondSlot);
-    if (weights.z == greatestWeight) selectedSlot = min(selectedSlot, thirdSlot);
-    return selectedSlot;
+uint3 unpackHorizonMaterialIndices(uint packedIndices) {
+    return uint3(
+        packedIndices & kHorizonMaterialIndexMask,
+        (packedIndices >> kHorizonMaterialIndexBits) & kHorizonMaterialIndexMask,
+        packedIndices >> (2u * kHorizonMaterialIndexBits)
+    );
 }

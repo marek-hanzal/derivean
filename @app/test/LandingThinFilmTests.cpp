@@ -127,7 +127,7 @@ bool verifyFilmLanding(const render::device::GraphicsDevice& graphicsDevice, con
 
     // Rebuild the same initializer input using only the captured vertices, as Path B replay does.
     const auto replayPatch = gpu::reconstructSurfacePlanetSpatialPatchFromSnapshots(
-        worldState.planetGrid, configuration, history.creationPrimaryMaterial, history.creationAnchor,
+        worldState.planetGrid, configuration, history.creationAnchor,
         history.creationPlanetSnapshotEpoch, persistence.recordedPlanetCellSnapshots
     );
     if (!replayPatch.hasSpatialSamples || !gpuSimulation::initializeSurfaceDomainsAndResetLedgerOnGpu(

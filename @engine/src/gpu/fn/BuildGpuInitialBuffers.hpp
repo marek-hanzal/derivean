@@ -75,7 +75,6 @@ SurfacePlanetSpatialPatch sampleSurfacePlanetSpatialPatchAndCaptureVertices(
 SurfacePlanetSpatialPatch reconstructSurfacePlanetSpatialPatchFromSnapshots(
     const simulation::sphere::VoronoiSphereGrid& planetGrid,
     const simulation::planet::PlanetConfiguration& planetConfiguration,
-    simulation::material::MaterialIdentifier primaryFluidMaterial,
     const voxel::SurfaceAnchor& surfaceAnchor,
     std::uint64_t planetSnapshotEpoch,
     const std::unordered_map<std::uint64_t, CompactPlanetCellSnapshot>& vertexSnapshots
