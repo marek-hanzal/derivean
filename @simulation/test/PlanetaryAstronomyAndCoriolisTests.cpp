@@ -1,4 +1,4 @@
-// Cohesive CPU planetary astronomy kinematics, tidal spin-down, right-ascension, rate-independent geological macro-quantum, elevation histogram, and GPU arc-parameter contract tests (882 lines).
+// Cohesive CPU planetary astronomy kinematics, tidal spin-down, right-ascension, rate-independent geological macro-quantum, elevation histogram, and GPU arc-parameter contract tests (1018 lines).
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
 #include "math/fn/Vector3DoubleOperations.hpp"
 #include "planet/fn/ComputeElevationHistogram.hpp"
@@ -7,6 +7,7 @@
 #include <array>
 #include <cmath>
 #include <cstdio>
+#include <limits>
 #include <numbers>
 #include <vector>
 
@@ -731,34 +732,46 @@ int runPlanetaryAstronomyAndCoriolisTests() {
         };
 
         auto evaluateQuadratureSpinPhaseRadians =
-            [&](const astronomy::PlanetaryOrbitConfiguration& epochConfiguration, double durationSeconds) {
-                double meanAngularVelocityRadiansPerSecond = 0.0;
-                for (std::size_t nodeIndex = 0U; nodeIndex < quadratureNodes.size(); ++nodeIndex) {
-                    const double sampleElapsedSeconds = 0.5 * durationSeconds * (quadratureNodes[nodeIndex] + 1.0);
-                    const auto sampleState =
-                        astronomy::evaluatePlanetaryAstronomy(epochConfiguration, sampleElapsedSeconds);
-                    meanAngularVelocityRadiansPerSecond +=
-                        0.5 * quadratureWeights[nodeIndex] * sampleState.spinAngularVelocityRadiansPerSecond;
+            [&](const astronomy::PlanetaryOrbitConfiguration& epochConfiguration, double durationSeconds, int panelCount) {
+                const double panelDurationSeconds = durationSeconds / static_cast<double>(panelCount);
+                double accumulatedSpinPhaseRadians = 0.0;
+                for (int panelIndex = 0; panelIndex < panelCount; ++panelIndex) {
+                    const double panelStartSeconds = static_cast<double>(panelIndex) * panelDurationSeconds;
+                    double panelMeanAngularVelocityRadiansPerSecond = 0.0;
+                    for (std::size_t nodeIndex = 0U; nodeIndex < quadratureNodes.size(); ++nodeIndex) {
+                        const double sampleElapsedSeconds =
+                            panelStartSeconds + 0.5 * panelDurationSeconds * (quadratureNodes[nodeIndex] + 1.0);
+                        const auto sampleState =
+                            astronomy::evaluatePlanetaryAstronomy(epochConfiguration, sampleElapsedSeconds);
+                        panelMeanAngularVelocityRadiansPerSecond +=
+                            0.5 * quadratureWeights[nodeIndex] * sampleState.spinAngularVelocityRadiansPerSecond;
+                    }
+                    accumulatedSpinPhaseRadians += panelDurationSeconds * panelMeanAngularVelocityRadiansPerSecond;
                 }
-                return durationSeconds * meanAngularVelocityRadiansPerSecond;
+                return accumulatedSpinPhaseRadians;
             };
 
         const std::array<double, 2> probeInitialAgesSeconds = {
             0.0,
             baseConfiguration.tidalCalibrationHorizonSeconds,
         };
-        const std::array<double, 6> probeRelativeProgressValues = {
+        const std::array<double, 9> probeRelativeProgressValues = {
             1.0e-8,
             1.0e-6,
             0.999e-5,
             1.001e-5,
             1.0e-4,
             1.0e-2,
+            0.499,
+            0.501,
+            1.0,
         };
+        const std::array<double, 2> branchBoundaries = {1.0e-5, 0.5};
 
         double maximumQuadratureRelativeError = 0.0;
         double maximumBoundaryContinuityError = 0.0;
         double maximumBoundarySemigroupError = 0.0;
+        double presentTaylorBoundaryAbsoluteJumpRadians = 0.0;
 
         for (double initialAgeSeconds : probeInitialAgesSeconds) {
             astronomy::PlanetaryOrbitConfiguration epochConfiguration = baseConfiguration;
@@ -771,56 +784,73 @@ int runPlanetaryAstronomyAndCoriolisTests() {
                     (targetRelativeProgress * normalizedDistancePowerStart) / normalizedDistancePowerRatePerSecond;
                 const auto evaluatedState =
                     astronomy::evaluatePlanetaryAstronomy(epochConfiguration, stepDurationSeconds);
+                const int panelCount = (targetRelativeProgress > 0.05) ? 16 : 1;
                 const double referenceSpinPhaseRadians =
-                    evaluateQuadratureSpinPhaseRadians(epochConfiguration, stepDurationSeconds);
+                    evaluateQuadratureSpinPhaseRadians(epochConfiguration, stepDurationSeconds, panelCount);
                 const double relativeSpinPhaseError =
                     std::abs(evaluatedState.integratedSpinAngleRadians - referenceSpinPhaseRadians) /
                     referenceSpinPhaseRadians;
                 maximumQuadratureRelativeError = std::max(maximumQuadratureRelativeError, relativeSpinPhaseError);
             }
 
-            // Direct continuity right across the |x| = 1e-5 Taylor / closed-form boundary.
-            const double belowBoundaryDurationSeconds =
-                (1.0e-5 * (1.0 - 1.0e-9) * normalizedDistancePowerStart) / normalizedDistancePowerRatePerSecond;
-            const double aboveBoundaryDurationSeconds =
-                (1.0e-5 * (1.0 + 1.0e-9) * normalizedDistancePowerStart) / normalizedDistancePowerRatePerSecond;
-            const auto belowBoundaryState =
-                astronomy::evaluatePlanetaryAstronomy(epochConfiguration, belowBoundaryDurationSeconds);
-            const auto aboveBoundaryState =
-                astronomy::evaluatePlanetaryAstronomy(epochConfiguration, aboveBoundaryDurationSeconds);
-            const double belowBoundaryMeanRate =
-                belowBoundaryState.integratedSpinAngleRadians / belowBoundaryDurationSeconds;
-            const double aboveBoundaryMeanRate =
-                aboveBoundaryState.integratedSpinAngleRadians / aboveBoundaryDurationSeconds;
-            const double expectedBelowReferenceRate =
-                evaluateQuadratureSpinPhaseRadians(epochConfiguration, belowBoundaryDurationSeconds) /
-                belowBoundaryDurationSeconds;
-            const double expectedAboveReferenceRate =
-                evaluateQuadratureSpinPhaseRadians(epochConfiguration, aboveBoundaryDurationSeconds) /
-                aboveBoundaryDurationSeconds;
-            const double boundaryContinuityError =
-                std::abs((aboveBoundaryMeanRate - belowBoundaryMeanRate) -
-                         (expectedAboveReferenceRate - expectedBelowReferenceRate)) /
-                expectedBelowReferenceRate;
-            maximumBoundaryContinuityError = std::max(maximumBoundaryContinuityError, boundaryContinuityError);
+            // Direct continuity and semigroup additivity across EVERY branch boundary (|x| = 1e-5 and |x| = 0.5).
+            for (double boundaryRelativeProgress : branchBoundaries) {
+                const int boundaryPanelCount = (boundaryRelativeProgress > 0.05) ? 16 : 1;
+                const double belowBoundaryDurationSeconds =
+                    (boundaryRelativeProgress * (1.0 - 1.0e-9) * normalizedDistancePowerStart) /
+                    normalizedDistancePowerRatePerSecond;
+                const double aboveBoundaryDurationSeconds =
+                    (boundaryRelativeProgress * (1.0 + 1.0e-9) * normalizedDistancePowerStart) /
+                    normalizedDistancePowerRatePerSecond;
+                const auto belowBoundaryState =
+                    astronomy::evaluatePlanetaryAstronomy(epochConfiguration, belowBoundaryDurationSeconds);
+                const auto aboveBoundaryState =
+                    astronomy::evaluatePlanetaryAstronomy(epochConfiguration, aboveBoundaryDurationSeconds);
+                const double belowBoundaryMeanRate =
+                    belowBoundaryState.integratedSpinAngleRadians / belowBoundaryDurationSeconds;
+                const double aboveBoundaryMeanRate =
+                    aboveBoundaryState.integratedSpinAngleRadians / aboveBoundaryDurationSeconds;
+                const double expectedBelowPhaseRadians = evaluateQuadratureSpinPhaseRadians(
+                    epochConfiguration, belowBoundaryDurationSeconds, boundaryPanelCount
+                );
+                const double expectedAbovePhaseRadians = evaluateQuadratureSpinPhaseRadians(
+                    epochConfiguration, aboveBoundaryDurationSeconds, boundaryPanelCount
+                );
+                const double expectedBelowReferenceRate = expectedBelowPhaseRadians / belowBoundaryDurationSeconds;
+                const double expectedAboveReferenceRate = expectedAbovePhaseRadians / aboveBoundaryDurationSeconds;
+                const double boundaryContinuityError =
+                    std::abs((aboveBoundaryMeanRate - belowBoundaryMeanRate) -
+                             (expectedAboveReferenceRate - expectedBelowReferenceRate)) /
+                    expectedBelowReferenceRate;
+                maximumBoundaryContinuityError = std::max(maximumBoundaryContinuityError, boundaryContinuityError);
 
-            // Semigroup additivity crossing |x| = 1e-5: one closed-form step (x = 1.2e-5) == two Taylor half-steps.
-            const double spanningDurationSeconds =
-                (1.2e-5 * normalizedDistancePowerStart) / normalizedDistancePowerRatePerSecond;
-            const double halfSpanDurationSeconds = 0.5 * spanningDurationSeconds;
-            astronomy::PlanetaryOrbitConfiguration midpointConfiguration = epochConfiguration;
-            midpointConfiguration.initialEpochAgeSeconds = initialAgeSeconds + halfSpanDurationSeconds;
-            const auto firstHalfState =
-                astronomy::evaluatePlanetaryAstronomy(epochConfiguration, halfSpanDurationSeconds);
-            const auto secondHalfState =
-                astronomy::evaluatePlanetaryAstronomy(midpointConfiguration, halfSpanDurationSeconds);
-            const auto fullSpanState =
-                astronomy::evaluatePlanetaryAstronomy(epochConfiguration, spanningDurationSeconds);
-            const double boundarySemigroupError =
-                std::abs((firstHalfState.integratedSpinAngleRadians + secondHalfState.integratedSpinAngleRadians) -
-                         fullSpanState.integratedSpinAngleRadians) /
-                fullSpanState.integratedSpinAngleRadians;
-            maximumBoundarySemigroupError = std::max(maximumBoundarySemigroupError, boundarySemigroupError);
+                if (initialAgeSeconds == baseConfiguration.tidalCalibrationHorizonSeconds &&
+                    boundaryRelativeProgress == 1.0e-5) {
+                    presentTaylorBoundaryAbsoluteJumpRadians = std::abs(
+                        (aboveBoundaryState.integratedSpinAngleRadians - belowBoundaryState.integratedSpinAngleRadians) -
+                        (expectedAbovePhaseRadians - expectedBelowPhaseRadians)
+                    );
+                }
+
+                // Semigroup additivity crossing the branch boundary: one span at 1.2 * boundary == two half-steps at 0.6 * boundary.
+                const double spanningDurationSeconds =
+                    (1.2 * boundaryRelativeProgress * normalizedDistancePowerStart) /
+                    normalizedDistancePowerRatePerSecond;
+                const double halfSpanDurationSeconds = 0.5 * spanningDurationSeconds;
+                astronomy::PlanetaryOrbitConfiguration midpointConfiguration = epochConfiguration;
+                midpointConfiguration.initialEpochAgeSeconds = initialAgeSeconds + halfSpanDurationSeconds;
+                const auto firstHalfState =
+                    astronomy::evaluatePlanetaryAstronomy(epochConfiguration, halfSpanDurationSeconds);
+                const auto secondHalfState =
+                    astronomy::evaluatePlanetaryAstronomy(midpointConfiguration, halfSpanDurationSeconds);
+                const auto fullSpanState =
+                    astronomy::evaluatePlanetaryAstronomy(epochConfiguration, spanningDurationSeconds);
+                const double boundarySemigroupError =
+                    std::abs((firstHalfState.integratedSpinAngleRadians + secondHalfState.integratedSpinAngleRadians) -
+                             fullSpanState.integratedSpinAngleRadians) /
+                    fullSpanState.integratedSpinAngleRadians;
+                maximumBoundarySemigroupError = std::max(maximumBoundarySemigroupError, boundarySemigroupError);
+            }
         }
 
         // Large multi-epoch steps (x >> 1) against the direct closed-form antiderivative without cancellation.
@@ -848,7 +878,102 @@ int runPlanetaryAstronomyAndCoriolisTests() {
             maximumLargeSpanRelativeError = std::max(maximumLargeSpanRelativeError, largeSpanRelativeError);
         }
 
-        // Edge cases: zero duration and zero tidal recession rate (initialDistance == presentDistance).
+        // High-precision (100-digit decimal arithmetic over the exact IEEE 754 binary inputs of default
+        // PlanetaryOrbitConfiguration) absolute phase, adjacent-double smoothness, and Sun direction regression
+        // at 4.5 Gyr (tidalCalibrationHorizonSeconds, x ~ 4.57e7) and +-8 adjacent std::nextafter double timestamps.
+        // Splitting the reference phase into exact integer (< 2^53) + fractional parts eliminates FP64 representation
+        // loss in the reference itself; over +-128 s around 4.5 Gyr, quadratic tidal deceleration is < 2e-18 rad.
+        constexpr double kReferenceHorizonPhaseIntegerRadians = 13962164103125.0;
+        constexpr double kReferenceHorizonPhaseFractionalRadians = 0.10354825085266333167;
+        constexpr double kReferenceHorizonSubsolarWestModuloTwoPiRadians = -2.64059991078486740453;
+        constexpr double kReferenceHorizonOrbitalLongitudeModuloTwoPiRadians = -0.00000043535382536831;
+        const math::Vector3Double referenceHorizonSunDirectionUnit{
+            -0.87710618326902245,
+            -1.7317386844669308e-07,
+            -0.48029651598904827,
+        };
+
+        const double horizonSeconds = baseConfiguration.tidalCalibrationHorizonSeconds;
+        std::array<double, 17> deepEpochTimestampsSeconds{};
+        deepEpochTimestampsSeconds[8] = horizonSeconds;
+        for (int offset = 1; offset <= 8; ++offset) {
+            deepEpochTimestampsSeconds[static_cast<std::size_t>(8 - offset)] =
+                std::nextafter(deepEpochTimestampsSeconds[static_cast<std::size_t>(9 - offset)], 0.0);
+            deepEpochTimestampsSeconds[static_cast<std::size_t>(8 + offset)] =
+                std::nextafter(deepEpochTimestampsSeconds[static_cast<std::size_t>(7 + offset)],
+                               std::numeric_limits<double>::infinity());
+        }
+
+        const double cosineObliquity = std::cos(baseConfiguration.axialObliquityRadians);
+        const double sineObliquity = std::sin(baseConfiguration.axialObliquityRadians);
+        const double orbitalAngularRateRadiansPerSecond = kTwoPi / baseConfiguration.orbitalPeriodSeconds;
+        const double horizonReferenceRightAscensionModuloTwoPi = std::atan2(
+            cosineObliquity * std::sin(kReferenceHorizonOrbitalLongitudeModuloTwoPiRadians),
+            std::cos(kReferenceHorizonOrbitalLongitudeModuloTwoPiRadians)
+        );
+
+        double maximumDeepEpochAbsolutePhaseErrorRadians = 0.0;
+        double maximumDeepEpochAdjacentIncrementErrorRadians = 0.0;
+        double maximumDeepEpochSunDirectionErrorRadians = 0.0;
+        double previousSignedPhaseErrorRadians = 0.0;
+        bool hasPreviousDeepEpochSample = false;
+
+        for (std::size_t sampleIndex = 0U; sampleIndex < deepEpochTimestampsSeconds.size(); ++sampleIndex) {
+            const double sampleTimestampSeconds = deepEpochTimestampsSeconds[sampleIndex];
+            const double deltaFromHorizonSeconds = sampleTimestampSeconds - horizonSeconds;
+            const auto sampleAstronomyState =
+                astronomy::evaluatePlanetaryAstronomy(baseConfiguration, sampleTimestampSeconds);
+
+            const double exactPhaseIncrementFromHorizonRadians =
+                deltaFromHorizonSeconds * baseConfiguration.presentSiderealAngularVelocityRadiansPerSecond;
+            const double signedPhaseErrorRadians =
+                (sampleAstronomyState.integratedSpinAngleRadians - kReferenceHorizonPhaseIntegerRadians) -
+                (kReferenceHorizonPhaseFractionalRadians + exactPhaseIncrementFromHorizonRadians);
+            maximumDeepEpochAbsolutePhaseErrorRadians =
+                std::max(maximumDeepEpochAbsolutePhaseErrorRadians, std::abs(signedPhaseErrorRadians));
+
+            if (hasPreviousDeepEpochSample) {
+                const double adjacentIncrementErrorRadians =
+                    std::abs(signedPhaseErrorRadians - previousSignedPhaseErrorRadians);
+                maximumDeepEpochAdjacentIncrementErrorRadians =
+                    std::max(maximumDeepEpochAdjacentIncrementErrorRadians, adjacentIncrementErrorRadians);
+            }
+            previousSignedPhaseErrorRadians = signedPhaseErrorRadians;
+            hasPreviousDeepEpochSample = true;
+
+            const double sampleOrbitalLongitudeModuloTwoPi =
+                kReferenceHorizonOrbitalLongitudeModuloTwoPiRadians +
+                orbitalAngularRateRadiansPerSecond * deltaFromHorizonSeconds;
+            const double sampleReferenceRightAscensionModuloTwoPi = std::atan2(
+                cosineObliquity * std::sin(sampleOrbitalLongitudeModuloTwoPi),
+                std::cos(sampleOrbitalLongitudeModuloTwoPi)
+            );
+            const double sampleReferenceSubsolarWestRadians =
+                kReferenceHorizonSubsolarWestModuloTwoPiRadians +
+                exactPhaseIncrementFromHorizonRadians -
+                (sampleReferenceRightAscensionModuloTwoPi - horizonReferenceRightAscensionModuloTwoPi);
+            const double sampleReferenceSineDeclination = sineObliquity * std::sin(sampleOrbitalLongitudeModuloTwoPi);
+            const double sampleReferenceCosineDeclination =
+                std::sqrt(std::max(0.0, 1.0 - sampleReferenceSineDeclination * sampleReferenceSineDeclination));
+            const math::Vector3Double sampleReferenceSunDirectionUnit =
+                (sampleIndex == 8U)
+                    ? referenceHorizonSunDirectionUnit
+                    : math::normalizeVector(math::Vector3Double{
+                          sampleReferenceCosineDeclination * std::cos(sampleReferenceSubsolarWestRadians),
+                          sampleReferenceSineDeclination,
+                          sampleReferenceCosineDeclination * std::sin(sampleReferenceSubsolarWestRadians),
+                      });
+            const double sampleSunDirectionErrorRadians = std::acos(std::clamp(
+                math::computeDotProduct(sampleAstronomyState.sunDirectionUnit, sampleReferenceSunDirectionUnit),
+                -1.0,
+                1.0
+            ));
+            maximumDeepEpochSunDirectionErrorRadians =
+                std::max(maximumDeepEpochSunDirectionErrorRadians, sampleSunDirectionErrorRadians);
+        }
+
+        // Edge cases: zero duration, zero tidal recession rate (initialDistance == presentDistance),
+        // and tiny initial distance triggering the normalizedDistancePower clamp.
         const auto zeroDurationState = astronomy::evaluatePlanetaryAstronomy(baseConfiguration, 0.0);
         astronomy::PlanetaryOrbitConfiguration constantDistanceConfiguration = baseConfiguration;
         constantDistanceConfiguration.initialEarthMoonDistanceMeters =
@@ -859,20 +984,31 @@ int runPlanetaryAstronomyAndCoriolisTests() {
         const double expectedConstantDistancePhaseRadians =
             constantDistanceConfiguration.presentSiderealAngularVelocityRadiansPerSecond *
             constantDistanceDurationSeconds;
+        astronomy::PlanetaryOrbitConfiguration clampedInitialDistanceConfiguration = baseConfiguration;
+        clampedInitialDistanceConfiguration.initialEarthMoonDistanceMeters = 1.0e6;
+        const auto clampedInitialDistanceState = astronomy::evaluatePlanetaryAstronomy(
+            clampedInitialDistanceConfiguration, baseConfiguration.tidalCalibrationHorizonSeconds
+        );
         const bool edgeCasesValid =
             zeroDurationState.integratedSpinAngleRadians == 0.0 &&
             std::isfinite(constantDistanceState.integratedSpinAngleRadians) &&
             std::abs(constantDistanceState.integratedSpinAngleRadians - expectedConstantDistancePhaseRadians) /
                     expectedConstantDistancePhaseRadians <
-                1.0e-14;
+                1.0e-14 &&
+            std::isfinite(clampedInitialDistanceState.integratedSpinAngleRadians) &&
+            clampedInitialDistanceState.integratedSpinAngleRadians > 0.0;
 
         failureCount += checkAstronomyCondition(
             maximumQuadratureRelativeError < 1.0e-14 &&
                 maximumBoundaryContinuityError < 1.0e-14 &&
                 maximumBoundarySemigroupError < 1.0e-14 &&
+                presentTaylorBoundaryAbsoluteJumpRadians < 1.0e-5 &&
                 maximumLargeSpanRelativeError < 1.0e-13 &&
+                maximumDeepEpochAbsolutePhaseErrorRadians < 0.006 &&
+                maximumDeepEpochAdjacentIncrementErrorRadians < 0.008 &&
+                maximumDeepEpochSunDirectionErrorRadians < 0.007 &&
                 edgeCasesValid,
-            "#139: Tidal rotation integral matches analytic/quadrature reference to < 1e-14 across Taylor (-2/169) and closed-form branches"
+            "#139: Tidal rotation integral matches quadrature/analytic references across all branches (-2/169 Taylor, small-x expm1, large-x antiderivative) and preserves 4.5 Gyr absolute phase & Sun direction"
         );
     }
 

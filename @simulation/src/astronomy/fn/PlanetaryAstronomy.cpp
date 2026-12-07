@@ -1,4 +1,4 @@
-// Cohesive planetary astronomy kinematics module: Gough (1981) Faint Young Sun, Darwin/Goldreich-Soter tidal spin-down, USNO right ascension, rate-independent geological macro quanta, and GPU arc parameters (362 lines).
+// Cohesive planetary astronomy kinematics module: Gough (1981) Faint Young Sun, Darwin/Goldreich-Soter tidal spin-down, USNO right ascension, rate-independent geological macro quanta, and GPU arc parameters (400 lines).
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
 
 #include "math/fn/Vector3DoubleOperations.hpp"
@@ -22,6 +22,8 @@ constexpr double kCanonicalMillenniumSeconds = 1000.0 * kCanonicalJulianYearSeco
 constexpr double kDeepGeologicalEpochStartSeconds = 10000.0 * kCanonicalJulianYearSeconds; // Transition from 100 y -> 1 ky quantum
 constexpr double kBoundaryToleranceSeconds = 1.0e-3;
 constexpr double kTidalIntegralTaylorThreshold = 1.0e-5;
+constexpr double kTidalIntegralSmallProgressThreshold = 0.5;
+constexpr double kMinimumNormalizedDistancePower = 1.0e-12;
 
 double wrapAngleToMinusPiPi(double angleRadians) noexcept {
     double wrapped = std::remainder(angleRadians, kTwoPi);
@@ -72,12 +74,16 @@ void evaluateTidalSpinAndPhase(
 
     const double normalizedInitialDistance = initialDistance / presentDistance;
     const double normalizedDistancePowerZero = std::pow(normalizedInitialDistance, 6.5); // x_0^(13/2)
-    const double normalizedDistancePowerRatePerSecond = (1.0 - normalizedDistancePowerZero) / calibrationHorizon;
+    const double oneMinusNormalizedDistancePowerZero = 1.0 - normalizedDistancePowerZero;
 
+    const double normalizedDistancePowerStartUnclamped =
+        normalizedDistancePowerZero + oneMinusNormalizedDistancePowerZero * (initialAgeSeconds / calibrationHorizon);
+    const double normalizedDistancePowerCurrentUnclamped =
+        normalizedDistancePowerZero + oneMinusNormalizedDistancePowerZero * (currentAgeSeconds / calibrationHorizon);
     const double normalizedDistancePowerStart =
-        std::max(normalizedDistancePowerZero + normalizedDistancePowerRatePerSecond * initialAgeSeconds, 1.0e-12);
+        std::max(normalizedDistancePowerStartUnclamped, kMinimumNormalizedDistancePower);
     const double normalizedDistancePowerCurrent =
-        std::max(normalizedDistancePowerZero + normalizedDistancePowerRatePerSecond * currentAgeSeconds, 1.0e-12);
+        std::max(normalizedDistancePowerCurrentUnclamped, kMinimumNormalizedDistancePower);
 
     outEarthMoonDistanceMeters = presentDistance * std::pow(normalizedDistancePowerCurrent, 2.0 / 13.0);
 
@@ -93,43 +99,75 @@ void evaluateTidalSpinAndPhase(
         (kGravitationalConstantCubicMetersPerKilogramSecondSquared * totalMass) /
         (outEarthMoonDistanceMeters * outEarthMoonDistanceMeters * outEarthMoonDistanceMeters)
     );
-    const double rawSpinRate =
-        presentSpinRate + orbitalAngularMomentumScale * (1.0 - std::pow(normalizedDistancePowerCurrent, 1.0 / 13.0));
+    const double currentNaturalLogarithmThirteenth = std::log(normalizedDistancePowerCurrent) / 13.0;
+    const double currentOneMinusThirteenthRoot = -std::expm1(currentNaturalLogarithmThirteenth);
+    const double rawSpinRate = presentSpinRate + orbitalAngularMomentumScale * currentOneMinusThirteenthRoot;
     outSpinAngularVelocityRadiansPerSecond = std::max(rawSpinRate, lunarMeanMotion);
 
-    // Exact closed-form integral I = integral_0^T (u_0 + r * s)^p ds with p = 1/13 and x = (r * T) / u_0 >= 0.
-    // Substituting s = T * tau gives I = u_0^p * T * integral_0^1 (1 + x * tau)^p dtau.
+    // Exact closed-form tidal spin-excess integral:
+    //   J = integral_0^T (1 - u(s)^(1/13)) ds = T - I,  where I = integral_0^T (u_start + r * s)^(1/13) ds,
+    //   r = (1 - u_0) / T_cal, and x = (r * T) / u_start >= 0.
+    // Evaluating Phi(T) = Omega_now * T + K_L * J avoids subtracting two O(5e13 rad) terms at 4.5 Gyr.
+    // Substituting s = T * tau gives I = u_start^(1/13) * T * integral_0^1 (1 + x * tau)^(1/13) dtau.
     // Expanding (1 + x * tau)^p = sum_{k=0}^inf C(p, k) * (x * tau)^k and integrating over tau in [0, 1] yields:
-    //   integral_0^1 (1 + x * tau)^p dtau = 1 + (p / 2) * x + [p * (p - 1) / 6] * x^2 + [p * (p - 1) * (p - 2) / 24] * x^3 + ...
+    //   M(x) = integral_0^1 (1 + x * tau)^p dtau
+    //        = 1 + (p / 2) * x + [p * (p - 1) / 6] * x^2 + [p * (p - 1) * (p - 2) / 24] * x^3 + ...
     // For p = 1/13:
     //   p / 2                       =  1 / 26
     //   p * (p - 1) / 6             = (1/13) * (-12/13) / 6 = -2 / 169
     //   p * (p - 1) * (p - 2) / 24  = (1/13) * (-12/13) * (-25/13) / 24 = 25 / 4394 (~5.69e-3)
-    // For |x| < 1e-5, the omitted cubic term is <= 5.69e-18 << FP64 epsilon (2.22e-16), so the 3-term Taylor
-    // branch is accurate to FP64 machine precision without transcendental calls or division by x.
-    // For |x| >= 1e-5, rewriting ((1 + x)^(14/13) - 1) / ((14/13) * x) via expm1((14/13) * log1p(x)) eliminates
-    // FP64 subtraction cancellation near the branch boundary and maintains machine-precision continuity across |x| = 1e-5.
+    // Three well-conditioned regimes partition x >= 0:
+    //   1. |x| < 1e-5: 3-term Taylor polynomial in x (omitted cubic <= 5.69e-18 << FP64 epsilon), avoiding
+    //      transcendental calls and division by x, with J = T * [(1 - u_start^(1/13)) - u_start^(1/13) * x * (1/26 - (2/169)*x)].
+    //   2. 1e-5 <= |x| < 0.5: cancellation-free small-x closed form M(x) - 1 = [expm1((14/13)*log1p(x)) - (14/13)*x] / ((14/13)*x),
+    //      where (14/13)*log1p(x) < 0.44 stays O(1) so expm1 introduces no exponential amplification while maintaining
+    //      ~1-2 ULP continuity across |x| = 1e-5.
+    //   3. |x| >= 0.5: direct antiderivative F(u) = u - (13/14) * u^(14/13) = u * (1 + 13 * (1 - u^(1/13))) / 14,
+    //      giving J = T_cal * (F(u_end) - F(u_start)) / (1 - u_0). Because 1 - u^(1/13) = -expm1(log(u)/13) uses exponent
+    //      1/13 (not 14/13), log(u)/13 is 0 at u = 1 and O(1) even at u = 2.19e-8, avoiding both large-x expm1 amplification
+    //      (~19x at 4.5 Gyr) and 14u - 13u^(14/13) subtraction loss near u = 1.
     const double relativeProgress =
-        (normalizedDistancePowerRatePerSecond * elapsedSeconds) / normalizedDistancePowerStart;
-    const double startThirteenthRoot = std::pow(normalizedDistancePowerStart, 1.0 / 13.0);
-    double integralOfNormalizedDistancePower = 0.0;
+        (oneMinusNormalizedDistancePowerZero * (elapsedSeconds / calibrationHorizon)) / normalizedDistancePowerStart;
+    const double startNaturalLogarithmThirteenth = std::log(normalizedDistancePowerStart) / 13.0;
+    const double startOneMinusThirteenthRoot = -std::expm1(startNaturalLogarithmThirteenth);
+    const double startThirteenthRoot = std::exp(startNaturalLogarithmThirteenth);
+    double integratedSpinExcessDurationSeconds = 0.0;
     if (std::abs(relativeProgress) < kTidalIntegralTaylorThreshold) {
-        integralOfNormalizedDistancePower =
-            startThirteenthRoot * elapsedSeconds *
-            (1.0 + (1.0 / 26.0) * relativeProgress - (2.0 / 169.0) * relativeProgress * relativeProgress);
-    } else if (normalizedDistancePowerRatePerSecond > 0.0) {
+        integratedSpinExcessDurationSeconds =
+            elapsedSeconds *
+            (startOneMinusThirteenthRoot -
+             startThirteenthRoot * relativeProgress * ((1.0 / 26.0) - (2.0 / 169.0) * relativeProgress));
+    } else if (std::abs(relativeProgress) < kTidalIntegralSmallProgressThreshold &&
+               oneMinusNormalizedDistancePowerZero > 0.0) {
         constexpr double kIntegratedDistancePowerExponent = 14.0 / 13.0;
-        integralOfNormalizedDistancePower =
-            startThirteenthRoot * elapsedSeconds *
-            (std::expm1(kIntegratedDistancePowerExponent * std::log1p(relativeProgress)) /
-             (kIntegratedDistancePowerExponent * relativeProgress));
+        const double scaledRelativeProgress = kIntegratedDistancePowerExponent * relativeProgress;
+        const double meanFactorMinusOne =
+            (std::expm1(kIntegratedDistancePowerExponent * std::log1p(relativeProgress)) - scaledRelativeProgress) /
+            scaledRelativeProgress;
+        integratedSpinExcessDurationSeconds =
+            elapsedSeconds * (startOneMinusThirteenthRoot - startThirteenthRoot * meanFactorMinusOne);
+    } else if (oneMinusNormalizedDistancePowerZero > 0.0 &&
+               normalizedDistancePowerStartUnclamped >= kMinimumNormalizedDistancePower) {
+        const double endSpinExcessAntiderivative =
+            normalizedDistancePowerCurrent * (1.0 + 13.0 * currentOneMinusThirteenthRoot) / 14.0;
+        const double startSpinExcessAntiderivative =
+            normalizedDistancePowerStart * (1.0 + 13.0 * startOneMinusThirteenthRoot) / 14.0;
+        integratedSpinExcessDurationSeconds =
+            (calibrationHorizon * (endSpinExcessAntiderivative - startSpinExcessAntiderivative)) /
+            oneMinusNormalizedDistancePowerZero;
+    } else if (oneMinusNormalizedDistancePowerZero > 0.0) {
+        constexpr double kIntegratedDistancePowerExponent = 14.0 / 13.0;
+        const double integralOfNormalizedDistancePower =
+            ((13.0 / 14.0) * calibrationHorizon / oneMinusNormalizedDistancePowerZero) *
+            (std::pow(normalizedDistancePowerCurrent, kIntegratedDistancePowerExponent) -
+             std::pow(normalizedDistancePowerStart, kIntegratedDistancePowerExponent));
+        integratedSpinExcessDurationSeconds = elapsedSeconds - integralOfNormalizedDistancePower;
     } else {
-        integralOfNormalizedDistancePower = startThirteenthRoot * elapsedSeconds;
+        integratedSpinExcessDurationSeconds = elapsedSeconds * startOneMinusThirteenthRoot;
     }
 
     const double unclampedSpinAngle =
-        (presentSpinRate + orbitalAngularMomentumScale) * elapsedSeconds -
-        orbitalAngularMomentumScale * integralOfNormalizedDistancePower;
+        presentSpinRate * elapsedSeconds + orbitalAngularMomentumScale * integratedSpinExcessDurationSeconds;
     outIntegratedSpinAngleRadians = std::max(unclampedSpinAngle, lunarMeanMotion * elapsedSeconds);
 }
 
