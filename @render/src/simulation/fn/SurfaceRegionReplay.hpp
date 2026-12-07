@@ -29,7 +29,8 @@ void queueOrCompleteSurfaceReplay(
     const engine::voxel::SurfaceAnchor& initialReplayAnchor,
     std::uint64_t replayStartEvent,
     std::uint64_t executedStepCount,
-    std::vector<RecordedSurfaceShift> shiftsToReplay
+    std::vector<RecordedSurfaceShift> shiftsToReplay,
+    bool restoreDepartureBoundaryLedger = false
 );
 
 } // namespace derivean::render::simulation

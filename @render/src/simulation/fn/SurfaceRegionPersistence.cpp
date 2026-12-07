@@ -80,14 +80,19 @@ void saveDepartingRegionToCache(
 ) {
     const double planetRadius = worldState.planetConfiguration.planetRadiusMeters;
     persistence.activeRegionHistory.currentAnchor = transition.previousAnchor;
-    upsertVisitedRegionHistory(persistence, persistence.activeRegionHistory, planetRadius);
 
     std::vector<engine::gpu::GpuSurfaceCellState> departingSnapshot;
     std::array<SurfaceDomainLedgerEntry, engine::gpu::gpuSurfaceDomainCount> departingLedger{};
     SurfaceAnchorInteriorColumn departingInteriorColumn{};
     if (!downloadActiveSurfaceAndLedger(resources, departingSnapshot, departingLedger, departingInteriorColumn)) {
+        upsertVisitedRegionHistory(persistence, persistence.activeRegionHistory, planetRadius);
         return;
     }
+    persistence.activeRegionHistory.hasDepartureBoundaryLedger = true;
+    persistence.activeRegionHistory.departureLedgerEventIndex = executedStepCount;
+    persistence.activeRegionHistory.departureLedgerShiftCount = persistence.activeRegionHistory.appliedShifts.size();
+    persistence.activeRegionHistory.departureBoundaryLedger = departingLedger;
+    upsertVisitedRegionHistory(persistence, persistence.activeRegionHistory, planetRadius);
 
     auto existingDeparting = std::find_if(
         persistence.surfaceRegionCache.begin(),
@@ -451,6 +456,7 @@ void recordActiveRegionShift(
     const std::array<double, engine::gpu::gpuSurfaceDomainCount>& postShiftRemainderNorthMeters
 ) {
     persistence.activeRegionHistory.currentAnchor = updatedAnchor;
+    persistence.activeRegionHistory.hasDepartureBoundaryLedger = false;
     persistence.activeRegionHistory.appliedShifts.push_back(RecordedSurfaceShift{
         static_cast<std::uint64_t>(persistence.committedSimulationEvents.size()),
         shiftDeltaEastMeters,
@@ -636,7 +642,8 @@ void preparePendingSurfaceTransition(
             evictedHistory->creationAnchor,
             evictedHistory->creationEventIndex,
             executedStepCount,
-            evictedHistory->appliedShifts
+            evictedHistory->appliedShifts,
+            true
         );
         return;
     }
@@ -784,6 +791,7 @@ void preparePendingSurfaceTransition(
         worldState.pendingGpuShiftEastMeters = 0.0;
         worldState.pendingGpuShiftNorthMeters = 0.0;
         persistence.activeRegionHistory.currentAnchor = transition.targetAnchor;
+        persistence.activeRegionHistory.hasDepartureBoundaryLedger = false;
         persistence.activeRegionHistory.appliedShifts.push_back(nearbyShift);
         compactActiveRegionShiftHistoryIfFullyEvicted(persistence);
         upsertVisitedRegionHistory(persistence, persistence.activeRegionHistory, planetRadius);

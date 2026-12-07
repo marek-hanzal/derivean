@@ -3,6 +3,7 @@
 #include "gpu/constant/GpuSurfaceDomainConstants.hpp"
 #include "material/type/MaterialIdentifier.hpp"
 #include "simulation/type/SurfaceAnchorInteriorColumn.hpp"
+#include "simulation/type/SurfaceDomainLedgerEntry.hpp"
 #include "voxel/type/SurfaceAnchor.hpp"
 
 #include <array>
@@ -51,6 +52,13 @@ struct VisitedSurfaceRegionHistory {
     std::array<double, engine::gpu::gpuSurfaceDomainCount> creationDomainShiftRemainderEastMeters{};
     std::array<double, engine::gpu::gpuSurfaceDomainCount> creationDomainShiftRemainderNorthMeters{};
     std::vector<RecordedSurfaceShift> appliedShifts;
+    // Exact cumulative GPU boundary ledger captured upon departing this region (#107),
+    // restored at (departureLedgerEventIndex, departureLedgerShiftCount) during evicted Path B replay
+    // so shift-history compaction preserves bit-identical boundary accounting as well as cells.
+    bool hasDepartureBoundaryLedger = false;
+    std::uint64_t departureLedgerEventIndex = 0ULL;
+    std::size_t departureLedgerShiftCount = 0U;
+    std::array<SurfaceDomainLedgerEntry, engine::gpu::gpuSurfaceDomainCount> departureBoundaryLedger{};
 };
 
 } // namespace derivean::render::simulation

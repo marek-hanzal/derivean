@@ -19,6 +19,10 @@ struct PendingSurfaceReplayState {
     std::size_t shiftHistoryCursor = 0U;
     engine::voxel::SurfaceAnchor replayAnchor{}; // Replay-owned historical anchor (#81)
     std::vector<RecordedSurfaceShift> replayShifts;
+    bool hasDepartureBoundaryLedger = false;
+    std::uint64_t departureLedgerEventIndex = 0ULL;
+    std::size_t departureLedgerShiftCount = 0U;
+    std::array<SurfaceDomainLedgerEntry, engine::gpu::gpuSurfaceDomainCount> departureBoundaryLedger{};
 };
 
 // Authoritative persistence state for surface landing transitions: committed timeline, hot 4-slot

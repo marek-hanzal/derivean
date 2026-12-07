@@ -928,7 +928,9 @@ bool verifySpatialPlanetSamplingOnTravel107(const render::device::GraphicsDevice
         const std::size_t shiftsAfter240 = flyEngine.activeRegionShiftCount();
         const auto flownEndpointDirection = flyWorld.surfaceAnchor.anchorDirection;
         std::vector<engine::gpu::GpuSurfaceCellState> expectedFlownStates;
-        if (!flyEngine.downloadActiveSurfaceStates(expectedFlownStates)) {
+        std::array<render::simulation::SurfaceDomainLedgerEntry, engine::gpu::gpuSurfaceDomainCount> expectedFlownLedger{};
+        if (!flyEngine.downloadActiveSurfaceStates(expectedFlownStates) ||
+            !flyEngine.downloadSurfaceBoundaryLedger(expectedFlownLedger)) {
             flyEngine.shutdown();
             return false;
         }
@@ -963,29 +965,42 @@ bool verifySpatialPlanetSamplingOnTravel107(const render::device::GraphicsDevice
         SDL_WaitForGPUIdle(graphicsDevice.deviceHandle());
 
         std::vector<engine::gpu::GpuSurfaceCellState> replayedFlownStates;
-        const bool downloadedReplayed = flyEngine.downloadActiveSurfaceStates(replayedFlownStates);
+        std::array<render::simulation::SurfaceDomainLedgerEntry, engine::gpu::gpuSurfaceDomainCount> replayedFlownLedger{};
+        const bool downloadedReplayed =
+            flyEngine.downloadActiveSurfaceStates(replayedFlownStates) &&
+            flyEngine.downloadSurfaceBoundaryLedger(replayedFlownLedger);
+        const bool stillInProgress = flyEngine.isSurfaceTransitionInProgress();
         flyEngine.shutdown();
 
         const bool replayExactMatch =
             downloadedReplayed &&
-            !flyEngine.isSurfaceTransitionInProgress() &&
+            !stillInProgress &&
             replayedFlownStates.size() == expectedFlownStates.size() &&
             std::memcmp(
                 expectedFlownStates.data(),
                 replayedFlownStates.data(),
                 expectedFlownStates.size() * sizeof(engine::gpu::GpuSurfaceCellState)
             ) == 0;
-        if (bytesAfter120 >= 65536U || bytesAfter240 >= 65536U || !replayExactMatch) {
+        const bool ledgerExactMatch =
+            downloadedReplayed &&
+            std::memcmp(
+                expectedFlownLedger.data(),
+                replayedFlownLedger.data(),
+                expectedFlownLedger.size() * sizeof(render::simulation::SurfaceDomainLedgerEntry)
+            ) == 0;
+        if (bytesAfter120 >= 65536U || bytesAfter240 >= 65536U || !replayExactMatch || !ledgerExactMatch) {
             std::fprintf(
                 stderr,
-                "[test-gpu] FAILED (#107 25 km/s Fly shift-history bound/replay): 120f=(%zu B, %zu shifts) 240f=(%zu B, %zu shifts) exactReplay=%d\n",
-                bytesAfter120, shiftsAfter120, bytesAfter240, shiftsAfter240, replayExactMatch ? 1 : 0
+                "[test-gpu] FAILED (#107 25 km/s Fly shift-history bound/replay): 120f=(%zu B, %zu shifts) 240f=(%zu B, %zu shifts) exactReplay=%d exactLedger=%d (D3 events %.0f vs %.0f)\n",
+                bytesAfter120, shiftsAfter120, bytesAfter240, shiftsAfter240,
+                replayExactMatch ? 1 : 0, ledgerExactMatch ? 1 : 0,
+                replayedFlownLedger[3].accountingEventCount, expectedFlownLedger[3].accountingEventCount
             );
             return false;
         }
         std::printf(
-            "[test-gpu] #107 25 km/s Fly history bound & evicted replay: 120f=(%zu B, %zu shifts) | 240f=(%zu B, %zu shifts) | evictedReplayBitExact=1\n",
-            bytesAfter120, shiftsAfter120, bytesAfter240, shiftsAfter240
+            "[test-gpu] #107 25 km/s Fly history bound & evicted replay: 120f=(%zu B, %zu shifts) | 240f=(%zu B, %zu shifts) | evictedReplayBitExact=1 | ledgerBitExact=1 (D3 events=%.0f)\n",
+            bytesAfter120, shiftsAfter120, bytesAfter240, shiftsAfter240, replayedFlownLedger[3].accountingEventCount
         );
     }
 
@@ -1041,7 +1056,9 @@ bool verifySpatialPlanetSamplingOnTravel107(const render::device::GraphicsDevice
         const std::size_t shiftsAfter240 = flyEngine.activeRegionShiftCount();
         const auto flownEndpointDirection = flyWorld.surfaceAnchor.anchorDirection;
         std::vector<engine::gpu::GpuSurfaceCellState> expectedFlownStates;
-        if (!flyEngine.downloadActiveSurfaceStates(expectedFlownStates)) {
+        std::array<render::simulation::SurfaceDomainLedgerEntry, engine::gpu::gpuSurfaceDomainCount> expectedFlownLedger{};
+        if (!flyEngine.downloadActiveSurfaceStates(expectedFlownStates) ||
+            !flyEngine.downloadSurfaceBoundaryLedger(expectedFlownLedger)) {
             flyEngine.shutdown();
             return false;
         }
@@ -1076,7 +1093,10 @@ bool verifySpatialPlanetSamplingOnTravel107(const render::device::GraphicsDevice
         SDL_WaitForGPUIdle(graphicsDevice.deviceHandle());
 
         std::vector<engine::gpu::GpuSurfaceCellState> replayedFlownStates;
-        const bool downloadedReplayed = flyEngine.downloadActiveSurfaceStates(replayedFlownStates);
+        std::array<render::simulation::SurfaceDomainLedgerEntry, engine::gpu::gpuSurfaceDomainCount> replayedFlownLedger{};
+        const bool downloadedReplayed =
+            flyEngine.downloadActiveSurfaceStates(replayedFlownStates) &&
+            flyEngine.downloadSurfaceBoundaryLedger(replayedFlownLedger);
         const bool stillInProgress = flyEngine.isSurfaceTransitionInProgress();
         flyEngine.shutdown();
 
@@ -1089,23 +1109,40 @@ bool verifySpatialPlanetSamplingOnTravel107(const render::device::GraphicsDevice
                 replayedFlownStates.data(),
                 expectedFlownStates.size() * sizeof(engine::gpu::GpuSurfaceCellState)
             ) == 0;
+        const bool ledgerExactMatch =
+            downloadedReplayed &&
+            std::memcmp(
+                expectedFlownLedger.data(),
+                replayedFlownLedger.data(),
+                expectedFlownLedger.size() * sizeof(render::simulation::SurfaceDomainLedgerEntry)
+            ) == 0;
         if (flyWorld.currentPlanetState.completedStepCount != 1ULL ||
             bytesAfter120 >= 65536U ||
             bytesAfter240 >= 65536U ||
             shiftsAfter120 >= 120U ||
             shiftsAfter240 >= 120U ||
-            !replayExactMatch) {
+            !replayExactMatch ||
+            !ledgerExactMatch) {
             std::fprintf(
                 stderr,
-                "[test-gpu] FAILED (#107 post-step 25 km/s Fly history bound/replay): planetSteps=%llu 120f=(%zu B, %zu shifts) 240f=(%zu B, %zu shifts) exactReplay=%d\n",
+                "[test-gpu] FAILED (#107 post-step 25 km/s Fly history bound/replay): planetSteps=%llu 120f=(%zu B, %zu shifts) 240f=(%zu B, %zu shifts) exactReplay=%d exactLedger=%d (D3 events %.0f vs %.0f, H %.6e vs %.6e, rad %.3f vs %.3f)\n",
                 static_cast<unsigned long long>(flyWorld.currentPlanetState.completedStepCount),
-                bytesAfter120, shiftsAfter120, bytesAfter240, shiftsAfter240, replayExactMatch ? 1 : 0
+                bytesAfter120, shiftsAfter120, bytesAfter240, shiftsAfter240,
+                replayExactMatch ? 1 : 0, ledgerExactMatch ? 1 : 0,
+                replayedFlownLedger[3].accountingEventCount, expectedFlownLedger[3].accountingEventCount,
+                replayedFlownLedger[3].cumulativeBoundaryEnthalpyKelvinCubicMeters,
+                expectedFlownLedger[3].cumulativeBoundaryEnthalpyKelvinCubicMeters,
+                replayedFlownLedger[3].cumulativeShiftedRadiatedEnthalpyKelvinCubicMeters,
+                expectedFlownLedger[3].cumulativeShiftedRadiatedEnthalpyKelvinCubicMeters
             );
             return false;
         }
         std::printf(
-            "[test-gpu] #107 post-step (1 step -> pause) 25 km/s Fly history bound & evicted replay: 120f=(%zu B, %zu shifts) | 240f=(%zu B, %zu shifts) | evictedReplayBitExact=1\n",
-            bytesAfter120, shiftsAfter120, bytesAfter240, shiftsAfter240
+            "[test-gpu] #107 post-step (1 step -> pause) 25 km/s Fly history bound & evicted replay: 120f=(%zu B, %zu shifts) | 240f=(%zu B, %zu shifts) | evictedReplayBitExact=1 | ledgerBitExact=1 (D3 events=%.0f, H=%.6e, rad=%.3f)\n",
+            bytesAfter120, shiftsAfter120, bytesAfter240, shiftsAfter240,
+            replayedFlownLedger[3].accountingEventCount,
+            replayedFlownLedger[3].cumulativeBoundaryEnthalpyKelvinCubicMeters,
+            replayedFlownLedger[3].cumulativeShiftedRadiatedEnthalpyKelvinCubicMeters
         );
     }
 

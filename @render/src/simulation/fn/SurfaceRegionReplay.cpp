@@ -81,6 +81,27 @@ void advanceReplayBudgetOnCommandBuffer(
     const std::uint64_t totalEvents = static_cast<std::uint64_t>(persistence.committedSimulationEvents.size());
     std::uint32_t executedThisCall = 0U;
 
+    auto restoreDepartureLedgerIfReached = [&]() noexcept {
+        if (!replay.hasDepartureBoundaryLedger ||
+            replay.replayEventCursor != replay.departureLedgerEventIndex ||
+            replay.shiftHistoryCursor != replay.departureLedgerShiftCount) {
+            return;
+        }
+        const std::uint32_t ledgerBytes =
+            engine::gpu::gpuSurfaceDomainCount * static_cast<std::uint32_t>(sizeof(SurfaceDomainLedgerEntry));
+        uploadBufferWithinCommandBuffer(
+            resources.gpuDevice,
+            commandBuffer,
+            resources.domainBoundaryLedgerBuffer,
+            resources.ledgerUploadStagingBuffer,
+            replay.departureBoundaryLedger.data(),
+            ledgerBytes
+        );
+        replay.hasDepartureBoundaryLedger = false;
+    };
+
+    restoreDepartureLedgerIfReached();
+
     // Budget recorded surface shifts alongside simulation events (#74) so arbitrarily long same-epoch
     // shift histories (evicted sites or queued redirects) never drain unboundedly inside one frame.
     // Every replayed event uses replay.replayAnchor rather than worldState.surfaceAnchor (#81).
@@ -119,6 +140,7 @@ void advanceReplayBudgetOnCommandBuffer(
                 );
             }
             ++replay.shiftHistoryCursor;
+            restoreDepartureLedgerIfReached();
             ++executedThisCall;
             continue;
         }
@@ -157,6 +179,7 @@ void advanceReplayBudgetOnCommandBuffer(
                 }
             }
             ++replay.replayEventCursor;
+            restoreDepartureLedgerIfReached();
             ++executedThisCall;
             continue;
         }
@@ -200,12 +223,18 @@ void queueOrCompleteSurfaceReplay(
     const engine::voxel::SurfaceAnchor& initialReplayAnchor,
     std::uint64_t replayStartEvent,
     std::uint64_t executedStepCount,
-    std::vector<RecordedSurfaceShift> shiftsToReplay
+    std::vector<RecordedSurfaceShift> shiftsToReplay,
+    bool restoreDepartureBoundaryLedger
 ) {
+    const bool applyDepartureLedger =
+        restoreDepartureBoundaryLedger && persistence.activeRegionHistory.hasDepartureBoundaryLedger;
     const std::uint64_t remainingEvents =
         (executedStepCount > replayStartEvent) ? (executedStepCount - replayStartEvent) : 0ULL;
     const std::uint64_t totalWorkItems = remainingEvents + static_cast<std::uint64_t>(shiftsToReplay.size());
     if (totalWorkItems == 0ULL) {
+        if (applyDepartureLedger) {
+            uploadSurfaceBoundaryLedgerBlocking(resources, persistence.activeRegionHistory.departureBoundaryLedger);
+        }
         worldState.pendingSurfaceTransition.isReplayInProgress = false;
         worldState.pendingSurfaceTransition.replayProgressFraction = 1.0;
         publishAuthoritativeGpuOriginFootProbe(resources, worldState, true);
@@ -219,6 +248,15 @@ void queueOrCompleteSurfaceReplay(
     persistence.replayState.shiftHistoryCursor = 0U;
     persistence.replayState.replayAnchor = initialReplayAnchor;
     persistence.replayState.replayShifts = std::move(shiftsToReplay);
+    persistence.replayState.hasDepartureBoundaryLedger = applyDepartureLedger;
+    persistence.replayState.departureLedgerEventIndex =
+        applyDepartureLedger ? persistence.activeRegionHistory.departureLedgerEventIndex : 0ULL;
+    persistence.replayState.departureLedgerShiftCount =
+        applyDepartureLedger ? persistence.activeRegionHistory.departureLedgerShiftCount : 0U;
+    persistence.replayState.departureBoundaryLedger =
+        applyDepartureLedger
+            ? persistence.activeRegionHistory.departureBoundaryLedger
+            : std::array<SurfaceDomainLedgerEntry, engine::gpu::gpuSurfaceDomainCount>{};
     worldState.pendingSurfaceTransition.isReplayInProgress = true;
     worldState.pendingSurfaceTransition.replayProgressFraction = 0.0;
     worldState.activeViewMode = engine::camera::ViewMode::OrbitalGlobe;
