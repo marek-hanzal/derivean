@@ -208,9 +208,22 @@ int main(int /*argumentCount*/, char** /*argumentValues*/) {
                 }
             }
 
+            const auto& activeProbe = gpuSimulationEngine.latestProbeResult();
+            const float localGroundElevationMeters =
+                (activeProbe.patchValidFlag > 0.5f && std::isfinite(activeProbe.playerFootSurfaceHeightMeters))
+                    ? activeProbe.playerFootSurfaceHeightMeters
+                    : ((worldState.latestSurfaceProbeResult.patchValidFlag > 0.5f &&
+                        std::isfinite(worldState.latestSurfaceProbeResult.playerFootSurfaceHeightMeters))
+                           ? worldState.latestSurfaceProbeResult.playerFootSurfaceHeightMeters
+                           : (worldState.cameraState.surfacePositionMeters.y -
+                              worldState.cameraState.eyeHeightAboveSurfaceMeters));
+            const float heightAboveGroundMeters =
+                std::max(0.0f, worldState.cameraState.surfacePositionMeters.y - localGroundElevationMeters);
+            // Scale Reversed-Z near clip plane strictly by height ABOVE local terrain (never elevation above
+            // sea level), so standing on a +6 km Airy mountain keeps near = 0.08 m without slicing the ground.
             const float nearPlaneMeters =
                 (worldState.activeViewMode == engine::camera::ViewMode::SurfaceVoxels)
-                    ? std::max(0.08f, std::max(0.0f, worldState.cameraState.surfacePositionMeters.y) * 0.0005f)
+                    ? std::max(0.08f, std::max(0.0f, heightAboveGroundMeters - 200.0f) * 0.0005f)
                     : 0.08f;
             const glm::mat4 projectionMatrix = engine::camera::computeReversedZProjectionMatrix(
                 worldState.cameraState.verticalFieldOfViewRadians,
