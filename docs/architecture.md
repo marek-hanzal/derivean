@@ -104,6 +104,10 @@ The material catalog and both continuum shaders evaluate the same IAPWS dynamic 
 
 The local continuum transports both components of depth-enthalpy with the same signed, limited mass flux and upwind donor depth at each face. Adjacent cells use the same face transfers with opposite signs. The GPU differences the two components independently and accumulates the upper update before adding the stored and transported residuals. Phase equilibrium then uses the updated column enthalpy.
 
+## Planet-to-surface flow
+
+Newly initialized surface domains and exposed shift cells that sample the planetary base use the same Delaunay weights for physical depth and column momentum from the committed snapshot. Vertex momentum is recorded in the planet frame for replay and expressed in the destination anchor's east, north, and up basis when the patch is packed. The GPU removes radial momentum at the query point, divides the tangent components by planetary depth, and scales the anchor east and north velocities by the local column depth. Dry planetary samples and rheologically locked local columns start with zero momentum.
+
 ## Wet and dry surface coupling
 
 The surface halo relaxes toward the coarse state only where the facing exterior coarse columns can carry the opposite transfer of volume, enthalpy, and horizontal fluid momentum. At a dry or locked face the exchange is zero. In a wet film the coupling weight tends to zero with the available depth using the coarse halo's 0.05 m reconstruction floor as the transition scale. The fine momentum update applies only the change from advection and relaxation, so a moving fine film retains its momentum in the zero-exchange limit. Dry columns can still gain fluid through the continuum step.

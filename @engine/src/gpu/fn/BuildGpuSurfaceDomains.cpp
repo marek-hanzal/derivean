@@ -1,4 +1,4 @@
-// Cohesive zero-allocation Delaunay spatial patch builder and epoch-keyed planetary vertex snapshot resolver for surface initialization and replay (#107, #111) (266 lines).
+// Cohesive zero-allocation Delaunay spatial patch builder and epoch-keyed planetary vertex snapshot resolver for surface initialization and replay (#107, #111) (288 lines).
 #include "gpu/fn/BuildGpuInitialBuffers.hpp"
 
 #include "interior/fn/InteriorProperties.hpp"
@@ -21,7 +21,11 @@ CompactPlanetCellSnapshot readLivePlanetCellSnapshot(
     std::uint32_t totalCellCount,
     std::uint32_t cellIndex
 ) noexcept {
-    const double fluidDepth = std::max(livePlanetState.fluidDepthMeters[cellIndex], 1.0e-3);
+    const double fluidDepth = std::max(0.0, livePlanetState.fluidDepthMeters[cellIndex]);
+    const bool hasWetColumnMomentum = fluidDepth > 0.0 &&
+        cellIndex < livePlanetState.momentumComponentX.size() &&
+        cellIndex < livePlanetState.momentumComponentY.size() &&
+        cellIndex < livePlanetState.momentumComponentZ.size();
     const double depthEnthalpy = livePlanetState.depthTemperatureProduct[cellIndex];
     const float htHi = static_cast<float>(depthEnthalpy);
     const float htLo = static_cast<float>(depthEnthalpy - static_cast<double>(htHi));
@@ -34,6 +38,9 @@ CompactPlanetCellSnapshot readLivePlanetCellSnapshot(
         htLo,
         hasChemCrust ? static_cast<float>(livePlanetState.chemicalCrustThicknessMeters[cellIndex]) : 0.0f,
         hasFelsic ? static_cast<float>(livePlanetState.crustFelsicFraction[cellIndex]) : 0.0f,
+        hasWetColumnMomentum ? static_cast<float>(livePlanetState.momentumComponentX[cellIndex]) : 0.0f,
+        hasWetColumnMomentum ? static_cast<float>(livePlanetState.momentumComponentY[cellIndex]) : 0.0f,
+        hasWetColumnMomentum ? static_cast<float>(livePlanetState.momentumComponentZ[cellIndex]) : 0.0f,
     };
 }
 
@@ -112,6 +119,18 @@ SurfacePlanetSpatialPatch buildSurfacePlanetSpatialPatchWithResolver(
     };
     pushCandidate(startTriangleIndex);
 
+    const auto projectColumnMomentum = [&surfaceAnchor](const CompactPlanetCellSnapshot& vertex) noexcept {
+        const simulation::math::Vector3Double planetMomentum{
+            vertex.momentumComponentX, vertex.momentumComponentY, vertex.momentumComponentZ
+        };
+        return std::array<float, 4>{
+            static_cast<float>(simulation::math::computeDotProduct(planetMomentum, surfaceAnchor.eastAxis)),
+            static_cast<float>(simulation::math::computeDotProduct(planetMomentum, surfaceAnchor.northAxis)),
+            static_cast<float>(simulation::math::computeDotProduct(planetMomentum, surfaceAnchor.upAxis)),
+            0.0f,
+        };
+    };
+
     while (frontierHeapCount > 0U && patch.triangleCount < kMaxSurfacePlanetPatchTriangles) {
         std::pop_heap(frontierHeap.begin(), frontierHeap.begin() + static_cast<std::ptrdiff_t>(frontierHeapCount), compareFrontierCandidate);
         const std::uint32_t triIndex = frontierHeap[--frontierHeapCount].triangleIndex;
@@ -167,6 +186,9 @@ SurfacePlanetSpatialPatch buildSurfacePlanetSpatialPatchWithResolver(
                 s2.crustFelsicFraction,
                 graniteSlot,
             },
+            projectColumnMomentum(s0),
+            projectColumnMomentum(s1),
+            projectColumnMomentum(s2),
         };
     }
 

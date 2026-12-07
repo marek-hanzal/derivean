@@ -1,7 +1,7 @@
 #pragma once
 // Cohesive shared GPU local spherical Delaunay patch sampling, sphere-anchored volcanic crust relief,
 // route-independent base surface evaluation (#113), differentiated lithology resolution, and Dekker (1971)
-// 48-bit product helpers shared by SurfaceInitializeDomains.comp and SurfaceContinuumShift.comp (344 lines).
+// 48-bit product helpers shared by SurfaceInitializeDomains.comp and SurfaceContinuumShift.comp (376 lines).
 
 #include "simulation/PhaseEquilibriumCommon.slang"
 
@@ -14,6 +14,9 @@ struct PlanetDelaunayTriangle {
     float4 depthEnthalpyLow012;
     float4 chemicalCrust012AndBasaltSlot;
     float4 felsicFraction012AndGraniteSlot;
+    float4 firstVertexColumnMomentumInAnchor;
+    float4 secondVertexColumnMomentumInAnchor;
+    float4 thirdVertexColumnMomentumInAnchor;
 };
 
 struct SurfaceDelaunaySample {
@@ -27,6 +30,8 @@ struct SurfaceDelaunaySample {
     float graniteSlot;
     bool differentiationActive;
     uint matchedTriangleIndex;
+    float3 barycentricWeights;
+    float3 queryDirectionInAnchor;
 };
 
 struct AuthoritativeBaseSurfaceSample {
@@ -220,6 +225,8 @@ SurfaceDelaunaySample samplePlanetDelaunayPatchHintedCommon(
     result.graniteSlot = matched.felsicFraction012AndGraniteSlot.w;
     result.differentiationActive = (result.basaltSlot >= 0.0);
     result.matchedTriangleIndex = bestTriangle;
+    result.barycentricWeights = float3(normalizedWeight0, normalizedWeight1, normalizedWeight2);
+    result.queryDirectionInAnchor = pointEastNorthUp;
     return result;
 }
 
@@ -341,4 +348,29 @@ AuthoritativeBaseSurfaceSample evaluateAuthoritativeBaseSurfaceSampleCommon(
     outputSample.matchedTriangleIndex = patchSample.matchedTriangleIndex;
     outputSample.delaunaySample = patchSample;
     return outputSample;
+}
+
+float2 computeAuthoritativeBaseSurfaceColumnMomentum(
+    StructuredBuffer<PlanetDelaunayTriangle> planetPatchTriangles,
+    AuthoritativeBaseSurfaceSample baseSurface,
+    float localDepthMeters
+) {
+    if (baseSurface.isRheologicallyLocked || localDepthMeters <= 0.0) {
+        return float2(0.0, 0.0);
+    }
+    const PlanetDelaunayTriangle triangle = planetPatchTriangles[baseSurface.matchedTriangleIndex];
+    const float3 weights = baseSurface.delaunaySample.barycentricWeights;
+    const float planetDepthMeters = dot(weights, triangle.fluidDepth012.xyz);
+    if (planetDepthMeters <= 0.0) {
+        return float2(0.0, 0.0);
+    }
+    const float3 planetColumnMomentumInAnchor =
+        weights.x * triangle.firstVertexColumnMomentumInAnchor.xyz +
+        weights.y * triangle.secondVertexColumnMomentumInAnchor.xyz +
+        weights.z * triangle.thirdVertexColumnMomentumInAnchor.xyz;
+    const float3 queryDirection = baseSurface.delaunaySample.queryDirectionInAnchor;
+    const float3 tangentMomentum = planetColumnMomentumInAnchor -
+        dot(planetColumnMomentumInAnchor, queryDirection) * queryDirection;
+    // Convert tangent momentum to velocity with the planet inspector's 1 µm guard, then scale it for local depth.
+    return tangentMomentum.xy * (localDepthMeters / max(planetDepthMeters, 1.0e-6));
 }
