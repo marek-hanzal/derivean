@@ -441,7 +441,11 @@ void applyInteriorGeothermalExchangeGpu(
     const float conductance = conductiveConductance + heatPipeConductance;
 
     // 3. Exact unconditionally-stable two-reservoir exponential exchange (overflow-safe reduced heat capacity).
-    const float surfaceArealHeatCapacity = safeDepthMeters / invVolHeatCap;
+    // Uses solid-phase areal heat capacity when the surface layer is solid so large steps never overshoot T_mantle.
+    const float solidHeatCapacityRatio = computeSolidSpecificHeatCapacityRatio(thermoMaterial);
+    const float enthalpySolidus = computeSolidusSpecificEnthalpyEquivalentKelvin(thermoMaterial);
+    const float surfaceHeatCapacityRatio = (preSpecificEnthalpy <= enthalpySolidus) ? solidHeatCapacityRatio : 1.0;
+    const float surfaceArealHeatCapacity = (safeDepthMeters * surfaceHeatCapacityRatio) / invVolHeatCap;
     const float reducedHeatCapacity =
         surfaceArealHeatCapacity / (1.0 + surfaceArealHeatCapacity / mantleArealHeatCapacity);
     const float relaxationArgument = (conductance * deltaSeconds) / max(reducedHeatCapacity, 1.0);

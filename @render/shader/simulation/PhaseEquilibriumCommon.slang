@@ -1,5 +1,5 @@
 #pragma once
-// Cohesive GPU total-enthalpy phase equilibrium, Roscoe viscosity, optical phase slots, and 3-regime cooling helpers (338 lines).
+// Cohesive GPU total-enthalpy phase equilibrium, Roscoe viscosity, optical phase slots, and 3-regime cooling helpers (469 lines).
 #include "simulation/RadiativeTransferCommon.slang"
 
 struct GpuMaterialParameters {
@@ -8,6 +8,7 @@ struct GpuMaterialParameters {
     float4 dragAndTemperatureBounds;    // x = basalDrag, y = coulombTangent, z = minTempK, w = maxTempK
     float4 opticalSurfaceAndEmission;   // xyz = linearAlbedo, w = thermalEmissivity
     float4 heatCapacityAndConductivity; // x = specificHeat, y = invVolumetricHeatCap, z = conductivity, w = latentHeat
+    float4 phaseThermalParameters;      // x = solidSpecificHeatCapacityRatio (c_p,solid / c_p,reference), yzw = reserved
 };
 
 // Critical crystal packing fraction where magma locks rheologically into a solid crust (Roscoe 1952; Costa et al. 2009).
@@ -83,21 +84,104 @@ float computeLatentTemperatureEquivalentKelvin(GpuMaterialParameters material) {
     return material.heatCapacityAndConductivity.w / material.heatCapacityAndConductivity.x;
 }
 
+// Solid-to-reference isobaric specific heat ratio c_p,solid / c_p,reference
+// (Feistel & Wagner 2006 IAPWS-06 for H2O Ice Ih 2097 / 4182 J/(kg*K); Schon 2015 for solid rocks).
+float computeSolidSpecificHeatCapacityRatio(GpuMaterialParameters material) {
+    if (computeLatentTemperatureEquivalentKelvin(material) <= 0.0) {
+        return 1.0;
+    }
+    const float ratio = material.phaseThermalParameters.x;
+    return (ratio > 0.0) ? ratio : 1.0;
+}
+
+float computeSolidusSpecificEnthalpyEquivalentKelvin(GpuMaterialParameters material) {
+    const float solidHeatCapacityRatio = computeSolidSpecificHeatCapacityRatio(material);
+    return solidHeatCapacityRatio * material.densityAndThermodynamics.z;
+}
+
+float computeLiquidEnthalpyOffsetKelvin(GpuMaterialParameters material) {
+    const float latentTemperatureEquivalent = computeLatentTemperatureEquivalentKelvin(material);
+    const float solidHeatCapacityRatio = computeSolidSpecificHeatCapacityRatio(material);
+    const float solidusTemperatureKelvin = material.densityAndThermodynamics.z;
+    const float liquidusTemperatureKelvin = max(material.densityAndThermodynamics.w, solidusTemperatureKelvin);
+    return latentTemperatureEquivalent -
+           0.5 * (1.0 - solidHeatCapacityRatio) * (solidusTemperatureKelvin + liquidusTemperatureKelvin);
+}
+
+float computeLiquidusSpecificEnthalpyEquivalentKelvin(GpuMaterialParameters material) {
+    const float solidusTemperatureKelvin = material.densityAndThermodynamics.z;
+    const float liquidusTemperatureKelvin = max(material.densityAndThermodynamics.w, solidusTemperatureKelvin);
+    return liquidusTemperatureKelvin + computeLiquidEnthalpyOffsetKelvin(material);
+}
+
+float computeMushEffectiveHeatCapacityRatio(GpuMaterialParameters material) {
+    const float latentTemperatureEquivalent = computeLatentTemperatureEquivalentKelvin(material);
+    const float solidHeatCapacityRatio = computeSolidSpecificHeatCapacityRatio(material);
+    const float solidusTemperatureKelvin = material.densityAndThermodynamics.z;
+    const float liquidusTemperatureKelvin = max(material.densityAndThermodynamics.w, solidusTemperatureKelvin);
+    const float meltingIntervalKelvin = liquidusTemperatureKelvin - solidusTemperatureKelvin;
+    if (meltingIntervalKelvin <= 1.0e-4) {
+        return 1.0;
+    }
+    const float mushSensibleHeatCapacityRatio = 0.5 * (solidHeatCapacityRatio + 1.0);
+    return mushSensibleHeatCapacityRatio + (latentTemperatureEquivalent / meltingIntervalKelvin);
+}
+
+float computeTemperatureRateFromEnthalpyRate(
+    float specificEnthalpyEquivalentKelvin,
+    float enthalpyRateKelvinPerSecond,
+    GpuMaterialParameters material
+) {
+    const float latentTemperatureEquivalent = computeLatentTemperatureEquivalentKelvin(material);
+    if (latentTemperatureEquivalent <= 0.0) {
+        return enthalpyRateKelvinPerSecond;
+    }
+    const float rawRatio = material.phaseThermalParameters.x;
+    const float solidHeatCapacityRatio = (rawRatio > 0.0) ? rawRatio : 1.0;
+    const float solidusTemperatureKelvin = material.densityAndThermodynamics.z;
+    const float liquidusTemperatureKelvin = max(material.densityAndThermodynamics.w, solidusTemperatureKelvin);
+    const float solidusEnthalpy = solidHeatCapacityRatio * solidusTemperatureKelvin;
+    const float liquidEnthalpyOffset =
+        latentTemperatureEquivalent -
+        0.5 * (1.0 - solidHeatCapacityRatio) * (solidusTemperatureKelvin + liquidusTemperatureKelvin);
+    const float liquidusEnthalpy = liquidusTemperatureKelvin + liquidEnthalpyOffset;
+    if (specificEnthalpyEquivalentKelvin <= solidusEnthalpy) {
+        return enthalpyRateKelvinPerSecond / solidHeatCapacityRatio;
+    }
+    if (specificEnthalpyEquivalentKelvin >= liquidusEnthalpy) {
+        return enthalpyRateKelvinPerSecond;
+    }
+    const float meltingIntervalKelvin = liquidusTemperatureKelvin - solidusTemperatureKelvin;
+    if (meltingIntervalKelvin <= 1.0e-4) {
+        return 0.0;
+    }
+    const float mushEffectiveHeatCapacityRatio =
+        0.5 * (solidHeatCapacityRatio + 1.0) + (latentTemperatureEquivalent / meltingIntervalKelvin);
+    return enthalpyRateKelvinPerSecond / mushEffectiveHeatCapacityRatio;
+}
+
 float computeSpecificEnthalpyEquivalentKelvin(float temperatureKelvin, GpuMaterialParameters material) {
-    const float latentTemp = computeLatentTemperatureEquivalentKelvin(material);
-    if (latentTemp <= 0.0) {
+    const float latentTemperatureEquivalent = computeLatentTemperatureEquivalentKelvin(material);
+    if (latentTemperatureEquivalent <= 0.0) {
         return temperatureKelvin;
     }
-    const float solidus = material.densityAndThermodynamics.z;
-    const float liquidus = max(material.densityAndThermodynamics.w, solidus);
-    if (temperatureKelvin <= solidus) {
-        return temperatureKelvin;
+    const float solidHeatCapacityRatio = computeSolidSpecificHeatCapacityRatio(material);
+    const float solidusTemperatureKelvin = material.densityAndThermodynamics.z;
+    const float liquidusTemperatureKelvin = max(material.densityAndThermodynamics.w, solidusTemperatureKelvin);
+    const float solidusEnthalpy = solidHeatCapacityRatio * solidusTemperatureKelvin;
+    const float liquidEnthalpyOffset =
+        latentTemperatureEquivalent -
+        0.5 * (1.0 - solidHeatCapacityRatio) * (solidusTemperatureKelvin + liquidusTemperatureKelvin);
+    const float liquidusEnthalpy = liquidusTemperatureKelvin + liquidEnthalpyOffset;
+    if (temperatureKelvin <= solidusTemperatureKelvin) {
+        return solidHeatCapacityRatio * temperatureKelvin;
     }
-    if (temperatureKelvin >= liquidus) {
-        return temperatureKelvin + latentTemp;
+    if (temperatureKelvin >= liquidusTemperatureKelvin) {
+        return temperatureKelvin + liquidEnthalpyOffset;
     }
-    const float meltFraction = (temperatureKelvin - solidus) / max(liquidus - solidus, 1.0e-6);
-    return temperatureKelvin + meltFraction * latentTemp;
+    const float meltFraction =
+        (temperatureKelvin - solidusTemperatureKelvin) / max(liquidusTemperatureKelvin - solidusTemperatureKelvin, 1.0e-6);
+    return solidusEnthalpy + meltFraction * (liquidusEnthalpy - solidusEnthalpy);
 }
 
 float computeMinimumSpecificEnthalpyEquivalentKelvin(GpuMaterialParameters material) {
@@ -116,8 +200,8 @@ float computeMobileLiquidFraction(float solidFraction) {
     return clamp(1.0 - (clampedSolid / kRheologicalLockupSolidFraction), 0.0, 1.0);
 }
 
-// Mandatory equilibration map: conserved specific enthalpy theta -> (T, solidFraction, materialIndex, isLocked).
-// Lebrun et al. (2013) Section 2.2 eq. 2-3; Voller & Prakash (1987) enthalpy-porosity formulation.
+// Mandatory equilibration map: conserved piecewise specific enthalpy theta = H / c_p,ref -> (T, solidFraction, materialIndex, isLocked).
+// Lebrun et al. (2013) Section 2.2 eq. 2-3; Voller & Prakash (1987); Feistel & Wagner (2006) for solid Ice Ih c_p.
 void equilibratePhaseFromEnthalpy(
     float specificEnthalpyEquivalentKelvin,
     GpuMaterialParameters thermoMaterial,
@@ -127,9 +211,9 @@ void equilibratePhaseFromEnthalpy(
     out uint updatedMaterialIndexOut,
     out bool isRheologicallyLockedOut
 ) {
-    const float latentTemp = computeLatentTemperatureEquivalentKelvin(thermoMaterial);
+    const float latentTemperatureEquivalent = computeLatentTemperatureEquivalentKelvin(thermoMaterial);
     const uint rheologyModel = uint(thermoMaterial.rheologyParameters.x + 0.5);
-    if (latentTemp <= 0.0) {
+    if (latentTemperatureEquivalent <= 0.0) {
         temperatureKelvinOut = specificEnthalpyEquivalentKelvin;
         solidFractionOut = (rheologyModel == 3u) ? 1.0 : 0.0;
         updatedMaterialIndexOut = currentMaterialIndex;
@@ -137,25 +221,29 @@ void equilibratePhaseFromEnthalpy(
         return;
     }
 
-    const float solidus = thermoMaterial.densityAndThermodynamics.z;
-    const float liquidus = max(thermoMaterial.densityAndThermodynamics.w, solidus);
-    const float enthalpySolidus = solidus;
-    const float enthalpyLiquidus = liquidus + latentTemp;
+    const float solidHeatCapacityRatio = computeSolidSpecificHeatCapacityRatio(thermoMaterial);
+    const float solidusTemperatureKelvin = thermoMaterial.densityAndThermodynamics.z;
+    const float liquidusTemperatureKelvin = max(thermoMaterial.densityAndThermodynamics.w, solidusTemperatureKelvin);
+    const float enthalpySolidus = solidHeatCapacityRatio * solidusTemperatureKelvin;
+    const float liquidEnthalpyOffset =
+        latentTemperatureEquivalent -
+        0.5 * (1.0 - solidHeatCapacityRatio) * (solidusTemperatureKelvin + liquidusTemperatureKelvin);
+    const float enthalpyLiquidus = liquidusTemperatureKelvin + liquidEnthalpyOffset;
 
     float meltFraction = 1.0;
     if (specificEnthalpyEquivalentKelvin <= enthalpySolidus) {
-        temperatureKelvinOut = specificEnthalpyEquivalentKelvin;
+        temperatureKelvinOut = specificEnthalpyEquivalentKelvin / solidHeatCapacityRatio;
         meltFraction = 0.0;
         solidFractionOut = 1.0;
     } else if (specificEnthalpyEquivalentKelvin >= enthalpyLiquidus) {
-        temperatureKelvinOut = specificEnthalpyEquivalentKelvin - latentTemp;
+        temperatureKelvinOut = specificEnthalpyEquivalentKelvin - liquidEnthalpyOffset;
         meltFraction = 1.0;
         solidFractionOut = 0.0;
     } else {
         const float denominator = max(enthalpyLiquidus - enthalpySolidus, 1.0e-6);
         meltFraction = clamp((specificEnthalpyEquivalentKelvin - enthalpySolidus) / denominator, 0.0, 1.0);
         solidFractionOut = 1.0 - meltFraction;
-        temperatureKelvinOut = solidus + meltFraction * (liquidus - solidus);
+        temperatureKelvinOut = solidusTemperatureKelvin + meltFraction * (liquidusTemperatureKelvin - solidusTemperatureKelvin);
     }
 
     isRheologicallyLockedOut = (solidFractionOut >= kRheologicalLockupSolidFraction);
@@ -248,34 +336,49 @@ float computeRadiativeEnthalpyDropKelvin(
         );
     }
 
-    const float solidus = thermoMaterial.densityAndThermodynamics.z;
-    const float liquidus = max(thermoMaterial.densityAndThermodynamics.w, solidus);
-    const float enthalpySolidus = solidus;
-    const float enthalpyLiquidus = liquidus + latentTemp;
+    const float rawSolidRatio = thermoMaterial.phaseThermalParameters.x;
+    const float solidHeatCapacityRatio = (rawSolidRatio > 0.0) ? rawSolidRatio : 1.0;
+    const float solidusTemperatureKelvin = thermoMaterial.densityAndThermodynamics.z;
+    const float liquidusTemperatureKelvin = max(thermoMaterial.densityAndThermodynamics.w, solidusTemperatureKelvin);
+    const float enthalpySolidus = solidHeatCapacityRatio * solidusTemperatureKelvin;
+    const float mushSensibleHeatCapacityRatio = 0.5 * (solidHeatCapacityRatio + 1.0);
+    const float liquidEnthalpyOffset =
+        latentTemp - 0.5 * (1.0 - solidHeatCapacityRatio) * (solidusTemperatureKelvin + liquidusTemperatureKelvin);
+    const float enthalpyLiquidus = liquidusTemperatureKelvin + liquidEnthalpyOffset;
+    const float spaceSpecificEnthalpy = (spaceTemperatureKelvin <= solidusTemperatureKelvin)
+        ? (solidHeatCapacityRatio * spaceTemperatureKelvin)
+        : ((spaceTemperatureKelvin >= liquidusTemperatureKelvin)
+               ? (spaceTemperatureKelvin + liquidEnthalpyOffset)
+               : (enthalpySolidus +
+                  ((spaceTemperatureKelvin - solidusTemperatureKelvin) /
+                   max(liquidusTemperatureKelvin - solidusTemperatureKelvin, 1.0e-6)) *
+                      (enthalpyLiquidus - enthalpySolidus)));
     const float baseCoolingRate =
         (emissivity * kStefanBoltzmannConstantWattsPerSquareMeterKelvinFourth * invVolHeatCap) /
         thermalLayerDepthMeters;
 
-    float theta = max(initialSpecificEnthalpyEquivalentKelvin, spaceTemperatureKelvin);
+    float theta = max(initialSpecificEnthalpyEquivalentKelvin, spaceSpecificEnthalpy);
     float remainingSeconds = deltaSeconds;
     float totalEnthalpyDrop = 0.0;
 
-    // Regime 1: Fully molten above liquidus.
+    // Regime 1: Fully molten above liquidus (c_p = c_p,liquid = c_p,reference).
     if (theta > enthalpyLiquidus && remainingSeconds > 0.0) {
-        const float temperature = theta - latentTemp;
-        const float targetTemp = max(liquidus, spaceTemperatureKelvin);
+        const float temperature = theta - liquidEnthalpyOffset;
+        const float targetTemperature = max(liquidusTemperatureKelvin, spaceTemperatureKelvin);
         float timeToLiquidus = 1.0e38;
-        if (temperature > targetTemp && targetTemp == liquidus && liquidus > spaceTemperatureKelvin) {
-            const float bgRatio = spaceTemperatureKelvin / temperature;
-            const float bgRatioSq = bgRatio * bgRatio;
-            const float effRate = baseCoolingRate * max(0.0, 1.0 - bgRatioSq * bgRatioSq);
-            if (effRate > 0.0) {
-                const float invT3 = 1.0 / (temperature * temperature * temperature);
-                const float invTarget3 = 1.0 / (liquidus * liquidus * liquidus);
-                timeToLiquidus = (invTarget3 - invT3) / (3.0 * effRate);
+        if (temperature > targetTemperature && targetTemperature == liquidusTemperatureKelvin &&
+            liquidusTemperatureKelvin > spaceTemperatureKelvin) {
+            const float backgroundRatio = spaceTemperatureKelvin / temperature;
+            const float backgroundRatioSquared = backgroundRatio * backgroundRatio;
+            const float effectiveRate = baseCoolingRate * max(0.0, 1.0 - backgroundRatioSquared * backgroundRatioSquared);
+            if (effectiveRate > 0.0) {
+                const float inverseTemperatureCubed = 1.0 / (temperature * temperature * temperature);
+                const float inverseTargetCubed =
+                    1.0 / (liquidusTemperatureKelvin * liquidusTemperatureKelvin * liquidusTemperatureKelvin);
+                timeToLiquidus = (inverseTargetCubed - inverseTemperatureCubed) / (3.0 * effectiveRate);
             }
         }
-        if (remainingSeconds >= timeToLiquidus && targetTemp == liquidus) {
+        if (remainingSeconds >= timeToLiquidus && targetTemperature == liquidusTemperatureKelvin) {
             totalEnthalpyDrop += (theta - enthalpyLiquidus);
             theta = enthalpyLiquidus;
             remainingSeconds -= timeToLiquidus;
@@ -289,11 +392,13 @@ float computeRadiativeEnthalpyDropKelvin(
 
     // Regime 2: Two-phase mush / latent-heat release.
     if (theta > enthalpySolidus && theta <= enthalpyLiquidus && remainingSeconds > 0.0) {
-        const float meltingInterval = liquidus - solidus;
+        const float meltingInterval = liquidusTemperatureKelvin - solidusTemperatureKelvin;
         if (meltingInterval <= 1.0e-4) {
-            // Isothermal pure-substance freezing plateau (e.g. Water at 273.15 K).
-            if (solidus > spaceTemperatureKelvin) {
-                const float flux = computeOutgoingRadiativeFluxWattsPerSquareMeter(emissivity, solidus, spaceTemperatureKelvin);
+            // Isothermal pure-substance freezing plateau (e.g. Water at 273.15 K, L_f = 333,500 J/kg).
+            if (solidusTemperatureKelvin > spaceTemperatureKelvin) {
+                const float flux = computeOutgoingRadiativeFluxWattsPerSquareMeter(
+                    emissivity, solidusTemperatureKelvin, spaceTemperatureKelvin
+                );
                 const float thetaRate = flux * invVolHeatCap / thermalLayerDepthMeters;
                 const float availableLatent = theta - enthalpySolidus;
                 const float timeToSolidus = (thetaRate > 0.0) ? (availableLatent / thetaRate) : 1.0e38;
@@ -309,28 +414,30 @@ float computeRadiativeEnthalpyDropKelvin(
                 remainingSeconds = 0.0;
             }
         } else {
-            const float effectiveHeatCapacityScale = 1.0 + latentTemp / meltingInterval;
+            const float effectiveHeatCapacityScale = mushSensibleHeatCapacityRatio + latentTemp / meltingInterval;
             const float meltFraction = (theta - enthalpySolidus) / (enthalpyLiquidus - enthalpySolidus);
-            const float temperature = solidus + meltFraction * meltingInterval;
-            const float targetTemp = max(solidus, spaceTemperatureKelvin);
+            const float temperature = solidusTemperatureKelvin + meltFraction * meltingInterval;
+            const float targetTemperature = max(solidusTemperatureKelvin, spaceTemperatureKelvin);
             const float mushCoolingRate = baseCoolingRate / effectiveHeatCapacityScale;
             float timeToSolidus = 1.0e38;
-            if (temperature > targetTemp && targetTemp == solidus && solidus > spaceTemperatureKelvin) {
-                const float bgRatio = spaceTemperatureKelvin / temperature;
-                const float bgRatioSq = bgRatio * bgRatio;
-                const float effRate = mushCoolingRate * max(0.0, 1.0 - bgRatioSq * bgRatioSq);
-                if (effRate > 0.0) {
-                    const float invT3 = 1.0 / (temperature * temperature * temperature);
-                    const float invTarget3 = 1.0 / (solidus * solidus * solidus);
-                    timeToSolidus = (invTarget3 - invT3) / (3.0 * effRate);
+            if (temperature > targetTemperature && targetTemperature == solidusTemperatureKelvin &&
+                solidusTemperatureKelvin > spaceTemperatureKelvin) {
+                const float backgroundRatio = spaceTemperatureKelvin / temperature;
+                const float backgroundRatioSquared = backgroundRatio * backgroundRatio;
+                const float effectiveRate = mushCoolingRate * max(0.0, 1.0 - backgroundRatioSquared * backgroundRatioSquared);
+                if (effectiveRate > 0.0) {
+                    const float inverseTemperatureCubed = 1.0 / (temperature * temperature * temperature);
+                    const float inverseTargetCubed =
+                        1.0 / (solidusTemperatureKelvin * solidusTemperatureKelvin * solidusTemperatureKelvin);
+                    timeToSolidus = (inverseTargetCubed - inverseTemperatureCubed) / (3.0 * effectiveRate);
                 }
             }
-            if (remainingSeconds >= timeToSolidus && targetTemp == solidus) {
+            if (remainingSeconds >= timeToSolidus && targetTemperature == solidusTemperatureKelvin) {
                 totalEnthalpyDrop += (theta - enthalpySolidus);
                 theta = enthalpySolidus;
                 remainingSeconds -= timeToSolidus;
             } else {
-                const float tempDrop = computeRadiativeTemperatureDropKelvin(
+                const float temperatureDrop = computeRadiativeTemperatureDropKelvin(
                     temperature,
                     emissivity,
                     invVolHeatCap / effectiveHeatCapacityScale,
@@ -338,18 +445,25 @@ float computeRadiativeEnthalpyDropKelvin(
                     spaceTemperatureKelvin,
                     remainingSeconds
                 );
-                totalEnthalpyDrop += tempDrop * effectiveHeatCapacityScale;
+                totalEnthalpyDrop += temperatureDrop * effectiveHeatCapacityScale;
                 remainingSeconds = 0.0;
             }
         }
     }
 
-    // Regime 3: Fully solid below solidus.
+    // Regime 3: Fully solid below solidus (c_p = c_p,solid = solidHeatCapacityRatio * c_p,reference).
     if (theta <= enthalpySolidus && remainingSeconds > 0.0) {
-        totalEnthalpyDrop += computeRadiativeTemperatureDropKelvin(
-            theta, emissivity, invVolHeatCap, thermalLayerDepthMeters, spaceTemperatureKelvin, remainingSeconds
+        const float solidTemperatureKelvin = theta / solidHeatCapacityRatio;
+        const float solidTemperatureDropKelvin = computeRadiativeTemperatureDropKelvin(
+            solidTemperatureKelvin,
+            emissivity,
+            invVolHeatCap / solidHeatCapacityRatio,
+            thermalLayerDepthMeters,
+            spaceTemperatureKelvin,
+            remainingSeconds
         );
+        totalEnthalpyDrop += solidTemperatureDropKelvin * solidHeatCapacityRatio;
     }
 
-    return min(totalEnthalpyDrop, max(0.0, initialSpecificEnthalpyEquivalentKelvin - spaceTemperatureKelvin));
+    return min(totalEnthalpyDrop, max(0.0, initialSpecificEnthalpyEquivalentKelvin - spaceSpecificEnthalpy));
 }

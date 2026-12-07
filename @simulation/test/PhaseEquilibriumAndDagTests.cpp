@@ -94,19 +94,42 @@ void testSlice2PhaseEquilibriumInvariants() {
         "Slice 2 (#77): Peridotite enthalpy map transitions cleanly across molten -> mush -> solid Peridotite lithology"
     );
 
-    // 2. Water isothermal freezing plateau at 273.15 K (T stays pinned at 273.15 K while releasing latent heat).
+    // 2. Water isothermal freezing plateau at 273.15 K with distinct solid Ice Ih c_p (2097 J/(kg*K),
+    //    Feistel & Wagner 2006) vs liquid Water c_p (4182 J/(kg*K), Wagner & Pruss 2002) and shared L_f = 333,500 J/kg.
+    const auto waterProperties = material::getMaterialProperties(material::MaterialIdentifier::Water);
+    const auto iceProperties = material::getMaterialProperties(material::MaterialIdentifier::Ice);
     const double waterLiquidTheta = material::computeSpecificEnthalpyEquivalentKelvin(280.0, material::MaterialIdentifier::Water);
-    const auto waterLiquidEq = material::equilibratePhaseFromEnthalpy(waterLiquidTheta, material::MaterialIdentifier::Water);
-    const auto waterSlushEq = material::equilibratePhaseFromEnthalpy(273.15 + 40.0, material::MaterialIdentifier::Water);
-    const auto iceEq = material::equilibratePhaseFromEnthalpy(260.0, material::MaterialIdentifier::Water);
+    const double waterLiquidHigherTheta =
+        material::computeSpecificEnthalpyEquivalentKelvin(290.0, material::MaterialIdentifier::Water);
+    const double waterSolidusTheta = material::computeSolidusSpecificEnthalpyEquivalentKelvin(material::MaterialIdentifier::Water);
+    const double waterLiquidusTheta = material::computeLiquidusSpecificEnthalpyEquivalentKelvin(material::MaterialIdentifier::Water);
+    const double waterSlushTheta = 0.5 * (waterSolidusTheta + waterLiquidusTheta);
+    const double iceTheta260 = material::computeSpecificEnthalpyEquivalentKelvin(260.0, material::MaterialIdentifier::Ice);
+    const double iceTheta250 = material::computeSpecificEnthalpyEquivalentKelvin(250.0, material::MaterialIdentifier::Ice);
+    const auto waterLiquidEquilibrium =
+        material::equilibratePhaseFromEnthalpy(waterLiquidTheta, material::MaterialIdentifier::Water);
+    const auto waterSlushEquilibrium =
+        material::equilibratePhaseFromEnthalpy(waterSlushTheta, material::MaterialIdentifier::Water);
+    const auto iceEquilibrium =
+        material::equilibratePhaseFromEnthalpy(iceTheta260, material::MaterialIdentifier::Ice);
+    const double impliedWaterSpecificHeat =
+        waterProperties.specificHeatCapacityJoulesPerKilogramKelvin * (waterLiquidHigherTheta - waterLiquidTheta) / 10.0;
+    const double impliedIceSpecificHeat =
+        waterProperties.specificHeatCapacityJoulesPerKilogramKelvin * (iceTheta260 - iceTheta250) / 10.0;
+    const double impliedLatentHeat =
+        waterProperties.specificHeatCapacityJoulesPerKilogramKelvin * (waterLiquidusTheta - waterSolidusTheta);
     requireTest(
-        std::abs(waterLiquidEq.temperatureKelvin - 280.0) < 1.0e-9 &&
-            waterLiquidEq.effectiveMaterialIdentifier == material::MaterialIdentifier::Water &&
-            std::abs(waterSlushEq.temperatureKelvin - 273.15) < 1.0e-9 &&
-            waterSlushEq.solidFraction > 0.4 && waterSlushEq.solidFraction < 0.6 &&
-            std::abs(iceEq.temperatureKelvin - 260.0) < 1.0e-9 && iceEq.solidFraction == 1.0 &&
-            iceEq.effectiveMaterialIdentifier == material::MaterialIdentifier::Ice && iceEq.isRheologicallyLocked,
-        "Slice 2 (#77): Pure Water preserves isothermal 273.15 K freezing plateau and locks into Ice below solidus"
+        std::abs(waterLiquidEquilibrium.temperatureKelvin - 280.0) < 1.0e-9 &&
+            waterLiquidEquilibrium.effectiveMaterialIdentifier == material::MaterialIdentifier::Water &&
+            std::abs(waterSlushEquilibrium.temperatureKelvin - 273.15) < 1.0e-9 &&
+            std::abs(waterSlushEquilibrium.solidFraction - 0.5) < 1.0e-9 &&
+            std::abs(iceEquilibrium.temperatureKelvin - 260.0) < 1.0e-9 && iceEquilibrium.solidFraction == 1.0 &&
+            iceEquilibrium.effectiveMaterialIdentifier == material::MaterialIdentifier::Ice &&
+            iceEquilibrium.isRheologicallyLocked &&
+            std::abs(impliedWaterSpecificHeat - waterProperties.specificHeatCapacityJoulesPerKilogramKelvin) < 1.0e-9 &&
+            std::abs(impliedIceSpecificHeat - iceProperties.specificHeatCapacityJoulesPerKilogramKelvin) < 1.0e-9 &&
+            std::abs(impliedLatentHeat - 333500.0) < 1.0e-6,
+        "Slice 2 (#77, #118): H2O piecewise enthalpy preserves Ice Ih c_p=2097, liquid Water c_p=4182, and L_f=333,500 J/kg"
     );
 }
 

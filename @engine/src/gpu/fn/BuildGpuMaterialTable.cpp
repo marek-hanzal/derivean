@@ -2,6 +2,7 @@
 
 #include "material/constant/ThermodynamicConstants.hpp"
 #include "material/fn/MaterialCatalog.hpp"
+#include "material/fn/PhaseEquilibrium.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -28,11 +29,12 @@ GpuMaterialParameters packGpuMaterialEntry(
     const float linearGreen = srgbChannelToLinear((colorHex >> 8U) & 0xFFU);
     const float linearBlue = srgbChannelToLinear(colorHex & 0xFFU);
 
-    // Packs every active simulation/rendering field from MaterialCatalog.cpp into the 5 x float4 GPU slot:
+    // Packs every active simulation/rendering field from MaterialCatalog.cpp into the 6 x float4 GPU slot:
     // - Slots [0..63]: native-phase materials (optical albedo/emissivity, solid/granular/liquid properties).
     // - Slots [64..127]: molten counterparts resolved by PhaseEquilibriumCommon.slang::resolveThermodynamicMaterialIndex
     //   for Rock <-> MoltenRock and SilicateMagma <-> Basalt; Water <-> Ice resolves to native slot 11 (Water)
-    //   so conserved enthalpy, volumetric heat capacity, and L_f = 333,500 J/kg stay invariant across freezing/melting.
+    //   so conserved enthalpy reference scale and L_f = 333,500 J/kg stay invariant across freezing/melting, while
+    //   solidSpecificHeatCapacityRatio preserves distinct solid-phase c_p (Ice Ih 2097 vs Water 4182 J/(kg*K)).
     const float vogelFulcherAOrReferenceViscosity =
         (properties.rheologyModel == simulation::material::RheologyModel::VogelFulcherTammannMelt)
             ? static_cast<float>(properties.vogelFulcherConstantA)
@@ -46,6 +48,9 @@ GpuMaterialParameters packGpuMaterialEntry(
     const float maximumTemperature = static_cast<float>(planetConfiguration.maximumTemperatureKelvin);
     const double safeDensity = std::max(properties.referenceDensityKilogramsPerCubicMeter, 1.0);
     const double safeSpecificHeat = std::max(properties.specificHeatCapacityJoulesPerKilogramKelvin, 1.0);
+    const float solidSpecificHeatCapacityRatio = static_cast<float>(
+        simulation::material::computeSolidSpecificHeatCapacityRatio(identifier)
+    );
 
     return GpuMaterialParameters{
         static_cast<float>(properties.referenceDensityKilogramsPerCubicMeter),
@@ -68,6 +73,10 @@ GpuMaterialParameters packGpuMaterialEntry(
         static_cast<float>(1.0 / (safeDensity * safeSpecificHeat)),
         static_cast<float>(properties.thermalConductivityWattsPerMeterKelvin),
         static_cast<float>(properties.latentHeatFusionJoulesPerKilogram),
+        solidSpecificHeatCapacityRatio,
+        0.0f,
+        0.0f,
+        0.0f,
     };
 }
 

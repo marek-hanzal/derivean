@@ -63,9 +63,12 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
     float enthalpyLow = columnState.enthalpyAndColumnParameters.y;
     const float initialSpecificEnthalpy = (enthalpyHigh + enthalpyLow) / columnDepthMeters;
     const float spaceTemperature = max(uniforms.spaceBackgroundTemperatureKelvin, 0.1);
-    const float minimumSpecificEnthalpy = computeMinimumSpecificEnthalpyEquivalentKelvin(material);
+    const float effectiveFloorSpecificEnthalpy = computeSpecificEnthalpyEquivalentKelvin(
+        min(spaceTemperature, material.dragAndTemperatureBounds.z),
+        material
+    );
     const float maximumSpecificEnthalpy = computeMaximumSpecificEnthalpyEquivalentKelvin(material);
-    const float minimumEnthalpy = columnDepthMeters * min(spaceTemperature, minimumSpecificEnthalpy);
+    const float minimumEnthalpy = columnDepthMeters * effectiveFloorSpecificEnthalpy;
     const float maximumEnthalpy = columnDepthMeters * maximumSpecificEnthalpy;
 
     const bool applyRadiativeCooling = (uniforms.surfaceAnchorDirection.w > 0.5);
@@ -153,7 +156,7 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
 
     const float updatedSpecificEnthalpy = clamp(
         (enthalpyHigh + enthalpyLow) / columnDepthMeters,
-        min(spaceTemperature, minimumSpecificEnthalpy),
+        effectiveFloorSpecificEnthalpy,
         maximumSpecificEnthalpy
     );
     float updatedTemperature = updatedSpecificEnthalpy;

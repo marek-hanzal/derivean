@@ -659,31 +659,61 @@ void computeNetRadiativeBalanceEnthalpyGpu(
     const float baseRate =
         (emissivity * kStefanBoltzmannConstantWattsPerSquareMeterKelvinFourth * invVolHeatCap) / thermalLayerDepthMeters;
     const float latentTemp = computeLatentTemperatureEquivalentKelvin(thermoMaterial);
+    const float rawSolidRatio = thermoMaterial.phaseThermalParameters.x;
+    const float solidHeatCapacityRatio = (latentTemp > 0.0 && rawSolidRatio > 0.0) ? rawSolidRatio : 1.0;
     const float solidus = thermoMaterial.densityAndThermodynamics.z;
     const float liquidus = max(thermoMaterial.densityAndThermodynamics.w, solidus);
-    const float enthalpySolidus = solidus;
-    const float enthalpyLiquidus = liquidus + latentTemp;
     const float meltingInterval = liquidus - solidus;
+    const float mushSensibleHeatCapacityRatio = 0.5 * (solidHeatCapacityRatio + 1.0);
+    const float enthalpySolidus = solidHeatCapacityRatio * solidus;
+    const float liquidEnthalpyOffset =
+        latentTemp - 0.5 * (1.0 - solidHeatCapacityRatio) * (solidus + liquidus);
+    const float enthalpyLiquidus = liquidus + liquidEnthalpyOffset;
+    const float spaceSpecificEnthalpy = (latentTemp <= 0.0)
+        ? spaceTemperatureKelvin
+        : ((spaceTemperatureKelvin <= solidus)
+               ? (solidHeatCapacityRatio * spaceTemperatureKelvin)
+               : ((spaceTemperatureKelvin >= liquidus)
+                      ? (spaceTemperatureKelvin + liquidEnthalpyOffset)
+                      : (enthalpySolidus +
+                         ((spaceTemperatureKelvin - solidus) / max(meltingInterval, 1.0e-6)) *
+                             (enthalpyLiquidus - enthalpySolidus))));
 
-    float theta = max(initialTheta, spaceTemperatureKelvin);
-    const float startTemp = (latentTemp <= 0.0 || theta <= enthalpySolidus)
-        ? theta
-        : ((theta >= enthalpyLiquidus)
-               ? (theta - latentTemp)
-               : (solidus + ((theta - enthalpySolidus) / max(enthalpyLiquidus - enthalpySolidus, 1.0e-6)) * meltingInterval));
+    float theta = max(initialTheta, spaceSpecificEnthalpy);
+    float startTemp = theta;
+    if (latentTemp > 0.0) {
+        if (theta <= enthalpySolidus) {
+            startTemp = theta / solidHeatCapacityRatio;
+        } else if (theta >= enthalpyLiquidus) {
+            startTemp = theta - liquidEnthalpyOffset;
+        } else {
+            startTemp =
+                solidus + ((theta - enthalpySolidus) / max(enthalpyLiquidus - enthalpySolidus, 1.0e-6)) * meltingInterval;
+        }
+    }
 
     // Zero-cancellation small-step Taylor path for live 60 Hz steps (preserves full 24-bit mantissa of tiny deltas).
     const float outgoingFlux0 = computeOutgoingRadiativeFluxWattsPerSquareMeter(emissivity, startTemp, spaceTemperatureKelvin);
     const float netRate0 = (solarFlux - outgoingFlux0) * invVolHeatCap / thermalLayerDepthMeters;
     const float linearDeltaTheta = netRate0 * deltaSeconds;
     const bool inMush = (latentTemp > 0.0 && theta > enthalpySolidus && theta < enthalpyLiquidus);
-    const float effHeatCapScale = (inMush && meltingInterval > 1.0e-4) ? (1.0 + latentTemp / meltingInterval) : 1.0;
-    const float stiffness0 = 4.0 * (baseRate / effHeatCapScale) * startTemp * startTemp * startTemp * deltaSeconds;
+    const bool inIsothermalPlateau = inMush && (meltingInterval <= 1.0e-4);
+    const float effHeatCapScale = (latentTemp <= 0.0)
+        ? 1.0
+        : ((theta <= enthalpySolidus)
+               ? solidHeatCapacityRatio
+               : ((inMush && meltingInterval > 1.0e-4)
+                      ? (mushSensibleHeatCapacityRatio + latentTemp / meltingInterval)
+                      : 1.0));
+    const float stiffness0 = inIsothermalPlateau
+        ? 0.0
+        : (4.0 * (baseRate / effHeatCapScale) * startTemp * startTemp * startTemp * deltaSeconds);
     const bool staysInsideRegime = (latentTemp <= 0.0) ||
         (theta > enthalpyLiquidus + abs(linearDeltaTheta)) ||
         (theta < enthalpySolidus - abs(linearDeltaTheta)) ||
         (inMush && theta + linearDeltaTheta > enthalpySolidus && theta + linearDeltaTheta < enthalpyLiquidus);
-    if (abs(linearDeltaTheta) < 1.0e-3 * max(startTemp, 1.0) && stiffness0 < 1.0e-2 && staysInsideRegime) {
+    if (abs(linearDeltaTheta) < 1.0e-3 * max(startTemp * min(effHeatCapScale, 1.0), 1.0) &&
+        stiffness0 < 1.0e-2 && staysInsideRegime) {
         netDeltaThetaOut = linearDeltaTheta * (1.0 - 0.5 * stiffness0);
         absorbedSolarThetaOut = absorbedSolarTheta;
         radiatedThetaOut = absorbedSolarTheta - netDeltaThetaOut;
@@ -696,64 +726,120 @@ void computeNetRadiativeBalanceEnthalpyGpu(
     } else {
         if (startTemp > equilibriumTemp) {
             if (theta > enthalpyLiquidus && remainingSeconds > 0.0) {
-                const float temp = theta - latentTemp;
-                const float tLiq = computeTimeToReachTemperatureGpu(temp, liquidus, equilibriumTemp, baseRate);
-                if (remainingSeconds >= tLiq) { theta = enthalpyLiquidus; remainingSeconds -= tLiq; }
-                else { theta = solveSinglePhaseRadiativeBalanceGpu(temp, equilibriumTemp, baseRate, remainingSeconds) + latentTemp; remainingSeconds = 0.0; }
+                const float temperature = theta - liquidEnthalpyOffset;
+                const float timeToLiquidus = computeTimeToReachTemperatureGpu(temperature, liquidus, equilibriumTemp, baseRate);
+                if (remainingSeconds >= timeToLiquidus) {
+                    theta = enthalpyLiquidus;
+                    remainingSeconds -= timeToLiquidus;
+                } else {
+                    const float updatedTemperature =
+                        solveSinglePhaseRadiativeBalanceGpu(temperature, equilibriumTemp, baseRate, remainingSeconds);
+                    theta = updatedTemperature + liquidEnthalpyOffset;
+                    remainingSeconds = 0.0;
+                }
             }
             if (theta > enthalpySolidus && theta <= enthalpyLiquidus && remainingSeconds > 0.0) {
                 if (meltingInterval <= 1.0e-4) {
-                    const float netOut = computeOutgoingRadiativeFluxWattsPerSquareMeter(emissivity, solidus, spaceTemperatureKelvin) - solarFlux;
+                    const float netOut =
+                        computeOutgoingRadiativeFluxWattsPerSquareMeter(emissivity, solidus, spaceTemperatureKelvin) - solarFlux;
                     if (netOut > 0.0) {
                         const float rate = netOut * invVolHeatCap / thermalLayerDepthMeters;
-                        const float tSol = (theta - enthalpySolidus) / rate;
-                        if (remainingSeconds >= tSol) { theta = enthalpySolidus; remainingSeconds -= tSol; }
-                        else { theta -= rate * remainingSeconds; remainingSeconds = 0.0; }
-                    } else { remainingSeconds = 0.0; }
+                        const float timeToSolidus = (theta - enthalpySolidus) / rate;
+                        if (remainingSeconds >= timeToSolidus) {
+                            theta = enthalpySolidus;
+                            remainingSeconds -= timeToSolidus;
+                        } else {
+                            theta -= rate * remainingSeconds;
+                            remainingSeconds = 0.0;
+                        }
+                    } else {
+                        remainingSeconds = 0.0;
+                    }
                 } else {
-                    const float effScale = 1.0 + latentTemp / meltingInterval;
-                    const float temp = solidus + ((theta - enthalpySolidus) / (enthalpyLiquidus - enthalpySolidus)) * meltingInterval;
-                    const float tSol = computeTimeToReachTemperatureGpu(temp, solidus, equilibriumTemp, baseRate / effScale);
-                    if (remainingSeconds >= tSol) { theta = enthalpySolidus; remainingSeconds -= tSol; }
-                    else {
-                        const float newT = solveSinglePhaseRadiativeBalanceGpu(temp, equilibriumTemp, baseRate / effScale, remainingSeconds);
-                        theta = newT + clamp((newT - solidus) / meltingInterval, 0.0, 1.0) * latentTemp;
+                    const float effectiveScale = mushSensibleHeatCapacityRatio + latentTemp / meltingInterval;
+                    const float temperature =
+                        solidus + ((theta - enthalpySolidus) / (enthalpyLiquidus - enthalpySolidus)) * meltingInterval;
+                    const float timeToSolidus =
+                        computeTimeToReachTemperatureGpu(temperature, solidus, equilibriumTemp, baseRate / effectiveScale);
+                    if (remainingSeconds >= timeToSolidus) {
+                        theta = enthalpySolidus;
+                        remainingSeconds -= timeToSolidus;
+                    } else {
+                        const float updatedTemperature = solveSinglePhaseRadiativeBalanceGpu(
+                            temperature, equilibriumTemp, baseRate / effectiveScale, remainingSeconds
+                        );
+                        const float updatedMeltFraction = clamp((updatedTemperature - solidus) / meltingInterval, 0.0, 1.0);
+                        theta = enthalpySolidus + updatedMeltFraction * (enthalpyLiquidus - enthalpySolidus);
                         remainingSeconds = 0.0;
                     }
                 }
             }
             if (theta <= enthalpySolidus && remainingSeconds > 0.0) {
-                theta = solveSinglePhaseRadiativeBalanceGpu(theta, equilibriumTemp, baseRate, remainingSeconds);
+                const float solidTemperature = theta / solidHeatCapacityRatio;
+                const float updatedSolidTemperature = solveSinglePhaseRadiativeBalanceGpu(
+                    solidTemperature, equilibriumTemp, baseRate / solidHeatCapacityRatio, remainingSeconds
+                );
+                theta = solidHeatCapacityRatio * updatedSolidTemperature;
             }
         } else if (startTemp < equilibriumTemp) {
             if (theta < enthalpySolidus && remainingSeconds > 0.0) {
-                const float tSol = computeTimeToReachTemperatureGpu(theta, solidus, equilibriumTemp, baseRate);
-                if (remainingSeconds >= tSol) { theta = enthalpySolidus; remainingSeconds -= tSol; }
-                else { theta = solveSinglePhaseRadiativeBalanceGpu(theta, equilibriumTemp, baseRate, remainingSeconds); remainingSeconds = 0.0; }
+                const float solidTemperature = theta / solidHeatCapacityRatio;
+                const float timeToSolidus = computeTimeToReachTemperatureGpu(
+                    solidTemperature, solidus, equilibriumTemp, baseRate / solidHeatCapacityRatio
+                );
+                if (remainingSeconds >= timeToSolidus) {
+                    theta = enthalpySolidus;
+                    remainingSeconds -= timeToSolidus;
+                } else {
+                    const float updatedSolidTemperature = solveSinglePhaseRadiativeBalanceGpu(
+                        solidTemperature, equilibriumTemp, baseRate / solidHeatCapacityRatio, remainingSeconds
+                    );
+                    theta = solidHeatCapacityRatio * updatedSolidTemperature;
+                    remainingSeconds = 0.0;
+                }
             }
             if (theta >= enthalpySolidus && theta < enthalpyLiquidus && remainingSeconds > 0.0) {
                 if (meltingInterval <= 1.0e-4) {
-                    const float netIn = solarFlux - computeOutgoingRadiativeFluxWattsPerSquareMeter(emissivity, solidus, spaceTemperatureKelvin);
+                    const float netIn =
+                        solarFlux - computeOutgoingRadiativeFluxWattsPerSquareMeter(emissivity, solidus, spaceTemperatureKelvin);
                     if (netIn > 0.0) {
                         const float rate = netIn * invVolHeatCap / thermalLayerDepthMeters;
-                        const float tLiq = (enthalpyLiquidus - theta) / rate;
-                        if (remainingSeconds >= tLiq) { theta = enthalpyLiquidus; remainingSeconds -= tLiq; }
-                        else { theta += rate * remainingSeconds; remainingSeconds = 0.0; }
-                    } else { remainingSeconds = 0.0; }
+                        const float timeToLiquidus = (enthalpyLiquidus - theta) / rate;
+                        if (remainingSeconds >= timeToLiquidus) {
+                            theta = enthalpyLiquidus;
+                            remainingSeconds -= timeToLiquidus;
+                        } else {
+                            theta += rate * remainingSeconds;
+                            remainingSeconds = 0.0;
+                        }
+                    } else {
+                        remainingSeconds = 0.0;
+                    }
                 } else {
-                    const float effScale = 1.0 + latentTemp / meltingInterval;
-                    const float temp = solidus + ((theta - enthalpySolidus) / (enthalpyLiquidus - enthalpySolidus)) * meltingInterval;
-                    const float tLiq = computeTimeToReachTemperatureGpu(temp, liquidus, equilibriumTemp, baseRate / effScale);
-                    if (remainingSeconds >= tLiq) { theta = enthalpyLiquidus; remainingSeconds -= tLiq; }
-                    else {
-                        const float newT = solveSinglePhaseRadiativeBalanceGpu(temp, equilibriumTemp, baseRate / effScale, remainingSeconds);
-                        theta = newT + clamp((newT - solidus) / meltingInterval, 0.0, 1.0) * latentTemp;
+                    const float effectiveScale = mushSensibleHeatCapacityRatio + latentTemp / meltingInterval;
+                    const float temperature =
+                        solidus + ((theta - enthalpySolidus) / (enthalpyLiquidus - enthalpySolidus)) * meltingInterval;
+                    const float timeToLiquidus =
+                        computeTimeToReachTemperatureGpu(temperature, liquidus, equilibriumTemp, baseRate / effectiveScale);
+                    if (remainingSeconds >= timeToLiquidus) {
+                        theta = enthalpyLiquidus;
+                        remainingSeconds -= timeToLiquidus;
+                    } else {
+                        const float updatedTemperature = solveSinglePhaseRadiativeBalanceGpu(
+                            temperature, equilibriumTemp, baseRate / effectiveScale, remainingSeconds
+                        );
+                        const float updatedMeltFraction = clamp((updatedTemperature - solidus) / meltingInterval, 0.0, 1.0);
+                        theta = enthalpySolidus + updatedMeltFraction * (enthalpyLiquidus - enthalpySolidus);
                         remainingSeconds = 0.0;
                     }
                 }
             }
             if (theta >= enthalpyLiquidus && remainingSeconds > 0.0) {
-                theta = solveSinglePhaseRadiativeBalanceGpu(theta - latentTemp, equilibriumTemp, baseRate, remainingSeconds) + latentTemp;
+                const float liquidTemperature = theta - liquidEnthalpyOffset;
+                const float updatedLiquidTemperature = solveSinglePhaseRadiativeBalanceGpu(
+                    liquidTemperature, equilibriumTemp, baseRate, remainingSeconds
+                );
+                theta = updatedLiquidTemperature + liquidEnthalpyOffset;
             }
         }
     }
@@ -782,13 +868,19 @@ void computePhaseCoupledRadiativeBalanceGpu(
     const float emissivity = thermoMaterial.opticalSurfaceAndEmission.w;
     const float invVolHeatCap = thermoMaterial.heatCapacityAndConductivity.y;
     const float latentTemp = computeLatentTemperatureEquivalentKelvin(thermoMaterial);
+    const float rawSolidRatio = thermoMaterial.phaseThermalParameters.x;
+    const float solidHeatCapacityRatio = (latentTemp > 0.0 && rawSolidRatio > 0.0) ? rawSolidRatio : 1.0;
     const float solidus = thermoMaterial.densityAndThermodynamics.z;
     const float liquidus = max(thermoMaterial.densityAndThermodynamics.w, solidus);
-    const float enthalpySolidus = solidus;
-    const float enthalpyLiquidus = liquidus + latentTemp;
+    const float meltingInterval = liquidus - solidus;
+    const float mushSensibleHeatCapacityRatio = 0.5 * (solidHeatCapacityRatio + 1.0);
+    const float enthalpySolidus = solidHeatCapacityRatio * solidus;
+    const float liquidEnthalpyOffset =
+        latentTemp - 0.5 * (1.0 - solidHeatCapacityRatio) * (solidus + liquidus);
+    const float enthalpyLiquidus = liquidus + liquidEnthalpyOffset;
     const float lockupMeltFraction = 1.0 - kRheologicalLockupSolidFraction;
     const float enthalpyLockup = enthalpySolidus + lockupMeltFraction * (enthalpyLiquidus - enthalpySolidus);
-    const float lockupTemperature = solidus + lockupMeltFraction * (liquidus - solidus);
+    const float lockupTemperature = solidus + lockupMeltFraction * meltingInterval;
 
     const bool startsLocked = (latentTemp > 0.0) && (initialTheta <= enthalpyLockup);
     const float startAlbedo = startsLocked ? solidSurfaceAlbedo : liquidSurfaceAlbedo;
@@ -810,8 +902,14 @@ void computePhaseCoupledRadiativeBalanceGpu(
         spaceSq * spaceSq + flux1 / (emissivity * kStefanBoltzmannConstantWattsPerSquareMeterKelvinFourth),
         0.25
     );
-    const float meltingInterval = liquidus - solidus;
-    const float theta0 = max(initialTheta, spaceTemperatureKelvin);
+    const float spaceSpecificEnthalpy = (spaceTemperatureKelvin <= solidus)
+        ? (solidHeatCapacityRatio * spaceTemperatureKelvin)
+        : ((spaceTemperatureKelvin >= liquidus)
+               ? (spaceTemperatureKelvin + liquidEnthalpyOffset)
+               : (enthalpySolidus +
+                  ((spaceTemperatureKelvin - solidus) / max(meltingInterval, 1.0e-6)) *
+                      (enthalpyLiquidus - enthalpySolidus)));
+    const float theta0 = max(initialTheta, spaceSpecificEnthalpy);
 
     float timeToLockup = 1.0e38;
     if (!startsLocked && theta0 > enthalpyLockup) {
@@ -819,52 +917,62 @@ void computePhaseCoupledRadiativeBalanceGpu(
             const float netOut =
                 computeOutgoingRadiativeFluxWattsPerSquareMeter(emissivity, solidus, spaceTemperatureKelvin) - flux1;
             if (netOut > 0.0) {
-                float tLiq = 0.0;
+                float timeInLiquid = 0.0;
                 if (theta0 > enthalpyLiquidus) {
-                    tLiq = computeTimeToReachTemperatureGpu(theta0 - latentTemp, liquidus, teq1, baseRate);
+                    timeInLiquid = computeTimeToReachTemperatureGpu(
+                        theta0 - liquidEnthalpyOffset, liquidus, teq1, baseRate
+                    );
                 }
-                const float tMush = (min(theta0, enthalpyLiquidus) - enthalpyLockup) / (netOut * invVolHeatCap / thermalLayerDepthMeters);
-                timeToLockup = tLiq + tMush;
+                const float timeInMush =
+                    (min(theta0, enthalpyLiquidus) - enthalpyLockup) / (netOut * invVolHeatCap / thermalLayerDepthMeters);
+                timeToLockup = timeInLiquid + timeInMush;
             }
         } else if (teq1 < lockupTemperature) {
-            float tLiq = 0.0;
+            float timeInLiquid = 0.0;
             if (theta0 > enthalpyLiquidus) {
-                tLiq = computeTimeToReachTemperatureGpu(theta0 - latentTemp, liquidus, teq1, baseRate);
+                timeInLiquid = computeTimeToReachTemperatureGpu(
+                    theta0 - liquidEnthalpyOffset, liquidus, teq1, baseRate
+                );
             }
-            const float effScale = 1.0 + latentTemp / meltingInterval;
-            const float mushTemp = (theta0 >= enthalpyLiquidus)
+            const float effectiveScale = mushSensibleHeatCapacityRatio + latentTemp / meltingInterval;
+            const float mushTemperature = (theta0 >= enthalpyLiquidus)
                 ? liquidus
                 : (solidus + ((theta0 - enthalpySolidus) / max(enthalpyLiquidus - enthalpySolidus, 1.0e-6)) * meltingInterval);
-            const float tMush = computeTimeToReachTemperatureGpu(mushTemp, lockupTemperature, teq1, baseRate / effScale);
-            timeToLockup = tLiq + tMush;
+            const float timeInMush =
+                computeTimeToReachTemperatureGpu(mushTemperature, lockupTemperature, teq1, baseRate / effectiveScale);
+            timeToLockup = timeInLiquid + timeInMush;
         }
     } else if (startsLocked && theta0 <= enthalpyLockup) {
         if (meltingInterval <= 1.0e-4) {
             const float netIn =
                 flux1 - computeOutgoingRadiativeFluxWattsPerSquareMeter(emissivity, solidus, spaceTemperatureKelvin);
             if (netIn > 0.0) {
-                float tSol = 0.0;
+                float timeInSolid = 0.0;
                 if (theta0 < enthalpySolidus) {
-                    tSol = computeTimeToReachTemperatureGpu(theta0, solidus, teq1, baseRate);
+                    timeInSolid = computeTimeToReachTemperatureGpu(
+                        theta0 / solidHeatCapacityRatio, solidus, teq1, baseRate / solidHeatCapacityRatio
+                    );
                 }
-                const float tMush = (theta0 >= enthalpyLockup)
+                const float timeInMush = (theta0 >= enthalpyLockup)
                     ? 0.0
                     : ((enthalpyLockup - max(theta0, enthalpySolidus)) / (netIn * invVolHeatCap / thermalLayerDepthMeters));
-                timeToLockup = tSol + tMush;
+                timeToLockup = timeInSolid + timeInMush;
             }
         } else if (teq1 > lockupTemperature) {
-            float tSol = 0.0;
+            float timeInSolid = 0.0;
             if (theta0 < enthalpySolidus) {
-                tSol = computeTimeToReachTemperatureGpu(theta0, solidus, teq1, baseRate);
+                timeInSolid = computeTimeToReachTemperatureGpu(
+                    theta0 / solidHeatCapacityRatio, solidus, teq1, baseRate / solidHeatCapacityRatio
+                );
             }
-            const float effScale = 1.0 + latentTemp / meltingInterval;
-            const float mushTemp = (theta0 <= enthalpySolidus)
+            const float effectiveScale = mushSensibleHeatCapacityRatio + latentTemp / meltingInterval;
+            const float mushTemperature = (theta0 <= enthalpySolidus)
                 ? solidus
                 : (solidus + ((theta0 - enthalpySolidus) / max(enthalpyLiquidus - enthalpySolidus, 1.0e-6)) * meltingInterval);
-            const float tMush = (theta0 >= enthalpyLockup || mushTemp >= lockupTemperature)
+            const float timeInMush = (theta0 >= enthalpyLockup || mushTemperature >= lockupTemperature)
                 ? 0.0
-                : computeTimeToReachTemperatureGpu(mushTemp, lockupTemperature, teq1, baseRate / effScale);
-            timeToLockup = tSol + tMush;
+                : computeTimeToReachTemperatureGpu(mushTemperature, lockupTemperature, teq1, baseRate / effectiveScale);
+            timeToLockup = timeInSolid + timeInMush;
         }
     }
 

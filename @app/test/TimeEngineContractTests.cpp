@@ -337,11 +337,8 @@ bool verifyIceAlbedoAndOrbitalWarpDeterminism83(const render::device::GraphicsDe
     //    so 1 x 3 h matches 2 x 1.5 h and uses liquid Water albedo rather than staying locked on Ice albedo.
     {
         const auto waterProps = material::getMaterialProperties(material::MaterialIdentifier::Water);
-        const double latentTheta = material::computeLatentTemperatureEquivalentKelvin(waterProps);
         const double enthalpyLockup =
-            waterProps.solidusTemperatureKelvin +
-            (1.0 - material::rheologicalLockupSolidFraction) *
-                (waterProps.liquidusTemperatureKelvin + latentTheta - waterProps.solidusTemperatureKelvin);
+            material::computeLockupSpecificEnthalpyEquivalentKelvin(material::MaterialIdentifier::Water);
         const float iceSlot = static_cast<float>(material::computeGpuMaterialTableIndex(material::MaterialIdentifier::Ice));
         const float waterThermoSlot =
             static_cast<float>(material::computeGpuMaterialTableIndex(material::MaterialIdentifier::Water));

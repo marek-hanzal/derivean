@@ -1,4 +1,4 @@
-// Cohesive SCVT planet continuum update: advection, solar/radiative balance, 2-layer Rayleigh-Benard mantle convection, Slice 4.3 differentiation/isostasy, equilibration & rheology (510 lines).
+// Cohesive SCVT planet continuum update: advection, solar/radiative balance, 2-layer Rayleigh-Benard mantle convection, Slice 4.3 differentiation/isostasy, equilibration & rheology (511 lines).
 #include "simulation/InteriorThermalCommon.slang"
 #include "simulation/SolarInsolationCommon.slang"
 
@@ -172,6 +172,7 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
     float cumulativeSolarHigh = currentState.radiativeBudget.w;
     float cumulativeSolarLow = currentState.doubleSingleLow.z;
     const float spaceTemperature = max(uniforms.spaceBackgroundTemperatureKelvin, 0.1);
+    const float spaceSpecificEnthalpy = computeSpecificEnthalpyEquivalentKelvin(spaceTemperature, material);
     const float3 unitNormal = topology.directionAndInverseArea.xyz;
     float incomingShortwaveFlux = 0.0;
 
@@ -197,7 +198,7 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
             absorbedSolarTheta,
             radiatedTheta
         );
-        const float minimumEnthalpy = updatedDepth * min(spaceTemperature, minimumSpecificEnthalpy);
+        const float minimumEnthalpy = updatedDepth * min(spaceSpecificEnthalpy, minimumSpecificEnthalpy);
         const float maximumEnthalpy = updatedDepth * maximumSpecificEnthalpy;
         applyDoubleSingleNetRadiativeBalance(
             conservedEnthalpyHigh,
@@ -332,7 +333,7 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
     float cumulativeGeothermalHigh = currentState.interiorEnergyLedger.z;
     float cumulativeGeothermalLow = currentState.interiorEnergyLedger.w;
     {
-        const float minimumEnthalpy = updatedDepth * min(spaceTemperature, minimumSpecificEnthalpy);
+        const float minimumEnthalpy = updatedDepth * min(spaceSpecificEnthalpy, minimumSpecificEnthalpy);
         const float maximumEnthalpy = updatedDepth * maximumSpecificEnthalpy;
         applyInteriorGeothermalExchangeGpu(
             uniforms.interiorReservoirParameters,
@@ -370,7 +371,7 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
     // Mandatory Equilibration pass: derive true T, solidFraction, and material phase from conserved enthalpy.
     const float updatedSpecificEnthalpy = clamp(
         (conservedEnthalpyHigh + conservedEnthalpyLow) / updatedDepth,
-        min(spaceTemperature, minimumSpecificEnthalpy),
+        min(spaceSpecificEnthalpy, minimumSpecificEnthalpy),
         maximumSpecificEnthalpy
     );
     float updatedTemperature = updatedSpecificEnthalpy;

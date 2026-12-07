@@ -1,4 +1,4 @@
-// Cohesive ping-pong deep-time planetary radiative + solar + 2-layer Rayleigh-Benard mantle convection + Slice 4.3 differentiation/isostasy shader (444 lines).
+// Cohesive ping-pong deep-time planetary radiative + solar + 2-layer Rayleigh-Benard mantle convection + Slice 4.3 differentiation/isostasy shader (452 lines).
 #include "simulation/InteriorThermalCommon.slang"
 #include "simulation/SolarInsolationCommon.slang"
 
@@ -111,12 +111,15 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
     float solarLow = cellState.doubleSingleLow.z;
     const float initialSpecificEnthalpy = (enthalpyHigh + enthalpyLow) / fluidDepthMeters;
     const float spaceTemperature = max(uniforms.spaceBackgroundTemperatureKelvin, 0.1);
-    const float minimumSpecificEnthalpy = computeMinimumSpecificEnthalpyEquivalentKelvin(material);
+    const float effectiveFloorSpecificEnthalpy = computeSpecificEnthalpyEquivalentKelvin(
+        min(spaceTemperature, material.dragAndTemperatureBounds.z),
+        material
+    );
     const float maximumSpecificEnthalpy = computeMaximumSpecificEnthalpyEquivalentKelvin(material);
 
     const float3 unitNormal = planetTopology[cellIndex].directionAndInverseArea.xyz;
     const bool applyRadiativeCooling = (uniforms.surfaceAnchorDirection.w > 0.5);
-    const float minimumEnthalpy = fluidDepthMeters * min(spaceTemperature, minimumSpecificEnthalpy);
+    const float minimumEnthalpy = fluidDepthMeters * effectiveFloorSpecificEnthalpy;
     const float maximumEnthalpy = fluidDepthMeters * maximumSpecificEnthalpy;
     float meanAbsorbedSolarFlux = 0.0;
 
@@ -338,7 +341,7 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
     // Mandatory Equilibration pass: derive true T, solidFraction, and material phase from conserved enthalpy.
     const float updatedSpecificEnthalpy = clamp(
         (enthalpyHigh + enthalpyLow) / fluidDepthMeters,
-        min(spaceTemperature, minimumSpecificEnthalpy),
+        effectiveFloorSpecificEnthalpy,
         maximumSpecificEnthalpy
     );
     float updatedTemperature = updatedSpecificEnthalpy;
@@ -362,8 +365,13 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
               spaceTemperature
           )
         : 0.0;
-    const float instantaneousNetRate =
+    const float instantaneousEnthalpyRate =
         (meanAbsorbedSolarFlux + basalGeothermalFlux - outgoingFlux) * material.heatCapacityAndConductivity.y / fluidDepthMeters;
+    const float instantaneousNetRate = computeTemperatureRateFromEnthalpyRate(
+        updatedSpecificEnthalpy,
+        instantaneousEnthalpyRate,
+        material
+    );
 
     if (isRheologicallyLocked) {
         cellState.depthAndMomentum.yzw = float3(0.0, 0.0, 0.0);

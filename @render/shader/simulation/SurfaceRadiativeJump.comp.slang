@@ -1,4 +1,4 @@
-// Cohesive 4-domain GPU surface radiative cooling, group-shared anchor solar insolation, and basal geothermal exchange shader (258 lines).
+// Cohesive 4-domain GPU surface radiative cooling, group-shared anchor solar insolation, and basal geothermal exchange shader (266 lines).
 #include "simulation/InteriorThermalCommon.slang"
 #include "simulation/SolarInsolationCommon.slang"
 
@@ -107,7 +107,10 @@ void csMain(
     float netRadiatedLow = cellState.precisionAndThermodynamics.y;
     const float initialSpecificEnthalpy = (enthalpyHigh + enthalpyLow) / fluidDepthMeters;
     const float spaceTemperature = max(uniforms.spaceBackgroundTemperatureKelvin, 0.1);
-    const float minimumSpecificEnthalpy = computeMinimumSpecificEnthalpyEquivalentKelvin(material);
+    const float effectiveFloorSpecificEnthalpy = computeSpecificEnthalpyEquivalentKelvin(
+        min(spaceTemperature, material.dragAndTemperatureBounds.z),
+        material
+    );
     const float maximumSpecificEnthalpy = computeMaximumSpecificEnthalpyEquivalentKelvin(material);
 
     float netDeltaTheta = 0.0;
@@ -138,7 +141,7 @@ void csMain(
 
     // 48-bit double-single surface radiative + deep-interior geothermal update (#86, #87, #93):
     // preserves tiny 60 Hz transfers and keeps landed surface columns locked to the hosting planet cell.
-    const float minEnthalpy = fluidDepthMeters * min(spaceTemperature, minimumSpecificEnthalpy);
+    const float minEnthalpy = fluidDepthMeters * effectiveFloorSpecificEnthalpy;
     const float maxEnthalpy = fluidDepthMeters * maximumSpecificEnthalpy;
     const float maxDropAvailable = max(0.0, (enthalpyHigh - minEnthalpy) + enthalpyLow);
     const float maxGainAvailable = max(0.0, (maxEnthalpy - enthalpyHigh) - enthalpyLow);
@@ -174,7 +177,7 @@ void csMain(
             material,
             thermoMaterialIndex,
             thermalLayerDepthMeters,
-            thermalLayerDepthMeters * min(spaceTemperature, minimumSpecificEnthalpy),
+            thermalLayerDepthMeters * effectiveFloorSpecificEnthalpy,
             thermalLayerDepthMeters * maximumSpecificEnthalpy,
             uniforms.jumpDeltaSeconds,
             thermalColumnEnthalpyHigh,
@@ -202,7 +205,7 @@ void csMain(
 
     const float updatedSpecificEnthalpy = clamp(
         (enthalpyHigh + enthalpyLow) / fluidDepthMeters,
-        min(spaceTemperature, minimumSpecificEnthalpy),
+        effectiveFloorSpecificEnthalpy,
         maximumSpecificEnthalpy
     );
 
@@ -238,8 +241,13 @@ void csMain(
         (applyRadiativeCooling && material.heatCapacityAndConductivity.y > 0.0 && uniforms.jumpDeltaSeconds > 0.0)
             ? ((absorbedSolarTheta * thermalLayerDepthMeters) / (material.heatCapacityAndConductivity.y * uniforms.jumpDeltaSeconds))
             : 0.0;
-    const float instantaneousNetRate =
+    const float instantaneousEnthalpyRate =
         (meanAbsorbedSolarFlux + basalGeothermalFlux - outgoingFlux) * material.heatCapacityAndConductivity.y / thermalLayerDepthMeters;
+    const float instantaneousNetRate = computeTemperatureRateFromEnthalpyRate(
+        updatedSpecificEnthalpy,
+        instantaneousEnthalpyRate,
+        material
+    );
 
     if (isRheologicallyLocked) {
         cellState.depthMomentumTemperature.yz = float2(0.0, 0.0);

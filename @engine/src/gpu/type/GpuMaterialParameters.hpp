@@ -2,7 +2,7 @@
 
 namespace derivean::engine::gpu {
 
-// 80-byte (5 x float4) GPU material table entry projected from @simulation MaterialCatalog.
+// 96-byte (6 x float4) GPU material table entry projected from @simulation MaterialCatalog.
 // Slots [0..63] store native-phase materials; slots [64..127] store their molten counterparts.
 struct GpuMaterialParameters {
     float referenceDensityKilogramsPerCubicMeter = 2900.0f;
@@ -29,7 +29,14 @@ struct GpuMaterialParameters {
     float inverseVolumetricHeatCapacity = 1.0f / (2900.0f * 1200.0f);
     float thermalConductivityWattsPerMeterKelvin = 2.5f;
     float latentHeatOfFusionJoulesPerKilogram = 400000.0f;
+
+    // Solid-to-reference isobaric specific heat ratio c_p,solid / c_p,reference for piecewise
+    // conserved enthalpy below solidus (Feistel & Wagner 2006 for Ice Ih 2097 / 4182; Schon 2015 for rocks).
+    float solidSpecificHeatCapacityRatio = 1.0f;
+    float reservedPhaseThermalParameterOne = 0.0f;
+    float reservedPhaseThermalParameterTwo = 0.0f;
+    float reservedPhaseThermalParameterThree = 0.0f;
 };
-static_assert(sizeof(GpuMaterialParameters) == 80U, "GpuMaterialParameters must be 5 x float4 (80 bytes)");
+static_assert(sizeof(GpuMaterialParameters) == 96U, "GpuMaterialParameters must be 6 x float4 (96 bytes)");
 
 } // namespace derivean::engine::gpu
