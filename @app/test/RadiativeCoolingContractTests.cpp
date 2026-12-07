@@ -1,6 +1,7 @@
-// Cohesive GPU contract test suite for Slice 2.1 radiative cooling, #76 48-bit residual precision, #133 unified constant-forcing background/solar/sub-background/zero-background radiative balance, deep-time jump replay, and ledger conservation (1327 lines).
+// Cohesive GPU contract test suite for Slice 2.1 radiative cooling, #76 48-bit residual precision, #133 unified constant-forcing background/solar/sub-background/zero-background radiative balance, deep-time jump replay, and ledger conservation (1331 lines).
 #include "GpuContractTestHelpers.hpp"
 #include "GpuContractTests.hpp"
+#include "SurfaceFilmThermalContractTests.hpp"
 
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
 #include "material/constant/ThermodynamicConstants.hpp"
@@ -1180,6 +1181,9 @@ bool verifyBackgroundAndNearEquilibriumRadiativeContract133(const render::device
 } // namespace
 
 bool verifyRadiativeCoolingAndDeepTimeJump(const render::device::GraphicsDevice& graphicsDevice) {
+    if (!verifySurfaceFilmThermalDepth(graphicsDevice)) {
+        return false;
+    }
     if (!verifyLivePhaseOptics(graphicsDevice) || !verifyIndependentSolarHeating(graphicsDevice)) {
         return false;
     }
