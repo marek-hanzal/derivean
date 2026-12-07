@@ -4,6 +4,7 @@
 #include "gpu/type/GpuPlanetCellState.hpp"
 #include "gpu/type/GpuPlanetMantleLayerState.hpp"
 #include "gpu/type/GpuSurfaceProbeResult.hpp"
+#include "simulation/type/PlanetMantleDiffusionChebyshevCache.hpp"
 
 #include <SDL3/SDL_gpu.h>
 #include <array>
@@ -35,6 +36,8 @@ struct GpuSimulationResources {
     SDL_GPUComputePipeline* planetEdgeFluxPipeline = nullptr;
     SDL_GPUComputePipeline* planetCellUpdatePipeline = nullptr;
     SDL_GPUComputePipeline* planetRadiativeJumpPipeline = nullptr;
+    SDL_GPUComputePipeline* planetMantleDiffusionInitializePipeline = nullptr;
+    SDL_GPUComputePipeline* planetMantleDiffusionStepPipeline = nullptr;
     SDL_GPUComputePipeline* surfaceFluidStepPipeline = nullptr;
     SDL_GPUComputePipeline* surfaceFluidStepDualPipeline = nullptr;
     SDL_GPUComputePipeline* surfaceInitializeDomainsPipeline = nullptr;
@@ -53,6 +56,10 @@ struct GpuSimulationResources {
     SDL_GPUBuffer* planetEdgeFluxBuffer = nullptr;
     std::array<SDL_GPUBuffer*, 2> planetCellStateBuffers{nullptr, nullptr};
     std::array<SDL_GPUBuffer*, 2> planetMantleLayerBuffers{nullptr, nullptr};
+    SDL_GPUBuffer* planetMantleDiffusionStencilBuffer = nullptr;
+    SDL_GPUBuffer* planetMantleDiffusionFirstTermBuffer = nullptr;
+    std::array<SDL_GPUBuffer*, 3> planetMantleDiffusionTermBuffers{nullptr, nullptr, nullptr};
+    SDL_GPUBuffer* planetMantleDiffusionAccumulationBuffer = nullptr;
     std::array<SDL_GPUBuffer*, 2> surfaceCellStateBuffers{nullptr, nullptr};
     SDL_GPUBuffer* groupFluxScratchBuffer = nullptr;
     SDL_GPUBuffer* domainBoundaryLedgerBuffer = nullptr;
@@ -115,6 +122,8 @@ struct GpuSimulationResources {
     std::uint32_t planetCellCount = 0U;
     std::uint32_t planetEdgeCount = 0U;
     std::uint32_t planetGlobeVertexCount = 0U;
+    double planetLaplacianSpectralBoundPerSquareMeter = 0.0;
+    PlanetMantleDiffusionChebyshevCache planetMantleDiffusionChebyshevCache{};
     std::uint32_t activePlanetBufferIndex = 0U;
     std::uint32_t activeSurfaceBufferIndex = 0U;
     SDL_GPUCommandBuffer* activeRecordingCommandBuffer = nullptr; // Command buffer holding unsubmitted planet writes (#87)

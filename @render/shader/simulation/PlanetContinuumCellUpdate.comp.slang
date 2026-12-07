@@ -1,4 +1,4 @@
-// Cohesive SCVT planet continuum update: advection, solar/radiative balance, 2-layer Rayleigh-Benard mantle convection, Slice 4.3 differentiation/isostasy, equilibration & rheology (518 lines).
+// Cohesive SCVT planet continuum update: advection, solar/radiative balance, 2-layer Rayleigh-Benard mantle convection, Slice 4.3 differentiation/isostasy, equilibration & rheology (557 lines).
 #include "simulation/InteriorThermalCommon.slang"
 #include "simulation/SolarInsolationCommon.slang"
 
@@ -68,6 +68,11 @@ struct CellUpdateUniforms {
     float4 interiorIsostasyBoundsParameters;
 };
 
+struct PlanetMantleDiffusionState {
+    float4 upperAndLowerDoubleSingle;
+    float4 broadDoubleSingleAndReserved;
+};
+
 #ifdef DERIVEAN_DXIL
 ConstantBuffer<CellUpdateUniforms> uniforms : register(b0, space2);
 StructuredBuffer<PlanetCellTopology> planetTopologies : register(t0, space0);
@@ -76,6 +81,7 @@ StructuredBuffer<PlanetCellState> planetCellStatesInput : register(t2, space0);
 StructuredBuffer<PlanetEdgeFlux> planetEdgeFluxes : register(t3, space0);
 StructuredBuffer<GpuMaterialParameters> materialTable : register(t4, space0);
 StructuredBuffer<PlanetMantleLayerState> planetMantleLayerStatesInput : register(t5, space0);
+StructuredBuffer<PlanetMantleDiffusionState> planetMantleDiffusionIncrements : register(t6, space0);
 RWStructuredBuffer<PlanetCellState> planetCellStatesOutput : register(u0, space1);
 RWStructuredBuffer<PlanetMantleLayerState> planetMantleLayerStatesOutput : register(u1, space1);
 #else
@@ -86,6 +92,7 @@ StructuredBuffer<PlanetCellState> planetCellStatesInput;
 StructuredBuffer<PlanetEdgeFlux> planetEdgeFluxes;
 StructuredBuffer<GpuMaterialParameters> materialTable;
 StructuredBuffer<PlanetMantleLayerState> planetMantleLayerStatesInput;
+StructuredBuffer<PlanetMantleDiffusionState> planetMantleDiffusionIncrements;
 RWStructuredBuffer<PlanetCellState> planetCellStatesOutput;
 RWStructuredBuffer<PlanetMantleLayerState> planetMantleLayerStatesOutput;
 #endif
@@ -230,12 +237,38 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
 
     const uint interiorFlags = uint(uniforms.interiorConvectionParameters.w + 0.5);
     const bool twoLayerMantleActive = ((interiorFlags & 1u) != 0u) && ((interiorFlags & 8u) != 0u);
-    const bool applyLateralDiffusion =
+    const bool mantleDiffusionAppliedExternally = ((interiorFlags & 32u) != 0u);
+    const bool applyInlineLateralDiffusion =
         twoLayerMantleActive &&
+        !mantleDiffusionAppliedExternally &&
         (uniforms.interiorPlumeParameters.w > 0.0 ||
          uniforms.interiorTwoLayerParameters.z > 0.0 ||
          uniforms.interiorTwoLayerParameters.w > 0.0);
-    if (applyLateralDiffusion) {
+    if (twoLayerMantleActive && mantleDiffusionAppliedExternally) {
+        const PlanetMantleDiffusionState diffusionIncrement = planetMantleDiffusionIncrements[cellIndex];
+        if (diffusionIncrement.upperAndLowerDoubleSingle.x != 0.0) {
+            addDoubleSingleFastMathSafe(mantleDeltaHigh, mantleDeltaLow, diffusionIncrement.upperAndLowerDoubleSingle.x);
+        }
+        if (diffusionIncrement.upperAndLowerDoubleSingle.y != 0.0) {
+            addDoubleSingleFastMathSafe(mantleDeltaHigh, mantleDeltaLow, diffusionIncrement.upperAndLowerDoubleSingle.y);
+        }
+        if (diffusionIncrement.upperAndLowerDoubleSingle.z != 0.0) {
+            addDoubleSingleFastMathSafe(lowerMantleDeltaHigh, lowerMantleDeltaLow, diffusionIncrement.upperAndLowerDoubleSingle.z);
+        }
+        if (diffusionIncrement.upperAndLowerDoubleSingle.w != 0.0) {
+            addDoubleSingleFastMathSafe(lowerMantleDeltaHigh, lowerMantleDeltaLow, diffusionIncrement.upperAndLowerDoubleSingle.w);
+        }
+        if (diffusionIncrement.broadDoubleSingleAndReserved.x != 0.0) {
+            addDoubleSingleFastMathSafe(
+                broadUpperMantleDeltaHigh, broadUpperMantleDeltaLow, diffusionIncrement.broadDoubleSingleAndReserved.x
+            );
+        }
+        if (diffusionIncrement.broadDoubleSingleAndReserved.y != 0.0) {
+            addDoubleSingleFastMathSafe(
+                broadUpperMantleDeltaHigh, broadUpperMantleDeltaLow, diffusionIncrement.broadDoubleSingleAndReserved.y
+            );
+        }
+    } else if (applyInlineLateralDiffusion) {
         float accumulatedUpperFluxHigh = 0.0;
         float accumulatedUpperFluxLow = 0.0;
         float accumulatedLowerFluxHigh = 0.0;
@@ -248,9 +281,6 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
             const PlanetCellState secondState = planetCellStatesInput[edge.secondCellIndex];
             const PlanetMantleLayerState firstLayer = planetMantleLayerStatesInput[edge.firstCellIndex];
             const PlanetMantleLayerState secondLayer = planetMantleLayerStatesInput[edge.secondCellIndex];
-            const PlanetCellTopology firstTopology = planetTopologies[edge.firstCellIndex];
-            const PlanetCellTopology secondTopology = planetTopologies[edge.secondCellIndex];
-            const float minIncidentArea = min(firstTopology.areaAndCounts.x, secondTopology.areaAndCounts.x);
 
             const float firstUpper = firstState.interiorThermalState.x + firstState.interiorThermalState.y;
             const float secondUpper = secondState.interiorThermalState.x + secondState.interiorThermalState.y;
@@ -262,15 +292,15 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
 
             const float upperFlux = computePassiveMantleEdgeDiffusiveFluxGpu(
                 uniforms.interiorPlumeParameters.w, firstUpper, secondUpper,
-                edge.edgeLengthMeters, edge.centerDistanceMeters, minIncidentArea, stepSeconds
+                edge.edgeLengthMeters, edge.centerDistanceMeters
             );
             const float lowerFlux = computePassiveMantleEdgeDiffusiveFluxGpu(
                 uniforms.interiorTwoLayerParameters.z, firstLower, secondLower,
-                edge.edgeLengthMeters, edge.centerDistanceMeters, minIncidentArea, stepSeconds
+                edge.edgeLengthMeters, edge.centerDistanceMeters
             );
             const float broadFlux = computePassiveMantleEdgeDiffusiveFluxGpu(
                 uniforms.interiorTwoLayerParameters.w, broadDifference, 0.0,
-                edge.edgeLengthMeters, edge.centerDistanceMeters, minIncidentArea, stepSeconds
+                edge.edgeLengthMeters, edge.centerDistanceMeters
             );
             const float edgeSign = edgeSigns[slotIndex];
             addDoubleSingleFastMathSafe(accumulatedUpperFluxHigh, accumulatedUpperFluxLow, -edgeSign * upperFlux);
@@ -305,15 +335,17 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
     }
     float replenishedUpperMantleFraction = 0.0;
     if (twoLayerMantleActive) {
-        advanceBroadInhibitionRelaxationGpu(
-            uniforms.interiorTwoLayerParameters,
-            uniforms.interiorRayleighBenardParameters,
-            mantleDeltaHigh,
-            mantleDeltaLow,
-            stepSeconds,
-            broadUpperMantleDeltaHigh,
-            broadUpperMantleDeltaLow
-        );
+        if (!mantleDiffusionAppliedExternally) {
+            advanceBroadInhibitionRelaxationGpu(
+                uniforms.interiorTwoLayerParameters,
+                uniforms.interiorRayleighBenardParameters,
+                mantleDeltaHigh,
+                mantleDeltaLow,
+                stepSeconds,
+                broadUpperMantleDeltaHigh,
+                broadUpperMantleDeltaLow
+            );
+        }
         advanceTwoLayerRayleighBenardVerticalExchangeGpu(
             uniforms.interiorReservoirParameters,
             uniforms.interiorTwoLayerParameters,

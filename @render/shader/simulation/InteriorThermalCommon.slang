@@ -1,6 +1,6 @@
 #pragma once
 // Cohesive Slice 4.1 + 4.2b + 4.3 deep interior mantle reservoir, 4-isotope radiogenic heating, 2-layer emergent Rayleigh-Benard
-// convection & Turing lateral inhibition, heat-pipe, continuous Stefan growth/erosion, 3-layer separation, Shaw (1970) & Katz et al. (2003) melt-capped batch melting, felsic conservation & Airy isostasy (1196 lines).
+// convection & Turing lateral inhibition, heat-pipe, continuous Stefan growth/erosion, 3-layer separation, Shaw (1970) & Katz et al. (2003) melt-capped batch melting, felsic conservation & Airy isostasy (1192 lines).
 // References: Rayleigh (1916); Malkus & Veronis (1958); Chandrasekhar (1961); Turing (1952); Solomatov (1995, 2000); Turcotte & Schubert (2014); Korenaga (2008); Dye (2012); Sleep (1990); Schubert et al. (2001); Moore & Webb (2013); Corless & Jeffrey (2002); Airy (1855); McKenzie & Bickle (1988); Katz et al. (2003); Shaw (1970); Taylor & McLennan (1985); Hawkesworth & Kemp (2006).
 #include "simulation/PhaseEquilibriumCommon.slang"
 
@@ -72,27 +72,23 @@ float computePlumeHeatPipeConductanceGpu(
     return referenceConductance * normalizedExcess * normalizedExcess * lithosphereTransmission;
 }
 
+// Conservative two-point finite-volume diffusive flux J_e = (L_e / d_e) * kappa * (T_first - T_second)
+// on orthogonal SCVT Voronoi-Delaunay dual edges (Droniou 2014; Ringler et al. 2010).
+// Never caps physical diffusivity; stiff geological steps use the GPU Chebyshev matrix-exponential solver
+// (Tal-Ezer & Kosloff 1984; Bergamaschi & Vianello 2000) while non-stiff steps evaluate this exact flux inline.
 float computePassiveMantleEdgeDiffusiveFluxGpu(
     float diffusivitySquareMetersPerSecond,
     float firstScalarKelvin,
     float secondScalarKelvin,
     float edgeLengthMeters,
-    float centerDistanceMeters,
-    float minimumIncidentAreaSquareMeters,
-    float deltaSeconds
+    float centerDistanceMeters
 ) {
     if (diffusivitySquareMetersPerSecond <= 0.0 ||
-        edgeLengthMeters <= 0.0 || centerDistanceMeters <= 0.0 || deltaSeconds <= 0.0) {
+        edgeLengthMeters <= 0.0 || centerDistanceMeters <= 0.0) {
         return 0.0;
     }
     const float geometricFactor = edgeLengthMeters / max(centerDistanceMeters, 1.0);
-    float effectiveDiffusivity = diffusivitySquareMetersPerSecond;
-    if (minimumIncidentAreaSquareMeters > 0.0) {
-        const float maxStableDiffusivity =
-            (0.18 * minimumIncidentAreaSquareMeters) / max(6.0 * geometricFactor * deltaSeconds, 1.0e-12);
-        effectiveDiffusivity = min(effectiveDiffusivity, maxStableDiffusivity);
-    }
-    return geometricFactor * effectiveDiffusivity * (firstScalarKelvin - secondScalarKelvin);
+    return geometricFactor * diffusivitySquareMetersPerSecond * (firstScalarKelvin - secondScalarKelvin);
 }
 
 void advanceBroadInhibitionRelaxationGpu(

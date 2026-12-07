@@ -1,4 +1,4 @@
-// Cohesive SDL_GPU buffer/transfer lifecycle, atomic single-pass planet reset uploads, and surface/ledger/interior transfer helpers (636 lines).
+// Cohesive SDL_GPU buffer/transfer lifecycle, atomic single-pass planet reset uploads, and surface/ledger/interior transfer helpers (646 lines).
 #include "simulation/fn/GpuTransferOperations.hpp"
 
 #include <algorithm>
@@ -74,6 +74,8 @@ void releaseGpuSimulationResources(GpuSimulationResources& resources) noexcept {
     resources.planetEdgeFluxPipeline = nullptr;
     resources.planetCellUpdatePipeline = nullptr;
     resources.planetRadiativeJumpPipeline = nullptr;
+    resources.planetMantleDiffusionInitializePipeline = nullptr;
+    resources.planetMantleDiffusionStepPipeline = nullptr;
     resources.surfaceFluidStepPipeline = nullptr;
     resources.surfaceFluidStepDualPipeline = nullptr;
     resources.surfaceInitializeDomainsPipeline = nullptr;
@@ -94,6 +96,14 @@ void releaseGpuSimulationResources(GpuSimulationResources& resources) noexcept {
     releaseBufferIfValid(device, resources.planetCellStateBuffers[1]);
     releaseBufferIfValid(device, resources.planetMantleLayerBuffers[0]);
     releaseBufferIfValid(device, resources.planetMantleLayerBuffers[1]);
+    releaseBufferIfValid(device, resources.planetMantleDiffusionStencilBuffer);
+    releaseBufferIfValid(device, resources.planetMantleDiffusionFirstTermBuffer);
+    for (SDL_GPUBuffer*& termBuffer : resources.planetMantleDiffusionTermBuffers) {
+        releaseBufferIfValid(device, termBuffer);
+    }
+    releaseBufferIfValid(device, resources.planetMantleDiffusionAccumulationBuffer);
+    resources.planetLaplacianSpectralBoundPerSquareMeter = 0.0;
+    resources.planetMantleDiffusionChebyshevCache = PlanetMantleDiffusionChebyshevCache{};
     releaseBufferIfValid(device, resources.surfaceCellStateBuffers[0]);
     releaseBufferIfValid(device, resources.surfaceCellStateBuffers[1]);
     releaseBufferIfValid(device, resources.groupFluxScratchBuffer);
