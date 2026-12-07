@@ -1380,7 +1380,7 @@ bool verifyDistantHorizonsSmoothLod108(const render::device::GraphicsDevice& gra
                                    const char* stageLabel) -> bool {
         auto evalRawHeight = [&](std::uint32_t d, std::uint32_t e, std::uint32_t n) {
             const auto& c = states[flatSurfaceIndex(d, e, n)];
-            const double planetOffset = (c.thermalColumnDepthMeters > 0.0f)
+            const double planetOffset = (c.thermalColumnDepthMeters >= 0.0f)
                 ? (static_cast<double>(c.thermalColumnDepthMeters) - planetRefDepth)
                 : 0.0;
             return static_cast<double>(c.bedrockElevationMeters) + planetOffset +
@@ -1864,7 +1864,7 @@ bool verifyCrustReliefPathIndependenceVolumeAndHighProbe108(const render::device
 
     auto cellTotalHeight = [&](const engine::gpu::GpuSurfaceCellState& c, std::uint32_t d) {
         const double planetOffset =
-            (c.thermalColumnDepthMeters > 0.0f && planetRefDepth > 0.0)
+            (c.thermalColumnDepthMeters >= 0.0f && planetRefDepth > 0.0)
                 ? (static_cast<double>(c.thermalColumnDepthMeters) - planetRefDepth)
                 : 0.0;
         return static_cast<double>(c.bedrockElevationMeters) + planetOffset +

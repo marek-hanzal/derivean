@@ -1,4 +1,4 @@
-// Cohesive GPU surface compute pass dispatchers: domain initialization, substepped physics, two-way coupling, reflux, atomic scratch-ledger shift, origin foot sync, and probe (1403 lines).
+// Cohesive GPU surface compute pass dispatchers: domain initialization, substepped physics, two-way coupling, reflux, atomic scratch-ledger shift, origin foot sync, and probe (1402 lines).
 #include "simulation/fn/SurfaceComputeDispatch.hpp"
 
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
@@ -245,10 +245,9 @@ bool dispatchSurfaceInitializeDomains(
             derivean::simulation::material::resolveThermodynamicMaterialIdentifier(primaryFluidMaterial)
         )
     );
-    const float fallbackThermalDepth = static_cast<float>(std::max(
-        (anchorThermalColumnDepthMeters > 0.0) ? anchorThermalColumnDepthMeters : planetConfiguration.referenceFluidDepthMeters,
-        1.0e-3
-    ));
+    const float fallbackThermalDepth = static_cast<float>(
+        (anchorThermalColumnDepthMeters >= 0.0) ? anchorThermalColumnDepthMeters : planetConfiguration.referenceFluidDepthMeters
+    );
     const bool differentiationActive =
         planetConfiguration.interiorConfiguration.enableInteriorGeothermalHeat &&
         planetConfiguration.interiorConfiguration.enableDifferentiationAndIsostasy;
@@ -954,7 +953,7 @@ bool prepareSurfaceShiftOnScratchBuffers(
         fallbackSpecificEnthalpyHigh,
         static_cast<float>(fallbackEquilibrium.solidFraction),
         static_cast<float>(fallbackMaterialSlot),
-        static_cast<float>(std::max(fallbackThermalColumnDepthMeters, 0.0)),
+        static_cast<float>(fallbackThermalColumnDepthMeters),
     };
     const double fallbackFloorSpecificEnthalpy =
         (fallbackFloorTemperatureKelvin > 0.0)

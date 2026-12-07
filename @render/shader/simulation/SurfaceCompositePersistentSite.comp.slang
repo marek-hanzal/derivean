@@ -1,7 +1,8 @@
 // Cohesive idempotent sphere-projected compositing of a GPU-evolved canonical persistent modified site
-// onto an arbitrarily oriented active SurfaceAnchor across selected domains D0..D3 (#113, 287 lines).
+// onto an arbitrarily oriented active SurfaceAnchor across selected domains D0..D3 (#113, 288 lines).
 #include "simulation/PhaseEquilibriumCommon.slang"
 #include "simulation/SurfaceDelaunayPatchCommon.slang"
+#include "simulation/SurfaceThermalDepth.slang"
 
 struct SurfaceCellState {
     float4 depthMomentumTemperature;
@@ -157,12 +158,12 @@ void csMain(
                     weightSouthEast * sampleSouthEast.substrateAndMaterial.x +
                     weightNorthWest * sampleNorthWest.substrateAndMaterial.x +
                     weightNorthEast * sampleNorthEast.substrateAndMaterial.x;
-                const float thermalColumnDepth = max(
-                    weightSouthWest * sampleSouthWest.precisionAndThermodynamics.w +
-                        weightSouthEast * sampleSouthEast.precisionAndThermodynamics.w +
-                        weightNorthWest * sampleNorthWest.precisionAndThermodynamics.w +
-                        weightNorthEast * sampleNorthEast.precisionAndThermodynamics.w,
-                    1.0e-3
+                const float thermalColumnDepth = interpolateSurfaceThermalColumnDepthMeters(
+                    float4(
+                        sampleSouthWest.precisionAndThermodynamics.w, sampleSouthEast.precisionAndThermodynamics.w,
+                        sampleNorthWest.precisionAndThermodynamics.w, sampleNorthEast.precisionAndThermodynamics.w
+                    ),
+                    float4(weightSouthWest, weightSouthEast, weightNorthWest, weightNorthEast)
                 );
 
                 const SurfaceCellState nearestSample =

@@ -1,7 +1,7 @@
 #pragma once
 // Cohesive shared GPU local spherical Delaunay patch sampling, sphere-anchored volcanic crust relief,
 // route-independent base surface evaluation (#113), differentiated lithology resolution, and Dekker (1971)
-// 48-bit product helpers shared by SurfaceInitializeDomains.comp and SurfaceContinuumShift.comp (376 lines).
+// 48-bit product helpers shared by SurfaceInitializeDomains.comp and SurfaceContinuumShift.comp (382 lines).
 
 #include "simulation/PhaseEquilibriumCommon.slang"
 
@@ -186,22 +186,30 @@ SurfaceDelaunaySample samplePlanetDelaunayPatchHintedCommon(
     const float normalizedWeight1 = clampedWeight1 * inverseWeightSum;
     const float normalizedWeight2 = clampedWeight2 * inverseWeightSum;
 
-    const float depth0 = max(matched.fluidDepth012.x, 1.0e-3);
-    const float depth1 = max(matched.fluidDepth012.y, 1.0e-3);
-    const float depth2 = max(matched.fluidDepth012.z, 1.0e-3);
-    const float localThermalColumnDepth =
-        max(normalizedWeight0 * depth0 + normalizedWeight1 * depth1 + normalizedWeight2 * depth2, 1.0e-3);
+    const float3 sourceDepthMeters = max(matched.fluidDepth012.xyz, 0.0);
+    const float3 weightedDepthMeters =
+        float3(normalizedWeight0, normalizedWeight1, normalizedWeight2) * sourceDepthMeters;
+    const float localThermalColumnDepth = weightedDepthMeters.x + weightedDepthMeters.y + weightedDepthMeters.z;
 
-    const float baseTheta = matched.depthEnthalpyHigh012.x / depth0;
-    const float residual0 = computeDoubleSingleProductResidual(
-        matched.depthEnthalpyHigh012.x, matched.depthEnthalpyLow012.x, depth0, baseTheta
-    );
-    const float residual1 = computeDoubleSingleProductResidual(
-        matched.depthEnthalpyHigh012.y, matched.depthEnthalpyLow012.y, depth1, baseTheta
-    );
-    const float residual2 = computeDoubleSingleProductResidual(
-        matched.depthEnthalpyHigh012.z, matched.depthEnthalpyLow012.z, depth2, baseTheta
-    );
+    // A dry sample carries zero column enthalpy and reaches the existing phase floor without division.
+    // A wet sample uses the same physical depths for the denominator and the split enthalpy residuals.
+    float baseTheta = 0.0;
+    float residualTheta = 0.0;
+    if (localThermalColumnDepth > 0.0) {
+        const uint referenceCorner = weightedDepthMeters.x > 0.0 ? 0u : (weightedDepthMeters.y > 0.0 ? 1u : 2u);
+        baseTheta = matched.depthEnthalpyHigh012[referenceCorner] / sourceDepthMeters[referenceCorner];
+        const float residual0 = sourceDepthMeters.x > 0.0 ? computeDoubleSingleProductResidual(
+            matched.depthEnthalpyHigh012.x, matched.depthEnthalpyLow012.x, sourceDepthMeters.x, baseTheta
+        ) : 0.0;
+        const float residual1 = sourceDepthMeters.y > 0.0 ? computeDoubleSingleProductResidual(
+            matched.depthEnthalpyHigh012.y, matched.depthEnthalpyLow012.y, sourceDepthMeters.y, baseTheta
+        ) : 0.0;
+        const float residual2 = sourceDepthMeters.z > 0.0 ? computeDoubleSingleProductResidual(
+            matched.depthEnthalpyHigh012.z, matched.depthEnthalpyLow012.z, sourceDepthMeters.z, baseTheta
+        ) : 0.0;
+        residualTheta = (normalizedWeight0 * residual0 + normalizedWeight1 * residual1 + normalizedWeight2 * residual2) /
+            localThermalColumnDepth;
+    }
 
     SurfaceDelaunaySample result;
     result.bedrockElevationMeters =
@@ -210,9 +218,7 @@ SurfaceDelaunaySample samplePlanetDelaunayPatchHintedCommon(
         normalizedWeight2 * matched.dualBasis2AndBedrock2.w;
     result.thermalColumnDepthMeters = localThermalColumnDepth;
     result.baseTheta = baseTheta;
-    result.residualTheta =
-        (normalizedWeight0 * residual0 + normalizedWeight1 * residual1 + normalizedWeight2 * residual2) /
-        localThermalColumnDepth;
+    result.residualTheta = residualTheta;
     result.chemicalCrustMeters =
         normalizedWeight0 * matched.chemicalCrust012AndBasaltSlot.x +
         normalizedWeight1 * matched.chemicalCrust012AndBasaltSlot.y +

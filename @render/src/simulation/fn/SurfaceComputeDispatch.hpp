@@ -126,7 +126,7 @@ bool dispatchSurfaceShift(
     double shiftDeltaNorthMeters,
     const glm::vec4& planetFallbackState,
     double fallbackSpecificEnthalpyEquivalentKelvin,
-    double fallbackThermalColumnDepthMeters = 0.0,
+    double fallbackThermalColumnDepthMeters = -1.0,
     const engine::gpu::SurfacePlanetSpatialPatch* planetSpatialPatch = nullptr,
     const engine::gpu::GpuCrustReliefParams* crustReliefParams = nullptr,
     const SurfaceAnchorInteriorColumn* targetAnchorInteriorColumn = nullptr,

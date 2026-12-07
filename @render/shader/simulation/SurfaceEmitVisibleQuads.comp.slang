@@ -1,5 +1,6 @@
 // Cohesive GPU surface frustum-culling, Losasso & Hoppe (2004) / Distant Horizons smooth LOD quads with Phong (1975) slope normals, heightfield valley AO, D0 voxel-to-smooth morphing, live Delaunay D3-to-horizon collar morph, watertight cliff/seam skirts, and zero-latency camera-column submergence state (1116 lines).
 #include "simulation/RadiativeTransferCommon.slang"
+#include "simulation/SurfaceThermalDepth.slang"
 struct SurfaceCellState {
     float4 depthMomentumTemperature;
     float4 enthalpyAndRates;
@@ -162,10 +163,9 @@ SampledColumnPoint sampleColumnPoint(
     const SurfaceCellState state = surfaceStates[flatIndex];
 
     const float depthMeters = max(state.depthMomentumTemperature.x, 1.0e-3);
-    const float planetaryFluidOffsetMeters =
-        (state.precisionAndThermodynamics.w > 0.0 && uniforms.planetReferenceFluidDepthMeters > 0.0)
-            ? (state.precisionAndThermodynamics.w - uniforms.planetReferenceFluidDepthMeters)
-            : 0.0;
+    const float planetaryFluidOffsetMeters = computePlanetaryFluidElevationOffsetMeters(
+        state.precisionAndThermodynamics.w, uniforms.planetReferenceFluidDepthMeters
+    );
     float rawElevationOffset =
         state.substrateAndMaterial.x + planetaryFluidOffsetMeters + (depthMeters - referenceDepthMeters);
 
