@@ -246,6 +246,7 @@ Every physical equation, reference constant, numerical scheme, and library used 
 
 - **SDL3** (`libsdl3`, zlib License) — Native windowing, input, and `SDL_GPU` hardware graphics & compute abstraction. https://libsdl.org/
   - SDL contributors, [GPU API resource cycling](https://wiki.libsdl.org/SDL3/CategoryGPU#user-content-a-note-on-cycling) and [command-buffer cancellation](https://wiki.libsdl.org/SDL3/SDL_CancelGPUCommandBuffer), SDL3 API documentation. These contracts determine when the D3 probe can reuse the recorded upload in `SurfaceComputeDispatch.cpp`.
+  - SDL contributors, [transfer buffer mapping](https://wiki.libsdl.org/SDL3/SDL_MapGPUTransferBuffer), [texture copy ordering](https://wiki.libsdl.org/SDL3/SDL_UploadToGPUTexture), [buffer release](https://wiki.libsdl.org/SDL3/SDL_ReleaseGPUBuffer) and [texture release](https://wiki.libsdl.org/SDL3/SDL_ReleaseGPUTexture), SDL 3.2.0 API documentation (2025). These contracts govern HUD upload retry, draws after the copy pass and deferred resource release.
   - SDL contributors, [SDL_GetTicksNS](https://wiki.libsdl.org/SDL3/SDL_GetTicksNS), SDL 3.2.0 API documentation (2025). The desktop live scheduler uses this nanosecond timer to account for elapsed wall time.
 - **Shader Slang** (`slangc`, Apache-2.0 with LLVM Exception) — Build-time compilation of `.slang` compute and graphics shaders to Metal MSL and DXIL. https://shader-slang.org/
 - **RmlUi** (MIT License) — Embedded HTML/CSS-style C++ diagnostic HUD. https://mikke89.github.io/RmlUiDoc/

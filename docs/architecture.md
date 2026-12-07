@@ -75,6 +75,10 @@ The surface HUD calendar starts at 1 January 2000, 12:00 at the prime meridian a
 
 An open GPU frame appends replay events to the journal. Compaction waits for a successful submission, so a cancelled frame can truncate its appended events and restore the previous tail clock without changing any confirmed event. The retained run limit applies at submission boundaries. The open frame may temporarily add runs for the events it records.
 
+## HUD GPU uploads
+
+RmlUi geometry and textures keep their source bytes until the frame containing their copy pass is submitted. The same command buffer can draw the copies after that pass. If staging fails, the HUD draws its resident resources and retries live pending uploads in a later frame. Deferred releases keep resources referenced by that frame alive through submission or cancellation. Any retry drops the released resources and their source bytes.
+
 ## Planetary readback
 
 Planetary readback captures the simulation clock, completed step count, and continuum step duration with the cell and mantle data. A blocking read during planet writes on an open command buffer reads the protected pre-record slot and uses its metadata. The published Courant number uses the continuum duration for that snapshot. Initialization, reset, and thermal-only jumps publish zero because those snapshots followed no continuum step. When the diagnostics tool runs both live steps and a thermal jump, it checks continuum stability against the last live snapshot before the jump.

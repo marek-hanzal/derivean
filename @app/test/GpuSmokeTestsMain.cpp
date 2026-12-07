@@ -1,4 +1,4 @@
-// Cohesive native GPU test runner and benchmark harness with --fast, --only <suite> filter, and per-suite timings (532 lines).
+// Cohesive native GPU test runner and benchmark harness with --fast, --only <suite> filter, and per-suite timings (538 lines).
 #include "FlatMapProjectionContractTests.hpp"
 #include "GpuContractTests.hpp"
 #include "LandingMaterializationRollbackTests.hpp"
@@ -77,6 +77,8 @@ int main(int argumentCount, char** argumentValues) {
             ok = application::test::verifyLivePhaseOptics(graphicsDevice);
         } else if (std::strcmp(suiteName, "hud-clock") == 0) {
             ok = application::test::verifyHudSnapshotClock(graphicsDevice);
+        } else if (std::strcmp(suiteName, "hud-upload-retry") == 0) {
+            ok = application::test::verifyHudUploadRecovery(graphicsDevice);
         } else if (std::strcmp(suiteName, "local-game-clock") == 0) {
             ok = application::test::verifyLocalGameClock(graphicsDevice);
         } else if (std::strcmp(suiteName, "surface-ledger-precision") == 0) {
@@ -304,7 +306,7 @@ int main(int argumentCount, char** argumentValues) {
             glm::normalize(glm::vec3{0.4f, 0.85f, 0.35f})
         );
         diagnosticHud.renderOverlay(globeCommandBuffer, offscreenColor);
-        SDL_SubmitGPUCommandBuffer(globeCommandBuffer);
+        diagnosticHud.finishFrameSubmission(SDL_SubmitGPUCommandBuffer(globeCommandBuffer));
         SDL_WaitForGPUIdle(graphicsDevice.deviceHandle());
     }
 
@@ -360,6 +362,9 @@ int main(int argumentCount, char** argumentValues) {
     });
     const bool asyncReadbackVerified = runTimedSuite("asyncReadback75", [&]() {
         return application::test::verifyAsyncPlanetReadbackSurvival(graphicsDevice);
+    });
+    const bool hudUploadRecoveryVerified = runTimedSuite("hudUploadRecovery273", [&]() {
+        return application::test::verifyHudUploadRecovery(graphicsDevice);
     });
     const bool localGameClockVerified = runTimedSuite("localGameClock240", [&]() {
         return application::test::verifyLocalGameClock(graphicsDevice);
@@ -463,6 +468,7 @@ int main(int argumentCount, char** argumentValues) {
         radiativeCoolingVerified &&
         asyncReadbackVerified &&
         localGameClockVerified &&
+        hudUploadRecoveryVerified &&
         probeReadbackRetryVerified &&
         phaseTransitionVerified &&
         surfaceProbeViscosityVerified &&
