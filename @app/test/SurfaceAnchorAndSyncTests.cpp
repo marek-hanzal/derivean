@@ -1,4 +1,4 @@
-// Cohesive GPU contract tests for #81 (replay-owned historical anchor), #87 (epoch-synced reanchor), #91 (same-frame reset+warp), and #120 (derived probe/horizon/flight limits) (1558 lines).
+// Cohesive GPU contract tests for #81 (replay-owned historical anchor), #87 (epoch-synced reanchor), #91 (same-frame reset+warp), and #120 (derived probe/horizon/flight limits) (1642 lines).
 #include "GpuContractTestHelpers.hpp"
 #include "GpuContractTests.hpp"
 
@@ -1485,34 +1485,113 @@ bool verifyDerivedProbeHorizonAndFlightLimits120(const render::device::GraphicsD
                     (negativeGraze50cmProbe.hitFoundFlag < 0.5f);
             }
 
+            // 3e. #120 review P2 bidirectional cliff-to-smooth transition inside a single D3 cell:
+            //     Adjacent northern-row D3 cells (378,323)=1000 m and (379,323)=120 m over a flat 0 m plane
+            //     place an internal dual-quad cliff/smooth discontinuity at E = 7904 m (centerline of cell 379).
+            //     At N = 4272 m: E = 7903 m is uninterpolated (-6.334 m curved), while E = 7905 m is smooth
+            //     bilinear (+23.195 m curved, decreasing monotonically eastward to 0 m at E = 7968 m).
+            //     Verify eastward and westward rays at 22 m both hit, eastward 8 m hits at 7904 m, and
+            //     both directions at 28 m cleanly miss.
+            for (std::uint32_t domainIndex = 0U; domainIndex < gpu::gpuSurfaceDomainCount; ++domainIndex) {
+                const float referenceDepthMeters = gpu::gpuSurfaceDomainReferenceDepthMeters[domainIndex];
+                const std::size_t domainBase = static_cast<std::size_t>(domainIndex) * gpu::gpuSurfaceCellsPerDomain;
+                for (std::uint32_t northIndex = 0U; northIndex < gpu::gpuSurfaceDomainDimension; ++northIndex) {
+                    for (std::uint32_t eastIndex = 0U; eastIndex < gpu::gpuSurfaceDomainDimension; ++eastIndex) {
+                        auto& cell =
+                            ridgeStates[domainBase + static_cast<std::size_t>(northIndex) * gpu::gpuSurfaceDomainDimension + eastIndex];
+                        float bedrockElevation = 0.0f;
+                        if (domainIndex == 3U && northIndex == 323U) {
+                            if (eastIndex == 378U) {
+                                bedrockElevation = 1000.0f;
+                            } else if (eastIndex == 379U) {
+                                bedrockElevation = 120.0f;
+                            }
+                        }
+                        cell.fluidDepthMeters = referenceDepthMeters;
+                        cell.bedrockElevationMeters = bedrockElevation;
+                        cell.temperatureKelvin = 320.0f;
+                        cell.solidFraction = 1.0f;
+                        cell.thermalColumnDepthMeters = planetRefDepthMeters;
+                    }
+                }
+            }
+            bool cliffToSmoothPassed = ridgeEngine.uploadSurfaceStatesBlocking(ridgeStates);
+            gpu::GpuSurfaceProbeResult verticalBeforeEdgeProbe{};
+            gpu::GpuSurfaceProbeResult verticalAfterEdgeProbe{};
+            gpu::GpuSurfaceProbeResult eastward22mProbe{};
+            gpu::GpuSurfaceProbeResult westward22mProbe{};
+            gpu::GpuSurfaceProbeResult eastward8mProbe{};
+            gpu::GpuSurfaceProbeResult eastward28mProbe{};
+            gpu::GpuSurfaceProbeResult westward28mProbe{};
+            double beforeEdgeCurvedY = 0.0;
+            double afterEdgeCurvedY = 0.0;
+            if (cliffToSmoothPassed) {
+                const double planetRadiusMeters = ridgeWorld.planetConfiguration.planetRadiusMeters;
+                auto computeCurvedY = [&](double eastMeters, double northMeters, double rawElevationMeters) {
+                    const double distanceSquared = eastMeters * eastMeters + northMeters * northMeters;
+                    const double dropMeters =
+                        (distanceSquared / (2.0 * planetRadiusMeters)) *
+                        (1.0 - distanceSquared / (12.0 * planetRadiusMeters * planetRadiusMeters));
+                    return rawElevationMeters - dropMeters;
+                };
+                dispatchExplicitProbeRay(glm::vec3{7903.0f, 150.0f, -4272.0f}, glm::vec3{0.0f, -1.0f, 0.0f}, verticalBeforeEdgeProbe);
+                dispatchExplicitProbeRay(glm::vec3{7905.0f, 150.0f, -4272.0f}, glm::vec3{0.0f, -1.0f, 0.0f}, verticalAfterEdgeProbe);
+                beforeEdgeCurvedY = computeCurvedY(7903.0, 4272.0, verticalBeforeEdgeProbe.hitSurfaceHeightMeters);
+                afterEdgeCurvedY = computeCurvedY(7905.0, 4272.0, verticalAfterEdgeProbe.hitSurfaceHeightMeters);
+
+                dispatchExplicitProbeRay(glm::vec3{7750.0f, 22.0f, -4272.0f}, glm::vec3{1.0f, 0.0f, 0.0f}, eastward22mProbe);
+                dispatchExplicitProbeRay(glm::vec3{8050.0f, 22.0f, -4272.0f}, glm::vec3{-1.0f, 0.0f, 0.0f}, westward22mProbe);
+                dispatchExplicitProbeRay(glm::vec3{7750.0f, 8.0f, -4272.0f}, glm::vec3{1.0f, 0.0f, 0.0f}, eastward8mProbe);
+                dispatchExplicitProbeRay(glm::vec3{7750.0f, 28.0f, -4272.0f}, glm::vec3{1.0f, 0.0f, 0.0f}, eastward28mProbe);
+                dispatchExplicitProbeRay(glm::vec3{8050.0f, 28.0f, -4272.0f}, glm::vec3{-1.0f, 0.0f, 0.0f}, westward28mProbe);
+
+                cliffToSmoothPassed =
+                    (verticalBeforeEdgeProbe.hitFoundFlag > 0.5f) &&
+                    (verticalAfterEdgeProbe.hitFoundFlag > 0.5f) &&
+                    (std::abs(beforeEdgeCurvedY - (-6.334)) < 0.05) &&
+                    (std::abs(afterEdgeCurvedY - 23.195) < 0.05) &&
+                    (eastward22mProbe.hitFoundFlag > 0.5f) &&
+                    (std::abs(eastward22mProbe.hitDomainIndex - 3.0f) < 0.5f) &&
+                    (std::abs(eastward22mProbe.hitEastMeters - 7904.0f) < 0.25f) &&
+                    (westward22mProbe.hitFoundFlag > 0.5f) &&
+                    (std::abs(westward22mProbe.hitDomainIndex - 3.0f) < 0.5f) &&
+                    (std::abs(westward22mProbe.hitEastMeters - 7907.539f) < 0.25f) &&
+                    (eastward8mProbe.hitFoundFlag > 0.5f) &&
+                    (std::abs(eastward8mProbe.hitEastMeters - 7904.0f) < 0.25f) &&
+                    (eastward28mProbe.hitFoundFlag < 0.5f) &&
+                    (westward28mProbe.hitFoundFlag < 0.5f);
+            }
+
             ridgeEngine.shutdown();
-            if (!ridge7872Passed || !ridge9856Passed || !cornerClipAllPassed || !bilinearSaddlePassed) {
+            if (!ridge7872Passed || !ridge9856Passed || !cornerClipAllPassed || !bilinearSaddlePassed || !cliffToSmoothPassed) {
                 std::fprintf(
                     stderr,
-                    "[test-gpu] FAILED (#120 P2 shallow 64m D3 ridge/pillar/saddle): hit7872=%d(%.2f m) hit9856=%d(%.2f m) cornerClips=%d saddle=%d "
-                    "(peakRaw=%.5f curved=%.5f graze30=%.0f@(%.1f,%.1f) graze2=%.0f@(%.1f,%.1f) miss5=%.0f miss50=%.0f)\n",
+                    "[test-gpu] FAILED (#120 P2 shallow 64m D3 ridge/pillar/saddle/transition): hit7872=%d(%.2f m) hit9856=%d(%.2f m) cornerClips=%d saddle=%d transition=%d "
+                    "(before=%.3f after=%.3f east22=%.0f@%.3f west22=%.0f@%.3f east8=%.0f@%.3f miss28=%.0f/%.0f)\n",
                     ridge7872Passed ? 1 : 0, ridgeHitEast7872,
                     ridge9856Passed ? 1 : 0, ridgeHitEast9856,
                     cornerClipAllPassed ? 1 : 0,
                     bilinearSaddlePassed ? 1 : 0,
-                    verticalPeakProbe.hitSurfaceHeightMeters,
-                    verticalPeakCurvedY,
-                    positiveGraze30cmProbe.hitFoundFlag,
-                    positiveGraze30cmProbe.hitEastMeters,
-                    positiveGraze30cmProbe.hitNorthMeters,
-                    positiveGraze2cmProbe.hitFoundFlag,
-                    positiveGraze2cmProbe.hitEastMeters,
-                    positiveGraze2cmProbe.hitNorthMeters,
-                    negativeGraze5cmProbe.hitFoundFlag,
-                    negativeGraze50cmProbe.hitFoundFlag
+                    cliffToSmoothPassed ? 1 : 0,
+                    beforeEdgeCurvedY,
+                    afterEdgeCurvedY,
+                    eastward22mProbe.hitFoundFlag,
+                    eastward22mProbe.hitEastMeters,
+                    westward22mProbe.hitFoundFlag,
+                    westward22mProbe.hitEastMeters,
+                    eastward8mProbe.hitFoundFlag,
+                    eastward8mProbe.hitEastMeters,
+                    eastward28mProbe.hitFoundFlag,
+                    westward28mProbe.hitFoundFlag
                 );
                 boundaryEngine.shutdown();
                 return false;
             }
             std::printf(
-                "[test-gpu] #120 P2 shallow 64m D3 DDA ridge, corner-clip & bilinear saddle: "
+                "[test-gpu] #120 P2 shallow 64m D3 DDA ridge, corner-clip, bilinear saddle & cliff-smooth transition: "
                 "E7872=%.2f m | E9856=%.2f m | maxCornerErr=%.2f m | "
-                "saddle(peakRaw=%.5fm curved=%.5fm graze-30cm=HIT@(%.1f,%.1f) graze-2cm=HIT@(%.1f,%.1f) +5cm=MISS +50cm=MISS) (PASS)\n",
+                "saddle(peakRaw=%.5fm curved=%.5fm graze-30cm=HIT@(%.1f,%.1f) graze-2cm=HIT@(%.1f,%.1f) +5cm=MISS +50cm=MISS) | "
+                "cliff->smooth(7903m=%.3fm -> 7905m=%.3fm | E@22m=%.3fm W@22m=%.3fm E@8m=%.3fm 28m=MISS/MISS) (PASS)\n",
                 ridgeHitEast7872,
                 ridgeHitEast9856,
                 worstCornerNorthErrorMeters,
@@ -1521,7 +1600,12 @@ bool verifyDerivedProbeHorizonAndFlightLimits120(const render::device::GraphicsD
                 positiveGraze30cmProbe.hitEastMeters,
                 positiveGraze30cmProbe.hitNorthMeters,
                 positiveGraze2cmProbe.hitEastMeters,
-                positiveGraze2cmProbe.hitNorthMeters
+                positiveGraze2cmProbe.hitNorthMeters,
+                beforeEdgeCurvedY,
+                afterEdgeCurvedY,
+                eastward22mProbe.hitEastMeters,
+                westward22mProbe.hitEastMeters,
+                eastward8mProbe.hitEastMeters
             );
         }
 

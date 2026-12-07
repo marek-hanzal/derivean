@@ -1,7 +1,7 @@
 // Cohesive GPU crosshair raymarch (with exact D1..D3 smooth bilinear heightfield & live Delaunay D3
 // outer-collar morph matching SurfaceEmitVisibleQuads #108), density-coupled fluid buoyancy state, and
 // exact D0-complete 32x32 fine (+/-2 m) + 32x32 coarse max-pooled (+/-16 m) solid + free-surface wave
-// collision patch probe (#110, #120, #127) (928 lines).
+// collision patch probe (#110, #120, #127) (932 lines).
 #include "simulation/PhaseEquilibriumCommon.slang"
 
 struct SurfaceCellState {
@@ -727,8 +727,10 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
                         1.0
                     );
 
-                    // 1. Entry point of the first sub-interval.
-                    if (subIntervalIndex == 0u) {
+                    // 1. One-sided start point of every sub-interval: on an interior primal-cell centerline
+                    //    (subIntervalIndex > 0), the entering dual quad may switch between cliff and smooth
+                    //    bilinear interpolation, causing a discontinuous jump strictly above the ray (#120).
+                    {
                         const float startRawHeight = isSmoothBilinearQuad
                             ? lerp(lerp(height00, height10, startFractionEast), lerp(height01, height11, startFractionEast), startFractionNorth)
                             : cellRawElevationOffset;
@@ -737,7 +739,9 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
                         if (subStartPoint.y <= startCurvedHeight) {
                             foundHitBracket = true;
                             bracketLowerDistanceMeters = previousSubDistance;
-                            bracketUpperDistanceMeters = subStartDistance;
+                            bracketUpperDistanceMeters = (subIntervalIndex == 0u)
+                                ? subStartDistance
+                                : min(subEndDistance, subStartDistance + min(1.0e-3, 0.25 * (subEndDistance - subStartDistance)));
                             break;
                         }
                         previousSubDistance = subStartDistance;
