@@ -8,6 +8,8 @@ struct SkyDomeUniforms {
     float4 celestialBasisUpOrAxisY;
     float4 celestialBasisSouthOrAxisZ;
     float4 atmosphereAndExposure;
+    float4 submergedFluidParameters;
+    float4 submergedBulkRadianceAndTint;
 };
 
 #ifdef DERIVEAN_DXIL

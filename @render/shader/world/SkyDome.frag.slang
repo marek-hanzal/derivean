@@ -1,7 +1,8 @@
 // Physical Sun disc with Eddington (1926) / Hestroffer & Magnan (1998) / Cox (2000) broadband limb darkening
 // at true 1 AU angular diameter (~0.533 deg), atmospheric optical-depth-gated Rayleigh (1871) & Mie
 // (Henyey & Greenstein 1941; Nishita et al. 1993; Bruneton & Neyret 2008) sky dome, deterministic isotropic
-// sidereal starfield locked to the inertial celestial frame, and Troy Sobotka (2023) 16.5 EV AgX tone mapping (372 lines).
+// sidereal starfield locked to the inertial celestial frame, submerged Snell-window / bulk fluid
+// near-plane coverage (Pope & Fry 1997), and Troy Sobotka (2023) 16.5 EV AgX tone mapping (403 lines).
 
 struct SkyDomeUniforms {
     float4x4 cameraRelativeInverseViewProjection;
@@ -10,6 +11,8 @@ struct SkyDomeUniforms {
     float4 celestialBasisUpOrAxisY;
     float4 celestialBasisSouthOrAxisZ;
     float4 atmosphereAndExposure;
+    float4 submergedFluidParameters;
+    float4 submergedBulkRadianceAndTint;
 };
 
 #ifdef DERIVEAN_DXIL
@@ -276,6 +279,17 @@ float4 fsMain(SkyDomeVertexOutput input) : SV_Target {
     const float toneMapExposure = max(skyDomeUniforms.atmosphereAndExposure.y, 0.01);
     const bool isOrbitalGlobeView = (skyDomeUniforms.atmosphereAndExposure.z > 0.5);
     const bool enableSunDisc = (skyDomeUniforms.atmosphereAndExposure.w > 0.5);
+    const float cameraSubmergenceDepthMeters =
+        isOrbitalGlobeView ? 0.0 : max(skyDomeUniforms.submergedFluidParameters.x, 0.0);
+    const bool isIncandescentSubmergedFluid = (skyDomeUniforms.submergedFluidParameters.y > 0.5);
+    const float3 submergedBulkRadiance = skyDomeUniforms.submergedBulkRadianceAndTint.rgb;
+
+    // Optically dense incandescent fluid (e.g. molten magma): even when the free surface lies inside
+    // the 8 cm camera near plane (0 < depth < 0.08 m), never reveal stars or empty sky (#127 P2).
+    if (cameraSubmergenceDepthMeters > 0.0 && isIncandescentSubmergedFluid) {
+        const float3 toneMappedMagma = applyAgxToneMapping(submergedBulkRadiance, toneMapExposure);
+        return float4(encodeLinearToSrgb(toneMappedMagma), 1.0);
+    }
 
     const float pixelAngularFootprintRadians =
         max(max(length(ddx(viewDirectionUnit)), length(ddy(viewDirectionUnit))), 1.0e-4);
@@ -335,7 +349,7 @@ float4 fsMain(SkyDomeVertexOutput input) : SV_Target {
     const float skyBackgroundLuminance = dot(skyDomeRadiance, float3(0.2126, 0.7152, 0.0722));
     const float starContrastVisibility = 1.0 / (1.0 + skyBackgroundLuminance * 280.0);
     float3 starfieldRadiance = float3(0.0, 0.0, 0.0);
-    if (starContrastVisibility > 0.03 && solarDiscCoverage < 0.999) {
+    if (cameraSubmergenceDepthMeters <= 0.0 && starContrastVisibility > 0.03 && solarDiscCoverage < 0.999) {
         const float3 celestialDirectionUnit = normalize(
             skyDomeUniforms.celestialBasisEastOrAxisX.xyz * viewDirectionUnit.x +
             skyDomeUniforms.celestialBasisUpOrAxisY.xyz * viewDirectionUnit.y +
@@ -366,7 +380,24 @@ float4 fsMain(SkyDomeVertexOutput input) : SV_Target {
             starlightTransmittance;
     }
 
-    const float3 totalLinearRadiance = skyDomeRadiance + solarRadiance + starfieldRadiance;
+    float3 totalLinearRadiance = skyDomeRadiance + solarRadiance + starfieldRadiance;
+    if (cameraSubmergenceDepthMeters > 0.0) {
+        // Translucent submerged ceiling (e.g. water within or beyond the 8 cm near plane): Snell's window
+        // (n_water ~= 1.333, critical cosine ~= 0.661) transmits Beer-Lambert attenuated sky/Sun overhead
+        // while oblique rays show bulk submerged scatter with zero starfield void (#127 P2; Pope & Fry 1997).
+        const float upwardCosine = saturate(viewDirectionUnit.y);
+        const float snellWindowFactor = smoothstep(0.58, 0.74, upwardCosine);
+        const float opticalPathMeters = cameraSubmergenceDepthMeters / max(upwardCosine, 0.15);
+        const float3 waterTransmittance = exp(-opticalPathMeters * float3(0.42, 0.14, 0.08));
+        const float3 refractedSkyAndSun =
+            (skyDomeRadiance + solarRadiance) * waterTransmittance +
+            submergedBulkRadiance * (float3(1.0, 1.0, 1.0) - waterTransmittance);
+        totalLinearRadiance = lerp(
+            submergedBulkRadiance,
+            max(refractedSkyAndSun, submergedBulkRadiance),
+            snellWindowFactor
+        );
+    }
     const float3 toneMappedLinear = applyAgxToneMapping(totalLinearRadiance, toneMapExposure);
     return float4(encodeLinearToSrgb(toneMappedLinear), 1.0);
 }

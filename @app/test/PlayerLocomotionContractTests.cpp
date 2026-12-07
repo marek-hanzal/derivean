@@ -1,6 +1,6 @@
 // Cohesive #110 + #127 locomotion, multi-scale swept D0/coarse solid & free-surface wave capsule collision,
 // strict ray-bound teleport, density-coupled Archimedes buoyancy/swim, sub-surface underside rendering,
-// and 120 Hz probe ring tests (1548 lines).
+// and 120 Hz probe ring tests (1820 lines).
 #include "GpuContractTests.hpp"
 
 #include "camera/fn/CameraOperations.hpp"
@@ -1536,6 +1536,278 @@ bool verifyPlayerLocomotionAndCollision110(const render::device::GraphicsDevice&
             std::printf(
                 "[test-gpu] #127 sub-surface underside render (1.5 m below waves): magma(R=%.1f B=%.1f void=%u) | water(R=%.1f B=%.1f void=%u)\n",
                 magmaMeanRed, magmaMeanBlue, magmaDarkPixels, waterMeanRed, waterMeanBlue, waterDarkPixels
+            );
+        }
+
+        // 3f. #127 P2 Finding 1 regression: narrow 0.50 m wide +3.50 m liquid wave crest in E in [0.50, 1.00] m
+        //     over -4.0 m seabed crossed by a single boosted Fly frame (E = 0 -> 1.50 m, dt = 1/30 s, eye = 1.87 m).
+        //     Swept wave-height collision must lift the camera cleanly ABOVE the +3.50 m mid-step crest!
+        {
+            waveWorld.pendingGpuShiftEastMeters = 0.0;
+            waveWorld.pendingGpuShiftNorthMeters = 0.0;
+            std::vector<gpu::GpuSurfaceCellState> narrowCrestStates;
+            if (!waveEngine.downloadActiveSurfaceStates(narrowCrestStates)) {
+                waveEngine.shutdown();
+                return false;
+            }
+            for (std::uint32_t domainIndex = 0U; domainIndex < 4U; ++domainIndex) {
+                const float spacingMeters = gpu::gpuSurfaceDomainSpacingMeters[domainIndex];
+                const float halfSpanMeters = 256.0f * spacingMeters;
+                const float referenceDepthMeters = gpu::gpuSurfaceDomainReferenceDepthMeters[domainIndex];
+                const std::size_t domainBase = static_cast<std::size_t>(domainIndex) * 512U * 512U;
+                for (std::uint32_t northCell = 0U; northCell < 512U; ++northCell) {
+                    for (std::uint32_t eastCell = 0U; eastCell < 512U; ++eastCell) {
+                        const float eastMeters = (static_cast<float>(eastCell) + 0.5f) * spacingMeters - halfSpanMeters;
+                        auto& cell = narrowCrestStates[domainBase + static_cast<std::size_t>(northCell) * 512U + eastCell];
+                        const bool inNarrowCrest = (eastMeters >= 0.50f && eastMeters < 1.00f);
+                        cell.bedrockElevationMeters = 0.0f;
+                        cell.fluidDepthMeters = referenceDepthMeters + (inNarrowCrest ? 3.50f : 0.0f);
+                        cell.temperatureKelvin = 2250.0f;
+                        cell.depthTemperatureProduct = cell.fluidDepthMeters * (2250.0f + 400000.0f / 1200.0f);
+                        cell.depthTemperatureProductLow = 0.0f;
+                        cell.solidFraction = 0.0f;
+                        cell.gpuMaterialIndex = magmaMaterialSlot;
+                        cell.thermodynamicMaterialIndex = magmaMaterialSlot;
+                        cell.thermalColumnDepthMeters = planetReferenceDepthMeters;
+                        cell.momentumEastMetersSquaredPerSecond = 0.0f;
+                        cell.momentumNorthMetersSquaredPerSecond = 0.0f;
+                    }
+                }
+            }
+            if (!waveEngine.uploadSurfaceStatesBlocking(narrowCrestStates)) {
+                waveEngine.shutdown();
+                return false;
+            }
+            waveWorld.cameraState.isWalkModeEnabled = false;
+            waveWorld.cameraState.surfaceYawRadians = 0.0f;
+            waveWorld.cameraState.surfacePitchRadians = 0.0f;
+            waveWorld.cameraState.surfaceMoveSpeedMetersPerSecond = 12.0f;
+            waveWorld.cameraState.surfacePositionMeters = glm::vec3{0.0f, 1.87f, 0.0f};
+            dispatchBlockingProbe(0.0);
+
+            player::PlayerLocomotionCommand singleBoostedFlyEast{};
+            singleBoostedFlyEast.rightInput = 1.0f;
+            singleBoostedFlyEast.boostHeld = true;
+            player::stepPlayerLocomotion(waveWorld, singleBoostedFlyEast, 1.0 / 30.0);
+            const float postStepEastMeters = waveWorld.cameraState.surfacePositionMeters.x;
+            const float postStepEyeElevationMeters = waveWorld.cameraState.surfacePositionMeters.y;
+            const float postStepFeetElevationMeters = postStepEyeElevationMeters - eyeHeightMeters;
+            if (postStepEastMeters < 1.25f || postStepFeetElevationMeters < 3.60f ||
+                postStepEyeElevationMeters < 3.50f + 0.08f) {
+                std::fprintf(
+                    stderr,
+                    "[test-gpu] FAILED (#127 P2 Finding 1 narrow 0.50m Fly wave crest): endEast=%.3f m endFeet=%.3f m endEye=%.3f m (expected feet>=3.60 m)\n",
+                    postStepEastMeters, postStepFeetElevationMeters, postStepEyeElevationMeters
+                );
+                waveEngine.shutdown();
+                return false;
+            }
+            std::printf(
+                "[test-gpu] #127 P2 Finding 1 narrow 0.50m +3.50m Fly crest (1 frame): endEast=%.2f m endFeet=%.2f m endEye=%.2f m (PASS)\n",
+                postStepEastMeters, postStepFeetElevationMeters, postStepEyeElevationMeters
+            );
+        }
+
+        // 3g. #127 P2 Finding 2 regression: shallow submergence INSIDE the 8 cm camera near plane
+        //     (2 cm, 5 cm, 15 cm, 1.50 m below flat surface) looking steeply upward (pitch = 1.45 rad)
+        //     must render ZERO dark/starfield void pixels across the entire transition in both magma & water.
+        {
+            render::world::WorldRenderer transitionRenderer;
+            if (!transitionRenderer.initialize(graphicsDevice)) {
+                waveEngine.shutdown();
+                return false;
+            }
+            constexpr std::uint32_t kTransitionWidthPixels = 128U;
+            constexpr std::uint32_t kTransitionHeightPixels = 72U;
+            const SDL_GPUTextureFormat colorFormat = graphicsDevice.swapchainFormat();
+            const bool isBlueGreenRedAlpha =
+                (colorFormat == SDL_GPU_TEXTUREFORMAT_B8G8R8A8_UNORM ||
+                 colorFormat == SDL_GPU_TEXTUREFORMAT_B8G8R8A8_UNORM_SRGB);
+
+            SDL_GPUTextureCreateInfo colorInfo{};
+            colorInfo.type = SDL_GPU_TEXTURETYPE_2D;
+            colorInfo.format = colorFormat;
+            colorInfo.usage = SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER;
+            colorInfo.width = kTransitionWidthPixels;
+            colorInfo.height = kTransitionHeightPixels;
+            colorInfo.layer_count_or_depth = 1U;
+            colorInfo.num_levels = 1U;
+            colorInfo.sample_count = SDL_GPU_SAMPLECOUNT_1;
+
+            SDL_GPUTextureCreateInfo depthInfo = colorInfo;
+            depthInfo.format = SDL_GPU_TEXTUREFORMAT_D32_FLOAT;
+            depthInfo.usage = SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET;
+
+            SDL_GPUTexture* colorTexture = SDL_CreateGPUTexture(graphicsDevice.deviceHandle(), &colorInfo);
+            SDL_GPUTexture* depthTexture = SDL_CreateGPUTexture(graphicsDevice.deviceHandle(), &depthInfo);
+            SDL_GPUTransferBufferCreateInfo downloadInfo{
+                SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD,
+                kTransitionWidthPixels * kTransitionHeightPixels * 4U,
+                0U,
+            };
+            SDL_GPUTransferBuffer* downloadBuffer =
+                SDL_CreateGPUTransferBuffer(graphicsDevice.deviceHandle(), &downloadInfo);
+
+            bool transitionOk = (colorTexture != nullptr && depthTexture != nullptr && downloadBuffer != nullptr);
+            auto verifySubmergenceDepthSweep = [&](float materialSlot, float temperatureKelvin, float enthalpyKelvin,
+                                                   double atmosphericPressurePascals, const char* fluidLabel) -> bool {
+                std::vector<gpu::GpuSurfaceCellState> flatFluidStates;
+                if (!waveEngine.downloadActiveSurfaceStates(flatFluidStates)) {
+                    return false;
+                }
+                for (std::uint32_t domainIndex = 0U; domainIndex < 4U; ++domainIndex) {
+                    const float referenceDepthMeters = gpu::gpuSurfaceDomainReferenceDepthMeters[domainIndex];
+                    const std::size_t domainBase = static_cast<std::size_t>(domainIndex) * 512U * 512U;
+                    for (std::size_t cellIndex = 0U; cellIndex < 512U * 512U; ++cellIndex) {
+                        auto& cell = flatFluidStates[domainBase + cellIndex];
+                        cell.fluidDepthMeters = referenceDepthMeters;
+                        cell.bedrockElevationMeters = 0.0f;
+                        cell.temperatureKelvin = temperatureKelvin;
+                        cell.depthTemperatureProduct = referenceDepthMeters * enthalpyKelvin;
+                        cell.depthTemperatureProductLow = 0.0f;
+                        cell.solidFraction = 0.0f;
+                        cell.gpuMaterialIndex = materialSlot;
+                        cell.thermodynamicMaterialIndex = materialSlot;
+                        cell.thermalColumnDepthMeters = planetReferenceDepthMeters;
+                    }
+                }
+                if (!waveEngine.uploadSurfaceStatesBlocking(flatFluidStates)) {
+                    return false;
+                }
+                waveWorld.currentPlanetState.surfaceAtmosphericPressurePascals = atmosphericPressurePascals;
+                waveWorld.cameraState.isWalkModeEnabled = true;
+                waveWorld.cameraState.surfaceYawRadians = 0.0f;
+                waveWorld.cameraState.surfacePitchRadians = 1.45f; // Nearly straight up at clipped near-plane ceiling!
+                waveWorld.cameraState.surfacePositionMeters = glm::vec3{0.0f, 0.0f, 0.0f};
+                dispatchBlockingProbe(0.0);
+                const float surfaceMeters = waveWorld.latestSurfaceProbeResult.footCenterSurfaceHeightMeters;
+
+                for (const float depthBelowSurfaceMeters : {0.02f, 0.05f, 0.15f, 1.50f}) {
+                    waveWorld.cameraState.surfacePositionMeters =
+                        glm::vec3{0.0f, surfaceMeters - depthBelowSurfaceMeters, 0.0f};
+                    dispatchBlockingProbe(0.0);
+                    const glm::mat4 projectionMatrix = camera::computeReversedZProjectionMatrix(
+                        waveWorld.cameraState.verticalFieldOfViewRadians,
+                        static_cast<float>(kTransitionWidthPixels) / static_cast<float>(kTransitionHeightPixels),
+                        0.08f, // Exact shipping near plane
+                        5000000.0f
+                    );
+                    const glm::mat4 viewMatrix =
+                        camera::computeCameraViewMatrix(waveWorld.cameraState, camera::ViewMode::SurfaceVoxels);
+                    const glm::mat4 viewProjectionMatrix = projectionMatrix * viewMatrix;
+
+                    SDL_GPUCommandBuffer* renderCommandBuffer = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
+                    transitionRenderer.drawWorld(
+                        renderCommandBuffer,
+                        colorTexture,
+                        depthTexture,
+                        waveEngine,
+                        waveWorld,
+                        viewProjectionMatrix,
+                        waveWorld.cameraState.surfacePositionMeters,
+                        glm::normalize(glm::vec3{0.25f, 0.90f, 0.35f})
+                    );
+                    SDL_GPUCopyPass* copyPass = SDL_BeginGPUCopyPass(renderCommandBuffer);
+                    SDL_GPUTextureRegion sourceRegion{
+                        colorTexture, 0U, 0U, 0U, 0U, 0U, kTransitionWidthPixels, kTransitionHeightPixels, 1U
+                    };
+                    SDL_GPUTextureTransferInfo destinationInfo{
+                        downloadBuffer, 0U, kTransitionWidthPixels, kTransitionHeightPixels
+                    };
+                    SDL_DownloadFromGPUTexture(copyPass, &sourceRegion, &destinationInfo);
+                    SDL_EndGPUCopyPass(copyPass);
+                    SDL_GPUFence* fence = SDL_SubmitGPUCommandBufferAndAcquireFence(renderCommandBuffer);
+                    SDL_WaitForGPUFences(graphicsDevice.deviceHandle(), true, &fence, 1U);
+                    SDL_ReleaseGPUFence(graphicsDevice.deviceHandle(), fence);
+
+                    const auto* mappedPixels = static_cast<const std::uint8_t*>(
+                        SDL_MapGPUTransferBuffer(graphicsDevice.deviceHandle(), downloadBuffer, false)
+                    );
+                    if (mappedPixels == nullptr) {
+                        return false;
+                    }
+                    std::uint32_t darkVoidPixels = 0U;
+                    constexpr std::uint32_t kPixelCount = kTransitionWidthPixels * kTransitionHeightPixels;
+                    for (std::uint32_t pixelIndex = 0U; pixelIndex < kPixelCount; ++pixelIndex) {
+                        const std::size_t byteOffset = static_cast<std::size_t>(pixelIndex) * 4U;
+                        const double red = static_cast<double>(
+                            isBlueGreenRedAlpha ? mappedPixels[byteOffset + 2U] : mappedPixels[byteOffset + 0U]
+                        );
+                        const double green = static_cast<double>(mappedPixels[byteOffset + 1U]);
+                        const double blue = static_cast<double>(
+                            isBlueGreenRedAlpha ? mappedPixels[byteOffset + 0U] : mappedPixels[byteOffset + 2U]
+                        );
+                        const double luminance = 0.2126 * red + 0.7152 * green + 0.0722 * blue;
+                        if (luminance < 4.0) {
+                            ++darkVoidPixels;
+                        }
+                    }
+                    SDL_UnmapGPUTransferBuffer(graphicsDevice.deviceHandle(), downloadBuffer);
+                    if (darkVoidPixels > 0U) {
+                        std::fprintf(
+                            stderr,
+                            "[test-gpu] FAILED (#127 P2 Finding 2 %s @ %.2fm pitch=1.45): darkVoidPixels=%u/%u\n",
+                            fluidLabel, depthBelowSurfaceMeters, darkVoidPixels, kPixelCount
+                        );
+                        return false;
+                    }
+                }
+                return true;
+            };
+
+            if (transitionOk) {
+                transitionOk =
+                    verifySubmergenceDepthSweep(
+                        magmaMaterialSlot, 2250.0f, 2250.0f + 400000.0f / 1200.0f, 0.0, "magma"
+                    ) &&
+                    verifySubmergenceDepthSweep(
+                        waterMaterialSlot, 293.15f, 293.15f + 333500.0f / 4182.0f, 101325.0, "water"
+                    );
+            }
+            if (downloadBuffer != nullptr) SDL_ReleaseGPUTransferBuffer(graphicsDevice.deviceHandle(), downloadBuffer);
+            if (depthTexture != nullptr) SDL_ReleaseGPUTexture(graphicsDevice.deviceHandle(), depthTexture);
+            if (colorTexture != nullptr) SDL_ReleaseGPUTexture(graphicsDevice.deviceHandle(), colorTexture);
+            transitionRenderer.shutdown();
+            if (!transitionOk) {
+                waveEngine.shutdown();
+                return false;
+            }
+            std::printf(
+                "[test-gpu] #127 P2 Finding 2 sub-near-plane transition (2cm/5cm/15cm/1.5m @ pitch=1.45): magma+water void=0 (PASS)\n"
+            );
+        }
+
+        // 3h. #127 P2 Finding 3 regression: unintentional 15 cm wave submersion without pressing C must NEVER
+        //     turn plain W (pitch = -0.75 rad) into a dive command; camera must immediately recover above surface.
+        {
+            waveWorld.cameraState.isWalkModeEnabled = true;
+            waveWorld.cameraState.surfaceYawRadians = 0.0f;
+            waveWorld.cameraState.surfacePitchRadians = -0.75f;
+            waveWorld.playerLocomotion.verticalVelocityMetersPerSecond = 0.0f;
+            waveWorld.playerLocomotion.isGrounded = false;
+            waveWorld.playerLocomotion.isIntentionallySubmerged = false;
+            const float surfaceMeters = waveWorld.latestSurfaceProbeResult.playerFootSurfaceHeightMeters;
+            waveWorld.cameraState.surfacePositionMeters = glm::vec3{0.0f, surfaceMeters - 0.15f, 0.0f};
+
+            player::PlayerLocomotionCommand walkForwardLookingDown{};
+            walkForwardLookingDown.forwardInput = 1.0f;
+            player::stepPlayerLocomotion(waveWorld, walkForwardLookingDown, 1.0 / 60.0);
+            const float recoveredEyeMeters = waveWorld.cameraState.surfacePositionMeters.y;
+            const float recoveredVerticalVelocity = waveWorld.playerLocomotion.verticalVelocityMetersPerSecond;
+            if (recoveredEyeMeters < surfaceMeters + 0.12f || recoveredVerticalVelocity < 0.0f ||
+                waveWorld.playerLocomotion.isIntentionallySubmerged) {
+                std::fprintf(
+                    stderr,
+                    "[test-gpu] FAILED (#127 P2 Finding 3 unintentional submerge + W): eye=%.4f m (surf=%.4f m) vy=%.4f sub=%d\n",
+                    recoveredEyeMeters, surfaceMeters, recoveredVerticalVelocity,
+                    waveWorld.playerLocomotion.isIntentionallySubmerged ? 1 : 0
+                );
+                waveEngine.shutdown();
+                return false;
+            }
+            std::printf(
+                "[test-gpu] #127 P2 Finding 3 unintentional -15cm submerge + W(pitch=-0.75): eye=%.3f m (+%.3f m above surf) vy=%.2f (PASS)\n",
+                recoveredEyeMeters, recoveredEyeMeters - surfaceMeters, recoveredVerticalVelocity
             );
         }
 

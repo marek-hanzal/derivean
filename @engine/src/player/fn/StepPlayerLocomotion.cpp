@@ -1,4 +1,4 @@
-// Cohesive DeRivean Walk/Jump/Gravity/Density-Coupled Archimedes Buoyancy-Swim, multi-scale swept fine (+/-2 m) & coarse (+/-16 m) solid + free-surface wave capsule collision, derived-envelope Fly, Z-zoom, and strict click-ray-dispatched Shift+Click teleport controller (933 lines).
+// Cohesive DeRivean Walk/Jump/Gravity/Density-Coupled Archimedes Buoyancy-Swim, multi-scale swept fine (+/-2 m) & coarse (+/-16 m) solid + free-surface wave capsule collision, derived-envelope Fly, Z-zoom, and strict click-ray-dispatched Shift+Click teleport controller (1125 lines).
 #include "player/fn/StepPlayerLocomotion.hpp"
 
 #include "camera/fn/CameraOperations.hpp"
@@ -282,6 +282,172 @@ CapsuleHeightSample sampleCapsuleSurfacePatch(
     );
 }
 
+// Single-pass exact swept-capsule free-surface height query over a horizontal segment A -> B (#127 P2).
+// Distinguishes liquid wave crests (surfaceHeight > solidHeight + 0.05 m) from solid cliffs so narrow
+// liquid crests (< 1 frame step wide, down to a single 0.125 m D0 voxel) lift Fly/Walk cleanly while
+// solid cliffs remain governed strictly by horizontal capsule wall-blocking.
+CapsuleHeightSample sampleSingleSweptWavePatchGrid(
+    const std::array<float, gpu::kGpuSurfaceProbePatchCellCount>& surfaceGrid,
+    const std::array<float, gpu::kGpuSurfaceProbePatchCellCount>& solidGrid,
+    float spacingMeters,
+    float patchCenterEastMeters,
+    float patchCenterNorthMeters,
+    float startEastMeters,
+    float startNorthMeters,
+    float endEastMeters,
+    float endNorthMeters,
+    float capsuleRadiusMeters,
+    float solidClimbableThresholdY
+) noexcept {
+    CapsuleHeightSample out{};
+    constexpr int kPatchDimension = static_cast<int>(gpu::kGpuSurfaceProbePatchDimension);
+    const float halfSpan = 0.5f * static_cast<float>(kPatchDimension) * spacingMeters;
+
+    const float startRelativeEast = startEastMeters - patchCenterEastMeters;
+    const float startRelativeNorth = startNorthMeters - patchCenterNorthMeters;
+    const float endRelativeEast = endEastMeters - patchCenterEastMeters;
+    const float endRelativeNorth = endNorthMeters - patchCenterNorthMeters;
+
+    const float minimumSegmentEast = std::min(startRelativeEast, endRelativeEast);
+    const float maximumSegmentEast = std::max(startRelativeEast, endRelativeEast);
+    const float minimumSegmentNorth = std::min(startRelativeNorth, endRelativeNorth);
+    const float maximumSegmentNorth = std::max(startRelativeNorth, endRelativeNorth);
+
+    if (maximumSegmentEast + capsuleRadiusMeters < -halfSpan ||
+        minimumSegmentEast - capsuleRadiusMeters > halfSpan ||
+        maximumSegmentNorth + capsuleRadiusMeters < -halfSpan ||
+        minimumSegmentNorth - capsuleRadiusMeters > halfSpan) {
+        return out;
+    }
+
+    out.isFullyCovered =
+        (minimumSegmentEast - capsuleRadiusMeters >= -halfSpan) &&
+        (maximumSegmentEast + capsuleRadiusMeters <= halfSpan) &&
+        (minimumSegmentNorth - capsuleRadiusMeters >= -halfSpan) &&
+        (maximumSegmentNorth + capsuleRadiusMeters <= halfSpan);
+
+    const int eastBegin = std::clamp(
+        static_cast<int>(std::floor((minimumSegmentEast - capsuleRadiusMeters + halfSpan) / spacingMeters)),
+        0,
+        kPatchDimension - 1
+    );
+    const int eastEnd = std::clamp(
+        static_cast<int>(std::floor((maximumSegmentEast + capsuleRadiusMeters + halfSpan) / spacingMeters)),
+        0,
+        kPatchDimension - 1
+    );
+    const int northBegin = std::clamp(
+        static_cast<int>(std::floor((minimumSegmentNorth - capsuleRadiusMeters + halfSpan) / spacingMeters)),
+        0,
+        kPatchDimension - 1
+    );
+    const int northEnd = std::clamp(
+        static_cast<int>(std::floor((maximumSegmentNorth + capsuleRadiusMeters + halfSpan) / spacingMeters)),
+        0,
+        kPatchDimension - 1
+    );
+
+    const float segmentDeltaEast = endRelativeEast - startRelativeEast;
+    const float segmentDeltaNorth = endRelativeNorth - startRelativeNorth;
+    const float segmentLengthSquared =
+        segmentDeltaEast * segmentDeltaEast + segmentDeltaNorth * segmentDeltaNorth;
+    const float reciprocalSegmentLengthSquared =
+        (segmentLengthSquared > 1.0e-10f) ? (1.0f / segmentLengthSquared) : 0.0f;
+    const float radiusSquared = capsuleRadiusMeters * capsuleRadiusMeters;
+
+    for (int northCell = northBegin; northCell <= northEnd; ++northCell) {
+        const float cellMinimumNorth = static_cast<float>(northCell) * spacingMeters - halfSpan;
+        const float cellMaximumNorth = cellMinimumNorth + spacingMeters;
+        const float cellCenterNorth = cellMinimumNorth + 0.5f * spacingMeters;
+        const std::size_t rowBase = static_cast<std::size_t>(northCell) * static_cast<std::size_t>(kPatchDimension);
+        for (int eastCell = eastBegin; eastCell <= eastEnd; ++eastCell) {
+            const float cellMinimumEast = static_cast<float>(eastCell) * spacingMeters - halfSpan;
+            const float cellMaximumEast = cellMinimumEast + spacingMeters;
+            const float cellCenterEast = cellMinimumEast + 0.5f * spacingMeters;
+
+            const float projectionFraction = (segmentLengthSquared > 1.0e-10f)
+                ? std::clamp(
+                      ((cellCenterEast - startRelativeEast) * segmentDeltaEast +
+                       (cellCenterNorth - startRelativeNorth) * segmentDeltaNorth) *
+                          reciprocalSegmentLengthSquared,
+                      0.0f,
+                      1.0f
+                  )
+                : 0.0f;
+            const float closestEast = startRelativeEast + segmentDeltaEast * projectionFraction;
+            const float closestNorth = startRelativeNorth + segmentDeltaNorth * projectionFraction;
+            const float deltaEast = std::max({cellMinimumEast - closestEast, closestEast - cellMaximumEast, 0.0f});
+            const float deltaNorth = std::max({cellMinimumNorth - closestNorth, closestNorth - cellMaximumNorth, 0.0f});
+            if ((deltaEast * deltaEast + deltaNorth * deltaNorth) >= radiusSquared) {
+                continue;
+            }
+
+            const std::size_t cellIndex = rowBase + static_cast<std::size_t>(eastCell);
+            const float cellSurfaceHeight = surfaceGrid[cellIndex];
+            if (!std::isfinite(cellSurfaceHeight)) {
+                continue;
+            }
+            const float cellSolidHeight = solidGrid[cellIndex];
+            const bool isLiquidWaveCell =
+                std::isfinite(cellSolidHeight) &&
+                (cellSurfaceHeight > cellSolidHeight + kLiquidSurfaceSeparationThresholdMeters);
+            if (isLiquidWaveCell || cellSurfaceHeight <= solidClimbableThresholdY) {
+                out.hasSample = true;
+                out.maxHeightMeters = std::max(out.maxHeightMeters, cellSurfaceHeight);
+            }
+        }
+    }
+    return out;
+}
+
+CapsuleHeightSample sampleSweptCapsuleWaveHeightPatch(
+    const gpu::GpuSurfaceProbeResult& probe,
+    float startEastMeters,
+    float startNorthMeters,
+    float endEastMeters,
+    float endNorthMeters,
+    float capsuleRadiusMeters,
+    float solidClimbableThresholdY
+) noexcept {
+    if (probe.patchValidFlag < 0.5f) {
+        return CapsuleHeightSample{};
+    }
+    const CapsuleHeightSample fine = sampleSingleSweptWavePatchGrid(
+        probe.localSurfaceHeightPatch,
+        probe.localSolidHeightPatch,
+        gpu::kGpuSurfaceProbePatchSpacingMeters,
+        probe.patchCenterEastMeters,
+        probe.patchCenterNorthMeters,
+        startEastMeters,
+        startNorthMeters,
+        endEastMeters,
+        endNorthMeters,
+        capsuleRadiusMeters,
+        solidClimbableThresholdY
+    );
+    if (fine.isFullyCovered) {
+        return fine;
+    }
+    CapsuleHeightSample coarse = sampleSingleSweptWavePatchGrid(
+        probe.coarseSurfaceHeightPatch,
+        probe.coarseSolidHeightPatch,
+        gpu::kGpuSurfaceProbeCoarsePatchSpacingMeters,
+        probe.patchCenterEastMeters,
+        probe.patchCenterNorthMeters,
+        startEastMeters,
+        startNorthMeters,
+        endEastMeters,
+        endNorthMeters,
+        capsuleRadiusMeters,
+        solidClimbableThresholdY
+    );
+    if (fine.hasSample) {
+        coarse.hasSample = true;
+        coarse.maxHeightMeters = std::max(coarse.maxHeightMeters, fine.maxHeightMeters);
+    }
+    return coarse;
+}
+
 bool isCandidateBlockedByCliff(
     const gpu::GpuSurfaceProbeResult& probe,
     float currentEast,
@@ -434,9 +600,10 @@ void stepPlayerLocomotion(
     const float waveRiseLeadMeters = computeWaveRiseLatencyLeadMeters(probe);
 
     if (!cam.isWalkModeEnabled) {
-        // Original DeRivean 3D flight with swept solid-cliff collision & wave-aware floor clearance (#110, #127).
+        // Original DeRivean 3D flight with swept solid-cliff collision & swept wave-crest clearance (#110, #127).
         loco.verticalVelocityMetersPerSecond = 0.0f;
         loco.isGrounded = false;
+        loco.isIntentionallySubmerged = false;
 
         glm::vec3 thrust{0.0f, command.ascendInput, 0.0f};
         thrust += lookDir * command.forwardInput;
@@ -522,22 +689,22 @@ void stepPlayerLocomotion(
 
             const float destinationEast = startEast + deltaEast;
             const float destinationNorth = startNorth + deltaNorth;
-            const CapsuleHeightSample destinationSurface = sampleCapsuleSurfacePatch(
-                probe, destinationEast, destinationNorth, kPlayerCapsuleRadiusMeters
+            const CapsuleHeightSample sweptWaveSurface = sampleSweptCapsuleWaveHeightPatch(
+                probe,
+                startEast,
+                startNorth,
+                destinationEast,
+                destinationNorth,
+                kPlayerCapsuleRadiusMeters,
+                flyCliffThresholdY
             );
 
             float localFloorY = groundY + waveRiseLeadMeters;
             if (finalSolid.hasSample && finalSolid.maxHeightMeters <= flyCliffThresholdY) {
                 localFloorY = std::max(localFloorY, finalSolid.maxHeightMeters);
             }
-            if (destinationSurface.hasSample) {
-                const float destinationSolidHeight =
-                    finalSolid.hasSample ? finalSolid.maxHeightMeters : -1.0e9f;
-                const bool isLiquidWaveCrest =
-                    (destinationSurface.maxHeightMeters > destinationSolidHeight + kLiquidSurfaceSeparationThresholdMeters);
-                if (isLiquidWaveCrest || destinationSurface.maxHeightMeters <= flyCliffThresholdY) {
-                    localFloorY = std::max(localFloorY, destinationSurface.maxHeightMeters + waveRiseLeadMeters);
-                }
+            if (sweptWaveSurface.hasSample) {
+                localFloorY = std::max(localFloorY, sweptWaveSurface.maxHeightMeters + waveRiseLeadMeters);
             }
             const float minimumFlyFeetY = localFloorY + kFlyFloorClearanceMeters;
             if (feetY + deltaUp < minimumFlyFeetY) {
@@ -648,6 +815,17 @@ void stepPlayerLocomotion(
     const CapsuleHeightSample finalSurface = movedHorizontally
         ? sampleCapsuleSurfacePatch(probe, destinationEast, destinationNorth, kPlayerCapsuleRadiusMeters)
         : startSurface;
+    const CapsuleHeightSample sweptWalkWave = movedHorizontally
+        ? sampleSweptCapsuleWaveHeightPatch(
+              probe,
+              startEast,
+              startNorth,
+              destinationEast,
+              destinationNorth,
+              kPlayerCapsuleRadiusMeters,
+              maxClimbableY
+          )
+        : startSurface;
     const float destinationLiquidThicknessMeters =
         (finalSurface.hasSample && finalSolid.hasSample)
             ? std::max(0.0f, finalSurface.maxHeightMeters - finalSolid.maxHeightMeters)
@@ -655,9 +833,12 @@ void stepPlayerLocomotion(
     const float effectiveLiquidDepthMeters = std::max(mobileFluidDepth, destinationLiquidThicknessMeters);
     const bool destinationHasMobileLiquid =
         onMobileLiquid || (destinationLiquidThicknessMeters > kLiquidSurfaceSeparationThresholdMeters);
-    const float rawDestinationSurfaceY = finalSurface.hasSample
+    float rawDestinationSurfaceY = finalSurface.hasSample
         ? (finalSurface.isFullyCovered ? finalSurface.maxHeightMeters : std::max(groundY, finalSurface.maxHeightMeters))
         : groundY;
+    if (sweptWalkWave.hasSample) {
+        rawDestinationSurfaceY = std::max(rawDestinationSurfaceY, sweptWalkWave.maxHeightMeters);
+    }
     const float destinationSurfaceY = rawDestinationSurfaceY + waveRiseLeadMeters;
     const bool inLiquidColumn =
         destinationHasMobileLiquid && (effectiveLiquidDepthMeters > 0.05f) &&
@@ -690,17 +871,21 @@ void stepPlayerLocomotion(
                 ? std::clamp(probe.footSurfaceRateMetersPerSecond, -12.0f, 12.0f)
                 : 0.0f;
 
-        const bool startedEyeBelowSurface = ((feetY + eyeHeight) < (currentSurfaceY - 0.10f));
-        // Only engage pitch-steered 3D diving once already submerged beneath the surface so looking down at
-        // terrain/waves while walking forward (W) on the surface never overrides Archimedes buoyancy (#127).
+        // Intentional submersion is entered strictly via explicit dive input (C / ascendInput < 0),
+        // never by an incoming wave crest momentarily washing above the camera eye (#127 P2 review fix).
+        if (command.ascendInput < -0.05f) {
+            loco.isIntentionallySubmerged = true;
+        }
         const float pitchSwim =
-            (startedEyeBelowSurface && command.forwardInput > 0.15f) ? (command.forwardInput * lookDir.y) : 0.0f;
+            (loco.isIntentionallySubmerged && command.forwardInput > 0.15f) ? (command.forwardInput * lookDir.y) : 0.0f;
         const float verticalInput = std::clamp(command.ascendInput + pitchSwim * 1.15f, -1.0f, 1.0f);
-        const bool isIntentionallyDiving = (command.ascendInput < -0.05f) || (startedEyeBelowSurface && verticalInput < -0.05f);
+        const bool isIntentionallyDiving =
+            (command.ascendInput < -0.05f) || (loco.isIntentionallySubmerged && verticalInput < -0.05f);
 
         if (command.jumpPressed && destinationSubmergeDepthMeters < 0.75f) {
             loco.verticalVelocityMetersPerSecond =
                 std::max(kPlayerSwimStrokeSpeedMetersPerSecond, kPlayerJumpSpeedMetersPerSecond * 0.85f);
+            loco.isIntentionallySubmerged = false;
         } else if (std::abs(verticalInput) > 0.05f) {
             const float targetSwimVelocity =
                 verticalInput * (command.sprintHeld ? kSwimSprintVerticalSpeedMetersPerSecond : kSwimVerticalSpeedMetersPerSecond);
@@ -717,16 +902,21 @@ void stepPlayerLocomotion(
 
         newFeetY = feetY + loco.verticalVelocityMetersPerSecond * dt;
 
-        // Prevent incoming steep wave crests from unintentionally submerging the camera near-plane
-        // while walking or floating at the free surface, while leaving intentional C diving untouched (#127).
-        if (!isIntentionallyDiving && !startedEyeBelowSurface) {
+        // Restore surface eye clearance whenever the player has NOT intentionally dived with C,
+        // even if a wave crest briefly washed above eye level while holding W with downward pitch (#127 P2).
+        if (!isIntentionallyDiving && !loco.isIntentionallySubmerged) {
             const float minimumUnintentionalFeetY =
                 destinationSurfaceY + kCameraSurfaceNearPlaneClearanceMeters - eyeHeight;
             if (newFeetY < minimumUnintentionalFeetY) {
                 newFeetY = minimumUnintentionalFeetY;
                 loco.verticalVelocityMetersPerSecond =
-                    std::max(loco.verticalVelocityMetersPerSecond, waveVerticalVelocityMetersPerSecond);
+                    std::max(0.0f, std::max(loco.verticalVelocityMetersPerSecond, waveVerticalVelocityMetersPerSecond));
             }
+        }
+
+        if (loco.isIntentionallySubmerged && command.ascendInput >= -0.05f &&
+            (newFeetY + eyeHeight) >= (destinationSurfaceY - 0.05f)) {
+            loco.isIntentionallySubmerged = false;
         }
 
         if (newFeetY <= seabedY) {
@@ -737,6 +927,7 @@ void stepPlayerLocomotion(
             loco.isGrounded = false;
         }
     } else {
+        loco.isIntentionallySubmerged = false;
         // Solid-ground Walk/Jump/Gravity/Step-up.
         float effectiveSolidGroundY = groundY;
         if (std::isfinite(probe.footCenterSurfaceHeightMeters) && probe.patchValidFlag >= 0.5f) {
@@ -830,6 +1021,7 @@ bool executeCrosshairTeleportFromProbe(world::SimulationWorldState& worldState) 
     const float safeLandingFeetY = probe.hitSurfaceHeightMeters + 0.15f;
     worldState.playerLocomotion.verticalVelocityMetersPerSecond = 0.0f;
     worldState.playerLocomotion.isGrounded = true;
+    worldState.playerLocomotion.isIntentionallySubmerged = false;
 
     if (horizontalDistance <= 12000.0f) {
         const float deltaEast = targetEast - worldState.cameraState.surfacePositionMeters.x;

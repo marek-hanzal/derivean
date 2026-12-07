@@ -1,4 +1,4 @@
-// Cohesive GPU-driven SCVT globe (N=2 3D sphere + 3-strip 2:1 flat map), 4-cascade curved-horizon CSM shadow pass, adaptive N=48 near-collar + 3-tier watertight 1:1 Delaunay surface-to-space horizon sphere, live seam patch, indirect frustum-culled surface renderer, and physical Sun/sky/starfield pass (1047 lines).
+// Cohesive GPU-driven SCVT globe (N=2 3D sphere + 3-strip 2:1 flat map), 4-cascade curved-horizon CSM shadow pass, adaptive N=48 near-collar + 3-tier watertight 1:1 Delaunay surface-to-space horizon sphere, live seam patch, indirect frustum-culled surface renderer, and physical Sun/sky/starfield pass (1138 lines).
 #include "world/service/WorldRenderer.hpp"
 
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
@@ -7,7 +7,9 @@
 #include "gpu/fn/BuildHorizonSeamPatch.hpp"
 #include "gpu/type/GpuPlanetGlobeVertex.hpp"
 #include "gpu/type/SurfacePlanetSpatialPatch.hpp"
+#include "material/fn/BlackbodyRadiation.hpp"
 #include "material/fn/MaterialCatalog.hpp"
+#include "material/type/MaterialIdentifier.hpp"
 #include "math/fn/Vector3DoubleOperations.hpp"
 #include "sphere/fn/BuildVoronoiSphereGrid.hpp"
 #include "voxel/constant/VoxelConstants.hpp"
@@ -807,10 +809,37 @@ void WorldRenderer::drawWorld(
             : worldState.latestSurfaceProbeResult.temperatureKelvin;
     if (!isOrbitalGlobe) {
         const auto& probe = worldState.latestSurfaceProbeResult;
-        const float localSurfaceElevationMeters =
+        float localSurfaceElevationMeters =
             (probe.patchValidFlag >= 0.5f && std::isfinite(probe.footCenterSurfaceHeightMeters))
                 ? probe.footCenterSurfaceHeightMeters
                 : probe.playerFootSurfaceHeightMeters;
+        if (probe.patchValidFlag >= 0.5f) {
+            constexpr int kPatchDimension = static_cast<int>(engine::gpu::kGpuSurfaceProbePatchDimension);
+            const float patchSpacing = engine::gpu::kGpuSurfaceProbePatchSpacingMeters;
+            const float patchHalfSpan = engine::gpu::kGpuSurfaceProbeFinePatchHalfSpanMeters;
+            const float relativeEastMeters = cameraPositionMeters.x - probe.patchCenterEastMeters;
+            const float relativeNorthMeters = (-cameraPositionMeters.z) - probe.patchCenterNorthMeters;
+            if (std::abs(relativeEastMeters) <= patchHalfSpan && std::abs(relativeNorthMeters) <= patchHalfSpan) {
+                const int eastIndex = std::clamp(
+                    static_cast<int>(std::floor((relativeEastMeters + patchHalfSpan) / patchSpacing)),
+                    0,
+                    kPatchDimension - 1
+                );
+                const int northIndex = std::clamp(
+                    static_cast<int>(std::floor((relativeNorthMeters + patchHalfSpan) / patchSpacing)),
+                    0,
+                    kPatchDimension - 1
+                );
+                const float sampledCameraSurfaceHeight =
+                    probe.localSurfaceHeightPatch[static_cast<std::size_t>(northIndex) * static_cast<std::size_t>(kPatchDimension) +
+                                                  static_cast<std::size_t>(eastIndex)];
+                if (std::isfinite(sampledCameraSurfaceHeight)) {
+                    localSurfaceElevationMeters = std::isfinite(localSurfaceElevationMeters)
+                        ? std::max(localSurfaceElevationMeters, sampledCameraSurfaceHeight)
+                        : sampledCameraSurfaceHeight;
+                }
+            }
+        }
         if (std::isfinite(localSurfaceElevationMeters) &&
             cameraPositionMeters.y < localSurfaceElevationMeters) {
             cameraSubmergenceDepthMeters = localSurfaceElevationMeters - cameraPositionMeters.y;
@@ -1027,7 +1056,7 @@ void WorldRenderer::drawWorld(
         // Pass the true geometric sun direction (ENU in Surface/Fly, ECEF in Orbital): buildSkyDomeUniforms
         // applies observer-altitude-attenuated Bennett refraction so high-altitude flight above the atmosphere
         // preserves exact geometric Sun direction matching Orbital view (#126 P2 review fix).
-        const SkyDomeUniforms skyDomeUniforms = buildSkyDomeUniforms(
+        SkyDomeUniforms skyDomeUniforms = buildSkyDomeUniforms(
             worldState,
             viewProjectionMatrix,
             cameraPositionMeters,
@@ -1035,6 +1064,68 @@ void WorldRenderer::drawWorld(
             isOrbitalGlobe ? 0.94f : skyLight.exposure,
             isOrbitalGlobe
         );
+        // When the camera is submerged beneath a liquid surface (including 0 < depth < 0.08 m where the
+        // camera near plane clips the surface overhead), pass matching bulk fluid radiance to SkyDome so
+        // stars/empty sky never leak through (#127 P2 review fix).
+        if (!isOrbitalGlobe && cameraSubmergenceDepthMeters > 0.0f) {
+            const long clampedMaterialSlot = std::clamp(std::lround(submergedFluidMaterialIndex), 0L, 127L);
+            const auto materialIdentifier = derivean::simulation::material::decodeGpuMaterialTableIndex(
+                static_cast<std::uint32_t>(clampedMaterialSlot)
+            );
+            const auto materialProperties =
+                derivean::simulation::material::getMaterialProperties(materialIdentifier);
+            const double temperatureKelvin = std::max(static_cast<double>(submergedFluidTemperatureKelvin), 1.0);
+            static const double kReferenceBlackbodyLuminanceAt1800K = []() noexcept {
+                const auto referenceRgb = derivean::simulation::material::computeBlackbodyLinearRgb(1800.0);
+                return std::max(
+                    0.2126 * referenceRgb.redChannel +
+                        0.7152 * referenceRgb.greenChannel +
+                        0.0722 * referenceRgb.blueChannel,
+                    1.0e-30
+                );
+            }();
+            const double visibilityTaper = std::clamp((temperatureKelvin - 550.0) / 100.0, 0.0, 1.0);
+            const double smoothVisibilityTaper =
+                visibilityTaper * visibilityTaper * (3.0 - 2.0 * visibilityTaper);
+            const auto rawBlackbodyRgb =
+                derivean::simulation::material::computeBlackbodyLinearRgb(temperatureKelvin);
+            const double blackbodyExposureScale =
+                (0.54 / kReferenceBlackbodyLuminanceAt1800K) * smoothVisibilityTaper *
+                materialProperties.thermalEmissivity;
+            const glm::vec3 submergedBlackbody{
+                static_cast<float>(rawBlackbodyRgb.redChannel * blackbodyExposureScale),
+                static_cast<float>(rawBlackbodyRgb.greenChannel * blackbodyExposureScale),
+                static_cast<float>(rawBlackbodyRgb.blueChannel * blackbodyExposureScale),
+            };
+            const bool isIncandescentFluid = (submergedBlackbody.r > 1.0e-5f);
+            const glm::vec3 depthLightAttenuation{
+                std::exp(-cameraSubmergenceDepthMeters * 0.24f),
+                std::exp(-cameraSubmergenceDepthMeters * 0.09f),
+                std::exp(-cameraSubmergenceDepthMeters * 0.05f),
+            };
+            const std::uint32_t surfaceColorHex = materialProperties.drySurfaceColorHex;
+            const auto decodeSrgbByteToLinear = [](std::uint32_t channelByte) noexcept -> float {
+                return std::pow(static_cast<float>(channelByte) / 255.0f, 2.2f);
+            };
+            const glm::vec3 materialAlbedo{
+                decodeSrgbByteToLinear((surfaceColorHex >> 16U) & 0xFFU),
+                decodeSrgbByteToLinear((surfaceColorHex >> 8U) & 0xFFU),
+                decodeSrgbByteToLinear(surfaceColorHex & 0xFFU),
+            };
+            const glm::vec3 bulkFluidRadiance = isIncandescentFluid
+                ? (submergedBlackbody * 0.72f)
+                : (materialAlbedo *
+                       (skyLight.skyAmbient * 0.45f + skyLight.sunDirect * 0.18f) *
+                       depthLightAttenuation +
+                   glm::vec3{0.004f, 0.014f, 0.022f} * depthLightAttenuation);
+            skyDomeUniforms.submergedFluidParameters = glm::vec4{
+                cameraSubmergenceDepthMeters,
+                isIncandescentFluid ? 1.0f : 0.0f,
+                0.0f,
+                0.0f,
+            };
+            skyDomeUniforms.submergedBulkRadianceAndTint = glm::vec4{bulkFluidRadiance, 0.0f};
+        }
         SDL_BindGPUGraphicsPipeline(renderPass, skyDomePipeline_);
         SDL_PushGPUVertexUniformData(commandBuffer, 0U, &skyDomeUniforms, sizeof(skyDomeUniforms));
         SDL_PushGPUFragmentUniformData(commandBuffer, 0U, &skyDomeUniforms, sizeof(skyDomeUniforms));
