@@ -1,5 +1,6 @@
-// Cohesive single-workgroup conservative AMR reflux (Berger & Colella 1989 §3) with capacity-weighted volume, 48-bit enthalpy, paired wet-column momentum allocation, and phase equilibration (478 lines).
+// Cohesive single-workgroup conservative AMR reflux (Berger & Colella 1989 §3) with capacity-weighted volume, 48-bit enthalpy, paired wet-column momentum allocation, and phase equilibration (458 lines).
 #include "simulation/SurfaceContinuumCommon.slang"
+#include "simulation/SurfaceCouplingRing.slang"
 
 struct CouplingRefluxUniforms {
     uint fineDomainIndex;
@@ -45,10 +46,6 @@ groupshared float sharedBaseEnthalpyShiftSum[256];
 groupshared float sharedUpperEnthalpyHeadroomSum[256];
 groupshared float sharedLowerEnthalpyHeadroomSum[256];
 
-float computeWetColumnDepthMeters(float fluidDepthMeters) {
-    return (fluidDepthMeters > kDryDepthThresholdMeters) ? fluidDepthMeters : 0.0;
-}
-
 float computeAdvectedMomentum(float previousMomentum, float previousDepth, float updatedDepth) {
     if (updatedDepth <= kDryDepthThresholdMeters) {
         return 0.0;
@@ -60,23 +57,6 @@ float computeAdvectedMomentum(float previousMomentum, float previousDepth, float
         return previousMomentum * (updatedDepth / previousDepth);
     }
     return 0.0;
-}
-
-// Resolves strictly-uncovered coarse border ring coordinates around the shifted fine footprint
-// [ringMinE..ringMaxE] x [ringMinN..ringMaxN] so every reflux cell has 100% exposed composite area.
-uint2 resolveExteriorRingCoordinates(uint ringIndex, uint minE, uint maxE, uint minN, uint maxN) {
-    const uint width = maxE - minE + 1u;
-    const uint innerHeight = maxN - minN - 1u;
-    if (ringIndex < width) {
-        return uint2(minE + ringIndex, minN);
-    }
-    if (ringIndex < 2u * width) {
-        return uint2(minE + (ringIndex - width), maxN);
-    }
-    if (ringIndex < 2u * width + innerHeight) {
-        return uint2(minE, minN + 1u + (ringIndex - 2u * width));
-    }
-    return uint2(maxE, minN + 1u + (ringIndex - 2u * width - innerHeight));
 }
 
 // Conservative AMR interface reflux (Berger & Colella 1989 §3):
@@ -136,7 +116,7 @@ void csMain(uint3 localThreadIdentifier : SV_GroupThreadID) {
     const uint maxE = uniforms.ringMaximumEastIndex;
     const uint minN = uniforms.ringMinimumNorthIndex;
     const uint maxN = uniforms.ringMaximumNorthIndex;
-    const uint exteriorRingCellCount = 2u * (maxE - minE + 1u) + 2u * (maxN - minN - 1u);
+    const uint exteriorRingCellCount = countExteriorRingCells(minE, maxE, minN, maxN);
 
     // If zero conserved physical flux crossed the coarse-fine halo (e.g. locked solid crust or
     // matched fluid state across the seam, #77/#135), leave every exterior coarse ring cell untouched.

@@ -1,10 +1,11 @@
-// Cohesive two-way AMR halo coupling and conservative 8x8 restriction shader with 48-bit enthalpy, paired momentum accounting (Berger & Colella 1989 §3), and mandatory phase equilibration (535 lines).
+// Cohesive two-way AMR halo coupling and conservative 8x8 restriction shader with 48-bit enthalpy, paired momentum accounting (Berger & Colella 1989 §3), and mandatory phase equilibration (592 lines).
 #include "simulation/SurfaceContinuumCommon.slang"
+#include "simulation/SurfaceCouplingRing.slang"
 
 struct CouplingUniforms {
     uint fineDomainIndex;
     uint coarseDomainIndex;
-    uint couplingDirection; // 0 = Coarse -> Fine halo relaxation, 1 = Fine -> Coarse conservative 8x8 restriction
+    uint couplingDirection; // 0 = halo relaxation, 1 = 8x8 restriction, 2 = exterior momentum summary
     uint dispatchGroupCountX;
     float fineReferenceDepthMeters;
     float coarseReferenceDepthMeters;
@@ -32,6 +33,11 @@ RWStructuredBuffer<SurfaceCellState> surfaceStates;
 RWStructuredBuffer<float4> groupFluxScratch;
 #endif
 
+static const uint kSummarizeExteriorMomentum = 2u;
+// A face supports up to 16 × 8 fine cells at 8:1 spacing. Each receives at most 1/128
+// of the coarse mobile volume, equivalent to half the coarse mobile depth per fine area.
+static const float kExteriorImpulseDepthShare = 0.5;
+
 // Numerical regularization depth for halo velocity and specific enthalpy reconstruction.
 static const float kHaloReconstructionDepthFloorMeters = 0.05;
 
@@ -44,12 +50,33 @@ uint computeFlatCellIndex(uint domainIndex, uint eastIndex, uint northIndex) {
     return domainIndex * kCellsPerDomain + (northIndex & 511u) * kDomainDimension + (eastIndex & 511u);
 }
 
-// A dry coarse face cannot balance a halo transfer. In a thin film the exchange falls with the
-// available column so a vanishing reflux mass cannot receive a finite momentum impulse.
-float computeExteriorFaceCouplingWeight(SurfaceCellState faceCell) {
-    const float wetColumnDepthMeters = faceCell.depthMomentumTemperature.x - kDryDepthThresholdMeters;
-    return computeMobileLiquidFraction(faceCell.enthalpyAndRates.w) *
-        saturate(wetColumnDepthMeters / kHaloReconstructionDepthFloorMeters);
+// A dry coarse face cannot balance a halo transfer. In a thin film the exchange falls with
+// the available column. Corners are limited by both faces.
+void constrainExteriorFaceCoupling(
+    SurfaceCellState faceCell,
+    inout float couplingWeight,
+    inout float minimumMobileDepthMeters
+) {
+    const float wetDepthMeters = computeWetColumnDepthMeters(faceCell.depthMomentumTemperature.x);
+    const float mobileFraction = computeMobileLiquidFraction(faceCell.enthalpyAndRates.w);
+    couplingWeight = min(couplingWeight, mobileFraction *
+        saturate((wetDepthMeters - kDryDepthThresholdMeters) / kHaloReconstructionDepthFloorMeters));
+    minimumMobileDepthMeters = min(minimumMobileDepthMeters, wetDepthMeters * mobileFraction);
+}
+
+float2 computeBoundedHaloVelocityChange(float2 requestedChange, float2 actualRelativeVelocity) {
+    const float requestedSpeedSquared = dot(requestedChange, requestedChange);
+    if (requestedSpeedSquared == 0.0) {
+        return float2(0.0);
+    }
+    // Project the relative velocity of the actual reflux reservoir onto the proposed direction.
+    // The projected change must satisfy |change|² <= dot(actual relative velocity, change).
+    return requestedChange * saturate(dot(actualRelativeVelocity, requestedChange) / requestedSpeedSquared);
+}
+
+uint resolveExteriorMomentumScratchSlot() {
+    // All three halo reductions write [0, dispatchGroupCountX). Each ring budget has its own slot above them.
+    return uniforms.dispatchGroupCountX + uniforms.fineDomainIndex;
 }
 
 // Bounds a fine halo cell's proposed (rawDeltaDepth, rawDeltaEnthalpy) against a facing exposed exterior
@@ -135,7 +162,26 @@ void csMain(
     const uint coarseDomain = uniforms.coarseDomainIndex;
     const float cellArea = uniforms.targetDomainCellAreaSquareMeters;
 
-    if (uniforms.couplingDirection == 0u) {
+    if (uniforms.couplingDirection == kSummarizeExteriorMomentum) {
+        const uint ringCellCount = countExteriorRingCells(
+            uniforms.ringMinimumEastIndex, uniforms.ringMaximumEastIndex,
+            uniforms.ringMinimumNorthIndex, uniforms.ringMaximumNorthIndex
+        );
+        for (uint ringIndex = groupIndex; ringIndex < ringCellCount; ringIndex += 64u) {
+            const uint2 coordinate = resolveExteriorRingCoordinates(
+                ringIndex, uniforms.ringMinimumEastIndex, uniforms.ringMaximumEastIndex,
+                uniforms.ringMinimumNorthIndex, uniforms.ringMaximumNorthIndex
+            );
+            const SurfaceCellState ringCell = surfaceStates[computeFlatCellIndex(coarseDomain, coordinate.x, coordinate.y)];
+            const float wetDepthMeters = computeWetColumnDepthMeters(ringCell.depthMomentumTemperature.x);
+            if (wetDepthMeters > 0.0) {
+                const float mobileArea = computeMobileLiquidFraction(ringCell.enthalpyAndRates.w) * cellArea;
+                localDeltaVolumeCubicMeters += wetDepthMeters * mobileArea;
+                localDeltaIntegratedMomentumEast += ringCell.depthMomentumTemperature.y * mobileArea;
+                localDeltaIntegratedMomentumNorth += ringCell.depthMomentumTemperature.z * mobileArea;
+            }
+        }
+    } else if (uniforms.couplingDirection == 0u) {
         const uint2 borderGroup = resolvePerimeterGroupCoordinates(groupIdentifier.x);
         const uint eastIndex = borderGroup.x * 8u + localThreadIdentifier.x;
         const uint northIndex = borderGroup.y * 8u + localThreadIdentifier.y;
@@ -223,21 +269,22 @@ void csMain(
                 ));
 
                 float exteriorRingCouplingWeight = 1.0;
+                float minimumExteriorMobileDepthMeters = asfloat(0x7f7fffffu);
                 if (eastIndex < 16u) {
                     const SurfaceCellState faceCell = surfaceStates[computeFlatCellIndex(coarseDomain, uniforms.ringMinimumEastIndex, faceCoarseNorth)];
-                    exteriorRingCouplingWeight = min(exteriorRingCouplingWeight, computeExteriorFaceCouplingWeight(faceCell));
+                    constrainExteriorFaceCoupling(faceCell, exteriorRingCouplingWeight, minimumExteriorMobileDepthMeters);
                 }
                 if (eastIndex >= 496u) {
                     const SurfaceCellState faceCell = surfaceStates[computeFlatCellIndex(coarseDomain, uniforms.ringMaximumEastIndex, faceCoarseNorth)];
-                    exteriorRingCouplingWeight = min(exteriorRingCouplingWeight, computeExteriorFaceCouplingWeight(faceCell));
+                    constrainExteriorFaceCoupling(faceCell, exteriorRingCouplingWeight, minimumExteriorMobileDepthMeters);
                 }
                 if (northIndex < 16u) {
                     const SurfaceCellState faceCell = surfaceStates[computeFlatCellIndex(coarseDomain, faceCoarseEast, uniforms.ringMinimumNorthIndex)];
-                    exteriorRingCouplingWeight = min(exteriorRingCouplingWeight, computeExteriorFaceCouplingWeight(faceCell));
+                    constrainExteriorFaceCoupling(faceCell, exteriorRingCouplingWeight, minimumExteriorMobileDepthMeters);
                 }
                 if (northIndex >= 496u) {
                     const SurfaceCellState faceCell = surfaceStates[computeFlatCellIndex(coarseDomain, faceCoarseEast, uniforms.ringMaximumNorthIndex)];
-                    exteriorRingCouplingWeight = min(exteriorRingCouplingWeight, computeExteriorFaceCouplingWeight(faceCell));
+                    constrainExteriorFaceCoupling(faceCell, exteriorRingCouplingWeight, minimumExteriorMobileDepthMeters);
                 }
 
                 const float blendFactor =
@@ -338,9 +385,18 @@ void csMain(
                         const float2 previousVelocity = previousMomentum * inverseFineWetDepth;
                         const float2 coarseVelocity = float2(coarseVelocityEast, coarseVelocityNorth);
                         const float blendedDepthMeters = updatedDepthMeters * (blendFactor * realizableScale);
-                        // Both increments vanish with the exchange, including for a moving fine film.
+                        const float4 ringBudget = groupFluxScratch[resolveExteriorMomentumScratchSlot()];
+                        const float2 ringVelocity = ringBudget.x > 0.0 ? (ringBudget.zw / ringBudget.x) : float2(0.0);
+                        const float2 boundedVelocityChange = computeBoundedHaloVelocityChange(
+                            coarseVelocity - previousVelocity, ringVelocity - previousVelocity
+                        );
+                        const float impulseDepthMeters = min(
+                            blendedDepthMeters, kExteriorImpulseDepthShare * minimumExteriorMobileDepthMeters
+                        );
+                        // Depth advection retains its pairing. Relaxation uses only energy and mass available
+                        // in the actual coarse reflux reservoir, including when it is a single wet film (#177).
                         const float2 momentumChange = depthChangeMeters * previousVelocity +
-                            blendedDepthMeters * (coarseVelocity - previousVelocity);
+                            impulseDepthMeters * boundedVelocityChange;
                         const float2 updatedMomentum = isFineLocked ? float2(0.0, 0.0) : (previousMomentum + momentumChange);
 
                         fineState.depthMomentumTemperature = float4(
@@ -521,8 +577,9 @@ void csMain(
     }
 
     if (groupIndex == 0u) {
-        const uint scratchSlot =
-            uniforms.scratchWriteStartOffset + groupIdentifier.y * uniforms.dispatchGroupCountX + groupIdentifier.x;
+        const uint scratchSlot = uniforms.couplingDirection == kSummarizeExteriorMomentum
+            ? resolveExteriorMomentumScratchSlot()
+            : uniforms.scratchWriteStartOffset + groupIdentifier.y * uniforms.dispatchGroupCountX + groupIdentifier.x;
         // Direction 0 (Coarse->Fine) feeds SurfaceCouplingReflux with (deltaVolume, deltaEnthalpy, deltaMomentumEast, deltaMomentumNorth).
         // Direction 1 (Fine->Coarse) feeds SurfaceLedgerAccumulate where .z is shifted radiative enthalpy (always 0.0 here).
         groupFluxScratch[scratchSlot] = float4(
