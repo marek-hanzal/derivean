@@ -1,4 +1,4 @@
-// Cohesive RAII facade coordinating GPU planet/surface steps, atomic reset uploads and rollback, split-clock canonical macro-step jumps and frame-budgeted orbital time-warp, 4-slot probe ring, D3-gated epoch-synced readbacks, and completion-gated fence retirement (1638 lines).
+// Cohesive RAII facade coordinating GPU planet/surface steps, atomic reset uploads and rollback, split-clock canonical macro-step jumps and frame-budgeted orbital time-warp, 4-slot probe ring, D3-gated epoch-synced readbacks, and completion-gated fence retirement (1687 lines).
 #include "simulation/service/GpuSimulationEngine.hpp"
 
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
@@ -9,6 +9,7 @@
 #include "pipeline/fn/CompileSimulationGraph.hpp"
 #include "planet/fn/InspectPlanetState.hpp"
 #include "player/fn/StepPlayerLocomotion.hpp"
+#include "simulation/fn/CommittedSimulationEventLedger.hpp"
 #include "simulation/fn/GpuResourceFactory.hpp"
 #include "simulation/fn/GpuTransferOperations.hpp"
 #include "simulation/fn/PlanetComputeDispatch.hpp"
@@ -533,6 +534,13 @@ void capturePendingFrameSubmissionSnapshot(
     if (snapshot.isValid && snapshot.commandBuffer == commandBuffer && !staleResetSnapshotOnReusedPointer) {
         return;
     }
+    if (snapshot.isValid && snapshot.commandBuffer != commandBuffer) {
+        snapshot.isValid = false;
+        if (persistence.committedSimulationEvents.eventRuns.size() >
+            persistence.committedSimulationEvents.maximumRetainedEventRuns) {
+            compactCommittedSimulationEventLedger(persistence);
+        }
+    }
     if (persistence.pendingPlanetResetPersistenceBackup.isValid) {
         persistence.pendingPlanetResetPersistenceBackup = PlanetResetPersistenceBackup{};
     }
@@ -599,7 +607,12 @@ void capturePendingFrameSubmissionSnapshot(
     snapshot.recordedPlanetReset = false;
     snapshot.recordedSurfaceResetInitialization = false;
     snapshot.planetResetPublishedGeneration = 0ULL;
-    snapshot.committedSimulationEventCount = persistence.committedSimulationEvents.size();
+    snapshot.committedSimulationEventCount =
+        computeCommittedSimulationEventCount(persistence.committedSimulationEvents);
+    snapshot.hasCommittedEventTailRecordedClock = !persistence.committedSimulationEvents.eventRuns.empty();
+    snapshot.committedEventTailRecordedClock = snapshot.hasCommittedEventTailRecordedClock
+        ? persistence.committedSimulationEvents.eventRuns.back().latestRecordedStartClock
+        : derivean::simulation::time::SimulationClock{};
     snapshot.activePlanetBufferIndex = resources.activePlanetBufferIndex;
     snapshot.gpuPlanetCommittedClock = resolvedGpuCommittedClock;
     snapshot.gpuPlanetCommittedElapsedSeconds =
@@ -628,7 +641,9 @@ void capturePendingFrameSubmissionSnapshot(
     for (const auto& site : persistence.persistentModifiedSites) {
         snapshot.persistentSiteMaterializationStates.push_back(site.domainMaterializationState);
         snapshot.persistentSiteMaterializedModificationCounts.push_back(site.materializedModificationCountPerDomain);
-        snapshot.persistentSitePendingOrbitalWarpEventCounts.push_back(site.pendingOrbitalWarpEvents.size());
+        snapshot.persistentSitePendingOrbitalWarpEventCounts.push_back(
+            computeCommittedSimulationEventCount(site.pendingOrbitalWarpEvents)
+        );
     }
 }
 
@@ -637,6 +652,7 @@ void commitPendingFrameSubmission(SurfaceRegionPersistenceState& persistence) no
     if (persistence.pendingPlanetResetPersistenceBackup.isValid) {
         persistence.pendingPlanetResetPersistenceBackup = PlanetResetPersistenceBackup{};
     }
+    compactCommittedSimulationEventLedger(persistence);
 }
 
 void rollbackPendingFrameSubmission(
@@ -680,9 +696,12 @@ void rollbackPendingFrameSubmission(
     if (persistence.pendingPlanetResetPersistenceBackup.isValid) {
         restorePlanetResetPersistenceBackup(persistence, targetWorldState);
     } else {
-        if (persistence.committedSimulationEvents.size() > snapshot.committedSimulationEventCount) {
-            persistence.committedSimulationEvents.resize(snapshot.committedSimulationEventCount);
-        }
+        truncateCommittedSimulationEventLedger(
+            persistence.committedSimulationEvents,
+            snapshot.committedSimulationEventCount,
+            snapshot.hasCommittedEventTailRecordedClock,
+            snapshot.committedEventTailRecordedClock
+        );
         if (persistence.activeRegionHistory.appliedShifts.size() > snapshot.activeRegionAppliedShiftCount) {
             persistence.activeRegionHistory.appliedShifts.resize(snapshot.activeRegionAppliedShiftCount);
         }
@@ -698,10 +717,9 @@ void rollbackPendingFrameSubmission(
                 persistence.persistentModifiedSites[siteIndex].materializedModificationCountPerDomain =
                     snapshot.persistentSiteMaterializedModificationCounts[siteIndex];
             }
-            if (siteIndex < snapshot.persistentSitePendingOrbitalWarpEventCounts.size() &&
-                persistence.persistentModifiedSites[siteIndex].pendingOrbitalWarpEvents.size() >
-                    snapshot.persistentSitePendingOrbitalWarpEventCounts[siteIndex]) {
-                persistence.persistentModifiedSites[siteIndex].pendingOrbitalWarpEvents.resize(
+            if (siteIndex < snapshot.persistentSitePendingOrbitalWarpEventCounts.size()) {
+                truncateCommittedSimulationEventLedger(
+                    persistence.persistentModifiedSites[siteIndex].pendingOrbitalWarpEvents,
                     snapshot.persistentSitePendingOrbitalWarpEventCounts[siteIndex]
                 );
             }
@@ -779,11 +797,22 @@ void dispatchRadiativeTimeJumpOnResources(
         const double stepStartSeconds = derivean::simulation::time::toTotalSeconds(stepStartClock);
         engine::world::advanceWorldSimulationClock(worldState, stepSeconds);
         worldState.completedSimulationSteps += 1ULL;
-        persistence.committedSimulationEvents.push_back(
+        const CommittedSimulationEvent committedJumpEvent = appendCommittedSimulationEvent(
+            persistence.committedSimulationEvents,
             CommittedSimulationEvent{stepStartSeconds, stepSeconds, true, stepStartClock}
         );
+        if (persistence.committedSimulationEvents.eventRuns.size() >
+            persistence.committedSimulationEvents.maximumRetainedEventRuns) {
+            compactCommittedSimulationEventLedger(persistence);
+        }
 
-        dispatchPlanetRadiativeCoolingPass(commandBuffer, resources, worldState, stepStartClock, stepSeconds);
+        dispatchPlanetRadiativeCoolingPass(
+            commandBuffer,
+            resources,
+            worldState,
+            stepStartClock,
+            stepSeconds
+        );
         const bool hasUninitializedSurfaceReset =
             worldState.requiresGpuSurfaceReset &&
             resources.surfaceResetDomainsInitializedAnchorGeneration != worldState.surfaceAnchorGeneration;
@@ -793,8 +822,8 @@ void dispatchRadiativeTimeJumpOnResources(
                 resources,
                 worldState,
                 committedSurfaceAnchor,
-                stepStartClock,
-                stepSeconds
+                committedJumpEvent.startElapsedClock,
+                committedJumpEvent.deltaSeconds
             );
         }
         remainingSeconds -= stepSeconds;
@@ -1162,6 +1191,10 @@ std::size_t GpuSimulationEngine::retainedShiftHistoryBytes() const noexcept {
     return simulation::computeRetainedShiftHistoryBytes(persistence_);
 }
 
+ResidentReplayMemoryAccounting GpuSimulationEngine::residentReplayMemoryAccounting() const noexcept {
+    return simulation::computeResidentReplayMemoryAccounting(persistence_);
+}
+
 void dispatchFrameSimulation(
     SDL_GPUCommandBuffer* commandBuffer,
     GpuSimulationResources& resources,
@@ -1359,13 +1392,29 @@ void dispatchFrameSimulation(
             derivean::simulation::time::advanceSimulationClock(currentWorldClock, -stepDeltaSeconds)
         );
         const double stepStartSeconds = derivean::simulation::time::toTotalSeconds(stepStartClock);
-        persistence.committedSimulationEvents.push_back(
+        const CommittedSimulationEvent committedStepEvent = appendCommittedSimulationEvent(
+            persistence.committedSimulationEvents,
             CommittedSimulationEvent{stepStartSeconds, stepDeltaSeconds, false, stepStartClock}
         );
-        dispatchPlanetContinuumStep(commandBuffer, resources, worldState, stepStartClock, stepDeltaSeconds);
+        if (persistence.committedSimulationEvents.eventRuns.size() >
+            persistence.committedSimulationEvents.maximumRetainedEventRuns) {
+            compactCommittedSimulationEventLedger(persistence);
+        }
+        dispatchPlanetContinuumStep(
+            commandBuffer,
+            resources,
+            worldState,
+            stepStartClock,
+            stepDeltaSeconds
+        );
         if (!persistence.replayState.isActive && !hasUninitializedSurfaceReset) {
             dispatchSurfacePhysicsSubsteps(
-                commandBuffer, resources, worldState, committedSurfaceAnchor, stepStartSeconds, stepDeltaSeconds
+                commandBuffer,
+                resources,
+                worldState,
+                committedSurfaceAnchor,
+                committedStepEvent.startElapsedSeconds,
+                committedStepEvent.deltaSeconds
             );
             // Apply live surface radiative + interior geothermal exchange synchronously inside each step with 48-bit
             // double-single precision (#84, #86, #93) — zero deferred 2-second batch shifting pre-jump heating.
@@ -1376,8 +1425,8 @@ void dispatchFrameSimulation(
                     resources,
                     worldState,
                     committedSurfaceAnchor,
-                    stepStartClock,
-                    stepDeltaSeconds
+                    committedStepEvent.startElapsedClock,
+                    committedStepEvent.deltaSeconds
                 );
             }
         }

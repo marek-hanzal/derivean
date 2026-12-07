@@ -2,6 +2,7 @@
 
 #include "gpu/type/SurfacePlanetSpatialPatch.hpp"
 #include "simulation/type/GpuSimulationResources.hpp"
+#include "simulation/type/ResidentReplayMemoryAccounting.hpp"
 #include "simulation/type/SurfaceRegionPersistenceState.hpp"
 #include "world/type/SimulationWorldState.hpp"
 
@@ -46,8 +47,18 @@ std::uint64_t resolveCurrentPlanetSnapshotEpoch(
     const engine::world::SimulationWorldState& worldState
 ) noexcept;
 
-// Computes total heap bytes retained by shift histories and deduplicated planetary vertex snapshots (#107).
+// Computes complete resident memory accounting across every container owned by persistence (#137).
+ResidentReplayMemoryAccounting computeResidentReplayMemoryAccounting(
+    const SurfaceRegionPersistenceState& persistence
+) noexcept;
+
+// Computes total retained replay metadata bytes (committed event ledger, shifts, modifications,
+// visited region records, planet snapshots, persistent site metadata, and rollback buffers, #107, #137).
 std::size_t computeRetainedShiftHistoryBytes(const SurfaceRegionPersistenceState& persistence) noexcept;
+
+// Losslessly prunes committed event ledger runs older than every resident consumer and enforces
+// the hard run-count memory budget while protecting any uncommitted frame rollback suffix (#137).
+void compactCommittedSimulationEventLedger(SurfaceRegionPersistenceState& persistence) noexcept;
 
 // Records an incremental kinematic shift (e.g. player walking or flying) into the active region's history.
 void recordActiveRegionShift(

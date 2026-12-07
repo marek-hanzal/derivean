@@ -1,8 +1,9 @@
-// Cohesive frame-budgeted surface replay, shared command-buffer & adaptive paused physics time-budgeting (#130), split-clock event interval replay (#132), submission-committed departure boundary ledger restoration, and arrival probe finalization (767 lines).
+// Cohesive frame-budgeted surface replay, shared command-buffer & adaptive paused physics time-budgeting (#130), split-clock event interval replay (#132), bounded run-length ledger playback (#137), submission-committed departure boundary ledger restoration, and arrival probe finalization (779 lines).
 #include "simulation/fn/SurfaceRegionReplay.hpp"
 
 #include "gpu/fn/BuildGpuInitialBuffers.hpp"
 #include "gpu/fn/BuildSurfaceCrustReliefParams.hpp"
+#include "simulation/fn/CommittedSimulationEventLedger.hpp"
 #include "simulation/fn/GpuTransferOperations.hpp"
 #include "simulation/fn/SurfaceComputeDispatch.hpp"
 #include "simulation/fn/SurfaceLocalModificationPersistence.hpp"
@@ -20,7 +21,7 @@ namespace {
 
 double computeReplayProgressFraction(const SurfaceRegionPersistenceState& persistence) noexcept {
     const auto& replay = persistence.replayState;
-    const std::uint64_t totalEvents = static_cast<std::uint64_t>(persistence.committedSimulationEvents.size());
+    const std::uint64_t totalEvents = computeCommittedSimulationEventCount(persistence.committedSimulationEvents);
     const bool allEventsReplayed = replay.replayEventCursor >= totalEvents;
     const bool allDueShiftsReplayed =
         replay.shiftHistoryCursor >= replay.replayShifts.size() ||
@@ -64,7 +65,7 @@ bool compositeMissingPersistentSitesBeforeArrivalProbe(
     if (persistence.persistentModifiedSites.empty()) {
         return true;
     }
-    const std::uint64_t currentEventIndex = static_cast<std::uint64_t>(persistence.committedSimulationEvents.size());
+    const std::uint64_t currentEventIndex = computeCommittedSimulationEventCount(persistence.committedSimulationEvents);
     if (!doesAnchorNeedPersistentSiteCompositing(
             persistence, worldState, worldState.surfaceAnchor, currentEventIndex, false
         )) {
@@ -208,6 +209,7 @@ void rollbackPendingReplaySubmission(
     replay.deferReplayWorkThisFrame = snapshot.deferReplayWorkThisFrame;
     replay.awaitingArrivalProbe = snapshot.awaitingArrivalProbe;
     replay.replayEventCursor = snapshot.replayEventCursor;
+    replay.replayEventRunIndexHint = 0U;
     replay.shiftHistoryCursor = snapshot.shiftHistoryCursor;
     replay.modificationHistoryCursor = snapshot.modificationHistoryCursor;
     replay.replayAnchor = snapshot.replayAnchor;
@@ -261,7 +263,7 @@ bool completePendingArrivalProbeIfReady(
         worldState.activeViewMode = engine::camera::ViewMode::OrbitalGlobe;
         return false;
     }
-    const std::uint64_t totalEvents = static_cast<std::uint64_t>(persistence.committedSimulationEvents.size());
+    const std::uint64_t totalEvents = computeCommittedSimulationEventCount(persistence.committedSimulationEvents);
     const bool allEventsReplayed = replay.replayEventCursor >= totalEvents;
     const bool allDueShiftsReplayed =
         replay.shiftHistoryCursor >= replay.replayShifts.size() ||
@@ -357,7 +359,7 @@ void advanceReplayBudgetOnCommandBuffer(
         }
     }
 
-    const std::uint64_t totalEvents = static_cast<std::uint64_t>(persistence.committedSimulationEvents.size());
+    const std::uint64_t totalEvents = computeCommittedSimulationEventCount(persistence.committedSimulationEvents);
     const std::uint32_t maximumPhysicsEventsThisFrame = isPausedReplayFrame
         ? computeMaximumPhysicsEventsForPausedFrame(persistence, maximumReplayEvents)
         : maximumReplayEvents;
@@ -533,8 +535,25 @@ void advanceReplayBudgetOnCommandBuffer(
             }
 
             if (replay.replayEventCursor < totalEvents) {
-                const CommittedSimulationEvent& event =
-                    persistence.committedSimulationEvents[static_cast<std::size_t>(replay.replayEventCursor)];
+                if (replay.replayEventCursor < persistence.committedSimulationEvents.retainedStartEventIndex) {
+                    replay.replayEventCursor =
+                        std::min(totalEvents, persistence.committedSimulationEvents.retainedStartEventIndex);
+                    replay.replayEventRunIndexHint = 0U;
+                    if (!restoreDepartureLedgerIfReached()) {
+                        break;
+                    }
+                    continue;
+                }
+                CommittedSimulationEvent event{};
+                if (!readCommittedSimulationEventAt(
+                        persistence.committedSimulationEvents,
+                        replay.replayEventCursor,
+                        event,
+                        &replay.replayEventRunIndexHint
+                    )) {
+                    ++replay.replayEventCursor;
+                    continue;
+                }
                 if (!event.isRadiativeCoolingEvent &&
                     replay.executedPhysicsEventsOnCommandBuffer >= maximumPhysicsEventsThisFrame) {
                     break;
@@ -709,21 +728,14 @@ void queueOrCompleteSurfaceReplay(
     if (fitsSingleFrameFastPath && worldState.isSimulationPaused) {
         const std::uint32_t maximumFastPathPhysicsEvents =
             computeMaximumPhysicsEventsForPausedFrame(persistence, persistence.replayStepBudgetPerFrame);
-        std::uint64_t remainingPhysicsEvents = 0ULL;
-        const std::size_t clampedEndIndex = std::min<std::size_t>(
-            static_cast<std::size_t>(executedStepCount),
-            persistence.committedSimulationEvents.size()
+        const std::uint64_t remainingPhysicsEvents = countPhysicsEventsInCommittedLedgerRange(
+            persistence.committedSimulationEvents,
+            replayStartEvent,
+            executedStepCount,
+            static_cast<std::uint64_t>(maximumFastPathPhysicsEvents) + 1ULL
         );
-        for (std::size_t eventIndex = static_cast<std::size_t>(replayStartEvent);
-             eventIndex < clampedEndIndex;
-             ++eventIndex) {
-            if (!persistence.committedSimulationEvents[eventIndex].isRadiativeCoolingEvent) {
-                ++remainingPhysicsEvents;
-                if (remainingPhysicsEvents > static_cast<std::uint64_t>(maximumFastPathPhysicsEvents)) {
-                    fitsSingleFrameFastPath = false;
-                    break;
-                }
-            }
+        if (remainingPhysicsEvents > static_cast<std::uint64_t>(maximumFastPathPhysicsEvents)) {
+            fitsSingleFrameFastPath = false;
         }
     }
 

@@ -6,6 +6,7 @@
 #include "gpu/type/GpuSurfaceProbeResult.hpp"
 #include "simulation/service/ReplayFenceTimingObserver.hpp"
 #include "simulation/type/GpuSimulationResources.hpp"
+#include "simulation/type/ResidentReplayMemoryAccounting.hpp"
 #include "simulation/type/SurfaceDomainLedgerEntry.hpp"
 #include "simulation/type/SurfaceRegionPersistenceState.hpp"
 #include "voxel/type/SurfaceLocalModification.hpp"
@@ -108,6 +109,7 @@ public:
         persistence_.replayStepBudgetPerFrame = (stepBudget > 0U) ? stepBudget : 1U;
     }
     std::size_t retainedShiftHistoryBytes() const noexcept;
+    ResidentReplayMemoryAccounting residentReplayMemoryAccounting() const noexcept;
     std::size_t activeRegionShiftCount() const noexcept {
         return persistence_.activeRegionHistory.appliedShifts.size();
     }

@@ -54,7 +54,9 @@ struct FrameSubmissionRollbackSnapshot {
     bool recordedSurfaceResetInitialization = false;
     std::uint64_t planetResetPublishedGeneration = 0ULL;
 
-    std::size_t committedSimulationEventCount = 0U;
+    std::uint64_t committedSimulationEventCount = 0ULL;
+    bool hasCommittedEventTailRecordedClock = false;
+    derivean::simulation::time::SimulationClock committedEventTailRecordedClock{};
     std::uint32_t activePlanetBufferIndex = 0U;
     derivean::simulation::time::SimulationClock gpuPlanetCommittedClock{};
     double gpuPlanetCommittedElapsedSeconds = 0.0;
@@ -75,7 +77,7 @@ struct FrameSubmissionRollbackSnapshot {
     engine::voxel::SurfaceAnchor activeRegionCurrentAnchor{};
     std::vector<std::array<std::uint8_t, engine::gpu::gpuSurfaceDomainCount>> persistentSiteMaterializationStates;
     std::vector<std::array<std::size_t, engine::gpu::gpuSurfaceDomainCount>> persistentSiteMaterializedModificationCounts;
-    std::vector<std::size_t> persistentSitePendingOrbitalWarpEventCounts;
+    std::vector<std::uint64_t> persistentSitePendingOrbitalWarpEventCounts;
 };
 
 } // namespace derivean::render::simulation

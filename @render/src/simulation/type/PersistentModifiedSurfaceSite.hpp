@@ -4,7 +4,7 @@
 #include "gpu/type/GpuSurfaceCellState.hpp"
 #include "gpu/type/SurfacePlanetSpatialPatch.hpp"
 #include "material/type/MaterialIdentifier.hpp"
-#include "simulation/type/CommittedSimulationEvent.hpp"
+#include "simulation/type/CommittedSimulationEventLedger.hpp"
 #include "simulation/type/SurfaceAnchorInteriorColumn.hpp"
 #include "simulation/type/SurfaceDomainLedgerEntry.hpp"
 #include "voxel/type/SurfaceAnchor.hpp"
@@ -42,10 +42,10 @@ struct PersistentModifiedSurfaceSite {
     std::vector<engine::voxel::SurfaceLocalModification> modifications;
 
     // Pre-warp live/radiative events and orbital macro-warp radiative cooling steps archived before
-    // committedSimulationEvents resets on orbitalMacroEpoch advance (#113).
-    std::vector<CommittedSimulationEvent> archivedPreWarpEvents;
-    std::vector<CommittedSimulationEvent> pendingOrbitalWarpEvents;
-    std::size_t evolvedArchivedEventCursor = 0U;
+    // committedSimulationEvents resets on orbitalMacroEpoch advance (#113, #137).
+    CommittedSimulationEventLedger archivedPreWarpEvents{};
+    CommittedSimulationEventLedger pendingOrbitalWarpEvents{};
+    std::uint64_t evolvedArchivedEventCursor = 0ULL;
 
     bool hasEvolvedSnapshot = false;
     std::uint64_t evolvedEventIndex = 0ULL;

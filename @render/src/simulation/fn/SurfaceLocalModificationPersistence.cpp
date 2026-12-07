@@ -1,6 +1,6 @@
 // Cohesive physical-location persistent modified surface site lifecycle, GPU-only incremental timeline
-// evolution (including orbital macro-warp radiative cooling), bounded LRU snapshot eviction, and
-// 3-state domain materialization synchronization (#113, 984 lines).
+// evolution (including orbital macro-warp radiative cooling), bounded run-length event archiving (#137),
+// bounded LRU snapshot eviction, and 3-state domain materialization synchronization (#113, 1018 lines).
 #include "simulation/fn/SurfaceLocalModificationPersistence.hpp"
 
 #include "gpu/constant/GpuSurfaceDomainConstants.hpp"
@@ -9,6 +9,7 @@
 #include "material/fn/PhaseEquilibrium.hpp"
 #include "math/fn/Vector3DoubleOperations.hpp"
 #include "planet/fn/InspectPlanetState.hpp"
+#include "simulation/fn/CommittedSimulationEventLedger.hpp"
 #include "simulation/fn/GpuTransferOperations.hpp"
 #include "simulation/fn/PlanetComputeDispatch.hpp"
 #include "simulation/fn/SurfaceComputeDispatch.hpp"
@@ -94,22 +95,20 @@ double computeSiteEffectiveInfluenceRadiusMeters(
     if (!site.hasMobileFluidDisturbance) {
         return baseRadiusMeters;
     }
-    double elapsedLiveSeconds = 0.0;
-    for (const auto& archivedEvent : site.archivedPreWarpEvents) {
-        if (!archivedEvent.isRadiativeCoolingEvent && archivedEvent.deltaSeconds > 0.0) {
-            elapsedLiveSeconds += archivedEvent.deltaSeconds;
-        }
-    }
-    const std::size_t clampedTargetEvents = static_cast<std::size_t>(
-        std::min<std::uint64_t>(targetEventIndex, static_cast<std::uint64_t>(persistence.committedSimulationEvents.size()))
+    double elapsedLiveSeconds = accumulateLiveElapsedSecondsInCommittedLedgerRange(
+        site.archivedPreWarpEvents,
+        0ULL,
+        computeCommittedSimulationEventCount(site.archivedPreWarpEvents)
     );
-    const std::size_t startEvent = static_cast<std::size_t>(site.creationEventIndex);
-    for (std::size_t eventIndex = startEvent; eventIndex < clampedTargetEvents; ++eventIndex) {
-        const auto& committedEvent = persistence.committedSimulationEvents[eventIndex];
-        if (!committedEvent.isRadiativeCoolingEvent && committedEvent.deltaSeconds > 0.0) {
-            elapsedLiveSeconds += committedEvent.deltaSeconds;
-        }
-    }
+    const std::uint64_t clampedTargetEvents = std::min<std::uint64_t>(
+        targetEventIndex,
+        computeCommittedSimulationEventCount(persistence.committedSimulationEvents)
+    );
+    elapsedLiveSeconds += accumulateLiveElapsedSecondsInCommittedLedgerRange(
+        persistence.committedSimulationEvents,
+        site.creationEventIndex,
+        clampedTargetEvents
+    );
     if (elapsedLiveSeconds <= 0.0) {
         return baseRadiusMeters;
     }
@@ -273,9 +272,9 @@ bool ensurePersistentSiteEvolvedToEventOnGpu(
 ) {
     const std::uint64_t clampedTargetEventIndex = std::min<std::uint64_t>(
         requestedTargetEventIndex,
-        static_cast<std::uint64_t>(persistence.committedSimulationEvents.size())
+        computeCommittedSimulationEventCount(persistence.committedSimulationEvents)
     );
-    const std::size_t targetArchivedEventCount = site.archivedPreWarpEvents.size();
+    const std::uint64_t targetArchivedEventCount = computeCommittedSimulationEventCount(site.archivedPreWarpEvents);
     std::size_t dueModificationCount = 0U;
     for (const auto& modification : site.modifications) {
         if (modification.appliedOrbitalMacroEpoch == kArchivedTimelineModificationEpochSentinel ||
@@ -339,8 +338,10 @@ bool ensurePersistentSiteEvolvedToEventOnGpu(
         !hasPendingUnappliedCurrentModification &&
         (site.evolvedArchivedEventCursor == targetArchivedEventCount || site.evolvedEventIndex == 0ULL);
 
-    std::size_t archivedEventCursor = 0U;
+    std::uint64_t archivedEventCursor = 0ULL;
     std::uint64_t eventCursor = site.creationEventIndex;
+    std::size_t archivedEventRunIndexHint = 0U;
+    std::size_t currentEventRunIndexHint = 0U;
     std::size_t modificationCursor = 0U;
     resources.domainShiftRemainderEastMeters.fill(0.0);
     resources.domainShiftRemainderNorthMeters.fill(0.0);
@@ -440,15 +441,29 @@ bool ensurePersistentSiteEvolvedToEventOnGpu(
                         continue;
                     }
                 }
-                dispatchSingleTimelineEventForSite(
-                    batchCommandBuffer,
-                    resources,
-                    worldState,
-                    site.canonicalAnchor,
-                    site.archivedPreWarpEvents[archivedEventCursor]
-                );
+                if (archivedEventCursor < site.archivedPreWarpEvents.retainedStartEventIndex) {
+                    archivedEventCursor =
+                        std::min(targetArchivedEventCount, site.archivedPreWarpEvents.retainedStartEventIndex);
+                    archivedEventRunIndexHint = 0U;
+                    continue;
+                }
+                CommittedSimulationEvent archivedEvent{};
+                if (readCommittedSimulationEventAt(
+                        site.archivedPreWarpEvents,
+                        archivedEventCursor,
+                        archivedEvent,
+                        &archivedEventRunIndexHint
+                    )) {
+                    dispatchSingleTimelineEventForSite(
+                        batchCommandBuffer,
+                        resources,
+                        worldState,
+                        site.canonicalAnchor,
+                        archivedEvent
+                    );
+                    ++eventsInBatch;
+                }
                 ++archivedEventCursor;
-                ++eventsInBatch;
                 continue;
             }
 
@@ -477,17 +492,29 @@ bool ensurePersistentSiteEvolvedToEventOnGpu(
                 }
             }
             if (eventCursor < clampedTargetEventIndex) {
-                const auto& committedEvent =
-                    persistence.committedSimulationEvents[static_cast<std::size_t>(eventCursor)];
-                dispatchSingleTimelineEventForSite(
-                    batchCommandBuffer,
-                    resources,
-                    worldState,
-                    site.canonicalAnchor,
-                    committedEvent
-                );
+                if (eventCursor < persistence.committedSimulationEvents.retainedStartEventIndex) {
+                    eventCursor =
+                        std::min(clampedTargetEventIndex, persistence.committedSimulationEvents.retainedStartEventIndex);
+                    currentEventRunIndexHint = 0U;
+                    continue;
+                }
+                CommittedSimulationEvent committedEvent{};
+                if (readCommittedSimulationEventAt(
+                        persistence.committedSimulationEvents,
+                        eventCursor,
+                        committedEvent,
+                        &currentEventRunIndexHint
+                    )) {
+                    dispatchSingleTimelineEventForSite(
+                        batchCommandBuffer,
+                        resources,
+                        worldState,
+                        site.canonicalAnchor,
+                        committedEvent
+                    );
+                    ++eventsInBatch;
+                }
                 ++eventCursor;
-                ++eventsInBatch;
                 continue;
             }
             break;
@@ -547,7 +574,7 @@ bool commitLocalSurfaceModification(
     engine::voxel::SurfaceLocalModification recorded = requestedModification;
     recorded.centerUnitDirection = derivean::simulation::math::normalizeVector(requestedModification.centerUnitDirection);
     recorded.modificationIdentifier = ++persistence.nextLocalModificationIdentifier;
-    recorded.appliedEventIndex = static_cast<std::uint64_t>(persistence.committedSimulationEvents.size());
+    recorded.appliedEventIndex = computeCommittedSimulationEventCount(persistence.committedSimulationEvents);
     recorded.appliedShiftCount = persistence.activeRegionHistory.appliedShifts.size();
     recorded.appliedElapsedTimeSeconds = worldState.elapsedSimulationSeconds;
     recorded.appliedOrbitalMacroEpoch = worldState.orbitalMacroEpoch;
@@ -697,7 +724,7 @@ bool doesAnchorNeedPersistentSiteCompositing(
     }
     const std::uint64_t resolvedTargetEventIndex = std::min<std::uint64_t>(
         targetEventIndex,
-        static_cast<std::uint64_t>(persistence.committedSimulationEvents.size())
+        computeCommittedSimulationEventCount(persistence.committedSimulationEvents)
     );
     const double planetRadiusMeters = worldState.planetConfiguration.planetRadiusMeters;
     for (const auto& site : persistence.persistentModifiedSites) {
@@ -787,7 +814,7 @@ bool preparePersistentModifiedSitesForAnchor(
     }
     const std::uint64_t resolvedTargetEventIndex = std::min<std::uint64_t>(
         targetEventIndex,
-        static_cast<std::uint64_t>(persistence.committedSimulationEvents.size())
+        computeCommittedSimulationEventCount(persistence.committedSimulationEvents)
     );
     const double planetRadiusMeters = worldState.planetConfiguration.planetRadiusMeters;
     bool allSucceeded = true;
@@ -837,7 +864,7 @@ bool compositePersistentModifiedSitesOnCommandBuffer(
     const double planetRadiusMeters = worldState.planetConfiguration.planetRadiusMeters;
     const std::uint64_t currentEventIndex = std::min<std::uint64_t>(
         targetEventIndex,
-        static_cast<std::uint64_t>(persistence.committedSimulationEvents.size())
+        computeCommittedSimulationEventCount(persistence.committedSimulationEvents)
     );
     bool allSucceeded = true;
     for (auto& site : persistence.persistentModifiedSites) {
@@ -884,7 +911,7 @@ void refreshPersistentSiteMaterializationFlags(
     std::uint64_t maximumBakedModificationIdentifier
 ) noexcept {
     const double planetRadiusMeters = worldState.planetConfiguration.planetRadiusMeters;
-    const std::uint64_t currentEventIndex = static_cast<std::uint64_t>(persistence.committedSimulationEvents.size());
+    const std::uint64_t currentEventIndex = computeCommittedSimulationEventCount(persistence.committedSimulationEvents);
     for (auto& site : persistence.persistentModifiedSites) {
         if (site.latestModificationIdentifier > maximumBakedModificationIdentifier) {
             site.domainMaterializationState.fill(PersistentModifiedSurfaceSite::kDomainAbsent);
@@ -929,7 +956,8 @@ void recordOrbitalMacroWarpStepForPersistentSites(
     }
     const double stepStartElapsedSeconds = derivean::simulation::time::toTotalSeconds(stepStartClock);
     for (auto& site : persistence.persistentModifiedSites) {
-        site.pendingOrbitalWarpEvents.push_back(
+        appendCommittedSimulationEvent(
+            site.pendingOrbitalWarpEvents,
             CommittedSimulationEvent{stepStartElapsedSeconds, stepDeltaSeconds, true, stepStartClock}
         );
     }
@@ -941,39 +969,45 @@ void archiveCommittedEventsAndOrbitalWarpForPersistentSites(
     if (persistence.persistentModifiedSites.empty()) {
         return;
     }
-    const std::size_t committedCount = persistence.committedSimulationEvents.size();
+    const std::uint64_t committedCount = computeCommittedSimulationEventCount(persistence.committedSimulationEvents);
     for (auto& site : persistence.persistentModifiedSites) {
-        const std::size_t archivedBaseOffset = site.archivedPreWarpEvents.size();
-        const std::size_t startIndex = static_cast<std::size_t>(
-            std::min<std::uint64_t>(site.creationEventIndex, static_cast<std::uint64_t>(committedCount))
+        const std::uint64_t archivedBaseOffset = computeCommittedSimulationEventCount(site.archivedPreWarpEvents);
+        const std::uint64_t effectiveStartIndex = std::clamp(
+            site.creationEventIndex,
+            persistence.committedSimulationEvents.retainedStartEventIndex,
+            committedCount
         );
         if (site.hasEvolvedSnapshot && site.evolvedArchivedEventCursor == archivedBaseOffset) {
             const std::uint64_t consumedInCurrentEpoch =
-                (site.evolvedEventIndex >= site.creationEventIndex)
-                    ? (site.evolvedEventIndex - site.creationEventIndex)
+                (site.evolvedEventIndex >= effectiveStartIndex)
+                    ? (site.evolvedEventIndex - effectiveStartIndex)
                     : 0ULL;
-            site.evolvedArchivedEventCursor =
-                archivedBaseOffset + static_cast<std::size_t>(consumedInCurrentEpoch);
+            site.evolvedArchivedEventCursor = archivedBaseOffset + consumedInCurrentEpoch;
         }
         for (auto& modification : site.modifications) {
             if (modification.appliedOrbitalMacroEpoch != kArchivedTimelineModificationEpochSentinel) {
                 const std::uint64_t relativeIndex =
-                    (modification.appliedEventIndex >= site.creationEventIndex)
-                        ? (modification.appliedEventIndex - site.creationEventIndex)
+                    (modification.appliedEventIndex >= effectiveStartIndex)
+                        ? (modification.appliedEventIndex - effectiveStartIndex)
                         : 0ULL;
-                modification.appliedEventIndex =
-                    static_cast<std::uint64_t>(archivedBaseOffset) + relativeIndex;
+                modification.appliedEventIndex = archivedBaseOffset + relativeIndex;
                 modification.appliedShiftCount = 0U;
                 modification.appliedOrbitalMacroEpoch = kArchivedTimelineModificationEpochSentinel;
             }
         }
-        for (std::size_t eventIndex = startIndex; eventIndex < committedCount; ++eventIndex) {
-            site.archivedPreWarpEvents.push_back(persistence.committedSimulationEvents[eventIndex]);
-        }
-        for (const auto& warpEvent : site.pendingOrbitalWarpEvents) {
-            site.archivedPreWarpEvents.push_back(warpEvent);
-        }
-        site.pendingOrbitalWarpEvents.clear();
+        appendCommittedSimulationEventLedgerSlice(
+            site.archivedPreWarpEvents,
+            persistence.committedSimulationEvents,
+            effectiveStartIndex,
+            committedCount
+        );
+        appendCommittedSimulationEventLedgerSlice(
+            site.archivedPreWarpEvents,
+            site.pendingOrbitalWarpEvents,
+            0ULL,
+            computeCommittedSimulationEventCount(site.pendingOrbitalWarpEvents)
+        );
+        clearCommittedSimulationEventLedger(site.pendingOrbitalWarpEvents, true);
         site.creationEventIndex = 0ULL;
         site.evolvedEventIndex = 0ULL;
         site.domainMaterializationState.fill(PersistentModifiedSurfaceSite::kDomainAbsent);

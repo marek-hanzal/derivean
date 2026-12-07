@@ -1,4 +1,4 @@
-// Cohesive native GPU test runner and benchmark harness with --fast, --only <suite> filter, and per-suite timings (416 lines).
+// Cohesive native GPU test runner and benchmark harness with --fast, --only <suite> filter, and per-suite timings (418 lines).
 #include "FlatMapProjectionContractTests.hpp"
 #include "GpuContractTests.hpp"
 
@@ -86,6 +86,8 @@ int main(int argumentCount, char** argumentValues) {
             ok = application::test::verifyGeologicalWarpOverlaysAndAblation97(graphicsDevice);
         } else if (std::strcmp(suiteName, "replay") == 0) {
             ok = application::test::verifyBudgetedReplayFrameTime74(graphicsDevice);
+        } else if (std::strcmp(suiteName, "ledger") == 0) {
+            ok = application::test::verifyBoundedReplayLedger137(graphicsDevice);
         } else if (std::strcmp(suiteName, "route") == 0 || std::strcmp(suiteName, "route113") == 0) {
             ok = application::test::verifyRouteIndependenceAndLocalPersistence113(graphicsDevice);
         } else {

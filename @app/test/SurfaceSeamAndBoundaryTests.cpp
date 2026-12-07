@@ -1,4 +1,4 @@
-// Cohesive GPU contract tests for #88 (top-down & side-on seam clipping), #89 (SilicateMagma identity), #90 (Domain 3 boundary), #107 (watertight 1:1 Delaunay horizon, sky fallback, bounded shift history, exact spatial travel & Path B ledger recovery), #108 (Distant Horizons smooth LOD, fast-flight seams, D3/horizon ortho D32_FLOAT continuity & continuous flight to space), and #131 (shallow depth lake-at-rest, Zalesak donor-sum positivity-preserving flux-limited runoff, and elevated-bed elevation-shift invariance) (5677 lines).
+// Cohesive GPU contract tests for #88 (top-down & side-on seam clipping), #89 (SilicateMagma identity), #90 (Domain 3 boundary), #107 (watertight 1:1 Delaunay horizon, sky fallback, bounded shift history, exact spatial travel & Path B ledger recovery), #108 (Distant Horizons smooth LOD, fast-flight seams, D3/horizon ortho D32_FLOAT continuity & continuous flight to space), and #131 (shallow depth lake-at-rest, Zalesak donor-sum positivity-preserving flux-limited runoff, and elevated-bed elevation-shift invariance) (5680 lines).
 #include "GpuContractTestHelpers.hpp"
 #include "GpuContractTests.hpp"
 
@@ -12,6 +12,7 @@
 #include "math/fn/Vector3DoubleOperations.hpp"
 #include "planet/fn/InitializePlanetState.hpp"
 #include "planet/fn/InspectPlanetState.hpp"
+#include "simulation/fn/CommittedSimulationEventLedger.hpp"
 #include "simulation/fn/GpuResourceFactory.hpp"
 #include "simulation/fn/GpuTransferOperations.hpp"
 #include "simulation/fn/PlanetComputeDispatch.hpp"
@@ -2223,7 +2224,8 @@ bool verifyPathBDepartureLedgerUploadFailureRecovery107(const render::device::Gr
                 engine::world::consumeFrameSimulationDeltaSeconds(activeReplayWorld, 1.0 / 60.0);
             const double stepStartElapsedSeconds =
                 std::max(0.0, activeReplayWorld.elapsedSimulationSeconds - consumedStepDeltaSeconds);
-            activeReplayPersistence.committedSimulationEvents.push_back(
+            render::simulation::appendCommittedSimulationEvent(
+                activeReplayPersistence.committedSimulationEvents,
                 render::simulation::CommittedSimulationEvent{stepStartElapsedSeconds, consumedStepDeltaSeconds, false}
             );
             SDL_GPUCommandBuffer* stepCommandBuffer = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
@@ -2648,7 +2650,8 @@ bool verifyPathBDepartureLedgerUploadFailureRecovery107(const render::device::Gr
         if (evictedOriginHistory == nullptr ||
             !evictedOriginHistory->hasDepartureBoundaryLedger ||
             !evictedOriginHistory->appliedShifts.empty() ||
-            evictedOriginHistory->creationEventIndex != zeroWorkPersistence.committedSimulationEvents.size()) {
+            evictedOriginHistory->creationEventIndex !=
+                render::simulation::computeCommittedSimulationEventCount(zeroWorkPersistence.committedSimulationEvents)) {
             std::fprintf(stderr, "[test-gpu] FAILED (#107 P2 zero-work setup): evicted zero-work history missing.\n");
             render::simulation::releaseGpuSimulationResources(zeroWorkResources);
             return false;
@@ -2692,7 +2695,7 @@ bool verifyPathBDepartureLedgerUploadFailureRecovery107(const render::device::Gr
         engine::world::switchActiveViewMode(zeroWorkWorld, engine::camera::ViewMode::OrbitalGlobe);
 
         const std::uint64_t zeroWorkExecutedStepCount =
-            static_cast<std::uint64_t>(zeroWorkPersistence.committedSimulationEvents.size());
+            render::simulation::computeCommittedSimulationEventCount(zeroWorkPersistence.committedSimulationEvents);
         SDL_GPUTransferBuffer* savedLedgerUploadStagingBuffer = zeroWorkResources.ledgerUploadStagingBuffer;
         zeroWorkResources.ledgerUploadStagingBuffer = nullptr;
 

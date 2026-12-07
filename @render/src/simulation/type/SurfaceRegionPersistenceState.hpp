@@ -2,7 +2,7 @@
 
 #include "gpu/type/CompactPlanetCellSnapshot.hpp"
 #include "simulation/type/CachedSurfaceRegion.hpp"
-#include "simulation/type/CommittedSimulationEvent.hpp"
+#include "simulation/type/CommittedSimulationEventLedger.hpp"
 #include "simulation/type/FrameSubmissionRollbackSnapshot.hpp"
 #include "simulation/type/PendingAsyncSurfaceCacheCapture.hpp"
 #include "simulation/type/PersistentModifiedSurfaceSite.hpp"
@@ -25,6 +25,7 @@ struct PendingSurfaceReplayState {
     bool awaitingArrivalProbe = false;     // Defers SurfaceVoxels switch until authoritative GPU SurfaceProbe completes (#112)
     std::uint64_t replayEventCursor = 0ULL;
     std::uint64_t replayStartEventIndex = 0ULL;
+    std::size_t replayEventRunIndexHint = 0U;
     std::size_t shiftHistoryCursor = 0U;
     std::size_t replayBaseShiftCount = 0U;
     std::size_t modificationHistoryCursor = 0U;
@@ -49,7 +50,7 @@ struct PendingSurfaceReplayState {
 // GPU snapshot LRU cache, compact eviction-recovery origin journals, deduplicated epoch-keyed
 // planetary vertex snapshots (#107), and frame-budgeted replay state.
 struct SurfaceRegionPersistenceState {
-    std::vector<CommittedSimulationEvent> committedSimulationEvents;
+    CommittedSimulationEventLedger committedSimulationEvents{};
     std::uint64_t cachedOrbitalMacroEpoch = 0ULL;
     std::uint64_t activeSurfaceBufferMacroEpoch = 0ULL; // Epoch currently resident in active GPU surface buffer (#87)
     std::uint64_t activePlanetSnapshotEpoch = 0ULL;

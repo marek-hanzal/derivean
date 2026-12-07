@@ -3,7 +3,7 @@
 #include "gpu/type/CompactPlanetCellSnapshot.hpp"
 #include "planet/type/PlanetState.hpp"
 #include "simulation/type/CachedSurfaceRegion.hpp"
-#include "simulation/type/CommittedSimulationEvent.hpp"
+#include "simulation/type/CommittedSimulationEventLedger.hpp"
 #include "simulation/type/PersistentModifiedSurfaceSite.hpp"
 #include "simulation/type/VisitedSurfaceRegionHistory.hpp"
 #include "time/type/SimulationClock.hpp"
@@ -21,7 +21,7 @@ struct PlanetResetPersistenceBackup {
     bool isValid = false;
     bool hasSavedCurrentPlanetState = false;
     derivean::simulation::planet::PlanetState savedCurrentPlanetState{};
-    std::vector<CommittedSimulationEvent> committedSimulationEvents;
+    CommittedSimulationEventLedger committedSimulationEvents{};
     std::uint64_t cachedOrbitalMacroEpoch = 0ULL;
     std::uint64_t activeSurfaceBufferMacroEpoch = 0ULL;
     std::uint64_t activePlanetSnapshotEpoch = 0ULL;

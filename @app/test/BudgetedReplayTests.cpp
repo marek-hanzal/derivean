@@ -1,4 +1,4 @@
-// Cohesive GPU contract test suite for #74/#111/#112/#130 frame-budgeted replay, async departing-region capture, transactional Path A-D & live-shift rollback, authoritative GPU origin foot height parity, crosshair separation, and deferred reset grounding (3792 lines).
+// Cohesive GPU contract test suite for #74/#111/#112/#130/#137 frame-budgeted replay, async departing-region capture, transactional Path A-D & live-shift rollback, authoritative GPU origin foot height parity, crosshair separation, deferred reset grounding, and bounded event ledger verification (3800 lines).
 #include "GpuContractTestHelpers.hpp"
 #include "GpuContractTests.hpp"
 
@@ -11,6 +11,7 @@
 #include "planet/fn/InitializePlanetState.hpp"
 #include "planet/fn/InspectPlanetState.hpp"
 #include "player/fn/StepPlayerLocomotion.hpp"
+#include "simulation/fn/CommittedSimulationEventLedger.hpp"
 #include "simulation/fn/GpuResourceFactory.hpp"
 #include "simulation/fn/GpuTransferOperations.hpp"
 #include "simulation/fn/SurfaceComputeDispatch.hpp"
@@ -491,7 +492,8 @@ bool verifyBudgetedReplayFrameTime74(const render::device::GraphicsDevice& graph
         {
             render::simulation::SurfaceRegionPersistenceState persistence{};
             render::simulation::resetSurfaceRegionPersistence(persistence, failWorld, true);
-            persistence.committedSimulationEvents.push_back(
+            render::simulation::appendCommittedSimulationEvent(
+                persistence.committedSimulationEvents,
                 render::simulation::CommittedSimulationEvent{0.0, 0.016, false}
             );
             render::simulation::CachedSurfaceRegion cachedTarget{};
@@ -518,7 +520,8 @@ bool verifyBudgetedReplayFrameTime74(const render::device::GraphicsDevice& graph
         {
             render::simulation::SurfaceRegionPersistenceState persistence{};
             render::simulation::resetSurfaceRegionPersistence(persistence, failWorld, true);
-            persistence.committedSimulationEvents.push_back(
+            render::simulation::appendCommittedSimulationEvent(
+                persistence.committedSimulationEvents,
                 render::simulation::CommittedSimulationEvent{0.0, 0.016, false}
             );
             render::simulation::VisitedSurfaceRegionHistory evictedHistory = persistence.activeRegionHistory;
@@ -3722,9 +3725,10 @@ bool verifyBudgetedReplayFrameTime74(const render::device::GraphicsDevice& graph
         constexpr std::uint64_t kLongHistoryEventCount = 8'000'000ULL;
         render::simulation::GpuSimulationResources emptyResources{};
         render::simulation::SurfaceRegionPersistenceState longHistoryPersistence{};
-        longHistoryPersistence.committedSimulationEvents.assign(
-            static_cast<std::size_t>(kLongHistoryEventCount),
-            render::simulation::CommittedSimulationEvent{0.0, 1.0 / 60.0, false}
+        render::simulation::appendCommittedSimulationEventRun(
+            longHistoryPersistence.committedSimulationEvents,
+            render::simulation::CommittedSimulationEvent{0.0, 1.0 / 60.0, false},
+            kLongHistoryEventCount
         );
         engine::world::SimulationWorldState longHistoryWorld = engine::world::createInitialSimulationWorld(42ULL);
         longHistoryWorld.isSimulationPaused = true;
@@ -3766,6 +3770,10 @@ bool verifyBudgetedReplayFrameTime74(const render::device::GraphicsDevice& graph
             static_cast<unsigned long long>(kLongHistoryEventCount),
             worstPrepareMilliseconds
         );
+    }
+
+    if (!verifyBoundedReplayLedger137(graphicsDevice)) {
+        return false;
     }
 
     std::printf(
