@@ -39,6 +39,7 @@ struct VertexOutput {
     float materialTableIndex : TEXCOORD3;
     float ambientOcclusionFactor : TEXCOORD4;
     float2 cellCoordinate : TEXCOORD5;
+    float smoothSurfaceFactor : TEXCOORD6;
 };
 
 // 1-to-16 barycentric subdivision grid (10 upward + 6 downward CCW sub-triangles = 48 vertices)
@@ -69,22 +70,46 @@ static const uint2 kSubdivision16Grid[48] = {
     uint2(1u, 2u), uint2(1u, 3u), uint2(0u, 3u),
 };
 
+// 1-to-4 barycentric subdivision grid (12 vertices = 4 CCW sub-triangles) with integer coords in [0..4].
+static const uint2 kSubdivision4Grid[12] = {
+    uint2(0u, 0u), uint2(2u, 0u), uint2(0u, 2u),
+    uint2(2u, 0u), uint2(4u, 0u), uint2(2u, 2u),
+    uint2(0u, 2u), uint2(2u, 2u), uint2(0u, 4u),
+    uint2(2u, 0u), uint2(2u, 2u), uint2(0u, 2u),
+};
+
 [shader("vertex")]
 VertexOutput vsMain(uint vertexIdentifier : SV_VertexID) {
-    const bool isSurfaceHorizonMode = (uniforms.surfaceAnchorEastAndMode.w > 0.5);
+    const float horizonSubdivMode = uniforms.surfaceAnchorEastAndMode.w;
+    const bool isSurfaceHorizonMode = (horizonSubdivMode > 0.5);
     if (isSurfaceHorizonMode) {
-        // Watertight 1-to-16 subdivided dual Delaunay spherical cap: every shared edge between adjacent
-        // SCVT triangles shares bit-identical endpoints, weights, elevation, and enthalpy — zero cracks
-        // or holes below the horizon while preserving continuous live relief and ~15 m chord sag (#107).
-        const uint subTriangleVertex = vertexIdentifier % 48u;
-        const uint baseTriangleVertex = (vertexIdentifier / 48u) * 3u;
+        // Adaptive watertight dual Delaunay planet sphere: 16x near ground (~15 m chord sag), 4x at
+        // mid-altitude (60-400 km), and 1x full 360-degree Earth sphere from orbital space (>400 km, #107, #108).
+        uint baseTriangleVertex = 0u;
+        uint iu = 0u;
+        uint iv = 0u;
+        if (horizonSubdivMode > 8.0) {
+            const uint subTriangleVertex = vertexIdentifier % 48u;
+            baseTriangleVertex = (vertexIdentifier / 48u) * 3u;
+            const uint2 gridCoord = kSubdivision16Grid[subTriangleVertex];
+            iu = gridCoord.x;
+            iv = gridCoord.y;
+        } else if (horizonSubdivMode > 2.0) {
+            const uint subTriangleVertex = vertexIdentifier % 12u;
+            baseTriangleVertex = (vertexIdentifier / 12u) * 3u;
+            const uint2 gridCoord = kSubdivision4Grid[subTriangleVertex];
+            iu = gridCoord.x;
+            iv = gridCoord.y;
+        } else {
+            const uint cornerSlot = vertexIdentifier % 3u;
+            baseTriangleVertex = (vertexIdentifier / 3u) * 3u;
+            iu = (cornerSlot == 1u) ? 4u : 0u;
+            iv = (cornerSlot == 2u) ? 4u : 0u;
+        }
         const PlanetGlobeVertex v0 = globeVertices[baseTriangleVertex + 0u];
         const PlanetGlobeVertex v1 = globeVertices[baseTriangleVertex + 1u];
         const PlanetGlobeVertex v2 = globeVertices[baseTriangleVertex + 2u];
 
-        const uint2 gridCoord = kSubdivision16Grid[subTriangleVertex];
-        const uint iu = gridCoord.x;
-        const uint iv = gridCoord.y;
         const uint iw = 4u - iu - iv;
         const float w0 = float(iw) * 0.25;
         const float w1 = float(iu) * 0.25;
@@ -153,15 +178,32 @@ VertexOutput vsMain(uint vertexIdentifier : SV_VertexID) {
             -fullRadiusMeters * pNorth
         );
 
+        // Zero-facet topographic slope normal perturbation from real Delaunay vertex relief (#108):
+        // vanishes identically on flat spheres (pure smooth unitDirection) while shading distant mountain slopes.
+        const float3 e10 = d1 - d0;
+        const float3 e20 = d2 - d0;
+        const float3 flatTriNormal = normalize(cross(e10, e20));
+        const float3 slopedTriNormal = normalize(cross(
+            planetRadiusMeters * e10 + (elev1 - elev0) * flatTriNormal,
+            planetRadiusMeters * e20 + (elev2 - elev0) * flatTriNormal
+        ));
+        const float3 smoothSlopedEcef = normalize(unitDirection + (slopedTriNormal - flatTriNormal));
+        const float3 localNormal = normalize(float3(
+            dot(smoothSlopedEcef, anchorEast),
+            dot(smoothSlopedEcef, anchorUp),
+            -dot(smoothSlopedEcef, anchorNorth)
+        ));
+
         VertexOutput output;
         output.clipPosition = mul(uniforms.viewProjectionMatrix, float4(localPosition, 1.0));
-        output.normalDirection = float3(pEast, pUp, -pNorth);
+        output.normalDirection = localNormal;
         // Carry specific enthalpy for per-pixel phase equilibration across hotspot/crust boundaries (#107).
         output.temperatureKelvin = specificEnthalpy;
         output.elevationOffsetMeters = elevationOffset;
         output.materialTableIndex = uniforms.globeParameters.w;
         output.ambientOcclusionFactor = 1.0;
         output.cellCoordinate = float2(localPosition.x, -localPosition.z);
+        output.smoothSurfaceFactor = 1.0;
         return output;
     }
 
@@ -186,5 +228,6 @@ VertexOutput vsMain(uint vertexIdentifier : SV_VertexID) {
     output.materialTableIndex = cellState.substrateAndMaterial.z;
     output.ambientOcclusionFactor = isLandedCell ? 1.35 : 1.0;
     output.cellCoordinate = float2(sourceVertex.directionAndCoordinateU.w, 0.5);
+    output.smoothSurfaceFactor = 0.0;
     return output;
 }

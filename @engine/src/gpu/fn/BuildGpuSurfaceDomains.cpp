@@ -1,4 +1,4 @@
-// Cohesive multi-domain surface continuum initializer with exact local Delaunay planetary sampling and zero-mean wave normalization (497 lines).
+// Cohesive multi-domain surface continuum initializer with exact local Delaunay planetary sampling and periodic phase-aware wave harmonics (527 lines).
 #include "gpu/fn/BuildGpuInitialBuffers.hpp"
 
 #include "gpu/constant/GpuSurfaceDomainConstants.hpp"
@@ -249,6 +249,7 @@ std::vector<GpuSurfaceCellState> buildGpuInitialSurfaceDomainsFromAnchorConditio
     struct CoherentWaveMode {
         double waveVectorEastRadiansPerMeter = 0.0;
         double waveVectorNorthRadiansPerMeter = 0.0;
+        double wavelengthMeters = 64.0;
         double amplitudeMeters = 0.0;
         double phaseRadians = 0.0;
         double temperatureAmplitudeKelvin = 0.0;
@@ -256,31 +257,42 @@ std::vector<GpuSurfaceCellState> buildGpuInitialSurfaceDomainsFromAnchorConditio
         double waveSpeedMetersPerSecond = 0.0;
     };
 
-    constexpr std::size_t modeCount = 10U;
-    constexpr std::array<double, modeCount> wavelengthsMeters = {
-        3.2, 7.5, 18.0, 42.0, 110.0, 260.0, 640.0, 1500.0, 3600.0, 8200.0
-    };
+    // Exact integer harmonics of Domain 0's 64 m span (k = 2*pi/64 * (nE, nN)) guarantee identical
+    // zero discrete mean on D0 (64 m), D1 (512 m), D2 (4096 m), and D3 (32768 m) simultaneously,
+    // eliminating per-domain meanDepthError vertical box cliffs across domain seams (#108).
+    constexpr std::size_t modeCount = 8U;
+    constexpr double kDomain0SpanMeters = 64.0;
+    constexpr std::array<std::pair<int, int>, modeCount> harmonicIndices = {{
+        {1, 0}, {0, 1}, {1, 1}, {2, -1}, {-2, 3}, {4, 3}, {-5, 6}, {9, -7}
+    }};
     constexpr std::array<double, modeCount> waveAmplitudesMeters = {
-        0.045, 0.075, 0.11, 0.15, 0.19, 0.24, 0.28, 0.32, 0.35, 0.38
+        0.16, 0.14, 0.13, 0.11, 0.095, 0.08, 0.065, 0.045
     };
     constexpr std::array<double, modeCount> temperatureAmplitudesKelvin = {
-        12.0, 16.0, 20.0, 26.0, 32.0, 38.0, 46.0, 54.0, 64.0, 74.0
+        34.0, 30.0, 26.0, 22.0, 18.0, 16.0, 14.0, 10.0
     };
 
     const double gravity = planetConfiguration.surfaceGravityMetersPerSecondSquared;
     const double twoPi = 2.0 * std::numbers::pi;
+    const double fundamentalWaveNumber = twoPi / kDomain0SpanMeters;
     const std::uint64_t seedValue =
         planetConfiguration.randomSeed ^ (static_cast<std::uint64_t>(surfaceAnchor.hostingPlanetCellIndex) * 0x9E3779B97F4A7C15ULL);
 
     std::array<CoherentWaveMode, modeCount> waveModes{};
     for (std::size_t modeIndex = 0; modeIndex < modeCount; ++modeIndex) {
-        const double angleRadians =
-            simulation::math::sampleDeterministicSignedUnit(seedValue, modeIndex * 8ULL + 1ULL) * std::numbers::pi;
-        const double waveNumber = twoPi / wavelengthsMeters[modeIndex];
+        const double flipEast =
+            (simulation::math::sampleDeterministicSignedUnit(seedValue, modeIndex * 8ULL + 1ULL) >= 0.0) ? 1.0 : -1.0;
+        const double flipNorth =
+            (simulation::math::sampleDeterministicSignedUnit(seedValue, modeIndex * 8ULL + 4ULL) >= 0.0) ? 1.0 : -1.0;
+        const double kEast = fundamentalWaveNumber * static_cast<double>(harmonicIndices[modeIndex].first) * flipEast;
+        const double kNorth = fundamentalWaveNumber * static_cast<double>(harmonicIndices[modeIndex].second) * flipNorth;
+        const double waveNumber = std::hypot(kEast, kNorth);
+        const double wavelength = twoPi / std::max(waveNumber, 1.0e-9);
         const double airyAngularFrequency = std::sqrt(gravity * waveNumber);
         waveModes[modeIndex] = CoherentWaveMode{
-            waveNumber * std::cos(angleRadians),
-            waveNumber * std::sin(angleRadians),
+            kEast,
+            kNorth,
+            wavelength,
             waveAmplitudesMeters[modeIndex],
             simulation::math::sampleDeterministicSignedUnit(seedValue, modeIndex * 8ULL + 2ULL) * std::numbers::pi,
             temperatureAmplitudesKelvin[modeIndex],
@@ -342,40 +354,6 @@ std::vector<GpuSurfaceCellState> buildGpuInitialSurfaceDomainsFromAnchorConditio
         for (std::uint32_t eastIndex = 0; eastIndex < gpuSurfaceDomainDimension; ++eastIndex) {
             const double centerEastMeters = (static_cast<double>(eastIndex) + 0.5) * cellSpacingMeters - halfSpanMeters;
 
-            double surfaceElevationAnomalyMeters = 0.0;
-            double velocityEastMetersPerSecond = 0.0;
-            double velocityNorthMetersPerSecond = 0.0;
-            double enthalpyAnomalyKelvin = 0.0;
-
-            for (std::size_t modeIndex = 0; modeIndex < modeCount; ++modeIndex) {
-                if (wavelengthsMeters[modeIndex] < minimumResolvableWavelength) {
-                    continue;
-                }
-                const CoherentWaveMode& mode = waveModes[modeIndex];
-                const double phase =
-                    mode.waveVectorEastRadiansPerMeter * centerEastMeters +
-                    mode.waveVectorNorthRadiansPerMeter * centerNorthMeters -
-                    mode.waveSpeedMetersPerSecond * elapsedSimulationSeconds +
-                    mode.phaseRadians;
-                const double waveContributionMeters = mode.amplitudeMeters * std::cos(phase);
-                surfaceElevationAnomalyMeters += waveContributionMeters;
-
-                const double waveNumberMagnitude = std::sqrt(
-                    mode.waveVectorEastRadiansPerMeter * mode.waveVectorEastRadiansPerMeter +
-                    mode.waveVectorNorthRadiansPerMeter * mode.waveVectorNorthRadiansPerMeter
-                );
-                const double orbitalSpeed = waveContributionMeters * mode.waveSpeedMetersPerSecond;
-                velocityEastMetersPerSecond += orbitalSpeed * (mode.waveVectorEastRadiansPerMeter / waveNumberMagnitude);
-                velocityNorthMetersPerSecond += orbitalSpeed * (mode.waveVectorNorthRadiansPerMeter / waveNumberMagnitude);
-
-                const double temperaturePhase =
-                    mode.waveVectorEastRadiansPerMeter * centerEastMeters +
-                    mode.waveVectorNorthRadiansPerMeter * centerNorthMeters -
-                    mode.waveSpeedMetersPerSecond * elapsedSimulationSeconds * 0.25 +
-                    mode.temperaturePhaseRadians;
-                enthalpyAnomalyKelvin += mode.temperatureAmplitudeKelvin * thermalAnomalyScale * std::sin(temperaturePhase);
-            }
-
             double cellBedrockElevationMeters = 0.0;
             float cellThermalColumnDepthMeters = fallbackThermalColumnDepthMeters;
             double cellPlanetEnthalpy = fallbackAnchorEnthalpy;
@@ -389,6 +367,58 @@ std::vector<GpuSurfaceCellState> buildGpuInitialSurfaceDomainsFromAnchorConditio
                     effectiveFloorEnthalpy,
                     maximumEnthalpy
                 );
+            }
+
+            // Dynamic capillary/gravity ocean waves exist only on mobile liquid columns (zero on frozen
+            // solid crust so traveling away from a solid landing site never leaves a frozen wave box, #108).
+            const auto basePhaseEquilibrium =
+                simulation::material::equilibratePhaseFromEnthalpy(cellPlanetEnthalpy, primaryFluidMaterial);
+            const double localWaveMobileScale =
+                simulation::material::computeMobileLiquidFraction(basePhaseEquilibrium.solidFraction);
+            // Smoothly taper outer D2 (1740..2048 m) to zero so D2 meets D3 (0 m sub-grid wave) seamlessly.
+            double outerSeamTaper = 1.0;
+            if (domainIndex == 2U) {
+                const double edgeFrac = std::max(std::abs(centerEastMeters), std::abs(centerNorthMeters)) / halfSpanMeters;
+                if (edgeFrac > 0.85) {
+                    const double t = std::clamp((edgeFrac - 0.85) / 0.15, 0.0, 1.0);
+                    outerSeamTaper = 0.5 * (1.0 + std::cos(t * std::numbers::pi));
+                }
+            }
+            const double effectiveWaveScale = localWaveMobileScale * outerSeamTaper;
+
+            double surfaceElevationAnomalyMeters = 0.0;
+            double velocityEastMetersPerSecond = 0.0;
+            double velocityNorthMetersPerSecond = 0.0;
+            double enthalpyAnomalyKelvin = 0.0;
+
+            for (std::size_t modeIndex = 0; modeIndex < modeCount; ++modeIndex) {
+                const CoherentWaveMode& mode = waveModes[modeIndex];
+                if (mode.wavelengthMeters < minimumResolvableWavelength) {
+                    continue;
+                }
+                const double phase =
+                    mode.waveVectorEastRadiansPerMeter * centerEastMeters +
+                    mode.waveVectorNorthRadiansPerMeter * centerNorthMeters -
+                    mode.waveSpeedMetersPerSecond * elapsedSimulationSeconds +
+                    mode.phaseRadians;
+                const double waveContributionMeters = mode.amplitudeMeters * effectiveWaveScale * std::cos(phase);
+                surfaceElevationAnomalyMeters += waveContributionMeters;
+
+                const double waveNumberMagnitude = std::hypot(
+                    mode.waveVectorEastRadiansPerMeter,
+                    mode.waveVectorNorthRadiansPerMeter
+                );
+                const double orbitalSpeed = waveContributionMeters * mode.waveSpeedMetersPerSecond;
+                velocityEastMetersPerSecond += orbitalSpeed * (mode.waveVectorEastRadiansPerMeter / waveNumberMagnitude);
+                velocityNorthMetersPerSecond += orbitalSpeed * (mode.waveVectorNorthRadiansPerMeter / waveNumberMagnitude);
+
+                const double temperaturePhase =
+                    mode.waveVectorEastRadiansPerMeter * centerEastMeters +
+                    mode.waveVectorNorthRadiansPerMeter * centerNorthMeters -
+                    mode.waveSpeedMetersPerSecond * elapsedSimulationSeconds * 0.25 +
+                    mode.temperaturePhaseRadians;
+                enthalpyAnomalyKelvin +=
+                    mode.temperatureAmplitudeKelvin * thermalAnomalyScale * effectiveWaveScale * std::sin(temperaturePhase);
             }
 
             const double depthMeters = std::max(referenceDepthMeters * 0.25, referenceDepthMeters + surfaceElevationAnomalyMeters);

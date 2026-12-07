@@ -1,4 +1,4 @@
-// Cohesive GPU surface frustum-culling, translated fine-footprint seam clipping with seam risers, and indirect quad emission shader (637 lines).
+// Cohesive GPU surface frustum-culling, Losasso & Hoppe (2004) / Distant Horizons smooth LOD quads with Phong (1975) slope normals, D0 voxel-to-smooth morphing, and watertight cliff/seam skirts (905 lines).
 struct SurfaceCellState {
     float4 depthMomentumTemperature;
     float4 enthalpyAndRates;
@@ -6,12 +6,16 @@ struct SurfaceCellState {
     float4 precisionAndThermodynamics;
 };
 
-// Compact 32-byte GPU render quad emitted exclusively for frustum-visible, exposed faces.
-// boundsAndExtents stores (minEast, minWorldSouth, extentEast, extentSouth) for exact seam clipping (#88).
-// heightsThermalMeta.w packs ((materialIndex << 11) | (faceSlot << 8) | aoByte) losslessly in FP32 (18 bits).
+// 64-byte GPU render quad supporting both crisp near-field voxel columns (D0 inner) and
+// Distant Horizons-style continuous smooth terrain quads (D0 outer morph + D1..D3) with
+// shared per-corner heights, temperatures, and octahedral-packed Phong-interpolated slope normals (#108).
+// - Top/Smooth quad (faceSlot 0 or 5): cornerHeights = (hSW, hSE, hNE, hNW), cornerTemperatures = (tSW, tSE, tNE, tNW).
+// - Vertical cliff/voxel riser (faceSlot 1..4): cornerHeights = (bottomLeft, bottomRight, topRight, topLeft).
 struct SurfaceRenderQuad {
     float4 boundsAndExtents;
-    float4 heightsThermalMeta;
+    float4 cornerHeights;
+    float4 cornerTemperatures;
+    uint4 normalsAndMeta; // x = pack2(nSW, nSE), y = pack2(nNE, nNW), z = asuint(smoothSurfaceFactor), w = packedMeta
 };
 
 struct SurfaceCullUniforms {
@@ -50,17 +54,23 @@ float computeCurvatureDropMeters(float centerEastMeters, float centerNorthMeters
            (1.0 - distanceSquaredMeters / (12.0 * planetRadiusMeters * planetRadiusMeters));
 }
 
-float computeQuantizedCurvedHeight(
+struct SampledColumnPoint {
+    float continuousCurvedHeight;
+    float quantizedCurvedHeight;
+    float rawElevationOffset;
+    float quantizedOffset;
+    float temperatureKelvin;
+    float gpuMaterialIndex;
+};
+
+SampledColumnPoint sampleColumnPoint(
     uint domainIndex,
     int eastCell,
     int northCell,
     float cellSpacingMeters,
     float referenceDepthMeters,
     float verticalQuantizationMeters,
-    float planetRadiusMeters,
-    out float temperatureKelvinOut,
-    out float gpuMaterialIndexOut,
-    out float quantizedOffsetOut
+    float planetRadiusMeters
 ) {
     const uint clampedEast = uint(clamp(eastCell, 0, 511));
     const uint clampedNorth = uint(clamp(northCell, 0, 511));
@@ -81,19 +91,95 @@ float computeQuantizedCurvedHeight(
         (float(clampedEast) + 0.5) * cellSpacingMeters - halfSpanMeters - uniforms.domainRemainderEastMeters[domainIndex];
     const float centerNorthMeters =
         (float(clampedNorth) + 0.5) * cellSpacingMeters - halfSpanMeters - uniforms.domainRemainderNorthMeters[domainIndex];
+    const float curvatureDrop = computeCurvatureDropMeters(centerEastMeters, centerNorthMeters, planetRadiusMeters);
 
-    temperatureKelvinOut = state.depthMomentumTemperature.w;
-    gpuMaterialIndexOut = state.substrateAndMaterial.y;
-    quantizedOffsetOut = quantizedOffset;
-    return quantizedOffset - computeCurvatureDropMeters(centerEastMeters, centerNorthMeters, planetRadiusMeters);
+    SampledColumnPoint p;
+    p.continuousCurvedHeight = rawElevationOffset - curvatureDrop;
+    p.quantizedCurvedHeight = quantizedOffset - curvatureDrop;
+    p.rawElevationOffset = rawElevationOffset;
+    p.quantizedOffset = quantizedOffset;
+    p.temperatureKelvin = state.depthMomentumTemperature.w;
+    p.gpuMaterialIndex = state.substrateAndMaterial.y;
+    return p;
 }
 
-float packFaceMaterialOcclusion(uint materialIndex, uint faceSlot, float ambientOcclusion) {
+uint packFaceMaterialOcclusion(uint materialIndex, uint faceSlot, float ambientOcclusion) {
     const uint aoByte = uint(clamp(round(ambientOcclusion * 255.0), 0.0, 255.0));
-    return float((materialIndex << 11u) | ((faceSlot & 7u) << 8u) | aoByte);
+    return (materialIndex << 11u) | ((faceSlot & 7u) << 8u) | aoByte;
 }
 
-// Samples the minimum quantized curved surface height along the adjacent finer domain's east/west rim
+uint packNormalXZ16(float3 n) {
+    const uint bx = uint(clamp(round((n.x * 0.5 + 0.5) * 255.0), 0.0, 255.0));
+    const uint bz = uint(clamp(round((n.z * 0.5 + 0.5) * 255.0), 0.0, 255.0));
+    return bx | (bz << 8u);
+}
+
+uint packTwoNormals32(float3 n0, float3 n1) {
+    return packNormalXZ16(n0) | (packNormalXZ16(n1) << 16u);
+}
+
+// Evaluates the exact shared corner height, temperature, and authoritative 2x2 slope normal (with
+// spherical curvature tilt) for the 4 cells (s00, s10, s01, s11) meeting at (cornerEast, cornerNorth).
+// Because all 4 incident cells pass the exact same 4 samples, corners on smooth terrain are bit-identical
+// with zero cracks, while sharp cliffs (> cliffThreshold) preserve crisp vertical cliff faces (#108).
+void evaluateSharedCorner(
+    SampledColumnPoint s00,
+    SampledColumnPoint s10,
+    SampledColumnPoint s01,
+    SampledColumnPoint s11,
+    float ownContinuousHeight,
+    float ownTemperature,
+    float cellSpacingMeters,
+    float cornerEastMeters,
+    float cornerNorthMeters,
+    float planetRadiusMeters,
+    float cliffThresholdMeters,
+    out float cornerHeightOut,
+    out float cornerTempOut,
+    out float3 cornerNormalOut
+) {
+    const float hMin = min(min(s00.rawElevationOffset, s10.rawElevationOffset), min(s01.rawElevationOffset, s11.rawElevationOffset));
+    const float hMax = max(max(s00.rawElevationOffset, s10.rawElevationOffset), max(s01.rawElevationOffset, s11.rawElevationOffset));
+    const float sphereTiltX = cornerEastMeters / planetRadiusMeters;
+    const float sphereTiltZ = -cornerNorthMeters / planetRadiusMeters;
+
+    if ((hMax - hMin) <= cliffThresholdMeters) {
+        // Exact integer-accumulated 4-way corner average (1/16384 m = 61 um step) guarantees bit-identical
+        // shared vertex heights across all 4 incident quads even under aggressive Metal -ffast-math CSE (#108).
+        const int i00 = int(round(s00.continuousCurvedHeight * 16384.0));
+        const int i10 = int(round(s10.continuousCurvedHeight * 16384.0));
+        const int i01 = int(round(s01.continuousCurvedHeight * 16384.0));
+        const int i11 = int(round(s11.continuousCurvedHeight * 16384.0));
+        cornerHeightOut = float((i00 + i10) + (i01 + i11)) * (0.25 / 16384.0);
+        cornerTempOut = 0.25 * (
+            s00.temperatureKelvin + s10.temperatureKelvin +
+            s01.temperatureKelvin + s11.temperatureKelvin
+        );
+        const float dH_dEast =
+            ((s10.rawElevationOffset + s11.rawElevationOffset) - (s00.rawElevationOffset + s01.rawElevationOffset)) /
+            (2.0 * cellSpacingMeters);
+        const float dH_dNorth =
+            ((s01.rawElevationOffset + s11.rawElevationOffset) - (s00.rawElevationOffset + s10.rawElevationOffset)) /
+            (2.0 * cellSpacingMeters);
+        cornerNormalOut = normalize(float3(-dH_dEast + sphereTiltX, 1.0, dH_dNorth + sphereTiltZ));
+    } else {
+        cornerHeightOut = ownContinuousHeight;
+        cornerTempOut = ownTemperature;
+        cornerNormalOut = normalize(float3(sphereTiltX, 1.0, sphereTiltZ));
+    }
+}
+
+float computeDomain0SmoothMorph(float cornerEastMeters, float cornerNorthMeters) {
+    const float halfSpan = 256.0 * uniforms.domainSpacingsMeters[0];
+    const float edgeFraction = max(
+        abs(cornerEastMeters + uniforms.domainRemainderEastMeters[0]),
+        abs(cornerNorthMeters + uniforms.domainRemainderNorthMeters[0])
+    ) / halfSpan;
+    // Crisp tactile 1/16 voxels within ~19.2 m, smoothly morphing into continuous Distant Horizons terrain by 31 m (#108).
+    return smoothstep(0.60, 0.96, edgeFraction);
+}
+
+// Samples the minimum continuous curved surface height along the adjacent finer domain's east/west rim
 // overlapping [segMinWorldSouth, segMaxWorldSouth] (at most 8 fine cells per coarse edge, #88).
 float sampleFineEastWestRimMinHeight(
     uint fineDomain,
@@ -117,20 +203,16 @@ float sampleFineEastWestRimMinHeight(
     );
 
     float minHeight = 1.0e30;
-    float ignoredTemp = 0.0;
-    float ignoredMat = 0.0;
-    float ignoredQuantOffset = 0.0;
     for (int fn = fnMin; fn <= fnMax; ++fn) {
-        const float h = computeQuantizedCurvedHeight(
-            fineDomain, int(fineEastIndex), fn, fineSpacing, fineRefDepth, fineQuant,
-            planetRadiusMeters, ignoredTemp, ignoredMat, ignoredQuantOffset
+        const SampledColumnPoint p = sampleColumnPoint(
+            fineDomain, int(fineEastIndex), fn, fineSpacing, fineRefDepth, fineQuant, planetRadiusMeters
         );
-        minHeight = min(minHeight, h);
+        minHeight = min(minHeight, min(p.continuousCurvedHeight, p.quantizedCurvedHeight));
     }
     return minHeight;
 }
 
-// Samples the minimum quantized curved surface height along the adjacent finer domain's north/south rim
+// Samples the minimum continuous curved surface height along the adjacent finer domain's north/south rim
 // overlapping [segMinEast, segMaxEast] (at most 8 fine cells per coarse edge, #88).
 float sampleFineNorthSouthRimMinHeight(
     uint fineDomain,
@@ -152,20 +234,16 @@ float sampleFineNorthSouthRimMinHeight(
     );
 
     float minHeight = 1.0e30;
-    float ignoredTemp = 0.0;
-    float ignoredMat = 0.0;
-    float ignoredQuantOffset = 0.0;
     for (int fe = feMin; fe <= feMax; ++fe) {
-        const float h = computeQuantizedCurvedHeight(
-            fineDomain, fe, int(fineNorthIndex), fineSpacing, fineRefDepth, fineQuant,
-            planetRadiusMeters, ignoredTemp, ignoredMat, ignoredQuantOffset
+        const SampledColumnPoint p = sampleColumnPoint(
+            fineDomain, fe, int(fineNorthIndex), fineSpacing, fineRefDepth, fineQuant, planetRadiusMeters
         );
-        minHeight = min(minHeight, h);
+        minHeight = min(minHeight, min(p.continuousCurvedHeight, p.quantizedCurvedHeight));
     }
     return minHeight;
 }
 
-// Samples the adjacent coarser domain's quantized curved surface height immediately outside a fine domain rim (#88).
+// Samples the adjacent coarser domain's curved surface height immediately outside a fine domain rim (#88).
 float sampleCoarseOuterNeighborHeight(
     uint coarseDomain,
     float worldEastMeters,
@@ -186,13 +264,18 @@ float sampleCoarseOuterNeighborHeight(
         0,
         511
     );
-    float ignoredTemp = 0.0;
-    float ignoredMat = 0.0;
-    float ignoredQuantOffset = 0.0;
-    return computeQuantizedCurvedHeight(
-        coarseDomain, ce, cn, coarseSpacing, coarseRefDepth, coarseQuant,
-        planetRadiusMeters, ignoredTemp, ignoredMat, ignoredQuantOffset
+    const SampledColumnPoint p = sampleColumnPoint(
+        coarseDomain, ce, cn, coarseSpacing, coarseRefDepth, coarseQuant, planetRadiusMeters
     );
+    return min(p.continuousCurvedHeight, p.quantizedCurvedHeight);
+}
+
+float bilerpQuad(float sw, float se, float ne, float nw, float u, float v) {
+    // Preserve exact bit-identical endpoints at u/v in {0, 1} so adjacent smooth quads never suffer
+    // 1-ULP FMA pinholes at shared vertices (#108).
+    const float south = (u <= 0.0) ? sw : ((u >= 1.0) ? se : lerp(sw, se, u));
+    const float north = (u <= 0.0) ? nw : ((u >= 1.0) ? ne : lerp(nw, ne, u));
+    return (v <= 0.0) ? south : ((v >= 1.0) ? north : lerp(south, north, v));
 }
 
 struct PieceWallDecisions {
@@ -208,11 +291,16 @@ struct PieceWallDecisions {
     float westBottom;
     float northBottom;
     float southBottom;
+    float eastTopSouth;
+    float eastTopNorth;
+    float westTopNorth;
+    float westTopSouth;
+    float northTopEast;
+    float northTopWest;
+    float southTopWest;
+    float southTopEast;
 };
 
-// GPU-driven frustum + back-face + exposed-riser culling across all 1,048,576 columns (Gribb & Hartmann 2001).
-// Clips coarse cells against the actual translated finer domain footprint and emits vertical risers along both
-// ordinary coarse edges and clipped seam edges so walking reanchors never open top-down or side-on holes (#88).
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
@@ -230,16 +318,20 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
     const float planetRadiusMeters = uniforms.cameraPositionAndPlanetRadius.w;
 
     const float halfSpanMeters = 256.0 * cellSpacingMeters;
+    // Compute both endpoints from the shared integer cell index so cell(e).max == cell(e+1).min bit-for-bit (#108).
     const float minimumEastMeters =
         float(eastCell) * cellSpacingMeters - halfSpanMeters - uniforms.domainRemainderEastMeters[domainIndex];
-    const float maximumEastMeters = minimumEastMeters + cellSpacingMeters;
+    const float maximumEastMeters =
+        float(eastCell + 1u) * cellSpacingMeters - halfSpanMeters - uniforms.domainRemainderEastMeters[domainIndex];
     const float minimumNorthMeters =
         float(northCell) * cellSpacingMeters - halfSpanMeters - uniforms.domainRemainderNorthMeters[domainIndex];
-    const float maximumNorthMeters = minimumNorthMeters + cellSpacingMeters;
+    const float maximumNorthMeters =
+        float(northCell + 1u) * cellSpacingMeters - halfSpanMeters - uniforms.domainRemainderNorthMeters[domainIndex];
     const float minimumWorldSouthMeters = -maximumNorthMeters;
     const float maximumWorldSouthMeters = -minimumNorthMeters;
 
     const float clipEpsilon = 1.0e-5;
+    // visiblePieces stores exact (minEast, minWorldSouth, maxEast, maxWorldSouth) bounds with zero ULP re-addition drift.
     float4 visiblePieces[4] = {
         float4(0.0, 0.0, 0.0, 0.0),
         float4(0.0, 0.0, 0.0, 0.0),
@@ -255,7 +347,7 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
     const uint fineDomain = (domainIndex > 0u) ? (domainIndex - 1u) : 0u;
 
     if (domainIndex == 0u) {
-        visiblePieces[0] = float4(minimumEastMeters, minimumWorldSouthMeters, cellSpacingMeters, cellSpacingMeters);
+        visiblePieces[0] = float4(minimumEastMeters, minimumWorldSouthMeters, maximumEastMeters, maximumWorldSouthMeters);
         pieceCount = 1u;
     } else {
         const float fineHalfSpan = 256.0 * uniforms.domainSpacingsMeters[fineDomain];
@@ -272,7 +364,7 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
         const float overlapMaxSouth = min(maximumWorldSouthMeters, fineMaxWorldSouth);
 
         if (overlapMinEast >= overlapMaxEast - clipEpsilon || overlapMinSouth >= overlapMaxSouth - clipEpsilon) {
-            visiblePieces[0] = float4(minimumEastMeters, minimumWorldSouthMeters, cellSpacingMeters, cellSpacingMeters);
+            visiblePieces[0] = float4(minimumEastMeters, minimumWorldSouthMeters, maximumEastMeters, maximumWorldSouthMeters);
             pieceCount = 1u;
         } else if (overlapMinEast <= minimumEastMeters + clipEpsilon &&
                    overlapMaxEast >= maximumEastMeters - clipEpsilon &&
@@ -284,32 +376,32 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
                 visiblePieces[pieceCount++] = float4(
                     minimumEastMeters,
                     minimumWorldSouthMeters,
-                    overlapMinEast - minimumEastMeters,
-                    maximumWorldSouthMeters - minimumWorldSouthMeters
+                    overlapMinEast,
+                    maximumWorldSouthMeters
                 );
             }
             if (maximumEastMeters > overlapMaxEast + clipEpsilon) {
                 visiblePieces[pieceCount++] = float4(
                     overlapMaxEast,
                     minimumWorldSouthMeters,
-                    maximumEastMeters - overlapMaxEast,
-                    maximumWorldSouthMeters - minimumWorldSouthMeters
+                    maximumEastMeters,
+                    maximumWorldSouthMeters
                 );
             }
             if (overlapMinSouth > minimumWorldSouthMeters + clipEpsilon) {
                 visiblePieces[pieceCount++] = float4(
                     overlapMinEast,
                     minimumWorldSouthMeters,
-                    overlapMaxEast - overlapMinEast,
-                    overlapMinSouth - minimumWorldSouthMeters
+                    overlapMaxEast,
+                    overlapMinSouth
                 );
             }
             if (maximumWorldSouthMeters > overlapMaxSouth + clipEpsilon) {
                 visiblePieces[pieceCount++] = float4(
                     overlapMinEast,
                     overlapMaxSouth,
-                    overlapMaxEast - overlapMinEast,
-                    maximumWorldSouthMeters - overlapMaxSouth
+                    overlapMaxEast,
+                    maximumWorldSouthMeters
                 );
             }
             if (pieceCount == 0u) {
@@ -318,8 +410,7 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
         }
     }
 
-    // Stage 1 fast reject against purely vertical frustum planes (|plane.y| <= 1e-5) whose test is
-    // strictly independent of column elevation or riser depth — zero false culls for arbitrarily tall walls (#88).
+    // Stage 1 fast reject against purely vertical frustum planes (|plane.y| <= 1e-5).
     [unroll]
     for (uint planeIndex = 0u; planeIndex < 6u; ++planeIndex) {
         const float4 plane = uniforms.frustumPlanes[planeIndex];
@@ -332,75 +423,175 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
         }
     }
 
-    float temperatureKelvin = 2250.0;
-    float gpuMaterialIndex = 83.0;
-    float centerQuantizedOffset = 0.0;
-    const float surfaceElevationMeters = computeQuantizedCurvedHeight(
-        domainIndex, int(eastCell), int(northCell), cellSpacingMeters, referenceDepthMeters,
-        verticalQuantizationMeters, planetRadiusMeters, temperatureKelvin, gpuMaterialIndex, centerQuantizedOffset
-    );
+    // Fetch 3x3 simulated neighborhood around (eastCell, northCell) for exact shared corner heights,
+    // temperatures, and Phong-interpolated slope normals (#108).
+    const int e0 = int(eastCell);
+    const int n0 = int(northCell);
+    const SampledColumnPoint cCenter = sampleColumnPoint(domainIndex, e0, n0, cellSpacingMeters, referenceDepthMeters, verticalQuantizationMeters, planetRadiusMeters);
+    const SampledColumnPoint cEast = sampleColumnPoint(domainIndex, e0 + 1, n0, cellSpacingMeters, referenceDepthMeters, verticalQuantizationMeters, planetRadiusMeters);
+    const SampledColumnPoint cWest = sampleColumnPoint(domainIndex, e0 - 1, n0, cellSpacingMeters, referenceDepthMeters, verticalQuantizationMeters, planetRadiusMeters);
+    const SampledColumnPoint cNorth = sampleColumnPoint(domainIndex, e0, n0 + 1, cellSpacingMeters, referenceDepthMeters, verticalQuantizationMeters, planetRadiusMeters);
+    const SampledColumnPoint cSouth = sampleColumnPoint(domainIndex, e0, n0 - 1, cellSpacingMeters, referenceDepthMeters, verticalQuantizationMeters, planetRadiusMeters);
+    const SampledColumnPoint cSW = sampleColumnPoint(domainIndex, e0 - 1, n0 - 1, cellSpacingMeters, referenceDepthMeters, verticalQuantizationMeters, planetRadiusMeters);
+    const SampledColumnPoint cSE = sampleColumnPoint(domainIndex, e0 + 1, n0 - 1, cellSpacingMeters, referenceDepthMeters, verticalQuantizationMeters, planetRadiusMeters);
+    const SampledColumnPoint cNW = sampleColumnPoint(domainIndex, e0 - 1, n0 + 1, cellSpacingMeters, referenceDepthMeters, verticalQuantizationMeters, planetRadiusMeters);
+    const SampledColumnPoint cNE = sampleColumnPoint(domainIndex, e0 + 1, n0 + 1, cellSpacingMeters, referenceDepthMeters, verticalQuantizationMeters, planetRadiusMeters);
+
+    // Treat slopes up to ~63 deg as continuous connected mountain terrain; only true sheer cliffs (>2*dx
+    // and >2 m) disconnect corners and emit vertical cliff walls (#88, #108).
+    const float cliffThresholdMeters = max(2.0, 2.0 * cellSpacingMeters);
+
+    float smoothH_SW, smoothT_SW; float3 smoothN_SW;
+    float smoothH_SE, smoothT_SE; float3 smoothN_SE;
+    float smoothH_NE, smoothT_NE; float3 smoothN_NE;
+    float smoothH_NW, smoothT_NW; float3 smoothN_NW;
+    evaluateSharedCorner(cSW, cSouth, cWest, cCenter, cCenter.continuousCurvedHeight, cCenter.temperatureKelvin,
+                         cellSpacingMeters, minimumEastMeters, minimumNorthMeters, planetRadiusMeters, cliffThresholdMeters,
+                         smoothH_SW, smoothT_SW, smoothN_SW);
+    evaluateSharedCorner(cSouth, cSE, cCenter, cEast, cCenter.continuousCurvedHeight, cCenter.temperatureKelvin,
+                         cellSpacingMeters, maximumEastMeters, minimumNorthMeters, planetRadiusMeters, cliffThresholdMeters,
+                         smoothH_SE, smoothT_SE, smoothN_SE);
+    evaluateSharedCorner(cCenter, cEast, cNorth, cNE, cCenter.continuousCurvedHeight, cCenter.temperatureKelvin,
+                         cellSpacingMeters, maximumEastMeters, maximumNorthMeters, planetRadiusMeters, cliffThresholdMeters,
+                         smoothH_NE, smoothT_NE, smoothN_NE);
+    evaluateSharedCorner(cWest, cCenter, cNW, cNorth, cCenter.continuousCurvedHeight, cCenter.temperatureKelvin,
+                         cellSpacingMeters, minimumEastMeters, maximumNorthMeters, planetRadiusMeters, cliffThresholdMeters,
+                         smoothH_NW, smoothT_NW, smoothN_NW);
+
+    // Track whether any 2x2 corner on an edge hit the sheer-cliff threshold so disconnected cliff edges
+    // ALWAYS emit a sealing vertical wall (eliminating any crack between 2x2 corner test and 1D edge test).
+    const bool swCliff = (max(max(cSW.rawElevationOffset, cSouth.rawElevationOffset), max(cWest.rawElevationOffset, cCenter.rawElevationOffset)) -
+                          min(min(cSW.rawElevationOffset, cSouth.rawElevationOffset), min(cWest.rawElevationOffset, cCenter.rawElevationOffset))) > cliffThresholdMeters;
+    const bool seCliff = (max(max(cSouth.rawElevationOffset, cSE.rawElevationOffset), max(cCenter.rawElevationOffset, cEast.rawElevationOffset)) -
+                          min(min(cSouth.rawElevationOffset, cSE.rawElevationOffset), min(cCenter.rawElevationOffset, cEast.rawElevationOffset))) > cliffThresholdMeters;
+    const bool neCliff = (max(max(cCenter.rawElevationOffset, cEast.rawElevationOffset), max(cNorth.rawElevationOffset, cNE.rawElevationOffset)) -
+                          min(min(cCenter.rawElevationOffset, cEast.rawElevationOffset), min(cNorth.rawElevationOffset, cNE.rawElevationOffset))) > cliffThresholdMeters;
+    const bool nwCliff = (max(max(cWest.rawElevationOffset, cCenter.rawElevationOffset), max(cNW.rawElevationOffset, cNorth.rawElevationOffset)) -
+                          min(min(cWest.rawElevationOffset, cCenter.rawElevationOffset), min(cNW.rawElevationOffset, cNorth.rawElevationOffset))) > cliffThresholdMeters;
+
+    float cornerH_SW = smoothH_SW;
+    float cornerH_SE = smoothH_SE;
+    float cornerH_NE = smoothH_NE;
+    float cornerH_NW = smoothH_NW;
+    float cornerT_SW = smoothT_SW;
+    float cornerT_SE = smoothT_SE;
+    float cornerT_NE = smoothT_NE;
+    float cornerT_NW = smoothT_NW;
+    float3 cornerN_SW = smoothN_SW;
+    float3 cornerN_SE = smoothN_SE;
+    float3 cornerN_NE = smoothN_NE;
+    float3 cornerN_NW = smoothN_NW;
+    float cellSmoothFactor = 1.0;
+
+    if (domainIndex == 0u) {
+        const float morphSW = computeDomain0SmoothMorph(minimumEastMeters, minimumNorthMeters);
+        const float morphSE = computeDomain0SmoothMorph(maximumEastMeters, minimumNorthMeters);
+        const float morphNE = computeDomain0SmoothMorph(maximumEastMeters, maximumNorthMeters);
+        const float morphNW = computeDomain0SmoothMorph(minimumEastMeters, maximumNorthMeters);
+        cellSmoothFactor = 0.25 * (morphSW + morphSE + morphNE + morphNW);
+
+        cornerH_SW = lerp(cCenter.quantizedCurvedHeight, smoothH_SW, morphSW);
+        cornerH_SE = lerp(cCenter.quantizedCurvedHeight, smoothH_SE, morphSE);
+        cornerH_NE = lerp(cCenter.quantizedCurvedHeight, smoothH_NE, morphNE);
+        cornerH_NW = lerp(cCenter.quantizedCurvedHeight, smoothH_NW, morphNW);
+        cornerT_SW = lerp(cCenter.temperatureKelvin, smoothT_SW, morphSW);
+        cornerT_SE = lerp(cCenter.temperatureKelvin, smoothT_SE, morphSE);
+        cornerT_NE = lerp(cCenter.temperatureKelvin, smoothT_NE, morphNE);
+        cornerT_NW = lerp(cCenter.temperatureKelvin, smoothT_NW, morphNW);
+
+        const float3 upNormal = float3(0.0, 1.0, 0.0);
+        cornerN_SW = normalize(lerp(upNormal, smoothN_SW, lerp(0.35, 1.0, morphSW)));
+        cornerN_SE = normalize(lerp(upNormal, smoothN_SE, lerp(0.35, 1.0, morphSE)));
+        cornerN_NE = normalize(lerp(upNormal, smoothN_NE, lerp(0.35, 1.0, morphNE)));
+        cornerN_NW = normalize(lerp(upNormal, smoothN_NW, lerp(0.35, 1.0, morphNW)));
+    }
+
+    const float cellMaxTopHeight = max(max(cornerH_SW, cornerH_SE), max(cornerH_NE, cornerH_NW));
+    const float cellMinTopHeight = min(min(cornerH_SW, cornerH_SE), min(cornerH_NE, cornerH_NW));
 
     const float centerEastMeters = minimumEastMeters + 0.5 * cellSpacingMeters;
     const float centerNorthMeters = minimumNorthMeters + 0.5 * cellSpacingMeters;
 
-    float ignoredTemperature = 0.0;
-    float ignoredMaterialIndex = 0.0;
-    float eastNeighborQuantOffset = centerQuantizedOffset;
-    float westNeighborQuantOffset = centerQuantizedOffset;
-    float northNeighborQuantOffset = centerQuantizedOffset;
-    float southNeighborQuantOffset = centerQuantizedOffset;
+    const bool isVoxelDomain = (domainIndex == 0u);
     float eastNeighborHeight = (eastCell + 1u < kDomainDimension)
-        ? computeQuantizedCurvedHeight(domainIndex, int(eastCell) + 1, int(northCell), cellSpacingMeters, referenceDepthMeters, verticalQuantizationMeters, planetRadiusMeters, ignoredTemperature, ignoredMaterialIndex, eastNeighborQuantOffset)
-        : (surfaceElevationMeters - sealDropMeters);
+        ? (isVoxelDomain ? cEast.quantizedCurvedHeight : cEast.continuousCurvedHeight)
+        : (cellMinTopHeight - sealDropMeters);
     float westNeighborHeight = (eastCell > 0u)
-        ? computeQuantizedCurvedHeight(domainIndex, int(eastCell) - 1, int(northCell), cellSpacingMeters, referenceDepthMeters, verticalQuantizationMeters, planetRadiusMeters, ignoredTemperature, ignoredMaterialIndex, westNeighborQuantOffset)
-        : (surfaceElevationMeters - sealDropMeters);
+        ? (isVoxelDomain ? cWest.quantizedCurvedHeight : cWest.continuousCurvedHeight)
+        : (cellMinTopHeight - sealDropMeters);
     float northNeighborHeight = (northCell + 1u < kDomainDimension)
-        ? computeQuantizedCurvedHeight(domainIndex, int(eastCell), int(northCell) + 1, cellSpacingMeters, referenceDepthMeters, verticalQuantizationMeters, planetRadiusMeters, ignoredTemperature, ignoredMaterialIndex, northNeighborQuantOffset)
-        : (surfaceElevationMeters - sealDropMeters);
+        ? (isVoxelDomain ? cNorth.quantizedCurvedHeight : cNorth.continuousCurvedHeight)
+        : (cellMinTopHeight - sealDropMeters);
     float southNeighborHeight = (northCell > 0u)
-        ? computeQuantizedCurvedHeight(domainIndex, int(eastCell), int(northCell) - 1, cellSpacingMeters, referenceDepthMeters, verticalQuantizationMeters, planetRadiusMeters, ignoredTemperature, ignoredMaterialIndex, southNeighborQuantOffset)
-        : (surfaceElevationMeters - sealDropMeters);
+        ? (isVoxelDomain ? cSouth.quantizedCurvedHeight : cSouth.continuousCurvedHeight)
+        : (cellMinTopHeight - sealDropMeters);
 
-    // Ensure outer rims of finer domains extend risers all the way down to a lower adjacent coarse neighbor (#88).
+    // On smooth Distant Horizons domains (D1..D3), suppress internal staircase risers across gentle
+    // slopes (where corners already meet watertightly) and emit vertical walls ONLY on sheer cliffs
+    // or outer domain/seam boundaries (#88, #108).
+    bool eastIsSharpCliff = (eastCell + 1u == kDomainDimension) || (isVoxelDomain && cellSmoothFactor < 0.90) ||
+                            seCliff || neCliff;
+    bool westIsSharpCliff = (eastCell == 0u) || (isVoxelDomain && cellSmoothFactor < 0.90) ||
+                            swCliff || nwCliff;
+    bool northIsSharpCliff = (northCell + 1u == kDomainDimension) || (isVoxelDomain && cellSmoothFactor < 0.90) ||
+                             neCliff || nwCliff;
+    bool southIsSharpCliff = (northCell == 0u) || (isVoxelDomain && cellSmoothFactor < 0.90) ||
+                             swCliff || seCliff;
+
+    // Ensure outer rims of finer domains and coarse seam skirts extend cleanly past sloped neighbors
+    // even across steep mountain terrain (#88, #108).
+    const float seamSkirtMargin = max(0.75, 0.50 * cellSpacingMeters);
     if (domainIndex < 3u) {
         const uint coarseDomain = domainIndex + 1u;
         if (eastCell + 1u == kDomainDimension) {
             eastNeighborHeight = min(
-                eastNeighborHeight,
+                min(eastNeighborHeight, cellMinTopHeight),
                 sampleCoarseOuterNeighborHeight(coarseDomain, maximumEastMeters + 0.5 * cellSpacingMeters, centerNorthMeters, planetRadiusMeters)
-            );
+            ) - seamSkirtMargin;
         }
         if (eastCell == 0u) {
             westNeighborHeight = min(
-                westNeighborHeight,
+                min(westNeighborHeight, cellMinTopHeight),
                 sampleCoarseOuterNeighborHeight(coarseDomain, minimumEastMeters - 0.5 * cellSpacingMeters, centerNorthMeters, planetRadiusMeters)
-            );
+            ) - seamSkirtMargin;
         }
         if (northCell + 1u == kDomainDimension) {
             northNeighborHeight = min(
-                northNeighborHeight,
+                min(northNeighborHeight, cellMinTopHeight),
                 sampleCoarseOuterNeighborHeight(coarseDomain, centerEastMeters, maximumNorthMeters + 0.5 * cellSpacingMeters, planetRadiusMeters)
-            );
+            ) - seamSkirtMargin;
         }
         if (northCell == 0u) {
             southNeighborHeight = min(
-                southNeighborHeight,
+                min(southNeighborHeight, cellMinTopHeight),
                 sampleCoarseOuterNeighborHeight(coarseDomain, centerEastMeters, minimumNorthMeters - 0.5 * cellSpacingMeters, planetRadiusMeters)
-            );
+            ) - seamSkirtMargin;
         }
     }
 
     const float3 cameraPosition = uniforms.cameraPositionAndPlanetRadius.xyz;
     PieceWallDecisions decisions[4];
     uint emittedQuadCount = 0u;
-    float columnMinHeightMeters = surfaceElevationMeters;
+    float columnMinHeightMeters = cellMinTopHeight;
+    const float invSpacing = 1.0 / cellSpacingMeters;
+
     for (uint pieceIndex = 0u; pieceIndex < pieceCount; ++pieceIndex) {
         const float4 piece = visiblePieces[pieceIndex];
         const float pieceMinEast = piece.x;
         const float pieceMinSouth = piece.y;
-        const float pieceMaxEast = piece.x + piece.z;
-        const float pieceMaxSouth = piece.y + piece.w;
+        const float pieceMaxEast = piece.z;
+        const float pieceMaxSouth = piece.w;
+
+        const float u0 = (pieceMinEast == minimumEastMeters) ? 0.0 : clamp((pieceMinEast - minimumEastMeters) * invSpacing, 0.0, 1.0);
+        const float u1 = (pieceMaxEast == maximumEastMeters) ? 1.0 : clamp((pieceMaxEast - minimumEastMeters) * invSpacing, 0.0, 1.0);
+        // v = 0 at maximumWorldSouthMeters (SW/SE), v = 1 at minimumWorldSouthMeters (NW/NE).
+        const float v0 = (pieceMaxSouth == maximumWorldSouthMeters) ? 0.0 : clamp((maximumWorldSouthMeters - pieceMaxSouth) * invSpacing, 0.0, 1.0);
+        const float v1 = (pieceMinSouth == minimumWorldSouthMeters) ? 1.0 : clamp((maximumWorldSouthMeters - pieceMinSouth) * invSpacing, 0.0, 1.0);
+
+        const float pSW = bilerpQuad(cornerH_SW, cornerH_SE, cornerH_NE, cornerH_NW, u0, v0);
+        const float pSE = bilerpQuad(cornerH_SW, cornerH_SE, cornerH_NE, cornerH_NW, u1, v0);
+        const float pNE = bilerpQuad(cornerH_SW, cornerH_SE, cornerH_NE, cornerH_NW, u1, v1);
+        const float pNW = bilerpQuad(cornerH_SW, cornerH_SE, cornerH_NE, cornerH_NW, u0, v1);
 
         PieceWallDecisions d;
         d.emitEast = false;
@@ -411,112 +602,148 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
         d.westBounds = piece;
         d.northBounds = piece;
         d.southBounds = piece;
-        d.eastBottom = surfaceElevationMeters;
-        d.westBottom = surfaceElevationMeters;
-        d.northBottom = surfaceElevationMeters;
-        d.southBottom = surfaceElevationMeters;
+        d.eastBottom = cellMinTopHeight;
+        d.westBottom = cellMinTopHeight;
+        d.northBottom = cellMinTopHeight;
+        d.southBottom = cellMinTopHeight;
+        d.eastTopSouth = pSE; d.eastTopNorth = pNE;
+        d.westTopNorth = pNW; d.westTopSouth = pSW;
+        d.northTopEast = pNE; d.northTopWest = pNW;
+        d.southTopWest = pSW; d.southTopEast = pSE;
 
         const float seamMinSouth = max(pieceMinSouth, fineMinWorldSouth);
         const float seamMaxSouth = min(pieceMaxSouth, fineMaxWorldSouth);
         const float seamMinEast = max(pieceMinEast, fineMinEast);
         const float seamMaxEast = min(pieceMaxEast, fineMaxEast);
 
-        // East wall (+X at pieceMaxEast)
+        // East wall (+X at pieceMaxEast): left=(maxE, maxS)->pSE, right=(maxE, minS)->pNE
         if (cameraPosition.x > pieceMaxEast) {
             const bool onCoarseEdge = (pieceMaxEast >= maximumEastMeters - clipEpsilon);
             const bool onFineSeam =
                 (domainIndex > 0u) && (abs(pieceMaxEast - fineMinEast) <= clipEpsilon) && (seamMaxSouth > seamMinSouth + clipEpsilon);
-            if (onCoarseEdge) {
-                float bottom = eastNeighborHeight;
+            if (onCoarseEdge && (eastIsSharpCliff || onFineSeam)) {
+                float bottom = eastIsSharpCliff ? eastNeighborHeight : 1.0e30;
                 if (onFineSeam) {
-                    bottom = min(bottom, sampleFineEastWestRimMinHeight(fineDomain, 0u, seamMinSouth, seamMaxSouth, planetRadiusMeters));
+                    const float fineRimMin = sampleFineEastWestRimMinHeight(fineDomain, 0u, seamMinSouth, seamMaxSouth, planetRadiusMeters);
+                    bottom = min(bottom, min(min(pSE, pNE), fineRimMin) - seamSkirtMargin);
                 }
-                if (surfaceElevationMeters > bottom + 1.0e-4) {
+                if (max(pSE, pNE) > bottom + 1.0e-4) {
                     d.emitEast = true;
                     d.eastBounds = piece;
                     d.eastBottom = bottom;
                 }
             } else if (onFineSeam) {
-                const float bottom = sampleFineEastWestRimMinHeight(fineDomain, 0u, seamMinSouth, seamMaxSouth, planetRadiusMeters);
-                if (surfaceElevationMeters > bottom + 1.0e-4) {
+                const float fineRimMin = sampleFineEastWestRimMinHeight(fineDomain, 0u, seamMinSouth, seamMaxSouth, planetRadiusMeters);
+                const float sv0 = clamp((maximumWorldSouthMeters - seamMaxSouth) * invSpacing, 0.0, 1.0);
+                const float sv1 = clamp((maximumWorldSouthMeters - seamMinSouth) * invSpacing, 0.0, 1.0);
+                const float topS = bilerpQuad(cornerH_SW, cornerH_SE, cornerH_NE, cornerH_NW, u1, sv0);
+                const float topN = bilerpQuad(cornerH_SW, cornerH_SE, cornerH_NE, cornerH_NW, u1, sv1);
+                const float bottom = min(min(topS, topN), fineRimMin) - seamSkirtMargin;
+                if (max(topS, topN) > bottom + 1.0e-4) {
                     d.emitEast = true;
-                    d.eastBounds = float4(pieceMinEast, seamMinSouth, piece.z, seamMaxSouth - seamMinSouth);
+                    d.eastBounds = float4(pieceMinEast, seamMinSouth, pieceMaxEast, seamMaxSouth);
                     d.eastBottom = bottom;
+                    d.eastTopSouth = topS;
+                    d.eastTopNorth = topN;
                 }
             }
         }
 
-        // West wall (-X at pieceMinEast)
+        // West wall (-X at pieceMinEast): left=(minE, minS)->pNW, right=(minE, maxS)->pSW
         if (cameraPosition.x < pieceMinEast) {
             const bool onCoarseEdge = (pieceMinEast <= minimumEastMeters + clipEpsilon);
             const bool onFineSeam =
                 (domainIndex > 0u) && (abs(pieceMinEast - fineMaxEast) <= clipEpsilon) && (seamMaxSouth > seamMinSouth + clipEpsilon);
-            if (onCoarseEdge) {
-                float bottom = westNeighborHeight;
+            if (onCoarseEdge && (westIsSharpCliff || onFineSeam)) {
+                float bottom = westIsSharpCliff ? westNeighborHeight : 1.0e30;
                 if (onFineSeam) {
-                    bottom = min(bottom, sampleFineEastWestRimMinHeight(fineDomain, 511u, seamMinSouth, seamMaxSouth, planetRadiusMeters));
+                    const float fineRimMin = sampleFineEastWestRimMinHeight(fineDomain, 511u, seamMinSouth, seamMaxSouth, planetRadiusMeters);
+                    bottom = min(bottom, min(min(pNW, pSW), fineRimMin) - seamSkirtMargin);
                 }
-                if (surfaceElevationMeters > bottom + 1.0e-4) {
+                if (max(pNW, pSW) > bottom + 1.0e-4) {
                     d.emitWest = true;
                     d.westBounds = piece;
                     d.westBottom = bottom;
                 }
             } else if (onFineSeam) {
-                const float bottom = sampleFineEastWestRimMinHeight(fineDomain, 511u, seamMinSouth, seamMaxSouth, planetRadiusMeters);
-                if (surfaceElevationMeters > bottom + 1.0e-4) {
+                const float fineRimMin = sampleFineEastWestRimMinHeight(fineDomain, 511u, seamMinSouth, seamMaxSouth, planetRadiusMeters);
+                const float sv0 = clamp((maximumWorldSouthMeters - seamMaxSouth) * invSpacing, 0.0, 1.0);
+                const float sv1 = clamp((maximumWorldSouthMeters - seamMinSouth) * invSpacing, 0.0, 1.0);
+                const float topS = bilerpQuad(cornerH_SW, cornerH_SE, cornerH_NE, cornerH_NW, u0, sv0);
+                const float topN = bilerpQuad(cornerH_SW, cornerH_SE, cornerH_NE, cornerH_NW, u0, sv1);
+                const float bottom = min(min(topN, topS), fineRimMin) - seamSkirtMargin;
+                if (max(topN, topS) > bottom + 1.0e-4) {
                     d.emitWest = true;
-                    d.westBounds = float4(pieceMinEast, seamMinSouth, piece.z, seamMaxSouth - seamMinSouth);
+                    d.westBounds = float4(pieceMinEast, seamMinSouth, pieceMaxEast, seamMaxSouth);
                     d.westBottom = bottom;
+                    d.westTopNorth = topN;
+                    d.westTopSouth = topS;
                 }
             }
         }
 
-        // North wall (-Z at pieceMinSouth)
+        // North wall (-Z at pieceMinSouth): left=(maxE, minS)->pNE, right=(minE, minS)->pNW
         if (cameraPosition.z < pieceMinSouth) {
             const bool onCoarseEdge = (pieceMinSouth <= minimumWorldSouthMeters + clipEpsilon);
             const bool onFineSeam =
                 (domainIndex > 0u) && (abs(pieceMinSouth - fineMaxWorldSouth) <= clipEpsilon) && (seamMaxEast > seamMinEast + clipEpsilon);
-            if (onCoarseEdge) {
-                float bottom = northNeighborHeight;
+            if (onCoarseEdge && (northIsSharpCliff || onFineSeam)) {
+                float bottom = northIsSharpCliff ? northNeighborHeight : 1.0e30;
                 if (onFineSeam) {
-                    bottom = min(bottom, sampleFineNorthSouthRimMinHeight(fineDomain, 0u, seamMinEast, seamMaxEast, planetRadiusMeters));
+                    const float fineRimMin = sampleFineNorthSouthRimMinHeight(fineDomain, 0u, seamMinEast, seamMaxEast, planetRadiusMeters);
+                    bottom = min(bottom, min(min(pNE, pNW), fineRimMin) - seamSkirtMargin);
                 }
-                if (surfaceElevationMeters > bottom + 1.0e-4) {
+                if (max(pNE, pNW) > bottom + 1.0e-4) {
                     d.emitNorth = true;
                     d.northBounds = piece;
                     d.northBottom = bottom;
                 }
             } else if (onFineSeam) {
-                const float bottom = sampleFineNorthSouthRimMinHeight(fineDomain, 0u, seamMinEast, seamMaxEast, planetRadiusMeters);
-                if (surfaceElevationMeters > bottom + 1.0e-4) {
+                const float fineRimMin = sampleFineNorthSouthRimMinHeight(fineDomain, 0u, seamMinEast, seamMaxEast, planetRadiusMeters);
+                const float su0 = clamp((seamMinEast - minimumEastMeters) * invSpacing, 0.0, 1.0);
+                const float su1 = clamp((seamMaxEast - minimumEastMeters) * invSpacing, 0.0, 1.0);
+                const float topW = bilerpQuad(cornerH_SW, cornerH_SE, cornerH_NE, cornerH_NW, su0, v1);
+                const float topE = bilerpQuad(cornerH_SW, cornerH_SE, cornerH_NE, cornerH_NW, su1, v1);
+                const float bottom = min(min(topE, topW), fineRimMin) - seamSkirtMargin;
+                if (max(topE, topW) > bottom + 1.0e-4) {
                     d.emitNorth = true;
-                    d.northBounds = float4(seamMinEast, pieceMinSouth, seamMaxEast - seamMinEast, piece.w);
+                    d.northBounds = float4(seamMinEast, pieceMinSouth, seamMaxEast, pieceMaxSouth);
                     d.northBottom = bottom;
+                    d.northTopEast = topE;
+                    d.northTopWest = topW;
                 }
             }
         }
 
-        // South wall (+Z at pieceMaxSouth)
+        // South wall (+Z at pieceMaxSouth): left=(minE, maxS)->pSW, right=(maxE, maxS)->pSE
         if (cameraPosition.z > pieceMaxSouth) {
             const bool onCoarseEdge = (pieceMaxSouth >= maximumWorldSouthMeters - clipEpsilon);
             const bool onFineSeam =
                 (domainIndex > 0u) && (abs(pieceMaxSouth - fineMinWorldSouth) <= clipEpsilon) && (seamMaxEast > seamMinEast + clipEpsilon);
-            if (onCoarseEdge) {
-                float bottom = southNeighborHeight;
+            if (onCoarseEdge && (southIsSharpCliff || onFineSeam)) {
+                float bottom = southIsSharpCliff ? southNeighborHeight : 1.0e30;
                 if (onFineSeam) {
-                    bottom = min(bottom, sampleFineNorthSouthRimMinHeight(fineDomain, 511u, seamMinEast, seamMaxEast, planetRadiusMeters));
+                    const float fineRimMin = sampleFineNorthSouthRimMinHeight(fineDomain, 511u, seamMinEast, seamMaxEast, planetRadiusMeters);
+                    bottom = min(bottom, min(min(pSW, pSE), fineRimMin) - seamSkirtMargin);
                 }
-                if (surfaceElevationMeters > bottom + 1.0e-4) {
+                if (max(pSW, pSE) > bottom + 1.0e-4) {
                     d.emitSouth = true;
                     d.southBounds = piece;
                     d.southBottom = bottom;
                 }
             } else if (onFineSeam) {
-                const float bottom = sampleFineNorthSouthRimMinHeight(fineDomain, 511u, seamMinEast, seamMaxEast, planetRadiusMeters);
-                if (surfaceElevationMeters > bottom + 1.0e-4) {
+                const float fineRimMin = sampleFineNorthSouthRimMinHeight(fineDomain, 511u, seamMinEast, seamMaxEast, planetRadiusMeters);
+                const float su0 = clamp((seamMinEast - minimumEastMeters) * invSpacing, 0.0, 1.0);
+                const float su1 = clamp((seamMaxEast - minimumEastMeters) * invSpacing, 0.0, 1.0);
+                const float topW = bilerpQuad(cornerH_SW, cornerH_SE, cornerH_NE, cornerH_NW, su0, v0);
+                const float topE = bilerpQuad(cornerH_SW, cornerH_SE, cornerH_NE, cornerH_NW, su1, v0);
+                const float bottom = min(min(topW, topE), fineRimMin) - seamSkirtMargin;
+                if (max(topW, topE) > bottom + 1.0e-4) {
                     d.emitSouth = true;
-                    d.southBounds = float4(seamMinEast, pieceMinSouth, seamMaxEast - seamMinEast, piece.w);
+                    d.southBounds = float4(seamMinEast, pieceMinSouth, seamMaxEast, pieceMaxSouth);
                     d.southBottom = bottom;
+                    d.southTopWest = topW;
+                    d.southTopEast = topE;
                 }
             }
         }
@@ -541,10 +768,9 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
         }
     }
 
-    // Stage 2 exact 3D AABB frustum test enclosing the column top and every emitted vertical riser down to
-    // the actual opposite-domain or neighbor wall foot (#88).
+    // Stage 2 exact 3D AABB frustum test enclosing the quad corners and every emitted vertical riser.
     const float3 columnAabbMin = float3(minimumEastMeters, columnMinHeightMeters, minimumWorldSouthMeters);
-    const float3 columnAabbMax = float3(maximumEastMeters, surfaceElevationMeters, maximumWorldSouthMeters);
+    const float3 columnAabbMax = float3(maximumEastMeters, cellMaxTopHeight, maximumWorldSouthMeters);
     [unroll]
     for (uint planeIndex = 0u; planeIndex < 6u; ++planeIndex) {
         const float4 plane = uniforms.frustumPlanes[planeIndex];
@@ -565,71 +791,113 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
         return;
     }
 
-    const uint materialIndex = min(uint(gpuMaterialIndex + 0.5), 127u);
-    // Compute top ambient occlusion from true local relief steps (excluding global planetary curvature drop)
-    // so curved D2/D3 domains never darken artificially or form cardinal-axis cross stripes against the horizon (#107).
+    const uint materialIndex = min(uint(cCenter.gpuMaterialIndex + 0.5), 127u);
     const float raisedNeighborCount =
-        (eastNeighborQuantOffset > centerQuantizedOffset + 0.002 ? 1.0 : 0.0) +
-        (westNeighborQuantOffset > centerQuantizedOffset + 0.002 ? 1.0 : 0.0) +
-        (northNeighborQuantOffset > centerQuantizedOffset + 0.002 ? 1.0 : 0.0) +
-        (southNeighborQuantOffset > centerQuantizedOffset + 0.002 ? 1.0 : 0.0);
-    const float topAo = 1.0 - 0.08 * raisedNeighborCount;
+        ((eastCell + 1u < kDomainDimension && cEast.quantizedOffset > cCenter.quantizedOffset + 0.002) ? 1.0 : 0.0) +
+        ((eastCell > 0u && cWest.quantizedOffset > cCenter.quantizedOffset + 0.002) ? 1.0 : 0.0) +
+        ((northCell + 1u < kDomainDimension && cNorth.quantizedOffset > cCenter.quantizedOffset + 0.002) ? 1.0 : 0.0) +
+        ((northCell > 0u && cSouth.quantizedOffset > cCenter.quantizedOffset + 0.002) ? 1.0 : 0.0);
+    // Apply voxel step ambient occlusion only inside D0's crisp voxel core; fade cleanly to 1.0 on
+    // Distant Horizons smooth terrain where true slope normals provide physically grounded relief shading (#108).
+    const float voxelAo = 1.0 - 0.08 * raisedNeighborCount;
+    const float topAo = lerp(voxelAo, 1.0, cellSmoothFactor);
+    const uint topFaceSlot = (cellSmoothFactor >= 0.99) ? 5u : 0u;
 
     for (uint pieceIndex = 0u; pieceIndex < pieceCount; ++pieceIndex) {
         const float4 piece = visiblePieces[pieceIndex];
         const PieceWallDecisions d = decisions[pieceIndex];
 
+        const float u0 = (piece.x == minimumEastMeters) ? 0.0 : clamp((piece.x - minimumEastMeters) * invSpacing, 0.0, 1.0);
+        const float u1 = (piece.z == maximumEastMeters) ? 1.0 : clamp((piece.z - minimumEastMeters) * invSpacing, 0.0, 1.0);
+        const float v0 = (piece.w == maximumWorldSouthMeters) ? 0.0 : clamp((maximumWorldSouthMeters - piece.w) * invSpacing, 0.0, 1.0);
+        const float v1 = (piece.y == minimumWorldSouthMeters) ? 1.0 : clamp((maximumWorldSouthMeters - piece.y) * invSpacing, 0.0, 1.0);
+
+        const float pH_SW = bilerpQuad(cornerH_SW, cornerH_SE, cornerH_NE, cornerH_NW, u0, v0);
+        const float pH_SE = bilerpQuad(cornerH_SW, cornerH_SE, cornerH_NE, cornerH_NW, u1, v0);
+        const float pH_NE = bilerpQuad(cornerH_SW, cornerH_SE, cornerH_NE, cornerH_NW, u1, v1);
+        const float pH_NW = bilerpQuad(cornerH_SW, cornerH_SE, cornerH_NE, cornerH_NW, u0, v1);
+
+        const float pT_SW = bilerpQuad(cornerT_SW, cornerT_SE, cornerT_NE, cornerT_NW, u0, v0);
+        const float pT_SE = bilerpQuad(cornerT_SW, cornerT_SE, cornerT_NE, cornerT_NW, u1, v0);
+        const float pT_NE = bilerpQuad(cornerT_SW, cornerT_SE, cornerT_NE, cornerT_NW, u1, v1);
+        const float pT_NW = bilerpQuad(cornerT_SW, cornerT_SE, cornerT_NE, cornerT_NW, u0, v1);
+
+        const float3 pN_SW = normalize(lerp(lerp(cornerN_SW, cornerN_SE, u0), lerp(cornerN_NW, cornerN_NE, u0), v0));
+        const float3 pN_SE = normalize(lerp(lerp(cornerN_SW, cornerN_SE, u1), lerp(cornerN_NW, cornerN_NE, u1), v0));
+        const float3 pN_NE = normalize(lerp(lerp(cornerN_SW, cornerN_SE, u1), lerp(cornerN_NW, cornerN_NE, u1), v1));
+        const float3 pN_NW = normalize(lerp(lerp(cornerN_SW, cornerN_SE, u0), lerp(cornerN_NW, cornerN_NE, u0), v1));
+
         SurfaceRenderQuad topQuad;
         topQuad.boundsAndExtents = piece;
-        topQuad.heightsThermalMeta = float4(
-            surfaceElevationMeters,
-            surfaceElevationMeters,
-            temperatureKelvin,
-            packFaceMaterialOcclusion(materialIndex, 0u, topAo)
+        topQuad.cornerHeights = float4(pH_SW, pH_SE, pH_NE, pH_NW);
+        topQuad.cornerTemperatures = float4(pT_SW, pT_SE, pT_NE, pT_NW);
+        topQuad.normalsAndMeta = uint4(
+            packTwoNormals32(pN_SW, pN_SE),
+            packTwoNormals32(pN_NE, pN_NW),
+            asuint(cellSmoothFactor),
+            packFaceMaterialOcclusion(materialIndex, topFaceSlot, topAo)
         );
         visibleQuads[writeQuadIndex++] = topQuad;
 
+        const float4 riserTemps = float4(
+            cCenter.temperatureKelvin, cCenter.temperatureKelvin, cCenter.temperatureKelvin, cCenter.temperatureKelvin
+        );
+        const float3 smoothSkirtNormal = normalize(pN_SW + pN_SE + pN_NE + pN_NW);
+        const uint packedSkirtNormal = packTwoNormals32(smoothSkirtNormal, smoothSkirtNormal);
+        const bool smoothTerrainCell = (cellSmoothFactor >= 0.99);
         if (d.emitEast) {
+            const uint isSmoothSkirt = (smoothTerrainCell && !(seCliff || neCliff)) ? 1u : 0u;
             SurfaceRenderQuad sideQuad;
             sideQuad.boundsAndExtents = d.eastBounds;
-            sideQuad.heightsThermalMeta = float4(
-                d.eastBottom,
-                surfaceElevationMeters,
-                temperatureKelvin,
-                packFaceMaterialOcclusion(materialIndex, 1u, 0.94)
+            sideQuad.cornerHeights = float4(d.eastBottom, d.eastBottom, d.eastTopNorth, d.eastTopSouth);
+            sideQuad.cornerTemperatures = riserTemps;
+            sideQuad.normalsAndMeta = uint4(
+                isSmoothSkirt != 0u ? packedSkirtNormal : 0u,
+                isSmoothSkirt,
+                asuint(cellSmoothFactor),
+                packFaceMaterialOcclusion(materialIndex, 1u, isSmoothSkirt != 0u ? 1.0 : 0.94)
             );
             visibleQuads[writeQuadIndex++] = sideQuad;
         }
         if (d.emitWest) {
+            const uint isSmoothSkirt = (smoothTerrainCell && !(swCliff || nwCliff)) ? 1u : 0u;
             SurfaceRenderQuad sideQuad;
             sideQuad.boundsAndExtents = d.westBounds;
-            sideQuad.heightsThermalMeta = float4(
-                d.westBottom,
-                surfaceElevationMeters,
-                temperatureKelvin,
-                packFaceMaterialOcclusion(materialIndex, 2u, 0.92)
+            sideQuad.cornerHeights = float4(d.westBottom, d.westBottom, d.westTopSouth, d.westTopNorth);
+            sideQuad.cornerTemperatures = riserTemps;
+            sideQuad.normalsAndMeta = uint4(
+                isSmoothSkirt != 0u ? packedSkirtNormal : 0u,
+                isSmoothSkirt,
+                asuint(cellSmoothFactor),
+                packFaceMaterialOcclusion(materialIndex, 2u, isSmoothSkirt != 0u ? 1.0 : 0.92)
             );
             visibleQuads[writeQuadIndex++] = sideQuad;
         }
         if (d.emitNorth) {
+            const uint isSmoothSkirt = (smoothTerrainCell && !(neCliff || nwCliff)) ? 1u : 0u;
             SurfaceRenderQuad sideQuad;
             sideQuad.boundsAndExtents = d.northBounds;
-            sideQuad.heightsThermalMeta = float4(
-                d.northBottom,
-                surfaceElevationMeters,
-                temperatureKelvin,
-                packFaceMaterialOcclusion(materialIndex, 3u, 0.93)
+            sideQuad.cornerHeights = float4(d.northBottom, d.northBottom, d.northTopWest, d.northTopEast);
+            sideQuad.cornerTemperatures = riserTemps;
+            sideQuad.normalsAndMeta = uint4(
+                isSmoothSkirt != 0u ? packedSkirtNormal : 0u,
+                isSmoothSkirt,
+                asuint(cellSmoothFactor),
+                packFaceMaterialOcclusion(materialIndex, 3u, isSmoothSkirt != 0u ? 1.0 : 0.93)
             );
             visibleQuads[writeQuadIndex++] = sideQuad;
         }
         if (d.emitSouth) {
+            const uint isSmoothSkirt = (smoothTerrainCell && !(swCliff || seCliff)) ? 1u : 0u;
             SurfaceRenderQuad sideQuad;
             sideQuad.boundsAndExtents = d.southBounds;
-            sideQuad.heightsThermalMeta = float4(
-                d.southBottom,
-                surfaceElevationMeters,
-                temperatureKelvin,
-                packFaceMaterialOcclusion(materialIndex, 4u, 0.95)
+            sideQuad.cornerHeights = float4(d.southBottom, d.southBottom, d.southTopEast, d.southTopWest);
+            sideQuad.cornerTemperatures = riserTemps;
+            sideQuad.normalsAndMeta = uint4(
+                isSmoothSkirt != 0u ? packedSkirtNormal : 0u,
+                isSmoothSkirt,
+                asuint(cellSmoothFactor),
+                packFaceMaterialOcclusion(materialIndex, 4u, isSmoothSkirt != 0u ? 1.0 : 0.95)
             );
             visibleQuads[writeQuadIndex++] = sideQuad;
         }

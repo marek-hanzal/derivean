@@ -1,4 +1,4 @@
-// Cohesive desktop application loop owning fixed 1/60 s micro-stepping, orbit-only time-warp dispatch, and SDL_GPU presentation (276 lines).
+// Cohesive desktop application loop owning fixed 1/60 s micro-stepping, orbit-only time-warp dispatch, adaptive ground-to-space projection, and SDL_GPU presentation (280 lines).
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
 #include "camera/fn/CameraOperations.hpp"
 #include "device/service/GraphicsDevice.hpp"
@@ -208,11 +208,15 @@ int main(int /*argumentCount*/, char** /*argumentValues*/) {
                 }
             }
 
+            const float nearPlaneMeters =
+                (worldState.activeViewMode == engine::camera::ViewMode::SurfaceVoxels)
+                    ? std::max(0.08f, std::max(0.0f, worldState.cameraState.surfacePositionMeters.y) * 0.0005f)
+                    : 0.08f;
             const glm::mat4 projectionMatrix = engine::camera::computeReversedZProjectionMatrix(
                 worldState.cameraState.verticalFieldOfViewRadians,
                 swapchainAspect,
-                0.08f,
-                20000000.0f
+                nearPlaneMeters,
+                60000000.0f
             );
             const glm::mat4 viewMatrix =
                 engine::camera::computeCameraViewMatrix(worldState.cameraState, worldState.activeViewMode);

@@ -1,4 +1,4 @@
-// Cohesive SDL3 desktop input router for orbital/surface camera controls, continuous orbital time-warp, and time jumps (299 lines).
+// Cohesive SDL3 desktop input router for orbital/surface camera controls, macOS Shift+wheel handling, Tab-only view toggle, and orbital time-warp (316 lines).
 #include "input/fn/DesktopInputHandler.hpp"
 
 #include "camera/fn/CameraOperations.hpp"
@@ -86,7 +86,7 @@ void handleDesktopEvent(
             } else {
                 inputState.applicationRunning = false;
             }
-        } else if (keyCode == SDLK_M || keyCode == SDLK_I || keyCode == SDLK_TAB) {
+        } else if (keyCode == SDLK_TAB) {
             inputState.globeLeftMouseDragging = false;
             const engine::camera::ViewMode nextMode =
                 (worldState.activeViewMode == engine::camera::ViewMode::SurfaceVoxels)
@@ -248,12 +248,18 @@ void handleDesktopEvent(
                 65.0f
             );
         } else if (!worldState.cameraState.isWalkModeEnabled) {
-            const float speedMultiplier = (event.wheel.y > 0.0f) ? 1.35f : (1.0f / 1.35f);
-            worldState.cameraState.surfaceMoveSpeedMetersPerSecond = std::clamp(
-                worldState.cameraState.surfaceMoveSpeedMetersPerSecond * speedMultiplier,
-                2.0f,
-                25000.0f
-            );
+            // On macOS, holding Shift while scrolling turns vertical wheel.y into horizontal wheel.x.
+            const float wheelDelta =
+                (std::abs(event.wheel.y) > 1.0e-5f) ? event.wheel.y : event.wheel.x;
+            if (std::abs(wheelDelta) > 1.0e-5f) {
+                const float clampedDelta = std::clamp(wheelDelta, -4.0f, 4.0f);
+                const float speedMultiplier = std::pow(1.35f, clampedDelta);
+                worldState.cameraState.surfaceMoveSpeedMetersPerSecond = std::clamp(
+                    worldState.cameraState.surfaceMoveSpeedMetersPerSecond * speedMultiplier,
+                    2.0f,
+                    25000.0f
+                );
+            }
         }
     }
 }
@@ -268,11 +274,22 @@ void applySurfaceKeyboardMovement(
     }
     const bool* keyboardState = SDL_GetKeyboardState(nullptr);
     const bool isSprinting = keyboardState[SDL_SCANCODE_LSHIFT] || keyboardState[SDL_SCANCODE_RSHIFT];
-    const float baseSpeed = worldState.cameraState.isWalkModeEnabled
-        ? worldState.cameraState.surfaceWalkSpeedMetersPerSecond
-        : worldState.cameraState.surfaceMoveSpeedMetersPerSecond;
+    float baseSpeed = worldState.cameraState.surfaceWalkSpeedMetersPerSecond;
+    if (!worldState.cameraState.isWalkModeEnabled) {
+        // Scale Fly speed smoothly with altitude so players can cruise near ground AND soar into space seamlessly.
+        const float altitudeAboveDatum = std::max(0.0f, worldState.cameraState.surfacePositionMeters.y);
+        const float altitudeAutoSpeed = altitudeAboveDatum * 0.65f;
+        baseSpeed = std::max(worldState.cameraState.surfaceMoveSpeedMetersPerSecond, altitudeAutoSpeed);
+    }
     const float sprintMultiplier = isSprinting ? (worldState.cameraState.isWalkModeEnabled ? 5.0f : 4.0f) : 1.0f;
-    const float travelMeters = baseSpeed * sprintMultiplier * static_cast<float>(frameDeltaSeconds);
+    const float perFrameCap =
+        (!worldState.cameraState.isWalkModeEnabled && worldState.cameraState.surfacePositionMeters.y > 40000.0f)
+            ? 250000.0f
+            : 10000.0f;
+    const float travelMeters = std::min(
+        baseSpeed * sprintMultiplier * static_cast<float>(frameDeltaSeconds),
+        perFrameCap
+    );
 
     const glm::vec3 forwardDirection = engine::camera::computeSurfaceForwardDirection(worldState.cameraState);
     const glm::vec3 horizontalForward = glm::normalize(glm::vec3{forwardDirection.x, 0.0f, forwardDirection.z});

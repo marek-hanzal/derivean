@@ -53,6 +53,7 @@ private:
     mutable std::uint32_t horizonGlobeVertexCount_ = 0U;
     mutable glm::vec3 cachedHorizonCapAnchor_{0.0f, 0.0f, 0.0f};
     mutable std::uint32_t cachedHorizonPlanetCellCount_ = 0U;
+    mutable std::uint32_t cachedHorizonCapTier_ = UINT32_MAX;
     mutable glm::vec3 cachedHorizonFirstCellDirection_{0.0f, 0.0f, 0.0f};
 };
 

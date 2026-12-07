@@ -277,7 +277,7 @@ void moveSurfaceCameraAndReanchor(
         worldState.cameraState.surfacePositionMeters.y = std::clamp(
             worldState.cameraState.surfacePositionMeters.y + deltaUpMeters,
             groundElevation + 0.5f,
-            groundElevation + 50000.0f
+            groundElevation + 30000000.0f
         );
     }
 }

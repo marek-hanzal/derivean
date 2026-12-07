@@ -22,6 +22,7 @@ struct VertexOutput {
     float materialTableIndex : TEXCOORD3;
     float ambientOcclusionFactor : TEXCOORD4;
     float2 cellCoordinate : TEXCOORD5;
+    float smoothSurfaceFactor : TEXCOORD6;
 };
 
 // Planck spectral radiance B_lambda(wavelengthMeters, temperatureKelvin) exposed at 1800 K (Planck 1901).
@@ -93,11 +94,12 @@ float4 fsMain(VertexOutput input) : SV_Target {
         min(input.cellCoordinate.x, 1.0 - input.cellCoordinate.x),
         min(input.cellCoordinate.y, 1.0 - input.cellCoordinate.y)
     );
+    const float voxelEdgeFactor = lerp(0.975, 1.0, smoothstep(0.0, 0.04, borderDistance));
     const float edgeFactor = isSurfaceHorizonPass
         ? 1.0
         : (isOrbitalGlobeView
             ? lerp(0.88, 1.0, smoothstep(0.0, 0.08, borderDistance))
-            : lerp(0.965, 1.0, smoothstep(0.0, 0.04, borderDistance)));
+            : lerp(voxelEdgeFactor, 1.0, clamp(input.smoothSurfaceFactor, 0.0, 1.0)));
 
     // Universal material shading: authoritative solar reflected radiance (with subtle starlight ambient
     // on the night hemisphere) + physical Planck thermal blackbody emission (visible on both day & night sides).

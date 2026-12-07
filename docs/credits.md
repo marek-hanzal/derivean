@@ -74,6 +74,10 @@ Every physical equation, reference constant, numerical scheme, and library used 
   - **Informs:** High-dynamic-range display luminance compression in `@render/shader/world/ContinuumSurface.frag.slang`.
 - **Gribb, G., & Hartmann, K. (2001).** *Fast Extraction of Viewing Frustum Planes from the World-View-Projection Matrix.* Game Developers Conference / DirectX Technical Paper.
   - **Informs:** Reversed-Z clip-space frustum plane extraction for GPU Compute frustum culling (`SurfaceEmitVisibleQuads.comp.slang`) in `@render/src/world/service/WorldRenderer.cpp`.
+- **Losasso, F., & Hoppe, H. (2004).** *Geometry Clipmaps: Terrain Rendering Using Nested Regular Grids.* ACM Transactions on Graphics (SIGGRAPH 2004), 23(3), 769–776. https://doi.org/10.1145/1015706.1015799
+  - **Informs:** Nested regular-grid smooth terrain LOD transitions (continuous `D0` outer-boundary morphing into smooth `D1..D3` heightfield meshes with watertight boundary skirts) in `@render/shader/simulation/SurfaceEmitVisibleQuads.comp.slang`.
+- **Phong, B. T. (1975).** *Illumination for Computer Generated Pictures.* Communications of the ACM, 18(6), 311–317. https://doi.org/10.1145/360825.360839
+  - **Informs:** Per-corner interpolated topographic slope normals across continuous LOD terrain quads and adaptive Delaunay horizon triangles in `@render/shader/simulation/SurfaceEmitVisibleQuads.comp.slang`, `@render/shader/world/SurfaceColumnGpu.vert.slang`, `@render/shader/world/PlanetGlobeGpu.vert.slang`, and `@render/shader/world/ContinuumSurface.frag.slang`.
 
 ## Planetary Astronomy, Tidal Spin Evolution & Insolation
 
