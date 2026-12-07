@@ -28,6 +28,8 @@ struct AblationExperimentSummary {
     double unexecutedRemainderYears = 0.0;
     std::uint64_t executedMacroSteps = 0ULL;
     double gpuEvolutionMilliseconds = 0.0;
+    bool solarInsolationEnabled = false;
+    bool radiativeCoolingToSpaceEnabled = false;
 
     simulation::planet::FieldDistributionSummary chemicalCrustThicknessMeters;
     simulation::planet::FieldDistributionSummary lithosphereThicknessMeters;

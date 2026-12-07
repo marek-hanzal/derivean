@@ -1,4 +1,4 @@
-// Cohesive ping-pong deep-time planetary radiative + solar + 2-layer Rayleigh-Benard mantle convection + Slice 4.3 differentiation/isostasy shader (529 lines).
+// Cohesive ping-pong deep-time planetary radiative + solar + 2-layer Rayleigh-Benard mantle convection + Slice 4.3 differentiation/isostasy shader (531 lines).
 #include "simulation/PlanetMantleLayerState.slang"
 #include "simulation/InteriorThermalCommon.slang"
 #include "simulation/SolarInsolationCommon.slang"
@@ -101,7 +101,8 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
     const uint interiorFlags = uint(uniforms.interiorConvectionParameters.w + 0.5);
     const bool enableGeothermalExchange = ((interiorFlags & 1u) != 0u);
     const bool applyRadiativeCooling = (uniforms.surfaceAnchorDirection.w > 0.5);
-    if (!enableGeothermalExchange && !applyRadiativeCooling) {
+    const bool applySolarInsolation = uniforms.sunDirectionAndSolarConstant.w > 0.0;
+    if (!enableGeothermalExchange && !applyRadiativeCooling && !applySolarInsolation) {
         // With no surface thermal forcing the whole mantle is an insulated reservoir.
         applyRadiogenicMantleHeatingGpu(
             uniforms.interiorReservoirParameters.w,
@@ -139,7 +140,7 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
     const float maximumEnthalpy = fluidDepthMeters * maximumSpecificEnthalpy;
     float meanAbsorbedSolarFlux = 0.0;
 
-    if (applyRadiativeCooling) {
+    if (applyRadiativeCooling || applySolarInsolation) {
         uint liquidOpticalSlot = currentMaterialIndex;
         uint solidOpticalSlot = currentMaterialIndex;
         resolvePhaseOpticalMaterialIndices(
@@ -174,18 +175,14 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
             solidAlbedo,
             liquidThermalEmissivity,
             solidThermalEmissivity,
+            applyRadiativeCooling,
             spaceTemperature,
             uniforms.jumpDeltaSeconds,
             netDeltaTheta,
             absorbedSolarTheta,
             radiatedTheta
         );
-        meanAbsorbedSolarFlux =
-            (material.heatCapacityAndConductivity.y > 0.0 && uniforms.jumpDeltaSeconds > 0.0)
-                ? ((absorbedSolarTheta * fluidDepthMeters) / (material.heatCapacityAndConductivity.y * uniforms.jumpDeltaSeconds))
-                : 0.0;
-
-        applyDoubleSingleNetRadiativeBalance(
+        const float appliedAbsorbedSolar = applyDoubleSingleNetRadiativeBalance(
             enthalpyHigh,
             enthalpyLow,
             radiatedHigh,
@@ -195,8 +192,13 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
             minimumEnthalpy,
             maximumEnthalpy,
             fluidDepthMeters * netDeltaTheta,
-            fluidDepthMeters * absorbedSolarTheta
+            fluidDepthMeters * absorbedSolarTheta,
+            applyRadiativeCooling
         );
+        meanAbsorbedSolarFlux =
+            (material.heatCapacityAndConductivity.y > 0.0 && uniforms.jumpDeltaSeconds > 0.0)
+                ? appliedAbsorbedSolar / (material.heatCapacityAndConductivity.y * uniforms.jumpDeltaSeconds)
+                : 0.0;
     }
 
     // Slice 4.1 + 4.2b: Race-free antisymmetric 2-layer lateral diffusion on SCVT edges + Helmholtz inhibition +

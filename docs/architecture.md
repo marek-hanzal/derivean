@@ -50,6 +50,12 @@ A queued surface teleport retains the world-space ray from the click. When the a
 
 Planetary readback captures the simulation clock, completed step count, and continuum step duration with the cell and mantle data. A blocking read during planet writes on an open command buffer reads the protected pre-record slot and uses its metadata. The published Courant number uses the continuum duration for that snapshot. Initialization, reset, and thermal-only jumps publish zero because those snapshots followed no continuum step. When the diagnostics tool runs both live steps and a thermal jump, it checks continuum stability against the last live snapshot before the jump.
 
+## Radiative forcing switches
+
+`enableSolarInsolation` gates incident shortwave and `enableRadiativeCoolingToSpace` gates signed longwave exchange on the planet, local surface, and hosting interior column. The GPU applies shortwave-only heat as a linear enthalpy input with a phase-dependent albedo transition. At the configured enthalpy cap, shortwave-only absorption and thermal-rate telemetry reflect the heat accepted by the column. A/B summaries report both switches and their integrated energies.
+
+The Slice 1 budget above is the pure-background case. Including shortwave, the planetary ledger closes as $E_{\text{thermal}}(t) + E_{\text{radiated}}(t) - E_{\text{absorbed solar}}(t) = E_{\text{thermal}}(0)$ for the radiative step.
+
 ## Distant surface inspection
 
 The distant crosshair inspector interpolates the readback column depth and planet-frame column momentum with the same Delaunay weights. At the hit, it divides the tangent components of the sampled momentum by the sampled depth, using the existing 1 µm depth guard. The reported speed is the length of those east and north components, so equal and opposite column momenta cancel at their midpoint. East and north follow the geographic frame at the hit. A contact exactly on a pole uses the grid’s deterministic polar basis.

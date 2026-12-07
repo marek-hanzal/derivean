@@ -1,6 +1,6 @@
 // Cohesive physical-location persistent modified surface site lifecycle, GPU-only incremental timeline
 // evolution (including orbital macro-warp radiative cooling), bounded run-length event archiving (#137),
-// bounded LRU snapshot eviction, and 3-state domain materialization synchronization (#113, 1018 lines).
+// bounded LRU snapshot eviction, and 3-state domain materialization synchronization (#113, 1006 lines).
 #include "simulation/fn/SurfaceLocalModificationPersistence.hpp"
 
 #include "gpu/constant/GpuSurfaceDomainConstants.hpp"
@@ -231,16 +231,7 @@ void dispatchSingleTimelineEventForSite(
         committedEvent.startElapsedSeconds
     );
     const double eventStartSeconds = derivean::simulation::time::toTotalSeconds(eventStartClock);
-    if (committedEvent.isRadiativeCoolingEvent) {
-        dispatchSurfaceRadiativeCoolingPassWithClock(
-            commandBuffer,
-            resources,
-            worldState,
-            siteAnchor,
-            eventStartClock,
-            committedEvent.deltaSeconds
-        );
-    } else {
+    if (!committedEvent.isRadiativeCoolingEvent) {
         dispatchSurfacePhysicsSubsteps(
             commandBuffer,
             resources,
@@ -249,18 +240,15 @@ void dispatchSingleTimelineEventForSite(
             eventStartSeconds,
             committedEvent.deltaSeconds
         );
-        if (worldState.planetConfiguration.enableRadiativeCoolingToSpace ||
-            worldState.planetConfiguration.interiorConfiguration.enableInteriorGeothermalHeat) {
-            dispatchSurfaceRadiativeCoolingPassWithClock(
-                commandBuffer,
-                resources,
-                worldState,
-                siteAnchor,
-                eventStartClock,
-                committedEvent.deltaSeconds
-            );
-        }
     }
+    dispatchSurfaceRadiativeCoolingPassWithClock(
+        commandBuffer,
+        resources,
+        worldState,
+        siteAnchor,
+        eventStartClock,
+        committedEvent.deltaSeconds
+    );
 }
 
 bool ensurePersistentSiteEvolvedToEventOnGpu(

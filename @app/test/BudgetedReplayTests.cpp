@@ -1,4 +1,4 @@
-// Cohesive GPU contract test suite for #74/#111/#112/#130/#137 frame-budgeted replay, async departing-region capture, transactional Path A-D & live-shift rollback, authoritative GPU origin foot height parity, crosshair separation, deferred reset grounding, and bounded event ledger verification (3800 lines).
+// Cohesive GPU contract test suite for #74/#111/#112/#130/#137 frame-budgeted replay, async departing-region capture, transactional Path A-D & live-shift rollback, authoritative GPU origin foot height parity, crosshair separation, deferred reset grounding, and bounded event ledger verification (3801 lines).
 #include "GpuContractTestHelpers.hpp"
 #include "GpuContractTests.hpp"
 
@@ -15,6 +15,7 @@
 #include "simulation/fn/GpuResourceFactory.hpp"
 #include "simulation/fn/GpuTransferOperations.hpp"
 #include "simulation/fn/SurfaceComputeDispatch.hpp"
+#include "simulation/fn/SurfaceRadiativeCoolingDispatch.hpp"
 #include "simulation/fn/SurfaceRegionPersistence.hpp"
 #include "simulation/fn/SurfaceRegionReplay.hpp"
 #include "voxel/fn/SurfaceAnchorFunctions.hpp"
@@ -634,7 +635,7 @@ bool verifyBudgetedReplayFrameTime74(const render::device::GraphicsDevice& graph
                 const double dt = engine::world::consumeFrameSimulationDeltaSeconds(w, 0.016);
                 SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
                 render::simulation::dispatchSurfacePhysicsSubsteps(cmd, res, w, w.surfaceAnchor, 0.0, dt);
-                render::simulation::dispatchSurfaceRadiativeCoolingPass(cmd, res, w, w.surfaceAnchor, 0.0, dt);
+                render::simulation::dispatchSurfaceRadiativeCoolingPassWithClock(cmd, res, w, w.surfaceAnchor, {}, dt);
                 SDL_GPUFence* fence = SDL_SubmitGPUCommandBufferAndAcquireFence(cmd);
                 if (fence != nullptr) {
                     SDL_WaitForGPUFences(graphicsDevice.deviceHandle(), true, &fence, 1U);

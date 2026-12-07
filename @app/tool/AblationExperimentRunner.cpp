@@ -1,4 +1,4 @@
-// Cohesive headless GPU geological A/B ablation experiment harness: toggle parsing, same-seed GPU evolution, canonical remainder drain (#144), duration/conservation gates, quantile/histogram reporting, and delta comparison (451 lines).
+// Cohesive headless GPU geological A/B ablation experiment harness: toggle parsing, same-seed GPU evolution, canonical remainder drain (#144), duration/conservation gates, quantile/histogram reporting, and delta comparison (460 lines).
 #include "AblationExperimentRunner.hpp"
 
 #include "planet/fn/ComputeElevationHistogram.hpp"
@@ -284,6 +284,8 @@ bool runSingleGeologicalExperimentArm(
     outputSummary.unexecutedRemainderYears = unexecutedRemainderSeconds / kSecondsPerJulianYear;
     outputSummary.executedMacroSteps = executedMacroSteps;
     outputSummary.gpuEvolutionMilliseconds = evolutionMilliseconds;
+    outputSummary.solarInsolationEnabled = worldState.planetConfiguration.astronomyConfiguration.enableSolarInsolation;
+    outputSummary.radiativeCoolingToSpaceEnabled = worldState.planetConfiguration.enableRadiativeCoolingToSpace;
     outputSummary.chemicalCrustThicknessMeters = simulation::planet::computeAreaWeightedFieldSummary(
         currentState.chemicalCrustThicknessMeters, cellAreasSpan
     );
@@ -321,6 +323,13 @@ void printAblationExperimentSummary(const AblationExperimentSummary& summary) {
         summary.unexecutedRemainderYears,
         static_cast<unsigned long long>(summary.executedMacroSteps),
         summary.gpuEvolutionMilliseconds
+    );
+    std::printf(
+        "  Shortwave absorption %s (%+.6e J), longwave exchange %s (%+.6e J)\n",
+        summary.solarInsolationEnabled ? "enabled" : "disabled",
+        diagnostics.totalAbsorbedSolarEnergyJoules,
+        summary.radiativeCoolingToSpaceEnabled ? "enabled" : "disabled",
+        diagnostics.totalRadiatedEnergyJoules
     );
     printFieldDistributionRow("ChemicalCrust [m]", summary.chemicalCrustThicknessMeters);
     printFieldDistributionRow("Lithosphere [m]", summary.lithosphereThicknessMeters);

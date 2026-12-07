@@ -1,5 +1,5 @@
 #pragma once
-// Cohesive GPU continuous phase-aware evolving-declination solar arc (Berger 1978; NOAA; Abramowitz & Stegun 1964), small-angle sinc accuracy (#128), unified 3-regime cancellation-free radiative balance (#109, #133), phase-coupled albedo/emissivity balance (Budyko 1969; #118), and 48-bit budget helpers (1042 lines).
+// Cohesive GPU continuous phase-aware evolving-declination solar arc (Berger 1978; NOAA; Abramowitz & Stegun 1964), small-angle sinc accuracy (#128), unified 3-regime cancellation-free radiative balance (#109, #133), phase-coupled albedo/emissivity balance (Budyko 1969; #118), and 48-bit budget helpers (1071 lines).
 #include "simulation/PhaseEquilibriumCommon.slang"
 
 static const float kPi = 3.14159265358979323846;
@@ -532,8 +532,7 @@ void computeNetRadiativeBalanceEnthalpyGpu(
     absorbedSolarEnthalpyOut = 0.0;
     radiatedEnthalpyOut = 0.0;
     const float inverseVolumetricHeatCapacity = thermodynamicMaterial.heatCapacityAndConductivity.y;
-    if (deltaSeconds <= 0.0 || thermalEmissivity <= 0.0 ||
-        inverseVolumetricHeatCapacity <= 0.0 || thermalLayerDepthMeters <= 0.0) {
+    if (deltaSeconds <= 0.0 || inverseVolumetricHeatCapacity <= 0.0 || thermalLayerDepthMeters <= 0.0) {
         return;
     }
 
@@ -541,6 +540,12 @@ void computeNetRadiativeBalanceEnthalpyGpu(
     const float solarFluxWattsPerSquareMeter = max(0.0, absorbedSolarFluxWattsPerSquareMeter);
     const float absorbedSolarEnthalpy =
         (solarFluxWattsPerSquareMeter * inverseVolumetricHeatCapacity / thermalLayerDepthMeters) * deltaSeconds;
+    if (thermalEmissivity <= 0.0) {
+        // With only shortwave forcing, specific enthalpy grows linearly even across a phase plateau.
+        netDeltaEnthalpyOut = absorbedSolarEnthalpy;
+        absorbedSolarEnthalpyOut = absorbedSolarEnthalpy;
+        return;
+    }
     const float equilibriumTemperatureKelvin = computeRadiativeEquilibriumTemperatureKelvinGpu(
         clampedSpaceTemperatureKelvin,
         solarFluxWattsPerSquareMeter,
@@ -809,6 +814,7 @@ void computePhaseCoupledRadiativeBalanceGpu(
     float solidSurfaceAlbedo,
     float liquidThermalEmissivity,
     float solidThermalEmissivity,
+    bool applyLongwaveExchange,
     float spaceTemperatureKelvin,
     float deltaSeconds,
     out float netDeltaThetaOut,
@@ -837,12 +843,15 @@ void computePhaseCoupledRadiativeBalanceGpu(
     const float startAlbedo = hasPhaseTransition
         ? (startsLocked ? solidSurfaceAlbedo : liquidSurfaceAlbedo)
         : computeSurfaceSolarAlbedoGpu(thermoMaterial);
-    const float startEmissivity = hasPhaseTransition
-        ? (startsLocked ? solidThermalEmissivity : liquidThermalEmissivity)
-        : thermoMaterial.opticalSurfaceAndEmission.w;
+    const float startEmissivity = applyLongwaveExchange
+        ? (hasPhaseTransition
+               ? (startsLocked ? solidThermalEmissivity : liquidThermalEmissivity)
+               : thermoMaterial.opticalSurfaceAndEmission.w)
+        : 0.0;
     const float flux1 = clamp(1.0 - startAlbedo, 0.0, 1.0) * incidentFlux;
     const bool hasAlbedoTransition = (incidentFlux > 0.0) && (abs(liquidSurfaceAlbedo - solidSurfaceAlbedo) > 1.0e-5);
-    const bool hasEmissivityTransition = abs(liquidThermalEmissivity - solidThermalEmissivity) > 1.0e-5;
+    const bool hasEmissivityTransition =
+        applyLongwaveExchange && abs(liquidThermalEmissivity - solidThermalEmissivity) > 1.0e-5;
 
     float segmentInitialEnthalpy = initialTheta;
     float segmentThermalEmissivity = startEmissivity;
@@ -852,7 +861,7 @@ void computePhaseCoupledRadiativeBalanceGpu(
     float prefixAbsorbedSolarEnthalpy = 0.0;
     bool runSegmentBalance = true;
 
-    if (deltaSeconds > 0.0 && startEmissivity > 0.0 && invVolHeatCap > 0.0 && thermalLayerDepthMeters > 0.0 &&
+    if (deltaSeconds > 0.0 && invVolHeatCap > 0.0 && thermalLayerDepthMeters > 0.0 &&
         hasPhaseTransition && (hasAlbedoTransition || hasEmissivityTransition)) {
         const float clampedSpaceTemperatureKelvin = max(spaceTemperatureKelvin, 0.0);
         const float baseRate =
@@ -866,7 +875,12 @@ void computePhaseCoupledRadiativeBalanceGpu(
         const float theta0 = max(initialTheta, 0.0);
 
         float timeToLockup = 1.0e38;
-        if (!startsLocked && theta0 > enthalpyLockup) {
+        if (startEmissivity <= 0.0) {
+            if (startsLocked && flux1 > 0.0) {
+                const float absorbedEnthalpyRate = flux1 * invVolHeatCap / thermalLayerDepthMeters;
+                timeToLockup = (enthalpyLockup - theta0) / absorbedEnthalpyRate;
+            }
+        } else if (!startsLocked && theta0 > enthalpyLockup) {
             if (meltingInterval <= 1.0e-4) {
                 const float netOut =
                     computeOutgoingRadiativeFluxWattsPerSquareMeter(
@@ -960,7 +974,9 @@ void computePhaseCoupledRadiativeBalanceGpu(
             const float delta1 = enthalpyLockup - initialTheta;
             const float remainingSeconds = deltaSeconds - clampedCross;
             const float switchedAlbedo = startsLocked ? liquidSurfaceAlbedo : solidSurfaceAlbedo;
-            const float switchedEmissivity = startsLocked ? liquidThermalEmissivity : solidThermalEmissivity;
+            const float switchedEmissivity = applyLongwaveExchange
+                ? (startsLocked ? liquidThermalEmissivity : solidThermalEmissivity)
+                : 0.0;
             const float flux2 = clamp(1.0 - switchedAlbedo, 0.0, 1.0) * incidentFlux;
             const float lockupOutFlux = computeOutgoingRadiativeFluxWattsPerSquareMeter(
                 switchedEmissivity, lockupTemperature, clampedSpaceTemperatureKelvin
@@ -1012,7 +1028,8 @@ void computePhaseCoupledRadiativeBalanceGpu(
 // Applies exact symmetric 48-bit double-single updates to H, R, and S:
 //   (H_hi, H_lo) += appliedNetDeltaH,  (S_hi, S_lo) += appliedSolarH,  (R_hi, R_lo) += appliedRadiatedH
 // preserving H + R - S == H_0 to full 48-bit precision across 60 Hz steps and +10y jumps.
-void applyDoubleSingleNetRadiativeBalance(
+// Returns the shortwave heat credited to the column, in depth-temperature units.
+float applyDoubleSingleNetRadiativeBalance(
     inout float enthalpyHigh,
     inout float enthalpyLow,
     inout float radiatedHigh,
@@ -1022,11 +1039,22 @@ void applyDoubleSingleNetRadiativeBalance(
     float minimumEnthalpy,
     float maximumEnthalpy,
     float requestedNetDeltaEnthalpy,
-    float absorbedSolarEnthalpy
+    float absorbedSolarEnthalpy,
+    bool applyLongwaveExchange
 ) {
     const float maxDropAvailable = max(0.0, (enthalpyHigh - minimumEnthalpy) + enthalpyLow);
     const float maxGainAvailable = max(0.0, (maximumEnthalpy - enthalpyHigh) - enthalpyLow);
     const float appliedNetDelta = clamp(requestedNetDeltaEnthalpy, -maxDropAvailable, maxGainAvailable);
+
+    if (!applyLongwaveExchange) {
+        // Only heat accepted by the column counts as absorption at the configured enthalpy cap.
+        // There is no longwave exchange to book the difference against.
+        if (appliedNetDelta != 0.0) {
+            addDoubleSingleFastMathSafe(enthalpyHigh, enthalpyLow, appliedNetDelta);
+            addDoubleSingleFastMathSafe(solarHigh, solarLow, appliedNetDelta);
+        }
+        return appliedNetDelta;
+    }
 
     // Accumulate solar and negative net enthalpy delta directly in 48-bit double-single so
     // H + R - S == H_0 holds to full 48-bit precision even over 1 kyr - 1 Myr steps where
@@ -1039,4 +1067,5 @@ void applyDoubleSingleNetRadiativeBalance(
         addDoubleSingleFastMathSafe(solarHigh, solarLow, absorbedSolarEnthalpy);
         addDoubleSingleFastMathSafe(radiatedHigh, radiatedLow, absorbedSolarEnthalpy);
     }
+    return absorbedSolarEnthalpy;
 }
