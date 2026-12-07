@@ -1,4 +1,4 @@
-// Player movement controller (1141 lines). Walking, swimming, flying and teleporting share the
+// Player movement controller (1143 lines). Walking, swimming, flying and teleporting share the
 // surface probe, locomotion state and anchor-relative camera position.
 #include "player/fn/StepPlayerLocomotion.hpp"
 
@@ -759,7 +759,9 @@ void stepPlayerLocomotion(
     // Walk & Swim Mode: authoritative gravity, continuous density-coupled Archimedes buoyancy + 3D swimming/diving
     // in mobile liquids, Space jumping, 0.28 m step-up & floor-stick, and swept 32x32 capsule collision (#110, #127).
     const float gravity = static_cast<float>(worldState.planetConfiguration.surfaceGravityMetersPerSecondSquared);
-    const bool onMobileLiquid = (probe.footSolidFraction < 0.60f);
+    const bool onMobileLiquid = probe.patchValidFlag >= 0.5f
+        ? (probe.footMobileFluidDepthMeters > 0.0f)
+        : (probe.footSolidFraction < 0.60f);
     const CapsuleHeightSample startSolid = sampleCapsuleSolidPatch(
         probe, startEast, startNorth, kPlayerCapsuleRadiusMeters, feetY + kPlayerStepUpHeightMeters
     );

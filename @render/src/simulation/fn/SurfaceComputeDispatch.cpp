@@ -1,4 +1,4 @@
-// Cohesive GPU surface compute pass dispatchers: domain initialization, substepped physics, two-way coupling, reflux, atomic scratch-ledger shift, cooling/geothermal, origin foot sync, and probe (1298 lines).
+// Cohesive GPU surface compute pass dispatchers: domain initialization, substepped physics, two-way coupling, reflux, atomic scratch-ledger shift, cooling/geothermal, origin foot sync, and probe (1300 lines).
 #include "simulation/fn/SurfaceComputeDispatch.hpp"
 
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
@@ -1006,6 +1006,7 @@ bool publishAuthoritativeGpuOriginFootProbe(
         resources.surfaceProbePipeline == nullptr ||
         resources.probeOutputBuffer == nullptr ||
         resources.probeDownloadBuffers[probeSlot] == nullptr ||
+        resources.materialTableBuffer == nullptr ||
         resources.surfaceCellStateBuffers[resources.activeSurfaceBufferIndex] == nullptr ||
         resources.planetCellStateBuffers[resources.activePlanetBufferIndex] == nullptr ||
         resources.probeHorizonSeamPatchBuffer == nullptr) {
@@ -1234,12 +1235,13 @@ void dispatchSurfaceRaymarchProbe(
     SDL_GPUStorageBufferReadWriteBinding probeBinding{resources.probeOutputBuffer, true};
     SDL_GPUComputePass* probePass = SDL_BeginGPUComputePass(commandBuffer, nullptr, 0U, &probeBinding, 1U);
     SDL_BindGPUComputePipeline(probePass, resources.surfaceProbePipeline);
-    SDL_GPUBuffer* inputBuffers[3] = {
+    SDL_GPUBuffer* inputBuffers[4] = {
         resources.surfaceCellStateBuffers[resources.activeSurfaceBufferIndex],
         resources.probeHorizonSeamPatchBuffer,
         resources.planetCellStateBuffers[resources.activePlanetBufferIndex],
+        resources.materialTableBuffer,
     };
-    SDL_BindGPUComputeStorageBuffers(probePass, 0U, inputBuffers, 3U);
+    SDL_BindGPUComputeStorageBuffers(probePass, 0U, inputBuffers, 4U);
 
     float seamCountBits = 0.0f;
     std::memcpy(&seamCountBits, &resources.probeHorizonSeamTriangleCount, sizeof(seamCountBits));

@@ -110,6 +110,7 @@ bool verifyInteriorThermalEngineAndCrustGrowth93(
 bool verifyPlayerLocomotionAndCollision110(
     const render::device::GraphicsDevice& graphicsDevice
 );
+bool verifyPlayerSupportBySurfaceMaterial(const render::device::GraphicsDevice& graphicsDevice);
 
 // Verifies Kasten-Young directional solar + 3-lobe hemisphere + ground-bounce lighting,
 // 4-cascade CSM cast shadows, warm-sun vs cool-blue shadow separation, and AgX tone mapping.
