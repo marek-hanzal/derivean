@@ -1,4 +1,4 @@
-// Cohesive LRU cache with warm in-place slot reuse, frame-budgeted async departing-region capture, orbital macro-epoch invalidation, epoch-deduplicated vertex snapshot compaction, and transactional GPU-initialized landing transitions (1234 lines).
+// Cohesive LRU cache with warm in-place slot reuse, frame-budgeted async departing-region capture, orbital macro-epoch invalidation, epoch-deduplicated vertex snapshot compaction, and transactional GPU-initialized landing transitions (1264 lines).
 #include "simulation/fn/SurfaceRegionPersistence.hpp"
 
 #include "gpu/fn/BuildGpuInitialBuffers.hpp"
@@ -125,15 +125,23 @@ void abortPendingAsyncSurfaceCacheCapture(
         return;
     }
     releasePendingAsyncCaptureFence(resources.gpuDevice, capture);
-    if (capture.copiedCellCount == 0U && capture.targetCacheSlotIndex < persistence.surfaceRegionCache.size()) {
-        if (capture.isAppendedSlot &&
-            capture.targetCacheSlotIndex + 1U == persistence.surfaceRegionCache.size()) {
-            persistence.surfaceRegionCache.pop_back();
+    if (capture.targetCacheSlotIndex < persistence.surfaceRegionCache.size()) {
+        CachedSurfaceRegion& targetSlot = persistence.surfaceRegionCache[capture.targetCacheSlotIndex];
+        if (capture.copiedCellCount == 0U) {
+            if (capture.isAppendedSlot &&
+                capture.targetCacheSlotIndex + 1U == persistence.surfaceRegionCache.size()) {
+                persistence.surfaceRegionCache.pop_back();
+            } else {
+                targetSlot.isAsyncCaptureInProgress = false;
+            }
         } else {
-            persistence.surfaceRegionCache[capture.targetCacheSlotIndex].isAsyncCaptureInProgress = false;
+            // Partial overwrite already modified targetSlot.surfaceCellStates: keep the warm 64 MiB allocation
+            // for future reuse, but permanently invalidate its snapshot metadata so findCached never returns a
+            // half-overwritten hybrid region (#111 P2).
+            targetSlot.hasValidSnapshot = false;
+            targetSlot.isAsyncCaptureInProgress = false;
+            targetSlot.lastUsedSequenceNumber = 0ULL;
         }
-    } else if (capture.targetCacheSlotIndex < persistence.surfaceRegionCache.size()) {
-        persistence.surfaceRegionCache[capture.targetCacheSlotIndex].isAsyncCaptureInProgress = false;
     }
     capture = PendingAsyncSurfaceCacheCapture{};
 }
@@ -157,13 +165,15 @@ bool beginAsyncDepartingRegionCacheCapture(
         return false;
     }
 
-    // Reuse either the departing region's existing slot or the oldest evictable slot IN PLACE so
-    // cache evictions never VirtualAlloc/VirtualFree 64 MiB vectors on the transition frame (#111).
+    // Reuse (1) the departing region's existing valid slot, (2) any previously invalidated warm slot,
+    // or (3) the oldest evictable valid slot IN PLACE so cache evictions never VirtualAlloc/VirtualFree
+    // 64 MiB vectors on the transition frame (#111).
     std::size_t targetSlotIndex = persistence.surfaceRegionCache.size();
     bool isAppendedSlot = false;
     for (std::size_t slotIndex = 0U; slotIndex < persistence.surfaceRegionCache.size(); ++slotIndex) {
         const CachedSurfaceRegion& entry = persistence.surfaceRegionCache[slotIndex];
-        if (!entry.isAsyncCaptureInProgress &&
+        if (entry.hasValidSnapshot &&
+            !entry.isAsyncCaptureInProgress &&
             computeGreatCircleDistanceMeters(
                 entry.surfaceAnchor.anchorDirection,
                 departingAnchor.anchorDirection,
@@ -175,8 +185,19 @@ bool beginAsyncDepartingRegionCacheCapture(
     }
 
     if (targetSlotIndex == persistence.surfaceRegionCache.size()) {
+        for (std::size_t slotIndex = 0U; slotIndex < persistence.surfaceRegionCache.size(); ++slotIndex) {
+            const CachedSurfaceRegion& entry = persistence.surfaceRegionCache[slotIndex];
+            if (!entry.hasValidSnapshot && !entry.isAsyncCaptureInProgress) {
+                targetSlotIndex = slotIndex;
+                break;
+            }
+        }
+    }
+
+    if (targetSlotIndex == persistence.surfaceRegionCache.size()) {
         if (persistence.surfaceRegionCache.size() < kMaximumCachedSurfaceRegions) {
             persistence.surfaceRegionCache.emplace_back();
+            persistence.surfaceRegionCache.back().hasValidSnapshot = false;
             targetSlotIndex = persistence.surfaceRegionCache.size() - 1U;
             isAppendedSlot = true;
         } else {
@@ -184,6 +205,7 @@ bool beginAsyncDepartingRegionCacheCapture(
             for (std::size_t slotIndex = 0U; slotIndex < persistence.surfaceRegionCache.size(); ++slotIndex) {
                 const CachedSurfaceRegion& entry = persistence.surfaceRegionCache[slotIndex];
                 const bool isProtectedTarget =
+                    entry.hasValidSnapshot &&
                     !entry.isAsyncCaptureInProgress &&
                     computeGreatCircleDistanceMeters(
                         entry.surfaceAnchor.anchorDirection,
@@ -203,6 +225,7 @@ bool beginAsyncDepartingRegionCacheCapture(
                 targetSlotIndex = oldestEvictableIndex;
             } else {
                 persistence.surfaceRegionCache.emplace_back();
+                persistence.surfaceRegionCache.back().hasValidSnapshot = false;
                 targetSlotIndex = persistence.surfaceRegionCache.size() - 1U;
                 isAppendedSlot = true;
             }
@@ -215,6 +238,7 @@ bool beginAsyncDepartingRegionCacheCapture(
         false,
         false,
         isAppendedSlot,
+        false,
         downloadFence,
         targetSlotIndex,
         0U,
@@ -471,6 +495,11 @@ void advancePendingAsyncSurfaceCacheCapture(
     if (!capture.isActive) {
         return;
     }
+    // Enforce a single 8 MiB harvest slice per desktop frame even when both pollCompletedReadbacks(false)
+    // and preparePendingSurfaceTransition() execute in the same frame (#111 P3).
+    if (!waitForCompletion && capture.harvestedSliceThisFrame) {
+        return;
+    }
     if (resources.gpuDevice == nullptr ||
         resources.surfaceDownloadBuffer == nullptr ||
         resources.ledgerDownloadBuffer == nullptr ||
@@ -533,6 +562,10 @@ void advancePendingAsyncSurfaceCacheCapture(
             abortPendingAsyncSurfaceCacheCapture(resources, persistence);
             return;
         }
+        // Invalidate any prior snapshot in targetSlot BEFORE mutating its first cell so a subsequent slice
+        // failure can never expose a partially overwritten old region (#111 P2).
+        targetSlot.hasValidSnapshot = false;
+        targetSlot.lastUsedSequenceNumber = 0ULL;
         const auto* sourceCells =
             static_cast<const engine::gpu::GpuSurfaceCellState*>(mappedSurface) + capture.copiedCellCount;
         if (targetSlot.surfaceCellStates.size() == capture.copiedCellCount) {
@@ -558,6 +591,9 @@ void advancePendingAsyncSurfaceCacheCapture(
         }
         SDL_UnmapGPUTransferBuffer(resources.gpuDevice, resources.surfaceDownloadBuffer);
         capture.copiedCellCount = targetEndCellCount;
+        if (!waitForCompletion) {
+            capture.harvestedSliceThisFrame = true;
+        }
     }
 
     if (capture.copiedCellCount >= totalCellCount) {
@@ -569,6 +605,7 @@ void advancePendingAsyncSurfaceCacheCapture(
         targetSlot.domainShiftRemainderNorthMeters = capture.domainShiftRemainderNorthMeters;
         targetSlot.boundaryLedger = capture.harvestedBoundaryLedger;
         targetSlot.interiorColumn = capture.harvestedInteriorColumn;
+        targetSlot.hasValidSnapshot = true;
         targetSlot.isAsyncCaptureInProgress = false;
 
         releasePendingAsyncCaptureFence(resources.gpuDevice, capture);
@@ -580,15 +617,7 @@ void discardPendingAsyncSurfaceCacheCapture(
     const GpuSimulationResources& resources,
     SurfaceRegionPersistenceState& persistence
 ) noexcept {
-    auto& capture = persistence.pendingAsyncCacheCapture;
-    if (!capture.isActive) {
-        return;
-    }
-    releasePendingAsyncCaptureFence(resources.gpuDevice, capture);
-    if (capture.targetCacheSlotIndex < persistence.surfaceRegionCache.size()) {
-        persistence.surfaceRegionCache[capture.targetCacheSlotIndex].isAsyncCaptureInProgress = false;
-    }
-    capture = PendingAsyncSurfaceCacheCapture{};
+    abortPendingAsyncSurfaceCacheCapture(resources, persistence);
 }
 
 void resetSurfaceRegionPersistence(
@@ -764,7 +793,8 @@ void preparePendingSurfaceTransition(
             persistence.surfaceRegionCache.begin(),
             persistence.surfaceRegionCache.end(),
             [&](const CachedSurfaceRegion& entry) {
-                return !entry.isAsyncCaptureInProgress &&
+                return entry.hasValidSnapshot &&
+                       !entry.isAsyncCaptureInProgress &&
                        computeGreatCircleDistanceMeters(
                            entry.surfaceAnchor.anchorDirection,
                            anchor.anchorDirection,

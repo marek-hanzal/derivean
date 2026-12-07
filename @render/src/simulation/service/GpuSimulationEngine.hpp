@@ -92,6 +92,11 @@ public:
     bool isAsyncSurfaceCacheCaptureInProgress() const noexcept {
         return persistence_.pendingAsyncCacheCapture.isActive;
     }
+    std::size_t pendingAsyncSurfaceCacheCopiedBytes() const noexcept {
+        return persistence_.pendingAsyncCacheCapture.isActive
+            ? (persistence_.pendingAsyncCacheCapture.copiedCellCount * sizeof(engine::gpu::GpuSurfaceCellState))
+            : 0U;
+    }
     std::uint32_t replayStepBudgetPerFrame() const noexcept { return persistence_.replayStepBudgetPerFrame; }
     void setReplayStepBudgetPerFrame(std::uint32_t stepBudget) noexcept {
         persistence_.replayStepBudgetPerFrame = (stepBudget > 0U) ? stepBudget : 1U;

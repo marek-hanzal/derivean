@@ -21,6 +21,7 @@ struct PendingAsyncSurfaceCacheCapture {
     bool isDownloadSignaled = false;
     bool hasHarvestedLedgerAndInterior = false;
     bool isAppendedSlot = false;
+    bool harvestedSliceThisFrame = false;
     SDL_GPUFence* downloadFence = nullptr;
     std::size_t targetCacheSlotIndex = 0U;
     std::size_t copiedCellCount = 0U;

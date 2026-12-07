@@ -22,6 +22,7 @@ struct CachedSurfaceRegion {
     std::array<SurfaceDomainLedgerEntry, engine::gpu::gpuSurfaceDomainCount> boundaryLedger{};
     SurfaceAnchorInteriorColumn interiorColumn{};
     std::vector<engine::gpu::GpuSurfaceCellState> surfaceCellStates;
+    bool hasValidSnapshot = true;
     bool isAsyncCaptureInProgress = false;
 };
 

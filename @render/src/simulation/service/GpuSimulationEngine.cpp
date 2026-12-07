@@ -1,4 +1,4 @@
-// Cohesive RAII facade coordinating GPU planet/surface steps, canonical macro-step jumps, rate-independent orbital time-warp, 4-slot probe ring, D3-gated epoch-synced readbacks, and completion-gated fence retirement (1118 lines).
+// Cohesive RAII facade coordinating GPU planet/surface steps, canonical macro-step jumps, rate-independent orbital time-warp, 4-slot probe ring, D3-gated epoch-synced readbacks, and completion-gated fence retirement (1119 lines).
 #include "simulation/service/GpuSimulationEngine.hpp"
 
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
@@ -997,6 +997,7 @@ void GpuSimulationEngine::trackSubmittedFence(
     engine::world::SimulationWorldState* worldState
 ) noexcept {
     resources_.activeRecordingCommandBuffer = nullptr;
+    persistence_.pendingAsyncCacheCapture.harvestedSliceThisFrame = false;
     if (submittedFence == nullptr) {
         resources_.lastDispatchedIncludedProbe = false;
         resources_.lastDispatchedIncludedPlanetSnapshot = false;
