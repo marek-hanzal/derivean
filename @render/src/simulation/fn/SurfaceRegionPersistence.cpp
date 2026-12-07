@@ -527,8 +527,16 @@ void preparePendingSurfaceTransition(
         (d0CenterCell.fluidDepthMeters - engine::gpu::gpuSurfaceDomainReferenceDepthMeters[0]);
     resources.latestProbeResult = engine::gpu::GpuSurfaceProbeResult{};
     resources.latestProbeResult.playerFootSurfaceHeightMeters = actualCenterSurfaceHeight;
+    resources.latestProbeResult.footEastSurfaceHeightMeters = actualCenterSurfaceHeight;
+    resources.latestProbeResult.footWestSurfaceHeightMeters = actualCenterSurfaceHeight;
+    resources.latestProbeResult.footNorthSurfaceHeightMeters = actualCenterSurfaceHeight;
+    resources.latestProbeResult.footSouthSurfaceHeightMeters = actualCenterSurfaceHeight;
+    resources.latestProbeResult.footSolidFraction = d0CenterCell.solidFraction;
+    worldState.latestSurfaceProbeResult = resources.latestProbeResult;
     worldState.cameraState.surfacePositionMeters.y =
         actualCenterSurfaceHeight + worldState.cameraState.eyeHeightAboveSurfaceMeters;
+    worldState.playerLocomotion.verticalVelocityMetersPerSecond = 0.0f;
+    worldState.playerLocomotion.isGrounded = true;
     worldState.activeViewMode = engine::camera::ViewMode::SurfaceVoxels;
 }
 

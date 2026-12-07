@@ -126,6 +126,8 @@ void landAtPlanetDirection(
             worldState.cameraState.eyeHeightAboveSurfaceMeters,
         0.0f,
     };
+    worldState.playerLocomotion.verticalVelocityMetersPerSecond = 0.0f;
+    worldState.playerLocomotion.isGrounded = true;
 
     // Case 1: Re-landing at the same committed spot preserves live evolved GPU surface state untouched
     // ONLY if the active GPU surface buffer matches the current orbital macro epoch (#87).
@@ -345,12 +347,6 @@ FrameDiagnosticReport buildFrameDiagnosticReport(
     double frameRateFramesPerSecond
 ) noexcept {
     worldState.latestSurfaceProbeResult = probeResult;
-
-    if (worldState.activeViewMode == camera::ViewMode::SurfaceVoxels && worldState.cameraState.isWalkModeEnabled) {
-        const float targetEyeY =
-            probeResult.playerFootSurfaceHeightMeters + worldState.cameraState.eyeHeightAboveSurfaceMeters;
-        worldState.cameraState.surfacePositionMeters.y = targetEyeY;
-    }
 
     FrameDiagnosticReport report{};
     report.activeViewMode = worldState.activeViewMode;

@@ -103,8 +103,16 @@ void applyPendingGpuResetsOnCommandBuffer(
             (d0CenterReset.fluidDepthMeters - engine::gpu::gpuSurfaceDomainReferenceDepthMeters[0]);
         resources.latestProbeResult = engine::gpu::GpuSurfaceProbeResult{};
         resources.latestProbeResult.playerFootSurfaceHeightMeters = actualResetFootHeight;
+        resources.latestProbeResult.footEastSurfaceHeightMeters = actualResetFootHeight;
+        resources.latestProbeResult.footWestSurfaceHeightMeters = actualResetFootHeight;
+        resources.latestProbeResult.footNorthSurfaceHeightMeters = actualResetFootHeight;
+        resources.latestProbeResult.footSouthSurfaceHeightMeters = actualResetFootHeight;
+        resources.latestProbeResult.footSolidFraction = d0CenterReset.solidFraction;
+        worldState.latestSurfaceProbeResult = resources.latestProbeResult;
         worldState.cameraState.surfacePositionMeters.y =
             actualResetFootHeight + worldState.cameraState.eyeHeightAboveSurfaceMeters;
+        worldState.playerLocomotion.verticalVelocityMetersPerSecond = 0.0f;
+        worldState.playerLocomotion.isGrounded = true;
         resetSurfaceRegionPersistence(persistence, worldState, false);
         worldState.requiresGpuSurfaceReset = false;
     }
@@ -141,9 +149,14 @@ bool GpuSimulationEngine::initialize(
         worldState.planetGrid, worldState.planetConfiguration, worldState.currentPlanetState,
         worldState.surfaceAnchor.anchorDirection
     );
+    const float initFootH = static_cast<float>(initAnchorSample.surfaceElevationOffsetMeters);
     resources_.latestProbeResult = engine::gpu::GpuSurfaceProbeResult{};
-    resources_.latestProbeResult.playerFootSurfaceHeightMeters =
-        static_cast<float>(initAnchorSample.surfaceElevationOffsetMeters);
+    resources_.latestProbeResult.playerFootSurfaceHeightMeters = initFootH;
+    resources_.latestProbeResult.footEastSurfaceHeightMeters = initFootH;
+    resources_.latestProbeResult.footWestSurfaceHeightMeters = initFootH;
+    resources_.latestProbeResult.footNorthSurfaceHeightMeters = initFootH;
+    resources_.latestProbeResult.footSouthSurfaceHeightMeters = initFootH;
+    worldState.latestSurfaceProbeResult = resources_.latestProbeResult;
     resetSurfaceRegionPersistence(persistence_, worldState, true);
     return true;
 }

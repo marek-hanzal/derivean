@@ -122,7 +122,7 @@ int main(int /*argumentCount*/, char** /*argumentValues*/) {
         }
 
         gpuSimulationEngine.pollCompletedReadbacks(worldState, false);
-        application::input::applySurfaceKeyboardMovement(mainWindow, worldState, frameDeltaSeconds);
+        application::input::applySurfaceKeyboardMovement(mainWindow, worldState, inputState, frameDeltaSeconds);
 
         const auto dispatchStartTime = std::chrono::steady_clock::now();
         const engine::camera::ViewMode viewModeBeforeTransition = worldState.activeViewMode;

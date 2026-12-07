@@ -3,6 +3,7 @@
 
 #include "camera/fn/CameraOperations.hpp"
 #include "globe/fn/RaycastPlanetGlobe.hpp"
+#include "player/fn/StepPlayerLocomotion.hpp"
 #include "world/fn/SimulationWorldFunctions.hpp"
 
 #include <algorithm>
@@ -99,10 +100,17 @@ void handleDesktopEvent(
                 worldState.isSimulationPaused = !worldState.isSimulationPaused;
             } else if (currentWallClockSeconds - inputState.lastSpacePressTimestampSeconds <= kDoubleSpaceWindowSeconds) {
                 worldState.cameraState.isWalkModeEnabled = !worldState.cameraState.isWalkModeEnabled;
+                worldState.playerLocomotion.verticalVelocityMetersPerSecond = 0.0f;
+                inputState.jumpQueued = false;
                 inputState.lastSpacePressTimestampSeconds = -1.0e9;
             } else {
                 inputState.lastSpacePressTimestampSeconds = currentWallClockSeconds;
+                if (worldState.cameraState.isWalkModeEnabled) {
+                    inputState.jumpQueued = true;
+                }
             }
+        } else if (keyCode == SDLK_Z) {
+            inputState.zoomHeld = true;
         } else if (keyCode == SDLK_0 || keyCode == SDLK_P) {
             worldState.isSimulationPaused = !worldState.isSimulationPaused;
         } else if (keyCode == SDLK_1) {
@@ -140,6 +148,14 @@ void handleDesktopEvent(
             engine::world::resetSimulationWorld(worldState);
         } else if (keyCode == SDLK_F) {
             worldState.cameraState.isWalkModeEnabled = !worldState.cameraState.isWalkModeEnabled;
+            worldState.playerLocomotion.verticalVelocityMetersPerSecond = 0.0f;
+        }
+        return;
+    }
+
+    if (event.type == SDL_EVENT_KEY_UP) {
+        if (event.key.key == SDLK_Z) {
+            inputState.zoomHeld = false;
         }
         return;
     }
@@ -152,8 +168,13 @@ void handleDesktopEvent(
             diagnosticOverlay.processMouseButtonDown(event.button.x, event.button.y, rmlButtonIndex);
         if (!hudConsumedClick) {
             if (worldState.activeViewMode == engine::camera::ViewMode::SurfaceVoxels) {
+                const bool shiftHeld = (SDL_GetModState() & SDL_KMOD_SHIFT) != 0;
                 if (event.button.button == SDL_BUTTON_LEFT) {
-                    inputState.surfaceLeftMouseDragging = true;
+                    if (pointerLocked && shiftHeld) {
+                        engine::player::teleportPlayerToCrosshairTarget(worldState);
+                    } else {
+                        inputState.surfaceLeftMouseDragging = true;
+                    }
                 }
                 if (!pointerLocked) {
                     SDL_SetWindowRelativeMouseMode(mainWindow, true);
@@ -213,9 +234,12 @@ void handleDesktopEvent(
 
         if (worldState.activeViewMode == engine::camera::ViewMode::SurfaceVoxels) {
             if (SDL_GetWindowRelativeMouseMode(mainWindow) || inputState.surfaceLeftMouseDragging) {
-                worldState.cameraState.surfaceYawRadians += event.motion.xrel * kMouseLookSensitivityRadiansPerPixel;
+                const float zoomScale = inputState.zoomHeld ? 0.30f : 1.0f;
+                worldState.cameraState.surfaceYawRadians +=
+                    event.motion.xrel * kMouseLookSensitivityRadiansPerPixel * zoomScale;
                 worldState.cameraState.surfacePitchRadians = std::clamp(
-                    worldState.cameraState.surfacePitchRadians - event.motion.yrel * kMouseLookSensitivityRadiansPerPixel,
+                    worldState.cameraState.surfacePitchRadians -
+                        event.motion.yrel * kMouseLookSensitivityRadiansPerPixel * zoomScale,
                     -kMaximumPitchRadians,
                     kMaximumPitchRadians
                 );
@@ -267,52 +291,41 @@ void handleDesktopEvent(
 void applySurfaceKeyboardMovement(
     SDL_Window* /*mainWindow*/,
     engine::world::SimulationWorldState& worldState,
+    DesktopInputState& inputState,
     double frameDeltaSeconds
 ) {
     if (worldState.activeViewMode != engine::camera::ViewMode::SurfaceVoxels) {
+        inputState.jumpQueued = false;
         return;
     }
-    const bool* keyboardState = SDL_GetKeyboardState(nullptr);
-    const bool isSprinting = keyboardState[SDL_SCANCODE_LSHIFT] || keyboardState[SDL_SCANCODE_RSHIFT];
-    float baseSpeed = worldState.cameraState.surfaceWalkSpeedMetersPerSecond;
-    if (!worldState.cameraState.isWalkModeEnabled) {
-        // Scale Fly speed smoothly with altitude so players can cruise near ground AND soar into space seamlessly.
-        const float altitudeAboveDatum = std::max(0.0f, worldState.cameraState.surfacePositionMeters.y);
-        const float altitudeAutoSpeed = altitudeAboveDatum * 0.65f;
-        baseSpeed = std::max(worldState.cameraState.surfaceMoveSpeedMetersPerSecond, altitudeAutoSpeed);
-    }
-    const float sprintMultiplier = isSprinting ? (worldState.cameraState.isWalkModeEnabled ? 5.0f : 4.0f) : 1.0f;
-    const float perFrameCap =
-        (!worldState.cameraState.isWalkModeEnabled && worldState.cameraState.surfacePositionMeters.y > 40000.0f)
-            ? 250000.0f
-            : ((!worldState.cameraState.isWalkModeEnabled && worldState.cameraState.surfacePositionMeters.y > 2000.0f)
-                   ? 3000.0f
-                   : 350.0f);
-    const float travelMeters = std::min(
-        baseSpeed * sprintMultiplier * static_cast<float>(frameDeltaSeconds),
-        perFrameCap
-    );
 
-    const glm::vec3 forwardDirection = engine::camera::computeSurfaceForwardDirection(worldState.cameraState);
-    const glm::vec3 horizontalForward = glm::normalize(glm::vec3{forwardDirection.x, 0.0f, forwardDirection.z});
-    const glm::vec3 rightDirection = glm::normalize(glm::cross(horizontalForward, glm::vec3{0.0f, 1.0f, 0.0f}));
-    const glm::vec3 moveForward = worldState.cameraState.isWalkModeEnabled ? horizontalForward : forwardDirection;
+    const bool* keys = SDL_GetKeyboardState(nullptr);
+    const bool shift = keys[SDL_SCANCODE_LSHIFT] || keys[SDL_SCANCODE_RSHIFT];
+    const bool ctrl = keys[SDL_SCANCODE_LCTRL] || keys[SDL_SCANCODE_RCTRL];
+    const bool space = keys[SDL_SCANCODE_SPACE];
+    const bool flying = !worldState.cameraState.isWalkModeEnabled;
 
-    glm::vec3 displacement{0.0f, 0.0f, 0.0f};
-    if (keyboardState[SDL_SCANCODE_W] || keyboardState[SDL_SCANCODE_UP]) displacement += moveForward * travelMeters;
-    if (keyboardState[SDL_SCANCODE_S] || keyboardState[SDL_SCANCODE_DOWN]) displacement -= moveForward * travelMeters;
-    if (keyboardState[SDL_SCANCODE_D] || keyboardState[SDL_SCANCODE_RIGHT]) displacement += rightDirection * travelMeters;
-    if (keyboardState[SDL_SCANCODE_A] || keyboardState[SDL_SCANCODE_LEFT]) displacement -= rightDirection * travelMeters;
-    if (!worldState.cameraState.isWalkModeEnabled) {
-        if (keyboardState[SDL_SCANCODE_SPACE] || keyboardState[SDL_SCANCODE_E]) displacement.y += travelMeters;
-        if (keyboardState[SDL_SCANCODE_LCTRL] || keyboardState[SDL_SCANCODE_C] || keyboardState[SDL_SCANCODE_Q]) {
-            displacement.y -= travelMeters;
-        }
-    }
+    // 1:1 original DeRivean controls (Input.cpp / Player.cpp):
+    // - Walk: WASD move, Shift sprint, Ctrl 2x boost, Space jump, double-Space/F fly.
+    // - Fly:  WASD 3D look-vector flight, Space/E ascend, Shift/C/Q descend, Ctrl altitude-scaled turbo boost.
+    engine::player::PlayerLocomotionCommand cmd{};
+    cmd.forwardInput =
+        ((keys[SDL_SCANCODE_W] || keys[SDL_SCANCODE_UP]) ? 1.0f : 0.0f) -
+        ((keys[SDL_SCANCODE_S] || keys[SDL_SCANCODE_DOWN]) ? 1.0f : 0.0f);
+    cmd.rightInput =
+        ((keys[SDL_SCANCODE_D] || keys[SDL_SCANCODE_RIGHT]) ? 1.0f : 0.0f) -
+        ((keys[SDL_SCANCODE_A] || keys[SDL_SCANCODE_LEFT]) ? 1.0f : 0.0f);
+    cmd.ascendInput = flying
+        ? (((space || keys[SDL_SCANCODE_E]) ? 1.0f : 0.0f) -
+           ((shift || keys[SDL_SCANCODE_C] || keys[SDL_SCANCODE_Q]) ? 1.0f : 0.0f))
+        : ((space ? 1.0f : 0.0f) - (keys[SDL_SCANCODE_C] ? 1.0f : 0.0f));
+    cmd.jumpPressed = inputState.jumpQueued && !flying;
+    cmd.sprintHeld = shift && !flying;
+    cmd.boostHeld = ctrl;
+    cmd.zoomHeld = inputState.zoomHeld;
+    inputState.jumpQueued = false;
 
-    if (glm::dot(displacement, displacement) > 0.0f) {
-        engine::world::moveSurfaceCameraAndReanchor(worldState, displacement.x, -displacement.z, displacement.y);
-    }
+    engine::player::stepPlayerLocomotion(worldState, cmd, frameDeltaSeconds);
 }
 
 } // namespace derivean::application::input

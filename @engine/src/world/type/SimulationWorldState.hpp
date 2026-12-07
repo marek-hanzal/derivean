@@ -6,6 +6,7 @@
 #include "planet/type/PlanetConfiguration.hpp"
 #include "planet/type/PlanetDiagnostics.hpp"
 #include "planet/type/PlanetState.hpp"
+#include "player/type/PlayerLocomotionState.hpp"
 #include "sphere/type/VoronoiSphereGrid.hpp"
 #include "threading/service/NativeThreadPool.hpp"
 #include "voxel/type/SurfaceAnchor.hpp"
@@ -29,6 +30,7 @@ struct SimulationWorldState {
     std::unique_ptr<threading::NativeThreadPool> efficiencyThreadPool;
 
     camera::CameraState cameraState;
+    player::PlayerLocomotionState playerLocomotion;
     camera::ViewMode activeViewMode = camera::ViewMode::OrbitalGlobe;
 
     bool isSimulationPaused = false;

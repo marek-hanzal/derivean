@@ -10,6 +10,8 @@ struct SurfaceProbeResult {
     float4 depthTemperatureVelocity;
     float4 ratesFootAndDomain;
     float4 summaryRanges;
+    float4 footNeighborHeights; // x = +E, y = -E, z = +N, w = -N at capsule radius 0.32 m (#110)
+    float4 footPhysicsState;    // x = solidFraction, y = flowVelE, z = flowVelN, w = gpuMaterialIndex
 };
 
 struct ProbeUniforms {
@@ -92,13 +94,28 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
 
     SurfaceCellState footState;
     uint footDomain = 0u;
-    const float footSurfaceHeightMeters = evaluateCurvedSurfaceHeight(
-        uniforms.playerPositionAndPadding.x,
-        uniforms.playerPositionAndPadding.y,
-        footState,
-        footDomain
-    );
+    const float px = uniforms.playerPositionAndPadding.x;
+    const float pn = uniforms.playerPositionAndPadding.y;
+    const float footSurfaceHeightMeters = evaluateCurvedSurfaceHeight(px, pn, footState, footDomain);
     result.ratesFootAndDomain.z = footSurfaceHeightMeters;
+
+    // Sample 4 cardinal capsule-perimeter ground heights at PlayerRadius = 0.32 m for real cliff collision & step-up (#110).
+    const float kCapsuleRadiusMeters = 0.32;
+    SurfaceCellState tmpState;
+    uint tmpDomain = 0u;
+    const float footEastH = evaluateCurvedSurfaceHeight(px + kCapsuleRadiusMeters, pn, tmpState, tmpDomain);
+    const float footWestH = evaluateCurvedSurfaceHeight(px - kCapsuleRadiusMeters, pn, tmpState, tmpDomain);
+    const float footNorthH = evaluateCurvedSurfaceHeight(px, pn + kCapsuleRadiusMeters, tmpState, tmpDomain);
+    const float footSouthH = evaluateCurvedSurfaceHeight(px, pn - kCapsuleRadiusMeters, tmpState, tmpDomain);
+    result.footNeighborHeights = float4(footEastH, footWestH, footNorthH, footSouthH);
+
+    const float footDepth = max(footState.depthMomentumTemperature.x, 1.0e-3);
+    result.footPhysicsState = float4(
+        footState.enthalpyAndRates.w,
+        footState.depthMomentumTemperature.y / footDepth,
+        footState.depthMomentumTemperature.z / footDepth,
+        footState.substrateAndMaterial.y
+    );
 
     const float3 rayOrigin = uniforms.rayOriginMeters.xyz;
     const float3 rayDirection = uniforms.rayDirectionUnit.xyz;

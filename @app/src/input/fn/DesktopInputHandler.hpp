@@ -25,10 +25,11 @@ void handleDesktopEvent(
     double currentWallClockSeconds
 );
 
-// Applies continuous WASD / Fly surface camera movement when relative mouse mode is active.
+// Applies continuous 1:1 original DeRivean Walk/Jump/Collision or Fly locomotion and smooth Z zoom (#110).
 void applySurfaceKeyboardMovement(
     SDL_Window* mainWindow,
     engine::world::SimulationWorldState& worldState,
+    DesktopInputState& inputState,
     double frameDeltaSeconds
 );
 

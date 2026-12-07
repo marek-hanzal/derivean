@@ -6,12 +6,12 @@ namespace derivean::engine::camera {
 
 struct CameraState {
     // Surface camera state in local ENU coordinates (X=East, Y=Up, Z=-North).
-    glm::vec3 surfacePositionMeters{0.0f, 1.85f, 0.0f};
+    glm::vec3 surfacePositionMeters{0.0f, 1.62f, 0.0f};
     float surfaceYawRadians = 0.0f;
     float surfacePitchRadians = -0.18f;
-    float surfaceWalkSpeedMetersPerSecond = 6.0f;
-    float surfaceMoveSpeedMetersPerSecond = 20.0f;
-    float eyeHeightAboveSurfaceMeters = 1.85f;
+    float surfaceWalkSpeedMetersPerSecond = 4.6f;
+    float surfaceMoveSpeedMetersPerSecond = 12.0f;
+    float eyeHeightAboveSurfaceMeters = 1.62f;
     bool isWalkModeEnabled = true;
 
     // Orbital globe camera state centered on origin.
@@ -19,7 +19,7 @@ struct CameraState {
     float orbitalElevationRadians = 0.30f;
     float orbitalDistanceUnits = 26.0f;
 
-    float verticalFieldOfViewRadians = 0.95f;
+    float verticalFieldOfViewRadians = 1.082104f; // 62 deg default matching original DeRivean
 };
 
 } // namespace derivean::engine::camera
