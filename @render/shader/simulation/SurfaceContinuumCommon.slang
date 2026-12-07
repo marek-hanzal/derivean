@@ -1,7 +1,7 @@
 // Cohesive Audusse et al. (2004) elevation-shift-invariant hydrostatic reconstruction, LeVeque (2002) Rusanov flux,
 // Zalesak (1979) donor total-outflow-sum positivity limiter with exact workgroup CFL fast-path bound (#131), shared
 // tile halo indexers, Coriolis rotation, Savage-Hutter (1989) Coulomb friction, and 48-bit enthalpy cell update
-// shared by single and dual-substep shaders (486 lines, #130, #131).
+// shared by single and dual-substep shaders (500 lines, #130, #131, #226).
 #include "simulation/ContinuumViscosity.slang"
 
 struct SurfaceCellState {
@@ -249,7 +249,8 @@ float4 computeInterfaceFlux(
     float leftDonorOutflowScale,
     float rightDonorOutflowScale,
     out float leftPressureOut,
-    out float rightPressureOut
+    out float rightPressureOut,
+    out float lowerEnthalpyFlux
 ) {
     const float halfGravity = 0.5 * gravity;
     const float leftDepth = max(leftCell.kinematicsAndEnthalpy.x, 0.0);
@@ -259,6 +260,7 @@ float4 computeInterfaceFlux(
     if (leftMobileDepth <= kDryDepthThresholdMeters && rightMobileDepth <= kDryDepthThresholdMeters) {
         leftPressureOut = 0.0;
         rightPressureOut = 0.0;
+        lowerEnthalpyFlux = 0.0;
         return float4(0.0, 0.0, 0.0, 0.0);
     }
 
@@ -307,12 +309,15 @@ float4 computeInterfaceFlux(
     const float limitedDepthFlux = fluxLimitScale * rawDepthFlux;
 
     const float donorDepth = flowPositive ? leftDepth : rightDepth;
-    const float donorEnthalpy = flowPositive
-        ? (leftCell.kinematicsAndEnthalpy.w + leftCell.thermodynamicsAndBedrock.z)
-        : (rightCell.kinematicsAndEnthalpy.w + rightCell.thermodynamicsAndBedrock.z);
-    const float upwindSpecificEnthalpy =
-        (donorDepth > kDryDepthThresholdMeters) ? (donorEnthalpy / donorDepth) : 0.0;
-    const float enthalpyFlux = limitedDepthFlux * upwindSpecificEnthalpy;
+    const float2 donorEnthalpy = flowPositive
+        ? float2(leftCell.kinematicsAndEnthalpy.w, leftCell.thermodynamicsAndBedrock.z)
+        : float2(rightCell.kinematicsAndEnthalpy.w, rightCell.thermodynamicsAndBedrock.z);
+    // Both cells use the same donor and limiter for each component. Summing the components here
+    // would discard the thermal residual before it can move across the face.
+    const float2 upwindSpecificEnthalpy =
+        (donorDepth > kDryDepthThresholdMeters) ? donorEnthalpy / donorDepth : float2(0.0, 0.0);
+    const float2 enthalpyFlux = limitedDepthFlux * upwindSpecificEnthalpy;
+    lowerEnthalpyFlux = enthalpyFlux.y;
 
     leftPressureOut = halfGravity * leftReconstructedDepth * leftReconstructedDepth;
     rightPressureOut = halfGravity * rightReconstructedDepth * rightReconstructedDepth;
@@ -323,7 +328,7 @@ float4 computeInterfaceFlux(
     const float normalMomentumFlux = hydrostaticPressureFlux + fluxLimitScale * dynamicNormalMomentumFlux;
     const float tangentMomentumFlux = limitedDepthFlux * (flowPositive ? leftVelocityTangent : rightVelocityTangent);
 
-    return float4(limitedDepthFlux, normalMomentumFlux, tangentMomentumFlux, enthalpyFlux);
+    return float4(limitedDepthFlux, normalMomentumFlux, tangentMomentumFlux, enthalpyFlux.x);
 }
 
 SurfaceCellState advanceSurfaceCellSubstep(
@@ -355,21 +360,22 @@ SurfaceCellState advanceSurfaceCellSubstep(
     float westLeftPressure, westRightPressure;
     float northLeftPressure, northRightPressure;
     float southLeftPressure, southRightPressure;
+    float eastLowerEnthalpyFlux, westLowerEnthalpyFlux, northLowerEnthalpyFlux, southLowerEnthalpyFlux;
     const float4 fluxEast = computeInterfaceFlux(
         centerStencil, eastNeighbor, true, gravity, centerDonorOutflowScale, eastDonorOutflowScale,
-        eastLeftPressure, eastRightPressure
+        eastLeftPressure, eastRightPressure, eastLowerEnthalpyFlux
     );
     const float4 fluxWest = computeInterfaceFlux(
         westNeighbor, centerStencil, true, gravity, westDonorOutflowScale, centerDonorOutflowScale,
-        westLeftPressure, westRightPressure
+        westLeftPressure, westRightPressure, westLowerEnthalpyFlux
     );
     const float4 fluxNorth = computeInterfaceFlux(
         centerStencil, northNeighbor, false, gravity, centerDonorOutflowScale, northDonorOutflowScale,
-        northLeftPressure, northRightPressure
+        northLeftPressure, northRightPressure, northLowerEnthalpyFlux
     );
     const float4 fluxSouth = computeInterfaceFlux(
         southNeighbor, centerStencil, false, gravity, southDonorOutflowScale, centerDonorOutflowScale,
-        southLeftPressure, southRightPressure
+        southLeftPressure, southRightPressure, southLowerEnthalpyFlux
     );
 
     const float depthRate = ((fluxWest.x - fluxEast.x) + (fluxSouth.x - fluxNorth.x)) * inverseSpacing;
@@ -378,13 +384,21 @@ SurfaceCellState advanceSurfaceCellSubstep(
     const float momentumNorthRate =
         ((fluxWest.z - fluxEast.z) + ((fluxSouth.y - southRightPressure) - (fluxNorth.y - northLeftPressure))) * inverseSpacing;
     const float enthalpyRate = ((fluxWest.w - fluxEast.w) + (fluxSouth.w - fluxNorth.w)) * inverseSpacing;
+    const float lowerEnthalpyRate =
+        ((westLowerEnthalpyFlux - eastLowerEnthalpyFlux) + (southLowerEnthalpyFlux - northLowerEnthalpyFlux)) * inverseSpacing;
 
     // Shared donor-sum outflow limiting guarantees centerDepth + stepSeconds * depthRate >= 0;
     // max(0.0, ...) guards only against signed -0.0 without injecting fluid mass (Zalesak 1979, #131).
     const float updatedDepth = max(0.0, centerDepth + stepSeconds * depthRate);
     float conservedEnthalpyHigh = centerState.enthalpyAndRates.x;
-    float conservedEnthalpyLow = centerState.precisionAndThermodynamics.x;
+    float conservedEnthalpyLow = 0.0;
+    // Save the upper update's roundoff before adding both the stored and transported thermal residuals.
     addDoubleSingleFastMathSafe(conservedEnthalpyHigh, conservedEnthalpyLow, stepSeconds * enthalpyRate);
+    addDoubleSingleFastMathSafe(
+        conservedEnthalpyHigh,
+        conservedEnthalpyLow,
+        centerState.precisionAndThermodynamics.x + stepSeconds * lowerEnthalpyRate
+    );
 
     float updatedTemperature = centerState.depthMomentumTemperature.w;
     float updatedSolidFraction = centerState.enthalpyAndRates.w;
