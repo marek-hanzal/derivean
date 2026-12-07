@@ -1,4 +1,4 @@
-// Cohesive global SCVT planet diagnostics reduction (including Slice 4.3 3-layer metrics & Slice 4.4 hypsometric elevation histogram), single-cell inspector, and continuous Delaunay sampler (501 lines).
+// Planet readback diagnostics share field definitions across the global reduction, cell inspector, and continuous sampler (478 lines).
 #include "planet/fn/InspectPlanetState.hpp"
 
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
@@ -393,83 +393,60 @@ namespace {
 PlanetContinuousSample interpolateFromDelaunayLocation(
     const PlanetConfiguration& configuration,
     const PlanetState& state,
-    const sphere::DelaunayBarycentricLocation& location
+    const sphere::DelaunayBarycentricLocation& location,
+    const math::Vector3Double& unitDirection
 ) noexcept {
-    const std::uint32_t index0 = location.vertexCellIndices[0];
-    const std::uint32_t index1 = location.vertexCellIndices[1];
-    const std::uint32_t index2 = location.vertexCellIndices[2];
+    const auto [firstCellIndex, secondCellIndex, thirdCellIndex] = location.vertexCellIndices;
+    const auto [firstWeight, secondWeight, thirdWeight] = location.barycentricWeights;
+    const auto interpolate = [&](const std::vector<double>& field) noexcept {
+        return firstWeight * field[firstCellIndex] + secondWeight * field[secondCellIndex] +
+               thirdWeight * field[thirdCellIndex];
+    };
+    const auto interpolateOptional = [&](const std::vector<double>& field, double fallback) noexcept {
+        return (firstCellIndex < field.size() && secondCellIndex < field.size() && thirdCellIndex < field.size())
+            ? interpolate(field)
+            : fallback;
+    };
 
-    const double weight0 = location.barycentricWeights[0];
-    const double weight1 = location.barycentricWeights[1];
-    const double weight2 = location.barycentricWeights[2];
-
-    const double depth =
-        weight0 * state.fluidDepthMeters[index0] +
-        weight1 * state.fluidDepthMeters[index1] +
-        weight2 * state.fluidDepthMeters[index2];
-
-    const double bedrock =
-        weight0 * state.bedrockElevationMeters[index0] +
-        weight1 * state.bedrockElevationMeters[index1] +
-        weight2 * state.bedrockElevationMeters[index2];
+    const double depth = interpolate(state.fluidDepthMeters);
+    const double bedrock = interpolate(state.bedrockElevationMeters);
+    const double supportedDepth = std::max(depth, 1.0e-6);
 
     // Interpolate conserved column enthalpy (h * theta) directly so phase boundaries and
     // isothermal latent-heat plateaus never lose or invent thermal energy across handoff (#78).
-    const double depthEnthalpy =
-        weight0 * state.depthTemperatureProduct[index0] +
-        weight1 * state.depthTemperatureProduct[index1] +
-        weight2 * state.depthTemperatureProduct[index2];
-    const double specificEnthalpyEquivalentKelvin = depthEnthalpy / std::max(depth, 1.0e-6);
+    const double specificEnthalpyEquivalentKelvin = interpolate(state.depthTemperatureProduct) / supportedDepth;
     const material::PhaseEquilibriumState equilibrium =
         material::equilibratePhaseFromEnthalpy(specificEnthalpyEquivalentKelvin, state.primaryFluidMaterial);
 
-    const auto cellSpeed = [&](std::uint32_t cellIndex) noexcept -> double {
-        const double inverseDepth = 1.0 / std::max(state.fluidDepthMeters[cellIndex], 1.0e-6);
-        const double velocityX = state.momentumComponentX[cellIndex] * inverseDepth;
-        const double velocityY = state.momentumComponentY[cellIndex] * inverseDepth;
-        const double velocityZ = state.momentumComponentZ[cellIndex] * inverseDepth;
-        return std::sqrt(velocityX * velocityX + velocityY * velocityY + velocityZ * velocityZ);
+    // Sample conserved column momentum in the common planet frame before projecting at the query direction.
+    const math::Vector3Double columnMomentum{
+        interpolate(state.momentumComponentX),
+        interpolate(state.momentumComponentY),
+        interpolate(state.momentumComponentZ),
     };
-
-    const double flowSpeed =
-        weight0 * cellSpeed(index0) +
-        weight1 * cellSpeed(index1) +
-        weight2 * cellSpeed(index2);
-
-    const double mantleDelta =
-        (index0 < state.mantleTemperatureDeltaKelvin.size() &&
-         index1 < state.mantleTemperatureDeltaKelvin.size() &&
-         index2 < state.mantleTemperatureDeltaKelvin.size())
-            ? (weight0 * state.mantleTemperatureDeltaKelvin[index0] +
-               weight1 * state.mantleTemperatureDeltaKelvin[index1] +
-               weight2 * state.mantleTemperatureDeltaKelvin[index2])
-            : 0.0;
-    const auto interpVec = [&](const std::vector<double>& vec, double fallback) noexcept -> double {
-        if (index0 < vec.size() && index1 < vec.size() && index2 < vec.size()) {
-            return weight0 * vec[index0] + weight1 * vec[index1] + weight2 * vec[index2];
-        }
-        return fallback;
-    };
-    const double crustThickness = interpVec(state.crustThicknessMeters, 0.0);
-    const double chemicalCrust = interpVec(state.chemicalCrustThicknessMeters, 0.0);
-    const double felsicFraction = interpVec(state.crustFelsicFraction, 0.0);
-    const double lithosphereThickness = interpVec(state.lithosphereThicknessMeters, crustThickness);
-    const double crustAge = interpVec(state.crustAgeSeconds, 0.0);
+    math::Vector3Double eastTangent{};
+    math::Vector3Double northTangent{};
+    sphere::computeGeographicEastNorthTangents(unitDirection, eastTangent, northTangent);
+    const double flowEast = math::computeDotProduct(columnMomentum, eastTangent) / supportedDepth;
+    const double flowNorth = math::computeDotProduct(columnMomentum, northTangent) / supportedDepth;
+    const double crustThickness = interpolateOptional(state.crustThicknessMeters, 0.0);
 
     return PlanetContinuousSample{
-        depth,
-        bedrock,
-        (bedrock + depth) - configuration.referenceFluidDepthMeters,
-        equilibrium.temperatureKelvin,
-        specificEnthalpyEquivalentKelvin,
-        equilibrium.solidFraction,
-        flowSpeed,
-        mantleDelta,
-        crustThickness,
-        chemicalCrust,
-        felsicFraction,
-        lithosphereThickness,
-        crustAge,
+        .fluidDepthMeters = depth,
+        .bedrockElevationMeters = bedrock,
+        .surfaceElevationOffsetMeters = (bedrock + depth) - configuration.referenceFluidDepthMeters,
+        .temperatureKelvin = equilibrium.temperatureKelvin,
+        .specificEnthalpyEquivalentKelvin = specificEnthalpyEquivalentKelvin,
+        .solidFraction = equilibrium.solidFraction,
+        .flowEastMetersPerSecond = flowEast,
+        .flowNorthMetersPerSecond = flowNorth,
+        .flowSpeedMetersPerSecond = std::hypot(flowEast, flowNorth),
+        .mantleTemperatureDeltaKelvin = interpolateOptional(state.mantleTemperatureDeltaKelvin, 0.0),
+        .crustThicknessMeters = crustThickness,
+        .chemicalCrustThicknessMeters = interpolateOptional(state.chemicalCrustThicknessMeters, 0.0),
+        .crustFelsicFraction = interpolateOptional(state.crustFelsicFraction, 0.0),
+        .lithosphereThicknessMeters = interpolateOptional(state.lithosphereThicknessMeters, crustThickness),
+        .crustAgeSeconds = interpolateOptional(state.crustAgeSeconds, 0.0),
     };
 }
 
@@ -483,7 +460,7 @@ PlanetContinuousSample samplePlanetContinuousAtDirection(
 ) noexcept {
     const sphere::DelaunayBarycentricLocation location =
         sphere::locateDelaunayBarycentric(grid, unitDirection);
-    return interpolateFromDelaunayLocation(configuration, state, location);
+    return interpolateFromDelaunayLocation(configuration, state, location, unitDirection);
 }
 
 PlanetContinuousSample samplePlanetContinuousWithHint(
@@ -495,7 +472,7 @@ PlanetContinuousSample samplePlanetContinuousWithHint(
 ) noexcept {
     const sphere::DelaunayBarycentricLocation location =
         sphere::locateDelaunayBarycentricWithHint(grid, unitDirection, hintTriangleIndex);
-    return interpolateFromDelaunayLocation(configuration, state, location);
+    return interpolateFromDelaunayLocation(configuration, state, location, unitDirection);
 }
 
 } // namespace derivean::simulation::planet

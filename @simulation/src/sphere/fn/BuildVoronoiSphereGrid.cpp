@@ -1,5 +1,5 @@
 // Cohesive Spherical Centroidal Voronoi Tessellation (SCVT) generator, Lloyd relaxation,
-// dual Delaunay adjacency/hierarchy builder, thread-safe memoization cache, and exact barycentric locator (781 lines).
+// dual Delaunay adjacency/hierarchy builder, thread-safe memoization cache, and exact barycentric locator (795 lines).
 #include "sphere/fn/BuildVoronoiSphereGrid.hpp"
 
 #include "math/fn/Vector3DoubleOperations.hpp"
@@ -210,6 +210,20 @@ void refreshHierarchyCentroidsBottomUp(
 }
 
 } // namespace
+
+void computeGeographicEastNorthTangents(
+    const math::Vector3Double& unitNormal,
+    math::Vector3Double& eastTangent,
+    math::Vector3Double& northTangent
+) noexcept {
+    const double horizontalLength = std::hypot(unitNormal.coordinateX, unitNormal.coordinateZ);
+    if (horizontalLength == 0.0) {
+        computeLocalEastNorthTangents(unitNormal, eastTangent, northTangent);
+        return;
+    }
+    eastTangent = {unitNormal.coordinateZ / horizontalLength, 0.0, -unitNormal.coordinateX / horizontalLength};
+    northTangent = math::normalizeVector(math::computeCrossProduct(unitNormal, eastTangent));
+}
 
 GeographicCoordinatesDegrees computeGeographicCoordinatesDegrees(
     const math::Vector3Double& unitDirection

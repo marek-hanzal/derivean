@@ -9,6 +9,8 @@ struct PlanetContinuousSample {
     double temperatureKelvin = 0.0;
     double specificEnthalpyEquivalentKelvin = 0.0;
     double solidFraction = 0.0;
+    double flowEastMetersPerSecond = 0.0;
+    double flowNorthMetersPerSecond = 0.0;
     double flowSpeedMetersPerSecond = 0.0;
     double mantleTemperatureDeltaKelvin = 0.0;
     double crustThicknessMeters = 0.0;

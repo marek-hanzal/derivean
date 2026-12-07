@@ -1,4 +1,4 @@
-// Cohesive world lifecycle, landing transitions, split simulation clock operations, deterministic 1/60 s micro-step accumulator, orbital time-warp queue, relief envelope, and derived horizon crosshair fallback (869 lines).
+// Cohesive world lifecycle, landing transitions, split simulation clock operations, deterministic 1/60 s micro-step accumulator, orbital time-warp queue, relief envelope, and derived horizon crosshair fallback (871 lines).
 #include "world/fn/SimulationWorldFunctions.hpp"
 
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
@@ -817,6 +817,8 @@ FrameDiagnosticReport buildFrameDiagnosticReport(
                                 sample.temperatureKelvin,
                                 sample.solidFraction
                             );
+                        sample.flowEastMetersPerSecond = hitPlanetSample.flowEastMetersPerSecond;
+                        sample.flowNorthMetersPerSecond = hitPlanetSample.flowNorthMetersPerSecond;
                         sample.flowSpeedMetersPerSecond = hitPlanetSample.flowSpeedMetersPerSecond;
                         const auto materialProperties =
                             simulation::material::getMaterialProperties(sample.materialIdentifier);

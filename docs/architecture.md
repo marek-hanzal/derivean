@@ -37,3 +37,7 @@ DeRivean is a desktop voxel physics sandbox built strictly from authoritative ph
 12. **Pure functions, one struct per header, zero abbreviations:** Data is modeled as plain `struct`s (one per header under `src/<domain>/type/`) transformed by pure free functions (`src/<domain>/fn/`). Classes (`src/<domain>/service/`) are used exclusively for RAII lifecycle and third-party handle ownership. All identifiers use full English words without abbreviations.
 13. **Two-pass delivery per slice:** Every physical slice is implemented cleanly first (Pass 1), verified for conservation and visual accuracy, then profiled and optimized (Pass 2) before moving to the next physical influence.
 14. **Single self-contained native binary:** All third-party libraries are statically linked and all shaders, fonts, and UI documents are compiled/embedded into binary memory at build time.
+
+## Distant surface inspection
+
+The distant crosshair inspector interpolates the readback column depth and planet-frame column momentum with the same Delaunay weights. At the hit, it divides the tangent components of the sampled momentum by the sampled depth, using the existing 1 µm depth guard. The reported speed is the length of those east and north components, so equal and opposite column momenta cancel at their midpoint. East and north follow the geographic frame at the hit. A contact exactly on a pole uses the grid’s deterministic polar basis.
