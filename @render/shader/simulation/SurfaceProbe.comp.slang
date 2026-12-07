@@ -1,7 +1,7 @@
 // Cohesive GPU crosshair raymarch (with exact D1..D3 smooth bilinear heightfield & live Delaunay D3
 // outer-collar morph matching SurfaceEmitVisibleQuads #108), density-coupled fluid buoyancy state, and
 // exact D0-complete 32x32 fine (+/-2 m) + 32x32 coarse max-pooled (+/-16 m) solid + free-surface wave
-// collision patch probe (#110, #127) (669 lines).
+// collision patch probe (#110, #127) (767 lines).
 #include "simulation/PhaseEquilibriumCommon.slang"
 
 struct SurfaceCellState {
@@ -535,18 +535,22 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
     // shift remainder, and negative relief from <= 40 km visibility altitude, #120).
     const float maximumDistanceMeters = max(uniforms.rayDirectionUnit.w, 1.0);
 
-    const float d3HalfSpan = 256.0 * uniforms.domainSpacingsMeters[3];
+    const float d2Spacing = uniforms.domainSpacingsMeters[2];
+    const float d2HalfSpan = 256.0 * d2Spacing;
+    const float d2MinE = -d2HalfSpan - uniforms.domainRemainderEastMeters[2];
+    const float d2MaxE = d2HalfSpan - uniforms.domainRemainderEastMeters[2];
+    const float d2MinN = -d2HalfSpan - uniforms.domainRemainderNorthMeters[2];
+    const float d2MaxN = d2HalfSpan - uniforms.domainRemainderNorthMeters[2];
+
+    const float d3Spacing = uniforms.domainSpacingsMeters[3];
+    const float d3HalfSpan = 256.0 * d3Spacing;
     const float d3MinE = -d3HalfSpan - uniforms.domainRemainderEastMeters[3];
     const float d3MaxE = d3HalfSpan - uniforms.domainRemainderEastMeters[3];
     const float d3MinN = -d3HalfSpan - uniforms.domainRemainderNorthMeters[3];
     const float d3MaxN = d3HalfSpan - uniforms.domainRemainderNorthMeters[3];
-
-    const float horizontalDirectionLength = length(rayDirection.xz);
-    // Cap horizontal step length to <= 70% of a Domain 3 cell (44.8 m) so shallow rays never leap over
-    // a single 64 m wide D3 ridge cell, while steep 40 km corner rays still span > 52 km (#120 P2).
-    const float domain3NyquistStepMeters =
-        (0.70 * uniforms.domainSpacingsMeters[3]) / max(horizontalDirectionLength, 0.15);
-    const float maximumRaymarchStepMeters = min(256.0, domain3NyquistStepMeters);
+    const float dirN = -rayDirection.z;
+    const float origN = -rayOrigin.z;
+    const float d3CliffThresholdMeters = max(2.0, 2.0 * d3Spacing);
 
     float previousDistanceMeters = 0.05;
     float currentDistanceMeters = 0.05;
@@ -572,8 +576,6 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
             float tExit = currentDistanceMeters;
             if (rayDirection.x > 1.0e-6) tExit = min(tExit, (d3MaxE - rayOrigin.x) / rayDirection.x);
             else if (rayDirection.x < -1.0e-6) tExit = min(tExit, (d3MinE - rayOrigin.x) / rayDirection.x);
-            const float dirN = -rayDirection.z;
-            const float origN = -rayOrigin.z;
             if (dirN > 1.0e-6) tExit = min(tExit, (d3MaxN - origN) / dirN);
             else if (dirN < -1.0e-6) tExit = min(tExit, (d3MinN - origN) / dirN);
             if (tExit <= previousDistanceMeters + 1.0e-4) {
@@ -586,12 +588,94 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
             hitD3Boundary = true;
         }
 
-        SurfaceCellState sampledState;
-        uint hitDomain = 0u;
-        const float surfaceHeightMeters = evaluateCurvedSurfaceHeight(pointEastMeters, pointNorthMeters, sampledState, hitDomain);
-        if (samplePoint.y <= surfaceHeightMeters) {
-            float lowerDistanceMeters = previousDistanceMeters;
-            float upperDistanceMeters = currentDistanceMeters;
+        const uint currentDomain = selectDomainForOffset(pointEastMeters, pointNorthMeters);
+        bool foundHitBracket = false;
+        float bracketLowerDistanceMeters = previousDistanceMeters;
+        float bracketUpperDistanceMeters = currentDistanceMeters;
+        float surfaceHeightMeters = 0.0;
+
+        if (currentDomain == 3u && !hitD3Boundary) {
+            // Exact 2D Amanatides-Woo (1987) DDA cell traversal across Domain 3 (64 m cells):
+            // guarantees every single traversed D3 cell is tested across its exact [tCellEntry, tCellExit]
+            // segment, including short corner clips (e.g. 12.76 m across a 64 x 64 m ridge cell, #120 P2).
+            const float shiftedEast = pointEastMeters + uniforms.domainRemainderEastMeters[3];
+            const float shiftedNorth = pointNorthMeters + uniforms.domainRemainderNorthMeters[3];
+            const int cellEast = clamp(int(floor((shiftedEast + d3HalfSpan) / d3Spacing)), 0, 511);
+            const int cellNorth = clamp(int(floor((shiftedNorth + d3HalfSpan) / d3Spacing)), 0, 511);
+
+            float tExitEast = maximumDistanceMeters + 1.0;
+            if (rayDirection.x > 1.0e-7) {
+                const float boundaryEast = (float(cellEast + 1) * d3Spacing - d3HalfSpan) - uniforms.domainRemainderEastMeters[3];
+                tExitEast = (boundaryEast - rayOrigin.x) / rayDirection.x;
+            } else if (rayDirection.x < -1.0e-7) {
+                const float boundaryEast = (float(cellEast) * d3Spacing - d3HalfSpan) - uniforms.domainRemainderEastMeters[3];
+                tExitEast = (boundaryEast - rayOrigin.x) / rayDirection.x;
+            }
+            float tExitNorth = maximumDistanceMeters + 1.0;
+            if (dirN > 1.0e-7) {
+                const float boundaryNorth = (float(cellNorth + 1) * d3Spacing - d3HalfSpan) - uniforms.domainRemainderNorthMeters[3];
+                tExitNorth = (boundaryNorth - origN) / dirN;
+            } else if (dirN < -1.0e-7) {
+                const float boundaryNorth = (float(cellNorth) * d3Spacing - d3HalfSpan) - uniforms.domainRemainderNorthMeters[3];
+                tExitNorth = (boundaryNorth - origN) / dirN;
+            }
+            const float tCellExit = clamp(min(tExitEast, tExitNorth), currentDistanceMeters, maximumDistanceMeters);
+            const float exitRayY = rayOrigin.y + rayDirection.y * tCellExit;
+            const float minimumRayYInCell = min(samplePoint.y, exitRayY);
+
+            SurfaceCellState cellState;
+            const float cellRawElevationOffset = evaluateCellRawElevationOffset(3u, cellEast, cellNorth, cellState);
+            const float cellCurvedHeightMeters =
+                cellRawElevationOffset - computeCurvatureDropMeters(pointEastMeters, pointNorthMeters, uniforms.rayOriginMeters.w);
+
+            // Conservative upper bound: bilinear interpolation in evaluateCurvedSurfaceHeightWithOffset is
+            // active only when (hMax - hMin) <= d3CliffThresholdMeters, so no point in this cell can exceed
+            // cellCurvedHeightMeters + d3CliffThresholdMeters. High rays skip with 1 cell fetch.
+            if (minimumRayYInCell <= cellCurvedHeightMeters + d3CliffThresholdMeters + 1.0) {
+                float previousSubDistance = previousDistanceMeters;
+                const float spanMeters = max(tCellExit - currentDistanceMeters, 0.0);
+                // Test entry, interior, and near-exit points strictly inside this D3 cell against the exact
+                // rendered heightfield (matching evaluateCurvedSurfaceHeight including bilinear & Delaunay morph).
+                for (uint subIndex = 0u; subIndex < 4u; ++subIndex) {
+                    const float fraction = (subIndex == 3u) ? 0.995 : (float(subIndex) * (1.0 / 3.0));
+                    const float testDistance = currentDistanceMeters + spanMeters * fraction;
+                    const float3 testPoint = rayOrigin + rayDirection * testDistance;
+                    SurfaceCellState testState;
+                    uint testDomain = 0u;
+                    const float testSurfaceHeight = evaluateCurvedSurfaceHeight(testPoint.x, -testPoint.z, testState, testDomain);
+                    if (testPoint.y <= testSurfaceHeight) {
+                        foundHitBracket = true;
+                        bracketLowerDistanceMeters = previousSubDistance;
+                        bracketUpperDistanceMeters = testDistance;
+                        break;
+                    }
+                    previousSubDistance = testDistance;
+                }
+            }
+
+            if (!foundHitBracket) {
+                previousDistanceMeters = tCellExit;
+                const float nextDistance = max(tCellExit + 0.005, currentDistanceMeters + 0.05);
+                if (tCellExit >= maximumDistanceMeters - 1.0e-4) {
+                    break;
+                }
+                currentDistanceMeters = nextDistance;
+                continue;
+            }
+        } else {
+            SurfaceCellState sampledState;
+            uint hitDomain = 0u;
+            surfaceHeightMeters = evaluateCurvedSurfaceHeight(pointEastMeters, pointNorthMeters, sampledState, hitDomain);
+            if (samplePoint.y <= surfaceHeightMeters) {
+                foundHitBracket = true;
+                bracketLowerDistanceMeters = previousDistanceMeters;
+                bracketUpperDistanceMeters = currentDistanceMeters;
+            }
+        }
+
+        if (foundHitBracket) {
+            float lowerDistanceMeters = bracketLowerDistanceMeters;
+            float upperDistanceMeters = bracketUpperDistanceMeters;
             for (uint refinementIndex = 0u; refinementIndex < 8u; ++refinementIndex) {
                 const float midpointDistanceMeters = 0.5 * (lowerDistanceMeters + upperDistanceMeters);
                 const float3 midpointPosition = rayOrigin + rayDirection * midpointDistanceMeters;
@@ -643,9 +727,23 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
         const float adaptiveStepMeters = clamp(
             0.35 * altitudeAboveSurfaceMeters + 0.008 * currentDistanceMeters,
             0.05,
-            maximumRaymarchStepMeters
+            180.0
         );
-        currentDistanceMeters += adaptiveStepMeters;
+        float nextDistanceMeters = currentDistanceMeters + adaptiveStepMeters;
+        // Clamp D2 -> D3 transition onto the exact D2 exit boundary (+5 mm into the first D3 cell)
+        // so DDA starts on the very first traversed D3 cell without skipping a corner (#120 P2).
+        const float3 candidateNextPoint = rayOrigin + rayDirection * nextDistanceMeters;
+        if (selectDomainForOffset(candidateNextPoint.x, -candidateNextPoint.z) == 3u) {
+            float tExitD2 = nextDistanceMeters;
+            if (rayDirection.x > 1.0e-7) tExitD2 = min(tExitD2, (d2MaxE - rayOrigin.x) / rayDirection.x);
+            else if (rayDirection.x < -1.0e-7) tExitD2 = min(tExitD2, (d2MinE - rayOrigin.x) / rayDirection.x);
+            if (dirN > 1.0e-7) tExitD2 = min(tExitD2, (d2MaxN - origN) / dirN);
+            else if (dirN < -1.0e-7) tExitD2 = min(tExitD2, (d2MinN - origN) / dirN);
+            if (tExitD2 > currentDistanceMeters) {
+                nextDistanceMeters = min(nextDistanceMeters, tExitD2 + 0.005);
+            }
+        }
+        currentDistanceMeters = nextDistanceMeters;
     }
 
     probeOutput[0].hitCoordinatesAndHeight = hitCoordinatesAndHeight;

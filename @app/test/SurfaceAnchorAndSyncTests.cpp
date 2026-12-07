@@ -1,4 +1,4 @@
-// Cohesive GPU contract tests for #81 (replay-owned historical anchor), #87 (epoch-synced reanchor), #91 (same-frame reset+warp), and #120 (derived probe/horizon/flight limits) (1370 lines).
+// Cohesive GPU contract tests for #81 (replay-owned historical anchor), #87 (epoch-synced reanchor), #91 (same-frame reset+warp), and #120 (derived probe/horizon/flight limits) (1444 lines).
 #include "GpuContractTestHelpers.hpp"
 #include "GpuContractTests.hpp"
 
@@ -1324,20 +1324,90 @@ bool verifyDerivedProbeHorizonAndFlightLimits120(const render::device::GraphicsD
             double ridgeHitEast9856 = 0.0;
             const bool ridge7872Passed = verifySingleDomain3RidgeAtEast(7872.0f, ridgeHitEast7872);
             const bool ridge9856Passed = verifySingleDomain3RidgeAtEast(9856.0f, ridgeHitEast9856);
+
+            // 3c. #120 P2 corner-clip regression: single 64 x 64 m +1,000 m D3 pillar at
+            //     E in [7872, 7936), N in [4224, 4288) viewed horizontally from (0, 500, 0) across its
+            //     corner with short chord lengths (~12.76 m, ~21.24 m, ~29.72 m) plus center hit.
+            for (std::uint32_t domainIndex = 0U; domainIndex < gpu::gpuSurfaceDomainCount; ++domainIndex) {
+                const float spacingMeters = gpu::gpuSurfaceDomainSpacingMeters[domainIndex];
+                const float halfSpanMeters = static_cast<float>(gpu::computeGpuSurfaceDomainHalfExtentMeters(domainIndex));
+                const float referenceDepthMeters = gpu::gpuSurfaceDomainReferenceDepthMeters[domainIndex];
+                const std::size_t domainBase = static_cast<std::size_t>(domainIndex) * gpu::gpuSurfaceCellsPerDomain;
+                for (std::uint32_t northIndex = 0U; northIndex < gpu::gpuSurfaceDomainDimension; ++northIndex) {
+                    const float cellNorthMeters = (static_cast<float>(northIndex) + 0.5f) * spacingMeters - halfSpanMeters;
+                    for (std::uint32_t eastIndex = 0U; eastIndex < gpu::gpuSurfaceDomainDimension; ++eastIndex) {
+                        const float cellEastMeters = (static_cast<float>(eastIndex) + 0.5f) * spacingMeters - halfSpanMeters;
+                        auto& cell = ridgeStates[domainBase + static_cast<std::size_t>(northIndex) * gpu::gpuSurfaceDomainDimension + eastIndex];
+                        const bool inSingleCellPillar =
+                            (cellEastMeters >= 7872.0f && cellEastMeters < 7936.0f) &&
+                            (cellNorthMeters >= 4224.0f && cellNorthMeters < 4288.0f);
+                        cell.fluidDepthMeters = referenceDepthMeters;
+                        cell.bedrockElevationMeters = inSingleCellPillar ? 1000.0f : 0.0f;
+                        cell.temperatureKelvin = 320.0f;
+                        cell.solidFraction = 1.0f;
+                        cell.thermalColumnDepthMeters = planetRefDepthMeters;
+                    }
+                }
+            }
+            bool cornerClipAllPassed = ridgeEngine.uploadSurfaceStatesBlocking(ridgeStates);
+            // Target points on the South face N = 4224 m yielding short corner chord lengths across the 64x64 m cell:
+            // E = 7924.8 m (~12.76 m chord), E = 7917.4 m (~21.24 m chord), E = 7909.9 m (~29.72 m chord), center (7904, 4256).
+            constexpr std::array<std::pair<double, double>, 4> cornerTargets = {{
+                {7924.8, 4224.0},
+                {7917.4, 4224.0},
+                {7909.9, 4224.0},
+                {7904.0, 4256.0},
+            }};
+            double worstCornerNorthErrorMeters = 0.0;
+            for (const auto& [targetEastMeters, targetNorthMeters] : cornerTargets) {
+                if (!cornerClipAllPassed) {
+                    break;
+                }
+                ridgeWorld.cameraState.surfacePositionMeters = glm::vec3{0.0f, 500.0f, 0.0f};
+                ridgeWorld.cameraState.surfaceYawRadians =
+                    static_cast<float>(std::atan2(targetEastMeters, targetNorthMeters));
+                ridgeWorld.cameraState.surfacePitchRadians = 0.0f;
+                const camera::CameraRay cornerRay = camera::computeCameraRayFromNormalizedScreen(
+                    ridgeWorld.cameraState, camera::ViewMode::SurfaceVoxels, 16.0f / 10.0f, 0.5f, 0.5f
+                );
+                SDL_GPUCommandBuffer* commandBuffer = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
+                ridgeEngine.dispatchFrameSimulation(
+                    commandBuffer, ridgeWorld, 0.0, cornerRay.origin, cornerRay.directionUnit, false
+                );
+                SDL_GPUFence* fence = SDL_SubmitGPUCommandBufferAndAcquireFence(commandBuffer);
+                ridgeEngine.trackSubmittedFence(fence, false);
+                ridgeEngine.pollCompletedReadbacks(ridgeWorld, true);
+                const gpu::GpuSurfaceProbeResult probe = ridgeEngine.latestProbeResult();
+                const auto report = world::buildFrameDiagnosticReport(ridgeWorld, probe, 16.0f / 10.0f, 0.5f, 0.5f, 60.0);
+                const double hitEast = report.inspectedVoxelColumn.localEastMeters;
+                const double hitNorth = report.inspectedVoxelColumn.localNorthMeters;
+                worstCornerNorthErrorMeters = std::max(worstCornerNorthErrorMeters, std::abs(hitNorth - 4224.0));
+                if (probe.hitFoundFlag <= 0.5f || std::abs(probe.hitDomainIndex - 3.0f) >= 0.5f ||
+                    !report.inspectedVoxelColumn.hasValidHit ||
+                    hitEast < 7868.0 || hitEast > 7940.0 || hitNorth < 4220.0 || hitNorth > 4292.0) {
+                    std::fprintf(
+                        stderr,
+                        "[test-gpu] FAILED (#120 P2 corner-clip 64x64m D3 pillar target=(%.1f,%.1f)): hit=%.0f dom=%.0f got=(%.2f,%.2f)\n",
+                        targetEastMeters, targetNorthMeters, probe.hitFoundFlag, probe.hitDomainIndex, hitEast, hitNorth
+                    );
+                    cornerClipAllPassed = false;
+                }
+            }
             ridgeEngine.shutdown();
-            if (!ridge7872Passed || !ridge9856Passed) {
+            if (!ridge7872Passed || !ridge9856Passed || !cornerClipAllPassed) {
                 std::fprintf(
                     stderr,
-                    "[test-gpu] FAILED (#120 P2 shallow 64m D3 ridge): hit7872=%d(%.2f m) hit9856=%d(%.2f m)\n",
+                    "[test-gpu] FAILED (#120 P2 shallow 64m D3 ridge/pillar): hit7872=%d(%.2f m) hit9856=%d(%.2f m) cornerClips=%d\n",
                     ridge7872Passed ? 1 : 0, ridgeHitEast7872,
-                    ridge9856Passed ? 1 : 0, ridgeHitEast9856
+                    ridge9856Passed ? 1 : 0, ridgeHitEast9856,
+                    cornerClipAllPassed ? 1 : 0
                 );
                 boundaryEngine.shutdown();
                 return false;
             }
             std::printf(
-                "[test-gpu] #120 P2 shallow 64m D3 ridge hit: E7872=%.2f m | E9856=%.2f m (PASS)\n",
-                ridgeHitEast7872, ridgeHitEast9856
+                "[test-gpu] #120 P2 shallow 64m D3 DDA ridge & corner-clip (12.8/21.2/29.7m chords): E7872=%.2f m | E9856=%.2f m | maxCornerErr=%.2f m (PASS)\n",
+                ridgeHitEast7872, ridgeHitEast9856, worstCornerNorthErrorMeters
             );
         }
 
