@@ -1,5 +1,5 @@
 // Cohesive GPU-authoritative single-pass 4-domain surface initializer sharing exact PhaseEquilibriumCommon and
-// SurfaceDelaunayPatchCommon rules with SurfaceContinuumShift.comp (zero CPU surface physics, #112, #111; 295 lines).
+// SurfaceDelaunayPatchCommon rules with SurfaceContinuumShift.comp (zero CPU surface physics, #112, #111; 296 lines).
 #include "simulation/PhaseEquilibriumCommon.slang"
 #include "simulation/SurfaceDelaunayPatchCommon.slang"
 
@@ -71,7 +71,8 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
     const float planetRadiusMeters = max(uniforms.planetPatchParameters.y, 1.0);
     const bool differentiationActive = (uniforms.planetPatchParameters.w > 0.5);
 
-    const uint thermoMaterialIndex = clamp(uint(uniforms.fallbackEnthalpyAndMaterial.z + 0.5), 0u, 127u);
+    const uint rawThermoMaterialIndex = clamp(uint(uniforms.fallbackEnthalpyAndMaterial.z + 0.5), 0u, 127u);
+    const uint thermoMaterialIndex = resolveThermodynamicMaterialIndex(rawThermoMaterialIndex, materialTable);
     const GpuMaterialParameters thermoMaterial = materialTable[thermoMaterialIndex];
     const float initMinimumEnthalpy = uniforms.enthalpyBoundsAndScale.x;
     const float effectiveFloorEnthalpy = uniforms.enthalpyBoundsAndScale.y;

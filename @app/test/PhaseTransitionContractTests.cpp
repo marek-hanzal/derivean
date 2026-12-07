@@ -1,12 +1,14 @@
-// Cohesive GPU contract test suite for Slice 2.2 phase transitions: latent heat plateaus, rock freezing/melting, water-ice crystallization, and basalt-granite lithology invariants (356 lines).
+// Cohesive GPU contract test suite for Slice 2.2 phase transitions: latent heat plateaus, rock freezing/melting, equal-mass Water<->Ice fusion energy (#118), and basalt-granite lithology invariants (567 lines).
 #include "GpuContractTestHelpers.hpp"
 #include "GpuContractTests.hpp"
 
+#include "material/fn/MaterialCatalog.hpp"
 #include "material/fn/PhaseEquilibrium.hpp"
 #include "material/type/MaterialIdentifier.hpp"
 #include "math/fn/Vector3DoubleOperations.hpp"
 #include "planet/fn/InitializePlanetState.hpp"
 #include "planet/fn/InspectPlanetState.hpp"
+#include "sphere/fn/BuildVoronoiSphereGrid.hpp"
 #include "world/fn/SimulationWorldFunctions.hpp"
 
 #include <algorithm>
@@ -346,6 +348,215 @@ bool verifyPhaseTransitionAndSolidification77(const render::device::GraphicsDevi
                 "[test-gpu] FAILED (#112 GPU Water vs Sand Coulomb): water(v=%.4f drift=%.2e) sand(v=%.4f drift=%.2e)\n",
                 waterSpeed, waterMassDrift, sandSpeed, sandMassDrift
             );
+            return false;
+        }
+    }
+
+    // 6. Issue #118: Production GPU equal-mass Water -> Ice freezing and Ice -> Water melting contract.
+    //    Verifies that starting from liquid Water (radiative freezing) OR solid Ice (solar melting) at
+    //    identical column mass crosses the isothermal 273.15 K plateau, transitions material identity
+    //    (Water <-> Ice), conserves total energy budget, and yields the exact Feistel (2003) latent heat
+    //    of fusion L_f = 333,500 J/kg in both directions.
+    {
+        constexpr double columnDepthMeters = 50.0;
+        constexpr double expectedLatentHeatJoulesPerKilogram = 333500.0;
+        const auto thermodynamicWaterProperties =
+            simulation::material::getMaterialProperties(MaterialIdentifier::Water);
+        const double referenceSpecificHeat =
+            thermodynamicWaterProperties.specificHeatCapacityJoulesPerKilogramKelvin;
+
+        auto dispatchJumpAndSync = [&](render::simulation::GpuSimulationEngine& simulationEngine,
+                                       engine::world::SimulationWorldState& targetWorld,
+                                       double jumpDeltaSeconds) -> bool {
+            SDL_GPUCommandBuffer* commandBuffer = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
+            simulationEngine.dispatchRadiativeTimeJump(commandBuffer, targetWorld, jumpDeltaSeconds);
+            SDL_SubmitGPUCommandBuffer(commandBuffer);
+            SDL_WaitForGPUIdle(graphicsDevice.deviceHandle());
+            return simulationEngine.syncCurrentPlanetStateBlocking(targetWorld);
+        };
+
+        // 6a. Liquid Water (274 K) freezing across 273.15 K plateau into solid Ice (radiative cooling, solar off).
+        engine::world::SimulationWorldState waterWorld = engine::world::createInitialSimulationWorld(118ULL);
+        waterWorld.planetConfiguration.targetCellSpacingKilometers = 440.0;
+        waterWorld.planetConfiguration.lloydRelaxationIterations = 8U;
+        waterWorld.planetConfiguration.primaryFluidMaterial = MaterialIdentifier::Water;
+        waterWorld.planetConfiguration.referenceFluidDepthMeters = columnDepthMeters;
+        waterWorld.planetConfiguration.initialMeanTemperatureKelvin = 274.0;
+        waterWorld.planetConfiguration.initialTemperatureAnomalyKelvin = 0.0;
+        waterWorld.planetConfiguration.initialWaveAmplitudeMeters = 0.0;
+        waterWorld.planetConfiguration.minimumTemperatureKelvin = 200.0;
+        waterWorld.planetConfiguration.maximumTemperatureKelvin = 360.0;
+        waterWorld.planetConfiguration.enableRadiativeCoolingToSpace = true;
+        waterWorld.planetConfiguration.astronomyConfiguration.enableSolarInsolation = false;
+        waterWorld.planetConfiguration.interiorConfiguration.enableInteriorGeothermalHeat = false;
+        waterWorld.planetGrid = simulation::sphere::buildVoronoiSphereGrid(
+            waterWorld.planetConfiguration.targetCellSpacingKilometers,
+            waterWorld.planetConfiguration.planetRadiusMeters,
+            waterWorld.planetConfiguration.lloydRelaxationIterations
+        );
+        waterWorld.initialPlanetState =
+            simulation::planet::initializePlanetState(waterWorld.planetGrid, waterWorld.planetConfiguration);
+        waterWorld.currentPlanetState = waterWorld.initialPlanetState;
+        const double waterInitialMassKilograms = waterWorld.initialPlanetState.initialTotalFluidMassKilograms;
+
+        render::simulation::GpuSimulationEngine waterEngine;
+        if (!waterEngine.initialize(graphicsDevice, waterWorld)) {
+            return false;
+        }
+        // Jump to midpoint of 273.15 K freezing plateau (~325 days) and verify isothermal plateau.
+        if (!dispatchJumpAndSync(waterEngine, waterWorld, 325.0 * 86400.0)) {
+            waterEngine.shutdown();
+            return false;
+        }
+        const auto waterMidDiagnostics = waterWorld.latestPlanetDiagnostics;
+        if (std::abs(waterMidDiagnostics.meanTemperatureKelvin - 273.15) > 0.05 ||
+            waterMidDiagnostics.meanSolidFraction <= 0.35 ||
+            waterMidDiagnostics.meanSolidFraction >= 0.65) {
+            std::fprintf(
+                stderr,
+                "[test-gpu] FAILED (#118 Water freezing plateau): meanT=%.3f K meanSolid=%.4f\n",
+                waterMidDiagnostics.meanTemperatureKelvin,
+                waterMidDiagnostics.meanSolidFraction
+            );
+            waterEngine.shutdown();
+            return false;
+        }
+
+        // Complete freezing past solidus (+360 days -> total 685 days) and measure released fusion energy per kg.
+        const bool waterFrozenSynced = dispatchJumpAndSync(waterEngine, waterWorld, 360.0 * 86400.0);
+        waterEngine.shutdown();
+        if (!waterFrozenSynced) {
+            return false;
+        }
+        const auto frozenDiagnostics = waterWorld.latestPlanetDiagnostics;
+        const double freezeSensibleJoules =
+            waterInitialMassKilograms * referenceSpecificHeat * (274.0 - frozenDiagnostics.meanTemperatureKelvin);
+        const double measuredFreezeLatentJoulesPerKilogram =
+            (frozenDiagnostics.totalRadiatedEnergyJoules - freezeSensibleJoules) / waterInitialMassKilograms;
+        const bool allCellsFrozenToIce =
+            frozenDiagnostics.meanSolidFraction >= 0.999 &&
+            frozenDiagnostics.maximumTemperatureKelvin < 273.15 &&
+            waterWorld.currentPlanetState.cellMaterialIdentifiers[0U] == MaterialIdentifier::Ice;
+
+        // 6b. Solid Ice (272 K) at EQUAL MASS melting across 273.15 K plateau into liquid Water (solar heating).
+        engine::world::SimulationWorldState iceWorld = engine::world::createInitialSimulationWorld(118ULL);
+        iceWorld.planetConfiguration.targetCellSpacingKilometers = 440.0;
+        iceWorld.planetConfiguration.lloydRelaxationIterations = 8U;
+        iceWorld.planetConfiguration.primaryFluidMaterial = MaterialIdentifier::Ice;
+        iceWorld.planetConfiguration.referenceFluidDepthMeters = columnDepthMeters;
+        iceWorld.planetConfiguration.initialMeanTemperatureKelvin = 272.0;
+        iceWorld.planetConfiguration.initialTemperatureAnomalyKelvin = 0.0;
+        iceWorld.planetConfiguration.initialWaveAmplitudeMeters = 0.0;
+        iceWorld.planetConfiguration.minimumTemperatureKelvin = 200.0;
+        iceWorld.planetConfiguration.maximumTemperatureKelvin = 360.0;
+        iceWorld.planetConfiguration.enableRadiativeCoolingToSpace = true;
+        iceWorld.planetConfiguration.astronomyConfiguration.enableSolarInsolation = true;
+        iceWorld.planetConfiguration.astronomyConfiguration.axialObliquityRadians = 0.0;
+        iceWorld.planetConfiguration.astronomyConfiguration.presentSolarConstantWattsPerSquareMeter = 7000.0;
+        iceWorld.planetConfiguration.interiorConfiguration.enableInteriorGeothermalHeat = false;
+        iceWorld.planetGrid = waterWorld.planetGrid;
+        iceWorld.initialPlanetState =
+            simulation::planet::initializePlanetState(iceWorld.planetGrid, iceWorld.planetConfiguration);
+        iceWorld.currentPlanetState = iceWorld.initialPlanetState;
+        const double iceInitialMassKilograms = iceWorld.initialPlanetState.initialTotalFluidMassKilograms;
+
+        // Verify equal planetary column mass between Water and Ice worlds.
+        if (std::abs(iceInitialMassKilograms - waterInitialMassKilograms) / waterInitialMassKilograms > 1.0e-12 ||
+            iceWorld.initialPlanetState.cellMaterialIdentifiers[0U] != MaterialIdentifier::Ice) {
+            std::fprintf(
+                stderr,
+                "[test-gpu] FAILED (#118 equal-mass Ice setup): iceMass=%.6e waterMass=%.6e\n",
+                iceInitialMassKilograms,
+                waterInitialMassKilograms
+            );
+            return false;
+        }
+
+        render::simulation::GpuSimulationEngine iceEngine;
+        if (!iceEngine.initialize(graphicsDevice, iceWorld)) {
+            return false;
+        }
+        // First jump (+400 days): equatorial Ice cells enter the isothermal 273.15 K melting plateau.
+        if (!dispatchJumpAndSync(iceEngine, iceWorld, 400.0 * 86400.0)) {
+            iceEngine.shutdown();
+            return false;
+        }
+        std::uint32_t equatorialPlateauCellCount = 0U;
+        for (std::uint32_t cellIndex = 0U; cellIndex < iceWorld.planetGrid.totalCellCount; ++cellIndex) {
+            if (std::abs(iceWorld.planetGrid.cellDirections[cellIndex].coordinateY) < 0.25 &&
+                std::abs(iceWorld.currentPlanetState.temperatureKelvin[cellIndex] - 273.15) < 0.05 &&
+                iceWorld.currentPlanetState.solidFraction[cellIndex] > 0.1 &&
+                iceWorld.currentPlanetState.solidFraction[cellIndex] < 0.9) {
+                equatorialPlateauCellCount += 1U;
+            }
+        }
+        if (equatorialPlateauCellCount == 0U) {
+            std::fprintf(stderr, "[test-gpu] FAILED (#118 Ice melting plateau): no equatorial cells on 273.15 K plateau\n");
+            iceEngine.shutdown();
+            return false;
+        }
+
+        // Second jump (+450 days): equatorial cells finish melting into liquid Water (solidFraction == 0).
+        const bool iceMeltedSynced = dispatchJumpAndSync(iceEngine, iceWorld, 450.0 * 86400.0);
+        iceEngine.shutdown();
+        if (!iceMeltedSynced) {
+            return false;
+        }
+        const auto meltedDiagnostics = iceWorld.latestPlanetDiagnostics;
+        std::uint32_t fullyMeltedCellCount = 0U;
+        double sumMeasuredMeltLatentJoulesPerKilogram = 0.0;
+        double maximumMeltLatentRelativeError = 0.0;
+        for (std::uint32_t cellIndex = 0U; cellIndex < iceWorld.planetGrid.totalCellCount; ++cellIndex) {
+            if (iceWorld.currentPlanetState.solidFraction[cellIndex] <= 1.0e-5 &&
+                iceWorld.currentPlanetState.cellMaterialIdentifiers[cellIndex] == MaterialIdentifier::Water &&
+                iceWorld.currentPlanetState.temperatureKelvin[cellIndex] > 273.2 &&
+                iceWorld.currentPlanetState.temperatureKelvin[cellIndex] < 359.0) {
+                const double cellDepth = iceWorld.currentPlanetState.fluidDepthMeters[cellIndex];
+                const double netEnthalpyDeltaKelvin =
+                    (iceWorld.currentPlanetState.cumulativeAbsorbedSolarDepthTemperature[cellIndex] -
+                     iceWorld.currentPlanetState.cumulativeRadiatedDepthTemperature[cellIndex]) /
+                    cellDepth;
+                const double sensibleHeatingKelvin =
+                    iceWorld.currentPlanetState.temperatureKelvin[cellIndex] - 272.0;
+                const double cellMeasuredLatentJoulesPerKilogram =
+                    referenceSpecificHeat * (netEnthalpyDeltaKelvin - sensibleHeatingKelvin);
+                const double relativeError =
+                    std::abs(cellMeasuredLatentJoulesPerKilogram - expectedLatentHeatJoulesPerKilogram) /
+                    expectedLatentHeatJoulesPerKilogram;
+                maximumMeltLatentRelativeError = std::max(maximumMeltLatentRelativeError, relativeError);
+                sumMeasuredMeltLatentJoulesPerKilogram += cellMeasuredLatentJoulesPerKilogram;
+                fullyMeltedCellCount += 1U;
+            }
+        }
+        const double meanMeasuredMeltLatentJoulesPerKilogram =
+            (fullyMeltedCellCount > 0U)
+                ? (sumMeasuredMeltLatentJoulesPerKilogram / static_cast<double>(fullyMeltedCellCount))
+                : 0.0;
+        const double freezeRelativeError =
+            std::abs(measuredFreezeLatentJoulesPerKilogram - expectedLatentHeatJoulesPerKilogram) /
+            expectedLatentHeatJoulesPerKilogram;
+        const double freezeVsMeltRelativeDifference =
+            std::abs(measuredFreezeLatentJoulesPerKilogram - meanMeasuredMeltLatentJoulesPerKilogram) /
+            expectedLatentHeatJoulesPerKilogram;
+
+        std::printf(
+            "[test-gpu] #118 Water<->Ice equal-mass GPU phase fusion: L_freeze=%.1f J/kg (err=%.3e) L_melt=%.1f J/kg (maxCellErr=%.3e, %u melted cells) freezeBudgetDrift=%+.3e meltBudgetDrift=%+.3e\n",
+            measuredFreezeLatentJoulesPerKilogram,
+            freezeRelativeError,
+            meanMeasuredMeltLatentJoulesPerKilogram,
+            maximumMeltLatentRelativeError,
+            fullyMeltedCellCount,
+            frozenDiagnostics.relativeEnergyBudgetDrift,
+            meltedDiagnostics.relativeEnergyBudgetDrift
+        );
+        if (!allCellsFrozenToIce ||
+            fullyMeltedCellCount == 0U ||
+            freezeRelativeError > 1.0e-3 ||
+            maximumMeltLatentRelativeError > 1.0e-3 ||
+            freezeVsMeltRelativeDifference > 1.0e-3 ||
+            std::abs(frozenDiagnostics.relativeEnergyBudgetDrift) > 1.0e-5 ||
+            std::abs(meltedDiagnostics.relativeEnergyBudgetDrift) > 1.0e-5) {
+            std::fprintf(stderr, "[test-gpu] FAILED (#118 Water<->Ice equal-mass GPU fusion energy mismatch)\n");
             return false;
         }
     }

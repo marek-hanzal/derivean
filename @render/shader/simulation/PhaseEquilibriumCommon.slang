@@ -23,10 +23,10 @@ uint resolveThermodynamicMaterialIndex(
     uint currentMaterialIndex,
     StructuredBuffer<GpuMaterialParameters> materialTable
 ) {
-    if (currentMaterialIndex == kWaterMaterialIndex || currentMaterialIndex == kIceMaterialIndex) {
+    const uint baseIndex = currentMaterialIndex & 63u;
+    if (baseIndex == kWaterMaterialIndex || baseIndex == kIceMaterialIndex) {
         return kWaterMaterialIndex;
     }
-    const uint baseIndex = currentMaterialIndex & 63u;
     if (baseIndex == kSilicateMagmaMaterialIndex) {
         return kSilicateMagmaMaterialIndex | 64u;
     }

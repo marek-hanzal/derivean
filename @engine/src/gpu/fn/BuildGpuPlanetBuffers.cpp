@@ -1,7 +1,8 @@
-// Cohesive GPU SCVT planet buffer builders: edge geometry, topology, 112-byte cell state, 48-byte Slice 4.2b/4.3 mantle/crust layer state, and globe vertices (288 lines).
+// Cohesive GPU SCVT planet buffer builders: edge geometry, topology, 112-byte cell state, 48-byte Slice 4.2b/4.3 mantle/crust layer state, and globe vertices (292 lines).
 #include "gpu/fn/BuildGpuInitialBuffers.hpp"
 
 #include "material/fn/MaterialCatalog.hpp"
+#include "material/fn/PhaseEquilibrium.hpp"
 #include "math/fn/Vector3DoubleOperations.hpp"
 
 namespace derivean::engine::gpu {
@@ -87,8 +88,11 @@ std::vector<GpuPlanetCellState> buildGpuPlanetInitialCellStates(
                 : planetState.primaryFluidMaterial;
         const float gpuMaterialIndex =
             static_cast<float>(simulation::material::computeGpuMaterialTableIndex(cellMaterial));
-        const float thermodynamicMaterialIndex =
-            static_cast<float>(simulation::material::computeGpuMaterialTableIndex(planetState.primaryFluidMaterial));
+        const float thermodynamicMaterialIndex = static_cast<float>(
+            simulation::material::computeGpuMaterialTableIndex(
+                simulation::material::resolveThermodynamicMaterialIdentifier(planetState.primaryFluidMaterial)
+            )
+        );
         const float cellSolidFraction =
             (cellIndex < planetState.solidFraction.size())
                 ? static_cast<float>(planetState.solidFraction[cellIndex])

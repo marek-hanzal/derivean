@@ -7,6 +7,24 @@
 
 namespace derivean::simulation::material {
 
+MaterialIdentifier resolveThermodynamicMaterialIdentifier(MaterialIdentifier materialIdentifier) noexcept {
+    const MaterialIdentifier baseMaterial = extractBaseMaterial(materialIdentifier);
+    if (baseMaterial == MaterialIdentifier::Water || baseMaterial == MaterialIdentifier::Ice) {
+        return MaterialIdentifier::Water;
+    }
+    if (baseMaterial == MaterialIdentifier::SilicateMagma) {
+        return MaterialIdentifier::SilicateMagma;
+    }
+    const MaterialProperties baseProperties = getMaterialProperties(baseMaterial);
+    if (isMoltenMaterial(materialIdentifier) ||
+        (baseProperties.rheologyModel == RheologyModel::RigidSolid &&
+         baseProperties.solidusTemperatureKelvin > 0.0 &&
+         baseProperties.latentHeatFusionJoulesPerKilogram > 0.0)) {
+        return makeMoltenMaterial(baseMaterial);
+    }
+    return materialIdentifier;
+}
+
 double computeLatentTemperatureEquivalentKelvin(const MaterialProperties& properties) noexcept {
     if (properties.rheologyModel == RheologyModel::GranularCoulomb ||
         properties.solidusTemperatureKelvin <= 0.0 ||
@@ -21,7 +39,8 @@ double computeSpecificEnthalpyEquivalentKelvin(
     double temperatureKelvin,
     MaterialIdentifier materialIdentifier
 ) noexcept {
-    const MaterialProperties properties = getMaterialProperties(materialIdentifier);
+    const MaterialIdentifier thermodynamicMaterial = resolveThermodynamicMaterialIdentifier(materialIdentifier);
+    const MaterialProperties properties = getMaterialProperties(thermodynamicMaterial);
     const double latentTemperatureEquivalent = computeLatentTemperatureEquivalentKelvin(properties);
     if (latentTemperatureEquivalent <= 0.0) {
         return temperatureKelvin;
@@ -43,7 +62,8 @@ PhaseEquilibriumState equilibratePhaseFromEnthalpy(
     MaterialIdentifier lithologyMaterialIdentifier
 ) noexcept {
     const MaterialIdentifier baseLithology = extractBaseMaterial(lithologyMaterialIdentifier);
-    const MaterialProperties properties = getMaterialProperties(lithologyMaterialIdentifier);
+    const MaterialIdentifier thermodynamicMaterial = resolveThermodynamicMaterialIdentifier(lithologyMaterialIdentifier);
+    const MaterialProperties properties = getMaterialProperties(thermodynamicMaterial);
     const double latentTemperatureEquivalent = computeLatentTemperatureEquivalentKelvin(properties);
 
     PhaseEquilibriumState equilibrium{};
@@ -111,7 +131,8 @@ double computeSuspensionDynamicViscosityPascalSeconds(
     if (clampedSolid >= rheologicalLockupSolidFraction) {
         return 1.0e12;
     }
-    const double meltViscosity = computeDynamicViscosityPascalSeconds(lithologyMaterialIdentifier, temperatureKelvin);
+    const MaterialIdentifier thermodynamicMaterial = resolveThermodynamicMaterialIdentifier(lithologyMaterialIdentifier);
+    const double meltViscosity = computeDynamicViscosityPascalSeconds(thermodynamicMaterial, temperatureKelvin);
     if (clampedSolid <= 0.0) {
         return meltViscosity;
     }

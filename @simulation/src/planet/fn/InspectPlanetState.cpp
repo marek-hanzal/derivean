@@ -1,4 +1,4 @@
-// Cohesive global SCVT planet diagnostics reduction (including Slice 4.3 3-layer metrics), single-cell inspector, and continuous Delaunay sampler (472 lines).
+// Cohesive global SCVT planet diagnostics reduction (including Slice 4.3 3-layer metrics), single-cell inspector, and continuous Delaunay sampler (474 lines).
 #include "planet/fn/InspectPlanetState.hpp"
 
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
@@ -30,8 +30,10 @@ PlanetDiagnostics computePlanetDiagnostics(
     diagnostics.minimumTemperatureKelvin = std::numeric_limits<double>::max();
     diagnostics.maximumTemperatureKelvin = std::numeric_limits<double>::lowest();
 
+    const material::MaterialIdentifier thermodynamicMaterial =
+        material::resolveThermodynamicMaterialIdentifier(state.primaryFluidMaterial);
     const material::MaterialProperties materialProperties =
-        material::getMaterialProperties(state.primaryFluidMaterial);
+        material::getMaterialProperties(thermodynamicMaterial);
     const double referenceDensity = materialProperties.referenceDensityKilogramsPerCubicMeter;
     const double specificHeat = materialProperties.specificHeatCapacityJoulesPerKilogramKelvin;
     const double gravity = configuration.surfaceGravityMetersPerSecondSquared;

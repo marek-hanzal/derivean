@@ -28,7 +28,12 @@ GpuMaterialParameters packGpuMaterialEntry(
     const float linearGreen = srgbChannelToLinear((colorHex >> 8U) & 0xFFU);
     const float linearBlue = srgbChannelToLinear(colorHex & 0xFFU);
 
-    const float vftAOrViscosity =
+    // Packs every active simulation/rendering field from MaterialCatalog.cpp into the 5 x float4 GPU slot:
+    // - Slots [0..63]: native-phase materials (optical albedo/emissivity, solid/granular/liquid properties).
+    // - Slots [64..127]: molten counterparts resolved by PhaseEquilibriumCommon.slang::resolveThermodynamicMaterialIndex
+    //   for Rock <-> MoltenRock and SilicateMagma <-> Basalt; Water <-> Ice resolves to native slot 11 (Water)
+    //   so conserved enthalpy, volumetric heat capacity, and L_f = 333,500 J/kg stay invariant across freezing/melting.
+    const float vogelFulcherAOrReferenceViscosity =
         (properties.rheologyModel == simulation::material::RheologyModel::VogelFulcherTammannMelt)
             ? static_cast<float>(properties.vogelFulcherConstantA)
             : static_cast<float>(properties.referenceDynamicViscosityPascalSeconds);
@@ -48,7 +53,7 @@ GpuMaterialParameters packGpuMaterialEntry(
         static_cast<float>(properties.solidusTemperatureKelvin),
         static_cast<float>(properties.liquidusTemperatureKelvin),
         static_cast<float>(static_cast<std::uint32_t>(properties.rheologyModel)),
-        vftAOrViscosity,
+        vogelFulcherAOrReferenceViscosity,
         static_cast<float>(properties.vogelFulcherConstantB),
         static_cast<float>(properties.vogelFulcherConstantC),
         static_cast<float>(properties.basalDragCoefficient),

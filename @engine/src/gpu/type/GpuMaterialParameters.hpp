@@ -12,8 +12,8 @@ struct GpuMaterialParameters {
 
     float rheologyModelCode = 1.0f; // 0 = Newtonian, 1 = VFT melt, 2 = Granular Coulomb, 3 = Rigid solid
     float vogelFulcherAOrReferenceViscosity = -4.55f;
-    float vogelFulcherConstantB = 5200.0f;
-    float vogelFulcherConstantC = 580.0f;
+    float vogelFulcherConstantB = 4614.2f;
+    float vogelFulcherConstantC = 636.4f;
 
     float basalDragCoefficient = 0.0025f;
     float coulombFrictionTangent = 0.0f;

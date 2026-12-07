@@ -1,9 +1,10 @@
-// Cohesive parallel E-core GPU planet snapshot conservation, deep interior & Slice 4.3 3-layer diagnostics reduction (367 lines).
+// Cohesive parallel E-core GPU planet snapshot conservation, deep interior & Slice 4.3 3-layer diagnostics reduction (371 lines).
 #include "simulation/fn/ComputeGpuPlanetDiagnostics.hpp"
 
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
 #include "interior/fn/InteriorProperties.hpp"
 #include "material/fn/MaterialCatalog.hpp"
+#include "material/fn/PhaseEquilibrium.hpp"
 #include "planet/fn/InspectPlanetState.hpp"
 
 #include <algorithm>
@@ -83,8 +84,11 @@ derivean::simulation::planet::PlanetDiagnostics computeGpuPlanetDiagnostics(
         derivean::simulation::interior::computeActiveUpperMantleHeatCapacityFraction(interiorConfigForReduction);
     const double lowerFraction = 1.0 - upperFraction;
 
-    const auto materialProperties = derivean::simulation::material::getMaterialProperties(
+    const auto thermodynamicMaterial = derivean::simulation::material::resolveThermodynamicMaterialIdentifier(
         planetConfiguration.primaryFluidMaterial
+    );
+    const auto materialProperties = derivean::simulation::material::getMaterialProperties(
+        thermodynamicMaterial
     );
     const double density = materialProperties.referenceDensityKilogramsPerCubicMeter;
     const double specificHeat = materialProperties.specificHeatCapacityJoulesPerKilogramKelvin;

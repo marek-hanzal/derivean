@@ -38,19 +38,21 @@ struct MaterialProperties {
     double porosityFraction = 0.0;
     double hydraulicConductivityMetersPerSecond = 0.0;
 
-    // Thermodynamics & phase transitions.
+    // Thermodynamics & phase transitions (zero-initialized by default so non-melting or
+    // non-silicate entries never silently inherit silicate rock melting or VFT parameters).
     double referenceTemperatureKelvin = 290.0;
     double thermalConductivityWattsPerMeterKelvin = 2.0;
     double specificHeatCapacityJoulesPerKilogramKelvin = 900.0;
-    double solidusTemperatureKelvin = 1400.0;
-    double liquidusTemperatureKelvin = 1750.0;
-    double latentHeatFusionJoulesPerKilogram = 4.0e5;
+    double solidusTemperatureKelvin = 0.0;
+    double liquidusTemperatureKelvin = 0.0;
+    double latentHeatFusionJoulesPerKilogram = 0.0;
 
     // Continuum rheology (Newtonian / VFT Giordano et al. 2008 / Granular Coulomb).
+    // Only silicate melts populate non-zero Vogel-Fulcher-Tammann (A, B, C) parameters.
     double referenceDynamicViscosityPascalSeconds = 1.0e-3;
-    double vogelFulcherConstantA = -4.55;
-    double vogelFulcherConstantB = 5200.0;
-    double vogelFulcherConstantC = 580.0;
+    double vogelFulcherConstantA = 0.0;
+    double vogelFulcherConstantB = 0.0;
+    double vogelFulcherConstantC = 0.0;
     double surfaceTensionNewtonsPerMeter = 0.0;
     double basalDragCoefficient = 0.0025;
 

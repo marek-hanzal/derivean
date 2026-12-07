@@ -1,9 +1,10 @@
-// Cohesive pure-CPU simulation unit tests: SCVT sphere geometry & memoization, MaterialCatalog, Blackbody radiation, InteriorProperties, PhaseEquilibrium, Pass DAG, PlanetaryAstronomy, and InitializePlanetState (479 lines).
+// Cohesive pure-CPU simulation unit tests: SCVT sphere geometry & memoization, MaterialCatalog, Blackbody radiation, InteriorProperties, PhaseEquilibrium, Pass DAG, PlanetaryAstronomy, and InitializePlanetState (590 lines).
 #include "PhaseEquilibriumAndDagTests.hpp"
 #include "interior/fn/InteriorProperties.hpp"
 #include "material/constant/ThermodynamicConstants.hpp"
 #include "material/fn/BlackbodyRadiation.hpp"
 #include "material/fn/MaterialCatalog.hpp"
+#include "material/fn/PhaseEquilibrium.hpp"
 #include "math/fn/DeterministicHash.hpp"
 #include "math/fn/Vector3DoubleOperations.hpp"
 #include "planet/fn/InitializePlanetState.hpp"
@@ -194,6 +195,116 @@ void testMaterialPropertiesBlackbodyAndStefanBoltzmann() {
     requireCondition(
         iceAlbedo > waterAlbedo + 0.3 && waterAlbedo > 0.0 && iceAlbedo <= 0.95,
         "Broadband solar albedo distinguishes high-albedo Ice from darker liquid Water"
+    );
+
+    // Issue #118: Water, Ice, and Snow fusion enthalpy consistency (333.5 kJ/kg, Feistel 2003 / IAPWS),
+    // zero silent cross-group inheritance of silicate 400 kJ/kg or VFT constants, and reproducible
+    // Giordano, Russell & Dingwell (2008) Table 1 VFT monotonicity across Peridotite < Basalt < Granite.
+    const auto waterProperties = material::getMaterialProperties(material::MaterialIdentifier::Water);
+    const auto iceProperties = material::getMaterialProperties(material::MaterialIdentifier::Ice);
+    const auto snowProperties = material::getMaterialProperties(material::MaterialIdentifier::Snow);
+    const auto airProperties = material::getMaterialProperties(material::MaterialIdentifier::Air);
+    const auto timberProperties = material::getMaterialProperties(material::MaterialIdentifier::Timber);
+    const auto coalProperties = material::getMaterialProperties(material::MaterialIdentifier::Coal);
+    const auto mossProperties = material::getMaterialProperties(material::MaterialIdentifier::Moss);
+    const auto rockSaltProperties = material::getMaterialProperties(material::MaterialIdentifier::RockSalt);
+    const auto limestoneProperties = material::getMaterialProperties(material::MaterialIdentifier::Limestone);
+
+    const bool waterIceSnowFusionConsistent =
+        std::abs(waterProperties.latentHeatFusionJoulesPerKilogram - 333550.0) <= 100.0 &&
+        iceProperties.latentHeatFusionJoulesPerKilogram == waterProperties.latentHeatFusionJoulesPerKilogram &&
+        snowProperties.latentHeatFusionJoulesPerKilogram == waterProperties.latentHeatFusionJoulesPerKilogram &&
+        iceProperties.latentHeatFusionJoulesPerKilogram < 350000.0 &&
+        std::abs(waterProperties.thermalEmissivity - 0.96) < 1.0e-9 &&
+        std::abs(iceProperties.thermalEmissivity - 0.97) < 1.0e-9 &&
+        std::abs(snowProperties.thermalEmissivity - 0.985) < 1.0e-9;
+    requireCondition(
+        waterIceSnowFusionConsistent,
+        "#118: Water, Ice, and Snow share consistent 333.5 kJ/kg fusion enthalpy (Feistel 2003) and cryosphere emissivities"
+    );
+
+    const bool nonSilicatesHaveNoSilicateInheritance =
+        airProperties.latentHeatFusionJoulesPerKilogram == 0.0 &&
+        airProperties.solidusTemperatureKelvin == 0.0 &&
+        airProperties.vogelFulcherConstantB == 0.0 &&
+        iceProperties.vogelFulcherConstantB == 0.0 &&
+        iceProperties.surfaceTensionNewtonsPerMeter == 0.0 &&
+        snowProperties.vogelFulcherConstantB == 0.0 &&
+        timberProperties.latentHeatFusionJoulesPerKilogram == 0.0 &&
+        timberProperties.vogelFulcherConstantB == 0.0 &&
+        coalProperties.latentHeatFusionJoulesPerKilogram == 0.0 &&
+        coalProperties.vogelFulcherConstantB == 0.0 &&
+        mossProperties.latentHeatFusionJoulesPerKilogram == 0.0 &&
+        mossProperties.vogelFulcherConstantB == 0.0 &&
+        rockSaltProperties.vogelFulcherConstantB == 0.0 &&
+        limestoneProperties.vogelFulcherConstantB == 0.0;
+    requireCondition(
+        nonSilicatesHaveNoSilicateInheritance,
+        "#118: Non-silicate materials never silently inherit silicate fusion enthalpy, surface tension, or VFT parameters"
+    );
+
+    bool allCatalogEmissivitiesAndAlbedosValid = true;
+    const std::size_t baseMaterialCount = static_cast<std::size_t>(material::MaterialIdentifier::BaseMaterialCount);
+    for (std::size_t materialSlot = 0U; materialSlot < baseMaterialCount; ++materialSlot) {
+        const auto identifier = static_cast<material::MaterialIdentifier>(materialSlot);
+        const auto entryProperties = material::getMaterialProperties(identifier);
+        const double entryAlbedo = material::computeSurfaceSolarAlbedo(entryProperties);
+        if (identifier == material::MaterialIdentifier::Air) {
+            if (entryProperties.thermalEmissivity != 0.0) {
+                allCatalogEmissivitiesAndAlbedosValid = false;
+            }
+        } else if (entryProperties.thermalEmissivity < 0.80 || entryProperties.thermalEmissivity > 0.99 ||
+                   entryAlbedo < 0.0 || entryAlbedo > 0.95) {
+            allCatalogEmissivitiesAndAlbedosValid = false;
+        }
+    }
+    requireCondition(
+        allCatalogEmissivitiesAndAlbedosValid,
+        "#118: Every base material catalog entry has physically bounded thermal emissivity and solar albedo"
+    );
+
+    const auto moltenBasalt = material::makeMoltenMaterial(material::MaterialIdentifier::Basalt);
+    const auto moltenAndesite = material::makeMoltenMaterial(material::MaterialIdentifier::Andesite);
+    const auto moltenGranite = material::makeMoltenMaterial(material::MaterialIdentifier::Granite);
+    const auto moltenRhyolite = material::makeMoltenMaterial(material::MaterialIdentifier::Rhyolite);
+    const double viscosityPeridotite1600 = material::computeDynamicViscosityPascalSeconds(moltenPeridotite, 1600.0);
+    const double viscosityBasalt1600 = material::computeDynamicViscosityPascalSeconds(moltenBasalt, 1600.0);
+    const double viscosityAndesite1600 = material::computeDynamicViscosityPascalSeconds(moltenAndesite, 1600.0);
+    const double viscosityGranite1600 = material::computeDynamicViscosityPascalSeconds(moltenGranite, 1600.0);
+    const double viscosityRhyolite1600 = material::computeDynamicViscosityPascalSeconds(moltenRhyolite, 1600.0);
+    const auto graniteProperties = material::getMaterialProperties(material::MaterialIdentifier::Granite);
+    const auto basaltProperties = material::getMaterialProperties(material::MaterialIdentifier::Basalt);
+    const auto peridotiteProperties = material::getMaterialProperties(material::MaterialIdentifier::Peridotite);
+    requireCondition(
+        viscosityPeridotite1600 > 0.5 &&
+            viscosityPeridotite1600 < viscosityBasalt1600 &&
+            viscosityBasalt1600 < viscosityAndesite1600 &&
+            viscosityAndesite1600 < viscosityGranite1600 &&
+            viscosityGranite1600 < viscosityRhyolite1600 &&
+            peridotiteProperties.vogelFulcherConstantA == -4.55 &&
+            basaltProperties.vogelFulcherConstantA == -4.55 &&
+            graniteProperties.vogelFulcherConstantA == -4.55 &&
+            peridotiteProperties.vogelFulcherConstantB < basaltProperties.vogelFulcherConstantB &&
+            basaltProperties.vogelFulcherConstantB < graniteProperties.vogelFulcherConstantB &&
+            peridotiteProperties.vogelFulcherConstantC > basaltProperties.vogelFulcherConstantC &&
+            basaltProperties.vogelFulcherConstantC > graniteProperties.vogelFulcherConstantC,
+        "#118: Giordano et al. (2008) Table 1 VFT melts are strictly monotonic Peridotite < Basalt < Andesite < Granite < Rhyolite"
+    );
+
+    const bool thermodynamicParentConsistent =
+        material::resolveThermodynamicMaterialIdentifier(material::MaterialIdentifier::Water) ==
+            material::MaterialIdentifier::Water &&
+        material::resolveThermodynamicMaterialIdentifier(material::MaterialIdentifier::Ice) ==
+            material::MaterialIdentifier::Water &&
+        material::resolveThermodynamicMaterialIdentifier(material::MaterialIdentifier::Basalt) == moltenBasalt &&
+        material::resolveThermodynamicMaterialIdentifier(moltenBasalt) == moltenBasalt &&
+        std::abs(
+            material::computeSpecificEnthalpyEquivalentKelvin(280.0, material::MaterialIdentifier::Water) -
+            material::computeSpecificEnthalpyEquivalentKelvin(280.0, material::MaterialIdentifier::Ice)
+        ) < 1.0e-12;
+    requireCondition(
+        thermodynamicParentConsistent,
+        "#118: Water and Ice resolve to identical thermodynamic parent and enthalpy scale across phase transitions"
     );
 }
 

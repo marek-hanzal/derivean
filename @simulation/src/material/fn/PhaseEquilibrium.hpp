@@ -10,6 +10,11 @@ namespace derivean::simulation::material {
 // (Marsh 1981; Solomatov 2000; Costa et al. 2009; Lebrun et al. 2013).
 inline constexpr double rheologicalLockupSolidFraction = 0.60;
 
+// Resolves the canonical thermodynamic parent slot shared between CPU initialization/diagnostics and
+// GPU PhaseEquilibriumCommon.slang so Water<->Ice, SilicateMagma<->Basalt, and Rock<->MoltenRock
+// preserve identical reference density, specific heat capacity, and latent heat across phase changes.
+MaterialIdentifier resolveThermodynamicMaterialIdentifier(MaterialIdentifier materialIdentifier) noexcept;
+
 // Latent heat of fusion expressed in temperature-equivalent Kelvin: L_f / c_p.
 double computeLatentTemperatureEquivalentKelvin(const MaterialProperties& properties) noexcept;
 

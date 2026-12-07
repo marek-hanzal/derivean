@@ -1,4 +1,4 @@
-// Cohesive GPU surface compute pass dispatchers: domain initialization, substepped physics, two-way coupling, reflux, shift, cooling/geothermal, origin foot sync, and probe (946 lines).
+// Cohesive GPU surface compute pass dispatchers: domain initialization, substepped physics, two-way coupling, reflux, shift, cooling/geothermal, origin foot sync, and probe (949 lines).
 #include "simulation/fn/SurfaceComputeDispatch.hpp"
 
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
@@ -248,8 +248,11 @@ bool dispatchSurfaceInitializeDomains(
     );
     const float fallbackEnthalpyHigh = static_cast<float>(fallbackAnchorEnthalpy);
     const float fallbackEnthalpyLow = static_cast<float>(fallbackAnchorEnthalpy - static_cast<double>(fallbackEnthalpyHigh));
-    const float thermodynamicMaterialIndex =
-        static_cast<float>(derivean::simulation::material::computeGpuMaterialTableIndex(primaryFluidMaterial));
+    const float thermodynamicMaterialIndex = static_cast<float>(
+        derivean::simulation::material::computeGpuMaterialTableIndex(
+            derivean::simulation::material::resolveThermodynamicMaterialIdentifier(primaryFluidMaterial)
+        )
+    );
     const float fallbackThermalDepth = static_cast<float>(std::max(
         (anchorThermalColumnDepthMeters > 0.0) ? anchorThermalColumnDepthMeters : planetConfiguration.referenceFluidDepthMeters,
         1.0e-3
