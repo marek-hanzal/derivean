@@ -1,4 +1,4 @@
-// Cohesive native GPU test runner and benchmark harness with --fast, --only <suite> filter, and per-suite timings (433 lines).
+// Cohesive native GPU test runner and benchmark harness with --fast, --only <suite> filter, and per-suite timings (435 lines).
 #include "FlatMapProjectionContractTests.hpp"
 #include "GpuContractTests.hpp"
 #include "SurfaceBedrockEditTests.hpp"
@@ -95,6 +95,8 @@ int main(int argumentCount, char** argumentValues) {
             ok = application::test::verifyBoundedReplayLedger137(graphicsDevice);
         } else if (std::strcmp(suiteName, "surface-bedrock-edit") == 0) {
             ok = application::test::verifySurfaceBedrockEditPreservesWater(graphicsDevice);
+        } else if (std::strcmp(suiteName, "site-shoreline") == 0) {
+            ok = application::test::verifyPersistentSiteShoreline(graphicsDevice);
         } else if (std::strcmp(suiteName, "route") == 0 || std::strcmp(suiteName, "route113") == 0) {
             ok = application::test::verifyRouteIndependenceAndLocalPersistence113(graphicsDevice);
         } else {
