@@ -1,10 +1,11 @@
-// Cohesive GPU surface compute pass dispatchers: domain initialization, substepped physics, two-way coupling, reflux, atomic scratch-ledger shift, origin foot sync, and probe (1402 lines).
+// Cohesive GPU surface compute pass dispatchers: domain initialization, substepped physics, two-way coupling, reflux, atomic scratch-ledger shift, origin foot sync, and probe (1403 lines).
 #include "simulation/fn/SurfaceComputeDispatch.hpp"
 
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
 #include "gpu/constant/GpuSurfaceDomainConstants.hpp"
 #include "gpu/fn/BuildHorizonSeamPatch.hpp"
 #include "gpu/fn/BuildSurfaceCrustReliefParams.hpp"
+#include "gpu/fn/DecodeGpuSurfaceProbeReadback.hpp"
 #include "material/fn/MaterialCatalog.hpp"
 #include "material/fn/PhaseEquilibrium.hpp"
 #include "material/type/MaterialIdentifier.hpp"
@@ -1193,10 +1194,10 @@ bool publishAuthoritativeGpuOriginFootProbe(
         return false;
     }
     engine::gpu::GpuSurfaceProbeResult probeResult{};
-    std::memcpy(&probeResult, mappedProbe, engine::gpu::kGpuSurfaceProbeGpuByteSize);
+    const bool decoded = engine::gpu::decodeGpuSurfaceProbeReadback(mappedProbe, probeResult);
     SDL_UnmapGPUTransferBuffer(resources.gpuDevice, resources.probeDownloadBuffers[probeSlot]);
-    if (resetCameraHorizontalAndPitch &&
-        (!(probeResult.patchValidFlag > 0.5f) || !std::isfinite(probeResult.playerFootSurfaceHeightMeters))) {
+    if (!decoded || (resetCameraHorizontalAndPitch &&
+        (!(probeResult.patchValidFlag > 0.5f) || !std::isfinite(probeResult.playerFootSurfaceHeightMeters)))) {
         return false;
     }
 

@@ -95,7 +95,7 @@ The Slice 1 budget above is the pure-background case. Including shortwave, the p
 
 ## Swimming and shoreline contact
 
-Walking and swimming share the GPU probe footprint. The controller checks liquid surface and solid support from the same fine column under the destination capsule, including on stationary frames that reuse the probe. Coarse height maxima still provide collision coverage. A coarse bin establishes the medium only when all its contributing columns are wet or all are dry. A mixed bin leaves the medium unknown, and the controller retains the foot estimate there until a new probe arrives. The swept surface provides camera clearance above crests crossed during a swim.
+The player probe publishes an 8 m liquid contact patch aligned with the actual D0 voxel columns. Each column pairs its mobile depth with its own surface height. The patch records its voxel corner relative to the probe, so changing the local anchor translates both together. CPU probe copies share the immutable liquid patch in heap storage. The controller checks the columns touched by the destination capsule, including when a stationary frame reuses an older probe. Beyond the exact patch, a coarse bin confirms liquid only when all its contributing columns are wet. Mixed coverage without a matching column leaves the medium unknown. An earlier foot sample cannot authorize a swim stroke at an unverified destination. The swept collision surface continues to provide camera clearance above crests crossed during a swim.
 
 ## Local surface probe measurements
 

@@ -1,4 +1,4 @@
-// Shoreline cases share the same GPU patch fixture and production locomotion entry point (284 lines).
+// Shoreline cases share the same GPU patch fixture and production locomotion entry point (405 lines).
 #include "GpuContractTests.hpp"
 
 #include "GpuContractTestHelpers.hpp"
@@ -6,6 +6,7 @@
 #include "material/fn/PhaseEquilibrium.hpp"
 #include "planet/fn/InitializePlanetState.hpp"
 #include "player/fn/StepPlayerLocomotion.hpp"
+#include "world/fn/SimulationWorldFunctions.hpp"
 
 #include <SDL3/SDL_gpu.h>
 #include <cmath>
@@ -277,8 +278,128 @@ bool verifyShorelineLocomotion203(const render::device::GraphicsDevice& graphics
         std::abs(mixedDryVerticalSpeed) < 1.0e-5f;
     std::printf("[test-gpu] #203 shoreline mixed dry fallback: east=%.3f m vertical=%.3f m/s (%s)\n",
                 mixedDryDestinationEast, mixedDryVerticalSpeed, mixedDryPassed ? "PASS" : "FAIL");
+    // Retain a wet probe while crossing the mixed 3–4 m bin. Both destinations are outside the fine patch.
+    constexpr float staleWetShoreEastMeters = 3.125f;
+    if (!uploadShore(staleWetShoreEastMeters, true)) {
+        return false;
+    }
+    bool staleWetCasesPassed = true;
+    for (const bool overlapsWater : {false, true}) {
+        worldState.cameraState.surfacePositionMeters = {0.0f, eyeHeightMeters, 0.0f};
+        worldState.playerLocomotion = {};
+        if (!refreshShorelineProbe(graphicsDevice, simulationEngine, worldState) ||
+            worldState.latestSurfaceProbeResult.footMobileFluidDepthMeters < 3.0f) {
+            return false;
+        }
+        worldState.cameraState.surfacePositionMeters.x = overlapsWater ? 2.61f : 3.05f;
+        player::stepPlayerLocomotion(worldState, leaveWater, 0.05);
+        const float destinationEastMeters = worldState.cameraState.surfacePositionMeters.x;
+        const float westernCapsuleEdgeMeters = destinationEastMeters - player::kPlayerCapsuleRadiusMeters;
+        const float verticalSpeed = worldState.playerLocomotion.verticalVelocityMetersPerSecond;
+        bool correctMedium = westernCapsuleEdgeMeters > 3.0f &&
+            (westernCapsuleEdgeMeters < staleWetShoreEastMeters) == overlapsWater &&
+            (overlapsWater ? verticalSpeed > 1.0f : std::abs(verticalSpeed) < 1.0e-5f);
+        if (!overlapsWater) {
+            auto holdSwim = leaveWater;
+            holdSwim.rightInput = 0.0f;
+            player::stepPlayerLocomotion(worldState, holdSwim, 0.05);
+            correctMedium &= std::abs(worldState.playerLocomotion.verticalVelocityMetersPerSecond) < 1.0e-5f;
+            if (!refreshShorelineProbe(graphicsDevice, simulationEngine, worldState)) {
+                return false;
+            }
+            correctMedium &= worldState.latestSurfaceProbeResult.footMobileFluidDepthMeters == 0.0f;
+        }
+        staleWetCasesPassed &= correctMedium;
+        std::printf("[test-gpu] #203 stale wet probe to %s mixed bin: east=%.3f m west=%.3f m vertical=%.3f m/s (%s)\n",
+                    overlapsWater ? "wet" : "dry", destinationEastMeters, westernCapsuleEdgeMeters,
+                    verticalSpeed, correctMedium ? "PASS" : "FAIL");
+    }
+    // With a probe offset by half a D0 column, the ninth column is the only water in the 2.0625–3.0625 m bin.
+    // Neither capsule overlaps the next all-wet bin, and the old foot probe itself is dry.
+    constexpr float unalignedProbeCenterMeters = 0.0625f;
+    constexpr float unalignedShoreEastMeters = 3.0f;
+    if (!uploadShore(unalignedShoreEastMeters, false)) {
+        return false;
+    }
+    bool unalignedCasesPassed = true;
+    for (const bool overlapsWater : {false, true}) {
+        worldState.cameraState.surfacePositionMeters = {unalignedProbeCenterMeters, eyeHeightMeters, -unalignedProbeCenterMeters};
+        worldState.playerLocomotion = {};
+        if (!refreshShorelineProbe(graphicsDevice, simulationEngine, worldState) ||
+            worldState.latestSurfaceProbeResult.footMobileFluidDepthMeters != 0.0f) {
+            return false;
+        }
+        worldState.cameraState.surfacePositionMeters.x = overlapsWater ? 2.72f : 2.67f;
+        auto holdSwim = leaveWater;
+        holdSwim.rightInput = 0.0f;
+        player::stepPlayerLocomotion(worldState, holdSwim, 0.05);
+        const float easternCapsuleEdgeMeters = worldState.cameraState.surfacePositionMeters.x + player::kPlayerCapsuleRadiusMeters;
+        const float verticalSpeed = worldState.playerLocomotion.verticalVelocityMetersPerSecond;
+        const bool passed = easternCapsuleEdgeMeters < unalignedShoreEastMeters + unalignedProbeCenterMeters &&
+            (easternCapsuleEdgeMeters > unalignedShoreEastMeters) == overlapsWater &&
+            (overlapsWater ? verticalSpeed > 1.0f : std::abs(verticalSpeed) < 1.0e-5f);
+        unalignedCasesPassed &= passed;
+        std::printf("[test-gpu] #203 unaligned probe %s ninth column: east edge=%.3f m vertical=%.3f m/s (%s)\n",
+                    overlapsWater ? "reaches" : "misses", easternCapsuleEdgeMeters, verticalSpeed, passed ? "PASS" : "FAIL");
+    }
+    // A lower pool at the far end of the same coarse bin must leave the contacted column's surface intact.
+    if (!uploadShore(staleWetShoreEastMeters, true)) {
+        return false;
+    }
+    auto lowPoolColumn = wetColumn;
+    lowPoolColumn.bedrockElevationMeters = -4.0f;
+    constexpr float lowPoolEastMeters = 3.875f;
+    const auto lowPoolEastColumn = gpu::gpuSurfaceDomainDimension / 2U +
+        static_cast<std::uint32_t>(lowPoolEastMeters / gpu::gpuSurfaceDomainSpacingMeters[0U]);
+    for (std::uint32_t northColumn = 0; northColumn < gpu::gpuSurfaceDomainDimension; ++northColumn) {
+        surface[flatSurfaceIndex(0U, lowPoolEastColumn, northColumn)] = lowPoolColumn;
+    }
+    worldState.cameraState.surfacePositionMeters = {0.0f, eyeHeightMeters, 0.0f};
+    worldState.playerLocomotion = {};
+    if (!simulationEngine.uploadSurfaceStatesBlocking(surface) ||
+        !refreshShorelineProbe(graphicsDevice, simulationEngine, worldState)) {
+        return false;
+    }
+    worldState.cameraState.surfacePositionMeters.x = 2.61f;
+    player::stepPlayerLocomotion(worldState, leaveWater, 0.05);
+    const float nearPoolVerticalSpeed = worldState.playerLocomotion.verticalVelocityMetersPerSecond;
+    const float nearPoolEastMeters = worldState.cameraState.surfacePositionMeters.x;
+    const bool nearbyPoolPassed = nearPoolEastMeters - player::kPlayerCapsuleRadiusMeters < staleWetShoreEastMeters &&
+        nearPoolEastMeters + player::kPlayerCapsuleRadiusMeters < lowPoolEastMeters && nearPoolVerticalSpeed > 1.0f;
+    std::printf("[test-gpu] #203 local wet column beside a lower pool: east=%.3f m vertical=%.3f m/s (%s)\n",
+                nearPoolEastMeters, nearPoolVerticalSpeed, nearbyPoolPassed ? "PASS" : "FAIL");
+
+    // Reuse a wet probe across an actual integer-voxel anchor translation. Its old patch center lies
+    // just below a D0 edge, where flooring again after translating can move the sampled columns.
+    constexpr float reanchorProbeEastMeters = 3.874998092651367f;
+    constexpr float reanchorEastMeters = 4.0f;
+    constexpr float reanchorShoreEastMeters = 1.0f;
+    worldState.cameraState.surfacePositionMeters = {reanchorProbeEastMeters, eyeHeightMeters, 0.0f};
+    worldState.playerLocomotion = {};
+    if (!uploadShore(reanchorShoreEastMeters, false) || !refreshShorelineProbe(graphicsDevice, simulationEngine, worldState) ||
+        worldState.latestSurfaceProbeResult.footMobileFluidDepthMeters < 3.0f) {
+        return false;
+    }
+    const auto oldAnchorGeneration = worldState.surfaceAnchorGeneration;
+    world::moveSurfaceCameraAndReanchor(worldState, reanchorEastMeters - reanchorProbeEastMeters, 0.0f, 0.0f);
+    bool reanchorCasesPassed = worldState.surfaceAnchorGeneration == oldAnchorGeneration + 1U &&
+        std::abs(worldState.latestSurfaceProbeResult.patchCenterEastMeters - (reanchorProbeEastMeters - reanchorEastMeters)) < 1.0e-6f;
+    for (const bool overlapsWater : {false, true}) {
+        const float destinationEastInOldAnchorMeters = overlapsWater ? 0.73f : 0.64f;
+        worldState.cameraState.surfacePositionMeters = {destinationEastInOldAnchorMeters - reanchorEastMeters, eyeHeightMeters, -0.0625f};
+        worldState.playerLocomotion = {};
+        auto holdSwim = leaveWater;
+        holdSwim.rightInput = 0.0f;
+        player::stepPlayerLocomotion(worldState, holdSwim, 0.05);
+        const float verticalSpeed = worldState.playerLocomotion.verticalVelocityMetersPerSecond;
+        const bool passed = overlapsWater ? verticalSpeed > 1.0f : std::abs(verticalSpeed) < 1.0e-5f;
+        reanchorCasesPassed &= passed;
+        std::printf("[test-gpu] #203 translated stale probe to %s capsule: east=%.3f m vertical=%.3f m/s (%s)\n",
+                    overlapsWater ? "wet" : "dry", destinationEastInOldAnchorMeters, verticalSpeed, passed ? "PASS" : "FAIL");
+    }
     return allCasesPassed && partialCrossingPassed && lowerShelfPassed && coarseFallbackPassed &&
-        knownCoarseCasesPassed && mixedDryPassed;
+        knownCoarseCasesPassed && mixedDryPassed && staleWetCasesPassed && unalignedCasesPassed &&
+        nearbyPoolPassed && reanchorCasesPassed;
 }
 
 } // namespace derivean::application::test
