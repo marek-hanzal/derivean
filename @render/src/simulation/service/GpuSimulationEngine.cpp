@@ -1,4 +1,4 @@
-// Cohesive RAII facade coordinating GPU planet/surface steps, canonical macro-step jumps, rate-independent orbital time-warp, 4-slot probe ring, and D3-gated epoch-synced readbacks (1000 lines).
+// Cohesive RAII facade coordinating GPU planet/surface steps, canonical macro-step jumps, rate-independent orbital time-warp, 4-slot probe ring, and D3-gated epoch-synced readbacks (1001 lines).
 #include "simulation/service/GpuSimulationEngine.hpp"
 
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
@@ -16,6 +16,7 @@
 #include "simulation/fn/SurfaceRegionPersistence.hpp"
 #include "simulation/fn/SurfaceRegionReplay.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstring>

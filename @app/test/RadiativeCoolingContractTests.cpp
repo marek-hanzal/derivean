@@ -1,4 +1,4 @@
-// Cohesive GPU contract test suite for Slice 2.1 radiative cooling, Stefan-Boltzmann flux, GPU semigroup consistency, Audusse well-balanced rest, and Coulomb friction bounds (397 lines).
+// Cohesive GPU contract test suite for Slice 2.1 radiative cooling, Stefan-Boltzmann flux, GPU semigroup consistency, Audusse well-balanced rest, and Coulomb friction bounds (398 lines).
 #include "GpuContractTestHelpers.hpp"
 #include "GpuContractTests.hpp"
 
@@ -8,6 +8,7 @@
 #include "planet/fn/InitializePlanetState.hpp"
 #include "planet/fn/InspectPlanetState.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstring>

@@ -1,4 +1,4 @@
-// Cohesive GPU contract tests for #81 (replay-owned historical anchor), #87 (epoch-synced reanchor), #91 (same-frame reset+warp), and #120 (derived probe/horizon/flight limits) (1642 lines).
+// Cohesive GPU contract tests for #81 (replay-owned historical anchor), #87 (epoch-synced reanchor), #91 (same-frame reset+warp), and #120 (derived probe/horizon/flight limits) (1643 lines).
 #include "GpuContractTestHelpers.hpp"
 #include "GpuContractTests.hpp"
 
@@ -13,6 +13,7 @@
 #include "voxel/fn/SurfaceAnchorFunctions.hpp"
 #include "world/fn/SimulationWorldFunctions.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <numbers>

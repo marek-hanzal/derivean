@@ -1,9 +1,11 @@
-// Cohesive GPU SCVT planet buffer builders: edge geometry, topology, 112-byte cell state, 48-byte Slice 4.2b/4.3 mantle/crust layer state, and globe vertices (292 lines).
+// Cohesive GPU SCVT planet buffer builders: edge geometry, topology, 112-byte cell state, 96-byte Slice 4.2b/4.3 mantle/crust layer state, and globe vertices (328 lines).
 #include "gpu/fn/BuildGpuInitialBuffers.hpp"
 
 #include "material/fn/MaterialCatalog.hpp"
 #include "material/fn/PhaseEquilibrium.hpp"
 #include "math/fn/Vector3DoubleOperations.hpp"
+
+#include <algorithm>
 
 namespace derivean::engine::gpu {
 

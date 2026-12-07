@@ -1,7 +1,7 @@
 // Cohesive GPU crosshair raymarch (with exact D1..D3 smooth bilinear heightfield & live Delaunay D3
 // outer-collar morph matching SurfaceEmitVisibleQuads #108), density-coupled fluid buoyancy state, and
 // exact D0-complete 32x32 fine (+/-2 m) + 32x32 coarse max-pooled (+/-16 m) solid + free-surface wave
-// collision patch probe (#110, #120, #127) (932 lines).
+// collision patch probe (#110, #120, #127) (965 lines).
 #include "simulation/PhaseEquilibriumCommon.slang"
 
 struct SurfaceCellState {
@@ -27,20 +27,24 @@ struct PlanetCellState {
     float4 interiorEnergyLedger;
 };
 
-struct SurfaceProbeResult {
-    float4 hitCoordinatesAndHeight;
-    float4 depthTemperatureVelocity;
-    float4 ratesFootAndDomain;
-    float4 summaryRanges;
-    float4 footNeighborHeights;           // x = +E, y = -E, z = +N, w = -N at capsule radius 0.32 m (#110)
-    float4 footPhysicsState;              // x = solidFraction, y = flowVelE, z = flowVelN, w = gpuMaterialIndex
-    float4 footFluidAndPatchOrigin;       // x = mobileFluidDepthMeters, y = patchCenterEast, z = patchCenterNorth, w = patchValidFlag
-    float4 footSurfaceDynamics;           // x = footSurfaceRateMetersPerSecond, y = footTemperatureKelvin, z = footCenterSurfaceHeightMeters, w = 0
-    float4 localSolidHeightPatch[256];    // 32x32 fine D0 solid-obstacle curved heights (+/-2.0 m at 0.125 m spacing)
-    float4 coarseSolidHeightPatch[256];   // 32x32 coarse max-pooled solid-obstacle heights (+/-16.0 m at 1.0 m spacing)
-    float4 localSurfaceHeightPatch[256];  // 32x32 fine D0 free-surface curved heights (+/-2.0 m at 0.125 m spacing, #127)
-    float4 coarseSurfaceHeightPatch[256]; // 32x32 coarse max-pooled free-surface heights (+/-16.0 m at 1.0 m spacing, #127)
-};
+// Byte offsets matching GpuSurfaceProbeResult.hpp (16,512 B total wire payload).
+// Written via RWByteAddressBuffer instead of RWStructuredBuffer<16512 B> to stay under D3D12's
+// 2,048-byte structured-buffer element stride limit (#112 P2).
+static const uint kHitCoordinatesAndHeightOffsetBytes = 0u;
+static const uint kDepthTemperatureVelocityOffsetBytes = 16u;
+static const uint kRatesFootAndDomainOffsetBytes = 32u;
+static const uint kSummaryRangesOffsetBytes = 48u;
+static const uint kFootNeighborHeightsOffsetBytes = 64u;
+static const uint kFootPhysicsStateOffsetBytes = 80u;
+static const uint kFootFluidAndPatchOriginOffsetBytes = 96u;
+static const uint kFootSurfaceDynamicsOffsetBytes = 112u;
+static const uint kProbeHeaderByteSize = 128u;
+static const uint kPatchVectorByteStride = 16u;
+static const uint kPatchPayloadByteSize = 256u * kPatchVectorByteStride; // 4,096 B per 32x32 float patch
+static const uint kLocalSolidHeightPatchOffsetBytes = kProbeHeaderByteSize;
+static const uint kCoarseSolidHeightPatchOffsetBytes = kProbeHeaderByteSize + kPatchPayloadByteSize;
+static const uint kLocalSurfaceHeightPatchOffsetBytes = kProbeHeaderByteSize + 2u * kPatchPayloadByteSize;
+static const uint kCoarseSurfaceHeightPatchOffsetBytes = kProbeHeaderByteSize + 3u * kPatchPayloadByteSize;
 
 struct ProbeUniforms {
     float4 rayOriginMeters;
@@ -57,14 +61,18 @@ ConstantBuffer<ProbeUniforms> uniforms : register(b0, space2);
 StructuredBuffer<SurfaceCellState> surfaceStates : register(t0, space0);
 StructuredBuffer<HorizonSeamTriangle> horizonSeamTriangles : register(t1, space0);
 StructuredBuffer<PlanetCellState> planetCellStates : register(t2, space0);
-RWStructuredBuffer<SurfaceProbeResult> probeOutput : register(u0, space1);
+RWByteAddressBuffer probeOutput : register(u0, space1);
 #else
 ConstantBuffer<ProbeUniforms> uniforms;
 StructuredBuffer<SurfaceCellState> surfaceStates;
 StructuredBuffer<HorizonSeamTriangle> horizonSeamTriangles;
 StructuredBuffer<PlanetCellState> planetCellStates;
-RWStructuredBuffer<SurfaceProbeResult> probeOutput;
+RWByteAddressBuffer probeOutput;
 #endif
+
+void storeProbeFloat4(uint byteOffset, float4 value) {
+    probeOutput.Store4(byteOffset, asuint(value));
+}
 
 static const uint kDomainDimension = 512u;
 static const uint kCellsPerDomain = 512u * 512u;
@@ -406,8 +414,15 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
     evaluateCurvedObstacleAndSurfaceHeights(px + (float(baseEast + 1u) - 15.5) * kPatchSpacingMeters, cellNorth, fineSolid1, fineSurface1);
     evaluateCurvedObstacleAndSurfaceHeights(px + (float(baseEast + 2u) - 15.5) * kPatchSpacingMeters, cellNorth, fineSolid2, fineSurface2);
     evaluateCurvedObstacleAndSurfaceHeights(px + (float(baseEast + 3u) - 15.5) * kPatchSpacingMeters, cellNorth, fineSolid3, fineSurface3);
-    probeOutput[0].localSolidHeightPatch[ty * 8u + tx] = float4(fineSolid0, fineSolid1, fineSolid2, fineSolid3);
-    probeOutput[0].localSurfaceHeightPatch[ty * 8u + tx] = float4(fineSurface0, fineSurface1, fineSurface2, fineSurface3);
+    const uint patchVectorByteOffset = (ty * 8u + tx) * kPatchVectorByteStride;
+    storeProbeFloat4(
+        kLocalSolidHeightPatchOffsetBytes + patchVectorByteOffset,
+        float4(fineSolid0, fineSolid1, fineSolid2, fineSolid3)
+    );
+    storeProbeFloat4(
+        kLocalSurfaceHeightPatchOffsetBytes + patchVectorByteOffset,
+        float4(fineSurface0, fineSurface1, fineSurface2, fineSurface3)
+    );
 
     const float coarseMinimumNorth = pn + (float(ty) - 16.0) * kCoarsePatchSpacingMeters;
     float coarseSolid0 = 0.0, coarseSurface0 = 0.0;
@@ -418,8 +433,14 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
     evaluateCoarseMaxObstacleAndSurfaceHeights(px + (float(baseEast + 1u) - 16.0) * kCoarsePatchSpacingMeters, coarseMinimumNorth, coarseSolid1, coarseSurface1);
     evaluateCoarseMaxObstacleAndSurfaceHeights(px + (float(baseEast + 2u) - 16.0) * kCoarsePatchSpacingMeters, coarseMinimumNorth, coarseSolid2, coarseSurface2);
     evaluateCoarseMaxObstacleAndSurfaceHeights(px + (float(baseEast + 3u) - 16.0) * kCoarsePatchSpacingMeters, coarseMinimumNorth, coarseSolid3, coarseSurface3);
-    probeOutput[0].coarseSolidHeightPatch[ty * 8u + tx] = float4(coarseSolid0, coarseSolid1, coarseSolid2, coarseSolid3);
-    probeOutput[0].coarseSurfaceHeightPatch[ty * 8u + tx] = float4(coarseSurface0, coarseSurface1, coarseSurface2, coarseSurface3);
+    storeProbeFloat4(
+        kCoarseSolidHeightPatchOffsetBytes + patchVectorByteOffset,
+        float4(coarseSolid0, coarseSolid1, coarseSolid2, coarseSolid3)
+    );
+    storeProbeFloat4(
+        kCoarseSurfaceHeightPatchOffsetBytes + patchVectorByteOffset,
+        float4(coarseSurface0, coarseSurface1, coarseSurface2, coarseSurface3)
+    );
 
     if (tx != 0u || ty != 0u) {
         return;
@@ -911,22 +932,34 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
         currentDistanceMeters = nextDistanceMeters;
     }
 
-    probeOutput[0].hitCoordinatesAndHeight = hitCoordinatesAndHeight;
-    probeOutput[0].depthTemperatureVelocity = depthTemperatureVelocity;
-    probeOutput[0].ratesFootAndDomain = ratesFootAndDomain;
-    probeOutput[0].summaryRanges = summaryRanges;
-    probeOutput[0].footNeighborHeights = float4(footEastH, footWestH, footNorthH, footSouthH);
-    probeOutput[0].footPhysicsState = float4(
-        footState.enthalpyAndRates.w,
-        footState.depthMomentumTemperature.y / max(footState.depthMomentumTemperature.x, 1.0e-3),
-        footState.depthMomentumTemperature.z / max(footState.depthMomentumTemperature.x, 1.0e-3),
-        footState.substrateAndMaterial.y
+    storeProbeFloat4(kHitCoordinatesAndHeightOffsetBytes, hitCoordinatesAndHeight);
+    storeProbeFloat4(kDepthTemperatureVelocityOffsetBytes, depthTemperatureVelocity);
+    storeProbeFloat4(kRatesFootAndDomainOffsetBytes, ratesFootAndDomain);
+    storeProbeFloat4(kSummaryRangesOffsetBytes, summaryRanges);
+    storeProbeFloat4(
+        kFootNeighborHeightsOffsetBytes,
+        float4(footEastH, footWestH, footNorthH, footSouthH)
     );
-    probeOutput[0].footFluidAndPatchOrigin = float4(footMobileDepthMeters, px, pn, 1.0);
-    probeOutput[0].footSurfaceDynamics = float4(
-        maximumFootSurfaceRateMetersPerSecond,
-        footState.depthMomentumTemperature.w,
-        footCenterHeightMeters,
-        0.0
+    storeProbeFloat4(
+        kFootPhysicsStateOffsetBytes,
+        float4(
+            footState.enthalpyAndRates.w,
+            footState.depthMomentumTemperature.y / max(footState.depthMomentumTemperature.x, 1.0e-3),
+            footState.depthMomentumTemperature.z / max(footState.depthMomentumTemperature.x, 1.0e-3),
+            footState.substrateAndMaterial.y
+        )
+    );
+    storeProbeFloat4(
+        kFootFluidAndPatchOriginOffsetBytes,
+        float4(footMobileDepthMeters, px, pn, 1.0)
+    );
+    storeProbeFloat4(
+        kFootSurfaceDynamicsOffsetBytes,
+        float4(
+            maximumFootSurfaceRateMetersPerSecond,
+            footState.depthMomentumTemperature.w,
+            footCenterHeightMeters,
+            0.0
+        )
     );
 }

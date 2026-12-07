@@ -1,4 +1,4 @@
-// Cohesive GPU planet readback contract suite: #75 async snapshot survival/reset fencing and #121 zero-step mechanical energy datum parity (647 lines).
+// Cohesive GPU planet readback contract suite: #75 async snapshot survival/reset fencing and #121 zero-step mechanical energy datum parity (648 lines).
 #include "GpuContractTestHelpers.hpp"
 #include "GpuContractTests.hpp"
 
@@ -7,6 +7,7 @@
 #include "planet/fn/InitializePlanetState.hpp"
 #include "planet/fn/InspectPlanetState.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <vector>
