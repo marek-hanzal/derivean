@@ -1,4 +1,5 @@
-// Cohesive SCVT planet continuum update: advection, solar/radiative balance, 2-layer Rayleigh-Benard mantle convection, Slice 4.3 differentiation/isostasy, equilibration & rheology (557 lines).
+// Cohesive SCVT planet continuum update: advection, solar/radiative balance, 2-layer Rayleigh-Benard mantle convection, Slice 4.3 differentiation/isostasy, equilibration & rheology (560 lines).
+#include "simulation/ContinuumViscosity.slang"
 #include "simulation/InteriorThermalCommon.slang"
 #include "simulation/SolarInsolationCommon.slang"
 
@@ -444,7 +445,9 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
             updatedMomentum = cos(coriolisAngle) * updatedMomentum - sin(coriolisAngle) * cross(unitNormal, updatedMomentum);
         }
 
-        const float viscosity = evaluateSuspensionViscosityPascalSeconds(material, updatedTemperature, updatedSolidFraction);
+        const float viscosity = evaluateSuspensionViscosityPascalSeconds(
+            material, thermoMaterialIndex, updatedTemperature, updatedSolidFraction
+        );
         const float kinematicViscosity = viscosity * material.densityAndThermodynamics.y;
         const float inverseDepth = 1.0 / updatedDepth;
         const float flowSpeed = length(updatedMomentum) * inverseDepth;

@@ -1,6 +1,8 @@
 // Cohesive 51-material planetary petrology, hydrology, cryosphere, granular, and rheology catalog with explicit source traceability (747 lines).
 #include "material/fn/MaterialCatalog.hpp"
 
+#include "material/fn/LiquidWaterViscosity.hpp"
+
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -700,9 +702,7 @@ double computeDynamicViscosityPascalSeconds(
     switch (properties.rheologyModel) {
         case RheologyModel::NewtonianFluid: {
             if (extractBaseMaterial(materialIdentifier) == MaterialIdentifier::Water) {
-                // Kestin, Sokolov & Wakeham (1978) / Vogel-type liquid water viscosity approximation.
-                const double clampedTemperature = std::clamp(temperatureKelvin, 273.15, 600.0);
-                return 2.414e-5 * std::pow(10.0, 247.8 / (clampedTemperature - 140.0));
+                return computeLiquidWaterViscosityPascalSeconds(temperatureKelvin);
             }
             return std::max(properties.referenceDynamicViscosityPascalSeconds, 1.0e-6);
         }

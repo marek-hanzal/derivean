@@ -1,4 +1,4 @@
-// Cohesive pure-CPU simulation unit tests: SCVT sphere geometry, East-positive geography & memoization, MaterialCatalog, Blackbody radiation, InteriorProperties, PhaseEquilibrium, Pass DAG, PlanetaryAstronomy, and InitializePlanetState (723 lines).
+// Cohesive pure-CPU simulation unit tests: SCVT sphere geometry, East-positive geography & memoization, MaterialCatalog, Blackbody radiation, InteriorProperties, PhaseEquilibrium, Pass DAG, PlanetaryAstronomy, and InitializePlanetState (736 lines).
 #include "PhaseEquilibriumAndDagTests.hpp"
 #include "interior/fn/InteriorProperties.hpp"
 #include "material/constant/ThermodynamicConstants.hpp"
@@ -302,6 +302,19 @@ void testMaterialPropertiesBlackbodyAndStefanBoltzmann() {
     requireCondition(
         waterViscosity > 0.0008 && waterViscosity < 0.0012 && sandFrictionTangent > 0.60 && sandFrictionTangent < 0.70,
         "Material catalog provides realistic Water Newtonian viscosity (~1e-3 Pa*s) and Sand Coulomb friction (~tan 33 deg)"
+    );
+
+    const auto waterViscosityAt = [](double temperatureKelvin) {
+        return material::computeDynamicViscosityPascalSeconds(material::MaterialIdentifier::Water, temperatureKelvin);
+    };
+    // Pátek et al. (2009), Table 8 published verification values in Pa s.
+    requireCondition(
+        std::abs(waterViscosityAt(260.0) - 3058.36075e-6) < 1.0e-11 &&
+            std::abs(waterViscosityAt(298.15) - 889.996774e-6) < 1.0e-11 &&
+            std::abs(waterViscosityAt(375.0) - 276.207245e-6) < 1.0e-11 &&
+            waterViscosityAt(200.0) == waterViscosityAt(253.15) &&
+            waterViscosityAt(600.0) == waterViscosityAt(383.15),
+        "#146: Liquid-water viscosity matches IAPWS reference values and holds the interval endpoints"
     );
 
     const material::LinearRgbColor colorCool = material::computeBlackbodyLinearRgb(1600.0);

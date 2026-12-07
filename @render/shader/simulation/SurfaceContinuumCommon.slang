@@ -2,7 +2,7 @@
 // Zalesak (1979) donor total-outflow-sum positivity limiter with exact workgroup CFL fast-path bound (#131), shared
 // tile halo indexers, Coriolis rotation, Savage-Hutter (1989) Coulomb friction, and 48-bit enthalpy cell update
 // shared by single and dual-substep shaders (486 lines, #130, #131).
-#include "simulation/PhaseEquilibriumCommon.slang"
+#include "simulation/ContinuumViscosity.slang"
 
 struct SurfaceCellState {
     float4 depthMomentumTemperature;   // x = fluidDepth, y = momentumEast, z = momentumNorth, w = temperatureKelvin
@@ -443,7 +443,7 @@ SurfaceCellState advanceSurfaceCellSubstep(
             updatedMomentumNorth = rotatedMomentumNorth;
         }
 
-        const float viscosity = evaluateSuspensionViscosityPascalSeconds(material, updatedTemperature, updatedSolidFraction);
+        const float viscosity = evaluateSuspensionViscosityPascalSeconds(material, thermodynamicMaterialIndex, updatedTemperature, updatedSolidFraction);
         const float kinematicViscosity = viscosity * material.densityAndThermodynamics.y;
         const float inverseDragDepth = 1.0 / max(updatedDepth, kVelocityDivisionDepthFloorMeters);
         const float flowSpeed =

@@ -43,3 +43,7 @@ DeRivean is a desktop voxel physics sandbox built strictly from authoritative ph
 ## Distant surface inspection
 
 The distant crosshair inspector interpolates the readback column depth and planet-frame column momentum with the same Delaunay weights. At the hit, it divides the tangent components of the sampled momentum by the sampled depth, using the existing 1 µm depth guard. The reported speed is the length of those east and north components, so equal and opposite column momenta cancel at their midpoint. East and north follow the geographic frame at the hit. A contact exactly on a pole uses the grid’s deterministic polar basis.
+
+## Liquid water viscosity
+
+The material catalog and both continuum shaders evaluate the same IAPWS dynamic viscosity correlation for liquid water at 0.1 MPa. The temperature-only model uses the 253.15–383.15 K interval, including metastable liquid where the phase model retains it. Below or above that interval it uses the nearest endpoint for viscosity. The phase calculation continues to decide when ice locks the column.

@@ -25,6 +25,8 @@ target("derivean-render")
         local slangCompiler = os.getenv("SLANGC") or "slangc"
         local renderDirectory = os.scriptdir()
         local shaderIncludeDirectory = path.join(renderDirectory, "shader")
+        local simulationIncludeDirectory = path.join(renderDirectory, "../@simulation/src")
+        local sharedWaterViscosity = path.join(simulationIncludeDirectory, "material/fn/LiquidWaterViscosity.hpp")
         local compiledOutputRoot = path.join(renderDirectory, "../.out/shaders")
         local embeddedOutputPath = path.join(renderDirectory, "../.out/embedded/RenderResources.cpp")
 
@@ -38,7 +40,7 @@ target("derivean-render")
         local entries = {}
         local shaderFiles = os.files(path.join(shaderIncludeDirectory, "**.slang"))
         table.sort(shaderFiles)
-        local latestHeaderMtime = 0
+        local latestHeaderMtime = os.mtime(sharedWaterViscosity)
         for _, candidatePath in ipairs(shaderFiles) do
             local candidateName = path.filename(candidatePath)
             if not candidateName:endswith(".vert.slang") and
@@ -76,6 +78,7 @@ target("derivean-render")
                     local arguments = {
                         sourcePath,
                         "-I", shaderIncludeDirectory,
+                        "-I", simulationIncludeDirectory,
                         "-matrix-layout-column-major",
                         "-target", targetFormat,
                         "-entry", entryPointName,

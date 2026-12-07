@@ -32,6 +32,8 @@ bool verifyAsyncPlanetReadbackSurvival(
     const render::device::GraphicsDevice& graphicsDevice
 );
 
+bool verifyWaterViscosity146(const render::device::GraphicsDevice& graphicsDevice);
+
 // Verifies Slice 2 & #77: conserved total enthalpy latent-heat solidification transitions molten Peridotite
 // through crystal mush into rheologically locked solid Peridotite below 1400 K across planet & all 4 surface
 // domains, arrests flow to 0 m/s, preserves lithology & energy conservation, and keeps global/surface phase identical.
