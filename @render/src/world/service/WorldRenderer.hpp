@@ -34,7 +34,8 @@ public:
         const engine::world::SimulationWorldState& worldState,
         const glm::mat4& viewProjectionMatrix,
         const glm::vec3& cameraPositionMeters,
-        const glm::vec3& shadingDirectionUnit
+        const glm::vec3& shadingDirectionUnit,
+        float displayPixelScale = 1.0f
     ) const;
 
 private:
