@@ -1,4 +1,4 @@
-// Cohesive LRU cache, orbital macro-epoch invalidation, and eviction-recovery origin history for planetary landing transitions (572 lines).
+// Cohesive LRU cache, orbital macro-epoch invalidation, epoch-deduplicated vertex snapshot compaction, and eviction-recovery origin history for planetary landing transitions (748 lines).
 #include "simulation/fn/SurfaceRegionPersistence.hpp"
 
 #include "gpu/fn/BuildGpuInitialBuffers.hpp"
@@ -83,8 +83,7 @@ void saveDepartingRegionToCache(
 
     std::vector<engine::gpu::GpuSurfaceCellState> departingSnapshot;
     std::array<SurfaceDomainLedgerEntry, engine::gpu::gpuSurfaceDomainCount> departingLedger{};
-    if (!downloadActiveSurfaceStates(resources, departingSnapshot) ||
-        !downloadSurfaceBoundaryLedger(resources, departingLedger)) {
+    if (!downloadActiveSurfaceAndLedger(resources, departingSnapshot, departingLedger)) {
         return;
     }
 
@@ -174,6 +173,31 @@ SurfaceAnchorInteriorColumn sampleAuthoritativeHostInteriorColumn(
     };
 }
 
+std::uint64_t resolveCurrentPlanetSnapshotEpoch(
+    SurfaceRegionPersistenceState& persistence,
+    const engine::world::SimulationWorldState& worldState
+) noexcept {
+    if (persistence.activePlanetSnapshotEpoch == 0ULL ||
+        worldState.currentPlanetState.completedStepCount != persistence.lastCapturedPlanetCompletedStepCount ||
+        std::abs(worldState.lastSyncedPlanetTimeSeconds - persistence.lastCapturedPlanetSyncedTimeSeconds) > 1.0e-12) {
+        persistence.activePlanetSnapshotEpoch += 1ULL;
+        persistence.lastCapturedPlanetCompletedStepCount = worldState.currentPlanetState.completedStepCount;
+        persistence.lastCapturedPlanetSyncedTimeSeconds = worldState.lastSyncedPlanetTimeSeconds;
+    }
+    return persistence.activePlanetSnapshotEpoch;
+}
+
+std::size_t computeRetainedShiftHistoryBytes(const SurfaceRegionPersistenceState& persistence) noexcept {
+    std::size_t totalBytes = persistence.activeRegionHistory.appliedShifts.size() * sizeof(RecordedSurfaceShift);
+    for (const VisitedSurfaceRegionHistory& history : persistence.visitedRegionHistories) {
+        totalBytes += history.appliedShifts.size() * sizeof(RecordedSurfaceShift);
+    }
+    totalBytes += persistence.replayState.replayShifts.size() * sizeof(RecordedSurfaceShift);
+    totalBytes += persistence.recordedPlanetCellSnapshots.size() *
+        (sizeof(std::uint64_t) + sizeof(engine::gpu::CompactPlanetCellSnapshot));
+    return totalBytes;
+}
+
 void resetSurfaceRegionPersistence(
     SurfaceRegionPersistenceState& persistence,
     engine::world::SimulationWorldState& worldState,
@@ -188,19 +212,27 @@ void resetSurfaceRegionPersistence(
     persistence.surfaceRegionCache.clear();
     persistence.visitedRegionHistories.clear();
     persistence.replayState = PendingSurfaceReplayState{};
+    persistence.recordedPlanetCellSnapshots.clear();
+    persistence.activePlanetSnapshotEpoch = 0ULL;
+    persistence.lastCapturedPlanetCompletedStepCount = 0ULL;
+    persistence.lastCapturedPlanetSyncedTimeSeconds = -1.0;
 
+    const std::uint64_t snapshotEpoch = resolveCurrentPlanetSnapshotEpoch(persistence, worldState);
     const auto anchorSample = derivean::simulation::planet::samplePlanetContinuousAtDirection(
         worldState.planetGrid,
         worldState.planetConfiguration,
         worldState.currentPlanetState,
         worldState.surfaceAnchor.anchorDirection
     );
-    const engine::gpu::SurfacePlanetSpatialPatch initialSpatialPatch = engine::gpu::sampleSurfacePlanetSpatialPatch(
-        worldState.planetGrid,
-        worldState.planetConfiguration,
-        worldState.currentPlanetState,
-        worldState.surfaceAnchor
-    );
+    const engine::gpu::SurfacePlanetSpatialPatch initialSpatialPatch =
+        engine::gpu::sampleSurfacePlanetSpatialPatchAndCaptureVertices(
+            worldState.planetGrid,
+            worldState.planetConfiguration,
+            worldState.currentPlanetState,
+            worldState.surfaceAnchor,
+            snapshotEpoch,
+            persistence.recordedPlanetCellSnapshots
+        );
     const SurfaceAnchorInteriorColumn initialInteriorColumn =
         sampleAuthoritativeHostInteriorColumn(worldState, worldState.surfaceAnchor);
     persistence.activeSurfaceInteriorColumn = initialInteriorColumn;
@@ -213,7 +245,10 @@ void resetSurfaceRegionPersistence(
         anchorSample.fluidDepthMeters,
         worldState.currentPlanetState.primaryFluidMaterial,
         initialInteriorColumn,
-        initialSpatialPatch,
+        snapshotEpoch,
+        initialSpatialPatch.hasSpatialSamples,
+        {},
+        {},
         {},
     };
     persistence.visitedRegionHistories.push_back(persistence.activeRegionHistory);
@@ -229,7 +264,11 @@ void recordActiveRegionShift(
     double planetThermalColumnDepthMeters,
     const SurfaceAnchorInteriorColumn& targetInteriorColumn,
     bool updatesInteriorColumn,
-    const engine::gpu::SurfacePlanetSpatialPatch& planetSpatialPatch
+    std::uint64_t planetSnapshotEpoch,
+    derivean::simulation::material::MaterialIdentifier primaryFluidMaterial,
+    bool hasSpatialPatch,
+    const std::array<double, engine::gpu::gpuSurfaceDomainCount>& postShiftRemainderEastMeters,
+    const std::array<double, engine::gpu::gpuSurfaceDomainCount>& postShiftRemainderNorthMeters
 ) {
     persistence.activeRegionHistory.currentAnchor = updatedAnchor;
     persistence.activeRegionHistory.appliedShifts.push_back(RecordedSurfaceShift{
@@ -241,9 +280,99 @@ void recordActiveRegionShift(
         planetThermalColumnDepthMeters,
         updatedAnchor,
         targetInteriorColumn,
+        planetSnapshotEpoch,
+        primaryFluidMaterial,
+        postShiftRemainderEastMeters,
+        postShiftRemainderNorthMeters,
         updatesInteriorColumn,
-        planetSpatialPatch,
+        hasSpatialPatch,
     });
+
+    // Exact same-epoch full-domain eviction compaction (#107): when pure kinematic travel (zero
+    // interleaved simulation events) shifts every cell of D3 -> D2 -> D1 -> D0 completely off the
+    // grid, rebasing creationAnchor onto the evicted prefix preserves bit-identical replay while
+    // keeping long-distance Fly shift history O(1) bounded in memory.
+    auto& shifts = persistence.activeRegionHistory.appliedShifts;
+    if (!persistence.replayState.isActive &&
+        shifts.size() >= 64U &&
+        shifts.back().eventIndex == persistence.activeRegionHistory.creationEventIndex) {
+        auto suffixEvictsAllInitialDomains = [&](std::size_t startIndex) noexcept -> bool {
+            std::array<double, engine::gpu::gpuSurfaceDomainCount> remE =
+                shifts[startIndex - 1U].postShiftRemainderEastMeters;
+            std::array<double, engine::gpu::gpuSurfaceDomainCount> remN =
+                shifts[startIndex - 1U].postShiftRemainderNorthMeters;
+            std::array<std::int32_t, engine::gpu::gpuSurfaceDomainCount> aliveMinE{0, 0, 0, 0};
+            std::array<std::int32_t, engine::gpu::gpuSurfaceDomainCount> aliveMaxE{511, 511, 511, 511};
+            std::array<std::int32_t, engine::gpu::gpuSurfaceDomainCount> aliveMinN{0, 0, 0, 0};
+            std::array<std::int32_t, engine::gpu::gpuSurfaceDomainCount> aliveMaxN{511, 511, 511, 511};
+            std::array<bool, engine::gpu::gpuSurfaceDomainCount> domainClean{false, false, false, false};
+
+            for (std::size_t j = startIndex; j < shifts.size(); ++j) {
+                const double dE = shifts[j].deltaEastMeters;
+                const double dN = shifts[j].deltaNorthMeters;
+                std::array<std::int32_t, engine::gpu::gpuSurfaceDomainCount> colE{};
+                std::array<std::int32_t, engine::gpu::gpuSurfaceDomainCount> colN{};
+                for (std::uint32_t d = 0U; d < engine::gpu::gpuSurfaceDomainCount; ++d) {
+                    remE[d] += dE;
+                    remN[d] += dN;
+                    const double spacing = static_cast<double>(engine::gpu::gpuSurfaceDomainSpacingMeters[d]);
+                    colE[d] = static_cast<std::int32_t>(std::llround(remE[d] / spacing));
+                    colN[d] = static_cast<std::int32_t>(std::llround(remN[d] / spacing));
+                    remE[d] -= static_cast<double>(colE[d]) * spacing;
+                    remN[d] -= static_cast<double>(colN[d]) * spacing;
+                }
+                for (int d = static_cast<int>(engine::gpu::gpuSurfaceDomainCount) - 1; d >= 0; --d) {
+                    const bool parentClean =
+                        (d == static_cast<int>(engine::gpu::gpuSurfaceDomainCount) - 1) || domainClean[static_cast<std::size_t>(d + 1)];
+                    if (!parentClean || domainClean[static_cast<std::size_t>(d)]) {
+                        continue;
+                    }
+                    const std::size_t idx = static_cast<std::size_t>(d);
+                    aliveMinE[idx] = std::max<std::int32_t>(0, aliveMinE[idx] - colE[idx]);
+                    aliveMaxE[idx] = std::min<std::int32_t>(511, aliveMaxE[idx] - colE[idx]);
+                    aliveMinN[idx] = std::max<std::int32_t>(0, aliveMinN[idx] - colN[idx]);
+                    aliveMaxN[idx] = std::min<std::int32_t>(511, aliveMaxN[idx] - colN[idx]);
+                    if (aliveMinE[idx] > aliveMaxE[idx] || aliveMinN[idx] > aliveMaxN[idx]) {
+                        domainClean[idx] = true;
+                    }
+                }
+                if (domainClean[0] && domainClean[1] && domainClean[2] && domainClean[3]) {
+                    return true;
+                }
+            }
+            return domainClean[0] && domainClean[1] && domainClean[2] && domainClean[3];
+        };
+
+        if (suffixEvictsAllInitialDomains(1U)) {
+            std::size_t lo = 1U;
+            std::size_t hi = shifts.size() - 1U;
+            while (lo < hi) {
+                const std::size_t mid = lo + (hi - lo + 1U) / 2U;
+                if (suffixEvictsAllInitialDomains(mid)) {
+                    lo = mid;
+                } else {
+                    hi = mid - 1U;
+                }
+            }
+            const RecordedSurfaceShift& rebaseShift = shifts[lo - 1U];
+            persistence.activeRegionHistory.creationAnchor = rebaseShift.targetAnchor;
+            persistence.activeRegionHistory.creationAnchorSpecificEnthalpyEquivalentKelvin =
+                rebaseShift.planetFallbackSpecificEnthalpyEquivalentKelvin;
+            persistence.activeRegionHistory.creationThermalColumnDepthMeters =
+                rebaseShift.planetThermalColumnDepthMeters;
+            persistence.activeRegionHistory.creationPrimaryMaterial = rebaseShift.primaryFluidMaterial;
+            if (rebaseShift.updatesInteriorColumn) {
+                persistence.activeRegionHistory.creationInteriorColumn = rebaseShift.targetInteriorColumn;
+            }
+            persistence.activeRegionHistory.creationPlanetSnapshotEpoch = rebaseShift.planetSnapshotEpoch;
+            persistence.activeRegionHistory.hasCreationSpatialPatch = rebaseShift.hasSpatialPatch;
+            persistence.activeRegionHistory.creationDomainShiftRemainderEastMeters =
+                rebaseShift.postShiftRemainderEastMeters;
+            persistence.activeRegionHistory.creationDomainShiftRemainderNorthMeters =
+                rebaseShift.postShiftRemainderNorthMeters;
+            shifts.erase(shifts.begin(), shifts.begin() + static_cast<std::ptrdiff_t>(lo));
+        }
+    }
 }
 
 void preparePendingSurfaceTransition(
@@ -263,6 +392,10 @@ void preparePendingSurfaceTransition(
         persistence.visitedRegionHistories.clear();
         persistence.replayState = PendingSurfaceReplayState{};
         persistence.committedSimulationEvents.clear();
+        persistence.recordedPlanetCellSnapshots.clear();
+        persistence.activePlanetSnapshotEpoch = 0ULL;
+        persistence.lastCapturedPlanetCompletedStepCount = 0ULL;
+        persistence.lastCapturedPlanetSyncedTimeSeconds = -1.0;
         persistence.cachedOrbitalMacroEpoch = worldState.orbitalMacroEpoch;
     }
 
@@ -306,7 +439,6 @@ void preparePendingSurfaceTransition(
         protectedTarget->lastUsedSequenceNumber = ++persistence.cacheAccessSequenceCounter;
     }
 
-    const VisitedSurfaceRegionHistory departingHistory = persistence.activeRegionHistory;
     const bool wasReplayActive = persistence.replayState.isActive;
     if (!wasReplayActive && !activeSurfaceStale) {
         saveDepartingRegionToCache(resources, persistence, worldState, transition, executedStepCount);
@@ -322,8 +454,7 @@ void preparePendingSurfaceTransition(
         worldState.pendingCrosshairTeleport = false;
         resources.domainShiftRemainderEastMeters = cachedTarget->domainShiftRemainderEastMeters;
         resources.domainShiftRemainderNorthMeters = cachedTarget->domainShiftRemainderNorthMeters;
-        uploadActiveSurfaceStatesBlocking(resources, cachedTarget->surfaceCellStates);
-        uploadSurfaceBoundaryLedgerBlocking(resources, cachedTarget->boundaryLedger);
+        uploadActiveSurfaceAndLedger(resources, cachedTarget->surfaceCellStates, cachedTarget->boundaryLedger, false);
 
         if (const VisitedSurfaceRegionHistory* targetHistory =
                 findVisitedRegionHistory(persistence, transition.targetAnchor, planetRadius)) {
@@ -352,9 +483,20 @@ void preparePendingSurfaceTransition(
         worldState.surfaceAnchor = evictedHistory->currentAnchor;
         worldState.surfaceAnchorGeneration += 1ULL;
         worldState.pendingCrosshairTeleport = false;
-        resources.domainShiftRemainderEastMeters.fill(0.0);
-        resources.domainShiftRemainderNorthMeters.fill(0.0);
+        resources.domainShiftRemainderEastMeters = evictedHistory->creationDomainShiftRemainderEastMeters;
+        resources.domainShiftRemainderNorthMeters = evictedHistory->creationDomainShiftRemainderNorthMeters;
 
+        engine::gpu::SurfacePlanetSpatialPatch creationSpatialPatch{};
+        if (evictedHistory->hasCreationSpatialPatch) {
+            creationSpatialPatch = engine::gpu::reconstructSurfacePlanetSpatialPatchFromSnapshots(
+                worldState.planetGrid,
+                worldState.planetConfiguration,
+                evictedHistory->creationPrimaryMaterial,
+                evictedHistory->creationAnchor,
+                evictedHistory->creationPlanetSnapshotEpoch,
+                persistence.recordedPlanetCellSnapshots
+            );
+        }
         const auto reconstructedInitial = engine::gpu::buildGpuInitialSurfaceDomainsFromAnchorConditions(
             worldState.planetConfiguration,
             evictedHistory->creationAnchorSpecificEnthalpyEquivalentKelvin,
@@ -363,11 +505,10 @@ void preparePendingSurfaceTransition(
             evictedHistory->creationElapsedTimeSeconds,
             *worldState.performanceThreadPool,
             evictedHistory->creationThermalColumnDepthMeters,
-            evictedHistory->creationSpatialPatch.hasSpatialSamples ? &evictedHistory->creationSpatialPatch : nullptr
+            creationSpatialPatch.hasSpatialSamples ? &creationSpatialPatch : nullptr
         );
-        uploadActiveSurfaceStatesBlocking(resources, reconstructedInitial);
         const std::array<SurfaceDomainLedgerEntry, engine::gpu::gpuSurfaceDomainCount> zeroLedger{};
-        uploadSurfaceBoundaryLedgerBlocking(resources, zeroLedger);
+        uploadActiveSurfaceAndLedger(resources, reconstructedInitial, zeroLedger, false);
 
         queueOrCompleteSurfaceReplay(
             resources,
@@ -388,18 +529,22 @@ void preparePendingSurfaceTransition(
             worldState.currentPlanetState.completedStepCount != resources.gpuPlanetCommittedStepCount) {
             syncCurrentPlanetStateBlocking(resources, worldState);
         }
+        const std::uint64_t nearbySnapshotEpoch = resolveCurrentPlanetSnapshotEpoch(persistence, worldState);
         const auto anchorSample = derivean::simulation::planet::samplePlanetContinuousAtDirection(
             worldState.planetGrid,
             worldState.planetConfiguration,
             worldState.currentPlanetState,
             transition.targetAnchor.anchorDirection
         );
-        const engine::gpu::SurfacePlanetSpatialPatch nearbySpatialPatch = engine::gpu::sampleSurfacePlanetSpatialPatch(
-            worldState.planetGrid,
-            worldState.planetConfiguration,
-            worldState.currentPlanetState,
-            transition.targetAnchor
-        );
+        const engine::gpu::SurfacePlanetSpatialPatch nearbySpatialPatch =
+            engine::gpu::sampleSurfacePlanetSpatialPatchAndCaptureVertices(
+                worldState.planetGrid,
+                worldState.planetConfiguration,
+                worldState.currentPlanetState,
+                transition.targetAnchor,
+                nearbySnapshotEpoch,
+                persistence.recordedPlanetCellSnapshots
+            );
         const glm::vec4 fallbackState{
             0.0f,
             static_cast<float>(anchorSample.specificEnthalpyEquivalentKelvin),
@@ -410,6 +555,24 @@ void preparePendingSurfaceTransition(
         };
         const SurfaceAnchorInteriorColumn targetInteriorColumn =
             sampleAuthoritativeHostInteriorColumn(worldState, transition.targetAnchor);
+
+        auto expectedPostRemaindersEast = wasReplayActive
+            ? (persistence.activeRegionHistory.appliedShifts.empty()
+                   ? persistence.activeRegionHistory.creationDomainShiftRemainderEastMeters
+                   : persistence.activeRegionHistory.appliedShifts.back().postShiftRemainderEastMeters)
+            : resources.domainShiftRemainderEastMeters;
+        auto expectedPostRemaindersNorth = wasReplayActive
+            ? (persistence.activeRegionHistory.appliedShifts.empty()
+                   ? persistence.activeRegionHistory.creationDomainShiftRemainderNorthMeters
+                   : persistence.activeRegionHistory.appliedShifts.back().postShiftRemainderNorthMeters)
+            : resources.domainShiftRemainderNorthMeters;
+        for (std::uint32_t d = 0U; d < engine::gpu::gpuSurfaceDomainCount; ++d) {
+            const double spacing = static_cast<double>(engine::gpu::gpuSurfaceDomainSpacingMeters[d]);
+            expectedPostRemaindersEast[d] += transition.nearbyDeltaEastMeters;
+            expectedPostRemaindersNorth[d] += transition.nearbyDeltaNorthMeters;
+            expectedPostRemaindersEast[d] -= std::round(expectedPostRemaindersEast[d] / spacing) * spacing;
+            expectedPostRemaindersNorth[d] -= std::round(expectedPostRemaindersNorth[d] / spacing) * spacing;
+        }
         const RecordedSurfaceShift nearbyShift{
             executedStepCount,
             transition.nearbyDeltaEastMeters,
@@ -419,11 +582,14 @@ void preparePendingSurfaceTransition(
             anchorSample.fluidDepthMeters,
             transition.targetAnchor,
             targetInteriorColumn,
+            nearbySnapshotEpoch,
+            worldState.currentPlanetState.primaryFluidMaterial,
+            expectedPostRemaindersEast,
+            expectedPostRemaindersNorth,
             true,
-            nearbySpatialPatch,
+            nearbySpatialPatch.hasSpatialSamples,
         };
 
-        persistence.activeRegionHistory = departingHistory;
         persistence.activeRegionHistory.currentAnchor = transition.targetAnchor;
         persistence.activeRegionHistory.appliedShifts.push_back(nearbyShift);
         upsertVisitedRegionHistory(persistence, persistence.activeRegionHistory, planetRadius);
@@ -500,18 +666,22 @@ void preparePendingSurfaceTransition(
         worldState.currentPlanetState.completedStepCount != resources.gpuPlanetCommittedStepCount) {
         syncCurrentPlanetStateBlocking(resources, worldState);
     }
+    const std::uint64_t newRegionSnapshotEpoch = resolveCurrentPlanetSnapshotEpoch(persistence, worldState);
     const auto anchorSample = derivean::simulation::planet::samplePlanetContinuousAtDirection(
         worldState.planetGrid,
         worldState.planetConfiguration,
         worldState.currentPlanetState,
         transition.targetAnchor.anchorDirection
     );
-    const engine::gpu::SurfacePlanetSpatialPatch newSpatialPatch = engine::gpu::sampleSurfacePlanetSpatialPatch(
-        worldState.planetGrid,
-        worldState.planetConfiguration,
-        worldState.currentPlanetState,
-        transition.targetAnchor
-    );
+    const engine::gpu::SurfacePlanetSpatialPatch newSpatialPatch =
+        engine::gpu::sampleSurfacePlanetSpatialPatchAndCaptureVertices(
+            worldState.planetGrid,
+            worldState.planetConfiguration,
+            worldState.currentPlanetState,
+            transition.targetAnchor,
+            newRegionSnapshotEpoch,
+            persistence.recordedPlanetCellSnapshots
+        );
     const auto initializedSurface = engine::gpu::buildGpuInitialSurfaceDomainsFromAnchorConditions(
         worldState.planetConfiguration,
         anchorSample.specificEnthalpyEquivalentKelvin,
@@ -522,9 +692,8 @@ void preparePendingSurfaceTransition(
         anchorSample.fluidDepthMeters,
         &newSpatialPatch
     );
-    uploadActiveSurfaceStatesBlocking(resources, initializedSurface);
     const std::array<SurfaceDomainLedgerEntry, engine::gpu::gpuSurfaceDomainCount> zeroLedger{};
-    uploadSurfaceBoundaryLedgerBlocking(resources, zeroLedger);
+    uploadActiveSurfaceAndLedger(resources, initializedSurface, zeroLedger, false);
 
     const SurfaceAnchorInteriorColumn newInteriorColumn =
         sampleAuthoritativeHostInteriorColumn(worldState, transition.targetAnchor);
@@ -538,7 +707,10 @@ void preparePendingSurfaceTransition(
         anchorSample.fluidDepthMeters,
         worldState.currentPlanetState.primaryFluidMaterial,
         newInteriorColumn,
-        newSpatialPatch,
+        newRegionSnapshotEpoch,
+        newSpatialPatch.hasSpatialSamples,
+        {},
+        {},
         {},
     };
     upsertVisitedRegionHistory(persistence, persistence.activeRegionHistory, planetRadius);

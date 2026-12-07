@@ -1,10 +1,11 @@
 #pragma once
 
-#include "gpu/type/SurfacePlanetSpatialPatch.hpp"
+#include "gpu/constant/GpuSurfaceDomainConstants.hpp"
 #include "material/type/MaterialIdentifier.hpp"
 #include "simulation/type/SurfaceAnchorInteriorColumn.hpp"
 #include "voxel/type/SurfaceAnchor.hpp"
 
+#include <array>
 #include <cstdint>
 #include <glm/vec4.hpp>
 #include <vector>
@@ -13,6 +14,8 @@ namespace derivean::render::simulation {
 
 // Single kinematic shift recorded for a surface region at a specific committed timeline index.
 // planetFallbackState = {depthAnomalyMeters, specificEnthalpyEquivalentKelvin, gpuMaterialIndex, bedrockMeters}.
+// Planetary Delaunay spatial patches are reconstructed on demand from deduplicated epoch-keyed vertex
+// snapshots on SurfaceRegionPersistenceState rather than copying 6 KB per shift (#107).
 struct RecordedSurfaceShift {
     std::uint64_t eventIndex = 0ULL;
     double deltaEastMeters = 0.0;
@@ -22,8 +25,13 @@ struct RecordedSurfaceShift {
     double planetThermalColumnDepthMeters = 0.0;
     engine::voxel::SurfaceAnchor targetAnchor{};
     SurfaceAnchorInteriorColumn targetInteriorColumn{};
+    std::uint64_t planetSnapshotEpoch = 0ULL;
+    derivean::simulation::material::MaterialIdentifier primaryFluidMaterial =
+        derivean::simulation::material::MaterialIdentifier::SilicateMagma;
+    std::array<double, engine::gpu::gpuSurfaceDomainCount> postShiftRemainderEastMeters{};
+    std::array<double, engine::gpu::gpuSurfaceDomainCount> postShiftRemainderNorthMeters{};
     bool updatesInteriorColumn = false;
-    engine::gpu::SurfacePlanetSpatialPatch planetSpatialPatch{};
+    bool hasSpatialPatch = false;
 };
 
 // Compact deterministic origin + shift journal retained for every visited region so even after
@@ -38,7 +46,10 @@ struct VisitedSurfaceRegionHistory {
     derivean::simulation::material::MaterialIdentifier creationPrimaryMaterial =
         derivean::simulation::material::MaterialIdentifier::SilicateMagma;
     SurfaceAnchorInteriorColumn creationInteriorColumn{};
-    engine::gpu::SurfacePlanetSpatialPatch creationSpatialPatch{};
+    std::uint64_t creationPlanetSnapshotEpoch = 0ULL;
+    bool hasCreationSpatialPatch = false;
+    std::array<double, engine::gpu::gpuSurfaceDomainCount> creationDomainShiftRemainderEastMeters{};
+    std::array<double, engine::gpu::gpuSurfaceDomainCount> creationDomainShiftRemainderNorthMeters{};
     std::vector<RecordedSurfaceShift> appliedShifts;
 };
 

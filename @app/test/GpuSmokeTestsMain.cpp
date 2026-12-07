@@ -58,6 +58,8 @@ int main(int argumentCount, char** argumentValues) {
             ok = application::test::verifyInteriorThermalEngineAndCrustGrowth93(graphicsDevice);
         } else if (std::strcmp(onlySuite, "lighting") == 0) {
             ok = application::test::verifySurfaceLightingAndCastShadows(graphicsDevice);
+        } else if (std::strcmp(onlySuite, "replay") == 0) {
+            ok = application::test::verifyBudgetedReplayFrameTime74(graphicsDevice);
         } else {
             std::fprintf(stderr, "[test-gpu] unknown --only suite: %s\n", onlySuite);
         }

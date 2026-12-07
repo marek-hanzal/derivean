@@ -1,5 +1,6 @@
 #pragma once
 
+#include "gpu/type/CompactPlanetCellSnapshot.hpp"
 #include "gpu/type/GpuMaterialParameters.hpp"
 #include "gpu/type/GpuPlanetCellState.hpp"
 #include "gpu/type/GpuPlanetCellTopology.hpp"
@@ -14,6 +15,8 @@
 #include "threading/service/NativeThreadPool.hpp"
 #include "voxel/type/SurfaceAnchor.hpp"
 
+#include <cstdint>
+#include <unordered_map>
 #include <vector>
 
 namespace derivean::engine::gpu {
@@ -55,6 +58,28 @@ SurfacePlanetSpatialPatch sampleSurfacePlanetSpatialPatch(
     const simulation::planet::PlanetConfiguration& planetConfiguration,
     const simulation::planet::PlanetState& livePlanetState,
     const voxel::SurfaceAnchor& surfaceAnchor
+) noexcept;
+
+// Collects the local Delaunay patch while deduplicating its ~35 unique planetary vertex values into
+// `outVertexSnapshots` keyed by `(planetSnapshotEpoch, cellIndex)` so shift histories stay compact (#107).
+SurfacePlanetSpatialPatch sampleSurfacePlanetSpatialPatchAndCaptureVertices(
+    const simulation::sphere::VoronoiSphereGrid& planetGrid,
+    const simulation::planet::PlanetConfiguration& planetConfiguration,
+    const simulation::planet::PlanetState& livePlanetState,
+    const voxel::SurfaceAnchor& surfaceAnchor,
+    std::uint64_t planetSnapshotEpoch,
+    std::unordered_map<std::uint64_t, CompactPlanetCellSnapshot>& outVertexSnapshots
+);
+
+// Reconstructs a bit-identical SurfacePlanetSpatialPatch from immutable `planetGrid` geometry and
+// previously captured epoch-keyed planetary vertex snapshots during evicted-region replay (#107).
+SurfacePlanetSpatialPatch reconstructSurfacePlanetSpatialPatchFromSnapshots(
+    const simulation::sphere::VoronoiSphereGrid& planetGrid,
+    const simulation::planet::PlanetConfiguration& planetConfiguration,
+    simulation::material::MaterialIdentifier primaryFluidMaterial,
+    const voxel::SurfaceAnchor& surfaceAnchor,
+    std::uint64_t planetSnapshotEpoch,
+    const std::unordered_map<std::uint64_t, CompactPlanetCellSnapshot>& vertexSnapshots
 ) noexcept;
 
 // Initializes all 4 two-way coupled 512 x 512 GPU surface domains (1,048,576 cells from 0.125 m to 32.8 km)

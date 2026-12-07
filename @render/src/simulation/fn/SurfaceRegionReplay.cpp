@@ -1,5 +1,6 @@
 #include "simulation/fn/SurfaceRegionReplay.hpp"
 
+#include "gpu/fn/BuildGpuInitialBuffers.hpp"
 #include "gpu/fn/BuildSurfaceCrustReliefParams.hpp"
 #include "material/fn/PhaseEquilibrium.hpp"
 #include "planet/fn/InspectPlanetState.hpp"
@@ -76,6 +77,17 @@ void advanceReplayBudgetOnCommandBuffer(
             const RecordedSurfaceShift& recordedShift = replay.replayShifts[replay.shiftHistoryCursor];
             const engine::gpu::GpuCrustReliefParams replayCrustRelief =
                 engine::gpu::buildSurfaceCrustReliefParams(worldState.planetConfiguration, recordedShift.targetAnchor);
+            engine::gpu::SurfacePlanetSpatialPatch reconstructedPatch{};
+            if (recordedShift.hasSpatialPatch) {
+                reconstructedPatch = engine::gpu::reconstructSurfacePlanetSpatialPatchFromSnapshots(
+                    worldState.planetGrid,
+                    worldState.planetConfiguration,
+                    recordedShift.primaryFluidMaterial,
+                    recordedShift.targetAnchor,
+                    recordedShift.planetSnapshotEpoch,
+                    persistence.recordedPlanetCellSnapshots
+                );
+            }
             dispatchSurfaceShift(
                 commandBuffer,
                 resources,
@@ -84,7 +96,7 @@ void advanceReplayBudgetOnCommandBuffer(
                 recordedShift.planetFallbackState,
                 recordedShift.planetFallbackSpecificEnthalpyEquivalentKelvin,
                 recordedShift.planetThermalColumnDepthMeters,
-                recordedShift.planetSpatialPatch.hasSpatialSamples ? &recordedShift.planetSpatialPatch : nullptr,
+                reconstructedPatch.hasSpatialSamples ? &reconstructedPatch : nullptr,
                 &replayCrustRelief
             );
             replay.replayAnchor = recordedShift.targetAnchor;

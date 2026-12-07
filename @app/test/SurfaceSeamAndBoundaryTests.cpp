@@ -1,4 +1,4 @@
-// Cohesive GPU contract tests for #88 (top-down & side-on seam clipping), #89 (SilicateMagma identity), #90 (Domain 3 boundary), #107 (watertight 1:1 Delaunay horizon & exact spatial travel), and #108 (Distant Horizons smooth LOD, fast-flight seams, D3/horizon ortho D32_FLOAT continuity & continuous flight to space) (1675 lines).
+// Cohesive GPU contract tests for #88 (top-down & side-on seam clipping), #89 (SilicateMagma identity), #90 (Domain 3 boundary), #107 (watertight 1:1 Delaunay horizon, sky fallback, bounded shift history & exact spatial travel), and #108 (Distant Horizons smooth LOD, fast-flight seams, D3/horizon ortho D32_FLOAT continuity & continuous flight to space) (1882 lines).
 #include "GpuContractTestHelpers.hpp"
 #include "GpuContractTests.hpp"
 
@@ -806,25 +806,161 @@ bool verifySpatialPlanetSamplingOnTravel107(const render::device::GraphicsDevice
         const auto flyReport = engine::world::buildFrameDiagnosticReport(
             initWorld, missProbe, 16.0f / 10.0f, 0.5f, 0.5f, 60.0
         );
+        const double flyHorizonMaxCoord = std::max(
+            std::abs(flyReport.inspectedVoxelColumn.localEastMeters),
+            std::abs(flyReport.inspectedVoxelColumn.localNorthMeters)
+        );
+
+        // #107 follow-up P2 regression 1: seed 42 normal start standing over a depression below reference
+        // planet radius, switch to Fly, look UP into the sky at +0.5 rad and +0.1 rad.
+        // GPU probe misses (hit=0) and analytic horizon fallback MUST report hasValidHit == false (no sky hit!).
+        engine::world::SimulationWorldState skyWorld = engine::world::createInitialSimulationWorld(42ULL);
+        engine::world::switchActiveViewMode(skyWorld, engine::camera::ViewMode::SurfaceVoxels);
+        const auto startSample = derivean::simulation::planet::samplePlanetContinuousAtDirection(
+            skyWorld.planetGrid, skyWorld.planetConfiguration, skyWorld.currentPlanetState,
+            skyWorld.surfaceAnchor.anchorDirection
+        );
+        skyWorld.cameraState.isWalkModeEnabled = false;
+        skyWorld.cameraState.surfacePositionMeters = glm::vec3{
+            0.0f,
+            static_cast<float>(startSample.surfaceElevationOffsetMeters) + 1.85f,
+            0.0f,
+        };
+        skyWorld.cameraState.surfaceYawRadians = 0.0f;
+        skyWorld.cameraState.surfacePitchRadians = 0.5f;
+        const auto skyReport05 = engine::world::buildFrameDiagnosticReport(
+            skyWorld, missProbe, 16.0f / 10.0f, 0.5f, 0.5f, 60.0
+        );
+        skyWorld.cameraState.surfacePitchRadians = 0.1f;
+        const auto skyReport01 = engine::world::buildFrameDiagnosticReport(
+            skyWorld, missProbe, 16.0f / 10.0f, 0.5f, 0.5f, 60.0
+        );
         initEngine.shutdown();
 
-        if (walkProbe.hitFoundFlag < 0.5f || !flyReport.inspectedVoxelColumn.hasValidHit) {
+        if (walkProbe.hitFoundFlag < 0.5f ||
+            !flyReport.inspectedVoxelColumn.hasValidHit ||
+            flyHorizonMaxCoord < 16300.0 ||
+            skyReport05.inspectedVoxelColumn.hasValidHit ||
+            skyReport01.inspectedVoxelColumn.hasValidHit) {
             std::fprintf(
                 stderr,
-                "[test-gpu] FAILED (#107 cell 39780 probe): walkHit=%.1f foot=%.3f | flyHorizonHit=%d\n",
-                walkProbe.hitFoundFlag, walkProbe.playerFootSurfaceHeightMeters,
-                flyReport.inspectedVoxelColumn.hasValidHit ? 1 : 0
+                "[test-gpu] FAILED (#107 probe / sky fallback): walkHit=%.1f flyHorizonHit=%d (maxCoord=%.1f m) | sky+0.5hit=%d sky+0.1hit=%d\n",
+                walkProbe.hitFoundFlag,
+                flyReport.inspectedVoxelColumn.hasValidHit ? 1 : 0,
+                flyHorizonMaxCoord,
+                skyReport05.inspectedVoxelColumn.hasValidHit ? 1 : 0,
+                skyReport01.inspectedVoxelColumn.hasValidHit ? 1 : 0
             );
             return false;
         }
         std::printf(
-            "[test-gpu] #107 bedrock/thermal & probe: D3(0,0) bed=%.3f H=%.2f(exp %.2f) D3(511,511) H=%.2f(exp %.2f) | cell39780 walkHit=%.1f flyHorizonHit=1 (E=%.1f km N=%.1f km T=%.1f K)\n",
+            "[test-gpu] #107 bedrock/thermal & probe: D3(0,0) bed=%.3f H=%.2f(exp %.2f) D3(511,511) H=%.2f(exp %.2f) | cell39780 walkHit=%.1f flyHorizonHit=1 (E=%.1f km N=%.1f km T=%.1f K) | sky(+0.5,+0.1)=0/0\n",
             cell00.bedrockElevationMeters, cell00.thermalColumnDepthMeters, planet00.fluidDepthMeters,
             cell511.thermalColumnDepthMeters, planet511.fluidDepthMeters,
             walkProbe.hitFoundFlag,
             flyReport.inspectedVoxelColumn.localEastMeters * 1.0e-3,
             flyReport.inspectedVoxelColumn.localNorthMeters * 1.0e-3,
             flyReport.inspectedVoxelColumn.temperatureKelvin
+        );
+    }
+
+    // Part 1b (#107 follow-up P2 regression 2): High-speed 25 km/s Fly at 60 Hz with paused planetary time
+    // across 120 and 240 frames (50 km and 100 km) via production moveSurfaceCameraAndReanchor must keep
+    // retained shift-history + vertex-snapshot memory strictly O(1) bounded (< 64 KiB, not ~1 GiB/h)
+    // AND reconstruct bit-identically after LRU cache eviction!
+    {
+        engine::world::SimulationWorldState flyWorld = engine::world::createInitialSimulationWorld(42ULL);
+        flyWorld.isSimulationPaused = true;
+        engine::world::switchActiveViewMode(flyWorld, engine::camera::ViewMode::SurfaceVoxels);
+        flyWorld.cameraState.isWalkModeEnabled = false;
+        flyWorld.cameraState.surfacePositionMeters.y = 5000.0f;
+
+        render::simulation::GpuSimulationEngine flyEngine;
+        if (!flyEngine.initialize(graphicsDevice, flyWorld)) {
+            flyEngine.shutdown();
+            return false;
+        }
+
+        const float stepMetersPerFrame = 25000.0f / 60.0f; // 25 km/s @ 60 Hz = 416.67 m/frame
+        std::size_t bytesAfter120 = 0U;
+        std::size_t shiftsAfter120 = 0U;
+        for (int frameIndex = 0; frameIndex < 240; ++frameIndex) {
+            engine::world::moveSurfaceCameraAndReanchor(
+                flyWorld, stepMetersPerFrame, 0.0f, 0.0f
+            );
+            SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
+            flyEngine.dispatchFrameSimulation(
+                cmd, flyWorld, 0.0, flyWorld.cameraState.surfacePositionMeters, glm::vec3{0.0f, -1.0f, 0.0f}, false
+            );
+            SDL_SubmitGPUCommandBuffer(cmd);
+            if (frameIndex == 119) {
+                bytesAfter120 = flyEngine.retainedShiftHistoryBytes();
+                shiftsAfter120 = flyEngine.activeRegionShiftCount();
+            }
+        }
+        SDL_WaitForGPUIdle(graphicsDevice.deviceHandle());
+        const std::size_t bytesAfter240 = flyEngine.retainedShiftHistoryBytes();
+        const std::size_t shiftsAfter240 = flyEngine.activeRegionShiftCount();
+        const auto flownEndpointDirection = flyWorld.surfaceAnchor.anchorDirection;
+        std::vector<engine::gpu::GpuSurfaceCellState> expectedFlownStates;
+        if (!flyEngine.downloadActiveSurfaceStates(expectedFlownStates)) {
+            flyEngine.shutdown();
+            return false;
+        }
+
+        // Evict flown site from the 4-slot RAM LRU cache by visiting 5 distant antipodal sites.
+        const derivean::simulation::math::Vector3Double distantSites[5] = {
+            derivean::simulation::math::normalizeVector({1.0, 0.0, 0.0}),
+            derivean::simulation::math::normalizeVector({-1.0, 0.0, 0.0}),
+            derivean::simulation::math::normalizeVector({0.0, 1.0, 0.0}),
+            derivean::simulation::math::normalizeVector({0.0, -1.0, 0.0}),
+            derivean::simulation::math::normalizeVector({0.0, 0.0, 1.0}),
+        };
+        for (const auto& siteDir : distantSites) {
+            engine::world::switchActiveViewMode(flyWorld, engine::camera::ViewMode::OrbitalGlobe);
+            engine::world::landAtPlanetDirection(flyWorld, siteDir);
+            flyEngine.preparePendingSurfaceTransition(flyWorld);
+        }
+
+        // Return to evicted flown endpoint and drain budgeted replay to completion.
+        engine::world::switchActiveViewMode(flyWorld, engine::camera::ViewMode::OrbitalGlobe);
+        engine::world::landAtPlanetDirection(flyWorld, flownEndpointDirection);
+        flyEngine.preparePendingSurfaceTransition(flyWorld);
+        int replaySafetyFrames = 0;
+        while (flyEngine.isSurfaceTransitionInProgress() && replaySafetyFrames < 100) {
+            SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
+            flyEngine.dispatchFrameSimulation(
+                cmd, flyWorld, 0.0, flyWorld.cameraState.surfacePositionMeters, glm::vec3{0.0f, -1.0f, 0.0f}, false
+            );
+            SDL_SubmitGPUCommandBuffer(cmd);
+            replaySafetyFrames += 1;
+        }
+        SDL_WaitForGPUIdle(graphicsDevice.deviceHandle());
+
+        std::vector<engine::gpu::GpuSurfaceCellState> replayedFlownStates;
+        const bool downloadedReplayed = flyEngine.downloadActiveSurfaceStates(replayedFlownStates);
+        flyEngine.shutdown();
+
+        const bool replayExactMatch =
+            downloadedReplayed &&
+            !flyEngine.isSurfaceTransitionInProgress() &&
+            replayedFlownStates.size() == expectedFlownStates.size() &&
+            std::memcmp(
+                expectedFlownStates.data(),
+                replayedFlownStates.data(),
+                expectedFlownStates.size() * sizeof(engine::gpu::GpuSurfaceCellState)
+            ) == 0;
+        if (bytesAfter120 >= 65536U || bytesAfter240 >= 65536U || !replayExactMatch) {
+            std::fprintf(
+                stderr,
+                "[test-gpu] FAILED (#107 25 km/s Fly shift-history bound/replay): 120f=(%zu B, %zu shifts) 240f=(%zu B, %zu shifts) exactReplay=%d\n",
+                bytesAfter120, shiftsAfter120, bytesAfter240, shiftsAfter240, replayExactMatch ? 1 : 0
+            );
+            return false;
+        }
+        std::printf(
+            "[test-gpu] #107 25 km/s Fly history bound & evicted replay: 120f=(%zu B, %zu shifts) | 240f=(%zu B, %zu shifts) | evictedReplayBitExact=1\n",
+            bytesAfter120, shiftsAfter120, bytesAfter240, shiftsAfter240
         );
     }
 

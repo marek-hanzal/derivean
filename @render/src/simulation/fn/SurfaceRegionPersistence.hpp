@@ -24,7 +24,16 @@ SurfaceAnchorInteriorColumn sampleAuthoritativeHostInteriorColumn(
     const engine::voxel::SurfaceAnchor& anchor
 ) noexcept;
 
-// Records an incremental kinematic shift (e.g. player walking) into the active region's history.
+// Resolves (and advances when planet sync changed) the deduplicated planetary vertex snapshot epoch (#107).
+std::uint64_t resolveCurrentPlanetSnapshotEpoch(
+    SurfaceRegionPersistenceState& persistence,
+    const engine::world::SimulationWorldState& worldState
+) noexcept;
+
+// Computes total heap bytes retained by shift histories and deduplicated planetary vertex snapshots (#107).
+std::size_t computeRetainedShiftHistoryBytes(const SurfaceRegionPersistenceState& persistence) noexcept;
+
+// Records an incremental kinematic shift (e.g. player walking or flying) into the active region's history.
 void recordActiveRegionShift(
     SurfaceRegionPersistenceState& persistence,
     const engine::voxel::SurfaceAnchor& updatedAnchor,
@@ -32,10 +41,14 @@ void recordActiveRegionShift(
     double shiftDeltaNorthMeters,
     const glm::vec4& planetFallbackState,
     double planetFallbackSpecificEnthalpyEquivalentKelvin,
-    double planetThermalColumnDepthMeters = 0.0,
-    const SurfaceAnchorInteriorColumn& targetInteriorColumn = {},
-    bool updatesInteriorColumn = false,
-    const engine::gpu::SurfacePlanetSpatialPatch& planetSpatialPatch = {}
+    double planetThermalColumnDepthMeters,
+    const SurfaceAnchorInteriorColumn& targetInteriorColumn,
+    bool updatesInteriorColumn,
+    std::uint64_t planetSnapshotEpoch,
+    derivean::simulation::material::MaterialIdentifier primaryFluidMaterial,
+    bool hasSpatialPatch,
+    const std::array<double, engine::gpu::gpuSurfaceDomainCount>& postShiftRemainderEastMeters,
+    const std::array<double, engine::gpu::gpuSurfaceDomainCount>& postShiftRemainderNorthMeters
 );
 
 // Initiates any pending planetary landing switch: protects target before LRU eviction, saves departing

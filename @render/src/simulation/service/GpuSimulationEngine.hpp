@@ -78,6 +78,10 @@ public:
     void setReplayStepBudgetPerFrame(std::uint32_t stepBudget) noexcept {
         persistence_.replayStepBudgetPerFrame = (stepBudget > 0U) ? stepBudget : 1U;
     }
+    std::size_t retainedShiftHistoryBytes() const noexcept;
+    std::size_t activeRegionShiftCount() const noexcept {
+        return persistence_.activeRegionHistory.appliedShifts.size();
+    }
 
     SDL_GPUBuffer* activePlanetCellStateBuffer() const noexcept {
         return resources_.planetCellStateBuffers[resources_.activePlanetBufferIndex];

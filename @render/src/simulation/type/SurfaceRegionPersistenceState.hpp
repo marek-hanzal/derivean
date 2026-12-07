@@ -1,11 +1,13 @@
 #pragma once
 
+#include "gpu/type/CompactPlanetCellSnapshot.hpp"
 #include "simulation/type/CachedSurfaceRegion.hpp"
 #include "simulation/type/CommittedSimulationEvent.hpp"
 #include "simulation/type/SurfaceAnchorInteriorColumn.hpp"
 #include "simulation/type/VisitedSurfaceRegionHistory.hpp"
 
 #include <cstdint>
+#include <unordered_map>
 #include <vector>
 
 namespace derivean::render::simulation {
@@ -21,11 +23,16 @@ struct PendingSurfaceReplayState {
 };
 
 // Authoritative persistence state for surface landing transitions: committed timeline, hot 4-slot
-// GPU snapshot LRU cache, compact eviction-recovery origin journals, and frame-budgeted replay state.
+// GPU snapshot LRU cache, compact eviction-recovery origin journals, deduplicated epoch-keyed
+// planetary vertex snapshots (#107), and frame-budgeted replay state.
 struct SurfaceRegionPersistenceState {
     std::vector<CommittedSimulationEvent> committedSimulationEvents;
     std::uint64_t cachedOrbitalMacroEpoch = 0ULL;
     std::uint64_t activeSurfaceBufferMacroEpoch = 0ULL; // Epoch currently resident in active GPU surface buffer (#87)
+    std::uint64_t activePlanetSnapshotEpoch = 0ULL;
+    std::uint64_t lastCapturedPlanetCompletedStepCount = 0ULL;
+    double lastCapturedPlanetSyncedTimeSeconds = -1.0;
+    std::unordered_map<std::uint64_t, engine::gpu::CompactPlanetCellSnapshot> recordedPlanetCellSnapshots;
     SurfaceAnchorInteriorColumn activeSurfaceInteriorColumn{};
     std::vector<CachedSurfaceRegion> surfaceRegionCache;
     std::vector<VisitedSurfaceRegionHistory> visitedRegionHistories;

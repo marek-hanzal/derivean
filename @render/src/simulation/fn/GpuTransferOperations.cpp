@@ -1,3 +1,4 @@
+// Cohesive SDL_GPU buffer/transfer lifecycle and single-pass surface/ledger upload and download helpers (363 lines).
 #include "simulation/fn/GpuTransferOperations.hpp"
 
 #include <cstring>
@@ -244,6 +245,119 @@ bool uploadSurfaceBoundaryLedgerBlocking(
         ledger.data(),
         ledgerBytes
     );
+}
+
+bool downloadActiveSurfaceAndLedger(
+    const GpuSimulationResources& resources,
+    std::vector<engine::gpu::GpuSurfaceCellState>& outStates,
+    std::array<SurfaceDomainLedgerEntry, engine::gpu::gpuSurfaceDomainCount>& outLedger
+) {
+    if (resources.gpuDevice == nullptr ||
+        resources.surfaceCellStateBuffers[resources.activeSurfaceBufferIndex] == nullptr ||
+        resources.surfaceDownloadBuffer == nullptr ||
+        resources.domainBoundaryLedgerBuffer == nullptr ||
+        resources.ledgerDownloadBuffer == nullptr) {
+        return false;
+    }
+    const std::uint32_t surfaceBytes =
+        engine::gpu::gpuSurfaceTotalCellCount * static_cast<std::uint32_t>(sizeof(engine::gpu::GpuSurfaceCellState));
+    const std::uint32_t ledgerBytes =
+        engine::gpu::gpuSurfaceDomainCount * static_cast<std::uint32_t>(sizeof(SurfaceDomainLedgerEntry));
+    outStates.resize(engine::gpu::gpuSurfaceTotalCellCount);
+
+    SDL_GPUCommandBuffer* commandBuffer = SDL_AcquireGPUCommandBuffer(resources.gpuDevice);
+    SDL_GPUCopyPass* copyPass = SDL_BeginGPUCopyPass(commandBuffer);
+    SDL_GPUBufferRegion surfaceSource{
+        resources.surfaceCellStateBuffers[resources.activeSurfaceBufferIndex], 0U, surfaceBytes
+    };
+    SDL_GPUTransferBufferLocation surfaceDestination{resources.surfaceDownloadBuffer, 0U};
+    SDL_DownloadFromGPUBuffer(copyPass, &surfaceSource, &surfaceDestination);
+
+    SDL_GPUBufferRegion ledgerSource{resources.domainBoundaryLedgerBuffer, 0U, ledgerBytes};
+    SDL_GPUTransferBufferLocation ledgerDestination{resources.ledgerDownloadBuffer, 0U};
+    SDL_DownloadFromGPUBuffer(copyPass, &ledgerSource, &ledgerDestination);
+    SDL_EndGPUCopyPass(copyPass);
+
+    SDL_GPUFence* fence = SDL_SubmitGPUCommandBufferAndAcquireFence(commandBuffer);
+    if (fence != nullptr) {
+        SDL_WaitForGPUFences(resources.gpuDevice, true, &fence, 1U);
+        SDL_ReleaseGPUFence(resources.gpuDevice, fence);
+    } else {
+        SDL_WaitForGPUIdle(resources.gpuDevice);
+    }
+
+    void* mappedSurface = SDL_MapGPUTransferBuffer(resources.gpuDevice, resources.surfaceDownloadBuffer, false);
+    if (mappedSurface == nullptr) {
+        return false;
+    }
+    std::memcpy(outStates.data(), mappedSurface, surfaceBytes);
+    SDL_UnmapGPUTransferBuffer(resources.gpuDevice, resources.surfaceDownloadBuffer);
+
+    void* mappedLedger = SDL_MapGPUTransferBuffer(resources.gpuDevice, resources.ledgerDownloadBuffer, false);
+    if (mappedLedger == nullptr) {
+        return false;
+    }
+    std::memcpy(outLedger.data(), mappedLedger, ledgerBytes);
+    SDL_UnmapGPUTransferBuffer(resources.gpuDevice, resources.ledgerDownloadBuffer);
+    return true;
+}
+
+bool uploadActiveSurfaceAndLedger(
+    const GpuSimulationResources& resources,
+    std::span<const engine::gpu::GpuSurfaceCellState> states,
+    const std::array<SurfaceDomainLedgerEntry, engine::gpu::gpuSurfaceDomainCount>& ledger,
+    bool waitForCompletion
+) noexcept {
+    if (resources.gpuDevice == nullptr ||
+        states.size() != engine::gpu::gpuSurfaceTotalCellCount ||
+        resources.surfaceCellStateBuffers[resources.activeSurfaceBufferIndex] == nullptr ||
+        resources.surfaceUploadStagingBuffer == nullptr ||
+        resources.domainBoundaryLedgerBuffer == nullptr ||
+        resources.ledgerUploadStagingBuffer == nullptr) {
+        return false;
+    }
+    const std::uint32_t surfaceBytes =
+        static_cast<std::uint32_t>(states.size() * sizeof(engine::gpu::GpuSurfaceCellState));
+    const std::uint32_t ledgerBytes =
+        engine::gpu::gpuSurfaceDomainCount * static_cast<std::uint32_t>(sizeof(SurfaceDomainLedgerEntry));
+
+    void* mappedSurface = SDL_MapGPUTransferBuffer(resources.gpuDevice, resources.surfaceUploadStagingBuffer, true);
+    if (mappedSurface == nullptr) {
+        return false;
+    }
+    std::memcpy(mappedSurface, states.data(), surfaceBytes);
+    SDL_UnmapGPUTransferBuffer(resources.gpuDevice, resources.surfaceUploadStagingBuffer);
+
+    void* mappedLedger = SDL_MapGPUTransferBuffer(resources.gpuDevice, resources.ledgerUploadStagingBuffer, true);
+    if (mappedLedger == nullptr) {
+        return false;
+    }
+    std::memcpy(mappedLedger, ledger.data(), ledgerBytes);
+    SDL_UnmapGPUTransferBuffer(resources.gpuDevice, resources.ledgerUploadStagingBuffer);
+
+    SDL_GPUCommandBuffer* commandBuffer = SDL_AcquireGPUCommandBuffer(resources.gpuDevice);
+    SDL_GPUCopyPass* copyPass = SDL_BeginGPUCopyPass(commandBuffer);
+    SDL_GPUTransferBufferLocation surfaceSource{resources.surfaceUploadStagingBuffer, 0U};
+    SDL_GPUBufferRegion surfaceDestination{
+        resources.surfaceCellStateBuffers[resources.activeSurfaceBufferIndex], 0U, surfaceBytes
+    };
+    SDL_UploadToGPUBuffer(copyPass, &surfaceSource, &surfaceDestination, true);
+
+    SDL_GPUTransferBufferLocation ledgerSource{resources.ledgerUploadStagingBuffer, 0U};
+    SDL_GPUBufferRegion ledgerDestination{resources.domainBoundaryLedgerBuffer, 0U, ledgerBytes};
+    SDL_UploadToGPUBuffer(copyPass, &ledgerSource, &ledgerDestination, true);
+    SDL_EndGPUCopyPass(copyPass);
+
+    if (waitForCompletion) {
+        SDL_GPUFence* fence = SDL_SubmitGPUCommandBufferAndAcquireFence(commandBuffer);
+        if (fence != nullptr) {
+            SDL_WaitForGPUFences(resources.gpuDevice, true, &fence, 1U);
+            SDL_ReleaseGPUFence(resources.gpuDevice, fence);
+        }
+    } else {
+        SDL_SubmitGPUCommandBuffer(commandBuffer);
+    }
+    return true;
 }
 
 } // namespace derivean::render::simulation

@@ -324,6 +324,10 @@ bool GpuSimulationEngine::syncCurrentPlanetStateBlocking(engine::world::Simulati
     return simulation::syncCurrentPlanetStateBlocking(resources_, worldState);
 }
 
+std::size_t GpuSimulationEngine::retainedShiftHistoryBytes() const noexcept {
+    return simulation::computeRetainedShiftHistoryBytes(persistence_);
+}
+
 void GpuSimulationEngine::dispatchFrameSimulation(
     SDL_GPUCommandBuffer* commandBuffer,
     engine::world::SimulationWorldState& worldState,
@@ -372,14 +376,16 @@ void GpuSimulationEngine::dispatchFrameSimulation(
             simulation::syncCurrentPlanetStateBlocking(resources_, worldState, commandBuffer);
         }
 
+        const std::uint64_t shiftSnapshotEpoch = resolveCurrentPlanetSnapshotEpoch(persistence_, worldState);
         const auto anchorSample = derivean::simulation::planet::samplePlanetContinuousAtDirection(
             worldState.planetGrid, worldState.planetConfiguration, worldState.currentPlanetState,
             worldState.surfaceAnchor.anchorDirection
         );
-        const engine::gpu::SurfacePlanetSpatialPatch shiftSpatialPatch = engine::gpu::sampleSurfacePlanetSpatialPatch(
-            worldState.planetGrid, worldState.planetConfiguration, worldState.currentPlanetState,
-            worldState.surfaceAnchor
-        );
+        const engine::gpu::SurfacePlanetSpatialPatch shiftSpatialPatch =
+            engine::gpu::sampleSurfacePlanetSpatialPatchAndCaptureVertices(
+                worldState.planetGrid, worldState.planetConfiguration, worldState.currentPlanetState,
+                worldState.surfaceAnchor, shiftSnapshotEpoch, persistence_.recordedPlanetCellSnapshots
+            );
         const glm::vec4 fallbackState{
             0.0f,
             static_cast<float>(anchorSample.specificEnthalpyEquivalentKelvin),
@@ -412,7 +418,11 @@ void GpuSimulationEngine::dispatchFrameSimulation(
             anchorSample.fluidDepthMeters,
             hostInteriorColumn,
             true,
-            shiftSpatialPatch
+            shiftSnapshotEpoch,
+            worldState.currentPlanetState.primaryFluidMaterial,
+            shiftSpatialPatch.hasSpatialSamples,
+            resources_.domainShiftRemainderEastMeters,
+            resources_.domainShiftRemainderNorthMeters
         );
     }
 

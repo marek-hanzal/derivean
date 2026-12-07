@@ -1,4 +1,4 @@
-// Cohesive world lifecycle, landing transitions, deterministic 1/60 s micro-step accumulator, orbital time-warp queue, and horizon crosshair fallback (543 lines).
+// Cohesive world lifecycle, landing transitions, deterministic 1/60 s micro-step accumulator, orbital time-warp queue, and displaced horizon crosshair fallback (703 lines).
 #include "world/fn/SimulationWorldFunctions.hpp"
 
 #include "camera/fn/CameraOperations.hpp"
@@ -461,7 +461,8 @@ FrameDiagnosticReport buildFrameDiagnosticReport(
                 );
             report.inspectedVoxelColumn = sample;
         } else {
-            // Analytic 1:1 planet sphere fallback when aiming at the curved horizon beyond D3 (+-16.35 km, #107).
+            // Physically displaced 1:1 planet horizon fallback strictly beyond Domain 3 (+-16.3 km, #107).
+            // Never accepts a reference-sphere exit root when standing inside a depression or aiming into sky.
             const camera::CameraRay crosshairRay = camera::computeCameraRayFromNormalizedScreen(
                 worldState.cameraState,
                 camera::ViewMode::SurfaceVoxels,
@@ -471,80 +472,196 @@ FrameDiagnosticReport buildFrameDiagnosticReport(
             );
             const double planetRadius = std::max(worldState.planetConfiguration.planetRadiusMeters, 1.0);
             const double ox = static_cast<double>(crosshairRay.origin.x);
-            const double oy = static_cast<double>(crosshairRay.origin.y) + planetRadius;
+            const double h0 = static_cast<double>(crosshairRay.origin.y);
+            const double oy = h0 + planetRadius;
             const double oz = static_cast<double>(crosshairRay.origin.z);
             const double dx = static_cast<double>(crosshairRay.directionUnit.x);
             const double dy = static_cast<double>(crosshairRay.directionUnit.y);
             const double dz = static_cast<double>(crosshairRay.directionUnit.z);
-            const double b = ox * dx + oy * dy + oz * dz;
-            const double c = (ox * ox + oy * oy + oz * oz) - planetRadius * planetRadius;
-            const double discriminant = b * b - c;
-            if (discriminant >= 0.0) {
-                const double sqrtDisc = std::sqrt(discriminant);
-                const double hitT = (-b - sqrtDisc > 0.0) ? (-b - sqrtDisc) : (-b + sqrtDisc);
-                if (hitT > 0.0) {
-                    const double hitEast = ox + dx * hitT;
-                    const double hitUpPlusR = oy + dy * hitT;
-                    const double hitNorth = -(oz + dz * hitT);
-                    const simulation::math::Vector3Double hitDirection = simulation::math::normalizeVector(
-                        simulation::math::addVectors(
-                            simulation::math::addVectors(
-                                simulation::math::scaleVector(worldState.surfaceAnchor.eastAxis, hitEast),
-                                simulation::math::scaleVector(worldState.surfaceAnchor.northAxis, hitNorth)
-                            ),
-                            simulation::math::scaleVector(worldState.surfaceAnchor.upAxis, hitUpPlusR)
-                        )
-                    );
-                    const auto planetSample = simulation::planet::samplePlanetContinuousAtDirection(
-                        worldState.planetGrid,
-                        worldState.planetConfiguration,
-                        worldState.currentPlanetState,
-                        hitDirection
-                    );
-                    const auto eq = simulation::material::equilibratePhaseFromEnthalpy(
-                        planetSample.specificEnthalpyEquivalentKelvin,
-                        worldState.currentPlanetState.primaryFluidMaterial
-                    );
-                    const double surfaceHeightMeters = planetSample.surfaceElevationOffsetMeters;
-                    const std::int64_t totalSixteenths =
-                        static_cast<std::int64_t>(std::floor(surfaceHeightMeters / voxel::surfaceLayerStepMeters));
-                    const std::int32_t voxelTopIndex = static_cast<std::int32_t>(totalSixteenths >> 4);
-                    const std::uint8_t sixteenths = static_cast<std::uint8_t>(totalSixteenths & 15);
 
-                    voxel::VoxelColumnSample sample{};
-                    sample.hasValidHit = true;
-                    sample.localEastMeters = hitEast;
-                    sample.localNorthMeters = hitNorth;
-                    sample.integerVoxelTopIndex = voxelTopIndex;
-                    sample.surfaceLayerSixteenths = sixteenths;
-                    sample.surfaceLayerMillimeters = static_cast<double>(sixteenths) * voxel::surfaceLayerStepMeters * 1000.0;
-                    sample.quantizedSurfaceHeightMeters =
-                        static_cast<double>(voxelTopIndex) * voxel::voxelSizeMeters +
-                        static_cast<double>(sixteenths) * voxel::surfaceLayerStepMeters;
-                    sample.continuousSurfaceHeightMeters = surfaceHeightMeters;
-                    sample.materialIdentifier = eq.effectiveMaterialIdentifier;
-                    sample.fluidDepthMeters = planetSample.fluidDepthMeters;
-                    sample.bedrockElevationMeters = planetSample.bedrockElevationMeters;
-                    sample.temperatureKelvin = planetSample.temperatureKelvin;
-                    sample.solidFraction = planetSample.solidFraction;
-                    sample.densityKilogramsPerCubicMeter = simulation::material::computeMaterialDensityKilogramsPerCubicMeter(
-                        sample.materialIdentifier,
-                        sample.temperatureKelvin
-                    );
-                    sample.viscosityPascalSeconds = simulation::material::computeSuspensionDynamicViscosityPascalSeconds(
-                        worldState.currentPlanetState.primaryFluidMaterial,
-                        sample.temperatureKelvin,
-                        sample.solidFraction
-                    );
-                    sample.flowSpeedMetersPerSecond = planetSample.flowSpeedMetersPerSecond;
-                    const auto materialProperties = simulation::material::getMaterialProperties(sample.materialIdentifier);
-                    sample.outgoingLongwaveFluxWattsPerSquareMeter =
-                        simulation::material::computeRadiativeHeatFluxWattsPerSquareMeter(
-                            materialProperties.thermalEmissivity,
-                            sample.temperatureKelvin,
-                            worldState.planetConfiguration.spaceBackgroundTemperatureKelvin
+            // Compute exit distance past Domain 3's horizontal footprint so fallback hits never land inside D3.
+            constexpr double d3FallbackMinHalfExtentMeters = 16300.0;
+            const double e0 = ox;
+            const double n0 = -oz;
+            const double de = dx;
+            const double dn = -dz;
+            double tStart = 0.0;
+            if (std::abs(e0) < d3FallbackMinHalfExtentMeters && std::abs(n0) < d3FallbackMinHalfExtentMeters) {
+                const double tExitE = (std::abs(de) > 1.0e-9)
+                    ? (((de > 0.0 ? d3FallbackMinHalfExtentMeters : -d3FallbackMinHalfExtentMeters) - e0) / de)
+                    : 1.0e30;
+                const double tExitN = (std::abs(dn) > 1.0e-9)
+                    ? (((dn > 0.0 ? d3FallbackMinHalfExtentMeters : -d3FallbackMinHalfExtentMeters) - n0) / dn)
+                    : 1.0e30;
+                tStart = std::min(tExitE, tExitN);
+            }
+
+            constexpr double maxTerrainReliefBandMeters = 30000.0;
+            constexpr double maxHorizonRayDistanceMeters = 3000000.0;
+            const double b = ox * dx + oy * dy + oz * dz;
+            const double cOuter =
+                (ox * ox + oz * oz) +
+                (h0 - maxTerrainReliefBandMeters) * (2.0 * planetRadius + h0 + maxTerrainReliefBandMeters);
+            const double discOuter = b * b - cOuter;
+            if (tStart < maxHorizonRayDistanceMeters && discOuter >= 0.0) {
+                const double sqrtOuter = std::sqrt(discOuter);
+                const double tEnterOuter = -b - sqrtOuter;
+                const double tExitOuter = -b + sqrtOuter;
+                const double tBegin = std::max(tStart, tEnterOuter);
+                double tEnd = std::min(tExitOuter, maxHorizonRayDistanceMeters);
+
+                const double cInner =
+                    (ox * ox + oz * oz) +
+                    (h0 + maxTerrainReliefBandMeters) * (2.0 * planetRadius + h0 - maxTerrainReliefBandMeters);
+                const double discInner = b * b - cInner;
+                if (discInner >= 0.0) {
+                    const double tEnterInner = -b - std::sqrt(discInner);
+                    if (tEnterInner > tBegin) {
+                        tEnd = std::min(tEnd, tEnterInner);
+                    }
+                }
+
+                if (tEnd > tBegin) {
+                    auto evaluateHorizonClearance = [&](
+                        double rayDistance,
+                        simulation::planet::PlanetContinuousSample& outPlanetSample,
+                        double& outEast,
+                        double& outNorth
+                    ) noexcept -> double {
+                        const double e = ox + dx * rayDistance;
+                        const double n = -(oz + dz * rayDistance);
+                        const double hTerm = h0 + dy * rayDistance;
+                        const double upPlusR = planetRadius + hTerm;
+                        const double rSqMinusRSq = e * e + n * n + hTerm * (2.0 * planetRadius + hTerm);
+                        const double r = std::sqrt(e * e + n * n + upPlusR * upPlusR);
+                        const double rayAltitudeMeters = rSqMinusRSq / (r + planetRadius);
+                        const simulation::math::Vector3Double hitDirection = simulation::math::normalizeVector(
+                            simulation::math::addVectors(
+                                simulation::math::addVectors(
+                                    simulation::math::scaleVector(worldState.surfaceAnchor.eastAxis, e),
+                                    simulation::math::scaleVector(worldState.surfaceAnchor.northAxis, n)
+                                ),
+                                simulation::math::scaleVector(worldState.surfaceAnchor.upAxis, upPlusR)
+                            )
                         );
-                    report.inspectedVoxelColumn = sample;
+                        outPlanetSample = simulation::planet::samplePlanetContinuousAtDirection(
+                            worldState.planetGrid,
+                            worldState.planetConfiguration,
+                            worldState.currentPlanetState,
+                            hitDirection
+                        );
+                        outEast = e;
+                        outNorth = n;
+                        return rayAltitudeMeters - outPlanetSample.surfaceElevationOffsetMeters;
+                    };
+
+                    bool foundHorizonHit = false;
+                    double hitEast = 0.0;
+                    double hitNorth = 0.0;
+                    simulation::planet::PlanetContinuousSample hitPlanetSample{};
+
+                    double prevT = tBegin;
+                    double prevEast = 0.0;
+                    double prevNorth = 0.0;
+                    simulation::planet::PlanetContinuousSample prevSample{};
+                    double prevClearance = evaluateHorizonClearance(prevT, prevSample, prevEast, prevNorth);
+                    if (prevClearance <= 0.0 && dy < 0.0) {
+                        foundHorizonHit = true;
+                        hitEast = prevEast;
+                        hitNorth = prevNorth;
+                        hitPlanetSample = prevSample;
+                    } else {
+                        constexpr int marchSteps = 64;
+                        for (int stepIndex = 1; stepIndex <= marchSteps; ++stepIndex) {
+                            const double u = static_cast<double>(stepIndex) / static_cast<double>(marchSteps);
+                            const double currT = tBegin + (tEnd - tBegin) * (u * u);
+                            double currEast = 0.0;
+                            double currNorth = 0.0;
+                            simulation::planet::PlanetContinuousSample currSample{};
+                            const double currClearance =
+                                evaluateHorizonClearance(currT, currSample, currEast, currNorth);
+                            if (prevClearance > 0.0 && currClearance <= 0.0) {
+                                double lo = prevT;
+                                double hi = currT;
+                                for (int iter = 0; iter < 10; ++iter) {
+                                    const double mid = 0.5 * (lo + hi);
+                                    double midEast = 0.0;
+                                    double midNorth = 0.0;
+                                    simulation::planet::PlanetContinuousSample midSample{};
+                                    const double midClearance =
+                                        evaluateHorizonClearance(mid, midSample, midEast, midNorth);
+                                    if (midClearance <= 0.0) {
+                                        hi = mid;
+                                        hitEast = midEast;
+                                        hitNorth = midNorth;
+                                        hitPlanetSample = midSample;
+                                    } else {
+                                        lo = mid;
+                                    }
+                                }
+                                if (hi == currT) {
+                                    hitEast = currEast;
+                                    hitNorth = currNorth;
+                                    hitPlanetSample = currSample;
+                                }
+                                foundHorizonHit = true;
+                                break;
+                            }
+                            prevT = currT;
+                            prevClearance = currClearance;
+                        }
+                    }
+
+                    if (foundHorizonHit) {
+                        const auto eq = simulation::material::equilibratePhaseFromEnthalpy(
+                            hitPlanetSample.specificEnthalpyEquivalentKelvin,
+                            worldState.currentPlanetState.primaryFluidMaterial
+                        );
+                        const double surfaceHeightMeters = hitPlanetSample.surfaceElevationOffsetMeters;
+                        const std::int64_t totalSixteenths =
+                            static_cast<std::int64_t>(std::floor(surfaceHeightMeters / voxel::surfaceLayerStepMeters));
+                        const std::int32_t voxelTopIndex = static_cast<std::int32_t>(totalSixteenths >> 4);
+                        const std::uint8_t sixteenths = static_cast<std::uint8_t>(totalSixteenths & 15);
+
+                        voxel::VoxelColumnSample sample{};
+                        sample.hasValidHit = true;
+                        sample.localEastMeters = hitEast;
+                        sample.localNorthMeters = hitNorth;
+                        sample.integerVoxelTopIndex = voxelTopIndex;
+                        sample.surfaceLayerSixteenths = sixteenths;
+                        sample.surfaceLayerMillimeters =
+                            static_cast<double>(sixteenths) * voxel::surfaceLayerStepMeters * 1000.0;
+                        sample.quantizedSurfaceHeightMeters =
+                            static_cast<double>(voxelTopIndex) * voxel::voxelSizeMeters +
+                            static_cast<double>(sixteenths) * voxel::surfaceLayerStepMeters;
+                        sample.continuousSurfaceHeightMeters = surfaceHeightMeters;
+                        sample.materialIdentifier = eq.effectiveMaterialIdentifier;
+                        sample.fluidDepthMeters = hitPlanetSample.fluidDepthMeters;
+                        sample.bedrockElevationMeters = hitPlanetSample.bedrockElevationMeters;
+                        sample.temperatureKelvin = hitPlanetSample.temperatureKelvin;
+                        sample.solidFraction = hitPlanetSample.solidFraction;
+                        sample.densityKilogramsPerCubicMeter =
+                            simulation::material::computeMaterialDensityKilogramsPerCubicMeter(
+                                sample.materialIdentifier,
+                                sample.temperatureKelvin
+                            );
+                        sample.viscosityPascalSeconds =
+                            simulation::material::computeSuspensionDynamicViscosityPascalSeconds(
+                                worldState.currentPlanetState.primaryFluidMaterial,
+                                sample.temperatureKelvin,
+                                sample.solidFraction
+                            );
+                        sample.flowSpeedMetersPerSecond = hitPlanetSample.flowSpeedMetersPerSecond;
+                        const auto materialProperties =
+                            simulation::material::getMaterialProperties(sample.materialIdentifier);
+                        sample.outgoingLongwaveFluxWattsPerSquareMeter =
+                            simulation::material::computeRadiativeHeatFluxWattsPerSquareMeter(
+                                materialProperties.thermalEmissivity,
+                                sample.temperatureKelvin,
+                                worldState.planetConfiguration.spaceBackgroundTemperatureKelvin
+                            );
+                        report.inspectedVoxelColumn = sample;
+                    }
                 }
             }
         }

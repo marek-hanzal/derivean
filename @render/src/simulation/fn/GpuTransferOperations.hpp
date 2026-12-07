@@ -60,4 +60,20 @@ bool uploadSurfaceBoundaryLedgerBlocking(
     const std::array<SurfaceDomainLedgerEntry, engine::gpu::gpuSurfaceDomainCount>& ledger
 ) noexcept;
 
+// Downloads both the active surface buffer and domain boundary ledger in a single GPU copy pass and fence (#111).
+bool downloadActiveSurfaceAndLedger(
+    const GpuSimulationResources& resources,
+    std::vector<engine::gpu::GpuSurfaceCellState>& outStates,
+    std::array<SurfaceDomainLedgerEntry, engine::gpu::gpuSurfaceDomainCount>& outLedger
+);
+
+// Uploads both the active surface buffer and domain boundary ledger in a single GPU copy pass (#111).
+// When waitForCompletion is false, GPU command-queue FIFO ordering guarantees completion before subsequent passes.
+bool uploadActiveSurfaceAndLedger(
+    const GpuSimulationResources& resources,
+    std::span<const engine::gpu::GpuSurfaceCellState> states,
+    const std::array<SurfaceDomainLedgerEntry, engine::gpu::gpuSurfaceDomainCount>& ledger,
+    bool waitForCompletion = false
+) noexcept;
+
 } // namespace derivean::render::simulation
