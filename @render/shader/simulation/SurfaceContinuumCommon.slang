@@ -1,6 +1,7 @@
-// Cohesive Audusse et al. (2004) hydrostatic reconstruction with positivity-preserving flux limiting (#131),
-// LeVeque (2002) Rusanov flux, Coriolis rotation, Savage-Hutter (1989) Coulomb friction, and 48-bit enthalpy
-// cell update shared by single and dual-substep shaders (306 lines, #130, #131).
+// Cohesive Audusse et al. (2004) hydrostatic reconstruction, LeVeque (2002) Rusanov flux, Zalesak (1979)
+// donor total-outflow-sum positivity limiter with exact workgroup CFL fast-path bound (#131), shared tile
+// halo indexers, Coriolis rotation, Savage-Hutter (1989) Coulomb friction, and 48-bit enthalpy cell update
+// shared by single and dual-substep shaders (451 lines, #130, #131).
 #include "simulation/PhaseEquilibriumCommon.slang"
 
 struct SurfaceCellState {
@@ -28,12 +29,58 @@ static const uint kCellsPerDomain = 512u * 512u;
 static const float kVelocityDivisionDepthFloorMeters = 1.0e-3;
 // Dry-cell cutoff below which fluid mass is zero for specific-enthalpy division and momentum retention (#131).
 static const float kDryDepthThresholdMeters = 1.0e-12;
-// Symmetric per-face donor capacity share (4 * 0.2499 = 0.9996 < 1) guaranteeing FP32-safe non-negative depth
-// across all 4 cardinal faces while remaining inactive below CFL 0.4998 (Audusse et al. 2004 §2-3, #131).
-static const float kMaximumFaceOutflowFraction = 0.2499;
+// FP32-safe donor total-outflow budget fraction (1 - epsilon = 0.9999 < 1) for Zalesak (1979) FCT-style
+// multidimensional donor-sum positivity limiting across all 4 cardinal faces (#131).
+// Guarantees h_next >= h - 0.9999 * h_mobile >= 0 unconditionally while remaining strictly inactive (scale == 1.0)
+// whenever dt * sum_4(max(outflow, 0)) / dx <= 0.9999 * h_mobile: inactive for all 1D unidirectional flows up to
+// CFL <= 0.9999 and for all 2D four-face outflows with CFL_east + CFL_north <= 0.9999 (CFL_max <= 0.49995,
+// covering the entire 2D explicit Rusanov CFL <= 0.5 stability region and the 0.30 dispatch target).
+static const float kDonorTotalOutflowFraction = 0.9999;
+// Exact workgroup fast-path CFL threshold (0.499 < 0.5 * 0.9999 = 0.49995): because every Rusanov opposite-face
+// outflow pair satisfies max(F_east, 0) + max(-F_west, 0) <= h_mobile * a_tile, when every cell in the padded
+// tile has max(|u|, |v|) + sqrt(g * h_mobile) <= 0.499 * dx / dt, total 4-face outflow <= 0.998 * h_mobile * dx / dt
+// < 0.9999 * h_mobile * dx / dt, so every cell in the workgroup has donorOutflowScale == 1.0 bit-identically (#131).
+static const float kWorkgroupPositivityFastPathCourantLimit = 0.499;
 
 uint computeCellFlatIndex(uint domainIndex, uint eastIndex, uint northIndex) {
     return domainIndex * kCellsPerDomain + northIndex * kDomainDimension + eastIndex;
+}
+
+// Maps haloThreadIndex in [0..143] onto the 144 two-ring perimeter cells surrounding [2..17]x[2..17] in a 20x20 tile.
+void computeTwoRingHaloTileCoordinates(uint haloThreadIndex, out uint haloTileEast, out uint haloTileNorth) {
+    if (haloThreadIndex < 40u) {
+        haloTileEast = haloThreadIndex % 20u;
+        haloTileNorth = haloThreadIndex / 20u;
+    } else if (haloThreadIndex < 80u) {
+        const uint haloStripOffset = haloThreadIndex - 40u;
+        haloTileEast = haloStripOffset % 20u;
+        haloTileNorth = 18u + (haloStripOffset / 20u);
+    } else if (haloThreadIndex < 112u) {
+        const uint haloStripOffset = haloThreadIndex - 80u;
+        haloTileEast = haloStripOffset & 1u;
+        haloTileNorth = 2u + (haloStripOffset >> 1u);
+    } else {
+        const uint haloStripOffset = haloThreadIndex - 112u;
+        haloTileEast = 18u + (haloStripOffset & 1u);
+        haloTileNorth = 2u + (haloStripOffset >> 1u);
+    }
+}
+
+// Maps haloThreadIndex in [0..63] onto the 64 cardinal 1-ring perimeter cells surrounding [1..16]x[1..16] in an 18x18 tile.
+void computeOneRingScaleHaloCoordinates(uint haloThreadIndex, out uint scaleHaloEast, out uint scaleHaloNorth) {
+    if (haloThreadIndex < 16u) {
+        scaleHaloEast = 1u + haloThreadIndex;
+        scaleHaloNorth = 0u;
+    } else if (haloThreadIndex < 32u) {
+        scaleHaloEast = 1u + (haloThreadIndex - 16u);
+        scaleHaloNorth = 17u;
+    } else if (haloThreadIndex < 48u) {
+        scaleHaloEast = 0u;
+        scaleHaloNorth = 1u + (haloThreadIndex - 32u);
+    } else {
+        scaleHaloEast = 17u;
+        scaleHaloNorth = 1u + (haloThreadIndex - 48u);
+    }
 }
 
 CompactStencilCell packStencilCell(SurfaceCellState cellState) {
@@ -65,15 +112,116 @@ CompactStencilCell makeReflectiveBoundaryGhost(CompactStencilCell interiorCell, 
     return ghostCell;
 }
 
-// Well-balanced Audusse et al. (2004, §2-3) hydrostatic reconstruction + LeVeque (2002) Rusanov flux with
-// shared symmetric positivity-preserving outflow limiting (#131).
+// Raw Audusse et al. (2004, §2.1-2.2) hydrostatic-reconstruction + LeVeque (2002) Rusanov interface depth flux.
+// Positive flux transfers mass from leftCell to rightCell; negative flux transfers mass from rightCell to leftCell.
+float computeRawInterfaceDepthFlux(
+    CompactStencilCell leftCell,
+    CompactStencilCell rightCell,
+    bool interfaceAlongEast,
+    float gravity
+) {
+    const float leftDepth = max(leftCell.kinematicsAndEnthalpy.x, 0.0);
+    const float rightDepth = max(rightCell.kinematicsAndEnthalpy.x, 0.0);
+    const float leftMobileDepth = leftDepth * computeMobileLiquidFraction(leftCell.thermodynamicsAndBedrock.x);
+    const float rightMobileDepth = rightDepth * computeMobileLiquidFraction(rightCell.thermodynamicsAndBedrock.x);
+    if (leftMobileDepth <= kDryDepthThresholdMeters && rightMobileDepth <= kDryDepthThresholdMeters) {
+        return 0.0;
+    }
+
+    const float leftEffectiveBedrock = leftCell.thermodynamicsAndBedrock.y + (leftDepth - leftMobileDepth);
+    const float rightEffectiveBedrock = rightCell.thermodynamicsAndBedrock.y + (rightDepth - rightMobileDepth);
+
+    const float interfaceBedrock = max(leftEffectiveBedrock, rightEffectiveBedrock);
+    const float leftReconstructedDepth = max(0.0, leftMobileDepth + leftEffectiveBedrock - interfaceBedrock);
+    const float rightReconstructedDepth = max(0.0, rightMobileDepth + rightEffectiveBedrock - interfaceBedrock);
+
+    const float leftInverseVelocityDepth =
+        (leftDepth > kDryDepthThresholdMeters) ? (1.0 / max(leftDepth, kVelocityDivisionDepthFloorMeters)) : 0.0;
+    const float rightInverseVelocityDepth =
+        (rightDepth > kDryDepthThresholdMeters) ? (1.0 / max(rightDepth, kVelocityDivisionDepthFloorMeters)) : 0.0;
+    const float leftVelocityNormal =
+        (interfaceAlongEast ? leftCell.kinematicsAndEnthalpy.y : leftCell.kinematicsAndEnthalpy.z) * leftInverseVelocityDepth;
+    const float rightVelocityNormal =
+        (interfaceAlongEast ? rightCell.kinematicsAndEnthalpy.y : rightCell.kinematicsAndEnthalpy.z) * rightInverseVelocityDepth;
+
+    const float waveSpeed = max(
+        abs(leftVelocityNormal) + sqrt(gravity * leftReconstructedDepth),
+        abs(rightVelocityNormal) + sqrt(gravity * rightReconstructedDepth)
+    );
+
+    const float leftFlux = leftReconstructedDepth * leftVelocityNormal;
+    const float rightFlux = rightReconstructedDepth * rightVelocityNormal;
+    return 0.5 * (leftFlux + rightFlux) - 0.5 * waveSpeed * (rightReconstructedDepth - leftReconstructedDepth);
+}
+
+// Conservative per-cell wave-speed predicate for the workgroup positivity fast path (#131).
+// Returns false only when the cell is strictly guaranteed to stay within the 0.499 CFL bound (NaN-safe).
+bool cellMayExceedPositivityBound(CompactStencilCell cell, float gravity, float maximumSafeWaveSpeed) {
+    const float depth = max(cell.kinematicsAndEnthalpy.x, 0.0);
+    if (depth <= 0.0) {
+        return false;
+    }
+    const float mobileDepth = depth * computeMobileLiquidFraction(cell.thermodynamicsAndBedrock.x);
+    if (mobileDepth <= 0.0) {
+        return false;
+    }
+    const float inverseVelocityDepth =
+        (depth > kDryDepthThresholdMeters) ? (1.0 / max(depth, kVelocityDivisionDepthFloorMeters)) : 0.0;
+    const float maximumAxisSpeed =
+        max(abs(cell.kinematicsAndEnthalpy.y), abs(cell.kinematicsAndEnthalpy.z)) * inverseVelocityDepth;
+    return !((maximumAxisSpeed + sqrt(gravity * mobileDepth)) <= maximumSafeWaveSpeed);
+}
+
+// Zalesak (1979) FCT-style multidimensional donor total-outflow-sum positivity scale across all 4 cardinal faces (#131).
+// Returns 1.0 whenever total positive outflow <= (1 - epsilon) * mobileDepth * spacing / stepSeconds, and scales
+// all outgoing faces of this donor cell uniformly otherwise. Both cells sharing an interface apply the upwind donor's
+// identical scale, guaranteeing bit-exact mass and enthalpy conservation alongside unconditional depth non-negativity.
+float computeDonorOutflowScale(
+    CompactStencilCell centerCell,
+    CompactStencilCell eastNeighbor,
+    CompactStencilCell westNeighbor,
+    CompactStencilCell northNeighbor,
+    CompactStencilCell southNeighbor,
+    float gravity,
+    float maximumTotalOutflowPerDepth
+) {
+    if (maximumTotalOutflowPerDepth <= 0.0) {
+        return 1.0;
+    }
+    const float centerDepth = max(centerCell.kinematicsAndEnthalpy.x, 0.0);
+    if (centerDepth <= 0.0) {
+        return 0.0;
+    }
+    const float centerMobileDepth = centerDepth * computeMobileLiquidFraction(centerCell.thermodynamicsAndBedrock.x);
+    if (centerMobileDepth <= 0.0) {
+        return 0.0;
+    }
+
+    const float rawEastFlux = computeRawInterfaceDepthFlux(centerCell, eastNeighbor, true, gravity);
+    const float rawWestFlux = computeRawInterfaceDepthFlux(westNeighbor, centerCell, true, gravity);
+    const float rawNorthFlux = computeRawInterfaceDepthFlux(centerCell, northNeighbor, false, gravity);
+    const float rawSouthFlux = computeRawInterfaceDepthFlux(southNeighbor, centerCell, false, gravity);
+
+    const float totalPositiveOutflow =
+        max(rawEastFlux, 0.0) + max(-rawWestFlux, 0.0) +
+        max(rawNorthFlux, 0.0) + max(-rawSouthFlux, 0.0);
+    const float maximumAllowableOutflow = centerMobileDepth * maximumTotalOutflowPerDepth;
+    if (totalPositiveOutflow <= maximumAllowableOutflow) {
+        return 1.0;
+    }
+    return min(1.0, maximumAllowableOutflow / totalPositiveOutflow);
+}
+
+// Well-balanced Audusse et al. (2004, §2.1-2.2) hydrostatic reconstruction + LeVeque (2002) Rusanov flux with
+// shared Zalesak (1979) donor-sum positivity-preserving outflow limiting (#131).
 // Calling this identically from both sides guarantees bit-exact antisymmetric mass and enthalpy exchange.
 float4 computeInterfaceFlux(
     CompactStencilCell leftCell,
     CompactStencilCell rightCell,
     bool interfaceAlongEast,
     float gravity,
-    float maximumFaceOutflowPerDepth,
+    float leftDonorOutflowScale,
+    float rightDonorOutflowScale,
     out float leftPressureOut,
     out float rightPressureOut
 ) {
@@ -119,20 +267,11 @@ float4 computeInterfaceFlux(
         0.5 * (leftFlux + rightFlux) - 0.5 * waveSpeed * (rightReconstructedDepth - leftReconstructedDepth);
 
     const bool flowPositive = (rawDepthFlux >= 0.0);
-    const float donorDepth = flowPositive ? leftDepth : rightDepth;
-    const float donorMobileDepth =
-        (donorDepth > kDryDepthThresholdMeters) ? (flowPositive ? leftMobileDepth : rightMobileDepth) : 0.0;
-    const float absoluteRawDepthFlux = abs(rawDepthFlux);
-    float limitedDepthFlux = rawDepthFlux;
-    float fluxLimitScale = 1.0;
-    if (maximumFaceOutflowPerDepth > 0.0 && absoluteRawDepthFlux > 0.0) {
-        const float maximumOutflowFlux = donorMobileDepth * maximumFaceOutflowPerDepth;
-        if (absoluteRawDepthFlux > maximumOutflowFlux) {
-            fluxLimitScale = maximumOutflowFlux / absoluteRawDepthFlux;
-            limitedDepthFlux = flowPositive ? maximumOutflowFlux : -maximumOutflowFlux;
-        }
-    }
+    const float fluxLimitScale =
+        (rawDepthFlux > 0.0) ? leftDonorOutflowScale : ((rawDepthFlux < 0.0) ? rightDonorOutflowScale : 1.0);
+    const float limitedDepthFlux = fluxLimitScale * rawDepthFlux;
 
+    const float donorDepth = flowPositive ? leftDepth : rightDepth;
     const float donorEnthalpy = flowPositive
         ? (leftCell.kinematicsAndEnthalpy.w + leftCell.thermodynamicsAndBedrock.z)
         : (rightCell.kinematicsAndEnthalpy.w + rightCell.thermodynamicsAndBedrock.z);
@@ -159,7 +298,11 @@ SurfaceCellState advanceSurfaceCellSubstep(
     CompactStencilCell westNeighbor,
     CompactStencilCell northNeighbor,
     CompactStencilCell southNeighbor,
-    float spacingMeters,
+    float centerDonorOutflowScale,
+    float eastDonorOutflowScale,
+    float westDonorOutflowScale,
+    float northDonorOutflowScale,
+    float southDonorOutflowScale,
     float inverseSpacing,
     float stepSeconds,
     float gravity,
@@ -172,24 +315,26 @@ SurfaceCellState advanceSurfaceCellSubstep(
         resolveStoredThermodynamicMaterialIndex(centerState.precisionAndThermodynamics.z, currentMaterialIndex, materialTable);
     const GpuMaterialParameters material = materialTable[thermodynamicMaterialIndex];
     const float centerDepth = max(centerState.depthMomentumTemperature.x, 0.0);
-    const float maximumFaceOutflowPerDepth =
-        (stepSeconds > 0.0) ? (kMaximumFaceOutflowFraction * spacingMeters / stepSeconds) : 0.0;
 
     float eastLeftPressure, eastRightPressure;
     float westLeftPressure, westRightPressure;
     float northLeftPressure, northRightPressure;
     float southLeftPressure, southRightPressure;
     const float4 fluxEast = computeInterfaceFlux(
-        centerStencil, eastNeighbor, true, gravity, maximumFaceOutflowPerDepth, eastLeftPressure, eastRightPressure
+        centerStencil, eastNeighbor, true, gravity, centerDonorOutflowScale, eastDonorOutflowScale,
+        eastLeftPressure, eastRightPressure
     );
     const float4 fluxWest = computeInterfaceFlux(
-        westNeighbor, centerStencil, true, gravity, maximumFaceOutflowPerDepth, westLeftPressure, westRightPressure
+        westNeighbor, centerStencil, true, gravity, westDonorOutflowScale, centerDonorOutflowScale,
+        westLeftPressure, westRightPressure
     );
     const float4 fluxNorth = computeInterfaceFlux(
-        centerStencil, northNeighbor, false, gravity, maximumFaceOutflowPerDepth, northLeftPressure, northRightPressure
+        centerStencil, northNeighbor, false, gravity, centerDonorOutflowScale, northDonorOutflowScale,
+        northLeftPressure, northRightPressure
     );
     const float4 fluxSouth = computeInterfaceFlux(
-        southNeighbor, centerStencil, false, gravity, maximumFaceOutflowPerDepth, southLeftPressure, southRightPressure
+        southNeighbor, centerStencil, false, gravity, southDonorOutflowScale, centerDonorOutflowScale,
+        southLeftPressure, southRightPressure
     );
 
     const float depthRate = ((fluxWest.x - fluxEast.x) + (fluxSouth.x - fluxNorth.x)) * inverseSpacing;
@@ -199,8 +344,8 @@ SurfaceCellState advanceSurfaceCellSubstep(
         ((fluxWest.z - fluxEast.z) + ((fluxSouth.y - southRightPressure) - (fluxNorth.y - northLeftPressure))) * inverseSpacing;
     const float enthalpyRate = ((fluxWest.w - fluxEast.w) + (fluxSouth.w - fluxNorth.w)) * inverseSpacing;
 
-    // Shared symmetric outflow limiting guarantees centerDepth + stepSeconds * depthRate >= 0;
-    // max(0.0, ...) guards only against signed -0.0 without injecting fluid mass (Audusse et al. 2004 §2-3, #131).
+    // Shared donor-sum outflow limiting guarantees centerDepth + stepSeconds * depthRate >= 0;
+    // max(0.0, ...) guards only against signed -0.0 without injecting fluid mass (Zalesak 1979, #131).
     const float updatedDepth = max(0.0, centerDepth + stepSeconds * depthRate);
     float conservedEnthalpyHigh = centerState.enthalpyAndRates.x;
     float conservedEnthalpyLow = centerState.precisionAndThermodynamics.x;

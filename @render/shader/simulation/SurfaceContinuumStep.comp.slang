@@ -1,4 +1,6 @@
-// Single-substep 16x16 cooperative shared-memory surface continuum shader using SurfaceContinuumCommon (#130).
+// Single-substep 16x16 cooperative shared-memory surface continuum shader with 20x20 stencil halo,
+// exact workgroup CFL <= 0.499 fast path, and 18x18 Zalesak (1979) donor total-outflow-sum positivity limiter
+// using SurfaceContinuumCommon (#130, #131).
 #include "simulation/SurfaceContinuumCommon.slang"
 
 #ifdef DERIVEAN_DXIL
@@ -14,19 +16,55 @@ RWStructuredBuffer<SurfaceCellState> surfaceStatesOutput;
 #endif
 
 static const uint kTileInteriorDimension = 16u;
-static const uint kTilePaddedDimension = 18u;
+static const uint kTilePaddedDimension = 20u;
 static const uint kTilePaddedCellCount = kTilePaddedDimension * kTilePaddedDimension;
+static const uint kDonorScaleTileDimension = 18u;
+static const uint kDonorScaleTileCellCount = kDonorScaleTileDimension * kDonorScaleTileDimension;
 
-// Compact neighbor stencil state shared across the 16x16 workgroup (32 B/cell -> 10,368 B total),
-// cutting global VRAM reads per workgroup from 1,280 x 64 B down to 324 cells (~3.95x less read traffic, #130).
+// Compact 20x20 neighbor stencil (32 B/cell -> 12,800 B) + 18x18 donor outflow scales (1,296 B) + 4 B flag = 14,100 B.
+// Whenever every cell in the 20x20 tile satisfies CFL <= 0.499, sharedWorkgroupNeedsDonorLimiter stays 0 and the
+// donor-scale pass is skipped completely with bit-identical output (all scales == 1.0, #130, #131).
 groupshared float4 sharedStencilKinematicsAndEnthalpy[kTilePaddedCellCount];
 groupshared float4 sharedStencilThermodynamicsAndBedrock[kTilePaddedCellCount];
+groupshared float sharedDonorOutflowScales[kDonorScaleTileCellCount];
+groupshared uint sharedWorkgroupNeedsDonorLimiter;
 
 CompactStencilCell loadSharedStencilCell(uint tileIndex) {
     CompactStencilCell cell;
     cell.kinematicsAndEnthalpy = sharedStencilKinematicsAndEnthalpy[tileIndex];
     cell.thermodynamicsAndBedrock = sharedStencilThermodynamicsAndBedrock[tileIndex];
     return cell;
+}
+
+float evaluateSharedCellDonorOutflowScale(
+    uint stencilEast,
+    uint stencilNorth,
+    int globalEast,
+    int globalNorth,
+    float gravity,
+    float maximumTotalOutflowPerDepth
+) {
+    if (globalEast < 0 || globalEast >= int(kDomainDimension) ||
+        globalNorth < 0 || globalNorth >= int(kDomainDimension)) {
+        return 1.0;
+    }
+    const uint stencilIndex = stencilNorth * kTilePaddedDimension + stencilEast;
+    const CompactStencilCell cell = loadSharedStencilCell(stencilIndex);
+    const CompactStencilCell eastCell = (globalEast + 1 < int(kDomainDimension))
+        ? loadSharedStencilCell(stencilIndex + 1u)
+        : makeReflectiveBoundaryGhost(cell, true);
+    const CompactStencilCell westCell = (globalEast > 0)
+        ? loadSharedStencilCell(stencilIndex - 1u)
+        : makeReflectiveBoundaryGhost(cell, true);
+    const CompactStencilCell northCell = (globalNorth + 1 < int(kDomainDimension))
+        ? loadSharedStencilCell(stencilIndex + kTilePaddedDimension)
+        : makeReflectiveBoundaryGhost(cell, false);
+    const CompactStencilCell southCell = (globalNorth > 0)
+        ? loadSharedStencilCell(stencilIndex - kTilePaddedDimension)
+        : makeReflectiveBoundaryGhost(cell, false);
+    return computeDonorOutflowScale(
+        cell, eastCell, westCell, northCell, southCell, gravity, maximumTotalOutflowPerDepth
+    );
 }
 
 [shader("compute")]
@@ -44,44 +82,46 @@ void csMain(
         return;
     }
 
-    // Cooperative zero-duplicate-read 18x18 tile load: each thread loads its own interior cell once into
-    // registers (kept for outputState) and writes the 7 stencil floats to shared memory; only threads 0..67
-    // load the 68 perimeter halo cells (324 total global loads vs 1,280 untiled = 3.95x less read traffic, #130).
+    if (groupThreadIndex == 0u) {
+        sharedWorkgroupNeedsDonorLimiter = 0u;
+    }
+    GroupMemoryBarrierWithGroupSync();
+
+    const float spacingMeters = uniforms.domainSpacingsMeters[domainIndex];
+    const float stepSeconds = uniforms.domainStepDeltaSeconds[domainIndex];
+    const float inverseSpacing = 1.0 / spacingMeters;
+    const float gravity = uniforms.physicsParameters.x;
+    const bool hasPositiveStep = (stepSeconds > 0.0);
+    const float maximumSafeWaveSpeed =
+        hasPositiveStep ? (kWorkgroupPositivityFastPathCourantLimit * spacingMeters / stepSeconds) : 0.0;
+
+    // Phase 0: Cooperative zero-duplicate-read 20x20 stencil load and workgroup CFL fast-path check.
     const uint clampedEastIndex = min(eastIndex, kDomainDimension - 1u);
     const uint clampedNorthIndex = min(northIndex, kDomainDimension - 1u);
     const uint centerIndex = computeCellFlatIndex(domainIndex, clampedEastIndex, clampedNorthIndex);
     const SurfaceCellState centerState = surfaceStatesInput[centerIndex];
     const CompactStencilCell centerStencil = packStencilCell(centerState);
 
-    const uint localCenterEast = groupThreadIdentifier.x + 1u;
-    const uint localCenterNorth = groupThreadIdentifier.y + 1u;
-    const uint tileCenterIndex = localCenterNorth * kTilePaddedDimension + localCenterEast;
-    sharedStencilKinematicsAndEnthalpy[tileCenterIndex] = centerStencil.kinematicsAndEnthalpy;
-    sharedStencilThermodynamicsAndBedrock[tileCenterIndex] = centerStencil.thermodynamicsAndBedrock;
+    const uint stencilCenterEast = groupThreadIdentifier.x + 2u;
+    const uint stencilCenterNorth = groupThreadIdentifier.y + 2u;
+    const uint stencilCenterIndex = stencilCenterNorth * kTilePaddedDimension + stencilCenterEast;
+    sharedStencilKinematicsAndEnthalpy[stencilCenterIndex] = centerStencil.kinematicsAndEnthalpy;
+    sharedStencilThermodynamicsAndBedrock[stencilCenterIndex] = centerStencil.thermodynamicsAndBedrock;
 
-    if (groupThreadIndex < 68u) {
+    bool threadDetectedHighWaveSpeed =
+        hasPositiveStep && cellMayExceedPositivityBound(centerStencil, gravity, maximumSafeWaveSpeed);
+
+    if (groupThreadIndex < 144u) {
         uint haloTileEast = 0u;
         uint haloTileNorth = 0u;
-        if (groupThreadIndex < 18u) {
-            haloTileEast = groupThreadIndex;
-            haloTileNorth = 0u;
-        } else if (groupThreadIndex < 36u) {
-            haloTileEast = groupThreadIndex - 18u;
-            haloTileNorth = 17u;
-        } else if (groupThreadIndex < 52u) {
-            haloTileEast = 0u;
-            haloTileNorth = (groupThreadIndex - 36u) + 1u;
-        } else {
-            haloTileEast = 17u;
-            haloTileNorth = (groupThreadIndex - 52u) + 1u;
-        }
+        computeTwoRingHaloTileCoordinates(groupThreadIndex, haloTileEast, haloTileNorth);
         const int globalHaloEast = clamp(
-            int(groupIdentifier.x * kTileInteriorDimension) - 1 + int(haloTileEast),
+            int(groupIdentifier.x * kTileInteriorDimension) - 2 + int(haloTileEast),
             0,
             int(kDomainDimension - 1u)
         );
         const int globalHaloNorth = clamp(
-            int(groupIdentifier.y * kTileInteriorDimension) - 1 + int(haloTileNorth),
+            int(groupIdentifier.y * kTileInteriorDimension) - 2 + int(haloTileNorth),
             0,
             int(kDomainDimension - 1u)
         );
@@ -91,28 +131,86 @@ void csMain(
         const uint haloTileIndex = haloTileNorth * kTilePaddedDimension + haloTileEast;
         sharedStencilKinematicsAndEnthalpy[haloTileIndex] = haloPackedCell.kinematicsAndEnthalpy;
         sharedStencilThermodynamicsAndBedrock[haloTileIndex] = haloPackedCell.thermodynamicsAndBedrock;
+        if (hasPositiveStep && cellMayExceedPositivityBound(haloPackedCell, gravity, maximumSafeWaveSpeed)) {
+            threadDetectedHighWaveSpeed = true;
+        }
+    }
+    if (threadDetectedHighWaveSpeed) {
+        InterlockedOr(sharedWorkgroupNeedsDonorLimiter, 1u);
     }
     GroupMemoryBarrierWithGroupSync();
+
+    // Phase 1 (workgroup-uniform slow path): Only executed when at least one cell in the 20x20 tile exceeds
+    // CFL 0.499; otherwise every donor outflow scale is mathematically guaranteed to be 1.0 (#131).
+    const uint scaleCenterEast = groupThreadIdentifier.x + 1u;
+    const uint scaleCenterNorth = groupThreadIdentifier.y + 1u;
+    const uint scaleCenterIndex = scaleCenterNorth * kDonorScaleTileDimension + scaleCenterEast;
+    float centerDonorOutflowScale = 1.0;
+    float eastDonorOutflowScale = 1.0;
+    float westDonorOutflowScale = 1.0;
+    float northDonorOutflowScale = 1.0;
+    float southDonorOutflowScale = 1.0;
+
+    if (sharedWorkgroupNeedsDonorLimiter != 0u) {
+        const float maximumTotalOutflowPerDepth =
+            hasPositiveStep ? (kDonorTotalOutflowFraction * spacingMeters / stepSeconds) : 0.0;
+        centerDonorOutflowScale = evaluateSharedCellDonorOutflowScale(
+            stencilCenterEast,
+            stencilCenterNorth,
+            int(eastIndex),
+            int(northIndex),
+            gravity,
+            maximumTotalOutflowPerDepth
+        );
+        sharedDonorOutflowScales[scaleCenterIndex] = centerDonorOutflowScale;
+
+        if (groupThreadIndex < 64u) {
+            uint scaleHaloEast = 0u;
+            uint scaleHaloNorth = 0u;
+            computeOneRingScaleHaloCoordinates(groupThreadIndex, scaleHaloEast, scaleHaloNorth);
+            const int globalScaleHaloEast = int(groupIdentifier.x * kTileInteriorDimension) - 1 + int(scaleHaloEast);
+            const int globalScaleHaloNorth = int(groupIdentifier.y * kTileInteriorDimension) - 1 + int(scaleHaloNorth);
+            sharedDonorOutflowScales[scaleHaloNorth * kDonorScaleTileDimension + scaleHaloEast] =
+                evaluateSharedCellDonorOutflowScale(
+                    scaleHaloEast + 1u,
+                    scaleHaloNorth + 1u,
+                    globalScaleHaloEast,
+                    globalScaleHaloNorth,
+                    gravity,
+                    maximumTotalOutflowPerDepth
+                );
+        }
+        GroupMemoryBarrierWithGroupSync();
+
+        eastDonorOutflowScale = (eastIndex + 1u < kDomainDimension)
+            ? sharedDonorOutflowScales[scaleCenterIndex + 1u]
+            : centerDonorOutflowScale;
+        westDonorOutflowScale = (eastIndex > 0u)
+            ? sharedDonorOutflowScales[scaleCenterIndex - 1u]
+            : centerDonorOutflowScale;
+        northDonorOutflowScale = (northIndex + 1u < kDomainDimension)
+            ? sharedDonorOutflowScales[scaleCenterIndex + kDonorScaleTileDimension]
+            : centerDonorOutflowScale;
+        southDonorOutflowScale = (northIndex > 0u)
+            ? sharedDonorOutflowScales[scaleCenterIndex - kDonorScaleTileDimension]
+            : centerDonorOutflowScale;
+    }
 
     if (eastIndex >= kDomainDimension || northIndex >= kDomainDimension) {
         return;
     }
 
-    const float spacingMeters = uniforms.domainSpacingsMeters[domainIndex];
-    const float stepSeconds = uniforms.domainStepDeltaSeconds[domainIndex];
-    const float inverseSpacing = 1.0 / spacingMeters;
-
     const CompactStencilCell eastNeighbor = (eastIndex + 1u < kDomainDimension)
-        ? loadSharedStencilCell(tileCenterIndex + 1u)
+        ? loadSharedStencilCell(stencilCenterIndex + 1u)
         : makeReflectiveBoundaryGhost(centerStencil, true);
     const CompactStencilCell westNeighbor = (eastIndex > 0u)
-        ? loadSharedStencilCell(tileCenterIndex - 1u)
+        ? loadSharedStencilCell(stencilCenterIndex - 1u)
         : makeReflectiveBoundaryGhost(centerStencil, true);
     const CompactStencilCell northNeighbor = (northIndex + 1u < kDomainDimension)
-        ? loadSharedStencilCell(tileCenterIndex + kTilePaddedDimension)
+        ? loadSharedStencilCell(stencilCenterIndex + kTilePaddedDimension)
         : makeReflectiveBoundaryGhost(centerStencil, false);
     const CompactStencilCell southNeighbor = (northIndex > 0u)
-        ? loadSharedStencilCell(tileCenterIndex - kTilePaddedDimension)
+        ? loadSharedStencilCell(stencilCenterIndex - kTilePaddedDimension)
         : makeReflectiveBoundaryGhost(centerStencil, false);
 
     surfaceStatesOutput[centerIndex] = advanceSurfaceCellSubstep(
@@ -122,10 +220,14 @@ void csMain(
         westNeighbor,
         northNeighbor,
         southNeighbor,
-        spacingMeters,
+        centerDonorOutflowScale,
+        eastDonorOutflowScale,
+        westDonorOutflowScale,
+        northDonorOutflowScale,
+        southDonorOutflowScale,
         inverseSpacing,
         stepSeconds,
-        uniforms.physicsParameters.x,
+        gravity,
         uniforms.physicsParameters.y,
         uniforms.physicsParameters.z,
         materialTable
