@@ -61,7 +61,7 @@ struct FrameSubmissionRollbackSnapshot {
     derivean::simulation::time::SimulationClock gpuPlanetCommittedClock{};
     double gpuPlanetCommittedElapsedSeconds = 0.0;
     std::uint64_t gpuPlanetCommittedStepCount = 0ULL;
-    double lastPlanetStepDeltaSeconds = 0.0;
+    double planetContinuumStepDurationSeconds = 0.0;
     bool deferredPlanetReadbackRequested = false;
     std::uint64_t publishedPlanetReadbackGeneration = 0ULL;
     std::uint64_t nextPlanetReadbackGeneration = 1ULL;

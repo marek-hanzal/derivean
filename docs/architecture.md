@@ -45,6 +45,10 @@ A queued surface teleport retains the world-space ray from the click. When the a
 13. **Two-pass delivery per slice:** Every physical slice is implemented cleanly first (Pass 1), verified for conservation and visual accuracy, then profiled and optimized (Pass 2) before moving to the next physical influence.
 14. **Single self-contained native binary:** All third-party libraries are statically linked and all shaders, fonts, and UI documents are compiled/embedded into binary memory at build time.
 
+## Planetary readback
+
+Planetary readback captures the simulation clock, completed step count, and continuum step duration with the cell and mantle data. A blocking read during planet writes on an open command buffer reads the protected pre-record slot and uses its metadata. The published Courant number uses the continuum duration for that snapshot. Initialization, reset, and thermal-only jumps publish zero because those snapshots followed no continuum step. When the diagnostics tool runs both live steps and a thermal jump, it checks continuum stability against the last live snapshot before the jump.
+
 ## Distant surface inspection
 
 The distant crosshair inspector interpolates the readback column depth and planet-frame column momentum with the same Delaunay weights. At the hit, it divides the tangent components of the sampled momentum by the sampled depth, using the existing 1 µm depth guard. The reported speed is the length of those east and north components, so equal and opposite column momenta cancel at their midpoint. East and north follow the geographic frame at the hit. A contact exactly on a pole uses the grid’s deterministic polar basis.

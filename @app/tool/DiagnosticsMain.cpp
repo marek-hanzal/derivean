@@ -1,4 +1,4 @@
-// Cohesive headless GPU production diagnostics CLI with strict token validation, CFL-safe live substep decomposition, macro radiative jump dispatch, headless A/B ablation harness (#97, #144), and post-run stability verification (506 lines).
+// Cohesive headless GPU production diagnostics CLI with strict token validation, CFL-safe live substep decomposition, macro radiative jump dispatch, headless A/B ablation harness (#97, #144), and post-run stability verification (520 lines).
 #include "AblationExperimentRunner.hpp"
 #include "device/service/GraphicsDevice.hpp"
 #include "material/fn/MaterialCatalog.hpp"
@@ -353,8 +353,19 @@ int main(int argumentCount, char** argumentValues) {
     const double liveRunMilliseconds =
         std::chrono::duration<double, std::milli>(liveRunEnd - liveRunStart).count();
 
+    double liveCourantNumber = 0.0;
     double jumpRunMilliseconds = 0.0;
     if (jumpDurationSeconds > 0.0) {
+        if (totalLiveSubsteps > 0ULL) {
+            if (!gpuSimulationEngine.syncCurrentPlanetStateBlocking(worldState)) {
+                std::fprintf(stderr, "[diagnostics] GPU planet state readback before radiative jump failed.\n");
+                gpuSimulationEngine.shutdown();
+                graphicsDevice.shutdown();
+                SDL_Quit();
+                return 1;
+            }
+            liveCourantNumber = worldState.latestPlanetDiagnostics.courantFriedrichsLewyNumber;
+        }
         const auto jumpStart = std::chrono::steady_clock::now();
         SDL_GPUCommandBuffer* jumpCommandBuffer = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
         if (jumpCommandBuffer == nullptr) {
@@ -386,6 +397,9 @@ int main(int argumentCount, char** argumentValues) {
     }
 
     const simulation::planet::PlanetDiagnostics finalDiagnostics = worldState.latestPlanetDiagnostics;
+    if (jumpDurationSeconds <= 0.0) {
+        liveCourantNumber = finalDiagnostics.courantFriedrichsLewyNumber;
+    }
     const simulation::math::Vector3Double probeDirection =
         simulation::sphere::computeDirectionFromGeographicDegrees(probeLatitudeDegrees, probeLongitudeDegrees);
     const simulation::planet::PlanetCellSample probeSample = simulation::planet::samplePlanetAtDirection(
@@ -461,9 +475,9 @@ int main(int argumentCount, char** argumentValues) {
                 finalDiagnostics.minimumTemperatureKelvin,
                 finalDiagnostics.meanTemperatureKelvin,
                 finalDiagnostics.maximumTemperatureKelvin);
-    std::printf("Flow & Stability:     max speed = %.4f m/s | Courant = %.4f\n",
+    std::printf("Flow & Stability:     final max speed = %.4f m/s | live Courant = %.4f\n",
                 finalDiagnostics.maximumFlowSpeedMetersPerSecond,
-                finalDiagnostics.courantFriedrichsLewyNumber);
+                liveCourantNumber);
     std::printf("\nProbe (lat %.2f deg, lon %.2f deg) -> Voronoi cell %u (%u-gon):\n",
                 probeSample.latitudeDegrees,
                 probeSample.longitudeDegrees,
@@ -484,15 +498,15 @@ int main(int argumentCount, char** argumentValues) {
                 probeSample.flowNorthMetersPerSecond);
 
     const bool stabilityOk =
-        std::isfinite(finalDiagnostics.courantFriedrichsLewyNumber) &&
-        finalDiagnostics.courantFriedrichsLewyNumber <= worldState.planetConfiguration.maximumCourantNumber &&
+        std::isfinite(liveCourantNumber) &&
+        liveCourantNumber <= worldState.planetConfiguration.maximumCourantNumber &&
         std::isfinite(finalDiagnostics.relativeMassDrift) &&
         std::isfinite(finalDiagnostics.relativeEnergyBudgetDrift);
     if (!stabilityOk) {
         std::fprintf(
             stderr,
             "[diagnostics] FAILED stability gate: Courant = %.4f (limit %.4f), dM/M0 = %+.3e, energy drift = %+.3e\n",
-            finalDiagnostics.courantFriedrichsLewyNumber,
+            liveCourantNumber,
             worldState.planetConfiguration.maximumCourantNumber,
             finalDiagnostics.relativeMassDrift,
             finalDiagnostics.relativeEnergyBudgetDrift
