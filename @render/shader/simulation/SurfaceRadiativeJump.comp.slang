@@ -106,7 +106,7 @@ void csMain(
     float netRadiatedHigh = cellState.substrateAndMaterial.w;
     float netRadiatedLow = cellState.precisionAndThermodynamics.y;
     const float initialSpecificEnthalpy = (enthalpyHigh + enthalpyLow) / fluidDepthMeters;
-    const float spaceTemperature = max(uniforms.spaceBackgroundTemperatureKelvin, 0.1);
+    const float spaceTemperature = max(uniforms.spaceBackgroundTemperatureKelvin, 0.0);
     const float effectiveFloorSpecificEnthalpy = computeSpecificEnthalpyEquivalentKelvin(
         min(spaceTemperature, material.dragAndTemperatureBounds.z),
         material

@@ -62,7 +62,7 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
     float enthalpyHigh = columnState.enthalpyAndColumnParameters.x;
     float enthalpyLow = columnState.enthalpyAndColumnParameters.y;
     const float initialSpecificEnthalpy = (enthalpyHigh + enthalpyLow) / columnDepthMeters;
-    const float spaceTemperature = max(uniforms.spaceBackgroundTemperatureKelvin, 0.1);
+    const float spaceTemperature = max(uniforms.spaceBackgroundTemperatureKelvin, 0.0);
     const float effectiveFloorSpecificEnthalpy = computeSpecificEnthalpyEquivalentKelvin(
         min(spaceTemperature, material.dragAndTemperatureBounds.z),
         material

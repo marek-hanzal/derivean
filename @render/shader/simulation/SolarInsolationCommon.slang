@@ -1,5 +1,5 @@
 #pragma once
-// Cohesive GPU continuous phase-aware evolving-declination solar arc (Berger 1978; NOAA; Abramowitz & Stegun 1964), small-angle sinc accuracy (#128), cancellation-free radiative balance (#109), 3-regime phase-coupled albedo/emissivity balance (Budyko 1969; #118), and 48-bit budget helpers (1090 lines).
+// Cohesive GPU continuous phase-aware evolving-declination solar arc (Berger 1978; NOAA; Abramowitz & Stegun 1964), small-angle sinc accuracy (#128), unified 3-regime cancellation-free radiative balance (#109, #133), phase-coupled albedo/emissivity balance (Budyko 1969; #118), and 48-bit budget helpers (1055 lines).
 #include "simulation/PhaseEquilibriumCommon.slang"
 
 static const float kPi = 3.14159265358979323846;
@@ -505,354 +505,300 @@ float computeInstantaneousSolarFluxGpu(
     return absorptivity * solarConstantWattsPerSquareMeter * cosineZenith;
 }
 
-// Shifted cooling antiderivative Psi_cool(u) = Psi(u) - pi/4 = 1/4 ln((u+1)/(u-1)) - 1/2 atan(1/u) for u > 1.
-// Uses the exact odd-4k+3 power series in x = 1/u for u >= 2 so large u = T / T_eq (polar twilight / hot magma)
-// suffers zero FP32 cancellation against pi/4 (#109).
-float evaluateCoolingRadiativeAntiderivativeGpu(float normalizedTemperature) {
-    const float u = max(normalizedTemperature, 1.0 + 1.0e-6);
-    if (u >= 2.0) {
-        const float x = 1.0 / u;
-        const float x2 = x * x;
-        const float x4 = x2 * x2;
-        return (x * x2) * (
-            (1.0 / 3.0) + x4 * ((1.0 / 7.0) + x4 * ((1.0 / 11.0) + x4 * ((1.0 / 15.0) + x4 * (1.0 / 19.0))))
-        );
-    }
-    const float dist = max(u - 1.0, 1.0e-6);
-    return 0.25 * log((u + 1.0) / dist) - 0.5 * atan(1.0 / u);
-}
-
-// Warming antiderivative Psi_warm(u) = 1/4 ln((1+u)/(1-u)) + 1/2 atan(u) for u in [0, 1).
-float evaluateWarmingRadiativeAntiderivativeGpu(float normalizedTemperature) {
-    const float u = clamp(normalizedTemperature, 0.0, 1.0 - 1.0e-6);
-    const float dist = max(1.0 - u, 1.0e-6);
-    return 0.25 * log((1.0 + u) / dist) + 0.5 * atan(u);
-}
-
-float solveSinglePhaseRadiativeBalanceGpu(
-    float startTemp,
-    float equilibriumTemp,
-    float rateCoefficient,
-    float deltaSeconds
-) {
-    if (deltaSeconds <= 0.0 || rateCoefficient <= 0.0 || equilibriumTemp <= 0.0) {
-        return startTemp;
-    }
-    if (abs(startTemp - equilibriumTemp) <= 1.0e-5 * max(equilibriumTemp, 1.0)) {
-        return equilibriumTemp;
-    }
-    const float t0 = max(startTemp, 1.0e-3);
-    const float teq = equilibriumTemp;
-    const float t0Sq = t0 * t0;
-    const float teqSq = teq * teq;
-    const float initialRate = rateCoefficient * (teqSq * teqSq - t0Sq * t0Sq);
-    const float stiffness = 4.0 * rateCoefficient * t0 * t0 * t0 * deltaSeconds;
-    if (abs(initialRate * deltaSeconds) < 1.0e-3 * max(t0, teq) && stiffness < 1.0e-2) {
-        const float taylorTemp = t0 + initialRate * deltaSeconds * (1.0 - 0.5 * stiffness);
-        return (t0 > teq) ? clamp(taylorTemp, teq, t0) : clamp(taylorTemp, t0, teq);
-    }
-
-    const float u0 = t0 / teq;
-    const bool isCooling = (u0 > 1.0);
-    const float tau = ((rateCoefficient * teq) * (teq * teq)) * deltaSeconds;
-    const float startPsi = isCooling
-        ? evaluateCoolingRadiativeAntiderivativeGpu(u0)
-        : evaluateWarmingRadiativeAntiderivativeGpu(u0);
-    const float targetPsi = startPsi + tau;
-    if (targetPsi > 12.0) {
-        return teq;
-    }
-
-    float low = isCooling ? (1.0 + 1.0e-5) : u0;
-    float high = isCooling ? u0 : (1.0 - 1.0e-5);
-    float u = 0.5 * (low + high);
-    if (isCooling) {
-        // Exact asymptotic T^-3 initial guess eliminates catastrophic iteration-0 halving at large u0 (#109).
-        const float invU0Cubed = 1.0 / ((u0 * u0) * u0);
-        const float uAsym = pow(invU0Cubed + 3.0 * tau, -1.0 / 3.0);
-        if (uAsym > low && uAsym < high) {
-            u = uAsym;
-        } else if (targetPsi > 1.0) {
-            const float uExp = 1.0 + 2.0 * exp(-4.0 * targetPsi);
-            if (uExp > low && uExp < high) {
-                u = uExp;
-            }
-        }
-    }
-    const float residualTolerance = 1.0e-6 * max(targetPsi, 1.0e-30);
-    for (int iter = 0; iter < 12; ++iter) {
-        const float psiVal = isCooling
-            ? evaluateCoolingRadiativeAntiderivativeGpu(u)
-            : evaluateWarmingRadiativeAntiderivativeGpu(u);
-        const float residual = psiVal - targetPsi;
-        if (abs(residual) <= residualTolerance || (high - low) <= 1.0e-6 * max(u, 1.0)) {
-            break;
-        }
-        const float uSq = u * u;
-        if (isCooling) {
-            if (residual > 0.0) low = u; else high = u;
-            const float cand = u + residual * (uSq * uSq - 1.0);
-            u = (cand > low && cand < high) ? cand : (0.5 * (low + high));
-        } else {
-            if (residual < 0.0) low = u; else high = u;
-            const float cand = u - residual * (1.0 - uSq * uSq);
-            u = (cand > low && cand < high) ? cand : (0.5 * (low + high));
-        }
-    }
-    const float resultTemp = u * teq;
-    return isCooling ? clamp(resultTemp, teq, t0) : clamp(resultTemp, t0, teq);
-}
-
-float computeTimeToReachTemperatureGpu(float startTemp, float targetTemp, float equilibriumTemp, float rateCoefficient) {
-    if (rateCoefficient <= 0.0 || equilibriumTemp <= 0.0) {
-        return 1.0e38;
-    }
-    const bool validCooling = (startTemp > targetTemp && targetTemp > equilibriumTemp);
-    const bool validWarming = (startTemp < targetTemp && targetTemp < equilibriumTemp);
-    if (!validCooling && !validWarming) {
-        return 1.0e38;
-    }
-    const float deltaPsi = validCooling
-        ? (evaluateCoolingRadiativeAntiderivativeGpu(targetTemp / equilibriumTemp) -
-           evaluateCoolingRadiativeAntiderivativeGpu(startTemp / equilibriumTemp))
-        : (evaluateWarmingRadiativeAntiderivativeGpu(targetTemp / equilibriumTemp) -
-           evaluateWarmingRadiativeAntiderivativeGpu(startTemp / equilibriumTemp));
-    return (deltaPsi > 0.0) ? (deltaPsi / (((rateCoefficient * equilibriumTemp) * (equilibriumTemp * equilibriumTemp)))) : 1.0e38;
-}
-
-// 3-regime analytical Stefan-Boltzmann + solar heating enthalpy balance returning exact (netDeltaTheta, absorbedSolarTheta, radiatedTheta).
-// Uses the caller-supplied optical-phase thermalEmissivity rather than the thermodynamic parent slot (#118).
+// Unified 3-regime analytical Stefan-Boltzmann + constant radiative forcing (solar + background) enthalpy balance
+// returning exact (netDeltaThetaOut, absorbedSolarThetaOut, radiatedThetaOut) for both solarFlux == 0 and solarFlux > 0,
+// including T_background == 0 and near-equilibrium states with zero step-independent snap (#109, #118, #133).
+// Accumulates regime enthalpy deltas directly without subtracting large FP32 enthalpies, preserving 60 Hz precision.
 void computeNetRadiativeBalanceEnthalpyGpu(
-    float initialTheta,
-    GpuMaterialParameters thermoMaterial,
+    float initialSpecificEnthalpyEquivalentKelvin,
+    GpuMaterialParameters thermodynamicMaterial,
     float thermalEmissivity,
     float thermalLayerDepthMeters,
     float absorbedSolarFluxWattsPerSquareMeter,
     float spaceTemperatureKelvin,
     float deltaSeconds,
-    out float netDeltaThetaOut,
-    out float absorbedSolarThetaOut,
-    out float radiatedThetaOut
+    out float netDeltaEnthalpyOut,
+    out float absorbedSolarEnthalpyOut,
+    out float radiatedEnthalpyOut
 ) {
-    netDeltaThetaOut = 0.0;
-    absorbedSolarThetaOut = 0.0;
-    radiatedThetaOut = 0.0;
-    const float invVolHeatCap = thermoMaterial.heatCapacityAndConductivity.y;
-    if (deltaSeconds <= 0.0 || thermalEmissivity <= 0.0 || invVolHeatCap <= 0.0 || thermalLayerDepthMeters <= 0.0) {
+    netDeltaEnthalpyOut = 0.0;
+    absorbedSolarEnthalpyOut = 0.0;
+    radiatedEnthalpyOut = 0.0;
+    const float inverseVolumetricHeatCapacity = thermodynamicMaterial.heatCapacityAndConductivity.y;
+    if (deltaSeconds <= 0.0 || thermalEmissivity <= 0.0 ||
+        inverseVolumetricHeatCapacity <= 0.0 || thermalLayerDepthMeters <= 0.0) {
         return;
     }
 
-    const float solarFlux = max(0.0, absorbedSolarFluxWattsPerSquareMeter);
-    if (solarFlux <= 0.0) {
-        const float drop = computeRadiativeEnthalpyDropKelvin(
-            initialTheta, thermoMaterial, thermalEmissivity, thermalLayerDepthMeters, spaceTemperatureKelvin, deltaSeconds
-        );
-        netDeltaThetaOut = -drop;
-        absorbedSolarThetaOut = 0.0;
-        radiatedThetaOut = drop;
-        return;
-    }
-
-    const float absorbedSolarTheta = (solarFlux * invVolHeatCap / thermalLayerDepthMeters) * deltaSeconds;
-    const float spaceSq = spaceTemperatureKelvin * spaceTemperatureKelvin;
-    const float equilibriumTemp = pow(
-        spaceSq * spaceSq + solarFlux / (thermalEmissivity * kStefanBoltzmannConstantWattsPerSquareMeterKelvinFourth),
-        0.25
-    );
-    const float baseRate =
-        (thermalEmissivity * kStefanBoltzmannConstantWattsPerSquareMeterKelvinFourth * invVolHeatCap) / thermalLayerDepthMeters;
-    const float latentTemp = computeLatentTemperatureEquivalentKelvin(thermoMaterial);
-    const float rawSolidRatio = thermoMaterial.phaseThermalParameters.x;
-    const float solidHeatCapacityRatio = (latentTemp > 0.0 && rawSolidRatio > 0.0) ? rawSolidRatio : 1.0;
-    const float solidus = thermoMaterial.densityAndThermodynamics.z;
-    const float liquidus = max(thermoMaterial.densityAndThermodynamics.w, solidus);
-    const float meltingInterval = liquidus - solidus;
+    const float clampedSpaceTemperatureKelvin = max(spaceTemperatureKelvin, 0.0);
+    const float solarFluxWattsPerSquareMeter = max(0.0, absorbedSolarFluxWattsPerSquareMeter);
+    const float absorbedSolarEnthalpy =
+        (solarFluxWattsPerSquareMeter * inverseVolumetricHeatCapacity / thermalLayerDepthMeters) * deltaSeconds;
+    const float spaceTemperatureSquared = clampedSpaceTemperatureKelvin * clampedSpaceTemperatureKelvin;
+    const float equilibriumTemperatureKelvin = (solarFluxWattsPerSquareMeter > 0.0)
+        ? pow(
+              spaceTemperatureSquared * spaceTemperatureSquared +
+                  solarFluxWattsPerSquareMeter /
+                      (thermalEmissivity * kStefanBoltzmannConstantWattsPerSquareMeterKelvinFourth),
+              0.25
+          )
+        : clampedSpaceTemperatureKelvin;
+    const float baseCoolingRate =
+        (thermalEmissivity * kStefanBoltzmannConstantWattsPerSquareMeterKelvinFourth * inverseVolumetricHeatCapacity) /
+        thermalLayerDepthMeters;
+    const float latentTemperatureEquivalent = computeLatentTemperatureEquivalentKelvin(thermodynamicMaterial);
+    const float rawSolidHeatCapacityRatio = thermodynamicMaterial.phaseThermalParameters.x;
+    const float solidHeatCapacityRatio =
+        (latentTemperatureEquivalent > 0.0 && rawSolidHeatCapacityRatio > 0.0) ? rawSolidHeatCapacityRatio : 1.0;
+    const float solidusTemperatureKelvin = thermodynamicMaterial.densityAndThermodynamics.z;
+    const float liquidusTemperatureKelvin =
+        max(thermodynamicMaterial.densityAndThermodynamics.w, solidusTemperatureKelvin);
+    const float meltingIntervalKelvin = liquidusTemperatureKelvin - solidusTemperatureKelvin;
     const float mushSensibleHeatCapacityRatio = 0.5 * (solidHeatCapacityRatio + 1.0);
-    const float enthalpySolidus = solidHeatCapacityRatio * solidus;
+    const float enthalpySolidus = solidHeatCapacityRatio * solidusTemperatureKelvin;
     const float liquidEnthalpyOffset =
-        latentTemp - 0.5 * (1.0 - solidHeatCapacityRatio) * (solidus + liquidus);
-    const float enthalpyLiquidus = liquidus + liquidEnthalpyOffset;
-    const float spaceSpecificEnthalpy = (latentTemp <= 0.0)
-        ? spaceTemperatureKelvin
-        : ((spaceTemperatureKelvin <= solidus)
-               ? (solidHeatCapacityRatio * spaceTemperatureKelvin)
-               : ((spaceTemperatureKelvin >= liquidus)
-                      ? (spaceTemperatureKelvin + liquidEnthalpyOffset)
+        latentTemperatureEquivalent -
+        0.5 * (1.0 - solidHeatCapacityRatio) * (solidusTemperatureKelvin + liquidusTemperatureKelvin);
+    const float enthalpyLiquidus = liquidusTemperatureKelvin + liquidEnthalpyOffset;
+    const float spaceSpecificEnthalpy = (latentTemperatureEquivalent <= 0.0)
+        ? clampedSpaceTemperatureKelvin
+        : ((clampedSpaceTemperatureKelvin <= solidusTemperatureKelvin)
+               ? (solidHeatCapacityRatio * clampedSpaceTemperatureKelvin)
+               : ((clampedSpaceTemperatureKelvin >= liquidusTemperatureKelvin)
+                      ? (clampedSpaceTemperatureKelvin + liquidEnthalpyOffset)
                       : (enthalpySolidus +
-                         ((spaceTemperatureKelvin - solidus) / max(meltingInterval, 1.0e-6)) *
+                         ((clampedSpaceTemperatureKelvin - solidusTemperatureKelvin) /
+                          max(meltingIntervalKelvin, 1.0e-6)) *
                              (enthalpyLiquidus - enthalpySolidus))));
 
-    float theta = max(initialTheta, spaceSpecificEnthalpy);
-    float startTemp = theta;
-    if (latentTemp > 0.0) {
-        if (theta <= enthalpySolidus) {
-            startTemp = theta / solidHeatCapacityRatio;
-        } else if (theta >= enthalpyLiquidus) {
-            startTemp = theta - liquidEnthalpyOffset;
+    if (solarFluxWattsPerSquareMeter <= 0.0 && initialSpecificEnthalpyEquivalentKelvin <= spaceSpecificEnthalpy) {
+        return;
+    }
+
+    float currentEnthalpy = max(initialSpecificEnthalpyEquivalentKelvin, spaceSpecificEnthalpy);
+    float totalNetDeltaEnthalpy = currentEnthalpy - initialSpecificEnthalpyEquivalentKelvin;
+    float startTemperatureKelvin = currentEnthalpy;
+    if (latentTemperatureEquivalent > 0.0) {
+        if (currentEnthalpy <= enthalpySolidus) {
+            startTemperatureKelvin = currentEnthalpy / solidHeatCapacityRatio;
+        } else if (currentEnthalpy >= enthalpyLiquidus) {
+            startTemperatureKelvin = currentEnthalpy - liquidEnthalpyOffset;
         } else {
-            startTemp =
-                solidus + ((theta - enthalpySolidus) / max(enthalpyLiquidus - enthalpySolidus, 1.0e-6)) * meltingInterval;
+            startTemperatureKelvin =
+                solidusTemperatureKelvin +
+                ((currentEnthalpy - enthalpySolidus) / max(enthalpyLiquidus - enthalpySolidus, 1.0e-6)) *
+                    meltingIntervalKelvin;
         }
     }
 
-    // Zero-cancellation small-step Taylor path for live 60 Hz steps (preserves full 24-bit mantissa of tiny deltas).
-    const float outgoingFlux0 =
-        computeOutgoingRadiativeFluxWattsPerSquareMeter(thermalEmissivity, startTemp, spaceTemperatureKelvin);
-    const float netRate0 = (solarFlux - outgoingFlux0) * invVolHeatCap / thermalLayerDepthMeters;
-    const float linearDeltaTheta = netRate0 * deltaSeconds;
-    const bool inMush = (latentTemp > 0.0 && theta > enthalpySolidus && theta < enthalpyLiquidus);
-    const bool inIsothermalPlateau = inMush && (meltingInterval <= 1.0e-4);
-    const float effHeatCapScale = (latentTemp <= 0.0)
+    // Zero-cancellation small-step 2nd-order Taylor path for live 60 Hz steps (3rd-order error <= 1.7e-7).
+    const float initialOutgoingFlux = computeOutgoingRadiativeFluxWattsPerSquareMeter(
+        thermalEmissivity, startTemperatureKelvin, clampedSpaceTemperatureKelvin
+    );
+    const float initialNetEnthalpyRate =
+        (solarFluxWattsPerSquareMeter - initialOutgoingFlux) * inverseVolumetricHeatCapacity / thermalLayerDepthMeters;
+    const float linearDeltaEnthalpy = initialNetEnthalpyRate * deltaSeconds;
+    const bool startsInMush =
+        (latentTemperatureEquivalent > 0.0 && currentEnthalpy > enthalpySolidus && currentEnthalpy < enthalpyLiquidus);
+    const bool startsInIsothermalPlateau = startsInMush && (meltingIntervalKelvin <= 1.0e-4);
+    const float effectiveHeatCapacityScale0 = (latentTemperatureEquivalent <= 0.0)
         ? 1.0
-        : ((theta <= enthalpySolidus)
+        : ((currentEnthalpy <= enthalpySolidus)
                ? solidHeatCapacityRatio
-               : ((inMush && meltingInterval > 1.0e-4)
-                      ? (mushSensibleHeatCapacityRatio + latentTemp / meltingInterval)
+               : ((startsInMush && meltingIntervalKelvin > 1.0e-4)
+                      ? (mushSensibleHeatCapacityRatio + latentTemperatureEquivalent / meltingIntervalKelvin)
                       : 1.0));
-    const float stiffness0 = inIsothermalPlateau
+    const float initialStiffness = startsInIsothermalPlateau
         ? 0.0
-        : (4.0 * (baseRate / effHeatCapScale) * startTemp * startTemp * startTemp * deltaSeconds);
-    const bool staysInsideRegime = (latentTemp <= 0.0) ||
-        (theta > enthalpyLiquidus + abs(linearDeltaTheta)) ||
-        (theta < enthalpySolidus - abs(linearDeltaTheta)) ||
-        (inMush && theta + linearDeltaTheta > enthalpySolidus && theta + linearDeltaTheta < enthalpyLiquidus);
-    if (abs(linearDeltaTheta) < 1.0e-3 * max(startTemp * min(effHeatCapScale, 1.0), 1.0) &&
-        stiffness0 < 1.0e-2 && staysInsideRegime) {
-        netDeltaThetaOut = linearDeltaTheta * (1.0 - 0.5 * stiffness0);
-        absorbedSolarThetaOut = absorbedSolarTheta;
-        radiatedThetaOut = absorbedSolarTheta - netDeltaThetaOut;
+        : ((4.0 * (baseCoolingRate / effectiveHeatCapacityScale0)) *
+           ((startTemperatureKelvin * startTemperatureKelvin) * startTemperatureKelvin) * deltaSeconds);
+    const bool staysInsideRegime = (latentTemperatureEquivalent <= 0.0) ||
+        (currentEnthalpy > enthalpyLiquidus + abs(linearDeltaEnthalpy)) ||
+        (currentEnthalpy < enthalpySolidus - abs(linearDeltaEnthalpy)) ||
+        (startsInMush &&
+         currentEnthalpy + linearDeltaEnthalpy > enthalpySolidus &&
+         currentEnthalpy + linearDeltaEnthalpy < enthalpyLiquidus);
+    if (abs(linearDeltaEnthalpy) <
+            1.0e-3 * max(startTemperatureKelvin * min(effectiveHeatCapacityScale0, 1.0), 1.0) &&
+        initialStiffness < 1.0e-3 && staysInsideRegime) {
+        netDeltaEnthalpyOut = totalNetDeltaEnthalpy + linearDeltaEnthalpy * (1.0 - 0.5 * initialStiffness);
+        absorbedSolarEnthalpyOut = absorbedSolarEnthalpy;
+        radiatedEnthalpyOut = absorbedSolarEnthalpy - netDeltaEnthalpyOut;
         return;
     }
 
     float remainingSeconds = deltaSeconds;
-    if (latentTemp <= 0.0) {
-        theta = solveSinglePhaseRadiativeBalanceGpu(theta, equilibriumTemp, baseRate, remainingSeconds);
-    } else {
-        if (startTemp > equilibriumTemp) {
-            if (theta > enthalpyLiquidus && remainingSeconds > 0.0) {
-                const float temperature = theta - liquidEnthalpyOffset;
-                const float timeToLiquidus = computeTimeToReachTemperatureGpu(temperature, liquidus, equilibriumTemp, baseRate);
-                if (remainingSeconds >= timeToLiquidus) {
-                    theta = enthalpyLiquidus;
-                    remainingSeconds -= timeToLiquidus;
-                } else {
-                    const float updatedTemperature =
-                        solveSinglePhaseRadiativeBalanceGpu(temperature, equilibriumTemp, baseRate, remainingSeconds);
-                    theta = updatedTemperature + liquidEnthalpyOffset;
-                    remainingSeconds = 0.0;
-                }
+    bool hasFinalSinglePhaseStep = false;
+    float finalRegimeTemperatureKelvin = startTemperatureKelvin;
+    float finalRegimeCoolingRate = baseCoolingRate;
+    float finalRegimeEnthalpyScale = 1.0;
+
+    if (latentTemperatureEquivalent <= 0.0) {
+        hasFinalSinglePhaseStep = true;
+        finalRegimeTemperatureKelvin = currentEnthalpy;
+        finalRegimeCoolingRate = baseCoolingRate;
+        finalRegimeEnthalpyScale = 1.0;
+    } else if (startTemperatureKelvin > equilibriumTemperatureKelvin) {
+        if (currentEnthalpy > enthalpyLiquidus && remainingSeconds > 0.0) {
+            const float liquidTemperatureKelvin = currentEnthalpy - liquidEnthalpyOffset;
+            const float timeToLiquidus = computeTimeToReachRadiativeTemperatureGpu(
+                liquidTemperatureKelvin, liquidusTemperatureKelvin, equilibriumTemperatureKelvin, baseCoolingRate
+            );
+            if (remainingSeconds >= timeToLiquidus) {
+                totalNetDeltaEnthalpy += (enthalpyLiquidus - currentEnthalpy);
+                currentEnthalpy = enthalpyLiquidus;
+                remainingSeconds -= timeToLiquidus;
+            } else {
+                hasFinalSinglePhaseStep = true;
+                finalRegimeTemperatureKelvin = liquidTemperatureKelvin;
+                finalRegimeCoolingRate = baseCoolingRate;
+                finalRegimeEnthalpyScale = 1.0;
             }
-            if (theta > enthalpySolidus && theta <= enthalpyLiquidus && remainingSeconds > 0.0) {
-                if (meltingInterval <= 1.0e-4) {
-                    const float netOut =
-                        computeOutgoingRadiativeFluxWattsPerSquareMeter(thermalEmissivity, solidus, spaceTemperatureKelvin) -
-                        solarFlux;
-                    if (netOut > 0.0) {
-                        const float rate = netOut * invVolHeatCap / thermalLayerDepthMeters;
-                        const float timeToSolidus = (theta - enthalpySolidus) / rate;
-                        if (remainingSeconds >= timeToSolidus) {
-                            theta = enthalpySolidus;
-                            remainingSeconds -= timeToSolidus;
-                        } else {
-                            theta -= rate * remainingSeconds;
-                            remainingSeconds = 0.0;
-                        }
-                    } else {
-                        remainingSeconds = 0.0;
-                    }
-                } else {
-                    const float effectiveScale = mushSensibleHeatCapacityRatio + latentTemp / meltingInterval;
-                    const float temperature =
-                        solidus + ((theta - enthalpySolidus) / (enthalpyLiquidus - enthalpySolidus)) * meltingInterval;
-                    const float timeToSolidus =
-                        computeTimeToReachTemperatureGpu(temperature, solidus, equilibriumTemp, baseRate / effectiveScale);
+        }
+        if (!hasFinalSinglePhaseStep && currentEnthalpy > enthalpySolidus && currentEnthalpy <= enthalpyLiquidus &&
+            remainingSeconds > 0.0) {
+            if (meltingIntervalKelvin <= 1.0e-4) {
+                const float netOutgoingFlux =
+                    computeOutgoingRadiativeFluxWattsPerSquareMeter(
+                        thermalEmissivity, solidusTemperatureKelvin, clampedSpaceTemperatureKelvin
+                    ) -
+                    solarFluxWattsPerSquareMeter;
+                if (netOutgoingFlux > 0.0) {
+                    const float enthalpyRate =
+                        netOutgoingFlux * inverseVolumetricHeatCapacity / thermalLayerDepthMeters;
+                    const float timeToSolidus = (currentEnthalpy - enthalpySolidus) / enthalpyRate;
                     if (remainingSeconds >= timeToSolidus) {
-                        theta = enthalpySolidus;
+                        totalNetDeltaEnthalpy += (enthalpySolidus - currentEnthalpy);
+                        currentEnthalpy = enthalpySolidus;
                         remainingSeconds -= timeToSolidus;
                     } else {
-                        const float updatedTemperature = solveSinglePhaseRadiativeBalanceGpu(
-                            temperature, equilibriumTemp, baseRate / effectiveScale, remainingSeconds
-                        );
-                        const float updatedMeltFraction = clamp((updatedTemperature - solidus) / meltingInterval, 0.0, 1.0);
-                        theta = enthalpySolidus + updatedMeltFraction * (enthalpyLiquidus - enthalpySolidus);
+                        totalNetDeltaEnthalpy -= enthalpyRate * remainingSeconds;
                         remainingSeconds = 0.0;
                     }
-                }
-            }
-            if (theta <= enthalpySolidus && remainingSeconds > 0.0) {
-                const float solidTemperature = theta / solidHeatCapacityRatio;
-                const float updatedSolidTemperature = solveSinglePhaseRadiativeBalanceGpu(
-                    solidTemperature, equilibriumTemp, baseRate / solidHeatCapacityRatio, remainingSeconds
-                );
-                theta = solidHeatCapacityRatio * updatedSolidTemperature;
-            }
-        } else if (startTemp < equilibriumTemp) {
-            if (theta < enthalpySolidus && remainingSeconds > 0.0) {
-                const float solidTemperature = theta / solidHeatCapacityRatio;
-                const float timeToSolidus = computeTimeToReachTemperatureGpu(
-                    solidTemperature, solidus, equilibriumTemp, baseRate / solidHeatCapacityRatio
-                );
-                if (remainingSeconds >= timeToSolidus) {
-                    theta = enthalpySolidus;
-                    remainingSeconds -= timeToSolidus;
                 } else {
-                    const float updatedSolidTemperature = solveSinglePhaseRadiativeBalanceGpu(
-                        solidTemperature, equilibriumTemp, baseRate / solidHeatCapacityRatio, remainingSeconds
-                    );
-                    theta = solidHeatCapacityRatio * updatedSolidTemperature;
                     remainingSeconds = 0.0;
                 }
+            } else {
+                const float effectiveHeatCapacityScale =
+                    mushSensibleHeatCapacityRatio + latentTemperatureEquivalent / meltingIntervalKelvin;
+                const float mushTemperatureKelvin =
+                    solidusTemperatureKelvin +
+                    ((currentEnthalpy - enthalpySolidus) / (enthalpyLiquidus - enthalpySolidus)) *
+                        meltingIntervalKelvin;
+                const float timeToSolidus = computeTimeToReachRadiativeTemperatureGpu(
+                    mushTemperatureKelvin,
+                    solidusTemperatureKelvin,
+                    equilibriumTemperatureKelvin,
+                    baseCoolingRate / effectiveHeatCapacityScale
+                );
+                if (remainingSeconds >= timeToSolidus) {
+                    totalNetDeltaEnthalpy += (enthalpySolidus - currentEnthalpy);
+                    currentEnthalpy = enthalpySolidus;
+                    remainingSeconds -= timeToSolidus;
+                } else {
+                    hasFinalSinglePhaseStep = true;
+                    finalRegimeTemperatureKelvin = mushTemperatureKelvin;
+                    finalRegimeCoolingRate = baseCoolingRate / effectiveHeatCapacityScale;
+                    finalRegimeEnthalpyScale = effectiveHeatCapacityScale;
+                }
             }
-            if (theta >= enthalpySolidus && theta < enthalpyLiquidus && remainingSeconds > 0.0) {
-                if (meltingInterval <= 1.0e-4) {
-                    const float netIn =
-                        solarFlux -
-                        computeOutgoingRadiativeFluxWattsPerSquareMeter(thermalEmissivity, solidus, spaceTemperatureKelvin);
-                    if (netIn > 0.0) {
-                        const float rate = netIn * invVolHeatCap / thermalLayerDepthMeters;
-                        const float timeToLiquidus = (enthalpyLiquidus - theta) / rate;
-                        if (remainingSeconds >= timeToLiquidus) {
-                            theta = enthalpyLiquidus;
-                            remainingSeconds -= timeToLiquidus;
-                        } else {
-                            theta += rate * remainingSeconds;
-                            remainingSeconds = 0.0;
-                        }
+        }
+        if (!hasFinalSinglePhaseStep && currentEnthalpy <= enthalpySolidus && remainingSeconds > 0.0) {
+            hasFinalSinglePhaseStep = true;
+            finalRegimeTemperatureKelvin = currentEnthalpy / solidHeatCapacityRatio;
+            finalRegimeCoolingRate = baseCoolingRate / solidHeatCapacityRatio;
+            finalRegimeEnthalpyScale = solidHeatCapacityRatio;
+        }
+    } else if (startTemperatureKelvin < equilibriumTemperatureKelvin) {
+        if (currentEnthalpy < enthalpySolidus && remainingSeconds > 0.0) {
+            const float solidTemperatureKelvin = currentEnthalpy / solidHeatCapacityRatio;
+            const float timeToSolidus = computeTimeToReachRadiativeTemperatureGpu(
+                solidTemperatureKelvin,
+                solidusTemperatureKelvin,
+                equilibriumTemperatureKelvin,
+                baseCoolingRate / solidHeatCapacityRatio
+            );
+            if (remainingSeconds >= timeToSolidus) {
+                totalNetDeltaEnthalpy += (enthalpySolidus - currentEnthalpy);
+                currentEnthalpy = enthalpySolidus;
+                remainingSeconds -= timeToSolidus;
+            } else {
+                hasFinalSinglePhaseStep = true;
+                finalRegimeTemperatureKelvin = solidTemperatureKelvin;
+                finalRegimeCoolingRate = baseCoolingRate / solidHeatCapacityRatio;
+                finalRegimeEnthalpyScale = solidHeatCapacityRatio;
+            }
+        }
+        if (!hasFinalSinglePhaseStep && currentEnthalpy >= enthalpySolidus && currentEnthalpy < enthalpyLiquidus &&
+            remainingSeconds > 0.0) {
+            if (meltingIntervalKelvin <= 1.0e-4) {
+                const float netIncomingFlux =
+                    solarFluxWattsPerSquareMeter -
+                    computeOutgoingRadiativeFluxWattsPerSquareMeter(
+                        thermalEmissivity, solidusTemperatureKelvin, clampedSpaceTemperatureKelvin
+                    );
+                if (netIncomingFlux > 0.0) {
+                    const float enthalpyRate =
+                        netIncomingFlux * inverseVolumetricHeatCapacity / thermalLayerDepthMeters;
+                    const float timeToLiquidus = (enthalpyLiquidus - currentEnthalpy) / enthalpyRate;
+                    if (remainingSeconds >= timeToLiquidus) {
+                        totalNetDeltaEnthalpy += (enthalpyLiquidus - currentEnthalpy);
+                        currentEnthalpy = enthalpyLiquidus;
+                        remainingSeconds -= timeToLiquidus;
                     } else {
+                        totalNetDeltaEnthalpy += enthalpyRate * remainingSeconds;
                         remainingSeconds = 0.0;
                     }
                 } else {
-                    const float effectiveScale = mushSensibleHeatCapacityRatio + latentTemp / meltingInterval;
-                    const float temperature =
-                        solidus + ((theta - enthalpySolidus) / (enthalpyLiquidus - enthalpySolidus)) * meltingInterval;
-                    const float timeToLiquidus =
-                        computeTimeToReachTemperatureGpu(temperature, liquidus, equilibriumTemp, baseRate / effectiveScale);
-                    if (remainingSeconds >= timeToLiquidus) {
-                        theta = enthalpyLiquidus;
-                        remainingSeconds -= timeToLiquidus;
-                    } else {
-                        const float updatedTemperature = solveSinglePhaseRadiativeBalanceGpu(
-                            temperature, equilibriumTemp, baseRate / effectiveScale, remainingSeconds
-                        );
-                        const float updatedMeltFraction = clamp((updatedTemperature - solidus) / meltingInterval, 0.0, 1.0);
-                        theta = enthalpySolidus + updatedMeltFraction * (enthalpyLiquidus - enthalpySolidus);
-                        remainingSeconds = 0.0;
-                    }
+                    remainingSeconds = 0.0;
+                }
+            } else {
+                const float effectiveHeatCapacityScale =
+                    mushSensibleHeatCapacityRatio + latentTemperatureEquivalent / meltingIntervalKelvin;
+                const float mushTemperatureKelvin =
+                    solidusTemperatureKelvin +
+                    ((currentEnthalpy - enthalpySolidus) / (enthalpyLiquidus - enthalpySolidus)) *
+                        meltingIntervalKelvin;
+                const float timeToLiquidus = computeTimeToReachRadiativeTemperatureGpu(
+                    mushTemperatureKelvin,
+                    liquidusTemperatureKelvin,
+                    equilibriumTemperatureKelvin,
+                    baseCoolingRate / effectiveHeatCapacityScale
+                );
+                if (remainingSeconds >= timeToLiquidus) {
+                    totalNetDeltaEnthalpy += (enthalpyLiquidus - currentEnthalpy);
+                    currentEnthalpy = enthalpyLiquidus;
+                    remainingSeconds -= timeToLiquidus;
+                } else {
+                    hasFinalSinglePhaseStep = true;
+                    finalRegimeTemperatureKelvin = mushTemperatureKelvin;
+                    finalRegimeCoolingRate = baseCoolingRate / effectiveHeatCapacityScale;
+                    finalRegimeEnthalpyScale = effectiveHeatCapacityScale;
                 }
             }
-            if (theta >= enthalpyLiquidus && remainingSeconds > 0.0) {
-                const float liquidTemperature = theta - liquidEnthalpyOffset;
-                const float updatedLiquidTemperature = solveSinglePhaseRadiativeBalanceGpu(
-                    liquidTemperature, equilibriumTemp, baseRate, remainingSeconds
-                );
-                theta = updatedLiquidTemperature + liquidEnthalpyOffset;
-            }
+        }
+        if (!hasFinalSinglePhaseStep && currentEnthalpy >= enthalpyLiquidus && remainingSeconds > 0.0) {
+            hasFinalSinglePhaseStep = true;
+            finalRegimeTemperatureKelvin = currentEnthalpy - liquidEnthalpyOffset;
+            finalRegimeCoolingRate = baseCoolingRate;
+            finalRegimeEnthalpyScale = 1.0;
         }
     }
 
-    netDeltaThetaOut = theta - initialTheta;
-    absorbedSolarThetaOut = absorbedSolarTheta;
-    radiatedThetaOut = absorbedSolarTheta - netDeltaThetaOut;
+    // Single call site avoids 7x inlining of the nonlinear radiative solver across Metal/DXIL backends (#133 Pass 2).
+    if (hasFinalSinglePhaseStep && remainingSeconds > 0.0) {
+        const float finalTemperatureDeltaKelvin = computeSinglePhaseRadiativeTemperatureDeltaKelvinGpu(
+            finalRegimeTemperatureKelvin,
+            equilibriumTemperatureKelvin,
+            finalRegimeCoolingRate,
+            remainingSeconds
+        );
+        totalNetDeltaEnthalpy += finalTemperatureDeltaKelvin * finalRegimeEnthalpyScale;
+    }
+
+    netDeltaEnthalpyOut = totalNetDeltaEnthalpy;
+    absorbedSolarEnthalpyOut = absorbedSolarEnthalpy;
+    radiatedEnthalpyOut = absorbedSolarEnthalpy - totalNetDeltaEnthalpy;
 }
 
 // Phase-coupled analytical net radiative balance (Budyko 1969 ice-albedo feedback, #83; phase-coupled thermal emissivity, #118):
@@ -901,158 +847,177 @@ void computePhaseCoupledRadiativeBalanceGpu(
     const bool hasAlbedoTransition = (incidentFlux > 0.0) && (abs(liquidSurfaceAlbedo - solidSurfaceAlbedo) > 1.0e-5);
     const bool hasEmissivityTransition = abs(liquidThermalEmissivity - solidThermalEmissivity) > 1.0e-5;
 
-    if (deltaSeconds <= 0.0 || startEmissivity <= 0.0 || invVolHeatCap <= 0.0 || thermalLayerDepthMeters <= 0.0 ||
-        !hasPhaseTransition || (!hasAlbedoTransition && !hasEmissivityTransition)) {
-        computeNetRadiativeBalanceEnthalpyGpu(
-            initialTheta,
-            thermoMaterial,
-            startEmissivity,
-            thermalLayerDepthMeters,
-            flux1,
-            spaceTemperatureKelvin,
-            deltaSeconds,
-            netDeltaThetaOut,
-            absorbedSolarThetaOut,
-            radiatedThetaOut
-        );
-        return;
-    }
+    float segmentInitialEnthalpy = initialTheta;
+    float segmentThermalEmissivity = startEmissivity;
+    float segmentAbsorbedSolarFlux = flux1;
+    float segmentDurationSeconds = deltaSeconds;
+    float prefixNetDeltaEnthalpy = 0.0;
+    float prefixAbsorbedSolarEnthalpy = 0.0;
+    bool runSegmentBalance = true;
 
-    const float baseRate =
-        (startEmissivity * kStefanBoltzmannConstantWattsPerSquareMeterKelvinFourth * invVolHeatCap) /
-        thermalLayerDepthMeters;
-    const float spaceSq = spaceTemperatureKelvin * spaceTemperatureKelvin;
-    const float teq1 = (flux1 > 0.0)
-        ? pow(
-              spaceSq * spaceSq + flux1 / (startEmissivity * kStefanBoltzmannConstantWattsPerSquareMeterKelvinFourth),
-              0.25
-          )
-        : spaceTemperatureKelvin;
-    const float spaceSpecificEnthalpy = (spaceTemperatureKelvin <= solidus)
-        ? (solidHeatCapacityRatio * spaceTemperatureKelvin)
-        : ((spaceTemperatureKelvin >= liquidus)
-               ? (spaceTemperatureKelvin + liquidEnthalpyOffset)
-               : (enthalpySolidus +
-                  ((spaceTemperatureKelvin - solidus) / max(meltingInterval, 1.0e-6)) *
-                      (enthalpyLiquidus - enthalpySolidus)));
-    const float theta0 = max(initialTheta, spaceSpecificEnthalpy);
+    if (deltaSeconds > 0.0 && startEmissivity > 0.0 && invVolHeatCap > 0.0 && thermalLayerDepthMeters > 0.0 &&
+        hasPhaseTransition && (hasAlbedoTransition || hasEmissivityTransition)) {
+        const float clampedSpaceTemperatureKelvin = max(spaceTemperatureKelvin, 0.0);
+        const float baseRate =
+            (startEmissivity * kStefanBoltzmannConstantWattsPerSquareMeterKelvinFourth * invVolHeatCap) /
+            thermalLayerDepthMeters;
+        const float spaceTemperatureSquared = clampedSpaceTemperatureKelvin * clampedSpaceTemperatureKelvin;
+        const float initialEquilibriumTemperatureKelvin = (flux1 > 0.0)
+            ? pow(
+                  spaceTemperatureSquared * spaceTemperatureSquared +
+                      flux1 / (startEmissivity * kStefanBoltzmannConstantWattsPerSquareMeterKelvinFourth),
+                  0.25
+              )
+            : clampedSpaceTemperatureKelvin;
+        const float spaceSpecificEnthalpy = (clampedSpaceTemperatureKelvin <= solidus)
+            ? (solidHeatCapacityRatio * clampedSpaceTemperatureKelvin)
+            : ((clampedSpaceTemperatureKelvin >= liquidus)
+                   ? (clampedSpaceTemperatureKelvin + liquidEnthalpyOffset)
+                   : (enthalpySolidus +
+                      ((clampedSpaceTemperatureKelvin - solidus) / max(meltingInterval, 1.0e-6)) *
+                          (enthalpyLiquidus - enthalpySolidus)));
+        const float theta0 = max(initialTheta, spaceSpecificEnthalpy);
 
-    float timeToLockup = 1.0e38;
-    if (!startsLocked && theta0 > enthalpyLockup) {
-        if (meltingInterval <= 1.0e-4) {
-            const float netOut =
-                computeOutgoingRadiativeFluxWattsPerSquareMeter(startEmissivity, solidus, spaceTemperatureKelvin) - flux1;
-            if (netOut > 0.0) {
+        float timeToLockup = 1.0e38;
+        if (!startsLocked && theta0 > enthalpyLockup) {
+            if (meltingInterval <= 1.0e-4) {
+                const float netOut =
+                    computeOutgoingRadiativeFluxWattsPerSquareMeter(
+                        startEmissivity, solidus, clampedSpaceTemperatureKelvin
+                    ) -
+                    flux1;
+                if (netOut > 0.0) {
+                    float timeInLiquid = 0.0;
+                    if (theta0 > enthalpyLiquidus) {
+                        timeInLiquid = computeTimeToReachRadiativeTemperatureGpu(
+                            theta0 - liquidEnthalpyOffset, liquidus, initialEquilibriumTemperatureKelvin, baseRate
+                        );
+                    }
+                    const float timeInMush =
+                        (min(theta0, enthalpyLiquidus) - enthalpyLockup) /
+                        (netOut * invVolHeatCap / thermalLayerDepthMeters);
+                    timeToLockup = timeInLiquid + timeInMush;
+                }
+            } else if (initialEquilibriumTemperatureKelvin < lockupTemperature) {
                 float timeInLiquid = 0.0;
                 if (theta0 > enthalpyLiquidus) {
-                    timeInLiquid = computeTimeToReachTemperatureGpu(
-                        theta0 - liquidEnthalpyOffset, liquidus, teq1, baseRate
+                    timeInLiquid = computeTimeToReachRadiativeTemperatureGpu(
+                        theta0 - liquidEnthalpyOffset, liquidus, initialEquilibriumTemperatureKelvin, baseRate
                     );
                 }
-                const float timeInMush =
-                    (min(theta0, enthalpyLiquidus) - enthalpyLockup) / (netOut * invVolHeatCap / thermalLayerDepthMeters);
+                const float effectiveScale = mushSensibleHeatCapacityRatio + latentTemp / meltingInterval;
+                const float mushTemperature = (theta0 >= enthalpyLiquidus)
+                    ? liquidus
+                    : (solidus +
+                       ((theta0 - enthalpySolidus) / max(enthalpyLiquidus - enthalpySolidus, 1.0e-6)) *
+                           meltingInterval);
+                const float timeInMush = computeTimeToReachRadiativeTemperatureGpu(
+                    mushTemperature, lockupTemperature, initialEquilibriumTemperatureKelvin, baseRate / effectiveScale
+                );
                 timeToLockup = timeInLiquid + timeInMush;
             }
-        } else if (teq1 < lockupTemperature) {
-            float timeInLiquid = 0.0;
-            if (theta0 > enthalpyLiquidus) {
-                timeInLiquid = computeTimeToReachTemperatureGpu(
-                    theta0 - liquidEnthalpyOffset, liquidus, teq1, baseRate
-                );
-            }
-            const float effectiveScale = mushSensibleHeatCapacityRatio + latentTemp / meltingInterval;
-            const float mushTemperature = (theta0 >= enthalpyLiquidus)
-                ? liquidus
-                : (solidus + ((theta0 - enthalpySolidus) / max(enthalpyLiquidus - enthalpySolidus, 1.0e-6)) * meltingInterval);
-            const float timeInMush =
-                computeTimeToReachTemperatureGpu(mushTemperature, lockupTemperature, teq1, baseRate / effectiveScale);
-            timeToLockup = timeInLiquid + timeInMush;
-        }
-    } else if (startsLocked && theta0 <= enthalpyLockup) {
-        if (meltingInterval <= 1.0e-4) {
-            const float netIn =
-                flux1 - computeOutgoingRadiativeFluxWattsPerSquareMeter(startEmissivity, solidus, spaceTemperatureKelvin);
-            if (netIn > 0.0) {
+        } else if (startsLocked && theta0 <= enthalpyLockup) {
+            if (meltingInterval <= 1.0e-4) {
+                const float netIn =
+                    flux1 -
+                    computeOutgoingRadiativeFluxWattsPerSquareMeter(
+                        startEmissivity, solidus, clampedSpaceTemperatureKelvin
+                    );
+                if (netIn > 0.0) {
+                    float timeInSolid = 0.0;
+                    if (theta0 < enthalpySolidus) {
+                        timeInSolid = computeTimeToReachRadiativeTemperatureGpu(
+                            theta0 / solidHeatCapacityRatio,
+                            solidus,
+                            initialEquilibriumTemperatureKelvin,
+                            baseRate / solidHeatCapacityRatio
+                        );
+                    }
+                    const float timeInMush = (theta0 >= enthalpyLockup)
+                        ? 0.0
+                        : ((enthalpyLockup - max(theta0, enthalpySolidus)) /
+                           (netIn * invVolHeatCap / thermalLayerDepthMeters));
+                    timeToLockup = timeInSolid + timeInMush;
+                }
+            } else if (initialEquilibriumTemperatureKelvin > lockupTemperature) {
                 float timeInSolid = 0.0;
                 if (theta0 < enthalpySolidus) {
-                    timeInSolid = computeTimeToReachTemperatureGpu(
-                        theta0 / solidHeatCapacityRatio, solidus, teq1, baseRate / solidHeatCapacityRatio
+                    timeInSolid = computeTimeToReachRadiativeTemperatureGpu(
+                        theta0 / solidHeatCapacityRatio,
+                        solidus,
+                        initialEquilibriumTemperatureKelvin,
+                        baseRate / solidHeatCapacityRatio
                     );
                 }
-                const float timeInMush = (theta0 >= enthalpyLockup)
+                const float effectiveScale = mushSensibleHeatCapacityRatio + latentTemp / meltingInterval;
+                const float mushTemperature = (theta0 <= enthalpySolidus)
+                    ? solidus
+                    : (solidus +
+                       ((theta0 - enthalpySolidus) / max(enthalpyLiquidus - enthalpySolidus, 1.0e-6)) *
+                           meltingInterval);
+                const float timeInMush = (theta0 >= enthalpyLockup || mushTemperature >= lockupTemperature)
                     ? 0.0
-                    : ((enthalpyLockup - max(theta0, enthalpySolidus)) / (netIn * invVolHeatCap / thermalLayerDepthMeters));
+                    : computeTimeToReachRadiativeTemperatureGpu(
+                          mushTemperature,
+                          lockupTemperature,
+                          initialEquilibriumTemperatureKelvin,
+                          baseRate / effectiveScale
+                      );
                 timeToLockup = timeInSolid + timeInMush;
             }
-        } else if (teq1 > lockupTemperature) {
-            float timeInSolid = 0.0;
-            if (theta0 < enthalpySolidus) {
-                timeInSolid = computeTimeToReachTemperatureGpu(
-                    theta0 / solidHeatCapacityRatio, solidus, teq1, baseRate / solidHeatCapacityRatio
-                );
+        }
+
+        if (timeToLockup < deltaSeconds) {
+            const float clampedCross = clamp(timeToLockup, 0.0, deltaSeconds);
+            const float absorbed1 = (flux1 * invVolHeatCap / thermalLayerDepthMeters) * clampedCross;
+            const float delta1 = enthalpyLockup - initialTheta;
+            const float remainingSeconds = deltaSeconds - clampedCross;
+            const float switchedAlbedo = startsLocked ? liquidSurfaceAlbedo : solidSurfaceAlbedo;
+            const float switchedEmissivity = startsLocked ? liquidThermalEmissivity : solidThermalEmissivity;
+            const float flux2 = clamp(1.0 - switchedAlbedo, 0.0, 1.0) * incidentFlux;
+            const float lockupOutFlux = computeOutgoingRadiativeFluxWattsPerSquareMeter(
+                switchedEmissivity, lockupTemperature, clampedSpaceTemperatureKelvin
+            );
+            const bool continuesPastLockup =
+                (!startsLocked && flux2 < lockupOutFlux) || (startsLocked && flux2 > lockupOutFlux);
+
+            if (continuesPastLockup && remainingSeconds > 0.0) {
+                prefixNetDeltaEnthalpy = delta1;
+                prefixAbsorbedSolarEnthalpy = absorbed1;
+                segmentInitialEnthalpy = enthalpyLockup;
+                segmentThermalEmissivity = switchedEmissivity;
+                segmentAbsorbedSolarFlux = flux2;
+                segmentDurationSeconds = remainingSeconds;
+            } else {
+                const float equilibriumEnthalpyFlux =
+                    (lockupOutFlux * invVolHeatCap / thermalLayerDepthMeters) * remainingSeconds;
+                netDeltaThetaOut = delta1;
+                absorbedSolarThetaOut = absorbed1 + equilibriumEnthalpyFlux;
+                radiatedThetaOut = absorbedSolarThetaOut - netDeltaThetaOut;
+                runSegmentBalance = false;
             }
-            const float effectiveScale = mushSensibleHeatCapacityRatio + latentTemp / meltingInterval;
-            const float mushTemperature = (theta0 <= enthalpySolidus)
-                ? solidus
-                : (solidus + ((theta0 - enthalpySolidus) / max(enthalpyLiquidus - enthalpySolidus, 1.0e-6)) * meltingInterval);
-            const float timeInMush = (theta0 >= enthalpyLockup || mushTemperature >= lockupTemperature)
-                ? 0.0
-                : computeTimeToReachTemperatureGpu(mushTemperature, lockupTemperature, teq1, baseRate / effectiveScale);
-            timeToLockup = timeInSolid + timeInMush;
         }
     }
 
-    if (timeToLockup >= deltaSeconds) {
+    // Single call site avoids 3x inlining of computeNetRadiativeBalanceEnthalpyGpu across Metal/DXIL (#133 Pass 2).
+    if (runSegmentBalance) {
+        float segmentNetDeltaEnthalpy = 0.0;
+        float segmentAbsorbedSolarEnthalpy = 0.0;
+        float segmentRadiatedEnthalpy = 0.0;
         computeNetRadiativeBalanceEnthalpyGpu(
-            initialTheta,
+            segmentInitialEnthalpy,
             thermoMaterial,
-            startEmissivity,
+            segmentThermalEmissivity,
             thermalLayerDepthMeters,
-            flux1,
+            segmentAbsorbedSolarFlux,
             spaceTemperatureKelvin,
-            deltaSeconds,
-            netDeltaThetaOut,
-            absorbedSolarThetaOut,
-            radiatedThetaOut
+            segmentDurationSeconds,
+            segmentNetDeltaEnthalpy,
+            segmentAbsorbedSolarEnthalpy,
+            segmentRadiatedEnthalpy
         );
-        return;
-    }
-
-    const float clampedCross = clamp(timeToLockup, 0.0, deltaSeconds);
-    const float absorbed1 = (flux1 * invVolHeatCap / thermalLayerDepthMeters) * clampedCross;
-    const float delta1 = enthalpyLockup - initialTheta;
-    const float remainingSeconds = deltaSeconds - clampedCross;
-    const float switchedAlbedo = startsLocked ? liquidSurfaceAlbedo : solidSurfaceAlbedo;
-    const float switchedEmissivity = startsLocked ? liquidThermalEmissivity : solidThermalEmissivity;
-    const float flux2 = clamp(1.0 - switchedAlbedo, 0.0, 1.0) * incidentFlux;
-    const float lockupOutFlux =
-        computeOutgoingRadiativeFluxWattsPerSquareMeter(switchedEmissivity, lockupTemperature, spaceTemperatureKelvin);
-    const bool continuesPastLockup =
-        (!startsLocked && flux2 < lockupOutFlux) || (startsLocked && flux2 > lockupOutFlux);
-
-    if (continuesPastLockup && remainingSeconds > 0.0) {
-        float netDelta2 = 0.0;
-        float absorbed2 = 0.0;
-        float radiated2 = 0.0;
-        computeNetRadiativeBalanceEnthalpyGpu(
-            enthalpyLockup,
-            thermoMaterial,
-            switchedEmissivity,
-            thermalLayerDepthMeters,
-            flux2,
-            spaceTemperatureKelvin,
-            remainingSeconds,
-            netDelta2,
-            absorbed2,
-            radiated2
-        );
-        netDeltaThetaOut = delta1 + netDelta2;
-        absorbedSolarThetaOut = absorbed1 + absorbed2;
-        radiatedThetaOut = absorbedSolarThetaOut - netDeltaThetaOut;
-    } else {
-        const float eqThetaFlux = (lockupOutFlux * invVolHeatCap / thermalLayerDepthMeters) * remainingSeconds;
-        netDeltaThetaOut = delta1;
-        absorbedSolarThetaOut = absorbed1 + eqThetaFlux;
+        netDeltaThetaOut = prefixNetDeltaEnthalpy + segmentNetDeltaEnthalpy;
+        absorbedSolarThetaOut = prefixAbsorbedSolarEnthalpy + segmentAbsorbedSolarEnthalpy;
         radiatedThetaOut = absorbedSolarThetaOut - netDeltaThetaOut;
     }
 }

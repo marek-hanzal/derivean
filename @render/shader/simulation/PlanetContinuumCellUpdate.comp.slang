@@ -172,7 +172,7 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
     float cumulativeRadiatedLow = currentState.doubleSingleLow.y;
     float cumulativeSolarHigh = currentState.radiativeBudget.w;
     float cumulativeSolarLow = currentState.doubleSingleLow.z;
-    const float spaceTemperature = max(uniforms.spaceBackgroundTemperatureKelvin, 0.1);
+    const float spaceTemperature = max(uniforms.spaceBackgroundTemperatureKelvin, 0.0);
     const float spaceSpecificEnthalpy = computeSpecificEnthalpyEquivalentKelvin(spaceTemperature, material);
     const float3 unitNormal = topology.directionAndInverseArea.xyz;
     float incomingShortwaveFlux = 0.0;
