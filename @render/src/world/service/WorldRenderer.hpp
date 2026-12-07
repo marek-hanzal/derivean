@@ -45,13 +45,26 @@ private:
     SDL_GPUBuffer* indirectDrawCommandBuffer_ = nullptr;
     SDL_GPUTransferBuffer* indirectResetTransferBuffer_ = nullptr;
 
-    // Cached 25-degree SCVT spherical cap around the active surface anchor so the 1:1 surface horizon
-    // pass draws ~140k subdivided vertices (<0.3 ms) instead of the entire 40,962-cell sphere (#107).
+    // Cached adaptive SCVT spherical caps around the active surface anchor (#107, #108):
+    // - nearHorizonGlobeVertexBuffer_: <=3.1 deg collar subdivided N=48 (<=0.13 m chord sagitta) around D3.
+    // - horizonGlobeVertexBuffer_: outer 25/55/360 deg sphere cap (N=4 / N=2 / N=1).
+    // - horizonSeamPatchBuffer_: 48 closest live Delaunay triangles for exact D3 outer-ring morphing.
     mutable SDL_GPUBuffer* horizonGlobeVertexBuffer_ = nullptr;
     mutable SDL_GPUTransferBuffer* horizonGlobeUploadBuffer_ = nullptr;
     mutable std::uint32_t horizonGlobeVertexCapacity_ = 0U;
     mutable std::uint32_t horizonGlobeVertexCount_ = 0U;
+    mutable SDL_GPUBuffer* nearHorizonGlobeVertexBuffer_ = nullptr;
+    mutable SDL_GPUTransferBuffer* nearHorizonGlobeUploadBuffer_ = nullptr;
+    mutable std::uint32_t nearHorizonGlobeVertexCapacity_ = 0U;
+    mutable std::uint32_t nearHorizonGlobeVertexCount_ = 0U;
+    SDL_GPUBuffer* horizonSeamPatchBuffer_ = nullptr;
+    SDL_GPUTransferBuffer* horizonSeamPatchUploadBuffer_ = nullptr;
+    mutable std::uint32_t horizonSeamTriangleCount_ = 0U;
     mutable glm::vec3 cachedHorizonCapAnchor_{0.0f, 0.0f, 0.0f};
+    mutable glm::vec3 cachedNearHorizonCapAnchor_{0.0f, 0.0f, 0.0f};
+    mutable glm::vec3 cachedSeamPatchAnchorUp_{0.0f, 0.0f, 0.0f};
+    mutable glm::vec3 cachedSeamPatchAnchorEast_{0.0f, 0.0f, 0.0f};
+    mutable std::uint32_t cachedSeamPatchPlanetCellCount_ = 0U;
     mutable std::uint32_t cachedHorizonPlanetCellCount_ = 0U;
     mutable std::uint32_t cachedHorizonCapTier_ = UINT32_MAX;
     mutable glm::vec3 cachedHorizonFirstCellDirection_{0.0f, 0.0f, 0.0f};

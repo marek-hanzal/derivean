@@ -43,78 +43,70 @@ struct VertexOutput {
     float3 surfaceLocalPosition : TEXCOORD7;
 };
 
-// 1-to-16 barycentric subdivision grid (10 upward + 6 downward CCW sub-triangles = 48 vertices)
-// storing integer (iu, iv) in [0..4] with iw = 4 - iu - iv so shared edges evaluate bit-identically (#107).
-static const uint2 kSubdivision16Grid[48] = {
-    // Upward row j = 0
-    uint2(0u, 0u), uint2(1u, 0u), uint2(0u, 1u),
-    uint2(1u, 0u), uint2(2u, 0u), uint2(1u, 1u),
-    uint2(2u, 0u), uint2(3u, 0u), uint2(2u, 1u),
-    uint2(3u, 0u), uint2(4u, 0u), uint2(3u, 1u),
-    // Upward row j = 1
-    uint2(0u, 1u), uint2(1u, 1u), uint2(0u, 2u),
-    uint2(1u, 1u), uint2(2u, 1u), uint2(1u, 2u),
-    uint2(2u, 1u), uint2(3u, 1u), uint2(2u, 2u),
-    // Upward row j = 2
-    uint2(0u, 2u), uint2(1u, 2u), uint2(0u, 3u),
-    uint2(1u, 2u), uint2(2u, 2u), uint2(1u, 3u),
-    // Upward row j = 3
-    uint2(0u, 3u), uint2(1u, 3u), uint2(0u, 4u),
-    // Downward row j = 0
-    uint2(1u, 0u), uint2(1u, 1u), uint2(0u, 1u),
-    uint2(2u, 0u), uint2(2u, 1u), uint2(1u, 1u),
-    uint2(3u, 0u), uint2(3u, 1u), uint2(2u, 1u),
-    // Downward row j = 1
-    uint2(1u, 1u), uint2(1u, 2u), uint2(0u, 2u),
-    uint2(2u, 1u), uint2(2u, 2u), uint2(1u, 2u),
-    // Downward row j = 2
-    uint2(1u, 2u), uint2(1u, 3u), uint2(0u, 3u),
-};
-
-// 1-to-4 barycentric subdivision grid (12 vertices = 4 CCW sub-triangles) with integer coords in [0..4].
-static const uint2 kSubdivision4Grid[12] = {
-    uint2(0u, 0u), uint2(2u, 0u), uint2(0u, 2u),
-    uint2(2u, 0u), uint2(4u, 0u), uint2(2u, 2u),
-    uint2(0u, 2u), uint2(2u, 2u), uint2(0u, 4u),
-    uint2(2u, 0u), uint2(2u, 2u), uint2(0u, 2u),
-};
+// Exact closed-form integer barycentric subdivision for arbitrary N >= 1 (N * N CCW sub-triangles per Delaunay triangle).
+// Shared triangle edges evaluate identical integer ratios (iu/N, iv/N, iw/N) on both incident triangles (zero cracks, #107, #108).
+void decodeBarycentricSubdivisionVertex(
+    uint subVertexIndex,
+    uint subdivN,
+    out uint iuOut,
+    out uint ivOut
+) {
+    if (subdivN <= 1u) {
+        iuOut = (subVertexIndex == 1u) ? 1u : 0u;
+        ivOut = (subVertexIndex == 2u) ? 1u : 0u;
+        return;
+    }
+    const uint subTriIdx = subVertexIndex / 3u;
+    const uint corner = subVertexIndex - subTriIdx * 3u;
+    const uint totalSubTris = subdivN * subdivN;
+    const uint rev = (totalSubTris - 1u) - min(subTriIdx, totalSubTris - 1u);
+    uint k = uint(floor(sqrt(float(rev) + 0.25)));
+    if ((k + 1u) * (k + 1u) <= rev) {
+        k += 1u;
+    }
+    if (k * k > rev) {
+        k -= 1u;
+    }
+    const uint row = (subdivN - 1u) - k;
+    const uint rowStart = row * (2u * subdivN - row);
+    const uint offsetInRow = subTriIdx - rowStart;
+    const uint col = offsetInRow >> 1u;
+    const bool isInverted = (offsetInRow & 1u) != 0u;
+    if (!isInverted) {
+        // Upward CCW sub-triangle: (col, row), (col + 1, row), (col, row + 1)
+        iuOut = col + ((corner == 1u) ? 1u : 0u);
+        ivOut = row + ((corner == 2u) ? 1u : 0u);
+    } else {
+        // Inverted CCW sub-triangle: (col + 1, row), (col + 1, row + 1), (col, row + 1)
+        iuOut = col + ((corner == 2u) ? 0u : 1u);
+        ivOut = row + ((corner == 0u) ? 0u : 1u);
+    }
+}
 
 [shader("vertex")]
 VertexOutput vsMain(uint vertexIdentifier : SV_VertexID) {
     const float horizonSubdivMode = uniforms.surfaceAnchorEastAndMode.w;
     const bool isSurfaceHorizonMode = (horizonSubdivMode > 0.5);
     if (isSurfaceHorizonMode) {
-        // Adaptive watertight dual Delaunay planet sphere: 16x near ground (~15 m chord sag), 4x at
-        // mid-altitude (60-400 km), and 1x full 360-degree Earth sphere from orbital space (>400 km, #107, #108).
-        uint baseTriangleVertex = 0u;
+        // Adaptive watertight dual Delaunay planet sphere: 2304x (N=48, <=0.13 m chord sag) in the near collar
+        // around D3, 16x (N=4) in mid-field Tier 0, 4x (N=2) at 60-400 km, and 1x full 360-degree sphere (>400 km, #107, #108).
+        const uint subdivN = max(uint(round(sqrt(max(horizonSubdivMode, 1.0)))), 1u);
+        const uint verticesPerBaseTriangle = 3u * subdivN * subdivN;
+        const uint subTriangleVertex = vertexIdentifier % verticesPerBaseTriangle;
+        const uint baseTriangleVertex = (vertexIdentifier / verticesPerBaseTriangle) * 3u;
         uint iu = 0u;
         uint iv = 0u;
-        if (horizonSubdivMode > 8.0) {
-            const uint subTriangleVertex = vertexIdentifier % 48u;
-            baseTriangleVertex = (vertexIdentifier / 48u) * 3u;
-            const uint2 gridCoord = kSubdivision16Grid[subTriangleVertex];
-            iu = gridCoord.x;
-            iv = gridCoord.y;
-        } else if (horizonSubdivMode > 2.0) {
-            const uint subTriangleVertex = vertexIdentifier % 12u;
-            baseTriangleVertex = (vertexIdentifier / 12u) * 3u;
-            const uint2 gridCoord = kSubdivision4Grid[subTriangleVertex];
-            iu = gridCoord.x;
-            iv = gridCoord.y;
-        } else {
-            const uint cornerSlot = vertexIdentifier % 3u;
-            baseTriangleVertex = (vertexIdentifier / 3u) * 3u;
-            iu = (cornerSlot == 1u) ? 4u : 0u;
-            iv = (cornerSlot == 2u) ? 4u : 0u;
-        }
+        decodeBarycentricSubdivisionVertex(subTriangleVertex, subdivN, iu, iv);
+
         const PlanetGlobeVertex v0 = globeVertices[baseTriangleVertex + 0u];
         const PlanetGlobeVertex v1 = globeVertices[baseTriangleVertex + 1u];
         const PlanetGlobeVertex v2 = globeVertices[baseTriangleVertex + 2u];
 
-        const uint iw = 4u - iu - iv;
-        const float w0 = float(iw) * 0.25;
-        const float w1 = float(iu) * 0.25;
-        const float w2 = float(iv) * 0.25;
+        const uint iw = subdivN - iu - iv;
+        const float invN = 1.0 / float(subdivN);
+        const float w0 = float(iw) * invN;
+        const float w1 = float(iu) * invN;
+        const float w2 = float(iv) * invN;
 
         const float3 d0 = v0.directionAndCoordinateU.xyz;
         const float3 d1 = v1.directionAndCoordinateU.xyz;

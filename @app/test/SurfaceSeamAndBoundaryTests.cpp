@@ -1,4 +1,4 @@
-// Cohesive GPU contract tests for #88 (top-down & side-on seam clipping), #89 (SilicateMagma identity), #90 (Domain 3 boundary), #107 (watertight 1:1 Delaunay horizon & exact spatial travel), and #108 (Distant Horizons smooth LOD, fast-flight seams & continuous flight to space) (1329 lines).
+// Cohesive GPU contract tests for #88 (top-down & side-on seam clipping), #89 (SilicateMagma identity), #90 (Domain 3 boundary), #107 (watertight 1:1 Delaunay horizon & exact spatial travel), and #108 (Distant Horizons smooth LOD, fast-flight seams, D3/horizon ortho D32_FLOAT continuity & continuous flight to space) (1675 lines).
 #include "GpuContractTestHelpers.hpp"
 #include "GpuContractTests.hpp"
 
@@ -1530,23 +1530,129 @@ bool verifyCrustReliefPathIndependenceVolumeAndHighProbe108(const render::device
         }
     }
 
+    // 4. Follow-up review P2 exact repro: top-down Metal D32_FLOAT ortho render straddling D3's outer east edge
+    //    (512 m E x 32,000 m N on 128 x 512 texture from (16320, 6000, 0)) verifying zero holes & < 2.5 m height step
+    //    across the D3/Horizon handoff (was 35.21 m before N=48 near collar + live Delaunay D3 outer morph).
+    double maxD3HorizonStepMeters = 0.0;
+    std::uint32_t d3HorizonHolePixels = 0U;
+    {
+        render::world::WorldRenderer renderer;
+        if (!renderer.initialize(graphicsDevice)) {
+            engine.shutdown();
+            return false;
+        }
+        constexpr std::uint32_t kOrthoW = 128U;
+        constexpr std::uint32_t kOrthoH = 512U;
+        SDL_GPUTextureCreateInfo colorInfo{};
+        colorInfo.type = SDL_GPU_TEXTURETYPE_2D;
+        colorInfo.format = graphicsDevice.swapchainFormat();
+        colorInfo.usage = SDL_GPU_TEXTUREUSAGE_COLOR_TARGET;
+        colorInfo.width = kOrthoW;
+        colorInfo.height = kOrthoH;
+        colorInfo.layer_count_or_depth = 1U;
+        colorInfo.num_levels = 1U;
+        colorInfo.sample_count = SDL_GPU_SAMPLECOUNT_1;
+
+        SDL_GPUTextureCreateInfo depthInfo{};
+        depthInfo.type = SDL_GPU_TEXTURETYPE_2D;
+        depthInfo.format = SDL_GPU_TEXTUREFORMAT_D32_FLOAT;
+        depthInfo.usage = SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET;
+        depthInfo.width = kOrthoW;
+        depthInfo.height = kOrthoH;
+        depthInfo.layer_count_or_depth = 1U;
+        depthInfo.num_levels = 1U;
+        depthInfo.sample_count = SDL_GPU_SAMPLECOUNT_1;
+
+        SDL_GPUTexture* orthoColor = SDL_CreateGPUTexture(graphicsDevice.deviceHandle(), &colorInfo);
+        SDL_GPUTexture* orthoDepth = SDL_CreateGPUTexture(graphicsDevice.deviceHandle(), &depthInfo);
+        const std::uint32_t depthBytes = kOrthoW * kOrthoH * sizeof(float);
+        SDL_GPUTransferBufferCreateInfo dlInfo{SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD, depthBytes, 0U};
+        SDL_GPUTransferBuffer* depthTransfer = SDL_CreateGPUTransferBuffer(graphicsDevice.deviceHandle(), &dlInfo);
+        if (orthoColor == nullptr || orthoDepth == nullptr || depthTransfer == nullptr) {
+            if (depthTransfer != nullptr) SDL_ReleaseGPUTransferBuffer(graphicsDevice.deviceHandle(), depthTransfer);
+            if (orthoDepth != nullptr) SDL_ReleaseGPUTexture(graphicsDevice.deviceHandle(), orthoDepth);
+            if (orthoColor != nullptr) SDL_ReleaseGPUTexture(graphicsDevice.deviceHandle(), orthoColor);
+            renderer.shutdown();
+            engine.shutdown();
+            return false;
+        }
+
+        const glm::vec3 camPos{16320.0f, 6000.0f, 0.0f};
+        const glm::mat4 view = glm::lookAt(camPos, glm::vec3{16320.0f, 0.0f, 0.0f}, glm::vec3{0.0f, 0.0f, -1.0f});
+        // Reversed-Z ortho [z_ndc = 1 at near=0 m, z_ndc = 0 at far=12000 m]: worldY = camPos.y - (1 - z_ndc) * 12000.
+        constexpr float kOrthoNear = 0.0f;
+        constexpr float kOrthoFar = 12000.0f;
+        glm::mat4 proj(0.0f);
+        proj[0][0] = 2.0f / 512.0f;
+        proj[1][1] = 2.0f / 32000.0f;
+        proj[2][2] = 1.0f / (kOrthoFar - kOrthoNear);
+        proj[3][2] = kOrthoFar / (kOrthoFar - kOrthoNear);
+        proj[3][3] = 1.0f;
+        const glm::mat4 vp = proj * view;
+
+        SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
+        renderer.drawWorld(
+            cmd, orthoColor, orthoDepth, engine, world, vp, camPos, glm::normalize(glm::vec3{0.4f, 0.85f, 0.3f})
+        );
+        SDL_GPUCopyPass* copyPass = SDL_BeginGPUCopyPass(cmd);
+        SDL_GPUTextureRegion srcRegion{};
+        srcRegion.texture = orthoDepth;
+        srcRegion.w = kOrthoW;
+        srcRegion.h = kOrthoH;
+        srcRegion.d = 1U;
+        SDL_GPUTextureTransferInfo dstInfo{};
+        dstInfo.transfer_buffer = depthTransfer;
+        dstInfo.pixels_per_row = kOrthoW;
+        dstInfo.rows_per_layer = kOrthoH;
+        SDL_DownloadFromGPUTexture(copyPass, &srcRegion, &dstInfo);
+        SDL_EndGPUCopyPass(copyPass);
+        SDL_SubmitGPUCommandBuffer(cmd);
+        SDL_WaitForGPUIdle(graphicsDevice.deviceHandle());
+
+        std::vector<float> depthPixels(kOrthoW * kOrthoH, 0.0f);
+        if (const void* mapped = SDL_MapGPUTransferBuffer(graphicsDevice.deviceHandle(), depthTransfer, false)) {
+            std::memcpy(depthPixels.data(), mapped, depthBytes);
+            SDL_UnmapGPUTransferBuffer(graphicsDevice.deviceHandle(), depthTransfer);
+        }
+        SDL_ReleaseGPUTransferBuffer(graphicsDevice.deviceHandle(), depthTransfer);
+        SDL_ReleaseGPUTexture(graphicsDevice.deviceHandle(), orthoDepth);
+        SDL_ReleaseGPUTexture(graphicsDevice.deviceHandle(), orthoColor);
+        renderer.shutdown();
+
+        for (std::uint32_t row = 4U; row < kOrthoH - 4U; ++row) {
+            for (std::uint32_t col = 4U; col < kOrthoW - 5U; ++col) {
+                const float z0 = depthPixels[row * kOrthoW + col];
+                const float z1 = depthPixels[row * kOrthoW + col + 1U];
+                if (z0 <= 0.0f || z1 <= 0.0f) {
+                    ++d3HorizonHolePixels;
+                    continue;
+                }
+                const double y0 = static_cast<double>(camPos.y) - (1.0 - static_cast<double>(z0)) * static_cast<double>(kOrthoFar);
+                const double y1 = static_cast<double>(camPos.y) - (1.0 - static_cast<double>(z1)) * static_cast<double>(kOrthoFar);
+                maxD3HorizonStepMeters = std::max(maxD3HorizonStepMeters, std::abs(y1 - y0));
+            }
+        }
+    }
+
     engine.shutdown();
 
     const bool hasRealRelief = ((d2MaxBed - d2MinBed) > 4.0) && ((d0MaxBed - d0MinBed) > 0.25);
     const bool pathIndependent =
         maxDiffPerDomain[0] < 0.05 && maxDiffPerDomain[1] < 0.05 &&
         maxDiffPerDomain[2] < 0.05 && maxDiffPerDomain[3] < 0.05;
+    const bool d3HorizonSeamless = (d3HorizonHolePixels == 0U) && (maxD3HorizonStepMeters < 2.5);
     std::printf(
-        "[test-gpu] #108 60km travel relief/volume/45km-probe: D0bed=[%.2f..%.2f] D2bed=[%.2f..%.2f] | max|flew-direct|=(%.4f,%.4f,%.4f,%.4f) m | frozenVolErr=%+.3f m^3 | 35kmProbeErr=%.3f m\n",
+        "[test-gpu] #108 60km travel relief/volume/45km-probe/D3-seam: D0bed=[%.2f..%.2f] D2bed=[%.2f..%.2f] | max|flew-direct|=(%.4f,%.4f,%.4f,%.4f) m | frozenVolErr=%+.3f m^3 | 35kmProbeErr=%.3f m | D3EdgeStep=%.3f m (holes=%u)\n",
         d0MinBed, d0MaxBed, d2MinBed, d2MaxBed,
         maxDiffPerDomain[0], maxDiffPerDomain[1], maxDiffPerDomain[2], maxDiffPerDomain[3],
-        volErrFrozen, maxHighProbeErr
+        volErrFrozen, maxHighProbeErr, maxD3HorizonStepMeters, d3HorizonHolePixels
     );
-    if (!hasRealRelief || !pathIndependent) {
+    if (!hasRealRelief || !pathIndependent || !d3HorizonSeamless) {
         std::fprintf(
             stderr,
-            "[test-gpu] FAILED (#108 Finding 1 path-independence): hasRealRelief=%d maxDiff=(%.4f,%.4f,%.4f,%.4f)\n",
-            hasRealRelief ? 1 : 0,
+            "[test-gpu] FAILED (#108): hasRealRelief=%d pathIndep=%d d3Seam=%d (step=%.3f m holes=%u) maxDiff=(%.4f,%.4f,%.4f,%.4f)\n",
+            hasRealRelief ? 1 : 0, pathIndependent ? 1 : 0, d3HorizonSeamless ? 1 : 0,
+            maxD3HorizonStepMeters, d3HorizonHolePixels,
             maxDiffPerDomain[0], maxDiffPerDomain[1], maxDiffPerDomain[2], maxDiffPerDomain[3]
         );
         return false;

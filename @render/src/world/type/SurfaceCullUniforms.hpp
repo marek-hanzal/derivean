@@ -17,7 +17,7 @@ struct SurfaceCullUniforms {
     glm::vec4 cameraPositionAndPlanetRadius{0.0f, 2.0f, 0.0f, 6371000.0f};
     std::uint32_t maximumQuadCapacity = 2000000U;
     float planetReferenceFluidDepthMeters = 2000.0f;
-    std::uint32_t reservedPadding1 = 0U;
+    std::uint32_t horizonSeamTriangleCount = 0U;
     std::uint32_t reservedPadding2 = 0U;
 };
 

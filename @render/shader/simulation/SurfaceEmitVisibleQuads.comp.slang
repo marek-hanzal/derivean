@@ -1,4 +1,4 @@
-// Cohesive GPU surface frustum-culling, Losasso & Hoppe (2004) / Distant Horizons smooth LOD quads with Phong (1975) slope normals, D0 voxel-to-smooth morphing, and watertight cliff/seam skirts (908 lines).
+// Cohesive GPU surface frustum-culling, Losasso & Hoppe (2004) / Distant Horizons smooth LOD quads with Phong (1975) slope normals, D0 voxel-to-smooth morphing, live Delaunay D3-to-horizon collar morph, and watertight cliff/seam skirts (1006 lines).
 struct SurfaceCellState {
     float4 depthMomentumTemperature;
     float4 enthalpyAndRates;
@@ -18,6 +18,22 @@ struct SurfaceRenderQuad {
     uint4 normalsAndMeta; // x = pack2(nSW, nSE), y = pack2(nNE, nNW), z = asuint(smoothSurfaceFactor), w = packedMeta
 };
 
+struct HorizonSeamTriangle {
+    float4 dualBasis0AndCell0Bits;
+    float4 dualBasis1AndCell1Bits;
+    float4 dualBasis2AndCell2Bits;
+};
+
+struct PlanetCellState {
+    float4 depthAndMomentum;
+    float4 thermalAndRates;
+    float4 substrateAndMaterial;
+    float4 radiativeBudget;
+    float4 doubleSingleLow;
+    float4 interiorThermalState;
+    float4 interiorEnergyLedger;
+};
+
 struct SurfaceCullUniforms {
     float4 frustumPlanes[6];
     float4 domainSpacingsMeters;
@@ -29,18 +45,22 @@ struct SurfaceCullUniforms {
     float4 cameraPositionAndPlanetRadius;
     uint maximumQuadCapacity;
     float planetReferenceFluidDepthMeters;
-    uint reservedPadding1;
+    uint horizonSeamTriangleCount;
     uint reservedPadding2;
 };
 
 #ifdef DERIVEAN_DXIL
 ConstantBuffer<SurfaceCullUniforms> uniforms : register(b0, space2);
 StructuredBuffer<SurfaceCellState> surfaceStates : register(t0, space0);
+StructuredBuffer<HorizonSeamTriangle> horizonSeamTriangles : register(t1, space0);
+StructuredBuffer<PlanetCellState> planetCellStates : register(t2, space0);
 RWStructuredBuffer<SurfaceRenderQuad> visibleQuads : register(u0, space1);
 RWStructuredBuffer<uint> indirectDrawCommandWords : register(u1, space1);
 #else
 ConstantBuffer<SurfaceCullUniforms> uniforms;
 StructuredBuffer<SurfaceCellState> surfaceStates;
+StructuredBuffer<HorizonSeamTriangle> horizonSeamTriangles;
+StructuredBuffer<PlanetCellState> planetCellStates;
 RWStructuredBuffer<SurfaceRenderQuad> visibleQuads;
 RWStructuredBuffer<uint> indirectDrawCommandWords;
 #endif
@@ -63,6 +83,65 @@ struct SampledColumnPoint {
     float gpuMaterialIndex;
 };
 
+float evaluateLivePlanetDelaunayElevationMeters(
+    float localEastMeters,
+    float localNorthMeters,
+    float planetRadiusMeters,
+    float planetRefDepthMeters,
+    uint triangleCount
+) {
+    const float radius = max(planetRadiusMeters, 1.0);
+    const float distanceMeters = sqrt(localEastMeters * localEastMeters + localNorthMeters * localNorthMeters);
+    const float theta = distanceMeters / radius;
+    const float sinc = (theta > 1.0e-4) ? (sin(theta) / theta) : (1.0 - (theta * theta) * (1.0 / 6.0));
+    const float halfSin = sin(0.5 * theta);
+    const float3 pEnu = float3(
+        (localEastMeters / radius) * sinc,
+        (localNorthMeters / radius) * sinc,
+        1.0 - 2.0 * halfSin * halfSin
+    );
+
+    uint bestTriangle = 0u;
+    float bestMinWeight = -1.0e30;
+    float bestW0 = 1.0;
+    float bestW1 = 0.0;
+    float bestW2 = 0.0;
+    for (uint triIdx = 0u; triIdx < triangleCount; ++triIdx) {
+        const HorizonSeamTriangle tri = horizonSeamTriangles[triIdx];
+        const float w0 = dot(pEnu, tri.dualBasis0AndCell0Bits.xyz);
+        const float w1 = dot(pEnu, tri.dualBasis1AndCell1Bits.xyz);
+        const float w2 = dot(pEnu, tri.dualBasis2AndCell2Bits.xyz);
+        const float minW = min(w0, min(w1, w2));
+        if (minW > bestMinWeight) {
+            bestMinWeight = minW;
+            bestTriangle = triIdx;
+            bestW0 = w0;
+            bestW1 = w1;
+            bestW2 = w2;
+            if (minW >= -1.0e-5) {
+                break;
+            }
+        }
+    }
+
+    const HorizonSeamTriangle matched = horizonSeamTriangles[bestTriangle];
+    const float cw0 = max(bestW0, 0.0);
+    const float cw1 = max(bestW1, 0.0);
+    const float cw2 = max(bestW2, 0.0);
+    const float invSum = 1.0 / max(cw0 + cw1 + cw2, 1.0e-12);
+    const float nw0 = cw0 * invSum;
+    const float nw1 = cw1 * invSum;
+    const float nw2 = cw2 * invSum;
+
+    const PlanetCellState s0 = planetCellStates[asuint(matched.dualBasis0AndCell0Bits.w)];
+    const PlanetCellState s1 = planetCellStates[asuint(matched.dualBasis1AndCell1Bits.w)];
+    const PlanetCellState s2 = planetCellStates[asuint(matched.dualBasis2AndCell2Bits.w)];
+    const float e0 = s0.substrateAndMaterial.x + max(s0.depthAndMomentum.x, 1.0e-3) - planetRefDepthMeters;
+    const float e1 = s1.substrateAndMaterial.x + max(s1.depthAndMomentum.x, 1.0e-3) - planetRefDepthMeters;
+    const float e2 = s2.substrateAndMaterial.x + max(s2.depthAndMomentum.x, 1.0e-3) - planetRefDepthMeters;
+    return nw0 * e0 + nw1 * e1 + nw2 * e2;
+}
+
 SampledColumnPoint sampleColumnPoint(
     uint domainIndex,
     int eastCell,
@@ -82,15 +161,34 @@ SampledColumnPoint sampleColumnPoint(
         (state.precisionAndThermodynamics.w > 0.0 && uniforms.planetReferenceFluidDepthMeters > 0.0)
             ? (state.precisionAndThermodynamics.w - uniforms.planetReferenceFluidDepthMeters)
             : 0.0;
-    const float rawElevationOffset =
+    float rawElevationOffset =
         state.substrateAndMaterial.x + planetaryFluidOffsetMeters + (depthMeters - referenceDepthMeters);
-    const float quantizedOffset = floor(rawElevationOffset / verticalQuantizationMeters) * verticalQuantizationMeters;
 
     const float halfSpanMeters = 256.0 * cellSpacingMeters;
-    const float centerEastMeters =
-        (float(clampedEast) + 0.5) * cellSpacingMeters - halfSpanMeters - uniforms.domainRemainderEastMeters[domainIndex];
-    const float centerNorthMeters =
-        (float(clampedNorth) + 0.5) * cellSpacingMeters - halfSpanMeters - uniforms.domainRemainderNorthMeters[domainIndex];
+    const float domainLocalEastMeters = (float(clampedEast) + 0.5) * cellSpacingMeters - halfSpanMeters;
+    const float domainLocalNorthMeters = (float(clampedNorth) + 0.5) * cellSpacingMeters - halfSpanMeters;
+    const float centerEastMeters = domainLocalEastMeters - uniforms.domainRemainderEastMeters[domainIndex];
+    const float centerNorthMeters = domainLocalNorthMeters - uniforms.domainRemainderNorthMeters[domainIndex];
+
+    // Smoothly morph Domain 3's outer collar (11.5 km .. 16.256 km) onto the exact live GPU planetary Delaunay
+    // elevation so D3 hands off to the N=48 horizon mesh with sub-meter continuity (#108).
+    if (domainIndex == 3u && uniforms.horizonSeamTriangleCount > 0u) {
+        const float domainEdgeRadius = max(abs(domainLocalEastMeters), abs(domainLocalNorthMeters));
+        if (domainEdgeRadius > 11500.0) {
+            const float morphU = clamp((domainEdgeRadius - 11500.0) / (16256.0 - 11500.0), 0.0, 1.0);
+            const float smoothMorph = morphU * morphU * (3.0 - 2.0 * morphU);
+            const float planetElev = evaluateLivePlanetDelaunayElevationMeters(
+                centerEastMeters,
+                centerNorthMeters,
+                planetRadiusMeters,
+                uniforms.planetReferenceFluidDepthMeters,
+                uniforms.horizonSeamTriangleCount
+            );
+            rawElevationOffset = lerp(rawElevationOffset, planetElev, smoothMorph);
+        }
+    }
+
+    const float quantizedOffset = floor(rawElevationOffset / verticalQuantizationMeters) * verticalQuantizationMeters;
     const float curvatureDrop = computeCurvatureDropMeters(centerEastMeters, centerNorthMeters, planetRadiusMeters);
 
     SampledColumnPoint p;
