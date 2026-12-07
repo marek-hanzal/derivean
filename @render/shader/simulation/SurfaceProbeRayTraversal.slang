@@ -1,5 +1,5 @@
 // Nested-grid ray traversal and continuous height intersection form one first-hit query. The entry
-// and exit of each grid cell also bound its height patches and determine hit ownership (359 lines).
+// and exit of each grid cell also bound its height patches and determine hit ownership (360 lines).
 struct SurfaceProbeRayHit {
     float distanceMeters;
     float rawElevationOffsetMeters;
@@ -155,11 +155,10 @@ bool traceProbeCell(
                 intervalStart, intervalEnd, startFraction, endFraction, patch.cornerHeightsMeters, radiusMeters, hitFraction
             )) {
             hit.distanceMeters = lerp(startDistance, endDistance, hitFraction);
-            hit.rawElevationOffsetMeters = evaluateSurfaceHeightPatch(
-                patch.cornerHeightsMeters, lerp(startFraction, endFraction, hitFraction)
-            );
+            const float2 hitPatchFraction = lerp(startFraction, endFraction, hitFraction);
+            hit.rawElevationOffsetMeters = evaluateSurfaceHeightPatch(patch.cornerHeightsMeters, hitPatchFraction);
             hit.domainIndex = domainIndex;
-            hit.cellState = cellState;
+            hit.cellState = sampleProbeCrosshairColumn(domainIndex, patch, hitPatchFraction, cellState);
             return true;
         }
         startDistance = endDistance;
@@ -234,7 +233,9 @@ bool traceVerticalSurfaceProbe(float3 rayOrigin, float directionUp, float maximu
 
     uint domainIndex;
     SurfaceCellState cellState;
-    const float rawHeightMeters = evaluateSurfaceRawHeight(rayOrigin.x, rayOrigin.y, cellState, domainIndex);
+    float2 hitPatchFraction;
+    const SurfaceHeightPatch patch = readSurfaceHeightPatchAtPoint(rayOrigin.xy, cellState, domainIndex, hitPatchFraction);
+    const float rawHeightMeters = evaluateSurfaceHeightPatch(patch.cornerHeightsMeters, hitPatchFraction);
     const float heightMeters = rawHeightMeters -
         computeCurvatureDropMeters(rayOrigin.x, rayOrigin.y, uniforms.rayOriginMeters.w);
     const float minimumDistance = 0.05;
@@ -251,7 +252,7 @@ bool traceVerticalSurfaceProbe(float3 rayOrigin, float directionUp, float maximu
     hit.distanceMeters = hitDistance;
     hit.rawElevationOffsetMeters = rawHeightMeters;
     hit.domainIndex = domainIndex;
-    hit.cellState = cellState;
+    hit.cellState = sampleProbeCrosshairColumn(domainIndex, patch, hitPatchFraction, cellState);
     return true;
 }
 
