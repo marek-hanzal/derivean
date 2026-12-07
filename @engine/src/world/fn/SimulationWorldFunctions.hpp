@@ -50,11 +50,11 @@ double consumeFrameSimulationDeltaSeconds(
     double frameDeltaSeconds
 ) noexcept;
 
-// Deterministic fixed-quantum (1/60 s) micro-step accumulator for FPS-independent desktop execution.
+// Record elapsed live time independently of frame submission. The submission snapshot protects the debit.
 inline constexpr double kCanonicalMicroStepSeconds = 1.0 / 60.0;
+void accumulateLiveSimulationTime(SimulationWorldState& worldState, double wallDeltaSeconds) noexcept;
 std::uint32_t consumeDeterministicMicroStepCount(
     SimulationWorldState& worldState,
-    double frameDeltaSeconds,
     std::uint32_t maximumStepsPerFrame = 4U
 ) noexcept;
 

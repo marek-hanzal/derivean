@@ -1,8 +1,9 @@
 // Cohesive GPU contract tests for #80 (continuous solar), #83 (ice-albedo + orbital warp determinism),
 // #84 (synchronous surface radiation), #85 (physical thermal column depth), #86 (48-bit surface radiation),
-// #128 (D3D12/SFU small-angle short-arc live solar flux accuracy), and #132 (split geological clock live 1x & replay) (1369 lines).
+// #128 (D3D12/SFU small-angle short-arc live solar flux accuracy), and #132 (split geological clock live 1x & replay) (1372 lines).
 #include "GpuContractTestHelpers.hpp"
 #include "GpuContractTests.hpp"
+#include "LiveSimulationSchedulerTests.hpp"
 
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
 
@@ -1358,7 +1359,9 @@ bool verifyGeologicalClockLiveResumeAndReplay132(const render::device::GraphicsD
 } // namespace
 
 bool verifyTimeEngineAndRadiativeContracts80To86(const render::device::GraphicsDevice& graphicsDevice) {
-    return verifyContinuousSolarArcGpu80(graphicsDevice) &&
+    return verifyLiveSimulationScheduler() &&
+           verifyLiveSchedulerResetRetry(graphicsDevice) &&
+           verifyContinuousSolarArcGpu80(graphicsDevice) &&
            verifyIceAlbedoAndOrbitalWarpDeterminism83(graphicsDevice) &&
            verifyNoDeferredSurfaceRadiationShift84(graphicsDevice) &&
            verifyPhysicalThermalColumnDepthAcrossDomains85(graphicsDevice) &&

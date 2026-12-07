@@ -1,4 +1,4 @@
-// Cohesive desktop application loop owning fixed 1/60 s split-clock micro-stepping, orbit-only time-warp dispatch, adaptive ground-to-space projection, and SDL_GPU presentation (296 lines).
+// Cohesive desktop application loop owning fixed 1/60 s split-clock micro-stepping, orbit-only time-warp dispatch, adaptive ground-to-space projection, and SDL_GPU presentation (298 lines).
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
 #include "camera/fn/CameraOperations.hpp"
 #include "device/service/GraphicsDevice.hpp"
@@ -97,9 +97,11 @@ int main(int /*argumentCount*/, char** /*argumentValues*/) {
     while (inputState.applicationRunning) {
         const std::uint64_t currentCounterTicks = SDL_GetTicksNS();
         const double currentWallClockSeconds = static_cast<double>(currentCounterTicks) * 1.0e-9;
-        const double frameDeltaSeconds =
-            std::clamp(static_cast<double>(currentCounterTicks - previousCounterTicks) * 1.0e-9, 0.0005, 0.1);
+        const double wallDeltaSeconds = static_cast<double>(currentCounterTicks - previousCounterTicks) * 1.0e-9;
         previousCounterTicks = currentCounterTicks;
+        // Charge the interval to the mode that was active before this frame's input changes it.
+        engine::world::accumulateLiveSimulationTime(worldState, wallDeltaSeconds);
+        const double frameDeltaSeconds = std::clamp(wallDeltaSeconds, 0.0005, 0.1);
         smoothedFramesPerSecond = smoothedFramesPerSecond * 0.92 + (1.0 / frameDeltaSeconds) * 0.08;
 
         int logicalWidth = 1440;
@@ -171,12 +173,12 @@ int main(int /*argumentCount*/, char** /*argumentValues*/) {
             const engine::camera::CameraRay crosshairRay =
                 engine::player::resolveSurfaceProbeRayForFrame(worldState, swapchainAspect);
 
-            gpuSimulationEngine.beginFrameSubmission(commandBuffer, worldState);
-            const std::uint32_t fixedMicroStepCount = orbitalWarpPending
-                ? 0U
-                : engine::world::consumeDeterministicMicroStepCount(worldState, frameDeltaSeconds);
+            const bool simulationReady = gpuSimulationEngine.beginFrameSubmission(commandBuffer, worldState);
+            const std::uint32_t fixedMicroStepCount = simulationReady && !orbitalWarpPending
+                ? engine::world::consumeDeterministicMicroStepCount(worldState)
+                : 0U;
 
-            if (orbitalWarpPending) {
+            if (simulationReady && orbitalWarpPending) {
                 gpuSimulationEngine.dispatchOrbitalTimeWarpBudget(commandBuffer, worldState, frameDeltaSeconds, 32U);
                 gpuSimulationEngine.dispatchFrameSimulation(
                     commandBuffer,

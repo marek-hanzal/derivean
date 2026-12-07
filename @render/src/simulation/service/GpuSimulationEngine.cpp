@@ -1,4 +1,4 @@
-// Cohesive RAII facade coordinating GPU planet/surface steps, atomic reset uploads and rollback, split-clock canonical macro-step jumps and frame-budgeted orbital time-warp, 4-slot probe ring, D3-gated epoch-synced readbacks, and completion-gated fence retirement (1711 lines).
+// Cohesive RAII facade coordinating GPU planet/surface steps, atomic reset uploads and rollback, split-clock canonical macro-step jumps and frame-budgeted orbital time-warp, 4-slot probe ring, D3-gated epoch-synced readbacks, and completion-gated fence retirement (1720 lines).
 #include "simulation/service/GpuSimulationEngine.hpp"
 
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
@@ -1014,15 +1014,24 @@ void GpuSimulationEngine::preparePendingSurfaceTransition(engine::world::Simulat
     simulation::preparePendingSurfaceTransition(resources_, persistence_, worldState);
 }
 
-void GpuSimulationEngine::beginFrameSubmission(
+bool beginFrameSubmission(
+    SDL_GPUCommandBuffer* commandBuffer,
+    GpuSimulationResources& resources,
+    SurfaceRegionPersistenceState& persistence,
+    engine::world::SimulationWorldState& worldState
+) {
+    if (resources.gpuDevice == nullptr || commandBuffer == nullptr) {
+        return false;
+    }
+    capturePendingFrameSubmissionSnapshot(commandBuffer, resources, persistence, worldState);
+    return applyPendingGpuResetsOnCommandBuffer(commandBuffer, resources, persistence, worldState);
+}
+
+bool GpuSimulationEngine::beginFrameSubmission(
     SDL_GPUCommandBuffer* commandBuffer,
     engine::world::SimulationWorldState& worldState
 ) {
-    if (resources_.gpuDevice == nullptr || commandBuffer == nullptr) {
-        return;
-    }
-    capturePendingFrameSubmissionSnapshot(commandBuffer, resources_, persistence_, worldState);
-    applyPendingGpuResetsOnCommandBuffer(commandBuffer, resources_, persistence_, worldState);
+    return simulation::beginFrameSubmission(commandBuffer, resources_, persistence_, worldState);
 }
 
 void GpuSimulationEngine::dispatchTwoWaySurfaceCoupling(SDL_GPUCommandBuffer* commandBuffer) const noexcept {
