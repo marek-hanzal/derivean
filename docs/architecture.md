@@ -67,6 +67,10 @@ A crosshair hit on a smooth D1–D3 patch interpolates the elevation, column dep
 
 The asynchronous surface probe publishes the newest readable copy for the current anchor. A completed copy whose transfer buffer cannot be mapped stays in the ring until it can be read, a newer sample is published, or its anchor becomes stale. A wrapped write cursor can use another free slot while that copy is retained.
 
+## Camera exposure and world color
+
+`WorldRenderer` supplies one exposure to the local surface, horizon, orbital globe and sky dome for each camera frame. Day/night adaptation uses the geometric Sun elevation at the observer's planet-relative zenith, so it follows the same rule across Surface, Fly and Orbital. Cartographic views and views with solar irradiance disabled use a fixed exposure. The surface and sky shaders each assemble their visible pixel's linear HDR radiance, including emission and optical transport, then apply the same AgX and sRGB display transform. A surface fragment's sun angle changes its incoming radiance. Scientific palettes and cartographic markings are display colors.
+
 ## Desktop live simulation clock
 
 Each live interval measured by `SDL_GetTicksNS` ([credits](credits.md#third-party-libraries--fonts)) goes into the pending micro-step time before input changes the mode, even when the frame has no swapchain texture. A frame consumes at most four 1/60 s steps after GPU reset preparation succeeds. The simulation clock advances by those steps. An unsuccessful submission restores the step count, clock and pending time together. A frame rejected during GPU reset preparation keeps its pending time even if rendering submits successfully. Sustained throughput below 60 steps per real second makes the simulation lag. Later frames catch up as capacity allows. Pause and orbital warp hold the existing live backlog and add no time to it. A manual step advances the simulation separately from the backlog.

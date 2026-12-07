@@ -2,7 +2,7 @@
 // texel-derived 4-cascade rotated Poisson PCF cast terrain shadows (zero acne & bounded cliff attachment),
 // Planck (1901) + Wyman-Sloan-Shirley (2013) CIE 1931 blackbody accuracy & 700 K continuity against
 // BlackbodyRadiation.cpp, orbital-to-surface transition parity across midday/golden-hour/twilight,
-// and watertight 3D globe / Unlit / 2:1 Flat Map. Runs the separate horizon lithology fixture (818 lines).
+// and watertight 3D globe / Unlit / 2:1 Flat Map. Runs the separate horizon lithology fixture (869 lines).
 #include "GpuContractTests.hpp"
 #include "HorizonLithologyContractTests.hpp"
 
@@ -665,7 +665,7 @@ bool verifySurfaceLightingAndCastShadows(const render::device::GraphicsDevice& g
         0.7152 * reference1800.greenChannel +
         0.0722 * reference1800.blueChannel;
     constexpr double kBlackbodyExposureAt1800K = 0.54;
-    constexpr double kNightExposure = 1.48;
+    constexpr double nightCameraExposure = 1.48;
 
     const glm::vec3 midnightSunEcef = -anchorUpF;
     constexpr std::array<double, 10> kBlackbodyTestTemperaturesKelvin = {
@@ -697,7 +697,7 @@ bool verifySurfaceLightingAndCastShadows(const render::device::GraphicsDevice& g
             referenceLinear.blueChannel * scaleFactor,
         };
         const glm::dvec3 expectedSrgb =
-            applyReferenceAgxToneMapAndSrgb(midnightReflectedRadiance + expectedEmission, kNightExposure);
+            applyReferenceAgxToneMapAndSrgb(midnightReflectedRadiance + expectedEmission, nightCameraExposure);
         const double channelError = std::max({
             std::abs(measured.meanR - expectedSrgb.x),
             std::abs(measured.meanG - expectedSrgb.y),
@@ -739,6 +739,57 @@ bool verifySurfaceLightingAndCastShadows(const render::device::GraphicsDevice& g
             static_cast<double>(kProfileIterations);
     }
 
+    // With no incoming radiation, flipping the Sun across the terminator leaves a fixed emitter unchanged.
+    world.currentPlanetState.surfaceAtmosphericPressurePascals = 0.0;
+    world.planetConfiguration.astronomyConfiguration.enableSolarInsolation = false;
+    auto verifyEmitterAcrossTerminator = [&](const char* viewName,
+                                              const glm::mat4& viewProjection,
+                                              const glm::vec3& cameraPosition,
+                                              const glm::vec3& daysideSunDirection,
+                                              std::uint32_t sampleLeft,
+                                              std::uint32_t sampleRight) -> bool {
+        std::vector<std::uint8_t> daysidePixels;
+        std::vector<std::uint8_t> nightsidePixels;
+        if (!renderFrame(viewProjection, cameraPosition, daysideSunDirection, nullptr, daysidePixels) ||
+            !renderFrame(viewProjection, cameraPosition, -daysideSunDirection, nullptr, nightsidePixels)) {
+            return false;
+        }
+        const PixelStats dayside = measureRectRgb(
+            daysidePixels.data(), kW, kH, isBgra, sampleLeft, 155U, sampleRight, 205U
+        );
+        const PixelStats nightside = measureRectRgb(
+            nightsidePixels.data(), kW, kH, isBgra, sampleLeft, 155U, sampleRight, 205U
+        );
+        const double maximumChannelDifference = std::max({
+            std::abs(dayside.meanR - nightside.meanR),
+            std::abs(dayside.meanG - nightside.meanG),
+            std::abs(dayside.meanB - nightside.meanB),
+        });
+        std::printf(
+            "[test-gpu] Airless %s 1500 K with zero solar irradiance: front=(%.1f,%.1f,%.1f), "
+            "back=(%.1f,%.1f,%.1f), maxDelta=%.2f/255\n",
+            viewName, dayside.meanR, dayside.meanG, dayside.meanB, nightside.meanR, nightside.meanG, nightside.meanB,
+            maximumChannelDifference
+        );
+        // Allow one 8-bit display code for noise. A 1500 K emitter must be visibly red on both sides.
+        return dayside.meanR > 75.0 && maximumChannelDifference <= 1.0;
+    };
+    const bool orbitEmissionIndependentOfSun = uploadUniformPlanetCells(1500.0f, peridotiteIdx) &&
+        verifyEmitterAcrossTerminator("orbit", flatProj * orbitView, orbitEye, anchorUpF, 355U, 405U);
+
+    for (auto& cell : flatStates) {
+        cell.temperatureKelvin = 1500.0f;
+    }
+    engine::world::switchActiveViewMode(world, engine::camera::ViewMode::SurfaceVoxels);
+    const glm::vec3 emitterSurfaceEye{0.0f, world.cameraState.eyeHeightAboveSurfaceMeters, 0.0f};
+    const glm::mat4 emitterSurfaceView = glm::lookAtRH(
+        emitterSurfaceEye, glm::vec3{0.0f}, glm::vec3{0.0f, 0.0f, -1.0f}
+    );
+    const bool surfaceEmissionIndependentOfSun = engine.uploadSurfaceStatesBlocking(flatStates) &&
+        verifyEmitterAcrossTerminator(
+            "surface", flatProj * emitterSurfaceView, emitterSurfaceEye, glm::vec3{0.0f, 1.0f, 0.0f}, 295U, 345U
+        );
+
     if (planetUploadTransfer != nullptr) {
         SDL_ReleaseGPUTransferBuffer(graphicsDevice.deviceHandle(), planetUploadTransfer);
     }
@@ -772,7 +823,7 @@ bool verifySurfaceLightingAndCastShadows(const render::device::GraphicsDevice& g
         !twilightPairOk || !globeLitOk || !globeUnlitOk || !flatUnlitOk ||
         !castShadowStrong || !coolShadowTint || !noSunlitAcne || !noCliffPeterPanning ||
         !landingBrightnessContinuous || !unlitBrightensNight || flatInteriorHoles > 0U ||
-        !flatRaycastValid || !blackbodyMatchesReference) {
+        !flatRaycastValid || !blackbodyMatchesReference || !orbitEmissionIndependentOfSun || !surfaceEmissionIndependentOfSun) {
         std::fprintf(
             stderr,
             "[test-gpu] FAILED (lighting/shadows/blackbody): shadowLuma=%.1f sunlitLuma=%.1f (ratio=%.2fx) "
