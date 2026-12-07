@@ -1,6 +1,6 @@
 // Cohesive Metal GPU contract suite for Slice 4.4 (#97): rate-independent bit-identical geological time-warp across warp speeds and
 // frame budgets, authoritative GPU diagnostic map overlays (3D globe & 2:1 flat map), area-weighted elevation histogram
-// invariants, same-seed GPU A/B ablation comparison, orbital warp rollback (#107), and Pass 2 macOS arm64 / Metal performance profiling (2045 lines).
+// invariants, same-seed GPU A/B ablation comparison, orbital warp rollback (#107), and Pass 2 macOS arm64 / Metal performance profiling (2162 lines).
 #include "GpuContractTests.hpp"
 
 #include "camera/fn/CameraOperations.hpp"
@@ -1493,6 +1493,123 @@ bool verifyGeologicalWarpOverlaysAndAblation97(
             "PASS | steps=2487/2488 diffCells=0/%zu diffMantle=0/%zu maxDeltaT=0.000 K\n",
             crossingSingleKiloyear.planetStates.size(),
             crossingSingleKiloyear.mantleStates.size()
+        );
+
+        // 4) Paused +9,999 y discrete +100 y with stored live 1x vs stored seasonal 1 y/s (and diurnal 1 d/s):
+        //    Preserving the geological tier over a stored seasonal/diurnal warp rate while paused (#97 P2 review).
+        CrossingRunResult pausedLiveHundredYears{};
+        CrossingRunResult pausedSeasonalOneYearRateHundredYears{};
+        CrossingRunResult pausedDiurnalOneDayRateHundredYears{};
+        auto runPausedHundredYearAtStoredRate = [&](
+            double storedWarpRateSecondsPerSecond,
+            CrossingRunResult& outputResult
+        ) -> bool {
+            engine::world::SimulationWorldState worldState{};
+            render::simulation::GpuSimulationEngine simulationEngine;
+            bool succeeded = initializeAtNineThousandNineHundredNinetyNineYears(worldState, simulationEngine);
+            if (succeeded) {
+                if (storedWarpRateSecondsPerSecond > 0.0) {
+                    engine::world::setOrbitalWarpRate(worldState, storedWarpRateSecondsPerSecond);
+                } else {
+                    engine::world::setOrbitalWarpRate(worldState, 0.0);
+                }
+                worldState.isSimulationPaused = true;
+                engine::world::queueOrbitalTimeWarpDuration(worldState, 100.0 * kSecondsPerJulianYear);
+                while (worldState.pendingOrbitalWarpSeconds > 1.0e-6) {
+                    const double remainingBeforeDispatch = worldState.pendingOrbitalWarpSeconds;
+                    SDL_GPUCommandBuffer* commandBuffer = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
+                    if (commandBuffer == nullptr) {
+                        succeeded = false;
+                        break;
+                    }
+                    const std::uint32_t dispatchedSteps =
+                        simulationEngine.dispatchOrbitalTimeWarpBudget(commandBuffer, worldState, 1.0 / 60.0, 32U);
+                    SDL_GPUFence* submittedFence = SDL_SubmitGPUCommandBufferAndAcquireFence(commandBuffer);
+                    simulationEngine.trackSubmittedFence(submittedFence, false, &worldState);
+                    if (submittedFence == nullptr) {
+                        succeeded = false;
+                        break;
+                    }
+                    if (dispatchedSteps == 0U || worldState.pendingOrbitalWarpSeconds >= remainingBeforeDispatch) {
+                        break;
+                    }
+                }
+                SDL_WaitForGPUIdle(graphicsDevice.deviceHandle());
+                if (succeeded) {
+                    succeeded = captureCrossingResult(simulationEngine, worldState, outputResult);
+                }
+            }
+            simulationEngine.shutdown();
+            return succeeded;
+        };
+
+        const bool pausedStoredRateRunsSucceeded =
+            runPausedHundredYearAtStoredRate(0.0, pausedLiveHundredYears) &&
+            runPausedHundredYearAtStoredRate(kSecondsPerJulianYear, pausedSeasonalOneYearRateHundredYears) &&
+            runPausedHundredYearAtStoredRate(86400.0, pausedDiurnalOneDayRateHundredYears);
+        const PlanetBufferComparisonMetrics pausedSeasonalComparison = comparePlanetAndMantleBuffersDetailed(
+            pausedLiveHundredYears.planetStates,
+            pausedLiveHundredYears.mantleStates,
+            pausedSeasonalOneYearRateHundredYears.planetStates,
+            pausedSeasonalOneYearRateHundredYears.mantleStates
+        );
+        const PlanetBufferComparisonMetrics pausedDiurnalComparison = comparePlanetAndMantleBuffersDetailed(
+            pausedLiveHundredYears.planetStates,
+            pausedLiveHundredYears.mantleStates,
+            pausedDiurnalOneDayRateHundredYears.planetStates,
+            pausedDiurnalOneDayRateHundredYears.mantleStates
+        );
+        const bool pausedStoredRateMatchesExact =
+            pausedStoredRateRunsSucceeded &&
+            pausedLiveHundredYears.completedSteps == 2487ULL &&
+            pausedSeasonalOneYearRateHundredYears.completedSteps == 2487ULL &&
+            pausedDiurnalOneDayRateHundredYears.completedSteps == 2487ULL &&
+            std::abs(pausedLiveHundredYears.elapsedYears - 10000.0) < 1.0e-9 &&
+            std::abs(pausedSeasonalOneYearRateHundredYears.elapsedYears - 10000.0) < 1.0e-9 &&
+            std::abs(pausedDiurnalOneDayRateHundredYears.elapsedYears - 10000.0) < 1.0e-9 &&
+            std::abs(pausedLiveHundredYears.pendingYears - 99.0) < 1.0e-9 &&
+            std::abs(pausedSeasonalOneYearRateHundredYears.pendingYears - 99.0) < 1.0e-9 &&
+            std::abs(pausedDiurnalOneDayRateHundredYears.pendingYears - 99.0) < 1.0e-9 &&
+            pausedLiveHundredYears.isPendingGeological &&
+            pausedSeasonalOneYearRateHundredYears.isPendingGeological &&
+            pausedDiurnalOneDayRateHundredYears.isPendingGeological &&
+            pausedSeasonalComparison.isBitIdentical &&
+            pausedDiurnalComparison.isBitIdentical &&
+            pausedSeasonalComparison.differingPlanetCellCount == 0U &&
+            pausedSeasonalComparison.differingMantleColumnCount == 0U &&
+            pausedSeasonalComparison.maximumSurfaceTemperatureDifferenceKelvin == 0.0 &&
+            pausedDiurnalComparison.differingPlanetCellCount == 0U &&
+            pausedDiurnalComparison.differingMantleColumnCount == 0U &&
+            pausedDiurnalComparison.maximumSurfaceTemperatureDifferenceKelvin == 0.0;
+        if (!pausedStoredRateMatchesExact) {
+            std::fprintf(
+                stderr,
+                "[test-gpu] FAILED (#97 paused +100y at +9999y live 1x vs 1y/s vs 1d/s): "
+                "steps=(%llu vs %llu vs %llu) elapsed=(%.3f vs %.3f vs %.3f y) pending=(%.3f vs %.3f vs %.3f y) "
+                "diff1y=%u/%u maxDeltaT1y=%.6f K diff1d=%u/%u maxDeltaT1d=%.6f K\n",
+                static_cast<unsigned long long>(pausedLiveHundredYears.completedSteps),
+                static_cast<unsigned long long>(pausedSeasonalOneYearRateHundredYears.completedSteps),
+                static_cast<unsigned long long>(pausedDiurnalOneDayRateHundredYears.completedSteps),
+                pausedLiveHundredYears.elapsedYears,
+                pausedSeasonalOneYearRateHundredYears.elapsedYears,
+                pausedDiurnalOneDayRateHundredYears.elapsedYears,
+                pausedLiveHundredYears.pendingYears,
+                pausedSeasonalOneYearRateHundredYears.pendingYears,
+                pausedDiurnalOneDayRateHundredYears.pendingYears,
+                pausedSeasonalComparison.differingPlanetCellCount,
+                pausedSeasonalComparison.differingMantleColumnCount,
+                pausedSeasonalComparison.maximumSurfaceTemperatureDifferenceKelvin,
+                pausedDiurnalComparison.differingPlanetCellCount,
+                pausedDiurnalComparison.differingMantleColumnCount,
+                pausedDiurnalComparison.maximumSurfaceTemperatureDifferenceKelvin
+            );
+            return false;
+        }
+        std::printf(
+            "[test-gpu] #97 P2 Paused +9,999y +100y Stored-Rate Parity (live 1x vs paused 1y/s vs paused 1d/s): "
+            "PASS | steps=2487 (+1 -> +10,000y, 99y held) diffCells=0/%zu diffMantle=0/%zu maxDeltaT=0.000 K\n",
+            pausedLiveHundredYears.planetStates.size(),
+            pausedLiveHundredYears.mantleStates.size()
         );
     }
 

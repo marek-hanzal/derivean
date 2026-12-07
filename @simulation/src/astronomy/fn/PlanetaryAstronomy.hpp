@@ -60,10 +60,10 @@ double computeCanonicalContinuousWarpQuantumSeconds(
 ) noexcept;
 
 // Unified Orbital Globe Time-Warp step selector for both continuous warp rates and discrete orbital jumps.
-// Returns 0.0 when an active continuous warp or a geological-tier pending request (isPendingWarpGeological)
-// holds less than one full canonical epoch quantum in pendingWarpSeconds so sub-quantum credits (including
-// remainders left after clamping a geological request across the 100 y or 10 ky epoch boundary) accumulate
-// cleanly in pendingOrbitalWarpSeconds without ever dropping into seasonal 1-month steps (#97).
+// Geological-tier pending requests (isPendingWarpGeological) take precedence over lower-tier stored warp
+// rates (e.g. a discrete +100 y jump queued while paused with seasonal 1 y/s selected) so queued geological
+// jumps and boundary-clamped remainders always obey the canonical epoch-aligned schedule without ever
+// dropping into seasonal 1-month or diurnal 6-hour steps (#97).
 double computeCanonicalOrbitalWarpStepQuantumSeconds(
     const PlanetaryOrbitConfiguration& configuration,
     double elapsedSimulationSeconds,

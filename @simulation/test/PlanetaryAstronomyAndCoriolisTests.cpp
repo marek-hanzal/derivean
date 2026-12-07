@@ -558,6 +558,24 @@ int runPlanetaryAstronomyAndCoriolisTests() {
             astronomy::computeCanonicalOrbitalWarpStepQuantumSeconds(
                 orbitConfiguration, deepEpochStartSeconds, 99.0 * kCanonicalJulianYearSeconds, 0.0, true
             ) == 0.0 &&
+            // Queued geological jump (+100 y at +9,999 y -> 1 y clamp + 99 y held) must NOT be
+            // overridden by a stored seasonal (1 y/s, 10 y/s) or diurnal (1 d/s) continuous rate (#97).
+            std::abs(
+                astronomy::computeCanonicalOrbitalWarpStepQuantumSeconds(
+                    orbitConfiguration, 9999.0 * kCanonicalJulianYearSeconds, kCanonicalCenturySeconds, kCanonicalJulianYearSeconds, true
+                ) - kCanonicalJulianYearSeconds
+            ) < 1.0e-6 &&
+            astronomy::computeCanonicalOrbitalWarpStepQuantumSeconds(
+                orbitConfiguration, deepEpochStartSeconds, 99.0 * kCanonicalJulianYearSeconds, kCanonicalJulianYearSeconds, true
+            ) == 0.0 &&
+            astronomy::computeCanonicalOrbitalWarpStepQuantumSeconds(
+                orbitConfiguration, deepEpochStartSeconds, 99.0 * kCanonicalJulianYearSeconds, 86400.0, true
+            ) == 0.0 &&
+            std::abs(
+                astronomy::computeCanonicalOrbitalWarpStepQuantumSeconds(
+                    orbitConfiguration, 500.0 * kCanonicalJulianYearSeconds, kCanonicalCenturySeconds, kCanonicalJulianYearSeconds, true
+                ) - kCanonicalCenturySeconds
+            ) < 1.0e-6 &&
             std::abs(
                 astronomy::computeCanonicalOrbitalWarpStepQuantumSeconds(
                     orbitConfiguration, deepEpochStartSeconds, 10.0 * kCanonicalJulianYearSeconds, 0.0, false

@@ -317,6 +317,19 @@ double computeCanonicalOrbitalWarpStepQuantumSeconds(
     if (!std::isfinite(pendingWarpSeconds) || pendingWarpSeconds <= 1.0e-9) {
         return 0.0;
     }
+    // Geological-tier pending requests (+100y..+1My, boundary-clamped remainders, or active geological
+    // continuous warp >= 100y/s) take precedence over any lower-tier stored warp rate (e.g. seasonal
+    // 1 y/s retained while paused) so discrete geological jumps never degrade to seasonal/diurnal steps (#97).
+    if (isPendingWarpGeological) {
+        const double geologicalEpochQuantumSeconds =
+            computeCanonicalGeologicalEpochQuantumSeconds(elapsedSimulationSeconds);
+        const double quantumSnapEpsilonSeconds = std::max(1.0e-6, geologicalEpochQuantumSeconds * 1.0e-12);
+        if (geologicalEpochQuantumSeconds <= 0.0 ||
+            pendingWarpSeconds < geologicalEpochQuantumSeconds - quantumSnapEpsilonSeconds) {
+            return 0.0;
+        }
+        return geologicalEpochQuantumSeconds;
+    }
     if (std::isfinite(warpRateSecondsPerRealSecond) && warpRateSecondsPerRealSecond > 0.0) {
         const double continuousQuantumSeconds = computeCanonicalContinuousWarpQuantumSeconds(
             configuration, elapsedSimulationSeconds, warpRateSecondsPerRealSecond
@@ -327,19 +340,6 @@ double computeCanonicalOrbitalWarpStepQuantumSeconds(
             return 0.0;
         }
         return continuousQuantumSeconds;
-    }
-    // Discrete geological jumps (+100y, +1ky, +100ky, +1My) and any sub-100y remainder left after
-    // clamping across the 100 y or 10 ky epoch boundary: preserve the geological epoch-aligned
-    // schedule without ever falling back to seasonal 1-month steps (#97).
-    if (isPendingWarpGeological) {
-        const double geologicalEpochQuantumSeconds =
-            computeCanonicalGeologicalEpochQuantumSeconds(elapsedSimulationSeconds);
-        const double quantumSnapEpsilonSeconds = std::max(1.0e-6, geologicalEpochQuantumSeconds * 1.0e-12);
-        if (geologicalEpochQuantumSeconds <= 0.0 ||
-            pendingWarpSeconds < geologicalEpochQuantumSeconds - quantumSnapEpsilonSeconds) {
-            return 0.0;
-        }
-        return geologicalEpochQuantumSeconds;
     }
     // Diurnal / seasonal discrete orbital jumps (< 100 y: +1d, +10d, +100d, +1y, +10y).
     return computeCanonicalMacroStepQuantumSeconds(

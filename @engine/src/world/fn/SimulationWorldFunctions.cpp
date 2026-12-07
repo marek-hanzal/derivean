@@ -1,4 +1,4 @@
-// Cohesive world lifecycle, landing transitions, deterministic 1/60 s micro-step accumulator, orbital time-warp queue, relief envelope, and derived horizon crosshair fallback (813 lines).
+// Cohesive world lifecycle, landing transitions, deterministic 1/60 s micro-step accumulator, orbital time-warp queue, relief envelope, and derived horizon crosshair fallback (815 lines).
 #include "world/fn/SimulationWorldFunctions.hpp"
 
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
@@ -233,7 +233,9 @@ void setOrbitalWarpRate(SimulationWorldState& worldState, double rateSecondsPerR
     if (clampedRate > 0.0) {
         worldState.activeViewMode = camera::ViewMode::OrbitalGlobe;
         worldState.isSimulationPaused = false;
-        if (simulation::astronomy::isGeologicalWarpDurationSeconds(clampedRate)) {
+        if (worldState.pendingOrbitalWarpSeconds <= 1.0e-9) {
+            worldState.isPendingOrbitalWarpGeological = false;
+        } else if (simulation::astronomy::isGeologicalWarpDurationSeconds(clampedRate)) {
             worldState.isPendingOrbitalWarpGeological = true;
         }
     } else {
