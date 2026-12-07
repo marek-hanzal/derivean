@@ -1,6 +1,6 @@
 // GPU surface probe owns height sampling for crosshair targeting, capsule contact, and collision patches.
 // The shared samplers preserve D1–D3 interpolation and D3 live terrain morphing (#108, #110, #120, #127).
-// Ray traversal lives in SurfaceProbeRayTraversal.slang. (687 lines).
+// Ray traversal lives in SurfaceProbeRayTraversal.slang. (694 lines).
 #include "simulation/PhaseEquilibriumCommon.slang"
 
 struct SurfaceCellState {
@@ -291,6 +291,15 @@ float computeProbeLiquidDepthMeters(SurfaceCellState cellState) {
     const uint materialIndex = min(uint(cellState.substrateAndMaterial.y + 0.5), 127u);
     const float granularCoulombRheologyModel = 2.0; // RheologyModel::GranularCoulomb
     return materialTable[materialIndex].rheologyParameters.x == granularCoulombRheologyModel ? 0.0 : mobileDepthMeters;
+}
+
+float2 computeProbeColumnVelocityMetersPerSecond(SurfaceCellState cellState) {
+    const float depthMeters = cellState.depthMomentumTemperature.x;
+    if (depthMeters <= 0.0) {
+        return float2(0.0, 0.0);
+    }
+
+    return cellState.depthMomentumTemperature.yz / depthMeters;
 }
 
 void evaluateCurvedObstacleAndSurfaceHeights(
@@ -632,13 +641,12 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
 
     if (foundHit) {
         const float2 hitPosition = rayOrigin.xy + rayDirection.xy * hit.distanceMeters;
-        const float depthMeters = max(hit.cellState.depthMomentumTemperature.x, 1.0e-3);
+        const float depthMeters = max(hit.cellState.depthMomentumTemperature.x, 0.0);
         hitCoordinatesAndHeight = float4(1.0, hitPosition, hit.rawElevationOffsetMeters);
         depthTemperatureVelocity = float4(
             depthMeters,
             hit.cellState.depthMomentumTemperature.w,
-            hit.cellState.depthMomentumTemperature.y / depthMeters,
-            hit.cellState.depthMomentumTemperature.z / depthMeters
+            computeProbeColumnVelocityMetersPerSecond(hit.cellState)
         );
         ratesFootAndDomain = float4(
             hit.cellState.enthalpyAndRates.y,
@@ -666,8 +674,7 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
         kFootPhysicsStateOffsetBytes,
         float4(
             footState.enthalpyAndRates.w,
-            footState.depthMomentumTemperature.y / max(footState.depthMomentumTemperature.x, 1.0e-3),
-            footState.depthMomentumTemperature.z / max(footState.depthMomentumTemperature.x, 1.0e-3),
+            computeProbeColumnVelocityMetersPerSecond(footState),
             footState.substrateAndMaterial.y
         )
     );
