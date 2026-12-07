@@ -405,9 +405,9 @@ float integrateStaticHourAngleOverLongitudeIntervalGpu(
     return cosineZenithSum / float(sampleCount);
 }
 
-// Continuous phase-aware top-of-atmosphere INCIDENT solar flux [W/m^2] (before surface albedo)
-// over [t0, t0 + dt] accounting for evolving orbital declination across macro-steps with zero
-// 300 s branch discontinuity and exact polar-transition splitting (Berger 1978; NOAA; Abramowitz & Stegun 1964, #79, #80).
+// Continuous top-of-atmosphere incident solar flux [W/m^2], with evolving declination and exact polar splits
+// (Berger 1978; Abramowitz & Stegun 1964, #79, #80). Reflecting a reverse hour-angle sweep preserves
+// the zenith projection at each instant because cos(-H) = cos(H) (NOAA Zenith Geometry, #185).
 float computeContinuousArcIncidentSolarFluxGpu(
     float3 unitNormal,
     float4 sunDirectionAndSolarConstant,
@@ -421,17 +421,17 @@ float computeContinuousArcIncidentSolarFluxGpu(
     const float latitudeSine = clamp(unitNormal.y, -1.0, 1.0);
     const float latitudeCosine = sqrt(max(0.0, 1.0 - latitudeSine * latitudeSine));
     const float cellWestLongitudeRadians = (latitudeCosine > 1.0e-6) ? atan2(unitNormal.z, unitNormal.x) : 0.0;
-    const float startHourAngleRadians = wrapAngleMinusPiPiGpu(solarArcPhaseParameters.x - cellWestLongitudeRadians);
+    const float hourAngleDirection = (solarArcPhaseParameters.w < 0.0) ? -1.0 : 1.0;
+    const float startHourAngleRadians =
+        wrapAngleMinusPiPiGpu(hourAngleDirection * (solarArcPhaseParameters.x - cellWestLongitudeRadians));
     const float fullSolarDayCount = max(0.0, solarArcPhaseParameters.y);
     const float remainderDeltaHourAngleRadians = max(0.0, solarArcPhaseParameters.z);
-    const float totalDeltaHourAngleRadians = max(0.0, solarArcPhaseParameters.w);
+    const float totalDeltaHourAngleRadians = abs(solarArcPhaseParameters.w);
 
     const float startOrbitalLongitudeRadians = solarArcGeometryParameters.x;
     const float deltaOrbitalLongitudeRadians = max(0.0, solarArcGeometryParameters.y);
     const float sineAxialObliquity = solarArcGeometryParameters.z;
     const float midpointSineDeclination = solarArcGeometryParameters.w;
-
-    // Zero-overhead fast path for 60 Hz live steps, short sub-hour arcs, and zero-obliquity orbits.
     if (abs(deltaOrbitalLongitudeRadians * sineAxialObliquity) <= 1.0e-6) {
         if (totalDeltaHourAngleRadians <= 1.0e-7) {
             const float clampedSineDeclination = clamp(midpointSineDeclination, -1.0, 1.0);

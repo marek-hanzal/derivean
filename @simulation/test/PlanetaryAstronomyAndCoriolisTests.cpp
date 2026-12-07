@@ -1,4 +1,4 @@
-// Cohesive CPU planetary astronomy kinematics, tidal spin-down, right-ascension, rate-independent geological macro-quantum, split simulation clock (#132), elevation histogram, and GPU arc-parameter contract tests (1776 lines).
+// Cohesive CPU planetary astronomy kinematics, tidal spin-down, right-ascension, rate-independent geological macro-quantum, split simulation clock (#132), elevation histogram, and GPU arc-parameter contract tests (1810 lines).
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
 #include "math/fn/Vector3DoubleOperations.hpp"
 #include "planet/fn/ComputeElevationHistogram.hpp"
@@ -32,6 +32,40 @@ int runPlanetaryAstronomyAndCoriolisTests() {
     constexpr double kSecondsPerSiderealYear = 365.25636 * 86400.0;
     constexpr double kGravitationalConstant = 6.67430e-11;
     constexpr double kTwoPi = 2.0 * std::numbers::pi;
+
+    // #185: Constant rotation and zero obliquity give a signed, linear solar hour-angle sweep.
+    {
+        astronomy::PlanetaryOrbitConfiguration orbit{};
+        orbit.enableTidalSpinEvolution = false;
+        orbit.axialObliquityRadians = 0.0;
+        orbit.orbitalPeriodSeconds = 86400.0;
+        orbit.initialSpinPhaseRadians = 0.125;
+        const double orbitalAngularSpeedRadiansPerSecond = kTwoPi / orbit.orbitalPeriodSeconds;
+        const double solarDayDurationSeconds = 2.0 * orbit.orbitalPeriodSeconds;
+        const double intervalSeconds = 2.25 * solarDayDurationSeconds;
+        constexpr double angleToleranceRadians = 1.0e-12;
+        bool passed = true;
+        constexpr std::array directions{-1.0, 1.0};
+        for (const double direction : directions) {
+            orbit.presentSiderealAngularVelocityRadiansPerSecond =
+                (1.0 + 0.5 * direction) * orbitalAngularSpeedRadiansPerSecond;
+            const auto start = astronomy::evaluatePlanetaryAstronomy(orbit, 0.0);
+            const auto end = astronomy::evaluatePlanetaryAstronomy(orbit, intervalSeconds);
+            const auto arc = astronomy::computeSolarIntervalArcParameters(orbit, 0.0, intervalSeconds);
+            const double expectedEndRadians = std::remainder(
+                arc.startSubsolarWestRadians + arc.totalDeltaHourAngleRadians, kTwoPi
+            );
+            passed = passed &&
+                std::abs(arc.totalDeltaHourAngleRadians - direction * 2.25 * kTwoPi) < angleToleranceRadians &&
+                arc.fullSolarDayCount == 2.0 &&
+                std::abs(arc.remainderDeltaHourAngleRadians - 0.25 * kTwoPi) < angleToleranceRadians &&
+                std::abs(expectedEndRadians - end.wrappedSubsolarWestAngleRadians) < angleToleranceRadians &&
+                std::abs(start.solarDaySeconds / solarDayDurationSeconds - 1.0) < 1.0e-12;
+        }
+        failureCount += checkAstronomyCondition(
+            passed, "#185: both solar-day directions preserve the endpoint, elapsed duration, full days and remainder"
+        );
+    }
 
     // 1. Continuous Darwin-Goldreich-Soter / Farhat (2022) tidal spin-down & angular momentum conservation.
     {
