@@ -1,11 +1,12 @@
 // Physical Sun disc with Eddington (1926) / Hestroffer & Magnan (1998) / Cox (2000) broadband limb darkening
 // at true 1 AU angular diameter (~0.533 deg), atmospheric optical-depth-gated Rayleigh (1871) & Mie
-// (Henyey & Greenstein 1941; Nishita et al. 1993; Bruneton & Neyret 2008) sky dome, deterministic isotropic
-// sidereal starfield locked to the inertial celestial frame, submerged Snell-window / bulk fluid
-// near-plane coverage (Pope & Fry 1997), and Troy Sobotka (2023) 16.5 EV AgX tone mapping (371 lines).
+// (Henyey & Greenstein 1941; Nishita et al. 1993; Bruneton & Neyret 2008) sky dome and spherical limb,
+// deterministic sidereal starfield locked to the inertial frame, submerged Snell-window / bulk fluid
+// near-plane coverage (Pope & Fry 1997), and Troy Sobotka (2023) 16.5 EV AgX tone mapping (391 lines).
 #include "simulation/PhaseEquilibriumCommon.slang"
 #include "world/CameraDisplayTransform.slang"
 #include "world/PhysicalBlackbodyCommon.slang"
+#include "SkyAtmosphericShell.slang"
 
 struct SkyDomeUniforms {
     float4x4 cameraRelativeInverseViewProjection;
@@ -16,6 +17,8 @@ struct SkyDomeUniforms {
     float4 atmosphereAndExposure;
     float4 skyAmbientIrradiance;
     float4 sunDirectIrradiance;
+    float4 atmosphereObserverPositionAndRadius;
+    float4 atmosphericSunDirectionAndPressureScale;
 };
 
 #ifdef DERIVEAN_DXIL
@@ -82,9 +85,9 @@ float3 evaluateAtmosphericSkyRadiance(
     const float cosineScatteringAngle = clamp(dot(viewDirectionUnit, sunDirectionUnit), -1.0, 1.0);
 
     // 1-bar reference vertical optical depths scaled strictly by authoritative atmospheric column density.
-    const float3 rayleighOpticalDepth = float3(0.04872, 0.11340, 0.27804) * atmosphericColumnScale;
-    const float3 mieOpticalDepth = float3(0.01968, 0.02400, 0.02976) * atmosphericColumnScale;
-    const float3 ozoneOpticalDepth = float3(0.02200, 0.03600, 0.00200) * atmosphericColumnScale;
+    const float3 rayleighOpticalDepth = referenceRayleighOpticalDepth * atmosphericColumnScale;
+    const float3 mieOpticalDepth = referenceMieOpticalDepth * atmosphericColumnScale;
+    const float3 ozoneOpticalDepth = referenceOzoneOpticalDepth * atmosphericColumnScale;
 
     const float lowSunFactor = exp(-max(0.0, sunElevationDegrees) / 9.0);
     const float3 solarColumnOpticalDepth =
@@ -99,7 +102,7 @@ float3 evaluateAtmosphericSkyRadiance(
     }
 
     const float rayleighPhase = 0.75 * (1.0 + cosineScatteringAngle * cosineScatteringAngle);
-    const float mieAsymmetry = 0.74;
+    const float mieAsymmetry = referenceMieAsymmetry;
     const float mieAsymmetrySquared = mieAsymmetry * mieAsymmetry;
     const float mieDenominator = max(0.035, 1.0 + mieAsymmetrySquared - 2.0 * mieAsymmetry * cosineScatteringAngle);
     const float miePhase = 0.22 * (1.0 - mieAsymmetrySquared) / pow(mieDenominator, 1.5);
@@ -225,7 +228,6 @@ float4 fsMain(SkyDomeVertexOutput input) : SV_Target {
     const float3 viewDirectionUnit = normalize(input.unnormalizedViewRay);
     const float3 sunDirectionUnit = normalize(skyDomeUniforms.sunDirectionAndSolarScale.xyz);
     const float solarLuminosityScale = max(skyDomeUniforms.sunDirectionAndSolarScale.w, 0.0);
-    const float atmosphericColumnScale = max(skyDomeUniforms.atmosphereAndExposure.x, 0.0);
     const float toneMapExposure = max(skyDomeUniforms.atmosphereAndExposure.y, 0.01);
     const bool isOrbitalGlobeView = (skyDomeUniforms.atmosphereAndExposure.z > 0.5);
     const bool enableSunDisc = (skyDomeUniforms.atmosphereAndExposure.w > 0.5);
@@ -265,15 +267,33 @@ float4 fsMain(SkyDomeVertexOutput input) : SV_Target {
     float3 solarTransmittance = float3(1.0, 1.0, 1.0);
     float3 starlightTransmittance = float3(1.0, 1.0, 1.0);
     float3 skyDomeRadiance = float3(0.0, 0.0, 0.0);
-    if (!isOrbitalGlobeView && atmosphericColumnScale > 1.0e-5) {
-        skyDomeRadiance = evaluateAtmosphericSkyRadiance(
-            viewDirectionUnit,
-            sunDirectionUnit,
-            atmosphericColumnScale,
-            solarLuminosityScale,
-            solarTransmittance,
-            starlightTransmittance
-        );
+    const float surfacePressureScale = skyDomeUniforms.atmosphericSunDirectionAndPressureScale.w;
+    if (surfacePressureScale > 0.0) {
+        const float3 observerPositionMeters = skyDomeUniforms.atmosphereObserverPositionAndRadius.xyz;
+        const float planetRadiusMeters = skyDomeUniforms.atmosphereObserverPositionAndRadius.w;
+        const float densityScaleHeightMeters = skyDomeUniforms.atmosphereAndExposure.x;
+        const float observerAltitudeInScaleHeights =
+            max(0.0, length(observerPositionMeters) - planetRadiusMeters) / densityScaleHeightMeters;
+        // Blend the near-ground lighting approximation into the curved ray integral across 2–4 scale heights.
+        const float shellWeight = isOrbitalGlobeView ? 1.0 : smoothstep(2.0, 4.0, observerAltitudeInScaleHeights);
+        if (shellWeight < 1.0) {
+            skyDomeRadiance = evaluateAtmosphericSkyRadiance(
+                viewDirectionUnit, sunDirectionUnit,
+                surfacePressureScale * exp(-observerAltitudeInScaleHeights), solarLuminosityScale,
+                solarTransmittance, starlightTransmittance
+            );
+        }
+        if (shellWeight > 0.0) {
+            float3 shellTransmittance;
+            const float3 shellRadiance = evaluateAtmosphericShellRadiance(
+                viewDirectionUnit, skyDomeUniforms.atmosphericSunDirectionAndPressureScale.xyz,
+                solarLuminosityScale, observerPositionMeters, planetRadiusMeters,
+                densityScaleHeightMeters, surfacePressureScale, kSolarAngularRadiusRadians, shellTransmittance
+            );
+            skyDomeRadiance = lerp(skyDomeRadiance, shellRadiance, shellWeight);
+            solarTransmittance = lerp(solarTransmittance, shellTransmittance, shellWeight);
+            starlightTransmittance = lerp(starlightTransmittance, shellTransmittance, shellWeight);
+        }
     }
 
     // Physical Sun disc with Eddington (1926) / Hestroffer & Magnan (1998) limb darkening & subtle inner corona.

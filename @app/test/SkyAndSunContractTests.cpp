@@ -1,12 +1,13 @@
 // Cohesive Metal GPU verification for Issue #126: physical 1 AU Sun disc with Eddington limb darkening,
-// Reversed-Z terrain and planetary globe occlusion, optical-depth-gated Rayleigh/Mie daytime sky dome
+// Reversed-Z terrain and planet occlusion, pressure-gated Rayleigh/Mie sky dome and illuminated limb
 // and pressure-coupled terrain/orbital lighting (0 Pa vacuum vs 101,325 Pa 1-bar across grazing Sun,
 // cast shadows, and deep night), and deterministic sidereal starfield rotating with planetary spin phase
-// from evaluatePlanetaryAstronomy (1098 lines).
+// from evaluatePlanetaryAstronomy (1243 lines).
 #include "GpuContractTests.hpp"
 
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
 #include "camera/fn/CameraOperations.hpp"
+#include "globe/constant/OrbitalGlobeRenderRadius.hpp"
 #include "gpu/constant/GpuSurfaceDomainConstants.hpp"
 #include "gpu/type/GpuSurfaceCellState.hpp"
 #include "material/fn/MaterialCatalog.hpp"
@@ -17,6 +18,7 @@
 #include "world/service/WorldRenderer.hpp"
 
 #include <SDL3/SDL_gpu.h>
+#include <SDL3/SDL_timer.h>
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -246,6 +248,7 @@ bool verifySkyDomeAndPhysicalSun126(const render::device::GraphicsDevice& graphi
         return simulationEngine.uploadSurfaceStatesBlocking(surfaceStates);
     };
 
+    std::uint64_t lastOffscreenRenderNanoseconds = 0;
     auto renderOffscreenFrame = [&](
         const glm::mat4& viewProjectionMatrix,
         const glm::vec3& cameraPositionMeters,
@@ -253,6 +256,7 @@ bool verifySkyDomeAndPhysicalSun126(const render::device::GraphicsDevice& graphi
         const char* previewFileName,
         std::vector<std::uint8_t>& outputPixels
     ) -> bool {
+        const std::uint64_t renderStartNanoseconds = SDL_GetTicksNS();
         SDL_GPUCommandBuffer* commandBuffer = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
         worldRenderer.drawWorld(
             commandBuffer,
@@ -271,6 +275,7 @@ bool verifySkyDomeAndPhysicalSun126(const render::device::GraphicsDevice& graphi
         SDL_EndGPUCopyPass(copyPass);
         SDL_SubmitGPUCommandBuffer(commandBuffer);
         SDL_WaitForGPUIdle(graphicsDevice.deviceHandle());
+        lastOffscreenRenderNanoseconds = SDL_GetTicksNS() - renderStartNanoseconds;
 
         const auto* mappedPixels = static_cast<const std::uint8_t*>(
             SDL_MapGPUTransferBuffer(graphicsDevice.deviceHandle(), downloadTransferBuffer, false)
@@ -949,6 +954,145 @@ bool verifySkyDomeAndPhysicalSun126(const render::device::GraphicsDevice& graphi
         (orbitalZeroIrradianceOneBarStats.peakLuminance == 0.0) &&
         (orbitalPositiveIrradianceStats.meanLuminance > 30.0);
 
+    // Look past the reference sphere from the same physical height in both render coordinate systems.
+    // The center ray's impact parameter is radius + 8 km. The upper image includes rays above the atmosphere.
+    const auto verifyAtmosphericLimb = [&](bool orbitalView) {
+        const double planetRadiusMeters = worldState.planetConfiguration.planetRadiusMeters;
+        constexpr double cameraHeightMeters = 125000.0;
+        constexpr double tangentHeightMeters = 8000.0;
+        constexpr float verticalFieldOfViewRadians = 0.21f;
+        const double cosineElevation = (planetRadiusMeters + tangentHeightMeters) /
+            (planetRadiusMeters + cameraHeightMeters);
+        const glm::vec3 viewDirection{
+            static_cast<float>(cosineElevation),
+            static_cast<float>(-std::sqrt(1.0 - cosineElevation * cosineElevation)),
+            0.0f,
+        };
+        engine::world::switchActiveViewMode(worldState, orbitalView
+            ? engine::camera::ViewMode::OrbitalGlobe : engine::camera::ViewMode::SurfaceVoxels);
+        const glm::vec3 cameraPosition{0.0f, orbitalView
+            ? static_cast<float>(engine::globe::orbitalGlobeRenderRadius *
+                (planetRadiusMeters + cameraHeightMeters) / planetRadiusMeters)
+            : static_cast<float>(cameraHeightMeters), 0.0f};
+        const glm::mat4 viewProjection = engine::camera::computeReversedZProjectionMatrix(
+            verticalFieldOfViewRadians, renderAspectRatio, orbitalView ? 0.1f : 0.08f,
+            orbitalView ? 500.0f : 20000000.0f
+        ) * glm::lookAtRH(
+            cameraPosition, cameraPosition + viewDirection * (orbitalView ? 1.0f : 1000.0f),
+            glm::vec3{0.0f, 1.0f, 0.0f}
+        );
+
+        worldState.cameraState.isWalkModeEnabled = false;
+        const glm::vec3 daySunDirection{0.0f, 1.0f, 0.0f};
+        worldState.currentPlanetState.surfaceAtmosphericPressurePascals = 0.0;
+        std::vector<std::uint8_t> vacuumPixels;
+        const bool vacuumRendered = renderOffscreenFrame(
+            viewProjection, cameraPosition, daySunDirection,
+            orbitalView ? "limb_orbit_vacuum.ppm" : "limb_fly_vacuum.ppm", vacuumPixels
+        );
+        const double vacuumFrameMilliseconds = static_cast<double>(lastOffscreenRenderNanoseconds) * 1.0e-6;
+        worldState.currentPlanetState.surfaceAtmosphericPressurePascals = 101325.0;
+        std::vector<std::uint8_t> dayPixels;
+        const bool dayRendered = renderOffscreenFrame(
+            viewProjection, cameraPosition, daySunDirection,
+            orbitalView ? "limb_orbit_day.ppm" : "limb_fly_day.ppm", dayPixels
+        );
+        const double dayFrameMilliseconds = static_cast<double>(lastOffscreenRenderNanoseconds) * 1.0e-6;
+        std::vector<std::uint8_t> nightPixels;
+        const bool nightRendered = renderOffscreenFrame(
+            viewProjection, cameraPosition, -daySunDirection,
+            orbitalView ? "limb_orbit_night.ppm" : "limb_fly_night.ppm", nightPixels
+        );
+        if (!vacuumRendered || !dayRendered || !nightRendered) {
+            return false;
+        }
+
+        const auto bandLuminance = [&](const std::vector<std::uint8_t>& pixels, std::uint32_t centerRow) {
+            return measureRegionStatistics(
+                pixels.data(), renderWidth, renderHeight, isBlueGreenRedAlpha, renderWidth / 2U - 8U,
+                centerRow - 2U, renderWidth / 2U + 8U, centerRow + 2U, 0.0
+            ).meanLuminance;
+        };
+        const double vacuumLimb = bandLuminance(vacuumPixels, renderHeight / 2U);
+        if (orbitalView) {
+            worldState.cameraState.orbitalUnlitEnabled = true;
+            std::vector<std::uint8_t> unlitPixels;
+            const bool unlitRendered = renderOffscreenFrame(
+                viewProjection, cameraPosition, daySunDirection, nullptr, unlitPixels
+            );
+            worldState.cameraState.orbitalUnlitEnabled = false;
+            if (!unlitRendered || std::abs(bandLuminance(unlitPixels, renderHeight / 2U) - vacuumLimb) >= 1.0) {
+                std::fprintf(stderr, "[test-gpu] FAILED (#272 unlit orbital limb)\n");
+                return false;
+            }
+        }
+        const double dayLimb = bandLuminance(dayPixels, renderHeight / 2U);
+        const double nightLimb = bandLuminance(nightPixels, renderHeight / 2U);
+        const double spacePressureDifference = std::abs(bandLuminance(dayPixels, 8U) - bandLuminance(vacuumPixels, 8U));
+        double maximumAdjacentBandChange = 0.0;
+        double previousBand = dayLimb - vacuumLimb;
+        for (std::uint32_t row = renderHeight / 2U - 4U; row >= 8U; row -= 4U) {
+            const double pressureDifference = bandLuminance(dayPixels, row) - bandLuminance(vacuumPixels, row);
+            maximumAdjacentBandChange = std::max(maximumAdjacentBandChange, std::abs(previousBand - pressureDifference));
+            previousBand = pressureDifference;
+        }
+        bool smoothSunrise = true;
+        if (orbitalView) {
+            // Sweep a sunrise across the tangent point. Use 0.1 bar to keep transmitted light measurable
+            // even near a grazing solar path. A narrow central band samples the same ray for every frame.
+            worldState.currentPlanetState.surfaceAtmosphericPressurePascals = 10132.5;
+            const glm::vec3 tangentNormal = glm::normalize(glm::vec3{0.0f, 1.0f, 0.0f} -
+                viewDirection.y * viewDirection);
+            const float tangentHorizonRadians = static_cast<float>(
+                -std::acos(planetRadiusMeters / (planetRadiusMeters + tangentHeightMeters))
+            );
+            constexpr std::size_t sunriseSampleCount = 49U;
+            double firstLuminance = 0.0;
+            double previousLuminance = 0.0;
+            double maximumSunriseStep = 0.0;
+            for (std::size_t sampleIndex = 0U; sampleIndex < sunriseSampleCount; ++sampleIndex) {
+                const float solarElevationRadians = tangentHorizonRadians +
+                    (static_cast<float>(sampleIndex) - 24.0f) * 0.0005f;
+                const glm::vec3 risingSunDirection = tangentNormal * std::sin(solarElevationRadians) +
+                    glm::vec3{0.0f, 0.0f, std::cos(solarElevationRadians)};
+                std::vector<std::uint8_t> sunrisePixels;
+                if (!renderOffscreenFrame(viewProjection, cameraPosition, risingSunDirection, nullptr, sunrisePixels)) {
+                    return false;
+                }
+                const double luminance = measureRegionStatistics(
+                    sunrisePixels.data(), renderWidth, renderHeight, isBlueGreenRedAlpha,
+                    renderWidth / 2U - 1U, renderHeight / 2U - 1U,
+                    renderWidth / 2U + 1U, renderHeight / 2U + 1U, 0.0
+                ).meanLuminance;
+                if (sampleIndex == 0U) {
+                    firstLuminance = luminance;
+                } else {
+                    maximumSunriseStep = std::max(maximumSunriseStep, std::abs(luminance - previousLuminance));
+                }
+                previousLuminance = luminance;
+            }
+            const double sunriseRange = previousLuminance - firstLuminance;
+            // Each increment is about one tenth of the solar radius. Allow several display codes
+            // of change per increment, including quantization and tone mapping.
+            smoothSunrise = sunriseRange > 5.0 && maximumSunriseStep < 6.0;
+            std::printf(
+                "[test-gpu] #272 0.1 bar limb sunrise: luma %.2f -> %.2f, maxStep=%.2f (%s)\n",
+                firstLuminance, previousLuminance, maximumSunriseStep, smoothSunrise ? "PASS" : "FAIL"
+            );
+        }
+        const bool passed = smoothSunrise && dayLimb > vacuumLimb + 20.0 && dayLimb > nightLimb + 20.0 &&
+            spacePressureDifference < 1.0 && maximumAdjacentBandChange < 18.0;
+        std::printf(
+            "[test-gpu] #272 %s limb luma: vacuum=%.2f day=%.2f night=%.2f outerDelta=%.2f bandStep=%.2f frameMs(vacuum/day)=%.2f/%.2f (%s)\n",
+            orbitalView ? "orbit" : "fly", vacuumLimb, dayLimb, nightLimb,
+            spacePressureDifference, maximumAdjacentBandChange, vacuumFrameMilliseconds, dayFrameMilliseconds,
+            passed ? "PASS" : "FAIL"
+        );
+        return passed;
+    };
+    const bool flyAtmosphericLimb = verifyAtmosphericLimb(false);
+    const bool orbitalAtmosphericLimb = verifyAtmosphericLimb(true);
+
     SDL_ReleaseGPUTransferBuffer(graphicsDevice.deviceHandle(), downloadTransferBuffer);
     SDL_ReleaseGPUTexture(graphicsDevice.deviceHandle(), depthTargetTexture);
     SDL_ReleaseGPUTexture(graphicsDevice.deviceHandle(), colorTargetTexture);
@@ -1019,7 +1163,8 @@ bool verifySkyDomeAndPhysicalSun126(const render::device::GraphicsDevice& graphi
         terrainLowSunPressureCoupled && terrainShadowScatteringPressureCoupled &&
         terrainDeepNightPressureCoupled && orbitalNightPressureCoupled &&
         orbitalSunAndEclipseValid &&
-        highAltitudeRefractionZeroShift && highAltitudeExposureContinuous && authoritativeSolarIrradianceCoupled;
+        highAltitudeRefractionZeroShift && highAltitudeExposureContinuous && authoritativeSolarIrradianceCoupled &&
+        flyAtmosphericLimb && orbitalAtmosphericLimb;
 
     if (!allPassed) {
         std::fprintf(
