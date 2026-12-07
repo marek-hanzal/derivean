@@ -237,7 +237,7 @@ Every physical equation, reference constant, numerical scheme, and library used 
 
 ## Third-Party Libraries & Fonts
 
-- **SDL3** (`libsdl3`, zlib License) — Native windowing, input, and `SDL_GPU` hardware graphics & compute abstraction. https://libsdl.org/
+- **SDL3** (`libsdl3`, zlib License) — Native windowing, input, and `SDL_GPU` hardware graphics & compute abstraction. The SDL project’s `SDL_GetTicksNS` documentation (SDL 3.2.0, 2025) defines the nanosecond timer used by the desktop live scheduler. https://libsdl.org/ · https://wiki.libsdl.org/SDL3/SDL_GetTicksNS
 - **Shader Slang** (`slangc`, Apache-2.0 with LLVM Exception) — Build-time compilation of `.slang` compute and graphics shaders to Metal MSL and DXIL. https://shader-slang.org/
 - **RmlUi** (MIT License) — Embedded HTML/CSS-style C++ diagnostic HUD. https://mikke89.github.io/RmlUiDoc/
 - **GLM** (MIT License) — Graphics vector and matrix math. https://github.com/g-truc/glm

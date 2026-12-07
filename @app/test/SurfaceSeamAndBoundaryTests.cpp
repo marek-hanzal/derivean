@@ -1,4 +1,4 @@
-// Cohesive GPU contract tests for #88 (top-down & side-on seam clipping), #89 (SilicateMagma identity), #90 (Domain 3 boundary), #107 (watertight 1:1 Delaunay horizon, sky fallback, bounded shift history, exact spatial travel & Path B ledger recovery), #108 (Distant Horizons smooth LOD, fast-flight seams, D3/horizon ortho D32_FLOAT continuity & continuous flight to space), and #131 (shallow depth lake-at-rest, Zalesak donor-sum positivity-preserving flux-limited runoff, and elevated-bed elevation-shift invariance) (5679 lines).
+// Cohesive GPU contract tests for #88 (top-down & side-on seam clipping), #89 (SilicateMagma identity), #90 (Domain 3 boundary), #107 (watertight 1:1 Delaunay horizon, sky fallback, bounded shift history, exact spatial travel & Path B ledger recovery), #108 (Distant Horizons smooth LOD, fast-flight seams, D3/horizon ortho D32_FLOAT continuity & continuous flight to space), and #131 (shallow depth lake-at-rest, Zalesak donor-sum positivity-preserving flux-limited runoff, and elevated-bed elevation-shift invariance) (5678 lines).
 #include "GpuContractTestHelpers.hpp"
 #include "GpuContractTests.hpp"
 
@@ -3538,10 +3538,8 @@ bool verifyPathBDepartureLedgerUploadFailureRecovery107(const render::device::Gr
         );
 
         // Branch 5 (#107 review P2 desktop beginFrameSubmission + micro-step scheduler rollback):
-        // Verify that the desktop main.cpp sequence (beginFrameSubmission -> consumeDeterministicMicroStepCount
-        // -> micro-step dispatch -> SDL_CancelGPUCommandBuffer -> trackSubmittedFence(nullptr, false, &worldState))
-        // rolls back microStepAccumulatorSeconds, pendingSingleStepCount, elapsedSimulationSeconds,
-        // completedSimulationSteps, GPU planet/mantle state, and surface state atomically.
+        // Verify that submission rollback keeps the elapsed time recorded before beginFrameSubmission.
+        // Only the attempted debit, manual-step request, clocks, and GPU state roll back.
         {
             render::simulation::GpuSimulationEngine cleanSchedulerEngine;
             engine::world::SimulationWorldState cleanSchedulerWorld = engine::world::createInitialSimulationWorld(42ULL);
@@ -3568,13 +3566,15 @@ bool verifyPathBDepartureLedgerUploadFailureRecovery107(const render::device::Gr
                 double frameDeltaSeconds,
                 bool cancelSubmission
             ) -> bool {
+                engine::world::accumulateLiveSimulationTime(worldState, frameDeltaSeconds);
                 SDL_GPUCommandBuffer* commandBuffer = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
                 if (commandBuffer == nullptr) {
                     return false;
                 }
-                simulationEngine.beginFrameSubmission(commandBuffer, worldState);
-                const std::uint32_t fixedMicroStepCount =
-                    engine::world::consumeDeterministicMicroStepCount(worldState, frameDeltaSeconds);
+                const bool simulationReady = simulationEngine.beginFrameSubmission(commandBuffer, worldState);
+                const std::uint32_t fixedMicroStepCount = simulationReady
+                    ? engine::world::consumeDeterministicMicroStepCount(worldState)
+                    : 0U;
                 if (fixedMicroStepCount == 0U) {
                     simulationEngine.dispatchFrameSimulation(
                         commandBuffer,
@@ -3586,7 +3586,7 @@ bool verifyPathBDepartureLedgerUploadFailureRecovery107(const render::device::Gr
                     );
                 } else {
                     for (std::uint32_t microStepIndex = 0U; microStepIndex < fixedMicroStepCount; ++microStepIndex) {
-                        worldState.elapsedSimulationSeconds += engine::world::kCanonicalMicroStepSeconds;
+                        engine::world::advanceWorldSimulationClock(worldState, engine::world::kCanonicalMicroStepSeconds);
                         worldState.completedSimulationSteps += 1ULL;
                         simulationEngine.dispatchFrameSimulation(
                             commandBuffer,
@@ -3608,13 +3608,12 @@ bool verifyPathBDepartureLedgerUploadFailureRecovery107(const render::device::Gr
                 return frameFence != nullptr;
             };
 
-            // Prime accumulator with a fractional 2.5-step frame (0.0416667 s) on clean, and test
-            // cancelling + retrying the exact same frame on cancelledSchedulerWorld.
-            constexpr double fractionalMultiStepFrameSeconds = 0.04;
-            const double preMultiCancelAccumulator = cancelledSchedulerWorld.microStepAccumulatorSeconds;
+            // A stalled frame has enough time to run four steps and still leave a backlog.
+            constexpr double stalledFrameSeconds = 0.25;
+            const double expectedRetainedSeconds = cancelledSchedulerWorld.microStepAccumulatorSeconds + stalledFrameSeconds;
             const double preMultiCancelElapsed = cancelledSchedulerWorld.elapsedSimulationSeconds;
             const std::uint64_t preMultiCancelSteps = cancelledSchedulerWorld.completedSimulationSteps;
-            if (!runDesktopFrameSequence(cancelledSchedulerEngine, cancelledSchedulerWorld, fractionalMultiStepFrameSeconds, true)) {
+            if (!runDesktopFrameSequence(cancelledSchedulerEngine, cancelledSchedulerWorld, stalledFrameSeconds, true)) {
                 cleanSchedulerEngine.shutdown();
                 cancelledSchedulerEngine.shutdown();
                 return false;
@@ -3622,7 +3621,7 @@ bool verifyPathBDepartureLedgerUploadFailureRecovery107(const render::device::Gr
             const bool multiStepSchedulerRolledBack =
                 (cancelledSchedulerWorld.completedSimulationSteps == preMultiCancelSteps) &&
                 (std::abs(cancelledSchedulerWorld.elapsedSimulationSeconds - preMultiCancelElapsed) < 1.0e-12) &&
-                (std::abs(cancelledSchedulerWorld.microStepAccumulatorSeconds - preMultiCancelAccumulator) < 1.0e-12);
+                (std::abs(cancelledSchedulerWorld.microStepAccumulatorSeconds - expectedRetainedSeconds) < 1.0e-12);
             if (!multiStepSchedulerRolledBack) {
                 std::fprintf(
                     stderr,
@@ -3632,16 +3631,16 @@ bool verifyPathBDepartureLedgerUploadFailureRecovery107(const render::device::Gr
                     cancelledSchedulerWorld.elapsedSimulationSeconds,
                     preMultiCancelElapsed,
                     cancelledSchedulerWorld.microStepAccumulatorSeconds,
-                    preMultiCancelAccumulator
+                    expectedRetainedSeconds
                 );
                 cleanSchedulerEngine.shutdown();
                 cancelledSchedulerEngine.shutdown();
                 return false;
             }
 
-            // Retry the exact same fractional multi-step frame cleanly on both engines.
-            if (!runDesktopFrameSequence(cleanSchedulerEngine, cleanSchedulerWorld, fractionalMultiStepFrameSeconds, false) ||
-                !runDesktopFrameSequence(cancelledSchedulerEngine, cancelledSchedulerWorld, fractionalMultiStepFrameSeconds, false)) {
+            // The retry can consume already-recorded time without receiving the interval again.
+            if (!runDesktopFrameSequence(cleanSchedulerEngine, cleanSchedulerWorld, stalledFrameSeconds, false) ||
+                !runDesktopFrameSequence(cancelledSchedulerEngine, cancelledSchedulerWorld, 0.0, false)) {
                 cleanSchedulerEngine.shutdown();
                 cancelledSchedulerEngine.shutdown();
                 return false;

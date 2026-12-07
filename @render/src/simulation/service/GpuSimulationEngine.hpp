@@ -40,9 +40,8 @@ public:
 
     void preparePendingSurfaceTransition(engine::world::SimulationWorldState& worldState);
 
-    // Captures the pre-frame host clock, scheduler, and GPU rollback snapshot before the frame
-    // consumes micro-steps or encodes simulation dispatches onto commandBuffer (#107).
-    void beginFrameSubmission(
+    // Snapshots the frame for rollback and reports whether simulation steps can be recorded.
+    bool beginFrameSubmission(
         SDL_GPUCommandBuffer* commandBuffer,
         engine::world::SimulationWorldState& worldState
     );
@@ -170,8 +169,14 @@ private:
     ReplayFenceTimingObserver replayTimingObserver_{};
 };
 
-// Free-function frame dispatch, submission tracking, and probe harvesting operating directly on
-// GpuSimulationResources + persistence state.
+// Operations on the GPU simulation state at the command-buffer boundary.
+bool beginFrameSubmission(
+    SDL_GPUCommandBuffer* commandBuffer,
+    GpuSimulationResources& resources,
+    SurfaceRegionPersistenceState& persistence,
+    engine::world::SimulationWorldState& worldState
+);
+
 void dispatchFrameSimulation(
     SDL_GPUCommandBuffer* commandBuffer,
     GpuSimulationResources& resources,

@@ -1,7 +1,8 @@
-// Cohesive sub-2-second GPU physics & mathematics contract loop verifying live conservation, AMR coupling, +100y radiative/solar/interior/isostasy evolution, #95 cap/remelt felsic balance, sky fallback, #110 player collision, and #138 East-positive longitude parity (278 lines).
+// Cohesive sub-2-second GPU physics & mathematics contract loop verifying live conservation, AMR coupling, +100y radiative/solar/interior/isostasy evolution, #95 cap/remelt felsic balance, sky fallback, #110 player collision, #138 East-positive longitude parity, and live scheduler accounting (283 lines).
 #include "GeothermalFluxDiagnosticTests.hpp"
 #include "GpuContractTestHelpers.hpp"
 #include "GpuContractTests.hpp"
+#include "LiveSimulationSchedulerTests.hpp"
 #include "LongitudeSignContractTests.hpp"
 #include "TeleportRayReanchorTests.hpp"
 
@@ -23,6 +24,10 @@
 namespace derivean::application::test {
 
 bool verifyFastPhysicsAndMathContracts(const render::device::GraphicsDevice& graphicsDevice) {
+    if (!verifyLiveSimulationScheduler()) {
+        return false;
+    }
+
     using namespace derivean::simulation;
     const auto suiteStartTime = std::chrono::steady_clock::now();
     constexpr double kYearSeconds = 365.25 * 86400.0;

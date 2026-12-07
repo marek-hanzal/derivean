@@ -1,4 +1,4 @@
-// Cohesive world lifecycle, landing transitions, split simulation clock operations, deterministic 1/60 s micro-step accumulator, orbital time-warp queue, relief envelope, and derived horizon crosshair fallback (873 lines).
+// Cohesive world lifecycle, landing transitions, split simulation clock operations, deterministic 1/60 s micro-step accumulator, orbital time-warp queue, relief envelope, and derived horizon crosshair fallback (879 lines).
 #include "world/fn/SimulationWorldFunctions.hpp"
 
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
@@ -428,30 +428,36 @@ double consumeFrameSimulationDeltaSeconds(
     return deltaSeconds;
 }
 
+void accumulateLiveSimulationTime(SimulationWorldState& worldState, double wallDeltaSeconds) noexcept {
+    if (!worldState.isSimulationPaused && std::isfinite(wallDeltaSeconds) && wallDeltaSeconds > 0.0 &&
+        !hasActiveOrbitalTimeWarpWork(worldState)) {
+        worldState.microStepAccumulatorSeconds += wallDeltaSeconds;
+    }
+}
+
 std::uint32_t consumeDeterministicMicroStepCount(
     SimulationWorldState& worldState,
-    double frameDeltaSeconds,
     std::uint32_t maximumStepsPerFrame
 ) noexcept {
+    if (maximumStepsPerFrame == 0U) {
+        return 0U;
+    }
     if (worldState.pendingSingleStepCount > 0U) {
         worldState.pendingSingleStepCount -= 1U;
-        worldState.microStepAccumulatorSeconds = 0.0;
         return 1U;
     }
     if (worldState.isSimulationPaused) {
         return 0U;
     }
-    const double clampedFrame = std::clamp(frameDeltaSeconds, 0.0, 0.1);
-    worldState.microStepAccumulatorSeconds += clampedFrame;
+
+    // Allow roundoff at a quantum boundary while staying below the desktop timer's nanosecond unit.
+    constexpr double quantumBoundaryToleranceSeconds = 1.0e-12;
     std::uint32_t stepCount = 0U;
-    while (worldState.microStepAccumulatorSeconds >= kCanonicalMicroStepSeconds &&
-           stepCount < maximumStepsPerFrame) {
-        worldState.microStepAccumulatorSeconds -= kCanonicalMicroStepSeconds;
+    while (stepCount < maximumStepsPerFrame &&
+           worldState.microStepAccumulatorSeconds + quantumBoundaryToleranceSeconds >= kCanonicalMicroStepSeconds) {
+        worldState.microStepAccumulatorSeconds =
+            std::max(0.0, worldState.microStepAccumulatorSeconds - kCanonicalMicroStepSeconds);
         ++stepCount;
-    }
-    if (stepCount == maximumStepsPerFrame &&
-        worldState.microStepAccumulatorSeconds > kCanonicalMicroStepSeconds) {
-        worldState.microStepAccumulatorSeconds = kCanonicalMicroStepSeconds;
     }
     return stepCount;
 }
