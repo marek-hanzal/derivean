@@ -1,4 +1,4 @@
-// Cohesive RAII facade coordinating GPU planet/surface steps, canonical macro-step jumps, orbital time-warp, 4-slot probe ring, and D3-gated epoch-synced readbacks (728 lines).
+// Cohesive RAII facade coordinating GPU planet/surface steps, canonical macro-step jumps, orbital time-warp, 4-slot probe ring, and D3-gated epoch-synced readbacks (732 lines).
 #include "simulation/service/GpuSimulationEngine.hpp"
 
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
@@ -142,6 +142,94 @@ void applyPendingGpuResetsOnCommandBuffer(
         resetSurfaceRegionPersistence(persistence, worldState, false);
         worldState.requiresGpuSurfaceReset = false;
     }
+}
+
+// Waits (when waitForCompletion is true) or polls either a single ring slot (full-ring recycling in
+// dispatchFrameSimulation) or all 4 probe ring slots (pollCompletedReadbacks). Both call sites share
+// this exact generation-gated publishing rule and shared-fence cleanup so stale pre-reanchor probes
+// can never overwrite a freshly translated collision map (#110 P1).
+bool harvestCompletedProbeSlots(
+    GpuSimulationResources& resources,
+    engine::world::SimulationWorldState& worldState,
+    bool waitForCompletion,
+    std::uint32_t singleSlot = static_cast<std::uint32_t>(GpuSimulationResources::kProbeRingSlotCount)
+) noexcept {
+    if (resources.gpuDevice == nullptr) {
+        return false;
+    }
+
+    const std::uint32_t startSlot =
+        (singleSlot < GpuSimulationResources::kProbeRingSlotCount) ? singleSlot : 0U;
+    const std::uint32_t endSlot =
+        (singleSlot < GpuSimulationResources::kProbeRingSlotCount)
+            ? (singleSlot + 1U)
+            : static_cast<std::uint32_t>(GpuSimulationResources::kProbeRingSlotCount);
+
+    std::uint64_t bestReadySequence = resources.publishedProbeSequence;
+    std::uint32_t bestReadySlot = static_cast<std::uint32_t>(GpuSimulationResources::kProbeRingSlotCount);
+    std::uint64_t maxRetiredSequence = resources.publishedProbeSequence;
+    std::array<bool, GpuSimulationResources::kProbeRingSlotCount> readyMask{};
+
+    for (std::uint32_t slot = startSlot; slot < endSlot; ++slot) {
+        SDL_GPUFence* fence = resources.probeFences[slot];
+        if (fence == nullptr) {
+            continue;
+        }
+        bool ready = false;
+        if (waitForCompletion) {
+            SDL_WaitForGPUFences(resources.gpuDevice, true, &fence, 1U);
+            ready = true;
+        } else {
+            ready = SDL_QueryGPUFence(resources.gpuDevice, fence);
+        }
+        if (ready) {
+            readyMask[slot] = true;
+            maxRetiredSequence = std::max(maxRetiredSequence, resources.probeSequences[slot]);
+            if (resources.probeSlotMeta[slot].anchorGeneration == worldState.surfaceAnchorGeneration &&
+                resources.probeSequences[slot] > bestReadySequence) {
+                bestReadySequence = resources.probeSequences[slot];
+                bestReadySlot = slot;
+            }
+        }
+    }
+
+    bool published = false;
+    if (bestReadySlot < GpuSimulationResources::kProbeRingSlotCount) {
+        if (void* mappedProbe = SDL_MapGPUTransferBuffer(
+                resources.gpuDevice, resources.probeDownloadBuffers[bestReadySlot], false)) {
+            std::memcpy(&resources.latestProbeResult, mappedProbe, engine::gpu::kGpuSurfaceProbeGpuByteSize);
+            SDL_UnmapGPUTransferBuffer(resources.gpuDevice, resources.probeDownloadBuffers[bestReadySlot]);
+            const auto& meta = resources.probeSlotMeta[bestReadySlot];
+            resources.latestProbeResult.hasRayMetadata = true;
+            resources.latestProbeResult.probeAnchorGeneration = meta.anchorGeneration;
+            resources.latestProbeResult.probeRayOriginX = meta.rayOriginMeters.x;
+            resources.latestProbeResult.probeRayOriginY = meta.rayOriginMeters.y;
+            resources.latestProbeResult.probeRayOriginZ = meta.rayOriginMeters.z;
+            resources.latestProbeResult.probeRayDirX = meta.rayDirectionUnit.x;
+            resources.latestProbeResult.probeRayDirY = meta.rayDirectionUnit.y;
+            resources.latestProbeResult.probeRayDirZ = meta.rayDirectionUnit.z;
+            resources.publishedProbeSequence = maxRetiredSequence;
+            worldState.latestSurfaceProbeResult = resources.latestProbeResult;
+            published = true;
+        }
+    } else if (maxRetiredSequence > resources.publishedProbeSequence) {
+        resources.publishedProbeSequence = maxRetiredSequence;
+    }
+
+    for (std::uint32_t slot = startSlot; slot < endSlot; ++slot) {
+        if (!readyMask[slot]) {
+            continue;
+        }
+        SDL_GPUFence* fence = resources.probeFences[slot];
+        resources.probeFences[slot] = nullptr;
+        resources.probeSequences[slot] = 0ULL;
+        if (fence != nullptr &&
+            fence != resources.pendingPlanetReadbackFence &&
+            !isFenceReferencedByProbeRing(resources, fence)) {
+            SDL_ReleaseGPUFence(resources.gpuDevice, fence);
+        }
+    }
+    return published;
 }
 
 } // namespace
@@ -488,33 +576,10 @@ void GpuSimulationEngine::dispatchFrameSimulation(
     dispatchSurfaceRaymarchProbe(commandBuffer, resources_, worldState, cameraRayOriginMeters, cameraRayDirectionUnit);
 
     // Non-dropping 4-slot probe ring: if the next slot is still in flight (>3 frames behind),
-    // wait and harvest it before reusing its transfer buffer so probes NEVER drop at 120 FPS (#110).
+    // wait and retire/publish it via the shared generation-checked helper before reusing its buffer (#110 P1).
     const std::uint32_t probeSlot = resources_.nextProbeBufferIndex;
     if (resources_.probeFences[probeSlot] != nullptr) {
-        SDL_WaitForGPUFences(resources_.gpuDevice, true, &resources_.probeFences[probeSlot], 1U);
-        if (resources_.probeSequences[probeSlot] > resources_.publishedProbeSequence) {
-            if (void* mappedProbe = SDL_MapGPUTransferBuffer(
-                    resources_.gpuDevice, resources_.probeDownloadBuffers[probeSlot], false)) {
-                std::memcpy(&resources_.latestProbeResult, mappedProbe, engine::gpu::kGpuSurfaceProbeGpuByteSize);
-                SDL_UnmapGPUTransferBuffer(resources_.gpuDevice, resources_.probeDownloadBuffers[probeSlot]);
-                const auto& meta = resources_.probeSlotMeta[probeSlot];
-                resources_.latestProbeResult.hasRayMetadata = true;
-                resources_.latestProbeResult.probeAnchorGeneration = meta.anchorGeneration;
-                resources_.latestProbeResult.probeRayOriginX = meta.rayOriginMeters.x;
-                resources_.latestProbeResult.probeRayOriginY = meta.rayOriginMeters.y;
-                resources_.latestProbeResult.probeRayOriginZ = meta.rayOriginMeters.z;
-                resources_.latestProbeResult.probeRayDirX = meta.rayDirectionUnit.x;
-                resources_.latestProbeResult.probeRayDirY = meta.rayDirectionUnit.y;
-                resources_.latestProbeResult.probeRayDirZ = meta.rayDirectionUnit.z;
-                resources_.publishedProbeSequence = resources_.probeSequences[probeSlot];
-                worldState.latestSurfaceProbeResult = resources_.latestProbeResult;
-            }
-        }
-        if (resources_.probeFences[probeSlot] != resources_.pendingPlanetReadbackFence) {
-            SDL_ReleaseGPUFence(resources_.gpuDevice, resources_.probeFences[probeSlot]);
-        }
-        resources_.probeFences[probeSlot] = nullptr;
-        resources_.probeSequences[probeSlot] = 0ULL;
+        harvestCompletedProbeSlots(resources_, worldState, true, probeSlot);
     }
 
     SDL_GPUCopyPass* readbackCopyPass = SDL_BeginGPUCopyPass(commandBuffer);
@@ -602,71 +667,10 @@ void GpuSimulationEngine::pollCompletedReadbacks(engine::world::SimulationWorldS
         return;
     }
 
-    // Harvest every completed slot in the 4-slot probe ring in chronological order and publish
-    // ONLY readbacks belonging to the current surfaceAnchorGeneration so a delayed pre-reanchor
-    // readback can NEVER overwrite a freshly translated collision patch in the new anchor frame (#110 P1).
-    std::uint64_t bestReadySequence = resources_.publishedProbeSequence;
-    std::uint32_t bestReadySlot = static_cast<std::uint32_t>(GpuSimulationResources::kProbeRingSlotCount);
-    std::uint64_t maxRetiredSequence = resources_.publishedProbeSequence;
-    std::array<bool, GpuSimulationResources::kProbeRingSlotCount> readyMask{};
-
-    for (std::uint32_t slot = 0U; slot < GpuSimulationResources::kProbeRingSlotCount; ++slot) {
-        SDL_GPUFence* fence = resources_.probeFences[slot];
-        if (fence == nullptr) {
-            continue;
-        }
-        bool ready = false;
-        if (waitForCompletion) {
-            SDL_WaitForGPUFences(resources_.gpuDevice, true, &fence, 1U);
-            ready = true;
-        } else {
-            ready = SDL_QueryGPUFence(resources_.gpuDevice, fence);
-        }
-        if (ready) {
-            readyMask[slot] = true;
-            maxRetiredSequence = std::max(maxRetiredSequence, resources_.probeSequences[slot]);
-            if (resources_.probeSlotMeta[slot].anchorGeneration == worldState.surfaceAnchorGeneration &&
-                resources_.probeSequences[slot] > bestReadySequence) {
-                bestReadySequence = resources_.probeSequences[slot];
-                bestReadySlot = slot;
-            }
-        }
-    }
-
-    if (bestReadySlot < GpuSimulationResources::kProbeRingSlotCount) {
-        if (void* mappedProbe = SDL_MapGPUTransferBuffer(
-                resources_.gpuDevice, resources_.probeDownloadBuffers[bestReadySlot], false)) {
-            std::memcpy(&resources_.latestProbeResult, mappedProbe, engine::gpu::kGpuSurfaceProbeGpuByteSize);
-            SDL_UnmapGPUTransferBuffer(resources_.gpuDevice, resources_.probeDownloadBuffers[bestReadySlot]);
-            const auto& meta = resources_.probeSlotMeta[bestReadySlot];
-            resources_.latestProbeResult.hasRayMetadata = true;
-            resources_.latestProbeResult.probeAnchorGeneration = meta.anchorGeneration;
-            resources_.latestProbeResult.probeRayOriginX = meta.rayOriginMeters.x;
-            resources_.latestProbeResult.probeRayOriginY = meta.rayOriginMeters.y;
-            resources_.latestProbeResult.probeRayOriginZ = meta.rayOriginMeters.z;
-            resources_.latestProbeResult.probeRayDirX = meta.rayDirectionUnit.x;
-            resources_.latestProbeResult.probeRayDirY = meta.rayDirectionUnit.y;
-            resources_.latestProbeResult.probeRayDirZ = meta.rayDirectionUnit.z;
-            resources_.publishedProbeSequence = maxRetiredSequence;
-            worldState.latestSurfaceProbeResult = resources_.latestProbeResult;
-            if (worldState.pendingCrosshairTeleport) {
-                engine::player::completePendingCrosshairTeleport(worldState);
-            }
-        }
-    } else if (maxRetiredSequence > resources_.publishedProbeSequence) {
-        resources_.publishedProbeSequence = maxRetiredSequence;
-    }
-
-    for (std::uint32_t slot = 0U; slot < GpuSimulationResources::kProbeRingSlotCount; ++slot) {
-        if (!readyMask[slot]) {
-            continue;
-        }
-        SDL_GPUFence* fence = resources_.probeFences[slot];
-        resources_.probeFences[slot] = nullptr;
-        resources_.probeSequences[slot] = 0ULL;
-        if (fence != nullptr && fence != resources_.pendingPlanetReadbackFence) {
-            SDL_ReleaseGPUFence(resources_.gpuDevice, fence);
-        }
+    // Harvest every completed slot in the 4-slot probe ring via the shared generation-checked helper (#110 P1).
+    harvestCompletedProbeSlots(resources_, worldState, waitForCompletion);
+    if (worldState.pendingCrosshairTeleport) {
+        engine::player::completePendingCrosshairTeleport(worldState);
     }
 
     if (resources_.pendingPlanetReadbackFence != nullptr) {
