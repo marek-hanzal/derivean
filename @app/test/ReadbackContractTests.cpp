@@ -1,4 +1,4 @@
-// Cohesive GPU planet readback and reset contract suite: #75 async snapshot survival/reset fencing, #121 zero-step mechanical energy datum parity, #134 atomic GPU reset upload/submission rollback, and #142 atomic async & blocking planet+mantle readback fault injection (1985 lines).
+// Cohesive GPU planet readback and reset contract suite: #75 async snapshot survival/reset fencing, #121 zero-step mechanical energy datum parity, #134 atomic GPU reset upload/submission rollback, and #142 atomic async & blocking planet+mantle readback fault injection (2029 lines).
 #include "GpuContractTestHelpers.hpp"
 #include "GpuContractTests.hpp"
 
@@ -1534,6 +1534,50 @@ bool verifyAtomicAsynchronousPlanetReadback142(const render::device::GraphicsDev
                 areVectorsBitIdentical(resources.planetReadbackScratch, baselinePlanetScratch) ? 1 : 0,
                 areVectorsBitIdentical(resources.planetMantleLayerReadbackScratch, baselineMantleScratch) ? 1 : 0,
                 worldState.latestPlanetDiagnostics.relativeEnergyBudgetDrift
+            );
+            render::simulation::releaseGpuSimulationResources(resources);
+            return false;
+        }
+
+        // Step 3b (#142 review): Verify that submitting a frame with requestPlanetDiagnosticsReadback == true
+        // and trackSubmittedFence(..., true) while a download buffer handle is unavailable does NOT arm a
+        // phantom pendingPlanetReadbackFence with stale generation/clock metadata, retains deferred retry,
+        // and publishes nothing if polled after restoring the buffer handle.
+        if (faultKind == PlanetReadbackMapFaultKind::PlanetCellsDownloadMapFailure) {
+            resources.planetDownloadBuffer = nullptr;
+        } else {
+            resources.planetMantleLayerDownloadBuffer = nullptr;
+        }
+        const bool skippedCopySubmitted = submitPausedFrame(resources, persistence, worldState, true);
+        const bool phantomFenceAvoided =
+            skippedCopySubmitted &&
+            (resources.pendingPlanetReadbackFence == nullptr) &&
+            (resources.pendingPlanetReadbackGeneration == 0ULL) &&
+            resources.deferredPlanetReadbackRequested;
+        resources.planetDownloadBuffer = savedPlanetDownloadBuffer;
+        resources.planetMantleLayerDownloadBuffer = savedMantleDownloadBuffer;
+        SDL_WaitForGPUIdle(graphicsDevice.deviceHandle());
+        render::simulation::harvestCompletedProbeSlots(resources, worldState, true);
+        const bool skippedCopyPollPublished =
+            render::simulation::harvestCompletedPlanetReadback(resources, worldState, true);
+        if (!phantomFenceAvoided ||
+            skippedCopyPollPublished ||
+            (resources.publishedPlanetReadbackGeneration != baselinePublishedGeneration) ||
+            !arePlanetStatesBitIdentical(worldState.currentPlanetState, baselinePlanetState) ||
+            !arePlanetDiagnosticsBitIdentical(worldState.latestPlanetDiagnostics, baselineDiagnostics) ||
+            !areVectorsBitIdentical(resources.planetReadbackScratch, baselinePlanetScratch) ||
+            !areVectorsBitIdentical(resources.planetMantleLayerReadbackScratch, baselineMantleScratch)) {
+            std::fprintf(
+                stderr,
+                "[test-gpu] FAILED (#142 %s skipped-copy phantom fence guard): submitted=%d pendingFence=%p "
+                "deferred=%d pollPublished=%d generation=%llu/%llu\n",
+                planetReadbackMapFaultLabel(faultKind),
+                skippedCopySubmitted ? 1 : 0,
+                static_cast<void*>(resources.pendingPlanetReadbackFence),
+                resources.deferredPlanetReadbackRequested ? 1 : 0,
+                skippedCopyPollPublished ? 1 : 0,
+                static_cast<unsigned long long>(resources.publishedPlanetReadbackGeneration),
+                static_cast<unsigned long long>(baselinePublishedGeneration)
             );
             render::simulation::releaseGpuSimulationResources(resources);
             return false;

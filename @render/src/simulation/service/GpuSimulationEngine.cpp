@@ -1,4 +1,4 @@
-// Cohesive RAII facade coordinating GPU planet/surface steps, atomic reset uploads and rollback, split-clock canonical macro-step jumps and frame-budgeted orbital time-warp, 4-slot probe ring, D3-gated epoch-synced readbacks, and completion-gated fence retirement (1627 lines).
+// Cohesive RAII facade coordinating GPU planet/surface steps, atomic reset uploads and rollback, split-clock canonical macro-step jumps and frame-budgeted orbital time-warp, 4-slot probe ring, D3-gated epoch-synced readbacks, and completion-gated fence retirement (1638 lines).
 #include "simulation/service/GpuSimulationEngine.hpp"
 
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
@@ -1429,44 +1429,54 @@ void dispatchFrameSimulation(
 
     if (shouldDispatchProbe || canCopyPlanetSnapshot) {
         SDL_GPUCopyPass* readbackCopyPass = SDL_BeginGPUCopyPass(commandBuffer);
-        if (shouldDispatchProbe) {
-            SDL_GPUBufferRegion probeSource{
-                resources.probeOutputBuffer,
-                0U,
-                static_cast<std::uint32_t>(engine::gpu::kGpuSurfaceProbeGpuByteSize)
-            };
-            SDL_GPUTransferBufferLocation probeDestination{resources.probeDownloadBuffers[probeSlot], 0U};
-            SDL_DownloadFromGPUBuffer(readbackCopyPass, &probeSource, &probeDestination);
-            resources.probeSlotMeta[probeSlot] = ProbeSlotDispatchMetadata{
-                worldState.surfaceAnchorGeneration,
-                cameraRayOriginMeters,
-                cameraRayDirectionUnit,
-                static_cast<float>(resources.domainShiftRemainderEastMeters[3U]),
-                static_cast<float>(resources.domainShiftRemainderNorthMeters[3U]),
-            };
-            resources.lastDispatchedProbeSlot = probeSlot;
-            resources.lastDispatchedIncludedProbe = true;
-            resources.nextProbeBufferIndex =
-                static_cast<std::uint32_t>((probeSlot + 1U) % GpuSimulationResources::kProbeRingSlotCount);
+        if (readbackCopyPass != nullptr) {
+            if (shouldDispatchProbe) {
+                SDL_GPUBufferRegion probeSource{
+                    resources.probeOutputBuffer,
+                    0U,
+                    static_cast<std::uint32_t>(engine::gpu::kGpuSurfaceProbeGpuByteSize)
+                };
+                SDL_GPUTransferBufferLocation probeDestination{resources.probeDownloadBuffers[probeSlot], 0U};
+                SDL_DownloadFromGPUBuffer(readbackCopyPass, &probeSource, &probeDestination);
+                resources.probeSlotMeta[probeSlot] = ProbeSlotDispatchMetadata{
+                    worldState.surfaceAnchorGeneration,
+                    cameraRayOriginMeters,
+                    cameraRayDirectionUnit,
+                    static_cast<float>(resources.domainShiftRemainderEastMeters[3U]),
+                    static_cast<float>(resources.domainShiftRemainderNorthMeters[3U]),
+                };
+                resources.lastDispatchedProbeSlot = probeSlot;
+                resources.lastDispatchedIncludedProbe = true;
+                resources.nextProbeBufferIndex =
+                    static_cast<std::uint32_t>((probeSlot + 1U) % GpuSimulationResources::kProbeRingSlotCount);
+            }
+            if (canCopyPlanetSnapshot) {
+                const std::uint32_t planetBytes =
+                    resources.planetCellCount * static_cast<std::uint32_t>(sizeof(engine::gpu::GpuPlanetCellState));
+                const std::uint32_t mantleLayerBytes =
+                    resources.planetCellCount *
+                    static_cast<std::uint32_t>(sizeof(engine::gpu::GpuPlanetMantleLayerState));
+                SDL_GPUBufferRegion planetSource{
+                    resources.planetCellStateBuffers[resources.activePlanetBufferIndex], 0U, planetBytes
+                };
+                SDL_GPUTransferBufferLocation planetDestination{resources.planetDownloadBuffer, 0U};
+                SDL_DownloadFromGPUBuffer(readbackCopyPass, &planetSource, &planetDestination);
+                SDL_GPUBufferRegion mantleLayerSource{
+                    resources.planetMantleLayerBuffers[resources.activePlanetBufferIndex], 0U, mantleLayerBytes
+                };
+                SDL_GPUTransferBufferLocation mantleLayerDestination{resources.planetMantleLayerDownloadBuffer, 0U};
+                SDL_DownloadFromGPUBuffer(readbackCopyPass, &mantleLayerSource, &mantleLayerDestination);
+                resources.lastDispatchedIncludedPlanetSnapshot = true;
+                resources.deferredPlanetReadbackRequested = false;
+                resources.lastDispatchedPlanetReadbackClock = resources.gpuPlanetCommittedClock;
+                resources.lastDispatchedPlanetReadbackElapsedSeconds = resources.gpuPlanetCommittedElapsedSeconds;
+                resources.lastDispatchedPlanetReadbackStepCount = resources.gpuPlanetCommittedStepCount;
+                resources.lastDispatchedPlanetReadbackGeneration = resources.nextPlanetReadbackGeneration++;
+            }
+            SDL_EndGPUCopyPass(readbackCopyPass);
+        } else if (canCopyPlanetSnapshot) {
+            resources.deferredPlanetReadbackRequested = true;
         }
-        if (canCopyPlanetSnapshot) {
-            const std::uint32_t planetBytes = resources.planetCellCount * static_cast<std::uint32_t>(sizeof(engine::gpu::GpuPlanetCellState));
-            const std::uint32_t mantleLayerBytes =
-                resources.planetCellCount * static_cast<std::uint32_t>(sizeof(engine::gpu::GpuPlanetMantleLayerState));
-            SDL_GPUBufferRegion planetSource{resources.planetCellStateBuffers[resources.activePlanetBufferIndex], 0U, planetBytes};
-            SDL_GPUTransferBufferLocation planetDestination{resources.planetDownloadBuffer, 0U};
-            SDL_DownloadFromGPUBuffer(readbackCopyPass, &planetSource, &planetDestination);
-            SDL_GPUBufferRegion mantleLayerSource{resources.planetMantleLayerBuffers[resources.activePlanetBufferIndex], 0U, mantleLayerBytes};
-            SDL_GPUTransferBufferLocation mantleLayerDestination{resources.planetMantleLayerDownloadBuffer, 0U};
-            SDL_DownloadFromGPUBuffer(readbackCopyPass, &mantleLayerSource, &mantleLayerDestination);
-            resources.lastDispatchedIncludedPlanetSnapshot = true;
-            resources.deferredPlanetReadbackRequested = false;
-            resources.lastDispatchedPlanetReadbackClock = resources.gpuPlanetCommittedClock;
-            resources.lastDispatchedPlanetReadbackElapsedSeconds = resources.gpuPlanetCommittedElapsedSeconds;
-            resources.lastDispatchedPlanetReadbackStepCount = resources.gpuPlanetCommittedStepCount;
-            resources.lastDispatchedPlanetReadbackGeneration = resources.nextPlanetReadbackGeneration++;
-        }
-        SDL_EndGPUCopyPass(readbackCopyPass);
     }
 }
 
@@ -1552,10 +1562,11 @@ void trackSubmittedFenceInternal(
     }
     resources.lastDispatchedIncludedProbe = false;
 
-    const bool recordedPlanetCopy =
-        resources.lastDispatchedIncludedPlanetSnapshot ||
-        (includedPlanetDiagnosticsCopy && resources.pendingPlanetReadbackFence == nullptr);
-    if (recordedPlanetCopy && resources.pendingPlanetReadbackFence == nullptr) {
+    // Arm pendingPlanetReadbackFence strictly when dispatchFrameSimulation actually encoded both
+    // planet+mantle downloads onto this command buffer; ignore the caller hint so skipped-copy frames
+    // cannot arm a phantom fence with stale generation/clock metadata (#142).
+    (void)includedPlanetDiagnosticsCopy;
+    if (resources.lastDispatchedIncludedPlanetSnapshot && resources.pendingPlanetReadbackFence == nullptr) {
         resources.pendingPlanetReadbackFence = submittedFence;
         resources.pendingPlanetReadbackClock = resources.lastDispatchedPlanetReadbackClock;
         resources.pendingPlanetReadbackElapsedSeconds = resources.lastDispatchedPlanetReadbackElapsedSeconds;
