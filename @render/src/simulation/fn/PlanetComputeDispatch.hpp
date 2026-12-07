@@ -63,25 +63,12 @@ void dispatchPlanetRadiativeCoolingPass(
     double jumpDeltaSeconds
 ) noexcept;
 
-// Atomically projects a complete downloaded GPU planet cell & mantle-layer snapshot pair onto CPU
-// worldState with the exact captured clock and step. Returns false without mutating worldState if
-// either span is incomplete (#142).
+// Publishes a complete planet and mantle snapshot with its captured metadata, or leaves worldState untouched (#142).
 bool applyPlanetSnapshotToWorldState(
-    const GpuSimulationResources& resources,
     engine::world::SimulationWorldState& worldState,
     std::span<const engine::gpu::GpuPlanetCellState> snapshot,
     std::span<const engine::gpu::GpuPlanetMantleLayerState> mantleLayerSnapshot,
-    const derivean::simulation::time::SimulationClock& capturedElapsedClock,
-    std::uint64_t capturedStepCount
-);
-
-bool applyPlanetSnapshotToWorldState(
-    const GpuSimulationResources& resources,
-    engine::world::SimulationWorldState& worldState,
-    std::span<const engine::gpu::GpuPlanetCellState> snapshot,
-    std::span<const engine::gpu::GpuPlanetMantleLayerState> mantleLayerSnapshot,
-    double capturedElapsedTimeSeconds,
-    std::uint64_t capturedStepCount
+    const PlanetReadbackMetadata& metadata
 );
 
 // Polls or waits for an in-flight asynchronous planet+mantle readback and publishes cells, mantle
@@ -99,9 +86,8 @@ void beginPlanetWriteOnCommandBuffer(
     SDL_GPUCommandBuffer* commandBuffer
 ) noexcept;
 
-// Blocking GPU -> CPU download of the active global SCVT planet buffer into worldState.
-// When called while `unsubmittedCommandBuffer` is still open and has recorded planet writes, stamps
-// the pre-record submitted epoch rather than metadata from unsubmitted work (#87).
+// Blocking GPU -> CPU download of the submitted global SCVT planet state into worldState.
+// While `unsubmittedCommandBuffer` holds planet writes, use the protected pre-record slot and epoch (#87).
 bool syncCurrentPlanetStateBlocking(
     GpuSimulationResources& resources,
     engine::world::SimulationWorldState& worldState,

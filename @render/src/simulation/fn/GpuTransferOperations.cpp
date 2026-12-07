@@ -1,4 +1,4 @@
-// Cohesive SDL_GPU buffer/transfer lifecycle, atomic single-pass joint reset uploads, atomic dual-buffer planet+mantle readback mapping, and surface/ledger/interior transfer helpers (767 lines).
+// Cohesive SDL_GPU buffer/transfer lifecycle, atomic single-pass joint reset uploads, atomic dual-buffer planet+mantle readback mapping, and surface/ledger/interior transfer helpers (769 lines).
 #include "simulation/fn/GpuTransferOperations.hpp"
 
 #include <algorithm>
@@ -523,6 +523,7 @@ bool copyDownloadedPlanetStateAndMantle(
 
 bool downloadPlanetStateAndMantleBlocking(
     const GpuSimulationResources& resources,
+    std::uint32_t planetBufferIndex,
     void* destinationPlanetCellData,
     std::uint32_t planetCellByteCount,
     void* destinationMantleLayerData,
@@ -533,8 +534,9 @@ bool downloadPlanetStateAndMantleBlocking(
         destinationMantleLayerData == nullptr ||
         planetCellByteCount == 0U ||
         mantleLayerByteCount == 0U ||
-        resources.planetCellStateBuffers[resources.activePlanetBufferIndex] == nullptr ||
-        resources.planetMantleLayerBuffers[resources.activePlanetBufferIndex] == nullptr ||
+        planetBufferIndex >= GpuSimulationResources::kPlanetBufferSlotCount ||
+        resources.planetCellStateBuffers[planetBufferIndex] == nullptr ||
+        resources.planetMantleLayerBuffers[planetBufferIndex] == nullptr ||
         resources.planetDownloadBuffer == nullptr ||
         resources.planetMantleLayerDownloadBuffer == nullptr) {
         return false;
@@ -549,13 +551,13 @@ bool downloadPlanetStateAndMantleBlocking(
         return false;
     }
     SDL_GPUBufferRegion planetSource{
-        resources.planetCellStateBuffers[resources.activePlanetBufferIndex], 0U, planetCellByteCount
+        resources.planetCellStateBuffers[planetBufferIndex], 0U, planetCellByteCount
     };
     SDL_GPUTransferBufferLocation planetDestination{resources.planetDownloadBuffer, 0U};
     SDL_DownloadFromGPUBuffer(copyPass, &planetSource, &planetDestination);
 
     SDL_GPUBufferRegion mantleSource{
-        resources.planetMantleLayerBuffers[resources.activePlanetBufferIndex], 0U, mantleLayerByteCount
+        resources.planetMantleLayerBuffers[planetBufferIndex], 0U, mantleLayerByteCount
     };
     SDL_GPUTransferBufferLocation mantleDestination{resources.planetMantleLayerDownloadBuffer, 0U};
     SDL_DownloadFromGPUBuffer(copyPass, &mantleSource, &mantleDestination);

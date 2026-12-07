@@ -1,4 +1,4 @@
-// Cohesive RAII facade coordinating GPU planet/surface steps, atomic reset uploads and rollback, split-clock canonical macro-step jumps and frame-budgeted orbital time-warp, 4-slot probe ring, D3-gated epoch-synced readbacks, and completion-gated fence retirement (1687 lines).
+// Cohesive RAII facade coordinating GPU planet/surface steps, atomic reset uploads and rollback, split-clock canonical macro-step jumps and frame-budgeted orbital time-warp, 4-slot probe ring, D3-gated epoch-synced readbacks, and completion-gated fence retirement (1691 lines).
 #include "simulation/service/GpuSimulationEngine.hpp"
 
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
@@ -405,7 +405,7 @@ bool applyPendingGpuResetsOnCommandBuffer(
                 SDL_ReleaseGPUFence(resources.gpuDevice, resources.pendingPlanetReadbackFence);
             }
             resources.pendingPlanetReadbackFence = nullptr;
-            resources.pendingPlanetReadbackGeneration = 0ULL;
+            resources.pendingPlanetReadback = {};
         }
 
         FrameSubmissionRollbackSnapshot savedFrameSnapshot = persistence.pendingFrameSubmissionSnapshot;
@@ -426,6 +426,7 @@ bool applyPendingGpuResetsOnCommandBuffer(
         resources.gpuPlanetCommittedClock = initialResetClock;
         resources.gpuPlanetCommittedElapsedSeconds = derivean::simulation::time::toTotalSeconds(initialResetClock);
         resources.gpuPlanetCommittedStepCount = worldState.initialPlanetState.completedStepCount;
+        resources.planetContinuumStepDurationSeconds = 0.0;
         // Guarantee planet reset and any subsequent surface reset consume the exact same initial epoch (#75).
         worldState.currentPlanetState = worldState.initialPlanetState;
         worldState.currentPlanetState.elapsedSimulationClock = initialResetClock;
@@ -618,7 +619,7 @@ void capturePendingFrameSubmissionSnapshot(
     snapshot.gpuPlanetCommittedElapsedSeconds =
         derivean::simulation::time::toTotalSeconds(resolvedGpuCommittedClock);
     snapshot.gpuPlanetCommittedStepCount = resources.gpuPlanetCommittedStepCount;
-    snapshot.lastPlanetStepDeltaSeconds = resources.lastPlanetStepDeltaSeconds;
+    snapshot.planetContinuumStepDurationSeconds = resources.planetContinuumStepDurationSeconds;
     snapshot.deferredPlanetReadbackRequested = resources.deferredPlanetReadbackRequested;
     snapshot.publishedPlanetReadbackGeneration = resources.publishedPlanetReadbackGeneration;
     snapshot.nextPlanetReadbackGeneration = resources.nextPlanetReadbackGeneration;
@@ -732,7 +733,8 @@ void rollbackPendingFrameSubmission(
     resources.preRecordPlanetClock = snapshot.gpuPlanetCommittedClock;
     resources.preRecordPlanetElapsedSeconds = snapshot.gpuPlanetCommittedElapsedSeconds;
     resources.preRecordPlanetStepCount = snapshot.gpuPlanetCommittedStepCount;
-    resources.lastPlanetStepDeltaSeconds = snapshot.lastPlanetStepDeltaSeconds;
+    resources.planetContinuumStepDurationSeconds = snapshot.planetContinuumStepDurationSeconds;
+    resources.preRecordPlanetContinuumStepDurationSeconds = snapshot.planetContinuumStepDurationSeconds;
     resources.deferredPlanetReadbackRequested = snapshot.deferredPlanetReadbackRequested;
     if (snapshot.recordedPlanetReset &&
         resources.publishedPlanetReadbackGeneration == snapshot.planetResetPublishedGeneration) {
@@ -963,9 +965,11 @@ bool GpuSimulationEngine::initialize(
     resources_.preRecordPlanetClock = initialWorldClock;
     resources_.preRecordPlanetElapsedSeconds = initialWorldElapsedSeconds;
     resources_.preRecordPlanetStepCount = worldState.completedSimulationSteps;
+    resources_.preRecordPlanetContinuumStepDurationSeconds = 0.0;
     resources_.gpuPlanetCommittedClock = initialWorldClock;
     resources_.gpuPlanetCommittedElapsedSeconds = initialWorldElapsedSeconds;
     resources_.gpuPlanetCommittedStepCount = worldState.completedSimulationSteps;
+    resources_.planetContinuumStepDurationSeconds = 0.0;
     if (!publishAuthoritativeGpuOriginFootProbe(resources_, worldState, false)) {
         shutdown();
         return false;
@@ -1152,6 +1156,7 @@ bool GpuSimulationEngine::downloadActivePlanetAndMantleStates(
         resources_.planetCellCount * static_cast<std::uint32_t>(sizeof(engine::gpu::GpuPlanetMantleLayerState));
     return simulation::downloadPlanetStateAndMantleBlocking(
         resources_,
+        resources_.activePlanetBufferIndex,
         outputPlanetCellStates.data(),
         planetStateByteCount,
         outputPlanetMantleLayerStates.data(),
@@ -1517,10 +1522,12 @@ void dispatchFrameSimulation(
                 SDL_DownloadFromGPUBuffer(readbackCopyPass, &mantleLayerSource, &mantleLayerDestination);
                 resources.lastDispatchedIncludedPlanetSnapshot = true;
                 resources.deferredPlanetReadbackRequested = false;
-                resources.lastDispatchedPlanetReadbackClock = resources.gpuPlanetCommittedClock;
-                resources.lastDispatchedPlanetReadbackElapsedSeconds = resources.gpuPlanetCommittedElapsedSeconds;
-                resources.lastDispatchedPlanetReadbackStepCount = resources.gpuPlanetCommittedStepCount;
-                resources.lastDispatchedPlanetReadbackGeneration = resources.nextPlanetReadbackGeneration++;
+                resources.recordedPlanetReadback = {
+                    resources.gpuPlanetCommittedClock,
+                    resources.gpuPlanetCommittedStepCount,
+                    resources.planetContinuumStepDurationSeconds,
+                    resources.nextPlanetReadbackGeneration++,
+                };
             }
             SDL_EndGPUCopyPass(readbackCopyPass);
         } else if (canCopyPlanetSnapshot) {
@@ -1617,10 +1624,7 @@ void trackSubmittedFenceInternal(
     (void)includedPlanetDiagnosticsCopy;
     if (resources.lastDispatchedIncludedPlanetSnapshot && resources.pendingPlanetReadbackFence == nullptr) {
         resources.pendingPlanetReadbackFence = submittedFence;
-        resources.pendingPlanetReadbackClock = resources.lastDispatchedPlanetReadbackClock;
-        resources.pendingPlanetReadbackElapsedSeconds = resources.lastDispatchedPlanetReadbackElapsedSeconds;
-        resources.pendingPlanetReadbackStepCount = resources.lastDispatchedPlanetReadbackStepCount;
-        resources.pendingPlanetReadbackGeneration = resources.lastDispatchedPlanetReadbackGeneration;
+        resources.pendingPlanetReadback = resources.recordedPlanetReadback;
         fenceOwned = true;
     }
     resources.lastDispatchedIncludedPlanetSnapshot = false;
