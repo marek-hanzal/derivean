@@ -19,6 +19,13 @@ struct PlanetDiagnostics {
     double instantaneousAbsorbedSolarPowerWatts = 0.0;
     double relativeThermalEnergyDrift = 0.0;
     double relativeEnergyBudgetDrift = 0.0;
+    // Available mechanical energy [J] relative to the resting flat free-surface datum
+    // z_ref = PlanetConfiguration::referenceFluidDepthMeters (Lorenz 1955; Ringler et al. 2010):
+    //   E_mech = sum_i [ 0.5 * rho * A_i * h_i * |u_i|^2
+    //                  + 0.5 * rho * g * A_i * ((b_i + h_i) - z_ref)^2 ]
+    // Computed by the single shared contract computeCellMechanicalEnergy() across both CPU
+    // initialization (computePlanetDiagnostics) and GPU readback (computeGpuPlanetDiagnostics).
+    // Vanishes identically (0 J) for a flat resting fluid surface (b + h = z_ref, u = 0).
     double totalMechanicalEnergyJoules = 0.0;
 
     double minimumDepthMeters = 0.0;

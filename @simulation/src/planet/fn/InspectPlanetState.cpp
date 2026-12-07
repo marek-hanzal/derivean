@@ -1,4 +1,4 @@
-// Cohesive global SCVT planet diagnostics reduction (including Slice 4.3 3-layer metrics), single-cell inspector, and continuous Delaunay sampler (447 lines).
+// Cohesive global SCVT planet diagnostics reduction (including Slice 4.3 3-layer metrics), single-cell inspector, and continuous Delaunay sampler (472 lines).
 #include "planet/fn/InspectPlanetState.hpp"
 
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
@@ -82,13 +82,23 @@ PlanetDiagnostics computePlanetDiagnostics(
         const double flowSpeedSquared = velocityX * velocityX + velocityY * velocityY + velocityZ * velocityZ;
         const double flowSpeed = std::sqrt(flowSpeedSquared);
 
-        const double surfaceAnomaly = (bedrock + depth) - referenceDepth;
+        const CellMechanicalEnergy cellMechanicalEnergy = computeCellMechanicalEnergy(
+            cellArea,
+            referenceDensity,
+            gravity,
+            referenceDepth,
+            depth,
+            bedrock,
+            state.momentumComponentX[cellIndex],
+            state.momentumComponentY[cellIndex],
+            state.momentumComponentZ[cellIndex]
+        );
         totalVolumeCubicMeters += cellArea * depth;
         totalDepthEnthalpyVolume += cellArea * state.depthTemperatureProduct[cellIndex];
         totalDepthTemperatureVolume += cellArea * depth * temperature;
         totalDepthSolidFractionVolume += cellArea * depth * cellSolidFraction;
-        totalPotentialEnergyJoules += 0.5 * referenceDensity * gravity * cellArea * surfaceAnomaly * surfaceAnomaly;
-        totalKineticEnergyJoules += 0.5 * referenceDensity * cellArea * depth * flowSpeedSquared;
+        totalPotentialEnergyJoules += cellMechanicalEnergy.availablePotentialEnergyJoules;
+        totalKineticEnergyJoules += cellMechanicalEnergy.kineticEnergyJoules;
 
         const double cellUpperMantleDeltaKelvin =
             (cellIndex < state.mantleTemperatureDeltaKelvin.size()) ? state.mantleTemperatureDeltaKelvin[cellIndex] : 0.0;

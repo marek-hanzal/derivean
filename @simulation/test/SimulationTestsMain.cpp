@@ -1,4 +1,4 @@
-// Cohesive pure-CPU simulation unit tests: SCVT sphere geometry & memoization, MaterialCatalog, Blackbody radiation, InteriorProperties, PhaseEquilibrium, Pass DAG, PlanetaryAstronomy, and InitializePlanetState (305 lines).
+// Cohesive pure-CPU simulation unit tests: SCVT sphere geometry & memoization, MaterialCatalog, Blackbody radiation, InteriorProperties, PhaseEquilibrium, Pass DAG, PlanetaryAstronomy, and InitializePlanetState (353 lines).
 #include "PhaseEquilibriumAndDagTests.hpp"
 #include "interior/fn/InteriorProperties.hpp"
 #include "material/constant/ThermodynamicConstants.hpp"
@@ -284,6 +284,54 @@ void testInteriorPropertiesAndInitialPlanetState() {
             std::abs(diagnostics.relativeMassDrift) < 1.0e-14 &&
             std::abs(diagnostics.relativeEnergyBudgetDrift) < 1.0e-14,
         "initializePlanetState is bit-deterministic, conserves initial mean T_m0, and starts with zero mass/energy drift"
+    );
+
+    // Issue #121: mechanical energy contract (KE + APE relative to resting free-surface datum z_ref).
+    planet::PlanetConfiguration flatConfig = configuration;
+    flatConfig.initialWaveAmplitudeMeters = 0.0;
+    flatConfig.initialTemperatureAnomalyKelvin = 0.0;
+    planet::PlanetState flatState = planet::initializePlanetState(grid, flatConfig);
+    const planet::PlanetDiagnostics flatDiag = planet::computePlanetDiagnostics(grid, flatConfig, flatState);
+
+    planet::PlanetState lakeAtRestState = flatState;
+    for (std::uint32_t i = 0U; i < grid.totalCellCount; ++i) {
+        const double bedrockMeters = ((i % 2U) == 0U) ? 125.0 : -187.5;
+        lakeAtRestState.bedrockElevationMeters[i] = bedrockMeters;
+        lakeAtRestState.fluidDepthMeters[i] = flatConfig.referenceFluidDepthMeters - bedrockMeters;
+    }
+    const planet::PlanetDiagnostics lakeAtRestDiag =
+        planet::computePlanetDiagnostics(grid, flatConfig, lakeAtRestState);
+
+    const double rho = material::getMaterialProperties(flatState.primaryFluidMaterial)
+                           .referenceDensityKilogramsPerCubicMeter;
+    const double g = flatConfig.surfaceGravityMetersPerSecondSquared;
+    const double cellArea = 1.0e10;
+    const double cellDepth = 1800.0;
+    const double cellBedrock = 250.0;
+    const double vx = 3.0;
+    const double vy = -4.0;
+    const planet::CellMechanicalEnergy cellEnergy = planet::computeCellMechanicalEnergy(
+        cellArea,
+        rho,
+        g,
+        flatConfig.referenceFluidDepthMeters,
+        cellDepth,
+        cellBedrock,
+        cellDepth * vx,
+        cellDepth * vy,
+        0.0
+    );
+    const double expectedKe = 0.5 * rho * cellArea * cellDepth * (vx * vx + vy * vy);
+    const double expectedAnomaly = (cellBedrock + cellDepth) - flatConfig.referenceFluidDepthMeters;
+    const double expectedApe = 0.5 * rho * g * cellArea * expectedAnomaly * expectedAnomaly;
+    const bool cellFormulaExact =
+        std::abs(cellEnergy.kineticEnergyJoules - expectedKe) / expectedKe < 1.0e-14 &&
+        std::abs(cellEnergy.availablePotentialEnergyJoules - expectedApe) / expectedApe < 1.0e-14;
+    requireCondition(
+        flatDiag.totalMechanicalEnergyJoules == 0.0 &&
+            lakeAtRestDiag.totalMechanicalEnergyJoules == 0.0 &&
+            cellFormulaExact,
+        "Mechanical energy (KE + APE ref z_ref) vanishes for flat & lake-at-rest oceans and matches analytical formula"
     );
 }
 

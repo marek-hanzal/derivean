@@ -1,7 +1,10 @@
+// Cohesive GPU planet readback contract suite: #75 async snapshot survival/reset fencing and #121 zero-step mechanical energy datum parity (470 lines).
 #include "GpuContractTestHelpers.hpp"
 #include "GpuContractTests.hpp"
 
 #include "math/fn/Vector3DoubleOperations.hpp"
+#include "planet/fn/InitializePlanetState.hpp"
+#include "planet/fn/InspectPlanetState.hpp"
 
 #include <cmath>
 #include <cstdio>
@@ -9,7 +12,240 @@
 
 namespace derivean::application::test {
 
+namespace {
+
+bool verifyMechanicalEnergyReadbackContract121(const render::device::GraphicsDevice& graphicsDevice) {
+    // Case A: Flat resting ocean (no wave, no thermal anomaly, zero steps) -> 0 J before and after GPU readback.
+    {
+        engine::world::SimulationWorldState flatWorld = engine::world::createInitialSimulationWorld(42ULL);
+        flatWorld.planetConfiguration.initialWaveAmplitudeMeters = 0.0;
+        flatWorld.planetConfiguration.initialTemperatureAnomalyKelvin = 0.0;
+        flatWorld.initialPlanetState = simulation::planet::initializePlanetState(
+            flatWorld.planetGrid,
+            flatWorld.planetConfiguration
+        );
+        flatWorld.currentPlanetState = flatWorld.initialPlanetState;
+        flatWorld.latestPlanetDiagnostics = simulation::planet::computePlanetDiagnostics(
+            flatWorld.planetGrid,
+            flatWorld.planetConfiguration,
+            flatWorld.initialPlanetState
+        );
+        const auto beforeDiag = flatWorld.latestPlanetDiagnostics;
+
+        render::simulation::GpuSimulationEngine flatEngine;
+        if (!flatEngine.initialize(graphicsDevice, flatWorld)) {
+            return false;
+        }
+        const bool firstSynced = flatEngine.syncCurrentPlanetStateBlocking(flatWorld);
+        const auto afterDiag = flatWorld.latestPlanetDiagnostics;
+        const std::vector<double> depthAfterFirstSync = flatWorld.currentPlanetState.fluidDepthMeters;
+        const std::vector<double> bedrockAfterFirstSync = flatWorld.currentPlanetState.bedrockElevationMeters;
+        const std::vector<double> momentumXAfterFirstSync = flatWorld.currentPlanetState.momentumComponentX;
+
+        // Second readback without stepping must leave state and diagnostics bit-identical (readback is read-only).
+        const bool secondSynced = firstSynced && flatEngine.syncCurrentPlanetStateBlocking(flatWorld);
+        const auto afterSecondDiag = flatWorld.latestPlanetDiagnostics;
+        flatEngine.shutdown();
+
+        const bool readbackPreservedState =
+            secondSynced &&
+            afterSecondDiag.totalMechanicalEnergyJoules == afterDiag.totalMechanicalEnergyJoules &&
+            flatWorld.currentPlanetState.fluidDepthMeters == depthAfterFirstSync &&
+            flatWorld.currentPlanetState.bedrockElevationMeters == bedrockAfterFirstSync &&
+            flatWorld.currentPlanetState.momentumComponentX == momentumXAfterFirstSync;
+        const bool flatOceanMatches =
+            firstSynced &&
+            beforeDiag.completedStepCount == 0ULL &&
+            afterDiag.completedStepCount == 0ULL &&
+            beforeDiag.elapsedTimeSeconds == 0.0 &&
+            afterDiag.elapsedTimeSeconds == 0.0 &&
+            beforeDiag.totalMechanicalEnergyJoules == 0.0 &&
+            afterDiag.totalMechanicalEnergyJoules == 0.0 &&
+            afterDiag.maximumFlowSpeedMetersPerSecond == 0.0 &&
+            std::abs(afterDiag.meanDepthMeters - beforeDiag.meanDepthMeters) <= 1.0e-6 &&
+            readbackPreservedState;
+        if (!flatOceanMatches) {
+            std::fprintf(
+                stderr,
+                "[test-gpu] FAILED (#121 Case A flat ocean): before=%.6e J, after=%.6e J, second=%.6e J, maxFlow=%.4e, meanDepth=%.4f vs %.4f\n",
+                beforeDiag.totalMechanicalEnergyJoules,
+                afterDiag.totalMechanicalEnergyJoules,
+                afterSecondDiag.totalMechanicalEnergyJoules,
+                afterDiag.maximumFlowSpeedMetersPerSecond,
+                afterDiag.meanDepthMeters,
+                beforeDiag.meanDepthMeters
+            );
+            return false;
+        }
+        std::printf(
+            "[test-gpu] #121 Case A (flat resting ocean, 0 steps): before=%.6e J, after=%.6e J\n",
+            beforeDiag.totalMechanicalEnergyJoules,
+            afterDiag.totalMechanicalEnergyJoules
+        );
+    }
+
+    // Case B: Lake-at-rest over uneven bedrock (b + h == referenceDepth, u == 0, zero steps) -> 0 J before & after.
+    {
+        engine::world::SimulationWorldState lakeWorld = engine::world::createInitialSimulationWorld(42ULL);
+        lakeWorld.planetConfiguration.initialWaveAmplitudeMeters = 0.0;
+        lakeWorld.planetConfiguration.initialTemperatureAnomalyKelvin = 0.0;
+        lakeWorld.initialPlanetState = simulation::planet::initializePlanetState(
+            lakeWorld.planetGrid,
+            lakeWorld.planetConfiguration
+        );
+        const std::uint32_t cellCount = lakeWorld.planetGrid.totalCellCount;
+        for (std::uint32_t i = 0U; i < cellCount; ++i) {
+            // Exact binary fractions keep b + (z_ref - b) == z_ref exact across float32 upload/readback.
+            const double bedrockMeters = ((i % 3U) == 0U) ? 187.5 : (((i % 3U) == 1U) ? -125.0 : 62.5);
+            const double depthMeters = lakeWorld.planetConfiguration.referenceFluidDepthMeters - bedrockMeters;
+            const double specificEnthalpy =
+                lakeWorld.initialPlanetState.depthTemperatureProduct[i] /
+                std::max(lakeWorld.initialPlanetState.fluidDepthMeters[i], 1.0e-6);
+            lakeWorld.initialPlanetState.bedrockElevationMeters[i] = bedrockMeters;
+            lakeWorld.initialPlanetState.fluidDepthMeters[i] = depthMeters;
+            lakeWorld.initialPlanetState.depthTemperatureProduct[i] = depthMeters * specificEnthalpy;
+        }
+        lakeWorld.currentPlanetState = lakeWorld.initialPlanetState;
+        lakeWorld.latestPlanetDiagnostics = simulation::planet::computePlanetDiagnostics(
+            lakeWorld.planetGrid,
+            lakeWorld.planetConfiguration,
+            lakeWorld.initialPlanetState
+        );
+        const auto beforeDiag = lakeWorld.latestPlanetDiagnostics;
+
+        render::simulation::GpuSimulationEngine lakeEngine;
+        if (!lakeEngine.initialize(graphicsDevice, lakeWorld)) {
+            return false;
+        }
+        const bool synced = lakeEngine.syncCurrentPlanetStateBlocking(lakeWorld);
+        const auto afterDiag = lakeWorld.latestPlanetDiagnostics;
+        lakeEngine.shutdown();
+
+        if (!synced ||
+            beforeDiag.totalMechanicalEnergyJoules != 0.0 ||
+            afterDiag.totalMechanicalEnergyJoules != 0.0 ||
+            std::abs(afterDiag.minimumBedrockElevationMeters - (-125.0)) > 1.0e-3 ||
+            std::abs(afterDiag.maximumBedrockElevationMeters - 187.5) > 1.0e-3) {
+            std::fprintf(
+                stderr,
+                "[test-gpu] FAILED (#121 Case B lake-at-rest uneven bedrock): before=%.6e J, after=%.6e J, bedrock=[%.2f, %.2f]\n",
+                beforeDiag.totalMechanicalEnergyJoules,
+                afterDiag.totalMechanicalEnergyJoules,
+                afterDiag.minimumBedrockElevationMeters,
+                afterDiag.maximumBedrockElevationMeters
+            );
+            return false;
+        }
+        std::printf(
+            "[test-gpu] #121 Case B (lake-at-rest uneven bedrock, 0 steps): before=%.6e J, after=%.6e J\n",
+            beforeDiag.totalMechanicalEnergyJoules,
+            afterDiag.totalMechanicalEnergyJoules
+        );
+    }
+
+    // Case C: Non-zero tangent velocity + uneven bedrock + non-zero surface anomaly (zero steps) ->
+    // CPU init and GPU readback mechanical energy match within tight float32 readback tolerance.
+    {
+        engine::world::SimulationWorldState activeWorld = engine::world::createInitialSimulationWorld(42ULL);
+        activeWorld.planetConfiguration.initialWaveAmplitudeMeters = 0.0;
+        activeWorld.planetConfiguration.initialTemperatureAnomalyKelvin = 0.0;
+        activeWorld.initialPlanetState = simulation::planet::initializePlanetState(
+            activeWorld.planetGrid,
+            activeWorld.planetConfiguration
+        );
+        const std::uint32_t cellCount = activeWorld.planetGrid.totalCellCount;
+        const double referenceDepth = activeWorld.planetConfiguration.referenceFluidDepthMeters;
+        for (std::uint32_t i = 0U; i < cellCount; ++i) {
+            const auto& dir = activeWorld.planetGrid.cellDirections[i];
+            const auto& east = activeWorld.planetGrid.cellEastTangents[i];
+            const auto& north = activeWorld.planetGrid.cellNorthTangents[i];
+            const double bedrockMeters = 320.0 * dir.coordinateZ - 180.0 * dir.coordinateX * dir.coordinateY;
+            const double depthMeters = referenceDepth + 45.0 * dir.coordinateX - 0.5 * bedrockMeters;
+            const double eastSpeed = 6.0 * (0.5 + 0.5 * dir.coordinateY);
+            const double northSpeed = -4.0 * dir.coordinateX;
+            const double specificEnthalpy =
+                activeWorld.initialPlanetState.depthTemperatureProduct[i] /
+                std::max(activeWorld.initialPlanetState.fluidDepthMeters[i], 1.0e-6);
+
+            activeWorld.initialPlanetState.bedrockElevationMeters[i] = bedrockMeters;
+            activeWorld.initialPlanetState.fluidDepthMeters[i] = depthMeters;
+            activeWorld.initialPlanetState.depthTemperatureProduct[i] = depthMeters * specificEnthalpy;
+            activeWorld.initialPlanetState.momentumComponentX[i] =
+                depthMeters * (eastSpeed * east.coordinateX + northSpeed * north.coordinateX);
+            activeWorld.initialPlanetState.momentumComponentY[i] =
+                depthMeters * (eastSpeed * east.coordinateY + northSpeed * north.coordinateY);
+            activeWorld.initialPlanetState.momentumComponentZ[i] =
+                depthMeters * (eastSpeed * east.coordinateZ + northSpeed * north.coordinateZ);
+        }
+        activeWorld.currentPlanetState = activeWorld.initialPlanetState;
+        activeWorld.latestPlanetDiagnostics = simulation::planet::computePlanetDiagnostics(
+            activeWorld.planetGrid,
+            activeWorld.planetConfiguration,
+            activeWorld.initialPlanetState
+        );
+        const auto beforeDiag = activeWorld.latestPlanetDiagnostics;
+
+        render::simulation::GpuSimulationEngine activeEngine;
+        if (!activeEngine.initialize(graphicsDevice, activeWorld)) {
+            return false;
+        }
+        const bool firstSynced = activeEngine.syncCurrentPlanetStateBlocking(activeWorld);
+        const auto afterDiag = activeWorld.latestPlanetDiagnostics;
+        const std::vector<double> depthSnapshot = activeWorld.currentPlanetState.fluidDepthMeters;
+        const std::vector<double> bedrockSnapshot = activeWorld.currentPlanetState.bedrockElevationMeters;
+        const std::vector<double> momentumXSnapshot = activeWorld.currentPlanetState.momentumComponentX;
+        const bool secondSynced = firstSynced && activeEngine.syncCurrentPlanetStateBlocking(activeWorld);
+        const auto afterSecondDiag = activeWorld.latestPlanetDiagnostics;
+        activeEngine.shutdown();
+
+        const double relativeEnergyDifference =
+            std::abs(afterDiag.totalMechanicalEnergyJoules - beforeDiag.totalMechanicalEnergyJoules) /
+            std::max(beforeDiag.totalMechanicalEnergyJoules, 1.0);
+        const bool readbackPreservedState =
+            secondSynced &&
+            afterSecondDiag.totalMechanicalEnergyJoules == afterDiag.totalMechanicalEnergyJoules &&
+            activeWorld.currentPlanetState.fluidDepthMeters == depthSnapshot &&
+            activeWorld.currentPlanetState.bedrockElevationMeters == bedrockSnapshot &&
+            activeWorld.currentPlanetState.momentumComponentX == momentumXSnapshot;
+        const bool activeCaseMatches =
+            firstSynced &&
+            beforeDiag.completedStepCount == 0ULL &&
+            afterDiag.completedStepCount == 0ULL &&
+            beforeDiag.totalMechanicalEnergyJoules > 1.0e20 &&
+            relativeEnergyDifference < 1.0e-5 &&
+            std::abs(afterDiag.maximumFlowSpeedMetersPerSecond - beforeDiag.maximumFlowSpeedMetersPerSecond) < 1.0e-4 &&
+            std::abs(afterDiag.minimumBedrockElevationMeters - beforeDiag.minimumBedrockElevationMeters) < 1.0e-3 &&
+            std::abs(afterDiag.maximumBedrockElevationMeters - beforeDiag.maximumBedrockElevationMeters) < 1.0e-3 &&
+            readbackPreservedState;
+        if (!activeCaseMatches) {
+            std::fprintf(
+                stderr,
+                "[test-gpu] FAILED (#121 Case C active flow+bedrock): before=%.6e J, after=%.6e J, relDiff=%.3e, maxFlow=%.4f vs %.4f\n",
+                beforeDiag.totalMechanicalEnergyJoules,
+                afterDiag.totalMechanicalEnergyJoules,
+                relativeEnergyDifference,
+                afterDiag.maximumFlowSpeedMetersPerSecond,
+                beforeDiag.maximumFlowSpeedMetersPerSecond
+            );
+            return false;
+        }
+        std::printf(
+            "[test-gpu] #121 Case C (flow + uneven bedrock, 0 steps): before=%.6e J, after=%.6e J, relDiff=%.3e\n",
+            beforeDiag.totalMechanicalEnergyJoules,
+            afterDiag.totalMechanicalEnergyJoules,
+            relativeEnergyDifference
+        );
+    }
+
+    return true;
+}
+
+} // namespace
+
 bool verifyAsyncPlanetReadbackSurvival(const render::device::GraphicsDevice& graphicsDevice) {
+    if (!verifyMechanicalEnergyReadbackContract121(graphicsDevice)) {
+        return false;
+    }
     engine::world::SimulationWorldState worldState = engine::world::createInitialSimulationWorld(42ULL);
     engine::world::switchActiveViewMode(worldState, engine::camera::ViewMode::SurfaceVoxels);
 

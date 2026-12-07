@@ -32,7 +32,7 @@
         <div class="metric-row"><span class="metric-label">Absorbed Solar Energy</span><span id="global-solar-energy" class="metric-warm">-</span></div>
         <div class="metric-row"><span class="metric-label">Radiative / Solar Power</span><span id="global-radiated-power" class="metric-value">-</span></div>
         <div class="metric-row"><span class="metric-label">Energy Budget Drift</span><span id="global-thermal-drift" class="metric-good">-</span></div>
-        <div class="metric-row"><span class="metric-label">Mechanical Energy</span><span id="global-mechanical" class="metric-value">-</span></div>
+        <div class="metric-row"><span class="metric-label">Mechanical Energy (KE + APE)</span><span id="global-mechanical" class="metric-value">-</span></div>
         <div class="section-divider"></div>
         <div class="metric-row"><span class="metric-label">Sun / Solar Day (Tidal)</span><span id="global-astronomy-spin" class="metric-value">-</span></div>
         <div class="metric-row"><span class="metric-label">Subsolar Lat / Moon Dist</span><span id="global-astronomy-orbit" class="metric-value">-</span></div>

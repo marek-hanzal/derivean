@@ -1,4 +1,4 @@
-// Cohesive headless GPU production diagnostics CLI with CFL-safe live substep decomposition, macro radiative jump dispatch, and post-run stability verification (322 lines).
+// Cohesive headless GPU production diagnostics CLI with CFL-safe live substep decomposition, macro radiative jump dispatch, and post-run stability verification (323 lines).
 #include "device/service/GraphicsDevice.hpp"
 #include "material/fn/MaterialCatalog.hpp"
 #include "planet/fn/InitializePlanetState.hpp"
@@ -267,8 +267,9 @@ int main(int argumentCount, char** argumentValues) {
                 finalDiagnostics.maximumCrustFelsicFraction,
                 finalDiagnostics.minimumBedrockElevationMeters,
                 finalDiagnostics.maximumBedrockElevationMeters);
-    std::printf("Mechanical Energy:    E = %.6e J\n",
-                finalDiagnostics.totalMechanicalEnergyJoules);
+    std::printf("Mechanical Energy:    E = %.6e J (KE + APE, ref z = %.1f m)\n",
+                finalDiagnostics.totalMechanicalEnergyJoules,
+                worldState.planetConfiguration.referenceFluidDepthMeters);
     std::printf("Depth [m]:            min = %.3f | mean = %.3f | max = %.3f\n",
                 finalDiagnostics.minimumDepthMeters,
                 finalDiagnostics.meanDepthMeters,

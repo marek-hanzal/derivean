@@ -1,9 +1,10 @@
-// Cohesive parallel E-core GPU planet snapshot conservation, deep interior & Slice 4.3 3-layer diagnostics reduction (341 lines).
+// Cohesive parallel E-core GPU planet snapshot conservation, deep interior & Slice 4.3 3-layer diagnostics reduction (367 lines).
 #include "simulation/fn/ComputeGpuPlanetDiagnostics.hpp"
 
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
 #include "interior/fn/InteriorProperties.hpp"
 #include "material/fn/MaterialCatalog.hpp"
+#include "planet/fn/InspectPlanetState.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -88,6 +89,7 @@ derivean::simulation::planet::PlanetDiagnostics computeGpuPlanetDiagnostics(
     const double density = materialProperties.referenceDensityKilogramsPerCubicMeter;
     const double specificHeat = materialProperties.specificHeatCapacityJoulesPerKilogramKelvin;
     const double gravity = planetConfiguration.surfaceGravityMetersPerSecondSquared;
+    const double referenceDepth = planetConfiguration.referenceFluidDepthMeters;
     const std::uint32_t workerCount =
         (efficiencyThreadPool != nullptr) ? std::max(1U, efficiencyThreadPool->workerCount()) : 1U;
     std::vector<ReductionChunk> chunks(workerCount);
@@ -97,7 +99,9 @@ derivean::simulation::planet::PlanetDiagnostics computeGpuPlanetDiagnostics(
         for (std::size_t cellIndex = beginIndex; cellIndex < endIndex; ++cellIndex) {
             const engine::gpu::GpuPlanetCellState& state = gpuCellStates[cellIndex];
             const double area = planetGrid.cellAreasSquareMeters[cellIndex];
-            const double depth = std::max(static_cast<double>(state.fluidDepthMeters), 1.0e-3);
+            const double rawDepth = static_cast<double>(state.fluidDepthMeters);
+            const double depth = std::max(rawDepth, 1.0e-3);
+            const double cellBedrock = static_cast<double>(state.bedrockElevationMeters);
             const double temperature = static_cast<double>(state.temperatureKelvin);
             const double momentumX = static_cast<double>(state.momentumComponentX);
             const double momentumY = static_cast<double>(state.momentumComponentY);
@@ -142,15 +146,26 @@ derivean::simulation::planet::PlanetDiagnostics computeGpuPlanetDiagnostics(
             local.maximumCrustThicknessMeters = std::max(local.maximumCrustThicknessMeters, cellCrustMeters);
             local.totalGeothermalPowerWatts +=
                 static_cast<double>(state.basalGeothermalFluxWattsPerSquareMeter) * area;
-            local.totalKineticEnergy += 0.5 * density * (momentumSquared / depth) * area;
-            local.totalPotentialEnergy += 0.5 * density * gravity * depth * depth * area;
+            const derivean::simulation::planet::CellMechanicalEnergy cellMechanicalEnergy =
+                derivean::simulation::planet::computeCellMechanicalEnergy(
+                    area,
+                    density,
+                    gravity,
+                    referenceDepth,
+                    rawDepth,
+                    cellBedrock,
+                    momentumX,
+                    momentumY,
+                    momentumZ
+                );
+            local.totalKineticEnergy += cellMechanicalEnergy.kineticEnergyJoules;
+            local.totalPotentialEnergy += cellMechanicalEnergy.availablePotentialEnergyJoules;
             local.minimumDepthMeters = std::min(local.minimumDepthMeters, depth);
             local.maximumDepthMeters = std::max(local.maximumDepthMeters, depth);
             local.minimumTemperatureKelvin = std::min(local.minimumTemperatureKelvin, temperature);
             local.maximumTemperatureKelvin = std::max(local.maximumTemperatureKelvin, temperature);
             local.maximumFlowSpeedMetersPerSecond = std::max(local.maximumFlowSpeedMetersPerSecond, flowSpeed);
             local.maximumWaveSpeedMetersPerSecond = std::max(local.maximumWaveSpeedMetersPerSecond, waveSpeed);
-            const double cellBedrock = static_cast<double>(state.bedrockElevationMeters);
             local.minimumBedrockMeters = std::min(local.minimumBedrockMeters, cellBedrock);
             local.maximumBedrockMeters = std::max(local.maximumBedrockMeters, cellBedrock);
             if (cellIndex < gpuMantleLayerStates.size()) {
