@@ -26,6 +26,8 @@ struct PlanetState {
     double lastInstantaneousRadiogenicPowerWatts = 0.0;
     double lastInstantaneousGeothermalPowerWatts = 0.0;
     double lastCourantFriedrichsLewyNumber = 0.0;
+    // Authoritative global mean surface atmospheric pressure [Pa] (0 Pa airless vacuum on Hadean worlds until Slice 6 #103).
+    double surfaceAtmosphericPressurePascals = 0.0;
 
     std::vector<double> fluidDepthMeters;
     std::vector<double> bedrockElevationMeters;

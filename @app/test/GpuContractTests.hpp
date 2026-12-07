@@ -101,6 +101,12 @@ bool verifySurfaceLightingAndCastShadows(
     const render::device::GraphicsDevice& graphicsDevice
 );
 
+// Verifies #126: physical 1 AU Sun disc with Eddington limb darkening, terrain/globe Reversed-Z occlusion,
+// optical-depth-gated Rayleigh/Mie sky dome (vacuum 0 Pa vs 1-bar blue sky), and sidereal starfield rotation.
+bool verifySkyDomeAndPhysicalSun126(
+    const render::device::GraphicsDevice& graphicsDevice
+);
+
 // Sub-5-second core GPU physics & mathematics loop (conservation, AMR coupling, radiative/solar/phase,
 // +100y emergent interior/isostasy, #95 cap/remelt felsic balance, sky fallback & #110 player collision).
 bool verifyFastPhysicsAndMathContracts(

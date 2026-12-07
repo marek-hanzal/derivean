@@ -1,4 +1,4 @@
-// Cohesive GPU-driven SCVT globe (N=2 3D sphere + 3-strip 2:1 flat map), 4-cascade curved-horizon CSM shadow pass, adaptive N=48 near-collar + 3-tier watertight 1:1 Delaunay surface-to-space horizon sphere, live seam patch, and indirect frustum-culled surface renderer (933 lines).
+// Cohesive GPU-driven SCVT globe (N=2 3D sphere + 3-strip 2:1 flat map), 4-cascade curved-horizon CSM shadow pass, adaptive N=48 near-collar + 3-tier watertight 1:1 Delaunay surface-to-space horizon sphere, live seam patch, indirect frustum-culled surface renderer, and physical Sun/sky/starfield pass (1001 lines).
 #include "world/service/WorldRenderer.hpp"
 
 #include "globe/fn/RaycastPlanetGlobe.hpp"
@@ -10,6 +10,7 @@
 #include "math/fn/Vector3DoubleOperations.hpp"
 #include "sphere/fn/BuildVoronoiSphereGrid.hpp"
 #include "voxel/constant/VoxelConstants.hpp"
+#include "world/fn/BuildSkyDomeUniforms.hpp"
 #include "world/fn/EvaluateSkyLight.hpp"
 #include "world/fn/ShadowCascadeBuilder.hpp"
 #include "world/type/GlobeVertexUniforms.hpp"
@@ -210,6 +211,52 @@ bool WorldRenderer::initialize(const device::GraphicsDevice& graphicsDevice) {
             return pipeline;
         }
     );
+    skyDomePipeline_ = graphicsDevice.acquireCachedGraphicsPipeline(
+        "world/skyDome",
+        colorFormat,
+        [&](SDL_GPUDevice* device) -> SDL_GPUGraphicsPipeline* {
+            SDL_GPUShader* skyVertexShader = graphicsDevice.createEmbeddedShader(device::ShaderLoadSpecification{
+                .resourcePath = "shader/world/SkyDome.vert",
+                .shaderStage = SDL_GPU_SHADERSTAGE_VERTEX,
+                .samplerCount = 0U,
+                .storageBufferCount = 0U,
+                .uniformBufferCount = 1U,
+            });
+            SDL_GPUShader* skyFragmentShader = graphicsDevice.createEmbeddedShader(device::ShaderLoadSpecification{
+                .resourcePath = "shader/world/SkyDome.frag",
+                .shaderStage = SDL_GPU_SHADERSTAGE_FRAGMENT,
+                .samplerCount = 0U,
+                .storageBufferCount = 0U,
+                .uniformBufferCount = 1U,
+            });
+            SDL_GPUGraphicsPipeline* pipeline = nullptr;
+            if (skyVertexShader != nullptr && skyFragmentShader != nullptr) {
+                SDL_GPUColorTargetDescription colorTargetDescription{};
+                colorTargetDescription.format = colorFormat;
+
+                SDL_GPUGraphicsPipelineCreateInfo skyPipelineInfo{};
+                skyPipelineInfo.vertex_shader = skyVertexShader;
+                skyPipelineInfo.fragment_shader = skyFragmentShader;
+                skyPipelineInfo.vertex_input_state.num_vertex_buffers = 0U;
+                skyPipelineInfo.vertex_input_state.num_vertex_attributes = 0U;
+                skyPipelineInfo.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
+                skyPipelineInfo.rasterizer_state.fill_mode = SDL_GPU_FILLMODE_FILL;
+                skyPipelineInfo.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
+                skyPipelineInfo.rasterizer_state.front_face = SDL_GPU_FRONTFACE_COUNTER_CLOCKWISE;
+                skyPipelineInfo.depth_stencil_state.compare_op = SDL_GPU_COMPAREOP_GREATER_OR_EQUAL; // Reversed-Z far z = 0.0
+                skyPipelineInfo.depth_stencil_state.enable_depth_test = true;
+                skyPipelineInfo.depth_stencil_state.enable_depth_write = false;
+                skyPipelineInfo.target_info.color_target_descriptions = &colorTargetDescription;
+                skyPipelineInfo.target_info.num_color_targets = 1U;
+                skyPipelineInfo.target_info.has_depth_stencil_target = true;
+                skyPipelineInfo.target_info.depth_stencil_format = SDL_GPU_TEXTUREFORMAT_D32_FLOAT;
+                pipeline = SDL_CreateGPUGraphicsPipeline(device, &skyPipelineInfo);
+            }
+            if (skyVertexShader != nullptr) SDL_ReleaseGPUShader(device, skyVertexShader);
+            if (skyFragmentShader != nullptr) SDL_ReleaseGPUShader(device, skyFragmentShader);
+            return pipeline;
+        }
+    );
 
     SDL_GPUTextureCreateInfo shadowTexInfo{};
     shadowTexInfo.type = SDL_GPU_TEXTURETYPE_2D;
@@ -281,7 +328,7 @@ bool WorldRenderer::initialize(const device::GraphicsDevice& graphicsDevice) {
     horizonSeamPatchUploadBuffer_ = SDL_CreateGPUTransferBuffer(gpuDevice_, &seamPatchTransferInfo);
 
     if (orbitalGlobePipeline_ == nullptr || surfaceColumnsPipeline_ == nullptr ||
-        surfaceShadowPipeline_ == nullptr || !allShadowMapsCreated ||
+        surfaceShadowPipeline_ == nullptr || skyDomePipeline_ == nullptr || !allShadowMapsCreated ||
         shadowNearestClampSampler_ == nullptr ||
         surfaceEmitQuadsPipeline_ == nullptr || visibleQuadsBuffer_ == nullptr ||
         indirectDrawCommandBuffer_ == nullptr || indirectResetTransferBuffer_ == nullptr ||
@@ -301,6 +348,7 @@ void WorldRenderer::shutdown() noexcept {
     orbitalGlobePipeline_ = nullptr;
     surfaceColumnsPipeline_ = nullptr;
     surfaceShadowPipeline_ = nullptr;
+    skyDomePipeline_ = nullptr;
     for (SDL_GPUTexture*& shadowTex : shadowMapTextures_) {
         if (shadowTex != nullptr) {
             SDL_ReleaseGPUTexture(gpuDevice_, shadowTex);
@@ -925,6 +973,26 @@ void WorldRenderer::drawWorld(
                 SDL_DrawGPUPrimitives(renderPass, horizonGlobeVertexCount_ * subdivMultiplier, 1U, 0U, 0U);
             }
         }
+    }
+
+    // Draw full-screen Reversed-Z far-plane sky dome (z = 0.0, depth test >=, depth write off) strictly behind
+    // uncovered sky pixels. Skip in 2:1 Flat Map mode to preserve a clean cartographic backdrop without 3D sun overlay.
+    const bool shouldDrawSkyDome =
+        (skyDomePipeline_ != nullptr) &&
+        !(isOrbitalGlobe && worldState.cameraState.orbitalFlatMapEnabled);
+    if (shouldDrawSkyDome) {
+        const SkyDomeUniforms skyDomeUniforms = buildSkyDomeUniforms(
+            worldState,
+            viewProjectionMatrix,
+            cameraPositionMeters,
+            shadingDirectionUnit,
+            isOrbitalGlobe ? 0.94f : skyLight.exposure,
+            isOrbitalGlobe
+        );
+        SDL_BindGPUGraphicsPipeline(renderPass, skyDomePipeline_);
+        SDL_PushGPUVertexUniformData(commandBuffer, 0U, &skyDomeUniforms, sizeof(skyDomeUniforms));
+        SDL_PushGPUFragmentUniformData(commandBuffer, 0U, &skyDomeUniforms, sizeof(skyDomeUniforms));
+        SDL_DrawGPUPrimitives(renderPass, 3U, 1U, 0U, 0U);
     }
 
     SDL_EndGPURenderPass(renderPass);
