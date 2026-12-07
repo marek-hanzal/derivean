@@ -1,5 +1,5 @@
 // Cohesive GPU sphere-anchored local surface modification pass across active D0..D3 domains with per-cell
-// thermodynamic bounds and exact per-workgroup volume/enthalpy ledger reduction (#113, 253 lines).
+// thermodynamic bounds and exact per-workgroup volume/enthalpy ledger reduction (#113, 264 lines).
 #include "simulation/PhaseEquilibriumCommon.slang"
 #include "simulation/SurfaceDelaunayPatchCommon.slang"
 
@@ -12,7 +12,6 @@ struct SurfaceCellState {
 
 struct SurfaceModificationUniforms {
     float4 domainSpacingsMeters;
-    float4 domainReferenceDepthsMeters;
     float4 domainRemainderEastMeters;
     float4 domainRemainderNorthMeters;
     float4 centerEastNorthUpAndRadiusMeters;
@@ -54,6 +53,139 @@ float3 computeActiveCellUnitEastNorthUp(float localEastMeters, float localNorthM
     );
 }
 
+SurfaceCellState updateSurfaceColumnMatter(
+    SurfaceCellState previousState,
+    float previousDepth,
+    float updatedDepth,
+    bool hasMaterialOverride,
+    bool hasTemperatureOverride
+) {
+    SurfaceCellState updatedState = previousState;
+    uint currentMaterialIndex = clamp(uint(previousState.substrateAndMaterial.y + 0.5), 0u, 127u);
+    const uint previousThermodynamicMaterialIndex = resolveStoredThermodynamicMaterialIndex(
+        previousState.precisionAndThermodynamics.z,
+        currentMaterialIndex,
+        materialTable
+    );
+    uint thermodynamicMaterialIndex = previousThermodynamicMaterialIndex;
+    if (hasMaterialOverride) {
+        currentMaterialIndex = clamp(uint(uniforms.thermalAndMaterialOverrides.y + 0.5), 0u, 127u);
+        thermodynamicMaterialIndex = resolveThermodynamicMaterialIndex(currentMaterialIndex, materialTable);
+    }
+
+    const GpuMaterialParameters thermodynamicMaterial = materialTable[thermodynamicMaterialIndex];
+    const float materialMinimumEnthalpy = computeMinimumSpecificEnthalpyEquivalentKelvin(thermodynamicMaterial);
+    const float radiativeFloorTemperatureKelvin = uniforms.thermalAndMaterialOverrides.z;
+    const float effectiveFloorEnthalpy =
+        (radiativeFloorTemperatureKelvin > 0.0)
+            ? min(
+                materialMinimumEnthalpy,
+                computeSpecificEnthalpyEquivalentKelvin(radiativeFloorTemperatureKelvin, thermodynamicMaterial)
+            )
+            : materialMinimumEnthalpy;
+    const float maximumEnthalpy = computeMaximumSpecificEnthalpyEquivalentKelvin(thermodynamicMaterial);
+
+    float baseTheta = 0.0;
+    float residualTheta = 0.0;
+    if (hasTemperatureOverride) {
+        const float targetTemperatureKelvin = uniforms.thermalAndMaterialOverrides.x;
+        baseTheta = computeSpecificEnthalpyEquivalentKelvin(targetTemperatureKelvin, thermodynamicMaterial);
+    } else if (previousDepth == 0.0 || thermodynamicMaterialIndex != previousThermodynamicMaterialIndex) {
+        // Dry columns retain temperature for rewetting. A material override also retains temperature (#113).
+        baseTheta = computeSpecificEnthalpyEquivalentKelvin(
+            previousState.depthMomentumTemperature.w,
+            thermodynamicMaterial
+        );
+    } else {
+        baseTheta = previousState.enthalpyAndRates.x / previousDepth;
+        residualTheta = computeDoubleSingleProductResidual(
+            previousState.enthalpyAndRates.x,
+            previousState.precisionAndThermodynamics.x,
+            previousDepth,
+            baseTheta
+        ) / previousDepth;
+    }
+
+    const float rawSpecificEnthalpy = baseTheta + residualTheta;
+    const float resolvedSpecificEnthalpy = clamp(
+        rawSpecificEnthalpy,
+        effectiveFloorEnthalpy,
+        maximumEnthalpy
+    );
+    const bool wasClamped =
+        (rawSpecificEnthalpy < effectiveFloorEnthalpy) || (rawSpecificEnthalpy > maximumEnthalpy);
+    float equilibratedTemperature = previousState.depthMomentumTemperature.w;
+    float equilibratedSolidFraction = previousState.enthalpyAndRates.w;
+    uint equilibratedMaterialIndex = currentMaterialIndex;
+    bool isRheologicallyLocked = false;
+    equilibratePhaseFromEnthalpy(
+        resolvedSpecificEnthalpy,
+        thermodynamicMaterial,
+        thermodynamicMaterialIndex,
+        equilibratedTemperature,
+        equilibratedSolidFraction,
+        equilibratedMaterialIndex,
+        isRheologicallyLocked
+    );
+    if (hasMaterialOverride && isRheologicallyLocked) {
+        equilibratedMaterialIndex = currentMaterialIndex;
+    } else if (!hasMaterialOverride) {
+        equilibratedMaterialIndex = preserveDifferentiatedSolidMaterialIndex(
+            currentMaterialIndex,
+            previousState.enthalpyAndRates.w,
+            equilibratedMaterialIndex,
+            isRheologicallyLocked
+        );
+    }
+
+    float updatedEnthalpyHigh = 0.0;
+    float updatedEnthalpyLow = 0.0;
+    if (wasClamped) {
+        computeDoubleSingleProductPlusResidual(
+            updatedDepth,
+            resolvedSpecificEnthalpy,
+            0.0,
+            updatedEnthalpyHigh,
+            updatedEnthalpyLow
+        );
+    } else {
+        computeDoubleSingleProductPlusResidual(
+            updatedDepth,
+            baseTheta,
+            updatedDepth * residualTheta,
+            updatedEnthalpyHigh,
+            updatedEnthalpyLow
+        );
+    }
+    const float velocityScale = (isRheologicallyLocked || previousDepth == 0.0)
+        ? 0.0 : (updatedDepth / previousDepth);
+    updatedState.depthMomentumTemperature = float4(
+        updatedDepth,
+        previousState.depthMomentumTemperature.y * velocityScale,
+        previousState.depthMomentumTemperature.z * velocityScale,
+        equilibratedTemperature
+    );
+    updatedState.enthalpyAndRates = float4(
+        updatedEnthalpyHigh,
+        0.0,
+        0.0,
+        equilibratedSolidFraction
+    );
+    updatedState.substrateAndMaterial = float4(
+        previousState.substrateAndMaterial.x,
+        float(equilibratedMaterialIndex),
+        previousState.substrateAndMaterial.z,
+        previousState.substrateAndMaterial.w
+    );
+    updatedState.precisionAndThermodynamics = float4(
+        updatedEnthalpyLow,
+        previousState.precisionAndThermodynamics.y,
+        float(thermodynamicMaterialIndex),
+        previousState.precisionAndThermodynamics.w
+    );
+    return updatedState;
+}
+
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void csMain(
@@ -69,7 +201,6 @@ void csMain(
     }
 
     const float cellSpacing = uniforms.domainSpacingsMeters[domainIndex];
-    const float referenceDepth = uniforms.domainReferenceDepthsMeters[domainIndex];
     const float localEastMeters =
         (float(eastIndex) + 0.5 - 256.0) * cellSpacing - uniforms.domainRemainderEastMeters[domainIndex];
     const float localNorthMeters =
@@ -95,143 +226,23 @@ void csMain(
             ? (0.5 * (1.0 + cos(kPi * clamp(sphereDistanceMeters / modificationRadiusMeters, 0.0, 1.0))))
             : 1.0;
 
-        const float previousDepth = max(previousState.depthMomentumTemperature.x, 1.0e-3);
-        const float updatedDepth = max(
-            referenceDepth * 0.2,
-            previousDepth + weight * uniforms.planetRadiusAndElevationDeltas.z
-        );
-        const float updatedBedrock =
-            previousState.substrateAndMaterial.x + weight * uniforms.planetRadiusAndElevationDeltas.y;
-
-        uint currentMaterialIndex = clamp(uint(previousState.substrateAndMaterial.y + 0.5), 0u, 127u);
-        const uint previousThermodynamicMaterialIndex = resolveStoredThermodynamicMaterialIndex(
-            previousState.precisionAndThermodynamics.z,
-            currentMaterialIndex,
-            materialTable
-        );
-        uint thermodynamicMaterialIndex = previousThermodynamicMaterialIndex;
+        const float previousDepth = previousState.depthMomentumTemperature.x;
+        const float updatedDepth = max(0.0, previousDepth + weight * uniforms.planetRadiusAndElevationDeltas.z);
         const bool hasMaterialOverride = (uniforms.thermalAndMaterialOverrides.y >= 0.0);
-        if (hasMaterialOverride) {
-            currentMaterialIndex = clamp(uint(uniforms.thermalAndMaterialOverrides.y + 0.5), 0u, 127u);
-            thermodynamicMaterialIndex = resolveThermodynamicMaterialIndex(currentMaterialIndex, materialTable);
-        }
-
-        const GpuMaterialParameters thermodynamicMaterial = materialTable[thermodynamicMaterialIndex];
-        const float materialMinimumEnthalpy = computeMinimumSpecificEnthalpyEquivalentKelvin(thermodynamicMaterial);
-        const float radiativeFloorTemperatureKelvin = uniforms.thermalAndMaterialOverrides.z;
-        const float effectiveFloorEnthalpy =
-            (radiativeFloorTemperatureKelvin > 0.0)
-                ? min(
-                    materialMinimumEnthalpy,
-                    computeSpecificEnthalpyEquivalentKelvin(radiativeFloorTemperatureKelvin, thermodynamicMaterial)
-                )
-                : materialMinimumEnthalpy;
-        const float maximumEnthalpy = computeMaximumSpecificEnthalpyEquivalentKelvin(thermodynamicMaterial);
-
-        float baseTheta = previousState.enthalpyAndRates.x / previousDepth;
-        float residualTheta = computeDoubleSingleProductResidual(
-            previousState.enthalpyAndRates.x,
-            previousState.precisionAndThermodynamics.x,
-            previousDepth,
-            baseTheta
-        ) / previousDepth;
         const bool hasTemperatureOverride = (uniforms.thermalAndMaterialOverrides.x >= 0.0);
-        if (hasTemperatureOverride) {
-            const float targetTemperatureKelvin = uniforms.thermalAndMaterialOverrides.x;
-            baseTheta = computeSpecificEnthalpyEquivalentKelvin(targetTemperatureKelvin, thermodynamicMaterial);
-            residualTheta = 0.0;
-        } else if (hasMaterialOverride && thermodynamicMaterialIndex != previousThermodynamicMaterialIndex) {
-            // Preserve physical cell temperature across thermodynamic parent transitions (#113).
-            baseTheta = computeSpecificEnthalpyEquivalentKelvin(
-                previousState.depthMomentumTemperature.w,
-                thermodynamicMaterial
-            );
-            residualTheta = 0.0;
-        }
-
-        const float rawSpecificEnthalpy = baseTheta + residualTheta;
-        const float resolvedSpecificEnthalpy = clamp(
-            rawSpecificEnthalpy,
-            effectiveFloorEnthalpy,
-            maximumEnthalpy
-        );
-        const bool wasClamped =
-            (rawSpecificEnthalpy < effectiveFloorEnthalpy) || (rawSpecificEnthalpy > maximumEnthalpy);
-        float equilibratedTemperature = previousState.depthMomentumTemperature.w;
-        float equilibratedSolidFraction = previousState.enthalpyAndRates.w;
-        uint equilibratedMaterialIndex = currentMaterialIndex;
-        bool isRheologicallyLocked = false;
-        equilibratePhaseFromEnthalpy(
-            resolvedSpecificEnthalpy,
-            thermodynamicMaterial,
-            thermodynamicMaterialIndex,
-            equilibratedTemperature,
-            equilibratedSolidFraction,
-            equilibratedMaterialIndex,
-            isRheologicallyLocked
-        );
-        if (hasMaterialOverride && isRheologicallyLocked) {
-            equilibratedMaterialIndex = currentMaterialIndex;
-        } else if (!hasMaterialOverride) {
-            equilibratedMaterialIndex = preserveDifferentiatedSolidMaterialIndex(
-                currentMaterialIndex,
-                previousState.enthalpyAndRates.w,
-                equilibratedMaterialIndex,
-                isRheologicallyLocked
+        if (updatedDepth != previousDepth || hasMaterialOverride || hasTemperatureOverride) {
+            updatedState = updateSurfaceColumnMatter(
+                previousState, previousDepth, updatedDepth, hasMaterialOverride, hasTemperatureOverride
             );
         }
-
-        float updatedEnthalpyHigh = 0.0;
-        float updatedEnthalpyLow = 0.0;
-        if (wasClamped) {
-            computeDoubleSingleProductPlusResidual(
-                updatedDepth,
-                resolvedSpecificEnthalpy,
-                0.0,
-                updatedEnthalpyHigh,
-                updatedEnthalpyLow
-            );
-        } else {
-            computeDoubleSingleProductPlusResidual(
-                updatedDepth,
-                baseTheta,
-                updatedDepth * residualTheta,
-                updatedEnthalpyHigh,
-                updatedEnthalpyLow
-            );
-        }
-        const float velocityScale = isRheologicallyLocked ? 0.0 : (updatedDepth / previousDepth);
-        updatedState.depthMomentumTemperature = float4(
-            updatedDepth,
-            previousState.depthMomentumTemperature.y * velocityScale,
-            previousState.depthMomentumTemperature.z * velocityScale,
-            equilibratedTemperature
-        );
-        updatedState.enthalpyAndRates = float4(
-            updatedEnthalpyHigh,
-            0.0,
-            0.0,
-            equilibratedSolidFraction
-        );
-        updatedState.substrateAndMaterial = float4(
-            updatedBedrock,
-            float(equilibratedMaterialIndex),
-            previousState.substrateAndMaterial.z,
-            previousState.substrateAndMaterial.w
-        );
-        updatedState.precisionAndThermodynamics = float4(
-            updatedEnthalpyLow,
-            previousState.precisionAndThermodynamics.y,
-            float(thermodynamicMaterialIndex),
-            previousState.precisionAndThermodynamics.w
-        );
+        updatedState.substrateAndMaterial.x += weight * uniforms.planetRadiusAndElevationDeltas.y;
         surfaceStates[cellIndex] = updatedState;
 
         const float cellArea = cellSpacing * cellSpacing;
-        cellDeltaVolume = (updatedDepth - previousState.depthMomentumTemperature.x) * cellArea;
+        cellDeltaVolume = (updatedDepth - previousDepth) * cellArea;
         cellDeltaEnthalpy =
-            ((updatedEnthalpyHigh - previousState.enthalpyAndRates.x) +
-             (updatedEnthalpyLow - previousState.precisionAndThermodynamics.x)) * cellArea;
+            ((updatedState.enthalpyAndRates.x - previousState.enthalpyAndRates.x) +
+             (updatedState.precisionAndThermodynamics.x - previousState.precisionAndThermodynamics.x)) * cellArea;
     }
 
     sharedDeltaVolume[groupIndex] = cellDeltaVolume;

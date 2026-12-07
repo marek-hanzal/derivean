@@ -1,6 +1,7 @@
-// Cohesive native GPU test runner and benchmark harness with --fast, --only <suite> filter, and per-suite timings (418 lines).
+// Cohesive native GPU test runner and benchmark harness with --fast, --only <suite> filter, and per-suite timings (425 lines).
 #include "FlatMapProjectionContractTests.hpp"
 #include "GpuContractTests.hpp"
+#include "SurfaceBedrockEditTests.hpp"
 
 #include "camera/fn/CameraOperations.hpp"
 #include "device/service/GraphicsDevice.hpp"
@@ -88,6 +89,8 @@ int main(int argumentCount, char** argumentValues) {
             ok = application::test::verifyBudgetedReplayFrameTime74(graphicsDevice);
         } else if (std::strcmp(suiteName, "ledger") == 0) {
             ok = application::test::verifyBoundedReplayLedger137(graphicsDevice);
+        } else if (std::strcmp(suiteName, "surface-bedrock-edit") == 0) {
+            ok = application::test::verifySurfaceBedrockEditPreservesWater(graphicsDevice);
         } else if (std::strcmp(suiteName, "route") == 0 || std::strcmp(suiteName, "route113") == 0) {
             ok = application::test::verifyRouteIndependenceAndLocalPersistence113(graphicsDevice);
         } else {
@@ -334,6 +337,9 @@ int main(int argumentCount, char** argumentValues) {
     const bool geologicalWarpVerified = runTimedSuite("geologicalWarp97", [&]() {
         return application::test::verifyGeologicalWarpOverlaysAndAblation97(graphicsDevice);
     });
+    const bool surfaceBedrockEditVerified = runTimedSuite("surfaceBedrockEdit192", [&]() {
+        return application::test::verifySurfaceBedrockEditPreservesWater(graphicsDevice);
+    });
     const bool routeIndependenceVerified = runTimedSuite("routePersistence113", [&]() {
         return application::test::verifyRouteIndependenceAndLocalPersistence113(graphicsDevice);
     });
@@ -372,6 +378,7 @@ int main(int argumentCount, char** argumentValues) {
         skyAndSunVerified &&
         flatMapVerified &&
         geologicalWarpVerified &&
+        surfaceBedrockEditVerified &&
         routeIndependenceVerified &&
         finalReport.inspectedVoxelColumn.hasValidHit &&
         finalReport.inspectedVoxelColumn.temperatureKelvin >= 1700.0 &&
