@@ -61,7 +61,7 @@ public:
         engine::world::SimulationWorldState& worldState,
         double jumpDeltaSeconds
     );
-    // Advances visible orbit-only planetary evolution by up to maxMacroSteps canonical quanta per frame.
+    // Advances orbit-only planetary evolution within the per-frame GPU work and canonical step limits.
     std::uint32_t dispatchOrbitalTimeWarpBudget(
         SDL_GPUCommandBuffer* commandBuffer,
         engine::world::SimulationWorldState& worldState,

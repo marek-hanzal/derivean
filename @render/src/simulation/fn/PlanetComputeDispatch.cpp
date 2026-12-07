@@ -1,4 +1,4 @@
-// Cohesive GPU planet continuum step, Chebyshev mantle diffusion dispatch, continuous solar/interior/Slice 4.3 jump dispatch, and split-clock epoch-stamped readback sync (907 lines).
+// Cohesive GPU planet continuum step, continuous solar/interior/Slice 4.3 jump dispatch, and split-clock epoch-stamped readback sync (786 lines).
 #include "simulation/fn/PlanetComputeDispatch.hpp"
 
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
@@ -6,11 +6,9 @@
 #include "material/type/MaterialIdentifier.hpp"
 #include "simulation/fn/ComputeGpuPlanetDiagnostics.hpp"
 #include "simulation/fn/GpuTransferOperations.hpp"
-#include "simulation/fn/PlanetMantleDiffusionSchedule.hpp"
+#include "simulation/fn/PlanetMantleDiffusionDispatch.hpp"
 #include "simulation/type/PlanetCellUpdateUniforms.hpp"
 #include "simulation/type/PlanetEdgeFluxUniforms.hpp"
-#include "simulation/type/PlanetMantleDiffusionInitializeUniforms.hpp"
-#include "simulation/type/PlanetMantleDiffusionStepUniforms.hpp"
 #include "simulation/type/RadiativeJumpUniforms.hpp"
 #include "time/fn/SimulationClockOperations.hpp"
 
@@ -180,125 +178,6 @@ void packInteriorUniformVectors(
         basaltSlot,
         graniteSlot,
     };
-}
-
-// Dispatches the GPU Chebyshev matrix-exponential mantle diffusion solver whenever the dimensionless
-// spectral diffusion step exceeds 1e-3 (preserving exact physical diffusivity without any cap across
-// arbitrary geological step lengths and SCVT resolutions; Tal-Ezer & Kosloff 1984; Bergamaschi & Vianello 2000).
-bool dispatchPlanetMantleDiffusionChebyshevIfNeeded(
-    SDL_GPUCommandBuffer* commandBuffer,
-    GpuSimulationResources& resources,
-    const derivean::simulation::planet::PlanetConfiguration& planetConfiguration,
-    double stepDeltaSeconds
-) noexcept {
-    constexpr double kInlineExplicitSpectralStepThreshold = 1.0e-3;
-    const auto& interior = planetConfiguration.interiorConfiguration;
-    const bool twoLayerActive =
-        interior.enableInteriorGeothermalHeat &&
-        derivean::simulation::interior::isTwoLayerMantleConvectionActive(interior);
-    if (!twoLayerActive || stepDeltaSeconds <= 0.0 ||
-        resources.planetCellCount == 0U ||
-        resources.planetLaplacianSpectralBoundPerSquareMeter <= 0.0 ||
-        resources.planetMantleDiffusionInitializePipeline == nullptr ||
-        resources.planetMantleDiffusionStepPipeline == nullptr) {
-        return false;
-    }
-
-    const double upperDiffusivity = std::max(interior.upperMantleLateralDiffusivitySquareMetersPerSecond, 0.0);
-    const double lowerDiffusivity = std::max(interior.lowerMantleLateralDiffusivitySquareMetersPerSecond, 0.0);
-    const double broadDiffusivity = std::max(interior.broadInhibitionDiffusivitySquareMetersPerSecond, 0.0);
-    const double maximumDiffusivity = std::max({upperDiffusivity, lowerDiffusivity, broadDiffusivity});
-    if (maximumDiffusivity <= 0.0) {
-        return false;
-    }
-
-    const double maximumSpectralStep =
-        maximumDiffusivity * resources.planetLaplacianSpectralBoundPerSquareMeter * stepDeltaSeconds;
-    if (maximumSpectralStep <= kInlineExplicitSpectralStepThreshold) {
-        return false;
-    }
-
-    updatePlanetMantleDiffusionChebyshevCache(
-        resources.planetMantleDiffusionChebyshevCache,
-        stepDeltaSeconds,
-        upperDiffusivity,
-        lowerDiffusivity,
-        broadDiffusivity,
-        interior.broadInhibitionLengthMeters,
-        resources.planetLaplacianSpectralBoundPerSquareMeter
-    );
-    const PlanetMantleDiffusionChebyshevCache& cache = resources.planetMantleDiffusionChebyshevCache;
-    if (cache.maximumStageDegree == 0U) {
-        return false;
-    }
-
-    const std::uint32_t workgroupCount = (resources.planetCellCount + 63U) / 64U;
-
-    // Stage 0/1: initialize q_1 = (A_i / A_ref) * Delta_1 and initial accumulation.
-    {
-        SDL_GPUStorageBufferReadWriteBinding initializeWriteBindings[3] = {
-            SDL_GPUStorageBufferReadWriteBinding{resources.planetMantleDiffusionFirstTermBuffer, false},
-            SDL_GPUStorageBufferReadWriteBinding{resources.planetMantleDiffusionTermBuffers[1], false},
-            SDL_GPUStorageBufferReadWriteBinding{resources.planetMantleDiffusionAccumulationBuffer, false},
-        };
-        SDL_GPUComputePass* initializePass =
-            SDL_BeginGPUComputePass(commandBuffer, nullptr, 0U, initializeWriteBindings, 3U);
-        SDL_BindGPUComputePipeline(initializePass, resources.planetMantleDiffusionInitializePipeline);
-        SDL_GPUBuffer* initializeReadOnlyBuffers[3] = {
-            resources.planetMantleDiffusionStencilBuffer,
-            resources.planetCellStateBuffers[resources.activePlanetBufferIndex],
-            resources.planetMantleLayerBuffers[resources.activePlanetBufferIndex],
-        };
-        SDL_BindGPUComputeStorageBuffers(initializePass, 0U, initializeReadOnlyBuffers, 3U);
-
-        PlanetMantleDiffusionInitializeUniforms initializeUniforms{};
-        initializeUniforms.cellCount = resources.planetCellCount;
-        initializeUniforms.activeChannelMask = cache.stageActiveChannelMasks[1];
-        initializeUniforms.isFinalStage = (cache.maximumStageDegree == 1U) ? 1U : 0U;
-        initializeUniforms.broadRelaxationFactor = static_cast<float>(cache.broadRelaxationFactor);
-        initializeUniforms.upperFirstStageCoefficient = cache.upperStageCoefficients[1];
-        initializeUniforms.lowerFirstStageCoefficient = cache.lowerStageCoefficients[1];
-        initializeUniforms.broadFirstStageCoefficient = cache.broadStageCoefficients[1];
-        initializeUniforms.broadFromUpperFirstStageCoefficient = cache.broadFromUpperStageCoefficients[1];
-        SDL_PushGPUComputeUniformData(commandBuffer, 0U, &initializeUniforms, sizeof(initializeUniforms));
-        SDL_DispatchGPUCompute(initializePass, workgroupCount, 1U, 1U);
-        SDL_EndGPUComputePass(initializePass);
-    }
-
-    // Stages k = 2 .. maximumStageDegree: 3-term Chebyshev recurrence in conservative q-form.
-    for (std::uint32_t stageIndex = 2U; stageIndex <= cache.maximumStageDegree; ++stageIndex) {
-        const std::uint32_t previousSlot = (stageIndex - 2U) % 3U;
-        const std::uint32_t currentSlot = (stageIndex - 1U) % 3U;
-        const std::uint32_t nextSlot = stageIndex % 3U;
-
-        SDL_GPUStorageBufferReadWriteBinding stepWriteBindings[2] = {
-            SDL_GPUStorageBufferReadWriteBinding{resources.planetMantleDiffusionTermBuffers[nextSlot], false},
-            SDL_GPUStorageBufferReadWriteBinding{resources.planetMantleDiffusionAccumulationBuffer, false},
-        };
-        SDL_GPUComputePass* stepPass = SDL_BeginGPUComputePass(commandBuffer, nullptr, 0U, stepWriteBindings, 2U);
-        SDL_BindGPUComputePipeline(stepPass, resources.planetMantleDiffusionStepPipeline);
-        SDL_GPUBuffer* stepReadOnlyBuffers[4] = {
-            resources.planetMantleDiffusionStencilBuffer,
-            resources.planetMantleDiffusionFirstTermBuffer,
-            resources.planetMantleDiffusionTermBuffers[previousSlot],
-            resources.planetMantleDiffusionTermBuffers[currentSlot],
-        };
-        SDL_BindGPUComputeStorageBuffers(stepPass, 0U, stepReadOnlyBuffers, 4U);
-
-        PlanetMantleDiffusionStepUniforms stepUniforms{};
-        stepUniforms.cellCount = resources.planetCellCount;
-        stepUniforms.stageIndex = stageIndex;
-        stepUniforms.activeChannelMask = cache.stageActiveChannelMasks[stageIndex];
-        stepUniforms.isFinalStage = (stageIndex == cache.maximumStageDegree) ? 1U : 0U;
-        stepUniforms.upperStageCoefficient = cache.upperStageCoefficients[stageIndex];
-        stepUniforms.lowerStageCoefficient = cache.lowerStageCoefficients[stageIndex];
-        stepUniforms.broadStageCoefficient = cache.broadStageCoefficients[stageIndex];
-        stepUniforms.broadFromUpperStageCoefficient = cache.broadFromUpperStageCoefficients[stageIndex];
-        SDL_PushGPUComputeUniformData(commandBuffer, 0U, &stepUniforms, sizeof(stepUniforms));
-        SDL_DispatchGPUCompute(stepPass, workgroupCount, 1U, 1U);
-        SDL_EndGPUComputePass(stepPass);
-    }
-    return true;
 }
 
 } // namespace

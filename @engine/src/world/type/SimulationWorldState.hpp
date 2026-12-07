@@ -40,6 +40,7 @@ struct SimulationWorldState {
     double microStepAccumulatorSeconds = 0.0;
     double orbitalWarpRateSecondsPerRealSecond = 0.0; // Orbit-only continuous visible warp (0 = live 1x)
     double pendingOrbitalWarpSeconds = 0.0;           // Orbit-only visible playback target (+1d..+1My)
+    double pendingContinuousOrbitalWarpSeconds = 0.0; // Continuous share of the pending time, consumed after explicit jumps
     bool isPendingOrbitalWarpGeological = false;      // Preserves geological epoch-quantum mode across boundary-clamped remainders (#97)
     std::uint64_t orbitalMacroEpoch = 0ULL;             // Bumped on orbit-only macro warp to supersede stale surface caches
     std::uint64_t activeSurfaceBufferMacroEpoch = 0ULL; // Macro epoch actually materialized in the active GPU surface buffer (#87)
