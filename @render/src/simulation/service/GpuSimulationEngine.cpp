@@ -616,7 +616,7 @@ void GpuSimulationEngine::pollCompletedReadbacks(engine::world::SimulationWorldS
             resources_.publishedProbeSequence = bestReadySequence;
             worldState.latestSurfaceProbeResult = resources_.latestProbeResult;
             if (worldState.pendingCrosshairTeleport) {
-                engine::player::teleportPlayerToCrosshairTarget(worldState);
+                engine::player::completePendingCrosshairTeleport(worldState);
             }
         }
     }

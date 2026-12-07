@@ -4,6 +4,7 @@
 #include "device/service/GraphicsDevice.hpp"
 #include "input/fn/DesktopInputHandler.hpp"
 #include "math/fn/Vector3DoubleOperations.hpp"
+#include "player/fn/StepPlayerLocomotion.hpp"
 #include "simulation/service/GpuSimulationEngine.hpp"
 #include "ui/service/DiagnosticHud.hpp"
 #include "world/fn/SimulationWorldFunctions.hpp"
@@ -109,6 +110,7 @@ int main(int /*argumentCount*/, char** /*argumentValues*/) {
         // Harvest completed GPU probe & planet readbacks BEFORE processing input events so
         // Shift+Click teleport and locomotion always consume the latest rendered view's probe (#110).
         gpuSimulationEngine.pollCompletedReadbacks(worldState, false);
+        engine::player::completePendingCrosshairTeleport(worldState);
 
         SDL_Event event{};
         while (SDL_PollEvent(&event)) {
@@ -168,13 +170,8 @@ int main(int /*argumentCount*/, char** /*argumentValues*/) {
 
             const float swapchainAspect =
                 static_cast<float>(swapchainWidth) / static_cast<float>(std::max(swapchainHeight, 1U));
-            const engine::camera::CameraRay crosshairRay = engine::camera::computeCameraRayFromNormalizedScreen(
-                worldState.cameraState,
-                engine::camera::ViewMode::SurfaceVoxels,
-                swapchainAspect,
-                0.5f,
-                0.5f
-            );
+            const engine::camera::CameraRay crosshairRay =
+                engine::player::resolveSurfaceProbeRayForFrame(worldState, swapchainAspect);
 
             if (orbitalWarpPending) {
                 gpuSimulationEngine.dispatchOrbitalTimeWarpBudget(commandBuffer, worldState, frameDeltaSeconds, 8U);

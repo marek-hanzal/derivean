@@ -1,8 +1,9 @@
-// Cohesive #110 locomotion, swept 32x32 D0 capsule collision, ray-bound teleport, fluid buoyancy/swim, and 120 Hz probe ring tests (458 lines).
+// Cohesive #110 locomotion, multi-scale swept D0/coarse capsule collision, strict ray-bound teleport, fluid buoyancy/swim, and 120 Hz probe ring tests (611 lines).
 #include "GpuContractTests.hpp"
 
 #include "camera/fn/CameraOperations.hpp"
 #include "gpu/constant/GpuSurfaceDomainConstants.hpp"
+#include "math/fn/Vector3DoubleOperations.hpp"
 #include "player/fn/StepPlayerLocomotion.hpp"
 #include "simulation/service/GpuSimulationEngine.hpp"
 #include "sphere/fn/BuildVoronoiSphereGrid.hpp"
@@ -362,6 +363,158 @@ bool verifyPlayerLocomotionAndCollision110(const render::device::GraphicsDevice&
             std::printf(
                 "[test-gpu] #110 Findings 1&2 (swept 32x32 cliff + ray-bound teleport): 30HzWalk=PASS | 60HzDiagCorner=PASS | 60HzFly=PASS | EastTeleport=(E=%.2f,N=%.2f)\n",
                 landedE, landedN
+            );
+
+            // Follow-up Finding 1a exact repro: D0 flat 0 m + 30 m solid cliff at E >= +1.5 m, Fly start
+            // E = -1.0 m, feet = 16.0 m (eye = 17.62 m), wheel speed = 180 m/s, 1 frame D at 60 Hz (3.0 m step).
+            setFlatSolidD0([](float eastM, float /*northM*/) { return (eastM >= 1.5f) ? 30.0f : 0.0f; });
+            gpuWorld.cameraState.isWalkModeEnabled = false;
+            gpuWorld.cameraState.surfaceYawRadians = 0.0f;
+            gpuWorld.cameraState.surfacePitchRadians = 0.0f;
+            gpuWorld.cameraState.surfaceMoveSpeedMetersPerSecond = 180.0f;
+            gpuWorld.cameraState.surfacePositionMeters = glm::vec3{-1.0f, 16.0f + eyeH, 0.0f};
+            runSyncProbe();
+            {
+                player::PlayerLocomotionCommand fastFlyEast{};
+                fastFlyEast.rightInput = 1.0f;
+                player::stepPlayerLocomotion(gpuWorld, fastFlyEast, 1.0 / 60.0);
+                const float afterE = gpuWorld.cameraState.surfacePositionMeters.x;
+                runSyncProbe();
+                const float probeGroundAfter = gpuWorld.latestSurfaceProbeResult.playerFootSurfaceHeightMeters;
+                if (afterE >= 1.5f || probeGroundAfter > 1.0f) {
+                    std::fprintf(
+                        stderr,
+                        "[test-gpu] FAILED (#110 follow-up Finding 1a 180m/s Fly 30m cliff): afterE=%.3f m (must < 1.5) probeGround=%.2f m\n",
+                        afterE, probeGroundAfter
+                    );
+                    eng.shutdown();
+                    return false;
+                }
+            }
+
+            // Follow-up Finding 1b: 30 m cliff beyond coarse +/-16 m patch at E >= +20.0 m, 2400 m/s Fly (40 m/frame).
+            // Unverified coverage past +/-16 m must block blind jump on frame 1, then stop cleanly before E = +20.0 m.
+            setFlatSolidD0([](float eastM, float /*northM*/) { return (eastM >= 20.0f) ? 30.0f : 0.0f; });
+            gpuWorld.cameraState.isWalkModeEnabled = false;
+            gpuWorld.cameraState.surfaceMoveSpeedMetersPerSecond = 2400.0f;
+            gpuWorld.cameraState.surfacePositionMeters = glm::vec3{-1.0f, 16.0f + eyeH, 0.0f};
+            for (int step = 0; step < 3; ++step) {
+                runSyncProbe();
+                player::PlayerLocomotionCommand ultraFastEast{};
+                ultraFastEast.rightInput = 1.0f;
+                player::stepPlayerLocomotion(gpuWorld, ultraFastEast, 1.0 / 60.0);
+                if (gpuWorld.cameraState.surfacePositionMeters.x >= 20.0f) {
+                    std::fprintf(
+                        stderr,
+                        "[test-gpu] FAILED (#110 follow-up Finding 1b unverified coverage cliff): step=%d E=%.3f >= 20.0\n",
+                        step, gpuWorld.cameraState.surfacePositionMeters.x
+                    );
+                    eng.shutdown();
+                    return false;
+                }
+            }
+            gpuWorld.cameraState.surfaceMoveSpeedMetersPerSecond = 12.0f;
+
+            // Follow-up Finding 2a exact repro: 1 km altitude, North probe completed, turn 4 deg East, Shift+Click
+            // before new probe -> MUST reject stale North (0, 1000) and land at ~(+69.76, +997.64) via app loop ray!
+            setFlatSolidD0([](float /*eastM*/, float /*northM*/) { return 0.0f; });
+            gpuWorld.cameraState.isWalkModeEnabled = false;
+            gpuWorld.cameraState.surfacePositionMeters = glm::vec3{0.0f, 1000.0f, 0.0f};
+            gpuWorld.cameraState.surfaceYawRadians = 0.0f;
+            gpuWorld.cameraState.surfacePitchRadians = -0.25f * std::numbers::pi_v<float>; // -45 deg -> ~1000 m N
+            runSyncProbe();
+            const float fourDegRad = 4.0f * (std::numbers::pi_v<float> / 180.0f);
+            gpuWorld.cameraState.surfaceYawRadians = fourDegRad;
+            const bool accepted4DegStale = player::teleportPlayerToCrosshairTarget(gpuWorld);
+            if (accepted4DegStale || !gpuWorld.pendingCrosshairTeleport) {
+                std::fprintf(
+                    stderr,
+                    "[test-gpu] FAILED (#110 follow-up Finding 2a 4-deg stale accepted): accepted=%d pending=%d\n",
+                    accepted4DegStale ? 1 : 0, gpuWorld.pendingCrosshairTeleport ? 1 : 0
+                );
+                eng.shutdown();
+                return false;
+            }
+            const auto pre4DegAnchor = gpuWorld.surfaceAnchor;
+            {
+                const auto frameRay = player::resolveSurfaceProbeRayForFrame(gpuWorld, 16.0f / 10.0f);
+                SDL_GPUCommandBuffer* c = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
+                eng.dispatchFrameSimulation(c, gpuWorld, 0.0, frameRay.origin, frameRay.directionUnit, false);
+                SDL_GPUFence* f = SDL_SubmitGPUCommandBufferAndAcquireFence(c);
+                eng.trackSubmittedFence(f, false);
+                eng.pollCompletedReadbacks(gpuWorld, true);
+            }
+            const auto anchorDelta4Deg = derivean::simulation::math::subtractVectors(
+                gpuWorld.surfaceAnchor.anchorDirection, pre4DegAnchor.anchorDirection
+            );
+            const double R = gpuWorld.planetConfiguration.planetRadiusMeters;
+            const float fourDegE = static_cast<float>(
+                derivean::simulation::math::computeDotProduct(anchorDelta4Deg, pre4DegAnchor.eastAxis) * R
+            ) + gpuWorld.cameraState.surfacePositionMeters.x;
+            const float fourDegN = static_cast<float>(
+                derivean::simulation::math::computeDotProduct(anchorDelta4Deg, pre4DegAnchor.northAxis) * R
+            ) - gpuWorld.cameraState.surfacePositionMeters.z;
+            const float landedBearingRad = std::atan2(fourDegE, fourDegN);
+            const float landedHorizDist = std::hypot(fourDegE, fourDegN);
+            if (std::abs(landedBearingRad - fourDegRad) > 0.003f || fourDegE < 65.0f ||
+                landedHorizDist < 980.0f || landedHorizDist > 1030.0f ||
+                gpuWorld.pendingCrosshairTeleport) {
+                std::fprintf(
+                    stderr,
+                    "[test-gpu] FAILED (#110 follow-up Finding 2a 4-deg landing): got (%.2f, %.2f) bearing=%.3f deg (exp 4.000 deg)\n",
+                    fourDegE, fourDegN, landedBearingRad * (180.0f / std::numbers::pi_v<float>)
+                );
+                eng.shutdown();
+                return false;
+            }
+
+            // Follow-up Finding 2b exact repro: on ground facing North -> turn East -> Shift+Click -> turn South
+            // BEFORE dispatch -> normal app loop (resolveSurfaceProbeRayForFrame + dispatch + poll) MUST resolve
+            // the clicked East target instead of hanging on South probes!
+            setFlatSolidD0([](float /*eastM*/, float /*northM*/) { return 0.0f; });
+            gpuWorld.cameraState.isWalkModeEnabled = true;
+            gpuWorld.cameraState.surfacePositionMeters = glm::vec3{0.0f, eyeH, 0.0f};
+            gpuWorld.cameraState.surfaceYawRadians = 0.0f; // North
+            gpuWorld.cameraState.surfacePitchRadians = -0.52f;
+            runSyncProbe();
+            const auto pre2bAnchor = gpuWorld.surfaceAnchor;
+            gpuWorld.cameraState.surfaceYawRadians = 0.5f * std::numbers::pi_v<float>; // East
+            const bool immediateBeforeSouth = player::teleportPlayerToCrosshairTarget(gpuWorld);
+            gpuWorld.cameraState.surfaceYawRadians = std::numbers::pi_v<float>; // Turn South BEFORE dispatch!
+            if (immediateBeforeSouth || !gpuWorld.pendingCrosshairTeleport) {
+                std::fprintf(stderr, "[test-gpu] FAILED (#110 follow-up Finding 2b arm pending East)\n");
+                eng.shutdown();
+                return false;
+            }
+            {
+                const auto frameRay = player::resolveSurfaceProbeRayForFrame(gpuWorld, 16.0f / 10.0f);
+                SDL_GPUCommandBuffer* c = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
+                eng.dispatchFrameSimulation(c, gpuWorld, 0.0, frameRay.origin, frameRay.directionUnit, false);
+                SDL_GPUFence* f = SDL_SubmitGPUCommandBufferAndAcquireFence(c);
+                eng.trackSubmittedFence(f, false);
+                eng.pollCompletedReadbacks(gpuWorld, true);
+            }
+            const auto anchorDelta2b = derivean::simulation::math::subtractVectors(
+                gpuWorld.surfaceAnchor.anchorDirection, pre2bAnchor.anchorDirection
+            );
+            const float turnSouthLandedE = static_cast<float>(
+                derivean::simulation::math::computeDotProduct(anchorDelta2b, pre2bAnchor.eastAxis) * R
+            ) + gpuWorld.cameraState.surfacePositionMeters.x;
+            const float turnSouthLandedN = static_cast<float>(
+                derivean::simulation::math::computeDotProduct(anchorDelta2b, pre2bAnchor.northAxis) * R
+            ) - gpuWorld.cameraState.surfacePositionMeters.z;
+            if (gpuWorld.pendingCrosshairTeleport || turnSouthLandedE < 1.5f || std::abs(turnSouthLandedN) > 0.25f) {
+                std::fprintf(
+                    stderr,
+                    "[test-gpu] FAILED (#110 follow-up Finding 2b click-East-turn-South): pending=%d E=%.2f N=%.2f\n",
+                    gpuWorld.pendingCrosshairTeleport ? 1 : 0, turnSouthLandedE, turnSouthLandedN
+                );
+                eng.shutdown();
+                return false;
+            }
+            std::printf(
+                "[test-gpu] #110 follow-up Findings 1&2: 180m/sFly30mCliff=PASS | 2400m/sCoverage=PASS | 4deg1km=(%.2f,%.2f) | clickEastTurnSouth=(%.2f,%.2f)\n",
+                fourDegE, fourDegN, turnSouthLandedE, turnSouthLandedN
             );
         }
 

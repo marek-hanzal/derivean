@@ -8,10 +8,11 @@ namespace derivean::engine::gpu {
 
 constexpr std::uint32_t kGpuSurfaceProbePatchDimension = 32U;
 constexpr std::size_t kGpuSurfaceProbePatchCellCount =
-    static_cast<std::size_t>(kGpuSurfaceProbePatchDimension) * kGpuSurfaceProbePatchDimension; // 1024 cells (+/- 2.0 m)
-constexpr float kGpuSurfaceProbePatchSpacingMeters = 0.125f;
-// Exact byte size written by SurfaceProbe.comp.slang: 7 x float4 header (112 B) + 256 x float4 patch (4096 B).
-constexpr std::size_t kGpuSurfaceProbeGpuByteSize = 112U + kGpuSurfaceProbePatchCellCount * sizeof(float);
+    static_cast<std::size_t>(kGpuSurfaceProbePatchDimension) * kGpuSurfaceProbePatchDimension; // 1024 cells
+constexpr float kGpuSurfaceProbePatchSpacingMeters = 0.125f;       // Fine patch: +/- 2.0 m
+constexpr float kGpuSurfaceProbeCoarsePatchSpacingMeters = 1.0f;   // Coarse max-pooled patch: +/- 16.0 m
+// Exact byte size written by SurfaceProbe.comp.slang: 7 x float4 header (112 B) + fine (4096 B) + coarse (4096 B).
+constexpr std::size_t kGpuSurfaceProbeGpuByteSize = 112U + 2U * kGpuSurfaceProbePatchCellCount * sizeof(float);
 
 // GPU compute probe readback struct for crosshair inspection, fluid buoyancy, and swept 32x32 D0 capsule collision (#110).
 struct GpuSurfaceProbeResult {
@@ -56,6 +57,8 @@ struct GpuSurfaceProbeResult {
 
     // 32x32 local D0 solid-obstacle curved surface height patch (+/- 2.0 m at 0.125 m spacing, row-major [north*32 + east]).
     std::array<float, kGpuSurfaceProbePatchCellCount> localSolidHeightPatch{};
+    // 32x32 coarse conservative max-pooled solid-obstacle patch (+/- 16.0 m at 1.0 m spacing, 4x4 subsampled at 0.25 m).
+    std::array<float, kGpuSurfaceProbePatchCellCount> coarseSolidHeightPatch{};
 
     // --- CPU-side dispatch metadata (never overwritten by GPU memcpy; binds crosshair hits to their exact ray & anchor) ---
     bool hasRayMetadata = false;
@@ -69,7 +72,8 @@ struct GpuSurfaceProbeResult {
 };
 
 static_assert(offsetof(GpuSurfaceProbeResult, localSolidHeightPatch) == 112U);
-static_assert(offsetof(GpuSurfaceProbeResult, localSolidHeightPatch) + kGpuSurfaceProbePatchCellCount * sizeof(float) ==
+static_assert(offsetof(GpuSurfaceProbeResult, coarseSolidHeightPatch) == 112U + kGpuSurfaceProbePatchCellCount * sizeof(float));
+static_assert(offsetof(GpuSurfaceProbeResult, coarseSolidHeightPatch) + kGpuSurfaceProbePatchCellCount * sizeof(float) ==
               kGpuSurfaceProbeGpuByteSize);
 
 } // namespace derivean::engine::gpu

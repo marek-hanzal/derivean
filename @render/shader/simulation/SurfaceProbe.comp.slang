@@ -1,4 +1,4 @@
-// Cohesive GPU crosshair raymarch, fluid buoyancy state, and 32x32 local D0 solid-height collision patch probe (252 lines).
+// Cohesive GPU crosshair raymarch, fluid buoyancy state, and multi-scale 32x32 fine (+/-2 m) + 32x32 coarse max-pooled (+/-16 m) solid-height collision patch probe (277 lines).
 #include "simulation/PhaseEquilibriumCommon.slang"
 
 struct SurfaceCellState {
@@ -16,7 +16,8 @@ struct SurfaceProbeResult {
     float4 footNeighborHeights;      // x = +E, y = -E, z = +N, w = -N at capsule radius 0.32 m (#110)
     float4 footPhysicsState;         // x = solidFraction, y = flowVelE, z = flowVelN, w = gpuMaterialIndex
     float4 footFluidAndPatchOrigin;  // x = mobileFluidDepthMeters, y = patchCenterEast, z = patchCenterNorth, w = patchValidFlag
-    float4 localSolidHeightPatch[256]; // 32x32 D0 solid-obstacle curved heights (+/-2.0 m at 0.125 m spacing)
+    float4 localSolidHeightPatch[256];  // 32x32 fine D0 solid-obstacle curved heights (+/-2.0 m at 0.125 m spacing)
+    float4 coarseSolidHeightPatch[256]; // 32x32 coarse max-pooled solid-obstacle heights (+/-16.0 m at 1.0 m spacing)
 };
 
 struct ProbeUniforms {
@@ -42,6 +43,7 @@ RWStructuredBuffer<SurfaceProbeResult> probeOutput;
 static const uint kDomainDimension = 512u;
 static const uint kCellsPerDomain = 512u * 512u;
 static const float kPatchSpacingMeters = 0.125;
+static const float kCoarsePatchSpacingMeters = 1.0;
 
 uint selectDomainForOffset(float eastMeters, float northMeters) {
     for (uint domainIndex = 0u; domainIndex < 3u; ++domainIndex) {
@@ -93,8 +95,24 @@ float evaluateCurvedSolidObstacleHeight(float eastMeters, float northMeters) {
     return surfaceH - max(st.depthMomentumTemperature.x, 0.0) * mobileFrac;
 }
 
+float evaluateCoarseMaxSolidObstacleHeight(float cellMinEastMeters, float cellMinNorthMeters) {
+    float maxH = -1.0e9;
+    // Conservative 4x4 max-pool at 0.25 m sub-spacing across each 1.0 m x 1.0 m coarse cell so thin D0 cliffs
+    // cannot slip between coarse samples during high-speed flight (#110 follow-up Finding 1).
+    [unroll]
+    for (uint sn = 0u; sn < 4u; ++sn) {
+        const float n = cellMinNorthMeters + (float(sn) + 0.5) * 0.25;
+        [unroll]
+        for (uint se = 0u; se < 4u; ++se) {
+            const float e = cellMinEastMeters + (float(se) + 0.5) * 0.25;
+            maxH = max(maxH, evaluateCurvedSolidObstacleHeight(e, n));
+        }
+    }
+    return maxH;
+}
+
 // Dispatched as (1, 4, 1) with [numthreads(8, 8, 1)] = 8x32 = 256 threads:
-// - All 256 threads populate the 32x32 local D0 solid-height collision patch (4 East cells per thread).
+// - All 256 threads populate both fine (+/-2.0 m, 0.125 m) and coarse (+/-16.0 m, 1.0 m max-pooled) solid patches.
 // - Thread (0, 0) also executes the crosshair raymarch and 8-point foot physics header.
 [shader("compute")]
 [numthreads(8, 8, 1)]
@@ -108,7 +126,7 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
     const float px = uniforms.playerPositionAndPadding.x;
     const float pn = uniforms.playerPositionAndPadding.y;
 
-    // Populate 4 consecutive East cells of row `ty` in the 32x32 solid-height collision patch (+/- 2.0 m).
+    // Populate 4 consecutive East cells of row `ty` in the 32x32 fine (+/- 2.0 m) & coarse (+/- 16.0 m) collision patches.
     const float cellNorth = pn + (float(ty) - 15.5) * kPatchSpacingMeters;
     const uint baseEast = tx * 4u;
     const float h0 = evaluateCurvedSolidObstacleHeight(px + (float(baseEast + 0u) - 15.5) * kPatchSpacingMeters, cellNorth);
@@ -116,6 +134,13 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
     const float h2 = evaluateCurvedSolidObstacleHeight(px + (float(baseEast + 2u) - 15.5) * kPatchSpacingMeters, cellNorth);
     const float h3 = evaluateCurvedSolidObstacleHeight(px + (float(baseEast + 3u) - 15.5) * kPatchSpacingMeters, cellNorth);
     probeOutput[0].localSolidHeightPatch[ty * 8u + tx] = float4(h0, h1, h2, h3);
+
+    const float coarseMinNorth = pn + (float(ty) - 16.0) * kCoarsePatchSpacingMeters;
+    const float c0 = evaluateCoarseMaxSolidObstacleHeight(px + (float(baseEast + 0u) - 16.0) * kCoarsePatchSpacingMeters, coarseMinNorth);
+    const float c1 = evaluateCoarseMaxSolidObstacleHeight(px + (float(baseEast + 1u) - 16.0) * kCoarsePatchSpacingMeters, coarseMinNorth);
+    const float c2 = evaluateCoarseMaxSolidObstacleHeight(px + (float(baseEast + 2u) - 16.0) * kCoarsePatchSpacingMeters, coarseMinNorth);
+    const float c3 = evaluateCoarseMaxSolidObstacleHeight(px + (float(baseEast + 3u) - 16.0) * kCoarsePatchSpacingMeters, coarseMinNorth);
+    probeOutput[0].coarseSolidHeightPatch[ty * 8u + tx] = float4(c0, c1, c2, c3);
 
     if (tx != 0u || ty != 0u) {
         return;

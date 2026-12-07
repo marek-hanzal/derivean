@@ -1,4 +1,4 @@
-// Cohesive 1:1 original DeRivean Walk/Jump/Gravity/Buoyancy-Swim, swept 32x32 D0 capsule collision, Fly, Z-zoom, and ray-bound Shift+Click teleport controller (514 lines).
+// Cohesive 1:1 original DeRivean Walk/Jump/Gravity/Buoyancy-Swim, multi-scale swept fine (+/-2 m) & coarse (+/-16 m) capsule collision, Fly, Z-zoom, and strict click-ray-dispatched Shift+Click teleport controller (633 lines).
 #include "player/fn/StepPlayerLocomotion.hpp"
 
 #include "camera/fn/CameraOperations.hpp"
@@ -25,6 +25,7 @@ constexpr float kSweepMaxSubstepMeters = 0.05f;
 
 struct CapsuleSolidSample {
     bool hasSample = false;
+    bool isFullyCovered = false;
     float maxSolidHeightMeters = -1.0e9f;
     float maxCliffPenetrationMeters = 0.0f;
 };
@@ -65,39 +66,40 @@ float resolveLocalGroundHeightMeters(const world::SimulationWorldState& worldSta
     return static_cast<float>(sample.surfaceElevationOffsetMeters);
 }
 
-// Exact circular capsule vs D0 voxel-column AABB overlap test over the 32x32 (+/-2.0 m) GPU solid-height patch.
-CapsuleSolidSample sampleCapsuleSolidPatch(
-    const gpu::GpuSurfaceProbeResult& probe,
+// Exact circular capsule vs voxel-column AABB overlap test over a single 32x32 GPU solid-height patch.
+CapsuleSolidSample sampleSingleSolidPatchGrid(
+    const std::array<float, gpu::kGpuSurfaceProbePatchCellCount>& grid,
+    float spacingMeters,
+    float patchCenterEastMeters,
+    float patchCenterNorthMeters,
     float centerEastMeters,
     float centerNorthMeters,
     float capsuleRadiusMeters,
     float blockingThresholdY
 ) noexcept {
     CapsuleSolidSample out{};
-    if (probe.patchValidFlag < 0.5f) {
-        return out;
-    }
-
-    constexpr float kSpacing = gpu::kGpuSurfaceProbePatchSpacingMeters;
     constexpr int kDim = static_cast<int>(gpu::kGpuSurfaceProbePatchDimension);
-    constexpr float kHalfSpan = 0.5f * static_cast<float>(kDim) * kSpacing; // 2.0 m
+    const float halfSpan = 0.5f * static_cast<float>(kDim) * spacingMeters;
 
-    const float relE = centerEastMeters - probe.patchCenterEastMeters;
-    const float relN = centerNorthMeters - probe.patchCenterNorthMeters;
-    if (std::abs(relE) > kHalfSpan + capsuleRadiusMeters ||
-        std::abs(relN) > kHalfSpan + capsuleRadiusMeters) {
+    const float relE = centerEastMeters - patchCenterEastMeters;
+    const float relN = centerNorthMeters - patchCenterNorthMeters;
+    if (std::abs(relE) > halfSpan + capsuleRadiusMeters ||
+        std::abs(relN) > halfSpan + capsuleRadiusMeters) {
         return out;
     }
+    out.isFullyCovered =
+        (std::abs(relE) + capsuleRadiusMeters <= halfSpan) &&
+        (std::abs(relN) + capsuleRadiusMeters <= halfSpan);
 
-    const int peMin = std::clamp(static_cast<int>(std::floor((relE - capsuleRadiusMeters + kHalfSpan) / kSpacing)), 0, kDim - 1);
-    const int peMax = std::clamp(static_cast<int>(std::floor((relE + capsuleRadiusMeters + kHalfSpan) / kSpacing)), 0, kDim - 1);
-    const int pnMin = std::clamp(static_cast<int>(std::floor((relN - capsuleRadiusMeters + kHalfSpan) / kSpacing)), 0, kDim - 1);
-    const int pnMax = std::clamp(static_cast<int>(std::floor((relN + capsuleRadiusMeters + kHalfSpan) / kSpacing)), 0, kDim - 1);
+    const int peMin = std::clamp(static_cast<int>(std::floor((relE - capsuleRadiusMeters + halfSpan) / spacingMeters)), 0, kDim - 1);
+    const int peMax = std::clamp(static_cast<int>(std::floor((relE + capsuleRadiusMeters + halfSpan) / spacingMeters)), 0, kDim - 1);
+    const int pnMin = std::clamp(static_cast<int>(std::floor((relN - capsuleRadiusMeters + halfSpan) / spacingMeters)), 0, kDim - 1);
+    const int pnMax = std::clamp(static_cast<int>(std::floor((relN + capsuleRadiusMeters + halfSpan) / spacingMeters)), 0, kDim - 1);
     const float radiusSq = capsuleRadiusMeters * capsuleRadiusMeters;
 
     for (int pn = pnMin; pn <= pnMax; ++pn) {
-        const float minN = static_cast<float>(pn) * kSpacing - kHalfSpan;
-        const float maxN = minN + kSpacing;
+        const float minN = static_cast<float>(pn) * spacingMeters - halfSpan;
+        const float maxN = minN + spacingMeters;
         const float dN = std::max({minN - relN, relN - maxN, 0.0f});
         const float dNSq = dN * dN;
         if (dNSq >= radiusSq) {
@@ -105,12 +107,12 @@ CapsuleSolidSample sampleCapsuleSolidPatch(
         }
         const std::size_t rowBase = static_cast<std::size_t>(pn) * static_cast<std::size_t>(kDim);
         for (int pe = peMin; pe <= peMax; ++pe) {
-            const float minE = static_cast<float>(pe) * kSpacing - kHalfSpan;
-            const float maxE = minE + kSpacing;
+            const float minE = static_cast<float>(pe) * spacingMeters - halfSpan;
+            const float maxE = minE + spacingMeters;
             const float dE = std::max({minE - relE, relE - maxE, 0.0f});
             const float distSq = dE * dE + dNSq;
             if (distSq < radiusSq) {
-                const float cellH = probe.localSolidHeightPatch[rowBase + static_cast<std::size_t>(pe)];
+                const float cellH = grid[rowBase + static_cast<std::size_t>(pe)];
                 if (!std::isfinite(cellH)) {
                     continue;
                 }
@@ -126,6 +128,48 @@ CapsuleSolidSample sampleCapsuleSolidPatch(
     return out;
 }
 
+// Multi-scale GPU collision lookup: fine (+/-2.0 m, 0.125 m) when fully covered, else coarse (+/-16.0 m, 1.0 m max-pooled, #110).
+CapsuleSolidSample sampleCapsuleSolidPatch(
+    const gpu::GpuSurfaceProbeResult& probe,
+    float centerEastMeters,
+    float centerNorthMeters,
+    float capsuleRadiusMeters,
+    float blockingThresholdY
+) noexcept {
+    if (probe.patchValidFlag < 0.5f) {
+        return CapsuleSolidSample{};
+    }
+    const CapsuleSolidSample fine = sampleSingleSolidPatchGrid(
+        probe.localSolidHeightPatch,
+        gpu::kGpuSurfaceProbePatchSpacingMeters,
+        probe.patchCenterEastMeters,
+        probe.patchCenterNorthMeters,
+        centerEastMeters,
+        centerNorthMeters,
+        capsuleRadiusMeters,
+        blockingThresholdY
+    );
+    if (fine.isFullyCovered) {
+        return fine;
+    }
+    CapsuleSolidSample coarse = sampleSingleSolidPatchGrid(
+        probe.coarseSolidHeightPatch,
+        gpu::kGpuSurfaceProbeCoarsePatchSpacingMeters,
+        probe.patchCenterEastMeters,
+        probe.patchCenterNorthMeters,
+        centerEastMeters,
+        centerNorthMeters,
+        capsuleRadiusMeters,
+        blockingThresholdY
+    );
+    if (fine.hasSample) {
+        coarse.hasSample = true;
+        coarse.maxSolidHeightMeters = std::max(coarse.maxSolidHeightMeters, fine.maxSolidHeightMeters);
+        coarse.maxCliffPenetrationMeters = std::max(coarse.maxCliffPenetrationMeters, fine.maxCliffPenetrationMeters);
+    }
+    return coarse;
+}
+
 bool isCandidateBlockedByCliff(
     const gpu::GpuSurfaceProbeResult& probe,
     float currentEast,
@@ -133,10 +177,20 @@ bool isCandidateBlockedByCliff(
     float candidateEast,
     float candidateNorth,
     float capsuleRadiusMeters,
-    float blockingThresholdY
+    float blockingThresholdY,
+    bool requireVerifiedCoverage
 ) noexcept {
     const CapsuleSolidSample cand =
         sampleCapsuleSolidPatch(probe, candidateEast, candidateNorth, capsuleRadiusMeters, blockingThresholdY);
+    if (requireVerifiedCoverage && !cand.isFullyCovered) {
+        // Never allow moving blindly beyond verified collision patch coverage (#110 follow-up Finding 1).
+        // Permit only moving strictly back toward the patch center if starting outside coverage.
+        const float curDist = std::hypot(currentEast - probe.patchCenterEastMeters, currentNorth - probe.patchCenterNorthMeters);
+        const float candDist = std::hypot(candidateEast - probe.patchCenterEastMeters, candidateNorth - probe.patchCenterNorthMeters);
+        if (candDist >= curDist - 1.0e-4f) {
+            return true;
+        }
+    }
     if (!cand.hasSample || cand.maxCliffPenetrationMeters <= 0.0f) {
         return false;
     }
@@ -158,6 +212,7 @@ void sweepCapsuleHorizontal(
     float& inOutDeltaEast,
     float& inOutDeltaNorth,
     float blockingThresholdY,
+    bool requireVerifiedCoverage,
     CapsuleSolidSample& outFinalSample
 ) noexcept {
     if (probe.patchValidFlag < 0.5f) {
@@ -178,7 +233,7 @@ void sweepCapsuleHorizontal(
 
     const float totalDist = std::hypot(inOutDeltaEast, inOutDeltaNorth);
     const int substeps = (totalDist > 1.0e-5f)
-        ? std::clamp(static_cast<int>(std::ceil(totalDist / kSweepMaxSubstepMeters)), 1, 64)
+        ? std::clamp(static_cast<int>(std::ceil(totalDist / kSweepMaxSubstepMeters)), 1, 256)
         : 1;
     const float stepE = inOutDeltaEast / static_cast<float>(substeps);
     const float stepN = inOutDeltaNorth / static_cast<float>(substeps);
@@ -191,19 +246,19 @@ void sweepCapsuleHorizontal(
         }
         const float tryE = curE + stepE;
         const float tryN = curN + stepN;
-        if (!isCandidateBlockedByCliff(probe, curE, curN, tryE, tryN, kPlayerCapsuleRadiusMeters, blockingThresholdY)) {
+        if (!isCandidateBlockedByCliff(probe, curE, curN, tryE, tryN, kPlayerCapsuleRadiusMeters, blockingThresholdY, requireVerifiedCoverage)) {
             curE = tryE;
             curN = tryN;
             continue;
         }
         bool slid = false;
         if (std::abs(stepE) > 1.0e-6f &&
-            !isCandidateBlockedByCliff(probe, curE, curN, tryE, curN, kPlayerCapsuleRadiusMeters, blockingThresholdY)) {
+            !isCandidateBlockedByCliff(probe, curE, curN, tryE, curN, kPlayerCapsuleRadiusMeters, blockingThresholdY, requireVerifiedCoverage)) {
             curE = tryE;
             slid = true;
         }
         if (std::abs(stepN) > 1.0e-6f &&
-            !isCandidateBlockedByCliff(probe, curE, curN, curE, tryN, kPlayerCapsuleRadiusMeters, blockingThresholdY)) {
+            !isCandidateBlockedByCliff(probe, curE, curN, curE, tryN, kPlayerCapsuleRadiusMeters, blockingThresholdY, requireVerifiedCoverage)) {
             curN = tryN;
             slid = true;
         }
@@ -288,10 +343,14 @@ void stepPlayerLocomotion(
             float deltaNorth = -displacement.z;
             float deltaUp = displacement.y;
 
-            // Block horizontal cliff penetration at the player's flight altitude via swept 32x32 capsule test.
+            // Block horizontal cliff penetration at the player's flight altitude via multi-scale swept capsule test
+            // (fine +/-2 m + coarse +/-16 m max-pooled; require verified coverage below 2 km altitude, #110).
             const float flyCliffThresholdY = feetY + std::max(0.0f, deltaUp) + kFlyCliffThresholdAboveFeetMeters;
+            const bool requireVerifiedCoverage = (altitudeAboveGround < 2000.0f);
             CapsuleSolidSample finalSolid{};
-            sweepCapsuleHorizontal(probe, startEast, startNorth, deltaEast, deltaNorth, flyCliffThresholdY, finalSolid);
+            sweepCapsuleHorizontal(
+                probe, startEast, startNorth, deltaEast, deltaNorth, flyCliffThresholdY, requireVerifiedCoverage, finalSolid
+            );
 
             float localFloorY = groundY;
             if (finalSolid.hasSample && finalSolid.maxSolidHeightMeters <= flyCliffThresholdY) {
@@ -354,7 +413,7 @@ void stepPlayerLocomotion(
     float deltaNorth = velNorth * dt;
     const float maxClimbableY = feetY + kPlayerStepUpHeightMeters;
     CapsuleSolidSample finalSolid{};
-    sweepCapsuleHorizontal(probe, startEast, startNorth, deltaEast, deltaNorth, maxClimbableY, finalSolid);
+    sweepCapsuleHorizontal(probe, startEast, startNorth, deltaEast, deltaNorth, maxClimbableY, true, finalSolid);
 
     float newFeetY = feetY;
     if (inLiquidColumn) {
@@ -441,42 +500,27 @@ void stepPlayerLocomotion(
     cam.surfacePositionMeters.y = newFeetY + eyeHeight;
 }
 
-bool teleportPlayerToCrosshairTarget(world::SimulationWorldState& worldState) {
-    if (worldState.activeViewMode != camera::ViewMode::SurfaceVoxels) {
-        worldState.pendingCrosshairTeleport = false;
-        return false;
+namespace {
+
+bool doesProbeMatchTeleportRay(
+    const gpu::GpuSurfaceProbeResult& probe,
+    const glm::vec3& expectedOrigin,
+    const glm::vec3& expectedDir,
+    std::uint64_t expectedAnchorGen
+) noexcept {
+    if (!probe.hasRayMetadata) {
+        return true; // Synthetic CPU probe without GPU dispatch metadata.
     }
+    const glm::vec3 probeOrigin{probe.probeRayOriginX, probe.probeRayOriginY, probe.probeRayOriginZ};
+    const glm::vec3 probeDir{probe.probeRayDirX, probe.probeRayDirY, probe.probeRayDirZ};
+    // Strict exact-ray match (<0.08 deg, <=5 cm origin): at 1 km altitude a 4 deg stale ray misses by ~70 m (#110 Finding 2).
+    return (probe.probeAnchorGeneration == expectedAnchorGen) &&
+           (glm::dot(probeDir, expectedDir) >= 0.999999f) &&
+           (glm::length(probeOrigin - expectedOrigin) <= 0.05f);
+}
+
+bool executeCrosshairTeleportFromProbe(world::SimulationWorldState& worldState) {
     const auto& probe = worldState.latestSurfaceProbeResult;
-    const glm::vec3 curOrigin = worldState.cameraState.surfacePositionMeters;
-    const glm::vec3 curDir = camera::computeSurfaceForwardDirection(worldState.cameraState);
-
-    // Bind crosshair hits to their exact click ray & anchor frame so turning the camera never teleports
-    // to a stale probe from the previous view (#110 review finding 2).
-    if (probe.hasRayMetadata) {
-        const glm::vec3 expectedOrigin =
-            worldState.pendingCrosshairTeleport ? worldState.pendingTeleportRayOriginMeters : curOrigin;
-        const glm::vec3 expectedDir =
-            worldState.pendingCrosshairTeleport ? worldState.pendingTeleportRayDirectionUnit : curDir;
-        const std::uint64_t expectedAnchorGen =
-            worldState.pendingCrosshairTeleport ? worldState.pendingTeleportAnchorGeneration : worldState.surfaceAnchorGeneration;
-
-        const glm::vec3 probeOrigin{probe.probeRayOriginX, probe.probeRayOriginY, probe.probeRayOriginZ};
-        const glm::vec3 probeDir{probe.probeRayDirX, probe.probeRayDirY, probe.probeRayDirZ};
-        const bool rayMatches =
-            (probe.probeAnchorGeneration == expectedAnchorGen) &&
-            (glm::dot(probeDir, expectedDir) >= 0.996f) &&
-            (glm::length(probeOrigin - expectedOrigin) <= 1.0f);
-        if (!rayMatches) {
-            if (!worldState.pendingCrosshairTeleport) {
-                worldState.pendingCrosshairTeleport = true;
-                worldState.pendingTeleportRayOriginMeters = curOrigin;
-                worldState.pendingTeleportRayDirectionUnit = curDir;
-                worldState.pendingTeleportAnchorGeneration = worldState.surfaceAnchorGeneration;
-            }
-            return false;
-        }
-    }
-
     worldState.pendingCrosshairTeleport = false;
     if (probe.hitFoundFlag < 0.5f) {
         return false;
@@ -509,6 +553,81 @@ bool teleportPlayerToCrosshairTarget(world::SimulationWorldState& worldState) {
         world::landAtPlanetDirection(worldState, targetAnchor.anchorDirection);
     }
     return true;
+}
+
+} // namespace
+
+bool teleportPlayerToCrosshairTarget(world::SimulationWorldState& worldState) {
+    if (worldState.activeViewMode != camera::ViewMode::SurfaceVoxels) {
+        worldState.pendingCrosshairTeleport = false;
+        return false;
+    }
+    const auto& probe = worldState.latestSurfaceProbeResult;
+    const glm::vec3 curOrigin = worldState.cameraState.surfacePositionMeters;
+    const glm::vec3 curDir = camera::computeSurfaceForwardDirection(worldState.cameraState);
+
+    if (worldState.pendingCrosshairTeleport &&
+        worldState.pendingTeleportAnchorGeneration == worldState.surfaceAnchorGeneration &&
+        doesProbeMatchTeleportRay(
+            probe,
+            worldState.pendingTeleportRayOriginMeters,
+            worldState.pendingTeleportRayDirectionUnit,
+            worldState.pendingTeleportAnchorGeneration
+        )) {
+        return executeCrosshairTeleportFromProbe(worldState);
+    }
+
+    if (doesProbeMatchTeleportRay(probe, curOrigin, curDir, worldState.surfaceAnchorGeneration)) {
+        return executeCrosshairTeleportFromProbe(worldState);
+    }
+
+    // Store the exact clicked ray so resolveSurfaceProbeRayForFrame dispatches it on the very next GPU frame (#110).
+    worldState.pendingCrosshairTeleport = true;
+    worldState.pendingTeleportRayOriginMeters = curOrigin;
+    worldState.pendingTeleportRayDirectionUnit = curDir;
+    worldState.pendingTeleportAnchorGeneration = worldState.surfaceAnchorGeneration;
+    return false;
+}
+
+bool completePendingCrosshairTeleport(world::SimulationWorldState& worldState) {
+    if (!worldState.pendingCrosshairTeleport) {
+        return false;
+    }
+    if (worldState.activeViewMode != camera::ViewMode::SurfaceVoxels ||
+        worldState.pendingTeleportAnchorGeneration != worldState.surfaceAnchorGeneration) {
+        worldState.pendingCrosshairTeleport = false;
+        return false;
+    }
+    if (!doesProbeMatchTeleportRay(
+            worldState.latestSurfaceProbeResult,
+            worldState.pendingTeleportRayOriginMeters,
+            worldState.pendingTeleportRayDirectionUnit,
+            worldState.pendingTeleportAnchorGeneration
+        )) {
+        return false;
+    }
+    return executeCrosshairTeleportFromProbe(worldState);
+}
+
+camera::CameraRay resolveSurfaceProbeRayForFrame(
+    const world::SimulationWorldState& worldState,
+    float viewportAspectRatio
+) noexcept {
+    if (worldState.activeViewMode == camera::ViewMode::SurfaceVoxels &&
+        worldState.pendingCrosshairTeleport &&
+        worldState.pendingTeleportAnchorGeneration == worldState.surfaceAnchorGeneration) {
+        return camera::CameraRay{
+            worldState.pendingTeleportRayOriginMeters,
+            worldState.pendingTeleportRayDirectionUnit,
+        };
+    }
+    return camera::computeCameraRayFromNormalizedScreen(
+        worldState.cameraState,
+        camera::ViewMode::SurfaceVoxels,
+        viewportAspectRatio,
+        0.5f,
+        0.5f
+    );
 }
 
 } // namespace derivean::engine::player
