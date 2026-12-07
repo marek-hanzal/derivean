@@ -1,4 +1,4 @@
-// Cohesive GPU contract test suite for Slice 2.1 radiative cooling, #76 48-bit residual precision, #133 unified constant-forcing background/solar/sub-background/zero-background radiative balance, deep-time jump replay, and ledger conservation (1260 lines).
+// Cohesive GPU contract test suite for Slice 2.1 radiative cooling, #76 48-bit residual precision, #133 unified constant-forcing background/solar/sub-background/zero-background radiative balance, deep-time jump replay, and ledger conservation (1322 lines).
 #include "GpuContractTestHelpers.hpp"
 #include "GpuContractTests.hpp"
 
@@ -324,7 +324,8 @@ bool verifyBackgroundAndNearEquilibriumRadiativeContract133(const render::device
         double siderealAngularVelocityRadiansPerSecond,
         double totalDurationSeconds,
         int subdivisionCount,
-        engine::world::SimulationWorldState& outputWorld
+        engine::world::SimulationWorldState& outputWorld,
+        engine::gpu::GpuSurfaceProbeResult* outputSurfaceProbe = nullptr
     ) -> bool {
         outputWorld = buildUniformSolidPeridotiteWorld(
             initialTemperatureKelvin,
@@ -346,6 +347,25 @@ bool verifyBackgroundAndNearEquilibriumRadiativeContract133(const render::device
             SDL_WaitForGPUIdle(graphicsDevice.deviceHandle());
         }
         const bool synced = simulationEngine.syncCurrentPlanetStateBlocking(outputWorld);
+        if (synced && outputSurfaceProbe != nullptr) {
+            engine::world::switchActiveViewMode(outputWorld, engine::camera::ViewMode::SurfaceVoxels);
+            outputWorld.cameraState.surfacePositionMeters = glm::vec3{0.0f, 100.0f, 0.0f};
+            SDL_GPUCommandBuffer* commandBuffer = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
+            if (commandBuffer == nullptr) {
+                return false;
+            }
+            simulationEngine.dispatchFrameSimulation(
+                commandBuffer, outputWorld, 0.0, outputWorld.cameraState.surfacePositionMeters,
+                glm::vec3{0.0f, -1.0f, 0.0f}, false
+            );
+            SDL_GPUFence* fence = SDL_SubmitGPUCommandBufferAndAcquireFence(commandBuffer);
+            simulationEngine.trackSubmittedFence(fence, false, &outputWorld);
+            if (fence == nullptr) {
+                return false;
+            }
+            simulationEngine.pollCompletedReadbacks(outputWorld, true);
+            *outputSurfaceProbe = simulationEngine.latestProbeResult();
+        }
         simulationEngine.shutdown();
         return synced;
     };
@@ -596,9 +616,11 @@ bool verifyBackgroundAndNearEquilibriumRadiativeContract133(const render::device
         constexpr double shortDurationSeconds = 0.1;
         engine::world::SimulationWorldState tinySolarSingleWorld;
         engine::world::SimulationWorldState tinySolarSplitWorld;
+        engine::gpu::GpuSurfaceProbeResult surfaceProbe{};
         if (!runRadiativeJumpSubdivisions(
                 initialTemperatureKelvin, backgroundTemperatureKelvin, thermalLayerDepthMeters,
-                true, tinySolarConstantWattsPerSquareMeter, 7.2921159e-5, shortDurationSeconds, 1, tinySolarSingleWorld
+                true, tinySolarConstantWattsPerSquareMeter, 7.2921159e-5, shortDurationSeconds, 1,
+                tinySolarSingleWorld, &surfaceProbe
             ) ||
             !runRadiativeJumpSubdivisions(
                 initialTemperatureKelvin, backgroundTemperatureKelvin, thermalLayerDepthMeters,
@@ -683,6 +705,46 @@ bool verifyBackgroundAndNearEquilibriumRadiativeContract133(const render::device
                 tinySolarSingleAbsorbedSolar,
                 tinySolarMaximumBudgetDrift
             );
+            return false;
+        }
+
+        constexpr float viewportAspectRatio = 16.0f / 9.0f;
+        const auto localSample = engine::world::buildFrameDiagnosticReport(
+            tinySolarSingleWorld, surfaceProbe, viewportAspectRatio, 0.5f, 0.5f, 60.0
+        ).inspectedVoxelColumn;
+        // Above the local domain visibility limit, the crosshair uses the planet readback.
+        tinySolarSingleWorld.cameraState.surfacePositionMeters.y = 60000.0f;
+        tinySolarSingleWorld.cameraState.surfacePitchRadians = -0.75f;
+        const auto horizonSample = engine::world::buildFrameDiagnosticReport(
+            tinySolarSingleWorld, {}, viewportAspectRatio, 0.5f, 0.5f, 60.0
+        ).inspectedVoxelColumn;
+        const auto expectedFlux = [&](double temperatureKelvin) {
+            return solidEmissivity * stefanBoltzmannConstant *
+                (std::pow(temperatureKelvin, 4) - std::pow(backgroundTemperatureKelvin, 4));
+        };
+        const double initialFlux = tinySolarSingleWorld.initialPlanetState.outgoingLongwaveFluxWattsPerSquareMeter[0U];
+        const double planetFlux = tinySolarSingleWorld.currentPlanetState.outgoingLongwaveFluxWattsPerSquareMeter[0U];
+        const double initialMeanFlux = tinySolarSingleWorld.initialPlanetState.lastInstantaneousRadiatedPowerWatts /
+            tinySolarSingleWorld.planetGrid.totalSurfaceAreaSquareMeters;
+        // The planet readback stores the flux and temperature in FP32.
+        constexpr double fluxToleranceWattsPerSquareMeter = 0.02;
+        const auto matchesExpectedFlux = [&](double fluxWattsPerSquareMeter, double temperatureKelvin) {
+            return std::abs(fluxWattsPerSquareMeter - expectedFlux(temperatureKelvin)) <= fluxToleranceWattsPerSquareMeter;
+        };
+        const bool fluxesAgree = localSample.hasValidHit && horizonSample.hasValidHit &&
+            localSample.temperatureKelvin > initialTemperatureKelvin &&
+            matchesExpectedFlux(initialFlux, initialTemperatureKelvin) &&
+            std::abs(initialMeanFlux - initialFlux) <= fluxToleranceWattsPerSquareMeter &&
+            matchesExpectedFlux(planetFlux, tinySolarSingleWorld.currentPlanetState.temperatureKelvin[0U]) &&
+            matchesExpectedFlux(localSample.outgoingLongwaveFluxWattsPerSquareMeter, localSample.temperatureKelvin) &&
+            matchesExpectedFlux(horizonSample.outgoingLongwaveFluxWattsPerSquareMeter, horizonSample.temperatureKelvin);
+        std::printf(
+            "[test-gpu] #133 signed longwave flux (W/m^2): initial=%.3f gpu=%.3f local=%.3f horizon=%.3f hits=%d/%d (%s)\n",
+            initialFlux, planetFlux, localSample.outgoingLongwaveFluxWattsPerSquareMeter,
+            horizonSample.outgoingLongwaveFluxWattsPerSquareMeter, localSample.hasValidHit, horizonSample.hasValidHit,
+            fluxesAgree ? "PASS" : "FAIL"
+        );
+        if (!fluxesAgree) {
             return false;
         }
     }

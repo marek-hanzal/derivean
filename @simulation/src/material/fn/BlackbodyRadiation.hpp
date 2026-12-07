@@ -12,6 +12,7 @@ LinearRgbColor computeBlackbodyLinearRgb(double temperatureKelvin) noexcept;
 
 // Stefan-Boltzmann outgoing net radiative heat flux [W/m^2] from a surface at temperatureKelvin
 // into deep space at spaceTemperatureKelvin (Stefan 1879; Boltzmann 1884).
+// Negative flux means the radiative background heats the surface.
 double computeRadiativeHeatFluxWattsPerSquareMeter(
     double thermalEmissivity,
     double temperatureKelvin,

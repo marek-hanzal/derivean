@@ -92,12 +92,20 @@ double computeRadiativeHeatFluxWattsPerSquareMeter(
     if (thermalEmissivity <= 0.0) {
         return 0.0;
     }
-    const double clampedTemperature = std::max(temperatureKelvin, spaceTemperatureKelvin);
-    const double temperatureSquared = clampedTemperature * clampedTemperature;
-    const double spaceSquared = spaceTemperatureKelvin * spaceTemperatureKelvin;
+    const double surfaceTemperatureKelvin = std::max(temperatureKelvin, 0.0);
+    const double backgroundTemperatureKelvin = std::max(spaceTemperatureKelvin, 0.0);
+    const double temperatureDifferenceKelvin = surfaceTemperatureKelvin - backgroundTemperatureKelvin;
+    if (temperatureDifferenceKelvin == 0.0) {
+        return 0.0;
+    }
+
+    // Factor the difference of fourth powers as in the GPU diagnostic to retain precision near equilibrium.
+    const double temperatureSumKelvin = surfaceTemperatureKelvin + backgroundTemperatureKelvin;
+    const double sumOfSquaredTemperatures =
+        surfaceTemperatureKelvin * surfaceTemperatureKelvin + backgroundTemperatureKelvin * backgroundTemperatureKelvin;
     return thermalEmissivity *
            stefanBoltzmannConstantWattsPerSquareMeterKelvinFourth *
-           (temperatureSquared * temperatureSquared - spaceSquared * spaceSquared);
+           ((temperatureDifferenceKelvin * temperatureSumKelvin) * sumOfSquaredTemperatures);
 }
 
 double computeSurfaceSolarAlbedo(const MaterialProperties& materialProperties) noexcept {
