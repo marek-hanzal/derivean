@@ -1,6 +1,6 @@
-// Physical Rayleigh + Mie + Chappuis Ozone + Kasten-Young (1989) air mass + Bennett (1982) refraction
-// directional solar, 3-lobe hemisphere sky irradiance, sunlit ground bounce, and calibrated AgX exposure
-// (1:1 radiometric port of original DeRivean SkyLight.cpp, zero sky-dome draw).
+// Cohesive physical Rayleigh + Mie + Chappuis Ozone + Kasten-Young (1989) air mass + Bennett (1982)
+// refraction directional solar irradiance, 3-lobe hemisphere sky fill, sunlit ground bounce, and
+// calibrated AgX exposure mirrored in ContinuumSurface.frag.slang for orbit-to-surface parity (324 lines).
 #include "world/fn/EvaluateSkyLight.hpp"
 
 #include <algorithm>
@@ -13,206 +13,312 @@ namespace derivean::render::world {
 namespace {
 
 constexpr double kPi = 3.14159265358979323846;
-// Physical clear-sky direct-to-sky ratio (~5:1 CIE clear sky irradiance) calibrated for AgX 16.5 EV
-// without post-pass SSGI/GTAO brightening so cast shadows read crisply against warm direct sunlight.
-constexpr double kSunStrength = 4.60;
-constexpr double kSkyDomeScale = 2.85;
-constexpr std::array<double, 3> kCleanAir = {5.8e-6, 1.35e-5, 3.31e-5};
-constexpr double kCleanAirHeight = 8400.0;
-constexpr std::array<double, 3> kOzoneTau = {0.022, 0.036, 0.002};
-constexpr std::array<double, 3> kNightAirglow = {0.0028, 0.0044, 0.0082};
-constexpr std::array<double, 3> kNightFloor = {0.036, 0.048, 0.072};
 
-double smooth(double edge0, double edge1, double value) noexcept {
-    const double t = std::clamp((value - edge0) / (edge1 - edge0), 0.0, 1.0);
-    return t * t * (3.0 - 2.0 * t);
+// --- Physically measured / literature-derived atmospheric optical constants ---
+// Sea-level Rayleigh scattering coefficients [m^-1] at RGB effective wavelengths (680, 550, 440 nm)
+// and isothermal Rayleigh scale height [m] (Bruneton & Neyret 2008).
+// Zenith Rayleigh optical depths: tau_Rayleigh = {0.04872, 0.11340, 0.27804} (dimensionless).
+constexpr std::array<double, 3> kRayleighSeaLevelScatteringPerMeter = {5.8e-6, 1.35e-5, 3.31e-5};
+constexpr double kRayleighScaleHeightMeters = 8400.0;
+// Clear-atmosphere Mie aerosol zenith optical depth at 550 nm (dimensionless) and Angstrom spectral
+// ratios across R/G/B (zenith tau_Mie = {0.01968, 0.02400, 0.02976}), single-scattering albedo,
+// and Henyey-Greenstein asymmetry parameter g (Henyey & Greenstein 1941).
+constexpr double kBaselineAerosolOpticalDepth = 0.024;
+constexpr std::array<double, 3> kAerosolSpectralScaling = {0.82, 1.0, 1.24};
+constexpr std::array<double, 3> kAerosolSingleScatteringAlbedo = {0.92, 0.90, 0.87};
+constexpr double kAerosolPhaseAsymmetry = 0.72;
+// Chappuis-band column ozone zenith optical depth (~300 Dobson Units, dimensionless).
+constexpr std::array<double, 3> kOzoneChappuisOpticalDepth = {0.022, 0.036, 0.002};
+// Maximum horizon relative optical air mass [dimensionless] at -1 deg apparent elevation (Kasten & Young 1989).
+constexpr double kMaximumOpticalAirMass = 38.0;
+
+// --- Visual exposure & look-development calibration constants (AgX 16.5 EV display transform) ---
+// Direct solar irradiance exposure scale [radiance units] establishing a ~5:1 clear-sky direct-to-sky
+// irradiance ratio for AgX 16.5 EV headroom without post-pass SSGI brightening.
+constexpr double kDirectSolarIrradianceExposureScale = 4.60;
+// Sky dome radiance exposure scale and hemisphere irradiance integration weight [dimensionless].
+constexpr double kSkyDomeRadianceExposureScale = 2.85;
+constexpr double kSkyHemisphereIrradianceWeight = 0.52;
+// Artistic scotopic night sky floor and faint airglow [radiance units] preserving night terrain legibility.
+constexpr std::array<double, 3> kNightAirglowRadiance = {0.0028, 0.0044, 0.0082};
+constexpr std::array<double, 3> kNightScotopicVisibilityFloor = {0.036, 0.048, 0.072};
+// Virtual camera AgX exposure adaptation from crisp midday (0.94) to night (1.48).
+constexpr float kAgxMiddayExposure = 0.94f;
+constexpr float kAgxNightExposure = 1.48f;
+
+double evaluateSmoothstep(double edgeMinimum, double edgeMaximum, double value) noexcept {
+    const double normalized = std::clamp((value - edgeMinimum) / (edgeMaximum - edgeMinimum), 0.0, 1.0);
+    return normalized * normalized * (3.0 - 2.0 * normalized);
 }
 
-// Dimensionless Kasten & Young (1989) relative optical air mass.
-double rawOpticalAirMass(double elevationRadians) noexcept {
-    const double deg = std::max(-1.0, elevationRadians * 180.0 / kPi);
-    const double denom = std::sin(std::max(0.0, deg) * kPi / 180.0) + 0.50572 * std::pow(deg + 6.07995, -1.6364);
-    return std::min(38.0, 1.0 / std::max(denom, 1.0e-3));
+// Dimensionless Kasten & Young (1989) relative optical air mass for apparent elevation [radians].
+double evaluateKastenYoungOpticalAirMass(double elevationRadians) noexcept {
+    const double elevationDegrees = std::max(-1.0, elevationRadians * 180.0 / kPi);
+    const double denominator =
+        std::sin(std::max(0.0, elevationDegrees) * kPi / 180.0) +
+        0.50572 * std::pow(elevationDegrees + 6.07995, -1.6364);
+    return std::min(kMaximumOpticalAirMass, 1.0 / std::max(denominator, 1.0e-3));
 }
 
-// Bennett (1982) atmospheric horizon refraction (radians).
-double bennettRefractionRadians(double elevationRadians) noexcept {
-    const double deg = elevationRadians * 180.0 / kPi;
-    if (deg <= -2.5 || deg > 89.5) {
+// Bennett (1982) atmospheric horizon refraction [radians] for true solar elevation [radians].
+double evaluateBennettRefractionRadians(double trueElevationRadians) noexcept {
+    const double elevationDegrees = trueElevationRadians * 180.0 / kPi;
+    if (elevationDegrees <= -2.5 || elevationDegrees > 89.5) {
         return 0.0;
     }
-    const double clamped = std::max(-0.5, deg);
-    const double ramp = (deg >= -0.5) ? 1.0 : (deg + 2.5) / 2.0;
-    const double sm = ramp * ramp * (3.0 - 2.0 * ramp);
-    const double arcmin = 1.0 / std::tan((clamped + 7.31 / (clamped + 4.4)) * kPi / 180.0);
-    return (arcmin / 60.0) * (kPi / 180.0) * sm;
+    const double clampedDegrees = std::max(-0.5, elevationDegrees);
+    const double fadeRamp = (elevationDegrees >= -0.5) ? 1.0 : (elevationDegrees + 2.5) / 2.0;
+    const double smoothFade = fadeRamp * fadeRamp * (3.0 - 2.0 * fadeRamp);
+    const double refractionArcminutes =
+        1.0 / std::tan((clampedDegrees + 7.31 / (clampedDegrees + 4.4)) * kPi / 180.0);
+    return (refractionArcminutes / 60.0) * (kPi / 180.0) * smoothFade;
 }
 
-glm::dvec3 applyBennettRefraction(const glm::dvec3& dir) noexcept {
-    const double trueElev = std::asin(std::clamp(dir.y, -1.0, 1.0));
-    const double refr = bennettRefractionRadians(trueElev);
-    if (refr <= 1.0e-6) {
-        return dir;
+glm::dvec3 applyBennettAtmosphericRefraction(const glm::dvec3& trueDirection) noexcept {
+    const double trueElevationRadians = std::asin(std::clamp(trueDirection.y, -1.0, 1.0));
+    const double refractionRadians = evaluateBennettRefractionRadians(trueElevationRadians);
+    if (refractionRadians <= 1.0e-6) {
+        return trueDirection;
     }
-    const double appElev = std::min(kPi * 0.5 - 1.0e-5, trueElev + refr);
-    const double horiz = std::hypot(dir.x, dir.z);
-    if (horiz <= 1.0e-6) {
-        return dir;
+    const double apparentElevationRadians = std::min(kPi * 0.5 - 1.0e-5, trueElevationRadians + refractionRadians);
+    const double horizontalLength = std::hypot(trueDirection.x, trueDirection.z);
+    if (horizontalLength <= 1.0e-6) {
+        return trueDirection;
     }
-    const double s = std::cos(appElev) / horiz;
-    return glm::dvec3{dir.x * s, std::sin(appElev), dir.z * s};
+    const double horizontalScale = std::cos(apparentElevationRadians) / horizontalLength;
+    return glm::dvec3{
+        trueDirection.x * horizontalScale,
+        std::sin(apparentElevationRadians),
+        trueDirection.z * horizontalScale,
+    };
 }
 
 // Single + multiple scattering Rayleigh + Mie + Chappuis Ozone sky dome radiance sample.
-std::array<double, 3> samplePhysicalSky(double viewY, double sunY, double cosTheta, double hazeCol) noexcept {
-    const double sunDeg = std::asin(std::clamp(sunY, -1.0, 1.0)) * 180.0 / kPi;
-    const double twilight = (sunDeg >= 0.0) ? 1.0 : std::exp(sunDeg * 0.34);
-    if (twilight < 1.0e-5) {
-        return kNightAirglow;
+std::array<double, 3> samplePhysicalSkyRadiance(
+    double viewElevationSine,
+    double sunElevationSine,
+    double scatteringCosine,
+    double aerosolOpticalDepth
+) noexcept {
+    const double sunElevationDegrees = std::asin(std::clamp(sunElevationSine, -1.0, 1.0)) * 180.0 / kPi;
+    const double twilightAttenuation = (sunElevationDegrees >= 0.0) ? 1.0 : std::exp(sunElevationDegrees * 0.34);
+    if (twilightAttenuation < 1.0e-5) {
+        return kNightAirglowRadiance;
     }
 
-    const double sunMass = rawOpticalAirMass(std::max(-0.012, std::asin(std::max(-0.012, sunY))));
-    const double viewMass = rawOpticalAirMass(std::asin(std::max(0.015, viewY)));
+    const double solarAirMass =
+        evaluateKastenYoungOpticalAirMass(std::max(-0.012, std::asin(std::max(-0.012, sunElevationSine))));
+    const double viewAirMass =
+        evaluateKastenYoungOpticalAirMass(std::asin(std::max(0.015, viewElevationSine)));
 
-    const double pRay = 0.75 * (1.0 + cosTheta * cosTheta);
-    constexpr double g = 0.72;
-    const double pMie = ((1.0 - g * g) / std::pow(std::max(0.04, 1.0 + g * g - 2.0 * g * cosTheta), 1.5)) * 0.22;
+    const double rayleighPhase = 0.75 * (1.0 + scatteringCosine * scatteringCosine);
+    const double asymmetrySquared = kAerosolPhaseAsymmetry * kAerosolPhaseAsymmetry;
+    const double miePhaseDenominator =
+        std::max(0.04, 1.0 + asymmetrySquared - 2.0 * kAerosolPhaseAsymmetry * scatteringCosine);
+    const double miePhase = ((1.0 - asymmetrySquared) / std::pow(miePhaseDenominator, 1.5)) * 0.22;
 
-    const double lowSun = std::exp(-std::max(0.0, sunDeg) / 9.0);
-    const double crimsonWindow = smooth(4.2, -0.6, sunDeg) * smooth(-6.5, -1.8, sunDeg);
-    const double aeroRedden = std::min(1.6, 0.35 + hazeCol * 4.5);
-    const double scale = kSkyDomeScale * 0.44 * twilight;
+    const double lowSunFactor = std::exp(-std::max(0.0, sunElevationDegrees) / 9.0);
+    const double twilightHorizonWindow =
+        evaluateSmoothstep(4.2, -0.6, sunElevationDegrees) * evaluateSmoothstep(-6.5, -1.8, sunElevationDegrees);
+    const double aerosolReddening = std::min(1.6, 0.35 + aerosolOpticalDepth * 4.5);
+    const double radianceScale = kSkyDomeRadianceExposureScale * 0.44 * twilightAttenuation;
 
-    const double ozWindow = smooth(5.0, -0.5, sunDeg) * smooth(-16.0, -7.0, sunDeg);
-    const double ozGauss =
-        std::exp(-std::pow((sunDeg + 3.8) / 4.2, 2.0)) * ozWindow * std::exp(-hazeCol * 0.5) * (0.38 + 0.62 * viewY);
-    const double cervankyArch =
-        crimsonWindow * aeroRedden * std::pow(std::max(0.0, cosTheta), 2.2) * std::exp(-std::max(0.0, viewY) * 4.8);
+    const double ozoneTwilightWindow =
+        evaluateSmoothstep(5.0, -0.5, sunElevationDegrees) * evaluateSmoothstep(-16.0, -7.0, sunElevationDegrees);
+    const double ozoneTwilightBand =
+        std::exp(-std::pow((sunElevationDegrees + 3.8) / 4.2, 2.0)) *
+        ozoneTwilightWindow *
+        std::exp(-aerosolOpticalDepth * 0.5) *
+        (0.38 + 0.62 * viewElevationSine);
+    const double twilightHorizonArch =
+        twilightHorizonWindow *
+        aerosolReddening *
+        std::pow(std::max(0.0, scatteringCosine), 2.2) *
+        std::exp(-std::max(0.0, viewElevationSine) * 4.8);
 
-    constexpr std::array<double, 3> hazeSpec = {0.82, 1.0, 1.24};
-    constexpr std::array<double, 3> hazeAlbedo = {0.92, 0.90, 0.87};
-    constexpr std::array<double, 3> angstrom = {0.78, 1.05, 1.48};
-    constexpr std::array<double, 3> ozTint = {0.006, 0.012, 0.026};
-    constexpr std::array<double, 3> cervTint = {0.24, 0.032, 0.055};
+    constexpr std::array<double, 3> kTwilightAngstromRatios = {0.78, 1.05, 1.48};
+    constexpr std::array<double, 3> kOzoneTwilightTint = {0.006, 0.012, 0.026};
+    constexpr std::array<double, 3> kTwilightHorizonArchTint = {0.24, 0.032, 0.055};
 
-    std::array<double, 3> out{};
-    for (int c = 0; c < 3; ++c) {
-        const double tauR = kCleanAir[c] * kCleanAirHeight;
-        const double tauM = hazeCol * hazeSpec[c] * (1.0 + crimsonWindow * (angstrom[c] - 1.0));
-        const double tauO3 = kOzoneTau[c];
-        const double sunTrans =
-            std::exp(-(tauR + tauM * 0.95 + tauO3 * (1.0 + lowSun * 2.1 + crimsonWindow * 1.4)) * sunMass);
-        const double rayScat = (1.0 - std::exp(-tauR * viewMass)) * pRay;
-        const double mieScat = (1.0 - std::exp(-tauM * viewMass)) * pMie * hazeAlbedo[c] * (1.0 + lowSun * 0.65);
-        const double multiScat =
-            (1.0 - std::exp(-(tauR * 0.65 + tauM * 0.45) * viewMass)) * 0.28 * std::exp(-tauO3 * sunMass * 0.8);
-        const double ozTwi = ozGauss * ozTint[c];
-        const double cerv = cervankyArch * cervTint[c];
-        out[c] = (sunTrans * (rayScat + mieScat) + multiScat * std::max(0.08, sunTrans)) * scale +
-                 ozTwi + cerv + kNightAirglow[c];
+    std::array<double, 3> skyRadiance{};
+    for (int channelIndex = 0; channelIndex < 3; ++channelIndex) {
+        const double rayleighOpticalDepth =
+            kRayleighSeaLevelScatteringPerMeter[channelIndex] * kRayleighScaleHeightMeters;
+        const double mieOpticalDepth =
+            aerosolOpticalDepth *
+            kAerosolSpectralScaling[channelIndex] *
+            (1.0 + twilightHorizonWindow * (kTwilightAngstromRatios[channelIndex] - 1.0));
+        const double ozoneOpticalDepth = kOzoneChappuisOpticalDepth[channelIndex];
+        const double solarTransmittance = std::exp(
+            -(rayleighOpticalDepth +
+              mieOpticalDepth * 0.95 +
+              ozoneOpticalDepth * (1.0 + lowSunFactor * 2.1 + twilightHorizonWindow * 1.4)) *
+            solarAirMass
+        );
+        const double rayleighScattering =
+            (1.0 - std::exp(-rayleighOpticalDepth * viewAirMass)) * rayleighPhase;
+        const double mieScattering =
+            (1.0 - std::exp(-mieOpticalDepth * viewAirMass)) *
+            miePhase *
+            kAerosolSingleScatteringAlbedo[channelIndex] *
+            (1.0 + lowSunFactor * 0.65);
+        const double multipleScattering =
+            (1.0 - std::exp(-(rayleighOpticalDepth * 0.65 + mieOpticalDepth * 0.45) * viewAirMass)) *
+            0.28 *
+            std::exp(-ozoneOpticalDepth * solarAirMass * 0.8);
+        const double ozoneTwilightContribution = ozoneTwilightBand * kOzoneTwilightTint[channelIndex];
+        const double horizonArchContribution = twilightHorizonArch * kTwilightHorizonArchTint[channelIndex];
+        skyRadiance[channelIndex] =
+            (solarTransmittance * (rayleighScattering + mieScattering) +
+             multipleScattering * std::max(0.08, solarTransmittance)) *
+                radianceScale +
+            ozoneTwilightContribution +
+            horizonArchContribution +
+            kNightAirglowRadiance[channelIndex];
     }
-    return out;
+    return skyRadiance;
 }
 
 } // namespace
 
 SkyLightingState evaluateSkyLighting(const glm::vec3& sunDirectionEnu) noexcept {
-    glm::dvec3 sunRaw{
+    glm::dvec3 apparentSunDirection{
         static_cast<double>(sunDirectionEnu.x),
         static_cast<double>(sunDirectionEnu.y),
         static_cast<double>(sunDirectionEnu.z),
     };
-    if (glm::length(sunRaw) < 1.0e-6) {
-        sunRaw = glm::dvec3{0.4, 0.85, 0.35};
+    if (glm::length(apparentSunDirection) < 1.0e-6) {
+        apparentSunDirection = glm::dvec3{0.4, 0.85, 0.35};
     }
-    sunRaw = applyBennettRefraction(glm::normalize(sunRaw));
+    apparentSunDirection = applyBennettAtmosphericRefraction(glm::normalize(apparentSunDirection));
 
-    const double sunY = sunRaw.y;
-    const double sunHoriz = std::sqrt(std::max(0.0, 1.0 - sunY * sunY));
-    constexpr double kBaselineHazeCol = 0.024;
+    const double sunElevationSine = apparentSunDirection.y;
+    const double sunHorizontalCosine = std::sqrt(std::max(0.0, 1.0 - sunElevationSine * sunElevationSine));
 
-    const auto zenith = samplePhysicalSky(1.0, sunY, std::max(0.0, sunY), kBaselineHazeCol);
-    const auto horSunWide = samplePhysicalSky(0.14, sunY, sunHoriz * 0.62 + sunY * 0.14, kBaselineHazeCol);
-    const auto horSide = samplePhysicalSky(0.08, sunY, 0.0, kBaselineHazeCol);
-    const auto horAntiWide = samplePhysicalSky(0.14, sunY, -sunHoriz * 0.62 + sunY * 0.14, kBaselineHazeCol);
+    const auto zenithRadiance = samplePhysicalSkyRadiance(
+        1.0, sunElevationSine, std::max(0.0, sunElevationSine), kBaselineAerosolOpticalDepth
+    );
+    const auto sunwardHorizonRadiance = samplePhysicalSkyRadiance(
+        0.14, sunElevationSine, sunHorizontalCosine * 0.62 + sunElevationSine * 0.14, kBaselineAerosolOpticalDepth
+    );
+    const auto sideHorizonRadiance = samplePhysicalSkyRadiance(
+        0.08, sunElevationSine, 0.0, kBaselineAerosolOpticalDepth
+    );
+    const auto antiSolarHorizonRadiance = samplePhysicalSkyRadiance(
+        0.14, sunElevationSine, -sunHorizontalCosine * 0.62 + sunElevationSine * 0.14, kBaselineAerosolOpticalDepth
+    );
 
-    const glm::vec3 horizonCol{
-        static_cast<float>(horSide[0] * 0.68 + horSunWide[0] * 0.22 + horAntiWide[0] * 0.10),
-        static_cast<float>(horSide[1] * 0.68 + horSunWide[1] * 0.22 + horAntiWide[1] * 0.10),
-        static_cast<float>(horSide[2] * 0.68 + horSunWide[2] * 0.22 + horAntiWide[2] * 0.10),
+    const glm::vec3 azimuthWeightedHorizonRadiance{
+        static_cast<float>(
+            sideHorizonRadiance[0] * 0.68 + sunwardHorizonRadiance[0] * 0.22 + antiSolarHorizonRadiance[0] * 0.10
+        ),
+        static_cast<float>(
+            sideHorizonRadiance[1] * 0.68 + sunwardHorizonRadiance[1] * 0.22 + antiSolarHorizonRadiance[1] * 0.10
+        ),
+        static_cast<float>(
+            sideHorizonRadiance[2] * 0.68 + sunwardHorizonRadiance[2] * 0.22 + antiSolarHorizonRadiance[2] * 0.10
+        ),
     };
 
-    const double sunElevRad = std::asin(std::clamp(sunY, -1.0, 1.0));
-    const double discGate = std::clamp((sunY + 0.016) / 0.024, 0.0, 1.0);
-    const double discSmooth = discGate * discGate * (3.0 - 2.0 * discGate);
-    const double sunMass = rawOpticalAirMass(std::max(-0.012, sunElevRad));
-    const double sunDeg = sunElevRad * 180.0 / kPi;
-    const double horizonRed = smooth(3.5, -0.5, sunDeg);
-    const double o3Tan = 1.0 + horizonRed * 1.45;
-    constexpr std::array<double, 3> hazeSpec = {0.82, 1.0, 1.24};
-    constexpr std::array<double, 3> redShift = {-0.18, 0.12, 0.45};
+    // Direct solar Beer-Lambert transmittance through Rayleigh, Mie aerosol, and Chappuis ozone columns
+    // using Kasten & Young (1989) optical air mass and smooth solar angular disc horizon gate.
+    const double sunElevationRadians = std::asin(std::clamp(sunElevationSine, -1.0, 1.0));
+    const double solarDiscVisibility = evaluateSmoothstep(-0.016, 0.008, sunElevationSine);
+    const double solarAirMass = evaluateKastenYoungOpticalAirMass(std::max(-0.012, sunElevationRadians));
+    const double sunElevationDegrees = sunElevationRadians * 180.0 / kPi;
+    const double horizonReddeningFactor = evaluateSmoothstep(3.5, -0.5, sunElevationDegrees);
+    const double ozoneTangentMultiplier = 1.0 + horizonReddeningFactor * 1.45;
+    constexpr std::array<double, 3> kHorizonAerosolSpectralShift = {-0.18, 0.12, 0.45};
 
-    glm::vec3 sunDirect{0.0f};
-    for (int c = 0; c < 3; ++c) {
-        const double trans = std::exp(-(kCleanAir[c] * kCleanAirHeight +
-                                        kBaselineHazeCol * hazeSpec[c] * (1.0 + redShift[c] * horizonRed) +
-                                        kOzoneTau[c] * o3Tan) * sunMass);
-        sunDirect[c] = static_cast<float>(trans * discSmooth * kSunStrength);
+    glm::vec3 directSolarRadiance{0.0f};
+    for (int channelIndex = 0; channelIndex < 3; ++channelIndex) {
+        const double totalZenithOpticalDepth =
+            kRayleighSeaLevelScatteringPerMeter[channelIndex] * kRayleighScaleHeightMeters +
+            kBaselineAerosolOpticalDepth *
+                kAerosolSpectralScaling[channelIndex] *
+                (1.0 + kHorizonAerosolSpectralShift[channelIndex] * horizonReddeningFactor) +
+            kOzoneChappuisOpticalDepth[channelIndex] * ozoneTangentMultiplier;
+        const double transmittance = std::exp(-totalZenithOpticalDepth * solarAirMass);
+        directSolarRadiance[channelIndex] =
+            static_cast<float>(transmittance * solarDiscVisibility * kDirectSolarIrradianceExposureScale);
     }
 
-    // Physical sky dome hemisphere irradiance E = pi * L_dome with scotopic night legibility floor
+    // Physical sky dome hemisphere irradiance E = pi * L_dome with scotopic night visibility floor
     // (0.52 clear-sky hemisphere weight preserves cool-blue shadow legibility without washing out cast shadows).
-    const glm::vec3 rawAmb{
-        static_cast<float>((zenith[0] * 0.55 + horizonCol.r * 0.45) * kPi * 0.52),
-        static_cast<float>((zenith[1] * 0.55 + horizonCol.g * 0.45) * kPi * 0.52),
-        static_cast<float>((zenith[2] * 0.55 + horizonCol.b * 0.45) * kPi * 0.52),
+    const glm::vec3 rawHemisphereIrradiance{
+        static_cast<float>(
+            (zenithRadiance[0] * 0.55 + azimuthWeightedHorizonRadiance.r * 0.45) * kPi * kSkyHemisphereIrradianceWeight
+        ),
+        static_cast<float>(
+            (zenithRadiance[1] * 0.55 + azimuthWeightedHorizonRadiance.g * 0.45) * kPi * kSkyHemisphereIrradianceWeight
+        ),
+        static_cast<float>(
+            (zenithRadiance[2] * 0.55 + azimuthWeightedHorizonRadiance.b * 0.45) * kPi * kSkyHemisphereIrradianceWeight
+        ),
     };
-    const float rawLum = 0.2126f * rawAmb.r + 0.7152f * rawAmb.g + 0.0722f * rawAmb.b;
-    const float floorFade = std::exp(-rawLum / 0.08f);
-    const glm::vec3 skyAmb{
-        rawAmb.r + static_cast<float>(kNightFloor[0]) * floorFade,
-        rawAmb.g + static_cast<float>(kNightFloor[1]) * floorFade,
-        rawAmb.b + static_cast<float>(kNightFloor[2]) * floorFade,
+    const float rawHemisphereLuminance =
+        0.2126f * rawHemisphereIrradiance.r +
+        0.7152f * rawHemisphereIrradiance.g +
+        0.0722f * rawHemisphereIrradiance.b;
+    const float nightFloorFadeWeight = std::exp(-rawHemisphereLuminance / 0.08f);
+    const glm::vec3 skyAmbientIrradiance{
+        rawHemisphereIrradiance.r + static_cast<float>(kNightScotopicVisibilityFloor[0]) * nightFloorFadeWeight,
+        rawHemisphereIrradiance.g + static_cast<float>(kNightScotopicVisibilityFloor[1]) * nightFloorFadeWeight,
+        rawHemisphereIrradiance.b + static_cast<float>(kNightScotopicVisibilityFloor[2]) * nightFloorFadeWeight,
     };
-    const glm::vec3 skySide{
-        std::min(skyAmb.r * 1.50f, std::max(static_cast<float>(horSunWide[0] * kPi * 0.50), skyAmb.r * 0.85f)) +
-            static_cast<float>(kNightFloor[0]) * 0.1f * floorFade,
-        std::min(skyAmb.g * 1.50f, std::max(static_cast<float>(horSunWide[1] * kPi * 0.50), skyAmb.g * 0.85f)) +
-            static_cast<float>(kNightFloor[1]) * 0.1f * floorFade,
-        std::min(skyAmb.b * 1.50f, std::max(static_cast<float>(horSunWide[2] * kPi * 0.50), skyAmb.b * 0.85f)) +
-            static_cast<float>(kNightFloor[2]) * 0.1f * floorFade,
+    const glm::vec3 skySunwardHorizonIrradiance{
+        std::min(
+            skyAmbientIrradiance.r * 1.50f,
+            std::max(static_cast<float>(sunwardHorizonRadiance[0] * kPi * 0.50), skyAmbientIrradiance.r * 0.85f)
+        ) + static_cast<float>(kNightScotopicVisibilityFloor[0]) * 0.1f * nightFloorFadeWeight,
+        std::min(
+            skyAmbientIrradiance.g * 1.50f,
+            std::max(static_cast<float>(sunwardHorizonRadiance[1] * kPi * 0.50), skyAmbientIrradiance.g * 0.85f)
+        ) + static_cast<float>(kNightScotopicVisibilityFloor[1]) * 0.1f * nightFloorFadeWeight,
+        std::min(
+            skyAmbientIrradiance.b * 1.50f,
+            std::max(static_cast<float>(sunwardHorizonRadiance[2] * kPi * 0.50), skyAmbientIrradiance.b * 0.85f)
+        ) + static_cast<float>(kNightScotopicVisibilityFloor[2]) * 0.1f * nightFloorFadeWeight,
     };
-    const glm::vec3 skyAnti{
-        std::min(skyAmb.r * 1.15f, std::max(static_cast<float>(horAntiWide[0] * kPi * 0.44), skyAmb.r * 0.68f)) +
-            static_cast<float>(kNightFloor[0]) * 0.08f * floorFade,
-        std::min(skyAmb.g * 1.15f, std::max(static_cast<float>(horAntiWide[1] * kPi * 0.44), skyAmb.g * 0.68f)) +
-            static_cast<float>(kNightFloor[1]) * 0.08f * floorFade,
-        std::min(skyAmb.b * 1.15f, std::max(static_cast<float>(horAntiWide[2] * kPi * 0.44), skyAmb.b * 0.68f)) +
-            static_cast<float>(kNightFloor[2]) * 0.08f * floorFade,
+    const glm::vec3 skyAntiSolarHorizonIrradiance{
+        std::min(
+            skyAmbientIrradiance.r * 1.15f,
+            std::max(static_cast<float>(antiSolarHorizonRadiance[0] * kPi * 0.44), skyAmbientIrradiance.r * 0.68f)
+        ) + static_cast<float>(kNightScotopicVisibilityFloor[0]) * 0.08f * nightFloorFadeWeight,
+        std::min(
+            skyAmbientIrradiance.g * 1.15f,
+            std::max(static_cast<float>(antiSolarHorizonRadiance[1] * kPi * 0.44), skyAmbientIrradiance.g * 0.68f)
+        ) + static_cast<float>(kNightScotopicVisibilityFloor[1]) * 0.08f * nightFloorFadeWeight,
+        std::min(
+            skyAmbientIrradiance.b * 1.15f,
+            std::max(static_cast<float>(antiSolarHorizonRadiance[2] * kPi * 0.44), skyAmbientIrradiance.b * 0.68f)
+        ) + static_cast<float>(kNightScotopicVisibilityFloor[2]) * 0.08f * nightFloorFadeWeight,
     };
 
-    // Ground bounce irradiance (~16% albedo bounce of sky + sun illuminating cliffs and concave faces).
-    const glm::vec3 groundBounce =
-        (skyAmb + sunDirect * std::max(static_cast<float>(sunY), 0.0f) * 0.50f) * glm::vec3{0.16f, 0.15f, 0.14f};
+    // Ground bounce irradiance (~16% rock albedo bounce of sky + direct sun illuminating cliffs and concave faces).
+    const glm::vec3 groundBounceIrradiance =
+        (skyAmbientIrradiance + directSolarRadiance * std::max(static_cast<float>(sunElevationSine), 0.0f) * 0.50f) *
+        glm::vec3{0.16f, 0.15f, 0.14f};
 
-    // Calibrated AgX exposure (~0.94 crisp midday -> ~1.48 night adaptation, exact match to original DeRivean).
-    const float dayFactor = static_cast<float>(smooth(-0.08, 0.20, sunY));
-    const float exposure = 1.48f + (0.94f - 1.48f) * dayFactor;
+    // Calibrated AgX virtual-camera exposure adaptation (0.94 midday -> 1.48 night).
+    const float daytimeAdaptationFactor = static_cast<float>(evaluateSmoothstep(-0.08, 0.20, sunElevationSine));
+    const float calibratedExposure =
+        kAgxNightExposure + (kAgxMiddayExposure - kAgxNightExposure) * daytimeAdaptationFactor;
 
-    SkyLightingState state{};
-    state.sunDirectionEnu = glm::vec3{
-        static_cast<float>(sunRaw.x),
-        static_cast<float>(sunRaw.y),
-        static_cast<float>(sunRaw.z),
+    SkyLightingState lightingState{};
+    lightingState.sunDirectionEnu = glm::vec3{
+        static_cast<float>(apparentSunDirection.x),
+        static_cast<float>(apparentSunDirection.y),
+        static_cast<float>(apparentSunDirection.z),
     };
-    state.sunDirect = sunDirect;
-    state.skyAmbient = skyAmb;
-    state.skySide = skySide;
-    state.skyAnti = skyAnti;
-    state.groundBounce = groundBounce;
-    state.exposure = exposure;
-    state.sunElevationSine = static_cast<float>(sunY);
-    return state;
+    lightingState.sunDirect = directSolarRadiance;
+    lightingState.skyAmbient = skyAmbientIrradiance;
+    lightingState.skySide = skySunwardHorizonIrradiance;
+    lightingState.skyAnti = skyAntiSolarHorizonIrradiance;
+    lightingState.groundBounce = groundBounceIrradiance;
+    lightingState.exposure = calibratedExposure;
+    lightingState.sunElevationSine = static_cast<float>(sunElevationSine);
+    return lightingState;
 }
 
 } // namespace derivean::render::world

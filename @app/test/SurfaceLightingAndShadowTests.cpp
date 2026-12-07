@@ -1,12 +1,16 @@
-// Cohesive Metal GPU verification of Kasten-Young solar + 3-lobe hemisphere + ground-bounce lighting,
-// 4-cascade rotated Poisson PCF cast terrain shadows, warm-sun vs cool-blue shadow color separation,
-// and orbital-to-surface landing brightness continuity + watertight 3D globe / Unlit / 2:1 Flat Map (426 lines).
+// Cohesive Metal GPU verification of unified Kasten-Young + Bennett + Rayleigh/Mie/Ozone lighting,
+// texel-derived 4-cascade rotated Poisson PCF cast terrain shadows (zero acne & bounded cliff attachment),
+// Planck (1901) + Wyman-Sloan-Shirley (2013) CIE 1931 blackbody accuracy & 700 K continuity against
+// BlackbodyRadiation.cpp, orbital-to-surface transition parity across midday/golden-hour/twilight,
+// and watertight 3D globe / Unlit / 2:1 Flat Map (812 lines).
 #include "GpuContractTests.hpp"
 
 #include "camera/fn/CameraOperations.hpp"
 #include "globe/fn/RaycastPlanetGlobe.hpp"
 #include "gpu/constant/GpuSurfaceDomainConstants.hpp"
+#include "gpu/type/GpuPlanetCellState.hpp"
 #include "gpu/type/GpuSurfaceCellState.hpp"
+#include "material/fn/BlackbodyRadiation.hpp"
 #include "material/fn/MaterialCatalog.hpp"
 #include "math/fn/Vector3DoubleOperations.hpp"
 #include "simulation/service/GpuSimulationEngine.hpp"
@@ -15,6 +19,8 @@
 
 #include <SDL3/SDL_gpu.h>
 #include <algorithm>
+#include <array>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -101,6 +107,98 @@ void maybeWritePreviewPpm(
         };
         out.write(rgb, 3);
     }
+}
+
+// Reference AgX 16.5 EV tone map and IEC 61966-2-1 linear-to-sRGB transform matching ContinuumSurface.frag.slang
+// so CPU BlackbodyRadiation.cpp and rendered GPU pixels are compared in the exact same color space & exposure.
+glm::dvec3 applyReferenceAgxToneMapAndSrgb(const glm::dvec3& linearRadiance, double exposure) noexcept {
+    constexpr double srgbToRec2020[3][3] = {
+        {0.6274, 0.3293, 0.0433},
+        {0.0691, 0.9195, 0.0113},
+        {0.0164, 0.0880, 0.8956},
+    };
+    constexpr double rec2020ToSrgb[3][3] = {
+        {1.6605, -0.5876, -0.0728},
+        {-0.1246, 1.1329, -0.0083},
+        {-0.0182, -0.1006, 1.1187},
+    };
+    constexpr double agxInset[3][3] = {
+        {0.856627153315983, 0.0951212405381588, 0.0482516061458583},
+        {0.137318972929847, 0.761241990602591, 0.101439036467562},
+        {0.11189821299995, 0.0767994186031903, 0.811302368396859},
+    };
+    constexpr double agxOutset[3][3] = {
+        {1.1271005818144368, -0.11060664309660323, -0.016493938717834573},
+        {-0.1413297634984383, 1.157823702216272, -0.016493938717834257},
+        {-0.14132976349843826, -0.11060664309660294, 1.2519364065950405},
+    };
+    const auto multiplyMatrix = [](const double matrix[3][3], const glm::dvec3& vector) noexcept -> glm::dvec3 {
+        return glm::dvec3{
+            matrix[0][0] * vector.x + matrix[0][1] * vector.y + matrix[0][2] * vector.z,
+            matrix[1][0] * vector.x + matrix[1][1] * vector.y + matrix[1][2] * vector.z,
+            matrix[2][0] * vector.x + matrix[2][1] * vector.y + matrix[2][2] * vector.z,
+        };
+    };
+
+    glm::dvec3 color{
+        std::max(linearRadiance.x * exposure, 0.0),
+        std::max(linearRadiance.y * exposure, 0.0),
+        std::max(linearRadiance.z * exposure, 0.0),
+    };
+    color = multiplyMatrix(agxInset, multiplyMatrix(srgbToRec2020, color));
+    for (int channel = 0; channel < 3; ++channel) {
+        const double clamped = std::max(color[channel], 1.0e-10);
+        const double normalized = std::clamp((std::log2(clamped) - (-12.47393)) / (4.026069 - (-12.47393)), 0.0, 1.0);
+        const double x2 = normalized * normalized;
+        const double x4 = x2 * x2;
+        color[channel] =
+            15.5 * x4 * x2 - 40.14 * x4 * normalized + 31.96 * x4 - 6.868 * x2 * normalized +
+            0.4298 * x2 + 0.1191 * normalized - 0.00232;
+    }
+    color = multiplyMatrix(agxOutset, color);
+    for (int channel = 0; channel < 3; ++channel) {
+        color[channel] = std::pow(std::max(color[channel], 0.0), 2.2);
+    }
+    color = multiplyMatrix(rec2020ToSrgb, color);
+    glm::dvec3 srgbBytes{};
+    for (int channel = 0; channel < 3; ++channel) {
+        const double linear = std::clamp(color[channel], 0.0, 1.0);
+        const double encoded =
+            (linear <= 0.0031308) ? (linear * 12.92) : (1.055 * std::pow(linear, 1.0 / 2.4) - 0.055);
+        srgbBytes[channel] = std::clamp(encoded, 0.0, 1.0) * 255.0;
+    }
+    return srgbBytes;
+}
+
+std::uint32_t countDarkAcnePixels(
+    const std::uint8_t* pixels,
+    std::uint32_t width,
+    std::uint32_t height,
+    bool isBgra,
+    std::uint32_t x0,
+    std::uint32_t y0,
+    std::uint32_t x1,
+    std::uint32_t y1,
+    double minimumAllowedLuma
+) noexcept {
+    std::uint32_t darkCount = 0U;
+    const std::uint32_t cx0 = std::min(x0, width);
+    const std::uint32_t cx1 = std::min(x1, width);
+    const std::uint32_t cy0 = std::min(y0, height);
+    const std::uint32_t cy1 = std::min(y1, height);
+    for (std::uint32_t y = cy0; y < cy1; ++y) {
+        for (std::uint32_t x = cx0; x < cx1; ++x) {
+            const std::size_t index = (static_cast<std::size_t>(y) * width + x) * 4U;
+            const double red = static_cast<double>(isBgra ? pixels[index + 2U] : pixels[index + 0U]);
+            const double green = static_cast<double>(pixels[index + 1U]);
+            const double blue = static_cast<double>(isBgra ? pixels[index + 0U] : pixels[index + 2U]);
+            const double luma = 0.2126 * red + 0.7152 * green + 0.0722 * blue;
+            if (luma < minimumAllowedLuma) {
+                ++darkCount;
+            }
+        }
+    }
+    return darkCount;
 }
 
 } // namespace
@@ -256,6 +354,67 @@ bool verifySurfaceLightingAndCastShadows(const render::device::GraphicsDevice& g
     const double shadowToSunRatio = shadowPlain.meanLuma / std::max(sunlitPlain.meanLuma, 1.0);
     const double shadowBlueToRed = shadowPlain.meanB / std::max(shadowPlain.meanR, 1.0);
     const double sunlitBlueToRed = sunlitPlain.meanB / std::max(sunlitPlain.meanR, 1.0);
+    const std::uint32_t cascade1SunlitAcnePixels = countDarkAcnePixels(
+        ridgePixels.data(), kW, kH, isBgra, 525U, 120U, 608U, 240U, sunlitPlain.meanLuma * 0.72
+    );
+
+    // Part A2: Cascade 0 (viewRange < 36 m) sharp vertical 14 m cliff step at East = +4.0 m verifying
+    // zero self-shadow acne on the flat sunlit plain AND bounded shadow attachment (zero peter-panning).
+    std::vector<engine::gpu::GpuSurfaceCellState> cliffStates = states;
+    for (std::uint32_t domainIndex = 0U; domainIndex < 4U; ++domainIndex) {
+        const float spacingMeters = engine::gpu::gpuSurfaceDomainSpacingMeters[domainIndex];
+        const float referenceDepthMeters = engine::gpu::gpuSurfaceDomainReferenceDepthMeters[domainIndex];
+        const float halfSpanMeters = 256.0f * spacingMeters;
+        for (std::uint32_t northCell = 0U; northCell < 512U; ++northCell) {
+            const float northMeters = (static_cast<float>(northCell) + 0.5f) * spacingMeters - halfSpanMeters;
+            for (std::uint32_t eastCell = 0U; eastCell < 512U; ++eastCell) {
+                const float eastMeters = (static_cast<float>(eastCell) + 0.5f) * spacingMeters - halfSpanMeters;
+                auto& cell = cliffStates[domainIndex * 512U * 512U + northCell * 512U + eastCell];
+                const bool onCliffPlateau = (eastMeters >= 4.0f && eastMeters <= 12.0f && std::abs(northMeters) <= 120.0f);
+                cell.fluidDepthMeters = referenceDepthMeters;
+                cell.bedrockElevationMeters = onCliffPlateau ? 14.0f : 0.0f;
+                cell.thermalColumnDepthMeters = planetRefDepth;
+                cell.temperatureKelvin = 320.0f;
+                cell.solidFraction = 1.0f;
+                cell.gpuMaterialIndex = graniteIdx;
+            }
+        }
+    }
+    engine.uploadSurfaceStatesBlocking(cliffStates);
+    const glm::mat4 cascade0OrthoProjection = glm::orthoRH_ZO(-12.0f, 12.0f, -6.75f, 6.75f, 80.0f, 0.5f);
+    const glm::mat4 cascade0TopView = glm::lookAtRH(
+        glm::vec3{4.0f, 22.0f, 0.0f},
+        glm::vec3{4.0f, 0.0f, 0.0f},
+        glm::vec3{0.0f, 0.0f, -1.0f}
+    );
+    std::vector<std::uint8_t> cascade0CliffPixels;
+    const bool cascade0Rendered = renderFrame(
+        cascade0OrthoProjection * cascade0TopView,
+        glm::vec3{4.0f, 22.0f, 0.0f},
+        lowSun,
+        "lighting_cliff_cascade0.ppm",
+        cascade0CliffPixels
+    );
+    // East = +4.0 m maps to x = 320 (world width 24 m -> 0.0375 m/pixel).
+    // Flat sunlit cliff top sits at East = +6.0..+10.5 m (x = 374..493); flat shaded plain immediately west
+    // of the cliff base starts at East = +3.9 m (x = 317) moving westward.
+    const PixelStats cascade0SunlitTop = measureRectRgb(
+        cascade0CliffPixels.data(), kW, kH, isBgra, 390U, 120U, 480U, 240U
+    );
+    const std::uint32_t cascade0SunlitAcnePixels = countDarkAcnePixels(
+        cascade0CliffPixels.data(), kW, kH, isBgra, 390U, 120U, 480U, 240U, cascade0SunlitTop.meanLuma * 0.72
+    );
+    double cascade0ShadowDetachmentMeters = 12.0;
+    for (std::uint32_t pixelOffsetWest = 0U; pixelOffsetWest < 240U; ++pixelOffsetWest) {
+        const std::uint32_t sampleX = 319U - pixelOffsetWest;
+        const PixelStats columnStats = measureRectRgb(
+            cascade0CliffPixels.data(), kW, kH, isBgra, sampleX, 130U, sampleX + 1U, 230U
+        );
+        if (columnStats.meanLuma < cascade0SunlitTop.meanLuma * 0.72) {
+            cascade0ShadowDetachmentMeters = static_cast<double>(pixelOffsetWest) * (24.0 / static_cast<double>(kW));
+            break;
+        }
+    }
 
     // Part B: Optional visual preview of sculpted rocky mountains & hills across D0..D3 under raking sunlight.
     if (std::getenv("DERIVEAN_PREVIEW_DIR") != nullptr) {
@@ -301,7 +460,9 @@ bool verifySurfaceLightingAndCastShadows(const render::device::GraphicsDevice& g
         );
     }
 
-    // Part C: Verify orbital <-> surface landing brightness continuity on identical Peridotite crust at sunY = 0.72.
+    // Part C: Verify orbital <-> surface landing brightness parity on identical Peridotite crust across
+    // midday (sunY = 0.72), golden hour (sunY = 0.18), and horizon twilight (sunY = -0.02) using the
+    // unified Kasten-Young (1989) + Bennett (1982) + Rayleigh/Mie/Chappuis-Ozone optical model.
     const float peridotiteIdx = static_cast<float>(
         derivean::simulation::material::computeGpuMaterialTableIndex(
             derivean::simulation::material::MaterialIdentifier::Peridotite
@@ -321,17 +482,6 @@ bool verifySurfaceLightingAndCastShadows(const render::device::GraphicsDevice& g
         }
     }
     engine.uploadSurfaceStatesBlocking(flatStates);
-    const glm::vec3 daySunEnu = glm::normalize(glm::vec3{0.55f, 0.72f, 0.42f});
-    const glm::mat4 flatProj =
-        engine::camera::computeReversedZProjectionMatrix(0.95f, float(kW) / float(kH), 0.12f, 20000000.0f);
-    const glm::mat4 flatView = glm::lookAtRH(
-        glm::vec3{0.0f, 40.0f, 0.0f}, glm::vec3{0.0f, 0.0f, -2.0f}, glm::vec3{0.0f, 0.0f, -1.0f}
-    );
-    std::vector<std::uint8_t> surfaceDayPixels;
-    const bool surfaceDayOk = renderFrame(
-        flatProj * flatView, glm::vec3{0.0f, 40.0f, 0.0f}, daySunEnu, nullptr, surfaceDayPixels
-    );
-    const PixelStats surfaceDayStats = measureRectRgb(surfaceDayPixels.data(), kW, kH, isBgra, 260U, 140U, 380U, 220U);
 
     const auto up = world.surfaceAnchor.upAxis;
     const auto east = world.surfaceAnchor.eastAxis;
@@ -339,17 +489,110 @@ bool verifySurfaceLightingAndCastShadows(const render::device::GraphicsDevice& g
     const glm::vec3 anchorUpF{float(up.coordinateX), float(up.coordinateY), float(up.coordinateZ)};
     const glm::vec3 anchorEastF{float(east.coordinateX), float(east.coordinateY), float(east.coordinateZ)};
     const glm::vec3 anchorNorthF{float(north.coordinateX), float(north.coordinateY), float(north.coordinateZ)};
-    const glm::vec3 daySunEcef = glm::normalize(
-        anchorEastF * daySunEnu.x + anchorUpF * daySunEnu.y - anchorNorthF * daySunEnu.z
+
+    const glm::mat4 flatProj =
+        engine::camera::computeReversedZProjectionMatrix(0.95f, float(kW) / float(kH), 0.12f, 20000000.0f);
+    const glm::mat4 flatView = glm::lookAtRH(
+        glm::vec3{0.0f, 40.0f, 0.0f}, glm::vec3{0.0f, 0.0f, -2.0f}, glm::vec3{0.0f, 0.0f, -1.0f}
     );
-    engine::world::switchActiveViewMode(world, engine::camera::ViewMode::OrbitalGlobe);
     const glm::vec3 orbitEye = anchorUpF * 18.0f;
     const glm::mat4 orbitView = glm::lookAtRH(orbitEye, glm::vec3{0.0f}, anchorNorthF);
-    std::vector<std::uint8_t> orbitDayPixels;
-    const bool orbitDayOk = renderFrame(flatProj * orbitView, orbitEye, daySunEcef, nullptr, orbitDayPixels);
-    const PixelStats orbitDayStats = measureRectRgb(orbitDayPixels.data(), kW, kH, isBgra, 350U, 150U, 410U, 210U);
 
-    // Part D: Verify watertight 3D Orbital Globe (Lit vs Unlit 'U') and 2:1 Flat Map ('F') with +6 km mountains
+    // Ensure the planet globe buffer also has flat cool 320 K Peridotite for clean orbit-to-surface comparison.
+    const std::size_t planetCellCount = world.planetGrid.totalCellCount;
+    const std::size_t planetBufferBytes = planetCellCount * sizeof(engine::gpu::GpuPlanetCellState);
+    SDL_GPUTransferBufferCreateInfo planetUploadInfo{
+        SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD,
+        static_cast<Uint32>(planetBufferBytes),
+        0U,
+    };
+    SDL_GPUTransferBuffer* planetUploadTransfer =
+        SDL_CreateGPUTransferBuffer(graphicsDevice.deviceHandle(), &planetUploadInfo);
+    auto uploadUniformPlanetCells = [&](float temperatureKelvin, float materialTableIndex) -> bool {
+        if (planetUploadTransfer == nullptr || engine.activePlanetCellStateBuffer() == nullptr) {
+            return false;
+        }
+        auto* mapped = static_cast<engine::gpu::GpuPlanetCellState*>(
+            SDL_MapGPUTransferBuffer(graphicsDevice.deviceHandle(), planetUploadTransfer, true)
+        );
+        if (mapped == nullptr) {
+            return false;
+        }
+        engine::gpu::GpuPlanetCellState uniformCell{};
+        uniformCell.fluidDepthMeters = planetRefDepth;
+        uniformCell.depthTemperatureProduct = planetRefDepth * temperatureKelvin;
+        uniformCell.temperatureKelvin = temperatureKelvin;
+        uniformCell.bedrockElevationMeters = 0.0f;
+        uniformCell.solidFraction = (temperatureKelvin < 1400.0f) ? 1.0f : 0.0f;
+        uniformCell.gpuMaterialIndex = materialTableIndex;
+        for (std::size_t cellIndex = 0U; cellIndex < planetCellCount; ++cellIndex) {
+            mapped[cellIndex] = uniformCell;
+        }
+        SDL_UnmapGPUTransferBuffer(graphicsDevice.deviceHandle(), planetUploadTransfer);
+        SDL_GPUCommandBuffer* uploadCommand = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
+        SDL_GPUCopyPass* copyPass = SDL_BeginGPUCopyPass(uploadCommand);
+        SDL_GPUTransferBufferLocation sourceLocation{planetUploadTransfer, 0U};
+        SDL_GPUBufferRegion destinationRegion{
+            engine.activePlanetCellStateBuffer(),
+            0U,
+            static_cast<Uint32>(planetBufferBytes),
+        };
+        SDL_UploadToGPUBuffer(copyPass, &sourceLocation, &destinationRegion, false);
+        SDL_EndGPUCopyPass(copyPass);
+        SDL_SubmitGPUCommandBuffer(uploadCommand);
+        SDL_WaitForGPUIdle(graphicsDevice.deviceHandle());
+        return true;
+    };
+
+    const bool flatPlanetUploaded = uploadUniformPlanetCells(320.0f, peridotiteIdx);
+
+    auto compareOrbitAndSurfaceAtSun = [&](const glm::vec3& sunEnu,
+                                           const char* surfacePreview,
+                                           const char* orbitPreview,
+                                           PixelStats& outSurfaceStats,
+                                           PixelStats& outOrbitStats) -> bool {
+        const glm::vec3 unitSunEnu = glm::normalize(sunEnu);
+        const glm::vec3 unitSunEcef = glm::normalize(
+            anchorEastF * unitSunEnu.x + anchorUpF * unitSunEnu.y - anchorNorthF * unitSunEnu.z
+        );
+        engine::world::switchActiveViewMode(world, engine::camera::ViewMode::SurfaceVoxels);
+        std::vector<std::uint8_t> surfacePixels;
+        const bool surfaceOk = renderFrame(
+            flatProj * flatView, glm::vec3{0.0f, 40.0f, 0.0f}, unitSunEnu, surfacePreview, surfacePixels
+        );
+        outSurfaceStats = measureRectRgb(surfacePixels.data(), kW, kH, isBgra, 260U, 140U, 380U, 220U);
+
+        engine::world::switchActiveViewMode(world, engine::camera::ViewMode::OrbitalGlobe);
+        world.cameraState.orbitalUnlitEnabled = false;
+        world.cameraState.orbitalFlatMapEnabled = false;
+        std::vector<std::uint8_t> orbitPixels;
+        const bool orbitOk = renderFrame(flatProj * orbitView, orbitEye, unitSunEcef, orbitPreview, orbitPixels);
+        // Sample just north of the landing-site anchor (clear of the ~7 px cyan marker ring and orthogonal
+        // to the pure-East sun azimuth so the globe patch shares the exact same solar zenith angle).
+        outOrbitStats = measureRectRgb(orbitPixels.data(), kW, kH, isBgra, 315U, 148U, 325U, 166U);
+        return surfaceOk && orbitOk;
+    };
+
+    PixelStats surfaceDayStats{};
+    PixelStats orbitDayStats{};
+    const bool dayPairOk = compareOrbitAndSurfaceAtSun(
+        glm::vec3{0.694f, 0.72f, 0.0f}, "parity_day_surface.ppm", "parity_day_orbit.ppm",
+        surfaceDayStats, orbitDayStats
+    );
+    PixelStats surfaceGoldenStats{};
+    PixelStats orbitGoldenStats{};
+    const bool goldenPairOk = compareOrbitAndSurfaceAtSun(
+        glm::vec3{0.984f, 0.18f, 0.0f}, "parity_golden_surface.ppm", "parity_golden_orbit.ppm",
+        surfaceGoldenStats, orbitGoldenStats
+    );
+    PixelStats surfaceTwilightStats{};
+    PixelStats orbitTwilightStats{};
+    const bool twilightPairOk = compareOrbitAndSurfaceAtSun(
+        glm::vec3{0.9998f, -0.02f, 0.0f}, "parity_twilight_surface.ppm", "parity_twilight_orbit.ppm",
+        surfaceTwilightStats, orbitTwilightStats
+    );
+
+    // Part D: Verify watertight 3D Orbital Globe (Lit vs Unlit 'U') and 2:1 Flat Map ('F')
     // (zero detached-hexagon cracks, bright night side under Unlit, full coverage & raycast roundtrip on Flat Map).
     const glm::vec3 sideSunEcef = glm::normalize(anchorEastF); // Half day (right), half night (left) on globe!
     world.cameraState.orbitalUnlitEnabled = false;
@@ -386,6 +629,113 @@ bool verifySurfaceLightingAndCastShadows(const render::device::GraphicsDevice& g
         std::abs(flatHit.unitDirection.coordinateY) < 1.0e-4;
     const bool unlitBrightensNight = (globeNightUnlit.meanLuma > globeNightLit.meanLuma * 2.0) && (globeNightUnlit.meanLuma > 60.0);
 
+    // Part E: Quantitative GPU-vs-CPU verification of Planck (1901) + Wyman-Sloan-Shirley (2013) CIE 1931
+    // blackbody emission in the identical linear sRGB -> AgX 16.5 EV -> sRGB display transform, plus
+    // exact smoothness across 695 K / 700 K / 705 K and hot-globe frame timing for Pass 1 vs Pass 2 profiling.
+    world.cameraState.orbitalUnlitEnabled = false;
+    world.cameraState.orbitalFlatMapEnabled = false;
+    const auto peridotiteProperties = derivean::simulation::material::getMaterialProperties(
+        derivean::simulation::material::MaterialIdentifier::Peridotite
+    );
+    const std::uint32_t peridotiteHex = peridotiteProperties.drySurfaceColorHex;
+    const glm::dvec3 peridotiteAlbedo{
+        std::pow(static_cast<double>((peridotiteHex >> 16U) & 0xFFU) / 255.0, 2.2),
+        std::pow(static_cast<double>((peridotiteHex >> 8U) & 0xFFU) / 255.0, 2.2),
+        std::pow(static_cast<double>(peridotiteHex & 0xFFU) / 255.0, 2.2),
+    };
+    const double peridotiteEmissivity = peridotiteProperties.thermalEmissivity;
+    constexpr double kPiDouble = 3.14159265358979323846;
+    // Exact midnight orbital sky ambient from EvaluateSkyLight.cpp / ContinuumSurface.frag.slang:
+    // raw = kNightAirglow * pi * 0.52; floorFade = exp(-luma(raw) / 0.08); skyAmb = raw + kNightFloor * floorFade.
+    const glm::dvec3 midnightRawIrradiance = glm::dvec3{0.0028, 0.0044, 0.0082} * (kPiDouble * 0.52);
+    const double midnightRawLuminance =
+        0.2126 * midnightRawIrradiance.x + 0.7152 * midnightRawIrradiance.y + 0.0722 * midnightRawIrradiance.z;
+    const glm::dvec3 midnightSkyAmbient =
+        midnightRawIrradiance + glm::dvec3{0.036, 0.048, 0.072} * std::exp(-midnightRawLuminance / 0.08);
+    const glm::dvec3 midnightReflectedRadiance = peridotiteAlbedo * midnightSkyAmbient / kPiDouble;
+    const auto reference1800 = derivean::simulation::material::computeBlackbodyLinearRgb(1800.0);
+    const double reference1800Luminance =
+        0.2126 * reference1800.redChannel +
+        0.7152 * reference1800.greenChannel +
+        0.0722 * reference1800.blueChannel;
+    constexpr double kBlackbodyExposureAt1800K = 0.54;
+    constexpr double kNightExposure = 1.48;
+
+    const glm::vec3 midnightSunEcef = -anchorUpF;
+    constexpr std::array<double, 10> kBlackbodyTestTemperaturesKelvin = {
+        550.0, 695.0, 700.0, 705.0, 1200.0, 1500.0, 1800.0, 2200.0, 2600.0, 3000.0
+    };
+    std::array<PixelStats, 10> gpuBlackbodyStats{};
+    double maxBlackbodySrgbChannelError = 0.0;
+    double worstErrorTemperatureKelvin = 0.0;
+    bool blackbodyRenderedAll = true;
+    for (std::size_t sampleIndex = 0U; sampleIndex < kBlackbodyTestTemperaturesKelvin.size(); ++sampleIndex) {
+        const double temperatureKelvin = kBlackbodyTestTemperaturesKelvin[sampleIndex];
+        if (!uploadUniformPlanetCells(static_cast<float>(temperatureKelvin), peridotiteIdx)) {
+            blackbodyRenderedAll = false;
+            break;
+        }
+        std::vector<std::uint8_t> blackbodyPixels;
+        if (!renderFrame(flatProj * orbitView, orbitEye, midnightSunEcef, nullptr, blackbodyPixels)) {
+            blackbodyRenderedAll = false;
+            break;
+        }
+        const PixelStats measured = measureRectRgb(blackbodyPixels.data(), kW, kH, isBgra, 355U, 155U, 405U, 205U);
+        gpuBlackbodyStats[sampleIndex] = measured;
+
+        const auto referenceLinear = derivean::simulation::material::computeBlackbodyLinearRgb(temperatureKelvin);
+        const double scaleFactor = (kBlackbodyExposureAt1800K / reference1800Luminance) * peridotiteEmissivity;
+        const glm::dvec3 expectedEmission{
+            referenceLinear.redChannel * scaleFactor,
+            referenceLinear.greenChannel * scaleFactor,
+            referenceLinear.blueChannel * scaleFactor,
+        };
+        const glm::dvec3 expectedSrgb =
+            applyReferenceAgxToneMapAndSrgb(midnightReflectedRadiance + expectedEmission, kNightExposure);
+        const double channelError = std::max({
+            std::abs(measured.meanR - expectedSrgb.x),
+            std::abs(measured.meanG - expectedSrgb.y),
+            std::abs(measured.meanB - expectedSrgb.z),
+        });
+        if (channelError > maxBlackbodySrgbChannelError) {
+            maxBlackbodySrgbChannelError = channelError;
+            worstErrorTemperatureKelvin = temperatureKelvin;
+        }
+    }
+    // Check exact smoothness around 700 K (indices 1=695 K, 2=700 K, 3=705 K) on rendered GPU pixels.
+    const double deltaAround700K = std::max({
+        std::abs(gpuBlackbodyStats[2].meanR - gpuBlackbodyStats[1].meanR),
+        std::abs(gpuBlackbodyStats[3].meanR - gpuBlackbodyStats[2].meanR),
+        std::abs(gpuBlackbodyStats[2].meanG - gpuBlackbodyStats[1].meanG),
+        std::abs(gpuBlackbodyStats[3].meanG - gpuBlackbodyStats[2].meanG),
+    });
+
+    // Benchmark 80 hot-magma (2200 K) full-viewport GPU draws (camera just outside R=10 globe at R=14.5)
+    // to profile Pass 1 vs Pass 2 blackbody shader cost.
+    double hotGlobeAvgFrameMilliseconds = 0.0;
+    if (uploadUniformPlanetCells(2200.0f, peridotiteIdx)) {
+        const glm::vec3 closeHotOrbitEye = anchorUpF * 14.5f;
+        const glm::mat4 closeHotOrbitView = glm::lookAtRH(closeHotOrbitEye, glm::vec3{0.0f}, anchorNorthF);
+        constexpr int kProfileIterations = 80;
+        const auto profileStart = std::chrono::steady_clock::now();
+        for (int iteration = 0; iteration < kProfileIterations; ++iteration) {
+            SDL_GPUCommandBuffer* commandBuffer = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
+            renderer.drawWorld(
+                commandBuffer, colorTex, depthTex, engine, world,
+                flatProj * closeHotOrbitView, closeHotOrbitEye, midnightSunEcef
+            );
+            SDL_SubmitGPUCommandBuffer(commandBuffer);
+        }
+        SDL_WaitForGPUIdle(graphicsDevice.deviceHandle());
+        const auto profileEnd = std::chrono::steady_clock::now();
+        hotGlobeAvgFrameMilliseconds =
+            std::chrono::duration<double, std::milli>(profileEnd - profileStart).count() /
+            static_cast<double>(kProfileIterations);
+    }
+
+    if (planetUploadTransfer != nullptr) {
+        SDL_ReleaseGPUTransferBuffer(graphicsDevice.deviceHandle(), planetUploadTransfer);
+    }
     SDL_ReleaseGPUTransferBuffer(graphicsDevice.deviceHandle(), downloadBuf);
     SDL_ReleaseGPUTexture(graphicsDevice.deviceHandle(), depthTex);
     SDL_ReleaseGPUTexture(graphicsDevice.deviceHandle(), colorTex);
@@ -394,31 +744,67 @@ bool verifySurfaceLightingAndCastShadows(const render::device::GraphicsDevice& g
 
     const bool castShadowStrong = (shadowToSunRatio < 0.62) && (sunlitPlain.meanLuma > shadowPlain.meanLuma + 35.0);
     const bool coolShadowTint = (shadowBlueToRed > sunlitBlueToRed * 1.15);
-    const bool noSunlitAcne = (sunlitPlain.meanLuma > 80.0);
-    const double orbitSurfaceRelDiff =
+    const bool noSunlitAcne =
+        (sunlitPlain.meanLuma > 80.0) && (cascade1SunlitAcnePixels == 0U) && (cascade0SunlitAcnePixels == 0U);
+    const bool noCliffPeterPanning = cascade0Rendered && (cascade0ShadowDetachmentMeters < 1.0);
+    const double orbitSurfaceDayDiff =
         std::abs(surfaceDayStats.meanLuma - orbitDayStats.meanLuma) / std::max(orbitDayStats.meanLuma, 1.0);
+    const double orbitSurfaceGoldenDiff =
+        std::abs(surfaceGoldenStats.meanLuma - orbitGoldenStats.meanLuma) / std::max(orbitGoldenStats.meanLuma, 1.0);
+    const double orbitSurfaceTwilightAbsDiff =
+        std::abs(surfaceTwilightStats.meanLuma - orbitTwilightStats.meanLuma);
     const bool landingBrightnessContinuous =
-        (orbitDayStats.meanLuma > 35.0) && (surfaceDayStats.meanLuma > 35.0) && (orbitSurfaceRelDiff < 0.25);
+        (orbitDayStats.meanLuma > 35.0) && (surfaceDayStats.meanLuma > 35.0) &&
+        (orbitSurfaceDayDiff < 0.12) &&
+        (orbitSurfaceGoldenDiff < 0.12) &&
+        (orbitSurfaceTwilightAbsDiff < 3.0);
+    const bool blackbodyMatchesReference =
+        blackbodyRenderedAll && (maxBlackbodySrgbChannelError <= 2.5) && (deltaAround700K <= 1.0) &&
+        (gpuBlackbodyStats[6].meanR > 160.0) && (gpuBlackbodyStats[9].meanB > 150.0);
 
-    if (!ridgeRendered || !surfaceDayOk || !orbitDayOk || !globeLitOk || !globeUnlitOk || !flatUnlitOk ||
-        !castShadowStrong || !coolShadowTint || !noSunlitAcne || !landingBrightnessContinuous ||
-        !unlitBrightensNight || flatInteriorHoles > 0U || !flatRaycastValid) {
+    if (!ridgeRendered || !cascade0Rendered || !flatPlanetUploaded || !dayPairOk || !goldenPairOk ||
+        !twilightPairOk || !globeLitOk || !globeUnlitOk || !flatUnlitOk ||
+        !castShadowStrong || !coolShadowTint || !noSunlitAcne || !noCliffPeterPanning ||
+        !landingBrightnessContinuous || !unlitBrightensNight || flatInteriorHoles > 0U ||
+        !flatRaycastValid || !blackbodyMatchesReference) {
         std::fprintf(
             stderr,
-            "[test-gpu] FAILED (lighting/shadows/globe): shadowLuma=%.1f sunlitLuma=%.1f (ratio=%.2fx) | shadowB/R=%.2f sunlitB/R=%.2f | daySurface=%.1f dayOrbit=%.1f (diff=%.1f%%) | nightLit=%.1f nightUnlit=%.1f flatHoles=%u flatRay=%d\n",
+            "[test-gpu] FAILED (lighting/shadows/blackbody): shadowLuma=%.1f sunlitLuma=%.1f (ratio=%.2fx) "
+            "| acne(C0=%u,C1=%u) detachC0=%.3fm | shadowB/R=%.2f sunlitB/R=%.2f "
+            "| parity(day=%.1f/%.1f diff=%.1f%%, golden=%.1f/%.1f diff=%.1f%%, twilight=%.1f/%.1f absDiff=%.2f/255) "
+            "| blackbodyMaxErr=%.2f/255@%.0fK delta700K=%.2f (1800K=%.1f,%.1f,%.1f 3000K=%.1f,%.1f,%.1f) "
+            "| nightLit=%.1f nightUnlit=%.1f flatHoles=%u flatRay=%d\n",
             shadowPlain.meanLuma, sunlitPlain.meanLuma, shadowToSunRatio,
-            shadowBlueToRed, sunlitBlueToRed, surfaceDayStats.meanLuma, orbitDayStats.meanLuma,
-            orbitSurfaceRelDiff * 100.0, globeNightLit.meanLuma, globeNightUnlit.meanLuma,
+            cascade0SunlitAcnePixels, cascade1SunlitAcnePixels, cascade0ShadowDetachmentMeters,
+            shadowBlueToRed, sunlitBlueToRed,
+            surfaceDayStats.meanLuma, orbitDayStats.meanLuma, orbitSurfaceDayDiff * 100.0,
+            surfaceGoldenStats.meanLuma, orbitGoldenStats.meanLuma, orbitSurfaceGoldenDiff * 100.0,
+            surfaceTwilightStats.meanLuma, orbitTwilightStats.meanLuma, orbitSurfaceTwilightAbsDiff,
+            maxBlackbodySrgbChannelError, worstErrorTemperatureKelvin, deltaAround700K,
+            gpuBlackbodyStats[6].meanR, gpuBlackbodyStats[6].meanG, gpuBlackbodyStats[6].meanB,
+            gpuBlackbodyStats[9].meanR, gpuBlackbodyStats[9].meanG, gpuBlackbodyStats[9].meanB,
+            globeNightLit.meanLuma, globeNightUnlit.meanLuma,
             flatInteriorHoles, flatRaycastValid ? 1 : 0
         );
         return false;
     }
 
     std::printf(
-        "[test-gpu] Lighting, CSM shadows & Orbital Globe/Unlit/Flat: shadowPlain=%.1f sunlitPlain=%.1f (ratio=%.2fx) | shadowB/R=%.2f > sunlitB/R=%.2f | daySurface=%.1f dayOrbit=%.1f (diff=%.1f%%) | nightLit=%.1f -> unlit=%.1f | flatHoles=%u\n",
+        "[test-gpu] Lighting, CSM shadows, Blackbody CIE 1931 & Orbit/Surface Parity: "
+        "shadowPlain=%.1f sunlitPlain=%.1f (ratio=%.2fx) | acne(C0=%u,C1=%u) cliffDetachC0=%.3fm "
+        "| shadowB/R=%.2f > sunlitB/R=%.2f | parity(day=%.1f/%.1f %.1f%%, golden=%.1f/%.1f %.1f%%, twilight=%.1f/%.1f abs=%.2f/255) "
+        "| blackbodyMaxErr=%.2f/255@%.0fK delta700K=%.2f (1800K=%.1f,%.1f,%.1f) hotGlobeMs=%.3f "
+        "| nightLit=%.1f -> unlit=%.1f | flatHoles=%u\n",
         shadowPlain.meanLuma, sunlitPlain.meanLuma, shadowToSunRatio,
-        shadowBlueToRed, sunlitBlueToRed, surfaceDayStats.meanLuma, orbitDayStats.meanLuma,
-        orbitSurfaceRelDiff * 100.0, globeNightLit.meanLuma, globeNightUnlit.meanLuma, flatInteriorHoles
+        cascade0SunlitAcnePixels, cascade1SunlitAcnePixels, cascade0ShadowDetachmentMeters,
+        shadowBlueToRed, sunlitBlueToRed,
+        surfaceDayStats.meanLuma, orbitDayStats.meanLuma, orbitSurfaceDayDiff * 100.0,
+        surfaceGoldenStats.meanLuma, orbitGoldenStats.meanLuma, orbitSurfaceGoldenDiff * 100.0,
+        surfaceTwilightStats.meanLuma, orbitTwilightStats.meanLuma, orbitSurfaceTwilightAbsDiff,
+        maxBlackbodySrgbChannelError, worstErrorTemperatureKelvin, deltaAround700K,
+        gpuBlackbodyStats[6].meanR, gpuBlackbodyStats[6].meanG, gpuBlackbodyStats[6].meanB,
+        hotGlobeAvgFrameMilliseconds,
+        globeNightLit.meanLuma, globeNightUnlit.meanLuma, flatInteriorHoles
     );
     return true;
 }

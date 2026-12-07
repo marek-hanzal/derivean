@@ -1,7 +1,9 @@
-// Cohesive physical surface & orbital shader: Kasten-Young (1989) directional solar + 3-lobe hemisphere
-// sky fill + sunlit ground bounce, 4-cascade rotated Poisson PCF cast shadows (Zhang et al. 2006;
-// Reeves et al. 1987), Nyquist-filtered rock micro-normal relief, Schlick (1994) grazing Fresnel sheen,
-// Planck (1901) thermal blackbody emission, Orbital Lit/Unlit + 2:1 Flat Map, and Troy Sobotka AgX (16.5 EV) tone mapping (572 lines).
+// Cohesive physical surface & orbital shader: unified Kasten-Young (1989) + Bennett (1982) +
+// Rayleigh/Mie/Chappuis-Ozone directional solar & hemisphere sky fill + sunlit ground bounce,
+// 4-cascade rotated Poisson PCF cast shadows (Zhang et al. 2006; Reeves et al. 1987), Nyquist-filtered
+// rock micro-normal relief, Schlick (1994) grazing Fresnel sheen, Planck (1901) + Wyman, Sloan &
+// Shirley (2013) CIE 1931 380-780 nm blackbody emission, Orbital Lit/Unlit + 2:1 Flat Map, and
+// Troy Sobotka AgX (16.5 EV) tone mapping (799 lines).
 #include "simulation/PhaseEquilibriumCommon.slang"
 
 struct WorldFragmentUniforms {
@@ -160,6 +162,10 @@ float evaluateWorldAnchoredSurfaceGrain(
 }
 
 // 4-tap rotated Poisson PCF shadow cascade lookup (Reeves et al. 1987; Zhang et al. 2006).
+// Filter radius scale (1.15 texels) matches kShadowPcfDepthBiasTexelFactor in ShadowCascadeBuilder.cpp
+// (max radial sample offset = 1.15 * sqrt(0.75^2 + 0.35^2) = 0.9518 texels).
+static const float kShadowPcfFilterScaleTexels = 1.15;
+
 float sampleShadowCascade(Sampler2D shadowTex, float4 lightClip, float texelSize, float depthBias) {
     const float3 ndc = lightClip.xyz / max(abs(lightClip.w), 1.0e-6);
     const float2 uv = float2(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
@@ -175,7 +181,7 @@ float sampleShadowCascade(Sampler2D shadowTex, float4 lightClip, float texelSize
     float lit = 0.0;
     [unroll]
     for (int i = 0; i < 4; ++i) {
-        const float shadowDepth = shadowTex.SampleLevel(uv + kPoissonOffsets[i] * (texelSize * 1.15), 0.0).r;
+        const float shadowDepth = shadowTex.SampleLevel(uv + kPoissonOffsets[i] * (texelSize * kShadowPcfFilterScaleTexels), 0.0).r;
         // Standard ortho depth [0..1]: smaller z is closer to the Sun.
         lit += (ndc.z <= shadowDepth + depthBias) ? 1.0 : 0.0;
     }
@@ -186,9 +192,20 @@ float evaluateSunShadow(float3 surfaceLocalPos, float3 geometricNormal, float3 s
     if (shadowFragmentUniforms.shadowParams.z < 0.5 || worldFragmentUniforms.shadingDirection.w <= -0.016) {
         return 1.0;
     }
+    // Slope-scaled normal offset [m] tied to cascade texel geometry in ShadowCascadeBuilder.cpp:
+    //   - Floor 0.0625 m = 0.5 * 0.125 m D0 voxel size (prevents stepped-voxel sidewall self-shadowing).
+    //   - Range slope 0.0014 m/m ~= 1.22 * (2.36 * viewRange / 2048) shadow texels across cascade splits.
+    //   - Ceiling 17.7 m = 1.25 * 14.16 m Cascade 3 texel width.
+    static const float kShadowNormalOffsetMinimumMeters = 0.0625;
+    static const float kShadowNormalOffsetPerRangeMeter = 0.0014;
+    static const float kShadowNormalOffsetMaximumMeters = 17.7;
     const float ndlRaw = saturate(dot(geometricNormal, sunDirection));
     const float slopeScale = 1.0 - 0.55 * ndlRaw;
-    const float normalBias = clamp(0.06 + viewRangeMeters * 0.0014, 0.06, 18.0) * slopeScale;
+    const float normalBias = clamp(
+        kShadowNormalOffsetMinimumMeters + viewRangeMeters * kShadowNormalOffsetPerRangeMeter,
+        kShadowNormalOffsetMinimumMeters,
+        kShadowNormalOffsetMaximumMeters
+    ) * slopeScale;
     const float4 p4 = float4(surfaceLocalPos + geometricNormal * normalBias, 1.0);
 
     const float texel = shadowFragmentUniforms.shadowParams.x;
@@ -279,8 +296,142 @@ float3 evaluateAtmosphericSurfaceLight(
     return ambient + direct;
 }
 
-// Unified spherical-planet solar irradiance for OrbitalGlobe & high-altitude space flight so landing
-// onto any latitude/longitude produces continuous brightness without exposure jumps.
+// --- Unified atmospheric optical constants (identical to EvaluateSkyLight.cpp) ---
+// Physically derived sea-level Rayleigh zenith optical depth (Bruneton & Neyret 2008):
+// {5.8e-6, 1.35e-5, 3.31e-5} m^-1 * 8400 m = {0.04872, 0.11340, 0.27804} (dimensionless).
+static const float3 kRayleighZenithOpticalDepth = float3(0.04872, 0.11340, 0.27804);
+// Clear-atmosphere Mie aerosol zenith optical depth at 550 nm (dimensionless), Angstrom ratios,
+// single-scattering albedo, and Henyey-Greenstein asymmetry g (Henyey & Greenstein 1941).
+static const float kBaselineAerosolOpticalDepth = 0.024;
+static const float3 kAerosolSpectralScaling = float3(0.82, 1.0, 1.24);
+static const float3 kAerosolSingleScatteringAlbedo = float3(0.92, 0.90, 0.87);
+static const float kAerosolPhaseAsymmetry = 0.72;
+// Chappuis-band column ozone zenith optical depth (~300 Dobson Units, dimensionless).
+static const float3 kOzoneChappuisOpticalDepth = float3(0.022, 0.036, 0.002);
+// Maximum horizon relative optical air mass [dimensionless] at -1 deg apparent elevation (Kasten & Young 1989).
+static const float kMaximumOpticalAirMass = 38.0;
+
+// --- Visual exposure & tone-calibration constants (identical to EvaluateSkyLight.cpp) ---
+static const float kDirectSolarIrradianceExposureScale = 4.60;
+static const float kSkyDomeRadianceExposureScale = 2.85;
+static const float kSkyHemisphereIrradianceWeight = 0.52;
+static const float3 kNightAirglowRadiance = float3(0.0028, 0.0044, 0.0082);
+static const float3 kNightScotopicVisibilityFloor = float3(0.036, 0.048, 0.072);
+static const float kAgxMiddayExposure = 0.94;
+static const float kAgxNightExposure = 1.48;
+
+// Dimensionless Kasten & Young (1989) relative optical air mass for apparent elevation [radians].
+float evaluateKastenYoungOpticalAirMass(float elevationRadians) {
+    const float elevationDegrees = max(-1.0, elevationRadians * (180.0 * kInvPi));
+    const float denominator =
+        sin(max(0.0, elevationDegrees) * (kPi / 180.0)) +
+        0.50572 * pow(elevationDegrees + 6.07995, -1.6364);
+    return min(kMaximumOpticalAirMass, 1.0 / max(denominator, 1.0e-3));
+}
+
+// Bennett (1982) atmospheric horizon refraction [radians] added to true solar elevation [radians].
+float applyBennettHorizonRefractionRadians(float trueElevationRadians) {
+    const float elevationDegrees = trueElevationRadians * (180.0 * kInvPi);
+    if (elevationDegrees <= -2.5 || elevationDegrees > 89.5) {
+        return trueElevationRadians;
+    }
+    const float clampedDegrees = max(-0.5, elevationDegrees);
+    const float fadeRamp = (elevationDegrees >= -0.5) ? 1.0 : (elevationDegrees + 2.5) * 0.5;
+    const float smoothFade = fadeRamp * fadeRamp * (3.0 - 2.0 * fadeRamp);
+    const float refractionArcminutes =
+        1.0 / tan((clampedDegrees + 7.31 / (clampedDegrees + 4.4)) * (kPi / 180.0));
+    const float refractionRadians = (refractionArcminutes / 60.0) * (kPi / 180.0) * smoothFade;
+    return min(kPi * 0.5 - 1.0e-5, trueElevationRadians + refractionRadians);
+}
+
+// Single + multiple scattering Rayleigh + Mie + Chappuis Ozone hemisphere irradiance (zenith 55% +
+// representative horizon 45%) with sun-only optical depth terms factored once across both view paths,
+// mirroring samplePhysicalSkyRadiance in EvaluateSkyLight.cpp for orbit-to-surface parity (< 2.7% diff).
+float3 evaluateUnifiedOrbitalSkyHemisphereRadiance(
+    float apparentSunElevationSine,
+    float apparentSunElevationRadians,
+    float apparentSunElevationDegrees,
+    float solarAirMass
+) {
+    const float twilightAttenuation = (apparentSunElevationDegrees >= 0.0) ? 1.0 : exp(apparentSunElevationDegrees * 0.34);
+    if (twilightAttenuation < 1.0e-5) {
+        return kNightAirglowRadiance * (kPi * kSkyHemisphereIrradianceWeight);
+    }
+
+    const float lowSunFactor = exp(-max(0.0, apparentSunElevationDegrees) / 9.0);
+    const float twilightHorizonWindow =
+        (1.0 - smoothstep(-0.6, 4.2, apparentSunElevationDegrees)) *
+        smoothstep(-6.5, -1.8, apparentSunElevationDegrees);
+    const float aerosolReddening = min(1.6, 0.35 + kBaselineAerosolOpticalDepth * 4.5);
+    const float radianceScale = kSkyDomeRadianceExposureScale * 0.44 * twilightAttenuation;
+
+    const float ozoneTwilightWindow =
+        (1.0 - smoothstep(-0.5, 5.0, apparentSunElevationDegrees)) *
+        smoothstep(-16.0, -7.0, apparentSunElevationDegrees);
+    const float ozoneOffset = (apparentSunElevationDegrees + 3.8) / 4.2;
+    const float ozoneTwilightBase =
+        exp(-ozoneOffset * ozoneOffset) * ozoneTwilightWindow * 0.98807171; // exp(-0.024 * 0.5)
+
+    static const float3 kTwilightAngstromRatios = float3(0.78, 1.05, 1.48);
+    static const float3 kOzoneTwilightTint = float3(0.006, 0.012, 0.026);
+    static const float3 kTwilightHorizonArchTint = float3(0.24, 0.032, 0.055);
+
+    const float3 mieOpticalDepth =
+        kBaselineAerosolOpticalDepth *
+        kAerosolSpectralScaling *
+        (float3(1.0, 1.0, 1.0) + twilightHorizonWindow * (kTwilightAngstromRatios - float3(1.0, 1.0, 1.0)));
+    const float3 solarTransmittance = exp(
+        -(kRayleighZenithOpticalDepth +
+          mieOpticalDepth * 0.95 +
+          kOzoneChappuisOpticalDepth * (1.0 + lowSunFactor * 2.1 + twilightHorizonWindow * 1.4)) *
+        solarAirMass
+    );
+    const float3 multiScatterSolarFactor =
+        0.28 * exp(-kOzoneChappuisOpticalDepth * (solarAirMass * 0.8)) *
+        max(float3(0.08, 0.08, 0.08), solarTransmittance);
+    const float3 mieAlbedoLowSun = kAerosolSingleScatteringAlbedo * (1.0 + lowSunFactor * 0.65);
+    const float asymmetrySquared = kAerosolPhaseAsymmetry * kAerosolPhaseAsymmetry;
+    const float3 multiScatterOpticalDepth =
+        kRayleighZenithOpticalDepth * 0.65 + mieOpticalDepth * 0.45;
+
+    // Zenith path: viewElevationSine = 1.0, Kasten-Young air mass = 0.999712, cosTheta = max(0, sunY).
+    static const float kZenithViewAirMass = 0.99971199;
+    const float zenithScatteringCosine = max(0.0, apparentSunElevationSine);
+    const float zenithRayleighPhase = 0.75 * (1.0 + zenithScatteringCosine * zenithScatteringCosine);
+    const float zenithMieDenominator =
+        max(0.04, 1.0 + asymmetrySquared - 2.0 * kAerosolPhaseAsymmetry * zenithScatteringCosine);
+    const float zenithMiePhase = ((1.0 - asymmetrySquared) / pow(zenithMieDenominator, 1.5)) * 0.22;
+    const float3 zenithRadiance =
+        (solarTransmittance *
+             ((float3(1.0, 1.0, 1.0) - exp(-kRayleighZenithOpticalDepth * kZenithViewAirMass)) * zenithRayleighPhase +
+              (float3(1.0, 1.0, 1.0) - exp(-mieOpticalDepth * kZenithViewAirMass)) * zenithMiePhase * mieAlbedoLowSun) +
+         (float3(1.0, 1.0, 1.0) - exp(-multiScatterOpticalDepth * kZenithViewAirMass)) * multiScatterSolarFactor) *
+            radianceScale +
+        (ozoneTwilightBase * 1.0) * kOzoneTwilightTint +
+        (twilightHorizonWindow * aerosolReddening * pow(zenithScatteringCosine, 2.2) * 0.00822975) *
+            kTwilightHorizonArchTint +
+        kNightAirglowRadiance;
+
+    // Representative horizon path: viewElevationSine = 0.095, Kasten-Young air mass = 9.592105, cosTheta = 0.0.
+    static const float kHorizonViewAirMass = 9.59210534;
+    static const float kHorizonRayleighPhase = 0.75;
+    const float horizonMiePhase = ((1.0 - asymmetrySquared) / pow(1.0 + asymmetrySquared, 1.5)) * 0.22;
+    const float3 horizonRadiance =
+        (solarTransmittance *
+             ((float3(1.0, 1.0, 1.0) - exp(-kRayleighZenithOpticalDepth * kHorizonViewAirMass)) * kHorizonRayleighPhase +
+              (float3(1.0, 1.0, 1.0) - exp(-mieOpticalDepth * kHorizonViewAirMass)) * horizonMiePhase * mieAlbedoLowSun) +
+         (float3(1.0, 1.0, 1.0) - exp(-multiScatterOpticalDepth * kHorizonViewAirMass)) * multiScatterSolarFactor) *
+            radianceScale +
+        (ozoneTwilightBase * (0.38 + 0.62 * 0.095)) * kOzoneTwilightTint +
+        kNightAirglowRadiance;
+
+    return (zenithRadiance * 0.55 + horizonRadiance * 0.45) * (kPi * kSkyHemisphereIrradianceWeight);
+}
+
+// Unified spherical-planet solar irradiance for OrbitalGlobe & high-altitude space flight sharing the
+// exact Kasten-Young (1989) air mass, Bennett (1982) refraction, Rayleigh/Mie/Ozone optical depths,
+// and AgX exposure adaptation as EvaluateSkyLight.cpp so landing produces continuous brightness across
+// all solar elevations (night, twilight, golden hour, and midday).
 float3 evaluateOrbitalGlobeLight(
     float3 radialNormal,
     float3 slopedNormal,
@@ -290,51 +441,124 @@ float3 evaluateOrbitalGlobeLight(
     out float exposureOut
 ) {
     if (unlitMode) {
-        // Cartographic NW topographic hillshade across the entire 360-degree planet (matching original GlobeMesh.frag).
+        // Explicit cartographic NW topographic hillshade diagnostic visualization mode (not physical sunlight).
         const float3 poleY = float3(0.0, 1.0, 0.0);
-        float3 eastCand = cross(poleY, radialNormal);
-        const float eastLen = length(eastCand);
-        const float3 locEast = (eastLen > 1.0e-4) ? (eastCand / eastLen) : float3(1.0, 0.0, 0.0);
-        const float3 locNorth = normalize(cross(radialNormal, locEast));
-        const float3 nwKey = normalize(radialNormal * 0.72 + locNorth * 0.48 - locEast * 0.48);
-        const float reliefHill = max(dot(slopedNormal, nwKey), 0.0);
-        exposureOut = 0.94;
-        return float3(1.0, 1.0, 1.0) * (1.50 + 1.85 * reliefHill);
+        const float3 eastCandidate = cross(poleY, radialNormal);
+        const float eastLength = length(eastCandidate);
+        const float3 localEast = (eastLength > 1.0e-4) ? (eastCandidate / eastLength) : float3(1.0, 0.0, 0.0);
+        const float3 localNorth = normalize(cross(radialNormal, localEast));
+        const float3 northwestKeyLight = normalize(radialNormal * 0.72 + localNorth * 0.48 - localEast * 0.48);
+        const float reliefHillshade = max(dot(slopedNormal, northwestKeyLight), 0.0);
+        exposureOut = kAgxMiddayExposure;
+        return float3(1.0, 1.0, 1.0) * (1.50 + 1.85 * reliefHillshade);
     }
 
-    const float sunY = clamp(dot(radialNormal, sunDirection), -1.0, 1.0);
-    const float slopeSun = max(dot(slopedNormal, sunDirection), 0.0);
-    const float discGate = smoothstep(-0.016, 0.008, sunY);
-    const float airMass = min(1.0 / max(max(sunY, 0.0) + 0.045, 0.045), 22.0);
-    const float3 tau = float3(0.090, 0.148, 0.265);
-    const float3 sunDirect = exp(-tau * airMass) * (4.60 * discGate);
-    const float dayWeight = smoothstep(-0.04, 0.14, sunY);
-    const float twilightWeight = smoothstep(-0.22, -0.05, sunY) * (1.0 - smoothstep(-0.02, 0.09, sunY));
-    const float3 skyAmbient =
-        float3(0.036, 0.048, 0.072) +
-        float3(0.30, 0.48, 0.80) * (0.68 * dayWeight) +
-        float3(0.12, 0.15, 0.28) * (0.45 * twilightWeight);
-    const float3 twilightGlow = float3(0.65, 0.18, 0.04) * (0.35 * twilightWeight);
-    exposureOut = lerp(1.48, 0.94, dayWeight);
-    return skyAmbient * openOcclusion + twilightGlow + sunDirect * slopeSun;
+    const float trueSunElevationSine = clamp(dot(radialNormal, sunDirection), -1.0, 1.0);
+    const float apparentSunElevationRadians = applyBennettHorizonRefractionRadians(asin(trueSunElevationSine));
+    const float apparentSunElevationSine = sin(apparentSunElevationRadians);
+    const float apparentSunElevationDegrees = apparentSunElevationRadians * (180.0 * kInvPi);
+    const float slopeSunCosine = max(dot(slopedNormal, sunDirection), 0.0);
+
+    // Direct solar transmittance using exact Kasten-Young (1989) air mass & shared optical depths.
+    const float solarDiscVisibility = smoothstep(-0.016, 0.008, apparentSunElevationSine);
+    const float solarAirMass = evaluateKastenYoungOpticalAirMass(max(-0.012, apparentSunElevationRadians));
+    const float horizonReddeningFactor = 1.0 - smoothstep(-0.5, 3.5, apparentSunElevationDegrees);
+    const float ozoneTangentMultiplier = 1.0 + horizonReddeningFactor * 1.45;
+    static const float3 kHorizonAerosolSpectralShift = float3(-0.18, 0.12, 0.45);
+    const float3 totalZenithOpticalDepth =
+        kRayleighZenithOpticalDepth +
+        kBaselineAerosolOpticalDepth *
+            kAerosolSpectralScaling *
+            (float3(1.0, 1.0, 1.0) + kHorizonAerosolSpectralShift * horizonReddeningFactor) +
+        kOzoneChappuisOpticalDepth * ozoneTangentMultiplier;
+    const float3 directSolarRadiance =
+        exp(-totalZenithOpticalDepth * solarAirMass) * (kDirectSolarIrradianceExposureScale * solarDiscVisibility);
+
+    const float3 rawHemisphereIrradiance = evaluateUnifiedOrbitalSkyHemisphereRadiance(
+        apparentSunElevationSine, apparentSunElevationRadians, apparentSunElevationDegrees, solarAirMass
+    );
+    const float rawHemisphereLuminance = dot(rawHemisphereIrradiance, float3(0.2126, 0.7152, 0.0722));
+    const float nightFloorFadeWeight = exp(-rawHemisphereLuminance / 0.08);
+    const float3 skyAmbientIrradiance =
+        rawHemisphereIrradiance + kNightScotopicVisibilityFloor * nightFloorFadeWeight;
+
+    const float daytimeAdaptationFactor = smoothstep(-0.08, 0.20, apparentSunElevationSine);
+    exposureOut = lerp(kAgxNightExposure, kAgxMiddayExposure, daytimeAdaptationFactor);
+    return skyAmbientIrradiance * openOcclusion + directSolarRadiance * slopeSunCosine;
 }
 
-// Planck spectral radiance B_lambda(wavelengthMeters, temperatureKelvin) exposed at 1800 K (Planck 1901).
-float evaluateNormalizedPlanckBand(float wavelengthMeters, float temperatureKelvin) {
-    if (temperatureKelvin < 700.0) {
-        return 0.0;
-    }
-    const float secondRadiationConstant = 0.0143877688;
-    const float exponent = min(secondRadiationConstant / (wavelengthMeters * temperatureKelvin), 60.0);
-    const float referenceExponent = secondRadiationConstant / (wavelengthMeters * 1800.0);
-    return (exp(referenceExponent) - 1.0) / max(exp(exponent) - 1.0, 1.0e-6);
-}
+// --- Physical Planck (1901) + Wyman, Sloan & Shirley (2013) CIE 1931 -> linear sRGB blackbody ---
+// Reference temperature [K] and Rec. 709 linear sRGB luminance of the unscaled 16-bin 380-780 nm
+// quadrature at 1800 K (matching BlackbodyRadiation.cpp to < 0.04% across 650..3200 K).
+static const float kBlackbodyReferenceTemperatureKelvin = 1800.0;
+static const float kBlackbodyReferenceLinearLuminanceAt1800K = 5.8013436e-5;
+// Visual exposure choice [linear radiance units]: CIE Rec. 709 luminance at 1800 K calibrated for
+// AgX 16.5 EV magma headroom (yields linear sRGB {1.462, 0.320, 0.000} at 1800 K).
+static const float kBlackbodyExposureLuminanceAtReference = 0.54;
+// Smooth C1 visibility taper [K] strictly below the ~798 K physical Draper point (Draper 1847):
+// at 650 K physical radiance is 1.07e-10 of 1800 K (< 10^-7 of an 8-bit sRGB step), eliminating
+// any discontinuity around 700 K while short-circuiting cold terrain pixels below 550 K.
+static const float kBlackbodyVisibilityStartKelvin = 550.0;
+static const float kBlackbodyVisibilityFullKelvin = 650.0;
 
+// Exact pre-evaluated 16-bin 25 nm midpoint quadrature over 380-780 nm of Wyman, Sloan & Shirley (2013)
+// CIE 1931 2-degree standard observer matching functions folded with Planck's wavelength^-5 factor and
+// CODATA 2018 c_2 = 1.43877688e7 nm*K:
+//   row = float4(c_2 / wavelengthNanometers, cieX / wavelengthUm^5, cieY / wavelengthUm^5, cieZ / wavelengthUm^5).
+// Eliminates 112 per-fragment Gaussian exp() calls compared to runtime evaluation with identical accuracy.
+static const float4 kBlackbodyCie1931SpectralWeights[16] = {
+    float4(36656.7357,  0.3294709,  0.0763930,   2.8689831), // 392.5 nm
+    float4(34461.7216,  8.8691979,  0.3596069,  39.6657970), // 417.5 nm
+    float4(32514.7317, 21.2828236,  1.2979502, 103.7061776), // 442.5 nm
+    float4(30775.9760,  9.6426892,  3.5916375,  63.2640952), // 467.5 nm
+    float4(29213.7437,  0.7060517,  8.1825908,  14.0049797), // 492.5 nm
+    float4(27802.4517,  1.4272762, 17.6757217,   2.6828207), // 517.5 nm
+    float4(26521.2328,  6.7680012, 20.6112307,   0.3510853), // 542.5 nm
+    float4(25352.8965, 12.4279528, 16.3689830,   0.0286710), // 567.5 nm
+    float4(24283.1541, 14.1937033, 10.0207935,   0.0014585), // 592.5 nm
+    float4(23300.0304,  9.9885495,  4.5009259,   0.0000462), // 617.5 nm
+    float4(22393.4144,  3.7259443,  1.4342810,   0.0000009), // 642.5 nm
+    float4(21554.7098,  0.7295826,  0.3174679,   0.0000000), // 667.5 nm
+    float4(20776.5614,  0.0749508,  0.0484292,   0.0000000), // 692.5 nm
+    float4(20052.6394,  0.0040376,  0.0050803,   0.0000000), // 717.5 nm
+    float4(19377.4664,  0.0001140,  0.0003662,   0.0000000), // 742.5 nm
+    float4(18746.2785,  0.0000017,  0.0000181,   0.0000000), // 767.5 nm
+};
+
+// Integrates Planck spectral radiance B_lambda(lambda, T) against Wyman-Sloan-Shirley (2013) CIE 1931
+// matching functions over 380-780 nm (16-bin 25 nm midpoint quadrature) and converts CIE XYZ (D65) to
+// linear sRGB (IEC 61966-2-1), normalized to kBlackbodyExposureLuminanceAtReference at 1800 K.
 float3 computePhysicalBlackbodyLinearColor(float temperatureKelvin) {
-    const float redBand = evaluateNormalizedPlanckBand(6.50e-7, temperatureKelvin);
-    const float greenBand = evaluateNormalizedPlanckBand(5.45e-7, temperatureKelvin);
-    const float blueBand = evaluateNormalizedPlanckBand(4.60e-7, temperatureKelvin);
-    return float3(redBand * 1.45, greenBand * 0.32, blueBand * 0.045);
+    if (temperatureKelvin <= kBlackbodyVisibilityStartKelvin) {
+        return float3(0.0, 0.0, 0.0);
+    }
+    const float visibilityTaper = smoothstep(
+        kBlackbodyVisibilityStartKelvin, kBlackbodyVisibilityFullKelvin, temperatureKelvin
+    );
+    const float inverseTemperatureKelvin = 1.0 / temperatureKelvin;
+
+    float3 tristimulusXyz = float3(0.0, 0.0, 0.0);
+    [unroll]
+    for (int sampleIndex = 0; sampleIndex < 16; ++sampleIndex) {
+        const float4 spectralRow = kBlackbodyCie1931SpectralWeights[sampleIndex];
+        const float exponent = spectralRow.x * inverseTemperatureKelvin;
+        if (exponent < 80.0) {
+            tristimulusXyz += spectralRow.yzw / (exp(exponent) - 1.0);
+        }
+    }
+
+    // Standard IEC 61966-2-1 CIE XYZ (D65) to linear sRGB matrix (matching BlackbodyRadiation.cpp).
+    const float3 unscaledLinearRgb = max(
+        float3(
+            3.2406 * tristimulusXyz.x - 1.5372 * tristimulusXyz.y - 0.4986 * tristimulusXyz.z,
+            -0.9689 * tristimulusXyz.x + 1.8758 * tristimulusXyz.y + 0.0415 * tristimulusXyz.z,
+            0.0557 * tristimulusXyz.x - 0.2040 * tristimulusXyz.y + 1.0570 * tristimulusXyz.z
+        ),
+        float3(0.0, 0.0, 0.0)
+    );
+    const float exposureScale =
+        (kBlackbodyExposureLuminanceAtReference / kBlackbodyReferenceLinearLuminanceAt1800K) * visibilityTaper;
+    return unscaledLinearRgb * exposureScale;
 }
 
 // Exact AgX (16.5 EV) hue-preserving tone mapping (Troy Sobotka / Blender 4.x, matching original DeRivean Common.slang).
@@ -462,13 +686,14 @@ float4 fsMain(VertexOutput input) : SV_Target {
         : material.opticalSurfaceAndEmission.w;
     const float3 texturedAlbedo = baseAlbedo * surfaceGrainTone;
 
-    // Physical Planck blackbody thermal emission (visible on both day & night sides).
+    // Physical Planck + CIE 1931 blackbody thermal emission (visible on both day & night sides).
     const float3 rawBlackbody =
         computePhysicalBlackbodyLinearColor(surfaceTemperatureKelvin) * materialEmissivity;
-    const bool isHotMagma = (!isOrbitalGlobeView && rawBlackbody.x > 1.0e-5);
+    // Smooth C1 blend into surface-only molten crust visual contrast (never applied in orbital views).
+    const float magmaSkinBlendWeight = isOrbitalGlobeView ? 0.0 : smoothstep(1.0e-5, 2.0e-3, rawBlackbody.x);
 
     // Perturb shading normal slightly with Nyquist-filtered rock micro-relief on cool solid terrain.
-    const float bumpWeight = isHotMagma ? 0.02 : (0.22 * atmosphericWeight);
+    const float bumpWeight = lerp(0.22 * atmosphericWeight, 0.02, magmaSkinBlendWeight);
     const float3 shadingNormal = normalize(
         geometricNormal + float3(-microSlopeXZ.x, 0.0, -microSlopeXZ.y) * bumpWeight
     );
@@ -482,7 +707,7 @@ float4 fsMain(VertexOutput input) : SV_Target {
     float3 reflectedRadiance = float3(0.0, 0.0, 0.0);
 
     if (isOrbitalGlobeView || atmosphericWeight < 0.001) {
-        float orbitalExposure = 0.94;
+        float orbitalExposure = kAgxMiddayExposure;
         const float3 radialNormal = isOrbitalGlobeView ? normalize(input.surfaceLocalPosition) : geometricNormal;
         const float3 orbitalLight = evaluateOrbitalGlobeLight(
             radialNormal, geometricNormal, sunDirection, openOcclusion, isOrbitalUnlit, orbitalExposure
@@ -502,7 +727,7 @@ float4 fsMain(VertexOutput input) : SV_Target {
         const float ndh = saturate(dot(shadingNormal, halfVec));
         const float vdh = saturate(dot(viewDir, halfVec));
         const float fresnel = 0.04 + 0.96 * pow(1.0 - vdh, 5.0);
-        const float roughness = isHotMagma ? 0.35 : 0.78;
+        const float roughness = lerp(0.78, 0.35, magmaSkinBlendWeight);
         const float shininess = lerp(42.0, 8.0, roughness);
         const float specNorm = (shininess + 2.0) * 0.125;
         const float3 specular =
@@ -511,7 +736,7 @@ float4 fsMain(VertexOutput input) : SV_Target {
 
         const float3 surfaceRadiance = texturedAlbedo * surfaceLight * kInvPi + specular;
         if (atmosphericWeight < 0.999) {
-            float orbitalExposure = 0.94;
+            float orbitalExposure = kAgxMiddayExposure;
             const float3 orbitalLight = evaluateOrbitalGlobeLight(
                 geometricNormal, geometricNormal, sunDirection, openOcclusion, false, orbitalExposure
             );
@@ -524,9 +749,10 @@ float4 fsMain(VertexOutput input) : SV_Target {
     }
 
     float3 thermalEmissionRadiance = rawBlackbody;
-    if (isHotMagma) {
+    if (magmaSkinBlendWeight > 0.0) {
         const float3 chromaticity = rawBlackbody / max(rawBlackbody.x, 1.0e-5);
-        // Log-exposed thermal emission calibrated for AgX 16.5 EV headroom: cherry-red -> orange -> incandescent gold.
+        // Visual look-development log-compressed molten crust modulation for close-up surface magma
+        // under AgX 16.5 EV headroom: preserves dark cooled skin vs incandescent cracks.
         const float exposedIntensity = log(1.0 + rawBlackbody.x * 0.32) * 1.35;
         const float skinContrast = lerp(0.30, 1.35, smoothstep(0.18, 0.82, organicMacroNoise));
         const float slopeContrast = 0.60 + 0.65 * saturate(dot(geometricNormal, sunDirection) * 0.5 + 0.5);
@@ -537,7 +763,8 @@ float4 fsMain(VertexOutput input) : SV_Target {
             chromaticity.y * lerp(0.42, 1.15, saturate(moltenColorShift * 0.7)),
             chromaticity.z * lerp(0.12, 0.85, saturate(moltenColorShift * 0.6))
         );
-        thermalEmissionRadiance = magmaHue * exposedIntensity * moltenColorShift;
+        const float3 modulatedMagmaRadiance = magmaHue * exposedIntensity * moltenColorShift;
+        thermalEmissionRadiance = lerp(rawBlackbody, modulatedMagmaRadiance, magmaSkinBlendWeight);
     }
 
     const float3 hdrRadiance = (reflectedRadiance + thermalEmissionRadiance) * edgeFactor;
