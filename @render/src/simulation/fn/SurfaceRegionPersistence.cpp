@@ -1,4 +1,4 @@
-// Cohesive LRU cache, orbital macro-epoch invalidation, epoch-deduplicated vertex snapshot compaction, and transactional GPU-initialized landing transitions (874 lines).
+// Cohesive LRU cache, orbital macro-epoch invalidation, epoch-deduplicated vertex snapshot compaction, and transactional GPU-initialized landing transitions (980 lines).
 #include "simulation/fn/SurfaceRegionPersistence.hpp"
 
 #include "gpu/fn/BuildGpuInitialBuffers.hpp"
@@ -75,11 +75,12 @@ void saveDepartingRegionToCache(
     GpuSimulationResources& resources,
     SurfaceRegionPersistenceState& persistence,
     const engine::world::SimulationWorldState& worldState,
-    const engine::world::SurfaceLandingTransition& transition,
+    const engine::voxel::SurfaceAnchor& departingAnchor,
+    const engine::voxel::SurfaceAnchor& protectedTargetAnchor,
     std::uint64_t executedStepCount
 ) {
     const double planetRadius = worldState.planetConfiguration.planetRadiusMeters;
-    persistence.activeRegionHistory.currentAnchor = transition.previousAnchor;
+    persistence.activeRegionHistory.currentAnchor = departingAnchor;
 
     std::vector<engine::gpu::GpuSurfaceCellState> departingSnapshot;
     std::array<SurfaceDomainLedgerEntry, engine::gpu::gpuSurfaceDomainCount> departingLedger{};
@@ -100,13 +101,13 @@ void saveDepartingRegionToCache(
         [&](const CachedSurfaceRegion& entry) {
             return computeGreatCircleDistanceMeters(
                        entry.surfaceAnchor.anchorDirection,
-                       transition.previousAnchor.anchorDirection,
+                       departingAnchor.anchorDirection,
                        planetRadius
                    ) < 1.0;
         }
     );
     if (existingDeparting != persistence.surfaceRegionCache.end()) {
-        existingDeparting->surfaceAnchor = transition.previousAnchor;
+        existingDeparting->surfaceAnchor = departingAnchor;
         existingDeparting->savedCompletedStepCount = executedStepCount;
         existingDeparting->savedElapsedTimeSeconds = worldState.elapsedSimulationSeconds;
         existingDeparting->lastUsedSequenceNumber = ++persistence.cacheAccessSequenceCounter;
@@ -125,7 +126,7 @@ void saveDepartingRegionToCache(
              ++iterator) {
             const bool isProtectedTarget = computeGreatCircleDistanceMeters(
                                                iterator->surfaceAnchor.anchorDirection,
-                                               transition.targetAnchor.anchorDirection,
+                                               protectedTargetAnchor.anchorDirection,
                                                planetRadius
                                            ) < 1.0;
             if (isProtectedTarget) {
@@ -142,7 +143,7 @@ void saveDepartingRegionToCache(
     }
 
     persistence.surfaceRegionCache.push_back(CachedSurfaceRegion{
-        transition.previousAnchor,
+        departingAnchor,
         executedStepCount,
         worldState.elapsedSimulationSeconds,
         ++persistence.cacheAccessSequenceCounter,
@@ -554,8 +555,22 @@ void preparePendingSurfaceTransition(
     };
 
     const bool wasReplayActive = persistence.replayState.isActive;
+    const bool hasUnsyncedLiveSurfaceShift =
+        !wasReplayActive &&
+        !activeSurfaceStale &&
+        (std::abs(worldState.pendingGpuShiftEastMeters) > 1.0e-6 ||
+         std::abs(worldState.pendingGpuShiftNorthMeters) > 1.0e-6);
+    const engine::voxel::SurfaceAnchor& committedDepartingAnchor =
+        hasUnsyncedLiveSurfaceShift ? persistence.activeRegionHistory.currentAnchor : transition.previousAnchor;
     if (!wasReplayActive && !activeSurfaceStale) {
-        saveDepartingRegionToCache(resources, persistence, worldState, transition, executedStepCount);
+        saveDepartingRegionToCache(
+            resources,
+            persistence,
+            worldState,
+            committedDepartingAnchor,
+            transition.targetAnchor,
+            executedStepCount
+        );
     }
 
     // Path A: Hot RAM cache hit. Commit GPU upload before mutating surface anchor, remainders, or replay (#111).
@@ -663,7 +678,43 @@ void preparePendingSurfaceTransition(
     }
 
     // Path C: Nearby unvisited landing (< 12 km): coordinate-preserving live GPU shift from departing buffers.
-    if (transition.isNearbyFootprintShift && !activeSurfaceStale) {
+    double nearbyShiftDeltaEastMeters = transition.nearbyDeltaEastMeters;
+    double nearbyShiftDeltaNorthMeters = transition.nearbyDeltaNorthMeters;
+    bool canExecuteNearbyShiftPathC = transition.isNearbyFootprintShift && !activeSurfaceStale;
+    if (canExecuteNearbyShiftPathC && hasUnsyncedLiveSurfaceShift) {
+        const double departingCosineAngle = std::clamp(
+            derivean::simulation::math::computeDotProduct(
+                committedDepartingAnchor.anchorDirection,
+                transition.targetAnchor.anchorDirection
+            ),
+            -1.0,
+            1.0
+        );
+        const double departingGreatCircleMeters = std::acos(departingCosineAngle) * planetRadius;
+        const auto tangentDisplacement = derivean::simulation::math::subtractVectors(
+            transition.targetAnchor.anchorDirection,
+            derivean::simulation::math::scaleVector(committedDepartingAnchor.anchorDirection, departingCosineAngle)
+        );
+        const double tangentLength = derivean::simulation::math::computeVectorLength(tangentDisplacement);
+        nearbyShiftDeltaEastMeters = 0.0;
+        nearbyShiftDeltaNorthMeters = 0.0;
+        if (tangentLength > 1.0e-12) {
+            const auto unitGeodesicTangent =
+                derivean::simulation::math::scaleVector(tangentDisplacement, 1.0 / tangentLength);
+            nearbyShiftDeltaEastMeters =
+                derivean::simulation::math::computeDotProduct(unitGeodesicTangent, committedDepartingAnchor.eastAxis) *
+                departingGreatCircleMeters;
+            nearbyShiftDeltaNorthMeters =
+                derivean::simulation::math::computeDotProduct(unitGeodesicTangent, committedDepartingAnchor.northAxis) *
+                departingGreatCircleMeters;
+        }
+        constexpr double liveShiftRadiusMeters = 12000.0;
+        canExecuteNearbyShiftPathC =
+            departingGreatCircleMeters < liveShiftRadiusMeters &&
+            std::abs(nearbyShiftDeltaEastMeters) < liveShiftRadiusMeters &&
+            std::abs(nearbyShiftDeltaNorthMeters) < liveShiftRadiusMeters;
+    }
+    if (canExecuteNearbyShiftPathC) {
         bool performedBlockingPlanetSync = false;
         if (std::abs(resources.gpuPlanetCommittedElapsedSeconds - worldState.lastSyncedPlanetTimeSeconds) > 1.0e-9 ||
             worldState.currentPlanetState.completedStepCount != resources.gpuPlanetCommittedStepCount) {
@@ -707,17 +758,19 @@ void preparePendingSurfaceTransition(
                    ? persistence.activeRegionHistory.creationDomainShiftRemainderNorthMeters
                    : persistence.activeRegionHistory.appliedShifts.back().postShiftRemainderNorthMeters)
             : resources.domainShiftRemainderNorthMeters;
-        for (std::uint32_t d = 0U; d < engine::gpu::gpuSurfaceDomainCount; ++d) {
-            const double spacing = static_cast<double>(engine::gpu::gpuSurfaceDomainSpacingMeters[d]);
-            expectedPostRemaindersEast[d] += transition.nearbyDeltaEastMeters;
-            expectedPostRemaindersNorth[d] += transition.nearbyDeltaNorthMeters;
-            expectedPostRemaindersEast[d] -= std::round(expectedPostRemaindersEast[d] / spacing) * spacing;
-            expectedPostRemaindersNorth[d] -= std::round(expectedPostRemaindersNorth[d] / spacing) * spacing;
+        for (std::uint32_t domainIndex = 0U; domainIndex < engine::gpu::gpuSurfaceDomainCount; ++domainIndex) {
+            const double spacingMeters = static_cast<double>(engine::gpu::gpuSurfaceDomainSpacingMeters[domainIndex]);
+            expectedPostRemaindersEast[domainIndex] += nearbyShiftDeltaEastMeters;
+            expectedPostRemaindersNorth[domainIndex] += nearbyShiftDeltaNorthMeters;
+            expectedPostRemaindersEast[domainIndex] -=
+                std::round(expectedPostRemaindersEast[domainIndex] / spacingMeters) * spacingMeters;
+            expectedPostRemaindersNorth[domainIndex] -=
+                std::round(expectedPostRemaindersNorth[domainIndex] / spacingMeters) * spacingMeters;
         }
         const RecordedSurfaceShift nearbyShift{
             executedStepCount,
-            transition.nearbyDeltaEastMeters,
-            transition.nearbyDeltaNorthMeters,
+            nearbyShiftDeltaEastMeters,
+            nearbyShiftDeltaNorthMeters,
             fallbackState,
             anchorSample.specificEnthalpyEquivalentKelvin,
             anchorSample.fluidDepthMeters,
@@ -780,8 +833,8 @@ void preparePendingSurfaceTransition(
             !dispatchSurfaceShift(
                 shiftCommandBuffer,
                 resources,
-                transition.nearbyDeltaEastMeters,
-                transition.nearbyDeltaNorthMeters,
+                nearbyShiftDeltaEastMeters,
+                nearbyShiftDeltaNorthMeters,
                 fallbackState,
                 anchorSample.specificEnthalpyEquivalentKelvin,
                 anchorSample.fluidDepthMeters,

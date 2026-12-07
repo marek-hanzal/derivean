@@ -117,4 +117,23 @@ private:
     SurfaceRegionPersistenceState persistence_{};
 };
 
+// Free-function frame dispatch and probe harvesting operating directly on GpuSimulationResources + persistence state.
+void dispatchFrameSimulation(
+    SDL_GPUCommandBuffer* commandBuffer,
+    GpuSimulationResources& resources,
+    SurfaceRegionPersistenceState& persistence,
+    engine::world::SimulationWorldState& worldState,
+    double stepDeltaSeconds,
+    const glm::vec3& cameraRayOriginMeters,
+    const glm::vec3& cameraRayDirectionUnit,
+    bool requestPlanetDiagnosticsReadback
+);
+
+bool harvestCompletedProbeSlots(
+    GpuSimulationResources& resources,
+    engine::world::SimulationWorldState& worldState,
+    bool waitForCompletion,
+    std::uint32_t singleSlot = static_cast<std::uint32_t>(GpuSimulationResources::kProbeRingSlotCount)
+) noexcept;
+
 } // namespace derivean::render::simulation

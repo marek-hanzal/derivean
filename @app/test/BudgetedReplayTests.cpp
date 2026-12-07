@@ -1,4 +1,4 @@
-// Cohesive GPU contract test suite for #74/#111/#112 frame-budgeted replay, transactional Path A-D rollback, and authoritative GPU origin foot height parity (552 lines).
+// Cohesive GPU contract test suite for #74/#111/#112 frame-budgeted replay, transactional Path A-D & live-shift rollback, and authoritative GPU origin foot height parity (1461 lines).
 #include "GpuContractTestHelpers.hpp"
 #include "GpuContractTests.hpp"
 
@@ -847,6 +847,404 @@ bool verifyBudgetedReplayFrameTime74(const render::device::GraphicsDevice& graph
                     static_cast<unsigned long long>(referenceDomain3Hash)
                 );
                 return false;
+            }
+        }
+
+        // C5 (#111 P2 live-move review repro): Normal player locomotion (+4 m East) triggering reanchor
+        // (generation 1 -> 2) when ONLY surfacePlanetPatchUploadBuffer is unavailable must:
+        //  (a) defer the +4 m live shift without publishing a generation-2 SurfaceProbe readback from the
+        //      unshifted GPU surface (keeping generation 1 and the translated -4 m collision patch intact),
+        //      then commit the +4 m shift and publish exact 8.0 m foot + ray-hit heights for generation 2 on retry;
+        //  (b) keep unpaused local surface physics (dt = 0.016 s) strictly on the committed old anchor until
+        //      retry succeeds, matching a reference run bit-for-bit across both frames and shift history.
+        {
+            auto anchorsMatchExactly = [](const engine::voxel::SurfaceAnchor& leftAnchor,
+                                          const engine::voxel::SurfaceAnchor& rightAnchor) noexcept {
+                return leftAnchor.hostingPlanetCellIndex == rightAnchor.hostingPlanetCellIndex &&
+                       leftAnchor.anchorDirection.coordinateX == rightAnchor.anchorDirection.coordinateX &&
+                       leftAnchor.anchorDirection.coordinateY == rightAnchor.anchorDirection.coordinateY &&
+                       leftAnchor.anchorDirection.coordinateZ == rightAnchor.anchorDirection.coordinateZ;
+            };
+
+            auto dispatchSubmitAndHarvestProbe = [&](render::simulation::GpuSimulationResources& targetResources,
+                                                     render::simulation::SurfaceRegionPersistenceState& targetPersistence,
+                                                     engine::world::SimulationWorldState& targetWorld,
+                                                     double stepDeltaSeconds,
+                                                     const glm::vec3& probeRayOriginMeters,
+                                                     const glm::vec3& probeRayDirectionUnit,
+                                                     bool& outIncludedProbe) -> bool {
+                outIncludedProbe = false;
+                SDL_GPUCommandBuffer* commandBuffer = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
+                if (commandBuffer == nullptr) {
+                    return false;
+                }
+                render::simulation::dispatchFrameSimulation(
+                    commandBuffer,
+                    targetResources,
+                    targetPersistence,
+                    targetWorld,
+                    stepDeltaSeconds,
+                    probeRayOriginMeters,
+                    probeRayDirectionUnit,
+                    false
+                );
+                outIncludedProbe = targetResources.lastDispatchedIncludedProbe;
+                SDL_GPUFence* submittedFence = SDL_SubmitGPUCommandBufferAndAcquireFence(commandBuffer);
+                targetResources.activeRecordingCommandBuffer = nullptr;
+                targetResources.lastDispatchedIncludedProbe = false;
+                targetResources.lastDispatchedIncludedPlanetSnapshot = false;
+                if (submittedFence == nullptr) {
+                    return false;
+                }
+                if (outIncludedProbe) {
+                    const std::uint32_t probeSlot = targetResources.lastDispatchedProbeSlot;
+                    if (targetResources.probeFences[probeSlot] != nullptr) {
+                        SDL_ReleaseGPUFence(targetResources.gpuDevice, targetResources.probeFences[probeSlot]);
+                    }
+                    targetResources.probeFences[probeSlot] = submittedFence;
+                    targetResources.probeSequences[probeSlot] = targetResources.nextProbeSequence++;
+                } else {
+                    SDL_WaitForGPUFences(targetResources.gpuDevice, true, &submittedFence, 1U);
+                    SDL_ReleaseGPUFence(targetResources.gpuDevice, submittedFence);
+                }
+                render::simulation::harvestCompletedProbeSlots(targetResources, targetWorld, true);
+                return true;
+            };
+
+            // C5a: Paused seed-42 solid 8.0 m D0 step with normal +4.0 m East player movement reanchor.
+            {
+                engine::world::SimulationWorldState liveMoveWorld = engine::world::createInitialSimulationWorld(42ULL);
+                liveMoveWorld.isSimulationPaused = true;
+                engine::world::switchActiveViewMode(liveMoveWorld, engine::camera::ViewMode::SurfaceVoxels);
+
+                render::simulation::GpuSimulationResources liveMoveResources{};
+                if (!render::simulation::initializeGpuSimulationResources(graphicsDevice, liveMoveWorld, liveMoveResources)) {
+                    return false;
+                }
+                liveMoveWorld.requiresGpuPlanetReset = false;
+                liveMoveWorld.requiresGpuSurfaceReset = false;
+                liveMoveResources.gpuPlanetCommittedElapsedSeconds = liveMoveWorld.elapsedSimulationSeconds;
+                liveMoveResources.gpuPlanetCommittedStepCount = liveMoveWorld.currentPlanetState.completedStepCount;
+                render::simulation::SurfaceRegionPersistenceState liveMovePersistence{};
+                render::simulation::resetSurfaceRegionPersistence(liveMovePersistence, liveMoveWorld, true);
+
+                std::vector<engine::gpu::GpuSurfaceCellState> stepSurfaceCells;
+                if (!render::simulation::downloadActiveSurfaceStates(liveMoveResources, stepSurfaceCells)) {
+                    render::simulation::releaseGpuSimulationResources(liveMoveResources);
+                    return false;
+                }
+                const float domain0ReferenceDepthMeters = engine::gpu::gpuSurfaceDomainReferenceDepthMeters[0U];
+                const float planetReferenceDepthMeters =
+                    static_cast<float>(liveMoveWorld.planetConfiguration.referenceFluidDepthMeters);
+                for (std::uint32_t northCell = 0U; northCell < engine::gpu::gpuSurfaceDomainDimension; ++northCell) {
+                    for (std::uint32_t eastCell = 0U; eastCell < engine::gpu::gpuSurfaceDomainDimension; ++eastCell) {
+                        auto& surfaceCell = stepSurfaceCells[flatSurfaceIndex(0U, eastCell, northCell)];
+                        // Step rises from 0.0 m at E = 0 m (eastCell = 256) to 8.0 m for E >= +2.0 m (eastCell >= 272),
+                        // placing +4.0 m East (eastCell = 288) solidly on the 8.0 m plateau.
+                        surfaceCell.bedrockElevationMeters = (eastCell >= 272U) ? 8.0f : 0.0f;
+                        surfaceCell.fluidDepthMeters = domain0ReferenceDepthMeters;
+                        surfaceCell.thermalColumnDepthMeters = planetReferenceDepthMeters;
+                        surfaceCell.solidFraction = 1.0f;
+                    }
+                }
+                if (!render::simulation::uploadActiveSurfaceStatesBlocking(liveMoveResources, stepSurfaceCells)) {
+                    render::simulation::releaseGpuSimulationResources(liveMoveResources);
+                    return false;
+                }
+
+                liveMoveWorld.cameraState.surfacePositionMeters = glm::vec3{0.0f, 20.0f, 0.0f};
+                const glm::vec3 probeRayOriginMeters{0.0f, 20.0f, 0.0f};
+                const glm::vec3 probeRayDirectionUnit{0.0f, -1.0f, 0.0f};
+
+                // Baseline frame at anchor generation 1: both foot height and straight-down ray hit must be 0.0 m.
+                bool baselineIncludedProbe = false;
+                if (!dispatchSubmitAndHarvestProbe(
+                        liveMoveResources,
+                        liveMovePersistence,
+                        liveMoveWorld,
+                        0.0,
+                        probeRayOriginMeters,
+                        probeRayDirectionUnit,
+                        baselineIncludedProbe
+                    ) ||
+                    !baselineIncludedProbe ||
+                    !liveMoveWorld.latestSurfaceProbeResult.hasRayMetadata ||
+                    liveMoveWorld.latestSurfaceProbeResult.probeAnchorGeneration != 1ULL ||
+                    std::abs(liveMoveWorld.latestSurfaceProbeResult.playerFootSurfaceHeightMeters) > 1.0e-4f ||
+                    std::abs(liveMoveWorld.latestSurfaceProbeResult.hitSurfaceHeightMeters) > 1.0e-4f ||
+                    std::abs(liveMoveWorld.latestSurfaceProbeResult.patchCenterEastMeters) > 1.0e-4f) {
+                    std::fprintf(
+                        stderr,
+                        "[test-gpu] FAILED (#111 P2 live-move baseline): included=%d gen=%llu foot=%.4f hit=%.4f\n",
+                        baselineIncludedProbe ? 1 : 0,
+                        static_cast<unsigned long long>(liveMoveWorld.latestSurfaceProbeResult.probeAnchorGeneration),
+                        liveMoveWorld.latestSurfaceProbeResult.playerFootSurfaceHeightMeters,
+                        liveMoveWorld.latestSurfaceProbeResult.hitSurfaceHeightMeters
+                    );
+                    render::simulation::releaseGpuSimulationResources(liveMoveResources);
+                    return false;
+                }
+
+                const auto initialAnchor = liveMoveWorld.surfaceAnchor;
+                const std::uint32_t initialBufferIndex = liveMoveResources.activeSurfaceBufferIndex;
+
+                // Normal player movement +4.0 m East triggers reanchor (generation 1 -> 2, pending shift +4.0 m).
+                engine::world::moveSurfaceCameraAndReanchor(liveMoveWorld, 4.0f, 0.0f, 0.0f);
+                if (liveMoveWorld.surfaceAnchorGeneration != 2ULL ||
+                    std::abs(liveMoveWorld.pendingGpuShiftEastMeters - 4.0) > 1.0e-9 ||
+                    std::abs(liveMoveWorld.cameraState.surfacePositionMeters.x) > 1.0e-5f ||
+                    std::abs(liveMoveWorld.latestSurfaceProbeResult.patchCenterEastMeters - (-4.0f)) > 1.0e-4f) {
+                    std::fprintf(
+                        stderr,
+                        "[test-gpu] FAILED (#111 P2 live-move reanchor): gen=%llu pendingEast=%.4f patchCenterEast=%.4f\n",
+                        static_cast<unsigned long long>(liveMoveWorld.surfaceAnchorGeneration),
+                        liveMoveWorld.pendingGpuShiftEastMeters,
+                        liveMoveWorld.latestSurfaceProbeResult.patchCenterEastMeters
+                    );
+                    render::simulation::releaseGpuSimulationResources(liveMoveResources);
+                    return false;
+                }
+
+                // Frame 1 fault injection: hide ONLY surfacePlanetPatchUploadBuffer during the live shift attempt.
+                SDL_GPUTransferBuffer* savedSpatialPatchUploadBuffer =
+                    liveMoveResources.surfacePlanetPatchUploadBuffer;
+                liveMoveResources.surfacePlanetPatchUploadBuffer = nullptr;
+                bool failedFrameIncludedProbe = true;
+                const bool failedFrameDispatched = dispatchSubmitAndHarvestProbe(
+                    liveMoveResources,
+                    liveMovePersistence,
+                    liveMoveWorld,
+                    0.0,
+                    probeRayOriginMeters,
+                    probeRayDirectionUnit,
+                    failedFrameIncludedProbe
+                );
+                liveMoveResources.surfacePlanetPatchUploadBuffer = savedSpatialPatchUploadBuffer;
+
+                std::vector<engine::gpu::GpuSurfaceCellState> afterFailureSurfaceCells;
+                const bool downloadedAfterFailure =
+                    render::simulation::downloadActiveSurfaceStates(liveMoveResources, afterFailureSurfaceCells);
+                if (!failedFrameDispatched ||
+                    failedFrameIncludedProbe ||
+                    !downloadedAfterFailure ||
+                    std::abs(liveMoveWorld.pendingGpuShiftEastMeters - 4.0) > 1.0e-9 ||
+                    liveMoveResources.activeSurfaceBufferIndex != initialBufferIndex ||
+                    !liveMovePersistence.activeRegionHistory.appliedShifts.empty() ||
+                    !anchorsMatchExactly(liveMovePersistence.activeRegionHistory.currentAnchor, initialAnchor) ||
+                    liveMoveWorld.latestSurfaceProbeResult.probeAnchorGeneration != 1ULL ||
+                    std::abs(liveMoveWorld.latestSurfaceProbeResult.patchCenterEastMeters - (-4.0f)) > 1.0e-4f ||
+                    std::memcmp(
+                        afterFailureSurfaceCells.data(),
+                        stepSurfaceCells.data(),
+                        stepSurfaceCells.size() * sizeof(engine::gpu::GpuSurfaceCellState)
+                    ) != 0) {
+                    std::fprintf(
+                        stderr,
+                        "[test-gpu] FAILED (#111 P2 live-move deferred shift): includedProbe=%d pendingEast=%.4f probeGen=%llu patchCenterEast=%.4f shifts=%zu\n",
+                        failedFrameIncludedProbe ? 1 : 0,
+                        liveMoveWorld.pendingGpuShiftEastMeters,
+                        static_cast<unsigned long long>(liveMoveWorld.latestSurfaceProbeResult.probeAnchorGeneration),
+                        liveMoveWorld.latestSurfaceProbeResult.patchCenterEastMeters,
+                        liveMovePersistence.activeRegionHistory.appliedShifts.size()
+                    );
+                    render::simulation::releaseGpuSimulationResources(liveMoveResources);
+                    return false;
+                }
+
+                // Frame 2 retry with restored staging buffer: shift must commit and publish exact 8.0 m for generation 2.
+                bool retryFrameIncludedProbe = false;
+                const bool retryFrameDispatched = dispatchSubmitAndHarvestProbe(
+                    liveMoveResources,
+                    liveMovePersistence,
+                    liveMoveWorld,
+                    0.0,
+                    probeRayOriginMeters,
+                    probeRayDirectionUnit,
+                    retryFrameIncludedProbe
+                );
+                render::simulation::releaseGpuSimulationResources(liveMoveResources);
+                if (!retryFrameDispatched ||
+                    !retryFrameIncludedProbe ||
+                    std::abs(liveMoveWorld.pendingGpuShiftEastMeters) > 1.0e-9 ||
+                    liveMovePersistence.activeRegionHistory.appliedShifts.size() != 1U ||
+                    !anchorsMatchExactly(
+                        liveMovePersistence.activeRegionHistory.currentAnchor, liveMoveWorld.surfaceAnchor
+                    ) ||
+                    !liveMoveWorld.latestSurfaceProbeResult.hasRayMetadata ||
+                    liveMoveWorld.latestSurfaceProbeResult.probeAnchorGeneration != 2ULL ||
+                    std::abs(liveMoveWorld.latestSurfaceProbeResult.playerFootSurfaceHeightMeters - 8.0f) > 1.0e-4f ||
+                    std::abs(liveMoveWorld.latestSurfaceProbeResult.hitSurfaceHeightMeters - 8.0f) > 1.0e-4f) {
+                    std::fprintf(
+                        stderr,
+                        "[test-gpu] FAILED (#111 P2 live-move retry): includedProbe=%d pendingEast=%.4f probeGen=%llu foot=%.4f hit=%.4f shifts=%zu\n",
+                        retryFrameIncludedProbe ? 1 : 0,
+                        liveMoveWorld.pendingGpuShiftEastMeters,
+                        static_cast<unsigned long long>(liveMoveWorld.latestSurfaceProbeResult.probeAnchorGeneration),
+                        liveMoveWorld.latestSurfaceProbeResult.playerFootSurfaceHeightMeters,
+                        liveMoveWorld.latestSurfaceProbeResult.hitSurfaceHeightMeters,
+                        liveMovePersistence.activeRegionHistory.appliedShifts.size()
+                    );
+                    return false;
+                }
+            }
+
+            // C5b: Unpaused live physics (dt = 0.016 s) during a deferred live shift must evolve the unshifted GPU
+            // surface strictly on the committed old anchor (never the uncommitted new anchor), matching a reference
+            // world that delays the same move until Frame 2 bit-for-bit across both frames and shift history.
+            {
+                engine::world::SimulationWorldState referenceStepWorld = engine::world::createInitialSimulationWorld(42ULL);
+                engine::world::SimulationWorldState deferredStepWorld = engine::world::createInitialSimulationWorld(42ULL);
+                engine::world::switchActiveViewMode(referenceStepWorld, engine::camera::ViewMode::SurfaceVoxels);
+                engine::world::switchActiveViewMode(deferredStepWorld, engine::camera::ViewMode::SurfaceVoxels);
+
+                render::simulation::GpuSimulationResources referenceStepResources{};
+                render::simulation::GpuSimulationResources deferredStepResources{};
+                if (!render::simulation::initializeGpuSimulationResources(
+                        graphicsDevice, referenceStepWorld, referenceStepResources
+                    ) ||
+                    !render::simulation::initializeGpuSimulationResources(
+                        graphicsDevice, deferredStepWorld, deferredStepResources
+                    )) {
+                    render::simulation::releaseGpuSimulationResources(referenceStepResources);
+                    render::simulation::releaseGpuSimulationResources(deferredStepResources);
+                    return false;
+                }
+                referenceStepWorld.requiresGpuPlanetReset = false;
+                referenceStepWorld.requiresGpuSurfaceReset = false;
+                deferredStepWorld.requiresGpuPlanetReset = false;
+                deferredStepWorld.requiresGpuSurfaceReset = false;
+                referenceStepResources.gpuPlanetCommittedElapsedSeconds = referenceStepWorld.elapsedSimulationSeconds;
+                referenceStepResources.gpuPlanetCommittedStepCount = referenceStepWorld.currentPlanetState.completedStepCount;
+                deferredStepResources.gpuPlanetCommittedElapsedSeconds = deferredStepWorld.elapsedSimulationSeconds;
+                deferredStepResources.gpuPlanetCommittedStepCount = deferredStepWorld.currentPlanetState.completedStepCount;
+
+                render::simulation::SurfaceRegionPersistenceState referenceStepPersistence{};
+                render::simulation::SurfaceRegionPersistenceState deferredStepPersistence{};
+                render::simulation::resetSurfaceRegionPersistence(referenceStepPersistence, referenceStepWorld, true);
+                render::simulation::resetSurfaceRegionPersistence(deferredStepPersistence, deferredStepWorld, true);
+
+                // Move deferredStepWorld by (+4 m East, +400 m North) so Coriolis latitude and solar zenith
+                // differ measurably between the committed old anchor and uncommitted new anchor.
+                engine::world::moveSurfaceCameraAndReanchor(deferredStepWorld, 4.0f, 400.0f, 0.0f);
+
+                const glm::vec3 probeRayOriginMeters{0.0f, 20.0f, 0.0f};
+                const glm::vec3 probeRayDirectionUnit{0.0f, -1.0f, 0.0f};
+                const double frame1ReferenceDeltaSeconds =
+                    engine::world::consumeFrameSimulationDeltaSeconds(referenceStepWorld, 0.016);
+                const double frame1DeferredDeltaSeconds =
+                    engine::world::consumeFrameSimulationDeltaSeconds(deferredStepWorld, 0.016);
+
+                bool referenceFrame1IncludedProbe = false;
+                bool deferredFrame1IncludedProbe = true;
+                const bool referenceFrame1Dispatched = dispatchSubmitAndHarvestProbe(
+                    referenceStepResources,
+                    referenceStepPersistence,
+                    referenceStepWorld,
+                    frame1ReferenceDeltaSeconds,
+                    probeRayOriginMeters,
+                    probeRayDirectionUnit,
+                    referenceFrame1IncludedProbe
+                );
+                SDL_GPUTransferBuffer* savedSpatialPatchUploadBuffer =
+                    deferredStepResources.surfacePlanetPatchUploadBuffer;
+                deferredStepResources.surfacePlanetPatchUploadBuffer = nullptr;
+                const bool deferredFrame1Dispatched = dispatchSubmitAndHarvestProbe(
+                    deferredStepResources,
+                    deferredStepPersistence,
+                    deferredStepWorld,
+                    frame1DeferredDeltaSeconds,
+                    probeRayOriginMeters,
+                    probeRayDirectionUnit,
+                    deferredFrame1IncludedProbe
+                );
+                deferredStepResources.surfacePlanetPatchUploadBuffer = savedSpatialPatchUploadBuffer;
+
+                std::vector<engine::gpu::GpuSurfaceCellState> referenceFrame1SurfaceCells;
+                std::vector<engine::gpu::GpuSurfaceCellState> deferredFrame1SurfaceCells;
+                const bool frame1MatchesReference =
+                    referenceFrame1Dispatched &&
+                    deferredFrame1Dispatched &&
+                    referenceFrame1IncludedProbe &&
+                    !deferredFrame1IncludedProbe &&
+                    deferredStepWorld.latestSurfaceProbeResult.probeAnchorGeneration !=
+                        deferredStepWorld.surfaceAnchorGeneration &&
+                    deferredStepPersistence.activeRegionHistory.appliedShifts.empty() &&
+                    render::simulation::downloadActiveSurfaceStates(referenceStepResources, referenceFrame1SurfaceCells) &&
+                    render::simulation::downloadActiveSurfaceStates(deferredStepResources, deferredFrame1SurfaceCells) &&
+                    std::memcmp(
+                        referenceFrame1SurfaceCells.data(),
+                        deferredFrame1SurfaceCells.data(),
+                        referenceFrame1SurfaceCells.size() * sizeof(engine::gpu::GpuSurfaceCellState)
+                    ) == 0;
+                if (!frame1MatchesReference) {
+                    std::fprintf(
+                        stderr,
+                        "[test-gpu] FAILED (#111 P2 live-move unpaused frame 1): deferred surface diverged or published new-anchor probe!\n"
+                    );
+                    render::simulation::releaseGpuSimulationResources(referenceStepResources);
+                    render::simulation::releaseGpuSimulationResources(deferredStepResources);
+                    return false;
+                }
+
+                // Frame 2: reference performs the exact same move now, while deferred retries with restored staging buffer.
+                engine::world::moveSurfaceCameraAndReanchor(referenceStepWorld, 4.0f, 400.0f, 0.0f);
+                const double frame2ReferenceDeltaSeconds =
+                    engine::world::consumeFrameSimulationDeltaSeconds(referenceStepWorld, 0.016);
+                const double frame2DeferredDeltaSeconds =
+                    engine::world::consumeFrameSimulationDeltaSeconds(deferredStepWorld, 0.016);
+
+                bool referenceFrame2IncludedProbe = false;
+                bool deferredFrame2IncludedProbe = false;
+                const bool referenceFrame2Dispatched = dispatchSubmitAndHarvestProbe(
+                    referenceStepResources,
+                    referenceStepPersistence,
+                    referenceStepWorld,
+                    frame2ReferenceDeltaSeconds,
+                    probeRayOriginMeters,
+                    probeRayDirectionUnit,
+                    referenceFrame2IncludedProbe
+                );
+                const bool deferredFrame2Dispatched = dispatchSubmitAndHarvestProbe(
+                    deferredStepResources,
+                    deferredStepPersistence,
+                    deferredStepWorld,
+                    frame2DeferredDeltaSeconds,
+                    probeRayOriginMeters,
+                    probeRayDirectionUnit,
+                    deferredFrame2IncludedProbe
+                );
+
+                std::vector<engine::gpu::GpuSurfaceCellState> referenceFrame2SurfaceCells;
+                std::vector<engine::gpu::GpuSurfaceCellState> deferredFrame2SurfaceCells;
+                const bool frame2MatchesReference =
+                    referenceFrame2Dispatched &&
+                    deferredFrame2Dispatched &&
+                    referenceFrame2IncludedProbe &&
+                    deferredFrame2IncludedProbe &&
+                    std::abs(deferredStepWorld.pendingGpuShiftEastMeters) < 1.0e-9 &&
+                    std::abs(deferredStepWorld.pendingGpuShiftNorthMeters) < 1.0e-9 &&
+                    deferredStepPersistence.activeRegionHistory.appliedShifts.size() == 1U &&
+                    referenceStepPersistence.activeRegionHistory.appliedShifts.size() == 1U &&
+                    deferredStepPersistence.activeRegionHistory.appliedShifts[0U].eventIndex == 1ULL &&
+                    referenceStepPersistence.activeRegionHistory.appliedShifts[0U].eventIndex == 1ULL &&
+                    deferredStepWorld.latestSurfaceProbeResult.probeAnchorGeneration ==
+                        deferredStepWorld.surfaceAnchorGeneration &&
+                    render::simulation::downloadActiveSurfaceStates(referenceStepResources, referenceFrame2SurfaceCells) &&
+                    render::simulation::downloadActiveSurfaceStates(deferredStepResources, deferredFrame2SurfaceCells) &&
+                    std::memcmp(
+                        referenceFrame2SurfaceCells.data(),
+                        deferredFrame2SurfaceCells.data(),
+                        referenceFrame2SurfaceCells.size() * sizeof(engine::gpu::GpuSurfaceCellState)
+                    ) == 0;
+                render::simulation::releaseGpuSimulationResources(referenceStepResources);
+                render::simulation::releaseGpuSimulationResources(deferredStepResources);
+                if (!frame2MatchesReference) {
+                    std::fprintf(
+                        stderr,
+                        "[test-gpu] FAILED (#111 P2 live-move unpaused frame 2): retried surface or history diverged from reference!\n"
+                    );
+                    return false;
+                }
             }
         }
     }
