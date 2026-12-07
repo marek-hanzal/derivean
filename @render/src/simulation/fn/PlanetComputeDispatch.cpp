@@ -1,4 +1,4 @@
-// Cohesive GPU planet continuum step, continuous solar/interior/Slice 4.3 jump dispatch, and epoch-stamped readback sync (650 lines).
+// Cohesive GPU planet continuum step, continuous solar/interior/Slice 4.3 jump dispatch, and epoch-stamped readback sync (667 lines).
 #include "simulation/fn/PlanetComputeDispatch.hpp"
 
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
@@ -77,8 +77,13 @@ void packInteriorUniformVectors(
         (twoLayerActive ? 8U : 0U) |
         (interior.enableDifferentiationAndIsostasy ? 16U : 0U);
 
+    const float initialMantleTemperatureHigh =
+        static_cast<float>(interior.initialMantlePotentialTemperatureKelvin);
+    const float initialMantleTemperatureLow = static_cast<float>(
+        interior.initialMantlePotentialTemperatureKelvin - static_cast<double>(initialMantleTemperatureHigh)
+    );
     outReservoirParameters = glm::vec4{
-        static_cast<float>(interior.initialMantlePotentialTemperatureKelvin),
+        initialMantleTemperatureHigh,
         static_cast<float>(interior.minimumMantleTemperatureKelvin),
         static_cast<float>(mantleArealHeatCapacity),
         static_cast<float>(radiogenicDeltaKelvin),
@@ -117,7 +122,7 @@ void packInteriorUniformVectors(
         static_cast<float>(interior.rayleighBenardPlumeConductanceWattsPerSquareMeterKelvin),
         static_cast<float>(interior.rayleighBenardMaxPlumeConductanceWattsPerSquareMeterKelvin),
     };
-    outInverseHeatCapacitySplit = glm::vec4{invHigh, invMid, invLow, 0.0f};
+    outInverseHeatCapacitySplit = glm::vec4{invHigh, invMid, invLow, initialMantleTemperatureLow};
     outRayleighPhysicsParameters = glm::vec4{
         static_cast<float>(interior.rayleighBenardCriticalRayleighNumber),
         static_cast<float>(interior.mantleViscosityTemperatureScaleKelvin),

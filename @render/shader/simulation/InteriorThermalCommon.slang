@@ -1,6 +1,6 @@
 #pragma once
 // Cohesive Slice 4.1 + 4.2b + 4.3 deep interior mantle reservoir, 4-isotope radiogenic heating, 2-layer emergent Rayleigh-Benard
-// convection & Turing lateral inhibition, heat-pipe, continuous Stefan growth/erosion, 3-layer separation, Shaw (1970) & Katz et al. (2003) batch melting, felsic conservation & Airy isostasy (827 lines).
+// convection & Turing lateral inhibition, heat-pipe, continuous Stefan growth/erosion, 3-layer separation, Shaw (1970) & Katz et al. (2003) melt-capped batch melting, felsic conservation & Airy isostasy (906 lines).
 // References: Rayleigh (1916); Malkus & Veronis (1958); Chandrasekhar (1961); Turing (1952); Solomatov (1995, 2000); Turcotte & Schubert (2014); Korenaga (2008); Dye (2012); Sleep (1990); Schubert et al. (2001); Moore & Webb (2013); Corless & Jeffrey (2002); Airy (1855); McKenzie & Bickle (1988); Katz et al. (2003); Shaw (1970); Taylor & McLennan (1985); Hawkesworth & Kemp (2006).
 #include "simulation/PhaseEquilibriumCommon.slang"
 
@@ -132,8 +132,10 @@ void advanceTwoLayerRayleighBenardVerticalExchangeGpu(
     inout float upperMantleDeltaHigh,
     inout float upperMantleDeltaLow,
     inout float lowerMantleDeltaHigh,
-    inout float lowerMantleDeltaLow
+    inout float lowerMantleDeltaLow,
+    out float replenishedUpperMantleFractionOut
 ) {
+    replenishedUpperMantleFractionOut = 0.0;
     const float totalHeatCapacity = reservoirParameters.z;
     const float upperFraction = clamp(twoLayerParameters.x, 0.01, 0.99);
     const float lowerFraction = 1.0 - upperFraction;
@@ -181,6 +183,10 @@ void advanceTwoLayerRayleighBenardVerticalExchangeGpu(
     const float reducedHeatCapacity = upperFraction * lowerFraction * totalHeatCapacity;
     const float relaxationFactor =
         computeOneMinusExpMinusXGpu((conduitConductance * deltaSeconds) / max(reducedHeatCapacity, 1.0));
+    // Physical lower-to-upper asthenosphere mass-replacement fraction driving fresh mantle melt replenishment:
+    //   M_upper * c_p * dT_upper = dM_upwell * c_p * (T_lower - T_upper)
+    //   => dM_upwell / M_upper = upperIncrement / verticalDeltaT = lowerFraction * relaxationFactor.
+    replenishedUpperMantleFractionOut = lowerFraction * relaxationFactor;
     const float exchangeDelta = verticalDeltaT * relaxationFactor;
     const float upperIncrement = lowerFraction * exchangeDelta;
     const float lowerDecrement = upperFraction * exchangeDelta;
@@ -340,7 +346,7 @@ void subtractFastMathSafeSurfaceEnergyFromMantleGpu(
 //   convectionParameters = (convRefTempK, convRefFlux, convNusseltExp, flags: bit0=geothermal, bit1=crust, bit2=plumes, bit3=twoLayer)
 //   plumeParameters      = (heatPipeThresholdK, heatPipeRefConductance, boundaryLayerThinningSens, upperLateralDiffusivity)
 //   twoLayerParameters   = (activeUpperHeatCapFraction, upperMantleRefTempK, lowerLateralDiffusivity, broadInhibitionDiffusivity)
-//   inverseUpperHeatCapacitySplit = (invCuHigh12, invCuMid12, invCuLow24, 0)
+//   inverseUpperHeatCapacitySplit = (invCuHigh12, invCuMid12, invCuLow24, initialMantleTemperatureLow)
 void applyInteriorGeothermalExchangeGpu(
     float4 reservoirParameters,
     float4 crustParameters,
@@ -525,31 +531,73 @@ float computeAsthenosphereLog10ViscosityGpu(
 //     F = ((T_u - T_solidus) / (T_liquidus_lherz - T_solidus))^(3/2)
 //   Branch 2 (harzburgite after clinopyroxene exhaustion, T_cpx_out < T_u < T_liquidus, beta_2 = 1.5):
 //     F = F_cpx_out + (1 - F_cpx_out) * ((T_u - T_cpx_out) / (T_liquidus - T_cpx_out))^(3/2)
-float computeMantleBatchMeltFractionGpu(float upperMantleTemperatureKelvin) {
-    const float dryPeridotiteSolidusKelvin = 1761.525;
-    const float dryPeridotiteLiquidusKelvin = 2186.15;
+float computeMantleExcessAboveSolidusKelvinGpu(
+    float initialMantleTemperatureHighKelvin,
+    float initialMantleTemperatureLowKelvin,
+    float minimumMantleTemperatureKelvin,
+    float upperMantleDeltaHigh,
+    float upperMantleDeltaLow
+) {
+    // Katz et al. (2003, Table 2) dry peridotite solidus at P = 3.5 GPa:
+    //   T_solidus = 1085.7 + 132.9*3.5 - 5.1*3.5^2 + 273.15 = 1761.525 K.
+    // Fast-math-proof 1/32768 K integer-tick cancellation: for |T| >= 256 K, every IEEE-754 FP32 value
+    // is an exact integer multiple of 2^-15 K, so converting both T_0 and delta_hi into 32-bit integer
+    // ticks eliminates them completely from the final floating-point sum and prevents Metal/DXIL fast-math
+    // reassociation from quantizing near-solidus excesses to 1 ULP of 1761.5 K (1.22e-4 K).
+    const float clampedUpperTemperatureKelvin = max(
+        initialMantleTemperatureHighKelvin + (initialMantleTemperatureLowKelvin + upperMantleDeltaHigh + upperMantleDeltaLow),
+        minimumMantleTemperatureKelvin
+    );
+    if (clampedUpperTemperatureKelvin < 1760.0) {
+        return -2.0;
+    }
+    if (clampedUpperTemperatureKelvin > 2188.0) {
+        return 426.0;
+    }
+    const int dryPeridotiteSolidusTicks = 57721651;                 // floor(1761.525 * 32768)
+    const float dryPeridotiteSolidusResidualKelvin = 0.000006103515625; // 0.2 / 32768 = 1761.525 - 57721651/32768
+    const int initialTemperatureTicks = int(round(initialMantleTemperatureHighKelvin * 32768.0));
+    const int deltaTemperatureTicks = int(round(upperMantleDeltaHigh * 32768.0));
+    const int excessTemperatureTicks = (initialTemperatureTicks - dryPeridotiteSolidusTicks) + deltaTemperatureTicks;
+    const float deltaSubTickResidualKelvin =
+        (abs(upperMantleDeltaHigh) < 256.0)
+            ? (upperMantleDeltaHigh - float(deltaTemperatureTicks) * (1.0 / 32768.0))
+            : 0.0;
+    return float(excessTemperatureTicks) * (1.0 / 32768.0) +
+           ((initialMantleTemperatureLowKelvin + upperMantleDeltaLow) +
+            deltaSubTickResidualKelvin - dryPeridotiteSolidusResidualKelvin);
+}
+
+float computeMantleBatchMeltFractionFromExcessGpu(float excessAboveSolidusKelvin) {
+    if (excessAboveSolidusKelvin <= 0.0) {
+        return 0.0;
+    }
+    const float liquidusExcessAboveSolidusKelvin = 424.625; // 2186.15 - 1761.525 K (exact)
+    if (excessAboveSolidusKelvin >= liquidusExcessAboveSolidusKelvin) {
+        return 1.0;
+    }
     const float clinopyroxeneExhaustionMeltFraction = 5.0 / 26.0;
-    const float clinopyroxeneExhaustionTemperatureKelvin = 1837.295934050829;
+    const float clinopyroxeneExhaustionExcessKelvin = 75.770934050829; // T_cpx_out - T_solidus
     const float inverseLherzoliteSpanPerKelvin = 1.0 / 227.425;
     const float harzburgiteLiquidusSpanKelvin =
-        dryPeridotiteLiquidusKelvin - clinopyroxeneExhaustionTemperatureKelvin;
+        liquidusExcessAboveSolidusKelvin - clinopyroxeneExhaustionExcessKelvin;
     const float inverseHarzburgiteSpanPerKelvin = 1.0 / harzburgiteLiquidusSpanKelvin;
 
     // SIMD-coherent branchless two-branch Katz et al. (2003) evaluation: zero warp divergence,
     // zero runtime divisions, and a single hardware sqrt across lherzolite and harzburgite regimes.
     const float4 lherzoliteBranchParameters = float4(
-        dryPeridotiteSolidusKelvin,
+        0.0,
         inverseLherzoliteSpanPerKelvin,
         0.0,
         1.0
     );
     const float4 harzburgiteBranchParameters = float4(
-        clinopyroxeneExhaustionTemperatureKelvin,
+        clinopyroxeneExhaustionExcessKelvin,
         inverseHarzburgiteSpanPerKelvin,
         clinopyroxeneExhaustionMeltFraction,
         1.0 - clinopyroxeneExhaustionMeltFraction
     );
-    const bool isHarzburgiteBranch = (upperMantleTemperatureKelvin > clinopyroxeneExhaustionTemperatureKelvin);
+    const bool isHarzburgiteBranch = (excessAboveSolidusKelvin > clinopyroxeneExhaustionExcessKelvin);
     const float4 branchParameters = select(
         bool4(isHarzburgiteBranch, isHarzburgiteBranch, isHarzburgiteBranch, isHarzburgiteBranch),
         harzburgiteBranchParameters,
@@ -557,13 +605,11 @@ float computeMantleBatchMeltFractionGpu(float upperMantleTemperatureKelvin) {
     );
 
     const float normalizedTemperature = clamp(
-        (upperMantleTemperatureKelvin - branchParameters.x) * branchParameters.y,
+        (excessAboveSolidusKelvin - branchParameters.x) * branchParameters.y,
         0.0,
         1.0
     );
-    const float meltFraction =
-        branchParameters.z + branchParameters.w * (normalizedTemperature * sqrt(normalizedTemperature));
-    return select(upperMantleTemperatureKelvin >= dryPeridotiteLiquidusKelvin, 1.0, meltFraction);
+    return branchParameters.z + branchParameters.w * (normalizedTemperature * sqrt(normalizedTemperature));
 }
 
 float computeMechanicalLithosphereThicknessGpu(
@@ -603,7 +649,10 @@ void advanceCrustalDifferentiationAndIsostasyGpu(
     float surfaceTempKelvin,
     float surfaceSolidFraction,
     bool isRheologicallyLocked,
-    float upperMantleDeltaKelvin,
+    float initialMantleTemperatureLowKelvin,
+    float upperMantleDeltaHigh,
+    float upperMantleDeltaLow,
+    float replenishedUpperMantleFraction,
     float deltaSeconds,
     inout float4 crustAndLithosphereState,
     inout float4 densityViscosityAndTopography,
@@ -616,7 +665,7 @@ void advanceCrustalDifferentiationAndIsostasyGpu(
     const bool enableDiffIsostasy = ((interiorFlags & 16u) != 0u);
     const bool isSilicate = (isostasyBoundsParams.z >= 0.0);
 
-    const float upperMantleTemp = max(reservoirParams.x + upperMantleDeltaKelvin, reservoirParams.y);
+    const float upperMantleTemp = max(reservoirParams.x + (upperMantleDeltaHigh + upperMantleDeltaLow), reservoirParams.y);
     const float upperRefTemp = twoLayerParams.y;
     const float maxChemCrust = max(diffRateParams.z, 100.0);
     const float safeLid = max(updatedConductiveLidMeters, 0.0);
@@ -682,10 +731,40 @@ void advanceCrustalDifferentiationAndIsostasyGpu(
         }
 
         const float totalExtractMeters = max(0.0, primaryExtractMeters + volcanicExtractMeters);
+        const float excessAboveSolidusKelvin = computeMantleExcessAboveSolidusKelvinGpu(
+            reservoirParams.x,
+            initialMantleTemperatureLowKelvin,
+            reservoirParams.y,
+            upperMantleDeltaHigh,
+            upperMantleDeltaLow
+        );
         const float batchMeltFraction =
-            (totalExtractMeters > 0.0) ? computeMantleBatchMeltFractionGpu(upperMantleTemp) : 0.0;
+            (totalExtractMeters > 0.0) ? computeMantleBatchMeltFractionFromExcessGpu(excessAboveSolidusKelvin) : 0.0;
         if (totalExtractMeters > 0.0 && batchMeltFraction > 0.0) {
             const float availableMantleMass = max(0.0, initialMantleSourceMass + mantleSourceMassDelta);
+            const float totalColumnSilicateMass = max(
+                0.0,
+                initialMantleSourceMass + (mantleSourceMassDelta + crustMass)
+            );
+            // Physical Katz et al. (2003, §2.1) equilibrium melt-supply upper bound:
+            //   A stagnant upper-mantle column at equilibrium batch melt fraction F(3.5 GPa, T_u) holds at most
+            //   F * M_column of liquid; subtracting already-extracted crustMass prevents draining solid residue
+            //   across single or subdivided steps while new heating (increasing F) unlocks newly melted liquid.
+            //   Active Rayleigh-Benard lower-mantle upwelling (replenishedUpperMantleFraction) displaces depleted
+            //   asthenosphere with fresh lower-mantle rock contributing F * (f_upwell * M_column) of new melt.
+            const float clampedReplenishedFraction = clamp(replenishedUpperMantleFraction, 0.0, 1.0);
+            const float retainedColumnFraction = 1.0 - clampedReplenishedFraction;
+            const float retainedEquilibriumMeltMass = max(
+                0.0,
+                batchMeltFraction * (retainedColumnFraction * totalColumnSilicateMass) -
+                    retainedColumnFraction * crustMass
+            );
+            const float replenishedEquilibriumMeltMass =
+                batchMeltFraction * (clampedReplenishedFraction * totalColumnSilicateMass);
+            const float availableMeltMass = min(
+                retainedEquilibriumMeltMass + replenishedEquilibriumMeltMass,
+                availableMantleMass
+            );
             const float availableMantleFelsicMass = clamp(
                 initialMantleFelsicMass + mantleFelsicMassDelta,
                 0.0,
@@ -708,7 +787,7 @@ void advanceCrustalDifferentiationAndIsostasyGpu(
             const float rhoExtractTarget = computeCrustBulkDensityGpu(diffDensityParams, extractFelsicTarget);
             const float remainingCapMeters = max(0.0, maxChemCrust - chemCrust);
             const float cappedExtractMeters = min(totalExtractMeters, remainingCapMeters);
-            float extractedMass = min(cappedExtractMeters * rhoExtractTarget, availableMantleMass);
+            float extractedMass = min(cappedExtractMeters * rhoExtractTarget, availableMeltMass);
             if (extractedMass > 0.0) {
                 const float minFelsicMass = max(0.0, extractedMass - availableMantleUltramaficMass);
                 const float maxFelsicMass = min(extractedMass, availableMantleFelsicMass);

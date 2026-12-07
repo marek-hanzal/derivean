@@ -1,4 +1,4 @@
-// Cohesive ping-pong deep-time planetary radiative + solar + 2-layer Rayleigh-Benard mantle convection + Slice 4.3 differentiation/isostasy shader (431 lines).
+// Cohesive ping-pong deep-time planetary radiative + solar + 2-layer Rayleigh-Benard mantle convection + Slice 4.3 differentiation/isostasy shader (440 lines).
 #include "simulation/InteriorThermalCommon.slang"
 #include "simulation/SolarInsolationCommon.slang"
 
@@ -269,6 +269,7 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
             addDoubleSingleFastMathSafe(broadUpperMantleDeltaHigh, broadUpperMantleDeltaLow, broadLateralLow);
         }
     }
+    float replenishedUpperMantleFraction = 0.0;
     if (twoLayerMantleActive) {
         advanceBroadInhibitionRelaxationGpu(
             uniforms.interiorTwoLayerParameters,
@@ -290,7 +291,8 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
             mantleDeltaHigh,
             mantleDeltaLow,
             lowerMantleDeltaHigh,
-            lowerMantleDeltaLow
+            lowerMantleDeltaLow,
+            replenishedUpperMantleFraction
         );
     }
     const float previousConductiveLidMeters = cellState.interiorThermalState.z;
@@ -385,7 +387,10 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
         updatedTemperature,
         updatedSolidFraction,
         isRheologicallyLocked,
-        mantleDeltaHigh + mantleDeltaLow,
+        uniforms.interiorInverseHeatCapacitySplit.w,
+        mantleDeltaHigh,
+        mantleDeltaLow,
+        replenishedUpperMantleFraction,
         uniforms.jumpDeltaSeconds,
         crustAndLithosphereState,
         densityViscosityAndTopography,

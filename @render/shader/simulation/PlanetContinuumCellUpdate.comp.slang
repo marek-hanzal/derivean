@@ -1,4 +1,4 @@
-// Cohesive SCVT planet continuum update: advection, solar/radiative balance, 2-layer Rayleigh-Benard mantle convection, Slice 4.3 differentiation/isostasy, equilibration & rheology (497 lines).
+// Cohesive SCVT planet continuum update: advection, solar/radiative balance, 2-layer Rayleigh-Benard mantle convection, Slice 4.3 differentiation/isostasy, equilibration & rheology (506 lines).
 #include "simulation/InteriorThermalCommon.slang"
 #include "simulation/SolarInsolationCommon.slang"
 
@@ -297,6 +297,7 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
             addDoubleSingleFastMathSafe(broadUpperMantleDeltaHigh, broadUpperMantleDeltaLow, broadLateralLow);
         }
     }
+    float replenishedUpperMantleFraction = 0.0;
     if (twoLayerMantleActive) {
         advanceBroadInhibitionRelaxationGpu(
             uniforms.interiorTwoLayerParameters,
@@ -318,7 +319,8 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
             mantleDeltaHigh,
             mantleDeltaLow,
             lowerMantleDeltaHigh,
-            lowerMantleDeltaLow
+            lowerMantleDeltaLow,
+            replenishedUpperMantleFraction
         );
     }
 
@@ -444,7 +446,10 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
         updatedTemperature,
         updatedSolidFraction,
         isRheologicallyLocked,
-        mantleDeltaHigh + mantleDeltaLow,
+        uniforms.interiorInverseHeatCapacitySplit.w,
+        mantleDeltaHigh,
+        mantleDeltaLow,
+        replenishedUpperMantleFraction,
         stepSeconds,
         crustAndLithosphereState,
         densityViscosityAndTopography,
