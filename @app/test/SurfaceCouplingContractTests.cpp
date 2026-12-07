@@ -1,5 +1,5 @@
 // Cohesive GPU contract fixtures for deterministic two-way surface coupling and composite volume,
-// enthalpy, and horizontal momentum conservation across coarse-fine overlaps and wet/dry rings (855 lines).
+// enthalpy, and horizontal momentum conservation across coarse-fine overlaps and wet/dry rings (959 lines).
 #include "GpuContractTestHelpers.hpp"
 #include "GpuContractTests.hpp"
 
@@ -19,8 +19,11 @@ struct CompositeMomentumBudget {
     double enthalpyKelvinCubicMeters = 0.0;
     double integratedMomentumEast = 0.0;
     double integratedMomentumNorth = 0.0;
+    double kineticEnergyPerDensity = 0.0;
+    double maximumSpeedMetersPerSecond = 0.0;
 };
 
+template <bool measureKineticEnergy = false>
 CompositeMomentumBudget integrateCompositeNonOverlappingMomentumBudget(
     const std::vector<engine::gpu::GpuSurfaceCellState>& surfaceStates,
     const glm::vec4& domainRemainderEastMeters = glm::vec4{0.0f, 0.0f, 0.0f, 0.0f},
@@ -76,6 +79,17 @@ CompositeMomentumBudget integrateCompositeNonOverlappingMomentumBudget(
                     static_cast<double>(cellState.momentumEastMetersSquaredPerSecond) * exposedAreaSquareMeters;
                 budget.integratedMomentumNorth +=
                     static_cast<double>(cellState.momentumNorthMetersSquaredPerSecond) * exposedAreaSquareMeters;
+                if constexpr (measureKineticEnergy) {
+                    if (cellState.fluidDepthMeters > 1.0e-12f) {
+                        const double speedMetersPerSecond = std::hypot(
+                            static_cast<double>(cellState.momentumEastMetersSquaredPerSecond),
+                            static_cast<double>(cellState.momentumNorthMetersSquaredPerSecond)
+                        ) / cellState.fluidDepthMeters;
+                        budget.maximumSpeedMetersPerSecond = std::max(budget.maximumSpeedMetersPerSecond, speedMetersPerSecond);
+                        budget.kineticEnergyPerDensity +=
+                            0.5 * cellState.fluidDepthMeters * exposedAreaSquareMeters * speedMetersPerSecond * speedMetersPerSecond;
+                    }
+                }
             }
         }
     }
@@ -154,6 +168,95 @@ bool runStaticCouplingPasses(
         }
     }
     return gpuSimulationEngine.downloadActiveSurfaceStates(outputStates);
+}
+
+bool verifySingleWetRefluxCell177(
+    const render::device::GraphicsDevice& graphicsDevice,
+    render::simulation::GpuSimulationEngine& gpuSimulationEngine
+) {
+    using namespace engine;
+    const glm::vec4 remainderEastMeters = gpuSimulationEngine.domainShiftRemainderEastMeters();
+    const glm::vec4 remainderNorthMeters = gpuSimulationEngine.domainShiftRemainderNorthMeters();
+    const double coarseSpacingMeters = gpu::gpuSurfaceDomainSpacingMeters[1U];
+    const double fineMinimumEast = 224.0 + (remainderEastMeters.y - remainderEastMeters.x) / coarseSpacingMeters;
+    const double fineMinimumNorth = 224.0 + (remainderNorthMeters.y - remainderNorthMeters.x) / coarseSpacingMeters;
+    constexpr double coarseCellAlignmentTolerance = 1.0e-5;
+    const auto ringMinimumEast = static_cast<std::uint32_t>(std::floor(fineMinimumEast + coarseCellAlignmentTolerance) - 1.0);
+    const auto ringMaximumEast = static_cast<std::uint32_t>(std::ceil(fineMinimumEast + 64.0 - coarseCellAlignmentTolerance));
+    const auto ringMinimumNorth = static_cast<std::uint32_t>(std::floor(fineMinimumNorth + coarseCellAlignmentTolerance) - 1.0);
+    const auto ringMaximumNorth = static_cast<std::uint32_t>(std::ceil(fineMinimumNorth + 64.0 - coarseCellAlignmentTolerance));
+    const auto coveredMinimumEast = static_cast<std::uint32_t>(std::ceil(fineMinimumEast - coarseCellAlignmentTolerance));
+    const auto coveredMaximumEast = static_cast<std::uint32_t>(std::floor(fineMinimumEast + 64.0 + coarseCellAlignmentTolerance));
+    const auto coveredMinimumNorth = static_cast<std::uint32_t>(std::ceil(fineMinimumNorth - coarseCellAlignmentTolerance));
+    const auto coveredMaximumNorth = static_cast<std::uint32_t>(std::floor(fineMinimumNorth + 64.0 + coarseCellAlignmentTolerance));
+    const auto wetCellIndex = flatSurfaceIndex(1U, ringMinimumEast, 256U);
+    constexpr float fineDepthMeters = 0.25f;
+    constexpr float wetFaceDepthMeters = 1.0f / 4096.0f;
+    constexpr float temperatureKelvin = 2200.0f;
+    const auto dryFace = makeMobileSurfaceCellState(0.0f, 0.0f, 0.0f, temperatureKelvin);
+    const auto stillInterior = makeMobileSurfaceCellState(fineDepthMeters, 0.0f, 0.0f, temperatureKelvin);
+    const auto movingInterior = makeMobileSurfaceCellState(fineDepthMeters, 2.0f, 0.0f, temperatureKelvin);
+    std::vector<gpu::GpuSurfaceCellState> initialStates(gpu::gpuSurfaceTotalCellCount);
+    for (std::uint32_t domain = 1U; domain < gpu::gpuSurfaceDomainCount; ++domain) {
+        std::fill_n(initialStates.begin() + flatSurfaceIndex(domain, 0, 0), gpu::gpuSurfaceCellsPerDomain,
+            makeMobileSurfaceCellState(gpu::gpuSurfaceDomainReferenceDepthMeters[domain], 0.0f, 0.0f, temperatureKelvin));
+    }
+    for (std::uint32_t east = ringMinimumEast; east <= ringMaximumEast; ++east) {
+        initialStates[flatSurfaceIndex(1U, east, ringMinimumNorth)] = dryFace;
+        initialStates[flatSurfaceIndex(1U, east, ringMaximumNorth)] = dryFace;
+    }
+    for (std::uint32_t north = ringMinimumNorth + 1U; north < ringMaximumNorth; ++north) {
+        initialStates[flatSurfaceIndex(1U, ringMinimumEast, north)] = dryFace;
+        initialStates[flatSurfaceIndex(1U, ringMaximumEast, north)] = dryFace;
+        for (std::uint32_t east = ringMinimumEast + 1U; east < ringMaximumEast; ++east) {
+            const bool fullyCovered = east >= coveredMinimumEast && east < coveredMaximumEast &&
+                north >= coveredMinimumNorth && north < coveredMaximumNorth;
+            initialStates[flatSurfaceIndex(1U, east, north)] = fullyCovered ? movingInterior : stillInterior;
+        }
+    }
+
+    constexpr std::array velocityFixtures{
+        std::array{0.0f, 0.0f}, std::array{0.0f, 2.0f}, std::array{2.0f, 0.0f}
+    };
+    bool verified = true;
+    for (const auto& [fineVelocity, ringVelocity] : velocityFixtures) {
+        std::fill_n(initialStates.begin(), gpu::gpuSurfaceCellsPerDomain,
+            makeMobileSurfaceCellState(fineDepthMeters, fineVelocity, 0.0f, temperatureKelvin));
+        initialStates[wetCellIndex] = makeMobileSurfaceCellState(wetFaceDepthMeters, ringVelocity, 0.0f, temperatureKelvin);
+        std::vector<gpu::GpuSurfaceCellState> coupledStates;
+        if (!runStaticCouplingPasses(graphicsDevice, gpuSimulationEngine, initialStates, 1, coupledStates)) {
+            return false;
+        }
+        const auto before = integrateCompositeNonOverlappingMomentumBudget<true>(
+            initialStates, remainderEastMeters, remainderNorthMeters
+        );
+        const auto after = integrateCompositeNonOverlappingMomentumBudget<true>(
+            coupledStates, remainderEastMeters, remainderNorthMeters
+        );
+        const auto& wetCell = coupledStates[wetCellIndex];
+        const float wetCellVelocity = wetCell.momentumEastMetersSquaredPerSecond / wetCell.fluidDepthMeters;
+        const double energyDelta = after.kineticEnergyPerDensity - before.kineticEnergyPerDensity;
+        const double momentumResidual = std::hypot(
+            after.integratedMomentumEast - before.integratedMomentumEast,
+            after.integratedMomentumNorth - before.integratedMomentumNorth
+        );
+        const bool impulseMakesProgress = fineVelocity == ringVelocity ||
+            (fineVelocity - ringVelocity) * (wetCellVelocity - ringVelocity) > 0;
+        const bool passed = impulseMakesProgress &&
+            wetCell.fluidDepthMeters == wetFaceDepthMeters &&
+            std::abs(after.volumeCubicMeters - before.volumeCubicMeters) <= 0.002 &&
+            std::abs(after.enthalpyKelvinCubicMeters - before.enthalpyKelvinCubicMeters) <= 1.0 &&
+            momentumResidual <= 2.0e-6 && energyDelta <= 1.0e-7 &&
+            after.maximumSpeedMetersPerSecond <= before.maximumSpeedMetersPerSecond + 1.0e-4;
+        std::printf(
+            "[test-gpu] #177 sole wet face (fine %.1f, ring %.1f m/s): ringU=%+.6f m/s peak=%.6f m/s "
+            "dK/rho=%+.9e m^5/s^2 residualP=%.3e (%s)\n",
+            fineVelocity, ringVelocity, wetCellVelocity, after.maximumSpeedMetersPerSecond,
+            energyDelta, momentumResidual, passed ? "PASS" : "FAIL"
+        );
+        verified = verified && passed;
+    }
+    return verified;
 }
 
 bool verifyPairedMomentumConservation135(
@@ -849,7 +952,8 @@ bool verifyDeterministicSurfaceCouplingOverlap(
         return false;
     }
 
-    return verifyPairedMomentumConservation135(graphicsDevice, gpuSimulationEngine);
+    return verifyPairedMomentumConservation135(graphicsDevice, gpuSimulationEngine) &&
+        verifySingleWetRefluxCell177(graphicsDevice, gpuSimulationEngine);
 }
 
 } // namespace derivean::application::test
