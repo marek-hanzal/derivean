@@ -1,12 +1,5 @@
-// Cohesive single-workgroup conservative AMR reflux (Berger & Colella 1989 §3) with capacity-weighted volume, 48-bit enthalpy, paired wet-column momentum allocation, and phase equilibration (488 lines).
-#include "simulation/PhaseEquilibriumCommon.slang"
-
-struct SurfaceCellState {
-    float4 depthMomentumTemperature;   // x = fluidDepth, y = momentumEast, z = momentumNorth, w = temperatureKelvin
-    float4 enthalpyAndRates;           // x = depth*T (high), y = dh/dt, z = dT/dt, w = solidFraction
-    float4 substrateAndMaterial;       // x = bedrockElevation, y = gpuMaterialIndex, z = poreMoisture, w = cumulativeRadiatedDepthT (high)
-    float4 precisionAndThermodynamics; // x = depth*T (low), y = cumulativeRadiated (low), z = thermoMaterialIndex, w = thermalColumnDepthMeters
-};
+// Cohesive single-workgroup conservative AMR reflux (Berger & Colella 1989 §3) with capacity-weighted volume, 48-bit enthalpy, paired wet-column momentum allocation, and phase equilibration (478 lines).
+#include "simulation/SurfaceContinuumCommon.slang"
 
 struct CouplingRefluxUniforms {
     uint fineDomainIndex;
@@ -36,10 +29,6 @@ StructuredBuffer<GpuMaterialParameters> materialTable;
 RWStructuredBuffer<SurfaceCellState> surfaceStates;
 RWStructuredBuffer<float4> domainBoundaryLedger;
 #endif
-
-static const uint kDomainDimension = 512u;
-static const uint kCellsPerDomain = 512u * 512u;
-static const float kDryDepthThresholdMeters = 1.0e-12;
 
 groupshared float sharedFineVolumeSum[256];
 groupshared float sharedFineEnthalpySum[256];
@@ -208,6 +197,7 @@ void csMain(uint3 localThreadIdentifier : SV_GroupThreadID) {
     }
     const float totalRingWeight = sharedRingWeightSum[0];
     const float totalInitialMobileWeight = sharedMomentumWeightSum[0];
+    // Halo coupling gates each transfer against the same wet-column cutoff before writing fine state.
     if (totalInitialMobileWeight <= 0.0 || (!hasMomentumTransfer && totalRingWeight <= 0.0)) {
         if (laneIndex == 0u) {
             float4 coarseLedger = domainBoundaryLedger[uniforms.coarseDomainIndex];
