@@ -2,7 +2,9 @@
 // at true 1 AU angular diameter (~0.533 deg), atmospheric optical-depth-gated Rayleigh (1871) & Mie
 // (Henyey & Greenstein 1941; Nishita et al. 1993; Bruneton & Neyret 2008) sky dome, deterministic isotropic
 // sidereal starfield locked to the inertial celestial frame, submerged Snell-window / bulk fluid
-// near-plane coverage (Pope & Fry 1997), and Troy Sobotka (2023) 16.5 EV AgX tone mapping (403 lines).
+// near-plane coverage (Pope & Fry 1997), and Troy Sobotka (2023) 16.5 EV AgX tone mapping (427 lines).
+#include "simulation/PhaseEquilibriumCommon.slang"
+#include "world/PhysicalBlackbodyCommon.slang"
 
 struct SkyDomeUniforms {
     float4x4 cameraRelativeInverseViewProjection;
@@ -11,14 +13,18 @@ struct SkyDomeUniforms {
     float4 celestialBasisUpOrAxisY;
     float4 celestialBasisSouthOrAxisZ;
     float4 atmosphereAndExposure;
-    float4 submergedFluidParameters;
-    float4 submergedBulkRadianceAndTint;
+    float4 skyAmbientIrradiance;
+    float4 sunDirectIrradiance;
 };
 
 #ifdef DERIVEAN_DXIL
 ConstantBuffer<SkyDomeUniforms> skyDomeUniforms : register(b0, space3);
+StructuredBuffer<GpuMaterialParameters> materialTable : register(t0, space2);
+StructuredBuffer<float4> cameraSubmergenceState : register(t1, space2);
 #else
 ConstantBuffer<SkyDomeUniforms> skyDomeUniforms;
+StructuredBuffer<GpuMaterialParameters> materialTable;
+StructuredBuffer<float4> cameraSubmergenceState;
 #endif
 
 static const float kPi = 3.14159265358979323846;
@@ -279,10 +285,28 @@ float4 fsMain(SkyDomeVertexOutput input) : SV_Target {
     const float toneMapExposure = max(skyDomeUniforms.atmosphereAndExposure.y, 0.01);
     const bool isOrbitalGlobeView = (skyDomeUniforms.atmosphereAndExposure.z > 0.5);
     const bool enableSunDisc = (skyDomeUniforms.atmosphereAndExposure.w > 0.5);
+    const float4 authoritativeSubmergence = cameraSubmergenceState[0];
     const float cameraSubmergenceDepthMeters =
-        isOrbitalGlobeView ? 0.0 : max(skyDomeUniforms.submergedFluidParameters.x, 0.0);
-    const bool isIncandescentSubmergedFluid = (skyDomeUniforms.submergedFluidParameters.y > 0.5);
-    const float3 submergedBulkRadiance = skyDomeUniforms.submergedBulkRadianceAndTint.rgb;
+        isOrbitalGlobeView ? 0.0 : max(authoritativeSubmergence.x, 0.0);
+    bool isIncandescentSubmergedFluid = false;
+    float3 submergedBulkRadiance = float3(0.0, 0.0, 0.0);
+    if (cameraSubmergenceDepthMeters > 0.0) {
+        const uint submergedMaterialIndex = min(uint(authoritativeSubmergence.y + 0.5), 127u);
+        const GpuMaterialParameters submergedMaterial = materialTable[submergedMaterialIndex];
+        const float submergedTemperatureKelvin = max(authoritativeSubmergence.z, 1.0);
+        const float3 submergedBlackbody =
+            computePhysicalBlackbodyLinearColor(submergedTemperatureKelvin) *
+            submergedMaterial.opticalSurfaceAndEmission.w;
+        isIncandescentSubmergedFluid = (submergedBlackbody.x > 1.0e-5);
+        const float3 depthLightAttenuation = exp(-cameraSubmergenceDepthMeters * float3(0.24, 0.09, 0.05));
+        submergedBulkRadiance = isIncandescentSubmergedFluid
+            ? (submergedBlackbody * 0.72)
+            : (submergedMaterial.opticalSurfaceAndEmission.xyz *
+                   (skyDomeUniforms.skyAmbientIrradiance.xyz * 0.45 +
+                    skyDomeUniforms.sunDirectIrradiance.xyz * 0.18) *
+                   depthLightAttenuation +
+               float3(0.004, 0.014, 0.022) * depthLightAttenuation);
+    }
 
     // Optically dense incandescent fluid (e.g. molten magma): even when the free surface lies inside
     // the 8 cm camera near plane (0 < depth < 0.08 m), never reveal stars or empty sky (#127 P2).

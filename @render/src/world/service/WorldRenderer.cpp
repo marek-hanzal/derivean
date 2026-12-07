@@ -1,4 +1,4 @@
-// Cohesive GPU-driven SCVT globe (N=2 3D sphere + 3-strip 2:1 flat map), 4-cascade curved-horizon CSM shadow pass, adaptive N=48 near-collar + 3-tier watertight 1:1 Delaunay surface-to-space horizon sphere, live seam patch, indirect frustum-culled surface renderer, and physical Sun/sky/starfield pass (1138 lines).
+// Cohesive GPU-driven SCVT globe (N=2 3D sphere + 3-strip 2:1 flat map), 4-cascade curved-horizon CSM shadow pass, adaptive N=48 near-collar + 3-tier watertight 1:1 Delaunay surface-to-space horizon sphere, live seam patch, indirect frustum-culled surface renderer, and physical Sun/sky/starfield pass (1113 lines).
 #include "world/service/WorldRenderer.hpp"
 
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
@@ -136,7 +136,7 @@ bool WorldRenderer::initialize(const device::GraphicsDevice& graphicsDevice) {
                 .resourcePath = "shader/world/ContinuumSurface.frag",
                 .shaderStage = SDL_GPU_SHADERSTAGE_FRAGMENT,
                 .samplerCount = kShadowCascadeCount,
-                .storageBufferCount = 1U,
+                .storageBufferCount = 2U,
                 .uniformBufferCount = 2U,
             });
             SDL_GPUGraphicsPipeline* pipeline = (vertexShader != nullptr && fragmentShader != nullptr)
@@ -162,7 +162,7 @@ bool WorldRenderer::initialize(const device::GraphicsDevice& graphicsDevice) {
                 .resourcePath = "shader/world/ContinuumSurface.frag",
                 .shaderStage = SDL_GPU_SHADERSTAGE_FRAGMENT,
                 .samplerCount = kShadowCascadeCount,
-                .storageBufferCount = 1U,
+                .storageBufferCount = 2U,
                 .uniformBufferCount = 2U,
             });
             // Disable backface culling on local surface domains so intentional diving beneath liquid
@@ -234,7 +234,7 @@ bool WorldRenderer::initialize(const device::GraphicsDevice& graphicsDevice) {
                 .resourcePath = "shader/world/SkyDome.frag",
                 .shaderStage = SDL_GPU_SHADERSTAGE_FRAGMENT,
                 .samplerCount = 0U,
-                .storageBufferCount = 0U,
+                .storageBufferCount = 2U,
                 .uniformBufferCount = 1U,
             });
             SDL_GPUGraphicsPipeline* pipeline = nullptr;
@@ -294,7 +294,7 @@ bool WorldRenderer::initialize(const device::GraphicsDevice& graphicsDevice) {
     surfaceEmitQuadsPipeline_ = graphicsDevice.acquireCachedComputePipeline(device::ComputePipelineSpecification{
         .resourcePath = "shader/simulation/SurfaceEmitVisibleQuads.comp",
         .readOnlyStorageBufferCount = 3U,
-        .readWriteStorageBufferCount = 2U,
+        .readWriteStorageBufferCount = 3U,
         .uniformBufferCount = 1U,
         .threadCountX = 8U,
         .threadCountY = 8U,
@@ -316,6 +316,16 @@ bool WorldRenderer::initialize(const device::GraphicsDevice& graphicsDevice) {
         static_cast<std::uint32_t>(sizeof(SDL_GPUIndirectDrawCommand)),
         0U,
     };
+    SDL_GPUBufferCreateInfo cameraSubmergenceBufferInfo{
+        SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE | SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ,
+        static_cast<std::uint32_t>(sizeof(glm::vec4)),
+        0U,
+    };
+    SDL_GPUTransferBufferCreateInfo cameraSubmergenceResetInfo{
+        SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD,
+        static_cast<std::uint32_t>(sizeof(glm::vec4)),
+        0U,
+    };
     const std::uint32_t seamPatchBytes =
         kMaxHorizonSeamTriangles * static_cast<std::uint32_t>(sizeof(GpuHorizonSeamTriangle));
     SDL_GPUBufferCreateInfo seamPatchBufferInfo{
@@ -332,6 +342,8 @@ bool WorldRenderer::initialize(const device::GraphicsDevice& graphicsDevice) {
     visibleQuadsBuffer_ = SDL_CreateGPUBuffer(gpuDevice_, &visibleQuadsInfo);
     indirectDrawCommandBuffer_ = SDL_CreateGPUBuffer(gpuDevice_, &indirectBufferInfo);
     indirectResetTransferBuffer_ = SDL_CreateGPUTransferBuffer(gpuDevice_, &resetTransferInfo);
+    cameraSubmergenceBuffer_ = SDL_CreateGPUBuffer(gpuDevice_, &cameraSubmergenceBufferInfo);
+    cameraSubmergenceResetTransferBuffer_ = SDL_CreateGPUTransferBuffer(gpuDevice_, &cameraSubmergenceResetInfo);
     horizonSeamPatchBuffer_ = SDL_CreateGPUBuffer(gpuDevice_, &seamPatchBufferInfo);
     horizonSeamPatchUploadBuffer_ = SDL_CreateGPUTransferBuffer(gpuDevice_, &seamPatchTransferInfo);
 
@@ -340,6 +352,7 @@ bool WorldRenderer::initialize(const device::GraphicsDevice& graphicsDevice) {
         shadowNearestClampSampler_ == nullptr ||
         surfaceEmitQuadsPipeline_ == nullptr || visibleQuadsBuffer_ == nullptr ||
         indirectDrawCommandBuffer_ == nullptr || indirectResetTransferBuffer_ == nullptr ||
+        cameraSubmergenceBuffer_ == nullptr || cameraSubmergenceResetTransferBuffer_ == nullptr ||
         horizonSeamPatchBuffer_ == nullptr || horizonSeamPatchUploadBuffer_ == nullptr) {
         std::fprintf(stderr, "[render] Failed to initialize WorldRenderer GPU indirect pipelines: %s\n", SDL_GetError());
         shutdown();
@@ -380,6 +393,14 @@ void WorldRenderer::shutdown() noexcept {
     if (indirectResetTransferBuffer_ != nullptr) {
         SDL_ReleaseGPUTransferBuffer(gpuDevice_, indirectResetTransferBuffer_);
         indirectResetTransferBuffer_ = nullptr;
+    }
+    if (cameraSubmergenceBuffer_ != nullptr) {
+        SDL_ReleaseGPUBuffer(gpuDevice_, cameraSubmergenceBuffer_);
+        cameraSubmergenceBuffer_ = nullptr;
+    }
+    if (cameraSubmergenceResetTransferBuffer_ != nullptr) {
+        SDL_ReleaseGPUTransferBuffer(gpuDevice_, cameraSubmergenceResetTransferBuffer_);
+        cameraSubmergenceResetTransferBuffer_ = nullptr;
     }
     if (horizonGlobeVertexBuffer_ != nullptr) {
         SDL_ReleaseGPUBuffer(gpuDevice_, horizonGlobeVertexBuffer_);
@@ -456,10 +477,21 @@ void WorldRenderer::drawWorld(
             std::memcpy(mappedReset, &resetCommand, sizeof(resetCommand));
             SDL_UnmapGPUTransferBuffer(gpuDevice_, indirectResetTransferBuffer_);
         }
+        const glm::vec4 zeroSubmergenceState{0.0f, 0.0f, 0.0f, 0.0f};
+        if (void* mappedSubmergenceReset =
+                SDL_MapGPUTransferBuffer(gpuDevice_, cameraSubmergenceResetTransferBuffer_, true)) {
+            std::memcpy(mappedSubmergenceReset, &zeroSubmergenceState, sizeof(zeroSubmergenceState));
+            SDL_UnmapGPUTransferBuffer(gpuDevice_, cameraSubmergenceResetTransferBuffer_);
+        }
         SDL_GPUCopyPass* resetPass = SDL_BeginGPUCopyPass(commandBuffer);
         SDL_GPUTransferBufferLocation resetSource{indirectResetTransferBuffer_, 0U};
         SDL_GPUBufferRegion resetDestination{indirectDrawCommandBuffer_, 0U, static_cast<std::uint32_t>(sizeof(resetCommand))};
         SDL_UploadToGPUBuffer(resetPass, &resetSource, &resetDestination, false);
+        SDL_GPUTransferBufferLocation submergenceResetSource{cameraSubmergenceResetTransferBuffer_, 0U};
+        SDL_GPUBufferRegion submergenceResetDestination{
+            cameraSubmergenceBuffer_, 0U, static_cast<std::uint32_t>(sizeof(zeroSubmergenceState))
+        };
+        SDL_UploadToGPUBuffer(resetPass, &submergenceResetSource, &submergenceResetDestination, false);
 
         const auto& planetGrid = worldState.planetGrid;
         if (planetGrid.totalCellCount > 0U && !planetGrid.cellDirections.empty() && !planetGrid.triangles.empty()) {
@@ -645,11 +677,12 @@ void WorldRenderer::drawWorld(
         SDL_EndGPUCopyPass(resetPass);
 
         if (drawLocalSurfaceDomains) {
-            SDL_GPUStorageBufferReadWriteBinding outputBindings[2] = {
+            SDL_GPUStorageBufferReadWriteBinding outputBindings[3] = {
                 SDL_GPUStorageBufferReadWriteBinding{visibleQuadsBuffer_, false},
                 SDL_GPUStorageBufferReadWriteBinding{indirectDrawCommandBuffer_, false},
+                SDL_GPUStorageBufferReadWriteBinding{cameraSubmergenceBuffer_, false},
             };
-            SDL_GPUComputePass* cullPass = SDL_BeginGPUComputePass(commandBuffer, nullptr, 0U, outputBindings, 2U);
+            SDL_GPUComputePass* cullPass = SDL_BeginGPUComputePass(commandBuffer, nullptr, 0U, outputBindings, 3U);
             SDL_BindGPUComputePipeline(cullPass, surfaceEmitQuadsPipeline_);
             SDL_GPUBuffer* cullReadBuffers[3] = {
                 gpuSimulationEngine.activeSurfaceCellStateBuffer(),
@@ -684,6 +717,12 @@ void WorldRenderer::drawWorld(
             cullUniforms.cameraPositionAndPlanetRadius = glm::vec4{
                 cameraPositionMeters,
                 static_cast<float>(worldState.planetConfiguration.planetRadiusMeters),
+            };
+            cullUniforms.pendingSurfaceShiftAndPadding = glm::vec4{
+                static_cast<float>(worldState.pendingGpuShiftEastMeters),
+                static_cast<float>(worldState.pendingGpuShiftNorthMeters),
+                0.0f,
+                0.0f,
             };
             cullUniforms.maximumQuadCapacity = kMaximumVisibleQuadCapacity;
             cullUniforms.planetReferenceFluidDepthMeters =
@@ -801,52 +840,6 @@ void WorldRenderer::drawWorld(
     const float spaceBlendSmooth = spaceBlendT * spaceBlendT * (3.0f - 2.0f * spaceBlendT);
     const float atmosphericWeight = isOrbitalGlobe ? 0.0f : (1.0f - spaceBlendSmooth);
 
-    float cameraSubmergenceDepthMeters = 0.0f;
-    float submergedFluidMaterialIndex = worldState.latestSurfaceProbeResult.footGpuMaterialIndex;
-    float submergedFluidTemperatureKelvin =
-        (std::isfinite(worldState.latestSurfaceProbeResult.footTemperatureKelvin) &&
-         worldState.latestSurfaceProbeResult.footTemperatureKelvin > 1.0f)
-            ? worldState.latestSurfaceProbeResult.footTemperatureKelvin
-            : worldState.latestSurfaceProbeResult.temperatureKelvin;
-    if (!isOrbitalGlobe) {
-        const auto& probe = worldState.latestSurfaceProbeResult;
-        float localSurfaceElevationMeters =
-            (probe.patchValidFlag >= 0.5f && std::isfinite(probe.footCenterSurfaceHeightMeters))
-                ? probe.footCenterSurfaceHeightMeters
-                : probe.playerFootSurfaceHeightMeters;
-        if (probe.patchValidFlag >= 0.5f) {
-            constexpr int kPatchDimension = static_cast<int>(engine::gpu::kGpuSurfaceProbePatchDimension);
-            const float patchSpacing = engine::gpu::kGpuSurfaceProbePatchSpacingMeters;
-            const float patchHalfSpan = engine::gpu::kGpuSurfaceProbeFinePatchHalfSpanMeters;
-            const float relativeEastMeters = cameraPositionMeters.x - probe.patchCenterEastMeters;
-            const float relativeNorthMeters = (-cameraPositionMeters.z) - probe.patchCenterNorthMeters;
-            if (std::abs(relativeEastMeters) <= patchHalfSpan && std::abs(relativeNorthMeters) <= patchHalfSpan) {
-                const int eastIndex = std::clamp(
-                    static_cast<int>(std::floor((relativeEastMeters + patchHalfSpan) / patchSpacing)),
-                    0,
-                    kPatchDimension - 1
-                );
-                const int northIndex = std::clamp(
-                    static_cast<int>(std::floor((relativeNorthMeters + patchHalfSpan) / patchSpacing)),
-                    0,
-                    kPatchDimension - 1
-                );
-                const float sampledCameraSurfaceHeight =
-                    probe.localSurfaceHeightPatch[static_cast<std::size_t>(northIndex) * static_cast<std::size_t>(kPatchDimension) +
-                                                  static_cast<std::size_t>(eastIndex)];
-                // When the camera lies inside the valid fine patch, derive submergence strictly from the
-                // camera's own column rather than maxing with a potentially lagged probe center (#127 P2).
-                if (std::isfinite(sampledCameraSurfaceHeight)) {
-                    localSurfaceElevationMeters = sampledCameraSurfaceHeight;
-                }
-            }
-        }
-        if (std::isfinite(localSurfaceElevationMeters) &&
-            cameraPositionMeters.y < localSurfaceElevationMeters) {
-            cameraSubmergenceDepthMeters = localSurfaceElevationMeters - cameraPositionMeters.y;
-        }
-    }
-
     WorldFragmentUniforms fragmentUniforms{};
     fragmentUniforms.viewFlags = glm::vec4{isOrbitalGlobe ? 1.0f : 0.0f, 0.0f, 0.0f, atmosphericWeight};
     fragmentUniforms.shadingDirection = glm::vec4{
@@ -856,9 +849,9 @@ void WorldRenderer::drawWorld(
     fragmentUniforms.grainOriginMeters = grainOrigin;
     fragmentUniforms.cameraPositionMeters = glm::vec4{cameraPositionMeters, skyLight.exposure};
     fragmentUniforms.sunDirectRadiance = glm::vec4{skyLight.sunDirect, surfaceAtmosphericOpticalDepthScale};
-    fragmentUniforms.skyAmbientRadiance = glm::vec4{skyLight.skyAmbient, cameraSubmergenceDepthMeters};
-    fragmentUniforms.skySideRadiance = glm::vec4{skyLight.skySide, submergedFluidMaterialIndex};
-    fragmentUniforms.skyAntiRadiance = glm::vec4{skyLight.skyAnti, submergedFluidTemperatureKelvin};
+    fragmentUniforms.skyAmbientRadiance = glm::vec4{skyLight.skyAmbient, 0.0f};
+    fragmentUniforms.skySideRadiance = glm::vec4{skyLight.skySide, 0.0f};
+    fragmentUniforms.skyAntiRadiance = glm::vec4{skyLight.skyAnti, 0.0f};
     fragmentUniforms.groundBounceRadiance = glm::vec4{skyLight.groundBounce, static_cast<float>(solarIrradianceScale)};
     fragmentUniforms.orbitalAnchorAndUnlit = glm::vec4{
         static_cast<float>(worldState.surfaceAnchor.anchorDirection.coordinateX),
@@ -890,8 +883,9 @@ void WorldRenderer::drawWorld(
     SDL_BindGPUFragmentSamplers(renderPass, 0U, shadowSamplerBindings.data(), kShadowCascadeCount);
 
     SDL_GPUBuffer* materialTableBuffer = gpuSimulationEngine.materialTableBuffer();
-    if (materialTableBuffer != nullptr) {
-        SDL_BindGPUFragmentStorageBuffers(renderPass, 0U, &materialTableBuffer, 1U);
+    if (materialTableBuffer != nullptr && cameraSubmergenceBuffer_ != nullptr) {
+        SDL_GPUBuffer* fragmentStorageBuffers[2] = {materialTableBuffer, cameraSubmergenceBuffer_};
+        SDL_BindGPUFragmentStorageBuffers(renderPass, 0U, fragmentStorageBuffers, 2U);
     }
 
     if (isOrbitalGlobe) {
@@ -1102,68 +1096,11 @@ void WorldRenderer::drawWorld(
             isOrbitalGlobe ? 0.94f : skyLight.exposure,
             isOrbitalGlobe
         );
-        // When the camera is submerged beneath a liquid surface (including 0 < depth < 0.08 m where the
-        // camera near plane clips the surface overhead), pass matching bulk fluid radiance to SkyDome so
-        // stars/empty sky never leak through (#127 P2 review fix).
-        if (!isOrbitalGlobe && cameraSubmergenceDepthMeters > 0.0f) {
-            const long clampedMaterialSlot = std::clamp(std::lround(submergedFluidMaterialIndex), 0L, 127L);
-            const auto materialIdentifier = derivean::simulation::material::decodeGpuMaterialTableIndex(
-                static_cast<std::uint32_t>(clampedMaterialSlot)
-            );
-            const auto materialProperties =
-                derivean::simulation::material::getMaterialProperties(materialIdentifier);
-            const double temperatureKelvin = std::max(static_cast<double>(submergedFluidTemperatureKelvin), 1.0);
-            static const double kReferenceBlackbodyLuminanceAt1800K = []() noexcept {
-                const auto referenceRgb = derivean::simulation::material::computeBlackbodyLinearRgb(1800.0);
-                return std::max(
-                    0.2126 * referenceRgb.redChannel +
-                        0.7152 * referenceRgb.greenChannel +
-                        0.0722 * referenceRgb.blueChannel,
-                    1.0e-30
-                );
-            }();
-            const double visibilityTaper = std::clamp((temperatureKelvin - 550.0) / 100.0, 0.0, 1.0);
-            const double smoothVisibilityTaper =
-                visibilityTaper * visibilityTaper * (3.0 - 2.0 * visibilityTaper);
-            const auto rawBlackbodyRgb =
-                derivean::simulation::material::computeBlackbodyLinearRgb(temperatureKelvin);
-            const double blackbodyExposureScale =
-                (0.54 / kReferenceBlackbodyLuminanceAt1800K) * smoothVisibilityTaper *
-                materialProperties.thermalEmissivity;
-            const glm::vec3 submergedBlackbody{
-                static_cast<float>(rawBlackbodyRgb.redChannel * blackbodyExposureScale),
-                static_cast<float>(rawBlackbodyRgb.greenChannel * blackbodyExposureScale),
-                static_cast<float>(rawBlackbodyRgb.blueChannel * blackbodyExposureScale),
-            };
-            const bool isIncandescentFluid = (submergedBlackbody.r > 1.0e-5f);
-            const glm::vec3 depthLightAttenuation{
-                std::exp(-cameraSubmergenceDepthMeters * 0.24f),
-                std::exp(-cameraSubmergenceDepthMeters * 0.09f),
-                std::exp(-cameraSubmergenceDepthMeters * 0.05f),
-            };
-            const std::uint32_t surfaceColorHex = materialProperties.drySurfaceColorHex;
-            const auto decodeSrgbByteToLinear = [](std::uint32_t channelByte) noexcept -> float {
-                return std::pow(static_cast<float>(channelByte) / 255.0f, 2.2f);
-            };
-            const glm::vec3 materialAlbedo{
-                decodeSrgbByteToLinear((surfaceColorHex >> 16U) & 0xFFU),
-                decodeSrgbByteToLinear((surfaceColorHex >> 8U) & 0xFFU),
-                decodeSrgbByteToLinear(surfaceColorHex & 0xFFU),
-            };
-            const glm::vec3 bulkFluidRadiance = isIncandescentFluid
-                ? (submergedBlackbody * 0.72f)
-                : (materialAlbedo *
-                       (skyLight.skyAmbient * 0.45f + skyLight.sunDirect * 0.18f) *
-                       depthLightAttenuation +
-                   glm::vec3{0.004f, 0.014f, 0.022f} * depthLightAttenuation);
-            skyDomeUniforms.submergedFluidParameters = glm::vec4{
-                cameraSubmergenceDepthMeters,
-                isIncandescentFluid ? 1.0f : 0.0f,
-                0.0f,
-                0.0f,
-            };
-            skyDomeUniforms.submergedBulkRadianceAndTint = glm::vec4{bulkFluidRadiance, 0.0f};
-        }
+        // Pass current sky/sun irradiance for translucent submerged scatter; SkyDome.frag reads exact
+        // zero-latency camera-column submergence depth, material, and temperature directly from GPU
+        // cameraSubmergenceBuffer_ written by SurfaceEmitVisibleQuads on this same command buffer (#127).
+        skyDomeUniforms.skyAmbientIrradiance = glm::vec4{skyLight.skyAmbient, 0.0f};
+        skyDomeUniforms.sunDirectIrradiance = glm::vec4{skyLight.sunDirect, 0.0f};
         SDL_BindGPUGraphicsPipeline(renderPass, skyDomePipeline_);
         SDL_PushGPUVertexUniformData(commandBuffer, 0U, &skyDomeUniforms, sizeof(skyDomeUniforms));
         SDL_PushGPUFragmentUniformData(commandBuffer, 0U, &skyDomeUniforms, sizeof(skyDomeUniforms));

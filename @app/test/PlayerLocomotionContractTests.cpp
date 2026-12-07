@@ -1,6 +1,6 @@
 // Cohesive #110 + #127 locomotion, multi-scale swept D0/coarse solid & free-surface wave capsule collision,
 // strict ray-bound teleport, density-coupled Archimedes buoyancy/swim, sub-surface underside rendering,
-// and 120 Hz probe ring tests (2000 lines).
+// and 120 Hz probe ring tests (2148 lines).
 #include "GpuContractTests.hpp"
 
 #include "camera/fn/CameraOperations.hpp"
@@ -1856,7 +1856,7 @@ bool verifyPlayerLocomotionAndCollision110(const render::device::GraphicsDevice&
                                 const float eastMeters =
                                     (static_cast<float>(eastCell) + 0.5f) * spacingMeters - halfSpanMeters;
                                 const float waveHeightOffsetMeters =
-                                    (domainIndex == 0U && eastMeters >= 0.75f && eastMeters <= 1.75f) ? 2.0f : 0.0f;
+                                    (domainIndex == 0U && eastMeters >= 0.75f && eastMeters <= 3.25f) ? 2.0f : 0.0f;
                                 const float cellDepthMeters = referenceDepthMeters + waveHeightOffsetMeters;
                                 auto& cell = ridgeFluidStates[domainBase + static_cast<std::size_t>(northCell) * 512U + eastCell];
                                 cell.fluidDepthMeters = cellDepthMeters;
@@ -1909,10 +1909,140 @@ bool verifyPlayerLocomotionAndCollision110(const render::device::GraphicsDevice&
                         return false;
                     }
 
+                    // 4. Outside fine (+/-2 m) patch: real GPU Shift+Click teleport 3.15 m from E=2.75 m (+2 m ridge)
+                    //    onto E=-0.40 m, Y=1.77 m (0 m lowland), rendered BEFORE any fresh probe readback.
+                    waveWorld.cameraState.surfacePositionMeters = glm::vec3{-0.40f, 1.77f, 0.0f};
+                    waveWorld.cameraState.surfacePitchRadians = 1.45f;
+                    dispatchBlockingProbe(0.0);
+                    double freshTeleportDestLuminance = 0.0;
+                    std::uint32_t freshTeleportDestDarkPixels = 0U;
+                    if (!renderAndMeasureSkyLuminance(freshTeleportDestLuminance, freshTeleportDestDarkPixels)) {
+                        return false;
+                    }
+
+                    waveWorld.cameraState.surfacePositionMeters = glm::vec3{2.75f, 3.77f, 0.0f};
+                    const glm::vec3 aimVectorToLowland =
+                        glm::normalize(glm::vec3{-0.40f, 0.0f, 0.0f} - waveWorld.cameraState.surfacePositionMeters);
+                    waveWorld.cameraState.surfaceYawRadians =
+                        std::atan2(aimVectorToLowland.x, -aimVectorToLowland.z);
+                    waveWorld.cameraState.surfacePitchRadians = std::asin(std::clamp(aimVectorToLowland.y, -1.0f, 1.0f));
+                    {
+                        const camera::CameraRay teleportRay = camera::computeCameraRayFromNormalizedScreen(
+                            waveWorld.cameraState, camera::ViewMode::SurfaceVoxels, 16.0f / 10.0f, 0.5f, 0.5f
+                        );
+                        SDL_GPUCommandBuffer* probeCommandBuffer =
+                            SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
+                        waveEngine.dispatchFrameSimulation(
+                            probeCommandBuffer, waveWorld, 0.0, teleportRay.origin, teleportRay.directionUnit, false
+                        );
+                        SDL_GPUFence* probeFence = SDL_SubmitGPUCommandBufferAndAcquireFence(probeCommandBuffer);
+                        waveEngine.trackSubmittedFence(probeFence, false);
+                        waveEngine.pollCompletedReadbacks(waveWorld, true);
+                    }
+                    const bool teleportedToLowland = player::teleportPlayerToCrosshairTarget(waveWorld);
+                    waveWorld.cameraState.surfaceYawRadians = 0.0f;
+                    waveWorld.cameraState.surfacePitchRadians = 1.45f;
+                    double delayedTeleportDestLuminance = 0.0;
+                    std::uint32_t delayedTeleportDestDarkPixels = 0U;
+                    if (!teleportedToLowland ||
+                        !renderAndMeasureSkyLuminance(delayedTeleportDestLuminance, delayedTeleportDestDarkPixels)) {
+                        return false;
+                    }
+
+                    // 5. Opposite jump outside fine (+/-2 m) patch: fresh probe at E=-0.40 m (0 m lowland),
+                    //    then move 3.15 m East to E=2.75 m, Y=ridgeH-0.02 m (2 cm below +2 m ridge) BEFORE fresh probe.
+                    waveWorld.cameraState.surfacePositionMeters = glm::vec3{-0.40f, 1.77f, 0.0f};
+                    dispatchBlockingProbe(0.0);
+                    waveWorld.cameraState.surfacePositionMeters =
+                        glm::vec3{2.75f, ridgeCenterHeightMeters - 0.02f, 0.0f};
+                    double delayedOutsideIntoRidgeLuminance = 0.0;
+                    std::uint32_t delayedOutsideIntoRidgeDarkPixels = 0U;
+                    if (!renderAndMeasureSkyLuminance(
+                            delayedOutsideIntoRidgeLuminance, delayedOutsideIntoRidgeDarkPixels
+                        )) {
+                        return false;
+                    }
+
+                    // 6. Real anchor reanchor (+4.0 m East, generation N -> N+1):
+                    //    dispatchFrameSimulation shifts GPU surface VRAM on the command buffer WITHOUT polling
+                    //    the new probe readback back to CPU, so latestSurfaceProbeResult remains stale from the
+                    //    previous anchor while WorldRenderer::drawWorld renders the shifted world.
+                    //    (a) ridge (E=1.25 m) -> +4.0 m East onto 0 m plain (Y=0.50 m): must match fresh sky;
+                    //    (b) plain (E=-1.25 m) -> +4.0 m East into +2 m ridge (Y=ridgeH-0.02 m): must cover with void=0.
+                    auto restoreRidgeWorldForReanchor = [&]() -> bool {
+                        waveWorld.pendingGpuShiftEastMeters = 0.0;
+                        waveWorld.pendingGpuShiftNorthMeters = 0.0;
+                        return waveEngine.uploadSurfaceStatesBlocking(ridgeFluidStates);
+                    };
+
+                    // 6a: ridge -> +4 m East onto plain (stale ridge probe retained on CPU).
+                    waveWorld.cameraState.surfacePositionMeters = glm::vec3{1.25f, 2.50f, 0.0f};
+                    dispatchBlockingProbe(0.0);
+                    const auto staleRidgeProbe = waveWorld.latestSurfaceProbeResult;
+                    world::moveSurfaceCameraAndReanchor(waveWorld, 4.0f, 0.0f, 0.0f);
+                    waveWorld.cameraState.surfacePositionMeters.y = 0.50f;
+                    {
+                        SDL_GPUCommandBuffer* shiftCommandBuffer =
+                            SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
+                        waveEngine.dispatchFrameSimulation(
+                            shiftCommandBuffer,
+                            waveWorld,
+                            0.0,
+                            waveWorld.cameraState.surfacePositionMeters,
+                            glm::vec3{0.0f, -1.0f, 0.0f},
+                            false
+                        );
+                        SDL_GPUFence* shiftFence = SDL_SubmitGPUCommandBufferAndAcquireFence(shiftCommandBuffer);
+                        waveEngine.trackSubmittedFence(shiftFence, false);
+                        SDL_WaitForGPUIdle(graphicsDevice.deviceHandle());
+                    }
+                    // Explicitly keep the stale pre-reanchor CPU probe (do not poll new probe readback yet).
+                    waveWorld.latestSurfaceProbeResult = staleRidgeProbe;
+                    double reanchorAbovePlainLuminance = 0.0;
+                    std::uint32_t reanchorAbovePlainDarkPixels = 0U;
+                    const bool reanchorAboveOk =
+                        renderAndMeasureSkyLuminance(reanchorAbovePlainLuminance, reanchorAbovePlainDarkPixels);
+                    waveEngine.pollCompletedReadbacks(waveWorld, true);
+
+                    // 6b: plain -> +4 m East into +2 m ridge (-2 cm submerged, stale plain probe retained on CPU).
+                    if (!restoreRidgeWorldForReanchor()) {
+                        return false;
+                    }
+                    waveWorld.cameraState.surfacePositionMeters = glm::vec3{-1.25f, 0.50f, 0.0f};
+                    dispatchBlockingProbe(0.0);
+                    const auto stalePlainProbe = waveWorld.latestSurfaceProbeResult;
+                    world::moveSurfaceCameraAndReanchor(waveWorld, 4.0f, 0.0f, 0.0f);
+                    waveWorld.cameraState.surfacePositionMeters.y = ridgeCenterHeightMeters - 0.02f;
+                    {
+                        SDL_GPUCommandBuffer* shiftCommandBuffer =
+                            SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
+                        waveEngine.dispatchFrameSimulation(
+                            shiftCommandBuffer,
+                            waveWorld,
+                            0.0,
+                            waveWorld.cameraState.surfacePositionMeters,
+                            glm::vec3{0.0f, -1.0f, 0.0f},
+                            false
+                        );
+                        SDL_GPUFence* shiftFence = SDL_SubmitGPUCommandBufferAndAcquireFence(shiftCommandBuffer);
+                        waveEngine.trackSubmittedFence(shiftFence, false);
+                        SDL_WaitForGPUIdle(graphicsDevice.deviceHandle());
+                    }
+                    waveWorld.latestSurfaceProbeResult = stalePlainProbe;
+                    double reanchorIntoRidgeLuminance = 0.0;
+                    std::uint32_t reanchorIntoRidgeDarkPixels = 0U;
+                    const bool reanchorIntoOk =
+                        renderAndMeasureSkyLuminance(reanchorIntoRidgeLuminance, reanchorIntoRidgeDarkPixels);
+                    waveEngine.pollCompletedReadbacks(waveWorld, true);
+                    if (!reanchorAboveOk || !reanchorIntoOk) {
+                        return false;
+                    }
+
                     std::printf(
-                        "[test-gpu] #127 review P2 delayed-probe ridge/trough (%s): "
-                        "ridgeH=%.2fm | aboveTrough fresh(lum=%.3f dark=%u) vs delayed(lum=%.3f dark=%u) | "
-                        "intoRidge(-2cm) lum=%.3f dark=%u\n",
+                        "[test-gpu] #127 review P2 delayed-probe & teleport/reanchor (%s): "
+                        "ridgeH=%.2fm | inPatch fresh(%.3f/%u) vs delayed(%.3f/%u) intoRidge(-2cm)=%.3f/%u | "
+                        "teleport3.15m fresh(%.3f/%u) vs preProbe(%.3f/%u) | outPatchIntoRidge(-2cm)=%.3f/%u | "
+                        "reanchor4m plain=%.3f/%u intoRidge(-2cm)=%.3f/%u\n",
                         fluidLabel,
                         ridgeCenterHeightMeters,
                         freshAboveTroughLuminance,
@@ -1920,15 +2050,31 @@ bool verifyPlayerLocomotionAndCollision110(const render::device::GraphicsDevice&
                         delayedAboveTroughLuminance,
                         delayedAboveTroughDarkPixels,
                         delayedShallowSubmergedLuminance,
-                        delayedShallowSubmergedDarkPixels
+                        delayedShallowSubmergedDarkPixels,
+                        freshTeleportDestLuminance,
+                        freshTeleportDestDarkPixels,
+                        delayedTeleportDestLuminance,
+                        delayedTeleportDestDarkPixels,
+                        delayedOutsideIntoRidgeLuminance,
+                        delayedOutsideIntoRidgeDarkPixels,
+                        reanchorAbovePlainLuminance,
+                        reanchorAbovePlainDarkPixels,
+                        reanchorIntoRidgeLuminance,
+                        reanchorIntoRidgeDarkPixels
                     );
                     if (ridgeCenterHeightMeters < 1.85f ||
                         std::abs(delayedAboveTroughLuminance - freshAboveTroughLuminance) > 0.5 ||
                         delayedAboveTroughDarkPixels != freshAboveTroughDarkPixels ||
-                        delayedShallowSubmergedDarkPixels > 0U) {
+                        delayedShallowSubmergedDarkPixels > 0U ||
+                        std::abs(delayedTeleportDestLuminance - freshTeleportDestLuminance) > 0.5 ||
+                        delayedTeleportDestDarkPixels != freshTeleportDestDarkPixels ||
+                        delayedOutsideIntoRidgeDarkPixels > 0U ||
+                        std::abs(reanchorAbovePlainLuminance - freshTeleportDestLuminance) > 1.0 ||
+                        reanchorAbovePlainDarkPixels != freshTeleportDestDarkPixels ||
+                        reanchorIntoRidgeDarkPixels > 0U) {
                         std::fprintf(
                             stderr,
-                            "[test-gpu] FAILED (#127 review P2 delayed-probe %s sky/submergence mismatch)\n",
+                            "[test-gpu] FAILED (#127 review P2 delayed-probe/teleport/reanchor %s sky/submergence mismatch)\n",
                             fluidLabel
                         );
                         return false;
@@ -1966,6 +2112,8 @@ bool verifyPlayerLocomotionAndCollision110(const render::device::GraphicsDevice&
             waveWorld.playerLocomotion.verticalVelocityMetersPerSecond = 0.0f;
             waveWorld.playerLocomotion.isGrounded = false;
             waveWorld.playerLocomotion.isIntentionallySubmerged = false;
+            waveWorld.cameraState.surfacePositionMeters = glm::vec3{0.0f, 1.0f, 0.0f};
+            dispatchBlockingProbe(0.0);
             const float surfaceMeters = waveWorld.latestSurfaceProbeResult.playerFootSurfaceHeightMeters;
             waveWorld.cameraState.surfacePositionMeters = glm::vec3{0.0f, surfaceMeters - 0.15f, 0.0f};
 

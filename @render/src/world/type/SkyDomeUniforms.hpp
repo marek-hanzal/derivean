@@ -14,8 +14,8 @@ struct alignas(16) SkyDomeUniforms {
     glm::vec4 celestialBasisUpOrAxisY{0.0f, 1.0f, 0.0f, 0.0f};       // xyz = view-space +Y transformed to inertial celestial frame
     glm::vec4 celestialBasisSouthOrAxisZ{0.0f, 0.0f, 1.0f, 0.0f};    // xyz = view-space +Z transformed to inertial celestial frame
     glm::vec4 atmosphereAndExposure{0.0f, 0.94f, 0.0f, 1.0f};        // x = atmosphericColumnScale, y = toneMapExposure, z = isOrbitalGlobeView [0/1], w = enableSunDisc [0/1]
-    glm::vec4 submergedFluidParameters{0.0f, 0.0f, 0.0f, 0.0f};      // x = cameraSubmergenceDepthMeters, y = isIncandescentFluid [0/1], z = reserved, w = reserved (#127)
-    glm::vec4 submergedBulkRadianceAndTint{0.0f, 0.0f, 0.0f, 0.0f};  // rgb = authoritative bulk fluid linear radiance matching ContinuumSurface.frag (#127)
+    glm::vec4 skyAmbientIrradiance{0.0f, 0.0f, 0.0f, 0.0f};          // rgb = zenith hemisphere sky fill for submerged bulk scatter (#127)
+    glm::vec4 sunDirectIrradiance{0.0f, 0.0f, 0.0f, 0.0f};           // rgb = Beer-Lambert direct solar irradiance for submerged bulk scatter (#127)
 };
 static_assert(sizeof(SkyDomeUniforms) == 176U);
 

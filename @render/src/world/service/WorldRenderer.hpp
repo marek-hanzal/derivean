@@ -52,6 +52,8 @@ private:
     SDL_GPUBuffer* visibleQuadsBuffer_ = nullptr;
     SDL_GPUBuffer* indirectDrawCommandBuffer_ = nullptr;
     SDL_GPUTransferBuffer* indirectResetTransferBuffer_ = nullptr;
+    SDL_GPUBuffer* cameraSubmergenceBuffer_ = nullptr;
+    SDL_GPUTransferBuffer* cameraSubmergenceResetTransferBuffer_ = nullptr;
 
     // Cached adaptive SCVT spherical caps around the active surface anchor (#107, #108):
     // - nearHorizonGlobeVertexBuffer_: <=3.1 deg collar subdivided N=48 (<=0.13 m chord sagitta) around D3.
