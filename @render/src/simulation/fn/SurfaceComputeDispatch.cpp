@@ -1,4 +1,4 @@
-// Cohesive GPU surface compute pass dispatchers: domain initialization, substepped physics, two-way coupling, reflux, atomic scratch-ledger shift, origin foot sync, and probe (1400 lines).
+// Cohesive GPU surface compute pass dispatchers: domain initialization, substepped physics, two-way coupling, reflux, atomic scratch-ledger shift, origin foot sync, and probe (1401 lines).
 #include "simulation/fn/SurfaceComputeDispatch.hpp"
 
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
@@ -1217,6 +1217,7 @@ bool publishAuthoritativeGpuOriginFootProbe(
     probeResult.gpuMaterialIndex = 0.0f;
     probeResult.solidFraction = 0.0f;
     probeResult.poreMoistureFraction = 0.0f;
+    probeResult.hitViscosityPascalSeconds = 0.0f;
     probeResult.hasRayMetadata = false;
     probeResult.hasCrosshairRaySample = false;
     probeResult.probeAnchorGeneration = worldState.surfaceAnchorGeneration;

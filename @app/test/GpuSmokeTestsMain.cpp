@@ -1,4 +1,4 @@
-// Cohesive native GPU test runner and benchmark harness with --fast, --only <suite> filter, and per-suite timings (468 lines).
+// Cohesive native GPU test runner and benchmark harness with --fast, --only <suite> filter, and per-suite timings (474 lines).
 #include "FlatMapProjectionContractTests.hpp"
 #include "GpuContractTests.hpp"
 #include "ProductionPassPlanContractTests.hpp"
@@ -81,6 +81,8 @@ int main(int argumentCount, char** argumentValues) {
             ok = application::test::verifySolarAstronomyAndCoriolis79(graphicsDevice);
         } else if (std::strcmp(suiteName, "probe-seam") == 0) {
             ok = application::test::verifyProbeHorizonSeamUpload(graphicsDevice);
+        } else if (std::strcmp(suiteName, "probe-viscosity") == 0) {
+            ok = application::test::verifySurfaceProbeViscosity(graphicsDevice);
         } else if (std::strcmp(suiteName, "seams") == 0) {
             ok = application::test::verifySurfaceSeamsMaterialIdentityAndBoundary88To90(graphicsDevice);
         } else if (std::strcmp(suiteName, "anchor") == 0) {
@@ -331,6 +333,9 @@ int main(int argumentCount, char** argumentValues) {
     const bool phaseTransitionVerified = runTimedSuite("phaseTransition77", [&]() {
         return application::test::verifyPhaseTransitionAndSolidification77(graphicsDevice);
     });
+    const bool surfaceProbeViscosityVerified = runTimedSuite("surfaceProbeViscosity224", [&]() {
+        return application::test::verifySurfaceProbeViscosity(graphicsDevice);
+    });
     const bool enthalpyHandoffVerified = runTimedSuite("enthalpyHandoff78", [&]() {
         return application::test::verifyEnthalpyHandoffAcrossPhaseBoundaries78(graphicsDevice);
     });
@@ -406,6 +411,7 @@ int main(int argumentCount, char** argumentValues) {
         radiativeCoolingVerified &&
         asyncReadbackVerified &&
         phaseTransitionVerified &&
+        surfaceProbeViscosityVerified &&
         enthalpyHandoffVerified &&
         budgetedReplayVerified &&
         solarAstronomyVerified &&

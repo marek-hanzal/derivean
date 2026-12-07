@@ -1,7 +1,7 @@
 // GPU surface probe owns height sampling for crosshair targeting, capsule contact, and collision patches.
 // The shared samplers preserve D1–D3 interpolation and D3 live terrain morphing (#108, #110, #120, #127).
-// Ray traversal lives in SurfaceProbeRayTraversal.slang. (694 lines).
-#include "simulation/PhaseEquilibriumCommon.slang"
+// Ray traversal lives in SurfaceProbeRayTraversal.slang. (703 lines).
+#include "simulation/ContinuumViscosity.slang"
 
 struct SurfaceCellState {
     float4 depthMomentumTemperature;
@@ -36,7 +36,7 @@ static const uint kSummaryRangesOffsetBytes = 48u;
 static const uint kFootNeighborHeightsOffsetBytes = 64u;
 static const uint kFootPhysicsStateOffsetBytes = 80u;
 static const uint kFootFluidAndPatchOriginOffsetBytes = 96u;
-static const uint kFootSurfaceDynamicsOffsetBytes = 112u;
+static const uint kFootDynamicsAndHitViscosityOffsetBytes = 112u;
 static const uint kProbeHeaderByteSize = 128u;
 static const uint kPatchVectorByteStride = 16u;
 static const uint kPatchPayloadByteSize = 256u * kPatchVectorByteStride; // 4,096 B per 32x32 float patch
@@ -540,6 +540,7 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
     float4 depthTemperatureVelocity = float4(0.0, 2250.0, 0.0, 0.0);
     float4 ratesFootAndDomain = float4(0.0, 0.0, 0.0, 0.0);
     float4 summaryRanges = float4(0.0, 0.0, 0.0, 0.0);
+    float hitViscosityPascalSeconds = 0.0;
 
     SurfaceCellState footState;
     uint footDomain = 0u;
@@ -660,6 +661,14 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
             hit.cellState.enthalpyAndRates.w,
             hit.cellState.substrateAndMaterial.z
         );
+        const uint visibleMaterialIndex = min(uint(hit.cellState.substrateAndMaterial.y + 0.5), 127u);
+        const uint thermodynamicMaterialIndex = resolveStoredThermodynamicMaterialIndex(
+            hit.cellState.precisionAndThermodynamics.z, visibleMaterialIndex, materialTable
+        );
+        hitViscosityPascalSeconds = evaluateSuspensionViscosityPascalSeconds(
+            materialTable[thermodynamicMaterialIndex], thermodynamicMaterialIndex,
+            hit.cellState.depthMomentumTemperature.w, hit.cellState.enthalpyAndRates.w
+        );
     }
 
     storeProbeFloat4(kHitCoordinatesAndHeightOffsetBytes, hitCoordinatesAndHeight);
@@ -683,12 +692,12 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
         float4(footMobileDepthMeters, px, pn, 1.0)
     );
     storeProbeFloat4(
-        kFootSurfaceDynamicsOffsetBytes,
+        kFootDynamicsAndHitViscosityOffsetBytes,
         float4(
             maximumFootSurfaceRateMetersPerSecond,
             footState.depthMomentumTemperature.w,
             footCenterHeightMeters,
-            0.0
+            hitViscosityPascalSeconds
         )
     );
 }

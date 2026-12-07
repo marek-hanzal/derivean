@@ -86,6 +86,8 @@ Walking and swimming share the GPU probe footprint. The controller checks liquid
 
 The local GPU probe reports the sampled column's stored depth at the crosshair. Crosshair and foot velocities divide the sampled column momentum by its actual positive depth, including submillimeter films. Dry columns report zero velocity.
 
+The local crosshair probe evaluates the same GPU suspension viscosity as the surface continuum step. It uses the hit column's retained thermodynamic material, temperature, and solid fraction. The HUD reads that value and keeps the visible phase for the material label.
+
 ## Distant surface inspection
 
 The distant crosshair inspector interpolates the readback column depth and planet-frame column momentum with the same Delaunay weights. At the hit, it divides the tangent components of the sampled momentum by the sampled depth, using the existing 1 µm depth guard. The reported speed is the length of those east and north components, so equal and opposite column momenta cancel at their midpoint. East and north follow the geographic frame at the hit. A contact exactly on a pole uses the grid’s deterministic polar basis.
