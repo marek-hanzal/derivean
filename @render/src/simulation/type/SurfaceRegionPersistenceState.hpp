@@ -5,6 +5,7 @@
 #include "simulation/type/CommittedSimulationEvent.hpp"
 #include "simulation/type/FrameSubmissionRollbackSnapshot.hpp"
 #include "simulation/type/PendingAsyncSurfaceCacheCapture.hpp"
+#include "simulation/type/PlanetResetPersistenceBackup.hpp"
 #include "simulation/type/ReplaySubmissionRollbackSnapshot.hpp"
 #include "simulation/type/SurfaceAnchorInteriorColumn.hpp"
 #include "simulation/type/VisitedSurfaceRegionHistory.hpp"
@@ -56,6 +57,7 @@ struct SurfaceRegionPersistenceState {
     PendingSurfaceReplayState replayState{};
     PendingAsyncSurfaceCacheCapture pendingAsyncCacheCapture{};
     FrameSubmissionRollbackSnapshot pendingFrameSubmissionSnapshot{};
+    PlanetResetPersistenceBackup pendingPlanetResetPersistenceBackup{};
     std::uint32_t replayStepBudgetPerFrame = 5U;
     double smoothedMillisecondsPerPhysicsEvent = 2.5;
     std::array<double, 3> recentReplayMillisecondsPerPhysicsEventSamples{2.5, 2.5, 2.5};

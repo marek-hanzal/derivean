@@ -163,7 +163,8 @@ private:
     ReplayFenceTimingObserver replayTimingObserver_{};
 };
 
-// Free-function frame dispatch and probe harvesting operating directly on GpuSimulationResources + persistence state.
+// Free-function frame dispatch, submission tracking, and probe harvesting operating directly on
+// GpuSimulationResources + persistence state.
 void dispatchFrameSimulation(
     SDL_GPUCommandBuffer* commandBuffer,
     GpuSimulationResources& resources,
@@ -174,6 +175,14 @@ void dispatchFrameSimulation(
     const glm::vec3& cameraRayDirectionUnit,
     bool requestPlanetDiagnosticsReadback
 );
+
+void trackSubmittedFence(
+    GpuSimulationResources& resources,
+    SurfaceRegionPersistenceState& persistence,
+    SDL_GPUFence* submittedFence,
+    bool includedPlanetDiagnosticsCopy,
+    engine::world::SimulationWorldState* worldState = nullptr
+) noexcept;
 
 bool harvestCompletedProbeSlots(
     GpuSimulationResources& resources,

@@ -103,4 +103,18 @@ bool uploadSurfaceAnchorInteriorWithinCommandBuffer(
     const SurfaceAnchorInteriorColumn& anchorInteriorColumn
 ) noexcept;
 
+// Atomically uploads initial planet cell states, planet mantle layer states, and surface anchor
+// interior column onto `commandBuffer` inside a single copy pass targeting `targetPlanetBufferIndex`.
+// All three staging buffers are validated, mapped, copied, and unmapped before opening the copy pass,
+// and destination cycling is disabled so any upload failure or subsequent command buffer cancellation
+// leaves existing active GPU buffers untouched (#134).
+bool uploadPlanetResetStateWithinCommandBuffer(
+    SDL_GPUCommandBuffer* commandBuffer,
+    const GpuSimulationResources& resources,
+    std::uint32_t targetPlanetBufferIndex,
+    std::span<const engine::gpu::GpuPlanetCellState> planetCellStates,
+    std::span<const engine::gpu::GpuPlanetMantleLayerState> planetMantleLayerStates,
+    const SurfaceAnchorInteriorColumn& anchorInteriorColumn
+) noexcept;
+
 } // namespace derivean::render::simulation

@@ -38,6 +38,16 @@ struct FrameSubmissionRollbackSnapshot {
     double worldPendingGpuShiftNorthMeters = 0.0;
     engine::world::SurfaceLandingTransition worldPendingSurfaceTransition{};
     engine::camera::ViewMode worldActiveViewMode = engine::camera::ViewMode::OrbitalGlobe;
+    bool worldRequiresGpuPlanetReset = false;
+    bool worldRequiresGpuSurfaceReset = false;
+    double worldLastSynchronizedPlanetTimeSeconds = 0.0;
+    std::uint64_t worldActiveSurfaceBufferMacroEpoch = 0ULL;
+    float worldPlayerVerticalVelocityMetersPerSecond = 0.0f;
+    bool worldPlayerIsGrounded = false;
+
+    bool recordedPlanetReset = false;
+    bool recordedSurfaceResetInitialization = false;
+    std::uint64_t planetResetPublishedGeneration = 0ULL;
 
     std::size_t committedSimulationEventCount = 0U;
     std::uint32_t activePlanetBufferIndex = 0U;
@@ -45,7 +55,9 @@ struct FrameSubmissionRollbackSnapshot {
     std::uint64_t gpuPlanetCommittedStepCount = 0ULL;
     double lastPlanetStepDeltaSeconds = 0.0;
     bool deferredPlanetReadbackRequested = false;
+    std::uint64_t publishedPlanetReadbackGeneration = 0ULL;
     std::uint64_t nextPlanetReadbackGeneration = 1ULL;
+    std::uint64_t surfaceResetDomainsInitializedAnchorGeneration = 0ULL;
     std::uint32_t activeSurfaceBufferIndex = 0U;
     std::array<double, engine::gpu::gpuSurfaceDomainCount> domainShiftRemainderEastMeters{0.0, 0.0, 0.0, 0.0};
     std::array<double, engine::gpu::gpuSurfaceDomainCount> domainShiftRemainderNorthMeters{0.0, 0.0, 0.0, 0.0};

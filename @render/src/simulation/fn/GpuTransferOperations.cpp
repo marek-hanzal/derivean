@@ -1,4 +1,4 @@
-// Cohesive SDL_GPU buffer/transfer lifecycle and single-pass surface/ledger/interior upload and download helpers (529 lines).
+// Cohesive SDL_GPU buffer/transfer lifecycle, atomic single-pass planet reset uploads, and surface/ledger/interior transfer helpers (636 lines).
 #include "simulation/fn/GpuTransferOperations.hpp"
 
 #include <algorithm>
@@ -542,6 +542,95 @@ bool uploadSurfaceAnchorInteriorWithinCommandBuffer(
         static_cast<std::uint32_t>(sizeof(SurfaceAnchorInteriorColumn)),
         false
     );
+}
+
+bool uploadPlanetResetStateWithinCommandBuffer(
+    SDL_GPUCommandBuffer* commandBuffer,
+    const GpuSimulationResources& resources,
+    std::uint32_t targetPlanetBufferIndex,
+    std::span<const engine::gpu::GpuPlanetCellState> planetCellStates,
+    std::span<const engine::gpu::GpuPlanetMantleLayerState> planetMantleLayerStates,
+    const SurfaceAnchorInteriorColumn& anchorInteriorColumn
+) noexcept {
+    if (commandBuffer == nullptr ||
+        resources.gpuDevice == nullptr ||
+        targetPlanetBufferIndex >= resources.planetCellStateBuffers.size() ||
+        targetPlanetBufferIndex >= resources.planetMantleLayerBuffers.size() ||
+        resources.planetCellStateBuffers[targetPlanetBufferIndex] == nullptr ||
+        resources.planetMantleLayerBuffers[targetPlanetBufferIndex] == nullptr ||
+        resources.surfaceAnchorInteriorBuffer == nullptr ||
+        resources.planetUploadStagingBuffer == nullptr ||
+        resources.planetMantleLayerUploadStagingBuffer == nullptr ||
+        resources.surfaceAnchorInteriorUploadBuffer == nullptr ||
+        resources.planetCellCount == 0U ||
+        planetCellStates.size() != resources.planetCellCount ||
+        planetMantleLayerStates.size() != resources.planetCellCount) {
+        return false;
+    }
+
+    const std::uint32_t planetCellByteCount =
+        static_cast<std::uint32_t>(planetCellStates.size() * sizeof(engine::gpu::GpuPlanetCellState));
+    const std::uint32_t mantleLayerByteCount =
+        static_cast<std::uint32_t>(planetMantleLayerStates.size() * sizeof(engine::gpu::GpuPlanetMantleLayerState));
+    const std::uint32_t anchorInteriorByteCount =
+        static_cast<std::uint32_t>(sizeof(SurfaceAnchorInteriorColumn));
+
+    // Stage all three payloads before opening any copy pass so a staging-map failure on any buffer
+    // records zero GPU copy commands and leaves every live GPU buffer untouched (#134).
+    void* mappedPlanetCells = SDL_MapGPUTransferBuffer(
+        resources.gpuDevice, resources.planetUploadStagingBuffer, true
+    );
+    if (mappedPlanetCells == nullptr) {
+        return false;
+    }
+    std::memcpy(mappedPlanetCells, planetCellStates.data(), planetCellByteCount);
+    SDL_UnmapGPUTransferBuffer(resources.gpuDevice, resources.planetUploadStagingBuffer);
+
+    void* mappedMantleLayers = SDL_MapGPUTransferBuffer(
+        resources.gpuDevice, resources.planetMantleLayerUploadStagingBuffer, true
+    );
+    if (mappedMantleLayers == nullptr) {
+        return false;
+    }
+    std::memcpy(mappedMantleLayers, planetMantleLayerStates.data(), mantleLayerByteCount);
+    SDL_UnmapGPUTransferBuffer(resources.gpuDevice, resources.planetMantleLayerUploadStagingBuffer);
+
+    void* mappedAnchorInterior = SDL_MapGPUTransferBuffer(
+        resources.gpuDevice, resources.surfaceAnchorInteriorUploadBuffer, true
+    );
+    if (mappedAnchorInterior == nullptr) {
+        return false;
+    }
+    std::memcpy(mappedAnchorInterior, &anchorInteriorColumn, anchorInteriorByteCount);
+    SDL_UnmapGPUTransferBuffer(resources.gpuDevice, resources.surfaceAnchorInteriorUploadBuffer);
+
+    SDL_GPUCopyPass* copyPass = SDL_BeginGPUCopyPass(commandBuffer);
+    if (copyPass == nullptr) {
+        return false;
+    }
+
+    // Disable destination buffer cycling on all three uploads so cancelling or failing to submit
+    // `commandBuffer` never swaps out or discards the backing GPU buffer handles (#134).
+    SDL_GPUTransferBufferLocation planetCellSource{resources.planetUploadStagingBuffer, 0U};
+    SDL_GPUBufferRegion planetCellDestination{
+        resources.planetCellStateBuffers[targetPlanetBufferIndex], 0U, planetCellByteCount
+    };
+    SDL_UploadToGPUBuffer(copyPass, &planetCellSource, &planetCellDestination, false);
+
+    SDL_GPUTransferBufferLocation mantleLayerSource{resources.planetMantleLayerUploadStagingBuffer, 0U};
+    SDL_GPUBufferRegion mantleLayerDestination{
+        resources.planetMantleLayerBuffers[targetPlanetBufferIndex], 0U, mantleLayerByteCount
+    };
+    SDL_UploadToGPUBuffer(copyPass, &mantleLayerSource, &mantleLayerDestination, false);
+
+    SDL_GPUTransferBufferLocation anchorInteriorSource{resources.surfaceAnchorInteriorUploadBuffer, 0U};
+    SDL_GPUBufferRegion anchorInteriorDestination{
+        resources.surfaceAnchorInteriorBuffer, 0U, anchorInteriorByteCount
+    };
+    SDL_UploadToGPUBuffer(copyPass, &anchorInteriorSource, &anchorInteriorDestination, false);
+
+    SDL_EndGPUCopyPass(copyPass);
+    return true;
 }
 
 } // namespace derivean::render::simulation
