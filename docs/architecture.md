@@ -64,6 +64,8 @@ Walking and swimming share the GPU probe footprint. The controller checks liquid
 
 The distant crosshair inspector interpolates the readback column depth and planet-frame column momentum with the same Delaunay weights. At the hit, it divides the tangent components of the sampled momentum by the sampled depth, using the existing 1 µm depth guard. The reported speed is the length of those east and north components, so equal and opposite column momenta cancel at their midpoint. East and north follow the geographic frame at the hit. A contact exactly on a pole uses the grid’s deterministic polar basis.
 
+The horizon renderer reads live GPU cells and the inspector uses the committed planetary readback. Both take the material label from the Delaunay corner with the largest barycentric contribution at the hit. Equal weights use the smaller material-table slot. The renderer carries radial position coefficients through terrain subdivision so triangle edges follow the same selection rule as the readback sampler. Depth-weighted enthalpy determines temperature and phase. A compatible rock keeps its lithology through the phase conversion, while water and ice follow the interpolated phase.
+
 ## Liquid water viscosity
 
 The material catalog and both continuum shaders evaluate the same IAPWS dynamic viscosity correlation for liquid water at 0.1 MPa. The temperature-only model uses the 253.15–383.15 K interval, including metastable liquid where the phase model retains it. Below or above that interval it uses the nearest endpoint for viscosity. The phase calculation continues to decide when ice locks the column.

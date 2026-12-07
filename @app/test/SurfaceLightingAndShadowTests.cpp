@@ -2,8 +2,9 @@
 // texel-derived 4-cascade rotated Poisson PCF cast terrain shadows (zero acne & bounded cliff attachment),
 // Planck (1901) + Wyman-Sloan-Shirley (2013) CIE 1931 blackbody accuracy & 700 K continuity against
 // BlackbodyRadiation.cpp, orbital-to-surface transition parity across midday/golden-hour/twilight,
-// and watertight 3D globe / Unlit / 2:1 Flat Map (812 lines).
+// and watertight 3D globe / Unlit / 2:1 Flat Map. Runs the separate horizon lithology fixture (818 lines).
 #include "GpuContractTests.hpp"
+#include "HorizonLithologyContractTests.hpp"
 
 #include "camera/fn/CameraOperations.hpp"
 #include "globe/fn/RaycastPlanetGlobe.hpp"
@@ -811,7 +812,7 @@ bool verifySurfaceLightingAndCastShadows(const render::device::GraphicsDevice& g
         hotGlobeAvgFrameMilliseconds,
         globeNightLit.meanLuma, globeNightUnlit.meanLuma, flatInteriorHoles
     );
-    return true;
+    return verifyHorizonLithology(graphicsDevice);
 }
 
 } // namespace derivean::application::test

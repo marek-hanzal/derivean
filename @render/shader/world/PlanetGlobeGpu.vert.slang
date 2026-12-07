@@ -1,9 +1,10 @@
 // Cohesive watertight dual-Delaunay planetary vertex shader supporting:
 // 1. Adaptive N=48 / N=4 / N=2 / N=1 1:1 surface-to-space horizon sphere (#107, #108),
 // 2. Smooth subdivided watertight 3D Orbital Globe preview with continuous topographic slope normals, smooth material albedo & GPU-only diagnostic overlays (#97),
-// 3. A three-strip equirectangular flat map. All views use the same vertex format and cell attributes (397 lines).
+// 3. A three-strip equirectangular flat map. All views use the same vertex format and cell attributes (393 lines).
 #include "simulation/PlanetMantleLayerState.slang"
 #include "simulation/PhaseEquilibriumCommon.slang"
+#include "world/WorldSurfaceVertex.slang"
 
 float readCrustAgeSecondsForOverlay(PlanetMantleLayerState layer) {
     return float(layer.crustAgeWholeSecondsHigh) * 4294967296.0 +
@@ -55,19 +56,6 @@ StructuredBuffer<PlanetMantleLayerState> planetMantleLayerStates;
 #endif
 
 static const float kPi = 3.14159265358979323846;
-
-struct VertexOutput {
-    float4 clipPosition : SV_Position;
-    float3 normalDirection : TEXCOORD0;
-    float temperatureKelvin : TEXCOORD1;
-    float elevationOffsetMeters : TEXCOORD2;
-    float materialTableIndex : TEXCOORD3;
-    float ambientOcclusionFactor : TEXCOORD4;
-    float2 cellCoordinate : TEXCOORD5;
-    float smoothSurfaceFactor : TEXCOORD6;
-    float3 surfaceLocalPosition : TEXCOORD7;
-    float4 vertexMaterialColorAndEmissivity : TEXCOORD8;
-};
 
 // Exact closed-form integer barycentric subdivision for arbitrary N >= 1 (N * N CCW sub-triangles per Delaunay triangle).
 // Shared triangle edges evaluate identical integer ratios (iu/N, iv/N, iw/N) on both incident triangles (zero cracks, #107, #108).
@@ -141,7 +129,8 @@ VertexOutput vsMain(uint vertexIdentifier : SV_VertexID) {
         if (iw > 0u) weightedDirection += w0 * d0;
         if (iu > 0u) weightedDirection += w1 * d1;
         if (iv > 0u) weightedDirection += w2 * d2;
-        const float3 unitDirection = normalize(weightedDirection);
+        const float inverseDirectionLength = rsqrt(dot(weightedDirection, weightedDirection));
+        const float3 unitDirection = weightedDirection * inverseDirectionLength;
 
         const uint cellIndex0 = v0.cellIndex;
         const uint cellIndex1 = v1.cellIndex;
@@ -222,7 +211,13 @@ VertexOutput vsMain(uint vertexIdentifier : SV_VertexID) {
         output.cellCoordinate = float2(localPosition.x, -localPosition.z);
         output.smoothSurfaceFactor = 1.0;
         output.surfaceLocalPosition = localPosition;
-        output.vertexMaterialColorAndEmissivity = float4(0.0, 0.0, 0.0, 0.0);
+        // Interpolate coefficients of the actual radial position. Their common scale
+        // cancels when comparing weights, matching the CPU's ray-plane barycentrics.
+        const float homogeneousScale = fullRadiusMeters * inverseDirectionLength;
+        output.orbitalColorAndEmissivityOrHorizonWeights = float4(float3(w0, w1, w2) * homogeneousScale, 0.0);
+        output.packedHorizonMaterialIndices = packHorizonMaterialIndices(
+            float3(s0.substrateAndMaterial.z, s1.substrateAndMaterial.z, s2.substrateAndMaterial.z)
+        );
         return output;
     }
 
@@ -376,7 +371,8 @@ VertexOutput vsMain(uint vertexIdentifier : SV_VertexID) {
     output.ambientOcclusionFactor = 1.0;
     output.smoothSurfaceFactor = 1.0;
     output.surfaceLocalPosition = unitDirection;
-    output.vertexMaterialColorAndEmissivity = vertexColorOrDiagnostic;
+    output.orbitalColorAndEmissivityOrHorizonWeights = vertexColorOrDiagnostic;
+    output.packedHorizonMaterialIndices = 0u;
 
     if (isFlatMap) {
         const float longitudeRadians =
