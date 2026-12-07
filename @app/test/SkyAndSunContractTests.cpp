@@ -2,7 +2,7 @@
 // Reversed-Z terrain and planetary globe occlusion, optical-depth-gated Rayleigh/Mie daytime sky dome
 // and pressure-coupled terrain/orbital lighting (0 Pa vacuum vs 101,325 Pa 1-bar across grazing Sun,
 // cast shadows, and deep night), and deterministic sidereal starfield rotating with planetary spin phase
-// from evaluatePlanetaryAstronomy (1042 lines).
+// from evaluatePlanetaryAstronomy (1072 lines).
 #include "GpuContractTests.hpp"
 
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
@@ -808,13 +808,14 @@ bool verifySkyDomeAndPhysicalSun126(const render::device::GraphicsDevice& graphi
         (std::abs(sunCentroidOrbitalY - sunCentroidVacuumY) < 0.50);
 
     // 11. #126 P2 review regression 2: Authoritative zero solar irradiance (0 W/m^2) darkens cold terrain
-    //     in BOTH Surface and Orbital modes (same irradiance source as SkyDome), whereas positive irradiance lights both.
+    //     in BOTH Surface and Orbital modes at BOTH 0 Pa vacuum AND 101,325 Pa 1-bar pressure (no unpowered
+    //     atmospheric airglow at 0 W/m^2), whereas positive irradiance lights both.
     worldState.cameraState.verticalFieldOfViewRadians = savedVerticalFieldOfViewRadians;
     const double savedPresentSolarConstant =
         worldState.planetConfiguration.astronomyConfiguration.presentSolarConstantWattsPerSquareMeter;
     worldState.currentPlanetState.surfaceAtmosphericPressurePascals = 0.0;
 
-    // 11a. Surface mode looking straight down at cold flat basalt under overhead Sun: 0 W/m^2 vs positive W/m^2.
+    // 11a. Surface mode looking straight down at cold flat basalt under overhead Sun: 0 W/m^2 (0 Pa & 1 bar) vs positive.
     engine::world::switchActiveViewMode(worldState, engine::camera::ViewMode::SurfaceVoxels);
     worldState.cameraState.surfacePositionMeters = glm::vec3{0.0f, 18.0f, 0.0f};
     worldState.cameraState.surfaceYawRadians = 0.0f;
@@ -835,6 +836,16 @@ bool verifySkyDomeAndPhysicalSun126(const render::device::GraphicsDevice& graphi
         "sky_surface_0wm2.ppm",
         surfaceZeroIrradiancePixels
     );
+    worldState.currentPlanetState.surfaceAtmosphericPressurePascals = 101325.0;
+    std::vector<std::uint8_t> surfaceZeroIrradianceOneBarPixels;
+    const bool surfaceZeroIrradianceOneBarOk = renderOffscreenFrame(
+        downwardTerrainViewProjection,
+        worldState.cameraState.surfacePositionMeters,
+        deepNightSunSurfaceDirection,
+        "sky_surface_0wm2_1bar.ppm",
+        surfaceZeroIrradianceOneBarPixels
+    );
+    worldState.currentPlanetState.surfaceAtmosphericPressurePascals = 0.0;
     worldState.planetConfiguration.astronomyConfiguration.presentSolarConstantWattsPerSquareMeter = savedPresentSolarConstant;
     std::vector<std::uint8_t> surfacePositiveIrradiancePixels;
     const bool surfacePositiveIrradianceOk = renderOffscreenFrame(
@@ -847,11 +858,14 @@ bool verifySkyDomeAndPhysicalSun126(const render::device::GraphicsDevice& graphi
     const RegionLuminanceStatistics surfaceZeroIrradianceStats = measureRegionStatistics(
         surfaceZeroIrradiancePixels.data(), renderWidth, renderHeight, isBlueGreenRedAlpha, 240U, 140U, 400U, 220U, 1.0
     );
+    const RegionLuminanceStatistics surfaceZeroIrradianceOneBarStats = measureRegionStatistics(
+        surfaceZeroIrradianceOneBarPixels.data(), renderWidth, renderHeight, isBlueGreenRedAlpha, 240U, 140U, 400U, 220U, 1.0
+    );
     const RegionLuminanceStatistics surfacePositiveIrradianceStats = measureRegionStatistics(
         surfacePositiveIrradiancePixels.data(), renderWidth, renderHeight, isBlueGreenRedAlpha, 240U, 140U, 400U, 220U, 1.0
     );
 
-    // 11b. Orbital mode looking at the sunlit hemisphere of the cold globe: 0 W/m^2 vs positive W/m^2.
+    // 11b. Orbital mode looking at the sunlit hemisphere of the cold globe: 0 W/m^2 (0 Pa & 1 bar) vs positive.
     engine::world::switchActiveViewMode(worldState, engine::camera::ViewMode::OrbitalGlobe);
     const glm::vec3 orbitalSunlitEye = sunDirectionEarthCentered * 26.0f;
     const glm::mat4 orbitalSunlitViewProjection =
@@ -861,6 +875,7 @@ bool verifySkyDomeAndPhysicalSun126(const render::device::GraphicsDevice& graphi
         glm::lookAt(orbitalSunlitEye, glm::vec3{0.0f, 0.0f, 0.0f}, glm::vec3{0.0f, 1.0f, 0.0f});
 
     worldState.planetConfiguration.astronomyConfiguration.presentSolarConstantWattsPerSquareMeter = 0.0;
+    worldState.currentPlanetState.surfaceAtmosphericPressurePascals = 0.0;
     std::vector<std::uint8_t> orbitalZeroIrradiancePixels;
     const bool orbitalZeroIrradianceOk = renderOffscreenFrame(
         orbitalSunlitViewProjection,
@@ -869,6 +884,16 @@ bool verifySkyDomeAndPhysicalSun126(const render::device::GraphicsDevice& graphi
         "sky_orbital_0wm2.ppm",
         orbitalZeroIrradiancePixels
     );
+    worldState.currentPlanetState.surfaceAtmosphericPressurePascals = 101325.0;
+    std::vector<std::uint8_t> orbitalZeroIrradianceOneBarPixels;
+    const bool orbitalZeroIrradianceOneBarOk = renderOffscreenFrame(
+        orbitalSunlitViewProjection,
+        orbitalSunlitEye,
+        sunDirectionEarthCentered,
+        "sky_orbital_0wm2_1bar.ppm",
+        orbitalZeroIrradianceOneBarPixels
+    );
+    worldState.currentPlanetState.surfaceAtmosphericPressurePascals = 0.0;
     worldState.planetConfiguration.astronomyConfiguration.presentSolarConstantWattsPerSquareMeter = savedPresentSolarConstant;
     std::vector<std::uint8_t> orbitalPositiveIrradiancePixels;
     const bool orbitalPositiveIrradianceOk = renderOffscreenFrame(
@@ -881,16 +906,21 @@ bool verifySkyDomeAndPhysicalSun126(const render::device::GraphicsDevice& graphi
     const RegionLuminanceStatistics orbitalZeroIrradianceStats = measureRegionStatistics(
         orbitalZeroIrradiancePixels.data(), renderWidth, renderHeight, isBlueGreenRedAlpha, 290U, 150U, 350U, 210U, 1.0
     );
+    const RegionLuminanceStatistics orbitalZeroIrradianceOneBarStats = measureRegionStatistics(
+        orbitalZeroIrradianceOneBarPixels.data(), renderWidth, renderHeight, isBlueGreenRedAlpha, 290U, 150U, 350U, 210U, 1.0
+    );
     const RegionLuminanceStatistics orbitalPositiveIrradianceStats = measureRegionStatistics(
         orbitalPositiveIrradiancePixels.data(), renderWidth, renderHeight, isBlueGreenRedAlpha, 290U, 150U, 350U, 210U, 1.0
     );
 
     const bool authoritativeSolarIrradianceCoupled =
-        surfaceZeroIrradianceOk && surfacePositiveIrradianceOk &&
-        orbitalZeroIrradianceOk && orbitalPositiveIrradianceOk &&
+        surfaceZeroIrradianceOk && surfaceZeroIrradianceOneBarOk && surfacePositiveIrradianceOk &&
+        orbitalZeroIrradianceOk && orbitalZeroIrradianceOneBarOk && orbitalPositiveIrradianceOk &&
         (surfaceZeroIrradianceStats.peakLuminance == 0.0) &&
+        (surfaceZeroIrradianceOneBarStats.peakLuminance == 0.0) &&
         (surfacePositiveIrradianceStats.meanLuminance > 40.0) &&
         (orbitalZeroIrradianceStats.peakLuminance == 0.0) &&
+        (orbitalZeroIrradianceOneBarStats.peakLuminance == 0.0) &&
         (orbitalPositiveIrradianceStats.meanLuminance > 30.0);
 
     SDL_ReleaseGPUTransferBuffer(graphicsDevice.deviceHandle(), downloadTransferBuffer);

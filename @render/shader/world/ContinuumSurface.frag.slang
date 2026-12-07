@@ -4,7 +4,7 @@
 // rock micro-normal relief, Schlick (1994) grazing Fresnel sheen, Planck (1901) + Wyman, Sloan &
 // Shirley (2013) CIE 1931 380-780 nm blackbody emission, submerged underside Snell-window & Beer-Lambert
 // fluid attenuation (Pope & Fry 1997), Orbital Lit/Unlit + 2:1 Flat Map, and Troy Sobotka AgX (16.5 EV)
-// tone mapping (923 lines).
+// tone mapping (926 lines).
 #include "simulation/PhaseEquilibriumCommon.slang"
 
 struct WorldFragmentUniforms {
@@ -363,9 +363,10 @@ float3 evaluateUnifiedOrbitalSkyHemisphereRadiance(
     float atmosphericPresence,
     float solarIrradianceScale
 ) {
+    const float solarDrivenAtmosphericPresence = atmosphericPresence * saturate(solarIrradianceScale);
     const float twilightAttenuation = (apparentSunElevationDegrees >= 0.0) ? 1.0 : exp(apparentSunElevationDegrees * 0.34);
     if (twilightAttenuation < 1.0e-5 || solarIrradianceScale <= 1.0e-7) {
-        return kNightAirglowRadiance * (kPi * kSkyHemisphereIrradianceWeight * atmosphericPresence);
+        return kNightAirglowRadiance * (kPi * kSkyHemisphereIrradianceWeight * solarDrivenAtmosphericPresence);
     }
 
     const float lowSunFactor = exp(-max(0.0, apparentSunElevationDegrees) / 9.0);
@@ -407,7 +408,7 @@ float3 evaluateUnifiedOrbitalSkyHemisphereRadiance(
     const float asymmetrySquared = kAerosolPhaseAsymmetry * kAerosolPhaseAsymmetry;
     const float3 multiScatterOpticalDepth =
         rayleighOpticalDepth * 0.65 + mieOpticalDepth * 0.45;
-    const float3 scaledNightAirglowRadiance = kNightAirglowRadiance * atmosphericPresence;
+    const float3 scaledNightAirglowRadiance = kNightAirglowRadiance * solarDrivenAtmosphericPresence;
 
     // Zenith path: viewElevationSine = 1.0, Kasten-Young air mass = 0.999712, cosTheta = max(0, sunY).
     static const float kZenithViewAirMass = 0.99971199;
@@ -537,7 +538,9 @@ float3 evaluateOrbitalGlobeLight(
         clampedSolarScale
     );
     const float rawHemisphereLuminance = dot(rawHemisphereIrradiance, float3(0.2126, 0.7152, 0.0722));
-    const float nightFloorFadeWeight = exp(-rawHemisphereLuminance / 0.08) * atmosphericPresence;
+    // Atmospheric night airglow requires both atmospheric presence and a non-zero solar energy source (#126 P2).
+    const float nightFloorFadeWeight =
+        exp(-rawHemisphereLuminance / 0.08) * (atmosphericPresence * saturate(clampedSolarScale));
     const float3 skyAmbientIrradiance =
         rawHemisphereIrradiance + kNightScotopicVisibilityFloor * nightFloorFadeWeight;
 

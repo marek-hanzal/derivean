@@ -1,7 +1,7 @@
 // Cohesive pressure-gated physical Rayleigh + Mie + Chappuis Ozone + Kasten-Young (1989) air mass +
 // Bennett (1982) refraction directional solar irradiance, 3-lobe hemisphere sky fill, sunlit ground
 // bounce, and calibrated AgX exposure mirrored in ContinuumSurface.frag.slang for orbit-to-surface
-// parity across vacuum (0 Pa) through dense atmospheres (Bruneton & Neyret 2008) (488 lines).
+// parity across vacuum (0 Pa) through dense atmospheres (Bruneton & Neyret 2008) (494 lines).
 #include "world/fn/EvaluateSkyLight.hpp"
 
 #include "world/fn/AtmosphericOpticalDepth.hpp"
@@ -135,6 +135,7 @@ PreparedSolarAtmosphereColumn prepareSolarAtmosphereColumn(
     PreparedSolarAtmosphereColumn column{};
     column.atmosphericPresence = atmosphericPresence;
     const double clampedSolarScale = std::max(0.0, solarIrradianceScale);
+    const double solarAirglowPresence = atmosphericPresence * std::clamp(clampedSolarScale, 0.0, 1.0);
     const double sunElevationRadians = std::asin(std::clamp(sunElevationSine, -1.0, 1.0));
     column.sunElevationDegrees = sunElevationRadians * 180.0 / kPi;
     column.solarAirMass = evaluateKastenYoungOpticalAirMass(std::max(-0.012, sunElevationRadians));
@@ -145,7 +146,8 @@ PreparedSolarAtmosphereColumn prepareSolarAtmosphereColumn(
             atmosphericOpticalDepthScale;
         column.ozoneOpticalDepth[channelIndex] =
             ozoneChappuisOpticalDepthAtOneBar[channelIndex] * atmosphericOpticalDepthScale;
-        column.scaledNightAirglow[channelIndex] = kNightAirglowRadiance[channelIndex] * atmosphericPresence;
+        // Atmospheric airglow (UV photodissociation / chemiluminescence) requires a non-zero solar energy source (#126 P2).
+        column.scaledNightAirglow[channelIndex] = kNightAirglowRadiance[channelIndex] * solarAirglowPresence;
     }
 
     const double twilightAttenuation =
@@ -423,8 +425,12 @@ SkyLightingState evaluateSkyLighting(
         0.2126f * rawHemisphereIrradiance.r +
         0.7152f * rawHemisphereIrradiance.g +
         0.0722f * rawHemisphereIrradiance.b;
+    // Couple night atmospheric airglow / scotopic fill strictly to both atmospheric presence AND
+    // authoritative solar energy so a 0 W/m^2 world remains completely dark even at 1 bar (#126 P2).
+    const double solarDrivenAtmosphericPresence =
+        atmosphericPresence * std::clamp(clampedSolarIrradianceScale, 0.0, 1.0);
     const float atmosphericNightFloorWeight =
-        std::exp(-rawHemisphereLuminance / 0.08f) * static_cast<float>(atmosphericPresence);
+        std::exp(-rawHemisphereLuminance / 0.08f) * static_cast<float>(solarDrivenAtmosphericPresence);
     const glm::vec3 skyAmbientIrradiance{
         rawHemisphereIrradiance.r + static_cast<float>(kNightScotopicVisibilityFloor[0]) * atmosphericNightFloorWeight,
         rawHemisphereIrradiance.g + static_cast<float>(kNightScotopicVisibilityFloor[1]) * atmosphericNightFloorWeight,
