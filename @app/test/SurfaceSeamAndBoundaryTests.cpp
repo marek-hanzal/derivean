@@ -1,4 +1,4 @@
-// Cohesive GPU contract tests for #88 (top-down & side-on seam clipping), #89 (SilicateMagma identity), #90 (Domain 3 boundary), #107 (watertight 1:1 Delaunay horizon, sky fallback, bounded shift history, exact spatial travel & Path B ledger recovery), #108 (Distant Horizons smooth LOD, fast-flight seams, D3/horizon ortho D32_FLOAT continuity & continuous flight to space), and #131 (shallow depth lake-at-rest, Zalesak donor-sum positivity-preserving flux-limited runoff, and elevated-bed elevation-shift invariance) (5679 lines).
+// Cohesive GPU contract tests for #88 (top-down & side-on seam clipping), #89 (SilicateMagma identity), #90 (Domain 3 boundary), #107 (watertight 1:1 Delaunay horizon, sky fallback, bounded shift history, exact spatial travel & Path B ledger recovery), #108 (Distant Horizons smooth LOD, fast-flight seams, D3/horizon ortho D32_FLOAT continuity & continuous flight to space), and #131 (shallow depth lake-at-rest, Zalesak donor-sum positivity-preserving flux-limited runoff, and elevated-bed elevation-shift invariance) (5726 lines).
 #include "GpuContractTestHelpers.hpp"
 #include "GpuContractTests.hpp"
 
@@ -33,6 +33,7 @@
 #include <cstdio>
 #include <cstring>
 #include <glm/gtc/matrix_transform.hpp>
+#include <initializer_list>
 #include <vector>
 
 namespace derivean::application::test {
@@ -3748,6 +3749,35 @@ bool verifyPathBDepartureLedgerUploadFailureRecovery107(const render::device::Gr
     return true;
 }
 
+bool uploadAdvectionTestMaterialTable(
+    const render::device::GraphicsDevice& graphicsDevice,
+    const simulation::planet::PlanetConfiguration& configuration,
+    const render::simulation::GpuSimulationEngine& simulationEngine,
+    std::initializer_list<simulation::material::MaterialIdentifier> inviscidMaterials
+) {
+    auto materialTable = engine::gpu::buildGpuMaterialParametersTable(configuration);
+    for (const auto identifier : inviscidMaterials) {
+        const auto thermodynamicMaterial = simulation::material::resolveThermodynamicMaterialIdentifier(identifier);
+        auto& material = materialTable[simulation::material::computeGpuMaterialTableIndex(thermodynamicMaterial)];
+        // The inverse density here scales dynamic viscosity in the local resistance update.
+        // Keep the density, heat capacity, and phase map of the advected column.
+        material.inverseReferenceDensity = 0.0f;
+        material.basalDragCoefficient = 0.0f;
+    }
+    const auto byteCount = static_cast<std::uint32_t>(materialTable.size() * sizeof(materialTable.front()));
+    const SDL_GPUTransferBufferCreateInfo uploadDescription{SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD, byteCount, 0U};
+    SDL_GPUDevice* gpuDevice = graphicsDevice.deviceHandle();
+    SDL_GPUTransferBuffer* uploadBuffer = SDL_CreateGPUTransferBuffer(gpuDevice, &uploadDescription);
+    if (uploadBuffer == nullptr) {
+        return false;
+    }
+    const bool uploaded = render::simulation::uploadBufferBlocking(
+        gpuDevice, simulationEngine.materialTableBuffer(), uploadBuffer, materialTable.data(), byteCount
+    );
+    SDL_ReleaseGPUTransferBuffer(gpuDevice, uploadBuffer);
+    return uploaded;
+}
+
 // Verifies #131: live GPU surface continuum step preserves exact lake-at-rest over raised shallow bathymetry
 // (32x32 D0 cells at 0.30 m, 0.05 m sub-shoal, and dry island) without post-step depth-floor mass injection,
 // and conserves volume, enthalpy, and phase during shallow runoff, dry-bed wetting, mushy flow, and high-CFL limiting.
@@ -4351,7 +4381,12 @@ bool verifyShallowDepthConservationAndRunoff131(const render::device::GraphicsDe
         unusedTemperatureError, unusedSolidError, initialWaterFinite
     );
 
-    if (!simulationEngine.uploadSurfaceStatesBlocking(runoffStates)) {
+    // The runoff checks isolate advection of the original temperature and phase through a dry front.
+    simulationWorld.planetConfiguration.turbulentBasalDragCoefficient = 0.0;
+    if (!uploadAdvectionTestMaterialTable(
+            graphicsDevice, simulationWorld.planetConfiguration, simulationEngine, {primaryMaterial, waterMaterial}
+        ) ||
+        !simulationEngine.uploadSurfaceStatesBlocking(runoffStates)) {
         simulationEngine.shutdown();
         return false;
     }
@@ -4521,6 +4556,8 @@ bool verifyShallowDepthConservationAndRunoff131(const render::device::GraphicsDe
 // maintains bit-exact parity between SurfaceContinuumStep (single-substep) and SurfaceContinuumStepDual (fused).
 bool verifyDonorSumPositivityLimiterCourant131(const render::device::GraphicsDevice& graphicsDevice) {
     engine::world::SimulationWorldState simulationWorld = engine::world::createInitialSimulationWorld(42ULL);
+    const double originalTurbulentDrag = simulationWorld.planetConfiguration.turbulentBasalDragCoefficient;
+    simulationWorld.planetConfiguration.turbulentBasalDragCoefficient = 0.0;
     simulationWorld.planetConfiguration.enableRadiativeCoolingToSpace = false;
     simulationWorld.planetConfiguration.astronomyConfiguration.enableCoriolisForce = false;
     simulationWorld.planetConfiguration.astronomyConfiguration.enableSolarInsolation = false;
@@ -4532,7 +4569,10 @@ bool verifyDonorSumPositivityLimiterCourant131(const render::device::GraphicsDev
     simulationWorld.currentPlanetState = simulationWorld.initialPlanetState;
 
     render::simulation::GpuSimulationEngine simulationEngine;
-    if (!simulationEngine.initialize(graphicsDevice, simulationWorld)) {
+    if (!simulationEngine.initialize(graphicsDevice, simulationWorld) ||
+        !uploadAdvectionTestMaterialTable(
+            graphicsDevice, simulationWorld.planetConfiguration, simulationEngine, {simulation::material::MaterialIdentifier::Water}
+        )) {
         return false;
     }
 
@@ -4929,7 +4969,10 @@ bool verifyDonorSumPositivityLimiterCourant131(const render::device::GraphicsDev
         return true;
     };
 
+    // Restore physical resistance for bit-exact parity, including the thermal contribution.
+    simulationWorld.planetConfiguration.turbulentBasalDragCoefficient = originalTurbulentDrag;
     const bool dualParityPassed =
+        uploadAdvectionTestMaterialTable(graphicsDevice, simulationWorld.planetConfiguration, simulationEngine, {}) &&
         verifySingleVsDualBitExact(0.29, "unclipped") &&
         verifySingleVsDualBitExact(1.25, "limited");
     simulationEngine.shutdown();
@@ -4958,6 +5001,7 @@ bool verifyDonorSumPositivityLimiterCourant131(const render::device::GraphicsDev
 // preserves single-substep vs fused dual-substep bit-exact parity on elevated beds.
 bool verifyElevatedBedElevationShiftInvariance131(const render::device::GraphicsDevice& graphicsDevice) {
     engine::world::SimulationWorldState simulationWorld = engine::world::createInitialSimulationWorld(42ULL);
+    simulationWorld.planetConfiguration.turbulentBasalDragCoefficient = 0.0;
     simulationWorld.planetConfiguration.enableRadiativeCoolingToSpace = false;
     simulationWorld.planetConfiguration.astronomyConfiguration.enableCoriolisForce = false;
     simulationWorld.planetConfiguration.astronomyConfiguration.enableSolarInsolation = false;
@@ -4969,7 +5013,10 @@ bool verifyElevatedBedElevationShiftInvariance131(const render::device::Graphics
     simulationWorld.currentPlanetState = simulationWorld.initialPlanetState;
 
     render::simulation::GpuSimulationEngine simulationEngine;
-    if (!simulationEngine.initialize(graphicsDevice, simulationWorld)) {
+    if (!simulationEngine.initialize(graphicsDevice, simulationWorld) ||
+        !uploadAdvectionTestMaterialTable(
+            graphicsDevice, simulationWorld.planetConfiguration, simulationEngine, {simulation::material::MaterialIdentifier::Water}
+        )) {
         return false;
     }
 

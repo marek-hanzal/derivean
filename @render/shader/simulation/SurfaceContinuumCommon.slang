@@ -1,7 +1,7 @@
 // Cohesive Audusse et al. (2004) elevation-shift-invariant hydrostatic reconstruction, LeVeque (2002) Rusanov flux,
 // Zalesak (1979) donor total-outflow-sum positivity limiter with exact workgroup CFL fast-path bound (#131), shared
 // tile halo indexers, Coriolis rotation, Savage-Hutter (1989) Coulomb friction, and 48-bit enthalpy cell update
-// shared by single and dual-substep shaders (500 lines, #130, #131, #226).
+// shared by single and dual-substep shaders (527 lines, #130, #131, #175, #226).
 #include "simulation/ContinuumViscosity.slang"
 
 struct SurfaceCellState {
@@ -404,23 +404,25 @@ SurfaceCellState advanceSurfaceCellSubstep(
     float updatedSolidFraction = centerState.enthalpyAndRates.w;
     uint updatedMaterialIndex = currentMaterialIndex;
     bool isRheologicallyLocked = (updatedSolidFraction >= kRheologicalLockupSolidFraction);
+    float specificEnthalpyBeforeResistance = 0.0;
+    float maximumSpecificEnthalpy = 0.0;
     if (updatedDepth > kDryDepthThresholdMeters) {
         const float rawSpecificEnthalpy = (conservedEnthalpyHigh + conservedEnthalpyLow) / updatedDepth;
         const float minimumSpecificEnthalpy = computeMinimumSpecificEnthalpyEquivalentKelvin(material);
-        const float maximumSpecificEnthalpy = computeMaximumSpecificEnthalpyEquivalentKelvin(material);
-        const float clampedSpecificEnthalpy = clamp(
+        maximumSpecificEnthalpy = computeMaximumSpecificEnthalpyEquivalentKelvin(material);
+        specificEnthalpyBeforeResistance = clamp(
             rawSpecificEnthalpy,
             minimumSpecificEnthalpy,
             maximumSpecificEnthalpy
         );
-        if (clampedSpecificEnthalpy != rawSpecificEnthalpy) {
-            conservedEnthalpyHigh = updatedDepth * clampedSpecificEnthalpy;
+        if (specificEnthalpyBeforeResistance != rawSpecificEnthalpy) {
+            conservedEnthalpyHigh = updatedDepth * specificEnthalpyBeforeResistance;
             conservedEnthalpyLow = 0.0;
         }
 
         // Mandatory Equilibration pass: derive true temperature, solidFraction, and material phase from conserved enthalpy.
         equilibratePhaseFromEnthalpy(
-            clampedSpecificEnthalpy,
+            specificEnthalpyBeforeResistance,
             material,
             thermodynamicMaterialIndex,
             updatedTemperature,
@@ -438,8 +440,6 @@ SurfaceCellState advanceSurfaceCellSubstep(
         conservedEnthalpyHigh = 0.0;
         conservedEnthalpyLow = 0.0;
     }
-    const float temperatureRate = (updatedTemperature - centerState.depthMomentumTemperature.w) / max(stepSeconds, 1.0e-5);
-
     float updatedMomentumEast = 0.0;
     float updatedMomentumNorth = 0.0;
     if (!isRheologicallyLocked && updatedDepth > kDryDepthThresholdMeters) {
@@ -467,6 +467,7 @@ SurfaceCellState advanceSurfaceCellSubstep(
         const float turbulentDrag = dragCoefficient * flowSpeed * inverseDragDepth;
         const float dampingScale = 1.0 / (1.0 + stepSeconds * (molecularDrag + turbulentDrag));
 
+        const float2 momentumBeforeResistance = float2(updatedMomentumEast, updatedMomentumNorth);
         updatedMomentumEast *= dampingScale;
         updatedMomentumNorth *= dampingScale;
 
@@ -479,8 +480,34 @@ SurfaceCellState advanceSurfaceCellSubstep(
             updatedMomentumEast *= granularScale;
             updatedMomentumNorth *= granularScale;
         }
+
+        // Cantwell (2022), Chapters 6–7: work dissipated by local resistance heats the column.
+        // The difference of squares uses the momenta before and after damping, excluding Coriolis rotation.
+        const float2 momentumAfterResistance = float2(updatedMomentumEast, updatedMomentumNorth);
+        const float dissipatedDepthEnthalpy = dot(
+            momentumBeforeResistance - momentumAfterResistance,
+            momentumBeforeResistance + momentumAfterResistance
+        ) / (2.0 * updatedDepth * material.heatCapacityAndConductivity.x);
+        if (dissipatedDepthEnthalpy > 0.0) {
+            const float availableDepthEnthalpy = -computeDoubleSingleProductResidual(
+                conservedEnthalpyHigh, conservedEnthalpyLow, updatedDepth, maximumSpecificEnthalpy
+            );
+            addDoubleSingleFastMathSafe(
+                conservedEnthalpyHigh, conservedEnthalpyLow, min(dissipatedDepthEnthalpy, max(0.0, availableDepthEnthalpy))
+            );
+            const float heatedSpecificEnthalpy = min(
+                maximumSpecificEnthalpy, (conservedEnthalpyHigh + conservedEnthalpyLow) / updatedDepth
+            );
+            if (heatedSpecificEnthalpy != specificEnthalpyBeforeResistance) {
+                equilibratePhaseFromEnthalpy(
+                    heatedSpecificEnthalpy, material, thermodynamicMaterialIndex, updatedTemperature,
+                    updatedSolidFraction, updatedMaterialIndex, isRheologicallyLocked
+                );
+            }
+        }
     }
 
+    const float temperatureRate = (updatedTemperature - centerState.depthMomentumTemperature.w) / max(stepSeconds, 1.0e-5);
     SurfaceCellState outputState;
     outputState.depthMomentumTemperature = float4(updatedDepth, updatedMomentumEast, updatedMomentumNorth, updatedTemperature);
     outputState.enthalpyAndRates = float4(conservedEnthalpyHigh, depthRate, temperatureRate, updatedSolidFraction);
