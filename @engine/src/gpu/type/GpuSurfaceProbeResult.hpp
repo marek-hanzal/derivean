@@ -67,7 +67,8 @@ struct GpuSurfaceProbeResult {
     float footSurfaceRateMetersPerSecond = 0.0f;
     float footTemperatureKelvin = 2250.0f;
     float footCenterSurfaceHeightMeters = 0.0f;
-    float footDynamicsReservedPadding = 0.0f;
+    // Effective viscosity of the crosshair hit's thermodynamic material [Pa*s].
+    float hitViscosityPascalSeconds = 0.0f;
 
     // 32x32 local D0 solid-obstacle curved surface height patch (+/- 2.0 m at 0.125 m spacing, row-major [north*32 + east]).
     std::array<float, kGpuSurfaceProbePatchCellCount> localSolidHeightPatch{};
@@ -97,6 +98,7 @@ struct GpuSurfaceProbeResult {
     float domain3RemainderNorthMeters = 0.0f;
 };
 
+static_assert(offsetof(GpuSurfaceProbeResult, hitViscosityPascalSeconds) == kGpuSurfaceProbeHeaderByteSize - sizeof(float));
 static_assert(offsetof(GpuSurfaceProbeResult, localSolidHeightPatch) == kGpuSurfaceProbeHeaderByteSize);
 static_assert(offsetof(GpuSurfaceProbeResult, coarseSolidHeightPatch) ==
               kGpuSurfaceProbeHeaderByteSize + kGpuSurfaceProbePatchCellCount * sizeof(float));
