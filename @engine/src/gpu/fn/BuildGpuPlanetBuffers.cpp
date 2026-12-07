@@ -1,4 +1,4 @@
-// Cohesive GPU SCVT planet buffer builders: edge geometry, topology, 112-byte cell state, 16-byte mantle layer state, and globe vertices (256 lines).
+// Cohesive GPU SCVT planet buffer builders: edge geometry, topology, 112-byte cell state, 48-byte Slice 4.2b/4.3 mantle/crust layer state, and globe vertices (288 lines).
 #include "gpu/fn/BuildGpuInitialBuffers.hpp"
 
 #include "material/fn/MaterialCatalog.hpp"
@@ -197,11 +197,43 @@ std::vector<GpuPlanetMantleLayerState> buildGpuPlanetInitialMantleLayerStates(
                 : 0.0;
         const float broadDeltaHigh = static_cast<float>(broadDeltaDouble);
         const float broadDeltaLow = static_cast<float>(broadDeltaDouble - static_cast<double>(broadDeltaHigh));
+        const float chemCrust = (cellIndex < planetState.chemicalCrustThicknessMeters.size())
+            ? static_cast<float>(planetState.chemicalCrustThicknessMeters[cellIndex])
+            : 0.0f;
+        const float felsicFrac = (cellIndex < planetState.crustFelsicFraction.size())
+            ? static_cast<float>(planetState.crustFelsicFraction[cellIndex])
+            : 0.0f;
+        const float crustAge = (cellIndex < planetState.crustAgeSeconds.size())
+            ? static_cast<float>(planetState.crustAgeSeconds[cellIndex])
+            : 0.0f;
+        const float lithThickness = (cellIndex < planetState.lithosphereThicknessMeters.size())
+            ? static_cast<float>(planetState.lithosphereThicknessMeters[cellIndex])
+            : 0.0f;
+        const float crustDensity = (cellIndex < planetState.crustBulkDensityKilogramsPerCubicMeter.size())
+            ? static_cast<float>(planetState.crustBulkDensityKilogramsPerCubicMeter[cellIndex])
+            : 3300.0f;
+        const float asthLog10Vis = (cellIndex < planetState.asthenosphereLog10ViscosityPascalSeconds.size())
+            ? static_cast<float>(planetState.asthenosphereLog10ViscosityPascalSeconds[cellIndex])
+            : 22.29f;
+        const float dynTopo = (cellIndex < planetState.dynamicTopographyMeters.size())
+            ? static_cast<float>(planetState.dynamicTopographyMeters[cellIndex])
+            : 0.0f;
+        const float isostaticOffsetM = (cellIndex < planetState.isostaticElevationMeters.size())
+            ? static_cast<float>(planetState.isostaticElevationMeters[cellIndex])
+            : 0.0f;
         layerStates[cellIndex] = GpuPlanetMantleLayerState{
             lowerDeltaHigh,
             lowerDeltaLow,
             broadDeltaHigh,
             broadDeltaLow,
+            chemCrust,
+            felsicFrac,
+            crustAge,
+            lithThickness,
+            crustDensity,
+            asthLog10Vis,
+            dynTopo,
+            isostaticOffsetM,
         };
     }
     return layerStates;

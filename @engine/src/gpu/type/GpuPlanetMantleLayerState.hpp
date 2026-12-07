@@ -2,17 +2,28 @@
 
 namespace derivean::engine::gpu {
 
-// 16-byte (1 x float4) per-cell GPU storage for Slice 4.2b 2-layer Rayleigh-Benard mantle convection:
-// carries 48-bit double-single deep lower-mantle delta T_l and 48-bit double-single Stokes
-// lateral-inhibition field delta T_broad (preventing FP32 60 Hz underflow, #106 review P2)
-// alongside the 112-byte GpuPlanetCellState.
+// 48-byte (3 x float4) per-cell GPU storage for Slice 4.2b 2-layer Rayleigh-Benard mantle convection
+// and Slice 4.3 3-layer Crust / Lithosphere / Asthenosphere separation, differentiation, and isostasy (#95, #106).
 struct GpuPlanetMantleLayerState {
+    // float4 #0: 48-bit double-single deep lower-mantle delta T_l and Stokes lateral-inhibition field delta T_broad.
     float lowerMantleDeltaHigh = 0.0f;
     float lowerMantleDeltaLow = 0.0f;
     float broadUpperMantleDeltaHigh = 0.0f;
     float broadUpperMantleDeltaLow = 0.0f;
+
+    // float4 #1: Slice 4.3 chemical crust thickness [m], felsicFraction [0..1], crustAge [s], mechanical lithosphere [m].
+    float chemicalCrustThicknessMeters = 0.0f;
+    float crustFelsicFraction = 0.0f;
+    float crustAgeSeconds = 0.0f;
+    float lithosphereThicknessMeters = 0.0f;
+
+    // float4 #2: Slice 4.3 derived bulk density [kg/m^3], asthenosphere log10(viscosity [Pa*s]), dynamic & isostatic relief [m].
+    float crustBulkDensityKilogramsPerCubicMeter = 3300.0f;
+    float asthenosphereLog10ViscosityPascalSeconds = 22.29f;
+    float dynamicTopographyMeters = 0.0f;
+    float isostaticBedrockOffsetMeters = 0.0f;
 };
 
-static_assert(sizeof(GpuPlanetMantleLayerState) == 16U, "GpuPlanetMantleLayerState must stay 16-byte aligned");
+static_assert(sizeof(GpuPlanetMantleLayerState) == 48U, "GpuPlanetMantleLayerState must be 3 x float4 (48 bytes)");
 
 } // namespace derivean::engine::gpu

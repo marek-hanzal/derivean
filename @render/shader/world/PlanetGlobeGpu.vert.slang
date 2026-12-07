@@ -219,8 +219,9 @@ VertexOutput vsMain(uint vertexIdentifier : SV_VertexID) {
     const float temperatureKelvin = cellState.thermalAndRates.y;
 
     const bool isLandedCell = (cellIndex == uint(uniforms.globeParameters.w + 0.5));
+    const float scaledRelief = clamp(elevationOffset * uniforms.globeParameters.z, -0.55, 0.75);
     const float renderRadius =
-        uniforms.globeParameters.x + elevationOffset * uniforms.globeParameters.z + (isLandedCell ? 0.05 : 0.0);
+        uniforms.globeParameters.x + scaledRelief + (isLandedCell ? 0.05 : 0.0);
 
     VertexOutput output;
     output.clipPosition = mul(uniforms.viewProjectionMatrix, float4(sourceVertex.directionAndCoordinateU.xyz * renderRadius, 1.0));

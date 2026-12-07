@@ -1,6 +1,7 @@
-// Cohesive deterministic SCVT planet initializer: seeded waves, surface temperatures, emergent 2-layer post-Theia mantle fluctuations & CG Helmholtz equilibrium, and initial crust (471 lines).
+// Cohesive deterministic SCVT planet initializer: seeded waves, surface temperatures, emergent 2-layer post-Theia mantle fluctuations & CG Helmholtz equilibrium, initial crust & Slice 4.3 3-layer baseline (502 lines).
 #include "planet/fn/InitializePlanetState.hpp"
 
+#include "interior/fn/CrustalDifferentiationAndIsostasy.hpp"
 #include "interior/fn/InteriorThermalEngine.hpp"
 #include "material/fn/MaterialCatalog.hpp"
 #include "material/fn/PhaseEquilibrium.hpp"
@@ -220,6 +221,17 @@ PlanetState initializePlanetState(
     state.basalGeothermalFluxWattsPerSquareMeter.resize(totalCellCount, 0.0);
     state.cumulativeRadiogenicMantleDeltaKelvin.resize(totalCellCount, 0.0);
     state.cumulativeGeothermalDepthTemperature.resize(totalCellCount, 0.0);
+    state.chemicalCrustThicknessMeters.resize(totalCellCount, 0.0);
+    state.crustFelsicFraction.resize(totalCellCount, 0.0);
+    state.crustAgeSeconds.resize(totalCellCount, 0.0);
+    state.lithosphereThicknessMeters.resize(totalCellCount, 0.0);
+    state.crustBulkDensityKilogramsPerCubicMeter.resize(
+        totalCellCount,
+        configuration.interiorConfiguration.mantleReferenceAsthenosphereDensityKilogramsPerCubicMeter
+    );
+    state.asthenosphereLog10ViscosityPascalSeconds.resize(totalCellCount, 22.29);
+    state.dynamicTopographyMeters.resize(totalCellCount, 0.0);
+    state.isostaticElevationMeters.resize(totalCellCount, 0.0);
 
     state.scratchVelocityX.resize(totalCellCount, 0.0);
     state.scratchVelocityY.resize(totalCellCount, 0.0);
@@ -435,6 +447,25 @@ PlanetState initializePlanetState(
         state.broadUpperMantleDeltaKelvin[cellIndex] = broadUpperMantleInitialDeltas[cellIndex];
         state.crustThicknessMeters[cellIndex] = initialCrustMeters;
         state.basalGeothermalFluxWattsPerSquareMeter[cellIndex] = initialGeothermalFlux;
+        state.lithosphereThicknessMeters[cellIndex] = interior::computeMechanicalLithosphereThicknessMeters(
+            interiorConfig,
+            initialCrustMeters,
+            0.0,
+            equilibrium.temperatureKelvin,
+            cellMantleTemperatureKelvin
+        );
+        state.crustBulkDensityKilogramsPerCubicMeter[cellIndex] =
+            interior::computeCrustBulkDensityKilogramsPerCubicMeter(interiorConfig, 0.0);
+        state.asthenosphereLog10ViscosityPascalSeconds[cellIndex] =
+            interior::computeAsthenosphereLog10ViscosityPascalSeconds(interiorConfig, cellMantleTemperatureKelvin);
+        state.isostaticElevationMeters[cellIndex] = interior::computeIsostaticElevationMeters(
+            interiorConfig,
+            0.0,
+            0.0,
+            state.lithosphereThicknessMeters[cellIndex],
+            equilibrium.temperatureKelvin,
+            cellMantleTemperatureKelvin
+        );
         initialGeothermalPowerWatts += cellArea * initialGeothermalFlux;
 
         totalVolumeCubicMeters += cellArea * depthMeters;

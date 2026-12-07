@@ -40,6 +40,15 @@ struct RadiativeJumpUniforms {
     glm::vec4 interiorInverseHeatCapacitySplit{0.0f, 0.0f, 0.0f, 0.0f};
     // x = criticalRayleighNumber (657.51), y = viscosityTempScaleK (52.7), z = anomalyScaleK (20), w = inhibitionGain (4.5)
     glm::vec4 interiorRayleighPhysicsParameters{657.51136f, 52.7f, 20.0f, 4.5f};
+    // Slice 4.3 (#95) differentiation & Airy isostasy parameters:
+    // x = rhoMantleAsthenosphere, y = rhoMaficBasalt, z = rhoFelsicGranite, w = log10(etaRef)
+    glm::vec4 interiorDifferentiationDensityParameters{3300.0f, 2950.0f, 2680.0f, 22.29f};
+    // x = primaryExtractFrac, y = plumeVolcRateAt100K, z = maxChemCrustMeters, w = reworkThresholdMeters
+    glm::vec4 interiorDifferentiationRateParameters{0.35f, 4.0e-7f, 35000.0f, 1500.0f};
+    // x = reworkTempThresholdK, y = reworkTimescaleSeconds, z = plumeDynamicSwellDepthMeters, w = thermalExpansivityAlpha
+    glm::vec4 interiorIsostasyParameters{1880.0f, 6.31152e10f, 120000.0f, 3.0e-5f};
+    // x = lithosphericIsothermK, y = maxIsostaticReliefMeters, z = basaltMaterialSlot, w = graniteMaterialSlot
+    glm::vec4 interiorIsostasyBoundsParameters{1473.15f, 9000.0f, 0.0f, 0.0f};
 };
 
 } // namespace derivean::render::simulation

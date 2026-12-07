@@ -205,6 +205,7 @@ void testWellBalancedRestState() {
     configuration.targetCellSpacingKilometers = 880.0;
     configuration.initialWaveAmplitudeMeters = 0.0;
     configuration.initialTemperatureAnomalyKelvin = 0.0;
+    configuration.interiorConfiguration.enableInteriorGeothermalHeat = false; // Pure static-bedrock Audusse C-property
 
     const sphere::VoronoiSphereGrid grid = sphere::buildVoronoiSphereGrid(
         configuration.targetCellSpacingKilometers,

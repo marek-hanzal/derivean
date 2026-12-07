@@ -1,4 +1,4 @@
-// Cohesive SCVT planet continuum update: advection, solar/radiative balance, 2-layer Rayleigh-Benard mantle convection, equilibration & rheology (462 lines).
+// Cohesive SCVT planet continuum update: advection, solar/radiative balance, 2-layer Rayleigh-Benard mantle convection, Slice 4.3 differentiation/isostasy, equilibration & rheology (497 lines).
 #include "simulation/InteriorThermalCommon.slang"
 #include "simulation/SolarInsolationCommon.slang"
 
@@ -31,7 +31,9 @@ struct PlanetCellState {
 };
 
 struct PlanetMantleLayerState {
-    float4 lowerAndBroadState; // x = lowerMantleDelta high, y = lowerMantleDelta low, z = broadUpperMantleDelta high, w = broadUpperMantleDelta low
+    float4 lowerAndBroadState;            // x = lowerDelta hi, y = low, z = broadDelta hi, w = low
+    float4 crustAndLithosphereState;      // x = chemicalCrustM, y = felsicFrac, z = crustAgeS, w = lithosphereM
+    float4 densityViscosityAndTopography; // x = crustDensity, y = asthLog10Vis, z = dynTopoM, w = isostaticBedrockM
 };
 
 struct PlanetEdgeFlux {
@@ -57,6 +59,10 @@ struct CellUpdateUniforms {
     float4 interiorRayleighBenardParameters;
     float4 interiorInverseHeatCapacitySplit;
     float4 interiorRayleighPhysicsParameters;
+    float4 interiorDifferentiationDensityParameters;
+    float4 interiorDifferentiationRateParameters;
+    float4 interiorIsostasyParameters;
+    float4 interiorIsostasyBoundsParameters;
 };
 
 #ifdef DERIVEAN_DXIL
@@ -417,11 +423,38 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
         }
     }
 
+    float updatedBedrockElevation = currentState.substrateAndMaterial.x;
+    float4 crustAndLithosphereState = currentMantleLayer.crustAndLithosphereState;
+    float4 densityViscosityAndTopography = currentMantleLayer.densityViscosityAndTopography;
+    advanceCrustalDifferentiationAndIsostasyGpu(
+        uniforms.interiorReservoirParameters,
+        uniforms.interiorCrustParameters,
+        uniforms.interiorConvectionParameters,
+        uniforms.interiorTwoLayerParameters,
+        uniforms.interiorRayleighPhysicsParameters,
+        uniforms.interiorDifferentiationDensityParameters,
+        uniforms.interiorDifferentiationRateParameters,
+        uniforms.interiorIsostasyParameters,
+        uniforms.interiorIsostasyBoundsParameters,
+        uniforms.crustSolidusTemperatureKelvin,
+        currentState.interiorThermalState.z,
+        crustThicknessMeters,
+        updatedTemperature,
+        updatedSolidFraction,
+        isRheologicallyLocked,
+        mantleDeltaHigh + mantleDeltaLow,
+        stepSeconds,
+        crustAndLithosphereState,
+        densityViscosityAndTopography,
+        updatedBedrockElevation,
+        updatedMaterialIndex
+    );
+
     PlanetCellState outputState;
     outputState.depthAndMomentum = float4(updatedDepth, updatedMomentum);
     outputState.thermalAndRates = float4(conservedEnthalpyHigh, updatedTemperature, depthRate, temperatureRate);
     outputState.substrateAndMaterial = float4(
-        currentState.substrateAndMaterial.x,
+        updatedBedrockElevation,
         updatedSolidFraction,
         float(updatedMaterialIndex),
         currentState.substrateAndMaterial.w
@@ -458,5 +491,7 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
         broadUpperMantleDeltaHigh,
         broadUpperMantleDeltaLow
     );
+    outputMantleLayer.crustAndLithosphereState = crustAndLithosphereState;
+    outputMantleLayer.densityViscosityAndTopography = densityViscosityAndTopography;
     planetMantleLayerStatesOutput[cellIndex] = outputMantleLayer;
 }

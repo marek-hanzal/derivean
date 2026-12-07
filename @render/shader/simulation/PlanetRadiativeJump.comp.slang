@@ -1,4 +1,4 @@
-// Cohesive ping-pong deep-time planetary radiative + solar + 2-layer Rayleigh-Benard mantle convection + plume heat-pipe shader (394 lines).
+// Cohesive ping-pong deep-time planetary radiative + solar + 2-layer Rayleigh-Benard mantle convection + Slice 4.3 differentiation/isostasy shader (431 lines).
 #include "simulation/InteriorThermalCommon.slang"
 #include "simulation/SolarInsolationCommon.slang"
 
@@ -31,7 +31,9 @@ struct PlanetCellState {
 };
 
 struct PlanetMantleLayerState {
-    float4 lowerAndBroadState; // x = lowerMantleDelta high, y = lowerMantleDelta low, z = broadUpperMantleDelta high, w = broadUpperMantleDelta low
+    float4 lowerAndBroadState;            // x = lowerDelta hi, y = low, z = broadDelta hi, w = low
+    float4 crustAndLithosphereState;      // x = chemicalCrustM, y = felsicFrac, z = crustAgeS, w = lithosphereM
+    float4 densityViscosityAndTopography; // x = crustDensity, y = asthLog10Vis, z = dynTopoM, w = isostaticBedrockM
 };
 
 struct RadiativeJumpUniforms {
@@ -52,6 +54,10 @@ struct RadiativeJumpUniforms {
     float4 interiorRayleighBenardParameters;
     float4 interiorInverseHeatCapacitySplit;
     float4 interiorRayleighPhysicsParameters;
+    float4 interiorDifferentiationDensityParameters;
+    float4 interiorDifferentiationRateParameters;
+    float4 interiorIsostasyParameters;
+    float4 interiorIsostasyBoundsParameters;
 };
 
 #ifdef DERIVEAN_DXIL
@@ -286,7 +292,8 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
             lowerMantleDeltaLow
         );
     }
-    float crustThicknessMeters = cellState.interiorThermalState.z;
+    const float previousConductiveLidMeters = cellState.interiorThermalState.z;
+    float crustThicknessMeters = previousConductiveLidMeters;
     float basalGeothermalFlux = 0.0;
     float cumulativeRadiogenicHigh = cellState.interiorEnergyLedger.x;
     float cumulativeRadiogenicLow = cellState.interiorEnergyLedger.y;
@@ -357,9 +364,37 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
     if (isRheologicallyLocked) {
         cellState.depthAndMomentum.yzw = float3(0.0, 0.0, 0.0);
     }
+    float updatedBedrockElevation = cellState.substrateAndMaterial.x;
+    float4 crustAndLithosphereState = currentMantleLayer.crustAndLithosphereState;
+    float4 densityViscosityAndTopography = currentMantleLayer.densityViscosityAndTopography;
+    advanceCrustalDifferentiationAndIsostasyGpu(
+        uniforms.interiorReservoirParameters,
+        uniforms.interiorCrustParameters,
+        uniforms.interiorConvectionParameters,
+        uniforms.interiorTwoLayerParameters,
+        uniforms.interiorRayleighPhysicsParameters,
+        uniforms.interiorDifferentiationDensityParameters,
+        uniforms.interiorDifferentiationRateParameters,
+        uniforms.interiorIsostasyParameters,
+        uniforms.interiorIsostasyBoundsParameters,
+        uniforms.surfaceInteriorAnchorState.z,
+        previousConductiveLidMeters,
+        crustThicknessMeters,
+        updatedTemperature,
+        updatedSolidFraction,
+        isRheologicallyLocked,
+        mantleDeltaHigh + mantleDeltaLow,
+        uniforms.jumpDeltaSeconds,
+        crustAndLithosphereState,
+        densityViscosityAndTopography,
+        updatedBedrockElevation,
+        updatedMaterialIndex
+    );
+
     cellState.thermalAndRates.x = enthalpyHigh;
     cellState.thermalAndRates.y = updatedTemperature;
     cellState.thermalAndRates.w = instantaneousNetRate;
+    cellState.substrateAndMaterial.x = updatedBedrockElevation;
     cellState.substrateAndMaterial.y = updatedSolidFraction;
     cellState.substrateAndMaterial.z = float(updatedMaterialIndex);
     cellState.radiativeBudget.x = radiatedHigh;
@@ -390,5 +425,7 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
         broadUpperMantleDeltaHigh,
         broadUpperMantleDeltaLow
     );
+    outputMantleLayer.crustAndLithosphereState = crustAndLithosphereState;
+    outputMantleLayer.densityViscosityAndTopography = densityViscosityAndTopography;
     planetMantleLayerStatesOutput[cellIndex] = outputMantleLayer;
 }

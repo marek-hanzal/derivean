@@ -12,6 +12,10 @@ struct PlanetContinuousSample {
     double flowSpeedMetersPerSecond = 0.0;
     double mantleTemperatureDeltaKelvin = 0.0;
     double crustThicknessMeters = 0.0;
+    double chemicalCrustThicknessMeters = 0.0;
+    double crustFelsicFraction = 0.0;
+    double lithosphereThicknessMeters = 0.0;
+    double crustAgeSeconds = 0.0;
 };
 
 } // namespace derivean::simulation::planet

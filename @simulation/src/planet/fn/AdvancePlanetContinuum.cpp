@@ -1,7 +1,8 @@
-// Cohesive material-agnostic conservative SCVT continuum solver with phase-aware hydrostatic reconstruction & 2-layer interior heat coupling (600 lines).
+// Cohesive material-agnostic conservative SCVT continuum solver with phase-aware hydrostatic reconstruction, 2-layer interior heat & Slice 4.3 isostasy coupling (640 lines).
 #include "planet/fn/AdvancePlanetContinuum.hpp"
 
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
+#include "interior/fn/CrustalDifferentiationAndIsostasy.hpp"
 #include "interior/fn/InteriorThermalEngine.hpp"
 #include "material/fn/MaterialCatalog.hpp"
 #include "material/fn/PhaseEquilibrium.hpp"
@@ -375,6 +376,7 @@ void executeSingleContinuumSubstep(
 
         // Slice 4.1 + 4.2b: 2-layer emergent Rayleigh-Benard mantle convection, 4-isotope radiogenic heating,
         // conductive/heat-pipe geothermal flux, and Stefan crustal growth before mandatory final phase equilibration.
+        const double previousConductiveLidMeters = state.crustThicknessMeters[cellIndex];
         if (applyInteriorGeothermal) {
             double upperMantleDeltaKelvin =
                 state.mantleTemperatureDeltaKelvin[cellIndex] +
@@ -459,6 +461,44 @@ void executeSingleContinuumSubstep(
         state.temperatureKelvin[cellIndex] = equilibrium.temperatureKelvin;
         state.solidFraction[cellIndex] = equilibrium.solidFraction;
         state.cellMaterialIdentifiers[cellIndex] = equilibrium.effectiveMaterialIdentifier;
+
+        // Slice 4.3 (#95): 3-layer Crust / Lithosphere / Asthenosphere separation, emergent differentiation,
+        // crust age, and Airy + thermal isostatic topography (preserves exact fluid mass & enthalpy).
+        if (cellIndex < state.chemicalCrustThicknessMeters.size()) {
+            const double upperMantleTempKelvin = std::max(
+                interiorConfig.initialMantlePotentialTemperatureKelvin + state.mantleTemperatureDeltaKelvin[cellIndex],
+                interiorConfig.minimumMantleTemperatureKelvin
+            );
+            const interior::CrustalIsostasyStepResult isostasyStep = interior::advanceCrustalDifferentiationAndIsostasy(
+                interiorConfig,
+                state.primaryFluidMaterial,
+                previousConductiveLidMeters,
+                state.crustThicknessMeters[cellIndex],
+                state.chemicalCrustThicknessMeters[cellIndex],
+                state.crustFelsicFraction[cellIndex],
+                state.crustAgeSeconds[cellIndex],
+                state.isostaticElevationMeters[cellIndex],
+                state.bedrockElevationMeters[cellIndex],
+                equilibrium.temperatureKelvin,
+                equilibrium.solidFraction,
+                upperMantleTempKelvin,
+                substepDeltaSeconds
+            );
+            state.chemicalCrustThicknessMeters[cellIndex] = isostasyStep.updatedChemicalCrustThicknessMeters;
+            state.crustFelsicFraction[cellIndex] = isostasyStep.updatedCrustFelsicFraction;
+            state.crustAgeSeconds[cellIndex] = isostasyStep.updatedCrustAgeSeconds;
+            state.lithosphereThicknessMeters[cellIndex] = isostasyStep.updatedLithosphereThicknessMeters;
+            state.crustBulkDensityKilogramsPerCubicMeter[cellIndex] =
+                isostasyStep.updatedCrustBulkDensityKilogramsPerCubicMeter;
+            state.asthenosphereLog10ViscosityPascalSeconds[cellIndex] =
+                isostasyStep.updatedAsthenosphereLog10ViscosityPascalSeconds;
+            state.dynamicTopographyMeters[cellIndex] = isostasyStep.updatedDynamicTopographyMeters;
+            state.isostaticElevationMeters[cellIndex] = isostasyStep.updatedIsostaticElevationMeters;
+            state.bedrockElevationMeters[cellIndex] = isostasyStep.updatedBedrockElevationMeters;
+            if (equilibrium.isRheologicallyLocked && interiorConfig.enableDifferentiationAndIsostasy) {
+                state.cellMaterialIdentifiers[cellIndex] = isostasyStep.resolvedSolidLithology;
+            }
+        }
 
         if (equilibrium.isRheologicallyLocked) {
             state.momentumComponentX[cellIndex] = 0.0;

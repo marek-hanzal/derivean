@@ -1,4 +1,4 @@
-// Cohesive Metal GPU test runner & benchmark harness with optional --only <suite> filter (330 lines).
+// Cohesive Metal GPU test runner & benchmark harness with optional --only <suite> filter (337 lines).
 #include "GpuContractTests.hpp"
 
 #include "camera/fn/CameraOperations.hpp"
@@ -54,6 +54,8 @@ int main(int argumentCount, char** argumentValues) {
             ok = application::test::verifyReplayAnchorAndPostJumpSync81And87(graphicsDevice);
         } else if (std::strcmp(onlySuite, "player") == 0) {
             ok = application::test::verifyPlayerLocomotionAndCollision110(graphicsDevice);
+        } else if (std::strcmp(onlySuite, "interior") == 0) {
+            ok = application::test::verifyInteriorThermalEngineAndCrustGrowth93(graphicsDevice);
         } else {
             std::fprintf(stderr, "[test-gpu] unknown --only suite: %s\n", onlySuite);
         }

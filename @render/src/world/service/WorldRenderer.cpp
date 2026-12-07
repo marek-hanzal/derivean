@@ -23,7 +23,7 @@ namespace derivean::render::world {
 namespace {
 
 constexpr float kOrbitalGlobeRenderRadius = 10.0f;
-constexpr float kOrbitalGlobeRadialReliefScale = 0.008f;
+constexpr float kOrbitalGlobeRadialReliefScale = 0.00012f;
 constexpr std::uint32_t kMaximumVisibleQuadCapacity = 1500000U;
 constexpr std::uint32_t kSurfaceRenderQuadByteSize = 64U;
 

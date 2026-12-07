@@ -12,14 +12,14 @@ namespace derivean::engine::gpu {
 
 namespace {
 
-// Isotropic 3D ECEF wave modes resolved above D3 Nyquist (dx = 64 m -> lambda >= 170 m,
+// Isotropic 3D ECEF wave modes resolved cleanly above D3 Nyquist (dx = 64 m -> lambda >= 210 m,
 // and horizontal projection on the sphere only lengthens surface wavelength).
-// Total max amplitude = 17.35 m (<< 128 m D3 horizon skirt drop), RMS height ~5.3 m, rolling 2.5-7 deg ridges.
+// Total max amplitude = 68.6 m (<< 128 m D3 horizon skirt drop), RMS height ~20.1 m, rolling 7-20 deg volcanic ridges.
 constexpr std::array<double, kGpuCrustReliefModeCount> kCrustReliefWavelengthsMeters = {
-    2400.0, 1550.0, 1020.0, 680.0, 460.0, 320.0, 230.0, 170.0
+    3600.0, 2200.0, 1400.0, 920.0, 620.0, 430.0, 300.0, 210.0
 };
 constexpr std::array<double, kGpuCrustReliefModeCount> kCrustReliefAmplitudesMeters = {
-    4.8, 3.6, 2.8, 2.1, 1.55, 1.15, 0.80, 0.55
+    18.0, 14.0, 11.0, 8.5, 6.5, 4.8, 3.4, 2.4
 };
 
 } // namespace

@@ -1,4 +1,4 @@
-// Cohesive parallel E-core GPU planet snapshot conservation & deep interior diagnostics reduction (295 lines).
+// Cohesive parallel E-core GPU planet snapshot conservation, deep interior & Slice 4.3 3-layer diagnostics reduction (341 lines).
 #include "simulation/fn/ComputeGpuPlanetDiagnostics.hpp"
 
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
@@ -40,6 +40,13 @@ struct ReductionChunk {
     double maximumTemperatureKelvin = 0.0;
     double maximumFlowSpeedMetersPerSecond = 0.0;
     double maximumWaveSpeedMetersPerSecond = 0.0;
+    double minimumBedrockMeters = std::numeric_limits<double>::max();
+    double maximumBedrockMeters = std::numeric_limits<double>::lowest();
+    double totalChemicalCrustArea = 0.0;
+    double maximumChemicalCrustMeters = 0.0;
+    double totalLithosphereArea = 0.0;
+    double maximumFelsicFraction = 0.0;
+    double totalCrustAgeArea = 0.0;
 };
 
 } // namespace
@@ -142,6 +149,21 @@ derivean::simulation::planet::PlanetDiagnostics computeGpuPlanetDiagnostics(
             local.maximumTemperatureKelvin = std::max(local.maximumTemperatureKelvin, temperature);
             local.maximumFlowSpeedMetersPerSecond = std::max(local.maximumFlowSpeedMetersPerSecond, flowSpeed);
             local.maximumWaveSpeedMetersPerSecond = std::max(local.maximumWaveSpeedMetersPerSecond, waveSpeed);
+            const double cellBedrock = static_cast<double>(state.bedrockElevationMeters);
+            local.minimumBedrockMeters = std::min(local.minimumBedrockMeters, cellBedrock);
+            local.maximumBedrockMeters = std::max(local.maximumBedrockMeters, cellBedrock);
+            if (cellIndex < gpuMantleLayerStates.size()) {
+                const auto& layer = gpuMantleLayerStates[cellIndex];
+                const double chemCrust = static_cast<double>(layer.chemicalCrustThicknessMeters);
+                const double lith = static_cast<double>(layer.lithosphereThicknessMeters);
+                const double felsic = static_cast<double>(layer.crustFelsicFraction);
+                const double age = static_cast<double>(layer.crustAgeSeconds);
+                local.totalChemicalCrustArea += chemCrust * area;
+                local.maximumChemicalCrustMeters = std::max(local.maximumChemicalCrustMeters, chemCrust);
+                local.totalLithosphereArea += lith * area;
+                local.maximumFelsicFraction = std::max(local.maximumFelsicFraction, felsic);
+                local.totalCrustAgeArea += age * area;
+            }
         }
         chunks[chunkIndex] = local;
     };
@@ -188,6 +210,14 @@ derivean::simulation::planet::PlanetDiagnostics computeGpuPlanetDiagnostics(
             std::max(combined.maximumFlowSpeedMetersPerSecond, chunk.maximumFlowSpeedMetersPerSecond);
         combined.maximumWaveSpeedMetersPerSecond =
             std::max(combined.maximumWaveSpeedMetersPerSecond, chunk.maximumWaveSpeedMetersPerSecond);
+        combined.minimumBedrockMeters = std::min(combined.minimumBedrockMeters, chunk.minimumBedrockMeters);
+        combined.maximumBedrockMeters = std::max(combined.maximumBedrockMeters, chunk.maximumBedrockMeters);
+        combined.totalChemicalCrustArea += chunk.totalChemicalCrustArea;
+        combined.maximumChemicalCrustMeters =
+            std::max(combined.maximumChemicalCrustMeters, chunk.maximumChemicalCrustMeters);
+        combined.totalLithosphereArea += chunk.totalLithosphereArea;
+        combined.maximumFelsicFraction = std::max(combined.maximumFelsicFraction, chunk.maximumFelsicFraction);
+        combined.totalCrustAgeArea += chunk.totalCrustAgeArea;
     }
 
     const auto& interiorConfig = planetConfiguration.interiorConfiguration;
@@ -235,6 +265,22 @@ derivean::simulation::planet::PlanetDiagnostics computeGpuPlanetDiagnostics(
     diagnostics.meanBasalGeothermalFluxWattsPerSquareMeter =
         (planetGrid.totalSurfaceAreaSquareMeters > 0.0)
             ? (combined.totalGeothermalPowerWatts / planetGrid.totalSurfaceAreaSquareMeters)
+            : 0.0;
+    diagnostics.minimumBedrockElevationMeters = combined.minimumBedrockMeters;
+    diagnostics.maximumBedrockElevationMeters = combined.maximumBedrockMeters;
+    diagnostics.meanChemicalCrustThicknessMeters =
+        (planetGrid.totalSurfaceAreaSquareMeters > 0.0)
+            ? (combined.totalChemicalCrustArea / planetGrid.totalSurfaceAreaSquareMeters)
+            : 0.0;
+    diagnostics.maximumChemicalCrustThicknessMeters = combined.maximumChemicalCrustMeters;
+    diagnostics.meanLithosphereThicknessMeters =
+        (planetGrid.totalSurfaceAreaSquareMeters > 0.0)
+            ? (combined.totalLithosphereArea / planetGrid.totalSurfaceAreaSquareMeters)
+            : 0.0;
+    diagnostics.maximumCrustFelsicFraction = combined.maximumFelsicFraction;
+    diagnostics.meanCrustAgeSeconds =
+        (planetGrid.totalSurfaceAreaSquareMeters > 0.0)
+            ? (combined.totalCrustAgeArea / planetGrid.totalSurfaceAreaSquareMeters)
             : 0.0;
     diagnostics.totalMechanicalEnergyJoules = combined.totalKineticEnergy + combined.totalPotentialEnergy;
     if (initialTotalMassKilograms > 0.0) {

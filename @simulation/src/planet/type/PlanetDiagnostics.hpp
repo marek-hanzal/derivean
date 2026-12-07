@@ -53,6 +53,15 @@ struct PlanetDiagnostics {
     double meanCrustThicknessMeters = 0.0;
     double maximumCrustThicknessMeters = 0.0;
     double meanBasalGeothermalFluxWattsPerSquareMeter = 0.0;
+
+    // Slice 4.3 (#95): 3-layer crustal differentiation & Airy isostatic topography telemetry.
+    double minimumBedrockElevationMeters = 0.0;
+    double maximumBedrockElevationMeters = 0.0;
+    double meanChemicalCrustThicknessMeters = 0.0;
+    double maximumChemicalCrustThicknessMeters = 0.0;
+    double meanLithosphereThicknessMeters = 0.0;
+    double maximumCrustFelsicFraction = 0.0;
+    double meanCrustAgeSeconds = 0.0;
 };
 
 } // namespace derivean::simulation::planet

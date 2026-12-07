@@ -1,4 +1,4 @@
-// Cohesive GPU planet continuum step, continuous solar/interior jump dispatch, and epoch-stamped readback sync (552 lines).
+// Cohesive GPU planet continuum step, continuous solar/interior/Slice 4.3 jump dispatch, and epoch-stamped readback sync (650 lines).
 #include "simulation/fn/PlanetComputeDispatch.hpp"
 
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
@@ -40,7 +40,11 @@ void packInteriorUniformVectors(
     glm::vec4& outTwoLayerParameters,
     glm::vec4& outRayleighBenardParameters,
     glm::vec4& outInverseHeatCapacitySplit,
-    glm::vec4& outRayleighPhysicsParameters
+    glm::vec4& outRayleighPhysicsParameters,
+    glm::vec4& outDifferentiationDensityParameters,
+    glm::vec4& outDifferentiationRateParameters,
+    glm::vec4& outIsostasyParameters,
+    glm::vec4& outIsostasyBoundsParameters
 ) noexcept {
     const auto& interior = planetConfiguration.interiorConfiguration;
     const double mantleArealHeatCapacity =
@@ -70,7 +74,8 @@ void packInteriorUniformVectors(
         (interior.enableInteriorGeothermalHeat ? 1U : 0U) |
         (interior.enableCrustalGrowth ? 2U : 0U) |
         (interior.enableMantleConvectionAndPlumes ? 4U : 0U) |
-        (twoLayerActive ? 8U : 0U);
+        (twoLayerActive ? 8U : 0U) |
+        (interior.enableDifferentiationAndIsostasy ? 16U : 0U);
 
     outReservoirParameters = glm::vec4{
         static_cast<float>(interior.initialMantlePotentialTemperatureKelvin),
@@ -118,6 +123,51 @@ void packInteriorUniformVectors(
         static_cast<float>(interior.mantleViscosityTemperatureScaleKelvin),
         static_cast<float>(interior.rayleighBenardAnomalyScaleKelvin),
         static_cast<float>(interior.rayleighBenardInhibitionGain),
+    };
+    const double log10RefViscosity =
+        std::log10(std::max(interior.mantleReferenceViscosityPascalSeconds, 1.0e15));
+    const auto baseMat = derivean::simulation::material::extractBaseMaterial(planetConfiguration.primaryFluidMaterial);
+    const bool isSilicateWorld =
+        baseMat == derivean::simulation::material::MaterialIdentifier::Peridotite ||
+        baseMat == derivean::simulation::material::MaterialIdentifier::Basalt ||
+        baseMat == derivean::simulation::material::MaterialIdentifier::Andesite ||
+        baseMat == derivean::simulation::material::MaterialIdentifier::Granite ||
+        baseMat == derivean::simulation::material::MaterialIdentifier::Rhyolite ||
+        baseMat == derivean::simulation::material::MaterialIdentifier::Komatiite ||
+        baseMat == derivean::simulation::material::MaterialIdentifier::SilicateMagma;
+    const float basaltSlot = isSilicateWorld
+        ? static_cast<float>(derivean::simulation::material::computeGpuMaterialTableIndex(
+              derivean::simulation::material::MaterialIdentifier::Basalt
+          ))
+        : -1.0f;
+    const float graniteSlot = isSilicateWorld
+        ? static_cast<float>(derivean::simulation::material::computeGpuMaterialTableIndex(
+              derivean::simulation::material::MaterialIdentifier::Granite
+          ))
+        : -1.0f;
+    outDifferentiationDensityParameters = glm::vec4{
+        static_cast<float>(interior.mantleReferenceAsthenosphereDensityKilogramsPerCubicMeter),
+        static_cast<float>(interior.maficCrustReferenceDensityKilogramsPerCubicMeter),
+        static_cast<float>(interior.felsicCrustReferenceDensityKilogramsPerCubicMeter),
+        static_cast<float>(log10RefViscosity),
+    };
+    outDifferentiationRateParameters = glm::vec4{
+        static_cast<float>(interior.primaryCrustExtractionFraction),
+        static_cast<float>(interior.plumeVolcanicExtractionRateMetersPerSecondAt100K),
+        static_cast<float>(interior.maximumChemicalCrustThicknessMeters),
+        static_cast<float>(interior.crustalReworkingThresholdThicknessMeters),
+    };
+    outIsostasyParameters = glm::vec4{
+        static_cast<float>(interior.crustalReworkingTemperatureThresholdKelvin),
+        static_cast<float>(interior.crustalReworkingTimescaleSeconds),
+        static_cast<float>(interior.plumeDynamicSwellDepthMeters),
+        static_cast<float>(interior.mantleThermalExpansivityPerKelvin),
+    };
+    outIsostasyBoundsParameters = glm::vec4{
+        static_cast<float>(interior.lithosphericIsothermTemperatureKelvin),
+        static_cast<float>(interior.maximumIsostaticReliefMeters),
+        basaltSlot,
+        graniteSlot,
     };
 }
 
@@ -187,7 +237,11 @@ RadiativeJumpUniforms buildRadiativeJumpUniforms(
         jumpUniforms.interiorTwoLayerParameters,
         jumpUniforms.interiorRayleighBenardParameters,
         jumpUniforms.interiorInverseHeatCapacitySplit,
-        jumpUniforms.interiorRayleighPhysicsParameters
+        jumpUniforms.interiorRayleighPhysicsParameters,
+        jumpUniforms.interiorDifferentiationDensityParameters,
+        jumpUniforms.interiorDifferentiationRateParameters,
+        jumpUniforms.interiorIsostasyParameters,
+        jumpUniforms.interiorIsostasyBoundsParameters
     );
     const auto& interior = worldState.planetConfiguration.interiorConfiguration;
     jumpUniforms.surfaceInteriorAnchorState = glm::vec4{
@@ -306,7 +360,11 @@ void dispatchPlanetContinuumStep(
             cellUniforms.interiorTwoLayerParameters,
             cellUniforms.interiorRayleighBenardParameters,
             cellUniforms.interiorInverseHeatCapacitySplit,
-            cellUniforms.interiorRayleighPhysicsParameters
+            cellUniforms.interiorRayleighPhysicsParameters,
+            cellUniforms.interiorDifferentiationDensityParameters,
+            cellUniforms.interiorDifferentiationRateParameters,
+            cellUniforms.interiorIsostasyParameters,
+            cellUniforms.interiorIsostasyBoundsParameters
         );
         SDL_PushGPUComputeUniformData(commandBuffer, 0U, &cellUniforms, sizeof(cellUniforms));
         SDL_DispatchGPUCompute(cellPass, (resources.planetCellCount + 63U) / 64U, 1U, 1U);
@@ -409,6 +467,27 @@ void applyPlanetSnapshotToWorldState(
     if (livePlanet.cumulativeGeothermalDepthTemperature.size() < cellCount) {
         livePlanet.cumulativeGeothermalDepthTemperature.resize(cellCount, 0.0);
     }
+    if (livePlanet.chemicalCrustThicknessMeters.size() < cellCount) {
+        livePlanet.chemicalCrustThicknessMeters.resize(cellCount, 0.0);
+    }
+    if (livePlanet.crustFelsicFraction.size() < cellCount) {
+        livePlanet.crustFelsicFraction.resize(cellCount, 0.0);
+    }
+    if (livePlanet.crustAgeSeconds.size() < cellCount) {
+        livePlanet.crustAgeSeconds.resize(cellCount, 0.0);
+    }
+    if (livePlanet.lithosphereThicknessMeters.size() < cellCount) {
+        livePlanet.lithosphereThicknessMeters.resize(cellCount, 0.0);
+    }
+    if (livePlanet.crustBulkDensityKilogramsPerCubicMeter.size() < cellCount) {
+        livePlanet.crustBulkDensityKilogramsPerCubicMeter.resize(cellCount, 3300.0);
+    }
+    if (livePlanet.asthenosphereLog10ViscosityPascalSeconds.size() < cellCount) {
+        livePlanet.asthenosphereLog10ViscosityPascalSeconds.resize(cellCount, 22.29);
+    }
+    if (livePlanet.dynamicTopographyMeters.size() < cellCount) {
+        livePlanet.dynamicTopographyMeters.resize(cellCount, 0.0);
+    }
     for (std::size_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
         const engine::gpu::GpuPlanetCellState& gpuState = snapshot[cellIndex];
         livePlanet.fluidDepthMeters[cellIndex] = static_cast<double>(gpuState.fluidDepthMeters);
@@ -443,12 +522,29 @@ void applyPlanetSnapshotToWorldState(
             static_cast<double>(gpuState.mantleTemperatureDeltaHigh) +
             static_cast<double>(gpuState.mantleTemperatureDeltaLow);
         if (cellIndex < mantleLayerSnapshot.size()) {
+            const auto& layer = mantleLayerSnapshot[cellIndex];
             livePlanet.lowerMantleTemperatureDeltaKelvin[cellIndex] =
-                static_cast<double>(mantleLayerSnapshot[cellIndex].lowerMantleDeltaHigh) +
-                static_cast<double>(mantleLayerSnapshot[cellIndex].lowerMantleDeltaLow);
+                static_cast<double>(layer.lowerMantleDeltaHigh) +
+                static_cast<double>(layer.lowerMantleDeltaLow);
             livePlanet.broadUpperMantleDeltaKelvin[cellIndex] =
-                static_cast<double>(mantleLayerSnapshot[cellIndex].broadUpperMantleDeltaHigh) +
-                static_cast<double>(mantleLayerSnapshot[cellIndex].broadUpperMantleDeltaLow);
+                static_cast<double>(layer.broadUpperMantleDeltaHigh) +
+                static_cast<double>(layer.broadUpperMantleDeltaLow);
+            livePlanet.chemicalCrustThicknessMeters[cellIndex] =
+                static_cast<double>(layer.chemicalCrustThicknessMeters);
+            livePlanet.crustFelsicFraction[cellIndex] =
+                static_cast<double>(layer.crustFelsicFraction);
+            livePlanet.crustAgeSeconds[cellIndex] =
+                static_cast<double>(layer.crustAgeSeconds);
+            livePlanet.lithosphereThicknessMeters[cellIndex] =
+                static_cast<double>(layer.lithosphereThicknessMeters);
+            livePlanet.crustBulkDensityKilogramsPerCubicMeter[cellIndex] =
+                static_cast<double>(layer.crustBulkDensityKilogramsPerCubicMeter);
+            livePlanet.asthenosphereLog10ViscosityPascalSeconds[cellIndex] =
+                static_cast<double>(layer.asthenosphereLog10ViscosityPascalSeconds);
+            livePlanet.dynamicTopographyMeters[cellIndex] =
+                static_cast<double>(layer.dynamicTopographyMeters);
+            livePlanet.isostaticElevationMeters[cellIndex] =
+                static_cast<double>(layer.isostaticBedrockOffsetMeters);
         }
         livePlanet.crustThicknessMeters[cellIndex] = static_cast<double>(gpuState.crustThicknessMeters);
         livePlanet.basalGeothermalFluxWattsPerSquareMeter[cellIndex] =

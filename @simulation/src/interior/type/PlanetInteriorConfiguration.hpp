@@ -94,6 +94,23 @@ struct PlanetInteriorConfiguration {
     std::uint32_t initialMantlePlumeCount = 0U;
     double plumeExcessTemperatureKelvin = 420.0;
     double plumeAngularRadiusRadians = 0.10;
+
+    // Slice 4.3 (#95): Explicit 3-layer separation (Chemical Crust / Mechanical Lithosphere / Asthenosphere),
+    // emergent magmatic differentiation (Peridotite -> Basalt -> Granite), crust age, and Airy + thermal isostasy
+    // (Airy 1855; Turcotte & Schubert 2014 Ch. 2 & 4; McKenzie & Bickle 1988; Sleep 1990; Taylor & McLennan 1985).
+    bool enableDifferentiationAndIsostasy = true;
+    double mantleReferenceAsthenosphereDensityKilogramsPerCubicMeter = 3300.0; // Peridotite (Schon 2015)
+    double maficCrustReferenceDensityKilogramsPerCubicMeter = 2950.0;          // Basalt (Schon 2015)
+    double felsicCrustReferenceDensityKilogramsPerCubicMeter = 2680.0;         // Granite (Schon 2015)
+    double primaryCrustExtractionFraction = 0.35;
+    double plumeVolcanicExtractionRateMetersPerSecondAt100K = 4.0e-7;          // ~12.6 m/yr per 100 K excess, capped by 35 km lid
+    double maximumChemicalCrustThicknessMeters = 35000.0;
+    double crustalReworkingThresholdThicknessMeters = 1500.0;
+    double crustalReworkingTemperatureThresholdKelvin = 1880.0;
+    double crustalReworkingTimescaleSeconds = 2000.0 * 365.25 * 86400.0;
+    double plumeDynamicSwellDepthMeters = 120000.0;
+    double lithosphericIsothermTemperatureKelvin = 1473.15;                    // 1200 C mechanical lithosphere base
+    double maximumIsostaticReliefMeters = 9000.0;
 };
 
 } // namespace derivean::simulation::interior

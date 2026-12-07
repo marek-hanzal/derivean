@@ -33,6 +33,13 @@ struct PlanetCellSample {
     double mantleTemperatureKelvin = 0.0;
     double crustThicknessMeters = 0.0;
     double basalGeothermalFluxWattsPerSquareMeter = 0.0;
+    // Slice 4.3 (#95): 3-layer crustal/lithospheric/asthenospheric diagnostics.
+    double chemicalCrustThicknessMeters = 0.0;
+    double crustFelsicFraction = 0.0;
+    double crustAgeSeconds = 0.0;
+    double lithosphereThicknessMeters = 0.0;
+    double crustBulkDensityKilogramsPerCubicMeter = 3300.0;
+    double asthenosphereLog10ViscosityPascalSeconds = 22.29;
 };
 
 } // namespace derivean::simulation::planet

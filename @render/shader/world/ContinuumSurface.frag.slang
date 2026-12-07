@@ -199,7 +199,10 @@ float4 fsMain(VertexOutput input) : SV_Target {
 
     // Universal material shading: authoritative solar reflected radiance + subtle sky-hemisphere slope
     // contrast + physical Planck thermal blackbody emission (visible on both day & night sides).
-    const float hemisphereFill = 0.055 + 0.055 * saturate(unitNormal.y * 0.5 + 0.5);
+    // On the orbital globe, unitNormal is ECEF (y = sin(lat)) rather than local-up ENU, so use radial up = 1.0
+    // on the globe to eliminate hemisphere darkening and brightness jumps when landing on the surface.
+    const float localUpAlignment = isOrbitalGlobeView ? 1.0 : saturate(unitNormal.y * 0.5 + 0.5);
+    const float hemisphereFill = 0.055 + 0.055 * localUpAlignment;
     const float3 twilightTint = float3(1.0, 0.72, 0.48) * (0.09 * terminatorEnvelope * (1.0 - directSunFactor));
     const float3 reflectedRadiance =
         texturedAlbedo * (hemisphereFill + 1.25 * directSunFactor) +

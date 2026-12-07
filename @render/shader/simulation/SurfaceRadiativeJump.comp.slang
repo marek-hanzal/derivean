@@ -26,6 +26,10 @@ struct RadiativeJumpUniforms {
     float4 interiorRayleighBenardParameters;
     float4 interiorInverseHeatCapacitySplit;
     float4 interiorRayleighPhysicsParameters;
+    float4 interiorDifferentiationDensityParameters;
+    float4 interiorDifferentiationRateParameters;
+    float4 interiorIsostasyParameters;
+    float4 interiorIsostasyBoundsParameters;
 };
 
 #ifdef DERIVEAN_DXIL

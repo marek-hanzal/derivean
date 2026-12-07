@@ -1,4 +1,4 @@
-// Cohesive global SCVT planet diagnostics reduction, single-cell inspector, and continuous Delaunay sampler (387 lines).
+// Cohesive global SCVT planet diagnostics reduction (including Slice 4.3 3-layer metrics), single-cell inspector, and continuous Delaunay sampler (447 lines).
 #include "planet/fn/InspectPlanetState.hpp"
 
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
@@ -51,6 +51,13 @@ PlanetDiagnostics computePlanetDiagnostics(
     double minimumCrustThicknessMeters = std::numeric_limits<double>::max();
     double maximumCrustThicknessMeters = 0.0;
     double totalGeothermalPowerWatts = 0.0;
+    double minimumBedrockMeters = std::numeric_limits<double>::max();
+    double maximumBedrockMeters = std::numeric_limits<double>::lowest();
+    double totalChemicalCrustArea = 0.0;
+    double maximumChemicalCrustMeters = 0.0;
+    double totalLithosphereArea = 0.0;
+    double maximumFelsicFraction = 0.0;
+    double totalCrustAgeArea = 0.0;
 
     const auto& interiorConfig = configuration.interiorConfiguration;
     const bool twoLayerMantleActive =
@@ -107,6 +114,22 @@ PlanetDiagnostics computePlanetDiagnostics(
         maximumCrustThicknessMeters = std::max(maximumCrustThicknessMeters, cellCrustMeters);
         totalGeothermalPowerWatts += cellArea * cellGeothermalFlux;
 
+        minimumBedrockMeters = std::min(minimumBedrockMeters, bedrock);
+        maximumBedrockMeters = std::max(maximumBedrockMeters, bedrock);
+        const double cellChemCrust =
+            (cellIndex < state.chemicalCrustThicknessMeters.size()) ? state.chemicalCrustThicknessMeters[cellIndex] : 0.0;
+        const double cellLith =
+            (cellIndex < state.lithosphereThicknessMeters.size()) ? state.lithosphereThicknessMeters[cellIndex] : cellCrustMeters;
+        const double cellFelsic =
+            (cellIndex < state.crustFelsicFraction.size()) ? state.crustFelsicFraction[cellIndex] : 0.0;
+        const double cellAge =
+            (cellIndex < state.crustAgeSeconds.size()) ? state.crustAgeSeconds[cellIndex] : 0.0;
+        totalChemicalCrustArea += cellArea * cellChemCrust;
+        maximumChemicalCrustMeters = std::max(maximumChemicalCrustMeters, cellChemCrust);
+        totalLithosphereArea += cellArea * cellLith;
+        maximumFelsicFraction = std::max(maximumFelsicFraction, cellFelsic);
+        totalCrustAgeArea += cellArea * cellAge;
+
         diagnostics.minimumDepthMeters = std::min(diagnostics.minimumDepthMeters, depth);
         diagnostics.maximumDepthMeters = std::max(diagnostics.maximumDepthMeters, depth);
         diagnostics.minimumTemperatureKelvin = std::min(diagnostics.minimumTemperatureKelvin, temperature);
@@ -155,6 +178,16 @@ PlanetDiagnostics computePlanetDiagnostics(
     diagnostics.maximumCrustThicknessMeters = maximumCrustThicknessMeters;
     diagnostics.meanBasalGeothermalFluxWattsPerSquareMeter =
         (grid.totalSurfaceAreaSquareMeters > 0.0) ? (totalGeothermalPowerWatts / grid.totalSurfaceAreaSquareMeters) : 0.0;
+    diagnostics.minimumBedrockElevationMeters = (grid.totalCellCount > 0U) ? minimumBedrockMeters : 0.0;
+    diagnostics.maximumBedrockElevationMeters = (grid.totalCellCount > 0U) ? maximumBedrockMeters : 0.0;
+    diagnostics.meanChemicalCrustThicknessMeters =
+        (grid.totalSurfaceAreaSquareMeters > 0.0) ? (totalChemicalCrustArea / grid.totalSurfaceAreaSquareMeters) : 0.0;
+    diagnostics.maximumChemicalCrustThicknessMeters = maximumChemicalCrustMeters;
+    diagnostics.meanLithosphereThicknessMeters =
+        (grid.totalSurfaceAreaSquareMeters > 0.0) ? (totalLithosphereArea / grid.totalSurfaceAreaSquareMeters) : 0.0;
+    diagnostics.maximumCrustFelsicFraction = maximumFelsicFraction;
+    diagnostics.meanCrustAgeSeconds =
+        (grid.totalSurfaceAreaSquareMeters > 0.0) ? (totalCrustAgeArea / grid.totalSurfaceAreaSquareMeters) : 0.0;
     diagnostics.totalMechanicalEnergyJoules = totalPotentialEnergyJoules + totalKineticEnergyJoules;
 
     if (state.initialTotalFluidMassKilograms > 0.0) {
@@ -268,6 +301,26 @@ PlanetCellSample samplePlanetCellByIndex(
         (clampedIndex < state.basalGeothermalFluxWattsPerSquareMeter.size())
             ? state.basalGeothermalFluxWattsPerSquareMeter[clampedIndex]
             : 0.0;
+    sample.chemicalCrustThicknessMeters =
+        (clampedIndex < state.chemicalCrustThicknessMeters.size())
+            ? state.chemicalCrustThicknessMeters[clampedIndex]
+            : 0.0;
+    sample.crustFelsicFraction =
+        (clampedIndex < state.crustFelsicFraction.size()) ? state.crustFelsicFraction[clampedIndex] : 0.0;
+    sample.crustAgeSeconds =
+        (clampedIndex < state.crustAgeSeconds.size()) ? state.crustAgeSeconds[clampedIndex] : 0.0;
+    sample.lithosphereThicknessMeters =
+        (clampedIndex < state.lithosphereThicknessMeters.size())
+            ? state.lithosphereThicknessMeters[clampedIndex]
+            : sample.crustThicknessMeters;
+    sample.crustBulkDensityKilogramsPerCubicMeter =
+        (clampedIndex < state.crustBulkDensityKilogramsPerCubicMeter.size())
+            ? state.crustBulkDensityKilogramsPerCubicMeter[clampedIndex]
+            : configuration.interiorConfiguration.mantleReferenceAsthenosphereDensityKilogramsPerCubicMeter;
+    sample.asthenosphereLog10ViscosityPascalSeconds =
+        (clampedIndex < state.asthenosphereLog10ViscosityPascalSeconds.size())
+            ? state.asthenosphereLog10ViscosityPascalSeconds[clampedIndex]
+            : 22.29;
     return sample;
 }
 
@@ -337,14 +390,17 @@ PlanetContinuousSample interpolateFromDelaunayLocation(
                weight1 * state.mantleTemperatureDeltaKelvin[index1] +
                weight2 * state.mantleTemperatureDeltaKelvin[index2])
             : 0.0;
-    const double crustThickness =
-        (index0 < state.crustThicknessMeters.size() &&
-         index1 < state.crustThicknessMeters.size() &&
-         index2 < state.crustThicknessMeters.size())
-            ? (weight0 * state.crustThicknessMeters[index0] +
-               weight1 * state.crustThicknessMeters[index1] +
-               weight2 * state.crustThicknessMeters[index2])
-            : 0.0;
+    const auto interpVec = [&](const std::vector<double>& vec, double fallback) noexcept -> double {
+        if (index0 < vec.size() && index1 < vec.size() && index2 < vec.size()) {
+            return weight0 * vec[index0] + weight1 * vec[index1] + weight2 * vec[index2];
+        }
+        return fallback;
+    };
+    const double crustThickness = interpVec(state.crustThicknessMeters, 0.0);
+    const double chemicalCrust = interpVec(state.chemicalCrustThicknessMeters, 0.0);
+    const double felsicFraction = interpVec(state.crustFelsicFraction, 0.0);
+    const double lithosphereThickness = interpVec(state.lithosphereThicknessMeters, crustThickness);
+    const double crustAge = interpVec(state.crustAgeSeconds, 0.0);
 
     return PlanetContinuousSample{
         depth,
@@ -356,6 +412,10 @@ PlanetContinuousSample interpolateFromDelaunayLocation(
         flowSpeed,
         mantleDelta,
         crustThickness,
+        chemicalCrust,
+        felsicFraction,
+        lithosphereThickness,
+        crustAge,
     };
 }
 

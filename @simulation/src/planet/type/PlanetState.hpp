@@ -56,6 +56,16 @@ struct PlanetState {
     std::vector<double> cumulativeRadiogenicMantleDeltaKelvin;
     std::vector<double> cumulativeGeothermalDepthTemperature;
 
+    // Slice 4.3 (#95): Explicit 3-layer separation (Chemical Crust / Mechanical Lithosphere / Asthenosphere).
+    std::vector<double> chemicalCrustThicknessMeters;
+    std::vector<double> crustFelsicFraction;
+    std::vector<double> crustAgeSeconds;
+    std::vector<double> lithosphereThicknessMeters;
+    std::vector<double> crustBulkDensityKilogramsPerCubicMeter;
+    std::vector<double> asthenosphereLog10ViscosityPascalSeconds;
+    std::vector<double> dynamicTopographyMeters;
+    std::vector<double> isostaticElevationMeters;
+
     // Scratch buffers reused across substeps to avoid per-step heap allocations.
     std::vector<double> scratchVelocityX;
     std::vector<double> scratchVelocityY;

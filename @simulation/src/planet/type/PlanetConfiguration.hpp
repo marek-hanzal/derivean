@@ -4,6 +4,7 @@
 #include "interior/type/PlanetInteriorConfiguration.hpp"
 #include "material/constant/ThermodynamicConstants.hpp"
 #include "material/type/MaterialIdentifier.hpp"
+#include "planet/type/PlanetPhysicsToggles.hpp"
 
 #include <cstdint>
 
@@ -44,6 +45,22 @@ struct PlanetConfiguration {
     // Dimensionless quadratic basal turbulent drag coefficient for deep continuum flow.
     double turbulentBasalDragCoefficient = 0.0025;
     double maximumCourantNumber = 0.42;
+
+    // Slice 4.3 (#95): Explicit A/B experiment process isolation flags (keeps ocean condensation off until Slice 6.2).
+    PlanetPhysicsToggles physicsToggles{};
 };
+
+inline void applyPlanetPhysicsToggles(
+    PlanetConfiguration& configuration,
+    const PlanetPhysicsToggles& toggles
+) noexcept {
+    configuration.physicsToggles = toggles;
+    configuration.interiorConfiguration.enableInteriorGeothermalHeat = toggles.enableCoolingAndConductiveCrust;
+    configuration.interiorConfiguration.enableCrustalGrowth = toggles.enableCoolingAndConductiveCrust;
+    configuration.interiorConfiguration.enableMantleConvectionAndPlumes =
+        toggles.enableCoolingAndConductiveCrust && toggles.enableMantleConvectionAndPlumes;
+    configuration.interiorConfiguration.enableDifferentiationAndIsostasy =
+        toggles.enableCoolingAndConductiveCrust && toggles.enableDifferentiationAndIsostasy;
+}
 
 } // namespace derivean::simulation::planet

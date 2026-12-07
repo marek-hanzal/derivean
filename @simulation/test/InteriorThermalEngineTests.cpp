@@ -1,4 +1,5 @@
-// Cohesive CPU FP64 unit tests for Slice 4.1 (#93) radiogenic/crust engine & Slice 4.2b (#106) emergent 2-layer Rayleigh-Benard plumes, zero-g/3.5K onset, diffusion, remelting, and d_eq=0 continuity (638 lines).
+// Cohesive CPU FP64 unit tests for Slice 4.1 (#93) radiogenic/crust engine, Slice 4.2b (#106) emergent 2-layer Rayleigh-Benard plumes, and Slice 4.3 (#95) 3-layer separation, differentiation, crust age, Airy isostasy & A/B physics toggles (788 lines).
+#include "interior/fn/CrustalDifferentiationAndIsostasy.hpp"
 #include "interior/fn/InteriorThermalEngine.hpp"
 #include "material/fn/MaterialCatalog.hpp"
 #include "planet/fn/AdvancePlanetContinuum.hpp"
@@ -629,6 +630,155 @@ int runInteriorThermalEngineTests() {
         failures += checkInteriorCondition(
             reviewP1Passed,
             "Slice 4.2b (#106 review P1): Zero-g suppresses buoyancy (0 hotspots) & small 3.5 K perturbation self-nucleates localized molten plumes (+100y)"
+        );
+    }
+
+    // 10. Slice 4.3 (#95): Explicit 3-layer separation (Chemical Crust / Mechanical Lithosphere / Asthenosphere),
+    //     emergent differentiation (Peridotite -> Basalt -> Granite), crust age vs resurfacing, and Airy + thermal
+    //     isostatic topography with exact < 1e-13 mass & 5-term energy closure across +100y and +2000y.
+    {
+        planet::PlanetConfiguration config{};
+        config.targetCellSpacingKilometers = 440.0;
+        config.lloydRelaxationIterations = 8U;
+        config.randomSeed = 42ULL;
+        const sphere::VoronoiSphereGrid grid = sphere::buildVoronoiSphereGrid(
+            config.targetCellSpacingKilometers, config.planetRadiusMeters, config.lloydRelaxationIterations
+        );
+        planet::PlanetState state = planet::initializePlanetState(grid, config);
+
+        planet::advancePlanetRadiativeJump(grid, config, state, 100.0 * kSecondsPerYear);
+        const planet::PlanetDiagnostics diag100y = planet::computePlanetDiagnostics(grid, config, state);
+
+        planet::advancePlanetRadiativeJump(grid, config, state, 1900.0 * kSecondsPerYear);
+        const planet::PlanetDiagnostics diag2000y = planet::computePlanetDiagnostics(grid, config, state);
+
+        std::size_t basaltCells = 0U;
+        std::size_t graniteCells = 0U;
+        std::size_t distinctLithosphereCells = 0U;
+        double minAsthVis = 1.0e9;
+        double maxAsthVis = -1.0e9;
+        double minCrustDensity = 1.0e9;
+        double maxCrustDensity = -1.0e9;
+        double minCrustAge = 1.0e30;
+        double maxCrustAge = 0.0;
+        for (std::size_t i = 0U; i < grid.totalCellCount; ++i) {
+            if (state.cellMaterialIdentifiers[i] == material::MaterialIdentifier::Basalt) {
+                ++basaltCells;
+            } else if (state.cellMaterialIdentifiers[i] == material::MaterialIdentifier::Granite) {
+                ++graniteCells;
+            }
+            if (state.lithosphereThicknessMeters[i] > state.chemicalCrustThicknessMeters[i] + 10.0) {
+                ++distinctLithosphereCells;
+            }
+            minAsthVis = std::min(minAsthVis, state.asthenosphereLog10ViscosityPascalSeconds[i]);
+            maxAsthVis = std::max(maxAsthVis, state.asthenosphereLog10ViscosityPascalSeconds[i]);
+            minCrustDensity = std::min(minCrustDensity, state.crustBulkDensityKilogramsPerCubicMeter[i]);
+            maxCrustDensity = std::max(maxCrustDensity, state.crustBulkDensityKilogramsPerCubicMeter[i]);
+            minCrustAge = std::min(minCrustAge, state.crustAgeSeconds[i]);
+            maxCrustAge = std::max(maxCrustAge, state.crustAgeSeconds[i]);
+        }
+
+        const double relief100y = diag100y.maximumBedrockElevationMeters - diag100y.minimumBedrockElevationMeters;
+        const double relief2000y = diag2000y.maximumBedrockElevationMeters - diag2000y.minimumBedrockElevationMeters;
+        const bool slice43Passed =
+            (relief100y > 900.0) &&
+            (relief2000y > 1800.0) &&
+            (diag2000y.maximumChemicalCrustThicknessMeters > 4000.0) &&
+            (diag2000y.maximumCrustFelsicFraction >= 0.55) &&
+            (distinctLithosphereCells > grid.totalCellCount / 4U) &&
+            (minAsthVis >= 18.0 && maxAsthVis <= 25.0 && (maxAsthVis - minAsthVis) > 0.5) &&
+            (minCrustDensity < 2850.0 && maxCrustDensity >= 2949.0 && (maxCrustDensity - minCrustDensity) > 150.0) &&
+            (maxCrustAge > 500.0 * kSecondsPerYear && minCrustAge < 0.55 * maxCrustAge) &&
+            (basaltCells >= 1U && graniteCells >= 1U) &&
+            (std::abs(diag100y.relativeMassDrift) < 1.0e-13) &&
+            (std::abs(diag100y.relativeEnergyBudgetDrift) < 1.0e-13) &&
+            (std::abs(diag2000y.relativeMassDrift) < 1.0e-13) &&
+            (std::abs(diag2000y.relativeEnergyBudgetDrift) < 1.0e-13);
+
+        if (!slice43Passed) {
+            std::fprintf(
+                stderr,
+                "  [diag #95 CPU] relief100y=%.1f m relief2000y=%.1f m maxChem=%.1f m maxFelsic=%.3f lithCells=%zu/%u "
+                "asthLogVis=%.2f..%.2f rho=%.0f..%.0f age=%.1f..%.1f y basalt=%zu granite=%zu drift=%.2e/%.2e\n",
+                relief100y, relief2000y, diag2000y.maximumChemicalCrustThicknessMeters,
+                diag2000y.maximumCrustFelsicFraction, distinctLithosphereCells, grid.totalCellCount,
+                minAsthVis, maxAsthVis, minCrustDensity, maxCrustDensity,
+                minCrustAge / kSecondsPerYear, maxCrustAge / kSecondsPerYear,
+                basaltCells, graniteCells, diag100y.relativeEnergyBudgetDrift, diag2000y.relativeEnergyBudgetDrift
+            );
+        }
+        failures += checkInteriorCondition(
+            slice43Passed,
+            "Slice 4.3 (#95): 3-layer separation, Peridotite->Basalt->Granite differentiation, crust age resurfacing & Airy isostatic mountains (+100/+2000y, < 1e-13 closure)"
+        );
+    }
+
+    // 11. Slice 4.3 (#95): Same-seed A/B physics toggle comparison (Exp A vs Exp A+B vs Exp A+B+Isostasy)
+    //     plus non-destructive incremental Airy isostasy over pre-existing baseline bedrock.
+    {
+        planet::PlanetConfiguration baseConfig{};
+        baseConfig.targetCellSpacingKilometers = 650.0;
+        baseConfig.lloydRelaxationIterations = 8U;
+        baseConfig.randomSeed = 42ULL;
+        const sphere::VoronoiSphereGrid grid = sphere::buildVoronoiSphereGrid(
+            baseConfig.targetCellSpacingKilometers, baseConfig.planetRadiusMeters, baseConfig.lloydRelaxationIterations
+        );
+
+        // Exp A: Cooling & conductive crust only (no plumes, no differentiation/isostasy).
+        planet::PlanetConfiguration expAConfig = baseConfig;
+        planet::applyPlanetPhysicsToggles(expAConfig, planet::PlanetPhysicsToggles{true, false, false, false});
+        planet::PlanetState expAState = planet::initializePlanetState(grid, expAConfig);
+        planet::advancePlanetRadiativeJump(grid, expAConfig, expAState, 100.0 * kSecondsPerYear);
+        const planet::PlanetDiagnostics diagA = planet::computePlanetDiagnostics(grid, expAConfig, expAState);
+
+        // Exp A+B: Cooling + Rayleigh-Benard plumes, no differentiation/isostasy.
+        planet::PlanetConfiguration expABConfig = baseConfig;
+        planet::applyPlanetPhysicsToggles(expABConfig, planet::PlanetPhysicsToggles{true, true, false, false});
+        planet::PlanetState expABState = planet::initializePlanetState(grid, expABConfig);
+        planet::advancePlanetRadiativeJump(grid, expABConfig, expABState, 100.0 * kSecondsPerYear);
+        const planet::PlanetDiagnostics diagAB = planet::computePlanetDiagnostics(grid, expABConfig, expABState);
+
+        // Exp A+B+Isostasy: Full Slice 4.3 physics enabled.
+        planet::PlanetConfiguration expFullConfig = baseConfig;
+        planet::applyPlanetPhysicsToggles(expFullConfig, planet::PlanetPhysicsToggles{true, true, true, false});
+        planet::PlanetState expFullState = planet::initializePlanetState(grid, expFullConfig);
+        // Also verify pre-existing baseline bedrock offset (+250 m) is preserved incrementally.
+        for (std::uint32_t i = 0U; i < grid.totalCellCount; ++i) {
+            expFullState.bedrockElevationMeters[i] = 250.0;
+        }
+        planet::advancePlanetRadiativeJump(grid, expFullConfig, expFullState, 100.0 * kSecondsPerYear);
+        const planet::PlanetDiagnostics diagFull = planet::computePlanetDiagnostics(grid, expFullConfig, expFullState);
+
+        const double reliefA = diagA.maximumBedrockElevationMeters - diagA.minimumBedrockElevationMeters;
+        const double reliefAB = diagAB.maximumBedrockElevationMeters - diagAB.minimumBedrockElevationMeters;
+        const double reliefFull = diagFull.maximumBedrockElevationMeters - diagFull.minimumBedrockElevationMeters;
+        const bool abTogglesPassed =
+            (diagA.maximumTemperatureKelvin < 400.0) &&
+            (reliefA < 1.0e-9) &&
+            (diagA.maximumCrustFelsicFraction < 1.0e-9) &&
+            (diagAB.maximumTemperatureKelvin > 1400.0) &&
+            (reliefAB < 1.0e-9) &&
+            (diagAB.maximumCrustFelsicFraction < 1.0e-9) &&
+            (diagFull.maximumTemperatureKelvin > 1400.0) &&
+            (reliefFull > 800.0) &&
+            (diagFull.maximumBedrockElevationMeters > 1000.0) &&
+            (diagFull.maximumChemicalCrustThicknessMeters > 500.0) &&
+            (diagFull.maximumCrustFelsicFraction >= 0.24) &&
+            (std::abs(diagFull.relativeEnergyBudgetDrift) < 1.0e-13);
+
+        if (!abTogglesPassed) {
+            std::fprintf(
+                stderr,
+                "  [diag #95 A/B CPU] A(maxT=%.1f relief=%.2f) | AB(maxT=%.1f relief=%.2f) | Full(maxT=%.1f relief=%.1f maxBed=%.1f maxChem=%.1f maxFelsic=%.3f drift=%.2e)\n",
+                diagA.maximumTemperatureKelvin, reliefA, diagAB.maximumTemperatureKelvin, reliefAB,
+                diagFull.maximumTemperatureKelvin, reliefFull, diagFull.maximumBedrockElevationMeters,
+                diagFull.maximumChemicalCrustThicknessMeters, diagFull.maximumCrustFelsicFraction,
+                diagFull.relativeEnergyBudgetDrift
+            );
+        }
+        failures += checkInteriorCondition(
+            abTogglesPassed,
+            "Slice 4.3 (#95): Same-seed A/B toggles (Exp A vs Exp A+B vs Exp A+B+Isostasy) & incremental baseline bedrock preservation"
         );
     }
 
