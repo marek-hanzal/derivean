@@ -833,10 +833,10 @@ void WorldRenderer::drawWorld(
                 const float sampledCameraSurfaceHeight =
                     probe.localSurfaceHeightPatch[static_cast<std::size_t>(northIndex) * static_cast<std::size_t>(kPatchDimension) +
                                                   static_cast<std::size_t>(eastIndex)];
+                // When the camera lies inside the valid fine patch, derive submergence strictly from the
+                // camera's own column rather than maxing with a potentially lagged probe center (#127 P2).
                 if (std::isfinite(sampledCameraSurfaceHeight)) {
-                    localSurfaceElevationMeters = std::isfinite(localSurfaceElevationMeters)
-                        ? std::max(localSurfaceElevationMeters, sampledCameraSurfaceHeight)
-                        : sampledCameraSurfaceHeight;
+                    localSurfaceElevationMeters = sampledCameraSurfaceHeight;
                 }
             }
         }

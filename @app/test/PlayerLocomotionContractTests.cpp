@@ -1,6 +1,6 @@
 // Cohesive #110 + #127 locomotion, multi-scale swept D0/coarse solid & free-surface wave capsule collision,
 // strict ray-bound teleport, density-coupled Archimedes buoyancy/swim, sub-surface underside rendering,
-// and 120 Hz probe ring tests (1820 lines).
+// and 120 Hz probe ring tests (2000 lines).
 #include "GpuContractTests.hpp"
 
 #include "camera/fn/CameraOperations.hpp"
@@ -1761,6 +1761,186 @@ bool verifyPlayerLocomotionAndCollision110(const render::device::GraphicsDevice&
                         magmaMaterialSlot, 2250.0f, 2250.0f + 400000.0f / 1200.0f, 0.0, "magma"
                     ) &&
                     verifySubmergenceDepthSweep(
+                        waterMaterialSlot, 293.15f, 293.15f + 333500.0f / 4182.0f, 101325.0, "water"
+                    );
+            }
+            if (transitionOk) {
+                // #127 review P2 regression: moving between a +2.0 m ridge (E=1.25 m) and 0.0 m trough
+                // (E=0.00 m) with a single delayed probe readback must derive submergence from the
+                // camera's own patch column — never painting the sky with magma when 50 cm above local
+                // surface, while still covering shallow 2 cm submergence when entering the ridge.
+                auto renderAndMeasureSkyLuminance = [&](double& meanLuminanceOut, std::uint32_t& darkPixelCountOut) -> bool {
+                    const glm::mat4 projectionMatrix = camera::computeReversedZProjectionMatrix(
+                        waveWorld.cameraState.verticalFieldOfViewRadians,
+                        static_cast<float>(kTransitionWidthPixels) / static_cast<float>(kTransitionHeightPixels),
+                        0.08f,
+                        5000000.0f
+                    );
+                    const glm::mat4 viewMatrix =
+                        camera::computeCameraViewMatrix(waveWorld.cameraState, camera::ViewMode::SurfaceVoxels);
+                    const glm::mat4 viewProjectionMatrix = projectionMatrix * viewMatrix;
+
+                    SDL_GPUCommandBuffer* renderCommandBuffer = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
+                    transitionRenderer.drawWorld(
+                        renderCommandBuffer,
+                        colorTexture,
+                        depthTexture,
+                        waveEngine,
+                        waveWorld,
+                        viewProjectionMatrix,
+                        waveWorld.cameraState.surfacePositionMeters,
+                        glm::normalize(glm::vec3{0.25f, 0.90f, 0.35f})
+                    );
+                    SDL_GPUCopyPass* copyPass = SDL_BeginGPUCopyPass(renderCommandBuffer);
+                    SDL_GPUTextureRegion sourceRegion{
+                        colorTexture, 0U, 0U, 0U, 0U, 0U, kTransitionWidthPixels, kTransitionHeightPixels, 1U
+                    };
+                    SDL_GPUTextureTransferInfo destinationInfo{
+                        downloadBuffer, 0U, kTransitionWidthPixels, kTransitionHeightPixels
+                    };
+                    SDL_DownloadFromGPUTexture(copyPass, &sourceRegion, &destinationInfo);
+                    SDL_EndGPUCopyPass(copyPass);
+                    SDL_GPUFence* fence = SDL_SubmitGPUCommandBufferAndAcquireFence(renderCommandBuffer);
+                    SDL_WaitForGPUFences(graphicsDevice.deviceHandle(), true, &fence, 1U);
+                    SDL_ReleaseGPUFence(graphicsDevice.deviceHandle(), fence);
+
+                    const auto* mappedPixels = static_cast<const std::uint8_t*>(
+                        SDL_MapGPUTransferBuffer(graphicsDevice.deviceHandle(), downloadBuffer, false)
+                    );
+                    if (mappedPixels == nullptr) {
+                        return false;
+                    }
+                    double luminanceSum = 0.0;
+                    std::uint32_t darkPixels = 0U;
+                    constexpr std::uint32_t kPixelCount = kTransitionWidthPixels * kTransitionHeightPixels;
+                    for (std::uint32_t pixelIndex = 0U; pixelIndex < kPixelCount; ++pixelIndex) {
+                        const std::size_t byteOffset = static_cast<std::size_t>(pixelIndex) * 4U;
+                        const double red = static_cast<double>(
+                            isBlueGreenRedAlpha ? mappedPixels[byteOffset + 2U] : mappedPixels[byteOffset + 0U]
+                        );
+                        const double green = static_cast<double>(mappedPixels[byteOffset + 1U]);
+                        const double blue = static_cast<double>(
+                            isBlueGreenRedAlpha ? mappedPixels[byteOffset + 0U] : mappedPixels[byteOffset + 2U]
+                        );
+                        const double luminance = 0.2126 * red + 0.7152 * green + 0.0722 * blue;
+                        luminanceSum += luminance;
+                        if (luminance < 4.0) {
+                            ++darkPixels;
+                        }
+                    }
+                    SDL_UnmapGPUTransferBuffer(graphicsDevice.deviceHandle(), downloadBuffer);
+                    meanLuminanceOut = luminanceSum / static_cast<double>(kPixelCount);
+                    darkPixelCountOut = darkPixels;
+                    return true;
+                };
+
+                auto verifyDelayedRidgeAndTroughTransition = [&](float materialSlot,
+                                                                 float temperatureKelvin,
+                                                                 float enthalpyKelvin,
+                                                                 double atmosphericPressurePascals,
+                                                                 const char* fluidLabel) -> bool {
+                    std::vector<engine::gpu::GpuSurfaceCellState> ridgeFluidStates(
+                        engine::gpu::gpuSurfaceDomainCount * 512U * 512U
+                    );
+                    const float planetReferenceDepthMeters =
+                        static_cast<float>(waveWorld.planetConfiguration.referenceFluidDepthMeters);
+                    for (std::uint32_t domainIndex = 0U; domainIndex < engine::gpu::gpuSurfaceDomainCount; ++domainIndex) {
+                        const float referenceDepthMeters =
+                            static_cast<float>(engine::gpu::gpuSurfaceDomainReferenceDepthMeters[domainIndex]);
+                        const float spacingMeters =
+                            static_cast<float>(engine::gpu::gpuSurfaceDomainSpacingMeters[domainIndex]);
+                        const float halfSpanMeters = 256.0f * spacingMeters;
+                        const std::size_t domainBase = static_cast<std::size_t>(domainIndex) * 512U * 512U;
+                        for (std::uint32_t northCell = 0U; northCell < 512U; ++northCell) {
+                            for (std::uint32_t eastCell = 0U; eastCell < 512U; ++eastCell) {
+                                const float eastMeters =
+                                    (static_cast<float>(eastCell) + 0.5f) * spacingMeters - halfSpanMeters;
+                                const float waveHeightOffsetMeters =
+                                    (domainIndex == 0U && eastMeters >= 0.75f && eastMeters <= 1.75f) ? 2.0f : 0.0f;
+                                const float cellDepthMeters = referenceDepthMeters + waveHeightOffsetMeters;
+                                auto& cell = ridgeFluidStates[domainBase + static_cast<std::size_t>(northCell) * 512U + eastCell];
+                                cell.fluidDepthMeters = cellDepthMeters;
+                                cell.bedrockElevationMeters = 0.0f;
+                                cell.temperatureKelvin = temperatureKelvin;
+                                cell.depthTemperatureProduct = cellDepthMeters * enthalpyKelvin;
+                                cell.depthTemperatureProductLow = 0.0f;
+                                cell.solidFraction = 0.0f;
+                                cell.gpuMaterialIndex = materialSlot;
+                                cell.thermodynamicMaterialIndex = materialSlot;
+                                cell.thermalColumnDepthMeters = planetReferenceDepthMeters;
+                            }
+                        }
+                    }
+                    if (!waveEngine.uploadSurfaceStatesBlocking(ridgeFluidStates)) {
+                        return false;
+                    }
+                    waveWorld.currentPlanetState.surfaceAtmosphericPressurePascals = atmosphericPressurePascals;
+                    waveWorld.cameraState.isWalkModeEnabled = true;
+                    waveWorld.cameraState.surfaceYawRadians = 0.0f;
+                    waveWorld.cameraState.surfacePitchRadians = 1.45f;
+
+                    // 1. Fresh baseline probe at trough (E=0.00 m, Y=0.50 m above 0 m trough).
+                    waveWorld.cameraState.surfacePositionMeters = glm::vec3{0.0f, 0.50f, 0.0f};
+                    dispatchBlockingProbe(0.0);
+                    double freshAboveTroughLuminance = 0.0;
+                    std::uint32_t freshAboveTroughDarkPixels = 0U;
+                    if (!renderAndMeasureSkyLuminance(freshAboveTroughLuminance, freshAboveTroughDarkPixels)) {
+                        return false;
+                    }
+
+                    // 2. Delayed probe captured on +2.0 m ridge (E=1.25 m), then camera moved to E=0.00 m, Y=0.50 m.
+                    waveWorld.cameraState.surfacePositionMeters = glm::vec3{1.25f, 2.50f, 0.0f};
+                    dispatchBlockingProbe(0.0);
+                    const float ridgeCenterHeightMeters = waveWorld.latestSurfaceProbeResult.footCenterSurfaceHeightMeters;
+                    waveWorld.cameraState.surfacePositionMeters = glm::vec3{0.0f, 0.50f, 0.0f};
+                    double delayedAboveTroughLuminance = 0.0;
+                    std::uint32_t delayedAboveTroughDarkPixels = 0U;
+                    if (!renderAndMeasureSkyLuminance(delayedAboveTroughLuminance, delayedAboveTroughDarkPixels)) {
+                        return false;
+                    }
+
+                    // 3. Delayed probe captured in 0.0 m trough (E=0.00 m), then camera moved 2 cm below +2.0 m ridge.
+                    waveWorld.cameraState.surfacePositionMeters = glm::vec3{0.0f, 0.50f, 0.0f};
+                    dispatchBlockingProbe(0.0);
+                    waveWorld.cameraState.surfacePositionMeters = glm::vec3{1.25f, ridgeCenterHeightMeters - 0.02f, 0.0f};
+                    double delayedShallowSubmergedLuminance = 0.0;
+                    std::uint32_t delayedShallowSubmergedDarkPixels = 0U;
+                    if (!renderAndMeasureSkyLuminance(delayedShallowSubmergedLuminance, delayedShallowSubmergedDarkPixels)) {
+                        return false;
+                    }
+
+                    std::printf(
+                        "[test-gpu] #127 review P2 delayed-probe ridge/trough (%s): "
+                        "ridgeH=%.2fm | aboveTrough fresh(lum=%.3f dark=%u) vs delayed(lum=%.3f dark=%u) | "
+                        "intoRidge(-2cm) lum=%.3f dark=%u\n",
+                        fluidLabel,
+                        ridgeCenterHeightMeters,
+                        freshAboveTroughLuminance,
+                        freshAboveTroughDarkPixels,
+                        delayedAboveTroughLuminance,
+                        delayedAboveTroughDarkPixels,
+                        delayedShallowSubmergedLuminance,
+                        delayedShallowSubmergedDarkPixels
+                    );
+                    if (ridgeCenterHeightMeters < 1.85f ||
+                        std::abs(delayedAboveTroughLuminance - freshAboveTroughLuminance) > 0.5 ||
+                        delayedAboveTroughDarkPixels != freshAboveTroughDarkPixels ||
+                        delayedShallowSubmergedDarkPixels > 0U) {
+                        std::fprintf(
+                            stderr,
+                            "[test-gpu] FAILED (#127 review P2 delayed-probe %s sky/submergence mismatch)\n",
+                            fluidLabel
+                        );
+                        return false;
+                    }
+                    return true;
+                };
+
+                transitionOk =
+                    verifyDelayedRidgeAndTroughTransition(
+                        magmaMaterialSlot, 2250.0f, 2250.0f + 400000.0f / 1200.0f, 0.0, "magma"
+                    ) &&
+                    verifyDelayedRidgeAndTroughTransition(
                         waterMaterialSlot, 293.15f, 293.15f + 333500.0f / 4182.0f, 101325.0, "water"
                     );
             }
