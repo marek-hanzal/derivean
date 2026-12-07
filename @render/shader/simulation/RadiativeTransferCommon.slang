@@ -1,6 +1,6 @@
 #pragma once
 // Cohesive GPU single-phase Stefan-Boltzmann radiative transfer primitives, unified constant-forcing analytical
-// integrator, cancellation-free signed flux, accurate sinc, and 48-bit double-single accounting (527 lines).
+// integrator, cancellation-free signed flux, accurate sinc, and 48-bit double-single accounting (529 lines).
 
 // Evaluates sinc(x) = sin(x) / x with full 24-bit FP32 relative precision for all finite angles (#128, #129).
 // Direct3D / HLSL hardware sin(x) only guarantees an absolute error bound (<= 0.0008 per the Microsoft
@@ -474,9 +474,11 @@ void addDoubleSingleFastMathSafe(inout float hi, inout float lo, float delta) {
     lo = sumLo - carry;
 }
 
-// Fast-math-safe 48-bit residual (highValue + lowValue) - factorA * factorB using exact 12-bit
-// mantissa splitting (Dekker 1971). Under DXIL, HLSL `precise` disables DXC fast-math reassociation
-// of `(high - a*b) + low` into `(high + low) - a*b` with zero branches or extra ALU cost (#86, #128).
+// Fast-math-safe 48-bit residual (highValue + lowValue) - factorA * factorB.
+// Under DXIL, HLSL `precise` 12-bit Dekker splitting (Dekker 1971) disables DXC fast-math
+// reassociation with zero branches (#86, #128). On Metal / SPIR-V, explicit hardware `fma`
+// evaluates `highValue - factorA * factorB` with single rounding in one instruction and blocks
+// LLVM `-ffast-math` from factoring `factorA` or collapsing `highValue + lowValue` (#113).
 float computeDoubleSingleProductResidual(
     float highValue,
     float lowValue,
@@ -499,7 +501,7 @@ float computeDoubleSingleProductResidual(
     residual = residual + lowValue;
     return residual;
 #else
-    return (highValue - factorA * factorB) + lowValue;
+    return fma(-factorA, factorB, highValue) + lowValue;
 #endif
 }
 

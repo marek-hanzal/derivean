@@ -10,6 +10,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <vector>
 
 namespace derivean::render::simulation {
 
@@ -32,6 +33,9 @@ struct PendingAsyncSurfaceCacheCapture {
     double savedElapsedTimeSeconds = 0.0;
     std::uint64_t cacheAccessSequenceNumber = 0ULL;
     std::size_t departingShiftCount = 0U;
+    std::uint64_t departingMaximumModificationIdentifier = 0ULL;
+    std::vector<std::array<std::uint8_t, engine::gpu::gpuSurfaceDomainCount>> departingSiteMaterializationStates;
+    std::vector<std::array<std::size_t, engine::gpu::gpuSurfaceDomainCount>> departingSiteMaterializedModificationCounts;
     std::array<double, engine::gpu::gpuSurfaceDomainCount> domainShiftRemainderEastMeters{0.0, 0.0, 0.0, 0.0};
     std::array<double, engine::gpu::gpuSurfaceDomainCount> domainShiftRemainderNorthMeters{0.0, 0.0, 0.0, 0.0};
     std::array<SurfaceDomainLedgerEntry, engine::gpu::gpuSurfaceDomainCount> harvestedBoundaryLedger{};

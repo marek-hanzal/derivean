@@ -114,6 +114,13 @@ bool verifyGeologicalWarpOverlaysAndAblation97(
     const render::device::GraphicsDevice& graphicsDevice
 );
 
+// Verifies #113: route-independent & anchor-orientation-independent base terrain (including near the North Pole)
+// and physical-location persistence of local surface modifications across flight beyond D3, orbital cache hit,
+// LRU cache eviction, elapsed simulation time, and repeated revisits without duplication.
+bool verifyRouteIndependenceAndLocalPersistence113(
+    const render::device::GraphicsDevice& graphicsDevice
+);
+
 // Sub-5-second core GPU physics & mathematics loop (conservation, AMR coupling, radiative/solar/phase,
 // +100y emergent interior/isostasy, #95 cap/remelt felsic balance, sky fallback & #110 player collision).
 bool verifyFastPhysicsAndMathContracts(

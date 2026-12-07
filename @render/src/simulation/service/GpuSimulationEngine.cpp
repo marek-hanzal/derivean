@@ -1,4 +1,4 @@
-// Cohesive RAII facade coordinating GPU planet/surface steps, atomic reset uploads and rollback, split-clock canonical macro-step jumps and orbital time-warp, 4-slot probe ring, D3-gated epoch-synced readbacks, and completion-gated fence retirement (1553 lines).
+// Cohesive RAII facade coordinating GPU planet/surface steps, atomic reset uploads and rollback, split-clock canonical macro-step jumps and orbital time-warp, 4-slot probe ring, D3-gated epoch-synced readbacks, and completion-gated fence retirement (1618 lines).
 #include "simulation/service/GpuSimulationEngine.hpp"
 
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
@@ -13,6 +13,7 @@
 #include "simulation/fn/GpuTransferOperations.hpp"
 #include "simulation/fn/PlanetComputeDispatch.hpp"
 #include "simulation/fn/SurfaceComputeDispatch.hpp"
+#include "simulation/fn/SurfaceLocalModificationPersistence.hpp"
 #include "simulation/fn/SurfaceRadiativeCoolingDispatch.hpp"
 #include "simulation/fn/SurfaceRegionPersistence.hpp"
 #include "simulation/fn/SurfaceRegionReplay.hpp"
@@ -253,6 +254,8 @@ PlanetResetPersistenceBackup capturePlanetResetPersistenceBackup(
     persistenceBackup.recordedPlanetCellSnapshots = std::move(persistence.recordedPlanetCellSnapshots);
     persistenceBackup.surfaceRegionCache = std::move(persistence.surfaceRegionCache);
     persistenceBackup.visitedRegionHistories = std::move(persistence.visitedRegionHistories);
+    persistenceBackup.persistentModifiedSites = std::move(persistence.persistentModifiedSites);
+    persistenceBackup.nextLocalModificationIdentifier = persistence.nextLocalModificationIdentifier;
     persistenceBackup.activeRegionHistory = std::move(persistence.activeRegionHistory);
     return persistenceBackup;
 }
@@ -279,6 +282,8 @@ void restorePlanetResetPersistenceBackup(
     persistence.recordedPlanetCellSnapshots = std::move(persistenceBackup.recordedPlanetCellSnapshots);
     persistence.surfaceRegionCache = std::move(persistenceBackup.surfaceRegionCache);
     persistence.visitedRegionHistories = std::move(persistenceBackup.visitedRegionHistories);
+    persistence.persistentModifiedSites = std::move(persistenceBackup.persistentModifiedSites);
+    persistence.nextLocalModificationIdentifier = persistenceBackup.nextLocalModificationIdentifier;
     persistence.activeRegionHistory = std::move(persistenceBackup.activeRegionHistory);
     persistenceBackup = PlanetResetPersistenceBackup{};
 }
@@ -583,6 +588,17 @@ void capturePendingFrameSubmissionSnapshot(
     snapshot.deferReplayWorkThisFrame = persistence.replayState.deferReplayWorkThisFrame;
     snapshot.activeRegionAppliedShiftCount = persistence.activeRegionHistory.appliedShifts.size();
     snapshot.activeRegionCurrentAnchor = persistence.activeRegionHistory.currentAnchor;
+    snapshot.persistentSiteMaterializationStates.clear();
+    snapshot.persistentSiteMaterializedModificationCounts.clear();
+    snapshot.persistentSitePendingOrbitalWarpEventCounts.clear();
+    snapshot.persistentSiteMaterializationStates.reserve(persistence.persistentModifiedSites.size());
+    snapshot.persistentSiteMaterializedModificationCounts.reserve(persistence.persistentModifiedSites.size());
+    snapshot.persistentSitePendingOrbitalWarpEventCounts.reserve(persistence.persistentModifiedSites.size());
+    for (const auto& site : persistence.persistentModifiedSites) {
+        snapshot.persistentSiteMaterializationStates.push_back(site.domainMaterializationState);
+        snapshot.persistentSiteMaterializedModificationCounts.push_back(site.materializedModificationCountPerDomain);
+        snapshot.persistentSitePendingOrbitalWarpEventCounts.push_back(site.pendingOrbitalWarpEvents.size());
+    }
 }
 
 void commitPendingFrameSubmission(SurfaceRegionPersistenceState& persistence) noexcept {
@@ -639,6 +655,25 @@ void rollbackPendingFrameSubmission(
             persistence.activeRegionHistory.appliedShifts.resize(snapshot.activeRegionAppliedShiftCount);
         }
         persistence.activeRegionHistory.currentAnchor = snapshot.activeRegionCurrentAnchor;
+        const std::size_t restoreSiteCount = std::min(
+            snapshot.persistentSiteMaterializationStates.size(),
+            persistence.persistentModifiedSites.size()
+        );
+        for (std::size_t siteIndex = 0U; siteIndex < restoreSiteCount; ++siteIndex) {
+            persistence.persistentModifiedSites[siteIndex].domainMaterializationState =
+                snapshot.persistentSiteMaterializationStates[siteIndex];
+            if (siteIndex < snapshot.persistentSiteMaterializedModificationCounts.size()) {
+                persistence.persistentModifiedSites[siteIndex].materializedModificationCountPerDomain =
+                    snapshot.persistentSiteMaterializedModificationCounts[siteIndex];
+            }
+            if (siteIndex < snapshot.persistentSitePendingOrbitalWarpEventCounts.size() &&
+                persistence.persistentModifiedSites[siteIndex].pendingOrbitalWarpEvents.size() >
+                    snapshot.persistentSitePendingOrbitalWarpEventCounts[siteIndex]) {
+                persistence.persistentModifiedSites[siteIndex].pendingOrbitalWarpEvents.resize(
+                    snapshot.persistentSitePendingOrbitalWarpEventCounts[siteIndex]
+                );
+            }
+        }
     }
     resources.activePlanetBufferIndex = snapshot.activePlanetBufferIndex;
     resources.gpuPlanetCommittedClock = snapshot.gpuPlanetCommittedClock;
@@ -986,6 +1021,7 @@ std::uint32_t GpuSimulationEngine::dispatchOrbitalTimeWarpBudget(
         }
 
         dispatchPlanetRadiativeCoolingPass(commandBuffer, resources_, worldState, stepStartClock, stepSeconds);
+        recordOrbitalMacroWarpStepForPersistentSites(persistence_, stepStartClock, stepSeconds);
         ++executedSteps;
 
         if (executedSteps >= maxMacroStepsPerFrame || worldState.pendingOrbitalWarpSeconds <= 1.0e-9) {
@@ -1055,6 +1091,13 @@ bool GpuSimulationEngine::uploadSurfaceBoundaryLedgerBlocking(
 
 bool GpuSimulationEngine::syncCurrentPlanetStateBlocking(engine::world::SimulationWorldState& worldState) {
     return simulation::syncCurrentPlanetStateBlocking(resources_, worldState);
+}
+
+bool GpuSimulationEngine::applyLocalSurfaceModification(
+    engine::world::SimulationWorldState& worldState,
+    const engine::voxel::SurfaceLocalModification& modification
+) {
+    return simulation::commitLocalSurfaceModification(resources_, persistence_, worldState, modification);
 }
 
 std::size_t GpuSimulationEngine::retainedShiftHistoryBytes() const noexcept {
@@ -1157,8 +1200,21 @@ void dispatchFrameSimulation(
         };
         const SurfaceAnchorInteriorColumn hostInteriorColumn =
             sampleAuthoritativeHostInteriorColumn(worldState, worldState.surfaceAnchor);
+        if (!preparePersistentModifiedSitesForAnchor(resources, persistence, worldState, worldState.surfaceAnchor)) {
+            std::fprintf(
+                stderr,
+                "[render] Failed to evolve overlapping persistent modified site before live surface shift.\n"
+            );
+        }
         const engine::gpu::GpuCrustReliefParams shiftCrustRelief =
             engine::gpu::buildSurfaceCrustReliefParams(worldState.planetConfiguration, worldState.surfaceAnchor);
+        const double fallbackFloorTemperatureKelvin =
+            worldState.planetConfiguration.enableRadiativeCoolingToSpace
+                ? std::min(
+                      worldState.planetConfiguration.minimumTemperatureKelvin,
+                      worldState.planetConfiguration.spaceBackgroundTemperatureKelvin
+                  )
+                : worldState.planetConfiguration.minimumTemperatureKelvin;
         if (dispatchSurfaceShift(
                 commandBuffer,
                 resources,
@@ -1169,8 +1225,17 @@ void dispatchFrameSimulation(
                 anchorSample.fluidDepthMeters,
                 &shiftSpatialPatch,
                 &shiftCrustRelief,
-                &hostInteriorColumn
+                &hostInteriorColumn,
+                fallbackFloorTemperatureKelvin
             )) {
+            if (!compositePersistentModifiedSitesOnCommandBuffer(
+                    commandBuffer, resources, persistence, worldState, worldState.surfaceAnchor, false
+                )) {
+                std::fprintf(
+                    stderr,
+                    "[render] Persistent modified site composite failed after live surface shift; site remains pending.\n"
+                );
+            }
             worldState.pendingGpuShiftEastMeters = 0.0;
             worldState.pendingGpuShiftNorthMeters = 0.0;
             recordActiveRegionShift(

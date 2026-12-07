@@ -1,4 +1,4 @@
-// Cohesive GPU surface compute pass dispatchers: domain initialization, substepped physics, two-way coupling, reflux, atomic scratch-ledger shift, cooling/geothermal, origin foot sync, and probe (1331 lines).
+// Cohesive GPU surface compute pass dispatchers: domain initialization, substepped physics, two-way coupling, reflux, atomic scratch-ledger shift, cooling/geothermal, origin foot sync, and probe (1276 lines).
 #include "simulation/fn/SurfaceComputeDispatch.hpp"
 
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
@@ -260,30 +260,7 @@ bool dispatchSurfaceInitializeDomains(
         return false;
     }
 
-    constexpr std::size_t modeCount = 12U;
-    constexpr std::array<double, modeCount> modeWavelengthsMeters = {
-        1600.0, 960.0, 540.0, 310.0, 180.0, 105.0,
-        64.0, 42.0, 28.0, 19.0, 13.0, 8.5
-    };
-    constexpr std::array<double, modeCount> modeAmplitudesMeters = {
-        0.34, 0.28, 0.24, 0.20, 0.17, 0.14,
-        0.12, 0.095, 0.075, 0.060, 0.045, 0.035
-    };
-    constexpr std::array<double, modeCount> temperatureAmplitudesKelvin = {
-        32.0, 26.0, 22.0, 18.0, 15.0, 12.0,
-        10.0, 8.0, 6.0, 5.0, 4.0, 3.0
-    };
-
-    const double gravity = planetConfiguration.surfaceGravityMetersPerSecondSquared;
-    const double twoPi = 2.0 * std::numbers::pi;
-    const double reliefAmplitudeScale = (planetConfiguration.initialWaveAmplitudeMeters > 0.0) ? 1.0 : 0.0;
-    const double thermalAnomalyScale =
-        (planetConfiguration.initialTemperatureAnomalyKelvin > 0.0)
-            ? (planetConfiguration.initialTemperatureAnomalyKelvin / 250.0)
-            : 0.0;
-    const std::uint64_t seedValue =
-        planetConfiguration.randomSeed ^
-        (static_cast<std::uint64_t>(surfaceAnchor.hostingPlanetCellIndex) * 0x9E3779B97F4A7C15ULL);
+    (void)elapsedSimulationSeconds;
 
     const double initMinimumEnthalpy = derivean::simulation::material::computeSpecificEnthalpyEquivalentKelvin(
         planetConfiguration.minimumTemperatureKelvin, primaryFluidMaterial
@@ -336,7 +313,7 @@ bool dispatchSurfaceInitializeDomains(
         static_cast<float>(initMinimumEnthalpy),
         static_cast<float>(effectiveFloorEnthalpy),
         static_cast<float>(maximumEnthalpy),
-        static_cast<float>(thermalAnomalyScale),
+        0.0f,
     };
 
     std::uint32_t patchTriangleCount = 0U;
@@ -388,52 +365,6 @@ bool dispatchSurfaceInitializeDomains(
         crustReliefParams.amplitudes47[2],
         crustReliefParams.amplitudes47[3],
     };
-
-    for (std::size_t modeIndex = 0U; modeIndex < modeCount; ++modeIndex) {
-        const double azimuth =
-            (derivean::simulation::math::sampleDeterministicSignedUnit(seedValue, modeIndex * 8ULL + 1ULL) + 1.0) *
-            std::numbers::pi;
-        const double wavelength = modeWavelengthsMeters[modeIndex];
-        const double waveNumber = twoPi / wavelength;
-        const double kEast = waveNumber * std::cos(azimuth);
-        const double kNorth = waveNumber * std::sin(azimuth);
-        const double airyAngularFrequency = std::sqrt(gravity * waveNumber);
-        const double phaseRadians =
-            derivean::simulation::math::sampleDeterministicSignedUnit(seedValue, modeIndex * 8ULL + 2ULL) *
-            std::numbers::pi;
-        const double tempPhaseRadians =
-            derivean::simulation::math::sampleDeterministicSignedUnit(seedValue, modeIndex * 8ULL + 3ULL) *
-            std::numbers::pi;
-        const double temporalAngle = airyAngularFrequency * elapsedSimulationSeconds + phaseRadians;
-        const double tempAngle = airyAngularFrequency * elapsedSimulationSeconds * 0.25 + tempPhaseRadians;
-        const double waveNumberMagnitude = std::hypot(kEast, kNorth);
-        const double invK = (waveNumberMagnitude > 1.0e-12) ? (1.0 / waveNumberMagnitude) : 0.0;
-        const double scaledTempAmp = temperatureAmplitudesKelvin[modeIndex] * thermalAnomalyScale;
-        float bandKind = 0.0f;
-        if (wavelength < 48.0) {
-            bandKind = 2.0f;
-        } else if (wavelength < 400.0) {
-            bandKind = 1.0f;
-        }
-        initUniforms.waveModeKAndAmplitude[modeIndex] = glm::vec4{
-            static_cast<float>(kEast),
-            static_cast<float>(kNorth),
-            static_cast<float>(modeAmplitudesMeters[modeIndex] * reliefAmplitudeScale),
-            static_cast<float>(airyAngularFrequency),
-        };
-        initUniforms.waveModeTemporalAndThermal[modeIndex] = glm::vec4{
-            static_cast<float>(std::cos(temporalAngle)),
-            static_cast<float>(std::sin(temporalAngle)),
-            static_cast<float>(scaledTempAmp * std::cos(tempAngle)),
-            static_cast<float>(scaledTempAmp * std::sin(tempAngle)),
-        };
-        initUniforms.waveModeDirectionAndBand[modeIndex] = glm::vec4{
-            static_cast<float>(kEast * invK),
-            static_cast<float>(kNorth * invK),
-            bandKind,
-            0.0f,
-        };
-    }
 
     SDL_GPUStorageBufferReadWriteBinding outputBinding{
         resources.surfaceCellStateBuffers[resources.activeSurfaceBufferIndex], false
@@ -703,7 +634,8 @@ bool prepareSurfaceShiftOnScratchBuffers(
     const engine::gpu::SurfacePlanetSpatialPatch* planetSpatialPatch,
     const engine::gpu::GpuCrustReliefParams* crustReliefParams,
     const SurfaceAnchorInteriorColumn* targetAnchorInteriorColumn,
-    PreparedSurfaceShiftTransaction& outputPreparedTransaction
+    PreparedSurfaceShiftTransaction& outputPreparedTransaction,
+    double fallbackFloorTemperatureKelvin
 ) noexcept {
     outputPreparedTransaction = PreparedSurfaceShiftTransaction{};
 
@@ -895,7 +827,18 @@ bool prepareSurfaceShiftOnScratchBuffers(
         static_cast<float>(fallbackMaterialSlot),
         static_cast<float>(std::max(fallbackThermalColumnDepthMeters, 0.0)),
     };
-    shiftUniforms.planetFallbackPrecision = glm::vec4{fallbackSpecificEnthalpyLow, 0.0f, 0.0f, 0.0f};
+    const double fallbackFloorSpecificEnthalpy =
+        (fallbackFloorTemperatureKelvin > 0.0)
+            ? derivean::simulation::material::computeSpecificEnthalpyEquivalentKelvin(
+                  fallbackFloorTemperatureKelvin, fallbackMaterial
+              )
+            : 0.0;
+    shiftUniforms.planetFallbackPrecision = glm::vec4{
+        fallbackSpecificEnthalpyLow,
+        static_cast<float>(fallbackFloorSpecificEnthalpy),
+        0.0f,
+        0.0f,
+    };
     const std::uint32_t nextSurfaceIndex = 1U - resources.activeSurfaceBufferIndex;
     SDL_GPUStorageBufferReadWriteBinding outputBindings[2] = {
         SDL_GPUStorageBufferReadWriteBinding{resources.surfaceCellStateBuffers[nextSurfaceIndex], false},
@@ -1008,7 +951,8 @@ bool dispatchSurfaceShift(
     double fallbackThermalColumnDepthMeters,
     const engine::gpu::SurfacePlanetSpatialPatch* planetSpatialPatch,
     const engine::gpu::GpuCrustReliefParams* crustReliefParams,
-    const SurfaceAnchorInteriorColumn* targetAnchorInteriorColumn
+    const SurfaceAnchorInteriorColumn* targetAnchorInteriorColumn,
+    double fallbackFloorTemperatureKelvin
 ) noexcept {
     PreparedSurfaceShiftTransaction preparedTransaction{};
     if (!prepareSurfaceShiftOnScratchBuffers(
@@ -1022,7 +966,8 @@ bool dispatchSurfaceShift(
             planetSpatialPatch,
             crustReliefParams,
             targetAnchorInteriorColumn,
-            preparedTransaction
+            preparedTransaction,
+            fallbackFloorTemperatureKelvin
         )) {
         return false;
     }

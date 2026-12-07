@@ -80,7 +80,8 @@ bool prepareSurfaceShiftOnScratchBuffers(
     const engine::gpu::SurfacePlanetSpatialPatch* planetSpatialPatch,
     const engine::gpu::GpuCrustReliefParams* crustReliefParams,
     const SurfaceAnchorInteriorColumn* targetAnchorInteriorColumn,
-    PreparedSurfaceShiftTransaction& outputPreparedTransaction
+    PreparedSurfaceShiftTransaction& outputPreparedTransaction,
+    double fallbackFloorTemperatureKelvin = -1.0
 ) noexcept;
 
 // Phase 2 of an atomic GPU surface shift: commits domainBoundaryLedgerScratchBuffer -> domainBoundaryLedgerBuffer
@@ -109,7 +110,8 @@ bool dispatchSurfaceShift(
     double fallbackThermalColumnDepthMeters = 0.0,
     const engine::gpu::SurfacePlanetSpatialPatch* planetSpatialPatch = nullptr,
     const engine::gpu::GpuCrustReliefParams* crustReliefParams = nullptr,
-    const SurfaceAnchorInteriorColumn* targetAnchorInteriorColumn = nullptr
+    const SurfaceAnchorInteriorColumn* targetAnchorInteriorColumn = nullptr,
+    double fallbackFloorTemperatureKelvin = -1.0
 ) noexcept;
 
 // Dispatches the authoritative GPU SurfaceProbe.comp shader at the player/origin footprint,

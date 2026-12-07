@@ -1,4 +1,6 @@
-// Cohesive coordinate-preserving GPU surface domain shift with 48-bit parent enthalpy inheritance, exact GPU Delaunay patch, sphere-anchored crust relief, and shift ledger (473 lines).
+// Cohesive coordinate-preserving GPU surface domain shift with route-independent differential base-terrain
+// inheritance (#113), 48-bit conservative parent enthalpy handoff, exact GPU Delaunay patch, sphere-anchored
+// crust relief, and shift ledger (608 lines).
 #include "simulation/PhaseEquilibriumCommon.slang"
 #include "simulation/SurfaceDelaunayPatchCommon.slang"
 
@@ -17,8 +19,8 @@ struct ShiftUniforms {
     float4 preShiftRemainderEastMeters;
     float4 preShiftRemainderNorthMeters;
     float4 planetFallbackState;          // x = depthAnomalyMeters, y = temperatureKelvin, z = gpuMaterialIndex, w = bedrockMeters
-    float4 planetFallbackThermodynamics; // x = specificEnthalpyHigh, y = solidFraction, z = thermoMaterialIndex, w = thermalColumnDepthMeters
-    float4 planetFallbackPrecision;      // x = specificEnthalpyLow (#86), yzw = reserved
+    float4 planetFallbackThermodynamics; // x = specificEnthalpyHigh, y = solidFraction, z = thermodynamicMaterialIndex, w = thermalColumnDepthMeters
+    float4 planetFallbackPrecision;      // x = specificEnthalpyLow (#86), y = fallbackFloorSpecificEnthalpy (#113), zw = reserved
     float4 postShiftRemainderEastMeters;
     float4 postShiftRemainderNorthMeters;
     float4 planetPatchParameters;        // x = triangleCount, y = planetRadiusMeters, z = referenceFluidDepthMeters, w = reserved
@@ -70,12 +72,17 @@ float evaluateGlobalCrustRelief(float localEastMeters, float localNorthMeters, f
 }
 
 // Samples local planetary chemical crust maturity [0..1] from the shared Delaunay spatial patch (#95, #112).
-float samplePatchCrustMaturityScale(float localEastMeters, float localNorthMeters, float planetRadiusMeters, uint triCount) {
-    if (triCount == 0u) {
+float samplePatchCrustMaturityScale(
+    float localEastMeters,
+    float localNorthMeters,
+    float planetRadiusMeters,
+    uint triangleCount
+) {
+    if (triangleCount == 0u) {
         return 0.0;
     }
     const SurfaceDelaunaySample patchSample = samplePlanetDelaunayPatchCommon(
-        planetPatchTriangles, triCount, localEastMeters, localNorthMeters, planetRadiusMeters
+        planetPatchTriangles, triangleCount, localEastMeters, localNorthMeters, planetRadiusMeters
     );
     if (!patchSample.differentiationActive) {
         return 0.0;
@@ -159,41 +166,6 @@ void csMain(
                     weightNorthWest * sampleNorthWest.depthMomentumTemperature.x +
                     weightNorthEast * sampleNorthEast.depthMomentumTemperature.x;
                 const float safeParentDepth = max(parentDepth, 1.0e-3);
-                // Interpolate conserved 48-bit column enthalpy (hi, lo) relative to baseTheta without FP32 collapse
-                // so newly exposed finer cells retain the parent's exact sub-ULP thermal residual (#78, #86).
-                const float baseTheta =
-                    sampleSouthWest.enthalpyAndRates.x / max(sampleSouthWest.depthMomentumTemperature.x, 1.0e-3);
-                const float residualEnthalpySW = computeDoubleSingleProductResidual(
-                    sampleSouthWest.enthalpyAndRates.x,
-                    sampleSouthWest.precisionAndThermodynamics.x,
-                    sampleSouthWest.depthMomentumTemperature.x,
-                    baseTheta
-                );
-                const float residualEnthalpySE = computeDoubleSingleProductResidual(
-                    sampleSouthEast.enthalpyAndRates.x,
-                    sampleSouthEast.precisionAndThermodynamics.x,
-                    sampleSouthEast.depthMomentumTemperature.x,
-                    baseTheta
-                );
-                const float residualEnthalpyNW = computeDoubleSingleProductResidual(
-                    sampleNorthWest.enthalpyAndRates.x,
-                    sampleNorthWest.precisionAndThermodynamics.x,
-                    sampleNorthWest.depthMomentumTemperature.x,
-                    baseTheta
-                );
-                const float residualEnthalpyNE = computeDoubleSingleProductResidual(
-                    sampleNorthEast.enthalpyAndRates.x,
-                    sampleNorthEast.precisionAndThermodynamics.x,
-                    sampleNorthEast.depthMomentumTemperature.x,
-                    baseTheta
-                );
-                const float parentResidualEnthalpy =
-                    weightSouthWest * residualEnthalpySW +
-                    weightSouthEast * residualEnthalpySE +
-                    weightNorthWest * residualEnthalpyNW +
-                    weightNorthEast * residualEnthalpyNE;
-                const float parentResidualTheta = parentResidualEnthalpy / safeParentDepth;
-                const float parentSpecificEnthalpy = baseTheta + parentResidualTheta;
                 const float parentVelocityEast =
                     (weightSouthWest * sampleSouthWest.depthMomentumTemperature.y +
                      weightSouthEast * sampleSouthEast.depthMomentumTemperature.y +
@@ -204,9 +176,23 @@ void csMain(
                      weightSouthEast * sampleSouthEast.depthMomentumTemperature.z +
                      weightNorthWest * sampleNorthWest.depthMomentumTemperature.z +
                      weightNorthEast * sampleNorthEast.depthMomentumTemperature.z) / safeParentDepth;
-                // Differential sphere-anchored crust relief inheritance (#108): strip the parent stencil's
-                // analytic relief before bilinearly interpolating the smooth planetary/custom bedrock residual,
-                // then evaluate exact sphere-anchored relief at the child cell's true physical coordinates.
+
+                const SurfaceCellState nearestParentSample =
+                    (weightNorth < 0.5)
+                        ? ((weightEast < 0.5) ? sampleSouthWest : sampleSouthEast)
+                        : ((weightEast < 0.5) ? sampleNorthWest : sampleNorthEast);
+                const uint nearestParentMaterialIndex = clamp(uint(nearestParentSample.substrateAndMaterial.y + 0.5), 0u, 127u);
+                const uint thermodynamicMaterialIndex = resolveStoredThermodynamicMaterialIndex(
+                    nearestParentSample.precisionAndThermodynamics.z, nearestParentMaterialIndex, materialTable
+                );
+                const GpuMaterialParameters thermodynamicMaterial = materialTable[thermodynamicMaterialIndex];
+                const float materialMinimumEnthalpy = computeMinimumSpecificEnthalpyEquivalentKelvin(thermodynamicMaterial);
+                const float effectiveFloorEnthalpy =
+                    (uniforms.planetFallbackPrecision.y > 0.0)
+                        ? min(materialMinimumEnthalpy, uniforms.planetFallbackPrecision.y)
+                        : materialMinimumEnthalpy;
+                const float maximumEnthalpy = computeMaximumSpecificEnthalpyEquivalentKelvin(thermodynamicMaterial);
+
                 const int parentEast0 = clamp(baseEast, 0, 511);
                 const int parentEast1 = clamp(baseEast + 1, 0, 511);
                 const int parentNorth0 = clamp(baseNorth, 0, 511);
@@ -223,64 +209,240 @@ void csMain(
                 const float parentNewNorth1 = newNorthMeters +
                     (((float(parentNorth1) + 0.5 - 256.0) * parentSpacing - uniforms.preShiftRemainderNorthMeters[parentDomain]) -
                      physicalNorthFromOldAnchor);
-                const uint patchTriCountForParent = uint(uniforms.planetPatchParameters.x + 0.5);
-                const float parentCrustMaturity =
-                    samplePatchCrustMaturityScale(newEastMeters, newNorthMeters, planetRadius, patchTriCountForParent);
-                const float reliefSW =
-                    (1.0 - computeMobileLiquidFraction(sampleSouthWest.enthalpyAndRates.w)) * parentCrustMaturity *
-                    evaluateGlobalCrustRelief(parentNewEast0, parentNewNorth0, planetRadius);
-                const float reliefSE =
-                    (1.0 - computeMobileLiquidFraction(sampleSouthEast.enthalpyAndRates.w)) * parentCrustMaturity *
-                    evaluateGlobalCrustRelief(parentNewEast1, parentNewNorth0, planetRadius);
-                const float reliefNW =
-                    (1.0 - computeMobileLiquidFraction(sampleNorthWest.enthalpyAndRates.w)) * parentCrustMaturity *
-                    evaluateGlobalCrustRelief(parentNewEast0, parentNewNorth1, planetRadius);
-                const float reliefNE =
-                    (1.0 - computeMobileLiquidFraction(sampleNorthEast.enthalpyAndRates.w)) * parentCrustMaturity *
-                    evaluateGlobalCrustRelief(parentNewEast1, parentNewNorth1, planetRadius);
-                const float parentResidualBedrock =
-                    weightSouthWest * (sampleSouthWest.substrateAndMaterial.x - reliefSW) +
-                    weightSouthEast * (sampleSouthEast.substrateAndMaterial.x - reliefSE) +
-                    weightNorthWest * (sampleNorthWest.substrateAndMaterial.x - reliefNW) +
-                    weightNorthEast * (sampleNorthEast.substrateAndMaterial.x - reliefNE);
-                const float parentThermalColumnDepth = max(
-                    weightSouthWest * sampleSouthWest.precisionAndThermodynamics.w +
-                        weightSouthEast * sampleSouthEast.precisionAndThermodynamics.w +
-                        weightNorthWest * sampleNorthWest.precisionAndThermodynamics.w +
-                        weightNorthEast * sampleNorthEast.precisionAndThermodynamics.w,
-                    0.0
-                );
 
-                const uint parentMaterialIndex = clamp(uint(sampleSouthWest.substrateAndMaterial.y + 0.5), 0u, 127u);
-                const uint thermoMaterialIndex = resolveStoredThermodynamicMaterialIndex(
-                    sampleSouthWest.precisionAndThermodynamics.z, parentMaterialIndex, materialTable
-                );
-                const GpuMaterialParameters thermoMaterial = materialTable[thermoMaterialIndex];
-                const float minimumEnthalpy = computeMinimumSpecificEnthalpyEquivalentKelvin(thermoMaterial);
-                const float maximumEnthalpy = computeMaximumSpecificEnthalpyEquivalentKelvin(thermoMaterial);
-                const float clampedSpecificEnthalpy = clamp(parentSpecificEnthalpy, minimumEnthalpy, maximumEnthalpy);
+                const uint patchTriangleCountForParent = uint(uniforms.planetPatchParameters.x + 0.5);
+                const uint planetThermodynamicMaterialIndex = clamp(uint(uniforms.planetFallbackThermodynamics.z + 0.5), 0u, 127u);
+
+                float baseTheta =
+                    sampleSouthWest.enthalpyAndRates.x / max(sampleSouthWest.depthMomentumTemperature.x, 1.0e-3);
+                float parentResidualTheta = 0.0;
+                float resolvedBedrockMeters = 0.0;
+                float resolvedThermalColumnDepth = 0.0;
+                uint resolvedBaseMaterialForNearestParent = nearestParentMaterialIndex;
+                bool hasRouteIndependentChildBase = false;
+                SurfaceDelaunaySample childDelaunaySample;
+                childDelaunaySample.bedrockElevationMeters = 0.0;
+                childDelaunaySample.thermalColumnDepthMeters = 0.0;
+                childDelaunaySample.baseTheta = 0.0;
+                childDelaunaySample.residualTheta = 0.0;
+                childDelaunaySample.chemicalCrustMeters = 0.0;
+                childDelaunaySample.felsicFraction = 0.0;
+                childDelaunaySample.basaltSlot = -1.0;
+                childDelaunaySample.graniteSlot = -1.0;
+                childDelaunaySample.differentiationActive = false;
+                childDelaunaySample.matchedTriangleIndex = 0u;
+
+                if (patchTriangleCountForParent > 0u) {
+                    // Full differential parent inheritance (#108, #113): subtract exact sphere-intrinsic base
+                    // terrain (Delaunay elevation, 48-bit enthalpy, thermal depth, and crust relief) at all 4
+                    // parent corners, bilinearly inherit only true local anomalies, and reconstruct the child
+                    // base at exact physical coordinates so routes with different anchor rotations agree.
+                    const GpuMaterialParameters planetThermodynamicMaterial = materialTable[planetThermodynamicMaterialIndex];
+                    const float planetMaterialFloor = computeMinimumSpecificEnthalpyEquivalentKelvin(planetThermodynamicMaterial);
+                    const float planetEffectiveFloor =
+                        (uniforms.planetFallbackPrecision.y > 0.0)
+                            ? min(planetMaterialFloor, uniforms.planetFallbackPrecision.y)
+                            : planetMaterialFloor;
+                    const float planetMaximumEnthalpy = computeMaximumSpecificEnthalpyEquivalentKelvin(planetThermodynamicMaterial);
+
+                    const AuthoritativeBaseSurfaceSample childBase = evaluateAuthoritativeBaseSurfaceSampleCommon(
+                        planetPatchTriangles, patchTriangleCountForParent, newEastMeters, newNorthMeters, planetRadius,
+                        planetThermodynamicMaterial, planetThermodynamicMaterialIndex, planetEffectiveFloor, planetMaximumEnthalpy, true,
+                        uniforms.crustReliefWaveVectorAndPhase, uniforms.crustReliefAmplitudes03, uniforms.crustReliefAmplitudes47,
+                        0xFFFFFFFFu
+                    );
+                    childDelaunaySample = childBase.delaunaySample;
+                    const AuthoritativeBaseSurfaceSample parentBaseSouthWest = evaluateAuthoritativeBaseSurfaceSampleCommon(
+                        planetPatchTriangles, patchTriangleCountForParent, parentNewEast0, parentNewNorth0, planetRadius,
+                        planetThermodynamicMaterial, planetThermodynamicMaterialIndex, planetEffectiveFloor, planetMaximumEnthalpy, true,
+                        uniforms.crustReliefWaveVectorAndPhase, uniforms.crustReliefAmplitudes03, uniforms.crustReliefAmplitudes47,
+                        childBase.matchedTriangleIndex
+                    );
+                    const AuthoritativeBaseSurfaceSample parentBaseSouthEast = evaluateAuthoritativeBaseSurfaceSampleCommon(
+                        planetPatchTriangles, patchTriangleCountForParent, parentNewEast1, parentNewNorth0, planetRadius,
+                        planetThermodynamicMaterial, planetThermodynamicMaterialIndex, planetEffectiveFloor, planetMaximumEnthalpy, true,
+                        uniforms.crustReliefWaveVectorAndPhase, uniforms.crustReliefAmplitudes03, uniforms.crustReliefAmplitudes47,
+                        childBase.matchedTriangleIndex
+                    );
+                    const AuthoritativeBaseSurfaceSample parentBaseNorthWest = evaluateAuthoritativeBaseSurfaceSampleCommon(
+                        planetPatchTriangles, patchTriangleCountForParent, parentNewEast0, parentNewNorth1, planetRadius,
+                        planetThermodynamicMaterial, planetThermodynamicMaterialIndex, planetEffectiveFloor, planetMaximumEnthalpy, true,
+                        uniforms.crustReliefWaveVectorAndPhase, uniforms.crustReliefAmplitudes03, uniforms.crustReliefAmplitudes47,
+                        childBase.matchedTriangleIndex
+                    );
+                    const AuthoritativeBaseSurfaceSample parentBaseNorthEast = evaluateAuthoritativeBaseSurfaceSampleCommon(
+                        planetPatchTriangles, patchTriangleCountForParent, parentNewEast1, parentNewNorth1, planetRadius,
+                        planetThermodynamicMaterial, planetThermodynamicMaterialIndex, planetEffectiveFloor, planetMaximumEnthalpy, true,
+                        uniforms.crustReliefWaveVectorAndPhase, uniforms.crustReliefAmplitudes03, uniforms.crustReliefAmplitudes47,
+                        childBase.matchedTriangleIndex
+                    );
+
+                    const float parentBedrockAnomaly =
+                        weightSouthWest * (sampleSouthWest.substrateAndMaterial.x - parentBaseSouthWest.bedrockElevationMeters) +
+                        weightSouthEast * (sampleSouthEast.substrateAndMaterial.x - parentBaseSouthEast.bedrockElevationMeters) +
+                        weightNorthWest * (sampleNorthWest.substrateAndMaterial.x - parentBaseNorthWest.bedrockElevationMeters) +
+                        weightNorthEast * (sampleNorthEast.substrateAndMaterial.x - parentBaseNorthEast.bedrockElevationMeters);
+                    resolvedBedrockMeters = childBase.bedrockElevationMeters + parentBedrockAnomaly;
+
+                    const float parentThermalDepthAnomaly =
+                        weightSouthWest * (sampleSouthWest.precisionAndThermodynamics.w - parentBaseSouthWest.thermalColumnDepthMeters) +
+                        weightSouthEast * (sampleSouthEast.precisionAndThermodynamics.w - parentBaseSouthEast.thermalColumnDepthMeters) +
+                        weightNorthWest * (sampleNorthWest.precisionAndThermodynamics.w - parentBaseNorthWest.thermalColumnDepthMeters) +
+                        weightNorthEast * (sampleNorthEast.precisionAndThermodynamics.w - parentBaseNorthEast.thermalColumnDepthMeters);
+                    resolvedThermalColumnDepth = max(childBase.thermalColumnDepthMeters + parentThermalDepthAnomaly, 0.0);
+
+                    const AuthoritativeBaseSurfaceSample nearestParentBase =
+                        (weightNorth < 0.5)
+                            ? ((weightEast < 0.5) ? parentBaseSouthWest : parentBaseSouthEast)
+                            : ((weightEast < 0.5) ? parentBaseNorthWest : parentBaseNorthEast);
+                    resolvedBaseMaterialForNearestParent = nearestParentBase.materialIndex;
+                    hasRouteIndependentChildBase = true;
+
+                    if (thermodynamicMaterialIndex == planetThermodynamicMaterialIndex) {
+                        baseTheta = childBase.baseTheta;
+
+                        // Conservative depth-weighted 48-bit column-enthalpy anomaly (#78, #86, #113):
+                        // evaluate each corner against its own sphere-intrinsic base directly and combine
+                        // the sub-ULP residuals before computeDoubleSingleProductResidual so fast-math
+                        // backends (Metal / DXIL) cannot cancel baseTheta and swallow H_lo into H_hi.
+                        const float parentAnomalyEnthalpySouthWest = computeDoubleSingleProductResidual(
+                            sampleSouthWest.enthalpyAndRates.x,
+                            sampleSouthWest.precisionAndThermodynamics.x -
+                                sampleSouthWest.depthMomentumTemperature.x * parentBaseSouthWest.residualTheta,
+                            sampleSouthWest.depthMomentumTemperature.x,
+                            parentBaseSouthWest.baseTheta
+                        );
+                        const float parentAnomalyEnthalpySouthEast = computeDoubleSingleProductResidual(
+                            sampleSouthEast.enthalpyAndRates.x,
+                            sampleSouthEast.precisionAndThermodynamics.x -
+                                sampleSouthEast.depthMomentumTemperature.x * parentBaseSouthEast.residualTheta,
+                            sampleSouthEast.depthMomentumTemperature.x,
+                            parentBaseSouthEast.baseTheta
+                        );
+                        const float parentAnomalyEnthalpyNorthWest = computeDoubleSingleProductResidual(
+                            sampleNorthWest.enthalpyAndRates.x,
+                            sampleNorthWest.precisionAndThermodynamics.x -
+                                sampleNorthWest.depthMomentumTemperature.x * parentBaseNorthWest.residualTheta,
+                            sampleNorthWest.depthMomentumTemperature.x,
+                            parentBaseNorthWest.baseTheta
+                        );
+                        const float parentAnomalyEnthalpyNorthEast = computeDoubleSingleProductResidual(
+                            sampleNorthEast.enthalpyAndRates.x,
+                            sampleNorthEast.precisionAndThermodynamics.x -
+                                sampleNorthEast.depthMomentumTemperature.x * parentBaseNorthEast.residualTheta,
+                            sampleNorthEast.depthMomentumTemperature.x,
+                            parentBaseNorthEast.baseTheta
+                        );
+
+                        const float parentEnthalpyAnomaly =
+                            (weightSouthWest * parentAnomalyEnthalpySouthWest +
+                             weightSouthEast * parentAnomalyEnthalpySouthEast +
+                             weightNorthWest * parentAnomalyEnthalpyNorthWest +
+                             weightNorthEast * parentAnomalyEnthalpyNorthEast) / safeParentDepth;
+                        parentResidualTheta = childBase.residualTheta + parentEnthalpyAnomaly;
+                    } else {
+                        const float residualEnthalpySouthWest = computeDoubleSingleProductResidual(
+                            sampleSouthWest.enthalpyAndRates.x, sampleSouthWest.precisionAndThermodynamics.x,
+                            sampleSouthWest.depthMomentumTemperature.x, baseTheta
+                        );
+                        const float residualEnthalpySouthEast = computeDoubleSingleProductResidual(
+                            sampleSouthEast.enthalpyAndRates.x, sampleSouthEast.precisionAndThermodynamics.x,
+                            sampleSouthEast.depthMomentumTemperature.x, baseTheta
+                        );
+                        const float residualEnthalpyNorthWest = computeDoubleSingleProductResidual(
+                            sampleNorthWest.enthalpyAndRates.x, sampleNorthWest.precisionAndThermodynamics.x,
+                            sampleNorthWest.depthMomentumTemperature.x, baseTheta
+                        );
+                        const float residualEnthalpyNorthEast = computeDoubleSingleProductResidual(
+                            sampleNorthEast.enthalpyAndRates.x, sampleNorthEast.precisionAndThermodynamics.x,
+                            sampleNorthEast.depthMomentumTemperature.x, baseTheta
+                        );
+                        parentResidualTheta =
+                            (weightSouthWest * residualEnthalpySouthWest +
+                             weightSouthEast * residualEnthalpySouthEast +
+                             weightNorthWest * residualEnthalpyNorthWest +
+                             weightNorthEast * residualEnthalpyNorthEast) / safeParentDepth;
+                    }
+                } else {
+                    const float residualEnthalpySouthWest = computeDoubleSingleProductResidual(
+                        sampleSouthWest.enthalpyAndRates.x, sampleSouthWest.precisionAndThermodynamics.x,
+                        sampleSouthWest.depthMomentumTemperature.x, baseTheta
+                    );
+                    const float residualEnthalpySouthEast = computeDoubleSingleProductResidual(
+                        sampleSouthEast.enthalpyAndRates.x, sampleSouthEast.precisionAndThermodynamics.x,
+                        sampleSouthEast.depthMomentumTemperature.x, baseTheta
+                    );
+                    const float residualEnthalpyNorthWest = computeDoubleSingleProductResidual(
+                        sampleNorthWest.enthalpyAndRates.x, sampleNorthWest.precisionAndThermodynamics.x,
+                        sampleNorthWest.depthMomentumTemperature.x, baseTheta
+                    );
+                    const float residualEnthalpyNorthEast = computeDoubleSingleProductResidual(
+                        sampleNorthEast.enthalpyAndRates.x, sampleNorthEast.precisionAndThermodynamics.x,
+                        sampleNorthEast.depthMomentumTemperature.x, baseTheta
+                    );
+                    parentResidualTheta =
+                        (weightSouthWest * residualEnthalpySouthWest +
+                         weightSouthEast * residualEnthalpySouthEast +
+                         weightNorthWest * residualEnthalpyNorthWest +
+                         weightNorthEast * residualEnthalpyNorthEast) / safeParentDepth;
+                    resolvedBedrockMeters =
+                        weightSouthWest * sampleSouthWest.substrateAndMaterial.x +
+                        weightSouthEast * sampleSouthEast.substrateAndMaterial.x +
+                        weightNorthWest * sampleNorthWest.substrateAndMaterial.x +
+                        weightNorthEast * sampleNorthEast.substrateAndMaterial.x;
+                    resolvedThermalColumnDepth = max(
+                        weightSouthWest * sampleSouthWest.precisionAndThermodynamics.w +
+                            weightSouthEast * sampleSouthEast.precisionAndThermodynamics.w +
+                            weightNorthWest * sampleNorthWest.precisionAndThermodynamics.w +
+                            weightNorthEast * sampleNorthEast.precisionAndThermodynamics.w,
+                        0.0
+                    );
+                }
+
+                const float parentSpecificEnthalpy = baseTheta + parentResidualTheta;
+                const float clampedSpecificEnthalpy = clamp(parentSpecificEnthalpy, effectiveFloorEnthalpy, maximumEnthalpy);
                 const bool wasClamped =
-                    (parentSpecificEnthalpy < minimumEnthalpy) || (parentSpecificEnthalpy > maximumEnthalpy);
+                    (parentSpecificEnthalpy < effectiveFloorEnthalpy) || (parentSpecificEnthalpy > maximumEnthalpy);
 
                 float equilibratedTemperature = 0.0;
                 float equilibratedSolidFraction = 0.0;
-                uint equilibratedMaterialIndex = parentMaterialIndex;
+                uint equilibratedMaterialIndex = nearestParentMaterialIndex;
                 bool isRheologicallyLocked = false;
                 equilibratePhaseFromEnthalpy(
                     clampedSpecificEnthalpy,
-                    thermoMaterial,
-                    thermoMaterialIndex,
+                    thermodynamicMaterial,
+                    thermodynamicMaterialIndex,
                     equilibratedTemperature,
                     equilibratedSolidFraction,
                     equilibratedMaterialIndex,
                     isRheologicallyLocked
                 );
-                equilibratedMaterialIndex = preserveDifferentiatedSolidMaterialIndex(
-                    parentMaterialIndex,
-                    sampleSouthWest.enthalpyAndRates.w,
-                    equilibratedMaterialIndex,
-                    isRheologicallyLocked
-                );
+                if (hasRouteIndependentChildBase) {
+                    const bool parentHasCustomSolidMaterial =
+                        (nearestParentMaterialIndex != resolvedBaseMaterialForNearestParent) &&
+                        (nearestParentSample.enthalpyAndRates.w >= kRheologicalLockupSolidFraction);
+                    if (parentHasCustomSolidMaterial && isRheologicallyLocked) {
+                        equilibratedMaterialIndex = nearestParentMaterialIndex;
+                    } else if (thermodynamicMaterialIndex == planetThermodynamicMaterialIndex) {
+                        equilibratedMaterialIndex = resolveDifferentiatedSolidSlotCommon(
+                            equilibratedMaterialIndex, isRheologicallyLocked, childDelaunaySample
+                        );
+                    } else {
+                        equilibratedMaterialIndex = preserveDifferentiatedSolidMaterialIndex(
+                            nearestParentMaterialIndex,
+                            nearestParentSample.enthalpyAndRates.w,
+                            equilibratedMaterialIndex,
+                            isRheologicallyLocked
+                        );
+                    }
+                } else {
+                    equilibratedMaterialIndex = preserveDifferentiatedSolidMaterialIndex(
+                        nearestParentMaterialIndex,
+                        nearestParentSample.enthalpyAndRates.w,
+                        equilibratedMaterialIndex,
+                        isRheologicallyLocked
+                    );
+                }
 
                 const float parentReferenceDepth = uniforms.domainReferenceDepthsMeters[parentDomain];
                 const float resolvedDepth = max(targetReferenceDepth * 0.2, targetReferenceDepth + (parentDepth - parentReferenceDepth));
@@ -311,20 +473,17 @@ void csMain(
                     0.0,
                     equilibratedSolidFraction
                 );
-                const float childCrustRelief =
-                    (1.0 - computeMobileLiquidFraction(equilibratedSolidFraction)) * parentCrustMaturity *
-                    evaluateGlobalCrustRelief(newEastMeters, newNorthMeters, planetRadius);
                 resolvedState.substrateAndMaterial = float4(
-                    parentResidualBedrock + childCrustRelief,
+                    resolvedBedrockMeters,
                     float(equilibratedMaterialIndex),
-                    sampleSouthWest.substrateAndMaterial.z,
+                    nearestParentSample.substrateAndMaterial.z,
                     0.0
                 );
                 resolvedState.precisionAndThermodynamics = float4(
                     resolvedEnthalpyLow,
                     0.0,
-                    float(thermoMaterialIndex),
-                    parentThermalColumnDepth
+                    float(thermodynamicMaterialIndex),
+                    resolvedThermalColumnDepth
                 );
                 sampledFromParentDomain = true;
                 break;
@@ -335,79 +494,55 @@ void csMain(
             const float fallbackDepth = max(targetReferenceDepth * 0.2, targetReferenceDepth + uniforms.planetFallbackState.x);
             const uint patchTriangleCount = uint(uniforms.planetPatchParameters.x + 0.5);
             if (patchTriangleCount > 0u) {
-                // Evaluate the exact local spherical Delaunay triangulation via shared SurfaceDelaunayPatchCommon (#107, #112).
-                const SurfaceDelaunaySample patchSample = samplePlanetDelaunayPatchCommon(
-                    planetPatchTriangles, patchTriangleCount, newEastMeters, newNorthMeters, planetRadius
-                );
-                const float localBedrockElevation = patchSample.bedrockElevationMeters;
-                const float localThermalColumnDepth = patchSample.thermalColumnDepthMeters;
-                const float baseTheta = patchSample.baseTheta;
-                const float residualTheta = patchSample.residualTheta;
-                const float localSpecificEnthalpy = baseTheta + residualTheta;
+                // Evaluate the exact sphere-intrinsic base surface via shared SurfaceDelaunayPatchCommon (#107, #112, #113).
+                const uint thermodynamicMaterialIndex = clamp(uint(uniforms.planetFallbackThermodynamics.z + 0.5), 0u, 127u);
+                const GpuMaterialParameters thermodynamicMaterial = materialTable[thermodynamicMaterialIndex];
+                const float materialMinimumEnthalpy = computeMinimumSpecificEnthalpyEquivalentKelvin(thermodynamicMaterial);
+                const float effectiveFloorEnthalpy =
+                    (uniforms.planetFallbackPrecision.y > 0.0)
+                        ? min(materialMinimumEnthalpy, uniforms.planetFallbackPrecision.y)
+                        : materialMinimumEnthalpy;
+                const float maximumEnthalpy = computeMaximumSpecificEnthalpyEquivalentKelvin(thermodynamicMaterial);
 
-                const uint thermoMaterialIndex = clamp(uint(uniforms.planetFallbackThermodynamics.z + 0.5), 0u, 127u);
-                const GpuMaterialParameters thermoMaterial = materialTable[thermoMaterialIndex];
-                const float minimumEnthalpy = computeMinimumSpecificEnthalpyEquivalentKelvin(thermoMaterial);
-                const float maximumEnthalpy = computeMaximumSpecificEnthalpyEquivalentKelvin(thermoMaterial);
-                const float clampedSpecificEnthalpy = clamp(localSpecificEnthalpy, minimumEnthalpy, maximumEnthalpy);
-                const bool wasClamped =
-                    (localSpecificEnthalpy < minimumEnthalpy) || (localSpecificEnthalpy > maximumEnthalpy);
-
-                float equilibratedTemperature = 0.0;
-                float equilibratedSolidFraction = 0.0;
-                uint equilibratedMaterialIndex = thermoMaterialIndex;
-                bool isRheologicallyLocked = false;
-                equilibratePhaseFromEnthalpy(
-                    clampedSpecificEnthalpy,
-                    thermoMaterial,
-                    thermoMaterialIndex,
-                    equilibratedTemperature,
-                    equilibratedSolidFraction,
-                    equilibratedMaterialIndex,
-                    isRheologicallyLocked
+                const AuthoritativeBaseSurfaceSample baseSample = evaluateAuthoritativeBaseSurfaceSampleCommon(
+                    planetPatchTriangles, patchTriangleCount, newEastMeters, newNorthMeters, planetRadius,
+                    thermodynamicMaterial, thermodynamicMaterialIndex, effectiveFloorEnthalpy, maximumEnthalpy, true,
+                    uniforms.crustReliefWaveVectorAndPhase, uniforms.crustReliefAmplitudes03, uniforms.crustReliefAmplitudes47,
+                    0xFFFFFFFFu
                 );
-                equilibratedMaterialIndex = resolveDifferentiatedSolidSlotCommon(
-                    equilibratedMaterialIndex, isRheologicallyLocked, patchSample
-                );
-                const float localChemCrust = patchSample.chemicalCrustMeters;
-                const bool diffActive = patchSample.differentiationActive;
 
                 float localEnthalpyHigh = 0.0;
                 float localEnthalpyLow = 0.0;
-                if (wasClamped) {
+                if (baseSample.wasClamped) {
                     computeDoubleSingleProductPlusResidual(
-                        fallbackDepth, clampedSpecificEnthalpy, 0.0, localEnthalpyHigh, localEnthalpyLow
+                        fallbackDepth, baseSample.clampedSpecificEnthalpy, 0.0, localEnthalpyHigh, localEnthalpyLow
                     );
                 } else {
                     computeDoubleSingleProductPlusResidual(
-                        fallbackDepth, baseTheta, fallbackDepth * residualTheta, localEnthalpyHigh, localEnthalpyLow
+                        fallbackDepth, baseSample.baseTheta, fallbackDepth * baseSample.residualTheta, localEnthalpyHigh, localEnthalpyLow
                     );
                 }
 
-                const float localCrustMaturity = diffActive ? clamp(localChemCrust / 200.0, 0.0, 1.0) : 0.0;
-                const float localCrustRelief =
-                    (1.0 - computeMobileLiquidFraction(equilibratedSolidFraction)) * localCrustMaturity *
-                    evaluateGlobalCrustRelief(newEastMeters, newNorthMeters, planetRadius);
-                resolvedState.depthMomentumTemperature = float4(fallbackDepth, 0.0, 0.0, equilibratedTemperature);
-                resolvedState.enthalpyAndRates = float4(localEnthalpyHigh, 0.0, 0.0, equilibratedSolidFraction);
+                resolvedState.depthMomentumTemperature = float4(fallbackDepth, 0.0, 0.0, baseSample.temperatureKelvin);
+                resolvedState.enthalpyAndRates = float4(localEnthalpyHigh, 0.0, 0.0, baseSample.solidFraction);
                 resolvedState.substrateAndMaterial = float4(
-                    localBedrockElevation + localCrustRelief,
-                    float(equilibratedMaterialIndex),
+                    baseSample.bedrockElevationMeters,
+                    float(baseSample.materialIndex),
                     0.0,
                     0.0
                 );
                 resolvedState.precisionAndThermodynamics = float4(
                     localEnthalpyLow,
                     0.0,
-                    float(thermoMaterialIndex),
-                    localThermalColumnDepth
+                    float(thermodynamicMaterialIndex),
+                    baseSample.thermalColumnDepthMeters
                 );
             } else {
                 const float fallbackTemperature = uniforms.planetFallbackState.y;
                 const float fallbackSpecificEnthalpyHigh = uniforms.planetFallbackThermodynamics.x;
                 const float fallbackSpecificEnthalpyLow = uniforms.planetFallbackPrecision.x;
                 const float fallbackSolidFraction = uniforms.planetFallbackThermodynamics.y;
-                const float fallbackThermoMaterialIndex = uniforms.planetFallbackThermodynamics.z;
+                const float fallbackThermodynamicMaterialIndex = uniforms.planetFallbackThermodynamics.z;
                 const float fallbackThermalColumnDepth = uniforms.planetFallbackThermodynamics.w;
                 float fallbackEnthalpyHigh = 0.0;
                 float fallbackEnthalpyLow = 0.0;
@@ -432,7 +567,7 @@ void csMain(
                 resolvedState.precisionAndThermodynamics = float4(
                     fallbackEnthalpyLow,
                     0.0,
-                    fallbackThermoMaterialIndex,
+                    fallbackThermodynamicMaterialIndex,
                     fallbackThermalColumnDepth
                 );
             }

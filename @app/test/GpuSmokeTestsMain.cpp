@@ -1,4 +1,4 @@
-// Cohesive Metal GPU test runner & benchmark harness with --fast sub-5s loop, --only <suite> filter, and per-suite timings (395 lines).
+// Cohesive Metal GPU test runner & benchmark harness with --fast sub-5s loop, --only <suite> filter, and per-suite timings (409 lines).
 #include "GpuContractTests.hpp"
 
 #include "camera/fn/CameraOperations.hpp"
@@ -83,6 +83,8 @@ int main(int argumentCount, char** argumentValues) {
             ok = application::test::verifyGeologicalWarpOverlaysAndAblation97(graphicsDevice);
         } else if (std::strcmp(suiteName, "replay") == 0) {
             ok = application::test::verifyBudgetedReplayFrameTime74(graphicsDevice);
+        } else if (std::strcmp(suiteName, "route") == 0 || std::strcmp(suiteName, "route113") == 0) {
+            ok = application::test::verifyRouteIndependenceAndLocalPersistence113(graphicsDevice);
         } else {
             std::fprintf(stderr, "[test-gpu] unknown --only suite: %s\n", suiteName);
         }
@@ -324,6 +326,9 @@ int main(int argumentCount, char** argumentValues) {
     const bool geologicalWarpVerified = runTimedSuite("geologicalWarp97", [&]() {
         return application::test::verifyGeologicalWarpOverlaysAndAblation97(graphicsDevice);
     });
+    const bool routeIndependenceVerified = runTimedSuite("routePersistence113", [&]() {
+        return application::test::verifyRouteIndependenceAndLocalPersistence113(graphicsDevice);
+    });
 
     // Measure deep-time radiative jump GPU latency across all 1,089,538 cells (planet + 4 surface domains).
     const auto jumpBenchStart = std::chrono::steady_clock::now();
@@ -358,6 +363,7 @@ int main(int argumentCount, char** argumentValues) {
         lightingAndShadowsVerified &&
         skyAndSunVerified &&
         geologicalWarpVerified &&
+        routeIndependenceVerified &&
         finalReport.inspectedVoxelColumn.hasValidHit &&
         finalReport.inspectedVoxelColumn.temperatureKelvin >= 1700.0 &&
         finalReport.inspectedVoxelColumn.temperatureKelvin <= 2700.0 &&

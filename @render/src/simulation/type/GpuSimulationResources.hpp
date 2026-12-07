@@ -47,6 +47,8 @@ struct GpuSimulationResources {
     SDL_GPUComputePipeline* surfaceFluidCouplePipeline = nullptr;
     SDL_GPUComputePipeline* surfaceCouplingRefluxPipeline = nullptr;
     SDL_GPUComputePipeline* surfaceFluidShiftPipeline = nullptr;
+    SDL_GPUComputePipeline* surfaceApplyModificationPipeline = nullptr;
+    SDL_GPUComputePipeline* surfaceCompositePersistentSitePipeline = nullptr;
     SDL_GPUComputePipeline* surfaceLedgerAccumulatePipeline = nullptr;
     SDL_GPUComputePipeline* surfaceProbePipeline = nullptr;
 

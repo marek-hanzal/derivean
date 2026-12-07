@@ -8,6 +8,7 @@
 #include "simulation/type/GpuSimulationResources.hpp"
 #include "simulation/type/SurfaceDomainLedgerEntry.hpp"
 #include "simulation/type/SurfaceRegionPersistenceState.hpp"
+#include "voxel/type/SurfaceLocalModification.hpp"
 #include "world/type/SimulationWorldState.hpp"
 
 #include <SDL3/SDL_gpu.h>
@@ -81,6 +82,10 @@ public:
         const std::array<SurfaceDomainLedgerEntry, engine::gpu::gpuSurfaceDomainCount>& ledger
     );
     bool syncCurrentPlanetStateBlocking(engine::world::SimulationWorldState& worldState);
+    bool applyLocalSurfaceModification(
+        engine::world::SimulationWorldState& worldState,
+        const engine::voxel::SurfaceLocalModification& modification
+    );
 
     void trackSubmittedFence(
         SDL_GPUFence* submittedFence,

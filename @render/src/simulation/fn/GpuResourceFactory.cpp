@@ -1,4 +1,4 @@
-// Cohesive GPU simulation compute pipeline acquisition and initial storage/uniform buffer factory (347 lines).
+// Cohesive GPU simulation compute pipeline acquisition and initial storage/uniform buffer factory (359 lines).
 #include "simulation/fn/GpuResourceFactory.hpp"
 
 #include "gpu/constant/GpuSurfaceDomainConstants.hpp"
@@ -94,6 +94,16 @@ bool createSimulationPipelines(
         .readOnlyStorageBufferCount = 3U, .readWriteStorageBufferCount = 2U, .uniformBufferCount = 1U,
         .threadCountX = 8U, .threadCountY = 8U, .threadCountZ = 1U,
     });
+    resources.surfaceApplyModificationPipeline = graphicsDevice.acquireCachedComputePipeline({
+        .resourcePath = "shader/simulation/SurfaceApplyModification.comp",
+        .readOnlyStorageBufferCount = 1U, .readWriteStorageBufferCount = 2U, .uniformBufferCount = 1U,
+        .threadCountX = 8U, .threadCountY = 8U, .threadCountZ = 1U,
+    });
+    resources.surfaceCompositePersistentSitePipeline = graphicsDevice.acquireCachedComputePipeline({
+        .resourcePath = "shader/simulation/SurfaceCompositePersistentSite.comp",
+        .readOnlyStorageBufferCount = 2U, .readWriteStorageBufferCount = 2U, .uniformBufferCount = 1U,
+        .threadCountX = 8U, .threadCountY = 8U, .threadCountZ = 1U,
+    });
     resources.surfaceLedgerAccumulatePipeline = graphicsDevice.acquireCachedComputePipeline({
         .resourcePath = "shader/simulation/SurfaceLedgerAccumulate.comp",
         .readOnlyStorageBufferCount = 1U, .readWriteStorageBufferCount = 1U, .uniformBufferCount = 1U,
@@ -118,6 +128,8 @@ bool createSimulationPipelines(
            resources.surfaceFluidCouplePipeline != nullptr &&
            resources.surfaceCouplingRefluxPipeline != nullptr &&
            resources.surfaceFluidShiftPipeline != nullptr &&
+           resources.surfaceApplyModificationPipeline != nullptr &&
+           resources.surfaceCompositePersistentSitePipeline != nullptr &&
            resources.surfaceLedgerAccumulatePipeline != nullptr &&
            resources.surfaceProbePipeline != nullptr;
 }

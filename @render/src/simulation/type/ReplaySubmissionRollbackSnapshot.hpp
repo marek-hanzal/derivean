@@ -7,6 +7,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <vector>
 
 namespace derivean::render::simulation {
 
@@ -20,6 +21,7 @@ struct ReplaySubmissionRollbackSnapshot {
     bool awaitingArrivalProbe = false;
     std::uint64_t replayEventCursor = 0ULL;
     std::size_t shiftHistoryCursor = 0U;
+    std::size_t modificationHistoryCursor = 0U;
     engine::voxel::SurfaceAnchor replayAnchor{};
     bool hasDepartureBoundaryLedger = false;
     std::uint32_t activeSurfaceBufferIndex = 0U;
@@ -27,6 +29,8 @@ struct ReplaySubmissionRollbackSnapshot {
     std::array<double, engine::gpu::gpuSurfaceDomainCount> domainShiftRemainderNorthMeters{0.0, 0.0, 0.0, 0.0};
     bool isReplayInProgress = false;
     double replayProgressFraction = 0.0;
+    std::vector<std::array<std::uint8_t, engine::gpu::gpuSurfaceDomainCount>> persistentSiteMaterializationStates;
+    std::vector<std::array<std::size_t, engine::gpu::gpuSurfaceDomainCount>> persistentSiteMaterializedModificationCounts;
 };
 
 } // namespace derivean::render::simulation

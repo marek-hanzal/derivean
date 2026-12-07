@@ -10,6 +10,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <vector>
 
 namespace derivean::engine::world {
 struct SimulationWorldState;
@@ -69,6 +70,9 @@ struct FrameSubmissionRollbackSnapshot {
     bool deferReplayWorkThisFrame = false;
     std::size_t activeRegionAppliedShiftCount = 0U;
     engine::voxel::SurfaceAnchor activeRegionCurrentAnchor{};
+    std::vector<std::array<std::uint8_t, engine::gpu::gpuSurfaceDomainCount>> persistentSiteMaterializationStates;
+    std::vector<std::array<std::size_t, engine::gpu::gpuSurfaceDomainCount>> persistentSiteMaterializedModificationCounts;
+    std::vector<std::size_t> persistentSitePendingOrbitalWarpEventCounts;
 };
 
 } // namespace derivean::render::simulation

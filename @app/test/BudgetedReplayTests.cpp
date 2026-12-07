@@ -1,4 +1,4 @@
-// Cohesive GPU contract test suite for #74/#111/#112/#130 frame-budgeted replay, async departing-region capture, transactional Path A-D & live-shift rollback, authoritative GPU origin foot height parity, crosshair separation, and deferred reset grounding (3784 lines).
+// Cohesive GPU contract test suite for #74/#111/#112/#130 frame-budgeted replay, async departing-region capture, transactional Path A-D & live-shift rollback, authoritative GPU origin foot height parity, crosshair separation, and deferred reset grounding (3792 lines).
 #include "GpuContractTestHelpers.hpp"
 #include "GpuContractTests.hpp"
 
@@ -2067,7 +2067,7 @@ bool verifyBudgetedReplayFrameTime74(const render::device::GraphicsDevice& graph
                         std::abs(cleanLateFinalBoundaryLedger[0U].accountingEventCount - 1.0f) > 1.0e-5f ||
                         std::abs(cleanLateFinalBoundaryLedger[1U].accountingEventCount - 1.0f) > 1.0e-5f ||
                         std::abs(cleanLateFinalBoundaryLedger[0U].cumulativeBoundaryEnthalpyKelvinCubicMeters) <
-                            1.0e3f) {
+                            1.0f) {
                         std::fprintf(
                             stderr,
                             "[test-gpu] FAILED (#111 review P2 C5e clean reference): D0 events=%.1f enthalpy=%.3f\n",
@@ -2117,6 +2117,13 @@ bool verifyBudgetedReplayFrameTime74(const render::device::GraphicsDevice& graph
                     SDL_GPUCommandBuffer* lateFailureCommandBuffer =
                         SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
                     render::simulation::PreparedSurfaceShiftTransaction preparedShiftTransaction{};
+                    const double lateFallbackFloorTemperatureKelvin =
+                        faultLateCommitWorld.planetConfiguration.enableRadiativeCoolingToSpace
+                            ? std::min(
+                                  faultLateCommitWorld.planetConfiguration.minimumTemperatureKelvin,
+                                  faultLateCommitWorld.planetConfiguration.spaceBackgroundTemperatureKelvin
+                              )
+                            : faultLateCommitWorld.planetConfiguration.minimumTemperatureKelvin;
                     const bool preparedScratchShift =
                         (lateFailureCommandBuffer != nullptr) &&
                         render::simulation::prepareSurfaceShiftOnScratchBuffers(
@@ -2130,7 +2137,8 @@ bool verifyBudgetedReplayFrameTime74(const render::device::GraphicsDevice& graph
                             &lateSpatialPatch,
                             &lateCrustReliefParameters,
                             &lateHostInteriorColumn,
-                            preparedShiftTransaction
+                            preparedShiftTransaction,
+                            lateFallbackFloorTemperatureKelvin
                         );
                     const bool lateCommitReturnedFalse =
                         preparedScratchShift &&

@@ -5,6 +5,7 @@
 #include "simulation/type/CommittedSimulationEvent.hpp"
 #include "simulation/type/FrameSubmissionRollbackSnapshot.hpp"
 #include "simulation/type/PendingAsyncSurfaceCacheCapture.hpp"
+#include "simulation/type/PersistentModifiedSurfaceSite.hpp"
 #include "simulation/type/PlanetResetPersistenceBackup.hpp"
 #include "simulation/type/ReplaySubmissionRollbackSnapshot.hpp"
 #include "simulation/type/SurfaceAnchorInteriorColumn.hpp"
@@ -25,8 +26,11 @@ struct PendingSurfaceReplayState {
     std::uint64_t replayEventCursor = 0ULL;
     std::uint64_t replayStartEventIndex = 0ULL;
     std::size_t shiftHistoryCursor = 0U;
+    std::size_t replayBaseShiftCount = 0U;
+    std::size_t modificationHistoryCursor = 0U;
     engine::voxel::SurfaceAnchor replayAnchor{}; // Replay-owned historical anchor (#81)
     std::vector<RecordedSurfaceShift> replayShifts;
+    std::vector<engine::voxel::SurfaceLocalModification> replayModifications;
     bool hasDepartureBoundaryLedger = false;
     std::uint64_t departureLedgerEventIndex = 0ULL;
     std::size_t departureLedgerShiftCount = 0U;
@@ -56,6 +60,8 @@ struct SurfaceRegionPersistenceState {
     std::unordered_map<std::uint64_t, engine::gpu::CompactPlanetCellSnapshot> recordedPlanetCellSnapshots;
     std::vector<CachedSurfaceRegion> surfaceRegionCache;
     std::vector<VisitedSurfaceRegionHistory> visitedRegionHistories;
+    std::vector<PersistentModifiedSurfaceSite> persistentModifiedSites;
+    std::uint64_t nextLocalModificationIdentifier = 0ULL;
     VisitedSurfaceRegionHistory activeRegionHistory{};
     PendingSurfaceReplayState replayState{};
     PendingAsyncSurfaceCacheCapture pendingAsyncCacheCapture{};

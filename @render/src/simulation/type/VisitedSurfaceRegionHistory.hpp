@@ -6,6 +6,7 @@
 #include "simulation/type/SurfaceDomainLedgerEntry.hpp"
 #include "time/type/SimulationClock.hpp"
 #include "voxel/type/SurfaceAnchor.hpp"
+#include "voxel/type/SurfaceLocalModification.hpp"
 
 #include <array>
 #include <cstdint>
@@ -53,6 +54,7 @@ struct VisitedSurfaceRegionHistory {
     std::array<double, engine::gpu::gpuSurfaceDomainCount> creationDomainShiftRemainderEastMeters{};
     std::array<double, engine::gpu::gpuSurfaceDomainCount> creationDomainShiftRemainderNorthMeters{};
     std::vector<RecordedSurfaceShift> appliedShifts;
+    std::vector<engine::voxel::SurfaceLocalModification> appliedModifications;
     // Exact cumulative GPU boundary ledger captured upon departing this region (#107),
     // restored at (departureLedgerEventIndex, departureLedgerShiftCount) during evicted Path B replay
     // so shift-history compaction preserves bit-identical boundary accounting as well as cells.

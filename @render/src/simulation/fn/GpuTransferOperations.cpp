@@ -1,4 +1,4 @@
-// Cohesive SDL_GPU buffer/transfer lifecycle, atomic single-pass planet reset uploads, and surface/ledger/interior transfer helpers (646 lines).
+// Cohesive SDL_GPU buffer/transfer lifecycle, atomic single-pass planet reset uploads, and surface/ledger/interior transfer helpers (648 lines).
 #include "simulation/fn/GpuTransferOperations.hpp"
 
 #include <algorithm>
@@ -84,6 +84,8 @@ void releaseGpuSimulationResources(GpuSimulationResources& resources) noexcept {
     resources.surfaceFluidCouplePipeline = nullptr;
     resources.surfaceCouplingRefluxPipeline = nullptr;
     resources.surfaceFluidShiftPipeline = nullptr;
+    resources.surfaceApplyModificationPipeline = nullptr;
+    resources.surfaceCompositePersistentSitePipeline = nullptr;
     resources.surfaceLedgerAccumulatePipeline = nullptr;
     resources.surfaceProbePipeline = nullptr;
 

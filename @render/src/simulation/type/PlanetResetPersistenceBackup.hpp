@@ -4,6 +4,7 @@
 #include "planet/type/PlanetState.hpp"
 #include "simulation/type/CachedSurfaceRegion.hpp"
 #include "simulation/type/CommittedSimulationEvent.hpp"
+#include "simulation/type/PersistentModifiedSurfaceSite.hpp"
 #include "simulation/type/VisitedSurfaceRegionHistory.hpp"
 #include "time/type/SimulationClock.hpp"
 
@@ -31,6 +32,8 @@ struct PlanetResetPersistenceBackup {
     std::unordered_map<std::uint64_t, engine::gpu::CompactPlanetCellSnapshot> recordedPlanetCellSnapshots;
     std::vector<CachedSurfaceRegion> surfaceRegionCache;
     std::vector<VisitedSurfaceRegionHistory> visitedRegionHistories;
+    std::vector<PersistentModifiedSurfaceSite> persistentModifiedSites;
+    std::uint64_t nextLocalModificationIdentifier = 0ULL;
     VisitedSurfaceRegionHistory activeRegionHistory{};
 };
 

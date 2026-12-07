@@ -1,4 +1,4 @@
-// Cohesive LRU cache with warm in-place slot reuse, frame-budgeted async departing-region capture, orbital macro-epoch invalidation, epoch-deduplicated vertex snapshot compaction, and transactional GPU-initialized landing transitions (1308 lines).
+// Cohesive LRU cache with warm in-place slot reuse, frame-budgeted async departing-region capture, orbital macro-epoch invalidation, epoch-deduplicated vertex snapshot compaction, and transactional GPU-initialized landing transitions (1454 lines).
 #include "simulation/fn/SurfaceRegionPersistence.hpp"
 
 #include "gpu/fn/BuildGpuInitialBuffers.hpp"
@@ -10,6 +10,7 @@
 #include "simulation/fn/GpuTransferOperations.hpp"
 #include "simulation/fn/PlanetComputeDispatch.hpp"
 #include "simulation/fn/SurfaceComputeDispatch.hpp"
+#include "simulation/fn/SurfaceLocalModificationPersistence.hpp"
 #include "simulation/fn/SurfaceRegionReplay.hpp"
 #include "time/fn/SimulationClockOperations.hpp"
 #include "world/fn/SimulationWorldFunctions.hpp"
@@ -235,6 +236,14 @@ bool beginAsyncDepartingRegionCacheCapture(
     }
 
     const auto departureClock = engine::world::readWorldSimulationClock(worldState);
+    std::vector<std::array<std::uint8_t, engine::gpu::gpuSurfaceDomainCount>> departingSiteMaterializationStates;
+    std::vector<std::array<std::size_t, engine::gpu::gpuSurfaceDomainCount>> departingSiteMaterializedModificationCounts;
+    departingSiteMaterializationStates.reserve(persistence.persistentModifiedSites.size());
+    departingSiteMaterializedModificationCounts.reserve(persistence.persistentModifiedSites.size());
+    for (const auto& site : persistence.persistentModifiedSites) {
+        departingSiteMaterializationStates.push_back(site.domainMaterializationState);
+        departingSiteMaterializedModificationCounts.push_back(site.materializedModificationCountPerDomain);
+    }
     persistence.surfaceRegionCache[targetSlotIndex].isAsyncCaptureInProgress = true;
     persistence.pendingAsyncCacheCapture = PendingAsyncSurfaceCacheCapture{
         true,
@@ -251,6 +260,9 @@ bool beginAsyncDepartingRegionCacheCapture(
         derivean::simulation::time::toTotalSeconds(departureClock),
         ++persistence.cacheAccessSequenceCounter,
         persistence.activeRegionHistory.appliedShifts.size(),
+        persistence.nextLocalModificationIdentifier,
+        std::move(departingSiteMaterializationStates),
+        std::move(departingSiteMaterializedModificationCounts),
         resources.domainShiftRemainderEastMeters,
         resources.domainShiftRemainderNorthMeters,
         {},
@@ -417,6 +429,19 @@ void compactActiveRegionShiftHistoryIfFullyEvicted(SurfaceRegionPersistenceState
         }
 
         shifts.erase(shifts.begin(), shifts.begin() + static_cast<std::ptrdiff_t>(lo));
+        if (!history.appliedModifications.empty()) {
+            // Prune evicted pre-compaction modifications (already persisted permanently on S^2 in
+            // persistence.persistentModifiedSites) and re-index surviving suffix modifications (#107, #113).
+            std::vector<engine::voxel::SurfaceLocalModification> retainedModifications;
+            retainedModifications.reserve(history.appliedModifications.size());
+            for (auto modification : history.appliedModifications) {
+                if (modification.appliedShiftCount >= lo) {
+                    modification.appliedShiftCount -= lo;
+                    retainedModifications.push_back(modification);
+                }
+            }
+            history.appliedModifications = std::move(retainedModifications);
+        }
     } else if (advancesCreationEvent) {
         for (std::size_t k = 0U; k < shifts.size(); ++k) {
             if (shifts[k].updatesInteriorColumn) {
@@ -618,6 +643,8 @@ void advancePendingAsyncSurfaceCacheCapture(
     if (capture.copiedCellCount >= totalCellCount) {
         targetSlot.surfaceAnchor = capture.departingAnchor;
         targetSlot.savedCompletedStepCount = capture.savedCompletedStepCount;
+        targetSlot.savedShiftCount = capture.departingShiftCount;
+        targetSlot.savedMaximumModificationIdentifier = capture.departingMaximumModificationIdentifier;
         targetSlot.savedElapsedTimeSeconds = capture.savedElapsedTimeSeconds;
         targetSlot.savedElapsedClock = capture.savedElapsedClock;
         targetSlot.lastUsedSequenceNumber = capture.cacheAccessSequenceNumber;
@@ -625,6 +652,9 @@ void advancePendingAsyncSurfaceCacheCapture(
         targetSlot.domainShiftRemainderNorthMeters = capture.domainShiftRemainderNorthMeters;
         targetSlot.boundaryLedger = capture.harvestedBoundaryLedger;
         targetSlot.interiorColumn = capture.harvestedInteriorColumn;
+        targetSlot.savedSiteMaterializationStates = std::move(capture.departingSiteMaterializationStates);
+        targetSlot.savedSiteMaterializedModificationCounts =
+            std::move(capture.departingSiteMaterializedModificationCounts);
         targetSlot.hasValidSnapshot = true;
         targetSlot.isAsyncCaptureInProgress = false;
 
@@ -653,6 +683,8 @@ void resetSurfaceRegionPersistence(
     }
     if (clearCommittedTimeline) {
         persistence.committedSimulationEvents.clear();
+        persistence.persistentModifiedSites.clear();
+        persistence.nextLocalModificationIdentifier = 0ULL;
     }
     persistence.cachedOrbitalMacroEpoch = worldState.orbitalMacroEpoch;
     persistence.activeSurfaceBufferMacroEpoch = worldState.orbitalMacroEpoch;
@@ -758,6 +790,7 @@ void preparePendingSurfaceTransition(
     //    until the GPU active surface buffer is actually rebuilt from the evolved planet (#87).
     if (worldState.orbitalMacroEpoch != persistence.cachedOrbitalMacroEpoch) {
         discardPendingAsyncSurfaceCacheCapture(resources, persistence);
+        archiveCommittedEventsAndOrbitalWarpForPersistentSites(persistence);
         persistence.surfaceRegionCache.clear();
         persistence.visitedRegionHistories.clear();
         persistence.replayState = PendingSurfaceReplayState{};
@@ -909,6 +942,31 @@ void preparePendingSurfaceTransition(
         } else {
             persistence.activeRegionHistory.currentAnchor = cachedTarget->surfaceAnchor;
         }
+        // Restore exact materialization state baked into this cache snapshot so already-present sites
+        // skip redundant compositing (preserving bit-exact Path A & boundary ledger) while external sites
+        // created after capture remain Absent and composite cleanly (#113).
+        for (std::size_t siteIndex = 0U; siteIndex < persistence.persistentModifiedSites.size(); ++siteIndex) {
+            auto& site = persistence.persistentModifiedSites[siteIndex];
+            if (siteIndex < cachedTarget->savedSiteMaterializationStates.size() &&
+                site.latestModificationIdentifier <= cachedTarget->savedMaximumModificationIdentifier) {
+                site.domainMaterializationState = cachedTarget->savedSiteMaterializationStates[siteIndex];
+                if (siteIndex < cachedTarget->savedSiteMaterializedModificationCounts.size()) {
+                    site.materializedModificationCountPerDomain =
+                        cachedTarget->savedSiteMaterializedModificationCounts[siteIndex];
+                } else {
+                    site.materializedModificationCountPerDomain.fill(site.modifications.size());
+                }
+            } else {
+                site.domainMaterializationState.fill(PersistentModifiedSurfaceSite::kDomainAbsent);
+                site.materializedModificationCountPerDomain.fill(0U);
+            }
+        }
+        std::vector<engine::voxel::SurfaceLocalModification> postCacheModifications;
+        for (const auto& modification : persistence.activeRegionHistory.appliedModifications) {
+            if (modification.modificationIdentifier > cachedTarget->savedMaximumModificationIdentifier) {
+                postCacheModifications.push_back(modification);
+            }
+        }
         queueOrCompleteSurfaceReplay(
             resources,
             persistence,
@@ -916,7 +974,10 @@ void preparePendingSurfaceTransition(
             cachedTarget->surfaceAnchor,
             cachedTarget->savedCompletedStepCount,
             executedStepCount,
-            {}
+            {},
+            false,
+            std::move(postCacheModifications),
+            cachedTarget->savedShiftCount
         );
         if (!persistence.replayState.isActive) {
             advancePendingAsyncSurfaceCacheCapture(resources, persistence, true);
@@ -969,6 +1030,13 @@ void preparePendingSurfaceTransition(
         resources.domainShiftRemainderEastMeters = evictedHistory->creationDomainShiftRemainderEastMeters;
         resources.domainShiftRemainderNorthMeters = evictedHistory->creationDomainShiftRemainderNorthMeters;
 
+        // Path B rebuilds fresh from creationAnchor; mark all persistent sites Absent so modifications
+        // applied in-line during replay mark themselves materialized (preserving bit-exact Path B) while
+        // re-entering sites after > D3 detours composite cleanly at their exact replay shift (#113).
+        for (auto& site : persistence.persistentModifiedSites) {
+            site.domainMaterializationState.fill(PersistentModifiedSurfaceSite::kDomainAbsent);
+            site.materializedModificationCountPerDomain.fill(0U);
+        }
         queueOrCompleteSurfaceReplay(
             resources,
             persistence,
@@ -977,7 +1045,9 @@ void preparePendingSurfaceTransition(
             evictedHistory->creationEventIndex,
             executedStepCount,
             evictedHistory->appliedShifts,
-            true
+            true,
+            evictedHistory->appliedModifications,
+            0U
         );
         if (!persistence.replayState.isActive) {
             advancePendingAsyncSurfaceCacheCapture(resources, persistence, true);
@@ -1123,16 +1193,45 @@ void preparePendingSurfaceTransition(
         const std::uint32_t savedActiveSurfaceBufferIndex = resources.activeSurfaceBufferIndex;
         const auto savedRemainderEastMeters = resources.domainShiftRemainderEastMeters;
         const auto savedRemainderNorthMeters = resources.domainShiftRemainderNorthMeters;
+        std::vector<std::array<std::uint8_t, engine::gpu::gpuSurfaceDomainCount>> savedSiteMaterializationStates;
+        std::vector<std::array<std::size_t, engine::gpu::gpuSurfaceDomainCount>> savedSiteMaterializedModificationCounts;
+        savedSiteMaterializationStates.reserve(persistence.persistentModifiedSites.size());
+        savedSiteMaterializedModificationCounts.reserve(persistence.persistentModifiedSites.size());
+        for (const auto& site : persistence.persistentModifiedSites) {
+            savedSiteMaterializationStates.push_back(site.domainMaterializationState);
+            savedSiteMaterializedModificationCounts.push_back(site.materializedModificationCountPerDomain);
+        }
         auto rollbackPathC = [&]() noexcept {
             resources.activeSurfaceBufferIndex = savedActiveSurfaceBufferIndex;
             resources.domainShiftRemainderEastMeters = savedRemainderEastMeters;
             resources.domainShiftRemainderNorthMeters = savedRemainderNorthMeters;
+            const std::size_t restoreCount = std::min(
+                savedSiteMaterializationStates.size(),
+                persistence.persistentModifiedSites.size()
+            );
+            for (std::size_t siteIndex = 0U; siteIndex < restoreCount; ++siteIndex) {
+                persistence.persistentModifiedSites[siteIndex].domainMaterializationState =
+                    savedSiteMaterializationStates[siteIndex];
+                persistence.persistentModifiedSites[siteIndex].materializedModificationCountPerDomain =
+                    savedSiteMaterializedModificationCounts[siteIndex];
+            }
             restoreDepartingDepartureLedgerState();
             worldState.pendingSurfaceTransition = transition;
         };
 
+        if (!preparePersistentModifiedSitesForAnchor(resources, persistence, worldState, transition.targetAnchor)) {
+            rollbackPathC();
+            return;
+        }
         const engine::gpu::GpuCrustReliefParams nearbyCrustRelief =
             engine::gpu::buildSurfaceCrustReliefParams(worldState.planetConfiguration, transition.targetAnchor);
+        const double fallbackFloorTemperatureKelvin =
+            worldState.planetConfiguration.enableRadiativeCoolingToSpace
+                ? std::min(
+                      worldState.planetConfiguration.minimumTemperatureKelvin,
+                      worldState.planetConfiguration.spaceBackgroundTemperatureKelvin
+                  )
+                : worldState.planetConfiguration.minimumTemperatureKelvin;
         SDL_GPUCommandBuffer* shiftCommandBuffer = SDL_AcquireGPUCommandBuffer(resources.gpuDevice);
         if (shiftCommandBuffer == nullptr) {
             std::fprintf(
@@ -1155,11 +1254,23 @@ void preparePendingSurfaceTransition(
                 anchorSample.fluidDepthMeters,
                 &nearbySpatialPatch,
                 &nearbyCrustRelief,
-                &targetInteriorColumn
+                &targetInteriorColumn,
+                fallbackFloorTemperatureKelvin
             )) {
             std::fprintf(
                 stderr,
                 "[render] Path C GPU interior upload or shift dispatch failed; rolling back active buffer and pending transition.\n"
+            );
+            SDL_CancelGPUCommandBuffer(shiftCommandBuffer);
+            rollbackPathC();
+            return;
+        }
+        if (!compositePersistentModifiedSitesOnCommandBuffer(
+                shiftCommandBuffer, resources, persistence, worldState, transition.targetAnchor, false
+            )) {
+            std::fprintf(
+                stderr,
+                "[render] Path C persistent site composite failed; rolling back active buffer and pending transition.\n"
             );
             SDL_CancelGPUCommandBuffer(shiftCommandBuffer);
             rollbackPathC();
@@ -1288,7 +1399,42 @@ void preparePendingSurfaceTransition(
 
     persistence.activeSurfaceBufferMacroEpoch = worldState.orbitalMacroEpoch;
     worldState.activeSurfaceBufferMacroEpoch = worldState.orbitalMacroEpoch;
-    if (publishAuthoritativeGpuOriginFootProbe(resources, worldState, true)) {
+    bool pathDSiteCompositeSucceeded = true;
+    if (!persistence.persistentModifiedSites.empty()) {
+        for (auto& site : persistence.persistentModifiedSites) {
+            site.domainMaterializationState.fill(PersistentModifiedSurfaceSite::kDomainAbsent);
+            site.materializedModificationCountPerDomain.fill(0U);
+        }
+        if (doesAnchorNeedPersistentSiteCompositing(persistence, worldState, transition.targetAnchor)) {
+            pathDSiteCompositeSucceeded = false;
+            if (preparePersistentModifiedSitesForAnchor(resources, persistence, worldState, transition.targetAnchor)) {
+                if (SDL_GPUCommandBuffer* compositeCommandBuffer = SDL_AcquireGPUCommandBuffer(resources.gpuDevice)) {
+                    if (compositePersistentModifiedSitesOnCommandBuffer(
+                            compositeCommandBuffer, resources, persistence, worldState, transition.targetAnchor, false
+                        )) {
+                        if (SDL_GPUFence* compositeFence =
+                                SDL_SubmitGPUCommandBufferAndAcquireFence(compositeCommandBuffer)) {
+                            SDL_WaitForGPUFences(resources.gpuDevice, true, &compositeFence, 1U);
+                            SDL_ReleaseGPUFence(resources.gpuDevice, compositeFence);
+                            pathDSiteCompositeSucceeded = true;
+                        } else {
+                            for (auto& site : persistence.persistentModifiedSites) {
+                                site.domainMaterializationState.fill(PersistentModifiedSurfaceSite::kDomainAbsent);
+                                site.materializedModificationCountPerDomain.fill(0U);
+                            }
+                        }
+                    } else {
+                        SDL_CancelGPUCommandBuffer(compositeCommandBuffer);
+                        for (auto& site : persistence.persistentModifiedSites) {
+                            site.domainMaterializationState.fill(PersistentModifiedSurfaceSite::kDomainAbsent);
+                            site.materializedModificationCountPerDomain.fill(0U);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if (pathDSiteCompositeSucceeded && publishAuthoritativeGpuOriginFootProbe(resources, worldState, true)) {
         worldState.pendingSurfaceTransition.isReplayInProgress = false;
         worldState.pendingSurfaceTransition.replayProgressFraction = 1.0;
         worldState.activeViewMode = engine::camera::ViewMode::SurfaceVoxels;
