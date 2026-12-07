@@ -1,14 +1,23 @@
-// Cohesive GPU contract tests for #88 (top-down & side-on seam clipping), #89 (SilicateMagma identity), #90 (Domain 3 boundary), #107 (watertight 1:1 Delaunay horizon, sky fallback, bounded shift history & exact spatial travel), and #108 (Distant Horizons smooth LOD, fast-flight seams, D3/horizon ortho D32_FLOAT continuity & continuous flight to space) (2041 lines).
+// Cohesive GPU contract tests for #88 (top-down & side-on seam clipping), #89 (SilicateMagma identity), #90 (Domain 3 boundary), #107 (watertight 1:1 Delaunay horizon, sky fallback, bounded shift history, exact spatial travel & Path B ledger recovery), and #108 (Distant Horizons smooth LOD, fast-flight seams, D3/horizon ortho D32_FLOAT continuity & continuous flight to space) (2729 lines).
 #include "GpuContractTestHelpers.hpp"
 #include "GpuContractTests.hpp"
 
 #include "camera/fn/CameraOperations.hpp"
 #include "gpu/constant/GpuSurfaceDomainConstants.hpp"
 #include "gpu/fn/BuildGpuInitialBuffers.hpp"
+#include "gpu/fn/BuildSurfaceCrustReliefParams.hpp"
+#include "material/fn/MaterialCatalog.hpp"
+#include "material/fn/PhaseEquilibrium.hpp"
 #include "material/type/MaterialIdentifier.hpp"
 #include "math/fn/Vector3DoubleOperations.hpp"
 #include "planet/fn/InitializePlanetState.hpp"
 #include "planet/fn/InspectPlanetState.hpp"
+#include "simulation/fn/GpuResourceFactory.hpp"
+#include "simulation/fn/GpuTransferOperations.hpp"
+#include "simulation/fn/PlanetComputeDispatch.hpp"
+#include "simulation/fn/SurfaceComputeDispatch.hpp"
+#include "simulation/fn/SurfaceRegionPersistence.hpp"
+#include "simulation/fn/SurfaceRegionReplay.hpp"
 #include "sphere/fn/BuildVoronoiSphereGrid.hpp"
 #include "world/fn/SimulationWorldFunctions.hpp"
 #include "world/service/WorldRenderer.hpp"
@@ -2063,6 +2072,647 @@ bool verifyCrustReliefPathIndependenceVolumeAndHighProbe108(const render::device
     return true;
 }
 
+bool verifyPathBDepartureLedgerUploadFailureRecovery107(const render::device::GraphicsDevice& graphicsDevice) {
+    auto submitCommandBufferAndWait = [&](SDL_GPUCommandBuffer* commandBuffer) noexcept {
+        SDL_GPUFence* submissionFence = SDL_SubmitGPUCommandBufferAndAcquireFence(commandBuffer);
+        if (submissionFence != nullptr) {
+            SDL_WaitForGPUFences(graphicsDevice.deviceHandle(), true, &submissionFence, 1U);
+            SDL_ReleaseGPUFence(graphicsDevice.deviceHandle(), submissionFence);
+        } else {
+            SDL_WaitForGPUIdle(graphicsDevice.deviceHandle());
+        }
+    };
+
+    auto verifyAllDomainsBitIdentical = [&](
+        const char* branchLabel,
+        const std::vector<engine::gpu::GpuSurfaceCellState>& expectedStates,
+        const std::vector<engine::gpu::GpuSurfaceCellState>& recoveredStates,
+        const std::array<render::simulation::SurfaceDomainLedgerEntry, engine::gpu::gpuSurfaceDomainCount>& expectedLedger,
+        const std::array<render::simulation::SurfaceDomainLedgerEntry, engine::gpu::gpuSurfaceDomainCount>& recoveredLedger
+    ) -> bool {
+        const bool cellsBitIdentical =
+            recoveredStates.size() == expectedStates.size() &&
+            std::memcmp(
+                expectedStates.data(),
+                recoveredStates.data(),
+                expectedStates.size() * sizeof(engine::gpu::GpuSurfaceCellState)
+            ) == 0;
+        const bool ledgerBitIdentical =
+            std::memcmp(
+                expectedLedger.data(),
+                recoveredLedger.data(),
+                expectedLedger.size() * sizeof(render::simulation::SurfaceDomainLedgerEntry)
+            ) == 0;
+        if (!cellsBitIdentical || !ledgerBitIdentical) {
+            std::fprintf(
+                stderr,
+                "[test-gpu] FAILED (#107 P2 %s): cellsBitIdentical=%d ledgerBitIdentical=%d\n",
+                branchLabel,
+                cellsBitIdentical ? 1 : 0,
+                ledgerBitIdentical ? 1 : 0
+            );
+            for (std::uint32_t domainIndex = 0U; domainIndex < engine::gpu::gpuSurfaceDomainCount; ++domainIndex) {
+                std::fprintf(
+                    stderr,
+                    "  D%u events=%.0f vs %.0f | volume=%.6e vs %.6e | enthalpy=%.6e vs %.6e | radiated=%.3f vs %.3f\n",
+                    domainIndex,
+                    recoveredLedger[domainIndex].accountingEventCount,
+                    expectedLedger[domainIndex].accountingEventCount,
+                    recoveredLedger[domainIndex].cumulativeBoundaryVolumeCubicMeters,
+                    expectedLedger[domainIndex].cumulativeBoundaryVolumeCubicMeters,
+                    recoveredLedger[domainIndex].cumulativeBoundaryEnthalpyKelvinCubicMeters,
+                    expectedLedger[domainIndex].cumulativeBoundaryEnthalpyKelvinCubicMeters,
+                    recoveredLedger[domainIndex].cumulativeShiftedRadiatedEnthalpyKelvinCubicMeters,
+                    expectedLedger[domainIndex].cumulativeShiftedRadiatedEnthalpyKelvinCubicMeters
+                );
+            }
+            return false;
+        }
+        return true;
+    };
+
+    const std::array<derivean::simulation::math::Vector3Double, 5> distantEvictionDirections = {{
+        derivean::simulation::math::normalizeVector({1.0, 0.0, 0.0}),
+        derivean::simulation::math::normalizeVector({-1.0, 0.0, 0.0}),
+        derivean::simulation::math::normalizeVector({0.0, 1.0, 0.0}),
+        derivean::simulation::math::normalizeVector({0.0, -1.0, 0.0}),
+        derivean::simulation::math::normalizeVector({0.0, 0.0, 1.0}),
+    }};
+
+    // Branch 1 (#107 P2 active replay): seed 42, 1 live simulation step, pause, 240 frames @ 25 km/s flight,
+    // LRU eviction, Path B return, missing ledgerUploadStagingBuffer on checkpoint restore upload ->
+    // preserve checkpoint & cursors, defer landing completion, retry after buffer restoration -> bit-exact cells & D0..D3 ledger.
+    {
+        engine::world::SimulationWorldState activeReplayWorld = engine::world::createInitialSimulationWorld(42ULL);
+        activeReplayWorld.isSimulationPaused = false;
+        engine::world::switchActiveViewMode(activeReplayWorld, engine::camera::ViewMode::SurfaceVoxels);
+        activeReplayWorld.cameraState.isWalkModeEnabled = false;
+        activeReplayWorld.cameraState.surfacePositionMeters.y = 5000.0f;
+
+        render::simulation::GpuSimulationResources activeReplayResources{};
+        if (!render::simulation::initializeGpuSimulationResources(graphicsDevice, activeReplayWorld, activeReplayResources)) {
+            return false;
+        }
+        activeReplayResources.activeRecordingCommandBuffer = nullptr;
+        activeReplayResources.preRecordPlanetElapsedSeconds = activeReplayWorld.elapsedSimulationSeconds;
+        activeReplayResources.preRecordPlanetStepCount = activeReplayWorld.completedSimulationSteps;
+        activeReplayResources.gpuPlanetCommittedElapsedSeconds = activeReplayWorld.elapsedSimulationSeconds;
+        activeReplayResources.gpuPlanetCommittedStepCount = activeReplayWorld.completedSimulationSteps;
+        if (!render::simulation::publishAuthoritativeGpuOriginFootProbe(activeReplayResources, activeReplayWorld, false)) {
+            render::simulation::releaseGpuSimulationResources(activeReplayResources);
+            return false;
+        }
+
+        render::simulation::SurfaceRegionPersistenceState activeReplayPersistence{};
+        render::simulation::resetSurfaceRegionPersistence(activeReplayPersistence, activeReplayWorld, true);
+
+        // Execute 1 production Metal live simulation step (1/60 s) before pausing.
+        {
+            const double consumedStepDeltaSeconds =
+                engine::world::consumeFrameSimulationDeltaSeconds(activeReplayWorld, 1.0 / 60.0);
+            const double stepStartElapsedSeconds =
+                std::max(0.0, activeReplayWorld.elapsedSimulationSeconds - consumedStepDeltaSeconds);
+            activeReplayPersistence.committedSimulationEvents.push_back(
+                render::simulation::CommittedSimulationEvent{stepStartElapsedSeconds, consumedStepDeltaSeconds, false}
+            );
+            SDL_GPUCommandBuffer* stepCommandBuffer = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
+            render::simulation::dispatchPlanetContinuumStep(
+                stepCommandBuffer,
+                activeReplayResources,
+                activeReplayWorld,
+                stepStartElapsedSeconds,
+                consumedStepDeltaSeconds
+            );
+            render::simulation::dispatchSurfacePhysicsSubsteps(
+                stepCommandBuffer,
+                activeReplayResources,
+                activeReplayWorld,
+                activeReplayWorld.surfaceAnchor,
+                stepStartElapsedSeconds,
+                consumedStepDeltaSeconds
+            );
+            if (activeReplayWorld.planetConfiguration.enableRadiativeCoolingToSpace ||
+                activeReplayWorld.planetConfiguration.interiorConfiguration.enableInteriorGeothermalHeat) {
+                render::simulation::dispatchSurfaceRadiativeCoolingPass(
+                    stepCommandBuffer,
+                    activeReplayResources,
+                    activeReplayWorld,
+                    activeReplayWorld.surfaceAnchor,
+                    stepStartElapsedSeconds,
+                    consumedStepDeltaSeconds
+                );
+            }
+            submitCommandBufferAndWait(stepCommandBuffer);
+            activeReplayResources.activeRecordingCommandBuffer = nullptr;
+        }
+        if (activeReplayWorld.completedSimulationSteps != 1ULL) {
+            std::fprintf(stderr, "[test-gpu] FAILED (#107 P2 active replay): expected 1 live step.\n");
+            render::simulation::releaseGpuSimulationResources(activeReplayResources);
+            return false;
+        }
+        activeReplayWorld.isSimulationPaused = true;
+
+        // Fly straight East at 25 km/s @ 60 Hz for 240 frames using the exact production shift path.
+        const float stepMetersPerFrame = 25000.0f / 60.0f;
+        for (int frameIndex = 0; frameIndex < 240; ++frameIndex) {
+            engine::world::moveSurfaceCameraAndReanchor(activeReplayWorld, stepMetersPerFrame, 0.0f, 0.0f);
+            const double shiftEastMeters = activeReplayWorld.pendingGpuShiftEastMeters;
+            const double shiftNorthMeters = activeReplayWorld.pendingGpuShiftNorthMeters;
+            activeReplayWorld.pendingGpuShiftEastMeters = 0.0;
+            activeReplayWorld.pendingGpuShiftNorthMeters = 0.0;
+
+            SDL_GPUCommandBuffer* shiftCommandBuffer = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
+            const double domain3SpacingMeters = static_cast<double>(engine::gpu::gpuSurfaceDomainSpacingMeters[3]);
+            const bool willShiftDomain3 =
+                (std::abs(activeReplayResources.domainShiftRemainderEastMeters[3] + shiftEastMeters) >= 0.5 * domain3SpacingMeters) ||
+                (std::abs(activeReplayResources.domainShiftRemainderNorthMeters[3] + shiftNorthMeters) >= 0.5 * domain3SpacingMeters);
+            const bool isPlanetSyncStale =
+                std::abs(activeReplayResources.gpuPlanetCommittedElapsedSeconds - activeReplayWorld.lastSyncedPlanetTimeSeconds) > 1.0e-9 ||
+                activeReplayWorld.currentPlanetState.completedStepCount != activeReplayResources.gpuPlanetCommittedStepCount;
+            if (willShiftDomain3 && isPlanetSyncStale) {
+                render::simulation::syncCurrentPlanetStateBlocking(
+                    activeReplayResources, activeReplayWorld, shiftCommandBuffer
+                );
+            }
+
+            const std::uint64_t shiftSnapshotEpoch =
+                render::simulation::resolveCurrentPlanetSnapshotEpoch(activeReplayPersistence, activeReplayWorld);
+            const auto anchorSample = derivean::simulation::planet::samplePlanetContinuousAtDirection(
+                activeReplayWorld.planetGrid,
+                activeReplayWorld.planetConfiguration,
+                activeReplayWorld.currentPlanetState,
+                activeReplayWorld.surfaceAnchor.anchorDirection
+            );
+            const engine::gpu::SurfacePlanetSpatialPatch shiftSpatialPatch =
+                engine::gpu::sampleSurfacePlanetSpatialPatchAndCaptureVertices(
+                    activeReplayWorld.planetGrid,
+                    activeReplayWorld.planetConfiguration,
+                    activeReplayWorld.currentPlanetState,
+                    activeReplayWorld.surfaceAnchor,
+                    shiftSnapshotEpoch,
+                    activeReplayPersistence.recordedPlanetCellSnapshots
+                );
+            const glm::vec4 fallbackState{
+                0.0f,
+                static_cast<float>(anchorSample.specificEnthalpyEquivalentKelvin),
+                static_cast<float>(derivean::simulation::material::computeGpuMaterialTableIndex(
+                    derivean::simulation::material::resolveThermodynamicMaterialIdentifier(
+                        activeReplayWorld.currentPlanetState.primaryFluidMaterial
+                    )
+                )),
+                static_cast<float>(anchorSample.bedrockElevationMeters),
+            };
+            const render::simulation::SurfaceAnchorInteriorColumn hostInteriorColumn =
+                render::simulation::sampleAuthoritativeHostInteriorColumn(
+                    activeReplayWorld, activeReplayWorld.surfaceAnchor
+                );
+            render::simulation::uploadSurfaceAnchorInteriorWithinCommandBuffer(
+                shiftCommandBuffer, activeReplayResources, hostInteriorColumn
+            );
+            const engine::gpu::GpuCrustReliefParams shiftCrustRelief =
+                engine::gpu::buildSurfaceCrustReliefParams(
+                    activeReplayWorld.planetConfiguration, activeReplayWorld.surfaceAnchor
+                );
+            render::simulation::dispatchSurfaceShift(
+                shiftCommandBuffer,
+                activeReplayResources,
+                shiftEastMeters,
+                shiftNorthMeters,
+                fallbackState,
+                anchorSample.specificEnthalpyEquivalentKelvin,
+                anchorSample.fluidDepthMeters,
+                &shiftSpatialPatch,
+                &shiftCrustRelief
+            );
+            render::simulation::recordActiveRegionShift(
+                activeReplayPersistence,
+                activeReplayWorld.surfaceAnchor,
+                shiftEastMeters,
+                shiftNorthMeters,
+                fallbackState,
+                anchorSample.specificEnthalpyEquivalentKelvin,
+                anchorSample.fluidDepthMeters,
+                hostInteriorColumn,
+                true,
+                shiftSnapshotEpoch,
+                activeReplayWorld.currentPlanetState.primaryFluidMaterial,
+                shiftSpatialPatch.hasSpatialSamples,
+                activeReplayResources.domainShiftRemainderEastMeters,
+                activeReplayResources.domainShiftRemainderNorthMeters
+            );
+            SDL_SubmitGPUCommandBuffer(shiftCommandBuffer);
+        }
+        SDL_WaitForGPUIdle(graphicsDevice.deviceHandle());
+
+        const auto flownEndpointDirection = activeReplayWorld.surfaceAnchor.anchorDirection;
+        std::vector<engine::gpu::GpuSurfaceCellState> expectedActiveSurfaceStates;
+        std::array<render::simulation::SurfaceDomainLedgerEntry, engine::gpu::gpuSurfaceDomainCount> expectedActiveBoundaryLedger{};
+        if (!render::simulation::downloadActiveSurfaceStates(activeReplayResources, expectedActiveSurfaceStates) ||
+            !render::simulation::downloadSurfaceBoundaryLedger(activeReplayResources, expectedActiveBoundaryLedger)) {
+            render::simulation::releaseGpuSimulationResources(activeReplayResources);
+            return false;
+        }
+
+        // Evict flown site from the 4-slot RAM LRU cache via 5 distant landings.
+        for (const auto& distantDirection : distantEvictionDirections) {
+            engine::world::switchActiveViewMode(activeReplayWorld, engine::camera::ViewMode::OrbitalGlobe);
+            engine::world::landAtPlanetDirection(activeReplayWorld, distantDirection);
+            render::simulation::preparePendingSurfaceTransition(
+                activeReplayResources, activeReplayPersistence, activeReplayWorld
+            );
+        }
+
+        // Return to evicted flown endpoint via Path B.
+        engine::world::switchActiveViewMode(activeReplayWorld, engine::camera::ViewMode::OrbitalGlobe);
+        engine::world::landAtPlanetDirection(activeReplayWorld, flownEndpointDirection);
+        render::simulation::preparePendingSurfaceTransition(
+            activeReplayResources, activeReplayPersistence, activeReplayWorld
+        );
+
+        const std::uint64_t checkpointEventIndex = activeReplayPersistence.replayState.departureLedgerEventIndex;
+        const std::size_t checkpointShiftCount = activeReplayPersistence.replayState.departureLedgerShiftCount;
+        if (!activeReplayPersistence.replayState.isActive ||
+            !activeReplayPersistence.replayState.hasDepartureBoundaryLedger ||
+            checkpointEventIndex != 1ULL ||
+            checkpointShiftCount == 0U) {
+            std::fprintf(
+                stderr,
+                "[test-gpu] FAILED (#107 P2 active replay setup): active=%d hasLedger=%d checkpoint=(%llu,%zu)\n",
+                activeReplayPersistence.replayState.isActive ? 1 : 0,
+                activeReplayPersistence.replayState.hasDepartureBoundaryLedger ? 1 : 0,
+                static_cast<unsigned long long>(checkpointEventIndex),
+                checkpointShiftCount
+            );
+            render::simulation::releaseGpuSimulationResources(activeReplayResources);
+            return false;
+        }
+
+        // Drain replay batches until the final batch that reaches the departure ledger checkpoint.
+        int preCheckpointSafetyFrames = 0;
+        while (activeReplayPersistence.replayState.shiftHistoryCursor + activeReplayPersistence.replayStepBudgetPerFrame <
+                   checkpointShiftCount &&
+               preCheckpointSafetyFrames < 100) {
+            SDL_GPUCommandBuffer* replayCommandBuffer = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
+            render::simulation::advanceReplayBudgetOnCommandBuffer(
+                replayCommandBuffer,
+                activeReplayResources,
+                activeReplayPersistence,
+                activeReplayWorld,
+                activeReplayPersistence.replayStepBudgetPerFrame
+            );
+            submitCommandBufferAndWait(replayCommandBuffer);
+            preCheckpointSafetyFrames += 1;
+        }
+
+        // Inject missing ledgerUploadStagingBuffer on the checkpoint-reaching upload (and verify a second failed retry too).
+        SDL_GPUTransferBuffer* savedLedgerUploadStagingBuffer = activeReplayResources.ledgerUploadStagingBuffer;
+        activeReplayResources.ledgerUploadStagingBuffer = nullptr;
+
+        for (int failedAttemptIndex = 0; failedAttemptIndex < 2; ++failedAttemptIndex) {
+            SDL_GPUCommandBuffer* failingReplayCommandBuffer = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
+            render::simulation::advanceReplayBudgetOnCommandBuffer(
+                failingReplayCommandBuffer,
+                activeReplayResources,
+                activeReplayPersistence,
+                activeReplayWorld,
+                activeReplayPersistence.replayStepBudgetPerFrame
+            );
+            submitCommandBufferAndWait(failingReplayCommandBuffer);
+
+            const bool completedDespiteFailure = render::simulation::completePendingArrivalProbeIfReady(
+                activeReplayResources, activeReplayPersistence, activeReplayWorld
+            );
+            if (completedDespiteFailure ||
+                !activeReplayPersistence.replayState.isActive ||
+                activeReplayPersistence.replayState.awaitingArrivalProbe ||
+                !activeReplayPersistence.replayState.hasDepartureBoundaryLedger ||
+                activeReplayPersistence.replayState.replayEventCursor != checkpointEventIndex ||
+                activeReplayPersistence.replayState.shiftHistoryCursor != checkpointShiftCount ||
+                !activeReplayWorld.pendingSurfaceTransition.isReplayInProgress ||
+                activeReplayWorld.activeViewMode != engine::camera::ViewMode::OrbitalGlobe) {
+                activeReplayResources.ledgerUploadStagingBuffer = savedLedgerUploadStagingBuffer;
+                std::fprintf(
+                    stderr,
+                    "[test-gpu] FAILED (#107 P2 active replay fault attempt %d): completed=%d active=%d awaitingProbe=%d hasLedger=%d cursor=(%llu,%zu) expected=(%llu,%zu) view=%d\n",
+                    failedAttemptIndex,
+                    completedDespiteFailure ? 1 : 0,
+                    activeReplayPersistence.replayState.isActive ? 1 : 0,
+                    activeReplayPersistence.replayState.awaitingArrivalProbe ? 1 : 0,
+                    activeReplayPersistence.replayState.hasDepartureBoundaryLedger ? 1 : 0,
+                    static_cast<unsigned long long>(activeReplayPersistence.replayState.replayEventCursor),
+                    activeReplayPersistence.replayState.shiftHistoryCursor,
+                    static_cast<unsigned long long>(checkpointEventIndex),
+                    checkpointShiftCount,
+                    static_cast<int>(activeReplayWorld.activeViewMode)
+                );
+                render::simulation::releaseGpuSimulationResources(activeReplayResources);
+                return false;
+            }
+        }
+
+        // Restore staging buffer and verify clean retry + completion.
+        activeReplayResources.ledgerUploadStagingBuffer = savedLedgerUploadStagingBuffer;
+        {
+            SDL_GPUCommandBuffer* recoveryCommandBuffer = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
+            render::simulation::advanceReplayBudgetOnCommandBuffer(
+                recoveryCommandBuffer,
+                activeReplayResources,
+                activeReplayPersistence,
+                activeReplayWorld,
+                activeReplayPersistence.replayStepBudgetPerFrame
+            );
+            submitCommandBufferAndWait(recoveryCommandBuffer);
+        }
+        const bool completedAfterRecovery = render::simulation::completePendingArrivalProbeIfReady(
+            activeReplayResources, activeReplayPersistence, activeReplayWorld
+        );
+        std::vector<engine::gpu::GpuSurfaceCellState> recoveredActiveSurfaceStates;
+        std::array<render::simulation::SurfaceDomainLedgerEntry, engine::gpu::gpuSurfaceDomainCount> recoveredActiveBoundaryLedger{};
+        const bool downloadedRecovered =
+            render::simulation::downloadActiveSurfaceStates(activeReplayResources, recoveredActiveSurfaceStates) &&
+            render::simulation::downloadSurfaceBoundaryLedger(activeReplayResources, recoveredActiveBoundaryLedger);
+        render::simulation::releaseGpuSimulationResources(activeReplayResources);
+
+        if (!completedAfterRecovery ||
+            !downloadedRecovered ||
+            activeReplayPersistence.replayState.isActive ||
+            activeReplayPersistence.replayState.awaitingArrivalProbe ||
+            activeReplayPersistence.replayState.hasDepartureBoundaryLedger ||
+            activeReplayWorld.pendingSurfaceTransition.isReplayInProgress ||
+            activeReplayWorld.activeViewMode != engine::camera::ViewMode::SurfaceVoxels) {
+            std::fprintf(
+                stderr,
+                "[test-gpu] FAILED (#107 P2 active replay recovery completion): completed=%d downloaded=%d active=%d view=%d\n",
+                completedAfterRecovery ? 1 : 0,
+                downloadedRecovered ? 1 : 0,
+                activeReplayPersistence.replayState.isActive ? 1 : 0,
+                static_cast<int>(activeReplayWorld.activeViewMode)
+            );
+            return false;
+        }
+        if (!verifyAllDomainsBitIdentical(
+                "active replay branch",
+                expectedActiveSurfaceStates,
+                recoveredActiveSurfaceStates,
+                expectedActiveBoundaryLedger,
+                recoveredActiveBoundaryLedger
+            )) {
+            return false;
+        }
+        std::printf(
+            "[test-gpu] #107 P2 Path B active-replay ledger upload failure & retry: checkpoint=(event=%llu, shift=%zu) | deferred=1 | retryBitExact=1 (D3 events=%.0f, H=%.6e, rad=%.3f)\n",
+            static_cast<unsigned long long>(checkpointEventIndex),
+            checkpointShiftCount,
+            recoveredActiveBoundaryLedger[3].accountingEventCount,
+            recoveredActiveBoundaryLedger[3].cumulativeBoundaryEnthalpyKelvinCubicMeters,
+            recoveredActiveBoundaryLedger[3].cumulativeShiftedRadiatedEnthalpyKelvinCubicMeters
+        );
+    }
+
+    // Branch 2 (#107 P2 zero-replay-work branch): evicted site with zero pending events and zero shifts,
+    // non-zero captured D0..D3 departure boundary ledger, missing ledgerUploadStagingBuffer on restore upload ->
+    // preserve checkpoint & cursors, defer landing completion, retry after buffer restoration -> bit-exact cells & D0..D3 ledger.
+    {
+        engine::world::SimulationWorldState zeroWorkWorld = engine::world::createInitialSimulationWorld(42ULL);
+        zeroWorkWorld.isSimulationPaused = true;
+        engine::world::switchActiveViewMode(zeroWorkWorld, engine::camera::ViewMode::SurfaceVoxels);
+
+        render::simulation::GpuSimulationResources zeroWorkResources{};
+        if (!render::simulation::initializeGpuSimulationResources(graphicsDevice, zeroWorkWorld, zeroWorkResources)) {
+            return false;
+        }
+        zeroWorkResources.activeRecordingCommandBuffer = nullptr;
+        zeroWorkResources.preRecordPlanetElapsedSeconds = zeroWorkWorld.elapsedSimulationSeconds;
+        zeroWorkResources.preRecordPlanetStepCount = zeroWorkWorld.completedSimulationSteps;
+        zeroWorkResources.gpuPlanetCommittedElapsedSeconds = zeroWorkWorld.elapsedSimulationSeconds;
+        zeroWorkResources.gpuPlanetCommittedStepCount = zeroWorkWorld.completedSimulationSteps;
+        if (!render::simulation::publishAuthoritativeGpuOriginFootProbe(zeroWorkResources, zeroWorkWorld, false)) {
+            render::simulation::releaseGpuSimulationResources(zeroWorkResources);
+            return false;
+        }
+
+        render::simulation::SurfaceRegionPersistenceState zeroWorkPersistence{};
+        render::simulation::resetSurfaceRegionPersistence(zeroWorkPersistence, zeroWorkWorld, true);
+
+        const std::array<render::simulation::SurfaceDomainLedgerEntry, engine::gpu::gpuSurfaceDomainCount>
+            expectedZeroWorkBoundaryLedger = {{
+                {1.25e5f, 3.125e8f, -412.5f, 17.0f},
+                {2.50e6f, 6.250e9f, -5184.25f, 41.0f},
+                {4.75e7f, 1.1875e11f, -64210.75f, 103.0f},
+                {9.50e8f, 2.426733e12f, -830458.938f, 242.0f},
+            }};
+        if (!render::simulation::uploadSurfaceBoundaryLedgerBlocking(zeroWorkResources, expectedZeroWorkBoundaryLedger)) {
+            render::simulation::releaseGpuSimulationResources(zeroWorkResources);
+            return false;
+        }
+
+        const auto originAnchorDirection = zeroWorkWorld.surfaceAnchor.anchorDirection;
+        std::vector<engine::gpu::GpuSurfaceCellState> expectedZeroWorkSurfaceStates;
+        if (!render::simulation::downloadActiveSurfaceStates(zeroWorkResources, expectedZeroWorkSurfaceStates)) {
+            render::simulation::releaseGpuSimulationResources(zeroWorkResources);
+            return false;
+        }
+
+        // Depart and evict origin site so visitedRegionHistories records its exact departure ledger with 0 shifts & 0 events.
+        for (const auto& distantDirection : distantEvictionDirections) {
+            engine::world::switchActiveViewMode(zeroWorkWorld, engine::camera::ViewMode::OrbitalGlobe);
+            engine::world::landAtPlanetDirection(zeroWorkWorld, distantDirection);
+            render::simulation::preparePendingSurfaceTransition(zeroWorkResources, zeroWorkPersistence, zeroWorkWorld);
+        }
+
+        const render::simulation::VisitedSurfaceRegionHistory* evictedOriginHistory = nullptr;
+        for (const auto& visitedHistory : zeroWorkPersistence.visitedRegionHistories) {
+            const double cosineAngle = std::clamp(
+                derivean::simulation::math::computeDotProduct(
+                    visitedHistory.currentAnchor.anchorDirection,
+                    originAnchorDirection
+                ),
+                -1.0,
+                1.0
+            );
+            if (std::acos(cosineAngle) * zeroWorkWorld.planetConfiguration.planetRadiusMeters < 1.0) {
+                evictedOriginHistory = &visitedHistory;
+                break;
+            }
+        }
+        if (evictedOriginHistory == nullptr ||
+            !evictedOriginHistory->hasDepartureBoundaryLedger ||
+            !evictedOriginHistory->appliedShifts.empty() ||
+            evictedOriginHistory->creationEventIndex != zeroWorkPersistence.committedSimulationEvents.size()) {
+            std::fprintf(stderr, "[test-gpu] FAILED (#107 P2 zero-work setup): evicted zero-work history missing.\n");
+            render::simulation::releaseGpuSimulationResources(zeroWorkResources);
+            return false;
+        }
+
+        // Execute Path B GPU domain initialization (which resets the GPU boundary ledger to zeros), then invoke
+        // queueOrCompleteSurfaceReplay with ledgerUploadStagingBuffer == nullptr on the zero-replay-work branch.
+        engine::gpu::SurfacePlanetSpatialPatch creationSpatialPatch{};
+        if (evictedOriginHistory->hasCreationSpatialPatch) {
+            creationSpatialPatch = engine::gpu::reconstructSurfacePlanetSpatialPatchFromSnapshots(
+                zeroWorkWorld.planetGrid,
+                zeroWorkWorld.planetConfiguration,
+                evictedOriginHistory->creationPrimaryMaterial,
+                evictedOriginHistory->creationAnchor,
+                evictedOriginHistory->creationPlanetSnapshotEpoch,
+                zeroWorkPersistence.recordedPlanetCellSnapshots
+            );
+        }
+        if (!render::simulation::initializeSurfaceDomainsAndResetLedgerOnGpu(
+                zeroWorkResources,
+                zeroWorkWorld.planetConfiguration,
+                evictedOriginHistory->creationAnchorSpecificEnthalpyEquivalentKelvin,
+                evictedOriginHistory->creationPrimaryMaterial,
+                evictedOriginHistory->creationAnchor,
+                evictedOriginHistory->creationElapsedTimeSeconds,
+                evictedOriginHistory->creationThermalColumnDepthMeters,
+                creationSpatialPatch.hasSpatialSamples ? &creationSpatialPatch : nullptr,
+                evictedOriginHistory->creationInteriorColumn,
+                true
+            )) {
+            render::simulation::releaseGpuSimulationResources(zeroWorkResources);
+            return false;
+        }
+
+        zeroWorkPersistence.replayState = render::simulation::PendingSurfaceReplayState{};
+        zeroWorkPersistence.activeRegionHistory = *evictedOriginHistory;
+        zeroWorkWorld.surfaceAnchor = evictedOriginHistory->currentAnchor;
+        zeroWorkWorld.surfaceAnchorGeneration += 1ULL;
+        zeroWorkResources.domainShiftRemainderEastMeters = evictedOriginHistory->creationDomainShiftRemainderEastMeters;
+        zeroWorkResources.domainShiftRemainderNorthMeters = evictedOriginHistory->creationDomainShiftRemainderNorthMeters;
+        engine::world::switchActiveViewMode(zeroWorkWorld, engine::camera::ViewMode::OrbitalGlobe);
+
+        const std::uint64_t zeroWorkExecutedStepCount =
+            static_cast<std::uint64_t>(zeroWorkPersistence.committedSimulationEvents.size());
+        SDL_GPUTransferBuffer* savedLedgerUploadStagingBuffer = zeroWorkResources.ledgerUploadStagingBuffer;
+        zeroWorkResources.ledgerUploadStagingBuffer = nullptr;
+
+        render::simulation::queueOrCompleteSurfaceReplay(
+            zeroWorkResources,
+            zeroWorkPersistence,
+            zeroWorkWorld,
+            evictedOriginHistory->creationAnchor,
+            evictedOriginHistory->creationEventIndex,
+            zeroWorkExecutedStepCount,
+            evictedOriginHistory->appliedShifts,
+            true
+        );
+
+        const bool completedImmediatelyDespiteFailure = render::simulation::completePendingArrivalProbeIfReady(
+            zeroWorkResources, zeroWorkPersistence, zeroWorkWorld
+        );
+        if (completedImmediatelyDespiteFailure ||
+            !zeroWorkPersistence.replayState.isActive ||
+            zeroWorkPersistence.replayState.awaitingArrivalProbe ||
+            !zeroWorkPersistence.replayState.hasDepartureBoundaryLedger ||
+            zeroWorkPersistence.replayState.replayEventCursor != zeroWorkExecutedStepCount ||
+            zeroWorkPersistence.replayState.shiftHistoryCursor != 0U ||
+            !zeroWorkWorld.pendingSurfaceTransition.isReplayInProgress ||
+            zeroWorkWorld.activeViewMode != engine::camera::ViewMode::OrbitalGlobe) {
+            zeroWorkResources.ledgerUploadStagingBuffer = savedLedgerUploadStagingBuffer;
+            std::fprintf(
+                stderr,
+                "[test-gpu] FAILED (#107 P2 zero-work immediate fault): completed=%d active=%d awaitingProbe=%d hasLedger=%d cursor=(%llu,%zu) view=%d\n",
+                completedImmediatelyDespiteFailure ? 1 : 0,
+                zeroWorkPersistence.replayState.isActive ? 1 : 0,
+                zeroWorkPersistence.replayState.awaitingArrivalProbe ? 1 : 0,
+                zeroWorkPersistence.replayState.hasDepartureBoundaryLedger ? 1 : 0,
+                static_cast<unsigned long long>(zeroWorkPersistence.replayState.replayEventCursor),
+                zeroWorkPersistence.replayState.shiftHistoryCursor,
+                static_cast<int>(zeroWorkWorld.activeViewMode)
+            );
+            render::simulation::releaseGpuSimulationResources(zeroWorkResources);
+            return false;
+        }
+
+        // Verify an additional retry frame while staging buffer is still missing stays deferred with checkpoint intact.
+        {
+            SDL_GPUCommandBuffer* failingRetryCommandBuffer = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
+            render::simulation::advanceReplayBudgetOnCommandBuffer(
+                failingRetryCommandBuffer,
+                zeroWorkResources,
+                zeroWorkPersistence,
+                zeroWorkWorld,
+                zeroWorkPersistence.replayStepBudgetPerFrame
+            );
+            submitCommandBufferAndWait(failingRetryCommandBuffer);
+        }
+        const bool completedOnStillBrokenRetry = render::simulation::completePendingArrivalProbeIfReady(
+            zeroWorkResources, zeroWorkPersistence, zeroWorkWorld
+        );
+        if (completedOnStillBrokenRetry ||
+            !zeroWorkPersistence.replayState.isActive ||
+            zeroWorkPersistence.replayState.awaitingArrivalProbe ||
+            !zeroWorkPersistence.replayState.hasDepartureBoundaryLedger ||
+            zeroWorkPersistence.replayState.replayEventCursor != zeroWorkExecutedStepCount ||
+            zeroWorkPersistence.replayState.shiftHistoryCursor != 0U ||
+            zeroWorkWorld.activeViewMode != engine::camera::ViewMode::OrbitalGlobe) {
+            zeroWorkResources.ledgerUploadStagingBuffer = savedLedgerUploadStagingBuffer;
+            std::fprintf(stderr, "[test-gpu] FAILED (#107 P2 zero-work repeated fault): replay state corrupted.\n");
+            render::simulation::releaseGpuSimulationResources(zeroWorkResources);
+            return false;
+        }
+
+        // Restore staging buffer and verify clean retry + completion.
+        zeroWorkResources.ledgerUploadStagingBuffer = savedLedgerUploadStagingBuffer;
+        {
+            SDL_GPUCommandBuffer* recoveryCommandBuffer = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
+            render::simulation::advanceReplayBudgetOnCommandBuffer(
+                recoveryCommandBuffer,
+                zeroWorkResources,
+                zeroWorkPersistence,
+                zeroWorkWorld,
+                zeroWorkPersistence.replayStepBudgetPerFrame
+            );
+            submitCommandBufferAndWait(recoveryCommandBuffer);
+        }
+        const bool completedAfterRecovery = render::simulation::completePendingArrivalProbeIfReady(
+            zeroWorkResources, zeroWorkPersistence, zeroWorkWorld
+        );
+        std::vector<engine::gpu::GpuSurfaceCellState> recoveredZeroWorkSurfaceStates;
+        std::array<render::simulation::SurfaceDomainLedgerEntry, engine::gpu::gpuSurfaceDomainCount> recoveredZeroWorkBoundaryLedger{};
+        const bool downloadedRecovered =
+            render::simulation::downloadActiveSurfaceStates(zeroWorkResources, recoveredZeroWorkSurfaceStates) &&
+            render::simulation::downloadSurfaceBoundaryLedger(zeroWorkResources, recoveredZeroWorkBoundaryLedger);
+        render::simulation::releaseGpuSimulationResources(zeroWorkResources);
+
+        if (!completedAfterRecovery ||
+            !downloadedRecovered ||
+            zeroWorkPersistence.replayState.isActive ||
+            zeroWorkPersistence.replayState.awaitingArrivalProbe ||
+            zeroWorkPersistence.replayState.hasDepartureBoundaryLedger ||
+            zeroWorkWorld.pendingSurfaceTransition.isReplayInProgress ||
+            zeroWorkWorld.activeViewMode != engine::camera::ViewMode::SurfaceVoxels) {
+            std::fprintf(
+                stderr,
+                "[test-gpu] FAILED (#107 P2 zero-work recovery completion): completed=%d downloaded=%d active=%d view=%d\n",
+                completedAfterRecovery ? 1 : 0,
+                downloadedRecovered ? 1 : 0,
+                zeroWorkPersistence.replayState.isActive ? 1 : 0,
+                static_cast<int>(zeroWorkWorld.activeViewMode)
+            );
+            return false;
+        }
+        if (!verifyAllDomainsBitIdentical(
+                "zero-replay-work branch",
+                expectedZeroWorkSurfaceStates,
+                recoveredZeroWorkSurfaceStates,
+                expectedZeroWorkBoundaryLedger,
+                recoveredZeroWorkBoundaryLedger
+            )) {
+            return false;
+        }
+        std::printf(
+            "[test-gpu] #107 P2 Path B zero-replay-work ledger upload failure & retry: deferred=1 | retryBitExact=1 (D0..D3 events=%.0f/%.0f/%.0f/%.0f)\n",
+            recoveredZeroWorkBoundaryLedger[0].accountingEventCount,
+            recoveredZeroWorkBoundaryLedger[1].accountingEventCount,
+            recoveredZeroWorkBoundaryLedger[2].accountingEventCount,
+            recoveredZeroWorkBoundaryLedger[3].accountingEventCount
+        );
+    }
+
+    return true;
+}
+
 } // namespace
 
 bool verifySurfaceSeamsMaterialIdentityAndBoundary88To90(const render::device::GraphicsDevice& graphicsDevice) {
@@ -2071,6 +2721,7 @@ bool verifySurfaceSeamsMaterialIdentityAndBoundary88To90(const render::device::G
            verifyDomain3PhysicalBoundaryNoWrap90(graphicsDevice) &&
            verifySurfaceHorizonRendering107(graphicsDevice) &&
            verifySpatialPlanetSamplingOnTravel107(graphicsDevice) &&
+           verifyPathBDepartureLedgerUploadFailureRecovery107(graphicsDevice) &&
            verifyDistantHorizonsSmoothLod108(graphicsDevice) &&
            verifyCrustReliefPathIndependenceVolumeAndHighProbe108(graphicsDevice);
 }

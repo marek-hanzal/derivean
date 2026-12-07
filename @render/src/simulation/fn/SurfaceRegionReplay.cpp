@@ -1,3 +1,4 @@
+// Cohesive frame-budgeted surface replay, departure boundary ledger restoration, and arrival probe finalization (320 lines).
 #include "simulation/fn/SurfaceRegionReplay.hpp"
 
 #include "gpu/fn/BuildGpuInitialBuffers.hpp"
@@ -23,7 +24,7 @@ bool completePendingArrivalProbeIfReady(
     const bool allDueShiftsReplayed =
         replay.shiftHistoryCursor >= replay.replayShifts.size() ||
         replay.replayShifts[replay.shiftHistoryCursor].eventIndex > totalEvents;
-    if (!allEventsReplayed || !allDueShiftsReplayed) {
+    if (!allEventsReplayed || !allDueShiftsReplayed || replay.hasDepartureBoundaryLedger) {
         replay.awaitingArrivalProbe = false;
         return false;
     }
@@ -59,13 +60,13 @@ void advanceReplayBudgetOnCommandBuffer(
     const std::uint64_t totalEvents = static_cast<std::uint64_t>(persistence.committedSimulationEvents.size());
     std::uint32_t executedThisCall = 0U;
 
-    auto restoreDepartureLedgerIfReached = [&]() noexcept {
+    auto restoreDepartureLedgerIfReached = [&]() noexcept -> bool {
         if (!replay.hasDepartureBoundaryLedger ||
             replay.replayEventCursor != replay.departureLedgerEventIndex ||
             replay.shiftHistoryCursor != replay.departureLedgerShiftCount) {
-            return;
+            return true;
         }
-        const std::uint32_t ledgerBytes =
+        const std::uint32_t departureLedgerByteCount =
             engine::gpu::gpuSurfaceDomainCount * static_cast<std::uint32_t>(sizeof(SurfaceDomainLedgerEntry));
         if (!uploadBufferWithinCommandBuffer(
                 resources.gpuDevice,
@@ -73,84 +74,72 @@ void advanceReplayBudgetOnCommandBuffer(
                 resources.domainBoundaryLedgerBuffer,
                 resources.ledgerUploadStagingBuffer,
                 replay.departureBoundaryLedger.data(),
-                ledgerBytes,
+                departureLedgerByteCount,
                 false
             )) {
-            return;
+            return false;
         }
         replay.hasDepartureBoundaryLedger = false;
+        return true;
     };
 
-    restoreDepartureLedgerIfReached();
+    if (restoreDepartureLedgerIfReached()) {
+        // Budget recorded surface shifts alongside simulation events (#74) so arbitrarily long same-epoch
+        // shift histories (evicted sites or queued redirects) never drain unboundedly inside one frame.
+        // Every replayed event uses replay.replayAnchor rather than worldState.surfaceAnchor (#81).
+        while (executedThisCall < maxReplayEvents) {
+            if (replay.shiftHistoryCursor < replay.replayShifts.size() &&
+                replay.replayShifts[replay.shiftHistoryCursor].eventIndex <= replay.replayEventCursor) {
+                const RecordedSurfaceShift& recordedShift = replay.replayShifts[replay.shiftHistoryCursor];
+                const engine::gpu::GpuCrustReliefParams replayCrustRelief =
+                    engine::gpu::buildSurfaceCrustReliefParams(worldState.planetConfiguration, recordedShift.targetAnchor);
+                engine::gpu::SurfacePlanetSpatialPatch reconstructedPatch{};
+                if (recordedShift.hasSpatialPatch) {
+                    reconstructedPatch = engine::gpu::reconstructSurfacePlanetSpatialPatchFromSnapshots(
+                        worldState.planetGrid,
+                        worldState.planetConfiguration,
+                        recordedShift.primaryFluidMaterial,
+                        recordedShift.targetAnchor,
+                        recordedShift.planetSnapshotEpoch,
+                        persistence.recordedPlanetCellSnapshots
+                    );
+                }
+                if (recordedShift.updatesInteriorColumn &&
+                    !uploadSurfaceAnchorInteriorWithinCommandBuffer(
+                        commandBuffer, resources, recordedShift.targetInteriorColumn
+                    )) {
+                    break;
+                }
+                const auto savedDomainShiftRemainderEastMeters = resources.domainShiftRemainderEastMeters;
+                const auto savedDomainShiftRemainderNorthMeters = resources.domainShiftRemainderNorthMeters;
+                if (!dispatchSurfaceShift(
+                        commandBuffer,
+                        resources,
+                        recordedShift.deltaEastMeters,
+                        recordedShift.deltaNorthMeters,
+                        recordedShift.planetFallbackState,
+                        recordedShift.planetFallbackSpecificEnthalpyEquivalentKelvin,
+                        recordedShift.planetThermalColumnDepthMeters,
+                        reconstructedPatch.hasSpatialSamples ? &reconstructedPatch : nullptr,
+                        &replayCrustRelief
+                    )) {
+                    resources.domainShiftRemainderEastMeters = savedDomainShiftRemainderEastMeters;
+                    resources.domainShiftRemainderNorthMeters = savedDomainShiftRemainderNorthMeters;
+                    break;
+                }
+                replay.replayAnchor = recordedShift.targetAnchor;
+                ++replay.shiftHistoryCursor;
+                ++executedThisCall;
+                if (!restoreDepartureLedgerIfReached()) {
+                    break;
+                }
+                continue;
+            }
 
-    // Budget recorded surface shifts alongside simulation events (#74) so arbitrarily long same-epoch
-    // shift histories (evicted sites or queued redirects) never drain unboundedly inside one frame.
-    // Every replayed event uses replay.replayAnchor rather than worldState.surfaceAnchor (#81).
-    while (executedThisCall < maxReplayEvents) {
-        if (replay.shiftHistoryCursor < replay.replayShifts.size() &&
-            replay.replayShifts[replay.shiftHistoryCursor].eventIndex <= replay.replayEventCursor) {
-            const RecordedSurfaceShift& recordedShift = replay.replayShifts[replay.shiftHistoryCursor];
-            const engine::gpu::GpuCrustReliefParams replayCrustRelief =
-                engine::gpu::buildSurfaceCrustReliefParams(worldState.planetConfiguration, recordedShift.targetAnchor);
-            engine::gpu::SurfacePlanetSpatialPatch reconstructedPatch{};
-            if (recordedShift.hasSpatialPatch) {
-                reconstructedPatch = engine::gpu::reconstructSurfacePlanetSpatialPatchFromSnapshots(
-                    worldState.planetGrid,
-                    worldState.planetConfiguration,
-                    recordedShift.primaryFluidMaterial,
-                    recordedShift.targetAnchor,
-                    recordedShift.planetSnapshotEpoch,
-                    persistence.recordedPlanetCellSnapshots
-                );
-            }
-            if (!dispatchSurfaceShift(
-                    commandBuffer,
-                    resources,
-                    recordedShift.deltaEastMeters,
-                    recordedShift.deltaNorthMeters,
-                    recordedShift.planetFallbackState,
-                    recordedShift.planetFallbackSpecificEnthalpyEquivalentKelvin,
-                    recordedShift.planetThermalColumnDepthMeters,
-                    reconstructedPatch.hasSpatialSamples ? &reconstructedPatch : nullptr,
-                    &replayCrustRelief
-                )) {
-                break;
-            }
-            replay.replayAnchor = recordedShift.targetAnchor;
-            if (recordedShift.updatesInteriorColumn) {
-                uploadSurfaceAnchorInteriorWithinCommandBuffer(
-                    commandBuffer, resources, recordedShift.targetInteriorColumn
-                );
-            }
-            ++replay.shiftHistoryCursor;
-            restoreDepartureLedgerIfReached();
-            ++executedThisCall;
-            continue;
-        }
-
-        if (replay.replayEventCursor < totalEvents) {
-            const CommittedSimulationEvent& event =
-                persistence.committedSimulationEvents[static_cast<std::size_t>(replay.replayEventCursor)];
-            if (event.isRadiativeCoolingEvent) {
-                dispatchSurfaceRadiativeCoolingPass(
-                    commandBuffer,
-                    resources,
-                    worldState,
-                    replay.replayAnchor,
-                    event.startElapsedSeconds,
-                    event.deltaSeconds
-                );
-            } else {
-                dispatchSurfacePhysicsSubsteps(
-                    commandBuffer,
-                    resources,
-                    worldState,
-                    replay.replayAnchor,
-                    event.startElapsedSeconds,
-                    event.deltaSeconds
-                );
-                if (worldState.planetConfiguration.enableRadiativeCoolingToSpace ||
-                    worldState.planetConfiguration.interiorConfiguration.enableInteriorGeothermalHeat) {
+            if (replay.replayEventCursor < totalEvents) {
+                const CommittedSimulationEvent& event =
+                    persistence.committedSimulationEvents[static_cast<std::size_t>(replay.replayEventCursor)];
+                if (event.isRadiativeCoolingEvent) {
                     dispatchSurfaceRadiativeCoolingPass(
                         commandBuffer,
                         resources,
@@ -159,15 +148,37 @@ void advanceReplayBudgetOnCommandBuffer(
                         event.startElapsedSeconds,
                         event.deltaSeconds
                     );
+                } else {
+                    dispatchSurfacePhysicsSubsteps(
+                        commandBuffer,
+                        resources,
+                        worldState,
+                        replay.replayAnchor,
+                        event.startElapsedSeconds,
+                        event.deltaSeconds
+                    );
+                    if (worldState.planetConfiguration.enableRadiativeCoolingToSpace ||
+                        worldState.planetConfiguration.interiorConfiguration.enableInteriorGeothermalHeat) {
+                        dispatchSurfaceRadiativeCoolingPass(
+                            commandBuffer,
+                            resources,
+                            worldState,
+                            replay.replayAnchor,
+                            event.startElapsedSeconds,
+                            event.deltaSeconds
+                        );
+                    }
                 }
+                ++replay.replayEventCursor;
+                ++executedThisCall;
+                if (!restoreDepartureLedgerIfReached()) {
+                    break;
+                }
+                continue;
             }
-            ++replay.replayEventCursor;
-            restoreDepartureLedgerIfReached();
-            ++executedThisCall;
-            continue;
-        }
 
-        break;
+            break;
+        }
     }
 
     const bool allEventsReplayed = replay.replayEventCursor >= totalEvents;
@@ -175,7 +186,7 @@ void advanceReplayBudgetOnCommandBuffer(
         replay.shiftHistoryCursor >= replay.replayShifts.size() ||
         replay.replayShifts[replay.shiftHistoryCursor].eventIndex > totalEvents;
 
-    if (allEventsReplayed && allDueShiftsReplayed) {
+    if (allEventsReplayed && allDueShiftsReplayed && !replay.hasDepartureBoundaryLedger) {
         // Never publish a CPU height estimate on an open command buffer (#112): keep OrbitalGlobe active
         // until the final replay command buffer is submitted and the authoritative GPU SurfaceProbe completes.
         replay.awaitingArrivalProbe = true;
@@ -183,6 +194,7 @@ void advanceReplayBudgetOnCommandBuffer(
         worldState.pendingSurfaceTransition.replayProgressFraction = 0.99;
         worldState.activeViewMode = engine::camera::ViewMode::OrbitalGlobe;
     } else {
+        replay.awaitingArrivalProbe = false;
         const std::uint64_t totalEventWork =
             (totalEvents > replay.replayStartEventIndex) ? (totalEvents - replay.replayStartEventIndex) : 0ULL;
         const std::uint64_t completedEventWork =
@@ -195,7 +207,9 @@ void advanceReplayBudgetOnCommandBuffer(
             completedEventWork + static_cast<std::uint64_t>(replay.shiftHistoryCursor);
         worldState.pendingSurfaceTransition.isReplayInProgress = true;
         worldState.pendingSurfaceTransition.replayProgressFraction =
-            std::clamp(static_cast<double>(completedWork) / static_cast<double>(totalWork), 0.0, 0.99);
+            (allEventsReplayed && allDueShiftsReplayed)
+                ? 0.99
+                : std::clamp(static_cast<double>(completedWork) / static_cast<double>(totalWork), 0.0, 0.99);
         worldState.activeViewMode = engine::camera::ViewMode::OrbitalGlobe;
     }
 }
@@ -216,8 +230,27 @@ void queueOrCompleteSurfaceReplay(
         (executedStepCount > replayStartEvent) ? (executedStepCount - replayStartEvent) : 0ULL;
     const std::uint64_t totalWorkItems = remainingEvents + static_cast<std::uint64_t>(shiftsToReplay.size());
     if (totalWorkItems == 0ULL) {
-        if (applyDepartureLedger) {
+        const bool isDepartureLedgerRestored =
+            !applyDepartureLedger ||
             uploadSurfaceBoundaryLedgerBlocking(resources, persistence.activeRegionHistory.departureBoundaryLedger);
+        if (!isDepartureLedgerRestored) {
+            persistence.replayState.isActive = true;
+            persistence.replayState.deferReplayWorkThisFrame = false;
+            persistence.replayState.awaitingArrivalProbe = false;
+            persistence.replayState.replayEventCursor = executedStepCount;
+            persistence.replayState.replayStartEventIndex = executedStepCount;
+            persistence.replayState.shiftHistoryCursor = 0U;
+            persistence.replayState.replayAnchor = initialReplayAnchor;
+            persistence.replayState.replayShifts.clear();
+            persistence.replayState.hasDepartureBoundaryLedger = true;
+            persistence.replayState.departureLedgerEventIndex = executedStepCount;
+            persistence.replayState.departureLedgerShiftCount = 0U;
+            persistence.replayState.departureBoundaryLedger =
+                persistence.activeRegionHistory.departureBoundaryLedger;
+            worldState.pendingSurfaceTransition.isReplayInProgress = true;
+            worldState.pendingSurfaceTransition.replayProgressFraction = 0.99;
+            worldState.activeViewMode = engine::camera::ViewMode::OrbitalGlobe;
+            return;
         }
         if (publishAuthoritativeGpuOriginFootProbe(resources, worldState, true)) {
             worldState.pendingSurfaceTransition.isReplayInProgress = false;
@@ -225,12 +258,17 @@ void queueOrCompleteSurfaceReplay(
             worldState.activeViewMode = engine::camera::ViewMode::SurfaceVoxels;
         } else {
             persistence.replayState.isActive = true;
+            persistence.replayState.deferReplayWorkThisFrame = false;
             persistence.replayState.awaitingArrivalProbe = true;
             persistence.replayState.replayEventCursor = executedStepCount;
             persistence.replayState.replayStartEventIndex = executedStepCount;
             persistence.replayState.shiftHistoryCursor = 0U;
             persistence.replayState.replayAnchor = initialReplayAnchor;
             persistence.replayState.replayShifts.clear();
+            persistence.replayState.hasDepartureBoundaryLedger = false;
+            persistence.replayState.departureLedgerEventIndex = 0ULL;
+            persistence.replayState.departureLedgerShiftCount = 0U;
+            persistence.replayState.departureBoundaryLedger = {};
             worldState.pendingSurfaceTransition.isReplayInProgress = true;
             worldState.pendingSurfaceTransition.replayProgressFraction = 0.99;
             worldState.activeViewMode = engine::camera::ViewMode::OrbitalGlobe;
@@ -239,6 +277,7 @@ void queueOrCompleteSurfaceReplay(
     }
 
     persistence.replayState.isActive = true;
+    persistence.replayState.deferReplayWorkThisFrame = false;
     persistence.replayState.awaitingArrivalProbe = false;
     persistence.replayState.replayEventCursor = replayStartEvent;
     persistence.replayState.replayStartEventIndex = replayStartEvent;
@@ -260,6 +299,9 @@ void queueOrCompleteSurfaceReplay(
 
     if (totalWorkItems <= static_cast<std::uint64_t>(persistence.replayStepBudgetPerFrame)) {
         SDL_GPUCommandBuffer* replayCommandBuffer = SDL_AcquireGPUCommandBuffer(resources.gpuDevice);
+        if (replayCommandBuffer == nullptr) {
+            return;
+        }
         advanceReplayBudgetOnCommandBuffer(
             replayCommandBuffer,
             resources,
@@ -267,12 +309,12 @@ void queueOrCompleteSurfaceReplay(
             worldState,
             persistence.replayStepBudgetPerFrame
         );
-        SDL_GPUFence* fence = SDL_SubmitGPUCommandBufferAndAcquireFence(replayCommandBuffer);
-        if (fence != nullptr) {
-            SDL_WaitForGPUFences(resources.gpuDevice, true, &fence, 1U);
-            SDL_ReleaseGPUFence(resources.gpuDevice, fence);
+        SDL_GPUFence* submissionFence = SDL_SubmitGPUCommandBufferAndAcquireFence(replayCommandBuffer);
+        if (submissionFence != nullptr) {
+            SDL_WaitForGPUFences(resources.gpuDevice, true, &submissionFence, 1U);
+            SDL_ReleaseGPUFence(resources.gpuDevice, submissionFence);
+            completePendingArrivalProbeIfReady(resources, persistence, worldState);
         }
-        completePendingArrivalProbeIfReady(resources, persistence, worldState);
     }
 }
 
