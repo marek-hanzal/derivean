@@ -1,6 +1,7 @@
 #include "globe/fn/RaycastPlanetGlobe.hpp"
 
 #include "math/fn/Vector3DoubleOperations.hpp"
+#include "sphere/fn/BuildVoronoiSphereGrid.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -54,31 +55,35 @@ GlobeRaycastHit raycastOrbitalFlatMap(
     float normalizedScreenX,
     float normalizedScreenY,
     float viewportAspectRatio,
-    float flatCenterLonRadians,
-    float flatCenterLatRadians,
+    float flatCenterLongitudeRadians,
+    float flatCenterLatitudeRadians,
     float flatZoom
 ) noexcept {
-    constexpr float kPi = static_cast<float>(std::numbers::pi);
-    const float ndcX = normalizedScreenX * 2.0f - 1.0f;
-    const float ndcY = 1.0f - normalizedScreenY * 2.0f;
-    const glm::vec2 scale = computeOrbitalFlatMapScale(viewportAspectRatio, flatZoom);
-    const float relEastLon = (ndcX / std::max(scale.x, 1.0e-5f)) * kPi;
-    const float lat = (ndcY / std::max(scale.y, 1.0e-5f)) * (kPi * 0.5f) + flatCenterLatRadians;
-    if (std::abs(relEastLon) > kPi || std::abs(lat) > kPi * 0.5f) {
+    constexpr double piDouble = std::numbers::pi;
+    constexpr double radiansToDegrees = 180.0 / std::numbers::pi;
+    const double normalizedDeviceCoordinateX = static_cast<double>(normalizedScreenX) * 2.0 - 1.0;
+    const double normalizedDeviceCoordinateY = 1.0 - static_cast<double>(normalizedScreenY) * 2.0;
+    const glm::vec2 mapScale = computeOrbitalFlatMapScale(viewportAspectRatio, flatZoom);
+    const double relativeEastLongitudeRadians =
+        (normalizedDeviceCoordinateX / static_cast<double>(std::max(mapScale.x, 1.0e-5f))) * piDouble;
+    const double latitudeRadians =
+        (normalizedDeviceCoordinateY / static_cast<double>(std::max(mapScale.y, 1.0e-5f))) * (piDouble * 0.5) +
+        static_cast<double>(flatCenterLatitudeRadians);
+    if (std::abs(relativeEastLongitudeRadians) > piDouble || std::abs(latitudeRadians) > piDouble * 0.5) {
         return GlobeRaycastHit{};
     }
-    const double eastLon = std::remainder(static_cast<double>(relEastLon + flatCenterLonRadians), 2.0 * std::numbers::pi);
-    const double dLat = static_cast<double>(lat);
-    const double cosLat = std::cos(dLat);
-    // Reboot ECEF convention: +Y is North Pole (lat = asin(y)), East-positive lon = atan2(-z, x).
-    const simulation::math::Vector3Double rawDir{
-        cosLat * std::cos(eastLon),
-        std::sin(dLat),
-        -cosLat * std::sin(eastLon),
-    };
+    const double eastLongitudeRadians = std::remainder(
+        relativeEastLongitudeRadians + static_cast<double>(flatCenterLongitudeRadians),
+        2.0 * piDouble
+    );
+    // Delegate to the single canonical East-positive ECEF geographic conversion in @simulation.
+    const simulation::math::Vector3Double rawDirection = simulation::sphere::computeDirectionFromGeographicDegrees(
+        latitudeRadians * radiansToDegrees,
+        eastLongitudeRadians * radiansToDegrees
+    );
     return GlobeRaycastHit{
         true,
-        simulation::math::normalizeVector(rawDir),
+        simulation::math::normalizeVector(rawDirection),
     };
 }
 

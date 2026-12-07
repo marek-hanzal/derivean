@@ -1,4 +1,4 @@
-// Cohesive pure-CPU simulation unit tests: SCVT sphere geometry & memoization, MaterialCatalog, Blackbody radiation, InteriorProperties, PhaseEquilibrium, Pass DAG, PlanetaryAstronomy, and InitializePlanetState (590 lines).
+// Cohesive pure-CPU simulation unit tests: SCVT sphere geometry, East-positive geography & memoization, MaterialCatalog, Blackbody radiation, InteriorProperties, PhaseEquilibrium, Pass DAG, PlanetaryAstronomy, and InitializePlanetState (723 lines).
 #include "PhaseEquilibriumAndDagTests.hpp"
 #include "interior/fn/InteriorProperties.hpp"
 #include "material/constant/ThermodynamicConstants.hpp"
@@ -153,6 +153,138 @@ void testVoronoiSphereGeometryOrthogonalityAndLocator() {
         }
     }
     requireCondition(locatorExact, "Delaunay hierarchical + walk locator matches exact brute-force nearest Voronoi cell");
+}
+
+void testGeographicLongitudeConventionAndRoundTrip() {
+    using namespace derivean::simulation;
+
+    // 1. Cardinal directions and +/-90 deg East-positive convention matching ENU (east = cross(+Y, up)):
+    //    +X is 0 deg, -Z is +90 deg East, +Z is -90 deg (90 deg West), -X is +/-180 deg.
+    const math::Vector3Double primeMeridianDirection = sphere::computeDirectionFromGeographicDegrees(0.0, 0.0);
+    const math::Vector3Double eastNinetyDirection = sphere::computeDirectionFromGeographicDegrees(0.0, 90.0);
+    const math::Vector3Double westNinetyDirection = sphere::computeDirectionFromGeographicDegrees(0.0, -90.0);
+    const math::Vector3Double positiveAntimeridianDirection = sphere::computeDirectionFromGeographicDegrees(0.0, 180.0);
+    const math::Vector3Double negativeAntimeridianDirection = sphere::computeDirectionFromGeographicDegrees(0.0, -180.0);
+    const math::Vector3Double northPoleDirection = sphere::computeDirectionFromGeographicDegrees(90.0, 0.0);
+    const math::Vector3Double southPoleDirection = sphere::computeDirectionFromGeographicDegrees(-90.0, 0.0);
+
+    const sphere::GeographicCoordinatesDegrees primeMeridianCoordinates =
+        sphere::computeGeographicCoordinatesDegrees(math::Vector3Double{1.0, 0.0, 0.0});
+    const sphere::GeographicCoordinatesDegrees eastNinetyCoordinates =
+        sphere::computeGeographicCoordinatesDegrees(math::Vector3Double{0.0, 0.0, -1.0});
+    const sphere::GeographicCoordinatesDegrees westNinetyCoordinates =
+        sphere::computeGeographicCoordinatesDegrees(math::Vector3Double{0.0, 0.0, 1.0});
+    const sphere::GeographicCoordinatesDegrees exactAntimeridianPositiveZero =
+        sphere::computeGeographicCoordinatesDegrees(math::Vector3Double{-1.0, 0.0, 0.0});
+    const sphere::GeographicCoordinatesDegrees exactAntimeridianNegativeZero =
+        sphere::computeGeographicCoordinatesDegrees(math::Vector3Double{-1.0, 0.0, -0.0});
+
+    const bool cardinalDirectionsValid =
+        std::abs(primeMeridianDirection.coordinateX - 1.0) < 1.0e-14 &&
+        std::abs(primeMeridianDirection.coordinateY) < 1.0e-14 &&
+        std::abs(primeMeridianDirection.coordinateZ) < 1.0e-14 &&
+        !std::signbit(primeMeridianDirection.coordinateZ) &&
+        std::abs(eastNinetyDirection.coordinateX) < 1.0e-14 &&
+        std::abs(eastNinetyDirection.coordinateY) < 1.0e-14 &&
+        std::abs(eastNinetyDirection.coordinateZ + 1.0) < 1.0e-14 &&
+        std::abs(westNinetyDirection.coordinateX) < 1.0e-14 &&
+        std::abs(westNinetyDirection.coordinateY) < 1.0e-14 &&
+        std::abs(westNinetyDirection.coordinateZ - 1.0) < 1.0e-14 &&
+        std::abs(positiveAntimeridianDirection.coordinateX + 1.0) < 1.0e-14 &&
+        std::abs(negativeAntimeridianDirection.coordinateX + 1.0) < 1.0e-14 &&
+        std::abs(northPoleDirection.coordinateY - 1.0) < 1.0e-14 &&
+        std::abs(southPoleDirection.coordinateY + 1.0) < 1.0e-14 &&
+        std::abs(primeMeridianCoordinates.longitudeDegrees) < 1.0e-14 &&
+        !std::signbit(primeMeridianCoordinates.longitudeDegrees) &&
+        std::abs(eastNinetyCoordinates.longitudeDegrees - 90.0) < 1.0e-12 &&
+        std::abs(westNinetyCoordinates.longitudeDegrees + 90.0) < 1.0e-12 &&
+        std::abs(exactAntimeridianPositiveZero.longitudeDegrees - 180.0) < 1.0e-12 &&
+        std::abs(exactAntimeridianNegativeZero.longitudeDegrees - 180.0) < 1.0e-12;
+    requireCondition(
+        cardinalDirectionsValid,
+        "#138: Geographic conversion uses East-positive longitude (-Z is +90E, +Z is -90W, -X is +/-180, no -0.0)"
+    );
+
+    // 2. Antimeridian / dateline crossing (+/-180 deg wrapping and continuity).
+    const math::Vector3Double eastAcrossDatelineDirection = sphere::computeDirectionFromGeographicDegrees(15.0, 180.5);
+    const math::Vector3Double westEquivalentDirection = sphere::computeDirectionFromGeographicDegrees(15.0, -179.5);
+    const math::Vector3Double westAcrossDatelineDirection = sphere::computeDirectionFromGeographicDegrees(-25.0, -180.5);
+    const math::Vector3Double eastEquivalentDirection = sphere::computeDirectionFromGeographicDegrees(-25.0, 179.5);
+    const sphere::GeographicCoordinatesDegrees eastAcrossDatelineCoordinates =
+        sphere::computeGeographicCoordinatesDegrees(eastAcrossDatelineDirection);
+    const sphere::GeographicCoordinatesDegrees westAcrossDatelineCoordinates =
+        sphere::computeGeographicCoordinatesDegrees(westAcrossDatelineDirection);
+
+    const bool antimeridianCrossingValid =
+        math::computeDotProduct(eastAcrossDatelineDirection, westEquivalentDirection) > 1.0 - 1.0e-14 &&
+        math::computeDotProduct(westAcrossDatelineDirection, eastEquivalentDirection) > 1.0 - 1.0e-14 &&
+        std::abs(eastAcrossDatelineCoordinates.latitudeDegrees - 15.0) < 1.0e-12 &&
+        std::abs(eastAcrossDatelineCoordinates.longitudeDegrees + 179.5) < 1.0e-12 &&
+        std::abs(westAcrossDatelineCoordinates.latitudeDegrees + 25.0) < 1.0e-12 &&
+        std::abs(westAcrossDatelineCoordinates.longitudeDegrees - 179.5) < 1.0e-12;
+    requireCondition(
+        antimeridianCrossingValid,
+        "#138: Antimeridian/dateline crossing wraps +180.5 -> -179.5 and -180.5 -> +179.5 continuously"
+    );
+
+    // 3. Round-trip and agreement with local ENU east tangent (cross(+Y, up) increases longitude).
+    constexpr double testLatitudesDegrees[] = {-75.0, -45.0, -14.0, 0.0, 14.0, 45.0, 75.0};
+    constexpr double testLongitudesDegrees[] = {-179.9, -150.0, -90.0, -22.0, -0.1, 0.0, 0.1, 22.0, 90.0, 150.0, 179.9};
+    const math::Vector3Double northPoleAxis{0.0, 1.0, 0.0};
+    bool roundTripAndEastTangentValid = true;
+    for (const double latitudeDegrees : testLatitudesDegrees) {
+        for (const double longitudeDegrees : testLongitudesDegrees) {
+            const math::Vector3Double direction =
+                sphere::computeDirectionFromGeographicDegrees(latitudeDegrees, longitudeDegrees);
+            const double lengthError = std::abs(math::computeVectorLength(direction) - 1.0);
+            const sphere::GeographicCoordinatesDegrees recovered =
+                sphere::computeGeographicCoordinatesDegrees(direction);
+            const math::Vector3Double reconstructed =
+                sphere::computeDirectionFromGeographicDegrees(recovered.latitudeDegrees, recovered.longitudeDegrees);
+            const math::Vector3Double eastwardStepDirection =
+                sphere::computeDirectionFromGeographicDegrees(latitudeDegrees, longitudeDegrees + 1.0e-4);
+            const math::Vector3Double finiteDifferenceEast =
+                math::normalizeVector(math::subtractVectors(eastwardStepDirection, direction));
+            const math::Vector3Double localEastTangent =
+                math::normalizeVector(math::computeCrossProduct(northPoleAxis, direction));
+
+            if (lengthError > 1.0e-14 ||
+                std::abs(recovered.latitudeDegrees - latitudeDegrees) > 1.0e-11 ||
+                std::abs(recovered.longitudeDegrees - longitudeDegrees) > 1.0e-11 ||
+                math::computeDotProduct(direction, reconstructed) < 1.0 - 1.0e-14 ||
+                math::computeDotProduct(finiteDifferenceEast, localEastTangent) < 0.999999) {
+                roundTripAndEastTangentValid = false;
+            }
+        }
+    }
+    requireCondition(
+        roundTripAndEastTangentValid,
+        "#138: Geographic <-> unit-vector round-trip (<1e-11 deg) and local ENU east tangent agreement hold across S^2"
+    );
+
+    // 4. Planet cell inspector samples match East-positive coordinates at +/-90 deg and across dateline.
+    planet::PlanetConfiguration configuration{};
+    configuration.targetCellSpacingKilometers = 440.0;
+    configuration.lloydRelaxationIterations = 8U;
+    const sphere::VoronoiSphereGrid grid = sphere::buildVoronoiSphereGrid(
+        configuration.targetCellSpacingKilometers, configuration.planetRadiusMeters, configuration.lloydRelaxationIterations
+    );
+    const planet::PlanetState initialState = planet::initializePlanetState(grid, configuration);
+    const planet::PlanetCellSample eastSample =
+        planet::samplePlanetAtDirection(grid, configuration, initialState, eastNinetyDirection);
+    const planet::PlanetCellSample westSample =
+        planet::samplePlanetAtDirection(grid, configuration, initialState, westNinetyDirection);
+    const planet::PlanetCellSample datelinePositiveSample =
+        planet::samplePlanetAtDirection(grid, configuration, initialState, positiveAntimeridianDirection);
+    const planet::PlanetCellSample datelineNegativeSample =
+        planet::samplePlanetAtDirection(grid, configuration, initialState, negativeAntimeridianDirection);
+    requireCondition(
+        eastSample.longitudeDegrees > 85.0 && eastSample.longitudeDegrees < 95.0 &&
+            westSample.longitudeDegrees < -85.0 && westSample.longitudeDegrees > -95.0 &&
+            datelinePositiveSample.cellIndex == datelineNegativeSample.cellIndex &&
+            std::abs(datelinePositiveSample.longitudeDegrees) > 175.0,
+        "#138: Planet cell inspector reports +90E / -90W with matching sign and identical cell at +/-180 deg"
+    );
 }
 
 void testMaterialPropertiesBlackbodyAndStefanBoltzmann() {
@@ -576,6 +708,7 @@ void testInteriorPropertiesAndInitialPlanetState() {
 
 int main() {
     testVoronoiSphereGeometryOrthogonalityAndLocator();
+    testGeographicLongitudeConventionAndRoundTrip();
     testMaterialPropertiesBlackbodyAndStefanBoltzmann();
     testInteriorPropertiesAndInitialPlanetState();
     failureCount += derivean::simulation::test::runPhaseEquilibriumAndPassDagTests();

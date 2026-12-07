@@ -1,6 +1,7 @@
-// Cohesive sub-2-second GPU physics & mathematics contract loop verifying live conservation, AMR coupling, +100y radiative/solar/interior/isostasy evolution, #95 cap/remelt felsic balance, sky fallback, and #110 player collision (261 lines).
+// Cohesive sub-2-second GPU physics & mathematics contract loop verifying live conservation, AMR coupling, +100y radiative/solar/interior/isostasy evolution, #95 cap/remelt felsic balance, sky fallback, #110 player collision, and #138 East-positive longitude parity (268 lines).
 #include "GpuContractTestHelpers.hpp"
 #include "GpuContractTests.hpp"
+#include "LongitudeSignContractTests.hpp"
 
 #include "camera/fn/CameraOperations.hpp"
 #include "interior/fn/InteriorProperties.hpp"
@@ -26,6 +27,9 @@ bool verifyFastPhysicsAndMathContracts(const render::device::GraphicsDevice& gra
 
     // 1. Live GPU continuum + walk reanchor + mass & 5-term energy budget + AMR coupling (#73) + same-site landing (#72).
     engine::world::SimulationWorldState world = engine::world::createInitialSimulationWorld(42ULL);
+    if (!verifyLongitudeSignFastContracts138(world)) {
+        return false;
+    }
     engine::world::switchActiveViewMode(world, engine::camera::ViewMode::SurfaceVoxels);
     world.cameraState.surfacePitchRadians = -0.35f;
 

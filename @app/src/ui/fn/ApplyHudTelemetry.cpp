@@ -1,4 +1,4 @@
-// Cohesive RmlUi telemetry formatter for global conservation, geological orbital time-warp, and surface phase inspectors (286 lines).
+// Cohesive RmlUi telemetry formatter for global conservation, geological orbital time-warp, and surface phase inspectors (295 lines).
 #include "ui/fn/ApplyHudTelemetry.hpp"
 
 #include "material/fn/MaterialCatalog.hpp"
@@ -6,6 +6,7 @@
 #include "ui/fn/ApplyOrbitalHudOverlayAndHistogram.hpp"
 
 #include <RmlUi/Core/Element.h>
+#include <cmath>
 #include <cstdio>
 
 namespace derivean::application::ui {
@@ -64,6 +65,10 @@ void formatMaterialAndPhaseLabel(
             static_cast<int>(properties.displayName.size()), properties.displayName.data()
         );
     }
+}
+
+double normalizeDisplayedDegrees(double angleDegrees, double halfDisplayStepDegrees) noexcept {
+    return (std::abs(angleDegrees) < halfDisplayStepDegrees) ? 0.0 : angleDegrees;
 }
 
 void formatViscosityLabel(char* buffer, std::size_t bufferCapacity, double viscosityPascalSeconds) noexcept {
@@ -177,9 +182,10 @@ void applyTelemetryReportToDocument(
                   report.planetDiagnostics.courantFriedrichsLewyNumber);
     setDocumentElementText(document, "global-flow-courant", formattedText);
 
+    // Signed East-positive geographic coordinates (+N / +E) matching ENU and orbital flat map.
     std::snprintf(formattedText, sizeof(formattedText), "lat %+.2f, lon %+.2f (cell %u)",
-                  report.landedAnchor.latitudeDegrees,
-                  report.landedAnchor.longitudeDegrees,
+                  normalizeDisplayedDegrees(report.landedAnchor.latitudeDegrees, 0.005),
+                  normalizeDisplayedDegrees(report.landedAnchor.longitudeDegrees, 0.005),
                   report.landedAnchor.hostingPlanetCellIndex);
     setDocumentElementText(document, "anchor-coordinates", formattedText);
 
@@ -253,7 +259,10 @@ void applyTelemetryReportToDocument(
         if (report.hasInspectedPlanetCell) {
             const auto& cell = report.inspectedPlanetCell;
             std::snprintf(formattedText, sizeof(formattedText), "SCVT #%u (%u-gon) · %+.1f, %+.1f deg",
-                          cell.cellIndex, static_cast<unsigned int>(cell.polygonVertexCount), cell.latitudeDegrees, cell.longitudeDegrees);
+                          cell.cellIndex,
+                          static_cast<unsigned int>(cell.polygonVertexCount),
+                          normalizeDisplayedDegrees(cell.latitudeDegrees, 0.05),
+                          normalizeDisplayedDegrees(cell.longitudeDegrees, 0.05));
             setDocumentElementText(document, "inspect-location", formattedText);
             formatMaterialAndPhaseLabel(formattedText, sizeof(formattedText), cell.materialIdentifier, cell.solidFraction);
             setDocumentElementText(document, "inspect-material", formattedText);

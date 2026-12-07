@@ -1,4 +1,4 @@
-// Cohesive world lifecycle, landing transitions, deterministic 1/60 s micro-step accumulator, orbital time-warp queue, relief envelope, and derived horizon crosshair fallback (815 lines).
+// Cohesive world lifecycle, landing transitions, deterministic 1/60 s micro-step accumulator, orbital time-warp queue, relief envelope, and derived horizon crosshair fallback (816 lines).
 #include "world/fn/SimulationWorldFunctions.hpp"
 
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
@@ -54,8 +54,9 @@ SimulationWorldState createInitialSimulationWorld(std::uint64_t randomSeed) {
         worldState.initialPlanetState
     );
 
+    // Consciously preserve the canonical physical default spawn site (14 deg N, 22 deg W in East-positive ECEF).
     const simulation::math::Vector3Double initialLandingDirection =
-        simulation::sphere::computeDirectionFromGeographicDegrees(14.0, 22.0);
+        simulation::sphere::computeDirectionFromGeographicDegrees(14.0, -22.0);
     worldState.surfaceAnchor = voxel::buildSurfaceAnchorAtDirection(worldState.planetGrid, initialLandingDirection);
     const auto initialLandingSample = simulation::planet::samplePlanetContinuousAtDirection(
         worldState.planetGrid, worldState.planetConfiguration, worldState.initialPlanetState, initialLandingDirection

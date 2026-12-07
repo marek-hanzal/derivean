@@ -1,5 +1,5 @@
 // Cohesive Spherical Centroidal Voronoi Tessellation (SCVT) generator, Lloyd relaxation,
-// dual Delaunay adjacency/hierarchy builder, thread-safe memoization cache, and exact barycentric locator (773 lines).
+// dual Delaunay adjacency/hierarchy builder, thread-safe memoization cache, and exact barycentric locator (781 lines).
 #include "sphere/fn/BuildVoronoiSphereGrid.hpp"
 
 #include "math/fn/Vector3DoubleOperations.hpp"
@@ -217,7 +217,13 @@ GeographicCoordinatesDegrees computeGeographicCoordinatesDegrees(
     constexpr double radiansToDegrees = 180.0 / std::numbers::pi;
     const double clampedY = std::clamp(unitDirection.coordinateY, -1.0, 1.0);
     const double latitudeDegrees = std::asin(clampedY) * radiansToDegrees;
-    const double longitudeDegrees = std::atan2(unitDirection.coordinateZ, unitDirection.coordinateX) * radiansToDegrees;
+    // East-positive ECEF convention matching local ENU (east = cross(+Y, up)) and the orbital flat map:
+    // +X is 0 deg, -Z is +90 deg East, +Z is -90 deg (90 deg West), and -X is +/-180 deg.
+    const double eastSineComponent = (unitDirection.coordinateZ == 0.0) ? 0.0 : -unitDirection.coordinateZ;
+    double longitudeDegrees = std::atan2(eastSineComponent, unitDirection.coordinateX) * radiansToDegrees;
+    if (longitudeDegrees == 0.0) {
+        longitudeDegrees = 0.0;
+    }
     return GeographicCoordinatesDegrees{latitudeDegrees, longitudeDegrees};
 }
 
@@ -229,10 +235,12 @@ math::Vector3Double computeDirectionFromGeographicDegrees(
     const double latitudeRadians = latitudeDegrees * degreesToRadians;
     const double longitudeRadians = longitudeDegrees * degreesToRadians;
     const double cosineLatitude = std::cos(latitudeRadians);
+    // Avoid producing IEEE-754 -0.0 when longitude is an integer multiple of 180 deg at the prime meridian.
+    const double coordinateZ = 0.0 - cosineLatitude * std::sin(longitudeRadians);
     return math::Vector3Double{
         cosineLatitude * std::cos(longitudeRadians),
         std::sin(latitudeRadians),
-        cosineLatitude * std::sin(longitudeRadians),
+        coordinateZ,
     };
 }
 

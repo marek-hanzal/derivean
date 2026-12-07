@@ -19,13 +19,14 @@ GlobeRaycastHit raycastOrbitalGlobe(
     float flatZoom
 ) noexcept;
 
-// Raycasts normalized screen coordinates [0..1] onto the 2:1 equirectangular flat planet map.
+// Raycasts normalized screen coordinates [0..1] onto the 2:1 equirectangular flat planet map
+// using East-positive center longitude and North-positive center latitude in radians.
 [[nodiscard]] GlobeRaycastHit raycastOrbitalFlatMap(
     float normalizedScreenX,
     float normalizedScreenY,
     float viewportAspectRatio,
-    float flatCenterLonRadians,
-    float flatCenterLatRadians,
+    float flatCenterLongitudeRadians,
+    float flatCenterLatitudeRadians,
     float flatZoom
 ) noexcept;
 

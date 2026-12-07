@@ -35,6 +35,9 @@ std::uint32_t locateVoronoiCell(
     const math::Vector3Double& unitDirection
 ) noexcept;
 
+// Canonical ECEF <-> geographic conversion (East-positive longitude, matching local ENU east = cross(+Y, up)):
+// +Y is North Pole (+90 deg lat), +X is Prime Meridian (0 deg lon), -Z is +90 deg East, +Z is -90 deg (90 deg West),
+// and -X is +/-180 deg (antimeridian).
 GeographicCoordinatesDegrees computeGeographicCoordinatesDegrees(
     const math::Vector3Double& unitDirection
 ) noexcept;
