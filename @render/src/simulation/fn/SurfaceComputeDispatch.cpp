@@ -1,7 +1,8 @@
-// Cohesive GPU surface compute pass dispatchers: domain initialization, substepped physics, two-way coupling, reflux, atomic scratch-ledger shift, origin foot sync, and probe (1401 lines).
+// Cohesive GPU surface compute pass dispatchers: domain initialization, substepped physics, two-way coupling, reflux, atomic scratch-ledger shift, origin foot sync, and probe (1407 lines).
 #include "simulation/fn/SurfaceComputeDispatch.hpp"
 
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
+#include "gpu/fn/DecodeGpuSurfaceProbeReadback.hpp"
 #include "gpu/constant/GpuSurfaceDomainConstants.hpp"
 #include "gpu/fn/BuildHorizonSeamPatch.hpp"
 #include "gpu/fn/BuildSurfaceCrustReliefParams.hpp"
@@ -1197,8 +1198,13 @@ bool publishAuthoritativeGpuOriginFootProbe(
         return false;
     }
     engine::gpu::GpuSurfaceProbeResult probeResult{};
-    std::memcpy(&probeResult, mappedProbe, engine::gpu::kGpuSurfaceProbeGpuByteSize);
+    const bool decoded = engine::gpu::decodeGpuSurfaceProbeReadback(mappedProbe, probeResult);
     SDL_UnmapGPUTransferBuffer(resources.gpuDevice, resources.probeDownloadBuffers[probeSlot]);
+    if (!decoded) {
+        worldState.cameraState.surfacePositionMeters.x = savedCameraPositionX;
+        worldState.cameraState.surfacePositionMeters.z = savedCameraPositionZ;
+        return false;
+    }
 
     // Origin-foot probes trace a vertical nadir ray strictly for foot elevation and 32x32 collision patches;
     // clear crosshair hit fields so neither HUD nor Shift+Click teleport treats the nadir ray as a crosshair sample (#112 P2).

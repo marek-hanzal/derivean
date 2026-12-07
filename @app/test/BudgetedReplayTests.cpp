@@ -3209,9 +3209,9 @@ bool verifyBudgetedReplayFrameTime74(const render::device::GraphicsDevice& graph
         }
 
         // Regression D5 (#112 D3D12 RWByteAddressBuffer wire-layout contract):
-        // Verify the entire 16,512-byte SurfaceProbe payload (all 8 header float4 rows plus all 4 corners
-        // and center of all 4 32x32 patches: localSolid, coarseSolid, localSurface, coarseSurface) with
-        // distinct solid bedrock and liquid wave elevations at every corner and a known slanted crosshair hit.
+        // Verify the probe header, the corners and center of the four collision height patches, and a
+        // known slanted crosshair hit. The shoreline contract exercises the coarse liquid contact fields.
+        // Distinct solid bedrock and liquid wave elevations distinguish the sampled locations.
         {
             engine::world::SimulationWorldState wireWorld = engine::world::createInitialSimulationWorld(42ULL);
             engine::world::switchActiveViewMode(wireWorld, engine::camera::ViewMode::SurfaceVoxels);

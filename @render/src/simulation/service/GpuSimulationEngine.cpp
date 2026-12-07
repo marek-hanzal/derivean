@@ -1,8 +1,9 @@
-// Cohesive RAII facade coordinating GPU planet/surface steps, atomic reset uploads and rollback, split-clock canonical macro-step jumps and frame-budgeted orbital time-warp, 4-slot probe ring, D3-gated epoch-synced readbacks, and completion-gated fence retirement (1720 lines).
+// Cohesive RAII facade coordinating GPU planet/surface steps, atomic reset uploads and rollback, split-clock canonical macro-step jumps and frame-budgeted orbital time-warp, 4-slot probe ring, D3-gated epoch-synced readbacks, and completion-gated fence retirement (1723 lines).
 #include "simulation/service/GpuSimulationEngine.hpp"
 
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
 #include "gpu/fn/BuildGpuInitialBuffers.hpp"
+#include "gpu/fn/DecodeGpuSurfaceProbeReadback.hpp"
 #include "gpu/fn/BuildSurfaceCrustReliefParams.hpp"
 #include "material/fn/MaterialCatalog.hpp"
 #include "material/fn/PhaseEquilibrium.hpp"
@@ -27,7 +28,6 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
-#include <cstring>
 #include <optional>
 #include <utility>
 
@@ -907,10 +907,13 @@ bool harvestCompletedProbeSlots(
     bool published = false;
     if (bestReadySlot < GpuSimulationResources::kProbeRingSlotCount &&
         resources.probeDownloadBuffers[bestReadySlot] != nullptr) {
+        bool decoded = false;
         if (void* mappedProbe = SDL_MapGPUTransferBuffer(
                 resources.gpuDevice, resources.probeDownloadBuffers[bestReadySlot], false)) {
-            std::memcpy(&resources.latestProbeResult, mappedProbe, engine::gpu::kGpuSurfaceProbeGpuByteSize);
+            decoded = engine::gpu::decodeGpuSurfaceProbeReadback(mappedProbe, resources.latestProbeResult);
             SDL_UnmapGPUTransferBuffer(resources.gpuDevice, resources.probeDownloadBuffers[bestReadySlot]);
+        }
+        if (decoded) {
             const auto& meta = resources.probeSlotMeta[bestReadySlot];
             resources.latestProbeResult.hasRayMetadata = true;
             resources.latestProbeResult.hasCrosshairRaySample = true;
