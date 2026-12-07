@@ -16,15 +16,15 @@ constexpr float kGpuSurfaceProbeFinePatchHalfSpanMeters =
 constexpr float kGpuSurfaceProbeCoarsePatchHalfSpanMeters =
     0.5f * static_cast<float>(kGpuSurfaceProbePatchDimension) * kGpuSurfaceProbeCoarsePatchSpacingMeters; // +/- 16.0 m
 // Exact byte size written by SurfaceProbe.comp.slang:
-// 8 x float4 header (128 B) + fine/coarse solid patches (8192 B) + fine/coarse free-surface patches (8192 B) = 16512 B.
+// 128 B header plus five 32x32 float patches (solid and surface at both scales, and coarse liquid contact).
 constexpr std::size_t kGpuSurfaceProbeHeaderByteSize = 128U;
 constexpr std::size_t kGpuSurfaceProbeGpuByteSize =
-    kGpuSurfaceProbeHeaderByteSize + 4U * kGpuSurfaceProbePatchCellCount * sizeof(float);
+    kGpuSurfaceProbeHeaderByteSize + 5U * kGpuSurfaceProbePatchCellCount * sizeof(float);
 
 // GPU compute probe readback struct for crosshair inspection, density-coupled fluid buoyancy,
 // and swept 32x32 D0 solid + free-surface wave capsule collision (#110, #127).
 struct GpuSurfaceProbeResult {
-    // --- GPU payload (kGpuSurfaceProbeGpuByteSize = 16512 B, matches SurfaceProbe.comp.slang byte-for-byte) ---
+    // --- GPU payload (kGpuSurfaceProbeGpuByteSize, matches SurfaceProbe.comp.slang byte-for-byte) ---
     float hitFoundFlag = 0.0f;
     float hitEastMeters = 0.0f;
     float hitNorthMeters = 0.0f;
@@ -77,6 +77,8 @@ struct GpuSurfaceProbeResult {
     std::array<float, kGpuSurfaceProbePatchCellCount> localSurfaceHeightPatch{};
     // 32x32 coarse conservative max-pooled free-surface patch (+/- 16.0 m at 1.0 m spacing, solid + liquid waves, #127).
     std::array<float, kGpuSurfaceProbePatchCellCount> coarseSurfaceHeightPatch{};
+    // Coarse liquid contact. Positive = all wet, depth at maximum surface; negative = all dry; zero = mixed or unavailable.
+    std::array<float, kGpuSurfaceProbePatchCellCount> coarseLiquidDepthPatch{};
 
     // --- CPU-side dispatch metadata (never overwritten by GPU memcpy; binds crosshair hits to their exact ray & anchor) ---
     bool hasRayMetadata = false;
@@ -102,7 +104,8 @@ static_assert(offsetof(GpuSurfaceProbeResult, localSurfaceHeightPatch) ==
               kGpuSurfaceProbeHeaderByteSize + 2U * kGpuSurfaceProbePatchCellCount * sizeof(float));
 static_assert(offsetof(GpuSurfaceProbeResult, coarseSurfaceHeightPatch) ==
               kGpuSurfaceProbeHeaderByteSize + 3U * kGpuSurfaceProbePatchCellCount * sizeof(float));
-static_assert(offsetof(GpuSurfaceProbeResult, coarseSurfaceHeightPatch) + kGpuSurfaceProbePatchCellCount * sizeof(float) ==
-              kGpuSurfaceProbeGpuByteSize);
+static_assert(offsetof(GpuSurfaceProbeResult, coarseLiquidDepthPatch) ==
+              kGpuSurfaceProbeHeaderByteSize + 4U * kGpuSurfaceProbePatchCellCount * sizeof(float));
+static_assert(offsetof(GpuSurfaceProbeResult, hasRayMetadata) == kGpuSurfaceProbeGpuByteSize);
 
 } // namespace derivean::engine::gpu
