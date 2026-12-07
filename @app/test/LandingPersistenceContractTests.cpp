@@ -1,3 +1,4 @@
+// Landing persistence checks share the same GPU fixtures for nearby shifts, detours, and replay (347 lines).
 #include "GpuContractTestHelpers.hpp"
 #include "GpuContractTests.hpp"
 
@@ -31,9 +32,12 @@ bool verifyNearbyRoundTripAndRemainderProbe(
     }
 
     // Inject a 258 m test peak in Domain 3 at (300, 256) (physical east = +2848 m).
+    constexpr float peakDepthMeters = 258.0f;
     const std::size_t peakIndex = flatSurfaceIndex(3U, 300U, 256U);
-    preShiftStates[peakIndex].fluidDepthMeters = 258.0f;
-    preShiftStates[peakIndex].depthTemperatureProduct = 258.0f * preShiftStates[peakIndex].temperatureKelvin;
+    const std::size_t southNeighborIndex = flatSurfaceIndex(3U, 300U, 255U);
+    preShiftStates[peakIndex].fluidDepthMeters = peakDepthMeters;
+    preShiftStates[peakIndex].depthTemperatureProduct = peakDepthMeters * preShiftStates[peakIndex].temperatureKelvin;
+    const float expectedProbeDepthMeters = 0.5f * (peakDepthMeters + preShiftStates[southNeighborIndex].fluidDepthMeters);
     if (!detourEngine.uploadSurfaceStatesBlocking(preShiftStates)) {
         return false;
     }
@@ -54,7 +58,8 @@ bool verifyNearbyRoundTripAndRemainderProbe(
     engine::world::landAtPlanetDirection(detourWorld, nearbyEastDirection);
     detourEngine.preparePendingSurfaceTransition(detourWorld);
 
-    // Probe straight down at physical east = +2768 m (+2848 - 80 m): must hit the 258 m peak despite 16 m remainder.
+    // At east +2768 m (+2848 - 80 m), the 16 m remainder aligns the ray with the peak's east coordinate.
+    // North 0 m is midway between the peak row and its southern neighbor.
     {
         SDL_GPUCommandBuffer* probeCommandBuffer = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
         detourEngine.dispatchFrameSimulation(
@@ -66,11 +71,11 @@ bool verifyNearbyRoundTripAndRemainderProbe(
         detourEngine.pollCompletedReadbacks(detourWorld, true);
     }
     const auto& peakProbe = detourEngine.latestProbeResult();
-    if (peakProbe.hitFoundFlag < 0.5f || std::abs(peakProbe.fluidDepthMeters - 258.0f) > 0.05f) {
+    if (peakProbe.hitFoundFlag < 0.5f || std::abs(peakProbe.fluidDepthMeters - expectedProbeDepthMeters) > 0.05f) {
         std::fprintf(
             stderr,
-            "[test-gpu] FAILED (#72 Domain 3 16m remainder probe): hit=%.0f depth=%.3f m (expected 258.0 m at east=+2768 m)\n",
-            peakProbe.hitFoundFlag, peakProbe.fluidDepthMeters
+            "[test-gpu] FAILED (#72 Domain 3 16m remainder probe): hit=%.0f depth=%.3f m (expected %.3f m at east=+2768 m)\n",
+            peakProbe.hitFoundFlag, peakProbe.fluidDepthMeters, expectedProbeDepthMeters
         );
         return false;
     }

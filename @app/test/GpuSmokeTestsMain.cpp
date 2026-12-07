@@ -1,8 +1,9 @@
-// Cohesive native GPU test runner and benchmark harness with --fast, --only <suite> filter, and per-suite timings (474 lines).
+// Cohesive native GPU test runner and benchmark harness with --fast, --only <suite> filter, and per-suite timings (481 lines).
 #include "FlatMapProjectionContractTests.hpp"
 #include "GpuContractTests.hpp"
 #include "ProductionPassPlanContractTests.hpp"
 #include "SurfaceBedrockEditTests.hpp"
+#include "SurfaceProbeSamplingTests.hpp"
 
 #include "camera/fn/CameraOperations.hpp"
 #include "device/service/GraphicsDevice.hpp"
@@ -83,6 +84,8 @@ int main(int argumentCount, char** argumentValues) {
             ok = application::test::verifyProbeHorizonSeamUpload(graphicsDevice);
         } else if (std::strcmp(suiteName, "probe-viscosity") == 0) {
             ok = application::test::verifySurfaceProbeViscosity(graphicsDevice);
+        } else if (std::strcmp(suiteName, "probe-sampling") == 0) {
+            ok = application::test::verifySurfaceProbeSampling(graphicsDevice);
         } else if (std::strcmp(suiteName, "seams") == 0) {
             ok = application::test::verifySurfaceSeamsMaterialIdentityAndBoundary88To90(graphicsDevice);
         } else if (std::strcmp(suiteName, "anchor") == 0) {
@@ -381,6 +384,9 @@ int main(int argumentCount, char** argumentValues) {
     const bool surfaceBedrockEditVerified = runTimedSuite("surfaceBedrockEdit192", [&]() {
         return application::test::verifySurfaceBedrockEditPreservesWater(graphicsDevice);
     });
+    const bool probeSamplingVerified = runTimedSuite("probeSampling229", [&]() {
+        return application::test::verifySurfaceProbeSampling(graphicsDevice);
+    });
     const bool routeIndependenceVerified = runTimedSuite("routePersistence113", [&]() {
         return application::test::verifyRouteIndependenceAndLocalPersistence113(graphicsDevice);
     });
@@ -427,6 +433,7 @@ int main(int argumentCount, char** argumentValues) {
         flatMapVerified &&
         geologicalWarpVerified &&
         surfaceBedrockEditVerified &&
+        probeSamplingVerified &&
         routeIndependenceVerified &&
         productionPassPlanVerified &&
         finalReport.inspectedVoxelColumn.hasValidHit &&

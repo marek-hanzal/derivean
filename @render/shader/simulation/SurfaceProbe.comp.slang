@@ -1,6 +1,6 @@
 // GPU surface probe owns height sampling for crosshair targeting, capsule contact, and collision patches.
 // The shared samplers preserve D1–D3 interpolation and D3 live terrain morphing (#108, #110, #120, #127).
-// Ray traversal lives in SurfaceProbeRayTraversal.slang. (703 lines).
+// Ray traversal lives in SurfaceProbeRayTraversal.slang. (739 lines).
 #include "simulation/ContinuumViscosity.slang"
 
 struct SurfaceCellState {
@@ -156,6 +156,10 @@ uint selectDomainForOffset(float eastMeters, float northMeters) {
     return 3u;
 }
 
+SurfaceCellState readSurfaceProbeCell(uint domainIndex, uint2 cell) {
+    return surfaceStates[domainIndex * kCellsPerDomain + cell.y * kDomainDimension + cell.x];
+}
+
 // Evaluates a single cell's authoritative free-surface elevation offset (including exact D3 live Delaunay
 // outer-collar morph matching SurfaceEmitVisibleQuads.comp.slang #108).
 float evaluateCellRawElevationOffset(
@@ -166,8 +170,7 @@ float evaluateCellRawElevationOffset(
 ) {
     const uint ce = uint(clamp(eastCell, 0, 511));
     const uint cn = uint(clamp(northCell, 0, 511));
-    const uint flatIndex = domainIndex * kCellsPerDomain + cn * kDomainDimension + ce;
-    outState = surfaceStates[flatIndex];
+    outState = readSurfaceProbeCell(domainIndex, uint2(ce, cn));
 
     const float planetRefDepth = uniforms.playerPositionAndPadding.z;
     const float planetaryFluidOffsetMeters =
@@ -206,6 +209,7 @@ float evaluateCellRawElevationOffset(
 struct SurfaceHeightPatch {
     int2 minimumCell;
     float4 cornerHeightsMeters;
+    bool interpolatesCellCenters;
 };
 
 float computeSurfaceCliffThresholdMeters(float spacingMeters) {
@@ -216,6 +220,7 @@ SurfaceHeightPatch readSurfaceHeightPatch(uint domainIndex, float2 cellCoordinat
     SurfaceHeightPatch patch;
     patch.minimumCell = int2(0, 0);
     patch.cornerHeightsMeters = float4(cellElevationMeters);
+    patch.interpolatesCellCenters = false;
     if (domainIndex > 0u) {
         patch.minimumCell = clamp(int2(floor(cellCoordinate - 0.5)), 0, 511);
         const int2 maximumCell = min(patch.minimumCell + 1, 511);
@@ -236,6 +241,7 @@ SurfaceHeightPatch readSurfaceHeightPatch(uint domainIndex, float2 cellCoordinat
         const float maximumHeight = max(max(southWestHeight, southEastHeight), max(northWestHeight, northEastHeight));
         if (maximumHeight - minimumHeight <= computeSurfaceCliffThresholdMeters(uniforms.domainSpacingsMeters[domainIndex])) {
             patch.cornerHeightsMeters = float4(southWestHeight, southEastHeight, northWestHeight, northEastHeight);
+            patch.interpolatesCellCenters = true;
         }
     }
     return patch;
@@ -261,20 +267,50 @@ float2 computeSurfaceCellCoordinate(uint domainIndex, float2 positionMeters) {
     return (positionMeters + remainderMeters + 256.0 * spacingMeters) / spacingMeters;
 }
 
-float evaluateSurfaceRawHeight(float eastMeters, float northMeters, out SurfaceCellState sampledState, out uint sampledDomain) {
-    sampledDomain = selectDomainForOffset(eastMeters, northMeters);
-    const float2 cellCoordinate = computeSurfaceCellCoordinate(sampledDomain, float2(eastMeters, northMeters));
+SurfaceHeightPatch readSurfaceHeightPatchAtPoint(
+    float2 positionMeters,
+    out SurfaceCellState cellState,
+    out uint domainIndex,
+    out float2 fraction
+) {
+    domainIndex = selectDomainForOffset(positionMeters.x, positionMeters.y);
+    const float2 cellCoordinate = computeSurfaceCellCoordinate(domainIndex, positionMeters);
     const int2 cell = int2(floor(cellCoordinate));
-    const float cellElevationMeters = evaluateCellRawElevationOffset(sampledDomain, cell.x, cell.y, sampledState);
-    const SurfaceHeightPatch patch = readSurfaceHeightPatch(sampledDomain, cellCoordinate, cellElevationMeters);
-    return evaluateSurfaceHeightPatch(
-        patch.cornerHeightsMeters, computeSurfaceHeightPatchFraction(patch, cellCoordinate)
-    );
+    const float cellElevationMeters = evaluateCellRawElevationOffset(domainIndex, cell.x, cell.y, cellState);
+    const SurfaceHeightPatch patch = readSurfaceHeightPatch(domainIndex, cellCoordinate, cellElevationMeters);
+    fraction = computeSurfaceHeightPatchFraction(patch, cellCoordinate);
+    return patch;
 }
 
 float evaluateCurvedSurfaceHeight(float eastMeters, float northMeters, out SurfaceCellState sampledState, out uint sampledDomain) {
-    return evaluateSurfaceRawHeight(eastMeters, northMeters, sampledState, sampledDomain) -
+    float2 fraction;
+    const SurfaceHeightPatch patch = readSurfaceHeightPatchAtPoint(
+        float2(eastMeters, northMeters), sampledState, sampledDomain, fraction
+    );
+    return evaluateSurfaceHeightPatch(patch.cornerHeightsMeters, fraction) -
         computeCurvatureDropMeters(eastMeters, northMeters, uniforms.rayOriginMeters.w);
+}
+
+float4 readProbeDepthMomentumAndBedrock(uint domainIndex, int2 cell) {
+    const SurfaceCellState state = readSurfaceProbeCell(domainIndex, uint2(cell));
+    return float4(state.depthMomentumTemperature.xyz, state.substrateAndMaterial.x);
+}
+
+SurfaceCellState sampleProbeCrosshairColumn(
+    uint domainIndex, SurfaceHeightPatch patch, float2 fraction, SurfaceCellState owningCell
+) {
+    if (patch.interpolatesCellCenters) {
+        const int2 maximumCell = min(patch.minimumCell + 1, 511);
+        const float4 southWest = readProbeDepthMomentumAndBedrock(domainIndex, patch.minimumCell);
+        const float4 southEast = readProbeDepthMomentumAndBedrock(domainIndex, int2(maximumCell.x, patch.minimumCell.y));
+        const float4 northWest = readProbeDepthMomentumAndBedrock(domainIndex, int2(patch.minimumCell.x, maximumCell.y));
+        const float4 northEast = readProbeDepthMomentumAndBedrock(domainIndex, maximumCell);
+        const float4 column = lerp(lerp(southWest, southEast, fraction.x), lerp(northWest, northEast, fraction.x), fraction.y);
+        // Keep momentum with its depth for velocity recovery. Material and phase metadata belong to the hit cell.
+        owningCell.depthMomentumTemperature.xyz = column.xyz;
+        owningCell.substrateAndMaterial.x = column.w;
+    }
+    return owningCell;
 }
 
 #include "simulation/SurfaceProbeRayTraversal.slang"
