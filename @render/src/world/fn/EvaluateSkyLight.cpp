@@ -1,7 +1,7 @@
 // Cohesive pressure-gated physical Rayleigh + Mie + Chappuis Ozone + Kasten-Young (1989) air mass +
 // Bennett (1982) refraction directional solar irradiance, 3-lobe hemisphere sky fill, sunlit ground
-// bounce, and calibrated AgX exposure mirrored in ContinuumSurface.frag.slang for orbit-to-surface
-// parity across vacuum (0 Pa) through dense atmospheres (Bruneton & Neyret 2008) (494 lines).
+// bounce mirrored in ContinuumSurface.frag.slang for orbit-to-surface
+// parity across vacuum (0 Pa) through dense atmospheres (Bruneton & Neyret 2008) (485 lines).
 #include "world/fn/EvaluateSkyLight.hpp"
 
 #include "world/fn/AtmosphericOpticalDepth.hpp"
@@ -29,7 +29,7 @@ constexpr double kSolarAngularRadiusSine = 0.00465047;
 // Upper clamp on refractive pressure scaling to keep apparent solar elevation bounded under dense atmospheres.
 constexpr double kMaximumRefractionPressureScale = 10.0;
 
-// --- Visual exposure & look-development calibration constants (AgX 16.5 EV display transform) ---
+// Radiance calibration constants shared with ContinuumSurface.frag.slang.
 // Direct solar irradiance exposure scale [radiance units] establishing a ~5:1 clear-sky direct-to-sky
 // irradiance ratio for AgX 16.5 EV headroom without post-pass SSGI brightening.
 constexpr double kDirectSolarIrradianceExposureScale = 4.60;
@@ -40,9 +40,6 @@ constexpr double kSkyHemisphereIrradianceWeight = 0.52;
 // so vacuum (0 Pa) planets receive zero atmospheric night fill on cold terrain.
 constexpr std::array<double, 3> kNightAirglowRadiance = {0.0028, 0.0044, 0.0082};
 constexpr std::array<double, 3> kNightScotopicVisibilityFloor = {0.036, 0.048, 0.072};
-// Virtual camera AgX exposure adaptation from crisp midday (0.94) to night (1.48).
-constexpr float kAgxMiddayExposure = 0.94f;
-constexpr float kAgxNightExposure = 1.48f;
 
 double evaluateSmoothstep(double edgeMinimum, double edgeMaximum, double value) noexcept {
     const double normalized = std::clamp((value - edgeMinimum) / (edgeMaximum - edgeMinimum), 0.0, 1.0);
@@ -470,11 +467,6 @@ SkyLightingState evaluateSkyLighting(
         (skyAmbientIrradiance + directSolarRadiance * std::max(static_cast<float>(sunElevationSine), 0.0f) * 0.50f) *
         glm::vec3{0.16f, 0.15f, 0.14f};
 
-    // Calibrated AgX virtual-camera exposure adaptation (0.94 midday -> 1.48 night).
-    const float daytimeAdaptationFactor = static_cast<float>(evaluateSmoothstep(-0.08, 0.20, sunElevationSine));
-    const float calibratedExposure =
-        kAgxNightExposure + (kAgxMiddayExposure - kAgxNightExposure) * daytimeAdaptationFactor;
-
     SkyLightingState lightingState{};
     lightingState.sunDirectionEnu = glm::vec3{
         static_cast<float>(apparentSunDirection.x),
@@ -486,7 +478,6 @@ SkyLightingState evaluateSkyLighting(
     lightingState.skySide = skySunwardHorizonIrradiance;
     lightingState.skyAnti = skyAntiSolarHorizonIrradiance;
     lightingState.groundBounce = groundBounceIrradiance;
-    lightingState.exposure = calibratedExposure;
     lightingState.sunElevationSine = static_cast<float>(sunElevationSine);
     return lightingState;
 }

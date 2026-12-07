@@ -2,7 +2,7 @@
 // Reversed-Z terrain and planetary globe occlusion, optical-depth-gated Rayleigh/Mie daytime sky dome
 // and pressure-coupled terrain/orbital lighting (0 Pa vacuum vs 101,325 Pa 1-bar across grazing Sun,
 // cast shadows, and deep night), and deterministic sidereal starfield rotating with planetary spin phase
-// from evaluatePlanetaryAstronomy (1072 lines).
+// from evaluatePlanetaryAstronomy (1098 lines).
 #include "GpuContractTests.hpp"
 
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
@@ -750,6 +750,8 @@ bool verifySkyDomeAndPhysicalSun126(const render::device::GraphicsDevice& graphi
 
     const float renderAspectRatio = static_cast<float>(renderWidth) / static_cast<float>(renderHeight);
     const float savedVerticalFieldOfViewRadians = worldState.cameraState.verticalFieldOfViewRadians;
+    const bool savedWalkModeEnabled = worldState.cameraState.isWalkModeEnabled;
+    worldState.cameraState.isWalkModeEnabled = false;
     worldState.cameraState.verticalFieldOfViewRadians = 0.14f;
     worldState.cameraState.surfaceYawRadians = 0.5f * 3.14159265358979323846f; // East (+X)
     worldState.cameraState.surfacePitchRadians = kHighAltitudeSunElevationRadians;
@@ -807,10 +809,34 @@ bool verifySkyDomeAndPhysicalSun126(const render::device::GraphicsDevice& graphi
         (std::abs(sunCentroidOneBarY - sunCentroidVacuumY) < 0.25) &&
         (std::abs(sunCentroidOrbitalY - sunCentroidVacuumY) < 0.50);
 
+    // Compare the unsaturated solar corona outside the disc. Its optical depth and incident radiance
+    // match beyond the atmosphere, so a change in display brightness would reveal an exposure jump.
+    bool highAltitudeExposureContinuous = false;
+    if (highAltitudeOneBarOk && highAltitudeOrbitalOk) {
+        const auto flyCorona = measureRegionStatistics(
+            highAltitudeOneBarPixels.data(), renderWidth, renderHeight, isBlueGreenRedAlpha, 340U, 174U, 350U, 186U, 1.0
+        );
+        const auto orbitalCorona = measureRegionStatistics(
+            highAltitudeOrbitalPixels.data(), renderWidth, renderHeight, isBlueGreenRedAlpha, 340U, 174U, 350U, 186U, 1.0
+        );
+        const double maximumChannelDifference = std::max({
+            std::abs(flyCorona.meanRed - orbitalCorona.meanRed),
+            std::abs(flyCorona.meanGreen - orbitalCorona.meanGreen),
+            std::abs(flyCorona.meanBlue - orbitalCorona.meanBlue),
+        });
+        // One 8-bit display code accommodates projection and rasterization rounding between coordinate frames.
+        highAltitudeExposureContinuous = orbitalCorona.meanLuminance > 10.0 && maximumChannelDifference <= 1.0;
+        std::printf(
+            "[test-gpu] Fly/Orbital solar corona: flyLuma=%.2f orbitLuma=%.2f maxDelta=%.2f/255\n",
+            flyCorona.meanLuminance, orbitalCorona.meanLuminance, maximumChannelDifference
+        );
+    }
+
     // 11. #126 P2 review regression 2: Authoritative zero solar irradiance (0 W/m^2) darkens cold terrain
     //     in BOTH Surface and Orbital modes at BOTH 0 Pa vacuum AND 101,325 Pa 1-bar pressure (no unpowered
     //     atmospheric airglow at 0 W/m^2), whereas positive irradiance lights both.
     worldState.cameraState.verticalFieldOfViewRadians = savedVerticalFieldOfViewRadians;
+    worldState.cameraState.isWalkModeEnabled = savedWalkModeEnabled;
     const double savedPresentSolarConstant =
         worldState.planetConfiguration.astronomyConfiguration.presentSolarConstantWattsPerSquareMeter;
     worldState.currentPlanetState.surfaceAtmosphericPressurePascals = 0.0;
@@ -993,7 +1019,7 @@ bool verifySkyDomeAndPhysicalSun126(const render::device::GraphicsDevice& graphi
         terrainLowSunPressureCoupled && terrainShadowScatteringPressureCoupled &&
         terrainDeepNightPressureCoupled && orbitalNightPressureCoupled &&
         orbitalSunAndEclipseValid &&
-        highAltitudeRefractionZeroShift && authoritativeSolarIrradianceCoupled;
+        highAltitudeRefractionZeroShift && highAltitudeExposureContinuous && authoritativeSolarIrradianceCoupled;
 
     if (!allPassed) {
         std::fprintf(

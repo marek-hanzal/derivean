@@ -4,8 +4,9 @@
 // rock micro-normal relief, Schlick (1994) grazing Fresnel sheen, Planck (1901) + Wyman, Sloan &
 // Shirley (2013) CIE 1931 380-780 nm blackbody emission, submerged underside Snell-window & Beer-Lambert
 // fluid attenuation (Pope & Fry 1997), Orbital Lit/Unlit + 2:1 Flat Map, and Troy Sobotka AgX (16.5 EV)
-// tone mapping, and GPU-only Orbital Diagnostic Map Overlays (#97) (909 lines).
+// display transform shared with the sky, and GPU-only Orbital Diagnostic Map Overlays (#97) (842 lines).
 #include "simulation/PhaseEquilibriumCommon.slang"
+#include "world/CameraDisplayTransform.slang"
 #include "world/PhysicalBlackbodyCommon.slang"
 #include "world/ScientificColormapCommon.slang"
 #include "world/WorldSurfaceVertex.slang"
@@ -15,7 +16,7 @@ struct WorldFragmentUniforms {
     float4 shadingDirection;     // xyz = normalized sun direction (ENU on surface, ECEF in orbit), w = sunElevationSine
     float4 horizonClipCenter;    // xy = (-remEast3, -remNorth3) center of translated D3 footprint
     float4 grainOriginMeters;    // xy = wrapped anchor world (east, north) m for locked per-voxel grain
-    float4 cameraPositionMeters; // xyz = active camera position (m), w = AgX exposure
+    float4 cameraPositionAndExposure; // xyz = active camera position (m), w = frame AgX exposure
     float4 sunDirectRadiance;    // rgb = Beer-Lambert direct solar irradiance, w = surfaceAtmosphericOpticalDepthScale (P / 101,325 Pa)
     float4 skyAmbientRadiance;   // rgb = zenith hemisphere sky fill, w = cameraSubmergenceDepthMeters (#127)
     float4 skySideRadiance;      // rgb = sunward horizon sky fill, w = submergedFluidMaterialIndex (#127)
@@ -305,14 +306,12 @@ static const float3 kOzoneChappuisOpticalDepth = float3(0.022, 0.036, 0.002);
 // Maximum horizon relative optical air mass [dimensionless] at -1 deg apparent elevation (Kasten & Young 1989).
 static const float kMaximumOpticalAirMass = 38.0;
 
-// --- Visual exposure & tone-calibration constants (identical to EvaluateSkyLight.cpp) ---
+// Radiance calibration constants shared with EvaluateSkyLight.cpp.
 static const float kDirectSolarIrradianceExposureScale = 4.60;
 static const float kSkyDomeRadianceExposureScale = 2.85;
 static const float kSkyHemisphereIrradianceWeight = 0.52;
 static const float3 kNightAirglowRadiance = float3(0.0028, 0.0044, 0.0082);
 static const float3 kNightScotopicVisibilityFloor = float3(0.036, 0.048, 0.072);
-static const float kAgxMiddayExposure = 0.94;
-static const float kAgxNightExposure = 1.48;
 
 // Dimensionless Kasten & Young (1989) relative optical air mass for apparent elevation [radians].
 float evaluateKastenYoungOpticalAirMass(float elevationRadians) {
@@ -444,7 +443,7 @@ float3 evaluateUnifiedOrbitalSkyHemisphereRadiance(
 
 // Unified spherical-planet solar irradiance for OrbitalGlobe & high-altitude space flight sharing the
 // exact pressure-gated Kasten-Young (1989) air mass, Bennett (1982) refraction, Rayleigh/Mie/Ozone
-// optical depths (Bruneton & Neyret 2008), and AgX exposure adaptation as EvaluateSkyLight.cpp.
+// optical depths (Bruneton & Neyret 2008) as EvaluateSkyLight.cpp.
 float3 evaluateOrbitalGlobeLight(
     float3 radialNormal,
     float3 slopedNormal,
@@ -452,8 +451,7 @@ float3 evaluateOrbitalGlobeLight(
     float openOcclusion,
     bool unlitMode,
     float atmosphericOpticalDepthScale,
-    float solarIrradianceScale,
-    out float exposureOut
+    float solarIrradianceScale
 ) {
     if (unlitMode) {
         // Explicit cartographic NW topographic hillshade diagnostic visualization mode (not physical sunlight).
@@ -464,7 +462,6 @@ float3 evaluateOrbitalGlobeLight(
         const float3 localNorth = normalize(cross(radialNormal, localEast));
         const float3 northwestKeyLight = normalize(radialNormal * 0.72 + localNorth * 0.48 - localEast * 0.48);
         const float reliefHillshade = max(dot(slopedNormal, northwestKeyLight), 0.0);
-        exposureOut = kAgxMiddayExposure;
         return float3(1.0, 1.0, 1.0) * (1.50 + 1.85 * reliefHillshade);
     }
 
@@ -478,8 +475,6 @@ float3 evaluateOrbitalGlobeLight(
     if (atmosphericOpticalDepthScale <= 1.0e-6) {
         const float solarDiscVisibility =
             smoothstep(-kSolarAngularRadiusSine, kSolarAngularRadiusSine, trueSunElevationSine);
-        const float daytimeAdaptationFactor = smoothstep(-0.08, 0.20, trueSunElevationSine);
-        exposureOut = lerp(kAgxNightExposure, kAgxMiddayExposure, daytimeAdaptationFactor);
         const float slopeSunCosine = max(dot(slopedNormal, sunDirection), 0.0);
         return float3(1.0, 1.0, 1.0) *
                (kDirectSolarIrradianceExposureScale * clampedSolarScale * solarDiscVisibility * slopeSunCosine);
@@ -494,9 +489,6 @@ float3 evaluateOrbitalGlobeLight(
     const float horizonFadeLowerSine = lerp(-kSolarAngularRadiusSine, -0.016, atmosphericPresence);
     const float horizonFadeUpperSine = lerp(kSolarAngularRadiusSine, 0.008, atmosphericPresence);
     const float solarDiscVisibility = smoothstep(horizonFadeLowerSine, horizonFadeUpperSine, apparentSunElevationSine);
-
-    const float daytimeAdaptationFactor = smoothstep(-0.08, 0.20, apparentSunElevationSine);
-    exposureOut = lerp(kAgxNightExposure, kAgxMiddayExposure, daytimeAdaptationFactor);
 
     const float apparentSunElevationDegrees = apparentSunElevationRadians * (180.0 * kInvPi);
     const float solarAirMass = evaluateKastenYoungOpticalAirMass(max(-0.012, apparentSunElevationRadians));
@@ -538,59 +530,6 @@ float3 evaluateOrbitalGlobeLight(
         rawHemisphereIrradiance + kNightScotopicVisibilityFloor * nightFloorFadeWeight;
 
     return skyAmbientIrradiance * openOcclusion + directSolarRadiance * slopeSunCosine;
-}
-
-// --- Physical Planck (1901) + Wyman, Sloan & Shirley (2013) CIE 1931 -> linear sRGB blackbody ---
-// Reference temperature [K] and Rec. 709 linear sRGB luminance of the unscaled 16-bin 380-780 nm
-// quadrature at 1800 K (matching BlackbodyRadiation.cpp to < 0.04% across 650..3200 K).
-// Exact AgX (16.5 EV) hue-preserving tone mapping (Troy Sobotka / Blender 4.x, matching original DeRivean Common.slang).
-float3 agxDefaultContrastApprox(float3 x) {
-    const float3 x2 = x * x;
-    const float3 x4 = x2 * x2;
-    return 15.5 * x4 * x2 - 40.14 * x4 * x + 31.96 * x4 - 6.868 * x2 * x + 0.4298 * x2 + 0.1191 * x - 0.00232;
-}
-
-float3 agxToneMap(float3 linearColor, float exposure) {
-    const float3x3 srgbToRec2020 = float3x3(
-        0.6274, 0.3293, 0.0433,
-        0.0691, 0.9195, 0.0113,
-        0.0164, 0.0880, 0.8956
-    );
-    const float3x3 rec2020ToSrgb = float3x3(
-        1.6605, -0.5876, -0.0728,
-        -0.1246, 1.1329, -0.0083,
-        -0.0182, -0.1006, 1.1187
-    );
-    const float3x3 agxInset = float3x3(
-        0.856627153315983, 0.0951212405381588, 0.0482516061458583,
-        0.137318972929847, 0.761241990602591,  0.101439036467562,
-        0.11189821299995,  0.0767994186031903, 0.811302368396859
-    );
-    const float3x3 agxOutset = float3x3(
-        1.1271005818144368, -0.11060664309660323, -0.016493938717834573,
-        -0.1413297634984383, 1.157823702216272,   -0.016493938717834257,
-        -0.14132976349843826, -0.11060664309660294, 1.2519364065950405
-    );
-    const float minEv = -12.47393;
-    const float maxEv = 4.026069;
-
-    float3 c = max(linearColor * exposure, float3(0.0, 0.0, 0.0));
-    c = mul(srgbToRec2020, c);
-    c = mul(agxInset, c);
-    c = max(c, float3(1.0e-10, 1.0e-10, 1.0e-10));
-    c = log2(c);
-    c = saturate((c - minEv) / (maxEv - minEv));
-    c = agxDefaultContrastApprox(c);
-    c = mul(agxOutset, c);
-    c = pow(max(c, float3(0.0, 0.0, 0.0)), float3(2.2, 2.2, 2.2));
-    c = mul(rec2020ToSrgb, c);
-    return saturate(c);
-}
-
-float3 linearToSrgb(float3 c) {
-    const float3 lo = c * 12.92;
-    const float3 hi = 1.055 * pow(max(c, float3(0.0, 0.0, 0.0)), float3(1.0 / 2.4, 1.0 / 2.4, 1.0 / 2.4)) - 0.055;
-    return select(c <= 0.0031308, lo, hi);
 }
 
 [shader("fragment")]
@@ -746,17 +685,15 @@ float4 fsMain(VertexOutput input, bool isFrontFace : SV_IsFrontFace) : SV_Target
     );
 
     const float openOcclusion = saturate(input.ambientOcclusionFactor);
-    const float3 cameraOffset = worldFragmentUniforms.cameraPositionMeters.xyz - input.surfaceLocalPosition;
+    const float3 cameraOffset = worldFragmentUniforms.cameraPositionAndExposure.xyz - input.surfaceLocalPosition;
     const float viewRangeMeters = length(cameraOffset);
     const float3 viewDir = cameraOffset / max(viewRangeMeters, 1.0e-4);
 
     const float surfaceAtmosphericOpticalDepthScale = max(worldFragmentUniforms.sunDirectRadiance.w, 0.0);
     const float solarIrradianceScale = max(worldFragmentUniforms.groundBounceRadiance.w, 0.0);
-    float exposure = worldFragmentUniforms.cameraPositionMeters.w;
     float3 reflectedRadiance = float3(0.0, 0.0, 0.0);
 
     if (isOrbitalGlobeView || atmosphericWeight < 0.001) {
-        float orbitalExposure = kAgxMiddayExposure;
         const float3 radialNormal = isOrbitalGlobeView ? orbitalRadialDirection : geometricNormal;
         const float3 orbitalLight = evaluateOrbitalGlobeLight(
             radialNormal,
@@ -765,11 +702,9 @@ float4 fsMain(VertexOutput input, bool isFrontFace : SV_IsFrontFace) : SV_Target
             openOcclusion,
             isOrbitalUnlit,
             surfaceAtmosphericOpticalDepthScale,
-            solarIrradianceScale,
-            orbitalExposure
+            solarIrradianceScale
         );
         reflectedRadiance = texturedAlbedo * orbitalLight * kInvPi;
-        exposure = orbitalExposure;
     } else {
         const float shadowLit = evaluateSunShadow(
             input.surfaceLocalPosition, geometricNormal, sunDirection, viewRangeMeters
@@ -792,7 +727,6 @@ float4 fsMain(VertexOutput input, bool isFrontFace : SV_IsFrontFace) : SV_Target
 
         const float3 surfaceRadiance = texturedAlbedo * surfaceLight * kInvPi + specular;
         if (atmosphericWeight < 0.999) {
-            float orbitalExposure = kAgxMiddayExposure;
             const float3 orbitalLight = evaluateOrbitalGlobeLight(
                 geometricNormal,
                 geometricNormal,
@@ -800,12 +734,10 @@ float4 fsMain(VertexOutput input, bool isFrontFace : SV_IsFrontFace) : SV_Target
                 openOcclusion,
                 false,
                 surfaceAtmosphericOpticalDepthScale,
-                solarIrradianceScale,
-                orbitalExposure
+                solarIrradianceScale
             );
             const float3 orbitalRadiance = texturedAlbedo * orbitalLight * kInvPi;
             reflectedRadiance = lerp(orbitalRadiance, surfaceRadiance, atmosphericWeight);
-            exposure = lerp(orbitalExposure, exposure, atmosphericWeight);
         } else {
             reflectedRadiance = surfaceRadiance;
         }
@@ -818,7 +750,8 @@ float4 fsMain(VertexOutput input, bool isFrontFace : SV_IsFrontFace) : SV_Target
         // under AgX 16.5 EV headroom: preserves dark cooled skin vs incandescent cracks.
         const float exposedIntensity = log(1.0 + rawBlackbody.x * 0.32) * 1.35;
         const float skinContrast = lerp(0.30, 1.35, smoothstep(0.18, 0.82, organicMacroNoise));
-        const float slopeContrast = 0.60 + 0.65 * saturate(dot(geometricNormal, sunDirection) * 0.5 + 0.5);
+        // Crust relief modulates emission in the local frame independently of incident light.
+        const float slopeContrast = 0.60 + 0.65 * saturate(geometricNormal.y * 0.5 + 0.5);
         const float voxelMagmaMod = clamp(1.0 + (surfaceGrainTone - 1.0) * 1.45, 0.55, 1.45);
         const float moltenColorShift = clamp(skinContrast * slopeContrast * voxelMagmaMod, 0.20, 2.4);
         const float3 magmaHue = float3(
@@ -878,7 +811,7 @@ float4 fsMain(VertexOutput input, bool isFrontFace : SV_IsFrontFace) : SV_Target
         hdrRadiance = hdrRadiance * fluidTransmittance + bulkFluidRadiance * (float3(1.0, 1.0, 1.0) - fluidTransmittance);
     }
 
-    linearColor = agxToneMap(hdrRadiance, exposure);
+    linearColor = applyAgxToneMapping(hdrRadiance, worldFragmentUniforms.cameraPositionAndExposure.w);
     }
 
     if (isOrbitalGlobeView) {
@@ -905,5 +838,5 @@ float4 fsMain(VertexOutput input, bool isFrontFace : SV_IsFrontFace) : SV_Target
         linearColor = lerp(linearColor, float3(0.15, 0.95, 1.0), saturate(max(ringMask, dotMask * 0.85)));
     }
 
-    return float4(linearToSrgb(linearColor), 1.0);
+    return float4(encodeLinearToSrgb(linearColor), 1.0);
 }
