@@ -1,4 +1,4 @@
-// Cohesive LRU cache with warm in-place slot reuse, frame-budgeted async departing-region capture, orbital macro-epoch invalidation, epoch-deduplicated vertex snapshot compaction, complete resident replay memory accounting, bounded event ledger compaction, and transactional GPU-initialized landing transitions (1732 lines).
+// Cohesive LRU cache with warm in-place slot reuse, frame-budgeted async departing-region capture, orbital macro-epoch invalidation, epoch-deduplicated vertex snapshot compaction, complete resident replay memory accounting, bounded event ledger compaction, and transactional GPU-initialized landing transitions (1736 lines).
 #include "simulation/fn/SurfaceRegionPersistence.hpp"
 
 #include "gpu/fn/BuildGpuInitialBuffers.hpp"
@@ -762,6 +762,7 @@ void commitPendingFrameSubmission(SurfaceRegionPersistenceState& persistence) no
     }
     // Rebase before pruning events. The new origin can depend on the clock of the last event before the shift.
     if (appendedLiveShift) {
+        persistence.activeRegionHistory.hasDepartureBoundaryLedger = false;
         compactActiveRegionShiftHistoryIfFullyEvicted(persistence);
     }
     compactCommittedSimulationEventLedger(persistence);
@@ -994,7 +995,6 @@ void recordActiveRegionShift(
     const std::array<double, engine::gpu::gpuSurfaceDomainCount>& postShiftRemainderNorthMeters
 ) {
     persistence.activeRegionHistory.currentAnchor = updatedAnchor;
-    persistence.activeRegionHistory.hasDepartureBoundaryLedger = false;
     persistence.activeRegionHistory.appliedShifts.push_back(RecordedSurfaceShift{
         computeCommittedSimulationEventCount(persistence.committedSimulationEvents),
         shiftDeltaEastMeters,
@@ -1012,7 +1012,11 @@ void recordActiveRegionShift(
         hasSpatialPatch,
     });
 
-    // An open frame may still be cancelled. Its rollback can truncate the appended shift.
+    // Keep the checkpoint and confirmed shift prefix until the open frame commits.
+    if (persistence.pendingFrameSubmissionSnapshot.isValid) {
+        return;
+    }
+    persistence.activeRegionHistory.hasDepartureBoundaryLedger = false;
     if (compactActiveRegionShiftHistoryIfFullyEvicted(persistence)) {
         compactCommittedSimulationEventLedger(persistence);
     }

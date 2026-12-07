@@ -174,6 +174,7 @@ bool verifyRouteIndependenceAndLocalPersistence113(
     const render::device::GraphicsDevice& graphicsDevice
 );
 bool verifyPersistentSiteShoreline(const render::device::GraphicsDevice& graphicsDevice);
+bool verifyDepartureLedgerSurvivesCancelledShift(const render::device::GraphicsDevice& graphicsDevice);
 
 // Sub-5-second core GPU physics & mathematics loop (conservation, AMR coupling, radiative/solar/phase,
 // +100y emergent interior/isostasy, #95 cap/remelt felsic balance, sky fallback & #110 player collision).

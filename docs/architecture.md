@@ -82,7 +82,7 @@ The surface HUD calendar starts at 1 January 2000, 12:00 at the prime meridian a
 
 An open GPU frame appends replay events to the journal. Compaction waits for a successful submission, so a cancelled frame can truncate its appended events and restore the previous tail clock without changing any confirmed event. The retained run limit applies at submission boundaries. The open frame may temporarily add runs for the events it records.
 
-Live anchor shifts append to the region history under the same submission boundary. The origin and retained shift prefix can be compacted after a successful submission. Cancelling leaves the confirmed origin and prefix available for replay.
+Live anchor shifts append to the region history under the same submission boundary. Successful submission invalidates the previous departure checkpoint and permits compaction of the origin and retained shift prefix. Cancelling leaves the checkpoint, confirmed origin and prefix available for replay.
 
 ## HUD GPU uploads
 

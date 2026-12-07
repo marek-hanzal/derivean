@@ -137,6 +137,8 @@ int main(int argumentCount, char** argumentValues) {
             ok = application::test::verifyGeologicalWarpOverlaysAndAblation97(graphicsDevice);
         } else if (std::strcmp(suiteName, "replay") == 0) {
             ok = application::test::verifyBudgetedReplayFrameTime74(graphicsDevice);
+        } else if (std::strcmp(suiteName, "departure-ledger") == 0) {
+            ok = application::test::verifyDepartureLedgerSurvivesCancelledShift(graphicsDevice);
         } else if (std::strcmp(suiteName, "shift-history-rollback") == 0) {
             ok = application::test::verifyShiftHistoryFrameRollback(graphicsDevice);
         } else if (std::strcmp(suiteName, "replay-journal") == 0) {
@@ -455,6 +457,9 @@ int main(int argumentCount, char** argumentValues) {
     const bool routeIndependenceVerified = runTimedSuite("routePersistence113", [&]() {
         return application::test::verifyRouteIndependenceAndLocalPersistence113(graphicsDevice);
     });
+    const bool departureLedgerVerified = runTimedSuite("departureLedger237", [&]() {
+        return application::test::verifyDepartureLedgerSurvivesCancelledShift(graphicsDevice);
+    });
     const bool productionPassPlanVerified = runTimedSuite("productionPassPlan136", [&]() {
         return application::test::verifyProductionPassPlanContracts136(graphicsDevice);
     });
@@ -512,6 +517,7 @@ int main(int argumentCount, char** argumentValues) {
         probeSamplingVerified &&
         surfaceLedgerPrecisionVerified &&
         routeIndependenceVerified &&
+        departureLedgerVerified &&
         productionPassPlanVerified &&
         finalReport.inspectedVoxelColumn.hasValidHit &&
         finalReport.inspectedVoxelColumn.temperatureKelvin >= 1700.0 &&
