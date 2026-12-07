@@ -74,18 +74,16 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
         return;
     }
 
-    // Planetary absolute elevations can be much larger than the mobile film. Precompute the
-    // relative bed step before reconstruction so fast math cannot first add the film to the elevation.
+    // Once the bare rise exceeds the lower column's full depth, its mobile layer is already blocked.
+    // Bound the bare rise before adding immobile depth so fast math cannot add the film to absolute elevation.
+    const float bedrockRiseToSecond = clamp(
+        secondState.substrateAndMaterial.x - firstState.substrateAndMaterial.x,
+        -secondDepth,
+        firstDepth
+    );
     precise float firstImmobileDepth = firstDepth - firstMobileDepth;
     precise float secondImmobileDepth = secondDepth - secondMobileDepth;
-    precise float bedrockRiseToSecond = secondState.substrateAndMaterial.x - firstState.substrateAndMaterial.x;
     precise float effectiveBedrockRiseToSecond = bedrockRiseToSecond + (secondImmobileDepth - firstImmobileDepth);
-    // A rise above the lower column already blocks its entire mobile layer. Bound the magnitude
-    // before applying its sign, keeping the small depth separate from the absolute bed elevations.
-    const bool firstBedIsLower = effectiveBedrockRiseToSecond > 0.0;
-    const float lowerMobileDepth = firstBedIsLower ? firstMobileDepth : secondMobileDepth;
-    const float boundedBedrockRise = min(lowerMobileDepth, abs(effectiveBedrockRiseToSecond));
-    const float relativeBedrockRise = firstBedIsLower ? boundedBedrockRise : -boundedBedrockRise;
     float firstReconstructedDepth;
     float secondReconstructedDepth;
     reconstructHydrostaticInterfaceDepths(
@@ -94,7 +92,7 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
         0.0,
         0.0,
         0.0,
-        relativeBedrockRise,
+        effectiveBedrockRiseToSecond,
         firstReconstructedDepth,
         secondReconstructedDepth
     );
