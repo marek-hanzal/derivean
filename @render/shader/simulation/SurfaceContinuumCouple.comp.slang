@@ -1,12 +1,5 @@
-// Cohesive two-way AMR halo coupling and conservative 8x8 restriction shader with 48-bit enthalpy, paired momentum accounting (Berger & Colella 1989 §3), and mandatory phase equilibration (533 lines).
-#include "simulation/PhaseEquilibriumCommon.slang"
-
-struct SurfaceCellState {
-    float4 depthMomentumTemperature;
-    float4 enthalpyAndRates;
-    float4 substrateAndMaterial;
-    float4 precisionAndThermodynamics;
-};
+// Cohesive two-way AMR halo coupling and conservative 8x8 restriction shader with 48-bit enthalpy, paired momentum accounting (Berger & Colella 1989 §3), and mandatory phase equilibration (535 lines).
+#include "simulation/SurfaceContinuumCommon.slang"
 
 struct CouplingUniforms {
     uint fineDomainIndex;
@@ -39,8 +32,8 @@ RWStructuredBuffer<SurfaceCellState> surfaceStates;
 RWStructuredBuffer<float4> groupFluxScratch;
 #endif
 
-static const uint kDomainDimension = 512u;
-static const uint kCellsPerDomain = 512u * 512u;
+// Numerical regularization depth for halo velocity and specific enthalpy reconstruction.
+static const float kHaloReconstructionDepthFloorMeters = 0.05;
 
 groupshared float sharedDeltaVolume[64];
 groupshared float sharedDeltaEnthalpy[64];
@@ -49,6 +42,14 @@ groupshared float sharedDeltaMomentumNorth[64];
 
 uint computeFlatCellIndex(uint domainIndex, uint eastIndex, uint northIndex) {
     return domainIndex * kCellsPerDomain + (northIndex & 511u) * kDomainDimension + (eastIndex & 511u);
+}
+
+// A dry coarse face cannot balance a halo transfer. In a thin film the exchange falls with the
+// available column so a vanishing reflux mass cannot receive a finite momentum impulse.
+float computeExteriorFaceCouplingWeight(SurfaceCellState faceCell) {
+    const float wetColumnDepthMeters = faceCell.depthMomentumTemperature.x - kDryDepthThresholdMeters;
+    return computeMobileLiquidFraction(faceCell.enthalpyAndRates.w) *
+        saturate(wetColumnDepthMeters / kHaloReconstructionDepthFloorMeters);
 }
 
 // Bounds a fine halo cell's proposed (rawDeltaDepth, rawDeltaEnthalpy) against a facing exposed exterior
@@ -168,7 +169,7 @@ void csMain(
                     weightSouthEast * sampleSouthEast.depthMomentumTemperature.x +
                     weightNorthWest * sampleNorthWest.depthMomentumTemperature.x +
                     weightNorthEast * sampleNorthEast.depthMomentumTemperature.x;
-                const float safeCoarseDepth = max(coarseDepthMeters, 0.05);
+                const float safeCoarseDepth = max(coarseDepthMeters, kHaloReconstructionDepthFloorMeters);
                 const float coarseDepthEnthalpy =
                     weightSouthWest * (sampleSouthWest.enthalpyAndRates.x + sampleSouthWest.precisionAndThermodynamics.x) +
                     weightSouthEast * (sampleSouthEast.enthalpyAndRates.x + sampleSouthEast.precisionAndThermodynamics.x) +
@@ -194,8 +195,7 @@ void csMain(
                 const uint fineFlatIndex = computeFlatCellIndex(fineDomain, eastIndex, northIndex);
                 SurfaceCellState fineState = surfaceStates[fineFlatIndex];
                 const float previousDepthMeters = fineState.depthMomentumTemperature.x;
-                const float previousMomentumEast = fineState.depthMomentumTemperature.y;
-                const float previousMomentumNorth = fineState.depthMomentumTemperature.z;
+                const float2 previousMomentum = fineState.depthMomentumTemperature.yz;
                 const float previousEnthalpyHigh = fineState.enthalpyAndRates.x;
                 const float previousEnthalpyLow = fineState.precisionAndThermodynamics.x;
                 const float previousEnthalpy = previousEnthalpyHigh + previousEnthalpyLow;
@@ -222,31 +222,33 @@ void csMain(
                     int(uniforms.ringMaximumNorthIndex - 1u)
                 ));
 
-                float exteriorRingMobileFraction = 1.0;
+                float exteriorRingCouplingWeight = 1.0;
                 if (eastIndex < 16u) {
                     const SurfaceCellState faceCell = surfaceStates[computeFlatCellIndex(coarseDomain, uniforms.ringMinimumEastIndex, faceCoarseNorth)];
-                    exteriorRingMobileFraction = min(exteriorRingMobileFraction, computeMobileLiquidFraction(faceCell.enthalpyAndRates.w));
+                    exteriorRingCouplingWeight = min(exteriorRingCouplingWeight, computeExteriorFaceCouplingWeight(faceCell));
                 }
                 if (eastIndex >= 496u) {
                     const SurfaceCellState faceCell = surfaceStates[computeFlatCellIndex(coarseDomain, uniforms.ringMaximumEastIndex, faceCoarseNorth)];
-                    exteriorRingMobileFraction = min(exteriorRingMobileFraction, computeMobileLiquidFraction(faceCell.enthalpyAndRates.w));
+                    exteriorRingCouplingWeight = min(exteriorRingCouplingWeight, computeExteriorFaceCouplingWeight(faceCell));
                 }
                 if (northIndex < 16u) {
                     const SurfaceCellState faceCell = surfaceStates[computeFlatCellIndex(coarseDomain, faceCoarseEast, uniforms.ringMinimumNorthIndex)];
-                    exteriorRingMobileFraction = min(exteriorRingMobileFraction, computeMobileLiquidFraction(faceCell.enthalpyAndRates.w));
+                    exteriorRingCouplingWeight = min(exteriorRingCouplingWeight, computeExteriorFaceCouplingWeight(faceCell));
                 }
                 if (northIndex >= 496u) {
                     const SurfaceCellState faceCell = surfaceStates[computeFlatCellIndex(coarseDomain, faceCoarseEast, uniforms.ringMaximumNorthIndex)];
-                    exteriorRingMobileFraction = min(exteriorRingMobileFraction, computeMobileLiquidFraction(faceCell.enthalpyAndRates.w));
+                    exteriorRingCouplingWeight = min(exteriorRingCouplingWeight, computeExteriorFaceCouplingWeight(faceCell));
                 }
 
                 const float blendFactor =
-                    baseBlendFactor * min(fineMobileFraction, min(coarseMobileFraction, exteriorRingMobileFraction));
+                    baseBlendFactor * min(fineMobileFraction, min(coarseMobileFraction, exteriorRingCouplingWeight));
 
                 if (blendFactor > 0.0) {
-                    const float safeFineDepth = max(previousDepthMeters, 0.05);
-                    const float baseFineTheta = previousEnthalpyHigh / safeFineDepth;
-                    const float fineRelativeTheta = previousEnthalpyLow / safeFineDepth;
+                    const float inverseFineWetDepth = (previousDepthMeters > kDryDepthThresholdMeters)
+                        ? (1.0 / previousDepthMeters)
+                        : 0.0;
+                    const float baseFineTheta = previousEnthalpyHigh * inverseFineWetDepth;
+                    const float fineRelativeTheta = previousEnthalpyLow * inverseFineWetDepth;
                     const float coarseRelativeEnthalpy =
                         weightSouthWest * computeDoubleSingleProductResidual(
                             sampleSouthWest.enthalpyAndRates.x,
@@ -298,14 +300,14 @@ void csMain(
                         realizableScale = constrainScaleToExteriorFaceCell(realizableScale, faceCell, minimumCoarseDepth, rawDeltaDepth, rawDeltaEnthalpy);
                     }
 
-                    if (realizableScale > 0.0) {
-                        const float updatedDepthMeters = previousDepthMeters + realizableScale * rawDeltaDepth;
+                    const float updatedDepthMeters = previousDepthMeters + realizableScale * rawDeltaDepth;
+                    if (realizableScale > 0.0 && updatedDepthMeters > kDryDepthThresholdMeters) {
                         const float actualDeltaEnthalpy = realizableScale * rawDeltaEnthalpy;
                         float updatedEnthalpyHigh = previousEnthalpyHigh;
                         float updatedEnthalpyLow = previousEnthalpyLow;
                         addDoubleSingleFastMathSafe(updatedEnthalpyHigh, updatedEnthalpyLow, actualDeltaEnthalpy);
                         const float updatedSpecificEnthalpy =
-                            (updatedEnthalpyHigh + updatedEnthalpyLow) / max(updatedDepthMeters, 1.0e-3);
+                            (updatedEnthalpyHigh + updatedEnthalpyLow) / updatedDepthMeters;
 
                         const uint fineMatIndex = min(uint(fineState.substrateAndMaterial.y + 0.5), 127u);
                         const uint fineThermoIndex = resolveStoredThermodynamicMaterialIndex(
@@ -332,18 +334,18 @@ void csMain(
                             isFineLocked
                         );
 
-                        const float effectiveBlend = blendFactor * realizableScale;
-                        const float updatedVelocityEast =
-                            isFineLocked ? 0.0 : lerp(previousMomentumEast / safeFineDepth, coarseVelocityEast, effectiveBlend);
-                        const float updatedVelocityNorth =
-                            isFineLocked ? 0.0 : lerp(previousMomentumNorth / safeFineDepth, coarseVelocityNorth, effectiveBlend);
-                        const float updatedMomentumEast = updatedDepthMeters * updatedVelocityEast;
-                        const float updatedMomentumNorth = updatedDepthMeters * updatedVelocityNorth;
+                        const float depthChangeMeters = updatedDepthMeters - previousDepthMeters;
+                        const float2 previousVelocity = previousMomentum * inverseFineWetDepth;
+                        const float2 coarseVelocity = float2(coarseVelocityEast, coarseVelocityNorth);
+                        const float blendedDepthMeters = updatedDepthMeters * (blendFactor * realizableScale);
+                        // Both increments vanish with the exchange, including for a moving fine film.
+                        const float2 momentumChange = depthChangeMeters * previousVelocity +
+                            blendedDepthMeters * (coarseVelocity - previousVelocity);
+                        const float2 updatedMomentum = isFineLocked ? float2(0.0, 0.0) : (previousMomentum + momentumChange);
 
                         fineState.depthMomentumTemperature = float4(
                             updatedDepthMeters,
-                            updatedMomentumEast,
-                            updatedMomentumNorth,
+                            updatedMomentum,
                             equilibratedTemperature
                         );
                         fineState.enthalpyAndRates.x = updatedEnthalpyHigh;
@@ -353,16 +355,16 @@ void csMain(
                         fineState.precisionAndThermodynamics.z = float(fineThermoIndex);
                         surfaceStates[fineFlatIndex] = fineState;
 
-                        localDeltaVolumeCubicMeters = (updatedDepthMeters - previousDepthMeters) * cellArea;
+                        localDeltaVolumeCubicMeters = depthChangeMeters * cellArea;
                         localDeltaEnthalpyKelvinCubicMeters = actualDeltaEnthalpy * cellArea;
                         // Paired AMR momentum accounting (Berger & Colella 1989 §3): record exact integrated
                         // momentum transfer (h * u * area) for mobile updates so SurfaceCouplingReflux applies
                         // the opposite impulse on the exterior coarse ring. Rheological lockup immobilizes
                         // momentum into the rigid substrate rather than accelerating coarse fluid (Voller & Prakash 1987).
                         localDeltaIntegratedMomentumEast =
-                            isFineLocked ? 0.0 : ((updatedMomentumEast - previousMomentumEast) * cellArea);
+                            isFineLocked ? 0.0 : ((updatedMomentum.x - previousMomentum.x) * cellArea);
                         localDeltaIntegratedMomentumNorth =
-                            isFineLocked ? 0.0 : ((updatedMomentumNorth - previousMomentumNorth) * cellArea);
+                            isFineLocked ? 0.0 : ((updatedMomentum.y - previousMomentum.y) * cellArea);
                     }
                 }
             }

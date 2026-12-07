@@ -1,4 +1,5 @@
-// Cohesive GPU contract tests for #73 (deterministic two-way AMR coupling overlap & reflux volume/enthalpy) and #135 (paired momentum-conserving coupling & reflux in both directions, multi-level East/North, zero-forcing repeated transfer, low-available-depth coarse-edge control, uniform-velocity advective consistency, and authoritative dry-cell / sub-mm wet-film shoreline reflux) (746 lines).
+// Cohesive GPU contract fixtures for deterministic two-way surface coupling and composite volume,
+// enthalpy, and horizontal momentum conservation across coarse-fine overlaps and wet/dry rings (855 lines).
 #include "GpuContractTestHelpers.hpp"
 #include "GpuContractTests.hpp"
 
@@ -135,11 +136,21 @@ bool runStaticCouplingPasses(
     }
     for (int passIndex = 0; passIndex < couplingPassCount; ++passIndex) {
         SDL_GPUCommandBuffer* commandBuffer = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
+        if (commandBuffer == nullptr) {
+            std::fprintf(stderr, "[test-gpu] FAILED (static surface coupling command buffer): %s\n", SDL_GetError());
+            return false;
+        }
         gpuSimulationEngine.dispatchTwoWaySurfaceCoupling(commandBuffer);
         SDL_GPUFence* fence = SDL_SubmitGPUCommandBufferAndAcquireFence(commandBuffer);
-        if (fence != nullptr) {
-            SDL_WaitForGPUFences(graphicsDevice.deviceHandle(), true, &fence, 1U);
-            SDL_ReleaseGPUFence(graphicsDevice.deviceHandle(), fence);
+        if (fence == nullptr) {
+            std::fprintf(stderr, "[test-gpu] FAILED (static surface coupling submission): %s\n", SDL_GetError());
+            return false;
+        }
+        const bool couplingCompleted = SDL_WaitForGPUFences(graphicsDevice.deviceHandle(), true, &fence, 1U);
+        SDL_ReleaseGPUFence(graphicsDevice.deviceHandle(), fence);
+        if (!couplingCompleted) {
+            std::fprintf(stderr, "[test-gpu] FAILED (static surface coupling wait): %s\n", SDL_GetError());
+            return false;
         }
     }
     return gpuSimulationEngine.downloadActiveSurfaceStates(outputStates);
@@ -612,7 +623,105 @@ bool verifyPairedMomentumConservation135(
         }
     }
 
-    return true;
+    // The review setup uses the ring of D1 cells just outside the D0 footprint.
+    // The full suite can call this after the player has shifted the grids.
+    const double coarseSpacingMeters = engine::gpu::gpuSurfaceDomainSpacingMeters[1U];
+    const double fineMinimumEast = 224.0 + (remainderEastMeters.y - remainderEastMeters.x) / coarseSpacingMeters;
+    const double fineMinimumNorth = 224.0 + (remainderNorthMeters.y - remainderNorthMeters.x) / coarseSpacingMeters;
+    // Use the coupling interface's alignment tolerance in coarse-cell units.
+    constexpr double coarseCellAlignmentTolerance = 1.0e-5;
+    const auto ringMinimumEast = static_cast<std::uint32_t>(std::floor(fineMinimumEast + coarseCellAlignmentTolerance) - 1.0);
+    const auto ringMaximumEast = static_cast<std::uint32_t>(std::ceil(fineMinimumEast + 64.0 - coarseCellAlignmentTolerance));
+    const auto ringMinimumNorth = static_cast<std::uint32_t>(std::floor(fineMinimumNorth + coarseCellAlignmentTolerance) - 1.0);
+    const auto ringMaximumNorth = static_cast<std::uint32_t>(std::ceil(fineMinimumNorth + 64.0 - coarseCellAlignmentTolerance));
+
+    const float fineReferenceDepthMeters = engine::gpu::gpuSurfaceDomainReferenceDepthMeters[0U];
+    constexpr float thinFineDepthMeters = 1.0f / 64.0f;
+    const std::array fixtures{
+        std::array{fineReferenceDepthMeters, 0.0f, 2.0f},
+        std::array{fineReferenceDepthMeters, 2.0f, 0.0f},
+        std::array{thinFineDepthMeters, 2.0f, 0.0f},
+    };
+    bool fullRingConservationVerified = true;
+    for (const auto& [fineDepthMeters, fineVelocityEast, coarseVelocityEast] : fixtures) {
+        auto initialStates = buildUniformLevelVelocityState(
+            {fineVelocityEast, coarseVelocityEast, coarseVelocityEast, coarseVelocityEast},
+            {-0.5f * fineVelocityEast, -0.5f * coarseVelocityEast, -0.5f * coarseVelocityEast, -0.5f * coarseVelocityEast}
+        );
+        if (fineDepthMeters == thinFineDepthMeters) {
+            std::fill_n(initialStates.begin(), engine::gpu::gpuSurfaceCellsPerDomain,
+                makeMobileSurfaceCellState(fineDepthMeters, fineVelocityEast, -0.5f * fineVelocityEast, 2200.0f));
+            const float coarseDepthMeters = engine::gpu::gpuSurfaceDomainReferenceDepthMeters[1U]
+                + (fineDepthMeters - fineReferenceDepthMeters);
+            const auto coveredCoarseCell = makeMobileSurfaceCellState(coarseDepthMeters, 0.0f, 0.0f, 2200.0f);
+            for (std::uint32_t northIndex = ringMinimumNorth + 1U; northIndex < ringMaximumNorth; ++northIndex) {
+                std::fill_n(initialStates.begin() + flatSurfaceIndex(1U, ringMinimumEast + 1U, northIndex),
+                    ringMaximumEast - ringMinimumEast - 1U, coveredCoarseCell);
+            }
+        }
+        std::vector<engine::gpu::GpuSurfaceCellState> coupledStates;
+        double thinFilmMomentumExchange = 0.0;
+        constexpr float dryCutoffMeters = 1.0e-12f;
+        constexpr float thinFilmDepthMeters = 2.0e-6f;
+        constexpr float submillimeterFilmDepthMeters = 2.0e-4f;
+        for (const float ringDepthMeters : {0.0f, dryCutoffMeters, thinFilmDepthMeters, submillimeterFilmDepthMeters}) {
+            const bool ringIsDry = ringDepthMeters <= dryCutoffMeters;
+            const float ringVelocityEast = ringIsDry ? 0.0f : coarseVelocityEast;
+            const auto ringCell = makeMobileSurfaceCellState(
+                ringDepthMeters, ringVelocityEast, -0.5f * ringVelocityEast, 2200.0f
+            );
+            for (std::uint32_t eastIndex = ringMinimumEast; eastIndex <= ringMaximumEast; ++eastIndex) {
+                initialStates[flatSurfaceIndex(1U, eastIndex, ringMinimumNorth)] = ringCell;
+                initialStates[flatSurfaceIndex(1U, eastIndex, ringMaximumNorth)] = ringCell;
+            }
+            for (std::uint32_t northIndex = ringMinimumNorth + 1U; northIndex < ringMaximumNorth; ++northIndex) {
+                initialStates[flatSurfaceIndex(1U, ringMinimumEast, northIndex)] = ringCell;
+                initialStates[flatSurfaceIndex(1U, ringMaximumEast, northIndex)] = ringCell;
+            }
+            if (!runStaticCouplingPasses(graphicsDevice, gpuSimulationEngine, initialStates, 1, coupledStates)) {
+                return false;
+            }
+            const CompositeMomentumBudget initialBudget =
+                integrateCompositeNonOverlappingMomentumBudget(initialStates, remainderEastMeters, remainderNorthMeters);
+            const CompositeMomentumBudget coupledBudget =
+                integrateCompositeNonOverlappingMomentumBudget(coupledStates, remainderEastMeters, remainderNorthMeters);
+            const double volumeDelta = coupledBudget.volumeCubicMeters - initialBudget.volumeCubicMeters;
+            const double enthalpyDelta = coupledBudget.enthalpyKelvinCubicMeters - initialBudget.enthalpyKelvinCubicMeters;
+            const double eastMomentumDelta = coupledBudget.integratedMomentumEast - initialBudget.integratedMomentumEast;
+            const double northMomentumDelta = coupledBudget.integratedMomentumNorth - initialBudget.integratedMomentumNorth;
+            const double fineMomentumDelta =
+                integrateDomainEastMomentum(coupledStates, 0U) - integrateDomainEastMomentum(initialStates, 0U);
+            const double momentumExchange = fineVelocityEast > 0.0f ? -fineMomentumDelta : fineMomentumDelta;
+
+            const bool appropriateExchange = ringIsDry
+                ? (std::memcmp(
+                    initialStates.data(), coupledStates.data(),
+                    engine::gpu::gpuSurfaceCellsPerDomain * sizeof(engine::gpu::GpuSurfaceCellState)
+                ) == 0)
+                : momentumExchange > 0.0;
+            if (ringDepthMeters == thinFilmDepthMeters) {
+                thinFilmMomentumExchange = momentumExchange;
+            }
+            // A 100x thinner wet ring must admit a much smaller impulse. Allow rounding in the limiter.
+            const bool approachesDryLimit = ringDepthMeters < submillimeterFilmDepthMeters ||
+                thinFilmMomentumExchange <= 0.02 * momentumExchange;
+            // Absolute tolerances resolve the affected halo against the much larger unchanged D2/D3 totals.
+            if (!(std::abs(volumeDelta) <= 0.002 && std::abs(enthalpyDelta) <= 1.0 &&
+                  std::abs(eastMomentumDelta) <= 0.002 && std::abs(northMomentumDelta) <= 0.002) ||
+                !appropriateExchange || !approachesDryLimit) {
+                std::fprintf(
+                    stderr,
+                    "[test-gpu] FAILED (#135 full exterior ring h=%.3e m, D0 h=%.6f m, u=%.1f m/s):"
+                    " dV=%+.6f dH=%+.6f dPx=%+.6f dPy=%+.6f dFinePx=%+.6f\n",
+                    ringDepthMeters, fineDepthMeters, fineVelocityEast, volumeDelta, enthalpyDelta,
+                    eastMomentumDelta, northMomentumDelta, fineMomentumDelta
+                );
+                fullRingConservationVerified = false;
+            }
+        }
+    }
+
+    return fullRingConservationVerified;
 }
 
 } // namespace
