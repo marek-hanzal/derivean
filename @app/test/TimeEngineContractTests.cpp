@@ -1,5 +1,5 @@
 // Cohesive GPU contract tests for #80 (continuous solar), #83 (ice-albedo + orbital warp determinism),
-// #84 (synchronous surface radiation), #85 (physical thermal column depth), and #86 (48-bit surface radiation) (858 lines).
+// #84 (synchronous surface radiation), #85 (physical thermal column depth), and #86 (48-bit surface radiation) (872 lines).
 #include "GpuContractTestHelpers.hpp"
 #include "GpuContractTests.hpp"
 
@@ -183,20 +183,31 @@ bool verifyContinuousSolarArcGpu80(const render::device::GraphicsDevice& graphic
         const double netGainFlux = (-netRadTheta) * volHeatCap * 50.0 / stepDt;
         const double impliedAbsorbedShortwave = netGainFlux + outgoing280;
 
-        const double fp64Incident = astronomy::computeIntervalIncidentSolarFluxWattsPerSquareMeter(
-            surfWorld.planetConfiguration.astronomyConfiguration,
-            surfWorld.surfaceAnchor.anchorDirection,
-            0.0,
-            stepDt
-        );
-        const double fp64Absorbed = (1.0 - waterAlbedo) * fp64Incident;
-        const double absErr = std::abs(impliedAbsorbedShortwave - fp64Absorbed);
-        const double relErr = absErr / std::max(fp64Absorbed, 1.0);
-        if (absErr > 0.5 || (fp64Absorbed > 10.0 && relErr > 1.0e-3)) {
+        // Independent midpoint integration of instantaneous Sun geometry over [0, stepDt] (zero shared GPU arc solver).
+        constexpr int referenceSampleCount = 64;
+        const double referenceSampleDeltaSeconds = stepDt / static_cast<double>(referenceSampleCount);
+        double referenceIncidentFluxSum = 0.0;
+        for (int sampleIndex = 0; sampleIndex < referenceSampleCount; ++sampleIndex) {
+            const double sampleTimeSeconds = (static_cast<double>(sampleIndex) + 0.5) * referenceSampleDeltaSeconds;
+            const auto sampleAstronomy = astronomy::evaluatePlanetaryAstronomy(
+                surfWorld.planetConfiguration.astronomyConfiguration,
+                sampleTimeSeconds
+            );
+            const double cosineZenith = std::max(
+                0.0,
+                math::computeDotProduct(surfWorld.surfaceAnchor.anchorDirection, sampleAstronomy.sunDirectionUnit)
+            );
+            referenceIncidentFluxSum += sampleAstronomy.solarConstantWattsPerSquareMeter * cosineZenith;
+        }
+        const double referenceIncidentFlux = referenceIncidentFluxSum / static_cast<double>(referenceSampleCount);
+        const double referenceAbsorbedFlux = (1.0 - waterAlbedo) * referenceIncidentFlux;
+        const double absoluteError = std::abs(impliedAbsorbedShortwave - referenceAbsorbedFlux);
+        const double relativeError = absoluteError / std::max(referenceAbsorbedFlux, 1.0);
+        if (absoluteError > 0.5 || (referenceAbsorbedFlux > 10.0 && relativeError > 1.0e-3)) {
             std::fprintf(
                 stderr,
-                "[test-gpu] FAILED (#80 GPU 60Hz surface arc lon=%.2fW): gpu=%.6f W/m^2 fp64=%.6f W/m^2 (absErr=%.6f relErr=%.6f)\n",
-                westLonDeg, impliedAbsorbedShortwave, fp64Absorbed, absErr, relErr
+                "[test-gpu] FAILED (#80 GPU 60Hz surface arc lon=%.2fW): gpu=%.6f W/m^2 ref=%.6f W/m^2 (absErr=%.6f relErr=%.6f)\n",
+                westLonDeg, impliedAbsorbedShortwave, referenceAbsorbedFlux, absoluteError, relativeError
             );
             return false;
         }

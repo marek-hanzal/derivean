@@ -1,4 +1,4 @@
-// Cohesive GPU contract tests for Slice 3 (#79 Water world, Coriolis, & evolving equinox declination), #82 octant terminator, and #109 polar-night radiative stability (671 lines).
+// Cohesive GPU contract tests for Slice 3 (#79 Water world, Coriolis, & evolving equinox declination), #82 octant terminator, and #109 polar-night radiative stability (722 lines).
 #include "GpuContractTestHelpers.hpp"
 #include "GpuContractTests.hpp"
 
@@ -422,13 +422,14 @@ bool verifySolarAstronomyAndCoriolis79(const render::device::GraphicsDevice& gra
                                                              const math::Vector3Double& cellDirection,
                                                              double stepSeconds) {
             const int sampleCount = static_cast<int>(std::llround(kCanonicalMonthSeconds / stepSeconds));
+            const double absorptivity = std::clamp(1.0 - waterAlbedo, 0.0, 1.0);
             double absorbedJoulesPerSquareMeter = 0.0;
             for (int sampleIndex = 0; sampleIndex < sampleCount; ++sampleIndex) {
                 const double sampleTimeSeconds = (static_cast<double>(sampleIndex) + 0.5) * stepSeconds;
                 const auto state = astronomy::evaluatePlanetaryAstronomy(orbitConfiguration, sampleTimeSeconds);
-                absorbedJoulesPerSquareMeter += astronomy::computeInstantaneousAbsorbedSolarFluxWattsPerSquareMeter(
-                    cellDirection, state.sunDirectionUnit, state.solarConstantWattsPerSquareMeter, waterAlbedo
-                ) * stepSeconds;
+                const double cosineZenith = std::max(0.0, math::computeDotProduct(cellDirection, state.sunDirectionUnit));
+                absorbedJoulesPerSquareMeter +=
+                    absorptivity * state.solarConstantWattsPerSquareMeter * cosineZenith * stepSeconds;
             }
             return absorbedJoulesPerSquareMeter * 1.0e-6;
         };
@@ -450,6 +451,18 @@ bool verifySolarAstronomyAndCoriolis79(const render::device::GraphicsDevice& gra
         const std::uint32_t highSouthCellIndex = findNearestCellIndex(
             templateWorld.planetGrid,
             math::normalizeVector(math::Vector3Double{std::cos(-75.0 * std::numbers::pi / 180.0), std::sin(-75.0 * std::numbers::pi / 180.0), 0.0})
+        );
+        const std::uint32_t arcticCircleCellIndex = findNearestCellIndex(
+            templateWorld.planetGrid,
+            math::normalizeVector(math::Vector3Double{std::cos(66.5607 * std::numbers::pi / 180.0), std::sin(66.5607 * std::numbers::pi / 180.0), 0.0})
+        );
+        const std::uint32_t midLatitudeCellIndex = findNearestCellIndex(
+            templateWorld.planetGrid,
+            math::normalizeVector(math::Vector3Double{std::cos(45.0 * std::numbers::pi / 180.0), std::sin(45.0 * std::numbers::pi / 180.0), 0.0})
+        );
+        const std::uint32_t equatorCellIndex = findNearestCellIndex(
+            templateWorld.planetGrid,
+            math::Vector3Double{1.0, 0.0, 0.0}
         );
 
         struct EquinoxCase {
@@ -581,8 +594,37 @@ bool verifySolarAstronomyAndCoriolis79(const render::device::GraphicsDevice& gra
                     std::max(dailySeventyFiveSouthMegajoules, 1.0)
             );
 
+            // Also verify Arctic Circle (66.56 N), mid-latitude (45 N), and equator (0 N) GPU monthly dose
+            // against both 1-day GPU dispatch and independent 60 s instantaneous geometry integration.
+            const std::uint32_t additionalLatitudeCells[3] = {
+                arcticCircleCellIndex, midLatitudeCellIndex, equatorCellIndex
+            };
+            double additionalLatitudeMaximumRelativeErrorVersusReference = 0.0;
+            double additionalLatitudeMaximumRelativeErrorVersusDaily = 0.0;
+            for (std::uint32_t probeCellIndex : additionalLatitudeCells) {
+                const double monthlyProbeMegajoules =
+                    monthlyWorld.currentPlanetState.cumulativeAbsorbedSolarDepthTemperature[probeCellIndex] *
+                    volumetricHeatCapacity * 1.0e-6;
+                const double dailyProbeMegajoules =
+                    dailyWorld.currentPlanetState.cumulativeAbsorbedSolarDepthTemperature[probeCellIndex] *
+                    volumetricHeatCapacity * 1.0e-6;
+                const double referenceProbeMegajoules = integrateInstantaneousReferenceMegajoules(
+                    monthlyWorld.planetConfiguration.astronomyConfiguration,
+                    monthlyWorld.planetGrid.cellDirections[probeCellIndex],
+                    60.0
+                );
+                additionalLatitudeMaximumRelativeErrorVersusReference = std::max(
+                    additionalLatitudeMaximumRelativeErrorVersusReference,
+                    std::abs(monthlyProbeMegajoules - referenceProbeMegajoules) / std::max(referenceProbeMegajoules, 1.0)
+                );
+                additionalLatitudeMaximumRelativeErrorVersusDaily = std::max(
+                    additionalLatitudeMaximumRelativeErrorVersusDaily,
+                    std::abs(monthlyProbeMegajoules - dailyProbeMegajoules) / std::max(dailyProbeMegajoules, 1.0)
+                );
+            }
+
             std::printf(
-                "[test-gpu] #79 P2 %s (cell %u): monthly=%.6f MJ/m^2 (%.6f K) | daily122=%.6f MJ/m^2 (%.6f K) | ref1s=%.6f MJ/m^2 | oppPole=%.6f/%.6f MJ/m^2 | 75degRelDiff=%.2e | drift=(%+.2e, %+.2e)\n",
+                "[test-gpu] #79 P2 %s (cell %u): monthly=%.6f MJ/m^2 (%.6f K) | daily122=%.6f MJ/m^2 (%.6f K) | ref1s=%.6f MJ/m^2 | oppPole=%.6f/%.6f MJ/m^2 | 75degRelDiff=%.2e | bandsRelRef=%.2e | drift=(%+.2e, %+.2e)\n",
                 equinoxCase.label,
                 primaryCell,
                 monthlyPrimaryMegajoules,
@@ -593,6 +635,7 @@ bool verifySolarAstronomyAndCoriolis79(const render::device::GraphicsDevice& gra
                 monthlySecondaryMegajoules,
                 reference60SecondSecondaryMegajoules,
                 polarInteriorMaximumRelativeDifference,
+                additionalLatitudeMaximumRelativeErrorVersusReference,
                 monthlyBudgetDrift,
                 dailyBudgetDrift
             );
@@ -601,18 +644,22 @@ bool verifySolarAstronomyAndCoriolis79(const render::device::GraphicsDevice& gra
                 primaryRelativeErrorVersusDaily > 5.0e-4 ||
                 secondaryRelativeErrorVersusSixtySecond > 5.0e-4 ||
                 polarInteriorMaximumRelativeDifference > 5.0e-3 ||
+                additionalLatitudeMaximumRelativeErrorVersusReference > 5.0e-4 ||
+                additionalLatitudeMaximumRelativeErrorVersusDaily > 5.0e-4 ||
                 std::abs(monthlyPrimaryTemperatureKelvin - dailyPrimaryTemperatureKelvin) > 0.01 ||
                 monthlyWorld.currentPlanetState.solidFraction[primaryCell] > 0.0 ||
                 std::abs(monthlyBudgetDrift) > 1.0e-10 ||
                 std::abs(dailyBudgetDrift) > 1.0e-10) {
                 std::fprintf(
                     stderr,
-                    "[test-gpu] FAILED (#79 P2 %s): relVs1s=%.3e relVsDaily=%.3e oppRel=%.3e 75degRel=%.3e dT=%.6f K drift=(%+.3e,%+.3e)\n",
+                    "[test-gpu] FAILED (#79 P2 %s): relVs1s=%.3e relVsDaily=%.3e oppRel=%.3e 75degRel=%.3e bandsRef=%.3e bandsDaily=%.3e dT=%.6f K drift=(%+.3e,%+.3e)\n",
                     equinoxCase.label,
                     primaryRelativeErrorVersusOneSecond,
                     primaryRelativeErrorVersusDaily,
                     secondaryRelativeErrorVersusSixtySecond,
                     polarInteriorMaximumRelativeDifference,
+                    additionalLatitudeMaximumRelativeErrorVersusReference,
+                    additionalLatitudeMaximumRelativeErrorVersusDaily,
                     std::abs(monthlyPrimaryTemperatureKelvin - dailyPrimaryTemperatureKelvin),
                     monthlyBudgetDrift,
                     dailyBudgetDrift
