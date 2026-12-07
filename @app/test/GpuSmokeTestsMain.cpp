@@ -1,10 +1,11 @@
-// Cohesive native GPU test runner and benchmark harness with --fast, --only <suite> filter, and per-suite timings (538 lines).
+// Cohesive native GPU test runner and benchmark harness with --fast, --only <suite> filter, and per-suite timings (545 lines).
 #include "FlatMapProjectionContractTests.hpp"
 #include "GpuContractTests.hpp"
 #include "LandingMaterializationRollbackTests.hpp"
 #include "ProductionPassPlanContractTests.hpp"
 #include "SurfaceBedrockEditTests.hpp"
 #include "SurfaceProbeSamplingTests.hpp"
+#include "SurfaceReadbackRetryTests.hpp"
 
 #include "camera/fn/CameraOperations.hpp"
 #include "device/service/GraphicsDevice.hpp"
@@ -71,6 +72,8 @@ int main(int argumentCount, char** argumentValues) {
             ok = application::test::verifyLandingMaterializationAcrossFrameRollback(graphicsDevice);
         } else if (std::strcmp(suiteName, "landing-replay-warp") == 0) {
             ok = application::test::verifyLandingReplayAcrossOrbitalWarp(graphicsDevice);
+        } else if (std::strcmp(suiteName, "landing-readback") == 0) {
+            ok = application::test::verifySurfaceReadbackRetry(graphicsDevice);
         } else if (std::strcmp(suiteName, "radiative") == 0) {
             ok = application::test::verifyRadiativeCoolingAndDeepTimeJump(graphicsDevice);
         } else if (std::strcmp(suiteName, "live-phase-optics") == 0) {
@@ -357,6 +360,9 @@ int main(int argumentCount, char** argumentValues) {
     const bool landingMaterializationVerified = runTimedSuite("landingMaterialization236", [&]() {
         return application::test::verifyLandingMaterializationAcrossFrameRollback(graphicsDevice);
     });
+    const bool surfaceReadbackVerified = runTimedSuite("landingReadback156", [&]() {
+        return application::test::verifySurfaceReadbackRetry(graphicsDevice);
+    });
     const bool radiativeCoolingVerified = runTimedSuite("radiativeSlice1And76", [&]() {
         return application::test::verifyRadiativeCoolingAndDeepTimeJump(graphicsDevice);
     });
@@ -465,6 +471,7 @@ int main(int argumentCount, char** argumentValues) {
         landingPlanetCurrentVerified &&
         landingWarpVerified &&
         landingMaterializationVerified &&
+        surfaceReadbackVerified &&
         radiativeCoolingVerified &&
         asyncReadbackVerified &&
         localGameClockVerified &&

@@ -87,6 +87,8 @@ Planetary readback captures the simulation clock, completed step count, and cont
 
 An asynchronous copy records those metadata when both buffers are copied. The record belongs to the command buffer and survives later simulation steps that make no copy. A successful submission assigns the generation and binds the last recorded copy to the fence. Cancellation discards the record and restores any deferred request held at the start of the frame.
 
+An unvisited landing or a walking shift that exposes a column in the outer surface domain waits for the submitted planetary snapshot before sampling its new terrain. If blocking readback fails, the request stays queued and the published surface keeps its existing anchor and epoch. While a live shift is queued, surface physics still uses the committed anchor and probe publication waits for the shift.
+
 The frame diagnostic report carries the live world clock and step count alongside the last published planetary snapshot. The HUD time badge follows the world clock. Planetary measurements display the timestamp and step count of the GPU snapshot they came from.
 
 Planetary volume, depth extrema, elevation and fluid-volume-weighted means use the stored physical depth. A dry cell contributes zero fluid volume. The reported continuum velocity and Courant speed estimate use the edge-flux kernel's numerical depth floor to regularize near-dry flow.

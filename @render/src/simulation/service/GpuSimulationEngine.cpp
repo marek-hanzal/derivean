@@ -1,12 +1,9 @@
-// Cohesive RAII facade coordinating GPU planet/surface steps, atomic reset uploads and rollback, split-clock canonical macro-step jumps and frame-budgeted orbital time-warp, 4-slot probe ring, D3-gated epoch-synced readbacks, and completion-gated fence retirement (1723 lines).
+// Cohesive RAII facade coordinating GPU planet/surface steps and live shifts, atomic reset uploads and rollback, split-clock canonical macro-step jumps and frame-budgeted orbital time-warp, 4-slot probe ring, and completion-gated fence retirement (1608 lines).
 #include "simulation/service/GpuSimulationEngine.hpp"
 
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
 #include "gpu/fn/BuildGpuInitialBuffers.hpp"
-#include "gpu/fn/BuildSurfaceCrustReliefParams.hpp"
 #include "gpu/fn/DecodeGpuSurfaceProbeReadback.hpp"
-#include "material/fn/MaterialCatalog.hpp"
-#include "material/fn/PhaseEquilibrium.hpp"
 #include "pipeline/fn/CompileProductionSimulationPlan.hpp"
 #include "planet/fn/InspectPlanetState.hpp"
 #include "player/fn/StepPlayerLocomotion.hpp"
@@ -17,6 +14,7 @@
 #include "simulation/fn/PlanetMantleDiffusionDispatch.hpp"
 #include "simulation/fn/SimulationExecutionPlanDispatch.hpp"
 #include "simulation/fn/SurfaceComputeDispatch.hpp"
+#include "simulation/fn/SurfaceLiveShift.hpp"
 #include "simulation/fn/SurfaceLocalModificationPersistence.hpp"
 #include "simulation/fn/SurfaceRadiativeCoolingDispatch.hpp"
 #include "simulation/fn/SurfaceRegionPersistence.hpp"
@@ -1273,120 +1271,7 @@ void dispatchFrameSimulation(
     } else if (!persistence.replayState.isActive &&
                (std::abs(worldState.pendingGpuShiftEastMeters) > 1.0e-6 ||
                 std::abs(worldState.pendingGpuShiftNorthMeters) > 1.0e-6)) {
-        const double shiftEast = worldState.pendingGpuShiftEastMeters;
-        const double shiftNorth = worldState.pendingGpuShiftNorthMeters;
-
-        // Only stall for a blocking planet sync when Domain 3 actually shifts a column (every 64 m)
-        // or after a macro time-warp, avoiding per-4 m GPU pipeline stalls during smooth walking/flight (#87).
-        const double domain3SpacingMeters = static_cast<double>(engine::gpu::gpuSurfaceDomainSpacingMeters[3]);
-        const bool willShiftDomain3 =
-            (std::abs(resources.domainShiftRemainderEastMeters[3] + shiftEast) >= 0.5 * domain3SpacingMeters) ||
-            (std::abs(resources.domainShiftRemainderNorthMeters[3] + shiftNorth) >= 0.5 * domain3SpacingMeters);
-        const bool hasUnsubmittedOnThisBuffer = (commandBuffer == resources.activeRecordingCommandBuffer);
-        const auto readablePlanetClock = hasUnsubmittedOnThisBuffer
-            ? derivean::simulation::time::resolveSynchronizedSimulationClock(
-                  resources.preRecordPlanetClock, resources.preRecordPlanetElapsedSeconds
-              )
-            : derivean::simulation::time::resolveSynchronizedSimulationClock(
-                  resources.gpuPlanetCommittedClock, resources.gpuPlanetCommittedElapsedSeconds
-              );
-        const auto synchronizedPlanetClock = derivean::simulation::time::resolveSynchronizedSimulationClock(
-            worldState.lastSynchronizedPlanetClock, worldState.lastSyncedPlanetTimeSeconds
-        );
-        const std::uint64_t readablePlanetSteps = hasUnsubmittedOnThisBuffer
-            ? resources.preRecordPlanetStepCount
-            : resources.gpuPlanetCommittedStepCount;
-        const bool planetSyncStale =
-            std::abs(derivean::simulation::time::computeSimulationClockDifferenceSeconds(
-                readablePlanetClock, synchronizedPlanetClock
-            )) > 1.0e-9 ||
-            worldState.currentPlanetState.completedStepCount != readablePlanetSteps;
-        if (willShiftDomain3 && planetSyncStale) {
-            simulation::syncCurrentPlanetStateBlocking(resources, worldState, commandBuffer);
-        }
-
-        const std::uint64_t shiftSnapshotEpoch = resolveCurrentPlanetSnapshotEpoch(persistence, worldState);
-        const auto anchorSample = derivean::simulation::planet::samplePlanetContinuousAtDirection(
-            worldState.planetGrid, worldState.planetConfiguration, worldState.currentPlanetState,
-            worldState.surfaceAnchor.anchorDirection
-        );
-        const engine::gpu::SurfacePlanetSpatialPatch shiftSpatialPatch =
-            engine::gpu::sampleSurfacePlanetSpatialPatchAndCaptureVertices(
-                worldState.planetGrid, worldState.planetConfiguration, worldState.currentPlanetState,
-                worldState.surfaceAnchor, shiftSnapshotEpoch, persistence.recordedPlanetCellSnapshots
-            );
-        const glm::vec4 fallbackState{
-            0.0f,
-            static_cast<float>(anchorSample.specificEnthalpyEquivalentKelvin),
-            static_cast<float>(derivean::simulation::material::computeGpuMaterialTableIndex(
-                derivean::simulation::material::resolveThermodynamicMaterialIdentifier(
-                    worldState.currentPlanetState.primaryFluidMaterial
-                )
-            )),
-            static_cast<float>(anchorSample.bedrockElevationMeters),
-        };
-        const SurfaceAnchorInteriorColumn hostInteriorColumn =
-            sampleAuthoritativeHostInteriorColumn(worldState, worldState.surfaceAnchor);
-        if (!preparePersistentModifiedSitesForAnchor(resources, persistence, worldState, worldState.surfaceAnchor)) {
-            std::fprintf(
-                stderr,
-                "[render] Failed to evolve overlapping persistent modified site before live surface shift.\n"
-            );
-        }
-        const engine::gpu::GpuCrustReliefParams shiftCrustRelief =
-            engine::gpu::buildSurfaceCrustReliefParams(worldState.planetConfiguration, worldState.surfaceAnchor);
-        const double fallbackFloorTemperatureKelvin =
-            worldState.planetConfiguration.enableRadiativeCoolingToSpace
-                ? std::min(
-                      worldState.planetConfiguration.minimumTemperatureKelvin,
-                      worldState.planetConfiguration.spaceBackgroundTemperatureKelvin
-                  )
-                : worldState.planetConfiguration.minimumTemperatureKelvin;
-        if (dispatchSurfaceShift(
-                commandBuffer,
-                resources,
-                shiftEast,
-                shiftNorth,
-                fallbackState,
-                anchorSample.specificEnthalpyEquivalentKelvin,
-                anchorSample.fluidDepthMeters,
-                &shiftSpatialPatch,
-                &shiftCrustRelief,
-                &hostInteriorColumn,
-                fallbackFloorTemperatureKelvin
-            )) {
-            if (!compositePersistentModifiedSitesOnCommandBuffer(
-                    commandBuffer, resources, persistence, worldState, worldState.surfaceAnchor, false
-                )) {
-                std::fprintf(
-                    stderr,
-                    "[render] Persistent modified site composite failed after live surface shift; site remains pending.\n"
-                );
-            }
-            worldState.pendingGpuShiftEastMeters = 0.0;
-            worldState.pendingGpuShiftNorthMeters = 0.0;
-            recordActiveRegionShift(
-                persistence,
-                worldState.surfaceAnchor,
-                shiftEast,
-                shiftNorth,
-                fallbackState,
-                anchorSample.specificEnthalpyEquivalentKelvin,
-                anchorSample.fluidDepthMeters,
-                hostInteriorColumn,
-                true,
-                shiftSnapshotEpoch,
-                worldState.currentPlanetState.primaryFluidMaterial,
-                shiftSpatialPatch.hasSpatialSamples,
-                resources.domainShiftRemainderEastMeters,
-                resources.domainShiftRemainderNorthMeters
-            );
-        } else {
-            std::fprintf(
-                stderr,
-                "[render] Live GPU surface shift or interior column upload failed; preserving pending shift for retry.\n"
-            );
-        }
+        recordPendingLiveSurfaceShift(commandBuffer, resources, persistence, worldState);
     }
 
     // When a live GPU surface shift fails and remains pending, active GPU surface cells still belong to

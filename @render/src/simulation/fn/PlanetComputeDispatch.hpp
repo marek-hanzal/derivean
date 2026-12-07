@@ -92,6 +92,13 @@ void beginPlanetWriteOnCommandBuffer(
     SDL_GPUCommandBuffer* commandBuffer
 ) noexcept;
 
+// Tests the host snapshot against the same submitted GPU state that blocking readback would copy.
+bool hasCurrentPlanetSnapshot(
+    const GpuSimulationResources& resources,
+    const engine::world::SimulationWorldState& worldState,
+    SDL_GPUCommandBuffer* unsubmittedCommandBuffer = nullptr
+) noexcept;
+
 // Blocking GPU -> CPU download of the submitted global SCVT planet state into worldState.
 // While `unsubmittedCommandBuffer` holds planet writes, use the protected pre-record slot and epoch (#87).
 bool syncCurrentPlanetStateBlocking(
