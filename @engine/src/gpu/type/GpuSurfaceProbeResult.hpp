@@ -80,6 +80,8 @@ struct GpuSurfaceProbeResult {
 
     // --- CPU-side dispatch metadata (never overwritten by GPU memcpy; binds crosshair hits to their exact ray & anchor) ---
     bool hasRayMetadata = false;
+    // True for real GPU crosshair probes and synthetic CPU probes; false for origin-foot-only vertical nadir GPU probes (#112 P2).
+    bool hasCrosshairRaySample = true;
     std::uint64_t probeAnchorGeneration = 0ULL;
     float probeRayOriginX = 0.0f;
     float probeRayOriginY = 0.0f;

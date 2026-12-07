@@ -78,8 +78,8 @@ bool dispatchSurfaceShift(
 ) noexcept;
 
 // Dispatches the authoritative GPU SurfaceProbe.comp shader at the player/origin footprint,
-// reads back the exact 8,304-byte GpuSurfaceProbeResult (nearest D0 voxel + capsule max + 32x32
-// fine/coarse collision patches), and publishes it together with the grounded camera elevation (#112).
+// reads back the exact GPU foot elevation and 32x32 fine/coarse collision patches (without publishing
+// the vertical nadir ray as a crosshair hit), and publishes them together with grounded camera elevation (#112).
 bool publishAuthoritativeGpuOriginFootProbe(
     GpuSimulationResources& resources,
     engine::world::SimulationWorldState& worldState,

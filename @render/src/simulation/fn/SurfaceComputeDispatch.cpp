@@ -845,7 +845,25 @@ bool publishAuthoritativeGpuOriginFootProbe(
     std::memcpy(&probeResult, mappedProbe, engine::gpu::kGpuSurfaceProbeGpuByteSize);
     SDL_UnmapGPUTransferBuffer(resources.gpuDevice, resources.probeDownloadBuffers[probeSlot]);
 
+    // Origin-foot probes trace a vertical nadir ray strictly for foot elevation and 32x32 collision patches;
+    // clear crosshair hit fields so neither HUD nor Shift+Click teleport treats the nadir ray as a crosshair sample (#112 P2).
+    probeResult.hitFoundFlag = 0.0f;
+    probeResult.hitEastMeters = 0.0f;
+    probeResult.hitNorthMeters = 0.0f;
+    probeResult.hitSurfaceHeightMeters = 0.0f;
+    probeResult.fluidDepthMeters = 0.0f;
+    probeResult.temperatureKelvin = 0.0f;
+    probeResult.velocityEastMetersPerSecond = 0.0f;
+    probeResult.velocityNorthMetersPerSecond = 0.0f;
+    probeResult.depthRateMetersPerSecond = 0.0f;
+    probeResult.temperatureRateKelvinPerSecond = 0.0f;
+    probeResult.hitDomainIndex = 0.0f;
+    probeResult.bedrockElevationMeters = 0.0f;
+    probeResult.gpuMaterialIndex = 0.0f;
+    probeResult.solidFraction = 0.0f;
+    probeResult.poreMoistureFraction = 0.0f;
     probeResult.hasRayMetadata = false;
+    probeResult.hasCrosshairRaySample = false;
     probeResult.probeAnchorGeneration = worldState.surfaceAnchorGeneration;
     probeResult.domain3RemainderEastMeters = static_cast<float>(resources.domainShiftRemainderEastMeters[3U]);
     probeResult.domain3RemainderNorthMeters = static_cast<float>(resources.domainShiftRemainderNorthMeters[3U]);

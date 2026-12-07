@@ -572,6 +572,15 @@ void stepPlayerLocomotion(
     if (worldState.activeViewMode != camera::ViewMode::SurfaceVoxels) {
         return;
     }
+    const bool awaitingSurfaceResetProbe =
+        worldState.requiresGpuSurfaceReset &&
+        worldState.latestSurfaceProbeResult.probeAnchorGeneration != 0ULL &&
+        worldState.latestSurfaceProbeResult.probeAnchorGeneration != worldState.surfaceAnchorGeneration;
+    if (awaitingSurfaceResetProbe) {
+        worldState.playerLocomotion.verticalVelocityMetersPerSecond = 0.0f;
+        worldState.playerLocomotion.isGrounded = false;
+        return;
+    }
 
     const float dt = static_cast<float>(std::clamp(frameDeltaSeconds, 0.0005, 0.05));
     auto& cam = worldState.cameraState;
@@ -987,6 +996,9 @@ bool doesProbeMatchTeleportRay(
     const glm::vec3& expectedDir,
     std::uint64_t expectedAnchorGen
 ) noexcept {
+    if (!probe.hasCrosshairRaySample) {
+        return false; // Origin-foot-only vertical nadir GPU probe never matches a crosshair teleport ray (#112 P2).
+    }
     if (!probe.hasRayMetadata) {
         return true; // Synthetic CPU probe without GPU dispatch metadata.
     }
@@ -1005,7 +1017,8 @@ bool executeCrosshairTeleportFromProbe(world::SimulationWorldState& worldState) 
     const double probeOriginHeightMeters = probe.hasRayMetadata
         ? static_cast<double>(probe.probeRayOriginY)
         : currentCameraHeightMeters;
-    if (!gpu::isLocalSurfaceDomainsVisibleAtCameraHeight(currentCameraHeightMeters) ||
+    if (!probe.hasCrosshairRaySample ||
+        !gpu::isLocalSurfaceDomainsVisibleAtCameraHeight(currentCameraHeightMeters) ||
         !gpu::isLocalSurfaceDomainsVisibleAtCameraHeight(probeOriginHeightMeters) ||
         probe.hitFoundFlag < 0.5f) {
         return false;

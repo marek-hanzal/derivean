@@ -1,4 +1,4 @@
-// Cohesive RAII facade coordinating GPU planet/surface steps, canonical macro-step jumps, orbital time-warp, 4-slot probe ring, and D3-gated epoch-synced readbacks (838 lines).
+// Cohesive RAII facade coordinating GPU planet/surface steps, canonical macro-step jumps, orbital time-warp, 4-slot probe ring, and D3-gated epoch-synced readbacks (878 lines).
 #include "simulation/service/GpuSimulationEngine.hpp"
 
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
@@ -23,6 +23,19 @@
 namespace derivean::render::simulation {
 
 namespace {
+
+void applyAuthoritativeSurfaceResetGrounding(
+    GpuSimulationResources& resources,
+    engine::world::SimulationWorldState& worldState
+) noexcept {
+    worldState.cameraState.surfacePositionMeters.y =
+        worldState.latestSurfaceProbeResult.playerFootSurfaceHeightMeters +
+        worldState.cameraState.eyeHeightAboveSurfaceMeters;
+    worldState.playerLocomotion.verticalVelocityMetersPerSecond = 0.0f;
+    worldState.playerLocomotion.isGrounded = true;
+    resources.surfaceResetDomainsInitializedAnchorGeneration = 0ULL;
+    worldState.requiresGpuSurfaceReset = false;
+}
 
 // Commits any pending GPU planet/surface resets onto `commandBuffer` before recording jumps, orbital warp,
 // or live steps so same-frame Reset + Jump input preserves exact causal ordering (#91).
@@ -78,42 +91,50 @@ void applyPendingGpuResetsOnCommandBuffer(
     }
 
     if (worldState.requiresGpuSurfaceReset) {
-        const auto resetAnchorSample = derivean::simulation::planet::samplePlanetContinuousAtDirection(
-            worldState.planetGrid, worldState.planetConfiguration, worldState.currentPlanetState,
-            worldState.surfaceAnchor.anchorDirection
-        );
-        const engine::gpu::SurfacePlanetSpatialPatch resetSpatialPatch = engine::gpu::sampleSurfacePlanetSpatialPatch(
-            worldState.planetGrid, worldState.planetConfiguration, worldState.currentPlanetState,
-            worldState.surfaceAnchor
-        );
-        const SurfaceAnchorInteriorColumn resetSurfaceInteriorColumn =
-            sampleAuthoritativeHostInteriorColumn(worldState, worldState.surfaceAnchor);
-        if (!initializeSurfaceDomainsAndResetLedgerOnGpu(
-                resources,
-                worldState.planetConfiguration,
-                resetAnchorSample.specificEnthalpyEquivalentKelvin,
-                worldState.currentPlanetState.primaryFluidMaterial,
-                worldState.surfaceAnchor,
-                worldState.elapsedSimulationSeconds,
-                resetAnchorSample.fluidDepthMeters,
-                resetSpatialPatch.hasSpatialSamples ? &resetSpatialPatch : nullptr,
-                resetSurfaceInteriorColumn,
-                true
-            )) {
+        const bool domainsAlreadyInitializedForGeneration =
+            (resources.surfaceResetDomainsInitializedAnchorGeneration == worldState.surfaceAnchorGeneration);
+        if (!domainsAlreadyInitializedForGeneration) {
+            const auto resetAnchorSample = derivean::simulation::planet::samplePlanetContinuousAtDirection(
+                worldState.planetGrid, worldState.planetConfiguration, worldState.currentPlanetState,
+                worldState.surfaceAnchor.anchorDirection
+            );
+            const engine::gpu::SurfacePlanetSpatialPatch resetSpatialPatch = engine::gpu::sampleSurfacePlanetSpatialPatch(
+                worldState.planetGrid, worldState.planetConfiguration, worldState.currentPlanetState,
+                worldState.surfaceAnchor
+            );
+            const SurfaceAnchorInteriorColumn resetSurfaceInteriorColumn =
+                sampleAuthoritativeHostInteriorColumn(worldState, worldState.surfaceAnchor);
+            if (!initializeSurfaceDomainsAndResetLedgerOnGpu(
+                    resources,
+                    worldState.planetConfiguration,
+                    resetAnchorSample.specificEnthalpyEquivalentKelvin,
+                    worldState.currentPlanetState.primaryFluidMaterial,
+                    worldState.surfaceAnchor,
+                    worldState.elapsedSimulationSeconds,
+                    resetAnchorSample.fluidDepthMeters,
+                    resetSpatialPatch.hasSpatialSamples ? &resetSpatialPatch : nullptr,
+                    resetSurfaceInteriorColumn,
+                    true
+                )) {
+                worldState.playerLocomotion.verticalVelocityMetersPerSecond = 0.0f;
+                worldState.playerLocomotion.isGrounded = false;
+                return;
+            }
+            resources.domainShiftRemainderEastMeters.fill(0.0);
+            resources.domainShiftRemainderNorthMeters.fill(0.0);
+            worldState.pendingGpuShiftEastMeters = 0.0;
+            worldState.pendingGpuShiftNorthMeters = 0.0;
+            resetSurfaceRegionPersistence(persistence, worldState, false);
+            resources.surfaceResetDomainsInitializedAnchorGeneration = worldState.surfaceAnchorGeneration;
+        }
+        // Defer publishing reset grounding and height until an authoritative GPU readback succeeds for the
+        // new anchor generation (#112 P2).
+        if (!publishAuthoritativeGpuOriginFootProbe(resources, worldState, false)) {
+            worldState.playerLocomotion.verticalVelocityMetersPerSecond = 0.0f;
+            worldState.playerLocomotion.isGrounded = false;
             return;
         }
-        resources.domainShiftRemainderEastMeters.fill(0.0);
-        resources.domainShiftRemainderNorthMeters.fill(0.0);
-        worldState.pendingGpuShiftEastMeters = 0.0;
-        worldState.pendingGpuShiftNorthMeters = 0.0;
-        publishAuthoritativeGpuOriginFootProbe(resources, worldState, false);
-        worldState.cameraState.surfacePositionMeters.y =
-            worldState.latestSurfaceProbeResult.playerFootSurfaceHeightMeters +
-            worldState.cameraState.eyeHeightAboveSurfaceMeters;
-        worldState.playerLocomotion.verticalVelocityMetersPerSecond = 0.0f;
-        worldState.playerLocomotion.isGrounded = true;
-        resetSurfaceRegionPersistence(persistence, worldState, false);
-        worldState.requiresGpuSurfaceReset = false;
+        applyAuthoritativeSurfaceResetGrounding(resources, worldState);
     }
 }
 
@@ -221,7 +242,10 @@ void dispatchRadiativeTimeJumpOnResources(
         persistence.committedSimulationEvents.push_back(CommittedSimulationEvent{stepStartSeconds, stepSeconds, true});
 
         dispatchPlanetRadiativeCoolingPass(commandBuffer, resources, worldState, stepStartSeconds, stepSeconds);
-        if (!persistence.replayState.isActive) {
+        const bool hasUninitializedSurfaceReset =
+            worldState.requiresGpuSurfaceReset &&
+            resources.surfaceResetDomainsInitializedAnchorGeneration != worldState.surfaceAnchorGeneration;
+        if (!persistence.replayState.isActive && !hasUninitializedSurfaceReset) {
             dispatchSurfaceRadiativeCoolingPass(
                 commandBuffer,
                 resources,
@@ -287,13 +311,15 @@ bool harvestCompletedProbeSlots(
     }
 
     bool published = false;
-    if (bestReadySlot < GpuSimulationResources::kProbeRingSlotCount) {
+    if (bestReadySlot < GpuSimulationResources::kProbeRingSlotCount &&
+        resources.probeDownloadBuffers[bestReadySlot] != nullptr) {
         if (void* mappedProbe = SDL_MapGPUTransferBuffer(
                 resources.gpuDevice, resources.probeDownloadBuffers[bestReadySlot], false)) {
             std::memcpy(&resources.latestProbeResult, mappedProbe, engine::gpu::kGpuSurfaceProbeGpuByteSize);
             SDL_UnmapGPUTransferBuffer(resources.gpuDevice, resources.probeDownloadBuffers[bestReadySlot]);
             const auto& meta = resources.probeSlotMeta[bestReadySlot];
             resources.latestProbeResult.hasRayMetadata = true;
+            resources.latestProbeResult.hasCrosshairRaySample = true;
             resources.latestProbeResult.probeAnchorGeneration = meta.anchorGeneration;
             resources.latestProbeResult.probeRayOriginX = meta.rayOriginMeters.x;
             resources.latestProbeResult.probeRayOriginY = meta.rayOriginMeters.y;
@@ -305,6 +331,10 @@ bool harvestCompletedProbeSlots(
             resources.latestProbeResult.domain3RemainderNorthMeters = meta.domain3RemainderNorthMeters;
             resources.publishedProbeSequence = maxRetiredSequence;
             worldState.latestSurfaceProbeResult = resources.latestProbeResult;
+            if (worldState.requiresGpuSurfaceReset &&
+                resources.surfaceResetDomainsInitializedAnchorGeneration == worldState.surfaceAnchorGeneration) {
+                applyAuthoritativeSurfaceResetGrounding(resources, worldState);
+            }
             published = true;
         }
     } else if (maxRetiredSequence > resources.publishedProbeSequence) {
@@ -347,6 +377,7 @@ bool GpuSimulationEngine::initialize(
     }
     worldState.requiresGpuPlanetReset = false;
     worldState.requiresGpuSurfaceReset = false;
+    resources_.surfaceResetDomainsInitializedAnchorGeneration = 0ULL;
     resources_.activeRecordingCommandBuffer = nullptr;
     resources_.preRecordPlanetElapsedSeconds = worldState.elapsedSimulationSeconds;
     resources_.preRecordPlanetStepCount = worldState.completedSimulationSteps;
@@ -615,11 +646,15 @@ void dispatchFrameSimulation(
         forcePlanetDiagnosticsReadback = true;
     }
 
+    const bool hasUninitializedSurfaceReset =
+        worldState.requiresGpuSurfaceReset &&
+        resources.surfaceResetDomainsInitializedAnchorGeneration != worldState.surfaceAnchorGeneration;
+
     if (stepDeltaSeconds > 0.0) {
         const double stepStartSeconds = std::max(0.0, worldState.elapsedSimulationSeconds - stepDeltaSeconds);
         persistence.committedSimulationEvents.push_back(CommittedSimulationEvent{stepStartSeconds, stepDeltaSeconds, false});
         dispatchPlanetContinuumStep(commandBuffer, resources, worldState, stepStartSeconds, stepDeltaSeconds);
-        if (!persistence.replayState.isActive) {
+        if (!persistence.replayState.isActive && !hasUninitializedSurfaceReset) {
             dispatchSurfacePhysicsSubsteps(
                 commandBuffer, resources, worldState, committedSurfaceAnchor, stepStartSeconds, stepDeltaSeconds
             );
@@ -645,8 +680,13 @@ void dispatchFrameSimulation(
         );
     }
 
-    const bool shouldDispatchProbe = !persistence.replayState.isActive && !hasUnsyncedLiveSurfaceShift;
-    std::uint32_t probeSlot = resources.nextProbeBufferIndex;
+    const std::uint32_t probeSlot = resources.nextProbeBufferIndex;
+    const bool shouldDispatchProbe =
+        !persistence.replayState.isActive &&
+        !hasUnsyncedLiveSurfaceShift &&
+        !hasUninitializedSurfaceReset &&
+        resources.probeOutputBuffer != nullptr &&
+        resources.probeDownloadBuffers[probeSlot] != nullptr;
     if (shouldDispatchProbe) {
         dispatchSurfaceRaymarchProbe(commandBuffer, resources, worldState, cameraRayOriginMeters, cameraRayDirectionUnit);
 

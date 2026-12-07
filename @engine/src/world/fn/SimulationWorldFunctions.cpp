@@ -1,4 +1,4 @@
-// Cohesive world lifecycle, landing transitions, deterministic 1/60 s micro-step accumulator, orbital time-warp queue, relief envelope, and derived horizon crosshair fallback (776 lines).
+// Cohesive world lifecycle, landing transitions, deterministic 1/60 s micro-step accumulator, orbital time-warp queue, relief envelope, and derived horizon crosshair fallback (780 lines).
 #include "world/fn/SimulationWorldFunctions.hpp"
 
 #include "camera/fn/CameraOperations.hpp"
@@ -97,6 +97,9 @@ void resetSimulationWorld(SimulationWorldState& worldState) {
     worldState.pendingSurfaceTransition = SurfaceLandingTransition{};
     worldState.surfaceAnchorGeneration += 1ULL;
     worldState.pendingCrosshairTeleport = false;
+    worldState.playerLocomotion.verticalVelocityMetersPerSecond = 0.0f;
+    worldState.playerLocomotion.isGrounded = false;
+    worldState.playerLocomotion.isIntentionallySubmerged = false;
     worldState.requiresGpuPlanetReset = true;
     worldState.requiresGpuSurfaceReset = true;
 }
@@ -451,7 +454,12 @@ FrameDiagnosticReport buildFrameDiagnosticReport(
     if (worldState.activeViewMode == camera::ViewMode::SurfaceVoxels) {
         const double cameraHeightMeters = static_cast<double>(worldState.cameraState.surfacePositionMeters.y);
         const bool localDomainsVisible = gpu::isLocalSurfaceDomainsVisibleAtCameraHeight(cameraHeightMeters);
-        if (localDomainsVisible && probeResult.hitFoundFlag > 0.5f) {
+        const bool hasValidCurrentGenerationCrosshairSample =
+            probeResult.hasCrosshairRaySample &&
+            (!worldState.requiresGpuSurfaceReset ||
+             !probeResult.hasRayMetadata ||
+             probeResult.probeAnchorGeneration == worldState.surfaceAnchorGeneration);
+        if (localDomainsVisible && hasValidCurrentGenerationCrosshairSample && probeResult.hitFoundFlag > 0.5f) {
             const double surfaceHeightMeters = static_cast<double>(probeResult.hitSurfaceHeightMeters);
             const std::int64_t totalSixteenths =
                 static_cast<std::int64_t>(std::floor(surfaceHeightMeters / voxel::surfaceLayerStepMeters));
@@ -502,7 +510,7 @@ FrameDiagnosticReport buildFrameDiagnosticReport(
                     worldState.planetConfiguration.spaceBackgroundTemperatureKelvin
                 );
             report.inspectedVoxelColumn = sample;
-        } else {
+        } else if (!localDomainsVisible || hasValidCurrentGenerationCrosshairSample) {
             // Physically displaced 1:1 planet horizon fallback strictly beyond Domain 3 (+-16.3 km, #107).
             // Never accepts a reference-sphere exit root when standing inside a depression or aiming into sky.
             const camera::CameraRay crosshairRay = camera::computeCameraRayFromNormalizedScreen(

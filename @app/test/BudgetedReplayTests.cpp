@@ -1,11 +1,13 @@
-// Cohesive GPU contract test suite for #74/#111/#112 frame-budgeted replay, transactional Path A-D & live-shift rollback, and authoritative GPU origin foot height parity (1717 lines).
+// Cohesive GPU contract test suite for #74/#111/#112 frame-budgeted replay, transactional Path A-D & live-shift rollback, authoritative GPU origin foot height parity, crosshair separation, and deferred reset grounding (2141 lines).
 #include "GpuContractTestHelpers.hpp"
 #include "GpuContractTests.hpp"
 
+#include "camera/fn/CameraOperations.hpp"
 #include "gpu/fn/BuildGpuInitialBuffers.hpp"
 #include "math/fn/Vector3DoubleOperations.hpp"
 #include "planet/fn/InitializePlanetState.hpp"
 #include "planet/fn/InspectPlanetState.hpp"
+#include "player/fn/StepPlayerLocomotion.hpp"
 #include "simulation/fn/GpuResourceFactory.hpp"
 #include "simulation/fn/GpuTransferOperations.hpp"
 #include "simulation/fn/SurfaceComputeDispatch.hpp"
@@ -1693,6 +1695,428 @@ bool verifyBudgetedReplayFrameTime74(const render::device::GraphicsDevice& graph
             return false;
         }
         stepEngine.shutdown();
+
+        // D3 (#112 P2 Finding 2): Immediately after hot-cache landing on the 4.0 m D0 step (before any
+        // crosshair GPU readback), the vertical nadir origin-foot probe must publish foot/collision height
+        // separately from crosshair hits:
+        //   (a) HUD inspection looking at the sky (and on frame 0 before crosshair readback) reports NO hit.
+        //   (b) Shift+Click before the first crosshair readback does NOT consume/reject the 0 m nadir hit;
+        //       instead it queues pendingCrosshairTeleport and teleports accurately once the real GPU ray lands.
+        {
+            engine::world::SimulationWorldState crosshairWorld = engine::world::createInitialSimulationWorld(42ULL);
+            crosshairWorld.planetConfiguration.initialMeanTemperatureKelvin = 1000.0;
+            crosshairWorld.planetConfiguration.initialTemperatureAnomalyKelvin = 0.0;
+            crosshairWorld.initialPlanetState = derivean::simulation::planet::initializePlanetState(
+                crosshairWorld.planetGrid, crosshairWorld.planetConfiguration
+            );
+            crosshairWorld.currentPlanetState = crosshairWorld.initialPlanetState;
+            crosshairWorld.latestPlanetDiagnostics = derivean::simulation::planet::computePlanetDiagnostics(
+                crosshairWorld.planetGrid, crosshairWorld.planetConfiguration, crosshairWorld.initialPlanetState
+            );
+            crosshairWorld.isSimulationPaused = true;
+            engine::world::switchActiveViewMode(crosshairWorld, engine::camera::ViewMode::SurfaceVoxels);
+
+            render::simulation::GpuSimulationEngine crosshairEngine;
+            if (!crosshairEngine.initialize(graphicsDevice, crosshairWorld)) {
+                return false;
+            }
+
+            std::vector<engine::gpu::GpuSurfaceCellState> stepSurfaceCells;
+            if (!crosshairEngine.downloadActiveSurfaceStates(stepSurfaceCells)) {
+                crosshairEngine.shutdown();
+                return false;
+            }
+            const float domain0ReferenceDepthMeters = engine::gpu::gpuSurfaceDomainReferenceDepthMeters[0U];
+            const float planetReferenceDepthMeters =
+                static_cast<float>(crosshairWorld.planetConfiguration.referenceFluidDepthMeters);
+            for (std::uint32_t northCell = 0U; northCell < engine::gpu::gpuSurfaceDomainDimension; ++northCell) {
+                for (std::uint32_t eastCell = 0U; eastCell < engine::gpu::gpuSurfaceDomainDimension; ++eastCell) {
+                    auto& cell = stepSurfaceCells[flatSurfaceIndex(0U, eastCell, northCell)];
+                    cell.bedrockElevationMeters = (eastCell >= 256U) ? 4.0f : 0.0f;
+                    cell.fluidDepthMeters = domain0ReferenceDepthMeters;
+                    cell.thermalColumnDepthMeters = planetReferenceDepthMeters;
+                    cell.solidFraction = 1.0f;
+                }
+            }
+            if (!crosshairEngine.uploadSurfaceStatesBlocking(stepSurfaceCells)) {
+                crosshairEngine.shutdown();
+                return false;
+            }
+
+            const auto landingSiteDirection = crosshairWorld.surfaceAnchor.anchorDirection;
+            const auto antipodalDirection = derivean::simulation::math::scaleVector(landingSiteDirection, -1.0);
+            auto returnToStepSiteFromHotCache = [&]() -> bool {
+                engine::world::switchActiveViewMode(crosshairWorld, engine::camera::ViewMode::OrbitalGlobe);
+                engine::world::landAtPlanetDirection(crosshairWorld, antipodalDirection);
+                crosshairEngine.preparePendingSurfaceTransition(crosshairWorld);
+                engine::world::switchActiveViewMode(crosshairWorld, engine::camera::ViewMode::OrbitalGlobe);
+                engine::world::landAtPlanetDirection(crosshairWorld, landingSiteDirection);
+                crosshairEngine.preparePendingSurfaceTransition(crosshairWorld);
+                return crosshairWorld.activeViewMode == engine::camera::ViewMode::SurfaceVoxels;
+            };
+
+            if (!returnToStepSiteFromHotCache()) {
+                crosshairEngine.shutdown();
+                return false;
+            }
+
+            // Frame 0 right after landing (before any crosshair GPU readback):
+            // Collision foot height must be authoritative 4.0 m, while crosshair sample is explicitly absent.
+            const auto arrivalProbe = crosshairEngine.latestProbeResult();
+            if (std::abs(arrivalProbe.playerFootSurfaceHeightMeters - 4.0f) > 1.0e-4f ||
+                arrivalProbe.patchValidFlag < 0.5f ||
+                arrivalProbe.hasCrosshairRaySample ||
+                arrivalProbe.hasRayMetadata ||
+                arrivalProbe.hitFoundFlag >= 0.5f) {
+                std::fprintf(
+                    stderr,
+                    "[test-gpu] FAILED (#112 P2 arrival probe separation): foot=%.4f patchValid=%.1f hasCrosshair=%d hasRay=%d hit=%.1f\n",
+                    arrivalProbe.playerFootSurfaceHeightMeters,
+                    arrivalProbe.patchValidFlag,
+                    arrivalProbe.hasCrosshairRaySample ? 1 : 0,
+                    arrivalProbe.hasRayMetadata ? 1 : 0,
+                    arrivalProbe.hitFoundFlag
+                );
+                crosshairEngine.shutdown();
+                return false;
+            }
+
+            // Check HUD when looking into the sky BEFORE any crosshair GPU readback: must report NO hit!
+            crosshairWorld.cameraState.surfacePitchRadians = 0.5f;
+            const auto skyReportBeforeCrosshairProbe = engine::world::buildFrameDiagnosticReport(
+                crosshairWorld, crosshairEngine.latestProbeResult(), 16.0f / 10.0f, 0.5f, 0.5f, 60.0
+            );
+            // Dispatch and harvest the real sky crosshair GPU probe and confirm HUD still reports NO hit.
+            {
+                const auto skyRay = engine::player::resolveSurfaceProbeRayForFrame(crosshairWorld, 16.0f / 10.0f);
+                SDL_GPUCommandBuffer* skyCommandBuffer = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
+                crosshairEngine.dispatchFrameSimulation(
+                    skyCommandBuffer, crosshairWorld, 0.0, skyRay.origin, skyRay.directionUnit, false
+                );
+                SDL_GPUFence* skyFence = SDL_SubmitGPUCommandBufferAndAcquireFence(skyCommandBuffer);
+                crosshairEngine.trackSubmittedFence(skyFence, false);
+                crosshairEngine.pollCompletedReadbacks(crosshairWorld, true);
+            }
+            const auto skyReportAfterCrosshairProbe = engine::world::buildFrameDiagnosticReport(
+                crosshairWorld, crosshairEngine.latestProbeResult(), 16.0f / 10.0f, 0.5f, 0.5f, 60.0
+            );
+            if (skyReportBeforeCrosshairProbe.inspectedVoxelColumn.hasValidHit ||
+                skyReportAfterCrosshairProbe.inspectedVoxelColumn.hasValidHit ||
+                !crosshairEngine.latestProbeResult().hasCrosshairRaySample ||
+                crosshairEngine.latestProbeResult().hitFoundFlag >= 0.5f) {
+                std::fprintf(
+                    stderr,
+                    "[test-gpu] FAILED (#112 P2 sky HUD after landing): beforeHit=%d afterHit=%d probeCrosshair=%d probeHit=%.1f\n",
+                    skyReportBeforeCrosshairProbe.inspectedVoxelColumn.hasValidHit ? 1 : 0,
+                    skyReportAfterCrosshairProbe.inspectedVoxelColumn.hasValidHit ? 1 : 0,
+                    crosshairEngine.latestProbeResult().hasCrosshairRaySample ? 1 : 0,
+                    crosshairEngine.latestProbeResult().hitFoundFlag
+                );
+                crosshairEngine.shutdown();
+                return false;
+            }
+
+            // Return fresh from hot cache at default landing pitch (-0.14 rad aiming North across the 4 m step).
+            if (!returnToStepSiteFromHotCache()) {
+                crosshairEngine.shutdown();
+                return false;
+            }
+            const auto frameZeroReport = engine::world::buildFrameDiagnosticReport(
+                crosshairWorld, crosshairEngine.latestProbeResult(), 16.0f / 10.0f, 0.5f, 0.5f, 60.0
+            );
+            const auto anchorBeforeTeleport = crosshairWorld.surfaceAnchor;
+            const bool immediateTeleportExecuted = engine::player::teleportPlayerToCrosshairTarget(crosshairWorld);
+            if (frameZeroReport.inspectedVoxelColumn.hasValidHit ||
+                immediateTeleportExecuted ||
+                !crosshairWorld.pendingCrosshairTeleport) {
+                std::fprintf(
+                    stderr,
+                    "[test-gpu] FAILED (#112 P2 pre-readback click): frameZeroHit=%d immediate=%d queued=%d\n",
+                    frameZeroReport.inspectedVoxelColumn.hasValidHit ? 1 : 0,
+                    immediateTeleportExecuted ? 1 : 0,
+                    crosshairWorld.pendingCrosshairTeleport ? 1 : 0
+                );
+                crosshairEngine.shutdown();
+                return false;
+            }
+
+            // Dispatch and poll the real crosshair GPU probe for the queued Shift+Click ray; teleport must complete!
+            {
+                const auto clickRay = engine::player::resolveSurfaceProbeRayForFrame(crosshairWorld, 16.0f / 10.0f);
+                SDL_GPUCommandBuffer* clickCommandBuffer = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
+                crosshairEngine.dispatchFrameSimulation(
+                    clickCommandBuffer, crosshairWorld, 0.0, clickRay.origin, clickRay.directionUnit, false
+                );
+                SDL_GPUFence* clickFence = SDL_SubmitGPUCommandBufferAndAcquireFence(clickCommandBuffer);
+                crosshairEngine.trackSubmittedFence(clickFence, false);
+                crosshairEngine.pollCompletedReadbacks(crosshairWorld, true);
+            }
+            const auto crosshairProbeAfterReadback = crosshairEngine.latestProbeResult();
+            const double teleportArcMeters =
+                std::acos(std::clamp(
+                    derivean::simulation::math::computeDotProduct(
+                        anchorBeforeTeleport.anchorDirection,
+                        crosshairWorld.surfaceAnchor.anchorDirection
+                    ),
+                    -1.0,
+                    1.0
+                )) *
+                crosshairWorld.planetConfiguration.planetRadiusMeters;
+            const double totalNorthTravelMeters =
+                teleportArcMeters + static_cast<double>(-crosshairWorld.cameraState.surfacePositionMeters.z);
+            crosshairEngine.shutdown();
+            if (!crosshairProbeAfterReadback.hasCrosshairRaySample ||
+                !crosshairProbeAfterReadback.hasRayMetadata ||
+                crosshairProbeAfterReadback.hitFoundFlag < 0.5f ||
+                crosshairProbeAfterReadback.hitNorthMeters < 5.0f ||
+                crosshairWorld.pendingCrosshairTeleport ||
+                totalNorthTravelMeters < 5.0) {
+                std::fprintf(
+                    stderr,
+                    "[test-gpu] FAILED (#112 P2 queued teleport completion): hasCrosshair=%d hit=%.1f hitNorth=%.3f pending=%d travel=%.3f m\n",
+                    crosshairProbeAfterReadback.hasCrosshairRaySample ? 1 : 0,
+                    crosshairProbeAfterReadback.hitFoundFlag,
+                    crosshairProbeAfterReadback.hitNorthMeters,
+                    crosshairWorld.pendingCrosshairTeleport ? 1 : 0,
+                    totalNorthTravelMeters
+                );
+                return false;
+            }
+            std::printf(
+                "[test-gpu] #112 P2 Finding 2 (crosshair separation): skyFrame0=0 | clickQueued=1 -> gpuHitNorth=%.3f m -> teleport=%.3f m\n",
+                crosshairProbeAfterReadback.hitNorthMeters,
+                totalNorthTravelMeters
+            );
+        }
+
+        // D4 (#112 P2 Finding 1): Reset after hot-cache return to the 4.0 m D0 step where reset ground
+        // height differs intentionally by > 10 m (~ -11.360 m vs +4.000 m). When the immediate reset origin
+        // probe fails (temporarily missing readback slot), reset must stay pending and ungrounded without
+        // publishing stale generation-3 camera height; once restored, both retry and normal GPU readback
+        // must publish the exact generation-4 GPU height and grounded camera elevation.
+        {
+            auto createHotCachedStepResources = [&](engine::world::SimulationWorldState& targetWorld,
+                                                    render::simulation::GpuSimulationResources& targetResources,
+                                                    render::simulation::SurfaceRegionPersistenceState& targetPersistence) -> bool {
+                targetWorld = engine::world::createInitialSimulationWorld(42ULL);
+                targetWorld.planetConfiguration.initialMeanTemperatureKelvin = 1000.0;
+                targetWorld.planetConfiguration.initialTemperatureAnomalyKelvin = 0.0;
+                targetWorld.initialPlanetState = derivean::simulation::planet::initializePlanetState(
+                    targetWorld.planetGrid, targetWorld.planetConfiguration
+                );
+                targetWorld.currentPlanetState = targetWorld.initialPlanetState;
+                targetWorld.latestPlanetDiagnostics = derivean::simulation::planet::computePlanetDiagnostics(
+                    targetWorld.planetGrid, targetWorld.planetConfiguration, targetWorld.initialPlanetState
+                );
+                targetWorld.isSimulationPaused = true;
+                engine::world::switchActiveViewMode(targetWorld, engine::camera::ViewMode::SurfaceVoxels);
+
+                if (!render::simulation::initializeGpuSimulationResources(graphicsDevice, targetWorld, targetResources)) {
+                    return false;
+                }
+                targetWorld.requiresGpuPlanetReset = false;
+                targetWorld.requiresGpuSurfaceReset = false;
+                targetResources.surfaceResetDomainsInitializedAnchorGeneration = 0ULL;
+                targetResources.activeRecordingCommandBuffer = nullptr;
+                targetResources.preRecordPlanetElapsedSeconds = targetWorld.elapsedSimulationSeconds;
+                targetResources.preRecordPlanetStepCount = targetWorld.completedSimulationSteps;
+                targetResources.gpuPlanetCommittedElapsedSeconds = targetWorld.elapsedSimulationSeconds;
+                targetResources.gpuPlanetCommittedStepCount = targetWorld.completedSimulationSteps;
+                if (!render::simulation::publishAuthoritativeGpuOriginFootProbe(targetResources, targetWorld, false)) {
+                    render::simulation::releaseGpuSimulationResources(targetResources);
+                    return false;
+                }
+                render::simulation::resetSurfaceRegionPersistence(targetPersistence, targetWorld, true);
+
+                std::vector<engine::gpu::GpuSurfaceCellState> stepSurfaceCells;
+                if (!render::simulation::downloadActiveSurfaceStates(targetResources, stepSurfaceCells)) {
+                    render::simulation::releaseGpuSimulationResources(targetResources);
+                    return false;
+                }
+                const float domain0ReferenceDepthMeters = engine::gpu::gpuSurfaceDomainReferenceDepthMeters[0U];
+                const float planetReferenceDepthMeters =
+                    static_cast<float>(targetWorld.planetConfiguration.referenceFluidDepthMeters);
+                for (std::uint32_t northCell = 0U; northCell < engine::gpu::gpuSurfaceDomainDimension; ++northCell) {
+                    for (std::uint32_t eastCell = 0U; eastCell < engine::gpu::gpuSurfaceDomainDimension; ++eastCell) {
+                        auto& cell = stepSurfaceCells[flatSurfaceIndex(0U, eastCell, northCell)];
+                        cell.bedrockElevationMeters = (eastCell >= 256U) ? 4.0f : 0.0f;
+                        cell.fluidDepthMeters = domain0ReferenceDepthMeters;
+                        cell.thermalColumnDepthMeters = planetReferenceDepthMeters;
+                        cell.solidFraction = 1.0f;
+                    }
+                }
+                if (!render::simulation::uploadActiveSurfaceStatesBlocking(targetResources, stepSurfaceCells)) {
+                    render::simulation::releaseGpuSimulationResources(targetResources);
+                    return false;
+                }
+
+                const auto siteDirection = targetWorld.surfaceAnchor.anchorDirection;
+                const auto antipodalDirection = derivean::simulation::math::scaleVector(siteDirection, -1.0);
+                engine::world::switchActiveViewMode(targetWorld, engine::camera::ViewMode::OrbitalGlobe);
+                engine::world::landAtPlanetDirection(targetWorld, antipodalDirection);
+                render::simulation::preparePendingSurfaceTransition(targetResources, targetPersistence, targetWorld);
+                engine::world::switchActiveViewMode(targetWorld, engine::camera::ViewMode::OrbitalGlobe);
+                engine::world::landAtPlanetDirection(targetWorld, siteDirection);
+                render::simulation::preparePendingSurfaceTransition(targetResources, targetPersistence, targetWorld);
+                return targetWorld.activeViewMode == engine::camera::ViewMode::SurfaceVoxels &&
+                       targetWorld.surfaceAnchorGeneration == 3ULL &&
+                       std::abs(targetWorld.latestSurfaceProbeResult.playerFootSurfaceHeightMeters - 4.0f) < 1.0e-4f;
+            };
+
+            auto runSingleResetFrame = [&](render::simulation::GpuSimulationResources& targetResources,
+                                           render::simulation::SurfaceRegionPersistenceState& targetPersistence,
+                                           engine::world::SimulationWorldState& targetWorld) -> bool {
+                SDL_GPUCommandBuffer* commandBuffer = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
+                if (commandBuffer == nullptr) {
+                    return false;
+                }
+                render::simulation::dispatchFrameSimulation(
+                    commandBuffer,
+                    targetResources,
+                    targetPersistence,
+                    targetWorld,
+                    0.0,
+                    targetWorld.cameraState.surfacePositionMeters,
+                    glm::vec3{0.0f, -1.0f, 0.0f},
+                    false
+                );
+                const bool includedProbe = targetResources.lastDispatchedIncludedProbe;
+                const std::uint32_t dispatchedSlot = targetResources.lastDispatchedProbeSlot;
+                SDL_GPUFence* submittedFence = SDL_SubmitGPUCommandBufferAndAcquireFence(commandBuffer);
+                targetResources.activeRecordingCommandBuffer = nullptr;
+                targetResources.lastDispatchedIncludedProbe = false;
+                targetResources.lastDispatchedIncludedPlanetSnapshot = false;
+                if (submittedFence == nullptr) {
+                    return false;
+                }
+                if (includedProbe) {
+                    if (targetResources.probeFences[dispatchedSlot] != nullptr) {
+                        SDL_ReleaseGPUFence(targetResources.gpuDevice, targetResources.probeFences[dispatchedSlot]);
+                    }
+                    targetResources.probeFences[dispatchedSlot] = submittedFence;
+                    targetResources.probeSequences[dispatchedSlot] = targetResources.nextProbeSequence++;
+                    render::simulation::harvestCompletedProbeSlots(targetResources, targetWorld, true);
+                } else {
+                    SDL_WaitForGPUFences(targetResources.gpuDevice, true, &submittedFence, 1U);
+                    SDL_ReleaseGPUFence(targetResources.gpuDevice, submittedFence);
+                }
+                return true;
+            };
+
+            // Control reset without fault injection establishes the authoritative generation-4 GPU ground height.
+            engine::world::SimulationWorldState controlResetWorld{};
+            render::simulation::GpuSimulationResources controlResetResources{};
+            render::simulation::SurfaceRegionPersistenceState controlResetPersistence{};
+            if (!createHotCachedStepResources(controlResetWorld, controlResetResources, controlResetPersistence)) {
+                render::simulation::releaseGpuSimulationResources(controlResetResources);
+                return false;
+            }
+            engine::world::resetSimulationWorld(controlResetWorld);
+            const bool controlResetDispatched =
+                runSingleResetFrame(controlResetResources, controlResetPersistence, controlResetWorld);
+            const float expectedResetFootMeters =
+                controlResetWorld.latestSurfaceProbeResult.playerFootSurfaceHeightMeters;
+            const float expectedResetCameraHeightMeters = controlResetWorld.cameraState.surfacePositionMeters.y;
+            render::simulation::releaseGpuSimulationResources(controlResetResources);
+            if (!controlResetDispatched ||
+                controlResetWorld.requiresGpuSurfaceReset ||
+                !controlResetWorld.playerLocomotion.isGrounded ||
+                controlResetWorld.latestSurfaceProbeResult.probeAnchorGeneration != 4ULL ||
+                std::abs(expectedResetFootMeters - 4.0f) < 10.0f ||
+                std::abs(
+                    expectedResetCameraHeightMeters -
+                    (expectedResetFootMeters + controlResetWorld.cameraState.eyeHeightAboveSurfaceMeters)
+                ) > 1.0e-4f) {
+                std::fprintf(
+                    stderr,
+                    "[test-gpu] FAILED (#112 P2 Finding 1 control reset): reqReset=%d grounded=%d gen=%llu foot=%.3f camY=%.3f\n",
+                    controlResetWorld.requiresGpuSurfaceReset ? 1 : 0,
+                    controlResetWorld.playerLocomotion.isGrounded ? 1 : 0,
+                    static_cast<unsigned long long>(controlResetWorld.latestSurfaceProbeResult.probeAnchorGeneration),
+                    expectedResetFootMeters,
+                    expectedResetCameraHeightMeters
+                );
+                return false;
+            }
+
+            // Fault-injected reset: disable the active probe readback slot during reset attempt 1, then restore and retry.
+            engine::world::SimulationWorldState faultedResetWorld{};
+            render::simulation::GpuSimulationResources faultedResetResources{};
+            render::simulation::SurfaceRegionPersistenceState faultedResetPersistence{};
+            if (!createHotCachedStepResources(faultedResetWorld, faultedResetResources, faultedResetPersistence)) {
+                render::simulation::releaseGpuSimulationResources(faultedResetResources);
+                return false;
+            }
+            // Start camera above the 4 m step so we also verify reset does not overwrite camera height from stale gen-3 probe.
+            const float preResetCameraHeightMeters = 25.0f;
+            faultedResetWorld.cameraState.surfacePositionMeters.y = preResetCameraHeightMeters;
+
+            engine::world::resetSimulationWorld(faultedResetWorld);
+            const std::uint32_t blockedProbeSlot = faultedResetResources.nextProbeBufferIndex;
+            SDL_GPUTransferBuffer* savedProbeDownloadBuffer =
+                faultedResetResources.probeDownloadBuffers[blockedProbeSlot];
+            faultedResetResources.probeDownloadBuffers[blockedProbeSlot] = nullptr;
+
+            const bool faultedAttemptDispatched =
+                runSingleResetFrame(faultedResetResources, faultedResetPersistence, faultedResetWorld);
+            faultedResetResources.probeDownloadBuffers[blockedProbeSlot] = savedProbeDownloadBuffer;
+
+            // Stepping locomotion while the new-generation reset probe is still pending must keep the
+            // player ungrounded rather than snapping onto the stale generation-3 surface height.
+            engine::player::PlayerLocomotionCommand idleLocomotionCommand{};
+            engine::player::stepPlayerLocomotion(faultedResetWorld, idleLocomotionCommand, 1.0 / 60.0);
+
+            if (!faultedAttemptDispatched ||
+                !faultedResetWorld.requiresGpuSurfaceReset ||
+                faultedResetWorld.playerLocomotion.isGrounded ||
+                faultedResetWorld.latestSurfaceProbeResult.probeAnchorGeneration != 3ULL ||
+                std::abs(faultedResetWorld.cameraState.surfacePositionMeters.y - preResetCameraHeightMeters) > 1.0e-4f) {
+                std::fprintf(
+                    stderr,
+                    "[test-gpu] FAILED (#112 P2 Finding 1 faulted attempt): reqReset=%d grounded=%d probeGen=%llu camY=%.3f (exp %.3f)\n",
+                    faultedResetWorld.requiresGpuSurfaceReset ? 1 : 0,
+                    faultedResetWorld.playerLocomotion.isGrounded ? 1 : 0,
+                    static_cast<unsigned long long>(faultedResetWorld.latestSurfaceProbeResult.probeAnchorGeneration),
+                    faultedResetWorld.cameraState.surfacePositionMeters.y,
+                    preResetCameraHeightMeters
+                );
+                render::simulation::releaseGpuSimulationResources(faultedResetResources);
+                return false;
+            }
+
+            // Retry with the probe download slot restored: must publish exact generation-4 GPU ground and grounded camera Y.
+            const bool retryAttemptDispatched =
+                runSingleResetFrame(faultedResetResources, faultedResetPersistence, faultedResetWorld);
+            render::simulation::releaseGpuSimulationResources(faultedResetResources);
+            if (!retryAttemptDispatched ||
+                faultedResetWorld.requiresGpuSurfaceReset ||
+                !faultedResetWorld.playerLocomotion.isGrounded ||
+                faultedResetWorld.latestSurfaceProbeResult.probeAnchorGeneration != 4ULL ||
+                std::abs(
+                    faultedResetWorld.latestSurfaceProbeResult.playerFootSurfaceHeightMeters - expectedResetFootMeters
+                ) > 1.0e-4f ||
+                std::abs(
+                    faultedResetWorld.cameraState.surfacePositionMeters.y - expectedResetCameraHeightMeters
+                ) > 1.0e-4f) {
+                std::fprintf(
+                    stderr,
+                    "[test-gpu] FAILED (#112 P2 Finding 1 retry): reqReset=%d grounded=%d probeGen=%llu foot=%.3f (exp %.3f) camY=%.3f (exp %.3f)\n",
+                    faultedResetWorld.requiresGpuSurfaceReset ? 1 : 0,
+                    faultedResetWorld.playerLocomotion.isGrounded ? 1 : 0,
+                    static_cast<unsigned long long>(faultedResetWorld.latestSurfaceProbeResult.probeAnchorGeneration),
+                    faultedResetWorld.latestSurfaceProbeResult.playerFootSurfaceHeightMeters,
+                    expectedResetFootMeters,
+                    faultedResetWorld.cameraState.surfacePositionMeters.y,
+                    expectedResetCameraHeightMeters
+                );
+                return false;
+            }
+            std::printf(
+                "[test-gpu] #112 P2 Finding 1 (reset probe fault & retry): faulted=(reqReset=1, grounded=0, gen=3) -> retry=(reqReset=0, grounded=1, gen=4, foot=%.3f m, camY=%.3f m)\n",
+                faultedResetWorld.latestSurfaceProbeResult.playerFootSurfaceHeightMeters,
+                faultedResetWorld.cameraState.surfacePositionMeters.y
+            );
+        }
     }
 
     std::printf(
