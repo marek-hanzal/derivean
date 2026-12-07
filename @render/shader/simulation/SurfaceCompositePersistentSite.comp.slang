@@ -1,5 +1,5 @@
 // Cohesive idempotent sphere-projected compositing of a GPU-evolved canonical persistent modified site
-// onto an arbitrarily oriented active SurfaceAnchor across selected domains D0..D3 (#113, 298 lines).
+// onto an arbitrarily oriented active SurfaceAnchor across selected domains D0..D3 (#113, 287 lines).
 #include "simulation/PhaseEquilibriumCommon.slang"
 #include "simulation/SurfaceDelaunayPatchCommon.slang"
 
@@ -131,13 +131,13 @@ void csMain(
                 const float weightNorthWest = (1.0 - weightEast) * weightNorth;
                 const float weightNorthEast = weightEast * weightNorth;
 
-                const float depth = max(
-                    weightSouthWest * sampleSouthWest.depthMomentumTemperature.x +
-                        weightSouthEast * sampleSouthEast.depthMomentumTemperature.x +
-                        weightNorthWest * sampleNorthWest.depthMomentumTemperature.x +
-                        weightNorthEast * sampleNorthEast.depthMomentumTemperature.x,
-                    1.0e-3
+                const float4 weightedDepths = float4(
+                    weightSouthWest * sampleSouthWest.depthMomentumTemperature.x,
+                    weightSouthEast * sampleSouthEast.depthMomentumTemperature.x,
+                    weightNorthWest * sampleNorthWest.depthMomentumTemperature.x,
+                    weightNorthEast * sampleNorthEast.depthMomentumTemperature.x
                 );
+                const float depthMeters = max(0.0, weightedDepths.x + weightedDepths.y + weightedDepths.z + weightedDepths.w);
                 const float siteMomentumEast =
                     weightSouthWest * sampleSouthWest.depthMomentumTemperature.y +
                     weightSouthEast * sampleSouthEast.depthMomentumTemperature.y +
@@ -151,39 +151,6 @@ void csMain(
                 // Rotate canonical-site tangent momentum back into active anchor East-North-Up frame via R^T.
                 const float activeMomentumEast = rowEast.x * siteMomentumEast + rowNorth.x * siteMomentumNorth;
                 const float activeMomentumNorth = rowEast.y * siteMomentumEast + rowNorth.y * siteMomentumNorth;
-
-                const float baseTheta =
-                    sampleSouthWest.enthalpyAndRates.x / max(sampleSouthWest.depthMomentumTemperature.x, 1.0e-3);
-                const float residualEnthalpySouthWest = computeDoubleSingleProductResidual(
-                    sampleSouthWest.enthalpyAndRates.x,
-                    sampleSouthWest.precisionAndThermodynamics.x,
-                    sampleSouthWest.depthMomentumTemperature.x,
-                    baseTheta
-                );
-                const float residualEnthalpySouthEast = computeDoubleSingleProductResidual(
-                    sampleSouthEast.enthalpyAndRates.x,
-                    sampleSouthEast.precisionAndThermodynamics.x,
-                    sampleSouthEast.depthMomentumTemperature.x,
-                    baseTheta
-                );
-                const float residualEnthalpyNorthWest = computeDoubleSingleProductResidual(
-                    sampleNorthWest.enthalpyAndRates.x,
-                    sampleNorthWest.precisionAndThermodynamics.x,
-                    sampleNorthWest.depthMomentumTemperature.x,
-                    baseTheta
-                );
-                const float residualEnthalpyNorthEast = computeDoubleSingleProductResidual(
-                    sampleNorthEast.enthalpyAndRates.x,
-                    sampleNorthEast.precisionAndThermodynamics.x,
-                    sampleNorthEast.depthMomentumTemperature.x,
-                    baseTheta
-                );
-                const float residualEnthalpy =
-                    weightSouthWest * residualEnthalpySouthWest +
-                    weightSouthEast * residualEnthalpySouthEast +
-                    weightNorthWest * residualEnthalpyNorthWest +
-                    weightNorthEast * residualEnthalpyNorthEast;
-                const float specificEnthalpy = baseTheta + residualEnthalpy / depth;
 
                 const float bedrockMeters =
                     weightSouthWest * sampleSouthWest.substrateAndMaterial.x +
@@ -202,42 +169,64 @@ void csMain(
                     (weightNorth < 0.5)
                         ? ((weightEast < 0.5) ? sampleSouthWest : sampleSouthEast)
                         : ((weightEast < 0.5) ? sampleNorthWest : sampleNorthEast);
-                const uint nearestMaterialIndex = clamp(uint(nearestSample.substrateAndMaterial.y + 0.5), 0u, 127u);
-                const uint thermodynamicMaterialIndex = resolveStoredThermodynamicMaterialIndex(
-                    nearestSample.precisionAndThermodynamics.z,
-                    nearestMaterialIndex,
-                    materialTable
-                );
-                const GpuMaterialParameters thermodynamicMaterial = materialTable[thermodynamicMaterialIndex];
-                float equilibratedTemperature = 0.0;
-                float equilibratedSolidFraction = 0.0;
-                uint equilibratedMaterialIndex = nearestMaterialIndex;
-                bool isRheologicallyLocked = false;
-                equilibratePhaseFromEnthalpy(
-                    specificEnthalpy,
-                    thermodynamicMaterial,
-                    thermodynamicMaterialIndex,
-                    equilibratedTemperature,
-                    equilibratedSolidFraction,
-                    equilibratedMaterialIndex,
-                    isRheologicallyLocked
-                );
-                equilibratedMaterialIndex = preserveDifferentiatedSolidMaterialIndex(
-                    nearestMaterialIndex,
-                    nearestSample.enthalpyAndRates.w,
-                    equilibratedMaterialIndex,
-                    isRheologicallyLocked
-                );
-
+                // Dry columns retain substrate metadata and have no fluid enthalpy or momentum.
+                float equilibratedTemperature = nearestSample.depthMomentumTemperature.w;
+                float equilibratedSolidFraction = nearestSample.enthalpyAndRates.w;
+                float equilibratedMaterialIndex = nearestSample.substrateAndMaterial.y;
+                float thermodynamicMaterialIndex = nearestSample.precisionAndThermodynamics.z;
                 float resolvedEnthalpyHigh = 0.0;
                 float resolvedEnthalpyLow = 0.0;
-                computeDoubleSingleProductPlusResidual(
-                    depth,
-                    baseTheta,
-                    residualEnthalpy,
-                    resolvedEnthalpyHigh,
-                    resolvedEnthalpyLow
-                );
+                bool isRheologicallyLocked = true;
+                if (depthMeters > 0.0) {
+                    SurfaceCellState materialSample = nearestSample;
+                    if (nearestSample.depthMomentumTemperature.x <= 0.0) {
+                        // Use the largest contributing wet column when interpolation reaches over a dry substrate.
+                        const float southDepth = max(weightedDepths.x, weightedDepths.y);
+                        const float northDepth = max(weightedDepths.z, weightedDepths.w);
+                        materialSample = southDepth >= northDepth
+                            ? (weightedDepths.x >= weightedDepths.y ? sampleSouthWest : sampleSouthEast)
+                            : (weightedDepths.z >= weightedDepths.w ? sampleNorthWest : sampleNorthEast);
+                    }
+                    const SurfaceCellState referenceSample =
+                        sampleSouthWest.depthMomentumTemperature.x > 0.0 ? sampleSouthWest : materialSample;
+                    const float baseTheta = referenceSample.enthalpyAndRates.x / referenceSample.depthMomentumTemperature.x;
+                    const float residualEnthalpySouthWest = computeDoubleSingleProductResidual(
+                        sampleSouthWest.enthalpyAndRates.x, sampleSouthWest.precisionAndThermodynamics.x,
+                        sampleSouthWest.depthMomentumTemperature.x, baseTheta
+                    );
+                    const float residualEnthalpySouthEast = computeDoubleSingleProductResidual(
+                        sampleSouthEast.enthalpyAndRates.x, sampleSouthEast.precisionAndThermodynamics.x,
+                        sampleSouthEast.depthMomentumTemperature.x, baseTheta
+                    );
+                    const float residualEnthalpyNorthWest = computeDoubleSingleProductResidual(
+                        sampleNorthWest.enthalpyAndRates.x, sampleNorthWest.precisionAndThermodynamics.x,
+                        sampleNorthWest.depthMomentumTemperature.x, baseTheta
+                    );
+                    const float residualEnthalpyNorthEast = computeDoubleSingleProductResidual(
+                        sampleNorthEast.enthalpyAndRates.x, sampleNorthEast.precisionAndThermodynamics.x,
+                        sampleNorthEast.depthMomentumTemperature.x, baseTheta
+                    );
+                    const float residualEnthalpy =
+                        weightSouthWest * residualEnthalpySouthWest + weightSouthEast * residualEnthalpySouthEast +
+                        weightNorthWest * residualEnthalpyNorthWest + weightNorthEast * residualEnthalpyNorthEast;
+                    const float specificEnthalpy = baseTheta + residualEnthalpy / depthMeters;
+                    const uint sourceMaterialIndex = min(uint(materialSample.substrateAndMaterial.y + 0.5), 127u);
+                    const uint parentMaterialIndex = resolveStoredThermodynamicMaterialIndex(
+                        materialSample.precisionAndThermodynamics.z, sourceMaterialIndex, materialTable
+                    );
+                    uint equilibratedPhaseMaterialIndex;
+                    equilibratePhaseFromEnthalpy(
+                        specificEnthalpy, materialTable[parentMaterialIndex], parentMaterialIndex, equilibratedTemperature,
+                        equilibratedSolidFraction, equilibratedPhaseMaterialIndex, isRheologicallyLocked
+                    );
+                    equilibratedMaterialIndex = float(preserveDifferentiatedSolidMaterialIndex(
+                        sourceMaterialIndex, materialSample.enthalpyAndRates.w, equilibratedPhaseMaterialIndex, isRheologicallyLocked
+                    ));
+                    thermodynamicMaterialIndex = float(parentMaterialIndex);
+                    computeDoubleSingleProductPlusResidual(
+                        depthMeters, baseTheta, residualEnthalpy, resolvedEnthalpyHigh, resolvedEnthalpyLow
+                    );
+                }
 
                 const uint destinationIndex = domainIndex * kCellsPerDomain + northIndex * kDomainDimension + eastIndex;
                 const SurfaceCellState previousState = activeSurfaceStates[destinationIndex];
@@ -245,7 +234,7 @@ void csMain(
                 // never overwrites historical radiation or injects spurious negative ledger deltas (#113).
                 SurfaceCellState compositedState;
                 compositedState.depthMomentumTemperature = float4(
-                    depth,
+                    depthMeters,
                     isRheologicallyLocked ? 0.0 : activeMomentumEast,
                     isRheologicallyLocked ? 0.0 : activeMomentumNorth,
                     equilibratedTemperature
@@ -258,20 +247,20 @@ void csMain(
                 );
                 compositedState.substrateAndMaterial = float4(
                     bedrockMeters,
-                    float(equilibratedMaterialIndex),
+                    equilibratedMaterialIndex,
                     nearestSample.substrateAndMaterial.z,
                     previousState.substrateAndMaterial.w
                 );
                 compositedState.precisionAndThermodynamics = float4(
                     resolvedEnthalpyLow,
                     previousState.precisionAndThermodynamics.y,
-                    float(thermodynamicMaterialIndex),
+                    thermodynamicMaterialIndex,
                     thermalColumnDepth
                 );
                 activeSurfaceStates[destinationIndex] = compositedState;
 
                 const float cellArea = cellSpacing * cellSpacing;
-                cellDeltaVolume = (depth - previousState.depthMomentumTemperature.x) * cellArea;
+                cellDeltaVolume = (depthMeters - previousState.depthMomentumTemperature.x) * cellArea;
                 cellDeltaEnthalpy =
                     ((resolvedEnthalpyHigh - previousState.enthalpyAndRates.x) +
                      (resolvedEnthalpyLow - previousState.precisionAndThermodynamics.x)) * cellArea;

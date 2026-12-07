@@ -1,7 +1,7 @@
 // Cohesive GPU contract tests for #113: route-independent & anchor-orientation-independent base terrain
 // (including near the North Pole) and physical-location persistence of local surface modifications
 // across flight beyond D3, orbital cache hit (Path A), LRU eviction (Path B), fresh nearby landing
-// (Path D), elapsed simulation time, orbital macro-warp, rollback, compaction, and repeated revisits without duplication (1284 lines).
+// (Path D), elapsed simulation time, orbital macro-warp, rollback, compaction, and repeated revisits without duplication (1288 lines).
 #include "GpuContractTestHelpers.hpp"
 #include "GpuContractTests.hpp"
 
@@ -401,6 +401,10 @@ bool verifyRouteIndependentBaseTerrainAtSite(
 
 bool verifyRouteIndependenceAndLocalPersistence113(const render::device::GraphicsDevice& graphicsDevice) {
     using namespace derivean::simulation;
+
+    if (!verifyPersistentSiteShoreline(graphicsDevice)) {
+        return false;
+    }
 
     // 1a. Route-independent base terrain on default t=0 molten magma ocean (Finding 1 regression).
     const auto moltenTarget = sphere::computeDirectionFromGeographicDegrees(45.0, 25.0);
