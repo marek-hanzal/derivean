@@ -1,6 +1,6 @@
 // Cohesive physical-location persistent modified surface site lifecycle, GPU-only incremental timeline
 // evolution (including orbital macro-warp radiative cooling), bounded run-length event archiving (#137),
-// bounded LRU snapshot eviction, and 3-state domain materialization synchronization (#113, 1006 lines).
+// bounded LRU snapshot eviction, and 3-state domain materialization synchronization (#113, 1015 lines).
 #include "simulation/fn/SurfaceLocalModificationPersistence.hpp"
 
 #include "gpu/constant/GpuSurfaceDomainConstants.hpp"
@@ -559,6 +559,15 @@ bool commitLocalSurfaceModification(
         syncCurrentPlanetStateBlocking(resources, worldState);
     }
 
+    // Match live physics while a camera reanchor is ahead of the resident GPU surface.
+    const bool hasUnsyncedLiveSurfaceShift =
+        worldState.orbitalMacroEpoch == persistence.activeSurfaceBufferMacroEpoch &&
+        !persistence.replayState.isActive &&
+        (std::abs(worldState.pendingGpuShiftEastMeters) > 1.0e-6 ||
+         std::abs(worldState.pendingGpuShiftNorthMeters) > 1.0e-6);
+    const auto& committedSurfaceAnchor =
+        hasUnsyncedLiveSurfaceShift ? persistence.activeRegionHistory.currentAnchor : worldState.surfaceAnchor;
+
     engine::voxel::SurfaceLocalModification recorded = requestedModification;
     recorded.centerUnitDirection = derivean::simulation::math::normalizeVector(requestedModification.centerUnitDirection);
     recorded.modificationIdentifier = ++persistence.nextLocalModificationIdentifier;
@@ -576,7 +585,7 @@ bool commitLocalSurfaceModification(
             resources,
             worldState.planetConfiguration,
             worldState.currentPlanetState.primaryFluidMaterial,
-            worldState.surfaceAnchor,
+            committedSurfaceAnchor,
             recorded
         )) {
         SDL_CancelGPUCommandBuffer(commandBuffer);
@@ -595,7 +604,7 @@ bool commitLocalSurfaceModification(
     for (auto& visitedHistory : persistence.visitedRegionHistories) {
         if (computeGreatCircleDistanceMeters(
                 visitedHistory.currentAnchor.anchorDirection,
-                worldState.surfaceAnchor.anchorDirection,
+                committedSurfaceAnchor.anchorDirection,
                 planetRadiusMeters
             ) < 1.0) {
             visitedHistory = persistence.activeRegionHistory;
@@ -673,7 +682,7 @@ bool commitLocalSurfaceModification(
     // Mark the newly edited site's overlapping domains materialized on the live surface buffer without
     // disturbing materialization states of unrelated distant sites (#113).
     const double distanceToActiveAnchor = computeGreatCircleDistanceMeters(
-        worldState.surfaceAnchor.anchorDirection,
+        committedSurfaceAnchor.anchorDirection,
         targetSite->canonicalAnchor.anchorDirection,
         planetRadiusMeters
     );
