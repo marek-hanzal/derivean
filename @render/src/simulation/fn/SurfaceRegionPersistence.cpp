@@ -542,6 +542,17 @@ void preparePendingSurfaceTransition(
         protectedTarget->lastUsedSequenceNumber = ++persistence.cacheAccessSequenceCounter;
     }
 
+    const bool savedHasDepartureBoundaryLedger = persistence.activeRegionHistory.hasDepartureBoundaryLedger;
+    const std::uint64_t savedDepartureLedgerEventIndex = persistence.activeRegionHistory.departureLedgerEventIndex;
+    const std::size_t savedDepartureLedgerShiftCount = persistence.activeRegionHistory.departureLedgerShiftCount;
+    const auto savedDepartureBoundaryLedger = persistence.activeRegionHistory.departureBoundaryLedger;
+    auto restoreDepartingDepartureLedgerState = [&]() noexcept {
+        persistence.activeRegionHistory.hasDepartureBoundaryLedger = savedHasDepartureBoundaryLedger;
+        persistence.activeRegionHistory.departureLedgerEventIndex = savedDepartureLedgerEventIndex;
+        persistence.activeRegionHistory.departureLedgerShiftCount = savedDepartureLedgerShiftCount;
+        persistence.activeRegionHistory.departureBoundaryLedger = savedDepartureBoundaryLedger;
+    };
+
     const bool wasReplayActive = persistence.replayState.isActive;
     if (!wasReplayActive && !activeSurfaceStale) {
         saveDepartingRegionToCache(resources, persistence, worldState, transition, executedStepCount);
@@ -561,6 +572,7 @@ void preparePendingSurfaceTransition(
                 stderr,
                 "[render] Path A surface cache upload failed; preserving departing surface and pending transition.\n"
             );
+            restoreDepartingDepartureLedgerState();
             worldState.pendingSurfaceTransition = transition;
             return;
         }
@@ -622,6 +634,7 @@ void preparePendingSurfaceTransition(
                 stderr,
                 "[render] Path B GPU surface domain initialization failed; preserving departing surface and pending transition.\n"
             );
+            restoreDepartingDepartureLedgerState();
             worldState.pendingSurfaceTransition = transition;
             return;
         }
@@ -738,6 +751,17 @@ void preparePendingSurfaceTransition(
             return;
         }
 
+        const std::uint32_t savedActiveSurfaceBufferIndex = resources.activeSurfaceBufferIndex;
+        const auto savedRemainderEastMeters = resources.domainShiftRemainderEastMeters;
+        const auto savedRemainderNorthMeters = resources.domainShiftRemainderNorthMeters;
+        auto rollbackPathC = [&]() noexcept {
+            resources.activeSurfaceBufferIndex = savedActiveSurfaceBufferIndex;
+            resources.domainShiftRemainderEastMeters = savedRemainderEastMeters;
+            resources.domainShiftRemainderNorthMeters = savedRemainderNorthMeters;
+            restoreDepartingDepartureLedgerState();
+            worldState.pendingSurfaceTransition = transition;
+        };
+
         const engine::gpu::GpuCrustReliefParams nearbyCrustRelief =
             engine::gpu::buildSurfaceCrustReliefParams(worldState.planetConfiguration, transition.targetAnchor);
         SDL_GPUCommandBuffer* shiftCommandBuffer = SDL_AcquireGPUCommandBuffer(resources.gpuDevice);
@@ -746,20 +770,12 @@ void preparePendingSurfaceTransition(
                 stderr,
                 "[render] Path C failed to acquire GPU command buffer; deferring nearby landing transition.\n"
             );
-            worldState.pendingSurfaceTransition = transition;
+            rollbackPathC();
             return;
         }
-        const std::uint32_t savedActiveSurfaceBufferIndex = resources.activeSurfaceBufferIndex;
-        const auto savedRemainderEast = resources.domainShiftRemainderEastMeters;
-        const auto savedRemainderNorth = resources.domainShiftRemainderNorthMeters;
-        auto rollbackPathC = [&]() noexcept {
-            resources.activeSurfaceBufferIndex = savedActiveSurfaceBufferIndex;
-            resources.domainShiftRemainderEastMeters = savedRemainderEast;
-            resources.domainShiftRemainderNorthMeters = savedRemainderNorth;
-            worldState.pendingSurfaceTransition = transition;
-        };
         // Continuously track the target anchor's barycentric interior thermal state on GPU across shifts (#93, #111, #112).
-        // Both the interior column upload and the surface shift participate in one atomic GPU transaction.
+        // Both the interior column upload and the surface shift (including mandatory Delaunay spatial patch upload)
+        // participate in one atomic GPU transaction.
         if (!uploadSurfaceAnchorInteriorWithinCommandBuffer(shiftCommandBuffer, resources, targetInteriorColumn) ||
             !dispatchSurfaceShift(
                 shiftCommandBuffer,
@@ -860,6 +876,7 @@ void preparePendingSurfaceTransition(
             stderr,
             "[render] Path D GPU surface domain initialization failed; preserving departing surface and pending transition.\n"
         );
+        restoreDepartingDepartureLedgerState();
         worldState.pendingSurfaceTransition = transition;
         return;
     }

@@ -36,7 +36,7 @@ namespace {
 constexpr std::uint32_t kGroupsPerDomain = 64U * 64U;
 constexpr std::uint32_t kHaloPerimeterGroupCount = 496U;
 
-void dispatchLedgerAccumulation(
+bool dispatchLedgerAccumulation(
     SDL_GPUCommandBuffer* commandBuffer,
     const GpuSimulationResources& resources,
     std::uint32_t targetDomainIndex,
@@ -45,6 +45,9 @@ void dispatchLedgerAccumulation(
 ) noexcept {
     SDL_GPUStorageBufferReadWriteBinding ledgerBinding{resources.domainBoundaryLedgerBuffer, false};
     SDL_GPUComputePass* accumulatePass = SDL_BeginGPUComputePass(commandBuffer, nullptr, 0U, &ledgerBinding, 1U);
+    if (accumulatePass == nullptr) {
+        return false;
+    }
     SDL_BindGPUComputePipeline(accumulatePass, resources.surfaceLedgerAccumulatePipeline);
     SDL_GPUBuffer* scratchInput = resources.groupFluxScratchBuffer;
     SDL_BindGPUComputeStorageBuffers(accumulatePass, 0U, &scratchInput, 1U);
@@ -56,6 +59,7 @@ void dispatchLedgerAccumulation(
     SDL_PushGPUComputeUniformData(commandBuffer, 0U, &accumulateUniforms, sizeof(accumulateUniforms));
     SDL_DispatchGPUCompute(accumulatePass, 1U, 1U, 1U);
     SDL_EndGPUComputePass(accumulatePass);
+    return true;
 }
 
 void dispatchCouplingReflux(
@@ -617,52 +621,58 @@ bool dispatchSurfaceShift(
         engine::gpu::gpuSurfaceDomainReferenceDepthMeters[3],
     };
 
+    std::array<double, engine::gpu::gpuSurfaceDomainCount> updatedRemainderEastMeters =
+        resources.domainShiftRemainderEastMeters;
+    std::array<double, engine::gpu::gpuSurfaceDomainCount> updatedRemainderNorthMeters =
+        resources.domainShiftRemainderNorthMeters;
     bool anyDomainShifted = false;
     for (std::uint32_t domainIndex = 0U; domainIndex < engine::gpu::gpuSurfaceDomainCount; ++domainIndex) {
         shiftUniforms.preShiftRemainderEastMeters[static_cast<int>(domainIndex)] =
-            static_cast<float>(resources.domainShiftRemainderEastMeters[domainIndex]);
+            static_cast<float>(updatedRemainderEastMeters[domainIndex]);
         shiftUniforms.preShiftRemainderNorthMeters[static_cast<int>(domainIndex)] =
-            static_cast<float>(resources.domainShiftRemainderNorthMeters[domainIndex]);
+            static_cast<float>(updatedRemainderNorthMeters[domainIndex]);
 
-        resources.domainShiftRemainderEastMeters[domainIndex] += shiftDeltaEastMeters;
-        resources.domainShiftRemainderNorthMeters[domainIndex] += shiftDeltaNorthMeters;
+        updatedRemainderEastMeters[domainIndex] += shiftDeltaEastMeters;
+        updatedRemainderNorthMeters[domainIndex] += shiftDeltaNorthMeters;
         const double spacing = static_cast<double>(engine::gpu::gpuSurfaceDomainSpacingMeters[domainIndex]);
         const std::int32_t shiftEast =
-            static_cast<std::int32_t>(std::llround(resources.domainShiftRemainderEastMeters[domainIndex] / spacing));
+            static_cast<std::int32_t>(std::llround(updatedRemainderEastMeters[domainIndex] / spacing));
         const std::int32_t shiftNorth =
-            static_cast<std::int32_t>(std::llround(resources.domainShiftRemainderNorthMeters[domainIndex] / spacing));
-        resources.domainShiftRemainderEastMeters[domainIndex] -= static_cast<double>(shiftEast) * spacing;
-        resources.domainShiftRemainderNorthMeters[domainIndex] -= static_cast<double>(shiftNorth) * spacing;
+            static_cast<std::int32_t>(std::llround(updatedRemainderNorthMeters[domainIndex] / spacing));
+        updatedRemainderEastMeters[domainIndex] -= static_cast<double>(shiftEast) * spacing;
+        updatedRemainderNorthMeters[domainIndex] -= static_cast<double>(shiftNorth) * spacing;
         shiftUniforms.shiftColumnsEastPerDomain[static_cast<int>(domainIndex)] = shiftEast;
         shiftUniforms.shiftColumnsNorthPerDomain[static_cast<int>(domainIndex)] = shiftNorth;
         shiftUniforms.postShiftRemainderEastMeters[static_cast<int>(domainIndex)] =
-            static_cast<float>(resources.domainShiftRemainderEastMeters[domainIndex]);
+            static_cast<float>(updatedRemainderEastMeters[domainIndex]);
         shiftUniforms.postShiftRemainderNorthMeters[static_cast<int>(domainIndex)] =
-            static_cast<float>(resources.domainShiftRemainderNorthMeters[domainIndex]);
+            static_cast<float>(updatedRemainderNorthMeters[domainIndex]);
         anyDomainShifted = anyDomainShifted || (shiftEast != 0 || shiftNorth != 0);
     }
 
     if (!anyDomainShifted) {
+        resources.domainShiftRemainderEastMeters = updatedRemainderEastMeters;
+        resources.domainShiftRemainderNorthMeters = updatedRemainderNorthMeters;
         return true;
     }
 
-    if (planetSpatialPatch != nullptr && planetSpatialPatch->hasSpatialSamples &&
-        planetSpatialPatch->triangleCount > 0U &&
-        resources.surfacePlanetPatchBuffer != nullptr && resources.surfacePlanetPatchUploadBuffer != nullptr) {
-        const std::uint32_t clampedTriangles =
+    if (planetSpatialPatch != nullptr && planetSpatialPatch->hasSpatialSamples) {
+        const std::uint32_t clampedTriangleCount =
             std::min(planetSpatialPatch->triangleCount, engine::gpu::kMaxSurfacePlanetPatchTriangles);
-        const std::uint32_t patchBytes =
-            clampedTriangles * static_cast<std::uint32_t>(sizeof(engine::gpu::GpuSurfacePlanetDelaunayTriangle));
-        uploadBufferWithinCommandBuffer(
-            resources.gpuDevice,
-            commandBuffer,
-            resources.surfacePlanetPatchBuffer,
-            resources.surfacePlanetPatchUploadBuffer,
-            planetSpatialPatch->triangles.data(),
-            patchBytes
-        );
+        const std::uint32_t patchByteCount =
+            clampedTriangleCount * static_cast<std::uint32_t>(sizeof(engine::gpu::GpuSurfacePlanetDelaunayTriangle));
+        if (!uploadBufferWithinCommandBuffer(
+                resources.gpuDevice,
+                commandBuffer,
+                resources.surfacePlanetPatchBuffer,
+                resources.surfacePlanetPatchUploadBuffer,
+                planetSpatialPatch->triangles.data(),
+                patchByteCount
+            )) {
+            return false;
+        }
         shiftUniforms.planetPatchParameters = glm::vec4{
-            static_cast<float>(clampedTriangles),
+            static_cast<float>(clampedTriangleCount),
             static_cast<float>(planetSpatialPatch->planetRadiusMeters),
             static_cast<float>(planetSpatialPatch->referenceFluidDepthMeters),
             0.0f,
@@ -735,11 +745,17 @@ bool dispatchSurfaceShift(
     SDL_PushGPUComputeUniformData(commandBuffer, 0U, &shiftUniforms, sizeof(shiftUniforms));
     SDL_DispatchGPUCompute(shiftPass, 64U, 64U, engine::gpu::gpuSurfaceDomainCount);
     SDL_EndGPUComputePass(shiftPass);
-    resources.activeSurfaceBufferIndex = nextSurfaceIndex;
 
     for (std::uint32_t domainIndex = 0U; domainIndex < engine::gpu::gpuSurfaceDomainCount; ++domainIndex) {
-        dispatchLedgerAccumulation(commandBuffer, resources, domainIndex, domainIndex * kGroupsPerDomain, kGroupsPerDomain);
+        if (!dispatchLedgerAccumulation(
+                commandBuffer, resources, domainIndex, domainIndex * kGroupsPerDomain, kGroupsPerDomain
+            )) {
+            return false;
+        }
     }
+    resources.domainShiftRemainderEastMeters = updatedRemainderEastMeters;
+    resources.domainShiftRemainderNorthMeters = updatedRemainderNorthMeters;
+    resources.activeSurfaceBufferIndex = nextSurfaceIndex;
     return true;
 }
 

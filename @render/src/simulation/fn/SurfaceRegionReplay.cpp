@@ -67,14 +67,17 @@ void advanceReplayBudgetOnCommandBuffer(
         }
         const std::uint32_t ledgerBytes =
             engine::gpu::gpuSurfaceDomainCount * static_cast<std::uint32_t>(sizeof(SurfaceDomainLedgerEntry));
-        uploadBufferWithinCommandBuffer(
-            resources.gpuDevice,
-            commandBuffer,
-            resources.domainBoundaryLedgerBuffer,
-            resources.ledgerUploadStagingBuffer,
-            replay.departureBoundaryLedger.data(),
-            ledgerBytes
-        );
+        if (!uploadBufferWithinCommandBuffer(
+                resources.gpuDevice,
+                commandBuffer,
+                resources.domainBoundaryLedgerBuffer,
+                resources.ledgerUploadStagingBuffer,
+                replay.departureBoundaryLedger.data(),
+                ledgerBytes,
+                false
+            )) {
+            return;
+        }
         replay.hasDepartureBoundaryLedger = false;
     };
 
@@ -100,17 +103,19 @@ void advanceReplayBudgetOnCommandBuffer(
                     persistence.recordedPlanetCellSnapshots
                 );
             }
-            dispatchSurfaceShift(
-                commandBuffer,
-                resources,
-                recordedShift.deltaEastMeters,
-                recordedShift.deltaNorthMeters,
-                recordedShift.planetFallbackState,
-                recordedShift.planetFallbackSpecificEnthalpyEquivalentKelvin,
-                recordedShift.planetThermalColumnDepthMeters,
-                reconstructedPatch.hasSpatialSamples ? &reconstructedPatch : nullptr,
-                &replayCrustRelief
-            );
+            if (!dispatchSurfaceShift(
+                    commandBuffer,
+                    resources,
+                    recordedShift.deltaEastMeters,
+                    recordedShift.deltaNorthMeters,
+                    recordedShift.planetFallbackState,
+                    recordedShift.planetFallbackSpecificEnthalpyEquivalentKelvin,
+                    recordedShift.planetThermalColumnDepthMeters,
+                    reconstructedPatch.hasSpatialSamples ? &reconstructedPatch : nullptr,
+                    &replayCrustRelief
+                )) {
+                break;
+            }
             replay.replayAnchor = recordedShift.targetAnchor;
             if (recordedShift.updatesInteriorColumn) {
                 uploadSurfaceAnchorInteriorWithinCommandBuffer(

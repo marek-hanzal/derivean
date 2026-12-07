@@ -108,7 +108,8 @@ bool uploadBufferWithinCommandBuffer(
     SDL_GPUBuffer* destinationBuffer,
     SDL_GPUTransferBuffer* uploadStagingBuffer,
     const void* sourceDataPointer,
-    std::uint32_t byteCount
+    std::uint32_t byteCount,
+    bool cycleDestinationBuffer
 ) noexcept {
     if (gpuDevice == nullptr || commandBuffer == nullptr || destinationBuffer == nullptr ||
         uploadStagingBuffer == nullptr || sourceDataPointer == nullptr || byteCount == 0U) {
@@ -127,7 +128,7 @@ bool uploadBufferWithinCommandBuffer(
     }
     SDL_GPUTransferBufferLocation transferSource{uploadStagingBuffer, 0U};
     SDL_GPUBufferRegion bufferDestination{destinationBuffer, 0U, byteCount};
-    SDL_UploadToGPUBuffer(copyPass, &transferSource, &bufferDestination, true);
+    SDL_UploadToGPUBuffer(copyPass, &transferSource, &bufferDestination, cycleDestinationBuffer);
     SDL_EndGPUCopyPass(copyPass);
     return true;
 }
@@ -486,13 +487,16 @@ bool uploadSurfaceAnchorInteriorWithinCommandBuffer(
         resources.surfaceAnchorInteriorUploadBuffer == nullptr) {
         return false;
     }
+    // Disable destination cycling so cancelling a transactional command buffer (Path C rollback)
+    // never swaps out the departing anchor's backing GPU buffer handle (#111).
     return uploadBufferWithinCommandBuffer(
         resources.gpuDevice,
         commandBuffer,
         resources.surfaceAnchorInteriorBuffer,
         resources.surfaceAnchorInteriorUploadBuffer,
         &anchorInteriorColumn,
-        static_cast<std::uint32_t>(sizeof(SurfaceAnchorInteriorColumn))
+        static_cast<std::uint32_t>(sizeof(SurfaceAnchorInteriorColumn)),
+        false
     );
 }
 

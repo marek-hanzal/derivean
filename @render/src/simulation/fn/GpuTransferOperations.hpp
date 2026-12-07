@@ -22,7 +22,8 @@ bool uploadBufferWithinCommandBuffer(
     SDL_GPUBuffer* destinationBuffer,
     SDL_GPUTransferBuffer* uploadStagingBuffer,
     const void* sourceDataPointer,
-    std::uint32_t byteCount
+    std::uint32_t byteCount,
+    bool cycleDestinationBuffer = true
 ) noexcept;
 
 bool uploadBufferBlocking(

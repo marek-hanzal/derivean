@@ -17,6 +17,7 @@
 #include "simulation/fn/SurfaceRegionReplay.hpp"
 
 #include <cmath>
+#include <cstdio>
 #include <cstring>
 
 namespace derivean::render::simulation {
@@ -412,8 +413,6 @@ void GpuSimulationEngine::dispatchFrameSimulation(
                 std::abs(worldState.pendingGpuShiftNorthMeters) > 1.0e-6)) {
         const double shiftEast = worldState.pendingGpuShiftEastMeters;
         const double shiftNorth = worldState.pendingGpuShiftNorthMeters;
-        worldState.pendingGpuShiftEastMeters = 0.0;
-        worldState.pendingGpuShiftNorthMeters = 0.0;
 
         // Only stall for a blocking planet sync when Domain 3 actually shifts a column (every 64 m)
         // or after a macro time-warp, avoiding per-4 m GPU pipeline stalls during smooth walking/flight (#87).
@@ -457,36 +456,45 @@ void GpuSimulationEngine::dispatchFrameSimulation(
         };
         const SurfaceAnchorInteriorColumn hostInteriorColumn =
             sampleAuthoritativeHostInteriorColumn(worldState, worldState.surfaceAnchor);
-        uploadSurfaceAnchorInteriorWithinCommandBuffer(commandBuffer, resources_, hostInteriorColumn);
         const engine::gpu::GpuCrustReliefParams shiftCrustRelief =
             engine::gpu::buildSurfaceCrustReliefParams(worldState.planetConfiguration, worldState.surfaceAnchor);
-        dispatchSurfaceShift(
-            commandBuffer,
-            resources_,
-            shiftEast,
-            shiftNorth,
-            fallbackState,
-            anchorSample.specificEnthalpyEquivalentKelvin,
-            anchorSample.fluidDepthMeters,
-            &shiftSpatialPatch,
-            &shiftCrustRelief
-        );
-        recordActiveRegionShift(
-            persistence_,
-            worldState.surfaceAnchor,
-            shiftEast,
-            shiftNorth,
-            fallbackState,
-            anchorSample.specificEnthalpyEquivalentKelvin,
-            anchorSample.fluidDepthMeters,
-            hostInteriorColumn,
-            true,
-            shiftSnapshotEpoch,
-            worldState.currentPlanetState.primaryFluidMaterial,
-            shiftSpatialPatch.hasSpatialSamples,
-            resources_.domainShiftRemainderEastMeters,
-            resources_.domainShiftRemainderNorthMeters
-        );
+        if (dispatchSurfaceShift(
+                commandBuffer,
+                resources_,
+                shiftEast,
+                shiftNorth,
+                fallbackState,
+                anchorSample.specificEnthalpyEquivalentKelvin,
+                anchorSample.fluidDepthMeters,
+                &shiftSpatialPatch,
+                &shiftCrustRelief
+            )) {
+            worldState.pendingGpuShiftEastMeters = 0.0;
+            worldState.pendingGpuShiftNorthMeters = 0.0;
+            const bool interiorColumnUploaded =
+                uploadSurfaceAnchorInteriorWithinCommandBuffer(commandBuffer, resources_, hostInteriorColumn);
+            recordActiveRegionShift(
+                persistence_,
+                worldState.surfaceAnchor,
+                shiftEast,
+                shiftNorth,
+                fallbackState,
+                anchorSample.specificEnthalpyEquivalentKelvin,
+                anchorSample.fluidDepthMeters,
+                hostInteriorColumn,
+                interiorColumnUploaded,
+                shiftSnapshotEpoch,
+                worldState.currentPlanetState.primaryFluidMaterial,
+                shiftSpatialPatch.hasSpatialSamples,
+                resources_.domainShiftRemainderEastMeters,
+                resources_.domainShiftRemainderNorthMeters
+            );
+        } else {
+            std::fprintf(
+                stderr,
+                "[render] Live GPU surface shift dispatch failed; preserving pending shift for retry.\n"
+            );
+        }
     }
 
     completePendingArrivalProbeIfReady(resources_, persistence_, worldState);

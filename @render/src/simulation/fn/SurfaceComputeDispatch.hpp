@@ -63,7 +63,8 @@ void dispatchSurfacePhysicsSubsteps(
 ) noexcept;
 
 // Executes coordinate-preserving non-wrapping shift across all 4 domains + boundary ledger accounting.
-// Returns false without flipping activeSurfaceBufferIndex if pipeline/buffers are unavailable (#111).
+// Returns false without dispatching or mutating activeSurfaceBufferIndex / domainShiftRemainder*
+// if pipelines, buffers, or a mandatory spatial Delaunay patch upload fail (#111).
 bool dispatchSurfaceShift(
     SDL_GPUCommandBuffer* commandBuffer,
     GpuSimulationResources& resources,
