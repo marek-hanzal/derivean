@@ -2,12 +2,18 @@
 
 namespace derivean::render::simulation {
 
-// 16-byte GPU-reduced cumulative boundary volume, enthalpy, and shifted radiative-accumulator entry per domain.
+// The first float4 stores the high parts and event count. The second stores the retained low parts.
+// GPU buffer copies and saved surface states move both blocks together.
 struct SurfaceDomainLedgerEntry {
-    float cumulativeBoundaryVolumeCubicMeters = 0.0f;
-    float cumulativeBoundaryEnthalpyKelvinCubicMeters = 0.0f;
-    float cumulativeShiftedRadiatedEnthalpyKelvinCubicMeters = 0.0f;
+    float cumulativeBoundaryVolumeCubicMetersHigh = 0.0f;
+    float cumulativeBoundaryEnthalpyKelvinCubicMetersHigh = 0.0f;
+    float cumulativeShiftedRadiatedEnthalpyKelvinCubicMetersHigh = 0.0f;
     float accountingEventCount = 0.0f;
+    float cumulativeBoundaryVolumeCubicMetersLow = 0.0f;
+    float cumulativeBoundaryEnthalpyKelvinCubicMetersLow = 0.0f;
+    float cumulativeShiftedRadiatedEnthalpyKelvinCubicMetersLow = 0.0f;
+    float reserved = 0.0f;
 };
+static_assert(sizeof(SurfaceDomainLedgerEntry) == 32U, "Surface domain ledger entries must match the two GPU float4 blocks");
 
 } // namespace derivean::render::simulation

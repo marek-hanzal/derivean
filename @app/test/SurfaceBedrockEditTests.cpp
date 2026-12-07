@@ -97,7 +97,7 @@ bool verifySurfaceBedrockEditPreservesWater(const render::device::GraphicsDevice
             "[test-gpu] #192 %s: mismatched cells=%zu, D0 volume change=%+.6f m³ (ledger=%+.6f)\n",
             stage, mismatchedCells,
             editedBudgets.volumeCubicMeters[0] - initialBudgets.volumeCubicMeters[0],
-            ledger[0].cumulativeBoundaryVolumeCubicMeters
+            readSurfaceBoundaryVolumeCubicMeters(ledger[0])
         );
         return mismatchedCells == 0 && ledgerMatches;
     };

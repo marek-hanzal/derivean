@@ -1,4 +1,4 @@
-// Cohesive native GPU test runner and benchmark harness with --fast, --only <suite> filter, and per-suite timings (458 lines).
+// Cohesive native GPU test runner and benchmark harness with --fast, --only <suite> filter, and per-suite timings (464 lines).
 #include "FlatMapProjectionContractTests.hpp"
 #include "GpuContractTests.hpp"
 #include "ProductionPassPlanContractTests.hpp"
@@ -64,6 +64,8 @@ int main(int argumentCount, char** argumentValues) {
             ok = application::test::verifyRadiativeCoolingAndDeepTimeJump(graphicsDevice);
         } else if (std::strcmp(suiteName, "live-phase-optics") == 0) {
             ok = application::test::verifyLivePhaseOptics(graphicsDevice);
+        } else if (std::strcmp(suiteName, "surface-ledger-precision") == 0) {
+            ok = application::test::verifySurfaceLedgerPrecision(graphicsDevice);
         } else if (std::strcmp(suiteName, "readback") == 0) {
             ok = application::test::verifyAsyncPlanetReadbackSurvival(graphicsDevice);
         } else if (std::strcmp(suiteName, "phase") == 0) {
@@ -366,6 +368,9 @@ int main(int argumentCount, char** argumentValues) {
     const bool surfaceBedrockEditVerified = runTimedSuite("surfaceBedrockEdit192", [&]() {
         return application::test::verifySurfaceBedrockEditPreservesWater(graphicsDevice);
     });
+    const bool surfaceLedgerPrecisionVerified = runTimedSuite("surfaceLedgerPrecision227", [&]() {
+        return application::test::verifySurfaceLedgerPrecision(graphicsDevice);
+    });
     const bool routeIndependenceVerified = runTimedSuite("routePersistence113", [&]() {
         return application::test::verifyRouteIndependenceAndLocalPersistence113(graphicsDevice);
     });
@@ -411,6 +416,7 @@ int main(int argumentCount, char** argumentValues) {
         flatMapVerified &&
         geologicalWarpVerified &&
         surfaceBedrockEditVerified &&
+        surfaceLedgerPrecisionVerified &&
         routeIndependenceVerified &&
         productionPassPlanVerified &&
         finalReport.inspectedVoxelColumn.hasValidHit &&

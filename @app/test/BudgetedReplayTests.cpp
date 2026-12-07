@@ -2070,13 +2070,13 @@ bool verifyBudgetedReplayFrameTime74(const render::device::GraphicsDevice& graph
                         ) ||
                         std::abs(cleanLateFinalBoundaryLedger[0U].accountingEventCount - 1.0f) > 1.0e-5f ||
                         std::abs(cleanLateFinalBoundaryLedger[1U].accountingEventCount - 1.0f) > 1.0e-5f ||
-                        std::abs(cleanLateFinalBoundaryLedger[0U].cumulativeBoundaryEnthalpyKelvinCubicMeters) <
+                        std::abs(readSurfaceBoundaryEnthalpyKelvinCubicMeters(cleanLateFinalBoundaryLedger[0U])) <
                             1.0f) {
                         std::fprintf(
                             stderr,
                             "[test-gpu] FAILED (#111 review P2 C5e clean reference): D0 events=%.1f enthalpy=%.3f\n",
                             cleanLateFinalBoundaryLedger[0U].accountingEventCount,
-                            cleanLateFinalBoundaryLedger[0U].cumulativeBoundaryEnthalpyKelvinCubicMeters
+                            readSurfaceBoundaryEnthalpyKelvinCubicMeters(cleanLateFinalBoundaryLedger[0U])
                         );
                         render::simulation::releaseGpuSimulationResources(cleanLateCommitResources);
                         render::simulation::releaseGpuSimulationResources(faultLateCommitResources);
@@ -2229,7 +2229,7 @@ bool verifyBudgetedReplayFrameTime74(const render::device::GraphicsDevice& graph
                             scratchBoundaryLedgerAfterLateFailure[0U].accountingEventCount,
                             afterLateFailureBoundaryLedger[0U].accountingEventCount,
                             afterLateFailureBoundaryLedger[1U].accountingEventCount,
-                            afterLateFailureBoundaryLedger[0U].cumulativeBoundaryEnthalpyKelvinCubicMeters,
+                            readSurfaceBoundaryEnthalpyKelvinCubicMeters(afterLateFailureBoundaryLedger[0U]),
                             static_cast<double>(departingLateInteriorColumn.mantleTemperatureDeltaHigh) +
                                 static_cast<double>(departingLateInteriorColumn.mantleTemperatureDeltaLow),
                             static_cast<double>(afterLateFailureInteriorColumn.mantleTemperatureDeltaHigh) +
@@ -2360,13 +2360,13 @@ bool verifyBudgetedReplayFrameTime74(const render::device::GraphicsDevice& graph
                         "scratchD0=(ev=%.0f, H=%.3f) | liveAfterFaultD0=(ev=%.0f, H=%.3f) | "
                         "afterRetryD0=(ev=%.0f, H=%.3f) vs clean=(ev=%.0f, H=%.3f) | bitExactVsClean=%d\n",
                         scratchBoundaryLedgerAfterLateFailure[0U].accountingEventCount,
-                        scratchBoundaryLedgerAfterLateFailure[0U].cumulativeBoundaryEnthalpyKelvinCubicMeters,
+                        readSurfaceBoundaryEnthalpyKelvinCubicMeters(scratchBoundaryLedgerAfterLateFailure[0U]),
                         afterLateFailureBoundaryLedger[0U].accountingEventCount,
-                        afterLateFailureBoundaryLedger[0U].cumulativeBoundaryEnthalpyKelvinCubicMeters,
+                        readSurfaceBoundaryEnthalpyKelvinCubicMeters(afterLateFailureBoundaryLedger[0U]),
                         faultLateFinalBoundaryLedger[0U].accountingEventCount,
-                        faultLateFinalBoundaryLedger[0U].cumulativeBoundaryEnthalpyKelvinCubicMeters,
+                        readSurfaceBoundaryEnthalpyKelvinCubicMeters(faultLateFinalBoundaryLedger[0U]),
                         cleanLateFinalBoundaryLedger[0U].accountingEventCount,
-                        cleanLateFinalBoundaryLedger[0U].cumulativeBoundaryEnthalpyKelvinCubicMeters,
+                        readSurfaceBoundaryEnthalpyKelvinCubicMeters(cleanLateFinalBoundaryLedger[0U]),
                         lateRetryMatchesCleanBitExact ? 1 : 0
                     );
                     render::simulation::releaseGpuSimulationResources(cleanLateCommitResources);
