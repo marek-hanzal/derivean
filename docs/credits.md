@@ -167,6 +167,13 @@ Every physical equation, reference constant, numerical scheme, and library used 
 
 ## Planetary Astronomy, Tidal Spin Evolution & Insolation
 
+- **DeRivean, original implementation.** [CalendarFormat.cpp, revision `8dcee47`](https://github.com/marek-hanzal/derivean/blob/8dcee47fee082bc1de42b677c0bea2ba1dd38419/@app/src/calendar/fn/CalendarFormat.cpp)
+  - **Informs:** Mean solar day scaling, longitude bands and the surface HUD date and time format in `@app/src/ui/fn/FormatLocalGameClock.cpp`.
+- **U.S. Naval Observatory, Astronomical Applications Department.** *Terrestrial Time (TT).* https://aa.usno.navy.mil/faq/TT
+  - **Informs:** J2000 noon on 1 January 2000 as the game calendar's epoch.
+- **Hinnant, H. (2021).** *`chrono`-Compatible Low-Level Date Algorithms.* https://howardhinnant.github.io/date_algorithms.html#civil_from_days
+  - **Informs:** The 146,097-day proleptic Gregorian cycle used to extend C++ calendar arithmetic to geological ages.
+
 - **Darwin, G. H. (1879).** *On the precession of a viscous spheroid, and on the remote history of the Earth.* Philosophical Transactions of the Royal Society of London, 170, 447–538. https://doi.org/10.1098/rstl.1879.0073
   - **Informs:** Continuous Earth–Moon tidal recession ODE ($da/dt \propto a^{-11/2}$) and spin–orbit angular momentum exchange driving smooth planetary spin-down in `@simulation/src/astronomy/fn/TidalSpin.cpp`.
 - **Goldreich, P., & Soter, S. (1966).** *Q in the Solar System.* Icarus, 5(1–6), 375–389. https://doi.org/10.1016/0019-1035(66)90051-0

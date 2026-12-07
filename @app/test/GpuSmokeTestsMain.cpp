@@ -1,4 +1,4 @@
-// Cohesive native GPU test runner and benchmark harness with --fast, --only <suite> filter, and per-suite timings (493 lines).
+// Cohesive native GPU test runner and benchmark harness with --fast, --only <suite> filter, and per-suite timings (499 lines).
 #include "FlatMapProjectionContractTests.hpp"
 #include "GpuContractTests.hpp"
 #include "ProductionPassPlanContractTests.hpp"
@@ -70,6 +70,8 @@ int main(int argumentCount, char** argumentValues) {
             ok = application::test::verifyLivePhaseOptics(graphicsDevice);
         } else if (std::strcmp(suiteName, "hud-clock") == 0) {
             ok = application::test::verifyHudSnapshotClock(graphicsDevice);
+        } else if (std::strcmp(suiteName, "local-game-clock") == 0) {
+            ok = application::test::verifyLocalGameClock(graphicsDevice);
         } else if (std::strcmp(suiteName, "readback") == 0) {
             ok = application::test::verifyAsyncPlanetReadbackSurvival(graphicsDevice);
         } else if (std::strcmp(suiteName, "phase") == 0) {
@@ -337,6 +339,9 @@ int main(int argumentCount, char** argumentValues) {
     const bool asyncReadbackVerified = runTimedSuite("asyncReadback75", [&]() {
         return application::test::verifyAsyncPlanetReadbackSurvival(graphicsDevice);
     });
+    const bool localGameClockVerified = runTimedSuite("localGameClock240", [&]() {
+        return application::test::verifyLocalGameClock(graphicsDevice);
+    });
     const bool phaseTransitionVerified = runTimedSuite("phaseTransition77", [&]() {
         return application::test::verifyPhaseTransitionAndSolidification77(graphicsDevice);
     });
@@ -426,6 +431,7 @@ int main(int argumentCount, char** argumentValues) {
         landingWarpVerified &&
         radiativeCoolingVerified &&
         asyncReadbackVerified &&
+        localGameClockVerified &&
         phaseTransitionVerified &&
         surfaceProbeViscosityVerified &&
         enthalpyHandoffVerified &&
