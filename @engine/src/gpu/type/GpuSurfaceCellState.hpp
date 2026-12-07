@@ -24,7 +24,7 @@ struct GpuSurfaceCellState {
     float depthTemperatureProductLow = 0.0f;
     float cumulativeRadiatedDepthTemperatureLow = 0.0f;
     float thermodynamicMaterialIndex = -1.0f; // <0 = infer from gpuMaterialIndex
-    float thermalColumnDepthMeters = 0.0f;    // <=0 = use planetary reference depth
+    float thermalColumnDepthMeters = -1.0f;   // Negative = unknown. Zero is a dry planetary column.
 };
 static_assert(sizeof(GpuSurfaceCellState) == 64U, "GpuSurfaceCellState must be 4 x float4 (64 bytes)");
 

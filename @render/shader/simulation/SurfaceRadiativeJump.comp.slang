@@ -1,6 +1,7 @@
 // Cohesive 4-domain GPU surface radiative cooling, group-shared anchor solar insolation, and basal geothermal exchange shader (287 lines).
 #include "simulation/InteriorThermalCommon.slang"
 #include "simulation/SolarInsolationCommon.slang"
+#include "simulation/SurfaceThermalDepth.slang"
 
 struct SurfaceCellState {
     float4 depthMomentumTemperature;   // x = fluidDepth, y = momentumEast, z = momentumNorth, w = temperatureKelvin
@@ -102,9 +103,9 @@ void csMain(
 
     // Physical planetary mixed-layer thermal column depth (Cyriac et al., #85), independent of local AMR wave depth.
     const float thermalLayerDepthMeters = max(
-        (cellState.precisionAndThermodynamics.w > 0.0)
-            ? cellState.precisionAndThermodynamics.w
-            : uniforms.thermalMixedLayerReferenceDepthMeters,
+        resolveSurfaceThermalColumnDepthMeters(
+            cellState.precisionAndThermodynamics.w, uniforms.thermalMixedLayerReferenceDepthMeters
+        ),
         1.0e-3
     );
     float enthalpyHigh = cellState.enthalpyAndRates.x;
@@ -282,6 +283,5 @@ void csMain(
     cellState.precisionAndThermodynamics.x = enthalpyLow;
     cellState.precisionAndThermodynamics.y = netRadiatedLow;
     cellState.precisionAndThermodynamics.z = float(thermoMaterialIndex);
-    cellState.precisionAndThermodynamics.w = thermalLayerDepthMeters;
     surfaceCellStates[flatIndex] = cellState;
 }

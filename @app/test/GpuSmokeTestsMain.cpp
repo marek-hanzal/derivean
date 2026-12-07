@@ -1,4 +1,4 @@
-// Cohesive native GPU test runner and benchmark harness with --fast, --only <suite> filter, and per-suite timings (552 lines).
+// Cohesive native GPU test runner and benchmark harness with --fast, --only <suite> filter, and per-suite timings (558 lines).
 #include "FlatMapProjectionContractTests.hpp"
 #include "GpuContractTests.hpp"
 #include "LandingMaterializationRollbackTests.hpp"
@@ -66,6 +66,8 @@ int main(int argumentCount, char** argumentValues) {
             ok = application::test::verifyLandingPersistenceAndWorldAccounting(graphicsDevice);
         } else if (std::strcmp(suiteName, "same-anchor-landing") == 0) {
             ok = application::test::verifySameAnchorLanding(graphicsDevice);
+        } else if (std::strcmp(suiteName, "landing-thin-film") == 0) {
+            ok = application::test::verifyLandingThinFilm(graphicsDevice);
         } else if (std::strcmp(suiteName, "landing-warp") == 0) {
             ok = application::test::verifySurfaceControlWaitsForLanding(graphicsDevice) &&
                 application::test::verifyLandingCancelsOrbitalWarp(graphicsDevice);
@@ -354,6 +356,9 @@ int main(int argumentCount, char** argumentValues) {
     const bool landingPlanetCurrentVerified = runTimedSuite("landingPlanetCurrent233", [&]() {
         return application::test::verifyLandingPlanetCurrent(graphicsDevice);
     });
+    const bool landingThinFilmVerified = runTimedSuite("landingThinFilm234", [&]() {
+        return application::test::verifyLandingThinFilm(graphicsDevice);
+    });
     const bool landingWarpVerified = runTimedSuite("landing181And213And214", [&]() {
         const bool controlsVerified = application::test::verifySurfaceControlWaitsForLanding(graphicsDevice);
         const bool replayVerified = application::test::verifyLandingReplayAcrossOrbitalWarp(graphicsDevice);
@@ -475,6 +480,7 @@ int main(int argumentCount, char** argumentValues) {
         landingPersistenceVerified &&
         sameAnchorLandingVerified &&
         landingPlanetCurrentVerified &&
+        landingThinFilmVerified &&
         landingWarpVerified &&
         landingMaterializationVerified &&
         surfaceReadbackVerified &&
