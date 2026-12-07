@@ -64,6 +64,8 @@ An asynchronous copy records those metadata when both buffers are copied. The re
 
 The frame diagnostic report carries the live world clock and step count alongside the last published planetary snapshot. The HUD time badge follows the world clock. Planetary measurements display the timestamp and step count of the GPU snapshot they came from.
 
+Planetary volume, depth extrema, elevation and fluid-volume-weighted means use the stored physical depth. A dry cell contributes zero fluid volume. The reported continuum velocity and Courant speed estimate use the edge-flux kernel's numerical depth floor to regularize near-dry flow.
+
 ## Radiative forcing switches
 
 `enableSolarInsolation` gates incident shortwave and `enableRadiativeCoolingToSpace` gates signed longwave exchange on the planet, local surface, and hosting interior column. The GPU applies shortwave-only heat as a linear enthalpy input with a phase-dependent albedo transition. At the configured enthalpy cap, shortwave-only absorption and thermal-rate telemetry reflect the heat accepted by the column. A/B summaries report both switches and their integrated energies.

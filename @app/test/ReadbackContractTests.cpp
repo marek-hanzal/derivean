@@ -1,6 +1,7 @@
-// Cohesive GPU planet readback and reset contract suite: #75 async snapshot survival/reset fencing, #121 zero-step mechanical energy datum parity, #134 atomic GPU reset upload/submission rollback (including Reset + live 1x/3x microsteps), and #142 atomic async & blocking planet+mantle readback fault injection (2522 lines).
+// Cohesive GPU planet readback and reset contract suite: #75 async snapshot survival/reset fencing, #121 zero-step mechanical energy datum parity, #134 atomic GPU reset upload/submission rollback (including Reset + live 1x/3x microsteps), and #142 atomic async & blocking planet+mantle readback fault injection (2526 lines).
 #include "GpuContractTestHelpers.hpp"
 #include "GpuContractTests.hpp"
+#include "PlanetDepthDiagnosticTests.hpp"
 
 #include "material/fn/MaterialCatalog.hpp"
 #include "math/fn/Vector3DoubleOperations.hpp"
@@ -2279,6 +2280,9 @@ bool verifyAtomicAsynchronousPlanetReadback142(const render::device::GraphicsDev
 } // namespace
 
 bool verifyAsyncPlanetReadbackSurvival(const render::device::GraphicsDevice& graphicsDevice) {
+    if (!verifyPlanetDepthDiagnostics(graphicsDevice)) {
+        return false;
+    }
     if (!verifyHudSnapshotClock(graphicsDevice)) {
         return false;
     }

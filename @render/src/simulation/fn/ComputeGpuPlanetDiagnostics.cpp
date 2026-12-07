@@ -1,4 +1,4 @@
-// Cohesive parallel E-core GPU planet snapshot conservation, deep interior, Slice 4.3 3-layer & Slice 4.4 elevation histogram diagnostics reduction (436 lines).
+// Cohesive parallel E-core GPU planet snapshot conservation, deep interior, Slice 4.3 3-layer & Slice 4.4 elevation histogram diagnostics reduction (441 lines).
 #include "simulation/fn/ComputeGpuPlanetDiagnostics.hpp"
 
 #include "gpu/fn/GpuCrustAgeEncoding.hpp"
@@ -19,6 +19,10 @@
 namespace derivean::render::simulation {
 
 namespace {
+
+// Match the numerical depth in PlanetContinuumEdgeFlux: the Rusanov speed estimate
+// uses its regularized velocity divisor and an upper bound on reconstructed depth.
+constexpr double minimumContinuumDiagnosticDepthMeters = 1.0e-3;
 
 struct ReductionChunk {
     double totalVolumeCubicMeters = 0.0;
@@ -114,23 +118,24 @@ derivean::simulation::planet::PlanetDiagnostics computeGpuPlanetDiagnostics(
         for (std::size_t cellIndex = beginIndex; cellIndex < endIndex; ++cellIndex) {
             const engine::gpu::GpuPlanetCellState& state = gpuCellStates[cellIndex];
             const double area = planetGrid.cellAreasSquareMeters[cellIndex];
-            const double rawDepth = static_cast<double>(state.fluidDepthMeters);
-            const double depth = std::max(rawDepth, 1.0e-3);
+            const double physicalDepthMeters = std::max(static_cast<double>(state.fluidDepthMeters), 0.0);
+            const double continuumDepthMeters = std::max(physicalDepthMeters, minimumContinuumDiagnosticDepthMeters);
             const double cellBedrock = static_cast<double>(state.bedrockElevationMeters);
-            surfaceElevationsMeters[cellIndex] = (cellBedrock + depth) - referenceDepth;
+            surfaceElevationsMeters[cellIndex] = (cellBedrock - referenceDepth) + physicalDepthMeters;
             const double temperature = static_cast<double>(state.temperatureKelvin);
             const double momentumX = static_cast<double>(state.momentumComponentX);
             const double momentumY = static_cast<double>(state.momentumComponentY);
             const double momentumZ = static_cast<double>(state.momentumComponentZ);
             const double momentumSquared = momentumX * momentumX + momentumY * momentumY + momentumZ * momentumZ;
-            const double flowSpeed = std::sqrt(momentumSquared) / depth;
-            const double waveSpeed = flowSpeed + std::sqrt(gravity * depth);
+            const double flowSpeed = std::sqrt(momentumSquared) / continuumDepthMeters;
+            const double waveSpeed = flowSpeed + std::sqrt(gravity * continuumDepthMeters);
 
-            local.totalVolumeCubicMeters += depth * area;
+            local.totalVolumeCubicMeters += physicalDepthMeters * area;
             local.totalDepthEnthalpyArea +=
                 (static_cast<double>(state.depthTemperatureProduct) + static_cast<double>(state.depthTemperatureProductLow)) * area;
-            local.totalDepthTemperatureArea += depth * temperature * area;
-            local.totalDepthSolidFractionArea += depth * std::clamp(static_cast<double>(state.solidFraction), 0.0, 1.0) * area;
+            local.totalDepthTemperatureArea += physicalDepthMeters * temperature * area;
+            local.totalDepthSolidFractionArea +=
+                physicalDepthMeters * std::clamp(static_cast<double>(state.solidFraction), 0.0, 1.0) * area;
             local.totalRadiatedDepthTemperatureArea +=
                 (static_cast<double>(state.cumulativeRadiatedDepthTemperature) +
                  static_cast<double>(state.cumulativeRadiatedDepthTemperatureLow)) * area;
@@ -169,7 +174,7 @@ derivean::simulation::planet::PlanetDiagnostics computeGpuPlanetDiagnostics(
                     density,
                     gravity,
                     referenceDepth,
-                    rawDepth,
+                    physicalDepthMeters,
                     cellBedrock,
                     momentumX,
                     momentumY,
@@ -177,8 +182,8 @@ derivean::simulation::planet::PlanetDiagnostics computeGpuPlanetDiagnostics(
                 );
             local.totalKineticEnergy += cellMechanicalEnergy.kineticEnergyJoules;
             local.totalPotentialEnergy += cellMechanicalEnergy.availablePotentialEnergyJoules;
-            local.minimumDepthMeters = std::min(local.minimumDepthMeters, depth);
-            local.maximumDepthMeters = std::max(local.maximumDepthMeters, depth);
+            local.minimumDepthMeters = std::min(local.minimumDepthMeters, physicalDepthMeters);
+            local.maximumDepthMeters = std::max(local.maximumDepthMeters, physicalDepthMeters);
             local.minimumTemperatureKelvin = std::min(local.minimumTemperatureKelvin, temperature);
             local.maximumTemperatureKelvin = std::max(local.maximumTemperatureKelvin, temperature);
             local.maximumFlowSpeedMetersPerSecond = std::max(local.maximumFlowSpeedMetersPerSecond, flowSpeed);
