@@ -1,4 +1,4 @@
-// Cohesive native GPU test runner and benchmark harness with --fast, --only <suite> filter, and per-suite timings (458 lines).
+// Cohesive native GPU test runner and benchmark harness with --fast, --only <suite> filter, and per-suite timings (460 lines).
 #include "FlatMapProjectionContractTests.hpp"
 #include "GpuContractTests.hpp"
 #include "ProductionPassPlanContractTests.hpp"
@@ -59,7 +59,8 @@ int main(int argumentCount, char** argumentValues) {
         } else if (std::strcmp(suiteName, "landing") == 0) {
             ok = application::test::verifyLandingPersistenceAndWorldAccounting(graphicsDevice);
         } else if (std::strcmp(suiteName, "landing-warp") == 0) {
-            ok = application::test::verifyLandingCancelsOrbitalWarp(graphicsDevice);
+            ok = application::test::verifySurfaceControlWaitsForLanding(graphicsDevice) &&
+                application::test::verifyLandingCancelsOrbitalWarp(graphicsDevice);
         } else if (std::strcmp(suiteName, "radiative") == 0) {
             ok = application::test::verifyRadiativeCoolingAndDeepTimeJump(graphicsDevice);
         } else if (std::strcmp(suiteName, "live-phase-optics") == 0) {
@@ -309,8 +310,9 @@ int main(int argumentCount, char** argumentValues) {
     const bool landingPersistenceVerified = runTimedSuite("landingPersistence72", [&]() {
         return application::test::verifyLandingPersistenceAndWorldAccounting(graphicsDevice);
     });
-    const bool landingWarpVerified = runTimedSuite("landingWarp214", [&]() {
-        return application::test::verifyLandingCancelsOrbitalWarp(graphicsDevice);
+    const bool landingWarpVerified = runTimedSuite("landing181And214", [&]() {
+        return application::test::verifySurfaceControlWaitsForLanding(graphicsDevice) &&
+            application::test::verifyLandingCancelsOrbitalWarp(graphicsDevice);
     });
     const bool radiativeCoolingVerified = runTimedSuite("radiativeSlice1And76", [&]() {
         return application::test::verifyRadiativeCoolingAndDeepTimeJump(graphicsDevice);
