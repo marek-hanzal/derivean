@@ -1,6 +1,6 @@
 // Cohesive Metal GPU contract suite for Slice 4.4 (#97): rate-independent bit-identical geological time-warp across warp speeds and
 // frame budgets, authoritative GPU diagnostic map overlays (3D globe & 2:1 flat map), area-weighted elevation histogram
-// invariants, same-seed GPU A/B ablation comparison (#144), orbital warp rollback (#107), and Pass 2 macOS arm64 / Metal performance profiling (2169 lines).
+// invariants, same-seed GPU A/B ablation comparison (#144), orbital warp rollback (#107), and Pass 2 macOS arm64 / Metal performance profiling (2170 lines).
 #include "AblationExperimentDurationContractTests.hpp"
 #include "GpuContractTests.hpp"
 
@@ -311,6 +311,7 @@ bool renderOrbitalOverlayAndSummarize(
     SDL_EndGPUCopyPass(copyPass);
 
     SDL_GPUFence* fence = SDL_SubmitGPUCommandBufferAndAcquireFence(commandBuffer);
+    worldRenderer.resolveHorizonSubmission(commandBuffer, fence != nullptr);
     if (fence == nullptr) {
         return false;
     }
@@ -2036,7 +2037,7 @@ bool verifyGeologicalWarpOverlaysAndAblation97(
                 cameraPosition,
                 glm::normalize(glm::vec3{0.55f, 0.72f, 0.42f})
             );
-            SDL_SubmitGPUCommandBuffer(commandBuffer);
+            worldRenderer.resolveHorizonSubmission(commandBuffer, SDL_SubmitGPUCommandBuffer(commandBuffer));
         }
         SDL_WaitForGPUIdle(graphicsDevice.deviceHandle());
         const auto endClock = std::chrono::steady_clock::now();

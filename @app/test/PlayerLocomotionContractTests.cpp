@@ -1,5 +1,5 @@
 // Player interaction fixtures share the production probe and locomotion path for swept collision,
-// ray-bound teleport, buoyancy, and deferred probe readbacks (#110, #127, #172, #204, #221, #230) (2538 lines).
+// ray-bound teleport, buoyancy, and deferred probe readbacks (#110, #127, #172, #204, #221, #230) (2541 lines).
 #include "FineCollisionPatchTests.hpp"
 #include "GpuContractTestHelpers.hpp"
 #include "GpuContractTests.hpp"
@@ -1613,6 +1613,7 @@ bool verifyPlayerLocomotionAndCollision110(const render::device::GraphicsDevice&
                 SDL_DownloadFromGPUTexture(copyPass, &sourceRegion, &destinationInfo);
                 SDL_EndGPUCopyPass(copyPass);
                 SDL_GPUFence* fence = SDL_SubmitGPUCommandBufferAndAcquireFence(renderCommandBuffer);
+                worldRenderer.resolveHorizonSubmission(renderCommandBuffer, fence != nullptr);
                 SDL_WaitForGPUFences(graphicsDevice.deviceHandle(), true, &fence, 1U);
                 SDL_ReleaseGPUFence(graphicsDevice.deviceHandle(), fence);
 
@@ -1855,6 +1856,7 @@ bool verifyPlayerLocomotionAndCollision110(const render::device::GraphicsDevice&
                     SDL_DownloadFromGPUTexture(copyPass, &sourceRegion, &destinationInfo);
                     SDL_EndGPUCopyPass(copyPass);
                     SDL_GPUFence* fence = SDL_SubmitGPUCommandBufferAndAcquireFence(renderCommandBuffer);
+                    transitionRenderer.resolveHorizonSubmission(renderCommandBuffer, fence != nullptr);
                     SDL_WaitForGPUFences(graphicsDevice.deviceHandle(), true, &fence, 1U);
                     SDL_ReleaseGPUFence(graphicsDevice.deviceHandle(), fence);
 
@@ -1939,6 +1941,7 @@ bool verifyPlayerLocomotionAndCollision110(const render::device::GraphicsDevice&
                     SDL_DownloadFromGPUTexture(copyPass, &sourceRegion, &destinationInfo);
                     SDL_EndGPUCopyPass(copyPass);
                     SDL_GPUFence* fence = SDL_SubmitGPUCommandBufferAndAcquireFence(renderCommandBuffer);
+                    transitionRenderer.resolveHorizonSubmission(renderCommandBuffer, fence != nullptr);
                     SDL_WaitForGPUFences(graphicsDevice.deviceHandle(), true, &fence, 1U);
                     SDL_ReleaseGPUFence(graphicsDevice.deviceHandle(), fence);
 

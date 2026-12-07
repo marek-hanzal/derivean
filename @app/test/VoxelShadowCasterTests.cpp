@@ -135,13 +135,16 @@ bool verifyThinVoxelCasterShadows(const render::device::GraphicsDevice& graphics
         SDL_GPUCopyPass* copy = SDL_BeginGPUCopyPass(commands);
         if (copy == nullptr) {
             SDL_CancelGPUCommandBuffer(commands);
+            renderer.resolveHorizonSubmission(commands, false);
             return false;
         }
         const SDL_GPUTextureRegion region{colorTarget.get(), 0U, 0U, 0U, 0U, 0U, imageWidth, imageHeight, 1U};
         const SDL_GPUTextureTransferInfo destination{download.get(), 0U, imageWidth, imageHeight};
         SDL_DownloadFromGPUTexture(copy, &region, &destination);
         SDL_EndGPUCopyPass(copy);
-        if (!SDL_SubmitGPUCommandBuffer(commands) || !SDL_WaitForGPUIdle(device)) {
+        const bool submitted = SDL_SubmitGPUCommandBuffer(commands);
+        renderer.resolveHorizonSubmission(commands, submitted);
+        if (!submitted || !SDL_WaitForGPUIdle(device)) {
             return false;
         }
         frameMilliseconds = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();

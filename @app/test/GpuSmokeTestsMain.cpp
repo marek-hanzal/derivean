@@ -1,6 +1,7 @@
-// Cohesive native GPU test runner and benchmark harness with --fast, --only <suite> filter, and per-suite timings (598 lines).
+// Cohesive native GPU test runner and benchmark harness with --fast, --only <suite> filter, and per-suite timings (607 lines).
 #include "FlatMapProjectionContractTests.hpp"
 #include "GpuContractTests.hpp"
+#include "HorizonSubmissionTests.hpp"
 #include "LandingLithologyTests.hpp"
 #include "LandingMaterializationRollbackTests.hpp"
 #include "OrbitalPlayerCompassContractTests.hpp"
@@ -135,6 +136,8 @@ int main(int argumentCount, char** argumentValues) {
             ok = application::test::verifyLiveTemperatureRate(graphicsDevice);
         } else if (std::strcmp(suiteName, "crust-age") == 0) {
             ok = application::test::verifyCrustAgePrecision(graphicsDevice);
+        } else if (std::strcmp(suiteName, "horizon-submission") == 0) {
+            ok = application::test::verifyHorizonSubmissionRecovery(graphicsDevice);
         } else if (std::strcmp(suiteName, "lighting") == 0) {
             ok = application::test::verifySurfaceLightingAndCastShadows(graphicsDevice);
         } else if (std::strcmp(suiteName, "voxel-shadow") == 0) {
@@ -288,7 +291,7 @@ int main(int argumentCount, char** argumentValues) {
             surfaceCameraPosition,
             glm::normalize(glm::vec3{0.4f, 0.85f, 0.35f})
         );
-        SDL_SubmitGPUCommandBuffer(commandBuffer);
+        worldRenderer.resolveHorizonSubmission(commandBuffer, SDL_SubmitGPUCommandBuffer(commandBuffer));
     }
     SDL_WaitForGPUIdle(graphicsDevice.deviceHandle());
     const auto renderOnlyEnd = std::chrono::steady_clock::now();
@@ -330,7 +333,9 @@ int main(int argumentCount, char** argumentValues) {
             glm::normalize(glm::vec3{0.4f, 0.85f, 0.35f})
         );
         diagnosticHud.renderOverlay(globeCommandBuffer, offscreenColor);
-        diagnosticHud.finishFrameSubmission(SDL_SubmitGPUCommandBuffer(globeCommandBuffer));
+        const bool globeSubmitted = SDL_SubmitGPUCommandBuffer(globeCommandBuffer);
+        diagnosticHud.finishFrameSubmission(globeSubmitted);
+        worldRenderer.resolveHorizonSubmission(globeCommandBuffer, globeSubmitted);
         SDL_WaitForGPUIdle(graphicsDevice.deviceHandle());
     }
 
@@ -389,6 +394,9 @@ int main(int argumentCount, char** argumentValues) {
     });
     const bool surfaceReadbackVerified = runTimedSuite("landingReadback156", [&]() {
         return application::test::verifySurfaceReadbackRetry(graphicsDevice);
+    });
+    const bool horizonSubmissionVerified = runTimedSuite("horizonSubmission270", [&]() {
+        return application::test::verifyHorizonSubmissionRecovery(graphicsDevice);
     });
     const bool radiativeCoolingVerified = runTimedSuite("radiativeSlice1And76", [&]() {
         return application::test::verifyRadiativeCoolingAndDeepTimeJump(graphicsDevice);
@@ -519,6 +527,7 @@ int main(int argumentCount, char** argumentValues) {
         landingWarpVerified &&
         landingMaterializationVerified &&
         surfaceReadbackVerified &&
+        horizonSubmissionVerified &&
         radiativeCoolingVerified &&
         asyncReadbackVerified &&
         localGameClockVerified &&

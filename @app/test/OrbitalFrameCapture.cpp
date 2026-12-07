@@ -67,6 +67,7 @@ bool OrbitalFrameCapture::capture(
     auto* copyPass = SDL_BeginGPUCopyPass(commandBuffer);
     if (copyPass == nullptr) {
         SDL_CancelGPUCommandBuffer(commandBuffer);
+        renderer.resolveHorizonSubmission(commandBuffer, false);
         return false;
     }
     SDL_GPUTextureRegion source{};
@@ -80,6 +81,7 @@ bool OrbitalFrameCapture::capture(
     SDL_DownloadFromGPUTexture(copyPass, &source, &destination);
     SDL_EndGPUCopyPass(copyPass);
     auto* fence = SDL_SubmitGPUCommandBufferAndAcquireFence(commandBuffer);
+    renderer.resolveHorizonSubmission(commandBuffer, fence != nullptr);
     if (fence == nullptr) {
         return false;
     }

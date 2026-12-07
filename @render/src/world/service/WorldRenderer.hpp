@@ -38,6 +38,9 @@ public:
         float displayPixelScale = 1.0f
     ) const;
 
+    // Resolve recorded horizon uploads when the caller submits or cancels the draw's command buffer.
+    void resolveHorizonSubmission(SDL_GPUCommandBuffer* commandBuffer, bool submitted) const noexcept;
+
 private:
     SDL_GPUDevice* gpuDevice_ = nullptr;
     SDL_GPUGraphicsPipeline* orbitalGlobePipeline_ = nullptr;
@@ -61,6 +64,7 @@ private:
     // - nearHorizonGlobeVertexBuffer_: <=3.1 deg collar subdivided N=48 (<=0.13 m chord sagitta) around D3.
     // - horizonGlobeVertexBuffer_: outer 25/55/360 deg sphere cap (N=4 / N=2 / N=1).
     // - horizonSeamPatchBuffer_: 48 closest live Delaunay triangles for exact D3 outer-ring morphing.
+    mutable SDL_GPUCommandBuffer* horizonUploadCommandBuffer_ = nullptr;
     mutable SDL_GPUBuffer* horizonGlobeVertexBuffer_ = nullptr;
     mutable SDL_GPUTransferBuffer* horizonGlobeUploadBuffer_ = nullptr;
     mutable std::uint32_t horizonGlobeVertexCapacity_ = 0U;

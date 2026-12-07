@@ -273,7 +273,7 @@ bool verifySkyDomeAndPhysicalSun126(const render::device::GraphicsDevice& graphi
         SDL_GPUTextureTransferInfo destinationInfo{downloadTransferBuffer, 0U, renderWidth, renderHeight};
         SDL_DownloadFromGPUTexture(copyPass, &sourceRegion, &destinationInfo);
         SDL_EndGPUCopyPass(copyPass);
-        SDL_SubmitGPUCommandBuffer(commandBuffer);
+        worldRenderer.resolveHorizonSubmission(commandBuffer, SDL_SubmitGPUCommandBuffer(commandBuffer));
         SDL_WaitForGPUIdle(graphicsDevice.deviceHandle());
         lastOffscreenRenderNanoseconds = SDL_GetTicksNS() - renderStartNanoseconds;
 

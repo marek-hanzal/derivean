@@ -1,4 +1,4 @@
-// Cohesive desktop application loop owning fixed 1/60 s split-clock micro-stepping, orbit-only time-warp dispatch, adaptive ground-to-space projection, and SDL_GPU presentation (300 lines).
+// Cohesive desktop application loop owning fixed 1/60 s split-clock micro-stepping, orbit-only time-warp dispatch, adaptive ground-to-space projection, and SDL_GPU presentation (301 lines).
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
 #include "camera/fn/CameraOperations.hpp"
 #include "device/service/GraphicsDevice.hpp"
@@ -276,6 +276,7 @@ int main(int /*argumentCount*/, char** /*argumentValues*/) {
 
             SDL_GPUFence* frameFence = SDL_SubmitGPUCommandBufferAndAcquireFence(commandBuffer);
             diagnosticOverlay.finishFrameSubmission(frameFence != nullptr);
+            worldRenderer.resolveHorizonSubmission(commandBuffer, frameFence != nullptr);
             gpuSimulationEngine.trackSubmittedFence(frameFence, requestPlanetSnapshot, &worldState);
             if (worldState.activeViewMode != viewModeBeforeTransition) {
                 application::input::applyViewModePointerCapture(mainWindow, worldState.activeViewMode);
