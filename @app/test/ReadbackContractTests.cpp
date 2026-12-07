@@ -1,4 +1,4 @@
-// Cohesive GPU planet readback and reset contract suite: #75 async snapshot survival/reset fencing, #121 zero-step mechanical energy datum parity, #134 atomic GPU reset upload/submission rollback, and #142 atomic async & blocking planet+mantle readback fault injection (2029 lines).
+// Cohesive GPU planet readback and reset contract suite: #75 async snapshot survival/reset fencing, #121 zero-step mechanical energy datum parity, #134 atomic GPU reset upload/submission rollback, and #142 atomic async & blocking planet+mantle readback fault injection (2033 lines).
 #include "GpuContractTestHelpers.hpp"
 #include "GpuContractTests.hpp"
 
@@ -69,6 +69,7 @@ bool verifyMechanicalEnergyReadbackContract121(const render::device::GraphicsDev
             afterDiag.completedStepCount == 0ULL &&
             beforeDiag.elapsedTimeSeconds == 0.0 &&
             afterDiag.elapsedTimeSeconds == 0.0 &&
+            afterDiag.courantFriedrichsLewyNumber == 0.0 &&
             beforeDiag.totalMechanicalEnergyJoules == 0.0 &&
             afterDiag.totalMechanicalEnergyJoules == 0.0 &&
             afterDiag.maximumFlowSpeedMetersPerSecond == 0.0 &&
@@ -522,6 +523,7 @@ bool downloadCompleteGpuResetStateSnapshot(
         resources.planetCellCount * static_cast<std::uint32_t>(sizeof(engine::gpu::GpuPlanetMantleLayerState));
     return render::simulation::downloadPlanetStateAndMantleBlocking(
                resources,
+               resources.activePlanetBufferIndex,
                outputSnapshot.planetCellStates.data(),
                planetCellByteCount,
                outputSnapshot.planetMantleLayerStates.data(),
@@ -1468,13 +1470,13 @@ bool verifyAtomicAsynchronousPlanetReadback142(const render::device::GraphicsDev
             return false;
         }
         if (resources.pendingPlanetReadbackFence == nullptr ||
-            resources.pendingPlanetReadbackGeneration <= baselinePublishedGeneration) {
+            resources.pendingPlanetReadback.generation <= baselinePublishedGeneration) {
             std::fprintf(
                 stderr,
                 "[test-gpu] FAILED (#142 %s +100y dispatch): pendingFence=%p pendingGeneration=%llu baseline=%llu\n",
                 planetReadbackMapFaultLabel(faultKind),
                 static_cast<void*>(resources.pendingPlanetReadbackFence),
-                static_cast<unsigned long long>(resources.pendingPlanetReadbackGeneration),
+                static_cast<unsigned long long>(resources.pendingPlanetReadback.generation),
                 static_cast<unsigned long long>(baselinePublishedGeneration)
             );
             render::simulation::releaseGpuSimulationResources(resources);
@@ -1503,7 +1505,7 @@ bool verifyAtomicAsynchronousPlanetReadback142(const render::device::GraphicsDev
             !publishedDuringFault &&
             !secondPollPublishedAfterRetirement &&
             (resources.pendingPlanetReadbackFence == nullptr) &&
-            (resources.pendingPlanetReadbackGeneration == 0ULL) &&
+            (resources.pendingPlanetReadback.generation == 0ULL) &&
             resources.deferredPlanetReadbackRequested &&
             (resources.publishedPlanetReadbackGeneration == baselinePublishedGeneration) &&
             simulation::time::areSimulationClocksEqual(
@@ -1552,7 +1554,7 @@ bool verifyAtomicAsynchronousPlanetReadback142(const render::device::GraphicsDev
         const bool phantomFenceAvoided =
             skippedCopySubmitted &&
             (resources.pendingPlanetReadbackFence == nullptr) &&
-            (resources.pendingPlanetReadbackGeneration == 0ULL) &&
+            (resources.pendingPlanetReadback.generation == 0ULL) &&
             resources.deferredPlanetReadbackRequested;
         resources.planetDownloadBuffer = savedPlanetDownloadBuffer;
         resources.planetMantleLayerDownloadBuffer = savedMantleDownloadBuffer;
@@ -1743,12 +1745,10 @@ bool verifyAtomicAsynchronousPlanetReadback142(const render::device::GraphicsDev
         // Verify applyPlanetSnapshotToWorldState rejects incomplete mantle spans without mutating worldState.
         const std::span<const engine::gpu::GpuPlanetMantleLayerState> truncatedMantleSpan{};
         const bool incompleteSnapshotApplied = render::simulation::applyPlanetSnapshotToWorldState(
-            blockingResources,
             blockingWorld,
             blockingResources.planetReadbackScratch,
             truncatedMantleSpan,
-            oneHundredYearsSeconds,
-            1ULL
+            {simulation::time::makeSimulationClock(oneHundredYearsSeconds), 1ULL}
         );
         if (incompleteSnapshotApplied ||
             !arePlanetStatesBitIdentical(blockingWorld.currentPlanetState, initialPlanetState) ||
@@ -1796,6 +1796,9 @@ bool verifyAtomicAsynchronousPlanetReadback142(const render::device::GraphicsDev
 } // namespace
 
 bool verifyAsyncPlanetReadbackSurvival(const render::device::GraphicsDevice& graphicsDevice) {
+    if (!verifyPlanetReadbackStepDuration171(graphicsDevice)) {
+        return false;
+    }
     if (!verifyMechanicalEnergyReadbackContract121(graphicsDevice)) {
         return false;
     }
@@ -2010,6 +2013,7 @@ bool verifyAsyncPlanetReadbackSurvival(const render::device::GraphicsDevice& gra
             }
         }
         if (!pollPreservedResetWorld ||
+            resetWorld.latestPlanetDiagnostics.courantFriedrichsLewyNumber != 0.0 ||
             std::abs(resetWorld.latestPlanetDiagnostics.meanTemperatureKelvin - initialMeanTemp) > 0.1 ||
             frozenSurfaceCount > 0U) {
             std::fprintf(

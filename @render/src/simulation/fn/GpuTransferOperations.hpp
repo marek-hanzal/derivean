@@ -98,9 +98,10 @@ bool copyDownloadedPlanetStateAndMantle(
     std::uint32_t mantleLayerByteCount
 ) noexcept;
 
-// Downloads both active planet cell state and mantle layer state buffers in one copy pass + one fence (#111, #142).
+// Downloads planet and mantle buffers from the same slot in one copy pass + one fence (#111, #142).
 bool downloadPlanetStateAndMantleBlocking(
     const GpuSimulationResources& resources,
+    std::uint32_t planetBufferIndex,
     void* destinationPlanetCellData,
     std::uint32_t planetCellByteCount,
     void* destinationMantleLayerData,

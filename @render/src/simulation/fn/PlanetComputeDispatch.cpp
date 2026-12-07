@@ -1,4 +1,4 @@
-// Cohesive GPU planet continuum step, continuous solar/interior/Slice 4.3 jump dispatch, and atomic split-clock async/blocking planet+mantle readback harvest & sync (920 lines).
+// Cohesive GPU planet continuum step, continuous solar/interior/Slice 4.3 jump dispatch, and atomic split-clock async/blocking planet+mantle readback harvest & sync (906 lines).
 #include "simulation/fn/PlanetComputeDispatch.hpp"
 
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
@@ -293,6 +293,7 @@ void beginPlanetWriteOnCommandBuffer(
         resources.preRecordPlanetClock = committedClock;
         resources.preRecordPlanetElapsedSeconds = resources.gpuPlanetCommittedElapsedSeconds;
         resources.preRecordPlanetStepCount = resources.gpuPlanetCommittedStepCount;
+        resources.preRecordPlanetContinuumStepDurationSeconds = resources.planetContinuumStepDurationSeconds;
     }
 }
 
@@ -307,8 +308,6 @@ void dispatchPlanetContinuumStep(
         return;
     }
     beginPlanetWriteOnCommandBuffer(resources, commandBuffer);
-
-    resources.lastPlanetStepDeltaSeconds = stepDeltaSeconds;
 
     // Pass A: 122,880 orthogonal Voronoi-Delaunay surface continuum edge fluxes.
     {
@@ -416,6 +415,7 @@ void dispatchPlanetContinuumStep(
         resources.gpuPlanetCommittedElapsedSeconds =
             derivean::simulation::time::toTotalSeconds(resources.gpuPlanetCommittedClock);
         resources.gpuPlanetCommittedStepCount += 1ULL;
+        resources.planetContinuumStepDurationSeconds = stepDeltaSeconds;
     }
 }
 
@@ -486,6 +486,7 @@ void dispatchPlanetRadiativeCoolingPass(
     resources.gpuPlanetCommittedElapsedSeconds =
         derivean::simulation::time::toTotalSeconds(resources.gpuPlanetCommittedClock);
     resources.gpuPlanetCommittedStepCount += 1ULL;
+    resources.planetContinuumStepDurationSeconds = 0.0;
 }
 
 void dispatchPlanetRadiativeCoolingPass(
@@ -505,12 +506,10 @@ void dispatchPlanetRadiativeCoolingPass(
 }
 
 bool applyPlanetSnapshotToWorldState(
-    const GpuSimulationResources& resources,
     engine::world::SimulationWorldState& worldState,
     std::span<const engine::gpu::GpuPlanetCellState> snapshot,
     std::span<const engine::gpu::GpuPlanetMantleLayerState> mantleLayerSnapshot,
-    const derivean::simulation::time::SimulationClock& capturedElapsedClock,
-    std::uint64_t capturedStepCount
+    const PlanetReadbackMetadata& metadata
 ) {
     const std::size_t cellCount = worldState.planetGrid.totalCellCount;
     if (cellCount == 0U ||
@@ -518,7 +517,7 @@ bool applyPlanetSnapshotToWorldState(
         mantleLayerSnapshot.size() != cellCount) {
         return false;
     }
-    const double capturedElapsedTimeSeconds = derivean::simulation::time::toTotalSeconds(capturedElapsedClock);
+    const double capturedElapsedTimeSeconds = derivean::simulation::time::toTotalSeconds(metadata.elapsedClock);
     auto& livePlanet = worldState.currentPlanetState;
     if (livePlanet.fluidDepthMeters.size() < cellCount ||
         livePlanet.bedrockElevationMeters.size() < cellCount ||
@@ -532,9 +531,9 @@ bool applyPlanetSnapshotToWorldState(
         livePlanet.isostaticElevationMeters.size() < cellCount) {
         return false;
     }
-    livePlanet.elapsedSimulationClock = capturedElapsedClock;
+    livePlanet.elapsedSimulationClock = metadata.elapsedClock;
     livePlanet.elapsedTimeSeconds = capturedElapsedTimeSeconds;
-    livePlanet.completedStepCount = capturedStepCount;
+    livePlanet.completedStepCount = metadata.completedStepCount;
     if (livePlanet.solidFraction.size() < cellCount) {
         livePlanet.solidFraction.resize(cellCount, 0.0);
     }
@@ -694,7 +693,7 @@ bool applyPlanetSnapshotToWorldState(
             static_cast<double>(gpuState.cumulativeGeothermalDepthTemperatureLow);
     }
 
-    worldState.lastSynchronizedPlanetClock = capturedElapsedClock;
+    worldState.lastSynchronizedPlanetClock = metadata.elapsedClock;
     worldState.lastSyncedPlanetTimeSeconds = capturedElapsedTimeSeconds;
     worldState.latestPlanetDiagnostics = computeGpuPlanetDiagnostics(
         worldState.planetGrid,
@@ -704,9 +703,9 @@ bool applyPlanetSnapshotToWorldState(
         worldState.initialPlanetState.initialTotalFluidMassKilograms,
         worldState.initialPlanetState.initialTotalThermalEnergyJoules,
         worldState.initialPlanetState.initialTotalMantleEnergyJoules,
-        capturedElapsedClock,
-        capturedStepCount,
-        resources.lastPlanetStepDeltaSeconds,
+        metadata.elapsedClock,
+        metadata.completedStepCount,
+        metadata.continuumStepDurationSeconds,
         worldState.efficiencyThreadPool.get()
     );
     livePlanet.cumulativeRadiatedEnergyJoules = worldState.latestPlanetDiagnostics.totalRadiatedEnergyJoules;
@@ -717,24 +716,6 @@ bool applyPlanetSnapshotToWorldState(
     livePlanet.lastInstantaneousRadiogenicPowerWatts = worldState.latestPlanetDiagnostics.instantaneousRadiogenicPowerWatts;
     livePlanet.lastInstantaneousGeothermalPowerWatts = worldState.latestPlanetDiagnostics.instantaneousGeothermalPowerWatts;
     return true;
-}
-
-bool applyPlanetSnapshotToWorldState(
-    const GpuSimulationResources& resources,
-    engine::world::SimulationWorldState& worldState,
-    std::span<const engine::gpu::GpuPlanetCellState> snapshot,
-    std::span<const engine::gpu::GpuPlanetMantleLayerState> mantleLayerSnapshot,
-    double capturedElapsedTimeSeconds,
-    std::uint64_t capturedStepCount
-) {
-    return applyPlanetSnapshotToWorldState(
-        resources,
-        worldState,
-        snapshot,
-        mantleLayerSnapshot,
-        derivean::simulation::time::makeSimulationClock(capturedElapsedTimeSeconds),
-        capturedStepCount
-    );
 }
 
 bool harvestCompletedPlanetReadback(
@@ -755,7 +736,7 @@ bool harvestCompletedPlanetReadback(
             SDL_ReleaseGPUFence(resources.gpuDevice, resources.pendingPlanetReadbackFence);
         }
         resources.pendingPlanetReadbackFence = nullptr;
-        resources.pendingPlanetReadbackGeneration = 0ULL;
+        resources.pendingPlanetReadback = {};
         resources.publishedPlanetReadbackGeneration = resources.nextPlanetReadbackGeneration++;
         return false;
     }
@@ -773,7 +754,7 @@ bool harvestCompletedPlanetReadback(
     }
 
     bool publishedSnapshot = false;
-    if (resources.pendingPlanetReadbackGeneration > resources.publishedPlanetReadbackGeneration) {
+    if (resources.pendingPlanetReadback.generation > resources.publishedPlanetReadbackGeneration) {
         const std::size_t planetCellCount = resources.planetCellCount;
         const std::uint32_t planetCellByteCount =
             resources.planetCellCount * static_cast<std::uint32_t>(sizeof(engine::gpu::GpuPlanetCellState));
@@ -796,14 +777,12 @@ bool harvestCompletedPlanetReadback(
                 resources.planetMantleLayerReadbackScratch.data(), planetCellCount
             };
             if (applyPlanetSnapshotToWorldState(
-                    resources,
                     worldState,
                     planetCellSnapshot,
                     mantleLayerSnapshot,
-                    resources.pendingPlanetReadbackClock,
-                    resources.pendingPlanetReadbackStepCount
+                    resources.pendingPlanetReadback
                 )) {
-                resources.publishedPlanetReadbackGeneration = resources.pendingPlanetReadbackGeneration;
+                resources.publishedPlanetReadbackGeneration = resources.pendingPlanetReadback.generation;
                 publishedSnapshot = true;
             }
         }
@@ -821,7 +800,7 @@ bool harvestCompletedPlanetReadback(
         SDL_ReleaseGPUFence(resources.gpuDevice, resources.pendingPlanetReadbackFence);
     }
     resources.pendingPlanetReadbackFence = nullptr;
-    resources.pendingPlanetReadbackGeneration = 0ULL;
+    resources.pendingPlanetReadback = {};
     return publishedSnapshot;
 }
 
@@ -830,13 +809,19 @@ bool syncCurrentPlanetStateBlocking(
     engine::world::SimulationWorldState& worldState,
     SDL_GPUCommandBuffer* unsubmittedCommandBuffer
 ) {
+    const bool hasUnsubmittedWritesOnCallerBuffer =
+        unsubmittedCommandBuffer != nullptr && unsubmittedCommandBuffer == resources.activeRecordingCommandBuffer;
+    const std::uint32_t residentPlanetBufferIndex = hasUnsubmittedWritesOnCallerBuffer
+        ? resources.protectedPreRecordPlanetBufferIndex
+        : resources.activePlanetBufferIndex;
     const std::size_t planetCellCount = resources.planetCellCount;
     if (resources.gpuDevice == nullptr ||
         planetCellCount == 0U ||
         resources.planetReadbackScratch.size() < planetCellCount ||
         resources.planetMantleLayerReadbackScratch.size() < planetCellCount ||
-        resources.planetCellStateBuffers[resources.activePlanetBufferIndex] == nullptr ||
-        resources.planetMantleLayerBuffers[resources.activePlanetBufferIndex] == nullptr ||
+        residentPlanetBufferIndex >= GpuSimulationResources::kPlanetBufferSlotCount ||
+        resources.planetCellStateBuffers[residentPlanetBufferIndex] == nullptr ||
+        resources.planetMantleLayerBuffers[residentPlanetBufferIndex] == nullptr ||
         resources.planetDownloadBuffer == nullptr ||
         resources.planetMantleLayerDownloadBuffer == nullptr) {
         return false;
@@ -854,7 +839,7 @@ bool syncCurrentPlanetStateBlocking(
             SDL_ReleaseGPUFence(resources.gpuDevice, resources.pendingPlanetReadbackFence);
         }
         resources.pendingPlanetReadbackFence = nullptr;
-        resources.pendingPlanetReadbackGeneration = 0ULL;
+        resources.pendingPlanetReadback = {};
     }
 
     const std::uint32_t planetCellByteCount =
@@ -863,6 +848,7 @@ bool syncCurrentPlanetStateBlocking(
         resources.planetCellCount * static_cast<std::uint32_t>(sizeof(engine::gpu::GpuPlanetMantleLayerState));
     if (!downloadPlanetStateAndMantleBlocking(
             resources,
+            residentPlanetBufferIndex,
             resources.planetReadbackScratch.data(),
             planetCellByteCount,
             resources.planetMantleLayerReadbackScratch.data(),
@@ -873,19 +859,21 @@ bool syncCurrentPlanetStateBlocking(
         }
         return false;
     }
-    const bool hasUnsubmittedWritesOnCallerBuffer =
-        (unsubmittedCommandBuffer != nullptr &&
-         unsubmittedCommandBuffer == resources.activeRecordingCommandBuffer);
-    const auto residentElapsedClock = hasUnsubmittedWritesOnCallerBuffer
-        ? derivean::simulation::time::resolveSynchronizedSimulationClock(
-              resources.preRecordPlanetClock, resources.preRecordPlanetElapsedSeconds
-          )
-        : derivean::simulation::time::resolveSynchronizedSimulationClock(
-              resources.gpuPlanetCommittedClock, resources.gpuPlanetCommittedElapsedSeconds
-          );
-    const std::uint64_t residentStepCount = hasUnsubmittedWritesOnCallerBuffer
-        ? resources.preRecordPlanetStepCount
-        : resources.gpuPlanetCommittedStepCount;
+    const PlanetReadbackMetadata metadata = hasUnsubmittedWritesOnCallerBuffer
+        ? PlanetReadbackMetadata{
+              derivean::simulation::time::resolveSynchronizedSimulationClock(
+                  resources.preRecordPlanetClock, resources.preRecordPlanetElapsedSeconds
+              ),
+              resources.preRecordPlanetStepCount,
+              resources.preRecordPlanetContinuumStepDurationSeconds,
+          }
+        : PlanetReadbackMetadata{
+              derivean::simulation::time::resolveSynchronizedSimulationClock(
+                  resources.gpuPlanetCommittedClock, resources.gpuPlanetCommittedElapsedSeconds
+              ),
+              resources.gpuPlanetCommittedStepCount,
+              resources.planetContinuumStepDurationSeconds,
+          };
 
     const auto planetCellSnapshot = std::span<const engine::gpu::GpuPlanetCellState>{
         resources.planetReadbackScratch.data(), planetCellCount
@@ -896,12 +884,10 @@ bool syncCurrentPlanetStateBlocking(
     // Stamp strictly with the epoch actually submitted and resident in the GPU planet buffer, never
     // with metadata from unsubmitted compute passes recorded on an open command buffer (#87).
     if (!applyPlanetSnapshotToWorldState(
-            resources,
             worldState,
             planetCellSnapshot,
             mantleLayerSnapshot,
-            residentElapsedClock,
-            residentStepCount
+            metadata
         )) {
         if (retiredPendingAsynchronousReadback) {
             resources.deferredPlanetReadbackRequested = true;

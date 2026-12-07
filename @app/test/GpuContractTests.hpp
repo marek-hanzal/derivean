@@ -32,6 +32,8 @@ bool verifyAsyncPlanetReadbackSurvival(
     const render::device::GraphicsDevice& graphicsDevice
 );
 
+bool verifyPlanetReadbackStepDuration171(const render::device::GraphicsDevice& graphicsDevice);
+
 bool verifyWaterViscosity146(const render::device::GraphicsDevice& graphicsDevice);
 
 // Verifies Slice 2 & #77: conserved total enthalpy latent-heat solidification transitions molten Peridotite
