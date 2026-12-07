@@ -60,8 +60,9 @@ float evaluateGlobalCrustReliefCommon(
     const float radius = max(planetRadiusMeters, 1.0);
     const float distanceMeters = sqrt(localEastMeters * localEastMeters + localNorthMeters * localNorthMeters);
     const float theta = distanceMeters / radius;
-    const float sinc = (theta > 1.0e-4) ? (sin(theta) / theta) : (1.0 - (theta * theta) * (1.0 / 6.0));
-    const float halfSin = sin(0.5 * theta);
+    const float sinc = computeAccurateSincGpu(theta);
+    const float halfTheta = 0.5 * theta;
+    const float halfSin = halfTheta * computeAccurateSincGpu(halfTheta);
     const float dE = localEastMeters * sinc;
     const float dN = localNorthMeters * sinc;
     const float dU = -2.0 * radius * halfSin * halfSin;
@@ -97,8 +98,9 @@ SurfaceDelaunaySample samplePlanetDelaunayPatchCommon(
     const float radius = max(planetRadiusMeters, 1.0);
     const float distanceMeters = sqrt(localEastMeters * localEastMeters + localNorthMeters * localNorthMeters);
     const float theta = distanceMeters / radius;
-    const float sinc = (theta > 1.0e-4) ? (sin(theta) / theta) : (1.0 - (theta * theta) * (1.0 / 6.0));
-    const float halfSin = sin(0.5 * theta);
+    const float sinc = computeAccurateSincGpu(theta);
+    const float halfTheta = 0.5 * theta;
+    const float halfSin = halfTheta * computeAccurateSincGpu(halfTheta);
     const float3 pEnu = float3(
         (localEastMeters / radius) * sinc,
         (localNorthMeters / radius) * sinc,

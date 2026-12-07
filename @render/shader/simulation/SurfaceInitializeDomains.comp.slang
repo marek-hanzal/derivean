@@ -1,5 +1,5 @@
 // Cohesive GPU-authoritative single-pass 4-domain surface initializer sharing exact PhaseEquilibriumCommon and
-// SurfaceDelaunayPatchCommon rules with SurfaceContinuumShift.comp (zero CPU surface physics, #112, #111; 296 lines).
+// SurfaceDelaunayPatchCommon rules with SurfaceContinuumShift.comp (zero CPU surface physics, #112, #111, #129; 307 lines).
 #include "simulation/PhaseEquilibriumCommon.slang"
 #include "simulation/SurfaceDelaunayPatchCommon.slang"
 
@@ -196,8 +196,9 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
                 const float4 temporalThermal = uniforms.waveModeTemporalAndThermal[modeIndex];
                 const float spatialDot = kAmp.x * centerEastMeters + kAmp.y * centerNorthMeters;
                 const float spatialDotPerp = -kAmp.y * centerEastMeters + kAmp.x * centerNorthMeters;
-                const float sinSpatial = sin(spatialDot);
-                const float sinSpatialPerp = sin(spatialDotPerp);
+                // Guarantee bit-exact odd symmetry sin(-x) == -sin(x) across GPU SFU backends (#129).
+                const float sinSpatial = (spatialDot < 0.0) ? -sin(-spatialDot) : sin(spatialDot);
+                const float sinSpatialPerp = (spatialDotPerp < 0.0) ? -sin(-spatialDotPerp) : sin(spatialDotPerp);
                 const float ampWeight = kAmp.z * modeSupportWeight * symmetricMobileScale;
                 const float compA = ampWeight * temporalThermal.x * sinSpatial;
                 const float compB = ampWeight * temporalThermal.y * sinSpatialPerp;
@@ -211,8 +212,18 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
                     (temporalThermal.z * sinSpatial + temporalThermal.w * sinSpatialPerp);
             }
 
-            resolvedDepthMeters = max(referenceDepthMeters * 0.25, referenceDepthMeters + surfaceElevationAnomalyMeters);
-            const float mirrorDepthMeters = max(referenceDepthMeters * 0.25, referenceDepthMeters - surfaceElevationAnomalyMeters);
+            // Quantize the symmetric wave elevation anomaly to an exact integer multiple of ULP(referenceDepthMeters)
+            // so R + eta (binade [2^k, 2^{k+1})) and R - eta (binade [2^{k-1}, 2^k)) are both exactly representable
+            // with zero power-of-two binade rounding walk across antipodal pairs on Metal, D3D12, and Vulkan (#129).
+            const int referenceDepthExponentBits = int((asuint(max(referenceDepthMeters, 1.0e-3)) >> 23u) & 255u);
+            const float depthQuantumMeters = asfloat(uint(max(referenceDepthExponentBits - 23, 1)) << 23u);
+            const float symmetricElevationLimitMeters = 0.75 * referenceDepthMeters;
+            const float clampedElevationAnomalyMeters =
+                clamp(surfaceElevationAnomalyMeters, -symmetricElevationLimitMeters, symmetricElevationLimitMeters);
+            const float quantizedElevationAnomalyMeters =
+                round(clampedElevationAnomalyMeters / depthQuantumMeters) * depthQuantumMeters;
+            resolvedDepthMeters = referenceDepthMeters + quantizedElevationAnomalyMeters;
+            const float mirrorDepthMeters = referenceDepthMeters - quantizedElevationAnomalyMeters;
             const float minPairDepth = min(resolvedDepthMeters, mirrorDepthMeters);
             const float cellAnomalyFloor =
                 (baseEnthalpy >= initMinimumEnthalpy) ? initMinimumEnthalpy : effectiveFloorEnthalpy;

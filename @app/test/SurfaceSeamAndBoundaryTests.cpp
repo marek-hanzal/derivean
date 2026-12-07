@@ -1697,11 +1697,60 @@ bool verifyCrustReliefPathIndependenceVolumeAndHighProbe108(const render::device
         }
         double d0MeanMolten = 0.0;
         const double volErrMolten = computeNonOverlappingWaveVolumeError(moltenStates, d0MeanMolten);
-        if (std::abs(d0MeanMolten - 4.0) > 1.0e-4 || std::abs(volErrMolten) > 5.0) {
+        double perDomainNonOverlapVolumeError[engine::gpu::gpuSurfaceDomainCount] = {0.0, 0.0, 0.0, 0.0};
+        double maximumAntipodalPairResidualMeters = 0.0;
+        for (std::uint32_t domainIndex = 0U; domainIndex < engine::gpu::gpuSurfaceDomainCount; ++domainIndex) {
+            const double spacingMeters = static_cast<double>(engine::gpu::gpuSurfaceDomainSpacingMeters[domainIndex]);
+            const double cellAreaSquareMeters = spacingMeters * spacingMeters;
+            const double referenceDepthMeters =
+                static_cast<double>(engine::gpu::gpuSurfaceDomainReferenceDepthMeters[domainIndex]);
+            for (std::uint32_t northIndex = 0U; northIndex < 512U; ++northIndex) {
+                for (std::uint32_t eastIndex = 0U; eastIndex < 512U; ++eastIndex) {
+                    if (domainIndex > 0U && eastIndex >= 224U && eastIndex < 288U && northIndex >= 224U && northIndex < 288U) {
+                        continue;
+                    }
+                    const double depthMeters =
+                        static_cast<double>(moltenStates[flatSurfaceIndex(domainIndex, eastIndex, northIndex)].fluidDepthMeters);
+                    perDomainNonOverlapVolumeError[domainIndex] += (depthMeters - referenceDepthMeters) * cellAreaSquareMeters;
+                    if (northIndex < 256U) {
+                        const double mirrorDepthMeters = static_cast<double>(
+                            moltenStates[flatSurfaceIndex(domainIndex, 511U - eastIndex, 511U - northIndex)].fluidDepthMeters
+                        );
+                        const double antipodalResidualMeters =
+                            (depthMeters - referenceDepthMeters) + (mirrorDepthMeters - referenceDepthMeters);
+                        maximumAntipodalPairResidualMeters =
+                            std::max(maximumAntipodalPairResidualMeters, std::abs(antipodalResidualMeters));
+                    }
+                }
+            }
+        }
+        std::printf(
+            "[test-gpu] #108/#129 initial molten wave volume: D0Mean=%.6f m nonOverlapVolErr=%+.6f m^3 (D0=%+.6f D1=%+.6f D2=%+.6f D3=%+.6f) maxAntipodalPair=%.3e m\n",
+            d0MeanMolten,
+            volErrMolten,
+            perDomainNonOverlapVolumeError[0],
+            perDomainNonOverlapVolumeError[1],
+            perDomainNonOverlapVolumeError[2],
+            perDomainNonOverlapVolumeError[3],
+            maximumAntipodalPairResidualMeters
+        );
+        const bool perDomainBalanced =
+            std::abs(perDomainNonOverlapVolumeError[0]) <= 0.5 &&
+            std::abs(perDomainNonOverlapVolumeError[1]) <= 0.5 &&
+            std::abs(perDomainNonOverlapVolumeError[2]) <= 0.5 &&
+            std::abs(perDomainNonOverlapVolumeError[3]) <= 0.5;
+        if (std::abs(d0MeanMolten - 4.0) > 1.0e-4 || std::abs(volErrMolten) > 5.0 ||
+            !perDomainBalanced || maximumAntipodalPairResidualMeters > 1.0e-6) {
             std::fprintf(
                 stderr,
-                "[test-gpu] FAILED (#108 Finding 2 molten volume): D0Mean=%.6f m (exp 4.0) nonOverlapVolErr=%+.3f m^3\n",
-                d0MeanMolten, volErrMolten
+                "[test-gpu] FAILED (#108/#129 molten volume): D0Mean=%.6f m (exp 4.0) nonOverlapVolErr=%+.6f m^3 (D0=%+.6f D1=%+.6f D2=%+.6f D3=%+.6f) maxPair=%.3e m\n",
+                d0MeanMolten,
+                volErrMolten,
+                perDomainNonOverlapVolumeError[0],
+                perDomainNonOverlapVolumeError[1],
+                perDomainNonOverlapVolumeError[2],
+                perDomainNonOverlapVolumeError[3],
+                maximumAntipodalPairResidualMeters
             );
             return false;
         }

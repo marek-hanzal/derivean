@@ -1,7 +1,7 @@
 // Cohesive GPU crosshair raymarch (with exact D1..D3 smooth bilinear heightfield & live Delaunay D3
 // outer-collar morph matching SurfaceEmitVisibleQuads #108), density-coupled fluid buoyancy state, and
 // exact D0-complete 32x32 fine (+/-2 m) + 32x32 coarse max-pooled (+/-16 m) solid + free-surface wave
-// collision patch probe (#110, #120, #127) (1110 lines).
+// collision patch probe (#110, #120, #127) (1111 lines).
 #include "simulation/PhaseEquilibriumCommon.slang"
 
 struct SurfaceCellState {
@@ -95,8 +95,9 @@ float evaluateLivePlanetDelaunayElevationMeters(
     const float radius = max(planetRadiusMeters, 1.0);
     const float distanceMeters = sqrt(localEastMeters * localEastMeters + localNorthMeters * localNorthMeters);
     const float theta = distanceMeters / radius;
-    const float sinc = (theta > 1.0e-4) ? (sin(theta) / theta) : (1.0 - (theta * theta) * (1.0 / 6.0));
-    const float halfSin = sin(0.5 * theta);
+    const float sinc = computeAccurateSincGpu(theta);
+    const float halfTheta = 0.5 * theta;
+    const float halfSin = halfTheta * computeAccurateSincGpu(halfTheta);
     const float3 pEnu = float3(
         (localEastMeters / radius) * sinc,
         (localNorthMeters / radius) * sinc,

@@ -1,4 +1,5 @@
-// Cohesive GPU surface frustum-culling, Losasso & Hoppe (2004) / Distant Horizons smooth LOD quads with Phong (1975) slope normals, heightfield valley AO, D0 voxel-to-smooth morphing, live Delaunay D3-to-horizon collar morph, watertight cliff/seam skirts, and zero-latency camera-column submergence state (1114 lines).
+// Cohesive GPU surface frustum-culling, Losasso & Hoppe (2004) / Distant Horizons smooth LOD quads with Phong (1975) slope normals, heightfield valley AO, D0 voxel-to-smooth morphing, live Delaunay D3-to-horizon collar morph, watertight cliff/seam skirts, and zero-latency camera-column submergence state (1116 lines).
+#include "simulation/RadiativeTransferCommon.slang"
 struct SurfaceCellState {
     float4 depthMomentumTemperature;
     float4 enthalpyAndRates;
@@ -96,8 +97,9 @@ float evaluateLivePlanetDelaunayElevationMeters(
     const float radius = max(planetRadiusMeters, 1.0);
     const float distanceMeters = sqrt(localEastMeters * localEastMeters + localNorthMeters * localNorthMeters);
     const float theta = distanceMeters / radius;
-    const float sinc = (theta > 1.0e-4) ? (sin(theta) / theta) : (1.0 - (theta * theta) * (1.0 / 6.0));
-    const float halfSin = sin(0.5 * theta);
+    const float sinc = computeAccurateSincGpu(theta);
+    const float halfTheta = 0.5 * theta;
+    const float halfSin = halfTheta * computeAccurateSincGpu(halfTheta);
     const float3 pEnu = float3(
         (localEastMeters / radius) * sinc,
         (localNorthMeters / radius) * sinc,
