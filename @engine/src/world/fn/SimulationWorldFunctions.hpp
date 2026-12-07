@@ -83,9 +83,9 @@ struct SurfaceReliefEnvelope {
 // the planetary horizon crosshair probe and flight collision clearance checks (#120).
 SurfaceReliefEnvelope computePlanetarySurfaceReliefEnvelope(const SimulationWorldState& worldState) noexcept;
 
-// Applies GPU-readback surface probe height (for Walk mode) and builds the live HUD telemetry report.
+// Builds the live HUD telemetry report from the world and the supplied probe.
 FrameDiagnosticReport buildFrameDiagnosticReport(
-    SimulationWorldState& worldState,
+    const SimulationWorldState& worldState,
     const gpu::GpuSurfaceProbeResult& probeResult,
     float viewportAspectRatio,
     float pointerNormalizedX,

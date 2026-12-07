@@ -121,6 +121,7 @@ bool verifyInteriorThermalEngineAndCrustGrowth93(
 );
 
 bool verifyShorelineLocomotion203(const render::device::GraphicsDevice& graphicsDevice);
+bool verifyHudPreservesReanchoredCollisionProbe(const render::device::GraphicsDevice& graphicsDevice);
 
 // Verifies #110: 1:1 original Walk/Jump/Gravity/Step-up/Cliff-Collision, Fly controls, Z zoom,
 // Shift+Click crosshair teleport, and Metal GPU 5-point capsule footprint probe.

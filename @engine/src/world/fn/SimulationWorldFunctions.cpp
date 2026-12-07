@@ -1,4 +1,4 @@
-// Cohesive world lifecycle, landing transitions, split simulation clock operations, deterministic 1/60 s micro-step accumulator, orbital time-warp queue, relief envelope, and derived horizon crosshair fallback (873 lines).
+// Cohesive world lifecycle, landing transitions, split simulation clock operations, deterministic 1/60 s micro-step accumulator, orbital time-warp queue, relief envelope, and derived horizon crosshair fallback (871 lines).
 #include "world/fn/SimulationWorldFunctions.hpp"
 
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
@@ -515,15 +515,13 @@ SurfaceReliefEnvelope computePlanetarySurfaceReliefEnvelope(const SimulationWorl
 }
 
 FrameDiagnosticReport buildFrameDiagnosticReport(
-    SimulationWorldState& worldState,
+    const SimulationWorldState& worldState,
     const gpu::GpuSurfaceProbeResult& probeResult,
     float viewportAspectRatio,
     float pointerNormalizedX,
     float pointerNormalizedY,
     double frameRateFramesPerSecond
 ) noexcept {
-    worldState.latestSurfaceProbeResult = probeResult;
-
     FrameDiagnosticReport report{};
     report.activeViewMode = worldState.activeViewMode;
     report.isSimulationPaused = worldState.isSimulationPaused;

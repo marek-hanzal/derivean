@@ -1,5 +1,5 @@
 // Player interaction fixtures share the production probe and locomotion path for swept collision,
-// ray-bound teleport, buoyancy, and deferred probe readbacks (#110, #127, #172, #204) (2533 lines).
+// ray-bound teleport, buoyancy, and deferred probe readbacks (#110, #127, #172, #204, #221, #230) (2537 lines).
 #include "GpuContractTestHelpers.hpp"
 #include "GpuContractTests.hpp"
 
@@ -117,6 +117,10 @@ bool verifyPlayerLocomotionAndCollision110(const render::device::GraphicsDevice&
         !verifyConservativeCrosshairProbe172(graphicsDevice)) {
         return false;
     }
+    if (!verifyHudPreservesReanchoredCollisionProbe(graphicsDevice)) {
+        return false;
+    }
+
 
     // 1. Jump parabola, planetary gravity, ledge fall, 0.28 m step-up, 0.32 m cliff collision + wall slide,
     //    Fly ground-floor clamp, Z telescope zoom, and Shift+Click crosshair teleport (#110).

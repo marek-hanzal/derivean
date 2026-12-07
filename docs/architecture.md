@@ -13,6 +13,8 @@ DeRivean is a desktop voxel physics sandbox built strictly from authoritative ph
 
 A queued surface teleport retains the world-space ray from the click. When the anchor changes, the engine re-expresses both its origin and direction in the new tangent frame and tags the result with the new anchor generation for the GPU probe.
 
+The GPU readback publishes the collision probe to the world. On reanchor the world translates its patch center into the new frame and uses it until a probe for that generation arrives. HUD inspection reads its snapshot without publishing collision data.
+
 ## Day-0 Architectural Invariants
 
 1. **GPU-Only Simulation & Backend Tolerances (#112):** All planetary and local surface physics evolution runs strictly on the GPU across the game, diagnostics CLI (`derivean-diagnostics`), and verification suite (`derivean-gpu-tests`). CPU code owns orchestration, SCVT grid topology, configuration, initial-state seeding, input, and readback — never duplicate CPU physics solvers, fallbacks, shadows, or test-only reference implementations. Metal and D3D12 may use different kernels or numerical methods and differ within physically justified tolerances (no cross-backend bitwise parity requirement); each backend is validated independently against conservation laws, analytic expectations, semigroup invariants, and same-backend replay bit-exactness.
