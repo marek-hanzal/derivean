@@ -9,7 +9,7 @@
 
 namespace derivean::engine::gpu {
 
-// The D0 liquid patch covers 8 m across the probe, twice the span of the fine collision patch.
+// The D0 liquid patch covers 8 m across the probe. The fine height patches occupy the central 4 m.
 constexpr std::uint32_t kGpuSurfaceProbeLiquidPatchDimension = 64U;
 constexpr std::size_t kGpuSurfaceProbeLiquidPatchCellCount =
     static_cast<std::size_t>(kGpuSurfaceProbeLiquidPatchDimension) * kGpuSurfaceProbeLiquidPatchDimension;

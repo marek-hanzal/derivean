@@ -1,6 +1,6 @@
 // GPU surface probe owns height sampling for crosshair targeting, capsule contact, and collision patches.
 // The shared samplers preserve D1–D3 interpolation and D3 live terrain morphing (#108, #110, #120, #127).
-// Ray traversal and foot support selection each have their own include. (703 lines).
+// Ray traversal and foot support selection each have their own include. (709 lines).
 #include "simulation/ContinuumViscosity.slang"
 
 struct SurfaceCellState {
@@ -38,6 +38,7 @@ static const uint kFootPhysicsStateOffsetBytes = 80u;
 static const uint kFootFluidAndPatchOriginOffsetBytes = 96u;
 static const uint kFootDynamicsAndHitViscosityOffsetBytes = 112u;
 static const uint kProbeHeaderByteSize = 128u;
+static const uint kPatchDimension = 32u;
 static const uint kPatchVectorByteStride = 16u;
 static const uint kPatchPayloadByteSize = 256u * kPatchVectorByteStride; // 4,096 B per 32x32 float patch
 static const uint kLocalSolidHeightPatchOffsetBytes = kProbeHeaderByteSize;
@@ -47,6 +48,7 @@ static const uint kCoarseSurfaceHeightPatchOffsetBytes = kProbeHeaderByteSize + 
 static const uint kCoarseLiquidDepthPatchOffsetBytes = kProbeHeaderByteSize + 4u * kPatchPayloadByteSize;
 static const uint kLiquidContactPatchOffsetBytes = kProbeHeaderByteSize + 5u * kPatchPayloadByteSize;
 static const uint kLiquidContactPatchDimension = 64u;
+static const uint kFinePatchInsetColumns = (kLiquidContactPatchDimension - kPatchDimension) / 2u;
 static const uint kLiquidColumnByteStride = 8u;
 static const uint kLiquidContactPatchDescriptorOffsetBytes = kLiquidContactPatchOffsetBytes +
     kLiquidContactPatchDimension * kLiquidContactPatchDimension * kLiquidColumnByteStride;
@@ -83,7 +85,6 @@ void storeProbeFloat4(uint byteOffset, float4 value) {
 
 static const uint kDomainDimension = 512u;
 static const uint kCellsPerDomain = 512u * 512u;
-static const float kPatchSpacingMeters = 0.125;
 static const float kCoarsePatchSpacingMeters = 1.0;
 
 float computeCurvatureDropMeters(float eastMeters, float northMeters, float planetRadiusMeters) {
@@ -368,30 +369,21 @@ float computeDomainZeroSurfaceElevationOffsetMeters(SurfaceCellState cellState) 
         (max(cellState.depthMomentumTemperature.x, 1.0e-3) - uniforms.domainReferenceDepthsMeters[0]);
 }
 
-void evaluateCurvedObstacleAndSurfaceHeights(
-    float eastMeters,
-    float northMeters,
+void evaluateFineObstacleAndSurfaceHeights(
+    int2 domainColumn,
+    float2 columnCenterMeters,
     out float outSolidHeightMeters,
     out float outSurfaceHeightMeters
 ) {
-    // Fast path for D0 (+/-32 m), which covers >99.9% of fine (+/-2 m) collision patch queries without
-    // domain selection loops or D1..D3 bilinear/seam checks (#127 Pass 2).
-    const float domain0Spacing = uniforms.domainSpacingsMeters[0];
-    const float domain0HalfSpan = 256.0 * domain0Spacing;
-    const float shiftedEast = eastMeters + uniforms.domainRemainderEastMeters[0];
-    const float shiftedNorth = northMeters + uniforms.domainRemainderNorthMeters[0];
-    if (abs(shiftedEast) < domain0HalfSpan && abs(shiftedNorth) < domain0HalfSpan) {
-        const uint eastCell = uint(clamp(int(floor((shiftedEast + domain0HalfSpan) / domain0Spacing)), 0, 511));
-        const uint northCell = uint(clamp(int(floor((shiftedNorth + domain0HalfSpan) / domain0Spacing)), 0, 511));
-        const SurfaceCellState cellState = surfaceStates[northCell * kDomainDimension + eastCell];
-        outSurfaceHeightMeters = computeDomainZeroSurfaceElevationOffsetMeters(cellState) -
-            computeCurvatureDropMeters(eastMeters, northMeters, uniforms.rayOriginMeters.w);
-        outSolidHeightMeters = outSurfaceHeightMeters - computeProbeLiquidDepthMeters(cellState);
-        return;
-    }
-
+    // Use the D0 voxel index directly. Outside D0, sample the coarser domains at the same patch center.
     SurfaceCellState cellState;
-    outSurfaceHeightMeters = evaluateCurvedSurfaceDynamics(float2(eastMeters, northMeters), cellState).x;
+    if (all(domainColumn >= int2(0)) && all(domainColumn < int2(kDomainDimension))) {
+        cellState = surfaceStates[uint(domainColumn.y) * kDomainDimension + uint(domainColumn.x)];
+        outSurfaceHeightMeters = computeDomainZeroSurfaceElevationOffsetMeters(cellState) -
+            computeCurvatureDropMeters(columnCenterMeters.x, columnCenterMeters.y, uniforms.rayOriginMeters.w);
+    } else {
+        outSurfaceHeightMeters = evaluateCurvedSurfaceDynamics(columnCenterMeters, cellState).x;
+    }
     outSolidHeightMeters = outSurfaceHeightMeters - computeProbeLiquidDepthMeters(cellState);
 }
 
@@ -513,14 +505,15 @@ void evaluateCoarseMaxObstacleAndSurfaceHeights(
         : (containsDryColumn ? -1.0 : 0.0);
 }
 
-// All threads write distinct columns. The descriptor stores the sampled voxel corner relative to the probe.
-void writeDomainZeroLiquidContactPatch(uint eastThread, uint northThread, float2 probeCenterMeters) {
-    const float spacingMeters = uniforms.domainSpacingsMeters[0];
-    const float halfSpanMeters = 256.0 * spacingMeters;
-    const float2 domainRemainderMeters = float2(uniforms.domainRemainderEastMeters[0], uniforms.domainRemainderNorthMeters[0]);
-    const int2 firstDomainColumn = int2(floor((probeCenterMeters + domainRemainderMeters + halfSpanMeters) / spacingMeters)) -
-        int2(kLiquidContactPatchDimension / 2u);
-    const float2 firstColumnMinimumMeters = float2(firstDomainColumn) * spacingMeters - halfSpanMeters - domainRemainderMeters;
+// All threads write distinct columns. The descriptor anchors both D0-aligned patches to the sampled corner.
+void writeDomainZeroLiquidContactPatch(
+    uint eastThread,
+    uint northThread,
+    float2 probeCenterMeters,
+    float spacingMeters,
+    int2 firstDomainColumn,
+    float2 firstColumnMinimumMeters
+) {
     if (eastThread == 0u && northThread == 0u) {
         storeProbeFloat4(kLiquidContactPatchDescriptorOffsetBytes,
                          float4(firstColumnMinimumMeters - probeCenterMeters, 1.0, 0.0));
@@ -555,26 +548,37 @@ void writeDomainZeroLiquidContactPatch(uint eastThread, uint northThread, float2
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
-    const uint tx = dispatchThreadIdentifier.x;
-    const uint ty = dispatchThreadIdentifier.y;
-    if (tx >= 8u || ty >= 32u) {
+    const uint eastThread = dispatchThreadIdentifier.x;
+    const uint northThread = dispatchThreadIdentifier.y;
+    if (eastThread >= 8u || northThread >= kPatchDimension) {
         return;
     }
 
-    const float px = uniforms.playerPositionAndPadding.x;
-    const float pn = uniforms.playerPositionAndPadding.y;
+    const float2 probeCenterMeters = uniforms.playerPositionAndPadding.xy;
+    const float domainZeroSpacingMeters = uniforms.domainSpacingsMeters[0];
+    const float halfDomainSpanMeters = 0.5 * float(kDomainDimension) * domainZeroSpacingMeters;
+    const float2 domainRemainderMeters = float2(uniforms.domainRemainderEastMeters[0], uniforms.domainRemainderNorthMeters[0]);
+    const int2 firstLiquidDomainColumn = int2(floor(
+        (probeCenterMeters + domainRemainderMeters + halfDomainSpanMeters) / domainZeroSpacingMeters
+    )) - int2(kLiquidContactPatchDimension / 2u);
+    const float2 firstLiquidColumnMinimumMeters =
+        float2(firstLiquidDomainColumn) * domainZeroSpacingMeters - halfDomainSpanMeters - domainRemainderMeters;
 
-    const float cellNorth = pn + (float(ty) - 15.5) * kPatchSpacingMeters;
-    const uint baseEast = tx * 4u;
+    // The 32x32 fine patch occupies the middle of the 64x64 liquid patch on the same D0 grid.
+    const uint firstEastPatchColumn = eastThread * 4u;
+    const uint2 firstFineColumnOffset = uint2(firstEastPatchColumn, northThread) + kFinePatchInsetColumns;
+    const int2 firstFineDomainColumn = firstLiquidDomainColumn + int2(firstFineColumnOffset);
+    const float2 firstFineColumnCenterMeters =
+        firstLiquidColumnMinimumMeters + (float2(firstFineColumnOffset) + 0.5) * domainZeroSpacingMeters;
     float fineSolid0 = 0.0, fineSurface0 = 0.0;
     float fineSolid1 = 0.0, fineSurface1 = 0.0;
     float fineSolid2 = 0.0, fineSurface2 = 0.0;
     float fineSolid3 = 0.0, fineSurface3 = 0.0;
-    evaluateCurvedObstacleAndSurfaceHeights(px + (float(baseEast + 0u) - 15.5) * kPatchSpacingMeters, cellNorth, fineSolid0, fineSurface0);
-    evaluateCurvedObstacleAndSurfaceHeights(px + (float(baseEast + 1u) - 15.5) * kPatchSpacingMeters, cellNorth, fineSolid1, fineSurface1);
-    evaluateCurvedObstacleAndSurfaceHeights(px + (float(baseEast + 2u) - 15.5) * kPatchSpacingMeters, cellNorth, fineSolid2, fineSurface2);
-    evaluateCurvedObstacleAndSurfaceHeights(px + (float(baseEast + 3u) - 15.5) * kPatchSpacingMeters, cellNorth, fineSolid3, fineSurface3);
-    const uint patchVectorByteOffset = (ty * 8u + tx) * kPatchVectorByteStride;
+    evaluateFineObstacleAndSurfaceHeights(firstFineDomainColumn, firstFineColumnCenterMeters, fineSolid0, fineSurface0);
+    evaluateFineObstacleAndSurfaceHeights(firstFineDomainColumn + int2(1, 0), firstFineColumnCenterMeters + float2(domainZeroSpacingMeters, 0.0), fineSolid1, fineSurface1);
+    evaluateFineObstacleAndSurfaceHeights(firstFineDomainColumn + int2(2, 0), firstFineColumnCenterMeters + float2(2.0 * domainZeroSpacingMeters, 0.0), fineSolid2, fineSurface2);
+    evaluateFineObstacleAndSurfaceHeights(firstFineDomainColumn + int2(3, 0), firstFineColumnCenterMeters + float2(3.0 * domainZeroSpacingMeters, 0.0), fineSolid3, fineSurface3);
+    const uint patchVectorByteOffset = (northThread * 8u + eastThread) * kPatchVectorByteStride;
     storeProbeFloat4(
         kLocalSolidHeightPatchOffsetBytes + patchVectorByteOffset,
         float4(fineSolid0, fineSolid1, fineSolid2, fineSolid3)
@@ -584,15 +588,15 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
         float4(fineSurface0, fineSurface1, fineSurface2, fineSurface3)
     );
 
-    const float coarseMinimumNorth = pn + (float(ty) - 16.0) * kCoarsePatchSpacingMeters;
+    const float coarseMinimumNorth = probeCenterMeters.y + (float(northThread) - 16.0) * kCoarsePatchSpacingMeters;
     float coarseSolid0 = 0.0, coarseSurface0 = 0.0, coarseLiquidDepth0 = 0.0;
     float coarseSolid1 = 0.0, coarseSurface1 = 0.0, coarseLiquidDepth1 = 0.0;
     float coarseSolid2 = 0.0, coarseSurface2 = 0.0, coarseLiquidDepth2 = 0.0;
     float coarseSolid3 = 0.0, coarseSurface3 = 0.0, coarseLiquidDepth3 = 0.0;
-    evaluateCoarseMaxObstacleAndSurfaceHeights(px + (float(baseEast + 0u) - 16.0) * kCoarsePatchSpacingMeters, coarseMinimumNorth, coarseSolid0, coarseSurface0, coarseLiquidDepth0);
-    evaluateCoarseMaxObstacleAndSurfaceHeights(px + (float(baseEast + 1u) - 16.0) * kCoarsePatchSpacingMeters, coarseMinimumNorth, coarseSolid1, coarseSurface1, coarseLiquidDepth1);
-    evaluateCoarseMaxObstacleAndSurfaceHeights(px + (float(baseEast + 2u) - 16.0) * kCoarsePatchSpacingMeters, coarseMinimumNorth, coarseSolid2, coarseSurface2, coarseLiquidDepth2);
-    evaluateCoarseMaxObstacleAndSurfaceHeights(px + (float(baseEast + 3u) - 16.0) * kCoarsePatchSpacingMeters, coarseMinimumNorth, coarseSolid3, coarseSurface3, coarseLiquidDepth3);
+    evaluateCoarseMaxObstacleAndSurfaceHeights(probeCenterMeters.x + (float(firstEastPatchColumn + 0u) - 16.0) * kCoarsePatchSpacingMeters, coarseMinimumNorth, coarseSolid0, coarseSurface0, coarseLiquidDepth0);
+    evaluateCoarseMaxObstacleAndSurfaceHeights(probeCenterMeters.x + (float(firstEastPatchColumn + 1u) - 16.0) * kCoarsePatchSpacingMeters, coarseMinimumNorth, coarseSolid1, coarseSurface1, coarseLiquidDepth1);
+    evaluateCoarseMaxObstacleAndSurfaceHeights(probeCenterMeters.x + (float(firstEastPatchColumn + 2u) - 16.0) * kCoarsePatchSpacingMeters, coarseMinimumNorth, coarseSolid2, coarseSurface2, coarseLiquidDepth2);
+    evaluateCoarseMaxObstacleAndSurfaceHeights(probeCenterMeters.x + (float(firstEastPatchColumn + 3u) - 16.0) * kCoarsePatchSpacingMeters, coarseMinimumNorth, coarseSolid3, coarseSurface3, coarseLiquidDepth3);
     storeProbeFloat4(
         kCoarseSolidHeightPatchOffsetBytes + patchVectorByteOffset,
         float4(coarseSolid0, coarseSolid1, coarseSolid2, coarseSolid3)
@@ -606,9 +610,11 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
         float4(coarseLiquidDepth0, coarseLiquidDepth1, coarseLiquidDepth2, coarseLiquidDepth3)
     );
 
-    writeDomainZeroLiquidContactPatch(tx, ty, float2(px, pn));
+    writeDomainZeroLiquidContactPatch(
+        eastThread, northThread, probeCenterMeters, domainZeroSpacingMeters, firstLiquidDomainColumn, firstLiquidColumnMinimumMeters
+    );
 
-    if (ty >= 8u) {
+    if (northThread >= 8u) {
         return;
     }
 
@@ -616,7 +622,7 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
     const float3 rayOrigin = uniforms.rayOriginMeters.xzy * float3(1.0, -1.0, 1.0);
     const float3 rayDirection = uniforms.rayDirectionUnit.xzy * float3(1.0, -1.0, 1.0);
     const float maximumProbeDistance = max(uniforms.rayDirectionUnit.w, 1.0);
-    const uint workerIndex = ty * 8u + tx;
+    const uint workerIndex = northThread * 8u + eastThread;
     SurfaceProbeRayHit hit = (SurfaceProbeRayHit)0;
     bool foundHit = false;
     if (all(rayDirection.xy == 0.0)) {
@@ -636,7 +642,7 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
     float4 summaryRanges = float4(0.0, 0.0, 0.0, 0.0);
     float hitViscosityPascalSeconds = 0.0;
 
-    const FootSurfaceSupport footSupport = evaluateFootSurfaceSupport(float2(px, pn));
+    const FootSurfaceSupport footSupport = evaluateFootSurfaceSupport(probeCenterMeters);
     const SurfaceCellState footState = footSupport.centerColumn;
     const float footSurfaceHeightMeters = footSupport.heightAndRate.x;
     ratesFootAndDomain.z = footSurfaceHeightMeters;
@@ -689,7 +695,7 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
     );
     storeProbeFloat4(
         kFootFluidAndPatchOriginOffsetBytes,
-        float4(footMobileDepthMeters, px, pn, 1.0)
+        float4(footMobileDepthMeters, probeCenterMeters, 1.0)
     );
     storeProbeFloat4(
         kFootDynamicsAndHitViscosityOffsetBytes,

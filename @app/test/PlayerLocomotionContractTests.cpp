@@ -1,5 +1,6 @@
 // Player interaction fixtures share the production probe and locomotion path for swept collision,
-// ray-bound teleport, buoyancy, and deferred probe readbacks (#110, #127, #172, #204, #221, #230) (2537 lines).
+// ray-bound teleport, buoyancy, and deferred probe readbacks (#110, #127, #172, #204, #221, #230) (2538 lines).
+#include "FineCollisionPatchTests.hpp"
 #include "GpuContractTestHelpers.hpp"
 #include "GpuContractTests.hpp"
 
@@ -2531,7 +2532,7 @@ bool verifyPlayerLocomotionAndCollision110(const render::device::GraphicsDevice&
         waveEngine.shutdown();
     }
 
-    return verifyShorelineLocomotion203(graphicsDevice);
+    return verifyShorelineLocomotion203(graphicsDevice) && verifyFineCollisionPatchAlignment(graphicsDevice);
 }
 
 } // namespace derivean::application::test
