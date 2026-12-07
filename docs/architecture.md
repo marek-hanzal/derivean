@@ -37,3 +37,7 @@ DeRivean is a desktop voxel physics sandbox built strictly from authoritative ph
 12. **Pure functions, one struct per header, zero abbreviations:** Data is modeled as plain `struct`s (one per header under `src/<domain>/type/`) transformed by pure free functions (`src/<domain>/fn/`). Classes (`src/<domain>/service/`) are used exclusively for RAII lifecycle and third-party handle ownership. All identifiers use full English words without abbreviations.
 13. **Two-pass delivery per slice:** Every physical slice is implemented cleanly first (Pass 1), verified for conservation and visual accuracy, then profiled and optimized (Pass 2) before moving to the next physical influence.
 14. **Single self-contained native binary:** All third-party libraries are statically linked and all shaders, fonts, and UI documents are compiled/embedded into binary memory at build time.
+
+## Wet and dry surface coupling
+
+The surface halo relaxes toward the coarse state only where the facing exterior coarse columns can carry the opposite transfer of volume, enthalpy, and horizontal fluid momentum. At a dry or locked face the exchange is zero. In a wet film the coupling weight tends to zero with the available depth using the coarse halo's 0.05 m reconstruction floor as the transition scale. The fine momentum update applies only the change from advection and relaxation, so a moving fine film retains its momentum in the zero-exchange limit. Dry columns can still gain fluid through the continuum step.
