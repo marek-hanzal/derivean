@@ -1,4 +1,4 @@
-// Cohesive planetary astronomy kinematics module: Gough (1981) Faint Young Sun, Darwin/Goldreich-Soter tidal spin-down, USNO right ascension, rate-independent geological macro quanta, and GPU arc parameters (400 lines).
+// Cohesive planetary astronomy kinematics module: Gough (1981) Faint Young Sun, Darwin/Goldreich-Soter tidal spin-down, USNO right ascension, rate-independent geological macro quanta, and GPU arc parameters (420 lines).
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
 
 #include "math/fn/Vector3DoubleOperations.hpp"
@@ -126,44 +126,64 @@ void evaluateTidalSpinAndPhase(
     //      giving J = T_cal * (F(u_end) - F(u_start)) / (1 - u_0). Because 1 - u^(1/13) = -expm1(log(u)/13) uses exponent
     //      1/13 (not 14/13), log(u)/13 is 0 at u = 1 and O(1) even at u = 2.19e-8, avoiding both large-x expm1 amplification
     //      (~19x at 4.5 Gyr) and 14u - 13u^(14/13) subtraction loss near u = 1.
-    const double relativeProgress =
-        (oneMinusNormalizedDistancePowerZero * (elapsedSeconds / calibrationHorizon)) / normalizedDistancePowerStart;
+    // When u_unclamped(0) < u_floor = kMinimumNormalizedDistancePower, u(s) = max(u_unclamped(s), u_floor) stays
+    // constant at u_floor over [0, T_clamped] until unclamp age t_unclamp = T_cal * (u_floor - u_0) / (1 - u_0),
+    // contributing T_clamped * (1 - u_floor^(1/13)), and any remaining unclamped suffix [T_clamped, T] starts
+    // smoothly at u = u_floor under the exact three-regime formula above.
     const double startNaturalLogarithmThirteenth = std::log(normalizedDistancePowerStart) / 13.0;
     const double startOneMinusThirteenthRoot = -std::expm1(startNaturalLogarithmThirteenth);
     const double startThirteenthRoot = std::exp(startNaturalLogarithmThirteenth);
     double integratedSpinExcessDurationSeconds = 0.0;
-    if (std::abs(relativeProgress) < kTidalIntegralTaylorThreshold) {
-        integratedSpinExcessDurationSeconds =
-            elapsedSeconds *
-            (startOneMinusThirteenthRoot -
-             startThirteenthRoot * relativeProgress * ((1.0 / 26.0) - (2.0 / 169.0) * relativeProgress));
-    } else if (std::abs(relativeProgress) < kTidalIntegralSmallProgressThreshold &&
-               oneMinusNormalizedDistancePowerZero > 0.0) {
-        constexpr double kIntegratedDistancePowerExponent = 14.0 / 13.0;
-        const double scaledRelativeProgress = kIntegratedDistancePowerExponent * relativeProgress;
-        const double meanFactorMinusOne =
-            (std::expm1(kIntegratedDistancePowerExponent * std::log1p(relativeProgress)) - scaledRelativeProgress) /
-            scaledRelativeProgress;
-        integratedSpinExcessDurationSeconds =
-            elapsedSeconds * (startOneMinusThirteenthRoot - startThirteenthRoot * meanFactorMinusOne);
-    } else if (oneMinusNormalizedDistancePowerZero > 0.0 &&
-               normalizedDistancePowerStartUnclamped >= kMinimumNormalizedDistancePower) {
-        const double endSpinExcessAntiderivative =
-            normalizedDistancePowerCurrent * (1.0 + 13.0 * currentOneMinusThirteenthRoot) / 14.0;
-        const double startSpinExcessAntiderivative =
-            normalizedDistancePowerStart * (1.0 + 13.0 * startOneMinusThirteenthRoot) / 14.0;
-        integratedSpinExcessDurationSeconds =
-            (calibrationHorizon * (endSpinExcessAntiderivative - startSpinExcessAntiderivative)) /
-            oneMinusNormalizedDistancePowerZero;
-    } else if (oneMinusNormalizedDistancePowerZero > 0.0) {
-        constexpr double kIntegratedDistancePowerExponent = 14.0 / 13.0;
-        const double integralOfNormalizedDistancePower =
-            ((13.0 / 14.0) * calibrationHorizon / oneMinusNormalizedDistancePowerZero) *
-            (std::pow(normalizedDistancePowerCurrent, kIntegratedDistancePowerExponent) -
-             std::pow(normalizedDistancePowerStart, kIntegratedDistancePowerExponent));
-        integratedSpinExcessDurationSeconds = elapsedSeconds - integralOfNormalizedDistancePower;
-    } else {
+    if (oneMinusNormalizedDistancePowerZero <= 0.0) {
         integratedSpinExcessDurationSeconds = elapsedSeconds * startOneMinusThirteenthRoot;
+    } else {
+        double clampedDurationSeconds = 0.0;
+        double unclampedDurationSeconds = elapsedSeconds;
+        if (normalizedDistancePowerStartUnclamped < kMinimumNormalizedDistancePower) {
+            if (normalizedDistancePowerCurrentUnclamped <= kMinimumNormalizedDistancePower) {
+                clampedDurationSeconds = elapsedSeconds;
+                unclampedDurationSeconds = 0.0;
+            } else {
+                const double unclampEpochAgeSeconds =
+                    calibrationHorizon *
+                    ((kMinimumNormalizedDistancePower - normalizedDistancePowerZero) /
+                     oneMinusNormalizedDistancePowerZero);
+                clampedDurationSeconds = std::clamp(unclampEpochAgeSeconds - initialAgeSeconds, 0.0, elapsedSeconds);
+                unclampedDurationSeconds = elapsedSeconds - clampedDurationSeconds;
+            }
+        }
+
+        const double clampedSpinExcessDurationSeconds = clampedDurationSeconds * startOneMinusThirteenthRoot;
+        double unclampedSpinExcessDurationSeconds = 0.0;
+        if (unclampedDurationSeconds > 0.0) {
+            const double relativeProgress =
+                (oneMinusNormalizedDistancePowerZero * (unclampedDurationSeconds / calibrationHorizon)) /
+                normalizedDistancePowerStart;
+            if (std::abs(relativeProgress) < kTidalIntegralTaylorThreshold) {
+                unclampedSpinExcessDurationSeconds =
+                    unclampedDurationSeconds *
+                    (startOneMinusThirteenthRoot -
+                     startThirteenthRoot * relativeProgress * ((1.0 / 26.0) - (2.0 / 169.0) * relativeProgress));
+            } else if (std::abs(relativeProgress) < kTidalIntegralSmallProgressThreshold) {
+                constexpr double kIntegratedDistancePowerExponent = 14.0 / 13.0;
+                const double scaledRelativeProgress = kIntegratedDistancePowerExponent * relativeProgress;
+                const double meanFactorMinusOne =
+                    (std::expm1(kIntegratedDistancePowerExponent * std::log1p(relativeProgress)) -
+                     scaledRelativeProgress) /
+                    scaledRelativeProgress;
+                unclampedSpinExcessDurationSeconds =
+                    unclampedDurationSeconds * (startOneMinusThirteenthRoot - startThirteenthRoot * meanFactorMinusOne);
+            } else {
+                const double endSpinExcessAntiderivative =
+                    normalizedDistancePowerCurrent * (1.0 + 13.0 * currentOneMinusThirteenthRoot) / 14.0;
+                const double startSpinExcessAntiderivative =
+                    normalizedDistancePowerStart * (1.0 + 13.0 * startOneMinusThirteenthRoot) / 14.0;
+                unclampedSpinExcessDurationSeconds =
+                    (calibrationHorizon * (endSpinExcessAntiderivative - startSpinExcessAntiderivative)) /
+                    oneMinusNormalizedDistancePowerZero;
+            }
+        }
+        integratedSpinExcessDurationSeconds = clampedSpinExcessDurationSeconds + unclampedSpinExcessDurationSeconds;
     }
 
     const double unclampedSpinAngle =

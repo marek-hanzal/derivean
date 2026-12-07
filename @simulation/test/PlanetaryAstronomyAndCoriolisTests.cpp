@@ -1,4 +1,4 @@
-// Cohesive CPU planetary astronomy kinematics, tidal spin-down, right-ascension, rate-independent geological macro-quantum, elevation histogram, and GPU arc-parameter contract tests (1018 lines).
+// Cohesive CPU planetary astronomy kinematics, tidal spin-down, right-ascension, rate-independent geological macro-quantum, elevation histogram, and GPU arc-parameter contract tests (1235 lines).
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
 #include "math/fn/Vector3DoubleOperations.hpp"
 #include "planet/fn/ComputeElevationHistogram.hpp"
@@ -1009,6 +1009,223 @@ int runPlanetaryAstronomyAndCoriolisTests() {
                 maximumDeepEpochSunDirectionErrorRadians < 0.007 &&
                 edgeCasesValid,
             "#139: Tidal rotation integral matches quadrature/analytic references across all branches (-2/169 Taylor, small-x expm1, large-x antiderivative) and preserves 4.5 Gyr absolute phase & Sun direction"
+        );
+
+        // 8. Issue #139 v3: Clamped-start (u_unclamped < 1e-12) phase continuity across x = 0.5,
+        // across the u = 1e-12 unclamp crossing, and against piecewise quadrature/analytic integrals.
+        astronomy::PlanetaryOrbitConfiguration clampedReviewConfiguration = baseConfiguration;
+        clampedReviewConfiguration.initialEarthMoonDistanceMeters = 14.0e6;
+        clampedReviewConfiguration.presentEarthMoonDistanceMeters = 1.2e9;
+
+        constexpr double kClampedFloorNormalizedDistancePower = 1.0e-12;
+        const double clampedNormalizedInitialDistance =
+            clampedReviewConfiguration.initialEarthMoonDistanceMeters /
+            clampedReviewConfiguration.presentEarthMoonDistanceMeters;
+        const double clampedNormalizedDistancePowerZero = std::pow(clampedNormalizedInitialDistance, 6.5);
+        const double clampedNormalizedDistancePowerRatePerSecond =
+            (1.0 - clampedNormalizedDistancePowerZero) / clampedReviewConfiguration.tidalCalibrationHorizonSeconds;
+        const double clampedOrbitalAngularMomentumScale =
+            (reducedMass *
+             std::sqrt(kGravitationalConstant * totalMass * clampedReviewConfiguration.presentEarthMoonDistanceMeters)) /
+            clampedReviewConfiguration.earthMomentOfInertiaKilogramMetersSquared;
+        const double unclampTransitionSeconds =
+            clampedReviewConfiguration.tidalCalibrationHorizonSeconds *
+            ((kClampedFloorNormalizedDistancePower - clampedNormalizedDistancePowerZero) /
+             (1.0 - clampedNormalizedDistancePowerZero));
+
+        // Exact review probe timestamps straddling x = 0.5 while strictly below u = 1e-12.
+        constexpr double kBeforeHalfProgressSeconds = 71005.835674;
+        constexpr double kAfterHalfProgressSeconds = 71005.837094;
+        constexpr double kHalfProgressDeltaSeconds = kAfterHalfProgressSeconds - kBeforeHalfProgressSeconds;
+        const auto beforeHalfProgressState =
+            astronomy::evaluatePlanetaryAstronomy(clampedReviewConfiguration, kBeforeHalfProgressSeconds);
+        const auto afterHalfProgressState =
+            astronomy::evaluatePlanetaryAstronomy(clampedReviewConfiguration, kAfterHalfProgressSeconds);
+        const double expectedClampedSpinRateRadiansPerSecond =
+            beforeHalfProgressState.spinAngularVelocityRadiansPerSecond;
+        const double expectedHalfProgressIncrementRadians =
+            expectedClampedSpinRateRadiansPerSecond * kHalfProgressDeltaSeconds;
+        const double measuredHalfProgressIncrementRadians =
+            afterHalfProgressState.integratedSpinAngleRadians - beforeHalfProgressState.integratedSpinAngleRadians;
+        const double halfProgressIncrementRelativeError =
+            std::abs(measuredHalfProgressIncrementRadians - expectedHalfProgressIncrementRadians) /
+            expectedHalfProgressIncrementRadians;
+        const double beforeHalfProgressAbsoluteRelativeError =
+            std::abs(beforeHalfProgressState.integratedSpinAngleRadians -
+                     expectedClampedSpinRateRadiansPerSecond * kBeforeHalfProgressSeconds) /
+            (expectedClampedSpinRateRadiansPerSecond * kBeforeHalfProgressSeconds);
+        const double afterHalfProgressAbsoluteRelativeError =
+            std::abs(afterHalfProgressState.integratedSpinAngleRadians -
+                     expectedClampedSpinRateRadiansPerSecond * kAfterHalfProgressSeconds) /
+            (expectedClampedSpinRateRadiansPerSecond * kAfterHalfProgressSeconds);
+
+        astronomy::PlanetaryOrbitConfiguration shiftedBeforeHalfConfiguration = clampedReviewConfiguration;
+        shiftedBeforeHalfConfiguration.initialEpochAgeSeconds = kBeforeHalfProgressSeconds;
+        const auto shiftedHalfProgressState =
+            astronomy::evaluatePlanetaryAstronomy(shiftedBeforeHalfConfiguration, kHalfProgressDeltaSeconds);
+        const double shiftedHalfProgressRelativeError =
+            std::abs(shiftedHalfProgressState.integratedSpinAngleRadians - expectedHalfProgressIncrementRadians) /
+            expectedHalfProgressIncrementRadians;
+        const double halfProgressSunDirectionDeltaRadians = std::acos(std::clamp(
+            math::computeDotProduct(beforeHalfProgressState.sunDirectionUnit, afterHalfProgressState.sunDirectionUnit),
+            -1.0,
+            1.0
+        ));
+
+        // Helper for split 4-point Gauss-Legendre quadrature across [0, T] respecting the slope kink at t_unclamp.
+        auto evaluateSplitQuadratureSpinPhaseRadians =
+            [&](const astronomy::PlanetaryOrbitConfiguration& epochConfiguration,
+                double startEpochAgeSeconds,
+                double durationSeconds,
+                int unclampedPanelCount) {
+                const double remainingClampedSeconds =
+                    std::clamp(unclampTransitionSeconds - startEpochAgeSeconds, 0.0, durationSeconds);
+                const double remainingUnclampedSeconds = durationSeconds - remainingClampedSeconds;
+                double totalPhaseRadians = 0.0;
+                if (remainingClampedSeconds > 0.0) {
+                    totalPhaseRadians +=
+                        evaluateQuadratureSpinPhaseRadians(epochConfiguration, remainingClampedSeconds, 1);
+                }
+                if (remainingUnclampedSeconds > 0.0) {
+                    astronomy::PlanetaryOrbitConfiguration unclampedSegmentConfiguration = epochConfiguration;
+                    unclampedSegmentConfiguration.initialEpochAgeSeconds =
+                        startEpochAgeSeconds + remainingClampedSeconds;
+                    totalPhaseRadians += evaluateQuadratureSpinPhaseRadians(
+                        unclampedSegmentConfiguration, remainingUnclampedSeconds, unclampedPanelCount
+                    );
+                }
+                return totalPhaseRadians;
+            };
+
+        // Direct continuity and shifted-epoch quadrature agreement right across the u = 1e-12 unclamp crossing.
+        constexpr double kUnclampCrossingHalfWidthSeconds = 1.0e-3;
+        const double belowUnclampSeconds = unclampTransitionSeconds - kUnclampCrossingHalfWidthSeconds;
+        const double aboveUnclampSeconds = unclampTransitionSeconds + kUnclampCrossingHalfWidthSeconds;
+        const auto belowUnclampState =
+            astronomy::evaluatePlanetaryAstronomy(clampedReviewConfiguration, belowUnclampSeconds);
+        const auto aboveUnclampState =
+            astronomy::evaluatePlanetaryAstronomy(clampedReviewConfiguration, aboveUnclampSeconds);
+        astronomy::PlanetaryOrbitConfiguration shiftedBelowUnclampConfiguration = clampedReviewConfiguration;
+        shiftedBelowUnclampConfiguration.initialEpochAgeSeconds = belowUnclampSeconds;
+        const auto shiftedAcrossUnclampState = astronomy::evaluatePlanetaryAstronomy(
+            shiftedBelowUnclampConfiguration, 2.0 * kUnclampCrossingHalfWidthSeconds
+        );
+        const double expectedAcrossUnclampQuadratureRadians = evaluateSplitQuadratureSpinPhaseRadians(
+            shiftedBelowUnclampConfiguration, belowUnclampSeconds, 2.0 * kUnclampCrossingHalfWidthSeconds, 1
+        );
+        const double directAcrossUnclampRelativeError =
+            std::abs((aboveUnclampState.integratedSpinAngleRadians - belowUnclampState.integratedSpinAngleRadians) -
+                     expectedAcrossUnclampQuadratureRadians) /
+            expectedAcrossUnclampQuadratureRadians;
+        const double shiftedAcrossUnclampRelativeError =
+            std::abs(shiftedAcrossUnclampState.integratedSpinAngleRadians - expectedAcrossUnclampQuadratureRadians) /
+            expectedAcrossUnclampQuadratureRadians;
+
+        // Multi-regime quadrature agreement across all 3 unclamped regimes after unclampTransitionSeconds.
+        double maximumClampedStartQuadratureRelativeError = 0.0;
+        for (double targetUnclampedRelativeProgress : probeRelativeProgressValues) {
+            const double unclampedSuffixDurationSeconds =
+                (targetUnclampedRelativeProgress * kClampedFloorNormalizedDistancePower) /
+                clampedNormalizedDistancePowerRatePerSecond;
+            const double totalDurationSeconds = unclampTransitionSeconds + unclampedSuffixDurationSeconds;
+            const auto evaluatedClampedStartState =
+                astronomy::evaluatePlanetaryAstronomy(clampedReviewConfiguration, totalDurationSeconds);
+            const int suffixPanelCount = (targetUnclampedRelativeProgress > 0.05) ? 16 : 1;
+            const double referenceSplitPhaseRadians = evaluateSplitQuadratureSpinPhaseRadians(
+                clampedReviewConfiguration, 0.0, totalDurationSeconds, suffixPanelCount
+            );
+            const double splitRelativeError =
+                std::abs(evaluatedClampedStartState.integratedSpinAngleRadians - referenceSplitPhaseRadians) /
+                referenceSplitPhaseRadians;
+            maximumClampedStartQuadratureRelativeError =
+                std::max(maximumClampedStartQuadratureRelativeError, splitRelativeError);
+        }
+
+        // Continuity across x_unclamped = 0.5 after crossing u = 1e-12.
+        const double belowUnclampedHalfSeconds =
+            unclampTransitionSeconds +
+            (0.5 * (1.0 - 1.0e-9) * kClampedFloorNormalizedDistancePower) / clampedNormalizedDistancePowerRatePerSecond;
+        const double aboveUnclampedHalfSeconds =
+            unclampTransitionSeconds +
+            (0.5 * (1.0 + 1.0e-9) * kClampedFloorNormalizedDistancePower) / clampedNormalizedDistancePowerRatePerSecond;
+        const auto belowUnclampedHalfState =
+            astronomy::evaluatePlanetaryAstronomy(clampedReviewConfiguration, belowUnclampedHalfSeconds);
+        const auto aboveUnclampedHalfState =
+            astronomy::evaluatePlanetaryAstronomy(clampedReviewConfiguration, aboveUnclampedHalfSeconds);
+        const double expectedBelowUnclampedHalfRadians = evaluateSplitQuadratureSpinPhaseRadians(
+            clampedReviewConfiguration, 0.0, belowUnclampedHalfSeconds, 16
+        );
+        const double expectedAboveUnclampedHalfRadians = evaluateSplitQuadratureSpinPhaseRadians(
+            clampedReviewConfiguration, 0.0, aboveUnclampedHalfSeconds, 16
+        );
+        const double unclampedHalfBoundaryContinuityError =
+            std::abs(((aboveUnclampedHalfState.integratedSpinAngleRadians / aboveUnclampedHalfSeconds) -
+                      (belowUnclampedHalfState.integratedSpinAngleRadians / belowUnclampedHalfSeconds)) -
+                     ((expectedAboveUnclampedHalfRadians / aboveUnclampedHalfSeconds) -
+                      (expectedBelowUnclampedHalfRadians / belowUnclampedHalfSeconds))) /
+            (expectedBelowUnclampedHalfRadians / belowUnclampedHalfSeconds);
+
+        // Semigroup additivity crossing u = 1e-12 into the unclamped large-x regime.
+        const double clampedSplitFirstDurationSeconds = 0.5 * unclampTransitionSeconds;
+        const double clampedSplitTotalDurationSeconds = unclampTransitionSeconds + 1.0e5;
+        const double clampedSplitSecondDurationSeconds =
+            clampedSplitTotalDurationSeconds - clampedSplitFirstDurationSeconds;
+        astronomy::PlanetaryOrbitConfiguration clampedSplitMidpointConfiguration = clampedReviewConfiguration;
+        clampedSplitMidpointConfiguration.initialEpochAgeSeconds = clampedSplitFirstDurationSeconds;
+        const auto clampedSplitFirstState =
+            astronomy::evaluatePlanetaryAstronomy(clampedReviewConfiguration, clampedSplitFirstDurationSeconds);
+        const auto clampedSplitSecondState =
+            astronomy::evaluatePlanetaryAstronomy(clampedSplitMidpointConfiguration, clampedSplitSecondDurationSeconds);
+        const auto clampedSplitFullState =
+            astronomy::evaluatePlanetaryAstronomy(clampedReviewConfiguration, clampedSplitTotalDurationSeconds);
+        const double clampedCrossingSemigroupError =
+            std::abs((clampedSplitFirstState.integratedSpinAngleRadians +
+                      clampedSplitSecondState.integratedSpinAngleRadians) -
+                     clampedSplitFullState.integratedSpinAngleRadians) /
+            clampedSplitFullState.integratedSpinAngleRadians;
+
+        // Large multi-epoch spans from clamped start against the exact piecewise closed-form analytic integral.
+        double maximumClampedLargeSpanRelativeError = 0.0;
+        for (double largeSpanDurationSeconds : largeSpanDurationsSeconds) {
+            const auto evaluatedLargeClampedState =
+                astronomy::evaluatePlanetaryAstronomy(clampedReviewConfiguration, largeSpanDurationSeconds);
+            const double unclampedSpanSeconds = largeSpanDurationSeconds - unclampTransitionSeconds;
+            const double normalizedDistancePowerEnd =
+                clampedNormalizedDistancePowerZero +
+                clampedNormalizedDistancePowerRatePerSecond * largeSpanDurationSeconds;
+            const double analyticUnclampedIntegral =
+                (13.0 / (14.0 * clampedNormalizedDistancePowerRatePerSecond)) *
+                (std::pow(normalizedDistancePowerEnd, 14.0 / 13.0) -
+                 std::pow(kClampedFloorNormalizedDistancePower, 14.0 / 13.0));
+            const double analyticClampedPhaseRadians =
+                unclampTransitionSeconds * expectedClampedSpinRateRadiansPerSecond +
+                (clampedReviewConfiguration.presentSiderealAngularVelocityRadiansPerSecond +
+                 clampedOrbitalAngularMomentumScale) *
+                    unclampedSpanSeconds -
+                clampedOrbitalAngularMomentumScale * analyticUnclampedIntegral;
+            const double clampedLargeSpanRelativeError =
+                std::abs(evaluatedLargeClampedState.integratedSpinAngleRadians - analyticClampedPhaseRadians) /
+                analyticClampedPhaseRadians;
+            maximumClampedLargeSpanRelativeError =
+                std::max(maximumClampedLargeSpanRelativeError, clampedLargeSpanRelativeError);
+        }
+
+        failureCount += checkAstronomyCondition(
+            clampedNormalizedDistancePowerZero < kClampedFloorNormalizedDistancePower &&
+                beforeHalfProgressState.spinAngularVelocityRadiansPerSecond ==
+                    afterHalfProgressState.spinAngularVelocityRadiansPerSecond &&
+                halfProgressIncrementRelativeError < 1.0e-7 &&
+                beforeHalfProgressAbsoluteRelativeError < 1.0e-14 &&
+                afterHalfProgressAbsoluteRelativeError < 1.0e-14 &&
+                shiftedHalfProgressRelativeError < 1.0e-14 &&
+                halfProgressSunDirectionDeltaRadians < 1.0e-5 &&
+                directAcrossUnclampRelativeError < 1.0e-7 &&
+                shiftedAcrossUnclampRelativeError < 1.0e-14 &&
+                maximumClampedStartQuadratureRelativeError < 1.0e-14 &&
+                unclampedHalfBoundaryContinuityError < 1.0e-14 &&
+                clampedCrossingSemigroupError < 1.0e-14 &&
+                maximumClampedLargeSpanRelativeError < 1.0e-13,
+            "#139 v3: Clamped-start (u < 1e-12) phase integrates constant floor smoothly across x = 0.5, u = 1e-12 transition, and all unclamped regimes"
         );
     }
 
