@@ -61,7 +61,7 @@ bool dispatchAllDomainLedgerAccumulation(
     SDL_BindGPUComputeStorageBuffers(accumulatePass, 0U, &scratchInput, 1U);
 
     // Each domain reads a disjoint [domainIndex * 4096, (domainIndex + 1) * 4096) slice of groupFluxScratchBuffer
-    // and updates a disjoint 16-byte float4 entry targetLedgerBuffer[domainIndex], so all 4 reductions share one
+    // and updates a disjoint SurfaceDomainLedgerEntry, so all 4 reductions share one
     // compute pass with zero inter-domain hazards and 3 fewer pass transitions per shift (#111 Pass 2).
     for (std::uint32_t domainIndex = 0U; domainIndex < engine::gpu::gpuSurfaceDomainCount; ++domainIndex) {
         SurfaceLedgerAccumulateUniforms accumulateUniforms{};

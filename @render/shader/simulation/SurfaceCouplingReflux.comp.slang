@@ -1,6 +1,7 @@
-// Cohesive single-workgroup conservative AMR reflux (Berger & Colella 1989 §3) with capacity-weighted volume, 48-bit enthalpy, paired wet-column momentum allocation, and phase equilibration (458 lines).
+// Cohesive single-workgroup conservative AMR reflux (Berger & Colella 1989 §3) with capacity-weighted volume, 48-bit enthalpy, paired wet-column momentum allocation, and phase equilibration (449 lines).
 #include "simulation/SurfaceContinuumCommon.slang"
 #include "simulation/SurfaceCouplingRing.slang"
+#include "simulation/SurfaceDomainLedgerCommon.slang"
 
 struct CouplingRefluxUniforms {
     uint fineDomainIndex;
@@ -22,13 +23,13 @@ ConstantBuffer<CouplingRefluxUniforms> uniforms : register(b0, space2);
 StructuredBuffer<float4> groupFluxScratch : register(t0, space0);
 StructuredBuffer<GpuMaterialParameters> materialTable : register(t1, space0);
 RWStructuredBuffer<SurfaceCellState> surfaceStates : register(u0, space1);
-RWStructuredBuffer<float4> domainBoundaryLedger : register(u1, space1);
+RWStructuredBuffer<SurfaceDomainLedgerEntry> domainBoundaryLedger : register(u1, space1);
 #else
 ConstantBuffer<CouplingRefluxUniforms> uniforms;
 StructuredBuffer<float4> groupFluxScratch;
 StructuredBuffer<GpuMaterialParameters> materialTable;
 RWStructuredBuffer<SurfaceCellState> surfaceStates;
-RWStructuredBuffer<float4> domainBoundaryLedger;
+RWStructuredBuffer<SurfaceDomainLedgerEntry> domainBoundaryLedger;
 #endif
 
 groupshared float sharedFineVolumeSum[256];
@@ -105,11 +106,9 @@ void csMain(uint3 localThreadIdentifier : SV_GroupThreadID) {
     const float totalFineDeltaMomentumNorth = sharedFineMomentumNorthSum[0];
 
     if (laneIndex == 0u) {
-        float4 fineLedger = domainBoundaryLedger[uniforms.fineDomainIndex];
-        fineLedger.x += totalFineDeltaVolume;
-        fineLedger.y += totalFineDeltaEnthalpy;
-        fineLedger.w += 1.0;
-        domainBoundaryLedger[uniforms.fineDomainIndex] = fineLedger;
+        recordSurfaceBoundaryTransfer(
+            domainBoundaryLedger, uniforms.fineDomainIndex, float3(totalFineDeltaVolume, totalFineDeltaEnthalpy, 0.0)
+        );
     }
 
     const uint minE = uniforms.ringMinimumEastIndex;
@@ -126,9 +125,7 @@ void csMain(uint3 localThreadIdentifier : SV_GroupThreadID) {
         (totalFineDeltaMomentumEast != 0.0 || totalFineDeltaMomentumNorth != 0.0);
     if (!hasVolumeOrEnthalpyTransfer && !hasMomentumTransfer) {
         if (laneIndex == 0u) {
-            float4 coarseLedger = domainBoundaryLedger[uniforms.coarseDomainIndex];
-            coarseLedger.w += 1.0;
-            domainBoundaryLedger[uniforms.coarseDomainIndex] = coarseLedger;
+            recordSurfaceBoundaryTransfer(domainBoundaryLedger, uniforms.coarseDomainIndex, float3(0.0, 0.0, 0.0));
         }
         return;
     }
@@ -180,9 +177,7 @@ void csMain(uint3 localThreadIdentifier : SV_GroupThreadID) {
     // Halo coupling gates each transfer against the same wet-column cutoff before writing fine state.
     if (totalInitialMobileWeight <= 0.0 || (!hasMomentumTransfer && totalRingWeight <= 0.0)) {
         if (laneIndex == 0u) {
-            float4 coarseLedger = domainBoundaryLedger[uniforms.coarseDomainIndex];
-            coarseLedger.w += 1.0;
-            domainBoundaryLedger[uniforms.coarseDomainIndex] = coarseLedger;
+            recordSurfaceBoundaryTransfer(domainBoundaryLedger, uniforms.coarseDomainIndex, float3(0.0, 0.0, 0.0));
         }
         return;
     }
@@ -215,9 +210,7 @@ void csMain(uint3 localThreadIdentifier : SV_GroupThreadID) {
             surfaceStates[flatIndex] = coarseState;
         }
         if (laneIndex == 0u) {
-            float4 coarseLedger = domainBoundaryLedger[uniforms.coarseDomainIndex];
-            coarseLedger.w += 1.0;
-            domainBoundaryLedger[uniforms.coarseDomainIndex] = coarseLedger;
+            recordSurfaceBoundaryTransfer(domainBoundaryLedger, uniforms.coarseDomainIndex, float3(0.0, 0.0, 0.0));
         }
         return;
     }
@@ -449,10 +442,8 @@ void csMain(uint3 localThreadIdentifier : SV_GroupThreadID) {
     }
 
     if (laneIndex == 0u) {
-        float4 coarseLedger = domainBoundaryLedger[uniforms.coarseDomainIndex];
-        coarseLedger.x += sharedCoarseVolumeSum[0];
-        coarseLedger.y += sharedCoarseEnthalpySum[0];
-        coarseLedger.w += 1.0;
-        domainBoundaryLedger[uniforms.coarseDomainIndex] = coarseLedger;
+        recordSurfaceBoundaryTransfer(
+            domainBoundaryLedger, uniforms.coarseDomainIndex, float3(sharedCoarseVolumeSum[0], sharedCoarseEnthalpySum[0], 0.0)
+        );
     }
 }

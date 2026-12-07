@@ -1,4 +1,4 @@
-// Landing persistence checks share the same GPU fixtures for nearby shifts, detours, and replay (347 lines).
+// Landing persistence checks share the same GPU fixtures for nearby shifts, detours, and replay (356 lines).
 #include "GpuContractTestHelpers.hpp"
 #include "GpuContractTests.hpp"
 
@@ -108,12 +108,21 @@ bool verifyNearbyRoundTripAndRemainderProbe(
 
     std::array<render::simulation::SurfaceDomainLedgerEntry, engine::gpu::gpuSurfaceDomainCount> shiftOnlyLedger{};
     for (std::uint32_t d = 0U; d < engine::gpu::gpuSurfaceDomainCount; ++d) {
-        shiftOnlyLedger[d].cumulativeBoundaryVolumeCubicMeters =
-            postShiftLedger[d].cumulativeBoundaryVolumeCubicMeters - preShiftLedger[d].cumulativeBoundaryVolumeCubicMeters;
-        shiftOnlyLedger[d].cumulativeBoundaryEnthalpyKelvinCubicMeters =
-            postShiftLedger[d].cumulativeBoundaryEnthalpyKelvinCubicMeters - preShiftLedger[d].cumulativeBoundaryEnthalpyKelvinCubicMeters;
-        shiftOnlyLedger[d].cumulativeShiftedRadiatedEnthalpyKelvinCubicMeters =
-            postShiftLedger[d].cumulativeShiftedRadiatedEnthalpyKelvinCubicMeters - preShiftLedger[d].cumulativeShiftedRadiatedEnthalpyKelvinCubicMeters;
+        const auto& before = preShiftLedger[d];
+        const auto& after = postShiftLedger[d];
+        auto& shift = shiftOnlyLedger[d];
+        shift.cumulativeBoundaryVolumeCubicMetersHigh =
+            after.cumulativeBoundaryVolumeCubicMetersHigh - before.cumulativeBoundaryVolumeCubicMetersHigh;
+        shift.cumulativeBoundaryVolumeCubicMetersLow =
+            after.cumulativeBoundaryVolumeCubicMetersLow - before.cumulativeBoundaryVolumeCubicMetersLow;
+        shift.cumulativeBoundaryEnthalpyKelvinCubicMetersHigh =
+            after.cumulativeBoundaryEnthalpyKelvinCubicMetersHigh - before.cumulativeBoundaryEnthalpyKelvinCubicMetersHigh;
+        shift.cumulativeBoundaryEnthalpyKelvinCubicMetersLow =
+            after.cumulativeBoundaryEnthalpyKelvinCubicMetersLow - before.cumulativeBoundaryEnthalpyKelvinCubicMetersLow;
+        shift.cumulativeShiftedRadiatedEnthalpyKelvinCubicMetersHigh =
+            after.cumulativeShiftedRadiatedEnthalpyKelvinCubicMetersHigh - before.cumulativeShiftedRadiatedEnthalpyKelvinCubicMetersHigh;
+        shift.cumulativeShiftedRadiatedEnthalpyKelvinCubicMetersLow =
+            after.cumulativeShiftedRadiatedEnthalpyKelvinCubicMetersLow - before.cumulativeShiftedRadiatedEnthalpyKelvinCubicMetersLow;
     }
     if (!verifyLedgerMatchesIntegratedChange("after-80m-nearby-shift", preShiftBudgets, integrateSurfaceBudgets(postShiftStates), shiftOnlyLedger)) {
         return false;

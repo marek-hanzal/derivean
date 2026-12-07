@@ -1,3 +1,5 @@
+#include "simulation/SurfaceDomainLedgerCommon.slang"
+
 struct LedgerAccumulateUniforms {
     uint targetDomainIndex;
     uint scratchStartOffset;
@@ -8,19 +10,18 @@ struct LedgerAccumulateUniforms {
 #ifdef DERIVEAN_DXIL
 ConstantBuffer<LedgerAccumulateUniforms> uniforms : register(b0, space2);
 StructuredBuffer<float4> groupFluxScratch : register(t0, space0);
-RWStructuredBuffer<float4> domainBoundaryLedger : register(u0, space1);
+RWStructuredBuffer<SurfaceDomainLedgerEntry> domainBoundaryLedger : register(u0, space1);
 #else
 ConstantBuffer<LedgerAccumulateUniforms> uniforms;
 StructuredBuffer<float4> groupFluxScratch;
-RWStructuredBuffer<float4> domainBoundaryLedger;
+RWStructuredBuffer<SurfaceDomainLedgerEntry> domainBoundaryLedger;
 #endif
 
 groupshared float sharedVolumeSum[256];
 groupshared float sharedEnthalpySum[256];
 groupshared float sharedRadiatedEnthalpySum[256];
 
-// Single-workgroup tree reduction accumulating exact GPU boundary/shift volume, enthalpy, and
-// shifted-radiative-accumulator transfers into domainBoundaryLedger[targetDomainIndex].
+// The tree reduces this event's boundary/shift transfers before adding them to the split cumulative ledger.
 [shader("compute")]
 [numthreads(256, 1, 1)]
 void csMain(uint3 localThreadIdentifier : SV_GroupThreadID) {
@@ -51,11 +52,10 @@ void csMain(uint3 localThreadIdentifier : SV_GroupThreadID) {
     }
 
     if (laneIndex == 0u) {
-        float4 ledgerEntry = domainBoundaryLedger[uniforms.targetDomainIndex];
-        ledgerEntry.x += sharedVolumeSum[0];
-        ledgerEntry.y += sharedEnthalpySum[0];
-        ledgerEntry.z += sharedRadiatedEnthalpySum[0];
-        ledgerEntry.w += 1.0;
-        domainBoundaryLedger[uniforms.targetDomainIndex] = ledgerEntry;
+        recordSurfaceBoundaryTransfer(
+            domainBoundaryLedger,
+            uniforms.targetDomainIndex,
+            float3(sharedVolumeSum[0], sharedEnthalpySum[0], sharedRadiatedEnthalpySum[0])
+        );
     }
 }

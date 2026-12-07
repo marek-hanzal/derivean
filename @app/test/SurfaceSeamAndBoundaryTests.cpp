@@ -1144,10 +1144,10 @@ bool verifySpatialPlanetSamplingOnTravel107(const render::device::GraphicsDevice
                 bytesAfter120, shiftsAfter120, bytesAfter240, shiftsAfter240,
                 replayExactMatch ? 1 : 0, ledgerExactMatch ? 1 : 0,
                 replayedFlownLedger[3].accountingEventCount, expectedFlownLedger[3].accountingEventCount,
-                replayedFlownLedger[3].cumulativeBoundaryEnthalpyKelvinCubicMeters,
-                expectedFlownLedger[3].cumulativeBoundaryEnthalpyKelvinCubicMeters,
-                replayedFlownLedger[3].cumulativeShiftedRadiatedEnthalpyKelvinCubicMeters,
-                expectedFlownLedger[3].cumulativeShiftedRadiatedEnthalpyKelvinCubicMeters
+                readSurfaceBoundaryEnthalpyKelvinCubicMeters(replayedFlownLedger[3]),
+                readSurfaceBoundaryEnthalpyKelvinCubicMeters(expectedFlownLedger[3]),
+                readSurfaceShiftedRadiatedEnthalpyKelvinCubicMeters(replayedFlownLedger[3]),
+                readSurfaceShiftedRadiatedEnthalpyKelvinCubicMeters(expectedFlownLedger[3])
             );
             return false;
         }
@@ -1155,8 +1155,8 @@ bool verifySpatialPlanetSamplingOnTravel107(const render::device::GraphicsDevice
             "[test-gpu] #107 post-step (1 step -> pause) 25 km/s Fly history bound & evicted replay: 120f=(%zu B, %zu shifts) | 240f=(%zu B, %zu shifts) | evictedReplayBitExact=1 | ledgerBitExact=1 (D3 events=%.0f, H=%.6e, rad=%.3f)\n",
             bytesAfter120, shiftsAfter120, bytesAfter240, shiftsAfter240,
             replayedFlownLedger[3].accountingEventCount,
-            replayedFlownLedger[3].cumulativeBoundaryEnthalpyKelvinCubicMeters,
-            replayedFlownLedger[3].cumulativeShiftedRadiatedEnthalpyKelvinCubicMeters
+            readSurfaceBoundaryEnthalpyKelvinCubicMeters(replayedFlownLedger[3]),
+            readSurfaceShiftedRadiatedEnthalpyKelvinCubicMeters(replayedFlownLedger[3])
         );
     }
 
@@ -2172,12 +2172,12 @@ bool verifyPathBDepartureLedgerUploadFailureRecovery107(const render::device::Gr
                     domainIndex,
                     recoveredLedger[domainIndex].accountingEventCount,
                     expectedLedger[domainIndex].accountingEventCount,
-                    recoveredLedger[domainIndex].cumulativeBoundaryVolumeCubicMeters,
-                    expectedLedger[domainIndex].cumulativeBoundaryVolumeCubicMeters,
-                    recoveredLedger[domainIndex].cumulativeBoundaryEnthalpyKelvinCubicMeters,
-                    expectedLedger[domainIndex].cumulativeBoundaryEnthalpyKelvinCubicMeters,
-                    recoveredLedger[domainIndex].cumulativeShiftedRadiatedEnthalpyKelvinCubicMeters,
-                    expectedLedger[domainIndex].cumulativeShiftedRadiatedEnthalpyKelvinCubicMeters
+                    readSurfaceBoundaryVolumeCubicMeters(recoveredLedger[domainIndex]),
+                    readSurfaceBoundaryVolumeCubicMeters(expectedLedger[domainIndex]),
+                    readSurfaceBoundaryEnthalpyKelvinCubicMeters(recoveredLedger[domainIndex]),
+                    readSurfaceBoundaryEnthalpyKelvinCubicMeters(expectedLedger[domainIndex]),
+                    readSurfaceShiftedRadiatedEnthalpyKelvinCubicMeters(recoveredLedger[domainIndex]),
+                    readSurfaceShiftedRadiatedEnthalpyKelvinCubicMeters(expectedLedger[domainIndex])
                 );
             }
             return false;
@@ -2575,8 +2575,8 @@ bool verifyPathBDepartureLedgerUploadFailureRecovery107(const render::device::Gr
             static_cast<unsigned long long>(checkpointEventIndex),
             checkpointShiftCount,
             recoveredActiveBoundaryLedger[3].accountingEventCount,
-            recoveredActiveBoundaryLedger[3].cumulativeBoundaryEnthalpyKelvinCubicMeters,
-            recoveredActiveBoundaryLedger[3].cumulativeShiftedRadiatedEnthalpyKelvinCubicMeters
+            readSurfaceBoundaryEnthalpyKelvinCubicMeters(recoveredActiveBoundaryLedger[3]),
+            readSurfaceShiftedRadiatedEnthalpyKelvinCubicMeters(recoveredActiveBoundaryLedger[3])
         );
     }
 
@@ -3003,14 +3003,14 @@ bool verifyPathBDepartureLedgerUploadFailureRecovery107(const render::device::Gr
         cleanEngine.shutdown();
         if (!cleanDownloaded ||
             cleanLandedBoundaryLedger[3].accountingEventCount != 242.0f ||
-            cleanLandedBoundaryLedger[3].cumulativeShiftedRadiatedEnthalpyKelvinCubicMeters >= -1.0f) {
+            readSurfaceShiftedRadiatedEnthalpyKelvinCubicMeters(cleanLandedBoundaryLedger[3]) >= -1.0f) {
             std::fprintf(
                 stderr,
                 "[test-gpu] FAILED (#107 P2 engine rollback): clean Path B landing did not complete cleanly (downloaded=%d retiredFences=%zu D3 events=%.0f rad=%.3f).\n",
                 cleanDownloaded ? 1 : 0,
                 cleanRemainingRetiredFences,
                 cleanLandedBoundaryLedger[3].accountingEventCount,
-                cleanLandedBoundaryLedger[3].cumulativeShiftedRadiatedEnthalpyKelvinCubicMeters
+                readSurfaceShiftedRadiatedEnthalpyKelvinCubicMeters(cleanLandedBoundaryLedger[3])
             );
             return false;
         }
@@ -3192,7 +3192,7 @@ bool verifyPathBDepartureLedgerUploadFailureRecovery107(const render::device::Gr
             if (!recoveredDownloaded ||
                 !allDomainLedgersPopulated ||
                 recoveredEngineBoundaryLedger[3].accountingEventCount != 242.0f ||
-                recoveredEngineBoundaryLedger[3].cumulativeShiftedRadiatedEnthalpyKelvinCubicMeters >= -1.0f) {
+                readSurfaceShiftedRadiatedEnthalpyKelvinCubicMeters(recoveredEngineBoundaryLedger[3]) >= -1.0f) {
                 std::fprintf(
                     stderr,
                     "[test-gpu] FAILED (#107 P2 engine cancelled-submission recovery iter=%zu): downloaded=%d retiredFences=%zu midCancel=%d/%d checkpointCancel=%d/%d D0..D3 events=%.0f/%.0f/%.0f/%.0f D3(H=%.6e, rad=%.3f)\n",
@@ -3207,8 +3207,8 @@ bool verifyPathBDepartureLedgerUploadFailureRecovery107(const render::device::Gr
                     recoveredEngineBoundaryLedger[1].accountingEventCount,
                     recoveredEngineBoundaryLedger[2].accountingEventCount,
                     recoveredEngineBoundaryLedger[3].accountingEventCount,
-                    recoveredEngineBoundaryLedger[3].cumulativeBoundaryEnthalpyKelvinCubicMeters,
-                    recoveredEngineBoundaryLedger[3].cumulativeShiftedRadiatedEnthalpyKelvinCubicMeters
+                    readSurfaceBoundaryEnthalpyKelvinCubicMeters(recoveredEngineBoundaryLedger[3]),
+                    readSurfaceShiftedRadiatedEnthalpyKelvinCubicMeters(recoveredEngineBoundaryLedger[3])
                 );
                 return false;
             }
@@ -3239,8 +3239,8 @@ bool verifyPathBDepartureLedgerUploadFailureRecovery107(const render::device::Gr
             lastRecoveredBoundaryLedger[1].accountingEventCount,
             lastRecoveredBoundaryLedger[2].accountingEventCount,
             lastRecoveredBoundaryLedger[3].accountingEventCount,
-            lastRecoveredBoundaryLedger[3].cumulativeBoundaryEnthalpyKelvinCubicMeters,
-            lastRecoveredBoundaryLedger[3].cumulativeShiftedRadiatedEnthalpyKelvinCubicMeters
+            readSurfaceBoundaryEnthalpyKelvinCubicMeters(lastRecoveredBoundaryLedger[3]),
+            readSurfaceShiftedRadiatedEnthalpyKelvinCubicMeters(lastRecoveredBoundaryLedger[3])
         );
 
         // Branch 4 (#107 review P2 running-simulation trackSubmittedFence(nullptr) rollback):

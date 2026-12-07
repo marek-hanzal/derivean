@@ -2,6 +2,7 @@
 
 #include "device/service/GraphicsDevice.hpp"
 #include "gpu/constant/GpuSurfaceDomainConstants.hpp"
+#include "simulation/fn/ReadSurfaceDomainLedger.hpp"
 #include "simulation/service/GpuSimulationEngine.hpp"
 #include "world/fn/SimulationWorldFunctions.hpp"
 
@@ -124,9 +125,9 @@ inline bool verifyLedgerMatchesIntegratedChange(
         const double actualDeltaVolume = currentBudgets.volumeCubicMeters[domainIndex] - initialBudgets.volumeCubicMeters[domainIndex];
         const double actualDeltaEnthalpy = currentBudgets.enthalpyKelvinCubicMeters[domainIndex] - initialBudgets.enthalpyKelvinCubicMeters[domainIndex];
         const double actualDeltaRadiated = currentBudgets.radiatedEnthalpyKelvinCubicMeters[domainIndex] - initialBudgets.radiatedEnthalpyKelvinCubicMeters[domainIndex];
-        const double ledgerVolume = static_cast<double>(ledger[domainIndex].cumulativeBoundaryVolumeCubicMeters);
-        const double ledgerEnthalpy = static_cast<double>(ledger[domainIndex].cumulativeBoundaryEnthalpyKelvinCubicMeters);
-        const double ledgerShiftedRadiated = static_cast<double>(ledger[domainIndex].cumulativeShiftedRadiatedEnthalpyKelvinCubicMeters);
+        const double ledgerVolume = readSurfaceBoundaryVolumeCubicMeters(ledger[domainIndex]);
+        const double ledgerEnthalpy = readSurfaceBoundaryEnthalpyKelvinCubicMeters(ledger[domainIndex]);
+        const double ledgerShiftedRadiated = readSurfaceShiftedRadiatedEnthalpyKelvinCubicMeters(ledger[domainIndex]);
 
         const double totalAccountedEnthalpyChange = actualDeltaEnthalpy + (actualDeltaRadiated - ledgerShiftedRadiated);
         const double relativeVolumeResidual =
