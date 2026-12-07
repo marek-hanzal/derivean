@@ -1,4 +1,4 @@
-// Cohesive GPU-driven SCVT globe (N=2 3D sphere + 3-strip 2:1 flat map), 4-cascade curved-horizon CSM shadow pass, adaptive N=48 near-collar + 3-tier watertight 1:1 Delaunay surface-to-space horizon sphere, live seam patch, indirect frustum-culled surface renderer, and physical Sun/sky/starfield pass (1166 lines).
+// Records the world render passes together so the globe, local surface, horizon, shadows and sky share the same camera and render targets (1164 lines).
 #include "world/service/WorldRenderer.hpp"
 
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
@@ -650,14 +650,10 @@ void WorldRenderer::drawWorld(
                     for (const std::uint32_t cellIndex : orderedIndices) {
                         const auto& dir = planetGrid.cellDirections[cellIndex];
                         const engine::gpu::GpuPlanetGlobeVertex v{
-                            static_cast<float>(dir.coordinateX),
-                            static_cast<float>(dir.coordinateY),
-                            static_cast<float>(dir.coordinateZ),
-                            0.0f,
-                            static_cast<float>(dir.coordinateX),
-                            static_cast<float>(dir.coordinateY),
-                            static_cast<float>(dir.coordinateZ),
-                            cellIndex,
+                            .directionX = static_cast<float>(dir.coordinateX),
+                            .directionY = static_cast<float>(dir.coordinateY),
+                            .directionZ = static_cast<float>(dir.coordinateZ),
+                            .cellIndex = cellIndex,
                         };
                         if (inOuterCap) {
                             capVertices.push_back(v);
@@ -1010,12 +1006,14 @@ void WorldRenderer::drawWorld(
                     SDL_DrawGPUPrimitives(renderPass, gpuSimulationEngine.planetGlobeVertexCount(), 1U, 0U, 0U);
                 }
             } else {
+                const auto sphereVertexCount =
+                    static_cast<std::uint32_t>(worldState.planetGrid.triangles.size() * 3U);
                 globeUniforms.flatMapParams = glm::vec4{0.0f, 0.0f, 0.0f, 0.0f};
                 globeUniforms.flatMapScale = glm::vec4{1.0f, 1.0f, static_cast<float>(kOrbitalGlobeSubdivMultiplier), 0.0f};
                 SDL_PushGPUVertexUniformData(commandBuffer, 0U, &globeUniforms, sizeof(globeUniforms));
                 SDL_DrawGPUPrimitives(
                     renderPass,
-                    gpuSimulationEngine.planetGlobeVertexCount() * kOrbitalGlobeSubdivMultiplier,
+                    sphereVertexCount * kOrbitalGlobeSubdivMultiplier,
                     1U,
                     0U,
                     0U

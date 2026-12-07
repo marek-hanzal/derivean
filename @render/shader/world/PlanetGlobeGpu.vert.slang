@@ -1,7 +1,7 @@
 // Cohesive watertight dual-Delaunay planetary vertex shader supporting:
 // 1. Adaptive N=48 / N=4 / N=2 / N=1 1:1 surface-to-space horizon sphere (#107, #108),
 // 2. Smooth subdivided watertight 3D Orbital Globe preview with continuous topographic slope normals, smooth material albedo & GPU-only diagnostic overlays (#97),
-// 3. Seamless 3-strip 2:1 equirectangular Flat Map projection with antimeridian unwrapping & pole stitching (422 lines).
+// 3. A three-strip equirectangular flat map. All views use the same vertex format and cell attributes (400 lines).
 #include "simulation/PhaseEquilibriumCommon.slang"
 
 struct GlobeVertexUniforms {
@@ -17,8 +17,11 @@ struct GlobeVertexUniforms {
 };
 
 struct PlanetGlobeVertex {
-    float4 directionAndCoordinateU;
-    float4 normalAndCellIndexBits;
+    float4 directionAndFlatMapLongitude;
+    float flatMapLatitudeRadians;
+    uint sourceTriangleFirstVertex;
+    uint sourceTriangleCorner;
+    uint cellIndex;
 };
 
 struct PlanetCellState {
@@ -55,7 +58,6 @@ StructuredBuffer<PlanetMantleLayerState> planetMantleLayerStates;
 #endif
 
 static const float kPi = 3.14159265358979323846;
-static const float kTwoPi = 6.28318530717958647692;
 
 struct VertexOutput {
     float4 clipPosition : SV_Position;
@@ -110,16 +112,6 @@ void decodeBarycentricSubdivisionVertex(
     }
 }
 
-float unwrapLongitudeNear(float lon, float refLon) {
-    float delta = lon - refLon;
-    if (delta > kPi) {
-        lon -= kTwoPi;
-    } else if (delta < -kPi) {
-        lon += kTwoPi;
-    }
-    return lon;
-}
-
 [shader("vertex")]
 VertexOutput vsMain(uint vertexIdentifier : SV_VertexID) {
     const float horizonSubdivMode = uniforms.surfaceAnchorEastAndMode.w;
@@ -145,18 +137,18 @@ VertexOutput vsMain(uint vertexIdentifier : SV_VertexID) {
         const float w1 = float(iu) * invN;
         const float w2 = float(iv) * invN;
 
-        const float3 d0 = v0.directionAndCoordinateU.xyz;
-        const float3 d1 = v1.directionAndCoordinateU.xyz;
-        const float3 d2 = v2.directionAndCoordinateU.xyz;
+        const float3 d0 = v0.directionAndFlatMapLongitude.xyz;
+        const float3 d1 = v1.directionAndFlatMapLongitude.xyz;
+        const float3 d2 = v2.directionAndFlatMapLongitude.xyz;
         float3 weightedDirection = float3(0.0, 0.0, 0.0);
         if (iw > 0u) weightedDirection += w0 * d0;
         if (iu > 0u) weightedDirection += w1 * d1;
         if (iv > 0u) weightedDirection += w2 * d2;
         const float3 unitDirection = normalize(weightedDirection);
 
-        const uint cellIndex0 = asuint(v0.normalAndCellIndexBits.w);
-        const uint cellIndex1 = asuint(v1.normalAndCellIndexBits.w);
-        const uint cellIndex2 = asuint(v2.normalAndCellIndexBits.w);
+        const uint cellIndex0 = v0.cellIndex;
+        const uint cellIndex1 = v1.cellIndex;
+        const uint cellIndex2 = v2.cellIndex;
         const PlanetCellState s0 = planetCellStates[cellIndex0];
         const PlanetCellState s1 = planetCellStates[cellIndex1];
         const PlanetCellState s2 = planetCellStates[cellIndex2];
@@ -240,31 +232,40 @@ VertexOutput vsMain(uint vertexIdentifier : SV_VertexID) {
     // Watertight shared-vertex dual Delaunay Orbital Globe (N=2 subdivided smooth sphere) & 2:1 Flat Map.
     const bool isFlatMap = (uniforms.flatMapParams.x > 0.5);
     const uint subdivN = isFlatMap ? 1u : max(uint(round(sqrt(max(uniforms.flatMapScale.z, 1.0)))), 1u);
-    const uint verticesPerBaseTriangle = 3u * subdivN * subdivN;
-    const uint subTriangleVertex = vertexIdentifier % verticesPerBaseTriangle;
-    const uint baseTriangleVertex = (vertexIdentifier / verticesPerBaseTriangle) * 3u;
-    uint iu = 0u;
-    uint iv = 0u;
-    decodeBarycentricSubdivisionVertex(subTriangleVertex, subdivN, iu, iv);
+    uint baseTriangleVertex;
+    uint secondCornerCoordinate = 0u;
+    uint thirdCornerCoordinate = 0u;
+    float2 flatMapPositionRadians = float2(0.0);
+    if (isFlatMap) {
+        const PlanetGlobeVertex vertex = globeVertices[vertexIdentifier];
+        baseTriangleVertex = vertex.sourceTriangleFirstVertex;
+        secondCornerCoordinate = vertex.sourceTriangleCorner == 1u ? 1u : 0u;
+        thirdCornerCoordinate = vertex.sourceTriangleCorner == 2u ? 1u : 0u;
+        flatMapPositionRadians = float2(vertex.directionAndFlatMapLongitude.w, vertex.flatMapLatitudeRadians);
+    } else {
+        const uint verticesPerBaseTriangle = 3u * subdivN * subdivN;
+        baseTriangleVertex = (vertexIdentifier / verticesPerBaseTriangle) * 3u;
+        decodeBarycentricSubdivisionVertex(vertexIdentifier % verticesPerBaseTriangle, subdivN, secondCornerCoordinate, thirdCornerCoordinate);
+    }
 
     const PlanetGlobeVertex v0 = globeVertices[baseTriangleVertex + 0u];
     const PlanetGlobeVertex v1 = globeVertices[baseTriangleVertex + 1u];
     const PlanetGlobeVertex v2 = globeVertices[baseTriangleVertex + 2u];
 
-    const uint iw = subdivN - iu - iv;
+    const uint firstCornerCoordinate = subdivN - secondCornerCoordinate - thirdCornerCoordinate;
     const float invN = 1.0 / float(subdivN);
-    const float w0 = float(iw) * invN;
-    const float w1 = float(iu) * invN;
-    const float w2 = float(iv) * invN;
+    const float w0 = float(firstCornerCoordinate) * invN;
+    const float w1 = float(secondCornerCoordinate) * invN;
+    const float w2 = float(thirdCornerCoordinate) * invN;
 
-    const float3 d0 = v0.directionAndCoordinateU.xyz;
-    const float3 d1 = v1.directionAndCoordinateU.xyz;
-    const float3 d2 = v2.directionAndCoordinateU.xyz;
+    const float3 d0 = v0.directionAndFlatMapLongitude.xyz;
+    const float3 d1 = v1.directionAndFlatMapLongitude.xyz;
+    const float3 d2 = v2.directionAndFlatMapLongitude.xyz;
     const float3 unitDirection = normalize(w0 * d0 + w1 * d1 + w2 * d2);
 
-    const uint cellIndex0 = asuint(v0.normalAndCellIndexBits.w);
-    const uint cellIndex1 = asuint(v1.normalAndCellIndexBits.w);
-    const uint cellIndex2 = asuint(v2.normalAndCellIndexBits.w);
+    const uint cellIndex0 = v0.cellIndex;
+    const uint cellIndex1 = v1.cellIndex;
+    const uint cellIndex2 = v2.cellIndex;
     const PlanetCellState s0 = planetCellStates[cellIndex0];
     const PlanetCellState s1 = planetCellStates[cellIndex1];
     const PlanetCellState s2 = planetCellStates[cellIndex2];
@@ -381,37 +382,14 @@ VertexOutput vsMain(uint vertexIdentifier : SV_VertexID) {
     output.vertexMaterialColorAndEmissivity = vertexColorOrDiagnostic;
 
     if (isFlatMap) {
-        // East-positive longitude = atan2(-z, x), latitude = asin(y) matching SurfaceAnchorFunctions.
-        const bool p0 = abs(d0.y) > 0.9994;
-        const bool p1 = abs(d1.y) > 0.9994;
-        const bool p2 = abs(d2.y) > 0.9994;
-        float lat0 = p0 ? (d0.y >= 0.0 ? (kPi * 0.5) : (-kPi * 0.5)) : asin(clamp(d0.y, -1.0, 1.0));
-        float lat1 = p1 ? (d1.y >= 0.0 ? (kPi * 0.5) : (-kPi * 0.5)) : asin(clamp(d1.y, -1.0, 1.0));
-        float lat2 = p2 ? (d2.y >= 0.0 ? (kPi * 0.5) : (-kPi * 0.5)) : asin(clamp(d2.y, -1.0, 1.0));
-        float lon0 = p0 ? 0.0 : atan2(-d0.z, d0.x);
-        float lon1 = p1 ? 0.0 : atan2(-d1.z, d1.x);
-        float lon2 = p2 ? 0.0 : atan2(-d2.z, d2.x);
-        if (p0 && !p1 && !p2) {
-            lon2 = unwrapLongitudeNear(lon2, lon1);
-            lon0 = 0.5 * (lon1 + lon2);
-        } else if (p1 && !p0 && !p2) {
-            lon2 = unwrapLongitudeNear(lon2, lon0);
-            lon1 = 0.5 * (lon0 + lon2);
-        } else if (p2 && !p0 && !p1) {
-            lon1 = unwrapLongitudeNear(lon1, lon0);
-            lon2 = 0.5 * (lon0 + lon1);
-        } else {
-            lon1 = unwrapLongitudeNear(lon1, lon0);
-            lon2 = unwrapLongitudeNear(lon2, lon0);
-        }
-        const float triLon = w0 * lon0 + w1 * lon1 + w2 * lon2;
-        const float triLat = w0 * lat0 + w1 * lat1 + w2 * lat2;
-        const float relLon = (triLon + uniforms.flatMapParams.w) - uniforms.flatMapParams.y;
-        const float relLat = triLat - uniforms.flatMapParams.z;
-        const float ndcX = (relLon / kPi) * uniforms.flatMapScale.x;
-        const float ndcY = (relLat / (kPi * 0.5)) * uniforms.flatMapScale.y;
-        output.clipPosition = float4(ndcX, ndcY, 0.5, 1.0);
-        output.cellCoordinate = float2(relLon, triLat);
+        const float longitudeRadians =
+            (flatMapPositionRadians.x + uniforms.flatMapParams.w) - uniforms.flatMapParams.y;
+        const float latitudeRadians = flatMapPositionRadians.y;
+        const float horizontalClipCoordinate = (longitudeRadians / kPi) * uniforms.flatMapScale.x;
+        const float verticalClipCoordinate =
+            ((latitudeRadians - uniforms.flatMapParams.z) / (kPi * 0.5)) * uniforms.flatMapScale.y;
+        output.clipPosition = float4(horizontalClipCoordinate, verticalClipCoordinate, 0.5, 1.0);
+        output.cellCoordinate = float2(longitudeRadians, latitudeRadians);
     } else {
         const float scaledRelief = clamp(elevationOffset * uniforms.globeParameters.z, -0.22, 0.30);
         const float renderRadius = uniforms.globeParameters.x + scaledRelief;

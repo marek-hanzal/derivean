@@ -44,7 +44,8 @@ std::vector<GpuPlanetMantleLayerState> buildGpuPlanetInitialMantleLayerStates(
     const simulation::planet::PlanetState& planetState
 );
 
-// Builds immutable static orbital SCVT Voronoi triangle-fan vertices uploaded once to GPU VRAM.
+// The first three vertices per grid triangle are shared by both projections.
+// The trailing triangles close the two flat map edges at the poles.
 std::vector<GpuPlanetGlobeVertex> buildGpuPlanetGlobeVertices(
     const simulation::sphere::VoronoiSphereGrid& planetGrid
 );

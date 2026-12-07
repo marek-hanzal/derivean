@@ -1,4 +1,5 @@
-// Cohesive Metal GPU test runner & benchmark harness with --fast sub-5s loop, --only <suite> filter, and per-suite timings (409 lines).
+// Cohesive native GPU test runner and benchmark harness with --fast, --only <suite> filter, and per-suite timings (416 lines).
+#include "FlatMapProjectionContractTests.hpp"
 #include "GpuContractTests.hpp"
 
 #include "camera/fn/CameraOperations.hpp"
@@ -79,6 +80,8 @@ int main(int argumentCount, char** argumentValues) {
             ok = application::test::verifySurfaceLightingAndCastShadows(graphicsDevice);
         } else if (std::strcmp(suiteName, "sky") == 0) {
             ok = application::test::verifySkyDomeAndPhysicalSun126(graphicsDevice);
+        } else if (std::strcmp(suiteName, "flat-map") == 0) {
+            ok = application::test::verifyFlatMapProjection(graphicsDevice);
         } else if (std::strcmp(suiteName, "warp") == 0 || std::strcmp(suiteName, "geological") == 0) {
             ok = application::test::verifyGeologicalWarpOverlaysAndAblation97(graphicsDevice);
         } else if (std::strcmp(suiteName, "replay") == 0) {
@@ -323,6 +326,9 @@ int main(int argumentCount, char** argumentValues) {
     const bool skyAndSunVerified = runTimedSuite("skyAndSun126", [&]() {
         return application::test::verifySkyDomeAndPhysicalSun126(graphicsDevice);
     });
+    const bool flatMapVerified = runTimedSuite("flatMap149", [&]() {
+        return application::test::verifyFlatMapProjection(graphicsDevice);
+    });
     const bool geologicalWarpVerified = runTimedSuite("geologicalWarp97", [&]() {
         return application::test::verifyGeologicalWarpOverlaysAndAblation97(graphicsDevice);
     });
@@ -362,6 +368,7 @@ int main(int argumentCount, char** argumentValues) {
         playerLocomotionVerified &&
         lightingAndShadowsVerified &&
         skyAndSunVerified &&
+        flatMapVerified &&
         geologicalWarpVerified &&
         routeIndependenceVerified &&
         finalReport.inspectedVoxelColumn.hasValidHit &&

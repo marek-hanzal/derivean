@@ -4,17 +4,19 @@
 
 namespace derivean::engine::gpu {
 
-// Static immutable orbital SCVT Voronoi triangle-fan vertex uploaded ONCE to GPU VRAM.
+// Immutable Delaunay render vertex. Flat map coordinates can vary per triangle at the seam.
 struct GpuPlanetGlobeVertex {
     float directionX = 0.0f;
     float directionY = 0.0f;
     float directionZ = 0.0f;
-    float cellCoordinateU = 0.5f;
+    float flatMapLongitudeRadians = 0.0f;
 
-    float normalX = 0.0f;
-    float normalY = 1.0f;
-    float normalZ = 0.0f;
+    float flatMapLatitudeRadians = 0.0f;
+    std::uint32_t sourceTriangleFirstVertex = 0U;
+    std::uint32_t sourceTriangleCorner = 0U;
     std::uint32_t cellIndex = 0U;
 };
+
+static_assert(sizeof(GpuPlanetGlobeVertex) == 32U);
 
 } // namespace derivean::engine::gpu

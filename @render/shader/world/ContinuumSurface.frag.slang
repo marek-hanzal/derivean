@@ -4,7 +4,7 @@
 // rock micro-normal relief, Schlick (1994) grazing Fresnel sheen, Planck (1901) + Wyman, Sloan &
 // Shirley (2013) CIE 1931 380-780 nm blackbody emission, submerged underside Snell-window & Beer-Lambert
 // fluid attenuation (Pope & Fry 1997), Orbital Lit/Unlit + 2:1 Flat Map, and Troy Sobotka AgX (16.5 EV)
-// tone mapping, and GPU-only Orbital Diagnostic Map Overlays (#97) (885 lines).
+// tone mapping, and GPU-only Orbital Diagnostic Map Overlays (#97) (902 lines).
 #include "simulation/PhaseEquilibriumCommon.slang"
 #include "world/PhysicalBlackbodyCommon.slang"
 #include "world/ScientificColormapCommon.slang"
@@ -635,13 +635,31 @@ float4 fsMain(VertexOutput input, bool isFrontFace : SV_IsFrontFace) : SV_Target
 
     const float3 rawGeometricNormal = normalize(input.normalDirection);
     const float3 geometricNormal = isSurfaceUnderside ? -rawGeometricNormal : rawGeometricNormal;
+    const float flatMapLongitudeRadians = input.cellCoordinate.x + worldFragmentUniforms.orbitalFlatParams.y;
+    const float flatMapLatitudeRadians = input.cellCoordinate.y;
+    float3 orbitalRadialDirection = float3(0.0);
+    if (isOrbitalFlatMap) {
+        // Interpolation in the chart is linear in angles. A duplicated polar corner cannot
+        // provide the longitude of interior fragments through a Cartesian direction varying.
+        float latitudeSine;
+        float latitudeCosine;
+        float longitudeSine;
+        float longitudeCosine;
+        sincos(flatMapLatitudeRadians, latitudeSine, latitudeCosine);
+        sincos(flatMapLongitudeRadians, longitudeSine, longitudeCosine);
+        orbitalRadialDirection = float3(
+            latitudeCosine * longitudeCosine, latitudeSine, -latitudeCosine * longitudeSine
+        );
+    } else if (isOrbitalGlobeView) {
+        orbitalRadialDirection = normalize(input.surfaceLocalPosition);
+    }
 
     float3 linearColor = float3(0.0, 0.0, 0.0);
     if (orbitalDiagnosticOverlayMode > 0u) {
         // Fast uniform GPU-only perceptually uniform scientific overlay path with subtle cartographic relief
         // hillshading (van der Walt & Smith 2015; Crameri et al. 2020), bypassing unused surface micro-normals,
         // 4-cascade shadows, Planck spectral integration, Fresnel, and AgX tone mapping (#97 Pass 2).
-        const float3 radialNormal = normalize(input.surfaceLocalPosition);
+        const float3 radialNormal = orbitalRadialDirection;
         const float3 poleAxis = float3(0.0, 1.0, 0.0);
         const float3 eastCandidate = cross(poleAxis, radialNormal);
         const float eastLength = length(eastCandidate);
@@ -732,7 +750,7 @@ float4 fsMain(VertexOutput input, bool isFrontFace : SV_IsFrontFace) : SV_Target
 
     if (isOrbitalGlobeView || atmosphericWeight < 0.001) {
         float orbitalExposure = kAgxMiddayExposure;
-        const float3 radialNormal = isOrbitalGlobeView ? normalize(input.surfaceLocalPosition) : geometricNormal;
+        const float3 radialNormal = isOrbitalGlobeView ? orbitalRadialDirection : geometricNormal;
         const float3 orbitalLight = evaluateOrbitalGlobeLight(
             radialNormal,
             geometricNormal,
@@ -859,8 +877,8 @@ float4 fsMain(VertexOutput input, bool isFrontFace : SV_IsFrontFace) : SV_Target
     if (isOrbitalGlobeView) {
         // Subtle 30-degree cartographic graticule + crisp border on 2:1 Flat Map.
         if (isOrbitalFlatMap) {
-            const float lonDeg = degrees(input.cellCoordinate.x + worldFragmentUniforms.orbitalFlatParams.y);
-            const float latDeg = degrees(input.cellCoordinate.y);
+            const float lonDeg = degrees(flatMapLongitudeRadians);
+            const float latDeg = degrees(flatMapLatitudeRadians);
             const float fwLon = max(fwidth(lonDeg), 0.12);
             const float fwLat = max(fwidth(latDeg), 0.12);
             const float dLon = abs(frac(lonDeg / 30.0 + 0.5) - 0.5) * 30.0;
@@ -870,14 +888,13 @@ float4 fsMain(VertexOutput input, bool isFrontFace : SV_IsFrontFace) : SV_Target
         }
 
         // Anti-aliased cyan landing site ring (works identically on 3D Globe and 2:1 Flat Map).
-        const float3 unitDir = normalize(input.surfaceLocalPosition);
-        const float3 landedDir = normalize(worldFragmentUniforms.orbitalAnchorAndUnlit.xyz);
-        const float angDist = acos(clamp(dot(unitDir, landedDir), -1.0, 1.0));
+        const float3 landedDirection = normalize(worldFragmentUniforms.orbitalAnchorAndUnlit.xyz);
+        const float angularDistance = 2.0 * asin(saturate(length(orbitalRadialDirection - landedDirection) * 0.5));
         const float zoomScale = isOrbitalFlatMap ? max(worldFragmentUniforms.orbitalFlatParams.w, 1.0) : 1.0;
         const float ringRadius = 0.015 / sqrt(zoomScale);
-        const float ringWidth = max(fwidth(angDist) * 1.35, 0.0022 / sqrt(zoomScale));
-        const float ringMask = 1.0 - smoothstep(ringWidth * 0.5, ringWidth * 1.6, abs(angDist - ringRadius));
-        const float dotMask = 1.0 - smoothstep(ringWidth * 0.4, ringWidth * 1.2, angDist);
+        const float ringWidth = max(fwidth(angularDistance) * 1.35, 0.0022 / sqrt(zoomScale));
+        const float ringMask = 1.0 - smoothstep(ringWidth * 0.5, ringWidth * 1.6, abs(angularDistance - ringRadius));
+        const float dotMask = 1.0 - smoothstep(ringWidth * 0.4, ringWidth * 1.2, angularDistance);
         linearColor = lerp(linearColor, float3(0.15, 0.95, 1.0), saturate(max(ringMask, dotMask * 0.85)));
     }
 

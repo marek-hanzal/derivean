@@ -1,4 +1,4 @@
-// Cohesive GPU SCVT planet buffer builders: edge geometry, topology, 112-byte cell state, 96-byte Slice 4.2b/4.3 mantle/crust layer state, and globe vertices (328 lines).
+// Packs the simulation buffers for the same planetary grid: edge geometry, cell topology and initial surface and interior state (296 lines).
 #include "gpu/fn/BuildGpuInitialBuffers.hpp"
 
 #include "material/fn/MaterialCatalog.hpp"
@@ -291,38 +291,6 @@ std::vector<GpuPlanetMantleLayerState> buildGpuPlanetInitialMantleLayerStates(
         };
     }
     return layerStates;
-}
-
-std::vector<GpuPlanetGlobeVertex> buildGpuPlanetGlobeVertices(
-    const simulation::sphere::VoronoiSphereGrid& planetGrid
-) {
-    // Emit the exact watertight shared-vertex dual Delaunay sphere (outward CCW winding) so orbital
-    // 3D globe relief and 2:1 equirectangular flat map rendering have zero detached-hexagon cracks or limb gaps.
-    std::vector<GpuPlanetGlobeVertex> vertices;
-    vertices.reserve(planetGrid.triangles.size() * 3U);
-
-    for (const auto& triangle : planetGrid.triangles) {
-        std::uint32_t i0 = triangle.vertexIndices[0];
-        std::uint32_t i1 = triangle.vertexIndices[1];
-        std::uint32_t i2 = triangle.vertexIndices[2];
-        const auto& d0 = planetGrid.cellDirections[i0];
-        const auto& d1 = planetGrid.cellDirections[i1];
-        const auto& d2 = planetGrid.cellDirections[i2];
-        const auto edge1 = simulation::math::subtractVectors(d1, d0);
-        const auto edge2 = simulation::math::subtractVectors(d2, d0);
-        if (simulation::math::computeDotProduct(simulation::math::computeCrossProduct(edge1, edge2), d0) < 0.0) {
-            std::swap(i1, i2);
-        }
-        const std::array<std::uint32_t, 3> orderedIndices{i0, i1, i2};
-        for (const std::uint32_t cellIndex : orderedIndices) {
-            const auto& dir = planetGrid.cellDirections[cellIndex];
-            const float x = static_cast<float>(dir.coordinateX);
-            const float y = static_cast<float>(dir.coordinateY);
-            const float z = static_cast<float>(dir.coordinateZ);
-            vertices.push_back(GpuPlanetGlobeVertex{x, y, z, 0.0f, x, y, z, cellIndex});
-        }
-    }
-    return vertices;
 }
 
 } // namespace derivean::engine::gpu
