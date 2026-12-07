@@ -1,4 +1,4 @@
-// Cohesive frame-budgeted surface replay, shared command-buffer & adaptive paused physics time-budgeting (#130), split-clock event interval replay (#132), bounded run-length ledger playback (#137), submission-committed departure boundary ledger restoration, and arrival probe finalization (769 lines).
+// Cohesive frame-budgeted surface replay, shared command-buffer & adaptive paused physics time-budgeting (#130), split-clock event interval replay (#132), bounded run-length ledger playback (#137), submission-committed departure boundary ledger restoration, and arrival probe finalization (789 lines).
 #include "simulation/fn/SurfaceRegionReplay.hpp"
 
 #include "gpu/fn/BuildGpuInitialBuffers.hpp"
@@ -116,6 +116,26 @@ bool compositeMissingPersistentSitesBeforeArrivalProbe(
     }
     SDL_WaitForGPUFences(resources.gpuDevice, true, &compositeFence, 1U);
     SDL_ReleaseGPUFence(resources.gpuDevice, compositeFence);
+
+    // Keep independently committed domains in the outer frame's rollback state even if the arrival probe fails.
+    auto& frameSnapshot = persistence.pendingFrameSubmissionSnapshot;
+    if (frameSnapshot.isValid && frameSnapshot.worldState == &worldState) {
+        const std::size_t recordedSiteCount = std::min(
+            savedStates.size(), frameSnapshot.persistentSiteMaterializationStates.size()
+        );
+        for (std::size_t siteIndex = 0; siteIndex < recordedSiteCount; ++siteIndex) {
+            const auto& site = persistence.persistentModifiedSites[siteIndex];
+            for (std::size_t domainIndex = 0; domainIndex < engine::gpu::gpuSurfaceDomainCount; ++domainIndex) {
+                const auto domainState = site.domainMaterializationState[domainIndex];
+                const auto modificationCount = site.materializedModificationCountPerDomain[domainIndex];
+                if (domainState != savedStates[siteIndex][domainIndex] ||
+                    modificationCount != savedModificationCounts[siteIndex][domainIndex]) {
+                    frameSnapshot.persistentSiteMaterializationStates[siteIndex][domainIndex] = domainState;
+                    frameSnapshot.persistentSiteMaterializedModificationCounts[siteIndex][domainIndex] = modificationCount;
+                }
+            }
+        }
+    }
     return true;
 }
 
