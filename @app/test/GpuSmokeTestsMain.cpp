@@ -1,4 +1,4 @@
-// Cohesive native GPU test runner and benchmark harness with --fast, --only <suite> filter, and per-suite timings (499 lines).
+// Cohesive native GPU test runner and benchmark harness with --fast, --only <suite> filter, and per-suite timings (505 lines).
 #include "FlatMapProjectionContractTests.hpp"
 #include "GpuContractTests.hpp"
 #include "ProductionPassPlanContractTests.hpp"
@@ -59,6 +59,8 @@ int main(int argumentCount, char** argumentValues) {
             ok = application::test::verifyFastPhysicsAndMathContracts(graphicsDevice);
         } else if (std::strcmp(suiteName, "landing") == 0) {
             ok = application::test::verifyLandingPersistenceAndWorldAccounting(graphicsDevice);
+        } else if (std::strcmp(suiteName, "same-anchor-landing") == 0) {
+            ok = application::test::verifySameAnchorLanding(graphicsDevice);
         } else if (std::strcmp(suiteName, "landing-warp") == 0) {
             ok = application::test::verifySurfaceControlWaitsForLanding(graphicsDevice) &&
                 application::test::verifyLandingCancelsOrbitalWarp(graphicsDevice);
@@ -327,6 +329,9 @@ int main(int argumentCount, char** argumentValues) {
     const bool landingPersistenceVerified = runTimedSuite("landingPersistence72", [&]() {
         return application::test::verifyLandingPersistenceAndWorldAccounting(graphicsDevice);
     });
+    const bool sameAnchorLandingVerified = runTimedSuite("sameAnchorLanding154", [&]() {
+        return application::test::verifySameAnchorLanding(graphicsDevice);
+    });
     const bool landingWarpVerified = runTimedSuite("landing181And213And214", [&]() {
         const bool controlsVerified = application::test::verifySurfaceControlWaitsForLanding(graphicsDevice);
         const bool replayVerified = application::test::verifyLandingReplayAcrossOrbitalWarp(graphicsDevice);
@@ -428,6 +433,7 @@ int main(int argumentCount, char** argumentValues) {
         walkMovedOnSphere &&
         couplingContractVerified &&
         landingPersistenceVerified &&
+        sameAnchorLandingVerified &&
         landingWarpVerified &&
         radiativeCoolingVerified &&
         asyncReadbackVerified &&

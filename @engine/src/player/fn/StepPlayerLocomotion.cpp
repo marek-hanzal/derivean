@@ -1,4 +1,4 @@
-// Player movement controller (1184 lines). Walking, swimming, flying and teleporting share the
+// Player movement controller (1203 lines). Walking, swimming, flying and teleporting share the
 // surface probe, locomotion state and anchor-relative camera position.
 #include "player/fn/StepPlayerLocomotion.hpp"
 
@@ -577,6 +577,25 @@ void sweepCapsuleHorizontal(
 }
 
 } // namespace
+
+bool hasPlayerSupportAtLandingHeight(const gpu::GpuSurfaceProbeResult& probe) noexcept {
+    const float landingFeetHeightMeters = probe.playerFootSurfaceHeightMeters;
+    const float centerSolidHeightMeters =
+        probe.footCenterSurfaceHeightMeters - probe.footMobileFluidDepthMeters;
+    if (std::abs(landingFeetHeightMeters - centerSolidHeightMeters) <= kLiquidSurfaceSeparationThresholdMeters) {
+        return true;
+    }
+
+    const CapsuleHeightSample solidSupport = sampleCapsuleSolidPatch(
+        probe,
+        probe.patchCenterEastMeters,
+        probe.patchCenterNorthMeters,
+        kPlayerCapsuleRadiusMeters,
+        landingFeetHeightMeters + kLiquidSurfaceSeparationThresholdMeters
+    );
+    return solidSupport.hasSample && solidSupport.isFullyCovered &&
+        std::abs(landingFeetHeightMeters - solidSupport.maxHeightMeters) <= kLiquidSurfaceSeparationThresholdMeters;
+}
 
 float computeSafeUnprobedFlightFeetElevationMeters(
     const world::SimulationWorldState& worldState,

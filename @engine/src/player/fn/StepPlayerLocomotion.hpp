@@ -34,6 +34,9 @@ void stepPlayerLocomotion(
     double frameDeltaSeconds
 );
 
+// Evaluates solid capsule support at the foot elevation supplied by the landing probe.
+bool hasPlayerSupportAtLandingHeight(const gpu::GpuSurfaceProbeResult& probe) noexcept;
+
 // Instant Shift+Left-Click teleport onto the currently aimed surface crosshair target (#110).
 // If the latest GPU probe does not strictly match the click ray, records the exact click ray as pending.
 bool teleportPlayerToCrosshairTarget(world::SimulationWorldState& worldState);

@@ -1,4 +1,4 @@
-// Cohesive world lifecycle, landing transitions, live surface clock inputs, split simulation clock operations, deterministic 1/60 s micro-step accumulator, orbital time-warp queue, relief envelope, and derived horizon crosshair fallback (885 lines).
+// Cohesive world lifecycle, landing transitions, live surface clock inputs, split simulation clock operations, deterministic 1/60 s micro-step accumulator, orbital time-warp queue, relief envelope, and derived horizon crosshair fallback (876 lines).
 #include "world/fn/SimulationWorldFunctions.hpp"
 
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
@@ -25,6 +25,13 @@ namespace derivean::engine::world {
 namespace {
 
 inline constexpr float orbitalGlobeRenderRadius = 10.0f;
+
+void cancelOrbitalTimeWarp(SimulationWorldState& worldState) noexcept {
+    worldState.orbitalWarpRateSecondsPerRealSecond = 0.0;
+    worldState.pendingOrbitalWarpSeconds = 0.0;
+    worldState.pendingContinuousOrbitalWarpSeconds = 0.0;
+    worldState.isPendingOrbitalWarpGeological = false;
+}
 
 } // namespace
 
@@ -94,10 +101,7 @@ void resetSimulationWorld(SimulationWorldState& worldState) {
     worldState.pendingSingleStepCount = 0U;
     worldState.pendingRadiativeTimeJumpSeconds = 0.0;
     worldState.microStepAccumulatorSeconds = 0.0;
-    worldState.orbitalWarpRateSecondsPerRealSecond = 0.0;
-    worldState.pendingOrbitalWarpSeconds = 0.0;
-    worldState.pendingContinuousOrbitalWarpSeconds = 0.0;
-    worldState.isPendingOrbitalWarpGeological = false;
+    cancelOrbitalTimeWarp(worldState);
     worldState.orbitalMacroEpoch = 0ULL;
     worldState.activeSurfaceBufferMacroEpoch = 0ULL;
     worldState.pendingGpuShiftEastMeters = 0.0;
@@ -129,33 +133,23 @@ void landAtPlanetDirection(
     const double greatCircleMeters =
         std::acos(cosineAngle) * worldState.planetConfiguration.planetRadiusMeters;
 
-    // Case 1: Re-landing at the same committed spot preserves live evolved GPU surface state untouched
-    // ONLY if the active GPU surface buffer matches the current orbital macro epoch (#87).
-    // If orbital time-warp advanced the planet while in orbit, force a fresh surface rebuild before entering SurfaceVoxels.
-    const bool activeSurfaceStale =
-        (worldState.activeSurfaceBufferMacroEpoch != worldState.orbitalMacroEpoch);
+    // A same-site request targets the existing anchor. GPU preparation decides whether its
+    // surface can be reused and only commits the camera after measuring support at its origin.
     if (greatCircleMeters < 1.0 && !worldState.pendingSurfaceTransition.pendingRegionSwitch) {
-        if (activeSurfaceStale) {
-            worldState.pendingSurfaceTransition.previousAnchor = previousAnchor;
-            worldState.pendingSurfaceTransition.targetAnchor = previousAnchor;
-            worldState.pendingSurfaceTransition.isNearbyFootprintShift = false;
-            worldState.pendingSurfaceTransition.nearbyDeltaEastMeters = 0.0;
-            worldState.pendingSurfaceTransition.nearbyDeltaNorthMeters = 0.0;
-            worldState.pendingSurfaceTransition.pendingRegionSwitch = true;
-            return;
+        if (worldState.activeSurfaceBufferMacroEpoch == worldState.orbitalMacroEpoch) {
+            if (worldState.pendingSurfaceTransition.isReplayInProgress) {
+                return;
+            }
+            // A live same-site landing may wait for a GPU shift. Clear prior warp work so the
+            // orbit frame cannot invalidate the surface that this landing is going to reuse.
+            cancelOrbitalTimeWarp(worldState);
         }
-        worldState.cameraState.surfacePitchRadians = -0.14f;
-        worldState.cameraState.surfacePositionMeters = glm::vec3{
-            0.0f,
-            worldState.latestSurfaceProbeResult.playerFootSurfaceHeightMeters +
-                worldState.cameraState.eyeHeightAboveSurfaceMeters,
-            0.0f,
-        };
-        worldState.playerLocomotion.verticalVelocityMetersPerSecond = 0.0f;
-        worldState.playerLocomotion.isGrounded = true;
-        if (!worldState.pendingSurfaceTransition.isReplayInProgress) {
-            switchActiveViewMode(worldState, camera::ViewMode::SurfaceVoxels);
-        }
+        worldState.pendingSurfaceTransition.previousAnchor = previousAnchor;
+        worldState.pendingSurfaceTransition.targetAnchor = previousAnchor;
+        worldState.pendingSurfaceTransition.isNearbyFootprintShift = false;
+        worldState.pendingSurfaceTransition.nearbyDeltaEastMeters = 0.0;
+        worldState.pendingSurfaceTransition.nearbyDeltaNorthMeters = 0.0;
+        worldState.pendingSurfaceTransition.pendingRegionSwitch = true;
         return;
     }
 
@@ -201,10 +195,7 @@ void landAtPlanetDirection(
 void switchActiveViewMode(SimulationWorldState& worldState, camera::ViewMode targetViewMode) {
     if (targetViewMode != camera::ViewMode::OrbitalGlobe) {
         // Macro deep-time warp runs strictly in OrbitalGlobe view.
-        worldState.orbitalWarpRateSecondsPerRealSecond = 0.0;
-        worldState.pendingOrbitalWarpSeconds = 0.0;
-        worldState.pendingContinuousOrbitalWarpSeconds = 0.0;
-        worldState.isPendingOrbitalWarpGeological = false;
+        cancelOrbitalTimeWarp(worldState);
     }
     if (targetViewMode == camera::ViewMode::SurfaceVoxels &&
         worldState.activeSurfaceBufferMacroEpoch != worldState.orbitalMacroEpoch) {
