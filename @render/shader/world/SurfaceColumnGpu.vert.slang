@@ -31,6 +31,7 @@ struct VertexOutput {
     float2 cellCoordinate : TEXCOORD5;
     float smoothSurfaceFactor : TEXCOORD6;
     float3 surfaceLocalPosition : TEXCOORD7;
+    float4 vertexMaterialColorAndEmissivity : TEXCOORD8;
 };
 
 float3 unpackNormalXZ16(uint packed16) {
@@ -56,6 +57,7 @@ VertexOutput vsMain(uint vertexIdentifier : SV_VertexID) {
         degenerateOutput.cellCoordinate = float2(0.5, 0.5);
         degenerateOutput.smoothSurfaceFactor = 1.0;
         degenerateOutput.surfaceLocalPosition = float3(0.0, 0.0, 0.0);
+        degenerateOutput.vertexMaterialColorAndEmissivity = float4(0.0, 0.0, 0.0, 0.0);
         return degenerateOutput;
     }
 
@@ -150,5 +152,6 @@ VertexOutput vsMain(uint vertexIdentifier : SV_VertexID) {
     output.cellCoordinate = kQuadTextureCoordinates[cornerIndex];
     output.smoothSurfaceFactor = (faceSlot == 5u) ? 1.0 : smoothSurfaceFactor;
     output.surfaceLocalPosition = vertexPosition;
+    output.vertexMaterialColorAndEmissivity = float4(0.0, 0.0, 0.0, 0.0);
     return output;
 }

@@ -1,9 +1,17 @@
+// Cohesive watertight dual-Delaunay planetary vertex shader supporting:
+// 1. Adaptive N=48 / N=4 / N=2 / N=1 1:1 surface-to-space horizon sphere (#107, #108),
+// 2. Smooth subdivided watertight 3D Orbital Globe preview with continuous topographic slope normals & smooth material albedo,
+// 3. Seamless 3-strip 2:1 equirectangular Flat Map projection with antimeridian unwrapping & pole stitching (333 lines).
+#include "simulation/PhaseEquilibriumCommon.slang"
+
 struct GlobeVertexUniforms {
     float4x4 viewProjectionMatrix;
-    float4 globeParameters;          // x = globeRadius, y = referenceDepthMeters, z = radialReliefScale, w = landedCellIndex (orbital) or primaryThermoMatIndex (horizon)
-    float4 surfaceAnchorEastAndMode; // xyz = anchor east ECEF, w = isSurfaceHorizonMode [0/1]
+    float4 globeParameters;          // x = globeRadius, y = referenceDepthMeters, z = radialReliefScale, w = primaryThermoMatIndex (horizon)
+    float4 surfaceAnchorEastAndMode; // xyz = anchor east ECEF, w = isSurfaceHorizonMode [0/1+]
     float4 surfaceAnchorUpAndRadius; // xyz = anchor up ECEF, w = planetRadiusMeters
     float4 surfaceAnchorNorthAndBias;// xyz = anchor north ECEF, w = horizonRadialBiasMeters
+    float4 flatMapParams;            // x = isFlatMap [0/1], y = centerEastLonRad, z = centerLatRad, w = stripLonOffsetRad
+    float4 flatMapScale;             // x = scaleX, y = scaleY, z = orbitalSubdivMultiplier, w = unused
 };
 
 struct PlanetGlobeVertex {
@@ -25,11 +33,16 @@ struct PlanetCellState {
 ConstantBuffer<GlobeVertexUniforms> uniforms : register(b0, space1);
 StructuredBuffer<PlanetGlobeVertex> globeVertices : register(t0, space0);
 StructuredBuffer<PlanetCellState> planetCellStates : register(t1, space0);
+StructuredBuffer<GpuMaterialParameters> materialTable : register(t2, space0);
 #else
 ConstantBuffer<GlobeVertexUniforms> uniforms;
 StructuredBuffer<PlanetGlobeVertex> globeVertices;
 StructuredBuffer<PlanetCellState> planetCellStates;
+StructuredBuffer<GpuMaterialParameters> materialTable;
 #endif
+
+static const float kPi = 3.14159265358979323846;
+static const float kTwoPi = 6.28318530717958647692;
 
 struct VertexOutput {
     float4 clipPosition : SV_Position;
@@ -41,6 +54,7 @@ struct VertexOutput {
     float2 cellCoordinate : TEXCOORD5;
     float smoothSurfaceFactor : TEXCOORD6;
     float3 surfaceLocalPosition : TEXCOORD7;
+    float4 vertexMaterialColorAndEmissivity : TEXCOORD8;
 };
 
 // Exact closed-form integer barycentric subdivision for arbitrary N >= 1 (N * N CCW sub-triangles per Delaunay triangle).
@@ -81,6 +95,16 @@ void decodeBarycentricSubdivisionVertex(
         iuOut = col + ((corner == 2u) ? 0u : 1u);
         ivOut = row + ((corner == 0u) ? 0u : 1u);
     }
+}
+
+float unwrapLongitudeNear(float lon, float refLon) {
+    float delta = lon - refLon;
+    if (delta > kPi) {
+        lon -= kTwoPi;
+    } else if (delta < -kPi) {
+        lon += kTwoPi;
+    }
+    return lon;
 }
 
 [shader("vertex")]
@@ -172,7 +196,6 @@ VertexOutput vsMain(uint vertexIdentifier : SV_VertexID) {
         );
 
         // Zero-facet topographic slope normal perturbation from real Delaunay vertex relief (#108):
-        // vanishes identically on flat spheres (pure smooth unitDirection) while shading distant mountain slopes.
         const float3 e10 = d1 - d0;
         const float3 e20 = d2 - d0;
         const float3 flatTriNormal = normalize(cross(e10, e20));
@@ -190,7 +213,6 @@ VertexOutput vsMain(uint vertexIdentifier : SV_VertexID) {
         VertexOutput output;
         output.clipPosition = mul(uniforms.viewProjectionMatrix, float4(localPosition, 1.0));
         output.normalDirection = localNormal;
-        // Carry specific enthalpy for per-pixel phase equilibration across hotspot/crust boundaries (#107).
         output.temperatureKelvin = specificEnthalpy;
         output.elevationOffsetMeters = elevationOffset;
         output.materialTableIndex = uniforms.globeParameters.w;
@@ -198,32 +220,114 @@ VertexOutput vsMain(uint vertexIdentifier : SV_VertexID) {
         output.cellCoordinate = float2(localPosition.x, -localPosition.z);
         output.smoothSurfaceFactor = 1.0;
         output.surfaceLocalPosition = localPosition;
+        output.vertexMaterialColorAndEmissivity = float4(0.0, 0.0, 0.0, 0.0);
         return output;
     }
 
-    const PlanetGlobeVertex sourceVertex = globeVertices[vertexIdentifier];
-    const uint cellIndex = asuint(sourceVertex.normalAndCellIndexBits.w);
-    const PlanetCellState cellState = planetCellStates[cellIndex];
+    // Watertight shared-vertex dual Delaunay Orbital Globe (N=2 subdivided smooth sphere) & 2:1 Flat Map.
+    const bool isFlatMap = (uniforms.flatMapParams.x > 0.5);
+    const uint subdivN = isFlatMap ? 1u : max(uint(round(sqrt(max(uniforms.flatMapScale.z, 1.0)))), 1u);
+    const uint verticesPerBaseTriangle = 3u * subdivN * subdivN;
+    const uint subTriangleVertex = vertexIdentifier % verticesPerBaseTriangle;
+    const uint baseTriangleVertex = (vertexIdentifier / verticesPerBaseTriangle) * 3u;
+    uint iu = 0u;
+    uint iv = 0u;
+    decodeBarycentricSubdivisionVertex(subTriangleVertex, subdivN, iu, iv);
 
-    const float depthMeters = max(cellState.depthAndMomentum.x, 1.0e-3);
-    const float elevationOffset =
-        cellState.substrateAndMaterial.x + depthMeters - uniforms.globeParameters.y;
-    const float temperatureKelvin = cellState.thermalAndRates.y;
+    const PlanetGlobeVertex v0 = globeVertices[baseTriangleVertex + 0u];
+    const PlanetGlobeVertex v1 = globeVertices[baseTriangleVertex + 1u];
+    const PlanetGlobeVertex v2 = globeVertices[baseTriangleVertex + 2u];
 
-    const bool isLandedCell = (cellIndex == uint(uniforms.globeParameters.w + 0.5));
-    const float scaledRelief = clamp(elevationOffset * uniforms.globeParameters.z, -0.55, 0.75);
-    const float renderRadius =
-        uniforms.globeParameters.x + scaledRelief + (isLandedCell ? 0.05 : 0.0);
+    const uint iw = subdivN - iu - iv;
+    const float invN = 1.0 / float(subdivN);
+    const float w0 = float(iw) * invN;
+    const float w1 = float(iu) * invN;
+    const float w2 = float(iv) * invN;
+
+    const float3 d0 = v0.directionAndCoordinateU.xyz;
+    const float3 d1 = v1.directionAndCoordinateU.xyz;
+    const float3 d2 = v2.directionAndCoordinateU.xyz;
+    const float3 unitDirection = normalize(w0 * d0 + w1 * d1 + w2 * d2);
+
+    const PlanetCellState s0 = planetCellStates[asuint(v0.normalAndCellIndexBits.w)];
+    const PlanetCellState s1 = planetCellStates[asuint(v1.normalAndCellIndexBits.w)];
+    const PlanetCellState s2 = planetCellStates[asuint(v2.normalAndCellIndexBits.w)];
+
+    const float refDepth = uniforms.globeParameters.y;
+    const float elev0 = s0.substrateAndMaterial.x + max(s0.depthAndMomentum.x, 1.0e-3) - refDepth;
+    const float elev1 = s1.substrateAndMaterial.x + max(s1.depthAndMomentum.x, 1.0e-3) - refDepth;
+    const float elev2 = s2.substrateAndMaterial.x + max(s2.depthAndMomentum.x, 1.0e-3) - refDepth;
+    const float elevationOffset = w0 * elev0 + w1 * elev1 + w2 * elev2;
+    const float temperatureKelvin =
+        w0 * s0.thermalAndRates.y + w1 * s1.thermalAndRates.y + w2 * s2.thermalAndRates.y;
+
+    const GpuMaterialParameters m0 = materialTable[min(uint(s0.substrateAndMaterial.z + 0.5), 127u)];
+    const GpuMaterialParameters m1 = materialTable[min(uint(s1.substrateAndMaterial.z + 0.5), 127u)];
+    const GpuMaterialParameters m2 = materialTable[min(uint(s2.substrateAndMaterial.z + 0.5), 127u)];
+    const float4 smoothMatOptical =
+        w0 * m0.opticalSurfaceAndEmission +
+        w1 * m1.opticalSurfaceAndEmission +
+        w2 * m2.opticalSurfaceAndEmission;
+
+    // Continuous 6x-amplified topographic slope normal across shared Delaunay vertices so mountain ranges
+    // and craters read crisply on both the 3D Globe and the 2:1 Flat Map without detached hexagon seams.
+    const float planetRadiusMeters = max(uniforms.surfaceAnchorUpAndRadius.w, 1000.0);
+    const float3 e10 = d1 - d0;
+    const float3 e20 = d2 - d0;
+    const float3 flatTriNormal = normalize(cross(e10, e20));
+    const float3 slopedTriNormal = normalize(cross(
+        planetRadiusMeters * e10 + (elev1 - elev0) * 6.0 * flatTriNormal,
+        planetRadiusMeters * e20 + (elev2 - elev0) * 6.0 * flatTriNormal
+    ));
+    const float3 smoothNormal = normalize(unitDirection + (slopedTriNormal - flatTriNormal));
 
     VertexOutput output;
-    output.clipPosition = mul(uniforms.viewProjectionMatrix, float4(sourceVertex.directionAndCoordinateU.xyz * renderRadius, 1.0));
-    output.normalDirection = sourceVertex.normalAndCellIndexBits.xyz;
+    output.normalDirection = smoothNormal;
     output.temperatureKelvin = temperatureKelvin;
     output.elevationOffsetMeters = elevationOffset;
-    output.materialTableIndex = cellState.substrateAndMaterial.z;
-    output.ambientOcclusionFactor = isLandedCell ? 1.35 : 1.0;
-    output.cellCoordinate = float2(sourceVertex.directionAndCoordinateU.w, 0.5);
-    output.smoothSurfaceFactor = 0.0;
-    output.surfaceLocalPosition = sourceVertex.directionAndCoordinateU.xyz * renderRadius;
+    output.materialTableIndex = s0.substrateAndMaterial.z;
+    output.ambientOcclusionFactor = 1.0;
+    output.smoothSurfaceFactor = 1.0;
+    output.surfaceLocalPosition = unitDirection;
+    output.vertexMaterialColorAndEmissivity = smoothMatOptical;
+
+    if (isFlatMap) {
+        // East-positive longitude = atan2(-z, x), latitude = asin(y) matching SurfaceAnchorFunctions.
+        const bool p0 = abs(d0.y) > 0.9994;
+        const bool p1 = abs(d1.y) > 0.9994;
+        const bool p2 = abs(d2.y) > 0.9994;
+        float lat0 = p0 ? (d0.y >= 0.0 ? (kPi * 0.5) : (-kPi * 0.5)) : asin(clamp(d0.y, -1.0, 1.0));
+        float lat1 = p1 ? (d1.y >= 0.0 ? (kPi * 0.5) : (-kPi * 0.5)) : asin(clamp(d1.y, -1.0, 1.0));
+        float lat2 = p2 ? (d2.y >= 0.0 ? (kPi * 0.5) : (-kPi * 0.5)) : asin(clamp(d2.y, -1.0, 1.0));
+        float lon0 = p0 ? 0.0 : atan2(-d0.z, d0.x);
+        float lon1 = p1 ? 0.0 : atan2(-d1.z, d1.x);
+        float lon2 = p2 ? 0.0 : atan2(-d2.z, d2.x);
+        if (p0 && !p1 && !p2) {
+            lon2 = unwrapLongitudeNear(lon2, lon1);
+            lon0 = 0.5 * (lon1 + lon2);
+        } else if (p1 && !p0 && !p2) {
+            lon2 = unwrapLongitudeNear(lon2, lon0);
+            lon1 = 0.5 * (lon0 + lon2);
+        } else if (p2 && !p0 && !p1) {
+            lon1 = unwrapLongitudeNear(lon1, lon0);
+            lon2 = 0.5 * (lon0 + lon1);
+        } else {
+            lon1 = unwrapLongitudeNear(lon1, lon0);
+            lon2 = unwrapLongitudeNear(lon2, lon0);
+        }
+        const float triLon = w0 * lon0 + w1 * lon1 + w2 * lon2;
+        const float triLat = w0 * lat0 + w1 * lat1 + w2 * lat2;
+        const float relLon = (triLon + uniforms.flatMapParams.w) - uniforms.flatMapParams.y;
+        const float relLat = triLat - uniforms.flatMapParams.z;
+        const float ndcX = (relLon / kPi) * uniforms.flatMapScale.x;
+        const float ndcY = (relLat / (kPi * 0.5)) * uniforms.flatMapScale.y;
+        output.clipPosition = float4(ndcX, ndcY, 0.5, 1.0);
+        output.cellCoordinate = float2(relLon, triLat);
+    } else {
+        const float scaledRelief = clamp(elevationOffset * uniforms.globeParameters.z, -0.22, 0.30);
+        const float renderRadius = uniforms.globeParameters.x + scaledRelief;
+        output.clipPosition = mul(uniforms.viewProjectionMatrix, float4(unitDirection * renderRadius, 1.0));
+        output.cellCoordinate = float2(0.5, 0.5);
+    }
     return output;
 }

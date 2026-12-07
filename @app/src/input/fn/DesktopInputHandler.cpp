@@ -1,4 +1,4 @@
-// Cohesive SDL3 desktop input router for orbital/surface camera controls, macOS Shift+wheel handling, Tab-only view toggle, and orbital time-warp (316 lines).
+// Cohesive SDL3 desktop input router for orbital 3D globe / 2:1 flat map / unlit toggles, surface camera controls, macOS Shift+wheel handling, Tab-only view toggle, and orbital time-warp (398 lines).
 #include "input/fn/DesktopInputHandler.hpp"
 
 #include "camera/fn/CameraOperations.hpp"
@@ -146,9 +146,21 @@ void handleDesktopEvent(
             worldState.pendingSingleStepCount += 1U;
         } else if (keyCode == SDLK_R) {
             engine::world::resetSimulationWorld(worldState);
+        } else if (keyCode == SDLK_U) {
+            if (worldState.activeViewMode == engine::camera::ViewMode::OrbitalGlobe) {
+                worldState.cameraState.orbitalUnlitEnabled = !worldState.cameraState.orbitalUnlitEnabled;
+            }
         } else if (keyCode == SDLK_F) {
-            worldState.cameraState.isWalkModeEnabled = !worldState.cameraState.isWalkModeEnabled;
-            worldState.playerLocomotion.verticalVelocityMetersPerSecond = 0.0f;
+            if (worldState.activeViewMode == engine::camera::ViewMode::OrbitalGlobe) {
+                worldState.cameraState.orbitalFlatMapEnabled = !worldState.cameraState.orbitalFlatMapEnabled;
+                if (!worldState.cameraState.orbitalFlatMapEnabled) {
+                    worldState.cameraState.orbitalFlatZoom = 1.0f;
+                    worldState.cameraState.orbitalFlatCenterLatRadians = 0.0f;
+                }
+            } else {
+                worldState.cameraState.isWalkModeEnabled = !worldState.cameraState.isWalkModeEnabled;
+                worldState.playerLocomotion.verticalVelocityMetersPerSecond = 0.0f;
+            }
         }
         return;
     }
@@ -204,18 +216,30 @@ void handleDesktopEvent(
             if (wasCleanClick) {
                 const float normalizedX = event.button.x / static_cast<float>(std::max(logicalWidth, 1));
                 const float normalizedY = event.button.y / static_cast<float>(std::max(logicalHeight, 1));
-                const engine::camera::CameraRay ray = engine::camera::computeCameraRayFromNormalizedScreen(
-                    worldState.cameraState,
-                    engine::camera::ViewMode::OrbitalGlobe,
-                    aspectRatio,
-                    normalizedX,
-                    normalizedY
-                );
-                const engine::globe::GlobeRaycastHit globeHit = engine::globe::raycastOrbitalGlobe(
-                    ray.origin,
-                    ray.directionUnit,
-                    kOrbitalGlobeRenderRadius
-                );
+                engine::globe::GlobeRaycastHit globeHit{};
+                if (worldState.cameraState.orbitalFlatMapEnabled) {
+                    globeHit = engine::globe::raycastOrbitalFlatMap(
+                        normalizedX,
+                        normalizedY,
+                        aspectRatio,
+                        worldState.cameraState.orbitalFlatCenterLonRadians,
+                        worldState.cameraState.orbitalFlatCenterLatRadians,
+                        worldState.cameraState.orbitalFlatZoom
+                    );
+                } else {
+                    const engine::camera::CameraRay ray = engine::camera::computeCameraRayFromNormalizedScreen(
+                        worldState.cameraState,
+                        engine::camera::ViewMode::OrbitalGlobe,
+                        aspectRatio,
+                        normalizedX,
+                        normalizedY
+                    );
+                    globeHit = engine::globe::raycastOrbitalGlobe(
+                        ray.origin,
+                        ray.directionUnit,
+                        kOrbitalGlobeRenderRadius
+                    );
+                }
                 if (globeHit.hasValidHit) {
                     engine::world::landAtPlanetDirection(worldState, globeHit.unitDirection);
                     applyViewModePointerCapture(mainWindow, worldState.activeViewMode);
@@ -246,31 +270,74 @@ void handleDesktopEvent(
             }
         } else if (inputState.globeLeftMouseDragging) {
             inputState.globeDragAccumulatedPixels += std::hypot(event.motion.xrel, event.motion.yrel);
-            const float altitudeRatio = std::max(
-                0.08f,
-                (worldState.cameraState.orbitalDistanceUnits - kOrbitalGlobeRenderRadius) / kOrbitalGlobeRenderRadius
-            );
-            const float dragRadiansPerPixel =
-                (2.0f * altitudeRatio * std::tan(0.5f * worldState.cameraState.verticalFieldOfViewRadians)) /
-                static_cast<float>(std::max(logicalHeight, 1));
-            const float orbitScale = dragRadiansPerPixel * 0.85f;
-            worldState.cameraState.orbitalAzimuthRadians += event.motion.xrel * orbitScale;
-            worldState.cameraState.orbitalElevationRadians = std::clamp(
-                worldState.cameraState.orbitalElevationRadians + event.motion.yrel * orbitScale,
-                -1.48f,
-                1.48f
-            );
+            if (worldState.cameraState.orbitalFlatMapEnabled) {
+                constexpr float kPi = 3.14159265358979323846f;
+                const glm::vec2 flatScale = engine::globe::computeOrbitalFlatMapScale(
+                    aspectRatio,
+                    worldState.cameraState.orbitalFlatZoom
+                );
+                const float dNdcX = (2.0f * event.motion.xrel) / static_cast<float>(std::max(logicalWidth, 1));
+                const float dNdcY = -(2.0f * event.motion.yrel) / static_cast<float>(std::max(logicalHeight, 1));
+                const float dLon = (dNdcX / std::max(flatScale.x, 1.0e-5f)) * kPi;
+                const float dLat = (dNdcY / std::max(flatScale.y, 1.0e-5f)) * (kPi * 0.5f);
+                worldState.cameraState.orbitalFlatCenterLonRadians = std::remainder(
+                    worldState.cameraState.orbitalFlatCenterLonRadians - dLon,
+                    2.0f * kPi
+                );
+                const float maxLat = std::max(
+                    0.0f,
+                    (kPi * 0.5f) * (1.0f - 1.0f / std::max(worldState.cameraState.orbitalFlatZoom, 1.0f))
+                );
+                worldState.cameraState.orbitalFlatCenterLatRadians = std::clamp(
+                    worldState.cameraState.orbitalFlatCenterLatRadians - dLat,
+                    -maxLat,
+                    maxLat
+                );
+            } else {
+                const float altitudeRatio = std::max(
+                    0.08f,
+                    (worldState.cameraState.orbitalDistanceUnits - kOrbitalGlobeRenderRadius) / kOrbitalGlobeRenderRadius
+                );
+                const float dragRadiansPerPixel =
+                    (2.0f * altitudeRatio * std::tan(0.5f * worldState.cameraState.verticalFieldOfViewRadians)) /
+                    static_cast<float>(std::max(logicalHeight, 1));
+                const float orbitScale = dragRadiansPerPixel * 0.85f;
+                worldState.cameraState.orbitalAzimuthRadians += event.motion.xrel * orbitScale;
+                worldState.cameraState.orbitalElevationRadians = std::clamp(
+                    worldState.cameraState.orbitalElevationRadians + event.motion.yrel * orbitScale,
+                    -1.48f,
+                    1.48f
+                );
+            }
         }
         return;
     }
 
     if (event.type == SDL_EVENT_MOUSE_WHEEL) {
         if (worldState.activeViewMode == engine::camera::ViewMode::OrbitalGlobe) {
-            worldState.cameraState.orbitalDistanceUnits = std::clamp(
-                worldState.cameraState.orbitalDistanceUnits * std::pow(0.90f, event.wheel.y),
-                11.8f,
-                65.0f
-            );
+            if (worldState.cameraState.orbitalFlatMapEnabled) {
+                constexpr float kPi = 3.14159265358979323846f;
+                worldState.cameraState.orbitalFlatZoom = std::clamp(
+                    worldState.cameraState.orbitalFlatZoom * std::pow(1.12f, event.wheel.y),
+                    1.0f,
+                    8.0f
+                );
+                const float maxLat = std::max(
+                    0.0f,
+                    (kPi * 0.5f) * (1.0f - 1.0f / std::max(worldState.cameraState.orbitalFlatZoom, 1.0f))
+                );
+                worldState.cameraState.orbitalFlatCenterLatRadians = std::clamp(
+                    worldState.cameraState.orbitalFlatCenterLatRadians,
+                    -maxLat,
+                    maxLat
+                );
+            } else {
+                worldState.cameraState.orbitalDistanceUnits = std::clamp(
+                    worldState.cameraState.orbitalDistanceUnits * std::pow(0.90f, event.wheel.y),
+                    11.8f,
+                    65.0f
+                );
+            }
         } else if (!worldState.cameraState.isWalkModeEnabled) {
             // On macOS, holding Shift while scrolling turns vertical wheel.y into horizontal wheel.x.
             const float wheelDelta =

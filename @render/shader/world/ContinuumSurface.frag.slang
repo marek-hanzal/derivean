@@ -1,7 +1,7 @@
 // Cohesive physical surface & orbital shader: Kasten-Young (1989) directional solar + 3-lobe hemisphere
 // sky fill + sunlit ground bounce, 4-cascade rotated Poisson PCF cast shadows (Zhang et al. 2006;
 // Reeves et al. 1987), Nyquist-filtered rock micro-normal relief, Schlick (1994) grazing Fresnel sheen,
-// Planck (1901) thermal blackbody emission, and Troy Sobotka AgX (16.5 EV) tone mapping (509 lines).
+// Planck (1901) thermal blackbody emission, Orbital Lit/Unlit + 2:1 Flat Map, and Troy Sobotka AgX (16.5 EV) tone mapping (572 lines).
 #include "simulation/PhaseEquilibriumCommon.slang"
 
 struct WorldFragmentUniforms {
@@ -15,6 +15,8 @@ struct WorldFragmentUniforms {
     float4 skySideRadiance;      // rgb = sunward horizon sky fill
     float4 skyAntiRadiance;      // rgb = anti-solar horizon sky fill
     float4 groundBounceRadiance; // rgb = sunlit ground bounce
+    float4 orbitalAnchorAndUnlit;// xyz = landed anchor unit ECEF, w = orbitalUnlitEnabled [0/1]
+    float4 orbitalFlatParams;    // x = isFlatMap [0/1], y = centerEastLonRad, z = centerLatRad, w = flatZoom
 };
 
 struct ShadowFragmentUniforms {
@@ -42,6 +44,7 @@ Sampler2D shadowMap3;
 StructuredBuffer<GpuMaterialParameters> materialTable;
 #endif
 
+static const float kPi = 3.14159265358979323846;
 static const float kInvPi = 0.31830988618379067154;
 
 struct VertexOutput {
@@ -54,6 +57,7 @@ struct VertexOutput {
     float2 cellCoordinate : TEXCOORD5;
     float smoothSurfaceFactor : TEXCOORD6;
     float3 surfaceLocalPosition : TEXCOORD7;
+    float4 vertexMaterialColorAndEmissivity : TEXCOORD8;
 };
 
 // Deterministic world-anchored 3D lattice hash & analytic-gradient value noise (faded via fwidth
@@ -277,8 +281,29 @@ float3 evaluateAtmosphericSurfaceLight(
 
 // Unified spherical-planet solar irradiance for OrbitalGlobe & high-altitude space flight so landing
 // onto any latitude/longitude produces continuous brightness without exposure jumps.
-float3 evaluateOrbitalGlobeLight(float3 radialNormal, float3 sunDirection, float openOcclusion, out float exposureOut) {
+float3 evaluateOrbitalGlobeLight(
+    float3 radialNormal,
+    float3 slopedNormal,
+    float3 sunDirection,
+    float openOcclusion,
+    bool unlitMode,
+    out float exposureOut
+) {
+    if (unlitMode) {
+        // Cartographic NW topographic hillshade across the entire 360-degree planet (matching original GlobeMesh.frag).
+        const float3 poleY = float3(0.0, 1.0, 0.0);
+        float3 eastCand = cross(poleY, radialNormal);
+        const float eastLen = length(eastCand);
+        const float3 locEast = (eastLen > 1.0e-4) ? (eastCand / eastLen) : float3(1.0, 0.0, 0.0);
+        const float3 locNorth = normalize(cross(radialNormal, locEast));
+        const float3 nwKey = normalize(radialNormal * 0.72 + locNorth * 0.48 - locEast * 0.48);
+        const float reliefHill = max(dot(slopedNormal, nwKey), 0.0);
+        exposureOut = 0.94;
+        return float3(1.0, 1.0, 1.0) * (1.50 + 1.85 * reliefHill);
+    }
+
     const float sunY = clamp(dot(radialNormal, sunDirection), -1.0, 1.0);
+    const float slopeSun = max(dot(slopedNormal, sunDirection), 0.0);
     const float discGate = smoothstep(-0.016, 0.008, sunY);
     const float airMass = min(1.0 / max(max(sunY, 0.0) + 0.045, 0.045), 22.0);
     const float3 tau = float3(0.090, 0.148, 0.265);
@@ -289,8 +314,9 @@ float3 evaluateOrbitalGlobeLight(float3 radialNormal, float3 sunDirection, float
         float3(0.036, 0.048, 0.072) +
         float3(0.30, 0.48, 0.80) * (0.68 * dayWeight) +
         float3(0.12, 0.15, 0.28) * (0.45 * twilightWeight);
+    const float3 twilightGlow = float3(0.65, 0.18, 0.04) * (0.35 * twilightWeight);
     exposureOut = lerp(1.48, 0.94, dayWeight);
-    return skyAmbient * openOcclusion + sunDirect * max(sunY, 0.0);
+    return skyAmbient * openOcclusion + twilightGlow + sunDirect * slopeSun;
 }
 
 // Planck spectral radiance B_lambda(wavelengthMeters, temperatureKelvin) exposed at 1800 K (Planck 1901).
@@ -365,7 +391,14 @@ float3 linearToSrgb(float3 c) {
 float4 fsMain(VertexOutput input) : SV_Target {
     const bool isOrbitalGlobeView = (worldFragmentUniforms.viewFlags.x > 0.5);
     const bool isSurfaceHorizonPass = (worldFragmentUniforms.viewFlags.y > 0.5);
+    const bool isOrbitalUnlit = isOrbitalGlobeView && (worldFragmentUniforms.orbitalAnchorAndUnlit.w > 0.5);
+    const bool isOrbitalFlatMap = isOrbitalGlobeView && (worldFragmentUniforms.orbitalFlatParams.x > 0.5);
     const float atmosphericWeight = saturate(worldFragmentUniforms.viewFlags.w);
+    if (isOrbitalFlatMap) {
+        if (abs(input.cellCoordinate.x) > kPi || abs(input.cellCoordinate.y) > kPi * 0.5) {
+            discard;
+        }
+    }
     if (isSurfaceHorizonPass) {
         const float2 relativeToDomain3Center =
             input.cellCoordinate - worldFragmentUniforms.horizonClipCenter.xy;
@@ -406,11 +439,9 @@ float4 fsMain(VertexOutput input) : SV_Target {
         min(input.cellCoordinate.y, 1.0 - input.cellCoordinate.y)
     );
     const float voxelEdgeFactor = lerp(0.975, 1.0, smoothstep(0.0, 0.04, borderDistance));
-    const float edgeFactor = isSurfaceHorizonPass
+    const float edgeFactor = (isSurfaceHorizonPass || isOrbitalGlobeView)
         ? 1.0
-        : (isOrbitalGlobeView
-            ? lerp(0.88, 1.0, smoothstep(0.0, 0.08, borderDistance))
-            : lerp(voxelEdgeFactor, 1.0, clamp(input.smoothSurfaceFactor, 0.0, 1.0)));
+        : lerp(voxelEdgeFactor, 1.0, clamp(input.smoothSurfaceFactor, 0.0, 1.0));
 
     // World-anchored per-voxel grain and Nyquist-filtered rock micro-normal relief (never applied on orbital globe).
     const float3 worldAnchoredPos = input.surfaceLocalPosition + float3(
@@ -423,11 +454,17 @@ float4 fsMain(VertexOutput input) : SV_Target {
     const float surfaceGrainTone = isOrbitalGlobeView
         ? 1.0
         : evaluateWorldAnchoredSurfaceGrain(worldAnchoredPos, geometricNormal, organicMacroNoise, microSlopeXZ);
-    const float3 texturedAlbedo = material.opticalSurfaceAndEmission.xyz * surfaceGrainTone;
+    const float3 baseAlbedo = isOrbitalGlobeView
+        ? input.vertexMaterialColorAndEmissivity.xyz
+        : material.opticalSurfaceAndEmission.xyz;
+    const float materialEmissivity = isOrbitalGlobeView
+        ? input.vertexMaterialColorAndEmissivity.w
+        : material.opticalSurfaceAndEmission.w;
+    const float3 texturedAlbedo = baseAlbedo * surfaceGrainTone;
 
     // Physical Planck blackbody thermal emission (visible on both day & night sides).
     const float3 rawBlackbody =
-        computePhysicalBlackbodyLinearColor(surfaceTemperatureKelvin) * material.opticalSurfaceAndEmission.w;
+        computePhysicalBlackbodyLinearColor(surfaceTemperatureKelvin) * materialEmissivity;
     const bool isHotMagma = (!isOrbitalGlobeView && rawBlackbody.x > 1.0e-5);
 
     // Perturb shading normal slightly with Nyquist-filtered rock micro-relief on cool solid terrain.
@@ -446,7 +483,10 @@ float4 fsMain(VertexOutput input) : SV_Target {
 
     if (isOrbitalGlobeView || atmosphericWeight < 0.001) {
         float orbitalExposure = 0.94;
-        const float3 orbitalLight = evaluateOrbitalGlobeLight(geometricNormal, sunDirection, openOcclusion, orbitalExposure);
+        const float3 radialNormal = isOrbitalGlobeView ? normalize(input.surfaceLocalPosition) : geometricNormal;
+        const float3 orbitalLight = evaluateOrbitalGlobeLight(
+            radialNormal, geometricNormal, sunDirection, openOcclusion, isOrbitalUnlit, orbitalExposure
+        );
         reflectedRadiance = texturedAlbedo * orbitalLight * kInvPi;
         exposure = orbitalExposure;
     } else {
@@ -472,7 +512,9 @@ float4 fsMain(VertexOutput input) : SV_Target {
         const float3 surfaceRadiance = texturedAlbedo * surfaceLight * kInvPi + specular;
         if (atmosphericWeight < 0.999) {
             float orbitalExposure = 0.94;
-            const float3 orbitalLight = evaluateOrbitalGlobeLight(geometricNormal, sunDirection, openOcclusion, orbitalExposure);
+            const float3 orbitalLight = evaluateOrbitalGlobeLight(
+                geometricNormal, geometricNormal, sunDirection, openOcclusion, false, orbitalExposure
+            );
             const float3 orbitalRadiance = texturedAlbedo * orbitalLight * kInvPi;
             reflectedRadiance = lerp(orbitalRadiance, surfaceRadiance, atmosphericWeight);
             exposure = lerp(orbitalExposure, exposure, atmosphericWeight);
@@ -501,8 +543,29 @@ float4 fsMain(VertexOutput input) : SV_Target {
     const float3 hdrRadiance = (reflectedRadiance + thermalEmissionRadiance) * edgeFactor;
     float3 linearColor = agxToneMap(hdrRadiance, exposure);
 
-    if (isOrbitalGlobeView && input.ambientOcclusionFactor > 1.2 && borderDistance < 0.12) {
-        linearColor = float3(0.15, 0.95, 1.0);
+    if (isOrbitalGlobeView) {
+        // Subtle 30-degree cartographic graticule + crisp border on 2:1 Flat Map.
+        if (isOrbitalFlatMap) {
+            const float lonDeg = degrees(input.cellCoordinate.x + worldFragmentUniforms.orbitalFlatParams.y);
+            const float latDeg = degrees(input.cellCoordinate.y);
+            const float fwLon = max(fwidth(lonDeg), 0.12);
+            const float fwLat = max(fwidth(latDeg), 0.12);
+            const float dLon = abs(frac(lonDeg / 30.0 + 0.5) - 0.5) * 30.0;
+            const float dLat = abs(frac(latDeg / 30.0 + 0.5) - 0.5) * 30.0;
+            const float gridLine = max(1.0 - smoothstep(0.0, fwLon * 1.1, dLon), 1.0 - smoothstep(0.0, fwLat * 1.1, dLat));
+            linearColor = lerp(linearColor, float3(0.45, 0.58, 0.72), gridLine * 0.14);
+        }
+
+        // Anti-aliased cyan landing site ring (works identically on 3D Globe and 2:1 Flat Map).
+        const float3 unitDir = normalize(input.surfaceLocalPosition);
+        const float3 landedDir = normalize(worldFragmentUniforms.orbitalAnchorAndUnlit.xyz);
+        const float angDist = acos(clamp(dot(unitDir, landedDir), -1.0, 1.0));
+        const float zoomScale = isOrbitalFlatMap ? max(worldFragmentUniforms.orbitalFlatParams.w, 1.0) : 1.0;
+        const float ringRadius = 0.015 / sqrt(zoomScale);
+        const float ringWidth = max(fwidth(angDist) * 1.35, 0.0022 / sqrt(zoomScale));
+        const float ringMask = 1.0 - smoothstep(ringWidth * 0.5, ringWidth * 1.6, abs(angDist - ringRadius));
+        const float dotMask = 1.0 - smoothstep(ringWidth * 0.4, ringWidth * 1.2, angDist);
+        linearColor = lerp(linearColor, float3(0.15, 0.95, 1.0), saturate(max(ringMask, dotMask * 0.85)));
     }
 
     return float4(linearToSrgb(linearColor), 1.0);

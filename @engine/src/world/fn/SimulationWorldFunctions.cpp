@@ -526,15 +526,26 @@ FrameDiagnosticReport buildFrameDiagnosticReport(
             }
         }
     } else {
-        const camera::CameraRay ray = camera::computeCameraRayFromNormalizedScreen(
-            worldState.cameraState,
-            camera::ViewMode::OrbitalGlobe,
-            viewportAspectRatio,
-            pointerNormalizedX,
-            pointerNormalizedY
-        );
-        const globe::GlobeRaycastHit globeHit =
-            globe::raycastOrbitalGlobe(ray.origin, ray.directionUnit, orbitalGlobeRenderRadius);
+        globe::GlobeRaycastHit globeHit{};
+        if (worldState.cameraState.orbitalFlatMapEnabled) {
+            globeHit = globe::raycastOrbitalFlatMap(
+                pointerNormalizedX,
+                pointerNormalizedY,
+                viewportAspectRatio,
+                worldState.cameraState.orbitalFlatCenterLonRadians,
+                worldState.cameraState.orbitalFlatCenterLatRadians,
+                worldState.cameraState.orbitalFlatZoom
+            );
+        } else {
+            const camera::CameraRay ray = camera::computeCameraRayFromNormalizedScreen(
+                worldState.cameraState,
+                camera::ViewMode::OrbitalGlobe,
+                viewportAspectRatio,
+                pointerNormalizedX,
+                pointerNormalizedY
+            );
+            globeHit = globe::raycastOrbitalGlobe(ray.origin, ray.directionUnit, orbitalGlobeRenderRadius);
+        }
         if (globeHit.hasValidHit) {
             report.hasInspectedPlanetCell = true;
             report.inspectedPlanetCell = simulation::planet::samplePlanetAtDirection(

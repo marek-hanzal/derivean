@@ -1,9 +1,10 @@
 // Cohesive Metal GPU verification of Kasten-Young solar + 3-lobe hemisphere + ground-bounce lighting,
 // 4-cascade rotated Poisson PCF cast terrain shadows, warm-sun vs cool-blue shadow color separation,
-// and orbital-to-surface landing brightness continuity (385 lines).
+// and orbital-to-surface landing brightness continuity + watertight 3D globe / Unlit / 2:1 Flat Map (426 lines).
 #include "GpuContractTests.hpp"
 
 #include "camera/fn/CameraOperations.hpp"
+#include "globe/fn/RaycastPlanetGlobe.hpp"
 #include "gpu/constant/GpuSurfaceDomainConstants.hpp"
 #include "gpu/type/GpuSurfaceCellState.hpp"
 #include "material/fn/MaterialCatalog.hpp"
@@ -348,6 +349,43 @@ bool verifySurfaceLightingAndCastShadows(const render::device::GraphicsDevice& g
     const bool orbitDayOk = renderFrame(flatProj * orbitView, orbitEye, daySunEcef, nullptr, orbitDayPixels);
     const PixelStats orbitDayStats = measureRectRgb(orbitDayPixels.data(), kW, kH, isBgra, 350U, 150U, 410U, 210U);
 
+    // Part D: Verify watertight 3D Orbital Globe (Lit vs Unlit 'U') and 2:1 Flat Map ('F') with +6 km mountains
+    // (zero detached-hexagon cracks, bright night side under Unlit, full coverage & raycast roundtrip on Flat Map).
+    const glm::vec3 sideSunEcef = glm::normalize(anchorEastF); // Half day (right), half night (left) on globe!
+    world.cameraState.orbitalUnlitEnabled = false;
+    world.cameraState.orbitalFlatMapEnabled = false;
+    std::vector<std::uint8_t> globeLitPixels;
+    const bool globeLitOk = renderFrame(flatProj * orbitView, orbitEye, sideSunEcef, "preview_globe_lit.ppm", globeLitPixels);
+
+    world.cameraState.orbitalUnlitEnabled = true;
+    std::vector<std::uint8_t> globeUnlitPixels;
+    const bool globeUnlitOk = renderFrame(flatProj * orbitView, orbitEye, sideSunEcef, "preview_globe_unlit.ppm", globeUnlitPixels);
+
+    world.cameraState.orbitalFlatMapEnabled = true;
+    world.cameraState.orbitalFlatCenterLonRadians = 0.0f;
+    world.cameraState.orbitalFlatCenterLatRadians = 0.0f;
+    world.cameraState.orbitalFlatZoom = 1.0f;
+    std::vector<std::uint8_t> flatUnlitPixels;
+    const bool flatUnlitOk = renderFrame(flatProj * orbitView, orbitEye, sideSunEcef, "preview_flat_unlit.ppm", flatUnlitPixels);
+
+    // Measure night hemisphere (left of globe center) in Lit vs Unlit, plus zero-hole coverage on Flat Map center.
+    const PixelStats globeNightLit = measureRectRgb(globeLitPixels.data(), kW, kH, isBgra, 210U, 150U, 275U, 210U);
+    const PixelStats globeNightUnlit = measureRectRgb(globeUnlitPixels.data(), kW, kH, isBgra, 210U, 150U, 275U, 210U);
+    std::uint32_t flatInteriorHoles = 0U;
+    for (std::uint32_t y = 80U; y < kH - 80U; ++y) {
+        for (std::uint32_t x = 140U; x < kW - 140U; ++x) {
+            const std::size_t idx = (static_cast<std::size_t>(y) * kW + x) * 4U;
+            if (flatUnlitPixels[idx + 0U] <= 12U && flatUnlitPixels[idx + 1U] <= 12U && flatUnlitPixels[idx + 2U] <= 12U) {
+                ++flatInteriorHoles;
+            }
+        }
+    }
+    const auto flatHit = engine::globe::raycastOrbitalFlatMap(0.5f, 0.5f, float(kW) / float(kH), 0.0f, 0.0f, 1.0f);
+    const bool flatRaycastValid =
+        flatHit.hasValidHit && std::abs(flatHit.unitDirection.coordinateX - 1.0) < 1.0e-4 &&
+        std::abs(flatHit.unitDirection.coordinateY) < 1.0e-4;
+    const bool unlitBrightensNight = (globeNightUnlit.meanLuma > globeNightLit.meanLuma * 2.0) && (globeNightUnlit.meanLuma > 60.0);
+
     SDL_ReleaseGPUTransferBuffer(graphicsDevice.deviceHandle(), downloadBuf);
     SDL_ReleaseGPUTexture(graphicsDevice.deviceHandle(), depthTex);
     SDL_ReleaseGPUTexture(graphicsDevice.deviceHandle(), colorTex);
@@ -362,23 +400,25 @@ bool verifySurfaceLightingAndCastShadows(const render::device::GraphicsDevice& g
     const bool landingBrightnessContinuous =
         (orbitDayStats.meanLuma > 35.0) && (surfaceDayStats.meanLuma > 35.0) && (orbitSurfaceRelDiff < 0.25);
 
-    if (!ridgeRendered || !surfaceDayOk || !orbitDayOk || !castShadowStrong || !coolShadowTint ||
-        !noSunlitAcne || !landingBrightnessContinuous) {
+    if (!ridgeRendered || !surfaceDayOk || !orbitDayOk || !globeLitOk || !globeUnlitOk || !flatUnlitOk ||
+        !castShadowStrong || !coolShadowTint || !noSunlitAcne || !landingBrightnessContinuous ||
+        !unlitBrightensNight || flatInteriorHoles > 0U || !flatRaycastValid) {
         std::fprintf(
             stderr,
-            "[test-gpu] FAILED (lighting & CSM shadows): shadowLuma=%.1f sunlitLuma=%.1f (ratio=%.2fx) | shadowB/R=%.2f sunlitB/R=%.2f | daySurface=%.1f dayOrbit=%.1f (diff=%.1f%%)\n",
+            "[test-gpu] FAILED (lighting/shadows/globe): shadowLuma=%.1f sunlitLuma=%.1f (ratio=%.2fx) | shadowB/R=%.2f sunlitB/R=%.2f | daySurface=%.1f dayOrbit=%.1f (diff=%.1f%%) | nightLit=%.1f nightUnlit=%.1f flatHoles=%u flatRay=%d\n",
             shadowPlain.meanLuma, sunlitPlain.meanLuma, shadowToSunRatio,
             shadowBlueToRed, sunlitBlueToRed, surfaceDayStats.meanLuma, orbitDayStats.meanLuma,
-            orbitSurfaceRelDiff * 100.0
+            orbitSurfaceRelDiff * 100.0, globeNightLit.meanLuma, globeNightUnlit.meanLuma,
+            flatInteriorHoles, flatRaycastValid ? 1 : 0
         );
         return false;
     }
 
     std::printf(
-        "[test-gpu] Lighting & 4-cascade CSM shadows: shadowPlain=%.1f sunlitPlain=%.1f (ratio=%.2fx) | shadowB/R=%.2f > sunlitB/R=%.2f | daySurface=%.1f dayOrbit=%.1f (diff=%.1f%%)\n",
+        "[test-gpu] Lighting, CSM shadows & Orbital Globe/Unlit/Flat: shadowPlain=%.1f sunlitPlain=%.1f (ratio=%.2fx) | shadowB/R=%.2f > sunlitB/R=%.2f | daySurface=%.1f dayOrbit=%.1f (diff=%.1f%%) | nightLit=%.1f -> unlit=%.1f | flatHoles=%u\n",
         shadowPlain.meanLuma, sunlitPlain.meanLuma, shadowToSunRatio,
         shadowBlueToRed, sunlitBlueToRed, surfaceDayStats.meanLuma, orbitDayStats.meanLuma,
-        orbitSurfaceRelDiff * 100.0
+        orbitSurfaceRelDiff * 100.0, globeNightLit.meanLuma, globeNightUnlit.meanLuma, flatInteriorHoles
     );
     return true;
 }

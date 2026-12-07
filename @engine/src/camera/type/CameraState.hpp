@@ -14,10 +14,15 @@ struct CameraState {
     float eyeHeightAboveSurfaceMeters = 1.62f;
     bool isWalkModeEnabled = true;
 
-    // Orbital globe camera state centered on origin.
+    // Orbital planet preview state (3D sphere + 2:1 equirectangular flat map & unlit toggle).
     float orbitalAzimuthRadians = 0.55f;
     float orbitalElevationRadians = 0.30f;
     float orbitalDistanceUnits = 26.0f;
+    bool orbitalUnlitEnabled = false;
+    bool orbitalFlatMapEnabled = false;
+    float orbitalFlatCenterLonRadians = 0.0f;
+    float orbitalFlatCenterLatRadians = 0.0f;
+    float orbitalFlatZoom = 1.0f;
 
     float verticalFieldOfViewRadians = 1.082104f; // 62 deg default matching original DeRivean
 };

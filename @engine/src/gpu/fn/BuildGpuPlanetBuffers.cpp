@@ -2,6 +2,7 @@
 #include "gpu/fn/BuildGpuInitialBuffers.hpp"
 
 #include "material/fn/MaterialCatalog.hpp"
+#include "math/fn/Vector3DoubleOperations.hpp"
 
 namespace derivean::engine::gpu {
 
@@ -252,44 +253,30 @@ std::vector<GpuPlanetMantleLayerState> buildGpuPlanetInitialMantleLayerStates(
 std::vector<GpuPlanetGlobeVertex> buildGpuPlanetGlobeVertices(
     const simulation::sphere::VoronoiSphereGrid& planetGrid
 ) {
+    // Emit the exact watertight shared-vertex dual Delaunay sphere (outward CCW winding) so orbital
+    // 3D globe relief and 2:1 equirectangular flat map rendering have zero detached-hexagon cracks or limb gaps.
     std::vector<GpuPlanetGlobeVertex> vertices;
-    vertices.reserve(static_cast<std::size_t>(planetGrid.totalCellCount) * 18U);
+    vertices.reserve(planetGrid.triangles.size() * 3U);
 
-    for (std::uint32_t cellIndex = 0; cellIndex < planetGrid.totalCellCount; ++cellIndex) {
-        const std::uint8_t vertexCount = planetGrid.cellPolygonVertexCounts[cellIndex];
-        const auto& corners = planetGrid.cellPolygonCornerDirections[cellIndex];
-        const auto& center = planetGrid.cellDirections[cellIndex];
-
-        const float normalX = static_cast<float>(center.coordinateX);
-        const float normalY = static_cast<float>(center.coordinateY);
-        const float normalZ = static_cast<float>(center.coordinateZ);
-
-        for (std::uint8_t cornerSlot = 0; cornerSlot < vertexCount; ++cornerSlot) {
-            const std::uint8_t nextSlot = static_cast<std::uint8_t>((cornerSlot + 1U) % vertexCount);
-            const auto& firstCorner = corners[cornerSlot];
-            const auto& secondCorner = corners[nextSlot];
-
-            vertices.push_back(GpuPlanetGlobeVertex{normalX, normalY, normalZ, 0.5f, normalX, normalY, normalZ, cellIndex});
-            vertices.push_back(GpuPlanetGlobeVertex{
-                static_cast<float>(firstCorner.coordinateX),
-                static_cast<float>(firstCorner.coordinateY),
-                static_cast<float>(firstCorner.coordinateZ),
-                0.0f,
-                normalX,
-                normalY,
-                normalZ,
-                cellIndex,
-            });
-            vertices.push_back(GpuPlanetGlobeVertex{
-                static_cast<float>(secondCorner.coordinateX),
-                static_cast<float>(secondCorner.coordinateY),
-                static_cast<float>(secondCorner.coordinateZ),
-                0.0f,
-                normalX,
-                normalY,
-                normalZ,
-                cellIndex,
-            });
+    for (const auto& triangle : planetGrid.triangles) {
+        std::uint32_t i0 = triangle.vertexIndices[0];
+        std::uint32_t i1 = triangle.vertexIndices[1];
+        std::uint32_t i2 = triangle.vertexIndices[2];
+        const auto& d0 = planetGrid.cellDirections[i0];
+        const auto& d1 = planetGrid.cellDirections[i1];
+        const auto& d2 = planetGrid.cellDirections[i2];
+        const auto edge1 = simulation::math::subtractVectors(d1, d0);
+        const auto edge2 = simulation::math::subtractVectors(d2, d0);
+        if (simulation::math::computeDotProduct(simulation::math::computeCrossProduct(edge1, edge2), d0) < 0.0) {
+            std::swap(i1, i2);
+        }
+        const std::array<std::uint32_t, 3> orderedIndices{i0, i1, i2};
+        for (const std::uint32_t cellIndex : orderedIndices) {
+            const auto& dir = planetGrid.cellDirections[cellIndex];
+            const float x = static_cast<float>(dir.coordinateX);
+            const float y = static_cast<float>(dir.coordinateY);
+            const float z = static_cast<float>(dir.coordinateZ);
+            vertices.push_back(GpuPlanetGlobeVertex{x, y, z, 0.0f, x, y, z, cellIndex});
         }
     }
     return vertices;
