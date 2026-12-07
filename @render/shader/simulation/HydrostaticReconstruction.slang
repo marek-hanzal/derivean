@@ -14,10 +14,8 @@ void reconstructHydrostaticInterfaceDepths(
     out float leftReconstructedDepthOut,
     out float rightReconstructedDepthOut
 ) {
-    // Keep the relative differences explicit on backends that otherwise reassociate under fast math.
-    precise float bedrockRiseToRight = rightBedrockElevation - leftBedrockElevation;
-    precise float immobilizedRiseToRight = rightImmobilizedDepth - leftImmobilizedDepth;
-    precise float effectiveBedrockRiseToRight = bedrockRiseToRight + immobilizedRiseToRight;
+    const float effectiveBedrockRiseToRight =
+        (rightBedrockElevation - leftBedrockElevation) + (rightImmobilizedDepth - leftImmobilizedDepth);
     const float bedrockStepUpForLeft = max(0.0, effectiveBedrockRiseToRight);
     const float bedrockStepUpForRight = max(0.0, -effectiveBedrockRiseToRight);
     leftReconstructedDepthOut = min(leftMobileDepth, max(0.0, leftMobileDepth - bedrockStepUpForLeft));

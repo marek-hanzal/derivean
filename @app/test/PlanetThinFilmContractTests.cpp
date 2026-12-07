@@ -1,4 +1,4 @@
-// Cohesive #170 GPU contract for planetary film conservation, radiation and wet/dry transport (273 lines).
+// Cohesive #170 GPU contract for planetary film conservation, radiation and wet/dry transport (277 lines).
 #include "PlanetThinFilmContractTests.hpp"
 
 #include "device/service/GraphicsDevice.hpp"
@@ -166,14 +166,16 @@ bool verifyStationaryThinFilmAndDryColumn(const render::device::GraphicsDevice& 
     return livePassed && jumpPassed;
 }
 
-bool verifyThinFilmDrainsIntoDryNeighbors(const render::device::GraphicsDevice& graphicsDevice) {
+bool verifyThinFilmDrainsIntoDryNeighbors(
+    const render::device::GraphicsDevice& graphicsDevice, float donorDepthMeters
+) {
     constexpr double gravity = 9.80665;
     constexpr std::size_t donor = 0U;
     auto world = makeThinFilmWorld(gravity);
     auto& grid = world.planetGrid;
     auto& initial = world.initialPlanetState;
     for (std::size_t cell = 0; cell < grid.totalCellCount; ++cell) {
-        seedThinFilmCell(initial, cell, cell == donor ? thinFilmDepthMeters : 0.0f);
+        seedThinFilmCell(initial, cell, cell == donor ? donorDepthMeters : 0.0f);
         initial.bedrockElevationMeters[cell] = 4096.0;
     }
     world.currentPlanetState = initial;
@@ -190,7 +192,7 @@ bool verifyThinFilmDrainsIntoDryNeighbors(const render::device::GraphicsDevice& 
     // The small upward interval guard absorbs FP32 geometry/step rounding at exact depletion.
     constexpr double floatRoundingGuard = 16.0 * std::numeric_limits<float>::epsilon();
     const double drainSeconds = (1.0 + floatRoundingGuard) * 2.0 * donorAreaSquareMeters /
-        (outwardEdgeLengthMeters * std::sqrt(gravity * thinFilmDepthMeters));
+        (outwardEdgeLengthMeters * std::sqrt(gravity * donorDepthMeters));
 
     render::simulation::GpuSimulationResources resources{};
     if (!render::simulation::initializeGpuSimulationResources(graphicsDevice, world, resources)) {
@@ -239,7 +241,7 @@ bool verifyThinFilmDrainsIntoDryNeighbors(const render::device::GraphicsDevice& 
         volumeAfter += cells[cell].fluidDepthMeters * grid.cellAreasSquareMeters[cell];
         enthalpyAfter += readColumnEnthalpy(cells[cell]) * grid.cellAreasSquareMeters[cell];
     }
-    const double volumeBefore = thinFilmDepthMeters * donorAreaSquareMeters;
+    const double volumeBefore = donorDepthMeters * donorAreaSquareMeters;
     const double enthalpyBefore = initial.depthTemperatureProduct[donor] * donorAreaSquareMeters;
     const double relativeVolumeChange = volumeAfter / volumeBefore - 1.0;
     const double relativeEnthalpyChange = enthalpyAfter / enthalpyBefore - 1.0;
@@ -254,9 +256,9 @@ bool verifyThinFilmDrainsIntoDryNeighbors(const render::device::GraphicsDevice& 
         wetExtentAndPhaseMatch &&
         std::abs(relativeVolumeChange) < transferTolerance && std::abs(relativeEnthalpyChange) < transferTolerance;
     std::printf(
-        "[test-gpu] #170 drain: donor depth=%.6f mm H=%.9g K*m, wet neighbors=%zu, "
+        "[test-gpu] #170 drain %.3f mm: donor depth=%.6f mm H=%.9g K*m, wet neighbors=%zu, "
         "volume drift=%+.6g, enthalpy drift=%+.6g (%s)\n",
-        cells[donor].fluidDepthMeters * 1000.0, readColumnEnthalpy(cells[donor]), wetNeighbors,
+        donorDepthMeters * 1000.0, cells[donor].fluidDepthMeters * 1000.0, readColumnEnthalpy(cells[donor]), wetNeighbors,
         relativeVolumeChange, relativeEnthalpyChange, passed ? "PASS" : "FAIL"
     );
     return passed;
@@ -266,8 +268,10 @@ bool verifyThinFilmDrainsIntoDryNeighbors(const render::device::GraphicsDevice& 
 
 bool verifyPlanetThinFilmDepth(const render::device::GraphicsDevice& graphicsDevice) {
     const bool stationaryPassed = verifyStationaryThinFilmAndDryColumn(graphicsDevice);
-    const bool drainPassed = verifyThinFilmDrainsIntoDryNeighbors(graphicsDevice);
-    return stationaryPassed && drainPassed;
+    // On a 4096 m datum an absolute-elevation sum can round these films up or to zero.
+    const bool drainPassed = verifyThinFilmDrainsIntoDryNeighbors(graphicsDevice, thinFilmDepthMeters);
+    const bool smallerDrainPassed = verifyThinFilmDrainsIntoDryNeighbors(graphicsDevice, 0.0001f);
+    return stationaryPassed && drainPassed && smallerDrainPassed;
 }
 
 } // namespace derivean::application::test

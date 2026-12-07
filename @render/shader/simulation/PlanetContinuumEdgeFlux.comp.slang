@@ -74,15 +74,21 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
         return;
     }
 
+    // Planetary absolute elevations can be much larger than the mobile film. Precompute the
+    // relative bed step before reconstruction so fast math cannot first add the film to the elevation.
+    precise float firstImmobileDepth = firstDepth - firstMobileDepth;
+    precise float secondImmobileDepth = secondDepth - secondMobileDepth;
+    precise float bedrockRiseToSecond = secondState.substrateAndMaterial.x - firstState.substrateAndMaterial.x;
+    precise float effectiveBedrockRiseToSecond = bedrockRiseToSecond + (secondImmobileDepth - firstImmobileDepth);
     float firstReconstructedDepth;
     float secondReconstructedDepth;
     reconstructHydrostaticInterfaceDepths(
         firstMobileDepth,
         secondMobileDepth,
-        firstDepth - firstMobileDepth,
-        secondDepth - secondMobileDepth,
-        firstState.substrateAndMaterial.x,
-        secondState.substrateAndMaterial.x,
+        0.0,
+        0.0,
+        0.0,
+        effectiveBedrockRiseToSecond,
         firstReconstructedDepth,
         secondReconstructedDepth
     );
