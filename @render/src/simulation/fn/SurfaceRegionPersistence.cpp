@@ -1,4 +1,4 @@
-// Cohesive LRU cache with warm in-place slot reuse, frame-budgeted async departing-region capture, orbital macro-epoch invalidation, epoch-deduplicated vertex snapshot compaction, complete resident replay memory accounting, bounded event ledger compaction, and transactional GPU-initialized landing transitions (1720 lines).
+// Cohesive LRU cache with warm in-place slot reuse, frame-budgeted async departing-region capture, orbital macro-epoch invalidation, epoch-deduplicated vertex snapshot compaction, complete resident replay memory accounting, bounded event ledger compaction, and transactional GPU-initialized landing transitions (1740 lines).
 #include "simulation/fn/SurfaceRegionPersistence.hpp"
 
 #include "gpu/fn/BuildGpuInitialBuffers.hpp"
@@ -273,7 +273,7 @@ bool beginAsyncDepartingRegionCacheCapture(
     return true;
 }
 
-void compactActiveRegionShiftHistoryIfFullyEvicted(SurfaceRegionPersistenceState& persistence) noexcept {
+bool compactActiveRegionShiftHistoryIfFullyEvicted(SurfaceRegionPersistenceState& persistence) noexcept {
     // Exact same-epoch full-domain eviction compaction (#107): whenever a contiguous tail of shifts
     // at the latest eventIndex (including after prior live simulation steps before pausing) shifts
     // every cell of D3 -> D2 -> D1 -> D0 completely off the grid with zero interleaved simulation
@@ -281,13 +281,13 @@ void compactActiveRegionShiftHistoryIfFullyEvicted(SurfaceRegionPersistenceState
     // while keeping long-distance Fly shift history O(1) bounded in memory.
     auto& history = persistence.activeRegionHistory;
     auto& shifts = history.appliedShifts;
-    if (persistence.replayState.isActive || shifts.size() < 64U) {
-        return;
+    if (persistence.pendingFrameSubmissionSnapshot.isValid || persistence.replayState.isActive || shifts.size() < 64U) {
+        return false;
     }
 
     const std::uint64_t tailEventIndex = shifts.back().eventIndex;
     if (tailEventIndex < history.creationEventIndex) {
-        return;
+        return false;
     }
 
     std::size_t tailStart = shifts.size() - 1U;
@@ -300,7 +300,7 @@ void compactActiveRegionShiftHistoryIfFullyEvicted(SurfaceRegionPersistenceState
         if (tailEventIndex == 0ULL ||
             tailEventIndex <= persistence.committedSimulationEvents.retainedStartEventIndex ||
             tailEventIndex > computeCommittedSimulationEventCount(persistence.committedSimulationEvents)) {
-            return;
+            return false;
         }
         // Prior simulation events may have evolved the GPU anchor interior column; only advance
         // creationEventIndex when the same-epoch flight tail explicitly uploads a fresh
@@ -313,13 +313,13 @@ void compactActiveRegionShiftHistoryIfFullyEvicted(SurfaceRegionPersistenceState
             }
         }
         if (!tailUpdatesInteriorColumn) {
-            return;
+            return false;
         }
     }
 
     const std::size_t minStartIndex = advancesCreationEvent ? tailStart : std::max<std::size_t>(1U, tailStart);
     if (shifts.size() < minStartIndex + engine::gpu::gpuSurfaceDomainCount) {
-        return;
+        return false;
     }
 
     auto suffixEvictsAllInitialDomains = [&](std::size_t startIndex) noexcept -> bool {
@@ -373,7 +373,7 @@ void compactActiveRegionShiftHistoryIfFullyEvicted(SurfaceRegionPersistenceState
     };
 
     if (!suffixEvictsAllInitialDomains(minStartIndex)) {
-        return;
+        return false;
     }
 
     std::size_t lo = minStartIndex;
@@ -394,7 +394,7 @@ void compactActiveRegionShiftHistoryIfFullyEvicted(SurfaceRegionPersistenceState
                 tailEventIndex - 1ULL,
                 lastPrecedingEvent
             )) {
-            return;
+            return false;
         }
         const auto precedingEventStartClock = derivean::simulation::time::resolveSynchronizedSimulationClock(
             lastPrecedingEvent.startElapsedClock, lastPrecedingEvent.startElapsedSeconds
@@ -462,7 +462,7 @@ void compactActiveRegionShiftHistoryIfFullyEvicted(SurfaceRegionPersistenceState
             }
         }
     }
-    compactCommittedSimulationEventLedger(persistence);
+    return true;
 }
 
 } // namespace
@@ -751,6 +751,21 @@ void compactCommittedSimulationEventLedger(SurfaceRegionPersistenceState& persis
     enforceCommittedSimulationEventLedgerRunBound(persistence.committedSimulationEvents, totalEventCount);
 }
 
+void commitPendingFrameSubmission(SurfaceRegionPersistenceState& persistence) noexcept {
+    const auto& pendingFrame = persistence.pendingFrameSubmissionSnapshot;
+    const bool appendedLiveShift = pendingFrame.isValid &&
+        persistence.activeRegionHistory.appliedShifts.size() > pendingFrame.activeRegionAppliedShiftCount;
+    persistence.pendingFrameSubmissionSnapshot = FrameSubmissionRollbackSnapshot{};
+    if (persistence.pendingPlanetResetPersistenceBackup.isValid) {
+        persistence.pendingPlanetResetPersistenceBackup = PlanetResetPersistenceBackup{};
+    }
+    // Rebase before pruning events. The new origin can depend on the clock of the last event before the shift.
+    if (appendedLiveShift) {
+        compactActiveRegionShiftHistoryIfFullyEvicted(persistence);
+    }
+    compactCommittedSimulationEventLedger(persistence);
+}
+
 void advancePendingAsyncSurfaceCacheCapture(
     const GpuSimulationResources& resources,
     SurfaceRegionPersistenceState& persistence,
@@ -996,7 +1011,10 @@ void recordActiveRegionShift(
         hasSpatialPatch,
     });
 
-    compactActiveRegionShiftHistoryIfFullyEvicted(persistence);
+    // An open frame may still be cancelled. Its rollback can truncate the appended shift.
+    if (compactActiveRegionShiftHistoryIfFullyEvicted(persistence)) {
+        compactCommittedSimulationEventLedger(persistence);
+    }
 }
 
 void preparePendingSurfaceTransition(
@@ -1562,7 +1580,9 @@ void preparePendingSurfaceTransition(
         persistence.activeRegionHistory.currentAnchor = transition.targetAnchor;
         persistence.activeRegionHistory.hasDepartureBoundaryLedger = false;
         persistence.activeRegionHistory.appliedShifts.push_back(nearbyShift);
-        compactActiveRegionShiftHistoryIfFullyEvicted(persistence);
+        if (compactActiveRegionShiftHistoryIfFullyEvicted(persistence)) {
+            compactCommittedSimulationEventLedger(persistence);
+        }
         upsertVisitedRegionHistory(persistence, persistence.activeRegionHistory, planetRadius);
 
         if (publishAuthoritativeGpuOriginFootProbe(resources, worldState, true)) {

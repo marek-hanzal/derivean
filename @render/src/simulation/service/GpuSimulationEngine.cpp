@@ -1,4 +1,4 @@
-// Cohesive RAII facade coordinating GPU planet/surface steps, atomic reset uploads and rollback, split-clock canonical macro-step jumps and frame-budgeted orbital time-warp, 4-slot probe ring, D3-gated epoch-synced readbacks, and completion-gated fence retirement (1720 lines).
+// Cohesive RAII facade coordinating GPU planet/surface steps, atomic reset uploads and rollback, split-clock canonical macro-step jumps and frame-budgeted orbital time-warp, 4-slot probe ring, D3-gated epoch-synced readbacks, and completion-gated fence retirement (1712 lines).
 #include "simulation/service/GpuSimulationEngine.hpp"
 
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
@@ -661,14 +661,6 @@ void capturePendingFrameSubmissionSnapshot(
             computeCommittedSimulationEventCount(site.pendingOrbitalWarpEvents)
         );
     }
-}
-
-void commitPendingFrameSubmission(SurfaceRegionPersistenceState& persistence) noexcept {
-    persistence.pendingFrameSubmissionSnapshot = FrameSubmissionRollbackSnapshot{};
-    if (persistence.pendingPlanetResetPersistenceBackup.isValid) {
-        persistence.pendingPlanetResetPersistenceBackup = PlanetResetPersistenceBackup{};
-    }
-    compactCommittedSimulationEventLedger(persistence);
 }
 
 void rollbackPendingFrameSubmission(

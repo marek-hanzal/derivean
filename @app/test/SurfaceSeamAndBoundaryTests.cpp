@@ -1,4 +1,4 @@
-// Cohesive GPU contract tests for #88 (top-down & side-on seam clipping), #89 (SilicateMagma identity), #90 (Domain 3 boundary), #107 (watertight 1:1 Delaunay horizon, sky fallback, bounded shift history, exact spatial travel & Path B ledger recovery), #108 (Distant Horizons smooth LOD, fast-flight seams, D3/horizon ortho D32_FLOAT continuity & continuous flight to space), and #131 (shallow depth lake-at-rest, Zalesak donor-sum positivity-preserving flux-limited runoff, and elevated-bed elevation-shift invariance) (5679 lines).
+// Cohesive GPU contract tests for #88 (top-down & side-on seam clipping), #89 (SilicateMagma identity), #90 (Domain 3 boundary), #107 (watertight 1:1 Delaunay horizon, sky fallback, bounded shift history, exact spatial travel & Path B ledger recovery), #108 (Distant Horizons smooth LOD, fast-flight seams, D3/horizon ortho D32_FLOAT continuity & continuous flight to space), and #131 (shallow depth lake-at-rest, Zalesak donor-sum positivity-preserving flux-limited runoff, and elevated-bed elevation-shift invariance) (5693 lines).
 #include "GpuContractTestHelpers.hpp"
 #include "GpuContractTests.hpp"
 
@@ -925,11 +925,18 @@ bool verifySpatialPlanetSamplingOnTravel107(const render::device::GraphicsDevice
             engine::world::moveSurfaceCameraAndReanchor(
                 flyWorld, stepMetersPerFrame, 0.0f, 0.0f
             );
-            SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
+            SDL_GPUCommandBuffer* commandBuffer = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
+            if (commandBuffer == nullptr) {
+                return false;
+            }
             flyEngine.dispatchFrameSimulation(
-                cmd, flyWorld, 0.0, flyWorld.cameraState.surfacePositionMeters, glm::vec3{0.0f, -1.0f, 0.0f}, false
+                commandBuffer, flyWorld, 0.0, flyWorld.cameraState.surfacePositionMeters, glm::vec3{0.0f, -1.0f, 0.0f}, false
             );
-            SDL_SubmitGPUCommandBuffer(cmd);
+            SDL_GPUFence* fence = SDL_SubmitGPUCommandBufferAndAcquireFence(commandBuffer);
+            flyEngine.trackSubmittedFence(fence, false, &flyWorld);
+            if (fence == nullptr) {
+                return false;
+            }
             if (frameIndex == 119) {
                 bytesAfter120 = flyEngine.retainedShiftHistoryBytes();
                 shiftsAfter120 = flyEngine.activeRegionShiftCount();
@@ -1054,11 +1061,18 @@ bool verifySpatialPlanetSamplingOnTravel107(const render::device::GraphicsDevice
             engine::world::moveSurfaceCameraAndReanchor(
                 flyWorld, stepMetersPerFrame, 0.0f, 0.0f
             );
-            SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
+            SDL_GPUCommandBuffer* commandBuffer = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
+            if (commandBuffer == nullptr) {
+                return false;
+            }
             flyEngine.dispatchFrameSimulation(
-                cmd, flyWorld, 0.0, flyWorld.cameraState.surfacePositionMeters, glm::vec3{0.0f, -1.0f, 0.0f}, false
+                commandBuffer, flyWorld, 0.0, flyWorld.cameraState.surfacePositionMeters, glm::vec3{0.0f, -1.0f, 0.0f}, false
             );
-            SDL_SubmitGPUCommandBuffer(cmd);
+            SDL_GPUFence* fence = SDL_SubmitGPUCommandBufferAndAcquireFence(commandBuffer);
+            flyEngine.trackSubmittedFence(fence, false, &flyWorld);
+            if (fence == nullptr) {
+                return false;
+            }
             if (frameIndex == 119) {
                 bytesAfter120 = flyEngine.retainedShiftHistoryBytes();
                 shiftsAfter120 = flyEngine.activeRegionShiftCount();
