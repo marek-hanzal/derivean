@@ -56,6 +56,8 @@ int main(int argumentCount, char** argumentValues) {
             ok = application::test::verifyPlayerLocomotionAndCollision110(graphicsDevice);
         } else if (std::strcmp(onlySuite, "interior") == 0) {
             ok = application::test::verifyInteriorThermalEngineAndCrustGrowth93(graphicsDevice);
+        } else if (std::strcmp(onlySuite, "lighting") == 0) {
+            ok = application::test::verifySurfaceLightingAndCastShadows(graphicsDevice);
         } else {
             std::fprintf(stderr, "[test-gpu] unknown --only suite: %s\n", onlySuite);
         }
@@ -261,6 +263,8 @@ int main(int argumentCount, char** argumentValues) {
         application::test::verifyInteriorThermalEngineAndCrustGrowth93(graphicsDevice);
     const bool playerLocomotionVerified =
         application::test::verifyPlayerLocomotionAndCollision110(graphicsDevice);
+    const bool lightingAndShadowsVerified =
+        application::test::verifySurfaceLightingAndCastShadows(graphicsDevice);
 
     // Measure deep-time radiative jump GPU latency across all 1,089,538 cells (planet + 4 surface domains).
     const auto jumpBenchStart = std::chrono::steady_clock::now();
@@ -292,6 +296,7 @@ int main(int argumentCount, char** argumentValues) {
         replayAnchorSyncVerified &&
         interiorThermalVerified &&
         playerLocomotionVerified &&
+        lightingAndShadowsVerified &&
         finalReport.inspectedVoxelColumn.hasValidHit &&
         finalReport.inspectedVoxelColumn.temperatureKelvin >= 1700.0 &&
         finalReport.inspectedVoxelColumn.temperatureKelvin <= 2700.0 &&

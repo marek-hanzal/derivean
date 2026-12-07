@@ -1,4 +1,4 @@
-// Cohesive GPU surface frustum-culling, Losasso & Hoppe (2004) / Distant Horizons smooth LOD quads with Phong (1975) slope normals, D0 voxel-to-smooth morphing, live Delaunay D3-to-horizon collar morph, and watertight cliff/seam skirts (1006 lines).
+// Cohesive GPU surface frustum-culling, Losasso & Hoppe (2004) / Distant Horizons smooth LOD quads with Phong (1975) slope normals, heightfield valley AO, D0 voxel-to-smooth morphing, live Delaunay D3-to-horizon collar morph, and watertight cliff/seam skirts (1014 lines).
 struct SurfaceCellState {
     float4 depthMomentumTemperature;
     float4 enthalpyAndRates;
@@ -896,10 +896,18 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
         ((eastCell > 0u && cWest.quantizedOffset > cCenter.quantizedOffset + 0.002) ? 1.0 : 0.0) +
         ((northCell + 1u < kDomainDimension && cNorth.quantizedOffset > cCenter.quantizedOffset + 0.002) ? 1.0 : 0.0) +
         ((northCell > 0u && cSouth.quantizedOffset > cCenter.quantizedOffset + 0.002) ? 1.0 : 0.0);
-    // Apply voxel step ambient occlusion only inside D0's crisp voxel core; fade cleanly to 1.0 on
-    // Distant Horizons smooth terrain where true slope normals provide physically grounded relief shading (#108).
+    // Apply voxel step ambient occlusion inside D0's crisp voxel core, and transition smoothly into
+    // heightfield concavity / valley sky-accessibility AO on Distant Horizons smooth terrain (#108).
     const float voxelAo = 1.0 - 0.08 * raisedNeighborCount;
-    const float topAo = lerp(voxelAo, 1.0, cellSmoothFactor);
+    const float neighborMeanElevation = 0.125 * (
+        cEast.rawElevationOffset + cWest.rawElevationOffset +
+        cNorth.rawElevationOffset + cSouth.rawElevationOffset +
+        cSW.rawElevationOffset + cSE.rawElevationOffset +
+        cNW.rawElevationOffset + cNE.rawElevationOffset
+    );
+    const float valleyConcavity = max(neighborMeanElevation - cCenter.rawElevationOffset, 0.0) / max(cellSpacingMeters, 0.125);
+    const float smoothValleyAo = clamp(1.0 - valleyConcavity * 0.55, 0.72, 1.0);
+    const float topAo = lerp(voxelAo, smoothValleyAo, cellSmoothFactor);
     const uint topFaceSlot = (cellSmoothFactor >= 0.99) ? 5u : 0u;
 
     for (uint pieceIndex = 0u; pieceIndex < pieceCount; ++pieceIndex) {

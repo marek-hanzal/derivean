@@ -3,16 +3,18 @@
 #include "camera/type/ViewMode.hpp"
 #include "device/service/GraphicsDevice.hpp"
 #include "simulation/service/GpuSimulationEngine.hpp"
+#include "world/type/ShadowFragmentUniforms.hpp"
 #include "world/type/SimulationWorldState.hpp"
 
 #include <SDL3/SDL_gpu.h>
+#include <array>
 #include <glm/mat4x4.hpp>
 #include <glm/vec3.hpp>
 
 namespace derivean::render::world {
 
-// RAII GPU-driven hardware renderer pulling SCVT globe geometry and frustum-culled indirect surface quads
-// straight from GPU Compute storage buffers with zero CPU meshing.
+// RAII GPU-driven hardware renderer pulling SCVT globe geometry, 4-cascade curved-horizon CSM
+// terrain shadow maps, and frustum-culled indirect surface quads straight from GPU storage buffers.
 class WorldRenderer {
 public:
     WorldRenderer() = default;
@@ -39,7 +41,12 @@ private:
     SDL_GPUDevice* gpuDevice_ = nullptr;
     SDL_GPUGraphicsPipeline* orbitalGlobePipeline_ = nullptr;
     SDL_GPUGraphicsPipeline* surfaceColumnsPipeline_ = nullptr;
+    SDL_GPUGraphicsPipeline* surfaceShadowPipeline_ = nullptr;
     SDL_GPUComputePipeline* surfaceEmitQuadsPipeline_ = nullptr;
+
+    std::array<SDL_GPUTexture*, kShadowCascadeCount> shadowMapTextures_{};
+    SDL_GPUSampler* shadowNearestClampSampler_ = nullptr;
+    mutable bool shadowMapsInitialized_ = false;
 
     SDL_GPUBuffer* visibleQuadsBuffer_ = nullptr;
     SDL_GPUBuffer* indirectDrawCommandBuffer_ = nullptr;

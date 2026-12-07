@@ -1,4 +1,4 @@
-// Cohesive GPU-driven SCVT globe, adaptive N=48 near-collar + 3-tier watertight 1:1 Delaunay surface-to-space horizon sphere, live seam patch, and indirect frustum-culled surface renderer (775 lines).
+// Cohesive GPU-driven SCVT globe, 4-cascade curved-horizon CSM shadow pass, adaptive N=48 near-collar + 3-tier watertight 1:1 Delaunay surface-to-space horizon sphere, live seam patch, and indirect frustum-culled surface renderer (927 lines).
 #include "world/service/WorldRenderer.hpp"
 
 #include "gpu/constant/GpuSurfaceDomainConstants.hpp"
@@ -8,6 +8,8 @@
 #include "math/fn/Vector3DoubleOperations.hpp"
 #include "sphere/fn/BuildVoronoiSphereGrid.hpp"
 #include "voxel/constant/VoxelConstants.hpp"
+#include "world/fn/EvaluateSkyLight.hpp"
+#include "world/fn/ShadowCascadeBuilder.hpp"
 #include "world/type/GlobeVertexUniforms.hpp"
 #include "world/type/SurfaceCullUniforms.hpp"
 #include "world/type/SurfaceVertexUniforms.hpp"
@@ -134,15 +136,32 @@ bool WorldRenderer::initialize(const device::GraphicsDevice& graphicsDevice) {
     SDL_GPUShader* fragmentShader = graphicsDevice.createEmbeddedShader(device::ShaderLoadSpecification{
         .resourcePath = "shader/world/ContinuumSurface.frag",
         .shaderStage = SDL_GPU_SHADERSTAGE_FRAGMENT,
-        .samplerCount = 0U,
+        .samplerCount = kShadowCascadeCount,
         .storageBufferCount = 1U,
+        .uniformBufferCount = 2U,
+    });
+    SDL_GPUShader* shadowVertexShader = graphicsDevice.createEmbeddedShader(device::ShaderLoadSpecification{
+        .resourcePath = "shader/world/SurfaceShadowGpu.vert",
+        .shaderStage = SDL_GPU_SHADERSTAGE_VERTEX,
+        .samplerCount = 0U,
+        .storageBufferCount = 3U,
         .uniformBufferCount = 1U,
     });
+    SDL_GPUShader* shadowFragmentShader = graphicsDevice.createEmbeddedShader(device::ShaderLoadSpecification{
+        .resourcePath = "shader/world/SurfaceShadowGpu.frag",
+        .shaderStage = SDL_GPU_SHADERSTAGE_FRAGMENT,
+        .samplerCount = 0U,
+        .storageBufferCount = 0U,
+        .uniformBufferCount = 0U,
+    });
 
-    if (globeVertexShader == nullptr || surfaceVertexShader == nullptr || fragmentShader == nullptr) {
+    if (globeVertexShader == nullptr || surfaceVertexShader == nullptr || fragmentShader == nullptr ||
+        shadowVertexShader == nullptr || shadowFragmentShader == nullptr) {
         if (globeVertexShader != nullptr) SDL_ReleaseGPUShader(gpuDevice_, globeVertexShader);
         if (surfaceVertexShader != nullptr) SDL_ReleaseGPUShader(gpuDevice_, surfaceVertexShader);
         if (fragmentShader != nullptr) SDL_ReleaseGPUShader(gpuDevice_, fragmentShader);
+        if (shadowVertexShader != nullptr) SDL_ReleaseGPUShader(gpuDevice_, shadowVertexShader);
+        if (shadowFragmentShader != nullptr) SDL_ReleaseGPUShader(gpuDevice_, shadowFragmentShader);
         return false;
     }
 
@@ -150,9 +169,56 @@ bool WorldRenderer::initialize(const device::GraphicsDevice& graphicsDevice) {
         createVertexPullingPipeline(gpuDevice_, globeVertexShader, fragmentShader, graphicsDevice.swapchainFormat());
     surfaceColumnsPipeline_ =
         createVertexPullingPipeline(gpuDevice_, surfaceVertexShader, fragmentShader, graphicsDevice.swapchainFormat());
+
+    SDL_GPUGraphicsPipelineCreateInfo shadowPipelineInfo{};
+    shadowPipelineInfo.vertex_shader = shadowVertexShader;
+    shadowPipelineInfo.fragment_shader = shadowFragmentShader;
+    shadowPipelineInfo.vertex_input_state.num_vertex_buffers = 0U;
+    shadowPipelineInfo.vertex_input_state.num_vertex_attributes = 0U;
+    shadowPipelineInfo.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
+    shadowPipelineInfo.rasterizer_state.fill_mode = SDL_GPU_FILLMODE_FILL;
+    shadowPipelineInfo.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
+    shadowPipelineInfo.rasterizer_state.depth_bias_constant_factor = 1.5f;
+    shadowPipelineInfo.rasterizer_state.depth_bias_slope_factor = 2.0f;
+    shadowPipelineInfo.rasterizer_state.enable_depth_bias = true;
+    shadowPipelineInfo.depth_stencil_state.enable_depth_test = true;
+    shadowPipelineInfo.depth_stencil_state.enable_depth_write = true;
+    shadowPipelineInfo.depth_stencil_state.compare_op = SDL_GPU_COMPAREOP_LESS;
+    shadowPipelineInfo.target_info.num_color_targets = 0U;
+    shadowPipelineInfo.target_info.has_depth_stencil_target = true;
+    shadowPipelineInfo.target_info.depth_stencil_format = SDL_GPU_TEXTUREFORMAT_D32_FLOAT;
+    surfaceShadowPipeline_ = SDL_CreateGPUGraphicsPipeline(gpuDevice_, &shadowPipelineInfo);
+
     SDL_ReleaseGPUShader(gpuDevice_, globeVertexShader);
     SDL_ReleaseGPUShader(gpuDevice_, surfaceVertexShader);
     SDL_ReleaseGPUShader(gpuDevice_, fragmentShader);
+    SDL_ReleaseGPUShader(gpuDevice_, shadowVertexShader);
+    SDL_ReleaseGPUShader(gpuDevice_, shadowFragmentShader);
+
+    SDL_GPUTextureCreateInfo shadowTexInfo{};
+    shadowTexInfo.type = SDL_GPU_TEXTURETYPE_2D;
+    shadowTexInfo.format = SDL_GPU_TEXTUREFORMAT_D32_FLOAT;
+    shadowTexInfo.usage = SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER;
+    shadowTexInfo.width = kShadowCascadeResolution;
+    shadowTexInfo.height = kShadowCascadeResolution;
+    shadowTexInfo.layer_count_or_depth = 1U;
+    shadowTexInfo.num_levels = 1U;
+    shadowTexInfo.sample_count = SDL_GPU_SAMPLECOUNT_1;
+    bool allShadowMapsCreated = true;
+    for (SDL_GPUTexture*& shadowTex : shadowMapTextures_) {
+        shadowTex = SDL_CreateGPUTexture(gpuDevice_, &shadowTexInfo);
+        allShadowMapsCreated = allShadowMapsCreated && (shadowTex != nullptr);
+    }
+
+    SDL_GPUSamplerCreateInfo samplerInfo{};
+    samplerInfo.min_filter = SDL_GPU_FILTER_NEAREST;
+    samplerInfo.mag_filter = SDL_GPU_FILTER_NEAREST;
+    samplerInfo.mipmap_mode = SDL_GPU_SAMPLERMIPMAPMODE_NEAREST;
+    samplerInfo.address_mode_u = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
+    samplerInfo.address_mode_v = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
+    samplerInfo.address_mode_w = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
+    shadowNearestClampSampler_ = SDL_CreateGPUSampler(gpuDevice_, &samplerInfo);
+    shadowMapsInitialized_ = false;
 
     surfaceEmitQuadsPipeline_ = graphicsDevice.createEmbeddedComputePipeline(device::ComputePipelineSpecification{
         .resourcePath = "shader/simulation/SurfaceEmitVisibleQuads.comp",
@@ -182,7 +248,7 @@ bool WorldRenderer::initialize(const device::GraphicsDevice& graphicsDevice) {
     const std::uint32_t seamPatchBytes =
         kMaxHorizonSeamTriangles * static_cast<std::uint32_t>(sizeof(GpuHorizonSeamTriangle));
     SDL_GPUBufferCreateInfo seamPatchBufferInfo{
-        SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ,
+        SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ | SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ,
         seamPatchBytes,
         0U,
     };
@@ -199,6 +265,8 @@ bool WorldRenderer::initialize(const device::GraphicsDevice& graphicsDevice) {
     horizonSeamPatchUploadBuffer_ = SDL_CreateGPUTransferBuffer(gpuDevice_, &seamPatchTransferInfo);
 
     if (orbitalGlobePipeline_ == nullptr || surfaceColumnsPipeline_ == nullptr ||
+        surfaceShadowPipeline_ == nullptr || !allShadowMapsCreated ||
+        shadowNearestClampSampler_ == nullptr ||
         surfaceEmitQuadsPipeline_ == nullptr || visibleQuadsBuffer_ == nullptr ||
         indirectDrawCommandBuffer_ == nullptr || indirectResetTransferBuffer_ == nullptr ||
         horizonSeamPatchBuffer_ == nullptr || horizonSeamPatchUploadBuffer_ == nullptr) {
@@ -221,6 +289,21 @@ void WorldRenderer::shutdown() noexcept {
         SDL_ReleaseGPUGraphicsPipeline(gpuDevice_, surfaceColumnsPipeline_);
         surfaceColumnsPipeline_ = nullptr;
     }
+    if (surfaceShadowPipeline_ != nullptr) {
+        SDL_ReleaseGPUGraphicsPipeline(gpuDevice_, surfaceShadowPipeline_);
+        surfaceShadowPipeline_ = nullptr;
+    }
+    for (SDL_GPUTexture*& shadowTex : shadowMapTextures_) {
+        if (shadowTex != nullptr) {
+            SDL_ReleaseGPUTexture(gpuDevice_, shadowTex);
+            shadowTex = nullptr;
+        }
+    }
+    if (shadowNearestClampSampler_ != nullptr) {
+        SDL_ReleaseGPUSampler(gpuDevice_, shadowNearestClampSampler_);
+        shadowNearestClampSampler_ = nullptr;
+    }
+    shadowMapsInitialized_ = false;
     if (surfaceEmitQuadsPipeline_ != nullptr) {
         SDL_ReleaseGPUComputePipeline(gpuDevice_, surfaceEmitQuadsPipeline_);
         surfaceEmitQuadsPipeline_ = nullptr;
@@ -612,6 +695,59 @@ void WorldRenderer::drawWorld(
         }
     }
 
+    // 4-cascade curved-horizon CSM shadow pass straight from authoritative GPU surfaceStates (D0..D3).
+    ShadowCascadeDrawPlan shadowPlan{};
+    if (!isOrbitalGlobe && drawLocalSurfaceDomains && surfaceShadowPipeline_ != nullptr) {
+        shadowPlan = buildShadowCascadeDrawPlan(
+            cameraPositionMeters,
+            shadingDirectionUnit,
+            worldState.surfaceAnchor.grainOriginEastMeters,
+            worldState.surfaceAnchor.grainOriginNorthMeters,
+            gpuSimulationEngine.domainShiftRemainderEastMeters(),
+            gpuSimulationEngine.domainShiftRemainderNorthMeters(),
+            static_cast<float>(worldState.planetConfiguration.planetRadiusMeters),
+            static_cast<float>(worldState.planetConfiguration.referenceFluidDepthMeters),
+            horizonSeamTriangleCount_
+        );
+    }
+
+    if (shadowPlan.shadowsActive && surfaceShadowPipeline_ != nullptr) {
+        SDL_GPUBuffer* shadowVertexBuffers[3] = {
+            gpuSimulationEngine.activeSurfaceCellStateBuffer(),
+            horizonSeamPatchBuffer_,
+            gpuSimulationEngine.activePlanetCellStateBuffer(),
+        };
+        for (std::uint32_t c = 0U; c < kShadowCascadeCount; ++c) {
+            SDL_GPUDepthStencilTargetInfo shadowDepthTarget{};
+            shadowDepthTarget.texture = shadowMapTextures_[c];
+            shadowDepthTarget.clear_depth = 1.0f;
+            shadowDepthTarget.load_op = SDL_GPU_LOADOP_CLEAR;
+            shadowDepthTarget.store_op = SDL_GPU_STOREOP_STORE;
+
+            SDL_GPURenderPass* shadowPass = SDL_BeginGPURenderPass(commandBuffer, nullptr, 0U, &shadowDepthTarget);
+            SDL_BindGPUGraphicsPipeline(shadowPass, surfaceShadowPipeline_);
+            SDL_BindGPUVertexStorageBuffers(shadowPass, 0U, shadowVertexBuffers, 3U);
+            for (std::uint32_t d = 0U; d < shadowPlan.cascadeDrawCounts[c]; ++d) {
+                const auto& drawCmd = shadowPlan.cascadeDraws[c][d];
+                SDL_PushGPUVertexUniformData(commandBuffer, 0U, &drawCmd.uniforms, sizeof(drawCmd.uniforms));
+                SDL_DrawGPUPrimitives(shadowPass, drawCmd.vertexCount, 1U, 0U, 0U);
+            }
+            SDL_EndGPURenderPass(shadowPass);
+        }
+        shadowMapsInitialized_ = true;
+    } else if (!shadowMapsInitialized_) {
+        for (std::uint32_t c = 0U; c < kShadowCascadeCount; ++c) {
+            SDL_GPUDepthStencilTargetInfo clearDepthTarget{};
+            clearDepthTarget.texture = shadowMapTextures_[c];
+            clearDepthTarget.clear_depth = 1.0f;
+            clearDepthTarget.load_op = SDL_GPU_LOADOP_CLEAR;
+            clearDepthTarget.store_op = SDL_GPU_STOREOP_STORE;
+            SDL_GPURenderPass* clearPass = SDL_BeginGPURenderPass(commandBuffer, nullptr, 0U, &clearDepthTarget);
+            SDL_EndGPURenderPass(clearPass);
+        }
+        shadowMapsInitialized_ = true;
+    }
+
     SDL_GPUColorTargetInfo colorTarget{};
     colorTarget.texture = colorTargetTexture;
     colorTarget.clear_color = {0.015f, 0.014f, 0.022f, 1.0f};
@@ -641,11 +777,29 @@ void WorldRenderer::drawWorld(
         0.0f,
     };
 
+    const SkyLightingState skyLight = evaluateSkyLighting(shadingDirectionUnit);
+    const float spaceBlendT = std::clamp((cameraAltitudeMeters - 40000.0f) / 80000.0f, 0.0f, 1.0f);
+    const float spaceBlendSmooth = spaceBlendT * spaceBlendT * (3.0f - 2.0f * spaceBlendT);
+    const float atmosphericWeight = isOrbitalGlobe ? 0.0f : (1.0f - spaceBlendSmooth);
+
     WorldFragmentUniforms fragmentUniforms{};
-    fragmentUniforms.viewFlags = glm::vec4{isOrbitalGlobe ? 1.0f : 0.0f, 0.0f, 0.0f, 0.0f};
-    fragmentUniforms.shadingDirection = glm::vec4{shadingDirectionUnit, 0.0f};
+    fragmentUniforms.viewFlags = glm::vec4{isOrbitalGlobe ? 1.0f : 0.0f, 0.0f, 0.0f, atmosphericWeight};
+    fragmentUniforms.shadingDirection = glm::vec4{skyLight.sunDirectionEnu, skyLight.sunElevationSine};
     fragmentUniforms.grainOriginMeters = grainOrigin;
+    fragmentUniforms.cameraPositionMeters = glm::vec4{cameraPositionMeters, skyLight.exposure};
+    fragmentUniforms.sunDirectRadiance = glm::vec4{skyLight.sunDirect, 0.0f};
+    fragmentUniforms.skyAmbientRadiance = glm::vec4{skyLight.skyAmbient, 0.0f};
+    fragmentUniforms.skySideRadiance = glm::vec4{skyLight.skySide, 0.0f};
+    fragmentUniforms.skyAntiRadiance = glm::vec4{skyLight.skyAnti, 0.0f};
+    fragmentUniforms.groundBounceRadiance = glm::vec4{skyLight.groundBounce, 0.0f};
     SDL_PushGPUFragmentUniformData(commandBuffer, 0U, &fragmentUniforms, sizeof(fragmentUniforms));
+    SDL_PushGPUFragmentUniformData(commandBuffer, 1U, &shadowPlan.fragmentUniforms, sizeof(shadowPlan.fragmentUniforms));
+
+    std::array<SDL_GPUTextureSamplerBinding, kShadowCascadeCount> shadowSamplerBindings{};
+    for (std::uint32_t c = 0U; c < kShadowCascadeCount; ++c) {
+        shadowSamplerBindings[c] = SDL_GPUTextureSamplerBinding{shadowMapTextures_[c], shadowNearestClampSampler_};
+    }
+    SDL_BindGPUFragmentSamplers(renderPass, 0U, shadowSamplerBindings.data(), kShadowCascadeCount);
 
     SDL_GPUBuffer* materialTableBuffer = gpuSimulationEngine.materialTableBuffer();
     if (materialTableBuffer != nullptr) {
@@ -699,11 +853,9 @@ void WorldRenderer::drawWorld(
                 )
             );
 
-            WorldFragmentUniforms horizonFragmentUniforms{};
-            horizonFragmentUniforms.viewFlags = glm::vec4{0.0f, 1.0f, clipHalfSpanMeters, 0.0f};
-            horizonFragmentUniforms.shadingDirection = glm::vec4{shadingDirectionUnit, 0.0f};
+            WorldFragmentUniforms horizonFragmentUniforms = fragmentUniforms;
+            horizonFragmentUniforms.viewFlags = glm::vec4{0.0f, 1.0f, clipHalfSpanMeters, atmosphericWeight};
             horizonFragmentUniforms.horizonClipCenter = glm::vec4{-remEast.w, -remNorth.w, 0.0f, 0.0f};
-            horizonFragmentUniforms.grainOriginMeters = grainOrigin;
             SDL_PushGPUFragmentUniformData(commandBuffer, 0U, &horizonFragmentUniforms, sizeof(horizonFragmentUniforms));
 
             SDL_BindGPUGraphicsPipeline(renderPass, orbitalGlobePipeline_);

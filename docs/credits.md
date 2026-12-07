@@ -70,8 +70,18 @@ Every physical equation, reference constant, numerical scheme, and library used 
   - **Informs:** Spectral radiance of thermal blackbody emission $B_\lambda(\lambda, T)$ integrated across visible wavelengths (`380–780 nm`) in `@simulation/src/material/fn/BlackbodyRadiation.cpp` and `@render/shader/world/ContinuumSurface.frag.slang`.
 - **Wyman, C., Sloan, P.-P., & Shirley, P. (2013).** *Simple Analytic Approximations to the CIE XYZ Color Matching Functions.* Journal of Computer Graphics Techniques (JCGT), 2(2), 1–11. https://jcgt.org/published/0002/02/01/
   - **Informs:** Piecewise Gaussian analytic approximation to the CIE 1931 2-degree standard observer color matching functions $\bar{x}(\lambda), \bar{y}(\lambda), \bar{z}(\lambda)$ used to convert Planck spectral radiance to linear sRGB in `@simulation/src/material/fn/BlackbodyRadiation.cpp`.
-- **Reinhard, E., Stark, M., Shirley, P., & Ferwerda, J. (2002).** *Photographic Tone Reproduction for Digital Images.* ACM Transactions on Graphics (SIGGRAPH 2002), 21(3), 267–276. https://doi.org/10.1145/566654.566575
-  - **Informs:** High-dynamic-range display luminance compression in `@render/shader/world/ContinuumSurface.frag.slang`.
+- **Sobotka, T. (2023).** *AgX Image Formation / Display Transform (16.5 EV).* Blender 4.0 Color Management. https://github.com/sobotka/AgX
+  - **Informs:** Hue-preserving Rec.2020 inset/outset 16.5 EV AgX tone mapping and exact sRGB transfer curve in `@render/shader/world/ContinuumSurface.frag.slang`.
+- **Kasten, F., & Young, A. T. (1989).** *Revised optical air mass tables and approximation formula.* Applied Optics, 28(22), 4735–4738. https://doi.org/10.1364/AO.28.004735
+  - **Informs:** Relative optical air mass for atmospheric Rayleigh, Mie, and Chappuis ozone solar transmittance and directional 3-lobe hemisphere sky irradiance in `@render/src/world/fn/EvaluateSkyLight.cpp`.
+- **Bennett, G. G. (1982).** *The Calculation of Astronomical Refraction in Marine Navigation.* Journal of Navigation, 35(2), 255–259. https://doi.org/10.1017/S0373463300022037
+  - **Informs:** Horizon atmospheric refraction applied to apparent solar elevation in `@render/src/world/fn/EvaluateSkyLight.cpp`.
+- **Zhang, F., Sun, H., Xu, L., & Lun, L. K. (2006).** *Parallel-split shadow maps for large-scale virtual environments.* Proceedings of VRCIA 2006, 311–318. https://doi.org/10.1145/1128923.1128975
+  - **Informs:** Texel-snapped 4-cascade orthographic Cascaded Shadow Maps (CSM) covering `0.125 m` voxels through `14.5 km` mountains in `@render/src/world/fn/ShadowCascadeBuilder.cpp`, `@render/shader/world/SurfaceShadowGpu.vert.slang`, and `@render/shader/world/ContinuumSurface.frag.slang`.
+- **Reeves, W. T., Salesin, D. H., & Cook, R. L. (1987).** *Rendering antialiased shadows with depth maps.* ACM SIGGRAPH Computer Graphics, 21(4), 283–291. https://doi.org/10.1145/37402.37435
+  - **Informs:** 4-tap rotated Poisson Percentage-Closer Filtering (PCF) and 12% cascade overlap crossfade in `@render/shader/world/ContinuumSurface.frag.slang`.
+- **Schlick, C. (1994).** *An Inexpensive BRDF Model for Physically-Based Rendering.* Computer Graphics Forum, 13(3), 233–246. https://doi.org/10.1111/1467-8659.1330233
+  - **Informs:** Dielectric grazing Fresnel reflectance approximation ($F_0 = 0.04$) for sunlit rock and crust sheen in `@render/shader/world/ContinuumSurface.frag.slang`.
 - **Gribb, G., & Hartmann, K. (2001).** *Fast Extraction of Viewing Frustum Planes from the World-View-Projection Matrix.* Game Developers Conference / DirectX Technical Paper.
   - **Informs:** Reversed-Z clip-space frustum plane extraction for GPU Compute frustum culling (`SurfaceEmitVisibleQuads.comp.slang`) in `@render/src/world/service/WorldRenderer.cpp`.
 - **Losasso, F., & Hoppe, H. (2004).** *Geometry Clipmaps: Terrain Rendering Using Nested Regular Grids.* ACM Transactions on Graphics (SIGGRAPH 2004), 23(3), 769–776. https://doi.org/10.1145/1015706.1015799
