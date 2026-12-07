@@ -1,4 +1,4 @@
-// Cohesive LRU cache with warm in-place slot reuse, frame-budgeted async departing-region capture, orbital macro-epoch invalidation, epoch-deduplicated vertex snapshot compaction, complete resident replay memory accounting, bounded event ledger compaction, and transactional GPU-initialized landing transitions (1685 lines).
+// Cohesive LRU cache with warm in-place slot reuse, frame-budgeted async departing-region capture, orbital macro-epoch invalidation, epoch-deduplicated vertex snapshot compaction, complete resident replay memory accounting, bounded event ledger compaction, and transactional GPU-initialized landing transitions (1704 lines).
 #include "simulation/fn/SurfaceRegionPersistence.hpp"
 
 #include "gpu/fn/BuildGpuInitialBuffers.hpp"
@@ -1422,6 +1422,13 @@ void preparePendingSurfaceTransition(
         }
 
         const std::uint32_t savedActiveSurfaceBufferIndex = resources.activeSurfaceBufferIndex;
+        const std::uint32_t savedActiveBoundaryLedgerBufferIndex = resources.activeDomainBoundaryLedgerBufferIndex;
+        const std::uint32_t savedActiveAnchorInteriorBufferIndex = resources.activeSurfaceAnchorInteriorBufferIndex;
+        const std::uint32_t savedProtectedSurfaceBufferIndex = resources.protectedPreRecordSurfaceBufferIndex;
+        const std::uint32_t savedProtectedBoundaryLedgerBufferIndex =
+            resources.protectedPreRecordDomainBoundaryLedgerBufferIndex;
+        const std::uint32_t savedProtectedAnchorInteriorBufferIndex =
+            resources.protectedPreRecordSurfaceAnchorInteriorBufferIndex;
         const auto savedRemainderEastMeters = resources.domainShiftRemainderEastMeters;
         const auto savedRemainderNorthMeters = resources.domainShiftRemainderNorthMeters;
         std::vector<std::array<std::uint8_t, engine::gpu::gpuSurfaceDomainCount>> savedSiteMaterializationStates;
@@ -1432,8 +1439,16 @@ void preparePendingSurfaceTransition(
             savedSiteMaterializationStates.push_back(site.domainMaterializationState);
             savedSiteMaterializedModificationCounts.push_back(site.materializedModificationCountPerDomain);
         }
+        auto restorePathCProtectedBufferSlots = [&]() noexcept {
+            resources.protectedPreRecordSurfaceBufferIndex = savedProtectedSurfaceBufferIndex;
+            resources.protectedPreRecordDomainBoundaryLedgerBufferIndex = savedProtectedBoundaryLedgerBufferIndex;
+            resources.protectedPreRecordSurfaceAnchorInteriorBufferIndex = savedProtectedAnchorInteriorBufferIndex;
+        };
         auto rollbackPathC = [&]() noexcept {
+            restorePathCProtectedBufferSlots();
             resources.activeSurfaceBufferIndex = savedActiveSurfaceBufferIndex;
+            resources.activeDomainBoundaryLedgerBufferIndex = savedActiveBoundaryLedgerBufferIndex;
+            resources.activeSurfaceAnchorInteriorBufferIndex = savedActiveAnchorInteriorBufferIndex;
             resources.domainShiftRemainderEastMeters = savedRemainderEastMeters;
             resources.domainShiftRemainderNorthMeters = savedRemainderNorthMeters;
             const std::size_t restoreCount = std::min(
@@ -1472,6 +1487,9 @@ void preparePendingSurfaceTransition(
             rollbackPathC();
             return;
         }
+        resources.protectedPreRecordSurfaceBufferIndex = savedActiveSurfaceBufferIndex;
+        resources.protectedPreRecordDomainBoundaryLedgerBufferIndex = savedActiveBoundaryLedgerBufferIndex;
+        resources.protectedPreRecordSurfaceAnchorInteriorBufferIndex = savedActiveAnchorInteriorBufferIndex;
         // Continuously track the target anchor's barycentric interior thermal state on GPU across shifts (#93, #111, #112).
         // The surface shift (including mandatory Delaunay spatial patch upload) and interior column upload
         // execute as one atomic preflight-validated GPU transaction inside dispatchSurfaceShift.
@@ -1518,6 +1536,7 @@ void preparePendingSurfaceTransition(
         }
         SDL_WaitForGPUFences(resources.gpuDevice, true, &fence, 1U);
         SDL_ReleaseGPUFence(resources.gpuDevice, fence);
+        restorePathCProtectedBufferSlots();
 
         worldState.surfaceAnchor = transition.targetAnchor;
         worldState.surfaceAnchorGeneration += 1ULL;

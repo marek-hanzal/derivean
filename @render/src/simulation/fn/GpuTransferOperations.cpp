@@ -1,4 +1,4 @@
-// Cohesive SDL_GPU buffer/transfer lifecycle, atomic single-pass joint reset uploads, atomic dual-buffer planet+mantle readback mapping, and surface/ledger/interior transfer helpers (769 lines).
+// Cohesive SDL_GPU buffer/transfer lifecycle, atomic single-pass joint reset uploads, atomic dual-buffer planet+mantle readback mapping, and surface/ledger/interior transfer helpers (772 lines).
 #include "simulation/fn/GpuTransferOperations.hpp"
 
 #include <algorithm>
@@ -108,17 +108,20 @@ void releaseGpuSimulationResources(GpuSimulationResources& resources) noexcept {
     releaseBufferIfValid(device, resources.planetMantleDiffusionAccumulationBuffer);
     resources.planetLaplacianSpectralBoundPerSquareMeter = 0.0;
     resources.planetMantleDiffusionChebyshevCache = PlanetMantleDiffusionChebyshevCache{};
-    releaseBufferIfValid(device, resources.surfaceCellStateBuffers[0]);
-    releaseBufferIfValid(device, resources.surfaceCellStateBuffers[1]);
+    for (SDL_GPUBuffer*& surfaceCellBuffer : resources.surfaceCellStateBuffers) {
+        releaseBufferIfValid(device, surfaceCellBuffer);
+    }
     releaseBufferIfValid(device, resources.groupFluxScratchBuffer);
-    releaseBufferIfValid(device, resources.domainBoundaryLedgerBuffers[0]);
-    releaseBufferIfValid(device, resources.domainBoundaryLedgerBuffers[1]);
+    for (SDL_GPUBuffer*& ledgerBuffer : resources.domainBoundaryLedgerBuffers) {
+        releaseBufferIfValid(device, ledgerBuffer);
+    }
     releaseBufferIfValid(device, resources.domainBoundaryLedgerScratchBuffer);
     releaseBufferIfValid(device, resources.probeOutputBuffer);
     releaseBufferIfValid(device, resources.surfacePlanetPatchBuffer);
     releaseBufferIfValid(device, resources.probeHorizonSeamPatchBuffer);
-    releaseBufferIfValid(device, resources.surfaceAnchorInteriorBuffers[0]);
-    releaseBufferIfValid(device, resources.surfaceAnchorInteriorBuffers[1]);
+    for (SDL_GPUBuffer*& anchorInteriorBuffer : resources.surfaceAnchorInteriorBuffers) {
+        releaseBufferIfValid(device, anchorInteriorBuffer);
+    }
 
     releaseTransferIfValid(device, resources.planetUploadStagingBuffer);
     releaseTransferIfValid(device, resources.planetMantleLayerUploadStagingBuffer);

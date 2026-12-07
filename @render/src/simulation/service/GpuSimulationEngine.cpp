@@ -1,4 +1,4 @@
-// Cohesive RAII facade coordinating GPU planet/surface steps, atomic reset uploads and rollback, split-clock canonical macro-step jumps and frame-budgeted orbital time-warp, 4-slot probe ring, D3-gated epoch-synced readbacks, and completion-gated fence retirement (1688 lines).
+// Cohesive RAII facade coordinating GPU planet/surface steps, atomic reset uploads and rollback, split-clock canonical macro-step jumps and frame-budgeted orbital time-warp, 4-slot probe ring, D3-gated epoch-synced readbacks, and completion-gated fence retirement (1714 lines).
 #include "simulation/service/GpuSimulationEngine.hpp"
 
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
@@ -319,10 +319,10 @@ bool applyPendingGpuResetsOnCommandBuffer(
 
         const std::uint32_t nextPlanetBufferIndex = selectWritablePlanetBufferIndex(resources);
         const std::uint32_t nextAnchorInteriorBufferIndex =
-            1U - resources.activeSurfaceAnchorInteriorBufferIndex;
-        const std::uint32_t nextSurfaceBufferIndex = 1U - resources.activeSurfaceBufferIndex;
+            selectWritableSurfaceAnchorInteriorBufferIndex(resources);
+        const std::uint32_t nextSurfaceBufferIndex = selectWritableSurfaceBufferIndex(resources);
         const std::uint32_t nextBoundaryLedgerBufferIndex =
-            1U - resources.activeDomainBoundaryLedgerBufferIndex;
+            selectWritableDomainBoundaryLedgerBufferIndex(resources);
 
         const std::array<SurfaceDomainLedgerEntry, engine::gpu::gpuSurfaceDomainCount> zeroBoundaryLedger{};
         derivean::simulation::planet::PlanetContinuousSample resetAnchorSample{};
@@ -413,6 +413,11 @@ bool applyPendingGpuResetsOnCommandBuffer(
             capturePlanetResetPersistenceBackup(resources, persistence, worldState);
 
         beginPlanetWriteOnCommandBuffer(resources, commandBuffer);
+        if (resources.protectedPreRecordSurfaceAnchorInteriorBufferIndex >=
+            GpuSimulationResources::kSurfaceAnchorInteriorBufferSlotCount) {
+            resources.protectedPreRecordSurfaceAnchorInteriorBufferIndex =
+                resources.activeSurfaceAnchorInteriorBufferIndex;
+        }
         resources.activePlanetBufferIndex = nextPlanetBufferIndex;
         resources.activeSurfaceAnchorInteriorBufferIndex = nextAnchorInteriorBufferIndex;
         const std::uint64_t resetPublishedGeneration = resources.nextPlanetReadbackGeneration++;
@@ -439,6 +444,14 @@ bool applyPendingGpuResetsOnCommandBuffer(
         worldState.requiresGpuPlanetReset = false;
 
         if (needsJointSurfaceInitialization) {
+            if (resources.protectedPreRecordSurfaceBufferIndex >= GpuSimulationResources::kSurfaceBufferSlotCount) {
+                resources.protectedPreRecordSurfaceBufferIndex = resources.activeSurfaceBufferIndex;
+            }
+            if (resources.protectedPreRecordDomainBoundaryLedgerBufferIndex >=
+                GpuSimulationResources::kDomainBoundaryLedgerBufferSlotCount) {
+                resources.protectedPreRecordDomainBoundaryLedgerBufferIndex =
+                    resources.activeDomainBoundaryLedgerBufferIndex;
+            }
             resources.activeSurfaceBufferIndex = nextSurfaceBufferIndex;
             resources.activeDomainBoundaryLedgerBufferIndex = nextBoundaryLedgerBufferIndex;
             resources.domainShiftRemainderEastMeters.fill(0.0);
@@ -518,7 +531,7 @@ bool applyPendingGpuResetsOnCommandBuffer(
 
 void capturePendingFrameSubmissionSnapshot(
     SDL_GPUCommandBuffer* commandBuffer,
-    const GpuSimulationResources& resources,
+    GpuSimulationResources& resources,
     SurfaceRegionPersistenceState& persistence,
     engine::world::SimulationWorldState& worldState,
     double preAppliedStepDeltaSeconds = 0.0
@@ -627,6 +640,9 @@ void capturePendingFrameSubmissionSnapshot(
     snapshot.activeSurfaceBufferIndex = resources.activeSurfaceBufferIndex;
     snapshot.activeDomainBoundaryLedgerBufferIndex = resources.activeDomainBoundaryLedgerBufferIndex;
     snapshot.activeSurfaceAnchorInteriorBufferIndex = resources.activeSurfaceAnchorInteriorBufferIndex;
+    resources.protectedPreRecordSurfaceBufferIndex = resources.activeSurfaceBufferIndex;
+    resources.protectedPreRecordDomainBoundaryLedgerBufferIndex = resources.activeDomainBoundaryLedgerBufferIndex;
+    resources.protectedPreRecordSurfaceAnchorInteriorBufferIndex = resources.activeSurfaceAnchorInteriorBufferIndex;
     snapshot.domainShiftRemainderEastMeters = resources.domainShiftRemainderEastMeters;
     snapshot.domainShiftRemainderNorthMeters = resources.domainShiftRemainderNorthMeters;
     snapshot.nextProbeBufferIndex = resources.nextProbeBufferIndex;
@@ -962,6 +978,11 @@ bool GpuSimulationEngine::initialize(
     resources_.surfaceResetDomainsInitializedAnchorGeneration = 0ULL;
     resources_.activeRecordingCommandBuffer = nullptr;
     resources_.protectedPreRecordPlanetBufferIndex = GpuSimulationResources::kPlanetBufferSlotCount;
+    resources_.protectedPreRecordSurfaceBufferIndex = GpuSimulationResources::kSurfaceBufferSlotCount;
+    resources_.protectedPreRecordDomainBoundaryLedgerBufferIndex =
+        GpuSimulationResources::kDomainBoundaryLedgerBufferSlotCount;
+    resources_.protectedPreRecordSurfaceAnchorInteriorBufferIndex =
+        GpuSimulationResources::kSurfaceAnchorInteriorBufferSlotCount;
     resources_.preRecordPlanetClock = initialWorldClock;
     resources_.preRecordPlanetElapsedSeconds = initialWorldElapsedSeconds;
     resources_.preRecordPlanetStepCount = worldState.completedSimulationSteps;
@@ -1565,6 +1586,11 @@ void trackSubmittedFenceInternal(
 ) noexcept {
     resources.activeRecordingCommandBuffer = nullptr;
     resources.protectedPreRecordPlanetBufferIndex = GpuSimulationResources::kPlanetBufferSlotCount;
+    resources.protectedPreRecordSurfaceBufferIndex = GpuSimulationResources::kSurfaceBufferSlotCount;
+    resources.protectedPreRecordDomainBoundaryLedgerBufferIndex =
+        GpuSimulationResources::kDomainBoundaryLedgerBufferSlotCount;
+    resources.protectedPreRecordSurfaceAnchorInteriorBufferIndex =
+        GpuSimulationResources::kSurfaceAnchorInteriorBufferSlotCount;
     persistence.pendingAsyncCacheCapture.harvestedSliceThisFrame = false;
     if (submittedFence == nullptr) {
         resources.lastDispatchedIncludedProbe = false;

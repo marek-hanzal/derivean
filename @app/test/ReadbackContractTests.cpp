@@ -1,4 +1,4 @@
-// Cohesive GPU planet readback and reset contract suite: #75 async snapshot survival/reset fencing, #121 zero-step mechanical energy datum parity, #134 atomic GPU reset upload/submission rollback, and #142 atomic async & blocking planet+mantle readback fault injection (2033 lines).
+// Cohesive GPU planet readback and reset contract suite: #75 async snapshot survival/reset fencing, #121 zero-step mechanical energy datum parity, #134 atomic GPU reset upload/submission rollback (including Reset + live 1x/3x microsteps), and #142 atomic async & blocking planet+mantle readback fault injection (2516 lines).
 #include "GpuContractTestHelpers.hpp"
 #include "GpuContractTests.hpp"
 
@@ -1188,8 +1188,491 @@ bool verifyAtomicGpuResetUploadAndSubmission134(const render::device::GraphicsDe
         }
     }
 
+    // Verify Reset + live 1x and 3x microsteps (1/60 s) recorded in the SAME command buffer
+    // (seed 42, SurfaceVoxels, control bedrock +17 m in central Domain 0 cell) across BOTH:
+    //  (1) public GpuSimulationEngine desktop frame order (resetSimulationWorld -> beginFrameSubmission
+    //      -> N x dispatchFrameSimulation(1/60 s)) and
+    //  (2) low-level GpuSimulationResources verifying ALL 5 GPU buffers (planet cells, mantle layers,
+    //      anchor interior column, 1,048,576 surface cells, and surface boundary ledger).
+    // Both pre-submit cancellation and executed-command-buffer null-fence rollback must preserve
+    // 0/1,048,576 changed surface cells, central Domain 0 bedrock == +17 m, and bitwise equality across
+    // all 5 GPU buffers; retrying with a valid fence must converge bit-identically to clean Reset + N x 1/60 s (#134).
+    {
+        constexpr std::uint32_t centralDomainZeroCellIndex =
+            engine::gpu::gpuSurfaceDomainHalfDimension * engine::gpu::gpuSurfaceDomainDimension +
+            engine::gpu::gpuSurfaceDomainHalfDimension;
+        constexpr float controlBedrockElevationMeters = 17.0f;
+        constexpr double canonicalMicroStepSeconds = engine::world::kCanonicalMicroStepSeconds;
+        const std::array<render::simulation::SurfaceDomainLedgerEntry, engine::gpu::gpuSurfaceDomainCount>
+            preResetBoundaryLedger = {{
+                {-12.5f, 3.25f, -0.75f, 4.5f},
+                {8.0f, -2.5f, 1.25f, -6.0f},
+                {-4.25f, 9.5f, -3.0f, 2.75f},
+                {1.5f, -7.25f, 5.5f, -1.0f},
+            }};
+
+        auto countDifferingSurfaceCells = [](
+            const std::vector<engine::gpu::GpuSurfaceCellState>& firstStates,
+            const std::vector<engine::gpu::GpuSurfaceCellState>& secondStates
+        ) noexcept -> std::size_t {
+            if (firstStates.size() != secondStates.size()) {
+                return std::max(firstStates.size(), secondStates.size());
+            }
+            std::size_t changedCount = 0U;
+            for (std::size_t cellIndex = 0U; cellIndex < firstStates.size(); ++cellIndex) {
+                if (std::memcmp(
+                        &firstStates[cellIndex],
+                        &secondStates[cellIndex],
+                        sizeof(engine::gpu::GpuSurfaceCellState)
+                    ) != 0) {
+                    ++changedCount;
+                }
+            }
+            return changedCount;
+        };
+
+        auto runDesktopSurfaceResetPlusLiveMicroSteps = [&](
+            std::uint32_t microStepCount,
+            ResetSubmissionOutcome injectedFailureOutcome,
+            std::vector<engine::gpu::GpuPlanetCellState>& outputPlanetCells,
+            std::vector<engine::gpu::GpuPlanetMantleLayerState>& outputMantleLayers,
+            std::vector<engine::gpu::GpuSurfaceCellState>& outputSurfaceCells,
+            std::array<render::simulation::SurfaceDomainLedgerEntry, engine::gpu::gpuSurfaceDomainCount>& outputLedger,
+            double& outputElapsedSeconds,
+            std::uint64_t& outputCompletedSteps
+        ) -> bool {
+            engine::world::SimulationWorldState surfaceWorld = engine::world::createInitialSimulationWorld(42ULL);
+            surfaceWorld.isSimulationPaused = false;
+            engine::world::switchActiveViewMode(surfaceWorld, engine::camera::ViewMode::SurfaceVoxels);
+            render::simulation::GpuSimulationEngine simulationEngine;
+            if (!simulationEngine.initialize(graphicsDevice, surfaceWorld)) {
+                return false;
+            }
+
+            // Seed distinctive pre-reset surface (+17 m central D0 bedrock) and non-zero ledger.
+            std::vector<engine::gpu::GpuSurfaceCellState> preResetSurfaceCells;
+            if (!simulationEngine.downloadActiveSurfaceStates(preResetSurfaceCells) ||
+                preResetSurfaceCells.size() != engine::gpu::gpuSurfaceTotalCellCount) {
+                simulationEngine.shutdown();
+                return false;
+            }
+            preResetSurfaceCells[centralDomainZeroCellIndex].bedrockElevationMeters = controlBedrockElevationMeters;
+            if (!simulationEngine.uploadSurfaceStatesBlocking(preResetSurfaceCells) ||
+                !simulationEngine.uploadSurfaceBoundaryLedgerBlocking(preResetBoundaryLedger)) {
+                simulationEngine.shutdown();
+                return false;
+            }
+
+            std::vector<engine::gpu::GpuPlanetCellState> preResetPlanetCells;
+            std::vector<engine::gpu::GpuPlanetMantleLayerState> preResetMantleLayers;
+            std::array<render::simulation::SurfaceDomainLedgerEntry, engine::gpu::gpuSurfaceDomainCount>
+                capturedPreResetLedger{};
+            if (!simulationEngine.downloadActivePlanetAndMantleStates(preResetPlanetCells, preResetMantleLayers) ||
+                !simulationEngine.downloadActiveSurfaceStates(preResetSurfaceCells) ||
+                !simulationEngine.downloadSurfaceBoundaryLedger(capturedPreResetLedger)) {
+                simulationEngine.shutdown();
+                return false;
+            }
+
+            engine::world::resetSimulationWorld(surfaceWorld);
+
+            auto recordResetPlusLiveMicroStepsOnCommandBuffer = [&](SDL_GPUCommandBuffer* commandBuffer) {
+                simulationEngine.beginFrameSubmission(commandBuffer, surfaceWorld);
+                for (std::uint32_t microStepIndex = 0U; microStepIndex < microStepCount; ++microStepIndex) {
+                    engine::world::advanceWorldSimulationClock(surfaceWorld, canonicalMicroStepSeconds);
+                    surfaceWorld.completedSimulationSteps += 1ULL;
+                    simulationEngine.dispatchFrameSimulation(
+                        commandBuffer,
+                        surfaceWorld,
+                        canonicalMicroStepSeconds,
+                        probeRayOriginMeters,
+                        probeRayDirectionUnit,
+                        false
+                    );
+                }
+            };
+
+            if (injectedFailureOutcome != ResetSubmissionOutcome::NormalSubmit) {
+                SDL_GPUCommandBuffer* failedCommandBuffer =
+                    SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
+                if (failedCommandBuffer == nullptr) {
+                    simulationEngine.shutdown();
+                    return false;
+                }
+                recordResetPlusLiveMicroStepsOnCommandBuffer(failedCommandBuffer);
+                if (injectedFailureOutcome == ResetSubmissionOutcome::CancelBeforeSubmit) {
+                    SDL_CancelGPUCommandBuffer(failedCommandBuffer);
+                } else {
+                    SDL_GPUFence* executedFence = SDL_SubmitGPUCommandBufferAndAcquireFence(failedCommandBuffer);
+                    if (executedFence == nullptr) {
+                        simulationEngine.shutdown();
+                        return false;
+                    }
+                    SDL_WaitForGPUFences(graphicsDevice.deviceHandle(), true, &executedFence, 1U);
+                    SDL_ReleaseGPUFence(graphicsDevice.deviceHandle(), executedFence);
+                }
+                simulationEngine.trackSubmittedFence(nullptr, false, &surfaceWorld);
+                SDL_WaitForGPUIdle(graphicsDevice.deviceHandle());
+
+                std::vector<engine::gpu::GpuPlanetCellState> afterFailurePlanetCells;
+                std::vector<engine::gpu::GpuPlanetMantleLayerState> afterFailureMantleLayers;
+                std::vector<engine::gpu::GpuSurfaceCellState> afterFailureSurfaceCells;
+                std::array<render::simulation::SurfaceDomainLedgerEntry, engine::gpu::gpuSurfaceDomainCount>
+                    afterFailureLedger{};
+                const bool downloadedAfterFailure =
+                    simulationEngine.downloadActivePlanetAndMantleStates(
+                        afterFailurePlanetCells, afterFailureMantleLayers
+                    ) &&
+                    simulationEngine.downloadActiveSurfaceStates(afterFailureSurfaceCells) &&
+                    simulationEngine.downloadSurfaceBoundaryLedger(afterFailureLedger);
+                const std::size_t changedSurfaceCells =
+                    downloadedAfterFailure
+                        ? countDifferingSurfaceCells(afterFailureSurfaceCells, preResetSurfaceCells)
+                        : engine::gpu::gpuSurfaceTotalCellCount;
+                const float observedControlBedrockMeters =
+                    (downloadedAfterFailure && afterFailureSurfaceCells.size() > centralDomainZeroCellIndex)
+                        ? afterFailureSurfaceCells[centralDomainZeroCellIndex].bedrockElevationMeters
+                        : -9999.0f;
+                const bool afterFailureIntact =
+                    downloadedAfterFailure &&
+                    surfaceWorld.requiresGpuPlanetReset &&
+                    surfaceWorld.requiresGpuSurfaceReset &&
+                    (surfaceWorld.elapsedSimulationSeconds == 0.0) &&
+                    (surfaceWorld.completedSimulationSteps == 0ULL) &&
+                    (changedSurfaceCells == 0U) &&
+                    (observedControlBedrockMeters == controlBedrockElevationMeters) &&
+                    areVectorsBitIdentical(afterFailurePlanetCells, preResetPlanetCells) &&
+                    areVectorsBitIdentical(afterFailureMantleLayers, preResetMantleLayers) &&
+                    areVectorsBitIdentical(afterFailureSurfaceCells, preResetSurfaceCells) &&
+                    (std::memcmp(
+                         afterFailureLedger.data(),
+                         capturedPreResetLedger.data(),
+                         sizeof(capturedPreResetLedger)
+                     ) == 0);
+                if (!afterFailureIntact) {
+                    std::fprintf(
+                        stderr,
+                        "[test-gpu] FAILED (#134 desktop Reset+%ux1/60s mode=%u after rollback): "
+                        "flags=(%d,%d) elapsed=%.6f steps=%llu changedSurfaceCells=%zu/%u bedrock=%.2f/%.2f "
+                        "planetExact=%d mantleExact=%d ledgerExact=%d\n",
+                        microStepCount,
+                        static_cast<unsigned>(injectedFailureOutcome),
+                        surfaceWorld.requiresGpuPlanetReset ? 1 : 0,
+                        surfaceWorld.requiresGpuSurfaceReset ? 1 : 0,
+                        surfaceWorld.elapsedSimulationSeconds,
+                        static_cast<unsigned long long>(surfaceWorld.completedSimulationSteps),
+                        changedSurfaceCells,
+                        engine::gpu::gpuSurfaceTotalCellCount,
+                        observedControlBedrockMeters,
+                        controlBedrockElevationMeters,
+                        areVectorsBitIdentical(afterFailurePlanetCells, preResetPlanetCells) ? 1 : 0,
+                        areVectorsBitIdentical(afterFailureMantleLayers, preResetMantleLayers) ? 1 : 0,
+                        (std::memcmp(
+                             afterFailureLedger.data(),
+                             capturedPreResetLedger.data(),
+                             sizeof(capturedPreResetLedger)
+                         ) == 0) ? 1 : 0
+                    );
+                    simulationEngine.shutdown();
+                    return false;
+                }
+            }
+
+            {
+                SDL_GPUCommandBuffer* submitCommandBuffer =
+                    SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
+                if (submitCommandBuffer == nullptr) {
+                    simulationEngine.shutdown();
+                    return false;
+                }
+                recordResetPlusLiveMicroStepsOnCommandBuffer(submitCommandBuffer);
+                SDL_GPUFence* submittedFence = SDL_SubmitGPUCommandBufferAndAcquireFence(submitCommandBuffer);
+                simulationEngine.trackSubmittedFence(submittedFence, false, &surfaceWorld);
+                if (submittedFence == nullptr) {
+                    simulationEngine.shutdown();
+                    return false;
+                }
+                simulationEngine.pollCompletedReadbacks(surfaceWorld, true);
+                SDL_WaitForGPUIdle(graphicsDevice.deviceHandle());
+            }
+
+            const double expectedElapsedSeconds =
+                static_cast<double>(microStepCount) * canonicalMicroStepSeconds;
+            const bool finalized =
+                !surfaceWorld.requiresGpuPlanetReset &&
+                !surfaceWorld.requiresGpuSurfaceReset &&
+                (std::abs(surfaceWorld.elapsedSimulationSeconds - expectedElapsedSeconds) <= 1.0e-9) &&
+                (surfaceWorld.completedSimulationSteps == static_cast<std::uint64_t>(microStepCount)) &&
+                simulationEngine.syncCurrentPlanetStateBlocking(surfaceWorld) &&
+                simulationEngine.downloadActivePlanetAndMantleStates(outputPlanetCells, outputMantleLayers) &&
+                simulationEngine.downloadActiveSurfaceStates(outputSurfaceCells) &&
+                simulationEngine.downloadSurfaceBoundaryLedger(outputLedger) &&
+                (outputSurfaceCells.size() == engine::gpu::gpuSurfaceTotalCellCount) &&
+                (outputSurfaceCells[centralDomainZeroCellIndex].bedrockElevationMeters != controlBedrockElevationMeters);
+            outputElapsedSeconds = surfaceWorld.elapsedSimulationSeconds;
+            outputCompletedSteps = surfaceWorld.completedSimulationSteps;
+            simulationEngine.shutdown();
+            return finalized;
+        };
+
+        for (const std::uint32_t microStepCount : {1U, 3U}) {
+            std::vector<engine::gpu::GpuPlanetCellState> cleanLivePlanetCells;
+            std::vector<engine::gpu::GpuPlanetMantleLayerState> cleanLiveMantleLayers;
+            std::vector<engine::gpu::GpuSurfaceCellState> cleanLiveSurfaceCells;
+            std::array<render::simulation::SurfaceDomainLedgerEntry, engine::gpu::gpuSurfaceDomainCount>
+                cleanLiveLedger{};
+            double cleanLiveElapsedSeconds = 0.0;
+            std::uint64_t cleanLiveCompletedSteps = 0ULL;
+            if (!runDesktopSurfaceResetPlusLiveMicroSteps(
+                    microStepCount,
+                    ResetSubmissionOutcome::NormalSubmit,
+                    cleanLivePlanetCells,
+                    cleanLiveMantleLayers,
+                    cleanLiveSurfaceCells,
+                    cleanLiveLedger,
+                    cleanLiveElapsedSeconds,
+                    cleanLiveCompletedSteps
+                )) {
+                std::fprintf(
+                    stderr,
+                    "[test-gpu] FAILED (#134 public GpuSimulationEngine desktop Reset+%ux1/60s baseline)\n",
+                    microStepCount
+                );
+                return false;
+            }
+
+            for (const ResetSubmissionOutcome failureOutcome : {
+                     ResetSubmissionOutcome::CancelBeforeSubmit,
+                     ResetSubmissionOutcome::ExecuteGpuThenReportNullFence,
+                 }) {
+                std::vector<engine::gpu::GpuPlanetCellState> retriedLivePlanetCells;
+                std::vector<engine::gpu::GpuPlanetMantleLayerState> retriedLiveMantleLayers;
+                std::vector<engine::gpu::GpuSurfaceCellState> retriedLiveSurfaceCells;
+                std::array<render::simulation::SurfaceDomainLedgerEntry, engine::gpu::gpuSurfaceDomainCount>
+                    retriedLiveLedger{};
+                double retriedLiveElapsedSeconds = 0.0;
+                std::uint64_t retriedLiveCompletedSteps = 0ULL;
+                const bool retryConverged =
+                    runDesktopSurfaceResetPlusLiveMicroSteps(
+                        microStepCount,
+                        failureOutcome,
+                        retriedLivePlanetCells,
+                        retriedLiveMantleLayers,
+                        retriedLiveSurfaceCells,
+                        retriedLiveLedger,
+                        retriedLiveElapsedSeconds,
+                        retriedLiveCompletedSteps
+                    ) &&
+                    (std::abs(retriedLiveElapsedSeconds - cleanLiveElapsedSeconds) <= 1.0e-9) &&
+                    (retriedLiveCompletedSteps == cleanLiveCompletedSteps) &&
+                    areVectorsBitIdentical(retriedLivePlanetCells, cleanLivePlanetCells) &&
+                    areVectorsBitIdentical(retriedLiveMantleLayers, cleanLiveMantleLayers) &&
+                    areVectorsBitIdentical(retriedLiveSurfaceCells, cleanLiveSurfaceCells) &&
+                    (std::memcmp(
+                         retriedLiveLedger.data(),
+                         cleanLiveLedger.data(),
+                         sizeof(cleanLiveLedger)
+                     ) == 0);
+                if (!retryConverged) {
+                    std::fprintf(
+                        stderr,
+                        "[test-gpu] FAILED (#134 public GpuSimulationEngine desktop Reset+%ux1/60s retry mode=%u)\n",
+                        microStepCount,
+                        static_cast<unsigned>(failureOutcome)
+                    );
+                    return false;
+                }
+            }
+
+            // Full 5-GPU-buffer verification (planet, mantle, anchor interior column, surface, ledger)
+            // for Reset + N x 1/60 s live microsteps in one command buffer against evolved pre-reset state (#134).
+            auto runFiveBufferResetPlusLiveMicroSteps = [&](
+                ResetSubmissionOutcome injectedFailureOutcome,
+                CompleteGpuResetStateSnapshot& outputFinalSnapshot
+            ) -> bool {
+                engine::world::SimulationWorldState fiveBufferWorld{};
+                render::simulation::GpuSimulationResources fiveBufferResources{};
+                render::simulation::SurfaceRegionPersistenceState fiveBufferPersistence{};
+                if (!initializeEvolvedFixture(fiveBufferWorld, fiveBufferResources, fiveBufferPersistence)) {
+                    return false;
+                }
+                std::vector<engine::gpu::GpuSurfaceCellState> markedSurfaceCells;
+                if (!render::simulation::downloadActiveSurfaceStates(fiveBufferResources, markedSurfaceCells) ||
+                    markedSurfaceCells.size() != engine::gpu::gpuSurfaceTotalCellCount) {
+                    render::simulation::releaseGpuSimulationResources(fiveBufferResources);
+                    return false;
+                }
+                markedSurfaceCells[centralDomainZeroCellIndex].bedrockElevationMeters = controlBedrockElevationMeters;
+                if (!render::simulation::uploadActiveSurfaceStatesBlocking(fiveBufferResources, markedSurfaceCells)) {
+                    render::simulation::releaseGpuSimulationResources(fiveBufferResources);
+                    return false;
+                }
+
+                CompleteGpuResetStateSnapshot preResetFiveBufferSnapshot{};
+                if (!downloadCompleteGpuResetStateSnapshot(fiveBufferResources, preResetFiveBufferSnapshot)) {
+                    render::simulation::releaseGpuSimulationResources(fiveBufferResources);
+                    return false;
+                }
+                const std::uint32_t preResetPlanetSlot = fiveBufferResources.activePlanetBufferIndex;
+                const std::uint32_t preResetSurfaceSlot = fiveBufferResources.activeSurfaceBufferIndex;
+                const std::uint32_t preResetLedgerSlot = fiveBufferResources.activeDomainBoundaryLedgerBufferIndex;
+                const std::uint32_t preResetAnchorSlot = fiveBufferResources.activeSurfaceAnchorInteriorBufferIndex;
+
+                engine::world::resetSimulationWorld(fiveBufferWorld);
+
+                auto executeResetPlusLiveMicroStepsCommandBuffer = [&](ResetSubmissionOutcome outcome) -> bool {
+                    SDL_GPUCommandBuffer* commandBuffer =
+                        SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
+                    if (commandBuffer == nullptr) {
+                        return false;
+                    }
+                    for (std::uint32_t microStepIndex = 0U; microStepIndex < microStepCount; ++microStepIndex) {
+                        engine::world::advanceWorldSimulationClock(fiveBufferWorld, canonicalMicroStepSeconds);
+                        fiveBufferWorld.completedSimulationSteps += 1ULL;
+                        render::simulation::dispatchFrameSimulation(
+                            commandBuffer,
+                            fiveBufferResources,
+                            fiveBufferPersistence,
+                            fiveBufferWorld,
+                            canonicalMicroStepSeconds,
+                            probeRayOriginMeters,
+                            probeRayDirectionUnit,
+                            false
+                        );
+                    }
+                    if (outcome == ResetSubmissionOutcome::CancelBeforeSubmit) {
+                        SDL_CancelGPUCommandBuffer(commandBuffer);
+                        render::simulation::trackSubmittedFence(
+                            fiveBufferResources, fiveBufferPersistence, nullptr, false, &fiveBufferWorld
+                        );
+                        SDL_WaitForGPUIdle(graphicsDevice.deviceHandle());
+                        return true;
+                    }
+                    if (outcome == ResetSubmissionOutcome::ExecuteGpuThenReportNullFence) {
+                        SDL_GPUFence* executedFence = SDL_SubmitGPUCommandBufferAndAcquireFence(commandBuffer);
+                        if (executedFence == nullptr) {
+                            return false;
+                        }
+                        SDL_WaitForGPUFences(graphicsDevice.deviceHandle(), true, &executedFence, 1U);
+                        SDL_ReleaseGPUFence(graphicsDevice.deviceHandle(), executedFence);
+                        render::simulation::trackSubmittedFence(
+                            fiveBufferResources, fiveBufferPersistence, nullptr, false, &fiveBufferWorld
+                        );
+                        SDL_WaitForGPUIdle(graphicsDevice.deviceHandle());
+                        return true;
+                    }
+                    SDL_GPUFence* submittedFence = SDL_SubmitGPUCommandBufferAndAcquireFence(commandBuffer);
+                    render::simulation::trackSubmittedFence(
+                        fiveBufferResources, fiveBufferPersistence, submittedFence, false, &fiveBufferWorld
+                    );
+                    if (submittedFence == nullptr) {
+                        return false;
+                    }
+                    render::simulation::harvestCompletedProbeSlots(fiveBufferResources, fiveBufferWorld, true);
+                    SDL_WaitForGPUIdle(graphicsDevice.deviceHandle());
+                    return true;
+                };
+
+                if (injectedFailureOutcome != ResetSubmissionOutcome::NormalSubmit) {
+                    CompleteGpuResetStateSnapshot afterRollbackSnapshot{};
+                    const bool rollbackSucceeded =
+                        executeResetPlusLiveMicroStepsCommandBuffer(injectedFailureOutcome) &&
+                        downloadCompleteGpuResetStateSnapshot(fiveBufferResources, afterRollbackSnapshot);
+                    const bool allFiveBuffersPreserved =
+                        rollbackSucceeded &&
+                        fiveBufferWorld.requiresGpuPlanetReset &&
+                        fiveBufferWorld.requiresGpuSurfaceReset &&
+                        (fiveBufferWorld.elapsedSimulationSeconds == 0.0) &&
+                        (fiveBufferWorld.completedSimulationSteps == 0ULL) &&
+                        (fiveBufferResources.activePlanetBufferIndex == preResetPlanetSlot) &&
+                        (fiveBufferResources.activeSurfaceBufferIndex == preResetSurfaceSlot) &&
+                        (fiveBufferResources.activeDomainBoundaryLedgerBufferIndex == preResetLedgerSlot) &&
+                        (fiveBufferResources.activeSurfaceAnchorInteriorBufferIndex == preResetAnchorSlot) &&
+                        (afterRollbackSnapshot.surfaceCellStates[centralDomainZeroCellIndex].bedrockElevationMeters ==
+                         controlBedrockElevationMeters) &&
+                        areSnapshotsBitIdentical(afterRollbackSnapshot, preResetFiveBufferSnapshot);
+                    if (!allFiveBuffersPreserved) {
+                        std::fprintf(
+                            stderr,
+                            "[test-gpu] FAILED (#134 5-buffer Reset+%ux1/60s rollback mode=%u): "
+                            "flags=(%d,%d) planetExact=%d mantleExact=%d anchorExact=%d surfaceExact=%d ledgerExact=%d\n",
+                            microStepCount,
+                            static_cast<unsigned>(injectedFailureOutcome),
+                            fiveBufferWorld.requiresGpuPlanetReset ? 1 : 0,
+                            fiveBufferWorld.requiresGpuSurfaceReset ? 1 : 0,
+                            areVectorsBitIdentical(
+                                afterRollbackSnapshot.planetCellStates, preResetFiveBufferSnapshot.planetCellStates
+                            ) ? 1 : 0,
+                            areVectorsBitIdentical(
+                                afterRollbackSnapshot.planetMantleLayerStates,
+                                preResetFiveBufferSnapshot.planetMantleLayerStates
+                            ) ? 1 : 0,
+                            (std::memcmp(
+                                 &afterRollbackSnapshot.anchorInteriorColumn,
+                                 &preResetFiveBufferSnapshot.anchorInteriorColumn,
+                                 sizeof(preResetFiveBufferSnapshot.anchorInteriorColumn)
+                             ) == 0) ? 1 : 0,
+                            areVectorsBitIdentical(
+                                afterRollbackSnapshot.surfaceCellStates, preResetFiveBufferSnapshot.surfaceCellStates
+                            ) ? 1 : 0,
+                            (std::memcmp(
+                                 afterRollbackSnapshot.surfaceBoundaryLedger.data(),
+                                 preResetFiveBufferSnapshot.surfaceBoundaryLedger.data(),
+                                 sizeof(preResetFiveBufferSnapshot.surfaceBoundaryLedger)
+                             ) == 0) ? 1 : 0
+                        );
+                        render::simulation::releaseGpuSimulationResources(fiveBufferResources);
+                        return false;
+                    }
+                }
+
+                const double expectedElapsedSeconds =
+                    static_cast<double>(microStepCount) * canonicalMicroStepSeconds;
+                const bool retryCompleted =
+                    executeResetPlusLiveMicroStepsCommandBuffer(ResetSubmissionOutcome::NormalSubmit) &&
+                    downloadCompleteGpuResetStateSnapshot(fiveBufferResources, outputFinalSnapshot) &&
+                    !fiveBufferWorld.requiresGpuPlanetReset &&
+                    !fiveBufferWorld.requiresGpuSurfaceReset &&
+                    (std::abs(fiveBufferWorld.elapsedSimulationSeconds - expectedElapsedSeconds) <= 1.0e-9) &&
+                    (fiveBufferWorld.completedSimulationSteps == static_cast<std::uint64_t>(microStepCount));
+                render::simulation::releaseGpuSimulationResources(fiveBufferResources);
+                return retryCompleted;
+            };
+
+            CompleteGpuResetStateSnapshot cleanFiveBufferLiveSnapshot{};
+            if (!runFiveBufferResetPlusLiveMicroSteps(
+                    ResetSubmissionOutcome::NormalSubmit, cleanFiveBufferLiveSnapshot
+                )) {
+                std::fprintf(
+                    stderr,
+                    "[test-gpu] FAILED (#134 5-buffer Reset+%ux1/60s clean baseline)\n",
+                    microStepCount
+                );
+                return false;
+            }
+            for (const ResetSubmissionOutcome failureOutcome : {
+                     ResetSubmissionOutcome::CancelBeforeSubmit,
+                     ResetSubmissionOutcome::ExecuteGpuThenReportNullFence,
+                 }) {
+                CompleteGpuResetStateSnapshot retriedFiveBufferLiveSnapshot{};
+                const bool fiveBufferRetryConverged =
+                    runFiveBufferResetPlusLiveMicroSteps(failureOutcome, retriedFiveBufferLiveSnapshot) &&
+                    areSnapshotsBitIdentical(retriedFiveBufferLiveSnapshot, cleanFiveBufferLiveSnapshot);
+                if (!fiveBufferRetryConverged) {
+                    std::fprintf(
+                        stderr,
+                        "[test-gpu] FAILED (#134 5-buffer Reset+%ux1/60s retry mode=%u)\n",
+                        microStepCount,
+                        static_cast<unsigned>(failureOutcome)
+                    );
+                    return false;
+                }
+            }
+        }
+    }
+
     std::printf(
-        "[test-gpu] #134 atomic GPU reset upload & submission rollback (planet/mantle/anchor/ledger/patch/cancel/executed-null-fence x reset & reset+1d + orbital warp): PASS\n"
+        "[test-gpu] #134 atomic GPU reset upload & submission rollback (planet/mantle/anchor/ledger/patch/cancel/executed-null-fence x reset, reset+1d, orbital warp, & reset+1x/3x live microsteps): PASS\n"
     );
     return true;
 }

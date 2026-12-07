@@ -1,4 +1,4 @@
-// Cohesive GPU surface compute pass dispatchers: domain initialization, substepped physics, two-way coupling, reflux, atomic scratch-ledger shift, origin foot sync, and probe (1243 lines).
+// Cohesive GPU surface compute pass dispatchers: domain initialization, substepped physics, two-way coupling, reflux, atomic scratch-ledger shift, origin foot sync, and probe (1245 lines).
 #include "simulation/fn/SurfaceComputeDispatch.hpp"
 
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
@@ -588,7 +588,7 @@ void dispatchSurfacePhysicsSubsteps(
                                      std::uint32_t groupCountX,
                                      std::uint32_t groupCountY,
                                      std::uint32_t dispatchDomainCount) noexcept {
-        const std::uint32_t nextSurfaceIndex = 1U - resources.activeSurfaceBufferIndex;
+        const std::uint32_t nextSurfaceIndex = selectWritableSurfaceBufferIndex(resources);
         SDL_GPUStorageBufferReadWriteBinding outputBinding{resources.surfaceCellStateBuffers[nextSurfaceIndex], false};
         SDL_GPUComputePass* stepPass = SDL_BeginGPUComputePass(commandBuffer, nullptr, 0U, &outputBinding, 1U);
         SDL_BindGPUComputePipeline(stepPass, pipeline);
@@ -654,15 +654,18 @@ bool prepareSurfaceShiftOnScratchBuffers(
     const std::uint32_t patchByteCount =
         clampedPatchTriangleCount * static_cast<std::uint32_t>(sizeof(engine::gpu::GpuSurfacePlanetDelaunayTriangle));
 
+    const std::uint32_t nextSurfaceIndex = selectWritableSurfaceBufferIndex(resources);
+    const std::uint32_t nextBoundaryLedgerBufferIndex = selectWritableDomainBoundaryLedgerBufferIndex(resources);
+    const std::uint32_t nextAnchorInteriorBufferIndex = selectWritableSurfaceAnchorInteriorBufferIndex(resources);
     if (commandBuffer == nullptr || resources.gpuDevice == nullptr ||
         resources.surfaceFluidShiftPipeline == nullptr ||
-        resources.surfaceCellStateBuffers[0] == nullptr ||
-        resources.surfaceCellStateBuffers[1] == nullptr ||
+        resources.surfaceCellStateBuffers[resources.activeSurfaceBufferIndex] == nullptr ||
+        resources.surfaceCellStateBuffers[nextSurfaceIndex] == nullptr ||
         resources.groupFluxScratchBuffer == nullptr ||
         resources.materialTableBuffer == nullptr ||
         resources.surfacePlanetPatchBuffer == nullptr ||
-        resources.domainBoundaryLedgerBuffers[0] == nullptr ||
-        resources.domainBoundaryLedgerBuffers[1] == nullptr ||
+        activeDomainBoundaryLedgerBuffer(resources) == nullptr ||
+        resources.domainBoundaryLedgerBuffers[nextBoundaryLedgerBufferIndex] == nullptr ||
         resources.domainBoundaryLedgerScratchBuffer == nullptr ||
         resources.surfaceLedgerAccumulatePipeline == nullptr) {
         return false;
@@ -672,8 +675,8 @@ bool prepareSurfaceShiftOnScratchBuffers(
         return false;
     }
     if (targetAnchorInteriorColumn != nullptr &&
-        (resources.surfaceAnchorInteriorBuffers[0] == nullptr ||
-         resources.surfaceAnchorInteriorBuffers[1] == nullptr ||
+        (activeSurfaceAnchorInteriorBuffer(resources) == nullptr ||
+         resources.surfaceAnchorInteriorBuffers[nextAnchorInteriorBufferIndex] == nullptr ||
          resources.surfaceAnchorInteriorUploadBuffer == nullptr)) {
         return false;
     }
@@ -849,7 +852,6 @@ bool prepareSurfaceShiftOnScratchBuffers(
         0.0f,
         0.0f,
     };
-    const std::uint32_t nextSurfaceIndex = 1U - resources.activeSurfaceBufferIndex;
     SDL_GPUStorageBufferReadWriteBinding outputBindings[2] = {
         SDL_GPUStorageBufferReadWriteBinding{resources.surfaceCellStateBuffers[nextSurfaceIndex], false},
         SDL_GPUStorageBufferReadWriteBinding{resources.groupFluxScratchBuffer, false},
@@ -905,9 +907,9 @@ bool commitPreparedSurfaceShift(
         return false;
     }
     const std::uint32_t nextBoundaryLedgerBufferIndex =
-        1U - resources.activeDomainBoundaryLedgerBufferIndex;
+        selectWritableDomainBoundaryLedgerBufferIndex(resources);
     const std::uint32_t nextAnchorInteriorBufferIndex =
-        1U - resources.activeSurfaceAnchorInteriorBufferIndex;
+        selectWritableSurfaceAnchorInteriorBufferIndex(resources);
     if (preparedTransaction.hasSurfaceDomainShift &&
         (resources.domainBoundaryLedgerBuffers[nextBoundaryLedgerBufferIndex] == nullptr ||
          resources.domainBoundaryLedgerScratchBuffer == nullptr)) {

@@ -1,3 +1,4 @@
+// Cohesive POD container for GPU simulation compute pipelines, 3-slot rollback-protected storage buffers, transfer staging buffers, probe ring, and async readback state (249 lines).
 #pragma once
 
 #include "gpu/constant/GpuSurfaceDomainConstants.hpp"
@@ -54,6 +55,9 @@ struct GpuSimulationResources {
     SDL_GPUComputePipeline* surfaceProbePipeline = nullptr;
 
     static constexpr std::uint32_t kPlanetBufferSlotCount = 3U;
+    static constexpr std::uint32_t kSurfaceBufferSlotCount = 3U;
+    static constexpr std::uint32_t kDomainBoundaryLedgerBufferSlotCount = 3U;
+    static constexpr std::uint32_t kSurfaceAnchorInteriorBufferSlotCount = 3U;
 
     SDL_GPUBuffer* materialTableBuffer = nullptr;
     SDL_GPUBuffer* planetEdgeBuffer = nullptr;
@@ -66,14 +70,18 @@ struct GpuSimulationResources {
     SDL_GPUBuffer* planetMantleDiffusionFirstTermBuffer = nullptr;
     std::array<SDL_GPUBuffer*, 3> planetMantleDiffusionTermBuffers{nullptr, nullptr, nullptr};
     SDL_GPUBuffer* planetMantleDiffusionAccumulationBuffer = nullptr;
-    std::array<SDL_GPUBuffer*, 2> surfaceCellStateBuffers{nullptr, nullptr};
+    std::array<SDL_GPUBuffer*, kSurfaceBufferSlotCount> surfaceCellStateBuffers{nullptr, nullptr, nullptr};
     SDL_GPUBuffer* groupFluxScratchBuffer = nullptr;
-    std::array<SDL_GPUBuffer*, 2> domainBoundaryLedgerBuffers{nullptr, nullptr};
+    std::array<SDL_GPUBuffer*, kDomainBoundaryLedgerBufferSlotCount> domainBoundaryLedgerBuffers{
+        nullptr, nullptr, nullptr
+    };
     SDL_GPUBuffer* domainBoundaryLedgerScratchBuffer = nullptr;
     SDL_GPUBuffer* probeOutputBuffer = nullptr;
     SDL_GPUBuffer* surfacePlanetPatchBuffer = nullptr;
     SDL_GPUBuffer* probeHorizonSeamPatchBuffer = nullptr;
-    std::array<SDL_GPUBuffer*, 2> surfaceAnchorInteriorBuffers{nullptr, nullptr};
+    std::array<SDL_GPUBuffer*, kSurfaceAnchorInteriorBufferSlotCount> surfaceAnchorInteriorBuffers{
+        nullptr, nullptr, nullptr
+    };
 
     static constexpr std::size_t kProbeRingSlotCount = 4U;
     static constexpr std::size_t kMaximumInFlightRetiredSubmissionFences = 16U;
@@ -132,8 +140,14 @@ struct GpuSimulationResources {
     // never overwrites committed pre-frame GPU planet or mantle buffers (#134).
     std::uint32_t protectedPreRecordPlanetBufferIndex = kPlanetBufferSlotCount;
     std::uint32_t activeSurfaceBufferIndex = 0U;
+    // Protects committed pre-command-buffer surface, boundary-ledger, and anchor-interior slots across
+    // multi-pass command buffers (such as Reset + live microsteps or Reset + shift) so even an executed
+    // command buffer whose submission returns a null fence never overwrites committed pre-frame GPU state (#134).
+    std::uint32_t protectedPreRecordSurfaceBufferIndex = kSurfaceBufferSlotCount;
     std::uint32_t activeDomainBoundaryLedgerBufferIndex = 0U;
+    std::uint32_t protectedPreRecordDomainBoundaryLedgerBufferIndex = kDomainBoundaryLedgerBufferSlotCount;
     std::uint32_t activeSurfaceAnchorInteriorBufferIndex = 0U;
+    std::uint32_t protectedPreRecordSurfaceAnchorInteriorBufferIndex = kSurfaceAnchorInteriorBufferSlotCount;
     SDL_GPUCommandBuffer* activeRecordingCommandBuffer = nullptr; // Command buffer holding unsubmitted planet writes (#87)
     derivean::simulation::time::SimulationClock preRecordPlanetClock{};
     double preRecordPlanetElapsedSeconds = 0.0;                   // Submitted planet epoch before activeRecordingCommandBuffer
@@ -168,6 +182,44 @@ inline std::uint32_t selectWritablePlanetBufferIndex(const GpuSimulationResource
         }
     }
     return (resources.activePlanetBufferIndex + 1U) % GpuSimulationResources::kPlanetBufferSlotCount;
+}
+
+inline std::uint32_t selectWritableSurfaceBufferIndex(const GpuSimulationResources& resources) noexcept {
+    for (std::uint32_t candidateIndex = 0U;
+         candidateIndex < GpuSimulationResources::kSurfaceBufferSlotCount;
+         ++candidateIndex) {
+        if (candidateIndex != resources.activeSurfaceBufferIndex &&
+            candidateIndex != resources.protectedPreRecordSurfaceBufferIndex) {
+            return candidateIndex;
+        }
+    }
+    return (resources.activeSurfaceBufferIndex + 1U) % GpuSimulationResources::kSurfaceBufferSlotCount;
+}
+
+inline std::uint32_t selectWritableDomainBoundaryLedgerBufferIndex(const GpuSimulationResources& resources) noexcept {
+    for (std::uint32_t candidateIndex = 0U;
+         candidateIndex < GpuSimulationResources::kDomainBoundaryLedgerBufferSlotCount;
+         ++candidateIndex) {
+        if (candidateIndex != resources.activeDomainBoundaryLedgerBufferIndex &&
+            candidateIndex != resources.protectedPreRecordDomainBoundaryLedgerBufferIndex) {
+            return candidateIndex;
+        }
+    }
+    return (resources.activeDomainBoundaryLedgerBufferIndex + 1U) %
+           GpuSimulationResources::kDomainBoundaryLedgerBufferSlotCount;
+}
+
+inline std::uint32_t selectWritableSurfaceAnchorInteriorBufferIndex(const GpuSimulationResources& resources) noexcept {
+    for (std::uint32_t candidateIndex = 0U;
+         candidateIndex < GpuSimulationResources::kSurfaceAnchorInteriorBufferSlotCount;
+         ++candidateIndex) {
+        if (candidateIndex != resources.activeSurfaceAnchorInteriorBufferIndex &&
+            candidateIndex != resources.protectedPreRecordSurfaceAnchorInteriorBufferIndex) {
+            return candidateIndex;
+        }
+    }
+    return (resources.activeSurfaceAnchorInteriorBufferIndex + 1U) %
+           GpuSimulationResources::kSurfaceAnchorInteriorBufferSlotCount;
 }
 
 inline bool isFenceReferencedByProbeRing(const GpuSimulationResources& resources, SDL_GPUFence* fence) noexcept {

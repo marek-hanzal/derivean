@@ -1,4 +1,4 @@
-// Cohesive GPU simulation compute pipeline acquisition and initial storage/uniform buffer factory (381 lines).
+// Cohesive GPU simulation compute pipeline acquisition and initial storage/uniform buffer factory (399 lines).
 #include "simulation/fn/GpuResourceFactory.hpp"
 
 #include "gpu/constant/GpuSurfaceDomainConstants.hpp"
@@ -217,16 +217,20 @@ bool initializeGpuSimulationResources(
     }
     resources.planetMantleDiffusionAccumulationBuffer =
         graphicsDevice.createInitializedStorageBuffer(computeStorageUsage, nullptr, mantleDiffusionStateBytes);
-    resources.surfaceCellStateBuffers[0] = graphicsDevice.createInitializedStorageBuffer(storageUsage, nullptr, surfaceStateBytes);
-    resources.surfaceCellStateBuffers[1] = graphicsDevice.createInitializedStorageBuffer(storageUsage, nullptr, surfaceStateBytes);
+    for (std::uint32_t slotIndex = 0U; slotIndex < GpuSimulationResources::kSurfaceBufferSlotCount; ++slotIndex) {
+        resources.surfaceCellStateBuffers[slotIndex] =
+            graphicsDevice.createInitializedStorageBuffer(storageUsage, nullptr, surfaceStateBytes);
+    }
     resources.groupFluxScratchBuffer = graphicsDevice.createInitializedStorageBuffer(computeStorageUsage, nullptr, scratchBytes);
     const std::uint32_t surfacePlanetPatchBytes =
         engine::gpu::kMaxSurfacePlanetPatchTriangles *
         static_cast<std::uint32_t>(sizeof(engine::gpu::GpuSurfacePlanetDelaunayTriangle));
-    resources.domainBoundaryLedgerBuffers[0] =
-        graphicsDevice.createInitializedStorageBuffer(computeStorageUsage, zeroLedger.data(), ledgerBytes);
-    resources.domainBoundaryLedgerBuffers[1] =
-        graphicsDevice.createInitializedStorageBuffer(computeStorageUsage, zeroLedger.data(), ledgerBytes);
+    for (std::uint32_t slotIndex = 0U;
+         slotIndex < GpuSimulationResources::kDomainBoundaryLedgerBufferSlotCount;
+         ++slotIndex) {
+        resources.domainBoundaryLedgerBuffers[slotIndex] =
+            graphicsDevice.createInitializedStorageBuffer(computeStorageUsage, zeroLedger.data(), ledgerBytes);
+    }
     resources.domainBoundaryLedgerScratchBuffer =
         graphicsDevice.createInitializedStorageBuffer(computeStorageUsage, zeroLedger.data(), ledgerBytes);
     resources.probeOutputBuffer = graphicsDevice.createInitializedStorageBuffer(
@@ -242,21 +246,25 @@ bool initializeGpuSimulationResources(
     const SurfaceAnchorInteriorColumn initialInteriorColumn =
         sampleAuthoritativeHostInteriorColumn(worldState, worldState.surfaceAnchor);
     const std::uint32_t anchorInteriorBytes = static_cast<std::uint32_t>(sizeof(SurfaceAnchorInteriorColumn));
-    resources.surfaceAnchorInteriorBuffers[0] = graphicsDevice.createInitializedStorageBuffer(
-        computeStorageUsage,
-        &initialInteriorColumn,
-        anchorInteriorBytes
-    );
-    resources.surfaceAnchorInteriorBuffers[1] = graphicsDevice.createInitializedStorageBuffer(
-        computeStorageUsage,
-        &initialInteriorColumn,
-        anchorInteriorBytes
-    );
+    for (std::uint32_t slotIndex = 0U;
+         slotIndex < GpuSimulationResources::kSurfaceAnchorInteriorBufferSlotCount;
+         ++slotIndex) {
+        resources.surfaceAnchorInteriorBuffers[slotIndex] = graphicsDevice.createInitializedStorageBuffer(
+            computeStorageUsage,
+            &initialInteriorColumn,
+            anchorInteriorBytes
+        );
+    }
     resources.activePlanetBufferIndex = 0U;
     resources.protectedPreRecordPlanetBufferIndex = GpuSimulationResources::kPlanetBufferSlotCount;
     resources.activeSurfaceBufferIndex = 0U;
+    resources.protectedPreRecordSurfaceBufferIndex = GpuSimulationResources::kSurfaceBufferSlotCount;
     resources.activeDomainBoundaryLedgerBufferIndex = 0U;
+    resources.protectedPreRecordDomainBoundaryLedgerBufferIndex =
+        GpuSimulationResources::kDomainBoundaryLedgerBufferSlotCount;
     resources.activeSurfaceAnchorInteriorBufferIndex = 0U;
+    resources.protectedPreRecordSurfaceAnchorInteriorBufferIndex =
+        GpuSimulationResources::kSurfaceAnchorInteriorBufferSlotCount;
 
     SDL_GPUTransferBufferCreateInfo planetUploadInfo{SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD, planetStateBytes, 0U};
     SDL_GPUTransferBufferCreateInfo mantleLayerUploadInfo{SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD, mantleLayerBytes, 0U};
@@ -307,6 +315,18 @@ bool initializeGpuSimulationResources(
             (resources.planetCellStateBuffers[slotIndex] != nullptr) &&
             (resources.planetMantleLayerBuffers[slotIndex] != nullptr);
     }
+    bool allSurfaceStateBuffersCreated = true;
+    for (SDL_GPUBuffer* surfaceCellBuffer : resources.surfaceCellStateBuffers) {
+        allSurfaceStateBuffersCreated = allSurfaceStateBuffersCreated && (surfaceCellBuffer != nullptr);
+    }
+    bool allDomainBoundaryLedgerBuffersCreated = true;
+    for (SDL_GPUBuffer* ledgerBuffer : resources.domainBoundaryLedgerBuffers) {
+        allDomainBoundaryLedgerBuffersCreated = allDomainBoundaryLedgerBuffersCreated && (ledgerBuffer != nullptr);
+    }
+    bool allAnchorInteriorBuffersCreated = true;
+    for (SDL_GPUBuffer* anchorInteriorBuffer : resources.surfaceAnchorInteriorBuffers) {
+        allAnchorInteriorBuffersCreated = allAnchorInteriorBuffersCreated && (anchorInteriorBuffer != nullptr);
+    }
     if (resources.materialTableBuffer == nullptr || resources.planetEdgeBuffer == nullptr ||
         resources.planetTopologyBuffer == nullptr || resources.planetGlobeVertexBuffer == nullptr ||
         resources.planetEdgeFluxBuffer == nullptr || !allPlanetStateBuffersCreated ||
@@ -316,15 +336,13 @@ bool initializeGpuSimulationResources(
         resources.planetMantleDiffusionTermBuffers[1] == nullptr ||
         resources.planetMantleDiffusionTermBuffers[2] == nullptr ||
         resources.planetMantleDiffusionAccumulationBuffer == nullptr ||
-        resources.surfaceCellStateBuffers[0] == nullptr || resources.surfaceCellStateBuffers[1] == nullptr ||
+        !allSurfaceStateBuffersCreated ||
         resources.groupFluxScratchBuffer == nullptr ||
-        resources.domainBoundaryLedgerBuffers[0] == nullptr ||
-        resources.domainBoundaryLedgerBuffers[1] == nullptr ||
+        !allDomainBoundaryLedgerBuffersCreated ||
         resources.domainBoundaryLedgerScratchBuffer == nullptr ||
         resources.probeOutputBuffer == nullptr ||
         resources.surfacePlanetPatchBuffer == nullptr || resources.probeHorizonSeamPatchBuffer == nullptr ||
-        resources.surfaceAnchorInteriorBuffers[0] == nullptr ||
-        resources.surfaceAnchorInteriorBuffers[1] == nullptr ||
+        !allAnchorInteriorBuffersCreated ||
         resources.planetUploadStagingBuffer == nullptr ||
         resources.planetMantleLayerUploadStagingBuffer == nullptr || resources.surfaceUploadStagingBuffer == nullptr ||
         resources.ledgerUploadStagingBuffer == nullptr || resources.surfacePlanetPatchUploadBuffer == nullptr ||

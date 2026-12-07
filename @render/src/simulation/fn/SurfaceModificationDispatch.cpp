@@ -1,4 +1,4 @@
-// Cohesive GPU compute pass encoders for sphere-anchored local surface modification and domain-scoped persistent-site compositing (#113, 296 lines).
+// Cohesive GPU compute pass encoders for sphere-anchored local surface modification and domain-scoped persistent-site compositing (#113, 300 lines).
 #include "simulation/fn/SurfaceModificationDispatch.hpp"
 
 #include "gpu/constant/GpuSurfaceDomainConstants.hpp"
@@ -201,7 +201,11 @@ bool dispatchCompositeSinglePersistentSite(
         return false;
     }
 
-    const std::uint32_t inactiveSurfaceIndex = 1U - resources.activeSurfaceBufferIndex;
+    const std::uint32_t inactiveSurfaceIndex = selectWritableSurfaceBufferIndex(resources);
+    if (resources.surfaceCellStateBuffers[resources.activeSurfaceBufferIndex] == nullptr ||
+        resources.surfaceCellStateBuffers[inactiveSurfaceIndex] == nullptr) {
+        return false;
+    }
     if (!uploadSelectedDomainSlicesToBuffer(
             resources.gpuDevice,
             commandBuffer,
