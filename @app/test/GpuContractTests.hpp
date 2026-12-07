@@ -101,6 +101,8 @@ bool verifyReplayAnchorAndPostJumpSync81And87(
     const render::device::GraphicsDevice& graphicsDevice
 );
 
+bool verifyStaleOrbitalSurfaceEpoch220(const render::device::GraphicsDevice& graphicsDevice);
+
 bool verifyIndependentRadiogenicHeating(const render::device::GraphicsDevice& graphicsDevice);
 
 // Verifies Slice 4.1 (#93): GPU 4-isotope radiogenic heating, mantle thermal reservoir, conductive/convective
