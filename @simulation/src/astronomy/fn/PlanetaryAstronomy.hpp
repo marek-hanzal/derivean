@@ -23,7 +23,9 @@ SolarIntervalArcParameters computeSolarIntervalArcParameters(
 ) noexcept;
 
 // Canonical deterministic macro-step quantum for multi-scale deep-time evolution:
-// - >= 1/12 Julian year -> exact 1/12 year (~30.4375 d) seasonal quantum (1y = 12, 10y = 120)
+// - >= 1,000 Julian years (1 ky) -> exact 1,000-year geological quantum (1ky = 1, 100ky = 100, 1My = 1,000;
+//   ensures bit-identical planetary evolution across 1ky/s, 100ky/s, 1My/s, and frame-step budgets)
+// - >= 1/12 Julian year -> exact 1/12 year (~30.4375 d) seasonal quantum (1y = 12, 10y = 120, 100y = 1,200)
 // - > 1 day -> exact 1-day (86,400 s) quantum
 // - > 6 hours -> exact 6-hour (21,600 s) diurnal-resolved quantum (1d = 4)
 // - <= 6 hours -> exact remaining interval as one continuous phase-aware arc.

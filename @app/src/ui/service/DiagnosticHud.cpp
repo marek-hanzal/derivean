@@ -1,3 +1,4 @@
+// Cohesive RAII owner for the embedded RmlUi context, event listeners, and diagnostic HUD rendering (271 lines).
 #include "ui/service/DiagnosticHud.hpp"
 
 #include "ui/fn/ApplyHudTelemetry.hpp"
@@ -14,6 +15,7 @@ namespace {
 
 constexpr double kSecondsPerDay = 86400.0;
 constexpr double kSecondsPerJulianYear = 365.25 * 86400.0;
+bool isInterfaceLibraryActive = false;
 
 } // namespace
 
@@ -23,6 +25,10 @@ void DiagnosticHud::TimeJumpButtonListener::ProcessEvent(Rml::Event& /*event*/) 
 
 void DiagnosticHud::WarpRateButtonListener::ProcessEvent(Rml::Event& /*event*/) {
     pendingRate_ = warpRateSecondsPerRealSecond_;
+}
+
+void DiagnosticHud::OverlayModeButtonListener::ProcessEvent(Rml::Event& /*event*/) {
+    pendingOverlayMode_ = targetOverlayMode_;
 }
 
 DiagnosticHud::~DiagnosticHud() {
@@ -39,6 +45,11 @@ bool DiagnosticHud::initialize(
     viewportHeightPixels_ = viewportHeightPixels;
     displayDensityScale_ = (displayDensityScale > 0.0f) ? displayDensityScale : 1.0f;
 
+    if (isInterfaceLibraryActive) {
+        std::fprintf(stderr, "[interface] DiagnosticHud::initialize rejected while another RmlUi instance is active.\n");
+        return false;
+    }
+
     if (!renderBackend_.initialize(graphicsDevice)) {
         return false;
     }
@@ -49,9 +60,11 @@ bool DiagnosticHud::initialize(
 
     if (!Rml::Initialise()) {
         std::fprintf(stderr, "[interface] Rml::Initialise failed.\n");
+        renderBackend_.shutdown();
         return false;
     }
     interfaceLibraryInitialized_ = true;
+    isInterfaceLibraryActive = true;
 
     Rml::LoadFontFace("fonts/Inter.ttf", true);
     Rml::LoadFontFace("fonts/JetBrainsMono-Medium.ttf", false);
@@ -77,11 +90,26 @@ bool DiagnosticHud::initialize(
     attachWarpRateButton("warp-1mo", kSecondsPerJulianYear / 12.0);
     attachWarpRateButton("warp-1y", kSecondsPerJulianYear);
     attachWarpRateButton("warp-10y", 10.0 * kSecondsPerJulianYear);
+    attachWarpRateButton("warp-100y", 100.0 * kSecondsPerJulianYear);
+    attachWarpRateButton("warp-1ky", 1000.0 * kSecondsPerJulianYear);
+    attachWarpRateButton("warp-100ky", 100000.0 * kSecondsPerJulianYear);
+    attachWarpRateButton("warp-1My", 1000000.0 * kSecondsPerJulianYear);
     attachTimeJumpButton("jump-1d", kSecondsPerDay);
     attachTimeJumpButton("jump-10d", 10.0 * kSecondsPerDay);
     attachTimeJumpButton("jump-100d", 100.0 * kSecondsPerDay);
     attachTimeJumpButton("jump-1y", kSecondsPerJulianYear);
     attachTimeJumpButton("jump-10y", 10.0 * kSecondsPerJulianYear);
+    attachTimeJumpButton("jump-100y", 100.0 * kSecondsPerJulianYear);
+    attachTimeJumpButton("jump-1ky", 1000.0 * kSecondsPerJulianYear);
+    attachTimeJumpButton("jump-100ky", 100000.0 * kSecondsPerJulianYear);
+    attachTimeJumpButton("jump-1My", 1000000.0 * kSecondsPerJulianYear);
+    using engine::camera::OrbitalDiagnosticOverlayMode;
+    attachOverlayModeButton("overlay-natural-surface", OrbitalDiagnosticOverlayMode::NaturalSurface);
+    attachOverlayModeButton("overlay-crust-lithosphere", OrbitalDiagnosticOverlayMode::CrustAndLithosphereThickness);
+    attachOverlayModeButton("overlay-thermal-state", OrbitalDiagnosticOverlayMode::ThermalState);
+    attachOverlayModeButton("overlay-bulk-density", OrbitalDiagnosticOverlayMode::BulkDensity);
+    attachOverlayModeButton("overlay-crust-age", OrbitalDiagnosticOverlayMode::CrustAge);
+    attachOverlayModeButton("overlay-geothermal-flux", OrbitalDiagnosticOverlayMode::GeothermalFlux);
     document_->Show();
     return true;
 }
@@ -110,10 +138,34 @@ void DiagnosticHud::attachWarpRateButton(const char* elementIdentifier, double w
     }
 }
 
+void DiagnosticHud::attachOverlayModeButton(
+    const char* elementIdentifier,
+    engine::camera::OrbitalDiagnosticOverlayMode targetOverlayMode
+) {
+    if (document_ == nullptr) {
+        return;
+    }
+    if (Rml::Element* buttonElement = document_->GetElementById(elementIdentifier)) {
+        auto listener = std::make_unique<OverlayModeButtonListener>(
+            pendingOrbitalDiagnosticOverlayMode_, targetOverlayMode
+        );
+        buttonElement->AddEventListener(Rml::EventId::Click, listener.get());
+        overlayModeListeners_.push_back(std::move(listener));
+    }
+}
+
 std::optional<double> DiagnosticHud::consumePendingWarpRateSecondsPerRealSecond() noexcept {
     const std::optional<double> rate = pendingWarpRateSecondsPerRealSecond_;
     pendingWarpRateSecondsPerRealSecond_.reset();
     return rate;
+}
+
+std::optional<engine::camera::OrbitalDiagnosticOverlayMode>
+DiagnosticHud::consumePendingOrbitalDiagnosticOverlayMode() noexcept {
+    const std::optional<engine::camera::OrbitalDiagnosticOverlayMode> overlayMode =
+        pendingOrbitalDiagnosticOverlayMode_;
+    pendingOrbitalDiagnosticOverlayMode_.reset();
+    return overlayMode;
 }
 
 void DiagnosticHud::shutdown() noexcept {
@@ -128,9 +180,11 @@ void DiagnosticHud::shutdown() noexcept {
     if (interfaceLibraryInitialized_) {
         Rml::Shutdown();
         interfaceLibraryInitialized_ = false;
+        isInterfaceLibraryActive = false;
     }
     timeJumpListeners_.clear();
     warpRateListeners_.clear();
+    overlayModeListeners_.clear();
     renderBackend_.shutdown();
 }
 

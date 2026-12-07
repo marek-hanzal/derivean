@@ -7,6 +7,7 @@
 #include "gpu/fn/BuildHorizonSeamPatch.hpp"
 #include "gpu/type/GpuPlanetGlobeVertex.hpp"
 #include "gpu/type/SurfacePlanetSpatialPatch.hpp"
+#include "interior/fn/InteriorProperties.hpp"
 #include "material/fn/BlackbodyRadiation.hpp"
 #include "material/fn/MaterialCatalog.hpp"
 #include "material/type/MaterialIdentifier.hpp"
@@ -128,7 +129,7 @@ bool WorldRenderer::initialize(const device::GraphicsDevice& graphicsDevice) {
                 .resourcePath = "shader/world/PlanetGlobeGpu.vert",
                 .shaderStage = SDL_GPU_SHADERSTAGE_VERTEX,
                 .samplerCount = 0U,
-                .storageBufferCount = 3U,
+                .storageBufferCount = 4U,
                 .uniformBufferCount = 1U,
             });
             SDL_GPUShader* fragmentShader = graphicsDevice.createEmbeddedShader(device::ShaderLoadSpecification{
@@ -871,6 +872,14 @@ void WorldRenderer::drawWorld(
         worldState.cameraState.orbitalFlatCenterLatRadians,
         worldState.cameraState.orbitalFlatZoom,
     };
+    fragmentUniforms.orbitalDiagnosticParameters = glm::vec4{
+        isOrbitalGlobe
+            ? static_cast<float>(static_cast<std::uint32_t>(worldState.cameraState.orbitalDiagnosticOverlayMode))
+            : 0.0f,
+        0.0f,
+        0.0f,
+        0.0f,
+    };
     SDL_PushGPUFragmentUniformData(commandBuffer, 0U, &fragmentUniforms, sizeof(fragmentUniforms));
     SDL_PushGPUFragmentUniformData(commandBuffer, 1U, &shadowPlan.fragmentUniforms, sizeof(shadowPlan.fragmentUniforms));
 
@@ -887,14 +896,29 @@ void WorldRenderer::drawWorld(
 
     if (isOrbitalGlobe) {
         if (orbitalGlobePipeline_ != nullptr && gpuSimulationEngine.planetGlobeVertexCount() > 0U &&
-            materialTableBuffer != nullptr) {
+            materialTableBuffer != nullptr && gpuSimulationEngine.activePlanetMantleLayerBuffer() != nullptr) {
             SDL_BindGPUGraphicsPipeline(renderPass, orbitalGlobePipeline_);
-            SDL_GPUBuffer* vertexStorageBuffers[3] = {
+            SDL_GPUBuffer* vertexStorageBuffers[4] = {
                 gpuSimulationEngine.planetGlobeVertexBuffer(),
                 gpuSimulationEngine.activePlanetCellStateBuffer(),
                 materialTableBuffer,
+                gpuSimulationEngine.activePlanetMantleLayerBuffer(),
             };
-            SDL_BindGPUVertexStorageBuffers(renderPass, 0U, vertexStorageBuffers, 3U);
+            SDL_BindGPUVertexStorageBuffers(renderPass, 0U, vertexStorageBuffers, 4U);
+
+            const auto& interiorConfiguration = worldState.planetConfiguration.interiorConfiguration;
+            const double upperMantleReferenceTemperatureKelvin =
+                derivean::simulation::interior::computeUpperMantleInitialReferenceTemperatureKelvin(
+                    interiorConfiguration
+                );
+            constexpr double kSecondsPerJulianYear = 365.25 * 86400.0;
+            const double ageScaleYears = std::max(
+                1.0,
+                std::max(
+                    worldState.elapsedSimulationSeconds,
+                    worldState.latestPlanetDiagnostics.maximumCrustAgeSeconds
+                ) / kSecondsPerJulianYear
+            );
 
             GlobeVertexUniforms globeUniforms{};
             globeUniforms.viewProjectionMatrix = viewProjectionMatrix;
@@ -909,6 +933,18 @@ void WorldRenderer::drawWorld(
                 1.0f,
                 0.0f,
                 static_cast<float>(worldState.planetConfiguration.planetRadiusMeters),
+            };
+            globeUniforms.diagnosticOverlayParameters = glm::vec4{
+                static_cast<float>(static_cast<std::uint32_t>(worldState.cameraState.orbitalDiagnosticOverlayMode)),
+                static_cast<float>(interiorConfiguration.initialMantlePotentialTemperatureKelvin),
+                static_cast<float>(upperMantleReferenceTemperatureKelvin),
+                static_cast<float>(ageScaleYears),
+            };
+            globeUniforms.diagnosticOverlayScaleLimits = glm::vec4{
+                static_cast<float>(interiorConfiguration.maximumChemicalCrustThicknessMeters),
+                static_cast<float>(interiorConfiguration.maximumLithosphereThicknessMeters),
+                static_cast<float>(interiorConfiguration.felsicCrustReferenceDensityKilogramsPerCubicMeter),
+                static_cast<float>(interiorConfiguration.mantleReferenceAsthenosphereDensityKilogramsPerCubicMeter),
             };
 
             if (worldState.cameraState.orbitalFlatMapEnabled) {
@@ -998,13 +1034,14 @@ void WorldRenderer::drawWorld(
 
             // 1. High-density N=48 near-field collar (<=0.13 m chord sagitta) seamlessly meeting Domain 3 (#108).
             if (targetHorizonTier == 0U && nearHorizonGlobeVertexBuffer_ != nullptr && nearHorizonGlobeVertexCount_ > 0U &&
-                materialTableBuffer != nullptr) {
-                SDL_GPUBuffer* nearBuffers[3] = {
+                materialTableBuffer != nullptr && gpuSimulationEngine.activePlanetMantleLayerBuffer() != nullptr) {
+                SDL_GPUBuffer* nearBuffers[4] = {
                     nearHorizonGlobeVertexBuffer_,
                     gpuSimulationEngine.activePlanetCellStateBuffer(),
                     materialTableBuffer,
+                    gpuSimulationEngine.activePlanetMantleLayerBuffer(),
                 };
-                SDL_BindGPUVertexStorageBuffers(renderPass, 0U, nearBuffers, 3U);
+                SDL_BindGPUVertexStorageBuffers(renderPass, 0U, nearBuffers, 4U);
                 horizonGlobeUniforms.surfaceAnchorEastAndMode = glm::vec4{
                     static_cast<float>(worldState.surfaceAnchor.eastAxis.coordinateX),
                     static_cast<float>(worldState.surfaceAnchor.eastAxis.coordinateY),
@@ -1022,13 +1059,14 @@ void WorldRenderer::drawWorld(
             }
 
             // 2. Outer adaptive horizon cap (N=4 for Tier 0, N=2 for Tier 1, N=1 full sphere for Tier 2).
-            if (materialTableBuffer != nullptr) {
-                SDL_GPUBuffer* vertexStorageBuffers[3] = {
+            if (materialTableBuffer != nullptr && gpuSimulationEngine.activePlanetMantleLayerBuffer() != nullptr) {
+                SDL_GPUBuffer* vertexStorageBuffers[4] = {
                     horizonGlobeVertexBuffer_,
                     gpuSimulationEngine.activePlanetCellStateBuffer(),
                     materialTableBuffer,
+                    gpuSimulationEngine.activePlanetMantleLayerBuffer(),
                 };
-                SDL_BindGPUVertexStorageBuffers(renderPass, 0U, vertexStorageBuffers, 3U);
+                SDL_BindGPUVertexStorageBuffers(renderPass, 0U, vertexStorageBuffers, 4U);
                 horizonGlobeUniforms.surfaceAnchorEastAndMode = glm::vec4{
                     static_cast<float>(worldState.surfaceAnchor.eastAxis.coordinateX),
                     static_cast<float>(worldState.surfaceAnchor.eastAxis.coordinateY),

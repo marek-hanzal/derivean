@@ -1073,15 +1073,16 @@ void applyDoubleSingleNetRadiativeBalance(
     const float maxDropAvailable = max(0.0, (enthalpyHigh - minimumEnthalpy) + enthalpyLow);
     const float maxGainAvailable = max(0.0, (maximumEnthalpy - enthalpyHigh) - enthalpyLow);
     const float appliedNetDelta = clamp(requestedNetDeltaEnthalpy, -maxDropAvailable, maxGainAvailable);
-    const float appliedRadiated = absorbedSolarEnthalpy - appliedNetDelta;
 
+    // Accumulate solar and negative net enthalpy delta directly in 48-bit double-single so
+    // H + R - S == H_0 holds to full 48-bit precision even over 1 kyr - 1 Myr steps where
+    // absorbedSolarEnthalpy >> |appliedNetDelta| (#97).
     if (appliedNetDelta != 0.0) {
         addDoubleSingleFastMathSafe(enthalpyHigh, enthalpyLow, appliedNetDelta);
+        addDoubleSingleFastMathSafe(radiatedHigh, radiatedLow, -appliedNetDelta);
     }
     if (absorbedSolarEnthalpy != 0.0) {
         addDoubleSingleFastMathSafe(solarHigh, solarLow, absorbedSolarEnthalpy);
-    }
-    if (appliedRadiated != 0.0) {
-        addDoubleSingleFastMathSafe(radiatedHigh, radiatedLow, appliedRadiated);
+        addDoubleSingleFastMathSafe(radiatedHigh, radiatedLow, absorbedSolarEnthalpy);
     }
 }

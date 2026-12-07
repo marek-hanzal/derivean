@@ -4,8 +4,9 @@
 // rock micro-normal relief, Schlick (1994) grazing Fresnel sheen, Planck (1901) + Wyman, Sloan &
 // Shirley (2013) CIE 1931 380-780 nm blackbody emission, submerged underside Snell-window & Beer-Lambert
 // fluid attenuation (Pope & Fry 1997), Orbital Lit/Unlit + 2:1 Flat Map, and Troy Sobotka AgX (16.5 EV)
-// tone mapping (926 lines).
+// tone mapping, and GPU-only Orbital Diagnostic Map Overlays (#97) (952 lines).
 #include "simulation/PhaseEquilibriumCommon.slang"
+#include "world/ScientificColormapCommon.slang"
 
 struct WorldFragmentUniforms {
     float4 viewFlags;            // x = isOrbitalGlobe [0/1], y = isSurfaceHorizon [0/1], z = domain3ClipHalfSpanMeters, w = atmosphericLightingWeight [0..1]
@@ -20,6 +21,7 @@ struct WorldFragmentUniforms {
     float4 groundBounceRadiance; // rgb = sunlit ground bounce, w = authoritative solarIrradianceScale (#126)
     float4 orbitalAnchorAndUnlit;// xyz = landed anchor unit ECEF, w = orbitalUnlitEnabled [0/1]
     float4 orbitalFlatParams;    // x = isFlatMap [0/1], y = centerEastLonRad, z = centerLatRad, w = flatZoom
+    float4 orbitalDiagnosticParameters; // x = orbitalDiagnosticOverlayMode [0..9]
 };
 
 struct ShadowFragmentUniforms {
@@ -677,6 +679,8 @@ float4 fsMain(VertexOutput input, bool isFrontFace : SV_IsFrontFace) : SV_Target
     const bool isSurfaceHorizonPass = (worldFragmentUniforms.viewFlags.y > 0.5);
     const bool isOrbitalUnlit = isOrbitalGlobeView && (worldFragmentUniforms.orbitalAnchorAndUnlit.w > 0.5);
     const bool isOrbitalFlatMap = isOrbitalGlobeView && (worldFragmentUniforms.orbitalFlatParams.x > 0.5);
+    const uint orbitalDiagnosticOverlayMode =
+        isOrbitalGlobeView ? uint(worldFragmentUniforms.orbitalDiagnosticParameters.x + 0.5) : 0u;
     const float atmosphericWeight = saturate(worldFragmentUniforms.viewFlags.w);
     const bool isSurfaceUnderside = (!isOrbitalGlobeView && !isFrontFace);
     const float cameraSubmergenceDepthMeters =
@@ -696,6 +700,29 @@ float4 fsMain(VertexOutput input, bool isFrontFace : SV_IsFrontFace) : SV_Target
         }
     }
 
+    const float3 rawGeometricNormal = normalize(input.normalDirection);
+    const float3 geometricNormal = isSurfaceUnderside ? -rawGeometricNormal : rawGeometricNormal;
+
+    float3 linearColor = float3(0.0, 0.0, 0.0);
+    if (orbitalDiagnosticOverlayMode > 0u) {
+        // Fast uniform GPU-only perceptually uniform scientific overlay path with subtle cartographic relief
+        // hillshading (van der Walt & Smith 2015; Crameri et al. 2020), bypassing unused surface micro-normals,
+        // 4-cascade shadows, Planck spectral integration, Fresnel, and AgX tone mapping (#97 Pass 2).
+        const float3 radialNormal = normalize(input.surfaceLocalPosition);
+        const float3 poleAxis = float3(0.0, 1.0, 0.0);
+        const float3 eastCandidate = cross(poleAxis, radialNormal);
+        const float eastLength = length(eastCandidate);
+        const float3 localEast = (eastLength > 1.0e-4) ? (eastCandidate / eastLength) : float3(1.0, 0.0, 0.0);
+        const float3 localNorth = normalize(cross(radialNormal, localEast));
+        const float3 northwestKeyLight = normalize(radialNormal * 0.72 + localNorth * 0.48 - localEast * 0.48);
+        const float reliefHillshade = max(dot(geometricNormal, northwestKeyLight), 0.0);
+        const float reliefModulation = 0.84 + 0.22 * reliefHillshade;
+        const float3 scientificLinearRgb = evaluateOrbitalDiagnosticOverlayLinearRgb(
+            orbitalDiagnosticOverlayMode,
+            input.vertexMaterialColorAndEmissivity.x
+        );
+        linearColor = saturate(scientificLinearRgb * reliefModulation);
+    } else {
     uint materialIndex = min(uint(input.materialTableIndex + 0.5), 127u);
     float surfaceTemperatureKelvin = input.temperatureKelvin;
     if (isSurfaceHorizonPass) {
@@ -718,8 +745,6 @@ float4 fsMain(VertexOutput input, bool isFrontFace : SV_IsFrontFace) : SV_Target
     }
     const GpuMaterialParameters material = materialTable[materialIndex];
 
-    const float3 rawGeometricNormal = normalize(input.normalDirection);
-    const float3 geometricNormal = isSurfaceUnderside ? -rawGeometricNormal : rawGeometricNormal;
     const float3 sunDirection = normalize(worldFragmentUniforms.shadingDirection.xyz);
 
     const float borderDistance = min(
@@ -895,7 +920,8 @@ float4 fsMain(VertexOutput input, bool isFrontFace : SV_IsFrontFace) : SV_Target
         hdrRadiance = hdrRadiance * fluidTransmittance + bulkFluidRadiance * (float3(1.0, 1.0, 1.0) - fluidTransmittance);
     }
 
-    float3 linearColor = agxToneMap(hdrRadiance, exposure);
+    linearColor = agxToneMap(hdrRadiance, exposure);
+    }
 
     if (isOrbitalGlobeView) {
         // Subtle 30-degree cartographic graticule + crisp border on 2:1 Flat Map.

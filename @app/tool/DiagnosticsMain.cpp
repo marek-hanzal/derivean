@@ -1,4 +1,5 @@
-// Cohesive headless GPU production diagnostics CLI with strict token validation, CFL-safe live substep decomposition, macro radiative jump dispatch, and post-run stability verification (423 lines).
+// Cohesive headless GPU production diagnostics CLI with strict token validation, CFL-safe live substep decomposition, macro radiative jump dispatch, headless A/B ablation harness (#97), and post-run stability verification (497 lines).
+#include "AblationExperimentRunner.hpp"
 #include "device/service/GraphicsDevice.hpp"
 #include "material/fn/MaterialCatalog.hpp"
 #include "planet/fn/InitializePlanetState.hpp"
@@ -56,6 +57,9 @@ int main(int argumentCount, char** argumentValues) {
     std::uint64_t liveStepCount = 120ULL;
     double stepDeltaSeconds = 1.0 / 60.0;
     double jumpDurationDays = 0.0;
+    double durationYears = -1.0;
+    bool runAblationExperiment = false;
+    std::vector<application::tool::PhysicsToggleOverride> toggleOverrides;
     double targetCellSpacingKilometers = 110.0;
     std::uint32_t lloydRelaxationIterations = 12U;
     std::uint64_t randomSeed = 42ULL;
@@ -123,6 +127,26 @@ int main(int argumentCount, char** argumentValues) {
                 std::fprintf(stderr, "[diagnostics] Invalid --longitude value: %s\n", rawValue != nullptr ? rawValue : "<missing>");
                 return 1;
             }
+        } else if (argument == "--ab-experiment") {
+            runAblationExperiment = true;
+        } else if (argument == "--duration-years") {
+            const char* rawValue = requireValue("--duration-years");
+            if (rawValue == nullptr || !parseStrictDouble(rawValue, durationYears) || durationYears < 0.0) {
+                std::fprintf(stderr, "[diagnostics] Invalid --duration-years value: %s\n", rawValue != nullptr ? rawValue : "<missing>");
+                return 1;
+            }
+        } else if (argument == "--toggle") {
+            const char* rawValue = requireValue("--toggle");
+            application::tool::PhysicsToggleOverride parsedToggle{};
+            if (rawValue == nullptr || !application::tool::parseToggleAssignmentToken(rawValue, parsedToggle)) {
+                std::fprintf(
+                    stderr,
+                    "[diagnostics] Invalid --toggle assignment (expected <name>=<0|1>): %s\n",
+                    rawValue != nullptr ? rawValue : "<missing>"
+                );
+                return 1;
+            }
+            toggleOverrides.push_back(std::move(parsedToggle));
         } else {
             std::fprintf(stderr, "[diagnostics] Unknown CLI option: %.*s\n", static_cast<int>(argument.size()), argument.data());
             return 1;
@@ -130,7 +154,7 @@ int main(int argumentCount, char** argumentValues) {
     }
 
     constexpr double kSecondsPerDay = 86400.0;
-    constexpr double kMaximumSupportedJumpDays = 3652500.0; // 10,000 years (~120,000 canonical seasonal macro steps)
+    constexpr double kMaximumSupportedJumpDays = 36525000000.0; // 100 Myr geological span
     const double jumpDurationSeconds = jumpDurationDays * kSecondsPerDay;
     if (!std::isfinite(stepDeltaSeconds) || (liveStepCount > 0ULL && stepDeltaSeconds <= 0.0) ||
         !std::isfinite(jumpDurationDays) || jumpDurationDays < 0.0 ||
@@ -158,10 +182,60 @@ int main(int argumentCount, char** argumentValues) {
         return 1;
     }
 
+    if (runAblationExperiment) {
+        const double experimentDurationYears = (durationYears >= 0.0) ? durationYears : 2000.0;
+        const bool experimentPassed = application::tool::runBuiltInAblationExperimentSuite(
+            graphicsDevice,
+            randomSeed,
+            targetCellSpacingKilometers,
+            lloydRelaxationIterations,
+            experimentDurationYears,
+            toggleOverrides
+        );
+        graphicsDevice.shutdown();
+        SDL_Quit();
+        return experimentPassed ? 0 : 1;
+    }
+
+    if (durationYears >= 0.0) {
+        application::tool::AblationExperimentSummary summary{};
+        const bool runSucceeded = application::tool::runSingleGeologicalExperimentArm(
+            graphicsDevice,
+            toggleOverrides.empty() ? "SingleGeologicalRun" : "ToggledGeologicalRun",
+            randomSeed,
+            targetCellSpacingKilometers,
+            lloydRelaxationIterations,
+            durationYears,
+            toggleOverrides,
+            summary
+        );
+        if (runSucceeded) {
+            application::tool::printAblationExperimentSummary(summary);
+        }
+        const bool conservationHealthy =
+            runSucceeded &&
+            std::isfinite(summary.planetDiagnostics.relativeMassDrift) &&
+            std::isfinite(summary.planetDiagnostics.relativeEnergyBudgetDrift) &&
+            std::isfinite(summary.planetDiagnostics.relativeCrustMantleMassDrift) &&
+            std::abs(summary.planetDiagnostics.relativeMassDrift) < 1.0e-5 &&
+            std::abs(summary.planetDiagnostics.relativeEnergyBudgetDrift) < 1.0e-5;
+        graphicsDevice.shutdown();
+        SDL_Quit();
+        return conservationHealthy ? 0 : 1;
+    }
+
     const auto initializationStart = std::chrono::steady_clock::now();
     engine::world::SimulationWorldState worldState = engine::world::createInitialSimulationWorld(randomSeed);
-    if (std::abs(targetCellSpacingKilometers - worldState.planetConfiguration.targetCellSpacingKilometers) > 1.0e-6 ||
-        lloydRelaxationIterations != worldState.planetConfiguration.lloydRelaxationIterations) {
+    bool configurationMutated =
+        std::abs(targetCellSpacingKilometers - worldState.planetConfiguration.targetCellSpacingKilometers) > 1.0e-6 ||
+        lloydRelaxationIterations != worldState.planetConfiguration.lloydRelaxationIterations ||
+        !toggleOverrides.empty();
+    for (const application::tool::PhysicsToggleOverride& toggleOverride : toggleOverrides) {
+        application::tool::applyNamedPhysicsToggle(
+            worldState.planetConfiguration, toggleOverride.toggleName, toggleOverride.enabled
+        );
+    }
+    if (configurationMutated) {
         worldState.planetConfiguration.targetCellSpacingKilometers = targetCellSpacingKilometers;
         worldState.planetConfiguration.lloydRelaxationIterations = lloydRelaxationIterations;
         worldState.planetGrid = simulation::sphere::buildVoronoiSphereGrid(

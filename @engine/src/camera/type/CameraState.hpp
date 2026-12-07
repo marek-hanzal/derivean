@@ -1,5 +1,7 @@
 #pragma once
 
+#include "camera/type/OrbitalDiagnosticOverlayMode.hpp"
+
 #include <glm/vec3.hpp>
 
 namespace derivean::engine::camera {
@@ -14,7 +16,7 @@ struct CameraState {
     float eyeHeightAboveSurfaceMeters = 1.62f;
     bool isWalkModeEnabled = true;
 
-    // Orbital planet preview state (3D sphere + 2:1 equirectangular flat map & unlit toggle).
+    // Orbital planet preview state (3D sphere + 2:1 equirectangular flat map, unlit toggle & live GPU diagnostic overlays).
     float orbitalAzimuthRadians = 0.55f;
     float orbitalElevationRadians = 0.30f;
     float orbitalDistanceUnits = 26.0f;
@@ -23,6 +25,7 @@ struct CameraState {
     float orbitalFlatCenterLonRadians = 0.0f;
     float orbitalFlatCenterLatRadians = 0.0f;
     float orbitalFlatZoom = 1.0f;
+    OrbitalDiagnosticOverlayMode orbitalDiagnosticOverlayMode = OrbitalDiagnosticOverlayMode::NaturalSurface;
 
     float verticalFieldOfViewRadians = 1.082104f; // 62 deg default matching original DeRivean
 };

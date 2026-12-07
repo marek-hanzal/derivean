@@ -1,6 +1,7 @@
 #pragma once
 
 #include "math/type/Vector3Double.hpp"
+#include "planet/type/ElevationHistogram.hpp"
 
 #include <cstdint>
 
@@ -69,9 +70,17 @@ struct PlanetDiagnostics {
     double meanChemicalCrustThicknessMeters = 0.0;
     double maximumChemicalCrustThicknessMeters = 0.0;
     double meanLithosphereThicknessMeters = 0.0;
+    double maximumLithosphereThicknessMeters = 0.0;
+    double minimumCrustBulkDensityKilogramsPerCubicMeter = 3300.0;
+    double maximumCrustBulkDensityKilogramsPerCubicMeter = 3300.0;
     double maximumCrustFelsicFraction = 0.0;
     double meanCrustAgeSeconds = 0.0;
+    double maximumCrustAgeSeconds = 0.0;
+    double maximumBasalGeothermalFluxWattsPerSquareMeter = 0.0;
     double relativeCrustMantleMassDrift = 0.0;
+
+    // Slice 4.4 (#97): Area-weighted hypsometric surface elevation histogram.
+    ElevationHistogram elevationHistogram{};
 };
 
 } // namespace derivean::simulation::planet

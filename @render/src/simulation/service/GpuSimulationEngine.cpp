@@ -446,9 +446,11 @@ std::uint32_t GpuSimulationEngine::dispatchOrbitalTimeWarpBudget(
               )
             : 0.0;
 
+    const double continuousQuantumEpsilon = std::max(1.0e-6, minimumContinuousQuantum * 1.0e-12);
     std::uint32_t executedSteps = 0U;
     while (executedSteps < maxMacroStepsPerFrame && worldState.pendingOrbitalWarpSeconds > 1.0e-9) {
-        if (isContinuousWarp && worldState.pendingOrbitalWarpSeconds < minimumContinuousQuantum - 1.0e-6) {
+        if (isContinuousWarp &&
+            worldState.pendingOrbitalWarpSeconds < minimumContinuousQuantum - continuousQuantumEpsilon) {
             break;
         }
         const double stepSeconds = isContinuousWarp
@@ -479,6 +481,28 @@ bool GpuSimulationEngine::downloadActiveSurfaceStates(
     std::vector<engine::gpu::GpuSurfaceCellState>& outStates
 ) const {
     return simulation::downloadActiveSurfaceStates(resources_, outStates);
+}
+
+bool GpuSimulationEngine::downloadActivePlanetAndMantleStates(
+    std::vector<engine::gpu::GpuPlanetCellState>& outputPlanetCellStates,
+    std::vector<engine::gpu::GpuPlanetMantleLayerState>& outputPlanetMantleLayerStates
+) const {
+    if (resources_.gpuDevice == nullptr || resources_.planetCellCount == 0U) {
+        return false;
+    }
+    outputPlanetCellStates.resize(resources_.planetCellCount);
+    outputPlanetMantleLayerStates.resize(resources_.planetCellCount);
+    const std::uint32_t planetStateByteCount =
+        resources_.planetCellCount * static_cast<std::uint32_t>(sizeof(engine::gpu::GpuPlanetCellState));
+    const std::uint32_t mantleLayerByteCount =
+        resources_.planetCellCount * static_cast<std::uint32_t>(sizeof(engine::gpu::GpuPlanetMantleLayerState));
+    return simulation::downloadPlanetStateAndMantleBlocking(
+        resources_,
+        outputPlanetCellStates.data(),
+        planetStateByteCount,
+        outputPlanetMantleLayerStates.data(),
+        mantleLayerByteCount
+    );
 }
 
 bool GpuSimulationEngine::uploadSurfaceStatesBlocking(std::span<const engine::gpu::GpuSurfaceCellState> states) {

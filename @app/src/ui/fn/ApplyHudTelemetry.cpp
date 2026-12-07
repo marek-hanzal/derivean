@@ -1,8 +1,9 @@
-// Cohesive RmlUi telemetry formatter for global conservation, orbital time-warp state, and surface phase inspectors (269 lines).
+// Cohesive RmlUi telemetry formatter for global conservation, geological orbital time-warp, and surface phase inspectors (286 lines).
 #include "ui/fn/ApplyHudTelemetry.hpp"
 
 #include "material/fn/MaterialCatalog.hpp"
 #include "material/fn/PhaseEquilibrium.hpp"
+#include "ui/fn/ApplyOrbitalHudOverlayAndHistogram.hpp"
 
 #include <RmlUi/Core/Element.h>
 #include <cstdio>
@@ -95,8 +96,15 @@ void applyTelemetryReportToDocument(
         const char* clockStatus = report.isSimulationPaused
             ? "[PAUSED]"
             : (report.isOrbitalWarpActive ? "[WARP]" : "[LIVE]");
-        if (elapsedSeconds >= kSecondsPerJulianYear) {
-            std::snprintf(formattedText, sizeof(formattedText), "%s t = %.2f y", clockStatus, elapsedSeconds / kSecondsPerJulianYear);
+        const double elapsedYears = elapsedSeconds / kSecondsPerJulianYear;
+        if (elapsedYears >= 1.0e9) {
+            std::snprintf(formattedText, sizeof(formattedText), "%s t = %.2f Gy", clockStatus, elapsedYears * 1.0e-9);
+        } else if (elapsedYears >= 1.0e6) {
+            std::snprintf(formattedText, sizeof(formattedText), "%s t = %.2f My", clockStatus, elapsedYears * 1.0e-6);
+        } else if (elapsedYears >= 1.0e3) {
+            std::snprintf(formattedText, sizeof(formattedText), "%s t = %.2f ky", clockStatus, elapsedYears * 1.0e-3);
+        } else if (elapsedSeconds >= kSecondsPerJulianYear) {
+            std::snprintf(formattedText, sizeof(formattedText), "%s t = %.2f y", clockStatus, elapsedYears);
         } else if (elapsedSeconds >= kSecondsPerDay) {
             std::snprintf(formattedText, sizeof(formattedText), "%s t = %.2f d", clockStatus, elapsedSeconds / kSecondsPerDay);
         } else {
@@ -113,6 +121,8 @@ void applyTelemetryReportToDocument(
     setDocumentElementText(document, "global-mass", formattedText);
     std::snprintf(formattedText, sizeof(formattedText), "%+.2e", report.planetDiagnostics.relativeMassDrift);
     setDocumentElementText(document, "global-mass-drift", formattedText);
+    std::snprintf(formattedText, sizeof(formattedText), "%+.2e", report.planetDiagnostics.relativeCrustMantleMassDrift);
+    setDocumentElementText(document, "global-crust-mantle-drift", formattedText);
 
     std::snprintf(formattedText, sizeof(formattedText), "%.4e J", report.planetDiagnostics.totalThermalEnergyJoules);
     setDocumentElementText(document, "global-thermal", formattedText);
@@ -154,6 +164,13 @@ void applyTelemetryReportToDocument(
     std::snprintf(formattedText, sizeof(formattedText), "%.1f%%",
                   report.planetDiagnostics.meanSolidFraction * 100.0);
     setDocumentElementText(document, "global-solid-fraction", formattedText);
+
+    std::snprintf(formattedText, sizeof(formattedText), "%.2f / %.2f km",
+                  report.planetDiagnostics.meanChemicalCrustThicknessMeters * 1.0e-3,
+                  report.planetDiagnostics.meanLithosphereThicknessMeters * 1.0e-3);
+    setDocumentElementText(document, "global-crust-lithosphere", formattedText);
+
+    applyOrbitalControlsOverlayAndHistogramToDocument(document, report);
 
     std::snprintf(formattedText, sizeof(formattedText), "%.3f m/s · %.3f",
                   report.planetDiagnostics.maximumFlowSpeedMetersPerSecond,

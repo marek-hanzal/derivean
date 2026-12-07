@@ -1,11 +1,14 @@
-// Cohesive CPU planetary astronomy kinematics, tidal spin-down, right-ascension, macro-quantum, and GPU arc-parameter contract tests (317 lines).
+// Cohesive CPU planetary astronomy kinematics, tidal spin-down, right-ascension, geological macro-quantum, elevation histogram, and GPU arc-parameter contract tests (441 lines).
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
 #include "math/fn/Vector3DoubleOperations.hpp"
+#include "planet/fn/ComputeElevationHistogram.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdio>
 #include <numbers>
+#include <vector>
 
 namespace derivean::simulation::test {
 
@@ -308,6 +311,127 @@ int runPlanetaryAstronomyAndCoriolisTests() {
                 std::abs(equinoxMonthArc.sineAxialObliquity - std::sin(orbitConfiguration.axialObliquityRadians)) < 1.0e-12 &&
                 lateFrameRelativeError < 0.01,
             "#79/#80: Canonical macro quanta and computeSolarIntervalArcParameters satisfy continuity, additivity, equinox geometry, and 4.5 Gyr precision"
+        );
+    }
+
+    // 5. Slice 4.4 (#97): Geological canonical macro-step quanta nesting, bit-identical decomposition across 100y..1My, and solar arc additivity.
+    {
+        constexpr double kCanonicalMonthSeconds = 2629800.0;
+        constexpr double kCanonicalJulianYearSeconds = 12.0 * kCanonicalMonthSeconds;
+        constexpr double kCanonicalMillenniumSeconds = 1000.0 * kCanonicalJulianYearSeconds;
+        const astronomy::PlanetaryOrbitConfiguration orbitConfiguration{};
+
+        const double quantum100Years =
+            astronomy::computeCanonicalMacroStepQuantumSeconds(orbitConfiguration, 100.0 * kCanonicalJulianYearSeconds);
+        const double quantum1Kiloyear =
+            astronomy::computeCanonicalMacroStepQuantumSeconds(orbitConfiguration, 1000.0 * kCanonicalJulianYearSeconds);
+        const double quantum100Kiloyears =
+            astronomy::computeCanonicalMacroStepQuantumSeconds(orbitConfiguration, 100000.0 * kCanonicalJulianYearSeconds);
+        const double quantum1Megayear =
+            astronomy::computeCanonicalMacroStepQuantumSeconds(orbitConfiguration, 1000000.0 * kCanonicalJulianYearSeconds);
+
+        auto countExactDecomposedSteps = [&](double durationSeconds, double& uniformQuantumSecondsOutput) noexcept -> std::uint64_t {
+            double remainingSeconds = durationSeconds;
+            std::uint64_t stepCount = 0ULL;
+            uniformQuantumSecondsOutput = -1.0;
+            while (remainingSeconds > 1.0e-6) {
+                const double stepSeconds =
+                    astronomy::computeCanonicalMacroStepQuantumSeconds(orbitConfiguration, remainingSeconds);
+                if (stepSeconds <= 0.0) {
+                    return 0ULL;
+                }
+                if (uniformQuantumSecondsOutput < 0.0) {
+                    uniformQuantumSecondsOutput = stepSeconds;
+                } else if (std::abs(stepSeconds - uniformQuantumSecondsOutput) > 1.0e-6) {
+                    uniformQuantumSecondsOutput = 0.0;
+                }
+                remainingSeconds -= stepSeconds;
+                ++stepCount;
+            }
+            return stepCount;
+        };
+
+        double uniformQuantum100Years = 0.0;
+        double uniformQuantum100Kiloyears = 0.0;
+        double uniformQuantum1Megayear = 0.0;
+        const std::uint64_t steps100Years =
+            countExactDecomposedSteps(100.0 * kCanonicalJulianYearSeconds, uniformQuantum100Years);
+        const std::uint64_t steps100Kiloyears =
+            countExactDecomposedSteps(100000.0 * kCanonicalJulianYearSeconds, uniformQuantum100Kiloyears);
+        const std::uint64_t steps1Megayear =
+            countExactDecomposedSteps(1000000.0 * kCanonicalJulianYearSeconds, uniformQuantum1Megayear);
+
+        // Verify exact solar longitude & hour-angle additivity across 10 x 1ky vs 1 x 10ky.
+        const auto singleTenKiloyearArc = astronomy::computeSolarIntervalArcParameters(
+            orbitConfiguration, 0.0, 10.0 * kCanonicalMillenniumSeconds
+        );
+        double splitTenKiloyearHourAngleSum = 0.0;
+        double splitTenKiloyearLongitudeSum = 0.0;
+        for (int stepIndex = 0; stepIndex < 10; ++stepIndex) {
+            const auto millenniumArc = astronomy::computeSolarIntervalArcParameters(
+                orbitConfiguration,
+                static_cast<double>(stepIndex) * kCanonicalMillenniumSeconds,
+                kCanonicalMillenniumSeconds
+            );
+            splitTenKiloyearHourAngleSum += millenniumArc.totalDeltaHourAngleRadians;
+            splitTenKiloyearLongitudeSum += millenniumArc.deltaOrbitalLongitudeRadians;
+        }
+        const double geologicalAdditivityError = std::max(
+            std::abs(splitTenKiloyearHourAngleSum - singleTenKiloyearArc.totalDeltaHourAngleRadians) /
+                singleTenKiloyearArc.totalDeltaHourAngleRadians,
+            std::abs(splitTenKiloyearLongitudeSum - singleTenKiloyearArc.deltaOrbitalLongitudeRadians) /
+                singleTenKiloyearArc.deltaOrbitalLongitudeRadians
+        );
+
+        failureCount += checkAstronomyCondition(
+            std::abs(quantum100Years - kCanonicalMonthSeconds) < 1.0e-9 &&
+                std::abs(quantum1Kiloyear - kCanonicalMillenniumSeconds) < 1.0e-9 &&
+                std::abs(quantum100Kiloyears - kCanonicalMillenniumSeconds) < 1.0e-9 &&
+                std::abs(quantum1Megayear - kCanonicalMillenniumSeconds) < 1.0e-9 &&
+                steps100Years == 1200ULL &&
+                std::abs(uniformQuantum100Years - kCanonicalMonthSeconds) < 1.0e-6 &&
+                steps100Kiloyears == 100ULL &&
+                std::abs(uniformQuantum100Kiloyears - kCanonicalMillenniumSeconds) < 1.0e-6 &&
+                steps1Megayear == 1000ULL &&
+                std::abs(uniformQuantum1Megayear - kCanonicalMillenniumSeconds) < 1.0e-6 &&
+                geologicalAdditivityError < 1.0e-11,
+            "#97: Geological macro-step quanta (100y=1200x1mo, 1ky/100ky/1My share exact 1ky quantum) and 10ky solar arc additivity"
+        );
+    }
+
+    // 6. Slice 4.4 (#97): Area-weighted hypsometric elevation histogram & quantile summary invariants.
+    {
+        // Bimodal synthetic basin (-2000 m, 70% area) + highland (+4000 m, 30% area).
+        const std::array<double, 4> bimodalElevations = {-2000.0, -2000.0, 4000.0, 4000.0};
+        const std::array<double, 4> bimodalAreas = {35.0, 35.0, 15.0, 15.0};
+        const planet::ElevationHistogram bimodalHistogram =
+            planet::computeAreaWeightedElevationHistogram(bimodalElevations, bimodalAreas);
+        const double expectedMeanElevation = 0.70 * (-2000.0) + 0.30 * 4000.0;
+        double manualBinSum = 0.0;
+        for (double fraction : bimodalHistogram.binAreaFractions) {
+            manualBinSum += fraction;
+        }
+
+        // Flat constant elevation field must still sum to 1.0 without NaN or division by zero.
+        const std::array<double, 3> flatElevations = {125.0, 125.0, 125.0};
+        const std::array<double, 3> flatAreas = {10.0, 20.0, 30.0};
+        const planet::ElevationHistogram flatHistogram =
+            planet::computeAreaWeightedElevationHistogram(flatElevations, flatAreas);
+
+        failureCount += checkAstronomyCondition(
+            std::abs(bimodalHistogram.totalSurfaceAreaFraction - 1.0) < 1.0e-12 &&
+                std::abs(manualBinSum - 1.0) < 1.0e-12 &&
+                std::abs(bimodalHistogram.minimumElevationMeters - (-2000.0)) < 1.0e-12 &&
+                std::abs(bimodalHistogram.maximumElevationMeters - 4000.0) < 1.0e-12 &&
+                std::abs(bimodalHistogram.meanElevationMeters - expectedMeanElevation) < 1.0e-12 &&
+                std::abs(bimodalHistogram.percentile10ElevationMeters - (-2000.0)) < 1.0e-12 &&
+                std::abs(bimodalHistogram.percentile50ElevationMeters - (-2000.0)) < 1.0e-12 &&
+                std::abs(bimodalHistogram.percentile90ElevationMeters - 4000.0) < 1.0e-12 &&
+                std::abs(bimodalHistogram.binAreaFractions[0] - 0.70) < 1.0e-12 &&
+                std::abs(bimodalHistogram.binAreaFractions[planet::kElevationHistogramBinCount - 1U] - 0.30) < 1.0e-12 &&
+                std::abs(flatHistogram.totalSurfaceAreaFraction - 1.0) < 1.0e-12 &&
+                std::abs(flatHistogram.meanElevationMeters - 125.0) < 1.0e-12,
+            "#97: Area-weighted elevation histogram conserves 100% area fraction and matches exact bimodal/flat quantiles"
         );
     }
 

@@ -11,11 +11,20 @@
             <button id="warp-1mo" class="time-jump-button">1mo/s</button>
             <button id="warp-1y" class="time-jump-button">1y/s</button>
             <button id="warp-10y" class="time-jump-button">10y/s</button>
+            <button id="warp-100y" class="time-jump-button">100y/s</button>
+            <button id="warp-1ky" class="time-jump-button">1ky/s</button>
+            <button id="warp-100ky" class="time-jump-button">100ky/s</button>
+            <button id="warp-1My" class="time-jump-button">1My/s</button>
+            <span class="toolbar-separator"></span>
             <button id="jump-1d" class="time-jump-button">+1d</button>
             <button id="jump-10d" class="time-jump-button">+10d</button>
             <button id="jump-100d" class="time-jump-button">+100d</button>
             <button id="jump-1y" class="time-jump-button">+1y</button>
             <button id="jump-10y" class="time-jump-button">+10y</button>
+            <button id="jump-100y" class="time-jump-button">+100y</button>
+            <button id="jump-1ky" class="time-jump-button">+1ky</button>
+            <button id="jump-100ky" class="time-jump-button">+100ky</button>
+            <button id="jump-1My" class="time-jump-button">+1My</button>
         </div>
         <div class="title-group">
             <span id="time-badge" class="badge">[LIVE] t = 0.0 s</span>
@@ -23,10 +32,27 @@
         </div>
     </div>
 
+    <div id="orbital-overlay-bar" class="orbital-overlay-bar">
+        <div class="overlay-button-group">
+            <span class="overlay-bar-title">MAP OVERLAY [M]</span>
+            <button id="overlay-natural-surface" class="overlay-mode-button">Natural</button>
+            <button id="overlay-crust-lithosphere" class="overlay-mode-button">Crust/Lith</button>
+            <button id="overlay-thermal-state" class="overlay-mode-button">Thermal</button>
+            <button id="overlay-bulk-density" class="overlay-mode-button">Density</button>
+            <button id="overlay-crust-age" class="overlay-mode-button">Age</button>
+            <button id="overlay-geothermal-flux" class="overlay-mode-button">GeoFlux</button>
+        </div>
+        <div class="overlay-legend-group">
+            <span id="overlay-legend-label" class="overlay-legend-label">Natural Surface</span>
+            <span id="overlay-legend-range" class="overlay-legend-range">Physical Albedo + Blackbody</span>
+        </div>
+    </div>
+
     <div class="panel-left">
         <div class="panel-heading">GLOBAL CONSERVATION &amp; RADIATIVE TELEMETRY</div>
         <div class="metric-row"><span class="metric-label">Total Continuum Mass</span><span id="global-mass" class="metric-value">-</span></div>
         <div class="metric-row"><span class="metric-label">Mass Drift (delta / initial)</span><span id="global-mass-drift" class="metric-good">-</span></div>
+        <div class="metric-row"><span class="metric-label">Crust + Mantle Mass Drift</span><span id="global-crust-mantle-drift" class="metric-good">-</span></div>
         <div class="metric-row"><span class="metric-label">Total Thermal Energy</span><span id="global-thermal" class="metric-value">-</span></div>
         <div class="metric-row"><span class="metric-label">Radiated to Space</span><span id="global-radiated-energy" class="metric-warm">-</span></div>
         <div class="metric-row"><span class="metric-label">Absorbed Solar Energy</span><span id="global-solar-energy" class="metric-warm">-</span></div>
@@ -40,7 +66,30 @@
         <div class="metric-row"><span class="metric-label">Depth min / mean / max</span><span id="global-depth-range" class="metric-value">-</span></div>
         <div class="metric-row"><span class="metric-label">Temperature min / mean / max</span><span id="global-temperature-range" class="metric-warm">-</span></div>
         <div class="metric-row"><span class="metric-label">Solid Crust Fraction</span><span id="global-solid-fraction" class="metric-value">-</span></div>
+        <div class="metric-row"><span class="metric-label">Chem Crust / Lithosphere</span><span id="global-crust-lithosphere" class="metric-value">-</span></div>
         <div class="metric-row"><span class="metric-label">Max Flow Speed / Courant</span><span id="global-flow-courant" class="metric-value">-</span></div>
+        <div class="section-divider"></div>
+        <div class="histogram-heading">HYPSOMETRIC ELEVATION HISTOGRAM (AREA-WEIGHTED)</div>
+        <div class="histogram-chart">
+            <div id="elevation-histogram-bar-0" class="histogram-bar"></div>
+            <div id="elevation-histogram-bar-1" class="histogram-bar"></div>
+            <div id="elevation-histogram-bar-2" class="histogram-bar"></div>
+            <div id="elevation-histogram-bar-3" class="histogram-bar"></div>
+            <div id="elevation-histogram-bar-4" class="histogram-bar"></div>
+            <div id="elevation-histogram-bar-5" class="histogram-bar"></div>
+            <div id="elevation-histogram-bar-6" class="histogram-bar"></div>
+            <div id="elevation-histogram-bar-7" class="histogram-bar"></div>
+            <div id="elevation-histogram-bar-8" class="histogram-bar"></div>
+            <div id="elevation-histogram-bar-9" class="histogram-bar"></div>
+            <div id="elevation-histogram-bar-10" class="histogram-bar"></div>
+            <div id="elevation-histogram-bar-11" class="histogram-bar"></div>
+            <div id="elevation-histogram-bar-12" class="histogram-bar"></div>
+            <div id="elevation-histogram-bar-13" class="histogram-bar"></div>
+            <div id="elevation-histogram-bar-14" class="histogram-bar"></div>
+            <div id="elevation-histogram-bar-15" class="histogram-bar"></div>
+        </div>
+        <div class="metric-row"><span class="metric-label">Elevation min / p50 / max</span><span id="elevation-histogram-extrema" class="metric-value">-</span></div>
+        <div class="metric-row"><span class="metric-label">Elevation p10 / mean / p90</span><span id="elevation-histogram-spread" class="metric-value">-</span></div>
         <div class="section-divider"></div>
         <div class="metric-row"><span class="metric-label">Landed Anchor</span><span id="anchor-coordinates" class="metric-value">-</span></div>
         <div class="metric-row"><span class="metric-label">GPU Compute Grid</span><span id="gpu-compute-grid" class="metric-good">-</span></div>

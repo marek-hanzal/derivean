@@ -1,4 +1,4 @@
-// Cohesive planetary astronomy kinematics module: Gough (1981) Faint Young Sun, Darwin/Goldreich-Soter tidal spin-down, USNO right ascension, macro quanta, and GPU arc parameters (252 lines).
+// Cohesive planetary astronomy kinematics module: Gough (1981) Faint Young Sun, Darwin/Goldreich-Soter tidal spin-down, USNO right ascension, geological macro quanta, and GPU arc parameters (257 lines).
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
 
 #include "math/fn/Vector3DoubleOperations.hpp"
@@ -16,6 +16,8 @@ constexpr double kTwoPi = 2.0 * std::numbers::pi;
 constexpr double kQuarterDaySeconds = 21600.0;
 constexpr double kFullDaySeconds = 86400.0;
 constexpr double kCanonicalJulianMonthSeconds = 2629800.0; // Exact 1/12 of a 365.25-day Julian year (30.4375 d)
+constexpr double kCanonicalJulianYearSeconds = 12.0 * kCanonicalJulianMonthSeconds; // Exact 365.25-day Julian year
+constexpr double kCanonicalMillenniumSeconds = 1000.0 * kCanonicalJulianYearSeconds; // Exact 1,000-year geological quantum
 
 double wrapAngleToMinusPiPi(double angleRadians) noexcept {
     double wrapped = std::remainder(angleRadians, kTwoPi);
@@ -236,6 +238,9 @@ double computeCanonicalMacroStepQuantumSeconds(
 ) noexcept {
     if (remainingSeconds <= 0.0) {
         return 0.0;
+    }
+    if (remainingSeconds >= kCanonicalMillenniumSeconds - 1.0e-3) {
+        return std::min(remainingSeconds, kCanonicalMillenniumSeconds);
     }
     if (remainingSeconds >= kCanonicalJulianMonthSeconds - 1.0e-3) {
         return std::min(remainingSeconds, kCanonicalJulianMonthSeconds);

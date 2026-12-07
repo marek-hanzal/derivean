@@ -128,19 +128,49 @@ void handleDesktopEvent(
         } else if (keyCode == SDLK_5) {
             engine::world::queueOrbitalTimeWarpDuration(worldState, 10.0 * kSecondsPerJulianYear);
             applyViewModePointerCapture(mainWindow, worldState.activeViewMode);
+        } else if (keyCode == SDLK_6) {
+            engine::world::queueOrbitalTimeWarpDuration(worldState, 100.0 * kSecondsPerJulianYear);
+            applyViewModePointerCapture(mainWindow, worldState.activeViewMode);
+        } else if (keyCode == SDLK_7) {
+            engine::world::queueOrbitalTimeWarpDuration(worldState, 1000.0 * kSecondsPerJulianYear);
+            applyViewModePointerCapture(mainWindow, worldState.activeViewMode);
+        } else if (keyCode == SDLK_8) {
+            engine::world::queueOrbitalTimeWarpDuration(worldState, 100000.0 * kSecondsPerJulianYear);
+            applyViewModePointerCapture(mainWindow, worldState.activeViewMode);
+        } else if (keyCode == SDLK_9) {
+            engine::world::queueOrbitalTimeWarpDuration(worldState, 1000000.0 * kSecondsPerJulianYear);
+            applyViewModePointerCapture(mainWindow, worldState.activeViewMode);
         } else if (keyCode == SDLK_LEFTBRACKET || keyCode == SDLK_RIGHTBRACKET) {
-            constexpr double kWarpLadder[5] = {
-                0.0, kSecondsPerDay, kSecondsPerJulianYear / 12.0, kSecondsPerJulianYear, 10.0 * kSecondsPerJulianYear
+            constexpr double kWarpLadder[9] = {
+                0.0,
+                kSecondsPerDay,
+                kSecondsPerJulianYear / 12.0,
+                kSecondsPerJulianYear,
+                10.0 * kSecondsPerJulianYear,
+                100.0 * kSecondsPerJulianYear,
+                1000.0 * kSecondsPerJulianYear,
+                100000.0 * kSecondsPerJulianYear,
+                1000000.0 * kSecondsPerJulianYear,
             };
-            int currentIdx = 0;
-            for (int i = 0; i < 5; ++i) {
-                if (worldState.orbitalWarpRateSecondsPerRealSecond >= kWarpLadder[i] - 1.0) {
-                    currentIdx = i;
+            int currentLadderIndex = 0;
+            for (int ladderIndex = 0; ladderIndex < 9; ++ladderIndex) {
+                if (worldState.orbitalWarpRateSecondsPerRealSecond >= kWarpLadder[ladderIndex] - 1.0) {
+                    currentLadderIndex = ladderIndex;
                 }
             }
-            const int nextIdx = std::clamp(currentIdx + ((keyCode == SDLK_RIGHTBRACKET) ? 1 : -1), 0, 4);
-            engine::world::setOrbitalWarpRate(worldState, kWarpLadder[nextIdx]);
+            const int nextLadderIndex =
+                std::clamp(currentLadderIndex + ((keyCode == SDLK_RIGHTBRACKET) ? 1 : -1), 0, 8);
+            engine::world::setOrbitalWarpRate(worldState, kWarpLadder[nextLadderIndex]);
             applyViewModePointerCapture(mainWindow, worldState.activeViewMode);
+        } else if (keyCode == SDLK_M) {
+            if (worldState.activeViewMode == engine::camera::ViewMode::OrbitalGlobe) {
+                const bool reverseCycle = (event.key.mod & SDL_KMOD_SHIFT) != 0;
+                worldState.cameraState.orbitalDiagnosticOverlayMode =
+                    engine::camera::cycleActiveOrbitalDiagnosticOverlayMode(
+                        worldState.cameraState.orbitalDiagnosticOverlayMode,
+                        reverseCycle
+                    );
+            }
         } else if (keyCode == SDLK_PERIOD) {
             worldState.isSimulationPaused = true;
             worldState.pendingSingleStepCount += 1U;

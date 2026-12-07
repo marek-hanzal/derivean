@@ -1,10 +1,11 @@
-// Cohesive parallel E-core GPU planet snapshot conservation, deep interior & Slice 4.3 3-layer diagnostics reduction (371 lines).
+// Cohesive parallel E-core GPU planet snapshot conservation, deep interior, Slice 4.3 3-layer & Slice 4.4 elevation histogram diagnostics reduction (405 lines).
 #include "simulation/fn/ComputeGpuPlanetDiagnostics.hpp"
 
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
 #include "interior/fn/InteriorProperties.hpp"
 #include "material/fn/MaterialCatalog.hpp"
 #include "material/fn/PhaseEquilibrium.hpp"
+#include "planet/fn/ComputeElevationHistogram.hpp"
 #include "planet/fn/InspectPlanetState.hpp"
 
 #include <algorithm>
@@ -47,8 +48,13 @@ struct ReductionChunk {
     double totalChemicalCrustArea = 0.0;
     double maximumChemicalCrustMeters = 0.0;
     double totalLithosphereArea = 0.0;
+    double maximumLithosphereMeters = 0.0;
+    double minimumCrustDensity = std::numeric_limits<double>::max();
+    double maximumCrustDensity = std::numeric_limits<double>::lowest();
     double maximumFelsicFraction = 0.0;
     double totalCrustAgeArea = 0.0;
+    double maximumCrustAgeSeconds = 0.0;
+    double maximumBasalGeothermalFlux = 0.0;
     double totalCrustMantleMassResidualKg = 0.0;
 };
 
@@ -97,6 +103,7 @@ derivean::simulation::planet::PlanetDiagnostics computeGpuPlanetDiagnostics(
     const std::uint32_t workerCount =
         (efficiencyThreadPool != nullptr) ? std::max(1U, efficiencyThreadPool->workerCount()) : 1U;
     std::vector<ReductionChunk> chunks(workerCount);
+    std::vector<double> surfaceElevationsMeters(cellCount, 0.0);
 
     auto reduceRange = [&](std::uint32_t chunkIndex, std::size_t beginIndex, std::size_t endIndex) {
         ReductionChunk local{};
@@ -106,6 +113,7 @@ derivean::simulation::planet::PlanetDiagnostics computeGpuPlanetDiagnostics(
             const double rawDepth = static_cast<double>(state.fluidDepthMeters);
             const double depth = std::max(rawDepth, 1.0e-3);
             const double cellBedrock = static_cast<double>(state.bedrockElevationMeters);
+            surfaceElevationsMeters[cellIndex] = (cellBedrock + depth) - referenceDepth;
             const double temperature = static_cast<double>(state.temperatureKelvin);
             const double momentumX = static_cast<double>(state.momentumComponentX);
             const double momentumY = static_cast<double>(state.momentumComponentY);
@@ -148,8 +156,9 @@ derivean::simulation::planet::PlanetDiagnostics computeGpuPlanetDiagnostics(
             local.totalCrustThicknessArea += cellCrustMeters * area;
             local.minimumCrustThicknessMeters = std::min(local.minimumCrustThicknessMeters, cellCrustMeters);
             local.maximumCrustThicknessMeters = std::max(local.maximumCrustThicknessMeters, cellCrustMeters);
-            local.totalGeothermalPowerWatts +=
-                static_cast<double>(state.basalGeothermalFluxWattsPerSquareMeter) * area;
+            const double cellBasalGeothermalFlux = static_cast<double>(state.basalGeothermalFluxWattsPerSquareMeter);
+            local.totalGeothermalPowerWatts += cellBasalGeothermalFlux * area;
+            local.maximumBasalGeothermalFlux = std::max(local.maximumBasalGeothermalFlux, cellBasalGeothermalFlux);
             const derivean::simulation::planet::CellMechanicalEnergy cellMechanicalEnergy =
                 derivean::simulation::planet::computeCellMechanicalEnergy(
                     area,
@@ -178,11 +187,16 @@ derivean::simulation::planet::PlanetDiagnostics computeGpuPlanetDiagnostics(
                 const double lith = static_cast<double>(layer.lithosphereThicknessMeters);
                 const double felsic = static_cast<double>(layer.crustFelsicFraction);
                 const double age = static_cast<double>(layer.crustAgeSeconds);
+                const double crustDensity = static_cast<double>(layer.crustBulkDensityKilogramsPerCubicMeter);
                 local.totalChemicalCrustArea += chemCrust * area;
                 local.maximumChemicalCrustMeters = std::max(local.maximumChemicalCrustMeters, chemCrust);
                 local.totalLithosphereArea += lith * area;
+                local.maximumLithosphereMeters = std::max(local.maximumLithosphereMeters, lith);
+                local.minimumCrustDensity = std::min(local.minimumCrustDensity, crustDensity);
+                local.maximumCrustDensity = std::max(local.maximumCrustDensity, crustDensity);
                 local.maximumFelsicFraction = std::max(local.maximumFelsicFraction, felsic);
                 local.totalCrustAgeArea += age * area;
+                local.maximumCrustAgeSeconds = std::max(local.maximumCrustAgeSeconds, age);
                 local.totalCrustMantleMassResidualKg +=
                     (static_cast<double>(layer.chemicalCrustMassKilogramsPerSquareMeter) +
                      static_cast<double>(layer.mantleSourceMassDeltaKilogramsPerSquareMeter)) * area;
@@ -239,8 +253,14 @@ derivean::simulation::planet::PlanetDiagnostics computeGpuPlanetDiagnostics(
         combined.maximumChemicalCrustMeters =
             std::max(combined.maximumChemicalCrustMeters, chunk.maximumChemicalCrustMeters);
         combined.totalLithosphereArea += chunk.totalLithosphereArea;
+        combined.maximumLithosphereMeters = std::max(combined.maximumLithosphereMeters, chunk.maximumLithosphereMeters);
+        combined.minimumCrustDensity = std::min(combined.minimumCrustDensity, chunk.minimumCrustDensity);
+        combined.maximumCrustDensity = std::max(combined.maximumCrustDensity, chunk.maximumCrustDensity);
         combined.maximumFelsicFraction = std::max(combined.maximumFelsicFraction, chunk.maximumFelsicFraction);
         combined.totalCrustAgeArea += chunk.totalCrustAgeArea;
+        combined.maximumCrustAgeSeconds = std::max(combined.maximumCrustAgeSeconds, chunk.maximumCrustAgeSeconds);
+        combined.maximumBasalGeothermalFlux =
+            std::max(combined.maximumBasalGeothermalFlux, chunk.maximumBasalGeothermalFlux);
         combined.totalCrustMantleMassResidualKg += chunk.totalCrustMantleMassResidualKg;
     }
 
@@ -301,17 +321,31 @@ derivean::simulation::planet::PlanetDiagnostics computeGpuPlanetDiagnostics(
         (planetGrid.totalSurfaceAreaSquareMeters > 0.0)
             ? (combined.totalLithosphereArea / planetGrid.totalSurfaceAreaSquareMeters)
             : 0.0;
+    diagnostics.maximumLithosphereThicknessMeters = combined.maximumLithosphereMeters;
+    const bool hasMantleLayerSamples = !gpuMantleLayerStates.empty();
+    diagnostics.minimumCrustBulkDensityKilogramsPerCubicMeter = hasMantleLayerSamples
+        ? combined.minimumCrustDensity
+        : interiorConfig.mantleReferenceAsthenosphereDensityKilogramsPerCubicMeter;
+    diagnostics.maximumCrustBulkDensityKilogramsPerCubicMeter = hasMantleLayerSamples
+        ? combined.maximumCrustDensity
+        : interiorConfig.mantleReferenceAsthenosphereDensityKilogramsPerCubicMeter;
     diagnostics.maximumCrustFelsicFraction = combined.maximumFelsicFraction;
     diagnostics.meanCrustAgeSeconds =
         (planetGrid.totalSurfaceAreaSquareMeters > 0.0)
             ? (combined.totalCrustAgeArea / planetGrid.totalSurfaceAreaSquareMeters)
             : 0.0;
+    diagnostics.maximumCrustAgeSeconds = combined.maximumCrustAgeSeconds;
+    diagnostics.maximumBasalGeothermalFluxWattsPerSquareMeter = combined.maximumBasalGeothermalFlux;
     const double totalInitialUpperMantleSourceMassKg =
         planetGrid.totalSurfaceAreaSquareMeters *
         derivean::simulation::interior::computeInitialUpperMantleSourceMassKilogramsPerSquareMeter(interiorConfig);
     diagnostics.relativeCrustMantleMassDrift = (totalInitialUpperMantleSourceMassKg > 0.0)
         ? (combined.totalCrustMantleMassResidualKg / totalInitialUpperMantleSourceMassKg)
         : 0.0;
+    diagnostics.elevationHistogram = derivean::simulation::planet::computeAreaWeightedElevationHistogram(
+        surfaceElevationsMeters,
+        std::span<const double>(planetGrid.cellAreasSquareMeters.data(), cellCount)
+    );
     diagnostics.totalMechanicalEnergyJoules = combined.totalKineticEnergy + combined.totalPotentialEnergy;
     if (initialTotalMassKilograms > 0.0) {
         diagnostics.relativeMassDrift =

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "camera/type/OrbitalDiagnosticOverlayMode.hpp"
 #include "camera/type/ViewMode.hpp"
 #include "planet/type/PlanetCellSample.hpp"
 #include "planet/type/PlanetDiagnostics.hpp"
@@ -18,6 +19,9 @@ struct FrameDiagnosticReport {
     double landingTransitionProgressFraction = 1.0;
     bool isOrbitalWarpActive = false;
     double orbitalWarpRateSecondsPerRealSecond = 0.0;
+    bool isOrbitalFlatMapEnabled = false;
+    camera::OrbitalDiagnosticOverlayMode activeOrbitalDiagnosticOverlayMode =
+        camera::OrbitalDiagnosticOverlayMode::NaturalSurface;
 
     double frameRateFramesPerSecond = 0.0;
     double gpuDispatchMilliseconds = 0.0;

@@ -160,8 +160,8 @@ bool initializeGpuSimulationResources(
     resources.planetEdgeFluxBuffer = graphicsDevice.createInitializedStorageBuffer(computeStorageUsage, nullptr, edgeFluxBytes);
     resources.planetCellStateBuffers[0] = graphicsDevice.createInitializedStorageBuffer(storageUsage, initialPlanetStates.data(), planetStateBytes);
     resources.planetCellStateBuffers[1] = graphicsDevice.createInitializedStorageBuffer(storageUsage, initialPlanetStates.data(), planetStateBytes);
-    resources.planetMantleLayerBuffers[0] = graphicsDevice.createInitializedStorageBuffer(computeStorageUsage, initialMantleLayerStates.data(), mantleLayerBytes);
-    resources.planetMantleLayerBuffers[1] = graphicsDevice.createInitializedStorageBuffer(computeStorageUsage, initialMantleLayerStates.data(), mantleLayerBytes);
+    resources.planetMantleLayerBuffers[0] = graphicsDevice.createInitializedStorageBuffer(storageUsage, initialMantleLayerStates.data(), mantleLayerBytes);
+    resources.planetMantleLayerBuffers[1] = graphicsDevice.createInitializedStorageBuffer(storageUsage, initialMantleLayerStates.data(), mantleLayerBytes);
     resources.surfaceCellStateBuffers[0] = graphicsDevice.createInitializedStorageBuffer(storageUsage, nullptr, surfaceStateBytes);
     resources.surfaceCellStateBuffers[1] = graphicsDevice.createInitializedStorageBuffer(storageUsage, nullptr, surfaceStateBytes);
     resources.groupFluxScratchBuffer = graphicsDevice.createInitializedStorageBuffer(computeStorageUsage, nullptr, scratchBytes);

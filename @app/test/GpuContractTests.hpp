@@ -107,6 +107,13 @@ bool verifySkyDomeAndPhysicalSun126(
     const render::device::GraphicsDevice& graphicsDevice
 );
 
+// Verifies Slice 4.4 (#97): bit-identical geological orbital time-warp across warp speeds and frame budgets,
+// authoritative GPU diagnostic map overlays (3D globe & 2:1 flat map), area-weighted elevation histogram,
+// and same-seed GPU A/B ablation comparison.
+bool verifyGeologicalWarpOverlaysAndAblation97(
+    const render::device::GraphicsDevice& graphicsDevice
+);
+
 // Sub-5-second core GPU physics & mathematics loop (conservation, AMR coupling, radiative/solar/phase,
 // +100y emergent interior/isostasy, #95 cap/remelt felsic balance, sky fallback & #110 player collision).
 bool verifyFastPhysicsAndMathContracts(

@@ -61,6 +61,10 @@ public:
     );
 
     bool downloadActiveSurfaceStates(std::vector<engine::gpu::GpuSurfaceCellState>& outStates) const;
+    bool downloadActivePlanetAndMantleStates(
+        std::vector<engine::gpu::GpuPlanetCellState>& outputPlanetCellStates,
+        std::vector<engine::gpu::GpuPlanetMantleLayerState>& outputPlanetMantleLayerStates
+    ) const;
     bool uploadSurfaceStatesBlocking(std::span<const engine::gpu::GpuSurfaceCellState> states);
     bool downloadSurfaceBoundaryLedger(
         std::array<SurfaceDomainLedgerEntry, engine::gpu::gpuSurfaceDomainCount>& outLedger
@@ -85,6 +89,9 @@ public:
 
     SDL_GPUBuffer* activePlanetCellStateBuffer() const noexcept {
         return resources_.planetCellStateBuffers[resources_.activePlanetBufferIndex];
+    }
+    SDL_GPUBuffer* activePlanetMantleLayerBuffer() const noexcept {
+        return resources_.planetMantleLayerBuffers[resources_.activePlanetBufferIndex];
     }
     SDL_GPUBuffer* planetGlobeVertexBuffer() const noexcept { return resources_.planetGlobeVertexBuffer; }
     std::uint32_t planetGlobeVertexCount() const noexcept { return resources_.planetGlobeVertexCount; }

@@ -1,7 +1,7 @@
 // Cohesive watertight dual-Delaunay planetary vertex shader supporting:
 // 1. Adaptive N=48 / N=4 / N=2 / N=1 1:1 surface-to-space horizon sphere (#107, #108),
-// 2. Smooth subdivided watertight 3D Orbital Globe preview with continuous topographic slope normals & smooth material albedo,
-// 3. Seamless 3-strip 2:1 equirectangular Flat Map projection with antimeridian unwrapping & pole stitching (333 lines).
+// 2. Smooth subdivided watertight 3D Orbital Globe preview with continuous topographic slope normals, smooth material albedo & GPU-only diagnostic overlays (#97),
+// 3. Seamless 3-strip 2:1 equirectangular Flat Map projection with antimeridian unwrapping & pole stitching (422 lines).
 #include "simulation/PhaseEquilibriumCommon.slang"
 
 struct GlobeVertexUniforms {
@@ -12,6 +12,8 @@ struct GlobeVertexUniforms {
     float4 surfaceAnchorNorthAndBias;// xyz = anchor north ECEF, w = horizonRadialBiasMeters
     float4 flatMapParams;            // x = isFlatMap [0/1], y = centerEastLonRad, z = centerLatRad, w = stripLonOffsetRad
     float4 flatMapScale;             // x = scaleX, y = scaleY, z = orbitalSubdivMultiplier, w = unused
+    float4 diagnosticOverlayParameters;  // x = overlayModeIndex, y = initialMantleTemperatureKelvin, z = upperMantleReferenceTemperatureKelvin, w = crustAgeScaleYears
+    float4 diagnosticOverlayScaleLimits; // x = maxChemicalCrustMeters, y = maxLithosphereMeters, z = felsicDensity, w = mantleDensity
 };
 
 struct PlanetGlobeVertex {
@@ -29,16 +31,27 @@ struct PlanetCellState {
     float4 interiorEnergyLedger;
 };
 
+struct PlanetMantleLayerState {
+    float4 lowerAndBroadState;
+    float4 crustAndLithosphereState;
+    float4 densityViscosityAndTopography;
+    float4 massConservationState;
+    float4 meltDepletionAndReplenishmentState;
+    float4 replenishedMeltDepletionState;
+};
+
 #ifdef DERIVEAN_DXIL
 ConstantBuffer<GlobeVertexUniforms> uniforms : register(b0, space1);
 StructuredBuffer<PlanetGlobeVertex> globeVertices : register(t0, space0);
 StructuredBuffer<PlanetCellState> planetCellStates : register(t1, space0);
 StructuredBuffer<GpuMaterialParameters> materialTable : register(t2, space0);
+StructuredBuffer<PlanetMantleLayerState> planetMantleLayerStates : register(t3, space0);
 #else
 ConstantBuffer<GlobeVertexUniforms> uniforms;
 StructuredBuffer<PlanetGlobeVertex> globeVertices;
 StructuredBuffer<PlanetCellState> planetCellStates;
 StructuredBuffer<GpuMaterialParameters> materialTable;
+StructuredBuffer<PlanetMantleLayerState> planetMantleLayerStates;
 #endif
 
 static const float kPi = 3.14159265358979323846;
@@ -249,9 +262,12 @@ VertexOutput vsMain(uint vertexIdentifier : SV_VertexID) {
     const float3 d2 = v2.directionAndCoordinateU.xyz;
     const float3 unitDirection = normalize(w0 * d0 + w1 * d1 + w2 * d2);
 
-    const PlanetCellState s0 = planetCellStates[asuint(v0.normalAndCellIndexBits.w)];
-    const PlanetCellState s1 = planetCellStates[asuint(v1.normalAndCellIndexBits.w)];
-    const PlanetCellState s2 = planetCellStates[asuint(v2.normalAndCellIndexBits.w)];
+    const uint cellIndex0 = asuint(v0.normalAndCellIndexBits.w);
+    const uint cellIndex1 = asuint(v1.normalAndCellIndexBits.w);
+    const uint cellIndex2 = asuint(v2.normalAndCellIndexBits.w);
+    const PlanetCellState s0 = planetCellStates[cellIndex0];
+    const PlanetCellState s1 = planetCellStates[cellIndex1];
+    const PlanetCellState s2 = planetCellStates[cellIndex2];
 
     const float refDepth = uniforms.globeParameters.y;
     const float elev0 = s0.substrateAndMaterial.x + max(s0.depthAndMomentum.x, 1.0e-3) - refDepth;
@@ -261,13 +277,86 @@ VertexOutput vsMain(uint vertexIdentifier : SV_VertexID) {
     const float temperatureKelvin =
         w0 * s0.thermalAndRates.y + w1 * s1.thermalAndRates.y + w2 * s2.thermalAndRates.y;
 
-    const GpuMaterialParameters m0 = materialTable[min(uint(s0.substrateAndMaterial.z + 0.5), 127u)];
-    const GpuMaterialParameters m1 = materialTable[min(uint(s1.substrateAndMaterial.z + 0.5), 127u)];
-    const GpuMaterialParameters m2 = materialTable[min(uint(s2.substrateAndMaterial.z + 0.5), 127u)];
-    const float4 smoothMatOptical =
-        w0 * m0.opticalSurfaceAndEmission +
-        w1 * m1.opticalSurfaceAndEmission +
-        w2 * m2.opticalSurfaceAndEmission;
+    const uint overlayModeIndex = uint(uniforms.diagnosticOverlayParameters.x + 0.5);
+    float4 vertexColorOrDiagnostic = float4(0.0, 0.0, 0.0, 0.0);
+    if (overlayModeIndex == 0u) {
+        const GpuMaterialParameters m0 = materialTable[min(uint(s0.substrateAndMaterial.z + 0.5), 127u)];
+        const GpuMaterialParameters m1 = materialTable[min(uint(s1.substrateAndMaterial.z + 0.5), 127u)];
+        const GpuMaterialParameters m2 = materialTable[min(uint(s2.substrateAndMaterial.z + 0.5), 127u)];
+        vertexColorOrDiagnostic =
+            w0 * m0.opticalSurfaceAndEmission +
+            w1 * m1.opticalSurfaceAndEmission +
+            w2 * m2.opticalSurfaceAndEmission;
+    } else {
+        float diagnosticScalar = 0.0;
+        if (overlayModeIndex == 1u) {
+            // Crust & mechanical lithosphere thickness (authoritative GPU chemical crust + lithosphere).
+            const PlanetMantleLayerState mantleLayer0 = planetMantleLayerStates[cellIndex0];
+            const PlanetMantleLayerState mantleLayer1 = planetMantleLayerStates[cellIndex1];
+            const PlanetMantleLayerState mantleLayer2 = planetMantleLayerStates[cellIndex2];
+            const float chemicalCrustMeters =
+                w0 * mantleLayer0.crustAndLithosphereState.x +
+                w1 * mantleLayer1.crustAndLithosphereState.x +
+                w2 * mantleLayer2.crustAndLithosphereState.x;
+            const float lithosphereMeters =
+                w0 * mantleLayer0.crustAndLithosphereState.w +
+                w1 * mantleLayer1.crustAndLithosphereState.w +
+                w2 * mantleLayer2.crustAndLithosphereState.w;
+            const float chemicalFraction = sqrt(
+                clamp(chemicalCrustMeters / max(uniforms.diagnosticOverlayScaleLimits.x, 1.0), 0.0, 1.0)
+            );
+            const float lithosphereFraction = sqrt(
+                clamp(lithosphereMeters / max(uniforms.diagnosticOverlayScaleLimits.y, 1.0), 0.0, 1.0)
+            );
+            diagnosticScalar = saturate(0.75 * chemicalFraction + 0.25 * lithosphereFraction);
+        } else if (overlayModeIndex == 2u) {
+            // Coupled surface temperature & upper-mantle thermal anomaly (reads planetCellStates only).
+            const float mantleDelta0 = s0.interiorThermalState.x + s0.interiorThermalState.y;
+            const float mantleDelta1 = s1.interiorThermalState.x + s1.interiorThermalState.y;
+            const float mantleDelta2 = s2.interiorThermalState.x + s2.interiorThermalState.y;
+            const float upperMantleTemperatureKelvin =
+                uniforms.diagnosticOverlayParameters.y +
+                (w0 * mantleDelta0 + w1 * mantleDelta1 + w2 * mantleDelta2);
+            const float surfaceNormalized = saturate((temperatureKelvin - 200.0) / 2200.0);
+            const float mantleAnomalyNormalized = saturate(
+                ((upperMantleTemperatureKelvin - uniforms.diagnosticOverlayParameters.z) + 250.0) / 700.0
+            );
+            diagnosticScalar = saturate(0.65 * surfaceNormalized + 0.35 * mantleAnomalyNormalized);
+        } else if (overlayModeIndex == 3u) {
+            // Crustal / lithospheric bulk density [kg/m^3].
+            const PlanetMantleLayerState mantleLayer0 = planetMantleLayerStates[cellIndex0];
+            const PlanetMantleLayerState mantleLayer1 = planetMantleLayerStates[cellIndex1];
+            const PlanetMantleLayerState mantleLayer2 = planetMantleLayerStates[cellIndex2];
+            const float bulkDensityKilogramsPerCubicMeter =
+                w0 * mantleLayer0.densityViscosityAndTopography.x +
+                w1 * mantleLayer1.densityViscosityAndTopography.x +
+                w2 * mantleLayer2.densityViscosityAndTopography.x;
+            const float felsicDensity = uniforms.diagnosticOverlayScaleLimits.z;
+            const float densitySpan = max(uniforms.diagnosticOverlayScaleLimits.w - felsicDensity, 1.0);
+            diagnosticScalar = saturate((bulkDensityKilogramsPerCubicMeter - felsicDensity) / densitySpan);
+        } else if (overlayModeIndex == 4u) {
+            // Crust formation age [years, log-scaled to span young recycling through old cratonic nuclei].
+            const PlanetMantleLayerState mantleLayer0 = planetMantleLayerStates[cellIndex0];
+            const PlanetMantleLayerState mantleLayer1 = planetMantleLayerStates[cellIndex1];
+            const PlanetMantleLayerState mantleLayer2 = planetMantleLayerStates[cellIndex2];
+            const float crustAgeSeconds =
+                w0 * mantleLayer0.crustAndLithosphereState.z +
+                w1 * mantleLayer1.crustAndLithosphereState.z +
+                w2 * mantleLayer2.crustAndLithosphereState.z;
+            const float crustAgeYears = max(0.0, crustAgeSeconds / 31557600.0);
+            const float referenceScaleYears = max(uniforms.diagnosticOverlayParameters.w, 1.0);
+            diagnosticScalar = saturate(log(1.0 + crustAgeYears) / log(1.0 + referenceScaleYears));
+        } else if (overlayModeIndex == 5u) {
+            // Basal geothermal / heat-pipe flux [W/m^2, log10 across 0.01 .. 1e5 W/m^2] (reads planetCellStates only).
+            const float basalGeothermalFlux =
+                w0 * s0.interiorThermalState.w +
+                w1 * s1.interiorThermalState.w +
+                w2 * s2.interiorThermalState.w;
+            const float logTenFlux = log(max(basalGeothermalFlux, 1.0e-3)) * 0.4342944819;
+            diagnosticScalar = saturate((logTenFlux + 2.0) / 7.0);
+        }
+        vertexColorOrDiagnostic = float4(diagnosticScalar, 0.0, 0.0, 0.0);
+    }
 
     // Continuous 6x-amplified topographic slope normal across shared Delaunay vertices so mountain ranges
     // and craters read crisply on both the 3D Globe and the 2:1 Flat Map without detached hexagon seams.
@@ -289,7 +378,7 @@ VertexOutput vsMain(uint vertexIdentifier : SV_VertexID) {
     output.ambientOcclusionFactor = 1.0;
     output.smoothSurfaceFactor = 1.0;
     output.surfaceLocalPosition = unitDirection;
-    output.vertexMaterialColorAndEmissivity = smoothMatOptical;
+    output.vertexMaterialColorAndEmissivity = vertexColorOrDiagnostic;
 
     if (isFlatMap) {
         // East-positive longitude = atan2(-z, x), latitude = asin(y) matching SurfaceAnchorFunctions.

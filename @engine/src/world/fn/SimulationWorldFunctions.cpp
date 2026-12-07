@@ -437,6 +437,8 @@ FrameDiagnosticReport buildFrameDiagnosticReport(
         (worldState.pendingOrbitalWarpSeconds > 0.0 ||
          (!worldState.isSimulationPaused && worldState.orbitalWarpRateSecondsPerRealSecond > 0.0));
     report.orbitalWarpRateSecondsPerRealSecond = worldState.orbitalWarpRateSecondsPerRealSecond;
+    report.isOrbitalFlatMapEnabled = worldState.cameraState.orbitalFlatMapEnabled;
+    report.activeOrbitalDiagnosticOverlayMode = worldState.cameraState.orbitalDiagnosticOverlayMode;
     report.frameRateFramesPerSecond = frameRateFramesPerSecond;
     report.gpuDispatchMilliseconds = worldState.lastGpuDispatchMilliseconds;
     report.gpuPlanetCellCount = worldState.planetGrid.totalCellCount;

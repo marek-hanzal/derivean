@@ -1,4 +1,4 @@
-// Cohesive ping-pong deep-time planetary radiative + solar + 2-layer Rayleigh-Benard mantle convection + Slice 4.3 differentiation/isostasy shader (462 lines).
+// Cohesive ping-pong deep-time planetary radiative + solar + 2-layer Rayleigh-Benard mantle convection + Slice 4.3 differentiation/isostasy shader (470 lines).
 #include "simulation/InteriorThermalCommon.slang"
 #include "simulation/SolarInsolationCommon.slang"
 
@@ -219,6 +219,11 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
             topology.incidentSignsHigh.y,
         };
         const uint incidentCount = min(uint(topology.areaAndCounts.z + 0.5), 6u);
+        const float selfAreaSquareMeters = topology.areaAndCounts.x;
+        const float selfUpperTemperature = cellState.interiorThermalState.x + cellState.interiorThermalState.y;
+        const float selfLowerTemperature =
+            currentMantleLayer.lowerAndBroadState.x + currentMantleLayer.lowerAndBroadState.y;
+        const float2 selfBroadState = currentMantleLayer.lowerAndBroadState.zw;
         float accumulatedUpperFluxHigh = 0.0;
         float accumulatedUpperFluxLow = 0.0;
         float accumulatedLowerFluxHigh = 0.0;
@@ -227,33 +232,36 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
         float accumulatedBroadFluxLow = 0.0;
         for (uint slotIndex = 0u; slotIndex < incidentCount; ++slotIndex) {
             const PlanetEdgeGeometry edge = planetEdges[edgeIndices[slotIndex]];
-            const PlanetCellState firstState = planetCellStatesInput[edge.firstCellIndex];
-            const PlanetCellState secondState = planetCellStatesInput[edge.secondCellIndex];
-            const PlanetMantleLayerState firstLayer = planetMantleLayerStatesInput[edge.firstCellIndex];
-            const PlanetMantleLayerState secondLayer = planetMantleLayerStatesInput[edge.secondCellIndex];
-            const PlanetCellTopology firstTopology = planetTopology[edge.firstCellIndex];
-            const PlanetCellTopology secondTopology = planetTopology[edge.secondCellIndex];
-            const float minIncidentArea = min(firstTopology.areaAndCounts.x, secondTopology.areaAndCounts.x);
+            const bool isCurrentCellFirst = (edge.firstCellIndex == cellIndex);
+            const uint neighborCellIndex = isCurrentCellFirst ? edge.secondCellIndex : edge.firstCellIndex;
+            const float2 neighborUpperThermal = planetCellStatesInput[neighborCellIndex].interiorThermalState.xy;
+            const float4 neighborLowerAndBroad = planetMantleLayerStatesInput[neighborCellIndex].lowerAndBroadState;
+            const float neighborAreaSquareMeters = planetTopology[neighborCellIndex].areaAndCounts.x;
+            const float minimumIncidentArea = min(selfAreaSquareMeters, neighborAreaSquareMeters);
 
-            const float firstUpper = firstState.interiorThermalState.x + firstState.interiorThermalState.y;
-            const float secondUpper = secondState.interiorThermalState.x + secondState.interiorThermalState.y;
-            const float firstLower = firstLayer.lowerAndBroadState.x + firstLayer.lowerAndBroadState.y;
-            const float secondLower = secondLayer.lowerAndBroadState.x + secondLayer.lowerAndBroadState.y;
+            const float neighborUpperTemperature = neighborUpperThermal.x + neighborUpperThermal.y;
+            const float neighborLowerTemperature = neighborLowerAndBroad.x + neighborLowerAndBroad.y;
+            const float firstUpper = isCurrentCellFirst ? selfUpperTemperature : neighborUpperTemperature;
+            const float secondUpper = isCurrentCellFirst ? neighborUpperTemperature : selfUpperTemperature;
+            const float firstLower = isCurrentCellFirst ? selfLowerTemperature : neighborLowerTemperature;
+            const float secondLower = isCurrentCellFirst ? neighborLowerTemperature : selfLowerTemperature;
+            const float2 firstBroadState = isCurrentCellFirst ? selfBroadState : neighborLowerAndBroad.zw;
+            const float2 secondBroadState = isCurrentCellFirst ? neighborLowerAndBroad.zw : selfBroadState;
             const float broadDifference =
-                (firstLayer.lowerAndBroadState.z - secondLayer.lowerAndBroadState.z) +
-                (firstLayer.lowerAndBroadState.w - secondLayer.lowerAndBroadState.w);
+                (firstBroadState.x - secondBroadState.x) +
+                (firstBroadState.y - secondBroadState.y);
 
             const float upperFlux = computePassiveMantleEdgeDiffusiveFluxGpu(
                 uniforms.interiorPlumeParameters.w, firstUpper, secondUpper,
-                edge.edgeLengthMeters, edge.centerDistanceMeters, minIncidentArea, uniforms.jumpDeltaSeconds
+                edge.edgeLengthMeters, edge.centerDistanceMeters, minimumIncidentArea, uniforms.jumpDeltaSeconds
             );
             const float lowerFlux = computePassiveMantleEdgeDiffusiveFluxGpu(
                 uniforms.interiorTwoLayerParameters.z, firstLower, secondLower,
-                edge.edgeLengthMeters, edge.centerDistanceMeters, minIncidentArea, uniforms.jumpDeltaSeconds
+                edge.edgeLengthMeters, edge.centerDistanceMeters, minimumIncidentArea, uniforms.jumpDeltaSeconds
             );
             const float broadFlux = computePassiveMantleEdgeDiffusiveFluxGpu(
                 uniforms.interiorTwoLayerParameters.w, broadDifference, 0.0,
-                edge.edgeLengthMeters, edge.centerDistanceMeters, minIncidentArea, uniforms.jumpDeltaSeconds
+                edge.edgeLengthMeters, edge.centerDistanceMeters, minimumIncidentArea, uniforms.jumpDeltaSeconds
             );
             const float edgeSign = edgeSigns[slotIndex];
             addDoubleSingleFastMathSafe(accumulatedUpperFluxHigh, accumulatedUpperFluxLow, -edgeSign * upperFlux);

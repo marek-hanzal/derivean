@@ -79,6 +79,8 @@ int main(int argumentCount, char** argumentValues) {
             ok = application::test::verifySurfaceLightingAndCastShadows(graphicsDevice);
         } else if (std::strcmp(suiteName, "sky") == 0) {
             ok = application::test::verifySkyDomeAndPhysicalSun126(graphicsDevice);
+        } else if (std::strcmp(suiteName, "warp") == 0 || std::strcmp(suiteName, "geological") == 0) {
+            ok = application::test::verifyGeologicalWarpOverlaysAndAblation97(graphicsDevice);
         } else if (std::strcmp(suiteName, "replay") == 0) {
             ok = application::test::verifyBudgetedReplayFrameTime74(graphicsDevice);
         } else {
@@ -251,6 +253,8 @@ int main(int argumentCount, char** argumentValues) {
     if (offscreenColor != nullptr) {
         SDL_ReleaseGPUTexture(graphicsDevice.deviceHandle(), offscreenColor);
     }
+    // Shut down the smoke-test RmlUi context before running independent suites that own their own DiagnosticHud (#97).
+    diagnosticHud.shutdown();
 
     const bool walkMovedOnSphere = std::abs(worldState.surfaceAnchor.latitudeDegrees - initialLatitude) > 1.0e-6;
     engine::world::switchActiveViewMode(worldState, engine::camera::ViewMode::SurfaceVoxels);
@@ -317,6 +321,9 @@ int main(int argumentCount, char** argumentValues) {
     const bool skyAndSunVerified = runTimedSuite("skyAndSun126", [&]() {
         return application::test::verifySkyDomeAndPhysicalSun126(graphicsDevice);
     });
+    const bool geologicalWarpVerified = runTimedSuite("geologicalWarp97", [&]() {
+        return application::test::verifyGeologicalWarpOverlaysAndAblation97(graphicsDevice);
+    });
 
     // Measure deep-time radiative jump GPU latency across all 1,089,538 cells (planet + 4 surface domains).
     const auto jumpBenchStart = std::chrono::steady_clock::now();
@@ -350,6 +357,7 @@ int main(int argumentCount, char** argumentValues) {
         playerLocomotionVerified &&
         lightingAndShadowsVerified &&
         skyAndSunVerified &&
+        geologicalWarpVerified &&
         finalReport.inspectedVoxelColumn.hasValidHit &&
         finalReport.inspectedVoxelColumn.temperatureKelvin >= 1700.0 &&
         finalReport.inspectedVoxelColumn.temperatureKelvin <= 2700.0 &&

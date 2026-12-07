@@ -139,6 +139,9 @@ int main(int /*argumentCount*/, char** /*argumentValues*/) {
         if (const auto requestedWarpRate = diagnosticOverlay.consumePendingWarpRateSecondsPerRealSecond()) {
             engine::world::setOrbitalWarpRate(worldState, *requestedWarpRate);
         }
+        if (const auto requestedOverlayMode = diagnosticOverlay.consumePendingOrbitalDiagnosticOverlayMode()) {
+            worldState.cameraState.orbitalDiagnosticOverlayMode = *requestedOverlayMode;
+        }
         gpuSimulationEngine.preparePendingSurfaceTransition(worldState);
 
         const bool orbitalWarpPending =
@@ -175,7 +178,7 @@ int main(int /*argumentCount*/, char** /*argumentValues*/) {
                 engine::player::resolveSurfaceProbeRayForFrame(worldState, swapchainAspect);
 
             if (orbitalWarpPending) {
-                gpuSimulationEngine.dispatchOrbitalTimeWarpBudget(commandBuffer, worldState, frameDeltaSeconds, 8U);
+                gpuSimulationEngine.dispatchOrbitalTimeWarpBudget(commandBuffer, worldState, frameDeltaSeconds, 32U);
                 gpuSimulationEngine.dispatchFrameSimulation(
                     commandBuffer,
                     worldState,
