@@ -1,6 +1,6 @@
 // Cohesive #110 + #127 locomotion, multi-scale swept D0/coarse solid & free-surface wave capsule collision,
 // strict ray-bound teleport, density-coupled Archimedes buoyancy/swim, sub-surface underside rendering,
-// and 120 Hz probe ring tests (2148 lines).
+// and 120 Hz probe ring tests (2400 lines).
 #include "GpuContractTests.hpp"
 
 #include "camera/fn/CameraOperations.hpp"
@@ -2089,6 +2089,258 @@ bool verifyPlayerLocomotionAndCollision110(const render::device::GraphicsDevice&
                     verifyDelayedRidgeAndTroughTransition(
                         waterMaterialSlot, 293.15f, 293.15f + 333500.0f / 4182.0f, 101325.0, "water"
                     );
+                if (transitionOk) {
+                    // #127 P2 review fix regression: on a deferred surface-shift frame (pendingGpuShiftEastMeters
+                // or pendingGpuShiftNorthMeters != 0 before GPU VRAM shift commits), rendered terrain geometry,
+                // frustum culling, CSM shadows, grain origin, and camera submergence optics must all share one
+                // unified resident-buffer coordinate frame and match the post-commit render at zero sim step.
+                const auto savedSurfaceAnchor = waveWorld.surfaceAnchor;
+                const std::uint64_t savedAnchorGeneration = waveWorld.surfaceAnchorGeneration;
+                const double savedAtmosphericPressurePascals =
+                    waveWorld.currentPlanetState.surfaceAtmosphericPressurePascals;
+                std::vector<engine::gpu::GpuSurfaceCellState> savedSurfaceStatesForIsolation;
+                transitionOk = waveEngine.downloadActiveSurfaceStates(savedSurfaceStatesForIsolation);
+
+                auto verifyDeferredPendingShiftRenderConsistency = [&](bool testNorthAxis,
+                                                                       bool testTranslucentWaterBasin,
+                                                                       const char* caseLabel) -> bool {
+                    waveWorld.pendingGpuShiftEastMeters = 0.0;
+                    waveWorld.pendingGpuShiftNorthMeters = 0.0;
+                    std::vector<engine::gpu::GpuSurfaceCellState> plateauStates(
+                        engine::gpu::gpuSurfaceDomainCount * 512U * 512U
+                    );
+                    const float planetReferenceDepthMeters =
+                        static_cast<float>(waveWorld.planetConfiguration.referenceFluidDepthMeters);
+                    const float coldTemperatureKelvin = 293.15f;
+                    const float coldEnthalpyKelvin = coldTemperatureKelvin + 333500.0f / 4182.0f;
+                    const float hotTemperatureKelvin = 2250.0f;
+                    const float hotEnthalpyKelvin = hotTemperatureKelvin + 400000.0f / 1200.0f;
+                    const float plateauTemperatureKelvin =
+                        testTranslucentWaterBasin ? coldTemperatureKelvin : hotTemperatureKelvin;
+                    const float plateauEnthalpyKelvin =
+                        testTranslucentWaterBasin ? coldEnthalpyKelvin : hotEnthalpyKelvin;
+                    const float plateauMaterialSlot =
+                        testTranslucentWaterBasin ? waterMaterialSlot : magmaMaterialSlot;
+                    for (std::uint32_t domainIndex = 0U; domainIndex < engine::gpu::gpuSurfaceDomainCount; ++domainIndex) {
+                        const float referenceDepthMeters =
+                            static_cast<float>(engine::gpu::gpuSurfaceDomainReferenceDepthMeters[domainIndex]);
+                        const float spacingMeters =
+                            static_cast<float>(engine::gpu::gpuSurfaceDomainSpacingMeters[domainIndex]);
+                        const float halfSpanMeters = 256.0f * spacingMeters;
+                        const std::size_t domainBase = static_cast<std::size_t>(domainIndex) * 512U * 512U;
+                        for (std::uint32_t northCell = 0U; northCell < 512U; ++northCell) {
+                            const float northMeters =
+                                (static_cast<float>(northCell) + 0.5f) * spacingMeters - halfSpanMeters;
+                            for (std::uint32_t eastCell = 0U; eastCell < 512U; ++eastCell) {
+                                const float eastMeters =
+                                    (static_cast<float>(eastCell) + 0.5f) * spacingMeters - halfSpanMeters;
+                                const float axisCoordinateMeters = testNorthAxis ? northMeters : eastMeters;
+                                const bool isElevatedPlateau = (domainIndex == 0U && axisCoordinateMeters >= 2.0f);
+                                const float cellDepthMeters = referenceDepthMeters + (isElevatedPlateau ? 8.0f : 0.0f);
+                                const float cellTemperatureKelvin =
+                                    isElevatedPlateau ? plateauTemperatureKelvin : coldTemperatureKelvin;
+                                const float cellEnthalpyKelvin =
+                                    isElevatedPlateau ? plateauEnthalpyKelvin : coldEnthalpyKelvin;
+                                const float cellMaterialSlot =
+                                    isElevatedPlateau ? plateauMaterialSlot : waterMaterialSlot;
+                                auto& cell = plateauStates[domainBase + static_cast<std::size_t>(northCell) * 512U + eastCell];
+                                cell.fluidDepthMeters = cellDepthMeters;
+                                cell.bedrockElevationMeters = 0.0f;
+                                cell.temperatureKelvin = cellTemperatureKelvin;
+                                cell.depthTemperatureProduct = cellDepthMeters * cellEnthalpyKelvin;
+                                cell.depthTemperatureProductLow = 0.0f;
+                                cell.solidFraction = 0.0f;
+                                cell.gpuMaterialIndex = cellMaterialSlot;
+                                cell.thermodynamicMaterialIndex = cellMaterialSlot;
+                                cell.thermalColumnDepthMeters = planetReferenceDepthMeters;
+                            }
+                        }
+                    }
+                    if (!waveEngine.uploadSurfaceStatesBlocking(plateauStates)) {
+                        return false;
+                    }
+
+                    waveWorld.currentPlanetState.surfaceAtmosphericPressurePascals =
+                        testTranslucentWaterBasin ? 101325.0 : 0.0;
+                    waveWorld.cameraState.isWalkModeEnabled = true;
+                    waveWorld.cameraState.surfaceYawRadians = 0.0f;
+                    waveWorld.cameraState.surfacePitchRadians = -1.45f;
+                    waveWorld.cameraState.surfacePositionMeters = glm::vec3{0.0f, 10.0f, 0.0f};
+
+                    // Capture cold plain baseline at origin before the +4 m move so we verify the hot plateau
+                    // really differs from the cold plain and cannot pass trivially.
+                    double coldPlainBaselineLuminance = 0.0;
+                    std::uint32_t coldPlainBaselineDarkPixels = 0U;
+                    if (!renderAndMeasureSkyLuminance(coldPlainBaselineLuminance, coldPlainBaselineDarkPixels)) {
+                        return false;
+                    }
+
+                    // Normal +4 m move along East (or North) triggers anchor reanchor and queues pendingGpuShift = +4 m,
+                    // wrapping camera back to (0, 10, 0) BEFORE any GPU shift dispatch commits.
+                    world::moveSurfaceCameraAndReanchor(
+                        waveWorld, testNorthAxis ? 0.0f : 4.0f, testNorthAxis ? 4.0f : 0.0f, 0.0f
+                    );
+                    const double expectedPendingShift = testNorthAxis
+                        ? waveWorld.pendingGpuShiftNorthMeters
+                        : waveWorld.pendingGpuShiftEastMeters;
+                    if (std::abs(expectedPendingShift - 4.0) > 1.0e-6 ||
+                        std::abs(waveWorld.cameraState.surfacePositionMeters.x) > 1.0e-5f ||
+                        std::abs(waveWorld.cameraState.surfacePositionMeters.z) > 1.0e-5f) {
+                        std::fprintf(
+                            stderr,
+                            "[test-gpu] FAILED (#127 P2 deferred shift %s setup): pending=%.3f cam=(%.3f,%.3f,%.3f)\n",
+                            caseLabel,
+                            expectedPendingShift,
+                            waveWorld.cameraState.surfacePositionMeters.x,
+                            waveWorld.cameraState.surfacePositionMeters.y,
+                            waveWorld.cameraState.surfacePositionMeters.z
+                        );
+                        return false;
+                    }
+
+                    // 1. Render BEFORE GPU shift commits: above plateau looking straight down (pitch = -1.45 rad).
+                    waveWorld.cameraState.surfacePositionMeters = glm::vec3{0.0f, 10.0f, 0.0f};
+                    waveWorld.cameraState.surfacePitchRadians = -1.45f;
+                    double pendingAboveLuminance = 0.0;
+                    std::uint32_t pendingAboveDarkPixels = 0U;
+                    if (!renderAndMeasureSkyLuminance(pendingAboveLuminance, pendingAboveDarkPixels)) {
+                        return false;
+                    }
+
+                    // 2. Render BEFORE GPU shift commits: submerged 5 cm below +8 m plateau looking up (pitch = +1.45 rad).
+                    waveWorld.cameraState.surfacePositionMeters = glm::vec3{0.0f, 7.95f, 0.0f};
+                    waveWorld.cameraState.surfacePitchRadians = 1.45f;
+                    double pendingSubmergedUpLuminance = 0.0;
+                    std::uint32_t pendingSubmergedUpDarkPixels = 0U;
+                    if (!renderAndMeasureSkyLuminance(pendingSubmergedUpLuminance, pendingSubmergedUpDarkPixels)) {
+                        return false;
+                    }
+
+                    // 3. Render BEFORE GPU shift commits: submerged 50 cm below +8 m plateau looking across terrain.
+                    waveWorld.cameraState.surfacePositionMeters = glm::vec3{0.0f, 7.50f, 0.0f};
+                    waveWorld.cameraState.surfacePitchRadians = -0.35f;
+                    double pendingSubmergedHorizontalLuminance = 0.0;
+                    std::uint32_t pendingSubmergedHorizontalDarkPixels = 0U;
+                    if (!renderAndMeasureSkyLuminance(
+                            pendingSubmergedHorizontalLuminance, pendingSubmergedHorizontalDarkPixels
+                        )) {
+                        return false;
+                    }
+
+                    // Commit the exact pending GPU shift with zero simulation step.
+                    {
+                        SDL_GPUCommandBuffer* commitCommandBuffer =
+                            SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
+                        waveEngine.dispatchFrameSimulation(
+                            commitCommandBuffer,
+                            waveWorld,
+                            0.0,
+                            glm::vec3{0.0f, 10.0f, 0.0f},
+                            glm::vec3{0.0f, -1.0f, 0.0f},
+                            false
+                        );
+                        SDL_GPUFence* commitFence = SDL_SubmitGPUCommandBufferAndAcquireFence(commitCommandBuffer);
+                        waveEngine.trackSubmittedFence(commitFence, false);
+                        waveEngine.pollCompletedReadbacks(waveWorld, true);
+                    }
+                    if (std::abs(waveWorld.pendingGpuShiftEastMeters) > 1.0e-6 ||
+                        std::abs(waveWorld.pendingGpuShiftNorthMeters) > 1.0e-6) {
+                        std::fprintf(
+                            stderr,
+                            "[test-gpu] FAILED (#127 P2 deferred shift %s commit did not clear pending shift)\n",
+                            caseLabel
+                        );
+                        return false;
+                    }
+
+                    // 4. Render AFTER GPU shift commits at the EXACT same three poses.
+                    waveWorld.cameraState.surfacePositionMeters = glm::vec3{0.0f, 10.0f, 0.0f};
+                    waveWorld.cameraState.surfacePitchRadians = -1.45f;
+                    double committedAboveLuminance = 0.0;
+                    std::uint32_t committedAboveDarkPixels = 0U;
+                    if (!renderAndMeasureSkyLuminance(committedAboveLuminance, committedAboveDarkPixels)) {
+                        return false;
+                    }
+
+                    waveWorld.cameraState.surfacePositionMeters = glm::vec3{0.0f, 7.95f, 0.0f};
+                    waveWorld.cameraState.surfacePitchRadians = 1.45f;
+                    double committedSubmergedUpLuminance = 0.0;
+                    std::uint32_t committedSubmergedUpDarkPixels = 0U;
+                    if (!renderAndMeasureSkyLuminance(committedSubmergedUpLuminance, committedSubmergedUpDarkPixels)) {
+                        return false;
+                    }
+
+                    waveWorld.cameraState.surfacePositionMeters = glm::vec3{0.0f, 7.50f, 0.0f};
+                    waveWorld.cameraState.surfacePitchRadians = -0.35f;
+                    double committedSubmergedHorizontalLuminance = 0.0;
+                    std::uint32_t committedSubmergedHorizontalDarkPixels = 0U;
+                    if (!renderAndMeasureSkyLuminance(
+                            committedSubmergedHorizontalLuminance, committedSubmergedHorizontalDarkPixels
+                        )) {
+                        return false;
+                    }
+
+                    std::printf(
+                        "[test-gpu] #127 P2 deferred-shift frame parity (%s +4m): "
+                        "coldPlain=%.3f/%u | above pending=%.3f/%u vs committed=%.3f/%u | "
+                        "submergedUp pending=%.3f/%u vs committed=%.3f/%u | "
+                        "submergedHoriz pending=%.3f/%u vs committed=%.3f/%u\n",
+                        caseLabel,
+                        coldPlainBaselineLuminance,
+                        coldPlainBaselineDarkPixels,
+                        pendingAboveLuminance,
+                        pendingAboveDarkPixels,
+                        committedAboveLuminance,
+                        committedAboveDarkPixels,
+                        pendingSubmergedUpLuminance,
+                        pendingSubmergedUpDarkPixels,
+                        committedSubmergedUpLuminance,
+                        committedSubmergedUpDarkPixels,
+                        pendingSubmergedHorizontalLuminance,
+                        pendingSubmergedHorizontalDarkPixels,
+                        committedSubmergedHorizontalLuminance,
+                        committedSubmergedHorizontalDarkPixels
+                    );
+
+                    const bool hotPlateauContrastOk =
+                        testTranslucentWaterBasin || (committedAboveLuminance >= coldPlainBaselineLuminance + 30.0);
+                    if (!hotPlateauContrastOk ||
+                        pendingAboveDarkPixels > 0U ||
+                        committedAboveDarkPixels > 0U ||
+                        std::abs(pendingAboveLuminance - committedAboveLuminance) > 1.0 ||
+                        pendingSubmergedUpDarkPixels > 0U ||
+                        committedSubmergedUpDarkPixels > 0U ||
+                        std::abs(pendingSubmergedUpLuminance - committedSubmergedUpLuminance) > 1.0 ||
+                        pendingSubmergedHorizontalDarkPixels > 0U ||
+                        committedSubmergedHorizontalDarkPixels > 0U ||
+                        std::abs(pendingSubmergedHorizontalLuminance - committedSubmergedHorizontalLuminance) > 1.5) {
+                        std::fprintf(
+                            stderr,
+                            "[test-gpu] FAILED (#127 P2 deferred-shift %s render mismatch between pending and committed frames)\n",
+                            caseLabel
+                        );
+                        return false;
+                    }
+                    return true;
+                };
+
+                if (transitionOk) {
+                    transitionOk =
+                        verifyDeferredPendingShiftRenderConsistency(false, false, "East-magma") &&
+                        verifyDeferredPendingShiftRenderConsistency(true, false, "North-magma") &&
+                        verifyDeferredPendingShiftRenderConsistency(false, true, "East-water");
+                }
+
+                // Restore world & GPU surface state cleanly so section 3h stays strictly isolated.
+                waveWorld.pendingGpuShiftEastMeters = 0.0;
+                waveWorld.pendingGpuShiftNorthMeters = 0.0;
+                waveWorld.surfaceAnchor = savedSurfaceAnchor;
+                waveWorld.surfaceAnchorGeneration = savedAnchorGeneration;
+                waveWorld.currentPlanetState.surfaceAtmosphericPressurePascals = savedAtmosphericPressurePascals;
+                if (transitionOk && !savedSurfaceStatesForIsolation.empty()) {
+                    transitionOk = waveEngine.uploadSurfaceStatesBlocking(savedSurfaceStatesForIsolation);
+                }
+                }
             }
             if (downloadBuffer != nullptr) SDL_ReleaseGPUTransferBuffer(graphicsDevice.deviceHandle(), downloadBuffer);
             if (depthTexture != nullptr) SDL_ReleaseGPUTexture(graphicsDevice.deviceHandle(), depthTexture);

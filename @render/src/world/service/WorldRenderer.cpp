@@ -1,4 +1,4 @@
-// Cohesive GPU-driven SCVT globe (N=2 3D sphere + 3-strip 2:1 flat map), 4-cascade curved-horizon CSM shadow pass, adaptive N=48 near-collar + 3-tier watertight 1:1 Delaunay surface-to-space horizon sphere, live seam patch, indirect frustum-culled surface renderer, and physical Sun/sky/starfield pass (1113 lines).
+// Cohesive GPU-driven SCVT globe (N=2 3D sphere + 3-strip 2:1 flat map), 4-cascade curved-horizon CSM shadow pass, adaptive N=48 near-collar + 3-tier watertight 1:1 Delaunay surface-to-space horizon sphere, live seam patch, indirect frustum-culled surface renderer, and physical Sun/sky/starfield pass (1165 lines).
 #include "world/service/WorldRenderer.hpp"
 
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
@@ -25,6 +25,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <glm/geometric.hpp>
@@ -470,6 +471,45 @@ void WorldRenderer::drawWorld(
         static_cast<float>(engine::gpu::gpuSurfaceLocalDomainsMaxAltitudeMeters);
     const bool drawLocalSurfaceDomains = (cameraAltitudeMeters <= localDomainsMaxAltitudeMeters);
 
+    // Unified coordinate transform for deferred surface-shift frames (#127 P2):
+    // When moveSurfaceCameraAndReanchor advances worldState.surfaceAnchor and cameraPositionMeters
+    // by (+shiftEast, +shiftNorth) before the GPU surface shift commits to VRAM, the resident GPU
+    // surface buffer and domain shift remainders remain in the previous anchor frame where any
+    // physical world point satisfies pResident = pAnchor + (+shiftEast, 0, -shiftNorth). Transforming
+    // camera position, view-projection matrix, frustum planes, CSM shadow cascades, fragment shading,
+    // and world-locked grain origin together guarantees rendered terrain geometry, shadows, grain,
+    // and submergence optics share one authoritative frame while horizon globe stays in the new anchor.
+    const bool hasPendingSurfaceShift =
+        !isOrbitalGlobe &&
+        (std::abs(worldState.pendingGpuShiftEastMeters) > 1.0e-6 ||
+         std::abs(worldState.pendingGpuShiftNorthMeters) > 1.0e-6);
+    const double pendingSurfaceShiftEastMeters =
+        hasPendingSurfaceShift ? worldState.pendingGpuShiftEastMeters : 0.0;
+    const double pendingSurfaceShiftNorthMeters =
+        hasPendingSurfaceShift ? worldState.pendingGpuShiftNorthMeters : 0.0;
+    const glm::vec3 residentSurfaceCameraPositionMeters = hasPendingSurfaceShift
+        ? (cameraPositionMeters +
+           glm::vec3{
+               static_cast<float>(pendingSurfaceShiftEastMeters),
+               0.0f,
+               static_cast<float>(-pendingSurfaceShiftNorthMeters),
+           })
+        : cameraPositionMeters;
+    glm::mat4 residentSurfaceViewProjectionMatrix = viewProjectionMatrix;
+    if (hasPendingSurfaceShift) {
+        // Right-multiplying column-major VP by T(-shiftEast, 0, +shiftNorth) modifies only column 3
+        // (8 FP64 FMAs instead of a full 64-FMA matrix product).
+        const glm::dvec4 translatedColumn3 =
+            glm::dvec4(viewProjectionMatrix[3]) +
+            glm::dvec4(viewProjectionMatrix[0]) * (-pendingSurfaceShiftEastMeters) +
+            glm::dvec4(viewProjectionMatrix[2]) * pendingSurfaceShiftNorthMeters;
+        residentSurfaceViewProjectionMatrix[3] = glm::vec4(translatedColumn3);
+    }
+    const double residentGrainOriginEastMeters =
+        worldState.surfaceAnchor.grainOriginEastMeters - pendingSurfaceShiftEastMeters;
+    const double residentGrainOriginNorthMeters =
+        worldState.surfaceAnchor.grainOriginNorthMeters - pendingSurfaceShiftNorthMeters;
+
     // GPU-driven frustum + back-face + exposed-riser culling pass before the surface render pass.
     if (!isOrbitalGlobe && surfaceEmitQuadsPipeline_ != nullptr) {
         const SDL_GPUIndirectDrawCommand resetCommand{0U, 1U, 0U, 0U};
@@ -692,7 +732,7 @@ void WorldRenderer::drawWorld(
             SDL_BindGPUComputeStorageBuffers(cullPass, 0U, cullReadBuffers, 3U);
 
             SurfaceCullUniforms cullUniforms{};
-            cullUniforms.frustumPlanes = extractReversedZFrustumPlanes(viewProjectionMatrix);
+            cullUniforms.frustumPlanes = extractReversedZFrustumPlanes(residentSurfaceViewProjectionMatrix);
             cullUniforms.domainSpacingsMeters = glm::vec4{
                 engine::gpu::gpuSurfaceDomainSpacingMeters[0],
                 engine::gpu::gpuSurfaceDomainSpacingMeters[1],
@@ -715,15 +755,10 @@ void WorldRenderer::drawWorld(
             cullUniforms.domainRemainderEastMeters = gpuSimulationEngine.domainShiftRemainderEastMeters();
             cullUniforms.domainRemainderNorthMeters = gpuSimulationEngine.domainShiftRemainderNorthMeters();
             cullUniforms.cameraPositionAndPlanetRadius = glm::vec4{
-                cameraPositionMeters,
+                residentSurfaceCameraPositionMeters,
                 static_cast<float>(worldState.planetConfiguration.planetRadiusMeters),
             };
-            cullUniforms.pendingSurfaceShiftAndPadding = glm::vec4{
-                static_cast<float>(worldState.pendingGpuShiftEastMeters),
-                static_cast<float>(worldState.pendingGpuShiftNorthMeters),
-                0.0f,
-                0.0f,
-            };
+            cullUniforms.pendingSurfaceShiftAndPadding = glm::vec4{0.0f, 0.0f, 0.0f, 0.0f};
             cullUniforms.maximumQuadCapacity = kMaximumVisibleQuadCapacity;
             cullUniforms.planetReferenceFluidDepthMeters =
                 static_cast<float>(worldState.planetConfiguration.referenceFluidDepthMeters);
@@ -758,10 +793,10 @@ void WorldRenderer::drawWorld(
     ShadowCascadeDrawPlan shadowPlan{};
     if (!isOrbitalGlobe && drawLocalSurfaceDomains && surfaceShadowPipeline_ != nullptr) {
         shadowPlan = buildShadowCascadeDrawPlan(
-            cameraPositionMeters,
+            residentSurfaceCameraPositionMeters,
             skyLight.sunDirectionEnu,
-            worldState.surfaceAnchor.grainOriginEastMeters,
-            worldState.surfaceAnchor.grainOriginNorthMeters,
+            residentGrainOriginEastMeters,
+            residentGrainOriginNorthMeters,
             gpuSimulationEngine.domainShiftRemainderEastMeters(),
             gpuSimulationEngine.domainShiftRemainderNorthMeters(),
             static_cast<float>(worldState.planetConfiguration.planetRadiusMeters),
@@ -829,12 +864,22 @@ void WorldRenderer::drawWorld(
         }
         return static_cast<float>(wrapped);
     };
-    const glm::vec4 grainOrigin{
+    const glm::vec4 anchorGrainOrigin{
         wrapGrainCoord(worldState.surfaceAnchor.grainOriginEastMeters),
         wrapGrainCoord(worldState.surfaceAnchor.grainOriginNorthMeters),
         0.0f,
         0.0f,
     };
+    // Subtract pending shift AFTER wrapping anchorGrainOrigin so pResident + residentGrainOrigin ==
+    // pAnchor + anchorGrainOrigin even when anchorGrainOrigin just crossed a 4096 m wrap boundary (#127 P2).
+    const glm::vec4 residentGrainOrigin = hasPendingSurfaceShift
+        ? glm::vec4{
+              anchorGrainOrigin.x - static_cast<float>(pendingSurfaceShiftEastMeters),
+              anchorGrainOrigin.y - static_cast<float>(pendingSurfaceShiftNorthMeters),
+              0.0f,
+              0.0f,
+          }
+        : anchorGrainOrigin;
 
     const float spaceBlendT = std::clamp((cameraAltitudeMeters - localDomainsMaxAltitudeMeters) / 80000.0f, 0.0f, 1.0f);
     const float spaceBlendSmooth = spaceBlendT * spaceBlendT * (3.0f - 2.0f * spaceBlendT);
@@ -846,8 +891,8 @@ void WorldRenderer::drawWorld(
         isOrbitalGlobe ? shadingDirectionUnit : skyLight.sunDirectionEnu,
         skyLight.sunElevationSine,
     };
-    fragmentUniforms.grainOriginMeters = grainOrigin;
-    fragmentUniforms.cameraPositionMeters = glm::vec4{cameraPositionMeters, skyLight.exposure};
+    fragmentUniforms.grainOriginMeters = residentGrainOrigin;
+    fragmentUniforms.cameraPositionMeters = glm::vec4{residentSurfaceCameraPositionMeters, skyLight.exposure};
     fragmentUniforms.sunDirectRadiance = glm::vec4{skyLight.sunDirect, surfaceAtmosphericOpticalDepthScale};
     fragmentUniforms.skyAmbientRadiance = glm::vec4{skyLight.skyAmbient, 0.0f};
     fragmentUniforms.skySideRadiance = glm::vec4{skyLight.skySide, 0.0f};
@@ -982,7 +1027,7 @@ void WorldRenderer::drawWorld(
             SDL_BindGPUVertexStorageBuffers(renderPass, 0U, &visibleQuadsBuffer_, 1U);
 
             SurfaceVertexUniforms surfaceUniforms{};
-            surfaceUniforms.viewProjectionMatrix = viewProjectionMatrix;
+            surfaceUniforms.viewProjectionMatrix = residentSurfaceViewProjectionMatrix;
             surfaceUniforms.maximumQuadCapacity = kMaximumVisibleQuadCapacity;
             SDL_PushGPUVertexUniformData(commandBuffer, 0U, &surfaceUniforms, sizeof(surfaceUniforms));
             SDL_DrawGPUPrimitivesIndirect(renderPass, indirectDrawCommandBuffer_, 0U, 1U);
@@ -1006,7 +1051,14 @@ void WorldRenderer::drawWorld(
 
             WorldFragmentUniforms horizonFragmentUniforms = fragmentUniforms;
             horizonFragmentUniforms.viewFlags = glm::vec4{0.0f, 1.0f, clipHalfSpanMeters, atmosphericWeight};
-            horizonFragmentUniforms.horizonClipCenter = glm::vec4{-remEast.w, -remNorth.w, 0.0f, 0.0f};
+            horizonFragmentUniforms.horizonClipCenter = glm::vec4{
+                -remEast.w - static_cast<float>(pendingSurfaceShiftEastMeters),
+                -remNorth.w - static_cast<float>(pendingSurfaceShiftNorthMeters),
+                0.0f,
+                0.0f,
+            };
+            horizonFragmentUniforms.grainOriginMeters = anchorGrainOrigin;
+            horizonFragmentUniforms.cameraPositionMeters = glm::vec4{cameraPositionMeters, skyLight.exposure};
             SDL_PushGPUFragmentUniformData(commandBuffer, 0U, &horizonFragmentUniforms, sizeof(horizonFragmentUniforms));
 
             SDL_BindGPUGraphicsPipeline(renderPass, orbitalGlobePipeline_);

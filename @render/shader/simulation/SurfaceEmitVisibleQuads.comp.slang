@@ -1,4 +1,4 @@
-// Cohesive GPU surface frustum-culling, Losasso & Hoppe (2004) / Distant Horizons smooth LOD quads with Phong (1975) slope normals, heightfield valley AO, D0 voxel-to-smooth morphing, live Delaunay D3-to-horizon collar morph, watertight cliff/seam skirts, and zero-latency camera-column submergence state (1115 lines).
+// Cohesive GPU surface frustum-culling, Losasso & Hoppe (2004) / Distant Horizons smooth LOD quads with Phong (1975) slope normals, heightfield valley AO, D0 voxel-to-smooth morphing, live Delaunay D3-to-horizon collar morph, watertight cliff/seam skirts, and zero-latency camera-column submergence state (1114 lines).
 struct SurfaceCellState {
     float4 depthMomentumTemperature;
     float4 enthalpyAndRates;
@@ -414,12 +414,11 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
 
     if (eastCell == 0u && northCell == 0u && domainIndex == 0u) {
         // Evaluate authoritative zero-latency free-surface elevation, material, and temperature at the
-        // exact active camera column across D0..D3 (accounting for any pending unshifted anchor offset)
-        // so submergence optics never lag behind teleports, fast movement, or anchor reanchors (#127).
-        const float cameraEastMeters =
-            uniforms.cameraPositionAndPlanetRadius.x + uniforms.pendingSurfaceShiftAndPadding.x;
-        const float cameraNorthMeters =
-            (-uniforms.cameraPositionAndPlanetRadius.z) + uniforms.pendingSurfaceShiftAndPadding.y;
+        // exact active camera column across D0..D3 in the resident GPU surface buffer frame (already
+        // shifted on deferred-shift frames by WorldRenderer) so submergence optics and rendered terrain
+        // geometry always share one unified coordinate frame (#127).
+        const float cameraEastMeters = uniforms.cameraPositionAndPlanetRadius.x;
+        const float cameraNorthMeters = -uniforms.cameraPositionAndPlanetRadius.z;
         const float cameraYMeters = uniforms.cameraPositionAndPlanetRadius.y;
         const float activePlanetRadiusMeters = max(uniforms.cameraPositionAndPlanetRadius.w, 1.0);
 
