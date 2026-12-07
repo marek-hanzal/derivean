@@ -1,6 +1,6 @@
-// Cohesive Metal GPU contract suite for Slice 4.4 (#97): bit-identical geological time-warp across warp speeds and
+// Cohesive Metal GPU contract suite for Slice 4.4 (#97): rate-independent bit-identical geological time-warp across warp speeds and
 // frame budgets, authoritative GPU diagnostic map overlays (3D globe & 2:1 flat map), area-weighted elevation histogram
-// invariants, same-seed GPU A/B ablation comparison, and Pass 2 macOS arm64 / Metal performance profiling (1287 lines).
+// invariants, same-seed GPU A/B ablation comparison, orbital warp rollback (#107), and Pass 2 macOS arm64 / Metal performance profiling (1375 lines).
 #include "GpuContractTests.hpp"
 
 #include "camera/fn/CameraOperations.hpp"
@@ -26,6 +26,7 @@
 #include <cstring>
 #include <glm/geometric.hpp>
 #include <span>
+#include <utility>
 #include <vector>
 
 namespace derivean::application::test {
@@ -137,16 +138,24 @@ bool advanceContinuousOrbitalWarp(
     return true;
 }
 
-bool comparePlanetAndMantleBuffersBitIdentical(
+struct PlanetBufferComparisonMetrics {
+    std::uint32_t differingPlanetCellCount = 0U;
+    std::uint32_t differingMantleColumnCount = 0U;
+    double maximumSurfaceTemperatureDifferenceKelvin = 0.0;
+    bool isBitIdentical = false;
+};
+
+PlanetBufferComparisonMetrics comparePlanetAndMantleBuffersDetailed(
     const std::vector<engine::gpu::GpuPlanetCellState>& firstPlanetStates,
     const std::vector<engine::gpu::GpuPlanetMantleLayerState>& firstMantleStates,
     const std::vector<engine::gpu::GpuPlanetCellState>& secondPlanetStates,
     const std::vector<engine::gpu::GpuPlanetMantleLayerState>& secondMantleStates
 ) noexcept {
+    PlanetBufferComparisonMetrics metrics{};
     if (firstPlanetStates.size() != secondPlanetStates.size() ||
         firstMantleStates.size() != secondMantleStates.size() ||
         firstPlanetStates.empty() || firstMantleStates.empty()) {
-        return false;
+        return metrics;
     }
     const bool planetBuffersEqual =
         std::memcmp(
@@ -160,7 +169,41 @@ bool comparePlanetAndMantleBuffersBitIdentical(
             secondMantleStates.data(),
             firstMantleStates.size() * sizeof(engine::gpu::GpuPlanetMantleLayerState)
         ) == 0;
-    return planetBuffersEqual && mantleBuffersEqual;
+    metrics.isBitIdentical = planetBuffersEqual && mantleBuffersEqual;
+    for (std::size_t cellIndex = 0U; cellIndex < firstPlanetStates.size(); ++cellIndex) {
+        if (std::memcmp(
+                &firstPlanetStates[cellIndex],
+                &secondPlanetStates[cellIndex],
+                sizeof(engine::gpu::GpuPlanetCellState)
+            ) != 0) {
+            ++metrics.differingPlanetCellCount;
+        }
+        if (std::memcmp(
+                &firstMantleStates[cellIndex],
+                &secondMantleStates[cellIndex],
+                sizeof(engine::gpu::GpuPlanetMantleLayerState)
+            ) != 0) {
+            ++metrics.differingMantleColumnCount;
+        }
+        const double temperatureDifferenceKelvin = std::abs(
+            static_cast<double>(firstPlanetStates[cellIndex].temperatureKelvin) -
+            static_cast<double>(secondPlanetStates[cellIndex].temperatureKelvin)
+        );
+        metrics.maximumSurfaceTemperatureDifferenceKelvin =
+            std::max(metrics.maximumSurfaceTemperatureDifferenceKelvin, temperatureDifferenceKelvin);
+    }
+    return metrics;
+}
+
+bool comparePlanetAndMantleBuffersBitIdentical(
+    const std::vector<engine::gpu::GpuPlanetCellState>& firstPlanetStates,
+    const std::vector<engine::gpu::GpuPlanetMantleLayerState>& firstMantleStates,
+    const std::vector<engine::gpu::GpuPlanetCellState>& secondPlanetStates,
+    const std::vector<engine::gpu::GpuPlanetMantleLayerState>& secondMantleStates
+) noexcept {
+    return comparePlanetAndMantleBuffersDetailed(
+        firstPlanetStates, firstMantleStates, secondPlanetStates, secondMantleStates
+    ).isBitIdentical;
 }
 
 bool verifyElevationHistogramInvariants(
@@ -739,76 +782,244 @@ bool verifyOrbitalTimeWarpSubmissionRollback107(const render::device::GraphicsDe
 bool verifyGeologicalWarpOverlaysAndAblation97(
     const render::device::GraphicsDevice& graphicsDevice
 ) {
-    // 1a. Bit-identical GPU planetary state across 100ky/s (budget=2), 1My/s (budget=8), and discrete +10ky (budget=3).
+    // 1a. Direct cross-rate bit-identical GPU contract (#97 P2 regression):
+    //     Seed 42, default initial state, budget 32 steps/frame -> advance via production dispatchOrbitalTimeWarpBudget
+    //     to exact +1,000.000000000 years at 100y/s, 1ky/s, 100ky/s, 1My/s, discrete +1ky, 10 x +100y,
+    //     mid-run speed switch (100y/s -> 1ky/s), and across budgets (2, 8, 32).
+    //     Every path must execute the exact same 1,209-step sequence with 0/40,962 cell diffs and 0.000 K max dT.
+    {
+        struct WarpRunResult {
+            std::vector<engine::gpu::GpuPlanetCellState> planetStates;
+            std::vector<engine::gpu::GpuPlanetMantleLayerState> mantleStates;
+            double elapsedYears = 0.0;
+            std::uint64_t completedSteps = 0ULL;
+            double wallClockMilliseconds = 0.0;
+        };
+
+        auto runContinuousToTarget = [&](
+            double warpRateYearsPerRealSecond,
+            double frameDeltaSeconds,
+            std::uint32_t frameCount,
+            std::uint32_t maximumMacroStepsPerFrame,
+            WarpRunResult& outputResult
+        ) -> bool {
+            engine::world::SimulationWorldState worldState = createOrbitalWorldWithSeed(42ULL);
+            render::simulation::GpuSimulationEngine simulationEngine;
+            if (!simulationEngine.initialize(graphicsDevice, worldState)) {
+                return false;
+            }
+            const auto startClock = std::chrono::steady_clock::now();
+            const bool advanced = advanceContinuousOrbitalWarp(
+                graphicsDevice,
+                simulationEngine,
+                worldState,
+                warpRateYearsPerRealSecond,
+                frameDeltaSeconds,
+                frameCount,
+                maximumMacroStepsPerFrame
+            );
+            const auto endClock = std::chrono::steady_clock::now();
+            const bool downloaded =
+                advanced &&
+                simulationEngine.downloadActivePlanetAndMantleStates(outputResult.planetStates, outputResult.mantleStates);
+            simulationEngine.shutdown();
+            outputResult.elapsedYears = worldState.elapsedSimulationSeconds / kSecondsPerJulianYear;
+            outputResult.completedSteps = worldState.completedSimulationSteps;
+            outputResult.wallClockMilliseconds =
+                std::chrono::duration<double, std::milli>(endClock - startClock).count();
+            return downloaded;
+        };
+
+        WarpRunResult resultRate100Years{};
+        WarpRunResult resultRate1Kiloyear{};
+        WarpRunResult resultRate100Kiloyears{};
+        WarpRunResult resultRate1Megayear{};
+        WarpRunResult resultBudget2{};
+        WarpRunResult resultBudget8{};
+        WarpRunResult resultDiscrete1Kiloyear{};
+        WarpRunResult resultTenCenturies{};
+        WarpRunResult resultMidRunRateSwitch{};
+
+        const bool continuousRunsSucceeded =
+            runContinuousToTarget(100.0, 1.0 / 60.0, 600U, 32U, resultRate100Years) &&
+            runContinuousToTarget(1000.0, 1.0 / 60.0, 60U, 32U, resultRate1Kiloyear) &&
+            runContinuousToTarget(100000.0, 0.01, 1U, 32U, resultRate100Kiloyears) &&
+            runContinuousToTarget(1000000.0, 0.001, 1U, 32U, resultRate1Megayear) &&
+            runContinuousToTarget(1000.0, 1.0 / 60.0, 60U, 2U, resultBudget2) &&
+            runContinuousToTarget(1000.0, 1.0 / 60.0, 60U, 8U, resultBudget8);
+
+        bool discreteRunsSucceeded = continuousRunsSucceeded;
+        if (discreteRunsSucceeded) {
+            engine::world::SimulationWorldState discreteWorld = createOrbitalWorldWithSeed(42ULL);
+            render::simulation::GpuSimulationEngine discreteEngine;
+            discreteRunsSucceeded =
+                discreteEngine.initialize(graphicsDevice, discreteWorld) &&
+                advanceDiscreteGeologicalDuration(graphicsDevice, discreteEngine, discreteWorld, 1000.0, 32U) &&
+                discreteEngine.downloadActivePlanetAndMantleStates(
+                    resultDiscrete1Kiloyear.planetStates, resultDiscrete1Kiloyear.mantleStates
+                );
+            discreteEngine.shutdown();
+            resultDiscrete1Kiloyear.elapsedYears = discreteWorld.elapsedSimulationSeconds / kSecondsPerJulianYear;
+            resultDiscrete1Kiloyear.completedSteps = discreteWorld.completedSimulationSteps;
+        }
+        if (discreteRunsSucceeded) {
+            engine::world::SimulationWorldState tenCenturiesWorld = createOrbitalWorldWithSeed(42ULL);
+            render::simulation::GpuSimulationEngine tenCenturiesEngine;
+            discreteRunsSucceeded = tenCenturiesEngine.initialize(graphicsDevice, tenCenturiesWorld);
+            for (int centuryIndex = 0; centuryIndex < 10 && discreteRunsSucceeded; ++centuryIndex) {
+                discreteRunsSucceeded = advanceDiscreteGeologicalDuration(
+                    graphicsDevice, tenCenturiesEngine, tenCenturiesWorld, 100.0, 32U
+                );
+            }
+            if (discreteRunsSucceeded) {
+                discreteRunsSucceeded = tenCenturiesEngine.downloadActivePlanetAndMantleStates(
+                    resultTenCenturies.planetStates, resultTenCenturies.mantleStates
+                );
+            }
+            tenCenturiesEngine.shutdown();
+            resultTenCenturies.elapsedYears = tenCenturiesWorld.elapsedSimulationSeconds / kSecondsPerJulianYear;
+            resultTenCenturies.completedSteps = tenCenturiesWorld.completedSimulationSteps;
+        }
+        if (discreteRunsSucceeded) {
+            // Switch rate mid-run: 100y/s for 3.0 s (300 y), then 1ky/s for 0.7 s (700 y) -> total 1,000.0 y.
+            engine::world::SimulationWorldState switchedWorld = createOrbitalWorldWithSeed(42ULL);
+            render::simulation::GpuSimulationEngine switchedEngine;
+            discreteRunsSucceeded =
+                switchedEngine.initialize(graphicsDevice, switchedWorld) &&
+                advanceContinuousOrbitalWarp(graphicsDevice, switchedEngine, switchedWorld, 100.0, 1.0 / 60.0, 180U, 32U) &&
+                advanceContinuousOrbitalWarp(graphicsDevice, switchedEngine, switchedWorld, 1000.0, 1.0 / 60.0, 42U, 32U) &&
+                switchedEngine.downloadActivePlanetAndMantleStates(
+                    resultMidRunRateSwitch.planetStates, resultMidRunRateSwitch.mantleStates
+                );
+            switchedEngine.shutdown();
+            resultMidRunRateSwitch.elapsedYears = switchedWorld.elapsedSimulationSeconds / kSecondsPerJulianYear;
+            resultMidRunRateSwitch.completedSteps = switchedWorld.completedSimulationSteps;
+        }
+
+        const std::array<std::pair<const char*, const WarpRunResult*>, 8> candidateRuns = {{
+            {"1ky/s(b=32)", &resultRate1Kiloyear},
+            {"100ky/s(b=32)", &resultRate100Kiloyears},
+            {"1My/s(b=32)", &resultRate1Megayear},
+            {"1ky/s(b=2)", &resultBudget2},
+            {"1ky/s(b=8)", &resultBudget8},
+            {"discrete+1ky", &resultDiscrete1Kiloyear},
+            {"10x+100y", &resultTenCenturies},
+            {"100y/s->1ky/s", &resultMidRunRateSwitch},
+        }};
+
+        bool allCrossRateMatchesExact =
+            discreteRunsSucceeded &&
+            resultRate100Years.completedSteps == 1209ULL &&
+            std::abs(resultRate100Years.elapsedYears - 1000.0) < 1.0e-9;
+
+        for (const auto& [label, candidate] : candidateRuns) {
+            const PlanetBufferComparisonMetrics comparison = comparePlanetAndMantleBuffersDetailed(
+                resultRate100Years.planetStates,
+                resultRate100Years.mantleStates,
+                candidate->planetStates,
+                candidate->mantleStates
+            );
+            const bool candidateMatches =
+                candidate->completedSteps == 1209ULL &&
+                std::abs(candidate->elapsedYears - 1000.0) < 1.0e-9 &&
+                comparison.isBitIdentical &&
+                comparison.differingPlanetCellCount == 0U &&
+                comparison.differingMantleColumnCount == 0U &&
+                comparison.maximumSurfaceTemperatureDifferenceKelvin == 0.0;
+            if (!candidateMatches) {
+                std::fprintf(
+                    stderr,
+                    "[test-gpu] FAILED (#97 1a cross-rate 100y/s vs %s at +1000y): steps=(%llu vs %llu) "
+                    "elapsed=(%.9f vs %.9f y) diffCells=%u diffMantle=%u maxDeltaT=%.6f K\n",
+                    label,
+                    static_cast<unsigned long long>(resultRate100Years.completedSteps),
+                    static_cast<unsigned long long>(candidate->completedSteps),
+                    resultRate100Years.elapsedYears,
+                    candidate->elapsedYears,
+                    comparison.differingPlanetCellCount,
+                    comparison.differingMantleColumnCount,
+                    comparison.maximumSurfaceTemperatureDifferenceKelvin
+                );
+                allCrossRateMatchesExact = false;
+            }
+        }
+        if (!allCrossRateMatchesExact) {
+            return false;
+        }
+        std::printf(
+            "[test-gpu] #97 P2 Cross-Rate +1000.000000000y Bit-Identity (100y/s vs 1ky/s vs 100ky/s vs 1My/s vs +1ky vs 10x+100y vs midSwitch vs b=2/8/32): "
+            "PASS | steps=1209 diffCells=0/%zu diffMantle=0/%zu maxDeltaT=0.000 K | wallMs(100y=%.1f 1ky=%.1f 100ky=%.1f 1My=%.1f)\n",
+            resultRate100Years.planetStates.size(),
+            resultRate100Years.mantleStates.size(),
+            resultRate100Years.wallClockMilliseconds,
+            resultRate1Kiloyear.wallClockMilliseconds,
+            resultRate100Kiloyears.wallClockMilliseconds,
+            resultRate1Megayear.wallClockMilliseconds
+        );
+    }
+
+    // 1b. Cross-epoch +100,000 y bit-identity across 100ky/s (budget=8), 1My/s (budget=32), and discrete +100ky (budget=16),
+    //     plus 100y/s continuous vs discrete +10y within the [0, 100y) seasonal/nucleation epoch.
     {
         engine::world::SimulationWorldState worldRate100Kiloyears = createOrbitalWorldWithSeed(42ULL);
         engine::world::SimulationWorldState worldRate1Megayear = createOrbitalWorldWithSeed(42ULL);
-        engine::world::SimulationWorldState worldDiscreteJump = createOrbitalWorldWithSeed(42ULL);
-
+        engine::world::SimulationWorldState worldDiscrete100Kiloyears = createOrbitalWorldWithSeed(42ULL);
         render::simulation::GpuSimulationEngine engineRate100Kiloyears;
         render::simulation::GpuSimulationEngine engineRate1Megayear;
-        render::simulation::GpuSimulationEngine engineDiscreteJump;
+        render::simulation::GpuSimulationEngine engineDiscrete100Kiloyears;
         if (!engineRate100Kiloyears.initialize(graphicsDevice, worldRate100Kiloyears) ||
             !engineRate1Megayear.initialize(graphicsDevice, worldRate1Megayear) ||
-            !engineDiscreteJump.initialize(graphicsDevice, worldDiscreteJump)) {
-            std::fprintf(stderr, "[test-gpu] FAILED (#97 1a): engine initialization failed\n");
+            !engineDiscrete100Kiloyears.initialize(graphicsDevice, worldDiscrete100Kiloyears)) {
+            std::fprintf(stderr, "[test-gpu] FAILED (#97 1b): +100ky engine initialization failed\n");
             return false;
         }
-
         const bool advanced100Kiloyears = advanceContinuousOrbitalWarp(
-            graphicsDevice, engineRate100Kiloyears, worldRate100Kiloyears, 100000.0, 0.01, 10U, 2U
+            graphicsDevice, engineRate100Kiloyears, worldRate100Kiloyears, 100000.0, 0.05, 20U, 8U
         );
         const bool advanced1Megayear = advanceContinuousOrbitalWarp(
-            graphicsDevice, engineRate1Megayear, worldRate1Megayear, 1000000.0, 0.01, 1U, 8U
+            graphicsDevice, engineRate1Megayear, worldRate1Megayear, 1000000.0, 0.05, 2U, 32U
         );
-        const bool advancedDiscrete = advanceDiscreteGeologicalDuration(
-            graphicsDevice, engineDiscreteJump, worldDiscreteJump, 10000.0, 3U
+        const bool advancedDiscrete100Kiloyears = advanceDiscreteGeologicalDuration(
+            graphicsDevice, engineDiscrete100Kiloyears, worldDiscrete100Kiloyears, 100000.0, 16U
         );
-
-        std::vector<engine::gpu::GpuPlanetCellState> planet100Kiloyears, planet1Megayear, planetDiscrete;
-        std::vector<engine::gpu::GpuPlanetMantleLayerState> mantle100Kiloyears, mantle1Megayear, mantleDiscrete;
-        const bool downloaded =
-            advanced100Kiloyears && advanced1Megayear && advancedDiscrete &&
+        std::vector<engine::gpu::GpuPlanetCellState> planet100Kiloyears, planet1Megayear, planetDiscrete100Kiloyears;
+        std::vector<engine::gpu::GpuPlanetMantleLayerState> mantle100Kiloyears, mantle1Megayear, mantleDiscrete100Kiloyears;
+        const bool downloadedDeep =
+            advanced100Kiloyears && advanced1Megayear && advancedDiscrete100Kiloyears &&
             engineRate100Kiloyears.downloadActivePlanetAndMantleStates(planet100Kiloyears, mantle100Kiloyears) &&
             engineRate1Megayear.downloadActivePlanetAndMantleStates(planet1Megayear, mantle1Megayear) &&
-            engineDiscreteJump.downloadActivePlanetAndMantleStates(planetDiscrete, mantleDiscrete);
-
+            engineDiscrete100Kiloyears.downloadActivePlanetAndMantleStates(planetDiscrete100Kiloyears, mantleDiscrete100Kiloyears);
         engineRate100Kiloyears.shutdown();
         engineRate1Megayear.shutdown();
-        engineDiscreteJump.shutdown();
+        engineDiscrete100Kiloyears.shutdown();
 
-        const bool ratesBitIdentical =
-            downloaded &&
-            worldRate100Kiloyears.completedSimulationSteps == 10ULL &&
-            worldRate1Megayear.completedSimulationSteps == 10ULL &&
-            worldDiscreteJump.completedSimulationSteps == 10ULL &&
-            comparePlanetAndMantleBuffersBitIdentical(
+        if (!downloadedDeep ||
+            worldRate100Kiloyears.completedSimulationSteps != 1389ULL ||
+            worldRate1Megayear.completedSimulationSteps != 1389ULL ||
+            worldDiscrete100Kiloyears.completedSimulationSteps != 1389ULL ||
+            !comparePlanetAndMantleBuffersBitIdentical(
                 planet100Kiloyears, mantle100Kiloyears, planet1Megayear, mantle1Megayear
-            ) &&
-            comparePlanetAndMantleBuffersBitIdentical(
-                planet100Kiloyears, mantle100Kiloyears, planetDiscrete, mantleDiscrete
-            );
-        if (!ratesBitIdentical) {
+            ) ||
+            !comparePlanetAndMantleBuffersBitIdentical(
+                planet100Kiloyears, mantle100Kiloyears, planetDiscrete100Kiloyears, mantleDiscrete100Kiloyears
+            )) {
             std::fprintf(
                 stderr,
-                "[test-gpu] FAILED (#97 1a): geological warp bit-identity failed (steps: %llu, %llu, %llu)\n",
+                "[test-gpu] FAILED (#97 1b): +100ky cross-epoch bit-identity failed (steps: %llu, %llu, %llu)\n",
                 static_cast<unsigned long long>(worldRate100Kiloyears.completedSimulationSteps),
                 static_cast<unsigned long long>(worldRate1Megayear.completedSimulationSteps),
-                static_cast<unsigned long long>(worldDiscreteJump.completedSimulationSteps)
+                static_cast<unsigned long long>(worldDiscrete100Kiloyears.completedSimulationSteps)
             );
             return false;
         }
-    }
 
-    // 1b. Bit-identical GPU planetary state for 100y/s continuous warp (budget=4) vs discrete +10y jump (budget=32).
-    {
         engine::world::SimulationWorldState worldRate100Years = createOrbitalWorldWithSeed(42ULL);
         engine::world::SimulationWorldState worldDiscrete10Years = createOrbitalWorldWithSeed(42ULL);
         render::simulation::GpuSimulationEngine engineRate100Years;
         render::simulation::GpuSimulationEngine engineDiscrete10Years;
         if (!engineRate100Years.initialize(graphicsDevice, worldRate100Years) ||
             !engineDiscrete10Years.initialize(graphicsDevice, worldDiscrete10Years)) {
-            std::fprintf(stderr, "[test-gpu] FAILED (#97 1b): engine initialization failed\n");
+            std::fprintf(stderr, "[test-gpu] FAILED (#97 1b): +10y engine initialization failed\n");
             return false;
         }
 
@@ -1118,15 +1329,20 @@ bool verifyGeologicalWarpOverlaysAndAblation97(
         }
     }
 
-    // Pass 2 Profiling: measure real Metal GPU timings across geological warp rates & orbital overlay rendering.
-    auto benchmarkWarpRateMilliseconds = [&](double warpRateYearsPerSecond, std::uint32_t benchmarkFrames) -> double {
-        evolvedWorld.isSimulationPaused = false;
-        evolvedWorld.pendingOrbitalWarpSeconds = 0.0;
-        engine::world::setOrbitalWarpRate(evolvedWorld, warpRateYearsPerSecond * kSecondsPerJulianYear);
+    // Pass 2 Profiling: measure real Metal GPU timings across active geological warp rates & orbital overlay rendering.
+    auto benchmarkWarpRateMilliseconds = [&](
+        render::simulation::GpuSimulationEngine& targetEngine,
+        engine::world::SimulationWorldState& targetWorld,
+        double warpRateYearsPerSecond,
+        std::uint32_t benchmarkFrames
+    ) -> double {
+        targetWorld.isSimulationPaused = false;
+        targetWorld.pendingOrbitalWarpSeconds = 0.0;
+        engine::world::setOrbitalWarpRate(targetWorld, warpRateYearsPerSecond * kSecondsPerJulianYear);
         const auto startClock = std::chrono::steady_clock::now();
         for (std::uint32_t frameIndex = 0U; frameIndex < benchmarkFrames; ++frameIndex) {
             SDL_GPUCommandBuffer* commandBuffer = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
-            evolvedEngine.dispatchOrbitalTimeWarpBudget(commandBuffer, evolvedWorld, 1.0 / 60.0, 32U);
+            targetEngine.dispatchOrbitalTimeWarpBudget(commandBuffer, targetWorld, 1.0 / 60.0, 32U);
             SDL_SubmitGPUCommandBuffer(commandBuffer);
         }
         SDL_WaitForGPUIdle(graphicsDevice.deviceHandle());
@@ -1169,10 +1385,13 @@ bool verifyGeologicalWarpOverlaysAndAblation97(
                static_cast<double>(benchmarkFrames);
     };
 
-    const double compute100YearsMilliseconds = benchmarkWarpRateMilliseconds(100.0, 30U);
-    const double compute1KiloyearMilliseconds = benchmarkWarpRateMilliseconds(1000.0, 30U);
-    const double compute100KiloyearsMilliseconds = benchmarkWarpRateMilliseconds(100000.0, 30U);
-    const double compute1MegayearMilliseconds = benchmarkWarpRateMilliseconds(1000000.0, 30U);
+    const double compute100YearsMilliseconds = benchmarkWarpRateMilliseconds(initialEngine, initialWorld, 100.0, 30U);
+    if (!advanceDiscreteGeologicalDuration(graphicsDevice, initialEngine, initialWorld, 50.0, 256U)) {
+        overlaysPassed = false;
+    }
+    const double compute1KiloyearMilliseconds = benchmarkWarpRateMilliseconds(initialEngine, initialWorld, 1000.0, 60U);
+    const double compute100KiloyearsMilliseconds = benchmarkWarpRateMilliseconds(evolvedEngine, evolvedWorld, 100000.0, 30U);
+    const double compute1MegayearMilliseconds = benchmarkWarpRateMilliseconds(evolvedEngine, evolvedWorld, 1000000.0, 30U);
 
     const double renderGlobeNaturalMilliseconds =
         benchmarkOverlayRenderMilliseconds(false, OrbitalDiagnosticOverlayMode::NaturalSurface, 40U);

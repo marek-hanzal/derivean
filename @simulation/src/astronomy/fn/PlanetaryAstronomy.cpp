@@ -1,4 +1,4 @@
-// Cohesive planetary astronomy kinematics module: Gough (1981) Faint Young Sun, Darwin/Goldreich-Soter tidal spin-down, USNO right ascension, geological macro quanta, and GPU arc parameters (257 lines).
+// Cohesive planetary astronomy kinematics module: Gough (1981) Faint Young Sun, Darwin/Goldreich-Soter tidal spin-down, USNO right ascension, rate-independent geological macro quanta, and GPU arc parameters (307 lines).
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
 
 #include "math/fn/Vector3DoubleOperations.hpp"
@@ -17,7 +17,10 @@ constexpr double kQuarterDaySeconds = 21600.0;
 constexpr double kFullDaySeconds = 86400.0;
 constexpr double kCanonicalJulianMonthSeconds = 2629800.0; // Exact 1/12 of a 365.25-day Julian year (30.4375 d)
 constexpr double kCanonicalJulianYearSeconds = 12.0 * kCanonicalJulianMonthSeconds; // Exact 365.25-day Julian year
-constexpr double kCanonicalMillenniumSeconds = 1000.0 * kCanonicalJulianYearSeconds; // Exact 1,000-year geological quantum
+constexpr double kCanonicalCenturySeconds = 100.0 * kCanonicalJulianYearSeconds; // Exact 100-year geological quantum
+constexpr double kCanonicalMillenniumSeconds = 1000.0 * kCanonicalJulianYearSeconds; // Exact 1,000-year deep-time quantum
+constexpr double kDeepGeologicalEpochStartSeconds = 10000.0 * kCanonicalJulianYearSeconds; // Transition from 100 y -> 1 ky quantum
+constexpr double kBoundaryToleranceSeconds = 1.0e-3;
 
 double wrapAngleToMinusPiPi(double angleRadians) noexcept {
     double wrapped = std::remainder(angleRadians, kTwoPi);
@@ -234,24 +237,71 @@ SolarIntervalArcParameters computeSolarIntervalArcParameters(
 
 double computeCanonicalMacroStepQuantumSeconds(
     const PlanetaryOrbitConfiguration& /*configuration*/,
+    double elapsedSimulationSeconds,
     double remainingSeconds
 ) noexcept {
     if (remainingSeconds <= 0.0) {
         return 0.0;
     }
-    if (remainingSeconds >= kCanonicalMillenniumSeconds - 1.0e-3) {
-        return std::min(remainingSeconds, kCanonicalMillenniumSeconds);
+    if (remainingSeconds < kCanonicalJulianMonthSeconds - kBoundaryToleranceSeconds) {
+        if (remainingSeconds > kFullDaySeconds + kBoundaryToleranceSeconds) {
+            return kFullDaySeconds;
+        }
+        if (remainingSeconds > kQuarterDaySeconds + kBoundaryToleranceSeconds) {
+            return kQuarterDaySeconds;
+        }
+        return remainingSeconds;
     }
-    if (remainingSeconds >= kCanonicalJulianMonthSeconds - 1.0e-3) {
+
+    const double clampedElapsedSeconds = std::max(0.0, elapsedSimulationSeconds);
+    if (clampedElapsedSeconds < kCanonicalCenturySeconds - kBoundaryToleranceSeconds) {
+        const double distanceToCenturyEpochSeconds = kCanonicalCenturySeconds - clampedElapsedSeconds;
+        return std::min(remainingSeconds, std::min(kCanonicalJulianMonthSeconds, distanceToCenturyEpochSeconds));
+    }
+    if (clampedElapsedSeconds < kDeepGeologicalEpochStartSeconds - kBoundaryToleranceSeconds) {
+        if (remainingSeconds >= kCanonicalCenturySeconds - kBoundaryToleranceSeconds) {
+            const double distanceToDeepEpochSeconds = kDeepGeologicalEpochStartSeconds - clampedElapsedSeconds;
+            return std::min(remainingSeconds, std::min(kCanonicalCenturySeconds, distanceToDeepEpochSeconds));
+        }
         return std::min(remainingSeconds, kCanonicalJulianMonthSeconds);
     }
-    if (remainingSeconds > kFullDaySeconds + 1.0e-3) {
-        return kFullDaySeconds;
+    if (remainingSeconds >= kCanonicalMillenniumSeconds - kBoundaryToleranceSeconds) {
+        return std::min(remainingSeconds, kCanonicalMillenniumSeconds);
     }
-    if (remainingSeconds > kQuarterDaySeconds + 1.0e-3) {
-        return kQuarterDaySeconds;
+    if (remainingSeconds >= kCanonicalCenturySeconds - kBoundaryToleranceSeconds) {
+        return std::min(remainingSeconds, kCanonicalCenturySeconds);
     }
-    return remainingSeconds;
+    return std::min(remainingSeconds, kCanonicalJulianMonthSeconds);
+}
+
+double computeCanonicalContinuousWarpQuantumSeconds(
+    const PlanetaryOrbitConfiguration& configuration,
+    double elapsedSimulationSeconds,
+    double warpRateSecondsPerRealSecond
+) noexcept {
+    if (warpRateSecondsPerRealSecond <= 0.0) {
+        return 0.0;
+    }
+    // Geological deep-time warp tier (100y/s, 1ky/s, 100ky/s, 1My/s): ONE rate-independent epoch-aligned
+    // schedule so display speed only paces time accumulation and never alters the physical step sequence.
+    if (warpRateSecondsPerRealSecond >= kCanonicalCenturySeconds - kBoundaryToleranceSeconds) {
+        const double clampedElapsedSeconds = std::max(0.0, elapsedSimulationSeconds);
+        if (clampedElapsedSeconds < kCanonicalCenturySeconds - kBoundaryToleranceSeconds) {
+            const double distanceToCenturyEpochSeconds = kCanonicalCenturySeconds - clampedElapsedSeconds;
+            return std::min(kCanonicalJulianMonthSeconds, distanceToCenturyEpochSeconds);
+        }
+        if (clampedElapsedSeconds < kDeepGeologicalEpochStartSeconds - kBoundaryToleranceSeconds) {
+            const double distanceToDeepEpochSeconds = kDeepGeologicalEpochStartSeconds - clampedElapsedSeconds;
+            return std::min(kCanonicalCenturySeconds, distanceToDeepEpochSeconds);
+        }
+        return kCanonicalMillenniumSeconds;
+    }
+    // Seasonal orbital warp tier (1mo/s, 1y/s, 10y/s): shared exact 1/12 Julian year seasonal quantum.
+    if (warpRateSecondsPerRealSecond >= kCanonicalJulianMonthSeconds - kBoundaryToleranceSeconds) {
+        return kCanonicalJulianMonthSeconds;
+    }
+    // Diurnal orbital warp tier (e.g. 1d/s): diurnal-resolved sub-day quantum.
+    return computeCanonicalMacroStepQuantumSeconds(configuration, 0.0, warpRateSecondsPerRealSecond);
 }
 
 } // namespace derivean::simulation::astronomy

@@ -1,4 +1,4 @@
-// Cohesive CPU planetary astronomy kinematics, tidal spin-down, right-ascension, geological macro-quantum, elevation histogram, and GPU arc-parameter contract tests (441 lines).
+// Cohesive CPU planetary astronomy kinematics, tidal spin-down, right-ascension, rate-independent geological macro-quantum, elevation histogram, and GPU arc-parameter contract tests (474 lines).
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
 #include "math/fn/Vector3DoubleOperations.hpp"
 #include "planet/fn/ComputeElevationHistogram.hpp"
@@ -200,14 +200,14 @@ int runPlanetaryAstronomyAndCoriolisTests() {
         const astronomy::PlanetaryOrbitConfiguration orbitConfiguration{};
 
         const bool macroQuantaValid =
-            astronomy::computeCanonicalMacroStepQuantumSeconds(orbitConfiguration, 0.0) == 0.0 &&
-            astronomy::computeCanonicalMacroStepQuantumSeconds(orbitConfiguration, -10.0) == 0.0 &&
-            std::abs(astronomy::computeCanonicalMacroStepQuantumSeconds(orbitConfiguration, 300.0) - 300.0) < 1.0e-12 &&
-            std::abs(astronomy::computeCanonicalMacroStepQuantumSeconds(orbitConfiguration, 301.0) - 301.0) < 1.0e-12 &&
-            std::abs(astronomy::computeCanonicalMacroStepQuantumSeconds(orbitConfiguration, kQuarterDaySeconds) - kQuarterDaySeconds) < 1.0e-12 &&
-            std::abs(astronomy::computeCanonicalMacroStepQuantumSeconds(orbitConfiguration, kFullDaySeconds) - kQuarterDaySeconds) < 1.0e-12 &&
-            std::abs(astronomy::computeCanonicalMacroStepQuantumSeconds(orbitConfiguration, 10.0 * kFullDaySeconds) - kFullDaySeconds) < 1.0e-12 &&
-            std::abs(astronomy::computeCanonicalMacroStepQuantumSeconds(orbitConfiguration, 365.25 * kFullDaySeconds) - kCanonicalMonthSeconds) < 1.0e-12;
+            astronomy::computeCanonicalMacroStepQuantumSeconds(orbitConfiguration, 0.0, 0.0) == 0.0 &&
+            astronomy::computeCanonicalMacroStepQuantumSeconds(orbitConfiguration, 0.0, -10.0) == 0.0 &&
+            std::abs(astronomy::computeCanonicalMacroStepQuantumSeconds(orbitConfiguration, 0.0, 300.0) - 300.0) < 1.0e-12 &&
+            std::abs(astronomy::computeCanonicalMacroStepQuantumSeconds(orbitConfiguration, 0.0, 301.0) - 301.0) < 1.0e-12 &&
+            std::abs(astronomy::computeCanonicalMacroStepQuantumSeconds(orbitConfiguration, 0.0, kQuarterDaySeconds) - kQuarterDaySeconds) < 1.0e-12 &&
+            std::abs(astronomy::computeCanonicalMacroStepQuantumSeconds(orbitConfiguration, 0.0, kFullDaySeconds) - kQuarterDaySeconds) < 1.0e-12 &&
+            std::abs(astronomy::computeCanonicalMacroStepQuantumSeconds(orbitConfiguration, 0.0, 10.0 * kFullDaySeconds) - kFullDaySeconds) < 1.0e-12 &&
+            std::abs(astronomy::computeCanonicalMacroStepQuantumSeconds(orbitConfiguration, 0.0, 365.25 * kFullDaySeconds) - kCanonicalMonthSeconds) < 1.0e-12;
 
         astronomy::PlanetaryOrbitConfiguration disabledSolarConfiguration = orbitConfiguration;
         disabledSolarConfiguration.enableSolarInsolation = false;
@@ -314,52 +314,88 @@ int runPlanetaryAstronomyAndCoriolisTests() {
         );
     }
 
-    // 5. Slice 4.4 (#97): Geological canonical macro-step quanta nesting, bit-identical decomposition across 100y..1My, and solar arc additivity.
+    // 5. Slice 4.4 (#97): Rate-independent epoch-aligned geological macro-step quanta across 100y/s..1My/s, exact step-sequence identity, and solar arc additivity.
     {
         constexpr double kCanonicalMonthSeconds = 2629800.0;
         constexpr double kCanonicalJulianYearSeconds = 12.0 * kCanonicalMonthSeconds;
+        constexpr double kCanonicalCenturySeconds = 100.0 * kCanonicalJulianYearSeconds;
         constexpr double kCanonicalMillenniumSeconds = 1000.0 * kCanonicalJulianYearSeconds;
         const astronomy::PlanetaryOrbitConfiguration orbitConfiguration{};
 
-        const double quantum100Years =
-            astronomy::computeCanonicalMacroStepQuantumSeconds(orbitConfiguration, 100.0 * kCanonicalJulianYearSeconds);
-        const double quantum1Kiloyear =
-            astronomy::computeCanonicalMacroStepQuantumSeconds(orbitConfiguration, 1000.0 * kCanonicalJulianYearSeconds);
-        const double quantum100Kiloyears =
-            astronomy::computeCanonicalMacroStepQuantumSeconds(orbitConfiguration, 100000.0 * kCanonicalJulianYearSeconds);
-        const double quantum1Megayear =
-            astronomy::computeCanonicalMacroStepQuantumSeconds(orbitConfiguration, 1000000.0 * kCanonicalJulianYearSeconds);
-
-        auto countExactDecomposedSteps = [&](double durationSeconds, double& uniformQuantumSecondsOutput) noexcept -> std::uint64_t {
-            double remainingSeconds = durationSeconds;
-            std::uint64_t stepCount = 0ULL;
-            uniformQuantumSecondsOutput = -1.0;
-            while (remainingSeconds > 1.0e-6) {
-                const double stepSeconds =
-                    astronomy::computeCanonicalMacroStepQuantumSeconds(orbitConfiguration, remainingSeconds);
-                if (stepSeconds <= 0.0) {
-                    return 0ULL;
+        // All four geological warp speeds (100y/s, 1ky/s, 100ky/s, 1My/s) must return the exact same quantum at every epoch.
+        const std::array<double, 4> geologicalRatesSecondsPerSecond = {
+            100.0 * kCanonicalJulianYearSeconds,
+            1000.0 * kCanonicalJulianYearSeconds,
+            100000.0 * kCanonicalJulianYearSeconds,
+            1000000.0 * kCanonicalJulianYearSeconds,
+        };
+        const std::array<double, 6> probeEpochsYears = {0.0, 50.0, 100.0, 500.0, 10000.0, 1000000.0};
+        const std::array<double, 6> expectedQuantaSeconds = {
+            kCanonicalMonthSeconds,
+            kCanonicalMonthSeconds,
+            kCanonicalCenturySeconds,
+            kCanonicalCenturySeconds,
+            kCanonicalMillenniumSeconds,
+            kCanonicalMillenniumSeconds,
+        };
+        bool continuousRateIndependenceValid = true;
+        for (std::size_t epochIndex = 0U; epochIndex < probeEpochsYears.size(); ++epochIndex) {
+            const double epochSeconds = probeEpochsYears[epochIndex] * kCanonicalJulianYearSeconds;
+            for (double warpRateSecondsPerSecond : geologicalRatesSecondsPerSecond) {
+                const double continuousQuantum = astronomy::computeCanonicalContinuousWarpQuantumSeconds(
+                    orbitConfiguration, epochSeconds, warpRateSecondsPerSecond
+                );
+                if (std::abs(continuousQuantum - expectedQuantaSeconds[epochIndex]) > 1.0e-9) {
+                    continuousRateIndependenceValid = false;
                 }
-                if (uniformQuantumSecondsOutput < 0.0) {
-                    uniformQuantumSecondsOutput = stepSeconds;
-                } else if (std::abs(stepSeconds - uniformQuantumSecondsOutput) > 1.0e-6) {
-                    uniformQuantumSecondsOutput = 0.0;
-                }
-                remainingSeconds -= stepSeconds;
-                ++stepCount;
             }
-            return stepCount;
+        }
+
+        // Non-aligned elapsed time right before the 100 y boundary must clamp cleanly to 100.0 y.
+        const double preBoundaryElapsedSeconds = kCanonicalCenturySeconds - 1000.0;
+        const double clampedBoundaryQuantum = astronomy::computeCanonicalContinuousWarpQuantumSeconds(
+            orbitConfiguration, preBoundaryElapsedSeconds, 1000.0 * kCanonicalJulianYearSeconds
+        );
+        const bool boundaryClampValid = std::abs(clampedBoundaryQuantum - 1000.0) < 1.0e-9;
+
+        auto traceDiscreteStepSequence = [&](double totalDurationSeconds) {
+            std::vector<double> stepSizesSeconds;
+            double elapsedSeconds = 0.0;
+            double remainingSeconds = totalDurationSeconds;
+            while (remainingSeconds > 1.0e-6) {
+                const double stepSeconds = astronomy::computeCanonicalMacroStepQuantumSeconds(
+                    orbitConfiguration, elapsedSeconds, remainingSeconds
+                );
+                if (stepSeconds <= 0.0) {
+                    stepSizesSeconds.clear();
+                    return stepSizesSeconds;
+                }
+                stepSizesSeconds.push_back(stepSeconds);
+                elapsedSeconds += stepSeconds;
+                remainingSeconds -= stepSeconds;
+            }
+            return stepSizesSeconds;
         };
 
-        double uniformQuantum100Years = 0.0;
-        double uniformQuantum100Kiloyears = 0.0;
-        double uniformQuantum1Megayear = 0.0;
-        const std::uint64_t steps100Years =
-            countExactDecomposedSteps(100.0 * kCanonicalJulianYearSeconds, uniformQuantum100Years);
-        const std::uint64_t steps100Kiloyears =
-            countExactDecomposedSteps(100000.0 * kCanonicalJulianYearSeconds, uniformQuantum100Kiloyears);
-        const std::uint64_t steps1Megayear =
-            countExactDecomposedSteps(1000000.0 * kCanonicalJulianYearSeconds, uniformQuantum1Megayear);
+        const std::vector<double> steps100Years = traceDiscreteStepSequence(100.0 * kCanonicalJulianYearSeconds);
+        const std::vector<double> steps1Kiloyear = traceDiscreteStepSequence(1000.0 * kCanonicalJulianYearSeconds);
+        const std::vector<double> steps100Kiloyears = traceDiscreteStepSequence(100000.0 * kCanonicalJulianYearSeconds);
+        const std::vector<double> steps1Megayear = traceDiscreteStepSequence(1000000.0 * kCanonicalJulianYearSeconds);
+
+        // Verify 10 x (+100y) sequential discrete jumps match single +1ky step-for-step.
+        std::vector<double> stepsTenCenturies;
+        double tenCenturyElapsedSeconds = 0.0;
+        for (int centuryIndex = 0; centuryIndex < 10; ++centuryIndex) {
+            double remainingSeconds = kCanonicalCenturySeconds;
+            while (remainingSeconds > 1.0e-6) {
+                const double stepSeconds = astronomy::computeCanonicalMacroStepQuantumSeconds(
+                    orbitConfiguration, tenCenturyElapsedSeconds, remainingSeconds
+                );
+                stepsTenCenturies.push_back(stepSeconds);
+                tenCenturyElapsedSeconds += stepSeconds;
+                remainingSeconds -= stepSeconds;
+            }
+        }
 
         // Verify exact solar longitude & hour-angle additivity across 10 x 1ky vs 1 x 10ky.
         const auto singleTenKiloyearArc = astronomy::computeSolarIntervalArcParameters(
@@ -384,18 +420,15 @@ int runPlanetaryAstronomyAndCoriolisTests() {
         );
 
         failureCount += checkAstronomyCondition(
-            std::abs(quantum100Years - kCanonicalMonthSeconds) < 1.0e-9 &&
-                std::abs(quantum1Kiloyear - kCanonicalMillenniumSeconds) < 1.0e-9 &&
-                std::abs(quantum100Kiloyears - kCanonicalMillenniumSeconds) < 1.0e-9 &&
-                std::abs(quantum1Megayear - kCanonicalMillenniumSeconds) < 1.0e-9 &&
-                steps100Years == 1200ULL &&
-                std::abs(uniformQuantum100Years - kCanonicalMonthSeconds) < 1.0e-6 &&
-                steps100Kiloyears == 100ULL &&
-                std::abs(uniformQuantum100Kiloyears - kCanonicalMillenniumSeconds) < 1.0e-6 &&
-                steps1Megayear == 1000ULL &&
-                std::abs(uniformQuantum1Megayear - kCanonicalMillenniumSeconds) < 1.0e-6 &&
+            continuousRateIndependenceValid &&
+                boundaryClampValid &&
+                steps100Years.size() == 1200U &&
+                steps1Kiloyear.size() == 1209U &&
+                stepsTenCenturies == steps1Kiloyear &&
+                steps100Kiloyears.size() == 1389U &&
+                steps1Megayear.size() == 2289U &&
                 geologicalAdditivityError < 1.0e-11,
-            "#97: Geological macro-step quanta (100y=1200x1mo, 1ky/100ky/1My share exact 1ky quantum) and 10ky solar arc additivity"
+            "#97: Rate-independent epoch-aligned geological quanta (100y/s..1My/s identical: 100y=1200, 1ky=1209, 100ky=1389, 1My=2289) and 10ky solar arc additivity"
         );
     }
 
