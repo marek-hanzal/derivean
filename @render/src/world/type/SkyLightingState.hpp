@@ -4,7 +4,7 @@
 
 namespace derivean::render::world {
 
-// Physically grounded directional solar, 3-lobe sky hemisphere, ground bounce, and AgX exposure state
+// Physically grounded directional solar, 3-lobe sky hemisphere and ground bounce state
 // evaluated from the authoritative local ENU solar vector (Kasten & Young 1989; Bennett 1982).
 struct SkyLightingState {
     glm::vec3 sunDirectionEnu{0.4f, 0.85f, 0.35f};
@@ -13,7 +13,6 @@ struct SkyLightingState {
     glm::vec3 skySide{0.76f, 0.80f, 0.86f};
     glm::vec3 skyAnti{0.26f, 0.46f, 0.82f};
     glm::vec3 groundBounce{0.18f, 0.16f, 0.13f};
-    float exposure = 0.94f;
     float sunElevationSine = 0.85f;
 };
 
