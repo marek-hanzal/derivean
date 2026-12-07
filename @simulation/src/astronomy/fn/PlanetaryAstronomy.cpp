@@ -1,5 +1,5 @@
 // Cohesive planetary astronomy module: Gough (1981) Faint Young Sun, Darwin/Goldreich-Soter continuous tidal spin-down,
-// USNO unwrapped right ascension (#82), continuous phase-aware sunlit arc integral (#80), and canonical macro quanta (381 lines).
+// USNO unwrapped right ascension (#82), continuous phase-aware sunlit arc integral (#80, #109), and canonical macro quanta (388 lines).
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
 
 #include "math/fn/Vector3DoubleOperations.hpp"
@@ -73,7 +73,14 @@ double evaluateContinuousArcMeanCosineZenith(
 
     double sunsetHourAngle = 0.0;
     if (cosLatCosDec <= 1.0e-12) {
-        sunsetHourAngle = (sinLatSinDec >= 0.0) ? std::numbers::pi : 0.0;
+        if (sinLatSinDec <= 0.0) {
+            return 0.0;
+        }
+        sunsetHourAngle = std::numbers::pi;
+    } else if (-sinLatSinDec >= cosLatCosDec) {
+        return 0.0;
+    } else if (-sinLatSinDec <= -cosLatCosDec) {
+        sunsetHourAngle = std::numbers::pi;
     } else {
         sunsetHourAngle = std::acos(std::clamp(-sinLatSinDec / cosLatCosDec, -1.0, 1.0));
     }

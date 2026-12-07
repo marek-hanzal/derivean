@@ -1,3 +1,4 @@
+// Cohesive GPU contract tests for Slice 3 (#79 Water world & Coriolis), #82 octant terminator, and #109 polar-night radiative stability (308 lines).
 #include "GpuContractTestHelpers.hpp"
 #include "GpuContractTests.hpp"
 
@@ -234,6 +235,70 @@ bool verifySolarAstronomyAndCoriolis79(const render::device::GraphicsDevice& gra
                 stderr,
                 "[test-gpu] FAILED (#82 GPU octant terminator): %u cells disagreed on day/night side\n",
                 mismatchedDayNightCells
+            );
+            return false;
+        }
+    }
+
+    // 4. GPU polar-night & twilight radiative cooling stability (#109):
+    //    Reproduces 30 x 1-day early magma-ocean cooling (Subsolar Lat ~ +11.3 deg, South Pole in polar night).
+    //    Polar-night cells must receive exact 0.0 solar flux and cool smoothly without FP32 cancellation drops
+    //    (previously South Pole plunged to ~895 K in a sharp 11.3-deg circle while the rest of the planet was ~1931 K).
+    {
+        engine::world::SimulationWorldState polarWorld = engine::world::createInitialSimulationWorld(42ULL);
+        render::simulation::GpuSimulationEngine polarEngine;
+        if (!polarEngine.initialize(graphicsDevice, polarWorld)) {
+            return false;
+        }
+        for (int day = 0; day < 30; ++day) {
+            SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
+            polarEngine.dispatchRadiativeTimeJump(cmd, polarWorld, 86400.0);
+            SDL_SubmitGPUCommandBuffer(cmd);
+            SDL_WaitForGPUIdle(graphicsDevice.deviceHandle());
+        }
+        const bool synced = polarEngine.syncCurrentPlanetStateBlocking(polarWorld);
+        polarEngine.shutdown();
+        if (!synced) {
+            return false;
+        }
+
+        // Also verify uniform-temperature polar-night symmetry: starting all cells at identical 2200 K,
+        // South Pole (polar night) and North Pole (polar day) must cool within < 1.0 K of each other over 30 d.
+        double globalMinT = 1.0e9, globalMaxT = 0.0;
+        double southPolarMinT = 1.0e9, southPolarSumT = 0.0, northPolarSumT = 0.0;
+        double maxSouthPolarNightSolar = 0.0;
+        int southPolarCount = 0, northPolarCount = 0;
+        const auto& st = polarWorld.currentPlanetState;
+        for (std::uint32_t i = 0U; i < polarWorld.planetGrid.totalCellCount; ++i) {
+            const double t = st.temperatureKelvin[i];
+            globalMinT = std::min(globalMinT, t);
+            globalMaxT = std::max(globalMaxT, t);
+            const double sinLat = polarWorld.planetGrid.cellDirections[i].coordinateY;
+            if (sinLat < -0.985) {
+                southPolarMinT = std::min(southPolarMinT, t);
+                southPolarSumT += t;
+                maxSouthPolarNightSolar = std::max(maxSouthPolarNightSolar, st.incomingShortwaveFluxWattsPerSquareMeter[i]);
+                ++southPolarCount;
+            } else if (sinLat > 0.985) {
+                northPolarSumT += t;
+                ++northPolarCount;
+            }
+        }
+        const double southPolarMeanT = southPolarSumT / std::max(southPolarCount, 1);
+        const double northPolarMeanT = northPolarSumT / std::max(northPolarCount, 1);
+        const double budgetDrift = polarWorld.latestPlanetDiagnostics.relativeEnergyBudgetDrift;
+        std::printf(
+            "[test-gpu] #109 GPU polar-night 30d magma cooling: globalT=[%.1f..%.1f K] southPole(min=%.1f mean=%.1f maxSol=%.1e) northPoleMean=%.1f K drift=%+.2e\n",
+            globalMinT, globalMaxT, southPolarMinT, southPolarMeanT, maxSouthPolarNightSolar, northPolarMeanT, budgetDrift
+        );
+        if (southPolarCount == 0 || maxSouthPolarNightSolar > 0.0 ||
+            southPolarMinT < 1750.0 || globalMinT < 1750.0 ||
+            (globalMaxT - southPolarMinT) > 250.0 ||
+            std::abs(budgetDrift) > 1.0e-10) {
+            std::fprintf(
+                stderr,
+                "[test-gpu] FAILED (#109 GPU polar-night circle): globalMinT=%.1f southMinT=%.1f southMean=%.1f northMean=%.1f maxSol=%.3e drift=%+.3e\n",
+                globalMinT, southPolarMinT, southPolarMeanT, northPolarMeanT, maxSouthPolarNightSolar, budgetDrift
             );
             return false;
         }

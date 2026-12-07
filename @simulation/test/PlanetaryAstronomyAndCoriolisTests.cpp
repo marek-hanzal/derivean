@@ -1,3 +1,4 @@
+// Cohesive CPU tests for Slice 3 planetary astronomy, Coriolis, octant right ascension (#82), continuous solar arc (#80), ice-albedo feedback (#83), and polar-night cooling (#109) (472 lines).
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
 #include "material/fn/MaterialCatalog.hpp"
 #include "material/fn/PhaseEquilibrium.hpp"
@@ -422,6 +423,46 @@ int runPlanetaryAstronomyAndCoriolisTests() {
             std::abs(single6h.updatedSpecificEnthalpyEquivalentKelvin - justBelow.updatedSpecificEnthalpyEquivalentKelvin) < 1.0e-9 &&
             std::abs(single6h.absorbedSolarEnthalpyEquivalentKelvin - expectedLiquidAbsorbed) < 1.0e-9,
             "#83: Exact lockup-threshold equality unlocks immediately at t=0+ under melting flux (1x6h == 2x3h == just-below)"
+        );
+    }
+
+    // 9. Polar-night exact zero flux & cancellation-free ultra-low-flux twilight radiative cooling (#109):
+    {
+        const astronomy::PlanetaryOrbitConfiguration orbit{};
+        const math::Vector3Double southPoleNormal{0.0, -1.0, 0.0};
+        const double thirtyDays = 30.0 * 86400.0;
+        const double southPoleIncident = astronomy::computeIntervalIncidentSolarFluxWattsPerSquareMeter(
+            orbit, southPoleNormal, 29.0 * 86400.0, 86400.0
+        );
+        const auto peridotite = material::getMaterialProperties(material::MaterialIdentifier::Peridotite);
+        const double initialTheta = 1980.0 + material::computeLatentTemperatureEquivalentKelvin(peridotite);
+        const auto zeroFlux1d = material::advanceEnthalpyNetRadiativeBalance(
+            initialTheta, peridotite, 2000.0, 0.0, 2.7255, 86400.0
+        );
+        const auto zeroFlux30d = material::advanceEnthalpyNetRadiativeBalance(
+            initialTheta, peridotite, 2000.0, 0.0, 2.7255, thirtyDays
+        );
+        double maxTwilightDiff1d = 0.0;
+        double maxTwilightDiff30d = 0.0;
+        for (const double tinyFlux : {1.0e-10, 1.0e-6, 1.0e-4, 5.0e-3, 5.0e-2, 0.5}) {
+            const auto res1d = material::advanceEnthalpyNetRadiativeBalance(
+                initialTheta, peridotite, 2000.0, tinyFlux, 2.7255, 86400.0
+            );
+            const auto res30d = material::advanceEnthalpyNetRadiativeBalance(
+                initialTheta, peridotite, 2000.0, tinyFlux, 2.7255, thirtyDays
+            );
+            maxTwilightDiff1d = std::max(
+                maxTwilightDiff1d,
+                std::abs(res1d.updatedSpecificEnthalpyEquivalentKelvin - zeroFlux1d.updatedSpecificEnthalpyEquivalentKelvin)
+            );
+            maxTwilightDiff30d = std::max(
+                maxTwilightDiff30d,
+                std::abs(res30d.updatedSpecificEnthalpyEquivalentKelvin - zeroFlux30d.updatedSpecificEnthalpyEquivalentKelvin)
+            );
+        }
+        failures += checkAstronomyCondition(
+            southPoleIncident == 0.0 && maxTwilightDiff1d < 1.0e-3 && maxTwilightDiff30d < 1.0e-2,
+            "#109: Polar night yields exact 0 solar flux & ultra-low twilight cooling is cancellation-free (< 0.01 K vs zero-flux)"
         );
     }
 

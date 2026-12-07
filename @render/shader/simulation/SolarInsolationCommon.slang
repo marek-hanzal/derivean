@@ -1,5 +1,5 @@
 #pragma once
-// Cohesive GPU continuous phase-aware solar arc (Berger 1978; NOAA), 3-regime phase-coupled albedo balance (Budyko 1969), and 48-bit budget helpers (506 lines).
+// Cohesive GPU continuous phase-aware solar arc (Berger 1978; NOAA), cancellation-free radiative balance (#109), 3-regime phase-coupled albedo balance (Budyko 1969), and 48-bit budget helpers (553 lines).
 #include "simulation/PhaseEquilibriumCommon.slang"
 
 static const float kPi = 3.14159265358979323846;
@@ -64,7 +64,15 @@ float computeContinuousArcIncidentSolarFluxGpu(
 
     float sunsetHourAngle = 0.0;
     if (cosLatCosDec <= 1.0e-6) {
-        sunsetHourAngle = (sinLatSinDec >= 0.0) ? kPi : 0.0;
+        if (sinLatSinDec <= 0.0) {
+            return 0.0;
+        }
+        sunsetHourAngle = kPi;
+    } else if (-sinLatSinDec >= cosLatCosDec) {
+        // Exact polar night: return 0.0 before acos(1.0) so Metal fast-math cannot inject positive noise (#109).
+        return 0.0;
+    } else if (-sinLatSinDec <= -cosLatCosDec) {
+        sunsetHourAngle = kPi;
     } else {
         sunsetHourAngle = acos(clamp(-sinLatSinDec / cosLatCosDec, -1.0, 1.0));
     }
@@ -110,9 +118,27 @@ float computeInstantaneousSolarFluxGpu(
     return absorptivity * solarConstantWattsPerSquareMeter * cosineZenith;
 }
 
-float evaluateRadiativeBalanceAntiderivativeGpu(float normalizedTemperature) {
-    const float u = max(normalizedTemperature, 0.0);
-    const float dist = max(abs(1.0 - u), 1.0e-6);
+// Shifted cooling antiderivative Psi_cool(u) = Psi(u) - pi/4 = 1/4 ln((u+1)/(u-1)) - 1/2 atan(1/u) for u > 1.
+// Uses the exact odd-4k+3 power series in x = 1/u for u >= 2 so large u = T / T_eq (polar twilight / hot magma)
+// suffers zero FP32 cancellation against pi/4 (#109).
+float evaluateCoolingRadiativeAntiderivativeGpu(float normalizedTemperature) {
+    const float u = max(normalizedTemperature, 1.0 + 1.0e-6);
+    if (u >= 2.0) {
+        const float x = 1.0 / u;
+        const float x2 = x * x;
+        const float x4 = x2 * x2;
+        return (x * x2) * (
+            (1.0 / 3.0) + x4 * ((1.0 / 7.0) + x4 * ((1.0 / 11.0) + x4 * ((1.0 / 15.0) + x4 * (1.0 / 19.0))))
+        );
+    }
+    const float dist = max(u - 1.0, 1.0e-6);
+    return 0.25 * log((u + 1.0) / dist) - 0.5 * atan(1.0 / u);
+}
+
+// Warming antiderivative Psi_warm(u) = 1/4 ln((1+u)/(1-u)) + 1/2 atan(u) for u in [0, 1).
+float evaluateWarmingRadiativeAntiderivativeGpu(float normalizedTemperature) {
+    const float u = clamp(normalizedTemperature, 0.0, 1.0 - 1.0e-6);
+    const float dist = max(1.0 - u, 1.0e-6);
     return 0.25 * log((1.0 + u) / dist) + 0.5 * atan(u);
 }
 
@@ -140,20 +166,39 @@ float solveSinglePhaseRadiativeBalanceGpu(
     }
 
     const float u0 = t0 / teq;
-    const float tau = rateCoefficient * teq * teq * teq * deltaSeconds;
-    const float targetPsi = evaluateRadiativeBalanceAntiderivativeGpu(u0) + tau;
+    const bool isCooling = (u0 > 1.0);
+    const float tau = ((rateCoefficient * teq) * (teq * teq)) * deltaSeconds;
+    const float startPsi = isCooling
+        ? evaluateCoolingRadiativeAntiderivativeGpu(u0)
+        : evaluateWarmingRadiativeAntiderivativeGpu(u0);
+    const float targetPsi = startPsi + tau;
     if (targetPsi > 12.0) {
         return teq;
     }
 
-    const bool isCooling = (u0 > 1.0);
     float low = isCooling ? (1.0 + 1.0e-5) : u0;
     float high = isCooling ? u0 : (1.0 - 1.0e-5);
     float u = 0.5 * (low + high);
+    if (isCooling) {
+        // Exact asymptotic T^-3 initial guess eliminates catastrophic iteration-0 halving at large u0 (#109).
+        const float invU0Cubed = 1.0 / ((u0 * u0) * u0);
+        const float uAsym = pow(invU0Cubed + 3.0 * tau, -1.0 / 3.0);
+        if (uAsym > low && uAsym < high) {
+            u = uAsym;
+        } else if (targetPsi > 1.0) {
+            const float uExp = 1.0 + 2.0 * exp(-4.0 * targetPsi);
+            if (uExp > low && uExp < high) {
+                u = uExp;
+            }
+        }
+    }
+    const float residualTolerance = 1.0e-6 * max(targetPsi, 1.0e-30);
     for (int iter = 0; iter < 12; ++iter) {
-        const float psiVal = evaluateRadiativeBalanceAntiderivativeGpu(u);
+        const float psiVal = isCooling
+            ? evaluateCoolingRadiativeAntiderivativeGpu(u)
+            : evaluateWarmingRadiativeAntiderivativeGpu(u);
         const float residual = psiVal - targetPsi;
-        if (abs(residual) < 1.0e-6) {
+        if (abs(residual) <= residualTolerance || (high - low) <= 1.0e-6 * max(u, 1.0)) {
             break;
         }
         const float uSq = u * u;
@@ -180,10 +225,12 @@ float computeTimeToReachTemperatureGpu(float startTemp, float targetTemp, float 
     if (!validCooling && !validWarming) {
         return 1.0e38;
     }
-    const float deltaPsi =
-        evaluateRadiativeBalanceAntiderivativeGpu(targetTemp / equilibriumTemp) -
-        evaluateRadiativeBalanceAntiderivativeGpu(startTemp / equilibriumTemp);
-    return (deltaPsi > 0.0) ? (deltaPsi / (rateCoefficient * equilibriumTemp * equilibriumTemp * equilibriumTemp)) : 1.0e38;
+    const float deltaPsi = validCooling
+        ? (evaluateCoolingRadiativeAntiderivativeGpu(targetTemp / equilibriumTemp) -
+           evaluateCoolingRadiativeAntiderivativeGpu(startTemp / equilibriumTemp))
+        : (evaluateWarmingRadiativeAntiderivativeGpu(targetTemp / equilibriumTemp) -
+           evaluateWarmingRadiativeAntiderivativeGpu(startTemp / equilibriumTemp));
+    return (deltaPsi > 0.0) ? (deltaPsi / (((rateCoefficient * equilibriumTemp) * (equilibriumTemp * equilibriumTemp)))) : 1.0e38;
 }
 
 // 3-regime analytical Stefan-Boltzmann + solar heating enthalpy balance returning exact (netDeltaTheta, absorbedSolarTheta, radiatedTheta).

@@ -1,4 +1,4 @@
-// Cohesive 3-regime analytical Stefan-Boltzmann + solar insolation + phase-coupled ice-albedo balance solver (445 lines).
+// Cohesive cancellation-free 3-regime analytical Stefan-Boltzmann + solar insolation + phase-coupled ice-albedo balance solver (484 lines).
 #include "material/fn/RadiativeTransfer.hpp"
 
 #include "material/constant/ThermodynamicConstants.hpp"
@@ -20,11 +20,31 @@ double computeSurfaceSolarAlbedo(const MaterialProperties& materialProperties) n
 
 namespace {
 
-// Exact analytical antiderivative Psi(u) = 1/4 ln|(1+u)/(1-u)| + 1/2 atan(u) of dT/dt = k * (T_eq^4 - T^4)
-// where u = T / T_eq. Strictly monotonic in both cooling (u > 1) and warming (u < 1) regimes.
-double evaluateRadiativeBalanceAntiderivative(double normalizedTemperature) noexcept {
-    const double u = std::max(normalizedTemperature, 0.0);
-    const double distanceFromUnity = std::max(std::abs(1.0 - u), 1.0e-15);
+// Shifted cooling antiderivative Psi_cool(u) = Psi(u) - pi/4 = 1/4 ln((u+1)/(u-1)) - 1/2 atan(1/u) for u > 1.
+// Uses the exact odd-4k+3 power series in x = 1/u for u >= 2 to eliminate cancellation against pi/4 at large u (#109).
+double evaluateCoolingRadiativeAntiderivative(double normalizedTemperature) noexcept {
+    const double u = std::max(normalizedTemperature, 1.0 + 1.0e-15);
+    if (u >= 2.0) {
+        const double x = 1.0 / u;
+        const double x2 = x * x;
+        const double x4 = x2 * x2;
+        return (x * x2) * (
+            (1.0 / 3.0) +
+            x4 * ((1.0 / 7.0) +
+                  x4 * ((1.0 / 11.0) +
+                        x4 * ((1.0 / 15.0) +
+                              x4 * ((1.0 / 19.0) +
+                                    x4 * ((1.0 / 23.0) + x4 * ((1.0 / 27.0) + x4 * (1.0 / 31.0)))))))
+        );
+    }
+    const double distanceFromUnity = std::max(u - 1.0, 1.0e-15);
+    return 0.25 * std::log((u + 1.0) / distanceFromUnity) - 0.5 * std::atan(1.0 / u);
+}
+
+// Warming antiderivative Psi_warm(u) = 1/4 ln((1+u)/(1-u)) + 1/2 atan(u) for u in [0, 1).
+double evaluateWarmingRadiativeAntiderivative(double normalizedTemperature) noexcept {
+    const double u = std::clamp(normalizedTemperature, 0.0, 1.0 - 1.0e-15);
+    const double distanceFromUnity = std::max(1.0 - u, 1.0e-15);
     return 0.25 * std::log((1.0 + u) / distanceFromUnity) + 0.5 * std::atan(u);
 }
 
@@ -54,20 +74,37 @@ double solveSinglePhaseRadiativeBalance(
     }
 
     const double u0 = t0 / teq;
+    const bool isCooling = (u0 > 1.0);
     const double tau = rateCoefficient * teq * teq * teq * deltaSeconds;
-    const double targetPsi = evaluateRadiativeBalanceAntiderivative(u0) + tau;
+    const double startPsi = isCooling
+        ? evaluateCoolingRadiativeAntiderivative(u0)
+        : evaluateWarmingRadiativeAntiderivative(u0);
+    const double targetPsi = startPsi + tau;
     if (targetPsi > 18.0) {
         return teq;
     }
 
-    const bool isCooling = (u0 > 1.0);
     double low = isCooling ? (1.0 + 1.0e-12) : u0;
     double high = isCooling ? u0 : (1.0 - 1.0e-12);
     double u = 0.5 * (low + high);
+    if (isCooling) {
+        const double uAsym = std::pow(1.0 / (u0 * u0 * u0) + 3.0 * tau, -1.0 / 3.0);
+        if (uAsym > low && uAsym < high) {
+            u = uAsym;
+        } else if (targetPsi > 1.0) {
+            const double uExp = 1.0 + 2.0 * std::exp(-4.0 * targetPsi);
+            if (uExp > low && uExp < high) {
+                u = uExp;
+            }
+        }
+    }
+    const double residualTolerance = 1.0e-13 * std::max(targetPsi, 1.0e-300);
     for (int iteration = 0; iteration < 16; ++iteration) {
-        const double psiValue = evaluateRadiativeBalanceAntiderivative(u);
+        const double psiValue = isCooling
+            ? evaluateCoolingRadiativeAntiderivative(u)
+            : evaluateWarmingRadiativeAntiderivative(u);
         const double residual = psiValue - targetPsi;
-        if (std::abs(residual) < 1.0e-13) {
+        if (std::abs(residual) <= residualTolerance || (high - low) <= 1.0e-13 * std::max(u, 1.0)) {
             break;
         }
         const double uSq = u * u;
@@ -107,9 +144,11 @@ double computeTimeToReachTemperature(
     if (!validCooling && !validWarming) {
         return std::numeric_limits<double>::infinity();
     }
-    const double deltaPsi =
-        evaluateRadiativeBalanceAntiderivative(targetTemp / equilibriumTemp) -
-        evaluateRadiativeBalanceAntiderivative(startTemp / equilibriumTemp);
+    const double deltaPsi = validCooling
+        ? (evaluateCoolingRadiativeAntiderivative(targetTemp / equilibriumTemp) -
+           evaluateCoolingRadiativeAntiderivative(startTemp / equilibriumTemp))
+        : (evaluateWarmingRadiativeAntiderivative(targetTemp / equilibriumTemp) -
+           evaluateWarmingRadiativeAntiderivative(startTemp / equilibriumTemp));
     return (deltaPsi > 0.0) ? (deltaPsi / (rateCoefficient * equilibriumTemp * equilibriumTemp * equilibriumTemp))
                             : std::numeric_limits<double>::infinity();
 }
