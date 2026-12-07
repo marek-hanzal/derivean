@@ -1,7 +1,7 @@
-// Cohesive Audusse et al. (2004) hydrostatic reconstruction, LeVeque (2002) Rusanov flux, Zalesak (1979)
-// donor total-outflow-sum positivity limiter with exact workgroup CFL fast-path bound (#131), shared tile
-// halo indexers, Coriolis rotation, Savage-Hutter (1989) Coulomb friction, and 48-bit enthalpy cell update
-// shared by single and dual-substep shaders (451 lines, #130, #131).
+// Cohesive Audusse et al. (2004) elevation-shift-invariant hydrostatic reconstruction, LeVeque (2002) Rusanov flux,
+// Zalesak (1979) donor total-outflow-sum positivity limiter with exact workgroup CFL fast-path bound (#131), shared
+// tile halo indexers, Coriolis rotation, Savage-Hutter (1989) Coulomb friction, and 48-bit enthalpy cell update
+// shared by single and dual-substep shaders (486 lines, #130, #131).
 #include "simulation/PhaseEquilibriumCommon.slang"
 
 struct SurfaceCellState {
@@ -112,6 +112,28 @@ CompactStencilCell makeReflectiveBoundaryGhost(CompactStencilCell interiorCell, 
     return ghostCell;
 }
 
+// Elevation-shift-invariant Audusse et al. (2004, §2.1-2.2) hydrostatic depth reconstruction (Sterbenz 1974; #131).
+// Evaluates the effective-bedrock step via pairwise differences (b_R - b_L) + (s_R - s_L) instead of
+// (h_mobile + b) - max(b_L, b_R) so that elevated flat beds cancel to exact 0.0 and elevated slopes preserve full
+// FP32 mobile-depth precision while guaranteeing 0 <= reconstructedDepth <= mobileDepth unconditionally.
+void reconstructHydrostaticInterfaceDepths(
+    float leftMobileDepth,
+    float rightMobileDepth,
+    float leftImmobilizedDepth,
+    float rightImmobilizedDepth,
+    float leftBedrockElevation,
+    float rightBedrockElevation,
+    out float leftReconstructedDepthOut,
+    out float rightReconstructedDepthOut
+) {
+    const float effectiveBedrockRiseToRight =
+        (rightBedrockElevation - leftBedrockElevation) + (rightImmobilizedDepth - leftImmobilizedDepth);
+    const float bedrockStepUpForLeft = max(0.0, effectiveBedrockRiseToRight);
+    const float bedrockStepUpForRight = max(0.0, -effectiveBedrockRiseToRight);
+    leftReconstructedDepthOut = min(leftMobileDepth, max(0.0, leftMobileDepth - bedrockStepUpForLeft));
+    rightReconstructedDepthOut = min(rightMobileDepth, max(0.0, rightMobileDepth - bedrockStepUpForRight));
+}
+
 // Raw Audusse et al. (2004, §2.1-2.2) hydrostatic-reconstruction + LeVeque (2002) Rusanov interface depth flux.
 // Positive flux transfers mass from leftCell to rightCell; negative flux transfers mass from rightCell to leftCell.
 float computeRawInterfaceDepthFlux(
@@ -128,12 +150,20 @@ float computeRawInterfaceDepthFlux(
         return 0.0;
     }
 
-    const float leftEffectiveBedrock = leftCell.thermodynamicsAndBedrock.y + (leftDepth - leftMobileDepth);
-    const float rightEffectiveBedrock = rightCell.thermodynamicsAndBedrock.y + (rightDepth - rightMobileDepth);
-
-    const float interfaceBedrock = max(leftEffectiveBedrock, rightEffectiveBedrock);
-    const float leftReconstructedDepth = max(0.0, leftMobileDepth + leftEffectiveBedrock - interfaceBedrock);
-    const float rightReconstructedDepth = max(0.0, rightMobileDepth + rightEffectiveBedrock - interfaceBedrock);
+    const float leftImmobilizedDepth = max(0.0, leftDepth - leftMobileDepth);
+    const float rightImmobilizedDepth = max(0.0, rightDepth - rightMobileDepth);
+    float leftReconstructedDepth = 0.0;
+    float rightReconstructedDepth = 0.0;
+    reconstructHydrostaticInterfaceDepths(
+        leftMobileDepth,
+        rightMobileDepth,
+        leftImmobilizedDepth,
+        rightImmobilizedDepth,
+        leftCell.thermodynamicsAndBedrock.y,
+        rightCell.thermodynamicsAndBedrock.y,
+        leftReconstructedDepth,
+        rightReconstructedDepth
+    );
 
     const float leftInverseVelocityDepth =
         (leftDepth > kDryDepthThresholdMeters) ? (1.0 / max(leftDepth, kVelocityDivisionDepthFloorMeters)) : 0.0;
@@ -149,9 +179,8 @@ float computeRawInterfaceDepthFlux(
         abs(rightVelocityNormal) + sqrt(gravity * rightReconstructedDepth)
     );
 
-    const float leftFlux = leftReconstructedDepth * leftVelocityNormal;
-    const float rightFlux = rightReconstructedDepth * rightVelocityNormal;
-    return 0.5 * (leftFlux + rightFlux) - 0.5 * waveSpeed * (rightReconstructedDepth - leftReconstructedDepth);
+    return 0.5 * leftReconstructedDepth * (leftVelocityNormal + waveSpeed) +
+           0.5 * rightReconstructedDepth * (rightVelocityNormal - waveSpeed);
 }
 
 // Conservative per-cell wave-speed predicate for the workgroup positivity fast path (#131).
@@ -162,9 +191,6 @@ bool cellMayExceedPositivityBound(CompactStencilCell cell, float gravity, float 
         return false;
     }
     const float mobileDepth = depth * computeMobileLiquidFraction(cell.thermodynamicsAndBedrock.x);
-    if (mobileDepth <= 0.0) {
-        return false;
-    }
     const float inverseVelocityDepth =
         (depth > kDryDepthThresholdMeters) ? (1.0 / max(depth, kVelocityDivisionDepthFloorMeters)) : 0.0;
     const float maximumAxisSpeed =
@@ -236,12 +262,20 @@ float4 computeInterfaceFlux(
         return float4(0.0, 0.0, 0.0, 0.0);
     }
 
-    const float leftEffectiveBedrock = leftCell.thermodynamicsAndBedrock.y + (leftDepth - leftMobileDepth);
-    const float rightEffectiveBedrock = rightCell.thermodynamicsAndBedrock.y + (rightDepth - rightMobileDepth);
-
-    const float interfaceBedrock = max(leftEffectiveBedrock, rightEffectiveBedrock);
-    const float leftReconstructedDepth = max(0.0, leftMobileDepth + leftEffectiveBedrock - interfaceBedrock);
-    const float rightReconstructedDepth = max(0.0, rightMobileDepth + rightEffectiveBedrock - interfaceBedrock);
+    const float leftImmobilizedDepth = max(0.0, leftDepth - leftMobileDepth);
+    const float rightImmobilizedDepth = max(0.0, rightDepth - rightMobileDepth);
+    float leftReconstructedDepth = 0.0;
+    float rightReconstructedDepth = 0.0;
+    reconstructHydrostaticInterfaceDepths(
+        leftMobileDepth,
+        rightMobileDepth,
+        leftImmobilizedDepth,
+        rightImmobilizedDepth,
+        leftCell.thermodynamicsAndBedrock.y,
+        rightCell.thermodynamicsAndBedrock.y,
+        leftReconstructedDepth,
+        rightReconstructedDepth
+    );
 
     const float leftInverseVelocityDepth =
         (leftDepth > kDryDepthThresholdMeters) ? (1.0 / max(leftDepth, kVelocityDivisionDepthFloorMeters)) : 0.0;
@@ -264,7 +298,8 @@ float4 computeInterfaceFlux(
     const float leftFlux = leftReconstructedDepth * leftVelocityNormal;
     const float rightFlux = rightReconstructedDepth * rightVelocityNormal;
     const float rawDepthFlux =
-        0.5 * (leftFlux + rightFlux) - 0.5 * waveSpeed * (rightReconstructedDepth - leftReconstructedDepth);
+        0.5 * leftReconstructedDepth * (leftVelocityNormal + waveSpeed) +
+        0.5 * rightReconstructedDepth * (rightVelocityNormal - waveSpeed);
 
     const bool flowPositive = (rawDepthFlux >= 0.0);
     const float fluxLimitScale =
