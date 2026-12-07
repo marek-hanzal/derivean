@@ -144,9 +144,15 @@ SurfaceDelaunaySample samplePlanetDelaunayPatchCommon(
     const float localThermalColumnDepth = max(nw0 * h0 + nw1 * h1 + nw2 * h2, 1.0e-3);
 
     const float baseTheta = matched.depthEnthalpyHigh012.x / h0;
-    const float r0 = (matched.depthEnthalpyHigh012.x - h0 * baseTheta) + matched.depthEnthalpyLow012.x;
-    const float r1 = (matched.depthEnthalpyHigh012.y - h1 * baseTheta) + matched.depthEnthalpyLow012.y;
-    const float r2 = (matched.depthEnthalpyHigh012.z - h2 * baseTheta) + matched.depthEnthalpyLow012.z;
+    const float r0 = computeDoubleSingleProductResidual(
+        matched.depthEnthalpyHigh012.x, matched.depthEnthalpyLow012.x, h0, baseTheta
+    );
+    const float r1 = computeDoubleSingleProductResidual(
+        matched.depthEnthalpyHigh012.y, matched.depthEnthalpyLow012.y, h1, baseTheta
+    );
+    const float r2 = computeDoubleSingleProductResidual(
+        matched.depthEnthalpyHigh012.z, matched.depthEnthalpyLow012.z, h2, baseTheta
+    );
 
     SurfaceDelaunaySample result;
     result.bedrockElevationMeters =

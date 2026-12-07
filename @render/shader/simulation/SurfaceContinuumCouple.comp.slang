@@ -1,4 +1,4 @@
-// Cohesive two-way AMR halo coupling and conservative 8x8 restriction shader with 48-bit enthalpy and mandatory phase equilibration (473 lines).
+// Cohesive two-way AMR halo coupling and conservative 8x8 restriction shader with 48-bit enthalpy and mandatory phase equilibration (504 lines).
 #include "simulation/PhaseEquilibriumCommon.slang"
 
 struct SurfaceCellState {
@@ -241,14 +241,30 @@ void csMain(
                     const float baseFineTheta = previousEnthalpyHigh / safeFineDepth;
                     const float fineRelativeTheta = previousEnthalpyLow / safeFineDepth;
                     const float coarseRelativeEnthalpy =
-                        weightSouthWest * ((sampleSouthWest.enthalpyAndRates.x - sampleSouthWest.depthMomentumTemperature.x * baseFineTheta) +
-                                           sampleSouthWest.precisionAndThermodynamics.x) +
-                        weightSouthEast * ((sampleSouthEast.enthalpyAndRates.x - sampleSouthEast.depthMomentumTemperature.x * baseFineTheta) +
-                                           sampleSouthEast.precisionAndThermodynamics.x) +
-                        weightNorthWest * ((sampleNorthWest.enthalpyAndRates.x - sampleNorthWest.depthMomentumTemperature.x * baseFineTheta) +
-                                           sampleNorthWest.precisionAndThermodynamics.x) +
-                        weightNorthEast * ((sampleNorthEast.enthalpyAndRates.x - sampleNorthEast.depthMomentumTemperature.x * baseFineTheta) +
-                                           sampleNorthEast.precisionAndThermodynamics.x);
+                        weightSouthWest * computeDoubleSingleProductResidual(
+                            sampleSouthWest.enthalpyAndRates.x,
+                            sampleSouthWest.precisionAndThermodynamics.x,
+                            sampleSouthWest.depthMomentumTemperature.x,
+                            baseFineTheta
+                        ) +
+                        weightSouthEast * computeDoubleSingleProductResidual(
+                            sampleSouthEast.enthalpyAndRates.x,
+                            sampleSouthEast.precisionAndThermodynamics.x,
+                            sampleSouthEast.depthMomentumTemperature.x,
+                            baseFineTheta
+                        ) +
+                        weightNorthWest * computeDoubleSingleProductResidual(
+                            sampleNorthWest.enthalpyAndRates.x,
+                            sampleNorthWest.precisionAndThermodynamics.x,
+                            sampleNorthWest.depthMomentumTemperature.x,
+                            baseFineTheta
+                        ) +
+                        weightNorthEast * computeDoubleSingleProductResidual(
+                            sampleNorthEast.enthalpyAndRates.x,
+                            sampleNorthEast.precisionAndThermodynamics.x,
+                            sampleNorthEast.depthMomentumTemperature.x,
+                            baseFineTheta
+                        );
                     const float coarseRelativeTheta = coarseRelativeEnthalpy / safeCoarseDepth;
                     const float proposedDepthMeters = lerp(previousDepthMeters, targetFineDepthMeters, blendFactor);
                     const float rawDeltaDepth = proposedDepthMeters - previousDepthMeters;
@@ -373,9 +389,12 @@ void csMain(
                     const float fineDepthMeters = max(fineSample.depthMomentumTemperature.x, 0.05);
                     fineDepthSum += fineDepthMeters;
                     anomalySumMeters += fineDepthMeters - uniforms.fineReferenceDepthMeters;
-                    relativeEnthalpySum +=
-                        (fineSample.enthalpyAndRates.x - fineDepthMeters * baseCoarseTheta) +
-                        fineSample.precisionAndThermodynamics.x;
+                    relativeEnthalpySum += computeDoubleSingleProductResidual(
+                        fineSample.enthalpyAndRates.x,
+                        fineSample.precisionAndThermodynamics.x,
+                        fineDepthMeters,
+                        baseCoarseTheta
+                    );
                     momentumEastSum += fineSample.depthMomentumTemperature.y;
                     momentumNorthSum += fineSample.depthMomentumTemperature.z;
                     fineMaxMobileFraction = max(fineMaxMobileFraction, computeMobileLiquidFraction(fineSample.enthalpyAndRates.w));

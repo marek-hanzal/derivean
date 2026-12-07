@@ -1,5 +1,5 @@
 #pragma once
-// Cohesive GPU continuous phase-aware evolving-declination solar arc (Berger 1978; NOAA; Abramowitz & Stegun 1964), cancellation-free radiative balance (#109), 3-regime phase-coupled albedo/emissivity balance (Budyko 1969; #118), and 48-bit budget helpers (1087 lines).
+// Cohesive GPU continuous phase-aware evolving-declination solar arc (Berger 1978; NOAA; Abramowitz & Stegun 1964), small-angle sinc accuracy (#128), cancellation-free radiative balance (#109), 3-regime phase-coupled albedo/emissivity balance (Budyko 1969; #118), and 48-bit budget helpers (1109 lines).
 #include "simulation/PhaseEquilibriumCommon.slang"
 
 static const float kPi = 3.14159265358979323846;
@@ -22,9 +22,28 @@ float wrapAngleMinusPiPiGpu(float angleRadians) {
     return wrapped;
 }
 
+// Evaluates sinc(x) = sin(x) / x with full 24-bit FP32 relative precision for all finite angles (#128).
+// Direct3D / HLSL hardware sin(x) only guarantees an absolute error bound (<= 0.0008 per the Microsoft
+// Direct3D Functional Specification), so dividing hardware sin(0.5 * deltaHourAngle) by deltaHourAngle
+// at 60 Hz live steps (~1.2e-6 rad) amplifies ~4e-8 absolute SFU quantization into a multi-percent flux error.
+// For |x| <= 0.5 rad, the 4-term Maclaurin polynomial (Abramowitz & Stegun 1964, §4.3.65) has relative
+// truncation error <= 0.5^8 / 9! = 1.08e-8 (< 0.1 FP32 ULP) with zero SFU instructions.
+float computeAccurateSincGpu(float angleRadians) {
+    const float absoluteAngleRadians = abs(angleRadians);
+    if (absoluteAngleRadians <= 0.5) {
+        const float angleSquared = angleRadians * angleRadians;
+        return 1.0 - angleSquared * (
+            (1.0 / 6.0) - angleSquared * (
+                (1.0 / 120.0) - angleSquared * (1.0 / 5040.0)
+            )
+        );
+    }
+    return sin(angleRadians) / angleRadians;
+}
+
 // Integrates max(0, sinLat*sinDec + cosLat*cosDec*cos(h)) over [hourAngleStart, hourAngleStart + deltaHourAngle]
 // while preserving short FP32 arc spans (e.g. 60 Hz live steps where deltaHourAngle ~ 1.2e-6 rad) without
-// forming (hourAngleStart + deltaHourAngle) - hourAngleStart cancellation (#80).
+// forming (hourAngleStart + deltaHourAngle) - hourAngleStart cancellation (#80) or SFU sin(x)/x bias (#128).
 float integrateSunlitArcSpanGpu(
     float hourAngleStartRadians,
     float deltaHourAngleRadians,
@@ -46,8 +65,10 @@ float integrateSunlitArcSpanGpu(
     }
     const float clippedStartRadians =
         (hourAngleStartRadians < -sunsetHourAngleRadians) ? (-sunsetHourAngleRadians) : hourAngleStartRadians;
-    const float midpointRadians = clippedStartRadians + 0.5 * sunlitSpanRadians;
-    const float sineDifference = 2.0 * cos(midpointRadians) * sin(0.5 * sunlitSpanRadians);
+    const float halfSunlitSpanRadians = 0.5 * sunlitSpanRadians;
+    const float midpointRadians = clippedStartRadians + halfSunlitSpanRadians;
+    const float sineDifference =
+        sunlitSpanRadians * cos(midpointRadians) * computeAccurateSincGpu(halfSunlitSpanRadians);
     return sineLatitudeSineDeclination * sunlitSpanRadians + cosineLatitudeCosineDeclination * sineDifference;
 }
 

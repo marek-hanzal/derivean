@@ -1,5 +1,6 @@
 // Cohesive GPU contract tests for #80 (continuous solar), #83 (ice-albedo + orbital warp determinism),
-// #84 (synchronous surface radiation), #85 (physical thermal column depth), and #86 (48-bit surface radiation) (872 lines).
+// #84 (synchronous surface radiation), #85 (physical thermal column depth), #86 (48-bit surface radiation),
+// and #128 (D3D12/SFU small-angle short-arc live solar flux accuracy) (908 lines).
 #include "GpuContractTestHelpers.hpp"
 #include "GpuContractTests.hpp"
 
@@ -140,8 +141,21 @@ bool verifyContinuousSolarArcGpu80(const render::device::GraphicsDevice& graphic
         return false;
     }
 
-    // Compare 60 Hz live surface short-arc insolation against FP64 away from noon (60 deg W) and near terminator (89.99 deg W) (#80 review).
-    const double testWestLongitudesDeg[2] = {60.0, 89.99};
+    // Compare live surface short-arc insolation against independent 64-point FP64 integration away from noon (60 deg W),
+    // near terminator (89.99 deg W), at high refresh rates (120 Hz / 240 Hz), and with Earth obliquity (#80, #128).
+    struct ShortArcCase {
+        double westLongitudeDegrees;
+        double frameDeltaSeconds;
+        double axialObliquityRadians;
+        const char* label;
+    };
+    const ShortArcCase shortArcCases[] = {
+        {60.0, 1.0 / 60.0, 0.0, "60Hz 60.00W"},
+        {89.99, 1.0 / 60.0, 0.0, "60Hz 89.99W"},
+        {60.0, 1.0 / 120.0, 0.0, "120Hz 60.00W"},
+        {60.0, 1.0 / 240.0, 0.0, "240Hz 60.00W"},
+        {60.0, 1.0 / 60.0, 23.4393 * (3.14159265358979323846 / 180.0), "60Hz 60.00W obliquity"},
+    };
     const auto waterProps = material::getMaterialProperties(material::MaterialIdentifier::Water);
     const double waterAlbedo = material::computeSurfaceSolarAlbedo(waterProps);
     const double volHeatCap =
@@ -149,43 +163,53 @@ bool verifyContinuousSolarArcGpu80(const render::device::GraphicsDevice& graphic
     const double outgoing280 = material::computeRadiativeHeatFluxWattsPerSquareMeter(
         waterProps.thermalEmissivity, 280.0, 2.7255
     );
-    const double stepDt = 1.0 / 60.0;
-    for (double westLonDeg : testWestLongitudesDeg) {
+    for (const ShortArcCase& shortArcCase : shortArcCases) {
         engine::world::SimulationWorldState surfWorld = buildSolarWorld();
         surfWorld.planetConfiguration.randomSeed = 42ULL;
-        const double lonRad = westLonDeg * (3.14159265358979323846 / 180.0);
-        const math::Vector3Double anchorDir{std::cos(lonRad), 0.0, std::sin(lonRad)};
-        surfWorld.surfaceAnchor = engine::voxel::buildSurfaceAnchorAtDirection(surfWorld.planetGrid, anchorDir);
+        surfWorld.planetConfiguration.astronomyConfiguration.axialObliquityRadians = shortArcCase.axialObliquityRadians;
+        const double longitudeRadians = shortArcCase.westLongitudeDegrees * (3.14159265358979323846 / 180.0);
+        const math::Vector3Double anchorDirection{std::cos(longitudeRadians), 0.0, std::sin(longitudeRadians)};
+        surfWorld.surfaceAnchor = engine::voxel::buildSurfaceAnchorAtDirection(surfWorld.planetGrid, anchorDirection);
         surfWorld.isSimulationPaused = false;
 
-        render::simulation::GpuSimulationEngine surfEng;
-        if (!surfEng.initialize(graphicsDevice, surfWorld)) {
+        render::simulation::GpuSimulationEngine surfaceEngine;
+        if (!surfaceEngine.initialize(graphicsDevice, surfWorld)) {
             return false;
         }
         {
-            SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
-            const double dt = engine::world::consumeFrameSimulationDeltaSeconds(surfWorld, stepDt);
-            surfEng.dispatchFrameSimulation(cmd, surfWorld, dt, glm::vec3{0.0f, 2.0f, 0.0f}, glm::vec3{0.0f, -1.0f, 0.0f}, false);
-            SDL_SubmitGPUCommandBuffer(cmd);
+            SDL_GPUCommandBuffer* commandBuffer = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
+            const double consumedDeltaSeconds =
+                engine::world::consumeFrameSimulationDeltaSeconds(surfWorld, shortArcCase.frameDeltaSeconds);
+            surfaceEngine.dispatchFrameSimulation(
+                commandBuffer,
+                surfWorld,
+                consumedDeltaSeconds,
+                glm::vec3{0.0f, 2.0f, 0.0f},
+                glm::vec3{0.0f, -1.0f, 0.0f},
+                false
+            );
+            SDL_SubmitGPUCommandBuffer(commandBuffer);
             SDL_WaitForGPUIdle(graphicsDevice.deviceHandle());
         }
         std::vector<engine::gpu::GpuSurfaceCellState> states;
-        const bool ok = surfEng.downloadActiveSurfaceStates(states);
-        surfEng.shutdown();
-        if (!ok) {
+        const bool downloaded = surfaceEngine.downloadActiveSurfaceStates(states);
+        surfaceEngine.shutdown();
+        if (!downloaded) {
             return false;
         }
-        const auto& center = states[flatSurfaceIndex(0U, 256U, 256U)];
-        const double netRadTheta =
-            (static_cast<double>(center.cumulativeRadiatedDepthTemperature) +
-             static_cast<double>(center.cumulativeRadiatedDepthTemperatureLow)) /
-            std::max(static_cast<double>(center.fluidDepthMeters), 1.0e-3);
-        const double netGainFlux = (-netRadTheta) * volHeatCap * 50.0 / stepDt;
-        const double impliedAbsorbedShortwave = netGainFlux + outgoing280;
+        const auto& centerCell = states[flatSurfaceIndex(0U, 256U, 256U)];
+        const double netRadiatedTheta =
+            (static_cast<double>(centerCell.cumulativeRadiatedDepthTemperature) +
+             static_cast<double>(centerCell.cumulativeRadiatedDepthTemperatureLow)) /
+            std::max(static_cast<double>(centerCell.fluidDepthMeters), 1.0e-3);
+        const double netGainFluxWattsPerSquareMeter =
+            (-netRadiatedTheta) * volHeatCap * 50.0 / shortArcCase.frameDeltaSeconds;
+        const double impliedAbsorbedShortwaveWattsPerSquareMeter = netGainFluxWattsPerSquareMeter + outgoing280;
 
-        // Independent midpoint integration of instantaneous Sun geometry over [0, stepDt] (zero shared GPU arc solver).
+        // Independent midpoint integration of instantaneous Sun geometry over [0, frameDeltaSeconds] (zero shared GPU arc solver).
         constexpr int referenceSampleCount = 64;
-        const double referenceSampleDeltaSeconds = stepDt / static_cast<double>(referenceSampleCount);
+        const double referenceSampleDeltaSeconds =
+            shortArcCase.frameDeltaSeconds / static_cast<double>(referenceSampleCount);
         double referenceIncidentFluxSum = 0.0;
         for (int sampleIndex = 0; sampleIndex < referenceSampleCount; ++sampleIndex) {
             const double sampleTimeSeconds = (static_cast<double>(sampleIndex) + 0.5) * referenceSampleDeltaSeconds;
@@ -201,13 +225,25 @@ bool verifyContinuousSolarArcGpu80(const render::device::GraphicsDevice& graphic
         }
         const double referenceIncidentFlux = referenceIncidentFluxSum / static_cast<double>(referenceSampleCount);
         const double referenceAbsorbedFlux = (1.0 - waterAlbedo) * referenceIncidentFlux;
-        const double absoluteError = std::abs(impliedAbsorbedShortwave - referenceAbsorbedFlux);
+        const double absoluteError = std::abs(impliedAbsorbedShortwaveWattsPerSquareMeter - referenceAbsorbedFlux);
         const double relativeError = absoluteError / std::max(referenceAbsorbedFlux, 1.0);
+        std::printf(
+            "[test-gpu] #80/#128 live surface arc (%s): gpu=%.6f W/m^2 ref=%.6f W/m^2 (absErr=%.6f relErr=%.6f)\n",
+            shortArcCase.label,
+            impliedAbsorbedShortwaveWattsPerSquareMeter,
+            referenceAbsorbedFlux,
+            absoluteError,
+            relativeError
+        );
         if (absoluteError > 0.5 || (referenceAbsorbedFlux > 10.0 && relativeError > 1.0e-3)) {
             std::fprintf(
                 stderr,
-                "[test-gpu] FAILED (#80 GPU 60Hz surface arc lon=%.2fW): gpu=%.6f W/m^2 ref=%.6f W/m^2 (absErr=%.6f relErr=%.6f)\n",
-                westLonDeg, impliedAbsorbedShortwave, referenceAbsorbedFlux, absoluteError, relativeError
+                "[test-gpu] FAILED (#80/#128 GPU live surface arc %s): gpu=%.6f W/m^2 ref=%.6f W/m^2 (absErr=%.6f relErr=%.6f)\n",
+                shortArcCase.label,
+                impliedAbsorbedShortwaveWattsPerSquareMeter,
+                referenceAbsorbedFlux,
+                absoluteError,
+                relativeError
             );
             return false;
         }

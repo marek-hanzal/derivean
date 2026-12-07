@@ -78,6 +78,35 @@ void addDoubleSingleFastMathSafe(inout float hi, inout float lo, float delta) {
     lo = sumLo - carry;
 }
 
+// Fast-math-safe 48-bit residual (highValue + lowValue) - factorA * factorB using exact 12-bit
+// mantissa splitting (Dekker 1971). Under DXIL, HLSL `precise` disables DXC fast-math reassociation
+// of `(high - a*b) + low` into `(high + low) - a*b` with zero branches or extra ALU cost (#86, #128).
+float computeDoubleSingleProductResidual(
+    float highValue,
+    float lowValue,
+    float factorA,
+    float factorB
+) {
+#ifdef DERIVEAN_DXIL
+    precise float factorAHigh = asfloat(asuint(factorA) & 0xFFFFF000u);
+    precise float factorALow = factorA - factorAHigh;
+    precise float factorBHigh = asfloat(asuint(factorB) & 0xFFFFF000u);
+    precise float factorBLow = factorB - factorBHigh;
+    precise float productHighHigh = factorAHigh * factorBHigh;
+    precise float productHighLow = factorAHigh * factorBLow;
+    precise float productLowHigh = factorALow * factorBHigh;
+    precise float productLowLow = factorALow * factorBLow;
+    precise float residual = highValue - productHighHigh;
+    residual = residual - productHighLow;
+    residual = residual - productLowHigh;
+    residual = residual - productLowLow;
+    residual = residual + lowValue;
+    return residual;
+#else
+    return (highValue - factorA * factorB) + lowValue;
+#endif
+}
+
 // Applies radiative enthalpy drop symmetrically to both double-single registers:
 //   (H_hi, H_lo) -= appliedDrop,  (R_hi, R_lo) += appliedDrop
 // guaranteeing 48-bit precision for both immediate cooling and lifetime energy closure across any dt.

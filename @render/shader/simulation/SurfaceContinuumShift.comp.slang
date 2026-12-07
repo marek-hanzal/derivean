@@ -1,4 +1,4 @@
-// Cohesive coordinate-preserving GPU surface domain shift with 48-bit parent enthalpy inheritance, exact GPU Delaunay patch, sphere-anchored crust relief, and shift ledger.
+// Cohesive coordinate-preserving GPU surface domain shift with 48-bit parent enthalpy inheritance, exact GPU Delaunay patch, sphere-anchored crust relief, and shift ledger (473 lines).
 #include "simulation/PhaseEquilibriumCommon.slang"
 #include "simulation/SurfaceDelaunayPatchCommon.slang"
 
@@ -163,18 +163,30 @@ void csMain(
                 // so newly exposed finer cells retain the parent's exact sub-ULP thermal residual (#78, #86).
                 const float baseTheta =
                     sampleSouthWest.enthalpyAndRates.x / max(sampleSouthWest.depthMomentumTemperature.x, 1.0e-3);
-                const float residualEnthalpySW =
-                    (sampleSouthWest.enthalpyAndRates.x - sampleSouthWest.depthMomentumTemperature.x * baseTheta) +
-                    sampleSouthWest.precisionAndThermodynamics.x;
-                const float residualEnthalpySE =
-                    (sampleSouthEast.enthalpyAndRates.x - sampleSouthEast.depthMomentumTemperature.x * baseTheta) +
-                    sampleSouthEast.precisionAndThermodynamics.x;
-                const float residualEnthalpyNW =
-                    (sampleNorthWest.enthalpyAndRates.x - sampleNorthWest.depthMomentumTemperature.x * baseTheta) +
-                    sampleNorthWest.precisionAndThermodynamics.x;
-                const float residualEnthalpyNE =
-                    (sampleNorthEast.enthalpyAndRates.x - sampleNorthEast.depthMomentumTemperature.x * baseTheta) +
-                    sampleNorthEast.precisionAndThermodynamics.x;
+                const float residualEnthalpySW = computeDoubleSingleProductResidual(
+                    sampleSouthWest.enthalpyAndRates.x,
+                    sampleSouthWest.precisionAndThermodynamics.x,
+                    sampleSouthWest.depthMomentumTemperature.x,
+                    baseTheta
+                );
+                const float residualEnthalpySE = computeDoubleSingleProductResidual(
+                    sampleSouthEast.enthalpyAndRates.x,
+                    sampleSouthEast.precisionAndThermodynamics.x,
+                    sampleSouthEast.depthMomentumTemperature.x,
+                    baseTheta
+                );
+                const float residualEnthalpyNW = computeDoubleSingleProductResidual(
+                    sampleNorthWest.enthalpyAndRates.x,
+                    sampleNorthWest.precisionAndThermodynamics.x,
+                    sampleNorthWest.depthMomentumTemperature.x,
+                    baseTheta
+                );
+                const float residualEnthalpyNE = computeDoubleSingleProductResidual(
+                    sampleNorthEast.enthalpyAndRates.x,
+                    sampleNorthEast.precisionAndThermodynamics.x,
+                    sampleNorthEast.depthMomentumTemperature.x,
+                    baseTheta
+                );
                 const float parentResidualEnthalpy =
                     weightSouthWest * residualEnthalpySW +
                     weightSouthEast * residualEnthalpySE +
