@@ -1,4 +1,4 @@
-// Cohesive RAII facade coordinating GPU planet/surface steps and live shifts, atomic reset uploads and rollback, split-clock canonical macro-step jumps and frame-budgeted orbital time-warp, 4-slot probe ring, and completion-gated fence retirement (1608 lines).
+// Cohesive RAII facade coordinating GPU planet/surface steps and live shifts, atomic reset uploads and rollback, split-clock canonical macro-step jumps and frame-budgeted orbital time-warp, 4-slot probe ring, and completion-gated fence retirement (1613 lines).
 #include "simulation/service/GpuSimulationEngine.hpp"
 
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
@@ -1490,10 +1490,15 @@ void trackSubmittedFenceInternal(
     const bool recordedProbeReadback = std::exchange(resources.lastDispatchedIncludedProbe, false);
     const auto recordedPlanetReadback = std::exchange(resources.recordedPlanetReadback, std::nullopt);
     if (submittedFence == nullptr) {
+        const bool retryPlanetReadback =
+            recordedPlanetReadback.has_value() || resources.deferredPlanetReadbackRequested;
         engine::world::SimulationWorldState* rollbackWorldState =
             (worldState != nullptr) ? worldState : persistence.pendingFrameSubmissionSnapshot.worldState;
         rollbackPendingReplaySubmission(resources, persistence, rollbackWorldState);
         rollbackPendingFrameSubmission(resources, persistence, rollbackWorldState);
+        // The rejected copy's metadata is gone. Keep its request for a fresh copy from a later frame.
+        resources.deferredPlanetReadbackRequested =
+            resources.deferredPlanetReadbackRequested || retryPlanetReadback;
         retireCompletedSubmissionFences(resources, false);
         return;
     }
