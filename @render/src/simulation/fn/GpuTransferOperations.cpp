@@ -103,7 +103,7 @@ void releaseGpuSimulationResources(GpuSimulationResources& resources) noexcept {
     resources.gpuDevice = nullptr;
 }
 
-void uploadBufferWithinCommandBuffer(
+bool uploadBufferWithinCommandBuffer(
     SDL_GPUDevice* gpuDevice,
     SDL_GPUCommandBuffer* commandBuffer,
     SDL_GPUBuffer* destinationBuffer,
@@ -111,18 +111,26 @@ void uploadBufferWithinCommandBuffer(
     const void* sourceDataPointer,
     std::uint32_t byteCount
 ) noexcept {
+    if (gpuDevice == nullptr || commandBuffer == nullptr || destinationBuffer == nullptr ||
+        uploadStagingBuffer == nullptr || sourceDataPointer == nullptr || byteCount == 0U) {
+        return false;
+    }
     void* mappedPointer = SDL_MapGPUTransferBuffer(gpuDevice, uploadStagingBuffer, true);
     if (mappedPointer == nullptr) {
-        return;
+        return false;
     }
     std::memcpy(mappedPointer, sourceDataPointer, byteCount);
     SDL_UnmapGPUTransferBuffer(gpuDevice, uploadStagingBuffer);
 
     SDL_GPUCopyPass* copyPass = SDL_BeginGPUCopyPass(commandBuffer);
+    if (copyPass == nullptr) {
+        return false;
+    }
     SDL_GPUTransferBufferLocation transferSource{uploadStagingBuffer, 0U};
     SDL_GPUBufferRegion bufferDestination{destinationBuffer, 0U, byteCount};
     SDL_UploadToGPUBuffer(copyPass, &transferSource, &bufferDestination, true);
     SDL_EndGPUCopyPass(copyPass);
+    return true;
 }
 
 bool uploadBufferBlocking(
@@ -136,19 +144,26 @@ bool uploadBufferBlocking(
         return false;
     }
     SDL_GPUCommandBuffer* commandBuffer = SDL_AcquireGPUCommandBuffer(gpuDevice);
-    uploadBufferWithinCommandBuffer(
-        gpuDevice,
-        commandBuffer,
-        destinationBuffer,
-        uploadStagingBuffer,
-        sourceDataPointer,
-        byteCount
-    );
-    SDL_GPUFence* fence = SDL_SubmitGPUCommandBufferAndAcquireFence(commandBuffer);
-    if (fence != nullptr) {
-        SDL_WaitForGPUFences(gpuDevice, true, &fence, 1U);
-        SDL_ReleaseGPUFence(gpuDevice, fence);
+    if (commandBuffer == nullptr) {
+        return false;
     }
+    if (!uploadBufferWithinCommandBuffer(
+            gpuDevice,
+            commandBuffer,
+            destinationBuffer,
+            uploadStagingBuffer,
+            sourceDataPointer,
+            byteCount
+        )) {
+        SDL_CancelGPUCommandBuffer(commandBuffer);
+        return false;
+    }
+    SDL_GPUFence* fence = SDL_SubmitGPUCommandBufferAndAcquireFence(commandBuffer);
+    if (fence == nullptr) {
+        return false;
+    }
+    SDL_WaitForGPUFences(gpuDevice, true, &fence, 1U);
+    SDL_ReleaseGPUFence(gpuDevice, fence);
     return true;
 }
 
@@ -401,7 +416,68 @@ bool uploadActiveSurfaceAndLedger(
     return SDL_SubmitGPUCommandBuffer(commandBuffer);
 }
 
-void uploadSurfaceAnchorInteriorWithinCommandBuffer(
+bool downloadPlanetStateAndMantleBlocking(
+    const GpuSimulationResources& resources,
+    void* outPlanetCellData,
+    std::uint32_t planetCellByteCount,
+    void* outMantleLayerData,
+    std::uint32_t mantleLayerByteCount
+) noexcept {
+    if (resources.gpuDevice == nullptr ||
+        outPlanetCellData == nullptr || outMantleLayerData == nullptr ||
+        planetCellByteCount == 0U || mantleLayerByteCount == 0U ||
+        resources.planetCellStateBuffers[resources.activePlanetBufferIndex] == nullptr ||
+        resources.planetMantleLayerBuffers[resources.activePlanetBufferIndex] == nullptr ||
+        resources.planetDownloadBuffer == nullptr ||
+        resources.planetMantleLayerDownloadBuffer == nullptr) {
+        return false;
+    }
+    SDL_GPUCommandBuffer* commandBuffer = SDL_AcquireGPUCommandBuffer(resources.gpuDevice);
+    if (commandBuffer == nullptr) {
+        return false;
+    }
+    SDL_GPUCopyPass* copyPass = SDL_BeginGPUCopyPass(commandBuffer);
+    if (copyPass == nullptr) {
+        SDL_CancelGPUCommandBuffer(commandBuffer);
+        return false;
+    }
+    SDL_GPUBufferRegion planetSource{
+        resources.planetCellStateBuffers[resources.activePlanetBufferIndex], 0U, planetCellByteCount
+    };
+    SDL_GPUTransferBufferLocation planetDestination{resources.planetDownloadBuffer, 0U};
+    SDL_DownloadFromGPUBuffer(copyPass, &planetSource, &planetDestination);
+
+    SDL_GPUBufferRegion mantleSource{
+        resources.planetMantleLayerBuffers[resources.activePlanetBufferIndex], 0U, mantleLayerByteCount
+    };
+    SDL_GPUTransferBufferLocation mantleDestination{resources.planetMantleLayerDownloadBuffer, 0U};
+    SDL_DownloadFromGPUBuffer(copyPass, &mantleSource, &mantleDestination);
+    SDL_EndGPUCopyPass(copyPass);
+
+    SDL_GPUFence* fence = SDL_SubmitGPUCommandBufferAndAcquireFence(commandBuffer);
+    if (fence == nullptr) {
+        return false;
+    }
+    SDL_WaitForGPUFences(resources.gpuDevice, true, &fence, 1U);
+    SDL_ReleaseGPUFence(resources.gpuDevice, fence);
+
+    void* mappedPlanet = SDL_MapGPUTransferBuffer(resources.gpuDevice, resources.planetDownloadBuffer, false);
+    if (mappedPlanet == nullptr) {
+        return false;
+    }
+    std::memcpy(outPlanetCellData, mappedPlanet, planetCellByteCount);
+    SDL_UnmapGPUTransferBuffer(resources.gpuDevice, resources.planetDownloadBuffer);
+
+    void* mappedMantle = SDL_MapGPUTransferBuffer(resources.gpuDevice, resources.planetMantleLayerDownloadBuffer, false);
+    if (mappedMantle == nullptr) {
+        return false;
+    }
+    std::memcpy(outMantleLayerData, mappedMantle, mantleLayerByteCount);
+    SDL_UnmapGPUTransferBuffer(resources.gpuDevice, resources.planetMantleLayerDownloadBuffer);
+    return true;
+}
+
+bool uploadSurfaceAnchorInteriorWithinCommandBuffer(
     SDL_GPUCommandBuffer* commandBuffer,
     const GpuSimulationResources& resources,
     const SurfaceAnchorInteriorColumn& anchorInteriorColumn
@@ -409,9 +485,9 @@ void uploadSurfaceAnchorInteriorWithinCommandBuffer(
     if (commandBuffer == nullptr || resources.gpuDevice == nullptr ||
         resources.surfaceAnchorInteriorBuffer == nullptr ||
         resources.surfaceAnchorInteriorUploadBuffer == nullptr) {
-        return;
+        return false;
     }
-    uploadBufferWithinCommandBuffer(
+    return uploadBufferWithinCommandBuffer(
         resources.gpuDevice,
         commandBuffer,
         resources.surfaceAnchorInteriorBuffer,

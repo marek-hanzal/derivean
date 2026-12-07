@@ -615,17 +615,10 @@ bool syncCurrentPlanetStateBlocking(
         resources.planetCellCount * static_cast<std::uint32_t>(sizeof(engine::gpu::GpuPlanetCellState));
     const std::uint32_t mantleLayerBytes =
         resources.planetCellCount * static_cast<std::uint32_t>(sizeof(engine::gpu::GpuPlanetMantleLayerState));
-    if (!downloadBufferBlocking(
-            resources.gpuDevice,
-            resources.planetCellStateBuffers[resources.activePlanetBufferIndex],
-            resources.planetDownloadBuffer,
+    if (!downloadPlanetStateAndMantleBlocking(
+            resources,
             resources.planetReadbackScratch.data(),
-            planetBytes
-        ) ||
-        !downloadBufferBlocking(
-            resources.gpuDevice,
-            resources.planetMantleLayerBuffers[resources.activePlanetBufferIndex],
-            resources.planetMantleLayerDownloadBuffer,
+            planetBytes,
             resources.planetMantleLayerReadbackScratch.data(),
             mantleLayerBytes
         )) {

@@ -77,6 +77,12 @@ void advanceReplayBudgetOnCommandBuffer(
     if (!replay.isActive || commandBuffer == nullptr) {
         return;
     }
+    if (replay.deferReplayWorkThisFrame) {
+        replay.deferReplayWorkThisFrame = false;
+        worldState.pendingSurfaceTransition.isReplayInProgress = true;
+        worldState.activeViewMode = engine::camera::ViewMode::OrbitalGlobe;
+        return;
+    }
 
     const std::uint64_t totalEvents = static_cast<std::uint64_t>(persistence.committedSimulationEvents.size());
     std::uint32_t executedThisCall = 0U;

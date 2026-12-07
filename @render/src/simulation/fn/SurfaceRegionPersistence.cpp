@@ -650,9 +650,11 @@ void preparePendingSurfaceTransition(
 
     // Path C: Nearby unvisited landing (< 12 km): coordinate-preserving live GPU shift from departing buffers.
     if (transition.isNearbyFootprintShift && !activeSurfaceStale) {
+        bool performedBlockingPlanetSync = false;
         if (std::abs(resources.gpuPlanetCommittedElapsedSeconds - worldState.lastSyncedPlanetTimeSeconds) > 1.0e-9 ||
             worldState.currentPlanetState.completedStepCount != resources.gpuPlanetCommittedStepCount) {
             syncCurrentPlanetStateBlocking(resources, worldState);
+            performedBlockingPlanetSync = true;
         }
         const std::uint64_t nearbySnapshotEpoch = resolveCurrentPlanetSnapshotEpoch(persistence, worldState);
         const auto anchorSample = derivean::simulation::planet::samplePlanetContinuousAtDirection(
@@ -722,6 +724,9 @@ void preparePendingSurfaceTransition(
             persistence.activeRegionHistory.appliedShifts.push_back(nearbyShift);
             upsertVisitedRegionHistory(persistence, persistence.activeRegionHistory, planetRadius);
             persistence.replayState.replayShifts.push_back(nearbyShift);
+            if (performedBlockingPlanetSync) {
+                persistence.replayState.deferReplayWorkThisFrame = true;
+            }
             worldState.surfaceAnchor = transition.targetAnchor;
             worldState.surfaceAnchorGeneration += 1ULL;
             worldState.pendingCrosshairTeleport = false;
@@ -752,9 +757,10 @@ void preparePendingSurfaceTransition(
             resources.domainShiftRemainderNorthMeters = savedRemainderNorth;
             worldState.pendingSurfaceTransition = transition;
         };
-        // Continuously track the target anchor's barycentric interior thermal state on GPU across shifts (#93, #112).
-        uploadSurfaceAnchorInteriorWithinCommandBuffer(shiftCommandBuffer, resources, targetInteriorColumn);
-        if (!dispatchSurfaceShift(
+        // Continuously track the target anchor's barycentric interior thermal state on GPU across shifts (#93, #111, #112).
+        // Both the interior column upload and the surface shift participate in one atomic GPU transaction.
+        if (!uploadSurfaceAnchorInteriorWithinCommandBuffer(shiftCommandBuffer, resources, targetInteriorColumn) ||
+            !dispatchSurfaceShift(
                 shiftCommandBuffer,
                 resources,
                 transition.nearbyDeltaEastMeters,
@@ -767,7 +773,7 @@ void preparePendingSurfaceTransition(
             )) {
             std::fprintf(
                 stderr,
-                "[render] Path C GPU shift dispatch failed; rolling back active buffer and pending transition.\n"
+                "[render] Path C GPU interior upload or shift dispatch failed; rolling back active buffer and pending transition.\n"
             );
             SDL_CancelGPUCommandBuffer(shiftCommandBuffer);
             rollbackPathC();

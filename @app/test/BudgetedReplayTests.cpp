@@ -197,8 +197,10 @@ bool verifyBudgetedReplayFrameTime74(const render::device::GraphicsDevice& graph
         }
     }
 
-    // Regression B (#74 review): 120 trailing nearby redirects queued during a paused 1280-step replay
-    // must drain within the per-frame budget instead of spiking on the final replay frame (previously ~43 ms).
+    // Regression B (#74, #111 review): 120 trailing nearby redirects queued during a paused 1280-step replay
+    // must keep redirect preparation, GPU dispatch+sync, and total frame time individually <= 30 ms.
+    double redirect120WorstPrepMs = 0.0;
+    double redirect120WorstGpuStepMs = 0.0;
     double redirect120WorstFrameMs = 0.0;
     int redirect120TotalFrames = 0;
     {
@@ -231,7 +233,7 @@ bool verifyBudgetedReplayFrameTime74(const render::device::GraphicsDevice& graph
         redirectEngine.preparePendingSurfaceTransition(redirectWorld);
 
         int queuedRedirects = 0;
-        while (redirectEngine.isSurfaceTransitionInProgress() && redirect120TotalFrames < 300) {
+        while (redirectEngine.isSurfaceTransitionInProgress() && redirect120TotalFrames < 320) {
             if (queuedRedirects < 120) {
                 const auto nextRedirectAnchor = engine::voxel::advanceSurfaceAnchorByLocalMeters(
                     redirectWorld.planetGrid, redirectWorld.surfaceAnchor, 8.0, 0.0
@@ -240,12 +242,32 @@ bool verifyBudgetedReplayFrameTime74(const render::device::GraphicsDevice& graph
                 queuedRedirects += 1;
             }
             const auto frameStart = std::chrono::steady_clock::now();
-            stepEngineDesktopOrder(graphicsDevice, redirectEngine, redirectWorld, 0.0);
-            const auto frameEnd = std::chrono::steady_clock::now();
-            redirect120WorstFrameMs = std::max(
-                redirect120WorstFrameMs,
-                std::chrono::duration<double, std::milli>(frameEnd - frameStart).count()
+            redirectEngine.preparePendingSurfaceTransition(redirectWorld);
+            const auto prepEnd = std::chrono::steady_clock::now();
+
+            const double consumedSeconds = engine::world::consumeFrameSimulationDeltaSeconds(redirectWorld, 0.0);
+            SDL_GPUCommandBuffer* commandBuffer = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
+            redirectEngine.dispatchFrameSimulation(
+                commandBuffer,
+                redirectWorld,
+                consumedSeconds,
+                glm::vec3{0.0f, 2.0f, 0.0f},
+                glm::vec3{0.0f, -0.5f, -0.866f},
+                false
             );
+            SDL_GPUFence* fence = SDL_SubmitGPUCommandBufferAndAcquireFence(commandBuffer);
+            if (fence != nullptr) {
+                SDL_WaitForGPUFences(graphicsDevice.deviceHandle(), true, &fence, 1U);
+                SDL_ReleaseGPUFence(graphicsDevice.deviceHandle(), fence);
+            }
+            const auto frameEnd = std::chrono::steady_clock::now();
+
+            const double prepMs = std::chrono::duration<double, std::milli>(prepEnd - frameStart).count();
+            const double gpuStepMs = std::chrono::duration<double, std::milli>(frameEnd - prepEnd).count();
+            const double totalFrameMs = std::chrono::duration<double, std::milli>(frameEnd - frameStart).count();
+            redirect120WorstPrepMs = std::max(redirect120WorstPrepMs, prepMs);
+            redirect120WorstGpuStepMs = std::max(redirect120WorstGpuStepMs, gpuStepMs);
+            redirect120WorstFrameMs = std::max(redirect120WorstFrameMs, totalFrameMs);
             redirect120TotalFrames += 1;
         }
         const bool completedCleanly =
@@ -458,6 +480,115 @@ bool verifyBudgetedReplayFrameTime74(const render::device::GraphicsDevice& graph
         if (!verifyRealGpuFailureMatchesReference(false) || !verifyRealGpuFailureMatchesReference(true)) {
             return false;
         }
+
+        // C3 (#111 P2 review repro): Path C nearby (+80 m East) landing must roll back cleanly when
+        // surfaceAnchorInteriorUploadBuffer is unavailable (preserving departing 32-byte GPU interior column,
+        // anchor, generation, and pending transition), then commit the +120 K target interior column on retry.
+        {
+            engine::world::SimulationWorldState pathCWorld = engine::world::createInitialSimulationWorld(42ULL);
+            pathCWorld.isSimulationPaused = true;
+            engine::world::switchActiveViewMode(pathCWorld, engine::camera::ViewMode::OrbitalGlobe);
+
+            render::simulation::GpuSimulationResources pathCResources{};
+            if (!render::simulation::initializeGpuSimulationResources(graphicsDevice, pathCWorld, pathCResources)) {
+                return false;
+            }
+            pathCResources.gpuPlanetCommittedElapsedSeconds = pathCWorld.elapsedSimulationSeconds;
+            pathCResources.gpuPlanetCommittedStepCount = pathCWorld.currentPlanetState.completedStepCount;
+            render::simulation::SurfaceRegionPersistenceState pathCPersistence{};
+            render::simulation::resetSurfaceRegionPersistence(pathCPersistence, pathCWorld, true);
+
+            render::simulation::SurfaceAnchorInteriorColumn departingColumn{};
+            if (!render::simulation::downloadBufferBlocking(
+                    pathCResources.gpuDevice,
+                    pathCResources.surfaceAnchorInteriorBuffer,
+                    pathCResources.surfaceAnchorInteriorDownloadBuffer,
+                    &departingColumn,
+                    static_cast<std::uint32_t>(sizeof(render::simulation::SurfaceAnchorInteriorColumn))
+                )) {
+                render::simulation::releaseGpuSimulationResources(pathCResources);
+                return false;
+            }
+
+            // Inject +120 K mantle temperature anomaly into the host planet snapshot so target != departing column.
+            for (double& mantleDelta : pathCWorld.currentPlanetState.mantleTemperatureDeltaKelvin) {
+                mantleDelta += 120.0;
+            }
+            const auto initialAnchor = pathCWorld.surfaceAnchor;
+            const std::uint64_t initialGeneration = pathCWorld.surfaceAnchorGeneration;
+            const std::uint32_t initialBufferIndex = pathCResources.activeSurfaceBufferIndex;
+            const auto targetAnchor = engine::voxel::advanceSurfaceAnchorByLocalMeters(
+                pathCWorld.planetGrid, pathCWorld.surfaceAnchor, 80.0, 0.0
+            );
+            const render::simulation::SurfaceAnchorInteriorColumn expectedTargetColumn =
+                render::simulation::sampleAuthoritativeHostInteriorColumn(pathCWorld, targetAnchor);
+
+            engine::world::landAtPlanetDirection(pathCWorld, targetAnchor.anchorDirection);
+            SDL_GPUTransferBuffer* savedInteriorUpload = pathCResources.surfaceAnchorInteriorUploadBuffer;
+            pathCResources.surfaceAnchorInteriorUploadBuffer = nullptr;
+            render::simulation::preparePendingSurfaceTransition(pathCResources, pathCPersistence, pathCWorld);
+            pathCResources.surfaceAnchorInteriorUploadBuffer = savedInteriorUpload;
+
+            render::simulation::SurfaceAnchorInteriorColumn afterFailureColumn{};
+            const bool downloadedAfterFailure = render::simulation::downloadBufferBlocking(
+                pathCResources.gpuDevice,
+                pathCResources.surfaceAnchorInteriorBuffer,
+                pathCResources.surfaceAnchorInteriorDownloadBuffer,
+                &afterFailureColumn,
+                static_cast<std::uint32_t>(sizeof(render::simulation::SurfaceAnchorInteriorColumn))
+            );
+            if (!downloadedAfterFailure ||
+                !pathCWorld.pendingSurfaceTransition.pendingRegionSwitch ||
+                pathCWorld.surfaceAnchorGeneration != initialGeneration ||
+                pathCWorld.surfaceAnchor.hostingPlanetCellIndex != initialAnchor.hostingPlanetCellIndex ||
+                pathCResources.activeSurfaceBufferIndex != initialBufferIndex ||
+                pathCWorld.activeViewMode != engine::camera::ViewMode::OrbitalGlobe ||
+                std::memcmp(&afterFailureColumn, &departingColumn, sizeof(departingColumn)) != 0) {
+                std::fprintf(
+                    stderr,
+                    "[test-gpu] FAILED (#111 P2 Path C interior upload rollback): pending=%d gen=%llu view=%d\n",
+                    pathCWorld.pendingSurfaceTransition.pendingRegionSwitch ? 1 : 0,
+                    static_cast<unsigned long long>(pathCWorld.surfaceAnchorGeneration),
+                    static_cast<int>(pathCWorld.activeViewMode)
+                );
+                render::simulation::releaseGpuSimulationResources(pathCResources);
+                return false;
+            }
+
+            // Retry with restored upload buffer: must commit landing and update GPU interior column to +120 K target.
+            render::simulation::preparePendingSurfaceTransition(pathCResources, pathCPersistence, pathCWorld);
+            render::simulation::SurfaceAnchorInteriorColumn afterRetryColumn{};
+            const bool downloadedAfterRetry = render::simulation::downloadBufferBlocking(
+                pathCResources.gpuDevice,
+                pathCResources.surfaceAnchorInteriorBuffer,
+                pathCResources.surfaceAnchorInteriorDownloadBuffer,
+                &afterRetryColumn,
+                static_cast<std::uint32_t>(sizeof(render::simulation::SurfaceAnchorInteriorColumn))
+            );
+            render::simulation::releaseGpuSimulationResources(pathCResources);
+
+            const double retryAnomaly =
+                static_cast<double>(afterRetryColumn.mantleTemperatureDeltaHigh) +
+                static_cast<double>(afterRetryColumn.mantleTemperatureDeltaLow);
+            const double expectedAnomaly =
+                static_cast<double>(expectedTargetColumn.mantleTemperatureDeltaHigh) +
+                static_cast<double>(expectedTargetColumn.mantleTemperatureDeltaLow);
+            if (!downloadedAfterRetry ||
+                pathCWorld.pendingSurfaceTransition.pendingRegionSwitch ||
+                pathCWorld.surfaceAnchorGeneration != initialGeneration + 1ULL ||
+                pathCWorld.activeViewMode != engine::camera::ViewMode::SurfaceVoxels ||
+                std::memcmp(&afterRetryColumn, &expectedTargetColumn, sizeof(expectedTargetColumn)) != 0) {
+                std::fprintf(
+                    stderr,
+                    "[test-gpu] FAILED (#111 P2 Path C interior upload retry): pending=%d gen=%llu anomaly=%.6f (exp %.6f)\n",
+                    pathCWorld.pendingSurfaceTransition.pendingRegionSwitch ? 1 : 0,
+                    static_cast<unsigned long long>(pathCWorld.surfaceAnchorGeneration),
+                    retryAnomaly,
+                    expectedAnomaly
+                );
+                return false;
+            }
+        }
     }
 
     // Regression D (#112 P1): Startup and fresh antipodal landing on a cold 1000 K zero-anomaly paused planet
@@ -532,15 +663,16 @@ bool verifyBudgetedReplayFrameTime74(const render::device::GraphicsDevice& graph
     }
 
     std::printf(
-        "[test-gpu] #74 budgeted replay timings: 320-step (tr=%.2f ms, max=%.2f ms, f=%d) | 1280-step (tr=%.2f ms, max=%.2f ms, f=%d) | 256-shift (tr=%.2f ms, max=%.2f ms, f=%d) | 120-redirect (max=%.2f ms, f=%d)\n",
+        "[test-gpu] #74 budgeted replay timings: 320-step (tr=%.2f ms, max=%.2f ms, f=%d) | 1280-step (tr=%.2f ms, max=%.2f ms, f=%d) | 256-shift (tr=%.2f ms, max=%.2f ms, f=%d) | 120-redirect (prepMax=%.2f ms, gpuMax=%.2f ms, totalMax=%.2f ms, f=%d)\n",
         transition320Ms, worstFrame320Ms, frames320,
         transition1280Ms, worstFrame1280Ms, frames1280,
         shift256TransitionMs, shift256WorstFrameMs, shift256Frames,
-        redirect120WorstFrameMs, redirect120TotalFrames
+        redirect120WorstPrepMs, redirect120WorstGpuStepMs, redirect120WorstFrameMs, redirect120TotalFrames
     );
     if (transition320Ms > 80.0 || transition1280Ms > 80.0 ||
         worstFrame320Ms > 80.0 || worstFrame1280Ms > 80.0 ||
         shift256TransitionMs > 50.0 || shift256WorstFrameMs > 30.0 || shift256Frames < 30 ||
+        redirect120WorstPrepMs > 30.0 || redirect120WorstGpuStepMs > 30.0 ||
         redirect120WorstFrameMs > 30.0 || redirect120TotalFrames < 170 ||
         frames320 < 10 || frames1280 < 40) {
         std::fprintf(stderr, "[test-gpu] FAILED (#74): budgeted replay exceeded frame-time bounds!\n");

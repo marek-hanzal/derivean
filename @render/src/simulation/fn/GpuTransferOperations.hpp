@@ -16,7 +16,7 @@ namespace derivean::render::simulation {
 // Releases all GPU pipelines, buffers, transfer buffers, and pending fences cleanly.
 void releaseGpuSimulationResources(GpuSimulationResources& resources) noexcept;
 
-void uploadBufferWithinCommandBuffer(
+bool uploadBufferWithinCommandBuffer(
     SDL_GPUDevice* gpuDevice,
     SDL_GPUCommandBuffer* commandBuffer,
     SDL_GPUBuffer* destinationBuffer,
@@ -79,8 +79,18 @@ bool uploadActiveSurfaceAndLedger(
     bool waitForCompletion = false
 ) noexcept;
 
+// Downloads both active planet cell state and mantle layer state buffers in one copy pass + one fence (#111).
+bool downloadPlanetStateAndMantleBlocking(
+    const GpuSimulationResources& resources,
+    void* outPlanetCellData,
+    std::uint32_t planetCellByteCount,
+    void* outMantleLayerData,
+    std::uint32_t mantleLayerByteCount
+) noexcept;
+
 // Uploads the 32-byte GPU anchor interior column state onto an open command buffer (zero stalls).
-void uploadSurfaceAnchorInteriorWithinCommandBuffer(
+// Returns false on any missing buffer, staging map failure, or copy pass error so callers can roll back (#111).
+bool uploadSurfaceAnchorInteriorWithinCommandBuffer(
     SDL_GPUCommandBuffer* commandBuffer,
     const GpuSimulationResources& resources,
     const SurfaceAnchorInteriorColumn& anchorInteriorColumn
