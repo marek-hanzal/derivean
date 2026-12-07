@@ -1,4 +1,4 @@
-// Cohesive frame-budgeted surface replay, shared command-buffer & adaptive paused physics time-budgeting (#130), submission-committed departure boundary ledger restoration, and arrival probe finalization (536 lines).
+// Cohesive frame-budgeted surface replay, shared command-buffer & adaptive paused physics time-budgeting (#130), submission-committed departure boundary ledger restoration, and arrival probe finalization (562 lines).
 #include "simulation/fn/SurfaceRegionReplay.hpp"
 
 #include "gpu/fn/BuildGpuInitialBuffers.hpp"
@@ -80,9 +80,31 @@ void recordCompletedReplayFrameDuration(
             0.25,
             25.0
         );
-        persistence.smoothedMillisecondsPerPhysicsEvent =
-            0.65 * persistence.smoothedMillisecondsPerPhysicsEvent + 0.35 * measuredMillisecondsPerEvent;
+        const std::size_t ringSlotIndex = static_cast<std::size_t>(
+            persistence.completedReplayTimingSampleCount %
+            persistence.recentReplayMillisecondsPerPhysicsEventSamples.size()
+        );
+        persistence.recentReplayMillisecondsPerPhysicsEventSamples[ringSlotIndex] = measuredMillisecondsPerEvent;
         persistence.completedReplayTimingSampleCount += 1ULL;
+
+        // Median-of-3 pre-filter rejects isolated single-frame OS/WDDM preemption glitches while
+        // preserving immediate responsiveness to sustained GPU load changes (#130).
+        double filteredMillisecondsPerEvent = measuredMillisecondsPerEvent;
+        if (persistence.completedReplayTimingSampleCount >= 3ULL) {
+            std::array<double, 3> sortedSamples = persistence.recentReplayMillisecondsPerPhysicsEventSamples;
+            if (sortedSamples[0] > sortedSamples[1]) {
+                std::swap(sortedSamples[0], sortedSamples[1]);
+            }
+            if (sortedSamples[1] > sortedSamples[2]) {
+                std::swap(sortedSamples[1], sortedSamples[2]);
+            }
+            if (sortedSamples[0] > sortedSamples[1]) {
+                std::swap(sortedSamples[0], sortedSamples[1]);
+            }
+            filteredMillisecondsPerEvent = sortedSamples[1];
+        }
+        persistence.smoothedMillisecondsPerPhysicsEvent =
+            0.65 * persistence.smoothedMillisecondsPerPhysicsEvent + 0.35 * filteredMillisecondsPerEvent;
     }
 }
 
@@ -477,24 +499,28 @@ void queueOrCompleteSurfaceReplay(
     worldState.pendingSurfaceTransition.replayProgressFraction = 0.0;
     worldState.activeViewMode = engine::camera::ViewMode::OrbitalGlobe;
 
-    std::uint64_t remainingPhysicsEvents = 0ULL;
-    const std::size_t clampedEndIndex = std::min<std::size_t>(
-        static_cast<std::size_t>(executedStepCount),
-        persistence.committedSimulationEvents.size()
-    );
-    for (std::size_t eventIndex = static_cast<std::size_t>(replayStartEvent);
-         eventIndex < clampedEndIndex;
-         ++eventIndex) {
-        if (!persistence.committedSimulationEvents[eventIndex].isRadiativeCoolingEvent) {
-            ++remainingPhysicsEvents;
+    bool fitsSingleFrameFastPath =
+        totalWorkItems <= static_cast<std::uint64_t>(persistence.replayStepBudgetPerFrame);
+    if (fitsSingleFrameFastPath && worldState.isSimulationPaused) {
+        const std::uint32_t maximumFastPathPhysicsEvents =
+            computeMaximumPhysicsEventsForPausedFrame(persistence, persistence.replayStepBudgetPerFrame);
+        std::uint64_t remainingPhysicsEvents = 0ULL;
+        const std::size_t clampedEndIndex = std::min<std::size_t>(
+            static_cast<std::size_t>(executedStepCount),
+            persistence.committedSimulationEvents.size()
+        );
+        for (std::size_t eventIndex = static_cast<std::size_t>(replayStartEvent);
+             eventIndex < clampedEndIndex;
+             ++eventIndex) {
+            if (!persistence.committedSimulationEvents[eventIndex].isRadiativeCoolingEvent) {
+                ++remainingPhysicsEvents;
+                if (remainingPhysicsEvents > static_cast<std::uint64_t>(maximumFastPathPhysicsEvents)) {
+                    fitsSingleFrameFastPath = false;
+                    break;
+                }
+            }
         }
     }
-    const std::uint32_t maximumFastPathPhysicsEvents = worldState.isSimulationPaused
-        ? computeMaximumPhysicsEventsForPausedFrame(persistence, persistence.replayStepBudgetPerFrame)
-        : persistence.replayStepBudgetPerFrame;
-    const bool fitsSingleFrameFastPath =
-        totalWorkItems <= static_cast<std::uint64_t>(persistence.replayStepBudgetPerFrame) &&
-        remainingPhysicsEvents <= static_cast<std::uint64_t>(maximumFastPathPhysicsEvents);
 
     if (fitsSingleFrameFastPath) {
         SDL_GPUCommandBuffer* replayCommandBuffer = SDL_AcquireGPUCommandBuffer(resources.gpuDevice);

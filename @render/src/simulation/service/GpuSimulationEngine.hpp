@@ -4,6 +4,7 @@
 #include "gpu/constant/GpuSurfaceDomainConstants.hpp"
 #include "gpu/type/GpuSurfaceCellState.hpp"
 #include "gpu/type/GpuSurfaceProbeResult.hpp"
+#include "simulation/service/ReplayFenceTimingObserver.hpp"
 #include "simulation/type/GpuSimulationResources.hpp"
 #include "simulation/type/SurfaceDomainLedgerEntry.hpp"
 #include "simulation/type/SurfaceRegionPersistenceState.hpp"
@@ -159,6 +160,7 @@ public:
 private:
     GpuSimulationResources resources_{};
     mutable SurfaceRegionPersistenceState persistence_{};
+    ReplayFenceTimingObserver replayTimingObserver_{};
 };
 
 // Free-function frame dispatch and probe harvesting operating directly on GpuSimulationResources + persistence state.

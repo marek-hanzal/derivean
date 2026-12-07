@@ -9,6 +9,7 @@
 #include "simulation/type/SurfaceAnchorInteriorColumn.hpp"
 #include "simulation/type/VisitedSurfaceRegionHistory.hpp"
 
+#include <array>
 #include <cstdint>
 #include <unordered_map>
 #include <vector>
@@ -57,6 +58,7 @@ struct SurfaceRegionPersistenceState {
     FrameSubmissionRollbackSnapshot pendingFrameSubmissionSnapshot{};
     std::uint32_t replayStepBudgetPerFrame = 5U;
     double smoothedMillisecondsPerPhysicsEvent = 2.5;
+    std::array<double, 3> recentReplayMillisecondsPerPhysicsEventSamples{2.5, 2.5, 2.5};
     std::uint64_t completedReplayTimingSampleCount = 0ULL;
     std::uint64_t cacheAccessSequenceCounter = 0ULL;
 };

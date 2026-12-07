@@ -1,4 +1,4 @@
-// Cohesive GPU planet continuum step, continuous solar/interior/Slice 4.3 jump dispatch, and epoch-stamped readback sync (667 lines).
+// Cohesive GPU planet continuum step, continuous solar/interior/Slice 4.3 jump dispatch, and epoch-stamped readback sync (679 lines).
 #include "simulation/fn/PlanetComputeDispatch.hpp"
 
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
@@ -627,7 +627,8 @@ bool syncCurrentPlanetStateBlocking(
     // and clearing the pending fence ensures a later poll cannot publish stale metadata over newer bytes.
     if (resources.pendingPlanetReadbackFence != nullptr) {
         SDL_WaitForGPUFences(resources.gpuDevice, true, &resources.pendingPlanetReadbackFence, 1U);
-        if (!isFenceReferencedByProbeRing(resources, resources.pendingPlanetReadbackFence)) {
+        if (!isFenceReferencedByProbeRing(resources, resources.pendingPlanetReadbackFence) &&
+            !isFenceReferencedByReplayTiming(resources, resources.pendingPlanetReadbackFence)) {
             SDL_ReleaseGPUFence(resources.gpuDevice, resources.pendingPlanetReadbackFence);
         }
         resources.pendingPlanetReadbackFence = nullptr;

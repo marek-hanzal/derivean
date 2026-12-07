@@ -1,4 +1,4 @@
-// Cohesive GPU contract test suite for #74/#111/#112 frame-budgeted replay, async departing-region capture, transactional Path A-D & live-shift rollback, authoritative GPU origin foot height parity, crosshair separation, and deferred reset grounding (3369 lines).
+// Cohesive GPU contract test suite for #74/#111/#112/#130 frame-budgeted replay, async departing-region capture, transactional Path A-D & live-shift rollback, authoritative GPU origin foot height parity, crosshair separation, and deferred reset grounding (3756 lines).
 #include "GpuContractTestHelpers.hpp"
 #include "GpuContractTests.hpp"
 
@@ -20,10 +20,12 @@
 #include "world/fn/SimulationWorldFunctions.hpp"
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <thread>
 #include <vector>
 
 namespace derivean::application::test {
@@ -3370,100 +3372,149 @@ bool verifyBudgetedReplayFrameTime74(const render::device::GraphicsDevice& graph
         }
     }
 
-    // Regression E (#130 review Finding 2): Desktop asynchronous fence submission order
+    // Regression E (#130 review): Desktop asynchronous fence submission order
     // (submit -> trackSubmittedFence immediately -> GPU finishes between loop ticks -> pollCompletedReadbacks(false))
-    // must record per-submission replay timing samples instead of dropping them, including on frames
-    // where the same GPU fence is simultaneously owned by a planet diagnostics readback.
+    // must record per-submission replay timing samples without dropping them AND without inflating the
+    // GPU work estimate by post-completion CPU/VSync wait time (~16.667 ms before next poll), both
+    // with and without a shared planet diagnostics readback fence.
     for (int modeIndex = 0; modeIndex < 2; ++modeIndex) {
         const bool includePlanetReadback = (modeIndex == 1);
-        engine::world::SimulationWorldState asyncWorld = engine::world::createInitialSimulationWorld(42ULL);
-        engine::world::switchActiveViewMode(asyncWorld, engine::camera::ViewMode::SurfaceVoxels);
-        render::simulation::GpuSimulationEngine asyncEngine;
-        if (!asyncEngine.initialize(graphicsDevice, asyncWorld)) {
-            return false;
-        }
-        const auto siteADirection = asyncWorld.surfaceAnchor.anchorDirection;
-        const auto siteBDirection = derivean::simulation::math::scaleVector(siteADirection, -1.0);
-        engine::world::switchActiveViewMode(asyncWorld, engine::camera::ViewMode::OrbitalGlobe);
-        engine::world::landAtPlanetDirection(asyncWorld, siteBDirection);
-        asyncEngine.preparePendingSurfaceTransition(asyncWorld);
 
-        for (int batchStart = 0; batchStart < 256; batchStart += 64) {
-            SDL_GPUCommandBuffer* batchCommandBuffer = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
-            for (int stepIndex = 0; stepIndex < 64; ++stepIndex) {
-                const double stepDelta = engine::world::consumeFrameSimulationDeltaSeconds(asyncWorld, 0.016);
-                asyncEngine.dispatchFrameSimulation(
-                    batchCommandBuffer, asyncWorld, stepDelta, {0.0f, 2.0f, 0.0f}, {0.0f, -0.5f, -0.866f}, false
-                );
+        for (int delayModeIndex = 0; delayModeIndex < 2; ++delayModeIndex) {
+            const bool simulatePostCompletionVsyncWait = (delayModeIndex == 1);
+            engine::world::SimulationWorldState asyncWorld = engine::world::createInitialSimulationWorld(42ULL);
+            engine::world::switchActiveViewMode(asyncWorld, engine::camera::ViewMode::SurfaceVoxels);
+            render::simulation::GpuSimulationEngine asyncEngine;
+            if (!asyncEngine.initialize(graphicsDevice, asyncWorld)) {
+                return false;
             }
-            SDL_SubmitGPUCommandBuffer(batchCommandBuffer);
-        }
-        SDL_WaitForGPUIdle(graphicsDevice.deviceHandle());
-
-        asyncWorld.isSimulationPaused = true;
-        engine::world::switchActiveViewMode(asyncWorld, engine::camera::ViewMode::OrbitalGlobe);
-        engine::world::landAtPlanetDirection(asyncWorld, siteADirection);
-        asyncEngine.preparePendingSurfaceTransition(asyncWorld);
-
-        std::uint64_t expectedPhysicsFrames = 0ULL;
-        std::uint64_t totalEventsAdvanced = 0ULL;
-        const double initialEstimateMilliseconds = asyncEngine.smoothedReplayMillisecondsPerPhysicsEvent();
-        for (int frameIndex = 0; frameIndex < 32 && asyncEngine.isSurfaceTransitionInProgress(); ++frameIndex) {
-            asyncEngine.pollCompletedReadbacks(asyncWorld, false);
+            const auto siteADirection = asyncWorld.surfaceAnchor.anchorDirection;
+            const auto siteBDirection = derivean::simulation::math::scaleVector(siteADirection, -1.0);
+            engine::world::switchActiveViewMode(asyncWorld, engine::camera::ViewMode::OrbitalGlobe);
+            engine::world::landAtPlanetDirection(asyncWorld, siteBDirection);
             asyncEngine.preparePendingSurfaceTransition(asyncWorld);
-            SDL_GPUCommandBuffer* commandBuffer = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
-            asyncEngine.dispatchFrameSimulation(
-                commandBuffer,
-                asyncWorld,
-                0.0,
-                glm::vec3{0.0f, 2.0f, 0.0f},
-                glm::vec3{0.0f, -0.5f, -0.866f},
-                includePlanetReadback
-            );
-            const std::uint32_t eventsThisFrame = asyncEngine.lastRecordedReplayEventCount();
-            if (eventsThisFrame > 0U) {
-                expectedPhysicsFrames += 1ULL;
-                totalEventsAdvanced += static_cast<std::uint64_t>(eventsThisFrame);
+
+            for (int batchStart = 0; batchStart < 256; batchStart += 64) {
+                SDL_GPUCommandBuffer* batchCommandBuffer = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
+                for (int stepIndex = 0; stepIndex < 64; ++stepIndex) {
+                    const double stepDelta = engine::world::consumeFrameSimulationDeltaSeconds(asyncWorld, 0.016);
+                    asyncEngine.dispatchFrameSimulation(
+                        batchCommandBuffer, asyncWorld, stepDelta, {0.0f, 2.0f, 0.0f}, {0.0f, -0.5f, -0.866f}, false
+                    );
+                }
+                SDL_SubmitGPUCommandBuffer(batchCommandBuffer);
             }
-            SDL_GPUFence* frameFence = SDL_SubmitGPUCommandBufferAndAcquireFence(commandBuffer);
-            // Desktop order: hand fence to engine immediately WITHOUT waiting beforehand.
-            asyncEngine.trackSubmittedFence(frameFence, includePlanetReadback, &asyncWorld);
-            // Deterministically simulate GPU finishing between two loop iterations before the next poll.
             SDL_WaitForGPUIdle(graphicsDevice.deviceHandle());
-        }
-        asyncEngine.pollCompletedReadbacks(asyncWorld, true);
 
-        const std::uint64_t recordedSamples = asyncEngine.completedReplayTimingSampleCount();
-        const double finalEstimateMilliseconds = asyncEngine.smoothedReplayMillisecondsPerPhysicsEvent();
-        const std::size_t leftoverTimingFences = asyncEngine.pendingReplayTimingSubmissionCount();
-        asyncEngine.shutdown();
+            asyncWorld.isSimulationPaused = true;
+            engine::world::switchActiveViewMode(asyncWorld, engine::camera::ViewMode::OrbitalGlobe);
+            engine::world::landAtPlanetDirection(asyncWorld, siteADirection);
+            asyncEngine.preparePendingSurfaceTransition(asyncWorld);
 
-        if (expectedPhysicsFrames < 20ULL ||
-            recordedSamples != expectedPhysicsFrames ||
-            std::abs(finalEstimateMilliseconds - initialEstimateMilliseconds) < 1.0e-4 ||
-            leftoverTimingFences != 0U) {
-            std::fprintf(
-                stderr,
-                "[test-gpu] FAILED (#130 async replay timing planetReadback=%d): samples=%llu/%llu est=%.3f->%.3f ms events=%llu pending=%zu\n",
+            std::uint64_t expectedPhysicsFrames = 0ULL;
+            std::uint64_t totalEventsAdvanced = 0ULL;
+            const double initialEstimateMilliseconds = asyncEngine.smoothedReplayMillisecondsPerPhysicsEvent();
+            double actualGpuReferenceEstimateMilliseconds = initialEstimateMilliseconds;
+            std::array<double, 3> recentActualGpuSamples{
+                initialEstimateMilliseconds,
+                initialEstimateMilliseconds,
+                initialEstimateMilliseconds
+            };
+            std::uint64_t actualGpuSampleCount = 0ULL;
+
+            for (int frameIndex = 0; frameIndex < 32 && asyncEngine.isSurfaceTransitionInProgress(); ++frameIndex) {
+                asyncEngine.pollCompletedReadbacks(asyncWorld, false);
+                asyncEngine.preparePendingSurfaceTransition(asyncWorld);
+                SDL_GPUCommandBuffer* commandBuffer = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
+                const auto gpuWorkStart = std::chrono::steady_clock::now();
+                asyncEngine.dispatchFrameSimulation(
+                    commandBuffer,
+                    asyncWorld,
+                    0.0,
+                    glm::vec3{0.0f, 2.0f, 0.0f},
+                    glm::vec3{0.0f, -0.5f, -0.866f},
+                    includePlanetReadback
+                );
+                const std::uint32_t eventsThisFrame = asyncEngine.lastRecordedReplayEventCount();
+                const std::uint32_t physicsEventsThisFrame = asyncEngine.lastRecordedReplayPhysicsEventCount();
+                if (eventsThisFrame > 0U) {
+                    expectedPhysicsFrames += 1ULL;
+                    totalEventsAdvanced += static_cast<std::uint64_t>(eventsThisFrame);
+                }
+                SDL_GPUFence* frameFence = SDL_SubmitGPUCommandBufferAndAcquireFence(commandBuffer);
+                // Desktop order: hand fence to engine immediately WITHOUT waiting beforehand.
+                asyncEngine.trackSubmittedFence(frameFence, includePlanetReadback, &asyncWorld);
+                // Deterministically simulate GPU finishing between two loop iterations before the next poll.
+                SDL_WaitForGPUIdle(graphicsDevice.deviceHandle());
+                const double actualGpuWorkMilliseconds =
+                    std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - gpuWorkStart).count();
+                if (physicsEventsThisFrame > 0U && actualGpuWorkMilliseconds > 0.05) {
+                    const double actualPerEventMilliseconds = std::clamp(
+                        actualGpuWorkMilliseconds / static_cast<double>(physicsEventsThisFrame),
+                        0.25,
+                        25.0
+                    );
+                    recentActualGpuSamples[static_cast<std::size_t>(actualGpuSampleCount % 3ULL)] =
+                        actualPerEventMilliseconds;
+                    actualGpuSampleCount += 1ULL;
+                    double filteredActualMilliseconds = actualPerEventMilliseconds;
+                    if (actualGpuSampleCount >= 3ULL) {
+                        std::array<double, 3> sortedActualSamples = recentActualGpuSamples;
+                        std::sort(sortedActualSamples.begin(), sortedActualSamples.end());
+                        filteredActualMilliseconds = sortedActualSamples[1];
+                    }
+                    actualGpuReferenceEstimateMilliseconds =
+                        0.65 * actualGpuReferenceEstimateMilliseconds + 0.35 * filteredActualMilliseconds;
+                }
+                if (simulatePostCompletionVsyncWait) {
+                    std::this_thread::sleep_for(std::chrono::microseconds(16667));
+                }
+            }
+            asyncEngine.pollCompletedReadbacks(asyncWorld, true);
+
+            const std::uint64_t recordedSamples = asyncEngine.completedReplayTimingSampleCount();
+            const double finalEstimateMilliseconds = asyncEngine.smoothedReplayMillisecondsPerPhysicsEvent();
+            const std::size_t leftoverTimingFences = asyncEngine.pendingReplayTimingSubmissionCount();
+            asyncEngine.shutdown();
+
+            // Engine estimate must track true pre-sleep GPU work rather than absorbing the 16.667 ms
+            // post-completion CPU/VSync wait before pollCompletedReadbacks(false).
+            const double estimateOverheadMilliseconds =
+                finalEstimateMilliseconds - actualGpuReferenceEstimateMilliseconds;
+            if (expectedPhysicsFrames < 20ULL ||
+                recordedSamples != expectedPhysicsFrames ||
+                std::abs(finalEstimateMilliseconds - initialEstimateMilliseconds) < 1.0e-4 ||
+                leftoverTimingFences != 0U ||
+                (simulatePostCompletionVsyncWait && estimateOverheadMilliseconds > 2.5)) {
+                std::fprintf(
+                    stderr,
+                    "[test-gpu] FAILED (#130 async replay timing planetReadback=%d delayedPoll=%d): samples=%llu/%llu est=%.3f->%.3f ms actualGpuRef=%.3f ms overhead=%+.3f ms events=%llu pending=%zu\n",
+                    includePlanetReadback ? 1 : 0,
+                    simulatePostCompletionVsyncWait ? 1 : 0,
+                    static_cast<unsigned long long>(recordedSamples),
+                    static_cast<unsigned long long>(expectedPhysicsFrames),
+                    initialEstimateMilliseconds,
+                    finalEstimateMilliseconds,
+                    actualGpuReferenceEstimateMilliseconds,
+                    estimateOverheadMilliseconds,
+                    static_cast<unsigned long long>(totalEventsAdvanced),
+                    leftoverTimingFences
+                );
+                return false;
+            }
+            std::printf(
+                "[test-gpu] #130 async replay timing (planetReadback=%d delayedPoll=%d): samples=%llu/%llu est=%.3f->%.3f ms actualGpuRef=%.3f ms overhead=%+.3f ms events=%llu\n",
                 includePlanetReadback ? 1 : 0,
+                simulatePostCompletionVsyncWait ? 1 : 0,
                 static_cast<unsigned long long>(recordedSamples),
                 static_cast<unsigned long long>(expectedPhysicsFrames),
                 initialEstimateMilliseconds,
                 finalEstimateMilliseconds,
-                static_cast<unsigned long long>(totalEventsAdvanced),
-                leftoverTimingFences
+                actualGpuReferenceEstimateMilliseconds,
+                estimateOverheadMilliseconds,
+                static_cast<unsigned long long>(totalEventsAdvanced)
             );
-            return false;
         }
-        std::printf(
-            "[test-gpu] #130 async replay timing (planetReadback=%d): samples=%llu/%llu est=%.3f->%.3f ms events=%llu\n",
-            includePlanetReadback ? 1 : 0,
-            static_cast<unsigned long long>(recordedSamples),
-            static_cast<unsigned long long>(expectedPhysicsFrames),
-            initialEstimateMilliseconds,
-            finalEstimateMilliseconds,
-            static_cast<unsigned long long>(totalEventsAdvanced)
-        );
     }
 
     // Regression F (#130 supplemental audit):
@@ -3626,6 +3677,58 @@ bool verifyBudgetedReplayFrameTime74(const render::device::GraphicsDevice& graph
             multiMicroPhysicsEvents,
             static_cast<unsigned long long>(samplesBeforeMultiMicro),
             static_cast<unsigned long long>(samplesAfterMultiMicro)
+        );
+    }
+
+    // Regression G (#130 review P3): Long replay history preparation must reject the synchronous
+    // single-frame fast path in O(1) without scanning all remaining committedSimulationEvents.
+    {
+        constexpr std::uint64_t kLongHistoryEventCount = 8'000'000ULL;
+        render::simulation::GpuSimulationResources emptyResources{};
+        render::simulation::SurfaceRegionPersistenceState longHistoryPersistence{};
+        longHistoryPersistence.committedSimulationEvents.assign(
+            static_cast<std::size_t>(kLongHistoryEventCount),
+            render::simulation::CommittedSimulationEvent{0.0, 1.0 / 60.0, false}
+        );
+        engine::world::SimulationWorldState longHistoryWorld = engine::world::createInitialSimulationWorld(42ULL);
+        longHistoryWorld.isSimulationPaused = true;
+
+        double worstPrepareMilliseconds = 0.0;
+        for (int trialIndex = 0; trialIndex < 5; ++trialIndex) {
+            const auto prepareStart = std::chrono::steady_clock::now();
+            render::simulation::queueOrCompleteSurfaceReplay(
+                emptyResources,
+                longHistoryPersistence,
+                longHistoryWorld,
+                longHistoryWorld.surfaceAnchor,
+                0ULL,
+                kLongHistoryEventCount,
+                {},
+                false
+            );
+            const double prepareMilliseconds =
+                std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - prepareStart).count();
+            worstPrepareMilliseconds = std::max(worstPrepareMilliseconds, prepareMilliseconds);
+        }
+        const bool queuedBudgetedReplay =
+            longHistoryPersistence.replayState.isActive &&
+            longHistoryPersistence.replayState.replayEventCursor == 0ULL &&
+            longHistoryWorld.pendingSurfaceTransition.isReplayInProgress &&
+            longHistoryWorld.activeViewMode == engine::camera::ViewMode::OrbitalGlobe;
+        if (!queuedBudgetedReplay || worstPrepareMilliseconds > 0.25) {
+            std::fprintf(
+                stderr,
+                "[test-gpu] FAILED (#130 O(1) long-history replay prep): queued=%d worstMs=%.4f ms (events=%llu)\n",
+                queuedBudgetedReplay ? 1 : 0,
+                worstPrepareMilliseconds,
+                static_cast<unsigned long long>(kLongHistoryEventCount)
+            );
+            return false;
+        }
+        std::printf(
+            "[test-gpu] #130 O(1) long-history replay prep: events=%llu worst=%.4f ms\n",
+            static_cast<unsigned long long>(kLongHistoryEventCount),
+            worstPrepareMilliseconds
         );
     }
 

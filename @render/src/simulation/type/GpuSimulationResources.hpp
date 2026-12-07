@@ -144,4 +144,16 @@ inline bool isFenceReferencedByProbeRing(const GpuSimulationResources& resources
     return false;
 }
 
+inline bool isFenceReferencedByReplayTiming(const GpuSimulationResources& resources, const SDL_GPUFence* fence) noexcept {
+    if (fence == nullptr) {
+        return false;
+    }
+    for (const PendingReplayTimingSubmission& submission : resources.pendingReplayTimingSubmissions) {
+        if (submission.submissionFence == fence) {
+            return true;
+        }
+    }
+    return false;
+}
+
 } // namespace derivean::render::simulation
