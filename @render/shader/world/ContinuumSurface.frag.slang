@@ -4,10 +4,11 @@
 // rock micro-normal relief, Schlick (1994) grazing Fresnel sheen, Planck (1901) + Wyman, Sloan &
 // Shirley (2013) CIE 1931 380-780 nm blackbody emission, submerged underside Snell-window & Beer-Lambert
 // fluid attenuation (Pope & Fry 1997), Orbital Lit/Unlit + 2:1 Flat Map, and Troy Sobotka AgX (16.5 EV)
-// tone mapping, and GPU-only Orbital Diagnostic Map Overlays (#97) (902 lines).
+// tone mapping, and GPU-only Orbital Diagnostic Map Overlays (#97) (909 lines).
 #include "simulation/PhaseEquilibriumCommon.slang"
 #include "world/PhysicalBlackbodyCommon.slang"
 #include "world/ScientificColormapCommon.slang"
+#include "world/WorldSurfaceVertex.slang"
 
 struct WorldFragmentUniforms {
     float4 viewFlags;            // x = isOrbitalGlobe [0/1], y = isSurfaceHorizon [0/1], z = domain3ClipHalfSpanMeters, w = atmosphericLightingWeight [0..1]
@@ -54,19 +55,6 @@ StructuredBuffer<float4> cameraSubmergenceState;
 
 static const float kPi = 3.14159265358979323846;
 static const float kInvPi = 0.31830988618379067154;
-
-struct VertexOutput {
-    float4 clipPosition : SV_Position;
-    float3 normalDirection : TEXCOORD0;
-    float temperatureKelvin : TEXCOORD1;
-    float elevationOffsetMeters : TEXCOORD2;
-    float materialTableIndex : TEXCOORD3;
-    float ambientOcclusionFactor : TEXCOORD4;
-    float2 cellCoordinate : TEXCOORD5;
-    float smoothSurfaceFactor : TEXCOORD6;
-    float3 surfaceLocalPosition : TEXCOORD7;
-    float4 vertexMaterialColorAndEmissivity : TEXCOORD8;
-};
 
 // Deterministic world-anchored 3D lattice hash & analytic-gradient value noise (faded via fwidth
 // before Nyquist aliasing) for per-voxel grain and rock micro-normal relief without inventing matter.
@@ -670,7 +658,7 @@ float4 fsMain(VertexOutput input, bool isFrontFace : SV_IsFrontFace) : SV_Target
         const float reliefModulation = 0.84 + 0.22 * reliefHillshade;
         const float3 scientificLinearRgb = evaluateOrbitalDiagnosticOverlayLinearRgb(
             orbitalDiagnosticOverlayMode,
-            input.vertexMaterialColorAndEmissivity.x
+            input.orbitalColorAndEmissivityOrHorizonWeights.x
         );
         linearColor = saturate(scientificLinearRgb * reliefModulation);
     } else {
@@ -684,15 +672,34 @@ float4 fsMain(VertexOutput input, bool isFrontFace : SV_IsFrontFace) : SV_Target
         const float clampedEnthalpy = clamp(input.temperatureKelvin, minEnthalpy, maxEnthalpy);
         float solidFraction = 0.0;
         bool isLocked = false;
+        uint equilibriumMaterialIndex = 0u;
         equilibratePhaseFromEnthalpy(
             clampedEnthalpy,
             thermoMaterial,
             thermoMaterialIndex,
             surfaceTemperatureKelvin,
             solidFraction,
-            materialIndex,
+            equilibriumMaterialIndex,
             isLocked
         );
+        const uint selectedMaterialIndex = selectHorizonMaterialIndex(
+            input.orbitalColorAndEmissivityOrHorizonWeights.xyz, input.packedHorizonMaterialIndices
+        );
+        const uint selectedBaseIndex = selectedMaterialIndex & 63u;
+        materialIndex = equilibriumMaterialIndex;
+        // Match the inspector: enthalpy decides phase, while compatible rock keeps its lithology.
+        if (selectedBaseIndex != (thermoMaterialIndex & 63u) && thermoMaterialIndex != kWaterMaterialIndex) {
+            if (thermoMaterialIndex < 64u) {
+                materialIndex = selectedMaterialIndex;
+            } else if (isLocked) {
+                uint liquidSlot = 0u;
+                resolvePhaseOpticalMaterialIndices(
+                    thermoMaterialIndex, selectedBaseIndex, materialTable, liquidSlot, materialIndex
+                );
+            } else if (resolveThermodynamicMaterialIndex(selectedBaseIndex, materialTable) >= 64u) {
+                materialIndex = selectedBaseIndex | 64u;
+            }
+        }
     }
     const GpuMaterialParameters material = materialTable[materialIndex];
 
@@ -719,10 +726,10 @@ float4 fsMain(VertexOutput input, bool isFrontFace : SV_IsFrontFace) : SV_Target
         ? 1.0
         : evaluateWorldAnchoredSurfaceGrain(worldAnchoredPos, geometricNormal, organicMacroNoise, microSlopeXZ);
     const float3 baseAlbedo = isOrbitalGlobeView
-        ? input.vertexMaterialColorAndEmissivity.xyz
+        ? input.orbitalColorAndEmissivityOrHorizonWeights.xyz
         : material.opticalSurfaceAndEmission.xyz;
     const float materialEmissivity = isOrbitalGlobeView
-        ? input.vertexMaterialColorAndEmissivity.w
+        ? input.orbitalColorAndEmissivityOrHorizonWeights.w
         : material.opticalSurfaceAndEmission.w;
     const float3 texturedAlbedo = baseAlbedo * surfaceGrainTone;
 

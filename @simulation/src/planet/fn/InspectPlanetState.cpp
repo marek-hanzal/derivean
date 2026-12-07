@@ -1,4 +1,4 @@
-// Planet readback diagnostics share field definitions across the global reduction, cell inspector, and continuous sampler (479 lines).
+// Planet readback diagnostics share field definitions across the global reduction, cell inspector, and continuous sampler (527 lines).
 #include "planet/fn/InspectPlanetState.hpp"
 
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
@@ -391,6 +391,32 @@ PlanetCellSample samplePlanetAtDirection(
 
 namespace {
 
+material::MaterialIdentifier resolveSampledMaterial(
+    material::MaterialIdentifier selectedMaterial,
+    material::MaterialIdentifier primaryMaterial,
+    const material::PhaseEquilibriumState& equilibrium
+) noexcept {
+    using material::MaterialIdentifier;
+    const auto selectedBase = material::extractBaseMaterial(selectedMaterial);
+    const auto primaryBase = material::extractBaseMaterial(primaryMaterial);
+    if (selectedBase == primaryBase || primaryBase == MaterialIdentifier::Water || primaryBase == MaterialIdentifier::Ice) {
+        return equilibrium.effectiveMaterialIdentifier;
+    }
+    if (!material::isMoltenMaterial(material::resolveThermodynamicMaterialIdentifier(primaryMaterial))) {
+        return selectedMaterial;
+    }
+    if (equilibrium.isRheologicallyLocked) {
+        if (selectedBase != MaterialIdentifier::Water && selectedBase != MaterialIdentifier::Ice &&
+            selectedBase != MaterialIdentifier::SilicateMagma &&
+            material::getMaterialProperties(selectedBase).rheologyModel == material::RheologyModel::RigidSolid) {
+            return selectedBase;
+        }
+    } else if (material::isMoltenMaterial(material::resolveThermodynamicMaterialIdentifier(selectedBase))) {
+        return material::makeMoltenMaterial(selectedBase);
+    }
+    return equilibrium.effectiveMaterialIdentifier;
+}
+
 PlanetContinuousSample interpolateFromDelaunayLocation(
     const PlanetConfiguration& configuration,
     const PlanetState& state,
@@ -408,6 +434,27 @@ PlanetContinuousSample interpolateFromDelaunayLocation(
             ? interpolate(field)
             : fallback;
     };
+
+    // A material label comes from the dominant corner, with its GPU table slot breaking
+    // ties, as in WorldSurfaceVertex.slang. Enthalpy continues to interpolate across the triangle.
+    const auto readMaterial = [&state](std::uint32_t cellIndex) {
+        return cellIndex < state.cellMaterialIdentifiers.size()
+            ? state.cellMaterialIdentifiers[cellIndex] : state.primaryFluidMaterial;
+    };
+    auto materialIdentifier = readMaterial(firstCellIndex);
+    double greatestWeight = firstWeight;
+    for (std::size_t cornerIndex = 1; cornerIndex < location.vertexCellIndices.size(); ++cornerIndex) {
+        const double weight = location.barycentricWeights[cornerIndex];
+        if (weight < greatestWeight) {
+            continue;
+        }
+        const auto candidate = readMaterial(location.vertexCellIndices[cornerIndex]);
+        if (weight > greatestWeight ||
+            material::computeGpuMaterialTableIndex(candidate) < material::computeGpuMaterialTableIndex(materialIdentifier)) {
+            materialIdentifier = candidate;
+            greatestWeight = weight;
+        }
+    }
 
     const double depth = interpolate(state.fluidDepthMeters);
     const double bedrock = interpolate(state.bedrockElevationMeters);
@@ -433,6 +480,7 @@ PlanetContinuousSample interpolateFromDelaunayLocation(
     const double crustThickness = interpolateOptional(state.crustThicknessMeters, 0.0);
 
     return PlanetContinuousSample{
+        .materialIdentifier = resolveSampledMaterial(materialIdentifier, state.primaryFluidMaterial, equilibrium),
         .fluidDepthMeters = depth,
         .bedrockElevationMeters = bedrock,
         .surfaceElevationOffsetMeters = (bedrock + depth) - configuration.referenceFluidDepthMeters,

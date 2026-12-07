@@ -1,4 +1,4 @@
-// Cohesive world lifecycle, landing transitions, split simulation clock operations, deterministic 1/60 s micro-step accumulator, orbital time-warp queue, relief envelope, and derived horizon crosshair fallback (877 lines).
+// Cohesive world lifecycle, landing transitions, split simulation clock operations, deterministic 1/60 s micro-step accumulator, orbital time-warp queue, relief envelope, and derived horizon crosshair fallback (873 lines).
 #include "world/fn/SimulationWorldFunctions.hpp"
 
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
@@ -785,10 +785,6 @@ FrameDiagnosticReport buildFrameDiagnosticReport(
                     }
 
                     if (foundHorizonHit) {
-                        const auto eq = simulation::material::equilibratePhaseFromEnthalpy(
-                            hitPlanetSample.specificEnthalpyEquivalentKelvin,
-                            worldState.currentPlanetState.primaryFluidMaterial
-                        );
                         const double surfaceHeightMeters = hitPlanetSample.surfaceElevationOffsetMeters;
                         const std::int64_t totalSixteenths =
                             static_cast<std::int64_t>(std::floor(surfaceHeightMeters / voxel::surfaceLayerStepMeters));
@@ -807,7 +803,7 @@ FrameDiagnosticReport buildFrameDiagnosticReport(
                             static_cast<double>(voxelTopIndex) * voxel::voxelSizeMeters +
                             static_cast<double>(sixteenths) * voxel::surfaceLayerStepMeters;
                         sample.continuousSurfaceHeightMeters = surfaceHeightMeters;
-                        sample.materialIdentifier = eq.effectiveMaterialIdentifier;
+                        sample.materialIdentifier = hitPlanetSample.materialIdentifier;
                         sample.fluidDepthMeters = hitPlanetSample.fluidDepthMeters;
                         sample.bedrockElevationMeters = hitPlanetSample.bedrockElevationMeters;
                         sample.temperatureKelvin = hitPlanetSample.temperatureKelvin;

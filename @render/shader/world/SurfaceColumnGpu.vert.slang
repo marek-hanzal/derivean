@@ -1,3 +1,5 @@
+#include "world/WorldSurfaceVertex.slang"
+
 struct SurfaceVertexUniforms {
     float4x4 viewProjectionMatrix;
     uint maximumQuadCapacity;
@@ -20,19 +22,6 @@ StructuredBuffer<SurfaceRenderQuad> visibleQuads : register(t0, space0);
 ConstantBuffer<SurfaceVertexUniforms> uniforms;
 StructuredBuffer<SurfaceRenderQuad> visibleQuads;
 #endif
-
-struct VertexOutput {
-    float4 clipPosition : SV_Position;
-    float3 normalDirection : TEXCOORD0;
-    float temperatureKelvin : TEXCOORD1;
-    float elevationOffsetMeters : TEXCOORD2;
-    float materialTableIndex : TEXCOORD3;
-    float ambientOcclusionFactor : TEXCOORD4;
-    float2 cellCoordinate : TEXCOORD5;
-    float smoothSurfaceFactor : TEXCOORD6;
-    float3 surfaceLocalPosition : TEXCOORD7;
-    float4 vertexMaterialColorAndEmissivity : TEXCOORD8;
-};
 
 float3 unpackNormalXZ16(uint packed16) {
     const float nx = (float(packed16 & 255u) / 255.0) * 2.0 - 1.0;
@@ -57,7 +46,8 @@ VertexOutput vsMain(uint vertexIdentifier : SV_VertexID) {
         degenerateOutput.cellCoordinate = float2(0.5, 0.5);
         degenerateOutput.smoothSurfaceFactor = 1.0;
         degenerateOutput.surfaceLocalPosition = float3(0.0, 0.0, 0.0);
-        degenerateOutput.vertexMaterialColorAndEmissivity = float4(0.0, 0.0, 0.0, 0.0);
+        degenerateOutput.orbitalColorAndEmissivityOrHorizonWeights = float4(0.0, 0.0, 0.0, 0.0);
+        degenerateOutput.packedHorizonMaterialIndices = 0u;
         return degenerateOutput;
     }
 
@@ -152,6 +142,7 @@ VertexOutput vsMain(uint vertexIdentifier : SV_VertexID) {
     output.cellCoordinate = kQuadTextureCoordinates[cornerIndex];
     output.smoothSurfaceFactor = (faceSlot == 5u) ? 1.0 : smoothSurfaceFactor;
     output.surfaceLocalPosition = vertexPosition;
-    output.vertexMaterialColorAndEmissivity = float4(0.0, 0.0, 0.0, 0.0);
+    output.orbitalColorAndEmissivityOrHorizonWeights = float4(0.0, 0.0, 0.0, 0.0);
+    output.packedHorizonMaterialIndices = 0u;
     return output;
 }

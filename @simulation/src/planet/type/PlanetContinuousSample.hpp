@@ -1,8 +1,11 @@
 #pragma once
 
+#include "material/type/MaterialIdentifier.hpp"
+
 namespace derivean::simulation::planet {
 
 struct PlanetContinuousSample {
+    material::MaterialIdentifier materialIdentifier = material::MaterialIdentifier::Air;
     double fluidDepthMeters = 0.0;
     double bedrockElevationMeters = 0.0;
     double surfaceElevationOffsetMeters = 0.0;
