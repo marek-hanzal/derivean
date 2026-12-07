@@ -1,4 +1,4 @@
-// Cohesive GPU contract test suite for #74/#111/#112/#130/#137 frame-budgeted replay, async departing-region capture, transactional Path A-D & live-shift rollback, authoritative GPU origin foot height parity, crosshair separation, deferred reset grounding, and bounded event ledger verification (3801 lines).
+// Cohesive GPU contract test suite for #74/#111/#112/#130/#137 frame-budgeted replay, async departing-region capture, transactional Path A-D & live-shift rollback, authoritative GPU origin foot height parity, crosshair separation, deferred reset grounding, and bounded event ledger verification (3802 lines).
 #include "GpuContractTestHelpers.hpp"
 #include "GpuContractTests.hpp"
 
@@ -3371,7 +3371,8 @@ bool verifyBudgetedReplayFrameTime74(const render::device::GraphicsDevice& graph
                 return false;
             }
             std::printf(
-                "[test-gpu] #112 D5 RWByteAddressBuffer 16512 B payload verified: header(hit=%.2f m, foot=%.2f m, rate=%.2f m/s, T=%.1f K) | fineSolid=[-2.75..%.2f] fineSurf=[2.50..%.2f] | coarseSolid=[6.00..%.2f] coarseSurf=[12.00..%.2f]\n",
+                "[test-gpu] #112 D5 RWByteAddressBuffer %zu B payload verified: header(hit=%.2f m, foot=%.2f m, rate=%.2f m/s, T=%.1f K) | fineSolid=[-2.75..%.2f] fineSurf=[2.50..%.2f] | coarseSolid=[6.00..%.2f] coarseSurf=[12.00..%.2f]\n",
+                engine::gpu::kGpuSurfaceProbeGpuByteSize,
                 wireProbe.hitSurfaceHeightMeters,
                 wireProbe.playerFootSurfaceHeightMeters,
                 wireProbe.footSurfaceRateMetersPerSecond,

@@ -56,6 +56,10 @@ Planetary readback captures the simulation clock, completed step count, and cont
 
 The Slice 1 budget above is the pure-background case. Including shortwave, the planetary ledger closes as $E_{\text{thermal}}(t) + E_{\text{radiated}}(t) - E_{\text{absorbed solar}}(t) = E_{\text{thermal}}(0)$ for the radiative step.
 
+## Swimming and shoreline contact
+
+Walking and swimming share the GPU probe footprint. The controller checks liquid surface and solid support from the same fine column under the destination capsule, including on stationary frames that reuse the probe. Coarse height maxima still provide collision coverage. A coarse bin establishes the medium only when all its contributing columns are wet or all are dry. A mixed bin leaves the medium unknown, and the controller retains the foot estimate there until a new probe arrives. The swept surface provides camera clearance above crests crossed during a swim.
+
 ## Distant surface inspection
 
 The distant crosshair inspector interpolates the readback column depth and planet-frame column momentum with the same Delaunay weights. At the hit, it divides the tangent components of the sampled momentum by the sampled depth, using the existing 1 µm depth guard. The reported speed is the length of those east and north components, so equal and opposite column momenta cancel at their midpoint. East and north follow the geographic frame at the hit. A contact exactly on a pole uses the grid’s deterministic polar basis.

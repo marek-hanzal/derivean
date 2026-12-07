@@ -1,0 +1,284 @@
+// Shoreline cases share the same GPU patch fixture and production locomotion entry point (284 lines).
+#include "GpuContractTests.hpp"
+
+#include "GpuContractTestHelpers.hpp"
+#include "material/fn/MaterialCatalog.hpp"
+#include "material/fn/PhaseEquilibrium.hpp"
+#include "planet/fn/InitializePlanetState.hpp"
+#include "player/fn/StepPlayerLocomotion.hpp"
+
+#include <SDL3/SDL_gpu.h>
+#include <cmath>
+#include <cstdio>
+#include <vector>
+
+namespace derivean::application::test {
+
+namespace {
+
+bool refreshShorelineProbe(
+    const render::device::GraphicsDevice& graphicsDevice,
+    render::simulation::GpuSimulationEngine& simulationEngine,
+    engine::world::SimulationWorldState& world
+) {
+    SDL_GPUCommandBuffer* commands = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
+    if (commands == nullptr) {
+        return false;
+    }
+    simulationEngine.beginFrameSubmission(commands, world);
+    simulationEngine.dispatchFrameSimulation(
+        commands, world, 0.0, world.cameraState.surfacePositionMeters, {0.0f, -1.0f, 0.0f}, false
+    );
+    SDL_GPUFence* fence = SDL_SubmitGPUCommandBufferAndAcquireFence(commands);
+    simulationEngine.trackSubmittedFence(fence, false, &world);
+    if (fence == nullptr) {
+        return false;
+    }
+    simulationEngine.pollCompletedReadbacks(world, true);
+    return world.latestSurfaceProbeResult.patchValidFlag > 0.5f;
+}
+
+} // namespace
+
+bool verifyShorelineLocomotion203(const render::device::GraphicsDevice& graphicsDevice) {
+    using namespace engine;
+    namespace matter = simulation::material;
+
+    auto worldState = world::createInitialSimulationWorld(42ULL);
+    constexpr auto water = matter::MaterialIdentifier::Water;
+    constexpr auto rock = matter::MaterialIdentifier::Sandstone;
+    constexpr float temperatureKelvin = 290.0f;
+    worldState.planetConfiguration.primaryFluidMaterial = water;
+    worldState.planetConfiguration.initialMeanTemperatureKelvin = temperatureKelvin;
+    worldState.planetConfiguration.initialWaveAmplitudeMeters = 0.0;
+    worldState.planetConfiguration.initialTemperatureAnomalyKelvin = 0.0;
+    worldState.initialPlanetState = simulation::planet::initializePlanetState(worldState.planetGrid, worldState.planetConfiguration);
+    worldState.currentPlanetState = worldState.initialPlanetState;
+    world::switchActiveViewMode(worldState, camera::ViewMode::SurfaceVoxels);
+    worldState.isSimulationPaused = true;
+    worldState.cameraState.isWalkModeEnabled = true;
+    worldState.cameraState.surfaceYawRadians = 0.0f;
+    const float eyeHeightMeters = worldState.cameraState.eyeHeightAboveSurfaceMeters;
+
+    render::simulation::GpuSimulationEngine simulationEngine;
+    std::vector<gpu::GpuSurfaceCellState> surface;
+    if (!simulationEngine.initialize(graphicsDevice, worldState) || !simulationEngine.downloadActiveSurfaceStates(surface)) {
+        return false;
+    }
+
+    // The D0 reference depth puts both the water surface (west) and solid rock (east) at the same elevation.
+    const auto makeColumn = [&](matter::MaterialIdentifier material, float solidFraction) {
+        gpu::GpuSurfaceCellState column{};
+        column.fluidDepthMeters = gpu::gpuSurfaceDomainReferenceDepthMeters[0U];
+        column.temperatureKelvin = temperatureKelvin;
+        column.solidFraction = solidFraction;
+        column.gpuMaterialIndex = static_cast<float>(matter::computeGpuMaterialTableIndex(material));
+        column.thermodynamicMaterialIndex = column.gpuMaterialIndex;
+        column.depthTemperatureProduct = static_cast<float>(
+            column.fluidDepthMeters * matter::computeSpecificEnthalpyEquivalentKelvin(temperatureKelvin, material)
+        );
+        return column;
+    };
+    const auto wetColumn = makeColumn(water, 0.0f);
+    const auto dryColumn = makeColumn(rock, 1.0f);
+    const auto uploadShore = [&](float shoreEastMeters, bool westIsWet, float dryElevationMeters = 0.0f) {
+        const auto shoreColumn = gpu::gpuSurfaceDomainDimension / 2U +
+            static_cast<std::uint32_t>(shoreEastMeters / gpu::gpuSurfaceDomainSpacingMeters[0U]);
+        auto dryShelfColumn = dryColumn;
+        dryShelfColumn.bedrockElevationMeters = dryElevationMeters;
+        for (std::uint32_t north = 0U; north < gpu::gpuSurfaceDomainDimension; ++north) {
+            for (std::uint32_t east = 0U; east < gpu::gpuSurfaceDomainDimension; ++east) {
+                const bool wet = (east < shoreColumn) == westIsWet;
+                surface[flatSurfaceIndex(0U, east, north)] = wet ? wetColumn : dryShelfColumn;
+            }
+        }
+        return simulationEngine.uploadSurfaceStatesBlocking(surface);
+    };
+    if (!uploadShore(0.0f, true)) {
+        return false;
+    }
+
+    bool allCasesPassed = true;
+    for (const bool startsInWater : {true, false}) {
+        for (const bool swimInputHeld : {true, false}) {
+            worldState.cameraState.surfacePositionMeters = {startsInWater ? -0.01f : 0.01f, eyeHeightMeters, 0.0f};
+            worldState.playerLocomotion = {};
+            worldState.playerLocomotion.isGrounded = true;
+            if (!refreshShorelineProbe(graphicsDevice, simulationEngine, worldState) ||
+                ((worldState.latestSurfaceProbeResult.footMobileFluidDepthMeters > 0.05f) != startsInWater)) {
+                std::fprintf(stderr, "[test-gpu] FAILED (#203 shoreline start probe)\n");
+                return false;
+            }
+
+            player::PlayerLocomotionCommand command{};
+            command.rightInput = startsInWater ? 1.0f : -1.0f;
+            command.sprintHeld = true;
+            command.boostHeld = true;
+            // A held Space after its press edge was consumed can swim, but it cannot request a new land jump.
+            command.ascendInput = swimInputHeld ? 1.0f : 0.0f;
+            player::stepPlayerLocomotion(worldState, command, 0.05);
+            const float destinationEastMeters = worldState.cameraState.surfacePositionMeters.x;
+            const float feetElevationMeters = worldState.cameraState.surfacePositionMeters.y - eyeHeightMeters;
+            const float verticalSpeed = worldState.playerLocomotion.verticalVelocityMetersPerSecond;
+            const bool grounded = worldState.playerLocomotion.isGrounded;
+
+            if (startsInWater && swimInputHeld) {
+                // A frame with no movement can still reuse the earlier wet probe.
+                command.rightInput = 0.0f;
+                player::stepPlayerLocomotion(worldState, command, 0.05);
+                const float delayedFeetMeters = worldState.cameraState.surfacePositionMeters.y - eyeHeightMeters;
+                const float delayedVerticalSpeed = worldState.playerLocomotion.verticalVelocityMetersPerSecond;
+                const bool delayedProbePassed = worldState.playerLocomotion.isGrounded &&
+                    std::abs(delayedFeetMeters) < 1.0e-3f && std::abs(delayedVerticalSpeed) < 1.0e-5f;
+                allCasesPassed &= delayedProbePassed;
+                std::printf("[test-gpu] #203 shoreline delayed probe: feet=%.3f m vertical=%.3f m/s (%s)\n",
+                            delayedFeetMeters, delayedVerticalSpeed, delayedProbePassed ? "PASS" : "FAIL");
+            }
+
+            if (!refreshShorelineProbe(graphicsDevice, simulationEngine, worldState)) {
+                std::fprintf(stderr, "[test-gpu] FAILED (#203 shoreline destination probe)\n");
+                return false;
+            }
+            const float destinationLiquidDepth = worldState.latestSurfaceProbeResult.footMobileFluidDepthMeters;
+            const bool crossedShoreline = (startsInWater ? destinationEastMeters : -destinationEastMeters) >
+                player::kPlayerCapsuleRadiusMeters;
+            const bool correctDestinationMedium = (destinationLiquidDepth > 0.05f) != startsInWater;
+            const bool correctVerticalResponse = startsInWater
+                ? (grounded && std::abs(verticalSpeed) < 1.0e-5f && std::abs(feetElevationMeters) < 1.0e-3f)
+                : (!grounded && (swimInputHeld ? verticalSpeed > 1.0f : verticalSpeed < -0.1f));
+            const bool passed = crossedShoreline && correctDestinationMedium && correctVerticalResponse;
+            allCasesPassed &= passed;
+            std::printf(
+                "[test-gpu] #203 shoreline %s Space=%d: east=%.3f m water=%.3f m feet=%.3f m vertical=%.3f m/s (%s)\n",
+                startsInWater ? "water-to-land" : "land-to-water", swimInputHeld, destinationEastMeters,
+                destinationLiquidDepth, feetElevationMeters, verticalSpeed, passed ? "PASS" : "FAIL"
+            );
+        }
+    }
+    // With the capsule straddling a level shore, the solid side does not erase the water below the other side.
+    constexpr float partialCrossingStartEastMeters = 0.10f;
+    worldState.cameraState.surfacePositionMeters = {partialCrossingStartEastMeters, eyeHeightMeters, 0.0f};
+    worldState.playerLocomotion = {};
+    worldState.playerLocomotion.isGrounded = true;
+    if (!refreshShorelineProbe(graphicsDevice, simulationEngine, worldState)) {
+        return false;
+    }
+    player::PlayerLocomotionCommand enterWater{};
+    enterWater.rightInput = -1.0f;
+    enterWater.sprintHeld = true;
+    enterWater.ascendInput = 1.0f;
+    player::stepPlayerLocomotion(
+        worldState, enterWater, 2.0 * partialCrossingStartEastMeters / player::kPlayerSprintSpeedMetersPerSecond
+    );
+    const float partialDestinationEastMeters = worldState.cameraState.surfacePositionMeters.x;
+    const float partialVerticalSpeed = worldState.playerLocomotion.verticalVelocityMetersPerSecond;
+    const bool partialCrossingPassed = partialDestinationEastMeters < 0.0f &&
+        partialDestinationEastMeters > -player::kPlayerCapsuleRadiusMeters && partialVerticalSpeed > 0.3f;
+    std::printf("[test-gpu] #203 shoreline straddle: east=%.3f m vertical=%.3f m/s (%s)\n",
+                partialDestinationEastMeters, partialVerticalSpeed, partialCrossingPassed ? "PASS" : "FAIL");
+    // A lower dry shelf provides the support after leaving water at the old surface height.
+    constexpr float lowerShelfElevationMeters = -0.15f;
+    worldState.cameraState.surfacePositionMeters = {-0.01f, eyeHeightMeters, 0.0f};
+    worldState.playerLocomotion = {};
+    worldState.playerLocomotion.isGrounded = true;
+    if (!uploadShore(0.0f, true, lowerShelfElevationMeters) ||
+        !refreshShorelineProbe(graphicsDevice, simulationEngine, worldState)) {
+        return false;
+    }
+    player::PlayerLocomotionCommand leaveWater{};
+    leaveWater.rightInput = 1.0f;
+    leaveWater.sprintHeld = true;
+    leaveWater.boostHeld = true;
+    leaveWater.ascendInput = 1.0f;
+    player::stepPlayerLocomotion(worldState, leaveWater, 0.05);
+    const float lowerShelfFeetMeters = worldState.cameraState.surfacePositionMeters.y - eyeHeightMeters;
+    auto stayOnLowerShelf = leaveWater;
+    stayOnLowerShelf.rightInput = 0.0f;
+    player::stepPlayerLocomotion(worldState, stayOnLowerShelf, 0.05);
+    const float delayedLowerShelfFeetMeters = worldState.cameraState.surfacePositionMeters.y - eyeHeightMeters;
+    const bool lowerShelfPassed = worldState.cameraState.surfacePositionMeters.x > player::kPlayerCapsuleRadiusMeters &&
+        worldState.playerLocomotion.isGrounded &&
+        std::abs(worldState.playerLocomotion.verticalVelocityMetersPerSecond) < 1.0e-5f &&
+        std::abs(lowerShelfFeetMeters - lowerShelfElevationMeters) < 1.0e-3f &&
+        std::abs(delayedLowerShelfFeetMeters - lowerShelfElevationMeters) < 1.0e-3f;
+    std::printf("[test-gpu] #203 shoreline lower shelf: feet=%.3f m, delayed=%.3f m (%s)\n",
+                lowerShelfFeetMeters, delayedLowerShelfFeetMeters, lowerShelfPassed ? "PASS" : "FAIL");
+    // The independently pooled coarse maxima can agree even when the destination is entirely in water.
+    // The fine patch ends at 2 m. The 2–3 m coarse bin spans the dry shelf beginning at 2.75 m.
+    constexpr float coarseShoreEastMeters = 2.75f;
+    worldState.cameraState.surfacePositionMeters = {0.0f, eyeHeightMeters, 0.0f};
+    worldState.playerLocomotion = {};
+    if (!uploadShore(coarseShoreEastMeters, true) ||
+        !refreshShorelineProbe(graphicsDevice, simulationEngine, worldState)) {
+        return false;
+    }
+    worldState.cameraState.surfacePositionMeters.x = 1.60f;
+    player::stepPlayerLocomotion(worldState, leaveWater, 0.05);
+    const float coarseDestinationEastMeters = worldState.cameraState.surfacePositionMeters.x;
+    const float coarseVerticalSpeed = worldState.playerLocomotion.verticalVelocityMetersPerSecond;
+    const bool coarseFallbackPassed =
+        coarseDestinationEastMeters - player::kPlayerCapsuleRadiusMeters >= gpu::kGpuSurfaceProbeFinePatchHalfSpanMeters - 1.0e-3f &&
+        coarseDestinationEastMeters + player::kPlayerCapsuleRadiusMeters < coarseShoreEastMeters &&
+        coarseVerticalSpeed > 1.0f;
+    std::printf("[test-gpu] #203 shoreline coarse fallback: east=%.3f m vertical=%.3f m/s (%s)\n",
+                coarseDestinationEastMeters, coarseVerticalSpeed, coarseFallbackPassed ? "PASS" : "FAIL");
+    bool knownCoarseCasesPassed = true;
+    for (const bool startsInWater : {true, false}) {
+        // Put both destinations beyond fine coverage, and far enough from shore to exclude every mixed bin.
+        const float coastEastMeters = startsInWater ? 2.75f : 2.0f;
+        worldState.cameraState.surfacePositionMeters = {0.0f, eyeHeightMeters, 0.0f};
+        worldState.playerLocomotion = {};
+        if (!uploadShore(coastEastMeters, startsInWater) ||
+            !refreshShorelineProbe(graphicsDevice, simulationEngine, worldState)) {
+            return false;
+        }
+        worldState.cameraState.surfacePositionMeters.x = startsInWater ? 2.64f : 1.65f;
+        player::stepPlayerLocomotion(worldState, leaveWater, 0.05);
+        const float destinationEastMeters = worldState.cameraState.surfacePositionMeters.x;
+        const float verticalSpeed = worldState.playerLocomotion.verticalVelocityMetersPerSecond;
+        const bool reachedCoarseDestination = destinationEastMeters - player::kPlayerCapsuleRadiusMeters >
+            (startsInWater ? 3.0f : gpu::kGpuSurfaceProbeFinePatchHalfSpanMeters);
+        if (!refreshShorelineProbe(graphicsDevice, simulationEngine, worldState)) {
+            return false;
+        }
+        const float actualLiquidDepth = worldState.latestSurfaceProbeResult.footMobileFluidDepthMeters;
+        const bool knownCoarseCasePassed = reachedCoarseDestination &&
+            ((actualLiquidDepth > 0.05f) != startsInWater) &&
+            (startsInWater ? std::abs(verticalSpeed) < 1.0e-5f : verticalSpeed > 1.0f);
+        knownCoarseCasesPassed &= knownCoarseCasePassed;
+        std::printf("[test-gpu] #203 shoreline coarse %s: east=%.3f m water=%.3f m vertical=%.3f m/s (%s)\n",
+                    startsInWater ? "water-to-land" : "land-to-water",
+                    destinationEastMeters, actualLiquidDepth, verticalSpeed, knownCoarseCasePassed ? "PASS" : "FAIL");
+    }
+    // A tall wet column elsewhere in a pooled bin cannot replace a known dry foot sample.
+    if (!uploadShore(3.75f, false)) {
+        return false;
+    }
+    const auto crestStartColumn = gpu::gpuSurfaceDomainDimension / 2U + 16U;
+    auto wetCrestColumn = wetColumn;
+    wetCrestColumn.bedrockElevationMeters = 0.20f;
+    for (std::uint32_t north = 0U; north < gpu::gpuSurfaceDomainDimension; ++north) {
+        for (std::uint32_t east = crestStartColumn; east < crestStartColumn + 2U; ++east) {
+            surface[flatSurfaceIndex(0U, east, north)] = wetCrestColumn;
+        }
+    }
+    worldState.cameraState.surfacePositionMeters = {0.0f, eyeHeightMeters, 0.0f};
+    worldState.playerLocomotion = {};
+    if (!simulationEngine.uploadSurfaceStatesBlocking(surface) ||
+        !refreshShorelineProbe(graphicsDevice, simulationEngine, worldState)) {
+        return false;
+    }
+    worldState.cameraState.surfacePositionMeters.x = 2.70f;
+    player::stepPlayerLocomotion(worldState, leaveWater, 0.05);
+    const float mixedDryDestinationEast = worldState.cameraState.surfacePositionMeters.x;
+    const float mixedDryVerticalSpeed = worldState.playerLocomotion.verticalVelocityMetersPerSecond;
+    const bool mixedDryPassed = mixedDryDestinationEast - player::kPlayerCapsuleRadiusMeters > 3.0f &&
+        mixedDryDestinationEast + player::kPlayerCapsuleRadiusMeters < 3.75f &&
+        std::abs(mixedDryVerticalSpeed) < 1.0e-5f;
+    std::printf("[test-gpu] #203 shoreline mixed dry fallback: east=%.3f m vertical=%.3f m/s (%s)\n",
+                mixedDryDestinationEast, mixedDryVerticalSpeed, mixedDryPassed ? "PASS" : "FAIL");
+    return allCasesPassed && partialCrossingPassed && lowerShelfPassed && coarseFallbackPassed &&
+        knownCoarseCasesPassed && mixedDryPassed;
+}
+
+} // namespace derivean::application::test

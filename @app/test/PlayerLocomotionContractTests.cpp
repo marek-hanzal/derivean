@@ -2525,7 +2525,7 @@ bool verifyPlayerLocomotionAndCollision110(const render::device::GraphicsDevice&
         waveEngine.shutdown();
     }
 
-    return true;
+    return verifyShorelineLocomotion203(graphicsDevice);
 }
 
 } // namespace derivean::application::test

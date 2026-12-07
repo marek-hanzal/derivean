@@ -1,6 +1,6 @@
 // GPU surface probe owns height sampling for crosshair targeting, capsule contact, and collision patches.
 // The shared samplers preserve D1–D3 interpolation and D3 live terrain morphing (#108, #110, #120, #127).
-// Ray traversal lives in SurfaceProbeRayTraversal.slang. (658 lines).
+// Ray traversal lives in SurfaceProbeRayTraversal.slang. (687 lines).
 #include "simulation/PhaseEquilibriumCommon.slang"
 
 struct SurfaceCellState {
@@ -26,8 +26,8 @@ struct PlanetCellState {
     float4 interiorEnergyLedger;
 };
 
-// Byte offsets matching GpuSurfaceProbeResult.hpp (16,512 B total wire payload).
-// Written via RWByteAddressBuffer instead of RWStructuredBuffer<16512 B> to stay under D3D12's
+// Byte offsets matching GpuSurfaceProbeResult.hpp.
+// Written via RWByteAddressBuffer instead of a single large RWStructuredBuffer element to stay under D3D12's
 // 2,048-byte structured-buffer element stride limit (#112 P2).
 static const uint kHitCoordinatesAndHeightOffsetBytes = 0u;
 static const uint kDepthTemperatureVelocityOffsetBytes = 16u;
@@ -44,6 +44,7 @@ static const uint kLocalSolidHeightPatchOffsetBytes = kProbeHeaderByteSize;
 static const uint kCoarseSolidHeightPatchOffsetBytes = kProbeHeaderByteSize + kPatchPayloadByteSize;
 static const uint kLocalSurfaceHeightPatchOffsetBytes = kProbeHeaderByteSize + 2u * kPatchPayloadByteSize;
 static const uint kCoarseSurfaceHeightPatchOffsetBytes = kProbeHeaderByteSize + 3u * kPatchPayloadByteSize;
+static const uint kCoarseLiquidDepthPatchOffsetBytes = kProbeHeaderByteSize + 4u * kPatchPayloadByteSize;
 
 struct ProbeUniforms {
     float4 rayOriginMeters;
@@ -336,10 +337,14 @@ void evaluateCoarseMaxObstacleAndSurfaceHeights(
     float cellMinimumEastMeters,
     float cellMinimumNorthMeters,
     out float outMaximumSolidHeightMeters,
-    out float outMaximumSurfaceHeightMeters
+    out float outMaximumSurfaceHeightMeters,
+    out float outLiquidDepthAtMaximumSurfaceMeters
 ) {
     float maximumRawSolidOffsetMeters = -1.0e9;
     float maximumRawSurfaceOffsetMeters = -1.0e9;
+    float depthAtMaximumSurfaceMeters = 0.0;
+    bool containsWetColumn = false;
+    bool containsDryColumn = false;
     const float cellMaximumEastMeters = cellMinimumEastMeters + kCoarsePatchSpacingMeters;
     const float cellMaximumNorthMeters = cellMinimumNorthMeters + kCoarsePatchSpacingMeters;
     const float cellCenterEastMeters = cellMinimumEastMeters + 0.5 * kCoarsePatchSpacingMeters;
@@ -384,6 +389,14 @@ void evaluateCoarseMaxObstacleAndSurfaceHeights(
                 const float rawSolidOffsetMeters = rawSurfaceOffsetMeters - computeProbeLiquidDepthMeters(cellState);
                 maximumRawSurfaceOffsetMeters = max(maximumRawSurfaceOffsetMeters, rawSurfaceOffsetMeters);
                 maximumRawSolidOffsetMeters = max(maximumRawSolidOffsetMeters, rawSolidOffsetMeters);
+
+                const float mobileDepthMeters = rawSurfaceOffsetMeters - rawSolidOffsetMeters;
+                const bool wetColumn = mobileDepthMeters > 0.05;
+                containsWetColumn = containsWetColumn || wetColumn;
+                containsDryColumn = containsDryColumn || !wetColumn;
+                if (rawSurfaceOffsetMeters == maximumRawSurfaceOffsetMeters) {
+                    depthAtMaximumSurfaceMeters = mobileDepthMeters;
+                }
             }
         }
     }
@@ -415,11 +428,23 @@ void evaluateCoarseMaxObstacleAndSurfaceHeights(
                 const float rawSolidOffsetMeters = rawSurfaceOffsetMeters - computeProbeLiquidDepthMeters(cellState);
                 maximumRawSurfaceOffsetMeters = max(maximumRawSurfaceOffsetMeters, rawSurfaceOffsetMeters);
                 maximumRawSolidOffsetMeters = max(maximumRawSolidOffsetMeters, rawSolidOffsetMeters);
+
+                const float mobileDepthMeters = rawSurfaceOffsetMeters - rawSolidOffsetMeters;
+                const bool wetColumn = mobileDepthMeters > 0.05;
+                containsWetColumn = containsWetColumn || wetColumn;
+                containsDryColumn = containsDryColumn || !wetColumn;
+                if (rawSurfaceOffsetMeters == maximumRawSurfaceOffsetMeters) {
+                    depthAtMaximumSurfaceMeters = mobileDepthMeters;
+                }
             }
         }
     }
     outMaximumSolidHeightMeters = maximumRawSolidOffsetMeters - coarseCellCurvatureDropMeters;
     outMaximumSurfaceHeightMeters = maximumRawSurfaceOffsetMeters - coarseCellCurvatureDropMeters;
+    // Mixed cells cannot establish contact anywhere inside their pooled footprint.
+    outLiquidDepthAtMaximumSurfaceMeters = containsWetColumn
+        ? (containsDryColumn ? 0.0 : depthAtMaximumSurfaceMeters)
+        : (containsDryColumn ? -1.0 : 0.0);
 }
 
 // Dispatched as (1, 4, 1) with [numthreads(8, 8, 1)] = 8x32 = 256 threads:
@@ -459,14 +484,14 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
     );
 
     const float coarseMinimumNorth = pn + (float(ty) - 16.0) * kCoarsePatchSpacingMeters;
-    float coarseSolid0 = 0.0, coarseSurface0 = 0.0;
-    float coarseSolid1 = 0.0, coarseSurface1 = 0.0;
-    float coarseSolid2 = 0.0, coarseSurface2 = 0.0;
-    float coarseSolid3 = 0.0, coarseSurface3 = 0.0;
-    evaluateCoarseMaxObstacleAndSurfaceHeights(px + (float(baseEast + 0u) - 16.0) * kCoarsePatchSpacingMeters, coarseMinimumNorth, coarseSolid0, coarseSurface0);
-    evaluateCoarseMaxObstacleAndSurfaceHeights(px + (float(baseEast + 1u) - 16.0) * kCoarsePatchSpacingMeters, coarseMinimumNorth, coarseSolid1, coarseSurface1);
-    evaluateCoarseMaxObstacleAndSurfaceHeights(px + (float(baseEast + 2u) - 16.0) * kCoarsePatchSpacingMeters, coarseMinimumNorth, coarseSolid2, coarseSurface2);
-    evaluateCoarseMaxObstacleAndSurfaceHeights(px + (float(baseEast + 3u) - 16.0) * kCoarsePatchSpacingMeters, coarseMinimumNorth, coarseSolid3, coarseSurface3);
+    float coarseSolid0 = 0.0, coarseSurface0 = 0.0, coarseLiquidDepth0 = 0.0;
+    float coarseSolid1 = 0.0, coarseSurface1 = 0.0, coarseLiquidDepth1 = 0.0;
+    float coarseSolid2 = 0.0, coarseSurface2 = 0.0, coarseLiquidDepth2 = 0.0;
+    float coarseSolid3 = 0.0, coarseSurface3 = 0.0, coarseLiquidDepth3 = 0.0;
+    evaluateCoarseMaxObstacleAndSurfaceHeights(px + (float(baseEast + 0u) - 16.0) * kCoarsePatchSpacingMeters, coarseMinimumNorth, coarseSolid0, coarseSurface0, coarseLiquidDepth0);
+    evaluateCoarseMaxObstacleAndSurfaceHeights(px + (float(baseEast + 1u) - 16.0) * kCoarsePatchSpacingMeters, coarseMinimumNorth, coarseSolid1, coarseSurface1, coarseLiquidDepth1);
+    evaluateCoarseMaxObstacleAndSurfaceHeights(px + (float(baseEast + 2u) - 16.0) * kCoarsePatchSpacingMeters, coarseMinimumNorth, coarseSolid2, coarseSurface2, coarseLiquidDepth2);
+    evaluateCoarseMaxObstacleAndSurfaceHeights(px + (float(baseEast + 3u) - 16.0) * kCoarsePatchSpacingMeters, coarseMinimumNorth, coarseSolid3, coarseSurface3, coarseLiquidDepth3);
     storeProbeFloat4(
         kCoarseSolidHeightPatchOffsetBytes + patchVectorByteOffset,
         float4(coarseSolid0, coarseSolid1, coarseSolid2, coarseSolid3)
@@ -474,6 +499,10 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
     storeProbeFloat4(
         kCoarseSurfaceHeightPatchOffsetBytes + patchVectorByteOffset,
         float4(coarseSurface0, coarseSurface1, coarseSurface2, coarseSurface3)
+    );
+    storeProbeFloat4(
+        kCoarseLiquidDepthPatchOffsetBytes + patchVectorByteOffset,
+        float4(coarseLiquidDepth0, coarseLiquidDepth1, coarseLiquidDepth2, coarseLiquidDepth3)
     );
 
     if (ty >= 8u) {

@@ -1,4 +1,4 @@
-// Player movement controller (1143 lines). Walking, swimming, flying and teleporting share the
+// Player movement controller (1181 lines). Walking, swimming, flying and teleporting share the
 // surface probe, locomotion state and anchor-relative camera position.
 #include "player/fn/StepPlayerLocomotion.hpp"
 
@@ -60,9 +60,21 @@ constexpr float kOrbitalFlightStepCapMeters =
 struct CapsuleHeightSample {
     bool hasSample = false;
     bool isFullyCovered = false;
+    bool hasKnownLiquidCoverage = false;
     float maxHeightMeters = -1.0e9f;
     float maxCliffPenetrationMeters = 0.0f;
+    float liquidSurfaceHeightMeters = -1.0e9f;
+    float liquidDepthMeters = 0.0f;
 };
+
+void includeLiquidColumn(CapsuleHeightSample& sample, float surfaceHeightMeters, float depthMeters) noexcept {
+    if (depthMeters > kLiquidSurfaceSeparationThresholdMeters &&
+        (surfaceHeightMeters > sample.liquidSurfaceHeightMeters ||
+         (surfaceHeightMeters == sample.liquidSurfaceHeightMeters && depthMeters > sample.liquidDepthMeters))) {
+        sample.liquidSurfaceHeightMeters = surfaceHeightMeters;
+        sample.liquidDepthMeters = depthMeters;
+    }
+}
 
 float computeWaveRiseLatencyLeadMeters(const gpu::GpuSurfaceProbeResult& probe) noexcept {
     if (!std::isfinite(probe.footSurfaceRateMetersPerSecond) ||
@@ -140,6 +152,8 @@ float resolveLocalGroundHeightMeters(const world::SimulationWorldState& worldSta
 template <bool ComputeCliffPenetration>
 CapsuleHeightSample sampleSingleHeightPatchGrid(
     const std::array<float, gpu::kGpuSurfaceProbePatchCellCount>& grid,
+    const std::array<float, gpu::kGpuSurfaceProbePatchCellCount>& solidOrLiquidGrid,
+    bool gridContainsCoarseLiquidDepth,
     float spacingMeters,
     float patchCenterEastMeters,
     float patchCenterNorthMeters,
@@ -161,6 +175,7 @@ CapsuleHeightSample sampleSingleHeightPatchGrid(
     out.isFullyCovered =
         (std::abs(relE) + capsuleRadiusMeters <= halfSpan) &&
         (std::abs(relN) + capsuleRadiusMeters <= halfSpan);
+    out.hasKnownLiquidCoverage = !ComputeCliffPenetration && out.isFullyCovered;
 
     const int peMin = std::clamp(static_cast<int>(std::floor((relE - capsuleRadiusMeters + halfSpan) / spacingMeters)), 0, kDim - 1);
     const int peMax = std::clamp(static_cast<int>(std::floor((relE + capsuleRadiusMeters + halfSpan) / spacingMeters)), 0, kDim - 1);
@@ -183,8 +198,10 @@ CapsuleHeightSample sampleSingleHeightPatchGrid(
             const float dE = std::max({minE - relE, relE - maxE, 0.0f});
             const float distSq = dE * dE + dNSq;
             if (distSq < radiusSq) {
-                const float cellH = grid[rowBase + static_cast<std::size_t>(pe)];
+                const std::size_t cellIndex = rowBase + static_cast<std::size_t>(pe);
+                const float cellH = grid[cellIndex];
                 if (!std::isfinite(cellH)) {
+                    out.hasKnownLiquidCoverage = false;
                     continue;
                 }
                 out.hasSample = true;
@@ -193,6 +210,14 @@ CapsuleHeightSample sampleSingleHeightPatchGrid(
                     if (cellH > blockingThresholdY) {
                         const float pen = capsuleRadiusMeters - std::sqrt(distSq);
                         out.maxCliffPenetrationMeters = std::max(out.maxCliffPenetrationMeters, pen);
+                    }
+                } else {
+                    const float reference = solidOrLiquidGrid[cellIndex];
+                    if (!std::isfinite(reference) || (gridContainsCoarseLiquidDepth && reference == 0.0f)) {
+                        out.hasKnownLiquidCoverage = false;
+                    } else {
+                        const float depthMeters = gridContainsCoarseLiquidDepth ? reference : cellH - reference;
+                        includeLiquidColumn(out, cellH, depthMeters);
                     }
                 }
             }
@@ -205,8 +230,6 @@ CapsuleHeightSample sampleSingleHeightPatchGrid(
 template <bool ComputeCliffPenetration>
 CapsuleHeightSample sampleMultiScaleCapsulePatch(
     const gpu::GpuSurfaceProbeResult& probe,
-    const std::array<float, gpu::kGpuSurfaceProbePatchCellCount>& fineGrid,
-    const std::array<float, gpu::kGpuSurfaceProbePatchCellCount>& coarseGrid,
     float centerEastMeters,
     float centerNorthMeters,
     float capsuleRadiusMeters,
@@ -216,7 +239,9 @@ CapsuleHeightSample sampleMultiScaleCapsulePatch(
         return CapsuleHeightSample{};
     }
     const CapsuleHeightSample fine = sampleSingleHeightPatchGrid<ComputeCliffPenetration>(
-        fineGrid,
+        ComputeCliffPenetration ? probe.localSolidHeightPatch : probe.localSurfaceHeightPatch,
+        probe.localSolidHeightPatch,
+        false,
         gpu::kGpuSurfaceProbePatchSpacingMeters,
         probe.patchCenterEastMeters,
         probe.patchCenterNorthMeters,
@@ -229,7 +254,9 @@ CapsuleHeightSample sampleMultiScaleCapsulePatch(
         return fine;
     }
     CapsuleHeightSample coarse = sampleSingleHeightPatchGrid<ComputeCliffPenetration>(
-        coarseGrid,
+        ComputeCliffPenetration ? probe.coarseSolidHeightPatch : probe.coarseSurfaceHeightPatch,
+        probe.coarseLiquidDepthPatch,
+        true,
         gpu::kGpuSurfaceProbeCoarsePatchSpacingMeters,
         probe.patchCenterEastMeters,
         probe.patchCenterNorthMeters,
@@ -243,6 +270,8 @@ CapsuleHeightSample sampleMultiScaleCapsulePatch(
         coarse.maxHeightMeters = std::max(coarse.maxHeightMeters, fine.maxHeightMeters);
         if constexpr (ComputeCliffPenetration) {
             coarse.maxCliffPenetrationMeters = std::max(coarse.maxCliffPenetrationMeters, fine.maxCliffPenetrationMeters);
+        } else {
+            includeLiquidColumn(coarse, fine.liquidSurfaceHeightMeters, fine.liquidDepthMeters);
         }
     }
     return coarse;
@@ -257,8 +286,6 @@ CapsuleHeightSample sampleCapsuleSolidPatch(
 ) noexcept {
     return sampleMultiScaleCapsulePatch<true>(
         probe,
-        probe.localSolidHeightPatch,
-        probe.coarseSolidHeightPatch,
         centerEastMeters,
         centerNorthMeters,
         capsuleRadiusMeters,
@@ -274,8 +301,6 @@ CapsuleHeightSample sampleCapsuleSurfacePatch(
 ) noexcept {
     return sampleMultiScaleCapsulePatch<false>(
         probe,
-        probe.localSurfaceHeightPatch,
-        probe.coarseSurfaceHeightPatch,
         centerEastMeters,
         centerNorthMeters,
         capsuleRadiusMeters,
@@ -838,23 +863,29 @@ void stepPlayerLocomotion(
               maxClimbableY
           )
         : startSurface;
-    const float destinationLiquidThicknessMeters =
-        (finalSurface.hasSample && finalSolid.hasSample)
-            ? std::max(0.0f, finalSurface.maxHeightMeters - finalSolid.maxHeightMeters)
-            : 0.0f;
-    const float effectiveLiquidDepthMeters = std::max(mobileFluidDepth, destinationLiquidThicknessMeters);
-    const bool destinationHasMobileLiquid =
-        onMobileLiquid || (destinationLiquidThicknessMeters > kLiquidSurfaceSeparationThresholdMeters);
-    float rawDestinationSurfaceY = finalSurface.hasSample
+    // A matched fine column or an all-wet coarse cell establishes liquid at the destination.
+    const bool footprintContainsLiquid = finalSurface.liquidDepthMeters > kLiquidSurfaceSeparationThresholdMeters;
+    const bool destinationMediumIsKnown = finalSurface.hasKnownLiquidCoverage || footprintContainsLiquid;
+    // An unresolved mixed coarse cell retains the foot estimate until the next probe.
+    const float footLiquidDepthMeters =
+        (probe.patchValidFlag < 0.5f) ? mobileFluidDepth : probe.footMobileFluidDepthMeters;
+    const float effectiveLiquidDepthMeters = destinationMediumIsKnown ? finalSurface.liquidDepthMeters : footLiquidDepthMeters;
+    const bool destinationHasMobileLiquid = destinationMediumIsKnown ? footprintContainsLiquid : onMobileLiquid;
+    const float rawDestinationSurfaceHeightMeters = finalSurface.hasSample
         ? (finalSurface.isFullyCovered ? finalSurface.maxHeightMeters : std::max(groundY, finalSurface.maxHeightMeters))
         : groundY;
-    if (sweptWalkWave.hasSample) {
-        rawDestinationSurfaceY = std::max(rawDestinationSurfaceY, sweptWalkWave.maxHeightMeters);
-    }
-    const float destinationSurfaceY = rawDestinationSurfaceY + waveRiseLeadMeters;
+    const float sweptSurfaceHeightMeters = sweptWalkWave.hasSample
+        ? std::max(rawDestinationSurfaceHeightMeters, sweptWalkWave.maxHeightMeters)
+        : rawDestinationSurfaceHeightMeters;
+    const float destinationSurfaceY = (destinationMediumIsKnown && footprintContainsLiquid
+        ? finalSurface.liquidSurfaceHeightMeters
+        : sweptSurfaceHeightMeters) + waveRiseLeadMeters;
+    const float contactSurfaceHeightMeters = destinationMediumIsKnown
+        ? destinationSurfaceY
+        : std::max(currentSurfaceY, destinationSurfaceY);
     const bool inLiquidColumn =
-        destinationHasMobileLiquid && (effectiveLiquidDepthMeters > 0.05f) &&
-        (feetY <= std::max(currentSurfaceY, destinationSurfaceY) + 0.08f);
+        destinationHasMobileLiquid && (effectiveLiquidDepthMeters > kLiquidSurfaceSeparationThresholdMeters) &&
+        (feetY <= contactSurfaceHeightMeters + 0.08f);
 
     float newFeetY = feetY;
     if (inLiquidColumn) {
@@ -918,7 +949,8 @@ void stepPlayerLocomotion(
         // even if a wave crest briefly washed above eye level while holding W with downward pitch (#127 P2).
         if (!isIntentionallyDiving && !loco.isIntentionallySubmerged) {
             const float minimumUnintentionalFeetY =
-                destinationSurfaceY + kCameraSurfaceNearPlaneClearanceMeters - eyeHeight;
+                std::max(destinationSurfaceY, sweptSurfaceHeightMeters + waveRiseLeadMeters) +
+                kCameraSurfaceNearPlaneClearanceMeters - eyeHeight;
             if (newFeetY < minimumUnintentionalFeetY) {
                 newFeetY = minimumUnintentionalFeetY;
                 loco.verticalVelocityMetersPerSecond =
@@ -941,8 +973,14 @@ void stepPlayerLocomotion(
     } else {
         loco.isIntentionallySubmerged = false;
         // Solid-ground Walk/Jump/Gravity/Step-up.
+        const bool atSampledFootPosition =
+            std::abs(destinationEast - probe.patchCenterEastMeters) <= 1.0e-4f &&
+            std::abs(destinationNorth - probe.patchCenterNorthMeters) <= 1.0e-4f;
         float effectiveSolidGroundY = groundY;
-        if (std::isfinite(probe.footCenterSurfaceHeightMeters) && probe.patchValidFlag >= 0.5f) {
+        if (!atSampledFootPosition && finalSolid.hasSample && finalSolid.isFullyCovered &&
+            finalSolid.maxHeightMeters <= maxClimbableY) {
+            effectiveSolidGroundY = finalSolid.maxHeightMeters;
+        } else if (std::isfinite(probe.footCenterSurfaceHeightMeters) && probe.patchValidFlag >= 0.5f) {
             // If solid terrain dynamically rises > 0.28 m directly beneath the player center, lift cleanly (#127).
             effectiveSolidGroundY = std::max(effectiveSolidGroundY, probe.footCenterSurfaceHeightMeters);
         }
