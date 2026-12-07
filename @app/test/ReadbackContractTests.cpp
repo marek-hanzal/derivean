@@ -1,4 +1,4 @@
-// Cohesive GPU planet readback and reset contract suite: #75 async snapshot survival/reset fencing, #121 zero-step mechanical energy datum parity, and #134 atomic GPU reset upload/submission rollback (1424 lines).
+// Cohesive GPU planet readback and reset contract suite: #75 async snapshot survival/reset fencing, #121 zero-step mechanical energy datum parity, #134 atomic GPU reset upload/submission rollback, and #142 atomic async & blocking planet+mantle readback fault injection (1985 lines).
 #include "GpuContractTestHelpers.hpp"
 #include "GpuContractTests.hpp"
 
@@ -11,6 +11,7 @@
 #include "simulation/fn/PlanetComputeDispatch.hpp"
 #include "simulation/fn/SurfaceComputeDispatch.hpp"
 #include "simulation/fn/SurfaceRegionPersistence.hpp"
+#include "time/fn/SimulationClockOperations.hpp"
 
 #include <algorithm>
 #include <array>
@@ -1191,6 +1192,563 @@ bool verifyAtomicGpuResetUploadAndSubmission134(const render::device::GraphicsDe
     return true;
 }
 
+enum class PlanetReadbackMapFaultKind : std::uint8_t {
+    PlanetCellsDownloadMapFailure = 0U,
+    MantleLayersDownloadMapFailure = 1U,
+};
+
+const char* planetReadbackMapFaultLabel(PlanetReadbackMapFaultKind faultKind) noexcept {
+    switch (faultKind) {
+    case PlanetReadbackMapFaultKind::PlanetCellsDownloadMapFailure:
+        return "planet-cells-download-map-failure";
+    case PlanetReadbackMapFaultKind::MantleLayersDownloadMapFailure:
+        return "mantle-layers-download-map-failure";
+    }
+    return "unknown";
+}
+
+bool arePlanetDiagnosticsBitIdentical(
+    const simulation::planet::PlanetDiagnostics& firstDiagnostics,
+    const simulation::planet::PlanetDiagnostics& secondDiagnostics
+) noexcept {
+    return simulation::time::areSimulationClocksEqual(
+               firstDiagnostics.elapsedSimulationClock,
+               secondDiagnostics.elapsedSimulationClock
+           ) &&
+           (firstDiagnostics.elapsedTimeSeconds == secondDiagnostics.elapsedTimeSeconds) &&
+           (firstDiagnostics.completedStepCount == secondDiagnostics.completedStepCount) &&
+           (firstDiagnostics.totalFluidMassKilograms == secondDiagnostics.totalFluidMassKilograms) &&
+           (firstDiagnostics.relativeMassDrift == secondDiagnostics.relativeMassDrift) &&
+           (firstDiagnostics.totalThermalEnergyJoules == secondDiagnostics.totalThermalEnergyJoules) &&
+           (firstDiagnostics.totalRadiatedEnergyJoules == secondDiagnostics.totalRadiatedEnergyJoules) &&
+           (firstDiagnostics.instantaneousRadiatedPowerWatts == secondDiagnostics.instantaneousRadiatedPowerWatts) &&
+           (firstDiagnostics.totalAbsorbedSolarEnergyJoules == secondDiagnostics.totalAbsorbedSolarEnergyJoules) &&
+           (firstDiagnostics.instantaneousAbsorbedSolarPowerWatts == secondDiagnostics.instantaneousAbsorbedSolarPowerWatts) &&
+           (firstDiagnostics.relativeThermalEnergyDrift == secondDiagnostics.relativeThermalEnergyDrift) &&
+           (firstDiagnostics.relativeEnergyBudgetDrift == secondDiagnostics.relativeEnergyBudgetDrift) &&
+           (firstDiagnostics.totalMechanicalEnergyJoules == secondDiagnostics.totalMechanicalEnergyJoules) &&
+           (firstDiagnostics.minimumTemperatureKelvin == secondDiagnostics.minimumTemperatureKelvin) &&
+           (firstDiagnostics.meanTemperatureKelvin == secondDiagnostics.meanTemperatureKelvin) &&
+           (firstDiagnostics.maximumTemperatureKelvin == secondDiagnostics.maximumTemperatureKelvin) &&
+           (firstDiagnostics.meanSolidFraction == secondDiagnostics.meanSolidFraction) &&
+           (firstDiagnostics.totalMantleThermalEnergyJoules == secondDiagnostics.totalMantleThermalEnergyJoules) &&
+           (firstDiagnostics.totalMantleEnergyDeltaJoules == secondDiagnostics.totalMantleEnergyDeltaJoules) &&
+           (firstDiagnostics.totalRadiogenicEnergyJoules == secondDiagnostics.totalRadiogenicEnergyJoules) &&
+           (firstDiagnostics.instantaneousRadiogenicPowerWatts == secondDiagnostics.instantaneousRadiogenicPowerWatts) &&
+           (firstDiagnostics.instantaneousGeothermalPowerWatts == secondDiagnostics.instantaneousGeothermalPowerWatts) &&
+           (firstDiagnostics.minimumMantleTemperatureKelvin == secondDiagnostics.minimumMantleTemperatureKelvin) &&
+           (firstDiagnostics.meanMantleTemperatureKelvin == secondDiagnostics.meanMantleTemperatureKelvin) &&
+           (firstDiagnostics.maximumMantleTemperatureKelvin == secondDiagnostics.maximumMantleTemperatureKelvin) &&
+           (firstDiagnostics.meanChemicalCrustThicknessMeters == secondDiagnostics.meanChemicalCrustThicknessMeters) &&
+           (firstDiagnostics.meanLithosphereThicknessMeters == secondDiagnostics.meanLithosphereThicknessMeters) &&
+           (firstDiagnostics.relativeCrustMantleMassDrift == secondDiagnostics.relativeCrustMantleMassDrift);
+}
+
+bool arePlanetStatesBitIdentical(
+    const simulation::planet::PlanetState& firstState,
+    const simulation::planet::PlanetState& secondState
+) noexcept {
+    return simulation::time::areSimulationClocksEqual(
+               firstState.elapsedSimulationClock,
+               secondState.elapsedSimulationClock
+           ) &&
+           (firstState.elapsedTimeSeconds == secondState.elapsedTimeSeconds) &&
+           (firstState.completedStepCount == secondState.completedStepCount) &&
+           (firstState.cumulativeRadiatedEnergyJoules == secondState.cumulativeRadiatedEnergyJoules) &&
+           (firstState.lastInstantaneousRadiatedPowerWatts == secondState.lastInstantaneousRadiatedPowerWatts) &&
+           (firstState.cumulativeAbsorbedSolarEnergyJoules == secondState.cumulativeAbsorbedSolarEnergyJoules) &&
+           (firstState.lastInstantaneousAbsorbedSolarPowerWatts == secondState.lastInstantaneousAbsorbedSolarPowerWatts) &&
+           (firstState.cumulativeRadiogenicEnergyJoules == secondState.cumulativeRadiogenicEnergyJoules) &&
+           (firstState.lastInstantaneousRadiogenicPowerWatts == secondState.lastInstantaneousRadiogenicPowerWatts) &&
+           (firstState.lastInstantaneousGeothermalPowerWatts == secondState.lastInstantaneousGeothermalPowerWatts) &&
+           areVectorsBitIdentical(firstState.fluidDepthMeters, secondState.fluidDepthMeters) &&
+           areVectorsBitIdentical(firstState.bedrockElevationMeters, secondState.bedrockElevationMeters) &&
+           areVectorsBitIdentical(firstState.momentumComponentX, secondState.momentumComponentX) &&
+           areVectorsBitIdentical(firstState.momentumComponentY, secondState.momentumComponentY) &&
+           areVectorsBitIdentical(firstState.momentumComponentZ, secondState.momentumComponentZ) &&
+           areVectorsBitIdentical(firstState.depthTemperatureProduct, secondState.depthTemperatureProduct) &&
+           areVectorsBitIdentical(firstState.temperatureKelvin, secondState.temperatureKelvin) &&
+           areVectorsBitIdentical(firstState.solidFraction, secondState.solidFraction) &&
+           areVectorsBitIdentical(firstState.cellMaterialIdentifiers, secondState.cellMaterialIdentifiers) &&
+           areVectorsBitIdentical(firstState.depthRateMetersPerSecond, secondState.depthRateMetersPerSecond) &&
+           areVectorsBitIdentical(firstState.temperatureRateKelvinPerSecond, secondState.temperatureRateKelvinPerSecond) &&
+           areVectorsBitIdentical(
+               firstState.cumulativeRadiatedDepthTemperature,
+               secondState.cumulativeRadiatedDepthTemperature
+           ) &&
+           areVectorsBitIdentical(
+               firstState.outgoingLongwaveFluxWattsPerSquareMeter,
+               secondState.outgoingLongwaveFluxWattsPerSquareMeter
+           ) &&
+           areVectorsBitIdentical(
+               firstState.incomingShortwaveFluxWattsPerSquareMeter,
+               secondState.incomingShortwaveFluxWattsPerSquareMeter
+           ) &&
+           areVectorsBitIdentical(
+               firstState.cumulativeAbsorbedSolarDepthTemperature,
+               secondState.cumulativeAbsorbedSolarDepthTemperature
+           ) &&
+           areVectorsBitIdentical(
+               firstState.mantleTemperatureDeltaKelvin,
+               secondState.mantleTemperatureDeltaKelvin
+           ) &&
+           areVectorsBitIdentical(
+               firstState.lowerMantleTemperatureDeltaKelvin,
+               secondState.lowerMantleTemperatureDeltaKelvin
+           ) &&
+           areVectorsBitIdentical(
+               firstState.broadUpperMantleDeltaKelvin,
+               secondState.broadUpperMantleDeltaKelvin
+           ) &&
+           areVectorsBitIdentical(firstState.crustThicknessMeters, secondState.crustThicknessMeters) &&
+           areVectorsBitIdentical(
+               firstState.basalGeothermalFluxWattsPerSquareMeter,
+               secondState.basalGeothermalFluxWattsPerSquareMeter
+           ) &&
+           areVectorsBitIdentical(
+               firstState.cumulativeRadiogenicMantleDeltaKelvin,
+               secondState.cumulativeRadiogenicMantleDeltaKelvin
+           ) &&
+           areVectorsBitIdentical(
+               firstState.cumulativeGeothermalDepthTemperature,
+               secondState.cumulativeGeothermalDepthTemperature
+           ) &&
+           areVectorsBitIdentical(firstState.chemicalCrustThicknessMeters, secondState.chemicalCrustThicknessMeters) &&
+           areVectorsBitIdentical(firstState.crustFelsicFraction, secondState.crustFelsicFraction) &&
+           areVectorsBitIdentical(firstState.crustAgeSeconds, secondState.crustAgeSeconds) &&
+           areVectorsBitIdentical(firstState.lithosphereThicknessMeters, secondState.lithosphereThicknessMeters) &&
+           areVectorsBitIdentical(
+               firstState.crustBulkDensityKilogramsPerCubicMeter,
+               secondState.crustBulkDensityKilogramsPerCubicMeter
+           ) &&
+           areVectorsBitIdentical(
+               firstState.asthenosphereLog10ViscosityPascalSeconds,
+               secondState.asthenosphereLog10ViscosityPascalSeconds
+           ) &&
+           areVectorsBitIdentical(firstState.dynamicTopographyMeters, secondState.dynamicTopographyMeters) &&
+           areVectorsBitIdentical(firstState.isostaticElevationMeters, secondState.isostaticElevationMeters) &&
+           areVectorsBitIdentical(
+               firstState.upperMantleDepletedMeltMassKilogramsPerSquareMeter,
+               secondState.upperMantleDepletedMeltMassKilogramsPerSquareMeter
+           ) &&
+           areVectorsBitIdentical(
+               firstState.upperMantleReplenishedFertileFraction,
+               secondState.upperMantleReplenishedFertileFraction
+           ) &&
+           areVectorsBitIdentical(
+               firstState.upperMantleReplenishedDepletedMeltMassKilogramsPerSquareMeter,
+               secondState.upperMantleReplenishedDepletedMeltMassKilogramsPerSquareMeter
+           );
+}
+
+bool verifyAtomicAsynchronousPlanetReadback142(const render::device::GraphicsDevice& graphicsDevice) {
+    constexpr double oneHundredYearsSeconds = 100.0 * 365.25 * 86400.0;
+    const glm::vec3 probeRayOriginMeters{0.0f, 2.0f, 0.0f};
+    const glm::vec3 probeRayDirectionUnit{0.0f, -1.0f, 0.0f};
+
+    auto initializePausedPlanetFixture = [&](
+        engine::world::SimulationWorldState& worldState,
+        render::simulation::GpuSimulationResources& resources,
+        render::simulation::SurfaceRegionPersistenceState& persistence
+    ) -> bool {
+        worldState = engine::world::createInitialSimulationWorld(42ULL);
+        worldState.isSimulationPaused = true;
+        engine::world::switchActiveViewMode(worldState, engine::camera::ViewMode::SurfaceVoxels);
+        if (!render::simulation::initializeGpuSimulationResources(graphicsDevice, worldState, resources)) {
+            return false;
+        }
+        worldState.requiresGpuPlanetReset = false;
+        worldState.requiresGpuSurfaceReset = false;
+        const auto initialWorldClock = engine::world::resolveWorldSimulationClock(worldState);
+        const double initialWorldElapsedSeconds = simulation::time::toTotalSeconds(initialWorldClock);
+        resources.surfaceResetDomainsInitializedAnchorGeneration = 0ULL;
+        resources.activeRecordingCommandBuffer = nullptr;
+        resources.protectedPreRecordPlanetBufferIndex =
+            render::simulation::GpuSimulationResources::kPlanetBufferSlotCount;
+        resources.preRecordPlanetClock = initialWorldClock;
+        resources.preRecordPlanetElapsedSeconds = initialWorldElapsedSeconds;
+        resources.preRecordPlanetStepCount = worldState.completedSimulationSteps;
+        resources.gpuPlanetCommittedClock = initialWorldClock;
+        resources.gpuPlanetCommittedElapsedSeconds = initialWorldElapsedSeconds;
+        resources.gpuPlanetCommittedStepCount = worldState.completedSimulationSteps;
+        if (!render::simulation::publishAuthoritativeGpuOriginFootProbe(resources, worldState, false)) {
+            render::simulation::releaseGpuSimulationResources(resources);
+            return false;
+        }
+        render::simulation::resetSurfaceRegionPersistence(persistence, worldState, true, &resources);
+        return true;
+    };
+
+    auto submitPausedFrame = [&](
+        render::simulation::GpuSimulationResources& resources,
+        render::simulation::SurfaceRegionPersistenceState& persistence,
+        engine::world::SimulationWorldState& worldState,
+        bool requestPlanetDiagnosticsReadback
+    ) -> bool {
+        SDL_GPUCommandBuffer* commandBuffer = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
+        if (commandBuffer == nullptr) {
+            return false;
+        }
+        render::simulation::dispatchFrameSimulation(
+            commandBuffer,
+            resources,
+            persistence,
+            worldState,
+            0.0,
+            probeRayOriginMeters,
+            probeRayDirectionUnit,
+            requestPlanetDiagnosticsReadback
+        );
+        SDL_GPUFence* submittedFence = SDL_SubmitGPUCommandBufferAndAcquireFence(commandBuffer);
+        render::simulation::trackSubmittedFence(
+            resources, persistence, submittedFence, requestPlanetDiagnosticsReadback, &worldState
+        );
+        return submittedFence != nullptr;
+    };
+
+    constexpr std::array<PlanetReadbackMapFaultKind, 2U> faultKinds = {
+        PlanetReadbackMapFaultKind::PlanetCellsDownloadMapFailure,
+        PlanetReadbackMapFaultKind::MantleLayersDownloadMapFailure,
+    };
+
+    double observedLowerMantleEvolutionKelvin = 0.0;
+    double observedRecoveredEnergyBudgetDrift = 0.0;
+
+    // Part A (#142): Reproduce the exact async readback hazard (normal t=0 async readback -> +100 y jump ->
+    // inject mapping failure on (1) planet cells download buffer and (2) mantle layers download buffer ->
+    // verify zero partial publication or scratch corruption -> clean subsequent async readback converges
+    // bit-identically with blocking readback and energy budget drift < 1e-9).
+    for (const PlanetReadbackMapFaultKind faultKind : faultKinds) {
+        engine::world::SimulationWorldState worldState{};
+        render::simulation::GpuSimulationResources resources{};
+        render::simulation::SurfaceRegionPersistenceState persistence{};
+        if (!initializePausedPlanetFixture(worldState, resources, persistence)) {
+            return false;
+        }
+
+        // Step 1: Normal successful async readback at t = 0.
+        if (!submitPausedFrame(resources, persistence, worldState, true)) {
+            render::simulation::releaseGpuSimulationResources(resources);
+            return false;
+        }
+        const bool baselinePublished =
+            render::simulation::harvestCompletedPlanetReadback(resources, worldState, true);
+        render::simulation::harvestCompletedProbeSlots(resources, worldState, true);
+        if (!baselinePublished ||
+            resources.pendingPlanetReadbackFence != nullptr ||
+            resources.publishedPlanetReadbackGeneration == 0ULL ||
+            worldState.lastSyncedPlanetTimeSeconds != 0.0 ||
+            worldState.currentPlanetState.completedStepCount != 0ULL) {
+            std::fprintf(
+                stderr,
+                "[test-gpu] FAILED (#142 %s baseline t=0): published=%d generation=%llu time=%.4f step=%llu\n",
+                planetReadbackMapFaultLabel(faultKind),
+                baselinePublished ? 1 : 0,
+                static_cast<unsigned long long>(resources.publishedPlanetReadbackGeneration),
+                worldState.lastSyncedPlanetTimeSeconds,
+                static_cast<unsigned long long>(worldState.currentPlanetState.completedStepCount)
+            );
+            render::simulation::releaseGpuSimulationResources(resources);
+            return false;
+        }
+
+        const std::uint64_t baselinePublishedGeneration = resources.publishedPlanetReadbackGeneration;
+        const simulation::planet::PlanetState baselinePlanetState = worldState.currentPlanetState;
+        const simulation::time::SimulationClock baselineSynchronizedClock = worldState.lastSynchronizedPlanetClock;
+        const double baselineSynchronizedTimeSeconds = worldState.lastSyncedPlanetTimeSeconds;
+        const simulation::planet::PlanetDiagnostics baselineDiagnostics = worldState.latestPlanetDiagnostics;
+        const std::vector<engine::gpu::GpuPlanetCellState> baselinePlanetScratch = resources.planetReadbackScratch;
+        const std::vector<engine::gpu::GpuPlanetMantleLayerState> baselineMantleScratch =
+            resources.planetMantleLayerReadbackScratch;
+
+        // Step 2: Execute +100 y jump with async planet+mantle readback and wait for GPU copy completion.
+        worldState.pendingRadiativeTimeJumpSeconds = oneHundredYearsSeconds;
+        if (!submitPausedFrame(resources, persistence, worldState, true)) {
+            render::simulation::releaseGpuSimulationResources(resources);
+            return false;
+        }
+        if (resources.pendingPlanetReadbackFence == nullptr ||
+            resources.pendingPlanetReadbackGeneration <= baselinePublishedGeneration) {
+            std::fprintf(
+                stderr,
+                "[test-gpu] FAILED (#142 %s +100y dispatch): pendingFence=%p pendingGeneration=%llu baseline=%llu\n",
+                planetReadbackMapFaultLabel(faultKind),
+                static_cast<void*>(resources.pendingPlanetReadbackFence),
+                static_cast<unsigned long long>(resources.pendingPlanetReadbackGeneration),
+                static_cast<unsigned long long>(baselinePublishedGeneration)
+            );
+            render::simulation::releaseGpuSimulationResources(resources);
+            return false;
+        }
+        SDL_WaitForGPUIdle(graphicsDevice.deviceHandle());
+
+        // Step 3: Inject failure on either the 1st buffer map (planet cells) or 2nd buffer map (mantle layers).
+        SDL_GPUTransferBuffer* savedPlanetDownloadBuffer = resources.planetDownloadBuffer;
+        SDL_GPUTransferBuffer* savedMantleDownloadBuffer = resources.planetMantleLayerDownloadBuffer;
+        if (faultKind == PlanetReadbackMapFaultKind::PlanetCellsDownloadMapFailure) {
+            resources.planetDownloadBuffer = nullptr;
+        } else {
+            resources.planetMantleLayerDownloadBuffer = nullptr;
+        }
+        const bool publishedDuringFault =
+            render::simulation::harvestCompletedPlanetReadback(resources, worldState, true);
+        resources.planetDownloadBuffer = savedPlanetDownloadBuffer;
+        resources.planetMantleLayerDownloadBuffer = savedMantleDownloadBuffer;
+        render::simulation::harvestCompletedProbeSlots(resources, worldState, true);
+
+        const bool secondPollPublishedAfterRetirement =
+            render::simulation::harvestCompletedPlanetReadback(resources, worldState, true);
+
+        const bool stateIntactAfterFault =
+            !publishedDuringFault &&
+            !secondPollPublishedAfterRetirement &&
+            (resources.pendingPlanetReadbackFence == nullptr) &&
+            (resources.pendingPlanetReadbackGeneration == 0ULL) &&
+            resources.deferredPlanetReadbackRequested &&
+            (resources.publishedPlanetReadbackGeneration == baselinePublishedGeneration) &&
+            simulation::time::areSimulationClocksEqual(
+                worldState.lastSynchronizedPlanetClock, baselineSynchronizedClock
+            ) &&
+            (worldState.lastSyncedPlanetTimeSeconds == baselineSynchronizedTimeSeconds) &&
+            arePlanetStatesBitIdentical(worldState.currentPlanetState, baselinePlanetState) &&
+            arePlanetDiagnosticsBitIdentical(worldState.latestPlanetDiagnostics, baselineDiagnostics) &&
+            areVectorsBitIdentical(resources.planetReadbackScratch, baselinePlanetScratch) &&
+            areVectorsBitIdentical(resources.planetMantleLayerReadbackScratch, baselineMantleScratch);
+        if (!stateIntactAfterFault) {
+            std::fprintf(
+                stderr,
+                "[test-gpu] FAILED (#142 %s after fault): published=%d secondPoll=%d pendingFence=%p deferred=%d "
+                "generation=%llu/%llu syncedTime=%.4f/%.4f stateExact=%d diagnosticsExact=%d "
+                "planetScratchExact=%d mantleScratchExact=%d drift=%.3e\n",
+                planetReadbackMapFaultLabel(faultKind),
+                publishedDuringFault ? 1 : 0,
+                secondPollPublishedAfterRetirement ? 1 : 0,
+                static_cast<void*>(resources.pendingPlanetReadbackFence),
+                resources.deferredPlanetReadbackRequested ? 1 : 0,
+                static_cast<unsigned long long>(resources.publishedPlanetReadbackGeneration),
+                static_cast<unsigned long long>(baselinePublishedGeneration),
+                worldState.lastSyncedPlanetTimeSeconds,
+                baselineSynchronizedTimeSeconds,
+                arePlanetStatesBitIdentical(worldState.currentPlanetState, baselinePlanetState) ? 1 : 0,
+                arePlanetDiagnosticsBitIdentical(worldState.latestPlanetDiagnostics, baselineDiagnostics) ? 1 : 0,
+                areVectorsBitIdentical(resources.planetReadbackScratch, baselinePlanetScratch) ? 1 : 0,
+                areVectorsBitIdentical(resources.planetMantleLayerReadbackScratch, baselineMantleScratch) ? 1 : 0,
+                worldState.latestPlanetDiagnostics.relativeEnergyBudgetDrift
+            );
+            render::simulation::releaseGpuSimulationResources(resources);
+            return false;
+        }
+
+        // Step 4: Clean subsequent async readback recovery (exercise explicit request on Mode A and
+        // automatic deferred retry on Mode B) and verify bit-identical convergence with blocking readback.
+        const bool explicitRecoveryRequest =
+            (faultKind == PlanetReadbackMapFaultKind::PlanetCellsDownloadMapFailure);
+        if (!submitPausedFrame(resources, persistence, worldState, explicitRecoveryRequest)) {
+            render::simulation::releaseGpuSimulationResources(resources);
+            return false;
+        }
+        const bool publishedOnRecovery =
+            render::simulation::harvestCompletedPlanetReadback(resources, worldState, true);
+        render::simulation::harvestCompletedProbeSlots(resources, worldState, true);
+
+        double maximumLowerMantleEvolutionKelvin = 0.0;
+        for (std::size_t cellIndex = 0U;
+             cellIndex < worldState.currentPlanetState.lowerMantleTemperatureDeltaKelvin.size();
+             ++cellIndex) {
+            const double cellDifferenceKelvin = std::abs(
+                worldState.currentPlanetState.lowerMantleTemperatureDeltaKelvin[cellIndex] -
+                baselinePlanetState.lowerMantleTemperatureDeltaKelvin[cellIndex]
+            );
+            maximumLowerMantleEvolutionKelvin = std::max(maximumLowerMantleEvolutionKelvin, cellDifferenceKelvin);
+        }
+        const simulation::planet::PlanetState recoveredAsynchronousPlanetState = worldState.currentPlanetState;
+        const simulation::planet::PlanetDiagnostics recoveredAsynchronousDiagnostics =
+            worldState.latestPlanetDiagnostics;
+        const std::uint64_t recoveredPublishedGeneration = resources.publishedPlanetReadbackGeneration;
+
+        const bool blockingVerificationSucceeded =
+            render::simulation::syncCurrentPlanetStateBlocking(resources, worldState);
+        const bool recoveryConverged =
+            publishedOnRecovery &&
+            blockingVerificationSucceeded &&
+            (resources.pendingPlanetReadbackFence == nullptr) &&
+            !resources.deferredPlanetReadbackRequested &&
+            (recoveredPublishedGeneration > baselinePublishedGeneration) &&
+            (resources.publishedPlanetReadbackGeneration > recoveredPublishedGeneration) &&
+            (std::abs(recoveredAsynchronousPlanetState.elapsedTimeSeconds - oneHundredYearsSeconds) <= 1.0e-3) &&
+            (recoveredAsynchronousPlanetState.completedStepCount > 0ULL) &&
+            (maximumLowerMantleEvolutionKelvin > 10.0) &&
+            (std::abs(recoveredAsynchronousDiagnostics.relativeEnergyBudgetDrift) < 1.0e-9) &&
+            arePlanetStatesBitIdentical(worldState.currentPlanetState, recoveredAsynchronousPlanetState) &&
+            arePlanetDiagnosticsBitIdentical(worldState.latestPlanetDiagnostics, recoveredAsynchronousDiagnostics);
+
+        observedLowerMantleEvolutionKelvin = maximumLowerMantleEvolutionKelvin;
+        observedRecoveredEnergyBudgetDrift = recoveredAsynchronousDiagnostics.relativeEnergyBudgetDrift;
+        render::simulation::releaseGpuSimulationResources(resources);
+        if (!recoveryConverged) {
+            std::fprintf(
+                stderr,
+                "[test-gpu] FAILED (#142 %s recovery): asynchronous=%d blocking=%d generation=%llu>%llu "
+                "elapsed=%.4f lowerMantleDelta=%.2f K drift=%.3e stateMatch=%d diagnosticsMatch=%d\n",
+                planetReadbackMapFaultLabel(faultKind),
+                publishedOnRecovery ? 1 : 0,
+                blockingVerificationSucceeded ? 1 : 0,
+                static_cast<unsigned long long>(recoveredPublishedGeneration),
+                static_cast<unsigned long long>(baselinePublishedGeneration),
+                recoveredAsynchronousPlanetState.elapsedTimeSeconds,
+                maximumLowerMantleEvolutionKelvin,
+                recoveredAsynchronousDiagnostics.relativeEnergyBudgetDrift,
+                arePlanetStatesBitIdentical(worldState.currentPlanetState, recoveredAsynchronousPlanetState) ? 1 : 0,
+                arePlanetDiagnosticsBitIdentical(
+                    worldState.latestPlanetDiagnostics, recoveredAsynchronousDiagnostics
+                ) ? 1 : 0
+            );
+            return false;
+        }
+    }
+
+    // Part B (#142): Verify blocking readback (syncCurrentPlanetStateBlocking), low-level atomic mapping
+    // (copyDownloadedPlanetStateAndMantle), and applyPlanetSnapshotToWorldState span validation under
+    // 1st-buffer and 2nd-buffer failures so neither async nor blocking paths can ever publish mixed state.
+    {
+        engine::world::SimulationWorldState blockingWorld{};
+        render::simulation::GpuSimulationResources blockingResources{};
+        render::simulation::SurfaceRegionPersistenceState blockingPersistence{};
+        if (!initializePausedPlanetFixture(blockingWorld, blockingResources, blockingPersistence)) {
+            return false;
+        }
+        if (!render::simulation::syncCurrentPlanetStateBlocking(blockingResources, blockingWorld)) {
+            render::simulation::releaseGpuSimulationResources(blockingResources);
+            return false;
+        }
+
+        const std::uint64_t initialGeneration = blockingResources.publishedPlanetReadbackGeneration;
+        const simulation::planet::PlanetState initialPlanetState = blockingWorld.currentPlanetState;
+        const simulation::planet::PlanetDiagnostics initialDiagnostics = blockingWorld.latestPlanetDiagnostics;
+        const std::vector<engine::gpu::GpuPlanetCellState> initialPlanetScratch =
+            blockingResources.planetReadbackScratch;
+        const std::vector<engine::gpu::GpuPlanetMantleLayerState> initialMantleScratch =
+            blockingResources.planetMantleLayerReadbackScratch;
+
+        // Advance GPU by +100 y and copy into GPU download buffers without publishing to CPU yet.
+        blockingWorld.pendingRadiativeTimeJumpSeconds = oneHundredYearsSeconds;
+        if (!submitPausedFrame(blockingResources, blockingPersistence, blockingWorld, true)) {
+            render::simulation::releaseGpuSimulationResources(blockingResources);
+            return false;
+        }
+        SDL_WaitForGPUIdle(graphicsDevice.deviceHandle());
+        render::simulation::harvestCompletedProbeSlots(blockingResources, blockingWorld, true);
+
+        // Low-level copyDownloadedPlanetStateAndMantle fault injection against live +100 y download buffers:
+        // sentinel destination vectors must remain bit-identical on both 1st-buffer and 2nd-buffer failures.
+        const std::uint32_t planetCellByteCount =
+            blockingResources.planetCellCount * static_cast<std::uint32_t>(sizeof(engine::gpu::GpuPlanetCellState));
+        const std::uint32_t mantleLayerByteCount =
+            blockingResources.planetCellCount *
+            static_cast<std::uint32_t>(sizeof(engine::gpu::GpuPlanetMantleLayerState));
+        for (const PlanetReadbackMapFaultKind faultKind : faultKinds) {
+            std::vector<engine::gpu::GpuPlanetCellState> sentinelPlanetCells = initialPlanetScratch;
+            std::vector<engine::gpu::GpuPlanetMantleLayerState> sentinelMantleLayers = initialMantleScratch;
+
+            SDL_GPUTransferBuffer* savedPlanetDownloadBuffer = blockingResources.planetDownloadBuffer;
+            SDL_GPUTransferBuffer* savedMantleDownloadBuffer = blockingResources.planetMantleLayerDownloadBuffer;
+            if (faultKind == PlanetReadbackMapFaultKind::PlanetCellsDownloadMapFailure) {
+                blockingResources.planetDownloadBuffer = nullptr;
+            } else {
+                blockingResources.planetMantleLayerDownloadBuffer = nullptr;
+            }
+
+            const bool lowLevelCopySucceeded = render::simulation::copyDownloadedPlanetStateAndMantle(
+                blockingResources,
+                sentinelPlanetCells.data(),
+                planetCellByteCount,
+                sentinelMantleLayers.data(),
+                mantleLayerByteCount
+            );
+            const bool blockingSynchronizationSucceeded =
+                render::simulation::syncCurrentPlanetStateBlocking(blockingResources, blockingWorld);
+
+            blockingResources.planetDownloadBuffer = savedPlanetDownloadBuffer;
+            blockingResources.planetMantleLayerDownloadBuffer = savedMantleDownloadBuffer;
+
+            const bool blockingFaultIntact =
+                !lowLevelCopySucceeded &&
+                !blockingSynchronizationSucceeded &&
+                (blockingResources.publishedPlanetReadbackGeneration == initialGeneration) &&
+                areVectorsBitIdentical(sentinelPlanetCells, initialPlanetScratch) &&
+                areVectorsBitIdentical(sentinelMantleLayers, initialMantleScratch) &&
+                arePlanetStatesBitIdentical(blockingWorld.currentPlanetState, initialPlanetState) &&
+                arePlanetDiagnosticsBitIdentical(blockingWorld.latestPlanetDiagnostics, initialDiagnostics) &&
+                areVectorsBitIdentical(blockingResources.planetReadbackScratch, initialPlanetScratch) &&
+                areVectorsBitIdentical(blockingResources.planetMantleLayerReadbackScratch, initialMantleScratch);
+            if (!blockingFaultIntact) {
+                std::fprintf(
+                    stderr,
+                    "[test-gpu] FAILED (#142 blocking %s): copySucceeded=%d synchronizationSucceeded=%d generation=%llu/%llu\n",
+                    planetReadbackMapFaultLabel(faultKind),
+                    lowLevelCopySucceeded ? 1 : 0,
+                    blockingSynchronizationSucceeded ? 1 : 0,
+                    static_cast<unsigned long long>(blockingResources.publishedPlanetReadbackGeneration),
+                    static_cast<unsigned long long>(initialGeneration)
+                );
+                render::simulation::releaseGpuSimulationResources(blockingResources);
+                return false;
+            }
+        }
+
+        // Verify applyPlanetSnapshotToWorldState rejects incomplete mantle spans without mutating worldState.
+        const std::span<const engine::gpu::GpuPlanetMantleLayerState> truncatedMantleSpan{};
+        const bool incompleteSnapshotApplied = render::simulation::applyPlanetSnapshotToWorldState(
+            blockingResources,
+            blockingWorld,
+            blockingResources.planetReadbackScratch,
+            truncatedMantleSpan,
+            oneHundredYearsSeconds,
+            1ULL
+        );
+        if (incompleteSnapshotApplied ||
+            !arePlanetStatesBitIdentical(blockingWorld.currentPlanetState, initialPlanetState) ||
+            !arePlanetDiagnosticsBitIdentical(blockingWorld.latestPlanetDiagnostics, initialDiagnostics)) {
+            std::fprintf(
+                stderr,
+                "[test-gpu] FAILED (#142 incomplete mantle span guard): applied=%d\n",
+                incompleteSnapshotApplied ? 1 : 0
+            );
+            render::simulation::releaseGpuSimulationResources(blockingResources);
+            return false;
+        }
+
+        // Clean blocking synchronization control after restoring buffers must retire any pending fence and succeed.
+        const bool cleanBlockingSynchronizationSucceeded =
+            render::simulation::syncCurrentPlanetStateBlocking(blockingResources, blockingWorld);
+        const bool cleanBlockingValid =
+            cleanBlockingSynchronizationSucceeded &&
+            (blockingResources.pendingPlanetReadbackFence == nullptr) &&
+            (blockingResources.publishedPlanetReadbackGeneration > initialGeneration) &&
+            (std::abs(blockingWorld.currentPlanetState.elapsedTimeSeconds - oneHundredYearsSeconds) <= 1.0e-3) &&
+            (std::abs(blockingWorld.latestPlanetDiagnostics.relativeEnergyBudgetDrift) < 1.0e-9);
+        render::simulation::releaseGpuSimulationResources(blockingResources);
+        if (!cleanBlockingValid) {
+            std::fprintf(
+                stderr,
+                "[test-gpu] FAILED (#142 blocking clean recovery): succeeded=%d elapsed=%.4f drift=%.3e\n",
+                cleanBlockingSynchronizationSucceeded ? 1 : 0,
+                blockingWorld.currentPlanetState.elapsedTimeSeconds,
+                blockingWorld.latestPlanetDiagnostics.relativeEnergyBudgetDrift
+            );
+            return false;
+        }
+    }
+
+    std::printf(
+        "[test-gpu] #142 atomic async & blocking planet+mantle readback (1st & 2nd map fault injection + +100y recovery: "
+        "lowerMantleDelta=%.2f K, energyDrift=%.3e): PASS\n",
+        observedLowerMantleEvolutionKelvin,
+        observedRecoveredEnergyBudgetDrift
+    );
+    return true;
+}
+
 } // namespace
 
 bool verifyAsyncPlanetReadbackSurvival(const render::device::GraphicsDevice& graphicsDevice) {
@@ -1198,6 +1756,9 @@ bool verifyAsyncPlanetReadbackSurvival(const render::device::GraphicsDevice& gra
         return false;
     }
     if (!verifyAtomicGpuResetUploadAndSubmission134(graphicsDevice)) {
+        return false;
+    }
+    if (!verifyAtomicAsynchronousPlanetReadback142(graphicsDevice)) {
         return false;
     }
     engine::world::SimulationWorldState worldState = engine::world::createInitialSimulationWorld(42ULL);

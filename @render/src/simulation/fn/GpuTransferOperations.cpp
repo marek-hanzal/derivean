@@ -1,4 +1,4 @@
-// Cohesive SDL_GPU buffer/transfer lifecycle, atomic single-pass joint reset uploads, and surface/ledger/interior transfer helpers (731 lines).
+// Cohesive SDL_GPU buffer/transfer lifecycle, atomic single-pass joint reset uploads, atomic dual-buffer planet+mantle readback mapping, and surface/ledger/interior transfer helpers (767 lines).
 #include "simulation/fn/GpuTransferOperations.hpp"
 
 #include <algorithm>
@@ -480,16 +480,59 @@ bool uploadActiveSurfaceAndLedger(
     return SDL_SubmitGPUCommandBuffer(commandBuffer);
 }
 
-bool downloadPlanetStateAndMantleBlocking(
+bool copyDownloadedPlanetStateAndMantle(
     const GpuSimulationResources& resources,
-    void* outPlanetCellData,
+    void* destinationPlanetCellData,
     std::uint32_t planetCellByteCount,
-    void* outMantleLayerData,
+    void* destinationMantleLayerData,
     std::uint32_t mantleLayerByteCount
 ) noexcept {
     if (resources.gpuDevice == nullptr ||
-        outPlanetCellData == nullptr || outMantleLayerData == nullptr ||
-        planetCellByteCount == 0U || mantleLayerByteCount == 0U ||
+        destinationPlanetCellData == nullptr ||
+        destinationMantleLayerData == nullptr ||
+        planetCellByteCount == 0U ||
+        mantleLayerByteCount == 0U) {
+        return false;
+    }
+
+    // Map both download transfer buffers before copying either payload so a failure on either map
+    // leaves both destination buffers untouched and unmaps any acquired handle cleanly (#142).
+    void* mappedPlanetCellPointer =
+        (resources.planetDownloadBuffer != nullptr)
+            ? SDL_MapGPUTransferBuffer(resources.gpuDevice, resources.planetDownloadBuffer, false)
+            : nullptr;
+    if (mappedPlanetCellPointer == nullptr) {
+        return false;
+    }
+
+    void* mappedMantleLayerPointer =
+        (resources.planetMantleLayerDownloadBuffer != nullptr)
+            ? SDL_MapGPUTransferBuffer(resources.gpuDevice, resources.planetMantleLayerDownloadBuffer, false)
+            : nullptr;
+    if (mappedMantleLayerPointer == nullptr) {
+        SDL_UnmapGPUTransferBuffer(resources.gpuDevice, resources.planetDownloadBuffer);
+        return false;
+    }
+
+    std::memcpy(destinationPlanetCellData, mappedPlanetCellPointer, planetCellByteCount);
+    std::memcpy(destinationMantleLayerData, mappedMantleLayerPointer, mantleLayerByteCount);
+    SDL_UnmapGPUTransferBuffer(resources.gpuDevice, resources.planetMantleLayerDownloadBuffer);
+    SDL_UnmapGPUTransferBuffer(resources.gpuDevice, resources.planetDownloadBuffer);
+    return true;
+}
+
+bool downloadPlanetStateAndMantleBlocking(
+    const GpuSimulationResources& resources,
+    void* destinationPlanetCellData,
+    std::uint32_t planetCellByteCount,
+    void* destinationMantleLayerData,
+    std::uint32_t mantleLayerByteCount
+) noexcept {
+    if (resources.gpuDevice == nullptr ||
+        destinationPlanetCellData == nullptr ||
+        destinationMantleLayerData == nullptr ||
+        planetCellByteCount == 0U ||
+        mantleLayerByteCount == 0U ||
         resources.planetCellStateBuffers[resources.activePlanetBufferIndex] == nullptr ||
         resources.planetMantleLayerBuffers[resources.activePlanetBufferIndex] == nullptr ||
         resources.planetDownloadBuffer == nullptr ||
@@ -525,20 +568,13 @@ bool downloadPlanetStateAndMantleBlocking(
     SDL_WaitForGPUFences(resources.gpuDevice, true, &fence, 1U);
     SDL_ReleaseGPUFence(resources.gpuDevice, fence);
 
-    void* mappedPlanet = SDL_MapGPUTransferBuffer(resources.gpuDevice, resources.planetDownloadBuffer, false);
-    if (mappedPlanet == nullptr) {
-        return false;
-    }
-    std::memcpy(outPlanetCellData, mappedPlanet, planetCellByteCount);
-    SDL_UnmapGPUTransferBuffer(resources.gpuDevice, resources.planetDownloadBuffer);
-
-    void* mappedMantle = SDL_MapGPUTransferBuffer(resources.gpuDevice, resources.planetMantleLayerDownloadBuffer, false);
-    if (mappedMantle == nullptr) {
-        return false;
-    }
-    std::memcpy(outMantleLayerData, mappedMantle, mantleLayerByteCount);
-    SDL_UnmapGPUTransferBuffer(resources.gpuDevice, resources.planetMantleLayerDownloadBuffer);
-    return true;
+    return copyDownloadedPlanetStateAndMantle(
+        resources,
+        destinationPlanetCellData,
+        planetCellByteCount,
+        destinationMantleLayerData,
+        mantleLayerByteCount
+    );
 }
 
 bool uploadSurfaceAnchorInteriorWithinCommandBuffer(

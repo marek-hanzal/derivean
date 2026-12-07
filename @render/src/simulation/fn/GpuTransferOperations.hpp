@@ -87,12 +87,23 @@ bool uploadActiveSurfaceAndLedger(
     bool waitForCompletion = false
 ) noexcept;
 
-// Downloads both active planet cell state and mantle layer state buffers in one copy pass + one fence (#111).
+// Atomically maps both downloaded planet cell and mantle layer transfer buffers before copying
+// either payload into destination memory. If either buffer is missing or fails to map, neither
+// destination buffer is modified and any mapped buffer is cleanly unmapped (#142).
+bool copyDownloadedPlanetStateAndMantle(
+    const GpuSimulationResources& resources,
+    void* destinationPlanetCellData,
+    std::uint32_t planetCellByteCount,
+    void* destinationMantleLayerData,
+    std::uint32_t mantleLayerByteCount
+) noexcept;
+
+// Downloads both active planet cell state and mantle layer state buffers in one copy pass + one fence (#111, #142).
 bool downloadPlanetStateAndMantleBlocking(
     const GpuSimulationResources& resources,
-    void* outPlanetCellData,
+    void* destinationPlanetCellData,
     std::uint32_t planetCellByteCount,
-    void* outMantleLayerData,
+    void* destinationMantleLayerData,
     std::uint32_t mantleLayerByteCount
 ) noexcept;
 

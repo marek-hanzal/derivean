@@ -63,8 +63,10 @@ void dispatchPlanetRadiativeCoolingPass(
     double jumpDeltaSeconds
 ) noexcept;
 
-// Projects a downloaded GPU planet cell & mantle-layer snapshot onto CPU worldState with the exact captured clock and step.
-void applyPlanetSnapshotToWorldState(
+// Atomically projects a complete downloaded GPU planet cell & mantle-layer snapshot pair onto CPU
+// worldState with the exact captured clock and step. Returns false without mutating worldState if
+// either span is incomplete (#142).
+bool applyPlanetSnapshotToWorldState(
     const GpuSimulationResources& resources,
     engine::world::SimulationWorldState& worldState,
     std::span<const engine::gpu::GpuPlanetCellState> snapshot,
@@ -73,13 +75,22 @@ void applyPlanetSnapshotToWorldState(
     std::uint64_t capturedStepCount
 );
 
-void applyPlanetSnapshotToWorldState(
+bool applyPlanetSnapshotToWorldState(
     const GpuSimulationResources& resources,
     engine::world::SimulationWorldState& worldState,
     std::span<const engine::gpu::GpuPlanetCellState> snapshot,
     std::span<const engine::gpu::GpuPlanetMantleLayerState> mantleLayerSnapshot,
     double capturedElapsedTimeSeconds,
     std::uint64_t capturedStepCount
+);
+
+// Polls or waits for an in-flight asynchronous planet+mantle readback and publishes cells, mantle
+// layers, epoch, diagnostics, and generation atomically only when both download buffers map and copy
+// cleanly. Retires the completed fence cleanly on failure without mutating published state (#142).
+bool harvestCompletedPlanetReadback(
+    GpuSimulationResources& resources,
+    engine::world::SimulationWorldState& worldState,
+    bool waitForCompletion
 );
 
 // Snapshots pre-record GPU planet epoch before recording planet writes onto a new unsubmitted command buffer (#87).

@@ -1,4 +1,4 @@
-// Cohesive RAII facade coordinating GPU planet/surface steps, atomic reset uploads and rollback, split-clock canonical macro-step jumps and frame-budgeted orbital time-warp, 4-slot probe ring, D3-gated epoch-synced readbacks, and completion-gated fence retirement (1677 lines).
+// Cohesive RAII facade coordinating GPU planet/surface steps, atomic reset uploads and rollback, split-clock canonical macro-step jumps and frame-budgeted orbital time-warp, 4-slot probe ring, D3-gated epoch-synced readbacks, and completion-gated fence retirement (1627 lines).
 #include "simulation/service/GpuSimulationEngine.hpp"
 
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
@@ -1415,7 +1415,14 @@ void dispatchFrameSimulation(
     resources.lastDispatchedIncludedProbe = false;
     resources.lastDispatchedIncludedPlanetSnapshot = false;
     const bool wantsPlanetReadback = forcePlanetDiagnosticsReadback || resources.deferredPlanetReadbackRequested;
-    const bool canCopyPlanetSnapshot = wantsPlanetReadback && (resources.pendingPlanetReadbackFence == nullptr);
+    const bool canCopyPlanetSnapshot =
+        wantsPlanetReadback &&
+        (resources.pendingPlanetReadbackFence == nullptr) &&
+        (resources.planetCellCount > 0U) &&
+        (resources.planetCellStateBuffers[resources.activePlanetBufferIndex] != nullptr) &&
+        (resources.planetMantleLayerBuffers[resources.activePlanetBufferIndex] != nullptr) &&
+        (resources.planetDownloadBuffer != nullptr) &&
+        (resources.planetMantleLayerDownloadBuffer != nullptr);
     if (wantsPlanetReadback && !canCopyPlanetSnapshot && forcePlanetDiagnosticsReadback) {
         resources.deferredPlanetReadbackRequested = true;
     }
@@ -1613,65 +1620,8 @@ void GpuSimulationEngine::pollCompletedReadbacks(engine::world::SimulationWorldS
         engine::player::completePendingCrosshairTeleport(worldState);
     }
 
-    if (resources_.pendingPlanetReadbackFence != nullptr) {
-        // If a CPU world reset is already pending (#75), any in-flight or completed pre-reset GPU snapshot is
-        // obsolete and must be retired without publishing stale bytes into the reset world state.
-        if (worldState.requiresGpuPlanetReset) {
-            SDL_WaitForGPUFences(resources_.gpuDevice, true, &resources_.pendingPlanetReadbackFence, 1U);
-            if (!isFenceReferencedByProbeRing(resources_, resources_.pendingPlanetReadbackFence) &&
-                !isFenceReferencedByReplayTiming(resources_, resources_.pendingPlanetReadbackFence)) {
-                SDL_ReleaseGPUFence(resources_.gpuDevice, resources_.pendingPlanetReadbackFence);
-            }
-            resources_.pendingPlanetReadbackFence = nullptr;
-            resources_.pendingPlanetReadbackGeneration = 0ULL;
-            resources_.publishedPlanetReadbackGeneration = resources_.nextPlanetReadbackGeneration++;
-            return;
-        }
-
-        bool planetReady = false;
-        if (waitForCompletion) {
-            SDL_WaitForGPUFences(resources_.gpuDevice, true, &resources_.pendingPlanetReadbackFence, 1U);
-            planetReady = true;
-        } else {
-            planetReady = SDL_QueryGPUFence(resources_.gpuDevice, resources_.pendingPlanetReadbackFence);
-        }
-
-        if (planetReady) {
-            if (resources_.pendingPlanetReadbackGeneration > resources_.publishedPlanetReadbackGeneration) {
-                const std::uint32_t planetBytes =
-                    resources_.planetCellCount * static_cast<std::uint32_t>(sizeof(engine::gpu::GpuPlanetCellState));
-                const std::uint32_t mantleLayerBytes =
-                    resources_.planetCellCount * static_cast<std::uint32_t>(sizeof(engine::gpu::GpuPlanetMantleLayerState));
-                if (void* mappedPlanet = SDL_MapGPUTransferBuffer(resources_.gpuDevice, resources_.planetDownloadBuffer, false)) {
-                    std::memcpy(resources_.planetReadbackScratch.data(), mappedPlanet, planetBytes);
-                    SDL_UnmapGPUTransferBuffer(resources_.gpuDevice, resources_.planetDownloadBuffer);
-                    if (void* mappedMantleLayer = SDL_MapGPUTransferBuffer(
-                            resources_.gpuDevice, resources_.planetMantleLayerDownloadBuffer, false)) {
-                        std::memcpy(resources_.planetMantleLayerReadbackScratch.data(), mappedMantleLayer, mantleLayerBytes);
-                        SDL_UnmapGPUTransferBuffer(resources_.gpuDevice, resources_.planetMantleLayerDownloadBuffer);
-                    }
-                    applyPlanetSnapshotToWorldState(
-                        resources_,
-                        worldState,
-                        resources_.planetReadbackScratch,
-                        resources_.planetMantleLayerReadbackScratch,
-                        resources_.pendingPlanetReadbackClock,
-                        resources_.pendingPlanetReadbackStepCount
-                    );
-                    resources_.publishedPlanetReadbackGeneration = resources_.pendingPlanetReadbackGeneration;
-                }
-            }
-            if (!isFenceReferencedByProbeRing(resources_, resources_.pendingPlanetReadbackFence) &&
-                !isFenceReferencedByReplayTiming(resources_, resources_.pendingPlanetReadbackFence)) {
-                if (!waitForCompletion) {
-                    SDL_WaitForGPUFences(resources_.gpuDevice, true, &resources_.pendingPlanetReadbackFence, 1U);
-                }
-                SDL_ReleaseGPUFence(resources_.gpuDevice, resources_.pendingPlanetReadbackFence);
-            }
-            resources_.pendingPlanetReadbackFence = nullptr;
-            resources_.pendingPlanetReadbackGeneration = 0ULL;
-        }
-    }
+    // Harvest completed async planet+mantle readback atomically (cells + mantle + epoch + diagnostics + generation, #142).
+    harvestCompletedPlanetReadback(resources_, worldState, waitForCompletion);
 }
 
 } // namespace derivean::render::simulation

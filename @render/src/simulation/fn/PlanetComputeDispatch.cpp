@@ -1,4 +1,4 @@
-// Cohesive GPU planet continuum step, continuous solar/interior/Slice 4.3 jump dispatch, and split-clock epoch-stamped readback sync (786 lines).
+// Cohesive GPU planet continuum step, continuous solar/interior/Slice 4.3 jump dispatch, and atomic split-clock async/blocking planet+mantle readback harvest & sync (920 lines).
 #include "simulation/fn/PlanetComputeDispatch.hpp"
 
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
@@ -504,7 +504,7 @@ void dispatchPlanetRadiativeCoolingPass(
     );
 }
 
-void applyPlanetSnapshotToWorldState(
+bool applyPlanetSnapshotToWorldState(
     const GpuSimulationResources& resources,
     engine::world::SimulationWorldState& worldState,
     std::span<const engine::gpu::GpuPlanetCellState> snapshot,
@@ -512,9 +512,26 @@ void applyPlanetSnapshotToWorldState(
     const derivean::simulation::time::SimulationClock& capturedElapsedClock,
     std::uint64_t capturedStepCount
 ) {
-    const std::size_t cellCount = std::min<std::size_t>(snapshot.size(), worldState.planetGrid.totalCellCount);
+    const std::size_t cellCount = worldState.planetGrid.totalCellCount;
+    if (cellCount == 0U ||
+        snapshot.size() != cellCount ||
+        mantleLayerSnapshot.size() != cellCount) {
+        return false;
+    }
     const double capturedElapsedTimeSeconds = derivean::simulation::time::toTotalSeconds(capturedElapsedClock);
     auto& livePlanet = worldState.currentPlanetState;
+    if (livePlanet.fluidDepthMeters.size() < cellCount ||
+        livePlanet.bedrockElevationMeters.size() < cellCount ||
+        livePlanet.momentumComponentX.size() < cellCount ||
+        livePlanet.momentumComponentY.size() < cellCount ||
+        livePlanet.momentumComponentZ.size() < cellCount ||
+        livePlanet.depthTemperatureProduct.size() < cellCount ||
+        livePlanet.temperatureKelvin.size() < cellCount ||
+        livePlanet.depthRateMetersPerSecond.size() < cellCount ||
+        livePlanet.temperatureRateKelvinPerSecond.size() < cellCount ||
+        livePlanet.isostaticElevationMeters.size() < cellCount) {
+        return false;
+    }
     livePlanet.elapsedSimulationClock = capturedElapsedClock;
     livePlanet.elapsedTimeSeconds = capturedElapsedTimeSeconds;
     livePlanet.completedStepCount = capturedStepCount;
@@ -699,9 +716,10 @@ void applyPlanetSnapshotToWorldState(
     livePlanet.cumulativeRadiogenicEnergyJoules = worldState.latestPlanetDiagnostics.totalRadiogenicEnergyJoules;
     livePlanet.lastInstantaneousRadiogenicPowerWatts = worldState.latestPlanetDiagnostics.instantaneousRadiogenicPowerWatts;
     livePlanet.lastInstantaneousGeothermalPowerWatts = worldState.latestPlanetDiagnostics.instantaneousGeothermalPowerWatts;
+    return true;
 }
 
-void applyPlanetSnapshotToWorldState(
+bool applyPlanetSnapshotToWorldState(
     const GpuSimulationResources& resources,
     engine::world::SimulationWorldState& worldState,
     std::span<const engine::gpu::GpuPlanetCellState> snapshot,
@@ -709,7 +727,7 @@ void applyPlanetSnapshotToWorldState(
     double capturedElapsedTimeSeconds,
     std::uint64_t capturedStepCount
 ) {
-    applyPlanetSnapshotToWorldState(
+    return applyPlanetSnapshotToWorldState(
         resources,
         worldState,
         snapshot,
@@ -719,15 +737,117 @@ void applyPlanetSnapshotToWorldState(
     );
 }
 
+bool harvestCompletedPlanetReadback(
+    GpuSimulationResources& resources,
+    engine::world::SimulationWorldState& worldState,
+    bool waitForCompletion
+) {
+    if (resources.gpuDevice == nullptr || resources.pendingPlanetReadbackFence == nullptr) {
+        return false;
+    }
+
+    // If a CPU world reset is already pending (#75), any in-flight or completed pre-reset GPU snapshot is
+    // obsolete and must be retired without publishing stale bytes into the reset world state.
+    if (worldState.requiresGpuPlanetReset) {
+        SDL_WaitForGPUFences(resources.gpuDevice, true, &resources.pendingPlanetReadbackFence, 1U);
+        if (!isFenceReferencedByProbeRing(resources, resources.pendingPlanetReadbackFence) &&
+            !isFenceReferencedByReplayTiming(resources, resources.pendingPlanetReadbackFence)) {
+            SDL_ReleaseGPUFence(resources.gpuDevice, resources.pendingPlanetReadbackFence);
+        }
+        resources.pendingPlanetReadbackFence = nullptr;
+        resources.pendingPlanetReadbackGeneration = 0ULL;
+        resources.publishedPlanetReadbackGeneration = resources.nextPlanetReadbackGeneration++;
+        return false;
+    }
+
+    bool planetReadbackReady = false;
+    if (waitForCompletion) {
+        SDL_WaitForGPUFences(resources.gpuDevice, true, &resources.pendingPlanetReadbackFence, 1U);
+        planetReadbackReady = true;
+    } else {
+        planetReadbackReady = SDL_QueryGPUFence(resources.gpuDevice, resources.pendingPlanetReadbackFence);
+    }
+
+    if (!planetReadbackReady) {
+        return false;
+    }
+
+    bool publishedSnapshot = false;
+    if (resources.pendingPlanetReadbackGeneration > resources.publishedPlanetReadbackGeneration) {
+        const std::size_t planetCellCount = resources.planetCellCount;
+        const std::uint32_t planetCellByteCount =
+            resources.planetCellCount * static_cast<std::uint32_t>(sizeof(engine::gpu::GpuPlanetCellState));
+        const std::uint32_t mantleLayerByteCount =
+            resources.planetCellCount * static_cast<std::uint32_t>(sizeof(engine::gpu::GpuPlanetMantleLayerState));
+        if (planetCellCount > 0U &&
+            resources.planetReadbackScratch.size() >= planetCellCount &&
+            resources.planetMantleLayerReadbackScratch.size() >= planetCellCount &&
+            copyDownloadedPlanetStateAndMantle(
+                resources,
+                resources.planetReadbackScratch.data(),
+                planetCellByteCount,
+                resources.planetMantleLayerReadbackScratch.data(),
+                mantleLayerByteCount
+            )) {
+            const auto planetCellSnapshot = std::span<const engine::gpu::GpuPlanetCellState>{
+                resources.planetReadbackScratch.data(), planetCellCount
+            };
+            const auto mantleLayerSnapshot = std::span<const engine::gpu::GpuPlanetMantleLayerState>{
+                resources.planetMantleLayerReadbackScratch.data(), planetCellCount
+            };
+            if (applyPlanetSnapshotToWorldState(
+                    resources,
+                    worldState,
+                    planetCellSnapshot,
+                    mantleLayerSnapshot,
+                    resources.pendingPlanetReadbackClock,
+                    resources.pendingPlanetReadbackStepCount
+                )) {
+                resources.publishedPlanetReadbackGeneration = resources.pendingPlanetReadbackGeneration;
+                publishedSnapshot = true;
+            }
+        }
+        if (!publishedSnapshot) {
+            // Queue a clean retry on the next frame instead of leaving published state stale (#142).
+            resources.deferredPlanetReadbackRequested = true;
+        }
+    }
+
+    if (!isFenceReferencedByProbeRing(resources, resources.pendingPlanetReadbackFence) &&
+        !isFenceReferencedByReplayTiming(resources, resources.pendingPlanetReadbackFence)) {
+        if (!waitForCompletion) {
+            SDL_WaitForGPUFences(resources.gpuDevice, true, &resources.pendingPlanetReadbackFence, 1U);
+        }
+        SDL_ReleaseGPUFence(resources.gpuDevice, resources.pendingPlanetReadbackFence);
+    }
+    resources.pendingPlanetReadbackFence = nullptr;
+    resources.pendingPlanetReadbackGeneration = 0ULL;
+    return publishedSnapshot;
+}
+
 bool syncCurrentPlanetStateBlocking(
     GpuSimulationResources& resources,
     engine::world::SimulationWorldState& worldState,
     SDL_GPUCommandBuffer* unsubmittedCommandBuffer
 ) {
+    const std::size_t planetCellCount = resources.planetCellCount;
+    if (resources.gpuDevice == nullptr ||
+        planetCellCount == 0U ||
+        resources.planetReadbackScratch.size() < planetCellCount ||
+        resources.planetMantleLayerReadbackScratch.size() < planetCellCount ||
+        resources.planetCellStateBuffers[resources.activePlanetBufferIndex] == nullptr ||
+        resources.planetMantleLayerBuffers[resources.activePlanetBufferIndex] == nullptr ||
+        resources.planetDownloadBuffer == nullptr ||
+        resources.planetMantleLayerDownloadBuffer == nullptr) {
+        return false;
+    }
+
     // Retire any earlier in-flight async planet readback before reusing planetDownloadBuffer (#75).
     // Waiting on its fence guarantees the GPU has finished any earlier copy into planetDownloadBuffer,
     // and clearing the pending fence ensures a later poll cannot publish stale metadata over newer bytes.
+    bool retiredPendingAsynchronousReadback = false;
     if (resources.pendingPlanetReadbackFence != nullptr) {
+        retiredPendingAsynchronousReadback = true;
         SDL_WaitForGPUFences(resources.gpuDevice, true, &resources.pendingPlanetReadbackFence, 1U);
         if (!isFenceReferencedByProbeRing(resources, resources.pendingPlanetReadbackFence) &&
             !isFenceReferencedByReplayTiming(resources, resources.pendingPlanetReadbackFence)) {
@@ -737,17 +857,20 @@ bool syncCurrentPlanetStateBlocking(
         resources.pendingPlanetReadbackGeneration = 0ULL;
     }
 
-    const std::uint32_t planetBytes =
+    const std::uint32_t planetCellByteCount =
         resources.planetCellCount * static_cast<std::uint32_t>(sizeof(engine::gpu::GpuPlanetCellState));
-    const std::uint32_t mantleLayerBytes =
+    const std::uint32_t mantleLayerByteCount =
         resources.planetCellCount * static_cast<std::uint32_t>(sizeof(engine::gpu::GpuPlanetMantleLayerState));
     if (!downloadPlanetStateAndMantleBlocking(
             resources,
             resources.planetReadbackScratch.data(),
-            planetBytes,
+            planetCellByteCount,
             resources.planetMantleLayerReadbackScratch.data(),
-            mantleLayerBytes
+            mantleLayerByteCount
         )) {
+        if (retiredPendingAsynchronousReadback) {
+            resources.deferredPlanetReadbackRequested = true;
+        }
         return false;
     }
     const bool hasUnsubmittedWritesOnCallerBuffer =
@@ -763,23 +886,34 @@ bool syncCurrentPlanetStateBlocking(
     const std::uint64_t residentStepCount = hasUnsubmittedWritesOnCallerBuffer
         ? resources.preRecordPlanetStepCount
         : resources.gpuPlanetCommittedStepCount;
+
+    const auto planetCellSnapshot = std::span<const engine::gpu::GpuPlanetCellState>{
+        resources.planetReadbackScratch.data(), planetCellCount
+    };
+    const auto mantleLayerSnapshot = std::span<const engine::gpu::GpuPlanetMantleLayerState>{
+        resources.planetMantleLayerReadbackScratch.data(), planetCellCount
+    };
+    // Stamp strictly with the epoch actually submitted and resident in the GPU planet buffer, never
+    // with metadata from unsubmitted compute passes recorded on an open command buffer (#87).
+    if (!applyPlanetSnapshotToWorldState(
+            resources,
+            worldState,
+            planetCellSnapshot,
+            mantleLayerSnapshot,
+            residentElapsedClock,
+            residentStepCount
+        )) {
+        if (retiredPendingAsynchronousReadback) {
+            resources.deferredPlanetReadbackRequested = true;
+        }
+        return false;
+    }
     if (!hasUnsubmittedWritesOnCallerBuffer) {
         resources.activeRecordingCommandBuffer = nullptr;
         resources.protectedPreRecordPlanetBufferIndex = GpuSimulationResources::kPlanetBufferSlotCount;
     }
-
-    const std::uint64_t syncGeneration = resources.nextPlanetReadbackGeneration++;
-    // Stamp strictly with the epoch actually submitted and resident in the GPU planet buffer, never
-    // with metadata from unsubmitted compute passes recorded on an open command buffer (#87).
-    applyPlanetSnapshotToWorldState(
-        resources,
-        worldState,
-        resources.planetReadbackScratch,
-        resources.planetMantleLayerReadbackScratch,
-        residentElapsedClock,
-        residentStepCount
-    );
-    resources.publishedPlanetReadbackGeneration = syncGeneration;
+    const std::uint64_t synchronizedGeneration = resources.nextPlanetReadbackGeneration++;
+    resources.publishedPlanetReadbackGeneration = synchronizedGeneration;
     return true;
 }
 
