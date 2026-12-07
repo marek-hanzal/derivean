@@ -1,4 +1,4 @@
-// Cohesive RAII facade coordinating GPU planet/surface steps, atomic reset uploads and rollback, split-clock canonical macro-step jumps and frame-budgeted orbital time-warp, 4-slot probe ring, D3-gated epoch-synced readbacks, and completion-gated fence retirement (1705 lines).
+// Cohesive RAII facade coordinating GPU planet/surface steps, atomic reset uploads and rollback, split-clock canonical macro-step jumps and frame-budgeted orbital time-warp, 4-slot probe ring, D3-gated epoch-synced readbacks, and completion-gated fence retirement (1704 lines).
 #include "simulation/service/GpuSimulationEngine.hpp"
 
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
@@ -551,6 +551,8 @@ void capturePendingFrameSubmissionSnapshot(
     if (snapshot.isValid && snapshot.commandBuffer == commandBuffer && !staleResetSnapshotOnReusedPointer) {
         return;
     }
+    // Both readbacks retain their last recorded copy until this command buffer submits or cancels.
+    resources.lastDispatchedIncludedProbe = false;
     resources.recordedPlanetReadback.reset();
     if (persistence.pendingPlanetResetPersistenceBackup.isValid) {
         persistence.pendingPlanetResetPersistenceBackup = PlanetResetPersistenceBackup{};
@@ -1250,7 +1252,6 @@ void dispatchFrameSimulation(
                 worldState.completedSimulationSteps -= 1ULL;
             }
         }
-        resources.lastDispatchedIncludedProbe = false;
         return;
     }
 
@@ -1475,7 +1476,6 @@ void dispatchFrameSimulation(
         }
     }
 
-    resources.lastDispatchedIncludedProbe = false;
     const bool wantsPlanetReadback = forcePlanetDiagnosticsReadback || resources.deferredPlanetReadbackRequested;
     const bool canCopyPlanetSnapshot =
         wantsPlanetReadback &&
@@ -1583,9 +1583,9 @@ void trackSubmittedFenceInternal(
     resolveProbeHorizonSeamSubmission(
         resources, persistence.pendingFrameSubmissionSnapshot.commandBuffer, submittedFence != nullptr
     );
+    const bool recordedProbeReadback = std::exchange(resources.lastDispatchedIncludedProbe, false);
     const auto recordedPlanetReadback = std::exchange(resources.recordedPlanetReadback, std::nullopt);
     if (submittedFence == nullptr) {
-        resources.lastDispatchedIncludedProbe = false;
         engine::world::SimulationWorldState* rollbackWorldState =
             (worldState != nullptr) ? worldState : persistence.pendingFrameSubmissionSnapshot.worldState;
         rollbackPendingReplaySubmission(resources, persistence, rollbackWorldState);
@@ -1617,7 +1617,7 @@ void trackSubmittedFenceInternal(
             }
         }
     }
-    if (resources.lastDispatchedIncludedProbe) {
+    if (recordedProbeReadback) {
         const std::uint32_t slot = resources.lastDispatchedProbeSlot;
         SDL_GPUFence* supersededProbeFence = resources.probeFences[slot];
         resources.probeFences[slot] = submittedFence;
@@ -1630,7 +1630,6 @@ void trackSubmittedFenceInternal(
             enqueueOrReleaseRetiredSubmissionFence(resources, supersededProbeFence);
         }
     }
-    resources.lastDispatchedIncludedProbe = false;
 
     // The last successful copy in this command buffer owns the metadata, even if a later step
     // recorded no copy. Allocate its generation at submit so a pre-record blocking read cannot

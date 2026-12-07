@@ -13,6 +13,8 @@ DeRivean is a desktop voxel physics sandbox built strictly from authoritative ph
 
 A queued surface teleport retains the world-space ray from the click. When the anchor changes, the engine re-expresses both its origin and direction in the new tangent frame and tags the result with the new anchor generation for the GPU probe.
 
+The probe fence tracks the last copy recorded in a command buffer. A later pass that skips its copy preserves the recorded slot and ray metadata. Cancelling the submission discards the recording and restores the ring cursor.
+
 The GPU readback publishes the collision probe to the world. On reanchor the world translates its patch center into the new frame and uses it until a probe for that generation arrives. HUD inspection reads its snapshot without publishing collision data.
 
 ## Day-0 Architectural Invariants

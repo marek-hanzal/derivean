@@ -2286,7 +2286,7 @@ bool verifyAsyncPlanetReadbackSurvival(const render::device::GraphicsDevice& gra
     if (!verifyHudSnapshotClock(graphicsDevice)) {
         return false;
     }
-    if (!verifyDeferredPlanetReadbackAcrossFrameSteps(graphicsDevice)) {
+    if (!verifyDeferredPlanetReadbackAcrossFrameSteps(graphicsDevice) || !verifyProbeReadbackAcrossFramePasses(graphicsDevice)) {
         return false;
     }
     if (!verifyPlanetReadbackStepDuration171(graphicsDevice)) {
