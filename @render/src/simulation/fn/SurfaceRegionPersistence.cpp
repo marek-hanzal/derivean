@@ -1,4 +1,4 @@
-// Cohesive LRU cache with warm in-place slot reuse, frame-budgeted async departing-region capture, orbital macro-epoch invalidation, epoch-deduplicated vertex snapshot compaction, complete resident replay memory accounting, bounded event ledger compaction, and transactional GPU-initialized landing transitions (1704 lines).
+// Cohesive LRU cache with warm in-place slot reuse, frame-budgeted async departing-region capture, orbital macro-epoch invalidation, epoch-deduplicated vertex snapshot compaction, complete resident replay memory accounting, bounded event ledger compaction, and transactional GPU-initialized landing transitions (1710 lines).
 #include "simulation/fn/SurfaceRegionPersistence.hpp"
 
 #include "gpu/fn/BuildGpuInitialBuffers.hpp"
@@ -1023,6 +1023,12 @@ void preparePendingSurfaceTransition(
         persistence.surfaceRegionCache.clear();
         persistence.visitedRegionHistories.clear();
         persistence.visitedRegionHistories.shrink_to_fit();
+        if (persistence.replayState.isActive) {
+            // The public transition retains the latest requested anchor, including any queued redirect.
+            worldState.pendingSurfaceTransition.pendingRegionSwitch = true;
+            worldState.pendingSurfaceTransition.isReplayInProgress = false;
+            worldState.pendingSurfaceTransition.replayProgressFraction = 0.0;
+        }
         persistence.replayState = PendingSurfaceReplayState{};
         clearCommittedSimulationEventLedger(persistence.committedSimulationEvents, true);
         persistence.recordedPlanetCellSnapshots = {};
