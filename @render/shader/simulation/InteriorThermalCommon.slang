@@ -1,6 +1,6 @@
 #pragma once
 // Cohesive Slice 4.1 + 4.2b + 4.3 deep interior mantle reservoir, 4-isotope radiogenic heating, 2-layer emergent Rayleigh-Benard
-// convection & Turing lateral inhibition, heat-pipe, continuous Stefan growth/erosion, 3-layer separation, Shaw (1970) & Katz et al. (2003) melt-capped batch melting, felsic conservation & Airy isostasy (1025 lines).
+// convection & Turing lateral inhibition, heat-pipe, continuous Stefan growth/erosion, 3-layer separation, Shaw (1970) & Katz et al. (2003) melt-capped batch melting, felsic conservation & Airy isostasy (1117 lines).
 // References: Rayleigh (1916); Malkus & Veronis (1958); Chandrasekhar (1961); Turing (1952); Solomatov (1995, 2000); Turcotte & Schubert (2014); Korenaga (2008); Dye (2012); Sleep (1990); Schubert et al. (2001); Moore & Webb (2013); Corless & Jeffrey (2002); Airy (1855); McKenzie & Bickle (1988); Katz et al. (2003); Shaw (1970); Taylor & McLennan (1985); Hawkesworth & Kemp (2006).
 #include "simulation/PhaseEquilibriumCommon.slang"
 
@@ -688,6 +688,7 @@ void advanceCrustalDifferentiationAndIsostasyGpu(
     inout float4 densityViscosityAndTopography,
     inout float4 massConservationState,
     inout float4 meltDepletionAndReplenishmentState,
+    inout float4 replenishedMeltDepletionState,
     inout float bedrockElevationMeters,
     inout uint updatedMaterialIndex
 ) {
@@ -725,14 +726,24 @@ void advanceCrustalDifferentiationAndIsostasyGpu(
     }
     float upperMantleReplenishedFertileFractionHigh = meltDepletionAndReplenishmentState.z;
     float upperMantleReplenishedFertileFractionLow = meltDepletionAndReplenishmentState.w;
+    float upperMantleReplenishedDepletedMeltMassHigh = replenishedMeltDepletionState.x;
+    float upperMantleReplenishedDepletedMeltMassLow = replenishedMeltDepletionState.y;
+    if (upperMantleReplenishedDepletedMeltMassHigh + upperMantleReplenishedDepletedMeltMassLow <= 0.0) {
+        upperMantleReplenishedDepletedMeltMassHigh = 0.0;
+        upperMantleReplenishedDepletedMeltMassLow = 0.0;
+    }
     const float initialReplenishedFertileFraction =
         upperMantleReplenishedFertileFractionHigh + upperMantleReplenishedFertileFractionLow;
     if (initialReplenishedFertileFraction <= 0.0) {
         upperMantleReplenishedFertileFractionHigh = 0.0;
         upperMantleReplenishedFertileFractionLow = 0.0;
+        upperMantleReplenishedDepletedMeltMassHigh = 0.0;
+        upperMantleReplenishedDepletedMeltMassLow = 0.0;
     } else if (initialReplenishedFertileFraction >= 1.0) {
         upperMantleReplenishedFertileFractionHigh = 1.0;
         upperMantleReplenishedFertileFractionLow = 0.0;
+        upperMantleDepletedMeltMassHigh = 0.0;
+        upperMantleDepletedMeltMassLow = 0.0;
     }
 
     const float asthLog10Vis = computeAsthenosphereLog10ViscosityGpu(
@@ -752,19 +763,32 @@ void advanceCrustalDifferentiationAndIsostasyGpu(
             upperMantleReplenishedFertileFractionHigh,
             upperMantleReplenishedFertileFractionLow
         );
+        replenishedMeltDepletionState = float4(
+            upperMantleReplenishedDepletedMeltMassHigh,
+            upperMantleReplenishedDepletedMeltMassLow,
+            0.0,
+            0.0
+        );
         return;
     }
 
     if (deltaSeconds > 0.0) {
-        // Persist Rayleigh-Benard lower-mantle convective replenishment in authoritative upper-mantle state
-        // before remelting/extraction so unextracted fertile inflow survives across subsequent steps (#95):
+        // Persist Rayleigh-Benard lower-mantle convective replenishment in authoritative two-pool upper-mantle
+        // state before remelting/extraction so both retained fertile rock fraction and each pool's cumulative
+        // depletion survive across subsequent steps and warming (#95):
         //   D_resident' = D_resident * (1 - f_upwell)
-        //   phi_fertile' = phi_fertile * (1 - f_upwell) + f_upwell
+        //   D_replenished' = D_replenished * (1 - f_upwell)
+        //   phi_replenished' = phi_replenished * (1 - f_upwell) + f_upwell
         const float clampedReplenishedFraction = clamp(replenishedUpperMantleFraction, 0.0, 1.0);
         if (clampedReplenishedFraction > 0.0) {
             scaleDownNonNegativeDoubleSingleGpu(
                 upperMantleDepletedMeltMassHigh,
                 upperMantleDepletedMeltMassLow,
+                clampedReplenishedFraction
+            );
+            scaleDownNonNegativeDoubleSingleGpu(
+                upperMantleReplenishedDepletedMeltMassHigh,
+                upperMantleReplenishedDepletedMeltMassLow,
                 clampedReplenishedFraction
             );
 
@@ -811,14 +835,44 @@ void advanceCrustalDifferentiationAndIsostasyGpu(
             mantleSourceMassDelta += returnedMass;
             mantleFelsicMassDelta += returnedFelsicMass;
             if (returnedMass > 0.0) {
-                addDoubleSingleFastMathSafe(
-                    upperMantleDepletedMeltMassHigh,
-                    upperMantleDepletedMeltMassLow,
-                    -returnedMass
-                );
-                if (upperMantleDepletedMeltMassHigh + upperMantleDepletedMeltMassLow <= 0.0) {
-                    upperMantleDepletedMeltMassHigh = 0.0;
-                    upperMantleDepletedMeltMassLow = 0.0;
+                const float currentResidentDepletedMass =
+                    max(0.0, upperMantleDepletedMeltMassHigh + upperMantleDepletedMeltMassLow);
+                const float currentReplenishedDepletedMass =
+                    max(0.0, upperMantleReplenishedDepletedMeltMassHigh + upperMantleReplenishedDepletedMeltMassLow);
+                const float totalDepletedMass = currentResidentDepletedMass + currentReplenishedDepletedMass;
+                if (totalDepletedMass > 0.0) {
+                    float residentReturnMass = 0.0;
+                    float replenishedReturnMass = 0.0;
+                    if (currentResidentDepletedMass <= 0.0) {
+                        replenishedReturnMass = returnedMass;
+                    } else if (currentReplenishedDepletedMass <= 0.0) {
+                        residentReturnMass = returnedMass;
+                    } else {
+                        replenishedReturnMass = returnedMass * (currentReplenishedDepletedMass / totalDepletedMass);
+                        residentReturnMass = returnedMass - replenishedReturnMass;
+                    }
+                    if (residentReturnMass > 0.0) {
+                        addDoubleSingleFastMathSafe(
+                            upperMantleDepletedMeltMassHigh,
+                            upperMantleDepletedMeltMassLow,
+                            -residentReturnMass
+                        );
+                        if (upperMantleDepletedMeltMassHigh + upperMantleDepletedMeltMassLow <= 0.0) {
+                            upperMantleDepletedMeltMassHigh = 0.0;
+                            upperMantleDepletedMeltMassLow = 0.0;
+                        }
+                    }
+                    if (replenishedReturnMass > 0.0) {
+                        addDoubleSingleFastMathSafe(
+                            upperMantleReplenishedDepletedMeltMassHigh,
+                            upperMantleReplenishedDepletedMeltMassLow,
+                            -replenishedReturnMass
+                        );
+                        if (upperMantleReplenishedDepletedMeltMassHigh + upperMantleReplenishedDepletedMeltMassLow <= 0.0) {
+                            upperMantleReplenishedDepletedMeltMassHigh = 0.0;
+                            upperMantleReplenishedDepletedMeltMassLow = 0.0;
+                        }
+                    }
                 }
             }
             crustAge *= (1.0 - remeltDecay);
@@ -842,9 +896,14 @@ void advanceCrustalDifferentiationAndIsostasyGpu(
                 initialMantleSourceMass + (mantleSourceMassDelta + crustMass)
             );
             // Physical Katz et al. (2003, §2.1) equilibrium melt-supply upper bound over the persisted
-            // two-component upper-mantle source state (resident depleted fraction 1 - phi_fertile with
-            // cumulative depletion D_resident, plus unextracted fertile lower-mantle fraction phi_fertile):
-            //   M_avail = min(max(0, F * (1 - phi_fertile) * M_col - D_resident) + F * phi_fertile * M_col, M_source).
+            // two-pool upper-mantle source state (resident depleted fraction 1 - phi_replenished with
+            // cumulative depletion D_resident, plus replenished lower-mantle fraction phi_replenished with
+            // its own cumulative depletion D_replenished):
+            //   M_avail = min(
+            //       max(0, F * (1 - phi_replenished) * M_col - D_resident) +
+            //       max(0, F * phi_replenished * M_col - D_replenished),
+            //       M_source
+            //   ).
             const float currentReplenishedFertileFraction = clamp(
                 upperMantleReplenishedFertileFractionHigh + upperMantleReplenishedFertileFractionLow,
                 0.0,
@@ -861,8 +920,13 @@ void advanceCrustalDifferentiationAndIsostasyGpu(
                 (residentEquilibriumMeltPotential - upperMantleDepletedMeltMassHigh) -
                     upperMantleDepletedMeltMassLow
             );
-            const float replenishedEquilibriumMeltMass =
+            const float replenishedEquilibriumMeltPotential =
                 batchMeltFraction * (currentReplenishedFertileFraction * totalColumnSilicateMass);
+            const float replenishedEquilibriumMeltMass = max(
+                0.0,
+                (replenishedEquilibriumMeltPotential - upperMantleReplenishedDepletedMeltMassHigh) -
+                    upperMantleReplenishedDepletedMeltMassLow
+            );
             const float combinedEquilibriumMeltMass =
                 residentEquilibriumMeltMass + replenishedEquilibriumMeltMass;
             const float availableMeltMass = min(combinedEquilibriumMeltMass, availableMantleMass);
@@ -930,20 +994,38 @@ void advanceCrustalDifferentiationAndIsostasyGpu(
                         felsicFrac = newFelsicFrac;
                         mantleSourceMassDelta -= actualAddedMass;
                         mantleFelsicMassDelta -= recordedFelsicDelta;
-                        // Record exact melt depletion and transfer consumed fertile rock into the resident pool:
-                        //   D_resident'' = D_resident' + actualAddedMass
-                        //   phi_fertile'' = phi_fertile' * (1 - actualAddedMass / combinedEquilibriumMeltMass)
-                        // Identity: M_avail'' == M_avail' - actualAddedMass identically at fixed T_u.
-                        addDoubleSingleFastMathSafe(
-                            upperMantleDepletedMeltMassHigh,
-                            upperMantleDepletedMeltMassLow,
-                            actualAddedMass
-                        );
-                        if (combinedEquilibriumMeltMass > 0.0 && currentReplenishedFertileFraction > 0.0) {
-                            scaleDownNonNegativeDoubleSingleGpu(
-                                upperMantleReplenishedFertileFractionHigh,
-                                upperMantleReplenishedFertileFractionLow,
-                                actualAddedMass / combinedEquilibriumMeltMass
+                        // Record exact cumulative melt depletion per pool while preserving retained replenished
+                        // rock fraction phi_replenished so subsequent warming extracts the exact remaining
+                        // equilibrium melt potential (#95):
+                        //   D_resident'' = D_resident' + residentAddedMass
+                        //   D_replenished'' = D_replenished' + replenishedAddedMass
+                        //   phi_replenished'' = phi_replenished'
+                        float residentAddedMass = 0.0;
+                        float replenishedAddedMass = 0.0;
+                        if (residentEquilibriumMeltMass <= 0.0) {
+                            replenishedAddedMass = actualAddedMass;
+                        } else if (replenishedEquilibriumMeltMass <= 0.0) {
+                            residentAddedMass = actualAddedMass;
+                        } else if (combinedEquilibriumMeltMass > 0.0) {
+                            const float replenishedShare =
+                                replenishedEquilibriumMeltMass / combinedEquilibriumMeltMass;
+                            replenishedAddedMass = actualAddedMass * replenishedShare;
+                            residentAddedMass = actualAddedMass - replenishedAddedMass;
+                        } else {
+                            residentAddedMass = actualAddedMass;
+                        }
+                        if (residentAddedMass > 0.0) {
+                            addDoubleSingleFastMathSafe(
+                                upperMantleDepletedMeltMassHigh,
+                                upperMantleDepletedMeltMassLow,
+                                residentAddedMass
+                            );
+                        }
+                        if (replenishedAddedMass > 0.0) {
+                            addDoubleSingleFastMathSafe(
+                                upperMantleReplenishedDepletedMeltMassHigh,
+                                upperMantleReplenishedDepletedMeltMassLow,
+                                replenishedAddedMass
                             );
                         }
                     } else if (isRheologicallyLocked) {
@@ -1025,5 +1107,11 @@ void advanceCrustalDifferentiationAndIsostasyGpu(
         upperMantleDepletedMeltMassLow,
         upperMantleReplenishedFertileFractionHigh,
         upperMantleReplenishedFertileFractionLow
+    );
+    replenishedMeltDepletionState = float4(
+        upperMantleReplenishedDepletedMeltMassHigh,
+        upperMantleReplenishedDepletedMeltMassLow,
+        0.0,
+        0.0
     );
 }

@@ -1,4 +1,4 @@
-// Cohesive SCVT planet continuum update: advection, solar/radiative balance, 2-layer Rayleigh-Benard mantle convection, Slice 4.3 differentiation/isostasy, equilibration & rheology (511 lines).
+// Cohesive SCVT planet continuum update: advection, solar/radiative balance, 2-layer Rayleigh-Benard mantle convection, Slice 4.3 differentiation/isostasy, equilibration & rheology (515 lines).
 #include "simulation/InteriorThermalCommon.slang"
 #include "simulation/SolarInsolationCommon.slang"
 
@@ -35,7 +35,8 @@ struct PlanetMantleLayerState {
     float4 crustAndLithosphereState;      // x = chemicalCrustM, y = felsicFrac, z = crustAgeS, w = lithosphereM
     float4 densityViscosityAndTopography; // x = crustDensity, y = asthLog10Vis, z = dynTopoM, w = isostaticBedrockM
     float4 massConservationState;         // x = crustMassKgPerM2, y = mantleSourceMassDelta, z = cumDelaminated, w = mantleFelsicMassDelta
-    float4 meltDepletionAndReplenishmentState; // x = depletedMeltMass hi, y = low, z = replenishedFertileFraction hi, w = low
+    float4 meltDepletionAndReplenishmentState; // x = residentDepletedMeltMass high, y = low, z = replenishedFertileFraction high, w = low
+    float4 replenishedMeltDepletionState;      // x = replenishedDepletedMeltMass high, y = low, z = reserved, w = reserved
 };
 
 struct PlanetEdgeFlux {
@@ -433,6 +434,7 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
     float4 densityViscosityAndTopography = currentMantleLayer.densityViscosityAndTopography;
     float4 massConservationState = currentMantleLayer.massConservationState;
     float4 meltDepletionAndReplenishmentState = currentMantleLayer.meltDepletionAndReplenishmentState;
+    float4 replenishedMeltDepletionState = currentMantleLayer.replenishedMeltDepletionState;
     advanceCrustalDifferentiationAndIsostasyGpu(
         uniforms.interiorReservoirParameters,
         uniforms.interiorCrustParameters,
@@ -458,6 +460,7 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
         densityViscosityAndTopography,
         massConservationState,
         meltDepletionAndReplenishmentState,
+        replenishedMeltDepletionState,
         updatedBedrockElevation,
         updatedMaterialIndex
     );
@@ -507,5 +510,6 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
     outputMantleLayer.densityViscosityAndTopography = densityViscosityAndTopography;
     outputMantleLayer.massConservationState = massConservationState;
     outputMantleLayer.meltDepletionAndReplenishmentState = meltDepletionAndReplenishmentState;
+    outputMantleLayer.replenishedMeltDepletionState = replenishedMeltDepletionState;
     planetMantleLayerStatesOutput[cellIndex] = outputMantleLayer;
 }

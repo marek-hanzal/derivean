@@ -2329,6 +2329,7 @@ bool verifyInteriorThermalEngineAndCrustGrowth93(const render::device::GraphicsD
                 -(preDepletedCrustMassKilogramsPerSquareMeter * depletedFelsicFraction);
             targetWorld.initialPlanetState.upperMantleDepletedMeltMassKilogramsPerSquareMeter[reviewerCellIndex] = -1.0;
             targetWorld.initialPlanetState.upperMantleReplenishedFertileFraction[reviewerCellIndex] = 0.0;
+            targetWorld.initialPlanetState.upperMantleReplenishedDepletedMeltMassKilogramsPerSquareMeter[reviewerCellIndex] = 0.0;
             targetWorld.currentPlanetState = targetWorld.initialPlanetState;
         };
 
@@ -2453,6 +2454,9 @@ bool verifyInteriorThermalEngineAndCrustGrowth93(const render::device::GraphicsD
                 .upperMantleDepletedMeltMassKilogramsPerSquareMeter[reviewerCellIndex];
         const double stage2ReplenishedFertileFraction =
             deferredStage2World.currentPlanetState.upperMantleReplenishedFertileFraction[reviewerCellIndex];
+        const double stage2ReplenishedDepletedMeltMass =
+            deferredStage2World.currentPlanetState
+                .upperMantleReplenishedDepletedMeltMassKilogramsPerSquareMeter[reviewerCellIndex];
 
         engine::world::SimulationWorldState deferredStage3World = buildNearSolidusWorld(false);
         deferredStage3World.planetConfiguration.interiorConfiguration.primaryCrustExtractionFraction =
@@ -2493,6 +2497,9 @@ bool verifyInteriorThermalEngineAndCrustGrowth93(const render::device::GraphicsD
             preDepletedCrustMassKilogramsPerSquareMeter;
         const double partialIntermediateReplenishedFraction =
             partialDrainStep1World.currentPlanetState.upperMantleReplenishedFertileFraction[reviewerCellIndex];
+        const double partialIntermediateReplenishedDepletedMass =
+            partialDrainStep1World.currentPlanetState
+                .upperMantleReplenishedDepletedMeltMassKilogramsPerSquareMeter[reviewerCellIndex];
 
         engine::world::SimulationWorldState partialDrainFinishWorld = buildNearSolidusWorld(false);
         partialDrainFinishWorld.planetConfiguration.interiorConfiguration.primaryCrustExtractionFraction =
@@ -2507,6 +2514,9 @@ bool verifyInteriorThermalEngineAndCrustGrowth93(const render::device::GraphicsD
         const double partialFinalAddedMass = partialFinalCrustMass - preDepletedCrustMassKilogramsPerSquareMeter;
         const double partialFinalReplenishedFraction =
             partialDrainFinishWorld.currentPlanetState.upperMantleReplenishedFertileFraction[reviewerCellIndex];
+        const double partialFinalReplenishedDepletedMass =
+            partialDrainFinishWorld.currentPlanetState
+                .upperMantleReplenishedDepletedMeltMassKilogramsPerSquareMeter[reviewerCellIndex];
         const double partialFinalMassDrift =
             std::abs(partialFinalCrustMass +
                      partialDrainFinishWorld.currentPlanetState
@@ -2553,19 +2563,154 @@ bool verifyInteriorThermalEngineAndCrustGrowth93(const render::device::GraphicsD
             (stage2EndTemperatureKelvin < stage1EndTemperatureKelvin) &&
             (deferredAddedMass > 2.0e-4) &&
             (std::abs(deferredAddedMass - immediateAddedMass) <= 1.0e-5) &&
-            (stage2ReplenishedFertileFraction < 1.0e-7) &&
-            (std::abs(stage2DepletedMeltMass - (stage1DepletedMeltMass + deferredAddedMass)) < 1.0e-4) &&
+            (std::abs(stage2ReplenishedFertileFraction - stage1ReplenishedFertileFraction) < 1.0e-12) &&
+            (std::abs(stage2DepletedMeltMass - stage1DepletedMeltMass) < 1.0e-7) &&
+            (std::abs(stage2ReplenishedDepletedMeltMass - deferredAddedMass) <= 1.0e-5) &&
+            (std::abs(stage2ReplenishedDepletedMeltMass - expectedReplenishedMeltMass) <= 2.0e-6) &&
             (stage3LidMeters > stage2LidMeters + 1.0e-3) &&
             (stage3AddedMass == 0.0) &&
             (partialIntermediateAddedMass > 0.25 * immediateAddedMass &&
              partialIntermediateAddedMass < 0.90 * immediateAddedMass) &&
-            (partialIntermediateReplenishedFraction > 0.10 * stage1ReplenishedFertileFraction) &&
+            (std::abs(partialIntermediateReplenishedFraction - stage1ReplenishedFertileFraction) < 1.0e-12) &&
+            (std::abs(partialIntermediateReplenishedDepletedMass - partialIntermediateAddedMass) <= 1.0e-5) &&
             (std::abs(partialFinalAddedMass - immediateAddedMass) <= 2.0e-5) &&
-            (partialFinalReplenishedFraction < 1.0e-7) &&
+            (std::abs(partialFinalReplenishedFraction - stage1ReplenishedFertileFraction) < 1.0e-12) &&
+            (std::abs(partialFinalReplenishedDepletedMass - partialFinalAddedMass) <= 1.0e-5) &&
+            (std::abs(partialFinalReplenishedDepletedMass - expectedReplenishedMeltMass) <= 2.0e-6) &&
             (stage3MassDrift < 1.0e-6) &&
             (stage3FelsicDrift < 1.0e-6) &&
             (partialFinalMassDrift < 1.0e-6) &&
             (deferredColumnEnergyDrift < 1.0e-9);
+
+        // 12f. Post-extraction warming path-independence (exact reviewer P2 scenario):
+        //      Compare Run A (extract during upwelling -> controlled warm to 1761.529750 K -> 6h no-convection extract)
+        //      vs Run B (deferred extraction -> controlled warm to 1761.529750 K -> 6h no-convection extract).
+        //      Both must end at identical temperature (~1761.529749852 K) and produce identical total extracted crust
+        //      mass (~0.000473022 kg/m^2), with zero double-extraction on a subsequent 6h closure step.
+        constexpr double controlledWarmingTemperatureKelvin = 1761.529750;
+        const double immediateLidMeters =
+            immediateUpwellingWorld.currentPlanetState.crustThicknessMeters[reviewerCellIndex];
+
+        engine::world::SimulationWorldState warmedEarlyExtractWorld = buildNearSolidusWorld(false);
+        warmedEarlyExtractWorld.planetConfiguration.interiorConfiguration.primaryCrustExtractionFraction =
+            defaultPrimaryExtractionFraction;
+        warmedEarlyExtractWorld.initialPlanetState = immediateUpwellingWorld.currentPlanetState;
+        warmedEarlyExtractWorld.initialPlanetState.mantleTemperatureDeltaKelvin[reviewerCellIndex] =
+            controlledWarmingTemperatureKelvin -
+            warmedEarlyExtractWorld.planetConfiguration.interiorConfiguration.initialMantlePotentialTemperatureKelvin;
+        warmedEarlyExtractWorld.currentPlanetState = warmedEarlyExtractWorld.initialPlanetState;
+        const double warmedEarlyInitialColumnEnergy = computeReviewerColumnEnergyJoulesPerSquareMeter(
+            warmedEarlyExtractWorld, warmedEarlyExtractWorld.initialPlanetState
+        );
+        if (!runNearSolidusSchedule({sixHoursSeconds}, warmedEarlyExtractWorld)) {
+            return false;
+        }
+        const double warmedEarlyEndTemperatureKelvin =
+            warmedEarlyExtractWorld.planetConfiguration.interiorConfiguration.initialMantlePotentialTemperatureKelvin +
+            warmedEarlyExtractWorld.currentPlanetState.mantleTemperatureDeltaKelvin[reviewerCellIndex];
+        const double warmedEarlyLidMeters =
+            warmedEarlyExtractWorld.currentPlanetState.crustThicknessMeters[reviewerCellIndex];
+        const double warmedEarlyCrustMass =
+            warmedEarlyExtractWorld.currentPlanetState.chemicalCrustMassKilogramsPerSquareMeter[reviewerCellIndex];
+        const double warmedEarlyTotalAddedMass =
+            warmedEarlyCrustMass - preDepletedCrustMassKilogramsPerSquareMeter;
+        const double warmedEarlySecondStepAddedMass = warmedEarlyCrustMass - immediateCrustMass;
+        const double warmedEarlyReplenishedFraction =
+            warmedEarlyExtractWorld.currentPlanetState.upperMantleReplenishedFertileFraction[reviewerCellIndex];
+        const double warmedEarlyReplenishedDepletedMass =
+            warmedEarlyExtractWorld.currentPlanetState
+                .upperMantleReplenishedDepletedMeltMassKilogramsPerSquareMeter[reviewerCellIndex];
+        const double warmedEarlyMassDrift =
+            std::abs(warmedEarlyCrustMass +
+                     warmedEarlyExtractWorld.currentPlanetState
+                         .mantleSourceMassDeltaKilogramsPerSquareMeter[reviewerCellIndex]) /
+            std::max(warmedEarlyCrustMass, 1.0);
+        const double warmedEarlyFelsicMass =
+            warmedEarlyCrustMass * warmedEarlyExtractWorld.currentPlanetState.crustFelsicFraction[reviewerCellIndex];
+        const double warmedEarlyFelsicDrift =
+            std::abs(warmedEarlyFelsicMass +
+                     warmedEarlyExtractWorld.currentPlanetState
+                         .mantleFelsicMassDeltaKilogramsPerSquareMeter[reviewerCellIndex]) /
+            std::max(warmedEarlyFelsicMass, 1.0);
+        const double warmedEarlyFinalColumnEnergy = computeReviewerColumnEnergyJoulesPerSquareMeter(
+            warmedEarlyExtractWorld, warmedEarlyExtractWorld.currentPlanetState
+        );
+        const double warmedEarlyEnergyDrift =
+            std::abs(warmedEarlyFinalColumnEnergy - warmedEarlyInitialColumnEnergy) /
+            std::max(std::abs(warmedEarlyInitialColumnEnergy), 1.0);
+
+        engine::world::SimulationWorldState warmedEarlyClosureWorld = buildNearSolidusWorld(false);
+        warmedEarlyClosureWorld.planetConfiguration.interiorConfiguration.primaryCrustExtractionFraction =
+            defaultPrimaryExtractionFraction;
+        warmedEarlyClosureWorld.initialPlanetState = warmedEarlyExtractWorld.currentPlanetState;
+        warmedEarlyClosureWorld.currentPlanetState = warmedEarlyClosureWorld.initialPlanetState;
+        if (!runNearSolidusSchedule({sixHoursSeconds}, warmedEarlyClosureWorld)) {
+            return false;
+        }
+        const double warmedEarlyClosureLidMeters =
+            warmedEarlyClosureWorld.currentPlanetState.crustThicknessMeters[reviewerCellIndex];
+        const double warmedEarlyClosureAddedMass =
+            warmedEarlyClosureWorld.currentPlanetState.chemicalCrustMassKilogramsPerSquareMeter[reviewerCellIndex] -
+            warmedEarlyCrustMass;
+
+        engine::world::SimulationWorldState warmedDeferredWorld = buildNearSolidusWorld(false);
+        warmedDeferredWorld.planetConfiguration.interiorConfiguration.primaryCrustExtractionFraction =
+            defaultPrimaryExtractionFraction;
+        warmedDeferredWorld.initialPlanetState = deferredStage1World.currentPlanetState;
+        warmedDeferredWorld.initialPlanetState.mantleTemperatureDeltaKelvin[reviewerCellIndex] =
+            controlledWarmingTemperatureKelvin -
+            warmedDeferredWorld.planetConfiguration.interiorConfiguration.initialMantlePotentialTemperatureKelvin;
+        warmedDeferredWorld.currentPlanetState = warmedDeferredWorld.initialPlanetState;
+        if (!runNearSolidusSchedule({sixHoursSeconds}, warmedDeferredWorld)) {
+            return false;
+        }
+        const double warmedDeferredEndTemperatureKelvin =
+            warmedDeferredWorld.planetConfiguration.interiorConfiguration.initialMantlePotentialTemperatureKelvin +
+            warmedDeferredWorld.currentPlanetState.mantleTemperatureDeltaKelvin[reviewerCellIndex];
+        const double warmedDeferredLidMeters =
+            warmedDeferredWorld.currentPlanetState.crustThicknessMeters[reviewerCellIndex];
+        const double warmedDeferredCrustMass =
+            warmedDeferredWorld.currentPlanetState.chemicalCrustMassKilogramsPerSquareMeter[reviewerCellIndex];
+        const double warmedDeferredTotalAddedMass =
+            warmedDeferredCrustMass - preDepletedCrustMassKilogramsPerSquareMeter;
+        const double warmedDeferredReplenishedDepletedMass =
+            warmedDeferredWorld.currentPlanetState
+                .upperMantleReplenishedDepletedMeltMassKilogramsPerSquareMeter[reviewerCellIndex];
+        const double expectedWarmedReplenishedMeltMass =
+            evaluateIndependentNearSolidusKatzFraction(warmedEarlyEndTemperatureKelvin) *
+            independentUpwelledFraction * initialSourceMass;
+        const double warmedDeferredMassDrift =
+            std::abs(warmedDeferredCrustMass +
+                     warmedDeferredWorld.currentPlanetState
+                         .mantleSourceMassDeltaKilogramsPerSquareMeter[reviewerCellIndex]) /
+            std::max(warmedDeferredCrustMass, 1.0);
+        const double warmedDeferredFelsicMass =
+            warmedDeferredCrustMass * warmedDeferredWorld.currentPlanetState.crustFelsicFraction[reviewerCellIndex];
+        const double warmedDeferredFelsicDrift =
+            std::abs(warmedDeferredFelsicMass +
+                     warmedDeferredWorld.currentPlanetState
+                         .mantleFelsicMassDeltaKilogramsPerSquareMeter[reviewerCellIndex]) /
+            std::max(warmedDeferredFelsicMass, 1.0);
+
+        const bool postExtractionWarmingPathIndependentPassed =
+            (std::abs(warmedEarlyEndTemperatureKelvin - warmedDeferredEndTemperatureKelvin) < 1.0e-7) &&
+            (warmedEarlyLidMeters > immediateLidMeters + 1.0e-3) &&
+            (warmedDeferredLidMeters > stage1LidMeters + 1.0e-3) &&
+            (warmedEarlySecondStepAddedMass > 1.5e-4) &&
+            (warmedEarlyTotalAddedMass > 4.0e-4) &&
+            (std::abs(warmedEarlyTotalAddedMass - warmedDeferredTotalAddedMass) <= 1.0e-6) &&
+            (std::abs(warmedEarlyTotalAddedMass - expectedWarmedReplenishedMeltMass) <= 1.0e-5) &&
+            (std::abs(warmedEarlyReplenishedFraction - stage1ReplenishedFertileFraction) < 1.0e-12) &&
+            (std::abs(warmedEarlyReplenishedDepletedMass - warmedDeferredReplenishedDepletedMass) < 1.0e-7) &&
+            (std::abs(warmedEarlyReplenishedDepletedMass - expectedWarmedReplenishedMeltMass) <= 2.0e-6) &&
+            (std::abs(warmedEarlyReplenishedDepletedMass - warmedEarlyTotalAddedMass) <= 1.0e-5) &&
+            (warmedEarlyClosureLidMeters > warmedEarlyLidMeters + 1.0e-3) &&
+            (warmedEarlyClosureAddedMass == 0.0) &&
+            (warmedEarlyMassDrift < 1.0e-6) &&
+            (warmedEarlyFelsicDrift < 1.0e-6) &&
+            (warmedDeferredMassDrift < 1.0e-6) &&
+            (warmedDeferredFelsicDrift < 1.0e-6) &&
+            (warmedEarlyEnergyDrift < 1.0e-9);
 
         const bool nearSolidusLimitPassed =
             sweepPassed &&
@@ -2573,6 +2718,7 @@ bool verifyInteriorThermalEngineAndCrustGrowth93(const render::device::GraphicsD
             newMeltingReplenishmentPassed &&
             convectiveReplenishmentPassed &&
             deferredExtractionClosurePassed &&
+            postExtractionWarmingPathIndependentPassed &&
             (maximumShawCompositionError < 1.0e-4) &&
             (maximumMassConservationDrift < 1.0e-6) &&
             (maximumFelsicConservationDrift < 1.0e-6);
@@ -2582,7 +2728,8 @@ bool verifyInteriorThermalEngineAndCrustGrowth93(const render::device::GraphicsD
             "1761.52505K=%.4f(max=%.4f) | 1761.52525K[1x6h=%.4f 6x1h=%.4f 2x6h=%.4f max=%.4f] | "
             "1761.5255K=%.4f(max=%.4f) | 1761.55K=%.4f(max=%.1f) | 1762K=%.4f | 1770K=%.4f | "
             "warmed=%.4f(max=%.4f) | rbIso=+%.6f(exp=+%.6f T=%.7fK) vs thermalCtrl=+%.6f(T=%.7fK) | "
-            "deferred[s1=+%.6f phi=%.3e -> s2=+%.6f phi=%.2e -> s3=+%.6f | partial=+%.6f->+%.6f | E=%.2e M=%.2e/%.2e] | "
+            "deferred[s1=+%.6f phi=%.3e -> s2=+%.6f phi=%.3e Drep=%.6f -> s3=+%.6f | partial=+%.6f->+%.6f | E=%.2e M=%.2e/%.2e] | "
+            "warmPath[early=+%.9f(+%.9f)->+%.6f Drep=%.9f(T=%.9fK) vs deferred=+%.9f Drep=%.9f(T=%.9fK) exp=+%.9f E=%.2e M=%.2e/%.2e] | "
             "shawErr=%.2e massDrift=%.2e/%.2e\n",
             measuredExtractedMass[0], expectedStartMaxMeltMass[0],
             measuredExtractedMass[1], expectedStartMaxMeltMass[1],
@@ -2594,20 +2741,25 @@ bool verifyInteriorThermalEngineAndCrustGrowth93(const render::device::GraphicsD
             immediateAddedMass, expectedReplenishedMeltMass, immediateEndTemperatureKelvin,
             controlAddedMass, controlEndTemperatureKelvin,
             stage1AddedMass, stage1ReplenishedFertileFraction,
-            deferredAddedMass, stage2ReplenishedFertileFraction, stage3AddedMass,
+            deferredAddedMass, stage2ReplenishedFertileFraction, stage2ReplenishedDepletedMeltMass, stage3AddedMass,
             partialIntermediateAddedMass, partialFinalAddedMass,
             deferredColumnEnergyDrift, stage3MassDrift, stage3FelsicDrift,
+            warmedEarlyTotalAddedMass, warmedEarlySecondStepAddedMass, warmedEarlyClosureAddedMass,
+            warmedEarlyReplenishedDepletedMass, warmedEarlyEndTemperatureKelvin,
+            warmedDeferredTotalAddedMass, warmedDeferredReplenishedDepletedMass, warmedDeferredEndTemperatureKelvin,
+            expectedWarmedReplenishedMeltMass, warmedEarlyEnergyDrift, warmedEarlyMassDrift, warmedEarlyFelsicDrift,
             maximumShawCompositionError, maximumMassConservationDrift, maximumFelsicConservationDrift
         );
         if (!nearSolidusLimitPassed) {
             std::fprintf(
                 stderr,
-                "[test-gpu] FAILED (#95 review P2 near-solidus melt limit: sweep=%s multi=%s warm=%s rbIso=%s deferred=%s shaw=%.2e drift=%.2e/%.2e)\n",
+                "[test-gpu] FAILED (#95 review P2 near-solidus melt limit: sweep=%s multi=%s warm=%s rbIso=%s deferred=%s warmPath=%s shaw=%.2e drift=%.2e/%.2e)\n",
                 sweepPassed ? "PASS" : "FAIL",
                 stagnantMultiStepBounded ? "PASS" : "FAIL",
                 newMeltingReplenishmentPassed ? "PASS" : "FAIL",
                 convectiveReplenishmentPassed ? "PASS" : "FAIL",
                 deferredExtractionClosurePassed ? "PASS" : "FAIL",
+                postExtractionWarmingPathIndependentPassed ? "PASS" : "FAIL",
                 maximumShawCompositionError,
                 maximumMassConservationDrift,
                 maximumFelsicConservationDrift

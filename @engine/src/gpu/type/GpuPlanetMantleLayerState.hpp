@@ -2,9 +2,9 @@
 
 namespace derivean::engine::gpu {
 
-// 80-byte (5 x float4) per-cell GPU storage for Slice 4.2b 2-layer Rayleigh-Benard mantle convection
+// 96-byte (6 x float4) per-cell GPU storage for Slice 4.2b 2-layer Rayleigh-Benard mantle convection
 // and Slice 4.3 3-layer Crust / Lithosphere / Asthenosphere separation, conserved-mass differentiation,
-// persistent upper-mantle melt depletion & fertile replenishment, and isostasy (#95, #106).
+// persistent two-pool upper-mantle melt depletion & fertile replenishment, and isostasy (#95, #106).
 struct GpuPlanetMantleLayerState {
     // float4 #0: 48-bit double-single deep lower-mantle delta T_l and Stokes lateral-inhibition field delta T_broad.
     float lowerMantleDeltaHigh = 0.0f;
@@ -32,13 +32,20 @@ struct GpuPlanetMantleLayerState {
     float mantleFelsicMassDeltaKilogramsPerSquareMeter = 0.0f;
 
     // float4 #4: Slice 4.3 48-bit double-single upper-mantle resident melt depletion [kg/m^2] and
-    // unextracted Rayleigh-Benard replenished fertile lower-mantle fraction [0..1] (#95).
+    // retained Rayleigh-Benard replenished lower-mantle rock fraction [0..1] (#95).
     float upperMantleDepletedMeltMassHigh = 0.0f;
     float upperMantleDepletedMeltMassLow = 0.0f;
     float upperMantleReplenishedFertileFractionHigh = 0.0f;
     float upperMantleReplenishedFertileFractionLow = 0.0f;
+
+    // float4 #5: Slice 4.3 48-bit double-single cumulative melt depletion of the Rayleigh-Benard
+    // replenished lower-mantle component [kg/m^2] (#95).
+    float upperMantleReplenishedDepletedMeltMassHigh = 0.0f;
+    float upperMantleReplenishedDepletedMeltMassLow = 0.0f;
+    float replenishedMeltDepletionPaddingZero = 0.0f;
+    float replenishedMeltDepletionPaddingOne = 0.0f;
 };
 
-static_assert(sizeof(GpuPlanetMantleLayerState) == 80U, "GpuPlanetMantleLayerState must be 5 x float4 (80 bytes)");
+static_assert(sizeof(GpuPlanetMantleLayerState) == 96U, "GpuPlanetMantleLayerState must be 6 x float4 (96 bytes)");
 
 } // namespace derivean::engine::gpu

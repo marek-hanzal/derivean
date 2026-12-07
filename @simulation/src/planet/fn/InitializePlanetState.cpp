@@ -1,4 +1,4 @@
-// Cohesive deterministic SCVT planet initializer: seeded waves, surface temperatures, emergent 2-layer post-Theia mantle fluctuations & CG Helmholtz equilibrium, initial crust & Slice 4.3 3-layer baseline (492 lines).
+// Cohesive deterministic SCVT planet initializer: seeded waves, surface temperatures, emergent 2-layer post-Theia mantle fluctuations & CG Helmholtz equilibrium, initial crust & Slice 4.3 3-layer baseline (495 lines).
 #include "planet/fn/InitializePlanetState.hpp"
 
 #include "interior/fn/InteriorProperties.hpp"
@@ -226,6 +226,7 @@ PlanetState initializePlanetState(
     state.mantleFelsicMassDeltaKilogramsPerSquareMeter.resize(totalCellCount, 0.0);
     state.upperMantleDepletedMeltMassKilogramsPerSquareMeter.resize(totalCellCount, -1.0);
     state.upperMantleReplenishedFertileFraction.resize(totalCellCount, 0.0);
+    state.upperMantleReplenishedDepletedMeltMassKilogramsPerSquareMeter.resize(totalCellCount, 0.0);
     state.crustFelsicFraction.resize(totalCellCount, 0.0);
     state.crustAgeSeconds.resize(totalCellCount, 0.0);
     state.lithosphereThicknessMeters.resize(totalCellCount, 0.0);
