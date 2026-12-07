@@ -55,7 +55,7 @@ struct ReductionChunk {
     double maximumFelsicFraction = 0.0;
     double totalCrustAgeArea = 0.0;
     double maximumCrustAgeSeconds = 0.0;
-    double maximumBasalGeothermalFlux = 0.0;
+    double maximumBasalGeothermalFlux = std::numeric_limits<double>::lowest();
     double totalCrustMantleMassResidualKg = 0.0;
 };
 

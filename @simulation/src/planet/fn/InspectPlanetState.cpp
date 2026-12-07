@@ -69,7 +69,7 @@ PlanetDiagnostics computePlanetDiagnostics(
     double maximumFelsicFraction = 0.0;
     double totalCrustAgeArea = 0.0;
     double maximumCrustAgeSeconds = 0.0;
-    double maximumBasalGeothermalFlux = 0.0;
+    double maximumBasalGeothermalFlux = grid.totalCellCount == 0U ? 0.0 : std::numeric_limits<double>::lowest();
     double totalCrustMantleMassResidualKilograms = 0.0;
 
     const auto& interiorConfig = configuration.interiorConfiguration;

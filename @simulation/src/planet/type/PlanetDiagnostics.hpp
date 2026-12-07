@@ -78,6 +78,7 @@ struct PlanetDiagnostics {
     double maximumCrustFelsicFraction = 0.0;
     double meanCrustAgeSeconds = 0.0;
     double maximumCrustAgeSeconds = 0.0;
+    // Signed maximum over active cells. Negative means heat flows into the mantle in every cell.
     double maximumBasalGeothermalFluxWattsPerSquareMeter = 0.0;
     double relativeCrustMantleMassDrift = 0.0;
 

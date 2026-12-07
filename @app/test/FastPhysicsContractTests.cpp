@@ -1,4 +1,5 @@
-// Cohesive sub-2-second GPU physics & mathematics contract loop verifying live conservation, AMR coupling, +100y radiative/solar/interior/isostasy evolution, #95 cap/remelt felsic balance, sky fallback, #110 player collision, and #138 East-positive longitude parity (268 lines).
+// Cohesive sub-2-second GPU physics & mathematics contract loop verifying live conservation, AMR coupling, +100y radiative/solar/interior/isostasy evolution, #95 cap/remelt felsic balance, sky fallback, #110 player collision, and #138 East-positive longitude parity (277 lines).
+#include "GeothermalFluxDiagnosticTests.hpp"
 #include "GpuContractTestHelpers.hpp"
 #include "GpuContractTests.hpp"
 #include "LongitudeSignContractTests.hpp"
@@ -47,12 +48,20 @@ bool verifyFastPhysicsAndMathContracts(const render::device::GraphicsDevice& gra
         }
         const double dt = engine::world::consumeFrameSimulationDeltaSeconds(world, 0.016);
         SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
-        engine.dispatchFrameSimulation(cmd, world, dt, probeRay.origin, probeRay.directionUnit, step == 7);
-        if (step == 7) {
+        const bool verifyFirstGeothermalReadback = step == 0;
+        const bool requestPlanetDiagnostics = verifyFirstGeothermalReadback || step == 7;
+        engine.dispatchFrameSimulation(cmd, world, dt, probeRay.origin, probeRay.directionUnit, requestPlanetDiagnostics);
+        if (requestPlanetDiagnostics) {
             SDL_GPUFence* fence = SDL_SubmitGPUCommandBufferAndAcquireFence(cmd);
             engine.trackSubmittedFence(fence, true);
         } else {
             SDL_SubmitGPUCommandBuffer(cmd);
+        }
+        if (verifyFirstGeothermalReadback) {
+            engine.pollCompletedReadbacks(world, true);
+            if (!verifyGeothermalFluxMaximum(world)) {
+                return false;
+            }
         }
     }
     engine.pollCompletedReadbacks(world, true);
