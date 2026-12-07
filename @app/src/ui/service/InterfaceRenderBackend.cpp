@@ -1,4 +1,4 @@
-// Cohesive SDL_GPU RmlUi 6.3 RenderInterface implementation (260 lines).
+// Owns the RmlUi pipeline, GPU handles and draw recording for one SDL_GPU HUD context (369 lines).
 #include "ui/service/InterfaceRenderBackend.hpp"
 
 #include <algorithm>
@@ -116,17 +116,13 @@ void InterfaceRenderBackend::shutdown() noexcept {
     }
     geometries_.clear();
     for (const auto& [handle, texture] : textures_) {
-        if (texture != nullptr) SDL_ReleaseGPUTexture(gpuDevice_, texture);
+        SDL_ReleaseGPUTexture(gpuDevice_, texture.texture);
     }
     textures_.clear();
-    for (SDL_GPUBuffer* buffer : deferredReleaseBuffers_) {
-        SDL_ReleaseGPUBuffer(gpuDevice_, buffer);
-    }
-    deferredReleaseBuffers_.clear();
-    for (SDL_GPUTexture* texture : deferredReleaseTextures_) {
-        SDL_ReleaseGPUTexture(gpuDevice_, texture);
-    }
-    deferredReleaseTextures_.clear();
+    clearPendingUploads();
+    recordedDrawCommands_.clear();
+    releaseDeferredResources();
+    uploadBatchRecorded_ = false;
     if (stagingTransferBuffer_ != nullptr) {
         SDL_ReleaseGPUTransferBuffer(gpuDevice_, stagingTransferBuffer_);
         stagingTransferBuffer_ = nullptr;
@@ -164,8 +160,13 @@ Rml::CompiledGeometryHandle InterfaceRenderBackend::CompileGeometry(
     if (gpuDevice_ == nullptr || vertices.empty() || indices.empty()) {
         return 0;
     }
-    const std::uint32_t vertexByteCount = static_cast<std::uint32_t>(vertices.size() * sizeof(Rml::Vertex));
-    const std::uint32_t indexByteCount = static_cast<std::uint32_t>(indices.size() * sizeof(int));
+    const std::size_t vertexSize = vertices.size() * sizeof(Rml::Vertex);
+    const std::size_t indexSize = indices.size() * sizeof(int);
+    if (!canQueueUpload(vertexSize + indexSize)) {
+        return 0;
+    }
+    const auto vertexByteCount = static_cast<std::uint32_t>(vertexSize);
+    const auto indexByteCount = static_cast<std::uint32_t>(indexSize);
 
     SDL_GPUBufferCreateInfo vertexInfo{SDL_GPU_BUFFERUSAGE_VERTEX, vertexByteCount, 0};
     SDL_GPUBufferCreateInfo indexInfo{SDL_GPU_BUFFERUSAGE_INDEX, indexByteCount, 0};
@@ -177,17 +178,17 @@ Rml::CompiledGeometryHandle InterfaceRenderBackend::CompileGeometry(
         return 0;
     }
 
+    const Rml::CompiledGeometryHandle assignedHandle = nextGeometryHandle_++;
     const std::uint32_t vertexOffset = static_cast<std::uint32_t>(pendingBufferBytes_.size());
     pendingBufferBytes_.resize(vertexOffset + vertexByteCount);
     std::memcpy(pendingBufferBytes_.data() + vertexOffset, vertices.data(), vertexByteCount);
-    pendingBufferUploads_.push_back(PendingBufferUpload{vertexBuffer, vertexOffset, vertexByteCount});
+    pendingBufferUploads_.push_back(PendingBufferUpload{vertexBuffer, assignedHandle, vertexOffset, vertexByteCount});
 
     const std::uint32_t indexOffset = static_cast<std::uint32_t>(pendingBufferBytes_.size());
     pendingBufferBytes_.resize(indexOffset + indexByteCount);
     std::memcpy(pendingBufferBytes_.data() + indexOffset, indices.data(), indexByteCount);
-    pendingBufferUploads_.push_back(PendingBufferUpload{indexBuffer, indexOffset, indexByteCount});
+    pendingBufferUploads_.push_back(PendingBufferUpload{indexBuffer, assignedHandle, indexOffset, indexByteCount});
 
-    const Rml::CompiledGeometryHandle assignedHandle = nextGeometryHandle_++;
     geometries_[assignedHandle] = CompiledGpuGeometry{
         vertexBuffer,
         indexBuffer,
@@ -206,13 +207,14 @@ void InterfaceRenderBackend::RenderGeometry(
         return;
     }
     SDL_GPUTexture* boundTexture = fallbackWhiteTexture_;
-    float hasTextureFlag = 0.0f;
+    bool requiresPendingUploads = !geometryIterator->second.isUploaded;
     if (textureHandle != 0) {
         const auto textureIterator = textures_.find(textureHandle);
-        if (textureIterator != textures_.end() && textureIterator->second != nullptr) {
-            boundTexture = textureIterator->second;
-            hasTextureFlag = 1.0f;
+        if (textureIterator == textures_.end()) {
+            return;
         }
+        boundTexture = textureIterator->second.texture;
+        requiresPendingUploads |= !textureIterator->second.isUploaded;
     }
 
     SDL_Rect scissor = scissorEnabled_
@@ -223,10 +225,11 @@ void InterfaceRenderBackend::RenderGeometry(
         geometryIterator->second.indexBuffer,
         geometryIterator->second.indexCount,
         boundTexture,
-        hasTextureFlag,
+        textureHandle != 0 ? 1.0f : 0.0f,
         translationPixels.x,
         translationPixels.y,
         scissor,
+        requiresPendingUploads,
     });
 }
 
@@ -257,10 +260,11 @@ Rml::TextureHandle InterfaceRenderBackend::GenerateTexture(
     }
     const std::uint32_t widthPixels = static_cast<std::uint32_t>(sourceDimensions.x);
     const std::uint32_t heightPixels = static_cast<std::uint32_t>(sourceDimensions.y);
-    const std::uint32_t byteCount = widthPixels * heightPixels * 4U;
-    if (sourceBytes.size() < byteCount) {
+    const std::size_t sourceSize = static_cast<std::size_t>(widthPixels) * heightPixels * 4U;
+    if (sourceBytes.size() < sourceSize || !canQueueUpload(sourceSize)) {
         return 0;
     }
+    const auto byteCount = static_cast<std::uint32_t>(sourceSize);
 
     SDL_GPUTextureCreateInfo textureInfo{};
     textureInfo.type = SDL_GPU_TEXTURETYPE_2D;
@@ -272,18 +276,19 @@ Rml::TextureHandle InterfaceRenderBackend::GenerateTexture(
     textureInfo.num_levels = 1;
     textureInfo.sample_count = SDL_GPU_SAMPLECOUNT_1;
 
-    SDL_GPUTexture* textureHandle = SDL_CreateGPUTexture(gpuDevice_, &textureInfo);
-    if (textureHandle == nullptr) {
+    SDL_GPUTexture* texture = SDL_CreateGPUTexture(gpuDevice_, &textureInfo);
+    if (texture == nullptr) {
         return 0;
     }
 
     const std::uint32_t textureOffset = static_cast<std::uint32_t>(pendingTextureBytes_.size());
     pendingTextureBytes_.resize(textureOffset + byteCount);
     std::memcpy(pendingTextureBytes_.data() + textureOffset, sourceBytes.data(), byteCount);
-    pendingTextureUploads_.push_back(PendingTextureUpload{textureHandle, textureOffset, widthPixels, heightPixels});
-
     const Rml::TextureHandle assignedHandle = nextTextureHandle_++;
-    textures_[assignedHandle] = textureHandle;
+    pendingTextureUploads_.push_back(
+        PendingTextureUpload{texture, assignedHandle, textureOffset, byteCount, widthPixels, heightPixels}
+    );
+    textures_[assignedHandle] = CompiledGpuTexture{texture};
     return assignedHandle;
 }
 
@@ -292,9 +297,7 @@ void InterfaceRenderBackend::ReleaseTexture(Rml::TextureHandle textureHandle) {
     if (textureIterator == textures_.end()) {
         return;
     }
-    if (textureIterator->second != nullptr) {
-        deferredReleaseTextures_.push_back(textureIterator->second);
-    }
+    deferredReleaseTextures_.push_back(textureIterator->second.texture);
     textures_.erase(textureIterator);
 }
 
@@ -315,60 +318,7 @@ void InterfaceRenderBackend::uploadAndDrawFrame(SDL_GPUCommandBuffer* commandBuf
         return;
     }
 
-    const std::uint32_t bufferBytes = static_cast<std::uint32_t>(pendingBufferBytes_.size());
-    const std::uint32_t textureBytes = static_cast<std::uint32_t>(pendingTextureBytes_.size());
-    const std::uint32_t totalUploadBytes = bufferBytes + textureBytes;
-
-    if (totalUploadBytes > 0U) {
-        if (totalUploadBytes > stagingCapacityBytes_) {
-            if (stagingTransferBuffer_ != nullptr) {
-                SDL_ReleaseGPUTransferBuffer(gpuDevice_, stagingTransferBuffer_);
-            }
-            const std::uint32_t allocatedBytes = std::max(totalUploadBytes * 2U, 256U * 1024U);
-            SDL_GPUTransferBufferCreateInfo transferInfo{SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD, allocatedBytes, 0};
-            stagingTransferBuffer_ = SDL_CreateGPUTransferBuffer(gpuDevice_, &transferInfo);
-            stagingCapacityBytes_ = (stagingTransferBuffer_ != nullptr) ? allocatedBytes : 0U;
-        }
-
-        if (stagingTransferBuffer_ != nullptr) {
-            void* mappedPointer = SDL_MapGPUTransferBuffer(gpuDevice_, stagingTransferBuffer_, true);
-            if (mappedPointer != nullptr) {
-                auto* bytePointer = static_cast<std::uint8_t*>(mappedPointer);
-                if (bufferBytes > 0U) {
-                    std::memcpy(bytePointer, pendingBufferBytes_.data(), bufferBytes);
-                }
-                if (textureBytes > 0U) {
-                    std::memcpy(bytePointer + bufferBytes, pendingTextureBytes_.data(), textureBytes);
-                }
-                SDL_UnmapGPUTransferBuffer(gpuDevice_, stagingTransferBuffer_);
-
-                SDL_GPUCopyPass* copyPass = SDL_BeginGPUCopyPass(commandBuffer);
-                for (const PendingBufferUpload& upload : pendingBufferUploads_) {
-                    SDL_GPUTransferBufferLocation source{stagingTransferBuffer_, upload.sourceByteOffset};
-                    SDL_GPUBufferRegion destination{upload.destinationBuffer, 0U, upload.byteCount};
-                    SDL_UploadToGPUBuffer(copyPass, &source, &destination, false);
-                }
-                for (const PendingTextureUpload& upload : pendingTextureUploads_) {
-                    SDL_GPUTextureTransferInfo source{};
-                    source.transfer_buffer = stagingTransferBuffer_;
-                    source.offset = bufferBytes + upload.sourceByteOffset;
-                    source.pixels_per_row = upload.widthPixels;
-                    source.rows_per_layer = upload.heightPixels;
-                    SDL_GPUTextureRegion destination{};
-                    destination.texture = upload.destinationTexture;
-                    destination.w = upload.widthPixels;
-                    destination.h = upload.heightPixels;
-                    destination.d = 1;
-                    SDL_UploadToGPUTexture(copyPass, &source, &destination, false);
-                }
-                SDL_EndGPUCopyPass(copyPass);
-            }
-        }
-        pendingBufferBytes_.clear();
-        pendingBufferUploads_.clear();
-        pendingTextureBytes_.clear();
-        pendingTextureUploads_.clear();
-    }
+    uploadBatchRecorded_ = recordPendingUploads(commandBuffer);
 
     if (!recordedDrawCommands_.empty() && interfacePipeline_ != nullptr) {
         SDL_GPUColorTargetInfo colorTarget{};
@@ -377,10 +327,14 @@ void InterfaceRenderBackend::uploadAndDrawFrame(SDL_GPUCommandBuffer* commandBuf
         colorTarget.store_op = SDL_GPU_STOREOP_STORE;
 
         SDL_GPURenderPass* renderPass = SDL_BeginGPURenderPass(commandBuffer, &colorTarget, 1U, nullptr);
+        if (renderPass == nullptr) {
+            return;
+        }
         SDL_BindGPUGraphicsPipeline(renderPass, interfacePipeline_);
 
         for (const RecordedDrawCommand& drawCommand : recordedDrawCommands_) {
-            if (drawCommand.scissorRectangle.w <= 0 || drawCommand.scissorRectangle.h <= 0) {
+            if ((drawCommand.requiresPendingUploads && !uploadBatchRecorded_) ||
+                drawCommand.scissorRectangle.w <= 0 || drawCommand.scissorRectangle.h <= 0) {
                 continue;
             }
             SDL_SetGPUScissor(renderPass, &drawCommand.scissorRectangle);
@@ -410,16 +364,6 @@ void InterfaceRenderBackend::uploadAndDrawFrame(SDL_GPUCommandBuffer* commandBuf
         }
         SDL_EndGPURenderPass(renderPass);
     }
-
-    // Deferred releases are safe after command submission in SDL_GPU (SDL tracks GPU lifetime internally).
-    for (SDL_GPUBuffer* buffer : deferredReleaseBuffers_) {
-        SDL_ReleaseGPUBuffer(gpuDevice_, buffer);
-    }
-    deferredReleaseBuffers_.clear();
-    for (SDL_GPUTexture* texture : deferredReleaseTextures_) {
-        SDL_ReleaseGPUTexture(gpuDevice_, texture);
-    }
-    deferredReleaseTextures_.clear();
 }
 
 } // namespace derivean::application::ui

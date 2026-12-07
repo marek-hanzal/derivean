@@ -1982,7 +1982,7 @@ bool verifyGeologicalWarpOverlaysAndAblation97(
         SDL_GPUCommandBuffer* hudCommandBuffer = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
         if (hudCommandBuffer != nullptr) {
             diagnosticHud.renderOverlay(hudCommandBuffer, offscreenColorTexture);
-            SDL_SubmitGPUCommandBuffer(hudCommandBuffer);
+            diagnosticHud.finishFrameSubmission(SDL_SubmitGPUCommandBuffer(hudCommandBuffer));
             SDL_WaitForGPUIdle(graphicsDevice.deviceHandle());
         } else {
             overlaysPassed = false;
