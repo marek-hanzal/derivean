@@ -63,6 +63,8 @@ The surface probe reuses a D3 seam upload inside the recording command buffer or
 
 A crosshair hit on a smooth D1–D3 patch interpolates the elevation, column depth, horizontal momentum, and bedrock with the same four cell centers and weights. D0 and cliff hits use the cell selected by ray traversal. Material and phase metadata come from the hit cell. Terrain morphing in the D3 collar still applies to the geometric height. The probe reads these surface fields without changing the simulation state.
 
+The asynchronous surface probe publishes the newest readable copy for the current anchor. A completed copy whose transfer buffer cannot be mapped stays in the ring until it can be read, a newer sample is published, or its anchor becomes stale. A wrapped write cursor can use another free slot while that copy is retained.
+
 ## Desktop live simulation clock
 
 Each live interval measured by `SDL_GetTicksNS` ([credits](credits.md#third-party-libraries--fonts)) goes into the pending micro-step time before input changes the mode, even when the frame has no swapchain texture. A frame consumes at most four 1/60 s steps after GPU reset preparation succeeds. The simulation clock advances by those steps. An unsuccessful submission restores the step count, clock and pending time together. A frame rejected during GPU reset preparation keeps its pending time even if rendering submits successfully. Sustained throughput below 60 steps per real second makes the simulation lag. Later frames catch up as capacity allows. Pause and orbital warp hold the existing live backlog and add no time to it. A manual step advances the simulation separately from the backlog.
