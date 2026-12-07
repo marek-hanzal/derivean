@@ -23,6 +23,9 @@ struct AblationExperimentSummary {
     std::uint64_t randomSeed = 42ULL;
     double requestedDurationYears = 0.0;
     double elapsedSimulationSeconds = 0.0;
+    double elapsedDurationYears = 0.0;
+    double unexecutedRemainderSeconds = 0.0;
+    double unexecutedRemainderYears = 0.0;
     std::uint64_t executedMacroSteps = 0ULL;
     double gpuEvolutionMilliseconds = 0.0;
 
@@ -58,6 +61,10 @@ bool runSingleGeologicalExperimentArm(
     const std::vector<PhysicsToggleOverride>& toggleOverrides,
     AblationExperimentSummary& outputSummary
 );
+
+bool verifyAblationSummaryDurationCompleted(const AblationExperimentSummary& summary) noexcept;
+
+bool verifyAblationSummaryConservationHealthy(const AblationExperimentSummary& summary) noexcept;
 
 void printAblationExperimentSummary(const AblationExperimentSummary& summary);
 

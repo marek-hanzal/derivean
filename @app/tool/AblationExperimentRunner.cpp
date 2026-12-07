@@ -1,4 +1,4 @@
-// Cohesive headless GPU geological A/B ablation experiment harness: toggle parsing, same-seed GPU evolution, quantile/histogram reporting, and delta comparison (376 lines).
+// Cohesive headless GPU geological A/B ablation experiment harness: toggle parsing, same-seed GPU evolution, canonical remainder drain (#144), duration/conservation gates, quantile/histogram reporting, and delta comparison (451 lines).
 #include "AblationExperimentRunner.hpp"
 
 #include "planet/fn/ComputeElevationHistogram.hpp"
@@ -20,6 +20,7 @@ namespace derivean::application::tool {
 namespace {
 
 constexpr double kSecondsPerJulianYear = 365.25 * 86400.0;
+constexpr double kMinimumOrbitalWarpRemainderSeconds = 1.0e-9;
 constexpr std::uint32_t kHeadlessWarpBatchSteps = 256U;
 
 void printFieldDistributionRow(
@@ -38,7 +39,33 @@ void printFieldDistributionRow(
     );
 }
 
-bool verifySummaryConservationHealthy(const AblationExperimentSummary& summary) noexcept {
+} // namespace
+
+bool verifyAblationSummaryDurationCompleted(const AblationExperimentSummary& summary) noexcept {
+    if (!std::isfinite(summary.requestedDurationYears) ||
+        summary.requestedDurationYears < 0.0 ||
+        !std::isfinite(summary.elapsedSimulationSeconds) ||
+        !std::isfinite(summary.elapsedDurationYears) ||
+        !std::isfinite(summary.unexecutedRemainderSeconds) ||
+        !std::isfinite(summary.unexecutedRemainderYears) ||
+        !std::isfinite(summary.planetDiagnostics.elapsedTimeSeconds)) {
+        return false;
+    }
+    const double requestedDurationSeconds = summary.requestedDurationYears * kSecondsPerJulianYear;
+    if (!std::isfinite(requestedDurationSeconds)) {
+        return false;
+    }
+    const double completionToleranceSeconds = std::max(1.0e-3, requestedDurationSeconds * 1.0e-9);
+    const double elapsedDurationErrorSeconds =
+        std::abs(summary.elapsedSimulationSeconds - requestedDurationSeconds);
+    const double planetDiagnosticsTimeErrorSeconds =
+        std::abs(summary.planetDiagnostics.elapsedTimeSeconds - requestedDurationSeconds);
+    return elapsedDurationErrorSeconds <= completionToleranceSeconds &&
+           planetDiagnosticsTimeErrorSeconds <= completionToleranceSeconds &&
+           std::abs(summary.unexecutedRemainderSeconds) <= completionToleranceSeconds;
+}
+
+bool verifyAblationSummaryConservationHealthy(const AblationExperimentSummary& summary) noexcept {
     const auto& diagnostics = summary.planetDiagnostics;
     return std::isfinite(diagnostics.relativeMassDrift) &&
            std::isfinite(diagnostics.relativeEnergyBudgetDrift) &&
@@ -48,8 +75,6 @@ bool verifySummaryConservationHealthy(const AblationExperimentSummary& summary) 
            std::abs(diagnostics.relativeCrustMantleMassDrift) < 1.0e-4 &&
            std::abs(summary.elevationHistogram.totalSurfaceAreaFraction - 1.0) < 1.0e-9;
 }
-
-} // namespace
 
 bool applyNamedPhysicsToggle(
     simulation::planet::PlanetConfiguration& configuration,
@@ -132,6 +157,14 @@ bool runSingleGeologicalExperimentArm(
     const std::vector<PhysicsToggleOverride>& toggleOverrides,
     AblationExperimentSummary& outputSummary
 ) {
+    if (!std::isfinite(durationYears) || durationYears < 0.0) {
+        return false;
+    }
+    const double requestedDurationSeconds = durationYears * kSecondsPerJulianYear;
+    if (!std::isfinite(requestedDurationSeconds)) {
+        return false;
+    }
+
     engine::world::SimulationWorldState worldState = engine::world::createInitialSimulationWorld(randomSeed);
     worldState.planetConfiguration.targetCellSpacingKilometers = targetCellSpacingKilometers;
     worldState.planetConfiguration.lloydRelaxationIterations = lloydRelaxationIterations;
@@ -165,9 +198,23 @@ bool runSingleGeologicalExperimentArm(
 
     const auto evolutionStart = std::chrono::steady_clock::now();
     std::uint64_t executedMacroSteps = 0ULL;
-    if (durationYears > 0.0) {
-        engine::world::queueOrbitalTimeWarpDuration(worldState, durationYears * kSecondsPerJulianYear);
-        while (worldState.pendingOrbitalWarpSeconds > 1.0e-6) {
+    if (requestedDurationSeconds > 0.0) {
+        engine::world::queueOrbitalTimeWarpDuration(worldState, requestedDurationSeconds);
+        while (worldState.pendingOrbitalWarpSeconds > kMinimumOrbitalWarpRemainderSeconds) {
+            if (!engine::world::hasActiveOrbitalTimeWarpWork(worldState)) {
+                if (!worldState.isPendingOrbitalWarpGeological) {
+                    break;
+                }
+                // Interactive orbital warp retains sub-quantum geological credits in
+                // pendingOrbitalWarpSeconds until a full epoch quantum accumulates.
+                // Batch headless experiments drain the remaining span to completion along the
+                // canonical stepping ladder (100 y -> 1 mo -> 1 d -> 6 h -> exact remainder)
+                // without altering interactive warp accumulation behavior (#144).
+                worldState.isPendingOrbitalWarpGeological = false;
+                if (!engine::world::hasActiveOrbitalTimeWarpWork(worldState)) {
+                    break;
+                }
+            }
             SDL_GPUCommandBuffer* commandBuffer = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
             if (commandBuffer == nullptr) {
                 gpuSimulationEngine.shutdown();
@@ -219,11 +266,22 @@ bool runSingleGeologicalExperimentArm(
             referenceFluidDepthMeters;
     }
 
+    const double elapsedSimulationSeconds = worldState.latestPlanetDiagnostics.elapsedTimeSeconds;
+    const double durationDeficitSeconds = std::max(0.0, requestedDurationSeconds - elapsedSimulationSeconds);
+    const double completionSnapToleranceSeconds = std::max(1.0e-6, requestedDurationSeconds * 1.0e-12);
+    const double unexecutedRemainderSeconds =
+        (worldState.pendingOrbitalWarpSeconds > 0.0)
+            ? worldState.pendingOrbitalWarpSeconds
+            : ((durationDeficitSeconds > completionSnapToleranceSeconds) ? durationDeficitSeconds : 0.0);
+
     outputSummary = AblationExperimentSummary{};
     outputSummary.experimentLabel = std::string(experimentLabel);
     outputSummary.randomSeed = randomSeed;
     outputSummary.requestedDurationYears = durationYears;
-    outputSummary.elapsedSimulationSeconds = worldState.elapsedSimulationSeconds;
+    outputSummary.elapsedSimulationSeconds = elapsedSimulationSeconds;
+    outputSummary.elapsedDurationYears = elapsedSimulationSeconds / kSecondsPerJulianYear;
+    outputSummary.unexecutedRemainderSeconds = unexecutedRemainderSeconds;
+    outputSummary.unexecutedRemainderYears = unexecutedRemainderSeconds / kSecondsPerJulianYear;
     outputSummary.executedMacroSteps = executedMacroSteps;
     outputSummary.gpuEvolutionMilliseconds = evolutionMilliseconds;
     outputSummary.chemicalCrustThicknessMeters = simulation::planet::computeAreaWeightedFieldSummary(
@@ -255,10 +313,12 @@ bool runSingleGeologicalExperimentArm(
 void printAblationExperimentSummary(const AblationExperimentSummary& summary) {
     const auto& diagnostics = summary.planetDiagnostics;
     std::printf(
-        "\n--- Experiment: %s (seed=%llu, duration=%.1f y, steps=%llu, gpu=%.2f ms) ---\n",
+        "\n--- Experiment: %s (seed=%llu, elapsed=%.3f y, requested=%.3f y, remainder=%.3f y, steps=%llu, gpu=%.2f ms) ---\n",
         summary.experimentLabel.c_str(),
         static_cast<unsigned long long>(summary.randomSeed),
+        summary.elapsedDurationYears,
         summary.requestedDurationYears,
+        summary.unexecutedRemainderYears,
         static_cast<unsigned long long>(summary.executedMacroSteps),
         summary.gpuEvolutionMilliseconds
     );
@@ -321,7 +381,7 @@ bool runBuiltInAblationExperimentSuite(
     }
 
     std::printf(
-        "=== DeRivean Headless A/B Ablation Lab (seed=%llu, duration=%.1f y, arms=%zu) ===\n",
+        "=== DeRivean Headless A/B Ablation Lab (seed=%llu, requested=%.3f y, arms=%zu) ===\n",
         static_cast<unsigned long long>(randomSeed),
         durationYears,
         experimentArms.size()
@@ -346,7 +406,18 @@ bool runBuiltInAblationExperimentSuite(
             return false;
         }
         printAblationExperimentSummary(summary);
-        if (!verifySummaryConservationHealthy(summary)) {
+        if (!verifyAblationSummaryDurationCompleted(summary)) {
+            std::fprintf(
+                stderr,
+                "[ablation] FAILED duration completion gate on arm %s: elapsed=%.6f y, requested=%.6f y, remainder=%.6f y\n",
+                arm.label.c_str(),
+                summary.elapsedDurationYears,
+                summary.requestedDurationYears,
+                summary.unexecutedRemainderYears
+            );
+            allArmsHealthy = false;
+        }
+        if (!verifyAblationSummaryConservationHealthy(summary)) {
             std::fprintf(stderr, "[ablation] FAILED conservation gate on arm: %s\n", arm.label.c_str());
             allArmsHealthy = false;
         }

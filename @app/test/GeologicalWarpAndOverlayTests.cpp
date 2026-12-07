@@ -1,6 +1,7 @@
 // Cohesive Metal GPU contract suite for Slice 4.4 (#97): rate-independent bit-identical geological time-warp across warp speeds and
 // frame budgets, authoritative GPU diagnostic map overlays (3D globe & 2:1 flat map), area-weighted elevation histogram
-// invariants, same-seed GPU A/B ablation comparison, orbital warp rollback (#107), and Pass 2 macOS arm64 / Metal performance profiling (2162 lines).
+// invariants, same-seed GPU A/B ablation comparison (#144), orbital warp rollback (#107), and Pass 2 macOS arm64 / Metal performance profiling (2167 lines).
+#include "AblationExperimentDurationContractTests.hpp"
 #include "GpuContractTests.hpp"
 
 #include "camera/fn/CameraOperations.hpp"
@@ -2130,6 +2131,10 @@ bool verifyGeologicalWarpOverlaysAndAblation97(
     }
 
     if (!verifyOrbitalTimeWarpSubmissionRollback107(graphicsDevice)) {
+        return false;
+    }
+
+    if (!verifyAblationExperimentDurationAndReporting144(graphicsDevice)) {
         return false;
     }
 

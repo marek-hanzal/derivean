@@ -1,4 +1,4 @@
-// Cohesive headless GPU production diagnostics CLI with strict token validation, CFL-safe live substep decomposition, macro radiative jump dispatch, headless A/B ablation harness (#97), and post-run stability verification (497 lines).
+// Cohesive headless GPU production diagnostics CLI with strict token validation, CFL-safe live substep decomposition, macro radiative jump dispatch, headless A/B ablation harness (#97, #144), and post-run stability verification (506 lines).
 #include "AblationExperimentRunner.hpp"
 #include "device/service/GraphicsDevice.hpp"
 #include "material/fn/MaterialCatalog.hpp"
@@ -212,16 +212,25 @@ int main(int argumentCount, char** argumentValues) {
         if (runSucceeded) {
             application::tool::printAblationExperimentSummary(summary);
         }
+        const bool durationCompleted =
+            runSucceeded && application::tool::verifyAblationSummaryDurationCompleted(summary);
         const bool conservationHealthy =
-            runSucceeded &&
-            std::isfinite(summary.planetDiagnostics.relativeMassDrift) &&
-            std::isfinite(summary.planetDiagnostics.relativeEnergyBudgetDrift) &&
-            std::isfinite(summary.planetDiagnostics.relativeCrustMantleMassDrift) &&
-            std::abs(summary.planetDiagnostics.relativeMassDrift) < 1.0e-5 &&
-            std::abs(summary.planetDiagnostics.relativeEnergyBudgetDrift) < 1.0e-5;
+            runSucceeded && application::tool::verifyAblationSummaryConservationHealthy(summary);
+        if (runSucceeded && !durationCompleted) {
+            std::fprintf(
+                stderr,
+                "[diagnostics] FAILED duration completion gate: elapsed=%.6f y, requested=%.6f y, remainder=%.6f y\n",
+                summary.elapsedDurationYears,
+                summary.requestedDurationYears,
+                summary.unexecutedRemainderYears
+            );
+        }
+        if (runSucceeded && !conservationHealthy) {
+            std::fprintf(stderr, "[diagnostics] FAILED conservation gate on geological run.\n");
+        }
         graphicsDevice.shutdown();
         SDL_Quit();
-        return conservationHealthy ? 0 : 1;
+        return (durationCompleted && conservationHealthy) ? 0 : 1;
     }
 
     const auto initializationStart = std::chrono::steady_clock::now();
