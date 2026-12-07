@@ -1,8 +1,9 @@
-// Cohesive GPU contract test suite for #74 frame-budgeted simulation event, evicted shift-history, and redirect replay (277 lines).
+// Cohesive GPU contract test suite for #74/#111 frame-budgeted simulation event, evicted shift-history, redirect replay, and transactional upload failure recovery (372 lines).
 #include "GpuContractTestHelpers.hpp"
 #include "GpuContractTests.hpp"
 
 #include "math/fn/Vector3DoubleOperations.hpp"
+#include "simulation/fn/SurfaceRegionPersistence.hpp"
 #include "voxel/fn/SurfaceAnchorFunctions.hpp"
 #include "world/fn/SimulationWorldFunctions.hpp"
 
@@ -253,6 +254,100 @@ bool verifyBudgetedReplayFrameTime74(const render::device::GraphicsDevice& graph
                 completedCleanly ? 1 : 0, queuedRedirects, redirect120TotalFrames
             );
             return false;
+        }
+    }
+
+    // Regression C (#111 P2): If GPU surface upload or GPU domain initialization fails during
+    // Path A (hot cache), Path B (evicted replay), or Path D (fresh landing), preparePendingSurfaceTransition
+    // must keep pendingRegionSwitch=true, avoid mutating surfaceAnchor/generation, and never start replay
+    // over the departing region's VRAM buffers.
+    {
+        engine::world::SimulationWorldState failWorld = engine::world::createInitialSimulationWorld(42ULL);
+        engine::world::switchActiveViewMode(failWorld, engine::camera::ViewMode::OrbitalGlobe);
+        const auto startAnchor = failWorld.surfaceAnchor;
+        const auto targetDir = derivean::simulation::math::scaleVector(startAnchor.anchorDirection, -1.0);
+        const auto targetAnchor = engine::voxel::buildSurfaceAnchorAtDirection(failWorld.planetGrid, targetDir);
+
+        render::simulation::GpuSimulationResources brokenResources{};
+        brokenResources.gpuDevice = graphicsDevice.deviceHandle();
+        brokenResources.gpuPlanetCommittedElapsedSeconds = failWorld.lastSyncedPlanetTimeSeconds;
+        brokenResources.gpuPlanetCommittedStepCount = failWorld.currentPlanetState.completedStepCount;
+
+        auto makePendingLanding = [&](const engine::voxel::SurfaceAnchor& prev, const engine::voxel::SurfaceAnchor& next) {
+            engine::world::SurfaceLandingTransition transition{};
+            transition.previousAnchor = prev;
+            transition.targetAnchor = next;
+            transition.pendingRegionSwitch = true;
+            return transition;
+        };
+
+        // Path A failure (null surfaceUploadStagingBuffer / surfaceCellStateBuffers).
+        {
+            render::simulation::SurfaceRegionPersistenceState persistence{};
+            render::simulation::resetSurfaceRegionPersistence(persistence, failWorld, true);
+            persistence.committedSimulationEvents.push_back(
+                render::simulation::CommittedSimulationEvent{0.0, 0.016, false}
+            );
+            render::simulation::CachedSurfaceRegion cachedTarget{};
+            cachedTarget.surfaceAnchor = targetAnchor;
+            cachedTarget.savedCompletedStepCount = 0ULL;
+            cachedTarget.surfaceCellStates.resize(engine::gpu::gpuSurfaceTotalCellCount);
+            persistence.surfaceRegionCache.push_back(std::move(cachedTarget));
+
+            failWorld.surfaceAnchor = startAnchor;
+            failWorld.surfaceAnchorGeneration = 7ULL;
+            failWorld.pendingSurfaceTransition = makePendingLanding(startAnchor, targetAnchor);
+            render::simulation::preparePendingSurfaceTransition(brokenResources, persistence, failWorld);
+            if (!failWorld.pendingSurfaceTransition.pendingRegionSwitch ||
+                failWorld.surfaceAnchorGeneration != 7ULL ||
+                failWorld.surfaceAnchor.hostingPlanetCellIndex != startAnchor.hostingPlanetCellIndex ||
+                persistence.replayState.isActive) {
+                std::fprintf(stderr, "[test-gpu] FAILED (#111 P2 Path A): failed upload corrupted transition/replay state!\n");
+                return false;
+            }
+        }
+
+        // Path B failure (evicted history present, GPU initialize pipeline null).
+        {
+            render::simulation::SurfaceRegionPersistenceState persistence{};
+            render::simulation::resetSurfaceRegionPersistence(persistence, failWorld, true);
+            persistence.committedSimulationEvents.push_back(
+                render::simulation::CommittedSimulationEvent{0.0, 0.016, false}
+            );
+            render::simulation::VisitedSurfaceRegionHistory evictedHistory = persistence.activeRegionHistory;
+            evictedHistory.creationAnchor = targetAnchor;
+            evictedHistory.currentAnchor = targetAnchor;
+            evictedHistory.creationEventIndex = 0ULL;
+            persistence.visitedRegionHistories.push_back(evictedHistory);
+
+            failWorld.surfaceAnchor = startAnchor;
+            failWorld.surfaceAnchorGeneration = 11ULL;
+            failWorld.pendingSurfaceTransition = makePendingLanding(startAnchor, targetAnchor);
+            render::simulation::preparePendingSurfaceTransition(brokenResources, persistence, failWorld);
+            if (!failWorld.pendingSurfaceTransition.pendingRegionSwitch ||
+                failWorld.surfaceAnchorGeneration != 11ULL ||
+                failWorld.surfaceAnchor.hostingPlanetCellIndex != startAnchor.hostingPlanetCellIndex ||
+                persistence.replayState.isActive) {
+                std::fprintf(stderr, "[test-gpu] FAILED (#111 P2 Path B): failed GPU init corrupted transition/replay state!\n");
+                return false;
+            }
+        }
+
+        // Path D failure (fresh unvisited landing, GPU initialize pipeline null).
+        {
+            render::simulation::SurfaceRegionPersistenceState persistence{};
+            render::simulation::resetSurfaceRegionPersistence(persistence, failWorld, true);
+            failWorld.activeViewMode = engine::camera::ViewMode::OrbitalGlobe;
+            failWorld.surfaceAnchor = startAnchor;
+            failWorld.surfaceAnchorGeneration = 13ULL;
+            failWorld.pendingSurfaceTransition = makePendingLanding(startAnchor, targetAnchor);
+            render::simulation::preparePendingSurfaceTransition(brokenResources, persistence, failWorld);
+            if (!failWorld.pendingSurfaceTransition.pendingRegionSwitch ||
+                failWorld.activeViewMode != engine::camera::ViewMode::OrbitalGlobe ||
+                persistence.replayState.isActive) {
+                std::fprintf(stderr, "[test-gpu] FAILED (#111 P2 Path D): failed GPU init switched view or dropped pending transition!\n");
+                return false;
+            }
         }
     }
 

@@ -1,4 +1,4 @@
-// Cohesive RAII facade coordinating GPU planet/surface steps, canonical macro-step jumps, orbital time-warp, 4-slot probe ring, and D3-gated epoch-synced readbacks (712 lines).
+// Cohesive RAII facade coordinating GPU planet/surface steps, canonical macro-step jumps, orbital time-warp, 4-slot probe ring, and D3-gated epoch-synced readbacks (728 lines).
 #include "simulation/service/GpuSimulationEngine.hpp"
 
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
@@ -77,17 +77,27 @@ void applyPendingGpuResetsOnCommandBuffer(
     }
 
     if (worldState.requiresGpuSurfaceReset) {
-        const auto resetSurfaceStates = engine::gpu::buildGpuInitialSurfaceDomains(
+        const auto resetAnchorSample = derivean::simulation::planet::samplePlanetContinuousAtDirection(
             worldState.planetGrid, worldState.planetConfiguration, worldState.currentPlanetState,
-            worldState.surfaceAnchor, worldState.elapsedSimulationSeconds, *worldState.performanceThreadPool
+            worldState.surfaceAnchor.anchorDirection
         );
-        uploadBufferWithinCommandBuffer(
-            resources.gpuDevice, commandBuffer,
-            resources.surfaceCellStateBuffers[resources.activeSurfaceBufferIndex],
-            resources.surfaceUploadStagingBuffer,
-            resetSurfaceStates.data(),
-            static_cast<std::uint32_t>(resetSurfaceStates.size() * sizeof(engine::gpu::GpuSurfaceCellState))
+        const engine::gpu::SurfacePlanetSpatialPatch resetSpatialPatch = engine::gpu::sampleSurfacePlanetSpatialPatch(
+            worldState.planetGrid, worldState.planetConfiguration, worldState.currentPlanetState,
+            worldState.surfaceAnchor
         );
+        if (!dispatchSurfaceInitializeDomains(
+                commandBuffer,
+                resources,
+                worldState.planetConfiguration,
+                resetAnchorSample.specificEnthalpyEquivalentKelvin,
+                worldState.currentPlanetState.primaryFluidMaterial,
+                worldState.surfaceAnchor,
+                worldState.elapsedSimulationSeconds,
+                resetAnchorSample.fluidDepthMeters,
+                resetSpatialPatch.hasSpatialSamples ? &resetSpatialPatch : nullptr
+            )) {
+            return;
+        }
         const std::array<SurfaceDomainLedgerEntry, engine::gpu::gpuSurfaceDomainCount> zeroLedger{};
         uploadBufferWithinCommandBuffer(
             resources.gpuDevice, commandBuffer,
@@ -101,22 +111,28 @@ void applyPendingGpuResetsOnCommandBuffer(
         resources.domainShiftRemainderNorthMeters.fill(0.0);
         worldState.pendingGpuShiftEastMeters = 0.0;
         worldState.pendingGpuShiftNorthMeters = 0.0;
-        const auto& d0CenterReset = resetSurfaceStates[256U * engine::gpu::gpuSurfaceDomainDimension + 256U];
-        const float resetPlanetRefDepth = static_cast<float>(worldState.planetConfiguration.referenceFluidDepthMeters);
-        const float resetPlanetOffset =
-            (d0CenterReset.thermalColumnDepthMeters > 0.0f && resetPlanetRefDepth > 0.0f)
-                ? (d0CenterReset.thermalColumnDepthMeters - resetPlanetRefDepth)
-                : 0.0f;
-        const float actualResetFootHeight =
-            d0CenterReset.bedrockElevationMeters + resetPlanetOffset +
-            (d0CenterReset.fluidDepthMeters - engine::gpu::gpuSurfaceDomainReferenceDepthMeters[0]);
+
+        const auto resetEquilibrium = derivean::simulation::material::equilibratePhaseFromEnthalpy(
+            resetAnchorSample.specificEnthalpyEquivalentKelvin,
+            worldState.currentPlanetState.primaryFluidMaterial
+        );
+        const double resetSolidScale =
+            1.0 - derivean::simulation::material::computeMobileLiquidFraction(resetEquilibrium.solidFraction);
+        const auto resetCrustRelief =
+            engine::gpu::buildSurfaceCrustReliefParams(worldState.planetConfiguration, worldState.surfaceAnchor);
+        const double resetReliefM = (resetSolidScale > 0.0)
+            ? (resetSolidScale * engine::gpu::evaluateSurfaceCrustReliefMeters(
+                  resetCrustRelief, 0.0, 0.0, worldState.planetConfiguration.planetRadiusMeters
+              ))
+            : 0.0;
+        const float actualResetFootHeight = static_cast<float>(resetAnchorSample.surfaceElevationOffsetMeters + resetReliefM);
         resources.latestProbeResult = engine::gpu::GpuSurfaceProbeResult{};
         resources.latestProbeResult.playerFootSurfaceHeightMeters = actualResetFootHeight;
         resources.latestProbeResult.footEastSurfaceHeightMeters = actualResetFootHeight;
         resources.latestProbeResult.footWestSurfaceHeightMeters = actualResetFootHeight;
         resources.latestProbeResult.footNorthSurfaceHeightMeters = actualResetFootHeight;
         resources.latestProbeResult.footSouthSurfaceHeightMeters = actualResetFootHeight;
-        resources.latestProbeResult.footSolidFraction = d0CenterReset.solidFraction;
+        resources.latestProbeResult.footSolidFraction = static_cast<float>(resetEquilibrium.solidFraction);
         resources.publishedProbeSequence = resources.nextProbeSequence++;
         worldState.latestSurfaceProbeResult = resources.latestProbeResult;
         worldState.cameraState.surfacePositionMeters.y =

@@ -1,4 +1,4 @@
-// Cohesive GPU contract tests for #88 (top-down & side-on seam clipping), #89 (SilicateMagma identity), #90 (Domain 3 boundary), #107 (watertight 1:1 Delaunay horizon, sky fallback, bounded shift history & exact spatial travel), and #108 (Distant Horizons smooth LOD, fast-flight seams, D3/horizon ortho D32_FLOAT continuity & continuous flight to space) (1882 lines).
+// Cohesive GPU contract tests for #88 (top-down & side-on seam clipping), #89 (SilicateMagma identity), #90 (Domain 3 boundary), #107 (watertight 1:1 Delaunay horizon, sky fallback, bounded shift history & exact spatial travel), and #108 (Distant Horizons smooth LOD, fast-flight seams, D3/horizon ortho D32_FLOAT continuity & continuous flight to space) (1921 lines).
 #include "GpuContractTestHelpers.hpp"
 #include "GpuContractTests.hpp"
 
@@ -1512,17 +1512,21 @@ bool verifyCrustReliefPathIndependenceVolumeAndHighProbe108(const render::device
             return totalVolumeDelta;
         };
 
-    // 1. Finding 2 (molten t=0): exact zero-volume odd-symmetric local waves on D0..D3.
+    // 1. Finding 2 (molten t=0): exact zero-volume odd-symmetric local waves on D0..D3 (GPU-initialized, #112).
     {
         engine::world::SimulationWorldState moltenWorld = engine::world::createInitialSimulationWorld(42ULL);
-        const auto moltenStates = engine::gpu::buildGpuInitialSurfaceDomains(
-            moltenWorld.planetGrid,
-            moltenWorld.planetConfiguration,
-            moltenWorld.currentPlanetState,
-            moltenWorld.surfaceAnchor,
-            0.0,
-            *moltenWorld.performanceThreadPool
-        );
+        render::simulation::GpuSimulationEngine moltenEngine;
+        if (!moltenEngine.initialize(graphicsDevice, moltenWorld)) {
+            std::fprintf(stderr, "[test-gpu] FAILED (#108 Finding 2 molten): GpuSimulationEngine::initialize failed\n");
+            return false;
+        }
+        std::vector<engine::gpu::GpuSurfaceCellState> moltenStates;
+        const bool downloaded = moltenEngine.downloadActiveSurfaceStates(moltenStates);
+        moltenEngine.shutdown();
+        if (!downloaded) {
+            std::fprintf(stderr, "[test-gpu] FAILED (#108 Finding 2 molten): downloadActiveSurfaceStates failed\n");
+            return false;
+        }
         double d0MeanMolten = 0.0;
         const double volErrMolten = computeNonOverlappingWaveVolumeError(moltenStates, d0MeanMolten);
         if (std::abs(d0MeanMolten - 4.0) > 1.0e-4 || std::abs(volErrMolten) > 5.0) {
@@ -1599,15 +1603,25 @@ bool verifyCrustReliefPathIndependenceVolumeAndHighProbe108(const render::device
         return false;
     }
 
-    // Build direct fresh landing at the exact same final anchor & planet snapshot.
-    const auto directStates = engine::gpu::buildGpuInitialSurfaceDomains(
-        world.planetGrid,
-        world.planetConfiguration,
-        world.currentPlanetState,
-        world.surfaceAnchor,
-        world.elapsedSimulationSeconds,
-        *world.performanceThreadPool
-    );
+    // Build direct fresh GPU landing at the exact same final anchor & planet snapshot (#112).
+    std::vector<engine::gpu::GpuSurfaceCellState> directStates;
+    {
+        engine::world::SimulationWorldState directWorld{};
+        directWorld.planetConfiguration = world.planetConfiguration;
+        directWorld.planetGrid = world.planetGrid;
+        directWorld.initialPlanetState = world.currentPlanetState;
+        directWorld.currentPlanetState = world.currentPlanetState;
+        directWorld.surfaceAnchor = world.surfaceAnchor;
+        directWorld.elapsedSimulationSeconds = world.elapsedSimulationSeconds;
+        render::simulation::GpuSimulationEngine directEngine;
+        if (!directEngine.initialize(graphicsDevice, directWorld) ||
+            !directEngine.downloadActiveSurfaceStates(directStates)) {
+            directEngine.shutdown();
+            engine.shutdown();
+            return false;
+        }
+        directEngine.shutdown();
+    }
 
     const glm::vec4 remEast = engine.domainShiftRemainderEastMeters();
     const glm::vec4 remNorth = engine.domainShiftRemainderNorthMeters();

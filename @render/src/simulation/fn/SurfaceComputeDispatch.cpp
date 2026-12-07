@@ -1,26 +1,32 @@
-// Cohesive GPU surface compute pass dispatchers: substepped physics, two-way coupling, reflux, shift, cooling/geothermal, and probe (586 lines).
+// Cohesive GPU surface compute pass dispatchers: domain initialization, substepped physics, two-way coupling, reflux, shift, cooling/geothermal, and probe (884 lines).
 #include "simulation/fn/SurfaceComputeDispatch.hpp"
 
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
 #include "gpu/constant/GpuSurfaceDomainConstants.hpp"
 #include "gpu/fn/BuildHorizonSeamPatch.hpp"
+#include "gpu/fn/BuildSurfaceCrustReliefParams.hpp"
 #include "material/fn/MaterialCatalog.hpp"
 #include "material/fn/PhaseEquilibrium.hpp"
 #include "material/type/MaterialIdentifier.hpp"
+#include "math/fn/DeterministicHash.hpp"
 #include "simulation/fn/GpuTransferOperations.hpp"
 #include "simulation/fn/PlanetComputeDispatch.hpp"
 #include "simulation/type/RadiativeJumpUniforms.hpp"
 #include "simulation/type/SurfaceCouplingRefluxUniforms.hpp"
 #include "simulation/type/SurfaceCouplingUniforms.hpp"
+#include "simulation/type/SurfaceDomainLedgerEntry.hpp"
+#include "simulation/type/SurfaceInitializeUniforms.hpp"
 #include "simulation/type/SurfaceLedgerAccumulateUniforms.hpp"
 #include "simulation/type/SurfaceProbeUniforms.hpp"
 #include "simulation/type/SurfaceShiftUniforms.hpp"
 #include "simulation/type/SurfaceStepUniforms.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstring>
 #include <glm/geometric.hpp>
+#include <numbers>
 
 namespace derivean::render::simulation {
 
@@ -178,6 +184,298 @@ void dispatchSurfaceCouplingPair(
 }
 
 } // namespace
+
+bool dispatchSurfaceInitializeDomains(
+    SDL_GPUCommandBuffer* commandBuffer,
+    const GpuSimulationResources& resources,
+    const derivean::simulation::planet::PlanetConfiguration& planetConfiguration,
+    double anchorSpecificEnthalpyEquivalentKelvin,
+    derivean::simulation::material::MaterialIdentifier primaryFluidMaterial,
+    const engine::voxel::SurfaceAnchor& surfaceAnchor,
+    double elapsedSimulationSeconds,
+    double anchorThermalColumnDepthMeters,
+    const engine::gpu::SurfacePlanetSpatialPatch* planetSpatialPatch
+) noexcept {
+    if (commandBuffer == nullptr || resources.gpuDevice == nullptr ||
+        resources.surfaceInitializeDomainsPipeline == nullptr ||
+        resources.materialTableBuffer == nullptr ||
+        resources.surfacePlanetPatchBuffer == nullptr ||
+        resources.surfacePlanetPatchUploadBuffer == nullptr ||
+        resources.surfaceCellStateBuffers[resources.activeSurfaceBufferIndex] == nullptr) {
+        return false;
+    }
+
+    constexpr std::size_t modeCount = 12U;
+    constexpr std::array<double, modeCount> modeWavelengthsMeters = {
+        1600.0, 960.0, 540.0, 310.0, 180.0, 105.0,
+        64.0, 42.0, 28.0, 19.0, 13.0, 8.5
+    };
+    constexpr std::array<double, modeCount> modeAmplitudesMeters = {
+        0.34, 0.28, 0.24, 0.20, 0.17, 0.14,
+        0.12, 0.095, 0.075, 0.060, 0.045, 0.035
+    };
+    constexpr std::array<double, modeCount> temperatureAmplitudesKelvin = {
+        32.0, 26.0, 22.0, 18.0, 15.0, 12.0,
+        10.0, 8.0, 6.0, 5.0, 4.0, 3.0
+    };
+
+    const double gravity = planetConfiguration.surfaceGravityMetersPerSecondSquared;
+    const double twoPi = 2.0 * std::numbers::pi;
+    const double reliefAmplitudeScale = (planetConfiguration.initialWaveAmplitudeMeters > 0.0) ? 1.0 : 0.0;
+    const double thermalAnomalyScale =
+        (planetConfiguration.initialTemperatureAnomalyKelvin > 0.0)
+            ? (planetConfiguration.initialTemperatureAnomalyKelvin / 250.0)
+            : 0.0;
+    const std::uint64_t seedValue =
+        planetConfiguration.randomSeed ^
+        (static_cast<std::uint64_t>(surfaceAnchor.hostingPlanetCellIndex) * 0x9E3779B97F4A7C15ULL);
+
+    const double initMinimumEnthalpy = derivean::simulation::material::computeSpecificEnthalpyEquivalentKelvin(
+        planetConfiguration.minimumTemperatureKelvin, primaryFluidMaterial
+    );
+    const double effectiveFloorTemperatureKelvin =
+        planetConfiguration.enableRadiativeCoolingToSpace
+            ? std::min(planetConfiguration.minimumTemperatureKelvin, planetConfiguration.spaceBackgroundTemperatureKelvin)
+            : planetConfiguration.minimumTemperatureKelvin;
+    const double effectiveFloorEnthalpy = derivean::simulation::material::computeSpecificEnthalpyEquivalentKelvin(
+        effectiveFloorTemperatureKelvin, primaryFluidMaterial
+    );
+    const double maximumEnthalpy = derivean::simulation::material::computeSpecificEnthalpyEquivalentKelvin(
+        planetConfiguration.maximumTemperatureKelvin, primaryFluidMaterial
+    );
+    const double fallbackAnchorEnthalpy = std::clamp(
+        anchorSpecificEnthalpyEquivalentKelvin, effectiveFloorEnthalpy, maximumEnthalpy
+    );
+    const float fallbackEnthalpyHigh = static_cast<float>(fallbackAnchorEnthalpy);
+    const float fallbackEnthalpyLow = static_cast<float>(fallbackAnchorEnthalpy - static_cast<double>(fallbackEnthalpyHigh));
+    const float thermodynamicMaterialIndex =
+        static_cast<float>(derivean::simulation::material::computeGpuMaterialTableIndex(primaryFluidMaterial));
+    const float fallbackThermalDepth = static_cast<float>(std::max(
+        (anchorThermalColumnDepthMeters > 0.0) ? anchorThermalColumnDepthMeters : planetConfiguration.referenceFluidDepthMeters,
+        1.0e-3
+    ));
+    const bool differentiationActive =
+        planetConfiguration.interiorConfiguration.enableInteriorGeothermalHeat &&
+        planetConfiguration.interiorConfiguration.enableDifferentiationAndIsostasy;
+
+    SurfaceInitializeUniforms initUniforms{};
+    initUniforms.domainSpacingsMeters = glm::vec4{
+        engine::gpu::gpuSurfaceDomainSpacingMeters[0],
+        engine::gpu::gpuSurfaceDomainSpacingMeters[1],
+        engine::gpu::gpuSurfaceDomainSpacingMeters[2],
+        engine::gpu::gpuSurfaceDomainSpacingMeters[3],
+    };
+    initUniforms.domainReferenceDepthsMeters = glm::vec4{
+        engine::gpu::gpuSurfaceDomainReferenceDepthMeters[0],
+        engine::gpu::gpuSurfaceDomainReferenceDepthMeters[1],
+        engine::gpu::gpuSurfaceDomainReferenceDepthMeters[2],
+        engine::gpu::gpuSurfaceDomainReferenceDepthMeters[3],
+    };
+    initUniforms.fallbackEnthalpyAndMaterial = glm::vec4{
+        fallbackEnthalpyHigh, fallbackEnthalpyLow, thermodynamicMaterialIndex, fallbackThermalDepth
+    };
+    initUniforms.enthalpyBoundsAndScale = glm::vec4{
+        static_cast<float>(initMinimumEnthalpy),
+        static_cast<float>(effectiveFloorEnthalpy),
+        static_cast<float>(maximumEnthalpy),
+        static_cast<float>(thermalAnomalyScale),
+    };
+
+    std::uint32_t patchTriangleCount = 0U;
+    if (planetSpatialPatch != nullptr && planetSpatialPatch->hasSpatialSamples && planetSpatialPatch->triangleCount > 0U) {
+        patchTriangleCount = std::min(planetSpatialPatch->triangleCount, engine::gpu::kMaxSurfacePlanetPatchTriangles);
+        const std::uint32_t patchBytes =
+            patchTriangleCount * static_cast<std::uint32_t>(sizeof(engine::gpu::GpuSurfacePlanetDelaunayTriangle));
+        void* mappedPatch = SDL_MapGPUTransferBuffer(resources.gpuDevice, resources.surfacePlanetPatchUploadBuffer, true);
+        if (mappedPatch == nullptr) {
+            return false;
+        }
+        std::memcpy(mappedPatch, planetSpatialPatch->triangles.data(), patchBytes);
+        SDL_UnmapGPUTransferBuffer(resources.gpuDevice, resources.surfacePlanetPatchUploadBuffer);
+        SDL_GPUCopyPass* patchCopyPass = SDL_BeginGPUCopyPass(commandBuffer);
+        if (patchCopyPass == nullptr) {
+            return false;
+        }
+        SDL_GPUTransferBufferLocation patchSource{resources.surfacePlanetPatchUploadBuffer, 0U};
+        SDL_GPUBufferRegion patchDestination{resources.surfacePlanetPatchBuffer, 0U, patchBytes};
+        SDL_UploadToGPUBuffer(patchCopyPass, &patchSource, &patchDestination, true);
+        SDL_EndGPUCopyPass(patchCopyPass);
+    }
+    initUniforms.planetPatchParameters = glm::vec4{
+        static_cast<float>(patchTriangleCount),
+        static_cast<float>(std::max(planetConfiguration.planetRadiusMeters, 1.0)),
+        static_cast<float>(std::max(planetConfiguration.referenceFluidDepthMeters, 1.0e-3)),
+        differentiationActive ? 1.0f : 0.0f,
+    };
+
+    const engine::gpu::GpuCrustReliefParams crustReliefParams =
+        engine::gpu::buildSurfaceCrustReliefParams(planetConfiguration, surfaceAnchor);
+    for (std::size_t modeIndex = 0U; modeIndex < 8U; ++modeIndex) {
+        initUniforms.crustReliefWaveVectorAndPhase[modeIndex] = glm::vec4{
+            crustReliefParams.waveVectorAndPhase[modeIndex][0],
+            crustReliefParams.waveVectorAndPhase[modeIndex][1],
+            crustReliefParams.waveVectorAndPhase[modeIndex][2],
+            crustReliefParams.waveVectorAndPhase[modeIndex][3],
+        };
+    }
+    initUniforms.crustReliefAmplitudes03 = glm::vec4{
+        crustReliefParams.amplitudes03[0],
+        crustReliefParams.amplitudes03[1],
+        crustReliefParams.amplitudes03[2],
+        crustReliefParams.amplitudes03[3],
+    };
+    initUniforms.crustReliefAmplitudes47 = glm::vec4{
+        crustReliefParams.amplitudes47[0],
+        crustReliefParams.amplitudes47[1],
+        crustReliefParams.amplitudes47[2],
+        crustReliefParams.amplitudes47[3],
+    };
+
+    for (std::size_t modeIndex = 0U; modeIndex < modeCount; ++modeIndex) {
+        const double azimuth =
+            (derivean::simulation::math::sampleDeterministicSignedUnit(seedValue, modeIndex * 8ULL + 1ULL) + 1.0) *
+            std::numbers::pi;
+        const double wavelength = modeWavelengthsMeters[modeIndex];
+        const double waveNumber = twoPi / wavelength;
+        const double kEast = waveNumber * std::cos(azimuth);
+        const double kNorth = waveNumber * std::sin(azimuth);
+        const double airyAngularFrequency = std::sqrt(gravity * waveNumber);
+        const double phaseRadians =
+            derivean::simulation::math::sampleDeterministicSignedUnit(seedValue, modeIndex * 8ULL + 2ULL) *
+            std::numbers::pi;
+        const double tempPhaseRadians =
+            derivean::simulation::math::sampleDeterministicSignedUnit(seedValue, modeIndex * 8ULL + 3ULL) *
+            std::numbers::pi;
+        const double temporalAngle = airyAngularFrequency * elapsedSimulationSeconds + phaseRadians;
+        const double tempAngle = airyAngularFrequency * elapsedSimulationSeconds * 0.25 + tempPhaseRadians;
+        const double waveNumberMagnitude = std::hypot(kEast, kNorth);
+        const double invK = (waveNumberMagnitude > 1.0e-12) ? (1.0 / waveNumberMagnitude) : 0.0;
+        const double scaledTempAmp = temperatureAmplitudesKelvin[modeIndex] * thermalAnomalyScale;
+        float bandKind = 0.0f;
+        if (wavelength < 48.0) {
+            bandKind = 2.0f;
+        } else if (wavelength < 400.0) {
+            bandKind = 1.0f;
+        }
+        initUniforms.waveModeKAndAmplitude[modeIndex] = glm::vec4{
+            static_cast<float>(kEast),
+            static_cast<float>(kNorth),
+            static_cast<float>(modeAmplitudesMeters[modeIndex] * reliefAmplitudeScale),
+            static_cast<float>(airyAngularFrequency),
+        };
+        initUniforms.waveModeTemporalAndThermal[modeIndex] = glm::vec4{
+            static_cast<float>(std::cos(temporalAngle)),
+            static_cast<float>(std::sin(temporalAngle)),
+            static_cast<float>(scaledTempAmp * std::cos(tempAngle)),
+            static_cast<float>(scaledTempAmp * std::sin(tempAngle)),
+        };
+        initUniforms.waveModeDirectionAndBand[modeIndex] = glm::vec4{
+            static_cast<float>(kEast * invK),
+            static_cast<float>(kNorth * invK),
+            bandKind,
+            0.0f,
+        };
+    }
+
+    SDL_GPUStorageBufferReadWriteBinding outputBinding{
+        resources.surfaceCellStateBuffers[resources.activeSurfaceBufferIndex], false
+    };
+    SDL_GPUComputePass* initPass = SDL_BeginGPUComputePass(commandBuffer, nullptr, 0U, &outputBinding, 1U);
+    if (initPass == nullptr) {
+        return false;
+    }
+    SDL_BindGPUComputePipeline(initPass, resources.surfaceInitializeDomainsPipeline);
+    SDL_GPUBuffer* readOnlyInputs[2] = {resources.materialTableBuffer, resources.surfacePlanetPatchBuffer};
+    SDL_BindGPUComputeStorageBuffers(initPass, 0U, readOnlyInputs, 2U);
+    SDL_PushGPUComputeUniformData(commandBuffer, 0U, &initUniforms, static_cast<std::uint32_t>(sizeof(initUniforms)));
+    SDL_DispatchGPUCompute(initPass, 64U, 64U, engine::gpu::gpuSurfaceDomainCount);
+    SDL_EndGPUComputePass(initPass);
+    return true;
+}
+
+bool initializeSurfaceDomainsAndResetLedgerOnGpu(
+    const GpuSimulationResources& resources,
+    const derivean::simulation::planet::PlanetConfiguration& planetConfiguration,
+    double anchorSpecificEnthalpyEquivalentKelvin,
+    derivean::simulation::material::MaterialIdentifier primaryFluidMaterial,
+    const engine::voxel::SurfaceAnchor& surfaceAnchor,
+    double elapsedSimulationSeconds,
+    double anchorThermalColumnDepthMeters,
+    const engine::gpu::SurfacePlanetSpatialPatch* planetSpatialPatch,
+    const SurfaceAnchorInteriorColumn& anchorInteriorColumn,
+    bool waitForCompletion
+) noexcept {
+    if (resources.gpuDevice == nullptr ||
+        resources.domainBoundaryLedgerBuffer == nullptr ||
+        resources.ledgerUploadStagingBuffer == nullptr ||
+        resources.surfaceAnchorInteriorBuffer == nullptr ||
+        resources.surfaceAnchorInteriorUploadBuffer == nullptr) {
+        return false;
+    }
+    const std::array<SurfaceDomainLedgerEntry, engine::gpu::gpuSurfaceDomainCount> zeroLedger{};
+    const std::uint32_t ledgerBytes =
+        engine::gpu::gpuSurfaceDomainCount * static_cast<std::uint32_t>(sizeof(SurfaceDomainLedgerEntry));
+    const std::uint32_t anchorInteriorBytes = static_cast<std::uint32_t>(sizeof(SurfaceAnchorInteriorColumn));
+
+    void* mappedLedger = SDL_MapGPUTransferBuffer(resources.gpuDevice, resources.ledgerUploadStagingBuffer, true);
+    if (mappedLedger == nullptr) {
+        return false;
+    }
+    std::memcpy(mappedLedger, zeroLedger.data(), ledgerBytes);
+    SDL_UnmapGPUTransferBuffer(resources.gpuDevice, resources.ledgerUploadStagingBuffer);
+
+    void* mappedInterior =
+        SDL_MapGPUTransferBuffer(resources.gpuDevice, resources.surfaceAnchorInteriorUploadBuffer, true);
+    if (mappedInterior == nullptr) {
+        return false;
+    }
+    std::memcpy(mappedInterior, &anchorInteriorColumn, anchorInteriorBytes);
+    SDL_UnmapGPUTransferBuffer(resources.gpuDevice, resources.surfaceAnchorInteriorUploadBuffer);
+
+    SDL_GPUCommandBuffer* commandBuffer = SDL_AcquireGPUCommandBuffer(resources.gpuDevice);
+    if (commandBuffer == nullptr) {
+        return false;
+    }
+    SDL_GPUCopyPass* copyPass = SDL_BeginGPUCopyPass(commandBuffer);
+    if (copyPass == nullptr) {
+        SDL_CancelGPUCommandBuffer(commandBuffer);
+        return false;
+    }
+    SDL_GPUTransferBufferLocation ledgerSource{resources.ledgerUploadStagingBuffer, 0U};
+    SDL_GPUBufferRegion ledgerDestination{resources.domainBoundaryLedgerBuffer, 0U, ledgerBytes};
+    SDL_UploadToGPUBuffer(copyPass, &ledgerSource, &ledgerDestination, true);
+
+    SDL_GPUTransferBufferLocation interiorSource{resources.surfaceAnchorInteriorUploadBuffer, 0U};
+    SDL_GPUBufferRegion interiorDestination{resources.surfaceAnchorInteriorBuffer, 0U, anchorInteriorBytes};
+    SDL_UploadToGPUBuffer(copyPass, &interiorSource, &interiorDestination, true);
+    SDL_EndGPUCopyPass(copyPass);
+
+    if (!dispatchSurfaceInitializeDomains(
+            commandBuffer,
+            resources,
+            planetConfiguration,
+            anchorSpecificEnthalpyEquivalentKelvin,
+            primaryFluidMaterial,
+            surfaceAnchor,
+            elapsedSimulationSeconds,
+            anchorThermalColumnDepthMeters,
+            planetSpatialPatch
+        )) {
+        SDL_CancelGPUCommandBuffer(commandBuffer);
+        return false;
+    }
+
+    if (waitForCompletion) {
+        SDL_GPUFence* fence = SDL_SubmitGPUCommandBufferAndAcquireFence(commandBuffer);
+        if (fence == nullptr) {
+            return false;
+        }
+        SDL_WaitForGPUFences(resources.gpuDevice, true, &fence, 1U);
+        SDL_ReleaseGPUFence(resources.gpuDevice, fence);
+        return true;
+    }
+    return SDL_SubmitGPUCommandBuffer(commandBuffer);
+}
 
 void dispatchTwoWaySurfaceCoupling(
     SDL_GPUCommandBuffer* commandBuffer,

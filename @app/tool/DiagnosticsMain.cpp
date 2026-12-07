@@ -1,3 +1,4 @@
+// Cohesive headless GPU production diagnostics CLI with CFL-safe live substep decomposition, macro radiative jump dispatch, and post-run stability verification (322 lines).
 #include "device/service/GraphicsDevice.hpp"
 #include "material/fn/MaterialCatalog.hpp"
 #include "planet/fn/InitializePlanetState.hpp"
@@ -48,6 +49,16 @@ int main(int argumentCount, char** argumentValues) {
         }
     }
 
+    if (!std::isfinite(stepDeltaSeconds) || (liveStepCount > 0ULL && stepDeltaSeconds <= 0.0) ||
+        !std::isfinite(jumpDurationDays) || jumpDurationDays < 0.0 ||
+        !std::isfinite(targetCellSpacingKilometers) || targetCellSpacingKilometers <= 0.0) {
+        std::fprintf(
+            stderr,
+            "[diagnostics] Invalid CLI parameters: --step-seconds must be finite and > 0, --jump-days >= 0, --spacing-km > 0.\n"
+        );
+        return 1;
+    }
+
     if (!SDL_Init(SDL_INIT_VIDEO)) {
         std::fprintf(stderr, "[diagnostics] SDL_Init failed: %s\n", SDL_GetError());
         return 1;
@@ -83,6 +94,47 @@ int main(int argumentCount, char** argumentValues) {
         );
     }
 
+    // Compute the explicit CFL-safe live substep ceiling from both the surface Domain 1 bound (0.024 s)
+    // and the global planetary shallow-water wave speed so --step-seconds can never blow past CFL (#112).
+    constexpr double kSurfaceDomainSafeLiveSubstepSeconds = 0.024;
+    constexpr std::uint64_t kMaximumLiveSubstepBudget = 7200ULL;
+    const double gravityWaveSpeedMetersPerSecond = std::sqrt(
+        std::max(worldState.planetConfiguration.surfaceGravityMetersPerSecondSquared, 1.0e-3) *
+        std::max(worldState.planetConfiguration.referenceFluidDepthMeters, 1.0e-3)
+    );
+    const double planetCflSafeStepSeconds =
+        0.9 * worldState.planetConfiguration.maximumCourantNumber *
+        std::max(worldState.planetGrid.minimumCellWidthMeters, 1.0) /
+        std::max(gravityWaveSpeedMetersPerSecond, 1.0e-3);
+    const double maximumSafeLiveSubstepSeconds =
+        std::min(kSurfaceDomainSafeLiveSubstepSeconds, planetCflSafeStepSeconds);
+
+    std::uint64_t substepsPerRequestedStep = 1ULL;
+    std::uint64_t totalLiveSubsteps = 0ULL;
+    double executedSubstepDeltaSeconds = stepDeltaSeconds;
+    if (liveStepCount > 0ULL) {
+        const double rawSubsteps = std::ceil(stepDeltaSeconds / maximumSafeLiveSubstepSeconds);
+        if (!std::isfinite(rawSubsteps) ||
+            rawSubsteps > static_cast<double>(kMaximumLiveSubstepBudget) ||
+            static_cast<std::uint64_t>(rawSubsteps) > kMaximumLiveSubstepBudget / liveStepCount) {
+            std::fprintf(
+                stderr,
+                "[diagnostics] Requested live span (%llu x %.4f s = %.2f s) exceeds the CFL-safe explicit live substep budget (%llu substeps at <= %.4f s/substep). Use --jump-days <days> for long-duration radiative/geothermal evolution.\n",
+                static_cast<unsigned long long>(liveStepCount),
+                stepDeltaSeconds,
+                static_cast<double>(liveStepCount) * stepDeltaSeconds,
+                static_cast<unsigned long long>(kMaximumLiveSubstepBudget),
+                maximumSafeLiveSubstepSeconds
+            );
+            graphicsDevice.shutdown();
+            SDL_Quit();
+            return 1;
+        }
+        substepsPerRequestedStep = std::max<std::uint64_t>(1ULL, static_cast<std::uint64_t>(rawSubsteps));
+        totalLiveSubsteps = liveStepCount * substepsPerRequestedStep;
+        executedSubstepDeltaSeconds = stepDeltaSeconds / static_cast<double>(substepsPerRequestedStep);
+    }
+
     render::simulation::GpuSimulationEngine gpuSimulationEngine;
     if (!gpuSimulationEngine.initialize(graphicsDevice, worldState)) {
         std::fprintf(stderr, "[diagnostics] GpuSimulationEngine initialization failed.\n");
@@ -96,22 +148,35 @@ int main(int argumentCount, char** argumentValues) {
 
     const auto liveRunStart = std::chrono::steady_clock::now();
     constexpr std::uint64_t kCommandBatchSize = 60ULL;
-    for (std::uint64_t batchStart = 0ULL; batchStart < liveStepCount; batchStart += kCommandBatchSize) {
-        const std::uint64_t batchEnd = std::min(batchStart + kCommandBatchSize, liveStepCount);
+    for (std::uint64_t batchStart = 0ULL; batchStart < totalLiveSubsteps; batchStart += kCommandBatchSize) {
+        const std::uint64_t batchEnd = std::min(batchStart + kCommandBatchSize, totalLiveSubsteps);
         SDL_GPUCommandBuffer* commandBuffer = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
+        if (commandBuffer == nullptr) {
+            std::fprintf(stderr, "[diagnostics] Failed to acquire GPU command buffer during live stepping.\n");
+            gpuSimulationEngine.shutdown();
+            graphicsDevice.shutdown();
+            SDL_Quit();
+            return 1;
+        }
         for (std::uint64_t stepIndex = batchStart; stepIndex < batchEnd; ++stepIndex) {
-            worldState.elapsedSimulationSeconds += stepDeltaSeconds;
+            worldState.elapsedSimulationSeconds += executedSubstepDeltaSeconds;
             worldState.completedSimulationSteps += 1ULL;
             gpuSimulationEngine.dispatchFrameSimulation(
                 commandBuffer,
                 worldState,
-                stepDeltaSeconds,
+                executedSubstepDeltaSeconds,
                 glm::vec3{0.0f, 2.0f, 0.0f},
                 glm::vec3{0.0f, -0.5f, -0.866f},
                 false
             );
         }
-        SDL_SubmitGPUCommandBuffer(commandBuffer);
+        if (!SDL_SubmitGPUCommandBuffer(commandBuffer)) {
+            std::fprintf(stderr, "[diagnostics] Failed to submit GPU command buffer during live stepping.\n");
+            gpuSimulationEngine.shutdown();
+            graphicsDevice.shutdown();
+            SDL_Quit();
+            return 1;
+        }
     }
     SDL_WaitForGPUIdle(graphicsDevice.deviceHandle());
     const auto liveRunEnd = std::chrono::steady_clock::now();
@@ -150,8 +215,8 @@ int main(int argumentCount, char** argumentValues) {
     const char* backendDriverName = SDL_GetGPUDeviceDriver(graphicsDevice.deviceHandle());
     const auto activeMaterialProperties =
         simulation::material::getMaterialProperties(worldState.currentPlanetState.primaryFluidMaterial);
-    const double millisecondsPerLiveStep =
-        (liveStepCount > 0ULL) ? (liveRunMilliseconds / static_cast<double>(liveStepCount)) : 0.0;
+    const double millisecondsPerLiveSubstep =
+        (totalLiveSubsteps > 0ULL) ? (liveRunMilliseconds / static_cast<double>(totalLiveSubsteps)) : 0.0;
 
     std::printf("=== DeRivean GPU Production Simulation Diagnostics (%.*s on %s) ===\n",
                 static_cast<int>(activeMaterialProperties.displayName.size()),
@@ -165,12 +230,14 @@ int main(int argumentCount, char** argumentValues) {
                 worldState.planetGrid.maximumToMinimumAreaRatio,
                 worldState.planetGrid.maximumCentroidOffsetFraction * 100.0,
                 worldState.planetGrid.minimumCellWidthMeters * 1.0e-3);
-    std::printf("Timing: init = %.2f ms | live = %llu x %.4f s in %.2f ms (%.3f ms/step)",
+    std::printf("Timing: init = %.2f ms | live = %llu x %.4f s (%llu substeps x %.4f s) in %.2f ms (%.3f ms/substep)",
                 initializationMilliseconds,
                 static_cast<unsigned long long>(liveStepCount),
                 stepDeltaSeconds,
+                static_cast<unsigned long long>(totalLiveSubsteps),
+                executedSubstepDeltaSeconds,
                 liveRunMilliseconds,
-                millisecondsPerLiveStep);
+                millisecondsPerLiveSubstep);
     if (jumpDurationDays > 0.0) {
         std::printf(" | jump +%.2f d in %.2f ms", jumpDurationDays, jumpRunMilliseconds);
     }
@@ -232,8 +299,24 @@ int main(int argumentCount, char** argumentValues) {
                 probeSample.flowEastMetersPerSecond,
                 probeSample.flowNorthMetersPerSecond);
 
+    const bool stabilityOk =
+        std::isfinite(finalDiagnostics.courantFriedrichsLewyNumber) &&
+        finalDiagnostics.courantFriedrichsLewyNumber <= worldState.planetConfiguration.maximumCourantNumber &&
+        std::isfinite(finalDiagnostics.relativeMassDrift) &&
+        std::isfinite(finalDiagnostics.relativeEnergyBudgetDrift);
+    if (!stabilityOk) {
+        std::fprintf(
+            stderr,
+            "[diagnostics] FAILED stability gate: Courant = %.4f (limit %.4f), dM/M0 = %+.3e, energy drift = %+.3e\n",
+            finalDiagnostics.courantFriedrichsLewyNumber,
+            worldState.planetConfiguration.maximumCourantNumber,
+            finalDiagnostics.relativeMassDrift,
+            finalDiagnostics.relativeEnergyBudgetDrift
+        );
+    }
+
     gpuSimulationEngine.shutdown();
     graphicsDevice.shutdown();
     SDL_Quit();
-    return 0;
+    return stabilityOk ? 0 : 1;
 }

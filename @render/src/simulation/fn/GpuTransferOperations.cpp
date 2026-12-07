@@ -1,4 +1,4 @@
-// Cohesive SDL_GPU buffer/transfer lifecycle and single-pass surface/ledger/interior upload and download helpers (413 lines).
+// Cohesive SDL_GPU buffer/transfer lifecycle and single-pass surface/ledger/interior upload and download helpers (421 lines).
 #include "simulation/fn/GpuTransferOperations.hpp"
 
 #include <cstring>
@@ -50,6 +50,7 @@ void releaseGpuSimulationResources(GpuSimulationResources& resources) noexcept {
     resources.planetCellUpdatePipeline = nullptr;
     resources.planetRadiativeJumpPipeline = nullptr;
     resources.surfaceFluidStepPipeline = nullptr;
+    resources.surfaceInitializeDomainsPipeline = nullptr;
     resources.surfaceRadiativeJumpPipeline = nullptr;
     resources.surfaceAnchorInteriorStepPipeline = nullptr;
     resources.surfaceFluidCouplePipeline = nullptr;
@@ -362,7 +363,14 @@ bool uploadActiveSurfaceAndLedger(
     SDL_UnmapGPUTransferBuffer(resources.gpuDevice, resources.surfaceAnchorInteriorUploadBuffer);
 
     SDL_GPUCommandBuffer* commandBuffer = SDL_AcquireGPUCommandBuffer(resources.gpuDevice);
+    if (commandBuffer == nullptr) {
+        return false;
+    }
     SDL_GPUCopyPass* copyPass = SDL_BeginGPUCopyPass(commandBuffer);
+    if (copyPass == nullptr) {
+        SDL_CancelGPUCommandBuffer(commandBuffer);
+        return false;
+    }
     SDL_GPUTransferBufferLocation surfaceSource{resources.surfaceUploadStagingBuffer, 0U};
     SDL_GPUBufferRegion surfaceDestination{
         resources.surfaceCellStateBuffers[resources.activeSurfaceBufferIndex], 0U, surfaceBytes
@@ -380,14 +388,14 @@ bool uploadActiveSurfaceAndLedger(
 
     if (waitForCompletion) {
         SDL_GPUFence* fence = SDL_SubmitGPUCommandBufferAndAcquireFence(commandBuffer);
-        if (fence != nullptr) {
-            SDL_WaitForGPUFences(resources.gpuDevice, true, &fence, 1U);
-            SDL_ReleaseGPUFence(resources.gpuDevice, fence);
+        if (fence == nullptr) {
+            return false;
         }
-    } else {
-        SDL_SubmitGPUCommandBuffer(commandBuffer);
+        SDL_WaitForGPUFences(resources.gpuDevice, true, &fence, 1U);
+        SDL_ReleaseGPUFence(resources.gpuDevice, fence);
+        return true;
     }
-    return true;
+    return SDL_SubmitGPUCommandBuffer(commandBuffer);
 }
 
 void uploadSurfaceAnchorInteriorWithinCommandBuffer(

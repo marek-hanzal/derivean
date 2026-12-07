@@ -28,6 +28,7 @@ struct GpuSimulationResources {
     SDL_GPUComputePipeline* planetCellUpdatePipeline = nullptr;
     SDL_GPUComputePipeline* planetRadiativeJumpPipeline = nullptr;
     SDL_GPUComputePipeline* surfaceFluidStepPipeline = nullptr;
+    SDL_GPUComputePipeline* surfaceInitializeDomainsPipeline = nullptr;
     SDL_GPUComputePipeline* surfaceRadiativeJumpPipeline = nullptr;
     SDL_GPUComputePipeline* surfaceAnchorInteriorStepPipeline = nullptr;
     SDL_GPUComputePipeline* surfaceFluidCouplePipeline = nullptr;

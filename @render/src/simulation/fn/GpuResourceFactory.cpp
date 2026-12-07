@@ -1,10 +1,12 @@
-// Cohesive GPU simulation compute pipeline acquisition and initial storage/uniform buffer factory (260 lines).
+// Cohesive GPU simulation compute pipeline acquisition and initial storage/uniform buffer factory (292 lines).
 #include "simulation/fn/GpuResourceFactory.hpp"
 
 #include "gpu/constant/GpuSurfaceDomainConstants.hpp"
 #include "gpu/fn/BuildGpuInitialBuffers.hpp"
 #include "gpu/type/GpuHorizonSeamTriangle.hpp"
+#include "planet/fn/InspectPlanetState.hpp"
 #include "simulation/fn/GpuTransferOperations.hpp"
+#include "simulation/fn/SurfaceComputeDispatch.hpp"
 #include "simulation/fn/SurfaceRegionPersistence.hpp"
 #include "simulation/type/SurfaceAnchorInteriorColumn.hpp"
 #include "simulation/type/SurfaceDomainLedgerEntry.hpp"
@@ -38,6 +40,11 @@ bool createSimulationPipelines(
         .resourcePath = "shader/simulation/PlanetRadiativeJump.comp",
         .readOnlyStorageBufferCount = 5U, .readWriteStorageBufferCount = 2U, .uniformBufferCount = 1U,
         .threadCountX = 64U, .threadCountY = 1U, .threadCountZ = 1U,
+    });
+    resources.surfaceInitializeDomainsPipeline = graphicsDevice.acquireCachedComputePipeline({
+        .resourcePath = "shader/simulation/SurfaceInitializeDomains.comp",
+        .readOnlyStorageBufferCount = 2U, .readWriteStorageBufferCount = 1U, .uniformBufferCount = 1U,
+        .threadCountX = 8U, .threadCountY = 8U, .threadCountZ = 1U,
     });
     resources.surfaceFluidStepPipeline = graphicsDevice.acquireCachedComputePipeline({
         .resourcePath = "shader/simulation/SurfaceContinuumStep.comp",
@@ -83,6 +90,7 @@ bool createSimulationPipelines(
     return resources.planetEdgeFluxPipeline != nullptr &&
            resources.planetCellUpdatePipeline != nullptr &&
            resources.planetRadiativeJumpPipeline != nullptr &&
+           resources.surfaceInitializeDomainsPipeline != nullptr &&
            resources.surfaceFluidStepPipeline != nullptr &&
            resources.surfaceRadiativeJumpPipeline != nullptr &&
            resources.surfaceAnchorInteriorStepPipeline != nullptr &&
@@ -115,14 +123,6 @@ bool initializeGpuSimulationResources(
     const auto initialMantleLayerStates =
         engine::gpu::buildGpuPlanetInitialMantleLayerStates(worldState.initialPlanetState);
     const auto globeVertices = engine::gpu::buildGpuPlanetGlobeVertices(worldState.planetGrid);
-    const auto initialSurfaceStates = engine::gpu::buildGpuInitialSurfaceDomains(
-        worldState.planetGrid,
-        worldState.planetConfiguration,
-        worldState.currentPlanetState,
-        worldState.surfaceAnchor,
-        worldState.elapsedSimulationSeconds,
-        *worldState.performanceThreadPool
-    );
 
     resources.planetCellCount = static_cast<std::uint32_t>(initialPlanetStates.size());
     resources.planetEdgeCount = static_cast<std::uint32_t>(edgeGeometry.size());
@@ -138,7 +138,8 @@ bool initializeGpuSimulationResources(
     const std::uint32_t mantleLayerBytes =
         static_cast<std::uint32_t>(initialMantleLayerStates.size() * sizeof(engine::gpu::GpuPlanetMantleLayerState));
     const std::uint32_t edgeFluxBytes = resources.planetEdgeCount * kEdgeFluxBytesPerEdge;
-    const std::uint32_t surfaceStateBytes = static_cast<std::uint32_t>(initialSurfaceStates.size() * sizeof(engine::gpu::GpuSurfaceCellState));
+    const std::uint32_t surfaceStateBytes =
+        engine::gpu::gpuSurfaceTotalCellCount * static_cast<std::uint32_t>(sizeof(engine::gpu::GpuSurfaceCellState));
     const std::uint32_t scratchBytes = kGroupFluxScratchCapacityEntries * 16U;
     const std::uint32_t ledgerBytes = engine::gpu::gpuSurfaceDomainCount * static_cast<std::uint32_t>(sizeof(SurfaceDomainLedgerEntry));
 
@@ -161,8 +162,8 @@ bool initializeGpuSimulationResources(
     resources.planetCellStateBuffers[1] = graphicsDevice.createInitializedStorageBuffer(storageUsage, initialPlanetStates.data(), planetStateBytes);
     resources.planetMantleLayerBuffers[0] = graphicsDevice.createInitializedStorageBuffer(computeStorageUsage, initialMantleLayerStates.data(), mantleLayerBytes);
     resources.planetMantleLayerBuffers[1] = graphicsDevice.createInitializedStorageBuffer(computeStorageUsage, initialMantleLayerStates.data(), mantleLayerBytes);
-    resources.surfaceCellStateBuffers[0] = graphicsDevice.createInitializedStorageBuffer(storageUsage, initialSurfaceStates.data(), surfaceStateBytes);
-    resources.surfaceCellStateBuffers[1] = graphicsDevice.createInitializedStorageBuffer(storageUsage, initialSurfaceStates.data(), surfaceStateBytes);
+    resources.surfaceCellStateBuffers[0] = graphicsDevice.createInitializedStorageBuffer(storageUsage, nullptr, surfaceStateBytes);
+    resources.surfaceCellStateBuffers[1] = graphicsDevice.createInitializedStorageBuffer(storageUsage, nullptr, surfaceStateBytes);
     resources.groupFluxScratchBuffer = graphicsDevice.createInitializedStorageBuffer(computeStorageUsage, nullptr, scratchBytes);
     const std::uint32_t surfacePlanetPatchBytes =
         engine::gpu::kMaxSurfacePlanetPatchTriangles *
@@ -254,6 +255,37 @@ bool initializeGpuSimulationResources(
 
     resources.domainShiftRemainderEastMeters.fill(0.0);
     resources.domainShiftRemainderNorthMeters.fill(0.0);
+
+    // Initialize all 1,048,576 surface cells directly on GPU using the authoritative PhaseEquilibriumCommon +
+    // SurfaceDelaunayPatchCommon compute shader (zero CPU surface physics or 64 MB startup upload, #112).
+    const auto initialAnchorSample = derivean::simulation::planet::samplePlanetContinuousAtDirection(
+        worldState.planetGrid,
+        worldState.planetConfiguration,
+        worldState.currentPlanetState,
+        worldState.surfaceAnchor.anchorDirection
+    );
+    const engine::gpu::SurfacePlanetSpatialPatch initialSpatialPatch = engine::gpu::sampleSurfacePlanetSpatialPatch(
+        worldState.planetGrid,
+        worldState.planetConfiguration,
+        worldState.currentPlanetState,
+        worldState.surfaceAnchor
+    );
+    if (!initializeSurfaceDomainsAndResetLedgerOnGpu(
+            resources,
+            worldState.planetConfiguration,
+            initialAnchorSample.specificEnthalpyEquivalentKelvin,
+            worldState.currentPlanetState.primaryFluidMaterial,
+            worldState.surfaceAnchor,
+            worldState.elapsedSimulationSeconds,
+            initialAnchorSample.fluidDepthMeters,
+            initialSpatialPatch.hasSpatialSamples ? &initialSpatialPatch : nullptr,
+            initialInteriorColumn,
+            true
+        )) {
+        std::fprintf(stderr, "[render] Failed to initialize GPU surface domains.\n");
+        releaseGpuSimulationResources(resources);
+        return false;
+    }
     return true;
 }
 

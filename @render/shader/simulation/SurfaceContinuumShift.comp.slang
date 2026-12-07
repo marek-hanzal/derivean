@@ -1,22 +1,12 @@
-// Cohesive coordinate-preserving GPU surface domain shift with 48-bit parent enthalpy inheritance, exact GPU Delaunay patch, sphere-anchored crust relief, and shift ledger (531 lines).
+// Cohesive coordinate-preserving GPU surface domain shift with 48-bit parent enthalpy inheritance, exact GPU Delaunay patch, sphere-anchored crust relief, and shift ledger.
 #include "simulation/PhaseEquilibriumCommon.slang"
+#include "simulation/SurfaceDelaunayPatchCommon.slang"
 
 struct SurfaceCellState {
     float4 depthMomentumTemperature;
     float4 enthalpyAndRates;
     float4 substrateAndMaterial;
     float4 precisionAndThermodynamics;
-};
-
-struct PlanetDelaunayTriangle {
-    float4 dualBasis0AndBedrock0;
-    float4 dualBasis1AndBedrock1;
-    float4 dualBasis2AndBedrock2;
-    float4 fluidDepth012;
-    float4 depthEnthalpyHigh012;
-    float4 depthEnthalpyLow012;
-    float4 chemicalCrust012AndBasaltSlot;
-    float4 felsicFraction012AndGraniteSlot;
 };
 
 struct ShiftUniforms {
@@ -67,104 +57,30 @@ uint computeFlatIndexClamped(uint domainIndex, int eastIndex, int northIndex) {
     return domainIndex * kCellsPerDomain + clampedNorth * kDomainDimension + clampedEast;
 }
 
-// Evaluates the exact sphere-anchored volcanic crust relief [m] matching BuildSurfaceCrustReliefParams.cpp (#108).
+// Evaluates the exact sphere-anchored volcanic crust relief [m] via SurfaceDelaunayPatchCommon (#108, #112).
 float evaluateGlobalCrustRelief(float localEastMeters, float localNorthMeters, float planetRadiusMeters) {
-    const float radius = max(planetRadiusMeters, 1.0);
-    const float distanceMeters = sqrt(localEastMeters * localEastMeters + localNorthMeters * localNorthMeters);
-    const float theta = distanceMeters / radius;
-    const float sinc = (theta > 1.0e-4) ? (sin(theta) / theta) : (1.0 - (theta * theta) * (1.0 / 6.0));
-    const float halfSin = sin(0.5 * theta);
-    const float dE = localEastMeters * sinc;
-    const float dN = localNorthMeters * sinc;
-    const float dU = -2.0 * radius * halfSin * halfSin;
-
-    float reliefMeters = 0.0;
-    [unroll]
-    for (uint m = 0u; m < 4u; ++m) {
-        const float amp = uniforms.crustReliefAmplitudes03[m];
-        if (amp > 0.0) {
-            const float4 kv = uniforms.crustReliefWaveVectorAndPhase[m];
-            reliefMeters += amp * sin(kv.w + kv.x * dE + kv.y * dN + kv.z * dU);
-        }
-    }
-    [unroll]
-    for (uint m = 0u; m < 4u; ++m) {
-        const float amp = uniforms.crustReliefAmplitudes47[m];
-        if (amp > 0.0) {
-            const float4 kv = uniforms.crustReliefWaveVectorAndPhase[m + 4u];
-            reliefMeters += amp * sin(kv.w + kv.x * dE + kv.y * dN + kv.z * dU);
-        }
-    }
-    return reliefMeters;
+    return evaluateGlobalCrustReliefCommon(
+        localEastMeters,
+        localNorthMeters,
+        planetRadiusMeters,
+        uniforms.crustReliefWaveVectorAndPhase,
+        uniforms.crustReliefAmplitudes03,
+        uniforms.crustReliefAmplitudes47
+    );
 }
 
-// Samples local planetary chemical crust maturity [0..1] from the Delaunay spatial patch so sub-grid crust
-// relief is strictly driven by authoritative differentiated crust thickness (zero when disabled or unextracted, #95).
+// Samples local planetary chemical crust maturity [0..1] from the shared Delaunay spatial patch (#95, #112).
 float samplePatchCrustMaturityScale(float localEastMeters, float localNorthMeters, float planetRadiusMeters, uint triCount) {
     if (triCount == 0u) {
         return 0.0;
     }
-    const float radius = max(planetRadiusMeters, 1.0);
-    const float distanceMeters = sqrt(localEastMeters * localEastMeters + localNorthMeters * localNorthMeters);
-    const float theta = distanceMeters / radius;
-    const float sinc = (theta > 1.0e-5) ? (sin(theta) / theta) : (1.0 - (theta * theta) * (1.0 / 6.0));
-    const float3 pEnu = float3((localEastMeters / radius) * sinc, (localNorthMeters / radius) * sinc, cos(theta));
-
-    uint bestTriangle = 0u;
-    float bestMinWeight = -1.0e30;
-    float bestW0 = 1.0;
-    float bestW1 = 0.0;
-    float bestW2 = 0.0;
-    for (uint triIdx = 0u; triIdx < triCount; ++triIdx) {
-        const PlanetDelaunayTriangle tri = planetPatchTriangles[triIdx];
-        const float w0 = dot(pEnu, tri.dualBasis0AndBedrock0.xyz);
-        const float w1 = dot(pEnu, tri.dualBasis1AndBedrock1.xyz);
-        const float w2 = dot(pEnu, tri.dualBasis2AndBedrock2.xyz);
-        const float minW = min(w0, min(w1, w2));
-        if (minW > bestMinWeight) {
-            bestMinWeight = minW;
-            bestTriangle = triIdx;
-            bestW0 = w0;
-            bestW1 = w1;
-            bestW2 = w2;
-            if (minW >= -1.0e-5) {
-                break;
-            }
-        }
-    }
-    const PlanetDelaunayTriangle matched = planetPatchTriangles[bestTriangle];
-    if (matched.chemicalCrust012AndBasaltSlot.w < 0.0) {
+    const SurfaceDelaunaySample patchSample = samplePlanetDelaunayPatchCommon(
+        planetPatchTriangles, triCount, localEastMeters, localNorthMeters, planetRadiusMeters
+    );
+    if (!patchSample.differentiationActive) {
         return 0.0;
     }
-    const float cw0 = max(bestW0, 0.0);
-    const float cw1 = max(bestW1, 0.0);
-    const float cw2 = max(bestW2, 0.0);
-    const float invSum = 1.0 / max(cw0 + cw1 + cw2, 1.0e-12);
-    const float localChemCrust =
-        (cw0 * matched.chemicalCrust012AndBasaltSlot.x +
-         cw1 * matched.chemicalCrust012AndBasaltSlot.y +
-         cw2 * matched.chemicalCrust012AndBasaltSlot.z) * invSum;
-    return clamp(localChemCrust / 200.0, 0.0, 1.0);
-}
-
-// Fast-math-safe 48-bit product (hi, lo) = a * b + residual using exact 12-bit mantissa splitting
-// (Dekker 1971, including the Veltkamp split, #86).
-void computeDoubleSingleProductPlusResidual(
-    float factorA,
-    float factorB,
-    float residualTerm,
-    out float highOut,
-    out float lowOut
-) {
-    const float aHigh = asfloat(asuint(factorA) & 0xFFFFF000u);
-    const float aLow = factorA - aHigh;
-    const float bHigh = asfloat(asuint(factorB) & 0xFFFFF000u);
-    const float bLow = factorB - bHigh;
-    highOut = aHigh * bHigh;
-    lowOut = 0.0;
-    addDoubleSingleFastMathSafe(highOut, lowOut, aHigh * bLow + aLow * bHigh);
-    addDoubleSingleFastMathSafe(highOut, lowOut, aLow * bLow);
-    addDoubleSingleFastMathSafe(highOut, lowOut, residualTerm);
+    return clamp(patchSample.chemicalCrustMeters / 200.0, 0.0, 1.0);
 }
 
 // Physical coordinate-preserving domain shift:
@@ -407,66 +323,14 @@ void csMain(
             const float fallbackDepth = max(targetReferenceDepth * 0.2, targetReferenceDepth + uniforms.planetFallbackState.x);
             const uint patchTriangleCount = uint(uniforms.planetPatchParameters.x + 0.5);
             if (patchTriangleCount > 0u) {
-                // Evaluate the exact local spherical Delaunay triangulation at the cell's physical post-shift
-                // coordinates relative to the new anchor so traveling across Delaunay edges never smears
-                // temperatures, phases, bedrock, or thermal column depth (#107).
-                const float distanceMeters = sqrt(newEastMeters * newEastMeters + newNorthMeters * newNorthMeters);
-                const float theta = distanceMeters / planetRadius;
-                const float sinc = (theta > 1.0e-4) ? (sin(theta) / theta) : (1.0 - (theta * theta) * (1.0 / 6.0));
-                const float halfSin = sin(0.5 * theta);
-                const float3 pEnu = float3(
-                    (newEastMeters / planetRadius) * sinc,
-                    (newNorthMeters / planetRadius) * sinc,
-                    1.0 - 2.0 * halfSin * halfSin
+                // Evaluate the exact local spherical Delaunay triangulation via shared SurfaceDelaunayPatchCommon (#107, #112).
+                const SurfaceDelaunaySample patchSample = samplePlanetDelaunayPatchCommon(
+                    planetPatchTriangles, patchTriangleCount, newEastMeters, newNorthMeters, planetRadius
                 );
-
-                uint bestTriangle = 0u;
-                float bestMinWeight = -1.0e30;
-                float bestW0 = 1.0;
-                float bestW1 = 0.0;
-                float bestW2 = 0.0;
-                for (uint triIdx = 0u; triIdx < patchTriangleCount; ++triIdx) {
-                    const PlanetDelaunayTriangle tri = planetPatchTriangles[triIdx];
-                    const float w0 = dot(pEnu, tri.dualBasis0AndBedrock0.xyz);
-                    const float w1 = dot(pEnu, tri.dualBasis1AndBedrock1.xyz);
-                    const float w2 = dot(pEnu, tri.dualBasis2AndBedrock2.xyz);
-                    const float minW = min(w0, min(w1, w2));
-                    if (minW > bestMinWeight) {
-                        bestMinWeight = minW;
-                        bestTriangle = triIdx;
-                        bestW0 = w0;
-                        bestW1 = w1;
-                        bestW2 = w2;
-                        if (minW >= -1.0e-5) {
-                            break;
-                        }
-                    }
-                }
-
-                const PlanetDelaunayTriangle matched = planetPatchTriangles[bestTriangle];
-                const float cw0 = max(bestW0, 0.0);
-                const float cw1 = max(bestW1, 0.0);
-                const float cw2 = max(bestW2, 0.0);
-                const float weightSum = cw0 + cw1 + cw2;
-                const float invWeightSum = (weightSum > 1.0e-12) ? (1.0 / weightSum) : 1.0;
-                const float nw0 = cw0 * invWeightSum;
-                const float nw1 = cw1 * invWeightSum;
-                const float nw2 = cw2 * invWeightSum;
-
-                const float localBedrockElevation =
-                    nw0 * matched.dualBasis0AndBedrock0.w +
-                    nw1 * matched.dualBasis1AndBedrock1.w +
-                    nw2 * matched.dualBasis2AndBedrock2.w;
-                const float h0 = max(matched.fluidDepth012.x, 1.0e-3);
-                const float h1 = max(matched.fluidDepth012.y, 1.0e-3);
-                const float h2 = max(matched.fluidDepth012.z, 1.0e-3);
-                const float localThermalColumnDepth = max(nw0 * h0 + nw1 * h1 + nw2 * h2, 1.0e-3);
-
-                const float baseTheta = matched.depthEnthalpyHigh012.x / h0;
-                const float r0 = (matched.depthEnthalpyHigh012.x - h0 * baseTheta) + matched.depthEnthalpyLow012.x;
-                const float r1 = (matched.depthEnthalpyHigh012.y - h1 * baseTheta) + matched.depthEnthalpyLow012.y;
-                const float r2 = (matched.depthEnthalpyHigh012.z - h2 * baseTheta) + matched.depthEnthalpyLow012.z;
-                const float residualTheta = (nw0 * r0 + nw1 * r1 + nw2 * r2) / localThermalColumnDepth;
+                const float localBedrockElevation = patchSample.bedrockElevationMeters;
+                const float localThermalColumnDepth = patchSample.thermalColumnDepthMeters;
+                const float baseTheta = patchSample.baseTheta;
+                const float residualTheta = patchSample.residualTheta;
                 const float localSpecificEnthalpy = baseTheta + residualTheta;
 
                 const uint thermoMaterialIndex = clamp(uint(uniforms.planetFallbackThermodynamics.z + 0.5), 0u, 127u);
@@ -490,22 +354,11 @@ void csMain(
                     equilibratedMaterialIndex,
                     isRheologicallyLocked
                 );
-                const float localChemCrust =
-                    nw0 * matched.chemicalCrust012AndBasaltSlot.x +
-                    nw1 * matched.chemicalCrust012AndBasaltSlot.y +
-                    nw2 * matched.chemicalCrust012AndBasaltSlot.z;
-                const float localFelsicFrac =
-                    nw0 * matched.felsicFraction012AndGraniteSlot.x +
-                    nw1 * matched.felsicFraction012AndGraniteSlot.y +
-                    nw2 * matched.felsicFraction012AndGraniteSlot.z;
-                const bool diffActive = (matched.chemicalCrust012AndBasaltSlot.w >= 0.0);
-                if (isRheologicallyLocked && diffActive) {
-                    if (localChemCrust >= 2000.0 && localFelsicFrac >= 0.70 && matched.felsicFraction012AndGraniteSlot.w >= 0.0) {
-                        equilibratedMaterialIndex = uint(matched.felsicFraction012AndGraniteSlot.w + 0.5);
-                    } else if (localChemCrust >= 400.0 && localFelsicFrac >= 0.30) {
-                        equilibratedMaterialIndex = uint(matched.chemicalCrust012AndBasaltSlot.w + 0.5);
-                    }
-                }
+                equilibratedMaterialIndex = resolveDifferentiatedSolidSlotCommon(
+                    equilibratedMaterialIndex, isRheologicallyLocked, patchSample
+                );
+                const float localChemCrust = patchSample.chemicalCrustMeters;
+                const bool diffActive = patchSample.differentiationActive;
 
                 float localEnthalpyHigh = 0.0;
                 float localEnthalpyLow = 0.0;

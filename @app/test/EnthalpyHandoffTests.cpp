@@ -1,15 +1,14 @@
-// Cohesive GPU contract test suite for #78 conserved enthalpy handoff, bounded normalization, and parent-shift phase equilibrium (558 lines).
+// Cohesive GPU contract test suite for #78 conserved enthalpy handoff, bounded normalization, and parent-shift phase equilibrium (572 lines).
 #include "GpuContractTestHelpers.hpp"
 #include "GpuContractTests.hpp"
 
-#include "gpu/fn/BuildGpuInitialBuffers.hpp"
+#include "gpu/constant/GpuSurfaceDomainConstants.hpp"
 #include "material/fn/MaterialCatalog.hpp"
 #include "material/fn/PhaseEquilibrium.hpp"
 #include "math/fn/Vector3DoubleOperations.hpp"
 #include "planet/fn/InitializePlanetState.hpp"
 #include "planet/fn/InspectPlanetState.hpp"
 #include "sphere/fn/BuildVoronoiSphereGrid.hpp"
-#include "threading/service/NativeThreadPool.hpp"
 #include "voxel/fn/SurfaceAnchorFunctions.hpp"
 #include "world/fn/SimulationWorldFunctions.hpp"
 
@@ -22,7 +21,6 @@ namespace derivean::application::test {
 
 bool verifyEnthalpyHandoffAcrossPhaseBoundaries78(const render::device::GraphicsDevice& graphicsDevice) {
     using namespace derivean::simulation;
-    engine::threading::NativeThreadPool performancePool(engine::threading::ThreadQualityOfService::PerformanceCore);
 
     auto checkDomainEnthalpyMatchesAnchor = [&](
         const char* label,
@@ -58,9 +56,25 @@ bool verifyEnthalpyHandoffAcrossPhaseBoundaries78(const render::device::Graphics
             (expectedAnchorEnthalpy >= initMinimumEnthalpy) ? config.minimumTemperatureKelvin : effectiveFloorTemp;
 
         const auto anchor = engine::voxel::buildSurfaceAnchorAtDirection(grid, unitDirection);
-        const auto domains = engine::gpu::buildGpuInitialSurfaceDomains(
-            grid, config, state, anchor, state.elapsedTimeSeconds, performancePool
-        );
+        engine::world::SimulationWorldState probeWorld{};
+        probeWorld.planetConfiguration = config;
+        probeWorld.planetGrid = grid;
+        probeWorld.initialPlanetState = state;
+        probeWorld.currentPlanetState = state;
+        probeWorld.surfaceAnchor = anchor;
+        probeWorld.elapsedSimulationSeconds = state.elapsedTimeSeconds;
+        render::simulation::GpuSimulationEngine initEngine;
+        if (!initEngine.initialize(graphicsDevice, probeWorld)) {
+            std::fprintf(stderr, "[test-gpu] FAILED (#78 %s): GpuSimulationEngine::initialize failed\n", label);
+            return false;
+        }
+        std::vector<engine::gpu::GpuSurfaceCellState> domains;
+        const bool downloaded = initEngine.downloadActiveSurfaceStates(domains);
+        initEngine.shutdown();
+        if (!downloaded || domains.size() != engine::gpu::gpuSurfaceTotalCellCount) {
+            std::fprintf(stderr, "[test-gpu] FAILED (#78 %s): downloadActiveSurfaceStates failed\n", label);
+            return false;
+        }
 
         for (std::uint32_t domainIndex = 0U; domainIndex < engine::gpu::gpuSurfaceDomainCount; ++domainIndex) {
             const std::size_t domainStart = static_cast<std::size_t>(domainIndex) * engine::gpu::gpuSurfaceCellsPerDomain;

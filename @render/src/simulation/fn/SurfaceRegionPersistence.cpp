@@ -1,4 +1,4 @@
-// Cohesive LRU cache, orbital macro-epoch invalidation, epoch-deduplicated vertex snapshot compaction, and eviction-recovery origin history for planetary landing transitions (774 lines).
+// Cohesive LRU cache, orbital macro-epoch invalidation, epoch-deduplicated vertex snapshot compaction, and transactional GPU-initialized landing transitions (817 lines).
 #include "simulation/fn/SurfaceRegionPersistence.hpp"
 
 #include "gpu/fn/BuildGpuInitialBuffers.hpp"
@@ -15,6 +15,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdio>
 
 namespace derivean::render::simulation {
 
@@ -462,9 +463,23 @@ void preparePendingSurfaceTransition(
         saveDepartingRegionToCache(resources, persistence, worldState, transition, executedStepCount);
     }
 
-    // Path A: Hot RAM cache hit.
+    // Path A: Hot RAM cache hit. Commit GPU upload before mutating surface anchor, remainders, or replay (#111).
     if (auto cachedTarget = findCached(transition.targetAnchor);
         cachedTarget != persistence.surfaceRegionCache.end()) {
+        if (!uploadActiveSurfaceAndLedger(
+                resources,
+                cachedTarget->surfaceCellStates,
+                cachedTarget->boundaryLedger,
+                cachedTarget->interiorColumn,
+                false
+            )) {
+            std::fprintf(
+                stderr,
+                "[render] Path A surface cache upload failed; preserving departing surface and pending transition.\n"
+            );
+            worldState.pendingSurfaceTransition = transition;
+            return;
+        }
         persistence.replayState = PendingSurfaceReplayState{};
         cachedTarget->lastUsedSequenceNumber = ++persistence.cacheAccessSequenceCounter;
         worldState.surfaceAnchor = cachedTarget->surfaceAnchor;
@@ -472,13 +487,6 @@ void preparePendingSurfaceTransition(
         worldState.pendingCrosshairTeleport = false;
         resources.domainShiftRemainderEastMeters = cachedTarget->domainShiftRemainderEastMeters;
         resources.domainShiftRemainderNorthMeters = cachedTarget->domainShiftRemainderNorthMeters;
-        uploadActiveSurfaceAndLedger(
-            resources,
-            cachedTarget->surfaceCellStates,
-            cachedTarget->boundaryLedger,
-            cachedTarget->interiorColumn,
-            false
-        );
 
         if (const VisitedSurfaceRegionHistory* targetHistory =
                 findVisitedRegionHistory(persistence, transition.targetAnchor, planetRadius)) {
@@ -498,17 +506,9 @@ void preparePendingSurfaceTransition(
         return;
     }
 
-    // Path B: Evicted visited region deterministic reconstruction from compact origin + shift history.
+    // Path B: Evicted visited region deterministic reconstruction on GPU from compact origin + shift history (#112, #111).
     if (const VisitedSurfaceRegionHistory* evictedHistory =
             findVisitedRegionHistory(persistence, transition.targetAnchor, planetRadius)) {
-        persistence.replayState = PendingSurfaceReplayState{};
-        persistence.activeRegionHistory = *evictedHistory;
-        worldState.surfaceAnchor = evictedHistory->currentAnchor;
-        worldState.surfaceAnchorGeneration += 1ULL;
-        worldState.pendingCrosshairTeleport = false;
-        resources.domainShiftRemainderEastMeters = evictedHistory->creationDomainShiftRemainderEastMeters;
-        resources.domainShiftRemainderNorthMeters = evictedHistory->creationDomainShiftRemainderNorthMeters;
-
         engine::gpu::SurfacePlanetSpatialPatch creationSpatialPatch{};
         if (evictedHistory->hasCreationSpatialPatch) {
             creationSpatialPatch = engine::gpu::reconstructSurfacePlanetSpatialPatchFromSnapshots(
@@ -520,26 +520,33 @@ void preparePendingSurfaceTransition(
                 persistence.recordedPlanetCellSnapshots
             );
         }
-        thread_local std::vector<engine::gpu::GpuSurfaceCellState> reconstructedInitial;
-        engine::gpu::buildGpuInitialSurfaceDomainsFromAnchorConditionsInto(
-            worldState.planetConfiguration,
-            evictedHistory->creationAnchorSpecificEnthalpyEquivalentKelvin,
-            evictedHistory->creationPrimaryMaterial,
-            evictedHistory->creationAnchor,
-            evictedHistory->creationElapsedTimeSeconds,
-            *worldState.performanceThreadPool,
-            reconstructedInitial,
-            evictedHistory->creationThermalColumnDepthMeters,
-            creationSpatialPatch.hasSpatialSamples ? &creationSpatialPatch : nullptr
-        );
-        const std::array<SurfaceDomainLedgerEntry, engine::gpu::gpuSurfaceDomainCount> zeroLedger{};
-        uploadActiveSurfaceAndLedger(
-            resources,
-            reconstructedInitial,
-            zeroLedger,
-            evictedHistory->creationInteriorColumn,
-            false
-        );
+        if (!initializeSurfaceDomainsAndResetLedgerOnGpu(
+                resources,
+                worldState.planetConfiguration,
+                evictedHistory->creationAnchorSpecificEnthalpyEquivalentKelvin,
+                evictedHistory->creationPrimaryMaterial,
+                evictedHistory->creationAnchor,
+                evictedHistory->creationElapsedTimeSeconds,
+                evictedHistory->creationThermalColumnDepthMeters,
+                creationSpatialPatch.hasSpatialSamples ? &creationSpatialPatch : nullptr,
+                evictedHistory->creationInteriorColumn,
+                false
+            )) {
+            std::fprintf(
+                stderr,
+                "[render] Path B GPU surface domain initialization failed; preserving departing surface and pending transition.\n"
+            );
+            worldState.pendingSurfaceTransition = transition;
+            return;
+        }
+
+        persistence.replayState = PendingSurfaceReplayState{};
+        persistence.activeRegionHistory = *evictedHistory;
+        worldState.surfaceAnchor = evictedHistory->currentAnchor;
+        worldState.surfaceAnchorGeneration += 1ULL;
+        worldState.pendingCrosshairTeleport = false;
+        resources.domainShiftRemainderEastMeters = evictedHistory->creationDomainShiftRemainderEastMeters;
+        resources.domainShiftRemainderNorthMeters = evictedHistory->creationDomainShiftRemainderNorthMeters;
 
         queueOrCompleteSurfaceReplay(
             resources,
@@ -620,13 +627,12 @@ void preparePendingSurfaceTransition(
             nearbySpatialPatch.hasSpatialSamples,
         };
 
-        persistence.activeRegionHistory.currentAnchor = transition.targetAnchor;
-        persistence.activeRegionHistory.appliedShifts.push_back(nearbyShift);
-        upsertVisitedRegionHistory(persistence, persistence.activeRegionHistory, planetRadius);
-
         // If the departing site is still catching up via an active replay (#72, #81), keep that replay running
         // with its historical replayAnchor and schedule this nearby shift at the target epoch.
         if (wasReplayActive) {
+            persistence.activeRegionHistory.currentAnchor = transition.targetAnchor;
+            persistence.activeRegionHistory.appliedShifts.push_back(nearbyShift);
+            upsertVisitedRegionHistory(persistence, persistence.activeRegionHistory, planetRadius);
             persistence.replayState.replayShifts.push_back(nearbyShift);
             worldState.pendingSurfaceTransition.isReplayInProgress = true;
             worldState.activeViewMode = engine::camera::ViewMode::OrbitalGlobe;
@@ -636,6 +642,16 @@ void preparePendingSurfaceTransition(
         const engine::gpu::GpuCrustReliefParams nearbyCrustRelief =
             engine::gpu::buildSurfaceCrustReliefParams(worldState.planetConfiguration, transition.targetAnchor);
         SDL_GPUCommandBuffer* shiftCommandBuffer = SDL_AcquireGPUCommandBuffer(resources.gpuDevice);
+        if (shiftCommandBuffer == nullptr) {
+            std::fprintf(
+                stderr,
+                "[render] Path C failed to acquire GPU command buffer; deferring nearby landing transition.\n"
+            );
+            worldState.pendingSurfaceTransition = transition;
+            return;
+        }
+        const auto savedRemainderEast = resources.domainShiftRemainderEastMeters;
+        const auto savedRemainderNorth = resources.domainShiftRemainderNorthMeters;
         // Continuously track the target anchor's barycentric interior thermal state on GPU across shifts (#93, #112).
         uploadSurfaceAnchorInteriorWithinCommandBuffer(shiftCommandBuffer, resources, targetInteriorColumn);
         dispatchSurfaceShift(
@@ -650,10 +666,22 @@ void preparePendingSurfaceTransition(
             &nearbyCrustRelief
         );
         SDL_GPUFence* fence = SDL_SubmitGPUCommandBufferAndAcquireFence(shiftCommandBuffer);
-        if (fence != nullptr) {
-            SDL_WaitForGPUFences(resources.gpuDevice, true, &fence, 1U);
-            SDL_ReleaseGPUFence(resources.gpuDevice, fence);
+        if (fence == nullptr) {
+            std::fprintf(
+                stderr,
+                "[render] Path C GPU shift submission failed; deferring nearby landing transition.\n"
+            );
+            resources.domainShiftRemainderEastMeters = savedRemainderEast;
+            resources.domainShiftRemainderNorthMeters = savedRemainderNorth;
+            worldState.pendingSurfaceTransition = transition;
+            return;
         }
+        SDL_WaitForGPUFences(resources.gpuDevice, true, &fence, 1U);
+        SDL_ReleaseGPUFence(resources.gpuDevice, fence);
+
+        persistence.activeRegionHistory.currentAnchor = transition.targetAnchor;
+        persistence.activeRegionHistory.appliedShifts.push_back(nearbyShift);
+        upsertVisitedRegionHistory(persistence, persistence.activeRegionHistory, planetRadius);
 
         const auto arrivalEq = derivean::simulation::material::equilibratePhaseFromEnthalpy(
             anchorSample.specificEnthalpyEquivalentKelvin,
@@ -687,10 +715,7 @@ void preparePendingSurfaceTransition(
         return;
     }
 
-    // Path D: Brand-new distant unvisited region initialized from live synced planet state.
-    persistence.replayState = PendingSurfaceReplayState{};
-    resources.domainShiftRemainderEastMeters.fill(0.0);
-    resources.domainShiftRemainderNorthMeters.fill(0.0);
+    // Path D: Brand-new distant unvisited region initialized directly on GPU from live synced planet state (#112, #111).
     if (std::abs(resources.gpuPlanetCommittedElapsedSeconds - worldState.lastSyncedPlanetTimeSeconds) > 1.0e-9 ||
         worldState.currentPlanetState.completedStepCount != resources.gpuPlanetCommittedStepCount) {
         syncCurrentPlanetStateBlocking(resources, worldState);
@@ -711,23 +736,31 @@ void preparePendingSurfaceTransition(
             newRegionSnapshotEpoch,
             persistence.recordedPlanetCellSnapshots
         );
-    thread_local std::vector<engine::gpu::GpuSurfaceCellState> initializedSurface;
-    engine::gpu::buildGpuInitialSurfaceDomainsFromAnchorConditionsInto(
-        worldState.planetConfiguration,
-        anchorSample.specificEnthalpyEquivalentKelvin,
-        worldState.currentPlanetState.primaryFluidMaterial,
-        transition.targetAnchor,
-        worldState.elapsedSimulationSeconds,
-        *worldState.performanceThreadPool,
-        initializedSurface,
-        anchorSample.fluidDepthMeters,
-        &newSpatialPatch
-    );
     const SurfaceAnchorInteriorColumn newInteriorColumn =
         sampleAuthoritativeHostInteriorColumn(worldState, transition.targetAnchor);
-    const std::array<SurfaceDomainLedgerEntry, engine::gpu::gpuSurfaceDomainCount> zeroLedger{};
-    uploadActiveSurfaceAndLedger(resources, initializedSurface, zeroLedger, newInteriorColumn, false);
+    if (!initializeSurfaceDomainsAndResetLedgerOnGpu(
+            resources,
+            worldState.planetConfiguration,
+            anchorSample.specificEnthalpyEquivalentKelvin,
+            worldState.currentPlanetState.primaryFluidMaterial,
+            transition.targetAnchor,
+            worldState.elapsedSimulationSeconds,
+            anchorSample.fluidDepthMeters,
+            newSpatialPatch.hasSpatialSamples ? &newSpatialPatch : nullptr,
+            newInteriorColumn,
+            false
+        )) {
+        std::fprintf(
+            stderr,
+            "[render] Path D GPU surface domain initialization failed; preserving departing surface and pending transition.\n"
+        );
+        worldState.pendingSurfaceTransition = transition;
+        return;
+    }
 
+    persistence.replayState = PendingSurfaceReplayState{};
+    resources.domainShiftRemainderEastMeters.fill(0.0);
+    resources.domainShiftRemainderNorthMeters.fill(0.0);
     persistence.activeRegionHistory = VisitedSurfaceRegionHistory{
         transition.targetAnchor,
         transition.targetAnchor,
@@ -749,23 +782,29 @@ void preparePendingSurfaceTransition(
     worldState.activeSurfaceBufferMacroEpoch = worldState.orbitalMacroEpoch;
     worldState.pendingSurfaceTransition.isReplayInProgress = false;
     worldState.pendingSurfaceTransition.replayProgressFraction = 1.0;
-    const std::size_t d0CenterIndex = 256U * engine::gpu::gpuSurfaceDomainDimension + 256U;
-    const auto& d0CenterCell = initializedSurface[d0CenterIndex];
-    const float planetRefDepthF = static_cast<float>(worldState.planetConfiguration.referenceFluidDepthMeters);
-    const float d0CenterPlanetOffset =
-        (d0CenterCell.thermalColumnDepthMeters > 0.0f && planetRefDepthF > 0.0f)
-            ? (d0CenterCell.thermalColumnDepthMeters - planetRefDepthF)
-            : 0.0f;
+
+    const auto arrivalEq = derivean::simulation::material::equilibratePhaseFromEnthalpy(
+        anchorSample.specificEnthalpyEquivalentKelvin,
+        worldState.currentPlanetState.primaryFluidMaterial
+    );
+    const double arrivalSolidScale =
+        1.0 - derivean::simulation::material::computeMobileLiquidFraction(arrivalEq.solidFraction);
+    const auto arrivalCrustRelief =
+        engine::gpu::buildSurfaceCrustReliefParams(worldState.planetConfiguration, transition.targetAnchor);
+    const double arrivalReliefM = (arrivalSolidScale > 0.0)
+        ? (arrivalSolidScale * engine::gpu::evaluateSurfaceCrustReliefMeters(
+              arrivalCrustRelief, 0.0, 0.0, worldState.planetConfiguration.planetRadiusMeters
+          ))
+        : 0.0;
     const float actualCenterSurfaceHeight =
-        d0CenterCell.bedrockElevationMeters + d0CenterPlanetOffset +
-        (d0CenterCell.fluidDepthMeters - engine::gpu::gpuSurfaceDomainReferenceDepthMeters[0]);
+        static_cast<float>(anchorSample.surfaceElevationOffsetMeters + arrivalReliefM);
     resources.latestProbeResult = engine::gpu::GpuSurfaceProbeResult{};
     resources.latestProbeResult.playerFootSurfaceHeightMeters = actualCenterSurfaceHeight;
     resources.latestProbeResult.footEastSurfaceHeightMeters = actualCenterSurfaceHeight;
     resources.latestProbeResult.footWestSurfaceHeightMeters = actualCenterSurfaceHeight;
     resources.latestProbeResult.footNorthSurfaceHeightMeters = actualCenterSurfaceHeight;
     resources.latestProbeResult.footSouthSurfaceHeightMeters = actualCenterSurfaceHeight;
-    resources.latestProbeResult.footSolidFraction = d0CenterCell.solidFraction;
+    resources.latestProbeResult.footSolidFraction = static_cast<float>(arrivalEq.solidFraction);
     resources.publishedProbeSequence = resources.nextProbeSequence++;
     worldState.latestSurfaceProbeResult = resources.latestProbeResult;
     worldState.cameraState.surfacePositionMeters.y =
