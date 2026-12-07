@@ -1,6 +1,7 @@
-// Cohesive GPU contract tests for Slice 4.1 (#93), Slice 4.2b (#106), Slice 4.3 (#95), #140 mantle diffusion, and #141 piecewise enthalpy-regime geothermal exchange: GPU 48-bit energy closure, emergent 2-layer Rayleigh-Benard plumes, 3-layer separation, Shaw (1970) & Katz et al. (2003) melt-capped batch melting, crust age, Airy isostatic mountains/basins propagated to D0-D3 voxels, #95 mass-cap/remelt conservation, #140 Chebyshev mantle diffusivity invariance/conservation, #141 isothermal/mushy/multi-regime geothermal exchange, and same-seed A/B toggles (3910 lines).
+// Cohesive GPU contract tests for Slice 4.1 (#93), Slice 4.2b (#106), Slice 4.3 (#95), #140 mantle diffusion, and #141 piecewise enthalpy-regime geothermal exchange: GPU 48-bit energy closure, emergent 2-layer Rayleigh-Benard plumes, 3-layer separation, Shaw (1970) & Katz et al. (2003) melt-capped batch melting, crust age, Airy isostatic mountains/basins propagated to D0-D3 voxels, #95 mass-cap/remelt conservation, #140 Chebyshev mantle diffusivity invariance/conservation, #141 isothermal/mushy/multi-regime geothermal exchange, and same-seed A/B toggles (3914 lines).
 #include "GpuContractTestHelpers.hpp"
 #include "GpuContractTests.hpp"
+#include "IsostaticReliefContractTests.hpp"
 
 #include "interior/fn/InteriorProperties.hpp"
 #include "material/fn/MaterialCatalog.hpp"
@@ -58,6 +59,9 @@ void advancePlanetOnlyWarpYears(
 
 bool verifyInteriorThermalEngineAndCrustGrowth93(const render::device::GraphicsDevice& graphicsDevice) {
     if (!verifyIndependentRadiogenicHeating(graphicsDevice)) {
+        return false;
+    }
+    if (!verifyIsostaticReliefBounds(graphicsDevice)) {
         return false;
     }
 
