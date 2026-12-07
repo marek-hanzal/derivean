@@ -1,13 +1,513 @@
+// Cohesive GPU contract tests for #73 (deterministic two-way AMR coupling overlap & reflux volume/enthalpy) and #135 (paired momentum-conserving coupling & reflux in both directions, multi-level East/North, zero-forcing repeated transfer, low-available-depth coarse-edge control, and uniform-velocity advective consistency) (638 lines).
 #include "GpuContractTestHelpers.hpp"
 #include "GpuContractTests.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <vector>
 
 namespace derivean::application::test {
+
+namespace {
+
+struct CompositeMomentumBudget {
+    double volumeCubicMeters = 0.0;
+    double enthalpyKelvinCubicMeters = 0.0;
+    double integratedMomentumEast = 0.0;
+    double integratedMomentumNorth = 0.0;
+};
+
+CompositeMomentumBudget integrateCompositeNonOverlappingMomentumBudget(
+    const std::vector<engine::gpu::GpuSurfaceCellState>& surfaceStates,
+    const glm::vec4& domainRemainderEastMeters = glm::vec4{0.0f, 0.0f, 0.0f, 0.0f},
+    const glm::vec4& domainRemainderNorthMeters = glm::vec4{0.0f, 0.0f, 0.0f, 0.0f}
+) noexcept {
+    CompositeMomentumBudget budget{};
+    for (std::uint32_t domainIndex = 0U; domainIndex < engine::gpu::gpuSurfaceDomainCount; ++domainIndex) {
+        const double spacingMeters = static_cast<double>(engine::gpu::gpuSurfaceDomainSpacingMeters[domainIndex]);
+        const double cellAreaSquareMeters = spacingMeters * spacingMeters;
+        const double coarseRemainderEast = static_cast<double>(domainRemainderEastMeters[static_cast<int>(domainIndex)]);
+        const double coarseRemainderNorth = static_cast<double>(domainRemainderNorthMeters[static_cast<int>(domainIndex)]);
+
+        double fineMinimumEast = 0.0;
+        double fineMaximumEast = 0.0;
+        double fineMinimumNorth = 0.0;
+        double fineMaximumNorth = 0.0;
+        if (domainIndex > 0U) {
+            const double fineSpacingMeters = static_cast<double>(engine::gpu::gpuSurfaceDomainSpacingMeters[domainIndex - 1U]);
+            const double fineHalfSpanMeters = 256.0 * fineSpacingMeters;
+            const double fineRemainderEast = static_cast<double>(domainRemainderEastMeters[static_cast<int>(domainIndex - 1U)]);
+            const double fineRemainderNorth = static_cast<double>(domainRemainderNorthMeters[static_cast<int>(domainIndex - 1U)]);
+            fineMinimumEast = -fineHalfSpanMeters - fineRemainderEast;
+            fineMaximumEast = fineHalfSpanMeters - fineRemainderEast;
+            fineMinimumNorth = -fineHalfSpanMeters - fineRemainderNorth;
+            fineMaximumNorth = fineHalfSpanMeters - fineRemainderNorth;
+        }
+
+        for (std::uint32_t northIndex = 0U; northIndex < engine::gpu::gpuSurfaceDomainDimension; ++northIndex) {
+            const double cellMinimumNorth = (static_cast<double>(northIndex) - 256.0) * spacingMeters - coarseRemainderNorth;
+            const double cellMaximumNorth = cellMinimumNorth + spacingMeters;
+            const double overlapNorth = (domainIndex > 0U)
+                ? std::max(0.0, std::min(cellMaximumNorth, fineMaximumNorth) - std::max(cellMinimumNorth, fineMinimumNorth))
+                : 0.0;
+
+            for (std::uint32_t eastIndex = 0U; eastIndex < engine::gpu::gpuSurfaceDomainDimension; ++eastIndex) {
+                double exposedAreaSquareMeters = cellAreaSquareMeters;
+                if (overlapNorth > 0.0) {
+                    const double cellMinimumEast = (static_cast<double>(eastIndex) - 256.0) * spacingMeters - coarseRemainderEast;
+                    const double cellMaximumEast = cellMinimumEast + spacingMeters;
+                    const double overlapEast =
+                        std::max(0.0, std::min(cellMaximumEast, fineMaximumEast) - std::max(cellMinimumEast, fineMinimumEast));
+                    exposedAreaSquareMeters = std::max(0.0, cellAreaSquareMeters - overlapEast * overlapNorth);
+                }
+                if (exposedAreaSquareMeters <= 0.0) {
+                    continue;
+                }
+                const auto& cellState = surfaceStates[flatSurfaceIndex(domainIndex, eastIndex, northIndex)];
+                budget.volumeCubicMeters += static_cast<double>(cellState.fluidDepthMeters) * exposedAreaSquareMeters;
+                budget.enthalpyKelvinCubicMeters +=
+                    (static_cast<double>(cellState.depthTemperatureProduct) +
+                     static_cast<double>(cellState.depthTemperatureProductLow)) * exposedAreaSquareMeters;
+                budget.integratedMomentumEast +=
+                    static_cast<double>(cellState.momentumEastMetersSquaredPerSecond) * exposedAreaSquareMeters;
+                budget.integratedMomentumNorth +=
+                    static_cast<double>(cellState.momentumNorthMetersSquaredPerSecond) * exposedAreaSquareMeters;
+            }
+        }
+    }
+    return budget;
+}
+
+double integrateDomainEastMomentum(
+    const std::vector<engine::gpu::GpuSurfaceCellState>& surfaceStates,
+    std::uint32_t domainIndex
+) noexcept {
+    const double spacingMeters = static_cast<double>(engine::gpu::gpuSurfaceDomainSpacingMeters[domainIndex]);
+    const double cellAreaSquareMeters = spacingMeters * spacingMeters;
+    const std::size_t domainOffset = static_cast<std::size_t>(domainIndex) * engine::gpu::gpuSurfaceCellsPerDomain;
+    double momentumEastSum = 0.0;
+    for (std::size_t cellOffset = 0U; cellOffset < engine::gpu::gpuSurfaceCellsPerDomain; ++cellOffset) {
+        momentumEastSum +=
+            static_cast<double>(surfaceStates[domainOffset + cellOffset].momentumEastMetersSquaredPerSecond) *
+            cellAreaSquareMeters;
+    }
+    return momentumEastSum;
+}
+
+engine::gpu::GpuSurfaceCellState makeMobileSurfaceCellState(
+    float fluidDepthMeters,
+    float velocityEastMetersPerSecond,
+    float velocityNorthMetersPerSecond,
+    float temperatureKelvin
+) noexcept {
+    return engine::gpu::GpuSurfaceCellState{
+        fluidDepthMeters,
+        fluidDepthMeters * velocityEastMetersPerSecond,
+        fluidDepthMeters * velocityNorthMetersPerSecond,
+        temperatureKelvin,
+        fluidDepthMeters * temperatureKelvin,
+        0.0f,
+        0.0f,
+        0.0f,
+        0.0f,
+        83.0f,
+        0.0f,
+        0.0f,
+        0.0f,
+        0.0f,
+        83.0f,
+        fluidDepthMeters,
+    };
+}
+
+bool runStaticCouplingPasses(
+    const render::device::GraphicsDevice& graphicsDevice,
+    render::simulation::GpuSimulationEngine& gpuSimulationEngine,
+    const std::vector<engine::gpu::GpuSurfaceCellState>& initialStates,
+    int couplingPassCount,
+    std::vector<engine::gpu::GpuSurfaceCellState>& outputStates
+) {
+    if (!gpuSimulationEngine.uploadSurfaceStatesBlocking(initialStates)) {
+        return false;
+    }
+    for (int passIndex = 0; passIndex < couplingPassCount; ++passIndex) {
+        SDL_GPUCommandBuffer* commandBuffer = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
+        gpuSimulationEngine.dispatchTwoWaySurfaceCoupling(commandBuffer);
+        SDL_GPUFence* fence = SDL_SubmitGPUCommandBufferAndAcquireFence(commandBuffer);
+        if (fence != nullptr) {
+            SDL_WaitForGPUFences(graphicsDevice.deviceHandle(), true, &fence, 1U);
+            SDL_ReleaseGPUFence(graphicsDevice.deviceHandle(), fence);
+        }
+    }
+    return gpuSimulationEngine.downloadActiveSurfaceStates(outputStates);
+}
+
+bool verifyPairedMomentumConservation135(
+    const render::device::GraphicsDevice& graphicsDevice,
+    render::simulation::GpuSimulationEngine& gpuSimulationEngine
+) {
+    const glm::vec4 remainderEastMeters = gpuSimulationEngine.domainShiftRemainderEastMeters();
+    const glm::vec4 remainderNorthMeters = gpuSimulationEngine.domainShiftRemainderNorthMeters();
+
+    auto buildUniformLevelVelocityState =
+        [](const std::array<float, engine::gpu::gpuSurfaceDomainCount>& eastVelocities,
+           const std::array<float, engine::gpu::gpuSurfaceDomainCount>& northVelocities) {
+            std::vector<engine::gpu::GpuSurfaceCellState> states(engine::gpu::gpuSurfaceTotalCellCount);
+            for (std::uint32_t domainIndex = 0U; domainIndex < engine::gpu::gpuSurfaceDomainCount; ++domainIndex) {
+                const float referenceDepthMeters = engine::gpu::gpuSurfaceDomainReferenceDepthMeters[domainIndex];
+                const engine::gpu::GpuSurfaceCellState uniformCell = makeMobileSurfaceCellState(
+                    referenceDepthMeters, eastVelocities[domainIndex], northVelocities[domainIndex], 2200.0f
+                );
+                const std::size_t domainOffset =
+                    static_cast<std::size_t>(domainIndex) * engine::gpu::gpuSurfaceCellsPerDomain;
+                std::fill_n(states.begin() + static_cast<std::ptrdiff_t>(domainOffset), engine::gpu::gpuSurfaceCellsPerDomain, uniformCell);
+            }
+            return states;
+        };
+
+    // Case 1: Exact #135 Metal repro (Coarse -> Fine, equal temperature & zero depth anomaly: D0 u=0, D1..D3 u=2 m/s).
+    {
+        const auto initialStates = buildUniformLevelVelocityState({0.0f, 2.0f, 2.0f, 2.0f}, {0.0f, 0.0f, 0.0f, 0.0f});
+        std::vector<engine::gpu::GpuSurfaceCellState> coupledStates;
+        if (!runStaticCouplingPasses(graphicsDevice, gpuSimulationEngine, initialStates, 1, coupledStates)) {
+            return false;
+        }
+        const auto& edgeCell = coupledStates[flatSurfaceIndex(0U, 0U, 256U)];
+        const float edgeVelocityEast = edgeCell.momentumEastMetersSquaredPerSecond / edgeCell.fluidDepthMeters;
+        const double fineDomainMomentumGain = integrateDomainEastMomentum(coupledStates, 0U) - integrateDomainEastMomentum(initialStates, 0U);
+        const CompositeMomentumBudget initialBudget =
+            integrateCompositeNonOverlappingMomentumBudget(initialStates, remainderEastMeters, remainderNorthMeters);
+        const CompositeMomentumBudget coupledBudget =
+            integrateCompositeNonOverlappingMomentumBudget(coupledStates, remainderEastMeters, remainderNorthMeters);
+        const double deltaVolume = std::abs(coupledBudget.volumeCubicMeters - initialBudget.volumeCubicMeters);
+        const double deltaEnthalpy = std::abs(coupledBudget.enthalpyKelvinCubicMeters - initialBudget.enthalpyKelvinCubicMeters);
+        const double deltaMomentumEast = std::abs(coupledBudget.integratedMomentumEast - initialBudget.integratedMomentumEast);
+        const double deltaMomentumNorth = std::abs(coupledBudget.integratedMomentumNorth - initialBudget.integratedMomentumNorth);
+        if (std::abs(edgeVelocityEast - 0.9f) > 1.0e-5f ||
+            std::abs(fineDomainMomentumGain - 662.32265625) > 0.05 ||
+            deltaVolume > 1.0e-6 ||
+            deltaEnthalpy > 1.0e-3 ||
+            deltaMomentumEast > 0.05 ||
+            deltaMomentumNorth > 1.0e-4) {
+            std::fprintf(
+                stderr,
+                "[test-gpu] FAILED (#135 coarse->fine static momentum): edgeU=%.6f dFinePx=%.4f dCompPx=%.6f dCompPy=%.6f dV=%.6e dH=%.6e\n",
+                edgeVelocityEast, fineDomainMomentumGain, deltaMomentumEast, deltaMomentumNorth, deltaVolume, deltaEnthalpy
+            );
+            return false;
+        }
+
+        // Repeated static coupling passes (zero time evolution -> zero secular momentum forcing).
+        std::vector<engine::gpu::GpuSurfaceCellState> repeatedStates;
+        if (!runStaticCouplingPasses(graphicsDevice, gpuSimulationEngine, initialStates, 10, repeatedStates)) {
+            return false;
+        }
+        const CompositeMomentumBudget repeatedBudget =
+            integrateCompositeNonOverlappingMomentumBudget(repeatedStates, remainderEastMeters, remainderNorthMeters);
+        const double repeatedDeltaMomentumEast =
+            std::abs(repeatedBudget.integratedMomentumEast - initialBudget.integratedMomentumEast);
+        const double repeatedDeltaVolume =
+            std::abs(repeatedBudget.volumeCubicMeters - initialBudget.volumeCubicMeters);
+        if (repeatedDeltaMomentumEast > 0.25 || repeatedDeltaVolume > 1.0e-6) {
+            std::fprintf(
+                stderr,
+                "[test-gpu] FAILED (#135 10x zero-forcing coupling): dCompPx=%.6f dV=%.6e\n",
+                repeatedDeltaMomentumEast, repeatedDeltaVolume
+            );
+            return false;
+        }
+    }
+
+    // Case 2: Reverse direction (Fine -> Coarse, equal temperature & zero depth anomaly: D0 u=2 m/s, D1..D3 u=0 m/s).
+    {
+        const auto initialStates = buildUniformLevelVelocityState({2.0f, 0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f, 0.0f});
+        std::vector<engine::gpu::GpuSurfaceCellState> coupledStates;
+        if (!runStaticCouplingPasses(graphicsDevice, gpuSimulationEngine, initialStates, 1, coupledStates)) {
+            return false;
+        }
+        const auto& edgeCell = coupledStates[flatSurfaceIndex(0U, 0U, 256U)];
+        const float edgeVelocityEast = edgeCell.momentumEastMetersSquaredPerSecond / edgeCell.fluidDepthMeters;
+        const double fineDomainMomentumDelta = integrateDomainEastMomentum(coupledStates, 0U) - integrateDomainEastMomentum(initialStates, 0U);
+        const CompositeMomentumBudget initialBudget =
+            integrateCompositeNonOverlappingMomentumBudget(initialStates, remainderEastMeters, remainderNorthMeters);
+        const CompositeMomentumBudget coupledBudget =
+            integrateCompositeNonOverlappingMomentumBudget(coupledStates, remainderEastMeters, remainderNorthMeters);
+        const double deltaVolume = std::abs(coupledBudget.volumeCubicMeters - initialBudget.volumeCubicMeters);
+        const double deltaMomentumEast = std::abs(coupledBudget.integratedMomentumEast - initialBudget.integratedMomentumEast);
+        const double deltaMomentumNorth = std::abs(coupledBudget.integratedMomentumNorth - initialBudget.integratedMomentumNorth);
+        if (std::abs(edgeVelocityEast - 1.1f) > 1.0e-5f ||
+            std::abs(fineDomainMomentumDelta + 662.32265625) > 0.05 ||
+            deltaVolume > 1.0e-6 ||
+            deltaMomentumEast > 0.05 ||
+            deltaMomentumNorth > 1.0e-4) {
+            std::fprintf(
+                stderr,
+                "[test-gpu] FAILED (#135 fine->coarse reverse momentum): edgeU=%.6f dFinePx=%.4f dCompPx=%.6f dCompPy=%.6f dV=%.6e\n",
+                edgeVelocityEast, fineDomainMomentumDelta, deltaMomentumEast, deltaMomentumNorth, deltaVolume
+            );
+            return false;
+        }
+    }
+
+    // Case 3: Multi-level simultaneous East & North momentum exchange with mixed signs across all 3 interfaces.
+    {
+        const auto initialStates = buildUniformLevelVelocityState({-1.5f, 1.0f, -2.0f, 2.0f}, {2.0f, -0.5f, 1.5f, -1.0f});
+        std::vector<engine::gpu::GpuSurfaceCellState> coupledStates;
+        if (!runStaticCouplingPasses(graphicsDevice, gpuSimulationEngine, initialStates, 1, coupledStates)) {
+            return false;
+        }
+        const CompositeMomentumBudget initialBudget =
+            integrateCompositeNonOverlappingMomentumBudget(initialStates, remainderEastMeters, remainderNorthMeters);
+        const CompositeMomentumBudget coupledBudget =
+            integrateCompositeNonOverlappingMomentumBudget(coupledStates, remainderEastMeters, remainderNorthMeters);
+        const double relativeMomentumEastError =
+            std::abs(coupledBudget.integratedMomentumEast - initialBudget.integratedMomentumEast) /
+            std::max(std::abs(initialBudget.integratedMomentumEast), 1.0);
+        const double relativeMomentumNorthError =
+            std::abs(coupledBudget.integratedMomentumNorth - initialBudget.integratedMomentumNorth) /
+            std::max(std::abs(initialBudget.integratedMomentumNorth), 1.0);
+        const double deltaVolume = std::abs(coupledBudget.volumeCubicMeters - initialBudget.volumeCubicMeters);
+        if (relativeMomentumEastError > 1.0e-6 || relativeMomentumNorthError > 1.0e-6 || deltaVolume > 1.0e-6) {
+            std::fprintf(
+                stderr,
+                "[test-gpu] FAILED (#135 multi-level East/North momentum): relErrE=%.3e relErrN=%.3e dV=%.6e\n",
+                relativeMomentumEastError, relativeMomentumNorthError, deltaVolume
+            );
+            return false;
+        }
+    }
+
+    // Case 4a: Low-available-depth coarse-edge donor control check (ringDonatesVolume == true):
+    // D0 starts at minimumFineDepth (0.6 m) so rawDeltaDepth >= 0 everywhere, while D1 exterior ring has
+    // only 0.05 m headroom above minimumCoarseDepth = 2.40 m, exercising constrainScaleToExteriorFaceCell
+    // and donor-headroom reflux for volume, enthalpy, and paired momentum simultaneously.
+    {
+        std::vector<engine::gpu::GpuSurfaceCellState> initialStates(engine::gpu::gpuSurfaceTotalCellCount);
+        for (std::uint32_t domainIndex = 0U; domainIndex < engine::gpu::gpuSurfaceDomainCount; ++domainIndex) {
+            const float referenceDepthMeters = engine::gpu::gpuSurfaceDomainReferenceDepthMeters[domainIndex];
+            for (std::uint32_t northIndex = 0U; northIndex < engine::gpu::gpuSurfaceDomainDimension; ++northIndex) {
+                for (std::uint32_t eastIndex = 0U; eastIndex < engine::gpu::gpuSurfaceDomainDimension; ++eastIndex) {
+                    float depthMeters = referenceDepthMeters;
+                    float velocityEast = 2.0f;
+                    float velocityNorth = 1.0f;
+                    float temperatureKelvin = 2300.0f;
+                    if (domainIndex == 0U) {
+                        depthMeters = 0.6f;
+                        velocityEast = 0.5f;
+                        velocityNorth = -0.25f;
+                        temperatureKelvin = 2100.0f;
+                    } else if (domainIndex == 1U) {
+                        const bool insideFineFootprint =
+                            (eastIndex >= 224U && eastIndex <= 287U && northIndex >= 224U && northIndex <= 287U);
+                        const bool onExteriorRing =
+                            !insideFineFootprint &&
+                            (eastIndex >= 222U && eastIndex <= 289U && northIndex >= 222U && northIndex <= 289U);
+                        if (insideFineFootprint) {
+                            depthMeters = 17.5f;
+                        } else if (onExteriorRing) {
+                            // Only 0.05 m headroom above minimumCoarseDepth = 0.15 * 16.0 = 2.40 m.
+                            depthMeters = 2.45f;
+                        }
+                    }
+                    initialStates[flatSurfaceIndex(domainIndex, eastIndex, northIndex)] =
+                        makeMobileSurfaceCellState(depthMeters, velocityEast, velocityNorth, temperatureKelvin);
+                }
+            }
+        }
+        std::vector<engine::gpu::GpuSurfaceCellState> coupledStates;
+        if (!runStaticCouplingPasses(graphicsDevice, gpuSimulationEngine, initialStates, 1, coupledStates)) {
+            return false;
+        }
+        const CompositeMomentumBudget initialBudget =
+            integrateCompositeNonOverlappingMomentumBudget(initialStates, remainderEastMeters, remainderNorthMeters);
+        const CompositeMomentumBudget coupledBudget =
+            integrateCompositeNonOverlappingMomentumBudget(coupledStates, remainderEastMeters, remainderNorthMeters);
+        double fineVolumeDelta = 0.0;
+        const double fineAreaSquareMeters = 0.125 * 0.125;
+        for (std::size_t cellOffset = 0U; cellOffset < engine::gpu::gpuSurfaceCellsPerDomain; ++cellOffset) {
+            fineVolumeDelta +=
+                (static_cast<double>(coupledStates[cellOffset].fluidDepthMeters) -
+                 static_cast<double>(initialStates[cellOffset].fluidDepthMeters)) * fineAreaSquareMeters;
+        }
+        float minimumRingDepthMeters = 1.0e9f;
+        float maximumRingSpeedMetersPerSecond = 0.0f;
+        for (std::uint32_t northIndex = 223U; northIndex <= 288U; ++northIndex) {
+            for (std::uint32_t eastIndex = 223U; eastIndex <= 288U; ++eastIndex) {
+                if (eastIndex >= 224U && eastIndex <= 287U && northIndex >= 224U && northIndex <= 287U) {
+                    continue;
+                }
+                const auto& ringCell = coupledStates[flatSurfaceIndex(1U, eastIndex, northIndex)];
+                minimumRingDepthMeters = std::min(minimumRingDepthMeters, ringCell.fluidDepthMeters);
+                const float speed = std::hypot(
+                    ringCell.momentumEastMetersSquaredPerSecond, ringCell.momentumNorthMetersSquaredPerSecond
+                ) / std::max(ringCell.fluidDepthMeters, 1.0e-3f);
+                maximumRingSpeedMetersPerSecond = std::max(maximumRingSpeedMetersPerSecond, speed);
+            }
+        }
+        const double deltaVolume = std::abs(coupledBudget.volumeCubicMeters - initialBudget.volumeCubicMeters);
+        const double relativeEnthalpyError =
+            std::abs(coupledBudget.enthalpyKelvinCubicMeters - initialBudget.enthalpyKelvinCubicMeters) /
+            std::max(initialBudget.enthalpyKelvinCubicMeters, 1.0);
+        const double relativeMomentumEastError =
+            std::abs(coupledBudget.integratedMomentumEast - initialBudget.integratedMomentumEast) /
+            std::max(std::abs(initialBudget.integratedMomentumEast), 1.0);
+        const double relativeMomentumNorthError =
+            std::abs(coupledBudget.integratedMomentumNorth - initialBudget.integratedMomentumNorth) /
+            std::max(std::abs(initialBudget.integratedMomentumNorth), 1.0);
+        if (fineVolumeDelta <= 0.1 ||
+            minimumRingDepthMeters < 2.3999f ||
+            minimumRingDepthMeters >= 2.4499f ||
+            maximumRingSpeedMetersPerSecond > 3.5f ||
+            deltaVolume > 1.0e-3 ||
+            relativeEnthalpyError > 1.0e-6 ||
+            relativeMomentumEastError > 1.0e-6 ||
+            relativeMomentumNorthError > 1.0e-6) {
+            std::fprintf(
+                stderr,
+                "[test-gpu] FAILED (#135 low-depth coarse-edge donor): dFineV=%.4f minRingH=%.4f maxSpeed=%.3f dCompV=%.6f relH=%.3e relPx=%.3e relPy=%.3e\n",
+                fineVolumeDelta, minimumRingDepthMeters, maximumRingSpeedMetersPerSecond,
+                deltaVolume, relativeEnthalpyError, relativeMomentumEastError, relativeMomentumNorthError
+            );
+            return false;
+        }
+        std::printf(
+            "[test-gpu] #135 low-depth coarse-edge donor: dFineV=+%.4f m^3 minRingH=%.4f m dCompV=%.6f m^3 relPx=%.2e relPy=%.2e\n",
+            fineVolumeDelta, minimumRingDepthMeters, deltaVolume, relativeMomentumEastError, relativeMomentumNorthError
+        );
+    }
+
+    // Case 4b: Mixed-depth coarse ring (West/North edges at 2.40 m floor with zero volume donor headroom,
+    // East/South edges at 16.0 m) with both volume donation and velocity contrast: verifies zero shallow-cell
+    // velocity spike and exact composite volume/enthalpy/momentum conservation.
+    {
+        std::vector<engine::gpu::GpuSurfaceCellState> initialStates(engine::gpu::gpuSurfaceTotalCellCount);
+        for (std::uint32_t domainIndex = 0U; domainIndex < engine::gpu::gpuSurfaceDomainCount; ++domainIndex) {
+            const float referenceDepthMeters = engine::gpu::gpuSurfaceDomainReferenceDepthMeters[domainIndex];
+            for (std::uint32_t northIndex = 0U; northIndex < engine::gpu::gpuSurfaceDomainDimension; ++northIndex) {
+                for (std::uint32_t eastIndex = 0U; eastIndex < engine::gpu::gpuSurfaceDomainDimension; ++eastIndex) {
+                    float depthMeters = referenceDepthMeters;
+                    float velocityEast = 2.0f;
+                    if (domainIndex == 0U) {
+                        depthMeters = 0.6f;
+                        velocityEast = 0.0f;
+                    } else if (domainIndex == 1U) {
+                        const bool insideFineFootprint =
+                            (eastIndex >= 224U && eastIndex <= 287U && northIndex >= 224U && northIndex <= 287U);
+                        const bool onWestOrNorthRing =
+                            !insideFineFootprint && (eastIndex <= 223U || northIndex >= 288U) &&
+                            (eastIndex >= 222U && eastIndex <= 289U && northIndex >= 222U && northIndex <= 289U);
+                        if (onWestOrNorthRing) {
+                            depthMeters = 2.40f;
+                        }
+                    }
+                    initialStates[flatSurfaceIndex(domainIndex, eastIndex, northIndex)] =
+                        makeMobileSurfaceCellState(depthMeters, velocityEast, 0.0f, 2200.0f);
+                }
+            }
+        }
+        std::vector<engine::gpu::GpuSurfaceCellState> coupledStates;
+        if (!runStaticCouplingPasses(graphicsDevice, gpuSimulationEngine, initialStates, 1, coupledStates)) {
+            return false;
+        }
+        const CompositeMomentumBudget initialBudget =
+            integrateCompositeNonOverlappingMomentumBudget(initialStates, remainderEastMeters, remainderNorthMeters);
+        const CompositeMomentumBudget coupledBudget =
+            integrateCompositeNonOverlappingMomentumBudget(coupledStates, remainderEastMeters, remainderNorthMeters);
+        float maximumRingSpeedMetersPerSecond = 0.0f;
+        for (std::uint32_t northIndex = 223U; northIndex <= 288U; ++northIndex) {
+            for (std::uint32_t eastIndex = 223U; eastIndex <= 288U; ++eastIndex) {
+                if (eastIndex >= 224U && eastIndex <= 287U && northIndex >= 224U && northIndex <= 287U) {
+                    continue;
+                }
+                const auto& ringCell = coupledStates[flatSurfaceIndex(1U, eastIndex, northIndex)];
+                const float speed = std::hypot(
+                    ringCell.momentumEastMetersSquaredPerSecond, ringCell.momentumNorthMetersSquaredPerSecond
+                ) / std::max(ringCell.fluidDepthMeters, 1.0e-3f);
+                maximumRingSpeedMetersPerSecond = std::max(maximumRingSpeedMetersPerSecond, speed);
+            }
+        }
+        const double deltaVolume = std::abs(coupledBudget.volumeCubicMeters - initialBudget.volumeCubicMeters);
+        const double relativeMomentumEastError =
+            std::abs(coupledBudget.integratedMomentumEast - initialBudget.integratedMomentumEast) /
+            std::max(std::abs(initialBudget.integratedMomentumEast), 1.0);
+        if (maximumRingSpeedMetersPerSecond > 2.5f ||
+            deltaVolume > 1.0e-2 ||
+            relativeMomentumEastError > 1.0e-6) {
+            std::fprintf(
+                stderr,
+                "[test-gpu] FAILED (#135 mixed-depth zero-headroom ring): maxSpeed=%.3f dCompV=%.6f relPx=%.3e\n",
+                maximumRingSpeedMetersPerSecond, deltaVolume, relativeMomentumEastError
+            );
+            return false;
+        }
+    }
+
+    // Case 5: Uniform velocity across non-uniform coarse ring depths with active volume transfer preserves exact velocity.
+    {
+        std::vector<engine::gpu::GpuSurfaceCellState> initialStates(engine::gpu::gpuSurfaceTotalCellCount);
+        for (std::uint32_t domainIndex = 0U; domainIndex < engine::gpu::gpuSurfaceDomainCount; ++domainIndex) {
+            const float referenceDepthMeters = engine::gpu::gpuSurfaceDomainReferenceDepthMeters[domainIndex];
+            for (std::uint32_t northIndex = 0U; northIndex < engine::gpu::gpuSurfaceDomainDimension; ++northIndex) {
+                for (std::uint32_t eastIndex = 0U; eastIndex < engine::gpu::gpuSurfaceDomainDimension; ++eastIndex) {
+                    float depthMeters = referenceDepthMeters;
+                    if (domainIndex == 0U) {
+                        depthMeters = 3.0f;
+                    } else if (domainIndex == 1U && (eastIndex < 224U || northIndex < 224U)) {
+                        depthMeters = 3.0f;
+                    }
+                    initialStates[flatSurfaceIndex(domainIndex, eastIndex, northIndex)] =
+                        makeMobileSurfaceCellState(depthMeters, 2.0f, -1.0f, 2200.0f);
+                }
+            }
+        }
+        std::vector<engine::gpu::GpuSurfaceCellState> coupledStates;
+        if (!runStaticCouplingPasses(graphicsDevice, gpuSimulationEngine, initialStates, 1, coupledStates)) {
+            return false;
+        }
+        const CompositeMomentumBudget initialBudget =
+            integrateCompositeNonOverlappingMomentumBudget(initialStates, remainderEastMeters, remainderNorthMeters);
+        const CompositeMomentumBudget coupledBudget =
+            integrateCompositeNonOverlappingMomentumBudget(coupledStates, remainderEastMeters, remainderNorthMeters);
+        float maximumVelocityDeviation = 0.0f;
+        for (std::uint32_t northIndex = 222U; northIndex <= 289U; ++northIndex) {
+            for (std::uint32_t eastIndex = 222U; eastIndex <= 289U; ++eastIndex) {
+                if (eastIndex >= 224U && eastIndex <= 287U && northIndex >= 224U && northIndex <= 287U) {
+                    continue;
+                }
+                const auto& ringCell = coupledStates[flatSurfaceIndex(1U, eastIndex, northIndex)];
+                const float velocityEast = ringCell.momentumEastMetersSquaredPerSecond / ringCell.fluidDepthMeters;
+                const float velocityNorth = ringCell.momentumNorthMetersSquaredPerSecond / ringCell.fluidDepthMeters;
+                maximumVelocityDeviation = std::max(
+                    maximumVelocityDeviation,
+                    std::max(std::abs(velocityEast - 2.0f), std::abs(velocityNorth + 1.0f))
+                );
+            }
+        }
+        const double relativeMomentumEastError =
+            std::abs(coupledBudget.integratedMomentumEast - initialBudget.integratedMomentumEast) /
+            std::max(std::abs(initialBudget.integratedMomentumEast), 1.0);
+        const double relativeMomentumNorthError =
+            std::abs(coupledBudget.integratedMomentumNorth - initialBudget.integratedMomentumNorth) /
+            std::max(std::abs(initialBudget.integratedMomentumNorth), 1.0);
+        if (maximumVelocityDeviation > 1.0e-4f ||
+            relativeMomentumEastError > 1.0e-6 ||
+            relativeMomentumNorthError > 1.0e-6) {
+            std::fprintf(
+                stderr,
+                "[test-gpu] FAILED (#135 uniform-velocity advective consistency): maxVelDev=%.3e relPx=%.3e relPy=%.3e\n",
+                maximumVelocityDeviation, relativeMomentumEastError, relativeMomentumNorthError
+            );
+            return false;
+        }
+    }
+
+    return true;
+}
+
+} // namespace
 
 bool verifyDeterministicSurfaceCouplingOverlap(
     const render::device::GraphicsDevice& graphicsDevice,
@@ -63,19 +563,8 @@ bool verifyDeterministicSurfaceCouplingOverlap(
 
     constexpr int repetitionCount = 5;
     for (int runIndex = 0; runIndex < repetitionCount; ++runIndex) {
-        if (!gpuSimulationEngine.uploadSurfaceStatesBlocking(initialStates)) {
-            return false;
-        }
-        SDL_GPUCommandBuffer* commandBuffer = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
-        gpuSimulationEngine.dispatchTwoWaySurfaceCoupling(commandBuffer);
-        SDL_GPUFence* fence = SDL_SubmitGPUCommandBufferAndAcquireFence(commandBuffer);
-        if (fence != nullptr) {
-            SDL_WaitForGPUFences(graphicsDevice.deviceHandle(), true, &fence, 1U);
-            SDL_ReleaseGPUFence(graphicsDevice.deviceHandle(), fence);
-        }
-
         auto& targetBuffer = (runIndex == 0) ? firstRunOutput : repeatedRunOutput;
-        if (!gpuSimulationEngine.downloadActiveSurfaceStates(targetBuffer)) {
+        if (!runStaticCouplingPasses(graphicsDevice, gpuSimulationEngine, initialStates, 1, targetBuffer)) {
             return false;
         }
         if (runIndex > 0 &&
@@ -114,23 +603,36 @@ bool verifyDeterministicSurfaceCouplingOverlap(
         return false;
     }
 
-    const CompositePhysicalBudget initialComposite = integrateCompositeNonOverlappingBudget(initialStates);
-    const CompositePhysicalBudget coupledComposite = integrateCompositeNonOverlappingBudget(firstRunOutput);
+    const CompositeMomentumBudget initialComposite = integrateCompositeNonOverlappingMomentumBudget(
+        initialStates,
+        gpuSimulationEngine.domainShiftRemainderEastMeters(),
+        gpuSimulationEngine.domainShiftRemainderNorthMeters()
+    );
+    const CompositeMomentumBudget coupledComposite = integrateCompositeNonOverlappingMomentumBudget(
+        firstRunOutput,
+        gpuSimulationEngine.domainShiftRemainderEastMeters(),
+        gpuSimulationEngine.domainShiftRemainderNorthMeters()
+    );
     const double compositeVolumeDelta = std::abs(coupledComposite.volumeCubicMeters - initialComposite.volumeCubicMeters);
     const double compositeEnthalpyDelta =
         std::abs(coupledComposite.enthalpyKelvinCubicMeters - initialComposite.enthalpyKelvinCubicMeters);
     if (compositeVolumeDelta / std::max(initialComposite.volumeCubicMeters, 1.0) > 1.0e-6 ||
         compositeEnthalpyDelta / std::max(initialComposite.enthalpyKelvinCubicMeters, 1.0) > 1.0e-6 ||
-        compositeVolumeDelta > 0.25) {
+        compositeVolumeDelta > 0.25 ||
+        std::abs(coupledComposite.integratedMomentumEast) > 1.0e-6 ||
+        std::abs(coupledComposite.integratedMomentumNorth) > 1.0e-6) {
         std::fprintf(
             stderr,
-            "[test-gpu] FAILED (#72 conservative coupling at dt=0): composite dV=%.4f m^3, dH=%.2f K*m^3\n",
+            "[test-gpu] FAILED (#72 conservative coupling at dt=0): composite dV=%.4f m^3, dH=%.2f K*m^3, Px=%.3e, Py=%.3e\n",
             coupledComposite.volumeCubicMeters - initialComposite.volumeCubicMeters,
-            coupledComposite.enthalpyKelvinCubicMeters - initialComposite.enthalpyKelvinCubicMeters
+            coupledComposite.enthalpyKelvinCubicMeters - initialComposite.enthalpyKelvinCubicMeters,
+            coupledComposite.integratedMomentumEast,
+            coupledComposite.integratedMomentumNorth
         );
         return false;
     }
-    return true;
+
+    return verifyPairedMomentumConservation135(graphicsDevice, gpuSimulationEngine);
 }
 
 } // namespace derivean::application::test

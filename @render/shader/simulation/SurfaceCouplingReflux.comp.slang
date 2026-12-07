@@ -1,4 +1,4 @@
-// Cohesive single-workgroup 3-pass conservative AMR reflux with capacity-weighted volume/48-bit enthalpy allocation and phase equilibration (358 lines).
+// Cohesive single-workgroup conservative AMR reflux (Berger & Colella 1989 §3) with capacity-weighted volume, 48-bit enthalpy, paired momentum allocation, and phase equilibration (465 lines).
 #include "simulation/PhaseEquilibriumCommon.slang"
 
 struct SurfaceCellState {
@@ -42,13 +42,28 @@ static const uint kCellsPerDomain = 512u * 512u;
 
 groupshared float sharedFineVolumeSum[256];
 groupshared float sharedFineEnthalpySum[256];
+groupshared float sharedFineMomentumEastSum[256];
+groupshared float sharedFineMomentumNorthSum[256];
 groupshared float sharedCoarseVolumeSum[256];
 groupshared float sharedCoarseEnthalpySum[256];
 groupshared float sharedRingWeightSum[256];
+groupshared float sharedMomentumWeightSum[256];
+groupshared float sharedAdvectedMomentumEastSum[256];
+groupshared float sharedAdvectedMomentumNorthSum[256];
 groupshared float sharedEnthalpyClipFlag[256];
 groupshared float sharedBaseEnthalpyShiftSum[256];
 groupshared float sharedUpperEnthalpyHeadroomSum[256];
 groupshared float sharedLowerEnthalpyHeadroomSum[256];
+
+float computeAdvectedMomentum(float previousMomentum, float previousDepth, float updatedDepth) {
+    if (updatedDepth == previousDepth) {
+        return previousMomentum;
+    }
+    if (previousDepth > 1.0e-6) {
+        return previousMomentum * (updatedDepth / previousDepth);
+    }
+    return previousMomentum;
+}
 
 // Resolves strictly-uncovered coarse border ring coordinates around the shifted fine footprint
 // [ringMinE..ringMaxE] x [ringMinN..ringMaxN] so every reflux cell has 100% exposed composite area.
@@ -67,38 +82,50 @@ uint2 resolveExteriorRingCoordinates(uint ringIndex, uint minE, uint maxE, uint 
     return uint2(maxE, minN + 1u + (ringIndex - 2u * width - innerHeight));
 }
 
-// Conservative AMR interface reflux (Berger & Colella 1989):
-// 1. Reduces Direction-0 Coarse->Fine halo volume/enthalpy transfer into domainBoundaryLedger[fineDomain].
-// 2. Applies the exact opposite (-DeltaV, -DeltaH) across the 260 exterior coarse border ring cells in
-//    D_coarse \ D_fine and records the realized change into domainBoundaryLedger[coarseDomain].
-// Guarantees exact composite volume and enthalpy conservation across non-overlapping nested domains.
+// Conservative AMR interface reflux (Berger & Colella 1989 §3):
+// 1. Reduces Direction-0 Coarse->Fine halo (volume, enthalpy, momentumEast, momentumNorth) transfers
+//    from groupFluxScratch and records volume/enthalpy into domainBoundaryLedger[fineDomain].
+// 2. Applies the exact opposite (-DeltaV, -DeltaH, -DeltaMomentumEast, -DeltaMomentumNorth) across
+//    the exposed exterior coarse border ring cells in D_coarse \ D_fine and records the realized
+//    volume/enthalpy change into domainBoundaryLedger[coarseDomain].
+// Guarantees exact composite volume, enthalpy, and momentum conservation across non-overlapping nested domains.
 [shader("compute")]
 [numthreads(256, 1, 1)]
 void csMain(uint3 localThreadIdentifier : SV_GroupThreadID) {
     const uint laneIndex = localThreadIdentifier.x;
     float localFineVolume = 0.0;
     float localFineEnthalpy = 0.0;
+    float localFineMomentumEast = 0.0;
+    float localFineMomentumNorth = 0.0;
 
     for (uint offset = laneIndex; offset < uniforms.scratchEntryCount; offset += 256u) {
         const float4 entry = groupFluxScratch[uniforms.scratchStartOffset + offset];
         localFineVolume += entry.x;
         localFineEnthalpy += entry.y;
+        localFineMomentumEast += entry.z;
+        localFineMomentumNorth += entry.w;
     }
 
     sharedFineVolumeSum[laneIndex] = localFineVolume;
     sharedFineEnthalpySum[laneIndex] = localFineEnthalpy;
+    sharedFineMomentumEastSum[laneIndex] = localFineMomentumEast;
+    sharedFineMomentumNorthSum[laneIndex] = localFineMomentumNorth;
     GroupMemoryBarrierWithGroupSync();
 
     for (uint stride = 128u; stride > 0u; stride >>= 1u) {
         if (laneIndex < stride) {
             sharedFineVolumeSum[laneIndex] += sharedFineVolumeSum[laneIndex + stride];
             sharedFineEnthalpySum[laneIndex] += sharedFineEnthalpySum[laneIndex + stride];
+            sharedFineMomentumEastSum[laneIndex] += sharedFineMomentumEastSum[laneIndex + stride];
+            sharedFineMomentumNorthSum[laneIndex] += sharedFineMomentumNorthSum[laneIndex + stride];
         }
         GroupMemoryBarrierWithGroupSync();
     }
 
     const float totalFineDeltaVolume = sharedFineVolumeSum[0];
     const float totalFineDeltaEnthalpy = sharedFineEnthalpySum[0];
+    const float totalFineDeltaMomentumEast = sharedFineMomentumEastSum[0];
+    const float totalFineDeltaMomentumNorth = sharedFineMomentumNorthSum[0];
 
     if (laneIndex == 0u) {
         float4 fineLedger = domainBoundaryLedger[uniforms.fineDomainIndex];
@@ -114,9 +141,13 @@ void csMain(uint3 localThreadIdentifier : SV_GroupThreadID) {
     const uint maxN = uniforms.ringMaximumNorthIndex;
     const uint exteriorRingCellCount = 2u * (maxE - minE + 1u) + 2u * (maxN - minN - 1u);
 
-    // If zero physical flux crossed the coarse-fine halo (e.g. locked solid crust, #77),
-    // leave every exposed exterior coarse ring cell strictly untouched.
-    if (totalFineDeltaVolume == 0.0 && totalFineDeltaEnthalpy == 0.0) {
+    // If zero conserved physical flux crossed the coarse-fine halo (e.g. locked solid crust or
+    // matched fluid state across the seam, #77/#135), leave every exterior coarse ring cell untouched.
+    const bool hasVolumeOrEnthalpyTransfer =
+        (totalFineDeltaVolume != 0.0 || totalFineDeltaEnthalpy != 0.0);
+    const bool hasMomentumTransfer =
+        (totalFineDeltaMomentumEast != 0.0 || totalFineDeltaMomentumNorth != 0.0);
+    if (!hasVolumeOrEnthalpyTransfer && !hasMomentumTransfer) {
         if (laneIndex == 0u) {
             float4 coarseLedger = domainBoundaryLedger[uniforms.coarseDomainIndex];
             coarseLedger.w += 1.0;
@@ -130,13 +161,17 @@ void csMain(uint3 localThreadIdentifier : SV_GroupThreadID) {
     const bool ringDonatesVolume = (totalFineDeltaVolume > 0.0);
     const float targetCoarseDeltaVolume = -totalFineDeltaVolume;
     const float targetCoarseDeltaEnthalpy = -totalFineDeltaEnthalpy;
+    const float targetCoarseDeltaMomentumEast = -totalFineDeltaMomentumEast;
+    const float targetCoarseDeltaMomentumNorth = -totalFineDeltaMomentumNorth;
 
-    // Pass 1: Compute capacity-weighted donor/receiver weights across mobile exterior ring cells (#77).
+    // Pass 1: Compute capacity-weighted donor/receiver volume weights and mobile column mass weights
+    // across mobile exterior ring cells (#77, #135).
     // When donating volume (targetCoarseDeltaVolume < 0), weighting by available mobile headroom
     // (h - h_min) * mobile * A guarantees zero cells clip at effectiveFloor = min(h, h_min).
     // When receiving volume (targetCoarseDeltaVolume >= 0), weighting by h * mobile * A never lifts
     // shallow receivers that started below minimumCoarseDepth.
     float localRingWeight = 0.0;
+    float localInitialMobileWeight = 0.0;
     for (uint ringIndex = laneIndex; ringIndex < exteriorRingCellCount; ringIndex += 256u) {
         const uint2 coarseCoordinate = resolveExteriorRingCoordinates(ringIndex, minE, maxE, minN, maxN);
         const uint flatIndex =
@@ -150,17 +185,52 @@ void csMain(uint3 localThreadIdentifier : SV_GroupThreadID) {
             ? (max(0.0, coarseState.depthMomentumTemperature.x - minimumCoarseDepth) * mobileFraction * coarseCellArea)
             : (max(coarseState.depthMomentumTemperature.x, 0.05) * mobileFraction * coarseCellArea);
         localRingWeight += cellWeight;
+        localInitialMobileWeight += max(coarseState.depthMomentumTemperature.x, 1.0e-3) * mobileFraction * coarseCellArea;
     }
     sharedRingWeightSum[laneIndex] = localRingWeight;
+    sharedMomentumWeightSum[laneIndex] = localInitialMobileWeight;
     GroupMemoryBarrierWithGroupSync();
     for (uint stride = 128u; stride > 0u; stride >>= 1u) {
         if (laneIndex < stride) {
             sharedRingWeightSum[laneIndex] += sharedRingWeightSum[laneIndex + stride];
+            sharedMomentumWeightSum[laneIndex] += sharedMomentumWeightSum[laneIndex + stride];
         }
         GroupMemoryBarrierWithGroupSync();
     }
     const float totalRingWeight = sharedRingWeightSum[0];
-    if (totalRingWeight <= 0.0) {
+    const float totalInitialMobileWeight = sharedMomentumWeightSum[0];
+    if (totalInitialMobileWeight <= 0.0 || (!hasMomentumTransfer && totalRingWeight <= 0.0)) {
+        if (laneIndex == 0u) {
+            float4 coarseLedger = domainBoundaryLedger[uniforms.coarseDomainIndex];
+            coarseLedger.w += 1.0;
+            domainBoundaryLedger[uniforms.coarseDomainIndex] = coarseLedger;
+        }
+        return;
+    }
+
+    // Pure momentum reflux fast path (zero volume and zero enthalpy transfer, #135):
+    // distributes -DeltaMomentum across mobile ring cells in proportion to column mass (h * mobile * A)
+    // so depth, enthalpy, temperature, and phase remain bit-exact while every fully mobile cell
+    // receives an equal velocity impulse.
+    if (!hasVolumeOrEnthalpyTransfer) {
+        for (uint ringIndex = laneIndex; ringIndex < exteriorRingCellCount; ringIndex += 256u) {
+            const uint2 coarseCoordinate = resolveExteriorRingCoordinates(ringIndex, minE, maxE, minN, maxN);
+            const uint flatIndex =
+                uniforms.coarseDomainIndex * kCellsPerDomain + coarseCoordinate.y * kDomainDimension + coarseCoordinate.x;
+            SurfaceCellState coarseState = surfaceStates[flatIndex];
+            const float mobileFraction = computeMobileLiquidFraction(coarseState.enthalpyAndRates.w);
+            if (mobileFraction <= 0.0) {
+                continue;
+            }
+            const float momentumCellWeight =
+                max(coarseState.depthMomentumTemperature.x, 1.0e-3) * mobileFraction * coarseCellArea;
+            const float normalizedMomentumWeight = momentumCellWeight / totalInitialMobileWeight;
+            coarseState.depthMomentumTemperature.y +=
+                (targetCoarseDeltaMomentumEast * normalizedMomentumWeight) / coarseCellArea;
+            coarseState.depthMomentumTemperature.z +=
+                (targetCoarseDeltaMomentumNorth * normalizedMomentumWeight) / coarseCellArea;
+            surfaceStates[flatIndex] = coarseState;
+        }
         if (laneIndex == 0u) {
             float4 coarseLedger = domainBoundaryLedger[uniforms.coarseDomainIndex];
             coarseLedger.w += 1.0;
@@ -170,12 +240,16 @@ void csMain(uint3 localThreadIdentifier : SV_GroupThreadID) {
     }
 
     // Pass 2: Check whether volume-proportional enthalpy allocation stays inside [L_i, U_i] for every
-    // mobile cell, and simultaneously reduce base-clamped shift + exact upper/lower enthalpy headroom
-    // so fallback allocation preserves both cell temperature contrast and exact ring conservation.
+    // mobile cell, reduce base-clamped shift + exact upper/lower enthalpy headroom, and reduce
+    // volume-advected momentum + post-reflux column-mass weights so paired momentum conservation holds
+    // exactly even across non-uniform depths (#77, #135).
     float localEnthalpyClipFlag = 0.0;
     float localBaseEnthalpyShift = 0.0;
     float localUpperEnthalpyHeadroom = 0.0;
     float localLowerEnthalpyHeadroom = 0.0;
+    float localMomentumWeight = 0.0;
+    float localAdvectedMomentumEast = 0.0;
+    float localAdvectedMomentumNorth = 0.0;
     for (uint ringIndex = laneIndex; ringIndex < exteriorRingCellCount; ringIndex += 256u) {
         const uint2 coarseCoordinate = resolveExteriorRingCoordinates(ringIndex, minE, maxE, minN, maxN);
         const uint flatIndex =
@@ -190,7 +264,7 @@ void csMain(uint3 localThreadIdentifier : SV_GroupThreadID) {
         const float cellWeight = ringDonatesVolume
             ? (max(0.0, previousDepth - minimumCoarseDepth) * mobileFraction * coarseCellArea)
             : (max(previousDepth, 0.05) * mobileFraction * coarseCellArea);
-        const float normalizedVolumeWeight = cellWeight / totalRingWeight;
+        const float normalizedVolumeWeight = (totalRingWeight > 0.0) ? (cellWeight / totalRingWeight) : 0.0;
         const float updatedDepth = max(
             effectiveFloor,
             previousDepth + (targetCoarseDeltaVolume * normalizedVolumeWeight) / coarseCellArea
@@ -213,11 +287,22 @@ void csMain(uint3 localThreadIdentifier : SV_GroupThreadID) {
         localBaseEnthalpyShift += (baseEnthalpy - previousEnthalpy) * coarseCellArea;
         localUpperEnthalpyHeadroom += max(0.0, maxColumnEnthalpy - baseEnthalpy) * coarseCellArea;
         localLowerEnthalpyHeadroom += max(0.0, baseEnthalpy - minColumnEnthalpy) * coarseCellArea;
+
+        const float previousMomentumEast = coarseState.depthMomentumTemperature.y;
+        const float previousMomentumNorth = coarseState.depthMomentumTemperature.z;
+        const float advectedMomentumEast = computeAdvectedMomentum(previousMomentumEast, previousDepth, updatedDepth);
+        const float advectedMomentumNorth = computeAdvectedMomentum(previousMomentumNorth, previousDepth, updatedDepth);
+        localAdvectedMomentumEast += (advectedMomentumEast - previousMomentumEast) * coarseCellArea;
+        localAdvectedMomentumNorth += (advectedMomentumNorth - previousMomentumNorth) * coarseCellArea;
+        localMomentumWeight += max(updatedDepth, 1.0e-3) * mobileFraction * coarseCellArea;
     }
     sharedEnthalpyClipFlag[laneIndex] = localEnthalpyClipFlag;
     sharedBaseEnthalpyShiftSum[laneIndex] = localBaseEnthalpyShift;
     sharedUpperEnthalpyHeadroomSum[laneIndex] = localUpperEnthalpyHeadroom;
     sharedLowerEnthalpyHeadroomSum[laneIndex] = localLowerEnthalpyHeadroom;
+    sharedMomentumWeightSum[laneIndex] = localMomentumWeight;
+    sharedAdvectedMomentumEastSum[laneIndex] = localAdvectedMomentumEast;
+    sharedAdvectedMomentumNorthSum[laneIndex] = localAdvectedMomentumNorth;
     GroupMemoryBarrierWithGroupSync();
     for (uint stride = 128u; stride > 0u; stride >>= 1u) {
         if (laneIndex < stride) {
@@ -225,6 +310,9 @@ void csMain(uint3 localThreadIdentifier : SV_GroupThreadID) {
             sharedBaseEnthalpyShiftSum[laneIndex] += sharedBaseEnthalpyShiftSum[laneIndex + stride];
             sharedUpperEnthalpyHeadroomSum[laneIndex] += sharedUpperEnthalpyHeadroomSum[laneIndex + stride];
             sharedLowerEnthalpyHeadroomSum[laneIndex] += sharedLowerEnthalpyHeadroomSum[laneIndex + stride];
+            sharedMomentumWeightSum[laneIndex] += sharedMomentumWeightSum[laneIndex + stride];
+            sharedAdvectedMomentumEastSum[laneIndex] += sharedAdvectedMomentumEastSum[laneIndex + stride];
+            sharedAdvectedMomentumNorthSum[laneIndex] += sharedAdvectedMomentumNorthSum[laneIndex + stride];
         }
         GroupMemoryBarrierWithGroupSync();
     }
@@ -232,11 +320,16 @@ void csMain(uint3 localThreadIdentifier : SV_GroupThreadID) {
     const float remainingDeltaEnthalpy = targetCoarseDeltaEnthalpy - sharedBaseEnthalpyShiftSum[0];
     const float totalUpperHeadroom = sharedUpperEnthalpyHeadroomSum[0];
     const float totalLowerHeadroom = sharedLowerEnthalpyHeadroomSum[0];
+    const float totalMomentumWeight = sharedMomentumWeightSum[0];
+    const float residualCoarseDeltaMomentumEast =
+        targetCoarseDeltaMomentumEast - sharedAdvectedMomentumEastSum[0];
+    const float residualCoarseDeltaMomentumNorth =
+        targetCoarseDeltaMomentumNorth - sharedAdvectedMomentumNorthSum[0];
 
     float localCoarseDeltaVolume = 0.0;
     float localCoarseDeltaEnthalpy = 0.0;
 
-    // Pass 3: Apply exact capacity-weighted volume and feasible enthalpy reflux and equilibrate phase.
+    // Pass 3: Apply exact capacity-weighted volume, feasible enthalpy, and paired momentum reflux, then equilibrate phase.
     for (uint ringIndex = laneIndex; ringIndex < exteriorRingCellCount; ringIndex += 256u) {
         const uint2 coarseCoordinate = resolveExteriorRingCoordinates(ringIndex, minE, maxE, minN, maxN);
         const uint flatIndex =
@@ -254,17 +347,16 @@ void csMain(uint3 localThreadIdentifier : SV_GroupThreadID) {
 
         const float previousDepth = coarseState.depthMomentumTemperature.x;
         const float effectiveFloor = min(previousDepth, minimumCoarseDepth);
-        const float safePreviousDepth = max(previousDepth, 0.05);
         const float previousEnthalpyHigh = coarseState.enthalpyAndRates.x;
         const float previousEnthalpyLow = coarseState.precisionAndThermodynamics.x;
         const float previousEnthalpy = previousEnthalpyHigh + previousEnthalpyLow;
-        const float velocityEast = coarseState.depthMomentumTemperature.y / safePreviousDepth;
-        const float velocityNorth = coarseState.depthMomentumTemperature.z / safePreviousDepth;
+        const float previousMomentumEast = coarseState.depthMomentumTemperature.y;
+        const float previousMomentumNorth = coarseState.depthMomentumTemperature.z;
 
         const float cellWeight = ringDonatesVolume
             ? (max(0.0, previousDepth - minimumCoarseDepth) * mobileFraction * coarseCellArea)
             : (max(previousDepth, 0.05) * mobileFraction * coarseCellArea);
-        const float normalizedVolumeWeight = cellWeight / totalRingWeight;
+        const float normalizedVolumeWeight = (totalRingWeight > 0.0) ? (cellWeight / totalRingWeight) : 0.0;
         const float updatedDepth = max(
             effectiveFloor,
             previousDepth + (targetCoarseDeltaVolume * normalizedVolumeWeight) / coarseCellArea
@@ -323,8 +415,17 @@ void csMain(uint3 localThreadIdentifier : SV_GroupThreadID) {
             isRheologicallyLocked
         );
 
-        const float momentumEast = isRheologicallyLocked ? 0.0 : (updatedDepth * velocityEast);
-        const float momentumNorth = isRheologicallyLocked ? 0.0 : (updatedDepth * velocityNorth);
+        const float advectedMomentumEast = computeAdvectedMomentum(previousMomentumEast, previousDepth, updatedDepth);
+        const float advectedMomentumNorth = computeAdvectedMomentum(previousMomentumNorth, previousDepth, updatedDepth);
+        const float momentumCellWeight = max(updatedDepth, 1.0e-3) * mobileFraction * coarseCellArea;
+        const float normalizedMomentumWeight =
+            (totalMomentumWeight > 0.0) ? (momentumCellWeight / totalMomentumWeight) : 0.0;
+        const float momentumEast = isRheologicallyLocked
+            ? 0.0
+            : (advectedMomentumEast + (residualCoarseDeltaMomentumEast * normalizedMomentumWeight) / coarseCellArea);
+        const float momentumNorth = isRheologicallyLocked
+            ? 0.0
+            : (advectedMomentumNorth + (residualCoarseDeltaMomentumNorth * normalizedMomentumWeight) / coarseCellArea);
         coarseState.depthMomentumTemperature = float4(
             updatedDepth,
             momentumEast,

@@ -1,4 +1,4 @@
-// Cohesive two-way AMR halo coupling and conservative 8x8 restriction shader with 48-bit enthalpy and mandatory phase equilibration (504 lines).
+// Cohesive two-way AMR halo coupling and conservative 8x8 restriction shader with 48-bit enthalpy, paired momentum accounting (Berger & Colella 1989 §3), and mandatory phase equilibration (533 lines).
 #include "simulation/PhaseEquilibriumCommon.slang"
 
 struct SurfaceCellState {
@@ -44,6 +44,8 @@ static const uint kCellsPerDomain = 512u * 512u;
 
 groupshared float sharedDeltaVolume[64];
 groupshared float sharedDeltaEnthalpy[64];
+groupshared float sharedDeltaMomentumEast[64];
+groupshared float sharedDeltaMomentumNorth[64];
 
 uint computeFlatCellIndex(uint domainIndex, uint eastIndex, uint northIndex) {
     return domainIndex * kCellsPerDomain + (northIndex & 511u) * kDomainDimension + (eastIndex & 511u);
@@ -113,7 +115,8 @@ uint2 resolvePerimeterGroupCoordinates(uint linearGroupIndex) {
 }
 
 // Race-free two-way Adaptive Mesh Refinement coupling between 8:1 power-of-two 512x512 GPU domains
-// (Berger & Oliger 1984) with exact workgroup-reduced boundary volume & enthalpy accounting.
+// (Berger & Oliger 1984; Berger & Colella 1989 §3) with exact workgroup-reduced boundary volume,
+// enthalpy, and paired momentum accounting.
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void csMain(
@@ -124,6 +127,8 @@ void csMain(
 ) {
     float localDeltaVolumeCubicMeters = 0.0;
     float localDeltaEnthalpyKelvinCubicMeters = 0.0;
+    float localDeltaIntegratedMomentumEast = 0.0;
+    float localDeltaIntegratedMomentumNorth = 0.0;
 
     const uint fineDomain = uniforms.fineDomainIndex;
     const uint coarseDomain = uniforms.coarseDomainIndex;
@@ -189,6 +194,8 @@ void csMain(
                 const uint fineFlatIndex = computeFlatCellIndex(fineDomain, eastIndex, northIndex);
                 SurfaceCellState fineState = surfaceStates[fineFlatIndex];
                 const float previousDepthMeters = fineState.depthMomentumTemperature.x;
+                const float previousMomentumEast = fineState.depthMomentumTemperature.y;
+                const float previousMomentumNorth = fineState.depthMomentumTemperature.z;
                 const float previousEnthalpyHigh = fineState.enthalpyAndRates.x;
                 const float previousEnthalpyLow = fineState.precisionAndThermodynamics.x;
                 const float previousEnthalpy = previousEnthalpyHigh + previousEnthalpyLow;
@@ -327,14 +334,16 @@ void csMain(
 
                         const float effectiveBlend = blendFactor * realizableScale;
                         const float updatedVelocityEast =
-                            isFineLocked ? 0.0 : lerp(fineState.depthMomentumTemperature.y / safeFineDepth, coarseVelocityEast, effectiveBlend);
+                            isFineLocked ? 0.0 : lerp(previousMomentumEast / safeFineDepth, coarseVelocityEast, effectiveBlend);
                         const float updatedVelocityNorth =
-                            isFineLocked ? 0.0 : lerp(fineState.depthMomentumTemperature.z / safeFineDepth, coarseVelocityNorth, effectiveBlend);
+                            isFineLocked ? 0.0 : lerp(previousMomentumNorth / safeFineDepth, coarseVelocityNorth, effectiveBlend);
+                        const float updatedMomentumEast = updatedDepthMeters * updatedVelocityEast;
+                        const float updatedMomentumNorth = updatedDepthMeters * updatedVelocityNorth;
 
                         fineState.depthMomentumTemperature = float4(
                             updatedDepthMeters,
-                            updatedDepthMeters * updatedVelocityEast,
-                            updatedDepthMeters * updatedVelocityNorth,
+                            updatedMomentumEast,
+                            updatedMomentumNorth,
                             equilibratedTemperature
                         );
                         fineState.enthalpyAndRates.x = updatedEnthalpyHigh;
@@ -346,6 +355,14 @@ void csMain(
 
                         localDeltaVolumeCubicMeters = (updatedDepthMeters - previousDepthMeters) * cellArea;
                         localDeltaEnthalpyKelvinCubicMeters = actualDeltaEnthalpy * cellArea;
+                        // Paired AMR momentum accounting (Berger & Colella 1989 §3): record exact integrated
+                        // momentum transfer (h * u * area) for mobile updates so SurfaceCouplingReflux applies
+                        // the opposite impulse on the exterior coarse ring. Rheological lockup immobilizes
+                        // momentum into the rigid substrate rather than accelerating coarse fluid (Voller & Prakash 1987).
+                        localDeltaIntegratedMomentumEast =
+                            isFineLocked ? 0.0 : ((updatedMomentumEast - previousMomentumEast) * cellArea);
+                        localDeltaIntegratedMomentumNorth =
+                            isFineLocked ? 0.0 : ((updatedMomentumNorth - previousMomentumNorth) * cellArea);
                     }
                 }
             }
@@ -487,12 +504,16 @@ void csMain(
 
     sharedDeltaVolume[groupIndex] = localDeltaVolumeCubicMeters;
     sharedDeltaEnthalpy[groupIndex] = localDeltaEnthalpyKelvinCubicMeters;
+    sharedDeltaMomentumEast[groupIndex] = localDeltaIntegratedMomentumEast;
+    sharedDeltaMomentumNorth[groupIndex] = localDeltaIntegratedMomentumNorth;
     GroupMemoryBarrierWithGroupSync();
 
     for (uint stride = 32u; stride > 0u; stride >>= 1u) {
         if (groupIndex < stride) {
             sharedDeltaVolume[groupIndex] += sharedDeltaVolume[groupIndex + stride];
             sharedDeltaEnthalpy[groupIndex] += sharedDeltaEnthalpy[groupIndex + stride];
+            sharedDeltaMomentumEast[groupIndex] += sharedDeltaMomentumEast[groupIndex + stride];
+            sharedDeltaMomentumNorth[groupIndex] += sharedDeltaMomentumNorth[groupIndex + stride];
         }
         GroupMemoryBarrierWithGroupSync();
     }
@@ -500,6 +521,13 @@ void csMain(
     if (groupIndex == 0u) {
         const uint scratchSlot =
             uniforms.scratchWriteStartOffset + groupIdentifier.y * uniforms.dispatchGroupCountX + groupIdentifier.x;
-        groupFluxScratch[scratchSlot] = float4(sharedDeltaVolume[0], sharedDeltaEnthalpy[0], 0.0, 0.0);
+        // Direction 0 (Coarse->Fine) feeds SurfaceCouplingReflux with (deltaVolume, deltaEnthalpy, deltaMomentumEast, deltaMomentumNorth).
+        // Direction 1 (Fine->Coarse) feeds SurfaceLedgerAccumulate where .z is shifted radiative enthalpy (always 0.0 here).
+        groupFluxScratch[scratchSlot] = float4(
+            sharedDeltaVolume[0],
+            sharedDeltaEnthalpy[0],
+            sharedDeltaMomentumEast[0],
+            sharedDeltaMomentumNorth[0]
+        );
     }
 }
