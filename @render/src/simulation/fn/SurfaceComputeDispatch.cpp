@@ -1,4 +1,4 @@
-// Cohesive GPU surface compute pass dispatchers: domain initialization, substepped physics, two-way coupling, reflux, atomic scratch-ledger shift, origin foot sync, and probe (1208 lines).
+// Cohesive GPU surface compute pass dispatchers: domain initialization, substepped physics, two-way coupling, reflux, atomic scratch-ledger shift, origin foot sync, and probe (1250 lines).
 #include "simulation/fn/SurfaceComputeDispatch.hpp"
 
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
@@ -26,6 +26,7 @@
 #include <cstring>
 #include <glm/geometric.hpp>
 #include <numbers>
+#include <optional>
 
 namespace derivean::render::simulation {
 
@@ -1004,7 +1005,7 @@ bool publishAuthoritativeGpuOriginFootProbe(
         return false;
     }
 
-    dispatchSurfaceRaymarchProbe(
+    const bool dispatched = dispatchSurfaceRaymarchProbe(
         commandBuffer,
         resources,
         worldState,
@@ -1012,9 +1013,10 @@ bool publishAuthoritativeGpuOriginFootProbe(
         glm::vec3{0.0f, -1.0f, 0.0f}
     );
 
-    SDL_GPUCopyPass* copyPass = SDL_BeginGPUCopyPass(commandBuffer);
+    SDL_GPUCopyPass* copyPass = dispatched ? SDL_BeginGPUCopyPass(commandBuffer) : nullptr;
     if (copyPass == nullptr) {
         SDL_CancelGPUCommandBuffer(commandBuffer);
+        resolveProbeHorizonSeamSubmission(resources, commandBuffer, false);
         worldState.cameraState.surfacePositionMeters.x = savedCameraPositionX;
         worldState.cameraState.surfacePositionMeters.z = savedCameraPositionZ;
         return false;
@@ -1029,6 +1031,7 @@ bool publishAuthoritativeGpuOriginFootProbe(
     SDL_EndGPUCopyPass(copyPass);
 
     SDL_GPUFence* fence = SDL_SubmitGPUCommandBufferAndAcquireFence(commandBuffer);
+    resolveProbeHorizonSeamSubmission(resources, commandBuffer, fence != nullptr);
     if (fence == nullptr) {
         worldState.cameraState.surfacePositionMeters.x = savedCameraPositionX;
         worldState.cameraState.surfacePositionMeters.z = savedCameraPositionZ;
@@ -1092,56 +1095,94 @@ bool publishAuthoritativeGpuOriginFootProbe(
     return true;
 }
 
-void dispatchSurfaceRaymarchProbe(
+namespace {
+
+std::optional<std::uint32_t> recordProbeHorizonSeamPatch(
+    GpuSimulationResources& resources,
+    SDL_GPUCommandBuffer* commandBuffer,
+    const engine::world::SimulationWorldState& worldState
+) noexcept {
+    const auto& planetGrid = worldState.planetGrid;
+    if (planetGrid.totalCellCount == 0U) {
+        return 0U;
+    }
+    const auto& surfaceAnchor = worldState.surfaceAnchor;
+    const glm::vec3 anchorUp{
+        static_cast<float>(surfaceAnchor.upAxis.coordinateX),
+        static_cast<float>(surfaceAnchor.upAxis.coordinateY),
+        static_cast<float>(surfaceAnchor.upAxis.coordinateZ),
+    };
+    const glm::vec3 anchorEast{
+        static_cast<float>(surfaceAnchor.eastAxis.coordinateX),
+        static_cast<float>(surfaceAnchor.eastAxis.coordinateY),
+        static_cast<float>(surfaceAnchor.eastAxis.coordinateZ),
+    };
+    auto& cache = resources.probeHorizonSeamPatchCache;
+    const bool uploadIsVisible =
+        cache.recordingCommandBuffer == nullptr || cache.recordingCommandBuffer == commandBuffer;
+    if (uploadIsVisible && cache.triangleCount != 0U && cache.planetCellCount == planetGrid.totalCellCount &&
+        glm::length(anchorUp - cache.anchorUp) <= 1.0e-7f &&
+        glm::length(anchorEast - cache.anchorEast) <= 1.0e-7f) {
+        return cache.triangleCount;
+    }
+
+    // Use the same live Delaunay collar as SurfaceEmitVisibleQuads (#108).
+    std::array<engine::gpu::GpuHorizonSeamTriangle, engine::gpu::kMaxHorizonSeamTriangles> seamTriangles{};
+    const std::uint32_t triangleCount =
+        engine::gpu::buildHorizonSeamPatchTriangles(planetGrid, surfaceAnchor, seamTriangles);
+    if (triangleCount == 0U) {
+        return 0U;
+    }
+    if (!uploadBufferWithinCommandBuffer(
+            resources.gpuDevice,
+            commandBuffer,
+            resources.probeHorizonSeamPatchBuffer,
+            resources.probeHorizonSeamPatchUploadBuffer,
+            seamTriangles.data(),
+            triangleCount * static_cast<std::uint32_t>(sizeof(engine::gpu::GpuHorizonSeamTriangle))
+        )) {
+        return std::nullopt;
+    }
+    cache = {commandBuffer, triangleCount, planetGrid.totalCellCount, anchorUp, anchorEast};
+    return triangleCount;
+}
+
+} // namespace
+
+void resolveProbeHorizonSeamSubmission(
+    GpuSimulationResources& resources,
+    SDL_GPUCommandBuffer* commandBuffer,
+    bool submitted
+) noexcept {
+    auto& cache = resources.probeHorizonSeamPatchCache;
+    if (commandBuffer == nullptr || cache.recordingCommandBuffer != commandBuffer) {
+        return;
+    }
+    if (submitted) {
+        cache.recordingCommandBuffer = nullptr;
+    } else {
+        // SDL_GPU cycling can already have changed the active backing at record time.
+        cache = {};
+    }
+}
+
+bool dispatchSurfaceRaymarchProbe(
     SDL_GPUCommandBuffer* commandBuffer,
     GpuSimulationResources& resources,
     const engine::world::SimulationWorldState& worldState,
     const glm::vec3& cameraRayOriginMeters,
     const glm::vec3& cameraRayDirectionUnit
 ) noexcept {
-    // Lazily upload the 48 closest live spherical Delaunay triangles in the active anchor's ENU basis
-    // so SurfaceProbe evaluates the exact same D3 outer-collar morph as SurfaceEmitVisibleQuads (#108).
-    const auto& planetGrid = worldState.planetGrid;
-    if (planetGrid.totalCellCount > 0U && resources.probeHorizonSeamPatchBuffer != nullptr &&
-        resources.probeHorizonSeamPatchUploadBuffer != nullptr) {
-        const glm::vec3 anchorUp{
-            static_cast<float>(worldState.surfaceAnchor.upAxis.coordinateX),
-            static_cast<float>(worldState.surfaceAnchor.upAxis.coordinateY),
-            static_cast<float>(worldState.surfaceAnchor.upAxis.coordinateZ),
-        };
-        const glm::vec3 anchorEast{
-            static_cast<float>(worldState.surfaceAnchor.eastAxis.coordinateX),
-            static_cast<float>(worldState.surfaceAnchor.eastAxis.coordinateY),
-            static_cast<float>(worldState.surfaceAnchor.eastAxis.coordinateZ),
-        };
-        const bool needsPatchUpload =
-            (resources.probeHorizonSeamTriangleCount == 0U) ||
-            (resources.cachedProbeSeamPlanetCellCount != planetGrid.totalCellCount) ||
-            (glm::length(anchorUp - resources.cachedProbeSeamAnchorUp) > 1.0e-7f) ||
-            (glm::length(anchorEast - resources.cachedProbeSeamAnchorEast) > 1.0e-7f);
-        if (needsPatchUpload) {
-            std::array<engine::gpu::GpuHorizonSeamTriangle, engine::gpu::kMaxHorizonSeamTriangles> seamTriangles{};
-            const std::uint32_t seamCount =
-                engine::gpu::buildHorizonSeamPatchTriangles(planetGrid, worldState.surfaceAnchor, seamTriangles);
-            if (seamCount > 0U) {
-                uploadBufferWithinCommandBuffer(
-                    resources.gpuDevice,
-                    commandBuffer,
-                    resources.probeHorizonSeamPatchBuffer,
-                    resources.probeHorizonSeamPatchUploadBuffer,
-                    seamTriangles.data(),
-                    seamCount * static_cast<std::uint32_t>(sizeof(engine::gpu::GpuHorizonSeamTriangle))
-                );
-                resources.probeHorizonSeamTriangleCount = seamCount;
-                resources.cachedProbeSeamPlanetCellCount = planetGrid.totalCellCount;
-                resources.cachedProbeSeamAnchorUp = anchorUp;
-                resources.cachedProbeSeamAnchorEast = anchorEast;
-            }
-        }
+    const auto seamTriangleCount = recordProbeHorizonSeamPatch(resources, commandBuffer, worldState);
+    if (!seamTriangleCount) {
+        return false;
     }
 
     SDL_GPUStorageBufferReadWriteBinding probeBinding{resources.probeOutputBuffer, true};
     SDL_GPUComputePass* probePass = SDL_BeginGPUComputePass(commandBuffer, nullptr, 0U, &probeBinding, 1U);
+    if (probePass == nullptr) {
+        return false;
+    }
     SDL_BindGPUComputePipeline(probePass, resources.surfaceProbePipeline);
     SDL_GPUBuffer* inputBuffers[4] = {
         resources.surfaceCellStateBuffers[resources.activeSurfaceBufferIndex],
@@ -1152,7 +1193,7 @@ void dispatchSurfaceRaymarchProbe(
     SDL_BindGPUComputeStorageBuffers(probePass, 0U, inputBuffers, 4U);
 
     float seamCountBits = 0.0f;
-    std::memcpy(&seamCountBits, &resources.probeHorizonSeamTriangleCount, sizeof(seamCountBits));
+    std::memcpy(&seamCountBits, &*seamTriangleCount, sizeof(seamCountBits));
 
     const auto reliefEnvelope = engine::world::computePlanetarySurfaceReliefEnvelope(worldState);
     const float derivedProbeMaxDistanceMeters = engine::gpu::computeDerivedGpuSurfaceProbeMaxDistanceMeters(
@@ -1203,6 +1244,7 @@ void dispatchSurfaceRaymarchProbe(
     SDL_PushGPUComputeUniformData(commandBuffer, 0U, &probeUniforms, sizeof(probeUniforms));
     SDL_DispatchGPUCompute(probePass, 1U, 4U, 1U);
     SDL_EndGPUComputePass(probePass);
+    return true;
 }
 
 } // namespace derivean::render::simulation

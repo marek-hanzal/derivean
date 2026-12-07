@@ -1,4 +1,4 @@
-// Cohesive GPU contract tests for #88 (top-down & side-on seam clipping), #89 (SilicateMagma identity), #90 (Domain 3 boundary), #107 (watertight 1:1 Delaunay horizon, sky fallback, bounded shift history, exact spatial travel & Path B ledger recovery), #108 (Distant Horizons smooth LOD, fast-flight seams, D3/horizon ortho D32_FLOAT continuity & continuous flight to space), and #131 (shallow depth lake-at-rest, Zalesak donor-sum positivity-preserving flux-limited runoff, and elevated-bed elevation-shift invariance) (5679 lines).
+// Cohesive GPU contract tests for #88 (top-down & side-on seam clipping), #89 (SilicateMagma identity), #90 (Domain 3 boundary), #107 (watertight 1:1 Delaunay horizon, sky fallback, bounded shift history, exact spatial travel & Path B ledger recovery), #108 (Distant Horizons smooth LOD, fast-flight seams, D3/horizon ortho D32_FLOAT continuity & continuous flight to space), and #131 (shallow depth lake-at-rest, Zalesak donor-sum positivity-preserving flux-limited runoff, and elevated-bed elevation-shift invariance) (5680 lines).
 #include "GpuContractTestHelpers.hpp"
 #include "GpuContractTests.hpp"
 
@@ -5663,7 +5663,8 @@ bool verifyElevatedBedElevationShiftInvariance131(const render::device::Graphics
 } // namespace
 
 bool verifySurfaceSeamsMaterialIdentityAndBoundary88To90(const render::device::GraphicsDevice& graphicsDevice) {
-    return verifySeamRenderingZeroHoles88(graphicsDevice) &&
+    return verifyProbeHorizonSeamUpload(graphicsDevice) &&
+           verifySeamRenderingZeroHoles88(graphicsDevice) &&
            verifySilicateMagmaIdentityPreserved89(graphicsDevice) &&
            verifyDomain3PhysicalBoundaryNoWrap90(graphicsDevice) &&
            verifyShallowDepthConservationAndRunoff131(graphicsDevice) &&
