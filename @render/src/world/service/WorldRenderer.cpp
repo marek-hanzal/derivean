@@ -1,4 +1,4 @@
-// Cohesive GPU-driven SCVT globe (N=2 3D sphere + 3-strip 2:1 flat map), 4-cascade curved-horizon CSM shadow pass, adaptive N=48 near-collar + 3-tier watertight 1:1 Delaunay surface-to-space horizon sphere, live seam patch, indirect frustum-culled surface renderer, and physical Sun/sky/starfield pass (1001 lines).
+// Cohesive GPU-driven SCVT globe (N=2 3D sphere + 3-strip 2:1 flat map), 4-cascade curved-horizon CSM shadow pass, adaptive N=48 near-collar + 3-tier watertight 1:1 Delaunay surface-to-space horizon sphere, live seam patch, indirect frustum-culled surface renderer, and physical Sun/sky/starfield pass (1013 lines).
 #include "world/service/WorldRenderer.hpp"
 
 #include "globe/fn/RaycastPlanetGlobe.hpp"
@@ -10,6 +10,7 @@
 #include "math/fn/Vector3DoubleOperations.hpp"
 #include "sphere/fn/BuildVoronoiSphereGrid.hpp"
 #include "voxel/constant/VoxelConstants.hpp"
+#include "world/fn/AtmosphericOpticalDepth.hpp"
 #include "world/fn/BuildSkyDomeUniforms.hpp"
 #include "world/fn/EvaluateSkyLight.hpp"
 #include "world/fn/ShadowCascadeBuilder.hpp"
@@ -687,12 +688,24 @@ void WorldRenderer::drawWorld(
         }
     }
 
+    // Evaluate unified pressure-gated atmospheric lighting once per frame so CSM shadows, local surface
+    // shading, orbital globe shading, and sky dome rendering share one authoritative optical-depth contract.
+    const double surfaceAtmosphericPressurePascals =
+        worldState.currentPlanetState.surfaceAtmosphericPressurePascals;
+    const float surfaceAtmosphericOpticalDepthScale = static_cast<float>(
+        computeSurfaceAtmosphericOpticalDepthScale(surfaceAtmosphericPressurePascals)
+    );
+    const SkyLightingState skyLight = evaluateSkyLighting(
+        shadingDirectionUnit,
+        surfaceAtmosphericPressurePascals
+    );
+
     // 4-cascade curved-horizon CSM shadow pass straight from authoritative GPU surfaceStates (D0..D3).
     ShadowCascadeDrawPlan shadowPlan{};
     if (!isOrbitalGlobe && drawLocalSurfaceDomains && surfaceShadowPipeline_ != nullptr) {
         shadowPlan = buildShadowCascadeDrawPlan(
             cameraPositionMeters,
-            shadingDirectionUnit,
+            skyLight.sunDirectionEnu,
             worldState.surfaceAnchor.grainOriginEastMeters,
             worldState.surfaceAnchor.grainOriginNorthMeters,
             gpuSimulationEngine.domainShiftRemainderEastMeters(),
@@ -769,7 +782,6 @@ void WorldRenderer::drawWorld(
         0.0f,
     };
 
-    const SkyLightingState skyLight = evaluateSkyLighting(shadingDirectionUnit);
     const float spaceBlendT = std::clamp((cameraAltitudeMeters - localDomainsMaxAltitudeMeters) / 80000.0f, 0.0f, 1.0f);
     const float spaceBlendSmooth = spaceBlendT * spaceBlendT * (3.0f - 2.0f * spaceBlendT);
     const float atmosphericWeight = isOrbitalGlobe ? 0.0f : (1.0f - spaceBlendSmooth);
@@ -782,7 +794,7 @@ void WorldRenderer::drawWorld(
     };
     fragmentUniforms.grainOriginMeters = grainOrigin;
     fragmentUniforms.cameraPositionMeters = glm::vec4{cameraPositionMeters, skyLight.exposure};
-    fragmentUniforms.sunDirectRadiance = glm::vec4{skyLight.sunDirect, 0.0f};
+    fragmentUniforms.sunDirectRadiance = glm::vec4{skyLight.sunDirect, surfaceAtmosphericOpticalDepthScale};
     fragmentUniforms.skyAmbientRadiance = glm::vec4{skyLight.skyAmbient, 0.0f};
     fragmentUniforms.skySideRadiance = glm::vec4{skyLight.skySide, 0.0f};
     fragmentUniforms.skyAntiRadiance = glm::vec4{skyLight.skyAnti, 0.0f};
@@ -985,7 +997,7 @@ void WorldRenderer::drawWorld(
             worldState,
             viewProjectionMatrix,
             cameraPositionMeters,
-            shadingDirectionUnit,
+            isOrbitalGlobe ? shadingDirectionUnit : skyLight.sunDirectionEnu,
             isOrbitalGlobe ? 0.94f : skyLight.exposure,
             isOrbitalGlobe
         );

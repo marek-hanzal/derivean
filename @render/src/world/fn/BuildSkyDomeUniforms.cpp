@@ -1,6 +1,7 @@
 #include "world/fn/BuildSkyDomeUniforms.hpp"
 
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
+#include "world/fn/AtmosphericOpticalDepth.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -95,18 +96,13 @@ SkyDomeUniforms buildSkyDomeUniforms(
         uniforms.celestialBasisSouthOrAxisZ = transformEarthCenteredToCelestialInertial(anchorSouth);
     }
 
-    // Gate Rayleigh/Mie atmospheric optical depth strictly from authoritative planetary atmospheric pressure,
-    // attenuated exponentially with camera altitude so flying into orbital space transitions smoothly to vacuum.
-    constexpr double standardEarthSurfacePressurePascals = 101325.0;
-    constexpr double referenceAtmosphericScaleHeightMeters = 8400.0;
-    float atmosphericColumnScale = 0.0f;
-    if (!isOrbitalGlobeView && worldState.currentPlanetState.surfaceAtmosphericPressurePascals > 0.0) {
-        const double pressureRatio =
-            worldState.currentPlanetState.surfaceAtmosphericPressurePascals / standardEarthSurfacePressurePascals;
-        const double cameraAltitudeMeters = std::max(0.0, static_cast<double>(cameraPositionMeters.y));
-        const double altitudeColumnFraction = std::exp(-cameraAltitudeMeters / referenceAtmosphericScaleHeightMeters);
-        atmosphericColumnScale = static_cast<float>(std::max(0.0, pressureRatio * altitudeColumnFraction));
-    }
+    // Gate Rayleigh/Mie atmospheric optical depth strictly from the shared planetary pressure and
+    // altitude column contract (AtmosphericOpticalDepth.hpp) used identically by terrain lighting.
+    const float atmosphericColumnScale = static_cast<float>(computeCameraAtmosphericColumnScale(
+        worldState.currentPlanetState.surfaceAtmosphericPressurePascals,
+        static_cast<double>(cameraPositionMeters.y),
+        isOrbitalGlobeView
+    ));
 
     const bool enableSunDisc =
         (solarLuminosityScale > 0.0f) &&

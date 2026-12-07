@@ -206,6 +206,11 @@ std::uint32_t countDarkAcnePixels(
 bool verifySurfaceLightingAndCastShadows(const render::device::GraphicsDevice& graphicsDevice) {
     engine::world::SimulationWorldState world = engine::world::createInitialSimulationWorld(42ULL);
     world.isSimulationPaused = true;
+    // Configure a 1-bar Earth-like atmosphere so this suite verifies 1-bar Rayleigh blue sky bounce in
+    // cast shadows, Kasten-Young/Bennett/Ozone orbit-to-surface parity across midday/golden-hour/twilight,
+    // and CIE 1931 blackbody emission over the calibrated 1-bar midnight sky ambient (vacuum 0 Pa vs 1 bar
+    // pressure coupling is verified in SkyAndSunContractTests.cpp).
+    world.currentPlanetState.surfaceAtmosphericPressurePascals = 101325.0;
     engine::world::switchActiveViewMode(world, engine::camera::ViewMode::SurfaceVoxels);
 
     render::simulation::GpuSimulationEngine engine;

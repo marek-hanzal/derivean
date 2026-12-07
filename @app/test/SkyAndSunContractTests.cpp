@@ -1,7 +1,8 @@
 // Cohesive Metal GPU verification for Issue #126: physical 1 AU Sun disc with Eddington limb darkening,
 // Reversed-Z terrain and planetary globe occlusion, optical-depth-gated Rayleigh/Mie daytime sky dome
-// (vacuum black at 0 Pa vs blue Rayleigh sky at 101,325 Pa), and deterministic sidereal starfield
-// rotating with planetary spin phase from evaluatePlanetaryAstronomy (628 lines).
+// and pressure-coupled terrain/orbital lighting (0 Pa vacuum vs 101,325 Pa 1-bar across grazing Sun,
+// cast shadows, and deep night), and deterministic sidereal starfield rotating with planetary spin phase
+// from evaluatePlanetaryAstronomy (846 lines).
 #include "GpuContractTests.hpp"
 
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
@@ -283,14 +284,21 @@ bool verifySkyDomeAndPhysicalSun126(const render::device::GraphicsDevice& graphi
         return true;
     };
 
-    // Locate authoritative daytime (sunElevationSine > 0.55) and nighttime (sunElevationSine < -0.50) timestamps
+    // Locate authoritative daytime (sunElevationSine > 0.55), grazing ~3.84 deg low-Sun
+    // (sin(3.84 deg) ~= 0.06697), and deep nighttime (sunElevationSine ~= -0.540459) timestamps
     // directly from evaluatePlanetaryAstronomy at the active surface anchor.
     double daytimeTimestampSeconds = 0.0;
     double nighttimeTimestampSeconds = 0.0;
+    double lowSunTimestampSeconds = 0.0;
+    double deepNightTimestampSeconds = 0.0;
+    double bestLowSunElevationError = 10.0;
+    double bestDeepNightElevationError = 10.0;
     bool foundDaytime = false;
     bool foundNighttime = false;
-    for (int sampleStep = 0; sampleStep < 240 && (!foundDaytime || !foundNighttime); ++sampleStep) {
-        const double candidateTimeSeconds = static_cast<double>(sampleStep) * 180.0;
+    constexpr double kTargetLowSunSine = 0.066969;
+    constexpr double kTargetDeepNightSine = -0.540459;
+    for (int sampleStep = 0; sampleStep < 4500; ++sampleStep) {
+        const double candidateTimeSeconds = static_cast<double>(sampleStep) * 5.0;
         const auto candidateAstronomy = simulation::astronomy::evaluatePlanetaryAstronomy(
             worldState.planetConfiguration.astronomyConfiguration,
             candidateTimeSeconds
@@ -306,6 +314,16 @@ bool verifySkyDomeAndPhysicalSun126(const render::device::GraphicsDevice& graphi
         if (!foundNighttime && localSun.y < -0.50f) {
             nighttimeTimestampSeconds = candidateTimeSeconds;
             foundNighttime = true;
+        }
+        const double lowSunError = std::abs(static_cast<double>(localSun.y) - kTargetLowSunSine);
+        if (lowSunError < bestLowSunElevationError) {
+            bestLowSunElevationError = lowSunError;
+            lowSunTimestampSeconds = candidateTimeSeconds;
+        }
+        const double deepNightError = std::abs(static_cast<double>(localSun.y) - kTargetDeepNightSine);
+        if (deepNightError < bestDeepNightElevationError) {
+            bestDeepNightElevationError = deepNightError;
+            deepNightTimestampSeconds = candidateTimeSeconds;
         }
     }
 
@@ -502,6 +520,124 @@ bool verifySkyDomeAndPhysicalSun126(const render::device::GraphicsDevice& graphi
         oneBarAwaySkyPixels.data(), renderWidth, renderHeight, isBlueGreenRedAlpha, 120U, 20U, 520U, 160U, 25.0
     );
 
+    // 4b. Terrain lighting pressure coupling (Bruneton & Neyret 2008): verify that switching authoritative
+    // surfaceAtmosphericPressurePascals from 0 Pa (vacuum) to 101,325 Pa (1 bar) governs BOTH sky dome
+    // and terrain shading on flat 320 K basalt from 15 m altitude:
+    //   - Low ~3.84 deg Sun: 0 Pa has zero Beer-Lambert attenuation/reddening (brighter, higher B/R) than 1 bar.
+    //   - Cast shadow plain: 0 Pa loses atmospheric Rayleigh blue sky bounce vs cool-blue shadow fill at 1 bar.
+    //   - Deep night side (sin(elevation) ~= -0.540459): 0 Pa cold basalt gets exact 0.0 atmospheric fill
+    //     while 1 bar retains atmospheric night-sky fill.
+    const glm::mat4 terrainDownwardView = glm::lookAtRH(
+        surfaceCameraPosition,
+        glm::vec3{0.0f, 0.0f, -2.0f},
+        glm::vec3{0.0f, 0.0f, -1.0f}
+    );
+
+    worldState.elapsedSimulationSeconds = lowSunTimestampSeconds;
+    const auto lowSunAstronomy = simulation::astronomy::evaluatePlanetaryAstronomy(
+        worldState.planetConfiguration.astronomyConfiguration,
+        worldState.elapsedSimulationSeconds
+    );
+    const glm::vec3 lowSunSurfaceDirection =
+        projectSunDirectionToSurfaceLocal(lowSunAstronomy.sunDirectionUnit, worldState.surfaceAnchor);
+
+    worldState.currentPlanetState.surfaceAtmosphericPressurePascals = 0.0;
+    std::vector<std::uint8_t> lowSunTerrainVacuumPixels;
+    const bool lowSunTerrainVacuumOk = renderOffscreenFrame(
+        perspectiveProjection * terrainDownwardView,
+        surfaceCameraPosition,
+        lowSunSurfaceDirection,
+        "terrain_lowsun_0pa.ppm",
+        lowSunTerrainVacuumPixels
+    );
+    const RegionLuminanceStatistics lowSunTerrainVacuumStatistics = measureRegionStatistics(
+        lowSunTerrainVacuumPixels.data(), renderWidth, renderHeight, isBlueGreenRedAlpha, 200U, 110U, 440U, 250U, 25.0
+    );
+
+    worldState.currentPlanetState.surfaceAtmosphericPressurePascals = 101325.0;
+    std::vector<std::uint8_t> lowSunTerrainOneBarPixels;
+    const bool lowSunTerrainOneBarOk = renderOffscreenFrame(
+        perspectiveProjection * terrainDownwardView,
+        surfaceCameraPosition,
+        lowSunSurfaceDirection,
+        "terrain_lowsun_1bar.ppm",
+        lowSunTerrainOneBarPixels
+    );
+    const RegionLuminanceStatistics lowSunTerrainOneBarStatistics = measureRegionStatistics(
+        lowSunTerrainOneBarPixels.data(), renderWidth, renderHeight, isBlueGreenRedAlpha, 200U, 110U, 440U, 250U, 25.0
+    );
+
+    // Deep night side (sin(elevation) ~= -0.540459) on identical flat 320 K basalt.
+    worldState.elapsedSimulationSeconds = deepNightTimestampSeconds;
+    const auto deepNightAstronomy = simulation::astronomy::evaluatePlanetaryAstronomy(
+        worldState.planetConfiguration.astronomyConfiguration,
+        worldState.elapsedSimulationSeconds
+    );
+    const glm::vec3 deepNightSunSurfaceDirection =
+        projectSunDirectionToSurfaceLocal(deepNightAstronomy.sunDirectionUnit, worldState.surfaceAnchor);
+
+    worldState.currentPlanetState.surfaceAtmosphericPressurePascals = 0.0;
+    std::vector<std::uint8_t> deepNightTerrainVacuumPixels;
+    const bool deepNightTerrainVacuumOk = renderOffscreenFrame(
+        perspectiveProjection * terrainDownwardView,
+        surfaceCameraPosition,
+        deepNightSunSurfaceDirection,
+        "terrain_deepnight_0pa.ppm",
+        deepNightTerrainVacuumPixels
+    );
+    const RegionLuminanceStatistics deepNightTerrainVacuumStatistics = measureRegionStatistics(
+        deepNightTerrainVacuumPixels.data(), renderWidth, renderHeight, isBlueGreenRedAlpha, 200U, 110U, 440U, 250U, 1.0
+    );
+
+    worldState.currentPlanetState.surfaceAtmosphericPressurePascals = 101325.0;
+    std::vector<std::uint8_t> deepNightTerrainOneBarPixels;
+    const bool deepNightTerrainOneBarOk = renderOffscreenFrame(
+        perspectiveProjection * terrainDownwardView,
+        surfaceCameraPosition,
+        deepNightSunSurfaceDirection,
+        "terrain_deepnight_1bar.ppm",
+        deepNightTerrainOneBarPixels
+    );
+    const RegionLuminanceStatistics deepNightTerrainOneBarStatistics = measureRegionStatistics(
+        deepNightTerrainOneBarPixels.data(), renderWidth, renderHeight, isBlueGreenRedAlpha, 200U, 110U, 440U, 250U, 1.0
+    );
+
+    // Cast shadow behind the 65 m cliff wall under daytime Sun: camera sits on the shadowed flat basalt plain
+    // at origin (0, 15, 0) while the wall sits at +10..+22 m along horizontalSunDirection casting a sharp
+    // shadow across (0, 0, 0). At 0 Pa vacuum, shadow loses atmospheric Rayleigh blue bounce; at 1 bar it retains it.
+    worldState.elapsedSimulationSeconds = daytimeTimestampSeconds;
+    const bool shadowWallUploadOk = uploadFlatSurfaceWithOptionalWall(true, horizontalSunDirection);
+    worldState.currentPlanetState.surfaceAtmosphericPressurePascals = 0.0;
+    std::vector<std::uint8_t> shadowPlainVacuumPixels;
+    const bool shadowPlainVacuumOk =
+        shadowWallUploadOk &&
+        renderOffscreenFrame(
+            perspectiveProjection * terrainDownwardView,
+            surfaceCameraPosition,
+            daytimeSunSurface,
+            "terrain_shadow_0pa.ppm",
+            shadowPlainVacuumPixels
+        );
+    const RegionLuminanceStatistics shadowPlainVacuumStatistics = measureRegionStatistics(
+        shadowPlainVacuumPixels.data(), renderWidth, renderHeight, isBlueGreenRedAlpha, 240U, 140U, 400U, 220U, 1.0
+    );
+
+    worldState.currentPlanetState.surfaceAtmosphericPressurePascals = 101325.0;
+    std::vector<std::uint8_t> shadowPlainOneBarPixels;
+    const bool shadowPlainOneBarOk = renderOffscreenFrame(
+        perspectiveProjection * terrainDownwardView,
+        surfaceCameraPosition,
+        daytimeSunSurface,
+        "terrain_shadow_1bar.ppm",
+        shadowPlainOneBarPixels
+    );
+    const RegionLuminanceStatistics shadowPlainOneBarStatistics = measureRegionStatistics(
+        shadowPlainOneBarPixels.data(), renderWidth, renderHeight, isBlueGreenRedAlpha, 240U, 140U, 400U, 220U, 1.0
+    );
+
+    // Restore flat terrain before Orbital Globe checks.
+    const bool restoreFlatAfterShadowOk = uploadFlatSurfaceWithOptionalWall(false, horizontalSunDirection);
+
     // 5. Orbital Globe view: Sun disc rendered at exact subsolarDirectionEcef past the limb and occluded by the planet.
     worldState.currentPlanetState.surfaceAtmosphericPressurePascals = 0.0;
     engine::world::switchActiveViewMode(worldState, engine::camera::ViewMode::OrbitalGlobe);
@@ -555,6 +691,21 @@ bool verifySkyDomeAndPhysicalSun126(const render::device::GraphicsDevice& graphi
         orbitalSunEclipsedPixels.data(), renderWidth, renderHeight, isBlueGreenRedAlpha, 317U, 177U, 323U, 183U, 200.0
     );
 
+    // 5b. Orbital Globe night hemisphere pressure coupling: at 101,325 Pa the same eclipsed cold dark side
+    // receives subtle 1-bar atmospheric night fill, whereas at 0 Pa vacuum it is exact zero.
+    worldState.currentPlanetState.surfaceAtmosphericPressurePascals = 101325.0;
+    std::vector<std::uint8_t> orbitalSunEclipsedOneBarPixels;
+    const bool orbitalSunEclipsedOneBarOk = renderOffscreenFrame(
+        perspectiveProjection * orbitalEclipseView,
+        orbitalEclipseEye,
+        sunDirectionEarthCentered,
+        "sky_orbital_sun_eclipsed_1bar.ppm",
+        orbitalSunEclipsedOneBarPixels
+    );
+    const RegionLuminanceStatistics orbitalEclipseOneBarCenterStatistics = measureRegionStatistics(
+        orbitalSunEclipsedOneBarPixels.data(), renderWidth, renderHeight, isBlueGreenRedAlpha, 317U, 177U, 323U, 183U, 1.0
+    );
+
     SDL_ReleaseGPUTransferBuffer(graphicsDevice.deviceHandle(), downloadTransferBuffer);
     SDL_ReleaseGPUTexture(graphicsDevice.deviceHandle(), depthTargetTexture);
     SDL_ReleaseGPUTexture(graphicsDevice.deviceHandle(), colorTargetTexture);
@@ -587,40 +738,107 @@ bool verifySkyDomeAndPhysicalSun126(const render::device::GraphicsDevice& graphi
         (orbitalEclipseCenterStatistics.peakLuminance < 120.0) &&
         (orbitalEclipseCenterStatistics.brightPixelCount == 0U);
 
+    const double lowSunVacuumBlueToRed =
+        lowSunTerrainVacuumStatistics.meanBlue / std::max(lowSunTerrainVacuumStatistics.meanRed, 1.0e-3);
+    const double lowSunOneBarBlueToRed =
+        lowSunTerrainOneBarStatistics.meanBlue / std::max(lowSunTerrainOneBarStatistics.meanRed, 1.0e-3);
+    const bool terrainLowSunPressureCoupled =
+        (bestLowSunElevationError < 0.005) &&
+        (lowSunTerrainVacuumStatistics.meanLuminance > lowSunTerrainOneBarStatistics.meanLuminance * 3.0) &&
+        (lowSunVacuumBlueToRed > lowSunOneBarBlueToRed * 2.5);
+    const bool terrainShadowScatteringPressureCoupled =
+        (shadowPlainVacuumStatistics.meanLuminance == 0.0) &&
+        (shadowPlainOneBarStatistics.meanLuminance > 10.0) &&
+        (shadowPlainOneBarStatistics.meanBlue > shadowPlainOneBarStatistics.meanRed * 3.0);
+    const bool terrainDeepNightPressureCoupled =
+        (bestDeepNightElevationError < 0.005) &&
+        (deepNightTerrainVacuumStatistics.peakLuminance == 0.0) &&
+        (deepNightTerrainVacuumStatistics.meanRed == 0.0) &&
+        (deepNightTerrainVacuumStatistics.meanGreen == 0.0) &&
+        (deepNightTerrainVacuumStatistics.meanBlue == 0.0) &&
+        (deepNightTerrainOneBarStatistics.meanBlue > 0.5) &&
+        (deepNightTerrainOneBarStatistics.meanLuminance > 0.05);
+    const bool orbitalNightPressureCoupled =
+        (orbitalEclipseCenterStatistics.peakLuminance == 0.0) &&
+        (orbitalEclipseOneBarCenterStatistics.peakLuminance > 0.5);
+
     const bool allPassed =
         foundDaytime && foundNighttime &&
         surfaceSunOk && occludedSunOk && nightBeforeOk && nightAfterOk &&
-        vacuumAwayOk && oneBarAwayOk && orbitalSunVisibleOk && orbitalSunEclipsedOk &&
+        vacuumAwayOk && oneBarAwayOk &&
+        lowSunTerrainVacuumOk && lowSunTerrainOneBarOk &&
+        deepNightTerrainVacuumOk && deepNightTerrainOneBarOk &&
+        shadowPlainVacuumOk && shadowPlainOneBarOk && restoreFlatAfterShadowOk &&
+        orbitalSunVisibleOk && orbitalSunEclipsedOk && orbitalSunEclipsedOneBarOk &&
         surfaceSunVisibleAndVacuumDark && surfaceTerrainOccludesSun &&
         nightSkyDarkWithStars && starfieldRotatesWithSpinPhase &&
-        atmosphericRayleighGated && orbitalSunAndEclipseValid;
+        atmosphericRayleighGated &&
+        terrainLowSunPressureCoupled && terrainShadowScatteringPressureCoupled &&
+        terrainDeepNightPressureCoupled && orbitalNightPressureCoupled &&
+        orbitalSunAndEclipseValid;
 
     if (!allPassed) {
         std::fprintf(
             stderr,
-            "[test-gpu] FAILED (sky/sun #126): surfSunPeak=%.1f (bright=%u) vacMean=%.2f occlPeak=%.1f | nightMean=%.2f (stars=%u -> %u, rotChanged=%u, spinErr=%.2e) | 0Pa=%.2f vs 1bar=(R=%.1f G=%.1f B=%.1f luma=%.1f) | orbSunPeak=%.1f (bright=%u) eclipsePeak=%.1f\n",
+            "[test-gpu] FAILED (sky/sun #126): surfSunPeak=%.1f (bright=%u) vacMean=%.2f occlPeak=%.1f "
+            "| nightMean=%.2f (stars=%u -> %u, rotChanged=%u, spinErr=%.2e) "
+            "| sky 0Pa=%.2f vs 1bar=(R=%.1f G=%.1f B=%.1f luma=%.1f) "
+            "| lowSun(sin=%.4f) 0Pa=(%.2f/%.2f/%.2f luma=%.2f B/R=%.2f) vs 1bar=(%.2f/%.2f/%.2f luma=%.2f B/R=%.2f) "
+            "| shadow 0Pa=%.2f vs 1bar=(%.2f/%.2f/%.2f luma=%.2f) "
+            "| deepNight(sin=%.4f) 0Pa=(%.2f/%.2f/%.2f peak=%.2f) vs 1bar=(%.2f/%.2f/%.2f luma=%.2f) "
+            "| orbSunPeak=%.1f (bright=%u) eclipse0PaPeak=%.1f eclipse1BarPeak=%.2f\n",
             sunDiscCenterStatistics.peakLuminance, sunDiscCenterStatistics.brightPixelCount,
             surroundingVacuumStatistics.meanLuminance, occludedCenterStatistics.peakLuminance,
             nightSkyStatisticsBefore.meanLuminance, nightSkyStatisticsBefore.brightPixelCount,
             nightSkyStatisticsAfter.brightPixelCount, rotatedStarPixelCount, spinRotationAngleErrorRadians,
             vacuumAwayStatistics.meanLuminance, oneBarAwayStatistics.meanRed, oneBarAwayStatistics.meanGreen,
             oneBarAwayStatistics.meanBlue, oneBarAwayStatistics.meanLuminance,
+            static_cast<double>(lowSunSurfaceDirection.y),
+            lowSunTerrainVacuumStatistics.meanRed, lowSunTerrainVacuumStatistics.meanGreen, lowSunTerrainVacuumStatistics.meanBlue,
+            lowSunTerrainVacuumStatistics.meanLuminance, lowSunVacuumBlueToRed,
+            lowSunTerrainOneBarStatistics.meanRed, lowSunTerrainOneBarStatistics.meanGreen, lowSunTerrainOneBarStatistics.meanBlue,
+            lowSunTerrainOneBarStatistics.meanLuminance, lowSunOneBarBlueToRed,
+            shadowPlainVacuumStatistics.meanLuminance,
+            shadowPlainOneBarStatistics.meanRed, shadowPlainOneBarStatistics.meanGreen, shadowPlainOneBarStatistics.meanBlue,
+            shadowPlainOneBarStatistics.meanLuminance,
+            static_cast<double>(deepNightSunSurfaceDirection.y),
+            deepNightTerrainVacuumStatistics.meanRed, deepNightTerrainVacuumStatistics.meanGreen,
+            deepNightTerrainVacuumStatistics.meanBlue, deepNightTerrainVacuumStatistics.peakLuminance,
+            deepNightTerrainOneBarStatistics.meanRed, deepNightTerrainOneBarStatistics.meanGreen,
+            deepNightTerrainOneBarStatistics.meanBlue, deepNightTerrainOneBarStatistics.meanLuminance,
             orbitalSunCenterStatistics.peakLuminance, orbitalSunCenterStatistics.brightPixelCount,
-            orbitalEclipseCenterStatistics.peakLuminance
+            orbitalEclipseCenterStatistics.peakLuminance, orbitalEclipseOneBarCenterStatistics.peakLuminance
         );
         return false;
     }
 
     std::printf(
-        "[test-gpu] Physical Sun, Sky Dome & Sidereal Starfield (#126): surfSunPeak=%.1f (bright=%u) vacMean=%.2f occlPeak=%.1f | nightMean=%.2f (stars=%u -> %u, rotChanged=%u, spinErr=%.2e rad) | 0Pa=%.2f vs 1bar=(R=%.1f G=%.1f B=%.1f luma=%.1f) | orbSunPeak=%.1f (bright=%u) eclipsePeak=%.1f\n",
+        "[test-gpu] Physical Sun, Sky Dome & Pressure-Coupled Terrain (#126): surfSunPeak=%.1f (bright=%u) vacMean=%.2f occlPeak=%.1f "
+        "| nightMean=%.2f (stars=%u -> %u, rotChanged=%u, spinErr=%.2e rad) "
+        "| sky 0Pa=%.2f vs 1bar=(R=%.1f G=%.1f B=%.1f luma=%.1f) "
+        "| lowSun(sin=%.4f) 0Pa=(%.2f/%.2f/%.2f luma=%.2f B/R=%.2f) vs 1bar=(%.2f/%.2f/%.2f luma=%.2f B/R=%.2f) "
+        "| shadow 0Pa=%.2f vs 1bar=(%.2f/%.2f/%.2f luma=%.2f) "
+        "| deepNight(sin=%.4f) 0Pa=(%.2f/%.2f/%.2f) vs 1bar=(%.2f/%.2f/%.2f) "
+        "| orbSunPeak=%.1f (bright=%u) eclipse0PaPeak=%.1f eclipse1BarPeak=%.2f\n",
         sunDiscCenterStatistics.peakLuminance, sunDiscCenterStatistics.brightPixelCount,
         surroundingVacuumStatistics.meanLuminance, occludedCenterStatistics.peakLuminance,
         nightSkyStatisticsBefore.meanLuminance, nightSkyStatisticsBefore.brightPixelCount,
         nightSkyStatisticsAfter.brightPixelCount, rotatedStarPixelCount, spinRotationAngleErrorRadians,
         vacuumAwayStatistics.meanLuminance, oneBarAwayStatistics.meanRed, oneBarAwayStatistics.meanGreen,
         oneBarAwayStatistics.meanBlue, oneBarAwayStatistics.meanLuminance,
+        static_cast<double>(lowSunSurfaceDirection.y),
+        lowSunTerrainVacuumStatistics.meanRed, lowSunTerrainVacuumStatistics.meanGreen, lowSunTerrainVacuumStatistics.meanBlue,
+        lowSunTerrainVacuumStatistics.meanLuminance, lowSunVacuumBlueToRed,
+        lowSunTerrainOneBarStatistics.meanRed, lowSunTerrainOneBarStatistics.meanGreen, lowSunTerrainOneBarStatistics.meanBlue,
+        lowSunTerrainOneBarStatistics.meanLuminance, lowSunOneBarBlueToRed,
+        shadowPlainVacuumStatistics.meanLuminance,
+        shadowPlainOneBarStatistics.meanRed, shadowPlainOneBarStatistics.meanGreen, shadowPlainOneBarStatistics.meanBlue,
+        shadowPlainOneBarStatistics.meanLuminance,
+        static_cast<double>(deepNightSunSurfaceDirection.y),
+        deepNightTerrainVacuumStatistics.meanRed, deepNightTerrainVacuumStatistics.meanGreen, deepNightTerrainVacuumStatistics.meanBlue,
+        deepNightTerrainOneBarStatistics.meanRed, deepNightTerrainOneBarStatistics.meanGreen, deepNightTerrainOneBarStatistics.meanBlue,
         orbitalSunCenterStatistics.peakLuminance, orbitalSunCenterStatistics.brightPixelCount,
-        orbitalEclipseCenterStatistics.peakLuminance
+        orbitalEclipseCenterStatistics.peakLuminance, orbitalEclipseOneBarCenterStatistics.peakLuminance
     );
     return true;
 }
