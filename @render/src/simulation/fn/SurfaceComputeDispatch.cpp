@@ -593,7 +593,7 @@ void dispatchSurfaceRaymarchProbe(
         static_cast<float>(resources.domainShiftRemainderNorthMeters[3]),
     };
     SDL_PushGPUComputeUniformData(commandBuffer, 0U, &probeUniforms, sizeof(probeUniforms));
-    SDL_DispatchGPUCompute(probePass, 1U, 1U, 1U);
+    SDL_DispatchGPUCompute(probePass, 1U, 4U, 1U);
     SDL_EndGPUComputePass(probePass);
 }
 

@@ -95,6 +95,8 @@ void resetSimulationWorld(SimulationWorldState& worldState) {
     worldState.pendingGpuShiftEastMeters = 0.0;
     worldState.pendingGpuShiftNorthMeters = 0.0;
     worldState.pendingSurfaceTransition = SurfaceLandingTransition{};
+    worldState.surfaceAnchorGeneration += 1ULL;
+    worldState.pendingCrosshairTeleport = false;
     worldState.requiresGpuPlanetReset = true;
     worldState.requiresGpuSurfaceReset = true;
 }
@@ -191,6 +193,8 @@ void landAtPlanetDirection(
     worldState.pendingSurfaceTransition.nearbyDeltaNorthMeters = isNearbyFootprintShift ? deltaNorthMeters : 0.0;
     worldState.pendingSurfaceTransition.pendingRegionSwitch = true;
     worldState.surfaceAnchor = targetAnchor;
+    worldState.surfaceAnchorGeneration += 1ULL;
+    worldState.pendingCrosshairTeleport = false;
     worldState.pendingGpuShiftEastMeters = 0.0;
     worldState.pendingGpuShiftNorthMeters = 0.0;
 }
@@ -267,10 +271,15 @@ void moveSurfaceCameraAndReanchor(
             );
             worldState.surfaceAnchor.grainOriginEastMeters = previousGrainEast + shiftEastMeters;
             worldState.surfaceAnchor.grainOriginNorthMeters = previousGrainNorth + shiftNorthMeters;
+            worldState.surfaceAnchorGeneration += 1ULL;
+            worldState.pendingCrosshairTeleport = false;
             worldState.pendingGpuShiftEastMeters += shiftEastMeters;
             worldState.pendingGpuShiftNorthMeters += shiftNorthMeters;
             worldState.cameraState.surfacePositionMeters.x -= static_cast<float>(shiftEastMeters);
             worldState.cameraState.surfacePositionMeters.z += static_cast<float>(shiftNorthMeters);
+            // Keep the local 32x32 D0 collision patch locked to world coordinates across the anchor shift.
+            worldState.latestSurfaceProbeResult.patchCenterEastMeters -= static_cast<float>(shiftEastMeters);
+            worldState.latestSurfaceProbeResult.patchCenterNorthMeters -= static_cast<float>(shiftNorthMeters);
         }
     }
 
@@ -283,18 +292,10 @@ void moveSurfaceCameraAndReanchor(
                 worldState.surfaceAnchor.anchorDirection
             );
             groundElevation = static_cast<float>(anchorGroundSample.surfaceElevationOffsetMeters);
-        } else {
-            const float perimMax = std::max(
-                std::max(probe.footEastSurfaceHeightMeters, probe.footWestSurfaceHeightMeters),
-                std::max(probe.footNorthSurfaceHeightMeters, probe.footSouthSurfaceHeightMeters)
-            );
-            if (std::isfinite(perimMax)) {
-                groundElevation = std::max(groundElevation, perimMax);
-            }
         }
         worldState.cameraState.surfacePositionMeters.y = std::clamp(
             worldState.cameraState.surfacePositionMeters.y + deltaUpMeters,
-            groundElevation + worldState.cameraState.eyeHeightAboveSurfaceMeters + 0.25f,
+            groundElevation + worldState.cameraState.eyeHeightAboveSurfaceMeters + 0.18f,
             groundElevation + 30000000.0f
         );
     }

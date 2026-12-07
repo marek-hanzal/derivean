@@ -1,4 +1,4 @@
-// Cohesive RAII facade coordinating GPU planet/surface steps, canonical macro-step jumps, orbital time-warp, 4-slot probe ring, and D3-gated epoch-synced readbacks (661 lines).
+// Cohesive RAII facade coordinating GPU planet/surface steps, canonical macro-step jumps, orbital time-warp, 4-slot probe ring, and D3-gated epoch-synced readbacks (692 lines).
 #include "simulation/service/GpuSimulationEngine.hpp"
 
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
@@ -8,6 +8,7 @@
 #include "material/fn/PhaseEquilibrium.hpp"
 #include "pipeline/fn/CompileSimulationGraph.hpp"
 #include "planet/fn/InspectPlanetState.hpp"
+#include "player/fn/StepPlayerLocomotion.hpp"
 #include "simulation/fn/GpuResourceFactory.hpp"
 #include "simulation/fn/GpuTransferOperations.hpp"
 #include "simulation/fn/PlanetComputeDispatch.hpp"
@@ -464,8 +465,17 @@ void GpuSimulationEngine::dispatchFrameSimulation(
         if (resources_.probeSequences[probeSlot] > resources_.publishedProbeSequence) {
             if (void* mappedProbe = SDL_MapGPUTransferBuffer(
                     resources_.gpuDevice, resources_.probeDownloadBuffers[probeSlot], false)) {
-                std::memcpy(&resources_.latestProbeResult, mappedProbe, sizeof(engine::gpu::GpuSurfaceProbeResult));
+                std::memcpy(&resources_.latestProbeResult, mappedProbe, engine::gpu::kGpuSurfaceProbeGpuByteSize);
                 SDL_UnmapGPUTransferBuffer(resources_.gpuDevice, resources_.probeDownloadBuffers[probeSlot]);
+                const auto& meta = resources_.probeSlotMeta[probeSlot];
+                resources_.latestProbeResult.hasRayMetadata = true;
+                resources_.latestProbeResult.probeAnchorGeneration = meta.anchorGeneration;
+                resources_.latestProbeResult.probeRayOriginX = meta.rayOriginMeters.x;
+                resources_.latestProbeResult.probeRayOriginY = meta.rayOriginMeters.y;
+                resources_.latestProbeResult.probeRayOriginZ = meta.rayOriginMeters.z;
+                resources_.latestProbeResult.probeRayDirX = meta.rayDirectionUnit.x;
+                resources_.latestProbeResult.probeRayDirY = meta.rayDirectionUnit.y;
+                resources_.latestProbeResult.probeRayDirZ = meta.rayDirectionUnit.z;
                 resources_.publishedProbeSequence = resources_.probeSequences[probeSlot];
                 worldState.latestSurfaceProbeResult = resources_.latestProbeResult;
             }
@@ -478,9 +488,18 @@ void GpuSimulationEngine::dispatchFrameSimulation(
     }
 
     SDL_GPUCopyPass* readbackCopyPass = SDL_BeginGPUCopyPass(commandBuffer);
-    SDL_GPUBufferRegion probeSource{resources_.probeOutputBuffer, 0U, static_cast<std::uint32_t>(sizeof(engine::gpu::GpuSurfaceProbeResult))};
+    SDL_GPUBufferRegion probeSource{
+        resources_.probeOutputBuffer,
+        0U,
+        static_cast<std::uint32_t>(engine::gpu::kGpuSurfaceProbeGpuByteSize)
+    };
     SDL_GPUTransferBufferLocation probeDestination{resources_.probeDownloadBuffers[probeSlot], 0U};
     SDL_DownloadFromGPUBuffer(readbackCopyPass, &probeSource, &probeDestination);
+    resources_.probeSlotMeta[probeSlot] = ProbeSlotDispatchMetadata{
+        worldState.surfaceAnchorGeneration,
+        cameraRayOriginMeters,
+        cameraRayDirectionUnit,
+    };
     resources_.lastDispatchedProbeSlot = probeSlot;
     resources_.lastDispatchedIncludedProbe = true;
     resources_.nextProbeBufferIndex =
@@ -583,10 +602,22 @@ void GpuSimulationEngine::pollCompletedReadbacks(engine::world::SimulationWorldS
     if (bestReadySlot < GpuSimulationResources::kProbeRingSlotCount) {
         if (void* mappedProbe = SDL_MapGPUTransferBuffer(
                 resources_.gpuDevice, resources_.probeDownloadBuffers[bestReadySlot], false)) {
-            std::memcpy(&resources_.latestProbeResult, mappedProbe, sizeof(engine::gpu::GpuSurfaceProbeResult));
+            std::memcpy(&resources_.latestProbeResult, mappedProbe, engine::gpu::kGpuSurfaceProbeGpuByteSize);
             SDL_UnmapGPUTransferBuffer(resources_.gpuDevice, resources_.probeDownloadBuffers[bestReadySlot]);
+            const auto& meta = resources_.probeSlotMeta[bestReadySlot];
+            resources_.latestProbeResult.hasRayMetadata = true;
+            resources_.latestProbeResult.probeAnchorGeneration = meta.anchorGeneration;
+            resources_.latestProbeResult.probeRayOriginX = meta.rayOriginMeters.x;
+            resources_.latestProbeResult.probeRayOriginY = meta.rayOriginMeters.y;
+            resources_.latestProbeResult.probeRayOriginZ = meta.rayOriginMeters.z;
+            resources_.latestProbeResult.probeRayDirX = meta.rayDirectionUnit.x;
+            resources_.latestProbeResult.probeRayDirY = meta.rayDirectionUnit.y;
+            resources_.latestProbeResult.probeRayDirZ = meta.rayDirectionUnit.z;
             resources_.publishedProbeSequence = bestReadySequence;
             worldState.latestSurfaceProbeResult = resources_.latestProbeResult;
+            if (worldState.pendingCrosshairTeleport) {
+                engine::player::teleportPlayerToCrosshairTarget(worldState);
+            }
         }
     }
 

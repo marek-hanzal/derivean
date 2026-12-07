@@ -68,7 +68,7 @@ bool createSimulationPipelines(
     resources.surfaceProbePipeline = graphicsDevice.createEmbeddedComputePipeline({
         .resourcePath = "shader/simulation/SurfaceProbe.comp",
         .readOnlyStorageBufferCount = 1U, .readWriteStorageBufferCount = 1U, .uniformBufferCount = 1U,
-        .threadCountX = 1U, .threadCountY = 1U, .threadCountZ = 1U,
+        .threadCountX = 8U, .threadCountY = 8U, .threadCountZ = 1U,
     });
 
     return resources.planetEdgeFluxPipeline != nullptr &&
@@ -158,7 +158,11 @@ bool initializeGpuSimulationResources(
         engine::gpu::kMaxSurfacePlanetPatchTriangles *
         static_cast<std::uint32_t>(sizeof(engine::gpu::GpuSurfacePlanetDelaunayTriangle));
     resources.domainBoundaryLedgerBuffer = graphicsDevice.createInitializedStorageBuffer(computeStorageUsage, zeroLedger.data(), ledgerBytes);
-    resources.probeOutputBuffer = graphicsDevice.createInitializedStorageBuffer(SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE, nullptr, static_cast<std::uint32_t>(sizeof(engine::gpu::GpuSurfaceProbeResult)));
+    resources.probeOutputBuffer = graphicsDevice.createInitializedStorageBuffer(
+        SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE,
+        nullptr,
+        static_cast<std::uint32_t>(engine::gpu::kGpuSurfaceProbeGpuByteSize)
+    );
     resources.surfacePlanetPatchBuffer = graphicsDevice.createInitializedStorageBuffer(SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ, nullptr, surfacePlanetPatchBytes);
 
     SDL_GPUTransferBufferCreateInfo planetUploadInfo{SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD, planetStateBytes, 0U};
@@ -166,7 +170,11 @@ bool initializeGpuSimulationResources(
     SDL_GPUTransferBufferCreateInfo surfaceUploadInfo{SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD, surfaceStateBytes, 0U};
     SDL_GPUTransferBufferCreateInfo ledgerUploadInfo{SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD, ledgerBytes, 0U};
     SDL_GPUTransferBufferCreateInfo surfacePlanetPatchUploadInfo{SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD, surfacePlanetPatchBytes, 0U};
-    SDL_GPUTransferBufferCreateInfo probeDownloadInfo{SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD, static_cast<std::uint32_t>(sizeof(engine::gpu::GpuSurfaceProbeResult)), 0U};
+    SDL_GPUTransferBufferCreateInfo probeDownloadInfo{
+        SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD,
+        static_cast<std::uint32_t>(engine::gpu::kGpuSurfaceProbeGpuByteSize),
+        0U
+    };
     SDL_GPUTransferBufferCreateInfo planetDownloadInfo{SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD, planetStateBytes, 0U};
     SDL_GPUTransferBufferCreateInfo mantleLayerDownloadInfo{SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD, mantleLayerBytes, 0U};
     SDL_GPUTransferBufferCreateInfo surfaceDownloadInfo{SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD, surfaceStateBytes, 0U};

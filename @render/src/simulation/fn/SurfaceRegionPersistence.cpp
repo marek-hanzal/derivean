@@ -318,6 +318,8 @@ void preparePendingSurfaceTransition(
         persistence.replayState = PendingSurfaceReplayState{};
         cachedTarget->lastUsedSequenceNumber = ++persistence.cacheAccessSequenceCounter;
         worldState.surfaceAnchor = cachedTarget->surfaceAnchor;
+        worldState.surfaceAnchorGeneration += 1ULL;
+        worldState.pendingCrosshairTeleport = false;
         resources.domainShiftRemainderEastMeters = cachedTarget->domainShiftRemainderEastMeters;
         resources.domainShiftRemainderNorthMeters = cachedTarget->domainShiftRemainderNorthMeters;
         uploadActiveSurfaceStatesBlocking(resources, cachedTarget->surfaceCellStates);
@@ -348,6 +350,8 @@ void preparePendingSurfaceTransition(
         persistence.replayState = PendingSurfaceReplayState{};
         persistence.activeRegionHistory = *evictedHistory;
         worldState.surfaceAnchor = evictedHistory->currentAnchor;
+        worldState.surfaceAnchorGeneration += 1ULL;
+        worldState.pendingCrosshairTeleport = false;
         resources.domainShiftRemainderEastMeters.fill(0.0);
         resources.domainShiftRemainderNorthMeters.fill(0.0);
 

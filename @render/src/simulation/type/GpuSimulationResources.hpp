@@ -8,9 +8,16 @@
 #include <SDL3/SDL_gpu.h>
 #include <array>
 #include <cstdint>
+#include <glm/vec3.hpp>
 #include <vector>
 
 namespace derivean::render::simulation {
+
+struct ProbeSlotDispatchMetadata {
+    std::uint64_t anchorGeneration = 0ULL;
+    glm::vec3 rayOriginMeters{0.0f, 0.0f, 0.0f};
+    glm::vec3 rayDirectionUnit{0.0f, 0.0f, -1.0f};
+};
 
 // Plain POD handle container for GPU Compute pipelines, VRAM storage buffers, transfer staging buffers,
 // ping-pong indices, and async readback fences owned by GpuSimulationEngine.
@@ -56,6 +63,7 @@ struct GpuSimulationResources {
 
     std::array<SDL_GPUFence*, kProbeRingSlotCount> probeFences{nullptr, nullptr, nullptr, nullptr};
     std::array<std::uint64_t, kProbeRingSlotCount> probeSequences{0ULL, 0ULL, 0ULL, 0ULL};
+    std::array<ProbeSlotDispatchMetadata, kProbeRingSlotCount> probeSlotMeta{};
     std::uint64_t nextProbeSequence = 1ULL;
     std::uint64_t publishedProbeSequence = 0ULL;
     std::uint32_t lastDispatchedProbeSlot = 0U;

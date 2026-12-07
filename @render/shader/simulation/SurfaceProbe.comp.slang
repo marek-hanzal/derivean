@@ -1,3 +1,6 @@
+// Cohesive GPU crosshair raymarch, fluid buoyancy state, and 32x32 local D0 solid-height collision patch probe (252 lines).
+#include "simulation/PhaseEquilibriumCommon.slang"
+
 struct SurfaceCellState {
     float4 depthMomentumTemperature;
     float4 enthalpyAndRates;
@@ -10,8 +13,10 @@ struct SurfaceProbeResult {
     float4 depthTemperatureVelocity;
     float4 ratesFootAndDomain;
     float4 summaryRanges;
-    float4 footNeighborHeights; // x = +E, y = -E, z = +N, w = -N at capsule radius 0.32 m (#110)
-    float4 footPhysicsState;    // x = solidFraction, y = flowVelE, z = flowVelN, w = gpuMaterialIndex
+    float4 footNeighborHeights;      // x = +E, y = -E, z = +N, w = -N at capsule radius 0.32 m (#110)
+    float4 footPhysicsState;         // x = solidFraction, y = flowVelE, z = flowVelN, w = gpuMaterialIndex
+    float4 footFluidAndPatchOrigin;  // x = mobileFluidDepthMeters, y = patchCenterEast, z = patchCenterNorth, w = patchValidFlag
+    float4 localSolidHeightPatch[256]; // 32x32 D0 solid-obstacle curved heights (+/-2.0 m at 0.125 m spacing)
 };
 
 struct ProbeUniforms {
@@ -36,6 +41,7 @@ RWStructuredBuffer<SurfaceProbeResult> probeOutput;
 
 static const uint kDomainDimension = 512u;
 static const uint kCellsPerDomain = 512u * 512u;
+static const float kPatchSpacingMeters = 0.125;
 
 uint selectDomainForOffset(float eastMeters, float northMeters) {
     for (uint domainIndex = 0u; domainIndex < 3u; ++domainIndex) {
@@ -79,30 +85,55 @@ float evaluateCurvedSurfaceHeight(float eastMeters, float northMeters, out Surfa
     return freeSurfaceOffsetMeters - curvatureDropMeters;
 }
 
+float evaluateCurvedSolidObstacleHeight(float eastMeters, float northMeters) {
+    SurfaceCellState st;
+    uint dom = 0u;
+    const float surfaceH = evaluateCurvedSurfaceHeight(eastMeters, northMeters, st, dom);
+    const float mobileFrac = computeMobileLiquidFraction(st.enthalpyAndRates.w);
+    return surfaceH - max(st.depthMomentumTemperature.x, 0.0) * mobileFrac;
+}
+
+// Dispatched as (1, 4, 1) with [numthreads(8, 8, 1)] = 8x32 = 256 threads:
+// - All 256 threads populate the 32x32 local D0 solid-height collision patch (4 East cells per thread).
+// - Thread (0, 0) also executes the crosshair raymarch and 8-point foot physics header.
 [shader("compute")]
-[numthreads(1, 1, 1)]
+[numthreads(8, 8, 1)]
 void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
-    if (dispatchThreadIdentifier.x > 0u) {
+    const uint tx = dispatchThreadIdentifier.x;
+    const uint ty = dispatchThreadIdentifier.y;
+    if (tx >= 8u || ty >= 32u) {
         return;
     }
 
-    SurfaceProbeResult result;
-    result.hitCoordinatesAndHeight = float4(0.0, 0.0, 0.0, 0.0);
-    result.depthTemperatureVelocity = float4(0.0, 2250.0, 0.0, 0.0);
-    result.ratesFootAndDomain = float4(0.0, 0.0, 0.0, 0.0);
-    result.summaryRanges = float4(0.0, 0.0, 0.0, 0.0);
+    const float px = uniforms.playerPositionAndPadding.x;
+    const float pn = uniforms.playerPositionAndPadding.y;
+
+    // Populate 4 consecutive East cells of row `ty` in the 32x32 solid-height collision patch (+/- 2.0 m).
+    const float cellNorth = pn + (float(ty) - 15.5) * kPatchSpacingMeters;
+    const uint baseEast = tx * 4u;
+    const float h0 = evaluateCurvedSolidObstacleHeight(px + (float(baseEast + 0u) - 15.5) * kPatchSpacingMeters, cellNorth);
+    const float h1 = evaluateCurvedSolidObstacleHeight(px + (float(baseEast + 1u) - 15.5) * kPatchSpacingMeters, cellNorth);
+    const float h2 = evaluateCurvedSolidObstacleHeight(px + (float(baseEast + 2u) - 15.5) * kPatchSpacingMeters, cellNorth);
+    const float h3 = evaluateCurvedSolidObstacleHeight(px + (float(baseEast + 3u) - 15.5) * kPatchSpacingMeters, cellNorth);
+    probeOutput[0].localSolidHeightPatch[ty * 8u + tx] = float4(h0, h1, h2, h3);
+
+    if (tx != 0u || ty != 0u) {
+        return;
+    }
+
+    float4 hitCoordinatesAndHeight = float4(0.0, 0.0, 0.0, 0.0);
+    float4 depthTemperatureVelocity = float4(0.0, 2250.0, 0.0, 0.0);
+    float4 ratesFootAndDomain = float4(0.0, 0.0, 0.0, 0.0);
+    float4 summaryRanges = float4(0.0, 0.0, 0.0, 0.0);
 
     SurfaceCellState footState;
     uint footDomain = 0u;
-    const float px = uniforms.playerPositionAndPadding.x;
-    const float pn = uniforms.playerPositionAndPadding.y;
     const float footCenterHeightMeters = evaluateCurvedSurfaceHeight(px, pn, footState, footDomain);
 
-    // Sample foot core (+/-0.12 m) and 8-point circular capsule perimeter at PlayerRadius = 0.32 m
-    // so slopes, step edges, and diagonal cliff corners never clip into the player capsule (#110).
+    // Sample foot core (+/-0.12 m) and 8-point circular capsule perimeter at PlayerRadius = 0.32 m.
     const float kFootCoreRadiusMeters = 0.12;
     const float kCapsuleRadiusMeters = 0.32;
-    const float kCapsuleDiagMeters = 0.226274; // 0.32 * sqrt(0.5)
+    const float kCapsuleDiagMeters = 0.226274;
     SurfaceCellState tmpState;
     uint tmpDomain = 0u;
     float footSurfaceHeightMeters = footCenterHeightMeters;
@@ -110,7 +141,7 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
     footSurfaceHeightMeters = max(footSurfaceHeightMeters, evaluateCurvedSurfaceHeight(px - kFootCoreRadiusMeters, pn, tmpState, tmpDomain));
     footSurfaceHeightMeters = max(footSurfaceHeightMeters, evaluateCurvedSurfaceHeight(px, pn + kFootCoreRadiusMeters, tmpState, tmpDomain));
     footSurfaceHeightMeters = max(footSurfaceHeightMeters, evaluateCurvedSurfaceHeight(px, pn - kFootCoreRadiusMeters, tmpState, tmpDomain));
-    result.ratesFootAndDomain.z = footSurfaceHeightMeters;
+    ratesFootAndDomain.z = footSurfaceHeightMeters;
 
     const float hNE = evaluateCurvedSurfaceHeight(px + kCapsuleDiagMeters, pn + kCapsuleDiagMeters, tmpState, tmpDomain);
     const float hSE = evaluateCurvedSurfaceHeight(px + kCapsuleDiagMeters, pn - kCapsuleDiagMeters, tmpState, tmpDomain);
@@ -120,15 +151,10 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
     const float footWestH = max(evaluateCurvedSurfaceHeight(px - kCapsuleRadiusMeters, pn, tmpState, tmpDomain), max(hNW, hSW));
     const float footNorthH = max(evaluateCurvedSurfaceHeight(px, pn + kCapsuleRadiusMeters, tmpState, tmpDomain), max(hNE, hNW));
     const float footSouthH = max(evaluateCurvedSurfaceHeight(px, pn - kCapsuleRadiusMeters, tmpState, tmpDomain), max(hSE, hSW));
-    result.footNeighborHeights = float4(footEastH, footWestH, footNorthH, footSouthH);
 
     const float footDepth = max(footState.depthMomentumTemperature.x, 1.0e-3);
-    result.footPhysicsState = float4(
-        footState.enthalpyAndRates.w,
-        footState.depthMomentumTemperature.y / footDepth,
-        footState.depthMomentumTemperature.z / footDepth,
-        footState.substrateAndMaterial.y
-    );
+    const float footMobileFraction = computeMobileLiquidFraction(footState.enthalpyAndRates.w);
+    const float footMobileDepthMeters = max(footState.depthMomentumTemperature.x, 0.0) * footMobileFraction;
 
     const float3 rayOrigin = uniforms.rayOriginMeters.xyz;
     const float3 rayDirection = uniforms.rayDirectionUnit.xyz;
@@ -183,20 +209,20 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
                 finalState.substrateAndMaterial.x + planetaryFluidOffsetMeters +
                 (depthMeters - uniforms.domainReferenceDepthsMeters[finalDomain]);
 
-            result.hitCoordinatesAndHeight = float4(1.0, hitEastMeters, hitNorthMeters, anomalyMeters);
-            result.depthTemperatureVelocity = float4(
+            hitCoordinatesAndHeight = float4(1.0, hitEastMeters, hitNorthMeters, anomalyMeters);
+            depthTemperatureVelocity = float4(
                 depthMeters,
                 finalState.depthMomentumTemperature.w,
                 finalState.depthMomentumTemperature.y / depthMeters,
                 finalState.depthMomentumTemperature.z / depthMeters
             );
-            result.ratesFootAndDomain = float4(
+            ratesFootAndDomain = float4(
                 finalState.enthalpyAndRates.y,
                 finalState.enthalpyAndRates.z,
                 footSurfaceHeightMeters,
                 float(finalDomain)
             );
-            result.summaryRanges = float4(
+            summaryRanges = float4(
                 finalState.substrateAndMaterial.x,
                 finalState.substrateAndMaterial.y,
                 finalState.enthalpyAndRates.w,
@@ -211,5 +237,16 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
         currentDistanceMeters += stepSizeMeters;
     }
 
-    probeOutput[0] = result;
+    probeOutput[0].hitCoordinatesAndHeight = hitCoordinatesAndHeight;
+    probeOutput[0].depthTemperatureVelocity = depthTemperatureVelocity;
+    probeOutput[0].ratesFootAndDomain = ratesFootAndDomain;
+    probeOutput[0].summaryRanges = summaryRanges;
+    probeOutput[0].footNeighborHeights = float4(footEastH, footWestH, footNorthH, footSouthH);
+    probeOutput[0].footPhysicsState = float4(
+        footState.enthalpyAndRates.w,
+        footState.depthMomentumTemperature.y / footDepth,
+        footState.depthMomentumTemperature.z / footDepth,
+        footState.substrateAndMaterial.y
+    );
+    probeOutput[0].footFluidAndPatchOrigin = float4(footMobileDepthMeters, px, pn, 1.0);
 }

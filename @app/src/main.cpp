@@ -106,6 +106,10 @@ int main(int /*argumentCount*/, char** /*argumentValues*/) {
         const float aspectRatio =
             static_cast<float>(std::max(logicalWidth, 1)) / static_cast<float>(std::max(logicalHeight, 1));
 
+        // Harvest completed GPU probe & planet readbacks BEFORE processing input events so
+        // Shift+Click teleport and locomotion always consume the latest rendered view's probe (#110).
+        gpuSimulationEngine.pollCompletedReadbacks(worldState, false);
+
         SDL_Event event{};
         while (SDL_PollEvent(&event)) {
             application::input::handleDesktopEvent(
@@ -121,7 +125,6 @@ int main(int /*argumentCount*/, char** /*argumentValues*/) {
             );
         }
 
-        gpuSimulationEngine.pollCompletedReadbacks(worldState, false);
         application::input::applySurfaceKeyboardMovement(mainWindow, worldState, inputState, frameDeltaSeconds);
 
         const auto dispatchStartTime = std::chrono::steady_clock::now();

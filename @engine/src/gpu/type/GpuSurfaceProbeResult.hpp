@@ -1,9 +1,21 @@
 #pragma once
 
+#include <array>
+#include <cstddef>
+#include <cstdint>
+
 namespace derivean::engine::gpu {
 
-// 96-byte (6 x float4) GPU compute probe readback struct for crosshair inspection and 5-point capsule locomotion (#110).
+constexpr std::uint32_t kGpuSurfaceProbePatchDimension = 32U;
+constexpr std::size_t kGpuSurfaceProbePatchCellCount =
+    static_cast<std::size_t>(kGpuSurfaceProbePatchDimension) * kGpuSurfaceProbePatchDimension; // 1024 cells (+/- 2.0 m)
+constexpr float kGpuSurfaceProbePatchSpacingMeters = 0.125f;
+// Exact byte size written by SurfaceProbe.comp.slang: 7 x float4 header (112 B) + 256 x float4 patch (4096 B).
+constexpr std::size_t kGpuSurfaceProbeGpuByteSize = 112U + kGpuSurfaceProbePatchCellCount * sizeof(float);
+
+// GPU compute probe readback struct for crosshair inspection, fluid buoyancy, and swept 32x32 D0 capsule collision (#110).
 struct GpuSurfaceProbeResult {
+    // --- GPU payload (kGpuSurfaceProbeGpuByteSize = 4208 B, matches SurfaceProbe.comp.slang byte-for-byte) ---
     float hitFoundFlag = 0.0f;
     float hitEastMeters = 0.0f;
     float hitNorthMeters = 0.0f;
@@ -24,17 +36,40 @@ struct GpuSurfaceProbeResult {
     float solidFraction = 0.0f;
     float poreMoistureFraction = 0.0f;
 
-    // 4 cardinal capsule-perimeter ground heights at +/- 0.32 m around player feet for cliff collision & step-up (#110).
+    // 4 cardinal capsule-perimeter surface heights at +/- 0.32 m around player feet.
     float footEastSurfaceHeightMeters = 0.0f;
     float footWestSurfaceHeightMeters = 0.0f;
     float footNorthSurfaceHeightMeters = 0.0f;
     float footSouthSurfaceHeightMeters = 0.0f;
 
-    // Live surface physics at player feet (solidFraction, flowEast, flowNorth, materialIndex) for buoyancy & drift (#110).
+    // Live surface physics at player feet (solidFraction, flowEast, flowNorth, materialIndex).
     float footSolidFraction = 1.0f;
     float footFlowVelocityEastMetersPerSecond = 0.0f;
     float footFlowVelocityNorthMetersPerSecond = 0.0f;
     float footGpuMaterialIndex = 83.0f;
+
+    // Authoritative mobile liquid depth under feet [m] and local 32x32 D0 solid-height patch center [m].
+    float footMobileFluidDepthMeters = 0.0f;
+    float patchCenterEastMeters = 0.0f;
+    float patchCenterNorthMeters = 0.0f;
+    float patchValidFlag = 0.0f;
+
+    // 32x32 local D0 solid-obstacle curved surface height patch (+/- 2.0 m at 0.125 m spacing, row-major [north*32 + east]).
+    std::array<float, kGpuSurfaceProbePatchCellCount> localSolidHeightPatch{};
+
+    // --- CPU-side dispatch metadata (never overwritten by GPU memcpy; binds crosshair hits to their exact ray & anchor) ---
+    bool hasRayMetadata = false;
+    std::uint64_t probeAnchorGeneration = 0ULL;
+    float probeRayOriginX = 0.0f;
+    float probeRayOriginY = 0.0f;
+    float probeRayOriginZ = 0.0f;
+    float probeRayDirX = 0.0f;
+    float probeRayDirY = 0.0f;
+    float probeRayDirZ = -1.0f;
 };
+
+static_assert(offsetof(GpuSurfaceProbeResult, localSolidHeightPatch) == 112U);
+static_assert(offsetof(GpuSurfaceProbeResult, localSolidHeightPatch) + kGpuSurfaceProbePatchCellCount * sizeof(float) ==
+              kGpuSurfaceProbeGpuByteSize);
 
 } // namespace derivean::engine::gpu
