@@ -3,6 +3,7 @@
 #include "gpu/type/CompactPlanetCellSnapshot.hpp"
 #include "simulation/type/CachedSurfaceRegion.hpp"
 #include "simulation/type/CommittedSimulationEvent.hpp"
+#include "simulation/type/ReplaySubmissionRollbackSnapshot.hpp"
 #include "simulation/type/SurfaceAnchorInteriorColumn.hpp"
 #include "simulation/type/VisitedSurfaceRegionHistory.hpp"
 
@@ -25,6 +26,7 @@ struct PendingSurfaceReplayState {
     std::uint64_t departureLedgerEventIndex = 0ULL;
     std::size_t departureLedgerShiftCount = 0U;
     std::array<SurfaceDomainLedgerEntry, engine::gpu::gpuSurfaceDomainCount> departureBoundaryLedger{};
+    ReplaySubmissionRollbackSnapshot pendingSubmissionSnapshot{};
 };
 
 // Authoritative persistence state for surface landing transitions: committed timeline, hot 4-slot

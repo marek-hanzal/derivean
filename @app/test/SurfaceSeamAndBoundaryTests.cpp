@@ -968,7 +968,8 @@ bool verifySpatialPlanetSamplingOnTravel107(const render::device::GraphicsDevice
             flyEngine.dispatchFrameSimulation(
                 cmd, flyWorld, 0.0, flyWorld.cameraState.surfacePositionMeters, glm::vec3{0.0f, -1.0f, 0.0f}, false
             );
-            SDL_SubmitGPUCommandBuffer(cmd);
+            SDL_GPUFence* fence = SDL_SubmitGPUCommandBufferAndAcquireFence(cmd);
+            flyEngine.trackSubmittedFence(fence, false);
             replaySafetyFrames += 1;
         }
         SDL_WaitForGPUIdle(graphicsDevice.deviceHandle());
@@ -1096,7 +1097,8 @@ bool verifySpatialPlanetSamplingOnTravel107(const render::device::GraphicsDevice
             flyEngine.dispatchFrameSimulation(
                 cmd, flyWorld, 0.0, flyWorld.cameraState.surfacePositionMeters, glm::vec3{0.0f, -1.0f, 0.0f}, false
             );
-            SDL_SubmitGPUCommandBuffer(cmd);
+            SDL_GPUFence* fence = SDL_SubmitGPUCommandBufferAndAcquireFence(cmd);
+            flyEngine.trackSubmittedFence(fence, false);
             replaySafetyFrames += 1;
         }
         SDL_WaitForGPUIdle(graphicsDevice.deviceHandle());
@@ -2361,6 +2363,7 @@ bool verifyPathBDepartureLedgerUploadFailureRecovery107(const render::device::Gr
                 activeReplayPersistence.replayStepBudgetPerFrame
             );
             submitCommandBufferAndWait(replayCommandBuffer);
+            render::simulation::commitPendingReplaySubmission(activeReplayPersistence);
             preCheckpointSafetyFrames += 1;
         }
 
@@ -2378,6 +2381,7 @@ bool verifyPathBDepartureLedgerUploadFailureRecovery107(const render::device::Gr
                 activeReplayPersistence.replayStepBudgetPerFrame
             );
             submitCommandBufferAndWait(failingReplayCommandBuffer);
+            render::simulation::commitPendingReplaySubmission(activeReplayPersistence);
 
             const bool completedDespiteFailure = render::simulation::completePendingArrivalProbeIfReady(
                 activeReplayResources, activeReplayPersistence, activeReplayWorld
@@ -2410,8 +2414,64 @@ bool verifyPathBDepartureLedgerUploadFailureRecovery107(const render::device::Gr
             }
         }
 
-        // Restore staging buffer and verify clean retry + completion.
+        // Restore staging buffer, record the checkpoint departure ledger upload, verify arrival cannot finalize
+        // before GPU submission commits, then cancel that exact command buffer and verify rollback preserves
+        // hasDepartureBoundaryLedger and cursors at (event=1, shift=92) (#107 P2).
         activeReplayResources.ledgerUploadStagingBuffer = savedLedgerUploadStagingBuffer;
+        {
+            SDL_GPUCommandBuffer* cancelledUploadCommandBuffer = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
+            render::simulation::advanceReplayBudgetOnCommandBuffer(
+                cancelledUploadCommandBuffer,
+                activeReplayResources,
+                activeReplayPersistence,
+                activeReplayWorld,
+                activeReplayPersistence.replayStepBudgetPerFrame
+            );
+            const bool completedBeforeSubmissionCommit = render::simulation::completePendingArrivalProbeIfReady(
+                activeReplayResources, activeReplayPersistence, activeReplayWorld
+            );
+            const bool pendingSnapshotActive = activeReplayPersistence.replayState.pendingSubmissionSnapshot.isValid;
+
+            SDL_CancelGPUCommandBuffer(cancelledUploadCommandBuffer);
+            render::simulation::rollbackPendingReplaySubmission(
+                activeReplayResources, activeReplayPersistence, &activeReplayWorld
+            );
+
+            const bool completedAfterCancelledSubmission = render::simulation::completePendingArrivalProbeIfReady(
+                activeReplayResources, activeReplayPersistence, activeReplayWorld
+            );
+            if (completedBeforeSubmissionCommit ||
+                !pendingSnapshotActive ||
+                completedAfterCancelledSubmission ||
+                activeReplayPersistence.replayState.pendingSubmissionSnapshot.isValid ||
+                !activeReplayPersistence.replayState.isActive ||
+                activeReplayPersistence.replayState.awaitingArrivalProbe ||
+                !activeReplayPersistence.replayState.hasDepartureBoundaryLedger ||
+                activeReplayPersistence.replayState.replayEventCursor != checkpointEventIndex ||
+                activeReplayPersistence.replayState.shiftHistoryCursor != checkpointShiftCount ||
+                !activeReplayWorld.pendingSurfaceTransition.isReplayInProgress ||
+                activeReplayWorld.activeViewMode != engine::camera::ViewMode::OrbitalGlobe) {
+                std::fprintf(
+                    stderr,
+                    "[test-gpu] FAILED (#107 P2 active replay cancelled upload rollback): beforeCommit=%d pending=%d afterCancel=%d active=%d awaitingProbe=%d hasLedger=%d cursor=(%llu,%zu) expected=(%llu,%zu) view=%d\n",
+                    completedBeforeSubmissionCommit ? 1 : 0,
+                    pendingSnapshotActive ? 1 : 0,
+                    completedAfterCancelledSubmission ? 1 : 0,
+                    activeReplayPersistence.replayState.isActive ? 1 : 0,
+                    activeReplayPersistence.replayState.awaitingArrivalProbe ? 1 : 0,
+                    activeReplayPersistence.replayState.hasDepartureBoundaryLedger ? 1 : 0,
+                    static_cast<unsigned long long>(activeReplayPersistence.replayState.replayEventCursor),
+                    activeReplayPersistence.replayState.shiftHistoryCursor,
+                    static_cast<unsigned long long>(checkpointEventIndex),
+                    checkpointShiftCount,
+                    static_cast<int>(activeReplayWorld.activeViewMode)
+                );
+                render::simulation::releaseGpuSimulationResources(activeReplayResources);
+                return false;
+            }
+        }
+
+        // Now submit the retried departure ledger upload with a real fence and verify bit-exact recovery.
         {
             SDL_GPUCommandBuffer* recoveryCommandBuffer = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
             render::simulation::advanceReplayBudgetOnCommandBuffer(
@@ -2422,6 +2482,7 @@ bool verifyPathBDepartureLedgerUploadFailureRecovery107(const render::device::Gr
                 activeReplayPersistence.replayStepBudgetPerFrame
             );
             submitCommandBufferAndWait(recoveryCommandBuffer);
+            render::simulation::commitPendingReplaySubmission(activeReplayPersistence);
         }
         const bool completedAfterRecovery = render::simulation::completePendingArrivalProbeIfReady(
             activeReplayResources, activeReplayPersistence, activeReplayWorld
@@ -2635,6 +2696,7 @@ bool verifyPathBDepartureLedgerUploadFailureRecovery107(const render::device::Gr
                 zeroWorkPersistence.replayStepBudgetPerFrame
             );
             submitCommandBufferAndWait(failingRetryCommandBuffer);
+            render::simulation::commitPendingReplaySubmission(zeroWorkPersistence);
         }
         const bool completedOnStillBrokenRetry = render::simulation::completePendingArrivalProbeIfReady(
             zeroWorkResources, zeroWorkPersistence, zeroWorkWorld
@@ -2652,8 +2714,57 @@ bool verifyPathBDepartureLedgerUploadFailureRecovery107(const render::device::Gr
             return false;
         }
 
-        // Restore staging buffer and verify clean retry + completion.
+        // Restore staging buffer, cancel the first recorded retry upload command buffer, verify rollback preserves
+        // hasDepartureBoundaryLedger and defers arrival, then complete cleanly with a real submitted fence (#107 P2).
         zeroWorkResources.ledgerUploadStagingBuffer = savedLedgerUploadStagingBuffer;
+        {
+            SDL_GPUCommandBuffer* cancelledZeroWorkCommandBuffer =
+                SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
+            render::simulation::advanceReplayBudgetOnCommandBuffer(
+                cancelledZeroWorkCommandBuffer,
+                zeroWorkResources,
+                zeroWorkPersistence,
+                zeroWorkWorld,
+                zeroWorkPersistence.replayStepBudgetPerFrame
+            );
+            const bool completedBeforeZeroWorkCommit = render::simulation::completePendingArrivalProbeIfReady(
+                zeroWorkResources, zeroWorkPersistence, zeroWorkWorld
+            );
+            const bool zeroWorkPendingSnapshotActive =
+                zeroWorkPersistence.replayState.pendingSubmissionSnapshot.isValid;
+
+            SDL_CancelGPUCommandBuffer(cancelledZeroWorkCommandBuffer);
+            render::simulation::rollbackPendingReplaySubmission(
+                zeroWorkResources, zeroWorkPersistence, &zeroWorkWorld
+            );
+
+            const bool completedAfterZeroWorkCancel = render::simulation::completePendingArrivalProbeIfReady(
+                zeroWorkResources, zeroWorkPersistence, zeroWorkWorld
+            );
+            if (completedBeforeZeroWorkCommit ||
+                !zeroWorkPendingSnapshotActive ||
+                completedAfterZeroWorkCancel ||
+                zeroWorkPersistence.replayState.pendingSubmissionSnapshot.isValid ||
+                !zeroWorkPersistence.replayState.isActive ||
+                zeroWorkPersistence.replayState.awaitingArrivalProbe ||
+                !zeroWorkPersistence.replayState.hasDepartureBoundaryLedger ||
+                zeroWorkPersistence.replayState.replayEventCursor != zeroWorkExecutedStepCount ||
+                zeroWorkPersistence.replayState.shiftHistoryCursor != 0U ||
+                zeroWorkWorld.activeViewMode != engine::camera::ViewMode::OrbitalGlobe) {
+                std::fprintf(
+                    stderr,
+                    "[test-gpu] FAILED (#107 P2 zero-work cancelled upload rollback): beforeCommit=%d pending=%d afterCancel=%d active=%d hasLedger=%d view=%d\n",
+                    completedBeforeZeroWorkCommit ? 1 : 0,
+                    zeroWorkPendingSnapshotActive ? 1 : 0,
+                    completedAfterZeroWorkCancel ? 1 : 0,
+                    zeroWorkPersistence.replayState.isActive ? 1 : 0,
+                    zeroWorkPersistence.replayState.hasDepartureBoundaryLedger ? 1 : 0,
+                    static_cast<int>(zeroWorkWorld.activeViewMode)
+                );
+                render::simulation::releaseGpuSimulationResources(zeroWorkResources);
+                return false;
+            }
+        }
         {
             SDL_GPUCommandBuffer* recoveryCommandBuffer = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
             render::simulation::advanceReplayBudgetOnCommandBuffer(
@@ -2664,6 +2775,7 @@ bool verifyPathBDepartureLedgerUploadFailureRecovery107(const render::device::Gr
                 zeroWorkPersistence.replayStepBudgetPerFrame
             );
             submitCommandBufferAndWait(recoveryCommandBuffer);
+            render::simulation::commitPendingReplaySubmission(zeroWorkPersistence);
         }
         const bool completedAfterRecovery = render::simulation::completePendingArrivalProbeIfReady(
             zeroWorkResources, zeroWorkPersistence, zeroWorkWorld
@@ -2707,6 +2819,302 @@ bool verifyPathBDepartureLedgerUploadFailureRecovery107(const render::device::Gr
             recoveredZeroWorkBoundaryLedger[1].accountingEventCount,
             recoveredZeroWorkBoundaryLedger[2].accountingEventCount,
             recoveredZeroWorkBoundaryLedger[3].accountingEventCount
+        );
+    }
+
+    // Branch 3 (#107 P2 production GpuSimulationEngine trackSubmittedFence(nullptr) rollback):
+    // Seed 42, 1 live Metal step, pause, 240 frames @ 25 km/s flight, LRU eviction, Path B return through
+    // the production GpuSimulationEngine facade. Cancel both a mid-replay shift batch (verifying surface
+    // buffer index and remainder rollback) and the checkpoint-reaching departure-ledger batch via
+    // SDL_CancelGPUCommandBuffer + trackSubmittedFence(nullptr, false), verify landing stays deferred in
+    // OrbitalGlobe, then retry with real fences and verify bit-exact parity against a clean Path B landing.
+    {
+        auto prepareEvictedPathBReturn = [&](
+            render::simulation::GpuSimulationEngine& simulationEngine,
+            engine::world::SimulationWorldState& simulationWorld,
+            std::vector<engine::gpu::GpuSurfaceCellState>& outDepartedSurfaceStates,
+            std::array<render::simulation::SurfaceDomainLedgerEntry, engine::gpu::gpuSurfaceDomainCount>& outDepartedBoundaryLedger
+        ) -> bool {
+            simulationWorld = engine::world::createInitialSimulationWorld(42ULL);
+            simulationWorld.isSimulationPaused = false;
+            engine::world::switchActiveViewMode(simulationWorld, engine::camera::ViewMode::SurfaceVoxels);
+            simulationWorld.cameraState.isWalkModeEnabled = false;
+            simulationWorld.cameraState.surfacePositionMeters.y = 5000.0f;
+            if (!simulationEngine.initialize(graphicsDevice, simulationWorld)) {
+                return false;
+            }
+
+            {
+                const double consumedStepDeltaSeconds =
+                    engine::world::consumeFrameSimulationDeltaSeconds(simulationWorld, 1.0 / 60.0);
+                SDL_GPUCommandBuffer* stepCommandBuffer =
+                    SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
+                simulationEngine.dispatchFrameSimulation(
+                    stepCommandBuffer,
+                    simulationWorld,
+                    consumedStepDeltaSeconds,
+                    simulationWorld.cameraState.surfacePositionMeters,
+                    glm::vec3{0.0f, -1.0f, 0.0f},
+                    false
+                );
+                SDL_GPUFence* stepFence = SDL_SubmitGPUCommandBufferAndAcquireFence(stepCommandBuffer);
+                if (stepFence != nullptr) {
+                    SDL_WaitForGPUFences(graphicsDevice.deviceHandle(), true, &stepFence, 1U);
+                }
+                simulationEngine.trackSubmittedFence(stepFence, false);
+            }
+            if (simulationWorld.completedSimulationSteps != 1ULL) {
+                return false;
+            }
+            simulationWorld.isSimulationPaused = true;
+
+            const float stepMetersPerFrame = 25000.0f / 60.0f;
+            for (int frameIndex = 0; frameIndex < 240; ++frameIndex) {
+                engine::world::moveSurfaceCameraAndReanchor(simulationWorld, stepMetersPerFrame, 0.0f, 0.0f);
+                SDL_GPUCommandBuffer* flightCommandBuffer =
+                    SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
+                simulationEngine.dispatchFrameSimulation(
+                    flightCommandBuffer,
+                    simulationWorld,
+                    0.0,
+                    simulationWorld.cameraState.surfacePositionMeters,
+                    glm::vec3{0.0f, -1.0f, 0.0f},
+                    false
+                );
+                SDL_GPUFence* flightFence = SDL_SubmitGPUCommandBufferAndAcquireFence(flightCommandBuffer);
+                simulationEngine.trackSubmittedFence(flightFence, false);
+            }
+            SDL_WaitForGPUIdle(graphicsDevice.deviceHandle());
+
+            const auto flownEndpointDirection = simulationWorld.surfaceAnchor.anchorDirection;
+            if (!simulationEngine.downloadActiveSurfaceStates(outDepartedSurfaceStates) ||
+                !simulationEngine.downloadSurfaceBoundaryLedger(outDepartedBoundaryLedger)) {
+                return false;
+            }
+
+            for (const auto& distantDirection : distantEvictionDirections) {
+                engine::world::switchActiveViewMode(simulationWorld, engine::camera::ViewMode::OrbitalGlobe);
+                engine::world::landAtPlanetDirection(simulationWorld, distantDirection);
+                simulationEngine.preparePendingSurfaceTransition(simulationWorld);
+            }
+
+            engine::world::switchActiveViewMode(simulationWorld, engine::camera::ViewMode::OrbitalGlobe);
+            engine::world::landAtPlanetDirection(simulationWorld, flownEndpointDirection);
+            simulationEngine.preparePendingSurfaceTransition(simulationWorld);
+            return simulationEngine.isSurfaceTransitionInProgress() &&
+                   simulationWorld.activeViewMode == engine::camera::ViewMode::OrbitalGlobe;
+        };
+
+        render::simulation::GpuSimulationEngine cleanEngine;
+        engine::world::SimulationWorldState cleanWorld{};
+        std::vector<engine::gpu::GpuSurfaceCellState> cleanDepartedSurfaceStates;
+        std::array<render::simulation::SurfaceDomainLedgerEntry, engine::gpu::gpuSurfaceDomainCount>
+            cleanDepartedBoundaryLedger{};
+        if (!prepareEvictedPathBReturn(
+                cleanEngine, cleanWorld, cleanDepartedSurfaceStates, cleanDepartedBoundaryLedger
+            )) {
+            std::fprintf(stderr, "[test-gpu] FAILED (#107 P2 engine rollback): clean Path B setup failed.\n");
+            cleanEngine.shutdown();
+            return false;
+        }
+        int cleanReplayFrames = 0;
+        while (cleanEngine.isSurfaceTransitionInProgress() && cleanReplayFrames < 100) {
+            cleanEngine.preparePendingSurfaceTransition(cleanWorld);
+            if (!cleanEngine.isSurfaceTransitionInProgress()) {
+                break;
+            }
+            SDL_GPUCommandBuffer* replayCommandBuffer =
+                SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
+            cleanEngine.dispatchFrameSimulation(
+                replayCommandBuffer,
+                cleanWorld,
+                0.0,
+                cleanWorld.cameraState.surfacePositionMeters,
+                glm::vec3{0.0f, -1.0f, 0.0f},
+                false
+            );
+            SDL_GPUFence* replayFence = SDL_SubmitGPUCommandBufferAndAcquireFence(replayCommandBuffer);
+            cleanEngine.trackSubmittedFence(replayFence, false);
+            cleanReplayFrames += 1;
+        }
+        SDL_WaitForGPUIdle(graphicsDevice.deviceHandle());
+        std::vector<engine::gpu::GpuSurfaceCellState> cleanLandedSurfaceStates;
+        std::array<render::simulation::SurfaceDomainLedgerEntry, engine::gpu::gpuSurfaceDomainCount>
+            cleanLandedBoundaryLedger{};
+        const bool cleanDownloaded =
+            !cleanEngine.isSurfaceTransitionInProgress() &&
+            cleanWorld.activeViewMode == engine::camera::ViewMode::SurfaceVoxels &&
+            cleanEngine.downloadActiveSurfaceStates(cleanLandedSurfaceStates) &&
+            cleanEngine.downloadSurfaceBoundaryLedger(cleanLandedBoundaryLedger);
+        cleanEngine.shutdown();
+        if (!cleanDownloaded) {
+            std::fprintf(stderr, "[test-gpu] FAILED (#107 P2 engine rollback): clean Path B landing did not complete.\n");
+            return false;
+        }
+
+        render::simulation::GpuSimulationEngine cancelledSubmissionEngine;
+        engine::world::SimulationWorldState cancelledSubmissionWorld{};
+        std::vector<engine::gpu::GpuSurfaceCellState> cancelledDepartedSurfaceStates;
+        std::array<render::simulation::SurfaceDomainLedgerEntry, engine::gpu::gpuSurfaceDomainCount>
+            cancelledDepartedBoundaryLedger{};
+        if (!prepareEvictedPathBReturn(
+                cancelledSubmissionEngine,
+                cancelledSubmissionWorld,
+                cancelledDepartedSurfaceStates,
+                cancelledDepartedBoundaryLedger
+            )) {
+            std::fprintf(stderr, "[test-gpu] FAILED (#107 P2 engine rollback): fault-injected Path B setup failed.\n");
+            cancelledSubmissionEngine.shutdown();
+            return false;
+        }
+
+        bool cancelledMidReplayBatch = false;
+        bool cancelledCheckpointBatch = false;
+        int recoveredReplayFrames = 0;
+        while (cancelledSubmissionEngine.isSurfaceTransitionInProgress() && recoveredReplayFrames < 120) {
+            cancelledSubmissionEngine.preparePendingSurfaceTransition(cancelledSubmissionWorld);
+            if (!cancelledSubmissionEngine.isSurfaceTransitionInProgress()) {
+                break;
+            }
+            const SDL_GPUBuffer* preBatchSurfaceBuffer = cancelledSubmissionEngine.activeSurfaceCellStateBuffer();
+            const glm::vec4 preBatchRemainderEastMeters = cancelledSubmissionEngine.domainShiftRemainderEastMeters();
+            const glm::vec4 preBatchRemainderNorthMeters = cancelledSubmissionEngine.domainShiftRemainderNorthMeters();
+
+            SDL_GPUCommandBuffer* replayCommandBuffer =
+                SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
+            cancelledSubmissionEngine.dispatchFrameSimulation(
+                replayCommandBuffer,
+                cancelledSubmissionWorld,
+                0.0,
+                cancelledSubmissionWorld.cameraState.surfacePositionMeters,
+                glm::vec3{0.0f, -1.0f, 0.0f},
+                false
+            );
+
+            if (!cancelledMidReplayBatch && recoveredReplayFrames == 2) {
+                SDL_CancelGPUCommandBuffer(replayCommandBuffer);
+                cancelledSubmissionEngine.trackSubmittedFence(nullptr, false);
+                cancelledSubmissionEngine.preparePendingSurfaceTransition(cancelledSubmissionWorld);
+                const bool surfaceBufferRestored =
+                    cancelledSubmissionEngine.activeSurfaceCellStateBuffer() == preBatchSurfaceBuffer;
+                const bool remaindersRestored =
+                    cancelledSubmissionEngine.domainShiftRemainderEastMeters() == preBatchRemainderEastMeters &&
+                    cancelledSubmissionEngine.domainShiftRemainderNorthMeters() == preBatchRemainderNorthMeters;
+                if (!surfaceBufferRestored ||
+                    !remaindersRestored ||
+                    !cancelledSubmissionEngine.isSurfaceTransitionInProgress() ||
+                    cancelledSubmissionWorld.activeViewMode != engine::camera::ViewMode::OrbitalGlobe) {
+                    std::fprintf(
+                        stderr,
+                        "[test-gpu] FAILED (#107 P2 engine mid-replay cancel): bufferRestored=%d remaindersRestored=%d active=%d view=%d\n",
+                        surfaceBufferRestored ? 1 : 0,
+                        remaindersRestored ? 1 : 0,
+                        cancelledSubmissionEngine.isSurfaceTransitionInProgress() ? 1 : 0,
+                        static_cast<int>(cancelledSubmissionWorld.activeViewMode)
+                    );
+                    cancelledSubmissionEngine.shutdown();
+                    return false;
+                }
+                cancelledMidReplayBatch = true;
+                recoveredReplayFrames += 1;
+                continue;
+            }
+
+            if (!cancelledCheckpointBatch &&
+                cancelledSubmissionWorld.pendingSurfaceTransition.replayProgressFraction >= 0.989) {
+                // Verify arrival cannot finalize while the final batch is still unsubmitted.
+                cancelledSubmissionEngine.preparePendingSurfaceTransition(cancelledSubmissionWorld);
+                const bool stayedDeferredBeforeCommit =
+                    cancelledSubmissionEngine.isSurfaceTransitionInProgress() &&
+                    cancelledSubmissionWorld.activeViewMode == engine::camera::ViewMode::OrbitalGlobe;
+
+                // Cancel this exact checkpoint-reaching command buffer and report failed submission via trackSubmittedFence(nullptr).
+                SDL_CancelGPUCommandBuffer(replayCommandBuffer);
+                cancelledSubmissionEngine.trackSubmittedFence(nullptr, false);
+                cancelledSubmissionEngine.preparePendingSurfaceTransition(cancelledSubmissionWorld);
+
+                const bool stayedDeferredAfterCancel =
+                    cancelledSubmissionEngine.isSurfaceTransitionInProgress() &&
+                    cancelledSubmissionWorld.activeViewMode == engine::camera::ViewMode::OrbitalGlobe &&
+                    cancelledSubmissionWorld.pendingSurfaceTransition.isReplayInProgress &&
+                    cancelledSubmissionWorld.pendingSurfaceTransition.replayProgressFraction < 0.985 &&
+                    cancelledSubmissionEngine.activeSurfaceCellStateBuffer() == preBatchSurfaceBuffer &&
+                    cancelledSubmissionEngine.domainShiftRemainderEastMeters() == preBatchRemainderEastMeters &&
+                    cancelledSubmissionEngine.domainShiftRemainderNorthMeters() == preBatchRemainderNorthMeters;
+                if (!stayedDeferredBeforeCommit || !stayedDeferredAfterCancel) {
+                    std::fprintf(
+                        stderr,
+                        "[test-gpu] FAILED (#107 P2 engine checkpoint cancel): beforeCommit=%d afterCancel=%d active=%d view=%d progress=%.4f\n",
+                        stayedDeferredBeforeCommit ? 1 : 0,
+                        stayedDeferredAfterCancel ? 1 : 0,
+                        cancelledSubmissionEngine.isSurfaceTransitionInProgress() ? 1 : 0,
+                        static_cast<int>(cancelledSubmissionWorld.activeViewMode),
+                        cancelledSubmissionWorld.pendingSurfaceTransition.replayProgressFraction
+                    );
+                    cancelledSubmissionEngine.shutdown();
+                    return false;
+                }
+                cancelledCheckpointBatch = true;
+                recoveredReplayFrames += 1;
+                continue;
+            }
+
+            SDL_GPUFence* replayFence = SDL_SubmitGPUCommandBufferAndAcquireFence(replayCommandBuffer);
+            cancelledSubmissionEngine.trackSubmittedFence(replayFence, false);
+            recoveredReplayFrames += 1;
+        }
+        SDL_WaitForGPUIdle(graphicsDevice.deviceHandle());
+
+        std::vector<engine::gpu::GpuSurfaceCellState> recoveredEngineSurfaceStates;
+        std::array<render::simulation::SurfaceDomainLedgerEntry, engine::gpu::gpuSurfaceDomainCount>
+            recoveredEngineBoundaryLedger{};
+        const bool recoveredDownloaded =
+            cancelledMidReplayBatch &&
+            cancelledCheckpointBatch &&
+            !cancelledSubmissionEngine.isSurfaceTransitionInProgress() &&
+            cancelledSubmissionWorld.activeViewMode == engine::camera::ViewMode::SurfaceVoxels &&
+            cancelledSubmissionEngine.downloadActiveSurfaceStates(recoveredEngineSurfaceStates) &&
+            cancelledSubmissionEngine.downloadSurfaceBoundaryLedger(recoveredEngineBoundaryLedger);
+        cancelledSubmissionEngine.shutdown();
+
+        if (!recoveredDownloaded ||
+            recoveredEngineBoundaryLedger[3].accountingEventCount != 242.0f ||
+            recoveredEngineBoundaryLedger[3].cumulativeShiftedRadiatedEnthalpyKelvinCubicMeters >= -1.0f) {
+            std::fprintf(
+                stderr,
+                "[test-gpu] FAILED (#107 P2 engine cancelled-submission recovery): downloaded=%d midCancel=%d checkpointCancel=%d D3(events=%.0f, H=%.6e, rad=%.3f)\n",
+                recoveredDownloaded ? 1 : 0,
+                cancelledMidReplayBatch ? 1 : 0,
+                cancelledCheckpointBatch ? 1 : 0,
+                recoveredEngineBoundaryLedger[3].accountingEventCount,
+                recoveredEngineBoundaryLedger[3].cumulativeBoundaryEnthalpyKelvinCubicMeters,
+                recoveredEngineBoundaryLedger[3].cumulativeShiftedRadiatedEnthalpyKelvinCubicMeters
+            );
+            return false;
+        }
+        if (!verifyAllDomainsBitIdentical(
+                "engine cancelled-submission vs clean Path B landing",
+                cleanLandedSurfaceStates,
+                recoveredEngineSurfaceStates,
+                cleanLandedBoundaryLedger,
+                recoveredEngineBoundaryLedger
+            ) ||
+            !verifyAllDomainsBitIdentical(
+                "engine cancelled-submission vs departed surface",
+                cancelledDepartedSurfaceStates,
+                recoveredEngineSurfaceStates,
+                cancelledDepartedBoundaryLedger,
+                recoveredEngineBoundaryLedger
+            )) {
+            return false;
+        }
+        std::printf(
+            "[test-gpu] #107 P2 GpuSimulationEngine trackSubmittedFence(nullptr) rollback: midCancel=1 checkpointCancel=1 | frames=%d (clean=%d) | bitExactVsClean=1 (D3 events=%.0f, H=%.6e, rad=%.3f)\n",
+            recoveredReplayFrames,
+            cleanReplayFrames,
+            recoveredEngineBoundaryLedger[3].accountingEventCount,
+            recoveredEngineBoundaryLedger[3].cumulativeBoundaryEnthalpyKelvinCubicMeters,
+            recoveredEngineBoundaryLedger[3].cumulativeShiftedRadiatedEnthalpyKelvinCubicMeters
         );
     }
 

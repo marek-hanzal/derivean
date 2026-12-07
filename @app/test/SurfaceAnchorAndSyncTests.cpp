@@ -112,8 +112,11 @@ bool verifyMidReplayRedirectHistoricalAnchor81(const render::device::GraphicsDev
     {
         SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
         redirEngine.dispatchFrameSimulation(cmd, redirWorld, 0.0, glm::vec3{0.0f, 2.0f, 0.0f}, glm::vec3{0.0f, -1.0f, 0.0f}, false);
-        SDL_SubmitGPUCommandBuffer(cmd);
-        SDL_WaitForGPUIdle(graphicsDevice.deviceHandle());
+        SDL_GPUFence* fence = SDL_SubmitGPUCommandBufferAndAcquireFence(cmd);
+        if (fence != nullptr) {
+            SDL_WaitForGPUFences(graphicsDevice.deviceHandle(), true, &fence, 1U);
+        }
+        redirEngine.trackSubmittedFence(fence, false);
     }
     engine::world::landAtPlanetDirection(redirWorld, siteCDir);
     redirEngine.preparePendingSurfaceTransition(redirWorld);
@@ -122,7 +125,8 @@ bool verifyMidReplayRedirectHistoricalAnchor81(const render::device::GraphicsDev
     while (redirEngine.isSurfaceTransitionInProgress() && guard < 200) {
         SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
         redirEngine.dispatchFrameSimulation(cmd, redirWorld, 0.0, glm::vec3{0.0f, 2.0f, 0.0f}, glm::vec3{0.0f, -1.0f, 0.0f}, false);
-        SDL_SubmitGPUCommandBuffer(cmd);
+        SDL_GPUFence* fence = SDL_SubmitGPUCommandBufferAndAcquireFence(cmd);
+        redirEngine.trackSubmittedFence(fence, false);
         ++guard;
     }
     SDL_WaitForGPUIdle(graphicsDevice.deviceHandle());

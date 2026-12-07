@@ -259,8 +259,8 @@ bool verifyBudgetedReplayFrameTime74(const render::device::GraphicsDevice& graph
             SDL_GPUFence* fence = SDL_SubmitGPUCommandBufferAndAcquireFence(commandBuffer);
             if (fence != nullptr) {
                 SDL_WaitForGPUFences(graphicsDevice.deviceHandle(), true, &fence, 1U);
-                SDL_ReleaseGPUFence(graphicsDevice.deviceHandle(), fence);
             }
+            redirectEngine.trackSubmittedFence(fence, false);
             const auto frameEnd = std::chrono::steady_clock::now();
 
             const double prepMs = std::chrono::duration<double, std::milli>(prepEnd - frameStart).count();

@@ -10,8 +10,20 @@
 
 namespace derivean::render::simulation {
 
-// Finalizes a completed multi-frame replay once its final GPU command buffer has been submitted by
-// running the authoritative GPU SurfaceProbe.comp shader and switching into SurfaceVoxels (#112).
+// Commits replay cursors, departure ledger restoration, and surface buffer state recorded onto the
+// most recent replay command buffer after SDL_SubmitGPUCommandBufferAndAcquireFence succeeds (#107).
+void commitPendingReplaySubmission(SurfaceRegionPersistenceState& persistence) noexcept;
+
+// Rolls back replay cursors, departure ledger restoration, surface buffer index, and domain
+// remainders when the command buffer carrying recorded replay work fails submission or is cancelled (#107).
+void rollbackPendingReplaySubmission(
+    GpuSimulationResources& resources,
+    SurfaceRegionPersistenceState& persistence,
+    engine::world::SimulationWorldState* worldState = nullptr
+) noexcept;
+
+// Finalizes a completed multi-frame replay once its final GPU command buffer has been committed by
+// running the authoritative GPU SurfaceProbe.comp shader and switching into SurfaceVoxels (#112, #107).
 bool completePendingArrivalProbeIfReady(
     GpuSimulationResources& resources,
     SurfaceRegionPersistenceState& persistence,

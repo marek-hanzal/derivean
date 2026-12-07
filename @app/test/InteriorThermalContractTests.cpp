@@ -676,8 +676,11 @@ bool verifyInteriorThermalEngineAndCrustGrowth93(const render::device::GraphicsD
                 replayEngine.dispatchFrameSimulation(
                     cmd, replayWorld, 0.0, glm::vec3{0.0f, 2.0f, 0.0f}, glm::vec3{0.0f, -1.0f, 0.0f}, false
                 );
-                SDL_SubmitGPUCommandBuffer(cmd);
-                SDL_WaitForGPUIdle(graphicsDevice.deviceHandle());
+                SDL_GPUFence* fence = SDL_SubmitGPUCommandBufferAndAcquireFence(cmd);
+                if (fence != nullptr) {
+                    SDL_WaitForGPUFences(graphicsDevice.deviceHandle(), true, &fence, 1U);
+                }
+                replayEngine.trackSubmittedFence(fence, false);
                 ++guard;
             }
             const bool ok = !replayEngine.isSurfaceTransitionInProgress() &&

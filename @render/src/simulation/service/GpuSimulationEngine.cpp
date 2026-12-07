@@ -656,8 +656,10 @@ void GpuSimulationEngine::trackSubmittedFence(SDL_GPUFence* submittedFence, bool
     if (submittedFence == nullptr) {
         resources_.lastDispatchedIncludedProbe = false;
         resources_.lastDispatchedIncludedPlanetSnapshot = false;
+        rollbackPendingReplaySubmission(resources_, persistence_);
         return;
     }
+    commitPendingReplaySubmission(persistence_);
     bool fenceOwned = false;
     if (resources_.lastDispatchedIncludedProbe) {
         const std::uint32_t slot = resources_.lastDispatchedProbeSlot;

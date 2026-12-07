@@ -172,8 +172,8 @@ inline void stepEngineDesktopOrder(
     SDL_GPUFence* fence = SDL_SubmitGPUCommandBufferAndAcquireFence(commandBuffer);
     if (fence != nullptr) {
         SDL_WaitForGPUFences(graphicsDevice.deviceHandle(), true, &fence, 1U);
-        SDL_ReleaseGPUFence(graphicsDevice.deviceHandle(), fence);
     }
+    simulationEngine.trackSubmittedFence(fence, false);
 }
 
 } // namespace derivean::application::test
