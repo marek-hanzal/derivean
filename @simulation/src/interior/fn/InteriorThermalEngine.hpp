@@ -95,11 +95,22 @@ double advanceBroadInhibitionRelaxationKelvin(
     double deltaSeconds
 ) noexcept;
 
-// Advances exact energy-conserving vertical Rayleigh-Benard Arrhenius plume conduit exchange between the
-// lower convecting mantle (1 - f_u) and upper asthenosphere (f_u) when local buoyancy exceeds the critical
-// Rayleigh threshold (Chandrasekhar 1961; Schubert et al. 2001). Guarantees f_u * dT_u + (1 - f_u) * dT_l == 0.
+// Returns the physical Rayleigh number prefactor (rho_m * g * alpha * H_u^3) / (kappa_m * eta_ref) [1 / K]
+// for the upper convecting mantle layer (Rayleigh 1916; Chandrasekhar 1961; Turcotte & Schubert 2014).
+// Evaluates strictly to 0.0 when gravity g <= 0 or layer thickness / expansivity vanish.
+double computeMantleRayleighPrefactorPerKelvin(
+    const PlanetInteriorConfiguration& configuration,
+    double surfaceGravityMetersPerSecondSquared
+) noexcept;
+
+// Advances exact energy-conserving vertical Rayleigh-Benard plume conduit exchange between the lower
+// convecting mantle (1 - f_u) and upper asthenosphere (f_u) when the local Rayleigh number
+// Ra_loc(g, alpha, DeltaT_vert, H_u, kappa_m, eta(T_u)) exceeds Ra_c (Rayleigh 1916; Chandrasekhar 1961;
+// Turing 1952). Amplifies arbitrarily small positive buoyancy crests linearly above Ra_c and guarantees
+// f_u * dT_u + (1 - f_u) * dT_l == 0 identically.
 void advanceTwoLayerRayleighBenardVerticalExchange(
     const PlanetInteriorConfiguration& configuration,
+    double surfaceGravityMetersPerSecondSquared,
     double& upperMantleDeltaKelvin,
     double& lowerMantleDeltaKelvin,
     double broadUpperMantleDeltaKelvin,

@@ -1,4 +1,4 @@
-// Cohesive GPU planet continuum step, continuous solar/interior jump dispatch, and epoch-stamped readback sync (538 lines).
+// Cohesive GPU planet continuum step, continuous solar/interior jump dispatch, and epoch-stamped readback sync (552 lines).
 #include "simulation/fn/PlanetComputeDispatch.hpp"
 
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
@@ -39,7 +39,8 @@ void packInteriorUniformVectors(
     glm::vec4& outPlumeParameters,
     glm::vec4& outTwoLayerParameters,
     glm::vec4& outRayleighBenardParameters,
-    glm::vec4& outInverseHeatCapacitySplit
+    glm::vec4& outInverseHeatCapacitySplit,
+    glm::vec4& outRayleighPhysicsParameters
 ) noexcept {
     const auto& interior = planetConfiguration.interiorConfiguration;
     const double mantleArealHeatCapacity =
@@ -101,13 +102,23 @@ void packInteriorUniformVectors(
         static_cast<float>(interior.lowerMantleLateralDiffusivitySquareMetersPerSecond),
         static_cast<float>(interior.broadInhibitionDiffusivitySquareMetersPerSecond),
     };
+    const double rayleighPrefactor =
+        derivean::simulation::interior::computeMantleRayleighPrefactorPerKelvin(
+            interior, planetConfiguration.surfaceGravityMetersPerSecondSquared
+        );
     outRayleighBenardParameters = glm::vec4{
         static_cast<float>(interior.broadInhibitionLengthMeters),
-        static_cast<float>(interior.rayleighBenardCriticalAnomalyKelvin),
+        static_cast<float>(rayleighPrefactor),
         static_cast<float>(interior.rayleighBenardPlumeConductanceWattsPerSquareMeterKelvin),
         static_cast<float>(interior.rayleighBenardMaxPlumeConductanceWattsPerSquareMeterKelvin),
     };
     outInverseHeatCapacitySplit = glm::vec4{invHigh, invMid, invLow, 0.0f};
+    outRayleighPhysicsParameters = glm::vec4{
+        static_cast<float>(interior.rayleighBenardCriticalRayleighNumber),
+        static_cast<float>(interior.mantleViscosityTemperatureScaleKelvin),
+        static_cast<float>(interior.rayleighBenardAnomalyScaleKelvin),
+        static_cast<float>(interior.rayleighBenardInhibitionGain),
+    };
 }
 
 } // namespace
@@ -175,7 +186,8 @@ RadiativeJumpUniforms buildRadiativeJumpUniforms(
         jumpUniforms.interiorPlumeParameters,
         jumpUniforms.interiorTwoLayerParameters,
         jumpUniforms.interiorRayleighBenardParameters,
-        jumpUniforms.interiorInverseHeatCapacitySplit
+        jumpUniforms.interiorInverseHeatCapacitySplit,
+        jumpUniforms.interiorRayleighPhysicsParameters
     );
     const auto& interior = worldState.planetConfiguration.interiorConfiguration;
     jumpUniforms.surfaceInteriorAnchorState = glm::vec4{
@@ -293,7 +305,8 @@ void dispatchPlanetContinuumStep(
             cellUniforms.interiorPlumeParameters,
             cellUniforms.interiorTwoLayerParameters,
             cellUniforms.interiorRayleighBenardParameters,
-            cellUniforms.interiorInverseHeatCapacitySplit
+            cellUniforms.interiorInverseHeatCapacitySplit,
+            cellUniforms.interiorRayleighPhysicsParameters
         );
         SDL_PushGPUComputeUniformData(commandBuffer, 0U, &cellUniforms, sizeof(cellUniforms));
         SDL_DispatchGPUCompute(cellPass, (resources.planetCellCount + 63U) / 64U, 1U, 1U);
@@ -434,7 +447,8 @@ void applyPlanetSnapshotToWorldState(
                 static_cast<double>(mantleLayerSnapshot[cellIndex].lowerMantleDeltaHigh) +
                 static_cast<double>(mantleLayerSnapshot[cellIndex].lowerMantleDeltaLow);
             livePlanet.broadUpperMantleDeltaKelvin[cellIndex] =
-                static_cast<double>(mantleLayerSnapshot[cellIndex].broadUpperMantleDeltaKelvin);
+                static_cast<double>(mantleLayerSnapshot[cellIndex].broadUpperMantleDeltaHigh) +
+                static_cast<double>(mantleLayerSnapshot[cellIndex].broadUpperMantleDeltaLow);
         }
         livePlanet.crustThicknessMeters[cellIndex] = static_cast<double>(gpuState.crustThicknessMeters);
         livePlanet.basalGeothermalFluxWattsPerSquareMeter[cellIndex] =

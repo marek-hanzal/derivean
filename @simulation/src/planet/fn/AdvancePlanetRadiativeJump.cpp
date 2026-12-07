@@ -1,4 +1,4 @@
-// Cohesive canonical macro-step planetary radiative, continuous solar, 2-layer Rayleigh-Benard mantle convection, and plume/crust jump solver (335 lines).
+// Cohesive canonical macro-step planetary radiative, continuous solar, 2-layer Rayleigh-Benard mantle convection, and plume/crust jump solver (336 lines).
 #include "planet/fn/AdvancePlanetContinuum.hpp"
 
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
@@ -243,6 +243,7 @@ void advancePlanetRadiativeJump(
                     );
                     interior::advanceTwoLayerRayleighBenardVerticalExchange(
                         interiorConfig,
+                        configuration.surfaceGravityMetersPerSecondSquared,
                         upperMantleDeltaKelvin,
                         lowerMantleDeltaKelvin,
                         broadMantleDeltaKelvin,

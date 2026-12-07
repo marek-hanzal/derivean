@@ -1,7 +1,7 @@
 #pragma once
 // Cohesive Slice 4.1 + 4.2b deep interior mantle reservoir, 4-isotope radiogenic heating, 2-layer emergent Rayleigh-Benard
-// convection & Turing lateral inhibition, heat-pipe, and continuous Stefan growth/erosion in 48-bit double-single precision (441 lines).
-// References: Turcotte & Schubert (2014); Korenaga (2008); Dye (2012); Chandrasekhar (1961); Turing (1952); Sleep (1990); Schubert et al. (2001); Moore & Webb (2013); Corless & Jeffrey (2002).
+// convection & Turing lateral inhibition, heat-pipe, and continuous Stefan growth/erosion in 48-bit double-single precision (475 lines).
+// References: Rayleigh (1916); Malkus & Veronis (1958); Chandrasekhar (1961); Turing (1952); Solomatov (1995, 2000); Turcotte & Schubert (2014); Korenaga (2008); Dye (2012); Sleep (1990); Schubert et al. (2001); Moore & Webb (2013); Corless & Jeffrey (2002).
 #include "simulation/PhaseEquilibriumCommon.slang"
 
 float computeOneMinusExpMinusXGpu(float x) {
@@ -95,29 +95,39 @@ float computePassiveMantleEdgeDiffusiveFluxGpu(
     return geometricFactor * effectiveDiffusivity * (firstScalarKelvin - secondScalarKelvin);
 }
 
-float advanceBroadInhibitionRelaxationGpu(
+void advanceBroadInhibitionRelaxationGpu(
     float4 twoLayerParameters,
     float4 rayleighBenardParameters,
-    float broadUpperMantleDeltaKelvin,
-    float upperMantleDeltaKelvin,
-    float deltaSeconds
+    float upperMantleDeltaHigh,
+    float upperMantleDeltaLow,
+    float deltaSeconds,
+    inout float broadUpperMantleDeltaHigh,
+    inout float broadUpperMantleDeltaLow
 ) {
     const float broadDiffusivity = twoLayerParameters.w;
     const float broadLengthMeters = rayleighBenardParameters.x;
     if (deltaSeconds <= 0.0 || broadDiffusivity <= 0.0 || broadLengthMeters <= 0.0) {
-        return broadUpperMantleDeltaKelvin;
+        return;
     }
     const float safeLength = max(broadLengthMeters, 1.0);
     const float inverseTau = broadDiffusivity / (safeLength * safeLength);
     const float relaxationFactor = computeOneMinusExpMinusXGpu(inverseTau * deltaSeconds);
-    return broadUpperMantleDeltaKelvin + relaxationFactor * (upperMantleDeltaKelvin - broadUpperMantleDeltaKelvin);
+    const float deltaDifference =
+        (upperMantleDeltaHigh - broadUpperMantleDeltaHigh) +
+        (upperMantleDeltaLow - broadUpperMantleDeltaLow);
+    const float broadIncrement = relaxationFactor * deltaDifference;
+    if (broadIncrement != 0.0) {
+        addDoubleSingleFastMathSafe(broadUpperMantleDeltaHigh, broadUpperMantleDeltaLow, broadIncrement);
+    }
 }
 
 void advanceTwoLayerRayleighBenardVerticalExchangeGpu(
     float4 reservoirParameters,
     float4 twoLayerParameters,
     float4 rayleighBenardParameters,
-    float broadUpperMantleDeltaKelvin,
+    float4 rayleighPhysicsParameters,
+    float broadUpperMantleDeltaHigh,
+    float broadUpperMantleDeltaLow,
     float deltaSeconds,
     inout float upperMantleDeltaHigh,
     inout float upperMantleDeltaLow,
@@ -127,20 +137,44 @@ void advanceTwoLayerRayleighBenardVerticalExchangeGpu(
     const float totalHeatCapacity = reservoirParameters.z;
     const float upperFraction = clamp(twoLayerParameters.x, 0.01, 0.99);
     const float lowerFraction = 1.0 - upperFraction;
+    const float rayleighPrefactor = rayleighBenardParameters.y;
     const float plumeConductanceRef = rayleighBenardParameters.z;
     const float plumeConductanceMax = max(rayleighBenardParameters.w, 0.0);
-    if (deltaSeconds <= 0.0 || totalHeatCapacity <= 0.0 || plumeConductanceRef <= 0.0) {
+    if (deltaSeconds <= 0.0 || totalHeatCapacity <= 0.0 || rayleighPrefactor <= 0.0 || plumeConductanceRef <= 0.0) {
         return;
     }
     const float upperDelta = upperMantleDeltaHigh + upperMantleDeltaLow;
     const float lowerDelta = lowerMantleDeltaHigh + lowerMantleDeltaLow;
-    const float verticalDeltaT = lowerDelta - upperDelta;
-    const float supercriticalExcess = (upperDelta - broadUpperMantleDeltaKelvin) - rayleighBenardParameters.y;
-    if (verticalDeltaT <= 0.0 || supercriticalExcess <= 0.0) {
+    const float broadDelta = broadUpperMantleDeltaHigh + broadUpperMantleDeltaLow;
+    const float verticalDeltaT = (lowerMantleDeltaHigh - upperMantleDeltaHigh) + (lowerMantleDeltaLow - upperMantleDeltaLow);
+    const float upperReferenceDelta = twoLayerParameters.y - reservoirParameters.x;
+    const float regionalPlumeHeating = max(broadDelta - upperReferenceDelta, 0.0);
+    const float inhibitionExcess = max(rayleighPhysicsParameters.w - 1.0, 0.0);
+    const float buoyancyAnomaly =
+        ((upperMantleDeltaHigh - broadUpperMantleDeltaHigh) + (upperMantleDeltaLow - broadUpperMantleDeltaLow)) -
+        inhibitionExcess * regionalPlumeHeating;
+    if (verticalDeltaT <= 0.0 || buoyancyAnomaly <= 0.0) {
         return;
     }
-    const float normalizedExcess = supercriticalExcess / 15.0;
-    const float conduitConductance = min(plumeConductanceRef * normalizedExcess * normalizedExcess, plumeConductanceMax);
+    // Physical local Rayleigh number with Frank-Kamenetskii viscosity (Rayleigh 1916; Chandrasekhar 1961; Solomatov 2000).
+    const float upperTemp = reservoirParameters.x + upperDelta;
+    const float viscScale = max(rayleighPhysicsParameters.y, 1.0);
+    const float viscosityFactor = exp(clamp((twoLayerParameters.y - upperTemp) / viscScale, -6.0, 6.0));
+    const float localRayleigh = (rayleighPrefactor * verticalDeltaT) / viscosityFactor;
+    const float criticalRayleigh = max(rayleighPhysicsParameters.x, 1.0);
+    if (localRayleigh <= criticalRayleigh) {
+        return;
+    }
+    // Malkus-Veronis linear onset crossing over to Nu ~ Ra^(1/3) at high supercriticality.
+    const float supercriticalEpsilon = (localRayleigh - criticalRayleigh) / criticalRayleigh;
+    const float rayleighSupercriticality =
+        supercriticalEpsilon / (1.0 + pow(supercriticalEpsilon, 2.0 / 3.0));
+    const float anomalyScale = max(rayleighPhysicsParameters.z, 1.0);
+    const float normalizedAnomaly = buoyancyAnomaly / anomalyScale;
+    const float conduitConductance = min(
+        rayleighSupercriticality * plumeConductanceRef * normalizedAnomaly,
+        plumeConductanceMax
+    );
     if (conduitConductance <= 0.0) {
         return;
     }

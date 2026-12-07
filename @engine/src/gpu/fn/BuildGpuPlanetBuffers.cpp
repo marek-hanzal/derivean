@@ -1,4 +1,4 @@
-// Cohesive GPU SCVT planet buffer builders: edge geometry, topology, 112-byte cell state, 16-byte mantle layer state, and globe vertices (254 lines).
+// Cohesive GPU SCVT planet buffer builders: edge geometry, topology, 112-byte cell state, 16-byte mantle layer state, and globe vertices (256 lines).
 #include "gpu/fn/BuildGpuInitialBuffers.hpp"
 
 #include "material/fn/MaterialCatalog.hpp"
@@ -191,15 +191,17 @@ std::vector<GpuPlanetMantleLayerState> buildGpuPlanetInitialMantleLayerStates(
                 : 0.0;
         const float lowerDeltaHigh = static_cast<float>(lowerDeltaDouble);
         const float lowerDeltaLow = static_cast<float>(lowerDeltaDouble - static_cast<double>(lowerDeltaHigh));
-        const float broadDelta =
+        const double broadDeltaDouble =
             (cellIndex < planetState.broadUpperMantleDeltaKelvin.size())
-                ? static_cast<float>(planetState.broadUpperMantleDeltaKelvin[cellIndex])
-                : 0.0f;
+                ? planetState.broadUpperMantleDeltaKelvin[cellIndex]
+                : 0.0;
+        const float broadDeltaHigh = static_cast<float>(broadDeltaDouble);
+        const float broadDeltaLow = static_cast<float>(broadDeltaDouble - static_cast<double>(broadDeltaHigh));
         layerStates[cellIndex] = GpuPlanetMantleLayerState{
             lowerDeltaHigh,
             lowerDeltaLow,
-            broadDelta,
-            0.0f,
+            broadDeltaHigh,
+            broadDeltaLow,
         };
     }
     return layerStates;

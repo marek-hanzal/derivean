@@ -30,10 +30,12 @@ struct PlanetCellUpdateUniforms {
     glm::vec4 interiorPlumeParameters{2040.0f, 320.0f, 2.4f, 0.25f};
     // x = activeUpperHeatCapFraction, y = upperMantleReferenceTempK, z = lowerLateralDiffusivity, w = broadInhibitionDiffusivity
     glm::vec4 interiorTwoLayerParameters{0.15625f, 1850.0f, 160.0f, 160.0f};
-    // x = broadInhibitionLengthMeters, y = rbCriticalAnomalyK, z = rbPlumeConductance, w = rbMaxPlumeConductance
-    glm::vec4 interiorRayleighBenardParameters{1400000.0f, 15.5f, 800.0f, 6000.0f};
+    // x = broadInhibitionLengthMeters, y = rayleighPrefactorPerKelvin, z = rbPlumeConductance, w = rbMaxPlumeConductance
+    glm::vec4 interiorRayleighBenardParameters{1000000.0f, 0.0f, 420.0f, 6000.0f};
     // Exact fast-math-safe 48-bit split of 1 / C_u (12-bit hi, 12-bit mid, 24-bit lo) for < 1e-11 multi-kyr closure.
     glm::vec4 interiorInverseHeatCapacitySplit{0.0f, 0.0f, 0.0f, 0.0f};
+    // x = criticalRayleighNumber (657.51), y = viscosityTempScaleK (52.7), z = anomalyScaleK (20), w = inhibitionGain (4.5)
+    glm::vec4 interiorRayleighPhysicsParameters{657.51136f, 52.7f, 20.0f, 4.5f};
 };
 
 } // namespace derivean::render::simulation

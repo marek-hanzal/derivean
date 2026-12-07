@@ -1,4 +1,4 @@
-// Cohesive CPU FP64 unit tests for Slice 4.1 (#93) radiogenic/crust engine & Slice 4.2b (#106) emergent 2-layer Rayleigh-Benard plumes, diffusion, remelting, and d_eq=0 continuity (559 lines).
+// Cohesive CPU FP64 unit tests for Slice 4.1 (#93) radiogenic/crust engine & Slice 4.2b (#106) emergent 2-layer Rayleigh-Benard plumes, zero-g/3.5K onset, diffusion, remelting, and d_eq=0 continuity (638 lines).
 #include "interior/fn/InteriorThermalEngine.hpp"
 #include "material/fn/MaterialCatalog.hpp"
 #include "planet/fn/AdvancePlanetContinuum.hpp"
@@ -93,6 +93,7 @@ int runInteriorThermalEngineTests() {
         config.targetCellSpacingKilometers = 880.0;
         config.lloydRelaxationIterations = 8U;
         config.randomSeed = 93ULL;
+        config.interiorConfiguration.enableMantleConvectionAndPlumes = false;
         const sphere::VoronoiSphereGrid grid = sphere::buildVoronoiSphereGrid(
             config.targetCellSpacingKilometers, config.planetRadiusMeters, config.lloydRelaxationIterations
         );
@@ -550,6 +551,84 @@ int runInteriorThermalEngineTests() {
         failures += checkInteriorCondition(
             continuousAcrossZeroEq,
             "Slice 4.2 (#94 review P1 #2): Basal crust erosion is smooth, monotonic, and rate-bounded across d_eq = 0"
+        );
+    }
+
+    // 10. Regression (#106 review P1): True Rayleigh-Benard buoyancy vanishes at g = 0 and linearly amplifies
+    //     small sub-threshold perturbations (RMS = 3.5 K -> zero dead-zone cutoff) into localized molten hotspots.
+    {
+        planet::PlanetConfiguration baseConfig{};
+        baseConfig.targetCellSpacingKilometers = 440.0;
+        baseConfig.lloydRelaxationIterations = 8U;
+        baseConfig.randomSeed = 42ULL;
+        const sphere::VoronoiSphereGrid grid = sphere::buildVoronoiSphereGrid(
+            baseConfig.targetCellSpacingKilometers, baseConfig.planetRadiusMeters, baseConfig.lloydRelaxationIterations
+        );
+
+        // (a) Zero gravity (g = 0): Ra_loc == 0 <= Ra_c -> zero buoyant upwelling, zero hotspots, zero vertical exchange.
+        planet::PlanetConfiguration zeroGConfig = baseConfig;
+        zeroGConfig.surfaceGravityMetersPerSecondSquared = 0.0;
+        planet::PlanetState zeroGState = planet::initializePlanetState(grid, zeroGConfig);
+        planet::advancePlanetRadiativeJump(grid, zeroGConfig, zeroGState, 100.0 * kSecondsPerYear);
+        const planet::PlanetDiagnostics zeroGDiag = planet::computePlanetDiagnostics(grid, zeroGConfig, zeroGState);
+        std::size_t zeroGHotspots = 0U;
+        double zeroGMaxUpperDelta = -1.0e30;
+        for (std::size_t i = 0U; i < grid.totalCellCount; ++i) {
+            if (zeroGState.temperatureKelvin[i] > 1400.0) {
+                ++zeroGHotspots;
+            }
+            zeroGMaxUpperDelta = std::max(zeroGMaxUpperDelta, zeroGState.mantleTemperatureDeltaKelvin[i]);
+        }
+
+        // (b) Small perturbation (RMS = 3.5 K, half of default): no dead-zone cutoff -> linearly amplifies
+        //     under supercritical Ra_loc > Ra_c into localized molten thin-crust hotspots by +100y while cold crust thickens.
+        planet::PlanetConfiguration smallPertConfig = baseConfig;
+        smallPertConfig.interiorConfiguration.initialMantlePerturbationRmsKelvin = 3.5;
+        planet::PlanetState smallPertState = planet::initializePlanetState(grid, smallPertConfig);
+        planet::advancePlanetRadiativeJump(grid, smallPertConfig, smallPertState, 100.0 * kSecondsPerYear);
+        const planet::PlanetDiagnostics smallPertDiag =
+            planet::computePlanetDiagnostics(grid, smallPertConfig, smallPertState);
+        std::size_t smallPertHotspots = 0U;
+        std::size_t smallPertColdSolid = 0U;
+        for (std::size_t i = 0U; i < grid.totalCellCount; ++i) {
+            if (smallPertState.temperatureKelvin[i] > 1400.0 &&
+                smallPertState.solidFraction[i] < 0.999 &&
+                smallPertState.crustThicknessMeters[i] < 5.0) {
+                ++smallPertHotspots;
+            }
+            if (smallPertState.solidFraction[i] > 0.999 && smallPertState.crustThicknessMeters[i] > 60.0) {
+                ++smallPertColdSolid;
+            }
+        }
+        const double smallPertMoltenFraction =
+            static_cast<double>(smallPertHotspots) / static_cast<double>(grid.totalCellCount);
+
+        const bool reviewP1Passed =
+            (zeroGHotspots == 0U) &&
+            (zeroGDiag.maximumTemperatureKelvin < 400.0) &&
+            (zeroGMaxUpperDelta < -300.0) &&
+            (std::abs(zeroGDiag.relativeEnergyBudgetDrift) < 1.0e-13) &&
+            (smallPertHotspots >= 1U) &&
+            (smallPertMoltenFraction <= 0.20) &&
+            (smallPertColdSolid > grid.totalCellCount / 2U) &&
+            (smallPertDiag.maximumTemperatureKelvin > 1400.0) &&
+            (smallPertDiag.minimumCrustThicknessMeters < 5.0) &&
+            (smallPertDiag.maximumCrustThicknessMeters > 70.0) &&
+            (std::abs(smallPertDiag.relativeEnergyBudgetDrift) < 1.0e-13);
+
+        if (!reviewP1Passed) {
+            std::fprintf(
+                stderr,
+                "  [diag #106 review P1 CPU] zeroG(hot=%zu maxT=%.2f K maxTu=%.2f K drift=%.2e) | rms3.5K(hot=%zu molten=%.1f%% cold=%zu/%u maxT=%.1f K crust=%.2f..%.2f m drift=%.2e)\n",
+                zeroGHotspots, zeroGDiag.maximumTemperatureKelvin, zeroGMaxUpperDelta, zeroGDiag.relativeEnergyBudgetDrift,
+                smallPertHotspots, 100.0 * smallPertMoltenFraction, smallPertColdSolid, grid.totalCellCount,
+                smallPertDiag.maximumTemperatureKelvin, smallPertDiag.minimumCrustThicknessMeters,
+                smallPertDiag.maximumCrustThicknessMeters, smallPertDiag.relativeEnergyBudgetDrift
+            );
+        }
+        failures += checkInteriorCondition(
+            reviewP1Passed,
+            "Slice 4.2b (#106 review P1): Zero-g suppresses buoyancy (0 hotspots) & small 3.5 K perturbation self-nucleates localized molten plumes (+100y)"
         );
     }
 

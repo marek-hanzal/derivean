@@ -55,7 +55,7 @@ struct PlanetInteriorConfiguration {
     double initialCrustThicknessMeters = -1.0;
 
     // Slice 4.2b (#106): Emergent 2-layer Rayleigh-Benard mantle convection & self-nucleating volcanic plumes
-    // (Chandrasekhar 1961; Turing 1952; Schubert, Turcotte & Olson 2001; Sleep 1990; Moore & Webb 2013).
+    // (Rayleigh 1916; Chandrasekhar 1961; Turing 1952; Schubert, Turcotte & Olson 2001; Sleep 1990; Moore & Webb 2013).
     // Splits total BSE mantle heat capacity C_tot = rho_m * c_p,m * H_m into upper asthenosphere (f_u * C_tot)
     // and deep convecting lower mantle ((1 - f_u) * C_tot) with exact mass-weighted initial mean T_m0 = 2250 K.
     bool enableMantleConvectionAndPlumes = true;
@@ -65,12 +65,25 @@ struct PlanetInteriorConfiguration {
     double upperMantleInitialTemperatureOffsetKelvin = -400.0;
     double initialMantlePerturbationRmsKelvin = 7.0;
     double initialMantlePerturbationSmoothingLengthMeters = 450000.0;
-    double broadInhibitionLengthMeters = 1400000.0;
+    double broadInhibitionLengthMeters = 1000000.0;
     double upperMantleLateralDiffusivitySquareMetersPerSecond = 0.25;
     double lowerMantleLateralDiffusivitySquareMetersPerSecond = 160.0;
-    double broadInhibitionDiffusivitySquareMetersPerSecond = 160.0;
-    double rayleighBenardCriticalAnomalyKelvin = 15.5;
-    double rayleighBenardPlumeConductanceWattsPerSquareMeterKelvin = 800.0;
+    double broadInhibitionDiffusivitySquareMetersPerSecond = 220.0;
+    // Physical Rayleigh-Benard buoyancy instability parameters (Rayleigh 1916; Chandrasekhar 1961;
+    // Malkus & Veronis 1958; Solomatov 2000; Turcotte & Schubert 2014):
+    // Ra_loc = (rho_m * g * alpha * max(T_l - T_u, 0) * H_u^3) / (kappa_m * eta(T_u)) > Ra_c = 27*pi^4/4 ~= 657.51.
+    // Dry olivine dislocation-creep Frank-Kamenetskii scale theta_FK = R*T^2/E_a ~= 52.7 K at 1850 K (E_a ~= 540 kJ/mol).
+    // Real solid-state upper-mantle viscosity eta_ref ~= 1.95e22 Pa*s places the post-Theia asthenosphere marginally
+    // supercritical (Ra_0 ~= 669 > Ra_c = 657.51), with Malkus-Veronis linear onset S(eps) = eps / (1 + eps^(2/3))
+    // and Turing lateral return-flow inhibition gain (Turing 1952) capping active plume area to localized provinces.
+    double mantleThermalExpansivityPerKelvin = 3.0e-5;
+    double mantleThermalDiffusivitySquareMetersPerSecond = 1.0e-6;
+    double mantleReferenceViscosityPascalSeconds = 1.95e22;
+    double mantleViscosityTemperatureScaleKelvin = 52.7;
+    double rayleighBenardCriticalRayleighNumber = 657.5113644795163;
+    double rayleighBenardAnomalyScaleKelvin = 20.0;
+    double rayleighBenardInhibitionGain = 4.5;
+    double rayleighBenardPlumeConductanceWattsPerSquareMeterKelvin = 420.0;
     double rayleighBenardMaxPlumeConductanceWattsPerSquareMeterKelvin = 6000.0;
     double plumeHeatPipeThresholdTemperatureKelvin = 2040.0;
     double plumeHeatPipeReferenceConductanceWattsPerSquareMeterKelvin = 320.0;

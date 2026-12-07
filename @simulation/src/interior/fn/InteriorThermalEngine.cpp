@@ -1,5 +1,5 @@
 // Cohesive Bulk Silicate Earth deep interior heat engine: 4-isotope radiogenic integral, 2-layer Rayleigh-Benard
-// convection & Turing lateral inhibition, heat-pipe, continuous Stefan crust growth/erosion (Wright omega), and two-reservoir exchange (567 lines).
+// convection & Turing lateral inhibition, heat-pipe, continuous Stefan crust growth/erosion (Wright omega), and two-reservoir exchange (618 lines).
 #include "interior/fn/InteriorThermalEngine.hpp"
 
 #include "material/fn/PhaseEquilibrium.hpp"
@@ -270,8 +270,33 @@ double advanceBroadInhibitionRelaxationKelvin(
     return broadUpperMantleDeltaKelvin + relaxationFactor * (upperMantleDeltaKelvin - broadUpperMantleDeltaKelvin);
 }
 
+double computeMantleRayleighPrefactorPerKelvin(
+    const PlanetInteriorConfiguration& configuration,
+    double surfaceGravityMetersPerSecondSquared
+) noexcept {
+    if (!isTwoLayerMantleConvectionActive(configuration) ||
+        surfaceGravityMetersPerSecondSquared <= 0.0 ||
+        configuration.mantleReferenceDensityKilogramsPerCubicMeter <= 0.0 ||
+        configuration.mantleThermalExpansivityPerKelvin <= 0.0 ||
+        configuration.mantleEffectiveThermalThicknessMeters <= 0.0 ||
+        configuration.mantleThermalDiffusivitySquareMetersPerSecond <= 0.0 ||
+        configuration.mantleReferenceViscosityPascalSeconds <= 0.0) {
+        return 0.0;
+    }
+    const double upperFraction = computeActiveUpperMantleHeatCapacityFraction(configuration);
+    const double upperLayerThicknessMeters = configuration.mantleEffectiveThermalThicknessMeters * upperFraction;
+    const double thicknessCubed = upperLayerThicknessMeters * upperLayerThicknessMeters * upperLayerThicknessMeters;
+    return (configuration.mantleReferenceDensityKilogramsPerCubicMeter *
+            surfaceGravityMetersPerSecondSquared *
+            configuration.mantleThermalExpansivityPerKelvin *
+            thicknessCubed) /
+           (configuration.mantleThermalDiffusivitySquareMetersPerSecond *
+            configuration.mantleReferenceViscosityPascalSeconds);
+}
+
 void advanceTwoLayerRayleighBenardVerticalExchange(
     const PlanetInteriorConfiguration& configuration,
+    double surfaceGravityMetersPerSecondSquared,
     double& upperMantleDeltaKelvin,
     double& lowerMantleDeltaKelvin,
     double broadUpperMantleDeltaKelvin,
@@ -281,12 +306,35 @@ void advanceTwoLayerRayleighBenardVerticalExchange(
         configuration.rayleighBenardPlumeConductanceWattsPerSquareMeterKelvin <= 0.0) {
         return;
     }
+    const double rayleighPrefactor =
+        computeMantleRayleighPrefactorPerKelvin(configuration, surfaceGravityMetersPerSecondSquared);
     const double verticalDeltaT = lowerMantleDeltaKelvin - upperMantleDeltaKelvin;
-    const double supercriticalExcess =
-        (upperMantleDeltaKelvin - broadUpperMantleDeltaKelvin) - configuration.rayleighBenardCriticalAnomalyKelvin;
-    if (verticalDeltaT <= 0.0 || supercriticalExcess <= 0.0) {
+    const double upperReferenceTemp = computeUpperMantleInitialReferenceTemperatureKelvin(configuration);
+    const double upperReferenceDelta = upperReferenceTemp - configuration.initialMantlePotentialTemperatureKelvin;
+    const double regionalPlumeHeating = std::max(broadUpperMantleDeltaKelvin - upperReferenceDelta, 0.0);
+    const double inhibitionExcess = std::max(configuration.rayleighBenardInhibitionGain - 1.0, 0.0);
+    const double buoyancyAnomaly =
+        (upperMantleDeltaKelvin - broadUpperMantleDeltaKelvin) - inhibitionExcess * regionalPlumeHeating;
+    if (rayleighPrefactor <= 0.0 || verticalDeltaT <= 0.0 || buoyancyAnomaly <= 0.0) {
         return;
     }
+    // Physical local Rayleigh number with Frank-Kamenetskii temperature-dependent viscosity
+    // (Rayleigh 1916; Chandrasekhar 1961; Solomatov 2000; Turcotte & Schubert 2014).
+    const double upperTemp = configuration.initialMantlePotentialTemperatureKelvin + upperMantleDeltaKelvin;
+    const double viscScale = std::max(configuration.mantleViscosityTemperatureScaleKelvin, 1.0);
+    const double viscosityFactor = std::exp(std::clamp((upperReferenceTemp - upperTemp) / viscScale, -6.0, 6.0));
+    const double localRayleigh = (rayleighPrefactor * verticalDeltaT) / viscosityFactor;
+    const double criticalRayleigh = std::max(configuration.rayleighBenardCriticalRayleighNumber, 1.0);
+    if (localRayleigh <= criticalRayleigh) {
+        return;
+    }
+    // Malkus-Veronis linear onset (S ~ eps for eps << 1) smoothly crossing over to classical
+    // boundary-layer Nu ~ Ra^(1/3) scaling (S ~ eps^(1/3) for eps >> 1) (Rayleigh 1916; Chandrasekhar 1961).
+    const double supercriticalEpsilon = (localRayleigh - criticalRayleigh) / criticalRayleigh;
+    const double epsilonCubeRoot = std::cbrt(supercriticalEpsilon);
+    const double rayleighSupercriticality =
+        supercriticalEpsilon / (1.0 + epsilonCubeRoot * epsilonCubeRoot);
+
     const double totalHeatCapacity = computeMantleArealHeatCapacityJoulesPerSquareMeterKelvin(configuration);
     if (totalHeatCapacity <= 0.0) {
         return;
@@ -294,9 +342,12 @@ void advanceTwoLayerRayleighBenardVerticalExchange(
     const double upperFraction = computeActiveUpperMantleHeatCapacityFraction(configuration);
     const double lowerFraction = 1.0 - upperFraction;
     const double reducedHeatCapacity = upperFraction * lowerFraction * totalHeatCapacity;
-    const double normalizedExcess = supercriticalExcess / 15.0;
+    const double anomalyScale = std::max(configuration.rayleighBenardAnomalyScaleKelvin, 1.0);
+    const double normalizedAnomaly = buoyancyAnomaly / anomalyScale;
     const double conduitConductance = std::min(
-        configuration.rayleighBenardPlumeConductanceWattsPerSquareMeterKelvin * normalizedExcess * normalizedExcess,
+        rayleighSupercriticality *
+            configuration.rayleighBenardPlumeConductanceWattsPerSquareMeterKelvin *
+            normalizedAnomaly,
         std::max(configuration.rayleighBenardMaxPlumeConductanceWattsPerSquareMeterKelvin, 0.0)
     );
     if (conduitConductance <= 0.0) {

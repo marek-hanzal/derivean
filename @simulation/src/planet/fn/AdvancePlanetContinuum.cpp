@@ -1,4 +1,4 @@
-// Cohesive material-agnostic conservative SCVT continuum solver with phase-aware hydrostatic reconstruction & 2-layer interior heat coupling (599 lines).
+// Cohesive material-agnostic conservative SCVT continuum solver with phase-aware hydrostatic reconstruction & 2-layer interior heat coupling (600 lines).
 #include "planet/fn/AdvancePlanetContinuum.hpp"
 
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
@@ -391,6 +391,7 @@ void executeSingleContinuumSubstep(
                 );
                 interior::advanceTwoLayerRayleighBenardVerticalExchange(
                     interiorConfig,
+                    configuration.surfaceGravityMetersPerSecondSquared,
                     upperMantleDeltaKelvin,
                     lowerMantleDeltaKelvin,
                     broadMantleDeltaKelvin,
