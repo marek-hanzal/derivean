@@ -25,6 +25,8 @@ struct ReplaySubmissionRollbackSnapshot {
     engine::voxel::SurfaceAnchor replayAnchor{};
     bool hasDepartureBoundaryLedger = false;
     std::uint32_t activeSurfaceBufferIndex = 0U;
+    std::uint32_t activeDomainBoundaryLedgerBufferIndex = 0U;
+    std::uint32_t activeSurfaceAnchorInteriorBufferIndex = 0U;
     std::array<double, engine::gpu::gpuSurfaceDomainCount> domainShiftRemainderEastMeters{0.0, 0.0, 0.0, 0.0};
     std::array<double, engine::gpu::gpuSurfaceDomainCount> domainShiftRemainderNorthMeters{0.0, 0.0, 0.0, 0.0};
     bool isReplayInProgress = false;

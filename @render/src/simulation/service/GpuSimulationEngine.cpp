@@ -1,4 +1,4 @@
-// Cohesive RAII facade coordinating GPU planet/surface steps, atomic reset uploads and rollback, split-clock canonical macro-step jumps and orbital time-warp, 4-slot probe ring, D3-gated epoch-synced readbacks, and completion-gated fence retirement (1618 lines).
+// Cohesive RAII facade coordinating GPU planet/surface steps, atomic reset uploads and rollback, split-clock canonical macro-step jumps and orbital time-warp, 4-slot probe ring, D3-gated epoch-synced readbacks, and completion-gated fence retirement (1651 lines).
 #include "simulation/service/GpuSimulationEngine.hpp"
 
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
@@ -290,8 +290,9 @@ void restorePlanetResetPersistenceBackup(
 
 // Commits any pending GPU planet/surface resets onto `commandBuffer` before recording jumps, orbital warp,
 // or live steps so same-frame Reset + Jump input preserves exact causal ordering (#91).
-// Returns false if a pending planet reset fails to stage/record atomically onto `commandBuffer`, leaving
-// `requiresGpuPlanetReset`, GPU buffers, and committed epochs intact for retry (#134).
+// Returns false if a pending planet or joint planet+surface reset fails to stage/record atomically onto
+// `commandBuffer`, leaving `requiresGpuPlanetReset`, `requiresGpuSurfaceReset`, pending jumps, active GPU
+// buffers, and committed epochs intact for retry (#134).
 bool applyPendingGpuResetsOnCommandBuffer(
     SDL_GPUCommandBuffer* commandBuffer,
     GpuSimulationResources& resources,
@@ -303,27 +304,96 @@ bool applyPendingGpuResetsOnCommandBuffer(
     }
 
     if (worldState.requiresGpuPlanetReset) {
+        const bool needsJointSurfaceInitialization =
+            worldState.requiresGpuSurfaceReset &&
+            (resources.surfaceResetDomainsInitializedAnchorGeneration != worldState.surfaceAnchorGeneration);
+
         const auto resetPlanetCellStates =
             engine::gpu::buildGpuPlanetInitialCellStates(worldState.initialPlanetState);
         const auto resetPlanetMantleLayerStates =
             engine::gpu::buildGpuPlanetInitialMantleLayerStates(worldState.initialPlanetState);
         const SurfaceAnchorInteriorColumn resetAnchorInteriorColumn =
             sampleInitialPlanetHostInteriorColumn(worldState, worldState.surfaceAnchor);
-        const std::uint32_t nextPlanetBufferIndex = 1U - resources.activePlanetBufferIndex;
+
+        const std::uint32_t nextPlanetBufferIndex = selectWritablePlanetBufferIndex(resources);
+        const std::uint32_t nextAnchorInteriorBufferIndex =
+            1U - resources.activeSurfaceAnchorInteriorBufferIndex;
+        const std::uint32_t nextSurfaceBufferIndex = 1U - resources.activeSurfaceBufferIndex;
+        const std::uint32_t nextBoundaryLedgerBufferIndex =
+            1U - resources.activeDomainBoundaryLedgerBufferIndex;
+
+        const std::array<SurfaceDomainLedgerEntry, engine::gpu::gpuSurfaceDomainCount> zeroBoundaryLedger{};
+        derivean::simulation::planet::PlanetContinuousSample resetAnchorSample{};
+        engine::gpu::SurfacePlanetSpatialPatch resetSpatialPatch{};
+        if (needsJointSurfaceInitialization) {
+            if (resources.surfaceInitializeDomainsPipeline == nullptr ||
+                resources.materialTableBuffer == nullptr ||
+                resources.surfacePlanetPatchBuffer == nullptr ||
+                resources.surfaceCellStateBuffers[nextSurfaceBufferIndex] == nullptr ||
+                resources.domainBoundaryLedgerBuffers[nextBoundaryLedgerBufferIndex] == nullptr ||
+                resources.ledgerUploadStagingBuffer == nullptr) {
+                std::fprintf(
+                    stderr,
+                    "[render] Atomic GPU joint reset preflight failed; preserving pending reset for retry.\n"
+                );
+                return false;
+            }
+            resetAnchorSample = derivean::simulation::planet::samplePlanetContinuousAtDirection(
+                worldState.planetGrid,
+                worldState.planetConfiguration,
+                worldState.initialPlanetState,
+                worldState.surfaceAnchor.anchorDirection
+            );
+            resetSpatialPatch = engine::gpu::sampleSurfacePlanetSpatialPatch(
+                worldState.planetGrid,
+                worldState.planetConfiguration,
+                worldState.initialPlanetState,
+                worldState.surfaceAnchor
+            );
+        }
 
         if (!uploadPlanetResetStateWithinCommandBuffer(
                 commandBuffer,
                 resources,
                 nextPlanetBufferIndex,
+                nextAnchorInteriorBufferIndex,
                 resetPlanetCellStates,
                 resetPlanetMantleLayerStates,
-                resetAnchorInteriorColumn
+                resetAnchorInteriorColumn,
+                needsJointSurfaceInitialization,
+                nextBoundaryLedgerBufferIndex,
+                needsJointSurfaceInitialization ? &zeroBoundaryLedger : nullptr,
+                (needsJointSurfaceInitialization && resetSpatialPatch.hasSpatialSamples)
+                    ? &resetSpatialPatch
+                    : nullptr
             )) {
             std::fprintf(
                 stderr,
-                "[render] Atomic GPU planet reset upload failed; preserving pending planet reset for retry.\n"
+                "[render] Atomic GPU reset upload failed; preserving pending reset for retry.\n"
             );
             return false;
+        }
+
+        if (needsJointSurfaceInitialization) {
+            if (!dispatchSurfaceInitializeDomains(
+                    commandBuffer,
+                    resources,
+                    worldState.planetConfiguration,
+                    resetAnchorSample.specificEnthalpyEquivalentKelvin,
+                    worldState.initialPlanetState.primaryFluidMaterial,
+                    worldState.surfaceAnchor,
+                    worldState.elapsedSimulationSeconds,
+                    resetAnchorSample.fluidDepthMeters,
+                    resetSpatialPatch.hasSpatialSamples ? &resetSpatialPatch : nullptr,
+                    nextSurfaceBufferIndex,
+                    false
+                )) {
+                std::fprintf(
+                    stderr,
+                    "[render] Atomic GPU joint surface initialization failed; preserving pending reset for retry.\n"
+                );
+                return false;
+            }
         }
 
         if (resources.pendingPlanetReadbackFence != nullptr) {
@@ -342,6 +412,7 @@ bool applyPendingGpuResetsOnCommandBuffer(
 
         beginPlanetWriteOnCommandBuffer(resources, commandBuffer);
         resources.activePlanetBufferIndex = nextPlanetBufferIndex;
+        resources.activeSurfaceAnchorInteriorBufferIndex = nextAnchorInteriorBufferIndex;
         const std::uint64_t resetPublishedGeneration = resources.nextPlanetReadbackGeneration++;
         resources.publishedPlanetReadbackGeneration = resetPublishedGeneration;
         savedFrameSnapshot.recordedPlanetReset = true;
@@ -363,16 +434,23 @@ bool applyPendingGpuResetsOnCommandBuffer(
         persistence.pendingFrameSubmissionSnapshot = savedFrameSnapshot;
         persistence.pendingPlanetResetPersistenceBackup = std::move(savedPersistenceBackup);
         worldState.requiresGpuPlanetReset = false;
+
+        if (needsJointSurfaceInitialization) {
+            resources.activeSurfaceBufferIndex = nextSurfaceBufferIndex;
+            resources.activeDomainBoundaryLedgerBufferIndex = nextBoundaryLedgerBufferIndex;
+            resources.domainShiftRemainderEastMeters.fill(0.0);
+            resources.domainShiftRemainderNorthMeters.fill(0.0);
+            worldState.pendingGpuShiftEastMeters = 0.0;
+            worldState.pendingGpuShiftNorthMeters = 0.0;
+            resources.surfaceResetDomainsInitializedAnchorGeneration = worldState.surfaceAnchorGeneration;
+            persistence.pendingFrameSubmissionSnapshot.recordedSurfaceResetInitialization = true;
+            return true;
+        }
     }
 
     if (worldState.requiresGpuSurfaceReset) {
         const bool domainsAlreadyInitializedForGeneration =
             (resources.surfaceResetDomainsInitializedAnchorGeneration == worldState.surfaceAnchorGeneration);
-        const bool planetResetPendingOnThisCommandBuffer =
-            (resources.activeRecordingCommandBuffer == commandBuffer) &&
-            persistence.pendingFrameSubmissionSnapshot.isValid &&
-            persistence.pendingFrameSubmissionSnapshot.commandBuffer == commandBuffer &&
-            persistence.pendingFrameSubmissionSnapshot.recordedPlanetReset;
         const bool surfaceResetPendingOnThisCommandBuffer =
             (resources.activeRecordingCommandBuffer == commandBuffer) &&
             persistence.pendingFrameSubmissionSnapshot.isValid &&
@@ -388,57 +466,6 @@ bool applyPendingGpuResetsOnCommandBuffer(
                 worldState.planetGrid, worldState.planetConfiguration, worldState.currentPlanetState,
                 worldState.surfaceAnchor
             );
-            if (planetResetPendingOnThisCommandBuffer) {
-                // Keep surface reset initialization on the same transactional command buffer as the
-                // planet reset so cancelling or failing submission leaves zero GPU buffers mutated (#134).
-                const std::array<SurfaceDomainLedgerEntry, engine::gpu::gpuSurfaceDomainCount> zeroBoundaryLedger{};
-                const std::uint32_t boundaryLedgerByteCount =
-                    engine::gpu::gpuSurfaceDomainCount * static_cast<std::uint32_t>(sizeof(SurfaceDomainLedgerEntry));
-                const std::uint32_t previousSurfaceBufferIndex = resources.activeSurfaceBufferIndex;
-                const std::uint32_t nextSurfaceBufferIndex = 1U - previousSurfaceBufferIndex;
-                bool surfaceInitializedOnCommandBuffer = false;
-                if (resources.domainBoundaryLedgerBuffer != nullptr &&
-                    resources.ledgerUploadStagingBuffer != nullptr) {
-                    resources.activeSurfaceBufferIndex = nextSurfaceBufferIndex;
-                    if (dispatchSurfaceInitializeDomains(
-                            commandBuffer,
-                            resources,
-                            worldState.planetConfiguration,
-                            resetAnchorSample.specificEnthalpyEquivalentKelvin,
-                            worldState.currentPlanetState.primaryFluidMaterial,
-                            worldState.surfaceAnchor,
-                            worldState.elapsedSimulationSeconds,
-                            resetAnchorSample.fluidDepthMeters,
-                            resetSpatialPatch.hasSpatialSamples ? &resetSpatialPatch : nullptr
-                        ) &&
-                        uploadBufferWithinCommandBuffer(
-                            resources.gpuDevice,
-                            commandBuffer,
-                            resources.domainBoundaryLedgerBuffer,
-                            resources.ledgerUploadStagingBuffer,
-                            zeroBoundaryLedger.data(),
-                            boundaryLedgerByteCount,
-                            false
-                        )) {
-                        surfaceInitializedOnCommandBuffer = true;
-                    } else {
-                        resources.activeSurfaceBufferIndex = previousSurfaceBufferIndex;
-                    }
-                }
-                if (!surfaceInitializedOnCommandBuffer) {
-                    worldState.playerLocomotion.verticalVelocityMetersPerSecond = 0.0f;
-                    worldState.playerLocomotion.isGrounded = false;
-                    return true;
-                }
-                resources.domainShiftRemainderEastMeters.fill(0.0);
-                resources.domainShiftRemainderNorthMeters.fill(0.0);
-                worldState.pendingGpuShiftEastMeters = 0.0;
-                worldState.pendingGpuShiftNorthMeters = 0.0;
-                resources.surfaceResetDomainsInitializedAnchorGeneration = worldState.surfaceAnchorGeneration;
-                persistence.pendingFrameSubmissionSnapshot.recordedSurfaceResetInitialization = true;
-                return true;
-            }
-
             const SurfaceAnchorInteriorColumn resetSurfaceInteriorColumn =
                 sampleAuthoritativeHostInteriorColumn(worldState, worldState.surfaceAnchor);
             if (!initializeSurfaceDomainsAndResetLedgerOnGpu(
@@ -582,6 +609,8 @@ void capturePendingFrameSubmissionSnapshot(
     snapshot.nextPlanetReadbackGeneration = resources.nextPlanetReadbackGeneration;
     snapshot.surfaceResetDomainsInitializedAnchorGeneration = resources.surfaceResetDomainsInitializedAnchorGeneration;
     snapshot.activeSurfaceBufferIndex = resources.activeSurfaceBufferIndex;
+    snapshot.activeDomainBoundaryLedgerBufferIndex = resources.activeDomainBoundaryLedgerBufferIndex;
+    snapshot.activeSurfaceAnchorInteriorBufferIndex = resources.activeSurfaceAnchorInteriorBufferIndex;
     snapshot.domainShiftRemainderEastMeters = resources.domainShiftRemainderEastMeters;
     snapshot.domainShiftRemainderNorthMeters = resources.domainShiftRemainderNorthMeters;
     snapshot.nextProbeBufferIndex = resources.nextProbeBufferIndex;
@@ -695,6 +724,8 @@ void rollbackPendingFrameSubmission(
             snapshot.surfaceResetDomainsInitializedAnchorGeneration;
     }
     resources.activeSurfaceBufferIndex = snapshot.activeSurfaceBufferIndex;
+    resources.activeDomainBoundaryLedgerBufferIndex = snapshot.activeDomainBoundaryLedgerBufferIndex;
+    resources.activeSurfaceAnchorInteriorBufferIndex = snapshot.activeSurfaceAnchorInteriorBufferIndex;
     resources.domainShiftRemainderEastMeters = snapshot.domainShiftRemainderEastMeters;
     resources.domainShiftRemainderNorthMeters = snapshot.domainShiftRemainderNorthMeters;
     resources.nextProbeBufferIndex = snapshot.nextProbeBufferIndex;
@@ -896,6 +927,7 @@ bool GpuSimulationEngine::initialize(
     const double initialWorldElapsedSeconds = derivean::simulation::time::toTotalSeconds(initialWorldClock);
     resources_.surfaceResetDomainsInitializedAnchorGeneration = 0ULL;
     resources_.activeRecordingCommandBuffer = nullptr;
+    resources_.protectedPreRecordPlanetBufferIndex = GpuSimulationResources::kPlanetBufferSlotCount;
     resources_.preRecordPlanetClock = initialWorldClock;
     resources_.preRecordPlanetElapsedSeconds = initialWorldElapsedSeconds;
     resources_.preRecordPlanetStepCount = worldState.completedSimulationSteps;
@@ -1436,6 +1468,7 @@ void trackSubmittedFenceInternal(
     engine::world::SimulationWorldState* worldState
 ) noexcept {
     resources.activeRecordingCommandBuffer = nullptr;
+    resources.protectedPreRecordPlanetBufferIndex = GpuSimulationResources::kPlanetBufferSlotCount;
     persistence.pendingAsyncCacheCapture.harvestedSliceThisFrame = false;
     if (submittedFence == nullptr) {
         resources.lastDispatchedIncludedProbe = false;

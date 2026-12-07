@@ -1,4 +1,4 @@
-// Cohesive GPU surface compute pass dispatchers: domain initialization, substepped physics, two-way coupling, reflux, atomic scratch-ledger shift, cooling/geothermal, origin foot sync, and probe (1276 lines).
+// Cohesive GPU surface compute pass dispatchers: domain initialization, substepped physics, two-way coupling, reflux, atomic scratch-ledger shift, cooling/geothermal, origin foot sync, and probe (1298 lines).
 #include "simulation/fn/SurfaceComputeDispatch.hpp"
 
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
@@ -114,7 +114,7 @@ void dispatchCouplingReflux(
 ) noexcept {
     SDL_GPUStorageBufferReadWriteBinding rwBindings[2] = {
         SDL_GPUStorageBufferReadWriteBinding{resources.surfaceCellStateBuffers[resources.activeSurfaceBufferIndex], false},
-        SDL_GPUStorageBufferReadWriteBinding{resources.domainBoundaryLedgerBuffer, false},
+        SDL_GPUStorageBufferReadWriteBinding{activeDomainBoundaryLedgerBuffer(resources), false},
     };
     SDL_GPUComputePass* refluxPass = SDL_BeginGPUComputePass(commandBuffer, nullptr, 0U, rwBindings, 2U);
     SDL_BindGPUComputePipeline(refluxPass, resources.surfaceCouplingRefluxPipeline);
@@ -230,7 +230,7 @@ void dispatchSurfaceCouplingPair(
         dispatchLedgerAccumulation(
             commandBuffer,
             resources,
-            resources.domainBoundaryLedgerBuffer,
+            activeDomainBoundaryLedgerBuffer(resources),
             targetDomainIndex,
             scratchWriteStartOffset,
             dispatchGroupsX * dispatchGroupsY
@@ -249,14 +249,17 @@ bool dispatchSurfaceInitializeDomains(
     const engine::voxel::SurfaceAnchor& surfaceAnchor,
     double elapsedSimulationSeconds,
     double anchorThermalColumnDepthMeters,
-    const engine::gpu::SurfacePlanetSpatialPatch* planetSpatialPatch
+    const engine::gpu::SurfacePlanetSpatialPatch* planetSpatialPatch,
+    std::uint32_t targetSurfaceBufferIndex,
+    bool uploadSpatialPatchToGpu
 ) noexcept {
     if (commandBuffer == nullptr || resources.gpuDevice == nullptr ||
         resources.surfaceInitializeDomainsPipeline == nullptr ||
         resources.materialTableBuffer == nullptr ||
         resources.surfacePlanetPatchBuffer == nullptr ||
-        resources.surfacePlanetPatchUploadBuffer == nullptr ||
-        resources.surfaceCellStateBuffers[resources.activeSurfaceBufferIndex] == nullptr) {
+        (uploadSpatialPatchToGpu && resources.surfacePlanetPatchUploadBuffer == nullptr) ||
+        targetSurfaceBufferIndex >= resources.surfaceCellStateBuffers.size() ||
+        resources.surfaceCellStateBuffers[targetSurfaceBufferIndex] == nullptr) {
         return false;
     }
 
@@ -319,22 +322,24 @@ bool dispatchSurfaceInitializeDomains(
     std::uint32_t patchTriangleCount = 0U;
     if (planetSpatialPatch != nullptr && planetSpatialPatch->hasSpatialSamples && planetSpatialPatch->triangleCount > 0U) {
         patchTriangleCount = std::min(planetSpatialPatch->triangleCount, engine::gpu::kMaxSurfacePlanetPatchTriangles);
-        const std::uint32_t patchBytes =
-            patchTriangleCount * static_cast<std::uint32_t>(sizeof(engine::gpu::GpuSurfacePlanetDelaunayTriangle));
-        void* mappedPatch = SDL_MapGPUTransferBuffer(resources.gpuDevice, resources.surfacePlanetPatchUploadBuffer, true);
-        if (mappedPatch == nullptr) {
-            return false;
+        if (uploadSpatialPatchToGpu) {
+            const std::uint32_t patchBytes =
+                patchTriangleCount * static_cast<std::uint32_t>(sizeof(engine::gpu::GpuSurfacePlanetDelaunayTriangle));
+            void* mappedPatch = SDL_MapGPUTransferBuffer(resources.gpuDevice, resources.surfacePlanetPatchUploadBuffer, true);
+            if (mappedPatch == nullptr) {
+                return false;
+            }
+            std::memcpy(mappedPatch, planetSpatialPatch->triangles.data(), patchBytes);
+            SDL_UnmapGPUTransferBuffer(resources.gpuDevice, resources.surfacePlanetPatchUploadBuffer);
+            SDL_GPUCopyPass* patchCopyPass = SDL_BeginGPUCopyPass(commandBuffer);
+            if (patchCopyPass == nullptr) {
+                return false;
+            }
+            SDL_GPUTransferBufferLocation patchSource{resources.surfacePlanetPatchUploadBuffer, 0U};
+            SDL_GPUBufferRegion patchDestination{resources.surfacePlanetPatchBuffer, 0U, patchBytes};
+            SDL_UploadToGPUBuffer(patchCopyPass, &patchSource, &patchDestination, true);
+            SDL_EndGPUCopyPass(patchCopyPass);
         }
-        std::memcpy(mappedPatch, planetSpatialPatch->triangles.data(), patchBytes);
-        SDL_UnmapGPUTransferBuffer(resources.gpuDevice, resources.surfacePlanetPatchUploadBuffer);
-        SDL_GPUCopyPass* patchCopyPass = SDL_BeginGPUCopyPass(commandBuffer);
-        if (patchCopyPass == nullptr) {
-            return false;
-        }
-        SDL_GPUTransferBufferLocation patchSource{resources.surfacePlanetPatchUploadBuffer, 0U};
-        SDL_GPUBufferRegion patchDestination{resources.surfacePlanetPatchBuffer, 0U, patchBytes};
-        SDL_UploadToGPUBuffer(patchCopyPass, &patchSource, &patchDestination, true);
-        SDL_EndGPUCopyPass(patchCopyPass);
     }
     initUniforms.planetPatchParameters = glm::vec4{
         static_cast<float>(patchTriangleCount),
@@ -367,7 +372,7 @@ bool dispatchSurfaceInitializeDomains(
     };
 
     SDL_GPUStorageBufferReadWriteBinding outputBinding{
-        resources.surfaceCellStateBuffers[resources.activeSurfaceBufferIndex], false
+        resources.surfaceCellStateBuffers[targetSurfaceBufferIndex], false
     };
     SDL_GPUComputePass* initPass = SDL_BeginGPUComputePass(commandBuffer, nullptr, 0U, &outputBinding, 1U);
     if (initPass == nullptr) {
@@ -394,10 +399,12 @@ bool initializeSurfaceDomainsAndResetLedgerOnGpu(
     const SurfaceAnchorInteriorColumn& anchorInteriorColumn,
     bool waitForCompletion
 ) noexcept {
+    SDL_GPUBuffer* activeLedgerBuffer = activeDomainBoundaryLedgerBuffer(resources);
+    SDL_GPUBuffer* activeAnchorInteriorBuffer = activeSurfaceAnchorInteriorBuffer(resources);
     if (resources.gpuDevice == nullptr ||
-        resources.domainBoundaryLedgerBuffer == nullptr ||
+        activeLedgerBuffer == nullptr ||
         resources.ledgerUploadStagingBuffer == nullptr ||
-        resources.surfaceAnchorInteriorBuffer == nullptr ||
+        activeAnchorInteriorBuffer == nullptr ||
         resources.surfaceAnchorInteriorUploadBuffer == nullptr) {
         return false;
     }
@@ -431,13 +438,13 @@ bool initializeSurfaceDomainsAndResetLedgerOnGpu(
         return false;
     }
     SDL_GPUTransferBufferLocation ledgerSource{resources.ledgerUploadStagingBuffer, 0U};
-    SDL_GPUBufferRegion ledgerDestination{resources.domainBoundaryLedgerBuffer, 0U, ledgerBytes};
+    SDL_GPUBufferRegion ledgerDestination{activeLedgerBuffer, 0U, ledgerBytes};
     // Disable destination cycling so cancelling a failed initialization command buffer never
     // discards the departing region's backing GPU ledger or anchor-interior buffer handles (#107).
     SDL_UploadToGPUBuffer(copyPass, &ledgerSource, &ledgerDestination, false);
 
     SDL_GPUTransferBufferLocation interiorSource{resources.surfaceAnchorInteriorUploadBuffer, 0U};
-    SDL_GPUBufferRegion interiorDestination{resources.surfaceAnchorInteriorBuffer, 0U, anchorInteriorBytes};
+    SDL_GPUBufferRegion interiorDestination{activeAnchorInteriorBuffer, 0U, anchorInteriorBytes};
     SDL_UploadToGPUBuffer(copyPass, &interiorSource, &interiorDestination, false);
     SDL_EndGPUCopyPass(copyPass);
 
@@ -450,7 +457,9 @@ bool initializeSurfaceDomainsAndResetLedgerOnGpu(
             surfaceAnchor,
             elapsedSimulationSeconds,
             anchorThermalColumnDepthMeters,
-            planetSpatialPatch
+            planetSpatialPatch,
+            resources.activeSurfaceBufferIndex,
+            true
         )) {
         SDL_CancelGPUCommandBuffer(commandBuffer);
         return false;
@@ -489,10 +498,11 @@ void dispatchTwoWaySurfaceCoupling(
             false
         );
     }
+    SDL_GPUBuffer* activeLedgerBuffer = activeDomainBoundaryLedgerBuffer(resources);
     if (resources.surfaceLedgerAccumulatePipeline != nullptr &&
-        resources.domainBoundaryLedgerBuffer != nullptr &&
+        activeLedgerBuffer != nullptr &&
         resources.groupFluxScratchBuffer != nullptr) {
-        SDL_GPUStorageBufferReadWriteBinding ledgerBinding{resources.domainBoundaryLedgerBuffer, false};
+        SDL_GPUStorageBufferReadWriteBinding ledgerBinding{activeLedgerBuffer, false};
         SDL_GPUComputePass* accumulatePass = SDL_BeginGPUComputePass(commandBuffer, nullptr, 0U, &ledgerBinding, 1U);
         if (accumulatePass != nullptr) {
             SDL_BindGPUComputePipeline(accumulatePass, resources.surfaceLedgerAccumulatePipeline);
@@ -653,7 +663,8 @@ bool prepareSurfaceShiftOnScratchBuffers(
         resources.groupFluxScratchBuffer == nullptr ||
         resources.materialTableBuffer == nullptr ||
         resources.surfacePlanetPatchBuffer == nullptr ||
-        resources.domainBoundaryLedgerBuffer == nullptr ||
+        resources.domainBoundaryLedgerBuffers[0] == nullptr ||
+        resources.domainBoundaryLedgerBuffers[1] == nullptr ||
         resources.domainBoundaryLedgerScratchBuffer == nullptr ||
         resources.surfaceLedgerAccumulatePipeline == nullptr) {
         return false;
@@ -663,7 +674,8 @@ bool prepareSurfaceShiftOnScratchBuffers(
         return false;
     }
     if (targetAnchorInteriorColumn != nullptr &&
-        (resources.surfaceAnchorInteriorBuffer == nullptr ||
+        (resources.surfaceAnchorInteriorBuffers[0] == nullptr ||
+         resources.surfaceAnchorInteriorBuffers[1] == nullptr ||
          resources.surfaceAnchorInteriorUploadBuffer == nullptr)) {
         return false;
     }
@@ -771,7 +783,7 @@ bool prepareSurfaceShiftOnScratchBuffers(
         SDL_GPUBufferRegion patchBufferDestination{resources.surfacePlanetPatchBuffer, 0U, patchByteCount};
         SDL_UploadToGPUBuffer(preparationCopyPass, &patchTransferSource, &patchBufferDestination, false);
     }
-    SDL_GPUBufferLocation ledgerSourceLocation{resources.domainBoundaryLedgerBuffer, 0U};
+    SDL_GPUBufferLocation ledgerSourceLocation{activeDomainBoundaryLedgerBuffer(resources), 0U};
     SDL_GPUBufferLocation ledgerScratchDestinationLocation{resources.domainBoundaryLedgerScratchBuffer, 0U};
     SDL_CopyGPUBufferToBuffer(
         preparationCopyPass, &ledgerSourceLocation, &ledgerScratchDestinationLocation, ledgerByteCount, false
@@ -894,21 +906,25 @@ bool commitPreparedSurfaceShift(
     if (commandBuffer == nullptr) {
         return false;
     }
+    const std::uint32_t nextBoundaryLedgerBufferIndex =
+        1U - resources.activeDomainBoundaryLedgerBufferIndex;
+    const std::uint32_t nextAnchorInteriorBufferIndex =
+        1U - resources.activeSurfaceAnchorInteriorBufferIndex;
     if (preparedTransaction.hasSurfaceDomainShift &&
-        (resources.domainBoundaryLedgerBuffer == nullptr ||
+        (resources.domainBoundaryLedgerBuffers[nextBoundaryLedgerBufferIndex] == nullptr ||
          resources.domainBoundaryLedgerScratchBuffer == nullptr)) {
         return false;
     }
     if (preparedTransaction.hasTargetAnchorInteriorColumn &&
-        (resources.surfaceAnchorInteriorBuffer == nullptr ||
+        (resources.surfaceAnchorInteriorBuffers[nextAnchorInteriorBufferIndex] == nullptr ||
          resources.surfaceAnchorInteriorUploadBuffer == nullptr)) {
         return false;
     }
 
-    // Commit both the live boundary ledger and target anchor interior column inside ONE SINGLE final
-    // copy pass with cycle = false. If opening this copy pass fails, zero live GPU buffers or host
-    // surface indices are mutated; if a transactional command buffer is cancelled (Path C rollback),
-    // disabling destination cycling preserves the departing anchor's backing GPU buffer handles (#111).
+    // Commit both the boundary ledger and target anchor interior column onto inactive ping-pong slots
+    // inside ONE SINGLE final copy pass with cycle = false. If opening this copy pass fails, zero live
+    // GPU buffers or host indices are mutated; if the command buffer is cancelled or fails to report a
+    // fence after execution, rolling back indices leaves committed GPU buffers untouched (#111, #134).
     SDL_GPUCopyPass* commitCopyPass = SDL_BeginGPUCopyPass(commandBuffer);
     if (commitCopyPass == nullptr) {
         return false;
@@ -917,7 +933,9 @@ bool commitPreparedSurfaceShift(
         constexpr std::uint32_t ledgerByteCount =
             engine::gpu::gpuSurfaceDomainCount * static_cast<std::uint32_t>(sizeof(SurfaceDomainLedgerEntry));
         SDL_GPUBufferLocation ledgerScratchSourceLocation{resources.domainBoundaryLedgerScratchBuffer, 0U};
-        SDL_GPUBufferLocation ledgerLiveDestinationLocation{resources.domainBoundaryLedgerBuffer, 0U};
+        SDL_GPUBufferLocation ledgerLiveDestinationLocation{
+            resources.domainBoundaryLedgerBuffers[nextBoundaryLedgerBufferIndex], 0U
+        };
         SDL_CopyGPUBufferToBuffer(
             commitCopyPass, &ledgerScratchSourceLocation, &ledgerLiveDestinationLocation, ledgerByteCount, false
         );
@@ -925,7 +943,7 @@ bool commitPreparedSurfaceShift(
     if (preparedTransaction.hasTargetAnchorInteriorColumn) {
         SDL_GPUTransferBufferLocation interiorTransferSource{resources.surfaceAnchorInteriorUploadBuffer, 0U};
         SDL_GPUBufferRegion interiorBufferDestination{
-            resources.surfaceAnchorInteriorBuffer,
+            resources.surfaceAnchorInteriorBuffers[nextAnchorInteriorBufferIndex],
             0U,
             static_cast<std::uint32_t>(sizeof(SurfaceAnchorInteriorColumn)),
         };
@@ -937,6 +955,10 @@ bool commitPreparedSurfaceShift(
     resources.domainShiftRemainderNorthMeters = preparedTransaction.updatedRemainderNorthMeters;
     if (preparedTransaction.hasSurfaceDomainShift) {
         resources.activeSurfaceBufferIndex = preparedTransaction.nextSurfaceBufferIndex;
+        resources.activeDomainBoundaryLedgerBufferIndex = nextBoundaryLedgerBufferIndex;
+    }
+    if (preparedTransaction.hasTargetAnchorInteriorColumn) {
+        resources.activeSurfaceAnchorInteriorBufferIndex = nextAnchorInteriorBufferIndex;
     }
     return true;
 }
@@ -1136,7 +1158,7 @@ void dispatchSurfaceRadiativeCoolingPass(
         SDL_BindGPUComputePipeline(jumpPass, resources.surfaceRadiativeJumpPipeline);
         SDL_GPUBuffer* readOnlyBuffers[2] = {
             resources.materialTableBuffer,
-            resources.surfaceAnchorInteriorBuffer,
+            activeSurfaceAnchorInteriorBuffer(resources),
         };
         SDL_BindGPUComputeStorageBuffers(jumpPass, 0U, readOnlyBuffers, 2U);
         SDL_PushGPUComputeUniformData(commandBuffer, 0U, &jumpUniforms, sizeof(jumpUniforms));
@@ -1148,7 +1170,7 @@ void dispatchSurfaceRadiativeCoolingPass(
     // SolarInsolationCommon + InteriorThermalCommon contract (#87, #93, #112).
     if (applyInterior) {
         SDL_GPUStorageBufferReadWriteBinding anchorBinding{
-            resources.surfaceAnchorInteriorBuffer,
+            activeSurfaceAnchorInteriorBuffer(resources),
             false,
         };
         SDL_GPUComputePass* anchorPass = SDL_BeginGPUComputePass(commandBuffer, nullptr, 0U, &anchorBinding, 1U);

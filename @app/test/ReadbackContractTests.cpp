@@ -1,4 +1,4 @@
-// Cohesive GPU planet readback and reset contract suite: #75 async snapshot survival/reset fencing, #121 zero-step mechanical energy datum parity, and #134 atomic GPU reset upload/submission rollback (1306 lines).
+// Cohesive GPU planet readback and reset contract suite: #75 async snapshot survival/reset fencing, #121 zero-step mechanical energy datum parity, and #134 atomic GPU reset upload/submission rollback (1424 lines).
 #include "GpuContractTestHelpers.hpp"
 #include "GpuContractTests.hpp"
 
@@ -437,7 +437,16 @@ enum class ResetFaultInjectionKind : std::uint8_t {
     PlanetCellsUploadFailure = 0U,
     MantleLayersUploadFailure = 1U,
     AnchorInteriorUploadFailure = 2U,
-    CommandBufferSubmissionFailure = 3U,
+    SurfaceBoundaryLedgerUploadFailure = 3U,
+    SurfaceSpatialPatchUploadFailure = 4U,
+    CommandBufferCancelledBeforeSubmit = 5U,
+    ExecutedCommandBufferNullFence = 6U,
+};
+
+enum class ResetSubmissionOutcome : std::uint8_t {
+    NormalSubmit = 0U,
+    CancelBeforeSubmit = 1U,
+    ExecuteGpuThenReportNullFence = 2U,
 };
 
 const char* resetFaultInjectionLabel(ResetFaultInjectionKind faultKind) noexcept {
@@ -448,8 +457,14 @@ const char* resetFaultInjectionLabel(ResetFaultInjectionKind faultKind) noexcept
         return "mantle-layers-upload";
     case ResetFaultInjectionKind::AnchorInteriorUploadFailure:
         return "anchor-interior-upload";
-    case ResetFaultInjectionKind::CommandBufferSubmissionFailure:
-        return "command-buffer-submission";
+    case ResetFaultInjectionKind::SurfaceBoundaryLedgerUploadFailure:
+        return "surface-boundary-ledger-upload";
+    case ResetFaultInjectionKind::SurfaceSpatialPatchUploadFailure:
+        return "surface-spatial-patch-upload";
+    case ResetFaultInjectionKind::CommandBufferCancelledBeforeSubmit:
+        return "command-buffer-cancelled-before-submit";
+    case ResetFaultInjectionKind::ExecutedCommandBufferNullFence:
+        return "executed-command-buffer-null-fence";
     }
     return "unknown";
 }
@@ -574,6 +589,20 @@ bool verifyAtomicGpuResetUploadAndSubmission134(const render::device::GraphicsDe
         }
         render::simulation::harvestCompletedProbeSlots(resources, worldState, true);
         SDL_WaitForGPUIdle(graphicsDevice.deviceHandle());
+
+        // Seed a non-zero pre-reset surface boundary ledger so bitwise ledger preservation checks
+        // verify real GPU state preservation rather than matching trivial zero buffers (#134).
+        const std::array<render::simulation::SurfaceDomainLedgerEntry, engine::gpu::gpuSurfaceDomainCount>
+            preResetBoundaryLedger = {{
+                {-12.5f, 3.25f, -0.75f, 4.5f},
+                {8.0f, -2.5f, 1.25f, -6.0f},
+                {-4.25f, 9.5f, -3.0f, 2.75f},
+                {1.5f, -7.25f, 5.5f, -1.0f},
+            }};
+        if (!render::simulation::uploadSurfaceBoundaryLedgerBlocking(resources, preResetBoundaryLedger)) {
+            render::simulation::releaseGpuSimulationResources(resources);
+            return false;
+        }
         return true;
     };
 
@@ -581,7 +610,7 @@ bool verifyAtomicGpuResetUploadAndSubmission134(const render::device::GraphicsDe
         render::simulation::GpuSimulationResources& resources,
         render::simulation::SurfaceRegionPersistenceState& persistence,
         engine::world::SimulationWorldState& worldState,
-        bool cancelCommandBufferSubmission
+        ResetSubmissionOutcome submissionOutcome
     ) -> bool {
         SDL_GPUCommandBuffer* commandBuffer = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
         if (commandBuffer == nullptr) {
@@ -597,8 +626,21 @@ bool verifyAtomicGpuResetUploadAndSubmission134(const render::device::GraphicsDe
             probeRayDirectionUnit,
             false
         );
-        if (cancelCommandBufferSubmission) {
+        if (submissionOutcome == ResetSubmissionOutcome::CancelBeforeSubmit) {
             SDL_CancelGPUCommandBuffer(commandBuffer);
+            render::simulation::trackSubmittedFence(resources, persistence, nullptr, false, &worldState);
+            SDL_WaitForGPUIdle(graphicsDevice.deviceHandle());
+            return true;
+        }
+        if (submissionOutcome == ResetSubmissionOutcome::ExecuteGpuThenReportNullFence) {
+            // Simulate SDL3 D3D12 queueing/executing GPU commands before Present fails and returns nullptr:
+            // actually execute the command buffer to completion on GPU, then report nullptr fence (#134).
+            SDL_GPUFence* executedFence = SDL_SubmitGPUCommandBufferAndAcquireFence(commandBuffer);
+            if (executedFence == nullptr) {
+                return false;
+            }
+            SDL_WaitForGPUFences(graphicsDevice.deviceHandle(), true, &executedFence, 1U);
+            SDL_ReleaseGPUFence(graphicsDevice.deviceHandle(), executedFence);
             render::simulation::trackSubmittedFence(resources, persistence, nullptr, false, &worldState);
             SDL_WaitForGPUIdle(graphicsDevice.deviceHandle());
             return true;
@@ -635,7 +677,9 @@ bool verifyAtomicGpuResetUploadAndSubmission134(const render::device::GraphicsDe
         }
         engine::world::resetSimulationWorld(cleanWorld);
         const bool cleanResetSucceeded =
-            dispatchResetAttempt(cleanResources, cleanPersistence, cleanWorld, false) &&
+            dispatchResetAttempt(
+                cleanResources, cleanPersistence, cleanWorld, ResetSubmissionOutcome::NormalSubmit
+            ) &&
             downloadCompleteGpuResetStateSnapshot(cleanResources, cleanResetSnapshot) &&
             render::simulation::syncCurrentPlanetStateBlocking(cleanResources, cleanWorld);
         cleanResetElapsedSeconds = cleanWorld.currentPlanetState.elapsedTimeSeconds;
@@ -670,7 +714,9 @@ bool verifyAtomicGpuResetUploadAndSubmission134(const render::device::GraphicsDe
         engine::world::resetSimulationWorld(cleanJumpWorld);
         cleanJumpWorld.pendingRadiativeTimeJumpSeconds = coolingJumpDurationSeconds;
         const bool cleanResetJumpSucceeded =
-            dispatchResetAttempt(cleanJumpResources, cleanJumpPersistence, cleanJumpWorld, false) &&
+            dispatchResetAttempt(
+                cleanJumpResources, cleanJumpPersistence, cleanJumpWorld, ResetSubmissionOutcome::NormalSubmit
+            ) &&
             downloadCompleteGpuResetStateSnapshot(cleanJumpResources, cleanResetWithJumpSnapshot) &&
             render::simulation::syncCurrentPlanetStateBlocking(cleanJumpResources, cleanJumpWorld);
         cleanResetWithJumpElapsedSeconds = cleanJumpWorld.currentPlanetState.elapsedTimeSeconds;
@@ -697,8 +743,9 @@ bool verifyAtomicGpuResetUploadAndSubmission134(const render::device::GraphicsDe
         }
     }
 
-    // Confirm +1 day GPU cooling genuinely mutates every uploaded buffer (planet cells, mantle layers,
-    // anchor interior column, and surface cells) so bitwise comparisons cannot pass trivially.
+    // Confirm +1 day GPU cooling + non-zero pre-reset ledger genuinely mutate all 5 uploaded/reset
+    // GPU buffers (planet cells, mantle layers, anchor interior column, surface cells, and surface
+    // boundary ledger) so bitwise comparisons cannot pass trivially.
     const bool planetCellsChangedByJump =
         !areVectorsBitIdentical(postJumpReferenceSnapshot.planetCellStates, cleanResetSnapshot.planetCellStates);
     const bool mantleLayersChangedByJump =
@@ -714,26 +761,38 @@ bool verifyAtomicGpuResetUploadAndSubmission134(const render::device::GraphicsDe
         ) != 0;
     const bool surfaceCellsChangedByJump =
         !areVectorsBitIdentical(postJumpReferenceSnapshot.surfaceCellStates, cleanResetSnapshot.surfaceCellStates);
+    const bool boundaryLedgerChangedByReset =
+        std::memcmp(
+            postJumpReferenceSnapshot.surfaceBoundaryLedger.data(),
+            cleanResetSnapshot.surfaceBoundaryLedger.data(),
+            sizeof(postJumpReferenceSnapshot.surfaceBoundaryLedger)
+        ) != 0;
     if (!planetCellsChangedByJump || !mantleLayersChangedByJump ||
-        !anchorInteriorChangedByJump || !surfaceCellsChangedByJump) {
+        !anchorInteriorChangedByJump || !surfaceCellsChangedByJump || !boundaryLedgerChangedByReset) {
         std::fprintf(
             stderr,
-            "[test-gpu] FAILED (#134 baseline distinctiveness): planet=%d mantle=%d anchor=%d surface=%d\n",
+            "[test-gpu] FAILED (#134 baseline distinctiveness): planet=%d mantle=%d anchor=%d surface=%d ledger=%d\n",
             planetCellsChangedByJump ? 1 : 0,
             mantleLayersChangedByJump ? 1 : 0,
             anchorInteriorChangedByJump ? 1 : 0,
-            surfaceCellsChangedByJump ? 1 : 0
+            surfaceCellsChangedByJump ? 1 : 0,
+            boundaryLedgerChangedByReset ? 1 : 0
         );
         return false;
     }
 
-    // Exercise each upload failure individually AND command-buffer submission failure, for BOTH
-    // pure Reset and same-frame Reset + 1 day Jump.
-    constexpr std::array<ResetFaultInjectionKind, 4U> faultKinds = {
+    // Exercise every transfer upload failure individually (planet cells, mantle layers, anchor interior,
+    // 64 B surface boundary ledger, and surface spatial patch) PLUS both pre-submit command-buffer
+    // cancellation AND executed-command-buffer null-fence reporting (D3D12 Present failure mode),
+    // for BOTH pure Reset and same-frame Reset + 1 day Jump (#134).
+    constexpr std::array<ResetFaultInjectionKind, 7U> faultKinds = {
         ResetFaultInjectionKind::PlanetCellsUploadFailure,
         ResetFaultInjectionKind::MantleLayersUploadFailure,
         ResetFaultInjectionKind::AnchorInteriorUploadFailure,
-        ResetFaultInjectionKind::CommandBufferSubmissionFailure,
+        ResetFaultInjectionKind::SurfaceBoundaryLedgerUploadFailure,
+        ResetFaultInjectionKind::SurfaceSpatialPatchUploadFailure,
+        ResetFaultInjectionKind::CommandBufferCancelledBeforeSubmit,
+        ResetFaultInjectionKind::ExecutedCommandBufferNullFence,
     };
 
     for (const bool includeSameFrameJump : {false, true}) {
@@ -764,6 +823,10 @@ bool verifyAtomicGpuResetUploadAndSubmission134(const render::device::GraphicsDe
             const std::uint64_t preResetPublishedGeneration = faultResources.publishedPlanetReadbackGeneration;
             const std::uint32_t preResetPlanetBufferIndex = faultResources.activePlanetBufferIndex;
             const std::uint32_t preResetSurfaceBufferIndex = faultResources.activeSurfaceBufferIndex;
+            const std::uint32_t preResetAnchorInteriorBufferIndex =
+                faultResources.activeSurfaceAnchorInteriorBufferIndex;
+            const std::uint32_t preResetBoundaryLedgerBufferIndex =
+                faultResources.activeDomainBoundaryLedgerBufferIndex;
 
             engine::world::resetSimulationWorld(faultWorld);
             if (includeSameFrameJump) {
@@ -775,6 +838,10 @@ bool verifyAtomicGpuResetUploadAndSubmission134(const render::device::GraphicsDe
                 faultResources.planetMantleLayerUploadStagingBuffer;
             SDL_GPUTransferBuffer* savedAnchorInteriorUploadBuffer =
                 faultResources.surfaceAnchorInteriorUploadBuffer;
+            SDL_GPUTransferBuffer* savedLedgerUploadStagingBuffer =
+                faultResources.ledgerUploadStagingBuffer;
+            SDL_GPUTransferBuffer* savedSpatialPatchUploadBuffer =
+                faultResources.surfacePlanetPatchUploadBuffer;
 
             if (faultKind == ResetFaultInjectionKind::PlanetCellsUploadFailure) {
                 faultResources.planetUploadStagingBuffer = nullptr;
@@ -782,16 +849,26 @@ bool verifyAtomicGpuResetUploadAndSubmission134(const render::device::GraphicsDe
                 faultResources.planetMantleLayerUploadStagingBuffer = nullptr;
             } else if (faultKind == ResetFaultInjectionKind::AnchorInteriorUploadFailure) {
                 faultResources.surfaceAnchorInteriorUploadBuffer = nullptr;
+            } else if (faultKind == ResetFaultInjectionKind::SurfaceBoundaryLedgerUploadFailure) {
+                faultResources.ledgerUploadStagingBuffer = nullptr;
+            } else if (faultKind == ResetFaultInjectionKind::SurfaceSpatialPatchUploadFailure) {
+                faultResources.surfacePlanetPatchUploadBuffer = nullptr;
             }
 
-            const bool cancelSubmission =
-                (faultKind == ResetFaultInjectionKind::CommandBufferSubmissionFailure);
+            ResetSubmissionOutcome faultSubmissionOutcome = ResetSubmissionOutcome::NormalSubmit;
+            if (faultKind == ResetFaultInjectionKind::CommandBufferCancelledBeforeSubmit) {
+                faultSubmissionOutcome = ResetSubmissionOutcome::CancelBeforeSubmit;
+            } else if (faultKind == ResetFaultInjectionKind::ExecutedCommandBufferNullFence) {
+                faultSubmissionOutcome = ResetSubmissionOutcome::ExecuteGpuThenReportNullFence;
+            }
             const bool faultAttemptDispatched =
-                dispatchResetAttempt(faultResources, faultPersistence, faultWorld, cancelSubmission);
+                dispatchResetAttempt(faultResources, faultPersistence, faultWorld, faultSubmissionOutcome);
 
             faultResources.planetUploadStagingBuffer = savedPlanetUploadStagingBuffer;
             faultResources.planetMantleLayerUploadStagingBuffer = savedMantleUploadStagingBuffer;
             faultResources.surfaceAnchorInteriorUploadBuffer = savedAnchorInteriorUploadBuffer;
+            faultResources.ledgerUploadStagingBuffer = savedLedgerUploadStagingBuffer;
+            faultResources.surfacePlanetPatchUploadBuffer = savedSpatialPatchUploadBuffer;
 
             CompleteGpuResetStateSnapshot afterFaultGpuSnapshot{};
             const bool afterFaultDownloaded =
@@ -811,14 +888,16 @@ bool verifyAtomicGpuResetUploadAndSubmission134(const render::device::GraphicsDe
                 (faultResources.publishedPlanetReadbackGeneration == preResetPublishedGeneration) &&
                 (faultResources.activePlanetBufferIndex == preResetPlanetBufferIndex) &&
                 (faultResources.activeSurfaceBufferIndex == preResetSurfaceBufferIndex) &&
+                (faultResources.activeSurfaceAnchorInteriorBufferIndex == preResetAnchorInteriorBufferIndex) &&
+                (faultResources.activeDomainBoundaryLedgerBufferIndex == preResetBoundaryLedgerBufferIndex) &&
                 areSnapshotsBitIdentical(afterFaultGpuSnapshot, preResetGpuSnapshot);
 
             if (!faultStateIntact) {
                 std::fprintf(
                     stderr,
                     "[test-gpu] FAILED (#134 fault=%s jump=%d after fault): planetReset=%d surfaceReset=%d "
-                    "gpuElapsed=%.4f/%.4f gpuSteps=%llu/%llu gen=%llu/%llu buf=(%u/%u,%u/%u) "
-                    "pendingJump=%.1f planetBitExact=%d mantleBitExact=%d anchorBitExact=%d surfaceBitExact=%d\n",
+                    "gpuElapsed=%.4f/%.4f gpuSteps=%llu/%llu gen=%llu/%llu buf=(%u/%u,%u/%u,%u/%u,%u/%u) "
+                    "pendingJump=%.1f planetBitExact=%d mantleBitExact=%d anchorBitExact=%d surfaceBitExact=%d ledgerBitExact=%d\n",
                     resetFaultInjectionLabel(faultKind),
                     includeSameFrameJump ? 1 : 0,
                     faultWorld.requiresGpuPlanetReset ? 1 : 0,
@@ -833,6 +912,10 @@ bool verifyAtomicGpuResetUploadAndSubmission134(const render::device::GraphicsDe
                     preResetPlanetBufferIndex,
                     faultResources.activeSurfaceBufferIndex,
                     preResetSurfaceBufferIndex,
+                    faultResources.activeSurfaceAnchorInteriorBufferIndex,
+                    preResetAnchorInteriorBufferIndex,
+                    faultResources.activeDomainBoundaryLedgerBufferIndex,
+                    preResetBoundaryLedgerBufferIndex,
                     faultWorld.pendingRadiativeTimeJumpSeconds,
                     areVectorsBitIdentical(
                         afterFaultGpuSnapshot.planetCellStates, preResetGpuSnapshot.planetCellStates
@@ -847,7 +930,12 @@ bool verifyAtomicGpuResetUploadAndSubmission134(const render::device::GraphicsDe
                      ) == 0) ? 1 : 0,
                     areVectorsBitIdentical(
                         afterFaultGpuSnapshot.surfaceCellStates, preResetGpuSnapshot.surfaceCellStates
-                    ) ? 1 : 0
+                    ) ? 1 : 0,
+                    (std::memcmp(
+                         afterFaultGpuSnapshot.surfaceBoundaryLedger.data(),
+                         preResetGpuSnapshot.surfaceBoundaryLedger.data(),
+                         sizeof(preResetGpuSnapshot.surfaceBoundaryLedger)
+                     ) == 0) ? 1 : 0
                 );
                 render::simulation::releaseGpuSimulationResources(faultResources);
                 return false;
@@ -856,7 +944,9 @@ bool verifyAtomicGpuResetUploadAndSubmission134(const render::device::GraphicsDe
             // Retry with healthy buffers and normal submission: must converge bit-identically to clean baseline.
             CompleteGpuResetStateSnapshot afterRetryGpuSnapshot{};
             const bool retrySucceeded =
-                dispatchResetAttempt(faultResources, faultPersistence, faultWorld, false) &&
+                dispatchResetAttempt(
+                    faultResources, faultPersistence, faultWorld, ResetSubmissionOutcome::NormalSubmit
+                ) &&
                 downloadCompleteGpuResetStateSnapshot(faultResources, afterRetryGpuSnapshot) &&
                 render::simulation::syncCurrentPlanetStateBlocking(faultResources, faultWorld);
 
@@ -882,7 +972,7 @@ bool verifyAtomicGpuResetUploadAndSubmission134(const render::device::GraphicsDe
                     stderr,
                     "[test-gpu] FAILED (#134 fault=%s jump=%d after retry): ok=%d flags=(%d,%d) "
                     "elapsed=%.4f/%.4f steps=%llu/%llu gen=%llu>%llu meanT=%.4f/%.4f "
-                    "planetBitExact=%d mantleBitExact=%d anchorBitExact=%d surfaceBitExact=%d\n",
+                    "planetBitExact=%d mantleBitExact=%d anchorBitExact=%d surfaceBitExact=%d ledgerBitExact=%d\n",
                     resetFaultInjectionLabel(faultKind),
                     includeSameFrameJump ? 1 : 0,
                     retrySucceeded ? 1 : 0,
@@ -909,7 +999,12 @@ bool verifyAtomicGpuResetUploadAndSubmission134(const render::device::GraphicsDe
                      ) == 0) ? 1 : 0,
                     areVectorsBitIdentical(
                         afterRetryGpuSnapshot.surfaceCellStates, expectedCleanSnapshot.surfaceCellStates
-                    ) ? 1 : 0
+                    ) ? 1 : 0,
+                    (std::memcmp(
+                         afterRetryGpuSnapshot.surfaceBoundaryLedger.data(),
+                         expectedCleanSnapshot.surfaceBoundaryLedger.data(),
+                         sizeof(expectedCleanSnapshot.surfaceBoundaryLedger)
+                     ) == 0) ? 1 : 0
                 );
                 return false;
             }
@@ -917,11 +1012,12 @@ bool verifyAtomicGpuResetUploadAndSubmission134(const render::device::GraphicsDe
     }
 
     // Also verify the public GpuSimulationEngine desktop frame sequence (beginFrameSubmission ->
-    // dispatchOrbitalTimeWarpBudget -> dispatchFrameSimulation -> cancelled submission -> retry)
-    // for same-frame Reset + Orbital Warp (+1 day).
+    // dispatchOrbitalTimeWarpBudget -> dispatchFrameSimulation -> submission failure -> retry)
+    // for same-frame Reset + Orbital Warp (+1 day), covering BOTH pre-submit cancellation AND
+    // executed-command-buffer null-fence rollback (#134).
     {
         auto runDesktopOrbitalResetPlusWarp = [&](
-            bool injectSubmissionFailureBeforeRetry,
+            ResetSubmissionOutcome injectedFailureOutcome,
             std::vector<engine::gpu::GpuPlanetCellState>& outputPlanetCellStates,
             std::vector<engine::gpu::GpuPlanetMantleLayerState>& outputMantleLayerStates,
             double& outputSynchronizedElapsedSeconds,
@@ -964,36 +1060,46 @@ bool verifyAtomicGpuResetUploadAndSubmission134(const render::device::GraphicsDe
             engine::world::resetSimulationWorld(orbitalWorld);
             engine::world::queueOrbitalTimeWarpDuration(orbitalWorld, coolingJumpDurationSeconds);
 
-            if (injectSubmissionFailureBeforeRetry) {
-                SDL_GPUCommandBuffer* cancelledCommandBuffer =
+            if (injectedFailureOutcome != ResetSubmissionOutcome::NormalSubmit) {
+                SDL_GPUCommandBuffer* failedCommandBuffer =
                     SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
-                simulationEngine.beginFrameSubmission(cancelledCommandBuffer, orbitalWorld);
-                simulationEngine.dispatchOrbitalTimeWarpBudget(cancelledCommandBuffer, orbitalWorld, 1.0 / 60.0, 32U);
+                simulationEngine.beginFrameSubmission(failedCommandBuffer, orbitalWorld);
+                simulationEngine.dispatchOrbitalTimeWarpBudget(failedCommandBuffer, orbitalWorld, 1.0 / 60.0, 32U);
                 simulationEngine.dispatchFrameSimulation(
-                    cancelledCommandBuffer,
+                    failedCommandBuffer,
                     orbitalWorld,
                     0.0,
                     probeRayOriginMeters,
                     probeRayDirectionUnit,
                     false
                 );
-                SDL_CancelGPUCommandBuffer(cancelledCommandBuffer);
+                if (injectedFailureOutcome == ResetSubmissionOutcome::CancelBeforeSubmit) {
+                    SDL_CancelGPUCommandBuffer(failedCommandBuffer);
+                } else {
+                    SDL_GPUFence* executedFence = SDL_SubmitGPUCommandBufferAndAcquireFence(failedCommandBuffer);
+                    if (executedFence == nullptr) {
+                        simulationEngine.shutdown();
+                        return false;
+                    }
+                    SDL_WaitForGPUFences(graphicsDevice.deviceHandle(), true, &executedFence, 1U);
+                    SDL_ReleaseGPUFence(graphicsDevice.deviceHandle(), executedFence);
+                }
                 simulationEngine.trackSubmittedFence(nullptr, false, &orbitalWorld);
                 SDL_WaitForGPUIdle(graphicsDevice.deviceHandle());
 
-                std::vector<engine::gpu::GpuPlanetCellState> afterCancelPlanetCells;
-                std::vector<engine::gpu::GpuPlanetMantleLayerState> afterCancelMantleLayers;
-                const bool afterCancelIntact =
+                std::vector<engine::gpu::GpuPlanetCellState> afterFailurePlanetCells;
+                std::vector<engine::gpu::GpuPlanetMantleLayerState> afterFailureMantleLayers;
+                const bool afterFailureIntact =
                     simulationEngine.downloadActivePlanetAndMantleStates(
-                        afterCancelPlanetCells, afterCancelMantleLayers
+                        afterFailurePlanetCells, afterFailureMantleLayers
                     ) &&
                     orbitalWorld.requiresGpuPlanetReset &&
                     orbitalWorld.requiresGpuSurfaceReset &&
                     orbitalWorld.orbitalMacroEpoch == 0ULL &&
                     std::abs(orbitalWorld.pendingOrbitalWarpSeconds - coolingJumpDurationSeconds) <= 1.0e-9 &&
-                    areVectorsBitIdentical(afterCancelPlanetCells, preResetPlanetCells) &&
-                    areVectorsBitIdentical(afterCancelMantleLayers, preResetMantleLayers);
-                if (!afterCancelIntact) {
+                    areVectorsBitIdentical(afterFailurePlanetCells, preResetPlanetCells) &&
+                    areVectorsBitIdentical(afterFailureMantleLayers, preResetMantleLayers);
+                if (!afterFailureIntact) {
                     simulationEngine.shutdown();
                     return false;
                 }
@@ -1034,41 +1140,53 @@ bool verifyAtomicGpuResetUploadAndSubmission134(const render::device::GraphicsDe
         std::vector<engine::gpu::GpuPlanetMantleLayerState> cleanOrbitalMantleLayers;
         double cleanOrbitalElapsedSeconds = 0.0;
         std::uint64_t cleanOrbitalStepCount = 0ULL;
-        std::vector<engine::gpu::GpuPlanetCellState> retriedOrbitalPlanetCells;
-        std::vector<engine::gpu::GpuPlanetMantleLayerState> retriedOrbitalMantleLayers;
-        double retriedOrbitalElapsedSeconds = 0.0;
-        std::uint64_t retriedOrbitalStepCount = 0ULL;
-
-        const bool orbitalComparisonSucceeded =
-            runDesktopOrbitalResetPlusWarp(
-                false,
+        if (!runDesktopOrbitalResetPlusWarp(
+                ResetSubmissionOutcome::NormalSubmit,
                 cleanOrbitalPlanetCells,
                 cleanOrbitalMantleLayers,
                 cleanOrbitalElapsedSeconds,
                 cleanOrbitalStepCount
-            ) &&
-            runDesktopOrbitalResetPlusWarp(
-                true,
-                retriedOrbitalPlanetCells,
-                retriedOrbitalMantleLayers,
-                retriedOrbitalElapsedSeconds,
-                retriedOrbitalStepCount
-            ) &&
-            (std::abs(retriedOrbitalElapsedSeconds - cleanOrbitalElapsedSeconds) <= 1.0e-6) &&
-            (retriedOrbitalStepCount == cleanOrbitalStepCount) &&
-            areVectorsBitIdentical(retriedOrbitalPlanetCells, cleanOrbitalPlanetCells) &&
-            areVectorsBitIdentical(retriedOrbitalMantleLayers, cleanOrbitalMantleLayers);
-        if (!orbitalComparisonSucceeded) {
+            )) {
             std::fprintf(
                 stderr,
-                "[test-gpu] FAILED (#134 public GpuSimulationEngine orbital reset+warp submission rollback)\n"
+                "[test-gpu] FAILED (#134 public GpuSimulationEngine orbital reset+warp baseline)\n"
             );
             return false;
+        }
+
+        for (const ResetSubmissionOutcome failureOutcome : {
+                 ResetSubmissionOutcome::CancelBeforeSubmit,
+                 ResetSubmissionOutcome::ExecuteGpuThenReportNullFence,
+             }) {
+            std::vector<engine::gpu::GpuPlanetCellState> retriedOrbitalPlanetCells;
+            std::vector<engine::gpu::GpuPlanetMantleLayerState> retriedOrbitalMantleLayers;
+            double retriedOrbitalElapsedSeconds = 0.0;
+            std::uint64_t retriedOrbitalStepCount = 0ULL;
+            const bool orbitalComparisonSucceeded =
+                runDesktopOrbitalResetPlusWarp(
+                    failureOutcome,
+                    retriedOrbitalPlanetCells,
+                    retriedOrbitalMantleLayers,
+                    retriedOrbitalElapsedSeconds,
+                    retriedOrbitalStepCount
+                ) &&
+                (std::abs(retriedOrbitalElapsedSeconds - cleanOrbitalElapsedSeconds) <= 1.0e-6) &&
+                (retriedOrbitalStepCount == cleanOrbitalStepCount) &&
+                areVectorsBitIdentical(retriedOrbitalPlanetCells, cleanOrbitalPlanetCells) &&
+                areVectorsBitIdentical(retriedOrbitalMantleLayers, cleanOrbitalMantleLayers);
+            if (!orbitalComparisonSucceeded) {
+                std::fprintf(
+                    stderr,
+                    "[test-gpu] FAILED (#134 public GpuSimulationEngine orbital reset+warp rollback mode=%u)\n",
+                    static_cast<unsigned>(failureOutcome)
+                );
+                return false;
+            }
         }
     }
 
     std::printf(
-        "[test-gpu] #134 atomic GPU reset upload & submission rollback (planet/mantle/anchor/submit x reset & reset+1d + orbital warp): PASS\n"
+        "[test-gpu] #134 atomic GPU reset upload & submission rollback (planet/mantle/anchor/ledger/patch/cancel/executed-null-fence x reset & reset+1d + orbital warp): PASS\n"
     );
     return true;
 }

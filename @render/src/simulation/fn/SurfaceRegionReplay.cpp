@@ -1,4 +1,4 @@
-// Cohesive frame-budgeted surface replay, shared command-buffer & adaptive paused physics time-budgeting (#130), split-clock event interval replay (#132), submission-committed departure boundary ledger restoration, and arrival probe finalization (763 lines).
+// Cohesive frame-budgeted surface replay, shared command-buffer & adaptive paused physics time-budgeting (#130), split-clock event interval replay (#132), submission-committed departure boundary ledger restoration, and arrival probe finalization (767 lines).
 #include "simulation/fn/SurfaceRegionReplay.hpp"
 
 #include "gpu/fn/BuildGpuInitialBuffers.hpp"
@@ -213,6 +213,8 @@ void rollbackPendingReplaySubmission(
     replay.replayAnchor = snapshot.replayAnchor;
     replay.hasDepartureBoundaryLedger = snapshot.hasDepartureBoundaryLedger;
     resources.activeSurfaceBufferIndex = snapshot.activeSurfaceBufferIndex;
+    resources.activeDomainBoundaryLedgerBufferIndex = snapshot.activeDomainBoundaryLedgerBufferIndex;
+    resources.activeSurfaceAnchorInteriorBufferIndex = snapshot.activeSurfaceAnchorInteriorBufferIndex;
     resources.domainShiftRemainderEastMeters = snapshot.domainShiftRemainderEastMeters;
     resources.domainShiftRemainderNorthMeters = snapshot.domainShiftRemainderNorthMeters;
     const std::size_t restoreSiteCount = std::min(
@@ -337,6 +339,8 @@ void advanceReplayBudgetOnCommandBuffer(
         preRecordSnapshot.replayAnchor = replay.replayAnchor;
         preRecordSnapshot.hasDepartureBoundaryLedger = replay.hasDepartureBoundaryLedger;
         preRecordSnapshot.activeSurfaceBufferIndex = resources.activeSurfaceBufferIndex;
+        preRecordSnapshot.activeDomainBoundaryLedgerBufferIndex = resources.activeDomainBoundaryLedgerBufferIndex;
+        preRecordSnapshot.activeSurfaceAnchorInteriorBufferIndex = resources.activeSurfaceAnchorInteriorBufferIndex;
         preRecordSnapshot.domainShiftRemainderEastMeters = resources.domainShiftRemainderEastMeters;
         preRecordSnapshot.domainShiftRemainderNorthMeters = resources.domainShiftRemainderNorthMeters;
         preRecordSnapshot.isReplayInProgress = worldState.pendingSurfaceTransition.isReplayInProgress;
@@ -390,7 +394,7 @@ void advanceReplayBudgetOnCommandBuffer(
         if (!uploadBufferWithinCommandBuffer(
                 resources.gpuDevice,
                 commandBuffer,
-                resources.domainBoundaryLedgerBuffer,
+                activeDomainBoundaryLedgerBuffer(resources),
                 resources.ledgerUploadStagingBuffer,
                 replay.departureBoundaryLedger.data(),
                 departureLedgerByteCount,

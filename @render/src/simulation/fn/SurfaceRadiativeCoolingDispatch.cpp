@@ -36,7 +36,7 @@ void dispatchSurfaceRadiativeCoolingPassWithClock(
         SDL_BindGPUComputePipeline(jumpPass, resources.surfaceRadiativeJumpPipeline);
         SDL_GPUBuffer* readOnlyBuffers[2] = {
             resources.materialTableBuffer,
-            resources.surfaceAnchorInteriorBuffer,
+            activeSurfaceAnchorInteriorBuffer(resources),
         };
         SDL_BindGPUComputeStorageBuffers(jumpPass, 0U, readOnlyBuffers, 2U);
         SDL_PushGPUComputeUniformData(commandBuffer, 0U, &jumpUniforms, sizeof(jumpUniforms));
@@ -48,7 +48,7 @@ void dispatchSurfaceRadiativeCoolingPassWithClock(
     // SolarInsolationCommon + InteriorThermalCommon contract (#87, #93, #112, #132).
     if (applyInterior) {
         SDL_GPUStorageBufferReadWriteBinding anchorBinding{
-            resources.surfaceAnchorInteriorBuffer,
+            activeSurfaceAnchorInteriorBuffer(resources),
             false,
         };
         SDL_GPUComputePass* anchorPass = SDL_BeginGPUComputePass(commandBuffer, nullptr, 0U, &anchorBinding, 1U);

@@ -24,12 +24,12 @@ bool dispatchAllDomainLedgerAccumulation(
     const GpuSimulationResources& resources,
     std::uint32_t domainMask
 ) noexcept {
-    if (commandBuffer == nullptr || resources.domainBoundaryLedgerBuffer == nullptr ||
+    if (commandBuffer == nullptr || activeDomainBoundaryLedgerBuffer(resources) == nullptr ||
         resources.surfaceLedgerAccumulatePipeline == nullptr ||
         resources.groupFluxScratchBuffer == nullptr) {
         return false;
     }
-    SDL_GPUStorageBufferReadWriteBinding ledgerBinding{resources.domainBoundaryLedgerBuffer, false};
+    SDL_GPUStorageBufferReadWriteBinding ledgerBinding{activeDomainBoundaryLedgerBuffer(resources), false};
     SDL_GPUComputePass* accumulatePass = SDL_BeginGPUComputePass(commandBuffer, nullptr, 0U, &ledgerBinding, 1U);
     if (accumulatePass == nullptr) {
         return false;

@@ -1,4 +1,4 @@
-// Cohesive GPU planet continuum step, Chebyshev mantle diffusion dispatch, continuous solar/interior/Slice 4.3 jump dispatch, and split-clock epoch-stamped readback sync (905 lines).
+// Cohesive GPU planet continuum step, Chebyshev mantle diffusion dispatch, continuous solar/interior/Slice 4.3 jump dispatch, and split-clock epoch-stamped readback sync (907 lines).
 #include "simulation/fn/PlanetComputeDispatch.hpp"
 
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
@@ -408,6 +408,7 @@ void beginPlanetWriteOnCommandBuffer(
         const auto committedClock = derivean::simulation::time::resolveSynchronizedSimulationClock(
             resources.gpuPlanetCommittedClock, resources.gpuPlanetCommittedElapsedSeconds
         );
+        resources.protectedPreRecordPlanetBufferIndex = resources.activePlanetBufferIndex;
         resources.gpuPlanetCommittedClock = committedClock;
         resources.gpuPlanetCommittedElapsedSeconds = derivean::simulation::time::toTotalSeconds(committedClock);
         resources.preRecordPlanetClock = committedClock;
@@ -455,7 +456,7 @@ void dispatchPlanetContinuumStep(
         const bool mantleDiffusionAppliedExternally = dispatchPlanetMantleDiffusionChebyshevIfNeeded(
             commandBuffer, resources, worldState.planetConfiguration, stepDeltaSeconds
         );
-        const std::uint32_t nextPlanetIndex = 1U - resources.activePlanetBufferIndex;
+        const std::uint32_t nextPlanetIndex = selectWritablePlanetBufferIndex(resources);
         SDL_GPUStorageBufferReadWriteBinding cellBindings[2] = {
             SDL_GPUStorageBufferReadWriteBinding{resources.planetCellStateBuffers[nextPlanetIndex], false},
             SDL_GPUStorageBufferReadWriteBinding{resources.planetMantleLayerBuffers[nextPlanetIndex], false},
@@ -571,7 +572,7 @@ void dispatchPlanetRadiativeCoolingPass(
         const bool mantleDiffusionAppliedExternally = dispatchPlanetMantleDiffusionChebyshevIfNeeded(
             commandBuffer, resources, worldState.planetConfiguration, jumpDeltaSeconds
         );
-        const std::uint32_t nextPlanetIndex = 1U - resources.activePlanetBufferIndex;
+        const std::uint32_t nextPlanetIndex = selectWritablePlanetBufferIndex(resources);
         SDL_GPUStorageBufferReadWriteBinding planetBindings[2] = {
             SDL_GPUStorageBufferReadWriteBinding{resources.planetCellStateBuffers[nextPlanetIndex], false},
             SDL_GPUStorageBufferReadWriteBinding{resources.planetMantleLayerBuffers[nextPlanetIndex], false},
@@ -885,6 +886,7 @@ bool syncCurrentPlanetStateBlocking(
         : resources.gpuPlanetCommittedStepCount;
     if (!hasUnsubmittedWritesOnCallerBuffer) {
         resources.activeRecordingCommandBuffer = nullptr;
+        resources.protectedPreRecordPlanetBufferIndex = GpuSimulationResources::kPlanetBufferSlotCount;
     }
 
     const std::uint64_t syncGeneration = resources.nextPlanetReadbackGeneration++;

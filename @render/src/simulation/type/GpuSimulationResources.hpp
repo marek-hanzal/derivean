@@ -52,25 +52,27 @@ struct GpuSimulationResources {
     SDL_GPUComputePipeline* surfaceLedgerAccumulatePipeline = nullptr;
     SDL_GPUComputePipeline* surfaceProbePipeline = nullptr;
 
+    static constexpr std::uint32_t kPlanetBufferSlotCount = 3U;
+
     SDL_GPUBuffer* materialTableBuffer = nullptr;
     SDL_GPUBuffer* planetEdgeBuffer = nullptr;
     SDL_GPUBuffer* planetTopologyBuffer = nullptr;
     SDL_GPUBuffer* planetGlobeVertexBuffer = nullptr;
     SDL_GPUBuffer* planetEdgeFluxBuffer = nullptr;
-    std::array<SDL_GPUBuffer*, 2> planetCellStateBuffers{nullptr, nullptr};
-    std::array<SDL_GPUBuffer*, 2> planetMantleLayerBuffers{nullptr, nullptr};
+    std::array<SDL_GPUBuffer*, kPlanetBufferSlotCount> planetCellStateBuffers{nullptr, nullptr, nullptr};
+    std::array<SDL_GPUBuffer*, kPlanetBufferSlotCount> planetMantleLayerBuffers{nullptr, nullptr, nullptr};
     SDL_GPUBuffer* planetMantleDiffusionStencilBuffer = nullptr;
     SDL_GPUBuffer* planetMantleDiffusionFirstTermBuffer = nullptr;
     std::array<SDL_GPUBuffer*, 3> planetMantleDiffusionTermBuffers{nullptr, nullptr, nullptr};
     SDL_GPUBuffer* planetMantleDiffusionAccumulationBuffer = nullptr;
     std::array<SDL_GPUBuffer*, 2> surfaceCellStateBuffers{nullptr, nullptr};
     SDL_GPUBuffer* groupFluxScratchBuffer = nullptr;
-    SDL_GPUBuffer* domainBoundaryLedgerBuffer = nullptr;
+    std::array<SDL_GPUBuffer*, 2> domainBoundaryLedgerBuffers{nullptr, nullptr};
     SDL_GPUBuffer* domainBoundaryLedgerScratchBuffer = nullptr;
     SDL_GPUBuffer* probeOutputBuffer = nullptr;
     SDL_GPUBuffer* surfacePlanetPatchBuffer = nullptr;
     SDL_GPUBuffer* probeHorizonSeamPatchBuffer = nullptr;
-    SDL_GPUBuffer* surfaceAnchorInteriorBuffer = nullptr;
+    std::array<SDL_GPUBuffer*, 2> surfaceAnchorInteriorBuffers{nullptr, nullptr};
 
     static constexpr std::size_t kProbeRingSlotCount = 4U;
     static constexpr std::size_t kMaximumInFlightRetiredSubmissionFences = 16U;
@@ -130,7 +132,13 @@ struct GpuSimulationResources {
     double planetLaplacianSpectralBoundPerSquareMeter = 0.0;
     PlanetMantleDiffusionChebyshevCache planetMantleDiffusionChebyshevCache{};
     std::uint32_t activePlanetBufferIndex = 0U;
+    // Protects the committed pre-command-buffer planet/mantle slot across multi-pass command buffers
+    // (such as Reset + Jump) so even an executed command buffer whose submission returns a null fence
+    // never overwrites committed pre-frame GPU planet or mantle buffers (#134).
+    std::uint32_t protectedPreRecordPlanetBufferIndex = kPlanetBufferSlotCount;
     std::uint32_t activeSurfaceBufferIndex = 0U;
+    std::uint32_t activeDomainBoundaryLedgerBufferIndex = 0U;
+    std::uint32_t activeSurfaceAnchorInteriorBufferIndex = 0U;
     SDL_GPUCommandBuffer* activeRecordingCommandBuffer = nullptr; // Command buffer holding unsubmitted planet writes (#87)
     derivean::simulation::time::SimulationClock preRecordPlanetClock{};
     double preRecordPlanetElapsedSeconds = 0.0;                   // Submitted planet epoch before activeRecordingCommandBuffer
@@ -147,6 +155,24 @@ struct GpuSimulationResources {
     std::vector<engine::gpu::GpuPlanetCellState> planetReadbackScratch;
     std::vector<engine::gpu::GpuPlanetMantleLayerState> planetMantleLayerReadbackScratch;
 };
+
+inline SDL_GPUBuffer* activeDomainBoundaryLedgerBuffer(const GpuSimulationResources& resources) noexcept {
+    return resources.domainBoundaryLedgerBuffers[resources.activeDomainBoundaryLedgerBufferIndex];
+}
+
+inline SDL_GPUBuffer* activeSurfaceAnchorInteriorBuffer(const GpuSimulationResources& resources) noexcept {
+    return resources.surfaceAnchorInteriorBuffers[resources.activeSurfaceAnchorInteriorBufferIndex];
+}
+
+inline std::uint32_t selectWritablePlanetBufferIndex(const GpuSimulationResources& resources) noexcept {
+    for (std::uint32_t candidateIndex = 0U; candidateIndex < GpuSimulationResources::kPlanetBufferSlotCount; ++candidateIndex) {
+        if (candidateIndex != resources.activePlanetBufferIndex &&
+            candidateIndex != resources.protectedPreRecordPlanetBufferIndex) {
+            return candidateIndex;
+        }
+    }
+    return (resources.activePlanetBufferIndex + 1U) % GpuSimulationResources::kPlanetBufferSlotCount;
+}
 
 inline bool isFenceReferencedByProbeRing(const GpuSimulationResources& resources, SDL_GPUFence* fence) noexcept {
     if (fence == nullptr) {

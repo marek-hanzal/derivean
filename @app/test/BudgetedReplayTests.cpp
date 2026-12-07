@@ -688,7 +688,7 @@ bool verifyBudgetedReplayFrameTime74(const render::device::GraphicsDevice& graph
             render::simulation::SurfaceAnchorInteriorColumn departingColumn{};
             if (!render::simulation::downloadBufferBlocking(
                     pathCResources.gpuDevice,
-                    pathCResources.surfaceAnchorInteriorBuffer,
+                    render::simulation::activeSurfaceAnchorInteriorBuffer(pathCResources),
                     pathCResources.surfaceAnchorInteriorDownloadBuffer,
                     &departingColumn,
                     static_cast<std::uint32_t>(sizeof(render::simulation::SurfaceAnchorInteriorColumn))
@@ -719,7 +719,7 @@ bool verifyBudgetedReplayFrameTime74(const render::device::GraphicsDevice& graph
             render::simulation::SurfaceAnchorInteriorColumn afterFailureColumn{};
             const bool downloadedAfterFailure = render::simulation::downloadBufferBlocking(
                 pathCResources.gpuDevice,
-                pathCResources.surfaceAnchorInteriorBuffer,
+                render::simulation::activeSurfaceAnchorInteriorBuffer(pathCResources),
                 pathCResources.surfaceAnchorInteriorDownloadBuffer,
                 &afterFailureColumn,
                 static_cast<std::uint32_t>(sizeof(render::simulation::SurfaceAnchorInteriorColumn))
@@ -747,7 +747,7 @@ bool verifyBudgetedReplayFrameTime74(const render::device::GraphicsDevice& graph
             render::simulation::SurfaceAnchorInteriorColumn afterRetryColumn{};
             const bool downloadedAfterRetry = render::simulation::downloadBufferBlocking(
                 pathCResources.gpuDevice,
-                pathCResources.surfaceAnchorInteriorBuffer,
+                render::simulation::activeSurfaceAnchorInteriorBuffer(pathCResources),
                 pathCResources.surfaceAnchorInteriorDownloadBuffer,
                 &afterRetryColumn,
                 static_cast<std::uint32_t>(sizeof(render::simulation::SurfaceAnchorInteriorColumn))

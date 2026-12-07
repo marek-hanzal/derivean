@@ -64,6 +64,8 @@ struct FrameSubmissionRollbackSnapshot {
     std::uint64_t nextPlanetReadbackGeneration = 1ULL;
     std::uint64_t surfaceResetDomainsInitializedAnchorGeneration = 0ULL;
     std::uint32_t activeSurfaceBufferIndex = 0U;
+    std::uint32_t activeDomainBoundaryLedgerBufferIndex = 0U;
+    std::uint32_t activeSurfaceAnchorInteriorBufferIndex = 0U;
     std::array<double, engine::gpu::gpuSurfaceDomainCount> domainShiftRemainderEastMeters{0.0, 0.0, 0.0, 0.0};
     std::array<double, engine::gpu::gpuSurfaceDomainCount> domainShiftRemainderNorthMeters{0.0, 0.0, 0.0, 0.0};
     std::uint32_t nextProbeBufferIndex = 0U;

@@ -20,6 +20,8 @@ namespace derivean::render::simulation {
 // Initializes all 4 nested 512 x 512 GPU surface domains (1,048,576 cells) strictly on GPU via
 // SurfaceInitializeDomains.comp using the exact shared PhaseEquilibriumCommon & SurfaceDelaunayPatchCommon
 // rules (zero CPU per-cell surface physics or 64 MB staging uploads, #112, #111).
+// When `uploadSpatialPatchToGpu` is false, the caller has already staged and uploaded
+// `surfacePlanetPatchBuffer` onto `commandBuffer` inside a unified reset copy pass (#134).
 bool dispatchSurfaceInitializeDomains(
     SDL_GPUCommandBuffer* commandBuffer,
     const GpuSimulationResources& resources,
@@ -29,7 +31,9 @@ bool dispatchSurfaceInitializeDomains(
     const engine::voxel::SurfaceAnchor& surfaceAnchor,
     double elapsedSimulationSeconds,
     double anchorThermalColumnDepthMeters,
-    const engine::gpu::SurfacePlanetSpatialPatch* planetSpatialPatch
+    const engine::gpu::SurfacePlanetSpatialPatch* planetSpatialPatch,
+    std::uint32_t targetSurfaceBufferIndex,
+    bool uploadSpatialPatchToGpu = true
 ) noexcept;
 
 // Atomically resets the boundary ledger + anchor interior column and initializes all 4 surface domains on GPU.
@@ -67,8 +71,8 @@ void dispatchSurfacePhysicsSubsteps(
 // and staging buffer, stages upload payloads, copies the live boundary ledger into
 // domainBoundaryLedgerScratchBuffer, runs the coordinate-preserving shift into the inactive ping-pong
 // surface buffer, and accumulates all 4 domain ledgers strictly into domainBoundaryLedgerScratchBuffer.
-// Never mutates live surface cells, domainBoundaryLedgerBuffer, surfaceAnchorInteriorBuffer, or host
-// activeSurfaceBufferIndex / domainShiftRemainder* (#111).
+// Never mutates active surface cells, domainBoundaryLedgerBuffers, surfaceAnchorInteriorBuffers, or host
+// activeSurfaceBufferIndex / domainShiftRemainder* (#111, #134).
 bool prepareSurfaceShiftOnScratchBuffers(
     SDL_GPUCommandBuffer* commandBuffer,
     const GpuSimulationResources& resources,
@@ -84,9 +88,10 @@ bool prepareSurfaceShiftOnScratchBuffers(
     double fallbackFloorTemperatureKelvin = -1.0
 ) noexcept;
 
-// Phase 2 of an atomic GPU surface shift: commits domainBoundaryLedgerScratchBuffer -> domainBoundaryLedgerBuffer
-// and (when present) surfaceAnchorInteriorUploadBuffer -> surfaceAnchorInteriorBuffer inside ONE SINGLE final
-// SDL_BeginGPUCopyPass (with cycle = false), then flips activeSurfaceBufferIndex and domainShiftRemainder*.
+// Phase 2 of an atomic GPU surface shift: commits domainBoundaryLedgerScratchBuffer -> inactive
+// domainBoundaryLedgerBuffers slot and (when present) surfaceAnchorInteriorUploadBuffer -> inactive
+// surfaceAnchorInteriorBuffers slot inside ONE SINGLE final SDL_BeginGPUCopyPass (with cycle = false),
+// then flips active indices and domainShiftRemainder* (#111, #134).
 // If opening that single final copy pass fails, zero live GPU buffers or host indices are mutated (#111).
 bool commitPreparedSurfaceShift(
     SDL_GPUCommandBuffer* commandBuffer,
