@@ -50,6 +50,7 @@
 
     <div class="panel-left">
         <div class="panel-heading">GLOBAL CONSERVATION &amp; RADIATIVE TELEMETRY</div>
+        <div class="metric-row"><span class="metric-label">GPU Snapshot</span><span id="planetary-snapshot-time" class="metric-value">-</span></div>
         <div class="metric-row"><span class="metric-label">Total Continuum Mass</span><span id="global-mass" class="metric-value">-</span></div>
         <div class="metric-row"><span class="metric-label">Mass Drift (delta / initial)</span><span id="global-mass-drift" class="metric-good">-</span></div>
         <div class="metric-row"><span class="metric-label">Crust + Mantle Mass Drift</span><span id="global-crust-mantle-drift" class="metric-good">-</span></div>

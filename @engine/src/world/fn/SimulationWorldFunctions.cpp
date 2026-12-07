@@ -1,4 +1,4 @@
-// Cohesive world lifecycle, landing transitions, split simulation clock operations, deterministic 1/60 s micro-step accumulator, orbital time-warp queue, relief envelope, and derived horizon crosshair fallback (873 lines).
+// Cohesive world lifecycle, landing transitions, split simulation clock operations, deterministic 1/60 s micro-step accumulator, orbital time-warp queue, relief envelope, and derived horizon crosshair fallback (871 lines).
 #include "world/fn/SimulationWorldFunctions.hpp"
 
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
@@ -539,11 +539,9 @@ FrameDiagnosticReport buildFrameDiagnosticReport(
     report.efficiencyCoreWorkerCount =
         worldState.efficiencyThreadPool ? worldState.efficiencyThreadPool->workerCount() : 0U;
 
+    report.worldElapsedSimulationClock = readWorldSimulationClock(worldState);
+    report.worldCompletedSimulationSteps = worldState.completedSimulationSteps;
     report.planetDiagnostics = worldState.latestPlanetDiagnostics;
-    report.planetDiagnostics.elapsedSimulationClock = readWorldSimulationClock(worldState);
-    report.planetDiagnostics.elapsedTimeSeconds =
-        simulation::time::toTotalSeconds(report.planetDiagnostics.elapsedSimulationClock);
-    report.planetDiagnostics.completedStepCount = worldState.completedSimulationSteps;
     report.landedAnchor = worldState.surfaceAnchor;
 
     if (worldState.activeViewMode == camera::ViewMode::SurfaceVoxels) {

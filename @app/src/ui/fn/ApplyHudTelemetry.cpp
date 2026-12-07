@@ -1,8 +1,9 @@
-// Cohesive RmlUi telemetry formatter for global conservation, geological orbital time-warp, and surface phase inspectors (295 lines).
+// Cohesive RmlUi telemetry formatter for global conservation, geological orbital time-warp, and surface phase inspectors (311 lines).
 #include "ui/fn/ApplyHudTelemetry.hpp"
 
 #include "material/fn/MaterialCatalog.hpp"
 #include "material/fn/PhaseEquilibrium.hpp"
+#include "time/fn/SimulationClockOperations.hpp"
 #include "ui/fn/ApplyOrbitalHudOverlayAndHistogram.hpp"
 
 #include <RmlUi/Core/Element.h>
@@ -19,6 +20,23 @@ constexpr double kSecondsPerJulianYear = 365.25 * 86400.0;
 void setDocumentElementText(Rml::ElementDocument& document, const char* elementIdentifier, const char* textValue) {
     if (Rml::Element* element = document.GetElementById(elementIdentifier)) {
         element->SetInnerRML(textValue);
+    }
+}
+
+void formatSimulationElapsedTime(char* buffer, std::size_t bufferCapacity, double elapsedSeconds) noexcept {
+    const double elapsedYears = elapsedSeconds / kSecondsPerJulianYear;
+    if (elapsedYears >= 1.0e9) {
+        std::snprintf(buffer, bufferCapacity, "%.2f Gy", elapsedYears * 1.0e-9);
+    } else if (elapsedYears >= 1.0e6) {
+        std::snprintf(buffer, bufferCapacity, "%.2f My", elapsedYears * 1.0e-6);
+    } else if (elapsedYears >= 1.0e3) {
+        std::snprintf(buffer, bufferCapacity, "%.2f ky", elapsedYears * 1.0e-3);
+    } else if (elapsedSeconds >= kSecondsPerJulianYear) {
+        std::snprintf(buffer, bufferCapacity, "%.2f y", elapsedYears);
+    } else if (elapsedSeconds >= kSecondsPerDay) {
+        std::snprintf(buffer, bufferCapacity, "%.2f d", elapsedSeconds / kSecondsPerDay);
+    } else {
+        std::snprintf(buffer, bufferCapacity, "%.1f s", elapsedSeconds);
     }
 }
 
@@ -89,7 +107,6 @@ void applyTelemetryReportToDocument(
 ) {
     char formattedText[192]{};
 
-    const double elapsedSeconds = report.planetDiagnostics.elapsedTimeSeconds;
     if (report.isLandingTransitionInProgress) {
         std::snprintf(
             formattedText,
@@ -101,26 +118,25 @@ void applyTelemetryReportToDocument(
         const char* clockStatus = report.isSimulationPaused
             ? "[PAUSED]"
             : (report.isOrbitalWarpActive ? "[WARP]" : "[LIVE]");
-        const double elapsedYears = elapsedSeconds / kSecondsPerJulianYear;
-        if (elapsedYears >= 1.0e9) {
-            std::snprintf(formattedText, sizeof(formattedText), "%s t = %.2f Gy", clockStatus, elapsedYears * 1.0e-9);
-        } else if (elapsedYears >= 1.0e6) {
-            std::snprintf(formattedText, sizeof(formattedText), "%s t = %.2f My", clockStatus, elapsedYears * 1.0e-6);
-        } else if (elapsedYears >= 1.0e3) {
-            std::snprintf(formattedText, sizeof(formattedText), "%s t = %.2f ky", clockStatus, elapsedYears * 1.0e-3);
-        } else if (elapsedSeconds >= kSecondsPerJulianYear) {
-            std::snprintf(formattedText, sizeof(formattedText), "%s t = %.2f y", clockStatus, elapsedYears);
-        } else if (elapsedSeconds >= kSecondsPerDay) {
-            std::snprintf(formattedText, sizeof(formattedText), "%s t = %.2f d", clockStatus, elapsedSeconds / kSecondsPerDay);
-        } else {
-            std::snprintf(formattedText, sizeof(formattedText), "%s t = %.1f s", clockStatus, elapsedSeconds);
-        }
+        char worldTime[48]{};
+        formatSimulationElapsedTime(
+            worldTime, sizeof(worldTime), simulation::time::toTotalSeconds(report.worldElapsedSimulationClock)
+        );
+        std::snprintf(formattedText, sizeof(formattedText), "%s t = %s", clockStatus, worldTime);
     }
     setDocumentElementText(document, "time-badge", formattedText);
 
     std::snprintf(formattedText, sizeof(formattedText), "%3.0f FPS · GPU %5.2f ms",
                   report.frameRateFramesPerSecond, report.gpuDispatchMilliseconds);
     setDocumentElementText(document, "performance-badge", formattedText);
+
+    char snapshotTime[48]{};
+    formatSimulationElapsedTime(snapshotTime, sizeof(snapshotTime), report.planetDiagnostics.elapsedTimeSeconds);
+    std::snprintf(
+        formattedText, sizeof(formattedText), "%s · step %llu",
+        snapshotTime, static_cast<unsigned long long>(report.planetDiagnostics.completedStepCount)
+    );
+    setDocumentElementText(document, "planetary-snapshot-time", formattedText);
 
     std::snprintf(formattedText, sizeof(formattedText), "%.4e kg", report.planetDiagnostics.totalFluidMassKilograms);
     setDocumentElementText(document, "global-mass", formattedText);

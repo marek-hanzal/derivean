@@ -58,6 +58,8 @@ Planetary readback captures the simulation clock, completed step count, and cont
 
 An asynchronous copy records those metadata when both buffers are copied. The record belongs to the command buffer and survives later simulation steps that make no copy. A successful submission assigns the generation and binds the last recorded copy to the fence. Cancellation discards the record and restores any deferred request held at the start of the frame.
 
+The frame diagnostic report carries the live world clock and step count alongside the last published planetary snapshot. The HUD time badge follows the world clock. Planetary measurements display the timestamp and step count of the GPU snapshot they came from.
+
 ## Radiative forcing switches
 
 `enableSolarInsolation` gates incident shortwave and `enableRadiativeCoolingToSpace` gates signed longwave exchange on the planet, local surface, and hosting interior column. The GPU applies shortwave-only heat as a linear enthalpy input with a phase-dependent albedo transition. At the configured enthalpy cap, shortwave-only absorption and thermal-rate telemetry reflect the heat accepted by the column. A/B summaries report both switches and their integrated energies.
