@@ -1,4 +1,5 @@
-// Cohesive DeRivean Walk/Jump/Gravity/Density-Coupled Archimedes Buoyancy-Swim, multi-scale swept fine (+/-2 m) & coarse (+/-16 m) solid + free-surface wave capsule collision, derived-envelope Fly, Z-zoom, and strict click-ray-dispatched Shift+Click teleport controller (1125 lines).
+// Player movement controller (1141 lines). Walking, swimming, flying and teleporting share the
+// surface probe, locomotion state and anchor-relative camera position.
 #include "player/fn/StepPlayerLocomotion.hpp"
 
 #include "camera/fn/CameraOperations.hpp"
@@ -1024,10 +1025,14 @@ bool executeCrosshairTeleportFromProbe(world::SimulationWorldState& worldState) 
         return false;
     }
 
-    const float targetEast = probe.hitEastMeters;
-    const float targetNorth = probe.hitNorthMeters;
-    const float horizontalDistance = std::hypot(targetEast, targetNorth);
-    if (horizontalDistance < 0.25f) {
+    const auto& playerPositionMeters = worldState.cameraState.surfacePositionMeters;
+    const float targetEastMeters = probe.hitEastMeters;
+    const float targetNorthMeters = probe.hitNorthMeters;
+    const float deltaEastMeters = targetEastMeters - playerPositionMeters.x;
+    const float deltaNorthMeters = targetNorthMeters + playerPositionMeters.z;
+    // Preserve the player's locomotion state when clicking almost straight down at their feet.
+    constexpr float minimumHorizontalTeleportDistanceMeters = 0.25f;
+    if (std::hypot(deltaEastMeters, deltaNorthMeters) < minimumHorizontalTeleportDistanceMeters) {
         return false;
     }
 
@@ -1036,18 +1041,16 @@ bool executeCrosshairTeleportFromProbe(world::SimulationWorldState& worldState) 
     worldState.playerLocomotion.isGrounded = true;
     worldState.playerLocomotion.isIntentionallySubmerged = false;
 
-    if (horizontalDistance <= 12000.0f) {
-        const float deltaEast = targetEast - worldState.cameraState.surfacePositionMeters.x;
-        const float deltaNorth = targetNorth - (-worldState.cameraState.surfacePositionMeters.z);
-        world::moveSurfaceCameraAndReanchor(worldState, deltaEast, deltaNorth, 0.0f);
+    if (std::hypot(targetEastMeters, targetNorthMeters) <= 12000.0f) {
+        world::moveSurfaceCameraAndReanchor(worldState, deltaEastMeters, deltaNorthMeters, 0.0f);
         worldState.cameraState.surfacePositionMeters.y =
             safeLandingFeetY + worldState.cameraState.eyeHeightAboveSurfaceMeters;
     } else {
         const auto targetAnchor = voxel::advanceSurfaceAnchorByLocalMeters(
             worldState.planetGrid,
             worldState.surfaceAnchor,
-            static_cast<double>(targetEast),
-            static_cast<double>(targetNorth)
+            static_cast<double>(targetEastMeters),
+            static_cast<double>(targetNorthMeters)
         );
         world::landAtPlanetDirection(worldState, targetAnchor.anchorDirection);
     }

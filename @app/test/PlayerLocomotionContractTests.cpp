@@ -1,5 +1,5 @@
 // Player interaction fixtures share the production probe and locomotion path for swept collision,
-// ray-bound teleport, buoyancy, and deferred probe readbacks (#110, #127, #172) (2489 lines).
+// ray-bound teleport, buoyancy, and deferred probe readbacks (#110, #127, #172, #204) (2531 lines).
 #include "GpuContractTestHelpers.hpp"
 #include "GpuContractTests.hpp"
 
@@ -414,9 +414,51 @@ bool verifyPlayerLocomotionAndCollision110(const render::device::GraphicsDevice&
                 }
             }
 
-            // Finding 2: Shift+Click ray binding after 90-deg turn North -> East.
+            // Shift+Click requires horizontal travel relative to the player (#204).
             setFlatSolidD0([](float /*eastM*/, float /*northM*/) { return 0.0f; });
             gpuWorld.cameraState.isWalkModeEnabled = true;
+            const auto verifyTeleportDistance = [&](float originEastMeters, float travelEastMeters, bool shouldTeleport) {
+                constexpr float probeToleranceMeters = 0.01f;
+                gpuWorld.cameraState.surfacePositionMeters = {originEastMeters, eyeH, 0.0f};
+                gpuWorld.cameraState.surfaceYawRadians = std::copysign(
+                    0.5f * std::numbers::pi_v<float>, travelEastMeters
+                );
+                gpuWorld.cameraState.surfacePitchRadians = -std::atan2(eyeH, std::abs(travelEastMeters));
+                runSyncProbe();
+                const auto& distanceProbe = gpuWorld.latestSurfaceProbeResult;
+                const float expectedHitEastMeters = originEastMeters + travelEastMeters;
+                const bool hitExpectedTarget =
+                    distanceProbe.hasCrosshairRaySample && distanceProbe.hasRayMetadata &&
+                    distanceProbe.hitFoundFlag >= 0.5f &&
+                    std::hypot(distanceProbe.hitEastMeters - expectedHitEastMeters, distanceProbe.hitNorthMeters) <
+                        probeToleranceMeters;
+                const bool teleported = player::teleportPlayerToCrosshairTarget(gpuWorld);
+                const auto& landingPosition = gpuWorld.cameraState.surfacePositionMeters;
+                const float expectedLandingEastMeters = shouldTeleport ? expectedHitEastMeters : originEastMeters;
+                const bool correctLanding =
+                    std::hypot(landingPosition.x - expectedLandingEastMeters, landingPosition.z) < probeToleranceMeters &&
+                    (shouldTeleport || landingPosition.y == eyeH);
+                if (!hitExpectedTarget || teleported != shouldTeleport || !correctLanding ||
+                    gpuWorld.pendingCrosshairTeleport) {
+                    std::fprintf(stderr,
+                        "[test-gpu] FAILED (#204 teleport distance): originE=%.3f hitE=%.3f hitN=%.3f "
+                        "expectedHitE=%.3f teleported=%d expected=%d landedE=%.3f landedN=%.3f\n",
+                        originEastMeters, distanceProbe.hitEastMeters, distanceProbe.hitNorthMeters,
+                        expectedHitEastMeters, teleported, shouldTeleport, landingPosition.x, -landingPosition.z);
+                    return false;
+                }
+                return true;
+            };
+            const bool eastHitAccepted = verifyTeleportDistance(-0.98f, 1.0f, true);
+            const bool westHitAccepted = verifyTeleportDistance(0.98f, -1.0f, true);
+            const bool nearlyVerticalHitRejected = verifyTeleportDistance(0.75f, 0.02f, false);
+            if (!eastHitAccepted || !westHitAccepted || !nearlyVerticalHitRejected) {
+                eng.shutdown();
+                return false;
+            }
+            std::printf("[test-gpu] #204 teleport distance: east and west 1 m accepted, near-vertical 2 cm rejected\n");
+
+            // Finding 2: Shift+Click ray binding after 90-deg turn North -> East.
             gpuWorld.cameraState.surfacePositionMeters = glm::vec3{0.0f, eyeH, 0.0f};
             gpuWorld.cameraState.surfaceYawRadians = 0.0f; // North
             gpuWorld.cameraState.surfacePitchRadians = -0.52f;
