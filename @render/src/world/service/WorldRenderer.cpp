@@ -1,4 +1,4 @@
-// Cohesive GPU-driven SCVT globe (N=2 3D sphere + 3-strip 2:1 flat map), 4-cascade curved-horizon CSM shadow pass, adaptive N=48 near-collar + 3-tier watertight 1:1 Delaunay surface-to-space horizon sphere, live seam patch, indirect frustum-culled surface renderer, and physical Sun/sky/starfield pass (1013 lines).
+// Cohesive GPU-driven SCVT globe (N=2 3D sphere + 3-strip 2:1 flat map), 4-cascade curved-horizon CSM shadow pass, adaptive N=48 near-collar + 3-tier watertight 1:1 Delaunay surface-to-space horizon sphere, live seam patch, indirect frustum-culled surface renderer, and physical Sun/sky/starfield pass (1035 lines).
 #include "world/service/WorldRenderer.hpp"
 
 #include "globe/fn/RaycastPlanetGlobe.hpp"
@@ -79,7 +79,8 @@ SDL_GPUGraphicsPipeline* createVertexPullingPipeline(
     SDL_GPUDevice* gpuDevice,
     SDL_GPUShader* vertexShader,
     SDL_GPUShader* fragmentShader,
-    SDL_GPUTextureFormat swapchainFormat
+    SDL_GPUTextureFormat swapchainFormat,
+    SDL_GPUCullMode cullMode = SDL_GPU_CULLMODE_BACK
 ) {
     SDL_GPUColorTargetDescription colorTargetDescription{};
     colorTargetDescription.format = swapchainFormat;
@@ -91,7 +92,7 @@ SDL_GPUGraphicsPipeline* createVertexPullingPipeline(
     pipelineInfo.vertex_input_state.num_vertex_attributes = 0U;
     pipelineInfo.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
     pipelineInfo.rasterizer_state.fill_mode = SDL_GPU_FILLMODE_FILL;
-    pipelineInfo.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_BACK;
+    pipelineInfo.rasterizer_state.cull_mode = cullMode;
     pipelineInfo.rasterizer_state.front_face = SDL_GPU_FRONTFACE_COUNTER_CLOCKWISE;
     pipelineInfo.depth_stencil_state.compare_op = SDL_GPU_COMPAREOP_GREATER_OR_EQUAL; // Reversed-Z
     pipelineInfo.depth_stencil_state.enable_depth_test = true;
@@ -135,7 +136,7 @@ bool WorldRenderer::initialize(const device::GraphicsDevice& graphicsDevice) {
                 .uniformBufferCount = 2U,
             });
             SDL_GPUGraphicsPipeline* pipeline = (vertexShader != nullptr && fragmentShader != nullptr)
-                ? createVertexPullingPipeline(device, vertexShader, fragmentShader, colorFormat)
+                ? createVertexPullingPipeline(device, vertexShader, fragmentShader, colorFormat, SDL_GPU_CULLMODE_BACK)
                 : nullptr;
             if (vertexShader != nullptr) SDL_ReleaseGPUShader(device, vertexShader);
             if (fragmentShader != nullptr) SDL_ReleaseGPUShader(device, fragmentShader);
@@ -160,8 +161,10 @@ bool WorldRenderer::initialize(const device::GraphicsDevice& graphicsDevice) {
                 .storageBufferCount = 1U,
                 .uniformBufferCount = 2U,
             });
+            // Disable backface culling on local surface domains so intentional diving beneath liquid
+            // waves renders physical Snell-window / submerged-fluid undersides instead of sky/starfield void (#127).
             SDL_GPUGraphicsPipeline* pipeline = (vertexShader != nullptr && fragmentShader != nullptr)
-                ? createVertexPullingPipeline(device, vertexShader, fragmentShader, colorFormat)
+                ? createVertexPullingPipeline(device, vertexShader, fragmentShader, colorFormat, SDL_GPU_CULLMODE_NONE)
                 : nullptr;
             if (vertexShader != nullptr) SDL_ReleaseGPUShader(device, vertexShader);
             if (fragmentShader != nullptr) SDL_ReleaseGPUShader(device, fragmentShader);
@@ -786,6 +789,25 @@ void WorldRenderer::drawWorld(
     const float spaceBlendSmooth = spaceBlendT * spaceBlendT * (3.0f - 2.0f * spaceBlendT);
     const float atmosphericWeight = isOrbitalGlobe ? 0.0f : (1.0f - spaceBlendSmooth);
 
+    float cameraSubmergenceDepthMeters = 0.0f;
+    float submergedFluidMaterialIndex = worldState.latestSurfaceProbeResult.footGpuMaterialIndex;
+    float submergedFluidTemperatureKelvin =
+        (std::isfinite(worldState.latestSurfaceProbeResult.footTemperatureKelvin) &&
+         worldState.latestSurfaceProbeResult.footTemperatureKelvin > 1.0f)
+            ? worldState.latestSurfaceProbeResult.footTemperatureKelvin
+            : worldState.latestSurfaceProbeResult.temperatureKelvin;
+    if (!isOrbitalGlobe) {
+        const auto& probe = worldState.latestSurfaceProbeResult;
+        const float localSurfaceElevationMeters =
+            (probe.patchValidFlag >= 0.5f && std::isfinite(probe.footCenterSurfaceHeightMeters))
+                ? probe.footCenterSurfaceHeightMeters
+                : probe.playerFootSurfaceHeightMeters;
+        if (std::isfinite(localSurfaceElevationMeters) &&
+            cameraPositionMeters.y < localSurfaceElevationMeters) {
+            cameraSubmergenceDepthMeters = localSurfaceElevationMeters - cameraPositionMeters.y;
+        }
+    }
+
     WorldFragmentUniforms fragmentUniforms{};
     fragmentUniforms.viewFlags = glm::vec4{isOrbitalGlobe ? 1.0f : 0.0f, 0.0f, 0.0f, atmosphericWeight};
     fragmentUniforms.shadingDirection = glm::vec4{
@@ -795,9 +817,9 @@ void WorldRenderer::drawWorld(
     fragmentUniforms.grainOriginMeters = grainOrigin;
     fragmentUniforms.cameraPositionMeters = glm::vec4{cameraPositionMeters, skyLight.exposure};
     fragmentUniforms.sunDirectRadiance = glm::vec4{skyLight.sunDirect, surfaceAtmosphericOpticalDepthScale};
-    fragmentUniforms.skyAmbientRadiance = glm::vec4{skyLight.skyAmbient, 0.0f};
-    fragmentUniforms.skySideRadiance = glm::vec4{skyLight.skySide, 0.0f};
-    fragmentUniforms.skyAntiRadiance = glm::vec4{skyLight.skyAnti, 0.0f};
+    fragmentUniforms.skyAmbientRadiance = glm::vec4{skyLight.skyAmbient, cameraSubmergenceDepthMeters};
+    fragmentUniforms.skySideRadiance = glm::vec4{skyLight.skySide, submergedFluidMaterialIndex};
+    fragmentUniforms.skyAntiRadiance = glm::vec4{skyLight.skyAnti, submergedFluidTemperatureKelvin};
     fragmentUniforms.groundBounceRadiance = glm::vec4{skyLight.groundBounce, 0.0f};
     fragmentUniforms.orbitalAnchorAndUnlit = glm::vec4{
         static_cast<float>(worldState.surfaceAnchor.anchorDirection.coordinateX),

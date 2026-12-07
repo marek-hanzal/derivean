@@ -1,6 +1,7 @@
 // Cohesive GPU crosshair raymarch (with exact D1..D3 smooth bilinear heightfield & live Delaunay D3
-// outer-collar morph matching SurfaceEmitVisibleQuads #108), fluid buoyancy state, and exact D0-complete
-// 32x32 fine (+/-2 m) + 32x32 coarse max-pooled (+/-16 m) solid-height collision patch probe (#110) (505 lines).
+// outer-collar morph matching SurfaceEmitVisibleQuads #108), density-coupled fluid buoyancy state, and
+// exact D0-complete 32x32 fine (+/-2 m) + 32x32 coarse max-pooled (+/-16 m) solid + free-surface wave
+// collision patch probe (#110, #127) (662 lines).
 #include "simulation/PhaseEquilibriumCommon.slang"
 
 struct SurfaceCellState {
@@ -31,11 +32,14 @@ struct SurfaceProbeResult {
     float4 depthTemperatureVelocity;
     float4 ratesFootAndDomain;
     float4 summaryRanges;
-    float4 footNeighborHeights;      // x = +E, y = -E, z = +N, w = -N at capsule radius 0.32 m (#110)
-    float4 footPhysicsState;         // x = solidFraction, y = flowVelE, z = flowVelN, w = gpuMaterialIndex
-    float4 footFluidAndPatchOrigin;  // x = mobileFluidDepthMeters, y = patchCenterEast, z = patchCenterNorth, w = patchValidFlag
-    float4 localSolidHeightPatch[256];  // 32x32 fine D0 solid-obstacle curved heights (+/-2.0 m at 0.125 m spacing)
-    float4 coarseSolidHeightPatch[256]; // 32x32 coarse max-pooled solid-obstacle heights (+/-16.0 m at 1.0 m spacing)
+    float4 footNeighborHeights;           // x = +E, y = -E, z = +N, w = -N at capsule radius 0.32 m (#110)
+    float4 footPhysicsState;              // x = solidFraction, y = flowVelE, z = flowVelN, w = gpuMaterialIndex
+    float4 footFluidAndPatchOrigin;       // x = mobileFluidDepthMeters, y = patchCenterEast, z = patchCenterNorth, w = patchValidFlag
+    float4 footSurfaceDynamics;           // x = footSurfaceRateMetersPerSecond, y = footTemperatureKelvin, z = footCenterSurfaceHeightMeters, w = 0
+    float4 localSolidHeightPatch[256];    // 32x32 fine D0 solid-obstacle curved heights (+/-2.0 m at 0.125 m spacing)
+    float4 coarseSolidHeightPatch[256];   // 32x32 coarse max-pooled solid-obstacle heights (+/-16.0 m at 1.0 m spacing)
+    float4 localSurfaceHeightPatch[256];  // 32x32 fine D0 free-surface curved heights (+/-2.0 m at 0.125 m spacing, #127)
+    float4 coarseSurfaceHeightPatch[256]; // 32x32 coarse max-pooled free-surface heights (+/-16.0 m at 1.0 m spacing, #127)
 };
 
 struct ProbeUniforms {
@@ -240,82 +244,146 @@ float evaluateCurvedSurfaceHeight(float eastMeters, float northMeters, out Surfa
     return evaluateCurvedSurfaceHeightWithOffset(eastMeters, northMeters, sampledState, sampledDomain, rawElev);
 }
 
-float evaluateDirectCellSolidObstacleHeight(uint domainIndex, uint eastCell, uint northCell) {
-    const float spacing = uniforms.domainSpacingsMeters[domainIndex];
-    const float halfSpan = 256.0 * spacing;
-    const float centerEast = (float(eastCell) + 0.5) * spacing - halfSpan - uniforms.domainRemainderEastMeters[domainIndex];
-    const float centerNorth = (float(northCell) + 0.5) * spacing - halfSpan - uniforms.domainRemainderNorthMeters[domainIndex];
-    SurfaceCellState st;
-    const float rawElev = evaluateCellRawElevationOffset(domainIndex, int(eastCell), int(northCell), st);
-    const float surfaceH = rawElev - computeCurvatureDropMeters(centerEast, centerNorth, uniforms.rayOriginMeters.w);
-    const float mobileFrac = computeMobileLiquidFraction(st.enthalpyAndRates.w);
-    return surfaceH - max(st.depthMomentumTemperature.x, 0.0) * mobileFrac;
-}
+void evaluateCurvedObstacleAndSurfaceHeights(
+    float eastMeters,
+    float northMeters,
+    out float outSolidHeightMeters,
+    out float outSurfaceHeightMeters
+) {
+    // Fast path for D0 (+/-32 m), which covers >99.9% of fine (+/-2 m) collision patch queries without
+    // domain selection loops or D1..D3 bilinear/seam checks (#127 Pass 2).
+    const float domain0Spacing = uniforms.domainSpacingsMeters[0];
+    const float domain0HalfSpan = 256.0 * domain0Spacing;
+    const float shiftedEast = eastMeters + uniforms.domainRemainderEastMeters[0];
+    const float shiftedNorth = northMeters + uniforms.domainRemainderNorthMeters[0];
+    if (abs(shiftedEast) < domain0HalfSpan && abs(shiftedNorth) < domain0HalfSpan) {
+        const uint eastCell = uint(clamp(int(floor((shiftedEast + domain0HalfSpan) / domain0Spacing)), 0, 511));
+        const uint northCell = uint(clamp(int(floor((shiftedNorth + domain0HalfSpan) / domain0Spacing)), 0, 511));
+        const SurfaceCellState cellState = surfaceStates[northCell * kDomainDimension + eastCell];
+        const float planetReferenceDepth = uniforms.playerPositionAndPadding.z;
+        const float planetaryFluidOffsetMeters =
+            (cellState.precisionAndThermodynamics.w > 0.0 && planetReferenceDepth > 0.0)
+                ? (cellState.precisionAndThermodynamics.w - planetReferenceDepth)
+                : 0.0;
+        const float rawElevationOffset =
+            cellState.substrateAndMaterial.x + planetaryFluidOffsetMeters +
+            (max(cellState.depthMomentumTemperature.x, 1.0e-3) - uniforms.domainReferenceDepthsMeters[0]);
+        outSurfaceHeightMeters =
+            rawElevationOffset - computeCurvatureDropMeters(eastMeters, northMeters, uniforms.rayOriginMeters.w);
+        const float mobileLiquidFraction = computeMobileLiquidFraction(cellState.enthalpyAndRates.w);
+        outSolidHeightMeters = outSurfaceHeightMeters - max(cellState.depthMomentumTemperature.x, 0.0) * mobileLiquidFraction;
+        return;
+    }
 
-float evaluateCurvedSolidObstacleHeight(float eastMeters, float northMeters) {
-    SurfaceCellState st;
-    uint dom = 0u;
-    const float surfaceH = evaluateCurvedSurfaceHeight(eastMeters, northMeters, st, dom);
-    const float mobileFrac = computeMobileLiquidFraction(st.enthalpyAndRates.w);
-    return surfaceH - max(st.depthMomentumTemperature.x, 0.0) * mobileFrac;
+    SurfaceCellState cellState;
+    uint sampledDomain = 0u;
+    outSurfaceHeightMeters = evaluateCurvedSurfaceHeight(eastMeters, northMeters, cellState, sampledDomain);
+    const float mobileLiquidFraction = computeMobileLiquidFraction(cellState.enthalpyAndRates.w);
+    outSolidHeightMeters = outSurfaceHeightMeters - max(cellState.depthMomentumTemperature.x, 0.0) * mobileLiquidFraction;
 }
 
 // Exact conservative max-pool over EVERY D0 (0.125 m) and D1 (1.0 m) cell intersecting the 1.0 m x 1.0 m
-// coarse collision cell so even a single-voxel-wide (0.125 m) solid cliff is guaranteed captured (#110 P1).
-float evaluateCoarseMaxSolidObstacleHeight(float cellMinEastMeters, float cellMinNorthMeters) {
-    float maxH = -1.0e9;
-    const float cellMaxEastMeters = cellMinEastMeters + kCoarsePatchSpacingMeters;
-    const float cellMaxNorthMeters = cellMinNorthMeters + kCoarsePatchSpacingMeters;
+// coarse collision cell so both single-voxel solid cliffs (#110) and dynamic liquid wave crests (#127)
+// are captured in a single hoisted cell-state fetch pass (curvature drop varies by < 1.3 um across a 1 m
+// cell inside +/-16 m and is hoisted outside the inner loop, #127 Pass 2).
+void evaluateCoarseMaxObstacleAndSurfaceHeights(
+    float cellMinimumEastMeters,
+    float cellMinimumNorthMeters,
+    out float outMaximumSolidHeightMeters,
+    out float outMaximumSurfaceHeightMeters
+) {
+    float maximumRawSolidOffsetMeters = -1.0e9;
+    float maximumRawSurfaceOffsetMeters = -1.0e9;
+    const float cellMaximumEastMeters = cellMinimumEastMeters + kCoarsePatchSpacingMeters;
+    const float cellMaximumNorthMeters = cellMinimumNorthMeters + kCoarsePatchSpacingMeters;
+    const float cellCenterEastMeters = cellMinimumEastMeters + 0.5 * kCoarsePatchSpacingMeters;
+    const float cellCenterNorthMeters = cellMinimumNorthMeters + 0.5 * kCoarsePatchSpacingMeters;
+    const float coarseCellCurvatureDropMeters =
+        computeCurvatureDropMeters(cellCenterEastMeters, cellCenterNorthMeters, uniforms.rayOriginMeters.w);
+    const float planetReferenceDepth = uniforms.playerPositionAndPadding.z;
+    const bool hasPlanetReferenceDepth = (planetReferenceDepth > 0.0);
 
-    const float d0Spacing = uniforms.domainSpacingsMeters[0];
-    const float d0HalfSpan = 256.0 * d0Spacing;
-    const float d0MinShiftedE = cellMinEastMeters + uniforms.domainRemainderEastMeters[0];
-    const float d0MaxShiftedE = cellMaxEastMeters + uniforms.domainRemainderEastMeters[0];
-    const float d0MinShiftedN = cellMinNorthMeters + uniforms.domainRemainderNorthMeters[0];
-    const float d0MaxShiftedN = cellMaxNorthMeters + uniforms.domainRemainderNorthMeters[0];
+    const float domain0Spacing = uniforms.domainSpacingsMeters[0];
+    const float domain0HalfSpan = 256.0 * domain0Spacing;
+    const float domain0MinimumShiftedEast = cellMinimumEastMeters + uniforms.domainRemainderEastMeters[0];
+    const float domain0MaximumShiftedEast = cellMaximumEastMeters + uniforms.domainRemainderEastMeters[0];
+    const float domain0MinimumShiftedNorth = cellMinimumNorthMeters + uniforms.domainRemainderNorthMeters[0];
+    const float domain0MaximumShiftedNorth = cellMaximumNorthMeters + uniforms.domainRemainderNorthMeters[0];
 
-    const bool overlapsD0 =
-        (d0MaxShiftedE > -d0HalfSpan) && (d0MinShiftedE < d0HalfSpan) &&
-        (d0MaxShiftedN > -d0HalfSpan) && (d0MinShiftedN < d0HalfSpan);
-    const bool fullyInsideD0 =
-        (d0MinShiftedE >= -d0HalfSpan) && (d0MaxShiftedE <= d0HalfSpan) &&
-        (d0MinShiftedN >= -d0HalfSpan) && (d0MaxShiftedN <= d0HalfSpan);
+    const bool overlapsDomain0 =
+        (domain0MaximumShiftedEast > -domain0HalfSpan) && (domain0MinimumShiftedEast < domain0HalfSpan) &&
+        (domain0MaximumShiftedNorth > -domain0HalfSpan) && (domain0MinimumShiftedNorth < domain0HalfSpan);
+    const bool fullyInsideDomain0 =
+        (domain0MinimumShiftedEast >= -domain0HalfSpan) && (domain0MaximumShiftedEast <= domain0HalfSpan) &&
+        (domain0MinimumShiftedNorth >= -domain0HalfSpan) && (domain0MaximumShiftedNorth <= domain0HalfSpan);
 
-    if (overlapsD0) {
-        const int e0 = clamp(int(floor((d0MinShiftedE + d0HalfSpan) / d0Spacing)), 0, 511);
-        const int e1 = clamp(int(floor((d0MaxShiftedE + d0HalfSpan - 1.0e-5) / d0Spacing)), 0, 511);
-        const int n0 = clamp(int(floor((d0MinShiftedN + d0HalfSpan) / d0Spacing)), 0, 511);
-        const int n1 = clamp(int(floor((d0MaxShiftedN + d0HalfSpan - 1.0e-5) / d0Spacing)), 0, 511);
-        for (int cn = n0; cn <= n1; ++cn) {
-            for (int ce = e0; ce <= e1; ++ce) {
-                maxH = max(maxH, evaluateDirectCellSolidObstacleHeight(0u, uint(ce), uint(cn)));
+    if (overlapsDomain0) {
+        const float domain0ReferenceDepth = uniforms.domainReferenceDepthsMeters[0];
+        const int eastBegin = clamp(int(floor((domain0MinimumShiftedEast + domain0HalfSpan) / domain0Spacing)), 0, 511);
+        const int eastEnd = clamp(int(floor((domain0MaximumShiftedEast + domain0HalfSpan - 1.0e-5) / domain0Spacing)), 0, 511);
+        const int northBegin = clamp(int(floor((domain0MinimumShiftedNorth + domain0HalfSpan) / domain0Spacing)), 0, 511);
+        const int northEnd = clamp(int(floor((domain0MaximumShiftedNorth + domain0HalfSpan - 1.0e-5) / domain0Spacing)), 0, 511);
+        for (int northCell = northBegin; northCell <= northEnd; ++northCell) {
+            const uint rowBase = uint(northCell) * kDomainDimension;
+            for (int eastCell = eastBegin; eastCell <= eastEnd; ++eastCell) {
+                const SurfaceCellState cellState = surfaceStates[rowBase + uint(eastCell)];
+                const float planetaryFluidOffsetMeters =
+                    (hasPlanetReferenceDepth && cellState.precisionAndThermodynamics.w > 0.0)
+                        ? (cellState.precisionAndThermodynamics.w - planetReferenceDepth)
+                        : 0.0;
+                const float cellDepthMeters = max(cellState.depthMomentumTemperature.x, 1.0e-3);
+                const float rawSurfaceOffsetMeters =
+                    cellState.substrateAndMaterial.x + planetaryFluidOffsetMeters +
+                    (cellDepthMeters - domain0ReferenceDepth);
+                const float mobileLiquidFraction = computeMobileLiquidFraction(cellState.enthalpyAndRates.w);
+                const float rawSolidOffsetMeters =
+                    rawSurfaceOffsetMeters - max(cellState.depthMomentumTemperature.x, 0.0) * mobileLiquidFraction;
+                maximumRawSurfaceOffsetMeters = max(maximumRawSurfaceOffsetMeters, rawSurfaceOffsetMeters);
+                maximumRawSolidOffsetMeters = max(maximumRawSolidOffsetMeters, rawSolidOffsetMeters);
             }
         }
     }
 
-    if (!fullyInsideD0) {
-        const float d1Spacing = uniforms.domainSpacingsMeters[1];
-        const float d1HalfSpan = 256.0 * d1Spacing;
-        const float d1MinShiftedE = cellMinEastMeters + uniforms.domainRemainderEastMeters[1];
-        const float d1MaxShiftedE = cellMaxEastMeters + uniforms.domainRemainderEastMeters[1];
-        const float d1MinShiftedN = cellMinNorthMeters + uniforms.domainRemainderNorthMeters[1];
-        const float d1MaxShiftedN = cellMaxNorthMeters + uniforms.domainRemainderNorthMeters[1];
-        const int e0 = clamp(int(floor((d1MinShiftedE + d1HalfSpan) / d1Spacing)), 0, 511);
-        const int e1 = clamp(int(floor((d1MaxShiftedE + d1HalfSpan - 1.0e-5) / d1Spacing)), 0, 511);
-        const int n0 = clamp(int(floor((d1MinShiftedN + d1HalfSpan) / d1Spacing)), 0, 511);
-        const int n1 = clamp(int(floor((d1MaxShiftedN + d1HalfSpan - 1.0e-5) / d1Spacing)), 0, 511);
-        for (int cn = n0; cn <= n1; ++cn) {
-            for (int ce = e0; ce <= e1; ++ce) {
-                maxH = max(maxH, evaluateDirectCellSolidObstacleHeight(1u, uint(ce), uint(cn)));
+    if (!fullyInsideDomain0) {
+        const float domain1Spacing = uniforms.domainSpacingsMeters[1];
+        const float domain1HalfSpan = 256.0 * domain1Spacing;
+        const float domain1ReferenceDepth = uniforms.domainReferenceDepthsMeters[1];
+        const float domain1MinimumShiftedEast = cellMinimumEastMeters + uniforms.domainRemainderEastMeters[1];
+        const float domain1MaximumShiftedEast = cellMaximumEastMeters + uniforms.domainRemainderEastMeters[1];
+        const float domain1MinimumShiftedNorth = cellMinimumNorthMeters + uniforms.domainRemainderNorthMeters[1];
+        const float domain1MaximumShiftedNorth = cellMaximumNorthMeters + uniforms.domainRemainderNorthMeters[1];
+        const int eastBegin = clamp(int(floor((domain1MinimumShiftedEast + domain1HalfSpan) / domain1Spacing)), 0, 511);
+        const int eastEnd = clamp(int(floor((domain1MaximumShiftedEast + domain1HalfSpan - 1.0e-5) / domain1Spacing)), 0, 511);
+        const int northBegin = clamp(int(floor((domain1MinimumShiftedNorth + domain1HalfSpan) / domain1Spacing)), 0, 511);
+        const int northEnd = clamp(int(floor((domain1MaximumShiftedNorth + domain1HalfSpan - 1.0e-5) / domain1Spacing)), 0, 511);
+        for (int northCell = northBegin; northCell <= northEnd; ++northCell) {
+            const uint rowBase = kCellsPerDomain + uint(northCell) * kDomainDimension;
+            for (int eastCell = eastBegin; eastCell <= eastEnd; ++eastCell) {
+                const SurfaceCellState cellState = surfaceStates[rowBase + uint(eastCell)];
+                const float planetaryFluidOffsetMeters =
+                    (hasPlanetReferenceDepth && cellState.precisionAndThermodynamics.w > 0.0)
+                        ? (cellState.precisionAndThermodynamics.w - planetReferenceDepth)
+                        : 0.0;
+                const float cellDepthMeters = max(cellState.depthMomentumTemperature.x, 1.0e-3);
+                const float rawSurfaceOffsetMeters =
+                    cellState.substrateAndMaterial.x + planetaryFluidOffsetMeters +
+                    (cellDepthMeters - domain1ReferenceDepth);
+                const float mobileLiquidFraction = computeMobileLiquidFraction(cellState.enthalpyAndRates.w);
+                const float rawSolidOffsetMeters =
+                    rawSurfaceOffsetMeters - max(cellState.depthMomentumTemperature.x, 0.0) * mobileLiquidFraction;
+                maximumRawSurfaceOffsetMeters = max(maximumRawSurfaceOffsetMeters, rawSurfaceOffsetMeters);
+                maximumRawSolidOffsetMeters = max(maximumRawSolidOffsetMeters, rawSolidOffsetMeters);
             }
         }
     }
-    return maxH;
+    outMaximumSolidHeightMeters = maximumRawSolidOffsetMeters - coarseCellCurvatureDropMeters;
+    outMaximumSurfaceHeightMeters = maximumRawSurfaceOffsetMeters - coarseCellCurvatureDropMeters;
 }
 
 // Dispatched as (1, 4, 1) with [numthreads(8, 8, 1)] = 8x32 = 256 threads:
-// - All 256 threads populate both fine (+/-2.0 m, 0.125 m) and coarse (+/-16.0 m, 1.0 m exact max-pooled) solid patches.
-// - Thread (0, 0) also executes the crosshair raymarch and 8-point foot physics header.
+// - All 256 threads populate fine (+/-2.0 m, 0.125 m) and coarse (+/-16.0 m, 1.0 m exact max-pooled)
+//   solid-obstacle and free-surface wave height patches in a single shared cell-read pass (#110, #127).
+// - Thread (0, 0) also executes the crosshair raymarch and capsule foot physics header.
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
@@ -330,18 +398,28 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
 
     const float cellNorth = pn + (float(ty) - 15.5) * kPatchSpacingMeters;
     const uint baseEast = tx * 4u;
-    const float h0 = evaluateCurvedSolidObstacleHeight(px + (float(baseEast + 0u) - 15.5) * kPatchSpacingMeters, cellNorth);
-    const float h1 = evaluateCurvedSolidObstacleHeight(px + (float(baseEast + 1u) - 15.5) * kPatchSpacingMeters, cellNorth);
-    const float h2 = evaluateCurvedSolidObstacleHeight(px + (float(baseEast + 2u) - 15.5) * kPatchSpacingMeters, cellNorth);
-    const float h3 = evaluateCurvedSolidObstacleHeight(px + (float(baseEast + 3u) - 15.5) * kPatchSpacingMeters, cellNorth);
-    probeOutput[0].localSolidHeightPatch[ty * 8u + tx] = float4(h0, h1, h2, h3);
+    float fineSolid0 = 0.0, fineSurface0 = 0.0;
+    float fineSolid1 = 0.0, fineSurface1 = 0.0;
+    float fineSolid2 = 0.0, fineSurface2 = 0.0;
+    float fineSolid3 = 0.0, fineSurface3 = 0.0;
+    evaluateCurvedObstacleAndSurfaceHeights(px + (float(baseEast + 0u) - 15.5) * kPatchSpacingMeters, cellNorth, fineSolid0, fineSurface0);
+    evaluateCurvedObstacleAndSurfaceHeights(px + (float(baseEast + 1u) - 15.5) * kPatchSpacingMeters, cellNorth, fineSolid1, fineSurface1);
+    evaluateCurvedObstacleAndSurfaceHeights(px + (float(baseEast + 2u) - 15.5) * kPatchSpacingMeters, cellNorth, fineSolid2, fineSurface2);
+    evaluateCurvedObstacleAndSurfaceHeights(px + (float(baseEast + 3u) - 15.5) * kPatchSpacingMeters, cellNorth, fineSolid3, fineSurface3);
+    probeOutput[0].localSolidHeightPatch[ty * 8u + tx] = float4(fineSolid0, fineSolid1, fineSolid2, fineSolid3);
+    probeOutput[0].localSurfaceHeightPatch[ty * 8u + tx] = float4(fineSurface0, fineSurface1, fineSurface2, fineSurface3);
 
-    const float coarseMinNorth = pn + (float(ty) - 16.0) * kCoarsePatchSpacingMeters;
-    const float c0 = evaluateCoarseMaxSolidObstacleHeight(px + (float(baseEast + 0u) - 16.0) * kCoarsePatchSpacingMeters, coarseMinNorth);
-    const float c1 = evaluateCoarseMaxSolidObstacleHeight(px + (float(baseEast + 1u) - 16.0) * kCoarsePatchSpacingMeters, coarseMinNorth);
-    const float c2 = evaluateCoarseMaxSolidObstacleHeight(px + (float(baseEast + 2u) - 16.0) * kCoarsePatchSpacingMeters, coarseMinNorth);
-    const float c3 = evaluateCoarseMaxSolidObstacleHeight(px + (float(baseEast + 3u) - 16.0) * kCoarsePatchSpacingMeters, coarseMinNorth);
-    probeOutput[0].coarseSolidHeightPatch[ty * 8u + tx] = float4(c0, c1, c2, c3);
+    const float coarseMinimumNorth = pn + (float(ty) - 16.0) * kCoarsePatchSpacingMeters;
+    float coarseSolid0 = 0.0, coarseSurface0 = 0.0;
+    float coarseSolid1 = 0.0, coarseSurface1 = 0.0;
+    float coarseSolid2 = 0.0, coarseSurface2 = 0.0;
+    float coarseSolid3 = 0.0, coarseSurface3 = 0.0;
+    evaluateCoarseMaxObstacleAndSurfaceHeights(px + (float(baseEast + 0u) - 16.0) * kCoarsePatchSpacingMeters, coarseMinimumNorth, coarseSolid0, coarseSurface0);
+    evaluateCoarseMaxObstacleAndSurfaceHeights(px + (float(baseEast + 1u) - 16.0) * kCoarsePatchSpacingMeters, coarseMinimumNorth, coarseSolid1, coarseSurface1);
+    evaluateCoarseMaxObstacleAndSurfaceHeights(px + (float(baseEast + 2u) - 16.0) * kCoarsePatchSpacingMeters, coarseMinimumNorth, coarseSolid2, coarseSurface2);
+    evaluateCoarseMaxObstacleAndSurfaceHeights(px + (float(baseEast + 3u) - 16.0) * kCoarsePatchSpacingMeters, coarseMinimumNorth, coarseSolid3, coarseSurface3);
+    probeOutput[0].coarseSolidHeightPatch[ty * 8u + tx] = float4(coarseSolid0, coarseSolid1, coarseSolid2, coarseSolid3);
+    probeOutput[0].coarseSurfaceHeightPatch[ty * 8u + tx] = float4(coarseSurface0, coarseSurface1, coarseSurface2, coarseSurface3);
 
     if (tx != 0u || ty != 0u) {
         return;
@@ -355,27 +433,98 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
     SurfaceCellState footState;
     uint footDomain = 0u;
     const float footCenterHeightMeters = evaluateCurvedSurfaceHeight(px, pn, footState, footDomain);
+    float maximumFootSurfaceRateMetersPerSecond = footState.enthalpyAndRates.y;
 
     const float kFootCoreRadiusMeters = 0.12;
     const float kCapsuleRadiusMeters = 0.32;
-    const float kCapsuleDiagMeters = 0.226274;
-    SurfaceCellState tmpState;
-    uint tmpDomain = 0u;
-    float footSurfaceHeightMeters = footCenterHeightMeters;
-    footSurfaceHeightMeters = max(footSurfaceHeightMeters, evaluateCurvedSurfaceHeight(px + kFootCoreRadiusMeters, pn, tmpState, tmpDomain));
-    footSurfaceHeightMeters = max(footSurfaceHeightMeters, evaluateCurvedSurfaceHeight(px - kFootCoreRadiusMeters, pn, tmpState, tmpDomain));
-    footSurfaceHeightMeters = max(footSurfaceHeightMeters, evaluateCurvedSurfaceHeight(px, pn + kFootCoreRadiusMeters, tmpState, tmpDomain));
-    footSurfaceHeightMeters = max(footSurfaceHeightMeters, evaluateCurvedSurfaceHeight(px, pn - kFootCoreRadiusMeters, tmpState, tmpDomain));
-    ratesFootAndDomain.z = footSurfaceHeightMeters;
+    const float kCapsuleDiagonalMeters = 0.226274;
+    const float kSolidPerimeterStepUpLimitMeters = 0.28;
+    SurfaceCellState sampleState;
+    uint sampleDomain = 0u;
+    float footCoreHeightMeters = footCenterHeightMeters;
 
-    const float hNE = evaluateCurvedSurfaceHeight(px + kCapsuleDiagMeters, pn + kCapsuleDiagMeters, tmpState, tmpDomain);
-    const float hSE = evaluateCurvedSurfaceHeight(px + kCapsuleDiagMeters, pn - kCapsuleDiagMeters, tmpState, tmpDomain);
-    const float hNW = evaluateCurvedSurfaceHeight(px - kCapsuleDiagMeters, pn + kCapsuleDiagMeters, tmpState, tmpDomain);
-    const float hSW = evaluateCurvedSurfaceHeight(px - kCapsuleDiagMeters, pn - kCapsuleDiagMeters, tmpState, tmpDomain);
-    const float footEastH = max(evaluateCurvedSurfaceHeight(px + kCapsuleRadiusMeters, pn, tmpState, tmpDomain), max(hNE, hSE));
-    const float footWestH = max(evaluateCurvedSurfaceHeight(px - kCapsuleRadiusMeters, pn, tmpState, tmpDomain), max(hNW, hSW));
-    const float footNorthH = max(evaluateCurvedSurfaceHeight(px, pn + kCapsuleRadiusMeters, tmpState, tmpDomain), max(hNE, hNW));
-    const float footSouthH = max(evaluateCurvedSurfaceHeight(px, pn - kCapsuleRadiusMeters, tmpState, tmpDomain), max(hSE, hSW));
+    float coreHeight = evaluateCurvedSurfaceHeight(px + kFootCoreRadiusMeters, pn, sampleState, sampleDomain);
+    footCoreHeightMeters = max(footCoreHeightMeters, coreHeight);
+    maximumFootSurfaceRateMetersPerSecond = max(maximumFootSurfaceRateMetersPerSecond, sampleState.enthalpyAndRates.y);
+
+    coreHeight = evaluateCurvedSurfaceHeight(px - kFootCoreRadiusMeters, pn, sampleState, sampleDomain);
+    footCoreHeightMeters = max(footCoreHeightMeters, coreHeight);
+    maximumFootSurfaceRateMetersPerSecond = max(maximumFootSurfaceRateMetersPerSecond, sampleState.enthalpyAndRates.y);
+
+    coreHeight = evaluateCurvedSurfaceHeight(px, pn + kFootCoreRadiusMeters, sampleState, sampleDomain);
+    footCoreHeightMeters = max(footCoreHeightMeters, coreHeight);
+    maximumFootSurfaceRateMetersPerSecond = max(maximumFootSurfaceRateMetersPerSecond, sampleState.enthalpyAndRates.y);
+
+    coreHeight = evaluateCurvedSurfaceHeight(px, pn - kFootCoreRadiusMeters, sampleState, sampleDomain);
+    footCoreHeightMeters = max(footCoreHeightMeters, coreHeight);
+    maximumFootSurfaceRateMetersPerSecond = max(maximumFootSurfaceRateMetersPerSecond, sampleState.enthalpyAndRates.y);
+
+    float footSurfaceHeightMeters = footCoreHeightMeters;
+
+    // Sample full 0.32 m capsule perimeter (4 diagonals + 4 cardinals): include all mobile liquid wave
+    // heights and climbable slopes (<= 0.28 m) in playerFootSurfaceHeightMeters, while keeping tall
+    // solid cliffs strictly in horizontal capsule wall-blocking (#110, #127).
+    const float heightNortheast = evaluateCurvedSurfaceHeight(px + kCapsuleDiagonalMeters, pn + kCapsuleDiagonalMeters, sampleState, sampleDomain);
+    maximumFootSurfaceRateMetersPerSecond = max(maximumFootSurfaceRateMetersPerSecond, sampleState.enthalpyAndRates.y);
+    if (computeMobileLiquidFraction(sampleState.enthalpyAndRates.w) * max(sampleState.depthMomentumTemperature.x, 0.0) > 0.05 ||
+        heightNortheast <= footCoreHeightMeters + kSolidPerimeterStepUpLimitMeters) {
+        footSurfaceHeightMeters = max(footSurfaceHeightMeters, heightNortheast);
+    }
+
+    const float heightSoutheast = evaluateCurvedSurfaceHeight(px + kCapsuleDiagonalMeters, pn - kCapsuleDiagonalMeters, sampleState, sampleDomain);
+    maximumFootSurfaceRateMetersPerSecond = max(maximumFootSurfaceRateMetersPerSecond, sampleState.enthalpyAndRates.y);
+    if (computeMobileLiquidFraction(sampleState.enthalpyAndRates.w) * max(sampleState.depthMomentumTemperature.x, 0.0) > 0.05 ||
+        heightSoutheast <= footCoreHeightMeters + kSolidPerimeterStepUpLimitMeters) {
+        footSurfaceHeightMeters = max(footSurfaceHeightMeters, heightSoutheast);
+    }
+
+    const float heightNorthwest = evaluateCurvedSurfaceHeight(px - kCapsuleDiagonalMeters, pn + kCapsuleDiagonalMeters, sampleState, sampleDomain);
+    maximumFootSurfaceRateMetersPerSecond = max(maximumFootSurfaceRateMetersPerSecond, sampleState.enthalpyAndRates.y);
+    if (computeMobileLiquidFraction(sampleState.enthalpyAndRates.w) * max(sampleState.depthMomentumTemperature.x, 0.0) > 0.05 ||
+        heightNorthwest <= footCoreHeightMeters + kSolidPerimeterStepUpLimitMeters) {
+        footSurfaceHeightMeters = max(footSurfaceHeightMeters, heightNorthwest);
+    }
+
+    const float heightSouthwest = evaluateCurvedSurfaceHeight(px - kCapsuleDiagonalMeters, pn - kCapsuleDiagonalMeters, sampleState, sampleDomain);
+    maximumFootSurfaceRateMetersPerSecond = max(maximumFootSurfaceRateMetersPerSecond, sampleState.enthalpyAndRates.y);
+    if (computeMobileLiquidFraction(sampleState.enthalpyAndRates.w) * max(sampleState.depthMomentumTemperature.x, 0.0) > 0.05 ||
+        heightSouthwest <= footCoreHeightMeters + kSolidPerimeterStepUpLimitMeters) {
+        footSurfaceHeightMeters = max(footSurfaceHeightMeters, heightSouthwest);
+    }
+
+    const float heightEast = evaluateCurvedSurfaceHeight(px + kCapsuleRadiusMeters, pn, sampleState, sampleDomain);
+    maximumFootSurfaceRateMetersPerSecond = max(maximumFootSurfaceRateMetersPerSecond, sampleState.enthalpyAndRates.y);
+    if (computeMobileLiquidFraction(sampleState.enthalpyAndRates.w) * max(sampleState.depthMomentumTemperature.x, 0.0) > 0.05 ||
+        heightEast <= footCoreHeightMeters + kSolidPerimeterStepUpLimitMeters) {
+        footSurfaceHeightMeters = max(footSurfaceHeightMeters, heightEast);
+    }
+
+    const float heightWest = evaluateCurvedSurfaceHeight(px - kCapsuleRadiusMeters, pn, sampleState, sampleDomain);
+    maximumFootSurfaceRateMetersPerSecond = max(maximumFootSurfaceRateMetersPerSecond, sampleState.enthalpyAndRates.y);
+    if (computeMobileLiquidFraction(sampleState.enthalpyAndRates.w) * max(sampleState.depthMomentumTemperature.x, 0.0) > 0.05 ||
+        heightWest <= footCoreHeightMeters + kSolidPerimeterStepUpLimitMeters) {
+        footSurfaceHeightMeters = max(footSurfaceHeightMeters, heightWest);
+    }
+
+    const float heightNorth = evaluateCurvedSurfaceHeight(px, pn + kCapsuleRadiusMeters, sampleState, sampleDomain);
+    maximumFootSurfaceRateMetersPerSecond = max(maximumFootSurfaceRateMetersPerSecond, sampleState.enthalpyAndRates.y);
+    if (computeMobileLiquidFraction(sampleState.enthalpyAndRates.w) * max(sampleState.depthMomentumTemperature.x, 0.0) > 0.05 ||
+        heightNorth <= footCoreHeightMeters + kSolidPerimeterStepUpLimitMeters) {
+        footSurfaceHeightMeters = max(footSurfaceHeightMeters, heightNorth);
+    }
+
+    const float heightSouth = evaluateCurvedSurfaceHeight(px, pn - kCapsuleRadiusMeters, sampleState, sampleDomain);
+    maximumFootSurfaceRateMetersPerSecond = max(maximumFootSurfaceRateMetersPerSecond, sampleState.enthalpyAndRates.y);
+    if (computeMobileLiquidFraction(sampleState.enthalpyAndRates.w) * max(sampleState.depthMomentumTemperature.x, 0.0) > 0.05 ||
+        heightSouth <= footCoreHeightMeters + kSolidPerimeterStepUpLimitMeters) {
+        footSurfaceHeightMeters = max(footSurfaceHeightMeters, heightSouth);
+    }
+
+    ratesFootAndDomain.z = footSurfaceHeightMeters;
+    const float footEastH = max(heightEast, max(heightNortheast, heightSoutheast));
+    const float footWestH = max(heightWest, max(heightNorthwest, heightSouthwest));
+    const float footNorthH = max(heightNorth, max(heightNortheast, heightNorthwest));
+    const float footSouthH = max(heightSouth, max(heightSoutheast, heightSouthwest));
 
     const float footMobileFraction = computeMobileLiquidFraction(footState.enthalpyAndRates.w);
     const float footMobileDepthMeters = max(footState.depthMomentumTemperature.x, 0.0) * footMobileFraction;
@@ -504,4 +653,10 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
         footState.substrateAndMaterial.y
     );
     probeOutput[0].footFluidAndPatchOrigin = float4(footMobileDepthMeters, px, pn, 1.0);
+    probeOutput[0].footSurfaceDynamics = float4(
+        maximumFootSurfaceRateMetersPerSecond,
+        footState.depthMomentumTemperature.w,
+        footCenterHeightMeters,
+        0.0
+    );
 }

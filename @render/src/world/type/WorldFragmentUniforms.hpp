@@ -11,9 +11,9 @@ struct alignas(16) WorldFragmentUniforms {
     glm::vec4 grainOriginMeters{0.0f, 0.0f, 0.0f, 0.0f};    // xy = wrapped anchor world (east, north) m for locked per-voxel grain
     glm::vec4 cameraPositionMeters{0.0f, 0.0f, 0.0f, 0.94f}; // xyz = active camera position (m), w = AgX exposure
     glm::vec4 sunDirectRadiance{2.6f, 2.5f, 2.3f, 0.0f};     // rgb = Beer-Lambert direct solar irradiance, w = surfaceAtmosphericOpticalDepthScale (P / 101,325 Pa)
-    glm::vec4 skyAmbientRadiance{0.24f, 0.44f, 0.78f, 0.0f}; // rgb = zenith hemisphere sky fill
-    glm::vec4 skySideRadiance{0.76f, 0.80f, 0.86f, 0.0f};    // rgb = sunward horizon sky fill
-    glm::vec4 skyAntiRadiance{0.26f, 0.46f, 0.82f, 0.0f};    // rgb = anti-solar horizon sky fill
+    glm::vec4 skyAmbientRadiance{0.24f, 0.44f, 0.78f, 0.0f}; // rgb = zenith hemisphere sky fill, w = cameraSubmergenceDepthMeters (#127)
+    glm::vec4 skySideRadiance{0.76f, 0.80f, 0.86f, 83.0f};   // rgb = sunward horizon sky fill, w = submergedFluidMaterialIndex (#127)
+    glm::vec4 skyAntiRadiance{0.26f, 0.46f, 0.82f, 293.15f}; // rgb = anti-solar horizon sky fill, w = submergedFluidTemperatureKelvin (#127)
     glm::vec4 groundBounceRadiance{0.18f, 0.16f, 0.13f, 0.0f}; // rgb = sunlit ground bounce
     glm::vec4 orbitalAnchorAndUnlit{0.0f, 1.0f, 0.0f, 0.0f}; // xyz = landed anchor unit ECEF, w = orbitalUnlitEnabled [0/1]
     glm::vec4 orbitalFlatParams{0.0f, 0.0f, 0.0f, 1.0f};     // x = isFlatMap [0/1], y = centerEastLonRad, z = centerLatRad, w = flatZoom

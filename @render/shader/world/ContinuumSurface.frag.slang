@@ -2,8 +2,9 @@
 // Rayleigh/Mie/Chappuis-Ozone directional solar & hemisphere sky fill + sunlit ground bounce,
 // 4-cascade rotated Poisson PCF cast shadows (Zhang et al. 2006; Reeves et al. 1987), Nyquist-filtered
 // rock micro-normal relief, Schlick (1994) grazing Fresnel sheen, Planck (1901) + Wyman, Sloan &
-// Shirley (2013) CIE 1931 380-780 nm blackbody emission, Orbital Lit/Unlit + 2:1 Flat Map, and
-// Troy Sobotka AgX (16.5 EV) tone mapping (860 lines).
+// Shirley (2013) CIE 1931 380-780 nm blackbody emission, submerged underside Snell-window & Beer-Lambert
+// fluid attenuation (Pope & Fry 1997), Orbital Lit/Unlit + 2:1 Flat Map, and Troy Sobotka AgX (16.5 EV)
+// tone mapping (912 lines).
 #include "simulation/PhaseEquilibriumCommon.slang"
 
 struct WorldFragmentUniforms {
@@ -13,9 +14,9 @@ struct WorldFragmentUniforms {
     float4 grainOriginMeters;    // xy = wrapped anchor world (east, north) m for locked per-voxel grain
     float4 cameraPositionMeters; // xyz = active camera position (m), w = AgX exposure
     float4 sunDirectRadiance;    // rgb = Beer-Lambert direct solar irradiance, w = surfaceAtmosphericOpticalDepthScale (P / 101,325 Pa)
-    float4 skyAmbientRadiance;   // rgb = zenith hemisphere sky fill
-    float4 skySideRadiance;      // rgb = sunward horizon sky fill
-    float4 skyAntiRadiance;      // rgb = anti-solar horizon sky fill
+    float4 skyAmbientRadiance;   // rgb = zenith hemisphere sky fill, w = cameraSubmergenceDepthMeters (#127)
+    float4 skySideRadiance;      // rgb = sunward horizon sky fill, w = submergedFluidMaterialIndex (#127)
+    float4 skyAntiRadiance;      // rgb = anti-solar horizon sky fill, w = submergedFluidTemperatureKelvin (#127)
     float4 groundBounceRadiance; // rgb = sunlit ground bounce
     float4 orbitalAnchorAndUnlit;// xyz = landed anchor unit ECEF, w = orbitalUnlitEnabled [0/1]
     float4 orbitalFlatParams;    // x = isFlatMap [0/1], y = centerEastLonRad, z = centerLatRad, w = flatZoom
@@ -660,12 +661,15 @@ float3 linearToSrgb(float3 c) {
 }
 
 [shader("fragment")]
-float4 fsMain(VertexOutput input) : SV_Target {
+float4 fsMain(VertexOutput input, bool isFrontFace : SV_IsFrontFace) : SV_Target {
     const bool isOrbitalGlobeView = (worldFragmentUniforms.viewFlags.x > 0.5);
     const bool isSurfaceHorizonPass = (worldFragmentUniforms.viewFlags.y > 0.5);
     const bool isOrbitalUnlit = isOrbitalGlobeView && (worldFragmentUniforms.orbitalAnchorAndUnlit.w > 0.5);
     const bool isOrbitalFlatMap = isOrbitalGlobeView && (worldFragmentUniforms.orbitalFlatParams.x > 0.5);
     const float atmosphericWeight = saturate(worldFragmentUniforms.viewFlags.w);
+    const bool isSurfaceUnderside = (!isOrbitalGlobeView && !isFrontFace);
+    const float cameraSubmergenceDepthMeters =
+        isOrbitalGlobeView ? 0.0 : max(worldFragmentUniforms.skyAmbientRadiance.w, 0.0);
     if (isOrbitalFlatMap) {
         if (abs(input.cellCoordinate.x) > kPi || abs(input.cellCoordinate.y) > kPi * 0.5) {
             discard;
@@ -703,7 +707,8 @@ float4 fsMain(VertexOutput input) : SV_Target {
     }
     const GpuMaterialParameters material = materialTable[materialIndex];
 
-    const float3 geometricNormal = normalize(input.normalDirection);
+    const float3 rawGeometricNormal = normalize(input.normalDirection);
+    const float3 geometricNormal = isSurfaceUnderside ? -rawGeometricNormal : rawGeometricNormal;
     const float3 sunDirection = normalize(worldFragmentUniforms.shadingDirection.xyz);
 
     const float borderDistance = min(
@@ -828,7 +833,54 @@ float4 fsMain(VertexOutput input) : SV_Target {
         thermalEmissionRadiance = lerp(rawBlackbody, modulatedMagmaRadiance, magmaSkinBlendWeight);
     }
 
-    const float3 hdrRadiance = (reflectedRadiance + thermalEmissionRadiance) * edgeFactor;
+    float3 hdrRadiance = (reflectedRadiance + thermalEmissionRadiance) * edgeFactor;
+
+    // Physical submerged optics when viewing the underside of a liquid surface or diving beneath waves (#127):
+    // - Underside faces render either a Snell-window ceiling (n_water ~= 1.333, critical cosine ~= 0.661)
+    //   for translucent liquids or optically dense thermal radiance for molten magma.
+    // - Beer-Lambert bulk spectral extinction (Pope & Fry 1997 for pure water; high opacity for molten rock)
+    //   attenuates distant geometry smoothly into bulk fluid radiance.
+    if (isSurfaceUnderside) {
+        if (rawBlackbody.x > 1.0e-5) {
+            hdrRadiance = max(hdrRadiance * 0.65, thermalEmissionRadiance * 0.85);
+        } else {
+            const float undersideViewCosine = saturate(dot(geometricNormal, viewDir));
+            const float snellWindowFactor = smoothstep(0.58, 0.74, undersideViewCosine);
+            const float3 refractedSkyRadiance =
+                (worldFragmentUniforms.skyAmbientRadiance.xyz * 0.85 +
+                 worldFragmentUniforms.sunDirectRadiance.xyz * 0.25) *
+                exp(-cameraSubmergenceDepthMeters * float3(0.42, 0.14, 0.08));
+            const float3 internalReflectionRadiance =
+                texturedAlbedo * (worldFragmentUniforms.skyAmbientRadiance.xyz * 0.22 + float3(0.008, 0.022, 0.032));
+            hdrRadiance = lerp(internalReflectionRadiance, refractedSkyRadiance, snellWindowFactor);
+        }
+    }
+
+    if (cameraSubmergenceDepthMeters > 0.0) {
+        const uint submergedMaterialIndex = min(uint(worldFragmentUniforms.skySideRadiance.w + 0.5), 127u);
+        const GpuMaterialParameters submergedMaterial = materialTable[submergedMaterialIndex];
+        const float submergedTemperatureKelvin = max(worldFragmentUniforms.skyAntiRadiance.w, 1.0);
+        const float3 submergedBlackbody =
+            computePhysicalBlackbodyLinearColor(submergedTemperatureKelvin) *
+            submergedMaterial.opticalSurfaceAndEmission.w;
+        const bool isIncandescentFluid = (submergedBlackbody.x > 1.0e-5);
+        // Pure water spectral absorption (Pope & Fry 1997) vs optically dense silicate magma.
+        const float3 spectralExtinctionPerMeter = isIncandescentFluid
+            ? float3(2.8, 3.6, 4.8)
+            : float3(0.42, 0.14, 0.08);
+        const float opticalPathMeters = viewRangeMeters + 0.35 * cameraSubmergenceDepthMeters;
+        const float3 fluidTransmittance = exp(-spectralExtinctionPerMeter * opticalPathMeters);
+        const float3 depthLightAttenuation = exp(-cameraSubmergenceDepthMeters * float3(0.24, 0.09, 0.05));
+        const float3 bulkFluidRadiance = isIncandescentFluid
+            ? (submergedBlackbody * 0.72)
+            : (submergedMaterial.opticalSurfaceAndEmission.xyz *
+                   (worldFragmentUniforms.skyAmbientRadiance.xyz * 0.45 +
+                    worldFragmentUniforms.sunDirectRadiance.xyz * 0.18) *
+                   depthLightAttenuation +
+               float3(0.004, 0.014, 0.022) * depthLightAttenuation);
+        hdrRadiance = hdrRadiance * fluidTransmittance + bulkFluidRadiance * (float3(1.0, 1.0, 1.0) - fluidTransmittance);
+    }
+
     float3 linearColor = agxToneMap(hdrRadiance, exposure);
 
     if (isOrbitalGlobeView) {
