@@ -1,4 +1,4 @@
-// Cohesive RAII facade coordinating GPU planet/surface steps, canonical macro-step jumps, orbital time-warp, 4-slot probe ring, and D3-gated epoch-synced readbacks (878 lines).
+// Cohesive RAII facade coordinating GPU planet/surface steps, canonical macro-step jumps, orbital time-warp, 4-slot probe ring, and D3-gated epoch-synced readbacks (978 lines).
 #include "simulation/service/GpuSimulationEngine.hpp"
 
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
@@ -141,7 +141,9 @@ void applyPendingGpuResetsOnCommandBuffer(
 void capturePendingFrameSubmissionSnapshot(
     SDL_GPUCommandBuffer* commandBuffer,
     const GpuSimulationResources& resources,
-    SurfaceRegionPersistenceState& persistence
+    SurfaceRegionPersistenceState& persistence,
+    engine::world::SimulationWorldState& worldState,
+    double preAppliedStepDeltaSeconds = 0.0
 ) noexcept {
     if (commandBuffer == nullptr) {
         return;
@@ -150,8 +152,40 @@ void capturePendingFrameSubmissionSnapshot(
     if (snapshot.isValid && snapshot.commandBuffer == commandBuffer) {
         return;
     }
+
+    double preRecordElapsedSimulationSeconds = worldState.elapsedSimulationSeconds;
+    std::uint64_t preRecordCompletedSimulationSteps = worldState.completedSimulationSteps;
+    if (preAppliedStepDeltaSeconds > 0.0) {
+        const double reconstructedElapsedSimulationSeconds =
+            std::max(0.0, worldState.elapsedSimulationSeconds - preAppliedStepDeltaSeconds);
+        const std::uint64_t reconstructedCompletedSimulationSteps =
+            (worldState.completedSimulationSteps > 0ULL) ? (worldState.completedSimulationSteps - 1ULL) : 0ULL;
+        const double clockMatchToleranceSeconds =
+            std::max(1.0e-12, std::abs(reconstructedElapsedSimulationSeconds) * 1.0e-12);
+        if (resources.gpuPlanetCommittedStepCount == reconstructedCompletedSimulationSteps &&
+            std::abs(resources.gpuPlanetCommittedElapsedSeconds - reconstructedElapsedSimulationSeconds) <=
+                clockMatchToleranceSeconds) {
+            preRecordElapsedSimulationSeconds = resources.gpuPlanetCommittedElapsedSeconds;
+        } else {
+            preRecordElapsedSimulationSeconds = reconstructedElapsedSimulationSeconds;
+        }
+        preRecordCompletedSimulationSteps = reconstructedCompletedSimulationSteps;
+    }
+
     snapshot.isValid = true;
     snapshot.commandBuffer = commandBuffer;
+    snapshot.worldState = &worldState;
+    snapshot.worldElapsedSimulationSeconds = preRecordElapsedSimulationSeconds;
+    snapshot.worldCompletedSimulationSteps = preRecordCompletedSimulationSteps;
+    snapshot.worldMicroStepAccumulatorSeconds = worldState.microStepAccumulatorSeconds;
+    snapshot.worldPendingSingleStepCount = worldState.pendingSingleStepCount;
+    snapshot.worldPendingOrbitalWarpSeconds = worldState.pendingOrbitalWarpSeconds;
+    snapshot.worldOrbitalMacroEpoch = worldState.orbitalMacroEpoch;
+    snapshot.worldPendingRadiativeTimeJumpSeconds = worldState.pendingRadiativeTimeJumpSeconds;
+    snapshot.worldPendingGpuShiftEastMeters = worldState.pendingGpuShiftEastMeters;
+    snapshot.worldPendingGpuShiftNorthMeters = worldState.pendingGpuShiftNorthMeters;
+    snapshot.worldPendingSurfaceTransition = worldState.pendingSurfaceTransition;
+    snapshot.worldActiveViewMode = worldState.activeViewMode;
     snapshot.committedSimulationEventCount = persistence.committedSimulationEvents.size();
     snapshot.activePlanetBufferIndex = resources.activePlanetBufferIndex;
     snapshot.gpuPlanetCommittedElapsedSeconds = resources.gpuPlanetCommittedElapsedSeconds;
@@ -174,11 +208,27 @@ void commitPendingFrameSubmission(SurfaceRegionPersistenceState& persistence) no
 
 void rollbackPendingFrameSubmission(
     GpuSimulationResources& resources,
-    SurfaceRegionPersistenceState& persistence
+    SurfaceRegionPersistenceState& persistence,
+    engine::world::SimulationWorldState* worldState
 ) noexcept {
     const FrameSubmissionRollbackSnapshot snapshot = persistence.pendingFrameSubmissionSnapshot;
     if (!snapshot.isValid) {
         return;
+    }
+    engine::world::SimulationWorldState* targetWorldState =
+        (worldState != nullptr) ? worldState : snapshot.worldState;
+    if (targetWorldState != nullptr) {
+        targetWorldState->elapsedSimulationSeconds = snapshot.worldElapsedSimulationSeconds;
+        targetWorldState->completedSimulationSteps = snapshot.worldCompletedSimulationSteps;
+        targetWorldState->microStepAccumulatorSeconds = snapshot.worldMicroStepAccumulatorSeconds;
+        targetWorldState->pendingSingleStepCount = snapshot.worldPendingSingleStepCount;
+        targetWorldState->pendingOrbitalWarpSeconds = snapshot.worldPendingOrbitalWarpSeconds;
+        targetWorldState->orbitalMacroEpoch = snapshot.worldOrbitalMacroEpoch;
+        targetWorldState->pendingRadiativeTimeJumpSeconds = snapshot.worldPendingRadiativeTimeJumpSeconds;
+        targetWorldState->pendingGpuShiftEastMeters = snapshot.worldPendingGpuShiftEastMeters;
+        targetWorldState->pendingGpuShiftNorthMeters = snapshot.worldPendingGpuShiftNorthMeters;
+        targetWorldState->pendingSurfaceTransition = snapshot.worldPendingSurfaceTransition;
+        targetWorldState->activeViewMode = snapshot.worldActiveViewMode;
     }
     if (persistence.committedSimulationEvents.size() > snapshot.committedSimulationEventCount) {
         persistence.committedSimulationEvents.resize(snapshot.committedSimulationEventCount);
@@ -216,7 +266,7 @@ void dispatchRadiativeTimeJumpOnResources(
         return;
     }
     applyPendingGpuResetsOnCommandBuffer(commandBuffer, resources, persistence, worldState);
-    capturePendingFrameSubmissionSnapshot(commandBuffer, resources, persistence);
+    capturePendingFrameSubmissionSnapshot(commandBuffer, resources, persistence, worldState);
 
     const bool hasUnsyncedLiveSurfaceShift =
         (worldState.orbitalMacroEpoch == persistence.activeSurfaceBufferMacroEpoch) &&
@@ -400,6 +450,17 @@ void GpuSimulationEngine::preparePendingSurfaceTransition(engine::world::Simulat
     simulation::preparePendingSurfaceTransition(resources_, persistence_, worldState);
 }
 
+void GpuSimulationEngine::beginFrameSubmission(
+    SDL_GPUCommandBuffer* commandBuffer,
+    engine::world::SimulationWorldState& worldState
+) {
+    if (resources_.gpuDevice == nullptr || commandBuffer == nullptr) {
+        return;
+    }
+    applyPendingGpuResetsOnCommandBuffer(commandBuffer, resources_, persistence_, worldState);
+    capturePendingFrameSubmissionSnapshot(commandBuffer, resources_, persistence_, worldState);
+}
+
 void GpuSimulationEngine::dispatchTwoWaySurfaceCoupling(SDL_GPUCommandBuffer* commandBuffer) const noexcept {
     simulation::dispatchTwoWaySurfaceCoupling(commandBuffer, resources_);
 }
@@ -424,17 +485,19 @@ std::uint32_t GpuSimulationEngine::dispatchOrbitalTimeWarpBudget(
     }
 
     const auto& orbitConfig = worldState.planetConfiguration.astronomyConfiguration;
-    if (!worldState.isSimulationPaused && worldState.orbitalWarpRateSecondsPerRealSecond > 0.0) {
-        worldState.pendingOrbitalWarpSeconds +=
-            worldState.orbitalWarpRateSecondsPerRealSecond * std::clamp(frameDeltaSeconds, 0.0, 0.1);
-    }
+    const double addedContinuousWarpSeconds =
+        (!worldState.isSimulationPaused && worldState.orbitalWarpRateSecondsPerRealSecond > 0.0)
+            ? (worldState.orbitalWarpRateSecondsPerRealSecond * std::clamp(frameDeltaSeconds, 0.0, 0.1))
+            : 0.0;
 
-    if (worldState.pendingOrbitalWarpSeconds <= 1.0e-9) {
+    if (worldState.pendingOrbitalWarpSeconds + addedContinuousWarpSeconds <= 1.0e-9) {
         return 0U;
     }
-    // Commit any pending reset before encoding post-reset orbital warp passes on this command buffer (#91).
+    // Commit any pending reset and capture pre-warp host clock/scheduler/epoch state before encoding
+    // orbital warp passes so a failed or cancelled submission rolls back atomically (#91, #107).
     applyPendingGpuResetsOnCommandBuffer(commandBuffer, resources_, persistence_, worldState);
-    capturePendingFrameSubmissionSnapshot(commandBuffer, resources_, persistence_);
+    capturePendingFrameSubmissionSnapshot(commandBuffer, resources_, persistence_, worldState);
+    worldState.pendingOrbitalWarpSeconds += addedContinuousWarpSeconds;
 
     // For continuous warp rates, hold sub-quantum fractional remainder in pendingOrbitalWarpSeconds so
     // every executed step is a fixed canonical quantum (100% FPS-independent determinism).
@@ -544,7 +607,7 @@ void dispatchFrameSimulation(
     }
 
     applyPendingGpuResetsOnCommandBuffer(commandBuffer, resources, persistence, worldState);
-    capturePendingFrameSubmissionSnapshot(commandBuffer, resources, persistence);
+    capturePendingFrameSubmissionSnapshot(commandBuffer, resources, persistence, worldState, stepDeltaSeconds);
 
     const bool activeSurfaceStale = (worldState.orbitalMacroEpoch != persistence.activeSurfaceBufferMacroEpoch);
     if (activeSurfaceStale) {
@@ -652,7 +715,14 @@ void dispatchFrameSimulation(
     const engine::voxel::SurfaceAnchor& committedSurfaceAnchor =
         hasUnsyncedLiveSurfaceShift ? persistence.activeRegionHistory.currentAnchor : worldState.surfaceAnchor;
 
-    completePendingArrivalProbeIfReady(resources, persistence, worldState);
+    if (completePendingArrivalProbeIfReady(resources, persistence, worldState) &&
+        persistence.pendingFrameSubmissionSnapshot.isValid &&
+        persistence.pendingFrameSubmissionSnapshot.commandBuffer == commandBuffer) {
+        // Arrival finalization executed and committed on its own blocking GPU probe submission;
+        // preserve that committed landing view state if the open frame command buffer later rolls back (#107).
+        persistence.pendingFrameSubmissionSnapshot.worldPendingSurfaceTransition = worldState.pendingSurfaceTransition;
+        persistence.pendingFrameSubmissionSnapshot.worldActiveViewMode = worldState.activeViewMode;
+    }
 
     bool forcePlanetDiagnosticsReadback = requestPlanetDiagnosticsReadback;
     if (worldState.pendingRadiativeTimeJumpSeconds > 0.0) {
@@ -783,13 +853,19 @@ void GpuSimulationEngine::dispatchFrameSimulation(
     );
 }
 
-void GpuSimulationEngine::trackSubmittedFence(SDL_GPUFence* submittedFence, bool includedPlanetDiagnosticsCopy) noexcept {
+void GpuSimulationEngine::trackSubmittedFence(
+    SDL_GPUFence* submittedFence,
+    bool includedPlanetDiagnosticsCopy,
+    engine::world::SimulationWorldState* worldState
+) noexcept {
     resources_.activeRecordingCommandBuffer = nullptr;
     if (submittedFence == nullptr) {
         resources_.lastDispatchedIncludedProbe = false;
         resources_.lastDispatchedIncludedPlanetSnapshot = false;
-        rollbackPendingReplaySubmission(resources_, persistence_);
-        rollbackPendingFrameSubmission(resources_, persistence_);
+        engine::world::SimulationWorldState* rollbackWorldState =
+            (worldState != nullptr) ? worldState : persistence_.pendingFrameSubmissionSnapshot.worldState;
+        rollbackPendingReplaySubmission(resources_, persistence_, rollbackWorldState);
+        rollbackPendingFrameSubmission(resources_, persistence_, rollbackWorldState);
         return;
     }
     commitPendingReplaySubmission(persistence_);

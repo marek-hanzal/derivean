@@ -1,4 +1,4 @@
-// Cohesive GPU contract tests for #88 (top-down & side-on seam clipping), #89 (SilicateMagma identity), #90 (Domain 3 boundary), #107 (watertight 1:1 Delaunay horizon, sky fallback, bounded shift history, exact spatial travel & Path B ledger recovery), and #108 (Distant Horizons smooth LOD, fast-flight seams, D3/horizon ortho D32_FLOAT continuity & continuous flight to space) (3375 lines).
+// Cohesive GPU contract tests for #88 (top-down & side-on seam clipping), #89 (SilicateMagma identity), #90 (Domain 3 boundary), #107 (watertight 1:1 Delaunay horizon, sky fallback, bounded shift history, exact spatial travel & Path B ledger recovery), and #108 (Distant Horizons smooth LOD, fast-flight seams, D3/horizon ortho D32_FLOAT continuity & continuous flight to space) (3637 lines).
 #include "GpuContractTestHelpers.hpp"
 #include "GpuContractTests.hpp"
 
@@ -3161,10 +3161,12 @@ bool verifyPathBDepartureLedgerUploadFailureRecovery107(const render::device::Gr
                 );
             }
             SDL_GPUFence* frameFence = SDL_SubmitGPUCommandBufferAndAcquireFence(commandBuffer);
-            cleanRunningEngine.trackSubmittedFence(frameFence, false);
+            cleanRunningEngine.trackSubmittedFence(frameFence, false, &cleanRunningWorld);
             ++cleanRunningSubmittedFrames;
         }
         SDL_WaitForGPUIdle(graphicsDevice.deviceHandle());
+        std::vector<engine::gpu::GpuPlanetCellState> cleanRunningGpuPlanetStates;
+        std::vector<engine::gpu::GpuPlanetMantleLayerState> cleanRunningGpuMantleStates;
         std::vector<engine::gpu::GpuSurfaceCellState> cleanRunningSurfaceStates;
         std::array<render::simulation::SurfaceDomainLedgerEntry, engine::gpu::gpuSurfaceDomainCount>
             cleanRunningBoundaryLedger{};
@@ -3172,6 +3174,9 @@ bool verifyPathBDepartureLedgerUploadFailureRecovery107(const render::device::Gr
             !cleanRunningEngine.isSurfaceTransitionInProgress() &&
             cleanRunningWorld.activeViewMode == engine::camera::ViewMode::SurfaceVoxels &&
             cleanRunningEngine.syncCurrentPlanetStateBlocking(cleanRunningWorld) &&
+            cleanRunningEngine.downloadActivePlanetAndMantleStates(
+                cleanRunningGpuPlanetStates, cleanRunningGpuMantleStates
+            ) &&
             cleanRunningEngine.downloadActiveSurfaceStates(cleanRunningSurfaceStates) &&
             cleanRunningEngine.downloadSurfaceBoundaryLedger(cleanRunningBoundaryLedger);
         cleanRunningEngine.shutdown();
@@ -3238,11 +3243,16 @@ bool verifyPathBDepartureLedgerUploadFailureRecovery107(const render::device::Gr
                  cancelledRunningWorld.pendingSurfaceTransition.replayProgressFraction >= 0.989);
             if (shouldCancelSingleStep || shouldCancelMultiStep || shouldCancelCheckpoint) {
                 SDL_CancelGPUCommandBuffer(commandBuffer);
-                cancelledRunningEngine.trackSubmittedFence(nullptr, false);
-                cancelledRunningWorld.elapsedSimulationSeconds = preBatchElapsedSeconds;
-                cancelledRunningWorld.completedSimulationSteps = preBatchCompletedSteps;
+                cancelledRunningEngine.trackSubmittedFence(nullptr, false, &cancelledRunningWorld);
                 cancelledRunningEngine.preparePendingSurfaceTransition(cancelledRunningWorld);
 
+                const bool hostClockRestored =
+                    (cancelledRunningWorld.completedSimulationSteps == preBatchCompletedSteps) &&
+                    (std::abs(cancelledRunningWorld.elapsedSimulationSeconds - preBatchElapsedSeconds) < 1.0e-12);
+                const bool firstCancelExactThreeSteps =
+                    !shouldCancelSingleStep ||
+                    (cancelledRunningWorld.completedSimulationSteps == 3ULL &&
+                     std::abs(cancelledRunningWorld.elapsedSimulationSeconds - 0.05) < 1.0e-12);
                 const bool planetBufferRestored =
                     cancelledRunningEngine.activePlanetCellStateBuffer() == preBatchPlanetBuffer;
                 const bool surfaceBufferRestored =
@@ -3250,16 +3260,26 @@ bool verifyPathBDepartureLedgerUploadFailureRecovery107(const render::device::Gr
                 const bool remaindersRestored =
                     cancelledRunningEngine.domainShiftRemainderEastMeters() == preBatchRemainderEast &&
                     cancelledRunningEngine.domainShiftRemainderNorthMeters() == preBatchRemainderNorth;
-                if (!planetBufferRestored ||
+                if (!hostClockRestored ||
+                    !firstCancelExactThreeSteps ||
+                    !planetBufferRestored ||
                     !surfaceBufferRestored ||
                     !remaindersRestored ||
                     !cancelledRunningEngine.isSurfaceTransitionInProgress() ||
                     cancelledRunningWorld.activeViewMode != engine::camera::ViewMode::OrbitalGlobe) {
                     std::fprintf(
                         stderr,
-                        "[test-gpu] FAILED (#107 review P2 running cancel frame=%d steps=%d): planetBuf=%d surfBuf=%d rem=%d active=%d\n",
+                        "[test-gpu] FAILED (#107 review P2 running cancel frame=%d steps=%d): "
+                        "hostClock=%d firstCancelThreeSteps=%d elapsed=%.6f/%.6f completedSteps=%llu/%llu "
+                        "planetBuffer=%d surfaceBuffer=%d remainders=%d active=%d\n",
                         cancelledRunningSubmittedFrames,
                         stepCountThisFrame,
+                        hostClockRestored ? 1 : 0,
+                        firstCancelExactThreeSteps ? 1 : 0,
+                        cancelledRunningWorld.elapsedSimulationSeconds,
+                        preBatchElapsedSeconds,
+                        static_cast<unsigned long long>(cancelledRunningWorld.completedSimulationSteps),
+                        static_cast<unsigned long long>(preBatchCompletedSteps),
                         planetBufferRestored ? 1 : 0,
                         surfaceBufferRestored ? 1 : 0,
                         remaindersRestored ? 1 : 0,
@@ -3280,12 +3300,14 @@ bool verifyPathBDepartureLedgerUploadFailureRecovery107(const render::device::Gr
             }
 
             SDL_GPUFence* frameFence = SDL_SubmitGPUCommandBufferAndAcquireFence(commandBuffer);
-            cancelledRunningEngine.trackSubmittedFence(frameFence, false);
+            cancelledRunningEngine.trackSubmittedFence(frameFence, false, &cancelledRunningWorld);
             ++cancelledRunningSubmittedFrames;
             ++totalRunningAttempts;
         }
         SDL_WaitForGPUIdle(graphicsDevice.deviceHandle());
 
+        std::vector<engine::gpu::GpuPlanetCellState> cancelledRunningGpuPlanetStates;
+        std::vector<engine::gpu::GpuPlanetMantleLayerState> cancelledRunningGpuMantleStates;
         std::vector<engine::gpu::GpuSurfaceCellState> cancelledRunningSurfaceStates;
         std::array<render::simulation::SurfaceDomainLedgerEntry, engine::gpu::gpuSurfaceDomainCount>
             cancelledRunningBoundaryLedger{};
@@ -3296,17 +3318,41 @@ bool verifyPathBDepartureLedgerUploadFailureRecovery107(const render::device::Gr
             !cancelledRunningEngine.isSurfaceTransitionInProgress() &&
             cancelledRunningWorld.activeViewMode == engine::camera::ViewMode::SurfaceVoxels &&
             cancelledRunningEngine.syncCurrentPlanetStateBlocking(cancelledRunningWorld) &&
+            cancelledRunningEngine.downloadActivePlanetAndMantleStates(
+                cancelledRunningGpuPlanetStates, cancelledRunningGpuMantleStates
+            ) &&
             cancelledRunningEngine.downloadActiveSurfaceStates(cancelledRunningSurfaceStates) &&
             cancelledRunningEngine.downloadSurfaceBoundaryLedger(cancelledRunningBoundaryLedger);
         cancelledRunningEngine.shutdown();
 
         const auto& cleanPlanet = cleanRunningWorld.currentPlanetState;
         const auto& recoveredPlanet = cancelledRunningWorld.currentPlanetState;
+        const bool hostClockMatchesExact =
+            (cleanRunningWorld.completedSimulationSteps == cancelledRunningWorld.completedSimulationSteps) &&
+            (cancelledRunningWorld.completedSimulationSteps == 24ULL) &&
+            (std::abs(cleanRunningWorld.elapsedSimulationSeconds - cancelledRunningWorld.elapsedSimulationSeconds) < 1.0e-12) &&
+            (std::abs(cancelledRunningWorld.elapsedSimulationSeconds - 0.4) < 1.0e-12);
         const bool planetEpochMatches =
             (cleanRunningSubmittedFrames == cancelledRunningSubmittedFrames) &&
             (cleanPlanet.completedStepCount == recoveredPlanet.completedStepCount) &&
             (std::abs(cleanPlanet.elapsedTimeSeconds - recoveredPlanet.elapsedTimeSeconds) < 1.0e-12);
+        const bool gpuPlanetAndMantleBuffersBitExact =
+            (cleanRunningGpuPlanetStates.size() == cancelledRunningGpuPlanetStates.size()) &&
+            (cleanRunningGpuMantleStates.size() == cancelledRunningGpuMantleStates.size()) &&
+            !cleanRunningGpuPlanetStates.empty() &&
+            !cleanRunningGpuMantleStates.empty() &&
+            (std::memcmp(
+                 cleanRunningGpuPlanetStates.data(),
+                 cancelledRunningGpuPlanetStates.data(),
+                 cleanRunningGpuPlanetStates.size() * sizeof(engine::gpu::GpuPlanetCellState)
+             ) == 0) &&
+            (std::memcmp(
+                 cleanRunningGpuMantleStates.data(),
+                 cancelledRunningGpuMantleStates.data(),
+                 cleanRunningGpuMantleStates.size() * sizeof(engine::gpu::GpuPlanetMantleLayerState)
+             ) == 0);
         const bool planetCellsMatchExact =
+            gpuPlanetAndMantleBuffersBitExact &&
             (cleanPlanet.fluidDepthMeters == recoveredPlanet.fluidDepthMeters) &&
             (cleanPlanet.temperatureKelvin == recoveredPlanet.temperatureKelvin) &&
             (cleanPlanet.depthTemperatureProduct == recoveredPlanet.depthTemperatureProduct) &&
@@ -3315,15 +3361,21 @@ bool verifyPathBDepartureLedgerUploadFailureRecovery107(const render::device::Gr
             (cleanPlanet.cumulativeRadiatedDepthTemperature == recoveredPlanet.cumulativeRadiatedDepthTemperature) &&
             (cleanPlanet.mantleTemperatureDeltaKelvin == recoveredPlanet.mantleTemperatureDeltaKelvin);
 
-        if (!cancelledRunningSynced || !planetEpochMatches || !planetCellsMatchExact) {
+        if (!cancelledRunningSynced || !hostClockMatchesExact || !planetEpochMatches || !planetCellsMatchExact) {
             std::fprintf(
                 stderr,
-                "[test-gpu] FAILED (#107 review P2 running Path B parity): synced=%d single=%d multi=%d ckpt=%d "
-                "frames=%d/%d steps=%llu/%llu t=%.6f/%.6f planetCells=%d D3events=%.0f/%.0f\n",
+                "[test-gpu] FAILED (#107 review P2 running Path B parity): synced=%d single=%d multi=%d checkpoint=%d "
+                "hostClock=%d hostSteps=%llu/%llu hostElapsed=%.6f/%.6f frames=%d/%d planetSteps=%llu/%llu "
+                "planetElapsed=%.6f/%.6f planetAndMantleBitExact=%d D3events=%.0f/%.0f\n",
                 cancelledRunningSynced ? 1 : 0,
                 cancelledSingleStepBatch ? 1 : 0,
                 cancelledMultiStepBatch ? 1 : 0,
                 cancelledRunningCheckpointBatch ? 1 : 0,
+                hostClockMatchesExact ? 1 : 0,
+                static_cast<unsigned long long>(cancelledRunningWorld.completedSimulationSteps),
+                static_cast<unsigned long long>(cleanRunningWorld.completedSimulationSteps),
+                cancelledRunningWorld.elapsedSimulationSeconds,
+                cleanRunningWorld.elapsedSimulationSeconds,
                 cancelledRunningSubmittedFrames,
                 cleanRunningSubmittedFrames,
                 static_cast<unsigned long long>(recoveredPlanet.completedStepCount),
@@ -3346,14 +3398,224 @@ bool verifyPathBDepartureLedgerUploadFailureRecovery107(const render::device::Gr
             return false;
         }
         std::printf(
-            "[test-gpu] #107 review P2 running Path B rollback (1-step + 2-step + checkpoint cancel): "
-            "frames=%d planetSteps=%llu t=%.6fs | planetBitExact=1 surfaceBitExact=1 | D3 events=%.0f (clean=%.0f)\n",
+            "[test-gpu] #107 review P2 running Path B rollback (1-step + 2-step + checkpoint cancel, zero manual clock overrides): "
+            "frames=%d hostSteps=%llu hostElapsed=%.6fs planetSteps=%llu | planetAndMantleBitExact=1 surfaceBitExact=1 | "
+            "D3 events=%.0f (clean=%.0f)\n",
             cancelledRunningSubmittedFrames,
+            static_cast<unsigned long long>(cancelledRunningWorld.completedSimulationSteps),
+            cancelledRunningWorld.elapsedSimulationSeconds,
             static_cast<unsigned long long>(recoveredPlanet.completedStepCount),
-            recoveredPlanet.elapsedTimeSeconds,
             cancelledRunningBoundaryLedger[3].accountingEventCount,
             cleanRunningBoundaryLedger[3].accountingEventCount
         );
+
+        // Branch 5 (#107 review P2 desktop beginFrameSubmission + micro-step scheduler rollback):
+        // Verify that the desktop main.cpp sequence (beginFrameSubmission -> consumeDeterministicMicroStepCount
+        // -> micro-step dispatch -> SDL_CancelGPUCommandBuffer -> trackSubmittedFence(nullptr, false, &worldState))
+        // rolls back microStepAccumulatorSeconds, pendingSingleStepCount, elapsedSimulationSeconds,
+        // completedSimulationSteps, GPU planet/mantle state, and surface state atomically.
+        {
+            render::simulation::GpuSimulationEngine cleanSchedulerEngine;
+            engine::world::SimulationWorldState cleanSchedulerWorld = engine::world::createInitialSimulationWorld(42ULL);
+            cleanSchedulerWorld.isSimulationPaused = false;
+            engine::world::switchActiveViewMode(cleanSchedulerWorld, engine::camera::ViewMode::SurfaceVoxels);
+            if (!cleanSchedulerEngine.initialize(graphicsDevice, cleanSchedulerWorld)) {
+                std::fprintf(stderr, "[test-gpu] FAILED (#107 review P2 scheduler rollback): clean initialize failed.\n");
+                return false;
+            }
+
+            render::simulation::GpuSimulationEngine cancelledSchedulerEngine;
+            engine::world::SimulationWorldState cancelledSchedulerWorld = engine::world::createInitialSimulationWorld(42ULL);
+            cancelledSchedulerWorld.isSimulationPaused = false;
+            engine::world::switchActiveViewMode(cancelledSchedulerWorld, engine::camera::ViewMode::SurfaceVoxels);
+            if (!cancelledSchedulerEngine.initialize(graphicsDevice, cancelledSchedulerWorld)) {
+                cleanSchedulerEngine.shutdown();
+                std::fprintf(stderr, "[test-gpu] FAILED (#107 review P2 scheduler rollback): fault initialize failed.\n");
+                return false;
+            }
+
+            auto runDesktopFrameSequence = [&](
+                render::simulation::GpuSimulationEngine& simulationEngine,
+                engine::world::SimulationWorldState& worldState,
+                double frameDeltaSeconds,
+                bool cancelSubmission
+            ) -> bool {
+                SDL_GPUCommandBuffer* commandBuffer = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
+                if (commandBuffer == nullptr) {
+                    return false;
+                }
+                simulationEngine.beginFrameSubmission(commandBuffer, worldState);
+                const std::uint32_t fixedMicroStepCount =
+                    engine::world::consumeDeterministicMicroStepCount(worldState, frameDeltaSeconds);
+                if (fixedMicroStepCount == 0U) {
+                    simulationEngine.dispatchFrameSimulation(
+                        commandBuffer,
+                        worldState,
+                        0.0,
+                        worldState.cameraState.surfacePositionMeters,
+                        glm::vec3{0.0f, -1.0f, 0.0f},
+                        false
+                    );
+                } else {
+                    for (std::uint32_t microStepIndex = 0U; microStepIndex < fixedMicroStepCount; ++microStepIndex) {
+                        worldState.elapsedSimulationSeconds += engine::world::kCanonicalMicroStepSeconds;
+                        worldState.completedSimulationSteps += 1ULL;
+                        simulationEngine.dispatchFrameSimulation(
+                            commandBuffer,
+                            worldState,
+                            engine::world::kCanonicalMicroStepSeconds,
+                            worldState.cameraState.surfacePositionMeters,
+                            glm::vec3{0.0f, -1.0f, 0.0f},
+                            false
+                        );
+                    }
+                }
+                if (cancelSubmission) {
+                    SDL_CancelGPUCommandBuffer(commandBuffer);
+                    simulationEngine.trackSubmittedFence(nullptr, false, &worldState);
+                    return true;
+                }
+                SDL_GPUFence* frameFence = SDL_SubmitGPUCommandBufferAndAcquireFence(commandBuffer);
+                simulationEngine.trackSubmittedFence(frameFence, false, &worldState);
+                return frameFence != nullptr;
+            };
+
+            // Prime accumulator with a fractional 2.5-step frame (0.0416667 s) on clean, and test
+            // cancelling + retrying the exact same frame on cancelledSchedulerWorld.
+            constexpr double fractionalMultiStepFrameSeconds = 0.04;
+            const double preMultiCancelAccumulator = cancelledSchedulerWorld.microStepAccumulatorSeconds;
+            const double preMultiCancelElapsed = cancelledSchedulerWorld.elapsedSimulationSeconds;
+            const std::uint64_t preMultiCancelSteps = cancelledSchedulerWorld.completedSimulationSteps;
+            if (!runDesktopFrameSequence(cancelledSchedulerEngine, cancelledSchedulerWorld, fractionalMultiStepFrameSeconds, true)) {
+                cleanSchedulerEngine.shutdown();
+                cancelledSchedulerEngine.shutdown();
+                return false;
+            }
+            const bool multiStepSchedulerRolledBack =
+                (cancelledSchedulerWorld.completedSimulationSteps == preMultiCancelSteps) &&
+                (std::abs(cancelledSchedulerWorld.elapsedSimulationSeconds - preMultiCancelElapsed) < 1.0e-12) &&
+                (std::abs(cancelledSchedulerWorld.microStepAccumulatorSeconds - preMultiCancelAccumulator) < 1.0e-12);
+            if (!multiStepSchedulerRolledBack) {
+                std::fprintf(
+                    stderr,
+                    "[test-gpu] FAILED (#107 review P2 scheduler multi-step cancel): steps=%llu/%llu elapsed=%.6f/%.6f accumulator=%.6f/%.6f\n",
+                    static_cast<unsigned long long>(cancelledSchedulerWorld.completedSimulationSteps),
+                    static_cast<unsigned long long>(preMultiCancelSteps),
+                    cancelledSchedulerWorld.elapsedSimulationSeconds,
+                    preMultiCancelElapsed,
+                    cancelledSchedulerWorld.microStepAccumulatorSeconds,
+                    preMultiCancelAccumulator
+                );
+                cleanSchedulerEngine.shutdown();
+                cancelledSchedulerEngine.shutdown();
+                return false;
+            }
+
+            // Retry the exact same fractional multi-step frame cleanly on both engines.
+            if (!runDesktopFrameSequence(cleanSchedulerEngine, cleanSchedulerWorld, fractionalMultiStepFrameSeconds, false) ||
+                !runDesktopFrameSequence(cancelledSchedulerEngine, cancelledSchedulerWorld, fractionalMultiStepFrameSeconds, false)) {
+                cleanSchedulerEngine.shutdown();
+                cancelledSchedulerEngine.shutdown();
+                return false;
+            }
+
+            // Pause and queue a manual single-step; cancel its command buffer and verify pendingSingleStepCount
+            // and microStepAccumulatorSeconds both roll back cleanly before retrying.
+            cleanSchedulerWorld.isSimulationPaused = true;
+            cleanSchedulerWorld.pendingSingleStepCount = 1U;
+            cancelledSchedulerWorld.isSimulationPaused = true;
+            cancelledSchedulerWorld.pendingSingleStepCount = 1U;
+            const double preSingleCancelAccumulator = cancelledSchedulerWorld.microStepAccumulatorSeconds;
+            const double preSingleCancelElapsed = cancelledSchedulerWorld.elapsedSimulationSeconds;
+            const std::uint64_t preSingleCancelSteps = cancelledSchedulerWorld.completedSimulationSteps;
+            if (!runDesktopFrameSequence(cancelledSchedulerEngine, cancelledSchedulerWorld, 1.0 / 60.0, true)) {
+                cleanSchedulerEngine.shutdown();
+                cancelledSchedulerEngine.shutdown();
+                return false;
+            }
+            const bool singleStepSchedulerRolledBack =
+                (cancelledSchedulerWorld.pendingSingleStepCount == 1U) &&
+                (cancelledSchedulerWorld.completedSimulationSteps == preSingleCancelSteps) &&
+                (std::abs(cancelledSchedulerWorld.elapsedSimulationSeconds - preSingleCancelElapsed) < 1.0e-12) &&
+                (std::abs(cancelledSchedulerWorld.microStepAccumulatorSeconds - preSingleCancelAccumulator) < 1.0e-12);
+            if (!singleStepSchedulerRolledBack) {
+                std::fprintf(
+                    stderr,
+                    "[test-gpu] FAILED (#107 review P2 scheduler single-step cancel): pendingSingleStepCount=%u steps=%llu/%llu accumulator=%.6f/%.6f\n",
+                    cancelledSchedulerWorld.pendingSingleStepCount,
+                    static_cast<unsigned long long>(cancelledSchedulerWorld.completedSimulationSteps),
+                    static_cast<unsigned long long>(preSingleCancelSteps),
+                    cancelledSchedulerWorld.microStepAccumulatorSeconds,
+                    preSingleCancelAccumulator
+                );
+                cleanSchedulerEngine.shutdown();
+                cancelledSchedulerEngine.shutdown();
+                return false;
+            }
+
+            if (!runDesktopFrameSequence(cleanSchedulerEngine, cleanSchedulerWorld, 1.0 / 60.0, false) ||
+                !runDesktopFrameSequence(cancelledSchedulerEngine, cancelledSchedulerWorld, 1.0 / 60.0, false)) {
+                cleanSchedulerEngine.shutdown();
+                cancelledSchedulerEngine.shutdown();
+                return false;
+            }
+            SDL_WaitForGPUIdle(graphicsDevice.deviceHandle());
+
+            std::vector<engine::gpu::GpuPlanetCellState> cleanSchedulerPlanetStates;
+            std::vector<engine::gpu::GpuPlanetMantleLayerState> cleanSchedulerMantleStates;
+            std::vector<engine::gpu::GpuSurfaceCellState> cleanSchedulerSurfaceStates;
+            std::array<render::simulation::SurfaceDomainLedgerEntry, engine::gpu::gpuSurfaceDomainCount>
+                cleanSchedulerBoundaryLedger{};
+            std::vector<engine::gpu::GpuPlanetCellState> cancelledSchedulerPlanetStates;
+            std::vector<engine::gpu::GpuPlanetMantleLayerState> cancelledSchedulerMantleStates;
+            std::vector<engine::gpu::GpuSurfaceCellState> cancelledSchedulerSurfaceStates;
+            std::array<render::simulation::SurfaceDomainLedgerEntry, engine::gpu::gpuSurfaceDomainCount>
+                cancelledSchedulerBoundaryLedger{};
+            const bool schedulerDownloaded =
+                cleanSchedulerEngine.downloadActivePlanetAndMantleStates(cleanSchedulerPlanetStates, cleanSchedulerMantleStates) &&
+                cleanSchedulerEngine.downloadActiveSurfaceStates(cleanSchedulerSurfaceStates) &&
+                cleanSchedulerEngine.downloadSurfaceBoundaryLedger(cleanSchedulerBoundaryLedger) &&
+                cancelledSchedulerEngine.downloadActivePlanetAndMantleStates(cancelledSchedulerPlanetStates, cancelledSchedulerMantleStates) &&
+                cancelledSchedulerEngine.downloadActiveSurfaceStates(cancelledSchedulerSurfaceStates) &&
+                cancelledSchedulerEngine.downloadSurfaceBoundaryLedger(cancelledSchedulerBoundaryLedger);
+            cleanSchedulerEngine.shutdown();
+            cancelledSchedulerEngine.shutdown();
+
+            const bool schedulerStateExact =
+                schedulerDownloaded &&
+                (cleanSchedulerWorld.completedSimulationSteps == cancelledSchedulerWorld.completedSimulationSteps) &&
+                (cleanSchedulerWorld.pendingSingleStepCount == cancelledSchedulerWorld.pendingSingleStepCount) &&
+                (std::abs(cleanSchedulerWorld.elapsedSimulationSeconds - cancelledSchedulerWorld.elapsedSimulationSeconds) < 1.0e-12) &&
+                (std::abs(cleanSchedulerWorld.microStepAccumulatorSeconds - cancelledSchedulerWorld.microStepAccumulatorSeconds) < 1.0e-12) &&
+                (std::memcmp(
+                     cleanSchedulerPlanetStates.data(),
+                     cancelledSchedulerPlanetStates.data(),
+                     cleanSchedulerPlanetStates.size() * sizeof(engine::gpu::GpuPlanetCellState)
+                 ) == 0) &&
+                (std::memcmp(
+                     cleanSchedulerMantleStates.data(),
+                     cancelledSchedulerMantleStates.data(),
+                     cleanSchedulerMantleStates.size() * sizeof(engine::gpu::GpuPlanetMantleLayerState)
+                 ) == 0);
+            if (!schedulerStateExact ||
+                !verifyAllDomainsBitIdentical(
+                    "desktop scheduler cancelled-submission vs clean run",
+                    cleanSchedulerSurfaceStates,
+                    cancelledSchedulerSurfaceStates,
+                    cleanSchedulerBoundaryLedger,
+                    cancelledSchedulerBoundaryLedger
+                )) {
+                std::fprintf(stderr, "[test-gpu] FAILED (#107 review P2 desktop scheduler parity).\n");
+                return false;
+            }
+            std::printf(
+                "[test-gpu] #107 review P2 desktop beginFrameSubmission scheduler rollback: steps=%llu elapsed=%.6fs "
+                "pendingSingleStepCount=%u | planetAndMantleBitExact=1 surfaceBitExact=1\n",
+                static_cast<unsigned long long>(cancelledSchedulerWorld.completedSimulationSteps),
+                cancelledSchedulerWorld.elapsedSimulationSeconds,
+                cancelledSchedulerWorld.pendingSingleStepCount
+            );
+        }
     }
 
     return true;

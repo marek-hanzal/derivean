@@ -37,6 +37,13 @@ public:
 
     void preparePendingSurfaceTransition(engine::world::SimulationWorldState& worldState);
 
+    // Captures the pre-frame host clock, scheduler, and GPU rollback snapshot before the frame
+    // consumes micro-steps or encodes simulation dispatches onto commandBuffer (#107).
+    void beginFrameSubmission(
+        SDL_GPUCommandBuffer* commandBuffer,
+        engine::world::SimulationWorldState& worldState
+    );
+
     void dispatchFrameSimulation(
         SDL_GPUCommandBuffer* commandBuffer,
         engine::world::SimulationWorldState& worldState,
@@ -74,7 +81,11 @@ public:
     );
     bool syncCurrentPlanetStateBlocking(engine::world::SimulationWorldState& worldState);
 
-    void trackSubmittedFence(SDL_GPUFence* submittedFence, bool includedPlanetDiagnosticsCopy) noexcept;
+    void trackSubmittedFence(
+        SDL_GPUFence* submittedFence,
+        bool includedPlanetDiagnosticsCopy,
+        engine::world::SimulationWorldState* worldState = nullptr
+    ) noexcept;
     void pollCompletedReadbacks(engine::world::SimulationWorldState& worldState, bool waitForCompletion);
 
     bool isSurfaceTransitionInProgress() const noexcept { return persistence_.replayState.isActive; }

@@ -148,9 +148,6 @@ int main(int /*argumentCount*/, char** /*argumentValues*/) {
             worldState.activeViewMode == engine::camera::ViewMode::OrbitalGlobe &&
             (worldState.pendingOrbitalWarpSeconds > 0.0 ||
              (!worldState.isSimulationPaused && worldState.orbitalWarpRateSecondsPerRealSecond > 0.0));
-        const std::uint32_t fixedMicroStepCount = orbitalWarpPending
-            ? 0U
-            : engine::world::consumeDeterministicMicroStepCount(worldState, frameDeltaSeconds);
 
         const engine::world::FrameDiagnosticReport report = engine::world::buildFrameDiagnosticReport(
             worldState,
@@ -176,6 +173,11 @@ int main(int /*argumentCount*/, char** /*argumentValues*/) {
                 static_cast<float>(swapchainWidth) / static_cast<float>(std::max(swapchainHeight, 1U));
             const engine::camera::CameraRay crosshairRay =
                 engine::player::resolveSurfaceProbeRayForFrame(worldState, swapchainAspect);
+
+            gpuSimulationEngine.beginFrameSubmission(commandBuffer, worldState);
+            const std::uint32_t fixedMicroStepCount = orbitalWarpPending
+                ? 0U
+                : engine::world::consumeDeterministicMicroStepCount(worldState, frameDeltaSeconds);
 
             if (orbitalWarpPending) {
                 gpuSimulationEngine.dispatchOrbitalTimeWarpBudget(commandBuffer, worldState, frameDeltaSeconds, 32U);
@@ -273,7 +275,7 @@ int main(int /*argumentCount*/, char** /*argumentValues*/) {
             diagnosticOverlay.renderOverlay(commandBuffer, swapchainTexture);
 
             SDL_GPUFence* frameFence = SDL_SubmitGPUCommandBufferAndAcquireFence(commandBuffer);
-            gpuSimulationEngine.trackSubmittedFence(frameFence, requestPlanetSnapshot);
+            gpuSimulationEngine.trackSubmittedFence(frameFence, requestPlanetSnapshot, &worldState);
             if (worldState.activeViewMode != viewModeBeforeTransition) {
                 application::input::applyViewModePointerCapture(mainWindow, worldState.activeViewMode);
             }

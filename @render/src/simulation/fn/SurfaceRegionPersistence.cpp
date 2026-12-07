@@ -399,6 +399,7 @@ void resetSurfaceRegionPersistence(
     persistence.surfaceRegionCache.clear();
     persistence.visitedRegionHistories.clear();
     persistence.replayState = PendingSurfaceReplayState{};
+    persistence.pendingFrameSubmissionSnapshot = FrameSubmissionRollbackSnapshot{};
     persistence.recordedPlanetCellSnapshots.clear();
     persistence.activePlanetSnapshotEpoch = 0ULL;
     persistence.lastCapturedPlanetCompletedStepCount = 0ULL;
