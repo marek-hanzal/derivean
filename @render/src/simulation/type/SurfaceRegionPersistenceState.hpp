@@ -36,7 +36,7 @@ struct SurfaceRegionPersistenceState {
     std::vector<VisitedSurfaceRegionHistory> visitedRegionHistories;
     VisitedSurfaceRegionHistory activeRegionHistory{};
     PendingSurfaceReplayState replayState{};
-    std::uint32_t replayStepBudgetPerFrame = 6U;
+    std::uint32_t replayStepBudgetPerFrame = 5U;
     std::uint64_t cacheAccessSequenceCounter = 0ULL;
 };
 

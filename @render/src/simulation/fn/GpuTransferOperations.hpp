@@ -86,4 +86,14 @@ void uploadSurfaceAnchorInteriorWithinCommandBuffer(
     const SurfaceAnchorInteriorColumn& anchorInteriorColumn
 ) noexcept;
 
+// Downloads only the 4 Domain 0 cells (256 bytes) surrounding physical origin (0, 0) from the active
+// GPU surface buffer and evaluates the exact authoritative free-surface elevation and solid fraction
+// matching SurfaceProbe.comp.slang (#112).
+bool sampleAuthoritativeGpuOriginSurfaceFoot(
+    const GpuSimulationResources& resources,
+    double planetReferenceFluidDepthMeters,
+    float& outFootHeightMeters,
+    float& outFootSolidFraction
+) noexcept;
+
 } // namespace derivean::render::simulation

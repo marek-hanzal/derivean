@@ -1,4 +1,4 @@
-// Cohesive RAII facade coordinating GPU planet/surface steps, canonical macro-step jumps, orbital time-warp, 4-slot probe ring, and D3-gated epoch-synced readbacks (736 lines).
+// Cohesive RAII facade coordinating GPU planet/surface steps, canonical macro-step jumps, orbital time-warp, 4-slot probe ring, and D3-gated epoch-synced readbacks (704 lines).
 #include "simulation/service/GpuSimulationEngine.hpp"
 
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
@@ -85,8 +85,9 @@ void applyPendingGpuResetsOnCommandBuffer(
             worldState.planetGrid, worldState.planetConfiguration, worldState.currentPlanetState,
             worldState.surfaceAnchor
         );
-        if (!dispatchSurfaceInitializeDomains(
-                commandBuffer,
+        const SurfaceAnchorInteriorColumn resetSurfaceInteriorColumn =
+            sampleAuthoritativeHostInteriorColumn(worldState, worldState.surfaceAnchor);
+        if (!initializeSurfaceDomainsAndResetLedgerOnGpu(
                 resources,
                 worldState.planetConfiguration,
                 resetAnchorSample.specificEnthalpyEquivalentKelvin,
@@ -94,49 +95,20 @@ void applyPendingGpuResetsOnCommandBuffer(
                 worldState.surfaceAnchor,
                 worldState.elapsedSimulationSeconds,
                 resetAnchorSample.fluidDepthMeters,
-                resetSpatialPatch.hasSpatialSamples ? &resetSpatialPatch : nullptr
+                resetSpatialPatch.hasSpatialSamples ? &resetSpatialPatch : nullptr,
+                resetSurfaceInteriorColumn,
+                true
             )) {
             return;
         }
-        const std::array<SurfaceDomainLedgerEntry, engine::gpu::gpuSurfaceDomainCount> zeroLedger{};
-        uploadBufferWithinCommandBuffer(
-            resources.gpuDevice, commandBuffer,
-            resources.domainBoundaryLedgerBuffer, resources.ledgerUploadStagingBuffer,
-            zeroLedger.data(), static_cast<std::uint32_t>(zeroLedger.size() * sizeof(SurfaceDomainLedgerEntry))
-        );
-        const SurfaceAnchorInteriorColumn resetSurfaceInteriorColumn =
-            sampleAuthoritativeHostInteriorColumn(worldState, worldState.surfaceAnchor);
-        uploadSurfaceAnchorInteriorWithinCommandBuffer(commandBuffer, resources, resetSurfaceInteriorColumn);
         resources.domainShiftRemainderEastMeters.fill(0.0);
         resources.domainShiftRemainderNorthMeters.fill(0.0);
         worldState.pendingGpuShiftEastMeters = 0.0;
         worldState.pendingGpuShiftNorthMeters = 0.0;
-
-        const auto resetEquilibrium = derivean::simulation::material::equilibratePhaseFromEnthalpy(
-            resetAnchorSample.specificEnthalpyEquivalentKelvin,
-            worldState.currentPlanetState.primaryFluidMaterial
-        );
-        const double resetSolidScale =
-            1.0 - derivean::simulation::material::computeMobileLiquidFraction(resetEquilibrium.solidFraction);
-        const auto resetCrustRelief =
-            engine::gpu::buildSurfaceCrustReliefParams(worldState.planetConfiguration, worldState.surfaceAnchor);
-        const double resetReliefM = (resetSolidScale > 0.0)
-            ? (resetSolidScale * engine::gpu::evaluateSurfaceCrustReliefMeters(
-                  resetCrustRelief, 0.0, 0.0, worldState.planetConfiguration.planetRadiusMeters
-              ))
-            : 0.0;
-        const float actualResetFootHeight = static_cast<float>(resetAnchorSample.surfaceElevationOffsetMeters + resetReliefM);
-        resources.latestProbeResult = engine::gpu::GpuSurfaceProbeResult{};
-        resources.latestProbeResult.playerFootSurfaceHeightMeters = actualResetFootHeight;
-        resources.latestProbeResult.footEastSurfaceHeightMeters = actualResetFootHeight;
-        resources.latestProbeResult.footWestSurfaceHeightMeters = actualResetFootHeight;
-        resources.latestProbeResult.footNorthSurfaceHeightMeters = actualResetFootHeight;
-        resources.latestProbeResult.footSouthSurfaceHeightMeters = actualResetFootHeight;
-        resources.latestProbeResult.footSolidFraction = static_cast<float>(resetEquilibrium.solidFraction);
-        resources.publishedProbeSequence = resources.nextProbeSequence++;
-        worldState.latestSurfaceProbeResult = resources.latestProbeResult;
+        publishAuthoritativeGpuOriginFootProbe(resources, worldState, false);
         worldState.cameraState.surfacePositionMeters.y =
-            actualResetFootHeight + worldState.cameraState.eyeHeightAboveSurfaceMeters;
+            worldState.latestSurfaceProbeResult.playerFootSurfaceHeightMeters +
+            worldState.cameraState.eyeHeightAboveSurfaceMeters;
         worldState.playerLocomotion.verticalVelocityMetersPerSecond = 0.0f;
         worldState.playerLocomotion.isGrounded = true;
         resetSurfaceRegionPersistence(persistence, worldState, false);
@@ -212,6 +184,18 @@ bool harvestCompletedProbeSlots(
             resources.latestProbeResult.domain3RemainderNorthMeters = meta.domain3RemainderNorthMeters;
             resources.publishedProbeSequence = maxRetiredSequence;
             worldState.latestSurfaceProbeResult = resources.latestProbeResult;
+            if (resources.snapCameraToNextOriginProbe) {
+                worldState.cameraState.surfacePitchRadians = -0.14f;
+                worldState.cameraState.surfacePositionMeters = glm::vec3{
+                    0.0f,
+                    resources.latestProbeResult.playerFootSurfaceHeightMeters +
+                        worldState.cameraState.eyeHeightAboveSurfaceMeters,
+                    0.0f,
+                };
+                worldState.playerLocomotion.verticalVelocityMetersPerSecond = 0.0f;
+                worldState.playerLocomotion.isGrounded = true;
+                resources.snapCameraToNextOriginProbe = false;
+            }
             published = true;
         }
     } else if (maxRetiredSequence > resources.publishedProbeSequence) {
@@ -261,37 +245,9 @@ bool GpuSimulationEngine::initialize(
     resources_.preRecordPlanetStepCount = worldState.completedSimulationSteps;
     resources_.gpuPlanetCommittedElapsedSeconds = worldState.elapsedSimulationSeconds;
     resources_.gpuPlanetCommittedStepCount = worldState.completedSimulationSteps;
-    const auto initAnchorSample = derivean::simulation::planet::samplePlanetContinuousAtDirection(
-        worldState.planetGrid, worldState.planetConfiguration, worldState.currentPlanetState,
-        worldState.surfaceAnchor.anchorDirection
-    );
-    const auto initEquilibrium = derivean::simulation::material::equilibratePhaseFromEnthalpy(
-        initAnchorSample.specificEnthalpyEquivalentKelvin,
-        worldState.currentPlanetState.primaryFluidMaterial
-    );
-    const double initSolidScale =
-        1.0 - derivean::simulation::material::computeMobileLiquidFraction(initEquilibrium.solidFraction);
-    const auto initCrustRelief =
-        engine::gpu::buildSurfaceCrustReliefParams(worldState.planetConfiguration, worldState.surfaceAnchor);
-    const double initReliefM = (initSolidScale > 0.0)
-        ? (initSolidScale * engine::gpu::evaluateSurfaceCrustReliefMeters(
-              initCrustRelief, 0.0, 0.0, worldState.planetConfiguration.planetRadiusMeters
-          ))
-        : 0.0;
-    const float initFootH = static_cast<float>(initAnchorSample.surfaceElevationOffsetMeters + initReliefM);
-    resources_.latestProbeResult = engine::gpu::GpuSurfaceProbeResult{};
-    resources_.latestProbeResult.playerFootSurfaceHeightMeters = initFootH;
-    resources_.latestProbeResult.footEastSurfaceHeightMeters = initFootH;
-    resources_.latestProbeResult.footWestSurfaceHeightMeters = initFootH;
-    resources_.latestProbeResult.footNorthSurfaceHeightMeters = initFootH;
-    resources_.latestProbeResult.footSouthSurfaceHeightMeters = initFootH;
-    resources_.latestProbeResult.footSolidFraction = static_cast<float>(initEquilibrium.solidFraction);
-    resources_.publishedProbeSequence = resources_.nextProbeSequence++;
-    worldState.latestSurfaceProbeResult = resources_.latestProbeResult;
-    if (worldState.cameraState.isWalkModeEnabled ||
-        worldState.cameraState.surfacePositionMeters.y < initFootH + worldState.cameraState.eyeHeightAboveSurfaceMeters) {
-        worldState.cameraState.surfacePositionMeters.y =
-            initFootH + worldState.cameraState.eyeHeightAboveSurfaceMeters;
+    if (!publishAuthoritativeGpuOriginFootProbe(resources_, worldState, false)) {
+        shutdown();
+        return false;
     }
     resetSurfaceRegionPersistence(persistence_, worldState, true);
     return true;
@@ -315,7 +271,8 @@ void GpuSimulationEngine::dispatchRadiativeTimeJump(
     engine::world::SimulationWorldState& worldState,
     double jumpDeltaSeconds
 ) {
-    if (resources_.gpuDevice == nullptr || commandBuffer == nullptr || jumpDeltaSeconds <= 0.0) {
+    if (resources_.gpuDevice == nullptr || commandBuffer == nullptr ||
+        !std::isfinite(jumpDeltaSeconds) || jumpDeltaSeconds <= 0.0) {
         return;
     }
     applyPendingGpuResetsOnCommandBuffer(commandBuffer, resources_, persistence_, worldState);
@@ -327,6 +284,9 @@ void GpuSimulationEngine::dispatchRadiativeTimeJump(
     while (remainingSeconds > 1.0e-9) {
         const double stepSeconds =
             derivean::simulation::astronomy::computeCanonicalMacroStepQuantumSeconds(orbitConfig, remainingSeconds);
+        if (!std::isfinite(stepSeconds) || stepSeconds <= 0.0) {
+            break;
+        }
         const double stepStartSeconds = worldState.elapsedSimulationSeconds;
         worldState.elapsedSimulationSeconds += stepSeconds;
         worldState.completedSimulationSteps += 1ULL;
@@ -575,39 +535,49 @@ void GpuSimulationEngine::dispatchFrameSimulation(
         );
     }
 
-    dispatchSurfaceRaymarchProbe(commandBuffer, resources_, worldState, cameraRayOriginMeters, cameraRayDirectionUnit);
+    const bool shouldDispatchProbe = !persistence_.replayState.isActive;
+    std::uint32_t probeSlot = resources_.nextProbeBufferIndex;
+    if (shouldDispatchProbe) {
+        dispatchSurfaceRaymarchProbe(commandBuffer, resources_, worldState, cameraRayOriginMeters, cameraRayDirectionUnit);
 
-    // Non-dropping 4-slot probe ring: if the next slot is still in flight (>3 frames behind),
-    // wait and retire/publish it via the shared generation-checked helper before reusing its buffer (#110 P1).
-    const std::uint32_t probeSlot = resources_.nextProbeBufferIndex;
-    if (resources_.probeFences[probeSlot] != nullptr) {
-        harvestCompletedProbeSlots(resources_, worldState, true, probeSlot);
+        // Non-dropping 4-slot probe ring: if the next slot is still in flight (>3 frames behind),
+        // wait and retire/publish it via the shared generation-checked helper before reusing its buffer (#110 P1).
+        if (resources_.probeFences[probeSlot] != nullptr) {
+            harvestCompletedProbeSlots(resources_, worldState, true, probeSlot);
+        }
     }
 
-    SDL_GPUCopyPass* readbackCopyPass = SDL_BeginGPUCopyPass(commandBuffer);
-    SDL_GPUBufferRegion probeSource{
-        resources_.probeOutputBuffer,
-        0U,
-        static_cast<std::uint32_t>(engine::gpu::kGpuSurfaceProbeGpuByteSize)
-    };
-    SDL_GPUTransferBufferLocation probeDestination{resources_.probeDownloadBuffers[probeSlot], 0U};
-    SDL_DownloadFromGPUBuffer(readbackCopyPass, &probeSource, &probeDestination);
-    resources_.probeSlotMeta[probeSlot] = ProbeSlotDispatchMetadata{
-        worldState.surfaceAnchorGeneration,
-        cameraRayOriginMeters,
-        cameraRayDirectionUnit,
-        static_cast<float>(resources_.domainShiftRemainderEastMeters[3U]),
-        static_cast<float>(resources_.domainShiftRemainderNorthMeters[3U]),
-    };
-    resources_.lastDispatchedProbeSlot = probeSlot;
-    resources_.lastDispatchedIncludedProbe = true;
-    resources_.nextProbeBufferIndex =
-        static_cast<std::uint32_t>((probeSlot + 1U) % GpuSimulationResources::kProbeRingSlotCount);
-
+    resources_.lastDispatchedIncludedProbe = false;
     resources_.lastDispatchedIncludedPlanetSnapshot = false;
     const bool wantsPlanetReadback = forcePlanetDiagnosticsReadback || resources_.deferredPlanetReadbackRequested;
-    if (wantsPlanetReadback) {
-        if (resources_.pendingPlanetReadbackFence == nullptr) {
+    const bool canCopyPlanetSnapshot = wantsPlanetReadback && (resources_.pendingPlanetReadbackFence == nullptr);
+    if (wantsPlanetReadback && !canCopyPlanetSnapshot && forcePlanetDiagnosticsReadback) {
+        resources_.deferredPlanetReadbackRequested = true;
+    }
+
+    if (shouldDispatchProbe || canCopyPlanetSnapshot) {
+        SDL_GPUCopyPass* readbackCopyPass = SDL_BeginGPUCopyPass(commandBuffer);
+        if (shouldDispatchProbe) {
+            SDL_GPUBufferRegion probeSource{
+                resources_.probeOutputBuffer,
+                0U,
+                static_cast<std::uint32_t>(engine::gpu::kGpuSurfaceProbeGpuByteSize)
+            };
+            SDL_GPUTransferBufferLocation probeDestination{resources_.probeDownloadBuffers[probeSlot], 0U};
+            SDL_DownloadFromGPUBuffer(readbackCopyPass, &probeSource, &probeDestination);
+            resources_.probeSlotMeta[probeSlot] = ProbeSlotDispatchMetadata{
+                worldState.surfaceAnchorGeneration,
+                cameraRayOriginMeters,
+                cameraRayDirectionUnit,
+                static_cast<float>(resources_.domainShiftRemainderEastMeters[3U]),
+                static_cast<float>(resources_.domainShiftRemainderNorthMeters[3U]),
+            };
+            resources_.lastDispatchedProbeSlot = probeSlot;
+            resources_.lastDispatchedIncludedProbe = true;
+            resources_.nextProbeBufferIndex =
+                static_cast<std::uint32_t>((probeSlot + 1U) % GpuSimulationResources::kProbeRingSlotCount);
+        }
+        if (canCopyPlanetSnapshot) {
             const std::uint32_t planetBytes = resources_.planetCellCount * static_cast<std::uint32_t>(sizeof(engine::gpu::GpuPlanetCellState));
             const std::uint32_t mantleLayerBytes =
                 resources_.planetCellCount * static_cast<std::uint32_t>(sizeof(engine::gpu::GpuPlanetMantleLayerState));
@@ -622,11 +592,9 @@ void GpuSimulationEngine::dispatchFrameSimulation(
             resources_.lastDispatchedPlanetReadbackElapsedSeconds = resources_.gpuPlanetCommittedElapsedSeconds;
             resources_.lastDispatchedPlanetReadbackStepCount = resources_.gpuPlanetCommittedStepCount;
             resources_.lastDispatchedPlanetReadbackGeneration = resources_.nextPlanetReadbackGeneration++;
-        } else if (forcePlanetDiagnosticsReadback) {
-            resources_.deferredPlanetReadbackRequested = true;
         }
+        SDL_EndGPUCopyPass(readbackCopyPass);
     }
-    SDL_EndGPUCopyPass(readbackCopyPass);
 }
 
 void GpuSimulationEngine::trackSubmittedFence(SDL_GPUFence* submittedFence, bool includedPlanetDiagnosticsCopy) noexcept {

@@ -1,6 +1,8 @@
-// Cohesive SDL_GPU buffer/transfer lifecycle and single-pass surface/ledger/interior upload and download helpers (421 lines).
+// Cohesive SDL_GPU buffer/transfer lifecycle and single-pass surface/ledger/interior upload and download helpers (519 lines).
 #include "simulation/fn/GpuTransferOperations.hpp"
 
+#include <algorithm>
+#include <cmath>
 #include <cstring>
 
 namespace derivean::render::simulation {
@@ -39,6 +41,7 @@ void releaseGpuSimulationResources(GpuSimulationResources& resources) noexcept {
         }
     }
     resources.lastDispatchedIncludedProbe = false;
+    resources.snapCameraToNextOriginProbe = false;
     if (resources.pendingPlanetReadbackFence != nullptr) {
         SDL_ReleaseGPUFence(device, resources.pendingPlanetReadbackFence);
         resources.pendingPlanetReadbackFence = nullptr;
@@ -416,6 +419,101 @@ void uploadSurfaceAnchorInteriorWithinCommandBuffer(
         &anchorInteriorColumn,
         static_cast<std::uint32_t>(sizeof(SurfaceAnchorInteriorColumn))
     );
+}
+
+bool sampleAuthoritativeGpuOriginSurfaceFoot(
+    const GpuSimulationResources& resources,
+    double planetReferenceFluidDepthMeters,
+    float& outFootHeightMeters,
+    float& outFootSolidFraction
+) noexcept {
+    if (resources.gpuDevice == nullptr ||
+        resources.surfaceCellStateBuffers[resources.activeSurfaceBufferIndex] == nullptr ||
+        resources.surfaceDownloadBuffer == nullptr) {
+        return false;
+    }
+
+    const double spacing = static_cast<double>(engine::gpu::gpuSurfaceDomainSpacingMeters[0U]);
+    const double halfSpan = 256.0 * spacing;
+    const double continuousEast =
+        (resources.domainShiftRemainderEastMeters[0U] + halfSpan) / spacing - 0.5;
+    const double continuousNorth =
+        (resources.domainShiftRemainderNorthMeters[0U] + halfSpan) / spacing - 0.5;
+    const std::uint32_t east0 = static_cast<std::uint32_t>(std::clamp(static_cast<int>(std::floor(continuousEast)), 0, 510));
+    const std::uint32_t north0 = static_cast<std::uint32_t>(std::clamp(static_cast<int>(std::floor(continuousNorth)), 0, 510));
+    const double weightEast = std::clamp(continuousEast - static_cast<double>(east0), 0.0, 1.0);
+    const double weightNorth = std::clamp(continuousNorth - static_cast<double>(north0), 0.0, 1.0);
+
+    constexpr std::uint32_t kCellBytes = static_cast<std::uint32_t>(sizeof(engine::gpu::GpuSurfaceCellState));
+    constexpr std::uint32_t kRowPairBytes = 2U * kCellBytes;
+    const std::uint32_t row0OffsetBytes =
+        (north0 * engine::gpu::gpuSurfaceDomainDimension + east0) * kCellBytes;
+    const std::uint32_t row1OffsetBytes =
+        ((north0 + 1U) * engine::gpu::gpuSurfaceDomainDimension + east0) * kCellBytes;
+
+    SDL_GPUCommandBuffer* commandBuffer = SDL_AcquireGPUCommandBuffer(resources.gpuDevice);
+    if (commandBuffer == nullptr) {
+        return false;
+    }
+    SDL_GPUCopyPass* copyPass = SDL_BeginGPUCopyPass(commandBuffer);
+    if (copyPass == nullptr) {
+        SDL_CancelGPUCommandBuffer(commandBuffer);
+        return false;
+    }
+    SDL_GPUBuffer* activeBuffer = resources.surfaceCellStateBuffers[resources.activeSurfaceBufferIndex];
+    SDL_GPUBufferRegion row0Source{activeBuffer, row0OffsetBytes, kRowPairBytes};
+    SDL_GPUTransferBufferLocation row0Destination{resources.surfaceDownloadBuffer, 0U};
+    SDL_DownloadFromGPUBuffer(copyPass, &row0Source, &row0Destination);
+
+    SDL_GPUBufferRegion row1Source{activeBuffer, row1OffsetBytes, kRowPairBytes};
+    SDL_GPUTransferBufferLocation row1Destination{resources.surfaceDownloadBuffer, kRowPairBytes};
+    SDL_DownloadFromGPUBuffer(copyPass, &row1Source, &row1Destination);
+    SDL_EndGPUCopyPass(copyPass);
+
+    SDL_GPUFence* fence = SDL_SubmitGPUCommandBufferAndAcquireFence(commandBuffer);
+    if (fence == nullptr) {
+        return false;
+    }
+    SDL_WaitForGPUFences(resources.gpuDevice, true, &fence, 1U);
+    SDL_ReleaseGPUFence(resources.gpuDevice, fence);
+
+    void* mapped = SDL_MapGPUTransferBuffer(resources.gpuDevice, resources.surfaceDownloadBuffer, false);
+    if (mapped == nullptr) {
+        return false;
+    }
+    std::array<engine::gpu::GpuSurfaceCellState, 4U> cells{};
+    std::memcpy(cells.data(), mapped, 4U * kCellBytes);
+    SDL_UnmapGPUTransferBuffer(resources.gpuDevice, resources.surfaceDownloadBuffer);
+
+    const float planetRefDepth = static_cast<float>(planetReferenceFluidDepthMeters);
+    const float domain0RefDepth = engine::gpu::gpuSurfaceDomainReferenceDepthMeters[0U];
+    auto evalCellHeight = [&](const engine::gpu::GpuSurfaceCellState& cell) noexcept -> double {
+        const double planetOffset =
+            (cell.thermalColumnDepthMeters > 0.0f && planetRefDepth > 0.0f)
+                ? static_cast<double>(cell.thermalColumnDepthMeters - planetRefDepth)
+                : 0.0;
+        const double fluidDepth = std::max(static_cast<double>(cell.fluidDepthMeters), 1.0e-3);
+        return static_cast<double>(cell.bedrockElevationMeters) + planetOffset +
+               (fluidDepth - static_cast<double>(domain0RefDepth));
+    };
+
+    const double w00 = (1.0 - weightEast) * (1.0 - weightNorth);
+    const double w10 = weightEast * (1.0 - weightNorth);
+    const double w01 = (1.0 - weightEast) * weightNorth;
+    const double w11 = weightEast * weightNorth;
+    outFootHeightMeters = static_cast<float>(
+        w00 * evalCellHeight(cells[0]) +
+        w10 * evalCellHeight(cells[1]) +
+        w01 * evalCellHeight(cells[2]) +
+        w11 * evalCellHeight(cells[3])
+    );
+    outFootSolidFraction = static_cast<float>(
+        w00 * static_cast<double>(cells[0].solidFraction) +
+        w10 * static_cast<double>(cells[1].solidFraction) +
+        w01 * static_cast<double>(cells[2].solidFraction) +
+        w11 * static_cast<double>(cells[3].solidFraction)
+    );
+    return true;
 }
 
 } // namespace derivean::render::simulation

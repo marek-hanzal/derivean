@@ -1,4 +1,4 @@
-// Cohesive headless GPU production diagnostics CLI with CFL-safe live substep decomposition, macro radiative jump dispatch, and post-run stability verification (323 lines).
+// Cohesive headless GPU production diagnostics CLI with strict token validation, CFL-safe live substep decomposition, macro radiative jump dispatch, and post-run stability verification (423 lines).
 #include "device/service/GraphicsDevice.hpp"
 #include "material/fn/MaterialCatalog.hpp"
 #include "planet/fn/InitializePlanetState.hpp"
@@ -10,11 +10,45 @@
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_main.h>
 #include <algorithm>
+#include <cerrno>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <limits>
 #include <string_view>
+
+namespace {
+
+bool parseStrictDouble(const char* token, double& outValue) noexcept {
+    if (token == nullptr || *token == '\0') {
+        return false;
+    }
+    errno = 0;
+    char* endPointer = nullptr;
+    const double parsed = std::strtod(token, &endPointer);
+    if (errno == ERANGE || endPointer == token || *endPointer != '\0' || !std::isfinite(parsed)) {
+        return false;
+    }
+    outValue = parsed;
+    return true;
+}
+
+bool parseStrictUnsigned64(const char* token, std::uint64_t& outValue) noexcept {
+    if (token == nullptr || *token == '\0' || token[0] == '-' || token[0] == '+') {
+        return false;
+    }
+    errno = 0;
+    char* endPointer = nullptr;
+    const unsigned long long parsed = std::strtoull(token, &endPointer, 10);
+    if (errno == ERANGE || endPointer == token || *endPointer != '\0') {
+        return false;
+    }
+    outValue = static_cast<std::uint64_t>(parsed);
+    return true;
+}
+
+} // namespace
 
 int main(int argumentCount, char** argumentValues) {
     using namespace derivean;
@@ -30,31 +64,84 @@ int main(int argumentCount, char** argumentValues) {
 
     for (int argumentIndex = 1; argumentIndex < argumentCount; ++argumentIndex) {
         const std::string_view argument(argumentValues[argumentIndex]);
-        if (argument == "--steps" && argumentIndex + 1 < argumentCount) {
-            liveStepCount = std::strtoull(argumentValues[++argumentIndex], nullptr, 10);
-        } else if (argument == "--step-seconds" && argumentIndex + 1 < argumentCount) {
-            stepDeltaSeconds = std::strtod(argumentValues[++argumentIndex], nullptr);
-        } else if (argument == "--jump-days" && argumentIndex + 1 < argumentCount) {
-            jumpDurationDays = std::strtod(argumentValues[++argumentIndex], nullptr);
-        } else if (argument == "--spacing-km" && argumentIndex + 1 < argumentCount) {
-            targetCellSpacingKilometers = std::strtod(argumentValues[++argumentIndex], nullptr);
-        } else if (argument == "--lloyd" && argumentIndex + 1 < argumentCount) {
-            lloydRelaxationIterations = static_cast<std::uint32_t>(std::strtoul(argumentValues[++argumentIndex], nullptr, 10));
-        } else if (argument == "--seed" && argumentIndex + 1 < argumentCount) {
-            randomSeed = std::strtoull(argumentValues[++argumentIndex], nullptr, 10);
-        } else if (argument == "--latitude" && argumentIndex + 1 < argumentCount) {
-            probeLatitudeDegrees = std::strtod(argumentValues[++argumentIndex], nullptr);
-        } else if (argument == "--longitude" && argumentIndex + 1 < argumentCount) {
-            probeLongitudeDegrees = std::strtod(argumentValues[++argumentIndex], nullptr);
+        auto requireValue = [&](const char* optionName) -> const char* {
+            if (argumentIndex + 1 >= argumentCount) {
+                std::fprintf(stderr, "[diagnostics] Missing value for %s.\n", optionName);
+                return nullptr;
+            }
+            return argumentValues[++argumentIndex];
+        };
+
+        if (argument == "--steps") {
+            const char* rawValue = requireValue("--steps");
+            if (rawValue == nullptr || !parseStrictUnsigned64(rawValue, liveStepCount)) {
+                std::fprintf(stderr, "[diagnostics] Invalid --steps value: %s\n", rawValue != nullptr ? rawValue : "<missing>");
+                return 1;
+            }
+        } else if (argument == "--step-seconds") {
+            const char* rawValue = requireValue("--step-seconds");
+            if (rawValue == nullptr || !parseStrictDouble(rawValue, stepDeltaSeconds)) {
+                std::fprintf(stderr, "[diagnostics] Invalid --step-seconds value: %s\n", rawValue != nullptr ? rawValue : "<missing>");
+                return 1;
+            }
+        } else if (argument == "--jump-days") {
+            const char* rawValue = requireValue("--jump-days");
+            if (rawValue == nullptr || !parseStrictDouble(rawValue, jumpDurationDays)) {
+                std::fprintf(stderr, "[diagnostics] Invalid --jump-days value: %s\n", rawValue != nullptr ? rawValue : "<missing>");
+                return 1;
+            }
+        } else if (argument == "--spacing-km") {
+            const char* rawValue = requireValue("--spacing-km");
+            if (rawValue == nullptr || !parseStrictDouble(rawValue, targetCellSpacingKilometers)) {
+                std::fprintf(stderr, "[diagnostics] Invalid --spacing-km value: %s\n", rawValue != nullptr ? rawValue : "<missing>");
+                return 1;
+            }
+        } else if (argument == "--lloyd") {
+            std::uint64_t parsedLloyd = 0ULL;
+            const char* rawValue = requireValue("--lloyd");
+            if (rawValue == nullptr || !parseStrictUnsigned64(rawValue, parsedLloyd) ||
+                parsedLloyd > std::numeric_limits<std::uint32_t>::max()) {
+                std::fprintf(stderr, "[diagnostics] Invalid --lloyd value: %s\n", rawValue != nullptr ? rawValue : "<missing>");
+                return 1;
+            }
+            lloydRelaxationIterations = static_cast<std::uint32_t>(parsedLloyd);
+        } else if (argument == "--seed") {
+            const char* rawValue = requireValue("--seed");
+            if (rawValue == nullptr || !parseStrictUnsigned64(rawValue, randomSeed)) {
+                std::fprintf(stderr, "[diagnostics] Invalid --seed value: %s\n", rawValue != nullptr ? rawValue : "<missing>");
+                return 1;
+            }
+        } else if (argument == "--latitude") {
+            const char* rawValue = requireValue("--latitude");
+            if (rawValue == nullptr || !parseStrictDouble(rawValue, probeLatitudeDegrees)) {
+                std::fprintf(stderr, "[diagnostics] Invalid --latitude value: %s\n", rawValue != nullptr ? rawValue : "<missing>");
+                return 1;
+            }
+        } else if (argument == "--longitude") {
+            const char* rawValue = requireValue("--longitude");
+            if (rawValue == nullptr || !parseStrictDouble(rawValue, probeLongitudeDegrees)) {
+                std::fprintf(stderr, "[diagnostics] Invalid --longitude value: %s\n", rawValue != nullptr ? rawValue : "<missing>");
+                return 1;
+            }
+        } else {
+            std::fprintf(stderr, "[diagnostics] Unknown CLI option: %.*s\n", static_cast<int>(argument.size()), argument.data());
+            return 1;
         }
     }
 
+    constexpr double kSecondsPerDay = 86400.0;
+    constexpr double kMaximumSupportedJumpDays = 3652500.0; // 10,000 years (~120,000 canonical seasonal macro steps)
+    const double jumpDurationSeconds = jumpDurationDays * kSecondsPerDay;
     if (!std::isfinite(stepDeltaSeconds) || (liveStepCount > 0ULL && stepDeltaSeconds <= 0.0) ||
         !std::isfinite(jumpDurationDays) || jumpDurationDays < 0.0 ||
-        !std::isfinite(targetCellSpacingKilometers) || targetCellSpacingKilometers <= 0.0) {
+        !std::isfinite(jumpDurationSeconds) || jumpDurationDays > kMaximumSupportedJumpDays ||
+        !std::isfinite(targetCellSpacingKilometers) || targetCellSpacingKilometers <= 0.0 ||
+        !std::isfinite(probeLatitudeDegrees) || std::abs(probeLatitudeDegrees) > 90.0 ||
+        !std::isfinite(probeLongitudeDegrees)) {
         std::fprintf(
             stderr,
-            "[diagnostics] Invalid CLI parameters: --step-seconds must be finite and > 0, --jump-days >= 0, --spacing-km > 0.\n"
+            "[diagnostics] Invalid CLI parameters: --step-seconds > 0, 0 <= --jump-days <= %.0f (finite seconds), --spacing-km > 0, |latitude| <= 90.\n",
+            kMaximumSupportedJumpDays
         );
         return 1;
     }
@@ -184,11 +271,24 @@ int main(int argumentCount, char** argumentValues) {
         std::chrono::duration<double, std::milli>(liveRunEnd - liveRunStart).count();
 
     double jumpRunMilliseconds = 0.0;
-    if (jumpDurationDays > 0.0) {
+    if (jumpDurationSeconds > 0.0) {
         const auto jumpStart = std::chrono::steady_clock::now();
         SDL_GPUCommandBuffer* jumpCommandBuffer = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
-        gpuSimulationEngine.dispatchRadiativeTimeJump(jumpCommandBuffer, worldState, jumpDurationDays * 86400.0);
-        SDL_SubmitGPUCommandBuffer(jumpCommandBuffer);
+        if (jumpCommandBuffer == nullptr) {
+            std::fprintf(stderr, "[diagnostics] Failed to acquire GPU command buffer for radiative jump.\n");
+            gpuSimulationEngine.shutdown();
+            graphicsDevice.shutdown();
+            SDL_Quit();
+            return 1;
+        }
+        gpuSimulationEngine.dispatchRadiativeTimeJump(jumpCommandBuffer, worldState, jumpDurationSeconds);
+        if (!SDL_SubmitGPUCommandBuffer(jumpCommandBuffer)) {
+            std::fprintf(stderr, "[diagnostics] Failed to submit GPU command buffer for radiative jump.\n");
+            gpuSimulationEngine.shutdown();
+            graphicsDevice.shutdown();
+            SDL_Quit();
+            return 1;
+        }
         SDL_WaitForGPUIdle(graphicsDevice.deviceHandle());
         const auto jumpEnd = std::chrono::steady_clock::now();
         jumpRunMilliseconds = std::chrono::duration<double, std::milli>(jumpEnd - jumpStart).count();

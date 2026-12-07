@@ -1,4 +1,4 @@
-// Cohesive world lifecycle, landing transitions, deterministic 1/60 s micro-step accumulator, orbital time-warp queue, relief envelope, and derived horizon crosshair fallback (786 lines).
+// Cohesive world lifecycle, landing transitions, deterministic 1/60 s micro-step accumulator, orbital time-warp queue, relief envelope, and derived horizon crosshair fallback (774 lines).
 #include "world/fn/SimulationWorldFunctions.hpp"
 
 #include "camera/fn/CameraOperations.hpp"
@@ -118,19 +118,6 @@ void landAtPlanetDirection(
     const double greatCircleMeters =
         std::acos(cosineAngle) * worldState.planetConfiguration.planetRadiusMeters;
 
-    const auto landingSample = simulation::planet::samplePlanetContinuousAtDirection(
-        worldState.planetGrid, worldState.planetConfiguration, worldState.currentPlanetState, normalizedTarget
-    );
-    worldState.cameraState.surfacePitchRadians = -0.14f;
-    worldState.cameraState.surfacePositionMeters = glm::vec3{
-        0.0f,
-        static_cast<float>(landingSample.surfaceElevationOffsetMeters) +
-            worldState.cameraState.eyeHeightAboveSurfaceMeters,
-        0.0f,
-    };
-    worldState.playerLocomotion.verticalVelocityMetersPerSecond = 0.0f;
-    worldState.playerLocomotion.isGrounded = true;
-
     // Case 1: Re-landing at the same committed spot preserves live evolved GPU surface state untouched
     // ONLY if the active GPU surface buffer matches the current orbital macro epoch (#87).
     // If orbital time-warp advanced the planet while in orbit, force a fresh surface rebuild before entering SurfaceVoxels.
@@ -144,11 +131,17 @@ void landAtPlanetDirection(
             worldState.pendingSurfaceTransition.nearbyDeltaEastMeters = 0.0;
             worldState.pendingSurfaceTransition.nearbyDeltaNorthMeters = 0.0;
             worldState.pendingSurfaceTransition.pendingRegionSwitch = true;
-            worldState.surfaceAnchor = previousAnchor;
-            worldState.pendingGpuShiftEastMeters = 0.0;
-            worldState.pendingGpuShiftNorthMeters = 0.0;
             return;
         }
+        worldState.cameraState.surfacePitchRadians = -0.14f;
+        worldState.cameraState.surfacePositionMeters = glm::vec3{
+            0.0f,
+            worldState.latestSurfaceProbeResult.playerFootSurfaceHeightMeters +
+                worldState.cameraState.eyeHeightAboveSurfaceMeters,
+            0.0f,
+        };
+        worldState.playerLocomotion.verticalVelocityMetersPerSecond = 0.0f;
+        worldState.playerLocomotion.isGrounded = true;
         if (!worldState.pendingSurfaceTransition.isReplayInProgress) {
             worldState.activeViewMode = camera::ViewMode::SurfaceVoxels;
         }
@@ -158,8 +151,8 @@ void landAtPlanetDirection(
     // Case 2: Any new planetary landing (nearby or distant) goes through the region transition manager so
     // the departing site's live fine detail is ALWAYS cached before shifting or switching, and any catch-up
     // replay is budgeted across frames before publishing SurfaceVoxels.
-    // Project geodesic arc displacement into previousAnchor's tangent basis, and parallel-transport the
-    // local basis on nearby shifts (< 12 km) so world-space coordinates stay locked even across poles (#72).
+    // Keep worldState.surfaceAnchor, surfaceAnchorGeneration, and cameraState untouched until
+    // preparePendingSurfaceTransition confirms GPU upload/init/shift success (#111 P1).
     const simulation::math::Vector3Double tangentDisplacement = simulation::math::subtractVectors(
         normalizedTarget,
         simulation::math::scaleVector(previousAnchor.anchorDirection, cosineAngle)
@@ -192,11 +185,6 @@ void landAtPlanetDirection(
     worldState.pendingSurfaceTransition.nearbyDeltaEastMeters = isNearbyFootprintShift ? deltaEastMeters : 0.0;
     worldState.pendingSurfaceTransition.nearbyDeltaNorthMeters = isNearbyFootprintShift ? deltaNorthMeters : 0.0;
     worldState.pendingSurfaceTransition.pendingRegionSwitch = true;
-    worldState.surfaceAnchor = targetAnchor;
-    worldState.surfaceAnchorGeneration += 1ULL;
-    worldState.pendingCrosshairTeleport = false;
-    worldState.pendingGpuShiftEastMeters = 0.0;
-    worldState.pendingGpuShiftNorthMeters = 0.0;
 }
 
 void switchActiveViewMode(SimulationWorldState& worldState, camera::ViewMode targetViewMode) {

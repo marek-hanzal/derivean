@@ -13,10 +13,12 @@ namespace derivean::render::simulation {
 
 namespace {
 
-void publishArrivalSurfaceFootHeight(
+void publishProvisionalReplayArrivalHeight(
     GpuSimulationResources& resources,
     engine::world::SimulationWorldState& worldState
 ) noexcept {
+    // Provisional height for the single frame between multi-frame replay completion on an open command buffer
+    // and the authoritative SurfaceProbe readback encoded on that exact same command buffer (#112).
     const auto arrivalSample = derivean::simulation::planet::samplePlanetContinuousAtDirection(
         worldState.planetGrid,
         worldState.planetConfiguration,
@@ -27,8 +29,14 @@ void publishArrivalSurfaceFootHeight(
         arrivalSample.specificEnthalpyEquivalentKelvin,
         worldState.currentPlanetState.primaryFluidMaterial
     );
+    const bool differentiationActive =
+        worldState.planetConfiguration.interiorConfiguration.enableInteriorGeothermalHeat &&
+        worldState.planetConfiguration.interiorConfiguration.enableDifferentiationAndIsostasy;
+    const double crustMaturityScale =
+        differentiationActive ? std::clamp(arrivalSample.chemicalCrustThicknessMeters / 200.0, 0.0, 1.0) : 0.0;
     const double solidScale =
-        1.0 - derivean::simulation::material::computeMobileLiquidFraction(arrivalEq.solidFraction);
+        (1.0 - derivean::simulation::material::computeMobileLiquidFraction(arrivalEq.solidFraction)) *
+        crustMaturityScale;
     const auto reliefParams =
         engine::gpu::buildSurfaceCrustReliefParams(worldState.planetConfiguration, worldState.surfaceAnchor);
     const double reliefM = (solidScale > 0.0)
@@ -38,6 +46,7 @@ void publishArrivalSurfaceFootHeight(
         : 0.0;
     const float footH = static_cast<float>(arrivalSample.surfaceElevationOffsetMeters + reliefM);
     resources.latestProbeResult = engine::gpu::GpuSurfaceProbeResult{};
+    resources.latestProbeResult.probeAnchorGeneration = worldState.surfaceAnchorGeneration;
     resources.latestProbeResult.playerFootSurfaceHeightMeters = footH;
     resources.latestProbeResult.footEastSurfaceHeightMeters = footH;
     resources.latestProbeResult.footWestSurfaceHeightMeters = footH;
@@ -45,9 +54,12 @@ void publishArrivalSurfaceFootHeight(
     resources.latestProbeResult.footSouthSurfaceHeightMeters = footH;
     resources.latestProbeResult.footSolidFraction = static_cast<float>(arrivalEq.solidFraction);
     resources.publishedProbeSequence = resources.nextProbeSequence++;
+    resources.snapCameraToNextOriginProbe = true;
     worldState.latestSurfaceProbeResult = resources.latestProbeResult;
-    worldState.cameraState.surfacePositionMeters.y =
-        footH + worldState.cameraState.eyeHeightAboveSurfaceMeters;
+    worldState.cameraState.surfacePitchRadians = -0.14f;
+    worldState.cameraState.surfacePositionMeters = glm::vec3{
+        0.0f, footH + worldState.cameraState.eyeHeightAboveSurfaceMeters, 0.0f
+    };
     worldState.playerLocomotion.verticalVelocityMetersPerSecond = 0.0f;
     worldState.playerLocomotion.isGrounded = true;
 }
@@ -161,7 +173,7 @@ void advanceReplayBudgetOnCommandBuffer(
         replay.isActive = false;
         worldState.pendingSurfaceTransition.isReplayInProgress = false;
         worldState.pendingSurfaceTransition.replayProgressFraction = 1.0;
-        publishArrivalSurfaceFootHeight(resources, worldState);
+        publishProvisionalReplayArrivalHeight(resources, worldState);
         worldState.activeViewMode = engine::camera::ViewMode::SurfaceVoxels;
     } else {
         const std::uint64_t totalEventWork =
@@ -196,7 +208,7 @@ void queueOrCompleteSurfaceReplay(
     if (totalWorkItems == 0ULL) {
         worldState.pendingSurfaceTransition.isReplayInProgress = false;
         worldState.pendingSurfaceTransition.replayProgressFraction = 1.0;
-        publishArrivalSurfaceFootHeight(resources, worldState);
+        publishAuthoritativeGpuOriginFootProbe(resources, worldState, true);
         worldState.activeViewMode = engine::camera::ViewMode::SurfaceVoxels;
         return;
     }
@@ -225,6 +237,7 @@ void queueOrCompleteSurfaceReplay(
             SDL_WaitForGPUFences(resources.gpuDevice, true, &fence, 1U);
             SDL_ReleaseGPUFence(resources.gpuDevice, fence);
         }
+        publishAuthoritativeGpuOriginFootProbe(resources, worldState, true);
     }
 }
 

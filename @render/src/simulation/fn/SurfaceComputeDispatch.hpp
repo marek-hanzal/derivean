@@ -63,7 +63,8 @@ void dispatchSurfacePhysicsSubsteps(
 ) noexcept;
 
 // Executes coordinate-preserving non-wrapping shift across all 4 domains + boundary ledger accounting.
-void dispatchSurfaceShift(
+// Returns false without flipping activeSurfaceBufferIndex if pipeline/buffers are unavailable (#111).
+bool dispatchSurfaceShift(
     SDL_GPUCommandBuffer* commandBuffer,
     GpuSimulationResources& resources,
     double shiftDeltaEastMeters,
@@ -73,6 +74,14 @@ void dispatchSurfaceShift(
     double fallbackThermalColumnDepthMeters = 0.0,
     const engine::gpu::SurfacePlanetSpatialPatch* planetSpatialPatch = nullptr,
     const engine::gpu::GpuCrustReliefParams* crustReliefParams = nullptr
+) noexcept;
+
+// Reads the authoritative 4-cell Domain 0 origin footprint (256 B) directly from the active GPU surface buffer
+// and publishes playerFootSurfaceHeightMeters, footSolidFraction, and grounded camera Y (#112).
+bool publishAuthoritativeGpuOriginFootProbe(
+    GpuSimulationResources& resources,
+    engine::world::SimulationWorldState& worldState,
+    bool resetCameraHorizontalAndPitch
 ) noexcept;
 
 // Executes closed-form Stefan-Boltzmann + solar + deep-interior geothermal exchange across all 1,048,576 surface columns

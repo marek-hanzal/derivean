@@ -1,4 +1,4 @@
-// Cohesive GPU surface compute pass dispatchers: domain initialization, substepped physics, two-way coupling, reflux, shift, cooling/geothermal, and probe (885 lines).
+// Cohesive GPU surface compute pass dispatchers: domain initialization, substepped physics, two-way coupling, reflux, shift, cooling/geothermal, origin foot sync, and probe (946 lines).
 #include "simulation/fn/SurfaceComputeDispatch.hpp"
 
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
@@ -577,7 +577,7 @@ void dispatchSurfacePhysicsSubsteps(
     dispatchTwoWaySurfaceCoupling(commandBuffer, resources);
 }
 
-void dispatchSurfaceShift(
+bool dispatchSurfaceShift(
     SDL_GPUCommandBuffer* commandBuffer,
     GpuSimulationResources& resources,
     double shiftDeltaEastMeters,
@@ -588,6 +588,17 @@ void dispatchSurfaceShift(
     const engine::gpu::SurfacePlanetSpatialPatch* planetSpatialPatch,
     const engine::gpu::GpuCrustReliefParams* crustReliefParams
 ) noexcept {
+    if (commandBuffer == nullptr || resources.gpuDevice == nullptr ||
+        resources.surfaceFluidShiftPipeline == nullptr ||
+        resources.surfaceCellStateBuffers[0] == nullptr ||
+        resources.surfaceCellStateBuffers[1] == nullptr ||
+        resources.groupFluxScratchBuffer == nullptr ||
+        resources.materialTableBuffer == nullptr ||
+        resources.surfacePlanetPatchBuffer == nullptr ||
+        resources.domainBoundaryLedgerBuffer == nullptr ||
+        resources.surfaceLedgerAccumulatePipeline == nullptr) {
+        return false;
+    }
     SurfaceShiftUniforms shiftUniforms{};
     shiftUniforms.domainSpacingsMeters = glm::vec4{
         engine::gpu::gpuSurfaceDomainSpacingMeters[0],
@@ -628,7 +639,7 @@ void dispatchSurfaceShift(
     }
 
     if (!anyDomainShifted) {
-        return;
+        return true;
     }
 
     if (planetSpatialPatch != nullptr && planetSpatialPatch->hasSpatialSamples &&
@@ -707,6 +718,9 @@ void dispatchSurfaceShift(
         SDL_GPUStorageBufferReadWriteBinding{resources.groupFluxScratchBuffer, false},
     };
     SDL_GPUComputePass* shiftPass = SDL_BeginGPUComputePass(commandBuffer, nullptr, 0U, outputBindings, 2U);
+    if (shiftPass == nullptr) {
+        return false;
+    }
     SDL_BindGPUComputePipeline(shiftPass, resources.surfaceFluidShiftPipeline);
     SDL_GPUBuffer* readOnlyBuffers[3] = {
         resources.surfaceCellStateBuffers[resources.activeSurfaceBufferIndex],
@@ -722,6 +736,53 @@ void dispatchSurfaceShift(
     for (std::uint32_t domainIndex = 0U; domainIndex < engine::gpu::gpuSurfaceDomainCount; ++domainIndex) {
         dispatchLedgerAccumulation(commandBuffer, resources, domainIndex, domainIndex * kGroupsPerDomain, kGroupsPerDomain);
     }
+    return true;
+}
+
+bool publishAuthoritativeGpuOriginFootProbe(
+    GpuSimulationResources& resources,
+    engine::world::SimulationWorldState& worldState,
+    bool resetCameraHorizontalAndPitch
+) noexcept {
+    float footHeightMeters = 0.0f;
+    float footSolidFraction = 0.0f;
+    if (!sampleAuthoritativeGpuOriginSurfaceFoot(
+            resources,
+            worldState.planetConfiguration.referenceFluidDepthMeters,
+            footHeightMeters,
+            footSolidFraction
+        )) {
+        return false;
+    }
+    resources.latestProbeResult = engine::gpu::GpuSurfaceProbeResult{};
+    resources.latestProbeResult.probeAnchorGeneration = worldState.surfaceAnchorGeneration;
+    resources.latestProbeResult.playerFootSurfaceHeightMeters = footHeightMeters;
+    resources.latestProbeResult.footEastSurfaceHeightMeters = footHeightMeters;
+    resources.latestProbeResult.footWestSurfaceHeightMeters = footHeightMeters;
+    resources.latestProbeResult.footNorthSurfaceHeightMeters = footHeightMeters;
+    resources.latestProbeResult.footSouthSurfaceHeightMeters = footHeightMeters;
+    resources.latestProbeResult.footSolidFraction = footSolidFraction;
+    resources.latestProbeResult.domain3RemainderEastMeters =
+        static_cast<float>(resources.domainShiftRemainderEastMeters[3U]);
+    resources.latestProbeResult.domain3RemainderNorthMeters =
+        static_cast<float>(resources.domainShiftRemainderNorthMeters[3U]);
+    resources.publishedProbeSequence = resources.nextProbeSequence++;
+    resources.snapCameraToNextOriginProbe = false;
+    worldState.latestSurfaceProbeResult = resources.latestProbeResult;
+
+    const float targetEyeY = footHeightMeters + worldState.cameraState.eyeHeightAboveSurfaceMeters;
+    if (resetCameraHorizontalAndPitch) {
+        worldState.cameraState.surfacePitchRadians = -0.14f;
+        worldState.cameraState.surfacePositionMeters = glm::vec3{0.0f, targetEyeY, 0.0f};
+        worldState.playerLocomotion.verticalVelocityMetersPerSecond = 0.0f;
+        worldState.playerLocomotion.isGrounded = true;
+    } else if (worldState.cameraState.isWalkModeEnabled ||
+               worldState.cameraState.surfacePositionMeters.y < targetEyeY) {
+        worldState.cameraState.surfacePositionMeters.y = targetEyeY;
+        worldState.playerLocomotion.verticalVelocityMetersPerSecond = 0.0f;
+        worldState.playerLocomotion.isGrounded = true;
+    }
+    return true;
 }
 
 void dispatchSurfaceRadiativeCoolingPass(

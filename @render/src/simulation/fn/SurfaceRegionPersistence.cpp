@@ -1,4 +1,4 @@
-// Cohesive LRU cache, orbital macro-epoch invalidation, epoch-deduplicated vertex snapshot compaction, and transactional GPU-initialized landing transitions (895 lines).
+// Cohesive LRU cache, orbital macro-epoch invalidation, epoch-deduplicated vertex snapshot compaction, and transactional GPU-initialized landing transitions (874 lines).
 #include "simulation/fn/SurfaceRegionPersistence.hpp"
 
 #include "gpu/fn/BuildGpuInitialBuffers.hpp"
@@ -562,6 +562,8 @@ void preparePendingSurfaceTransition(
         worldState.surfaceAnchor = cachedTarget->surfaceAnchor;
         worldState.surfaceAnchorGeneration += 1ULL;
         worldState.pendingCrosshairTeleport = false;
+        worldState.pendingGpuShiftEastMeters = 0.0;
+        worldState.pendingGpuShiftNorthMeters = 0.0;
         resources.domainShiftRemainderEastMeters = cachedTarget->domainShiftRemainderEastMeters;
         resources.domainShiftRemainderNorthMeters = cachedTarget->domainShiftRemainderNorthMeters;
 
@@ -622,6 +624,8 @@ void preparePendingSurfaceTransition(
         worldState.surfaceAnchor = evictedHistory->currentAnchor;
         worldState.surfaceAnchorGeneration += 1ULL;
         worldState.pendingCrosshairTeleport = false;
+        worldState.pendingGpuShiftEastMeters = 0.0;
+        worldState.pendingGpuShiftNorthMeters = 0.0;
         resources.domainShiftRemainderEastMeters = evictedHistory->creationDomainShiftRemainderEastMeters;
         resources.domainShiftRemainderNorthMeters = evictedHistory->creationDomainShiftRemainderNorthMeters;
 
@@ -711,6 +715,11 @@ void preparePendingSurfaceTransition(
             persistence.activeRegionHistory.appliedShifts.push_back(nearbyShift);
             upsertVisitedRegionHistory(persistence, persistence.activeRegionHistory, planetRadius);
             persistence.replayState.replayShifts.push_back(nearbyShift);
+            worldState.surfaceAnchor = transition.targetAnchor;
+            worldState.surfaceAnchorGeneration += 1ULL;
+            worldState.pendingCrosshairTeleport = false;
+            worldState.pendingGpuShiftEastMeters = 0.0;
+            worldState.pendingGpuShiftNorthMeters = 0.0;
             worldState.pendingSurfaceTransition.isReplayInProgress = true;
             worldState.activeViewMode = engine::camera::ViewMode::OrbitalGlobe;
             return;
@@ -727,68 +736,61 @@ void preparePendingSurfaceTransition(
             worldState.pendingSurfaceTransition = transition;
             return;
         }
+        const std::uint32_t savedActiveSurfaceBufferIndex = resources.activeSurfaceBufferIndex;
         const auto savedRemainderEast = resources.domainShiftRemainderEastMeters;
         const auto savedRemainderNorth = resources.domainShiftRemainderNorthMeters;
+        auto rollbackPathC = [&]() noexcept {
+            resources.activeSurfaceBufferIndex = savedActiveSurfaceBufferIndex;
+            resources.domainShiftRemainderEastMeters = savedRemainderEast;
+            resources.domainShiftRemainderNorthMeters = savedRemainderNorth;
+            worldState.pendingSurfaceTransition = transition;
+        };
         // Continuously track the target anchor's barycentric interior thermal state on GPU across shifts (#93, #112).
         uploadSurfaceAnchorInteriorWithinCommandBuffer(shiftCommandBuffer, resources, targetInteriorColumn);
-        dispatchSurfaceShift(
-            shiftCommandBuffer,
-            resources,
-            transition.nearbyDeltaEastMeters,
-            transition.nearbyDeltaNorthMeters,
-            fallbackState,
-            anchorSample.specificEnthalpyEquivalentKelvin,
-            anchorSample.fluidDepthMeters,
-            &nearbySpatialPatch,
-            &nearbyCrustRelief
-        );
+        if (!dispatchSurfaceShift(
+                shiftCommandBuffer,
+                resources,
+                transition.nearbyDeltaEastMeters,
+                transition.nearbyDeltaNorthMeters,
+                fallbackState,
+                anchorSample.specificEnthalpyEquivalentKelvin,
+                anchorSample.fluidDepthMeters,
+                &nearbySpatialPatch,
+                &nearbyCrustRelief
+            )) {
+            std::fprintf(
+                stderr,
+                "[render] Path C GPU shift dispatch failed; rolling back active buffer and pending transition.\n"
+            );
+            SDL_CancelGPUCommandBuffer(shiftCommandBuffer);
+            rollbackPathC();
+            return;
+        }
         SDL_GPUFence* fence = SDL_SubmitGPUCommandBufferAndAcquireFence(shiftCommandBuffer);
         if (fence == nullptr) {
             std::fprintf(
                 stderr,
-                "[render] Path C GPU shift submission failed; deferring nearby landing transition.\n"
+                "[render] Path C GPU shift submission failed; rolling back active buffer and pending transition.\n"
             );
-            resources.domainShiftRemainderEastMeters = savedRemainderEast;
-            resources.domainShiftRemainderNorthMeters = savedRemainderNorth;
-            worldState.pendingSurfaceTransition = transition;
+            rollbackPathC();
             return;
         }
         SDL_WaitForGPUFences(resources.gpuDevice, true, &fence, 1U);
         SDL_ReleaseGPUFence(resources.gpuDevice, fence);
 
+        worldState.surfaceAnchor = transition.targetAnchor;
+        worldState.surfaceAnchorGeneration += 1ULL;
+        worldState.pendingCrosshairTeleport = false;
+        worldState.pendingGpuShiftEastMeters = 0.0;
+        worldState.pendingGpuShiftNorthMeters = 0.0;
         persistence.activeRegionHistory.currentAnchor = transition.targetAnchor;
         persistence.activeRegionHistory.appliedShifts.push_back(nearbyShift);
         compactActiveRegionShiftHistoryIfFullyEvicted(persistence);
         upsertVisitedRegionHistory(persistence, persistence.activeRegionHistory, planetRadius);
 
-        const auto arrivalEq = derivean::simulation::material::equilibratePhaseFromEnthalpy(
-            anchorSample.specificEnthalpyEquivalentKelvin,
-            worldState.currentPlanetState.primaryFluidMaterial
-        );
-        const double arrivalSolidScale =
-            1.0 - derivean::simulation::material::computeMobileLiquidFraction(arrivalEq.solidFraction);
-        const double arrivalReliefM = (arrivalSolidScale > 0.0)
-            ? (arrivalSolidScale * engine::gpu::evaluateSurfaceCrustReliefMeters(
-                  nearbyCrustRelief, 0.0, 0.0, worldState.planetConfiguration.planetRadiusMeters
-              ))
-            : 0.0;
-        const float arrivalFootH = static_cast<float>(anchorSample.surfaceElevationOffsetMeters + arrivalReliefM);
-
         worldState.pendingSurfaceTransition.isReplayInProgress = false;
         worldState.pendingSurfaceTransition.replayProgressFraction = 1.0;
-        resources.latestProbeResult = engine::gpu::GpuSurfaceProbeResult{};
-        resources.latestProbeResult.playerFootSurfaceHeightMeters = arrivalFootH;
-        resources.latestProbeResult.footEastSurfaceHeightMeters = arrivalFootH;
-        resources.latestProbeResult.footWestSurfaceHeightMeters = arrivalFootH;
-        resources.latestProbeResult.footNorthSurfaceHeightMeters = arrivalFootH;
-        resources.latestProbeResult.footSouthSurfaceHeightMeters = arrivalFootH;
-        resources.latestProbeResult.footSolidFraction = static_cast<float>(arrivalEq.solidFraction);
-        resources.publishedProbeSequence = resources.nextProbeSequence++;
-        worldState.latestSurfaceProbeResult = resources.latestProbeResult;
-        worldState.cameraState.surfacePositionMeters.y =
-            arrivalFootH + worldState.cameraState.eyeHeightAboveSurfaceMeters;
-        worldState.playerLocomotion.verticalVelocityMetersPerSecond = 0.0f;
-        worldState.playerLocomotion.isGrounded = true;
+        publishAuthoritativeGpuOriginFootProbe(resources, worldState, true);
         worldState.activeViewMode = engine::camera::ViewMode::SurfaceVoxels;
         return;
     }
@@ -826,7 +828,7 @@ void preparePendingSurfaceTransition(
             anchorSample.fluidDepthMeters,
             newSpatialPatch.hasSpatialSamples ? &newSpatialPatch : nullptr,
             newInteriorColumn,
-            false
+            true
         )) {
         std::fprintf(
             stderr,
@@ -837,6 +839,11 @@ void preparePendingSurfaceTransition(
     }
 
     persistence.replayState = PendingSurfaceReplayState{};
+    worldState.surfaceAnchor = transition.targetAnchor;
+    worldState.surfaceAnchorGeneration += 1ULL;
+    worldState.pendingCrosshairTeleport = false;
+    worldState.pendingGpuShiftEastMeters = 0.0;
+    worldState.pendingGpuShiftNorthMeters = 0.0;
     resources.domainShiftRemainderEastMeters.fill(0.0);
     resources.domainShiftRemainderNorthMeters.fill(0.0);
     persistence.activeRegionHistory = VisitedSurfaceRegionHistory{
@@ -860,35 +867,7 @@ void preparePendingSurfaceTransition(
     worldState.activeSurfaceBufferMacroEpoch = worldState.orbitalMacroEpoch;
     worldState.pendingSurfaceTransition.isReplayInProgress = false;
     worldState.pendingSurfaceTransition.replayProgressFraction = 1.0;
-
-    const auto arrivalEq = derivean::simulation::material::equilibratePhaseFromEnthalpy(
-        anchorSample.specificEnthalpyEquivalentKelvin,
-        worldState.currentPlanetState.primaryFluidMaterial
-    );
-    const double arrivalSolidScale =
-        1.0 - derivean::simulation::material::computeMobileLiquidFraction(arrivalEq.solidFraction);
-    const auto arrivalCrustRelief =
-        engine::gpu::buildSurfaceCrustReliefParams(worldState.planetConfiguration, transition.targetAnchor);
-    const double arrivalReliefM = (arrivalSolidScale > 0.0)
-        ? (arrivalSolidScale * engine::gpu::evaluateSurfaceCrustReliefMeters(
-              arrivalCrustRelief, 0.0, 0.0, worldState.planetConfiguration.planetRadiusMeters
-          ))
-        : 0.0;
-    const float actualCenterSurfaceHeight =
-        static_cast<float>(anchorSample.surfaceElevationOffsetMeters + arrivalReliefM);
-    resources.latestProbeResult = engine::gpu::GpuSurfaceProbeResult{};
-    resources.latestProbeResult.playerFootSurfaceHeightMeters = actualCenterSurfaceHeight;
-    resources.latestProbeResult.footEastSurfaceHeightMeters = actualCenterSurfaceHeight;
-    resources.latestProbeResult.footWestSurfaceHeightMeters = actualCenterSurfaceHeight;
-    resources.latestProbeResult.footNorthSurfaceHeightMeters = actualCenterSurfaceHeight;
-    resources.latestProbeResult.footSouthSurfaceHeightMeters = actualCenterSurfaceHeight;
-    resources.latestProbeResult.footSolidFraction = static_cast<float>(arrivalEq.solidFraction);
-    resources.publishedProbeSequence = resources.nextProbeSequence++;
-    worldState.latestSurfaceProbeResult = resources.latestProbeResult;
-    worldState.cameraState.surfacePositionMeters.y =
-        actualCenterSurfaceHeight + worldState.cameraState.eyeHeightAboveSurfaceMeters;
-    worldState.playerLocomotion.verticalVelocityMetersPerSecond = 0.0f;
-    worldState.playerLocomotion.isGrounded = true;
+    publishAuthoritativeGpuOriginFootProbe(resources, worldState, true);
     worldState.activeViewMode = engine::camera::ViewMode::SurfaceVoxels;
 }
 

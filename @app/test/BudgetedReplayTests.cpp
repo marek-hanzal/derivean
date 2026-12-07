@@ -1,8 +1,13 @@
-// Cohesive GPU contract test suite for #74/#111 frame-budgeted simulation event, evicted shift-history, redirect replay, and transactional upload failure recovery (372 lines).
+// Cohesive GPU contract test suite for #74/#111/#112 frame-budgeted replay, transactional Path A-D rollback, and authoritative GPU origin foot height parity (552 lines).
 #include "GpuContractTestHelpers.hpp"
 #include "GpuContractTests.hpp"
 
 #include "math/fn/Vector3DoubleOperations.hpp"
+#include "planet/fn/InitializePlanetState.hpp"
+#include "planet/fn/InspectPlanetState.hpp"
+#include "simulation/fn/GpuResourceFactory.hpp"
+#include "simulation/fn/GpuTransferOperations.hpp"
+#include "simulation/fn/SurfaceComputeDispatch.hpp"
 #include "simulation/fn/SurfaceRegionPersistence.hpp"
 #include "voxel/fn/SurfaceAnchorFunctions.hpp"
 #include "world/fn/SimulationWorldFunctions.hpp"
@@ -257,11 +262,11 @@ bool verifyBudgetedReplayFrameTime74(const render::device::GraphicsDevice& graph
         }
     }
 
-    // Regression C (#111 P2): If GPU surface upload or GPU domain initialization fails during
-    // Path A (hot cache), Path B (evicted replay), or Path D (fresh landing), preparePendingSurfaceTransition
-    // must keep pendingRegionSwitch=true, avoid mutating surfaceAnchor/generation, and never start replay
-    // over the departing region's VRAM buffers.
+    // Regression C (#111 P1/P2): Real landAtPlanetDirection + failed GPU transition in Path A/B/C/D
+    // must keep worldState.surfaceAnchor, surfaceAnchorGeneration, activeSurfaceBufferIndex, and VRAM
+    // identical to an untouched orbital reference both immediately and after a subsequent 16 ms live frame.
     {
+        // C1: Path A & Path B failure via real landAtPlanetDirection.
         engine::world::SimulationWorldState failWorld = engine::world::createInitialSimulationWorld(42ULL);
         engine::world::switchActiveViewMode(failWorld, engine::camera::ViewMode::OrbitalGlobe);
         const auto startAnchor = failWorld.surfaceAnchor;
@@ -272,14 +277,6 @@ bool verifyBudgetedReplayFrameTime74(const render::device::GraphicsDevice& graph
         brokenResources.gpuDevice = graphicsDevice.deviceHandle();
         brokenResources.gpuPlanetCommittedElapsedSeconds = failWorld.lastSyncedPlanetTimeSeconds;
         brokenResources.gpuPlanetCommittedStepCount = failWorld.currentPlanetState.completedStepCount;
-
-        auto makePendingLanding = [&](const engine::voxel::SurfaceAnchor& prev, const engine::voxel::SurfaceAnchor& next) {
-            engine::world::SurfaceLandingTransition transition{};
-            transition.previousAnchor = prev;
-            transition.targetAnchor = next;
-            transition.pendingRegionSwitch = true;
-            return transition;
-        };
 
         // Path A failure (null surfaceUploadStagingBuffer / surfaceCellStateBuffers).
         {
@@ -296,13 +293,14 @@ bool verifyBudgetedReplayFrameTime74(const render::device::GraphicsDevice& graph
 
             failWorld.surfaceAnchor = startAnchor;
             failWorld.surfaceAnchorGeneration = 7ULL;
-            failWorld.pendingSurfaceTransition = makePendingLanding(startAnchor, targetAnchor);
+            failWorld.pendingSurfaceTransition = engine::world::SurfaceLandingTransition{};
+            engine::world::landAtPlanetDirection(failWorld, targetDir);
             render::simulation::preparePendingSurfaceTransition(brokenResources, persistence, failWorld);
             if (!failWorld.pendingSurfaceTransition.pendingRegionSwitch ||
                 failWorld.surfaceAnchorGeneration != 7ULL ||
                 failWorld.surfaceAnchor.hostingPlanetCellIndex != startAnchor.hostingPlanetCellIndex ||
                 persistence.replayState.isActive) {
-                std::fprintf(stderr, "[test-gpu] FAILED (#111 P2 Path A): failed upload corrupted transition/replay state!\n");
+                std::fprintf(stderr, "[test-gpu] FAILED (#111 Path A): failed upload corrupted anchor/transition/replay!\n");
                 return false;
             }
         }
@@ -322,33 +320,215 @@ bool verifyBudgetedReplayFrameTime74(const render::device::GraphicsDevice& graph
 
             failWorld.surfaceAnchor = startAnchor;
             failWorld.surfaceAnchorGeneration = 11ULL;
-            failWorld.pendingSurfaceTransition = makePendingLanding(startAnchor, targetAnchor);
+            failWorld.pendingSurfaceTransition = engine::world::SurfaceLandingTransition{};
+            engine::world::landAtPlanetDirection(failWorld, targetDir);
             render::simulation::preparePendingSurfaceTransition(brokenResources, persistence, failWorld);
             if (!failWorld.pendingSurfaceTransition.pendingRegionSwitch ||
                 failWorld.surfaceAnchorGeneration != 11ULL ||
                 failWorld.surfaceAnchor.hostingPlanetCellIndex != startAnchor.hostingPlanetCellIndex ||
                 persistence.replayState.isActive) {
-                std::fprintf(stderr, "[test-gpu] FAILED (#111 P2 Path B): failed GPU init corrupted transition/replay state!\n");
+                std::fprintf(stderr, "[test-gpu] FAILED (#111 Path B): failed GPU init corrupted anchor/transition/replay!\n");
                 return false;
             }
         }
 
-        // Path D failure (fresh unvisited landing, GPU initialize pipeline null).
-        {
-            render::simulation::SurfaceRegionPersistenceState persistence{};
-            render::simulation::resetSurfaceRegionPersistence(persistence, failWorld, true);
-            failWorld.activeViewMode = engine::camera::ViewMode::OrbitalGlobe;
-            failWorld.surfaceAnchor = startAnchor;
-            failWorld.surfaceAnchorGeneration = 13ULL;
-            failWorld.pendingSurfaceTransition = makePendingLanding(startAnchor, targetAnchor);
-            render::simulation::preparePendingSurfaceTransition(brokenResources, persistence, failWorld);
-            if (!failWorld.pendingSurfaceTransition.pendingRegionSwitch ||
-                failWorld.activeViewMode != engine::camera::ViewMode::OrbitalGlobe ||
-                persistence.replayState.isActive) {
-                std::fprintf(stderr, "[test-gpu] FAILED (#111 P2 Path D): failed GPU init switched view or dropped pending transition!\n");
+        // C2: Real GPU Path D & Path C failure + subsequent 16 ms live step bit-identical to orbital reference (#111 P1).
+        auto verifyRealGpuFailureMatchesReference = [&](bool isNearbyPathC) -> bool {
+            engine::world::SimulationWorldState refWorld = engine::world::createInitialSimulationWorld(42ULL);
+            engine::world::SimulationWorldState testWorld = engine::world::createInitialSimulationWorld(42ULL);
+            engine::world::switchActiveViewMode(refWorld, engine::camera::ViewMode::OrbitalGlobe);
+            engine::world::switchActiveViewMode(testWorld, engine::camera::ViewMode::OrbitalGlobe);
+
+            render::simulation::GpuSimulationResources refResources{};
+            render::simulation::GpuSimulationResources testResources{};
+            if (!render::simulation::initializeGpuSimulationResources(graphicsDevice, refWorld, refResources) ||
+                !render::simulation::initializeGpuSimulationResources(graphicsDevice, testWorld, testResources)) {
+                render::simulation::releaseGpuSimulationResources(refResources);
+                render::simulation::releaseGpuSimulationResources(testResources);
                 return false;
             }
+            render::simulation::SurfaceRegionPersistenceState testPersistence{};
+            render::simulation::resetSurfaceRegionPersistence(testPersistence, testWorld, true);
+
+            const std::uint32_t initialCell = testWorld.surfaceAnchor.hostingPlanetCellIndex;
+            const std::uint64_t initialGen = testWorld.surfaceAnchorGeneration;
+            const std::uint32_t initialBufIdx = testResources.activeSurfaceBufferIndex;
+
+            const auto landingDir = isNearbyPathC
+                ? engine::voxel::advanceSurfaceAnchorByLocalMeters(
+                      testWorld.planetGrid, testWorld.surfaceAnchor, 80.0, 0.0
+                  ).anchorDirection
+                : derivean::simulation::math::scaleVector(testWorld.surfaceAnchor.anchorDirection, -1.0);
+
+            engine::world::landAtPlanetDirection(testWorld, landingDir);
+            if (testWorld.surfaceAnchor.hostingPlanetCellIndex != initialCell ||
+                testWorld.surfaceAnchorGeneration != initialGen) {
+                std::fprintf(stderr, "[test-gpu] FAILED (#111 P1): landAtPlanetDirection mutated anchor/gen before GPU transition!\n");
+                render::simulation::releaseGpuSimulationResources(refResources);
+                render::simulation::releaseGpuSimulationResources(testResources);
+                return false;
+            }
+
+            // Inject transient GPU pipeline failure on Path D (init) or Path C (shift).
+            SDL_GPUComputePipeline* savedInitPipe = testResources.surfaceInitializeDomainsPipeline;
+            SDL_GPUComputePipeline* savedShiftPipe = testResources.surfaceFluidShiftPipeline;
+            if (isNearbyPathC) {
+                testResources.surfaceFluidShiftPipeline = nullptr;
+            } else {
+                testResources.surfaceInitializeDomainsPipeline = nullptr;
+            }
+            render::simulation::preparePendingSurfaceTransition(testResources, testPersistence, testWorld);
+            testResources.surfaceInitializeDomainsPipeline = savedInitPipe;
+            testResources.surfaceFluidShiftPipeline = savedShiftPipe;
+
+            if (!testWorld.pendingSurfaceTransition.pendingRegionSwitch ||
+                testWorld.surfaceAnchor.hostingPlanetCellIndex != initialCell ||
+                testWorld.surfaceAnchorGeneration != initialGen ||
+                testResources.activeSurfaceBufferIndex != initialBufIdx ||
+                testWorld.activeViewMode != engine::camera::ViewMode::OrbitalGlobe ||
+                testPersistence.replayState.isActive) {
+                std::fprintf(
+                    stderr,
+                    "[test-gpu] FAILED (#111 P1 %s): failed GPU transition leaked anchor/buffer/replay state!\n",
+                    isNearbyPathC ? "Path C" : "Path D"
+                );
+                render::simulation::releaseGpuSimulationResources(refResources);
+                render::simulation::releaseGpuSimulationResources(testResources);
+                return false;
+            }
+
+            std::vector<engine::gpu::GpuSurfaceCellState> refImmediate;
+            std::vector<engine::gpu::GpuSurfaceCellState> testImmediate;
+            if (!render::simulation::downloadActiveSurfaceStates(refResources, refImmediate) ||
+                !render::simulation::downloadActiveSurfaceStates(testResources, testImmediate) ||
+                std::memcmp(
+                    refImmediate.data(),
+                    testImmediate.data(),
+                    refImmediate.size() * sizeof(engine::gpu::GpuSurfaceCellState)
+                ) != 0) {
+                std::fprintf(
+                    stderr,
+                    "[test-gpu] FAILED (#111 P1 %s): active VRAM surface diverged immediately after failure!\n",
+                    isNearbyPathC ? "Path C" : "Path D"
+                );
+                render::simulation::releaseGpuSimulationResources(refResources);
+                render::simulation::releaseGpuSimulationResources(testResources);
+                return false;
+            }
+
+            // Advance both reference and failed-transition world by one 16 ms live frame while keeping failure.
+            auto stepLive16ms = [&](render::simulation::GpuSimulationResources& res,
+                                    engine::world::SimulationWorldState& w) {
+                const double dt = engine::world::consumeFrameSimulationDeltaSeconds(w, 0.016);
+                SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
+                render::simulation::dispatchSurfacePhysicsSubsteps(cmd, res, w, w.surfaceAnchor, 0.0, dt);
+                render::simulation::dispatchSurfaceRadiativeCoolingPass(cmd, res, w, w.surfaceAnchor, 0.0, dt);
+                SDL_GPUFence* fence = SDL_SubmitGPUCommandBufferAndAcquireFence(cmd);
+                if (fence != nullptr) {
+                    SDL_WaitForGPUFences(graphicsDevice.deviceHandle(), true, &fence, 1U);
+                    SDL_ReleaseGPUFence(graphicsDevice.deviceHandle(), fence);
+                }
+            };
+            stepLive16ms(refResources, refWorld);
+            stepLive16ms(testResources, testWorld);
+
+            std::vector<engine::gpu::GpuSurfaceCellState> refAfterStep;
+            std::vector<engine::gpu::GpuSurfaceCellState> testAfterStep;
+            const bool okAfterStep =
+                render::simulation::downloadActiveSurfaceStates(refResources, refAfterStep) &&
+                render::simulation::downloadActiveSurfaceStates(testResources, testAfterStep) &&
+                std::memcmp(
+                    refAfterStep.data(),
+                    testAfterStep.data(),
+                    refAfterStep.size() * sizeof(engine::gpu::GpuSurfaceCellState)
+                ) == 0;
+            render::simulation::releaseGpuSimulationResources(refResources);
+            render::simulation::releaseGpuSimulationResources(testResources);
+            if (!okAfterStep) {
+                std::fprintf(
+                    stderr,
+                    "[test-gpu] FAILED (#111 P1 %s): live 16 ms step after failed transition diverged from reference!\n",
+                    isNearbyPathC ? "Path C" : "Path D"
+                );
+                return false;
+            }
+            return true;
+        };
+
+        if (!verifyRealGpuFailureMatchesReference(false) || !verifyRealGpuFailureMatchesReference(true)) {
+            return false;
         }
+    }
+
+    // Regression D (#112 P1): Startup and fresh antipodal landing on a cold 1000 K zero-anomaly paused planet
+    // must publish playerFootSurfaceHeightMeters and camera Y directly from authoritative GPU D0 origin cells
+    // (never computing unscaled CPU crust relief that places the camera underground).
+    {
+        engine::world::SimulationWorldState coldWorld = engine::world::createInitialSimulationWorld(42ULL);
+        coldWorld.planetConfiguration.initialMeanTemperatureKelvin = 1000.0;
+        coldWorld.planetConfiguration.initialTemperatureAnomalyKelvin = 0.0;
+        coldWorld.initialPlanetState = derivean::simulation::planet::initializePlanetState(
+            coldWorld.planetGrid, coldWorld.planetConfiguration
+        );
+        coldWorld.currentPlanetState = coldWorld.initialPlanetState;
+        coldWorld.latestPlanetDiagnostics = derivean::simulation::planet::computePlanetDiagnostics(
+            coldWorld.planetGrid, coldWorld.planetConfiguration, coldWorld.initialPlanetState
+        );
+        coldWorld.isSimulationPaused = true;
+
+        render::simulation::GpuSimulationEngine coldEngine;
+        if (!coldEngine.initialize(graphicsDevice, coldWorld)) {
+            return false;
+        }
+
+        auto checkOriginGpuHeightParity = [&](const char* stageLabel) -> bool {
+            std::vector<engine::gpu::GpuSurfaceCellState> gpuCells;
+            if (!coldEngine.downloadActiveSurfaceStates(gpuCells)) {
+                return false;
+            }
+            const double planetRef = coldWorld.planetConfiguration.referenceFluidDepthMeters;
+            const double d0Ref = static_cast<double>(engine::gpu::gpuSurfaceDomainReferenceDepthMeters[0U]);
+            double gpuOriginHeight = 0.0;
+            for (std::uint32_t ny = 255U; ny <= 256U; ++ny) {
+                for (std::uint32_t ex = 255U; ex <= 256U; ++ex) {
+                    const auto& c = gpuCells[flatSurfaceIndex(0U, ex, ny)];
+                    const double planetOffset =
+                        (c.thermalColumnDepthMeters > 0.0f && planetRef > 0.0)
+                            ? (static_cast<double>(c.thermalColumnDepthMeters) - planetRef)
+                            : 0.0;
+                    gpuOriginHeight += 0.25 * (static_cast<double>(c.bedrockElevationMeters) + planetOffset +
+                                               (static_cast<double>(c.fluidDepthMeters) - d0Ref));
+                }
+            }
+            const double publishedFoot = static_cast<double>(coldWorld.latestSurfaceProbeResult.playerFootSurfaceHeightMeters);
+            const double expectedCameraY = gpuOriginHeight + static_cast<double>(coldWorld.cameraState.eyeHeightAboveSurfaceMeters);
+            const double actualCameraY = static_cast<double>(coldWorld.cameraState.surfacePositionMeters.y);
+            if (std::abs(publishedFoot - gpuOriginHeight) > 1.0e-3 ||
+                std::abs(actualCameraY - expectedCameraY) > 1.0e-3) {
+                std::fprintf(
+                    stderr,
+                    "[test-gpu] FAILED (#112 P1 %s): publishedFoot=%.4f m, gpuOrigin=%.4f m, camY=%.4f m (exp %.4f m)\n",
+                    stageLabel, publishedFoot, gpuOriginHeight, actualCameraY, expectedCameraY
+                );
+                return false;
+            }
+            return true;
+        };
+
+        if (!checkOriginGpuHeightParity("startup")) {
+            coldEngine.shutdown();
+            return false;
+        }
+
+        const auto antipodeDir = derivean::simulation::math::scaleVector(coldWorld.surfaceAnchor.anchorDirection, -1.0);
+        engine::world::switchActiveViewMode(coldWorld, engine::camera::ViewMode::OrbitalGlobe);
+        engine::world::landAtPlanetDirection(coldWorld, antipodeDir);
+        coldEngine.preparePendingSurfaceTransition(coldWorld);
+        if (!checkOriginGpuHeightParity("fresh-antipodal-landing")) {
+            coldEngine.shutdown();
+            return false;
+        }
+        coldEngine.shutdown();
     }
 
     std::printf(
