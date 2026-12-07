@@ -2,6 +2,7 @@
 
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
 #include "world/fn/AtmosphericOpticalDepth.hpp"
+#include "world/fn/EvaluateSkyLight.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -36,20 +37,31 @@ SkyDomeUniforms buildSkyDomeUniforms(
         worldState.planetConfiguration.astronomyConfiguration,
         worldState.elapsedSimulationSeconds
     );
-    const double referenceSolarConstantWattsPerSquareMeter = std::max(
-        worldState.planetConfiguration.astronomyConfiguration.presentSolarConstantWattsPerSquareMeter,
-        1.0
-    );
     const float solarLuminosityScale = static_cast<float>(
-        std::max(0.0, astronomyState.solarConstantWattsPerSquareMeter / referenceSolarConstantWattsPerSquareMeter)
+        computeAuthoritativeSolarIrradianceScale(astronomyState.solarConstantWattsPerSquareMeter)
     );
 
+    // Gate Rayleigh/Mie atmospheric optical depth and observer solar refraction strictly from the
+    // shared planetary pressure and altitude column contract (AtmosphericOpticalDepth.hpp). Above
+    // the atmosphere (e.g. 1,000 km Surface/Fly), column scale -> 0 so the Sun disc keeps its exact
+    // geometric direction matching Orbital view (Bennett 1982; #126 P2 review fix).
+    const double atmosphericColumnScaleDouble = computeCameraAtmosphericColumnScale(
+        worldState.currentPlanetState.surfaceAtmosphericPressurePascals,
+        static_cast<double>(cameraPositionMeters.y),
+        isOrbitalGlobeView
+    );
+    const float atmosphericColumnScale = static_cast<float>(atmosphericColumnScaleDouble);
+
     const float shadingDirectionLength = glm::length(shadingDirectionUnit);
-    const glm::vec3 normalizedSunDirection =
+    glm::vec3 apparentSkySunDirection =
         (shadingDirectionLength > 1.0e-6f)
             ? (shadingDirectionUnit / shadingDirectionLength)
             : glm::vec3{0.0f, 1.0f, 0.0f};
-    uniforms.sunDirectionAndSolarScale = glm::vec4{normalizedSunDirection, solarLuminosityScale};
+    if (!isOrbitalGlobeView && atmosphericColumnScaleDouble > 1.0e-6) {
+        apparentSkySunDirection =
+            applyBennettAtmosphericRefractionToDirection(apparentSkySunDirection, atmosphericColumnScaleDouble);
+    }
+    uniforms.sunDirectionAndSolarScale = glm::vec4{apparentSkySunDirection, solarLuminosityScale};
 
     // Planet rotates eastward around +Y by spinPhaseRadians (PlanetaryAstronomy.cpp); transforming
     // Earth-centered directions into the inertial celestial frame rotates by -spinPhaseRadians so stars
@@ -95,14 +107,6 @@ SkyDomeUniforms buildSkyDomeUniforms(
         uniforms.celestialBasisUpOrAxisY = transformEarthCenteredToCelestialInertial(anchorUp);
         uniforms.celestialBasisSouthOrAxisZ = transformEarthCenteredToCelestialInertial(anchorSouth);
     }
-
-    // Gate Rayleigh/Mie atmospheric optical depth strictly from the shared planetary pressure and
-    // altitude column contract (AtmosphericOpticalDepth.hpp) used identically by terrain lighting.
-    const float atmosphericColumnScale = static_cast<float>(computeCameraAtmosphericColumnScale(
-        worldState.currentPlanetState.surfaceAtmosphericPressurePascals,
-        static_cast<double>(cameraPositionMeters.y),
-        isOrbitalGlobeView
-    ));
 
     const bool enableSunDisc =
         (solarLuminosityScale > 0.0f) &&

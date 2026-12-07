@@ -31,7 +31,11 @@ glm::mat4 computeCameraViewMatrix(const CameraState& cameraState, ViewMode viewM
     const glm::vec3 eyePosition = computeActiveCameraPosition(cameraState, viewMode);
     if (viewMode == ViewMode::SurfaceVoxels) {
         const glm::vec3 forwardDirection = computeSurfaceForwardDirection(cameraState);
-        return glm::lookAt(eyePosition, eyePosition + forwardDirection, glm::vec3{0.0f, 1.0f, 0.0f});
+        // Evaluate lookAt in FP64 so eyePosition + forwardDirection retains full angular precision
+        // at high flight altitudes (e.g. 1,000..30,000 km where FP32 ULP exceeds 0.06 m, #126).
+        const glm::dvec3 eyeDouble{eyePosition.x, eyePosition.y, eyePosition.z};
+        const glm::dvec3 forwardDouble{forwardDirection.x, forwardDirection.y, forwardDirection.z};
+        return glm::mat4(glm::lookAt(eyeDouble, eyeDouble + forwardDouble, glm::dvec3{0.0, 1.0, 0.0}));
     }
     return glm::lookAt(eyePosition, glm::vec3{0.0f, 0.0f, 0.0f}, glm::vec3{0.0f, 1.0f, 0.0f});
 }

@@ -1,6 +1,7 @@
-// Cohesive GPU-driven SCVT globe (N=2 3D sphere + 3-strip 2:1 flat map), 4-cascade curved-horizon CSM shadow pass, adaptive N=48 near-collar + 3-tier watertight 1:1 Delaunay surface-to-space horizon sphere, live seam patch, indirect frustum-culled surface renderer, and physical Sun/sky/starfield pass (1035 lines).
+// Cohesive GPU-driven SCVT globe (N=2 3D sphere + 3-strip 2:1 flat map), 4-cascade curved-horizon CSM shadow pass, adaptive N=48 near-collar + 3-tier watertight 1:1 Delaunay surface-to-space horizon sphere, live seam patch, indirect frustum-culled surface renderer, and physical Sun/sky/starfield pass (1047 lines).
 #include "world/service/WorldRenderer.hpp"
 
+#include "astronomy/fn/PlanetaryAstronomy.hpp"
 #include "globe/fn/RaycastPlanetGlobe.hpp"
 #include "gpu/constant/GpuSurfaceDomainConstants.hpp"
 #include "gpu/fn/BuildHorizonSeamPatch.hpp"
@@ -691,8 +692,15 @@ void WorldRenderer::drawWorld(
         }
     }
 
-    // Evaluate unified pressure-gated atmospheric lighting once per frame so CSM shadows, local surface
-    // shading, orbital globe shading, and sky dome rendering share one authoritative optical-depth contract.
+    // Evaluate unified pressure-gated and irradiance-coupled atmospheric lighting once per frame so CSM shadows,
+    // local surface shading, orbital globe shading, and sky dome rendering share one authoritative astronomy
+    // and optical-depth contract (#126).
+    const auto astronomyState = derivean::simulation::astronomy::evaluatePlanetaryAstronomy(
+        worldState.planetConfiguration.astronomyConfiguration,
+        worldState.elapsedSimulationSeconds
+    );
+    const double solarIrradianceScale =
+        computeAuthoritativeSolarIrradianceScale(astronomyState.solarConstantWattsPerSquareMeter);
     const double surfaceAtmosphericPressurePascals =
         worldState.currentPlanetState.surfaceAtmosphericPressurePascals;
     const float surfaceAtmosphericOpticalDepthScale = static_cast<float>(
@@ -700,7 +708,8 @@ void WorldRenderer::drawWorld(
     );
     const SkyLightingState skyLight = evaluateSkyLighting(
         shadingDirectionUnit,
-        surfaceAtmosphericPressurePascals
+        surfaceAtmosphericPressurePascals,
+        solarIrradianceScale
     );
 
     // 4-cascade curved-horizon CSM shadow pass straight from authoritative GPU surfaceStates (D0..D3).
@@ -820,7 +829,7 @@ void WorldRenderer::drawWorld(
     fragmentUniforms.skyAmbientRadiance = glm::vec4{skyLight.skyAmbient, cameraSubmergenceDepthMeters};
     fragmentUniforms.skySideRadiance = glm::vec4{skyLight.skySide, submergedFluidMaterialIndex};
     fragmentUniforms.skyAntiRadiance = glm::vec4{skyLight.skyAnti, submergedFluidTemperatureKelvin};
-    fragmentUniforms.groundBounceRadiance = glm::vec4{skyLight.groundBounce, 0.0f};
+    fragmentUniforms.groundBounceRadiance = glm::vec4{skyLight.groundBounce, static_cast<float>(solarIrradianceScale)};
     fragmentUniforms.orbitalAnchorAndUnlit = glm::vec4{
         static_cast<float>(worldState.surfaceAnchor.anchorDirection.coordinateX),
         static_cast<float>(worldState.surfaceAnchor.anchorDirection.coordinateY),
@@ -1015,11 +1024,14 @@ void WorldRenderer::drawWorld(
         (skyDomePipeline_ != nullptr) &&
         !(isOrbitalGlobe && worldState.cameraState.orbitalFlatMapEnabled);
     if (shouldDrawSkyDome) {
+        // Pass the true geometric sun direction (ENU in Surface/Fly, ECEF in Orbital): buildSkyDomeUniforms
+        // applies observer-altitude-attenuated Bennett refraction so high-altitude flight above the atmosphere
+        // preserves exact geometric Sun direction matching Orbital view (#126 P2 review fix).
         const SkyDomeUniforms skyDomeUniforms = buildSkyDomeUniforms(
             worldState,
             viewProjectionMatrix,
             cameraPositionMeters,
-            isOrbitalGlobe ? shadingDirectionUnit : skyLight.sunDirectionEnu,
+            shadingDirectionUnit,
             isOrbitalGlobe ? 0.94f : skyLight.exposure,
             isOrbitalGlobe
         );

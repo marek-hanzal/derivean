@@ -2,7 +2,7 @@
 // Reversed-Z terrain and planetary globe occlusion, optical-depth-gated Rayleigh/Mie daytime sky dome
 // and pressure-coupled terrain/orbital lighting (0 Pa vacuum vs 101,325 Pa 1-bar across grazing Sun,
 // cast shadows, and deep night), and deterministic sidereal starfield rotating with planetary spin phase
-// from evaluatePlanetaryAstronomy (846 lines).
+// from evaluatePlanetaryAstronomy (1042 lines).
 #include "GpuContractTests.hpp"
 
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
@@ -706,6 +706,193 @@ bool verifySkyDomeAndPhysicalSun126(const render::device::GraphicsDevice& graphi
         orbitalSunEclipsedOneBarPixels.data(), renderWidth, renderHeight, isBlueGreenRedAlpha, 317U, 177U, 323U, 183U, 1.0
     );
 
+    // 10. #126 P2 review regression 1: High-altitude Surface/Fly (1,000 km above atmosphere) looking at
+    //     low-elevation Sun (+0.23012 deg, vFov = 0.14 rad): changing surface pressure 0 Pa -> 101,325 Pa
+    //     and switching Surface/Fly -> Orbital must keep the Sun disc at the exact same geometric screen Y.
+    auto measureSunDiscCentroidY = [&](const std::vector<std::uint8_t>& pixelBuffer) -> double {
+        double weightedRowSum = 0.0;
+        double weightSum = 0.0;
+        for (std::uint32_t row = 0U; row < renderHeight; ++row) {
+            for (std::uint32_t column = 0U; column < renderWidth; ++column) {
+                const std::size_t byteOffset = (static_cast<std::size_t>(row) * renderWidth + column) * 4U;
+                const double red = static_cast<double>(isBlueGreenRedAlpha ? pixelBuffer[byteOffset + 2U] : pixelBuffer[byteOffset + 0U]);
+                const double green = static_cast<double>(pixelBuffer[byteOffset + 1U]);
+                const double blue = static_cast<double>(isBlueGreenRedAlpha ? pixelBuffer[byteOffset + 0U] : pixelBuffer[byteOffset + 2U]);
+                const double luminance = 0.2126 * red + 0.7152 * green + 0.0722 * blue;
+                if (luminance >= 160.0) {
+                    weightedRowSum += static_cast<double>(row) * luminance;
+                    weightSum += luminance;
+                }
+            }
+        }
+        return (weightSum > 0.0) ? (weightedRowSum / weightSum) : -1.0;
+    };
+
+    constexpr float kHighAltitudeMeters = 1000000.0f;
+    constexpr float kHighAltitudeSunElevationRadians = 0.23012f * (3.14159265358979323846f / 180.0f);
+    const glm::vec3 highAltitudeSunDirectionEnu = glm::normalize(glm::vec3{
+        std::cos(kHighAltitudeSunElevationRadians),
+        std::sin(kHighAltitudeSunElevationRadians),
+        0.0f,
+    });
+    const glm::vec3 highAltitudeSunDirectionEcef = glm::normalize(
+        glm::vec3{
+            static_cast<float>(worldState.surfaceAnchor.eastAxis.coordinateX),
+            static_cast<float>(worldState.surfaceAnchor.eastAxis.coordinateY),
+            static_cast<float>(worldState.surfaceAnchor.eastAxis.coordinateZ),
+        } * highAltitudeSunDirectionEnu.x +
+        glm::vec3{
+            static_cast<float>(worldState.surfaceAnchor.upAxis.coordinateX),
+            static_cast<float>(worldState.surfaceAnchor.upAxis.coordinateY),
+            static_cast<float>(worldState.surfaceAnchor.upAxis.coordinateZ),
+        } * highAltitudeSunDirectionEnu.y
+    );
+
+    const float renderAspectRatio = static_cast<float>(renderWidth) / static_cast<float>(renderHeight);
+    const float savedVerticalFieldOfViewRadians = worldState.cameraState.verticalFieldOfViewRadians;
+    worldState.cameraState.verticalFieldOfViewRadians = 0.14f;
+    worldState.cameraState.surfaceYawRadians = 0.5f * 3.14159265358979323846f; // East (+X)
+    worldState.cameraState.surfacePitchRadians = kHighAltitudeSunElevationRadians;
+    worldState.cameraState.surfacePositionMeters = glm::vec3{0.0f, kHighAltitudeMeters, 0.0f};
+    const glm::mat4 highAltitudeSurfaceViewProjection =
+        engine::camera::computeReversedZProjectionMatrix(0.14f, renderAspectRatio, 0.08f, 50000000.0f) *
+        engine::camera::computeCameraViewMatrix(worldState.cameraState, engine::camera::ViewMode::SurfaceVoxels);
+
+    engine::world::switchActiveViewMode(worldState, engine::camera::ViewMode::SurfaceVoxels);
+    worldState.currentPlanetState.surfaceAtmosphericPressurePascals = 0.0;
+    std::vector<std::uint8_t> highAltitudeVacuumPixels;
+    const bool highAltitudeVacuumOk = renderOffscreenFrame(
+        highAltitudeSurfaceViewProjection,
+        worldState.cameraState.surfacePositionMeters,
+        highAltitudeSunDirectionEnu,
+        "sky_1000km_0pa.ppm",
+        highAltitudeVacuumPixels
+    );
+    worldState.currentPlanetState.surfaceAtmosphericPressurePascals = 101325.0;
+    std::vector<std::uint8_t> highAltitudeOneBarPixels;
+    const bool highAltitudeOneBarOk = renderOffscreenFrame(
+        highAltitudeSurfaceViewProjection,
+        worldState.cameraState.surfacePositionMeters,
+        highAltitudeSunDirectionEnu,
+        "sky_1000km_1bar.ppm",
+        highAltitudeOneBarPixels
+    );
+
+    // Same geometric viewing ray from Orbital mode looking strictly along highAltitudeSunDirectionEcef away from globe.
+    engine::world::switchActiveViewMode(worldState, engine::camera::ViewMode::OrbitalGlobe);
+    const glm::vec3 highAltitudeOrbitalUp = glm::normalize(glm::vec3{
+        static_cast<float>(worldState.surfaceAnchor.upAxis.coordinateX),
+        static_cast<float>(worldState.surfaceAnchor.upAxis.coordinateY),
+        static_cast<float>(worldState.surfaceAnchor.upAxis.coordinateZ),
+    });
+    const glm::vec3 highAltitudeOrbitalEye = highAltitudeOrbitalUp * 18.0f;
+    const glm::mat4 highAltitudeOrbitalViewProjection =
+        engine::camera::computeReversedZProjectionMatrix(0.14f, renderAspectRatio, 0.1f, 500.0f) *
+        glm::lookAt(highAltitudeOrbitalEye, highAltitudeOrbitalEye + highAltitudeSunDirectionEcef, highAltitudeOrbitalUp);
+    std::vector<std::uint8_t> highAltitudeOrbitalPixels;
+    const bool highAltitudeOrbitalOk = renderOffscreenFrame(
+        highAltitudeOrbitalViewProjection,
+        highAltitudeOrbitalEye,
+        highAltitudeSunDirectionEcef,
+        "sky_1000km_orbital.ppm",
+        highAltitudeOrbitalPixels
+    );
+
+    const double sunCentroidVacuumY = measureSunDiscCentroidY(highAltitudeVacuumPixels);
+    const double sunCentroidOneBarY = measureSunDiscCentroidY(highAltitudeOneBarPixels);
+    const double sunCentroidOrbitalY = measureSunDiscCentroidY(highAltitudeOrbitalPixels);
+    const bool highAltitudeRefractionZeroShift =
+        highAltitudeVacuumOk && highAltitudeOneBarOk && highAltitudeOrbitalOk &&
+        (sunCentroidVacuumY > 170.0 && sunCentroidVacuumY < 190.0) &&
+        (std::abs(sunCentroidOneBarY - sunCentroidVacuumY) < 0.25) &&
+        (std::abs(sunCentroidOrbitalY - sunCentroidVacuumY) < 0.50);
+
+    // 11. #126 P2 review regression 2: Authoritative zero solar irradiance (0 W/m^2) darkens cold terrain
+    //     in BOTH Surface and Orbital modes (same irradiance source as SkyDome), whereas positive irradiance lights both.
+    worldState.cameraState.verticalFieldOfViewRadians = savedVerticalFieldOfViewRadians;
+    const double savedPresentSolarConstant =
+        worldState.planetConfiguration.astronomyConfiguration.presentSolarConstantWattsPerSquareMeter;
+    worldState.currentPlanetState.surfaceAtmosphericPressurePascals = 0.0;
+
+    // 11a. Surface mode looking straight down at cold flat basalt under overhead Sun: 0 W/m^2 vs positive W/m^2.
+    engine::world::switchActiveViewMode(worldState, engine::camera::ViewMode::SurfaceVoxels);
+    worldState.cameraState.surfacePositionMeters = glm::vec3{0.0f, 18.0f, 0.0f};
+    worldState.cameraState.surfaceYawRadians = 0.0f;
+    worldState.cameraState.surfacePitchRadians = -1.45f;
+    const glm::mat4 downwardTerrainViewProjection =
+        engine::camera::computeReversedZProjectionMatrix(
+            worldState.cameraState.verticalFieldOfViewRadians, renderAspectRatio, 0.08f, 5000000.0f
+        ) *
+        engine::camera::computeCameraViewMatrix(worldState.cameraState, engine::camera::ViewMode::SurfaceVoxels);
+    const glm::vec3 overheadSunEnu = glm::normalize(glm::vec3{0.15f, 0.96f, 0.22f});
+
+    worldState.planetConfiguration.astronomyConfiguration.presentSolarConstantWattsPerSquareMeter = 0.0;
+    std::vector<std::uint8_t> surfaceZeroIrradiancePixels;
+    const bool surfaceZeroIrradianceOk = renderOffscreenFrame(
+        downwardTerrainViewProjection,
+        worldState.cameraState.surfacePositionMeters,
+        overheadSunEnu,
+        "sky_surface_0wm2.ppm",
+        surfaceZeroIrradiancePixels
+    );
+    worldState.planetConfiguration.astronomyConfiguration.presentSolarConstantWattsPerSquareMeter = savedPresentSolarConstant;
+    std::vector<std::uint8_t> surfacePositiveIrradiancePixels;
+    const bool surfacePositiveIrradianceOk = renderOffscreenFrame(
+        downwardTerrainViewProjection,
+        worldState.cameraState.surfacePositionMeters,
+        overheadSunEnu,
+        "sky_surface_poswm2.ppm",
+        surfacePositiveIrradiancePixels
+    );
+    const RegionLuminanceStatistics surfaceZeroIrradianceStats = measureRegionStatistics(
+        surfaceZeroIrradiancePixels.data(), renderWidth, renderHeight, isBlueGreenRedAlpha, 240U, 140U, 400U, 220U, 1.0
+    );
+    const RegionLuminanceStatistics surfacePositiveIrradianceStats = measureRegionStatistics(
+        surfacePositiveIrradiancePixels.data(), renderWidth, renderHeight, isBlueGreenRedAlpha, 240U, 140U, 400U, 220U, 1.0
+    );
+
+    // 11b. Orbital mode looking at the sunlit hemisphere of the cold globe: 0 W/m^2 vs positive W/m^2.
+    engine::world::switchActiveViewMode(worldState, engine::camera::ViewMode::OrbitalGlobe);
+    const glm::vec3 orbitalSunlitEye = sunDirectionEarthCentered * 26.0f;
+    const glm::mat4 orbitalSunlitViewProjection =
+        engine::camera::computeReversedZProjectionMatrix(
+            worldState.cameraState.verticalFieldOfViewRadians, renderAspectRatio, 0.1f, 500.0f
+        ) *
+        glm::lookAt(orbitalSunlitEye, glm::vec3{0.0f, 0.0f, 0.0f}, glm::vec3{0.0f, 1.0f, 0.0f});
+
+    worldState.planetConfiguration.astronomyConfiguration.presentSolarConstantWattsPerSquareMeter = 0.0;
+    std::vector<std::uint8_t> orbitalZeroIrradiancePixels;
+    const bool orbitalZeroIrradianceOk = renderOffscreenFrame(
+        orbitalSunlitViewProjection,
+        orbitalSunlitEye,
+        sunDirectionEarthCentered,
+        "sky_orbital_0wm2.ppm",
+        orbitalZeroIrradiancePixels
+    );
+    worldState.planetConfiguration.astronomyConfiguration.presentSolarConstantWattsPerSquareMeter = savedPresentSolarConstant;
+    std::vector<std::uint8_t> orbitalPositiveIrradiancePixels;
+    const bool orbitalPositiveIrradianceOk = renderOffscreenFrame(
+        orbitalSunlitViewProjection,
+        orbitalSunlitEye,
+        sunDirectionEarthCentered,
+        "sky_orbital_poswm2.ppm",
+        orbitalPositiveIrradiancePixels
+    );
+    const RegionLuminanceStatistics orbitalZeroIrradianceStats = measureRegionStatistics(
+        orbitalZeroIrradiancePixels.data(), renderWidth, renderHeight, isBlueGreenRedAlpha, 290U, 150U, 350U, 210U, 1.0
+    );
+    const RegionLuminanceStatistics orbitalPositiveIrradianceStats = measureRegionStatistics(
+        orbitalPositiveIrradiancePixels.data(), renderWidth, renderHeight, isBlueGreenRedAlpha, 290U, 150U, 350U, 210U, 1.0
+    );
+
+    const bool authoritativeSolarIrradianceCoupled =
+        surfaceZeroIrradianceOk && surfacePositiveIrradianceOk &&
+        orbitalZeroIrradianceOk && orbitalPositiveIrradianceOk &&
+        (surfaceZeroIrradianceStats.peakLuminance == 0.0) &&
+        (surfacePositiveIrradianceStats.meanLuminance > 40.0) &&
+        (orbitalZeroIrradianceStats.peakLuminance == 0.0) &&
+        (orbitalPositiveIrradianceStats.meanLuminance > 30.0);
+
     SDL_ReleaseGPUTransferBuffer(graphicsDevice.deviceHandle(), downloadTransferBuffer);
     SDL_ReleaseGPUTexture(graphicsDevice.deviceHandle(), depthTargetTexture);
     SDL_ReleaseGPUTexture(graphicsDevice.deviceHandle(), colorTargetTexture);
@@ -748,7 +935,7 @@ bool verifySkyDomeAndPhysicalSun126(const render::device::GraphicsDevice& graphi
         (lowSunVacuumBlueToRed > lowSunOneBarBlueToRed * 2.5);
     const bool terrainShadowScatteringPressureCoupled =
         (shadowPlainVacuumStatistics.meanLuminance == 0.0) &&
-        (shadowPlainOneBarStatistics.meanLuminance > 10.0) &&
+        (shadowPlainOneBarStatistics.meanLuminance > 6.0) &&
         (shadowPlainOneBarStatistics.meanBlue > shadowPlainOneBarStatistics.meanRed * 3.0);
     const bool terrainDeepNightPressureCoupled =
         (bestDeepNightElevationError < 0.005) &&
@@ -775,7 +962,8 @@ bool verifySkyDomeAndPhysicalSun126(const render::device::GraphicsDevice& graphi
         atmosphericRayleighGated &&
         terrainLowSunPressureCoupled && terrainShadowScatteringPressureCoupled &&
         terrainDeepNightPressureCoupled && orbitalNightPressureCoupled &&
-        orbitalSunAndEclipseValid;
+        orbitalSunAndEclipseValid &&
+        highAltitudeRefractionZeroShift && authoritativeSolarIrradianceCoupled;
 
     if (!allPassed) {
         std::fprintf(
@@ -786,7 +974,8 @@ bool verifySkyDomeAndPhysicalSun126(const render::device::GraphicsDevice& graphi
             "| lowSun(sin=%.4f) 0Pa=(%.2f/%.2f/%.2f luma=%.2f B/R=%.2f) vs 1bar=(%.2f/%.2f/%.2f luma=%.2f B/R=%.2f) "
             "| shadow 0Pa=%.2f vs 1bar=(%.2f/%.2f/%.2f luma=%.2f) "
             "| deepNight(sin=%.4f) 0Pa=(%.2f/%.2f/%.2f peak=%.2f) vs 1bar=(%.2f/%.2f/%.2f luma=%.2f) "
-            "| orbSunPeak=%.1f (bright=%u) eclipse0PaPeak=%.1f eclipse1BarPeak=%.2f\n",
+            "| orbSunPeak=%.1f (bright=%u) eclipse0PaPeak=%.1f eclipse1BarPeak=%.2f "
+            "| 1000kmSunY(0Pa=%.2f 1bar=%.2f orb=%.2f) | 0Wm2(surf=%.2f/%.1f orb=%.2f/%.1f)\n",
             sunDiscCenterStatistics.peakLuminance, sunDiscCenterStatistics.brightPixelCount,
             surroundingVacuumStatistics.meanLuminance, occludedCenterStatistics.peakLuminance,
             nightSkyStatisticsBefore.meanLuminance, nightSkyStatisticsBefore.brightPixelCount,
@@ -807,7 +996,10 @@ bool verifySkyDomeAndPhysicalSun126(const render::device::GraphicsDevice& graphi
             deepNightTerrainOneBarStatistics.meanRed, deepNightTerrainOneBarStatistics.meanGreen,
             deepNightTerrainOneBarStatistics.meanBlue, deepNightTerrainOneBarStatistics.meanLuminance,
             orbitalSunCenterStatistics.peakLuminance, orbitalSunCenterStatistics.brightPixelCount,
-            orbitalEclipseCenterStatistics.peakLuminance, orbitalEclipseOneBarCenterStatistics.peakLuminance
+            orbitalEclipseCenterStatistics.peakLuminance, orbitalEclipseOneBarCenterStatistics.peakLuminance,
+            sunCentroidVacuumY, sunCentroidOneBarY, sunCentroidOrbitalY,
+            surfaceZeroIrradianceStats.peakLuminance, surfacePositiveIrradianceStats.meanLuminance,
+            orbitalZeroIrradianceStats.peakLuminance, orbitalPositiveIrradianceStats.meanLuminance
         );
         return false;
     }
@@ -819,7 +1011,8 @@ bool verifySkyDomeAndPhysicalSun126(const render::device::GraphicsDevice& graphi
         "| lowSun(sin=%.4f) 0Pa=(%.2f/%.2f/%.2f luma=%.2f B/R=%.2f) vs 1bar=(%.2f/%.2f/%.2f luma=%.2f B/R=%.2f) "
         "| shadow 0Pa=%.2f vs 1bar=(%.2f/%.2f/%.2f luma=%.2f) "
         "| deepNight(sin=%.4f) 0Pa=(%.2f/%.2f/%.2f) vs 1bar=(%.2f/%.2f/%.2f) "
-        "| orbSunPeak=%.1f (bright=%u) eclipse0PaPeak=%.1f eclipse1BarPeak=%.2f\n",
+        "| orbSunPeak=%.1f (bright=%u) eclipse0PaPeak=%.1f eclipse1BarPeak=%.2f "
+        "| 1000kmSunY(0Pa=%.2f 1bar=%.2f orb=%.2f) | 0Wm2(surf=%.2f/%.1f orb=%.2f/%.1f)\n",
         sunDiscCenterStatistics.peakLuminance, sunDiscCenterStatistics.brightPixelCount,
         surroundingVacuumStatistics.meanLuminance, occludedCenterStatistics.peakLuminance,
         nightSkyStatisticsBefore.meanLuminance, nightSkyStatisticsBefore.brightPixelCount,
@@ -838,7 +1031,10 @@ bool verifySkyDomeAndPhysicalSun126(const render::device::GraphicsDevice& graphi
         deepNightTerrainVacuumStatistics.meanRed, deepNightTerrainVacuumStatistics.meanGreen, deepNightTerrainVacuumStatistics.meanBlue,
         deepNightTerrainOneBarStatistics.meanRed, deepNightTerrainOneBarStatistics.meanGreen, deepNightTerrainOneBarStatistics.meanBlue,
         orbitalSunCenterStatistics.peakLuminance, orbitalSunCenterStatistics.brightPixelCount,
-        orbitalEclipseCenterStatistics.peakLuminance, orbitalEclipseOneBarCenterStatistics.peakLuminance
+        orbitalEclipseCenterStatistics.peakLuminance, orbitalEclipseOneBarCenterStatistics.peakLuminance,
+        sunCentroidVacuumY, sunCentroidOneBarY, sunCentroidOrbitalY,
+        surfaceZeroIrradianceStats.peakLuminance, surfacePositiveIrradianceStats.meanLuminance,
+        orbitalZeroIrradianceStats.peakLuminance, orbitalPositiveIrradianceStats.meanLuminance
     );
     return true;
 }

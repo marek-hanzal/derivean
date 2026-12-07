@@ -4,7 +4,7 @@
 // rock micro-normal relief, Schlick (1994) grazing Fresnel sheen, Planck (1901) + Wyman, Sloan &
 // Shirley (2013) CIE 1931 380-780 nm blackbody emission, submerged underside Snell-window & Beer-Lambert
 // fluid attenuation (Pope & Fry 1997), Orbital Lit/Unlit + 2:1 Flat Map, and Troy Sobotka AgX (16.5 EV)
-// tone mapping (912 lines).
+// tone mapping (923 lines).
 #include "simulation/PhaseEquilibriumCommon.slang"
 
 struct WorldFragmentUniforms {
@@ -17,7 +17,7 @@ struct WorldFragmentUniforms {
     float4 skyAmbientRadiance;   // rgb = zenith hemisphere sky fill, w = cameraSubmergenceDepthMeters (#127)
     float4 skySideRadiance;      // rgb = sunward horizon sky fill, w = submergedFluidMaterialIndex (#127)
     float4 skyAntiRadiance;      // rgb = anti-solar horizon sky fill, w = submergedFluidTemperatureKelvin (#127)
-    float4 groundBounceRadiance; // rgb = sunlit ground bounce
+    float4 groundBounceRadiance; // rgb = sunlit ground bounce, w = authoritative solarIrradianceScale (#126)
     float4 orbitalAnchorAndUnlit;// xyz = landed anchor unit ECEF, w = orbitalUnlitEnabled [0/1]
     float4 orbitalFlatParams;    // x = isFlatMap [0/1], y = centerEastLonRad, z = centerLatRad, w = flatZoom
 };
@@ -360,10 +360,11 @@ float3 evaluateUnifiedOrbitalSkyHemisphereRadiance(
     float3 rayleighOpticalDepth,
     float3 ozoneOpticalDepth,
     float aerosolOpticalDepth,
-    float atmosphericPresence
+    float atmosphericPresence,
+    float solarIrradianceScale
 ) {
     const float twilightAttenuation = (apparentSunElevationDegrees >= 0.0) ? 1.0 : exp(apparentSunElevationDegrees * 0.34);
-    if (twilightAttenuation < 1.0e-5) {
+    if (twilightAttenuation < 1.0e-5 || solarIrradianceScale <= 1.0e-7) {
         return kNightAirglowRadiance * (kPi * kSkyHemisphereIrradianceWeight * atmosphericPresence);
     }
 
@@ -372,7 +373,7 @@ float3 evaluateUnifiedOrbitalSkyHemisphereRadiance(
         (1.0 - smoothstep(-0.6, 4.2, apparentSunElevationDegrees)) *
         smoothstep(-6.5, -1.8, apparentSunElevationDegrees);
     const float aerosolReddening = min(1.6, 0.35 + aerosolOpticalDepth * 4.5);
-    const float radianceScale = kSkyDomeRadianceExposureScale * 0.44 * twilightAttenuation;
+    const float radianceScale = kSkyDomeRadianceExposureScale * 0.44 * twilightAttenuation * solarIrradianceScale;
 
     const float ozoneTwilightWindow =
         (1.0 - smoothstep(-0.5, 5.0, apparentSunElevationDegrees)) *
@@ -381,7 +382,8 @@ float3 evaluateUnifiedOrbitalSkyHemisphereRadiance(
     if (ozoneTwilightWindow > 0.0) {
         const float ozoneOffset = (apparentSunElevationDegrees + 3.8) / 4.2;
         ozoneTwilightBase =
-            exp(-ozoneOffset * ozoneOffset) * ozoneTwilightWindow * exp(-aerosolOpticalDepth * 0.5) * atmosphericPresence;
+            exp(-ozoneOffset * ozoneOffset) * ozoneTwilightWindow * exp(-aerosolOpticalDepth * 0.5) *
+            atmosphericPresence * solarIrradianceScale;
     }
 
     static const float3 kTwilightAngstromRatios = float3(0.78, 1.05, 1.48);
@@ -417,7 +419,8 @@ float3 evaluateUnifiedOrbitalSkyHemisphereRadiance(
         ((1.0 - asymmetrySquared) / (zenithMieDenominator * sqrt(zenithMieDenominator))) * 0.22;
     const float zenithHorizonArchWeight =
         (twilightHorizonWindow > 0.0 && zenithScatteringCosine > 0.0)
-            ? (twilightHorizonWindow * aerosolReddening * pow(zenithScatteringCosine, 2.2) * 0.00822975 * atmosphericPresence)
+            ? (twilightHorizonWindow * aerosolReddening * pow(zenithScatteringCosine, 2.2) * 0.00822975 *
+               atmosphericPresence * solarIrradianceScale)
             : 0.0;
     const float3 zenithRadiance =
         (solarTransmittance *
@@ -455,6 +458,7 @@ float3 evaluateOrbitalGlobeLight(
     float openOcclusion,
     bool unlitMode,
     float atmosphericOpticalDepthScale,
+    float solarIrradianceScale,
     out float exposureOut
 ) {
     if (unlitMode) {
@@ -470,6 +474,7 @@ float3 evaluateOrbitalGlobeLight(
         return float3(1.0, 1.0, 1.0) * (1.50 + 1.85 * reliefHillshade);
     }
 
+    const float clampedSolarScale = max(solarIrradianceScale, 0.0);
     const float trueSunElevationSine = clamp(dot(radialNormal, sunDirection), -1.0, 1.0);
     // Solar angular radius at 1 AU = 0.00465047 rad (~0.2665 deg), matching EvaluateSkyLight.cpp and SkyDome.frag.slang.
     static const float kSolarAngularRadiusSine = 0.00465047;
@@ -482,7 +487,8 @@ float3 evaluateOrbitalGlobeLight(
         const float daytimeAdaptationFactor = smoothstep(-0.08, 0.20, trueSunElevationSine);
         exposureOut = lerp(kAgxNightExposure, kAgxMiddayExposure, daytimeAdaptationFactor);
         const float slopeSunCosine = max(dot(slopedNormal, sunDirection), 0.0);
-        return float3(1.0, 1.0, 1.0) * (kDirectSolarIrradianceExposureScale * solarDiscVisibility * slopeSunCosine);
+        return float3(1.0, 1.0, 1.0) *
+               (kDirectSolarIrradianceExposureScale * clampedSolarScale * solarDiscVisibility * slopeSunCosine);
     }
 
     const float atmosphericPresence = saturate(atmosphericOpticalDepthScale);
@@ -505,7 +511,7 @@ float3 evaluateOrbitalGlobeLight(
     const float aerosolOpticalDepth = kBaselineAerosolOpticalDepth * atmosphericOpticalDepthScale;
 
     float3 directSolarRadiance = float3(0.0, 0.0, 0.0);
-    if (solarDiscVisibility > 0.0) {
+    if (solarDiscVisibility > 0.0 && clampedSolarScale > 0.0) {
         const float horizonReddeningFactor = 1.0 - smoothstep(-0.5, 3.5, apparentSunElevationDegrees);
         const float ozoneTangentMultiplier = 1.0 + horizonReddeningFactor * 1.45;
         static const float3 kHorizonAerosolSpectralShift = float3(-0.18, 0.12, 0.45);
@@ -516,7 +522,8 @@ float3 evaluateOrbitalGlobeLight(
                 (float3(1.0, 1.0, 1.0) + kHorizonAerosolSpectralShift * horizonReddeningFactor) +
             ozoneOpticalDepth * ozoneTangentMultiplier;
         directSolarRadiance =
-            exp(-totalZenithOpticalDepth * solarAirMass) * (kDirectSolarIrradianceExposureScale * solarDiscVisibility);
+            exp(-totalZenithOpticalDepth * solarAirMass) *
+            (kDirectSolarIrradianceExposureScale * clampedSolarScale * solarDiscVisibility);
     }
 
     const float3 rawHemisphereIrradiance = evaluateUnifiedOrbitalSkyHemisphereRadiance(
@@ -526,7 +533,8 @@ float3 evaluateOrbitalGlobeLight(
         rayleighOpticalDepth,
         ozoneOpticalDepth,
         aerosolOpticalDepth,
-        atmosphericPresence
+        atmosphericPresence,
+        clampedSolarScale
     );
     const float rawHemisphereLuminance = dot(rawHemisphereIrradiance, float3(0.2126, 0.7152, 0.0722));
     const float nightFloorFadeWeight = exp(-rawHemisphereLuminance / 0.08) * atmosphericPresence;
@@ -757,6 +765,7 @@ float4 fsMain(VertexOutput input, bool isFrontFace : SV_IsFrontFace) : SV_Target
     const float3 viewDir = cameraOffset / max(viewRangeMeters, 1.0e-4);
 
     const float surfaceAtmosphericOpticalDepthScale = max(worldFragmentUniforms.sunDirectRadiance.w, 0.0);
+    const float solarIrradianceScale = max(worldFragmentUniforms.groundBounceRadiance.w, 0.0);
     float exposure = worldFragmentUniforms.cameraPositionMeters.w;
     float3 reflectedRadiance = float3(0.0, 0.0, 0.0);
 
@@ -770,6 +779,7 @@ float4 fsMain(VertexOutput input, bool isFrontFace : SV_IsFrontFace) : SV_Target
             openOcclusion,
             isOrbitalUnlit,
             surfaceAtmosphericOpticalDepthScale,
+            solarIrradianceScale,
             orbitalExposure
         );
         reflectedRadiance = texturedAlbedo * orbitalLight * kInvPi;
@@ -804,6 +814,7 @@ float4 fsMain(VertexOutput input, bool isFrontFace : SV_IsFrontFace) : SV_Target
                 openOcclusion,
                 false,
                 surfaceAtmosphericOpticalDepthScale,
+                solarIrradianceScale,
                 orbitalExposure
             );
             const float3 orbitalRadiance = texturedAlbedo * orbitalLight * kInvPi;

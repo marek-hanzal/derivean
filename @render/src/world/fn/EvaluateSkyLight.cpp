@@ -1,7 +1,7 @@
 // Cohesive pressure-gated physical Rayleigh + Mie + Chappuis Ozone + Kasten-Young (1989) air mass +
 // Bennett (1982) refraction directional solar irradiance, 3-lobe hemisphere sky fill, sunlit ground
 // bounce, and calibrated AgX exposure mirrored in ContinuumSurface.frag.slang for orbit-to-surface
-// parity across vacuum (0 Pa) through dense atmospheres (Bruneton & Neyret 2008) (458 lines).
+// parity across vacuum (0 Pa) through dense atmospheres (Bruneton & Neyret 2008) (488 lines).
 #include "world/fn/EvaluateSkyLight.hpp"
 
 #include "world/fn/AtmosphericOpticalDepth.hpp"
@@ -129,10 +129,12 @@ struct PreparedViewElevationOpticalExtinction {
 PreparedSolarAtmosphereColumn prepareSolarAtmosphereColumn(
     double sunElevationSine,
     double atmosphericOpticalDepthScale,
-    double atmosphericPresence
+    double atmosphericPresence,
+    double solarIrradianceScale
 ) noexcept {
     PreparedSolarAtmosphereColumn column{};
     column.atmosphericPresence = atmosphericPresence;
+    const double clampedSolarScale = std::max(0.0, solarIrradianceScale);
     const double sunElevationRadians = std::asin(std::clamp(sunElevationSine, -1.0, 1.0));
     column.sunElevationDegrees = sunElevationRadians * 180.0 / kPi;
     column.solarAirMass = evaluateKastenYoungOpticalAirMass(std::max(-0.012, sunElevationRadians));
@@ -148,7 +150,7 @@ PreparedSolarAtmosphereColumn prepareSolarAtmosphereColumn(
 
     const double twilightAttenuation =
         (column.sunElevationDegrees >= 0.0) ? 1.0 : std::exp(column.sunElevationDegrees * 0.34);
-    if (twilightAttenuation < 1.0e-5) {
+    if (twilightAttenuation < 1.0e-5 || clampedSolarScale <= 1.0e-9) {
         column.isNightOnly = true;
         return column;
     }
@@ -160,8 +162,9 @@ PreparedSolarAtmosphereColumn prepareSolarAtmosphereColumn(
         evaluateSmoothstep(4.2, -0.6, column.sunElevationDegrees) *
         evaluateSmoothstep(-6.5, -1.8, column.sunElevationDegrees);
     const double aerosolReddening = std::min(1.6, 0.35 + aerosolOpticalDepth * 4.5);
-    column.radianceScale = kSkyDomeRadianceExposureScale * 0.44 * twilightAttenuation;
-    column.twilightHorizonArchFactor = twilightHorizonWindow * aerosolReddening * atmosphericPresence;
+    column.radianceScale = kSkyDomeRadianceExposureScale * 0.44 * twilightAttenuation * clampedSolarScale;
+    column.twilightHorizonArchFactor =
+        twilightHorizonWindow * aerosolReddening * atmosphericPresence * clampedSolarScale;
 
     const double ozoneTwilightWindow =
         evaluateSmoothstep(5.0, -0.5, column.sunElevationDegrees) *
@@ -172,7 +175,8 @@ PreparedSolarAtmosphereColumn prepareSolarAtmosphereColumn(
             std::exp(-ozoneOffset * ozoneOffset) *
             ozoneTwilightWindow *
             std::exp(-aerosolOpticalDepth * 0.5) *
-            atmosphericPresence;
+            atmosphericPresence *
+            clampedSolarScale;
     }
 
     constexpr std::array<double, 3> kTwilightAngstromRatios = {0.78, 1.05, 1.48};
@@ -263,10 +267,33 @@ std::array<double, 3> evaluatePreparedSkySample(
 
 } // namespace
 
+glm::vec3 applyBennettAtmosphericRefractionToDirection(
+    const glm::vec3& trueSunDirectionEnu,
+    double atmosphericColumnScale
+) noexcept {
+    glm::dvec3 trueDirection{
+        static_cast<double>(trueSunDirectionEnu.x),
+        static_cast<double>(trueSunDirectionEnu.y),
+        static_cast<double>(trueSunDirectionEnu.z),
+    };
+    if (glm::length(trueDirection) < 1.0e-6) {
+        trueDirection = glm::dvec3{0.4, 0.85, 0.35};
+    }
+    const glm::dvec3 refracted =
+        applyBennettAtmosphericRefraction(glm::normalize(trueDirection), atmosphericColumnScale);
+    return glm::vec3{
+        static_cast<float>(refracted.x),
+        static_cast<float>(refracted.y),
+        static_cast<float>(refracted.z),
+    };
+}
+
 SkyLightingState evaluateSkyLighting(
     const glm::vec3& sunDirectionEnu,
-    double surfaceAtmosphericPressurePascals
+    double surfaceAtmosphericPressurePascals,
+    double solarIrradianceScale
 ) noexcept {
+    const double clampedSolarIrradianceScale = std::max(0.0, solarIrradianceScale);
     const double atmosphericOpticalDepthScale =
         computeSurfaceAtmosphericOpticalDepthScale(surfaceAtmosphericPressurePascals);
     const double atmosphericPresence = std::clamp(atmosphericOpticalDepthScale, 0.0, 1.0);
@@ -301,15 +328,17 @@ SkyLightingState evaluateSkyLighting(
     glm::vec3 directSolarRadiance{0.0f};
 
     if (atmosphericOpticalDepthScale <= 1.0e-6) {
-        if (solarDiscVisibility > 0.0) {
-            const float unattenuatedSolarIrradiance =
-                static_cast<float>(solarDiscVisibility * kDirectSolarIrradianceExposureScale);
+        if (solarDiscVisibility > 0.0 && clampedSolarIrradianceScale > 0.0) {
+            const float unattenuatedSolarIrradiance = static_cast<float>(
+                solarDiscVisibility * kDirectSolarIrradianceExposureScale * clampedSolarIrradianceScale
+            );
             directSolarRadiance =
                 glm::vec3{unattenuatedSolarIrradiance, unattenuatedSolarIrradiance, unattenuatedSolarIrradiance};
         }
     } else {
-        const PreparedSolarAtmosphereColumn preparedColumn =
-            prepareSolarAtmosphereColumn(sunElevationSine, atmosphericOpticalDepthScale, atmosphericPresence);
+        const PreparedSolarAtmosphereColumn preparedColumn = prepareSolarAtmosphereColumn(
+            sunElevationSine, atmosphericOpticalDepthScale, atmosphericPresence, clampedSolarIrradianceScale
+        );
 
         if (preparedColumn.isNightOnly) {
             zenithRadiance = preparedColumn.scaledNightAirglow;
@@ -344,7 +373,7 @@ SkyLightingState evaluateSkyLighting(
             );
         }
 
-        if (solarDiscVisibility > 0.0) {
+        if (solarDiscVisibility > 0.0 && clampedSolarIrradianceScale > 0.0) {
             const double horizonReddeningFactor = evaluateSmoothstep(3.5, -0.5, preparedColumn.sunElevationDegrees);
             const double ozoneTangentMultiplier = 1.0 + horizonReddeningFactor * 1.45;
             const double aerosolOpticalDepth = baselineAerosolOpticalDepthAtOneBar * atmosphericOpticalDepthScale;
@@ -358,8 +387,9 @@ SkyLightingState evaluateSkyLighting(
                         (1.0 + kHorizonAerosolSpectralShift[channelIndex] * horizonReddeningFactor) +
                     preparedColumn.ozoneOpticalDepth[channelIndex] * ozoneTangentMultiplier;
                 const double transmittance = std::exp(-totalZenithOpticalDepth * preparedColumn.solarAirMass);
-                directSolarRadiance[channelIndex] =
-                    static_cast<float>(transmittance * solarDiscVisibility * kDirectSolarIrradianceExposureScale);
+                directSolarRadiance[channelIndex] = static_cast<float>(
+                    transmittance * solarDiscVisibility * kDirectSolarIrradianceExposureScale * clampedSolarIrradianceScale
+                );
             }
         }
     }
