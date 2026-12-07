@@ -70,6 +70,8 @@ Planetary volume, depth extrema, elevation and fluid-volume-weighted means use t
 
 `enableSolarInsolation` gates incident shortwave and `enableRadiativeCoolingToSpace` gates signed longwave exchange on the planet, local surface, and hosting interior column. The GPU applies shortwave-only heat as a linear enthalpy input with a phase-dependent albedo transition. At the configured enthalpy cap, shortwave-only absorption and thermal-rate telemetry reflect the heat accepted by the column. A/B summaries report both switches and their integrated energies.
 
+The surface HUD uses the signed longwave rule for both the local probe and the planetary horizon. Both report zero longwave flux whenever `enableRadiativeCoolingToSpace` is disabled.
+
 The Slice 1 budget above is the pure-background case. Including shortwave, the planetary ledger closes as $E_{\text{thermal}}(t) + E_{\text{radiated}}(t) - E_{\text{absorbed solar}}(t) = E_{\text{thermal}}(0)$ for the radiative step.
 
 ## Swimming and shoreline contact
