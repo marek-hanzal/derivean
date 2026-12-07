@@ -6,6 +6,7 @@ namespace derivean::application::input {
 struct DesktopInputState {
     bool applicationRunning = true;
     bool globeLeftMouseDragging = false;
+    bool surfaceLeftMouseDragging = false;
     float globeDragAccumulatedPixels = 0.0f;
     float pointerNormalizedX = 0.5f;
     float pointerNormalizedY = 0.5f;

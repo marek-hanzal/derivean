@@ -1,5 +1,6 @@
 #include "simulation/fn/SurfaceRegionReplay.hpp"
 
+#include "planet/fn/InspectPlanetState.hpp"
 #include "simulation/fn/SurfaceComputeDispatch.hpp"
 
 #include <algorithm>
@@ -100,6 +101,13 @@ void advanceReplayBudgetOnCommandBuffer(
         replay.isActive = false;
         worldState.pendingSurfaceTransition.isReplayInProgress = false;
         worldState.pendingSurfaceTransition.replayProgressFraction = 1.0;
+        const auto arrivalSample = derivean::simulation::planet::samplePlanetContinuousAtDirection(
+            worldState.planetGrid, worldState.planetConfiguration, worldState.currentPlanetState,
+            worldState.surfaceAnchor.anchorDirection
+        );
+        resources.latestProbeResult = engine::gpu::GpuSurfaceProbeResult{};
+        resources.latestProbeResult.playerFootSurfaceHeightMeters =
+            static_cast<float>(arrivalSample.surfaceElevationOffsetMeters);
         worldState.activeViewMode = engine::camera::ViewMode::SurfaceVoxels;
     } else {
         const std::uint64_t totalEventWork =
@@ -136,6 +144,13 @@ void queueOrCompleteSurfaceReplay(
         persistence.activeSurfaceInteriorColumn = initialReplayInteriorColumn;
         worldState.pendingSurfaceTransition.isReplayInProgress = false;
         worldState.pendingSurfaceTransition.replayProgressFraction = 1.0;
+        const auto arrivalSample = derivean::simulation::planet::samplePlanetContinuousAtDirection(
+            worldState.planetGrid, worldState.planetConfiguration, worldState.currentPlanetState,
+            worldState.surfaceAnchor.anchorDirection
+        );
+        resources.latestProbeResult = engine::gpu::GpuSurfaceProbeResult{};
+        resources.latestProbeResult.playerFootSurfaceHeightMeters =
+            static_cast<float>(arrivalSample.surfaceElevationOffsetMeters);
         worldState.activeViewMode = engine::camera::ViewMode::SurfaceVoxels;
         return;
     }

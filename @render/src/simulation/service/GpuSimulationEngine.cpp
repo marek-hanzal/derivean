@@ -1,4 +1,4 @@
-// Cohesive RAII facade coordinating GPU planet/surface steps, canonical macro-step jumps, orbital time-warp, and epoch-synced readbacks (533 lines).
+// Cohesive RAII facade coordinating GPU planet/surface steps, canonical macro-step jumps, orbital time-warp, and epoch-synced readbacks (547 lines).
 #include "simulation/service/GpuSimulationEngine.hpp"
 
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
@@ -92,6 +92,13 @@ void applyPendingGpuResetsOnCommandBuffer(
         resources.domainShiftRemainderNorthMeters.fill(0.0);
         worldState.pendingGpuShiftEastMeters = 0.0;
         worldState.pendingGpuShiftNorthMeters = 0.0;
+        const auto resetAnchorSample = derivean::simulation::planet::samplePlanetContinuousAtDirection(
+            worldState.planetGrid, worldState.planetConfiguration, worldState.currentPlanetState,
+            worldState.surfaceAnchor.anchorDirection
+        );
+        resources.latestProbeResult = engine::gpu::GpuSurfaceProbeResult{};
+        resources.latestProbeResult.playerFootSurfaceHeightMeters =
+            static_cast<float>(resetAnchorSample.surfaceElevationOffsetMeters);
         resetSurfaceRegionPersistence(persistence, worldState, false);
         worldState.requiresGpuSurfaceReset = false;
     }
@@ -124,6 +131,13 @@ bool GpuSimulationEngine::initialize(
     resources_.preRecordPlanetStepCount = worldState.completedSimulationSteps;
     resources_.gpuPlanetCommittedElapsedSeconds = worldState.elapsedSimulationSeconds;
     resources_.gpuPlanetCommittedStepCount = worldState.completedSimulationSteps;
+    const auto initAnchorSample = derivean::simulation::planet::samplePlanetContinuousAtDirection(
+        worldState.planetGrid, worldState.planetConfiguration, worldState.currentPlanetState,
+        worldState.surfaceAnchor.anchorDirection
+    );
+    resources_.latestProbeResult = engine::gpu::GpuSurfaceProbeResult{};
+    resources_.latestProbeResult.playerFootSurfaceHeightMeters =
+        static_cast<float>(initAnchorSample.surfaceElevationOffsetMeters);
     resetSurfaceRegionPersistence(persistence_, worldState, true);
     return true;
 }
@@ -321,7 +335,7 @@ void GpuSimulationEngine::dispatchFrameSimulation(
             0.0f,
             static_cast<float>(anchorSample.specificEnthalpyEquivalentKelvin),
             static_cast<float>(derivean::simulation::material::computeGpuMaterialTableIndex(worldState.currentPlanetState.primaryFluidMaterial)),
-            static_cast<float>(anchorSample.surfaceElevationOffsetMeters),
+            static_cast<float>(anchorSample.bedrockElevationMeters),
         };
         const SurfaceAnchorInteriorColumn hostInteriorColumn =
             sampleAuthoritativeHostInteriorColumn(worldState, worldState.surfaceAnchor);

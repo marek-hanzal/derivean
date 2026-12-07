@@ -39,11 +39,13 @@ struct GpuSimulationResources {
     SDL_GPUBuffer* groupFluxScratchBuffer = nullptr;
     SDL_GPUBuffer* domainBoundaryLedgerBuffer = nullptr;
     SDL_GPUBuffer* probeOutputBuffer = nullptr;
+    SDL_GPUBuffer* surfacePlanetPatchBuffer = nullptr;
 
     SDL_GPUTransferBuffer* planetUploadStagingBuffer = nullptr;
     SDL_GPUTransferBuffer* planetMantleLayerUploadStagingBuffer = nullptr;
     SDL_GPUTransferBuffer* surfaceUploadStagingBuffer = nullptr;
     SDL_GPUTransferBuffer* ledgerUploadStagingBuffer = nullptr;
+    SDL_GPUTransferBuffer* surfacePlanetPatchUploadBuffer = nullptr;
     std::array<SDL_GPUTransferBuffer*, 2> probeDownloadBuffers{nullptr, nullptr};
     SDL_GPUTransferBuffer* planetDownloadBuffer = nullptr;
     SDL_GPUTransferBuffer* planetMantleLayerDownloadBuffer = nullptr;

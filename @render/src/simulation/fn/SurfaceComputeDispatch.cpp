@@ -1,4 +1,4 @@
-// Cohesive GPU surface compute pass dispatchers: substepped physics, two-way coupling, reflux, shift, cooling/geothermal, and probe (571 lines).
+// Cohesive GPU surface compute pass dispatchers: substepped physics, two-way coupling, reflux, shift, cooling/geothermal, and probe (581 lines).
 #include "simulation/fn/SurfaceComputeDispatch.hpp"
 
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
@@ -8,6 +8,7 @@
 #include "material/fn/PhaseEquilibrium.hpp"
 #include "material/fn/RadiativeTransfer.hpp"
 #include "material/type/MaterialIdentifier.hpp"
+#include "simulation/fn/GpuTransferOperations.hpp"
 #include "simulation/fn/PlanetComputeDispatch.hpp"
 #include "simulation/type/RadiativeJumpUniforms.hpp"
 #include "simulation/type/SurfaceCouplingRefluxUniforms.hpp"
@@ -330,19 +331,27 @@ void dispatchSurfaceShift(
         return;
     }
 
-    if (planetSpatialPatch != nullptr && planetSpatialPatch->hasSpatialSamples) {
-        for (std::size_t nodeIndex = 0U; nodeIndex < 9U; ++nodeIndex) {
-            const double exactTheta = planetSpatialPatch->specificEnthalpyEquivalentKelvin[nodeIndex];
-            const float thetaHigh = static_cast<float>(exactTheta);
-            const float thetaLow = static_cast<float>(exactTheta - static_cast<double>(thetaHigh));
-            shiftUniforms.planetPatchElevationAndThermalDepth[nodeIndex] = glm::vec4{
-                static_cast<float>(planetSpatialPatch->surfaceElevationOffsetMeters[nodeIndex]),
-                static_cast<float>(std::max(planetSpatialPatch->thermalColumnDepthMeters[nodeIndex], 0.0)),
-                (nodeIndex == 0U) ? 1.0f : 0.0f,
-                0.0f,
-            };
-            shiftUniforms.planetPatchEnthalpyHighLow[nodeIndex] = glm::vec4{thetaHigh, thetaLow, 0.0f, 0.0f};
-        }
+    if (planetSpatialPatch != nullptr && planetSpatialPatch->hasSpatialSamples &&
+        planetSpatialPatch->triangleCount > 0U &&
+        resources.surfacePlanetPatchBuffer != nullptr && resources.surfacePlanetPatchUploadBuffer != nullptr) {
+        const std::uint32_t clampedTriangles =
+            std::min(planetSpatialPatch->triangleCount, engine::gpu::kMaxSurfacePlanetPatchTriangles);
+        const std::uint32_t patchBytes =
+            clampedTriangles * static_cast<std::uint32_t>(sizeof(engine::gpu::GpuSurfacePlanetDelaunayTriangle));
+        uploadBufferWithinCommandBuffer(
+            resources.gpuDevice,
+            commandBuffer,
+            resources.surfacePlanetPatchBuffer,
+            resources.surfacePlanetPatchUploadBuffer,
+            planetSpatialPatch->triangles.data(),
+            patchBytes
+        );
+        shiftUniforms.planetPatchParameters = glm::vec4{
+            static_cast<float>(clampedTriangles),
+            static_cast<float>(planetSpatialPatch->planetRadiusMeters),
+            static_cast<float>(planetSpatialPatch->referenceFluidDepthMeters),
+            0.0f,
+        };
     }
 
     const std::uint32_t fallbackMaterialSlot = static_cast<std::uint32_t>(
@@ -381,11 +390,12 @@ void dispatchSurfaceShift(
     };
     SDL_GPUComputePass* shiftPass = SDL_BeginGPUComputePass(commandBuffer, nullptr, 0U, outputBindings, 2U);
     SDL_BindGPUComputePipeline(shiftPass, resources.surfaceFluidShiftPipeline);
-    SDL_GPUBuffer* readOnlyBuffers[2] = {
+    SDL_GPUBuffer* readOnlyBuffers[3] = {
         resources.surfaceCellStateBuffers[resources.activeSurfaceBufferIndex],
         resources.materialTableBuffer,
+        resources.surfacePlanetPatchBuffer,
     };
-    SDL_BindGPUComputeStorageBuffers(shiftPass, 0U, readOnlyBuffers, 2U);
+    SDL_BindGPUComputeStorageBuffers(shiftPass, 0U, readOnlyBuffers, 3U);
     SDL_PushGPUComputeUniformData(commandBuffer, 0U, &shiftUniforms, sizeof(shiftUniforms));
     SDL_DispatchGPUCompute(shiftPass, 64U, 64U, engine::gpu::gpuSurfaceDomainCount);
     SDL_EndGPUComputePass(shiftPass);
@@ -548,7 +558,7 @@ void dispatchSurfaceRaymarchProbe(
     probeUniforms.playerPositionAndPadding = glm::vec4{
         worldState.cameraState.surfacePositionMeters.x,
         -worldState.cameraState.surfacePositionMeters.z,
-        0.0f,
+        static_cast<float>(worldState.planetConfiguration.referenceFluidDepthMeters),
         0.0f,
     };
     probeUniforms.domainRemainderEastMeters = glm::vec4{

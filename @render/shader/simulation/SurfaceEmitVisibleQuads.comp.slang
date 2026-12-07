@@ -1,4 +1,4 @@
-// Cohesive GPU surface frustum-culling, translated fine-footprint seam clipping with seam risers, and indirect quad emission shader (620 lines).
+// Cohesive GPU surface frustum-culling, translated fine-footprint seam clipping with seam risers, and indirect quad emission shader (637 lines).
 struct SurfaceCellState {
     float4 depthMomentumTemperature;
     float4 enthalpyAndRates;
@@ -24,7 +24,7 @@ struct SurfaceCullUniforms {
     float4 domainRemainderNorthMeters;
     float4 cameraPositionAndPlanetRadius;
     uint maximumQuadCapacity;
-    uint reservedPadding0;
+    float planetReferenceFluidDepthMeters;
     uint reservedPadding1;
     uint reservedPadding2;
 };
@@ -59,7 +59,8 @@ float computeQuantizedCurvedHeight(
     float verticalQuantizationMeters,
     float planetRadiusMeters,
     out float temperatureKelvinOut,
-    out float gpuMaterialIndexOut
+    out float gpuMaterialIndexOut,
+    out float quantizedOffsetOut
 ) {
     const uint clampedEast = uint(clamp(eastCell, 0, 511));
     const uint clampedNorth = uint(clamp(northCell, 0, 511));
@@ -67,7 +68,12 @@ float computeQuantizedCurvedHeight(
     const SurfaceCellState state = surfaceStates[flatIndex];
 
     const float depthMeters = max(state.depthMomentumTemperature.x, 1.0e-3);
-    const float rawElevationOffset = state.substrateAndMaterial.x + depthMeters - referenceDepthMeters;
+    const float planetaryFluidOffsetMeters =
+        (state.precisionAndThermodynamics.w > 0.0 && uniforms.planetReferenceFluidDepthMeters > 0.0)
+            ? (state.precisionAndThermodynamics.w - uniforms.planetReferenceFluidDepthMeters)
+            : 0.0;
+    const float rawElevationOffset =
+        state.substrateAndMaterial.x + planetaryFluidOffsetMeters + (depthMeters - referenceDepthMeters);
     const float quantizedOffset = floor(rawElevationOffset / verticalQuantizationMeters) * verticalQuantizationMeters;
 
     const float halfSpanMeters = 256.0 * cellSpacingMeters;
@@ -78,6 +84,7 @@ float computeQuantizedCurvedHeight(
 
     temperatureKelvinOut = state.depthMomentumTemperature.w;
     gpuMaterialIndexOut = state.substrateAndMaterial.y;
+    quantizedOffsetOut = quantizedOffset;
     return quantizedOffset - computeCurvatureDropMeters(centerEastMeters, centerNorthMeters, planetRadiusMeters);
 }
 
@@ -112,10 +119,11 @@ float sampleFineEastWestRimMinHeight(
     float minHeight = 1.0e30;
     float ignoredTemp = 0.0;
     float ignoredMat = 0.0;
+    float ignoredQuantOffset = 0.0;
     for (int fn = fnMin; fn <= fnMax; ++fn) {
         const float h = computeQuantizedCurvedHeight(
             fineDomain, int(fineEastIndex), fn, fineSpacing, fineRefDepth, fineQuant,
-            planetRadiusMeters, ignoredTemp, ignoredMat
+            planetRadiusMeters, ignoredTemp, ignoredMat, ignoredQuantOffset
         );
         minHeight = min(minHeight, h);
     }
@@ -146,10 +154,11 @@ float sampleFineNorthSouthRimMinHeight(
     float minHeight = 1.0e30;
     float ignoredTemp = 0.0;
     float ignoredMat = 0.0;
+    float ignoredQuantOffset = 0.0;
     for (int fe = feMin; fe <= feMax; ++fe) {
         const float h = computeQuantizedCurvedHeight(
             fineDomain, fe, int(fineNorthIndex), fineSpacing, fineRefDepth, fineQuant,
-            planetRadiusMeters, ignoredTemp, ignoredMat
+            planetRadiusMeters, ignoredTemp, ignoredMat, ignoredQuantOffset
         );
         minHeight = min(minHeight, h);
     }
@@ -179,9 +188,10 @@ float sampleCoarseOuterNeighborHeight(
     );
     float ignoredTemp = 0.0;
     float ignoredMat = 0.0;
+    float ignoredQuantOffset = 0.0;
     return computeQuantizedCurvedHeight(
         coarseDomain, ce, cn, coarseSpacing, coarseRefDepth, coarseQuant,
-        planetRadiusMeters, ignoredTemp, ignoredMat
+        planetRadiusMeters, ignoredTemp, ignoredMat, ignoredQuantOffset
     );
 }
 
@@ -324,9 +334,10 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
 
     float temperatureKelvin = 2250.0;
     float gpuMaterialIndex = 83.0;
+    float centerQuantizedOffset = 0.0;
     const float surfaceElevationMeters = computeQuantizedCurvedHeight(
         domainIndex, int(eastCell), int(northCell), cellSpacingMeters, referenceDepthMeters,
-        verticalQuantizationMeters, planetRadiusMeters, temperatureKelvin, gpuMaterialIndex
+        verticalQuantizationMeters, planetRadiusMeters, temperatureKelvin, gpuMaterialIndex, centerQuantizedOffset
     );
 
     const float centerEastMeters = minimumEastMeters + 0.5 * cellSpacingMeters;
@@ -334,17 +345,21 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
 
     float ignoredTemperature = 0.0;
     float ignoredMaterialIndex = 0.0;
+    float eastNeighborQuantOffset = centerQuantizedOffset;
+    float westNeighborQuantOffset = centerQuantizedOffset;
+    float northNeighborQuantOffset = centerQuantizedOffset;
+    float southNeighborQuantOffset = centerQuantizedOffset;
     float eastNeighborHeight = (eastCell + 1u < kDomainDimension)
-        ? computeQuantizedCurvedHeight(domainIndex, int(eastCell) + 1, int(northCell), cellSpacingMeters, referenceDepthMeters, verticalQuantizationMeters, planetRadiusMeters, ignoredTemperature, ignoredMaterialIndex)
+        ? computeQuantizedCurvedHeight(domainIndex, int(eastCell) + 1, int(northCell), cellSpacingMeters, referenceDepthMeters, verticalQuantizationMeters, planetRadiusMeters, ignoredTemperature, ignoredMaterialIndex, eastNeighborQuantOffset)
         : (surfaceElevationMeters - sealDropMeters);
     float westNeighborHeight = (eastCell > 0u)
-        ? computeQuantizedCurvedHeight(domainIndex, int(eastCell) - 1, int(northCell), cellSpacingMeters, referenceDepthMeters, verticalQuantizationMeters, planetRadiusMeters, ignoredTemperature, ignoredMaterialIndex)
+        ? computeQuantizedCurvedHeight(domainIndex, int(eastCell) - 1, int(northCell), cellSpacingMeters, referenceDepthMeters, verticalQuantizationMeters, planetRadiusMeters, ignoredTemperature, ignoredMaterialIndex, westNeighborQuantOffset)
         : (surfaceElevationMeters - sealDropMeters);
     float northNeighborHeight = (northCell + 1u < kDomainDimension)
-        ? computeQuantizedCurvedHeight(domainIndex, int(eastCell), int(northCell) + 1, cellSpacingMeters, referenceDepthMeters, verticalQuantizationMeters, planetRadiusMeters, ignoredTemperature, ignoredMaterialIndex)
+        ? computeQuantizedCurvedHeight(domainIndex, int(eastCell), int(northCell) + 1, cellSpacingMeters, referenceDepthMeters, verticalQuantizationMeters, planetRadiusMeters, ignoredTemperature, ignoredMaterialIndex, northNeighborQuantOffset)
         : (surfaceElevationMeters - sealDropMeters);
     float southNeighborHeight = (northCell > 0u)
-        ? computeQuantizedCurvedHeight(domainIndex, int(eastCell), int(northCell) - 1, cellSpacingMeters, referenceDepthMeters, verticalQuantizationMeters, planetRadiusMeters, ignoredTemperature, ignoredMaterialIndex)
+        ? computeQuantizedCurvedHeight(domainIndex, int(eastCell), int(northCell) - 1, cellSpacingMeters, referenceDepthMeters, verticalQuantizationMeters, planetRadiusMeters, ignoredTemperature, ignoredMaterialIndex, southNeighborQuantOffset)
         : (surfaceElevationMeters - sealDropMeters);
 
     // Ensure outer rims of finer domains extend risers all the way down to a lower adjacent coarse neighbor (#88).
@@ -551,11 +566,13 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
     }
 
     const uint materialIndex = min(uint(gpuMaterialIndex + 0.5), 127u);
+    // Compute top ambient occlusion from true local relief steps (excluding global planetary curvature drop)
+    // so curved D2/D3 domains never darken artificially or form cardinal-axis cross stripes against the horizon (#107).
     const float raisedNeighborCount =
-        (eastNeighborHeight > surfaceElevationMeters + 0.002 ? 1.0 : 0.0) +
-        (westNeighborHeight > surfaceElevationMeters + 0.002 ? 1.0 : 0.0) +
-        (northNeighborHeight > surfaceElevationMeters + 0.002 ? 1.0 : 0.0) +
-        (southNeighborHeight > surfaceElevationMeters + 0.002 ? 1.0 : 0.0);
+        (eastNeighborQuantOffset > centerQuantizedOffset + 0.002 ? 1.0 : 0.0) +
+        (westNeighborQuantOffset > centerQuantizedOffset + 0.002 ? 1.0 : 0.0) +
+        (northNeighborQuantOffset > centerQuantizedOffset + 0.002 ? 1.0 : 0.0) +
+        (southNeighborQuantOffset > centerQuantizedOffset + 0.002 ? 1.0 : 0.0);
     const float topAo = 1.0 - 0.08 * raisedNeighborCount;
 
     for (uint pieceIndex = 0u; pieceIndex < pieceCount; ++pieceIndex) {

@@ -61,8 +61,14 @@ SurfaceCellState fetchSurfaceState(float eastMeters, float northMeters, out uint
 
 float evaluateCurvedSurfaceHeight(float eastMeters, float northMeters, out SurfaceCellState sampledState, out uint sampledDomain) {
     sampledState = fetchSurfaceState(eastMeters, northMeters, sampledDomain);
+    const float planetRefDepth = uniforms.playerPositionAndPadding.z;
+    const float planetaryFluidOffsetMeters =
+        (sampledState.precisionAndThermodynamics.w > 0.0 && planetRefDepth > 0.0)
+            ? (sampledState.precisionAndThermodynamics.w - planetRefDepth)
+            : 0.0;
     const float freeSurfaceOffsetMeters =
-        sampledState.substrateAndMaterial.x + sampledState.depthMomentumTemperature.x - uniforms.domainReferenceDepthsMeters[sampledDomain];
+        sampledState.substrateAndMaterial.x + planetaryFluidOffsetMeters +
+        (sampledState.depthMomentumTemperature.x - uniforms.domainReferenceDepthsMeters[sampledDomain]);
     const float planetRadiusMeters = uniforms.rayOriginMeters.w;
     const float distanceSquaredMeters = eastMeters * eastMeters + northMeters * northMeters;
     const float curvatureDropMeters =
@@ -138,8 +144,14 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
             uint finalDomain = 0u;
             evaluateCurvedSurfaceHeight(hitEastMeters, hitNorthMeters, finalState, finalDomain);
             const float depthMeters = max(finalState.depthMomentumTemperature.x, 1.0e-3);
+            const float planetRefDepth = uniforms.playerPositionAndPadding.z;
+            const float planetaryFluidOffsetMeters =
+                (finalState.precisionAndThermodynamics.w > 0.0 && planetRefDepth > 0.0)
+                    ? (finalState.precisionAndThermodynamics.w - planetRefDepth)
+                    : 0.0;
             const float anomalyMeters =
-                finalState.substrateAndMaterial.x + depthMeters - uniforms.domainReferenceDepthsMeters[finalDomain];
+                finalState.substrateAndMaterial.x + planetaryFluidOffsetMeters +
+                (depthMeters - uniforms.domainReferenceDepthsMeters[finalDomain]);
 
             result.hitCoordinatesAndHeight = float4(1.0, hitEastMeters, hitNorthMeters, anomalyMeters);
             result.depthTemperatureVelocity = float4(

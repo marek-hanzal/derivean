@@ -1,15 +1,9 @@
+#include "simulation/PhaseEquilibriumCommon.slang"
+
 struct WorldFragmentUniforms {
     float4 viewFlags;        // x = isOrbitalGlobe [0/1], y = isSurfaceHorizon [0/1], z = domain3ClipHalfSpanMeters
     float4 shadingDirection; // xyz = normalized key orientation vector
     float4 horizonClipCenter;// xy = (-remEast3, -remNorth3) center of translated D3 footprint
-};
-
-struct GpuMaterialParameters {
-    float4 densityAndThermodynamics;
-    float4 rheologyParameters;
-    float4 dragAndTemperatureBounds;
-    float4 opticalSurfaceAndEmission;  // xyz = linearAlbedo, w = thermalEmissivity
-    float4 heatCapacityAndConductivity;// x = specificHeat, y = invVolumetricHeatCap, z = conductivity, w = latentHeat
 };
 
 #ifdef DERIVEAN_DXIL
@@ -52,16 +46,6 @@ float3 computePhysicalBlackbodyLinearColor(float temperatureKelvin) {
 
 [shader("fragment")]
 float4 fsMain(VertexOutput input) : SV_Target {
-    const uint materialIndex = min(uint(input.materialTableIndex + 0.5), 127u);
-    const GpuMaterialParameters material = materialTable[materialIndex];
-
-    const float3 unitNormal = normalize(input.normalDirection);
-    const float3 sunDirection = normalize(worldFragmentUniforms.shadingDirection.xyz);
-    const float sunCosine = dot(unitNormal, sunDirection);
-    const float directSunFactor = max(sunCosine, 0.0);
-    // Smooth twilight transition across the physical day/night terminator (-0.08..+0.05 rad).
-    const float terminatorEnvelope = smoothstep(-0.10, 0.08, sunCosine);
-
     const bool isOrbitalGlobeView = (worldFragmentUniforms.viewFlags.x > 0.5);
     const bool isSurfaceHorizonPass = (worldFragmentUniforms.viewFlags.y > 0.5);
     if (isSurfaceHorizonPass) {
@@ -73,6 +57,37 @@ float4 fsMain(VertexOutput input) : SV_Target {
             discard;
         }
     }
+
+    uint materialIndex = min(uint(input.materialTableIndex + 0.5), 127u);
+    float surfaceTemperatureKelvin = input.temperatureKelvin;
+    if (isSurfaceHorizonPass) {
+        // Equilibrate interpolated Delaunay specific enthalpy per pixel so solid crust / molten volcanic
+        // hotspot boundaries on the 1:1 horizon match authoritative phase equilibrium seamlessly (#107).
+        const uint thermoMaterialIndex = resolveThermodynamicMaterialIndex(materialIndex, materialTable);
+        const GpuMaterialParameters thermoMaterial = materialTable[thermoMaterialIndex];
+        const float minEnthalpy = computeMinimumSpecificEnthalpyEquivalentKelvin(thermoMaterial);
+        const float maxEnthalpy = computeMaximumSpecificEnthalpyEquivalentKelvin(thermoMaterial);
+        const float clampedEnthalpy = clamp(input.temperatureKelvin, minEnthalpy, maxEnthalpy);
+        float solidFraction = 0.0;
+        bool isLocked = false;
+        equilibratePhaseFromEnthalpy(
+            clampedEnthalpy,
+            thermoMaterial,
+            thermoMaterialIndex,
+            surfaceTemperatureKelvin,
+            solidFraction,
+            materialIndex,
+            isLocked
+        );
+    }
+    const GpuMaterialParameters material = materialTable[materialIndex];
+
+    const float3 unitNormal = normalize(input.normalDirection);
+    const float3 sunDirection = normalize(worldFragmentUniforms.shadingDirection.xyz);
+    const float sunCosine = dot(unitNormal, sunDirection);
+    const float directSunFactor = max(sunCosine, 0.0);
+    // Smooth twilight transition across the physical day/night terminator (-0.08..+0.05 rad).
+    const float terminatorEnvelope = smoothstep(-0.10, 0.08, sunCosine);
 
     const float borderDistance = min(
         min(input.cellCoordinate.x, 1.0 - input.cellCoordinate.x),
@@ -91,7 +106,7 @@ float4 fsMain(VertexOutput input) : SV_Target {
         material.opticalSurfaceAndEmission.xyz * (0.045 + 1.05 * directSunFactor) +
         material.opticalSurfaceAndEmission.xyz * twilightTint;
     const float3 thermalEmissionRadiance =
-        computePhysicalBlackbodyLinearColor(input.temperatureKelvin) * material.opticalSurfaceAndEmission.w;
+        computePhysicalBlackbodyLinearColor(surfaceTemperatureKelvin) * material.opticalSurfaceAndEmission.w;
     const float3 shadedRadiance =
         (reflectedRadiance * 0.55 + thermalEmissionRadiance) * input.ambientOcclusionFactor * edgeFactor;
 

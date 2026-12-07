@@ -1,4 +1,4 @@
-// Cohesive RmlUi telemetry formatter for global conservation, orbital time-warp state, and surface phase inspectors (264 lines).
+// Cohesive RmlUi telemetry formatter for global conservation, orbital time-warp state, and surface phase inspectors (269 lines).
 #include "ui/fn/ApplyHudTelemetry.hpp"
 
 #include "material/fn/MaterialCatalog.hpp"
@@ -185,8 +185,13 @@ void applyTelemetryReportToDocument(
         setDocumentElementText(document, "inspector-heading", "SURFACE CONTINUUM INSPECTOR (CROSSHAIR)");
         const auto& sample = report.inspectedVoxelColumn;
         if (sample.hasValidHit) {
-            std::snprintf(formattedText, sizeof(formattedText), "E %+.1f m, N %+.1f m",
-                          sample.localEastMeters, sample.localNorthMeters);
+            if (std::abs(sample.localEastMeters) >= 10000.0 || std::abs(sample.localNorthMeters) >= 10000.0) {
+                std::snprintf(formattedText, sizeof(formattedText), "E %+.1f km, N %+.1f km",
+                              sample.localEastMeters * 1.0e-3, sample.localNorthMeters * 1.0e-3);
+            } else {
+                std::snprintf(formattedText, sizeof(formattedText), "E %+.1f m, N %+.1f m",
+                              sample.localEastMeters, sample.localNorthMeters);
+            }
             setDocumentElementText(document, "inspect-location", formattedText);
 
             formatMaterialAndPhaseLabel(formattedText, sizeof(formattedText), sample.materialIdentifier, sample.solidFraction);

@@ -9,7 +9,8 @@ struct CameraState {
     glm::vec3 surfacePositionMeters{0.0f, 1.85f, 0.0f};
     float surfaceYawRadians = 0.0f;
     float surfacePitchRadians = -0.18f;
-    float surfaceMoveSpeedMetersPerSecond = 6.0f;
+    float surfaceWalkSpeedMetersPerSecond = 6.0f;
+    float surfaceMoveSpeedMetersPerSecond = 20.0f;
     float eyeHeightAboveSurfaceMeters = 1.85f;
     bool isWalkModeEnabled = true;
 

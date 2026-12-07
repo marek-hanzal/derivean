@@ -1,8 +1,10 @@
-// Cohesive GPU-driven SCVT globe, cached 1:1 surface-horizon cap, and indirect frustum-culled surface renderer (498 lines).
+// Cohesive GPU-driven SCVT globe, cached watertight 1:1 Delaunay surface-horizon cap, and indirect frustum-culled surface renderer (502 lines).
 #include "world/service/WorldRenderer.hpp"
 
 #include "gpu/constant/GpuSurfaceDomainConstants.hpp"
 #include "gpu/type/GpuPlanetGlobeVertex.hpp"
+#include "material/fn/MaterialCatalog.hpp"
+#include "math/fn/Vector3DoubleOperations.hpp"
 #include "voxel/constant/VoxelConstants.hpp"
 #include "world/type/GlobeVertexUniforms.hpp"
 #include "world/type/SurfaceCullUniforms.hpp"
@@ -246,11 +248,11 @@ void WorldRenderer::drawWorld(
         SDL_GPUBufferRegion resetDestination{indirectDrawCommandBuffer_, 0U, static_cast<std::uint32_t>(sizeof(resetCommand))};
         SDL_UploadToGPUBuffer(resetPass, &resetSource, &resetDestination, false);
 
-        // Refresh the cached 25-degree SCVT horizon cap only when landing or traveling >10 degrees (~1110 km),
-        // keeping the live 1:1 horizon pass under ~140k subdivided vertices (<0.3 ms) while guaranteeing >15 deg
-        // (~1668 km, >2x the 50 km Fly horizon) of live planetary coverage in every direction (#107).
+        // Refresh the cached 25-degree dual Delaunay spherical cap only when landing or traveling >10 degrees
+        // (~1110 km), keeping the live 1:1 horizon pass watertight across every shared SCVT edge (<0.3 ms)
+        // while guaranteeing >15 deg (~1668 km, >2x the 50 km Fly horizon) of coverage in every direction (#107).
         const auto& planetGrid = worldState.planetGrid;
-        if (planetGrid.totalCellCount > 0U && !planetGrid.cellDirections.empty()) {
+        if (planetGrid.totalCellCount > 0U && !planetGrid.cellDirections.empty() && !planetGrid.triangles.empty()) {
             const glm::vec3 anchorUp{
                 static_cast<float>(worldState.surfaceAnchor.upAxis.coordinateX),
                 static_cast<float>(worldState.surfaceAnchor.upAxis.coordinateY),
@@ -269,39 +271,34 @@ void WorldRenderer::drawWorld(
             if (needsHorizonCapRebuild) {
                 const double capCosineThreshold = (planetGrid.totalCellCount <= 2048U) ? -1.1 : 0.906;
                 std::vector<engine::gpu::GpuPlanetGlobeVertex> capVertices;
-                capVertices.reserve(40960U);
-                for (std::uint32_t cellIndex = 0U; cellIndex < planetGrid.totalCellCount; ++cellIndex) {
-                    const auto& center = planetGrid.cellDirections[cellIndex];
-                    const double dotUp =
-                        center.coordinateX * worldState.surfaceAnchor.upAxis.coordinateX +
-                        center.coordinateY * worldState.surfaceAnchor.upAxis.coordinateY +
-                        center.coordinateZ * worldState.surfaceAnchor.upAxis.coordinateZ;
-                    if (dotUp < capCosineThreshold) {
+                capVertices.reserve(16384U);
+                for (const auto& triangle : planetGrid.triangles) {
+                    std::uint32_t i0 = triangle.vertexIndices[0];
+                    std::uint32_t i1 = triangle.vertexIndices[1];
+                    std::uint32_t i2 = triangle.vertexIndices[2];
+                    const auto& d0 = planetGrid.cellDirections[i0];
+                    const auto& d1 = planetGrid.cellDirections[i1];
+                    const auto& d2 = planetGrid.cellDirections[i2];
+                    const double dot0 = derivean::simulation::math::computeDotProduct(d0, worldState.surfaceAnchor.upAxis);
+                    const double dot1 = derivean::simulation::math::computeDotProduct(d1, worldState.surfaceAnchor.upAxis);
+                    const double dot2 = derivean::simulation::math::computeDotProduct(d2, worldState.surfaceAnchor.upAxis);
+                    if (std::max(dot0, std::max(dot1, dot2)) < capCosineThreshold) {
                         continue;
                     }
-                    const std::uint8_t vertexCount = planetGrid.cellPolygonVertexCounts[cellIndex];
-                    const auto& corners = planetGrid.cellPolygonCornerDirections[cellIndex];
-                    const float normalX = static_cast<float>(center.coordinateX);
-                    const float normalY = static_cast<float>(center.coordinateY);
-                    const float normalZ = static_cast<float>(center.coordinateZ);
-                    for (std::uint8_t cornerSlot = 0U; cornerSlot < vertexCount; ++cornerSlot) {
-                        const std::uint8_t nextSlot = static_cast<std::uint8_t>((cornerSlot + 1U) % vertexCount);
-                        const auto& firstCorner = corners[cornerSlot];
-                        const auto& secondCorner = corners[nextSlot];
+                    const auto edge1 = derivean::simulation::math::subtractVectors(d1, d0);
+                    const auto edge2 = derivean::simulation::math::subtractVectors(d2, d0);
+                    if (derivean::simulation::math::computeDotProduct(
+                            derivean::simulation::math::computeCrossProduct(edge1, edge2), d0) < 0.0) {
+                        std::swap(i1, i2);
+                    }
+                    const std::array<std::uint32_t, 3> orderedIndices{i0, i1, i2};
+                    for (const std::uint32_t cellIndex : orderedIndices) {
+                        const auto& dir = planetGrid.cellDirections[cellIndex];
+                        const float dx = static_cast<float>(dir.coordinateX);
+                        const float dy = static_cast<float>(dir.coordinateY);
+                        const float dz = static_cast<float>(dir.coordinateZ);
                         capVertices.push_back(engine::gpu::GpuPlanetGlobeVertex{
-                            normalX, normalY, normalZ, 0.5f, normalX, normalY, normalZ, cellIndex
-                        });
-                        capVertices.push_back(engine::gpu::GpuPlanetGlobeVertex{
-                            static_cast<float>(firstCorner.coordinateX),
-                            static_cast<float>(firstCorner.coordinateY),
-                            static_cast<float>(firstCorner.coordinateZ),
-                            0.0f, normalX, normalY, normalZ, cellIndex
-                        });
-                        capVertices.push_back(engine::gpu::GpuPlanetGlobeVertex{
-                            static_cast<float>(secondCorner.coordinateX),
-                            static_cast<float>(secondCorner.coordinateY),
-                            static_cast<float>(secondCorner.coordinateZ),
-                            0.0f, normalX, normalY, normalZ, cellIndex
+                            dx, dy, dz, 0.0f, dx, dy, dz, cellIndex
                         });
                     }
                 }
@@ -315,7 +312,7 @@ void WorldRenderer::drawWorld(
                         SDL_ReleaseGPUTransferBuffer(gpuDevice_, horizonGlobeUploadBuffer_);
                         horizonGlobeUploadBuffer_ = nullptr;
                     }
-                    const std::uint32_t newCapacity = std::max(neededVertices, 49152U);
+                    const std::uint32_t newCapacity = std::max(neededVertices, 24576U);
                     const std::uint32_t bufferBytes =
                         newCapacity * static_cast<std::uint32_t>(sizeof(engine::gpu::GpuPlanetGlobeVertex));
                     SDL_GPUBufferCreateInfo capBufInfo{SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ, bufferBytes, 0U};
@@ -381,6 +378,8 @@ void WorldRenderer::drawWorld(
             static_cast<float>(worldState.planetConfiguration.planetRadiusMeters),
         };
         cullUniforms.maximumQuadCapacity = kMaximumVisibleQuadCapacity;
+        cullUniforms.planetReferenceFluidDepthMeters =
+            static_cast<float>(worldState.planetConfiguration.referenceFluidDepthMeters);
         SDL_PushGPUComputeUniformData(commandBuffer, 0U, &cullUniforms, sizeof(cullUniforms));
         SDL_DispatchGPUCompute(cullPass, 64U, 64U, engine::gpu::gpuSurfaceDomainCount);
         SDL_EndGPUComputePass(cullPass);
@@ -440,13 +439,18 @@ void WorldRenderer::drawWorld(
         SDL_PushGPUVertexUniformData(commandBuffer, 0U, &surfaceUniforms, sizeof(surfaceUniforms));
         SDL_DrawGPUPrimitivesIndirect(renderPass, indirectDrawCommandBuffer_, 0U, 1U);
 
-        // Render the 1:1 authoritative SCVT planet sphere beyond D3's translated footprint out to
+        // Render the 1:1 authoritative dual Delaunay planet sphere beyond D3's translated footprint out to
         // the true curved planetary horizon so Surface/Fly view never ends in a floating void square (#107).
         if (orbitalGlobePipeline_ != nullptr && horizonGlobeVertexBuffer_ != nullptr && horizonGlobeVertexCount_ > 0U) {
             constexpr float kDomain3HorizonClipHalfSpanMeters = 16320.0f; // 1 D3 cell (64 m) inside 16384 m rim
-            constexpr float kSurfaceHorizonRadialBiasMeters = -2.0f;
+            constexpr float kSurfaceHorizonRadialBiasMeters = -0.5f;
             const glm::vec4 remEast = gpuSimulationEngine.domainShiftRemainderEastMeters();
             const glm::vec4 remNorth = gpuSimulationEngine.domainShiftRemainderNorthMeters();
+            const float primaryThermoMaterialIndex = static_cast<float>(
+                derivean::simulation::material::computeGpuMaterialTableIndex(
+                    worldState.currentPlanetState.primaryFluidMaterial
+                )
+            );
 
             WorldFragmentUniforms horizonFragmentUniforms{};
             horizonFragmentUniforms.viewFlags = glm::vec4{0.0f, 1.0f, kDomain3HorizonClipHalfSpanMeters, 0.0f};
@@ -467,7 +471,7 @@ void WorldRenderer::drawWorld(
                 kOrbitalGlobeRenderRadius,
                 static_cast<float>(worldState.planetConfiguration.referenceFluidDepthMeters),
                 1.0f,
-                -1.0f,
+                primaryThermoMaterialIndex,
             };
             horizonGlobeUniforms.surfaceAnchorEastAndMode = glm::vec4{
                 static_cast<float>(worldState.surfaceAnchor.eastAxis.coordinateX),
@@ -488,7 +492,7 @@ void WorldRenderer::drawWorld(
                 kSurfaceHorizonRadialBiasMeters,
             };
             SDL_PushGPUVertexUniformData(commandBuffer, 0U, &horizonGlobeUniforms, sizeof(horizonGlobeUniforms));
-            SDL_DrawGPUPrimitives(renderPass, horizonGlobeVertexCount_ * 4U, 1U, 0U, 0U);
+            SDL_DrawGPUPrimitives(renderPass, horizonGlobeVertexCount_ * 16U, 1U, 0U, 0U);
         }
     }
 

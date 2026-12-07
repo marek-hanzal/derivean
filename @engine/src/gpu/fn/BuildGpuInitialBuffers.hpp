@@ -48,8 +48,8 @@ std::vector<GpuPlanetGlobeVertex> buildGpuPlanetGlobeVertices(
     const simulation::sphere::VoronoiSphereGrid& planetGrid
 );
 
-// Samples a compact 3x3 continuous Delaunay barycentric patch covering Domain 3's +-16.384 km footprint
-// around `surfaceAnchor` for spatially resolved surface initialization, travel shifts, and replay (#107).
+// Collects an exact local spherical Delaunay triangulation patch covering Domain 3's +-16.384 km footprint
+// around `surfaceAnchor` for spatially resolved surface initialization, GPU travel shifts, and replay (#107).
 SurfacePlanetSpatialPatch sampleSurfacePlanetSpatialPatch(
     const simulation::sphere::VoronoiSphereGrid& planetGrid,
     const simulation::planet::PlanetConfiguration& planetConfiguration,

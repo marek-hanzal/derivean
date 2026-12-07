@@ -1,4 +1,4 @@
-// Cohesive multi-domain surface continuum initializer with spatially resolved 3x3 SCVT planet patches and bounded zero-mean normalization (390 lines).
+// Cohesive multi-domain surface continuum initializer with exact local Delaunay planetary sampling and zero-mean wave normalization (497 lines).
 #include "gpu/fn/BuildGpuInitialBuffers.hpp"
 
 #include "gpu/constant/GpuSurfaceDomainConstants.hpp"
@@ -7,37 +7,101 @@
 #include "math/fn/DeterministicHash.hpp"
 #include "math/fn/Vector3DoubleOperations.hpp"
 #include "planet/fn/InspectPlanetState.hpp"
+#include "sphere/fn/BuildVoronoiSphereGrid.hpp"
 
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <numbers>
+#include <queue>
+#include <unordered_set>
+#include <utility>
 
 namespace derivean::engine::gpu {
 
 namespace {
 
-constexpr double kDomainThreeHalfSpanMeters =
-    0.5 * static_cast<double>(gpuSurfaceDomainDimension) * static_cast<double>(gpuSurfaceDomainSpacingMeters[3]);
+struct SurfacePlanetDelaunaySample {
+    double bedrockElevationMeters = 0.0;
+    double fluidDepthMeters = 2000.0;
+    double specificEnthalpyEquivalentKelvin = 2250.0;
+};
 
-double bilinearSamplePatch3x3(
-    const std::array<double, 9>& values,
+SurfacePlanetDelaunaySample evaluateSurfacePlanetSpatialPatch(
+    const SurfacePlanetSpatialPatch& patch,
     double localEastMeters,
     double localNorthMeters
 ) noexcept {
-    const double u = std::clamp(localEastMeters / kDomainThreeHalfSpanMeters + 1.0, 0.0, 2.0);
-    const double v = std::clamp(localNorthMeters / kDomainThreeHalfSpanMeters + 1.0, 0.0, 2.0);
-    const int i0 = (u < 1.0) ? 0 : 1;
-    const int j0 = (v < 1.0) ? 0 : 1;
-    const double tu = u - static_cast<double>(i0);
-    const double tv = v - static_cast<double>(j0);
-    const double v00 = values[static_cast<std::size_t>(j0 * 3 + i0)];
-    const double v10 = values[static_cast<std::size_t>(j0 * 3 + (i0 + 1))];
-    const double v01 = values[static_cast<std::size_t>((j0 + 1) * 3 + i0)];
-    const double v11 = values[static_cast<std::size_t>((j0 + 1) * 3 + (i0 + 1))];
-    const double bottom = v00 + (v10 - v00) * tu;
-    const double top = v01 + (v11 - v01) * tu;
-    return bottom + (top - bottom) * tv;
+    const double radius = std::max(patch.planetRadiusMeters, 1.0);
+    const double distanceMeters = std::hypot(localEastMeters, localNorthMeters);
+    const double theta = distanceMeters / radius;
+    const double sinc = (theta > 1.0e-5) ? (std::sin(theta) / theta) : (1.0 - (theta * theta) / 6.0);
+    const double px = (localEastMeters / radius) * sinc;
+    const double py = (localNorthMeters / radius) * sinc;
+    const double pz = std::cos(theta);
+
+    std::uint32_t bestIndex = 0U;
+    double bestMinWeight = -1.0e30;
+    double bestW0 = 1.0;
+    double bestW1 = 0.0;
+    double bestW2 = 0.0;
+
+    for (std::uint32_t triIndex = 0U; triIndex < patch.triangleCount; ++triIndex) {
+        const auto& tri = patch.triangles[triIndex];
+        const double w0 =
+            px * static_cast<double>(tri.dualBasis0AndBedrock0[0]) +
+            py * static_cast<double>(tri.dualBasis0AndBedrock0[1]) +
+            pz * static_cast<double>(tri.dualBasis0AndBedrock0[2]);
+        const double w1 =
+            px * static_cast<double>(tri.dualBasis1AndBedrock1[0]) +
+            py * static_cast<double>(tri.dualBasis1AndBedrock1[1]) +
+            pz * static_cast<double>(tri.dualBasis1AndBedrock1[2]);
+        const double w2 =
+            px * static_cast<double>(tri.dualBasis2AndBedrock2[0]) +
+            py * static_cast<double>(tri.dualBasis2AndBedrock2[1]) +
+            pz * static_cast<double>(tri.dualBasis2AndBedrock2[2]);
+        const double minWeight = std::min(w0, std::min(w1, w2));
+        if (minWeight > bestMinWeight) {
+            bestMinWeight = minWeight;
+            bestIndex = triIndex;
+            bestW0 = w0;
+            bestW1 = w1;
+            bestW2 = w2;
+            if (minWeight >= -1.0e-6) {
+                break;
+            }
+        }
+    }
+
+    const auto& matched = patch.triangles[bestIndex];
+    const double cw0 = std::max(0.0, bestW0);
+    const double cw1 = std::max(0.0, bestW1);
+    const double cw2 = std::max(0.0, bestW2);
+    const double weightSum = cw0 + cw1 + cw2;
+    const double invWeightSum = (weightSum > 1.0e-18) ? (1.0 / weightSum) : 1.0;
+    const double nw0 = cw0 * invWeightSum;
+    const double nw1 = cw1 * invWeightSum;
+    const double nw2 = cw2 * invWeightSum;
+
+    const double bedrock =
+        nw0 * static_cast<double>(matched.dualBasis0AndBedrock0[3]) +
+        nw1 * static_cast<double>(matched.dualBasis1AndBedrock1[3]) +
+        nw2 * static_cast<double>(matched.dualBasis2AndBedrock2[3]);
+    const double fluidDepth = std::max(
+        nw0 * static_cast<double>(matched.fluidDepth012[0]) +
+            nw1 * static_cast<double>(matched.fluidDepth012[1]) +
+            nw2 * static_cast<double>(matched.fluidDepth012[2]),
+        1.0e-3
+    );
+    const double depthEnthalpy =
+        nw0 * (static_cast<double>(matched.depthEnthalpyHigh012[0]) + static_cast<double>(matched.depthEnthalpyLow012[0])) +
+        nw1 * (static_cast<double>(matched.depthEnthalpyHigh012[1]) + static_cast<double>(matched.depthEnthalpyLow012[1])) +
+        nw2 * (static_cast<double>(matched.depthEnthalpyHigh012[2]) + static_cast<double>(matched.depthEnthalpyLow012[2]));
+    return SurfacePlanetDelaunaySample{
+        bedrock,
+        fluidDepth,
+        depthEnthalpy / fluidDepth,
+    };
 }
 
 } // namespace
@@ -49,46 +113,98 @@ SurfacePlanetSpatialPatch sampleSurfacePlanetSpatialPatch(
     const voxel::SurfaceAnchor& surfaceAnchor
 ) noexcept {
     SurfacePlanetSpatialPatch patch{};
-    if (planetGrid.totalCellCount == 0U || livePlanetState.fluidDepthMeters.size() < planetGrid.totalCellCount) {
+    patch.planetRadiusMeters = std::max(planetConfiguration.planetRadiusMeters, 1.0);
+    patch.referenceFluidDepthMeters = std::max(planetConfiguration.referenceFluidDepthMeters, 1.0e-3);
+    if (planetGrid.totalCellCount == 0U || planetGrid.triangles.empty() ||
+        livePlanetState.fluidDepthMeters.size() < planetGrid.totalCellCount ||
+        livePlanetState.bedrockElevationMeters.size() < planetGrid.totalCellCount ||
+        livePlanetState.depthTemperatureProduct.size() < planetGrid.totalCellCount) {
         return patch;
     }
 
-    const double planetRadius = std::max(planetConfiguration.planetRadiusMeters, 1.0);
-    constexpr std::array<double, 3> offsetsMeters = {
-        -kDomainThreeHalfSpanMeters, 0.0, kDomainThreeHalfSpanMeters
-    };
-    std::uint32_t hintTriangleIndex = 0U;
-
-    for (int northIdx = 0; northIdx < 3; ++northIdx) {
-        for (int eastIdx = 0; eastIdx < 3; ++eastIdx) {
-            const double eastMeters = offsetsMeters[static_cast<std::size_t>(eastIdx)];
-            const double northMeters = offsetsMeters[static_cast<std::size_t>(northIdx)];
-            const double distanceMeters = std::hypot(eastMeters, northMeters);
-            simulation::math::Vector3Double sampleDirection = surfaceAnchor.anchorDirection;
-            if (distanceMeters > 1.0e-6) {
-                const double angleRadians = distanceMeters / planetRadius;
-                const simulation::math::Vector3Double tangentUnit = simulation::math::scaleVector(
-                    simulation::math::addVectors(
-                        simulation::math::scaleVector(surfaceAnchor.eastAxis, eastMeters),
-                        simulation::math::scaleVector(surfaceAnchor.northAxis, northMeters)
-                    ),
-                    1.0 / distanceMeters
-                );
-                sampleDirection = simulation::math::normalizeVector(simulation::math::addVectors(
-                    simulation::math::scaleVector(surfaceAnchor.anchorDirection, std::cos(angleRadians)),
-                    simulation::math::scaleVector(tangentUnit, std::sin(angleRadians))
-                ));
-            }
-            const auto continuousSample = simulation::planet::samplePlanetContinuousWithHint(
-                planetGrid, planetConfiguration, livePlanetState, sampleDirection, hintTriangleIndex
-            );
-            const std::size_t slot = static_cast<std::size_t>(northIdx * 3 + eastIdx);
-            patch.specificEnthalpyEquivalentKelvin[slot] = continuousSample.specificEnthalpyEquivalentKelvin;
-            patch.surfaceElevationOffsetMeters[slot] = continuousSample.surfaceElevationOffsetMeters;
-            patch.thermalColumnDepthMeters[slot] = std::max(continuousSample.fluidDepthMeters, 1.0e-3);
-        }
+    const auto anchorLocation = simulation::sphere::locateDelaunayBarycentric(planetGrid, surfaceAnchor.anchorDirection);
+    const std::uint32_t startTriangleIndex = anchorLocation.triangleIndex;
+    if (startTriangleIndex >= static_cast<std::uint32_t>(planetGrid.triangles.size())) {
+        return patch;
     }
-    patch.hasSpatialSamples = true;
+
+    // Best-first BFS outward from the anchor's Delaunay triangle collects the closest <=48 triangles
+    // (>150 km coverage radius around Domain 3's 23.2 km half-diagonal on a 110 km SCVT grid, #107).
+    using Candidate = std::pair<double, std::uint32_t>;
+    std::priority_queue<Candidate> frontier;
+    std::unordered_set<std::uint32_t> visited;
+    visited.reserve(kMaxSurfacePlanetPatchTriangles * 3U);
+    auto pushCandidate = [&](std::uint32_t triangleIndex) {
+        if (triangleIndex >= static_cast<std::uint32_t>(planetGrid.triangles.size())) {
+            return;
+        }
+        if (visited.insert(triangleIndex).second) {
+            const double alignment = simulation::math::computeDotProduct(
+                planetGrid.triangles[triangleIndex].centroidDirection,
+                surfaceAnchor.anchorDirection
+            );
+            frontier.emplace(alignment, triangleIndex);
+        }
+    };
+    pushCandidate(startTriangleIndex);
+
+    while (!frontier.empty() && patch.triangleCount < kMaxSurfacePlanetPatchTriangles) {
+        const std::uint32_t triIndex = frontier.top().second;
+        frontier.pop();
+        const auto& tri = planetGrid.triangles[triIndex];
+        for (const std::uint32_t neighborTri : tri.neighborTriangleIndices) {
+            pushCandidate(neighborTri);
+        }
+
+        const std::uint32_t i0 = tri.vertexIndices[0];
+        const std::uint32_t i1 = tri.vertexIndices[1];
+        const std::uint32_t i2 = tri.vertexIndices[2];
+        const auto& v0 = planetGrid.cellDirections[i0];
+        const auto& v1 = planetGrid.cellDirections[i1];
+        const auto& v2 = planetGrid.cellDirections[i2];
+
+        const auto c0 = simulation::math::computeCrossProduct(v1, v2);
+        const auto c1 = simulation::math::computeCrossProduct(v2, v0);
+        const auto c2 = simulation::math::computeCrossProduct(v0, v1);
+        const double det = simulation::math::computeDotProduct(v0, c0);
+        if (std::abs(det) < 1.0e-18) {
+            continue;
+        }
+        const double invDet = 1.0 / det;
+        const auto projectToAnchorEnu = [&](const simulation::math::Vector3Double& vec, double wVal) {
+            const auto scaled = simulation::math::scaleVector(vec, invDet);
+            return std::array<float, 4>{
+                static_cast<float>(simulation::math::computeDotProduct(scaled, surfaceAnchor.eastAxis)),
+                static_cast<float>(simulation::math::computeDotProduct(scaled, surfaceAnchor.northAxis)),
+                static_cast<float>(simulation::math::computeDotProduct(scaled, surfaceAnchor.upAxis)),
+                static_cast<float>(wVal),
+            };
+        };
+
+        const double h0 = std::max(livePlanetState.fluidDepthMeters[i0], 1.0e-3);
+        const double h1 = std::max(livePlanetState.fluidDepthMeters[i1], 1.0e-3);
+        const double h2 = std::max(livePlanetState.fluidDepthMeters[i2], 1.0e-3);
+        const double ht0 = livePlanetState.depthTemperatureProduct[i0];
+        const double ht1 = livePlanetState.depthTemperatureProduct[i1];
+        const double ht2 = livePlanetState.depthTemperatureProduct[i2];
+        const float ht0Hi = static_cast<float>(ht0);
+        const float ht1Hi = static_cast<float>(ht1);
+        const float ht2Hi = static_cast<float>(ht2);
+        const float ht0Lo = static_cast<float>(ht0 - static_cast<double>(ht0Hi));
+        const float ht1Lo = static_cast<float>(ht1 - static_cast<double>(ht1Hi));
+        const float ht2Lo = static_cast<float>(ht2 - static_cast<double>(ht2Hi));
+
+        patch.triangles[patch.triangleCount++] = GpuSurfacePlanetDelaunayTriangle{
+            projectToAnchorEnu(c0, livePlanetState.bedrockElevationMeters[i0]),
+            projectToAnchorEnu(c1, livePlanetState.bedrockElevationMeters[i1]),
+            projectToAnchorEnu(c2, livePlanetState.bedrockElevationMeters[i2]),
+            std::array<float, 4>{static_cast<float>(h0), static_cast<float>(h1), static_cast<float>(h2), 0.0f},
+            std::array<float, 4>{ht0Hi, ht1Hi, ht2Hi, 0.0f},
+            std::array<float, 4>{ht0Lo, ht1Lo, ht2Lo, 0.0f},
+        };
+    }
+
+    patch.hasSpatialSamples = (patch.triangleCount > 0U);
     return patch;
 }
 
@@ -103,22 +219,17 @@ std::vector<GpuSurfaceCellState> buildGpuInitialSurfaceDomains(
     const SurfacePlanetSpatialPatch spatialPatch = sampleSurfacePlanetSpatialPatch(
         planetGrid, planetConfiguration, livePlanetState, surfaceAnchor
     );
-    const double anchorEnthalpy = spatialPatch.hasSpatialSamples
-        ? spatialPatch.specificEnthalpyEquivalentKelvin[4]
-        : simulation::planet::samplePlanetContinuousAtDirection(
-              planetGrid, planetConfiguration, livePlanetState, surfaceAnchor.anchorDirection
-          ).specificEnthalpyEquivalentKelvin;
-    const double anchorDepth = spatialPatch.hasSpatialSamples
-        ? spatialPatch.thermalColumnDepthMeters[4]
-        : planetConfiguration.referenceFluidDepthMeters;
+    const auto anchorContinuousSample = simulation::planet::samplePlanetContinuousAtDirection(
+        planetGrid, planetConfiguration, livePlanetState, surfaceAnchor.anchorDirection
+    );
     return buildGpuInitialSurfaceDomainsFromAnchorConditions(
         planetConfiguration,
-        anchorEnthalpy,
+        anchorContinuousSample.specificEnthalpyEquivalentKelvin,
         livePlanetState.primaryFluidMaterial,
         surfaceAnchor,
         elapsedSimulationSeconds,
         performanceThreadPool,
-        anchorDepth,
+        std::max(anchorContinuousSample.fluidDepthMeters, 1.0e-3),
         spatialPatch.hasSpatialSamples ? &spatialPatch : nullptr
     );
 }
@@ -191,18 +302,14 @@ std::vector<GpuSurfaceCellState> buildGpuInitialSurfaceDomainsFromAnchorConditio
     const double maximumEnthalpy = simulation::material::computeSpecificEnthalpyEquivalentKelvin(
         planetConfiguration.maximumTemperatureKelvin, primaryFluidMaterial
     );
-    const double targetMeanEnthalpy = std::clamp(
+    const double fallbackAnchorEnthalpy = std::clamp(
         anchorSpecificEnthalpyEquivalentKelvin,
         effectiveFloorEnthalpy,
         maximumEnthalpy
     );
-    // Honor minimumTemperatureKelvin for sub-grid anomalies when the planet is at/above the initialization floor,
-    // without lifting a radiatively cooled planet back up to the initialization floor (#78).
-    const double anomalyFloorEnthalpy =
-        (targetMeanEnthalpy >= initMinimumEnthalpy) ? initMinimumEnthalpy : effectiveFloorEnthalpy;
     const float thermodynamicMaterialIndex =
         static_cast<float>(simulation::material::computeGpuMaterialTableIndex(primaryFluidMaterial));
-    const float physicalThermalColumnDepthMeters = static_cast<float>(std::max(
+    const float fallbackThermalColumnDepthMeters = static_cast<float>(std::max(
         (anchorThermalColumnDepthMeters > 0.0) ? anchorThermalColumnDepthMeters : planetConfiguration.referenceFluidDepthMeters,
         1.0e-3
     ));
@@ -210,8 +317,12 @@ std::vector<GpuSurfaceCellState> buildGpuInitialSurfaceDomainsFromAnchorConditio
         (planetConfiguration.initialTemperatureAnomalyKelvin > 0.0)
             ? (planetConfiguration.initialTemperatureAnomalyKelvin / 250.0)
             : 0.0;
+    const bool useSpatialPatch = (spatialPatch != nullptr && spatialPatch->hasSpatialSamples);
 
-    std::vector<double> rawEnthalpyAnomalies(gpuSurfaceTotalCellCount, 0.0);
+    // Keep the authoritative planetary specific enthalpy separate from sub-grid wave anomalies so
+    // zero-mean wave normalization never shifts or attenuates real planetary gradients/hotspots (#107).
+    std::vector<double> planetBaseEnthalpies(gpuSurfaceTotalCellCount, fallbackAnchorEnthalpy);
+    std::vector<double> rawWaveEnthalpyAnomalies(gpuSurfaceTotalCellCount, 0.0);
 
     const std::uint32_t totalRowWorkItems = gpuSurfaceDomainCount * gpuSurfaceDomainDimension;
     performanceThreadPool.executeParallelFor(totalRowWorkItems, [&](std::uint32_t rowWorkIndex) {
@@ -265,27 +376,26 @@ std::vector<GpuSurfaceCellState> buildGpuInitialSurfaceDomainsFromAnchorConditio
                 enthalpyAnomalyKelvin += mode.temperatureAmplitudeKelvin * thermalAnomalyScale * std::sin(temperaturePhase);
             }
 
-            const bool useSpatialPatch = (spatialPatch != nullptr && spatialPatch->hasSpatialSamples);
-            const double cellBedrockElevationMeters = useSpatialPatch
-                ? bilinearSamplePatch3x3(spatialPatch->surfaceElevationOffsetMeters, centerEastMeters, centerNorthMeters)
-                : 0.0;
-            const double spatialPlanetEnthalpyDelta = useSpatialPatch
-                ? (bilinearSamplePatch3x3(spatialPatch->specificEnthalpyEquivalentKelvin, centerEastMeters, centerNorthMeters) -
-                   anchorSpecificEnthalpyEquivalentKelvin)
-                : 0.0;
-            const float cellThermalColumnDepthMeters = useSpatialPatch
-                ? static_cast<float>(std::max(
-                      bilinearSamplePatch3x3(spatialPatch->thermalColumnDepthMeters, centerEastMeters, centerNorthMeters),
-                      1.0e-3
-                  ))
-                : physicalThermalColumnDepthMeters;
+            double cellBedrockElevationMeters = 0.0;
+            float cellThermalColumnDepthMeters = fallbackThermalColumnDepthMeters;
+            double cellPlanetEnthalpy = fallbackAnchorEnthalpy;
+            if (useSpatialPatch) {
+                const SurfacePlanetDelaunaySample planetSample =
+                    evaluateSurfacePlanetSpatialPatch(*spatialPatch, centerEastMeters, centerNorthMeters);
+                cellBedrockElevationMeters = planetSample.bedrockElevationMeters;
+                cellThermalColumnDepthMeters = static_cast<float>(std::max(planetSample.fluidDepthMeters, 1.0e-3));
+                cellPlanetEnthalpy = std::clamp(
+                    planetSample.specificEnthalpyEquivalentKelvin,
+                    effectiveFloorEnthalpy,
+                    maximumEnthalpy
+                );
+            }
 
             const double depthMeters = std::max(referenceDepthMeters * 0.25, referenceDepthMeters + surfaceElevationAnomalyMeters);
             const std::size_t cellFlatIndex = baseOffset + eastIndex;
-            rawEnthalpyAnomalies[cellFlatIndex] = enthalpyAnomalyKelvin + spatialPlanetEnthalpyDelta;
+            planetBaseEnthalpies[cellFlatIndex] = cellPlanetEnthalpy;
+            rawWaveEnthalpyAnomalies[cellFlatIndex] = enthalpyAnomalyKelvin;
 
-            // Store unscaled velocity components temporarily; final momentum and phase equilibrium
-            // are materialized once bounded zero-mean depth and enthalpy are enforced per domain (#78).
             allDomainStates[cellFlatIndex] = GpuSurfaceCellState{
                 static_cast<float>(depthMeters),
                 static_cast<float>(velocityEastMetersPerSecond),
@@ -307,11 +417,8 @@ std::vector<GpuSurfaceCellState> buildGpuInitialSurfaceDomainsFromAnchorConditio
         }
     });
 
-    // Enforce exact discrete zero-mean sub-grid mass and total enthalpy (sensible + latent) per domain
-    // without clipping drift near configured temperature/enthalpy bounds (#78).
-    const double upperHeadroom = std::max(0.0, maximumEnthalpy - targetMeanEnthalpy);
-    const double lowerHeadroom = std::max(0.0, targetMeanEnthalpy - anomalyFloorEnthalpy);
-
+    // Enforce exact discrete zero-mean sub-grid mass and sub-grid thermal wave fluctuation per domain
+    // without distorting or clipping the authoritative planetary enthalpy field (#78, #107).
     performanceThreadPool.executeParallelFor(gpuSurfaceDomainCount, [&](std::uint32_t domainIndex) {
         const std::size_t domainStart = static_cast<std::size_t>(domainIndex) * gpuSurfaceCellsPerDomain;
         const double referenceDepth = static_cast<double>(gpuSurfaceDomainReferenceDepthMeters[domainIndex]);
@@ -324,7 +431,7 @@ std::vector<GpuSurfaceCellState> buildGpuInitialSurfaceDomainsFromAnchorConditio
             (depthSum / static_cast<double>(gpuSurfaceCellsPerDomain)) - referenceDepth;
 
         double correctedDepthSum = 0.0;
-        double weightedAnomalySum = 0.0;
+        double weightedWaveAnomalySum = 0.0;
         for (std::size_t offset = 0U; offset < gpuSurfaceCellsPerDomain; ++offset) {
             GpuSurfaceCellState& cell = allDomainStates[domainStart + offset];
             const double oldDepth = std::max(static_cast<double>(cell.fluidDepthMeters), 0.05);
@@ -332,24 +439,21 @@ std::vector<GpuSurfaceCellState> buildGpuInitialSurfaceDomainsFromAnchorConditio
             cell.fluidDepthMeters = static_cast<float>(correctedDepth);
             const double storedDepth = static_cast<double>(cell.fluidDepthMeters);
             correctedDepthSum += storedDepth;
-            weightedAnomalySum += storedDepth * rawEnthalpyAnomalies[domainStart + offset];
+            weightedWaveAnomalySum += storedDepth * rawWaveEnthalpyAnomalies[domainStart + offset];
         }
 
-        const double meanAnomaly = (correctedDepthSum > 0.0) ? (weightedAnomalySum / correctedDepthSum) : 0.0;
-        double maxPositiveDeviation = 0.0;
-        double maxNegativeDeviation = 0.0;
+        const double meanWaveAnomaly = (correctedDepthSum > 0.0) ? (weightedWaveAnomalySum / correctedDepthSum) : 0.0;
+        double boundedWaveScale = 1.0;
         for (std::size_t offset = 0U; offset < gpuSurfaceCellsPerDomain; ++offset) {
-            const double centeredDelta = rawEnthalpyAnomalies[domainStart + offset] - meanAnomaly;
-            maxPositiveDeviation = std::max(maxPositiveDeviation, centeredDelta);
-            maxNegativeDeviation = std::max(maxNegativeDeviation, -centeredDelta);
-        }
-
-        double boundedAnomalyScale = 1.0;
-        if (maxPositiveDeviation > 0.0) {
-            boundedAnomalyScale = std::min(boundedAnomalyScale, upperHeadroom / maxPositiveDeviation);
-        }
-        if (maxNegativeDeviation > 0.0) {
-            boundedAnomalyScale = std::min(boundedAnomalyScale, lowerHeadroom / maxNegativeDeviation);
+            const double baseEnthalpy = planetBaseEnthalpies[domainStart + offset];
+            const double cellAnomalyFloor =
+                (baseEnthalpy >= initMinimumEnthalpy) ? initMinimumEnthalpy : effectiveFloorEnthalpy;
+            const double centeredWaveDelta = rawWaveEnthalpyAnomalies[domainStart + offset] - meanWaveAnomaly;
+            if (centeredWaveDelta > 1.0e-12) {
+                boundedWaveScale = std::min(boundedWaveScale, std::max(0.0, maximumEnthalpy - baseEnthalpy) / centeredWaveDelta);
+            } else if (centeredWaveDelta < -1.0e-12) {
+                boundedWaveScale = std::min(boundedWaveScale, std::max(0.0, baseEnthalpy - cellAnomalyFloor) / (-centeredWaveDelta));
+            }
         }
 
         for (std::size_t offset = 0U; offset < gpuSurfaceCellsPerDomain; ++offset) {
@@ -357,10 +461,13 @@ std::vector<GpuSurfaceCellState> buildGpuInitialSurfaceDomainsFromAnchorConditio
             const double storedDepth = static_cast<double>(cell.fluidDepthMeters);
             const double velocityEast = static_cast<double>(cell.momentumEastMetersSquaredPerSecond);
             const double velocityNorth = static_cast<double>(cell.momentumNorthMetersSquaredPerSecond);
-            const double centeredDelta = rawEnthalpyAnomalies[domainStart + offset] - meanAnomaly;
+            const double baseEnthalpy = planetBaseEnthalpies[domainStart + offset];
+            const double cellAnomalyFloor =
+                (baseEnthalpy >= initMinimumEnthalpy) ? initMinimumEnthalpy : effectiveFloorEnthalpy;
+            const double centeredWaveDelta = rawWaveEnthalpyAnomalies[domainStart + offset] - meanWaveAnomaly;
             const double correctedEnthalpy = std::clamp(
-                targetMeanEnthalpy + boundedAnomalyScale * centeredDelta,
-                anomalyFloorEnthalpy,
+                baseEnthalpy + boundedWaveScale * centeredWaveDelta,
+                cellAnomalyFloor,
                 maximumEnthalpy
             );
             const auto equilibrium =
@@ -376,7 +483,7 @@ std::vector<GpuSurfaceCellState> buildGpuInitialSurfaceDomainsFromAnchorConditio
             cell.depthTemperatureProductLow = depthEnthalpyLow;
             cell.cumulativeRadiatedDepthTemperatureLow = 0.0f;
             cell.thermodynamicMaterialIndex = thermodynamicMaterialIndex;
-            cell.thermalColumnDepthMeters = physicalThermalColumnDepthMeters;
+            // Preserve each cell's spatially sampled planetary thermalColumnDepthMeters (#107).
             cell.temperatureKelvin = static_cast<float>(equilibrium.temperatureKelvin);
             cell.solidFraction = static_cast<float>(equilibrium.solidFraction);
             cell.gpuMaterialIndex =

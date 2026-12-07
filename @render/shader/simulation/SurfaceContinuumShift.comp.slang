@@ -1,4 +1,4 @@
-// Cohesive coordinate-preserving GPU surface domain shift with 48-bit parent enthalpy inheritance, 3x3 spatial planet patch, and shift ledger (417 lines).
+// Cohesive coordinate-preserving GPU surface domain shift with 48-bit parent enthalpy inheritance, exact GPU Delaunay patch, and shift ledger (457 lines).
 #include "simulation/PhaseEquilibriumCommon.slang"
 
 struct SurfaceCellState {
@@ -6,6 +6,15 @@ struct SurfaceCellState {
     float4 enthalpyAndRates;
     float4 substrateAndMaterial;
     float4 precisionAndThermodynamics;
+};
+
+struct PlanetDelaunayTriangle {
+    float4 dualBasis0AndBedrock0;
+    float4 dualBasis1AndBedrock1;
+    float4 dualBasis2AndBedrock2;
+    float4 fluidDepth012;
+    float4 depthEnthalpyHigh012;
+    float4 depthEnthalpyLow012;
 };
 
 struct ShiftUniforms {
@@ -20,20 +29,21 @@ struct ShiftUniforms {
     float4 planetFallbackPrecision;      // x = specificEnthalpyLow (#86), yzw = reserved
     float4 postShiftRemainderEastMeters;
     float4 postShiftRemainderNorthMeters;
-    float4 planetPatchElevationAndThermalDepth[9]; // x = surfaceElevationOffsetMeters, y = thermalColumnDepthMeters, z = hasPatchFlag (slot 0)
-    float4 planetPatchEnthalpyHighLow[9];          // x = specificEnthalpyHigh, y = specificEnthalpyLow
+    float4 planetPatchParameters;        // x = triangleCount, y = planetRadiusMeters, z = referenceFluidDepthMeters, w = reserved
 };
 
 #ifdef DERIVEAN_DXIL
 ConstantBuffer<ShiftUniforms> uniforms : register(b0, space2);
 StructuredBuffer<SurfaceCellState> surfaceStatesInput : register(t0, space0);
 StructuredBuffer<GpuMaterialParameters> materialTable : register(t1, space0);
+StructuredBuffer<PlanetDelaunayTriangle> planetPatchTriangles : register(t2, space0);
 RWStructuredBuffer<SurfaceCellState> surfaceStatesOutput : register(u0, space1);
 RWStructuredBuffer<float4> groupFluxScratch : register(u1, space1);
 #else
 ConstantBuffer<ShiftUniforms> uniforms;
 StructuredBuffer<SurfaceCellState> surfaceStatesInput;
 StructuredBuffer<GpuMaterialParameters> materialTable;
+StructuredBuffer<PlanetDelaunayTriangle> planetPatchTriangles;
 RWStructuredBuffer<SurfaceCellState> surfaceStatesOutput;
 RWStructuredBuffer<float4> groupFluxScratch;
 #endif
@@ -75,7 +85,8 @@ void computeDoubleSingleProductPlusResidual(
 // Physical coordinate-preserving domain shift:
 // - Preserves exact bit-identical overlap where source coordinates lie inside [0..511]^2.
 // - Never wraps departing cells onto disjoint coordinates; newly exposed cells sample the finest
-//   covering parent domain at their true physical coordinates (or the live planet state at Domain 3's edge).
+//   covering parent domain at their true physical coordinates (or the exact local Delaunay planet
+//   triangulation at Domain 3's edge, #107).
 // - Records exact workgroup-reduced kinematic boundary volume & enthalpy transfer into groupFluxScratch.
 [shader("compute")]
 [numthreads(8, 8, 1)]
@@ -180,6 +191,13 @@ void csMain(
                     weightSouthEast * sampleSouthEast.substrateAndMaterial.x +
                     weightNorthWest * sampleNorthWest.substrateAndMaterial.x +
                     weightNorthEast * sampleNorthEast.substrateAndMaterial.x;
+                const float parentThermalColumnDepth = max(
+                    weightSouthWest * sampleSouthWest.precisionAndThermodynamics.w +
+                        weightSouthEast * sampleSouthEast.precisionAndThermodynamics.w +
+                        weightNorthWest * sampleNorthWest.precisionAndThermodynamics.w +
+                        weightNorthEast * sampleNorthEast.precisionAndThermodynamics.w,
+                    0.0
+                );
 
                 const uint parentMaterialIndex = clamp(uint(sampleSouthWest.substrateAndMaterial.y + 0.5), 0u, 127u);
                 const uint thermoMaterialIndex = resolveStoredThermodynamicMaterialIndex(
@@ -245,7 +263,7 @@ void csMain(
                     resolvedEnthalpyLow,
                     0.0,
                     float(thermoMaterialIndex),
-                    sampleSouthWest.precisionAndThermodynamics.w
+                    parentThermalColumnDepth
                 );
                 sampledFromParentDomain = true;
                 break;
@@ -254,51 +272,73 @@ void csMain(
 
         if (!sampledFromParentDomain) {
             const float fallbackDepth = max(targetReferenceDepth * 0.2, targetReferenceDepth + uniforms.planetFallbackState.x);
-            if (uniforms.planetPatchElevationAndThermalDepth[0].z > 0.5) {
-                // Sample the 3x3 continuous Delaunay planetary patch at the cell's physical post-shift
-                // coordinates relative to the new anchor so traveling across the planet exposes real
-                // planetary relief, temperature gradients, and volcanic hotspots (#107).
+            const uint patchTriangleCount = uint(uniforms.planetPatchParameters.x + 0.5);
+            if (patchTriangleCount > 0u) {
+                // Evaluate the exact local spherical Delaunay triangulation at the cell's physical post-shift
+                // coordinates relative to the new anchor so traveling across Delaunay edges never smears
+                // temperatures, phases, bedrock, or thermal column depth (#107).
                 const float newEastMeters =
                     (float(eastIndex) + 0.5 - 256.0) * cellSpacing - uniforms.postShiftRemainderEastMeters[domainIndex];
                 const float newNorthMeters =
                     (float(northIndex) + 0.5 - 256.0) * cellSpacing - uniforms.postShiftRemainderNorthMeters[domainIndex];
-                const float patchU = clamp((newEastMeters + 16384.0) / 16384.0, 0.0, 2.0);
-                const float patchV = clamp((newNorthMeters + 16384.0) / 16384.0, 0.0, 2.0);
-                const int i0 = min(int(floor(patchU)), 1);
-                const int j0 = min(int(floor(patchV)), 1);
-                const float tx = patchU - float(i0);
-                const float ty = patchV - float(j0);
-                const float w00 = (1.0 - tx) * (1.0 - ty);
-                const float w10 = tx * (1.0 - ty);
-                const float w01 = (1.0 - tx) * ty;
-                const float w11 = tx * ty;
-
-                const uint idx00 = uint(j0 * 3 + i0);
-                const uint idx10 = idx00 + 1u;
-                const uint idx01 = idx00 + 3u;
-                const uint idx11 = idx01 + 1u;
-
-                const float4 elevDepth00 = uniforms.planetPatchElevationAndThermalDepth[idx00];
-                const float4 elevDepth10 = uniforms.planetPatchElevationAndThermalDepth[idx10];
-                const float4 elevDepth01 = uniforms.planetPatchElevationAndThermalDepth[idx01];
-                const float4 elevDepth11 = uniforms.planetPatchElevationAndThermalDepth[idx11];
-                const float localBedrockElevation =
-                    w00 * elevDepth00.x + w10 * elevDepth10.x + w01 * elevDepth01.x + w11 * elevDepth11.x;
-                const float localThermalColumnDepth = max(
-                    w00 * elevDepth00.y + w10 * elevDepth10.y + w01 * elevDepth01.y + w11 * elevDepth11.y,
-                    0.0
+                const float planetRadius = max(uniforms.planetPatchParameters.y, 1.0);
+                const float distanceMeters = sqrt(newEastMeters * newEastMeters + newNorthMeters * newNorthMeters);
+                const float theta = distanceMeters / planetRadius;
+                const float sinc = (theta > 1.0e-4) ? (sin(theta) / theta) : (1.0 - (theta * theta) * (1.0 / 6.0));
+                const float halfSin = sin(0.5 * theta);
+                const float3 pEnu = float3(
+                    (newEastMeters / planetRadius) * sinc,
+                    (newNorthMeters / planetRadius) * sinc,
+                    1.0 - 2.0 * halfSin * halfSin
                 );
 
-                const float4 h00 = uniforms.planetPatchEnthalpyHighLow[idx00];
-                const float4 h10 = uniforms.planetPatchEnthalpyHighLow[idx10];
-                const float4 h01 = uniforms.planetPatchEnthalpyHighLow[idx01];
-                const float4 h11 = uniforms.planetPatchEnthalpyHighLow[idx11];
-                const float baseTheta = h00.x;
-                const float r00 = h00.y;
-                const float r10 = (h10.x - baseTheta) + h10.y;
-                const float r01 = (h01.x - baseTheta) + h01.y;
-                const float r11 = (h11.x - baseTheta) + h11.y;
-                const float residualTheta = w00 * r00 + w10 * r10 + w01 * r01 + w11 * r11;
+                uint bestTriangle = 0u;
+                float bestMinWeight = -1.0e30;
+                float bestW0 = 1.0;
+                float bestW1 = 0.0;
+                float bestW2 = 0.0;
+                for (uint triIdx = 0u; triIdx < patchTriangleCount; ++triIdx) {
+                    const PlanetDelaunayTriangle tri = planetPatchTriangles[triIdx];
+                    const float w0 = dot(pEnu, tri.dualBasis0AndBedrock0.xyz);
+                    const float w1 = dot(pEnu, tri.dualBasis1AndBedrock1.xyz);
+                    const float w2 = dot(pEnu, tri.dualBasis2AndBedrock2.xyz);
+                    const float minW = min(w0, min(w1, w2));
+                    if (minW > bestMinWeight) {
+                        bestMinWeight = minW;
+                        bestTriangle = triIdx;
+                        bestW0 = w0;
+                        bestW1 = w1;
+                        bestW2 = w2;
+                        if (minW >= -1.0e-5) {
+                            break;
+                        }
+                    }
+                }
+
+                const PlanetDelaunayTriangle matched = planetPatchTriangles[bestTriangle];
+                const float cw0 = max(bestW0, 0.0);
+                const float cw1 = max(bestW1, 0.0);
+                const float cw2 = max(bestW2, 0.0);
+                const float weightSum = cw0 + cw1 + cw2;
+                const float invWeightSum = (weightSum > 1.0e-12) ? (1.0 / weightSum) : 1.0;
+                const float nw0 = cw0 * invWeightSum;
+                const float nw1 = cw1 * invWeightSum;
+                const float nw2 = cw2 * invWeightSum;
+
+                const float localBedrockElevation =
+                    nw0 * matched.dualBasis0AndBedrock0.w +
+                    nw1 * matched.dualBasis1AndBedrock1.w +
+                    nw2 * matched.dualBasis2AndBedrock2.w;
+                const float h0 = max(matched.fluidDepth012.x, 1.0e-3);
+                const float h1 = max(matched.fluidDepth012.y, 1.0e-3);
+                const float h2 = max(matched.fluidDepth012.z, 1.0e-3);
+                const float localThermalColumnDepth = max(nw0 * h0 + nw1 * h1 + nw2 * h2, 1.0e-3);
+
+                const float baseTheta = matched.depthEnthalpyHigh012.x / h0;
+                const float r0 = (matched.depthEnthalpyHigh012.x - h0 * baseTheta) + matched.depthEnthalpyLow012.x;
+                const float r1 = (matched.depthEnthalpyHigh012.y - h1 * baseTheta) + matched.depthEnthalpyLow012.y;
+                const float r2 = (matched.depthEnthalpyHigh012.z - h2 * baseTheta) + matched.depthEnthalpyLow012.z;
+                const float residualTheta = (nw0 * r0 + nw1 * r1 + nw2 * r2) / localThermalColumnDepth;
                 const float localSpecificEnthalpy = baseTheta + residualTheta;
 
                 const uint thermoMaterialIndex = clamp(uint(uniforms.planetFallbackThermodynamics.z + 0.5), 0u, 127u);

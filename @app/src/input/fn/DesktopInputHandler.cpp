@@ -1,4 +1,4 @@
-// Cohesive SDL3 desktop input router for orbital/surface camera controls, continuous orbital time-warp, and time jumps (292 lines).
+// Cohesive SDL3 desktop input router for orbital/surface camera controls, continuous orbital time-warp, and time jumps (299 lines).
 #include "input/fn/DesktopInputHandler.hpp"
 
 #include "camera/fn/CameraOperations.hpp"
@@ -152,6 +152,9 @@ void handleDesktopEvent(
             diagnosticOverlay.processMouseButtonDown(event.button.x, event.button.y, rmlButtonIndex);
         if (!hudConsumedClick) {
             if (worldState.activeViewMode == engine::camera::ViewMode::SurfaceVoxels) {
+                if (event.button.button == SDL_BUTTON_LEFT) {
+                    inputState.surfaceLeftMouseDragging = true;
+                }
                 if (!pointerLocked) {
                     SDL_SetWindowRelativeMouseMode(mainWindow, true);
                 }
@@ -169,6 +172,9 @@ void handleDesktopEvent(
         const bool hudConsumedRelease =
             !pointerLocked &&
             diagnosticOverlay.processMouseButtonUp(event.button.x, event.button.y, rmlButtonIndex);
+        if (event.button.button == SDL_BUTTON_LEFT) {
+            inputState.surfaceLeftMouseDragging = false;
+        }
         if (worldState.activeViewMode == engine::camera::ViewMode::OrbitalGlobe &&
             event.button.button == SDL_BUTTON_LEFT) {
             const bool wasCleanClick =
@@ -206,7 +212,7 @@ void handleDesktopEvent(
         }
 
         if (worldState.activeViewMode == engine::camera::ViewMode::SurfaceVoxels) {
-            if (SDL_GetWindowRelativeMouseMode(mainWindow)) {
+            if (SDL_GetWindowRelativeMouseMode(mainWindow) || inputState.surfaceLeftMouseDragging) {
                 worldState.cameraState.surfaceYawRadians += event.motion.xrel * kMouseLookSensitivityRadiansPerPixel;
                 worldState.cameraState.surfacePitchRadians = std::clamp(
                     worldState.cameraState.surfacePitchRadians - event.motion.yrel * kMouseLookSensitivityRadiansPerPixel,
@@ -242,30 +248,31 @@ void handleDesktopEvent(
                 65.0f
             );
         } else if (!worldState.cameraState.isWalkModeEnabled) {
-            const float speedMultiplier = (event.wheel.y > 0.0f) ? 1.25f : 0.8f;
+            const float speedMultiplier = (event.wheel.y > 0.0f) ? 1.35f : (1.0f / 1.35f);
             worldState.cameraState.surfaceMoveSpeedMetersPerSecond = std::clamp(
                 worldState.cameraState.surfaceMoveSpeedMetersPerSecond * speedMultiplier,
-                1.5f,
-                800.0f
+                2.0f,
+                25000.0f
             );
         }
     }
 }
 
 void applySurfaceKeyboardMovement(
-    SDL_Window* mainWindow,
+    SDL_Window* /*mainWindow*/,
     engine::world::SimulationWorldState& worldState,
     double frameDeltaSeconds
 ) {
-    if (worldState.activeViewMode != engine::camera::ViewMode::SurfaceVoxels ||
-        !SDL_GetWindowRelativeMouseMode(mainWindow)) {
+    if (worldState.activeViewMode != engine::camera::ViewMode::SurfaceVoxels) {
         return;
     }
     const bool* keyboardState = SDL_GetKeyboardState(nullptr);
     const bool isSprinting = keyboardState[SDL_SCANCODE_LSHIFT] || keyboardState[SDL_SCANCODE_RSHIFT];
-    const float sprintMultiplier = isSprinting ? 5.0f : 1.0f;
-    const float travelMeters =
-        worldState.cameraState.surfaceMoveSpeedMetersPerSecond * sprintMultiplier * static_cast<float>(frameDeltaSeconds);
+    const float baseSpeed = worldState.cameraState.isWalkModeEnabled
+        ? worldState.cameraState.surfaceWalkSpeedMetersPerSecond
+        : worldState.cameraState.surfaceMoveSpeedMetersPerSecond;
+    const float sprintMultiplier = isSprinting ? (worldState.cameraState.isWalkModeEnabled ? 5.0f : 4.0f) : 1.0f;
+    const float travelMeters = baseSpeed * sprintMultiplier * static_cast<float>(frameDeltaSeconds);
 
     const glm::vec3 forwardDirection = engine::camera::computeSurfaceForwardDirection(worldState.cameraState);
     const glm::vec3 horizontalForward = glm::normalize(glm::vec3{forwardDirection.x, 0.0f, forwardDirection.z});
@@ -273,10 +280,10 @@ void applySurfaceKeyboardMovement(
     const glm::vec3 moveForward = worldState.cameraState.isWalkModeEnabled ? horizontalForward : forwardDirection;
 
     glm::vec3 displacement{0.0f, 0.0f, 0.0f};
-    if (keyboardState[SDL_SCANCODE_W]) displacement += moveForward * travelMeters;
-    if (keyboardState[SDL_SCANCODE_S]) displacement -= moveForward * travelMeters;
-    if (keyboardState[SDL_SCANCODE_D]) displacement += rightDirection * travelMeters;
-    if (keyboardState[SDL_SCANCODE_A]) displacement -= rightDirection * travelMeters;
+    if (keyboardState[SDL_SCANCODE_W] || keyboardState[SDL_SCANCODE_UP]) displacement += moveForward * travelMeters;
+    if (keyboardState[SDL_SCANCODE_S] || keyboardState[SDL_SCANCODE_DOWN]) displacement -= moveForward * travelMeters;
+    if (keyboardState[SDL_SCANCODE_D] || keyboardState[SDL_SCANCODE_RIGHT]) displacement += rightDirection * travelMeters;
+    if (keyboardState[SDL_SCANCODE_A] || keyboardState[SDL_SCANCODE_LEFT]) displacement -= rightDirection * travelMeters;
     if (!worldState.cameraState.isWalkModeEnabled) {
         if (keyboardState[SDL_SCANCODE_SPACE] || keyboardState[SDL_SCANCODE_E]) displacement.y += travelMeters;
         if (keyboardState[SDL_SCANCODE_LCTRL] || keyboardState[SDL_SCANCODE_C] || keyboardState[SDL_SCANCODE_Q]) {

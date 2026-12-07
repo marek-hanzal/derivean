@@ -1,18 +1,40 @@
 #pragma once
 
 #include <array>
+#include <cstdint>
 
 namespace derivean::engine::gpu {
 
-// Compact 3x3 continuous Delaunay-sampled planetary patch covering Domain 3's physical footprint
-// ([-16384, 0, +16384] m East x [-16384, 0, +16384] m North around a SurfaceAnchor) so surface
-// initialization, travel shifts, and LRU-evicted replays preserve real spatial planetary relief,
-// temperature/enthalpy gradients, and volcanic hotspots rather than a flat single-anchor fallback (#107).
+inline constexpr std::uint32_t kMaxSurfacePlanetPatchTriangles = 48U;
+
+// GPU-aligned (96 bytes) exact spherical Delaunay triangle in the local anchor ENU basis (+X=East, +Y=North, +Z=Up).
+// Precomputing dual barycentric basis vectors in FP64 on CPU gives exact 24-bit FP32 barycentric weights
+// w_k(p_ENU) = dot(p_ENU, dualBasis_k) with zero catastrophic cancellation across all 3 edges (#107).
+struct alignas(16) GpuSurfacePlanetDelaunayTriangle {
+    // xyz = (v1 x v2) / det in anchor ENU, w = vertex 0 bedrockElevationMeters [m]
+    std::array<float, 4> dualBasis0AndBedrock0{};
+    // xyz = (v2 x v0) / det in anchor ENU, w = vertex 1 bedrockElevationMeters [m]
+    std::array<float, 4> dualBasis1AndBedrock1{};
+    // xyz = (v0 x v1) / det in anchor ENU, w = vertex 2 bedrockElevationMeters [m]
+    std::array<float, 4> dualBasis2AndBedrock2{};
+    // xyz = vertex 0, 1, 2 authoritative planetary fluidDepthMeters [m], w = reserved
+    std::array<float, 4> fluidDepth012{};
+    // xyz = vertex 0, 1, 2 conserved column enthalpy (h * theta) high FP32 [m*K], w = reserved
+    std::array<float, 4> depthEnthalpyHigh012{};
+    // xyz = vertex 0, 1, 2 conserved column enthalpy (h * theta) low FP32 [m*K], w = reserved
+    std::array<float, 4> depthEnthalpyLow012{};
+};
+static_assert(sizeof(GpuSurfacePlanetDelaunayTriangle) == 96U);
+
+// Exact local Delaunay triangulation patch covering Domain 3's +-16.384 km footprint (plus shift margin)
+// around a SurfaceAnchor so surface initialization, GPU travel shifts, and LRU-evicted replays evaluate
+// the exact same continuous Delaunay barycentric planetary field (bedrock, fluid depth, and 48-bit
+// conserved enthalpy) with zero bilinear edge smearing (#107).
 struct SurfacePlanetSpatialPatch {
-    // Row-major [northIndex * 3 + eastIndex], where index 0 = -16384 m, 1 = 0 m, 2 = +16384 m.
-    std::array<double, 9> specificEnthalpyEquivalentKelvin{};
-    std::array<double, 9> surfaceElevationOffsetMeters{};
-    std::array<double, 9> thermalColumnDepthMeters{};
+    double planetRadiusMeters = 6371000.0;
+    double referenceFluidDepthMeters = 2000.0;
+    std::uint32_t triangleCount = 0U;
+    std::array<GpuSurfacePlanetDelaunayTriangle, kMaxSurfacePlanetPatchTriangles> triangles{};
     bool hasSpatialSamples = false;
 };
 

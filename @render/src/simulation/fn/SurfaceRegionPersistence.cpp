@@ -1,4 +1,4 @@
-// Cohesive LRU cache, orbital macro-epoch invalidation, and eviction-recovery origin history for planetary landing transitions (518 lines).
+// Cohesive LRU cache, orbital macro-epoch invalidation, and eviction-recovery origin history for planetary landing transitions (524 lines).
 #include "simulation/fn/SurfaceRegionPersistence.hpp"
 
 #include "gpu/fn/BuildGpuInitialBuffers.hpp"
@@ -400,7 +400,7 @@ void preparePendingSurfaceTransition(
             static_cast<float>(
                 derivean::simulation::material::computeGpuMaterialTableIndex(worldState.currentPlanetState.primaryFluidMaterial)
             ),
-            static_cast<float>(anchorSample.surfaceElevationOffsetMeters),
+            static_cast<float>(anchorSample.bedrockElevationMeters),
         };
         const SurfaceAnchorInteriorColumn targetInteriorColumn =
             sampleAuthoritativeHostInteriorColumn(worldState, transition.targetAnchor);
@@ -453,6 +453,9 @@ void preparePendingSurfaceTransition(
 
         worldState.pendingSurfaceTransition.isReplayInProgress = false;
         worldState.pendingSurfaceTransition.replayProgressFraction = 1.0;
+        resources.latestProbeResult = engine::gpu::GpuSurfaceProbeResult{};
+        resources.latestProbeResult.playerFootSurfaceHeightMeters =
+            static_cast<float>(anchorSample.surfaceElevationOffsetMeters);
         worldState.activeViewMode = engine::camera::ViewMode::SurfaceVoxels;
         return;
     }
@@ -512,6 +515,9 @@ void preparePendingSurfaceTransition(
     worldState.activeSurfaceBufferMacroEpoch = worldState.orbitalMacroEpoch;
     worldState.pendingSurfaceTransition.isReplayInProgress = false;
     worldState.pendingSurfaceTransition.replayProgressFraction = 1.0;
+    resources.latestProbeResult = engine::gpu::GpuSurfaceProbeResult{};
+    resources.latestProbeResult.playerFootSurfaceHeightMeters =
+        static_cast<float>(anchorSample.surfaceElevationOffsetMeters);
     worldState.activeViewMode = engine::camera::ViewMode::SurfaceVoxels;
 }
 
