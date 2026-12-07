@@ -4,9 +4,8 @@
 
 namespace derivean::engine::gpu {
 
-// Compact 24-byte planetary vertex snapshot keyed by (planetSnapshotEpoch, cellIndex) so long-distance
-// surface travel journals reconstruct bit-identical 48-triangle Delaunay patches without duplicating
-// 6 KB patches per shift (#107).
+// Epoch-keyed planetary vertex snapshot shared by live and replayed Delaunay patches. Momentum stays in
+// the planet frame so the same vertex can be projected into any landing anchor (#107, #233).
 struct CompactPlanetCellSnapshot {
     float bedrockElevationMeters = 0.0f;
     float fluidDepthMeters = 2000.0f;
@@ -14,6 +13,9 @@ struct CompactPlanetCellSnapshot {
     float depthEnthalpyLow = 0.0f;
     float chemicalCrustThicknessMeters = 0.0f;
     float crustFelsicFraction = 0.0f;
+    float momentumComponentX = 0.0f;
+    float momentumComponentY = 0.0f;
+    float momentumComponentZ = 0.0f;
 };
 
 constexpr std::uint64_t makePlanetCellSnapshotKey(

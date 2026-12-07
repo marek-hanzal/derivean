@@ -67,6 +67,7 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
     float resolvedThermalColumnDepthMeters = max(uniforms.fallbackEnthalpyAndMaterial.w, 1.0e-3);
     float finalTemperatureKelvin = 0.0;
     float finalSolidFraction = 0.0;
+    float2 localColumnMomentum = float2(0.0, 0.0);
     uint finalMaterialIndex = thermodynamicMaterialIndex;
     float depthEnthalpyHigh = 0.0;
     float depthEnthalpyLow = 0.0;
@@ -93,6 +94,9 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
         finalTemperatureKelvin = baseSample.temperatureKelvin;
         finalSolidFraction = baseSample.solidFraction;
         finalMaterialIndex = baseSample.materialIndex;
+        localColumnMomentum = computeAuthoritativeBaseSurfaceColumnMomentum(
+            planetPatchTriangles, baseSample, referenceDepthMeters
+        );
         if (baseSample.wasClamped) {
             computeDoubleSingleProductPlusResidual(
                 referenceDepthMeters,
@@ -149,8 +153,7 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
     SurfaceCellState outputState;
     outputState.depthMomentumTemperature = float4(
         referenceDepthMeters,
-        0.0,
-        0.0,
+        localColumnMomentum,
         finalTemperatureKelvin
     );
     outputState.enthalpyAndRates = float4(

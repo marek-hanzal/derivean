@@ -1,4 +1,4 @@
-// Cohesive native GPU test runner and benchmark harness with --fast, --only <suite> filter, and per-suite timings (511 lines).
+// Cohesive native GPU test runner and benchmark harness with --fast, --only <suite> filter, and per-suite timings (517 lines).
 #include "FlatMapProjectionContractTests.hpp"
 #include "GpuContractTests.hpp"
 #include "ProductionPassPlanContractTests.hpp"
@@ -57,6 +57,8 @@ int main(int argumentCount, char** argumentValues) {
         const auto suiteStart = std::chrono::steady_clock::now();
         if (std::strcmp(suiteName, "fast") == 0) {
             ok = application::test::verifyFastPhysicsAndMathContracts(graphicsDevice);
+        } else if (std::strcmp(suiteName, "landing-current") == 0) {
+            ok = application::test::verifyLandingPlanetCurrent(graphicsDevice);
         } else if (std::strcmp(suiteName, "landing") == 0) {
             ok = application::test::verifyLandingPersistenceAndWorldAccounting(graphicsDevice);
         } else if (std::strcmp(suiteName, "same-anchor-landing") == 0) {
@@ -334,6 +336,9 @@ int main(int argumentCount, char** argumentValues) {
     const bool sameAnchorLandingVerified = runTimedSuite("sameAnchorLanding154", [&]() {
         return application::test::verifySameAnchorLanding(graphicsDevice);
     });
+    const bool landingPlanetCurrentVerified = runTimedSuite("landingPlanetCurrent233", [&]() {
+        return application::test::verifyLandingPlanetCurrent(graphicsDevice);
+    });
     const bool landingWarpVerified = runTimedSuite("landing181And213And214", [&]() {
         const bool controlsVerified = application::test::verifySurfaceControlWaitsForLanding(graphicsDevice);
         const bool replayVerified = application::test::verifyLandingReplayAcrossOrbitalWarp(graphicsDevice);
@@ -439,6 +444,7 @@ int main(int argumentCount, char** argumentValues) {
         couplingContractVerified &&
         landingPersistenceVerified &&
         sameAnchorLandingVerified &&
+        landingPlanetCurrentVerified &&
         landingWarpVerified &&
         radiativeCoolingVerified &&
         asyncReadbackVerified &&

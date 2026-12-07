@@ -7,7 +7,7 @@ namespace derivean::engine::gpu {
 
 inline constexpr std::uint32_t kMaxSurfacePlanetPatchTriangles = 48U;
 
-// GPU-aligned (128 bytes) exact spherical Delaunay triangle in the local anchor ENU basis (+X=East, +Y=North, +Z=Up).
+// GPU-aligned (176 bytes) exact spherical Delaunay triangle in the local anchor ENU basis (+X=East, +Y=North, +Z=Up).
 // Precomputing dual barycentric basis vectors in FP64 on CPU gives exact 24-bit FP32 barycentric weights
 // w_k(p_ENU) = dot(p_ENU, dualBasis_k) with zero catastrophic cancellation across all 3 edges (#107, #95).
 struct alignas(16) GpuSurfacePlanetDelaunayTriangle {
@@ -27,13 +27,16 @@ struct alignas(16) GpuSurfacePlanetDelaunayTriangle {
     std::array<float, 4> chemicalCrust012AndBasaltSlot{};
     // xyz = vertex 0, 1, 2 authoritative crustFelsicFraction [0..1], w = Granite GPU slot (<0 if disabled)
     std::array<float, 4> felsicFraction012AndGraniteSlot{};
+    // xyz = column momentum in the anchor's East, North, Up frame [m²/s], w = reserved
+    std::array<float, 4> firstVertexColumnMomentumInAnchor{};
+    std::array<float, 4> secondVertexColumnMomentumInAnchor{};
+    std::array<float, 4> thirdVertexColumnMomentumInAnchor{};
 };
-static_assert(sizeof(GpuSurfacePlanetDelaunayTriangle) == 128U);
+static_assert(sizeof(GpuSurfacePlanetDelaunayTriangle) == 176U);
 
 // Exact local Delaunay triangulation patch covering Domain 3's +-16.384 km footprint (plus shift margin)
 // around a SurfaceAnchor so surface initialization, GPU travel shifts, and LRU-evicted replays evaluate
-// the exact same continuous Delaunay barycentric planetary field (bedrock, fluid depth, and 48-bit
-// conserved enthalpy) with zero bilinear edge smearing (#107).
+// the same continuous Delaunay planetary fields for bedrock, depth, enthalpy and momentum (#107, #233).
 struct SurfacePlanetSpatialPatch {
     double planetRadiusMeters = 6371000.0;
     double referenceFluidDepthMeters = 2000.0;

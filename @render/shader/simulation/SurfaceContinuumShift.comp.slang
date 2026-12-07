@@ -1,6 +1,6 @@
 // Cohesive coordinate-preserving GPU surface domain shift with route-independent differential base-terrain
 // inheritance (#113), 48-bit conservative parent enthalpy handoff, exact GPU Delaunay patch, sphere-anchored
-// crust relief, and shift ledger (608 lines).
+// crust relief, and shift ledger (614 lines).
 #include "simulation/PhaseEquilibriumCommon.slang"
 #include "simulation/SurfaceDelaunayPatchCommon.slang"
 
@@ -231,6 +231,8 @@ void csMain(
                 childDelaunaySample.graniteSlot = -1.0;
                 childDelaunaySample.differentiationActive = false;
                 childDelaunaySample.matchedTriangleIndex = 0u;
+                childDelaunaySample.barycentricWeights = float3(0.0, 0.0, 0.0);
+                childDelaunaySample.queryDirectionInAnchor = float3(0.0, 0.0, 1.0);
 
                 if (patchTriangleCountForParent > 0u) {
                     // Full differential parent inheritance (#108, #113): subtract exact sphere-intrinsic base
@@ -523,7 +525,11 @@ void csMain(
                     );
                 }
 
-                resolvedState.depthMomentumTemperature = float4(fallbackDepth, 0.0, 0.0, baseSample.temperatureKelvin);
+                const float2 localColumnMomentum = computeAuthoritativeBaseSurfaceColumnMomentum(
+                    planetPatchTriangles, baseSample, fallbackDepth
+                );
+                resolvedState.depthMomentumTemperature =
+                    float4(fallbackDepth, localColumnMomentum, baseSample.temperatureKelvin);
                 resolvedState.enthalpyAndRates = float4(localEnthalpyHigh, 0.0, 0.0, baseSample.solidFraction);
                 resolvedState.substrateAndMaterial = float4(
                     baseSample.bedrockElevationMeters,
