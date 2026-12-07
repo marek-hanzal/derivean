@@ -86,6 +86,8 @@ bool verifyBoundedReplayLedger137(
     const render::device::GraphicsDevice& graphicsDevice
 );
 
+bool verifyReplayJournalFrameRollback(const render::device::GraphicsDevice& graphicsDevice);
+
 // Verifies Slice 3 (#79 & #82): GPU Faint Young Sun insolation, continuous tidal spin-down, axial obliquity
 // polar caps on a sunlit Water world, right-ascension terminator alignment, 48-bit conservation, and Coriolis.
 bool verifySolarAstronomyAndCoriolis79(

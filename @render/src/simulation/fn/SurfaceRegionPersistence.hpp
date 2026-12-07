@@ -56,8 +56,8 @@ ResidentReplayMemoryAccounting computeResidentReplayMemoryAccounting(
 // visited region records, planet snapshots, persistent site metadata, and rollback buffers, #107, #137).
 std::size_t computeRetainedShiftHistoryBytes(const SurfaceRegionPersistenceState& persistence) noexcept;
 
-// Losslessly prunes committed event ledger runs older than every resident consumer and enforces
-// the hard run-count memory budget while protecting any uncommitted frame rollback suffix (#137).
+// Prunes runs older than every resident consumer and enforces the run-count limit once the
+// recording frame is resolved, so cancellation can still restore the exact replay prefix (#219).
 void compactCommittedSimulationEventLedger(SurfaceRegionPersistenceState& persistence) noexcept;
 
 // Records an incremental kinematic shift (e.g. player walking or flying) into the active region's history.

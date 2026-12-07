@@ -1,4 +1,4 @@
-// Cohesive LRU cache with warm in-place slot reuse, frame-budgeted async departing-region capture, orbital macro-epoch invalidation, epoch-deduplicated vertex snapshot compaction, complete resident replay memory accounting, bounded event ledger compaction, and transactional GPU-initialized landing transitions (1710 lines).
+// Cohesive LRU cache with warm in-place slot reuse, frame-budgeted async departing-region capture, orbital macro-epoch invalidation, epoch-deduplicated vertex snapshot compaction, complete resident replay memory accounting, bounded event ledger compaction, and transactional GPU-initialized landing transitions (1704 lines).
 #include "simulation/fn/SurfaceRegionPersistence.hpp"
 
 #include "gpu/fn/BuildGpuInitialBuffers.hpp"
@@ -710,6 +710,10 @@ std::size_t computeRetainedShiftHistoryBytes(const SurfaceRegionPersistenceState
 }
 
 void compactCommittedSimulationEventLedger(SurfaceRegionPersistenceState& persistence) noexcept {
+    // A cancelled frame can truncate appended events, so the existing runs must survive intact until submission.
+    if (persistence.pendingFrameSubmissionSnapshot.isValid) {
+        return;
+    }
     const std::uint64_t totalEventCount =
         computeCommittedSimulationEventCount(persistence.committedSimulationEvents);
     std::uint64_t minimumRetainedEventIndex = totalEventCount;
@@ -742,19 +746,9 @@ void compactCommittedSimulationEventLedger(SurfaceRegionPersistenceState& persis
     for (const PersistentModifiedSurfaceSite& persistentSite : persistence.persistentModifiedSites) {
         minimumRetainedEventIndex = std::min(minimumRetainedEventIndex, persistentSite.creationEventIndex);
     }
-    if (persistence.pendingFrameSubmissionSnapshot.isValid) {
-        minimumRetainedEventIndex = std::min(
-            minimumRetainedEventIndex,
-            persistence.pendingFrameSubmissionSnapshot.committedSimulationEventCount
-        );
-    }
 
     pruneCommittedSimulationEventLedgerPrefix(persistence.committedSimulationEvents, minimumRetainedEventIndex);
-
-    const std::uint64_t protectedTailStartEventIndex = persistence.pendingFrameSubmissionSnapshot.isValid
-        ? persistence.pendingFrameSubmissionSnapshot.committedSimulationEventCount
-        : totalEventCount;
-    enforceCommittedSimulationEventLedgerRunBound(persistence.committedSimulationEvents, protectedTailStartEventIndex);
+    enforceCommittedSimulationEventLedgerRunBound(persistence.committedSimulationEvents, totalEventCount);
 }
 
 void advancePendingAsyncSurfaceCacheCapture(

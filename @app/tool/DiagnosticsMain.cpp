@@ -1,4 +1,4 @@
-// Cohesive headless GPU production diagnostics CLI with strict token validation, CFL-safe live substep decomposition, macro radiative jump dispatch, headless A/B ablation harness (#97, #144), and post-run stability verification (520 lines).
+// Cohesive headless GPU production diagnostics CLI with strict token validation, CFL-safe live substep decomposition, macro radiative jump dispatch, headless A/B ablation harness (#97, #144), and post-run stability verification (524 lines).
 #include "AblationExperimentRunner.hpp"
 #include "device/service/GraphicsDevice.hpp"
 #include "material/fn/MaterialCatalog.hpp"
@@ -340,7 +340,9 @@ int main(int argumentCount, char** argumentValues) {
                 false
             );
         }
-        if (!SDL_SubmitGPUCommandBuffer(commandBuffer)) {
+        SDL_GPUFence* fence = SDL_SubmitGPUCommandBufferAndAcquireFence(commandBuffer);
+        gpuSimulationEngine.trackSubmittedFence(fence, false, &worldState);
+        if (fence == nullptr) {
             std::fprintf(stderr, "[diagnostics] Failed to submit GPU command buffer during live stepping.\n");
             gpuSimulationEngine.shutdown();
             graphicsDevice.shutdown();
@@ -376,7 +378,9 @@ int main(int argumentCount, char** argumentValues) {
             return 1;
         }
         gpuSimulationEngine.dispatchRadiativeTimeJump(jumpCommandBuffer, worldState, jumpDurationSeconds);
-        if (!SDL_SubmitGPUCommandBuffer(jumpCommandBuffer)) {
+        SDL_GPUFence* fence = SDL_SubmitGPUCommandBufferAndAcquireFence(jumpCommandBuffer);
+        gpuSimulationEngine.trackSubmittedFence(fence, false, &worldState);
+        if (fence == nullptr) {
             std::fprintf(stderr, "[diagnostics] Failed to submit GPU command buffer for radiative jump.\n");
             gpuSimulationEngine.shutdown();
             graphicsDevice.shutdown();
