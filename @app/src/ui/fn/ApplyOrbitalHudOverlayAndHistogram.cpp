@@ -2,6 +2,7 @@
 
 #include "camera/type/OrbitalDiagnosticOverlayMode.hpp"
 #include "planet/type/ElevationHistogram.hpp"
+#include "time/fn/SimulationClockOperations.hpp"
 
 #include <RmlUi/Core/Element.h>
 #include <algorithm>
@@ -153,7 +154,7 @@ void applyOrbitalControlsOverlayAndHistogramToDocument(
             char maximumAgeLabel[48]{};
             char meanAgeLabel[48]{};
             const double maximumAgeYears = std::max(
-                diagnostics.elapsedTimeSeconds,
+                simulation::time::toTotalSeconds(report.worldElapsedSimulationClock),
                 diagnostics.maximumCrustAgeSeconds
             ) / kSecondsPerJulianYear;
             formatAgeDurationCompact(maximumAgeLabel, sizeof(maximumAgeLabel), maximumAgeYears);

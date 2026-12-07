@@ -4,6 +4,7 @@
 #include "camera/type/ViewMode.hpp"
 #include "planet/type/PlanetCellSample.hpp"
 #include "planet/type/PlanetDiagnostics.hpp"
+#include "time/type/SimulationClock.hpp"
 #include "voxel/type/SurfaceAnchor.hpp"
 #include "voxel/type/VoxelColumnSample.hpp"
 
@@ -30,6 +31,8 @@ struct FrameDiagnosticReport {
     std::uint32_t performanceCoreWorkerCount = 0U;
     std::uint32_t efficiencyCoreWorkerCount = 0U;
 
+    simulation::time::SimulationClock worldElapsedSimulationClock{};
+    std::uint64_t worldCompletedSimulationSteps = 0ULL;
     simulation::planet::PlanetDiagnostics planetDiagnostics;
     voxel::SurfaceAnchor landedAnchor;
 
