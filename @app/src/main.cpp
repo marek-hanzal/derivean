@@ -144,10 +144,7 @@ int main(int /*argumentCount*/, char** /*argumentValues*/) {
         }
         gpuSimulationEngine.preparePendingSurfaceTransition(worldState);
 
-        const bool orbitalWarpPending =
-            worldState.activeViewMode == engine::camera::ViewMode::OrbitalGlobe &&
-            (worldState.pendingOrbitalWarpSeconds > 0.0 ||
-             (!worldState.isSimulationPaused && worldState.orbitalWarpRateSecondsPerRealSecond > 0.0));
+        const bool orbitalWarpPending = engine::world::hasActiveOrbitalTimeWarpWork(worldState);
 
         const engine::world::FrameDiagnosticReport report = engine::world::buildFrameDiagnosticReport(
             worldState,

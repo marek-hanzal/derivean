@@ -45,8 +45,11 @@ void advancePlanetOnlyWarpYears(
     engine::world::queueOrbitalTimeWarpDuration(world, deltaYears * (365.25 * 86400.0));
     while (world.pendingOrbitalWarpSeconds > 1.0e-6) {
         SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
-        engine.dispatchOrbitalTimeWarpBudget(cmd, world, 0.0, 256U);
+        const std::uint32_t dispatchedSteps = engine.dispatchOrbitalTimeWarpBudget(cmd, world, 0.0, 256U);
         SDL_SubmitGPUCommandBuffer(cmd);
+        if (dispatchedSteps == 0U) {
+            break;
+        }
     }
     SDL_WaitForGPUIdle(graphicsDevice.deviceHandle());
 }

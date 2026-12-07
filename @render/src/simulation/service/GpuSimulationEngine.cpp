@@ -1,4 +1,4 @@
-// Cohesive RAII facade coordinating GPU planet/surface steps, canonical macro-step jumps, rate-independent orbital time-warp, 4-slot probe ring, D3-gated epoch-synced readbacks, and completion-gated fence retirement (1098 lines).
+// Cohesive RAII facade coordinating GPU planet/surface steps, canonical macro-step jumps, rate-independent orbital time-warp, 4-slot probe ring, D3-gated epoch-synced readbacks, and completion-gated fence retirement (1114 lines).
 #include "simulation/service/GpuSimulationEngine.hpp"
 
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
@@ -278,6 +278,7 @@ void capturePendingFrameSubmissionSnapshot(
     snapshot.worldMicroStepAccumulatorSeconds = worldState.microStepAccumulatorSeconds;
     snapshot.worldPendingSingleStepCount = worldState.pendingSingleStepCount;
     snapshot.worldPendingOrbitalWarpSeconds = worldState.pendingOrbitalWarpSeconds;
+    snapshot.worldIsPendingOrbitalWarpGeological = worldState.isPendingOrbitalWarpGeological;
     snapshot.worldOrbitalMacroEpoch = worldState.orbitalMacroEpoch;
     snapshot.worldPendingRadiativeTimeJumpSeconds = worldState.pendingRadiativeTimeJumpSeconds;
     snapshot.worldPendingGpuShiftEastMeters = worldState.pendingGpuShiftEastMeters;
@@ -321,6 +322,7 @@ void rollbackPendingFrameSubmission(
         targetWorldState->microStepAccumulatorSeconds = snapshot.worldMicroStepAccumulatorSeconds;
         targetWorldState->pendingSingleStepCount = snapshot.worldPendingSingleStepCount;
         targetWorldState->pendingOrbitalWarpSeconds = snapshot.worldPendingOrbitalWarpSeconds;
+        targetWorldState->isPendingOrbitalWarpGeological = snapshot.worldIsPendingOrbitalWarpGeological;
         targetWorldState->orbitalMacroEpoch = snapshot.worldOrbitalMacroEpoch;
         targetWorldState->pendingRadiativeTimeJumpSeconds = snapshot.worldPendingRadiativeTimeJumpSeconds;
         targetWorldState->pendingGpuShiftEastMeters = snapshot.worldPendingGpuShiftEastMeters;
@@ -601,21 +603,29 @@ std::uint32_t GpuSimulationEngine::dispatchOrbitalTimeWarpBudget(
         return 0U;
     }
 
+    const bool candidateIsPendingOrbitalWarpGeological =
+        worldState.isPendingOrbitalWarpGeological ||
+        derivean::simulation::astronomy::isGeologicalWarpDurationSeconds(
+            worldState.orbitalWarpRateSecondsPerRealSecond
+        );
+
     // Check whether at least one canonical step is ready before touching GPU resets or capturing a
-    // rollback snapshot. Both continuous warp rates and discrete geological jumps (>= 100 y) hold
-    // sub-quantum remainders in pendingOrbitalWarpSeconds so every executed step follows ONE
-    // strictly rate- and chunking-independent canonical epoch schedule (#97, #107).
+    // rollback snapshot. Both continuous warp rates and discrete geological jumps (>= 100 y, including
+    // boundary-clamped remainders < 100 y) hold sub-quantum credits in pendingOrbitalWarpSeconds so
+    // every executed step follows ONE strictly rate- and chunking-independent epoch schedule (#97, #107).
     const double firstStepSeconds =
         derivean::simulation::astronomy::computeCanonicalOrbitalWarpStepQuantumSeconds(
             orbitConfig,
             worldState.elapsedSimulationSeconds,
             candidatePendingOrbitalWarpSeconds,
-            worldState.orbitalWarpRateSecondsPerRealSecond
+            worldState.orbitalWarpRateSecondsPerRealSecond,
+            candidateIsPendingOrbitalWarpGeological
         );
     if (!std::isfinite(firstStepSeconds) || firstStepSeconds <= 0.0) {
         if (addedContinuousWarpSeconds > 0.0) {
             capturePendingFrameSubmissionSnapshot(commandBuffer, resources_, persistence_, worldState);
             worldState.pendingOrbitalWarpSeconds = candidatePendingOrbitalWarpSeconds;
+            worldState.isPendingOrbitalWarpGeological = candidateIsPendingOrbitalWarpGeological;
         }
         return 0U;
     }
@@ -625,6 +635,7 @@ std::uint32_t GpuSimulationEngine::dispatchOrbitalTimeWarpBudget(
     applyPendingGpuResetsOnCommandBuffer(commandBuffer, resources_, persistence_, worldState);
     capturePendingFrameSubmissionSnapshot(commandBuffer, resources_, persistence_, worldState);
     worldState.pendingOrbitalWarpSeconds = candidatePendingOrbitalWarpSeconds;
+    worldState.isPendingOrbitalWarpGeological = candidateIsPendingOrbitalWarpGeological;
 
     std::uint32_t executedSteps = 0U;
     double stepSeconds = firstStepSeconds;
@@ -635,8 +646,12 @@ std::uint32_t GpuSimulationEngine::dispatchOrbitalTimeWarpBudget(
         worldState.elapsedSimulationSeconds += stepSeconds;
         worldState.completedSimulationSteps += 1ULL;
         const double remainingPendingSeconds = worldState.pendingOrbitalWarpSeconds - stepSeconds;
-        worldState.pendingOrbitalWarpSeconds =
-            (remainingPendingSeconds <= remainderSnapEpsilon) ? 0.0 : remainingPendingSeconds;
+        if (remainingPendingSeconds <= remainderSnapEpsilon) {
+            worldState.pendingOrbitalWarpSeconds = 0.0;
+            worldState.isPendingOrbitalWarpGeological = false;
+        } else {
+            worldState.pendingOrbitalWarpSeconds = remainingPendingSeconds;
+        }
 
         dispatchPlanetRadiativeCoolingPass(commandBuffer, resources_, worldState, stepStartSeconds, stepSeconds);
         ++executedSteps;
@@ -648,7 +663,8 @@ std::uint32_t GpuSimulationEngine::dispatchOrbitalTimeWarpBudget(
             orbitConfig,
             worldState.elapsedSimulationSeconds,
             worldState.pendingOrbitalWarpSeconds,
-            worldState.orbitalWarpRateSecondsPerRealSecond
+            worldState.orbitalWarpRateSecondsPerRealSecond,
+            worldState.isPendingOrbitalWarpGeological
         );
     }
 

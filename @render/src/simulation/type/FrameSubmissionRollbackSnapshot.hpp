@@ -31,6 +31,7 @@ struct FrameSubmissionRollbackSnapshot {
     double worldMicroStepAccumulatorSeconds = 0.0;
     std::uint32_t worldPendingSingleStepCount = 0U;
     double worldPendingOrbitalWarpSeconds = 0.0;
+    bool worldIsPendingOrbitalWarpGeological = false;
     std::uint64_t worldOrbitalMacroEpoch = 0ULL;
     double worldPendingRadiativeTimeJumpSeconds = 0.0;
     double worldPendingGpuShiftEastMeters = 0.0;

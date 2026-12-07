@@ -1,6 +1,7 @@
-// Cohesive world lifecycle, landing transitions, deterministic 1/60 s micro-step accumulator, orbital time-warp queue, relief envelope, and derived horizon crosshair fallback (780 lines).
+// Cohesive world lifecycle, landing transitions, deterministic 1/60 s micro-step accumulator, orbital time-warp queue, relief envelope, and derived horizon crosshair fallback (813 lines).
 #include "world/fn/SimulationWorldFunctions.hpp"
 
+#include "astronomy/fn/PlanetaryAstronomy.hpp"
 #include "camera/fn/CameraOperations.hpp"
 #include "globe/fn/RaycastPlanetGlobe.hpp"
 #include "gpu/constant/GpuSurfaceDomainConstants.hpp"
@@ -90,6 +91,7 @@ void resetSimulationWorld(SimulationWorldState& worldState) {
     worldState.microStepAccumulatorSeconds = 0.0;
     worldState.orbitalWarpRateSecondsPerRealSecond = 0.0;
     worldState.pendingOrbitalWarpSeconds = 0.0;
+    worldState.isPendingOrbitalWarpGeological = false;
     worldState.orbitalMacroEpoch = 0ULL;
     worldState.activeSurfaceBufferMacroEpoch = 0ULL;
     worldState.pendingGpuShiftEastMeters = 0.0;
@@ -195,6 +197,7 @@ void switchActiveViewMode(SimulationWorldState& worldState, camera::ViewMode tar
         // Macro deep-time warp runs strictly in OrbitalGlobe view.
         worldState.orbitalWarpRateSecondsPerRealSecond = 0.0;
         worldState.pendingOrbitalWarpSeconds = 0.0;
+        worldState.isPendingOrbitalWarpGeological = false;
     }
     if (targetViewMode == camera::ViewMode::SurfaceVoxels &&
         worldState.activeSurfaceBufferMacroEpoch != worldState.orbitalMacroEpoch) {
@@ -218,6 +221,9 @@ void queueOrbitalTimeWarpDuration(SimulationWorldState& worldState, double durat
         return;
     }
     worldState.activeViewMode = camera::ViewMode::OrbitalGlobe;
+    if (simulation::astronomy::isGeologicalWarpDurationSeconds(durationSeconds)) {
+        worldState.isPendingOrbitalWarpGeological = true;
+    }
     worldState.pendingOrbitalWarpSeconds += durationSeconds;
 }
 
@@ -227,11 +233,35 @@ void setOrbitalWarpRate(SimulationWorldState& worldState, double rateSecondsPerR
     if (clampedRate > 0.0) {
         worldState.activeViewMode = camera::ViewMode::OrbitalGlobe;
         worldState.isSimulationPaused = false;
+        if (simulation::astronomy::isGeologicalWarpDurationSeconds(clampedRate)) {
+            worldState.isPendingOrbitalWarpGeological = true;
+        }
     } else {
         // Returning explicitly to live 1x cancels any held sub-quantum orbital warp credit
         // so it neither stalls live 1x stepping nor flushes off-schedule sub-quantum steps (#97).
         worldState.pendingOrbitalWarpSeconds = 0.0;
+        worldState.isPendingOrbitalWarpGeological = false;
     }
+}
+
+bool hasActiveOrbitalTimeWarpWork(const SimulationWorldState& worldState) noexcept {
+    if (worldState.activeViewMode != camera::ViewMode::OrbitalGlobe) {
+        return false;
+    }
+    if (!worldState.isSimulationPaused && worldState.orbitalWarpRateSecondsPerRealSecond > 0.0) {
+        return true;
+    }
+    if (worldState.pendingOrbitalWarpSeconds <= 1.0e-9) {
+        return false;
+    }
+    const double nextStepSeconds = simulation::astronomy::computeCanonicalOrbitalWarpStepQuantumSeconds(
+        worldState.planetConfiguration.astronomyConfiguration,
+        worldState.elapsedSimulationSeconds,
+        worldState.pendingOrbitalWarpSeconds,
+        worldState.orbitalWarpRateSecondsPerRealSecond,
+        worldState.isPendingOrbitalWarpGeological
+    );
+    return std::isfinite(nextStepSeconds) && nextStepSeconds > 0.0;
 }
 
 void moveSurfaceCameraAndReanchor(
@@ -436,10 +466,7 @@ FrameDiagnosticReport buildFrameDiagnosticReport(
         worldState.pendingSurfaceTransition.pendingRegionSwitch ||
         worldState.pendingSurfaceTransition.isReplayInProgress;
     report.landingTransitionProgressFraction = worldState.pendingSurfaceTransition.replayProgressFraction;
-    report.isOrbitalWarpActive =
-        worldState.activeViewMode == camera::ViewMode::OrbitalGlobe &&
-        (worldState.pendingOrbitalWarpSeconds > 0.0 ||
-         (!worldState.isSimulationPaused && worldState.orbitalWarpRateSecondsPerRealSecond > 0.0));
+    report.isOrbitalWarpActive = hasActiveOrbitalTimeWarpWork(worldState);
     report.orbitalWarpRateSecondsPerRealSecond = worldState.orbitalWarpRateSecondsPerRealSecond;
     report.isOrbitalFlatMapEnabled = worldState.cameraState.orbitalFlatMapEnabled;
     report.activeOrbitalDiagnosticOverlayMode = worldState.cameraState.orbitalDiagnosticOverlayMode;

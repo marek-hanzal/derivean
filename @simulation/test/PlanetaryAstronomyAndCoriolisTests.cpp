@@ -382,17 +382,27 @@ int runPlanetaryAstronomyAndCoriolisTests() {
         const std::vector<double> steps100Kiloyears = traceDiscreteStepSequence(100000.0 * kCanonicalJulianYearSeconds);
         const std::vector<double> steps1Megayear = traceDiscreteStepSequence(1000000.0 * kCanonicalJulianYearSeconds);
 
-        // Verify 10 x (+100y) sequential discrete jumps match single +1ky step-for-step in [0, 10ky)
-        // AND beyond the 10ky deep-geological boundary (+10,000y -> +11,000y) via the unified orbital scheduler.
-        auto traceOrbitalDiscreteSequence = [&](double startElapsedSeconds, const std::vector<double>& queuedChunksSeconds, double& outEndElapsedSeconds, double& outPendingSeconds) {
+        // Verify 10 x (+100y) sequential discrete jumps match single +1ky step-for-step in [0, 10ky),
+        // crossing both epoch boundaries (+99y and +9,999y), and beyond the 10ky deep-geological boundary (+10,000y).
+        auto traceOrbitalDiscreteSequence = [&](
+            double startElapsedSeconds,
+            const std::vector<double>& queuedChunksSeconds,
+            double& outEndElapsedSeconds,
+            double& outPendingSeconds,
+            bool& outIsPendingGeological
+        ) {
             std::vector<double> stepSizesSeconds;
             double elapsedSeconds = startElapsedSeconds;
             double pendingSeconds = 0.0;
+            bool isPendingGeological = false;
             for (double chunkSeconds : queuedChunksSeconds) {
+                if (astronomy::isGeologicalWarpDurationSeconds(chunkSeconds)) {
+                    isPendingGeological = true;
+                }
                 pendingSeconds += chunkSeconds;
                 while (pendingSeconds > 1.0e-9) {
                     const double stepSeconds = astronomy::computeCanonicalOrbitalWarpStepQuantumSeconds(
-                        orbitConfiguration, elapsedSeconds, pendingSeconds, 0.0
+                        orbitConfiguration, elapsedSeconds, pendingSeconds, 0.0, isPendingGeological
                     );
                     if (stepSeconds <= 0.0) {
                         break;
@@ -401,21 +411,29 @@ int runPlanetaryAstronomyAndCoriolisTests() {
                     stepSizesSeconds.push_back(stepSeconds);
                     elapsedSeconds += stepSeconds;
                     const double remainingAfterStep = pendingSeconds - stepSeconds;
-                    pendingSeconds = (remainingAfterStep <= snapEpsilonSeconds) ? 0.0 : remainingAfterStep;
+                    if (remainingAfterStep <= snapEpsilonSeconds) {
+                        pendingSeconds = 0.0;
+                        isPendingGeological = false;
+                    } else {
+                        pendingSeconds = remainingAfterStep;
+                    }
                 }
             }
             outEndElapsedSeconds = elapsedSeconds;
             outPendingSeconds = pendingSeconds;
+            outIsPendingGeological = isPendingGeological;
             return stepSizesSeconds;
         };
 
         double tenCenturiesEndSeconds = 0.0;
         double tenCenturiesPendingSeconds = 0.0;
+        bool tenCenturiesIsGeological = false;
         const std::vector<double> stepsTenCenturies = traceOrbitalDiscreteSequence(
             0.0,
             std::vector<double>(10U, kCanonicalCenturySeconds),
             tenCenturiesEndSeconds,
-            tenCenturiesPendingSeconds
+            tenCenturiesPendingSeconds,
+            tenCenturiesIsGeological
         );
 
         // Beyond 10,000 y: 1 x (+1ky) and 10 x (+100y) must produce the exact same single 1 ky step,
@@ -423,30 +441,37 @@ int runPlanetaryAstronomyAndCoriolisTests() {
         const double deepEpochStartSeconds = 10000.0 * kCanonicalJulianYearSeconds;
         double deepSingleEndSeconds = 0.0;
         double deepSinglePendingSeconds = 0.0;
+        bool deepSingleIsGeological = false;
         const std::vector<double> stepsDeepSingleKiloyear = traceOrbitalDiscreteSequence(
             deepEpochStartSeconds,
             {kCanonicalMillenniumSeconds},
             deepSingleEndSeconds,
-            deepSinglePendingSeconds
+            deepSinglePendingSeconds,
+            deepSingleIsGeological
         );
         double deepTenCenturiesEndSeconds = 0.0;
         double deepTenCenturiesPendingSeconds = 0.0;
+        bool deepTenCenturiesIsGeological = false;
         const std::vector<double> stepsDeepTenCenturies = traceOrbitalDiscreteSequence(
             deepEpochStartSeconds,
             std::vector<double>(10U, kCanonicalCenturySeconds),
             deepTenCenturiesEndSeconds,
-            deepTenCenturiesPendingSeconds
+            deepTenCenturiesPendingSeconds,
+            deepTenCenturiesIsGeological
         );
         double deepNineCenturiesEndSeconds = 0.0;
         double deepNineCenturiesPendingSeconds = 0.0;
+        bool deepNineCenturiesIsGeological = false;
         const std::vector<double> stepsDeepNineCenturies = traceOrbitalDiscreteSequence(
             deepEpochStartSeconds,
             std::vector<double>(9U, kCanonicalCenturySeconds),
             deepNineCenturiesEndSeconds,
-            deepNineCenturiesPendingSeconds
+            deepNineCenturiesPendingSeconds,
+            deepNineCenturiesIsGeological
         );
         double deepSplitTwoKiloyearsEndSeconds = 0.0;
         double deepSplitTwoKiloyearsPendingSeconds = 0.0;
+        bool deepSplitTwoKiloyearsIsGeological = false;
         const std::vector<double> stepsDeepSplitTwoKiloyears = traceOrbitalDiscreteSequence(
             deepEpochStartSeconds,
             {1500.0 * kCanonicalJulianYearSeconds,
@@ -456,34 +481,86 @@ int runPlanetaryAstronomyAndCoriolisTests() {
              kCanonicalCenturySeconds,
              kCanonicalCenturySeconds},
             deepSplitTwoKiloyearsEndSeconds,
-            deepSplitTwoKiloyearsPendingSeconds
+            deepSplitTwoKiloyearsPendingSeconds,
+            deepSplitTwoKiloyearsIsGeological
         );
         double boundaryCrossSingleEndSeconds = 0.0;
         double boundaryCrossSinglePendingSeconds = 0.0;
+        bool boundaryCrossSingleIsGeological = false;
         const std::vector<double> stepsBoundaryCrossSingle = traceOrbitalDiscreteSequence(
             9900.0 * kCanonicalJulianYearSeconds,
             {1100.0 * kCanonicalJulianYearSeconds},
             boundaryCrossSingleEndSeconds,
-            boundaryCrossSinglePendingSeconds
+            boundaryCrossSinglePendingSeconds,
+            boundaryCrossSingleIsGeological
         );
         double boundaryCrossElevenCenturiesEndSeconds = 0.0;
         double boundaryCrossElevenCenturiesPendingSeconds = 0.0;
+        bool boundaryCrossElevenCenturiesIsGeological = false;
         const std::vector<double> stepsBoundaryCrossElevenCenturies = traceOrbitalDiscreteSequence(
             9900.0 * kCanonicalJulianYearSeconds,
             std::vector<double>(11U, kCanonicalCenturySeconds),
             boundaryCrossElevenCenturiesEndSeconds,
-            boundaryCrossElevenCenturiesPendingSeconds
+            boundaryCrossElevenCenturiesPendingSeconds,
+            boundaryCrossElevenCenturiesIsGeological
+        );
+        // Unaligned boundary crossing from +9,999 y: clamping +100 y to 1 y leaves 99 y (< 100 y)
+        // which MUST remain geological and match 1 x (+1,000 y) identically (1 step -> +10,000 y, 999 y held).
+        double unalignedDeepSingleEndSeconds = 0.0;
+        double unalignedDeepSinglePendingSeconds = 0.0;
+        bool unalignedDeepSingleIsGeological = false;
+        const std::vector<double> stepsUnalignedDeepSingle = traceOrbitalDiscreteSequence(
+            9999.0 * kCanonicalJulianYearSeconds,
+            {kCanonicalMillenniumSeconds},
+            unalignedDeepSingleEndSeconds,
+            unalignedDeepSinglePendingSeconds,
+            unalignedDeepSingleIsGeological
+        );
+        double unalignedDeepTenCenturiesEndSeconds = 0.0;
+        double unalignedDeepTenCenturiesPendingSeconds = 0.0;
+        bool unalignedDeepTenCenturiesIsGeological = false;
+        const std::vector<double> stepsUnalignedDeepTenCenturies = traceOrbitalDiscreteSequence(
+            9999.0 * kCanonicalJulianYearSeconds,
+            std::vector<double>(10U, kCanonicalCenturySeconds),
+            unalignedDeepTenCenturiesEndSeconds,
+            unalignedDeepTenCenturiesPendingSeconds,
+            unalignedDeepTenCenturiesIsGeological
+        );
+        // Unaligned boundary crossing from +99 y: 1 x (+1,000 y) vs 10 x (+100 y) both take 12 x 1mo + 9 x 100y
+        // and hold 99 y in geological mode at +1,000 y.
+        double unalignedCenturySingleEndSeconds = 0.0;
+        double unalignedCenturySinglePendingSeconds = 0.0;
+        bool unalignedCenturySingleIsGeological = false;
+        const std::vector<double> stepsUnalignedCenturySingle = traceOrbitalDiscreteSequence(
+            99.0 * kCanonicalJulianYearSeconds,
+            {kCanonicalMillenniumSeconds},
+            unalignedCenturySingleEndSeconds,
+            unalignedCenturySinglePendingSeconds,
+            unalignedCenturySingleIsGeological
+        );
+        double unalignedCenturyTenCenturiesEndSeconds = 0.0;
+        double unalignedCenturyTenCenturiesPendingSeconds = 0.0;
+        bool unalignedCenturyTenCenturiesIsGeological = false;
+        const std::vector<double> stepsUnalignedCenturyTenCenturies = traceOrbitalDiscreteSequence(
+            99.0 * kCanonicalJulianYearSeconds,
+            std::vector<double>(10U, kCanonicalCenturySeconds),
+            unalignedCenturyTenCenturiesEndSeconds,
+            unalignedCenturyTenCenturiesPendingSeconds,
+            unalignedCenturyTenCenturiesIsGeological
         );
         const bool pausedContinuousSubQuantumHeld =
             astronomy::computeCanonicalOrbitalWarpStepQuantumSeconds(
-                orbitConfiguration, deepEpochStartSeconds, 300.0 * kCanonicalJulianYearSeconds, 100.0 * kCanonicalJulianYearSeconds
+                orbitConfiguration, deepEpochStartSeconds, 300.0 * kCanonicalJulianYearSeconds, 100.0 * kCanonicalJulianYearSeconds, true
             ) == 0.0 &&
             astronomy::computeCanonicalOrbitalWarpStepQuantumSeconds(
-                orbitConfiguration, deepEpochStartSeconds, 50.0 * kCanonicalJulianYearSeconds, 100.0 * kCanonicalJulianYearSeconds
+                orbitConfiguration, deepEpochStartSeconds, 50.0 * kCanonicalJulianYearSeconds, 100.0 * kCanonicalJulianYearSeconds, true
+            ) == 0.0 &&
+            astronomy::computeCanonicalOrbitalWarpStepQuantumSeconds(
+                orbitConfiguration, deepEpochStartSeconds, 99.0 * kCanonicalJulianYearSeconds, 0.0, true
             ) == 0.0 &&
             std::abs(
                 astronomy::computeCanonicalOrbitalWarpStepQuantumSeconds(
-                    orbitConfiguration, deepEpochStartSeconds, 10.0 * kCanonicalJulianYearSeconds, 0.0
+                    orbitConfiguration, deepEpochStartSeconds, 10.0 * kCanonicalJulianYearSeconds, 0.0, false
                 ) - kCanonicalMonthSeconds
             ) < 1.0e-9;
         const bool deepBoundaryScheduleValid =
@@ -493,18 +570,39 @@ int runPlanetaryAstronomyAndCoriolisTests() {
             std::abs(deepSingleEndSeconds - 11000.0 * kCanonicalJulianYearSeconds) < 1.0e-6 &&
             std::abs(deepTenCenturiesEndSeconds - 11000.0 * kCanonicalJulianYearSeconds) < 1.0e-6 &&
             deepSinglePendingSeconds == 0.0 &&
+            !deepSingleIsGeological &&
             deepTenCenturiesPendingSeconds == 0.0 &&
+            !deepTenCenturiesIsGeological &&
             stepsDeepNineCenturies.empty() &&
             std::abs(deepNineCenturiesEndSeconds - deepEpochStartSeconds) < 1.0e-6 &&
             std::abs(deepNineCenturiesPendingSeconds - 900.0 * kCanonicalJulianYearSeconds) < 1.0e-6 &&
+            deepNineCenturiesIsGeological &&
             stepsDeepSplitTwoKiloyears.size() == 2U &&
             std::abs(deepSplitTwoKiloyearsEndSeconds - 12000.0 * kCanonicalJulianYearSeconds) < 1.0e-6 &&
             deepSplitTwoKiloyearsPendingSeconds == 0.0 &&
+            !deepSplitTwoKiloyearsIsGeological &&
             stepsBoundaryCrossSingle.size() == 2U &&
             stepsBoundaryCrossElevenCenturies == stepsBoundaryCrossSingle &&
             std::abs(boundaryCrossSingleEndSeconds - 11000.0 * kCanonicalJulianYearSeconds) < 1.0e-6 &&
             boundaryCrossSinglePendingSeconds == 0.0 &&
             boundaryCrossElevenCenturiesPendingSeconds == 0.0 &&
+            stepsUnalignedDeepSingle.size() == 1U &&
+            std::abs(stepsUnalignedDeepSingle[0] - kCanonicalJulianYearSeconds) < 1.0e-6 &&
+            stepsUnalignedDeepTenCenturies == stepsUnalignedDeepSingle &&
+            std::abs(unalignedDeepSingleEndSeconds - deepEpochStartSeconds) < 1.0e-6 &&
+            std::abs(unalignedDeepTenCenturiesEndSeconds - deepEpochStartSeconds) < 1.0e-6 &&
+            std::abs(unalignedDeepSinglePendingSeconds - 999.0 * kCanonicalJulianYearSeconds) < 1.0e-6 &&
+            std::abs(unalignedDeepTenCenturiesPendingSeconds - 999.0 * kCanonicalJulianYearSeconds) < 1.0e-6 &&
+            unalignedDeepSingleIsGeological &&
+            unalignedDeepTenCenturiesIsGeological &&
+            stepsUnalignedCenturySingle.size() == 21U &&
+            stepsUnalignedCenturyTenCenturies == stepsUnalignedCenturySingle &&
+            std::abs(unalignedCenturySingleEndSeconds - 1000.0 * kCanonicalJulianYearSeconds) < 1.0e-6 &&
+            std::abs(unalignedCenturyTenCenturiesEndSeconds - 1000.0 * kCanonicalJulianYearSeconds) < 1.0e-6 &&
+            std::abs(unalignedCenturySinglePendingSeconds - 99.0 * kCanonicalJulianYearSeconds) < 1.0e-6 &&
+            std::abs(unalignedCenturyTenCenturiesPendingSeconds - 99.0 * kCanonicalJulianYearSeconds) < 1.0e-6 &&
+            unalignedCenturySingleIsGeological &&
+            unalignedCenturyTenCenturiesIsGeological &&
             pausedContinuousSubQuantumHeld;
 
         // Verify exact solar longitude & hour-angle additivity across 10 x 1ky vs 1 x 10ky.

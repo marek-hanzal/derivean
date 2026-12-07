@@ -1,4 +1,4 @@
-// Cohesive planetary astronomy kinematics module: Gough (1981) Faint Young Sun, Darwin/Goldreich-Soter tidal spin-down, USNO right ascension, rate-independent geological macro quanta, and GPU arc parameters (343 lines).
+// Cohesive planetary astronomy kinematics module: Gough (1981) Faint Young Sun, Darwin/Goldreich-Soter tidal spin-down, USNO right ascension, rate-independent geological macro quanta, and GPU arc parameters (350 lines).
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
 
 #include "math/fn/Vector3DoubleOperations.hpp"
@@ -235,6 +235,13 @@ SolarIntervalArcParameters computeSolarIntervalArcParameters(
     return arcParameters;
 }
 
+bool isGeologicalWarpDurationSeconds(
+    double durationSeconds
+) noexcept {
+    return std::isfinite(durationSeconds) &&
+           durationSeconds >= kCanonicalCenturySeconds - kBoundaryToleranceSeconds;
+}
+
 double computeCanonicalGeologicalEpochQuantumSeconds(
     double elapsedSimulationSeconds
 ) noexcept {
@@ -304,7 +311,8 @@ double computeCanonicalOrbitalWarpStepQuantumSeconds(
     const PlanetaryOrbitConfiguration& configuration,
     double elapsedSimulationSeconds,
     double pendingWarpSeconds,
-    double warpRateSecondsPerRealSecond
+    double warpRateSecondsPerRealSecond,
+    bool isPendingWarpGeological
 ) noexcept {
     if (!std::isfinite(pendingWarpSeconds) || pendingWarpSeconds <= 1.0e-9) {
         return 0.0;
@@ -320,11 +328,10 @@ double computeCanonicalOrbitalWarpStepQuantumSeconds(
         }
         return continuousQuantumSeconds;
     }
-    // Discrete geological jumps (+100y, +1ky, +100ky, +1My): obey the exact same epoch-aligned
-    // geological schedule as 100y/s..1My/s. Sub-quantum credits (such as +100y queued beyond 10 ky
-    // where the canonical quantum is 1 ky) are held in pendingOrbitalWarpSeconds until a full epoch
-    // quantum accumulates, guaranteeing identical step sequences across request chunking (#97).
-    if (pendingWarpSeconds >= kCanonicalCenturySeconds - kBoundaryToleranceSeconds) {
+    // Discrete geological jumps (+100y, +1ky, +100ky, +1My) and any sub-100y remainder left after
+    // clamping across the 100 y or 10 ky epoch boundary: preserve the geological epoch-aligned
+    // schedule without ever falling back to seasonal 1-month steps (#97).
+    if (isPendingWarpGeological) {
         const double geologicalEpochQuantumSeconds =
             computeCanonicalGeologicalEpochQuantumSeconds(elapsedSimulationSeconds);
         const double quantumSnapEpsilonSeconds = std::max(1.0e-6, geologicalEpochQuantumSeconds * 1.0e-12);

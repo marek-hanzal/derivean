@@ -1,6 +1,6 @@
 // Cohesive Metal GPU contract suite for Slice 4.4 (#97): rate-independent bit-identical geological time-warp across warp speeds and
 // frame budgets, authoritative GPU diagnostic map overlays (3D globe & 2:1 flat map), area-weighted elevation histogram
-// invariants, same-seed GPU A/B ablation comparison, orbital warp rollback (#107), and Pass 2 macOS arm64 / Metal performance profiling (1765 lines).
+// invariants, same-seed GPU A/B ablation comparison, orbital warp rollback (#107), and Pass 2 macOS arm64 / Metal performance profiling (2045 lines).
 #include "GpuContractTests.hpp"
 
 #include "camera/fn/CameraOperations.hpp"
@@ -85,7 +85,9 @@ bool advanceDiscreteGeologicalDuration(
         const std::uint32_t dispatchedSteps = simulationEngine.dispatchOrbitalTimeWarpBudget(
             commandBuffer, worldState, 0.0, maximumMacroStepsPerFrame
         );
-        if (!SDL_SubmitGPUCommandBuffer(commandBuffer)) {
+        SDL_GPUFence* submittedFence = SDL_SubmitGPUCommandBufferAndAcquireFence(commandBuffer);
+        simulationEngine.trackSubmittedFence(submittedFence, false, &worldState);
+        if (submittedFence == nullptr) {
             return false;
         }
         if (dispatchedSteps == 0U || worldState.pendingOrbitalWarpSeconds >= remainingBeforeDispatch) {
@@ -1217,6 +1219,283 @@ bool verifyGeologicalWarpOverlaysAndAblation97(
         );
     }
 
+    // 1a-cross. Unaligned epoch-boundary crossing regression (#97 P2 review):
+    //           Advance identical seed-42 planet instances to exact +9,999.000000000 y via production
+    //           +100 y, +10 y, and +1 y steps (2,486 steps), then queue 1,000 y with budget=32 via:
+    //             - 1 x (+1,000 y) discrete
+    //             - 10 x (+100 y) discrete (verifying clamping +100 y to 1 y at 10,000 y retains
+    //               isPendingOrbitalWarpGeological=true so the 99 y remainder does NOT fall back to 1-month steps)
+    //             - continuous 100 y/s and 1 ky/s
+    //           All four must stop at exact +10,000.000000000 y with +1 step (2,487 total), 999.0 y pending credit,
+    //           and 0/40,962 diffs (0.000 K max dT). Topping off both discrete paths with +1 y must execute one
+    //           1,000 y step to +11,000.0 y bit-identically and reset isPendingOrbitalWarpGeological=false.
+    {
+        struct CrossingRunResult {
+            std::vector<engine::gpu::GpuPlanetCellState> planetStates;
+            std::vector<engine::gpu::GpuPlanetMantleLayerState> mantleStates;
+            double elapsedYears = 0.0;
+            double pendingYears = 0.0;
+            bool isPendingGeological = false;
+            std::uint64_t completedSteps = 0ULL;
+        };
+
+        auto initializeAtNineThousandNineHundredNinetyNineYears = [&](
+            engine::world::SimulationWorldState& worldState,
+            render::simulation::GpuSimulationEngine& simulationEngine
+        ) -> bool {
+            worldState = createOrbitalWorldWithSeed(42ULL);
+            if (!simulationEngine.initialize(graphicsDevice, worldState)) {
+                return false;
+            }
+            if (!advanceDiscreteGeologicalDuration(graphicsDevice, simulationEngine, worldState, 9900.0, 256U)) {
+                return false;
+            }
+            for (int decadeIndex = 0; decadeIndex < 9; ++decadeIndex) {
+                if (!advanceDiscreteGeologicalDuration(graphicsDevice, simulationEngine, worldState, 10.0, 256U)) {
+                    return false;
+                }
+            }
+            for (int yearIndex = 0; yearIndex < 9; ++yearIndex) {
+                if (!advanceDiscreteGeologicalDuration(graphicsDevice, simulationEngine, worldState, 1.0, 256U)) {
+                    return false;
+                }
+            }
+            return worldState.completedSimulationSteps == 2486ULL &&
+                   std::abs(worldState.elapsedSimulationSeconds / kSecondsPerJulianYear - 9999.0) < 1.0e-9 &&
+                   worldState.pendingOrbitalWarpSeconds == 0.0 &&
+                   !worldState.isPendingOrbitalWarpGeological;
+        };
+
+        auto captureCrossingResult = [&](
+            render::simulation::GpuSimulationEngine& simulationEngine,
+            const engine::world::SimulationWorldState& worldState,
+            CrossingRunResult& outputResult
+        ) -> bool {
+            outputResult.elapsedYears = worldState.elapsedSimulationSeconds / kSecondsPerJulianYear;
+            outputResult.pendingYears = worldState.pendingOrbitalWarpSeconds / kSecondsPerJulianYear;
+            outputResult.isPendingGeological = worldState.isPendingOrbitalWarpGeological;
+            outputResult.completedSteps = worldState.completedSimulationSteps;
+            return simulationEngine.downloadActivePlanetAndMantleStates(
+                outputResult.planetStates, outputResult.mantleStates
+            );
+        };
+
+        CrossingRunResult crossingSingleKiloyear{};
+        CrossingRunResult crossingTenCenturies{};
+        CrossingRunResult crossingContinuous100Years{};
+        CrossingRunResult crossingContinuous1Kiloyear{};
+        CrossingRunResult toppedOffSingleKiloyear{};
+        CrossingRunResult toppedOffTenCenturies{};
+        bool crossingRunsSucceeded = true;
+        bool boundaryModePreserved = true;
+        bool seasonalResumeVerified = true;
+
+        // 1) 1 x (+1,000 y) from +9,999 y, then top off +1 y -> +11,000 y
+        {
+            engine::world::SimulationWorldState worldState{};
+            render::simulation::GpuSimulationEngine simulationEngine;
+            crossingRunsSucceeded =
+                initializeAtNineThousandNineHundredNinetyNineYears(worldState, simulationEngine) &&
+                advanceDiscreteGeologicalDuration(graphicsDevice, simulationEngine, worldState, 1000.0, 32U) &&
+                captureCrossingResult(simulationEngine, worldState, crossingSingleKiloyear) &&
+                advanceDiscreteGeologicalDuration(graphicsDevice, simulationEngine, worldState, 1.0, 32U) &&
+                captureCrossingResult(simulationEngine, worldState, toppedOffSingleKiloyear);
+            if (crossingRunsSucceeded) {
+                // Once the held geological credit drains to 0, a fresh +1 y jump must run seasonally (12 x 1 mo).
+                const std::uint64_t stepsBeforeSeasonal = worldState.completedSimulationSteps;
+                crossingRunsSucceeded = advanceDiscreteGeologicalDuration(
+                    graphicsDevice, simulationEngine, worldState, 1.0, 32U
+                );
+                seasonalResumeVerified =
+                    crossingRunsSucceeded &&
+                    worldState.completedSimulationSteps == stepsBeforeSeasonal + 12ULL &&
+                    std::abs(worldState.elapsedSimulationSeconds / kSecondsPerJulianYear - 11001.0) < 1.0e-9 &&
+                    worldState.pendingOrbitalWarpSeconds == 0.0 &&
+                    !worldState.isPendingOrbitalWarpGeological;
+            }
+            simulationEngine.shutdown();
+        }
+
+        // 2) 10 x (+100 y) from +9,999 y (including #107 rollback verification on the boundary-crossing step),
+        //    then top off +1 y -> +11,000 y
+        if (crossingRunsSucceeded) {
+            engine::world::SimulationWorldState worldState{};
+            render::simulation::GpuSimulationEngine simulationEngine;
+            crossingRunsSucceeded = initializeAtNineThousandNineHundredNinetyNineYears(worldState, simulationEngine);
+            if (crossingRunsSucceeded) {
+                // Cancel the very first +100 y crossing command buffer and confirm rollback restores
+                // elapsed=9999y, pending=100y, and isPendingOrbitalWarpGeological=true atomically.
+                worldState.isSimulationPaused = true;
+                worldState.orbitalWarpRateSecondsPerRealSecond = 0.0;
+                engine::world::queueOrbitalTimeWarpDuration(worldState, 100.0 * kSecondsPerJulianYear);
+                SDL_GPUCommandBuffer* cancelBuffer = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
+                const std::uint32_t cancelledSteps =
+                    simulationEngine.dispatchOrbitalTimeWarpBudget(cancelBuffer, worldState, 0.0, 32U);
+                SDL_CancelGPUCommandBuffer(cancelBuffer);
+                simulationEngine.trackSubmittedFence(nullptr, false, &worldState);
+                boundaryModePreserved =
+                    cancelledSteps == 1U &&
+                    worldState.completedSimulationSteps == 2486ULL &&
+                    std::abs(worldState.elapsedSimulationSeconds / kSecondsPerJulianYear - 9999.0) < 1.0e-9 &&
+                    std::abs(worldState.pendingOrbitalWarpSeconds / kSecondsPerJulianYear - 100.0) < 1.0e-9 &&
+                    worldState.isPendingOrbitalWarpGeological;
+
+                // Drain that first +100 y request cleanly (must clamp to 1 y -> +10,000 y and hold 99 y as geological).
+                SDL_GPUCommandBuffer* firstCommitBuffer = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
+                const std::uint32_t firstCommitSteps =
+                    simulationEngine.dispatchOrbitalTimeWarpBudget(firstCommitBuffer, worldState, 0.0, 32U);
+                SDL_GPUFence* firstCommitFence = SDL_SubmitGPUCommandBufferAndAcquireFence(firstCommitBuffer);
+                simulationEngine.trackSubmittedFence(firstCommitFence, false, &worldState);
+                SDL_WaitForGPUIdle(graphicsDevice.deviceHandle());
+                boundaryModePreserved =
+                    boundaryModePreserved &&
+                    firstCommitSteps == 1U &&
+                    firstCommitFence != nullptr &&
+                    worldState.completedSimulationSteps == 2487ULL &&
+                    std::abs(worldState.elapsedSimulationSeconds / kSecondsPerJulianYear - 10000.0) < 1.0e-9 &&
+                    std::abs(worldState.pendingOrbitalWarpSeconds / kSecondsPerJulianYear - 99.0) < 1.0e-9 &&
+                    worldState.isPendingOrbitalWarpGeological;
+
+                // Queue the remaining 9 x (+100 y) requests: all must stay at +10,000 y and accumulate to 999 y.
+                for (int centuryIndex = 1; centuryIndex < 10 && crossingRunsSucceeded; ++centuryIndex) {
+                    crossingRunsSucceeded = advanceDiscreteGeologicalDuration(
+                        graphicsDevice, simulationEngine, worldState, 100.0, 32U
+                    );
+                    const double expectedPendingYears = 99.0 + static_cast<double>(centuryIndex) * 100.0;
+                    if (worldState.completedSimulationSteps != 2487ULL ||
+                        std::abs(worldState.elapsedSimulationSeconds / kSecondsPerJulianYear - 10000.0) >= 1.0e-9 ||
+                        std::abs(worldState.pendingOrbitalWarpSeconds / kSecondsPerJulianYear - expectedPendingYears) >= 1.0e-9 ||
+                        !worldState.isPendingOrbitalWarpGeological) {
+                        boundaryModePreserved = false;
+                    }
+                }
+                if (crossingRunsSucceeded) {
+                    crossingRunsSucceeded =
+                        captureCrossingResult(simulationEngine, worldState, crossingTenCenturies) &&
+                        advanceDiscreteGeologicalDuration(graphicsDevice, simulationEngine, worldState, 1.0, 32U) &&
+                        captureCrossingResult(simulationEngine, worldState, toppedOffTenCenturies);
+                }
+            }
+            simulationEngine.shutdown();
+        }
+
+        // 3) Continuous 100 y/s (10 s) and 1 ky/s (1 s) from +9,999 y
+        auto runCrossingContinuous = [&](
+            double warpRateYearsPerSecond,
+            double frameDeltaSeconds,
+            std::uint32_t frameCount,
+            CrossingRunResult& outputResult
+        ) -> bool {
+            engine::world::SimulationWorldState worldState{};
+            render::simulation::GpuSimulationEngine simulationEngine;
+            const bool succeeded =
+                initializeAtNineThousandNineHundredNinetyNineYears(worldState, simulationEngine) &&
+                advanceContinuousOrbitalWarp(
+                    graphicsDevice, simulationEngine, worldState, warpRateYearsPerSecond, frameDeltaSeconds, frameCount, 32U
+                ) &&
+                captureCrossingResult(simulationEngine, worldState, outputResult);
+            simulationEngine.shutdown();
+            return succeeded;
+        };
+
+        if (crossingRunsSucceeded) {
+            crossingRunsSucceeded =
+                runCrossingContinuous(100.0, 1.0 / 60.0, 600U, crossingContinuous100Years) &&
+                runCrossingContinuous(1000.0, 1.0 / 60.0, 60U, crossingContinuous1Kiloyear);
+        }
+
+        const std::array<std::pair<const char*, const CrossingRunResult*>, 3> crossingCandidates = {{
+            {"10x+100y", &crossingTenCenturies},
+            {"100y/s", &crossingContinuous100Years},
+            {"1ky/s", &crossingContinuous1Kiloyear},
+        }};
+
+        bool allCrossingMatchesExact =
+            crossingRunsSucceeded &&
+            boundaryModePreserved &&
+            seasonalResumeVerified &&
+            crossingSingleKiloyear.completedSteps == 2487ULL &&
+            std::abs(crossingSingleKiloyear.elapsedYears - 10000.0) < 1.0e-9 &&
+            std::abs(crossingSingleKiloyear.pendingYears - 999.0) < 1.0e-6 &&
+            crossingSingleKiloyear.isPendingGeological;
+
+        for (const auto& [label, candidate] : crossingCandidates) {
+            const PlanetBufferComparisonMetrics comparison = comparePlanetAndMantleBuffersDetailed(
+                crossingSingleKiloyear.planetStates,
+                crossingSingleKiloyear.mantleStates,
+                candidate->planetStates,
+                candidate->mantleStates
+            );
+            const bool candidateMatches =
+                candidate->completedSteps == 2487ULL &&
+                std::abs(candidate->elapsedYears - 10000.0) < 1.0e-9 &&
+                std::abs(candidate->pendingYears - 999.0) < 1.0e-5 &&
+                candidate->isPendingGeological &&
+                comparison.isBitIdentical &&
+                comparison.differingPlanetCellCount == 0U &&
+                comparison.differingMantleColumnCount == 0U &&
+                comparison.maximumSurfaceTemperatureDifferenceKelvin == 0.0;
+            if (!candidateMatches) {
+                std::fprintf(
+                    stderr,
+                    "[test-gpu] FAILED (#97 1a-cross +9999y->+10ky 1x+1ky vs %s): steps=(%llu vs %llu) "
+                    "elapsed=(%.9f vs %.9f y) pending=(%.6f vs %.6f y) geo=(%d vs %d) diffCells=%u diffMantle=%u maxDeltaT=%.6f K\n",
+                    label,
+                    static_cast<unsigned long long>(crossingSingleKiloyear.completedSteps),
+                    static_cast<unsigned long long>(candidate->completedSteps),
+                    crossingSingleKiloyear.elapsedYears,
+                    candidate->elapsedYears,
+                    crossingSingleKiloyear.pendingYears,
+                    candidate->pendingYears,
+                    crossingSingleKiloyear.isPendingGeological ? 1 : 0,
+                    candidate->isPendingGeological ? 1 : 0,
+                    comparison.differingPlanetCellCount,
+                    comparison.differingMantleColumnCount,
+                    comparison.maximumSurfaceTemperatureDifferenceKelvin
+                );
+                allCrossingMatchesExact = false;
+            }
+        }
+
+        const PlanetBufferComparisonMetrics toppedOffComparison = comparePlanetAndMantleBuffersDetailed(
+            toppedOffSingleKiloyear.planetStates,
+            toppedOffSingleKiloyear.mantleStates,
+            toppedOffTenCenturies.planetStates,
+            toppedOffTenCenturies.mantleStates
+        );
+        const bool toppedOffExact =
+            toppedOffSingleKiloyear.completedSteps == 2488ULL &&
+            toppedOffTenCenturies.completedSteps == 2488ULL &&
+            std::abs(toppedOffSingleKiloyear.elapsedYears - 11000.0) < 1.0e-9 &&
+            std::abs(toppedOffTenCenturies.elapsedYears - 11000.0) < 1.0e-9 &&
+            toppedOffSingleKiloyear.pendingYears == 0.0 &&
+            toppedOffTenCenturies.pendingYears == 0.0 &&
+            !toppedOffSingleKiloyear.isPendingGeological &&
+            !toppedOffTenCenturies.isPendingGeological &&
+            toppedOffComparison.isBitIdentical &&
+            toppedOffComparison.differingPlanetCellCount == 0U &&
+            toppedOffComparison.differingMantleColumnCount == 0U &&
+            toppedOffComparison.maximumSurfaceTemperatureDifferenceKelvin == 0.0;
+
+        if (!allCrossingMatchesExact || !toppedOffExact) {
+            std::fprintf(
+                stderr,
+                "[test-gpu] FAILED (#97 1a-cross): allCrossing=%d toppedOff=%d boundaryMode=%d seasonalResume=%d\n",
+                allCrossingMatchesExact ? 1 : 0,
+                toppedOffExact ? 1 : 0,
+                boundaryModePreserved ? 1 : 0,
+                seasonalResumeVerified ? 1 : 0
+            );
+            return false;
+        }
+        std::printf(
+            "[test-gpu] #97 P2 Unaligned 10ky Crossing (+9,999y -> +10,000y[+999y held] -> +11,000y: 1x+1ky vs 10x+100y vs 100y/s vs 1ky/s): "
+            "PASS | steps=2487/2488 diffCells=0/%zu diffMantle=0/%zu maxDeltaT=0.000 K\n",
+            crossingSingleKiloyear.planetStates.size(),
+            crossingSingleKiloyear.mantleStates.size()
+        );
+    }
+
     // 1b. Cross-epoch +100,000 y bit-identity across 100ky/s (budget=8), 1My/s (budget=32), and discrete +100ky (budget=16),
     //     plus 100y/s continuous vs discrete +10y within the [0, 100y) seasonal/nucleation epoch.
     {
@@ -1597,6 +1876,7 @@ bool verifyGeologicalWarpOverlaysAndAblation97(
     ) -> double {
         targetWorld.isSimulationPaused = false;
         targetWorld.pendingOrbitalWarpSeconds = 0.0;
+        targetWorld.isPendingOrbitalWarpGeological = false;
         engine::world::setOrbitalWarpRate(targetWorld, warpRateYearsPerSecond * kSecondsPerJulianYear);
         const auto startClock = std::chrono::steady_clock::now();
         for (std::uint32_t frameIndex = 0U; frameIndex < benchmarkFrames; ++frameIndex) {

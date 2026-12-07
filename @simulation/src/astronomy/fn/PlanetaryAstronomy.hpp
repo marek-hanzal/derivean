@@ -22,6 +22,11 @@ SolarIntervalArcParameters computeSolarIntervalArcParameters(
     double deltaSeconds
 ) noexcept;
 
+// Returns true when durationSeconds belongs to the geological deep-time tier (>= 100 Julian years).
+bool isGeologicalWarpDurationSeconds(
+    double durationSeconds
+) noexcept;
+
 // Canonical rate-independent geological epoch quantum at elapsedSimulationSeconds:
 // - [0, 100 y) epoch: exact 1/12 Julian year (~30.4375 d), clamped cleanly to the 100 y boundary
 // - [100 y, 10 ky) epoch: exact 100 Julian years, clamped cleanly to the 10 ky boundary
@@ -55,14 +60,16 @@ double computeCanonicalContinuousWarpQuantumSeconds(
 ) noexcept;
 
 // Unified Orbital Globe Time-Warp step selector for both continuous warp rates and discrete orbital jumps.
-// Returns 0.0 when an active continuous warp or a geological-tier discrete jump (>= 100 y) holds less than
-// one full canonical epoch quantum in pendingWarpSeconds so sub-quantum credits accumulate cleanly in
-// pendingOrbitalWarpSeconds (e.g. 10 x +100y beyond 10 ky executes the exact same single 1 ky step as 1 x +1ky).
+// Returns 0.0 when an active continuous warp or a geological-tier pending request (isPendingWarpGeological)
+// holds less than one full canonical epoch quantum in pendingWarpSeconds so sub-quantum credits (including
+// remainders left after clamping a geological request across the 100 y or 10 ky epoch boundary) accumulate
+// cleanly in pendingOrbitalWarpSeconds without ever dropping into seasonal 1-month steps (#97).
 double computeCanonicalOrbitalWarpStepQuantumSeconds(
     const PlanetaryOrbitConfiguration& configuration,
     double elapsedSimulationSeconds,
     double pendingWarpSeconds,
-    double warpRateSecondsPerRealSecond
+    double warpRateSecondsPerRealSecond,
+    bool isPendingWarpGeological
 ) noexcept;
 
 } // namespace derivean::simulation::astronomy
