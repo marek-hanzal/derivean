@@ -49,6 +49,7 @@ struct GpuSimulationResources {
     std::array<SDL_GPUBuffer*, 2> surfaceCellStateBuffers{nullptr, nullptr};
     SDL_GPUBuffer* groupFluxScratchBuffer = nullptr;
     SDL_GPUBuffer* domainBoundaryLedgerBuffer = nullptr;
+    SDL_GPUBuffer* domainBoundaryLedgerScratchBuffer = nullptr;
     SDL_GPUBuffer* probeOutputBuffer = nullptr;
     SDL_GPUBuffer* surfacePlanetPatchBuffer = nullptr;
     SDL_GPUBuffer* probeHorizonSeamPatchBuffer = nullptr;

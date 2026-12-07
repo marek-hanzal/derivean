@@ -1,4 +1,4 @@
-// Cohesive SDL_GPU buffer/transfer lifecycle and single-pass surface/ledger/interior upload and download helpers (519 lines).
+// Cohesive SDL_GPU buffer/transfer lifecycle and single-pass surface/ledger/interior upload and download helpers (504 lines).
 #include "simulation/fn/GpuTransferOperations.hpp"
 
 #include <algorithm>
@@ -74,6 +74,7 @@ void releaseGpuSimulationResources(GpuSimulationResources& resources) noexcept {
     releaseBufferIfValid(device, resources.surfaceCellStateBuffers[1]);
     releaseBufferIfValid(device, resources.groupFluxScratchBuffer);
     releaseBufferIfValid(device, resources.domainBoundaryLedgerBuffer);
+    releaseBufferIfValid(device, resources.domainBoundaryLedgerScratchBuffer);
     releaseBufferIfValid(device, resources.probeOutputBuffer);
     releaseBufferIfValid(device, resources.surfacePlanetPatchBuffer);
     releaseBufferIfValid(device, resources.probeHorizonSeamPatchBuffer);

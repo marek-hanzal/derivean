@@ -1,4 +1,4 @@
-// Cohesive GPU simulation compute pipeline acquisition and initial storage/uniform buffer factory (292 lines).
+// Cohesive GPU simulation compute pipeline acquisition and initial storage/uniform buffer factory (296 lines).
 #include "simulation/fn/GpuResourceFactory.hpp"
 
 #include "gpu/constant/GpuSurfaceDomainConstants.hpp"
@@ -169,6 +169,8 @@ bool initializeGpuSimulationResources(
         engine::gpu::kMaxSurfacePlanetPatchTriangles *
         static_cast<std::uint32_t>(sizeof(engine::gpu::GpuSurfacePlanetDelaunayTriangle));
     resources.domainBoundaryLedgerBuffer = graphicsDevice.createInitializedStorageBuffer(computeStorageUsage, zeroLedger.data(), ledgerBytes);
+    resources.domainBoundaryLedgerScratchBuffer =
+        graphicsDevice.createInitializedStorageBuffer(computeStorageUsage, zeroLedger.data(), ledgerBytes);
     resources.probeOutputBuffer = graphicsDevice.createInitializedStorageBuffer(
         SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE,
         nullptr,
@@ -236,7 +238,9 @@ bool initializeGpuSimulationResources(
         resources.planetCellStateBuffers[1] == nullptr || resources.planetMantleLayerBuffers[0] == nullptr ||
         resources.planetMantleLayerBuffers[1] == nullptr || resources.surfaceCellStateBuffers[0] == nullptr ||
         resources.surfaceCellStateBuffers[1] == nullptr || resources.groupFluxScratchBuffer == nullptr ||
-        resources.domainBoundaryLedgerBuffer == nullptr || resources.probeOutputBuffer == nullptr ||
+        resources.domainBoundaryLedgerBuffer == nullptr ||
+        resources.domainBoundaryLedgerScratchBuffer == nullptr ||
+        resources.probeOutputBuffer == nullptr ||
         resources.surfacePlanetPatchBuffer == nullptr || resources.probeHorizonSeamPatchBuffer == nullptr ||
         resources.surfaceAnchorInteriorBuffer == nullptr ||
         resources.planetUploadStagingBuffer == nullptr ||

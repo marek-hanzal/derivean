@@ -5,6 +5,7 @@
 #include "material/type/MaterialIdentifier.hpp"
 #include "planet/type/PlanetConfiguration.hpp"
 #include "simulation/type/GpuSimulationResources.hpp"
+#include "simulation/type/PreparedSurfaceShiftTransaction.hpp"
 #include "simulation/type/SurfaceAnchorInteriorColumn.hpp"
 #include "voxel/type/SurfaceAnchor.hpp"
 #include "world/type/SimulationWorldState.hpp"
@@ -62,12 +63,42 @@ void dispatchSurfacePhysicsSubsteps(
     double stepDeltaSeconds
 ) noexcept;
 
+// Phase 1 of an atomic GPU surface shift: preflight-validates every required pipeline, storage buffer,
+// and staging buffer, stages upload payloads, copies the live boundary ledger into
+// domainBoundaryLedgerScratchBuffer, runs the coordinate-preserving shift into the inactive ping-pong
+// surface buffer, and accumulates all 4 domain ledgers strictly into domainBoundaryLedgerScratchBuffer.
+// Never mutates live surface cells, domainBoundaryLedgerBuffer, surfaceAnchorInteriorBuffer, or host
+// activeSurfaceBufferIndex / domainShiftRemainder* (#111).
+bool prepareSurfaceShiftOnScratchBuffers(
+    SDL_GPUCommandBuffer* commandBuffer,
+    const GpuSimulationResources& resources,
+    double shiftDeltaEastMeters,
+    double shiftDeltaNorthMeters,
+    const glm::vec4& planetFallbackState,
+    double fallbackSpecificEnthalpyEquivalentKelvin,
+    double fallbackThermalColumnDepthMeters,
+    const engine::gpu::SurfacePlanetSpatialPatch* planetSpatialPatch,
+    const engine::gpu::GpuCrustReliefParams* crustReliefParams,
+    const SurfaceAnchorInteriorColumn* targetAnchorInteriorColumn,
+    PreparedSurfaceShiftTransaction& outputPreparedTransaction
+) noexcept;
+
+// Phase 2 of an atomic GPU surface shift: commits domainBoundaryLedgerScratchBuffer -> domainBoundaryLedgerBuffer
+// and (when present) surfaceAnchorInteriorUploadBuffer -> surfaceAnchorInteriorBuffer inside ONE SINGLE final
+// SDL_BeginGPUCopyPass (with cycle = false), then flips activeSurfaceBufferIndex and domainShiftRemainder*.
+// If opening that single final copy pass fails, zero live GPU buffers or host indices are mutated (#111).
+bool commitPreparedSurfaceShift(
+    SDL_GPUCommandBuffer* commandBuffer,
+    GpuSimulationResources& resources,
+    const PreparedSurfaceShiftTransaction& preparedTransaction
+) noexcept;
+
 // Executes coordinate-preserving non-wrapping shift across all 4 domains, boundary ledger accounting,
 // and optional target anchor interior column upload as one atomic GPU sequence.
-// Preflight-validates every required pipeline, storage buffer, and staging buffer and stages all upload
-// payloads before encoding any GPU pass, recording the interior column copy only after shift and ledger
-// passes succeed. Returns false without writing the interior column or mutating activeSurfaceBufferIndex /
-// domainShiftRemainder* on any validation, staging, or pass failure (#111).
+// Runs all shift and ledger compute work against inactive/scratch buffers and commits both the live
+// boundary ledger and target anchor interior column inside one single final copy pass so any validation,
+// staging, compute-pass, or late copy-pass failure leaves active surface cells, live boundary ledger,
+// anchor interior column, activeSurfaceBufferIndex, and domainShiftRemainder* untouched (#111).
 bool dispatchSurfaceShift(
     SDL_GPUCommandBuffer* commandBuffer,
     GpuSimulationResources& resources,
