@@ -1,4 +1,4 @@
-// Cohesive GPU compute pass encoders for sphere-anchored local surface modification and domain-scoped persistent-site compositing (#113, 302 lines).
+// Cohesive GPU compute pass encoders for sphere-anchored local surface modification and domain-scoped persistent-site compositing (#113, 296 lines).
 #include "simulation/fn/SurfaceModificationDispatch.hpp"
 
 #include "gpu/constant/GpuSurfaceDomainConstants.hpp"
@@ -135,12 +135,6 @@ bool dispatchApplySurfaceLocalModification(
         engine::gpu::gpuSurfaceDomainSpacingMeters[1],
         engine::gpu::gpuSurfaceDomainSpacingMeters[2],
         engine::gpu::gpuSurfaceDomainSpacingMeters[3],
-    };
-    uniforms.domainReferenceDepthsMeters = glm::vec4{
-        engine::gpu::gpuSurfaceDomainReferenceDepthMeters[0],
-        engine::gpu::gpuSurfaceDomainReferenceDepthMeters[1],
-        engine::gpu::gpuSurfaceDomainReferenceDepthMeters[2],
-        engine::gpu::gpuSurfaceDomainReferenceDepthMeters[3],
     };
     uniforms.domainRemainderEastMeters = glm::vec4{
         static_cast<float>(resources.domainShiftRemainderEastMeters[0]),
