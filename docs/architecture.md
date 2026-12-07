@@ -74,6 +74,10 @@ The horizon renderer reads live GPU cells and the inspector uses the committed p
 
 The material catalog and both continuum shaders evaluate the same IAPWS dynamic viscosity correlation for liquid water at 0.1 MPa. The temperature-only model uses the 253.15–383.15 K interval, including metastable liquid where the phase model retains it. Below or above that interval it uses the nearest endpoint for viscosity. The phase calculation continues to decide when ice locks the column.
 
+## Surface enthalpy transport
+
+The local continuum transports both components of depth-enthalpy with the same signed, limited mass flux and upwind donor depth at each face. Adjacent cells use the same face transfers with opposite signs. The GPU differences the two components independently and accumulates the upper update before adding the stored and transported residuals. Phase equilibrium then uses the updated column enthalpy.
+
 ## Wet and dry surface coupling
 
 The surface halo relaxes toward the coarse state only where the facing exterior coarse columns can carry the opposite transfer of volume, enthalpy, and horizontal fluid momentum. At a dry or locked face the exchange is zero. In a wet film the coupling weight tends to zero with the available depth using the coarse halo's 0.05 m reconstruction floor as the transition scale. The fine momentum update applies only the change from advection and relaxation, so a moving fine film retains its momentum in the zero-exchange limit. Dry columns can still gain fluid through the continuum step.
