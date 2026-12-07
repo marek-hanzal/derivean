@@ -1,7 +1,6 @@
-// Cohesive zero-allocation Delaunay spatial patch builder and epoch-keyed planetary vertex snapshot resolver for surface initialization and replay (#107, #111) (288 lines).
+// Cohesive zero-allocation Delaunay spatial patch builder and epoch-keyed planetary vertex snapshot resolver for surface initialization and replay (#107, #111) (268 lines).
 #include "gpu/fn/BuildGpuInitialBuffers.hpp"
 
-#include "interior/fn/InteriorProperties.hpp"
 #include "material/fn/MaterialCatalog.hpp"
 #include "math/fn/Vector3DoubleOperations.hpp"
 #include "sphere/fn/BuildVoronoiSphereGrid.hpp"
@@ -30,14 +29,15 @@ CompactPlanetCellSnapshot readLivePlanetCellSnapshot(
     const float htHi = static_cast<float>(depthEnthalpy);
     const float htLo = static_cast<float>(depthEnthalpy - static_cast<double>(htHi));
     const bool hasChemCrust = livePlanetState.chemicalCrustThicknessMeters.size() >= totalCellCount;
-    const bool hasFelsic = livePlanetState.crustFelsicFraction.size() >= totalCellCount;
+    const auto material = cellIndex < livePlanetState.cellMaterialIdentifiers.size()
+        ? livePlanetState.cellMaterialIdentifiers[cellIndex] : livePlanetState.primaryFluidMaterial;
     return CompactPlanetCellSnapshot{
         static_cast<float>(livePlanetState.bedrockElevationMeters[cellIndex]),
         static_cast<float>(fluidDepth),
         htHi,
         htLo,
         hasChemCrust ? static_cast<float>(livePlanetState.chemicalCrustThicknessMeters[cellIndex]) : 0.0f,
-        hasFelsic ? static_cast<float>(livePlanetState.crustFelsicFraction[cellIndex]) : 0.0f,
+        simulation::material::computeGpuMaterialTableIndex(material),
         hasWetColumnMomentum ? static_cast<float>(livePlanetState.momentumComponentX[cellIndex]) : 0.0f,
         hasWetColumnMomentum ? static_cast<float>(livePlanetState.momentumComponentY[cellIndex]) : 0.0f,
         hasWetColumnMomentum ? static_cast<float>(livePlanetState.momentumComponentZ[cellIndex]) : 0.0f,
@@ -48,7 +48,6 @@ template <typename ResolveVertexFn>
 SurfacePlanetSpatialPatch buildSurfacePlanetSpatialPatchWithResolver(
     const simulation::sphere::VoronoiSphereGrid& planetGrid,
     const simulation::planet::PlanetConfiguration& planetConfiguration,
-    simulation::material::MaterialIdentifier primaryFluidMaterial,
     const voxel::SurfaceAnchor& surfaceAnchor,
     ResolveVertexFn&& resolveVertex
 ) {
@@ -68,16 +67,6 @@ SurfacePlanetSpatialPatch buildSurfacePlanetSpatialPatchWithResolver(
     const bool differentiationActive =
         planetConfiguration.interiorConfiguration.enableInteriorGeothermalHeat &&
         planetConfiguration.interiorConfiguration.enableDifferentiationAndIsostasy;
-    const float basaltSlot = differentiationActive
-        ? static_cast<float>(simulation::material::computeGpuMaterialTableIndex(
-              simulation::interior::resolveDifferentiatedCrustLithology(primaryFluidMaterial, 500.0, 0.50)
-          ))
-        : -1.0f;
-    const float graniteSlot = differentiationActive
-        ? static_cast<float>(simulation::material::computeGpuMaterialTableIndex(
-              simulation::interior::resolveDifferentiatedCrustLithology(primaryFluidMaterial, 2500.0, 0.80)
-          ))
-        : -1.0f;
 
     // Zero-allocation best-first BFS outward from the anchor's Delaunay triangle collects the closest <=48
     // triangles (>150 km coverage radius around Domain 3's 23.2 km half-diagonal on a 110 km SCVT grid, #107, #111).
@@ -178,14 +167,9 @@ SurfacePlanetSpatialPatch buildSurfacePlanetSpatialPatchWithResolver(
                 s0.chemicalCrustThicknessMeters,
                 s1.chemicalCrustThicknessMeters,
                 s2.chemicalCrustThicknessMeters,
-                basaltSlot,
+                differentiationActive ? 1.0f : 0.0f,
             },
-            std::array<float, 4>{
-                s0.crustFelsicFraction,
-                s1.crustFelsicFraction,
-                s2.crustFelsicFraction,
-                graniteSlot,
-            },
+            std::array<std::uint32_t, 4>{s0.materialIndex, s1.materialIndex, s2.materialIndex, 0U},
             projectColumnMomentum(s0),
             projectColumnMomentum(s1),
             projectColumnMomentum(s2),
@@ -216,7 +200,6 @@ SurfacePlanetSpatialPatch sampleSurfacePlanetSpatialPatch(
     return buildSurfacePlanetSpatialPatchWithResolver(
         planetGrid,
         planetConfiguration,
-        livePlanetState.primaryFluidMaterial,
         surfaceAnchor,
         [&](std::uint32_t cellIndex) noexcept {
             return readLivePlanetCellSnapshot(livePlanetState, planetGrid.totalCellCount, cellIndex);
@@ -244,7 +227,6 @@ SurfacePlanetSpatialPatch sampleSurfacePlanetSpatialPatchAndCaptureVertices(
     return buildSurfacePlanetSpatialPatchWithResolver(
         planetGrid,
         planetConfiguration,
-        livePlanetState.primaryFluidMaterial,
         surfaceAnchor,
         [&](std::uint32_t cellIndex) {
             const CompactPlanetCellSnapshot snapshot =
@@ -258,7 +240,6 @@ SurfacePlanetSpatialPatch sampleSurfacePlanetSpatialPatchAndCaptureVertices(
 SurfacePlanetSpatialPatch reconstructSurfacePlanetSpatialPatchFromSnapshots(
     const simulation::sphere::VoronoiSphereGrid& planetGrid,
     const simulation::planet::PlanetConfiguration& planetConfiguration,
-    simulation::material::MaterialIdentifier primaryFluidMaterial,
     const voxel::SurfaceAnchor& surfaceAnchor,
     std::uint64_t planetSnapshotEpoch,
     const std::unordered_map<std::uint64_t, CompactPlanetCellSnapshot>& vertexSnapshots
@@ -267,7 +248,6 @@ SurfacePlanetSpatialPatch reconstructSurfacePlanetSpatialPatchFromSnapshots(
     SurfacePlanetSpatialPatch patch = buildSurfacePlanetSpatialPatchWithResolver(
         planetGrid,
         planetConfiguration,
-        primaryFluidMaterial,
         surfaceAnchor,
         [&](std::uint32_t cellIndex) noexcept {
             const auto found = vertexSnapshots.find(makePlanetCellSnapshotKey(planetSnapshotEpoch, cellIndex));

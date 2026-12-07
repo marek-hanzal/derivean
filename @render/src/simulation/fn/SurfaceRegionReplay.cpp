@@ -1,4 +1,4 @@
-// Cohesive frame-budgeted surface replay, shared command-buffer & adaptive paused physics time-budgeting (#130), split-clock event interval replay (#132), bounded run-length ledger playback (#137), submission-committed departure boundary ledger restoration, and arrival probe finalization (789 lines).
+// Cohesive frame-budgeted surface replay, shared command-buffer & adaptive paused physics time-budgeting (#130), split-clock event interval replay (#132), bounded run-length ledger playback (#137), submission-committed departure boundary ledger restoration, and arrival probe finalization (788 lines).
 #include "simulation/fn/SurfaceRegionReplay.hpp"
 
 #include "gpu/fn/BuildGpuInitialBuffers.hpp"
@@ -495,7 +495,6 @@ void advanceReplayBudgetOnCommandBuffer(
                     reconstructedPatch = engine::gpu::reconstructSurfacePlanetSpatialPatchFromSnapshots(
                         worldState.planetGrid,
                         worldState.planetConfiguration,
-                        recordedShift.primaryFluidMaterial,
                         recordedShift.targetAnchor,
                         recordedShift.planetSnapshotEpoch,
                         persistence.recordedPlanetCellSnapshots

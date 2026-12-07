@@ -79,6 +79,7 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
             centerEastMeters,
             centerNorthMeters,
             planetRadiusMeters,
+            materialTable,
             thermodynamicMaterial,
             thermodynamicMaterialIndex,
             effectiveFloorEnthalpy,
