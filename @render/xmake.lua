@@ -89,7 +89,7 @@ target("derivean-render")
                     end
                     print("[slang] " .. relativePath .. " -> " .. path.unix(path.relative(outputPath, renderDirectory)))
                     os.vrunv(slangCompiler, arguments)
-                    os.touch(outputPath)
+                    os.touch(outputPath, {mtime = os.time()})
                 end
                 table.insert(entries, { key = "shader/" .. stemPath, file = path.unix(path.absolute(outputPath)) })
             end

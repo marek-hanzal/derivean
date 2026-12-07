@@ -1,4 +1,4 @@
-// Cohesive multi-domain surface continuum initializer with exact local Delaunay planetary sampling, epoch-deduplicated vertex snapshots, zero-volume odd-symmetric Airy swells, and sphere-anchored crust relief (857 lines).
+// Cohesive multi-domain surface continuum initializer with exact local Delaunay planetary sampling, epoch-deduplicated vertex snapshots, zero-volume odd-symmetric Airy swells, and sphere-anchored crust relief (881 lines).
 #include "gpu/fn/BuildGpuInitialBuffers.hpp"
 
 #include "gpu/constant/GpuSurfaceDomainConstants.hpp"
@@ -414,7 +414,33 @@ std::vector<GpuSurfaceCellState> buildGpuInitialSurfaceDomainsFromAnchorConditio
     double anchorThermalColumnDepthMeters,
     const SurfacePlanetSpatialPatch* spatialPatch
 ) {
-    std::vector<GpuSurfaceCellState> allDomainStates(gpuSurfaceTotalCellCount);
+    std::vector<GpuSurfaceCellState> allDomainStates;
+    buildGpuInitialSurfaceDomainsFromAnchorConditionsInto(
+        planetConfiguration,
+        anchorSpecificEnthalpyEquivalentKelvin,
+        primaryFluidMaterial,
+        surfaceAnchor,
+        elapsedSimulationSeconds,
+        performanceThreadPool,
+        allDomainStates,
+        anchorThermalColumnDepthMeters,
+        spatialPatch
+    );
+    return allDomainStates;
+}
+
+void buildGpuInitialSurfaceDomainsFromAnchorConditionsInto(
+    const simulation::planet::PlanetConfiguration& planetConfiguration,
+    double anchorSpecificEnthalpyEquivalentKelvin,
+    simulation::material::MaterialIdentifier primaryFluidMaterial,
+    const voxel::SurfaceAnchor& surfaceAnchor,
+    double elapsedSimulationSeconds,
+    threading::NativeThreadPool& performanceThreadPool,
+    std::vector<GpuSurfaceCellState>& allDomainStates,
+    double anchorThermalColumnDepthMeters,
+    const SurfacePlanetSpatialPatch* spatialPatch
+) {
+    allDomainStates.resize(gpuSurfaceTotalCellCount);
 
     struct CoherentWaveMode {
         double waveVectorEastRadiansPerMeter = 0.0;
@@ -850,8 +876,6 @@ std::vector<GpuSurfaceCellState> buildGpuInitialSurfaceDomainsFromAnchorConditio
                 static_cast<float>(simulation::material::computeGpuMaterialTableIndex(resolvedSolidMaterial));
         }
     });
-
-    return allDomainStates;
 }
 
 } // namespace derivean::engine::gpu

@@ -32,6 +32,24 @@ double computeSurfaceNormalizedBudgetResidual(
     return residualJoules / std::max(world.initialPlanetState.initialTotalThermalEnergyJoules, 1.0);
 }
 
+// Advances planet-only multi-year tests through production Orbital Time-Warp (PlanetRadiativeJump on
+// 40,962 SCVT cells in 256-step command buffers) without wasting 25x GPU work on discarded surface cells.
+void advancePlanetOnlyWarpYears(
+    const render::device::GraphicsDevice& graphicsDevice,
+    render::simulation::GpuSimulationEngine& engine,
+    engine::world::SimulationWorldState& world,
+    double deltaYears
+) {
+    engine::world::switchActiveViewMode(world, engine::camera::ViewMode::OrbitalGlobe);
+    engine::world::queueOrbitalTimeWarpDuration(world, deltaYears * (365.25 * 86400.0));
+    while (world.pendingOrbitalWarpSeconds > 1.0e-6) {
+        SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
+        engine.dispatchOrbitalTimeWarpBudget(cmd, world, 0.0, 256U);
+        SDL_SubmitGPUCommandBuffer(cmd);
+    }
+    SDL_WaitForGPUIdle(graphicsDevice.deviceHandle());
+}
+
 } // namespace
 
 bool verifyInteriorThermalEngineAndCrustGrowth93(const render::device::GraphicsDevice& graphicsDevice) {
@@ -336,12 +354,7 @@ bool verifyInteriorThermalEngineAndCrustGrowth93(const render::device::GraphicsD
         if (!plumeEngine.initialize(graphicsDevice, plumeWorld)) {
             return false;
         }
-        {
-            SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
-            plumeEngine.dispatchRadiativeTimeJump(cmd, plumeWorld, 100.0 * kYearSeconds);
-            SDL_SubmitGPUCommandBuffer(cmd);
-            SDL_WaitForGPUIdle(graphicsDevice.deviceHandle());
-        }
+        advancePlanetOnlyWarpYears(graphicsDevice, plumeEngine, plumeWorld, 100.0);
         const bool synced = plumeEngine.syncCurrentPlanetStateBlocking(plumeWorld);
         plumeEngine.shutdown();
         if (!synced) {
@@ -401,12 +414,7 @@ bool verifyInteriorThermalEngineAndCrustGrowth93(const render::device::GraphicsD
         if (!diffEngine.initialize(graphicsDevice, diffWorld)) {
             return false;
         }
-        {
-            SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
-            diffEngine.dispatchRadiativeTimeJump(cmd, diffWorld, 100.0 * kYearSeconds);
-            SDL_SubmitGPUCommandBuffer(cmd);
-            SDL_WaitForGPUIdle(graphicsDevice.deviceHandle());
-        }
+        advancePlanetOnlyWarpYears(graphicsDevice, diffEngine, diffWorld, 100.0);
         const bool synced = diffEngine.syncCurrentPlanetStateBlocking(diffWorld);
         diffEngine.shutdown();
         if (!synced) {
@@ -445,12 +453,7 @@ bool verifyInteriorThermalEngineAndCrustGrowth93(const render::device::GraphicsD
         if (!remeltEngine.initialize(graphicsDevice, remeltWorld)) {
             return false;
         }
-        {
-            SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
-            remeltEngine.dispatchRadiativeTimeJump(cmd, remeltWorld, 100.0 * kYearSeconds);
-            SDL_SubmitGPUCommandBuffer(cmd);
-            SDL_WaitForGPUIdle(graphicsDevice.deviceHandle());
-        }
+        advancePlanetOnlyWarpYears(graphicsDevice, remeltEngine, remeltWorld, 100.0);
         const bool synced = remeltEngine.syncCurrentPlanetStateBlocking(remeltWorld);
         remeltEngine.shutdown();
         if (!synced) {
@@ -813,14 +816,8 @@ bool verifyInteriorThermalEngineAndCrustGrowth93(const render::device::GraphicsD
         const double targetYears[3] = {100.0, 500.0, 2000.0};
         double elapsedYears = 0.0;
         for (double targetYear : targetYears) {
-            engine::world::queueOrbitalTimeWarpDuration(prodWorld, (targetYear - elapsedYears) * kYearSeconds);
+            advancePlanetOnlyWarpYears(graphicsDevice, prodEngine, prodWorld, targetYear - elapsedYears);
             elapsedYears = targetYear;
-            while (prodWorld.pendingOrbitalWarpSeconds > 1.0e-6) {
-                SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
-                prodEngine.dispatchOrbitalTimeWarpBudget(cmd, prodWorld, 1.0 / 60.0, 8U);
-                SDL_SubmitGPUCommandBuffer(cmd);
-            }
-            SDL_WaitForGPUIdle(graphicsDevice.deviceHandle());
             if (!prodEngine.syncCurrentPlanetStateBlocking(prodWorld)) {
                 prodEngine.shutdown();
                 return false;
@@ -1143,12 +1140,7 @@ bool verifyInteriorThermalEngineAndCrustGrowth93(const render::device::GraphicsD
         if (!zeroGEngine.initialize(graphicsDevice, zeroGWorld)) {
             return false;
         }
-        {
-            SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
-            zeroGEngine.dispatchRadiativeTimeJump(cmd, zeroGWorld, 100.0 * kSecondsPerYear);
-            SDL_SubmitGPUCommandBuffer(cmd);
-            SDL_WaitForGPUIdle(graphicsDevice.deviceHandle());
-        }
+        advancePlanetOnlyWarpYears(graphicsDevice, zeroGEngine, zeroGWorld, 100.0);
         if (!zeroGEngine.syncCurrentPlanetStateBlocking(zeroGWorld)) {
             zeroGEngine.shutdown();
             return false;
@@ -1175,12 +1167,7 @@ bool verifyInteriorThermalEngineAndCrustGrowth93(const render::device::GraphicsD
         if (!smallPertEngine.initialize(graphicsDevice, smallPertWorld)) {
             return false;
         }
-        {
-            SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
-            smallPertEngine.dispatchRadiativeTimeJump(cmd, smallPertWorld, 100.0 * kSecondsPerYear);
-            SDL_SubmitGPUCommandBuffer(cmd);
-            SDL_WaitForGPUIdle(graphicsDevice.deviceHandle());
-        }
+        advancePlanetOnlyWarpYears(graphicsDevice, smallPertEngine, smallPertWorld, 100.0);
         if (!smallPertEngine.syncCurrentPlanetStateBlocking(smallPertWorld)) {
             smallPertEngine.shutdown();
             return false;
@@ -1209,12 +1196,7 @@ bool verifyInteriorThermalEngineAndCrustGrowth93(const render::device::GraphicsD
         if (!liveEngine.initialize(graphicsDevice, liveWorld)) {
             return false;
         }
-        {
-            SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
-            liveEngine.dispatchRadiativeTimeJump(cmd, liveWorld, 100.0 * kSecondsPerYear);
-            SDL_SubmitGPUCommandBuffer(cmd);
-            SDL_WaitForGPUIdle(graphicsDevice.deviceHandle());
-        }
+        advancePlanetOnlyWarpYears(graphicsDevice, liveEngine, liveWorld, 100.0);
         if (!liveEngine.syncCurrentPlanetStateBlocking(liveWorld)) {
             liveEngine.shutdown();
             return false;
@@ -1291,12 +1273,7 @@ bool verifyInteriorThermalEngineAndCrustGrowth93(const render::device::GraphicsD
         }
 
         // Jump +100y on GPU and verify Slice 4.3 conservation and physical invariants.
-        {
-            SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
-            gpuEngine.dispatchRadiativeTimeJump(cmd, gpuWorld, 100.0 * kYearSeconds);
-            SDL_SubmitGPUCommandBuffer(cmd);
-            SDL_WaitForGPUIdle(graphicsDevice.deviceHandle());
-        }
+        advancePlanetOnlyWarpYears(graphicsDevice, gpuEngine, gpuWorld, 100.0);
         if (!gpuEngine.syncCurrentPlanetStateBlocking(gpuWorld)) {
             gpuEngine.shutdown();
             return false;
@@ -1305,12 +1282,7 @@ bool verifyInteriorThermalEngineAndCrustGrowth93(const render::device::GraphicsD
         const double relief100y = diag100y.maximumBedrockElevationMeters - diag100y.minimumBedrockElevationMeters;
 
         // Advance to +2000y on GPU to verify emergent Granite proto-highlands, Basalt shields, and km-scale relief.
-        {
-            SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
-            gpuEngine.dispatchRadiativeTimeJump(cmd, gpuWorld, 1900.0 * kYearSeconds);
-            SDL_SubmitGPUCommandBuffer(cmd);
-            SDL_WaitForGPUIdle(graphicsDevice.deviceHandle());
-        }
+        advancePlanetOnlyWarpYears(graphicsDevice, gpuEngine, gpuWorld, 1900.0);
         if (!gpuEngine.syncCurrentPlanetStateBlocking(gpuWorld)) {
             gpuEngine.shutdown();
             return false;
@@ -1452,12 +1424,7 @@ bool verifyInteriorThermalEngineAndCrustGrowth93(const render::device::GraphicsD
         if (!abEngine.initialize(graphicsDevice, abWorld)) {
             return false;
         }
-        {
-            SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
-            abEngine.dispatchRadiativeTimeJump(cmd, abWorld, 100.0 * kYearSeconds);
-            SDL_SubmitGPUCommandBuffer(cmd);
-            SDL_WaitForGPUIdle(graphicsDevice.deviceHandle());
-        }
+        advancePlanetOnlyWarpYears(graphicsDevice, abEngine, abWorld, 100.0);
         if (!abEngine.syncCurrentPlanetStateBlocking(abWorld)) {
             abEngine.shutdown();
             return false;
@@ -1494,12 +1461,7 @@ bool verifyInteriorThermalEngineAndCrustGrowth93(const render::device::GraphicsD
         if (!expAEngine.initialize(graphicsDevice, expAWorld)) {
             return false;
         }
-        {
-            SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
-            expAEngine.dispatchRadiativeTimeJump(cmd, expAWorld, 100.0 * kYearSeconds);
-            SDL_SubmitGPUCommandBuffer(cmd);
-            SDL_WaitForGPUIdle(graphicsDevice.deviceHandle());
-        }
+        advancePlanetOnlyWarpYears(graphicsDevice, expAEngine, expAWorld, 100.0);
         const bool expASynced = expAEngine.syncCurrentPlanetStateBlocking(expAWorld);
         expAEngine.shutdown();
         const double expARelief =

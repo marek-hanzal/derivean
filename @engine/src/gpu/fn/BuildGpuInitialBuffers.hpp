@@ -96,6 +96,18 @@ std::vector<GpuSurfaceCellState> buildGpuInitialSurfaceDomains(
 
 // Deterministic reconstruction overload from an exact recorded creation anchor specific enthalpy and material,
 // enabling bit-identical recovery of LRU-evicted regions and conserving latent heat across phase boundaries (#78).
+void buildGpuInitialSurfaceDomainsFromAnchorConditionsInto(
+    const simulation::planet::PlanetConfiguration& planetConfiguration,
+    double anchorSpecificEnthalpyEquivalentKelvin,
+    simulation::material::MaterialIdentifier primaryFluidMaterial,
+    const voxel::SurfaceAnchor& surfaceAnchor,
+    double elapsedSimulationSeconds,
+    threading::NativeThreadPool& performanceThreadPool,
+    std::vector<GpuSurfaceCellState>& outDomainStates,
+    double anchorThermalColumnDepthMeters = 0.0,
+    const SurfacePlanetSpatialPatch* spatialPatch = nullptr
+);
+
 std::vector<GpuSurfaceCellState> buildGpuInitialSurfaceDomainsFromAnchorConditions(
     const simulation::planet::PlanetConfiguration& planetConfiguration,
     double anchorSpecificEnthalpyEquivalentKelvin,

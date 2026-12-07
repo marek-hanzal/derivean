@@ -520,13 +520,15 @@ void preparePendingSurfaceTransition(
                 persistence.recordedPlanetCellSnapshots
             );
         }
-        const auto reconstructedInitial = engine::gpu::buildGpuInitialSurfaceDomainsFromAnchorConditions(
+        thread_local std::vector<engine::gpu::GpuSurfaceCellState> reconstructedInitial;
+        engine::gpu::buildGpuInitialSurfaceDomainsFromAnchorConditionsInto(
             worldState.planetConfiguration,
             evictedHistory->creationAnchorSpecificEnthalpyEquivalentKelvin,
             evictedHistory->creationPrimaryMaterial,
             evictedHistory->creationAnchor,
             evictedHistory->creationElapsedTimeSeconds,
             *worldState.performanceThreadPool,
+            reconstructedInitial,
             evictedHistory->creationThermalColumnDepthMeters,
             creationSpatialPatch.hasSpatialSamples ? &creationSpatialPatch : nullptr
         );
@@ -709,13 +711,15 @@ void preparePendingSurfaceTransition(
             newRegionSnapshotEpoch,
             persistence.recordedPlanetCellSnapshots
         );
-    const auto initializedSurface = engine::gpu::buildGpuInitialSurfaceDomainsFromAnchorConditions(
+    thread_local std::vector<engine::gpu::GpuSurfaceCellState> initializedSurface;
+    engine::gpu::buildGpuInitialSurfaceDomainsFromAnchorConditionsInto(
         worldState.planetConfiguration,
         anchorSample.specificEnthalpyEquivalentKelvin,
         worldState.currentPlanetState.primaryFluidMaterial,
         transition.targetAnchor,
         worldState.elapsedSimulationSeconds,
         *worldState.performanceThreadPool,
+        initializedSurface,
         anchorSample.fluidDepthMeters,
         &newSpatialPatch
     );

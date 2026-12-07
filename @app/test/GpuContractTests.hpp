@@ -101,4 +101,10 @@ bool verifySurfaceLightingAndCastShadows(
     const render::device::GraphicsDevice& graphicsDevice
 );
 
+// Sub-5-second core GPU physics & mathematics loop (conservation, AMR coupling, radiative/solar/phase,
+// +100y emergent interior/isostasy, #95 cap/remelt felsic balance, sky fallback & #110 player collision).
+bool verifyFastPhysicsAndMathContracts(
+    const render::device::GraphicsDevice& graphicsDevice
+);
+
 } // namespace derivean::application::test

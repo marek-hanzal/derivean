@@ -3,7 +3,7 @@ XMAKE_CONFIGDIR = "{{ config_root }}/../.out/simulation/xmake"
 
 [tasks.configure]
 hide = true
-run = "xmake config --yes --mode=release --builddir=../.out/simulation/build"
+run = "[ -f ../.out/simulation/xmake/macosx/arm64/xmake.conf ] || xmake config --yes --mode=release --builddir=../.out/simulation/build"
 
 [tasks.build]
 description = "Build simulation contracts library and pure unit tests"

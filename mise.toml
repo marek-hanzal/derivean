@@ -11,7 +11,14 @@ description = "Build and run headless GPU production simulation diagnostics CLI"
 run = "mise -C @app run diagnostics"
 
 [tasks.test]
-description = "Build and run all simulation and engine verification tests"
+description = "Fast sub-5s physics & math verification loop (CPU unit tests + core GPU physics contracts)"
+run = [
+  "mise -C @simulation run test",
+  "mise -C @app run smoke-fast",
+]
+
+[tasks.test-full]
+description = "Full endurance, replay benchmark, and offscreen visual verification suite"
 run = [
   "mise -C @simulation run test",
   "mise -C @app run smoke",

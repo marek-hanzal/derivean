@@ -1,4 +1,4 @@
-// Cohesive Metal GPU test runner & benchmark harness with optional --only <suite> filter (337 lines).
+// Cohesive Metal GPU test runner & benchmark harness with --fast sub-5s loop, --only <suite> filter, and per-suite timings (389 lines).
 #include "GpuContractTests.hpp"
 
 #include "camera/fn/CameraOperations.hpp"
@@ -19,9 +19,12 @@
 int main(int argumentCount, char** argumentValues) {
     using namespace derivean;
     const char* onlySuite = nullptr;
-    for (int i = 1; i + 1 < argumentCount; ++i) {
-        if (std::strcmp(argumentValues[i], "--only") == 0) {
-            onlySuite = argumentValues[i + 1];
+    bool runFastMode = false;
+    for (int i = 1; i < argumentCount; ++i) {
+        if (std::strcmp(argumentValues[i], "--fast") == 0) {
+            runFastMode = true;
+        } else if (std::strcmp(argumentValues[i], "--only") == 0 && i + 1 < argumentCount) {
+            onlySuite = argumentValues[++i];
         }
     }
 
@@ -44,25 +47,44 @@ int main(int argumentCount, char** argumentValues) {
         return 1;
     }
 
-    if (onlySuite != nullptr) {
+    if (runFastMode || onlySuite != nullptr) {
         bool ok = false;
-        if (std::strcmp(onlySuite, "solar") == 0) {
+        const char* suiteName = runFastMode ? "fast" : onlySuite;
+        const auto suiteStart = std::chrono::steady_clock::now();
+        if (std::strcmp(suiteName, "fast") == 0) {
+            ok = application::test::verifyFastPhysicsAndMathContracts(graphicsDevice);
+        } else if (std::strcmp(suiteName, "landing") == 0) {
+            ok = application::test::verifyLandingPersistenceAndWorldAccounting(graphicsDevice);
+        } else if (std::strcmp(suiteName, "radiative") == 0) {
+            ok = application::test::verifyRadiativeCoolingAndDeepTimeJump(graphicsDevice);
+        } else if (std::strcmp(suiteName, "readback") == 0) {
+            ok = application::test::verifyAsyncPlanetReadbackSurvival(graphicsDevice);
+        } else if (std::strcmp(suiteName, "phase") == 0) {
+            ok = application::test::verifyPhaseTransitionAndSolidification77(graphicsDevice);
+        } else if (std::strcmp(suiteName, "enthalpy") == 0) {
+            ok = application::test::verifyEnthalpyHandoffAcrossPhaseBoundaries78(graphicsDevice);
+        } else if (std::strcmp(suiteName, "time") == 0) {
+            ok = application::test::verifyTimeEngineAndRadiativeContracts80To86(graphicsDevice);
+        } else if (std::strcmp(suiteName, "solar") == 0) {
             ok = application::test::verifySolarAstronomyAndCoriolis79(graphicsDevice);
-        } else if (std::strcmp(onlySuite, "seams") == 0) {
+        } else if (std::strcmp(suiteName, "seams") == 0) {
             ok = application::test::verifySurfaceSeamsMaterialIdentityAndBoundary88To90(graphicsDevice);
-        } else if (std::strcmp(onlySuite, "anchor") == 0) {
+        } else if (std::strcmp(suiteName, "anchor") == 0) {
             ok = application::test::verifyReplayAnchorAndPostJumpSync81And87(graphicsDevice);
-        } else if (std::strcmp(onlySuite, "player") == 0) {
+        } else if (std::strcmp(suiteName, "player") == 0) {
             ok = application::test::verifyPlayerLocomotionAndCollision110(graphicsDevice);
-        } else if (std::strcmp(onlySuite, "interior") == 0) {
+        } else if (std::strcmp(suiteName, "interior") == 0) {
             ok = application::test::verifyInteriorThermalEngineAndCrustGrowth93(graphicsDevice);
-        } else if (std::strcmp(onlySuite, "lighting") == 0) {
+        } else if (std::strcmp(suiteName, "lighting") == 0) {
             ok = application::test::verifySurfaceLightingAndCastShadows(graphicsDevice);
-        } else if (std::strcmp(onlySuite, "replay") == 0) {
+        } else if (std::strcmp(suiteName, "replay") == 0) {
             ok = application::test::verifyBudgetedReplayFrameTime74(graphicsDevice);
         } else {
-            std::fprintf(stderr, "[test-gpu] unknown --only suite: %s\n", onlySuite);
+            std::fprintf(stderr, "[test-gpu] unknown --only suite: %s\n", suiteName);
         }
+        const double suiteSec =
+            std::chrono::duration<double>(std::chrono::steady_clock::now() - suiteStart).count();
+        std::printf("[test-gpu] suite=%s result=%s elapsed=%.2fs\n", suiteName, ok ? "PASS" : "FAIL", suiteSec);
         graphicsDevice.shutdown();
         SDL_DestroyWindow(hiddenWindow);
         SDL_Quit();
@@ -239,34 +261,57 @@ int main(int argumentCount, char** argumentValues) {
         60.0
     );
 
-    const bool couplingContractVerified =
-        application::test::verifyDeterministicSurfaceCouplingOverlap(graphicsDevice, gpuSimulationEngine);
-    const bool landingPersistenceVerified =
-        application::test::verifyLandingPersistenceAndWorldAccounting(graphicsDevice);
-    const bool radiativeCoolingVerified =
-        application::test::verifyRadiativeCoolingAndDeepTimeJump(graphicsDevice);
-    const bool asyncReadbackVerified =
-        application::test::verifyAsyncPlanetReadbackSurvival(graphicsDevice);
-    const bool phaseTransitionVerified =
-        application::test::verifyPhaseTransitionAndSolidification77(graphicsDevice);
-    const bool enthalpyHandoffVerified =
-        application::test::verifyEnthalpyHandoffAcrossPhaseBoundaries78(graphicsDevice);
-    const bool budgetedReplayVerified =
-        application::test::verifyBudgetedReplayFrameTime74(graphicsDevice);
-    const bool solarAstronomyVerified =
-        application::test::verifySolarAstronomyAndCoriolis79(graphicsDevice);
-    const bool seamsIdentityBoundaryVerified =
-        application::test::verifySurfaceSeamsMaterialIdentityAndBoundary88To90(graphicsDevice);
-    const bool timeEngineVerified =
-        application::test::verifyTimeEngineAndRadiativeContracts80To86(graphicsDevice);
-    const bool replayAnchorSyncVerified =
-        application::test::verifyReplayAnchorAndPostJumpSync81And87(graphicsDevice);
-    const bool interiorThermalVerified =
-        application::test::verifyInteriorThermalEngineAndCrustGrowth93(graphicsDevice);
-    const bool playerLocomotionVerified =
-        application::test::verifyPlayerLocomotionAndCollision110(graphicsDevice);
-    const bool lightingAndShadowsVerified =
-        application::test::verifySurfaceLightingAndCastShadows(graphicsDevice);
+    auto runTimedSuite = [](const char* suiteLabel, auto&& suiteFn) -> bool {
+        const auto start = std::chrono::steady_clock::now();
+        const bool passed = suiteFn();
+        const double seconds =
+            std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+        std::printf("[test-gpu] timing %-22s = %5.2fs (%s)\n", suiteLabel, seconds, passed ? "PASS" : "FAIL");
+        return passed;
+    };
+
+    const bool couplingContractVerified = runTimedSuite("couplingOverlap73", [&]() {
+        return application::test::verifyDeterministicSurfaceCouplingOverlap(graphicsDevice, gpuSimulationEngine);
+    });
+    const bool landingPersistenceVerified = runTimedSuite("landingPersistence72", [&]() {
+        return application::test::verifyLandingPersistenceAndWorldAccounting(graphicsDevice);
+    });
+    const bool radiativeCoolingVerified = runTimedSuite("radiativeSlice1And76", [&]() {
+        return application::test::verifyRadiativeCoolingAndDeepTimeJump(graphicsDevice);
+    });
+    const bool asyncReadbackVerified = runTimedSuite("asyncReadback75", [&]() {
+        return application::test::verifyAsyncPlanetReadbackSurvival(graphicsDevice);
+    });
+    const bool phaseTransitionVerified = runTimedSuite("phaseTransition77", [&]() {
+        return application::test::verifyPhaseTransitionAndSolidification77(graphicsDevice);
+    });
+    const bool enthalpyHandoffVerified = runTimedSuite("enthalpyHandoff78", [&]() {
+        return application::test::verifyEnthalpyHandoffAcrossPhaseBoundaries78(graphicsDevice);
+    });
+    const bool budgetedReplayVerified = runTimedSuite("budgetedReplay74", [&]() {
+        return application::test::verifyBudgetedReplayFrameTime74(graphicsDevice);
+    });
+    const bool solarAstronomyVerified = runTimedSuite("solarSlice3And79", [&]() {
+        return application::test::verifySolarAstronomyAndCoriolis79(graphicsDevice);
+    });
+    const bool seamsIdentityBoundaryVerified = runTimedSuite("seamsIdBoundary88To90", [&]() {
+        return application::test::verifySurfaceSeamsMaterialIdentityAndBoundary88To90(graphicsDevice);
+    });
+    const bool timeEngineVerified = runTimedSuite("timeEngine80To86", [&]() {
+        return application::test::verifyTimeEngineAndRadiativeContracts80To86(graphicsDevice);
+    });
+    const bool replayAnchorSyncVerified = runTimedSuite("anchorSync81And87", [&]() {
+        return application::test::verifyReplayAnchorAndPostJumpSync81And87(graphicsDevice);
+    });
+    const bool interiorThermalVerified = runTimedSuite("interiorSlice41And93", [&]() {
+        return application::test::verifyInteriorThermalEngineAndCrustGrowth93(graphicsDevice);
+    });
+    const bool playerLocomotionVerified = runTimedSuite("playerLocomotion110", [&]() {
+        return application::test::verifyPlayerLocomotionAndCollision110(graphicsDevice);
+    });
+    const bool lightingAndShadowsVerified = runTimedSuite("lightingShadows", [&]() {
+        return application::test::verifySurfaceLightingAndCastShadows(graphicsDevice);
+    });
 
     // Measure deep-time radiative jump GPU latency across all 1,089,538 cells (planet + 4 surface domains).
     const auto jumpBenchStart = std::chrono::steady_clock::now();
