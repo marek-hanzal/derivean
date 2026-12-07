@@ -7,6 +7,7 @@
 #include "gpu/type/GpuSurfaceProbeResult.hpp"
 #include "simulation/type/PlanetMantleDiffusionChebyshevCache.hpp"
 #include "simulation/type/PlanetReadbackMetadata.hpp"
+#include "simulation/type/ProbeHorizonSeamPatchCache.hpp"
 #include "time/type/SimulationClock.hpp"
 
 #include <SDL3/SDL_gpu.h>
@@ -93,10 +94,7 @@ struct GpuSimulationResources {
     SDL_GPUTransferBuffer* surfacePlanetPatchUploadBuffer = nullptr;
     SDL_GPUTransferBuffer* probeHorizonSeamPatchUploadBuffer = nullptr;
     SDL_GPUTransferBuffer* surfaceAnchorInteriorUploadBuffer = nullptr;
-    std::uint32_t probeHorizonSeamTriangleCount = 0U;
-    std::uint32_t cachedProbeSeamPlanetCellCount = 0U;
-    glm::vec3 cachedProbeSeamAnchorUp{0.0f, 0.0f, 0.0f};
-    glm::vec3 cachedProbeSeamAnchorEast{0.0f, 0.0f, 0.0f};
+    ProbeHorizonSeamPatchCache probeHorizonSeamPatchCache{};
     std::array<SDL_GPUTransferBuffer*, kProbeRingSlotCount> probeDownloadBuffers{nullptr, nullptr, nullptr, nullptr};
     SDL_GPUTransferBuffer* planetDownloadBuffer = nullptr;
     SDL_GPUTransferBuffer* planetMantleLayerDownloadBuffer = nullptr;

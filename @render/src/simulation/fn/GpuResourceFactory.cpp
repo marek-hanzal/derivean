@@ -1,4 +1,4 @@
-// Cohesive GPU simulation compute pipeline acquisition and initial storage/uniform buffer factory (399 lines).
+// Cohesive GPU simulation compute pipeline acquisition and initial storage/uniform buffer factory (396 lines).
 #include "simulation/fn/GpuResourceFactory.hpp"
 
 #include "gpu/constant/GpuSurfaceDomainConstants.hpp"
@@ -291,10 +291,7 @@ bool initializeGpuSimulationResources(
     resources.surfacePlanetPatchUploadBuffer = SDL_CreateGPUTransferBuffer(resources.gpuDevice, &surfacePlanetPatchUploadInfo);
     resources.probeHorizonSeamPatchUploadBuffer = SDL_CreateGPUTransferBuffer(resources.gpuDevice, &probeHorizonSeamPatchUploadInfo);
     resources.surfaceAnchorInteriorUploadBuffer = SDL_CreateGPUTransferBuffer(resources.gpuDevice, &anchorInteriorUploadInfo);
-    resources.probeHorizonSeamTriangleCount = 0U;
-    resources.cachedProbeSeamPlanetCellCount = 0U;
-    resources.cachedProbeSeamAnchorUp = glm::vec3{0.0f, 0.0f, 0.0f};
-    resources.cachedProbeSeamAnchorEast = glm::vec3{0.0f, 0.0f, 0.0f};
+    resources.probeHorizonSeamPatchCache = {};
     for (std::size_t slot = 0U; slot < GpuSimulationResources::kProbeRingSlotCount; ++slot) {
         resources.probeDownloadBuffers[slot] = SDL_CreateGPUTransferBuffer(resources.gpuDevice, &probeDownloadInfo);
     }

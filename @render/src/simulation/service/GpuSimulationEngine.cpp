@@ -1,4 +1,4 @@
-// Cohesive RAII facade coordinating GPU planet/surface steps, atomic reset uploads and rollback, split-clock canonical macro-step jumps and frame-budgeted orbital time-warp, 4-slot probe ring, D3-gated epoch-synced readbacks, and completion-gated fence retirement (1717 lines).
+// Cohesive RAII facade coordinating GPU planet/surface steps, atomic reset uploads and rollback, split-clock canonical macro-step jumps and frame-budgeted orbital time-warp, 4-slot probe ring, D3-gated epoch-synced readbacks, and completion-gated fence retirement (1720 lines).
 #include "simulation/service/GpuSimulationEngine.hpp"
 
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
@@ -1477,9 +1477,9 @@ void dispatchFrameSimulation(
         !hasUninitializedSurfaceReset &&
         resources.probeOutputBuffer != nullptr &&
         resources.probeDownloadBuffers[probeSlot] != nullptr;
-    if (shouldDispatchProbe) {
+    const bool probeDispatched = shouldDispatchProbe &&
         dispatchSurfaceRaymarchProbe(commandBuffer, resources, worldState, cameraRayOriginMeters, cameraRayDirectionUnit);
-
+    if (probeDispatched) {
         // Non-dropping 4-slot probe ring: if the next slot is still in flight (>3 frames behind),
         // wait and retire/publish it via the shared generation-checked helper before reusing its buffer (#110 P1).
         if (resources.probeFences[probeSlot] != nullptr) {
@@ -1502,10 +1502,10 @@ void dispatchFrameSimulation(
         resources.deferredPlanetReadbackRequested = true;
     }
 
-    if (shouldDispatchProbe || canCopyPlanetSnapshot) {
+    if (probeDispatched || canCopyPlanetSnapshot) {
         SDL_GPUCopyPass* readbackCopyPass = SDL_BeginGPUCopyPass(commandBuffer);
         if (readbackCopyPass != nullptr) {
-            if (shouldDispatchProbe) {
+            if (probeDispatched) {
                 SDL_GPUBufferRegion probeSource{
                     resources.probeOutputBuffer,
                     0U,
@@ -1595,6 +1595,9 @@ void trackSubmittedFenceInternal(
     resources.protectedPreRecordSurfaceAnchorInteriorBufferIndex =
         GpuSimulationResources::kSurfaceAnchorInteriorBufferSlotCount;
     persistence.pendingAsyncCacheCapture.harvestedSliceThisFrame = false;
+    resolveProbeHorizonSeamSubmission(
+        resources, persistence.pendingFrameSubmissionSnapshot.commandBuffer, submittedFence != nullptr
+    );
     if (submittedFence == nullptr) {
         resources.lastDispatchedIncludedProbe = false;
         resources.lastDispatchedIncludedPlanetSnapshot = false;

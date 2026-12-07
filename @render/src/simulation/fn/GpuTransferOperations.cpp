@@ -1,4 +1,4 @@
-// Cohesive SDL_GPU buffer/transfer lifecycle, atomic single-pass joint reset uploads, atomic dual-buffer planet+mantle readback mapping, and surface/ledger/interior transfer helpers (772 lines).
+// Cohesive SDL_GPU buffer/transfer lifecycle, atomic single-pass joint reset uploads, atomic dual-buffer planet+mantle readback mapping, and surface/ledger/interior transfer helpers (769 lines).
 #include "simulation/fn/GpuTransferOperations.hpp"
 
 #include <algorithm>
@@ -130,10 +130,7 @@ void releaseGpuSimulationResources(GpuSimulationResources& resources) noexcept {
     releaseTransferIfValid(device, resources.surfacePlanetPatchUploadBuffer);
     releaseTransferIfValid(device, resources.probeHorizonSeamPatchUploadBuffer);
     releaseTransferIfValid(device, resources.surfaceAnchorInteriorUploadBuffer);
-    resources.probeHorizonSeamTriangleCount = 0U;
-    resources.cachedProbeSeamPlanetCellCount = 0U;
-    resources.cachedProbeSeamAnchorUp = glm::vec3{0.0f, 0.0f, 0.0f};
-    resources.cachedProbeSeamAnchorEast = glm::vec3{0.0f, 0.0f, 0.0f};
+    resources.probeHorizonSeamPatchCache = {};
     for (SDL_GPUTransferBuffer*& probeBuffer : resources.probeDownloadBuffers) {
         releaseTransferIfValid(device, probeBuffer);
     }

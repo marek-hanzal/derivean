@@ -128,9 +128,15 @@ bool publishAuthoritativeGpuOriginFootProbe(
     bool resetCameraHorizontalAndPitch
 ) noexcept;
 
+void resolveProbeHorizonSeamSubmission(
+    GpuSimulationResources& resources,
+    SDL_GPUCommandBuffer* commandBuffer,
+    bool submitted
+) noexcept;
+
 // Executes the GPU crosshair raymarch (with exact D1..D3 smooth bilinear & D3 live Delaunay morph)
 // plus 32x32 fine (+/-2 m) and exact D0-complete 32x32 coarse (+/-16 m) solid-height collision patches (#108, #110).
-void dispatchSurfaceRaymarchProbe(
+bool dispatchSurfaceRaymarchProbe(
     SDL_GPUCommandBuffer* commandBuffer,
     GpuSimulationResources& resources,
     const engine::world::SimulationWorldState& worldState,
