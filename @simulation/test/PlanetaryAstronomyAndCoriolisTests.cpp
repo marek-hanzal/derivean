@@ -1,4 +1,4 @@
-// Cohesive CPU planetary astronomy kinematics, tidal spin-down, right-ascension, rate-independent geological macro-quantum, split simulation clock (#132), elevation histogram, and GPU arc-parameter contract tests (1430 lines).
+// Cohesive CPU planetary astronomy kinematics, tidal spin-down, right-ascension, rate-independent geological macro-quantum, split simulation clock (#132), elevation histogram, and GPU arc-parameter contract tests (1751 lines).
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
 #include "math/fn/Vector3DoubleOperations.hpp"
 #include "planet/fn/ComputeElevationHistogram.hpp"
@@ -1368,10 +1368,15 @@ int runPlanetaryAstronomyAndCoriolisTests() {
             astronomy::evaluatePlanetaryAstronomy(orbitConfiguration, rolloverStepBackClock);
         const auto rolloverAfterAstronomy =
             astronomy::evaluatePlanetaryAstronomy(orbitConfiguration, rolloverEndClock);
+        const auto rolloverReferenceArc = astronomy::computeSolarIntervalArcParameters(
+            orbitConfiguration, rolloverStepBackClock, kCanonicalMicroStepSeconds
+        );
         const double rolloverAzimuthStepRadians = wrapSignedAngleRadians(
             rolloverAfterAstronomy.wrappedSubsolarWestAngleRadians -
             rolloverBeforeAstronomy.wrappedSubsolarWestAngleRadians
         );
+        const double rolloverAzimuthErrorRadians =
+            std::abs(rolloverAzimuthStepRadians - rolloverReferenceArc.totalDeltaHourAngleRadians);
 
         // Epoch-transition tolerance derived from SimulationClock precision must never swallow a live
         // 1/60 s micro-step before 100 y or 10 ky, while sub-nanosecond boundary drift snaps cleanly.
@@ -1409,6 +1414,7 @@ int runPlanetaryAstronomyAndCoriolisTests() {
             std::abs(rolloverDifferenceSeconds - kCanonicalMicroStepSeconds) < 1.0e-10 &&
             std::abs(rolloverBackDifferenceSeconds) < 1.0e-10 &&
             rolloverAzimuthStepRadians > 0.0 &&
+            rolloverAzimuthErrorRadians < 1.0e-11 &&
             centuryToleranceSeconds < 1.0e-6 &&
             deepEpochToleranceSeconds < 1.0e-6 &&
             std::abs(clampedBeforeCenturyQuantum - kCanonicalMicroStepSeconds) < 1.0e-12 &&
@@ -1421,6 +1427,321 @@ int runPlanetaryAstronomyAndCoriolisTests() {
         failureCount += checkAstronomyCondition(
             allEpochsTickAndAzimuthValid && splitAndToleranceChecksValid,
             "#132: Split SimulationClock advances exact 1.0000 s over 60x(1/60s) with monotonic solar azimuth & arc starts at 0, 1 My, 9 My, and 4.5 Gyr, and clock-derived tolerances preserve sub-tick boundaries"
+        );
+    }
+
+    // 10. Issue #132 v2 Finding 1: Exact 1-day clock rollover at 4.5 Gyr after ~5,184,000 live 1/60 s ticks,
+    //     arbitrary (epochSeconds, localSeconds) decomposition invariance, and solar-arc end-to-start continuity.
+    {
+        constexpr double kCanonicalMicroStepSeconds = 1.0 / 60.0;
+        constexpr double kFullDaySeconds = 86400.0;
+        constexpr double kCanonicalJulianYearSeconds = 12.0 * 2629800.0;
+        const astronomy::PlanetaryOrbitConfiguration orbitConfiguration{};
+
+        auto wrapSignedAngleRadians = [&](double angleRadians) noexcept {
+            double wrapped = std::remainder(angleRadians, kTwoPi);
+            if (wrapped <= -std::numbers::pi) {
+                wrapped += kTwoPi;
+            } else if (wrapped > std::numbers::pi) {
+                wrapped -= kTwoPi;
+            }
+            return wrapped;
+        };
+
+        auto computeMaximumStatePhaseDifferenceRadians = [&](
+            const astronomy::PlanetaryAstronomyState& leftState,
+            const astronomy::PlanetaryAstronomyState& rightState
+        ) noexcept {
+            const double spinPhaseDifference = std::abs(wrapSignedAngleRadians(
+                leftState.wrappedIntegratedSpinAngleRadians - rightState.wrappedIntegratedSpinAngleRadians
+            ));
+            const double orbitalLongitudeDifference = std::abs(wrapSignedAngleRadians(
+                leftState.wrappedOrbitalLongitudeRadians - rightState.wrappedOrbitalLongitudeRadians
+            ));
+            const double subsolarWestDifference = std::abs(wrapSignedAngleRadians(
+                leftState.wrappedSubsolarWestAngleRadians - rightState.wrappedSubsolarWestAngleRadians
+            ));
+            const double sunDirectionChordLength = math::computeVectorLength(
+                math::subtractVectors(leftState.sunDirectionUnit, rightState.sunDirectionUnit)
+            );
+            const double sunDirectionDifference =
+                2.0 * std::asin(std::clamp(0.5 * sunDirectionChordLength, 0.0, 1.0));
+            return std::max({
+                spinPhaseDifference,
+                orbitalLongitudeDifference,
+                subsolarWestDifference,
+                sunDirectionDifference,
+            });
+        };
+
+        // Reproduce the exact 5,184,000-tick 1-day rollover from 4.5 Gyr using production advanceSimulationClock.
+        const double horizonEpochSeconds = orbitConfiguration.tidalCalibrationHorizonSeconds;
+        time::SimulationClock liveClock = time::makeSimulationClock(horizonEpochSeconds, 0.0);
+        time::SimulationClock preRolloverClock = liveClock;
+        time::SimulationClock postRolloverClock = liveClock;
+        int rolloverTickIndex = -1;
+        for (int tickIndex = 1; tickIndex <= 5184005; ++tickIndex) {
+            const time::SimulationClock nextClock =
+                time::advanceSimulationClock(liveClock, kCanonicalMicroStepSeconds);
+            if (nextClock.epochSeconds != liveClock.epochSeconds) {
+                preRolloverClock = liveClock;
+                postRolloverClock = nextClock;
+                rolloverTickIndex = tickIndex;
+                break;
+            }
+            liveClock = nextClock;
+        }
+
+        const time::SimulationClock unrolledPostRolloverClock = time::makeSimulationClock(
+            preRolloverClock.epochSeconds, preRolloverClock.localSeconds + kCanonicalMicroStepSeconds
+        );
+        const auto preRolloverState = astronomy::evaluatePlanetaryAstronomy(orbitConfiguration, preRolloverClock);
+        const auto postRolloverRolledState =
+            astronomy::evaluatePlanetaryAstronomy(orbitConfiguration, postRolloverClock);
+        const auto postRolloverUnrolledState =
+            astronomy::evaluatePlanetaryAstronomy(orbitConfiguration, unrolledPostRolloverClock);
+        const double rolledVersusUnrolledPhaseDifferenceRadians =
+            computeMaximumStatePhaseDifferenceRadians(postRolloverRolledState, postRolloverUnrolledState);
+
+        const double rolloverSubsolarIncrementRadians = wrapSignedAngleRadians(
+            postRolloverRolledState.wrappedSubsolarWestAngleRadians -
+            preRolloverState.wrappedSubsolarWestAngleRadians
+        );
+        const double unrolledSubsolarIncrementRadians = wrapSignedAngleRadians(
+            postRolloverUnrolledState.wrappedSubsolarWestAngleRadians -
+            preRolloverState.wrappedSubsolarWestAngleRadians
+        );
+        const double rolloverTickJumpErrorRadians =
+            std::abs(rolloverSubsolarIncrementRadians - unrolledSubsolarIncrementRadians);
+
+        const auto preRolloverArc = astronomy::computeSolarIntervalArcParameters(
+            orbitConfiguration, preRolloverClock, kCanonicalMicroStepSeconds
+        );
+        const auto postRolloverArc = astronomy::computeSolarIntervalArcParameters(
+            orbitConfiguration, postRolloverClock, kCanonicalMicroStepSeconds
+        );
+        const double preRolloverArcEndSubsolarWestRadians = wrapSignedAngleRadians(
+            preRolloverArc.startSubsolarWestRadians + preRolloverArc.totalDeltaHourAngleRadians
+        );
+        const double rolloverArcContinuityErrorRadians = std::abs(wrapSignedAngleRadians(
+            postRolloverArc.startSubsolarWestRadians - preRolloverArcEndSubsolarWestRadians
+        ));
+        const double rolloverIncrementVersusArcErrorRadians =
+            std::abs(rolloverSubsolarIncrementRadians - preRolloverArc.totalDeltaHourAngleRadians);
+
+        // Decomposition invariance across arbitrary exact splits at 9 My and 4.5 Gyr (tidal on and off).
+        double maximumDecompositionPhaseDifferenceRadians = 0.0;
+        const std::array<double, 2> decompositionEpochsSeconds = {
+            9.0e6 * kCanonicalJulianYearSeconds,
+            horizonEpochSeconds,
+        };
+        for (double baseEpochSeconds : decompositionEpochsSeconds) {
+            constexpr double kSampleLocalOffsetSeconds = 12345.6875; // Exact dyadic fraction so subtracting 86400 and 1e6 is bit-exact in binary64
+            const time::SimulationClock splitOriginal =
+                time::makeSimulationClock(baseEpochSeconds, kSampleLocalOffsetSeconds);
+            const time::SimulationClock splitNormalized = time::normalizeSimulationClock(splitOriginal);
+            const time::SimulationClock splitPlusOneDay = time::makeSimulationClock(
+                baseEpochSeconds + kFullDaySeconds, kSampleLocalOffsetSeconds - kFullDaySeconds
+            );
+            const time::SimulationClock splitPlusOneMillion = time::makeSimulationClock(
+                baseEpochSeconds + 1.0e6, kSampleLocalOffsetSeconds - 1.0e6
+            );
+
+            const auto referenceState = astronomy::evaluatePlanetaryAstronomy(orbitConfiguration, splitOriginal);
+            for (const time::SimulationClock& alternateClock : {splitNormalized, splitPlusOneDay, splitPlusOneMillion}) {
+                if (!time::areSimulationClocksEqual(splitOriginal, alternateClock)) {
+                    maximumDecompositionPhaseDifferenceRadians = 1.0;
+                }
+                const auto alternateState = astronomy::evaluatePlanetaryAstronomy(orbitConfiguration, alternateClock);
+                maximumDecompositionPhaseDifferenceRadians = std::max(
+                    maximumDecompositionPhaseDifferenceRadians,
+                    computeMaximumStatePhaseDifferenceRadians(referenceState, alternateState)
+                );
+            }
+
+            astronomy::PlanetaryOrbitConfiguration constantSpinConfiguration = orbitConfiguration;
+            constantSpinConfiguration.enableTidalSpinEvolution = false;
+            const auto constantOriginalState =
+                astronomy::evaluatePlanetaryAstronomy(constantSpinConfiguration, splitOriginal);
+            const auto constantShiftedState =
+                astronomy::evaluatePlanetaryAstronomy(constantSpinConfiguration, splitPlusOneDay);
+            maximumDecompositionPhaseDifferenceRadians = std::max(
+                maximumDecompositionPhaseDifferenceRadians,
+                computeMaximumStatePhaseDifferenceRadians(constantOriginalState, constantShiftedState)
+            );
+        }
+
+        failureCount += checkAstronomyCondition(
+            rolloverTickIndex >= 5183999 &&
+                rolloverTickIndex <= 5184002 &&
+                std::abs(postRolloverClock.localSeconds) < 1.0 &&
+                rolledVersusUnrolledPhaseDifferenceRadians < 1.0e-12 &&
+                std::abs(rolloverSubsolarIncrementRadians - 1.212308e-6) < 1.0e-9 &&
+                rolloverTickJumpErrorRadians < 1.0e-12 &&
+                rolloverIncrementVersusArcErrorRadians < 1.0e-11 &&
+                rolloverArcContinuityErrorRadians < 1.0e-11 &&
+                maximumDecompositionPhaseDifferenceRadians < 1.0e-12,
+            "#132 v2: 4.5 Gyr 1-day rollover (5,184,000 ticks), arbitrary clock splits, and solar arc endpoints are jump-free (< 1e-11 rad)"
+        );
+    }
+
+    // 11. Issue #132 v2 Finding 2: Negative local offsets and negative TwoSum residuals at 9 My and 4.5 Gyr
+    //     preserve full tidal rotation (zero 65% loss) and seamless solar-arc continuity across localSeconds == 0.
+    {
+        constexpr double kCanonicalMicroStepSeconds = 1.0 / 60.0;
+        constexpr double kFullDaySeconds = 86400.0;
+        constexpr double kCanonicalJulianYearSeconds = 12.0 * 2629800.0;
+        const astronomy::PlanetaryOrbitConfiguration orbitConfiguration{};
+
+        auto wrapSignedAngleRadians = [&](double angleRadians) noexcept {
+            double wrapped = std::remainder(angleRadians, kTwoPi);
+            if (wrapped <= -std::numbers::pi) {
+                wrapped += kTwoPi;
+            } else if (wrapped > std::numbers::pi) {
+                wrapped -= kTwoPi;
+            }
+            return wrapped;
+        };
+
+        bool negativeOffsetSymmetryValid = true;
+        const std::array<double, 2> negativeProbeEpochsSeconds = {
+            9.0e6 * kCanonicalJulianYearSeconds,
+            orbitConfiguration.tidalCalibrationHorizonSeconds,
+        };
+        for (double probeEpochSeconds : negativeProbeEpochsSeconds) {
+            const time::SimulationClock minusTickClock =
+                time::makeSimulationClock(probeEpochSeconds, -kCanonicalMicroStepSeconds);
+            const time::SimulationClock zeroLocalClock = time::makeSimulationClock(probeEpochSeconds, 0.0);
+            const time::SimulationClock plusTickClock =
+                time::makeSimulationClock(probeEpochSeconds, kCanonicalMicroStepSeconds);
+
+            const auto minusTickState = astronomy::evaluatePlanetaryAstronomy(orbitConfiguration, minusTickClock);
+            const auto zeroLocalState = astronomy::evaluatePlanetaryAstronomy(orbitConfiguration, zeroLocalClock);
+            const auto plusTickState = astronomy::evaluatePlanetaryAstronomy(orbitConfiguration, plusTickClock);
+
+            const double negativeToZeroSpinStepRadians = wrapSignedAngleRadians(
+                zeroLocalState.wrappedIntegratedSpinAngleRadians - minusTickState.wrappedIntegratedSpinAngleRadians
+            );
+            const double zeroToPositiveSpinStepRadians = wrapSignedAngleRadians(
+                plusTickState.wrappedIntegratedSpinAngleRadians - zeroLocalState.wrappedIntegratedSpinAngleRadians
+            );
+            const double expectedSpinStepRadians =
+                zeroLocalState.spinAngularVelocityRadiansPerSecond * kCanonicalMicroStepSeconds;
+
+            const double negativeToZeroSubsolarStepRadians = wrapSignedAngleRadians(
+                zeroLocalState.wrappedSubsolarWestAngleRadians - minusTickState.wrappedSubsolarWestAngleRadians
+            );
+            const double zeroToPositiveSubsolarStepRadians = wrapSignedAngleRadians(
+                plusTickState.wrappedSubsolarWestAngleRadians - zeroLocalState.wrappedSubsolarWestAngleRadians
+            );
+            const auto negativeToZeroArc = astronomy::computeSolarIntervalArcParameters(
+                orbitConfiguration, minusTickClock, kCanonicalMicroStepSeconds
+            );
+            const auto zeroToPositiveArc = astronomy::computeSolarIntervalArcParameters(
+                orbitConfiguration, zeroLocalClock, kCanonicalMicroStepSeconds
+            );
+            const double negativeArcEndSubsolarWestRadians = wrapSignedAngleRadians(
+                negativeToZeroArc.startSubsolarWestRadians + negativeToZeroArc.totalDeltaHourAngleRadians
+            );
+            const double negativeArcContinuityErrorRadians = std::abs(wrapSignedAngleRadians(
+                zeroToPositiveArc.startSubsolarWestRadians - negativeArcEndSubsolarWestRadians
+            ));
+
+            if (std::abs(negativeToZeroSpinStepRadians - expectedSpinStepRadians) > 1.0e-11 ||
+                std::abs(zeroToPositiveSpinStepRadians - expectedSpinStepRadians) > 1.0e-11 ||
+                std::abs(negativeToZeroSpinStepRadians - zeroToPositiveSpinStepRadians) > 1.0e-11 ||
+                std::abs(negativeToZeroSubsolarStepRadians - zeroToPositiveSubsolarStepRadians) > 1.0e-11 ||
+                std::abs(negativeToZeroSubsolarStepRadians - negativeToZeroArc.totalDeltaHourAngleRadians) > 1.0e-11 ||
+                negativeArcContinuityErrorRadians > 1.0e-11) {
+                negativeOffsetSymmetryValid = false;
+            }
+        }
+
+        // Actual negative TwoSum residuals produced by advanceSimulationClock at 9 My (ULP 0.0625 s)
+        // and 4.5 Gyr (ULP 16 s), stepping smoothly across localSeconds < 0 -> localSeconds > 0.
+        bool negativeTwoSumResidualValid = true;
+        struct NegativeResidualScenario {
+            double epochSeconds;
+            double initialLocalSeconds;
+            double rolloverAdvanceSeconds;
+            int followUpTicks;
+        };
+        const std::array<NegativeResidualScenario, 2> residualScenarios = {{
+            {9.0e6 * kCanonicalJulianYearSeconds, kFullDaySeconds - 0.01, 0.05, 4},
+            {orbitConfiguration.tidalCalibrationHorizonSeconds, kFullDaySeconds - kCanonicalMicroStepSeconds, 10.0, 400},
+        }};
+        for (const NegativeResidualScenario& scenario : residualScenarios) {
+            const time::SimulationClock beforeRolloverClock =
+                time::makeSimulationClock(scenario.epochSeconds, scenario.initialLocalSeconds);
+            const time::SimulationClock rolledNegativeResidualClock =
+                time::advanceSimulationClock(beforeRolloverClock, scenario.rolloverAdvanceSeconds);
+            if (!(rolledNegativeResidualClock.localSeconds < 0.0)) {
+                negativeTwoSumResidualValid = false;
+                continue;
+            }
+
+            const auto beforeRolloverState =
+                astronomy::evaluatePlanetaryAstronomy(orbitConfiguration, beforeRolloverClock);
+            const auto rolledResidualState =
+                astronomy::evaluatePlanetaryAstronomy(orbitConfiguration, rolledNegativeResidualClock);
+            const auto rolloverArc = astronomy::computeSolarIntervalArcParameters(
+                orbitConfiguration, beforeRolloverClock, scenario.rolloverAdvanceSeconds
+            );
+            const double actualRolloverSubsolarDeltaRadians = wrapSignedAngleRadians(
+                rolledResidualState.wrappedSubsolarWestAngleRadians -
+                beforeRolloverState.wrappedSubsolarWestAngleRadians
+            );
+            const double rolloverArcEndRadians = wrapSignedAngleRadians(
+                rolloverArc.startSubsolarWestRadians + rolloverArc.totalDeltaHourAngleRadians
+            );
+            const auto afterRolloverArc = astronomy::computeSolarIntervalArcParameters(
+                orbitConfiguration, rolledNegativeResidualClock, kCanonicalMicroStepSeconds
+            );
+            if (std::abs(actualRolloverSubsolarDeltaRadians - rolloverArc.totalDeltaHourAngleRadians) > 1.0e-10 ||
+                std::abs(wrapSignedAngleRadians(afterRolloverArc.startSubsolarWestRadians - rolloverArcEndRadians)) >
+                    1.0e-10) {
+                negativeTwoSumResidualValid = false;
+            }
+
+            // Step 1/60 s ticks through the negative TwoSum residual and across localSeconds == 0.
+            time::SimulationClock cursorClock = rolledNegativeResidualClock;
+            bool crossedZeroLocal = false;
+            for (int tickIndex = 0; tickIndex < scenario.followUpTicks; ++tickIndex) {
+                const time::SimulationClock nextClock =
+                    time::advanceSimulationClock(cursorClock, kCanonicalMicroStepSeconds);
+                if (cursorClock.localSeconds < 0.0 && nextClock.localSeconds >= 0.0) {
+                    crossedZeroLocal = true;
+                }
+                const auto cursorState = astronomy::evaluatePlanetaryAstronomy(orbitConfiguration, cursorClock);
+                const auto nextState = astronomy::evaluatePlanetaryAstronomy(orbitConfiguration, nextClock);
+                const double spinIncrementRadians = wrapSignedAngleRadians(
+                    nextState.wrappedIntegratedSpinAngleRadians - cursorState.wrappedIntegratedSpinAngleRadians
+                );
+                const double expectedSpinIncrementRadians =
+                    cursorState.spinAngularVelocityRadiansPerSecond * kCanonicalMicroStepSeconds;
+                const auto stepArc = astronomy::computeSolarIntervalArcParameters(
+                    orbitConfiguration, cursorClock, kCanonicalMicroStepSeconds
+                );
+                const auto nextArc = astronomy::computeSolarIntervalArcParameters(
+                    orbitConfiguration, nextClock, kCanonicalMicroStepSeconds
+                );
+                const double stepArcEndRadians = wrapSignedAngleRadians(
+                    stepArc.startSubsolarWestRadians + stepArc.totalDeltaHourAngleRadians
+                );
+                if (std::abs(spinIncrementRadians - expectedSpinIncrementRadians) > 1.0e-11 ||
+                    std::abs(wrapSignedAngleRadians(nextArc.startSubsolarWestRadians - stepArcEndRadians)) > 1.0e-11) {
+                    negativeTwoSumResidualValid = false;
+                }
+                cursorClock = nextClock;
+            }
+            if (!crossedZeroLocal) {
+                negativeTwoSumResidualValid = false;
+            }
+        }
+
+        failureCount += checkAstronomyCondition(
+            negativeOffsetSymmetryValid && negativeTwoSumResidualValid,
+            "#132 v2: Negative localSeconds offsets and negative TwoSum residuals preserve 100% tidal rotation & arc continuity at 9 My and 4.5 Gyr"
         );
     }
 
