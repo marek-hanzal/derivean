@@ -119,7 +119,13 @@ void csMain(
     if (applyRadiativeCooling) {
         uint liquidOpticalSlot = currentMaterialIndex;
         uint solidOpticalSlot = currentMaterialIndex;
-        resolvePhaseOpticalMaterialIndices(thermoMaterialIndex, liquidOpticalSlot, solidOpticalSlot);
+        resolvePhaseOpticalMaterialIndices(
+            thermoMaterialIndex,
+            currentMaterialIndex,
+            materialTable,
+            liquidOpticalSlot,
+            solidOpticalSlot
+        );
         const GpuMaterialParameters liquidOpticalMaterial = materialTable[liquidOpticalSlot];
         const GpuMaterialParameters solidOpticalMaterial = materialTable[solidOpticalSlot];
         const float liquidAlbedo = computeSurfaceSolarAlbedoGpu(liquidOpticalMaterial);

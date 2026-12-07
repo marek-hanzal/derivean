@@ -127,7 +127,13 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
     if (applyRadiativeCooling) {
         uint liquidOpticalSlot = currentMaterialIndex;
         uint solidOpticalSlot = currentMaterialIndex;
-        resolvePhaseOpticalMaterialIndices(thermoMaterialIndex, liquidOpticalSlot, solidOpticalSlot);
+        resolvePhaseOpticalMaterialIndices(
+            thermoMaterialIndex,
+            currentMaterialIndex,
+            materialTable,
+            liquidOpticalSlot,
+            solidOpticalSlot
+        );
         const GpuMaterialParameters liquidOpticalMaterial = materialTable[liquidOpticalSlot];
         const GpuMaterialParameters solidOpticalMaterial = materialTable[solidOpticalSlot];
         const float liquidAlbedo = computeSurfaceSolarAlbedoGpu(liquidOpticalMaterial);
@@ -364,20 +370,11 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
         updatedMaterialIndex,
         isRheologicallyLocked
     );
-
-    const float outgoingFlux = applyRadiativeCooling
-        ? computeOutgoingRadiativeFluxWattsPerSquareMeter(
-              materialTable[updatedMaterialIndex].opticalSurfaceAndEmission.w,
-              updatedTemperature,
-              spaceTemperature
-          )
-        : 0.0;
-    const float instantaneousEnthalpyRate =
-        (meanAbsorbedSolarFlux + basalGeothermalFlux - outgoingFlux) * material.heatCapacityAndConductivity.y / fluidDepthMeters;
-    const float instantaneousNetRate = computeTemperatureRateFromEnthalpyRate(
-        updatedSpecificEnthalpy,
-        instantaneousEnthalpyRate,
-        material
+    updatedMaterialIndex = preserveDifferentiatedSolidMaterialIndex(
+        currentMaterialIndex,
+        cellState.substrateAndMaterial.y,
+        updatedMaterialIndex,
+        isRheologicallyLocked
     );
 
     if (isRheologicallyLocked) {
@@ -417,6 +414,21 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
         replenishedMeltDepletionState,
         updatedBedrockElevation,
         updatedMaterialIndex
+    );
+
+    const float outgoingFlux = applyRadiativeCooling
+        ? computeOutgoingRadiativeFluxWattsPerSquareMeter(
+              materialTable[updatedMaterialIndex].opticalSurfaceAndEmission.w,
+              updatedTemperature,
+              spaceTemperature
+          )
+        : 0.0;
+    const float instantaneousEnthalpyRate =
+        (meanAbsorbedSolarFlux + basalGeothermalFlux - outgoingFlux) * material.heatCapacityAndConductivity.y / fluidDepthMeters;
+    const float instantaneousNetRate = computeTemperatureRateFromEnthalpyRate(
+        updatedSpecificEnthalpy,
+        instantaneousEnthalpyRate,
+        material
     );
 
     cellState.thermalAndRates.x = enthalpyHigh;

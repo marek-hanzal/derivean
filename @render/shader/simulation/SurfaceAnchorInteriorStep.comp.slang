@@ -71,11 +71,17 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
     const float minimumEnthalpy = columnDepthMeters * effectiveFloorSpecificEnthalpy;
     const float maximumEnthalpy = columnDepthMeters * maximumSpecificEnthalpy;
 
+    uint liquidOpticalSlot = currentMaterialIndex;
+    uint solidOpticalSlot = currentMaterialIndex;
+    resolvePhaseOpticalMaterialIndices(
+        thermoMaterialIndex,
+        currentMaterialIndex,
+        materialTable,
+        liquidOpticalSlot,
+        solidOpticalSlot
+    );
     const bool applyRadiativeCooling = (uniforms.surfaceAnchorDirection.w > 0.5);
     if (applyRadiativeCooling) {
-        uint liquidOpticalSlot = currentMaterialIndex;
-        uint solidOpticalSlot = currentMaterialIndex;
-        resolvePhaseOpticalMaterialIndices(thermoMaterialIndex, liquidOpticalSlot, solidOpticalSlot);
         const GpuMaterialParameters liquidOpticalMaterial = materialTable[liquidOpticalSlot];
         const GpuMaterialParameters solidOpticalMaterial = materialTable[solidOpticalSlot];
         const float liquidAlbedo = computeSurfaceSolarAlbedoGpu(liquidOpticalMaterial);
@@ -178,6 +184,9 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
         updatedMaterialIndex,
         isRheologicallyLocked
     );
+    if (isRheologicallyLocked) {
+        updatedMaterialIndex = solidOpticalSlot;
+    }
 
     columnState.enthalpyAndColumnParameters = float4(
         enthalpyHigh,

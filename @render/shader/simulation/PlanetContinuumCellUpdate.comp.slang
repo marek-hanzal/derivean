@@ -391,14 +391,13 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
         updatedMaterialIndex,
         isRheologicallyLocked
     );
+    updatedMaterialIndex = preserveDifferentiatedSolidMaterialIndex(
+        currentMaterialIndex,
+        currentState.substrateAndMaterial.y,
+        updatedMaterialIndex,
+        isRheologicallyLocked
+    );
 
-    const float outgoingLongwaveFlux = (uniforms.radiativeCoolingEnabledFlag > 0.5)
-        ? computeOutgoingRadiativeFluxWattsPerSquareMeter(
-              materialTable[updatedMaterialIndex].opticalSurfaceAndEmission.w,
-              updatedTemperature,
-              spaceTemperature
-          )
-        : 0.0;
     const float temperatureRate = (updatedTemperature - currentState.thermalAndRates.y) / max(stepSeconds, 1.0e-5);
 
     float3 updatedMomentum = float3(0.0, 0.0, 0.0);
@@ -467,6 +466,14 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
         updatedBedrockElevation,
         updatedMaterialIndex
     );
+
+    const float outgoingLongwaveFlux = (uniforms.radiativeCoolingEnabledFlag > 0.5)
+        ? computeOutgoingRadiativeFluxWattsPerSquareMeter(
+              materialTable[updatedMaterialIndex].opticalSurfaceAndEmission.w,
+              updatedTemperature,
+              spaceTemperature
+          )
+        : 0.0;
 
     PlanetCellState outputState;
     outputState.depthAndMomentum = float4(updatedDepth, updatedMomentum);

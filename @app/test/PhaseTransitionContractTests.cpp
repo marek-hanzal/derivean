@@ -1,4 +1,4 @@
-// Cohesive GPU contract test suite for Slice 2.2 phase transitions: latent heat plateaus, rock freezing/melting, equal-mass Water<->Ice fusion, sensible heat & optical emissivity (#118), and basalt-granite lithology invariants (978 lines).
+// Cohesive GPU contract test suite for Slice 2.2 phase transitions: latent heat plateaus, rock freezing/melting, equal-mass Water<->Ice fusion, sensible heat & optical emissivity (#118), and basalt-granite lithology invariants (1174 lines).
 #include "GpuContractTestHelpers.hpp"
 #include "GpuContractTests.hpp"
 
@@ -969,6 +969,202 @@ bool verifyPhaseTransitionAndSolidification77(const render::device::GraphicsDevi
                 "[test-gpu] FAILED (#118 sensible heat capacity or optical thermal emissivity on solid Ice vs liquid Water)\n"
             );
             return false;
+        }
+
+        // 6d. Issue #118 review P2 regression: Differentiated solid Granite crust over a Peridotite
+        //     thermodynamic parent must preserve Granite optical emissivity (0.92 vs Peridotite 0.94)
+        //     in both radiative ledger integration and instantaneous outgoing flux diagnostics across
+        //     production GPU radiative time jumps AND live 60 Hz steps.
+        {
+            const auto graniteProperties = simulation::material::getMaterialProperties(MaterialIdentifier::Granite);
+            const auto peridotiteProperties = simulation::material::getMaterialProperties(MaterialIdentifier::Peridotite);
+            const double expectedGraniteEmissivity = graniteProperties.thermalEmissivity;
+            const double expectedPeridotiteEmissivity = peridotiteProperties.thermalEmissivity;
+            constexpr double initialSilicateTemperatureKelvin = 800.0;
+            constexpr double testDurationSeconds = 1.0;
+
+            auto buildDifferentiatedRockWorld = [&](bool useDifferentiatedGranite) {
+                engine::world::SimulationWorldState rockWorld = engine::world::createInitialSimulationWorld(118ULL);
+                rockWorld.planetConfiguration.targetCellSpacingKilometers = 440.0;
+                rockWorld.planetConfiguration.lloydRelaxationIterations = 8U;
+                rockWorld.planetConfiguration.primaryFluidMaterial = MaterialIdentifier::Peridotite;
+                rockWorld.planetConfiguration.referenceFluidDepthMeters = 200.0;
+                rockWorld.planetConfiguration.initialMeanTemperatureKelvin = initialSilicateTemperatureKelvin;
+                rockWorld.planetConfiguration.initialTemperatureAnomalyKelvin = 0.0;
+                rockWorld.planetConfiguration.initialWaveAmplitudeMeters = 0.0;
+                rockWorld.planetConfiguration.minimumTemperatureKelvin = 200.0;
+                rockWorld.planetConfiguration.maximumTemperatureKelvin = 3000.0;
+                rockWorld.planetConfiguration.enableRadiativeCoolingToSpace = true;
+                rockWorld.planetConfiguration.astronomyConfiguration.enableSolarInsolation = false;
+                rockWorld.planetConfiguration.interiorConfiguration.enableInteriorGeothermalHeat = true;
+                rockWorld.planetConfiguration.interiorConfiguration.enableDifferentiationAndIsostasy = true;
+                rockWorld.planetConfiguration.interiorConfiguration.enableMantleConvectionAndPlumes = false;
+                rockWorld.planetConfiguration.interiorConfiguration.enableRadiogenicDecay = false;
+                rockWorld.planetConfiguration.interiorConfiguration.enableCrustalGrowth = false;
+                rockWorld.planetConfiguration.interiorConfiguration.initialMantlePotentialTemperatureKelvin =
+                    initialSilicateTemperatureKelvin;
+                rockWorld.planetConfiguration.interiorConfiguration.upperMantleInitialTemperatureOffsetKelvin = 0.0;
+                rockWorld.planetConfiguration.interiorConfiguration.initialMantlePerturbationRmsKelvin = 0.0;
+                rockWorld.planetConfiguration.interiorConfiguration.initialCrustThicknessMeters = 3000.0;
+                rockWorld.planetGrid = waterWorld.planetGrid;
+                rockWorld.initialPlanetState =
+                    simulation::planet::initializePlanetState(rockWorld.planetGrid, rockWorld.planetConfiguration);
+                if (useDifferentiatedGranite) {
+                    const std::size_t cellCount = rockWorld.initialPlanetState.cellMaterialIdentifiers.size();
+                    for (std::size_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+                        rockWorld.initialPlanetState.cellMaterialIdentifiers[cellIndex] = MaterialIdentifier::Granite;
+                        rockWorld.initialPlanetState.chemicalCrustThicknessMeters[cellIndex] = 3000.0;
+                        rockWorld.initialPlanetState.crustFelsicFraction[cellIndex] = 0.80;
+                        rockWorld.initialPlanetState.chemicalCrustMassKilogramsPerSquareMeter[cellIndex] =
+                            3000.0 * graniteProperties.referenceDensityKilogramsPerCubicMeter;
+                    }
+                }
+                rockWorld.currentPlanetState = rockWorld.initialPlanetState;
+                engine::world::switchActiveViewMode(rockWorld, engine::camera::ViewMode::SurfaceVoxels);
+                return rockWorld;
+            };
+
+            struct DifferentiatedOpticalMeasurement {
+                MaterialIdentifier finalMaterialIdentifier = MaterialIdentifier::Air;
+                double ledgerEmissivity = 0.0;
+                double instantaneousEmissivity = 0.0;
+                double surfaceInstantaneousEmissivity = 0.0;
+                double energyBudgetDrift = 0.0;
+            };
+            auto runDifferentiatedJump = [&](bool useDifferentiatedGranite,
+                                             DifferentiatedOpticalMeasurement& measurementOut) -> bool {
+                engine::world::SimulationWorldState rockWorld = buildDifferentiatedRockWorld(useDifferentiatedGranite);
+                render::simulation::GpuSimulationEngine rockEngine;
+                if (!rockEngine.initialize(graphicsDevice, rockWorld)) {
+                    return false;
+                }
+                const bool synced = dispatchJumpAndSync(rockEngine, rockWorld, testDurationSeconds);
+                std::vector<engine::gpu::GpuSurfaceCellState> surfaceStates;
+                const bool downloadedSurface = synced && rockEngine.downloadActiveSurfaceStates(surfaceStates);
+                rockEngine.shutdown();
+                if (!downloadedSurface) {
+                    return false;
+                }
+                const double finalTemperatureKelvin = rockWorld.latestPlanetDiagnostics.meanTemperatureKelvin;
+                const double meanTemperatureKelvin = 0.5 * (initialSilicateTemperatureKelvin + finalTemperatureKelvin);
+                const double ledgerMeanFlux =
+                    rockWorld.latestPlanetDiagnostics.totalRadiatedEnergyJoules /
+                    (rockWorld.planetGrid.totalSurfaceAreaSquareMeters * testDurationSeconds);
+                measurementOut.finalMaterialIdentifier = rockWorld.currentPlanetState.cellMaterialIdentifiers[0U];
+                measurementOut.ledgerEmissivity =
+                    ledgerMeanFlux / computeBlackbodyFluxDifferenceWattsPerSquareMeter(meanTemperatureKelvin);
+                measurementOut.instantaneousEmissivity =
+                    rockWorld.currentPlanetState.outgoingLongwaveFluxWattsPerSquareMeter[0U] /
+                    computeBlackbodyFluxDifferenceWattsPerSquareMeter(finalTemperatureKelvin);
+                const auto& domainZeroCenter = surfaceStates[flatSurfaceIndex(0U, 256U, 256U)];
+                const double domainZeroDepth = std::max(static_cast<double>(domainZeroCenter.fluidDepthMeters), 1.0e-3);
+                const double surfaceRadiatedEnthalpy =
+                    (static_cast<double>(domainZeroCenter.cumulativeRadiatedDepthTemperature) +
+                     static_cast<double>(domainZeroCenter.cumulativeRadiatedDepthTemperatureLow)) /
+                    domainZeroDepth;
+                const auto thermodynamicPeridotiteProperties = simulation::material::getMaterialProperties(
+                    simulation::material::resolveThermodynamicMaterialIdentifier(MaterialIdentifier::Peridotite)
+                );
+                const double peridotiteVolumetricHeatCapacity =
+                    thermodynamicPeridotiteProperties.referenceDensityKilogramsPerCubicMeter *
+                    thermodynamicPeridotiteProperties.specificHeatCapacityJoulesPerKilogramKelvin;
+                const double surfaceMeanFlux =
+                    (surfaceRadiatedEnthalpy * peridotiteVolumetricHeatCapacity * 200.0) / testDurationSeconds;
+                measurementOut.surfaceInstantaneousEmissivity =
+                    surfaceMeanFlux / computeBlackbodyFluxDifferenceWattsPerSquareMeter(meanTemperatureKelvin);
+                measurementOut.energyBudgetDrift = rockWorld.latestPlanetDiagnostics.relativeEnergyBudgetDrift;
+                return true;
+            };
+
+            DifferentiatedOpticalMeasurement graniteJump{};
+            DifferentiatedOpticalMeasurement peridotiteJump{};
+            if (!runDifferentiatedJump(true, graniteJump) || !runDifferentiatedJump(false, peridotiteJump)) {
+                return false;
+            }
+
+            DifferentiatedOpticalMeasurement graniteLive{};
+            {
+                engine::world::SimulationWorldState liveRockWorld = buildDifferentiatedRockWorld(true);
+                render::simulation::GpuSimulationEngine liveRockEngine;
+                if (!liveRockEngine.initialize(graphicsDevice, liveRockWorld)) {
+                    return false;
+                }
+                constexpr int liveStepCount = 60;
+                constexpr double liveStepDeltaSeconds = 1.0 / 60.0;
+                SDL_GPUCommandBuffer* commandBuffer = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
+                if (commandBuffer == nullptr) {
+                    liveRockEngine.shutdown();
+                    return false;
+                }
+                for (int stepIndex = 0; stepIndex < liveStepCount; ++stepIndex) {
+                    liveRockWorld.elapsedSimulationSeconds += liveStepDeltaSeconds;
+                    liveRockEngine.dispatchFrameSimulation(
+                        commandBuffer,
+                        liveRockWorld,
+                        liveStepDeltaSeconds,
+                        glm::vec3{0.0f, 2.0f, 0.0f},
+                        glm::vec3{0.0f, -1.0f, 0.0f},
+                        false
+                    );
+                }
+                SDL_SubmitGPUCommandBuffer(commandBuffer);
+                SDL_WaitForGPUIdle(graphicsDevice.deviceHandle());
+                const bool syncedLive = liveRockEngine.syncCurrentPlanetStateBlocking(liveRockWorld);
+                liveRockEngine.shutdown();
+                if (!syncedLive) {
+                    return false;
+                }
+                const double finalTemperatureKelvin = liveRockWorld.latestPlanetDiagnostics.meanTemperatureKelvin;
+                const double meanTemperatureKelvin = 0.5 * (initialSilicateTemperatureKelvin + finalTemperatureKelvin);
+                const double ledgerMeanFlux =
+                    liveRockWorld.latestPlanetDiagnostics.totalRadiatedEnergyJoules /
+                    (liveRockWorld.planetGrid.totalSurfaceAreaSquareMeters *
+                     std::max(liveRockWorld.elapsedSimulationSeconds, 1.0e-9));
+                graniteLive.finalMaterialIdentifier = liveRockWorld.currentPlanetState.cellMaterialIdentifiers[0U];
+                graniteLive.ledgerEmissivity =
+                    ledgerMeanFlux / computeBlackbodyFluxDifferenceWattsPerSquareMeter(meanTemperatureKelvin);
+                graniteLive.instantaneousEmissivity =
+                    liveRockWorld.currentPlanetState.outgoingLongwaveFluxWattsPerSquareMeter[0U] /
+                    computeBlackbodyFluxDifferenceWattsPerSquareMeter(finalTemperatureKelvin);
+                graniteLive.energyBudgetDrift = liveRockWorld.latestPlanetDiagnostics.relativeEnergyBudgetDrift;
+            }
+
+            std::printf(
+                "[test-gpu] #118 differentiated Granite over Peridotite (800 K, 1s): "
+                "jumpGranite(mat=%u epsLedger=%.6f epsInst=%.6f surfEps=%.6f drift=%+.2e) | "
+                "liveGranite(mat=%u epsLedger=%.6f epsInst=%.6f drift=%+.2e) | "
+                "jumpPeridotite(mat=%u epsLedger=%.6f epsInst=%.6f)\n",
+                static_cast<unsigned>(graniteJump.finalMaterialIdentifier),
+                graniteJump.ledgerEmissivity,
+                graniteJump.instantaneousEmissivity,
+                graniteJump.surfaceInstantaneousEmissivity,
+                graniteJump.energyBudgetDrift,
+                static_cast<unsigned>(graniteLive.finalMaterialIdentifier),
+                graniteLive.ledgerEmissivity,
+                graniteLive.instantaneousEmissivity,
+                graniteLive.energyBudgetDrift,
+                static_cast<unsigned>(peridotiteJump.finalMaterialIdentifier),
+                peridotiteJump.ledgerEmissivity,
+                peridotiteJump.instantaneousEmissivity
+            );
+            if (graniteJump.finalMaterialIdentifier != MaterialIdentifier::Granite ||
+                graniteLive.finalMaterialIdentifier != MaterialIdentifier::Granite ||
+                peridotiteJump.finalMaterialIdentifier != MaterialIdentifier::Peridotite ||
+                std::abs(graniteJump.ledgerEmissivity - expectedGraniteEmissivity) > 1.0e-4 ||
+                std::abs(graniteJump.instantaneousEmissivity - expectedGraniteEmissivity) > 1.0e-4 ||
+                std::abs(graniteJump.surfaceInstantaneousEmissivity - expectedGraniteEmissivity) > 2.0e-4 ||
+                std::abs(graniteLive.ledgerEmissivity - expectedGraniteEmissivity) > 1.0e-4 ||
+                std::abs(graniteLive.instantaneousEmissivity - expectedGraniteEmissivity) > 1.0e-4 ||
+                std::abs(peridotiteJump.ledgerEmissivity - expectedPeridotiteEmissivity) > 1.0e-4 ||
+                std::abs(peridotiteJump.instantaneousEmissivity - expectedPeridotiteEmissivity) > 1.0e-4 ||
+                std::abs(graniteJump.energyBudgetDrift) > 1.0e-6 ||
+                std::abs(graniteLive.energyBudgetDrift) > 1.0e-6) {
+                std::fprintf(
+                    stderr,
+                    "[test-gpu] FAILED (#118 differentiated Granite optical emissivity mismatch)\n"
+                );
+                return false;
+            }
         }
     }
 

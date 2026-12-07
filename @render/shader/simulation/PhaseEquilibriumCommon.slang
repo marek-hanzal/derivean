@@ -1,5 +1,5 @@
 #pragma once
-// Cohesive GPU total-enthalpy phase equilibrium, Roscoe viscosity, optical phase slots, and 3-regime cooling helpers (470 lines).
+// Cohesive GPU total-enthalpy phase equilibrium, Roscoe viscosity, optical phase slots, and 3-regime cooling helpers (481 lines).
 #include "simulation/RadiativeTransferCommon.slang"
 
 struct GpuMaterialParameters {
@@ -55,8 +55,11 @@ uint resolveStoredThermodynamicMaterialIndex(
 }
 
 // Resolves the liquid (unlocked) and solid (locked) optical material slots for phase-coupled albedo and emissivity (#83, #118).
+// Preserves a valid differentiated solid rock slot (e.g. Granite or Basalt over a Peridotite thermodynamic parent) when active.
 void resolvePhaseOpticalMaterialIndices(
     uint thermoMaterialIndex,
+    uint currentMaterialIndex,
+    StructuredBuffer<GpuMaterialParameters> materialTable,
     out uint liquidSlotOut,
     out uint solidSlotOut
 ) {
@@ -64,12 +67,20 @@ void resolvePhaseOpticalMaterialIndices(
     if (baseIndex == kWaterMaterialIndex || baseIndex == kIceMaterialIndex) {
         liquidSlotOut = kWaterMaterialIndex;
         solidSlotOut = kIceMaterialIndex;
-    } else if (baseIndex == kSilicateMagmaMaterialIndex) {
-        liquidSlotOut = kSilicateMagmaMaterialIndex | 64u;
-        solidSlotOut = kBasaltMaterialIndex;
     } else {
-        liquidSlotOut = baseIndex | 64u;
-        solidSlotOut = baseIndex;
+        const bool currentIsValidSolid =
+            (currentMaterialIndex < 64u) &&
+            (currentMaterialIndex != kSilicateMagmaMaterialIndex) &&
+            (currentMaterialIndex != kWaterMaterialIndex) &&
+            (currentMaterialIndex != kIceMaterialIndex) &&
+            (uint(materialTable[currentMaterialIndex].rheologyParameters.x + 0.5) == 3u);
+        if (baseIndex == kSilicateMagmaMaterialIndex) {
+            liquidSlotOut = kSilicateMagmaMaterialIndex | 64u;
+            solidSlotOut = currentIsValidSolid ? currentMaterialIndex : kBasaltMaterialIndex;
+        } else {
+            liquidSlotOut = baseIndex | 64u;
+            solidSlotOut = currentIsValidSolid ? currentMaterialIndex : baseIndex;
+        }
     }
 }
 
