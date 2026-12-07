@@ -173,15 +173,19 @@ bool runSingleGeologicalExperimentArm(
                 gpuSimulationEngine.shutdown();
                 return false;
             }
-            executedMacroSteps += gpuSimulationEngine.dispatchOrbitalTimeWarpBudget(
+            const std::uint32_t executedInBatch = gpuSimulationEngine.dispatchOrbitalTimeWarpBudget(
                 commandBuffer,
                 worldState,
                 0.0,
                 kHeadlessWarpBatchSteps
             );
+            executedMacroSteps += executedInBatch;
             if (!SDL_SubmitGPUCommandBuffer(commandBuffer)) {
                 gpuSimulationEngine.shutdown();
                 return false;
+            }
+            if (executedInBatch == 0U) {
+                break;
             }
         }
         SDL_WaitForGPUIdle(graphicsDevice.deviceHandle());

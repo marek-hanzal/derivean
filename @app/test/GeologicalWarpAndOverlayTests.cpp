@@ -1,6 +1,6 @@
 // Cohesive Metal GPU contract suite for Slice 4.4 (#97): rate-independent bit-identical geological time-warp across warp speeds and
 // frame budgets, authoritative GPU diagnostic map overlays (3D globe & 2:1 flat map), area-weighted elevation histogram
-// invariants, same-seed GPU A/B ablation comparison, orbital warp rollback (#107), and Pass 2 macOS arm64 / Metal performance profiling (1375 lines).
+// invariants, same-seed GPU A/B ablation comparison, orbital warp rollback (#107), and Pass 2 macOS arm64 / Metal performance profiling (1765 lines).
 #include "GpuContractTests.hpp"
 
 #include "camera/fn/CameraOperations.hpp"
@@ -77,6 +77,7 @@ bool advanceDiscreteGeologicalDuration(
     worldState.orbitalWarpRateSecondsPerRealSecond = 0.0;
     engine::world::queueOrbitalTimeWarpDuration(worldState, durationYears * kSecondsPerJulianYear);
     while (worldState.pendingOrbitalWarpSeconds > 1.0e-6) {
+        const double remainingBeforeDispatch = worldState.pendingOrbitalWarpSeconds;
         SDL_GPUCommandBuffer* commandBuffer = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
         if (commandBuffer == nullptr) {
             return false;
@@ -87,8 +88,10 @@ bool advanceDiscreteGeologicalDuration(
         if (!SDL_SubmitGPUCommandBuffer(commandBuffer)) {
             return false;
         }
-        if (dispatchedSteps == 0U) {
-            return false;
+        if (dispatchedSteps == 0U || worldState.pendingOrbitalWarpSeconds >= remainingBeforeDispatch) {
+            // Sub-quantum geological credit is intentionally held in pendingOrbitalWarpSeconds until
+            // a full canonical epoch quantum accumulates (e.g. +100y beyond 10 ky).
+            break;
         }
     }
     SDL_WaitForGPUIdle(graphicsDevice.deviceHandle());
@@ -955,6 +958,262 @@ bool verifyGeologicalWarpOverlaysAndAblation97(
             resultRate1Kiloyear.wallClockMilliseconds,
             resultRate100Kiloyears.wallClockMilliseconds,
             resultRate1Megayear.wallClockMilliseconds
+        );
+    }
+
+    // 1a-deep. Post-10,000y deep-epoch boundary regression (#97 P2 review):
+    //          Advance identical seed-42 planet instances to exact +10,000.000000000 y (1,299 steps),
+    //          then advance +1,000.0 y with budget=32 via:
+    //            - 1 x (+1,000 y) discrete
+    //            - 10 x (+100 y) discrete (verifying sub-quantum credit holding on requests 1..9 and single 1 ky step on request 10)
+    //            - continuous 100y/s, 1ky/s, 100ky/s, 1My/s
+    //            - paused continuous 100y/s mid-quantum (3 s = 300 y held while paused) + 7 x (+100 y)
+    //          All must finish at exact +11,000.000000000 y with 1,300 steps (+1 step), 0/40,962 diffs, and 0.000 K max dT.
+    {
+        struct DeepBoundaryRunResult {
+            std::vector<engine::gpu::GpuPlanetCellState> planetStates;
+            std::vector<engine::gpu::GpuPlanetMantleLayerState> mantleStates;
+            double elapsedYears = 0.0;
+            double pendingYears = 0.0;
+            std::uint64_t completedSteps = 0ULL;
+        };
+
+        auto initializeAtTenKiloyears = [&](
+            engine::world::SimulationWorldState& worldState,
+            render::simulation::GpuSimulationEngine& simulationEngine
+        ) -> bool {
+            worldState = createOrbitalWorldWithSeed(42ULL);
+            if (!simulationEngine.initialize(graphicsDevice, worldState)) {
+                return false;
+            }
+            if (!advanceDiscreteGeologicalDuration(graphicsDevice, simulationEngine, worldState, 10000.0, 256U)) {
+                return false;
+            }
+            return worldState.completedSimulationSteps == 1299ULL &&
+                   std::abs(worldState.elapsedSimulationSeconds / kSecondsPerJulianYear - 10000.0) < 1.0e-9 &&
+                   worldState.pendingOrbitalWarpSeconds == 0.0;
+        };
+
+        auto captureDeepBoundaryResult = [&](
+            render::simulation::GpuSimulationEngine& simulationEngine,
+            const engine::world::SimulationWorldState& worldState,
+            DeepBoundaryRunResult& outputResult
+        ) -> bool {
+            outputResult.elapsedYears = worldState.elapsedSimulationSeconds / kSecondsPerJulianYear;
+            outputResult.pendingYears = worldState.pendingOrbitalWarpSeconds / kSecondsPerJulianYear;
+            outputResult.completedSteps = worldState.completedSimulationSteps;
+            return simulationEngine.downloadActivePlanetAndMantleStates(
+                outputResult.planetStates, outputResult.mantleStates
+            );
+        };
+
+        DeepBoundaryRunResult resultSingleKiloyear{};
+        DeepBoundaryRunResult resultTenCenturies{};
+        DeepBoundaryRunResult resultContinuous100Years{};
+        DeepBoundaryRunResult resultContinuous1Kiloyear{};
+        DeepBoundaryRunResult resultContinuous100Kiloyears{};
+        DeepBoundaryRunResult resultContinuous1Megayear{};
+        DeepBoundaryRunResult resultPausedMidQuantumResumed{};
+        bool deepRunsSucceeded = true;
+
+        // 1) 1 x (+1,000 y) from +10,000 y
+        {
+            engine::world::SimulationWorldState worldState{};
+            render::simulation::GpuSimulationEngine simulationEngine;
+            deepRunsSucceeded =
+                initializeAtTenKiloyears(worldState, simulationEngine) &&
+                advanceDiscreteGeologicalDuration(graphicsDevice, simulationEngine, worldState, 1000.0, 32U) &&
+                captureDeepBoundaryResult(simulationEngine, worldState, resultSingleKiloyear);
+            simulationEngine.shutdown();
+        }
+
+        // 2) 10 x (+100 y) from +10,000 y (verify sub-quantum holding on calls 1..9 and single 1 ky commit on call 10)
+        bool subQuantumHoldVerified = true;
+        if (deepRunsSucceeded) {
+            engine::world::SimulationWorldState worldState{};
+            render::simulation::GpuSimulationEngine simulationEngine;
+            deepRunsSucceeded = initializeAtTenKiloyears(worldState, simulationEngine);
+            for (int centuryIndex = 0; centuryIndex < 10 && deepRunsSucceeded; ++centuryIndex) {
+                deepRunsSucceeded = advanceDiscreteGeologicalDuration(
+                    graphicsDevice, simulationEngine, worldState, 100.0, 32U
+                );
+                if (centuryIndex < 9) {
+                    const double expectedPendingYears = static_cast<double>(centuryIndex + 1) * 100.0;
+                    const bool heldCleanly =
+                        worldState.completedSimulationSteps == 1299ULL &&
+                        std::abs(worldState.elapsedSimulationSeconds / kSecondsPerJulianYear - 10000.0) < 1.0e-9 &&
+                        std::abs(worldState.pendingOrbitalWarpSeconds / kSecondsPerJulianYear - expectedPendingYears) < 1.0e-9;
+                    if (!heldCleanly) {
+                        std::fprintf(
+                            stderr,
+                            "[test-gpu] FAILED (#97 1a-deep hold step %d/9): steps=%llu elapsed=%.6fy pending=%.6fy (expected %.1fy)\n",
+                            centuryIndex + 1,
+                            static_cast<unsigned long long>(worldState.completedSimulationSteps),
+                            worldState.elapsedSimulationSeconds / kSecondsPerJulianYear,
+                            worldState.pendingOrbitalWarpSeconds / kSecondsPerJulianYear,
+                            expectedPendingYears
+                        );
+                        subQuantumHoldVerified = false;
+                    }
+                }
+            }
+            if (deepRunsSucceeded) {
+                deepRunsSucceeded = captureDeepBoundaryResult(simulationEngine, worldState, resultTenCenturies);
+            }
+            simulationEngine.shutdown();
+        }
+
+        // 3) Continuous 100y/s, 1ky/s, 100ky/s, 1My/s from +10,000 y
+        auto runDeepContinuous = [&](
+            double warpRateYearsPerSecond,
+            double frameDeltaSeconds,
+            std::uint32_t frameCount,
+            DeepBoundaryRunResult& outputResult
+        ) -> bool {
+            engine::world::SimulationWorldState worldState{};
+            render::simulation::GpuSimulationEngine simulationEngine;
+            const bool succeeded =
+                initializeAtTenKiloyears(worldState, simulationEngine) &&
+                advanceContinuousOrbitalWarp(
+                    graphicsDevice, simulationEngine, worldState, warpRateYearsPerSecond, frameDeltaSeconds, frameCount, 32U
+                ) &&
+                captureDeepBoundaryResult(simulationEngine, worldState, outputResult);
+            simulationEngine.shutdown();
+            return succeeded;
+        };
+
+        if (deepRunsSucceeded) {
+            deepRunsSucceeded =
+                runDeepContinuous(100.0, 1.0 / 60.0, 600U, resultContinuous100Years) &&
+                runDeepContinuous(1000.0, 1.0 / 60.0, 60U, resultContinuous1Kiloyear) &&
+                runDeepContinuous(100000.0, 0.01, 1U, resultContinuous100Kiloyears) &&
+                runDeepContinuous(1000000.0, 0.001, 1U, resultContinuous1Megayear);
+        }
+
+        // 4) Paused continuous 100y/s mid-quantum (3 s = 300 y) + verify pause holds cleanly + 7 x (+100 y)
+        //    plus verify returning to live 1x clears held sub-quantum credit cleanly.
+        bool pauseAndLiveResetVerified = true;
+        if (deepRunsSucceeded) {
+            engine::world::SimulationWorldState worldState{};
+            render::simulation::GpuSimulationEngine simulationEngine;
+            deepRunsSucceeded = initializeAtTenKiloyears(worldState, simulationEngine);
+            if (deepRunsSucceeded) {
+                worldState.isSimulationPaused = false;
+                engine::world::setOrbitalWarpRate(worldState, 100.0 * kSecondsPerJulianYear);
+                for (int frameIndex = 0; frameIndex < 180; ++frameIndex) {
+                    SDL_GPUCommandBuffer* commandBuffer = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
+                    if (commandBuffer == nullptr) {
+                        deepRunsSucceeded = false;
+                        break;
+                    }
+                    const std::uint32_t executedSteps =
+                        simulationEngine.dispatchOrbitalTimeWarpBudget(commandBuffer, worldState, 1.0 / 60.0, 32U);
+                    if (!SDL_SubmitGPUCommandBuffer(commandBuffer) || executedSteps != 0U) {
+                        deepRunsSucceeded = false;
+                        break;
+                    }
+                }
+                // Pause mid-quantum (300 y accumulated): dispatching while paused must execute 0 steps and retain 300 y.
+                worldState.isSimulationPaused = true;
+                if (deepRunsSucceeded) {
+                    SDL_GPUCommandBuffer* pausedCommandBuffer = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
+                    const std::uint32_t pausedSteps =
+                        simulationEngine.dispatchOrbitalTimeWarpBudget(pausedCommandBuffer, worldState, 1.0 / 60.0, 32U);
+                    deepRunsSucceeded = SDL_SubmitGPUCommandBuffer(pausedCommandBuffer);
+                    pauseAndLiveResetVerified =
+                        pausedSteps == 0U &&
+                        worldState.completedSimulationSteps == 1299ULL &&
+                        std::abs(worldState.elapsedSimulationSeconds / kSecondsPerJulianYear - 10000.0) < 1.0e-9 &&
+                        std::abs(worldState.pendingOrbitalWarpSeconds / kSecondsPerJulianYear - 300.0) < 1.0e-6;
+                }
+                for (int centuryIndex = 0; centuryIndex < 7 && deepRunsSucceeded; ++centuryIndex) {
+                    deepRunsSucceeded = advanceDiscreteGeologicalDuration(
+                        graphicsDevice, simulationEngine, worldState, 100.0, 32U
+                    );
+                }
+                if (deepRunsSucceeded) {
+                    deepRunsSucceeded = captureDeepBoundaryResult(
+                        simulationEngine, worldState, resultPausedMidQuantumResumed
+                    );
+                }
+                // Verify queuing +100y at 11,000y holds credit and setOrbitalWarpRate(0.0) clears it cleanly.
+                if (deepRunsSucceeded) {
+                    deepRunsSucceeded = advanceDiscreteGeologicalDuration(
+                        graphicsDevice, simulationEngine, worldState, 100.0, 32U
+                    );
+                    const bool heldAfterElevenKiloyears =
+                        std::abs(worldState.pendingOrbitalWarpSeconds / kSecondsPerJulianYear - 100.0) < 1.0e-9 &&
+                        worldState.completedSimulationSteps == 1300ULL;
+                    engine::world::setOrbitalWarpRate(worldState, 0.0);
+                    pauseAndLiveResetVerified =
+                        pauseAndLiveResetVerified &&
+                        heldAfterElevenKiloyears &&
+                        worldState.pendingOrbitalWarpSeconds == 0.0 &&
+                        worldState.orbitalWarpRateSecondsPerRealSecond == 0.0;
+                }
+            }
+            simulationEngine.shutdown();
+        }
+
+        const std::array<std::pair<const char*, const DeepBoundaryRunResult*>, 6> deepCandidateRuns = {{
+            {"10x+100y", &resultTenCenturies},
+            {"100y/s", &resultContinuous100Years},
+            {"1ky/s", &resultContinuous1Kiloyear},
+            {"100ky/s", &resultContinuous100Kiloyears},
+            {"1My/s", &resultContinuous1Megayear},
+            {"pause100y/s+7x+100y", &resultPausedMidQuantumResumed},
+        }};
+
+        bool allDeepBoundaryMatchesExact =
+            deepRunsSucceeded &&
+            subQuantumHoldVerified &&
+            pauseAndLiveResetVerified &&
+            resultSingleKiloyear.completedSteps == 1300ULL &&
+            std::abs(resultSingleKiloyear.elapsedYears - 11000.0) < 1.0e-9 &&
+            resultSingleKiloyear.pendingYears == 0.0;
+
+        for (const auto& [label, candidate] : deepCandidateRuns) {
+            const PlanetBufferComparisonMetrics comparison = comparePlanetAndMantleBuffersDetailed(
+                resultSingleKiloyear.planetStates,
+                resultSingleKiloyear.mantleStates,
+                candidate->planetStates,
+                candidate->mantleStates
+            );
+            const bool candidateMatches =
+                candidate->completedSteps == 1300ULL &&
+                std::abs(candidate->elapsedYears - 11000.0) < 1.0e-9 &&
+                candidate->pendingYears == 0.0 &&
+                comparison.isBitIdentical &&
+                comparison.differingPlanetCellCount == 0U &&
+                comparison.differingMantleColumnCount == 0U &&
+                comparison.maximumSurfaceTemperatureDifferenceKelvin == 0.0;
+            if (!candidateMatches) {
+                std::fprintf(
+                    stderr,
+                    "[test-gpu] FAILED (#97 1a-deep +10ky->+11ky 1x+1ky vs %s): steps=(%llu vs %llu) "
+                    "elapsed=(%.9f vs %.9f y) pending=(%.6f vs %.6f y) diffCells=%u diffMantle=%u maxDeltaT=%.6f K\n",
+                    label,
+                    static_cast<unsigned long long>(resultSingleKiloyear.completedSteps),
+                    static_cast<unsigned long long>(candidate->completedSteps),
+                    resultSingleKiloyear.elapsedYears,
+                    candidate->elapsedYears,
+                    resultSingleKiloyear.pendingYears,
+                    candidate->pendingYears,
+                    comparison.differingPlanetCellCount,
+                    comparison.differingMantleColumnCount,
+                    comparison.maximumSurfaceTemperatureDifferenceKelvin
+                );
+                allDeepBoundaryMatchesExact = false;
+            }
+        }
+        if (!allDeepBoundaryMatchesExact) {
+            return false;
+        }
+        std::printf(
+            "[test-gpu] #97 P2 Post-10ky Boundary (+10,000y -> +11,000y: 1x+1ky vs 10x+100y vs 100y/s..1My/s vs pausedMidQuantum): "
+            "PASS | steps=1300 (+1) diffCells=0/%zu diffMantle=0/%zu maxDeltaT=0.000 K\n",
+            resultSingleKiloyear.planetStates.size(),
+            resultSingleKiloyear.mantleStates.size()
         );
     }
 

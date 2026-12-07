@@ -1,4 +1,4 @@
-// Cohesive RAII facade coordinating GPU planet/surface steps, canonical macro-step jumps, rate-independent orbital time-warp, 4-slot probe ring, and D3-gated epoch-synced readbacks (1001 lines).
+// Cohesive RAII facade coordinating GPU planet/surface steps, canonical macro-step jumps, rate-independent orbital time-warp, 4-slot probe ring, and D3-gated epoch-synced readbacks (987 lines).
 #include "simulation/service/GpuSimulationEngine.hpp"
 
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
@@ -499,25 +499,23 @@ std::uint32_t GpuSimulationEngine::dispatchOrbitalTimeWarpBudget(
         return 0U;
     }
 
-    // For continuous warp rates, hold sub-quantum fractional remainder in pendingOrbitalWarpSeconds so
-    // every executed step follows the rate-independent canonical schedule (100% FPS- and warp-speed-independent determinism).
-    const bool isContinuousWarp = (!worldState.isSimulationPaused && worldState.orbitalWarpRateSecondsPerRealSecond > 0.0);
-    if (isContinuousWarp) {
-        const double firstQuantumSeconds =
-            derivean::simulation::astronomy::computeCanonicalContinuousWarpQuantumSeconds(
-                orbitConfig,
-                worldState.elapsedSimulationSeconds,
-                worldState.orbitalWarpRateSecondsPerRealSecond
-            );
-        const double firstQuantumEpsilon = std::max(1.0e-6, firstQuantumSeconds * 1.0e-12);
-        if (firstQuantumSeconds <= 0.0 ||
-            candidatePendingOrbitalWarpSeconds < firstQuantumSeconds - firstQuantumEpsilon) {
-            if (addedContinuousWarpSeconds > 0.0) {
-                capturePendingFrameSubmissionSnapshot(commandBuffer, resources_, persistence_, worldState);
-                worldState.pendingOrbitalWarpSeconds = candidatePendingOrbitalWarpSeconds;
-            }
-            return 0U;
+    // Check whether at least one canonical step is ready before touching GPU resets or capturing a
+    // rollback snapshot. Both continuous warp rates and discrete geological jumps (>= 100 y) hold
+    // sub-quantum remainders in pendingOrbitalWarpSeconds so every executed step follows ONE
+    // strictly rate- and chunking-independent canonical epoch schedule (#97, #107).
+    const double firstStepSeconds =
+        derivean::simulation::astronomy::computeCanonicalOrbitalWarpStepQuantumSeconds(
+            orbitConfig,
+            worldState.elapsedSimulationSeconds,
+            candidatePendingOrbitalWarpSeconds,
+            worldState.orbitalWarpRateSecondsPerRealSecond
+        );
+    if (!std::isfinite(firstStepSeconds) || firstStepSeconds <= 0.0) {
+        if (addedContinuousWarpSeconds > 0.0) {
+            capturePendingFrameSubmissionSnapshot(commandBuffer, resources_, persistence_, worldState);
+            worldState.pendingOrbitalWarpSeconds = candidatePendingOrbitalWarpSeconds;
         }
+        return 0U;
     }
 
     // Commit any pending reset and capture pre-warp host clock/scheduler/epoch state before encoding
@@ -527,32 +525,10 @@ std::uint32_t GpuSimulationEngine::dispatchOrbitalTimeWarpBudget(
     worldState.pendingOrbitalWarpSeconds = candidatePendingOrbitalWarpSeconds;
 
     std::uint32_t executedSteps = 0U;
-    while (executedSteps < maxMacroStepsPerFrame && worldState.pendingOrbitalWarpSeconds > 1.0e-9) {
-        double stepSeconds = 0.0;
-        double remainderSnapEpsilon = 1.0e-9;
-        if (isContinuousWarp) {
-            const double continuousQuantumSeconds =
-                derivean::simulation::astronomy::computeCanonicalContinuousWarpQuantumSeconds(
-                    orbitConfig,
-                    worldState.elapsedSimulationSeconds,
-                    worldState.orbitalWarpRateSecondsPerRealSecond
-                );
-            remainderSnapEpsilon = std::max(1.0e-6, continuousQuantumSeconds * 1.0e-12);
-            if (continuousQuantumSeconds <= 0.0 ||
-                worldState.pendingOrbitalWarpSeconds < continuousQuantumSeconds - remainderSnapEpsilon) {
-                break;
-            }
-            stepSeconds = continuousQuantumSeconds;
-        } else {
-            stepSeconds = derivean::simulation::astronomy::computeCanonicalMacroStepQuantumSeconds(
-                orbitConfig,
-                worldState.elapsedSimulationSeconds,
-                worldState.pendingOrbitalWarpSeconds
-            );
-        }
-        if (stepSeconds <= 0.0) {
-            break;
-        }
+    double stepSeconds = firstStepSeconds;
+    while (executedSteps < maxMacroStepsPerFrame && std::isfinite(stepSeconds) && stepSeconds > 0.0) {
+        const double remainderSnapEpsilon =
+            (stepSeconds >= 1.0) ? std::max(1.0e-6, stepSeconds * 1.0e-12) : 1.0e-9;
         const double stepStartSeconds = worldState.elapsedSimulationSeconds;
         worldState.elapsedSimulationSeconds += stepSeconds;
         worldState.completedSimulationSteps += 1ULL;
@@ -562,6 +538,16 @@ std::uint32_t GpuSimulationEngine::dispatchOrbitalTimeWarpBudget(
 
         dispatchPlanetRadiativeCoolingPass(commandBuffer, resources_, worldState, stepStartSeconds, stepSeconds);
         ++executedSteps;
+
+        if (executedSteps >= maxMacroStepsPerFrame || worldState.pendingOrbitalWarpSeconds <= 1.0e-9) {
+            break;
+        }
+        stepSeconds = derivean::simulation::astronomy::computeCanonicalOrbitalWarpStepQuantumSeconds(
+            orbitConfig,
+            worldState.elapsedSimulationSeconds,
+            worldState.pendingOrbitalWarpSeconds,
+            worldState.orbitalWarpRateSecondsPerRealSecond
+        );
     }
 
     if (executedSteps > 0U) {

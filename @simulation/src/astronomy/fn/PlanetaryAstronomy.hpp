@@ -22,12 +22,20 @@ SolarIntervalArcParameters computeSolarIntervalArcParameters(
     double deltaSeconds
 ) noexcept;
 
-// Canonical rate-independent macro-step quantum for multi-scale deep-time evolution starting at
-// elapsedSimulationSeconds over remainingSeconds:
+// Canonical rate-independent geological epoch quantum at elapsedSimulationSeconds:
+// - [0, 100 y) epoch: exact 1/12 Julian year (~30.4375 d), clamped cleanly to the 100 y boundary
+// - [100 y, 10 ky) epoch: exact 100 Julian years, clamped cleanly to the 10 ky boundary
+// - [10 ky, +inf) epoch: exact 1,000 Julian years.
+double computeCanonicalGeologicalEpochQuantumSeconds(
+    double elapsedSimulationSeconds
+) noexcept;
+
+// Canonical exact-drain macro-step quantum for synchronous jumps (dispatchRadiativeTimeJump) starting
+// at elapsedSimulationSeconds over remainingSeconds:
 // - < 1/12 Julian year (1 month): exact 1 d (86,400 s) for > 1 d, 6 h (21,600 s) for > 6 h, else exact remainder
-// - [0, 100 y) epoch: exact 1/12 Julian year (~30.4375 d) seasonal & early-Hadean nucleation quantum (100y = 1,200)
-// - [100 y, 10 ky) epoch: exact 100-year geological quantum when >= 100 y remains (else 1-month seasonal quantum)
-// - [10 ky, +inf) epoch: exact 1,000-year deep-time quantum when >= 1 ky remains (else 100 y / 1 mo).
+// - >= geological epoch quantum: uses computeCanonicalGeologicalEpochQuantumSeconds(elapsedSimulationSeconds)
+// - sub-quantum synchronous spans (< epoch quantum): falls back to 100 y (if >= 100 y) or 1 mo so
+//   synchronous jumps always drain remainingSeconds to zero.
 double computeCanonicalMacroStepQuantumSeconds(
     const PlanetaryOrbitConfiguration& configuration,
     double elapsedSimulationSeconds,
@@ -43,6 +51,17 @@ double computeCanonicalMacroStepQuantumSeconds(
 double computeCanonicalContinuousWarpQuantumSeconds(
     const PlanetaryOrbitConfiguration& configuration,
     double elapsedSimulationSeconds,
+    double warpRateSecondsPerRealSecond
+) noexcept;
+
+// Unified Orbital Globe Time-Warp step selector for both continuous warp rates and discrete orbital jumps.
+// Returns 0.0 when an active continuous warp or a geological-tier discrete jump (>= 100 y) holds less than
+// one full canonical epoch quantum in pendingWarpSeconds so sub-quantum credits accumulate cleanly in
+// pendingOrbitalWarpSeconds (e.g. 10 x +100y beyond 10 ky executes the exact same single 1 ky step as 1 x +1ky).
+double computeCanonicalOrbitalWarpStepQuantumSeconds(
+    const PlanetaryOrbitConfiguration& configuration,
+    double elapsedSimulationSeconds,
+    double pendingWarpSeconds,
     double warpRateSecondsPerRealSecond
 ) noexcept;
 

@@ -227,6 +227,10 @@ void setOrbitalWarpRate(SimulationWorldState& worldState, double rateSecondsPerR
     if (clampedRate > 0.0) {
         worldState.activeViewMode = camera::ViewMode::OrbitalGlobe;
         worldState.isSimulationPaused = false;
+    } else {
+        // Returning explicitly to live 1x cancels any held sub-quantum orbital warp credit
+        // so it neither stalls live 1x stepping nor flushes off-schedule sub-quantum steps (#97).
+        worldState.pendingOrbitalWarpSeconds = 0.0;
     }
 }
 
