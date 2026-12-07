@@ -1,4 +1,4 @@
-// Cohesive CPU planetary astronomy kinematics, tidal spin-down, right-ascension, rate-independent geological macro-quantum, split simulation clock (#132), elevation histogram, and GPU arc-parameter contract tests (1751 lines).
+// Cohesive CPU planetary astronomy kinematics, tidal spin-down, right-ascension, rate-independent geological macro-quantum, split simulation clock (#132), elevation histogram, and GPU arc-parameter contract tests (1776 lines).
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
 #include "math/fn/Vector3DoubleOperations.hpp"
 #include "planet/fn/ComputeElevationHistogram.hpp"
@@ -1585,8 +1585,8 @@ int runPlanetaryAstronomyAndCoriolisTests() {
         );
     }
 
-    // 11. Issue #132 v2 Finding 2: Negative local offsets and negative TwoSum residuals at 9 My and 4.5 Gyr
-    //     preserve full tidal rotation (zero 65% loss) and seamless solar-arc continuity across localSeconds == 0.
+    // 11. Signed offsets and clock rollover preserve tidal rotation and solar arc continuity at 9 Myr, 1 Gyr,
+    //     and 4.5 Gyr. Only elapsed time before the simulation origin is clamped (#132, #186).
     {
         constexpr double kCanonicalMicroStepSeconds = 1.0 / 60.0;
         constexpr double kFullDaySeconds = 86400.0;
@@ -1604,16 +1604,21 @@ int runPlanetaryAstronomyAndCoriolisTests() {
         };
 
         bool negativeOffsetSymmetryValid = true;
-        const std::array<double, 2> negativeProbeEpochsSeconds = {
-            9.0e6 * kCanonicalJulianYearSeconds,
-            orbitConfiguration.tidalCalibrationHorizonSeconds,
+        struct SignedLocalOffsetScenario {
+            double epochSeconds;
+            double stepSeconds;
         };
-        for (double probeEpochSeconds : negativeProbeEpochsSeconds) {
+        const std::array<SignedLocalOffsetScenario, 3> signedLocalOffsetScenarios = {{
+            {9.0e6 * kCanonicalJulianYearSeconds, kCanonicalMicroStepSeconds},
+            {1.0e9 * kCanonicalJulianYearSeconds, 0.01}, // Original #186 reproduction.
+            {orbitConfiguration.tidalCalibrationHorizonSeconds, kCanonicalMicroStepSeconds},
+        }};
+        for (const SignedLocalOffsetScenario& scenario : signedLocalOffsetScenarios) {
             const time::SimulationClock minusTickClock =
-                time::makeSimulationClock(probeEpochSeconds, -kCanonicalMicroStepSeconds);
-            const time::SimulationClock zeroLocalClock = time::makeSimulationClock(probeEpochSeconds, 0.0);
+                time::makeSimulationClock(scenario.epochSeconds, -scenario.stepSeconds);
+            const time::SimulationClock zeroLocalClock = time::makeSimulationClock(scenario.epochSeconds, 0.0);
             const time::SimulationClock plusTickClock =
-                time::makeSimulationClock(probeEpochSeconds, kCanonicalMicroStepSeconds);
+                time::makeSimulationClock(scenario.epochSeconds, scenario.stepSeconds);
 
             const auto minusTickState = astronomy::evaluatePlanetaryAstronomy(orbitConfiguration, minusTickClock);
             const auto zeroLocalState = astronomy::evaluatePlanetaryAstronomy(orbitConfiguration, zeroLocalClock);
@@ -1626,7 +1631,7 @@ int runPlanetaryAstronomyAndCoriolisTests() {
                 plusTickState.wrappedIntegratedSpinAngleRadians - zeroLocalState.wrappedIntegratedSpinAngleRadians
             );
             const double expectedSpinStepRadians =
-                zeroLocalState.spinAngularVelocityRadiansPerSecond * kCanonicalMicroStepSeconds;
+                zeroLocalState.spinAngularVelocityRadiansPerSecond * scenario.stepSeconds;
 
             const double negativeToZeroSubsolarStepRadians = wrapSignedAngleRadians(
                 zeroLocalState.wrappedSubsolarWestAngleRadians - minusTickState.wrappedSubsolarWestAngleRadians
@@ -1635,10 +1640,10 @@ int runPlanetaryAstronomyAndCoriolisTests() {
                 plusTickState.wrappedSubsolarWestAngleRadians - zeroLocalState.wrappedSubsolarWestAngleRadians
             );
             const auto negativeToZeroArc = astronomy::computeSolarIntervalArcParameters(
-                orbitConfiguration, minusTickClock, kCanonicalMicroStepSeconds
+                orbitConfiguration, minusTickClock, scenario.stepSeconds
             );
             const auto zeroToPositiveArc = astronomy::computeSolarIntervalArcParameters(
-                orbitConfiguration, zeroLocalClock, kCanonicalMicroStepSeconds
+                orbitConfiguration, zeroLocalClock, scenario.stepSeconds
             );
             const double negativeArcEndSubsolarWestRadians = wrapSignedAngleRadians(
                 negativeToZeroArc.startSubsolarWestRadians + negativeToZeroArc.totalDeltaHourAngleRadians
@@ -1647,14 +1652,14 @@ int runPlanetaryAstronomyAndCoriolisTests() {
                 zeroToPositiveArc.startSubsolarWestRadians - negativeArcEndSubsolarWestRadians
             ));
 
-            if (std::abs(negativeToZeroSpinStepRadians - expectedSpinStepRadians) > 1.0e-11 ||
-                std::abs(zeroToPositiveSpinStepRadians - expectedSpinStepRadians) > 1.0e-11 ||
-                std::abs(negativeToZeroSpinStepRadians - zeroToPositiveSpinStepRadians) > 1.0e-11 ||
-                std::abs(negativeToZeroSubsolarStepRadians - zeroToPositiveSubsolarStepRadians) > 1.0e-11 ||
-                std::abs(negativeToZeroSubsolarStepRadians - negativeToZeroArc.totalDeltaHourAngleRadians) > 1.0e-11 ||
-                negativeArcContinuityErrorRadians > 1.0e-11) {
-                negativeOffsetSymmetryValid = false;
-            }
+            const bool offsetsPreservePhase =
+                std::abs(negativeToZeroSpinStepRadians - expectedSpinStepRadians) <= 1.0e-11 &&
+                std::abs(zeroToPositiveSpinStepRadians - expectedSpinStepRadians) <= 1.0e-11 &&
+                std::abs(negativeToZeroSpinStepRadians - zeroToPositiveSpinStepRadians) <= 1.0e-11 &&
+                std::abs(negativeToZeroSubsolarStepRadians - zeroToPositiveSubsolarStepRadians) <= 1.0e-11 &&
+                std::abs(negativeToZeroSubsolarStepRadians - negativeToZeroArc.totalDeltaHourAngleRadians) <= 1.0e-11 &&
+                negativeArcContinuityErrorRadians <= 1.0e-11;
+            negativeOffsetSymmetryValid = negativeOffsetSymmetryValid && offsetsPreservePhase;
         }
 
         // Actual negative TwoSum residuals produced by advanceSimulationClock at 9 My (ULP 0.0625 s)
@@ -1741,7 +1746,27 @@ int runPlanetaryAstronomyAndCoriolisTests() {
 
         failureCount += checkAstronomyCondition(
             negativeOffsetSymmetryValid && negativeTwoSumResidualValid,
-            "#132 v2: Negative localSeconds offsets and negative TwoSum residuals preserve 100% tidal rotation & arc continuity at 9 My and 4.5 Gyr"
+            "Signed local clock offsets preserve tidal rotation and solar arc continuity at 9 Myr, 1 Gyr and 4.5 Gyr"
+        );
+
+        constexpr double kOriginProbeSeconds = 0.01;
+        const auto originState = astronomy::evaluatePlanetaryAstronomy(orbitConfiguration, time::SimulationClock{});
+        const auto beforeOriginState = astronomy::evaluatePlanetaryAstronomy(
+            orbitConfiguration, time::makeSimulationClock(kOriginProbeSeconds, -2.0 * kOriginProbeSeconds)
+        );
+        const auto afterOriginState = astronomy::evaluatePlanetaryAstronomy(
+            orbitConfiguration, time::makeSimulationClock(2.0 * kOriginProbeSeconds, -kOriginProbeSeconds)
+        );
+        const double observedOriginSpinStepRadians =
+            afterOriginState.wrappedIntegratedSpinAngleRadians - originState.wrappedIntegratedSpinAngleRadians;
+        const double expectedOriginSpinStepRadians =
+            originState.spinAngularVelocityRadiansPerSecond * kOriginProbeSeconds;
+        failureCount += checkAstronomyCondition(
+            originState.geologicalAgeSeconds == 0.0 && beforeOriginState.geologicalAgeSeconds == 0.0 &&
+            beforeOriginState.wrappedIntegratedSpinAngleRadians == originState.wrappedIntegratedSpinAngleRadians &&
+            afterOriginState.geologicalAgeSeconds == kOriginProbeSeconds &&
+            std::abs(observedOriginSpinStepRadians - expectedOriginSpinStepRadians) < 1.0e-11,
+            "Tidal rotation clamps elapsed time before the simulation origin and integrates the first positive interval"
         );
     }
 
