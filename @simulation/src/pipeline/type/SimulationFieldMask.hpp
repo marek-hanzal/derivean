@@ -19,6 +19,7 @@ enum class SimulationFieldMask : std::uint32_t {
     SimulationClock         = 1U << 9U,
     MantleThermalReservoir  = 1U << 10U,
     CrustThickness          = 1U << 11U,
+    AnchorInteriorEnthalpy  = 1U << 12U,
 };
 
 constexpr SimulationFieldMask operator|(SimulationFieldMask left, SimulationFieldMask right) noexcept {

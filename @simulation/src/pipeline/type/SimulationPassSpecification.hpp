@@ -1,6 +1,7 @@
 #pragma once
 
 #include "pipeline/type/SimulationFieldMask.hpp"
+#include "pipeline/type/SimulationPassIdentifier.hpp"
 #include "pipeline/type/SimulationPassKind.hpp"
 
 #include <array>
@@ -17,6 +18,11 @@ struct SimulationPassSpecification {
     std::array<std::string_view, 4> afterPassIdentifiers{};
     SimulationFieldMask dirtiesEquilibrationFields = SimulationFieldMask::None;
     SimulationFieldMask clearsEquilibrationFields = SimulationFieldMask::None;
+    SimulationPassIdentifier passIdentifier = SimulationPassIdentifier::Custom;
+    // Non-zero identifies a fused GPU compute pass group; dirty equilibration fields may never
+    // cross out of a fused GPU execution group, and an equilibration pass inside a group whose
+    // non-equilibration passes are all disabled is skipped alongside its GPU kernel.
+    std::uint8_t fusedExecutionGroupIdentifier = 0U;
 };
 
 } // namespace derivean::simulation::pipeline

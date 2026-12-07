@@ -1,4 +1,4 @@
-// Cohesive RAII facade coordinating GPU planet/surface steps, atomic reset uploads and rollback, split-clock canonical macro-step jumps and frame-budgeted orbital time-warp, 4-slot probe ring, D3-gated epoch-synced readbacks, and completion-gated fence retirement (1720 lines).
+// Cohesive RAII facade coordinating GPU planet/surface steps, atomic reset uploads and rollback, split-clock canonical macro-step jumps and frame-budgeted orbital time-warp, 4-slot probe ring, D3-gated epoch-synced readbacks, and completion-gated fence retirement (1710 lines).
 #include "simulation/service/GpuSimulationEngine.hpp"
 
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
@@ -6,7 +6,7 @@
 #include "gpu/fn/BuildSurfaceCrustReliefParams.hpp"
 #include "material/fn/MaterialCatalog.hpp"
 #include "material/fn/PhaseEquilibrium.hpp"
-#include "pipeline/fn/CompileSimulationGraph.hpp"
+#include "pipeline/fn/CompileProductionSimulationPlan.hpp"
 #include "planet/fn/InspectPlanetState.hpp"
 #include "player/fn/StepPlayerLocomotion.hpp"
 #include "simulation/fn/CommittedSimulationEventLedger.hpp"
@@ -14,6 +14,7 @@
 #include "simulation/fn/GpuTransferOperations.hpp"
 #include "simulation/fn/PlanetComputeDispatch.hpp"
 #include "simulation/fn/PlanetMantleDiffusionDispatch.hpp"
+#include "simulation/fn/SimulationExecutionPlanDispatch.hpp"
 #include "simulation/fn/SurfaceComputeDispatch.hpp"
 #include "simulation/fn/SurfaceLocalModificationPersistence.hpp"
 #include "simulation/fn/SurfaceRadiativeCoolingDispatch.hpp"
@@ -960,11 +961,9 @@ bool GpuSimulationEngine::initialize(
     const device::GraphicsDevice& graphicsDevice,
     engine::world::SimulationWorldState& worldState
 ) {
-    // Validate canonical Pass DAG invariants (cycles + mandatory Equilibration) before creating GPU pipelines.
-    const auto planetGraph = derivean::simulation::pipeline::buildCanonicalPlanetStepGraph();
-    const auto jumpGraph = derivean::simulation::pipeline::buildCanonicalRadiativeJumpGraph();
-    const auto surfaceGraph = derivean::simulation::pipeline::buildCanonicalSurfaceStepGraph();
-    if (!planetGraph.isValid || !jumpGraph.isValid || !surfaceGraph.isValid) {
+    // Compile and validate the authoritative production Pass DAGs from the active PlanetConfiguration
+    // before creating GPU pipelines, and retain the compiled plan directly inside resources_ to drive dispatch (#136).
+    if (!synchronizeProductionSimulationPlan(resources_, worldState.planetConfiguration)) {
         return false;
     }
     if (!initializeGpuSimulationResources(graphicsDevice, worldState, resources_)) {
@@ -1437,17 +1436,7 @@ void dispatchFrameSimulation(
             stepDeltaSeconds
         );
         if (!persistence.replayState.isActive && !hasUninitializedSurfaceReset) {
-            dispatchSurfacePhysicsSubsteps(
-                commandBuffer,
-                resources,
-                worldState,
-                committedSurfaceAnchor,
-                committedStepEvent.startElapsedSeconds,
-                committedStepEvent.deltaSeconds
-            );
-            // Apply live surface radiative + interior geothermal exchange synchronously inside each step with 48-bit
-            // double-single precision (#84, #86, #93) — zero deferred 2-second batch shifting pre-jump heating.
-            dispatchSurfaceRadiativeCoolingPassWithClock(
+            dispatchSurfaceStep(
                 commandBuffer,
                 resources,
                 worldState,
@@ -1455,6 +1444,7 @@ void dispatchFrameSimulation(
                 committedStepEvent.startElapsedClock,
                 committedStepEvent.deltaSeconds
             );
+
         }
     }
 

@@ -1,4 +1,4 @@
-// Cohesive deterministic SCVT planet initializer: seeded waves, surface temperatures, emergent 2-layer post-Theia mantle fluctuations & CG Helmholtz equilibrium, initial crust & Slice 4.3 3-layer baseline (495 lines).
+// Cohesive deterministic SCVT planet initializer: seeded waves, surface temperatures, emergent 2-layer post-Theia mantle fluctuations & CG Helmholtz equilibrium, initial crust & Slice 4.3 3-layer baseline (493 lines).
 #include "planet/fn/InitializePlanetState.hpp"
 
 #include "interior/fn/InteriorProperties.hpp"
@@ -7,7 +7,7 @@
 #include "material/fn/PhaseEquilibrium.hpp"
 #include "math/fn/DeterministicHash.hpp"
 #include "math/fn/Vector3DoubleOperations.hpp"
-#include "pipeline/fn/CompileSimulationGraph.hpp"
+#include "pipeline/fn/CompileProductionSimulationPlan.hpp"
 
 #include <algorithm>
 #include <array>
@@ -187,12 +187,10 @@ PlanetState initializePlanetState(
     const sphere::VoronoiSphereGrid& grid,
     const PlanetConfiguration& configuration
 ) {
-    // Validate the canonical planet step and radiative-jump Pass DAG invariants on startup.
-    const auto planetStepGraph = pipeline::buildCanonicalPlanetStepGraph();
-    const auto radiativeJumpGraph = pipeline::buildCanonicalRadiativeJumpGraph();
-    assert(planetStepGraph.isValid && radiativeJumpGraph.isValid);
-    (void)planetStepGraph;
-    (void)radiativeJumpGraph;
+    // Validate the configured production Pass DAG invariants on startup.
+    const auto productionPlan = pipeline::compileProductionSimulationPlan(configuration);
+    assert(productionPlan.isValid);
+    (void)productionPlan;
 
     PlanetState state{};
     const std::uint32_t totalCellCount = grid.totalCellCount;

@@ -1,13 +1,15 @@
-// Cohesive GPU planet continuum step, continuous solar/interior/Slice 4.3 jump dispatch, and atomic split-clock async/blocking planet+mantle readback harvest & sync (908 lines).
+// Cohesive GPU planet continuum step, continuous solar/interior/Slice 4.3 jump dispatch, and atomic split-clock async/blocking planet+mantle readback harvest & sync (1106 lines).
 #include "simulation/fn/PlanetComputeDispatch.hpp"
 
 #include "gpu/fn/GpuCrustAgeEncoding.hpp"
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
 #include "interior/fn/InteriorProperties.hpp"
 #include "material/type/MaterialIdentifier.hpp"
+#include "pipeline/fn/CompileProductionSimulationPlan.hpp"
 #include "simulation/fn/ComputeGpuPlanetDiagnostics.hpp"
 #include "simulation/fn/GpuTransferOperations.hpp"
 #include "simulation/fn/PlanetMantleDiffusionDispatch.hpp"
+#include "simulation/fn/SimulationExecutionPlanDispatch.hpp"
 #include "simulation/type/PlanetCellUpdateUniforms.hpp"
 #include "simulation/type/PlanetEdgeFluxUniforms.hpp"
 #include "simulation/type/RadiativeJumpUniforms.hpp"
@@ -34,6 +36,7 @@ float truncateFloatMantissaTo12Bits(double value) noexcept {
 
 void packInteriorUniformVectors(
     const derivean::simulation::planet::PlanetConfiguration& planetConfiguration,
+    const derivean::simulation::pipeline::SimulationPlanToggleState& activeProcessToggles,
     double startElapsedSeconds,
     double deltaSeconds,
     glm::vec4& outReservoirParameters,
@@ -64,21 +67,21 @@ void packInteriorUniformVectors(
     );
     const double upperReferenceTempKelvin =
         derivean::simulation::interior::computeUpperMantleInitialReferenceTemperatureKelvin(interior);
-    const bool twoLayerActive =
-        derivean::simulation::interior::isTwoLayerMantleConvectionActive(interior);
+    const bool twoLayerActive = activeProcessToggles.enableTwoLayerMantleConvection;
     const double startAgeSeconds =
         planetConfiguration.astronomyConfiguration.initialEpochAgeSeconds + startElapsedSeconds;
-    const double radiogenicDeltaKelvin = mantleArealHeatCapacity > 0.0
-        ? derivean::simulation::interior::computeIntervalRadiogenicMantleDeltaTemperatureKelvin(
-              interior, startAgeSeconds, deltaSeconds
-          )
-        : 0.0;
+    const double radiogenicDeltaKelvin =
+        (activeProcessToggles.enableRadiogenicDecay && mantleArealHeatCapacity > 0.0)
+            ? derivean::simulation::interior::computeIntervalRadiogenicMantleDeltaTemperatureKelvin(
+                  interior, startAgeSeconds, deltaSeconds
+              )
+            : 0.0;
     const std::uint32_t flags =
-        (interior.enableInteriorGeothermalHeat ? 1U : 0U) |
-        (interior.enableCrustalGrowth ? 2U : 0U) |
-        (interior.enableMantleConvectionAndPlumes ? 4U : 0U) |
+        (activeProcessToggles.enableInteriorGeothermalHeat ? 1U : 0U) |
+        (activeProcessToggles.enableCrustalGrowth ? 2U : 0U) |
+        (activeProcessToggles.enableMantleConvectionAndPlumes ? 4U : 0U) |
         (twoLayerActive ? 8U : 0U) |
-        (interior.enableDifferentiationAndIsostasy ? 16U : 0U);
+        (activeProcessToggles.enableDifferentiationAndIsostasy ? 16U : 0U);
 
     const float initialMantleTemperatureHigh =
         static_cast<float>(interior.initialMantlePotentialTemperatureKelvin);
@@ -193,8 +196,14 @@ RadiativeJumpUniforms buildRadiativeJumpUniforms(
     const engine::world::SimulationWorldState& worldState,
     const engine::voxel::SurfaceAnchor& surfaceAnchor,
     const derivean::simulation::time::SimulationClock& startElapsedClock,
-    double jumpDeltaSeconds
+    double jumpDeltaSeconds,
+    const derivean::simulation::pipeline::SimulationPlanToggleState* resolvedToggleState
 ) noexcept {
+    const derivean::simulation::pipeline::SimulationPlanToggleState activeProcessToggles =
+        (resolvedToggleState != nullptr)
+            ? *resolvedToggleState
+            : derivean::simulation::pipeline::extractSimulationPlanToggleState(worldState.planetConfiguration);
+
     RadiativeJumpUniforms jumpUniforms{};
     jumpUniforms.elementCount = elementCount;
     jumpUniforms.jumpDeltaSeconds = static_cast<float>(jumpDeltaSeconds);
@@ -204,14 +213,17 @@ RadiativeJumpUniforms buildRadiativeJumpUniforms(
     jumpUniforms.thermalMixedLayerReferenceDepthMeters =
         static_cast<float>(worldState.planetConfiguration.referenceFluidDepthMeters);
 
-    const auto& orbitConfig = worldState.planetConfiguration.astronomyConfiguration;
+    const auto& orbitConfiguration = worldState.planetConfiguration.astronomyConfiguration;
     const auto midAstronomy = derivean::simulation::astronomy::evaluatePlanetaryAstronomy(
-        orbitConfig, derivean::simulation::time::advanceSimulationClock(startElapsedClock, 0.5 * jumpDeltaSeconds)
+        orbitConfiguration, derivean::simulation::time::advanceSimulationClock(startElapsedClock, 0.5 * jumpDeltaSeconds)
     );
-    const auto arc = derivean::simulation::astronomy::computeSolarIntervalArcParameters(
-        orbitConfig, startElapsedClock, jumpDeltaSeconds
+    const auto solarArc = derivean::simulation::astronomy::computeSolarIntervalArcParameters(
+        orbitConfiguration, startElapsedClock, jumpDeltaSeconds
     );
-    const float solarConstant = static_cast<float>(arc.solarConstantWattsPerSquareMeter);
+    const float solarConstant =
+        activeProcessToggles.enableSolarInsolation
+            ? static_cast<float>(solarArc.solarConstantWattsPerSquareMeter)
+            : 0.0f;
 
     jumpUniforms.sunDirectionAndSolarConstant = glm::vec4{
         static_cast<float>(midAstronomy.sunDirectionUnit.coordinateX),
@@ -220,27 +232,28 @@ RadiativeJumpUniforms buildRadiativeJumpUniforms(
         solarConstant,
     };
     jumpUniforms.solarArcPhaseParameters = glm::vec4{
-        static_cast<float>(arc.startSubsolarWestRadians),
-        static_cast<float>(arc.fullSolarDayCount),
-        static_cast<float>(arc.remainderDeltaHourAngleRadians),
-        static_cast<float>(arc.totalDeltaHourAngleRadians),
+        static_cast<float>(solarArc.startSubsolarWestRadians),
+        static_cast<float>(solarArc.fullSolarDayCount),
+        static_cast<float>(solarArc.remainderDeltaHourAngleRadians),
+        static_cast<float>(solarArc.totalDeltaHourAngleRadians),
     };
     jumpUniforms.solarArcGeometryParameters = glm::vec4{
-        static_cast<float>(arc.startOrbitalLongitudeRadians),
-        static_cast<float>(arc.deltaOrbitalLongitudeRadians),
-        static_cast<float>(arc.sineAxialObliquity),
-        static_cast<float>(std::sin(arc.midpointDeclinationRadians)),
+        static_cast<float>(solarArc.startOrbitalLongitudeRadians),
+        static_cast<float>(solarArc.deltaOrbitalLongitudeRadians),
+        static_cast<float>(solarArc.sineAxialObliquity),
+        static_cast<float>(std::sin(solarArc.midpointDeclinationRadians)),
     };
 
-    const auto& anchorDir = surfaceAnchor.anchorDirection;
+    const auto& anchorDirection = surfaceAnchor.anchorDirection;
     jumpUniforms.surfaceAnchorDirection = glm::vec4{
-        static_cast<float>(anchorDir.coordinateX),
-        static_cast<float>(anchorDir.coordinateY),
-        static_cast<float>(anchorDir.coordinateZ),
-        worldState.planetConfiguration.enableRadiativeCoolingToSpace ? 1.0f : 0.0f,
+        static_cast<float>(anchorDirection.coordinateX),
+        static_cast<float>(anchorDirection.coordinateY),
+        static_cast<float>(anchorDirection.coordinateZ),
+        activeProcessToggles.enableRadiativeCoolingToSpace ? 1.0f : 0.0f,
     };
     packInteriorUniformVectors(
         worldState.planetConfiguration,
+        activeProcessToggles,
         derivean::simulation::time::toTotalSeconds(startElapsedClock),
         jumpDeltaSeconds,
         jumpUniforms.interiorReservoirParameters,
@@ -256,11 +269,11 @@ RadiativeJumpUniforms buildRadiativeJumpUniforms(
         jumpUniforms.interiorIsostasyParameters,
         jumpUniforms.interiorIsostasyBoundsParameters
     );
-    const auto& interior = worldState.planetConfiguration.interiorConfiguration;
+    const auto& interiorConfiguration = worldState.planetConfiguration.interiorConfiguration;
     jumpUniforms.surfaceInteriorAnchorState = glm::vec4{
         0.0f,
         0.0f,
-        static_cast<float>(interior.crustSolidusTemperatureKelvin),
+        static_cast<float>(interiorConfiguration.crustSolidusTemperatureKelvin),
         0.0f,
     };
     return jumpUniforms;
@@ -271,14 +284,16 @@ RadiativeJumpUniforms buildRadiativeJumpUniforms(
     const engine::world::SimulationWorldState& worldState,
     const engine::voxel::SurfaceAnchor& surfaceAnchor,
     double startElapsedSeconds,
-    double jumpDeltaSeconds
+    double jumpDeltaSeconds,
+    const derivean::simulation::pipeline::SimulationPlanToggleState* resolvedToggleState
 ) noexcept {
     return buildRadiativeJumpUniforms(
         elementCount,
         worldState,
         surfaceAnchor,
         derivean::simulation::time::makeSimulationClock(startElapsedSeconds),
-        jumpDeltaSeconds
+        jumpDeltaSeconds,
+        resolvedToggleState
     );
 }
 
@@ -311,33 +326,117 @@ void dispatchPlanetContinuumStep(
     if (resources.gpuDevice == nullptr || commandBuffer == nullptr || stepDeltaSeconds <= 0.0) {
         return;
     }
+    if (!synchronizeProductionSimulationPlan(resources, worldState.planetConfiguration)) {
+        return;
+    }
+    const derivean::simulation::pipeline::CompiledSimulationGraph& planetStepGraph =
+        resources.executionPlan.planetStepGraph;
+    if (!planetStepGraph.isValid) {
+        return;
+    }
     beginPlanetWriteOnCommandBuffer(resources, commandBuffer);
 
-    // Pass A: 122,880 orthogonal Voronoi-Delaunay surface continuum edge fluxes.
-    {
-        SDL_GPUStorageBufferReadWriteBinding fluxBinding{resources.planetEdgeFluxBuffer, false};
-        SDL_GPUComputePass* fluxPass = SDL_BeginGPUComputePass(commandBuffer, nullptr, 0U, &fluxBinding, 1U);
-        SDL_BindGPUComputePipeline(fluxPass, resources.planetEdgeFluxPipeline);
-        SDL_GPUBuffer* readOnlyBuffers[2] = {
-            resources.planetEdgeBuffer,
-            resources.planetCellStateBuffers[resources.activePlanetBufferIndex],
-        };
-        SDL_BindGPUComputeStorageBuffers(fluxPass, 0U, readOnlyBuffers, 2U);
+    bool edgeFluxDispatched = false;
+    bool mantleDiffusionAppliedExternally = false;
+    bool twoLayerMantleActive = false;
+    bool continuumAdvectionActive = false;
+    bool radiativeCoolingActive = false;
+    bool solarInsolationActive = false;
+    bool radiogenicHeatingActive = false;
+    bool interiorGeothermalActive = false;
+    bool equilibrationActive = false;
+    bool coriolisRotationActive = false;
+    bool rheologyDragActive = false;
+    bool differentiationActive = false;
+    std::uint64_t executedPassMask = 0ULL;
 
-        PlanetEdgeFluxUniforms edgeUniforms{};
-        edgeUniforms.edgeCount = resources.planetEdgeCount;
-        edgeUniforms.gravityMetersPerSecondSquared =
-            static_cast<float>(worldState.planetConfiguration.surfaceGravityMetersPerSecondSquared);
-        SDL_PushGPUComputeUniformData(commandBuffer, 0U, &edgeUniforms, sizeof(edgeUniforms));
-        SDL_DispatchGPUCompute(fluxPass, (resources.planetEdgeCount + 63U) / 64U, 1U, 1U);
-        SDL_EndGPUComputePass(fluxPass);
+    for (std::size_t passIndex = 0U; passIndex < planetStepGraph.orderedPasses.size(); ++passIndex) {
+        if (planetStepGraph.activeDispatchFlags[passIndex] == 0U) {
+            continue;
+        }
+        const derivean::simulation::pipeline::SimulationPassIdentifier passIdentifier =
+            planetStepGraph.orderedPasses[passIndex].passIdentifier;
+        switch (passIdentifier) {
+            case derivean::simulation::pipeline::SimulationPassIdentifier::PlanetEdgeFlux: {
+                // Pass A: 122,880 orthogonal Voronoi-Delaunay surface continuum edge fluxes.
+                SDL_GPUStorageBufferReadWriteBinding fluxBinding{resources.planetEdgeFluxBuffer, false};
+                SDL_GPUComputePass* fluxPass = SDL_BeginGPUComputePass(commandBuffer, nullptr, 0U, &fluxBinding, 1U);
+                SDL_BindGPUComputePipeline(fluxPass, resources.planetEdgeFluxPipeline);
+                SDL_GPUBuffer* readOnlyBuffers[2] = {
+                    resources.planetEdgeBuffer,
+                    resources.planetCellStateBuffers[resources.activePlanetBufferIndex],
+                };
+                SDL_BindGPUComputeStorageBuffers(fluxPass, 0U, readOnlyBuffers, 2U);
+
+                PlanetEdgeFluxUniforms edgeUniforms{};
+                edgeUniforms.edgeCount = resources.planetEdgeCount;
+                edgeUniforms.gravityMetersPerSecondSquared =
+                    static_cast<float>(worldState.planetConfiguration.surfaceGravityMetersPerSecondSquared);
+                SDL_PushGPUComputeUniformData(commandBuffer, 0U, &edgeUniforms, sizeof(edgeUniforms));
+                SDL_DispatchGPUCompute(fluxPass, (resources.planetEdgeCount + 63U) / 64U, 1U, 1U);
+                SDL_EndGPUComputePass(fluxPass);
+                edgeFluxDispatched = true;
+                executedPassMask |= derivean::simulation::pipeline::simulationPassIdentifierBit(passIdentifier);
+                break;
+            }
+            case derivean::simulation::pipeline::SimulationPassIdentifier::PlanetMantleLateralDiffusion:
+                twoLayerMantleActive = true;
+                mantleDiffusionAppliedExternally = dispatchPlanetMantleDiffusionChebyshevIfNeeded(
+                    commandBuffer, resources, worldState.planetConfiguration, stepDeltaSeconds
+                );
+                executedPassMask |= derivean::simulation::pipeline::simulationPassIdentifierBit(passIdentifier);
+                break;
+            case derivean::simulation::pipeline::SimulationPassIdentifier::PlanetContinuumAdvection:
+                continuumAdvectionActive = true;
+                executedPassMask |= derivean::simulation::pipeline::simulationPassIdentifierBit(passIdentifier);
+                break;
+            case derivean::simulation::pipeline::SimulationPassIdentifier::PlanetRadiativeCooling:
+                radiativeCoolingActive = true;
+                executedPassMask |= derivean::simulation::pipeline::simulationPassIdentifierBit(passIdentifier);
+                break;
+            case derivean::simulation::pipeline::SimulationPassIdentifier::PlanetSolarInsolation:
+                solarInsolationActive = true;
+                executedPassMask |= derivean::simulation::pipeline::simulationPassIdentifierBit(passIdentifier);
+                break;
+            case derivean::simulation::pipeline::SimulationPassIdentifier::PlanetRadiogenicHeating:
+                radiogenicHeatingActive = true;
+                executedPassMask |= derivean::simulation::pipeline::simulationPassIdentifierBit(passIdentifier);
+                break;
+            case derivean::simulation::pipeline::SimulationPassIdentifier::PlanetInteriorGeothermal:
+                interiorGeothermalActive = true;
+                executedPassMask |= derivean::simulation::pipeline::simulationPassIdentifierBit(passIdentifier);
+                break;
+            case derivean::simulation::pipeline::SimulationPassIdentifier::PlanetThermodynamicEquilibration:
+                equilibrationActive = true;
+                executedPassMask |= derivean::simulation::pipeline::simulationPassIdentifierBit(passIdentifier);
+                break;
+            case derivean::simulation::pipeline::SimulationPassIdentifier::PlanetCoriolisRotation:
+                coriolisRotationActive = true;
+                executedPassMask |= derivean::simulation::pipeline::simulationPassIdentifierBit(passIdentifier);
+                break;
+            case derivean::simulation::pipeline::SimulationPassIdentifier::PlanetRheologyDrag:
+                rheologyDragActive = true;
+                executedPassMask |= derivean::simulation::pipeline::simulationPassIdentifierBit(passIdentifier);
+                break;
+            case derivean::simulation::pipeline::SimulationPassIdentifier::PlanetCrustalDifferentiationAndIsostasy:
+                differentiationActive = true;
+                executedPassMask |= derivean::simulation::pipeline::simulationPassIdentifierBit(passIdentifier);
+                break;
+            default:
+                return;
+        }
     }
 
-    // Pass B: 40,962 SCVT cell updates + 2-layer Rayleigh-Benard mantle convection + rheology + cooling.
+    const bool enthalpyWritten =
+        continuumAdvectionActive || radiativeCoolingActive || solarInsolationActive || interiorGeothermalActive;
+    if (!edgeFluxDispatched || !continuumAdvectionActive || !rheologyDragActive ||
+        (enthalpyWritten && !equilibrationActive)) {
+        return;
+    }
+
+    // Pass B: 40,962 SCVT cell updates + 2-layer Rayleigh-Benard mantle convection + rheology + cooling,
+    // with all process toggles derived strictly from the validated compiled PlanetStep graph.
     {
-        const bool mantleDiffusionAppliedExternally = dispatchPlanetMantleDiffusionChebyshevIfNeeded(
-            commandBuffer, resources, worldState.planetConfiguration, stepDeltaSeconds
-        );
         const std::uint32_t nextPlanetIndex = selectWritablePlanetBufferIndex(resources);
         SDL_GPUStorageBufferReadWriteBinding cellBindings[2] = {
             SDL_GPUStorageBufferReadWriteBinding{resources.planetCellStateBuffers[nextPlanetIndex], false},
@@ -356,11 +455,28 @@ void dispatchPlanetContinuumStep(
         };
         SDL_BindGPUComputeStorageBuffers(cellPass, 0U, readOnlyBuffers, 7U);
 
-        const auto& orbitConfig = worldState.planetConfiguration.astronomyConfiguration;
+        derivean::simulation::pipeline::SimulationPlanToggleState resolvedToggleState =
+            resources.executionPlan.toggleState;
+        resolvedToggleState.enableRadiativeCoolingToSpace = radiativeCoolingActive;
+        resolvedToggleState.enableSolarInsolation = solarInsolationActive;
+        resolvedToggleState.enableCoriolisForce = coriolisRotationActive;
+        resolvedToggleState.enableInteriorGeothermalHeat = interiorGeothermalActive;
+        resolvedToggleState.enableRadiogenicDecay = radiogenicHeatingActive;
+        resolvedToggleState.enableCrustalGrowth =
+            interiorGeothermalActive && resources.executionPlan.toggleState.enableCrustalGrowth;
+        resolvedToggleState.enableMantleConvectionAndPlumes =
+            interiorGeothermalActive && resources.executionPlan.toggleState.enableMantleConvectionAndPlumes;
+        resolvedToggleState.enableTwoLayerMantleConvection = interiorGeothermalActive && twoLayerMantleActive;
+        resolvedToggleState.enableDifferentiationAndIsostasy = interiorGeothermalActive && differentiationActive;
+
+        const auto& orbitConfiguration = worldState.planetConfiguration.astronomyConfiguration;
         const auto midAstronomy = derivean::simulation::astronomy::evaluatePlanetaryAstronomy(
-            orbitConfig, derivean::simulation::time::advanceSimulationClock(startElapsedClock, 0.5 * stepDeltaSeconds)
+            orbitConfiguration, derivean::simulation::time::advanceSimulationClock(startElapsedClock, 0.5 * stepDeltaSeconds)
         );
-        const float solarConstant = static_cast<float>(midAstronomy.solarConstantWattsPerSquareMeter);
+        const float solarConstant =
+            resolvedToggleState.enableSolarInsolation
+                ? static_cast<float>(midAstronomy.solarConstantWattsPerSquareMeter)
+                : 0.0f;
 
         PlanetCellUpdateUniforms cellUniforms{};
         cellUniforms.cellCount = resources.planetCellCount;
@@ -373,9 +489,9 @@ void dispatchPlanetContinuumStep(
         cellUniforms.spaceBackgroundTemperatureKelvin =
             static_cast<float>(worldState.planetConfiguration.spaceBackgroundTemperatureKelvin);
         cellUniforms.radiativeCoolingEnabledFlag =
-            worldState.planetConfiguration.enableRadiativeCoolingToSpace ? 1.0f : 0.0f;
+            resolvedToggleState.enableRadiativeCoolingToSpace ? 1.0f : 0.0f;
         cellUniforms.coriolisSpinAngularVelocityRadiansPerSecond =
-            orbitConfig.enableCoriolisForce
+            resolvedToggleState.enableCoriolisForce
                 ? static_cast<float>(midAstronomy.spinAngularVelocityRadiansPerSecond)
                 : 0.0f;
         cellUniforms.crustSolidusTemperatureKelvin =
@@ -388,6 +504,7 @@ void dispatchPlanetContinuumStep(
         };
         packInteriorUniformVectors(
             worldState.planetConfiguration,
+            resolvedToggleState,
             derivean::simulation::time::toTotalSeconds(startElapsedClock),
             stepDeltaSeconds,
             cellUniforms.interiorReservoirParameters,
@@ -412,6 +529,7 @@ void dispatchPlanetContinuumStep(
         SDL_DispatchGPUCompute(cellPass, (resources.planetCellCount + 63U) / 64U, 1U, 1U);
         SDL_EndGPUComputePass(cellPass);
         resources.activePlanetBufferIndex = nextPlanetIndex;
+        resources.executionDispatchTrace.lastPlanetStepPassMask = executedPassMask;
         resources.gpuPlanetCommittedClock =
             derivean::simulation::time::advanceSimulationClock(startElapsedClock, stepDeltaSeconds);
         resources.gpuPlanetCommittedElapsedSeconds =
@@ -447,12 +565,86 @@ void dispatchPlanetRadiativeCoolingPass(
     if (resources.gpuDevice == nullptr || commandBuffer == nullptr || jumpDeltaSeconds <= 0.0) {
         return;
     }
+    if (!synchronizeProductionSimulationPlan(resources, worldState.planetConfiguration)) {
+        return;
+    }
+    const derivean::simulation::pipeline::CompiledSimulationGraph& radiativeJumpGraph =
+        resources.executionPlan.planetRadiativeJumpGraph;
+    if (!radiativeJumpGraph.isValid) {
+        return;
+    }
     beginPlanetWriteOnCommandBuffer(resources, commandBuffer);
-    const auto& configuration = worldState.planetConfiguration;
-    if (hasSurfaceThermalForcing(configuration) || configuration.interiorConfiguration.enableRadiogenicDecay) {
-        const bool mantleDiffusionAppliedExternally = dispatchPlanetMantleDiffusionChebyshevIfNeeded(
-            commandBuffer, resources, worldState.planetConfiguration, jumpDeltaSeconds
-        );
+    bool mantleDiffusionAppliedExternally = false;
+    bool twoLayerMantleActive = false;
+    bool radiativeCoolingActive = false;
+    bool solarInsolationActive = false;
+    bool radiogenicHeatingActive = false;
+    bool interiorGeothermalActive = false;
+    bool equilibrationActive = false;
+    bool differentiationActive = false;
+    std::uint64_t executedPassMask = 0ULL;
+
+    for (std::size_t passIndex = 0U; passIndex < radiativeJumpGraph.orderedPasses.size(); ++passIndex) {
+        if (radiativeJumpGraph.activeDispatchFlags[passIndex] == 0U) {
+            continue;
+        }
+        const derivean::simulation::pipeline::SimulationPassIdentifier passIdentifier =
+            radiativeJumpGraph.orderedPasses[passIndex].passIdentifier;
+        switch (passIdentifier) {
+            case derivean::simulation::pipeline::SimulationPassIdentifier::PlanetRadiativeJumpMantleLateralDiffusion:
+                twoLayerMantleActive = true;
+                mantleDiffusionAppliedExternally = dispatchPlanetMantleDiffusionChebyshevIfNeeded(
+                    commandBuffer, resources, worldState.planetConfiguration, jumpDeltaSeconds
+                );
+                executedPassMask |= derivean::simulation::pipeline::simulationPassIdentifierBit(passIdentifier);
+                break;
+            case derivean::simulation::pipeline::SimulationPassIdentifier::PlanetRadiativeCoolingJump:
+                radiativeCoolingActive = true;
+                executedPassMask |= derivean::simulation::pipeline::simulationPassIdentifierBit(passIdentifier);
+                break;
+            case derivean::simulation::pipeline::SimulationPassIdentifier::PlanetSolarInsolationJump:
+                solarInsolationActive = true;
+                executedPassMask |= derivean::simulation::pipeline::simulationPassIdentifierBit(passIdentifier);
+                break;
+            case derivean::simulation::pipeline::SimulationPassIdentifier::PlanetRadiativeJumpRadiogenicHeating:
+                radiogenicHeatingActive = true;
+                executedPassMask |= derivean::simulation::pipeline::simulationPassIdentifierBit(passIdentifier);
+                break;
+            case derivean::simulation::pipeline::SimulationPassIdentifier::PlanetInteriorGeothermalJump:
+                interiorGeothermalActive = true;
+                executedPassMask |= derivean::simulation::pipeline::simulationPassIdentifierBit(passIdentifier);
+                break;
+            case derivean::simulation::pipeline::SimulationPassIdentifier::PlanetRadiativeJumpThermodynamicEquilibration:
+                equilibrationActive = true;
+                executedPassMask |= derivean::simulation::pipeline::simulationPassIdentifierBit(passIdentifier);
+                break;
+            case derivean::simulation::pipeline::SimulationPassIdentifier::PlanetRadiativeJumpDifferentiationAndIsostasy:
+                differentiationActive = true;
+                executedPassMask |= derivean::simulation::pipeline::simulationPassIdentifierBit(passIdentifier);
+                break;
+            default:
+                return;
+        }
+    }
+
+    const bool hasEnthalpyWritingWork = radiativeCoolingActive || solarInsolationActive || interiorGeothermalActive;
+    const bool hasActiveJumpWork = hasEnthalpyWritingWork || radiogenicHeatingActive;
+    if (hasActiveJumpWork) {
+        if (hasEnthalpyWritingWork && !equilibrationActive) {
+            return;
+        }
+        derivean::simulation::pipeline::SimulationPlanToggleState resolvedToggleState =
+            resources.executionPlan.toggleState;
+        resolvedToggleState.enableRadiativeCoolingToSpace = radiativeCoolingActive;
+        resolvedToggleState.enableSolarInsolation = solarInsolationActive;
+        resolvedToggleState.enableInteriorGeothermalHeat = interiorGeothermalActive;
+        resolvedToggleState.enableRadiogenicDecay = radiogenicHeatingActive;
+        resolvedToggleState.enableCrustalGrowth =
+            interiorGeothermalActive && resources.executionPlan.toggleState.enableCrustalGrowth;
+        resolvedToggleState.enableMantleConvectionAndPlumes =
+            interiorGeothermalActive && resources.executionPlan.toggleState.enableMantleConvectionAndPlumes;
+        resolvedToggleState.enableTwoLayerMantleConvection = interiorGeothermalActive && twoLayerMantleActive;
+        resolvedToggleState.enableDifferentiationAndIsostasy = interiorGeothermalActive && differentiationActive;
         const std::uint32_t nextPlanetIndex = selectWritablePlanetBufferIndex(resources);
         SDL_GPUStorageBufferReadWriteBinding planetBindings[2] = {
             SDL_GPUStorageBufferReadWriteBinding{resources.planetCellStateBuffers[nextPlanetIndex], false},
@@ -471,7 +663,12 @@ void dispatchPlanetRadiativeCoolingPass(
         SDL_BindGPUComputeStorageBuffers(jumpPass, 0U, readOnlyBuffers, 6U);
 
         RadiativeJumpUniforms jumpUniforms = buildRadiativeJumpUniforms(
-            resources.planetCellCount, worldState, worldState.surfaceAnchor, startElapsedClock, jumpDeltaSeconds
+            resources.planetCellCount,
+            worldState,
+            worldState.surfaceAnchor,
+            startElapsedClock,
+            jumpDeltaSeconds,
+            &resolvedToggleState
         );
         if (mantleDiffusionAppliedExternally) {
             const std::uint32_t updatedFlags =
@@ -483,6 +680,7 @@ void dispatchPlanetRadiativeCoolingPass(
         SDL_EndGPUComputePass(jumpPass);
         resources.activePlanetBufferIndex = nextPlanetIndex;
     }
+    resources.executionDispatchTrace.lastPlanetRadiativeJumpPassMask = executedPassMask;
     resources.gpuPlanetCommittedClock =
         derivean::simulation::time::advanceSimulationClock(startElapsedClock, jumpDeltaSeconds);
     resources.gpuPlanetCommittedElapsedSeconds =

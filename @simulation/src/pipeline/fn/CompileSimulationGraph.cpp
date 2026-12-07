@@ -1,9 +1,10 @@
-// Cohesive Pass DAG validator (Kahn topological sort, cycle check, mandatory Equilibration enforcement) and canonical planet/surface graphs (262 lines).
 #include "pipeline/fn/CompileSimulationGraph.hpp"
 
-#include <algorithm>
 #include <array>
+#include <cstdint>
+#include <functional>
 #include <queue>
+#include <vector>
 
 namespace derivean::simulation::pipeline {
 
@@ -27,22 +28,32 @@ CompiledSimulationGraph compileSimulationGraph(
         return -1;
     };
 
-    // 1. Validate unique identifiers, equilibration rules, and disabled ablation requests.
+    // 1. Validate unique identifiers, typed pass identifiers, equilibration rules, and disabled ablation requests.
     std::vector<std::uint8_t> enabledByInputIndex(passCount, 1U);
+    std::uint64_t declaredPassIdentifierMask = 0ULL;
     for (std::size_t index = 0U; index < passCount; ++index) {
-        const auto& spec = passSpecifications[index];
-        if (spec.identifier.empty()) {
+        const SimulationPassSpecification& passSpecification = passSpecifications[index];
+        if (passSpecification.identifier.empty()) {
             graph.errorMessage = "Simulation pass identifier cannot be empty.";
             return graph;
         }
-        if (findIndex(spec.identifier) != static_cast<int>(index)) {
-            graph.errorMessage = "Duplicate simulation pass identifier: " + std::string(spec.identifier);
+        if (findIndex(passSpecification.identifier) != static_cast<int>(index)) {
+            graph.errorMessage = "Duplicate simulation pass identifier: " + std::string(passSpecification.identifier);
             return graph;
         }
-        if (spec.clearsEquilibrationFields != SimulationFieldMask::None &&
-            spec.kind != SimulationPassKind::Equilibration) {
+        const std::uint64_t identifierBit = simulationPassIdentifierBit(passSpecification.passIdentifier);
+        if (identifierBit != 0ULL) {
+            if ((declaredPassIdentifierMask & identifierBit) != 0ULL) {
+                graph.errorMessage =
+                    "Duplicate typed simulation pass identifier: " + std::string(passSpecification.identifier);
+                return graph;
+            }
+            declaredPassIdentifierMask |= identifierBit;
+        }
+        if (passSpecification.clearsEquilibrationFields != SimulationFieldMask::None &&
+            passSpecification.kind != SimulationPassKind::Equilibration) {
             graph.errorMessage =
-                "Only Equilibration passes may clear dirty fields: " + std::string(spec.identifier);
+                "Only Equilibration passes may clear dirty fields: " + std::string(passSpecification.identifier);
             return graph;
         }
     }
@@ -65,14 +76,14 @@ CompiledSimulationGraph compileSimulationGraph(
     std::vector<std::vector<std::size_t>> dependents(passCount);
     std::vector<std::size_t> inDegree(passCount, 0U);
     for (std::size_t index = 0U; index < passCount; ++index) {
-        for (const std::string_view dependencyId : passSpecifications[index].afterPassIdentifiers) {
-            if (dependencyId.empty()) {
+        for (const std::string_view dependencyIdentifier : passSpecifications[index].afterPassIdentifiers) {
+            if (dependencyIdentifier.empty()) {
                 continue;
             }
-            const int dependencyIndex = findIndex(dependencyId);
+            const int dependencyIndex = findIndex(dependencyIdentifier);
             if (dependencyIndex < 0) {
                 graph.errorMessage =
-                    "Unknown dependency '" + std::string(dependencyId) + "' in pass '" +
+                    "Unknown dependency '" + std::string(dependencyIdentifier) + "' in pass '" +
                     std::string(passSpecifications[index].identifier) + "'.";
                 return graph;
             }
@@ -91,6 +102,7 @@ CompiledSimulationGraph compileSimulationGraph(
 
     graph.orderedPasses.reserve(passCount);
     graph.enabledFlags.reserve(passCount);
+    graph.activeDispatchFlags.resize(passCount, 0U);
     while (!readyQueue.empty()) {
         const std::size_t currentIndex = readyQueue.top();
         readyQueue.pop();
@@ -109,30 +121,86 @@ CompiledSimulationGraph compileSimulationGraph(
         return graph;
     }
 
-    // 3. Verify equilibration dirty-field invariant across the ordered execution trace:
-    //    any pass that dirties TotalEnthalpy (or another equilibrated field) must be followed by an
-    //    enabled Equilibration pass clearing that bit before downstream passes read derived phase/temperature
-    //    and before the step concludes.
-    SimulationFieldMask dirtyEquilibration = SimulationFieldMask::None;
+    // 3. Determine which fused GPU execution groups contain at least one enabled non-Equilibration pass.
+    std::array<bool, 256> groupHasEnabledWork{};
     for (std::size_t index = 0U; index < passCount; ++index) {
         if (graph.enabledFlags[index] == 0U) {
             continue;
         }
-        const auto& spec = graph.orderedPasses[index];
+        const SimulationPassSpecification& passSpecification = graph.orderedPasses[index];
+        if (passSpecification.kind != SimulationPassKind::Equilibration &&
+            passSpecification.fusedExecutionGroupIdentifier != 0U) {
+            groupHasEnabledWork[passSpecification.fusedExecutionGroupIdentifier] = true;
+        }
+    }
+
+    // 4. Verify equilibration dirty-field invariant across the ordered execution trace:
+    //    any non-Equilibration pass that writes or dirties TotalEnthalpy (or AnchorInteriorEnthalpy)
+    //    must be followed by an enabled Equilibration pass clearing that bit before downstream passes read
+    //    derived phase/temperature, before transitioning to another GPU execution group, and before the step concludes.
+    SimulationFieldMask dirtyEquilibration = SimulationFieldMask::None;
+    std::uint8_t activeExecutionGroup = 0U;
+    for (std::size_t index = 0U; index < passCount; ++index) {
+        if (graph.enabledFlags[index] == 0U) {
+            continue;
+        }
+        const SimulationPassSpecification& passSpecification = graph.orderedPasses[index];
+        const std::uint64_t identifierBit = simulationPassIdentifierBit(passSpecification.passIdentifier);
+        graph.enabledPassIdentifierMask |= identifierBit;
+
+        const std::uint8_t passGroup = passSpecification.fusedExecutionGroupIdentifier;
+        if (passSpecification.kind == SimulationPassKind::Equilibration &&
+            passGroup != 0U &&
+            !groupHasEnabledWork[passGroup]) {
+            continue;
+        }
+
+        if (activeExecutionGroup != 0U &&
+            passGroup != 0U &&
+            passGroup != activeExecutionGroup &&
+            dirtyEquilibration != SimulationFieldMask::None) {
+            graph.errorMessage =
+                "Pass '" + std::string(passSpecification.identifier) +
+                "' enters a new GPU execution group while previous group left equilibration dirty.";
+            return graph;
+        }
+
         const bool readsDerivedThermodynamics =
-            hasSimulationField(spec.reads, SimulationFieldMask::Temperature) ||
-            hasSimulationField(spec.reads, SimulationFieldMask::SolidFraction) ||
-            hasSimulationField(spec.reads, SimulationFieldMask::MaterialPhase);
-        if (spec.kind != SimulationPassKind::Equilibration &&
+            hasSimulationField(passSpecification.reads, SimulationFieldMask::Temperature) ||
+            hasSimulationField(passSpecification.reads, SimulationFieldMask::SolidFraction) ||
+            hasSimulationField(passSpecification.reads, SimulationFieldMask::MaterialPhase);
+        if (passSpecification.kind != SimulationPassKind::Equilibration &&
             readsDerivedThermodynamics &&
             hasSimulationField(dirtyEquilibration, SimulationFieldMask::TotalEnthalpy)) {
             graph.errorMessage =
-                "Pass '" + std::string(spec.identifier) +
+                "Pass '" + std::string(passSpecification.identifier) +
                 "' reads derived Temperature/SolidFraction/MaterialPhase while TotalEnthalpy equilibration is dirty.";
             return graph;
         }
-        dirtyEquilibration = dirtyEquilibration | spec.dirtiesEquilibrationFields;
-        dirtyEquilibration = dirtyEquilibration & (~spec.clearsEquilibrationFields);
+
+        SimulationFieldMask effectiveDirtyFields = passSpecification.dirtiesEquilibrationFields;
+        if (passSpecification.kind != SimulationPassKind::Equilibration) {
+            if (hasSimulationField(passSpecification.writes, SimulationFieldMask::TotalEnthalpy)) {
+                effectiveDirtyFields = effectiveDirtyFields | SimulationFieldMask::TotalEnthalpy;
+            }
+            if (hasSimulationField(passSpecification.writes, SimulationFieldMask::AnchorInteriorEnthalpy)) {
+                effectiveDirtyFields = effectiveDirtyFields | SimulationFieldMask::AnchorInteriorEnthalpy;
+            }
+        }
+
+        const bool passIsActiveForDispatch =
+            (passSpecification.kind != SimulationPassKind::Equilibration) ||
+            ((dirtyEquilibration & passSpecification.clearsEquilibrationFields) != SimulationFieldMask::None);
+        if (passIsActiveForDispatch) {
+            graph.activeDispatchFlags[index] = 1U;
+            graph.activeDispatchPassIdentifierMask |= identifierBit;
+        }
+
+        dirtyEquilibration = dirtyEquilibration | effectiveDirtyFields;
+        dirtyEquilibration = dirtyEquilibration & (~passSpecification.clearsEquilibrationFields);
+        if (passGroup != 0U) {
+            activeExecutionGroup = passGroup;
+        }
     }
 
     if (dirtyEquilibration != SimulationFieldMask::None) {
@@ -143,120 +211,6 @@ CompiledSimulationGraph compileSimulationGraph(
 
     graph.isValid = true;
     return graph;
-}
-
-CompiledSimulationGraph buildCanonicalPlanetStepGraph(
-    std::span<const std::string_view> disabledProcessIdentifiers
-) {
-    using F = SimulationFieldMask;
-    using K = SimulationPassKind;
-    constexpr std::array<SimulationPassSpecification, 6> passes = {{
-        {
-            "planet_edge_flux", K::Process,
-            F::FluidDepth | F::Momentum | F::TotalEnthalpy | F::SolidFraction | F::BedrockElevation,
-            F::None,
-            {}, F::None, F::None,
-        },
-        {
-            "planet_continuum_advection", K::Process,
-            F::FluidDepth | F::Momentum | F::TotalEnthalpy,
-            F::FluidDepth | F::Momentum | F::TotalEnthalpy,
-            {"planet_edge_flux"}, F::TotalEnthalpy, F::None,
-        },
-        {
-            "planet_radiative_cooling", K::Process,
-            F::FluidDepth | F::TotalEnthalpy | F::RadiativeBudget,
-            F::TotalEnthalpy | F::RadiativeBudget,
-            {"planet_continuum_advection"}, F::TotalEnthalpy, F::None,
-        },
-        {
-            "planet_interior_geothermal", K::Process,
-            F::FluidDepth | F::TotalEnthalpy | F::MantleThermalReservoir | F::CrustThickness,
-            F::TotalEnthalpy | F::MantleThermalReservoir | F::CrustThickness,
-            {"planet_radiative_cooling"}, F::TotalEnthalpy, F::None,
-        },
-        {
-            "planet_thermodynamic_equilibration", K::Equilibration,
-            F::FluidDepth | F::TotalEnthalpy,
-            F::Temperature | F::SolidFraction | F::MaterialPhase,
-            {"planet_interior_geothermal"}, F::None, F::TotalEnthalpy,
-        },
-        {
-            "planet_rheology_drag", K::Process,
-            F::FluidDepth | F::Momentum | F::Temperature | F::SolidFraction | F::MaterialPhase,
-            F::Momentum,
-            {"planet_thermodynamic_equilibration"}, F::None, F::None,
-        },
-    }};
-    return compileSimulationGraph(passes, disabledProcessIdentifiers);
-}
-
-CompiledSimulationGraph buildCanonicalRadiativeJumpGraph(
-    std::span<const std::string_view> disabledProcessIdentifiers
-) {
-    using F = SimulationFieldMask;
-    using K = SimulationPassKind;
-    constexpr std::array<SimulationPassSpecification, 3> passes = {{
-        {
-            "radiative_cooling_jump", K::Process,
-            F::FluidDepth | F::TotalEnthalpy | F::RadiativeBudget,
-            F::TotalEnthalpy | F::RadiativeBudget | F::SimulationClock,
-            {}, F::TotalEnthalpy, F::None,
-        },
-        {
-            "planet_interior_geothermal", K::Process,
-            F::FluidDepth | F::TotalEnthalpy | F::MantleThermalReservoir | F::CrustThickness,
-            F::TotalEnthalpy | F::MantleThermalReservoir | F::CrustThickness,
-            {"radiative_cooling_jump"}, F::TotalEnthalpy, F::None,
-        },
-        {
-            "thermodynamic_phase_equilibration", K::Equilibration,
-            F::FluidDepth | F::TotalEnthalpy,
-            F::Temperature | F::SolidFraction | F::MaterialPhase,
-            {"planet_interior_geothermal"}, F::None, F::TotalEnthalpy,
-        },
-    }};
-    return compileSimulationGraph(passes, disabledProcessIdentifiers);
-}
-
-CompiledSimulationGraph buildCanonicalSurfaceStepGraph(
-    std::span<const std::string_view> disabledProcessIdentifiers
-) {
-    using F = SimulationFieldMask;
-    using K = SimulationPassKind;
-    constexpr std::array<SimulationPassSpecification, 5> passes = {{
-        {
-            "surface_continuum_step", K::Process,
-            F::FluidDepth | F::Momentum | F::TotalEnthalpy | F::SolidFraction | F::BedrockElevation,
-            F::FluidDepth | F::Momentum | F::TotalEnthalpy,
-            {}, F::TotalEnthalpy, F::None,
-        },
-        {
-            "surface_thermodynamic_equilibration", K::Equilibration,
-            F::FluidDepth | F::TotalEnthalpy,
-            F::Temperature | F::SolidFraction | F::MaterialPhase,
-            {"surface_continuum_step"}, F::None, F::TotalEnthalpy,
-        },
-        {
-            "surface_two_way_coupling", K::Boundary,
-            F::FluidDepth | F::Momentum | F::TotalEnthalpy | F::Temperature,
-            F::FluidDepth | F::Momentum | F::TotalEnthalpy | F::Temperature | F::SolidFraction | F::MaterialPhase,
-            {"surface_thermodynamic_equilibration"}, F::None, F::None,
-        },
-        {
-            "surface_coupling_reflux", K::Equilibration,
-            F::FluidDepth | F::Momentum | F::TotalEnthalpy | F::BoundaryLedger,
-            F::FluidDepth | F::Momentum | F::TotalEnthalpy | F::Temperature | F::SolidFraction | F::MaterialPhase | F::BoundaryLedger,
-            {"surface_two_way_coupling"}, F::None, F::TotalEnthalpy,
-        },
-        {
-            "surface_radiative_cooling_and_equilibration", K::Equilibration,
-            F::FluidDepth | F::TotalEnthalpy | F::RadiativeBudget,
-            F::TotalEnthalpy | F::Temperature | F::SolidFraction | F::MaterialPhase | F::RadiativeBudget,
-            {"surface_coupling_reflux"}, F::None, F::TotalEnthalpy,
-        },
-    }};
-    return compileSimulationGraph(passes, disabledProcessIdentifiers);
 }
 
 } // namespace derivean::simulation::pipeline

@@ -1,8 +1,9 @@
-// Cohesive sub-2-second GPU physics & mathematics contract loop verifying live conservation, AMR coupling, +100y radiative/solar/interior/isostasy evolution, #95 cap/remelt felsic balance, sky fallback, #110 player collision, and #138 East-positive longitude parity (278 lines).
+// Cohesive sub-2-second GPU physics & mathematics contract loop verifying live conservation, AMR coupling, +100y radiative/solar/interior/isostasy evolution, #95 cap/remelt felsic balance, sky fallback, #110 player collision, #136 production pass-plan parity, and #138 East-positive longitude parity (284 lines).
 #include "GeothermalFluxDiagnosticTests.hpp"
 #include "GpuContractTestHelpers.hpp"
 #include "GpuContractTests.hpp"
 #include "LongitudeSignContractTests.hpp"
+#include "ProductionPassPlanContractTests.hpp"
 #include "TeleportRayReanchorTests.hpp"
 
 #include "camera/fn/CameraOperations.hpp"
@@ -260,6 +261,11 @@ bool verifyFastPhysicsAndMathContracts(const render::device::GraphicsDevice& gra
 
     // 5. Player locomotion & GPU 8-pt capsule collision / 1-voxel cliff / teleport (#110, ~0.9 s).
     if (!verifyPlayerLocomotionAndCollision110(graphicsDevice)) {
+        return false;
+    }
+
+    // 6. Production GPU pass-plan parity across toggle combinations & missing-equilibration rejection (#136).
+    if (!verifyProductionPassPlanContracts136(graphicsDevice)) {
         return false;
     }
 

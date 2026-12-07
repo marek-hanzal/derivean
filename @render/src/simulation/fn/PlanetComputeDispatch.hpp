@@ -2,6 +2,7 @@
 
 #include "gpu/type/GpuPlanetCellState.hpp"
 #include "gpu/type/GpuPlanetMantleLayerState.hpp"
+#include "pipeline/type/SimulationPlanToggleState.hpp"
 #include "simulation/type/GpuSimulationResources.hpp"
 #include "simulation/type/RadiativeJumpUniforms.hpp"
 #include "time/type/SimulationClock.hpp"
@@ -14,13 +15,15 @@ namespace derivean::render::simulation {
 
 bool hasSurfaceThermalForcing(const derivean::simulation::planet::PlanetConfiguration& configuration) noexcept;
 
-// Builds unified continuous phase-aware solar-insolation + radiative jump uniforms for planet and surface passes.
+// Builds unified continuous phase-aware solar-insolation + radiative jump uniforms for planet and surface passes,
+// deriving process activation flags strictly from the validated compiled execution plan when provided.
 RadiativeJumpUniforms buildRadiativeJumpUniforms(
     std::uint32_t elementCount,
     const engine::world::SimulationWorldState& worldState,
     const engine::voxel::SurfaceAnchor& surfaceAnchor,
     const derivean::simulation::time::SimulationClock& startElapsedClock,
-    double jumpDeltaSeconds
+    double jumpDeltaSeconds,
+    const derivean::simulation::pipeline::SimulationPlanToggleState* resolvedToggleState = nullptr
 ) noexcept;
 
 RadiativeJumpUniforms buildRadiativeJumpUniforms(
@@ -28,7 +31,8 @@ RadiativeJumpUniforms buildRadiativeJumpUniforms(
     const engine::world::SimulationWorldState& worldState,
     const engine::voxel::SurfaceAnchor& surfaceAnchor,
     double startElapsedSeconds,
-    double jumpDeltaSeconds
+    double jumpDeltaSeconds,
+    const derivean::simulation::pipeline::SimulationPlanToggleState* resolvedToggleState = nullptr
 ) noexcept;
 
 // Executes one explicit global SCVT planet GPU step: Pass A (edge fluxes) -> Pass B (cell update + solar/cooling + Coriolis).

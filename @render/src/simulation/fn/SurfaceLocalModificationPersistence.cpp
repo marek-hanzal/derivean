@@ -230,25 +230,25 @@ void dispatchSingleTimelineEventForSite(
         committedEvent.startElapsedClock,
         committedEvent.startElapsedSeconds
     );
-    const double eventStartSeconds = derivean::simulation::time::toTotalSeconds(eventStartClock);
-    if (!committedEvent.isRadiativeCoolingEvent) {
-        dispatchSurfacePhysicsSubsteps(
+    if (committedEvent.isRadiativeCoolingEvent) {
+        dispatchSurfaceRadiativeCoolingPassWithClock(
             commandBuffer,
             resources,
             worldState,
             siteAnchor,
-            eventStartSeconds,
+            eventStartClock,
+            committedEvent.deltaSeconds
+        );
+    } else {
+        dispatchSurfaceStep(
+            commandBuffer,
+            resources,
+            worldState,
+            siteAnchor,
+            eventStartClock,
             committedEvent.deltaSeconds
         );
     }
-    dispatchSurfaceRadiativeCoolingPassWithClock(
-        commandBuffer,
-        resources,
-        worldState,
-        siteAnchor,
-        eventStartClock,
-        committedEvent.deltaSeconds
-    );
 }
 
 bool ensurePersistentSiteEvolvedToEventOnGpu(

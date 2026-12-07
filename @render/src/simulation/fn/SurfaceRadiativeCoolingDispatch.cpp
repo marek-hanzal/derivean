@@ -1,32 +1,119 @@
 #include "simulation/fn/SurfaceRadiativeCoolingDispatch.hpp"
 
 #include "gpu/constant/GpuSurfaceDomainConstants.hpp"
+#include "pipeline/type/SimulationPassIdentifier.hpp"
 #include "simulation/fn/PlanetComputeDispatch.hpp"
+#include "simulation/fn/SimulationExecutionPlanDispatch.hpp"
 #include "simulation/type/RadiativeJumpUniforms.hpp"
 
 namespace derivean::render::simulation {
 
-void dispatchSurfaceRadiativeCoolingPassWithClock(
+std::uint64_t dispatchSurfaceRadiativeCoolingPassWithClock(
     SDL_GPUCommandBuffer* commandBuffer,
-    const GpuSimulationResources& resources,
+    GpuSimulationResources& resources,
     const engine::world::SimulationWorldState& worldState,
     const engine::voxel::SurfaceAnchor& surfaceAnchor,
     const derivean::simulation::time::SimulationClock& startElapsedClock,
-    double jumpDeltaSeconds
+    double jumpDeltaSeconds,
+    const derivean::simulation::pipeline::CompiledSimulationGraph* explicitSurfaceGraph
 ) noexcept {
-    const auto& planetConfiguration = worldState.planetConfiguration;
-    const bool applyInterior = planetConfiguration.interiorConfiguration.enableInteriorGeothermalHeat;
-    if (resources.gpuDevice == nullptr || commandBuffer == nullptr || jumpDeltaSeconds <= 0.0 ||
-        !hasSurfaceThermalForcing(planetConfiguration)) {
-        return;
+    if (resources.gpuDevice == nullptr || commandBuffer == nullptr || jumpDeltaSeconds <= 0.0) {
+        return 0ULL;
+    }
+    if (explicitSurfaceGraph == nullptr) {
+        if (!synchronizeProductionSimulationPlan(resources, worldState.planetConfiguration)) {
+            return 0ULL;
+        }
+    }
+    const derivean::simulation::pipeline::CompiledSimulationGraph& surfaceThermalGraph =
+        (explicitSurfaceGraph != nullptr)
+            ? *explicitSurfaceGraph
+            : resources.executionPlan.surfaceRadiativeJumpGraph;
+    if (!surfaceThermalGraph.isValid) {
+        return 0ULL;
     }
 
+    bool radiativeCoolingActive = false;
+    bool solarInsolationActive = false;
+    bool interiorGeothermalActive = false;
+    bool radiativeEquilibrationActive = false;
+    bool anchorInteriorStepActive = false;
+    bool anchorInteriorEquilibrationActive = false;
+    std::uint64_t executedThermalPassMask = 0ULL;
+
+    for (std::size_t passIndex = 0U; passIndex < surfaceThermalGraph.orderedPasses.size(); ++passIndex) {
+        if (surfaceThermalGraph.activeDispatchFlags[passIndex] == 0U) {
+            continue;
+        }
+        const derivean::simulation::pipeline::SimulationPassIdentifier passIdentifier =
+            surfaceThermalGraph.orderedPasses[passIndex].passIdentifier;
+        switch (passIdentifier) {
+            case derivean::simulation::pipeline::SimulationPassIdentifier::SurfaceRadiativeCooling:
+                radiativeCoolingActive = true;
+                executedThermalPassMask |= derivean::simulation::pipeline::simulationPassIdentifierBit(passIdentifier);
+                break;
+            case derivean::simulation::pipeline::SimulationPassIdentifier::SurfaceSolarInsolation:
+                solarInsolationActive = true;
+                executedThermalPassMask |= derivean::simulation::pipeline::simulationPassIdentifierBit(passIdentifier);
+                break;
+            case derivean::simulation::pipeline::SimulationPassIdentifier::SurfaceInteriorGeothermal:
+                interiorGeothermalActive = true;
+                executedThermalPassMask |= derivean::simulation::pipeline::simulationPassIdentifierBit(passIdentifier);
+                break;
+            case derivean::simulation::pipeline::SimulationPassIdentifier::SurfaceRadiativeThermodynamicEquilibration:
+                radiativeEquilibrationActive = true;
+                executedThermalPassMask |= derivean::simulation::pipeline::simulationPassIdentifierBit(passIdentifier);
+                break;
+            case derivean::simulation::pipeline::SimulationPassIdentifier::SurfaceAnchorInteriorStep:
+                anchorInteriorStepActive = true;
+                executedThermalPassMask |= derivean::simulation::pipeline::simulationPassIdentifierBit(passIdentifier);
+                break;
+            case derivean::simulation::pipeline::SimulationPassIdentifier::SurfaceAnchorInteriorEquilibration:
+                anchorInteriorEquilibrationActive = true;
+                executedThermalPassMask |= derivean::simulation::pipeline::simulationPassIdentifierBit(passIdentifier);
+                break;
+            default:
+                break;
+        }
+    }
+
+    const bool hasSurfaceThermalWork = radiativeCoolingActive || solarInsolationActive || interiorGeothermalActive;
+    if (!hasSurfaceThermalWork && !anchorInteriorStepActive) {
+        if (explicitSurfaceGraph == nullptr) {
+            resources.executionDispatchTrace.lastSurfaceRadiativeJumpPassMask = 0ULL;
+        }
+        return 0ULL;
+    }
+    if ((hasSurfaceThermalWork && !radiativeEquilibrationActive) ||
+        (anchorInteriorStepActive && !anchorInteriorEquilibrationActive)) {
+        return 0ULL;
+    }
+
+    derivean::simulation::pipeline::SimulationPlanToggleState resolvedToggleState =
+        resources.executionPlan.toggleState;
+    resolvedToggleState.enableRadiativeCoolingToSpace = radiativeCoolingActive;
+    resolvedToggleState.enableSolarInsolation = solarInsolationActive;
+    resolvedToggleState.enableInteriorGeothermalHeat = interiorGeothermalActive;
+    resolvedToggleState.enableCrustalGrowth =
+        interiorGeothermalActive && resources.executionPlan.toggleState.enableCrustalGrowth;
+    resolvedToggleState.enableMantleConvectionAndPlumes =
+        interiorGeothermalActive && resources.executionPlan.toggleState.enableMantleConvectionAndPlumes;
+    resolvedToggleState.enableTwoLayerMantleConvection =
+        interiorGeothermalActive && resources.executionPlan.toggleState.enableTwoLayerMantleConvection;
+    resolvedToggleState.enableDifferentiationAndIsostasy =
+        interiorGeothermalActive && resources.executionPlan.toggleState.enableDifferentiationAndIsostasy;
+
     const RadiativeJumpUniforms jumpUniforms = buildRadiativeJumpUniforms(
-        engine::gpu::gpuSurfaceTotalCellCount, worldState, surfaceAnchor, startElapsedClock, jumpDeltaSeconds
+        engine::gpu::gpuSurfaceTotalCellCount,
+        worldState,
+        surfaceAnchor,
+        startElapsedClock,
+        jumpDeltaSeconds,
+        &resolvedToggleState
     );
 
     // Pass 1: Update all 1,048,576 surface columns reading the pre-step GPU anchor interior column state.
-    {
+    if (hasSurfaceThermalWork) {
         SDL_GPUStorageBufferReadWriteBinding surfaceBinding{
             resources.surfaceCellStateBuffers[resources.activeSurfaceBufferIndex],
             false,
@@ -45,7 +132,7 @@ void dispatchSurfaceRadiativeCoolingPassWithClock(
 
     // Pass 2: Advance the 1-cell GPU hosting interior column strictly on GPU via the shared
     // SolarInsolationCommon + InteriorThermalCommon contract (#87, #93, #112, #132).
-    if (applyInterior) {
+    if (anchorInteriorStepActive) {
         SDL_GPUStorageBufferReadWriteBinding anchorBinding{
             activeSurfaceAnchorInteriorBuffer(resources),
             false,
@@ -58,6 +145,11 @@ void dispatchSurfaceRadiativeCoolingPassWithClock(
         SDL_DispatchGPUCompute(anchorPass, 1U, 1U, 1U);
         SDL_EndGPUComputePass(anchorPass);
     }
+
+    if (explicitSurfaceGraph == nullptr) {
+        resources.executionDispatchTrace.lastSurfaceRadiativeJumpPassMask = executedThermalPassMask;
+    }
+    return executedThermalPassMask;
 }
 
 } // namespace derivean::render::simulation

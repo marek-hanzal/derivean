@@ -14,15 +14,4 @@ CompiledSimulationGraph compileSimulationGraph(
     std::span<const std::string_view> disabledProcessIdentifiers = {}
 );
 
-// Canonical verified pass DAGs shared by @simulation CPU reference and @render GPU Compute dispatch.
-CompiledSimulationGraph buildCanonicalPlanetStepGraph(
-    std::span<const std::string_view> disabledProcessIdentifiers = {}
-);
-CompiledSimulationGraph buildCanonicalRadiativeJumpGraph(
-    std::span<const std::string_view> disabledProcessIdentifiers = {}
-);
-CompiledSimulationGraph buildCanonicalSurfaceStepGraph(
-    std::span<const std::string_view> disabledProcessIdentifiers = {}
-);
-
 } // namespace derivean::simulation::pipeline

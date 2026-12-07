@@ -1,6 +1,7 @@
-// Cohesive native GPU test runner and benchmark harness with --fast, --only <suite> filter, and per-suite timings (449 lines).
+// Cohesive native GPU test runner and benchmark harness with --fast, --only <suite> filter, and per-suite timings (456 lines).
 #include "FlatMapProjectionContractTests.hpp"
 #include "GpuContractTests.hpp"
+#include "ProductionPassPlanContractTests.hpp"
 #include "SurfaceBedrockEditTests.hpp"
 
 #include "camera/fn/CameraOperations.hpp"
@@ -105,6 +106,8 @@ int main(int argumentCount, char** argumentValues) {
             ok = application::test::verifyPersistentSiteShoreline(graphicsDevice);
         } else if (std::strcmp(suiteName, "route") == 0 || std::strcmp(suiteName, "route113") == 0) {
             ok = application::test::verifyRouteIndependenceAndLocalPersistence113(graphicsDevice);
+        } else if (std::strcmp(suiteName, "pass-plan") == 0) {
+            ok = application::test::verifyProductionPassPlanContracts136(graphicsDevice);
         } else {
             std::fprintf(stderr, "[test-gpu] unknown --only suite: %s\n", suiteName);
         }
@@ -364,6 +367,9 @@ int main(int argumentCount, char** argumentValues) {
     const bool routeIndependenceVerified = runTimedSuite("routePersistence113", [&]() {
         return application::test::verifyRouteIndependenceAndLocalPersistence113(graphicsDevice);
     });
+    const bool productionPassPlanVerified = runTimedSuite("productionPassPlan136", [&]() {
+        return application::test::verifyProductionPassPlanContracts136(graphicsDevice);
+    });
 
     // Measure deep-time radiative jump GPU latency across all 1,089,538 cells (planet + 4 surface domains).
     const auto jumpBenchStart = std::chrono::steady_clock::now();
@@ -404,6 +410,7 @@ int main(int argumentCount, char** argumentValues) {
         geologicalWarpVerified &&
         surfaceBedrockEditVerified &&
         routeIndependenceVerified &&
+        productionPassPlanVerified &&
         finalReport.inspectedVoxelColumn.hasValidHit &&
         finalReport.inspectedVoxelColumn.temperatureKelvin >= 1700.0 &&
         finalReport.inspectedVoxelColumn.temperatureKelvin <= 2700.0 &&

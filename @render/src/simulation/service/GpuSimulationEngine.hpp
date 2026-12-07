@@ -147,6 +147,12 @@ public:
     const engine::gpu::GpuSurfaceProbeResult& latestProbeResult() const noexcept {
         return resources_.latestProbeResult;
     }
+    const derivean::simulation::pipeline::CompiledProductionSimulationPlan& compiledExecutionPlan() const noexcept {
+        return resources_.executionPlan;
+    }
+    const SimulationExecutionDispatchTrace& executionDispatchTrace() const noexcept {
+        return resources_.executionDispatchTrace;
+    }
     glm::vec4 domainShiftRemainderEastMeters() const noexcept {
         return glm::vec4{
             static_cast<float>(resources_.domainShiftRemainderEastMeters[0]),

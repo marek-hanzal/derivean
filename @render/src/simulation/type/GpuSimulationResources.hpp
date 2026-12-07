@@ -5,9 +5,11 @@
 #include "gpu/type/GpuPlanetCellState.hpp"
 #include "gpu/type/GpuPlanetMantleLayerState.hpp"
 #include "gpu/type/GpuSurfaceProbeResult.hpp"
+#include "pipeline/type/CompiledProductionSimulationPlan.hpp"
 #include "simulation/type/PlanetMantleDiffusionChebyshevCache.hpp"
 #include "simulation/type/PlanetReadbackMetadata.hpp"
 #include "simulation/type/ProbeHorizonSeamPatchCache.hpp"
+#include "simulation/type/SimulationExecutionDispatchTrace.hpp"
 #include "time/type/SimulationClock.hpp"
 
 #include <SDL3/SDL_gpu.h>
@@ -162,6 +164,8 @@ struct GpuSimulationResources {
     engine::gpu::GpuSurfaceProbeResult latestProbeResult{};
     std::vector<engine::gpu::GpuPlanetCellState> planetReadbackScratch;
     std::vector<engine::gpu::GpuPlanetMantleLayerState> planetMantleLayerReadbackScratch;
+    derivean::simulation::pipeline::CompiledProductionSimulationPlan executionPlan{};
+    SimulationExecutionDispatchTrace executionDispatchTrace{};
 };
 
 inline SDL_GPUBuffer* activeDomainBoundaryLedgerBuffer(const GpuSimulationResources& resources) noexcept {

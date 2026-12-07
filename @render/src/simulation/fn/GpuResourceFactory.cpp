@@ -1,4 +1,4 @@
-// Cohesive GPU simulation compute pipeline acquisition and initial storage/uniform buffer factory (396 lines).
+// Cohesive GPU simulation compute pipeline acquisition and initial storage/uniform buffer factory (402 lines).
 #include "simulation/fn/GpuResourceFactory.hpp"
 
 #include "gpu/constant/GpuSurfaceDomainConstants.hpp"
@@ -7,6 +7,7 @@
 #include "planet/fn/InspectPlanetState.hpp"
 #include "simulation/fn/GpuTransferOperations.hpp"
 #include "simulation/fn/PlanetMantleDiffusionSchedule.hpp"
+#include "simulation/fn/SimulationExecutionPlanDispatch.hpp"
 #include "simulation/fn/SurfaceComputeDispatch.hpp"
 #include "simulation/fn/SurfaceRegionPersistence.hpp"
 #include "simulation/type/PlanetMantleDiffusionState.hpp"
@@ -141,6 +142,11 @@ bool initializeGpuSimulationResources(
     const engine::world::SimulationWorldState& worldState,
     GpuSimulationResources& resources
 ) {
+    if (!synchronizeProductionSimulationPlan(resources, worldState.planetConfiguration)) {
+        releaseGpuSimulationResources(resources);
+        return false;
+    }
+    resources.executionDispatchTrace = SimulationExecutionDispatchTrace{};
     resources.gpuDevice = graphicsDevice.deviceHandle();
     if (resources.gpuDevice == nullptr || !createSimulationPipelines(graphicsDevice, resources)) {
         releaseGpuSimulationResources(resources);

@@ -1,4 +1,4 @@
-// Cohesive GPU surface compute pass dispatchers: domain initialization, substepped physics, two-way coupling, reflux, atomic scratch-ledger shift, origin foot sync, and probe (1250 lines).
+// Cohesive GPU surface compute pass dispatchers: domain initialization, substepped physics, two-way coupling, reflux, atomic scratch-ledger shift, origin foot sync, and probe (1400 lines).
 #include "simulation/fn/SurfaceComputeDispatch.hpp"
 
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
@@ -9,7 +9,11 @@
 #include "material/fn/PhaseEquilibrium.hpp"
 #include "material/type/MaterialIdentifier.hpp"
 #include "math/fn/DeterministicHash.hpp"
+#include "pipeline/type/SimulationPassIdentifier.hpp"
 #include "simulation/fn/GpuTransferOperations.hpp"
+#include "simulation/fn/SimulationExecutionPlanDispatch.hpp"
+#include "simulation/fn/SurfaceRadiativeCoolingDispatch.hpp"
+#include "time/fn/SimulationClockOperations.hpp"
 #include "simulation/type/SurfaceCouplingRefluxUniforms.hpp"
 #include "simulation/type/SurfaceCouplingUniforms.hpp"
 #include "simulation/type/SurfaceDomainLedgerEntry.hpp"
@@ -432,6 +436,24 @@ void dispatchTwoWaySurfaceCoupling(
     SDL_GPUCommandBuffer* commandBuffer,
     const GpuSimulationResources& resources
 ) noexcept {
+    const derivean::simulation::pipeline::CompiledSimulationGraph& surfaceStepGraph =
+        resources.executionPlan.surfaceStepGraph;
+    if (!surfaceStepGraph.isValid ||
+        !surfaceStepGraph.isPassIdentifierActiveForDispatch(
+            derivean::simulation::pipeline::SimulationPassIdentifier::SurfaceTwoWayCoupling
+        ) ||
+        !surfaceStepGraph.isPassIdentifierActiveForDispatch(
+            derivean::simulation::pipeline::SimulationPassIdentifier::SurfaceCouplingThermodynamicEquilibration
+        ) ||
+        !surfaceStepGraph.isPassIdentifierActiveForDispatch(
+            derivean::simulation::pipeline::SimulationPassIdentifier::SurfaceCouplingReflux
+        ) ||
+        !surfaceStepGraph.isPassIdentifierActiveForDispatch(
+            derivean::simulation::pipeline::SimulationPassIdentifier::SurfaceRefluxThermodynamicEquilibration
+        )) {
+        return;
+    }
+
     SDL_GPUComputePass* momentumPass = beginSurfaceCouplingPass(commandBuffer, resources);
     if (momentumPass == nullptr) {
         return;
@@ -483,7 +505,9 @@ void dispatchTwoWaySurfaceCoupling(
     }
 }
 
-void dispatchSurfacePhysicsSubsteps(
+namespace {
+
+std::uint64_t dispatchValidatedSurfaceContinuumAndCouplingPasses(
     SDL_GPUCommandBuffer* commandBuffer,
     GpuSimulationResources& resources,
     const engine::world::SimulationWorldState& worldState,
@@ -491,8 +515,70 @@ void dispatchSurfacePhysicsSubsteps(
     double startElapsedSeconds,
     double stepDeltaSeconds
 ) noexcept {
-    if (stepDeltaSeconds <= 0.0) {
-        return;
+    const derivean::simulation::pipeline::CompiledSimulationGraph& surfaceStepGraph =
+        resources.executionPlan.surfaceStepGraph;
+    if (!surfaceStepGraph.isValid) {
+        return 0ULL;
+    }
+
+    bool continuumStepActive = false;
+    bool continuumEquilibrationActive = false;
+    bool coriolisRotationActive = false;
+    bool rheologyDragActive = false;
+    bool twoWayCouplingActive = false;
+    bool couplingEquilibrationActive = false;
+    bool couplingRefluxActive = false;
+    bool refluxEquilibrationActive = false;
+    std::uint64_t executedPassMask = 0ULL;
+
+    for (std::size_t passIndex = 0U; passIndex < surfaceStepGraph.orderedPasses.size(); ++passIndex) {
+        if (surfaceStepGraph.activeDispatchFlags[passIndex] == 0U) {
+            continue;
+        }
+        const derivean::simulation::pipeline::SimulationPassIdentifier passIdentifier =
+            surfaceStepGraph.orderedPasses[passIndex].passIdentifier;
+        switch (passIdentifier) {
+            case derivean::simulation::pipeline::SimulationPassIdentifier::SurfaceContinuumStep:
+                continuumStepActive = true;
+                executedPassMask |= derivean::simulation::pipeline::simulationPassIdentifierBit(passIdentifier);
+                break;
+            case derivean::simulation::pipeline::SimulationPassIdentifier::SurfaceThermodynamicEquilibration:
+                continuumEquilibrationActive = true;
+                executedPassMask |= derivean::simulation::pipeline::simulationPassIdentifierBit(passIdentifier);
+                break;
+            case derivean::simulation::pipeline::SimulationPassIdentifier::SurfaceCoriolisRotation:
+                coriolisRotationActive = true;
+                executedPassMask |= derivean::simulation::pipeline::simulationPassIdentifierBit(passIdentifier);
+                break;
+            case derivean::simulation::pipeline::SimulationPassIdentifier::SurfaceRheologyDrag:
+                rheologyDragActive = true;
+                executedPassMask |= derivean::simulation::pipeline::simulationPassIdentifierBit(passIdentifier);
+                break;
+            case derivean::simulation::pipeline::SimulationPassIdentifier::SurfaceTwoWayCoupling:
+                twoWayCouplingActive = true;
+                executedPassMask |= derivean::simulation::pipeline::simulationPassIdentifierBit(passIdentifier);
+                break;
+            case derivean::simulation::pipeline::SimulationPassIdentifier::SurfaceCouplingThermodynamicEquilibration:
+                couplingEquilibrationActive = true;
+                executedPassMask |= derivean::simulation::pipeline::simulationPassIdentifierBit(passIdentifier);
+                break;
+            case derivean::simulation::pipeline::SimulationPassIdentifier::SurfaceCouplingReflux:
+                couplingRefluxActive = true;
+                executedPassMask |= derivean::simulation::pipeline::simulationPassIdentifierBit(passIdentifier);
+                break;
+            case derivean::simulation::pipeline::SimulationPassIdentifier::SurfaceRefluxThermodynamicEquilibration:
+                refluxEquilibrationActive = true;
+                executedPassMask |= derivean::simulation::pipeline::simulationPassIdentifierBit(passIdentifier);
+                break;
+            default:
+                break;
+        }
+    }
+
+    if (!continuumStepActive || !continuumEquilibrationActive || !rheologyDragActive ||
+        !twoWayCouplingActive || !couplingEquilibrationActive ||
+        !couplingRefluxActive || !refluxEquilibrationActive) {
+        return 0ULL;
     }
 
     // Domain 1 (dx = 1.0 m, h = 16 m, c = 12.53 m/s) requires dt <= 0.024 s for 2D explicit Rusanov CFL <= 0.30.
@@ -529,12 +615,12 @@ void dispatchSurfacePhysicsSubsteps(
         coarseDomainDeltaSeconds,
         coarseDomainDeltaSeconds,
     };
-    const auto& orbitConfig = worldState.planetConfiguration.astronomyConfiguration;
+    const auto& orbitConfiguration = worldState.planetConfiguration.astronomyConfiguration;
     const auto midAstronomy = derivean::simulation::astronomy::evaluatePlanetaryAstronomy(
-        orbitConfig, startElapsedSeconds + 0.5 * stepDeltaSeconds
+        orbitConfiguration, startElapsedSeconds + 0.5 * stepDeltaSeconds
     );
     const float localCoriolisParameterF =
-        orbitConfig.enableCoriolisForce
+        coriolisRotationActive
             ? static_cast<float>(
                   2.0 * midAstronomy.spinAngularVelocityRadiansPerSecond *
                   surfaceAnchor.anchorDirection.coordinateY
@@ -593,6 +679,70 @@ void dispatchSurfacePhysicsSubsteps(
     }
 
     dispatchTwoWaySurfaceCoupling(commandBuffer, resources);
+    return executedPassMask;
+}
+
+} // namespace
+
+void dispatchSurfacePhysicsSubsteps(
+    SDL_GPUCommandBuffer* commandBuffer,
+    GpuSimulationResources& resources,
+    const engine::world::SimulationWorldState& worldState,
+    const engine::voxel::SurfaceAnchor& surfaceAnchor,
+    double startElapsedSeconds,
+    double stepDeltaSeconds
+) noexcept {
+    if (stepDeltaSeconds <= 0.0 ||
+        !synchronizeProductionSimulationPlan(resources, worldState.planetConfiguration)) {
+        return;
+    }
+    const std::uint64_t executedMask = dispatchValidatedSurfaceContinuumAndCouplingPasses(
+        commandBuffer,
+        resources,
+        worldState,
+        surfaceAnchor,
+        startElapsedSeconds,
+        stepDeltaSeconds
+    );
+    if (executedMask != 0ULL) {
+        resources.executionDispatchTrace.lastSurfaceStepPassMask = executedMask;
+    }
+}
+
+void dispatchSurfaceStep(
+    SDL_GPUCommandBuffer* commandBuffer,
+    GpuSimulationResources& resources,
+    const engine::world::SimulationWorldState& worldState,
+    const engine::voxel::SurfaceAnchor& surfaceAnchor,
+    const derivean::simulation::time::SimulationClock& startElapsedClock,
+    double stepDeltaSeconds
+) noexcept {
+    if (stepDeltaSeconds <= 0.0 ||
+        !synchronizeProductionSimulationPlan(resources, worldState.planetConfiguration)) {
+        return;
+    }
+    const double startElapsedSeconds = derivean::simulation::time::toTotalSeconds(startElapsedClock);
+    const std::uint64_t continuumAndCouplingMask = dispatchValidatedSurfaceContinuumAndCouplingPasses(
+        commandBuffer,
+        resources,
+        worldState,
+        surfaceAnchor,
+        startElapsedSeconds,
+        stepDeltaSeconds
+    );
+    if (continuumAndCouplingMask == 0ULL) {
+        return;
+    }
+    const std::uint64_t thermalMask = dispatchSurfaceRadiativeCoolingPassWithClock(
+        commandBuffer,
+        resources,
+        worldState,
+        surfaceAnchor,
+        startElapsedClock,
+        stepDeltaSeconds,
+        &resources.executionPlan.surfaceStepGraph
+    );
+    resources.executionDispatchTrace.lastSurfaceStepPassMask = continuumAndCouplingMask | thermalMask;
 }
 
 bool prepareSurfaceShiftOnScratchBuffers(
