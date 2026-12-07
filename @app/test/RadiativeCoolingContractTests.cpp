@@ -1180,7 +1180,7 @@ bool verifyBackgroundAndNearEquilibriumRadiativeContract133(const render::device
 } // namespace
 
 bool verifyRadiativeCoolingAndDeepTimeJump(const render::device::GraphicsDevice& graphicsDevice) {
-    if (!verifyIndependentSolarHeating(graphicsDevice)) {
+    if (!verifyLivePhaseOptics(graphicsDevice) || !verifyIndependentSolarHeating(graphicsDevice)) {
         return false;
     }
     if (!verifyBackgroundAndNearEquilibriumRadiativeContract133(graphicsDevice)) {

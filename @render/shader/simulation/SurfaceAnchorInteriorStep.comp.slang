@@ -101,6 +101,7 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
         computePhaseCoupledRadiativeBalanceGpu(
             initialSpecificEnthalpy,
             material,
+            material,
             columnDepthMeters,
             incidentSolarFlux,
             liquidAlbedo,

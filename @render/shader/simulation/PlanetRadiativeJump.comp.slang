@@ -1,4 +1,4 @@
-// Cohesive ping-pong deep-time planetary radiative + solar + 2-layer Rayleigh-Benard mantle convection + Slice 4.3 differentiation/isostasy shader (531 lines).
+// Cohesive ping-pong deep-time planetary radiative + solar + 2-layer Rayleigh-Benard mantle convection + Slice 4.3 differentiation/isostasy shader (532 lines).
 #include "simulation/PlanetMantleLayerState.slang"
 #include "simulation/InteriorThermalCommon.slang"
 #include "simulation/SolarInsolationCommon.slang"
@@ -168,6 +168,7 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
         float radiatedTheta = 0.0;
         computePhaseCoupledRadiativeBalanceGpu(
             initialSpecificEnthalpy,
+            material,
             material,
             fluidDepthMeters,
             incidentSolarFlux,
