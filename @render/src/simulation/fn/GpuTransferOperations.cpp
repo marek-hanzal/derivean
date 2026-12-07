@@ -1,4 +1,4 @@
-// Cohesive SDL_GPU buffer/transfer lifecycle and single-pass surface/ledger/interior upload and download helpers (510 lines).
+// Cohesive SDL_GPU buffer/transfer lifecycle and single-pass surface/ledger/interior upload and download helpers (529 lines).
 #include "simulation/fn/GpuTransferOperations.hpp"
 
 #include <algorithm>
@@ -271,12 +271,9 @@ bool uploadSurfaceBoundaryLedgerBlocking(
     );
 }
 
-bool downloadActiveSurfaceAndLedger(
-    const GpuSimulationResources& resources,
-    std::vector<engine::gpu::GpuSurfaceCellState>& outStates,
-    std::array<SurfaceDomainLedgerEntry, engine::gpu::gpuSurfaceDomainCount>& outLedger,
-    SurfaceAnchorInteriorColumn& outAnchorInteriorColumn
-) {
+SDL_GPUFence* submitAsyncActiveSurfaceAndLedgerDownload(
+    const GpuSimulationResources& resources
+) noexcept {
     if (resources.gpuDevice == nullptr ||
         resources.surfaceCellStateBuffers[resources.activeSurfaceBufferIndex] == nullptr ||
         resources.surfaceDownloadBuffer == nullptr ||
@@ -284,17 +281,23 @@ bool downloadActiveSurfaceAndLedger(
         resources.ledgerDownloadBuffer == nullptr ||
         resources.surfaceAnchorInteriorBuffer == nullptr ||
         resources.surfaceAnchorInteriorDownloadBuffer == nullptr) {
-        return false;
+        return nullptr;
     }
     const std::uint32_t surfaceBytes =
         engine::gpu::gpuSurfaceTotalCellCount * static_cast<std::uint32_t>(sizeof(engine::gpu::GpuSurfaceCellState));
     const std::uint32_t ledgerBytes =
         engine::gpu::gpuSurfaceDomainCount * static_cast<std::uint32_t>(sizeof(SurfaceDomainLedgerEntry));
     const std::uint32_t anchorInteriorBytes = static_cast<std::uint32_t>(sizeof(SurfaceAnchorInteriorColumn));
-    outStates.resize(engine::gpu::gpuSurfaceTotalCellCount);
 
     SDL_GPUCommandBuffer* commandBuffer = SDL_AcquireGPUCommandBuffer(resources.gpuDevice);
+    if (commandBuffer == nullptr) {
+        return nullptr;
+    }
     SDL_GPUCopyPass* copyPass = SDL_BeginGPUCopyPass(commandBuffer);
+    if (copyPass == nullptr) {
+        SDL_CancelGPUCommandBuffer(commandBuffer);
+        return nullptr;
+    }
     SDL_GPUBufferRegion surfaceSource{
         resources.surfaceCellStateBuffers[resources.activeSurfaceBufferIndex], 0U, surfaceBytes
     };
@@ -310,13 +313,28 @@ bool downloadActiveSurfaceAndLedger(
     SDL_DownloadFromGPUBuffer(copyPass, &interiorSource, &interiorDestination);
     SDL_EndGPUCopyPass(copyPass);
 
-    SDL_GPUFence* fence = SDL_SubmitGPUCommandBufferAndAcquireFence(commandBuffer);
-    if (fence != nullptr) {
-        SDL_WaitForGPUFences(resources.gpuDevice, true, &fence, 1U);
-        SDL_ReleaseGPUFence(resources.gpuDevice, fence);
-    } else {
-        SDL_WaitForGPUIdle(resources.gpuDevice);
+    return SDL_SubmitGPUCommandBufferAndAcquireFence(commandBuffer);
+}
+
+bool downloadActiveSurfaceAndLedger(
+    const GpuSimulationResources& resources,
+    std::vector<engine::gpu::GpuSurfaceCellState>& outStates,
+    std::array<SurfaceDomainLedgerEntry, engine::gpu::gpuSurfaceDomainCount>& outLedger,
+    SurfaceAnchorInteriorColumn& outAnchorInteriorColumn
+) {
+    SDL_GPUFence* downloadFence = submitAsyncActiveSurfaceAndLedgerDownload(resources);
+    if (downloadFence == nullptr) {
+        return false;
     }
+    SDL_WaitForGPUFences(resources.gpuDevice, true, &downloadFence, 1U);
+    SDL_ReleaseGPUFence(resources.gpuDevice, downloadFence);
+
+    const std::uint32_t surfaceBytes =
+        engine::gpu::gpuSurfaceTotalCellCount * static_cast<std::uint32_t>(sizeof(engine::gpu::GpuSurfaceCellState));
+    const std::uint32_t ledgerBytes =
+        engine::gpu::gpuSurfaceDomainCount * static_cast<std::uint32_t>(sizeof(SurfaceDomainLedgerEntry));
+    const std::uint32_t anchorInteriorBytes = static_cast<std::uint32_t>(sizeof(SurfaceAnchorInteriorColumn));
+    outStates.resize(engine::gpu::gpuSurfaceTotalCellCount);
 
     void* mappedSurface = SDL_MapGPUTransferBuffer(resources.gpuDevice, resources.surfaceDownloadBuffer, false);
     if (mappedSurface == nullptr) {
@@ -400,15 +418,16 @@ bool uploadActiveSurfaceAndLedger(
     SDL_GPUBufferRegion surfaceDestination{
         resources.surfaceCellStateBuffers[resources.activeSurfaceBufferIndex], 0U, surfaceBytes
     };
-    SDL_UploadToGPUBuffer(copyPass, &surfaceSource, &surfaceDestination, true);
+    // Disable destination cycling so Path A never allocates an extra 64 MiB pooled VRAM copy on D3D12 (#111).
+    SDL_UploadToGPUBuffer(copyPass, &surfaceSource, &surfaceDestination, false);
 
     SDL_GPUTransferBufferLocation ledgerSource{resources.ledgerUploadStagingBuffer, 0U};
     SDL_GPUBufferRegion ledgerDestination{resources.domainBoundaryLedgerBuffer, 0U, ledgerBytes};
-    SDL_UploadToGPUBuffer(copyPass, &ledgerSource, &ledgerDestination, true);
+    SDL_UploadToGPUBuffer(copyPass, &ledgerSource, &ledgerDestination, false);
 
     SDL_GPUTransferBufferLocation interiorSource{resources.surfaceAnchorInteriorUploadBuffer, 0U};
     SDL_GPUBufferRegion interiorDestination{resources.surfaceAnchorInteriorBuffer, 0U, anchorInteriorBytes};
-    SDL_UploadToGPUBuffer(copyPass, &interiorSource, &interiorDestination, true);
+    SDL_UploadToGPUBuffer(copyPass, &interiorSource, &interiorDestination, false);
     SDL_EndGPUCopyPass(copyPass);
 
     if (waitForCompletion) {

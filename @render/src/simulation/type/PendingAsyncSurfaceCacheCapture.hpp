@@ -1,0 +1,39 @@
+#pragma once
+
+#include "gpu/constant/GpuSurfaceDomainConstants.hpp"
+#include "simulation/type/SurfaceAnchorInteriorColumn.hpp"
+#include "simulation/type/SurfaceDomainLedgerEntry.hpp"
+#include "voxel/type/SurfaceAnchor.hpp"
+
+#include <SDL3/SDL_gpu.h>
+#include <array>
+#include <cstddef>
+#include <cstdint>
+
+namespace derivean::render::simulation {
+
+// Tracks a non-blocking GPU->RAM capture of a departing surface region across budgeted replay frames
+// so preparePendingSurfaceTransition never stalls on a synchronous 64 MiB download or memcpy (#111).
+struct PendingAsyncSurfaceCacheCapture {
+    static constexpr std::size_t kCellsPerHarvestSlice = 131072U; // 8 MiB per frame (8 frames per 64 MiB surface)
+
+    bool isActive = false;
+    bool isDownloadSignaled = false;
+    bool hasHarvestedLedgerAndInterior = false;
+    bool isAppendedSlot = false;
+    SDL_GPUFence* downloadFence = nullptr;
+    std::size_t targetCacheSlotIndex = 0U;
+    std::size_t copiedCellCount = 0U;
+    double planetRadiusMeters = 0.0;
+    engine::voxel::SurfaceAnchor departingAnchor{};
+    std::uint64_t savedCompletedStepCount = 0ULL;
+    double savedElapsedTimeSeconds = 0.0;
+    std::uint64_t cacheAccessSequenceNumber = 0ULL;
+    std::size_t departingShiftCount = 0U;
+    std::array<double, engine::gpu::gpuSurfaceDomainCount> domainShiftRemainderEastMeters{0.0, 0.0, 0.0, 0.0};
+    std::array<double, engine::gpu::gpuSurfaceDomainCount> domainShiftRemainderNorthMeters{0.0, 0.0, 0.0, 0.0};
+    std::array<SurfaceDomainLedgerEntry, engine::gpu::gpuSurfaceDomainCount> harvestedBoundaryLedger{};
+    SurfaceAnchorInteriorColumn harvestedInteriorColumn{};
+};
+
+} // namespace derivean::render::simulation

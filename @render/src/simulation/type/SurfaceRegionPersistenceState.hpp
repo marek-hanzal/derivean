@@ -4,6 +4,7 @@
 #include "simulation/type/CachedSurfaceRegion.hpp"
 #include "simulation/type/CommittedSimulationEvent.hpp"
 #include "simulation/type/FrameSubmissionRollbackSnapshot.hpp"
+#include "simulation/type/PendingAsyncSurfaceCacheCapture.hpp"
 #include "simulation/type/ReplaySubmissionRollbackSnapshot.hpp"
 #include "simulation/type/SurfaceAnchorInteriorColumn.hpp"
 #include "simulation/type/VisitedSurfaceRegionHistory.hpp"
@@ -45,6 +46,7 @@ struct SurfaceRegionPersistenceState {
     std::vector<VisitedSurfaceRegionHistory> visitedRegionHistories;
     VisitedSurfaceRegionHistory activeRegionHistory{};
     PendingSurfaceReplayState replayState{};
+    PendingAsyncSurfaceCacheCapture pendingAsyncCacheCapture{};
     FrameSubmissionRollbackSnapshot pendingFrameSubmissionSnapshot{};
     std::uint32_t replayStepBudgetPerFrame = 5U;
     std::uint64_t cacheAccessSequenceCounter = 0ULL;

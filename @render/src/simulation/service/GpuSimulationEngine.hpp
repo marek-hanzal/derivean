@@ -89,6 +89,9 @@ public:
     void pollCompletedReadbacks(engine::world::SimulationWorldState& worldState, bool waitForCompletion);
 
     bool isSurfaceTransitionInProgress() const noexcept { return persistence_.replayState.isActive; }
+    bool isAsyncSurfaceCacheCaptureInProgress() const noexcept {
+        return persistence_.pendingAsyncCacheCapture.isActive;
+    }
     std::uint32_t replayStepBudgetPerFrame() const noexcept { return persistence_.replayStepBudgetPerFrame; }
     void setReplayStepBudgetPerFrame(std::uint32_t stepBudget) noexcept {
         persistence_.replayStepBudgetPerFrame = (stepBudget > 0U) ? stepBudget : 1U;
@@ -135,7 +138,7 @@ public:
 
 private:
     GpuSimulationResources resources_{};
-    SurfaceRegionPersistenceState persistence_{};
+    mutable SurfaceRegionPersistenceState persistence_{};
 };
 
 // Free-function frame dispatch and probe harvesting operating directly on GpuSimulationResources + persistence state.

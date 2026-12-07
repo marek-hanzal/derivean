@@ -1,4 +1,4 @@
-// Cohesive GPU simulation compute pipeline acquisition and initial storage/uniform buffer factory (296 lines).
+// Cohesive GPU simulation compute pipeline acquisition and initial storage/uniform buffer factory (299 lines).
 #include "simulation/fn/GpuResourceFactory.hpp"
 
 #include "gpu/constant/GpuSurfaceDomainConstants.hpp"
@@ -259,6 +259,9 @@ bool initializeGpuSimulationResources(
 
     resources.domainShiftRemainderEastMeters.fill(0.0);
     resources.domainShiftRemainderNorthMeters.fill(0.0);
+    resources.pendingRetiredSubmissionFences.reserve(
+        GpuSimulationResources::kMaximumInFlightRetiredSubmissionFences + 1U
+    );
 
     // Initialize all 1,048,576 surface cells directly on GPU using the authoritative PhaseEquilibriumCommon +
     // SurfaceDelaunayPatchCommon compute shader (zero CPU surface physics or 64 MB startup upload, #112).

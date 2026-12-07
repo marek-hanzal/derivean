@@ -62,6 +62,12 @@ bool uploadSurfaceBoundaryLedgerBlocking(
     const std::array<SurfaceDomainLedgerEntry, engine::gpu::gpuSurfaceDomainCount>& ledger
 ) noexcept;
 
+// Submits a non-blocking single-copy-pass GPU->staging download of active surface cells, domain boundary
+// ledger, and GPU anchor interior column, returning the completion fence (caller waits and releases, #111).
+SDL_GPUFence* submitAsyncActiveSurfaceAndLedgerDownload(
+    const GpuSimulationResources& resources
+) noexcept;
+
 // Downloads active surface cells, domain boundary ledger, and GPU anchor interior column in one copy pass + fence (#111, #112).
 bool downloadActiveSurfaceAndLedger(
     const GpuSimulationResources& resources,

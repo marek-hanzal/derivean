@@ -1,4 +1,4 @@
-// Cohesive GPU contract test suite for #74/#111/#112 frame-budgeted replay, transactional Path A-D & live-shift rollback, authoritative GPU origin foot height parity, crosshair separation, and deferred reset grounding (2999 lines).
+// Cohesive GPU contract test suite for #74/#111/#112 frame-budgeted replay, async departing-region capture, transactional Path A-D & live-shift rollback, authoritative GPU origin foot height parity, crosshair separation, and deferred reset grounding (3109 lines).
 #include "GpuContractTestHelpers.hpp"
 #include "GpuContractTests.hpp"
 
@@ -119,9 +119,13 @@ bool verifyBudgetedReplayFrameTime74(const render::device::GraphicsDevice& graph
         return false;
     }
 
-    // Regression A (#74 review): Evicted site with 256 same-epoch 4 m shifts at t = 0 must NOT
-    // drain all 256 shifts synchronously inside preparePendingSurfaceTransition (previously ~120 ms).
+    // Regression A (#74, #111 review): Evicted site with 256 same-epoch 4 m shifts at t = 0 must NOT
+    // drain all 256 shifts synchronously OR stall on a 64 MiB departing-region cache download/copy inside
+    // preparePendingSurfaceTransition. Measure initial startup, per-frame prep/harvest, GPU dispatch+sync,
+    // and total replay frame separately, and verify async capture roundtrip + early-interruption parity.
     double shift256TransitionMs = 0.0;
+    double shift256WorstPrepMs = 0.0;
+    double shift256WorstGpuStepMs = 0.0;
     double shift256WorstFrameMs = 0.0;
     int shift256Frames = 0;
     {
@@ -161,6 +165,14 @@ bool verifyBudgetedReplayFrameTime74(const render::device::GraphicsDevice& graph
             engine::world::landAtPlanetDirection(shiftWorld, distantDir);
             shiftEngine.preparePendingSurfaceTransition(shiftWorld);
         }
+        std::vector<engine::gpu::GpuSurfaceCellState> expectedDepartingSiteStates;
+        std::array<render::simulation::SurfaceDomainLedgerEntry, engine::gpu::gpuSurfaceDomainCount>
+            expectedDepartingSiteLedger{};
+        if (!shiftEngine.downloadActiveSurfaceStates(expectedDepartingSiteStates) ||
+            !shiftEngine.downloadSurfaceBoundaryLedger(expectedDepartingSiteLedger)) {
+            shiftEngine.shutdown();
+            return false;
+        }
 
         // Return to evicted Site A at t = 0 (0 simulation events, 256 recorded shifts).
         engine::world::switchActiveViewMode(shiftWorld, engine::camera::ViewMode::OrbitalGlobe);
@@ -169,36 +181,134 @@ bool verifyBudgetedReplayFrameTime74(const render::device::GraphicsDevice& graph
         shiftEngine.preparePendingSurfaceTransition(shiftWorld);
         const auto transitionEnd = std::chrono::steady_clock::now();
         shift256TransitionMs = std::chrono::duration<double, std::milli>(transitionEnd - transitionStart).count();
+        const bool startedAsyncCapture = shiftEngine.isAsyncSurfaceCacheCaptureInProgress();
 
         if (!shiftEngine.isSurfaceTransitionInProgress() ||
+            !startedAsyncCapture ||
             shiftWorld.activeViewMode != engine::camera::ViewMode::OrbitalGlobe) {
-            std::fprintf(stderr, "[test-gpu] FAILED (#74 256-shift evicted): drained synchronously instead of budgeting!\n");
+            std::fprintf(
+                stderr,
+                "[test-gpu] FAILED (#74/#111 256-shift evicted): replay=%d asyncCapture=%d viewMode=%d\n",
+                shiftEngine.isSurfaceTransitionInProgress() ? 1 : 0,
+                startedAsyncCapture ? 1 : 0,
+                static_cast<int>(shiftWorld.activeViewMode)
+            );
             shiftEngine.shutdown();
             return false;
         }
 
         while (shiftEngine.isSurfaceTransitionInProgress() && shift256Frames < 100) {
             const auto frameStart = std::chrono::steady_clock::now();
-            stepEngineDesktopOrder(graphicsDevice, shiftEngine, shiftWorld, 0.0);
-            const auto frameEnd = std::chrono::steady_clock::now();
-            shift256WorstFrameMs = std::max(
-                shift256WorstFrameMs,
-                std::chrono::duration<double, std::milli>(frameEnd - frameStart).count()
+            shiftEngine.preparePendingSurfaceTransition(shiftWorld);
+            const auto prepEnd = std::chrono::steady_clock::now();
+
+            const double consumedSeconds = engine::world::consumeFrameSimulationDeltaSeconds(shiftWorld, 0.0);
+            SDL_GPUCommandBuffer* commandBuffer = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
+            shiftEngine.dispatchFrameSimulation(
+                commandBuffer,
+                shiftWorld,
+                consumedSeconds,
+                glm::vec3{0.0f, 2.0f, 0.0f},
+                glm::vec3{0.0f, -0.5f, -0.866f},
+                false
             );
+            SDL_GPUFence* fence = SDL_SubmitGPUCommandBufferAndAcquireFence(commandBuffer);
+            if (fence != nullptr) {
+                SDL_WaitForGPUFences(graphicsDevice.deviceHandle(), true, &fence, 1U);
+            }
+            shiftEngine.trackSubmittedFence(fence, false);
+            const auto frameEnd = std::chrono::steady_clock::now();
+
+            const double prepMs = std::chrono::duration<double, std::milli>(prepEnd - frameStart).count();
+            const double gpuStepMs = std::chrono::duration<double, std::milli>(frameEnd - prepEnd).count();
+            const double totalFrameMs = std::chrono::duration<double, std::milli>(frameEnd - frameStart).count();
+            shift256WorstPrepMs = std::max(shift256WorstPrepMs, prepMs);
+            shift256WorstGpuStepMs = std::max(shift256WorstGpuStepMs, gpuStepMs);
+            shift256WorstFrameMs = std::max(shift256WorstFrameMs, totalFrameMs);
             shift256Frames += 1;
         }
 
+        const bool completedAsyncCaptureDuringReplay = !shiftEngine.isAsyncSurfaceCacheCaptureInProgress();
         std::vector<engine::gpu::GpuSurfaceCellState> replayedShiftedStates;
         const bool downloaded = shiftEngine.downloadActiveSurfaceStates(replayedShiftedStates);
-        shiftEngine.shutdown();
-        if (!downloaded ||
-            shiftWorld.activeViewMode != engine::camera::ViewMode::SurfaceVoxels ||
+        const bool replayedSiteAMatched =
+            downloaded &&
+            completedAsyncCaptureDuringReplay &&
+            shiftWorld.activeViewMode == engine::camera::ViewMode::SurfaceVoxels &&
             std::memcmp(
                 expectedShiftedStates.data(),
                 replayedShiftedStates.data(),
                 expectedShiftedStates.size() * sizeof(engine::gpu::GpuSurfaceCellState)
-            ) != 0) {
-            std::fprintf(stderr, "[test-gpu] FAILED (#74 256-shift evicted): replayed surface diverged!\n");
+            ) == 0;
+
+        // Verify the asynchronously harvested departing site (distantSites[4]) hits Path A RAM cache bit-exact.
+        engine::world::switchActiveViewMode(shiftWorld, engine::camera::ViewMode::OrbitalGlobe);
+        engine::world::landAtPlanetDirection(shiftWorld, distantSites[4]);
+        shiftEngine.preparePendingSurfaceTransition(shiftWorld);
+        std::vector<engine::gpu::GpuSurfaceCellState> returnedDepartingStates;
+        std::array<render::simulation::SurfaceDomainLedgerEntry, engine::gpu::gpuSurfaceDomainCount>
+            returnedDepartingLedger{};
+        const bool returnedDepartingOk =
+            !shiftEngine.isSurfaceTransitionInProgress() &&
+            !shiftEngine.isAsyncSurfaceCacheCaptureInProgress() &&
+            shiftWorld.activeViewMode == engine::camera::ViewMode::SurfaceVoxels &&
+            shiftEngine.downloadActiveSurfaceStates(returnedDepartingStates) &&
+            shiftEngine.downloadSurfaceBoundaryLedger(returnedDepartingLedger) &&
+            std::memcmp(
+                expectedDepartingSiteStates.data(),
+                returnedDepartingStates.data(),
+                expectedDepartingSiteStates.size() * sizeof(engine::gpu::GpuSurfaceCellState)
+            ) == 0 &&
+            std::memcmp(
+                expectedDepartingSiteLedger.data(),
+                returnedDepartingLedger.data(),
+                sizeof(expectedDepartingSiteLedger)
+            ) == 0;
+
+        // Verify early interruption: depart distantSites[4] toward Site A (cached now -> evict Site A again via
+        // distantSites[0] so Site A enters multi-frame Path B with active async capture), run only 2 replay
+        // frames (2 of 8 slices harvested), then immediately return to distantSites[4] and verify bit-exactness.
+        for (int revisitIndex = 0; revisitIndex < 4; ++revisitIndex) {
+            engine::world::switchActiveViewMode(shiftWorld, engine::camera::ViewMode::OrbitalGlobe);
+            engine::world::landAtPlanetDirection(shiftWorld, distantSites[revisitIndex]);
+            shiftEngine.preparePendingSurfaceTransition(shiftWorld);
+        }
+        engine::world::switchActiveViewMode(shiftWorld, engine::camera::ViewMode::OrbitalGlobe);
+        engine::world::landAtPlanetDirection(shiftWorld, distantSites[4]);
+        shiftEngine.preparePendingSurfaceTransition(shiftWorld);
+        engine::world::switchActiveViewMode(shiftWorld, engine::camera::ViewMode::OrbitalGlobe);
+        engine::world::landAtPlanetDirection(shiftWorld, movedSiteADirection);
+        shiftEngine.preparePendingSurfaceTransition(shiftWorld);
+        for (int earlyFrame = 0; earlyFrame < 2; ++earlyFrame) {
+            stepEngineDesktopOrder(graphicsDevice, shiftEngine, shiftWorld, 0.0);
+        }
+        const bool stillHarvestingAfterTwoFrames = shiftEngine.isAsyncSurfaceCacheCaptureInProgress();
+        engine::world::switchActiveViewMode(shiftWorld, engine::camera::ViewMode::OrbitalGlobe);
+        engine::world::landAtPlanetDirection(shiftWorld, distantSites[4]);
+        shiftEngine.preparePendingSurfaceTransition(shiftWorld);
+        std::vector<engine::gpu::GpuSurfaceCellState> interruptedReturnStates;
+        const bool interruptedReturnOk =
+            stillHarvestingAfterTwoFrames &&
+            !shiftEngine.isSurfaceTransitionInProgress() &&
+            !shiftEngine.isAsyncSurfaceCacheCaptureInProgress() &&
+            shiftEngine.downloadActiveSurfaceStates(interruptedReturnStates) &&
+            std::memcmp(
+                expectedDepartingSiteStates.data(),
+                interruptedReturnStates.data(),
+                expectedDepartingSiteStates.size() * sizeof(engine::gpu::GpuSurfaceCellState)
+            ) == 0;
+
+        shiftEngine.shutdown();
+        if (!replayedSiteAMatched || !returnedDepartingOk || !interruptedReturnOk) {
+            std::fprintf(
+                stderr,
+                "[test-gpu] FAILED (#74/#111 256-shift evicted/async-cache): siteAMatched=%d asyncDone=%d cacheReturn=%d earlyInterrupt=%d (stillHarvesting2=%d)\n",
+                replayedSiteAMatched ? 1 : 0,
+                completedAsyncCaptureDuringReplay ? 1 : 0,
+                returnedDepartingOk ? 1 : 0,
+                interruptedReturnOk ? 1 : 0,
+                stillHarvestingAfterTwoFrames ? 1 : 0
+            );
             return false;
         }
     }
@@ -2978,10 +3088,10 @@ bool verifyBudgetedReplayFrameTime74(const render::device::GraphicsDevice& graph
     }
 
     std::printf(
-        "[test-gpu] #74 budgeted replay timings: 320-step (tr=%.2f ms, max=%.2f ms, f=%d) | 1280-step (tr=%.2f ms, max=%.2f ms, f=%d) | 256-shift (tr=%.2f ms, max=%.2f ms, f=%d) | 120-redirect (prepMax=%.2f ms, gpuMax=%.2f ms, totalMax=%.2f ms, f=%d)\n",
+        "[test-gpu] #74 budgeted replay timings: 320-step (tr=%.2f ms, max=%.2f ms, f=%d) | 1280-step (tr=%.2f ms, max=%.2f ms, f=%d) | 256-shift (tr=%.2f ms, prepMax=%.2f ms, gpuMax=%.2f ms, max=%.2f ms, f=%d) | 120-redirect (prepMax=%.2f ms, gpuMax=%.2f ms, totalMax=%.2f ms, f=%d)\n",
         transition320Ms, worstFrame320Ms, frames320,
         transition1280Ms, worstFrame1280Ms, frames1280,
-        shift256TransitionMs, shift256WorstFrameMs, shift256Frames,
+        shift256TransitionMs, shift256WorstPrepMs, shift256WorstGpuStepMs, shift256WorstFrameMs, shift256Frames,
         redirect120WorstPrepMs, redirect120WorstGpuStepMs, redirect120WorstFrameMs, redirect120TotalFrames
     );
     if (transition320Ms > 80.0 || transition1280Ms > 80.0 ||

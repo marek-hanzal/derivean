@@ -1,4 +1,4 @@
-// Cohesive RAII facade coordinating GPU planet/surface steps, canonical macro-step jumps, rate-independent orbital time-warp, 4-slot probe ring, D3-gated epoch-synced readbacks, and completion-gated fence retirement (1114 lines).
+// Cohesive RAII facade coordinating GPU planet/surface steps, canonical macro-step jumps, rate-independent orbital time-warp, 4-slot probe ring, D3-gated epoch-synced readbacks, and completion-gated fence retirement (1118 lines).
 #include "simulation/service/GpuSimulationEngine.hpp"
 
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
@@ -184,7 +184,7 @@ void applyPendingGpuResetsOnCommandBuffer(
         const SurfaceAnchorInteriorColumn resetInteriorColumn =
             sampleAuthoritativeHostInteriorColumn(worldState, worldState.surfaceAnchor);
         uploadSurfaceAnchorInteriorWithinCommandBuffer(commandBuffer, resources, resetInteriorColumn);
-        resetSurfaceRegionPersistence(persistence, worldState, true);
+        resetSurfaceRegionPersistence(persistence, worldState, true, &resources);
         worldState.requiresGpuPlanetReset = false;
     }
 
@@ -222,7 +222,7 @@ void applyPendingGpuResetsOnCommandBuffer(
             resources.domainShiftRemainderNorthMeters.fill(0.0);
             worldState.pendingGpuShiftEastMeters = 0.0;
             worldState.pendingGpuShiftNorthMeters = 0.0;
-            resetSurfaceRegionPersistence(persistence, worldState, false);
+            resetSurfaceRegionPersistence(persistence, worldState, false, &resources);
             resources.surfaceResetDomainsInitializedAnchorGeneration = worldState.surfaceAnchorGeneration;
         }
         // Defer publishing reset grounding and height until an authoritative GPU readback succeeds for the
@@ -544,11 +544,12 @@ bool GpuSimulationEngine::initialize(
         shutdown();
         return false;
     }
-    resetSurfaceRegionPersistence(persistence_, worldState, true);
+    resetSurfaceRegionPersistence(persistence_, worldState, true, &resources_);
     return true;
 }
 
 void GpuSimulationEngine::shutdown() noexcept {
+    discardPendingAsyncSurfaceCacheCapture(resources_, persistence_);
     releaseGpuSimulationResources(resources_);
     persistence_ = SurfaceRegionPersistenceState{};
 }
@@ -678,6 +679,7 @@ std::uint32_t GpuSimulationEngine::dispatchOrbitalTimeWarpBudget(
 bool GpuSimulationEngine::downloadActiveSurfaceStates(
     std::vector<engine::gpu::GpuSurfaceCellState>& outStates
 ) const {
+    advancePendingAsyncSurfaceCacheCapture(resources_, persistence_, true);
     return simulation::downloadActiveSurfaceStates(resources_, outStates);
 }
 
@@ -710,6 +712,7 @@ bool GpuSimulationEngine::uploadSurfaceStatesBlocking(std::span<const engine::gp
 bool GpuSimulationEngine::downloadSurfaceBoundaryLedger(
     std::array<SurfaceDomainLedgerEntry, engine::gpu::gpuSurfaceDomainCount>& outLedger
 ) const {
+    advancePendingAsyncSurfaceCacheCapture(resources_, persistence_, true);
     return simulation::downloadSurfaceBoundaryLedger(resources_, outLedger);
 }
 
@@ -1045,6 +1048,7 @@ void GpuSimulationEngine::pollCompletedReadbacks(engine::world::SimulationWorldS
     }
 
     retireCompletedSubmissionFences(resources_, waitForCompletion);
+    advancePendingAsyncSurfaceCacheCapture(resources_, persistence_, waitForCompletion);
 
     // Harvest every completed slot in the 4-slot probe ring via the shared generation-checked helper (#110 P1).
     harvestCompletedProbeSlots(resources_, worldState, waitForCompletion);

@@ -1,3 +1,4 @@
+// Cohesive zero-allocation Delaunay spatial patch builder and epoch-keyed planetary vertex snapshot resolver for surface initialization and replay (#107, #111) (266 lines).
 #include "gpu/fn/BuildGpuInitialBuffers.hpp"
 
 #include "interior/fn/InteriorProperties.hpp"
@@ -8,8 +9,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
-#include <queue>
-#include <unordered_set>
+#include <cstddef>
 #include <utility>
 
 namespace derivean::engine::gpu {
@@ -72,29 +72,49 @@ SurfacePlanetSpatialPatch buildSurfacePlanetSpatialPatchWithResolver(
           ))
         : -1.0f;
 
-    // Best-first BFS outward from the anchor's Delaunay triangle collects the closest <=48 triangles
-    // (>150 km coverage radius around Domain 3's 23.2 km half-diagonal on a 110 km SCVT grid, #107).
-    using Candidate = std::pair<double, std::uint32_t>;
-    std::priority_queue<Candidate> frontier;
-    std::unordered_set<std::uint32_t> visited;
-    visited.reserve(kMaxSurfacePlanetPatchTriangles * 3U);
-    auto pushCandidate = [&](std::uint32_t triangleIndex) {
-        if (triangleIndex >= static_cast<std::uint32_t>(planetGrid.triangles.size())) {
+    // Zero-allocation best-first BFS outward from the anchor's Delaunay triangle collects the closest <=48
+    // triangles (>150 km coverage radius around Domain 3's 23.2 km half-diagonal on a 110 km SCVT grid, #107, #111).
+    // Maximum distinct visited candidates across 48 popped triangles (3 neighbors each) is 1 + 48 * 3 = 145 <= 192.
+    struct FrontierCandidate {
+        double alignment;
+        std::uint32_t triangleIndex;
+    };
+    constexpr std::size_t kMaximumFrontierCapacity = kMaxSurfacePlanetPatchTriangles * 4U;
+    std::array<FrontierCandidate, kMaximumFrontierCapacity> frontierHeap{};
+    std::size_t frontierHeapCount = 0U;
+    std::array<std::uint32_t, kMaximumFrontierCapacity> visitedTriangleIndices{};
+    std::size_t visitedTriangleCount = 0U;
+
+    const auto compareFrontierCandidate = [](const FrontierCandidate& left, const FrontierCandidate& right) noexcept {
+        if (left.alignment != right.alignment) {
+            return left.alignment < right.alignment;
+        }
+        return left.triangleIndex < right.triangleIndex;
+    };
+    auto pushCandidate = [&](std::uint32_t triangleIndex) noexcept {
+        if (triangleIndex >= static_cast<std::uint32_t>(planetGrid.triangles.size()) ||
+            visitedTriangleCount >= kMaximumFrontierCapacity ||
+            frontierHeapCount >= kMaximumFrontierCapacity) {
             return;
         }
-        if (visited.insert(triangleIndex).second) {
-            const double alignment = simulation::math::computeDotProduct(
-                planetGrid.triangles[triangleIndex].centroidDirection,
-                surfaceAnchor.anchorDirection
-            );
-            frontier.emplace(alignment, triangleIndex);
+        for (std::size_t visitedIndex = 0U; visitedIndex < visitedTriangleCount; ++visitedIndex) {
+            if (visitedTriangleIndices[visitedIndex] == triangleIndex) {
+                return;
+            }
         }
+        visitedTriangleIndices[visitedTriangleCount++] = triangleIndex;
+        const double alignment = simulation::math::computeDotProduct(
+            planetGrid.triangles[triangleIndex].centroidDirection,
+            surfaceAnchor.anchorDirection
+        );
+        frontierHeap[frontierHeapCount++] = FrontierCandidate{alignment, triangleIndex};
+        std::push_heap(frontierHeap.begin(), frontierHeap.begin() + static_cast<std::ptrdiff_t>(frontierHeapCount), compareFrontierCandidate);
     };
     pushCandidate(startTriangleIndex);
 
-    while (!frontier.empty() && patch.triangleCount < kMaxSurfacePlanetPatchTriangles) {
-        const std::uint32_t triIndex = frontier.top().second;
-        frontier.pop();
+    while (frontierHeapCount > 0U && patch.triangleCount < kMaxSurfacePlanetPatchTriangles) {
+        std::pop_heap(frontierHeap.begin(), frontierHeap.begin() + static_cast<std::ptrdiff_t>(frontierHeapCount), compareFrontierCandidate);
+        const std::uint32_t triIndex = frontierHeap[--frontierHeapCount].triangleIndex;
         const auto& tri = planetGrid.triangles[triIndex];
         for (const std::uint32_t neighborTri : tri.neighborTriangleIndices) {
             pushCandidate(neighborTri);

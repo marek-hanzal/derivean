@@ -779,7 +779,7 @@ bool prepareSurfaceShiftOnScratchBuffers(
     if (hasSpatialPatch) {
         SDL_GPUTransferBufferLocation patchTransferSource{resources.surfacePlanetPatchUploadBuffer, 0U};
         SDL_GPUBufferRegion patchBufferDestination{resources.surfacePlanetPatchBuffer, 0U, patchByteCount};
-        SDL_UploadToGPUBuffer(preparationCopyPass, &patchTransferSource, &patchBufferDestination, true);
+        SDL_UploadToGPUBuffer(preparationCopyPass, &patchTransferSource, &patchBufferDestination, false);
     }
     SDL_GPUBufferLocation ledgerSourceLocation{resources.domainBoundaryLedgerBuffer, 0U};
     SDL_GPUBufferLocation ledgerScratchDestinationLocation{resources.domainBoundaryLedgerScratchBuffer, 0U};

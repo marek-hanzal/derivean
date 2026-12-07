@@ -1,4 +1,4 @@
-// Cohesive LRU cache, orbital macro-epoch invalidation, epoch-deduplicated vertex snapshot compaction, and transactional GPU-initialized landing transitions (980 lines).
+// Cohesive LRU cache with warm in-place slot reuse, frame-budgeted async departing-region capture, orbital macro-epoch invalidation, epoch-deduplicated vertex snapshot compaction, and transactional GPU-initialized landing transitions (1234 lines).
 #include "simulation/fn/SurfaceRegionPersistence.hpp"
 
 #include "gpu/fn/BuildGpuInitialBuffers.hpp"
@@ -15,7 +15,9 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstddef>
 #include <cstdio>
+#include <cstring>
 
 namespace derivean::render::simulation {
 
@@ -71,88 +73,163 @@ const VisitedSurfaceRegionHistory* findVisitedRegionHistory(
     return nullptr;
 }
 
-void saveDepartingRegionToCache(
-    GpuSimulationResources& resources,
+void releasePendingAsyncCaptureFence(
+    SDL_GPUDevice* gpuDevice,
+    PendingAsyncSurfaceCacheCapture& capture
+) noexcept {
+    if (gpuDevice != nullptr && capture.downloadFence != nullptr) {
+        // Always wait on the fence before release so SDL3 D3D12 purges submittedCommandBuffers
+        // cleanly before returning the fence to availableFences (#107, #111).
+        SDL_WaitForGPUFences(gpuDevice, true, &capture.downloadFence, 1U);
+        SDL_ReleaseGPUFence(gpuDevice, capture.downloadFence);
+    }
+    capture.downloadFence = nullptr;
+    capture.isDownloadSignaled = false;
+}
+
+void applyHarvestedDepartureLedgerToHistories(
+    SurfaceRegionPersistenceState& persistence,
+    const PendingAsyncSurfaceCacheCapture& capture
+) noexcept {
+    if (computeGreatCircleDistanceMeters(
+            persistence.activeRegionHistory.currentAnchor.anchorDirection,
+            capture.departingAnchor.anchorDirection,
+            capture.planetRadiusMeters
+        ) < 1.0) {
+        persistence.activeRegionHistory.hasDepartureBoundaryLedger = true;
+        persistence.activeRegionHistory.departureLedgerEventIndex = capture.savedCompletedStepCount;
+        persistence.activeRegionHistory.departureLedgerShiftCount = capture.departingShiftCount;
+        persistence.activeRegionHistory.departureBoundaryLedger = capture.harvestedBoundaryLedger;
+    }
+    for (VisitedSurfaceRegionHistory& existingHistory : persistence.visitedRegionHistories) {
+        if (computeGreatCircleDistanceMeters(
+                existingHistory.currentAnchor.anchorDirection,
+                capture.departingAnchor.anchorDirection,
+                capture.planetRadiusMeters
+            ) < 1.0) {
+            existingHistory.hasDepartureBoundaryLedger = true;
+            existingHistory.departureLedgerEventIndex = capture.savedCompletedStepCount;
+            existingHistory.departureLedgerShiftCount = capture.departingShiftCount;
+            existingHistory.departureBoundaryLedger = capture.harvestedBoundaryLedger;
+            break;
+        }
+    }
+}
+
+void abortPendingAsyncSurfaceCacheCapture(
+    const GpuSimulationResources& resources,
+    SurfaceRegionPersistenceState& persistence
+) noexcept {
+    auto& capture = persistence.pendingAsyncCacheCapture;
+    if (!capture.isActive) {
+        return;
+    }
+    releasePendingAsyncCaptureFence(resources.gpuDevice, capture);
+    if (capture.copiedCellCount == 0U && capture.targetCacheSlotIndex < persistence.surfaceRegionCache.size()) {
+        if (capture.isAppendedSlot &&
+            capture.targetCacheSlotIndex + 1U == persistence.surfaceRegionCache.size()) {
+            persistence.surfaceRegionCache.pop_back();
+        } else {
+            persistence.surfaceRegionCache[capture.targetCacheSlotIndex].isAsyncCaptureInProgress = false;
+        }
+    } else if (capture.targetCacheSlotIndex < persistence.surfaceRegionCache.size()) {
+        persistence.surfaceRegionCache[capture.targetCacheSlotIndex].isAsyncCaptureInProgress = false;
+    }
+    capture = PendingAsyncSurfaceCacheCapture{};
+}
+
+bool beginAsyncDepartingRegionCacheCapture(
+    const GpuSimulationResources& resources,
     SurfaceRegionPersistenceState& persistence,
     const engine::world::SimulationWorldState& worldState,
     const engine::voxel::SurfaceAnchor& departingAnchor,
     const engine::voxel::SurfaceAnchor& protectedTargetAnchor,
     std::uint64_t executedStepCount
 ) {
+    advancePendingAsyncSurfaceCacheCapture(resources, persistence, true);
+
     const double planetRadius = worldState.planetConfiguration.planetRadiusMeters;
     persistence.activeRegionHistory.currentAnchor = departingAnchor;
-
-    std::vector<engine::gpu::GpuSurfaceCellState> departingSnapshot;
-    std::array<SurfaceDomainLedgerEntry, engine::gpu::gpuSurfaceDomainCount> departingLedger{};
-    SurfaceAnchorInteriorColumn departingInteriorColumn{};
-    if (!downloadActiveSurfaceAndLedger(resources, departingSnapshot, departingLedger, departingInteriorColumn)) {
-        upsertVisitedRegionHistory(persistence, persistence.activeRegionHistory, planetRadius);
-        return;
-    }
-    persistence.activeRegionHistory.hasDepartureBoundaryLedger = true;
-    persistence.activeRegionHistory.departureLedgerEventIndex = executedStepCount;
-    persistence.activeRegionHistory.departureLedgerShiftCount = persistence.activeRegionHistory.appliedShifts.size();
-    persistence.activeRegionHistory.departureBoundaryLedger = departingLedger;
     upsertVisitedRegionHistory(persistence, persistence.activeRegionHistory, planetRadius);
 
-    auto existingDeparting = std::find_if(
-        persistence.surfaceRegionCache.begin(),
-        persistence.surfaceRegionCache.end(),
-        [&](const CachedSurfaceRegion& entry) {
-            return computeGreatCircleDistanceMeters(
-                       entry.surfaceAnchor.anchorDirection,
-                       departingAnchor.anchorDirection,
-                       planetRadius
-                   ) < 1.0;
-        }
-    );
-    if (existingDeparting != persistence.surfaceRegionCache.end()) {
-        existingDeparting->surfaceAnchor = departingAnchor;
-        existingDeparting->savedCompletedStepCount = executedStepCount;
-        existingDeparting->savedElapsedTimeSeconds = worldState.elapsedSimulationSeconds;
-        existingDeparting->lastUsedSequenceNumber = ++persistence.cacheAccessSequenceCounter;
-        existingDeparting->domainShiftRemainderEastMeters = resources.domainShiftRemainderEastMeters;
-        existingDeparting->domainShiftRemainderNorthMeters = resources.domainShiftRemainderNorthMeters;
-        existingDeparting->boundaryLedger = departingLedger;
-        existingDeparting->interiorColumn = departingInteriorColumn;
-        existingDeparting->surfaceCellStates = std::move(departingSnapshot);
-        return;
+    SDL_GPUFence* downloadFence = submitAsyncActiveSurfaceAndLedgerDownload(resources);
+    if (downloadFence == nullptr) {
+        return false;
     }
 
-    if (persistence.surfaceRegionCache.size() >= kMaximumCachedSurfaceRegions) {
-        auto oldestEvictable = persistence.surfaceRegionCache.end();
-        for (auto iterator = persistence.surfaceRegionCache.begin();
-             iterator != persistence.surfaceRegionCache.end();
-             ++iterator) {
-            const bool isProtectedTarget = computeGreatCircleDistanceMeters(
-                                               iterator->surfaceAnchor.anchorDirection,
-                                               protectedTargetAnchor.anchorDirection,
-                                               planetRadius
-                                           ) < 1.0;
-            if (isProtectedTarget) {
-                continue;
-            }
-            if (oldestEvictable == persistence.surfaceRegionCache.end() ||
-                iterator->lastUsedSequenceNumber < oldestEvictable->lastUsedSequenceNumber) {
-                oldestEvictable = iterator;
-            }
-        }
-        if (oldestEvictable != persistence.surfaceRegionCache.end()) {
-            persistence.surfaceRegionCache.erase(oldestEvictable);
+    // Reuse either the departing region's existing slot or the oldest evictable slot IN PLACE so
+    // cache evictions never VirtualAlloc/VirtualFree 64 MiB vectors on the transition frame (#111).
+    std::size_t targetSlotIndex = persistence.surfaceRegionCache.size();
+    bool isAppendedSlot = false;
+    for (std::size_t slotIndex = 0U; slotIndex < persistence.surfaceRegionCache.size(); ++slotIndex) {
+        const CachedSurfaceRegion& entry = persistence.surfaceRegionCache[slotIndex];
+        if (!entry.isAsyncCaptureInProgress &&
+            computeGreatCircleDistanceMeters(
+                entry.surfaceAnchor.anchorDirection,
+                departingAnchor.anchorDirection,
+                planetRadius
+            ) < 1.0) {
+            targetSlotIndex = slotIndex;
+            break;
         }
     }
 
-    persistence.surfaceRegionCache.push_back(CachedSurfaceRegion{
+    if (targetSlotIndex == persistence.surfaceRegionCache.size()) {
+        if (persistence.surfaceRegionCache.size() < kMaximumCachedSurfaceRegions) {
+            persistence.surfaceRegionCache.emplace_back();
+            targetSlotIndex = persistence.surfaceRegionCache.size() - 1U;
+            isAppendedSlot = true;
+        } else {
+            std::size_t oldestEvictableIndex = persistence.surfaceRegionCache.size();
+            for (std::size_t slotIndex = 0U; slotIndex < persistence.surfaceRegionCache.size(); ++slotIndex) {
+                const CachedSurfaceRegion& entry = persistence.surfaceRegionCache[slotIndex];
+                const bool isProtectedTarget =
+                    !entry.isAsyncCaptureInProgress &&
+                    computeGreatCircleDistanceMeters(
+                        entry.surfaceAnchor.anchorDirection,
+                        protectedTargetAnchor.anchorDirection,
+                        planetRadius
+                    ) < 1.0;
+                if (isProtectedTarget) {
+                    continue;
+                }
+                if (oldestEvictableIndex == persistence.surfaceRegionCache.size() ||
+                    entry.lastUsedSequenceNumber <
+                        persistence.surfaceRegionCache[oldestEvictableIndex].lastUsedSequenceNumber) {
+                    oldestEvictableIndex = slotIndex;
+                }
+            }
+            if (oldestEvictableIndex < persistence.surfaceRegionCache.size()) {
+                targetSlotIndex = oldestEvictableIndex;
+            } else {
+                persistence.surfaceRegionCache.emplace_back();
+                targetSlotIndex = persistence.surfaceRegionCache.size() - 1U;
+                isAppendedSlot = true;
+            }
+        }
+    }
+
+    persistence.surfaceRegionCache[targetSlotIndex].isAsyncCaptureInProgress = true;
+    persistence.pendingAsyncCacheCapture = PendingAsyncSurfaceCacheCapture{
+        true,
+        false,
+        false,
+        isAppendedSlot,
+        downloadFence,
+        targetSlotIndex,
+        0U,
+        planetRadius,
         departingAnchor,
         executedStepCount,
         worldState.elapsedSimulationSeconds,
         ++persistence.cacheAccessSequenceCounter,
+        persistence.activeRegionHistory.appliedShifts.size(),
         resources.domainShiftRemainderEastMeters,
         resources.domainShiftRemainderNorthMeters,
-        departingLedger,
-        departingInteriorColumn,
-        std::move(departingSnapshot),
-    });
+        {},
+        {},
+    };
+    return true;
 }
 
 void compactActiveRegionShiftHistoryIfFullyEvicted(SurfaceRegionPersistenceState& persistence) noexcept {
@@ -385,11 +462,146 @@ std::size_t computeRetainedShiftHistoryBytes(const SurfaceRegionPersistenceState
     return totalBytes;
 }
 
+void advancePendingAsyncSurfaceCacheCapture(
+    const GpuSimulationResources& resources,
+    SurfaceRegionPersistenceState& persistence,
+    bool waitForCompletion
+) {
+    auto& capture = persistence.pendingAsyncCacheCapture;
+    if (!capture.isActive) {
+        return;
+    }
+    if (resources.gpuDevice == nullptr ||
+        resources.surfaceDownloadBuffer == nullptr ||
+        resources.ledgerDownloadBuffer == nullptr ||
+        resources.surfaceAnchorInteriorDownloadBuffer == nullptr ||
+        capture.targetCacheSlotIndex >= persistence.surfaceRegionCache.size()) {
+        abortPendingAsyncSurfaceCacheCapture(resources, persistence);
+        return;
+    }
+
+    if (!capture.isDownloadSignaled) {
+        if (capture.downloadFence == nullptr) {
+            capture.isDownloadSignaled = true;
+        } else if (waitForCompletion) {
+            SDL_WaitForGPUFences(resources.gpuDevice, true, &capture.downloadFence, 1U);
+            capture.isDownloadSignaled = true;
+        } else if (SDL_QueryGPUFence(resources.gpuDevice, capture.downloadFence)) {
+            capture.isDownloadSignaled = true;
+        } else {
+            return;
+        }
+    }
+
+    if (!capture.hasHarvestedLedgerAndInterior) {
+        constexpr std::uint32_t ledgerBytes =
+            engine::gpu::gpuSurfaceDomainCount * static_cast<std::uint32_t>(sizeof(SurfaceDomainLedgerEntry));
+        constexpr std::uint32_t anchorInteriorBytes = static_cast<std::uint32_t>(sizeof(SurfaceAnchorInteriorColumn));
+
+        void* mappedLedger = SDL_MapGPUTransferBuffer(resources.gpuDevice, resources.ledgerDownloadBuffer, false);
+        if (mappedLedger == nullptr) {
+            abortPendingAsyncSurfaceCacheCapture(resources, persistence);
+            return;
+        }
+        std::memcpy(capture.harvestedBoundaryLedger.data(), mappedLedger, ledgerBytes);
+        SDL_UnmapGPUTransferBuffer(resources.gpuDevice, resources.ledgerDownloadBuffer);
+
+        void* mappedInterior =
+            SDL_MapGPUTransferBuffer(resources.gpuDevice, resources.surfaceAnchorInteriorDownloadBuffer, false);
+        if (mappedInterior == nullptr) {
+            abortPendingAsyncSurfaceCacheCapture(resources, persistence);
+            return;
+        }
+        std::memcpy(&capture.harvestedInteriorColumn, mappedInterior, anchorInteriorBytes);
+        SDL_UnmapGPUTransferBuffer(resources.gpuDevice, resources.surfaceAnchorInteriorDownloadBuffer);
+
+        applyHarvestedDepartureLedgerToHistories(persistence, capture);
+        capture.hasHarvestedLedgerAndInterior = true;
+    }
+
+    constexpr std::size_t totalCellCount = static_cast<std::size_t>(engine::gpu::gpuSurfaceTotalCellCount);
+    CachedSurfaceRegion& targetSlot = persistence.surfaceRegionCache[capture.targetCacheSlotIndex];
+    if (capture.copiedCellCount < totalCellCount) {
+        const std::size_t remainingCells = totalCellCount - capture.copiedCellCount;
+        const std::size_t sliceCellCount = waitForCompletion
+            ? remainingCells
+            : std::min(remainingCells, PendingAsyncSurfaceCacheCapture::kCellsPerHarvestSlice);
+
+        const std::size_t targetEndCellCount = capture.copiedCellCount + sliceCellCount;
+        void* mappedSurface = SDL_MapGPUTransferBuffer(resources.gpuDevice, resources.surfaceDownloadBuffer, false);
+        if (mappedSurface == nullptr) {
+            abortPendingAsyncSurfaceCacheCapture(resources, persistence);
+            return;
+        }
+        const auto* sourceCells =
+            static_cast<const engine::gpu::GpuSurfaceCellState*>(mappedSurface) + capture.copiedCellCount;
+        if (targetSlot.surfaceCellStates.size() == capture.copiedCellCount) {
+            // Cold slot: copy directly into reserved capacity without redundant zero-initialization (#111 Pass 2).
+            if (targetSlot.surfaceCellStates.capacity() < totalCellCount) {
+                targetSlot.surfaceCellStates.reserve(totalCellCount);
+            }
+            targetSlot.surfaceCellStates.insert(
+                targetSlot.surfaceCellStates.end(),
+                sourceCells,
+                sourceCells + sliceCellCount
+            );
+        } else {
+            // Warm reused slot: overwrite existing 64 MiB storage in place (zero VirtualAlloc/VirtualFree).
+            if (targetSlot.surfaceCellStates.size() < targetEndCellCount) {
+                targetSlot.surfaceCellStates.resize(targetEndCellCount);
+            }
+            std::memcpy(
+                targetSlot.surfaceCellStates.data() + capture.copiedCellCount,
+                sourceCells,
+                sliceCellCount * sizeof(engine::gpu::GpuSurfaceCellState)
+            );
+        }
+        SDL_UnmapGPUTransferBuffer(resources.gpuDevice, resources.surfaceDownloadBuffer);
+        capture.copiedCellCount = targetEndCellCount;
+    }
+
+    if (capture.copiedCellCount >= totalCellCount) {
+        targetSlot.surfaceAnchor = capture.departingAnchor;
+        targetSlot.savedCompletedStepCount = capture.savedCompletedStepCount;
+        targetSlot.savedElapsedTimeSeconds = capture.savedElapsedTimeSeconds;
+        targetSlot.lastUsedSequenceNumber = capture.cacheAccessSequenceNumber;
+        targetSlot.domainShiftRemainderEastMeters = capture.domainShiftRemainderEastMeters;
+        targetSlot.domainShiftRemainderNorthMeters = capture.domainShiftRemainderNorthMeters;
+        targetSlot.boundaryLedger = capture.harvestedBoundaryLedger;
+        targetSlot.interiorColumn = capture.harvestedInteriorColumn;
+        targetSlot.isAsyncCaptureInProgress = false;
+
+        releasePendingAsyncCaptureFence(resources.gpuDevice, capture);
+        capture = PendingAsyncSurfaceCacheCapture{};
+    }
+}
+
+void discardPendingAsyncSurfaceCacheCapture(
+    const GpuSimulationResources& resources,
+    SurfaceRegionPersistenceState& persistence
+) noexcept {
+    auto& capture = persistence.pendingAsyncCacheCapture;
+    if (!capture.isActive) {
+        return;
+    }
+    releasePendingAsyncCaptureFence(resources.gpuDevice, capture);
+    if (capture.targetCacheSlotIndex < persistence.surfaceRegionCache.size()) {
+        persistence.surfaceRegionCache[capture.targetCacheSlotIndex].isAsyncCaptureInProgress = false;
+    }
+    capture = PendingAsyncSurfaceCacheCapture{};
+}
+
 void resetSurfaceRegionPersistence(
     SurfaceRegionPersistenceState& persistence,
     engine::world::SimulationWorldState& worldState,
-    bool clearCommittedTimeline
+    bool clearCommittedTimeline,
+    const GpuSimulationResources* resources
 ) {
+    if (resources != nullptr) {
+        discardPendingAsyncSurfaceCacheCapture(*resources, persistence);
+    } else {
+        persistence.pendingAsyncCacheCapture = PendingAsyncSurfaceCacheCapture{};
+    }
     if (clearCommittedTimeline) {
         persistence.committedSimulationEvents.clear();
     }
@@ -492,6 +704,7 @@ void preparePendingSurfaceTransition(
     //    surface RAM caches and origin histories, while keeping activeSurfaceBufferMacroEpoch distinct
     //    until the GPU active surface buffer is actually rebuilt from the evolved planet (#87).
     if (worldState.orbitalMacroEpoch != persistence.cachedOrbitalMacroEpoch) {
+        discardPendingAsyncSurfaceCacheCapture(resources, persistence);
         persistence.surfaceRegionCache.clear();
         persistence.visitedRegionHistories.clear();
         persistence.replayState = PendingSurfaceReplayState{};
@@ -516,6 +729,9 @@ void preparePendingSurfaceTransition(
     }
 
     if (!worldState.pendingSurfaceTransition.pendingRegionSwitch) {
+        // Harvest one 8 MiB slice of any background departing-region capture per frame (~0.2-0.8 ms)
+        // before finalizing any pending arrival probe (#111).
+        advancePendingAsyncSurfaceCacheCapture(resources, persistence, false);
         completePendingArrivalProbeIfReady(resources, persistence, worldState);
         return;
     }
@@ -524,13 +740,32 @@ void preparePendingSurfaceTransition(
     worldState.pendingSurfaceTransition.pendingRegionSwitch = false;
     const double planetRadius = worldState.planetConfiguration.planetRadiusMeters;
     const std::uint64_t executedStepCount = static_cast<std::uint64_t>(persistence.committedSimulationEvents.size());
+    const bool wasReplayActive = persistence.replayState.isActive;
+
+    // Only stall to finish an earlier background departure capture if this transition will reuse
+    // surfaceDownloadBuffer (!wasReplayActive && !activeSurfaceStale) or targets the exact region
+    // currently being harvested. Mid-replay redirects to other targets keep harvesting 8 MiB/frame (#111 Pass 2).
+    const bool targetsPendingCapturedRegion =
+        persistence.pendingAsyncCacheCapture.isActive &&
+        computeGreatCircleDistanceMeters(
+            persistence.pendingAsyncCacheCapture.departingAnchor.anchorDirection,
+            transition.targetAnchor.anchorDirection,
+            planetRadius
+        ) < 1.0;
+    const bool willStartNewDepartureCapture = !wasReplayActive && !activeSurfaceStale;
+    advancePendingAsyncSurfaceCacheCapture(
+        resources,
+        persistence,
+        willStartNewDepartureCapture || targetsPendingCapturedRegion
+    );
 
     auto findCached = [&](const engine::voxel::SurfaceAnchor& anchor) {
         return std::find_if(
             persistence.surfaceRegionCache.begin(),
             persistence.surfaceRegionCache.end(),
             [&](const CachedSurfaceRegion& entry) {
-                return computeGreatCircleDistanceMeters(
+                return !entry.isAsyncCaptureInProgress &&
+                       computeGreatCircleDistanceMeters(
                            entry.surfaceAnchor.anchorDirection,
                            anchor.anchorDirection,
                            planetRadius
@@ -549,13 +784,15 @@ void preparePendingSurfaceTransition(
     const std::size_t savedDepartureLedgerShiftCount = persistence.activeRegionHistory.departureLedgerShiftCount;
     const auto savedDepartureBoundaryLedger = persistence.activeRegionHistory.departureBoundaryLedger;
     auto restoreDepartingDepartureLedgerState = [&]() noexcept {
+        if (willStartNewDepartureCapture) {
+            abortPendingAsyncSurfaceCacheCapture(resources, persistence);
+        }
         persistence.activeRegionHistory.hasDepartureBoundaryLedger = savedHasDepartureBoundaryLedger;
         persistence.activeRegionHistory.departureLedgerEventIndex = savedDepartureLedgerEventIndex;
         persistence.activeRegionHistory.departureLedgerShiftCount = savedDepartureLedgerShiftCount;
         persistence.activeRegionHistory.departureBoundaryLedger = savedDepartureBoundaryLedger;
     };
 
-    const bool wasReplayActive = persistence.replayState.isActive;
     const bool hasUnsyncedLiveSurfaceShift =
         !wasReplayActive &&
         !activeSurfaceStale &&
@@ -563,15 +800,23 @@ void preparePendingSurfaceTransition(
          std::abs(worldState.pendingGpuShiftNorthMeters) > 1.0e-6);
     const engine::voxel::SurfaceAnchor& committedDepartingAnchor =
         hasUnsyncedLiveSurfaceShift ? persistence.activeRegionHistory.currentAnchor : transition.previousAnchor;
-    if (!wasReplayActive && !activeSurfaceStale) {
-        saveDepartingRegionToCache(
-            resources,
-            persistence,
-            worldState,
-            committedDepartingAnchor,
-            transition.targetAnchor,
-            executedStepCount
-        );
+    const bool isSelfAnchorTransition =
+        computeGreatCircleDistanceMeters(
+            committedDepartingAnchor.anchorDirection,
+            transition.targetAnchor.anchorDirection,
+            planetRadius
+        ) < 1.0;
+    if (willStartNewDepartureCapture) {
+        if (beginAsyncDepartingRegionCacheCapture(
+                resources,
+                persistence,
+                worldState,
+                committedDepartingAnchor,
+                transition.targetAnchor,
+                executedStepCount
+            ) && isSelfAnchorTransition) {
+            advancePendingAsyncSurfaceCacheCapture(resources, persistence, true);
+        }
     }
 
     // Path A: Hot RAM cache hit. Commit GPU upload before mutating surface anchor, remainders, or replay (#111).
@@ -617,6 +862,9 @@ void preparePendingSurfaceTransition(
             executedStepCount,
             {}
         );
+        if (!persistence.replayState.isActive) {
+            advancePendingAsyncSurfaceCacheCapture(resources, persistence, true);
+        }
         return;
     }
 
@@ -675,6 +923,9 @@ void preparePendingSurfaceTransition(
             evictedHistory->appliedShifts,
             true
         );
+        if (!persistence.replayState.isActive) {
+            advancePendingAsyncSurfaceCacheCapture(resources, persistence, true);
+        }
         return;
     }
 
@@ -877,6 +1128,7 @@ void preparePendingSurfaceTransition(
             worldState.pendingSurfaceTransition.isReplayInProgress = false;
             worldState.pendingSurfaceTransition.replayProgressFraction = 1.0;
             worldState.activeViewMode = engine::camera::ViewMode::SurfaceVoxels;
+            advancePendingAsyncSurfaceCacheCapture(resources, persistence, true);
         } else {
             persistence.replayState = PendingSurfaceReplayState{};
             persistence.replayState.isActive = true;
@@ -966,6 +1218,7 @@ void preparePendingSurfaceTransition(
         worldState.pendingSurfaceTransition.isReplayInProgress = false;
         worldState.pendingSurfaceTransition.replayProgressFraction = 1.0;
         worldState.activeViewMode = engine::camera::ViewMode::SurfaceVoxels;
+        advancePendingAsyncSurfaceCacheCapture(resources, persistence, true);
     } else {
         persistence.replayState.isActive = true;
         persistence.replayState.awaitingArrivalProbe = true;

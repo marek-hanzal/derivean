@@ -12,11 +12,27 @@
 namespace derivean::render::simulation {
 
 // Clears all caches/histories and seeds the active region origin record for the current anchor.
+// When resources is non-null, cleanly retires any in-flight async departing-region capture fence first.
 void resetSurfaceRegionPersistence(
     SurfaceRegionPersistenceState& persistence,
     engine::world::SimulationWorldState& worldState,
-    bool clearCommittedTimeline
+    bool clearCommittedTimeline,
+    const GpuSimulationResources* resources = nullptr
 );
+
+// Advances an active non-blocking departing-region GPU->RAM capture by one 8 MiB slice (waitForCompletion=false)
+// or completes all remaining slices synchronously (waitForCompletion=true) and retires its GPU fence (#111).
+void advancePendingAsyncSurfaceCacheCapture(
+    const GpuSimulationResources& resources,
+    SurfaceRegionPersistenceState& persistence,
+    bool waitForCompletion
+);
+
+// Cleanly waits for and releases any in-flight async capture fence before clearing caches or shutting down (#111).
+void discardPendingAsyncSurfaceCacheCapture(
+    const GpuSimulationResources& resources,
+    SurfaceRegionPersistenceState& persistence
+) noexcept;
 
 // Samples the authoritative hosting SCVT planet cell's interior thermal column at `anchor` (#93).
 SurfaceAnchorInteriorColumn sampleAuthoritativeHostInteriorColumn(
