@@ -1,4 +1,4 @@
-// Cohesive #143 GPU contract for independent radiation switches, shortwave-only phase feedback and saturation, and A/B reporting (256 lines).
+// Cohesive GPU contract for independent radiation switches, shortwave-only phase feedback and saturation, and their A/B and surface HUD reporting (303 lines).
 #include "AblationExperimentRunner.hpp"
 #include "GpuContractTests.hpp"
 
@@ -71,6 +71,47 @@ bool sampleRadiation(
     return true;
 }
 
+bool verifySurfaceLongwaveInspection(
+    engine::world::SimulationWorldState& worldState,
+    const engine::gpu::GpuSurfaceProbeResult& probe
+) {
+    constexpr float viewportAspectRatio = 16.0f / 9.0f;
+    const auto localSample = engine::world::buildFrameDiagnosticReport(
+        worldState, probe, viewportAspectRatio, 0.5f, 0.5f, 60.0
+    ).inspectedVoxelColumn;
+
+    // At 60 km the crosshair uses the planetary horizon beyond the local domains.
+    const auto initialCameraState = worldState.cameraState;
+    worldState.cameraState.surfacePositionMeters = glm::vec3{0.0f, 60'000.0f, 0.0f};
+    worldState.cameraState.surfacePitchRadians = -0.75f;
+    const auto horizonSample = engine::world::buildFrameDiagnosticReport(
+        worldState, {}, viewportAspectRatio, 0.5f, 0.5f, 60.0
+    ).inspectedVoxelColumn;
+    worldState.cameraState = initialCameraState;
+
+    const bool longwaveEnabled = worldState.planetConfiguration.enableRadiativeCoolingToSpace;
+    const double planetFlux = worldState.currentPlanetState.outgoingLongwaveFluxWattsPerSquareMeter.at(
+        worldState.surfaceAnchor.hostingPlanetCellIndex
+    );
+    const double localFlux = localSample.outgoingLongwaveFluxWattsPerSquareMeter;
+    const double horizonFlux = horizonSample.outgoingLongwaveFluxWattsPerSquareMeter;
+    // The uniform fixture has evolved for one live tick. Allow for FP32 readback and
+    // the small temperature differences due to spatially varying insolation during that tick.
+    constexpr double fluxToleranceWattsPerSquareMeter = 0.02;
+    const bool fluxesMatch = longwaveEnabled
+        ? planetFlux > 0.0 && std::abs(localFlux - planetFlux) <= fluxToleranceWattsPerSquareMeter &&
+          std::abs(horizonFlux - planetFlux) <= fluxToleranceWattsPerSquareMeter
+        : planetFlux == 0.0 && localFlux == 0.0 && horizonFlux == 0.0;
+    const bool localHit = probe.hasCrosshairRaySample && probe.hitFoundFlag > 0.5f && localSample.hasValidHit;
+    const bool passed = localHit && horizonSample.hasValidHit && fluxesMatch;
+    std::printf(
+        "[test-gpu] #231 inspected longwave (W/m^2): solar=%d longwave=%d gpu=%.6f local=%.6f horizon=%.6f hits=%d/%d (%s)\n",
+        worldState.planetConfiguration.astronomyConfiguration.enableSolarInsolation, longwaveEnabled,
+        planetFlux, localFlux, horizonFlux, localHit, horizonSample.hasValidHit, passed ? "PASS" : "FAIL"
+    );
+    return passed;
+}
+
 bool runRadiativeCombination(
     const render::device::GraphicsDevice& graphicsDevice,
     bool solarEnabled,
@@ -135,6 +176,12 @@ bool runRadiativeCombination(
         simulationEngine.trackSubmittedFence(fence, false, &worldState);
         if (fence == nullptr || !sampleRadiation(simulationEngine, worldState, samples[sampleIndex])) {
             return false;
+        }
+        if (sampleIndex == 1U && fixture == SolarHeatingFixture::UniformRock) {
+            simulationEngine.pollCompletedReadbacks(worldState, true);
+            if (!verifySurfaceLongwaveInspection(worldState, simulationEngine.latestProbeResult())) {
+                return false;
+            }
         }
     }
     return true;

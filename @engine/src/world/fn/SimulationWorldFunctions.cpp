@@ -1,4 +1,4 @@
-// Cohesive world lifecycle, landing transitions, split simulation clock operations, deterministic 1/60 s micro-step accumulator, orbital time-warp queue, relief envelope, and derived horizon crosshair fallback (877 lines).
+// Cohesive world lifecycle, landing transitions, split simulation clock operations, deterministic 1/60 s micro-step accumulator, orbital time-warp queue, relief envelope, and derived horizon crosshair fallback (873 lines).
 #include "world/fn/SimulationWorldFunctions.hpp"
 
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
@@ -601,13 +601,6 @@ FrameDiagnosticReport buildFrameDiagnosticReport(
             sample.flowSpeedMetersPerSecond = std::sqrt(velocityEast * velocityEast + velocityNorth * velocityNorth);
             sample.depthRateMetersPerSecond = static_cast<double>(probeResult.depthRateMetersPerSecond);
             sample.temperatureRateKelvinPerSecond = static_cast<double>(probeResult.temperatureRateKelvinPerSecond);
-            const auto materialProperties = simulation::material::getMaterialProperties(sample.materialIdentifier);
-            sample.outgoingLongwaveFluxWattsPerSquareMeter =
-                simulation::material::computeRadiativeHeatFluxWattsPerSquareMeter(
-                    materialProperties.thermalEmissivity,
-                    temperatureKelvin,
-                    worldState.planetConfiguration.spaceBackgroundTemperatureKelvin
-                );
             report.inspectedVoxelColumn = sample;
         } else if (!localDomainsVisible || hasValidCurrentGenerationCrosshairSample) {
             // Physically displaced 1:1 planet horizon fallback strictly beyond Domain 3 (+-16.3 km, #107).
@@ -826,18 +819,21 @@ FrameDiagnosticReport buildFrameDiagnosticReport(
                         sample.flowEastMetersPerSecond = hitPlanetSample.flowEastMetersPerSecond;
                         sample.flowNorthMetersPerSecond = hitPlanetSample.flowNorthMetersPerSecond;
                         sample.flowSpeedMetersPerSecond = hitPlanetSample.flowSpeedMetersPerSecond;
-                        const auto materialProperties =
-                            simulation::material::getMaterialProperties(sample.materialIdentifier);
-                        sample.outgoingLongwaveFluxWattsPerSquareMeter =
-                            simulation::material::computeRadiativeHeatFluxWattsPerSquareMeter(
-                                materialProperties.thermalEmissivity,
-                                sample.temperatureKelvin,
-                                worldState.planetConfiguration.spaceBackgroundTemperatureKelvin
-                            );
                         report.inspectedVoxelColumn = sample;
                     }
                 }
             }
+        }
+
+        auto& inspectedColumn = report.inspectedVoxelColumn;
+        if (inspectedColumn.hasValidHit && worldState.planetConfiguration.enableRadiativeCoolingToSpace) {
+            const auto materialProperties = simulation::material::getMaterialProperties(inspectedColumn.materialIdentifier);
+            inspectedColumn.outgoingLongwaveFluxWattsPerSquareMeter =
+                simulation::material::computeRadiativeHeatFluxWattsPerSquareMeter(
+                    materialProperties.thermalEmissivity,
+                    inspectedColumn.temperatureKelvin,
+                    worldState.planetConfiguration.spaceBackgroundTemperatureKelvin
+                );
         }
     } else {
         globe::GlobeRaycastHit globeHit{};
