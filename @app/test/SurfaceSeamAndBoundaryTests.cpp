@@ -3451,11 +3451,13 @@ bool verifyPathBDepartureLedgerUploadFailureRecovery107(const render::device::Gr
 
         const auto& cleanPlanet = cleanRunningWorld.currentPlanetState;
         const auto& recoveredPlanet = cancelledRunningWorld.currentPlanetState;
+        // 1 initial step + 23 single-step frames + 1 two-step frame (frame 3, sharing one 5-event replay
+        // budget across both microsteps, #130) = 24 submitted frames and 26 completed steps (26/60 s).
         const bool hostClockMatchesExact =
             (cleanRunningWorld.completedSimulationSteps == cancelledRunningWorld.completedSimulationSteps) &&
-            (cancelledRunningWorld.completedSimulationSteps == 24ULL) &&
+            (cancelledRunningWorld.completedSimulationSteps == 26ULL) &&
             (std::abs(cleanRunningWorld.elapsedSimulationSeconds - cancelledRunningWorld.elapsedSimulationSeconds) < 1.0e-12) &&
-            (std::abs(cancelledRunningWorld.elapsedSimulationSeconds - 0.4) < 1.0e-12);
+            (std::abs(cancelledRunningWorld.elapsedSimulationSeconds - (26.0 / 60.0)) < 1.0e-12);
         const bool planetEpochMatches =
             (cleanRunningSubmittedFrames == cancelledRunningSubmittedFrames) &&
             (cleanPlanet.completedStepCount == recoveredPlanet.completedStepCount) &&

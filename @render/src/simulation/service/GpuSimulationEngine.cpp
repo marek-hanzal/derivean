@@ -26,22 +26,27 @@ namespace derivean::render::simulation {
 
 namespace {
 
-void recordPendingReplayTimingNow(SurfaceRegionPersistenceState& persistence) noexcept {
-    if (persistence.replayState.lastDispatchedPhysicsEventCount == 0U ||
-        persistence.replayState.lastDispatchedSteadyClockNanoseconds == 0ULL) {
-        return;
-    }
-    const std::uint64_t completionNanoseconds = static_cast<std::uint64_t>(
+std::uint64_t currentSteadyClockNanosecondsNow() noexcept {
+    return static_cast<std::uint64_t>(
         std::chrono::duration_cast<std::chrono::nanoseconds>(
             std::chrono::steady_clock::now().time_since_epoch()
         ).count()
     );
-    if (completionNanoseconds > persistence.replayState.lastDispatchedSteadyClockNanoseconds) {
-        const double elapsedMilliseconds =
-            static_cast<double>(completionNanoseconds - persistence.replayState.lastDispatchedSteadyClockNanoseconds) *
-            1.0e-6;
-        recordCompletedReplayFrameDuration(persistence, elapsedMilliseconds);
+}
+
+bool isFenceReferencedByReplayTiming(
+    const GpuSimulationResources& resources,
+    const SDL_GPUFence* candidateFence
+) noexcept {
+    if (candidateFence == nullptr) {
+        return false;
     }
+    for (const PendingReplayTimingSubmission& submission : resources.pendingReplayTimingSubmissions) {
+        if (submission.submissionFence == candidateFence) {
+            return true;
+        }
+    }
+    return false;
 }
 
 void retireCompletedSubmissionFences(
@@ -141,6 +146,49 @@ void enqueueOrReleaseRetiredSubmissionFence(
     }
 }
 
+void harvestCompletedReplayTimingSubmissions(
+    GpuSimulationResources& resources,
+    SurfaceRegionPersistenceState& persistence,
+    bool waitForCompletion
+) noexcept {
+    if (resources.gpuDevice == nullptr || resources.pendingReplayTimingSubmissions.empty()) {
+        return;
+    }
+    auto& pendingSubmissions = resources.pendingReplayTimingSubmissions;
+    std::size_t writeIndex = 0U;
+    for (std::size_t readIndex = 0U; readIndex < pendingSubmissions.size(); ++readIndex) {
+        PendingReplayTimingSubmission entry = pendingSubmissions[readIndex];
+        if (entry.submissionFence == nullptr) {
+            continue;
+        }
+        bool isCompleted = false;
+        if (waitForCompletion) {
+            SDL_WaitForGPUFences(resources.gpuDevice, true, &entry.submissionFence, 1U);
+            isCompleted = true;
+        } else {
+            isCompleted = SDL_QueryGPUFence(resources.gpuDevice, entry.submissionFence);
+        }
+        if (!isCompleted) {
+            pendingSubmissions[writeIndex++] = entry;
+            continue;
+        }
+        const std::uint64_t completionNanoseconds = currentSteadyClockNanosecondsNow();
+        if (entry.physicsEventCount > 0U && completionNanoseconds > entry.dispatchStartSteadyClockNanoseconds) {
+            const double elapsedMilliseconds =
+                static_cast<double>(completionNanoseconds - entry.dispatchStartSteadyClockNanoseconds) * 1.0e-6;
+            recordCompletedReplayFrameDuration(persistence, entry.physicsEventCount, elapsedMilliseconds);
+        }
+        if (entry.submissionFence != resources.pendingPlanetReadbackFence &&
+            !isFenceReferencedByProbeRing(resources, entry.submissionFence)) {
+            if (!waitForCompletion) {
+                SDL_WaitForGPUFences(resources.gpuDevice, true, &entry.submissionFence, 1U);
+            }
+            SDL_ReleaseGPUFence(resources.gpuDevice, entry.submissionFence);
+        }
+    }
+    pendingSubmissions.resize(writeIndex);
+}
+
 void applyAuthoritativeSurfaceResetGrounding(
     GpuSimulationResources& resources,
     engine::world::SimulationWorldState& worldState
@@ -169,7 +217,8 @@ void applyPendingGpuResetsOnCommandBuffer(
     if (worldState.requiresGpuPlanetReset) {
         if (resources.pendingPlanetReadbackFence != nullptr) {
             SDL_WaitForGPUFences(resources.gpuDevice, true, &resources.pendingPlanetReadbackFence, 1U);
-            if (!isFenceReferencedByProbeRing(resources, resources.pendingPlanetReadbackFence)) {
+            if (!isFenceReferencedByProbeRing(resources, resources.pendingPlanetReadbackFence) &&
+                !isFenceReferencedByReplayTiming(resources, resources.pendingPlanetReadbackFence)) {
                 SDL_ReleaseGPUFence(resources.gpuDevice, resources.pendingPlanetReadbackFence);
             }
             resources.pendingPlanetReadbackFence = nullptr;
@@ -521,7 +570,8 @@ bool harvestCompletedProbeSlots(
         resources.probeSequences[slot] = 0ULL;
         if (fence != nullptr &&
             fence != resources.pendingPlanetReadbackFence &&
-            !isFenceReferencedByProbeRing(resources, fence)) {
+            !isFenceReferencedByProbeRing(resources, fence) &&
+            !isFenceReferencedByReplayTiming(resources, fence)) {
             if (!waitForCompletion) {
                 // Zero-stall wait on an already-signaled fence so SDL3 D3D12 purges completed
                 // submittedCommandBuffers before returning the fence to availableFences (#107).
@@ -574,6 +624,7 @@ void GpuSimulationEngine::shutdown() noexcept {
 }
 
 void GpuSimulationEngine::preparePendingSurfaceTransition(engine::world::SimulationWorldState& worldState) {
+    harvestCompletedReplayTimingSubmissions(resources_, persistence_, false);
     simulation::preparePendingSurfaceTransition(resources_, persistence_, worldState);
 }
 
@@ -1035,14 +1086,29 @@ void GpuSimulationEngine::trackSubmittedFence(
     }
     commitPendingReplaySubmission(persistence_);
     commitPendingFrameSubmission(persistence_);
+    harvestCompletedReplayTimingSubmissions(resources_, persistence_, false);
+    bool fenceOwned = false;
     if (resources_.gpuDevice != nullptr && persistence_.replayState.lastDispatchedPhysicsEventCount > 0U) {
+        const std::uint32_t dispatchedPhysicsEvents = persistence_.replayState.lastDispatchedPhysicsEventCount;
+        const std::uint64_t dispatchStartNanoseconds = persistence_.replayState.lastDispatchedSteadyClockNanoseconds;
+        persistence_.replayState.lastDispatchedPhysicsEventCount = 0U;
+        persistence_.replayState.lastDispatchedSteadyClockNanoseconds = 0ULL;
         if (SDL_QueryGPUFence(resources_.gpuDevice, submittedFence)) {
-            recordPendingReplayTimingNow(persistence_);
+            const std::uint64_t completionNanoseconds = currentSteadyClockNanosecondsNow();
+            if (completionNanoseconds > dispatchStartNanoseconds) {
+                const double elapsedMilliseconds =
+                    static_cast<double>(completionNanoseconds - dispatchStartNanoseconds) * 1.0e-6;
+                recordCompletedReplayFrameDuration(persistence_, dispatchedPhysicsEvents, elapsedMilliseconds);
+            }
         } else {
-            persistence_.replayState.lastReplaySubmissionWasAsynchronous = true;
+            resources_.pendingReplayTimingSubmissions.push_back(PendingReplayTimingSubmission{
+                submittedFence,
+                dispatchedPhysicsEvents,
+                dispatchStartNanoseconds,
+            });
+            fenceOwned = true;
         }
     }
-    bool fenceOwned = false;
     if (resources_.lastDispatchedIncludedProbe) {
         const std::uint32_t slot = resources_.lastDispatchedProbeSlot;
         SDL_GPUFence* supersededProbeFence = resources_.probeFences[slot];
@@ -1051,7 +1117,8 @@ void GpuSimulationEngine::trackSubmittedFence(
         fenceOwned = true;
         if (supersededProbeFence != nullptr &&
             supersededProbeFence != resources_.pendingPlanetReadbackFence &&
-            !isFenceReferencedByProbeRing(resources_, supersededProbeFence)) {
+            !isFenceReferencedByProbeRing(resources_, supersededProbeFence) &&
+            !isFenceReferencedByReplayTiming(resources_, supersededProbeFence)) {
             enqueueOrReleaseRetiredSubmissionFence(resources_, supersededProbeFence);
         }
     }
@@ -1080,28 +1147,8 @@ void GpuSimulationEngine::pollCompletedReadbacks(engine::world::SimulationWorldS
         return;
     }
 
-    bool hadUnsignaledReplayFenceAtPollStart = false;
-    if (persistence_.replayState.lastDispatchedPhysicsEventCount > 0U &&
-        persistence_.replayState.lastReplaySubmissionWasAsynchronous) {
-        for (SDL_GPUFence* pendingFence : resources_.pendingRetiredSubmissionFences) {
-            if (pendingFence != nullptr && !SDL_QueryGPUFence(resources_.gpuDevice, pendingFence)) {
-                hadUnsignaledReplayFenceAtPollStart = true;
-                break;
-            }
-        }
-    }
+    harvestCompletedReplayTimingSubmissions(resources_, persistence_, waitForCompletion);
     retireCompletedSubmissionFences(resources_, waitForCompletion);
-    if (resources_.pendingRetiredSubmissionFences.empty() &&
-        persistence_.replayState.lastDispatchedPhysicsEventCount > 0U) {
-        if (!persistence_.replayState.lastReplaySubmissionWasAsynchronous || hadUnsignaledReplayFenceAtPollStart) {
-            recordPendingReplayTimingNow(persistence_);
-        } else {
-            // Fence already completed before the next frame's VSync poll; discard VSync wall-clock idle time (#130).
-            persistence_.replayState.lastDispatchedPhysicsEventCount = 0U;
-            persistence_.replayState.lastDispatchedSteadyClockNanoseconds = 0ULL;
-            persistence_.replayState.lastReplaySubmissionWasAsynchronous = false;
-        }
-    }
     advancePendingAsyncSurfaceCacheCapture(resources_, persistence_, waitForCompletion);
 
     // Harvest every completed slot in the 4-slot probe ring via the shared generation-checked helper (#110 P1).
@@ -1115,7 +1162,8 @@ void GpuSimulationEngine::pollCompletedReadbacks(engine::world::SimulationWorldS
         // obsolete and must be retired without publishing stale bytes into the reset world state.
         if (worldState.requiresGpuPlanetReset) {
             SDL_WaitForGPUFences(resources_.gpuDevice, true, &resources_.pendingPlanetReadbackFence, 1U);
-            if (!isFenceReferencedByProbeRing(resources_, resources_.pendingPlanetReadbackFence)) {
+            if (!isFenceReferencedByProbeRing(resources_, resources_.pendingPlanetReadbackFence) &&
+                !isFenceReferencedByReplayTiming(resources_, resources_.pendingPlanetReadbackFence)) {
                 SDL_ReleaseGPUFence(resources_.gpuDevice, resources_.pendingPlanetReadbackFence);
             }
             resources_.pendingPlanetReadbackFence = nullptr;
@@ -1157,7 +1205,8 @@ void GpuSimulationEngine::pollCompletedReadbacks(engine::world::SimulationWorldS
                     resources_.publishedPlanetReadbackGeneration = resources_.pendingPlanetReadbackGeneration;
                 }
             }
-            if (!isFenceReferencedByProbeRing(resources_, resources_.pendingPlanetReadbackFence)) {
+            if (!isFenceReferencedByProbeRing(resources_, resources_.pendingPlanetReadbackFence) &&
+                !isFenceReferencedByReplayTiming(resources_, resources_.pendingPlanetReadbackFence)) {
                 if (!waitForCompletion) {
                     SDL_WaitForGPUFences(resources_.gpuDevice, true, &resources_.pendingPlanetReadbackFence, 1U);
                 }

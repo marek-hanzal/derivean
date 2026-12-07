@@ -21,6 +21,12 @@ struct ProbeSlotDispatchMetadata {
     float domain3RemainderNorthMeters = 0.0f;
 };
 
+struct PendingReplayTimingSubmission {
+    SDL_GPUFence* submissionFence = nullptr;
+    std::uint32_t physicsEventCount = 0U;
+    std::uint64_t dispatchStartSteadyClockNanoseconds = 0ULL;
+};
+
 // Plain POD handle container for GPU Compute pipelines, VRAM storage buffers, transfer staging buffers,
 // ping-pong indices, and async readback fences owned by GpuSimulationEngine.
 struct GpuSimulationResources {
@@ -30,6 +36,7 @@ struct GpuSimulationResources {
     SDL_GPUComputePipeline* planetCellUpdatePipeline = nullptr;
     SDL_GPUComputePipeline* planetRadiativeJumpPipeline = nullptr;
     SDL_GPUComputePipeline* surfaceFluidStepPipeline = nullptr;
+    SDL_GPUComputePipeline* surfaceFluidStepDualPipeline = nullptr;
     SDL_GPUComputePipeline* surfaceInitializeDomainsPipeline = nullptr;
     SDL_GPUComputePipeline* surfaceRadiativeJumpPipeline = nullptr;
     SDL_GPUComputePipeline* surfaceAnchorInteriorStepPipeline = nullptr;
@@ -91,6 +98,8 @@ struct GpuSimulationResources {
     // availableFences while the command buffer is still in flight, aliasing later submissions onto the
     // same ID3D12Fence and triggering premature command-allocator/buffer cleanup (#107).
     std::vector<SDL_GPUFence*> pendingRetiredSubmissionFences;
+    // Per-submission replay timing records bound directly to each replay command buffer's GPU fence (#130).
+    std::vector<PendingReplayTimingSubmission> pendingReplayTimingSubmissions;
     double pendingPlanetReadbackElapsedSeconds = 0.0;
     std::uint64_t pendingPlanetReadbackStepCount = 0ULL;
     std::uint64_t pendingPlanetReadbackGeneration = 0ULL;

@@ -31,6 +31,23 @@ void releaseGpuSimulationResources(GpuSimulationResources& resources) noexcept {
         return;
     }
     SDL_WaitForGPUIdle(device);
+    for (const PendingReplayTimingSubmission& timingSubmission : resources.pendingReplayTimingSubmissions) {
+        SDL_GPUFence* timingFence = timingSubmission.submissionFence;
+        if (timingFence == nullptr || timingFence == resources.pendingPlanetReadbackFence) {
+            continue;
+        }
+        bool isReferencedByProbe = false;
+        for (std::size_t slot = 0U; slot < GpuSimulationResources::kProbeRingSlotCount; ++slot) {
+            if (resources.probeFences[slot] == timingFence) {
+                isReferencedByProbe = true;
+                break;
+            }
+        }
+        if (!isReferencedByProbe) {
+            SDL_ReleaseGPUFence(device, timingFence);
+        }
+    }
+    resources.pendingReplayTimingSubmissions.clear();
     for (std::size_t slot = 0U; slot < GpuSimulationResources::kProbeRingSlotCount; ++slot) {
         if (resources.probeFences[slot] != nullptr) {
             if (resources.probeFences[slot] != resources.pendingPlanetReadbackFence) {
@@ -58,6 +75,7 @@ void releaseGpuSimulationResources(GpuSimulationResources& resources) noexcept {
     resources.planetCellUpdatePipeline = nullptr;
     resources.planetRadiativeJumpPipeline = nullptr;
     resources.surfaceFluidStepPipeline = nullptr;
+    resources.surfaceFluidStepDualPipeline = nullptr;
     resources.surfaceInitializeDomainsPipeline = nullptr;
     resources.surfaceRadiativeJumpPipeline = nullptr;
     resources.surfaceAnchorInteriorStepPipeline = nullptr;

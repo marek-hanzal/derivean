@@ -16,7 +16,7 @@ struct SurfaceCouplingUniforms {
     float targetDomainCellAreaSquareMeters = 0.015625f;
     float relativeOffsetEastCoarseCells = 0.0f;
     float relativeOffsetNorthCoarseCells = 0.0f;
-    float reservedPadding2 = 0.0f;
+    std::uint32_t scratchWriteStartOffset = 0U;
     std::uint32_t ringMinimumEastIndex = 223U;
     std::uint32_t ringMaximumEastIndex = 288U;
     std::uint32_t ringMinimumNorthIndex = 223U;

@@ -20,7 +20,7 @@ struct CouplingUniforms {
     float targetDomainCellAreaSquareMeters;
     float relativeOffsetEastCoarseCells;
     float relativeOffsetNorthCoarseCells;
-    float reservedPadding2;
+    uint scratchWriteStartOffset;
     uint ringMinimumEastIndex;
     uint ringMaximumEastIndex;
     uint ringMinimumNorthIndex;
@@ -498,7 +498,8 @@ void csMain(
     }
 
     if (groupIndex == 0u) {
-        const uint scratchSlot = groupIdentifier.y * uniforms.dispatchGroupCountX + groupIdentifier.x;
+        const uint scratchSlot =
+            uniforms.scratchWriteStartOffset + groupIdentifier.y * uniforms.dispatchGroupCountX + groupIdentifier.x;
         groupFluxScratch[scratchSlot] = float4(sharedDeltaVolume[0], sharedDeltaEnthalpy[0], 0.0, 0.0);
     }
 }

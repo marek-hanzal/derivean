@@ -153,7 +153,9 @@ void dispatchSurfaceCouplingPair(
     const GpuSimulationResources& resources,
     std::uint32_t fineDomainIndex,
     std::uint32_t coarseDomainIndex,
-    std::uint32_t couplingDirection
+    std::uint32_t couplingDirection,
+    std::uint32_t scratchWriteStartOffset = 0U,
+    bool accumulateRestrictionLedgerImmediately = true
 ) noexcept {
     const std::uint32_t targetDomainIndex = (couplingDirection == 0U) ? fineDomainIndex : coarseDomainIndex;
     const std::uint32_t dispatchGroupsX = (couplingDirection == 0U) ? kHaloPerimeterGroupCount : 8U;
@@ -204,6 +206,7 @@ void dispatchSurfaceCouplingPair(
     uniforms.targetDomainCellAreaSquareMeters = targetSpacing * targetSpacing;
     uniforms.relativeOffsetEastCoarseCells = static_cast<float>(relativeOffsetEastCoarseCells);
     uniforms.relativeOffsetNorthCoarseCells = static_cast<float>(relativeOffsetNorthCoarseCells);
+    uniforms.scratchWriteStartOffset = scratchWriteStartOffset;
     uniforms.ringMinimumEastIndex = ringMinEast;
     uniforms.ringMaximumEastIndex = ringMaxEast;
     uniforms.ringMinimumNorthIndex = ringMinNorth;
@@ -223,13 +226,13 @@ void dispatchSurfaceCouplingPair(
             relativeOffsetEastCoarseCells,
             relativeOffsetNorthCoarseCells
         );
-    } else {
+    } else if (accumulateRestrictionLedgerImmediately) {
         dispatchLedgerAccumulation(
             commandBuffer,
             resources,
             resources.domainBoundaryLedgerBuffer,
             targetDomainIndex,
-            0U,
+            scratchWriteStartOffset,
             dispatchGroupsX * dispatchGroupsY
         );
     }
@@ -539,10 +542,41 @@ void dispatchTwoWaySurfaceCoupling(
     const GpuSimulationResources& resources
 ) noexcept {
     for (std::uint32_t offset = engine::gpu::gpuSurfaceDomainCount - 1U; offset > 0U; --offset) {
-        dispatchSurfaceCouplingPair(commandBuffer, resources, offset - 1U, offset, 0U);
+        dispatchSurfaceCouplingPair(commandBuffer, resources, offset - 1U, offset, 0U, 0U, true);
     }
+    // Each restriction pair writes its 64 group totals into a disjoint [fineDomain * 64, (fineDomain + 1) * 64)
+    // slice of groupFluxScratchBuffer so all three coarse ledger reductions share one compute pass (#130).
+    constexpr std::uint32_t kRestrictionGroupsPerDomain = 64U;
     for (std::uint32_t fineDomain = 0U; fineDomain + 1U < engine::gpu::gpuSurfaceDomainCount; ++fineDomain) {
-        dispatchSurfaceCouplingPair(commandBuffer, resources, fineDomain, fineDomain + 1U, 1U);
+        dispatchSurfaceCouplingPair(
+            commandBuffer,
+            resources,
+            fineDomain,
+            fineDomain + 1U,
+            1U,
+            fineDomain * kRestrictionGroupsPerDomain,
+            false
+        );
+    }
+    if (resources.surfaceLedgerAccumulatePipeline != nullptr &&
+        resources.domainBoundaryLedgerBuffer != nullptr &&
+        resources.groupFluxScratchBuffer != nullptr) {
+        SDL_GPUStorageBufferReadWriteBinding ledgerBinding{resources.domainBoundaryLedgerBuffer, false};
+        SDL_GPUComputePass* accumulatePass = SDL_BeginGPUComputePass(commandBuffer, nullptr, 0U, &ledgerBinding, 1U);
+        if (accumulatePass != nullptr) {
+            SDL_BindGPUComputePipeline(accumulatePass, resources.surfaceLedgerAccumulatePipeline);
+            SDL_GPUBuffer* scratchInput = resources.groupFluxScratchBuffer;
+            SDL_BindGPUComputeStorageBuffers(accumulatePass, 0U, &scratchInput, 1U);
+            for (std::uint32_t fineDomain = 0U; fineDomain + 1U < engine::gpu::gpuSurfaceDomainCount; ++fineDomain) {
+                SurfaceLedgerAccumulateUniforms accumulateUniforms{};
+                accumulateUniforms.targetDomainIndex = fineDomain + 1U;
+                accumulateUniforms.scratchStartOffset = fineDomain * kRestrictionGroupsPerDomain;
+                accumulateUniforms.scratchEntryCount = kRestrictionGroupsPerDomain;
+                SDL_PushGPUComputeUniformData(commandBuffer, 0U, &accumulateUniforms, sizeof(accumulateUniforms));
+                SDL_DispatchGPUCompute(accumulatePass, 1U, 1U, 1U);
+            }
+            SDL_EndGPUComputePass(accumulatePass);
+        }
     }
 }
 
@@ -611,23 +645,47 @@ void dispatchSurfacePhysicsSubsteps(
         0.0f,
     };
 
+    auto dispatchContinuumPass = [&](SDL_GPUComputePipeline* pipeline,
+                                     std::uint32_t groupCountX,
+                                     std::uint32_t groupCountY,
+                                     std::uint32_t dispatchDomainCount) noexcept {
+        const std::uint32_t nextSurfaceIndex = 1U - resources.activeSurfaceBufferIndex;
+        SDL_GPUStorageBufferReadWriteBinding outputBinding{resources.surfaceCellStateBuffers[nextSurfaceIndex], false};
+        SDL_GPUComputePass* stepPass = SDL_BeginGPUComputePass(commandBuffer, nullptr, 0U, &outputBinding, 1U);
+        SDL_BindGPUComputePipeline(stepPass, pipeline);
+        SDL_GPUBuffer* readOnlyBuffers[2] = {
+            resources.surfaceCellStateBuffers[resources.activeSurfaceBufferIndex],
+            resources.materialTableBuffer,
+        };
+        SDL_BindGPUComputeStorageBuffers(stepPass, 0U, readOnlyBuffers, 2U);
+        SDL_PushGPUComputeUniformData(commandBuffer, 0U, &stepUniforms, sizeof(stepUniforms));
+        SDL_DispatchGPUCompute(stepPass, groupCountX, groupCountY, dispatchDomainCount);
+        SDL_EndGPUComputePass(stepPass);
+        resources.activeSurfaceBufferIndex = nextSurfaceIndex;
+    };
+
+    // Dual-substep Domain 0 passes always execute in pairs (4 substeps = 2 buffer flips) so Domain 0
+    // returns to the exact same ping-pong buffer as Domains 1..3 updated in substep 0 (#130).
+    constexpr std::uint32_t kDualSubstepOutputTileDimension = 12U;
+    constexpr std::uint32_t kDualSubstepGroupCount =
+        (engine::gpu::gpuSurfaceDomainDimension + kDualSubstepOutputTileDimension - 1U) /
+        kDualSubstepOutputTileDimension;
+
     for (std::uint32_t coarsePass = 0U; coarsePass < coarseSubstepCount; ++coarsePass) {
-        for (std::uint32_t substepIndex = 0U; substepIndex < domainZeroSubsteps; ++substepIndex) {
-            const std::uint32_t nextSurfaceIndex = 1U - resources.activeSurfaceBufferIndex;
-            const std::uint32_t dispatchDomainCount =
-                (substepIndex == 0U) ? engine::gpu::gpuSurfaceDomainCount : 1U;
-            SDL_GPUStorageBufferReadWriteBinding outputBinding{resources.surfaceCellStateBuffers[nextSurfaceIndex], false};
-            SDL_GPUComputePass* stepPass = SDL_BeginGPUComputePass(commandBuffer, nullptr, 0U, &outputBinding, 1U);
-            SDL_BindGPUComputePipeline(stepPass, resources.surfaceFluidStepPipeline);
-            SDL_GPUBuffer* readOnlyBuffers[2] = {
-                resources.surfaceCellStateBuffers[resources.activeSurfaceBufferIndex],
-                resources.materialTableBuffer,
-            };
-            SDL_BindGPUComputeStorageBuffers(stepPass, 0U, readOnlyBuffers, 2U);
-            SDL_PushGPUComputeUniformData(commandBuffer, 0U, &stepUniforms, sizeof(stepUniforms));
-            SDL_DispatchGPUCompute(stepPass, 32U, 32U, dispatchDomainCount);
-            SDL_EndGPUComputePass(stepPass);
-            resources.activeSurfaceBufferIndex = nextSurfaceIndex;
+        dispatchContinuumPass(resources.surfaceFluidStepPipeline, 32U, 32U, engine::gpu::gpuSurfaceDomainCount);
+        std::uint32_t remainingDomainZeroSubsteps = domainZeroSubsteps - 1U;
+        while (remainingDomainZeroSubsteps >= 4U && resources.surfaceFluidStepDualPipeline != nullptr) {
+            dispatchContinuumPass(
+                resources.surfaceFluidStepDualPipeline, kDualSubstepGroupCount, kDualSubstepGroupCount, 1U
+            );
+            dispatchContinuumPass(
+                resources.surfaceFluidStepDualPipeline, kDualSubstepGroupCount, kDualSubstepGroupCount, 1U
+            );
+            remainingDomainZeroSubsteps -= 4U;
+        }
+        while (remainingDomainZeroSubsteps > 0U) {
+            dispatchContinuumPass(resources.surfaceFluidStepPipeline, 32U, 32U, 1U);
+            remainingDomainZeroSubsteps -= 1U;
         }
     }
 

@@ -51,6 +51,11 @@ bool createSimulationPipelines(
         .readOnlyStorageBufferCount = 2U, .readWriteStorageBufferCount = 1U, .uniformBufferCount = 1U,
         .threadCountX = 16U, .threadCountY = 16U, .threadCountZ = 1U,
     });
+    resources.surfaceFluidStepDualPipeline = graphicsDevice.acquireCachedComputePipeline({
+        .resourcePath = "shader/simulation/SurfaceContinuumStepDual.comp",
+        .readOnlyStorageBufferCount = 2U, .readWriteStorageBufferCount = 1U, .uniformBufferCount = 1U,
+        .threadCountX = 16U, .threadCountY = 16U, .threadCountZ = 1U,
+    });
     resources.surfaceRadiativeJumpPipeline = graphicsDevice.acquireCachedComputePipeline({
         .resourcePath = "shader/simulation/SurfaceRadiativeJump.comp",
         .readOnlyStorageBufferCount = 2U, .readWriteStorageBufferCount = 1U, .uniformBufferCount = 1U,
@@ -92,6 +97,7 @@ bool createSimulationPipelines(
            resources.planetRadiativeJumpPipeline != nullptr &&
            resources.surfaceInitializeDomainsPipeline != nullptr &&
            resources.surfaceFluidStepPipeline != nullptr &&
+           resources.surfaceFluidStepDualPipeline != nullptr &&
            resources.surfaceRadiativeJumpPipeline != nullptr &&
            resources.surfaceAnchorInteriorStepPipeline != nullptr &&
            resources.surfaceFluidCouplePipeline != nullptr &&

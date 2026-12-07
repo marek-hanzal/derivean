@@ -30,9 +30,10 @@ bool completePendingArrivalProbeIfReady(
     engine::world::SimulationWorldState& worldState
 ) noexcept;
 
-// Updates the smoothed per-physics-event GPU replay duration after a submitted replay batch completes (#130).
+// Updates the smoothed per-physics-event GPU replay duration after a bound replay submission fence completes (#130).
 void recordCompletedReplayFrameDuration(
     SurfaceRegionPersistenceState& persistence,
+    std::uint32_t physicsEventCount,
     double elapsedMilliseconds
 ) noexcept;
 

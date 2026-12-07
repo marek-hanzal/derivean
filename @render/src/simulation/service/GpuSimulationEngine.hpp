@@ -108,6 +108,21 @@ public:
     std::size_t pendingRetiredSubmissionFenceCount() const noexcept {
         return resources_.pendingRetiredSubmissionFences.size();
     }
+    std::size_t pendingReplayTimingSubmissionCount() const noexcept {
+        return resources_.pendingReplayTimingSubmissions.size();
+    }
+    double smoothedReplayMillisecondsPerPhysicsEvent() const noexcept {
+        return persistence_.smoothedMillisecondsPerPhysicsEvent;
+    }
+    std::uint64_t completedReplayTimingSampleCount() const noexcept {
+        return persistence_.completedReplayTimingSampleCount;
+    }
+    std::uint32_t lastRecordedReplayEventCount() const noexcept {
+        return persistence_.replayState.lastRecordedReplayEventCount;
+    }
+    std::uint32_t lastRecordedReplayPhysicsEventCount() const noexcept {
+        return persistence_.replayState.lastRecordedReplayPhysicsEventCount;
+    }
 
     SDL_GPUBuffer* activePlanetCellStateBuffer() const noexcept {
         return resources_.planetCellStateBuffers[resources_.activePlanetBufferIndex];
