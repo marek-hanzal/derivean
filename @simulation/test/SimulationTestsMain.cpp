@@ -1,4 +1,4 @@
-// Cohesive pure-CPU simulation unit tests: SCVT sphere geometry & memoization, MaterialCatalog, Blackbody radiation, InteriorProperties, PhaseEquilibrium, Pass DAG, PlanetaryAstronomy, and InitializePlanetState (353 lines).
+// Cohesive pure-CPU simulation unit tests: SCVT sphere geometry & memoization, MaterialCatalog, Blackbody radiation, InteriorProperties, PhaseEquilibrium, Pass DAG, PlanetaryAstronomy, and InitializePlanetState (479 lines).
 #include "PhaseEquilibriumAndDagTests.hpp"
 #include "interior/fn/InteriorProperties.hpp"
 #include "material/constant/ThermodynamicConstants.hpp"
@@ -286,52 +286,178 @@ void testInteriorPropertiesAndInitialPlanetState() {
         "initializePlanetState is bit-deterministic, conserves initial mean T_m0, and starts with zero mass/energy drift"
     );
 
-    // Issue #121: mechanical energy contract (KE + APE relative to resting free-surface datum z_ref).
-    planet::PlanetConfiguration flatConfig = configuration;
-    flatConfig.initialWaveAmplitudeMeters = 0.0;
-    flatConfig.initialTemperatureAnomalyKelvin = 0.0;
-    planet::PlanetState flatState = planet::initializePlanetState(grid, flatConfig);
-    const planet::PlanetDiagnostics flatDiag = planet::computePlanetDiagnostics(grid, flatConfig, flatState);
+    // Issue #121: mechanical energy contract (KE + APE relative to resting free-surface datum z_ref
+    // over variable bathymetry with wetting/drying).
+    planet::PlanetConfiguration flatConfiguration = configuration;
+    flatConfiguration.initialWaveAmplitudeMeters = 0.0;
+    flatConfiguration.initialTemperatureAnomalyKelvin = 0.0;
+    planet::PlanetState flatState = planet::initializePlanetState(grid, flatConfiguration);
+    const planet::PlanetDiagnostics flatDiagnostics =
+        planet::computePlanetDiagnostics(grid, flatConfiguration, flatState);
 
     planet::PlanetState lakeAtRestState = flatState;
-    for (std::uint32_t i = 0U; i < grid.totalCellCount; ++i) {
-        const double bedrockMeters = ((i % 2U) == 0U) ? 125.0 : -187.5;
-        lakeAtRestState.bedrockElevationMeters[i] = bedrockMeters;
-        lakeAtRestState.fluidDepthMeters[i] = flatConfig.referenceFluidDepthMeters - bedrockMeters;
+    for (std::uint32_t cellIndex = 0U; cellIndex < grid.totalCellCount; ++cellIndex) {
+        const double bedrockMeters = ((cellIndex % 2U) == 0U) ? 125.0 : -187.5;
+        lakeAtRestState.bedrockElevationMeters[cellIndex] = bedrockMeters;
+        lakeAtRestState.fluidDepthMeters[cellIndex] = flatConfiguration.referenceFluidDepthMeters - bedrockMeters;
     }
-    const planet::PlanetDiagnostics lakeAtRestDiag =
-        planet::computePlanetDiagnostics(grid, flatConfig, lakeAtRestState);
+    const planet::PlanetDiagnostics lakeAtRestDiagnostics =
+        planet::computePlanetDiagnostics(grid, flatConfiguration, lakeAtRestState);
 
-    const double rho = material::getMaterialProperties(flatState.primaryFluidMaterial)
-                           .referenceDensityKilogramsPerCubicMeter;
-    const double g = flatConfig.surfaceGravityMetersPerSecondSquared;
-    const double cellArea = 1.0e10;
-    const double cellDepth = 1800.0;
-    const double cellBedrock = 250.0;
-    const double vx = 3.0;
-    const double vy = -4.0;
-    const planet::CellMechanicalEnergy cellEnergy = planet::computeCellMechanicalEnergy(
-        cellArea,
-        rho,
-        g,
-        flatConfig.referenceFluidDepthMeters,
-        cellDepth,
-        cellBedrock,
-        cellDepth * vx,
-        cellDepth * vy,
+    // Shoreline equilibrium: submerged basin at rest (b < z_ref, h = z_ref - b), exact shoreline (b = z_ref, h = 0),
+    // and dry uplands (b = 3000 m > z_ref = 2000 m, h = 0) must all contribute exact 0 J.
+    planet::PlanetState shorelineEquilibriumState = flatState;
+    for (std::uint32_t cellIndex = 0U; cellIndex < grid.totalCellCount; ++cellIndex) {
+        double bedrockMeters = 0.0;
+        if ((cellIndex % 2U) == 0U) {
+            bedrockMeters = 3000.0;
+        } else if ((cellIndex % 5U) == 0U) {
+            bedrockMeters = flatConfiguration.referenceFluidDepthMeters;
+        } else {
+            bedrockMeters = ((cellIndex % 3U) == 0U) ? 187.5 : -125.0;
+        }
+        shorelineEquilibriumState.bedrockElevationMeters[cellIndex] = bedrockMeters;
+        shorelineEquilibriumState.fluidDepthMeters[cellIndex] =
+            std::max(flatConfiguration.referenceFluidDepthMeters - bedrockMeters, 0.0);
+    }
+    const planet::PlanetDiagnostics shorelineEquilibriumDiagnostics =
+        planet::computePlanetDiagnostics(grid, flatConfiguration, shorelineEquilibriumState);
+
+    const double referenceDensity = material::getMaterialProperties(flatState.primaryFluidMaterial)
+                                        .referenceDensityKilogramsPerCubicMeter;
+    const double surfaceGravity = flatConfiguration.surfaceGravityMetersPerSecondSquared;
+    const double referenceDatumMeters = flatConfiguration.referenceFluidDepthMeters;
+    const double cellAreaSquareMeters = 1.0e10;
+    const double submergedDepthMeters = 1800.0;
+    const double submergedBedrockMeters = 250.0;
+    const double velocityComponentX = 3.0;
+    const double velocityComponentY = -4.0;
+    const planet::CellMechanicalEnergy submergedCellEnergy = planet::computeCellMechanicalEnergy(
+        cellAreaSquareMeters,
+        referenceDensity,
+        surfaceGravity,
+        referenceDatumMeters,
+        submergedDepthMeters,
+        submergedBedrockMeters,
+        submergedDepthMeters * velocityComponentX,
+        submergedDepthMeters * velocityComponentY,
         0.0
     );
-    const double expectedKe = 0.5 * rho * cellArea * cellDepth * (vx * vx + vy * vy);
-    const double expectedAnomaly = (cellBedrock + cellDepth) - flatConfig.referenceFluidDepthMeters;
-    const double expectedApe = 0.5 * rho * g * cellArea * expectedAnomaly * expectedAnomaly;
+    const double expectedKineticEnergyJoules =
+        0.5 * referenceDensity * cellAreaSquareMeters * submergedDepthMeters *
+        (velocityComponentX * velocityComponentX + velocityComponentY * velocityComponentY);
+    const double expectedSurfaceAnomalyMeters =
+        (submergedBedrockMeters + submergedDepthMeters) - referenceDatumMeters;
+    const double expectedSubmergedPotentialEnergyJoules =
+        0.5 * referenceDensity * surfaceGravity * cellAreaSquareMeters *
+        expectedSurfaceAnomalyMeters * expectedSurfaceAnomalyMeters;
+
+    const planet::CellMechanicalEnergy dryUplandEnergy = planet::computeCellMechanicalEnergy(
+        cellAreaSquareMeters,
+        referenceDensity,
+        surfaceGravity,
+        referenceDatumMeters,
+        0.0,
+        3000.0,
+        0.0,
+        0.0,
+        0.0
+    );
+
+    const double uplandBedrockMeters = 3000.0;
+    const double uplandFluidDepthMeters = 50.0;
+    const planet::CellMechanicalEnergy perchedUplandEnergy = planet::computeCellMechanicalEnergy(
+        cellAreaSquareMeters,
+        referenceDensity,
+        surfaceGravity,
+        referenceDatumMeters,
+        uplandFluidDepthMeters,
+        uplandBedrockMeters,
+        0.0,
+        0.0,
+        0.0
+    );
+    const double expectedPerchedUplandPotentialEnergyJoules =
+        referenceDensity * surfaceGravity * cellAreaSquareMeters *
+        ((uplandBedrockMeters - referenceDatumMeters) * uplandFluidDepthMeters +
+         0.5 * uplandFluidDepthMeters * uplandFluidDepthMeters);
+
+    // Continuity and C1 smoothness across the shoreline (b = z_ref), using an exact binary step.
+    const double shorelineStepMeters = 1.0 / 1024.0;
+    const double shorelineDepthMeters = 50.0;
+    const planet::CellMechanicalEnergy shorelineAtDatumEnergy = planet::computeCellMechanicalEnergy(
+        cellAreaSquareMeters, referenceDensity, surfaceGravity, referenceDatumMeters,
+        shorelineDepthMeters, referenceDatumMeters, 0.0, 0.0, 0.0
+    );
+    const planet::CellMechanicalEnergy shorelineJustSubmergedEnergy = planet::computeCellMechanicalEnergy(
+        cellAreaSquareMeters, referenceDensity, surfaceGravity, referenceDatumMeters,
+        shorelineDepthMeters, referenceDatumMeters - shorelineStepMeters, 0.0, 0.0, 0.0
+    );
+    const planet::CellMechanicalEnergy shorelineJustUplandEnergy = planet::computeCellMechanicalEnergy(
+        cellAreaSquareMeters, referenceDensity, surfaceGravity, referenceDatumMeters,
+        shorelineDepthMeters, referenceDatumMeters + shorelineStepMeters, 0.0, 0.0, 0.0
+    );
+    const double expectedShorelinePotentialEnergyJoules =
+        0.5 * referenceDensity * surfaceGravity * cellAreaSquareMeters *
+        shorelineDepthMeters * shorelineDepthMeters;
+    const double leftBedrockDerivative =
+        (shorelineAtDatumEnergy.availablePotentialEnergyJoules -
+         shorelineJustSubmergedEnergy.availablePotentialEnergyJoules) / shorelineStepMeters;
+    const double rightBedrockDerivative =
+        (shorelineJustUplandEnergy.availablePotentialEnergyJoules -
+         shorelineAtDatumEnergy.availablePotentialEnergyJoules) / shorelineStepMeters;
+    const double expectedBedrockDerivative =
+        referenceDensity * surfaceGravity * cellAreaSquareMeters * shorelineDepthMeters;
+
+    // Mass-preserving energy equivalence with shallow-water total potential energy E_sw = rho * g * A * (b * h + 0.5 * h^2)
+    // when transferring fluid from a submerged basin cell (b = 0) onto a dry upland cell (b = 3000 m).
+    const double transferredDepthMeters = 25.0;
+    const auto computeShallowWaterPotentialEnergy = [&](double bedrockMeters, double depthMeters) {
+        return referenceDensity * surfaceGravity * cellAreaSquareMeters *
+               (bedrockMeters * depthMeters + 0.5 * depthMeters * depthMeters);
+    };
+    const double initialShallowWaterPotentialJoules =
+        computeShallowWaterPotentialEnergy(0.0, referenceDatumMeters) +
+        computeShallowWaterPotentialEnergy(uplandBedrockMeters, 0.0);
+    const double finalShallowWaterPotentialJoules =
+        computeShallowWaterPotentialEnergy(0.0, referenceDatumMeters - transferredDepthMeters) +
+        computeShallowWaterPotentialEnergy(uplandBedrockMeters, transferredDepthMeters);
+    const double finalAvailablePotentialJoules =
+        planet::computeCellMechanicalEnergy(
+            cellAreaSquareMeters, referenceDensity, surfaceGravity, referenceDatumMeters,
+            referenceDatumMeters - transferredDepthMeters, 0.0, 0.0, 0.0, 0.0
+        ).availablePotentialEnergyJoules +
+        planet::computeCellMechanicalEnergy(
+            cellAreaSquareMeters, referenceDensity, surfaceGravity, referenceDatumMeters,
+            transferredDepthMeters, uplandBedrockMeters, 0.0, 0.0, 0.0
+        ).availablePotentialEnergyJoules;
+    const double shallowWaterEnergyDeltaJoules =
+        finalShallowWaterPotentialJoules - initialShallowWaterPotentialJoules;
+
     const bool cellFormulaExact =
-        std::abs(cellEnergy.kineticEnergyJoules - expectedKe) / expectedKe < 1.0e-14 &&
-        std::abs(cellEnergy.availablePotentialEnergyJoules - expectedApe) / expectedApe < 1.0e-14;
+        std::abs(submergedCellEnergy.kineticEnergyJoules - expectedKineticEnergyJoules) /
+            expectedKineticEnergyJoules < 1.0e-14 &&
+        std::abs(submergedCellEnergy.availablePotentialEnergyJoules - expectedSubmergedPotentialEnergyJoules) /
+            expectedSubmergedPotentialEnergyJoules < 1.0e-14 &&
+        dryUplandEnergy.kineticEnergyJoules == 0.0 &&
+        dryUplandEnergy.availablePotentialEnergyJoules == 0.0 &&
+        std::abs(perchedUplandEnergy.availablePotentialEnergyJoules - expectedPerchedUplandPotentialEnergyJoules) /
+            expectedPerchedUplandPotentialEnergyJoules < 1.0e-14 &&
+        std::abs(shorelineAtDatumEnergy.availablePotentialEnergyJoules - expectedShorelinePotentialEnergyJoules) /
+            expectedShorelinePotentialEnergyJoules < 1.0e-14 &&
+        std::abs(leftBedrockDerivative - expectedBedrockDerivative) / expectedBedrockDerivative < 1.0e-4 &&
+        std::abs(rightBedrockDerivative - expectedBedrockDerivative) / expectedBedrockDerivative < 1.0e-9 &&
+        std::abs(finalAvailablePotentialJoules - shallowWaterEnergyDeltaJoules) /
+            shallowWaterEnergyDeltaJoules < 1.0e-13;
     requireCondition(
-        flatDiag.totalMechanicalEnergyJoules == 0.0 &&
-            lakeAtRestDiag.totalMechanicalEnergyJoules == 0.0 &&
-            cellFormulaExact,
-        "Mechanical energy (KE + APE ref z_ref) vanishes for flat & lake-at-rest oceans and matches analytical formula"
+        flatDiagnostics.totalMechanicalEnergyJoules == 0.0 &&
+            lakeAtRestDiagnostics.totalMechanicalEnergyJoules == 0.0 &&
+            shorelineEquilibriumDiagnostics.totalMechanicalEnergyJoules == 0.0,
+        "Mechanical energy (KE + APE ref z_ref) vanishes identically for flat, lake-at-rest, and shoreline equilibria"
+    );
+    requireCondition(
+        cellFormulaExact,
+        "Variable-bathymetry APE matches analytical submerged, dry upland, perched upland, C1 shoreline, and mass-preserving E_sw equivalence"
     );
 }
 

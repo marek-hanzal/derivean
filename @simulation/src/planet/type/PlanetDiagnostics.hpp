@@ -20,12 +20,14 @@ struct PlanetDiagnostics {
     double relativeThermalEnergyDrift = 0.0;
     double relativeEnergyBudgetDrift = 0.0;
     // Available mechanical energy [J] relative to the resting flat free-surface datum
-    // z_ref = PlanetConfiguration::referenceFluidDepthMeters (Lorenz 1955; Ringler et al. 2010):
-    //   E_mech = sum_i [ 0.5 * rho * A_i * h_i * |u_i|^2
-    //                  + 0.5 * rho * g * A_i * ((b_i + h_i) - z_ref)^2 ]
+    // z_ref = PlanetConfiguration::referenceFluidDepthMeters over variable bathymetry with wetting/drying
+    // (Lorenz 1955; Ringler et al. 2010; Fjordholm, Mishra & Tadmor 2011):
+    //   h_ref,i = max(z_ref - b_i, 0),   u_b,i = max(b_i - z_ref, 0)
+    //   E_mech  = sum_i [ 0.5 * rho * A_i * h_i * |u_i|^2
+    //                   + rho * g * A_i * (u_b,i * h_i + 0.5 * (h_i - h_ref,i)^2) ]
     // Computed by the single shared contract computeCellMechanicalEnergy() across both CPU
     // initialization (computePlanetDiagnostics) and GPU readback (computeGpuPlanetDiagnostics).
-    // Vanishes identically (0 J) for a flat resting fluid surface (b + h = z_ref, u = 0).
+    // Vanishes identically (0 J) for any resting shoreline equilibrium (h_i = max(z_ref - b_i, 0), u_i = 0).
     double totalMechanicalEnergyJoules = 0.0;
 
     double minimumDepthMeters = 0.0;

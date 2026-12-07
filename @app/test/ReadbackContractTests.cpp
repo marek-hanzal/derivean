@@ -1,7 +1,8 @@
-// Cohesive GPU planet readback contract suite: #75 async snapshot survival/reset fencing and #121 zero-step mechanical energy datum parity (470 lines).
+// Cohesive GPU planet readback contract suite: #75 async snapshot survival/reset fencing and #121 zero-step mechanical energy datum parity (647 lines).
 #include "GpuContractTestHelpers.hpp"
 #include "GpuContractTests.hpp"
 
+#include "material/fn/MaterialCatalog.hpp"
 #include "math/fn/Vector3DoubleOperations.hpp"
 #include "planet/fn/InitializePlanetState.hpp"
 #include "planet/fn/InspectPlanetState.hpp"
@@ -234,6 +235,182 @@ bool verifyMechanicalEnergyReadbackContract121(const render::device::GraphicsDev
             beforeDiag.totalMechanicalEnergyJoules,
             afterDiag.totalMechanicalEnergyJoules,
             relativeEnergyDifference
+        );
+    }
+
+    // Case D (#121 review): Shoreline equilibrium with dry uplands above z_ref = 2000 m (half the cells
+    // dry bedrock at b = 3000 m, h = 0; remaining cells submerged at rest with b + h = z_ref, plus
+    // exact shoreline cells at b = z_ref, h = 0) -> exact 0 J before AND after GPU readback.
+    {
+        engine::world::SimulationWorldState shorelineWorld = engine::world::createInitialSimulationWorld(42ULL);
+        shorelineWorld.planetConfiguration.initialWaveAmplitudeMeters = 0.0;
+        shorelineWorld.planetConfiguration.initialTemperatureAnomalyKelvin = 0.0;
+        shorelineWorld.initialPlanetState = simulation::planet::initializePlanetState(
+            shorelineWorld.planetGrid,
+            shorelineWorld.planetConfiguration
+        );
+        const std::uint32_t cellCount = shorelineWorld.planetGrid.totalCellCount;
+        const double referenceDatumMeters = shorelineWorld.planetConfiguration.referenceFluidDepthMeters;
+        std::uint32_t initialDryCellCount = 0U;
+        for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+            double bedrockMeters = 0.0;
+            if ((cellIndex % 2U) == 0U) {
+                bedrockMeters = 3000.0;
+            } else if ((cellIndex % 101U) == 0U) {
+                bedrockMeters = referenceDatumMeters;
+            } else {
+                bedrockMeters = ((cellIndex % 3U) == 0U) ? 187.5 : -125.0;
+            }
+            const double depthMeters = std::max(referenceDatumMeters - bedrockMeters, 0.0);
+            if (depthMeters == 0.0) {
+                initialDryCellCount += 1U;
+            }
+            const double specificEnthalpy =
+                shorelineWorld.initialPlanetState.depthTemperatureProduct[cellIndex] /
+                std::max(shorelineWorld.initialPlanetState.fluidDepthMeters[cellIndex], 1.0e-6);
+            shorelineWorld.initialPlanetState.bedrockElevationMeters[cellIndex] = bedrockMeters;
+            shorelineWorld.initialPlanetState.fluidDepthMeters[cellIndex] = depthMeters;
+            shorelineWorld.initialPlanetState.depthTemperatureProduct[cellIndex] = depthMeters * specificEnthalpy;
+        }
+        shorelineWorld.currentPlanetState = shorelineWorld.initialPlanetState;
+        shorelineWorld.latestPlanetDiagnostics = simulation::planet::computePlanetDiagnostics(
+            shorelineWorld.planetGrid,
+            shorelineWorld.planetConfiguration,
+            shorelineWorld.initialPlanetState
+        );
+        const auto beforeDiagnostics = shorelineWorld.latestPlanetDiagnostics;
+
+        render::simulation::GpuSimulationEngine shorelineEngine;
+        if (!shorelineEngine.initialize(graphicsDevice, shorelineWorld)) {
+            return false;
+        }
+        const bool firstSynced = shorelineEngine.syncCurrentPlanetStateBlocking(shorelineWorld);
+        const auto afterDiagnostics = shorelineWorld.latestPlanetDiagnostics;
+        const bool secondSynced = firstSynced && shorelineEngine.syncCurrentPlanetStateBlocking(shorelineWorld);
+        const auto afterSecondDiagnostics = shorelineWorld.latestPlanetDiagnostics;
+        shorelineEngine.shutdown();
+
+        std::uint32_t readbackDryCellCount = 0U;
+        for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+            if (shorelineWorld.currentPlanetState.fluidDepthMeters[cellIndex] == 0.0) {
+                readbackDryCellCount += 1U;
+            }
+        }
+        const bool shorelineMatches =
+            firstSynced &&
+            secondSynced &&
+            initialDryCellCount > (cellCount / 2U) &&
+            readbackDryCellCount == initialDryCellCount &&
+            beforeDiagnostics.completedStepCount == 0ULL &&
+            afterDiagnostics.completedStepCount == 0ULL &&
+            beforeDiagnostics.elapsedTimeSeconds == 0.0 &&
+            afterDiagnostics.elapsedTimeSeconds == 0.0 &&
+            beforeDiagnostics.totalMechanicalEnergyJoules == 0.0 &&
+            afterDiagnostics.totalMechanicalEnergyJoules == 0.0 &&
+            afterSecondDiagnostics.totalMechanicalEnergyJoules == 0.0 &&
+            afterDiagnostics.maximumFlowSpeedMetersPerSecond == 0.0 &&
+            std::abs(afterDiagnostics.maximumBedrockElevationMeters - 3000.0) <= 1.0e-3;
+        if (!shorelineMatches) {
+            std::fprintf(
+                stderr,
+                "[test-gpu] FAILED (#121 Case D shoreline equilibrium): dry=%u/%u, before=%.6e J, after=%.6e J, second=%.6e J, maxFlow=%.4e\n",
+                readbackDryCellCount,
+                initialDryCellCount,
+                beforeDiagnostics.totalMechanicalEnergyJoules,
+                afterDiagnostics.totalMechanicalEnergyJoules,
+                afterSecondDiagnostics.totalMechanicalEnergyJoules,
+                afterDiagnostics.maximumFlowSpeedMetersPerSecond
+            );
+            return false;
+        }
+        std::printf(
+            "[test-gpu] #121 Case D (shoreline equilibrium, %u dry upland cells, 0 steps): before=%.6e J, after=%.6e J\n",
+            readbackDryCellCount,
+            beforeDiagnostics.totalMechanicalEnergyJoules,
+            afterDiagnostics.totalMechanicalEnergyJoules
+        );
+    }
+
+    // Case E (#121 review): Perched wet upland fluid (b = 3000 m > z_ref = 2000 m, h = 62.5 m) combined with
+    // dry uplands (h = 0) and resting submerged ocean (b = 0, h = z_ref) -> analytical upland APE matches
+    // before AND after GPU readback without stepping.
+    {
+        engine::world::SimulationWorldState uplandWorld = engine::world::createInitialSimulationWorld(42ULL);
+        uplandWorld.planetConfiguration.initialWaveAmplitudeMeters = 0.0;
+        uplandWorld.planetConfiguration.initialTemperatureAnomalyKelvin = 0.0;
+        uplandWorld.initialPlanetState = simulation::planet::initializePlanetState(
+            uplandWorld.planetGrid,
+            uplandWorld.planetConfiguration
+        );
+        const std::uint32_t cellCount = uplandWorld.planetGrid.totalCellCount;
+        const double referenceDatumMeters = uplandWorld.planetConfiguration.referenceFluidDepthMeters;
+        const double referenceDensity = simulation::material::getMaterialProperties(
+            uplandWorld.initialPlanetState.primaryFluidMaterial
+        ).referenceDensityKilogramsPerCubicMeter;
+        const double surfaceGravity = uplandWorld.planetConfiguration.surfaceGravityMetersPerSecondSquared;
+        double expectedUplandPotentialEnergyJoules = 0.0;
+        for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+            double bedrockMeters = 0.0;
+            double depthMeters = referenceDatumMeters;
+            if ((cellIndex % 4U) == 0U) {
+                bedrockMeters = 3000.0;
+                depthMeters = 62.5;
+                expectedUplandPotentialEnergyJoules +=
+                    referenceDensity * surfaceGravity * uplandWorld.planetGrid.cellAreasSquareMeters[cellIndex] *
+                    ((bedrockMeters - referenceDatumMeters) * depthMeters + 0.5 * depthMeters * depthMeters);
+            } else if ((cellIndex % 4U) == 1U) {
+                bedrockMeters = 3000.0;
+                depthMeters = 0.0;
+            }
+            const double specificEnthalpy =
+                uplandWorld.initialPlanetState.depthTemperatureProduct[cellIndex] /
+                std::max(uplandWorld.initialPlanetState.fluidDepthMeters[cellIndex], 1.0e-6);
+            uplandWorld.initialPlanetState.bedrockElevationMeters[cellIndex] = bedrockMeters;
+            uplandWorld.initialPlanetState.fluidDepthMeters[cellIndex] = depthMeters;
+            uplandWorld.initialPlanetState.depthTemperatureProduct[cellIndex] = depthMeters * specificEnthalpy;
+        }
+        uplandWorld.currentPlanetState = uplandWorld.initialPlanetState;
+        uplandWorld.latestPlanetDiagnostics = simulation::planet::computePlanetDiagnostics(
+            uplandWorld.planetGrid,
+            uplandWorld.planetConfiguration,
+            uplandWorld.initialPlanetState
+        );
+        const auto beforeDiagnostics = uplandWorld.latestPlanetDiagnostics;
+
+        render::simulation::GpuSimulationEngine uplandEngine;
+        if (!uplandEngine.initialize(graphicsDevice, uplandWorld)) {
+            return false;
+        }
+        const bool synced = uplandEngine.syncCurrentPlanetStateBlocking(uplandWorld);
+        const auto afterDiagnostics = uplandWorld.latestPlanetDiagnostics;
+        uplandEngine.shutdown();
+
+        const double analyticalRelativeError =
+            std::abs(beforeDiagnostics.totalMechanicalEnergyJoules - expectedUplandPotentialEnergyJoules) /
+            std::max(expectedUplandPotentialEnergyJoules, 1.0);
+        const double readbackRelativeDifference =
+            std::abs(afterDiagnostics.totalMechanicalEnergyJoules - beforeDiagnostics.totalMechanicalEnergyJoules) /
+            std::max(beforeDiagnostics.totalMechanicalEnergyJoules, 1.0);
+        if (!synced ||
+            expectedUplandPotentialEnergyJoules <= 1.0e22 ||
+            analyticalRelativeError >= 1.0e-12 ||
+            readbackRelativeDifference >= 1.0e-6) {
+            std::fprintf(
+                stderr,
+                "[test-gpu] FAILED (#121 Case E perched wet upland): expected=%.6e J, before=%.6e J (err=%.3e), after=%.6e J (diff=%.3e)\n",
+                expectedUplandPotentialEnergyJoules,
+                beforeDiagnostics.totalMechanicalEnergyJoules,
+                analyticalRelativeError,
+                afterDiagnostics.totalMechanicalEnergyJoules,
+                readbackRelativeDifference
+            );
+            return false;
+        }
+        std::printf(
+            "[test-gpu] #121 Case E (perched wet upland + dry upland + resting basin, 0 steps): before=%.6e J, after=%.6e J, relDiff=%.3e\n",
+            beforeDiagnostics.totalMechanicalEnergyJoules,
+            afterDiagnostics.totalMechanicalEnergyJoules,
+            readbackRelativeDifference
         );
     }
 
