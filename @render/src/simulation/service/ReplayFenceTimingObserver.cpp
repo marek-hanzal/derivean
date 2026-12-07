@@ -29,6 +29,17 @@ void ReplayFenceTimingObserver::configureDevice(SDL_GPUDevice* gpuDevice) noexce
     std::lock_guard<std::mutex> lock(mutex_);
     gpuDevice_ = gpuDevice;
     stopRequested_ = false;
+    // Start the idle observer thread ahead of the first replay submission so OS thread-creation
+    // latency (especially Win32 CreateThread) never delays observation of frame 0; the thread
+    // parks on wakeCondition_ with zero CPU load whenever no replay fences are active.
+    if (gpuDevice_ != nullptr && !observerThread_.joinable()) {
+        try {
+            observerThread_ = std::thread([this]() noexcept { observerLoop(); });
+        } catch (...) {
+            // Leave observerThread_ non-joinable so registerSubmissionFence declines tracking
+            // rather than attributing unmonitored host waits to GPU physics duration.
+        }
+    }
 }
 
 void ReplayFenceTimingObserver::stop() noexcept {
@@ -46,14 +57,21 @@ void ReplayFenceTimingObserver::stop() noexcept {
     stopRequested_ = false;
 }
 
-void ReplayFenceTimingObserver::registerSubmissionFence(SDL_GPUFence* submissionFence) noexcept {
+bool ReplayFenceTimingObserver::registerSubmissionFence(SDL_GPUFence* submissionFence) noexcept {
     if (submissionFence == nullptr) {
-        return;
+        return false;
     }
     {
         std::lock_guard<std::mutex> lock(mutex_);
         if (gpuDevice_ == nullptr || stopRequested_) {
-            return;
+            return false;
+        }
+        if (!observerThread_.joinable()) {
+            try {
+                observerThread_ = std::thread([this]() noexcept { observerLoop(); });
+            } catch (...) {
+                return false;
+            }
         }
         bool alreadyRegistered = false;
         for (const ObservedFenceTimingSlot& slot : observedFenceSlots_) {
@@ -63,27 +81,25 @@ void ReplayFenceTimingObserver::registerSubmissionFence(SDL_GPUFence* submission
             }
         }
         if (!alreadyRegistered) {
-            observedFenceSlots_.push_back(ObservedFenceTimingSlot{submissionFence, 0ULL, false});
-        }
-        if (!observerThread_.joinable()) {
-            try {
-                observerThread_ = std::thread([this]() noexcept { observerLoop(); });
-            } catch (...) {
-                // Fall back to main-thread SDL_QueryGPUFence in tryConsumeCompletionNanoseconds.
-            }
+            observedFenceSlots_.push_back(ObservedFenceTimingSlot{
+                submissionFence,
+                0ULL,
+                false,
+            });
         }
     }
     wakeCondition_.notify_one();
+    return true;
 }
 
-bool ReplayFenceTimingObserver::tryConsumeCompletionNanoseconds(
+ObservedFenceCompletionStatus ReplayFenceTimingObserver::tryConsumeCompletionStatus(
     SDL_GPUFence* submissionFence,
     bool removeIfIncomplete,
     std::uint64_t& outputCompletionNanoseconds
 ) noexcept {
     outputCompletionNanoseconds = 0ULL;
     if (submissionFence == nullptr) {
-        return false;
+        return ObservedFenceCompletionStatus::CompletedWithoutTimestamp;
     }
     std::lock_guard<std::mutex> lock(mutex_);
     for (std::size_t slotIndex = 0U; slotIndex < observedFenceSlots_.size(); ++slotIndex) {
@@ -96,27 +112,26 @@ bool ReplayFenceTimingObserver::tryConsumeCompletionNanoseconds(
             observedFenceSlots_.erase(
                 observedFenceSlots_.begin() + static_cast<std::ptrdiff_t>(slotIndex)
             );
-            return true;
+            return ObservedFenceCompletionStatus::CompletedWithTimestamp;
         }
         if (gpuDevice_ != nullptr && SDL_QueryGPUFence(gpuDevice_, submissionFence)) {
             outputCompletionNanoseconds = currentObserverSteadyClockNanoseconds();
             observedFenceSlots_.erase(
                 observedFenceSlots_.begin() + static_cast<std::ptrdiff_t>(slotIndex)
             );
-            return true;
+            return ObservedFenceCompletionStatus::CompletedWithTimestamp;
         }
         if (removeIfIncomplete) {
             observedFenceSlots_.erase(
                 observedFenceSlots_.begin() + static_cast<std::ptrdiff_t>(slotIndex)
             );
         }
-        return false;
+        return ObservedFenceCompletionStatus::InFlight;
     }
     if (gpuDevice_ != nullptr && SDL_QueryGPUFence(gpuDevice_, submissionFence)) {
-        outputCompletionNanoseconds = currentObserverSteadyClockNanoseconds();
-        return true;
+        return ObservedFenceCompletionStatus::CompletedWithoutTimestamp;
     }
-    return false;
+    return ObservedFenceCompletionStatus::InFlight;
 }
 
 void ReplayFenceTimingObserver::observerLoop() noexcept {

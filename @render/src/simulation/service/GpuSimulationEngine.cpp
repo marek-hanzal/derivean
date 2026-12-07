@@ -1,4 +1,4 @@
-// Cohesive RAII facade coordinating GPU planet/surface steps, atomic reset uploads and rollback, split-clock canonical macro-step jumps and orbital time-warp, 4-slot probe ring, D3-gated epoch-synced readbacks, and completion-gated fence retirement (1554 lines).
+// Cohesive RAII facade coordinating GPU planet/surface steps, atomic reset uploads and rollback, split-clock canonical macro-step jumps and orbital time-warp, 4-slot probe ring, D3-gated epoch-synced readbacks, and completion-gated fence retirement (1553 lines).
 #include "simulation/service/GpuSimulationEngine.hpp"
 
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
@@ -153,28 +153,31 @@ void harvestCompletedReplayTimingSubmissions(
         }
         std::uint64_t completionNanoseconds = 0ULL;
         bool waitedOnSubmissionFence = false;
-        bool isCompleted = false;
+        ObservedFenceCompletionStatus completionStatus = ObservedFenceCompletionStatus::InFlight;
         if (replayTimingObserver != nullptr) {
-            isCompleted = replayTimingObserver->tryConsumeCompletionNanoseconds(
+            completionStatus = replayTimingObserver->tryConsumeCompletionStatus(
                 entry.submissionFence,
                 waitForCompletion,
                 completionNanoseconds
             );
-        } else if (!waitForCompletion && SDL_QueryGPUFence(resources.gpuDevice, entry.submissionFence)) {
-            completionNanoseconds = currentSteadyClockNanosecondsNow();
-            isCompleted = true;
+        } else if (SDL_QueryGPUFence(resources.gpuDevice, entry.submissionFence)) {
+            // Without an observer watching unsignaled->signaled transitions, an already-signaled
+            // fence has an unknown completion instant and must not be recorded as GPU physics cost.
+            completionStatus = ObservedFenceCompletionStatus::CompletedWithoutTimestamp;
         }
-        if (!isCompleted && waitForCompletion) {
+        if (completionStatus == ObservedFenceCompletionStatus::InFlight && waitForCompletion) {
             SDL_WaitForGPUFences(resources.gpuDevice, true, &entry.submissionFence, 1U);
             completionNanoseconds = currentSteadyClockNanosecondsNow();
             waitedOnSubmissionFence = true;
-            isCompleted = true;
+            completionStatus = ObservedFenceCompletionStatus::CompletedWithTimestamp;
         }
-        if (!isCompleted) {
+        if (completionStatus == ObservedFenceCompletionStatus::InFlight) {
             pendingSubmissions[writeIndex++] = entry;
             continue;
         }
-        if (entry.physicsEventCount > 0U && completionNanoseconds > entry.dispatchStartSteadyClockNanoseconds) {
+        if (completionStatus == ObservedFenceCompletionStatus::CompletedWithTimestamp &&
+            entry.physicsEventCount > 0U &&
+            completionNanoseconds > entry.dispatchStartSteadyClockNanoseconds) {
             const double elapsedMilliseconds =
                 static_cast<double>(completionNanoseconds - entry.dispatchStartSteadyClockNanoseconds) * 1.0e-6;
             recordCompletedReplayFrameDuration(persistence, entry.physicsEventCount, elapsedMilliseconds);
@@ -1388,23 +1391,19 @@ void trackSubmittedFenceInternal(
         const std::uint64_t dispatchStartNanoseconds = persistence.replayState.lastDispatchedSteadyClockNanoseconds;
         persistence.replayState.lastDispatchedPhysicsEventCount = 0U;
         persistence.replayState.lastDispatchedSteadyClockNanoseconds = 0ULL;
-        if (SDL_QueryGPUFence(resources.gpuDevice, submittedFence)) {
-            const std::uint64_t completionNanoseconds = currentSteadyClockNanosecondsNow();
-            if (completionNanoseconds > dispatchStartNanoseconds) {
-                const double elapsedMilliseconds =
-                    static_cast<double>(completionNanoseconds - dispatchStartNanoseconds) * 1.0e-6;
-                recordCompletedReplayFrameDuration(persistence, dispatchedPhysicsEvents, elapsedMilliseconds);
+        // Only track GPU physics timing when the fence is still unsignaled upon registration so the
+        // observer brackets the actual false->true completion transition. An already-signaled fence
+        // (e.g., after a blocking swapchain Present in SDL3 D3D12_Submit or a caller wait before
+        // trackSubmittedFence) has an unknown completion instant and includes host wait time (#130).
+        if (replayTimingObserver != nullptr && !SDL_QueryGPUFence(resources.gpuDevice, submittedFence)) {
+            if (replayTimingObserver->registerSubmissionFence(submittedFence)) {
+                resources.pendingReplayTimingSubmissions.push_back(PendingReplayTimingSubmission{
+                    submittedFence,
+                    dispatchedPhysicsEvents,
+                    dispatchStartNanoseconds,
+                });
+                fenceOwned = true;
             }
-        } else {
-            resources.pendingReplayTimingSubmissions.push_back(PendingReplayTimingSubmission{
-                submittedFence,
-                dispatchedPhysicsEvents,
-                dispatchStartNanoseconds,
-            });
-            if (replayTimingObserver != nullptr) {
-                replayTimingObserver->registerSubmissionFence(submittedFence);
-            }
-            fenceOwned = true;
         }
     }
     if (resources.lastDispatchedIncludedProbe) {

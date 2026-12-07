@@ -9,6 +9,12 @@
 
 namespace derivean::render::simulation {
 
+enum class ObservedFenceCompletionStatus {
+    InFlight,
+    CompletedWithTimestamp,
+    CompletedWithoutTimestamp,
+};
+
 // Dedicated RAII fence completion observer that stamps GPU completion times asynchronously
 // via read-only SDL_QueryGPUFence without blocking main-thread command submission or including
 // post-completion CPU/VSync wait before pollCompletedReadbacks (#130).
@@ -23,8 +29,10 @@ public:
     void configureDevice(SDL_GPUDevice* gpuDevice) noexcept;
     void stop() noexcept;
 
-    void registerSubmissionFence(SDL_GPUFence* submissionFence) noexcept;
-    bool tryConsumeCompletionNanoseconds(
+    // Registers an unsignaled fence for asynchronous completion observation. Returns false if the
+    // observer thread is unavailable so callers never misattribute unmonitored host wait to GPU time.
+    bool registerSubmissionFence(SDL_GPUFence* submissionFence) noexcept;
+    ObservedFenceCompletionStatus tryConsumeCompletionStatus(
         SDL_GPUFence* submissionFence,
         bool removeIfIncomplete,
         std::uint64_t& outputCompletionNanoseconds

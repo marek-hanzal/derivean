@@ -1,4 +1,4 @@
-// Cohesive GPU contract test suite for #74/#111/#112/#130 frame-budgeted replay, async departing-region capture, transactional Path A-D & live-shift rollback, authoritative GPU origin foot height parity, crosshair separation, and deferred reset grounding (3756 lines).
+// Cohesive GPU contract test suite for #74/#111/#112/#130 frame-budgeted replay, async departing-region capture, transactional Path A-D & live-shift rollback, authoritative GPU origin foot height parity, crosshair separation, and deferred reset grounding (3784 lines).
 #include "GpuContractTestHelpers.hpp"
 #include "GpuContractTests.hpp"
 
@@ -3372,16 +3372,18 @@ bool verifyBudgetedReplayFrameTime74(const render::device::GraphicsDevice& graph
         }
     }
 
-    // Regression E (#130 review): Desktop asynchronous fence submission order
-    // (submit -> trackSubmittedFence immediately -> GPU finishes between loop ticks -> pollCompletedReadbacks(false))
-    // must record per-submission replay timing samples without dropping them AND without inflating the
-    // GPU work estimate by post-completion CPU/VSync wait time (~16.667 ms before next poll), both
-    // with and without a shared planet diagnostics readback fence.
+    // Regression E (#130 review): Desktop asynchronous fence submission order must:
+    //  - delayMode=0 (immediate poll): record all per-submission GPU timing samples cleanly;
+    //  - delayMode=1 (post-registration +16.667 ms VSync wait): exclude post-completion host wait;
+    //  - delayMode=2 (pre-registration +16.667 ms wait / D3D12 blocking Present returning an already-
+    //    signaled fence): never treat unknown pre-registration host wait as GPU physics duration.
+    // All three modes are verified both with and without a shared planet diagnostics readback fence.
     for (int modeIndex = 0; modeIndex < 2; ++modeIndex) {
         const bool includePlanetReadback = (modeIndex == 1);
 
-        for (int delayModeIndex = 0; delayModeIndex < 2; ++delayModeIndex) {
-            const bool simulatePostCompletionVsyncWait = (delayModeIndex == 1);
+        for (int delayModeIndex = 0; delayModeIndex < 3; ++delayModeIndex) {
+            const bool simulatePostRegistrationVsyncWait = (delayModeIndex == 1);
+            const bool simulatePreRegistrationHostWait = (delayModeIndex == 2);
             engine::world::SimulationWorldState asyncWorld = engine::world::createInitialSimulationWorld(42ULL);
             engine::world::switchActiveViewMode(asyncWorld, engine::camera::ViewMode::SurfaceVoxels);
             render::simulation::GpuSimulationEngine asyncEngine;
@@ -3442,12 +3444,28 @@ bool verifyBudgetedReplayFrameTime74(const render::device::GraphicsDevice& graph
                     totalEventsAdvanced += static_cast<std::uint64_t>(eventsThisFrame);
                 }
                 SDL_GPUFence* frameFence = SDL_SubmitGPUCommandBufferAndAcquireFence(commandBuffer);
-                // Desktop order: hand fence to engine immediately WITHOUT waiting beforehand.
-                asyncEngine.trackSubmittedFence(frameFence, includePlanetReadback, &asyncWorld);
-                // Deterministically simulate GPU finishing between two loop iterations before the next poll.
-                SDL_WaitForGPUIdle(graphicsDevice.deviceHandle());
-                const double actualGpuWorkMilliseconds =
-                    std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - gpuWorkStart).count();
+                double actualGpuWorkMilliseconds = 0.0;
+                if (simulatePreRegistrationHostWait) {
+                    // Simulate GPU finishing before trackSubmittedFence sees the fence (e.g., SDL3
+                    // D3D12_Submit blocking inside IDXGISwapChain::Present before returning the fence).
+                    SDL_WaitForGPUIdle(graphicsDevice.deviceHandle());
+                    actualGpuWorkMilliseconds = std::chrono::duration<double, std::milli>(
+                        std::chrono::steady_clock::now() - gpuWorkStart
+                    ).count();
+                    std::this_thread::sleep_for(std::chrono::microseconds(16667));
+                    asyncEngine.trackSubmittedFence(frameFence, includePlanetReadback, &asyncWorld);
+                } else {
+                    // Desktop order: hand fence to engine immediately WITHOUT waiting beforehand.
+                    asyncEngine.trackSubmittedFence(frameFence, includePlanetReadback, &asyncWorld);
+                    // Deterministically simulate GPU finishing between two loop iterations before the next poll.
+                    SDL_WaitForGPUIdle(graphicsDevice.deviceHandle());
+                    actualGpuWorkMilliseconds = std::chrono::duration<double, std::milli>(
+                        std::chrono::steady_clock::now() - gpuWorkStart
+                    ).count();
+                    if (simulatePostRegistrationVsyncWait) {
+                        std::this_thread::sleep_for(std::chrono::microseconds(16667));
+                    }
+                }
                 if (physicsEventsThisFrame > 0U && actualGpuWorkMilliseconds > 0.05) {
                     const double actualPerEventMilliseconds = std::clamp(
                         actualGpuWorkMilliseconds / static_cast<double>(physicsEventsThisFrame),
@@ -3466,9 +3484,6 @@ bool verifyBudgetedReplayFrameTime74(const render::device::GraphicsDevice& graph
                     actualGpuReferenceEstimateMilliseconds =
                         0.65 * actualGpuReferenceEstimateMilliseconds + 0.35 * filteredActualMilliseconds;
                 }
-                if (simulatePostCompletionVsyncWait) {
-                    std::this_thread::sleep_for(std::chrono::microseconds(16667));
-                }
             }
             asyncEngine.pollCompletedReadbacks(asyncWorld, true);
 
@@ -3477,20 +3492,33 @@ bool verifyBudgetedReplayFrameTime74(const render::device::GraphicsDevice& graph
             const std::size_t leftoverTimingFences = asyncEngine.pendingReplayTimingSubmissionCount();
             asyncEngine.shutdown();
 
-            // Engine estimate must track true pre-sleep GPU work rather than absorbing the 16.667 ms
-            // post-completion CPU/VSync wait before pollCompletedReadbacks(false).
             const double estimateOverheadMilliseconds =
                 finalEstimateMilliseconds - actualGpuReferenceEstimateMilliseconds;
-            if (expectedPhysicsFrames < 20ULL ||
-                recordedSamples != expectedPhysicsFrames ||
-                std::abs(finalEstimateMilliseconds - initialEstimateMilliseconds) < 1.0e-4 ||
-                leftoverTimingFences != 0U ||
-                (simulatePostCompletionVsyncWait && estimateOverheadMilliseconds > 2.5)) {
+            bool modePassed = false;
+            if (simulatePreRegistrationHostWait) {
+                // Already-signaled fences have an unknown completion instant and must never pollute
+                // smoothedMillisecondsPerPhysicsEvent or count as measured physics timing samples.
+                modePassed =
+                    expectedPhysicsFrames >= 20ULL &&
+                    recordedSamples == 0ULL &&
+                    std::abs(finalEstimateMilliseconds - initialEstimateMilliseconds) < 1.0e-12 &&
+                    leftoverTimingFences == 0U;
+            } else {
+                // Unsignaled fences tracked asynchronously must record all samples and track true
+                // pre-sleep GPU work rather than absorbing the 16.667 ms post-completion VSync wait.
+                modePassed =
+                    expectedPhysicsFrames >= 20ULL &&
+                    recordedSamples == expectedPhysicsFrames &&
+                    std::abs(finalEstimateMilliseconds - initialEstimateMilliseconds) >= 1.0e-4 &&
+                    leftoverTimingFences == 0U &&
+                    (!simulatePostRegistrationVsyncWait || estimateOverheadMilliseconds <= 2.5);
+            }
+            if (!modePassed) {
                 std::fprintf(
                     stderr,
-                    "[test-gpu] FAILED (#130 async replay timing planetReadback=%d delayedPoll=%d): samples=%llu/%llu est=%.3f->%.3f ms actualGpuRef=%.3f ms overhead=%+.3f ms events=%llu pending=%zu\n",
+                    "[test-gpu] FAILED (#130 async replay timing planetReadback=%d delayMode=%d): samples=%llu/%llu est=%.3f->%.3f ms actualGpuRef=%.3f ms overhead=%+.3f ms events=%llu pending=%zu\n",
                     includePlanetReadback ? 1 : 0,
-                    simulatePostCompletionVsyncWait ? 1 : 0,
+                    delayModeIndex,
                     static_cast<unsigned long long>(recordedSamples),
                     static_cast<unsigned long long>(expectedPhysicsFrames),
                     initialEstimateMilliseconds,
@@ -3503,9 +3531,9 @@ bool verifyBudgetedReplayFrameTime74(const render::device::GraphicsDevice& graph
                 return false;
             }
             std::printf(
-                "[test-gpu] #130 async replay timing (planetReadback=%d delayedPoll=%d): samples=%llu/%llu est=%.3f->%.3f ms actualGpuRef=%.3f ms overhead=%+.3f ms events=%llu\n",
+                "[test-gpu] #130 async replay timing (planetReadback=%d delayMode=%d): samples=%llu/%llu est=%.3f->%.3f ms actualGpuRef=%.3f ms overhead=%+.3f ms events=%llu\n",
                 includePlanetReadback ? 1 : 0,
-                simulatePostCompletionVsyncWait ? 1 : 0,
+                delayModeIndex,
                 static_cast<unsigned long long>(recordedSamples),
                 static_cast<unsigned long long>(expectedPhysicsFrames),
                 initialEstimateMilliseconds,
