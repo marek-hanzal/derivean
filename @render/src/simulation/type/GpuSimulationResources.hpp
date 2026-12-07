@@ -47,6 +47,7 @@ struct GpuSimulationResources {
     SDL_GPUBuffer* domainBoundaryLedgerBuffer = nullptr;
     SDL_GPUBuffer* probeOutputBuffer = nullptr;
     SDL_GPUBuffer* surfacePlanetPatchBuffer = nullptr;
+    SDL_GPUBuffer* probeHorizonSeamPatchBuffer = nullptr;
 
     static constexpr std::size_t kProbeRingSlotCount = 4U;
 
@@ -55,6 +56,11 @@ struct GpuSimulationResources {
     SDL_GPUTransferBuffer* surfaceUploadStagingBuffer = nullptr;
     SDL_GPUTransferBuffer* ledgerUploadStagingBuffer = nullptr;
     SDL_GPUTransferBuffer* surfacePlanetPatchUploadBuffer = nullptr;
+    SDL_GPUTransferBuffer* probeHorizonSeamPatchUploadBuffer = nullptr;
+    std::uint32_t probeHorizonSeamTriangleCount = 0U;
+    std::uint32_t cachedProbeSeamPlanetCellCount = 0U;
+    glm::vec3 cachedProbeSeamAnchorUp{0.0f, 0.0f, 0.0f};
+    glm::vec3 cachedProbeSeamAnchorEast{0.0f, 0.0f, 0.0f};
     std::array<SDL_GPUTransferBuffer*, kProbeRingSlotCount> probeDownloadBuffers{nullptr, nullptr, nullptr, nullptr};
     SDL_GPUTransferBuffer* planetDownloadBuffer = nullptr;
     SDL_GPUTransferBuffer* planetMantleLayerDownloadBuffer = nullptr;

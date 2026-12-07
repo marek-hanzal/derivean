@@ -1632,6 +1632,77 @@ bool verifyCrustReliefPathIndependenceVolumeAndHighProbe108(const render::device
                 maxD3HorizonStepMeters = std::max(maxD3HorizonStepMeters, std::abs(y1 - y0));
             }
         }
+
+        // #108 P2 follow-up: Verify GPU SurfaceProbe matches the rendered D32_FLOAT height BOTH vertically
+        // and along an oblique perspective ray from (0, 6000, 0) inside D3's outer morph collar (E=16338, N=-10531.25).
+        const double probeTargetE = 16338.0;
+        const double probeTargetN = -10531.25;
+        // Ortho covers X in [16320 - 256, 16320 + 256] (col) and Z in [-16000, +16000] (row, +Z = -North = down).
+        const std::uint32_t targetCol = static_cast<std::uint32_t>(std::clamp(
+            std::lround(((probeTargetE - (16320.0 - 256.0)) / 512.0) * static_cast<double>(kOrthoW) - 0.5),
+            0L, static_cast<long>(kOrthoW - 1U)
+        ));
+        const std::uint32_t targetRow = static_cast<std::uint32_t>(std::clamp(
+            std::lround((((-probeTargetN) + 16000.0) / 32000.0) * static_cast<double>(kOrthoH) - 0.5),
+            0L, static_cast<long>(kOrthoH - 1U)
+        ));
+        const float renderedZ = depthPixels[targetRow * kOrthoW + targetCol];
+        const double renderedY =
+            static_cast<double>(camPos.y) - (1.0 - static_cast<double>(renderedZ)) * static_cast<double>(kOrthoFar);
+
+        auto runProbeRay = [&](const glm::vec3& origin, const glm::vec3& dir) {
+            SDL_GPUCommandBuffer* pcmd = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
+            engine.dispatchFrameSimulation(pcmd, world, 0.0, origin, dir, false);
+            SDL_GPUFence* pfence = SDL_SubmitGPUCommandBufferAndAcquireFence(pcmd);
+            engine.trackSubmittedFence(pfence, false);
+            engine.pollCompletedReadbacks(world, true);
+            return engine.latestProbeResult();
+        };
+        const double rPlanet = world.planetConfiguration.planetRadiusMeters;
+        const double d2Target = probeTargetE * probeTargetE + probeTargetN * probeTargetN;
+        const double curvDropTarget =
+            (d2Target / (2.0 * rPlanet)) * (1.0 - d2Target / (12.0 * rPlanet * rPlanet));
+
+        const auto vertProbe = runProbeRay(
+            glm::vec3{static_cast<float>(probeTargetE), 6000.0f, static_cast<float>(-probeTargetN)},
+            glm::vec3{0.0f, -1.0f, 0.0f}
+        );
+        const double vertProbeY = static_cast<double>(vertProbe.hitSurfaceHeightMeters) - curvDropTarget;
+        const double vertDiffMeters = std::abs(vertProbeY - renderedY);
+
+        const glm::vec3 obliqueOrigin{0.0f, 6000.0f, 0.0f};
+        const glm::vec3 obliqueTarget{
+            static_cast<float>(probeTargetE),
+            static_cast<float>(renderedY),
+            static_cast<float>(-probeTargetN),
+        };
+        const glm::vec3 obliqueDir = glm::normalize(obliqueTarget - obliqueOrigin);
+        const auto obliqueProbe = runProbeRay(obliqueOrigin, obliqueDir);
+        const double d2Oblique =
+            static_cast<double>(obliqueProbe.hitEastMeters) * obliqueProbe.hitEastMeters +
+            static_cast<double>(obliqueProbe.hitNorthMeters) * obliqueProbe.hitNorthMeters;
+        const double curvDropOblique =
+            (d2Oblique / (2.0 * rPlanet)) * (1.0 - d2Oblique / (12.0 * rPlanet * rPlanet));
+        const glm::vec3 obliqueHitPos{
+            obliqueProbe.hitEastMeters,
+            static_cast<float>(static_cast<double>(obliqueProbe.hitSurfaceHeightMeters) - curvDropOblique),
+            -obliqueProbe.hitNorthMeters,
+        };
+        const double obliquePosErrMeters = glm::length(obliqueHitPos - obliqueTarget);
+        if (vertProbe.hitFoundFlag < 0.5f || obliqueProbe.hitFoundFlag < 0.5f ||
+            vertDiffMeters > 2.5 || obliquePosErrMeters > 10.0) {
+            std::fprintf(
+                stderr,
+                "[test-gpu] FAILED (#108 P2 D3 morph collar probe/render parity): renderedY=%.2f vertProbeY=%.2f (diff=%.2f m) | obliqueErr=%.2f m\n",
+                renderedY, vertProbeY, vertDiffMeters, obliquePosErrMeters
+            );
+            engine.shutdown();
+            return false;
+        }
+        std::printf(
+            "[test-gpu] #108 P2 D3 outer-collar probe/render parity (E=16338, N=-10531): renderedY=%.2f m vertProbeY=%.2f m (diff=%.2f m) | obliqueErr=%.2f m\n",
+            renderedY, vertProbeY, vertDiffMeters, obliquePosErrMeters
+        );
     }
 
     engine.shutdown();

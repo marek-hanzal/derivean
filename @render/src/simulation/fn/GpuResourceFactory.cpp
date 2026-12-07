@@ -2,6 +2,7 @@
 
 #include "gpu/constant/GpuSurfaceDomainConstants.hpp"
 #include "gpu/fn/BuildGpuInitialBuffers.hpp"
+#include "gpu/type/GpuHorizonSeamTriangle.hpp"
 #include "simulation/fn/GpuTransferOperations.hpp"
 #include "simulation/type/SurfaceDomainLedgerEntry.hpp"
 
@@ -67,7 +68,7 @@ bool createSimulationPipelines(
     });
     resources.surfaceProbePipeline = graphicsDevice.createEmbeddedComputePipeline({
         .resourcePath = "shader/simulation/SurfaceProbe.comp",
-        .readOnlyStorageBufferCount = 1U, .readWriteStorageBufferCount = 1U, .uniformBufferCount = 1U,
+        .readOnlyStorageBufferCount = 3U, .readWriteStorageBufferCount = 1U, .uniformBufferCount = 1U,
         .threadCountX = 8U, .threadCountY = 8U, .threadCountZ = 1U,
     });
 
@@ -163,13 +164,18 @@ bool initializeGpuSimulationResources(
         nullptr,
         static_cast<std::uint32_t>(engine::gpu::kGpuSurfaceProbeGpuByteSize)
     );
+    const std::uint32_t probeHorizonSeamPatchBytes =
+        engine::gpu::kMaxHorizonSeamTriangles *
+        static_cast<std::uint32_t>(sizeof(engine::gpu::GpuHorizonSeamTriangle));
     resources.surfacePlanetPatchBuffer = graphicsDevice.createInitializedStorageBuffer(SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ, nullptr, surfacePlanetPatchBytes);
+    resources.probeHorizonSeamPatchBuffer = graphicsDevice.createInitializedStorageBuffer(SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ, nullptr, probeHorizonSeamPatchBytes);
 
     SDL_GPUTransferBufferCreateInfo planetUploadInfo{SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD, planetStateBytes, 0U};
     SDL_GPUTransferBufferCreateInfo mantleLayerUploadInfo{SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD, mantleLayerBytes, 0U};
     SDL_GPUTransferBufferCreateInfo surfaceUploadInfo{SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD, surfaceStateBytes, 0U};
     SDL_GPUTransferBufferCreateInfo ledgerUploadInfo{SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD, ledgerBytes, 0U};
     SDL_GPUTransferBufferCreateInfo surfacePlanetPatchUploadInfo{SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD, surfacePlanetPatchBytes, 0U};
+    SDL_GPUTransferBufferCreateInfo probeHorizonSeamPatchUploadInfo{SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD, probeHorizonSeamPatchBytes, 0U};
     SDL_GPUTransferBufferCreateInfo probeDownloadInfo{
         SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD,
         static_cast<std::uint32_t>(engine::gpu::kGpuSurfaceProbeGpuByteSize),
@@ -185,6 +191,11 @@ bool initializeGpuSimulationResources(
     resources.surfaceUploadStagingBuffer = SDL_CreateGPUTransferBuffer(resources.gpuDevice, &surfaceUploadInfo);
     resources.ledgerUploadStagingBuffer = SDL_CreateGPUTransferBuffer(resources.gpuDevice, &ledgerUploadInfo);
     resources.surfacePlanetPatchUploadBuffer = SDL_CreateGPUTransferBuffer(resources.gpuDevice, &surfacePlanetPatchUploadInfo);
+    resources.probeHorizonSeamPatchUploadBuffer = SDL_CreateGPUTransferBuffer(resources.gpuDevice, &probeHorizonSeamPatchUploadInfo);
+    resources.probeHorizonSeamTriangleCount = 0U;
+    resources.cachedProbeSeamPlanetCellCount = 0U;
+    resources.cachedProbeSeamAnchorUp = glm::vec3{0.0f, 0.0f, 0.0f};
+    resources.cachedProbeSeamAnchorEast = glm::vec3{0.0f, 0.0f, 0.0f};
     for (std::size_t slot = 0U; slot < GpuSimulationResources::kProbeRingSlotCount; ++slot) {
         resources.probeDownloadBuffers[slot] = SDL_CreateGPUTransferBuffer(resources.gpuDevice, &probeDownloadInfo);
     }
@@ -204,9 +215,11 @@ bool initializeGpuSimulationResources(
         resources.planetMantleLayerBuffers[1] == nullptr || resources.surfaceCellStateBuffers[0] == nullptr ||
         resources.surfaceCellStateBuffers[1] == nullptr || resources.groupFluxScratchBuffer == nullptr ||
         resources.domainBoundaryLedgerBuffer == nullptr || resources.probeOutputBuffer == nullptr ||
-        resources.surfacePlanetPatchBuffer == nullptr || resources.planetUploadStagingBuffer == nullptr ||
+        resources.surfacePlanetPatchBuffer == nullptr || resources.probeHorizonSeamPatchBuffer == nullptr ||
+        resources.planetUploadStagingBuffer == nullptr ||
         resources.planetMantleLayerUploadStagingBuffer == nullptr || resources.surfaceUploadStagingBuffer == nullptr ||
         resources.ledgerUploadStagingBuffer == nullptr || resources.surfacePlanetPatchUploadBuffer == nullptr ||
+        resources.probeHorizonSeamPatchUploadBuffer == nullptr ||
         !allProbeBuffersCreated ||
         resources.planetDownloadBuffer == nullptr || resources.planetMantleLayerDownloadBuffer == nullptr ||
         resources.surfaceDownloadBuffer == nullptr || resources.ledgerDownloadBuffer == nullptr) {

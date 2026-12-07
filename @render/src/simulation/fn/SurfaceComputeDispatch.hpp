@@ -54,10 +54,11 @@ void dispatchSurfaceRadiativeCoolingPass(
     double jumpDeltaSeconds
 ) noexcept;
 
-// Executes the 1-thread GPU raymarch crosshair & player-foot elevation probe using exact sub-cell remainders.
+// Executes the GPU crosshair raymarch (with exact D1..D3 smooth bilinear & D3 live Delaunay morph)
+// plus 32x32 fine (+/-2 m) and exact D0-complete 32x32 coarse (+/-16 m) solid-height collision patches (#108, #110).
 void dispatchSurfaceRaymarchProbe(
     SDL_GPUCommandBuffer* commandBuffer,
-    const GpuSimulationResources& resources,
+    GpuSimulationResources& resources,
     const engine::world::SimulationWorldState& worldState,
     const glm::vec3& cameraRayOriginMeters,
     const glm::vec3& cameraRayDirectionUnit

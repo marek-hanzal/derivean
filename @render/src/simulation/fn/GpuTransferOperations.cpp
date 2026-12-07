@@ -77,12 +77,18 @@ void releaseGpuSimulationResources(GpuSimulationResources& resources) noexcept {
     releaseBufferIfValid(device, resources.domainBoundaryLedgerBuffer);
     releaseBufferIfValid(device, resources.probeOutputBuffer);
     releaseBufferIfValid(device, resources.surfacePlanetPatchBuffer);
+    releaseBufferIfValid(device, resources.probeHorizonSeamPatchBuffer);
 
     releaseTransferIfValid(device, resources.planetUploadStagingBuffer);
     releaseTransferIfValid(device, resources.planetMantleLayerUploadStagingBuffer);
     releaseTransferIfValid(device, resources.surfaceUploadStagingBuffer);
     releaseTransferIfValid(device, resources.ledgerUploadStagingBuffer);
     releaseTransferIfValid(device, resources.surfacePlanetPatchUploadBuffer);
+    releaseTransferIfValid(device, resources.probeHorizonSeamPatchUploadBuffer);
+    resources.probeHorizonSeamTriangleCount = 0U;
+    resources.cachedProbeSeamPlanetCellCount = 0U;
+    resources.cachedProbeSeamAnchorUp = glm::vec3{0.0f, 0.0f, 0.0f};
+    resources.cachedProbeSeamAnchorEast = glm::vec3{0.0f, 0.0f, 0.0f};
     for (SDL_GPUTransferBuffer*& probeBuffer : resources.probeDownloadBuffers) {
         releaseTransferIfValid(device, probeBuffer);
     }

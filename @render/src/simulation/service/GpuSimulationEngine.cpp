@@ -573,9 +573,11 @@ void GpuSimulationEngine::pollCompletedReadbacks(engine::world::SimulationWorldS
     }
 
     // Harvest every completed slot in the 4-slot probe ring in chronological order and publish
-    // immediately to worldState.latestSurfaceProbeResult so player locomotion never reads stale probes (#110).
+    // ONLY readbacks belonging to the current surfaceAnchorGeneration so a delayed pre-reanchor
+    // readback can NEVER overwrite a freshly translated collision patch in the new anchor frame (#110 P1).
     std::uint64_t bestReadySequence = resources_.publishedProbeSequence;
     std::uint32_t bestReadySlot = static_cast<std::uint32_t>(GpuSimulationResources::kProbeRingSlotCount);
+    std::uint64_t maxRetiredSequence = resources_.publishedProbeSequence;
     std::array<bool, GpuSimulationResources::kProbeRingSlotCount> readyMask{};
 
     for (std::uint32_t slot = 0U; slot < GpuSimulationResources::kProbeRingSlotCount; ++slot) {
@@ -592,7 +594,9 @@ void GpuSimulationEngine::pollCompletedReadbacks(engine::world::SimulationWorldS
         }
         if (ready) {
             readyMask[slot] = true;
-            if (resources_.probeSequences[slot] > bestReadySequence) {
+            maxRetiredSequence = std::max(maxRetiredSequence, resources_.probeSequences[slot]);
+            if (resources_.probeSlotMeta[slot].anchorGeneration == worldState.surfaceAnchorGeneration &&
+                resources_.probeSequences[slot] > bestReadySequence) {
                 bestReadySequence = resources_.probeSequences[slot];
                 bestReadySlot = slot;
             }
@@ -613,12 +617,14 @@ void GpuSimulationEngine::pollCompletedReadbacks(engine::world::SimulationWorldS
             resources_.latestProbeResult.probeRayDirX = meta.rayDirectionUnit.x;
             resources_.latestProbeResult.probeRayDirY = meta.rayDirectionUnit.y;
             resources_.latestProbeResult.probeRayDirZ = meta.rayDirectionUnit.z;
-            resources_.publishedProbeSequence = bestReadySequence;
+            resources_.publishedProbeSequence = maxRetiredSequence;
             worldState.latestSurfaceProbeResult = resources_.latestProbeResult;
             if (worldState.pendingCrosshairTeleport) {
                 engine::player::completePendingCrosshairTeleport(worldState);
             }
         }
+    } else if (maxRetiredSequence > resources_.publishedProbeSequence) {
+        resources_.publishedProbeSequence = maxRetiredSequence;
     }
 
     for (std::uint32_t slot = 0U; slot < GpuSimulationResources::kProbeRingSlotCount; ++slot) {

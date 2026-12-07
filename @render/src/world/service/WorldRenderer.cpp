@@ -1,8 +1,9 @@
-// Cohesive GPU-driven SCVT globe (N=2 3D sphere + 3-strip 2:1 flat map), 4-cascade curved-horizon CSM shadow pass, adaptive N=48 near-collar + 3-tier watertight 1:1 Delaunay surface-to-space horizon sphere, live seam patch, and indirect frustum-culled surface renderer (990 lines).
+// Cohesive GPU-driven SCVT globe (N=2 3D sphere + 3-strip 2:1 flat map), 4-cascade curved-horizon CSM shadow pass, adaptive N=48 near-collar + 3-tier watertight 1:1 Delaunay surface-to-space horizon sphere, live seam patch, and indirect frustum-culled surface renderer (919 lines).
 #include "world/service/WorldRenderer.hpp"
 
 #include "globe/fn/RaycastPlanetGlobe.hpp"
 #include "gpu/constant/GpuSurfaceDomainConstants.hpp"
+#include "gpu/fn/BuildHorizonSeamPatch.hpp"
 #include "gpu/type/GpuPlanetGlobeVertex.hpp"
 #include "gpu/type/SurfacePlanetSpatialPatch.hpp"
 #include "material/fn/MaterialCatalog.hpp"
@@ -35,19 +36,10 @@ constexpr float kOrbitalGlobeRadialReliefScale = 0.000032f;
 constexpr std::uint32_t kOrbitalGlobeSubdivMultiplier = 4U; // N=2 smooth watertight Delaunay sphere
 constexpr std::uint32_t kMaximumVisibleQuadCapacity = 1500000U;
 constexpr std::uint32_t kSurfaceRenderQuadByteSize = 64U;
-constexpr std::uint32_t kMaxHorizonSeamTriangles = engine::gpu::kMaxSurfacePlanetPatchTriangles;
+constexpr std::uint32_t kMaxHorizonSeamTriangles = engine::gpu::kMaxHorizonSeamTriangles;
 constexpr std::uint32_t kNearHorizonSubdivN = 48U;
 constexpr std::uint32_t kNearHorizonSubdivMultiplier = kNearHorizonSubdivN * kNearHorizonSubdivN;
-
-struct alignas(16) GpuHorizonSeamTriangle {
-    std::array<float, 3> dualBasis0{};
-    std::uint32_t cellIndex0 = 0U;
-    std::array<float, 3> dualBasis1{};
-    std::uint32_t cellIndex1 = 0U;
-    std::array<float, 3> dualBasis2{};
-    std::uint32_t cellIndex2 = 0U;
-};
-static_assert(sizeof(GpuHorizonSeamTriangle) == 48U);
+using engine::gpu::GpuHorizonSeamTriangle;
 
 // Gribb & Hartmann (2001) clip-space frustum plane extraction for Reversed-Z (z_ndc in [0, 1]).
 std::array<glm::vec4, 6> extractReversedZFrustumPlanes(const glm::mat4& viewProjectionMatrix) noexcept {
@@ -561,72 +553,9 @@ void WorldRenderer::drawWorld(
                  (glm::length(anchorUp - cachedSeamPatchAnchorUp_) > 1.0e-7f) ||
                  (glm::length(anchorEast - cachedSeamPatchAnchorEast_) > 1.0e-7f));
             if (needsSeamPatchRebuild && horizonSeamPatchBuffer_ != nullptr && horizonSeamPatchUploadBuffer_ != nullptr) {
-                const auto anchorLoc =
-                    derivean::simulation::sphere::locateDelaunayBarycentric(planetGrid, worldState.surfaceAnchor.anchorDirection);
                 std::array<GpuHorizonSeamTriangle, kMaxHorizonSeamTriangles> seamTriangles{};
-                std::uint32_t seamCount = 0U;
-                if (anchorLoc.triangleIndex < static_cast<std::uint32_t>(planetGrid.triangles.size())) {
-                    using Candidate = std::pair<double, std::uint32_t>;
-                    std::priority_queue<Candidate> frontier;
-                    std::unordered_set<std::uint32_t> visited;
-                    visited.reserve(kMaxHorizonSeamTriangles * 3U);
-                    const auto pushCand = [&](std::uint32_t triIdx) {
-                        if (triIdx >= static_cast<std::uint32_t>(planetGrid.triangles.size()) || !visited.insert(triIdx).second) {
-                            return;
-                        }
-                        const auto& t = planetGrid.triangles[triIdx];
-                        const double bestDot = std::max(
-                            derivean::simulation::math::computeDotProduct(
-                                planetGrid.cellDirections[t.vertexIndices[0]], worldState.surfaceAnchor.anchorDirection
-                            ),
-                            std::max(
-                                derivean::simulation::math::computeDotProduct(
-                                    planetGrid.cellDirections[t.vertexIndices[1]], worldState.surfaceAnchor.anchorDirection
-                                ),
-                                derivean::simulation::math::computeDotProduct(
-                                    planetGrid.cellDirections[t.vertexIndices[2]], worldState.surfaceAnchor.anchorDirection
-                                )
-                            )
-                        );
-                        frontier.emplace(bestDot, triIdx);
-                    };
-                    pushCand(anchorLoc.triangleIndex);
-                    while (!frontier.empty() && seamCount < kMaxHorizonSeamTriangles) {
-                        const std::uint32_t triIdx = frontier.top().second;
-                        frontier.pop();
-                        const auto& tri = planetGrid.triangles[triIdx];
-                        for (const std::uint32_t nb : tri.neighborTriangleIndices) {
-                            pushCand(nb);
-                        }
-                        const std::uint32_t i0 = tri.vertexIndices[0];
-                        const std::uint32_t i1 = tri.vertexIndices[1];
-                        const std::uint32_t i2 = tri.vertexIndices[2];
-                        const auto& v0 = planetGrid.cellDirections[i0];
-                        const auto& v1 = planetGrid.cellDirections[i1];
-                        const auto& v2 = planetGrid.cellDirections[i2];
-                        const auto c0 = derivean::simulation::math::computeCrossProduct(v1, v2);
-                        const auto c1 = derivean::simulation::math::computeCrossProduct(v2, v0);
-                        const auto c2 = derivean::simulation::math::computeCrossProduct(v0, v1);
-                        const double det = derivean::simulation::math::computeDotProduct(v0, c0);
-                        if (std::abs(det) < 1.0e-18) {
-                            continue;
-                        }
-                        const double invDet = 1.0 / det;
-                        const auto projectVec = [&](const derivean::simulation::math::Vector3Double& vec) {
-                            const auto s = derivean::simulation::math::scaleVector(vec, invDet);
-                            return std::array<float, 3>{
-                                static_cast<float>(derivean::simulation::math::computeDotProduct(s, worldState.surfaceAnchor.eastAxis)),
-                                static_cast<float>(derivean::simulation::math::computeDotProduct(s, worldState.surfaceAnchor.northAxis)),
-                                static_cast<float>(derivean::simulation::math::computeDotProduct(s, worldState.surfaceAnchor.upAxis)),
-                            };
-                        };
-                        seamTriangles[seamCount++] = GpuHorizonSeamTriangle{
-                            projectVec(c0), i0,
-                            projectVec(c1), i1,
-                            projectVec(c2), i2,
-                        };
-                    }
-                }
+                const std::uint32_t seamCount =
+                    engine::gpu::buildHorizonSeamPatchTriangles(planetGrid, worldState.surfaceAnchor, seamTriangles);
                 if (seamCount > 0U) {
                     const std::uint32_t bytes =
                         seamCount * static_cast<std::uint32_t>(sizeof(GpuHorizonSeamTriangle));

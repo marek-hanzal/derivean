@@ -516,6 +516,241 @@ bool verifyPlayerLocomotionAndCollision110(const render::device::GraphicsDevice&
                 "[test-gpu] #110 follow-up Findings 1&2: 180m/sFly30mCliff=PASS | 2400m/sCoverage=PASS | 4deg1km=(%.2f,%.2f) | clickEastTurnSouth=(%.2f,%.2f)\n",
                 fourDegE, fourDegN, turnSouthLandedE, turnSouthLandedN
             );
+
+            auto dispatchAndHarvestProbe = [&](const glm::vec3& origin, const glm::vec3& dir) {
+                SDL_GPUCommandBuffer* c = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
+                eng.dispatchFrameSimulation(c, gpuWorld, 0.0, origin, dir, false);
+                SDL_GPUFence* f = SDL_SubmitGPUCommandBufferAndAcquireFence(c);
+                eng.trackSubmittedFence(f, false);
+                eng.pollCompletedReadbacks(gpuWorld, true);
+            };
+
+            // (e) Finding 1 (P1): 1-voxel-wide (0.125 m, column 274: E in [2.25, 2.375) m) 30 m solid cliff in D0.
+            //     141 m/s and 180 m/s Fly steps MUST be blocked cleanly before the thin cliff (never slip through coarse map).
+            {
+                gpuWorld.pendingGpuShiftEastMeters = 0.0;
+                gpuWorld.pendingGpuShiftNorthMeters = 0.0;
+                std::vector<engine::gpu::GpuSurfaceCellState> thinCliffStates;
+                if (!eng.downloadActiveSurfaceStates(thinCliffStates)) {
+                    eng.shutdown();
+                    return false;
+                }
+                for (std::uint32_t d = 0U; d < 4U; ++d) {
+                    const float refD = engine::gpu::gpuSurfaceDomainReferenceDepthMeters[d];
+                    const std::size_t base = static_cast<std::size_t>(d) * 512U * 512U;
+                    for (std::uint32_t n = 0U; n < 512U; ++n) {
+                        for (std::uint32_t e = 0U; e < 512U; ++e) {
+                            auto& c = thinCliffStates[base + static_cast<std::size_t>(n) * 512U + e];
+                            const bool isThinWall = (d == 0U && e == 274U);
+                            c.fluidDepthMeters = refD;
+                            c.bedrockElevationMeters = isThinWall ? 30.0f : 0.0f;
+                            c.temperatureKelvin = 320.0f;
+                            c.solidFraction = 1.0f;
+                            c.thermalColumnDepthMeters = static_cast<float>(gpuWorld.planetConfiguration.referenceFluidDepthMeters);
+                        }
+                    }
+                }
+                if (!eng.uploadSurfaceStatesBlocking(thinCliffStates)) {
+                    eng.shutdown();
+                    return false;
+                }
+                gpuWorld.cameraState.isWalkModeEnabled = false;
+                gpuWorld.cameraState.surfacePositionMeters = glm::vec3{0.0f, 16.0f + eyeH, 0.0f};
+                gpuWorld.cameraState.surfaceYawRadians = 0.0f;
+                gpuWorld.cameraState.surfacePitchRadians = 0.0f;
+                dispatchAndHarvestProbe(glm::vec3{0.0f, 16.0f + eyeH, 0.0f}, glm::vec3{0.0f, -1.0f, 0.0f});
+
+                for (const float testSpeed : {141.0f, 180.0f}) {
+                    gpuWorld.cameraState.surfacePositionMeters = glm::vec3{0.0f, 16.0f + eyeH, 0.0f};
+                    gpuWorld.cameraState.surfaceMoveSpeedMetersPerSecond = testSpeed;
+                    player::PlayerLocomotionCommand flyRight{};
+                    flyRight.rightInput = 1.0f;
+                    player::stepPlayerLocomotion(gpuWorld, flyRight, 1.0 / 60.0);
+                    const float endEast = gpuWorld.cameraState.surfacePositionMeters.x;
+                    if (endEast >= 2.24f) {
+                        std::fprintf(
+                            stderr,
+                            "[test-gpu] FAILED (#110 P1 1-voxel D0 cliff at %.0f m/s): endEast=%.3f m (expected < 2.24 m) | patchValid=%.1f patchCenter=(%.2f,%.2f) coarse[16..20]=(%.1f,%.1f,%.1f,%.1f,%.1f) fine[28..31]=(%.1f,%.1f,%.1f,%.1f)\n",
+                            testSpeed, endEast,
+                            gpuWorld.latestSurfaceProbeResult.patchValidFlag,
+                            gpuWorld.latestSurfaceProbeResult.patchCenterEastMeters,
+                            gpuWorld.latestSurfaceProbeResult.patchCenterNorthMeters,
+                            gpuWorld.latestSurfaceProbeResult.coarseSolidHeightPatch[16U * 32U + 16U],
+                            gpuWorld.latestSurfaceProbeResult.coarseSolidHeightPatch[16U * 32U + 17U],
+                            gpuWorld.latestSurfaceProbeResult.coarseSolidHeightPatch[16U * 32U + 18U],
+                            gpuWorld.latestSurfaceProbeResult.coarseSolidHeightPatch[16U * 32U + 19U],
+                            gpuWorld.latestSurfaceProbeResult.coarseSolidHeightPatch[16U * 32U + 20U],
+                            gpuWorld.latestSurfaceProbeResult.localSolidHeightPatch[16U * 32U + 28U],
+                            gpuWorld.latestSurfaceProbeResult.localSolidHeightPatch[16U * 32U + 29U],
+                            gpuWorld.latestSurfaceProbeResult.localSolidHeightPatch[16U * 32U + 30U],
+                            gpuWorld.latestSurfaceProbeResult.localSolidHeightPatch[16U * 32U + 31U]
+                        );
+                        eng.shutdown();
+                        return false;
+                    }
+                }
+            }
+
+            // (f) Finding 2 (P2): Shift+Click at E=3.95 m + holding W across the 4 m reanchor threshold in the same frame
+            //     must preserve and reproject pendingCrosshairTeleport instead of dropping the click.
+            {
+                std::vector<engine::gpu::GpuSurfaceCellState> flatStates;
+                if (!eng.downloadActiveSurfaceStates(flatStates)) {
+                    eng.shutdown();
+                    return false;
+                }
+                for (std::uint32_t d = 0U; d < 4U; ++d) {
+                    const float refD = engine::gpu::gpuSurfaceDomainReferenceDepthMeters[d];
+                    const std::size_t base = static_cast<std::size_t>(d) * 512U * 512U;
+                    for (std::size_t i = 0U; i < 512U * 512U; ++i) {
+                        auto& c = flatStates[base + i];
+                        c.fluidDepthMeters = refD;
+                        c.bedrockElevationMeters = 0.0f;
+                        c.temperatureKelvin = 320.0f;
+                        c.solidFraction = 1.0f;
+                        c.thermalColumnDepthMeters = static_cast<float>(gpuWorld.planetConfiguration.referenceFluidDepthMeters);
+                    }
+                }
+                if (!eng.uploadSurfaceStatesBlocking(flatStates)) {
+                    eng.shutdown();
+                    return false;
+                }
+                gpuWorld.cameraState.isWalkModeEnabled = true;
+                gpuWorld.cameraState.surfacePositionMeters = glm::vec3{3.95f, eyeH, 0.0f};
+                gpuWorld.cameraState.surfaceYawRadians = 0.0f;
+                gpuWorld.cameraState.surfacePitchRadians = -0.15f;
+                dispatchAndHarvestProbe(glm::vec3{3.95f, eyeH, 0.0f}, camera::computeSurfaceForwardDirection(gpuWorld.cameraState));
+
+                // Turn East, Shift+Click (queues pending teleport), then walk East in the same frame across E=4.0 m.
+                gpuWorld.cameraState.surfaceYawRadians = 1.5707963f; // East (+X)
+                gpuWorld.cameraState.surfacePitchRadians = -0.10f;
+                const auto preClickAnchor = gpuWorld.surfaceAnchor;
+                const bool immediate = player::teleportPlayerToCrosshairTarget(gpuWorld);
+                if (immediate || !gpuWorld.pendingCrosshairTeleport) {
+                    std::fprintf(stderr, "[test-gpu] FAILED (#110 P2 click+reanchor): expected pendingCrosshairTeleport=true\n");
+                    eng.shutdown();
+                    return false;
+                }
+                const std::uint64_t genBeforeStep = gpuWorld.surfaceAnchorGeneration;
+                player::PlayerLocomotionCommand walkCmd{};
+                walkCmd.forwardInput = 1.0f;
+                walkCmd.sprintHeld = true;
+                player::stepPlayerLocomotion(gpuWorld, walkCmd, 1.0 / 60.0);
+                if (gpuWorld.surfaceAnchorGeneration == genBeforeStep || !gpuWorld.pendingCrosshairTeleport) {
+                    std::fprintf(
+                        stderr,
+                        "[test-gpu] FAILED (#110 P2 click+reanchor): gen=%llu->%llu pending=%d\n",
+                        static_cast<unsigned long long>(genBeforeStep),
+                        static_cast<unsigned long long>(gpuWorld.surfaceAnchorGeneration),
+                        gpuWorld.pendingCrosshairTeleport ? 1 : 0
+                    );
+                    eng.shutdown();
+                    return false;
+                }
+                const auto resolvedRay = player::resolveSurfaceProbeRayForFrame(gpuWorld, 16.0f / 10.0f);
+                dispatchAndHarvestProbe(resolvedRay.origin, resolvedRay.directionUnit);
+                // Player should have teleported ~16 m East of preClickAnchor (well beyond the 4.08 m single step).
+                const auto postDelta = simulation::math::subtractVectors(
+                    gpuWorld.surfaceAnchor.anchorDirection, preClickAnchor.anchorDirection
+                );
+                const double movedEast =
+                    simulation::math::computeDotProduct(postDelta, preClickAnchor.eastAxis) *
+                        gpuWorld.planetConfiguration.planetRadiusMeters +
+                    gpuWorld.cameraState.surfacePositionMeters.x;
+                if (movedEast < 12.0 || gpuWorld.pendingCrosshairTeleport) {
+                    std::fprintf(
+                        stderr,
+                        "[test-gpu] FAILED (#110 P2 click+reanchor teleport): movedEast=%.2f m pending=%d\n",
+                        movedEast, gpuWorld.pendingCrosshairTeleport ? 1 : 0
+                    );
+                    eng.shutdown();
+                    return false;
+                }
+            }
+
+            // (g) Finding 3 (P1): Delayed pre-reanchor probe readback arriving AFTER a reanchor must NEVER overwrite
+            //     the freshly translated collision patch in the new anchor frame.
+            {
+                gpuWorld.pendingGpuShiftEastMeters = 0.0;
+                gpuWorld.pendingGpuShiftNorthMeters = 0.0;
+                std::vector<engine::gpu::GpuSurfaceCellState> wallStates;
+                if (!eng.downloadActiveSurfaceStates(wallStates)) {
+                    eng.shutdown();
+                    return false;
+                }
+                for (std::uint32_t d = 0U; d < 4U; ++d) {
+                    const float dx = engine::gpu::gpuSurfaceDomainSpacingMeters[d];
+                    const float halfSpan = 256.0f * dx;
+                    const float refD = engine::gpu::gpuSurfaceDomainReferenceDepthMeters[d];
+                    const std::size_t base = static_cast<std::size_t>(d) * 512U * 512U;
+                    for (std::uint32_t n = 0U; n < 512U; ++n) {
+                        for (std::uint32_t e = 0U; e < 512U; ++e) {
+                            const float eastM = (static_cast<float>(e) + 0.5f) * dx - halfSpan;
+                            auto& c = wallStates[base + static_cast<std::size_t>(n) * 512U + e];
+                            c.fluidDepthMeters = refD;
+                            c.bedrockElevationMeters = (eastM >= 5.0f) ? 30.0f : 0.0f;
+                            c.temperatureKelvin = 320.0f;
+                            c.solidFraction = 1.0f;
+                            c.thermalColumnDepthMeters = static_cast<float>(gpuWorld.planetConfiguration.referenceFluidDepthMeters);
+                        }
+                    }
+                }
+                if (!eng.uploadSurfaceStatesBlocking(wallStates)) {
+                    eng.shutdown();
+                    return false;
+                }
+                gpuWorld.cameraState.isWalkModeEnabled = false;
+                gpuWorld.cameraState.surfacePositionMeters = glm::vec3{3.95f, 16.0f + eyeH, 0.0f};
+                gpuWorld.cameraState.surfaceYawRadians = 0.0f;
+                gpuWorld.cameraState.surfacePitchRadians = 0.0f;
+                // First establish a valid probe at E=3.95 m.
+                dispatchAndHarvestProbe(glm::vec3{3.95f, 16.0f + eyeH, 0.0f}, glm::vec3{0.0f, -1.0f, 0.0f});
+
+                // Submit an in-flight probe in the OLD anchor generation (do NOT harvest yet!).
+                {
+                    SDL_GPUCommandBuffer* oldProbeCmd = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
+                    eng.dispatchFrameSimulation(
+                        oldProbeCmd, gpuWorld, 0.0, glm::vec3{3.95f, 16.0f + eyeH, 0.0f}, glm::vec3{0.0f, -1.0f, 0.0f}, false
+                    );
+                    SDL_GPUFence* oldFence = SDL_SubmitGPUCommandBufferAndAcquireFence(oldProbeCmd);
+                    eng.trackSubmittedFence(oldFence, false);
+                }
+
+                // Step at 12 m/s across E=4.0 m -> triggers reanchor & translates patchCenterEast into new frame (~ -0.175 m).
+                gpuWorld.cameraState.surfaceMoveSpeedMetersPerSecond = 12.0f;
+                player::PlayerLocomotionCommand slowRight{};
+                slowRight.rightInput = 1.0f;
+                player::stepPlayerLocomotion(gpuWorld, slowRight, 1.0 / 60.0);
+                const float translatedCenterE = gpuWorld.latestSurfaceProbeResult.patchCenterEastMeters;
+
+                // Now harvest the delayed OLD-generation probe readback: it MUST NOT overwrite translatedCenterE!
+                eng.pollCompletedReadbacks(gpuWorld, true);
+                if (std::abs(gpuWorld.latestSurfaceProbeResult.patchCenterEastMeters - translatedCenterE) > 1.0e-4f) {
+                    std::fprintf(
+                        stderr,
+                        "[test-gpu] FAILED (#110 P1 stale readback): patchCenterE=%.3f overwritten (expected %.3f)\n",
+                        gpuWorld.latestSurfaceProbeResult.patchCenterEastMeters, translatedCenterE
+                    );
+                    eng.shutdown();
+                    return false;
+                }
+
+                // Subsequent 180 m/s Fly step MUST stop cleanly in front of the 30 m wall (now at local E = 1.0 m).
+                gpuWorld.cameraState.surfaceMoveSpeedMetersPerSecond = 180.0f;
+                player::PlayerLocomotionCommand fastRight{};
+                fastRight.rightInput = 1.0f;
+                player::stepPlayerLocomotion(gpuWorld, fastRight, 1.0 / 60.0);
+                if (gpuWorld.cameraState.surfacePositionMeters.x >= 0.95f) {
+                    std::fprintf(
+                        stderr,
+                        "[test-gpu] FAILED (#110 P1 post-stale-readback 180m/s fly): localE=%.3f m (wall at ~1.0 m)\n",
+                        gpuWorld.cameraState.surfacePositionMeters.x
+                    );
+                    eng.shutdown();
+                    return false;
+                }
+            }
+            std::printf("[test-gpu] #110 review follow-up (1-voxel cliff / click+reanchor / stale-gen readback): PASS\n");
         }
 
         // 2b. Verify pipelined 120 Hz non-blocking desktop loop on +120 y frozen crust at (+38.31, -73.06):
