@@ -1,4 +1,4 @@
-// Cohesive DeRivean Walk/Jump/Gravity/Density-Coupled Archimedes Buoyancy-Swim, multi-scale swept fine (+/-2 m) & coarse (+/-16 m) solid + free-surface wave capsule collision, derived-envelope Fly, Z-zoom, and strict click-ray-dispatched Shift+Click teleport controller (1125 lines).
+// Cohesive DeRivean Walk/Jump/Gravity/Density-Coupled Archimedes Buoyancy-Swim, multi-scale swept fine (+/-2 m) & coarse (+/-16 m) solid + free-surface wave capsule collision, derived-envelope Fly, Z-zoom, and strict click-ray-dispatched Shift+Click teleport controller (1140 lines).
 #include "player/fn/StepPlayerLocomotion.hpp"
 
 #include "camera/fn/CameraOperations.hpp"
@@ -758,7 +758,9 @@ void stepPlayerLocomotion(
     // Walk & Swim Mode: authoritative gravity, continuous density-coupled Archimedes buoyancy + 3D swimming/diving
     // in mobile liquids, Space jumping, 0.28 m step-up & floor-stick, and swept 32x32 capsule collision (#110, #127).
     const float gravity = static_cast<float>(worldState.planetConfiguration.surfaceGravityMetersPerSecondSquared);
-    const bool onMobileLiquid = (probe.footSolidFraction < 0.60f);
+    const bool onMobileLiquid = probe.patchValidFlag >= 0.5f
+        ? (probe.footMobileFluidDepthMeters > 0.0f)
+        : (probe.footSolidFraction < 0.60f);
     const CapsuleHeightSample startSolid = sampleCapsuleSolidPatch(
         probe, startEast, startNorth, kPlayerCapsuleRadiusMeters, feetY + kPlayerStepUpHeightMeters
     );

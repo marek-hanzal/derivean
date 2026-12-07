@@ -112,7 +112,7 @@ bool verifyConservativeCrosshairProbe172(const render::device::GraphicsDevice& g
 bool verifyPlayerLocomotionAndCollision110(const render::device::GraphicsDevice& graphicsDevice) {
     using namespace derivean::engine;
 
-    if (!verifyConservativeCrosshairProbe172(graphicsDevice)) {
+    if (!verifyPlayerSupportBySurfaceMaterial(graphicsDevice) || !verifyConservativeCrosshairProbe172(graphicsDevice)) {
         return false;
     }
 

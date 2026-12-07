@@ -111,7 +111,7 @@ bool createSimulationPipelines(
     });
     resources.surfaceProbePipeline = graphicsDevice.acquireCachedComputePipeline({
         .resourcePath = "shader/simulation/SurfaceProbe.comp",
-        .readOnlyStorageBufferCount = 3U, .readWriteStorageBufferCount = 1U, .uniformBufferCount = 1U,
+        .readOnlyStorageBufferCount = 4U, .readWriteStorageBufferCount = 1U, .uniformBufferCount = 1U,
         .threadCountX = 8U, .threadCountY = 8U, .threadCountZ = 1U,
     });
 
