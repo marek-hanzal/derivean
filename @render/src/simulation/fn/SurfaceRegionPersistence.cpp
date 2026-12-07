@@ -1,4 +1,4 @@
-// Cohesive LRU cache, orbital macro-epoch invalidation, epoch-deduplicated vertex snapshot compaction, and transactional GPU-initialized landing transitions (817 lines).
+// Cohesive LRU cache, orbital macro-epoch invalidation, epoch-deduplicated vertex snapshot compaction, and transactional GPU-initialized landing transitions (895 lines).
 #include "simulation/fn/SurfaceRegionPersistence.hpp"
 
 #include "gpu/fn/BuildGpuInitialBuffers.hpp"
@@ -147,6 +147,167 @@ void saveDepartingRegionToCache(
         departingInteriorColumn,
         std::move(departingSnapshot),
     });
+}
+
+void compactActiveRegionShiftHistoryIfFullyEvicted(SurfaceRegionPersistenceState& persistence) noexcept {
+    // Exact same-epoch full-domain eviction compaction (#107): whenever a contiguous tail of shifts
+    // at the latest eventIndex (including after prior live simulation steps before pausing) shifts
+    // every cell of D3 -> D2 -> D1 -> D0 completely off the grid with zero interleaved simulation
+    // events, rebasing the region origin onto that evicted suffix preserves bit-identical replay
+    // while keeping long-distance Fly shift history O(1) bounded in memory.
+    auto& history = persistence.activeRegionHistory;
+    auto& shifts = history.appliedShifts;
+    if (persistence.replayState.isActive || shifts.size() < 64U) {
+        return;
+    }
+
+    const std::uint64_t tailEventIndex = shifts.back().eventIndex;
+    if (tailEventIndex < history.creationEventIndex) {
+        return;
+    }
+
+    std::size_t tailStart = shifts.size() - 1U;
+    while (tailStart > 0U && shifts[tailStart - 1U].eventIndex == tailEventIndex) {
+        --tailStart;
+    }
+
+    const bool advancesCreationEvent = (tailEventIndex > history.creationEventIndex);
+    if (advancesCreationEvent) {
+        if (tailEventIndex == 0ULL || tailEventIndex > persistence.committedSimulationEvents.size()) {
+            return;
+        }
+        // Prior simulation events may have evolved the GPU anchor interior column; only advance
+        // creationEventIndex when the same-epoch flight tail explicitly uploads a fresh
+        // host-sampled interior column before any subsequent event can read it.
+        bool tailUpdatesInteriorColumn = false;
+        for (std::size_t k = tailStart; k < shifts.size(); ++k) {
+            if (shifts[k].updatesInteriorColumn) {
+                tailUpdatesInteriorColumn = true;
+                break;
+            }
+        }
+        if (!tailUpdatesInteriorColumn) {
+            return;
+        }
+    }
+
+    const std::size_t minStartIndex = advancesCreationEvent ? tailStart : std::max<std::size_t>(1U, tailStart);
+    if (shifts.size() < minStartIndex + engine::gpu::gpuSurfaceDomainCount) {
+        return;
+    }
+
+    auto suffixEvictsAllInitialDomains = [&](std::size_t startIndex) noexcept -> bool {
+        std::array<double, engine::gpu::gpuSurfaceDomainCount> remE = (startIndex == 0U)
+            ? history.creationDomainShiftRemainderEastMeters
+            : shifts[startIndex - 1U].postShiftRemainderEastMeters;
+        std::array<double, engine::gpu::gpuSurfaceDomainCount> remN = (startIndex == 0U)
+            ? history.creationDomainShiftRemainderNorthMeters
+            : shifts[startIndex - 1U].postShiftRemainderNorthMeters;
+        std::array<std::int32_t, engine::gpu::gpuSurfaceDomainCount> aliveMinE{0, 0, 0, 0};
+        std::array<std::int32_t, engine::gpu::gpuSurfaceDomainCount> aliveMaxE{511, 511, 511, 511};
+        std::array<std::int32_t, engine::gpu::gpuSurfaceDomainCount> aliveMinN{0, 0, 0, 0};
+        std::array<std::int32_t, engine::gpu::gpuSurfaceDomainCount> aliveMaxN{511, 511, 511, 511};
+        std::array<bool, engine::gpu::gpuSurfaceDomainCount> domainClean{false, false, false, false};
+
+        for (std::size_t j = startIndex; j < shifts.size(); ++j) {
+            const double dE = shifts[j].deltaEastMeters;
+            const double dN = shifts[j].deltaNorthMeters;
+            std::array<std::int32_t, engine::gpu::gpuSurfaceDomainCount> colE{};
+            std::array<std::int32_t, engine::gpu::gpuSurfaceDomainCount> colN{};
+            for (std::uint32_t d = 0U; d < engine::gpu::gpuSurfaceDomainCount; ++d) {
+                remE[d] += dE;
+                remN[d] += dN;
+                const double spacing = static_cast<double>(engine::gpu::gpuSurfaceDomainSpacingMeters[d]);
+                colE[d] = static_cast<std::int32_t>(std::llround(remE[d] / spacing));
+                colN[d] = static_cast<std::int32_t>(std::llround(remN[d] / spacing));
+                remE[d] -= static_cast<double>(colE[d]) * spacing;
+                remN[d] -= static_cast<double>(colN[d]) * spacing;
+            }
+            // Iterate fine-to-coarse so each domain checks whether its parent was ALREADY clean
+            // before shift `j` (SurfaceContinuumShift reads all 4 domains from pre-shift input).
+            for (std::size_t d = 0U; d < engine::gpu::gpuSurfaceDomainCount; ++d) {
+                const bool parentCleanBeforeShift =
+                    (d + 1U == engine::gpu::gpuSurfaceDomainCount) || domainClean[d + 1U];
+                if (!parentCleanBeforeShift || domainClean[d]) {
+                    continue;
+                }
+                aliveMinE[d] = std::max<std::int32_t>(0, aliveMinE[d] - colE[d]);
+                aliveMaxE[d] = std::min<std::int32_t>(511, aliveMaxE[d] - colE[d]);
+                aliveMinN[d] = std::max<std::int32_t>(0, aliveMinN[d] - colN[d]);
+                aliveMaxN[d] = std::min<std::int32_t>(511, aliveMaxN[d] - colN[d]);
+                if (aliveMinE[d] > aliveMaxE[d] || aliveMinN[d] > aliveMaxN[d]) {
+                    domainClean[d] = true;
+                }
+            }
+            if (domainClean[0] && domainClean[1] && domainClean[2] && domainClean[3]) {
+                return true;
+            }
+        }
+        return domainClean[0] && domainClean[1] && domainClean[2] && domainClean[3];
+    };
+
+    if (!suffixEvictsAllInitialDomains(minStartIndex)) {
+        return;
+    }
+
+    std::size_t lo = minStartIndex;
+    std::size_t hi = shifts.size() - engine::gpu::gpuSurfaceDomainCount;
+    while (lo < hi) {
+        const std::size_t mid = lo + (hi - lo + 1U) / 2U;
+        if (suffixEvictsAllInitialDomains(mid)) {
+            lo = mid;
+        } else {
+            hi = mid - 1U;
+        }
+    }
+
+    if (advancesCreationEvent) {
+        const CommittedSimulationEvent& lastPrecedingEvent =
+            persistence.committedSimulationEvents[static_cast<std::size_t>(tailEventIndex - 1ULL)];
+        history.creationEventIndex = tailEventIndex;
+        history.creationElapsedTimeSeconds =
+            lastPrecedingEvent.startElapsedSeconds + lastPrecedingEvent.deltaSeconds;
+    }
+
+    if (lo > 0U) {
+        const RecordedSurfaceShift& rebaseShift = shifts[lo - 1U];
+        history.creationAnchor = rebaseShift.targetAnchor;
+        history.creationAnchorSpecificEnthalpyEquivalentKelvin =
+            rebaseShift.planetFallbackSpecificEnthalpyEquivalentKelvin;
+        history.creationThermalColumnDepthMeters = rebaseShift.planetThermalColumnDepthMeters;
+        history.creationPrimaryMaterial = rebaseShift.primaryFluidMaterial;
+        history.creationPlanetSnapshotEpoch = rebaseShift.planetSnapshotEpoch;
+        history.hasCreationSpatialPatch = rebaseShift.hasSpatialPatch;
+        history.creationDomainShiftRemainderEastMeters = rebaseShift.postShiftRemainderEastMeters;
+        history.creationDomainShiftRemainderNorthMeters = rebaseShift.postShiftRemainderNorthMeters;
+
+        const std::size_t interiorSearchFloor = advancesCreationEvent ? tailStart : 0U;
+        bool updatedInterior = false;
+        for (std::size_t k = lo; k > interiorSearchFloor; --k) {
+            if (shifts[k - 1U].updatesInteriorColumn) {
+                history.creationInteriorColumn = shifts[k - 1U].targetInteriorColumn;
+                updatedInterior = true;
+                break;
+            }
+        }
+        if (!updatedInterior && advancesCreationEvent) {
+            for (std::size_t k = lo; k < shifts.size(); ++k) {
+                if (shifts[k].updatesInteriorColumn) {
+                    history.creationInteriorColumn = shifts[k].targetInteriorColumn;
+                    break;
+                }
+            }
+        }
+
+        shifts.erase(shifts.begin(), shifts.begin() + static_cast<std::ptrdiff_t>(lo));
+    } else if (advancesCreationEvent) {
+        for (std::size_t k = 0U; k < shifts.size(); ++k) {
+            if (shifts[k].updatesInteriorColumn) {
+                history.creationInteriorColumn = shifts[k].targetInteriorColumn;
+                break;
+            }
+        }
+    }
 }
 
 } // namespace
@@ -307,91 +468,7 @@ void recordActiveRegionShift(
         hasSpatialPatch,
     });
 
-    // Exact same-epoch full-domain eviction compaction (#107): when pure kinematic travel (zero
-    // interleaved simulation events) shifts every cell of D3 -> D2 -> D1 -> D0 completely off the
-    // grid, rebasing creationAnchor onto the evicted prefix preserves bit-identical replay while
-    // keeping long-distance Fly shift history O(1) bounded in memory.
-    auto& shifts = persistence.activeRegionHistory.appliedShifts;
-    if (!persistence.replayState.isActive &&
-        shifts.size() >= 64U &&
-        shifts.back().eventIndex == persistence.activeRegionHistory.creationEventIndex) {
-        auto suffixEvictsAllInitialDomains = [&](std::size_t startIndex) noexcept -> bool {
-            std::array<double, engine::gpu::gpuSurfaceDomainCount> remE =
-                shifts[startIndex - 1U].postShiftRemainderEastMeters;
-            std::array<double, engine::gpu::gpuSurfaceDomainCount> remN =
-                shifts[startIndex - 1U].postShiftRemainderNorthMeters;
-            std::array<std::int32_t, engine::gpu::gpuSurfaceDomainCount> aliveMinE{0, 0, 0, 0};
-            std::array<std::int32_t, engine::gpu::gpuSurfaceDomainCount> aliveMaxE{511, 511, 511, 511};
-            std::array<std::int32_t, engine::gpu::gpuSurfaceDomainCount> aliveMinN{0, 0, 0, 0};
-            std::array<std::int32_t, engine::gpu::gpuSurfaceDomainCount> aliveMaxN{511, 511, 511, 511};
-            std::array<bool, engine::gpu::gpuSurfaceDomainCount> domainClean{false, false, false, false};
-
-            for (std::size_t j = startIndex; j < shifts.size(); ++j) {
-                const double dE = shifts[j].deltaEastMeters;
-                const double dN = shifts[j].deltaNorthMeters;
-                std::array<std::int32_t, engine::gpu::gpuSurfaceDomainCount> colE{};
-                std::array<std::int32_t, engine::gpu::gpuSurfaceDomainCount> colN{};
-                for (std::uint32_t d = 0U; d < engine::gpu::gpuSurfaceDomainCount; ++d) {
-                    remE[d] += dE;
-                    remN[d] += dN;
-                    const double spacing = static_cast<double>(engine::gpu::gpuSurfaceDomainSpacingMeters[d]);
-                    colE[d] = static_cast<std::int32_t>(std::llround(remE[d] / spacing));
-                    colN[d] = static_cast<std::int32_t>(std::llround(remN[d] / spacing));
-                    remE[d] -= static_cast<double>(colE[d]) * spacing;
-                    remN[d] -= static_cast<double>(colN[d]) * spacing;
-                }
-                for (int d = static_cast<int>(engine::gpu::gpuSurfaceDomainCount) - 1; d >= 0; --d) {
-                    const bool parentClean =
-                        (d == static_cast<int>(engine::gpu::gpuSurfaceDomainCount) - 1) || domainClean[static_cast<std::size_t>(d + 1)];
-                    if (!parentClean || domainClean[static_cast<std::size_t>(d)]) {
-                        continue;
-                    }
-                    const std::size_t idx = static_cast<std::size_t>(d);
-                    aliveMinE[idx] = std::max<std::int32_t>(0, aliveMinE[idx] - colE[idx]);
-                    aliveMaxE[idx] = std::min<std::int32_t>(511, aliveMaxE[idx] - colE[idx]);
-                    aliveMinN[idx] = std::max<std::int32_t>(0, aliveMinN[idx] - colN[idx]);
-                    aliveMaxN[idx] = std::min<std::int32_t>(511, aliveMaxN[idx] - colN[idx]);
-                    if (aliveMinE[idx] > aliveMaxE[idx] || aliveMinN[idx] > aliveMaxN[idx]) {
-                        domainClean[idx] = true;
-                    }
-                }
-                if (domainClean[0] && domainClean[1] && domainClean[2] && domainClean[3]) {
-                    return true;
-                }
-            }
-            return domainClean[0] && domainClean[1] && domainClean[2] && domainClean[3];
-        };
-
-        if (suffixEvictsAllInitialDomains(1U)) {
-            std::size_t lo = 1U;
-            std::size_t hi = shifts.size() - 1U;
-            while (lo < hi) {
-                const std::size_t mid = lo + (hi - lo + 1U) / 2U;
-                if (suffixEvictsAllInitialDomains(mid)) {
-                    lo = mid;
-                } else {
-                    hi = mid - 1U;
-                }
-            }
-            const RecordedSurfaceShift& rebaseShift = shifts[lo - 1U];
-            persistence.activeRegionHistory.creationAnchor = rebaseShift.targetAnchor;
-            persistence.activeRegionHistory.creationAnchorSpecificEnthalpyEquivalentKelvin =
-                rebaseShift.planetFallbackSpecificEnthalpyEquivalentKelvin;
-            persistence.activeRegionHistory.creationThermalColumnDepthMeters =
-                rebaseShift.planetThermalColumnDepthMeters;
-            persistence.activeRegionHistory.creationPrimaryMaterial = rebaseShift.primaryFluidMaterial;
-            if (rebaseShift.updatesInteriorColumn) {
-                persistence.activeRegionHistory.creationInteriorColumn = rebaseShift.targetInteriorColumn;
-            }
-            persistence.activeRegionHistory.creationPlanetSnapshotEpoch = rebaseShift.planetSnapshotEpoch;
-            persistence.activeRegionHistory.hasCreationSpatialPatch = rebaseShift.hasSpatialPatch;
-            persistence.activeRegionHistory.creationDomainShiftRemainderEastMeters =
-                rebaseShift.postShiftRemainderEastMeters;
-            persistence.activeRegionHistory.creationDomainShiftRemainderNorthMeters =
-                rebaseShift.postShiftRemainderNorthMeters;
-            shifts.erase(shifts.begin(), shifts.begin() + static_cast<std::ptrdiff_t>(lo));
-        }
-    }
+    compactActiveRegionShiftHistoryIfFullyEvicted(persistence);
 }
 
 void preparePendingSurfaceTransition(
@@ -681,6 +758,7 @@ void preparePendingSurfaceTransition(
 
         persistence.activeRegionHistory.currentAnchor = transition.targetAnchor;
         persistence.activeRegionHistory.appliedShifts.push_back(nearbyShift);
+        compactActiveRegionShiftHistoryIfFullyEvicted(persistence);
         upsertVisitedRegionHistory(persistence, persistence.activeRegionHistory, planetRadius);
 
         const auto arrivalEq = derivean::simulation::material::equilibratePhaseFromEnthalpy(
