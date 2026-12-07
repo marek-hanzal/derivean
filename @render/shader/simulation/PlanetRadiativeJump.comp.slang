@@ -1,4 +1,4 @@
-// Cohesive ping-pong deep-time planetary radiative + solar + 2-layer Rayleigh-Benard mantle convection + Slice 4.3 differentiation/isostasy shader (440 lines).
+// Cohesive ping-pong deep-time planetary radiative + solar + 2-layer Rayleigh-Benard mantle convection + Slice 4.3 differentiation/isostasy shader (444 lines).
 #include "simulation/InteriorThermalCommon.slang"
 #include "simulation/SolarInsolationCommon.slang"
 
@@ -35,6 +35,7 @@ struct PlanetMantleLayerState {
     float4 crustAndLithosphereState;      // x = chemicalCrustM, y = felsicFrac, z = crustAgeS, w = lithosphereM
     float4 densityViscosityAndTopography; // x = crustDensity, y = asthLog10Vis, z = dynTopoM, w = isostaticBedrockM
     float4 massConservationState;         // x = crustMassKgPerM2, y = mantleSourceMassDelta, z = cumDelaminated, w = mantleFelsicMassDelta
+    float4 meltDepletionAndReplenishmentState; // x = depletedMeltMass hi, y = low, z = replenishedFertileFraction hi, w = low
 };
 
 struct RadiativeJumpUniforms {
@@ -371,6 +372,7 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
     float4 crustAndLithosphereState = currentMantleLayer.crustAndLithosphereState;
     float4 densityViscosityAndTopography = currentMantleLayer.densityViscosityAndTopography;
     float4 massConservationState = currentMantleLayer.massConservationState;
+    float4 meltDepletionAndReplenishmentState = currentMantleLayer.meltDepletionAndReplenishmentState;
     advanceCrustalDifferentiationAndIsostasyGpu(
         uniforms.interiorReservoirParameters,
         uniforms.interiorCrustParameters,
@@ -395,6 +397,7 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
         crustAndLithosphereState,
         densityViscosityAndTopography,
         massConservationState,
+        meltDepletionAndReplenishmentState,
         updatedBedrockElevation,
         updatedMaterialIndex
     );
@@ -436,5 +439,6 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
     outputMantleLayer.crustAndLithosphereState = crustAndLithosphereState;
     outputMantleLayer.densityViscosityAndTopography = densityViscosityAndTopography;
     outputMantleLayer.massConservationState = massConservationState;
+    outputMantleLayer.meltDepletionAndReplenishmentState = meltDepletionAndReplenishmentState;
     planetMantleLayerStatesOutput[cellIndex] = outputMantleLayer;
 }

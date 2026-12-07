@@ -1,6 +1,6 @@
 #pragma once
 // Cohesive Slice 4.1 + 4.2b + 4.3 deep interior mantle reservoir, 4-isotope radiogenic heating, 2-layer emergent Rayleigh-Benard
-// convection & Turing lateral inhibition, heat-pipe, continuous Stefan growth/erosion, 3-layer separation, Shaw (1970) & Katz et al. (2003) melt-capped batch melting, felsic conservation & Airy isostasy (906 lines).
+// convection & Turing lateral inhibition, heat-pipe, continuous Stefan growth/erosion, 3-layer separation, Shaw (1970) & Katz et al. (2003) melt-capped batch melting, felsic conservation & Airy isostasy (1025 lines).
 // References: Rayleigh (1916); Malkus & Veronis (1958); Chandrasekhar (1961); Turing (1952); Solomatov (1995, 2000); Turcotte & Schubert (2014); Korenaga (2008); Dye (2012); Sleep (1990); Schubert et al. (2001); Moore & Webb (2013); Corless & Jeffrey (2002); Airy (1855); McKenzie & Bickle (1988); Katz et al. (2003); Shaw (1970); Taylor & McLennan (1985); Hawkesworth & Kemp (2006).
 #include "simulation/PhaseEquilibriumCommon.slang"
 
@@ -633,6 +633,32 @@ float computeMechanicalLithosphereThicknessGpu(
     return clamp(max(safeChem, thermalRigidDepth), 0.0, maxLith);
 }
 
+void scaleDownNonNegativeDoubleSingleGpu(
+    inout float valueHigh,
+    inout float valueLow,
+    float removalFraction
+) {
+    const float clampedFraction = clamp(removalFraction, 0.0, 1.0);
+    if (clampedFraction >= 1.0) {
+        valueHigh = 0.0;
+        valueLow = 0.0;
+        return;
+    }
+    if (clampedFraction <= 0.0) {
+        return;
+    }
+    const float removalHigh = valueHigh * clampedFraction;
+    const float removalLow = valueLow * clampedFraction;
+    addDoubleSingleFastMathSafe(valueHigh, valueLow, -removalHigh);
+    if (removalLow != 0.0) {
+        addDoubleSingleFastMathSafe(valueHigh, valueLow, -removalLow);
+    }
+    if (valueHigh + valueLow <= 0.0) {
+        valueHigh = 0.0;
+        valueLow = 0.0;
+    }
+}
+
 void advanceCrustalDifferentiationAndIsostasyGpu(
     float4 reservoirParams,
     float4 crustParams,
@@ -657,6 +683,7 @@ void advanceCrustalDifferentiationAndIsostasyGpu(
     inout float4 crustAndLithosphereState,
     inout float4 densityViscosityAndTopography,
     inout float4 massConservationState,
+    inout float4 meltDepletionAndReplenishmentState,
     inout float bedrockElevationMeters,
     inout uint updatedMaterialIndex
 ) {
@@ -686,6 +713,23 @@ void advanceCrustalDifferentiationAndIsostasyGpu(
     float mantleSourceMassDelta = massConservationState.y;
     float cumulativeDelaminated = massConservationState.z;
     float mantleFelsicMassDelta = massConservationState.w;
+    float upperMantleDepletedMeltMassHigh = meltDepletionAndReplenishmentState.x;
+    float upperMantleDepletedMeltMassLow = meltDepletionAndReplenishmentState.y;
+    if (upperMantleDepletedMeltMassHigh + upperMantleDepletedMeltMassLow < 0.0) {
+        upperMantleDepletedMeltMassHigh = crustMass;
+        upperMantleDepletedMeltMassLow = 0.0;
+    }
+    float upperMantleReplenishedFertileFractionHigh = meltDepletionAndReplenishmentState.z;
+    float upperMantleReplenishedFertileFractionLow = meltDepletionAndReplenishmentState.w;
+    const float initialReplenishedFertileFraction =
+        upperMantleReplenishedFertileFractionHigh + upperMantleReplenishedFertileFractionLow;
+    if (initialReplenishedFertileFraction <= 0.0) {
+        upperMantleReplenishedFertileFractionHigh = 0.0;
+        upperMantleReplenishedFertileFractionLow = 0.0;
+    } else if (initialReplenishedFertileFraction >= 1.0) {
+        upperMantleReplenishedFertileFractionHigh = 1.0;
+        upperMantleReplenishedFertileFractionLow = 0.0;
+    }
 
     const float asthLog10Vis = computeAsthenosphereLog10ViscosityGpu(
         diffDensityParams, twoLayerParams, rbPhysicsParams, upperMantleTemp
@@ -698,10 +742,46 @@ void advanceCrustalDifferentiationAndIsostasyGpu(
         crustAndLithosphereState = float4(chemCrust, felsicFrac, crustAge, lithThickness);
         densityViscosityAndTopography = float4(initialRhoCrust, asthLog10Vis, 0.0, densityViscosityAndTopography.w);
         massConservationState = float4(crustMass, mantleSourceMassDelta, cumulativeDelaminated, mantleFelsicMassDelta);
+        meltDepletionAndReplenishmentState = float4(
+            upperMantleDepletedMeltMassHigh,
+            upperMantleDepletedMeltMassLow,
+            upperMantleReplenishedFertileFractionHigh,
+            upperMantleReplenishedFertileFractionLow
+        );
         return;
     }
 
     if (deltaSeconds > 0.0) {
+        // Persist Rayleigh-Benard lower-mantle convective replenishment in authoritative upper-mantle state
+        // before remelting/extraction so unextracted fertile inflow survives across subsequent steps (#95):
+        //   D_resident' = D_resident * (1 - f_upwell)
+        //   phi_fertile' = phi_fertile * (1 - f_upwell) + f_upwell
+        const float clampedReplenishedFraction = clamp(replenishedUpperMantleFraction, 0.0, 1.0);
+        if (clampedReplenishedFraction > 0.0) {
+            scaleDownNonNegativeDoubleSingleGpu(
+                upperMantleDepletedMeltMassHigh,
+                upperMantleDepletedMeltMassLow,
+                clampedReplenishedFraction
+            );
+
+            const float remainingNonFertileFraction = max(
+                0.0,
+                (1.0 - upperMantleReplenishedFertileFractionHigh) - upperMantleReplenishedFertileFractionLow
+            );
+            const float fertileFractionIncrement = clampedReplenishedFraction * remainingNonFertileFraction;
+            if (fertileFractionIncrement > 0.0) {
+                addDoubleSingleFastMathSafe(
+                    upperMantleReplenishedFertileFractionHigh,
+                    upperMantleReplenishedFertileFractionLow,
+                    fertileFractionIncrement
+                );
+                if (upperMantleReplenishedFertileFractionHigh + upperMantleReplenishedFertileFractionLow >= 1.0) {
+                    upperMantleReplenishedFertileFractionHigh = 1.0;
+                    upperMantleReplenishedFertileFractionLow = 0.0;
+                }
+            }
+        }
+
         const float rhoMantleEndmember = max(diffDensityParams.x, 1000.0);
         const float rhoFelsicEndmember = max(diffDensityParams.z, 1000.0);
         const float lidGrowth = max(0.0, safeLid - max(previousConductiveLidMeters, 0.0));
@@ -726,6 +806,17 @@ void advanceCrustalDifferentiationAndIsostasyGpu(
             crustMass = newCrustMass;
             mantleSourceMassDelta += returnedMass;
             mantleFelsicMassDelta += returnedFelsicMass;
+            if (returnedMass > 0.0) {
+                addDoubleSingleFastMathSafe(
+                    upperMantleDepletedMeltMassHigh,
+                    upperMantleDepletedMeltMassLow,
+                    -returnedMass
+                );
+                if (upperMantleDepletedMeltMassHigh + upperMantleDepletedMeltMassLow <= 0.0) {
+                    upperMantleDepletedMeltMassHigh = 0.0;
+                    upperMantleDepletedMeltMassLow = 0.0;
+                }
+            }
             crustAge *= (1.0 - remeltDecay);
             chemCrust = crustMass / initialRhoCrust;
         }
@@ -746,25 +837,31 @@ void advanceCrustalDifferentiationAndIsostasyGpu(
                 0.0,
                 initialMantleSourceMass + (mantleSourceMassDelta + crustMass)
             );
-            // Physical Katz et al. (2003, §2.1) equilibrium melt-supply upper bound:
-            //   A stagnant upper-mantle column at equilibrium batch melt fraction F(3.5 GPa, T_u) holds at most
-            //   F * M_column of liquid; subtracting already-extracted crustMass prevents draining solid residue
-            //   across single or subdivided steps while new heating (increasing F) unlocks newly melted liquid.
-            //   Active Rayleigh-Benard lower-mantle upwelling (replenishedUpperMantleFraction) displaces depleted
-            //   asthenosphere with fresh lower-mantle rock contributing F * (f_upwell * M_column) of new melt.
-            const float clampedReplenishedFraction = clamp(replenishedUpperMantleFraction, 0.0, 1.0);
-            const float retainedColumnFraction = 1.0 - clampedReplenishedFraction;
-            const float retainedEquilibriumMeltMass = max(
+            // Physical Katz et al. (2003, §2.1) equilibrium melt-supply upper bound over the persisted
+            // two-component upper-mantle source state (resident depleted fraction 1 - phi_fertile with
+            // cumulative depletion D_resident, plus unextracted fertile lower-mantle fraction phi_fertile):
+            //   M_avail = min(max(0, F * (1 - phi_fertile) * M_col - D_resident) + F * phi_fertile * M_col, M_source).
+            const float currentReplenishedFertileFraction = clamp(
+                upperMantleReplenishedFertileFractionHigh + upperMantleReplenishedFertileFractionLow,
                 0.0,
-                batchMeltFraction * (retainedColumnFraction * totalColumnSilicateMass) -
-                    retainedColumnFraction * crustMass
+                1.0
+            );
+            const float residentColumnFraction = max(
+                0.0,
+                (1.0 - upperMantleReplenishedFertileFractionHigh) - upperMantleReplenishedFertileFractionLow
+            );
+            const float residentEquilibriumMeltPotential =
+                batchMeltFraction * (residentColumnFraction * totalColumnSilicateMass);
+            const float residentEquilibriumMeltMass = max(
+                0.0,
+                (residentEquilibriumMeltPotential - upperMantleDepletedMeltMassHigh) -
+                    upperMantleDepletedMeltMassLow
             );
             const float replenishedEquilibriumMeltMass =
-                batchMeltFraction * (clampedReplenishedFraction * totalColumnSilicateMass);
-            const float availableMeltMass = min(
-                retainedEquilibriumMeltMass + replenishedEquilibriumMeltMass,
-                availableMantleMass
-            );
+                batchMeltFraction * (currentReplenishedFertileFraction * totalColumnSilicateMass);
+            const float combinedEquilibriumMeltMass =
+                residentEquilibriumMeltMass + replenishedEquilibriumMeltMass;
+            const float availableMeltMass = min(combinedEquilibriumMeltMass, availableMantleMass);
             const float availableMantleFelsicMass = clamp(
                 initialMantleFelsicMass + mantleFelsicMassDelta,
                 0.0,
@@ -829,6 +926,22 @@ void advanceCrustalDifferentiationAndIsostasyGpu(
                         felsicFrac = newFelsicFrac;
                         mantleSourceMassDelta -= actualAddedMass;
                         mantleFelsicMassDelta -= recordedFelsicDelta;
+                        // Record exact melt depletion and transfer consumed fertile rock into the resident pool:
+                        //   D_resident'' = D_resident' + actualAddedMass
+                        //   phi_fertile'' = phi_fertile' * (1 - actualAddedMass / combinedEquilibriumMeltMass)
+                        // Identity: M_avail'' == M_avail' - actualAddedMass identically at fixed T_u.
+                        addDoubleSingleFastMathSafe(
+                            upperMantleDepletedMeltMassHigh,
+                            upperMantleDepletedMeltMassLow,
+                            actualAddedMass
+                        );
+                        if (combinedEquilibriumMeltMass > 0.0 && currentReplenishedFertileFraction > 0.0) {
+                            scaleDownNonNegativeDoubleSingleGpu(
+                                upperMantleReplenishedFertileFractionHigh,
+                                upperMantleReplenishedFertileFractionLow,
+                                actualAddedMass / combinedEquilibriumMeltMass
+                            );
+                        }
                     } else if (isRheologicallyLocked) {
                         crustAge += deltaSeconds;
                     }
@@ -903,4 +1016,10 @@ void advanceCrustalDifferentiationAndIsostasyGpu(
     crustAndLithosphereState = float4(chemCrust, felsicFrac, crustAge, lithThickness);
     densityViscosityAndTopography = float4(rhoCrust, asthLog10Vis, dynamicSwell, newIsostaticElev);
     massConservationState = float4(crustMass, mantleSourceMassDelta, cumulativeDelaminated, mantleFelsicMassDelta);
+    meltDepletionAndReplenishmentState = float4(
+        upperMantleDepletedMeltMassHigh,
+        upperMantleDepletedMeltMassLow,
+        upperMantleReplenishedFertileFractionHigh,
+        upperMantleReplenishedFertileFractionLow
+    );
 }

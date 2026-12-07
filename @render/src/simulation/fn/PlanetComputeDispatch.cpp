@@ -495,6 +495,12 @@ void applyPlanetSnapshotToWorldState(
     if (livePlanet.dynamicTopographyMeters.size() < cellCount) {
         livePlanet.dynamicTopographyMeters.resize(cellCount, 0.0);
     }
+    if (livePlanet.upperMantleDepletedMeltMassKilogramsPerSquareMeter.size() < cellCount) {
+        livePlanet.upperMantleDepletedMeltMassKilogramsPerSquareMeter.resize(cellCount, -1.0);
+    }
+    if (livePlanet.upperMantleReplenishedFertileFraction.size() < cellCount) {
+        livePlanet.upperMantleReplenishedFertileFraction.resize(cellCount, 0.0);
+    }
     for (std::size_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
         const engine::gpu::GpuPlanetCellState& gpuState = snapshot[cellIndex];
         livePlanet.fluidDepthMeters[cellIndex] = static_cast<double>(gpuState.fluidDepthMeters);
@@ -564,6 +570,12 @@ void applyPlanetSnapshotToWorldState(
                 livePlanet.mantleFelsicMassDeltaKilogramsPerSquareMeter[cellIndex] =
                     static_cast<double>(layer.mantleFelsicMassDeltaKilogramsPerSquareMeter);
             }
+            livePlanet.upperMantleDepletedMeltMassKilogramsPerSquareMeter[cellIndex] =
+                static_cast<double>(layer.upperMantleDepletedMeltMassHigh) +
+                static_cast<double>(layer.upperMantleDepletedMeltMassLow);
+            livePlanet.upperMantleReplenishedFertileFraction[cellIndex] =
+                static_cast<double>(layer.upperMantleReplenishedFertileFractionHigh) +
+                static_cast<double>(layer.upperMantleReplenishedFertileFractionLow);
         }
         livePlanet.crustThicknessMeters[cellIndex] = static_cast<double>(gpuState.crustThicknessMeters);
         livePlanet.basalGeothermalFluxWattsPerSquareMeter[cellIndex] =

@@ -1,8 +1,9 @@
-// Cohesive GPU contract tests for Slice 4.1 (#93), Slice 4.2b (#106) & Slice 4.3 (#95): GPU 48-bit energy closure, emergent 2-layer Rayleigh-Benard plumes, 3-layer separation, Shaw (1970) & Katz et al. (2003) melt-capped batch melting, crust age, Airy isostatic mountains/basins propagated to D0-D3 voxels, #95 mass-cap/remelt conservation, and same-seed A/B toggles (2387 lines).
+// Cohesive GPU contract tests for Slice 4.1 (#93), Slice 4.2b (#106) & Slice 4.3 (#95): GPU 48-bit energy closure, emergent 2-layer Rayleigh-Benard plumes, 3-layer separation, Shaw (1970) & Katz et al. (2003) melt-capped batch melting, crust age, Airy isostatic mountains/basins propagated to D0-D3 voxels, #95 mass-cap/remelt conservation, and same-seed A/B toggles (2622 lines).
 #include "GpuContractTestHelpers.hpp"
 #include "GpuContractTests.hpp"
 
 #include "interior/fn/InteriorProperties.hpp"
+#include "material/fn/MaterialCatalog.hpp"
 #include "material/fn/PhaseEquilibrium.hpp"
 #include "math/fn/Vector3DoubleOperations.hpp"
 #include "planet/fn/InitializePlanetState.hpp"
@@ -2297,55 +2298,281 @@ bool verifyInteriorThermalEngineAndCrustGrowth93(const render::device::GraphicsD
             (warmedExtractedMass <= expectedStartMaxMeltMass[3] + 1.0e-5) &&
             (std::abs(warmedExtractedMass - warmedExpectedMaxMelt) / std::max(warmedExpectedMaxMelt, 1.0e-6) < 2.0e-3);
 
-        // 12d. Physical Rayleigh-Benard lower-mantle upwelling replenishment on a drained near-solidus column:
-        //      Set a supercritical hot lower mantle and positive buoyancy anomaly on cell 4000 (which starts drained at
-        //      1.05 kg/m^2) so fresh lower-mantle inflow physically replenishes and heats the upper asthenosphere.
-        engine::world::SimulationWorldState upwellingWorld = buildNearSolidusWorld(true);
-        {
-            const auto& upwellingConfiguration = upwellingWorld.planetConfiguration.interiorConfiguration;
-            const double drainedCrustMass = reviewerStartMaxMelt;
-            const double drainedFelsicFraction = evaluateIndependentNearSolidusShawFelsic(1761.525250);
-            const double drainedBulkDensity =
-                interior::computeCrustBulkDensityKilogramsPerCubicMeter(upwellingConfiguration, drainedFelsicFraction);
-            upwellingWorld.initialPlanetState.chemicalCrustMassKilogramsPerSquareMeter[reviewerCellIndex] = drainedCrustMass;
-            upwellingWorld.initialPlanetState.chemicalCrustThicknessMeters[reviewerCellIndex] =
-                drainedCrustMass / drainedBulkDensity;
-            upwellingWorld.initialPlanetState.crustFelsicFraction[reviewerCellIndex] = drainedFelsicFraction;
-            upwellingWorld.initialPlanetState.crustBulkDensityKilogramsPerCubicMeter[reviewerCellIndex] = drainedBulkDensity;
-            upwellingWorld.initialPlanetState.mantleSourceMassDeltaKilogramsPerSquareMeter[reviewerCellIndex] = -drainedCrustMass;
-            upwellingWorld.initialPlanetState.mantleFelsicMassDeltaKilogramsPerSquareMeter[reviewerCellIndex] =
-                -(drainedCrustMass * drainedFelsicFraction);
-            // Hot lower mantle (+500 K contrast) and positive local buoyancy anomaly above broad background.
-            upwellingWorld.initialPlanetState.lowerMantleTemperatureDeltaKelvin[reviewerCellIndex] =
-                2350.0 - upwellingConfiguration.initialMantlePotentialTemperatureKelvin;
-            upwellingWorld.initialPlanetState.broadUpperMantleDeltaKelvin[reviewerCellIndex] =
-                (1761.525250 - 30.0) - upwellingConfiguration.initialMantlePotentialTemperatureKelvin;
-            upwellingWorld.currentPlanetState = upwellingWorld.initialPlanetState;
-        }
-        if (!runNearSolidusSchedule({sixHoursSeconds}, upwellingWorld)) {
+        // 12d. Isolated Rayleigh-Benard lower-mantle material replenishment vs same-temperature thermal-only control:
+        //      Pre-deplete cell 4000 to 100 kg/m^2 (> F(1761.5284 K) * M_col ~= 53.6 kg/m^2) so resident upper-mantle
+        //      melt remains identically zero even after convective warming to ~1761.5284 K. Any extracted crust
+        //      therefore isolates physical fertile-mass inflow from thermal warming at the exact same temperature.
+        constexpr double preDepletedCrustMassKilogramsPerSquareMeter = 100.0;
+        const auto configurePreDepletedReviewerColumn = [&](engine::world::SimulationWorldState& targetWorld,
+                                                            double initialUpperMantleTemperatureKelvin,
+                                                            double initialLowerMantleTemperatureKelvin) {
+            const auto& targetConfiguration = targetWorld.planetConfiguration.interiorConfiguration;
+            const double depletedFelsicFraction = evaluateIndependentNearSolidusShawFelsic(1761.525250);
+            const double depletedBulkDensity =
+                interior::computeCrustBulkDensityKilogramsPerCubicMeter(targetConfiguration, depletedFelsicFraction);
+            targetWorld.initialPlanetState.mantleTemperatureDeltaKelvin[reviewerCellIndex] =
+                initialUpperMantleTemperatureKelvin - targetConfiguration.initialMantlePotentialTemperatureKelvin;
+            targetWorld.initialPlanetState.lowerMantleTemperatureDeltaKelvin[reviewerCellIndex] =
+                initialLowerMantleTemperatureKelvin - targetConfiguration.initialMantlePotentialTemperatureKelvin;
+            targetWorld.initialPlanetState.broadUpperMantleDeltaKelvin[reviewerCellIndex] =
+                (initialUpperMantleTemperatureKelvin - 30.0) -
+                targetConfiguration.initialMantlePotentialTemperatureKelvin;
+            targetWorld.initialPlanetState.chemicalCrustMassKilogramsPerSquareMeter[reviewerCellIndex] =
+                preDepletedCrustMassKilogramsPerSquareMeter;
+            targetWorld.initialPlanetState.chemicalCrustThicknessMeters[reviewerCellIndex] =
+                preDepletedCrustMassKilogramsPerSquareMeter / depletedBulkDensity;
+            targetWorld.initialPlanetState.crustFelsicFraction[reviewerCellIndex] = depletedFelsicFraction;
+            targetWorld.initialPlanetState.crustBulkDensityKilogramsPerCubicMeter[reviewerCellIndex] = depletedBulkDensity;
+            targetWorld.initialPlanetState.mantleSourceMassDeltaKilogramsPerSquareMeter[reviewerCellIndex] =
+                -preDepletedCrustMassKilogramsPerSquareMeter;
+            targetWorld.initialPlanetState.mantleFelsicMassDeltaKilogramsPerSquareMeter[reviewerCellIndex] =
+                -(preDepletedCrustMassKilogramsPerSquareMeter * depletedFelsicFraction);
+            targetWorld.initialPlanetState.upperMantleDepletedMeltMassKilogramsPerSquareMeter[reviewerCellIndex] = -1.0;
+            targetWorld.initialPlanetState.upperMantleReplenishedFertileFraction[reviewerCellIndex] = 0.0;
+            targetWorld.currentPlanetState = targetWorld.initialPlanetState;
+        };
+
+        engine::world::SimulationWorldState immediateUpwellingWorld = buildNearSolidusWorld(true);
+        configurePreDepletedReviewerColumn(immediateUpwellingWorld, 1761.525250, 2350.0);
+        if (!runNearSolidusSchedule({sixHoursSeconds}, immediateUpwellingWorld)) {
             return false;
         }
-        const double upwellingEndTemperatureKelvin =
-            upwellingWorld.planetConfiguration.interiorConfiguration.initialMantlePotentialTemperatureKelvin +
-            upwellingWorld.currentPlanetState.mantleTemperatureDeltaKelvin[reviewerCellIndex];
-        const double upwellingExtractedMass =
-            upwellingWorld.currentPlanetState.chemicalCrustMassKilogramsPerSquareMeter[reviewerCellIndex];
-        const double upwellingMassDrift =
-            std::abs(upwellingExtractedMass +
-                     upwellingWorld.currentPlanetState.mantleSourceMassDeltaKilogramsPerSquareMeter[reviewerCellIndex]) /
-            std::max(upwellingExtractedMass, 1.0);
+        const auto& upwellingConfiguration = immediateUpwellingWorld.planetConfiguration.interiorConfiguration;
+        const double immediateEndTemperatureKelvin =
+            upwellingConfiguration.initialMantlePotentialTemperatureKelvin +
+            immediateUpwellingWorld.currentPlanetState.mantleTemperatureDeltaKelvin[reviewerCellIndex];
+        const double immediateLowerEndTemperatureKelvin =
+            upwellingConfiguration.initialMantlePotentialTemperatureKelvin +
+            immediateUpwellingWorld.currentPlanetState.lowerMantleTemperatureDeltaKelvin[reviewerCellIndex];
+        const double immediateCrustMass =
+            immediateUpwellingWorld.currentPlanetState.chemicalCrustMassKilogramsPerSquareMeter[reviewerCellIndex];
+        const double immediateAddedMass = immediateCrustMass - preDepletedCrustMassKilogramsPerSquareMeter;
+        const double upperLayerFraction =
+            interior::computeActiveUpperMantleHeatCapacityFraction(upwellingConfiguration);
+        const double lowerLayerFraction = 1.0 - upperLayerFraction;
+        const double independentUpwelledFraction =
+            (lowerLayerFraction / upperLayerFraction) *
+            ((2350.0 - immediateLowerEndTemperatureKelvin) / (2350.0 - 1761.525250));
+        const double expectedReplenishedMeltMass =
+            evaluateIndependentNearSolidusKatzFraction(immediateEndTemperatureKelvin) *
+            independentUpwelledFraction * initialSourceMass;
+        const double immediateMassDrift =
+            std::abs(immediateCrustMass +
+                     immediateUpwellingWorld.currentPlanetState
+                         .mantleSourceMassDeltaKilogramsPerSquareMeter[reviewerCellIndex]) /
+            std::max(immediateCrustMass, 1.0);
+        const double immediateFelsicMass =
+            immediateCrustMass * immediateUpwellingWorld.currentPlanetState.crustFelsicFraction[reviewerCellIndex];
+        const double immediateFelsicDrift =
+            std::abs(immediateFelsicMass +
+                     immediateUpwellingWorld.currentPlanetState
+                         .mantleFelsicMassDeltaKilogramsPerSquareMeter[reviewerCellIndex]) /
+            std::max(immediateFelsicMass, 1.0);
+
+        // Same-temperature thermal-only control (convection disabled, starting slightly above immediateEndTemperatureKelvin
+        // so its post-geothermal end temperature is >= immediateEndTemperatureKelvin with zero material inflow).
+        engine::world::SimulationWorldState thermalOnlyControlWorld = buildNearSolidusWorld(false);
+        configurePreDepletedReviewerColumn(
+            thermalOnlyControlWorld,
+            immediateEndTemperatureKelvin + 2.0e-7,
+            immediateEndTemperatureKelvin + 2.0e-7
+        );
+        if (!runNearSolidusSchedule({sixHoursSeconds}, thermalOnlyControlWorld)) {
+            return false;
+        }
+        const double controlEndTemperatureKelvin =
+            thermalOnlyControlWorld.planetConfiguration.interiorConfiguration.initialMantlePotentialTemperatureKelvin +
+            thermalOnlyControlWorld.currentPlanetState.mantleTemperatureDeltaKelvin[reviewerCellIndex];
+        const double controlLidMeters =
+            thermalOnlyControlWorld.currentPlanetState.crustThicknessMeters[reviewerCellIndex];
+        const double controlAddedMass =
+            thermalOnlyControlWorld.currentPlanetState.chemicalCrustMassKilogramsPerSquareMeter[reviewerCellIndex] -
+            preDepletedCrustMassKilogramsPerSquareMeter;
+
         const bool convectiveReplenishmentPassed =
-            (upwellingEndTemperatureKelvin > 1761.525250 + 1.0e-4) &&
-            (upwellingExtractedMass > reviewerStartMaxMelt + 0.5) &&
-            (upwellingExtractedMass <=
-             evaluateIndependentNearSolidusKatzFraction(upwellingEndTemperatureKelvin) * initialSourceMass + 1.0e-3) &&
-            (upwellingMassDrift < 1.0e-6);
+            (immediateEndTemperatureKelvin > 1761.525250 + 1.0e-4) &&
+            (independentUpwelledFraction > 4.0e-6) &&
+            (immediateAddedMass > 2.0e-4) &&
+            (std::abs(immediateAddedMass - expectedReplenishedMeltMass) <= 1.0e-5) &&
+            (controlEndTemperatureKelvin >= immediateEndTemperatureKelvin - 1.0e-7) &&
+            (controlLidMeters > 5.0 + 1.0e-3) &&
+            (controlAddedMass == 0.0) &&
+            (immediateMassDrift < 1.0e-6) &&
+            (immediateFelsicDrift < 1.0e-6);
+
+        // 12e. Deferred extraction & authoritative source-state balance closure (exact reviewer P2 scenario):
+        //      Stage 1: 6h upwelling with extraction paused (primaryCrustExtractionFraction = 0) -> fertile inflow
+        //               persists in GPU upper-mantle state with zero crust added and identical end temperature.
+        //      Stage 2: 6h with convection disabled and extraction restored -> lid grows, upper mantle cools slightly,
+        //               and persisted fertile inflow extracts matching immediateAddedMass (~0.0002899 kg/m^2).
+        //      Stage 3: 6h with convection still disabled -> zero double-extraction on an exhausted fertile pool.
+        //      Stage 4: Partial multi-step deferred drain from Stage 1 (rate-limited across 3 steps + 4th closure step)
+        //               verifying partial remainder persistence and exact cumulative + mass + energy closure.
+        engine::world::SimulationWorldState deferredStage1World = buildNearSolidusWorld(true);
+        const double defaultPrimaryExtractionFraction =
+            deferredStage1World.planetConfiguration.interiorConfiguration.primaryCrustExtractionFraction;
+        deferredStage1World.planetConfiguration.interiorConfiguration.primaryCrustExtractionFraction = 0.0;
+        configurePreDepletedReviewerColumn(deferredStage1World, 1761.525250, 2350.0);
+        if (!runNearSolidusSchedule({sixHoursSeconds}, deferredStage1World)) {
+            return false;
+        }
+        const double stage1EndTemperatureKelvin =
+            deferredStage1World.planetConfiguration.interiorConfiguration.initialMantlePotentialTemperatureKelvin +
+            deferredStage1World.currentPlanetState.mantleTemperatureDeltaKelvin[reviewerCellIndex];
+        const double stage1LidMeters =
+            deferredStage1World.currentPlanetState.crustThicknessMeters[reviewerCellIndex];
+        const double stage1AddedMass =
+            deferredStage1World.currentPlanetState.chemicalCrustMassKilogramsPerSquareMeter[reviewerCellIndex] -
+            preDepletedCrustMassKilogramsPerSquareMeter;
+        const double stage1DepletedMeltMass =
+            deferredStage1World.currentPlanetState
+                .upperMantleDepletedMeltMassKilogramsPerSquareMeter[reviewerCellIndex];
+        const double stage1ReplenishedFertileFraction =
+            deferredStage1World.currentPlanetState.upperMantleReplenishedFertileFraction[reviewerCellIndex];
+        const double expectedStage1DepletedMeltMass =
+            preDepletedCrustMassKilogramsPerSquareMeter * (1.0 - independentUpwelledFraction);
+
+        engine::world::SimulationWorldState deferredStage2World = buildNearSolidusWorld(false);
+        deferredStage2World.planetConfiguration.interiorConfiguration.primaryCrustExtractionFraction =
+            defaultPrimaryExtractionFraction;
+        deferredStage2World.initialPlanetState = deferredStage1World.currentPlanetState;
+        deferredStage2World.currentPlanetState = deferredStage2World.initialPlanetState;
+        if (!runNearSolidusSchedule({sixHoursSeconds}, deferredStage2World)) {
+            return false;
+        }
+        const double stage2EndTemperatureKelvin =
+            deferredStage2World.planetConfiguration.interiorConfiguration.initialMantlePotentialTemperatureKelvin +
+            deferredStage2World.currentPlanetState.mantleTemperatureDeltaKelvin[reviewerCellIndex];
+        const double stage2LidMeters =
+            deferredStage2World.currentPlanetState.crustThicknessMeters[reviewerCellIndex];
+        const double stage2CrustMass =
+            deferredStage2World.currentPlanetState.chemicalCrustMassKilogramsPerSquareMeter[reviewerCellIndex];
+        const double deferredAddedMass = stage2CrustMass - preDepletedCrustMassKilogramsPerSquareMeter;
+        const double stage2DepletedMeltMass =
+            deferredStage2World.currentPlanetState
+                .upperMantleDepletedMeltMassKilogramsPerSquareMeter[reviewerCellIndex];
+        const double stage2ReplenishedFertileFraction =
+            deferredStage2World.currentPlanetState.upperMantleReplenishedFertileFraction[reviewerCellIndex];
+
+        engine::world::SimulationWorldState deferredStage3World = buildNearSolidusWorld(false);
+        deferredStage3World.planetConfiguration.interiorConfiguration.primaryCrustExtractionFraction =
+            defaultPrimaryExtractionFraction;
+        deferredStage3World.initialPlanetState = deferredStage2World.currentPlanetState;
+        deferredStage3World.currentPlanetState = deferredStage3World.initialPlanetState;
+        if (!runNearSolidusSchedule({sixHoursSeconds}, deferredStage3World)) {
+            return false;
+        }
+        const double stage3LidMeters =
+            deferredStage3World.currentPlanetState.crustThicknessMeters[reviewerCellIndex];
+        const double stage3CrustMass =
+            deferredStage3World.currentPlanetState.chemicalCrustMassKilogramsPerSquareMeter[reviewerCellIndex];
+        const double stage3AddedMass = stage3CrustMass - stage2CrustMass;
+        const double stage3MassDrift =
+            std::abs(stage3CrustMass +
+                     deferredStage3World.currentPlanetState
+                         .mantleSourceMassDeltaKilogramsPerSquareMeter[reviewerCellIndex]) /
+            std::max(stage3CrustMass, 1.0);
+        const double stage3FelsicMass =
+            stage3CrustMass * deferredStage3World.currentPlanetState.crustFelsicFraction[reviewerCellIndex];
+        const double stage3FelsicDrift =
+            std::abs(stage3FelsicMass +
+                     deferredStage3World.currentPlanetState
+                         .mantleFelsicMassDeltaKilogramsPerSquareMeter[reviewerCellIndex]) /
+            std::max(stage3FelsicMass, 1.0);
+
+        // Partial multi-step deferred drain from Stage 1's persisted fertile state (2 rate-limited steps + full finish + closure).
+        engine::world::SimulationWorldState partialDrainStep1World = buildNearSolidusWorld(false);
+        partialDrainStep1World.planetConfiguration.interiorConfiguration.primaryCrustExtractionFraction = 1.0e-5;
+        partialDrainStep1World.initialPlanetState = deferredStage1World.currentPlanetState;
+        partialDrainStep1World.currentPlanetState = partialDrainStep1World.initialPlanetState;
+        if (!runNearSolidusSchedule({sixHoursSeconds, sixHoursSeconds}, partialDrainStep1World)) {
+            return false;
+        }
+        const double partialIntermediateAddedMass =
+            partialDrainStep1World.currentPlanetState.chemicalCrustMassKilogramsPerSquareMeter[reviewerCellIndex] -
+            preDepletedCrustMassKilogramsPerSquareMeter;
+        const double partialIntermediateReplenishedFraction =
+            partialDrainStep1World.currentPlanetState.upperMantleReplenishedFertileFraction[reviewerCellIndex];
+
+        engine::world::SimulationWorldState partialDrainFinishWorld = buildNearSolidusWorld(false);
+        partialDrainFinishWorld.planetConfiguration.interiorConfiguration.primaryCrustExtractionFraction =
+            defaultPrimaryExtractionFraction;
+        partialDrainFinishWorld.initialPlanetState = partialDrainStep1World.currentPlanetState;
+        partialDrainFinishWorld.currentPlanetState = partialDrainFinishWorld.initialPlanetState;
+        if (!runNearSolidusSchedule({sixHoursSeconds, sixHoursSeconds}, partialDrainFinishWorld)) {
+            return false;
+        }
+        const double partialFinalCrustMass =
+            partialDrainFinishWorld.currentPlanetState.chemicalCrustMassKilogramsPerSquareMeter[reviewerCellIndex];
+        const double partialFinalAddedMass = partialFinalCrustMass - preDepletedCrustMassKilogramsPerSquareMeter;
+        const double partialFinalReplenishedFraction =
+            partialDrainFinishWorld.currentPlanetState.upperMantleReplenishedFertileFraction[reviewerCellIndex];
+        const double partialFinalMassDrift =
+            std::abs(partialFinalCrustMass +
+                     partialDrainFinishWorld.currentPlanetState
+                         .mantleSourceMassDeltaKilogramsPerSquareMeter[reviewerCellIndex]) /
+            std::max(partialFinalCrustMass, 1.0);
+
+        // Column energy conservation closure across deferred Stages 1 -> 3 (zero radiation, solar, and radiogenic forcing).
+        const auto computeReviewerColumnEnergyJoulesPerSquareMeter = [&](const engine::world::SimulationWorldState& world,
+                                                                         const planet::PlanetState& state) -> double {
+            const auto& interiorConfiguration = world.planetConfiguration.interiorConfiguration;
+            const auto primaryProperties = material::getMaterialProperties(state.primaryFluidMaterial);
+            const double surfaceVolumetricHeatCapacity =
+                primaryProperties.referenceDensityKilogramsPerCubicMeter *
+                primaryProperties.specificHeatCapacityJoulesPerKilogramKelvin;
+            const double mantleArealHeatCapacity =
+                interior::computeMantleArealHeatCapacityJoulesPerSquareMeterKelvin(interiorConfiguration);
+            const double upperMassFraction =
+                interior::computeActiveUpperMantleHeatCapacityFraction(interiorConfiguration);
+            const double lowerMassFraction = 1.0 - upperMassFraction;
+            const double surfaceEnergy =
+                surfaceVolumetricHeatCapacity * state.depthTemperatureProduct[reviewerCellIndex];
+            const double mantleEnergy =
+                mantleArealHeatCapacity *
+                (interiorConfiguration.initialMantlePotentialTemperatureKelvin +
+                 upperMassFraction * state.mantleTemperatureDeltaKelvin[reviewerCellIndex] +
+                 lowerMassFraction * state.lowerMantleTemperatureDeltaKelvin[reviewerCellIndex]);
+            return surfaceEnergy + mantleEnergy;
+        };
+        const double deferredInitialColumnEnergy =
+            computeReviewerColumnEnergyJoulesPerSquareMeter(deferredStage1World, deferredStage1World.initialPlanetState);
+        const double deferredFinalColumnEnergy =
+            computeReviewerColumnEnergyJoulesPerSquareMeter(deferredStage3World, deferredStage3World.currentPlanetState);
+        const double deferredColumnEnergyDrift =
+            std::abs(deferredFinalColumnEnergy - deferredInitialColumnEnergy) /
+            std::max(std::abs(deferredInitialColumnEnergy), 1.0);
+
+        const bool deferredExtractionClosurePassed =
+            (stage1AddedMass == 0.0) &&
+            (std::abs(stage1EndTemperatureKelvin - immediateEndTemperatureKelvin) < 1.0e-7) &&
+            (std::abs(stage1ReplenishedFertileFraction - independentUpwelledFraction) /
+                 std::max(independentUpwelledFraction, 1.0e-12) < 1.0e-4) &&
+            (std::abs(stage1DepletedMeltMass - expectedStage1DepletedMeltMass) < 1.0e-4) &&
+            (stage2LidMeters > stage1LidMeters + 1.0e-3) &&
+            (stage2EndTemperatureKelvin < stage1EndTemperatureKelvin) &&
+            (deferredAddedMass > 2.0e-4) &&
+            (std::abs(deferredAddedMass - immediateAddedMass) <= 1.0e-5) &&
+            (stage2ReplenishedFertileFraction < 1.0e-7) &&
+            (std::abs(stage2DepletedMeltMass - (stage1DepletedMeltMass + deferredAddedMass)) < 1.0e-4) &&
+            (stage3LidMeters > stage2LidMeters + 1.0e-3) &&
+            (stage3AddedMass == 0.0) &&
+            (partialIntermediateAddedMass > 0.25 * immediateAddedMass &&
+             partialIntermediateAddedMass < 0.90 * immediateAddedMass) &&
+            (partialIntermediateReplenishedFraction > 0.10 * stage1ReplenishedFertileFraction) &&
+            (std::abs(partialFinalAddedMass - immediateAddedMass) <= 2.0e-5) &&
+            (partialFinalReplenishedFraction < 1.0e-7) &&
+            (stage3MassDrift < 1.0e-6) &&
+            (stage3FelsicDrift < 1.0e-6) &&
+            (partialFinalMassDrift < 1.0e-6) &&
+            (deferredColumnEnergyDrift < 1.0e-9);
 
         const bool nearSolidusLimitPassed =
             sweepPassed &&
             stagnantMultiStepBounded &&
             newMeltingReplenishmentPassed &&
             convectiveReplenishmentPassed &&
+            deferredExtractionClosurePassed &&
             (maximumShawCompositionError < 1.0e-4) &&
             (maximumMassConservationDrift < 1.0e-6) &&
             (maximumFelsicConservationDrift < 1.0e-6);
@@ -2354,7 +2581,9 @@ bool verifyInteriorThermalEngineAndCrustGrowth93(const render::device::GraphicsD
             "[test-gpu] #95 review P2 near-solidus melt limit (6h): 1761.525K=%.4f(max=%.4f) | "
             "1761.52505K=%.4f(max=%.4f) | 1761.52525K[1x6h=%.4f 6x1h=%.4f 2x6h=%.4f max=%.4f] | "
             "1761.5255K=%.4f(max=%.4f) | 1761.55K=%.4f(max=%.1f) | 1762K=%.4f | 1770K=%.4f | "
-            "warmed=%.4f(max=%.4f) | rbUpwell=%.4f(T=%.4fK) | shawErr=%.2e massDrift=%.2e/%.2e\n",
+            "warmed=%.4f(max=%.4f) | rbIso=+%.6f(exp=+%.6f T=%.7fK) vs thermalCtrl=+%.6f(T=%.7fK) | "
+            "deferred[s1=+%.6f phi=%.3e -> s2=+%.6f phi=%.2e -> s3=+%.6f | partial=+%.6f->+%.6f | E=%.2e M=%.2e/%.2e] | "
+            "shawErr=%.2e massDrift=%.2e/%.2e\n",
             measuredExtractedMass[0], expectedStartMaxMeltMass[0],
             measuredExtractedMass[1], expectedStartMaxMeltMass[1],
             reviewerSingleSixHourMass, reviewerSplitSixHourMass, reviewerDoubleSixHourMass, reviewerStartMaxMelt,
@@ -2362,17 +2591,23 @@ bool verifyInteriorThermalEngineAndCrustGrowth93(const render::device::GraphicsD
             measuredExtractedMass[4], expectedStartMaxMeltMass[4],
             measuredExtractedMass[5], measuredExtractedMass[6],
             warmedExtractedMass, warmedExpectedMaxMelt,
-            upwellingExtractedMass, upwellingEndTemperatureKelvin,
+            immediateAddedMass, expectedReplenishedMeltMass, immediateEndTemperatureKelvin,
+            controlAddedMass, controlEndTemperatureKelvin,
+            stage1AddedMass, stage1ReplenishedFertileFraction,
+            deferredAddedMass, stage2ReplenishedFertileFraction, stage3AddedMass,
+            partialIntermediateAddedMass, partialFinalAddedMass,
+            deferredColumnEnergyDrift, stage3MassDrift, stage3FelsicDrift,
             maximumShawCompositionError, maximumMassConservationDrift, maximumFelsicConservationDrift
         );
         if (!nearSolidusLimitPassed) {
             std::fprintf(
                 stderr,
-                "[test-gpu] FAILED (#95 review P2 near-solidus melt limit: sweep=%s multi=%s warm=%s rb=%s shaw=%.2e drift=%.2e/%.2e)\n",
+                "[test-gpu] FAILED (#95 review P2 near-solidus melt limit: sweep=%s multi=%s warm=%s rbIso=%s deferred=%s shaw=%.2e drift=%.2e/%.2e)\n",
                 sweepPassed ? "PASS" : "FAIL",
                 stagnantMultiStepBounded ? "PASS" : "FAIL",
                 newMeltingReplenishmentPassed ? "PASS" : "FAIL",
                 convectiveReplenishmentPassed ? "PASS" : "FAIL",
+                deferredExtractionClosurePassed ? "PASS" : "FAIL",
                 maximumShawCompositionError,
                 maximumMassConservationDrift,
                 maximumFelsicConservationDrift

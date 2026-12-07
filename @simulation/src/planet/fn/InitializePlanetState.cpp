@@ -224,6 +224,8 @@ PlanetState initializePlanetState(
     state.chemicalCrustMassKilogramsPerSquareMeter.resize(totalCellCount, 0.0);
     state.mantleSourceMassDeltaKilogramsPerSquareMeter.resize(totalCellCount, 0.0);
     state.mantleFelsicMassDeltaKilogramsPerSquareMeter.resize(totalCellCount, 0.0);
+    state.upperMantleDepletedMeltMassKilogramsPerSquareMeter.resize(totalCellCount, -1.0);
+    state.upperMantleReplenishedFertileFraction.resize(totalCellCount, 0.0);
     state.crustFelsicFraction.resize(totalCellCount, 0.0);
     state.crustAgeSeconds.resize(totalCellCount, 0.0);
     state.lithosphereThicknessMeters.resize(totalCellCount, 0.0);

@@ -2,8 +2,9 @@
 
 namespace derivean::engine::gpu {
 
-// 64-byte (4 x float4) per-cell GPU storage for Slice 4.2b 2-layer Rayleigh-Benard mantle convection
-// and Slice 4.3 3-layer Crust / Lithosphere / Asthenosphere separation, conserved-mass differentiation, and isostasy (#95, #106).
+// 80-byte (5 x float4) per-cell GPU storage for Slice 4.2b 2-layer Rayleigh-Benard mantle convection
+// and Slice 4.3 3-layer Crust / Lithosphere / Asthenosphere separation, conserved-mass differentiation,
+// persistent upper-mantle melt depletion & fertile replenishment, and isostasy (#95, #106).
 struct GpuPlanetMantleLayerState {
     // float4 #0: 48-bit double-single deep lower-mantle delta T_l and Stokes lateral-inhibition field delta T_broad.
     float lowerMantleDeltaHigh = 0.0f;
@@ -29,8 +30,15 @@ struct GpuPlanetMantleLayerState {
     float mantleSourceMassDeltaKilogramsPerSquareMeter = 0.0f;
     float cumulativeDelaminatedRestiteMassKilogramsPerSquareMeter = 0.0f;
     float mantleFelsicMassDeltaKilogramsPerSquareMeter = 0.0f;
+
+    // float4 #4: Slice 4.3 48-bit double-single upper-mantle resident melt depletion [kg/m^2] and
+    // unextracted Rayleigh-Benard replenished fertile lower-mantle fraction [0..1] (#95).
+    float upperMantleDepletedMeltMassHigh = 0.0f;
+    float upperMantleDepletedMeltMassLow = 0.0f;
+    float upperMantleReplenishedFertileFractionHigh = 0.0f;
+    float upperMantleReplenishedFertileFractionLow = 0.0f;
 };
 
-static_assert(sizeof(GpuPlanetMantleLayerState) == 64U, "GpuPlanetMantleLayerState must be 4 x float4 (64 bytes)");
+static_assert(sizeof(GpuPlanetMantleLayerState) == 80U, "GpuPlanetMantleLayerState must be 5 x float4 (80 bytes)");
 
 } // namespace derivean::engine::gpu

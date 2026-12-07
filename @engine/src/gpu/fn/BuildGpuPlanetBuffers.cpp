@@ -226,15 +226,32 @@ std::vector<GpuPlanetMantleLayerState> buildGpuPlanetInitialMantleLayerStates(
         const float isostaticOffsetM = (cellIndex < planetState.isostaticElevationMeters.size())
             ? static_cast<float>(planetState.isostaticElevationMeters[cellIndex])
             : 0.0f;
-        const float crustMassKgPerM2 = (cellIndex < planetState.chemicalCrustMassKilogramsPerSquareMeter.size())
-            ? static_cast<float>(planetState.chemicalCrustMassKilogramsPerSquareMeter[cellIndex])
-            : (chemCrust * crustDensity);
+        const double crustMassDouble = (cellIndex < planetState.chemicalCrustMassKilogramsPerSquareMeter.size())
+            ? std::max(0.0, planetState.chemicalCrustMassKilogramsPerSquareMeter[cellIndex])
+            : std::max(0.0, static_cast<double>(chemCrust) * static_cast<double>(crustDensity));
+        const float crustMassKgPerM2 = static_cast<float>(crustMassDouble);
         const float mantleSourceMassDelta = (cellIndex < planetState.mantleSourceMassDeltaKilogramsPerSquareMeter.size())
             ? static_cast<float>(planetState.mantleSourceMassDeltaKilogramsPerSquareMeter[cellIndex])
             : 0.0f;
         const float mantleFelsicMassDelta = (cellIndex < planetState.mantleFelsicMassDeltaKilogramsPerSquareMeter.size())
             ? static_cast<float>(planetState.mantleFelsicMassDeltaKilogramsPerSquareMeter[cellIndex])
             : 0.0f;
+        const double depletedMeltMassDouble =
+            (cellIndex < planetState.upperMantleDepletedMeltMassKilogramsPerSquareMeter.size() &&
+             planetState.upperMantleDepletedMeltMassKilogramsPerSquareMeter[cellIndex] >= 0.0)
+                ? planetState.upperMantleDepletedMeltMassKilogramsPerSquareMeter[cellIndex]
+                : crustMassDouble;
+        const float upperMantleDepletedMeltMassHigh = static_cast<float>(depletedMeltMassDouble);
+        const float upperMantleDepletedMeltMassLow =
+            static_cast<float>(depletedMeltMassDouble - static_cast<double>(upperMantleDepletedMeltMassHigh));
+        const double replenishedFertileFractionDouble =
+            (cellIndex < planetState.upperMantleReplenishedFertileFraction.size())
+                ? std::clamp(planetState.upperMantleReplenishedFertileFraction[cellIndex], 0.0, 1.0)
+                : 0.0;
+        const float upperMantleReplenishedFertileFractionHigh = static_cast<float>(replenishedFertileFractionDouble);
+        const float upperMantleReplenishedFertileFractionLow = static_cast<float>(
+            replenishedFertileFractionDouble - static_cast<double>(upperMantleReplenishedFertileFractionHigh)
+        );
         layerStates[cellIndex] = GpuPlanetMantleLayerState{
             lowerDeltaHigh,
             lowerDeltaLow,
@@ -252,6 +269,10 @@ std::vector<GpuPlanetMantleLayerState> buildGpuPlanetInitialMantleLayerStates(
             mantleSourceMassDelta,
             0.0f,
             mantleFelsicMassDelta,
+            upperMantleDepletedMeltMassHigh,
+            upperMantleDepletedMeltMassLow,
+            upperMantleReplenishedFertileFractionHigh,
+            upperMantleReplenishedFertileFractionLow,
         };
     }
     return layerStates;

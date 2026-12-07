@@ -59,11 +59,15 @@ struct PlanetState {
     std::vector<double> cumulativeGeothermalDepthTemperature;
 
     // Slice 4.3 (#95): Explicit 3-layer separation (Chemical Crust / Mechanical Lithosphere / Asthenosphere)
-    // with exact conserved column silicate mass (M_crust + M_mantle_source == const) and felsic component mass.
+    // with exact conserved column silicate mass (M_crust + M_mantle_source == const), felsic component mass,
+    // and authoritative upper-mantle melt depletion + Rayleigh-Benard fertile replenishment state.
     std::vector<double> chemicalCrustThicknessMeters;
     std::vector<double> chemicalCrustMassKilogramsPerSquareMeter;
     std::vector<double> mantleSourceMassDeltaKilogramsPerSquareMeter;
     std::vector<double> mantleFelsicMassDeltaKilogramsPerSquareMeter;
+    // Negative sentinel (-1.0) on initialization means derive initial depletion from chemicalCrustMass on GPU upload.
+    std::vector<double> upperMantleDepletedMeltMassKilogramsPerSquareMeter;
+    std::vector<double> upperMantleReplenishedFertileFraction;
     std::vector<double> crustFelsicFraction;
     std::vector<double> crustAgeSeconds;
     std::vector<double> lithosphereThicknessMeters;
