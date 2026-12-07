@@ -29,6 +29,9 @@ struct PendingSurfaceReplayState {
     std::size_t departureLedgerShiftCount = 0U;
     std::array<SurfaceDomainLedgerEntry, engine::gpu::gpuSurfaceDomainCount> departureBoundaryLedger{};
     ReplaySubmissionRollbackSnapshot pendingSubmissionSnapshot{};
+    std::uint32_t lastDispatchedPhysicsEventCount = 0U;
+    std::uint64_t lastDispatchedSteadyClockNanoseconds = 0ULL;
+    bool lastReplaySubmissionWasAsynchronous = false;
 };
 
 // Authoritative persistence state for surface landing transitions: committed timeline, hot 4-slot
@@ -49,6 +52,7 @@ struct SurfaceRegionPersistenceState {
     PendingAsyncSurfaceCacheCapture pendingAsyncCacheCapture{};
     FrameSubmissionRollbackSnapshot pendingFrameSubmissionSnapshot{};
     std::uint32_t replayStepBudgetPerFrame = 5U;
+    double smoothedMillisecondsPerPhysicsEvent = 2.5;
     std::uint64_t cacheAccessSequenceCounter = 0ULL;
 };
 

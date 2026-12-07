@@ -625,7 +625,7 @@ void dispatchSurfacePhysicsSubsteps(
             };
             SDL_BindGPUComputeStorageBuffers(stepPass, 0U, readOnlyBuffers, 2U);
             SDL_PushGPUComputeUniformData(commandBuffer, 0U, &stepUniforms, sizeof(stepUniforms));
-            SDL_DispatchGPUCompute(stepPass, 64U, 64U, dispatchDomainCount);
+            SDL_DispatchGPUCompute(stepPass, 32U, 32U, dispatchDomainCount);
             SDL_EndGPUComputePass(stepPass);
             resources.activeSurfaceBufferIndex = nextSurfaceIndex;
         }
@@ -1136,7 +1136,7 @@ void dispatchSurfaceRadiativeCoolingPass(
         };
         SDL_BindGPUComputeStorageBuffers(jumpPass, 0U, readOnlyBuffers, 2U);
         SDL_PushGPUComputeUniformData(commandBuffer, 0U, &jumpUniforms, sizeof(jumpUniforms));
-        SDL_DispatchGPUCompute(jumpPass, 64U, 64U, engine::gpu::gpuSurfaceDomainCount);
+        SDL_DispatchGPUCompute(jumpPass, 32U, 32U, engine::gpu::gpuSurfaceDomainCount);
         SDL_EndGPUComputePass(jumpPass);
     }
 

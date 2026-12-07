@@ -17,6 +17,7 @@
 #include "simulation/fn/SurfaceRegionReplay.hpp"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -24,6 +25,24 @@
 namespace derivean::render::simulation {
 
 namespace {
+
+void recordPendingReplayTimingNow(SurfaceRegionPersistenceState& persistence) noexcept {
+    if (persistence.replayState.lastDispatchedPhysicsEventCount == 0U ||
+        persistence.replayState.lastDispatchedSteadyClockNanoseconds == 0ULL) {
+        return;
+    }
+    const std::uint64_t completionNanoseconds = static_cast<std::uint64_t>(
+        std::chrono::duration_cast<std::chrono::nanoseconds>(
+            std::chrono::steady_clock::now().time_since_epoch()
+        ).count()
+    );
+    if (completionNanoseconds > persistence.replayState.lastDispatchedSteadyClockNanoseconds) {
+        const double elapsedMilliseconds =
+            static_cast<double>(completionNanoseconds - persistence.replayState.lastDispatchedSteadyClockNanoseconds) *
+            1.0e-6;
+        recordCompletedReplayFrameDuration(persistence, elapsedMilliseconds);
+    }
+}
 
 void retireCompletedSubmissionFences(
     GpuSimulationResources& resources,
@@ -899,8 +918,14 @@ void dispatchFrameSimulation(
     }
 
     if (persistence.replayState.isActive) {
+        const bool isPausedReplayFrame = worldState.isSimulationPaused && (stepDeltaSeconds <= 0.0);
         advanceReplayBudgetOnCommandBuffer(
-            commandBuffer, resources, persistence, worldState, persistence.replayStepBudgetPerFrame
+            commandBuffer,
+            resources,
+            persistence,
+            worldState,
+            persistence.replayStepBudgetPerFrame,
+            isPausedReplayFrame
         );
     }
 
@@ -1010,6 +1035,13 @@ void GpuSimulationEngine::trackSubmittedFence(
     }
     commitPendingReplaySubmission(persistence_);
     commitPendingFrameSubmission(persistence_);
+    if (resources_.gpuDevice != nullptr && persistence_.replayState.lastDispatchedPhysicsEventCount > 0U) {
+        if (SDL_QueryGPUFence(resources_.gpuDevice, submittedFence)) {
+            recordPendingReplayTimingNow(persistence_);
+        } else {
+            persistence_.replayState.lastReplaySubmissionWasAsynchronous = true;
+        }
+    }
     bool fenceOwned = false;
     if (resources_.lastDispatchedIncludedProbe) {
         const std::uint32_t slot = resources_.lastDispatchedProbeSlot;
@@ -1048,7 +1080,28 @@ void GpuSimulationEngine::pollCompletedReadbacks(engine::world::SimulationWorldS
         return;
     }
 
+    bool hadUnsignaledReplayFenceAtPollStart = false;
+    if (persistence_.replayState.lastDispatchedPhysicsEventCount > 0U &&
+        persistence_.replayState.lastReplaySubmissionWasAsynchronous) {
+        for (SDL_GPUFence* pendingFence : resources_.pendingRetiredSubmissionFences) {
+            if (pendingFence != nullptr && !SDL_QueryGPUFence(resources_.gpuDevice, pendingFence)) {
+                hadUnsignaledReplayFenceAtPollStart = true;
+                break;
+            }
+        }
+    }
     retireCompletedSubmissionFences(resources_, waitForCompletion);
+    if (resources_.pendingRetiredSubmissionFences.empty() &&
+        persistence_.replayState.lastDispatchedPhysicsEventCount > 0U) {
+        if (!persistence_.replayState.lastReplaySubmissionWasAsynchronous || hadUnsignaledReplayFenceAtPollStart) {
+            recordPendingReplayTimingNow(persistence_);
+        } else {
+            // Fence already completed before the next frame's VSync poll; discard VSync wall-clock idle time (#130).
+            persistence_.replayState.lastDispatchedPhysicsEventCount = 0U;
+            persistence_.replayState.lastDispatchedSteadyClockNanoseconds = 0ULL;
+            persistence_.replayState.lastReplaySubmissionWasAsynchronous = false;
+        }
+    }
     advancePendingAsyncSurfaceCacheCapture(resources_, persistence_, waitForCompletion);
 
     // Harvest every completed slot in the 4-slot probe ring via the shared generation-checked helper (#110 P1).

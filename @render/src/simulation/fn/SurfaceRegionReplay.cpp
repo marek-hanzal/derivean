@@ -1,4 +1,4 @@
-// Cohesive frame-budgeted surface replay, submission-committed departure boundary ledger restoration, and arrival probe finalization (412 lines).
+// Cohesive frame-budgeted surface replay, adaptive paused physics time-budgeting (#130), submission-committed departure boundary ledger restoration, and arrival probe finalization (476 lines).
 #include "simulation/fn/SurfaceRegionReplay.hpp"
 
 #include "gpu/fn/BuildGpuInitialBuffers.hpp"
@@ -7,6 +7,8 @@
 #include "simulation/fn/SurfaceComputeDispatch.hpp"
 
 #include <algorithm>
+#include <chrono>
+#include <cmath>
 
 namespace derivean::render::simulation {
 
@@ -35,7 +37,34 @@ double computeReplayProgressFraction(const SurfaceRegionPersistenceState& persis
     return std::clamp(static_cast<double>(completedWork) / static_cast<double>(totalWork), 0.0, 0.99);
 }
 
+std::uint64_t currentSteadyClockNanoseconds() noexcept {
+    return static_cast<std::uint64_t>(
+        std::chrono::duration_cast<std::chrono::nanoseconds>(
+            std::chrono::steady_clock::now().time_since_epoch()
+        ).count()
+    );
+}
+
 } // namespace
+
+void recordCompletedReplayFrameDuration(
+    SurfaceRegionPersistenceState& persistence,
+    double elapsedMilliseconds
+) noexcept {
+    auto& replay = persistence.replayState;
+    if (replay.lastDispatchedPhysicsEventCount > 0U && elapsedMilliseconds > 0.05) {
+        const double measuredMillisecondsPerEvent = std::clamp(
+            elapsedMilliseconds / static_cast<double>(replay.lastDispatchedPhysicsEventCount),
+            0.25,
+            25.0
+        );
+        persistence.smoothedMillisecondsPerPhysicsEvent =
+            0.65 * persistence.smoothedMillisecondsPerPhysicsEvent + 0.35 * measuredMillisecondsPerEvent;
+    }
+    replay.lastDispatchedPhysicsEventCount = 0U;
+    replay.lastDispatchedSteadyClockNanoseconds = 0ULL;
+    replay.lastReplaySubmissionWasAsynchronous = false;
+}
 
 void commitPendingReplaySubmission(SurfaceRegionPersistenceState& persistence) noexcept {
     persistence.replayState.pendingSubmissionSnapshot = ReplaySubmissionRollbackSnapshot{};
@@ -47,6 +76,9 @@ void rollbackPendingReplaySubmission(
     engine::world::SimulationWorldState* worldState
 ) noexcept {
     auto& replay = persistence.replayState;
+    replay.lastDispatchedPhysicsEventCount = 0U;
+    replay.lastDispatchedSteadyClockNanoseconds = 0ULL;
+    replay.lastReplaySubmissionWasAsynchronous = false;
     const ReplaySubmissionRollbackSnapshot& snapshot = replay.pendingSubmissionSnapshot;
     if (!snapshot.isValid) {
         return;
@@ -121,7 +153,8 @@ void advanceReplayBudgetOnCommandBuffer(
     GpuSimulationResources& resources,
     SurfaceRegionPersistenceState& persistence,
     engine::world::SimulationWorldState& worldState,
-    std::uint32_t maxReplayEvents
+    std::uint32_t maximumReplayEvents,
+    bool isPausedReplayFrame
 ) {
     auto& replay = persistence.replayState;
     if (!replay.isActive || commandBuffer == nullptr) {
@@ -162,8 +195,27 @@ void advanceReplayBudgetOnCommandBuffer(
     }
 
     const std::uint64_t totalEvents = static_cast<std::uint64_t>(persistence.committedSimulationEvents.size());
+    // Adaptive paused physics budget (#130): heavy surface physics steps (~2.2-2.5 ms each on D3D12)
+    // are budgeted against a tight GPU time target (leaving > 25 ms headroom below 30 ms for Windows
+    // WDDM preemption quanta and desktop UI), while lightweight shifts (~0.55 ms) retain full
+    // maximumReplayEvents and live unpaused replay (stepDeltaSeconds > 0) retains full maximumReplayEvents
+    // so catch-up strictly outpaces incoming steps.
+    std::uint32_t maximumPhysicsEventsThisCall = maximumReplayEvents;
+    if (isPausedReplayFrame && maximumReplayEvents > 1U) {
+        const double targetPausedGpuMilliseconds =
+            persistence.pendingAsyncCacheCapture.isActive ? 3.2 : 4.2;
+        const double estimatedMillisecondsPerEvent =
+            std::max(persistence.smoothedMillisecondsPerPhysicsEvent, 0.25);
+        const std::uint32_t adaptiveBudget = static_cast<std::uint32_t>(
+            std::floor(targetPausedGpuMilliseconds / estimatedMillisecondsPerEvent)
+        );
+        maximumPhysicsEventsThisCall = std::clamp(adaptiveBudget, 1U, maximumReplayEvents);
+    }
+
     std::uint32_t executedThisCall = 0U;
+    std::uint32_t executedPhysicsEventsThisCall = 0U;
     bool recordedReplayGpuWork = false;
+    const std::uint64_t dispatchStartNanoseconds = currentSteadyClockNanoseconds();
 
     auto restoreDepartureLedgerIfReached = [&]() noexcept -> bool {
         if (!replay.hasDepartureBoundaryLedger ||
@@ -193,7 +245,7 @@ void advanceReplayBudgetOnCommandBuffer(
         // Budget recorded surface shifts alongside simulation events (#74) so arbitrarily long same-epoch
         // shift histories (evicted sites or queued redirects) never drain unboundedly inside one frame.
         // Every replayed event uses replay.replayAnchor rather than worldState.surfaceAnchor (#81).
-        while (executedThisCall < maxReplayEvents) {
+        while (executedThisCall < maximumReplayEvents) {
             if (replay.shiftHistoryCursor < replay.replayShifts.size() &&
                 replay.replayShifts[replay.shiftHistoryCursor].eventIndex <= replay.replayEventCursor) {
                 const RecordedSurfaceShift& recordedShift = replay.replayShifts[replay.shiftHistoryCursor];
@@ -243,6 +295,9 @@ void advanceReplayBudgetOnCommandBuffer(
             if (replay.replayEventCursor < totalEvents) {
                 const CommittedSimulationEvent& event =
                     persistence.committedSimulationEvents[static_cast<std::size_t>(replay.replayEventCursor)];
+                if (!event.isRadiativeCoolingEvent && executedPhysicsEventsThisCall >= maximumPhysicsEventsThisCall) {
+                    break;
+                }
                 if (event.isRadiativeCoolingEvent) {
                     dispatchSurfaceRadiativeCoolingPass(
                         commandBuffer,
@@ -272,6 +327,7 @@ void advanceReplayBudgetOnCommandBuffer(
                             event.deltaSeconds
                         );
                     }
+                    ++executedPhysicsEventsThisCall;
                 }
                 ++replay.replayEventCursor;
                 ++executedThisCall;
@@ -284,6 +340,16 @@ void advanceReplayBudgetOnCommandBuffer(
 
             break;
         }
+    }
+
+    if (executedPhysicsEventsThisCall > 0U) {
+        replay.lastDispatchedPhysicsEventCount = executedPhysicsEventsThisCall;
+        replay.lastDispatchedSteadyClockNanoseconds = dispatchStartNanoseconds;
+        replay.lastReplaySubmissionWasAsynchronous = false;
+    } else {
+        replay.lastDispatchedPhysicsEventCount = 0U;
+        replay.lastDispatchedSteadyClockNanoseconds = 0ULL;
+        replay.lastReplaySubmissionWasAsynchronous = false;
     }
 
     if (recordedReplayGpuWork && !replay.pendingSubmissionSnapshot.isValid) {
@@ -392,7 +458,8 @@ void queueOrCompleteSurfaceReplay(
             resources,
             persistence,
             worldState,
-            persistence.replayStepBudgetPerFrame
+            persistence.replayStepBudgetPerFrame,
+            false
         );
         SDL_GPUFence* submissionFence = SDL_SubmitGPUCommandBufferAndAcquireFence(replayCommandBuffer);
         if (submissionFence != nullptr) {

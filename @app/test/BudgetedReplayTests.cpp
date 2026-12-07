@@ -395,7 +395,7 @@ bool verifyBudgetedReplayFrameTime74(const render::device::GraphicsDevice& graph
         redirectEngine.preparePendingSurfaceTransition(redirectWorld);
 
         int queuedRedirects = 0;
-        while (redirectEngine.isSurfaceTransitionInProgress() && redirect120TotalFrames < 320) {
+        while (redirectEngine.isSurfaceTransitionInProgress() && redirect120TotalFrames < 1600) {
             if (queuedRedirects < 120) {
                 const auto nextRedirectAnchor = engine::voxel::advanceSurfaceAnchorByLocalMeters(
                     redirectWorld.planetGrid, redirectWorld.surfaceAnchor, 8.0, 0.0

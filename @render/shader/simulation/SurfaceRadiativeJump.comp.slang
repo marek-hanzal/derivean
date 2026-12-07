@@ -1,4 +1,4 @@
-// Cohesive 4-domain GPU surface radiative cooling, group-shared anchor solar insolation, and basal geothermal exchange shader (272 lines).
+// Cohesive 4-domain GPU surface radiative cooling, group-shared anchor solar insolation, and basal geothermal exchange shader (278 lines).
 #include "simulation/InteriorThermalCommon.slang"
 #include "simulation/SolarInsolationCommon.slang"
 
@@ -53,12 +53,12 @@ RWStructuredBuffer<SurfaceCellState> surfaceCellStates;
 static const uint kDomainDimension = 512u;
 static const uint kCellsPerDomain = 512u * 512u;
 
-// Anchor incident solar flux is identical for all 64 threads in a threadgroup; computing it once per group
-// removes 63x redundant GPU quadrature evaluations across the 1,048,576-cell 4-domain surface grid (#79 Pass 2).
+// Anchor incident solar flux is identical for all 256 threads in a threadgroup; computing it once per group
+// removes 255x redundant GPU quadrature evaluations across the 1,048,576-cell 4-domain surface grid (#79, #130).
 groupshared float sharedAnchorIncidentSolarFlux;
 
 [shader("compute")]
-[numthreads(8, 8, 1)]
+[numthreads(16, 16, 1)]
 void csMain(
     uint3 dispatchThreadIdentifier : SV_DispatchThreadID,
     uint groupThreadIndex : SV_GroupIndex

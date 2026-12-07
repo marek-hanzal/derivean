@@ -1,4 +1,4 @@
-// Cohesive Audusse (2004) well-balanced surface shallow-water + Coriolis + 48-bit enthalpy continuum shader (254 lines).
+// Cohesive Audusse (2004) well-balanced surface shallow-water + Coriolis + 48-bit enthalpy continuum shader with 16x16 cooperative shared-memory stencil tiling (358 lines).
 #include "simulation/PhaseEquilibriumCommon.slang"
 
 struct SurfaceCellState {
@@ -29,59 +29,96 @@ RWStructuredBuffer<SurfaceCellState> surfaceStatesOutput;
 
 static const uint kDomainDimension = 512u;
 static const uint kCellsPerDomain = 512u * 512u;
+static const uint kTileInteriorDimension = 16u;
+static const uint kTilePaddedDimension = 18u;
+static const uint kTilePaddedCellCount = kTilePaddedDimension * kTilePaddedDimension;
+
+// Compact neighbor stencil state shared across the 16x16 workgroup (32 B/cell -> 10,368 B total),
+// cutting global VRAM reads per workgroup from 1,280 x 64 B down to 324 cells (~3.95x less read traffic, #130).
+groupshared float4 sharedStencilKinematicsAndEnthalpy[kTilePaddedCellCount];      // x=depth, y=momentumEast, z=momentumNorth, w=enthalpyHigh
+groupshared float4 sharedStencilThermodynamicsAndBedrock[kTilePaddedCellCount];   // x=solidFraction, y=bedrock, z=enthalpyLow, w=0
+
+struct CompactStencilCell {
+    float4 kinematicsAndEnthalpy;
+    float4 thermodynamicsAndBedrock;
+};
 
 uint computeCellFlatIndex(uint domainIndex, uint eastIndex, uint northIndex) {
     return domainIndex * kCellsPerDomain + northIndex * kDomainDimension + eastIndex;
 }
 
+CompactStencilCell packStencilCell(SurfaceCellState cellState) {
+    CompactStencilCell packedCell;
+    packedCell.kinematicsAndEnthalpy = float4(
+        cellState.depthMomentumTemperature.x,
+        cellState.depthMomentumTemperature.y,
+        cellState.depthMomentumTemperature.z,
+        cellState.enthalpyAndRates.x
+    );
+    packedCell.thermodynamicsAndBedrock = float4(
+        cellState.enthalpyAndRates.w,
+        cellState.substrateAndMaterial.x,
+        cellState.precisionAndThermodynamics.x,
+        0.0
+    );
+    return packedCell;
+}
+
+CompactStencilCell loadSharedStencilCell(uint tileIndex) {
+    CompactStencilCell cell;
+    cell.kinematicsAndEnthalpy = sharedStencilKinematicsAndEnthalpy[tileIndex];
+    cell.thermodynamicsAndBedrock = sharedStencilThermodynamicsAndBedrock[tileIndex];
+    return cell;
+}
+
 // Well-balanced reflective outer boundary ghost (LeVeque 2002, §7.3.3): zero normal mass/enthalpy flux,
 // exact lake-at-rest pressure balance, and zero non-physical wraparound across opposite 32 km domain edges (#90).
-SurfaceCellState makeReflectiveBoundaryGhost(SurfaceCellState interiorState, bool interfaceAlongEast) {
-    SurfaceCellState ghost = interiorState;
+CompactStencilCell makeReflectiveBoundaryGhost(CompactStencilCell interiorCell, bool interfaceAlongEast) {
+    CompactStencilCell ghostCell = interiorCell;
     if (interfaceAlongEast) {
-        ghost.depthMomentumTemperature.y = -interiorState.depthMomentumTemperature.y;
+        ghostCell.kinematicsAndEnthalpy.y = -interiorCell.kinematicsAndEnthalpy.y;
     } else {
-        ghost.depthMomentumTemperature.z = -interiorState.depthMomentumTemperature.z;
+        ghostCell.kinematicsAndEnthalpy.z = -interiorCell.kinematicsAndEnthalpy.z;
     }
-    return ghost;
+    return ghostCell;
 }
 
 // Well-balanced Audusse et al. (2004) hydrostatic reconstruction + LeVeque (2002) Rusanov flux.
 // Calling this identically from both sides guarantees bit-exact antisymmetric mass and enthalpy exchange.
 float4 computeInterfaceFlux(
-    SurfaceCellState leftState,
-    SurfaceCellState rightState,
+    CompactStencilCell leftCell,
+    CompactStencilCell rightCell,
     bool interfaceAlongEast,
     float gravity,
     out float leftPressureOut,
     out float rightPressureOut
 ) {
     const float halfGravity = 0.5 * gravity;
-    const float leftDepth = max(leftState.depthMomentumTemperature.x, 1.0e-3);
-    const float rightDepth = max(rightState.depthMomentumTemperature.x, 1.0e-3);
-    const float leftMobileDepth = leftDepth * computeMobileLiquidFraction(leftState.enthalpyAndRates.w);
-    const float rightMobileDepth = rightDepth * computeMobileLiquidFraction(rightState.enthalpyAndRates.w);
+    const float leftDepth = max(leftCell.kinematicsAndEnthalpy.x, 1.0e-3);
+    const float rightDepth = max(rightCell.kinematicsAndEnthalpy.x, 1.0e-3);
+    const float leftMobileDepth = leftDepth * computeMobileLiquidFraction(leftCell.thermodynamicsAndBedrock.x);
+    const float rightMobileDepth = rightDepth * computeMobileLiquidFraction(rightCell.thermodynamicsAndBedrock.x);
     if (leftMobileDepth <= 0.0 && rightMobileDepth <= 0.0) {
         leftPressureOut = 0.0;
         rightPressureOut = 0.0;
         return float4(0.0, 0.0, 0.0, 0.0);
     }
 
-    const float leftEffectiveBedrock = leftState.substrateAndMaterial.x + (leftDepth - leftMobileDepth);
-    const float rightEffectiveBedrock = rightState.substrateAndMaterial.x + (rightDepth - rightMobileDepth);
+    const float leftEffectiveBedrock = leftCell.thermodynamicsAndBedrock.y + (leftDepth - leftMobileDepth);
+    const float rightEffectiveBedrock = rightCell.thermodynamicsAndBedrock.y + (rightDepth - rightMobileDepth);
 
     const float interfaceBedrock = max(leftEffectiveBedrock, rightEffectiveBedrock);
     const float leftReconstructedDepth = max(0.0, leftMobileDepth + leftEffectiveBedrock - interfaceBedrock);
     const float rightReconstructedDepth = max(0.0, rightMobileDepth + rightEffectiveBedrock - interfaceBedrock);
 
     const float leftVelocityNormal =
-        (interfaceAlongEast ? leftState.depthMomentumTemperature.y : leftState.depthMomentumTemperature.z) / leftDepth;
+        (interfaceAlongEast ? leftCell.kinematicsAndEnthalpy.y : leftCell.kinematicsAndEnthalpy.z) / leftDepth;
     const float rightVelocityNormal =
-        (interfaceAlongEast ? rightState.depthMomentumTemperature.y : rightState.depthMomentumTemperature.z) / rightDepth;
+        (interfaceAlongEast ? rightCell.kinematicsAndEnthalpy.y : rightCell.kinematicsAndEnthalpy.z) / rightDepth;
     const float leftVelocityTangent =
-        (interfaceAlongEast ? leftState.depthMomentumTemperature.z : leftState.depthMomentumTemperature.y) / leftDepth;
+        (interfaceAlongEast ? leftCell.kinematicsAndEnthalpy.z : leftCell.kinematicsAndEnthalpy.y) / leftDepth;
     const float rightVelocityTangent =
-        (interfaceAlongEast ? rightState.depthMomentumTemperature.z : rightState.depthMomentumTemperature.y) / rightDepth;
+        (interfaceAlongEast ? rightCell.kinematicsAndEnthalpy.z : rightCell.kinematicsAndEnthalpy.y) / rightDepth;
 
     const float waveSpeed = max(
         abs(leftVelocityNormal) + sqrt(gravity * leftReconstructedDepth),
@@ -94,8 +131,8 @@ float4 computeInterfaceFlux(
 
     const bool flowPositive = (depthFlux >= 0.0);
     const float upwindSpecificEnthalpy = flowPositive
-        ? ((leftState.enthalpyAndRates.x + leftState.precisionAndThermodynamics.x) / leftDepth)
-        : ((rightState.enthalpyAndRates.x + rightState.precisionAndThermodynamics.x) / rightDepth);
+        ? ((leftCell.kinematicsAndEnthalpy.w + leftCell.thermodynamicsAndBedrock.z) / leftDepth)
+        : ((rightCell.kinematicsAndEnthalpy.w + rightCell.thermodynamicsAndBedrock.z) / rightDepth);
     const float enthalpyFlux = depthFlux * upwindSpecificEnthalpy;
 
     leftPressureOut = halfGravity * leftReconstructedDepth * leftReconstructedDepth;
@@ -109,12 +146,71 @@ float4 computeInterfaceFlux(
 }
 
 [shader("compute")]
-[numthreads(8, 8, 1)]
-void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
+[numthreads(16, 16, 1)]
+void csMain(
+    uint3 dispatchThreadIdentifier : SV_DispatchThreadID,
+    uint3 groupIdentifier : SV_GroupID,
+    uint3 groupThreadIdentifier : SV_GroupThreadID,
+    uint groupThreadIndex : SV_GroupIndex
+) {
     const uint eastIndex = dispatchThreadIdentifier.x;
     const uint northIndex = dispatchThreadIdentifier.y;
     const uint domainIndex = dispatchThreadIdentifier.z;
-    if (eastIndex >= kDomainDimension || northIndex >= kDomainDimension || domainIndex >= 4u) {
+    if (domainIndex >= 4u) {
+        return;
+    }
+
+    // Cooperative zero-duplicate-read 18x18 tile load: each thread loads its own interior cell once into
+    // registers (kept for outputState) and writes the 7 stencil floats to shared memory; only threads 0..67
+    // load the 68 perimeter halo cells (324 total global loads vs 1,280 untiled = 3.95x less read traffic, #130).
+    const uint clampedEastIndex = min(eastIndex, kDomainDimension - 1u);
+    const uint clampedNorthIndex = min(northIndex, kDomainDimension - 1u);
+    const uint centerIndex = computeCellFlatIndex(domainIndex, clampedEastIndex, clampedNorthIndex);
+    const SurfaceCellState centerState = surfaceStatesInput[centerIndex];
+    const CompactStencilCell centerStencil = packStencilCell(centerState);
+
+    const uint localCenterEast = groupThreadIdentifier.x + 1u;
+    const uint localCenterNorth = groupThreadIdentifier.y + 1u;
+    const uint tileCenterIndex = localCenterNorth * kTilePaddedDimension + localCenterEast;
+    sharedStencilKinematicsAndEnthalpy[tileCenterIndex] = centerStencil.kinematicsAndEnthalpy;
+    sharedStencilThermodynamicsAndBedrock[tileCenterIndex] = centerStencil.thermodynamicsAndBedrock;
+
+    if (groupThreadIndex < 68u) {
+        uint haloTileEast = 0u;
+        uint haloTileNorth = 0u;
+        if (groupThreadIndex < 18u) {
+            haloTileEast = groupThreadIndex;
+            haloTileNorth = 0u;
+        } else if (groupThreadIndex < 36u) {
+            haloTileEast = groupThreadIndex - 18u;
+            haloTileNorth = 17u;
+        } else if (groupThreadIndex < 52u) {
+            haloTileEast = 0u;
+            haloTileNorth = (groupThreadIndex - 36u) + 1u;
+        } else {
+            haloTileEast = 17u;
+            haloTileNorth = (groupThreadIndex - 52u) + 1u;
+        }
+        const int globalHaloEast = clamp(
+            int(groupIdentifier.x * kTileInteriorDimension) - 1 + int(haloTileEast),
+            0,
+            int(kDomainDimension - 1u)
+        );
+        const int globalHaloNorth = clamp(
+            int(groupIdentifier.y * kTileInteriorDimension) - 1 + int(haloTileNorth),
+            0,
+            int(kDomainDimension - 1u)
+        );
+        const SurfaceCellState haloLoadedState =
+            surfaceStatesInput[computeCellFlatIndex(domainIndex, uint(globalHaloEast), uint(globalHaloNorth))];
+        const CompactStencilCell haloPackedCell = packStencilCell(haloLoadedState);
+        const uint haloTileIndex = haloTileNorth * kTilePaddedDimension + haloTileEast;
+        sharedStencilKinematicsAndEnthalpy[haloTileIndex] = haloPackedCell.kinematicsAndEnthalpy;
+        sharedStencilThermodynamicsAndBedrock[haloTileIndex] = haloPackedCell.thermodynamicsAndBedrock;
+    }
+    GroupMemoryBarrierWithGroupSync();
+
+    if (eastIndex >= kDomainDimension || northIndex >= kDomainDimension) {
         return;
     }
 
@@ -124,20 +220,22 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
     const float gravity = uniforms.physicsParameters.x;
     const float inverseSpacing = 1.0 / spacingMeters;
 
-    const uint centerIndex = computeCellFlatIndex(domainIndex, eastIndex, northIndex);
-    const SurfaceCellState centerState = surfaceStatesInput[centerIndex];
-    const SurfaceCellState eastNeighbor = (eastIndex + 1u < kDomainDimension)
-        ? surfaceStatesInput[computeCellFlatIndex(domainIndex, eastIndex + 1u, northIndex)]
-        : makeReflectiveBoundaryGhost(centerState, true);
-    const SurfaceCellState westNeighbor = (eastIndex > 0u)
-        ? surfaceStatesInput[computeCellFlatIndex(domainIndex, eastIndex - 1u, northIndex)]
-        : makeReflectiveBoundaryGhost(centerState, true);
-    const SurfaceCellState northNeighbor = (northIndex + 1u < kDomainDimension)
-        ? surfaceStatesInput[computeCellFlatIndex(domainIndex, eastIndex, northIndex + 1u)]
-        : makeReflectiveBoundaryGhost(centerState, false);
-    const SurfaceCellState southNeighbor = (northIndex > 0u)
-        ? surfaceStatesInput[computeCellFlatIndex(domainIndex, eastIndex, northIndex - 1u)]
-        : makeReflectiveBoundaryGhost(centerState, false);
+    const uint tileEastIndex = tileCenterIndex + 1u;
+    const CompactStencilCell eastNeighbor = (eastIndex + 1u < kDomainDimension)
+        ? loadSharedStencilCell(tileEastIndex)
+        : makeReflectiveBoundaryGhost(centerStencil, true);
+    const uint tileWestIndex = tileCenterIndex - 1u;
+    const CompactStencilCell westNeighbor = (eastIndex > 0u)
+        ? loadSharedStencilCell(tileWestIndex)
+        : makeReflectiveBoundaryGhost(centerStencil, true);
+    const uint tileNorthIndex = tileCenterIndex + kTilePaddedDimension;
+    const CompactStencilCell northNeighbor = (northIndex + 1u < kDomainDimension)
+        ? loadSharedStencilCell(tileNorthIndex)
+        : makeReflectiveBoundaryGhost(centerStencil, false);
+    const uint tileSouthIndex = tileCenterIndex - kTilePaddedDimension;
+    const CompactStencilCell southNeighbor = (northIndex > 0u)
+        ? loadSharedStencilCell(tileSouthIndex)
+        : makeReflectiveBoundaryGhost(centerStencil, false);
 
     const uint currentMaterialIndex = min(uint(centerState.substrateAndMaterial.y + 0.5), 127u);
     const uint thermoMaterialIndex =
@@ -148,10 +246,10 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
     float westLeftPressure, westRightPressure;
     float northLeftPressure, northRightPressure;
     float southLeftPressure, southRightPressure;
-    const float4 fluxEast = computeInterfaceFlux(centerState, eastNeighbor, true, gravity, eastLeftPressure, eastRightPressure);
-    const float4 fluxWest = computeInterfaceFlux(westNeighbor, centerState, true, gravity, westLeftPressure, westRightPressure);
-    const float4 fluxNorth = computeInterfaceFlux(centerState, northNeighbor, false, gravity, northLeftPressure, northRightPressure);
-    const float4 fluxSouth = computeInterfaceFlux(southNeighbor, centerState, false, gravity, southLeftPressure, southRightPressure);
+    const float4 fluxEast = computeInterfaceFlux(centerStencil, eastNeighbor, true, gravity, eastLeftPressure, eastRightPressure);
+    const float4 fluxWest = computeInterfaceFlux(westNeighbor, centerStencil, true, gravity, westLeftPressure, westRightPressure);
+    const float4 fluxNorth = computeInterfaceFlux(centerStencil, northNeighbor, false, gravity, northLeftPressure, northRightPressure);
+    const float4 fluxSouth = computeInterfaceFlux(southNeighbor, centerStencil, false, gravity, southLeftPressure, southRightPressure);
 
     const float depthRate = ((fluxWest.x - fluxEast.x) + (fluxSouth.x - fluxNorth.x)) * inverseSpacing;
     const float momentumEastRate =

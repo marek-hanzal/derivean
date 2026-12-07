@@ -49,12 +49,12 @@ bool createSimulationPipelines(
     resources.surfaceFluidStepPipeline = graphicsDevice.acquireCachedComputePipeline({
         .resourcePath = "shader/simulation/SurfaceContinuumStep.comp",
         .readOnlyStorageBufferCount = 2U, .readWriteStorageBufferCount = 1U, .uniformBufferCount = 1U,
-        .threadCountX = 8U, .threadCountY = 8U, .threadCountZ = 1U,
+        .threadCountX = 16U, .threadCountY = 16U, .threadCountZ = 1U,
     });
     resources.surfaceRadiativeJumpPipeline = graphicsDevice.acquireCachedComputePipeline({
         .resourcePath = "shader/simulation/SurfaceRadiativeJump.comp",
         .readOnlyStorageBufferCount = 2U, .readWriteStorageBufferCount = 1U, .uniformBufferCount = 1U,
-        .threadCountX = 8U, .threadCountY = 8U, .threadCountZ = 1U,
+        .threadCountX = 16U, .threadCountY = 16U, .threadCountZ = 1U,
     });
     resources.surfaceAnchorInteriorStepPipeline = graphicsDevice.acquireCachedComputePipeline({
         .resourcePath = "shader/simulation/SurfaceAnchorInteriorStep.comp",
