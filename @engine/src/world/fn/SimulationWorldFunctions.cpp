@@ -1,4 +1,4 @@
-// Cohesive world lifecycle, landing transitions, split simulation clock operations, deterministic 1/60 s micro-step accumulator, orbital time-warp queue, relief envelope, and derived horizon crosshair fallback (871 lines).
+// Cohesive world lifecycle, landing transitions, live surface clock inputs, split simulation clock operations, deterministic 1/60 s micro-step accumulator, orbital time-warp queue, relief envelope, and derived horizon crosshair fallback (883 lines).
 #include "world/fn/SimulationWorldFunctions.hpp"
 
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
@@ -549,7 +549,19 @@ FrameDiagnosticReport buildFrameDiagnosticReport(
     report.landedAnchor = worldState.surfaceAnchor;
 
     if (worldState.activeViewMode == camera::ViewMode::SurfaceVoxels) {
-        const double cameraHeightMeters = static_cast<double>(worldState.cameraState.surfacePositionMeters.y);
+        const auto& playerPositionMeters = worldState.cameraState.surfacePositionMeters;
+        if (!report.isLandingTransitionInProgress) {
+            const auto playerDirection = voxel::convertLocalOffsetToPlanetDirection(
+                worldState.surfaceAnchor, playerPositionMeters.x, -playerPositionMeters.z
+            );
+            report.playerLongitudeDegrees =
+                simulation::sphere::computeGeographicCoordinatesDegrees(playerDirection).longitudeDegrees;
+            report.worldSolarDaySeconds = simulation::astronomy::evaluatePlanetaryAstronomy(
+                worldState.planetConfiguration.astronomyConfiguration, report.worldElapsedSimulationClock
+            ).solarDaySeconds;
+        }
+
+        const double cameraHeightMeters = static_cast<double>(playerPositionMeters.y);
         const bool localDomainsVisible = gpu::isLocalSurfaceDomainsVisibleAtCameraHeight(cameraHeightMeters);
         const bool hasValidCurrentGenerationCrosshairSample =
             probeResult.hasCrosshairRaySample &&

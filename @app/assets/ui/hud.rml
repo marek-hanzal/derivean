@@ -32,6 +32,8 @@
         </div>
     </div>
 
+    <div id="local-game-clock" class="badge"></div>
+
     <div id="orbital-overlay-bar" class="orbital-overlay-bar">
         <div class="overlay-button-group">
             <span class="overlay-bar-title">MAP OVERLAY [M]</span>

@@ -35,6 +35,8 @@ struct FrameDiagnosticReport {
     std::uint64_t worldCompletedSimulationSteps = 0ULL;
     simulation::planet::PlanetDiagnostics planetDiagnostics;
     voxel::SurfaceAnchor landedAnchor;
+    double playerLongitudeDegrees = 0.0;
+    double worldSolarDaySeconds = 0.0;
 
     bool hasInspectedPlanetCell = false;
     simulation::planet::PlanetCellSample inspectedPlanetCell;

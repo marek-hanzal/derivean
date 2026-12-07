@@ -1,10 +1,11 @@
-// Cohesive RmlUi telemetry formatter for global conservation, geological orbital time-warp, and surface phase inspectors (311 lines).
+// Cohesive RmlUi telemetry formatter for the world and local game clocks, global conservation, geological orbital time-warp, and surface phase inspectors (324 lines).
 #include "ui/fn/ApplyHudTelemetry.hpp"
 
 #include "material/fn/MaterialCatalog.hpp"
 #include "material/fn/PhaseEquilibrium.hpp"
 #include "time/fn/SimulationClockOperations.hpp"
 #include "ui/fn/ApplyOrbitalHudOverlayAndHistogram.hpp"
+#include "ui/fn/FormatLocalGameClock.hpp"
 
 #include <RmlUi/Core/Element.h>
 #include <cmath>
@@ -125,6 +126,18 @@ void applyTelemetryReportToDocument(
         std::snprintf(formattedText, sizeof(formattedText), "%s t = %s", clockStatus, worldTime);
     }
     setDocumentElementText(document, "time-badge", formattedText);
+
+    if (Rml::Element* localGameClock = document.GetElementById("local-game-clock")) {
+        const bool showLocalClock = report.activeViewMode == engine::camera::ViewMode::SurfaceVoxels &&
+            !report.isLandingTransitionInProgress;
+        const auto clockText = showLocalClock
+            ? formatLocalGameClock(
+                report.worldElapsedSimulationClock, report.worldSolarDaySeconds, report.playerLongitudeDegrees
+            )
+            : std::string{};
+        localGameClock->SetProperty("display", clockText.empty() ? "none" : "inline-block");
+        localGameClock->SetInnerRML(clockText);
+    }
 
     std::snprintf(formattedText, sizeof(formattedText), "%3.0f FPS · GPU %5.2f ms",
                   report.frameRateFramesPerSecond, report.gpuDispatchMilliseconds);
