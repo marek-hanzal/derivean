@@ -1,4 +1,4 @@
-// Cohesive native GPU test runner and benchmark harness with --fast, --only <suite> filter, and per-suite timings (462 lines).
+// Cohesive native GPU test runner and benchmark harness with --fast, --only <suite> filter, and per-suite timings (466 lines).
 #include "FlatMapProjectionContractTests.hpp"
 #include "GpuContractTests.hpp"
 #include "ProductionPassPlanContractTests.hpp"
@@ -60,6 +60,8 @@ int main(int argumentCount, char** argumentValues) {
             ok = application::test::verifyLandingPersistenceAndWorldAccounting(graphicsDevice);
         } else if (std::strcmp(suiteName, "landing-warp") == 0) {
             ok = application::test::verifyLandingCancelsOrbitalWarp(graphicsDevice);
+        } else if (std::strcmp(suiteName, "landing-replay-warp") == 0) {
+            ok = application::test::verifyLandingReplayAcrossOrbitalWarp(graphicsDevice);
         } else if (std::strcmp(suiteName, "radiative") == 0) {
             ok = application::test::verifyRadiativeCoolingAndDeepTimeJump(graphicsDevice);
         } else if (std::strcmp(suiteName, "live-phase-optics") == 0) {
@@ -313,8 +315,10 @@ int main(int argumentCount, char** argumentValues) {
     const bool landingPersistenceVerified = runTimedSuite("landingPersistence72", [&]() {
         return application::test::verifyLandingPersistenceAndWorldAccounting(graphicsDevice);
     });
-    const bool landingWarpVerified = runTimedSuite("landingWarp214", [&]() {
-        return application::test::verifyLandingCancelsOrbitalWarp(graphicsDevice);
+    const bool landingWarpVerified = runTimedSuite("landingWarp213And214", [&]() {
+        const bool replayVerified = application::test::verifyLandingReplayAcrossOrbitalWarp(graphicsDevice);
+        const bool landingVerified = application::test::verifyLandingCancelsOrbitalWarp(graphicsDevice);
+        return replayVerified && landingVerified;
     });
     const bool radiativeCoolingVerified = runTimedSuite("radiativeSlice1And76", [&]() {
         return application::test::verifyRadiativeCoolingAndDeepTimeJump(graphicsDevice);
