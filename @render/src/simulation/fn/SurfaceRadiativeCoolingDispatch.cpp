@@ -15,10 +15,9 @@ void dispatchSurfaceRadiativeCoolingPassWithClock(
     double jumpDeltaSeconds
 ) noexcept {
     const auto& planetConfiguration = worldState.planetConfiguration;
-    const bool applyRadiative = planetConfiguration.enableRadiativeCoolingToSpace;
     const bool applyInterior = planetConfiguration.interiorConfiguration.enableInteriorGeothermalHeat;
     if (resources.gpuDevice == nullptr || commandBuffer == nullptr || jumpDeltaSeconds <= 0.0 ||
-        (!applyRadiative && !applyInterior)) {
+        !hasSurfaceThermalForcing(planetConfiguration)) {
         return;
     }
 

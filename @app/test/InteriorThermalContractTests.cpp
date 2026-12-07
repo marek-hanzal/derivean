@@ -1,4 +1,4 @@
-// Cohesive GPU contract tests for Slice 4.1 (#93), Slice 4.2b (#106), Slice 4.3 (#95), #140 mantle diffusion, and #141 piecewise enthalpy-regime geothermal exchange: GPU 48-bit energy closure, emergent 2-layer Rayleigh-Benard plumes, 3-layer separation, Shaw (1970) & Katz et al. (2003) melt-capped batch melting, crust age, Airy isostatic mountains/basins propagated to D0-D3 voxels, #95 mass-cap/remelt conservation, #140 Chebyshev mantle diffusivity invariance/conservation, #141 isothermal/mushy/multi-regime geothermal exchange, and same-seed A/B toggles (3910 lines).
+// Cohesive GPU contract tests for Slice 4.1 (#93), Slice 4.2b (#106), Slice 4.3 (#95), #140 mantle diffusion, and #141 piecewise enthalpy-regime geothermal exchange: GPU 48-bit energy closure, emergent 2-layer Rayleigh-Benard plumes, 3-layer separation, Shaw (1970) & Katz et al. (2003) melt-capped batch melting, crust age, Airy isostatic mountains/basins propagated to D0-D3 voxels, #95 mass-cap/remelt conservation, #140 Chebyshev mantle diffusivity invariance/conservation, #141 isothermal/mushy/multi-regime geothermal exchange, and same-seed A/B toggles (3912 lines).
 #include "GpuContractTestHelpers.hpp"
 #include "GpuContractTests.hpp"
 
@@ -275,6 +275,7 @@ bool verifyInteriorThermalEngineAndCrustGrowth93(const render::device::GraphicsD
     {
         engine::world::SimulationWorldState insulatedWorld = engine::world::createInitialSimulationWorld(93ULL);
         insulatedWorld.planetConfiguration.enableRadiativeCoolingToSpace = false;
+        insulatedWorld.planetConfiguration.astronomyConfiguration.enableSolarInsolation = false;
         insulatedWorld.planetConfiguration.initialWaveAmplitudeMeters = 0.0;
         insulatedWorld.planetConfiguration.initialTemperatureAnomalyKelvin = 0.0;
         insulatedWorld.planetConfiguration.initialMeanTemperatureKelvin = 1200.0;
@@ -403,6 +404,7 @@ bool verifyInteriorThermalEngineAndCrustGrowth93(const render::device::GraphicsD
         // 4b. GPU pure conservative lateral upper-mantle diffusion on 40,962 SCVT cells (zero radiative/geothermal/RB leak).
         engine::world::SimulationWorldState diffWorld = engine::world::createInitialSimulationWorld(94ULL);
         diffWorld.planetConfiguration.enableRadiativeCoolingToSpace = false;
+        diffWorld.planetConfiguration.astronomyConfiguration.enableSolarInsolation = false;
         diffWorld.planetConfiguration.interiorConfiguration.enableRadiogenicDecay = false;
         diffWorld.planetConfiguration.interiorConfiguration.crustThermalConductivityWattsPerMeterKelvin = 0.0;
         diffWorld.planetConfiguration.interiorConfiguration.plumeHeatPipeReferenceConductanceWattsPerSquareMeterKelvin = 0.0;

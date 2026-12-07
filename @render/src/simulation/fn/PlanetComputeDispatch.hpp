@@ -12,6 +12,8 @@
 
 namespace derivean::render::simulation {
 
+bool hasSurfaceThermalForcing(const derivean::simulation::planet::PlanetConfiguration& configuration) noexcept;
+
 // Builds unified continuous phase-aware solar-insolation + radiative jump uniforms for planet and surface passes.
 RadiativeJumpUniforms buildRadiativeJumpUniforms(
     std::uint32_t elementCount,

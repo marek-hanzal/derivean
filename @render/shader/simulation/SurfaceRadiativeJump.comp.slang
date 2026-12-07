@@ -68,14 +68,12 @@ void csMain(
     }
     const bool applyRadiativeCooling = (uniforms.surfaceAnchorDirection.w > 0.5);
     if (groupThreadIndex == 0u) {
-        sharedAnchorIncidentSolarFlux = applyRadiativeCooling
-            ? computeContinuousArcIncidentSolarFluxGpu(
-                  uniforms.surfaceAnchorDirection.xyz,
-                  uniforms.sunDirectionAndSolarConstant,
-                  uniforms.solarArcPhaseParameters,
-                  uniforms.solarArcGeometryParameters
-              )
-            : 0.0;
+        sharedAnchorIncidentSolarFlux = computeContinuousArcIncidentSolarFluxGpu(
+            uniforms.surfaceAnchorDirection.xyz,
+            uniforms.sunDirectionAndSolarConstant,
+            uniforms.solarArcPhaseParameters,
+            uniforms.solarArcGeometryParameters
+        );
     }
     GroupMemoryBarrierWithGroupSync();
 
@@ -116,7 +114,7 @@ void csMain(
     float netDeltaTheta = 0.0;
     float absorbedSolarTheta = 0.0;
     float radiatedTheta = 0.0;
-    if (applyRadiativeCooling) {
+    if (applyRadiativeCooling || uniforms.sunDirectionAndSolarConstant.w > 0.0) {
         uint liquidOpticalSlot = currentMaterialIndex;
         uint solidOpticalSlot = currentMaterialIndex;
         resolvePhaseOpticalMaterialIndices(
@@ -143,6 +141,7 @@ void csMain(
             solidAlbedo,
             liquidThermalEmissivity,
             solidThermalEmissivity,
+            applyRadiativeCooling,
             spaceTemperature,
             uniforms.jumpDeltaSeconds,
             netDeltaTheta,
@@ -249,9 +248,10 @@ void csMain(
               spaceTemperature
           )
         : 0.0;
+    const float acceptedSolarTheta = applyRadiativeCooling ? absorbedSolarTheta : appliedRadiativeDelta / fluidDepthMeters;
     const float meanAbsorbedSolarFlux =
-        (applyRadiativeCooling && material.heatCapacityAndConductivity.y > 0.0 && uniforms.jumpDeltaSeconds > 0.0)
-            ? ((absorbedSolarTheta * thermalLayerDepthMeters) / (material.heatCapacityAndConductivity.y * uniforms.jumpDeltaSeconds))
+        (material.heatCapacityAndConductivity.y > 0.0 && uniforms.jumpDeltaSeconds > 0.0)
+            ? ((acceptedSolarTheta * thermalLayerDepthMeters) / (material.heatCapacityAndConductivity.y * uniforms.jumpDeltaSeconds))
             : 0.0;
     const float instantaneousEnthalpyRate =
         (meanAbsorbedSolarFlux + basalGeothermalFlux - outgoingFlux) * material.heatCapacityAndConductivity.y / thermalLayerDepthMeters;

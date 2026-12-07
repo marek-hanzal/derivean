@@ -1,4 +1,4 @@
-// Cohesive GPU contract tests for Slice 3 (#79 Water world, Coriolis, & evolving equinox declination), #82 octant terminator, and #109 polar-night radiative stability (722 lines).
+// Cohesive GPU contract tests for Slice 3 (#79 Water world, Coriolis, & evolving equinox declination), #82 octant terminator, and #109 polar-night radiative stability (723 lines).
 #include "GpuContractTestHelpers.hpp"
 #include "GpuContractTests.hpp"
 
@@ -114,6 +114,7 @@ bool verifySolarAstronomyAndCoriolis79(const render::device::GraphicsDevice& gra
         coriolisWorld.planetConfiguration.initialWaveAmplitudeMeters = 0.0;
         coriolisWorld.planetConfiguration.initialTemperatureAnomalyKelvin = 0.0;
         coriolisWorld.planetConfiguration.enableRadiativeCoolingToSpace = false;
+        coriolisWorld.planetConfiguration.astronomyConfiguration.enableSolarInsolation = false;
         coriolisWorld.planetConfiguration.turbulentBasalDragCoefficient = 0.0;
         coriolisWorld.initialPlanetState =
             planet::initializePlanetState(coriolisWorld.planetGrid, coriolisWorld.planetConfiguration);

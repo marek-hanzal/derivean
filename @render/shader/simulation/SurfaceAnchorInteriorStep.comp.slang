@@ -81,7 +81,7 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
         solidOpticalSlot
     );
     const bool applyRadiativeCooling = (uniforms.surfaceAnchorDirection.w > 0.5);
-    if (applyRadiativeCooling) {
+    if (applyRadiativeCooling || uniforms.sunDirectionAndSolarConstant.w > 0.0) {
         const GpuMaterialParameters liquidOpticalMaterial = materialTable[liquidOpticalSlot];
         const GpuMaterialParameters solidOpticalMaterial = materialTable[solidOpticalSlot];
         const float liquidAlbedo = computeSurfaceSolarAlbedoGpu(liquidOpticalMaterial);
@@ -107,6 +107,7 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
             solidAlbedo,
             liquidThermalEmissivity,
             solidThermalEmissivity,
+            applyRadiativeCooling,
             spaceTemperature,
             uniforms.jumpDeltaSeconds,
             netDeltaTheta,
@@ -128,7 +129,8 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
             minimumEnthalpy,
             maximumEnthalpy,
             columnDepthMeters * netDeltaTheta,
-            columnDepthMeters * absorbedSolarTheta
+            columnDepthMeters * absorbedSolarTheta,
+            applyRadiativeCooling
         );
     }
 

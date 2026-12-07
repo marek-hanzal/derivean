@@ -1,4 +1,4 @@
-// Cohesive GPU contract tests for #88 (top-down & side-on seam clipping), #89 (SilicateMagma identity), #90 (Domain 3 boundary), #107 (watertight 1:1 Delaunay horizon, sky fallback, bounded shift history, exact spatial travel & Path B ledger recovery), #108 (Distant Horizons smooth LOD, fast-flight seams, D3/horizon ortho D32_FLOAT continuity & continuous flight to space), and #131 (shallow depth lake-at-rest, Zalesak donor-sum positivity-preserving flux-limited runoff, and elevated-bed elevation-shift invariance) (5680 lines).
+// Cohesive GPU contract tests for #88 (top-down & side-on seam clipping), #89 (SilicateMagma identity), #90 (Domain 3 boundary), #107 (watertight 1:1 Delaunay horizon, sky fallback, bounded shift history, exact spatial travel & Path B ledger recovery), #108 (Distant Horizons smooth LOD, fast-flight seams, D3/horizon ortho D32_FLOAT continuity & continuous flight to space), and #131 (shallow depth lake-at-rest, Zalesak donor-sum positivity-preserving flux-limited runoff, and elevated-bed elevation-shift invariance) (5679 lines).
 #include "GpuContractTestHelpers.hpp"
 #include "GpuContractTests.hpp"
 
@@ -17,9 +17,11 @@
 #include "simulation/fn/GpuTransferOperations.hpp"
 #include "simulation/fn/PlanetComputeDispatch.hpp"
 #include "simulation/fn/SurfaceComputeDispatch.hpp"
+#include "simulation/fn/SurfaceRadiativeCoolingDispatch.hpp"
 #include "simulation/fn/SurfaceRegionPersistence.hpp"
 #include "simulation/fn/SurfaceRegionReplay.hpp"
 #include "sphere/fn/BuildVoronoiSphereGrid.hpp"
+#include "time/fn/SimulationClockOperations.hpp"
 #include "world/fn/SimulationWorldFunctions.hpp"
 #include "world/service/WorldRenderer.hpp"
 
@@ -2244,17 +2246,14 @@ bool verifyPathBDepartureLedgerUploadFailureRecovery107(const render::device::Gr
                 stepStartElapsedSeconds,
                 consumedStepDeltaSeconds
             );
-            if (activeReplayWorld.planetConfiguration.enableRadiativeCoolingToSpace ||
-                activeReplayWorld.planetConfiguration.interiorConfiguration.enableInteriorGeothermalHeat) {
-                render::simulation::dispatchSurfaceRadiativeCoolingPass(
-                    stepCommandBuffer,
-                    activeReplayResources,
-                    activeReplayWorld,
-                    activeReplayWorld.surfaceAnchor,
-                    stepStartElapsedSeconds,
-                    consumedStepDeltaSeconds
-                );
-            }
+            render::simulation::dispatchSurfaceRadiativeCoolingPassWithClock(
+                stepCommandBuffer,
+                activeReplayResources,
+                activeReplayWorld,
+                activeReplayWorld.surfaceAnchor,
+                derivean::simulation::time::makeSimulationClock(stepStartElapsedSeconds),
+                consumedStepDeltaSeconds
+            );
             submitCommandBufferAndWait(stepCommandBuffer);
             activeReplayResources.activeRecordingCommandBuffer = nullptr;
         }

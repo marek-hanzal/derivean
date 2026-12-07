@@ -1,4 +1,4 @@
-// Cohesive GPU planet continuum step, continuous solar/interior/Slice 4.3 jump dispatch, and atomic split-clock async/blocking planet+mantle readback harvest & sync (922 lines).
+// Cohesive GPU planet continuum step, continuous solar/interior/Slice 4.3 jump dispatch, and atomic split-clock async/blocking planet+mantle readback harvest & sync (919 lines).
 #include "simulation/fn/PlanetComputeDispatch.hpp"
 
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
@@ -182,6 +182,11 @@ void packInteriorUniformVectors(
 
 } // namespace
 
+bool hasSurfaceThermalForcing(const derivean::simulation::planet::PlanetConfiguration& configuration) noexcept {
+    return configuration.enableRadiativeCoolingToSpace || configuration.astronomyConfiguration.enableSolarInsolation ||
+        configuration.interiorConfiguration.enableInteriorGeothermalHeat;
+}
+
 RadiativeJumpUniforms buildRadiativeJumpUniforms(
     std::uint32_t elementCount,
     const engine::world::SimulationWorldState& worldState,
@@ -204,10 +209,7 @@ RadiativeJumpUniforms buildRadiativeJumpUniforms(
     const auto arc = derivean::simulation::astronomy::computeSolarIntervalArcParameters(
         orbitConfig, startElapsedClock, jumpDeltaSeconds
     );
-    const float solarConstant =
-        (worldState.planetConfiguration.enableRadiativeCoolingToSpace && orbitConfig.enableSolarInsolation)
-            ? static_cast<float>(arc.solarConstantWattsPerSquareMeter)
-            : 0.0f;
+    const float solarConstant = static_cast<float>(arc.solarConstantWattsPerSquareMeter);
 
     jumpUniforms.sunDirectionAndSolarConstant = glm::vec4{
         static_cast<float>(midAstronomy.sunDirectionUnit.coordinateX),
@@ -357,10 +359,7 @@ void dispatchPlanetContinuumStep(
         const auto midAstronomy = derivean::simulation::astronomy::evaluatePlanetaryAstronomy(
             orbitConfig, derivean::simulation::time::advanceSimulationClock(startElapsedClock, 0.5 * stepDeltaSeconds)
         );
-        const float solarConstant =
-            (worldState.planetConfiguration.enableRadiativeCoolingToSpace && orbitConfig.enableSolarInsolation)
-                ? static_cast<float>(midAstronomy.solarConstantWattsPerSquareMeter)
-                : 0.0f;
+        const float solarConstant = static_cast<float>(midAstronomy.solarConstantWattsPerSquareMeter);
 
         PlanetCellUpdateUniforms cellUniforms{};
         cellUniforms.cellCount = resources.planetCellCount;
@@ -447,9 +446,7 @@ void dispatchPlanetRadiativeCoolingPass(
     }
     beginPlanetWriteOnCommandBuffer(resources, commandBuffer);
     const auto& configuration = worldState.planetConfiguration;
-    const auto& interior = configuration.interiorConfiguration;
-    if (configuration.enableRadiativeCoolingToSpace ||
-        interior.enableInteriorGeothermalHeat || interior.enableRadiogenicDecay) {
+    if (hasSurfaceThermalForcing(configuration) || configuration.interiorConfiguration.enableRadiogenicDecay) {
         const bool mantleDiffusionAppliedExternally = dispatchPlanetMantleDiffusionChebyshevIfNeeded(
             commandBuffer, resources, worldState.planetConfiguration, jumpDeltaSeconds
         );

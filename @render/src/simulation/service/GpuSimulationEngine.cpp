@@ -1,4 +1,4 @@
-// Cohesive RAII facade coordinating GPU planet/surface steps, atomic reset uploads and rollback, split-clock canonical macro-step jumps and frame-budgeted orbital time-warp, 4-slot probe ring, D3-gated epoch-synced readbacks, and completion-gated fence retirement (1687 lines).
+// Cohesive RAII facade coordinating GPU planet/surface steps, atomic reset uploads and rollback, split-clock canonical macro-step jumps and frame-budgeted orbital time-warp, 4-slot probe ring, D3-gated epoch-synced readbacks, and completion-gated fence retirement (1684 lines).
 #include "simulation/service/GpuSimulationEngine.hpp"
 
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
@@ -1418,17 +1418,14 @@ void dispatchFrameSimulation(
             );
             // Apply live surface radiative + interior geothermal exchange synchronously inside each step with 48-bit
             // double-single precision (#84, #86, #93) — zero deferred 2-second batch shifting pre-jump heating.
-            if (worldState.planetConfiguration.enableRadiativeCoolingToSpace ||
-                worldState.planetConfiguration.interiorConfiguration.enableInteriorGeothermalHeat) {
-                dispatchSurfaceRadiativeCoolingPassWithClock(
-                    commandBuffer,
-                    resources,
-                    worldState,
-                    committedSurfaceAnchor,
-                    committedStepEvent.startElapsedClock,
-                    committedStepEvent.deltaSeconds
-                );
-            }
+            dispatchSurfaceRadiativeCoolingPassWithClock(
+                commandBuffer,
+                resources,
+                worldState,
+                committedSurfaceAnchor,
+                committedStepEvent.startElapsedClock,
+                committedStepEvent.deltaSeconds
+            );
         }
     }
 

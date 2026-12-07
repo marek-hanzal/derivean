@@ -1,4 +1,4 @@
-// Cohesive SCVT planet continuum update: advection, solar/radiative balance, 2-layer Rayleigh-Benard mantle convection, Slice 4.3 differentiation/isostasy, equilibration & rheology (560 lines).
+// Cohesive SCVT planet continuum update: advection, solar/radiative balance, 2-layer Rayleigh-Benard mantle convection, Slice 4.3 differentiation/isostasy, equilibration & rheology (568 lines).
 #include "simulation/ContinuumViscosity.slang"
 #include "simulation/InteriorThermalCommon.slang"
 #include "simulation/SolarInsolationCommon.slang"
@@ -185,10 +185,11 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
     const float3 unitNormal = topology.directionAndInverseArea.xyz;
     float incomingShortwaveFlux = 0.0;
 
-    if (uniforms.radiativeCoolingEnabledFlag > 0.5) {
+    const bool applyRadiativeCooling = uniforms.radiativeCoolingEnabledFlag > 0.5;
+    if (applyRadiativeCooling || uniforms.sunDirectionAndSolarConstant.w > 0.0) {
         const GpuMaterialParameters opticalMaterial = materialTable[currentMaterialIndex];
         const float surfaceAlbedo = computeSurfaceSolarAlbedoGpu(opticalMaterial);
-        const float thermalEmissivity = opticalMaterial.opticalSurfaceAndEmission.w;
+        const float thermalEmissivity = applyRadiativeCooling ? opticalMaterial.opticalSurfaceAndEmission.w : 0.0;
         incomingShortwaveFlux = computeInstantaneousSolarFluxGpu(
             unitNormal,
             uniforms.sunDirectionAndSolarConstant.xyz,
@@ -212,7 +213,7 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
         );
         const float minimumEnthalpy = updatedDepth * min(spaceSpecificEnthalpy, minimumSpecificEnthalpy);
         const float maximumEnthalpy = updatedDepth * maximumSpecificEnthalpy;
-        applyDoubleSingleNetRadiativeBalance(
+        const float appliedAbsorbedSolar = applyDoubleSingleNetRadiativeBalance(
             conservedEnthalpyHigh,
             conservedEnthalpyLow,
             cumulativeRadiatedHigh,
@@ -222,8 +223,15 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
             minimumEnthalpy,
             maximumEnthalpy,
             updatedDepth * netDeltaTheta,
-            updatedDepth * absorbedSolarTheta
+            updatedDepth * absorbedSolarTheta,
+            applyRadiativeCooling
         );
+        if (!applyRadiativeCooling) {
+            const float heatCapacityInverse = material.heatCapacityAndConductivity.y;
+            incomingShortwaveFlux = (heatCapacityInverse > 0.0 && stepSeconds > 0.0)
+                ? appliedAbsorbedSolar / (heatCapacityInverse * stepSeconds)
+                : 0.0;
+        }
     }
 
     // Slice 4.1 + 4.2b: 2-layer emergent Rayleigh-Benard mantle convection, 4-isotope radiogenic heating,
@@ -502,7 +510,7 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
         updatedMaterialIndex
     );
 
-    const float outgoingLongwaveFlux = (uniforms.radiativeCoolingEnabledFlag > 0.5)
+    const float outgoingLongwaveFlux = applyRadiativeCooling
         ? computeOutgoingRadiativeFluxWattsPerSquareMeter(
               materialTable[updatedMaterialIndex].opticalSurfaceAndEmission.w,
               updatedTemperature,

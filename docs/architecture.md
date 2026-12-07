@@ -43,6 +43,12 @@ A queued surface teleport retains the world-space ray from the click. When the a
 13. **Two-pass delivery per slice:** Every physical slice is implemented cleanly first (Pass 1), verified for conservation and visual accuracy, then profiled and optimized (Pass 2) before moving to the next physical influence.
 14. **Single self-contained native binary:** All third-party libraries are statically linked and all shaders, fonts, and UI documents are compiled/embedded into binary memory at build time.
 
+## Radiative forcing switches
+
+`enableSolarInsolation` gates incident shortwave and `enableRadiativeCoolingToSpace` gates signed longwave exchange on the planet, local surface, and hosting interior column. The GPU applies shortwave-only heat as a linear enthalpy input with a phase-dependent albedo transition. At the configured enthalpy cap, shortwave-only absorption and thermal-rate telemetry reflect the heat accepted by the column. A/B summaries report both switches and their integrated energies.
+
+The Slice 1 budget above is the pure-background case. Including shortwave, the planetary ledger closes as $E_{\text{thermal}}(t) + E_{\text{radiated}}(t) - E_{\text{absorbed solar}}(t) = E_{\text{thermal}}(0)$ for the radiative step.
+
 ## Distant surface inspection
 
 The distant crosshair inspector interpolates the readback column depth and planet-frame column momentum with the same Delaunay weights. At the hit, it divides the tangent components of the sampled momentum by the sampled depth, using the existing 1 µm depth guard. The reported speed is the length of those east and north components, so equal and opposite column momenta cancel at their midpoint. East and north follow the geographic frame at the hit. A contact exactly on a pole uses the grid’s deterministic polar basis.

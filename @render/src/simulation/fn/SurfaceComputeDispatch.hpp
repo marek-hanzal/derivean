@@ -128,17 +128,6 @@ bool publishAuthoritativeGpuOriginFootProbe(
     bool resetCameraHorizontalAndPitch
 ) noexcept;
 
-// Executes closed-form Stefan-Boltzmann + solar + deep-interior geothermal exchange across all 1,048,576 surface columns
-// followed by the 1-thread GPU anchor interior column update (`SurfaceAnchorInteriorStep.comp`) (#87, #93, #112).
-void dispatchSurfaceRadiativeCoolingPass(
-    SDL_GPUCommandBuffer* commandBuffer,
-    const GpuSimulationResources& resources,
-    const engine::world::SimulationWorldState& worldState,
-    const engine::voxel::SurfaceAnchor& surfaceAnchor,
-    double startElapsedSeconds,
-    double jumpDeltaSeconds
-) noexcept;
-
 // Executes the GPU crosshair raymarch (with exact D1..D3 smooth bilinear & D3 live Delaunay morph)
 // plus 32x32 fine (+/-2 m) and exact D0-complete 32x32 coarse (+/-16 m) solid-height collision patches (#108, #110).
 void dispatchSurfaceRaymarchProbe(

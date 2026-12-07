@@ -1,4 +1,4 @@
-// Cohesive GPU contract test suite for Slice 2.2 phase transitions: latent heat plateaus, rock freezing/melting, equal-mass Water<->Ice fusion, sensible heat & optical emissivity (#118), basalt-granite lithology, and #146 water drag at both scales (1183 lines).
+// Cohesive GPU contract test suite for Slice 2.2 phase transitions: latent heat plateaus, rock freezing/melting, equal-mass Water<->Ice fusion, sensible heat & optical emissivity (#118), basalt-granite lithology, and #146 water drag at both scales (1185 lines).
 #include "GpuContractTestHelpers.hpp"
 #include "GpuContractTests.hpp"
 
@@ -260,6 +260,7 @@ bool verifyPhaseTransitionAndSolidification77(const render::device::GraphicsDevi
         restWorld.planetConfiguration.initialWaveAmplitudeMeters = 0.0;
         restWorld.planetConfiguration.initialTemperatureAnomalyKelvin = 0.0;
         restWorld.planetConfiguration.enableRadiativeCoolingToSpace = false;
+        restWorld.planetConfiguration.astronomyConfiguration.enableSolarInsolation = false;
         restWorld.planetConfiguration.interiorConfiguration.enableInteriorGeothermalHeat = false;
         restWorld.planetConfiguration.interiorConfiguration.enableRadiogenicDecay = false;
         restWorld.initialPlanetState =
@@ -309,6 +310,7 @@ bool verifyPhaseTransitionAndSolidification77(const render::device::GraphicsDevi
             engine::world::SimulationWorldState matWorld = engine::world::createInitialSimulationWorld(112ULL);
             matWorld.planetConfiguration.primaryFluidMaterial = materialId;
             matWorld.planetConfiguration.enableRadiativeCoolingToSpace = false;
+            matWorld.planetConfiguration.astronomyConfiguration.enableSolarInsolation = false;
             matWorld.planetConfiguration.interiorConfiguration.enableInteriorGeothermalHeat = false;
             matWorld.planetConfiguration.interiorConfiguration.enableRadiogenicDecay = false;
             matWorld.planetConfiguration.referenceFluidDepthMeters = refDepth;
