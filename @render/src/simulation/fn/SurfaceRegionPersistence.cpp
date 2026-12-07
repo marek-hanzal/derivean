@@ -1,4 +1,4 @@
-// Cohesive LRU cache with warm in-place slot reuse, frame-budgeted async departing-region capture, orbital macro-epoch invalidation, epoch-deduplicated vertex snapshot compaction, complete resident replay memory accounting, bounded event ledger compaction, and transactional GPU-initialized landing transitions (1710 lines).
+// Cohesive LRU cache with warm in-place slot reuse, frame-budgeted async departing-region capture, orbital macro-epoch invalidation, epoch-deduplicated vertex snapshot compaction, complete resident replay memory accounting, bounded event ledger compaction, and transactional GPU-initialized landing transitions (1726 lines).
 #include "simulation/fn/SurfaceRegionPersistence.hpp"
 
 #include "gpu/fn/BuildGpuInitialBuffers.hpp"
@@ -1061,11 +1061,30 @@ void preparePendingSurfaceTransition(
     }
 
     const auto transition = worldState.pendingSurfaceTransition;
-    worldState.pendingSurfaceTransition.pendingRegionSwitch = false;
     const double planetRadius = worldState.planetConfiguration.planetRadiusMeters;
+    const bool wasReplayActive = persistence.replayState.isActive;
+    const bool hasUnsyncedLiveSurfaceShift =
+        std::abs(worldState.pendingGpuShiftEastMeters) > 1.0e-6 ||
+        std::abs(worldState.pendingGpuShiftNorthMeters) > 1.0e-6;
+    if (!activeSurfaceStale && !wasReplayActive &&
+        computeGreatCircleDistanceMeters(
+            worldState.surfaceAnchor.anchorDirection, transition.targetAnchor.anchorDirection, planetRadius
+        ) < 1.0) {
+        // The next frame can finish a pending shift or reset. Keep the landing queued until its
+        // origin probe succeeds against the committed surface, which needs no cache or replay.
+        if (hasUnsyncedLiveSurfaceShift || worldState.requiresGpuSurfaceReset ||
+            !publishAuthoritativeGpuOriginFootProbe(resources, worldState, true)) {
+            return;
+        }
+        worldState.pendingCrosshairTeleport = false;
+        worldState.pendingSurfaceTransition = engine::world::SurfaceLandingTransition{};
+        engine::world::switchActiveViewMode(worldState, engine::camera::ViewMode::SurfaceVoxels);
+        return;
+    }
+
+    worldState.pendingSurfaceTransition.pendingRegionSwitch = false;
     const std::uint64_t executedStepCount =
         computeCommittedSimulationEventCount(persistence.committedSimulationEvents);
-    const bool wasReplayActive = persistence.replayState.isActive;
 
     // Only stall to finish an earlier background departure capture if this transition will reuse
     // surfaceDownloadBuffer (!wasReplayActive && !activeSurfaceStale) or targets the exact region
@@ -1119,13 +1138,10 @@ void preparePendingSurfaceTransition(
         persistence.activeRegionHistory.departureBoundaryLedger = savedDepartureBoundaryLedger;
     };
 
-    const bool hasUnsyncedLiveSurfaceShift =
-        !wasReplayActive &&
-        !activeSurfaceStale &&
-        (std::abs(worldState.pendingGpuShiftEastMeters) > 1.0e-6 ||
-         std::abs(worldState.pendingGpuShiftNorthMeters) > 1.0e-6);
     const engine::voxel::SurfaceAnchor& committedDepartingAnchor =
-        hasUnsyncedLiveSurfaceShift ? persistence.activeRegionHistory.currentAnchor : transition.previousAnchor;
+        !wasReplayActive && !activeSurfaceStale && hasUnsyncedLiveSurfaceShift
+            ? persistence.activeRegionHistory.currentAnchor
+            : transition.previousAnchor;
     const bool isSelfAnchorTransition =
         computeGreatCircleDistanceMeters(
             committedDepartingAnchor.anchorDirection,

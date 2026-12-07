@@ -1,4 +1,4 @@
-// Cohesive GPU surface compute pass dispatchers: domain initialization, substepped physics, two-way coupling, reflux, atomic scratch-ledger shift, origin foot sync, and probe (1401 lines).
+// Cohesive GPU surface compute pass dispatchers: domain initialization, substepped physics, two-way coupling, reflux, atomic scratch-ledger shift, origin foot sync, and probe (1402 lines).
 #include "simulation/fn/SurfaceComputeDispatch.hpp"
 
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
@@ -10,6 +10,7 @@
 #include "material/type/MaterialIdentifier.hpp"
 #include "math/fn/DeterministicHash.hpp"
 #include "pipeline/type/SimulationPassIdentifier.hpp"
+#include "player/fn/StepPlayerLocomotion.hpp"
 #include "simulation/fn/GpuTransferOperations.hpp"
 #include "simulation/fn/SimulationExecutionPlanDispatch.hpp"
 #include "simulation/fn/SurfaceRadiativeCoolingDispatch.hpp"
@@ -1139,21 +1140,17 @@ bool publishAuthoritativeGpuOriginFootProbe(
         }
     }
 
-    const float savedCameraPositionX = worldState.cameraState.surfacePositionMeters.x;
-    const float savedCameraPositionZ = worldState.cameraState.surfacePositionMeters.z;
-    const float probeEastMeters = resetCameraHorizontalAndPitch ? 0.0f : savedCameraPositionX;
-    const float probeNorthMeters = resetCameraHorizontalAndPitch ? 0.0f : -savedCameraPositionZ;
-    if (resetCameraHorizontalAndPitch) {
-        worldState.cameraState.surfacePositionMeters.x = 0.0f;
-        worldState.cameraState.surfacePositionMeters.z = 0.0f;
-    }
-
     SDL_GPUCommandBuffer* commandBuffer = SDL_AcquireGPUCommandBuffer(resources.gpuDevice);
     if (commandBuffer == nullptr) {
-        worldState.cameraState.surfacePositionMeters.x = savedCameraPositionX;
-        worldState.cameraState.surfacePositionMeters.z = savedCameraPositionZ;
         return false;
     }
+
+    const glm::vec3 savedCameraPositionMeters = worldState.cameraState.surfacePositionMeters;
+    const float probeEastMeters = resetCameraHorizontalAndPitch ? 0.0f : savedCameraPositionMeters.x;
+    const float probeNorthMeters = resetCameraHorizontalAndPitch ? 0.0f : -savedCameraPositionMeters.z;
+    // The probe dispatch also takes the collision patch center from the camera position.
+    worldState.cameraState.surfacePositionMeters.x = probeEastMeters;
+    worldState.cameraState.surfacePositionMeters.z = -probeNorthMeters;
 
     const bool dispatched = dispatchSurfaceRaymarchProbe(
         commandBuffer,
@@ -1163,12 +1160,12 @@ bool publishAuthoritativeGpuOriginFootProbe(
         glm::vec3{0.0f, -1.0f, 0.0f}
     );
 
+    worldState.cameraState.surfacePositionMeters = savedCameraPositionMeters;
+
     SDL_GPUCopyPass* copyPass = dispatched ? SDL_BeginGPUCopyPass(commandBuffer) : nullptr;
     if (copyPass == nullptr) {
         SDL_CancelGPUCommandBuffer(commandBuffer);
         resolveProbeHorizonSeamSubmission(resources, commandBuffer, false);
-        worldState.cameraState.surfacePositionMeters.x = savedCameraPositionX;
-        worldState.cameraState.surfacePositionMeters.z = savedCameraPositionZ;
         return false;
     }
     SDL_GPUBufferRegion probeSource{
@@ -1183,22 +1180,25 @@ bool publishAuthoritativeGpuOriginFootProbe(
     SDL_GPUFence* fence = SDL_SubmitGPUCommandBufferAndAcquireFence(commandBuffer);
     resolveProbeHorizonSeamSubmission(resources, commandBuffer, fence != nullptr);
     if (fence == nullptr) {
-        worldState.cameraState.surfacePositionMeters.x = savedCameraPositionX;
-        worldState.cameraState.surfacePositionMeters.z = savedCameraPositionZ;
         return false;
     }
-    SDL_WaitForGPUFences(resources.gpuDevice, true, &fence, 1U);
+    const bool probeReady = SDL_WaitForGPUFences(resources.gpuDevice, true, &fence, 1U);
     SDL_ReleaseGPUFence(resources.gpuDevice, fence);
+    if (!probeReady) {
+        return false;
+    }
 
     void* mappedProbe = SDL_MapGPUTransferBuffer(resources.gpuDevice, resources.probeDownloadBuffers[probeSlot], false);
     if (mappedProbe == nullptr) {
-        worldState.cameraState.surfacePositionMeters.x = savedCameraPositionX;
-        worldState.cameraState.surfacePositionMeters.z = savedCameraPositionZ;
         return false;
     }
     engine::gpu::GpuSurfaceProbeResult probeResult{};
     std::memcpy(&probeResult, mappedProbe, engine::gpu::kGpuSurfaceProbeGpuByteSize);
     SDL_UnmapGPUTransferBuffer(resources.gpuDevice, resources.probeDownloadBuffers[probeSlot]);
+    if (resetCameraHorizontalAndPitch &&
+        (!(probeResult.patchValidFlag > 0.5f) || !std::isfinite(probeResult.playerFootSurfaceHeightMeters))) {
+        return false;
+    }
 
     // Origin-foot probes trace a vertical nadir ray strictly for foot elevation and 32x32 collision patches;
     // clear crosshair hit fields so neither HUD nor Shift+Click teleport treats the nadir ray as a crosshair sample (#112 P2).
@@ -1236,7 +1236,8 @@ bool publishAuthoritativeGpuOriginFootProbe(
         worldState.cameraState.surfacePitchRadians = -0.14f;
         worldState.cameraState.surfacePositionMeters = glm::vec3{0.0f, targetEyeY, 0.0f};
         worldState.playerLocomotion.verticalVelocityMetersPerSecond = 0.0f;
-        worldState.playerLocomotion.isGrounded = true;
+        worldState.playerLocomotion.isGrounded = engine::player::hasPlayerSupportAtLandingHeight(probeResult);
+        worldState.playerLocomotion.isIntentionallySubmerged = false;
     } else if (worldState.cameraState.isWalkModeEnabled ||
                worldState.cameraState.surfacePositionMeters.y < targetEyeY) {
         worldState.cameraState.surfacePositionMeters.y = targetEyeY;

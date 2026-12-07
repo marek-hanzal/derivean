@@ -21,6 +21,7 @@ bool verifyLandingPersistenceAndWorldAccounting(
     const render::device::GraphicsDevice& graphicsDevice
 );
 
+bool verifySameAnchorLanding(const render::device::GraphicsDevice& graphicsDevice);
 bool verifyLandingCancelsOrbitalWarp(const render::device::GraphicsDevice& graphicsDevice);
 bool verifyLandingReplayAcrossOrbitalWarp(const render::device::GraphicsDevice& graphicsDevice);
 bool verifySurfaceControlWaitsForLanding(const render::device::GraphicsDevice& graphicsDevice);
