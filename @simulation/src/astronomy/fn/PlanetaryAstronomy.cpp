@@ -1,4 +1,4 @@
-// Cohesive planetary astronomy kinematics module: Gough (1981) Faint Young Sun, Darwin/Goldreich-Soter tidal spin-down, USNO right ascension, rate-independent geological macro quanta, and GPU arc parameters (350 lines).
+// Cohesive planetary astronomy kinematics module: Gough (1981) Faint Young Sun, Darwin/Goldreich-Soter tidal spin-down, USNO right ascension, rate-independent geological macro quanta, and GPU arc parameters (362 lines).
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
 
 #include "math/fn/Vector3DoubleOperations.hpp"
@@ -21,6 +21,7 @@ constexpr double kCanonicalCenturySeconds = 100.0 * kCanonicalJulianYearSeconds;
 constexpr double kCanonicalMillenniumSeconds = 1000.0 * kCanonicalJulianYearSeconds; // Exact 1,000-year deep-time quantum
 constexpr double kDeepGeologicalEpochStartSeconds = 10000.0 * kCanonicalJulianYearSeconds; // Transition from 100 y -> 1 ky quantum
 constexpr double kBoundaryToleranceSeconds = 1.0e-3;
+constexpr double kTidalIntegralTaylorThreshold = 1.0e-5;
 
 double wrapAngleToMinusPiPi(double angleRadians) noexcept {
     double wrapped = std::remainder(angleRadians, kTwoPi);
@@ -96,23 +97,34 @@ void evaluateTidalSpinAndPhase(
         presentSpinRate + orbitalAngularMomentumScale * (1.0 - std::pow(normalizedDistancePowerCurrent, 1.0 / 13.0));
     outSpinAngularVelocityRadiansPerSecond = std::max(rawSpinRate, lunarMeanMotion);
 
-    // Exact closed-form integral of (uStart + uRate * s)^(1/13) ds over [0, elapsedSeconds],
-    // using a 3-term Taylor expansion when uRate*deltaSeconds / uStart < 1e-5 to eliminate FP64 cancellation at 60 Hz.
+    // Exact closed-form integral I = integral_0^T (u_0 + r * s)^p ds with p = 1/13 and x = (r * T) / u_0 >= 0.
+    // Substituting s = T * tau gives I = u_0^p * T * integral_0^1 (1 + x * tau)^p dtau.
+    // Expanding (1 + x * tau)^p = sum_{k=0}^inf C(p, k) * (x * tau)^k and integrating over tau in [0, 1] yields:
+    //   integral_0^1 (1 + x * tau)^p dtau = 1 + (p / 2) * x + [p * (p - 1) / 6] * x^2 + [p * (p - 1) * (p - 2) / 24] * x^3 + ...
+    // For p = 1/13:
+    //   p / 2                       =  1 / 26
+    //   p * (p - 1) / 6             = (1/13) * (-12/13) / 6 = -2 / 169
+    //   p * (p - 1) * (p - 2) / 24  = (1/13) * (-12/13) * (-25/13) / 24 = 25 / 4394 (~5.69e-3)
+    // For |x| < 1e-5, the omitted cubic term is <= 5.69e-18 << FP64 epsilon (2.22e-16), so the 3-term Taylor
+    // branch is accurate to FP64 machine precision without transcendental calls or division by x.
+    // For |x| >= 1e-5, rewriting ((1 + x)^(14/13) - 1) / ((14/13) * x) via expm1((14/13) * log1p(x)) eliminates
+    // FP64 subtraction cancellation near the branch boundary and maintains machine-precision continuity across |x| = 1e-5.
     const double relativeProgress =
         (normalizedDistancePowerRatePerSecond * elapsedSeconds) / normalizedDistancePowerStart;
+    const double startThirteenthRoot = std::pow(normalizedDistancePowerStart, 1.0 / 13.0);
     double integralOfNormalizedDistancePower = 0.0;
-    if (std::abs(relativeProgress) < 1.0e-5) {
-        const double startThirteenthRoot = std::pow(normalizedDistancePowerStart, 1.0 / 13.0);
+    if (std::abs(relativeProgress) < kTidalIntegralTaylorThreshold) {
         integralOfNormalizedDistancePower =
             startThirteenthRoot * elapsedSeconds *
-            (1.0 + (1.0 / 26.0) * relativeProgress - (4.0 / 1014.0) * relativeProgress * relativeProgress);
+            (1.0 + (1.0 / 26.0) * relativeProgress - (2.0 / 169.0) * relativeProgress * relativeProgress);
     } else if (normalizedDistancePowerRatePerSecond > 0.0) {
+        constexpr double kIntegratedDistancePowerExponent = 14.0 / 13.0;
         integralOfNormalizedDistancePower =
-            (13.0 / (14.0 * normalizedDistancePowerRatePerSecond)) *
-            (std::pow(normalizedDistancePowerCurrent, 14.0 / 13.0) -
-             std::pow(normalizedDistancePowerStart, 14.0 / 13.0));
+            startThirteenthRoot * elapsedSeconds *
+            (std::expm1(kIntegratedDistancePowerExponent * std::log1p(relativeProgress)) /
+             (kIntegratedDistancePowerExponent * relativeProgress));
     } else {
-        integralOfNormalizedDistancePower = std::pow(normalizedDistancePowerStart, 1.0 / 13.0) * elapsedSeconds;
+        integralOfNormalizedDistancePower = startThirteenthRoot * elapsedSeconds;
     }
 
     const double unclampedSpinAngle =
