@@ -1,4 +1,4 @@
-// Cohesive 4-domain GPU surface radiative cooling, group-shared anchor solar insolation, and basal geothermal exchange shader (278 lines).
+// Cohesive 4-domain GPU surface radiative cooling, group-shared anchor solar insolation, and basal geothermal exchange shader (279 lines).
 #include "simulation/InteriorThermalCommon.slang"
 #include "simulation/SolarInsolationCommon.slang"
 
@@ -134,6 +134,7 @@ void csMain(
 
         computePhaseCoupledRadiativeBalanceGpu(
             initialSpecificEnthalpy,
+            material,
             material,
             thermalLayerDepthMeters,
             incidentSolarFlux,

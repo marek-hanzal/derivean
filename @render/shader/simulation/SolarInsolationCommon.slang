@@ -1,5 +1,5 @@
 #pragma once
-// Cohesive GPU continuous phase-aware evolving-declination solar arc (Berger 1978; NOAA; Abramowitz & Stegun 1964), small-angle sinc accuracy (#128), unified 3-regime cancellation-free radiative balance (#109, #133), phase-coupled albedo/emissivity balance (Budyko 1969; #118), and 48-bit budget helpers (1071 lines).
+// Cohesive GPU continuous phase-aware evolving-declination solar arc (Berger 1978; NOAA; Abramowitz & Stegun 1964), small-angle sinc accuracy (#128), unified 3-regime cancellation-free radiative balance (#109, #133), phase-coupled albedo/emissivity balance (Budyko 1969; #118), and 48-bit budget helpers (1070 lines).
 #include "simulation/PhaseEquilibriumCommon.slang"
 
 static const float kPi = 3.14159265358979323846;
@@ -498,18 +498,16 @@ float computeSurfaceSolarAlbedoGpu(GpuMaterialParameters material) {
     return clamp(dot(material.opticalSurfaceAndEmission.xyz, float3(0.2126, 0.7152, 0.0722)), 0.0, 0.95);
 }
 
-float computeInstantaneousSolarFluxGpu(
+float computeInstantaneousIncidentSolarFluxGpu(
     float3 unitNormal,
     float3 sunDirectionUnit,
-    float solarConstantWattsPerSquareMeter,
-    float surfaceAlbedo
+    float solarConstantWattsPerSquareMeter
 ) {
     if (solarConstantWattsPerSquareMeter <= 0.0) {
         return 0.0;
     }
-    const float absorptivity = clamp(1.0 - surfaceAlbedo, 0.0, 1.0);
     const float cosineZenith = max(0.0, dot(unitNormal, sunDirectionUnit));
-    return absorptivity * solarConstantWattsPerSquareMeter * cosineZenith;
+    return solarConstantWattsPerSquareMeter * cosineZenith;
 }
 
 // Unified 3-regime analytical Stefan-Boltzmann + constant radiative forcing (solar + background) enthalpy balance
@@ -808,6 +806,7 @@ void computeNetRadiativeBalanceEnthalpyGpu(
 void computePhaseCoupledRadiativeBalanceGpu(
     float initialTheta,
     GpuMaterialParameters thermoMaterial,
+    GpuMaterialParameters opticalMaterialWithoutPhaseTransition,
     float thermalLayerDepthMeters,
     float incidentSolarFluxWattsPerSquareMeter,
     float liquidSurfaceAlbedo,
@@ -842,11 +841,11 @@ void computePhaseCoupledRadiativeBalanceGpu(
     const bool startsLocked = hasPhaseTransition && (initialTheta <= enthalpyLockup);
     const float startAlbedo = hasPhaseTransition
         ? (startsLocked ? solidSurfaceAlbedo : liquidSurfaceAlbedo)
-        : computeSurfaceSolarAlbedoGpu(thermoMaterial);
+        : computeSurfaceSolarAlbedoGpu(opticalMaterialWithoutPhaseTransition);
     const float startEmissivity = applyLongwaveExchange
         ? (hasPhaseTransition
                ? (startsLocked ? solidThermalEmissivity : liquidThermalEmissivity)
-               : thermoMaterial.opticalSurfaceAndEmission.w)
+               : opticalMaterialWithoutPhaseTransition.opticalSurfaceAndEmission.w)
         : 0.0;
     const float flux1 = clamp(1.0 - startAlbedo, 0.0, 1.0) * incidentFlux;
     const bool hasAlbedoTransition = (incidentFlux > 0.0) && (abs(liquidSurfaceAlbedo - solidSurfaceAlbedo) > 1.0e-5);
