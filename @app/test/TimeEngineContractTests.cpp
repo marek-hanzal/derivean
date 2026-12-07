@@ -5,11 +5,10 @@
 
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
 
+#include "material/fn/BlackbodyRadiation.hpp"
 #include "material/fn/MaterialCatalog.hpp"
 #include "material/fn/PhaseEquilibrium.hpp"
-#include "material/fn/RadiativeTransfer.hpp"
 #include "math/fn/Vector3DoubleOperations.hpp"
-#include "planet/fn/AdvancePlanetContinuum.hpp"
 #include "planet/fn/InitializePlanetState.hpp"
 #include "planet/fn/InspectPlanetState.hpp"
 #include "voxel/fn/SurfaceAnchorFunctions.hpp"
@@ -566,9 +565,13 @@ bool verifyDoubleSingleSurfaceRadiationPrecision86(const render::device::Graphic
         const auto props = material::getMaterialProperties(world.planetConfiguration.primaryFluidMaterial);
         const double initialTheta =
             material::computeSpecificEnthalpyEquivalentKelvin(startTemp, world.planetConfiguration.primaryFluidMaterial);
-        const double fp64After =
-            material::advanceEnthalpyRadiativeCooling(initialTheta, props, 2000.0, 2.7255, 12.0);
-        const double fp64ExpectedDeltaTheta = initialTheta - fp64After;
+        const double analyticFluxWattsPerSquareMeter =
+            material::computeRadiativeHeatFluxWattsPerSquareMeter(props.thermalEmissivity, startTemp, 2.7255);
+        const double fp64ExpectedDeltaTheta =
+            (analyticFluxWattsPerSquareMeter * 12.0) /
+            (props.referenceDensityKilogramsPerCubicMeter *
+             props.specificHeatCapacityJoulesPerKilogramKelvin *
+             2000.0);
 
         render::simulation::GpuSimulationEngine engine;
         if (!engine.initialize(graphicsDevice, world)) {

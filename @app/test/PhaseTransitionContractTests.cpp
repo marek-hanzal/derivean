@@ -1,3 +1,4 @@
+// Cohesive GPU contract test suite for Slice 2.2 phase transitions: latent heat plateaus, rock freezing/melting, water-ice crystallization, and basalt-granite lithology invariants (356 lines).
 #include "GpuContractTestHelpers.hpp"
 #include "GpuContractTests.hpp"
 
@@ -243,6 +244,112 @@ bool verifyPhaseTransitionAndSolidification77(const render::device::GraphicsDevi
     }
 
     engine.shutdown();
+
+    // 5. GPU Slice 0 continuum contracts (Audusse 2004 well-balanced rest over mountainous bedrock
+    //    + material-agnostic Water ocean & Granular Sand Coulomb friction arrest on GPU).
+    {
+        // 5a. Well-balanced rest state over variable mountainous bedrock (b + h == const).
+        engine::world::SimulationWorldState restWorld = engine::world::createInitialSimulationWorld(112ULL);
+        restWorld.planetConfiguration.initialWaveAmplitudeMeters = 0.0;
+        restWorld.planetConfiguration.initialTemperatureAnomalyKelvin = 0.0;
+        restWorld.planetConfiguration.enableRadiativeCoolingToSpace = false;
+        restWorld.planetConfiguration.interiorConfiguration.enableInteriorGeothermalHeat = false;
+        restWorld.initialPlanetState =
+            simulation::planet::initializePlanetState(restWorld.planetGrid, restWorld.planetConfiguration);
+        for (std::uint32_t i = 0U; i < restWorld.planetGrid.totalCellCount; ++i) {
+            const double bedrockMeters = 450.0 * restWorld.planetGrid.cellDirections[i].coordinateY;
+            const double fluidDepth = restWorld.planetConfiguration.referenceFluidDepthMeters - bedrockMeters;
+            const double theta = simulation::material::computeSpecificEnthalpyEquivalentKelvin(
+                restWorld.planetConfiguration.initialMeanTemperatureKelvin,
+                restWorld.planetConfiguration.primaryFluidMaterial
+            );
+            restWorld.initialPlanetState.bedrockElevationMeters[i] = bedrockMeters;
+            restWorld.initialPlanetState.fluidDepthMeters[i] = fluidDepth;
+            restWorld.initialPlanetState.depthTemperatureProduct[i] = fluidDepth * theta;
+        }
+        restWorld.currentPlanetState = restWorld.initialPlanetState;
+        render::simulation::GpuSimulationEngine restEngine;
+        if (!restEngine.initialize(graphicsDevice, restWorld)) {
+            return false;
+        }
+        {
+            SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
+            for (int step = 0; step < 30; ++step) {
+                restWorld.elapsedSimulationSeconds += 10.0;
+                restWorld.completedSimulationSteps += 1ULL;
+                restEngine.dispatchFrameSimulation(
+                    cmd, restWorld, 10.0, glm::vec3{0.0f, 2.0f, 0.0f}, glm::vec3{0.0f, -1.0f, 0.0f}, false
+                );
+            }
+            SDL_SubmitGPUCommandBuffer(cmd);
+            SDL_WaitForGPUIdle(graphicsDevice.deviceHandle());
+        }
+        const bool restSynced = restEngine.syncCurrentPlanetStateBlocking(restWorld);
+        restEngine.shutdown();
+        if (!restSynced || restWorld.latestPlanetDiagnostics.maximumFlowSpeedMetersPerSecond > 1.0e-4) {
+            std::fprintf(
+                stderr,
+                "[test-gpu] FAILED (#112 GPU Audusse well-balanced rest): maxSpeed=%.4e m/s\n",
+                restWorld.latestPlanetDiagnostics.maximumFlowSpeedMetersPerSecond
+            );
+            return false;
+        }
+
+        // 5b. Material-agnostic Water ocean vs Granular Sand Coulomb friction arrest on GPU.
+        auto runMaterialOcean = [&](MaterialIdentifier materialId, double refDepth, double waveAmp,
+                                    double& outMaxSpeed, double& outMassDrift) -> bool {
+            engine::world::SimulationWorldState matWorld = engine::world::createInitialSimulationWorld(112ULL);
+            matWorld.planetConfiguration.primaryFluidMaterial = materialId;
+            matWorld.planetConfiguration.enableRadiativeCoolingToSpace = false;
+            matWorld.planetConfiguration.interiorConfiguration.enableInteriorGeothermalHeat = false;
+            matWorld.planetConfiguration.referenceFluidDepthMeters = refDepth;
+            matWorld.planetConfiguration.initialMeanTemperatureKelvin = 290.0;
+            matWorld.planetConfiguration.initialTemperatureAnomalyKelvin = 10.0;
+            matWorld.planetConfiguration.minimumTemperatureKelvin = 273.15;
+            matWorld.planetConfiguration.maximumTemperatureKelvin = 320.0;
+            matWorld.planetConfiguration.initialWaveAmplitudeMeters = waveAmp;
+            matWorld.initialPlanetState =
+                simulation::planet::initializePlanetState(matWorld.planetGrid, matWorld.planetConfiguration);
+            matWorld.currentPlanetState = matWorld.initialPlanetState;
+            render::simulation::GpuSimulationEngine matEngine;
+            if (!matEngine.initialize(graphicsDevice, matWorld)) {
+                return false;
+            }
+            {
+                SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
+                for (int step = 0; step < 30; ++step) {
+                    matWorld.elapsedSimulationSeconds += 10.0;
+                    matWorld.completedSimulationSteps += 1ULL;
+                    matEngine.dispatchFrameSimulation(
+                        cmd, matWorld, 10.0, glm::vec3{0.0f, 2.0f, 0.0f}, glm::vec3{0.0f, -1.0f, 0.0f}, false
+                    );
+                }
+                SDL_SubmitGPUCommandBuffer(cmd);
+                SDL_WaitForGPUIdle(graphicsDevice.deviceHandle());
+            }
+            const bool synced = matEngine.syncCurrentPlanetStateBlocking(matWorld);
+            outMaxSpeed = matWorld.latestPlanetDiagnostics.maximumFlowSpeedMetersPerSecond;
+            outMassDrift = std::abs(matWorld.latestPlanetDiagnostics.relativeMassDrift);
+            matEngine.shutdown();
+            return synced;
+        };
+        double waterSpeed = 0.0, waterMassDrift = 0.0;
+        double sandSpeed = 0.0, sandMassDrift = 0.0;
+        if (!runMaterialOcean(MaterialIdentifier::Water, 3500.0, 25.0, waterSpeed, waterMassDrift) ||
+            !runMaterialOcean(MaterialIdentifier::Sand, 100.0, 15.0, sandSpeed, sandMassDrift) ||
+            waterSpeed <= 0.01 ||
+            waterMassDrift > 1.0e-6 ||
+            sandMassDrift > 1.0e-6 ||
+            sandSpeed >= waterSpeed * 0.05) {
+            std::fprintf(
+                stderr,
+                "[test-gpu] FAILED (#112 GPU Water vs Sand Coulomb): water(v=%.4f drift=%.2e) sand(v=%.4f drift=%.2e)\n",
+                waterSpeed, waterMassDrift, sandSpeed, sandMassDrift
+            );
+            return false;
+        }
+    }
+
     return verifyMixedPhaseBoundaryCouplingConservation77(graphicsDevice);
 }
 

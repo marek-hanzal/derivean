@@ -18,7 +18,6 @@ struct PendingSurfaceReplayState {
     std::uint64_t replayStartEventIndex = 0ULL;
     std::size_t shiftHistoryCursor = 0U;
     engine::voxel::SurfaceAnchor replayAnchor{}; // Replay-owned historical anchor (#81)
-    SurfaceAnchorInteriorColumn replayInteriorColumn{};
     std::vector<RecordedSurfaceShift> replayShifts;
 };
 
@@ -33,7 +32,6 @@ struct SurfaceRegionPersistenceState {
     std::uint64_t lastCapturedPlanetCompletedStepCount = 0ULL;
     double lastCapturedPlanetSyncedTimeSeconds = -1.0;
     std::unordered_map<std::uint64_t, engine::gpu::CompactPlanetCellSnapshot> recordedPlanetCellSnapshots;
-    SurfaceAnchorInteriorColumn activeSurfaceInteriorColumn{};
     std::vector<CachedSurfaceRegion> surfaceRegionCache;
     std::vector<VisitedSurfaceRegionHistory> visitedRegionHistories;
     VisitedSurfaceRegionHistory activeRegionHistory{};

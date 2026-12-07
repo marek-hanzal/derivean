@@ -1,4 +1,4 @@
-// Cohesive SDL_GPU buffer/transfer lifecycle and single-pass surface/ledger upload and download helpers (363 lines).
+// Cohesive SDL_GPU buffer/transfer lifecycle and single-pass surface/ledger/interior upload and download helpers (413 lines).
 #include "simulation/fn/GpuTransferOperations.hpp"
 
 #include <cstring>
@@ -18,13 +18,6 @@ void releaseTransferIfValid(SDL_GPUDevice* device, SDL_GPUTransferBuffer*& trans
     if (transferHandle != nullptr) {
         SDL_ReleaseGPUTransferBuffer(device, transferHandle);
         transferHandle = nullptr;
-    }
-}
-
-void releasePipelineIfValid(SDL_GPUDevice* device, SDL_GPUComputePipeline*& pipelineHandle) noexcept {
-    if (pipelineHandle != nullptr) {
-        SDL_ReleaseGPUComputePipeline(device, pipelineHandle);
-        pipelineHandle = nullptr;
     }
 }
 
@@ -52,16 +45,18 @@ void releaseGpuSimulationResources(GpuSimulationResources& resources) noexcept {
     }
     resources.lastDispatchedIncludedPlanetSnapshot = false;
 
-    releasePipelineIfValid(device, resources.planetEdgeFluxPipeline);
-    releasePipelineIfValid(device, resources.planetCellUpdatePipeline);
-    releasePipelineIfValid(device, resources.planetRadiativeJumpPipeline);
-    releasePipelineIfValid(device, resources.surfaceFluidStepPipeline);
-    releasePipelineIfValid(device, resources.surfaceRadiativeJumpPipeline);
-    releasePipelineIfValid(device, resources.surfaceFluidCouplePipeline);
-    releasePipelineIfValid(device, resources.surfaceCouplingRefluxPipeline);
-    releasePipelineIfValid(device, resources.surfaceFluidShiftPipeline);
-    releasePipelineIfValid(device, resources.surfaceLedgerAccumulatePipeline);
-    releasePipelineIfValid(device, resources.surfaceProbePipeline);
+    // Compute pipelines are owned by GraphicsDevice's pipeline cache.
+    resources.planetEdgeFluxPipeline = nullptr;
+    resources.planetCellUpdatePipeline = nullptr;
+    resources.planetRadiativeJumpPipeline = nullptr;
+    resources.surfaceFluidStepPipeline = nullptr;
+    resources.surfaceRadiativeJumpPipeline = nullptr;
+    resources.surfaceAnchorInteriorStepPipeline = nullptr;
+    resources.surfaceFluidCouplePipeline = nullptr;
+    resources.surfaceCouplingRefluxPipeline = nullptr;
+    resources.surfaceFluidShiftPipeline = nullptr;
+    resources.surfaceLedgerAccumulatePipeline = nullptr;
+    resources.surfaceProbePipeline = nullptr;
 
     releaseBufferIfValid(device, resources.materialTableBuffer);
     releaseBufferIfValid(device, resources.planetEdgeBuffer);
@@ -79,6 +74,7 @@ void releaseGpuSimulationResources(GpuSimulationResources& resources) noexcept {
     releaseBufferIfValid(device, resources.probeOutputBuffer);
     releaseBufferIfValid(device, resources.surfacePlanetPatchBuffer);
     releaseBufferIfValid(device, resources.probeHorizonSeamPatchBuffer);
+    releaseBufferIfValid(device, resources.surfaceAnchorInteriorBuffer);
 
     releaseTransferIfValid(device, resources.planetUploadStagingBuffer);
     releaseTransferIfValid(device, resources.planetMantleLayerUploadStagingBuffer);
@@ -86,6 +82,7 @@ void releaseGpuSimulationResources(GpuSimulationResources& resources) noexcept {
     releaseTransferIfValid(device, resources.ledgerUploadStagingBuffer);
     releaseTransferIfValid(device, resources.surfacePlanetPatchUploadBuffer);
     releaseTransferIfValid(device, resources.probeHorizonSeamPatchUploadBuffer);
+    releaseTransferIfValid(device, resources.surfaceAnchorInteriorUploadBuffer);
     resources.probeHorizonSeamTriangleCount = 0U;
     resources.cachedProbeSeamPlanetCellCount = 0U;
     resources.cachedProbeSeamAnchorUp = glm::vec3{0.0f, 0.0f, 0.0f};
@@ -97,6 +94,7 @@ void releaseGpuSimulationResources(GpuSimulationResources& resources) noexcept {
     releaseTransferIfValid(device, resources.planetMantleLayerDownloadBuffer);
     releaseTransferIfValid(device, resources.surfaceDownloadBuffer);
     releaseTransferIfValid(device, resources.ledgerDownloadBuffer);
+    releaseTransferIfValid(device, resources.surfaceAnchorInteriorDownloadBuffer);
 
     resources.gpuDevice = nullptr;
 }
@@ -250,19 +248,23 @@ bool uploadSurfaceBoundaryLedgerBlocking(
 bool downloadActiveSurfaceAndLedger(
     const GpuSimulationResources& resources,
     std::vector<engine::gpu::GpuSurfaceCellState>& outStates,
-    std::array<SurfaceDomainLedgerEntry, engine::gpu::gpuSurfaceDomainCount>& outLedger
+    std::array<SurfaceDomainLedgerEntry, engine::gpu::gpuSurfaceDomainCount>& outLedger,
+    SurfaceAnchorInteriorColumn& outAnchorInteriorColumn
 ) {
     if (resources.gpuDevice == nullptr ||
         resources.surfaceCellStateBuffers[resources.activeSurfaceBufferIndex] == nullptr ||
         resources.surfaceDownloadBuffer == nullptr ||
         resources.domainBoundaryLedgerBuffer == nullptr ||
-        resources.ledgerDownloadBuffer == nullptr) {
+        resources.ledgerDownloadBuffer == nullptr ||
+        resources.surfaceAnchorInteriorBuffer == nullptr ||
+        resources.surfaceAnchorInteriorDownloadBuffer == nullptr) {
         return false;
     }
     const std::uint32_t surfaceBytes =
         engine::gpu::gpuSurfaceTotalCellCount * static_cast<std::uint32_t>(sizeof(engine::gpu::GpuSurfaceCellState));
     const std::uint32_t ledgerBytes =
         engine::gpu::gpuSurfaceDomainCount * static_cast<std::uint32_t>(sizeof(SurfaceDomainLedgerEntry));
+    const std::uint32_t anchorInteriorBytes = static_cast<std::uint32_t>(sizeof(SurfaceAnchorInteriorColumn));
     outStates.resize(engine::gpu::gpuSurfaceTotalCellCount);
 
     SDL_GPUCommandBuffer* commandBuffer = SDL_AcquireGPUCommandBuffer(resources.gpuDevice);
@@ -276,6 +278,10 @@ bool downloadActiveSurfaceAndLedger(
     SDL_GPUBufferRegion ledgerSource{resources.domainBoundaryLedgerBuffer, 0U, ledgerBytes};
     SDL_GPUTransferBufferLocation ledgerDestination{resources.ledgerDownloadBuffer, 0U};
     SDL_DownloadFromGPUBuffer(copyPass, &ledgerSource, &ledgerDestination);
+
+    SDL_GPUBufferRegion interiorSource{resources.surfaceAnchorInteriorBuffer, 0U, anchorInteriorBytes};
+    SDL_GPUTransferBufferLocation interiorDestination{resources.surfaceAnchorInteriorDownloadBuffer, 0U};
+    SDL_DownloadFromGPUBuffer(copyPass, &interiorSource, &interiorDestination);
     SDL_EndGPUCopyPass(copyPass);
 
     SDL_GPUFence* fence = SDL_SubmitGPUCommandBufferAndAcquireFence(commandBuffer);
@@ -299,6 +305,14 @@ bool downloadActiveSurfaceAndLedger(
     }
     std::memcpy(outLedger.data(), mappedLedger, ledgerBytes);
     SDL_UnmapGPUTransferBuffer(resources.gpuDevice, resources.ledgerDownloadBuffer);
+
+    void* mappedInterior =
+        SDL_MapGPUTransferBuffer(resources.gpuDevice, resources.surfaceAnchorInteriorDownloadBuffer, false);
+    if (mappedInterior == nullptr) {
+        return false;
+    }
+    std::memcpy(&outAnchorInteriorColumn, mappedInterior, anchorInteriorBytes);
+    SDL_UnmapGPUTransferBuffer(resources.gpuDevice, resources.surfaceAnchorInteriorDownloadBuffer);
     return true;
 }
 
@@ -306,6 +320,7 @@ bool uploadActiveSurfaceAndLedger(
     const GpuSimulationResources& resources,
     std::span<const engine::gpu::GpuSurfaceCellState> states,
     const std::array<SurfaceDomainLedgerEntry, engine::gpu::gpuSurfaceDomainCount>& ledger,
+    const SurfaceAnchorInteriorColumn& anchorInteriorColumn,
     bool waitForCompletion
 ) noexcept {
     if (resources.gpuDevice == nullptr ||
@@ -313,13 +328,16 @@ bool uploadActiveSurfaceAndLedger(
         resources.surfaceCellStateBuffers[resources.activeSurfaceBufferIndex] == nullptr ||
         resources.surfaceUploadStagingBuffer == nullptr ||
         resources.domainBoundaryLedgerBuffer == nullptr ||
-        resources.ledgerUploadStagingBuffer == nullptr) {
+        resources.ledgerUploadStagingBuffer == nullptr ||
+        resources.surfaceAnchorInteriorBuffer == nullptr ||
+        resources.surfaceAnchorInteriorUploadBuffer == nullptr) {
         return false;
     }
     const std::uint32_t surfaceBytes =
         static_cast<std::uint32_t>(states.size() * sizeof(engine::gpu::GpuSurfaceCellState));
     const std::uint32_t ledgerBytes =
         engine::gpu::gpuSurfaceDomainCount * static_cast<std::uint32_t>(sizeof(SurfaceDomainLedgerEntry));
+    const std::uint32_t anchorInteriorBytes = static_cast<std::uint32_t>(sizeof(SurfaceAnchorInteriorColumn));
 
     void* mappedSurface = SDL_MapGPUTransferBuffer(resources.gpuDevice, resources.surfaceUploadStagingBuffer, true);
     if (mappedSurface == nullptr) {
@@ -335,6 +353,14 @@ bool uploadActiveSurfaceAndLedger(
     std::memcpy(mappedLedger, ledger.data(), ledgerBytes);
     SDL_UnmapGPUTransferBuffer(resources.gpuDevice, resources.ledgerUploadStagingBuffer);
 
+    void* mappedInterior =
+        SDL_MapGPUTransferBuffer(resources.gpuDevice, resources.surfaceAnchorInteriorUploadBuffer, true);
+    if (mappedInterior == nullptr) {
+        return false;
+    }
+    std::memcpy(mappedInterior, &anchorInteriorColumn, anchorInteriorBytes);
+    SDL_UnmapGPUTransferBuffer(resources.gpuDevice, resources.surfaceAnchorInteriorUploadBuffer);
+
     SDL_GPUCommandBuffer* commandBuffer = SDL_AcquireGPUCommandBuffer(resources.gpuDevice);
     SDL_GPUCopyPass* copyPass = SDL_BeginGPUCopyPass(commandBuffer);
     SDL_GPUTransferBufferLocation surfaceSource{resources.surfaceUploadStagingBuffer, 0U};
@@ -346,6 +372,10 @@ bool uploadActiveSurfaceAndLedger(
     SDL_GPUTransferBufferLocation ledgerSource{resources.ledgerUploadStagingBuffer, 0U};
     SDL_GPUBufferRegion ledgerDestination{resources.domainBoundaryLedgerBuffer, 0U, ledgerBytes};
     SDL_UploadToGPUBuffer(copyPass, &ledgerSource, &ledgerDestination, true);
+
+    SDL_GPUTransferBufferLocation interiorSource{resources.surfaceAnchorInteriorUploadBuffer, 0U};
+    SDL_GPUBufferRegion interiorDestination{resources.surfaceAnchorInteriorBuffer, 0U, anchorInteriorBytes};
+    SDL_UploadToGPUBuffer(copyPass, &interiorSource, &interiorDestination, true);
     SDL_EndGPUCopyPass(copyPass);
 
     if (waitForCompletion) {
@@ -358,6 +388,26 @@ bool uploadActiveSurfaceAndLedger(
         SDL_SubmitGPUCommandBuffer(commandBuffer);
     }
     return true;
+}
+
+void uploadSurfaceAnchorInteriorWithinCommandBuffer(
+    SDL_GPUCommandBuffer* commandBuffer,
+    const GpuSimulationResources& resources,
+    const SurfaceAnchorInteriorColumn& anchorInteriorColumn
+) noexcept {
+    if (commandBuffer == nullptr || resources.gpuDevice == nullptr ||
+        resources.surfaceAnchorInteriorBuffer == nullptr ||
+        resources.surfaceAnchorInteriorUploadBuffer == nullptr) {
+        return;
+    }
+    uploadBufferWithinCommandBuffer(
+        resources.gpuDevice,
+        commandBuffer,
+        resources.surfaceAnchorInteriorBuffer,
+        resources.surfaceAnchorInteriorUploadBuffer,
+        &anchorInteriorColumn,
+        static_cast<std::uint32_t>(sizeof(SurfaceAnchorInteriorColumn))
+    );
 }
 
 } // namespace derivean::render::simulation

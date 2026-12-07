@@ -475,8 +475,7 @@ void applyInteriorGeothermalExchangeGpu(
 }
 
 // Slice 4.3 (#95): Explicit 3-layer separation (Chemical Crust / Mechanical Lithosphere / Asthenosphere),
-// conserved-mass magmatic differentiation, crust age, and Airy + thermal isostatic topography.
-// Mirrors CrustalDifferentiationAndIsostasy.cpp identically.
+// conserved-mass magmatic differentiation, crust age, and Airy + thermal isostatic topography (GPU-only authority, #112).
 float computeCrustBulkDensityGpu(float4 diffDensityParams, float felsicFraction) {
     const float rhoMantle = max(diffDensityParams.x, 1000.0);
     const float rhoFelsic = max(diffDensityParams.z, 1000.0);

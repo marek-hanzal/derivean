@@ -4,6 +4,7 @@
 #include "gpu/fn/BuildSurfaceCrustReliefParams.hpp"
 #include "material/fn/PhaseEquilibrium.hpp"
 #include "planet/fn/InspectPlanetState.hpp"
+#include "simulation/fn/GpuTransferOperations.hpp"
 #include "simulation/fn/SurfaceComputeDispatch.hpp"
 
 #include <algorithm>
@@ -101,7 +102,9 @@ void advanceReplayBudgetOnCommandBuffer(
             );
             replay.replayAnchor = recordedShift.targetAnchor;
             if (recordedShift.updatesInteriorColumn) {
-                replay.replayInteriorColumn = recordedShift.targetInteriorColumn;
+                uploadSurfaceAnchorInteriorWithinCommandBuffer(
+                    commandBuffer, resources, recordedShift.targetInteriorColumn
+                );
             }
             ++replay.shiftHistoryCursor;
             ++executedThisCall;
@@ -117,7 +120,6 @@ void advanceReplayBudgetOnCommandBuffer(
                     resources,
                     worldState,
                     replay.replayAnchor,
-                    replay.replayInteriorColumn,
                     event.startElapsedSeconds,
                     event.deltaSeconds
                 );
@@ -137,7 +139,6 @@ void advanceReplayBudgetOnCommandBuffer(
                         resources,
                         worldState,
                         replay.replayAnchor,
-                        replay.replayInteriorColumn,
                         event.startElapsedSeconds,
                         event.deltaSeconds
                     );
@@ -157,7 +158,6 @@ void advanceReplayBudgetOnCommandBuffer(
         replay.replayShifts[replay.shiftHistoryCursor].eventIndex > totalEvents;
 
     if (allEventsReplayed && allDueShiftsReplayed) {
-        persistence.activeSurfaceInteriorColumn = replay.replayInteriorColumn;
         replay.isActive = false;
         worldState.pendingSurfaceTransition.isReplayInProgress = false;
         worldState.pendingSurfaceTransition.replayProgressFraction = 1.0;
@@ -186,7 +186,6 @@ void queueOrCompleteSurfaceReplay(
     SurfaceRegionPersistenceState& persistence,
     engine::world::SimulationWorldState& worldState,
     const engine::voxel::SurfaceAnchor& initialReplayAnchor,
-    const SurfaceAnchorInteriorColumn& initialReplayInteriorColumn,
     std::uint64_t replayStartEvent,
     std::uint64_t executedStepCount,
     std::vector<RecordedSurfaceShift> shiftsToReplay
@@ -195,7 +194,6 @@ void queueOrCompleteSurfaceReplay(
         (executedStepCount > replayStartEvent) ? (executedStepCount - replayStartEvent) : 0ULL;
     const std::uint64_t totalWorkItems = remainingEvents + static_cast<std::uint64_t>(shiftsToReplay.size());
     if (totalWorkItems == 0ULL) {
-        persistence.activeSurfaceInteriorColumn = initialReplayInteriorColumn;
         worldState.pendingSurfaceTransition.isReplayInProgress = false;
         worldState.pendingSurfaceTransition.replayProgressFraction = 1.0;
         publishArrivalSurfaceFootHeight(resources, worldState);
@@ -208,7 +206,6 @@ void queueOrCompleteSurfaceReplay(
     persistence.replayState.replayStartEventIndex = replayStartEvent;
     persistence.replayState.shiftHistoryCursor = 0U;
     persistence.replayState.replayAnchor = initialReplayAnchor;
-    persistence.replayState.replayInteriorColumn = initialReplayInteriorColumn;
     persistence.replayState.replayShifts = std::move(shiftsToReplay);
     worldState.pendingSurfaceTransition.isReplayInProgress = true;
     worldState.pendingSurfaceTransition.replayProgressFraction = 0.0;

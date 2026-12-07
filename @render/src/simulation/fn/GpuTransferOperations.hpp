@@ -2,6 +2,7 @@
 
 #include "gpu/type/GpuSurfaceCellState.hpp"
 #include "simulation/type/GpuSimulationResources.hpp"
+#include "simulation/type/SurfaceAnchorInteriorColumn.hpp"
 #include "simulation/type/SurfaceDomainLedgerEntry.hpp"
 
 #include <SDL3/SDL_gpu.h>
@@ -60,20 +61,29 @@ bool uploadSurfaceBoundaryLedgerBlocking(
     const std::array<SurfaceDomainLedgerEntry, engine::gpu::gpuSurfaceDomainCount>& ledger
 ) noexcept;
 
-// Downloads both the active surface buffer and domain boundary ledger in a single GPU copy pass and fence (#111).
+// Downloads active surface cells, domain boundary ledger, and GPU anchor interior column in one copy pass + fence (#111, #112).
 bool downloadActiveSurfaceAndLedger(
     const GpuSimulationResources& resources,
     std::vector<engine::gpu::GpuSurfaceCellState>& outStates,
-    std::array<SurfaceDomainLedgerEntry, engine::gpu::gpuSurfaceDomainCount>& outLedger
+    std::array<SurfaceDomainLedgerEntry, engine::gpu::gpuSurfaceDomainCount>& outLedger,
+    SurfaceAnchorInteriorColumn& outAnchorInteriorColumn
 );
 
-// Uploads both the active surface buffer and domain boundary ledger in a single GPU copy pass (#111).
+// Uploads active surface cells, domain boundary ledger, and GPU anchor interior column in one copy pass (#111, #112).
 // When waitForCompletion is false, GPU command-queue FIFO ordering guarantees completion before subsequent passes.
 bool uploadActiveSurfaceAndLedger(
     const GpuSimulationResources& resources,
     std::span<const engine::gpu::GpuSurfaceCellState> states,
     const std::array<SurfaceDomainLedgerEntry, engine::gpu::gpuSurfaceDomainCount>& ledger,
+    const SurfaceAnchorInteriorColumn& anchorInteriorColumn,
     bool waitForCompletion = false
+) noexcept;
+
+// Uploads the 32-byte GPU anchor interior column state onto an open command buffer (zero stalls).
+void uploadSurfaceAnchorInteriorWithinCommandBuffer(
+    SDL_GPUCommandBuffer* commandBuffer,
+    const GpuSimulationResources& resources,
+    const SurfaceAnchorInteriorColumn& anchorInteriorColumn
 ) noexcept;
 
 } // namespace derivean::render::simulation

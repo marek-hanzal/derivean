@@ -1,6 +1,7 @@
 #pragma once
 
 #include "material/type/LinearRgbColor.hpp"
+#include "material/type/MaterialProperties.hpp"
 
 namespace derivean::simulation::material {
 
@@ -8,5 +9,16 @@ namespace derivean::simulation::material {
 // approximations (Wyman, Sloan & Shirley 2013) to produce physical linear sRGB chromaticity
 // scaled by relative thermal emission luminance.
 LinearRgbColor computeBlackbodyLinearRgb(double temperatureKelvin) noexcept;
+
+// Stefan-Boltzmann outgoing net radiative heat flux [W/m^2] from a surface at temperatureKelvin
+// into deep space at spaceTemperatureKelvin (Stefan 1879; Boltzmann 1884).
+double computeRadiativeHeatFluxWattsPerSquareMeter(
+    double thermalEmissivity,
+    double temperatureKelvin,
+    double spaceTemperatureKelvin
+) noexcept;
+
+// Broadband linear solar albedo derived from the material's linear reflectance (ITU-R BT.709 luminance).
+double computeSurfaceSolarAlbedo(const MaterialProperties& materialProperties) noexcept;
 
 } // namespace derivean::simulation::material

@@ -1,13 +1,15 @@
 // Cohesive Spherical Centroidal Voronoi Tessellation (SCVT) generator, Lloyd relaxation,
-// dual Delaunay adjacency/hierarchy builder, and exact barycentric locator (365 lines).
+// dual Delaunay adjacency/hierarchy builder, thread-safe memoization cache, and exact barycentric locator (773 lines).
 #include "sphere/fn/BuildVoronoiSphereGrid.hpp"
 
 #include "math/fn/Vector3DoubleOperations.hpp"
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
 #include <limits>
+#include <mutex>
 #include <numbers>
 #include <unordered_map>
 #include <utility>
@@ -245,6 +247,33 @@ std::uint32_t resolveGeodesicRefinementPasses(double targetCellSpacingKilometers
     return static_cast<std::uint32_t>(std::clamp(std::round(exactPasses), 1.0, 7.0));
 }
 
+struct VoronoiGridCacheKey {
+    std::uint64_t spacingBits = 0ULL;
+    std::uint64_t radiusBits = 0ULL;
+    std::uint32_t lloydIterations = 0U;
+
+    bool operator==(const VoronoiGridCacheKey& other) const noexcept = default;
+};
+
+struct VoronoiGridCacheKeyHash {
+    std::size_t operator()(const VoronoiGridCacheKey& key) const noexcept {
+        std::size_t hashValue = std::hash<std::uint64_t>{}(key.spacingBits);
+        hashValue ^= std::hash<std::uint64_t>{}(key.radiusBits) + 0x9E3779B97F4A7C15ULL + (hashValue << 6U) + (hashValue >> 2U);
+        hashValue ^= std::hash<std::uint32_t>{}(key.lloydIterations) + 0x9E3779B97F4A7C15ULL + (hashValue << 6U) + (hashValue >> 2U);
+        return hashValue;
+    }
+};
+
+struct VoronoiGridCacheStorage {
+    std::mutex cacheMutex;
+    std::unordered_map<VoronoiGridCacheKey, VoronoiSphereGrid, VoronoiGridCacheKeyHash> entries;
+};
+
+VoronoiGridCacheStorage& getVoronoiGridCacheStorage() {
+    static VoronoiGridCacheStorage storage{};
+    return storage;
+}
+
 } // namespace
 
 VoronoiSphereGrid buildVoronoiSphereGrid(
@@ -252,6 +281,20 @@ VoronoiSphereGrid buildVoronoiSphereGrid(
     double planetRadiusMeters,
     std::uint32_t lloydRelaxationIterations
 ) {
+    const VoronoiGridCacheKey cacheKey{
+        std::bit_cast<std::uint64_t>(targetCellSpacingKilometers),
+        std::bit_cast<std::uint64_t>(planetRadiusMeters),
+        lloydRelaxationIterations,
+    };
+    {
+        auto& storage = getVoronoiGridCacheStorage();
+        std::scoped_lock lock(storage.cacheMutex);
+        const auto cachedIterator = storage.entries.find(cacheKey);
+        if (cachedIterator != storage.entries.end()) {
+            return cachedIterator->second;
+        }
+    }
+
     const std::uint32_t refinementPasses =
         resolveGeodesicRefinementPasses(targetCellSpacingKilometers, planetRadiusMeters);
 
@@ -589,6 +632,14 @@ VoronoiSphereGrid buildVoronoiSphereGrid(
     grid.meanCellSpacingKilometers = std::sqrt(meanCellAreaSquareMeters) * 1.0e-3;
     grid.maximumCentroidOffsetFraction =
         (grid.minimumCellWidthMeters > 0.0) ? (maximumCentroidOffsetMeters / grid.minimumCellWidthMeters) : 0.0;
+    {
+        auto& storage = getVoronoiGridCacheStorage();
+        std::scoped_lock lock(storage.cacheMutex);
+        if (storage.entries.size() >= 16U) {
+            storage.entries.clear();
+        }
+        storage.entries.emplace(cacheKey, grid);
+    }
     return grid;
 }
 

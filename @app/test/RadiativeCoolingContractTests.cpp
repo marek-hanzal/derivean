@@ -1,8 +1,10 @@
+// Cohesive GPU contract test suite for Slice 2.1 radiative cooling, Stefan-Boltzmann flux, GPU semigroup consistency, Audusse well-balanced rest, and Coulomb friction bounds (393 lines).
 #include "GpuContractTestHelpers.hpp"
 #include "GpuContractTests.hpp"
 
+#include "material/fn/BlackbodyRadiation.hpp"
+#include "material/fn/MaterialCatalog.hpp"
 #include "math/fn/Vector3DoubleOperations.hpp"
-#include "planet/fn/AdvancePlanetContinuum.hpp"
 #include "planet/fn/InitializePlanetState.hpp"
 #include "planet/fn/InspectPlanetState.hpp"
 
@@ -42,21 +44,26 @@ bool verifyLiveGpuRadiativeCoolingUnbiased76(const render::device::GraphicsDevic
 
     constexpr double totalDurationSeconds = 10.0;
 
-    // 1. Exact FP64 CPU reference for 10.0 s radiative cooling on uniform 2000 m, 2250 K planet.
-    engine::world::SimulationWorldState cpuReferenceWorld = buildUniformStationaryWorld();
-    derivean::simulation::planet::advancePlanetRadiativeJump(
-        cpuReferenceWorld.planetGrid,
-        cpuReferenceWorld.planetConfiguration,
-        cpuReferenceWorld.currentPlanetState,
-        totalDurationSeconds
+    // 1. Analytic Stefan-Boltzmann expectation for 10.0 s radiative cooling on uniform 2000 m, 2250 K planet
+    //    (over 10 s, dT ~ 0.002 K << 2250 K, so P_0 * dt matches the exact integral to < 1e-5).
+    const engine::world::SimulationWorldState analyticRefWorld = buildUniformStationaryWorld();
+    const auto primaryProperties = derivean::simulation::material::getMaterialProperties(
+        analyticRefWorld.planetConfiguration.primaryFluidMaterial
     );
-    const auto cpuDiagnostics = derivean::simulation::planet::computePlanetDiagnostics(
-        cpuReferenceWorld.planetGrid,
-        cpuReferenceWorld.planetConfiguration,
-        cpuReferenceWorld.currentPlanetState
-    );
-    const double referenceRadiatedJoules = cpuDiagnostics.totalRadiatedEnergyJoules;
-    const double referenceMeanTemperature = cpuDiagnostics.meanTemperatureKelvin;
+    const double initialFluxWattsPerSquareMeter =
+        derivean::simulation::material::computeRadiativeHeatFluxWattsPerSquareMeter(
+            primaryProperties.thermalEmissivity,
+            2250.0,
+            analyticRefWorld.planetConfiguration.spaceBackgroundTemperatureKelvin
+        );
+    const double referenceRadiatedJoules =
+        initialFluxWattsPerSquareMeter * analyticRefWorld.planetGrid.totalSurfaceAreaSquareMeters * totalDurationSeconds;
+    const double arealHeatCapacity =
+        primaryProperties.referenceDensityKilogramsPerCubicMeter *
+        primaryProperties.specificHeatCapacityJoulesPerKilogramKelvin *
+        analyticRefWorld.planetConfiguration.referenceFluidDepthMeters;
+    const double referenceMeanTemperature =
+        2250.0 - (initialFluxWattsPerSquareMeter * totalDurationSeconds) / arealHeatCapacity;
 
     // 2. Single 10.0 s GPU radiative jump.
     engine::world::SimulationWorldState gpuJumpWorld = buildUniformStationaryWorld();
@@ -164,23 +171,23 @@ bool verifyLiveGpuRadiativeCoolingUnbiased76(const render::device::GraphicsDevic
         const double postJumpRadiatedJoules = postJumpWorld.latestPlanetDiagnostics.totalRadiatedEnergyJoules;
         const double postJumpBudgetDrift = postJumpWorld.latestPlanetDiagnostics.relativeEnergyBudgetDrift;
 
-        // Build independent FP64 CPU reference starting from the exact post-jump GPU state.
-        auto computeFp64ExpectedLoss = [&](double intervalSeconds) -> double {
-            derivean::simulation::planet::PlanetState cpuCopy = postJumpWorld.currentPlanetState;
-            const auto before = derivean::simulation::planet::computePlanetDiagnostics(
-                postJumpWorld.planetGrid, postJumpWorld.planetConfiguration, cpuCopy
+        // Analytic Stefan-Boltzmann energy loss expectation from the exact post-jump GPU temperature
+        // (over 180-360 s at ~400 K, dT ~ 1e-5 K so A * eps * sigma * (T^4 - T_space^4) * dt is exact to < 1e-5).
+        const double postJumpMeanTempKelvin = postJumpWorld.latestPlanetDiagnostics.meanTemperatureKelvin;
+        const double postJumpFluxWattsPerSquareMeter =
+            derivean::simulation::material::computeRadiativeHeatFluxWattsPerSquareMeter(
+                primaryProperties.thermalEmissivity,
+                postJumpMeanTempKelvin,
+                postJumpWorld.planetConfiguration.spaceBackgroundTemperatureKelvin
             );
-            derivean::simulation::planet::advancePlanetRadiativeJump(
-                postJumpWorld.planetGrid, postJumpWorld.planetConfiguration, cpuCopy, intervalSeconds
-            );
-            const auto after = derivean::simulation::planet::computePlanetDiagnostics(
-                postJumpWorld.planetGrid, postJumpWorld.planetConfiguration, cpuCopy
-            );
-            return before.totalThermalEnergyJoules - after.totalThermalEnergyJoules;
+        auto computeAnalyticExpectedLoss = [&](double intervalSeconds) -> double {
+            return postJumpFluxWattsPerSquareMeter *
+                   postJumpWorld.planetGrid.totalSurfaceAreaSquareMeters *
+                   intervalSeconds;
         };
 
-        const double expectedLoss180 = computeFp64ExpectedLoss(180.0);
-        const double expectedLoss360 = computeFp64ExpectedLoss(360.0);
+        const double expectedLoss180 = computeAnalyticExpectedLoss(180.0);
+        const double expectedLoss360 = computeAnalyticExpectedLoss(360.0);
 
         auto advanceLive60HzInterval = [&](int stepCount) {
             constexpr double stepSeconds = 1.0 / 60.0;

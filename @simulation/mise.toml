@@ -6,16 +6,11 @@ hide = true
 run = "xmake config --yes --mode=release --builddir=../.out/simulation/build"
 
 [tasks.build]
-description = "Build simulation library, headless diagnostics CLI, and unit tests"
+description = "Build simulation contracts library and pure unit tests"
 depends = ["configure"]
-run = "xmake build --yes derivean-simulation derivean-diagnostics simulation-tests"
+run = "xmake build --yes derivean-simulation simulation-tests"
 
 [tasks.test]
-description = "Run deterministic physics and conservation tests"
+description = "Run deterministic topology, catalog, astronomy, Pass DAG, and initial-state unit tests"
 depends = ["build"]
 run = "../.out/simulation/simulation-tests"
-
-[tasks.diagnostics]
-description = "Run headless Year-0 magma ocean diagnostics and timing report"
-depends = ["build"]
-run = "../.out/simulation/derivean-diagnostics"

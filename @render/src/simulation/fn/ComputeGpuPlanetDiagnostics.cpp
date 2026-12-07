@@ -2,8 +2,7 @@
 #include "simulation/fn/ComputeGpuPlanetDiagnostics.hpp"
 
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
-#include "interior/fn/CrustalDifferentiationAndIsostasy.hpp"
-#include "interior/fn/InteriorThermalEngine.hpp"
+#include "interior/fn/InteriorProperties.hpp"
 #include "material/fn/MaterialCatalog.hpp"
 
 #include <algorithm>

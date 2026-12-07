@@ -1,11 +1,10 @@
-// Cohesive deterministic SCVT planet initializer: seeded waves, surface temperatures, emergent 2-layer post-Theia mantle fluctuations & CG Helmholtz equilibrium, initial crust & Slice 4.3 3-layer baseline (502 lines).
+// Cohesive deterministic SCVT planet initializer: seeded waves, surface temperatures, emergent 2-layer post-Theia mantle fluctuations & CG Helmholtz equilibrium, initial crust & Slice 4.3 3-layer baseline (490 lines).
 #include "planet/fn/InitializePlanetState.hpp"
 
-#include "interior/fn/CrustalDifferentiationAndIsostasy.hpp"
-#include "interior/fn/InteriorThermalEngine.hpp"
+#include "interior/fn/InteriorProperties.hpp"
+#include "material/fn/BlackbodyRadiation.hpp"
 #include "material/fn/MaterialCatalog.hpp"
 #include "material/fn/PhaseEquilibrium.hpp"
-#include "material/fn/RadiativeTransfer.hpp"
 #include "math/fn/DeterministicHash.hpp"
 #include "math/fn/Vector3DoubleOperations.hpp"
 #include "pipeline/fn/CompileSimulationGraph.hpp"
@@ -235,20 +234,6 @@ PlanetState initializePlanetState(
     state.asthenosphereLog10ViscosityPascalSeconds.resize(totalCellCount, 22.29);
     state.dynamicTopographyMeters.resize(totalCellCount, 0.0);
     state.isostaticElevationMeters.resize(totalCellCount, 0.0);
-
-    state.scratchVelocityX.resize(totalCellCount, 0.0);
-    state.scratchVelocityY.resize(totalCellCount, 0.0);
-    state.scratchVelocityZ.resize(totalCellCount, 0.0);
-    state.scratchWaveSpeedMetersPerSecond.resize(totalCellCount, 0.0);
-    state.scratchHydrostaticPressure.resize(totalCellCount, 0.0);
-    state.scratchDepthFluxAccumulator.resize(totalCellCount, 0.0);
-    state.scratchEnthalpyFluxAccumulator.resize(totalCellCount, 0.0);
-    state.scratchMomentumFluxX.resize(totalCellCount, 0.0);
-    state.scratchMomentumFluxY.resize(totalCellCount, 0.0);
-    state.scratchMomentumFluxZ.resize(totalCellCount, 0.0);
-    state.scratchMantleFluxAccumulator.resize(totalCellCount, 0.0);
-    state.scratchLowerMantleFluxAccumulator.resize(totalCellCount, 0.0);
-    state.scratchBroadMantleFluxAccumulator.resize(totalCellCount, 0.0);
 
     const auto elevationModes = buildSeededWaveModes(configuration.randomSeed, 100ULL);
     const auto temperatureModes = buildSeededWaveModes(configuration.randomSeed, 500ULL);

@@ -119,3 +119,18 @@ target("derivean-gpu-tests")
             add_ldflags("-Wl,-dead_strip", {force = true})
         end
     end
+
+target("derivean-diagnostics")
+    set_kind("binary")
+    set_default(false)
+    add_files("tool/DiagnosticsMain.cpp")
+    add_deps("derivean-engine", "derivean-render")
+    add_packages("libsdl3")
+    set_targetdir("../.out/app")
+
+    if is_plat("macosx") then
+        add_frameworks("Cocoa", "Metal", "QuartzCore", "IOKit", "CoreVideo")
+        if is_mode("release") then
+            add_ldflags("-Wl,-dead_strip", {force = true})
+        end
+    end

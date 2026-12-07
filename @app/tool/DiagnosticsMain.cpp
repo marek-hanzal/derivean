@@ -1,0 +1,239 @@
+#include "device/service/GraphicsDevice.hpp"
+#include "material/fn/MaterialCatalog.hpp"
+#include "planet/fn/InitializePlanetState.hpp"
+#include "planet/fn/InspectPlanetState.hpp"
+#include "simulation/service/GpuSimulationEngine.hpp"
+#include "sphere/fn/BuildVoronoiSphereGrid.hpp"
+#include "world/fn/SimulationWorldFunctions.hpp"
+
+#include <SDL3/SDL.h>
+#include <SDL3/SDL_main.h>
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <string_view>
+
+int main(int argumentCount, char** argumentValues) {
+    using namespace derivean;
+
+    std::uint64_t liveStepCount = 120ULL;
+    double stepDeltaSeconds = 1.0 / 60.0;
+    double jumpDurationDays = 0.0;
+    double targetCellSpacingKilometers = 110.0;
+    std::uint32_t lloydRelaxationIterations = 12U;
+    std::uint64_t randomSeed = 42ULL;
+    double probeLatitudeDegrees = 12.0;
+    double probeLongitudeDegrees = 25.0;
+
+    for (int argumentIndex = 1; argumentIndex < argumentCount; ++argumentIndex) {
+        const std::string_view argument(argumentValues[argumentIndex]);
+        if (argument == "--steps" && argumentIndex + 1 < argumentCount) {
+            liveStepCount = std::strtoull(argumentValues[++argumentIndex], nullptr, 10);
+        } else if (argument == "--step-seconds" && argumentIndex + 1 < argumentCount) {
+            stepDeltaSeconds = std::strtod(argumentValues[++argumentIndex], nullptr);
+        } else if (argument == "--jump-days" && argumentIndex + 1 < argumentCount) {
+            jumpDurationDays = std::strtod(argumentValues[++argumentIndex], nullptr);
+        } else if (argument == "--spacing-km" && argumentIndex + 1 < argumentCount) {
+            targetCellSpacingKilometers = std::strtod(argumentValues[++argumentIndex], nullptr);
+        } else if (argument == "--lloyd" && argumentIndex + 1 < argumentCount) {
+            lloydRelaxationIterations = static_cast<std::uint32_t>(std::strtoul(argumentValues[++argumentIndex], nullptr, 10));
+        } else if (argument == "--seed" && argumentIndex + 1 < argumentCount) {
+            randomSeed = std::strtoull(argumentValues[++argumentIndex], nullptr, 10);
+        } else if (argument == "--latitude" && argumentIndex + 1 < argumentCount) {
+            probeLatitudeDegrees = std::strtod(argumentValues[++argumentIndex], nullptr);
+        } else if (argument == "--longitude" && argumentIndex + 1 < argumentCount) {
+            probeLongitudeDegrees = std::strtod(argumentValues[++argumentIndex], nullptr);
+        }
+    }
+
+    if (!SDL_Init(SDL_INIT_VIDEO)) {
+        std::fprintf(stderr, "[diagnostics] SDL_Init failed: %s\n", SDL_GetError());
+        return 1;
+    }
+
+    render::device::GraphicsDevice graphicsDevice;
+    if (!graphicsDevice.initialize(nullptr)) {
+        std::fprintf(stderr, "[diagnostics] GraphicsDevice headless initialization failed.\n");
+        SDL_Quit();
+        return 1;
+    }
+
+    const auto initializationStart = std::chrono::steady_clock::now();
+    engine::world::SimulationWorldState worldState = engine::world::createInitialSimulationWorld(randomSeed);
+    if (std::abs(targetCellSpacingKilometers - worldState.planetConfiguration.targetCellSpacingKilometers) > 1.0e-6 ||
+        lloydRelaxationIterations != worldState.planetConfiguration.lloydRelaxationIterations) {
+        worldState.planetConfiguration.targetCellSpacingKilometers = targetCellSpacingKilometers;
+        worldState.planetConfiguration.lloydRelaxationIterations = lloydRelaxationIterations;
+        worldState.planetGrid = simulation::sphere::buildVoronoiSphereGrid(
+            worldState.planetConfiguration.targetCellSpacingKilometers,
+            worldState.planetConfiguration.planetRadiusMeters,
+            worldState.planetConfiguration.lloydRelaxationIterations
+        );
+        worldState.initialPlanetState = simulation::planet::initializePlanetState(
+            worldState.planetGrid,
+            worldState.planetConfiguration
+        );
+        worldState.currentPlanetState = worldState.initialPlanetState;
+        worldState.latestPlanetDiagnostics = simulation::planet::computePlanetDiagnostics(
+            worldState.planetGrid,
+            worldState.planetConfiguration,
+            worldState.initialPlanetState
+        );
+    }
+
+    render::simulation::GpuSimulationEngine gpuSimulationEngine;
+    if (!gpuSimulationEngine.initialize(graphicsDevice, worldState)) {
+        std::fprintf(stderr, "[diagnostics] GpuSimulationEngine initialization failed.\n");
+        graphicsDevice.shutdown();
+        SDL_Quit();
+        return 1;
+    }
+    const auto initializationEnd = std::chrono::steady_clock::now();
+    const double initializationMilliseconds =
+        std::chrono::duration<double, std::milli>(initializationEnd - initializationStart).count();
+
+    const auto liveRunStart = std::chrono::steady_clock::now();
+    constexpr std::uint64_t kCommandBatchSize = 60ULL;
+    for (std::uint64_t batchStart = 0ULL; batchStart < liveStepCount; batchStart += kCommandBatchSize) {
+        const std::uint64_t batchEnd = std::min(batchStart + kCommandBatchSize, liveStepCount);
+        SDL_GPUCommandBuffer* commandBuffer = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
+        for (std::uint64_t stepIndex = batchStart; stepIndex < batchEnd; ++stepIndex) {
+            worldState.elapsedSimulationSeconds += stepDeltaSeconds;
+            worldState.completedSimulationSteps += 1ULL;
+            gpuSimulationEngine.dispatchFrameSimulation(
+                commandBuffer,
+                worldState,
+                stepDeltaSeconds,
+                glm::vec3{0.0f, 2.0f, 0.0f},
+                glm::vec3{0.0f, -0.5f, -0.866f},
+                false
+            );
+        }
+        SDL_SubmitGPUCommandBuffer(commandBuffer);
+    }
+    SDL_WaitForGPUIdle(graphicsDevice.deviceHandle());
+    const auto liveRunEnd = std::chrono::steady_clock::now();
+    const double liveRunMilliseconds =
+        std::chrono::duration<double, std::milli>(liveRunEnd - liveRunStart).count();
+
+    double jumpRunMilliseconds = 0.0;
+    if (jumpDurationDays > 0.0) {
+        const auto jumpStart = std::chrono::steady_clock::now();
+        SDL_GPUCommandBuffer* jumpCommandBuffer = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
+        gpuSimulationEngine.dispatchRadiativeTimeJump(jumpCommandBuffer, worldState, jumpDurationDays * 86400.0);
+        SDL_SubmitGPUCommandBuffer(jumpCommandBuffer);
+        SDL_WaitForGPUIdle(graphicsDevice.deviceHandle());
+        const auto jumpEnd = std::chrono::steady_clock::now();
+        jumpRunMilliseconds = std::chrono::duration<double, std::milli>(jumpEnd - jumpStart).count();
+    }
+
+    if (!gpuSimulationEngine.syncCurrentPlanetStateBlocking(worldState)) {
+        std::fprintf(stderr, "[diagnostics] GPU planet state readback failed.\n");
+        gpuSimulationEngine.shutdown();
+        graphicsDevice.shutdown();
+        SDL_Quit();
+        return 1;
+    }
+
+    const simulation::planet::PlanetDiagnostics finalDiagnostics = worldState.latestPlanetDiagnostics;
+    const simulation::math::Vector3Double probeDirection =
+        simulation::sphere::computeDirectionFromGeographicDegrees(probeLatitudeDegrees, probeLongitudeDegrees);
+    const simulation::planet::PlanetCellSample probeSample = simulation::planet::samplePlanetAtDirection(
+        worldState.planetGrid,
+        worldState.planetConfiguration,
+        worldState.currentPlanetState,
+        probeDirection
+    );
+
+    const char* backendDriverName = SDL_GetGPUDeviceDriver(graphicsDevice.deviceHandle());
+    const auto activeMaterialProperties =
+        simulation::material::getMaterialProperties(worldState.currentPlanetState.primaryFluidMaterial);
+    const double millisecondsPerLiveStep =
+        (liveStepCount > 0ULL) ? (liveRunMilliseconds / static_cast<double>(liveStepCount)) : 0.0;
+
+    std::printf("=== DeRivean GPU Production Simulation Diagnostics (%.*s on %s) ===\n",
+                static_cast<int>(activeMaterialProperties.displayName.size()),
+                activeMaterialProperties.displayName.data(),
+                backendDriverName != nullptr ? backendDriverName : "unknown");
+    std::printf("Grid: SCVT %.1f km mean spacing (%u Lloyd iters) = %u cells (%zu orthogonal edges), area max/min = %.4f, max centroid err = %.3f%%, min spacing = %.1f km\n",
+                worldState.planetGrid.meanCellSpacingKilometers,
+                worldState.planetGrid.lloydRelaxationIterations,
+                worldState.planetGrid.totalCellCount,
+                worldState.planetGrid.edges.size(),
+                worldState.planetGrid.maximumToMinimumAreaRatio,
+                worldState.planetGrid.maximumCentroidOffsetFraction * 100.0,
+                worldState.planetGrid.minimumCellWidthMeters * 1.0e-3);
+    std::printf("Timing: init = %.2f ms | live = %llu x %.4f s in %.2f ms (%.3f ms/step)",
+                initializationMilliseconds,
+                static_cast<unsigned long long>(liveStepCount),
+                stepDeltaSeconds,
+                liveRunMilliseconds,
+                millisecondsPerLiveStep);
+    if (jumpDurationDays > 0.0) {
+        std::printf(" | jump +%.2f d in %.2f ms", jumpDurationDays, jumpRunMilliseconds);
+    }
+    std::printf(" | elapsed = %.2f s (%.4f d)\n",
+                finalDiagnostics.elapsedTimeSeconds,
+                finalDiagnostics.elapsedTimeSeconds / 86400.0);
+    std::printf("Mass Conservation:    M = %.6e kg | dM/M0 = %+.3e | Crust+Mantle Drift = %+.3e\n",
+                finalDiagnostics.totalFluidMassKilograms,
+                finalDiagnostics.relativeMassDrift,
+                finalDiagnostics.relativeCrustMantleMassDrift);
+    std::printf("Thermal Energy:       E = %.6e J  | Radiated = %.6e J (%.3e W) | Solar = %.6e J | Budget Drift = %+.3e\n",
+                finalDiagnostics.totalThermalEnergyJoules,
+                finalDiagnostics.totalRadiatedEnergyJoules,
+                finalDiagnostics.instantaneousRadiatedPowerWatts,
+                finalDiagnostics.totalAbsorbedSolarEnergyJoules,
+                finalDiagnostics.relativeEnergyBudgetDrift);
+    std::printf("Deep Interior:        T_mantle = %.1f..%.1f K (mean %.2f K) | Radiogenic = %.2f TW (%.3e J) | Lid = %.2f..%.2f m | ChemCrust = %.2f m (max %.2f m, f_max = %.3f) | Relief = %.1f..%.1f m\n",
+                finalDiagnostics.minimumMantleTemperatureKelvin,
+                finalDiagnostics.maximumMantleTemperatureKelvin,
+                finalDiagnostics.meanMantleTemperatureKelvin,
+                finalDiagnostics.instantaneousRadiogenicPowerWatts * 1.0e-12,
+                finalDiagnostics.totalRadiogenicEnergyJoules,
+                finalDiagnostics.minimumCrustThicknessMeters,
+                finalDiagnostics.maximumCrustThicknessMeters,
+                finalDiagnostics.meanChemicalCrustThicknessMeters,
+                finalDiagnostics.maximumChemicalCrustThicknessMeters,
+                finalDiagnostics.maximumCrustFelsicFraction,
+                finalDiagnostics.minimumBedrockElevationMeters,
+                finalDiagnostics.maximumBedrockElevationMeters);
+    std::printf("Mechanical Energy:    E = %.6e J\n",
+                finalDiagnostics.totalMechanicalEnergyJoules);
+    std::printf("Depth [m]:            min = %.3f | mean = %.3f | max = %.3f\n",
+                finalDiagnostics.minimumDepthMeters,
+                finalDiagnostics.meanDepthMeters,
+                finalDiagnostics.maximumDepthMeters);
+    std::printf("Temperature [K]:      min = %.2f | mean = %.2f | max = %.2f\n",
+                finalDiagnostics.minimumTemperatureKelvin,
+                finalDiagnostics.meanTemperatureKelvin,
+                finalDiagnostics.maximumTemperatureKelvin);
+    std::printf("Flow & Stability:     max speed = %.4f m/s | Courant = %.4f\n",
+                finalDiagnostics.maximumFlowSpeedMetersPerSecond,
+                finalDiagnostics.courantFriedrichsLewyNumber);
+    std::printf("\nProbe (lat %.2f deg, lon %.2f deg) -> Voronoi cell %u (%u-gon):\n",
+                probeSample.latitudeDegrees,
+                probeSample.longitudeDegrees,
+                probeSample.cellIndex,
+                static_cast<unsigned int>(probeSample.polygonVertexCount));
+    std::printf("  Depth = %.3f m (offset %+.3f m, dh/dt = %+.4e m/s)\n",
+                probeSample.fluidDepthMeters,
+                probeSample.surfaceElevationOffsetMeters,
+                probeSample.depthRateMetersPerSecond);
+    std::printf("  Temperature = %.2f K (dT/dt = %+.4e K/s) | Density = %.1f kg/m^3 | Viscosity = %.4f Pa*s\n",
+                probeSample.temperatureKelvin,
+                probeSample.temperatureRateKelvinPerSecond,
+                probeSample.densityKilogramsPerCubicMeter,
+                probeSample.viscosityPascalSeconds);
+    std::printf("  Velocity = %.4f m/s (East %+.4f, North %+.4f)\n",
+                probeSample.flowSpeedMetersPerSecond,
+                probeSample.flowEastMetersPerSecond,
+                probeSample.flowNorthMetersPerSecond);
+
+    gpuSimulationEngine.shutdown();
+    graphicsDevice.shutdown();
+    SDL_Quit();
+    return 0;
+}

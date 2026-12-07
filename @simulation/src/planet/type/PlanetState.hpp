@@ -69,21 +69,6 @@ struct PlanetState {
     std::vector<double> asthenosphereLog10ViscosityPascalSeconds;
     std::vector<double> dynamicTopographyMeters;
     std::vector<double> isostaticElevationMeters;
-
-    // Scratch buffers reused across substeps to avoid per-step heap allocations.
-    std::vector<double> scratchVelocityX;
-    std::vector<double> scratchVelocityY;
-    std::vector<double> scratchVelocityZ;
-    std::vector<double> scratchWaveSpeedMetersPerSecond;
-    std::vector<double> scratchHydrostaticPressure;
-    std::vector<double> scratchDepthFluxAccumulator;
-    std::vector<double> scratchEnthalpyFluxAccumulator;
-    std::vector<double> scratchMomentumFluxX;
-    std::vector<double> scratchMomentumFluxY;
-    std::vector<double> scratchMomentumFluxZ;
-    std::vector<double> scratchMantleFluxAccumulator;
-    std::vector<double> scratchLowerMantleFluxAccumulator;
-    std::vector<double> scratchBroadMantleFluxAccumulator;
 };
 
 } // namespace derivean::simulation::planet

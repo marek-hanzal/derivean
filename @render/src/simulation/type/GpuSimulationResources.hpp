@@ -29,6 +29,7 @@ struct GpuSimulationResources {
     SDL_GPUComputePipeline* planetRadiativeJumpPipeline = nullptr;
     SDL_GPUComputePipeline* surfaceFluidStepPipeline = nullptr;
     SDL_GPUComputePipeline* surfaceRadiativeJumpPipeline = nullptr;
+    SDL_GPUComputePipeline* surfaceAnchorInteriorStepPipeline = nullptr;
     SDL_GPUComputePipeline* surfaceFluidCouplePipeline = nullptr;
     SDL_GPUComputePipeline* surfaceCouplingRefluxPipeline = nullptr;
     SDL_GPUComputePipeline* surfaceFluidShiftPipeline = nullptr;
@@ -48,6 +49,7 @@ struct GpuSimulationResources {
     SDL_GPUBuffer* probeOutputBuffer = nullptr;
     SDL_GPUBuffer* surfacePlanetPatchBuffer = nullptr;
     SDL_GPUBuffer* probeHorizonSeamPatchBuffer = nullptr;
+    SDL_GPUBuffer* surfaceAnchorInteriorBuffer = nullptr;
 
     static constexpr std::size_t kProbeRingSlotCount = 4U;
 
@@ -57,6 +59,7 @@ struct GpuSimulationResources {
     SDL_GPUTransferBuffer* ledgerUploadStagingBuffer = nullptr;
     SDL_GPUTransferBuffer* surfacePlanetPatchUploadBuffer = nullptr;
     SDL_GPUTransferBuffer* probeHorizonSeamPatchUploadBuffer = nullptr;
+    SDL_GPUTransferBuffer* surfaceAnchorInteriorUploadBuffer = nullptr;
     std::uint32_t probeHorizonSeamTriangleCount = 0U;
     std::uint32_t cachedProbeSeamPlanetCellCount = 0U;
     glm::vec3 cachedProbeSeamAnchorUp{0.0f, 0.0f, 0.0f};
@@ -66,6 +69,7 @@ struct GpuSimulationResources {
     SDL_GPUTransferBuffer* planetMantleLayerDownloadBuffer = nullptr;
     SDL_GPUTransferBuffer* surfaceDownloadBuffer = nullptr;
     SDL_GPUTransferBuffer* ledgerDownloadBuffer = nullptr;
+    SDL_GPUTransferBuffer* surfaceAnchorInteriorDownloadBuffer = nullptr;
 
     std::array<SDL_GPUFence*, kProbeRingSlotCount> probeFences{nullptr, nullptr, nullptr, nullptr};
     std::array<std::uint64_t, kProbeRingSlotCount> probeSequences{0ULL, 0ULL, 0ULL, 0ULL};

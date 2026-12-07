@@ -2,12 +2,7 @@
 
 #include "material/fn/MaterialCatalog.hpp"
 #include "material/fn/PhaseEquilibrium.hpp"
-#include "material/fn/RadiativeTransfer.hpp"
 #include "pipeline/fn/CompileSimulationGraph.hpp"
-#include "planet/fn/AdvancePlanetContinuum.hpp"
-#include "planet/fn/InitializePlanetState.hpp"
-#include "planet/fn/InspectPlanetState.hpp"
-#include "sphere/fn/BuildVoronoiSphereGrid.hpp"
 
 #include <array>
 #include <cmath>
@@ -44,8 +39,6 @@ void testSimulationPassDagValidation() {
         "Pass DAG: canonical planet, radiative-jump, and surface step graphs compile cleanly"
     );
 
-    // Ablation: disabling an optional Process pass (radiative or interior geothermal) is valid,
-    // while disabling an Equilibration pass is rejected.
     const std::array<std::string_view, 2> disableOptionalProcesses = {
         "planet_radiative_cooling",
         "planet_interior_geothermal",
@@ -58,7 +51,6 @@ void testSimulationPassDagValidation() {
         "Pass DAG: allows disabling Process passes for ablation and forbids disabling mandatory Equilibration"
     );
 
-    // Cycle detection rejects circular dependencies.
     const std::array<SimulationPassSpecification, 2> cyclicPasses = {{
         {"pass_alpha", K::Process, F::FluidDepth, F::FluidDepth, {"pass_beta"}, F::None, F::None},
         {"pass_beta", K::Process, F::FluidDepth, F::FluidDepth, {"pass_alpha"}, F::None, F::None},
@@ -68,7 +60,6 @@ void testSimulationPassDagValidation() {
         "Pass DAG: Kahn topological sort rejects cyclic pass graphs"
     );
 
-    // Missing Equilibration pass after dirtying TotalEnthalpy is rejected.
     const std::array<SimulationPassSpecification, 2> missingEquilibration = {{
         {"cool_only", K::Process, F::TotalEnthalpy, F::TotalEnthalpy, {}, F::TotalEnthalpy, F::None},
         {"read_temp", K::Process, F::Temperature, F::Momentum, {"cool_only"}, F::None, F::None},
@@ -79,11 +70,10 @@ void testSimulationPassDagValidation() {
     );
 }
 
-void testSlice2PhaseEquilibriumLatentHeatAndSolidification() {
+void testSlice2PhaseEquilibriumInvariants() {
     using namespace derivean::simulation;
     const material::MaterialIdentifier moltenPeridotite =
         material::makeMoltenMaterial(material::MaterialIdentifier::Peridotite);
-    const material::MaterialProperties peridotiteProps = material::getMaterialProperties(moltenPeridotite);
 
     // 1. Exact invertible enthalpy <-> (T, solidFraction, phase) map for Peridotite (1400..2000 K, L_f = 400 kJ/kg).
     const double theta2250 = material::computeSpecificEnthalpyEquivalentKelvin(2250.0, moltenPeridotite);
@@ -118,61 +108,6 @@ void testSlice2PhaseEquilibriumLatentHeatAndSolidification() {
             iceEq.effectiveMaterialIdentifier == material::MaterialIdentifier::Ice && iceEq.isRheologicallyLocked,
         "Slice 2 (#77): Pure Water preserves isothermal 273.15 K freezing plateau and locks into Ice below solidus"
     );
-
-    // 3. 3-regime analytical cooling semigroup consistency across Liquid -> Mush -> Solid (365 x 1d == 1 x 365d).
-    double steppedTheta = theta2250;
-    for (int dayIndex = 0; dayIndex < 365; ++dayIndex) {
-        steppedTheta = material::advanceEnthalpyRadiativeCooling(
-            steppedTheta, peridotiteProps, 2000.0, material::cosmicMicrowaveBackgroundTemperatureKelvin, 86400.0
-        );
-    }
-    const double jumpedTheta = material::advanceEnthalpyRadiativeCooling(
-        theta2250, peridotiteProps, 2000.0, material::cosmicMicrowaveBackgroundTemperatureKelvin, 365.0 * 86400.0
-    );
-    requireTest(
-        std::abs(steppedTheta - jumpedTheta) < 1.0e-6 && jumpedTheta < 1400.0,
-        "Slice 2 (#77): 3-regime latent-heat radiative cooling is semigroup-exact across Liquid->Mush->Solid (< 1e-6 K)"
-    );
-
-    // 4. Full planetary solidification: +1y jump solidifies a non-plume magma ocean below 1400 K, locks Peridotite crust,
-    //    arrests all continuum flow to 0.0 m/s, and conserves total mass & total enthalpy (sensible + latent) to < 1e-13.
-    planet::PlanetConfiguration configuration{};
-    configuration.targetCellSpacingKilometers = 440.0;
-    configuration.enableRadiativeCoolingToSpace = true;
-    configuration.interiorConfiguration.enableMantleConvectionAndPlumes = false;
-    configuration.randomSeed = 77ULL;
-    const sphere::VoronoiSphereGrid grid = sphere::buildVoronoiSphereGrid(
-        configuration.targetCellSpacingKilometers, configuration.planetRadiusMeters, 8U
-    );
-    planet::PlanetState state = planet::initializePlanetState(grid, configuration);
-
-    // First run a few live steps so non-zero wave velocities exist before solidification.
-    for (int stepIndex = 0; stepIndex < 10; ++stepIndex) {
-        planet::advancePlanetContinuum(grid, configuration, state, 120.0);
-    }
-    const planet::PlanetDiagnostics moltenDiagnostics = planet::computePlanetDiagnostics(grid, configuration, state);
-
-    // Jump +1 year to freeze the global magma ocean completely below its 1400 K solidus.
-    planet::advancePlanetRadiativeJump(grid, configuration, state, 365.25 * 86400.0);
-    // Advance live continuum after solidification to prove solid crust remains immobilized & mass-conserved.
-    for (int stepIndex = 0; stepIndex < 10; ++stepIndex) {
-        planet::advancePlanetContinuum(grid, configuration, state, 120.0);
-    }
-    const planet::PlanetDiagnostics solidDiagnostics = planet::computePlanetDiagnostics(grid, configuration, state);
-    const planet::PlanetCellSample sampleCell = planet::samplePlanetCellByIndex(grid, configuration, state, 0U);
-
-    requireTest(
-        moltenDiagnostics.maximumFlowSpeedMetersPerSecond > 0.01 &&
-            solidDiagnostics.maximumTemperatureKelvin < 1400.0 &&
-            solidDiagnostics.meanSolidFraction > 0.999999 &&
-            solidDiagnostics.maximumFlowSpeedMetersPerSecond == 0.0 &&
-            sampleCell.materialIdentifier == material::MaterialIdentifier::Peridotite &&
-            sampleCell.solidFraction == 1.0 &&
-            sampleCell.viscosityPascalSeconds >= 1.0e12 &&
-            std::abs(solidDiagnostics.relativeMassDrift) < 1.0e-13 &&
-            std::abs(solidDiagnostics.relativeEnergyBudgetDrift) < 1.0e-13,
-        "Slice 2 (#77): +1y cooling solidifies Peridotite below 1400 K, arrests flow to 0 m/s, retains lithology, conserves mass+latent energy"
-    );
 }
 
 } // namespace
@@ -180,7 +115,7 @@ void testSlice2PhaseEquilibriumLatentHeatAndSolidification() {
 int runPhaseEquilibriumAndPassDagTests() {
     localFailureCount = 0;
     testSimulationPassDagValidation();
-    testSlice2PhaseEquilibriumLatentHeatAndSolidification();
+    testSlice2PhaseEquilibriumInvariants();
     return localFailureCount;
 }
 

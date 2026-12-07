@@ -3,7 +3,7 @@
 
 #include "gpu/constant/GpuSurfaceDomainConstants.hpp"
 #include "gpu/fn/BuildSurfaceCrustReliefParams.hpp"
-#include "interior/fn/CrustalDifferentiationAndIsostasy.hpp"
+#include "interior/fn/InteriorProperties.hpp"
 #include "material/fn/MaterialCatalog.hpp"
 #include "material/fn/PhaseEquilibrium.hpp"
 #include "math/fn/DeterministicHash.hpp"

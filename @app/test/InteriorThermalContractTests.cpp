@@ -1,12 +1,10 @@
-// Cohesive GPU contract tests for Slice 4.1 (#93), Slice 4.2b (#106) & Slice 4.3 (#95): interior parity, 48-bit energy closure, emergent 2-layer Rayleigh-Benard plumes, 3-layer separation, differentiation, crust age, Airy isostatic mountains/basins propagated to D0-D3 voxels, and same-seed A/B toggles (1710 lines).
+// Cohesive GPU contract tests for Slice 4.1 (#93), Slice 4.2b (#106) & Slice 4.3 (#95): GPU 48-bit energy closure, emergent 2-layer Rayleigh-Benard plumes, 3-layer separation, differentiation, crust age, Airy isostatic mountains/basins propagated to D0-D3 voxels, #95 mass-cap/remelt conservation, and same-seed A/B toggles (1769 lines).
 #include "GpuContractTestHelpers.hpp"
 #include "GpuContractTests.hpp"
 
-#include "interior/fn/CrustalDifferentiationAndIsostasy.hpp"
-#include "interior/fn/InteriorThermalEngine.hpp"
+#include "interior/fn/InteriorProperties.hpp"
 #include "material/fn/PhaseEquilibrium.hpp"
 #include "math/fn/Vector3DoubleOperations.hpp"
-#include "planet/fn/AdvancePlanetContinuum.hpp"
 #include "planet/fn/InitializePlanetState.hpp"
 #include "planet/fn/InspectPlanetState.hpp"
 #include "sphere/fn/BuildVoronoiSphereGrid.hpp"
@@ -40,7 +38,7 @@ bool verifyInteriorThermalEngineAndCrustGrowth93(const render::device::GraphicsD
     using namespace derivean::simulation;
     constexpr double kYearSeconds = 365.25 * 86400.0;
 
-    // 1. Slice 4.1 (#93): Homogeneous conductive CPU FP64 vs GPU 48-bit parity + 5-term energy closure
+    // 1. Slice 4.1 (#93): Homogeneous conductive GPU 48-bit 5-term energy closure & analytic radiogenic accounting
     //    across 60 Hz live steps, +1y, +10y, and +100y (monotonic conductive flux decay as crust thickens).
     {
         engine::world::SimulationWorldState gpuWorld = engine::world::createInitialSimulationWorld(93ULL);
@@ -49,8 +47,6 @@ bool verifyInteriorThermalEngineAndCrustGrowth93(const render::device::GraphicsD
         gpuWorld.planetConfiguration.interiorConfiguration.enableMantleConvectionAndPlumes = false;
         gpuWorld.initialPlanetState = planet::initializePlanetState(gpuWorld.planetGrid, gpuWorld.planetConfiguration);
         gpuWorld.currentPlanetState = gpuWorld.initialPlanetState;
-
-        planet::PlanetState cpuState = gpuWorld.initialPlanetState;
 
         render::simulation::GpuSimulationEngine gpuEngine;
         if (!gpuEngine.initialize(graphicsDevice, gpuWorld)) {
@@ -65,7 +61,6 @@ bool verifyInteriorThermalEngineAndCrustGrowth93(const render::device::GraphicsD
                 gpuEngine.dispatchFrameSimulation(
                     cmd, gpuWorld, dt, glm::vec3{0.0f, 2.0f, 0.0f}, glm::vec3{0.0f, -1.0f, 0.0f}, false
                 );
-                planet::advancePlanetContinuum(gpuWorld.planetGrid, gpuWorld.planetConfiguration, cpuState, dt);
             }
             SDL_SubmitGPUCommandBuffer(cmd);
             SDL_WaitForGPUIdle(graphicsDevice.deviceHandle());
@@ -84,7 +79,6 @@ bool verifyInteriorThermalEngineAndCrustGrowth93(const render::device::GraphicsD
             SDL_SubmitGPUCommandBuffer(cmd);
             SDL_WaitForGPUIdle(graphicsDevice.deviceHandle());
         }
-        planet::advancePlanetRadiativeJump(gpuWorld.planetGrid, gpuWorld.planetConfiguration, cpuState, kYearSeconds);
         if (!gpuEngine.syncCurrentPlanetStateBlocking(gpuWorld)) {
             gpuEngine.shutdown();
             return false;
@@ -97,7 +91,6 @@ bool verifyInteriorThermalEngineAndCrustGrowth93(const render::device::GraphicsD
             SDL_SubmitGPUCommandBuffer(cmd);
             SDL_WaitForGPUIdle(graphicsDevice.deviceHandle());
         }
-        planet::advancePlanetRadiativeJump(gpuWorld.planetGrid, gpuWorld.planetConfiguration, cpuState, 9.0 * kYearSeconds);
 
         {
             SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
@@ -106,7 +99,6 @@ bool verifyInteriorThermalEngineAndCrustGrowth93(const render::device::GraphicsD
                 gpuEngine.dispatchFrameSimulation(
                     cmd, gpuWorld, dt, glm::vec3{0.0f, 2.0f, 0.0f}, glm::vec3{0.0f, -1.0f, 0.0f}, false
                 );
-                planet::advancePlanetContinuum(gpuWorld.planetGrid, gpuWorld.planetConfiguration, cpuState, dt);
             }
             SDL_SubmitGPUCommandBuffer(cmd);
             SDL_WaitForGPUIdle(graphicsDevice.deviceHandle());
@@ -116,7 +108,6 @@ bool verifyInteriorThermalEngineAndCrustGrowth93(const render::device::GraphicsD
             return false;
         }
         const auto gpu10yDiag = gpuWorld.latestPlanetDiagnostics;
-        const auto cpu10yDiag = planet::computePlanetDiagnostics(gpuWorld.planetGrid, gpuWorld.planetConfiguration, cpuState);
         const double drift10ySurfaceNorm = std::abs(computeSurfaceNormalizedBudgetResidual(gpuWorld));
 
         {
@@ -133,29 +124,29 @@ bool verifyInteriorThermalEngineAndCrustGrowth93(const render::device::GraphicsD
         const auto gpu100yDiag = gpuWorld.latestPlanetDiagnostics;
         const double drift100ySurfaceNorm = std::abs(computeSurfaceNormalizedBudgetResidual(gpuWorld));
 
-        const double tempParityErr = std::abs(gpu10yDiag.meanTemperatureKelvin - cpu10yDiag.meanTemperatureKelvin);
-        const double mantleParityErr =
-            std::abs(gpu10yDiag.meanMantleTemperatureKelvin - cpu10yDiag.meanMantleTemperatureKelvin);
-        const double crustParityErr =
-            std::abs(gpu10yDiag.meanCrustThicknessMeters - cpu10yDiag.meanCrustThicknessMeters);
+        const auto& interiorCfg = gpuWorld.planetConfiguration.interiorConfiguration;
+        const double totalMantleMassKg =
+            gpuWorld.planetGrid.totalSurfaceAreaSquareMeters *
+            interiorCfg.mantleReferenceDensityKilogramsPerCubicMeter *
+            interiorCfg.mantleEffectiveThermalThicknessMeters;
+        const double analyticRadiogenic10yJoules =
+            totalMantleMassKg *
+            interior::computeIntervalRadiogenicSpecificEnergyJoulesPerKilogram(
+                interiorCfg,
+                gpuWorld.planetConfiguration.astronomyConfiguration.initialEpochAgeSeconds,
+                gpu10yDiag.elapsedTimeSeconds
+            );
         const double radiogenicRelErr =
-            std::abs(gpu10yDiag.totalRadiogenicEnergyJoules - cpu10yDiag.totalRadiogenicEnergyJoules) /
-            std::max(cpu10yDiag.totalRadiogenicEnergyJoules, 1.0);
-        const double geoFluxRelErr =
-            std::abs(gpu10yDiag.meanBasalGeothermalFluxWattsPerSquareMeter -
-                     cpu10yDiag.meanBasalGeothermalFluxWattsPerSquareMeter) /
-            std::max(cpu10yDiag.meanBasalGeothermalFluxWattsPerSquareMeter, 1.0e-6);
+            std::abs(gpu10yDiag.totalRadiogenicEnergyJoules - analyticRadiogenic10yJoules) /
+            std::max(analyticRadiogenic10yJoules, 1.0);
 
         std::printf(
-            "[test-gpu] #93 Slice 4.1 GPU (+10y -> +100y): crust=%.2f->%.2f m q_geo=%.2f->%.2f W/m^2 P_rad=%.1f TW | parity(dT=%.4f K, dTm=%.2e K, dCrust=%.4f m, rad=%.2e) | budgetDrift=%+.2e (surfNorm=%.2e)\n",
+            "[test-gpu] #93 Slice 4.1 GPU (+10y -> +100y): crust=%.2f->%.2f m q_geo=%.2f->%.2f W/m^2 P_rad=%.1f TW | radAnalyticErr=%.2e | budgetDrift=%+.2e (surfNorm=%.2e)\n",
             gpu10yDiag.meanCrustThicknessMeters,
             gpu100yDiag.meanCrustThicknessMeters,
             gpu10yDiag.meanBasalGeothermalFluxWattsPerSquareMeter,
             gpu100yDiag.meanBasalGeothermalFluxWattsPerSquareMeter,
             gpu10yDiag.instantaneousRadiogenicPowerWatts * 1.0e-12,
-            tempParityErr,
-            mantleParityErr,
-            crustParityErr,
             radiogenicRelErr,
             gpu100yDiag.relativeEnergyBudgetDrift,
             drift100ySurfaceNorm
@@ -169,22 +160,18 @@ bool verifyInteriorThermalEngineAndCrustGrowth93(const render::device::GraphicsD
             gpu100yDiag.meanCrustThicknessMeters <= gpu10yDiag.meanCrustThicknessMeters ||
             gpu100yDiag.meanBasalGeothermalFluxWattsPerSquareMeter >=
                 gpu10yDiag.meanBasalGeothermalFluxWattsPerSquareMeter ||
-            tempParityErr > 0.5 ||
-            mantleParityErr > 5.0e-4 ||
-            crustParityErr > 0.05 ||
             radiogenicRelErr > 1.0e-3 ||
-            geoFluxRelErr > 1.0e-3 ||
             std::abs(gpu10yDiag.relativeEnergyBudgetDrift) > 1.0e-10 ||
             drift10ySurfaceNorm > 1.0e-7 ||
             std::abs(gpu100yDiag.relativeEnergyBudgetDrift) > 1.0e-10 ||
             drift100ySurfaceNorm > 1.0e-7) {
             std::fprintf(
                 stderr,
-                "[test-gpu] FAILED (#93 GPU parity/conservation): crust(1y/10y/100y)=%.2f/%.2f/%.2f m parity(T=%.4f Tm=%.3e crust=%.4f rad=%.3e flux=%.3e) drift(live/10y/100y)=%.3e/%.3e/%.3e\n",
+                "[test-gpu] FAILED (#93 GPU conservation): crust(1y/10y/100y)=%.2f/%.2f/%.2f m radErr=%.3e drift(live/10y/100y)=%.3e/%.3e/%.3e\n",
                 gpu1yDiag.meanCrustThicknessMeters,
                 gpu10yDiag.meanCrustThicknessMeters,
                 gpu100yDiag.meanCrustThicknessMeters,
-                tempParityErr, mantleParityErr, crustParityErr, radiogenicRelErr, geoFluxRelErr,
+                radiogenicRelErr,
                 liveSurfaceNormDrift, drift10ySurfaceNorm, drift100ySurfaceNorm
             );
             return false;
@@ -271,14 +258,6 @@ bool verifyInteriorThermalEngineAndCrustGrowth93(const render::device::GraphicsD
         insulatedWorld.currentPlanetState = insulatedWorld.initialPlanetState;
         insulatedWorld.isSimulationPaused = true;
 
-        planet::PlanetState insulatedCpuState = insulatedWorld.initialPlanetState;
-        planet::advancePlanetRadiativeJump(
-            insulatedWorld.planetGrid, insulatedWorld.planetConfiguration, insulatedCpuState, 10.0 * kYearSeconds
-        );
-        const auto insulatedCpuDiag = planet::computePlanetDiagnostics(
-            insulatedWorld.planetGrid, insulatedWorld.planetConfiguration, insulatedCpuState
-        );
-
         render::simulation::GpuSimulationEngine insulatedEngine;
         if (!insulatedEngine.initialize(graphicsDevice, insulatedWorld)) {
             return false;
@@ -296,20 +275,32 @@ bool verifyInteriorThermalEngineAndCrustGrowth93(const render::device::GraphicsD
         }
         const auto& diag = insulatedWorld.latestPlanetDiagnostics;
         const double surfNormDrift = std::abs(computeSurfaceNormalizedBudgetResidual(insulatedWorld));
-        const double insulatedTempParityErr =
-            std::abs(diag.meanTemperatureKelvin - insulatedCpuDiag.meanTemperatureKelvin);
+        const auto& insIntCfg = insulatedWorld.planetConfiguration.interiorConfiguration;
+        const double insMantleMassKg =
+            insulatedWorld.planetGrid.totalSurfaceAreaSquareMeters *
+            insIntCfg.mantleReferenceDensityKilogramsPerCubicMeter *
+            insIntCfg.mantleEffectiveThermalThicknessMeters;
+        const double expectedRadJoules =
+            insMantleMassKg *
+            interior::computeIntervalRadiogenicSpecificEnergyJoulesPerKilogram(
+                insIntCfg,
+                insulatedWorld.planetConfiguration.astronomyConfiguration.initialEpochAgeSeconds,
+                10.0 * kYearSeconds
+            );
+        const double radAnalyticRelErr =
+            std::abs(diag.totalRadiogenicEnergyJoules - expectedRadJoules) / std::max(expectedRadJoules, 1.0);
         if (diag.meanTemperatureKelvin <= 1200.0 ||
             diag.totalRadiogenicEnergyJoules <= 0.0 ||
             diag.totalRadiatedEnergyJoules != 0.0 ||
-            insulatedTempParityErr > 1.0e-3 ||
+            radAnalyticRelErr > 1.0e-3 ||
             std::abs(diag.relativeEnergyBudgetDrift) > 1.0e-10 ||
             surfNormDrift > 1.0e-7) {
             std::fprintf(
                 stderr,
-                "[test-gpu] FAILED (#93 GPU insulated radiogenic jump): T=%.4f K (cpu=%.4f K) E_radGen=%.3e J E_space=%.3e J drift=%+.3e surfNorm=%.3e\n",
+                "[test-gpu] FAILED (#93 GPU insulated radiogenic jump): T=%.4f K E_radGen=%.3e J (err=%.2e) E_space=%.3e J drift=%+.3e surfNorm=%.3e\n",
                 diag.meanTemperatureKelvin,
-                insulatedCpuDiag.meanTemperatureKelvin,
                 diag.totalRadiogenicEnergyJoules,
+                radAnalyticRelErr,
                 diag.totalRadiatedEnergyJoules,
                 diag.relativeEnergyBudgetDrift,
                 surfNormDrift
@@ -319,9 +310,9 @@ bool verifyInteriorThermalEngineAndCrustGrowth93(const render::device::GraphicsD
     }
 
     // 4. Slice 4.2b (#106): GPU emergent 2-layer Rayleigh-Benard mantle convection, self-nucleating volcanic
-    //    hotspots, CPU/GPU parity, conservative lateral diffusion, and emergent crustal remelting on 40,962 SCVT cells.
+    //    hotspots, conservative lateral diffusion, and emergent crustal remelting on 40,962 SCVT cells.
     {
-        // 4a. Default planet +100y (zero seeded blobs at t=0): emergent volcanic hotspots + CPU/GPU parity.
+        // 4a. Default planet +100y (zero seeded blobs at t=0): emergent volcanic hotspots on GPU.
         engine::world::SimulationWorldState plumeWorld = engine::world::createInitialSimulationWorld(94ULL);
         plumeWorld.isSimulationPaused = true;
         const auto initDiag = planet::computePlanetDiagnostics(
@@ -340,7 +331,6 @@ bool verifyInteriorThermalEngineAndCrustGrowth93(const render::device::GraphicsD
             );
             return false;
         }
-        planet::PlanetState plumeCpuState = plumeWorld.initialPlanetState;
 
         render::simulation::GpuSimulationEngine plumeEngine;
         if (!plumeEngine.initialize(graphicsDevice, plumeWorld)) {
@@ -357,23 +347,16 @@ bool verifyInteriorThermalEngineAndCrustGrowth93(const render::device::GraphicsD
         if (!synced) {
             return false;
         }
-        planet::advancePlanetRadiativeJump(
-            plumeWorld.planetGrid, plumeWorld.planetConfiguration, plumeCpuState, 100.0 * kYearSeconds
-        );
-        const auto cpuDiag =
-            planet::computePlanetDiagnostics(plumeWorld.planetGrid, plumeWorld.planetConfiguration, plumeCpuState);
         const auto& gpuDiag = plumeWorld.latestPlanetDiagnostics;
         const double surfNormDrift = std::abs(computeSurfaceNormalizedBudgetResidual(plumeWorld));
-        const double maxMantleParityErr =
-            std::abs(gpuDiag.maximumMantleTemperatureKelvin - cpuDiag.maximumMantleTemperatureKelvin);
-        const double minMantleParityErr =
-            std::abs(gpuDiag.minimumMantleTemperatureKelvin - cpuDiag.minimumMantleTemperatureKelvin);
+        const double mantleContrastKelvin =
+            gpuDiag.maximumMantleTemperatureKelvin - gpuDiag.minimumMantleTemperatureKelvin;
 
         std::printf(
-            "[test-gpu] #106 Slice 4.2b GPU (+100y emergent RB plumes): T_surf=%.1f..%.1f K | T_upper=%.1f..%.1f K (parity max=%.3e min=%.3e) | crust=%.2f..%.2f m | budgetDrift=%+.2e\n",
+            "[test-gpu] #106 Slice 4.2b GPU (+100y emergent RB plumes): T_surf=%.1f..%.1f K | T_upper=%.1f..%.1f K (contrast=%.1f K) | crust=%.2f..%.2f m | budgetDrift=%+.2e\n",
             gpuDiag.minimumTemperatureKelvin, gpuDiag.maximumTemperatureKelvin,
             gpuDiag.minimumMantleTemperatureKelvin, gpuDiag.maximumMantleTemperatureKelvin,
-            maxMantleParityErr, minMantleParityErr,
+            mantleContrastKelvin,
             gpuDiag.minimumCrustThicknessMeters, gpuDiag.maximumCrustThicknessMeters,
             gpuDiag.relativeEnergyBudgetDrift
         );
@@ -381,16 +364,15 @@ bool verifyInteriorThermalEngineAndCrustGrowth93(const render::device::GraphicsD
             gpuDiag.minimumTemperatureKelvin >= 350.0 ||
             gpuDiag.minimumCrustThicknessMeters >= 5.0 ||
             gpuDiag.maximumCrustThicknessMeters <= 70.0 ||
-            maxMantleParityErr > 0.25 ||
-            minMantleParityErr > 0.25 ||
+            mantleContrastKelvin <= 200.0 ||
             std::abs(gpuDiag.relativeEnergyBudgetDrift) > 1.0e-10 ||
             surfNormDrift > 1.0e-7) {
             std::fprintf(
                 stderr,
-                "[test-gpu] FAILED (#106 GPU +100y emergent plumes): T=%.1f..%.1f crust=%.2f..%.2f parity=%.3e/%.3e drift=%+.3e\n",
+                "[test-gpu] FAILED (#106 GPU +100y emergent plumes): T=%.1f..%.1f crust=%.2f..%.2f contrast=%.1f drift=%+.3e\n",
                 gpuDiag.minimumTemperatureKelvin, gpuDiag.maximumTemperatureKelvin,
                 gpuDiag.minimumCrustThicknessMeters, gpuDiag.maximumCrustThicknessMeters,
-                maxMantleParityErr, minMantleParityErr, gpuDiag.relativeEnergyBudgetDrift
+                mantleContrastKelvin, gpuDiag.relativeEnergyBudgetDrift
             );
             return false;
         }
@@ -902,8 +884,8 @@ bool verifyInteriorThermalEngineAndCrustGrowth93(const render::device::GraphicsD
         prodEngine.shutdown();
     }
 
-    // 8. Regression (#94 review P1 #2): GPU & CPU basal crust erosion must stay continuous, monotonic,
-    //    and rate-bounded across both sides of the exact d_eq = 0 boundary on 1 canonical month.
+    // 8. Regression (#94 review P1 #2): GPU basal crust erosion must stay continuous, monotonic,
+    //    semigroup-consistent, and rate-bounded across both sides of the exact d_eq = 0 boundary on 1 canonical month.
     {
         constexpr double kMonthSeconds = kYearSeconds / 12.0;
         interior::PlanetInteriorConfiguration refCfg{};
@@ -934,7 +916,7 @@ bool verifyInteriorThermalEngineAndCrustGrowth93(const render::device::GraphicsD
         const double tBelow = tLow - 1.0e-3;
         const double tAbove = tHigh + 1.0e-3;
 
-        auto runZeroEqBoundaryCase = [&](double mantleTempK, double& outCpuCrust, double& outGpuCrust) -> bool {
+        auto runZeroEqBoundaryCase = [&](double mantleTempK, double& outGpuCrust) -> bool {
             engine::world::SimulationWorldState w = engine::world::createInitialSimulationWorld(94ULL);
             w.planetConfiguration.initialWaveAmplitudeMeters = 0.0;
             w.planetConfiguration.initialTemperatureAnomalyKelvin = 0.0;
@@ -950,10 +932,6 @@ bool verifyInteriorThermalEngineAndCrustGrowth93(const render::device::GraphicsD
             w.initialPlanetState = planet::initializePlanetState(w.planetGrid, w.planetConfiguration);
             w.currentPlanetState = w.initialPlanetState;
             w.isSimulationPaused = true;
-
-            planet::PlanetState cpuState = w.initialPlanetState;
-            planet::advancePlanetRadiativeJump(w.planetGrid, w.planetConfiguration, cpuState, kMonthSeconds);
-            outCpuCrust = cpuState.crustThicknessMeters[0];
 
             render::simulation::GpuSimulationEngine eng;
             if (!eng.initialize(graphicsDevice, w)) {
@@ -976,28 +954,24 @@ bool verifyInteriorThermalEngineAndCrustGrowth93(const render::device::GraphicsD
             return true;
         };
 
-        double cpuBelow = 0.0, gpuBelow = 0.0;
-        double cpuAbove = 0.0, gpuAbove = 0.0;
-        if (!runZeroEqBoundaryCase(tBelow, cpuBelow, gpuBelow) ||
-            !runZeroEqBoundaryCase(tAbove, cpuAbove, gpuAbove)) {
+        double gpuBelow = 0.0;
+        double gpuAbove = 0.0;
+        if (!runZeroEqBoundaryCase(tBelow, gpuBelow) ||
+            !runZeroEqBoundaryCase(tAbove, gpuAbove)) {
             return false;
         }
         std::printf(
-            "[test-gpu] #94 review d_eq=0 boundary (1mo, 100m): T=%.4f K (CPU=%.5f GPU=%.5f m) | T=%.4f K (CPU=%.5f GPU=%.5f m)\n",
-            tBelow, cpuBelow, gpuBelow, tAbove, cpuAbove, gpuAbove
+            "[test-gpu] #94 review d_eq=0 boundary (1mo, 100m): T=%.4f K (GPU=%.5f m) | T=%.4f K (GPU=%.5f m)\n",
+            tBelow, gpuBelow, tAbove, gpuAbove
         );
-        if (cpuBelow <= 99.0 || cpuBelow >= 100.0 ||
-            gpuBelow <= 99.0 || gpuBelow >= 100.0 ||
-            cpuAbove <= 99.0 || cpuAbove >= 100.0 ||
+        if (gpuBelow <= 99.0 || gpuBelow >= 100.0 ||
             gpuAbove <= 99.0 || gpuAbove >= 100.0 ||
-            std::abs(cpuBelow - cpuAbove) > 1.0e-2 ||
-            std::abs(gpuBelow - gpuAbove) > 1.0e-2 ||
-            std::abs(cpuBelow - gpuBelow) > 1.0e-3 ||
-            std::abs(cpuAbove - gpuAbove) > 1.0e-3) {
+            gpuAbove > gpuBelow + 1.0e-4 ||
+            std::abs(gpuBelow - gpuAbove) > 1.0e-2) {
             std::fprintf(
                 stderr,
-                "[test-gpu] FAILED (#94 review d_eq=0 boundary): below(CPU=%.5f GPU=%.5f) above(CPU=%.5f GPU=%.5f)\n",
-                cpuBelow, gpuBelow, cpuAbove, gpuAbove
+                "[test-gpu] FAILED (#94 review d_eq=0 boundary): below(GPU=%.5f) above(GPU=%.5f)\n",
+                gpuBelow, gpuAbove
             );
             return false;
         }
@@ -1227,7 +1201,8 @@ bool verifyInteriorThermalEngineAndCrustGrowth93(const render::device::GraphicsD
         }
         smallPertEngine.shutdown();
 
-        // (P2) 240 live 60 Hz steps after +100y on full 40,962-cell GPU planet vs CPU from identical GPU readback.
+        // (P2) 240 live 60 Hz steps after +100y on full 40,962-cell GPU planet: verify 48-bit broad inhibition
+        //      evolves smoothly (>30,000 active cells) without freezing at 0 ULP on Metal while conserving energy.
         engine::world::SimulationWorldState liveWorld = engine::world::createInitialSimulationWorld(42ULL);
         liveWorld.activeViewMode = engine::camera::ViewMode::OrbitalGlobe;
         render::simulation::GpuSimulationEngine liveEngine;
@@ -1245,7 +1220,6 @@ bool verifyInteriorThermalEngineAndCrustGrowth93(const render::device::GraphicsD
             return false;
         }
         const std::vector<double> broadBefore = liveWorld.currentPlanetState.broadUpperMantleDeltaKelvin;
-        derivean::simulation::planet::PlanetState cpuLiveState = liveWorld.currentPlanetState;
 
         constexpr double kLiveStepSeconds = 1.0 / 60.0;
         constexpr int kLiveStepCount = 240;
@@ -1268,32 +1242,17 @@ bool verifyInteriorThermalEngineAndCrustGrowth93(const render::device::GraphicsD
         }
         liveEngine.shutdown();
 
-        for (int step = 0; step < kLiveStepCount; ++step) {
-            derivean::simulation::planet::advancePlanetContinuum(
-                liveWorld.planetGrid, liveWorld.planetConfiguration, cpuLiveState, kLiveStepSeconds
-            );
-        }
-
         std::size_t gpuChangedBroadCells = 0U;
-        std::size_t cpuChangedBroadCells = 0U;
         double gpuMaxBroadDelta = 0.0;
-        double cpuMaxBroadDelta = 0.0;
         for (std::size_t i = 0U; i < liveWorld.planetGrid.totalCellCount; ++i) {
             const double gpuDiff =
                 std::abs(liveWorld.currentPlanetState.broadUpperMantleDeltaKelvin[i] - broadBefore[i]);
-            const double cpuDiff = std::abs(cpuLiveState.broadUpperMantleDeltaKelvin[i] - broadBefore[i]);
             if (gpuDiff > 0.0) {
                 ++gpuChangedBroadCells;
             }
-            if (cpuDiff > 0.0) {
-                ++cpuChangedBroadCells;
-            }
             gpuMaxBroadDelta = std::max(gpuMaxBroadDelta, gpuDiff);
-            cpuMaxBroadDelta = std::max(cpuMaxBroadDelta, cpuDiff);
         }
 
-        const double maxDeltaRelError =
-            std::abs(gpuMaxBroadDelta - cpuMaxBroadDelta) / std::max(cpuMaxBroadDelta, 1.0e-30);
         const bool p1Passed =
             (zeroGHotspots == 0U) &&
             (zeroGMaxTemp < 400.0) &&
@@ -1303,15 +1262,15 @@ bool verifyInteriorThermalEngineAndCrustGrowth93(const render::device::GraphicsD
             (smallPertMaxCrust > 70.0);
         const bool p2Passed =
             (gpuChangedBroadCells > 30000U) &&
-            (cpuChangedBroadCells > 30000U) &&
             (gpuMaxBroadDelta > 1.0e-10) &&
-            (maxDeltaRelError < 0.15);
+            (gpuMaxBroadDelta < 1.0) &&
+            (std::abs(liveWorld.latestPlanetDiagnostics.relativeEnergyBudgetDrift) < 1.0e-9);
 
         std::printf(
-            "[test-gpu] #106 review P1&P2: zeroG(hot=%zu maxT=%.1f K) | rms3.5K(hot=%zu maxT=%.1f K crust=%.2f..%.2f m) | 240x60Hz broad(gpu=%zu max=%.2e K vs cpu=%zu max=%.2e K rel=%.2e)\n",
+            "[test-gpu] #106 review P1&P2: zeroG(hot=%zu maxT=%.1f K) | rms3.5K(hot=%zu maxT=%.1f K crust=%.2f..%.2f m) | 240x60Hz broad(gpu=%zu max=%.2e K drift=%+.2e)\n",
             zeroGHotspots, zeroGMaxTemp,
             smallPertHotspots, smallPertMaxTemp, smallPertMinCrust, smallPertMaxCrust,
-            gpuChangedBroadCells, gpuMaxBroadDelta, cpuChangedBroadCells, cpuMaxBroadDelta, maxDeltaRelError
+            gpuChangedBroadCells, gpuMaxBroadDelta, liveWorld.latestPlanetDiagnostics.relativeEnergyBudgetDrift
         );
         if (!p1Passed || !p2Passed) {
             std::fprintf(stderr, "[test-gpu] FAILED (#106 review P1=%s P2=%s)\n", p1Passed ? "PASS" : "FAIL", p2Passed ? "PASS" : "FAIL");
@@ -1319,64 +1278,31 @@ bool verifyInteriorThermalEngineAndCrustGrowth93(const render::device::GraphicsD
         }
     }
 
-    // 8. Slice 4.3 (#95): Metal GPU 3-layer separation, Peridotite->Basalt->Granite differentiation,
-    //    crust age vs resurfacing, Airy + thermal isostatic topography parity vs CPU FP64 (+100y),
-    //    multi-kyr mountains/basins (+2000y) propagating identically into landed D0-D3 surface voxels,
-    //    and same-seed A/B physics toggle verification.
+    // 8. Slice 4.3 (#95): GPU 3-layer separation, Peridotite->Basalt->Granite differentiation,
+    //    crust age vs resurfacing, Airy + thermal isostatic topography (+100y / +2000y),
+    //    multi-kyr mountains/basins propagating identically into landed D0-D3 surface voxels,
+    //    and same-seed Exp A vs A+B vs A+B+Isostasy toggle verification.
     {
         engine::world::SimulationWorldState gpuWorld = engine::world::createInitialSimulationWorld(42ULL);
-        planet::PlanetState cpuState = gpuWorld.initialPlanetState;
 
         render::simulation::GpuSimulationEngine gpuEngine;
         if (!gpuEngine.initialize(graphicsDevice, gpuWorld)) {
             return false;
         }
 
-        // Jump +100y on GPU & CPU FP64 and verify per-cell parity on all Slice 4.3 fields.
+        // Jump +100y on GPU and verify Slice 4.3 conservation and physical invariants.
         {
             SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
             gpuEngine.dispatchRadiativeTimeJump(cmd, gpuWorld, 100.0 * kYearSeconds);
             SDL_SubmitGPUCommandBuffer(cmd);
             SDL_WaitForGPUIdle(graphicsDevice.deviceHandle());
         }
-        planet::advancePlanetRadiativeJump(gpuWorld.planetGrid, gpuWorld.planetConfiguration, cpuState, 100.0 * kYearSeconds);
         if (!gpuEngine.syncCurrentPlanetStateBlocking(gpuWorld)) {
             gpuEngine.shutdown();
             return false;
         }
         const auto diag100y = gpuWorld.latestPlanetDiagnostics;
         const double relief100y = diag100y.maximumBedrockElevationMeters - diag100y.minimumBedrockElevationMeters;
-
-        double maxBedrockParityErr = 0.0;
-        double maxChemCrustParityErr = 0.0;
-        double maxFelsicParityErr = 0.0;
-        double maxLithParityErr = 0.0;
-        double maxAsthVisParityErr = 0.0;
-        for (std::size_t i = 0U; i < gpuWorld.planetGrid.totalCellCount; ++i) {
-            maxBedrockParityErr = std::max(
-                maxBedrockParityErr,
-                std::abs(gpuWorld.currentPlanetState.bedrockElevationMeters[i] - cpuState.bedrockElevationMeters[i])
-            );
-            maxChemCrustParityErr = std::max(
-                maxChemCrustParityErr,
-                std::abs(gpuWorld.currentPlanetState.chemicalCrustThicknessMeters[i] - cpuState.chemicalCrustThicknessMeters[i])
-            );
-            maxFelsicParityErr = std::max(
-                maxFelsicParityErr,
-                std::abs(gpuWorld.currentPlanetState.crustFelsicFraction[i] - cpuState.crustFelsicFraction[i])
-            );
-            maxLithParityErr = std::max(
-                maxLithParityErr,
-                std::abs(gpuWorld.currentPlanetState.lithosphereThicknessMeters[i] - cpuState.lithosphereThicknessMeters[i])
-            );
-            maxAsthVisParityErr = std::max(
-                maxAsthVisParityErr,
-                std::abs(
-                    gpuWorld.currentPlanetState.asthenosphereLog10ViscosityPascalSeconds[i] -
-                    cpuState.asthenosphereLog10ViscosityPascalSeconds[i]
-                )
-            );
-        }
 
         // Advance to +2000y on GPU to verify emergent Granite proto-highlands, Basalt shields, and km-scale relief.
         {
@@ -1559,17 +1485,40 @@ bool verifyInteriorThermalEngineAndCrustGrowth93(const render::device::GraphicsD
         }
         abEngine.shutdown();
 
+        // Same-seed Exp A (cooling only, plumes & isostasy OFF) check on GPU: zero plumes and zero bedrock relief.
+        engine::world::SimulationWorldState expAWorld = engine::world::createInitialSimulationWorld(42ULL);
+        planet::applyPlanetPhysicsToggles(expAWorld.planetConfiguration, planet::PlanetPhysicsToggles{true, false, false, false});
+        expAWorld.initialPlanetState = planet::initializePlanetState(expAWorld.planetGrid, expAWorld.planetConfiguration);
+        expAWorld.currentPlanetState = expAWorld.initialPlanetState;
+        render::simulation::GpuSimulationEngine expAEngine;
+        if (!expAEngine.initialize(graphicsDevice, expAWorld)) {
+            return false;
+        }
+        {
+            SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
+            expAEngine.dispatchRadiativeTimeJump(cmd, expAWorld, 100.0 * kYearSeconds);
+            SDL_SubmitGPUCommandBuffer(cmd);
+            SDL_WaitForGPUIdle(graphicsDevice.deviceHandle());
+        }
+        const bool expASynced = expAEngine.syncCurrentPlanetStateBlocking(expAWorld);
+        expAEngine.shutdown();
+        const double expARelief =
+            expAWorld.latestPlanetDiagnostics.maximumBedrockElevationMeters -
+            expAWorld.latestPlanetDiagnostics.minimumBedrockElevationMeters;
+        const bool expAFrozenAndFlat =
+            expASynced &&
+            (expAWorld.latestPlanetDiagnostics.maximumTemperatureKelvin < 400.0) &&
+            (expARelief < 1.0e-5);
+
         const bool slice43GpuPassed =
             lithologyPreservedOnLanding &&
             abDownloaded &&
+            expAFrozenAndFlat &&
             (relief100y > 900.0) &&
             (relief2000y > 1800.0) &&
-            (maxBedrockParityErr < 1.5) &&
-            (maxChemCrustParityErr < 5.0) &&
-            (maxFelsicParityErr < 1.0e-3) &&
-            (maxLithParityErr < 2.0) &&
-            (maxAsthVisParityErr < 1.0e-2) &&
+            (diag100y.maximumChemicalCrustThicknessMeters <= 35000.01) &&
             (diag2000y.maximumChemicalCrustThicknessMeters > 4000.0) &&
+            (diag2000y.maximumChemicalCrustThicknessMeters <= 35000.01) &&
             (diag2000y.maximumCrustFelsicFraction >= 0.70) &&
             (basaltCount >= 1U && graniteCount >= 1U) &&
             (distinctLithCount > gpuWorld.planetGrid.totalCellCount / 4U) &&
@@ -1583,13 +1532,15 @@ bool verifyInteriorThermalEngineAndCrustGrowth93(const render::device::GraphicsD
             (std::abs(diag2000y.relativeEnergyBudgetDrift) < 1.0e-9);
 
         std::printf(
-            "[test-gpu] #95 Slice 4.3 GPU (+100y/+2000y): relief=%.1f/%.1f m | parity(bed=%.3f m chem=%.3f m f=%.2e lith=%.3f m vis=%.2e) | "
-            "D0(high=%.1f vs basin=%.1f m) | landLith(G=%u/%u/%u/%u p=%u s=%u B=%u/%u/%u/%u p=%u s=%u) | basalt=%zu granite=%zu | A/B_off=(p=%.4f s=%.4f m) | massDrift=%.2e drift=%.2e\n",
-            relief100y, relief2000y, maxBedrockParityErr, maxChemCrustParityErr, maxFelsicParityErr,
-            maxLithParityErr, maxAsthVisParityErr, highlandD0Bedrock, basinD0Bedrock,
+            "[test-gpu] #95 Slice 4.3 GPU (+100y/+2000y): relief=%.1f/%.1f m | maxChem=%.1f m fMax=%.3f | "
+            "D0(high=%.1f vs basin=%.1f m) | landLith(G=%u/%u/%u/%u p=%u s=%u B=%u/%u/%u/%u p=%u s=%u) | basalt=%zu granite=%zu | ExpA(maxT=%.1f r=%.4f) A+B(p=%.4f s=%.4f m) | massDrift=%.2e drift=%.2e\n",
+            relief100y, relief2000y, diag2000y.maximumChemicalCrustThicknessMeters, diag2000y.maximumCrustFelsicFraction,
+            highlandD0Bedrock, basinD0Bedrock,
             graniteSlots[0], graniteSlots[1], graniteSlots[2], graniteSlots[3], graniteProbe, graniteShift,
             basaltSlots[0], basaltSlots[1], basaltSlots[2], basaltSlots[3], basaltProbe, basaltShift,
-            basaltCount, graniteCount, abRelief, abSurfaceMaxAbsBedrock,
+            basaltCount, graniteCount,
+            expAWorld.latestPlanetDiagnostics.maximumTemperatureKelvin, expARelief,
+            abRelief, abSurfaceMaxAbsBedrock,
             diag2000y.relativeCrustMantleMassDrift, diag2000y.relativeEnergyBudgetDrift
         );
         if (!slice43GpuPassed) {
@@ -1598,108 +1549,216 @@ bool verifyInteriorThermalEngineAndCrustGrowth93(const render::device::GraphicsD
         }
     }
 
-    // 10. Regression (#95 follow-up P1 & P2 CPU/Metal parity):
-    //     Cell 0: 34,900 m @ f=0.85 solid column (must cap <= 35,000 m with zero mass loss on CPU & GPU).
-    //     Cell 1: pre-existing over-cap 37,361.49 m @ f=0.85 column (must preserve mass & thickness identically on CPU & GPU).
-    //     Cell 2: 6,000 m @ f=0.75 hot molten surface column (remelting returns felsic mass to mantle identically on CPU & GPU).
+    // 10. Regression (#95 & #112 direct GPU crust mass/volume cap & felsic remelt + re-extraction contract):
+    //     Cell 0: 34,900 m @ f=0.85 solid column across 2 consecutive GPU steps (must cap <= 35,000 m with zero total & felsic mass loss).
+    //     Cell 1: pre-existing over-cap 37,361.49 m @ f=0.85 column across 2 consecutive GPU steps (zero mass loss, preserved thickness).
+    //     Cell 2: 6,000 m @ f=0.75 hot molten surface column: Step 1 remelts & returns felsic mass to mantle; Step 2 cools & re-extracts
+    //             from the enriched mantle while conserving both total silicate mass and felsic component mass.
     {
-        engine::world::SimulationWorldState parityWorld = engine::world::createInitialSimulationWorld(95ULL);
-        parityWorld.planetConfiguration.enableRadiativeCoolingToSpace = true;
-        parityWorld.planetConfiguration.astronomyConfiguration.enableSolarInsolation = false;
-        parityWorld.planetConfiguration.interiorConfiguration.enableInteriorGeothermalHeat = true;
-        parityWorld.planetConfiguration.interiorConfiguration.enableDifferentiationAndIsostasy = true;
-        parityWorld.initialPlanetState = planet::initializePlanetState(parityWorld.planetGrid, parityWorld.planetConfiguration);
+        engine::world::SimulationWorldState capWorld = engine::world::createInitialSimulationWorld(95ULL);
+        capWorld.planetConfiguration.enableRadiativeCoolingToSpace = true;
+        capWorld.planetConfiguration.astronomyConfiguration.enableSolarInsolation = false;
+        capWorld.planetConfiguration.interiorConfiguration.enableInteriorGeothermalHeat = true;
+        capWorld.planetConfiguration.interiorConfiguration.enableDifferentiationAndIsostasy = true;
+        capWorld.initialPlanetState = planet::initializePlanetState(capWorld.planetGrid, capWorld.planetConfiguration);
 
-        const auto& cfg = parityWorld.planetConfiguration.interiorConfiguration;
-        const auto primaryMat = parityWorld.initialPlanetState.primaryFluidMaterial;
+        const auto& cfg = capWorld.planetConfiguration.interiorConfiguration;
+        const auto primaryMat = capWorld.initialPlanetState.primaryFluidMaterial;
         const double upperRefTemp = interior::computeUpperMantleInitialReferenceTemperatureKelvin(cfg);
+        const double upperDeltaHotPlume = 2050.0 - cfg.initialMantlePotentialTemperatureKelvin;
         const double upperDelta1850 = 1850.0 - cfg.initialMantlePotentialTemperatureKelvin;
 
-        auto configureColumn = [&](std::uint32_t idx, double hM, double f, double surfTempK, double lidM) {
+        auto configureColumn = [&](std::uint32_t idx, double hM, double f, double surfTempK, double lidM, double mantleDelta) {
             const double rho = interior::computeCrustBulkDensityKilogramsPerCubicMeter(cfg, f);
             const double mCrust = hM * rho;
             const double mFels = mCrust * f;
-            const double hFluid = parityWorld.initialPlanetState.fluidDepthMeters[idx];
+            const double hFluid = capWorld.initialPlanetState.fluidDepthMeters[idx];
             const double theta = material::computeSpecificEnthalpyEquivalentKelvin(surfTempK, primaryMat);
             const auto eq = material::equilibratePhaseFromEnthalpy(theta, primaryMat);
-            parityWorld.initialPlanetState.depthTemperatureProduct[idx] = hFluid * theta;
-            parityWorld.initialPlanetState.temperatureKelvin[idx] = eq.temperatureKelvin;
-            parityWorld.initialPlanetState.solidFraction[idx] = eq.solidFraction;
-            parityWorld.initialPlanetState.crustThicknessMeters[idx] = lidM;
-            parityWorld.initialPlanetState.mantleTemperatureDeltaKelvin[idx] = upperDelta1850;
-            parityWorld.initialPlanetState.chemicalCrustThicknessMeters[idx] = hM;
-            parityWorld.initialPlanetState.chemicalCrustMassKilogramsPerSquareMeter[idx] = mCrust;
-            parityWorld.initialPlanetState.mantleSourceMassDeltaKilogramsPerSquareMeter[idx] = -mCrust;
-            parityWorld.initialPlanetState.mantleFelsicMassDeltaKilogramsPerSquareMeter[idx] = -mFels;
-            parityWorld.initialPlanetState.crustFelsicFraction[idx] = f;
-            parityWorld.initialPlanetState.crustBulkDensityKilogramsPerCubicMeter[idx] = rho;
-            parityWorld.initialPlanetState.lithosphereThicknessMeters[idx] =
+            capWorld.initialPlanetState.depthTemperatureProduct[idx] = hFluid * theta;
+            capWorld.initialPlanetState.temperatureKelvin[idx] = eq.temperatureKelvin;
+            capWorld.initialPlanetState.solidFraction[idx] = eq.solidFraction;
+            capWorld.initialPlanetState.crustThicknessMeters[idx] = lidM;
+            capWorld.initialPlanetState.mantleTemperatureDeltaKelvin[idx] = mantleDelta;
+            capWorld.initialPlanetState.chemicalCrustThicknessMeters[idx] = hM;
+            capWorld.initialPlanetState.chemicalCrustMassKilogramsPerSquareMeter[idx] = mCrust;
+            capWorld.initialPlanetState.mantleSourceMassDeltaKilogramsPerSquareMeter[idx] = -mCrust;
+            capWorld.initialPlanetState.mantleFelsicMassDeltaKilogramsPerSquareMeter[idx] = -mFels;
+            capWorld.initialPlanetState.crustFelsicFraction[idx] = f;
+            capWorld.initialPlanetState.crustBulkDensityKilogramsPerCubicMeter[idx] = rho;
+            capWorld.initialPlanetState.lithosphereThicknessMeters[idx] =
                 interior::computeMechanicalLithosphereThicknessMeters(cfg, lidM, hM, eq.temperatureKelvin, upperRefTemp);
         };
 
-        configureColumn(0U, 34900.0, 0.85, 400.0, 70000.0);
-        configureColumn(1U, 37361.49, 0.85, 400.0, 70000.0);
-        configureColumn(2U, 6000.0, 0.75, 2050.0, 0.0);
-        parityWorld.currentPlanetState = parityWorld.initialPlanetState;
+        constexpr std::uint32_t kCellNearCap = 0U;
+        constexpr std::uint32_t kCellOverCap = 5000U;
+        constexpr std::uint32_t kCellRemelt = 10000U;
+        constexpr std::uint32_t kCellHitCap = 15000U;
+        configureColumn(kCellNearCap, 34900.0, 0.85, 400.0, 0.0, upperDeltaHotPlume);
+        configureColumn(kCellOverCap, 37361.49, 0.85, 400.0, 0.0, upperDelta1850);
+        configureColumn(kCellRemelt, 6000.0, 0.75, 2050.0, 0.0, upperDelta1850);
+        configureColumn(kCellHitCap, 34995.0, 0.85, 400.0, 0.0, upperDelta1850);
+        capWorld.currentPlanetState = capWorld.initialPlanetState;
+        const double initialFelsicCell2 =
+            capWorld.initialPlanetState.chemicalCrustMassKilogramsPerSquareMeter[kCellRemelt] * 0.75;
 
-        planet::PlanetState cpuState = parityWorld.initialPlanetState;
-        planet::advancePlanetRadiativeJump(parityWorld.planetGrid, parityWorld.planetConfiguration, cpuState, 86400.0);
+        render::simulation::GpuSimulationEngine capEngine;
+        if (!capEngine.initialize(graphicsDevice, capWorld)) {
+            return false;
+        }
 
-        render::simulation::GpuSimulationEngine parityEngine;
-        if (!parityEngine.initialize(graphicsDevice, parityWorld)) {
+        // Step 1 (10d): Cell kCellRemelt actively remelts while molten above solidus and returns felsic mass to mantle.
+        {
+            SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
+            capEngine.dispatchRadiativeTimeJump(cmd, capWorld, 10.0 * 86400.0);
+            SDL_SubmitGPUCommandBuffer(cmd);
+            SDL_WaitForGPUIdle(graphicsDevice.deviceHandle());
+            if (!capEngine.syncCurrentPlanetStateBlocking(capWorld)) {
+                capEngine.shutdown();
+                return false;
+            }
+        }
+        const auto remeltSnapshot = capWorld.currentPlanetState;
+        const double c2RemeltMassDrift =
+            std::abs(remeltSnapshot.chemicalCrustMassKilogramsPerSquareMeter[kCellRemelt] +
+                     remeltSnapshot.mantleSourceMassDeltaKilogramsPerSquareMeter[kCellRemelt]) /
+            std::max(capWorld.initialPlanetState.chemicalCrustMassKilogramsPerSquareMeter[kCellRemelt], 1.0);
+        const double c2RemeltFelsicDrift =
+            std::abs(remeltSnapshot.chemicalCrustMassKilogramsPerSquareMeter[kCellRemelt] * remeltSnapshot.crustFelsicFraction[kCellRemelt] +
+                     remeltSnapshot.mantleFelsicMassDeltaKilogramsPerSquareMeter[kCellRemelt]) /
+            std::max(initialFelsicCell2, 1.0);
+        const double c2FelsicReturned =
+            remeltSnapshot.mantleFelsicMassDeltaKilogramsPerSquareMeter[kCellRemelt] -
+            capWorld.initialPlanetState.mantleFelsicMassDeltaKilogramsPerSquareMeter[kCellRemelt];
+
+        // Two consecutive multi-year GPU steps (+20y, +20y):
+        // - kCellNearCap (34,900 m @ f=0.85) grows near-cap while staying <= 35,000 m with zero mass loss.
+        // - kCellHitCap (34,995 m @ f=0.85, T_upper=1850 K <= reworking threshold) actively collides with the 35,000 m cap
+        //   on Step 1 via primary lid extraction and stays clamped <= 35,000 m on Step 2 with zero mass loss.
+        // - kCellOverCap (37,361.49 m @ f=0.85) stays over-cap with zero mass loss across both steps (#95, #112).
+        double cell0HeightStep1 = 0.0;
+        double cell0MassDriftStep1 = 0.0;
+        double cell3HeightStep1 = 0.0;
+        double cell3MassDriftStep1 = 0.0;
+        for (int stepIdx = 0; stepIdx < 2; ++stepIdx) {
+            SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
+            capEngine.dispatchRadiativeTimeJump(cmd, capWorld, 20.0 * kYearSeconds);
+            SDL_SubmitGPUCommandBuffer(cmd);
+            SDL_WaitForGPUIdle(graphicsDevice.deviceHandle());
+            if (!capEngine.syncCurrentPlanetStateBlocking(capWorld)) {
+                capEngine.shutdown();
+                return false;
+            }
+            if (stepIdx == 0) {
+                const auto& st = capWorld.currentPlanetState;
+                cell0HeightStep1 = st.chemicalCrustThicknessMeters[kCellNearCap];
+                cell0MassDriftStep1 =
+                    std::abs(st.chemicalCrustMassKilogramsPerSquareMeter[kCellNearCap] + st.mantleSourceMassDeltaKilogramsPerSquareMeter[kCellNearCap]) /
+                    std::max(st.chemicalCrustMassKilogramsPerSquareMeter[kCellNearCap], 1.0);
+                cell3HeightStep1 = st.chemicalCrustThicknessMeters[kCellHitCap];
+                cell3MassDriftStep1 =
+                    std::abs(st.chemicalCrustMassKilogramsPerSquareMeter[kCellHitCap] + st.mantleSourceMassDeltaKilogramsPerSquareMeter[kCellHitCap]) /
+                    std::max(st.chemicalCrustMassKilogramsPerSquareMeter[kCellHitCap], 1.0);
+            }
+        }
+        capEngine.shutdown();
+
+        const auto& gpuState = capWorld.currentPlanetState;
+        const double c0MassDrift =
+            std::abs(gpuState.chemicalCrustMassKilogramsPerSquareMeter[kCellNearCap] + gpuState.mantleSourceMassDeltaKilogramsPerSquareMeter[kCellNearCap]) /
+            std::max(gpuState.chemicalCrustMassKilogramsPerSquareMeter[kCellNearCap], 1.0);
+        const double c0FelsicDrift =
+            std::abs(gpuState.chemicalCrustMassKilogramsPerSquareMeter[kCellNearCap] * gpuState.crustFelsicFraction[kCellNearCap] +
+                     gpuState.mantleFelsicMassDeltaKilogramsPerSquareMeter[kCellNearCap]) /
+            std::max(gpuState.chemicalCrustMassKilogramsPerSquareMeter[kCellNearCap] * 0.85, 1.0);
+        const double c3MassDrift =
+            std::abs(gpuState.chemicalCrustMassKilogramsPerSquareMeter[kCellHitCap] + gpuState.mantleSourceMassDeltaKilogramsPerSquareMeter[kCellHitCap]) /
+            std::max(gpuState.chemicalCrustMassKilogramsPerSquareMeter[kCellHitCap], 1.0);
+        const double c3FelsicDrift =
+            std::abs(gpuState.chemicalCrustMassKilogramsPerSquareMeter[kCellHitCap] * gpuState.crustFelsicFraction[kCellHitCap] +
+                     gpuState.mantleFelsicMassDeltaKilogramsPerSquareMeter[kCellHitCap]) /
+            std::max(gpuState.chemicalCrustMassKilogramsPerSquareMeter[kCellHitCap] * 0.85, 1.0);
+        const double c1MassDrift =
+            std::abs(gpuState.chemicalCrustMassKilogramsPerSquareMeter[kCellOverCap] + gpuState.mantleSourceMassDeltaKilogramsPerSquareMeter[kCellOverCap]) /
+            std::max(gpuState.chemicalCrustMassKilogramsPerSquareMeter[kCellOverCap], 1.0);
+        const double c1ThicknessDiff = std::abs(gpuState.chemicalCrustThicknessMeters[kCellOverCap] - 37361.49);
+
+        // Re-extraction phase on kCellRemelt's exact post-remelt enriched mantle: solidify surface (400 K) over hot plume (2050 K)
+        // and verify re-extraction grows crust while conserving total and felsic mass on GPU.
+        engine::world::SimulationWorldState reextractWorld = engine::world::createInitialSimulationWorld(95ULL);
+        reextractWorld.planetConfiguration = capWorld.planetConfiguration;
+        reextractWorld.initialPlanetState = remeltSnapshot;
+        {
+            const double hFluid = reextractWorld.initialPlanetState.fluidDepthMeters[kCellRemelt];
+            const double coldTheta = material::computeSpecificEnthalpyEquivalentKelvin(400.0, primaryMat);
+            const auto coldEq = material::equilibratePhaseFromEnthalpy(coldTheta, primaryMat);
+            reextractWorld.initialPlanetState.depthTemperatureProduct[kCellRemelt] = hFluid * coldTheta;
+            reextractWorld.initialPlanetState.temperatureKelvin[kCellRemelt] = coldEq.temperatureKelvin;
+            reextractWorld.initialPlanetState.solidFraction[kCellRemelt] = coldEq.solidFraction;
+            reextractWorld.initialPlanetState.crustThicknessMeters[kCellRemelt] = 50.0;
+            reextractWorld.initialPlanetState.mantleTemperatureDeltaKelvin[kCellRemelt] = upperDeltaHotPlume;
+        }
+        reextractWorld.currentPlanetState = reextractWorld.initialPlanetState;
+        const double preReextractCrustMass2 = reextractWorld.initialPlanetState.chemicalCrustMassKilogramsPerSquareMeter[kCellRemelt];
+
+        render::simulation::GpuSimulationEngine reextractEngine;
+        if (!reextractEngine.initialize(graphicsDevice, reextractWorld)) {
             return false;
         }
         {
             SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
-            parityEngine.dispatchRadiativeTimeJump(cmd, parityWorld, 86400.0);
+            reextractEngine.dispatchRadiativeTimeJump(cmd, reextractWorld, 30.0 * 86400.0);
             SDL_SubmitGPUCommandBuffer(cmd);
             SDL_WaitForGPUIdle(graphicsDevice.deviceHandle());
         }
-        const bool synced = parityEngine.syncCurrentPlanetStateBlocking(parityWorld);
-        parityEngine.shutdown();
-        if (!synced) {
+        const bool syncedReextract = reextractEngine.syncCurrentPlanetStateBlocking(reextractWorld);
+        reextractEngine.shutdown();
+        if (!syncedReextract) {
             return false;
         }
+        const auto& reState = reextractWorld.currentPlanetState;
+        const double c2ReextractMassDrift =
+            std::abs(reState.chemicalCrustMassKilogramsPerSquareMeter[kCellRemelt] + reState.mantleSourceMassDeltaKilogramsPerSquareMeter[kCellRemelt]) /
+            std::max(reState.chemicalCrustMassKilogramsPerSquareMeter[kCellRemelt], 1.0);
+        const double c2ReextractFelsicDrift =
+            std::abs(reState.chemicalCrustMassKilogramsPerSquareMeter[kCellRemelt] * reState.crustFelsicFraction[kCellRemelt] +
+                     reState.mantleFelsicMassDeltaKilogramsPerSquareMeter[kCellRemelt]) /
+            std::max(initialFelsicCell2, 1.0);
+        const bool c2ReextractedCrust =
+            reState.chemicalCrustMassKilogramsPerSquareMeter[kCellRemelt] > preReextractCrustMass2 + 100.0;
 
-        const auto& gpuState = parityWorld.currentPlanetState;
-        const double h0Diff = std::abs(cpuState.chemicalCrustThicknessMeters[0] - gpuState.chemicalCrustThicknessMeters[0]);
-        const double h1Diff = std::abs(cpuState.chemicalCrustThicknessMeters[1] - gpuState.chemicalCrustThicknessMeters[1]);
-        const double m1CpuDrift =
-            std::abs(cpuState.chemicalCrustMassKilogramsPerSquareMeter[1] + cpuState.mantleSourceMassDeltaKilogramsPerSquareMeter[1]) /
-            std::max(cpuState.chemicalCrustMassKilogramsPerSquareMeter[1], 1.0);
-        const double m1GpuDrift =
-            std::abs(gpuState.chemicalCrustMassKilogramsPerSquareMeter[1] + gpuState.mantleSourceMassDeltaKilogramsPerSquareMeter[1]) /
-            std::max(gpuState.chemicalCrustMassKilogramsPerSquareMeter[1], 1.0);
-        const double f2CpuErr =
-            std::abs(cpuState.chemicalCrustMassKilogramsPerSquareMeter[2] * cpuState.crustFelsicFraction[2] +
-                     cpuState.mantleFelsicMassDeltaKilogramsPerSquareMeter[2]) /
-            std::max(parityWorld.initialPlanetState.chemicalCrustMassKilogramsPerSquareMeter[2] * 0.75, 1.0);
-        const double f2GpuErr =
-            std::abs(gpuState.chemicalCrustMassKilogramsPerSquareMeter[2] * gpuState.crustFelsicFraction[2] +
-                     gpuState.mantleFelsicMassDeltaKilogramsPerSquareMeter[2]) /
-            std::max(parityWorld.initialPlanetState.chemicalCrustMassKilogramsPerSquareMeter[2] * 0.75, 1.0);
-        const double f2ReturnedGpu =
-            gpuState.mantleFelsicMassDeltaKilogramsPerSquareMeter[2] -
-            parityWorld.initialPlanetState.mantleFelsicMassDeltaKilogramsPerSquareMeter[2];
-
-        const bool parityOk =
-            (cpuState.chemicalCrustThicknessMeters[0] <= 35000.01) &&
-            (gpuState.chemicalCrustThicknessMeters[0] <= 35000.01) &&
-            (h0Diff < 0.25) &&
-            (h1Diff < 0.25) &&
-            (m1CpuDrift < 1.0e-12) &&
-            (m1GpuDrift < 1.0e-5) &&
-            (f2CpuErr < 1.0e-12) &&
-            (f2GpuErr < 1.0e-5) &&
-            (f2ReturnedGpu > 1.0);
+        const bool capContractOk =
+            (cell0HeightStep1 > 34901.0 && cell0HeightStep1 <= 35000.01) &&
+            (gpuState.chemicalCrustThicknessMeters[kCellNearCap] >= cell0HeightStep1 - 0.01 &&
+             gpuState.chemicalCrustThicknessMeters[kCellNearCap] <= 35000.01) &&
+            (cell0MassDriftStep1 < 1.0e-5) &&
+            (c0MassDrift < 1.0e-5) &&
+            (c0FelsicDrift < 1.0e-5) &&
+            (cell3HeightStep1 >= 34999.5 && cell3HeightStep1 <= 35000.01) &&
+            (gpuState.chemicalCrustThicknessMeters[kCellHitCap] >= 34999.5 &&
+             gpuState.chemicalCrustThicknessMeters[kCellHitCap] <= 35000.01) &&
+            (cell3MassDriftStep1 < 1.0e-5) &&
+            (c3MassDrift < 1.0e-5) &&
+            (c3FelsicDrift < 1.0e-5) &&
+            (c1ThicknessDiff < 0.25) &&
+            (c1MassDrift < 1.0e-5) &&
+            (c2RemeltMassDrift < 1.0e-5) &&
+            (c2RemeltFelsicDrift < 1.0e-5) &&
+            (c2FelsicReturned > 1.0) &&
+            c2ReextractedCrust &&
+            (c2ReextractMassDrift < 1.0e-5) &&
+            (c2ReextractFelsicDrift < 1.0e-5);
         std::printf(
-            "[test-gpu] #95 follow-up P1/P2 CPU vs Metal 1d jump: c0(cpu=%.2f gpu=%.2f) | c1_overcap(cpu=%.2f gpu=%.2f mDrift=%.1e/%.1e) | c2_remelt(felsRet=%.1f kg/m2 err=%.1e/%.1e)\n",
-            cpuState.chemicalCrustThicknessMeters[0], gpuState.chemicalCrustThicknessMeters[0],
-            cpuState.chemicalCrustThicknessMeters[1], gpuState.chemicalCrustThicknessMeters[1],
-            m1CpuDrift, m1GpuDrift, f2ReturnedGpu, f2CpuErr, f2GpuErr
+            "[test-gpu] #95/#112 GPU cap & remelt/re-extract: c0(%.2f->%.2f err=%.1e/%.1e) c3_cap(%.2f->%.2f err=%.1e/%.1e) | c1_overcap(h=%.2f err=%.1e) | c2_remelt(ret=%.1f err=%.1e) -> reextract(dM=%.1f err=%.1e/%.1e)\n",
+            cell0HeightStep1, gpuState.chemicalCrustThicknessMeters[kCellNearCap], c0MassDrift, c0FelsicDrift,
+            cell3HeightStep1, gpuState.chemicalCrustThicknessMeters[kCellHitCap], c3MassDrift, c3FelsicDrift,
+            gpuState.chemicalCrustThicknessMeters[kCellOverCap], c1MassDrift,
+            c2FelsicReturned, c2RemeltFelsicDrift,
+            reState.chemicalCrustMassKilogramsPerSquareMeter[kCellRemelt] - preReextractCrustMass2,
+            c2ReextractMassDrift, c2ReextractFelsicDrift
         );
-        if (!parityOk) {
-            std::fprintf(stderr, "[test-gpu] FAILED (#95 follow-up P1/P2 CPU/Metal parity)\n");
+        if (!capContractOk) {
+            std::fprintf(stderr, "[test-gpu] FAILED (#95/#112 GPU near-cap, over-cap & remelt/re-extract contract)\n");
             return false;
         }
     }

@@ -113,81 +113,103 @@ bool WorldRenderer::initialize(const device::GraphicsDevice& graphicsDevice) {
         return false;
     }
 
-    SDL_GPUShader* globeVertexShader = graphicsDevice.createEmbeddedShader(device::ShaderLoadSpecification{
-        .resourcePath = "shader/world/PlanetGlobeGpu.vert",
-        .shaderStage = SDL_GPU_SHADERSTAGE_VERTEX,
-        .samplerCount = 0U,
-        .storageBufferCount = 3U,
-        .uniformBufferCount = 1U,
-    });
-    SDL_GPUShader* surfaceVertexShader = graphicsDevice.createEmbeddedShader(device::ShaderLoadSpecification{
-        .resourcePath = "shader/world/SurfaceColumnGpu.vert",
-        .shaderStage = SDL_GPU_SHADERSTAGE_VERTEX,
-        .samplerCount = 0U,
-        .storageBufferCount = 1U,
-        .uniformBufferCount = 1U,
-    });
-    SDL_GPUShader* fragmentShader = graphicsDevice.createEmbeddedShader(device::ShaderLoadSpecification{
-        .resourcePath = "shader/world/ContinuumSurface.frag",
-        .shaderStage = SDL_GPU_SHADERSTAGE_FRAGMENT,
-        .samplerCount = kShadowCascadeCount,
-        .storageBufferCount = 1U,
-        .uniformBufferCount = 2U,
-    });
-    SDL_GPUShader* shadowVertexShader = graphicsDevice.createEmbeddedShader(device::ShaderLoadSpecification{
-        .resourcePath = "shader/world/SurfaceShadowGpu.vert",
-        .shaderStage = SDL_GPU_SHADERSTAGE_VERTEX,
-        .samplerCount = 0U,
-        .storageBufferCount = 3U,
-        .uniformBufferCount = 1U,
-    });
-    SDL_GPUShader* shadowFragmentShader = graphicsDevice.createEmbeddedShader(device::ShaderLoadSpecification{
-        .resourcePath = "shader/world/SurfaceShadowGpu.frag",
-        .shaderStage = SDL_GPU_SHADERSTAGE_FRAGMENT,
-        .samplerCount = 0U,
-        .storageBufferCount = 0U,
-        .uniformBufferCount = 0U,
-    });
-
-    if (globeVertexShader == nullptr || surfaceVertexShader == nullptr || fragmentShader == nullptr ||
-        shadowVertexShader == nullptr || shadowFragmentShader == nullptr) {
-        if (globeVertexShader != nullptr) SDL_ReleaseGPUShader(gpuDevice_, globeVertexShader);
-        if (surfaceVertexShader != nullptr) SDL_ReleaseGPUShader(gpuDevice_, surfaceVertexShader);
-        if (fragmentShader != nullptr) SDL_ReleaseGPUShader(gpuDevice_, fragmentShader);
-        if (shadowVertexShader != nullptr) SDL_ReleaseGPUShader(gpuDevice_, shadowVertexShader);
-        if (shadowFragmentShader != nullptr) SDL_ReleaseGPUShader(gpuDevice_, shadowFragmentShader);
-        return false;
-    }
-
-    orbitalGlobePipeline_ =
-        createVertexPullingPipeline(gpuDevice_, globeVertexShader, fragmentShader, graphicsDevice.swapchainFormat());
-    surfaceColumnsPipeline_ =
-        createVertexPullingPipeline(gpuDevice_, surfaceVertexShader, fragmentShader, graphicsDevice.swapchainFormat());
-
-    SDL_GPUGraphicsPipelineCreateInfo shadowPipelineInfo{};
-    shadowPipelineInfo.vertex_shader = shadowVertexShader;
-    shadowPipelineInfo.fragment_shader = shadowFragmentShader;
-    shadowPipelineInfo.vertex_input_state.num_vertex_buffers = 0U;
-    shadowPipelineInfo.vertex_input_state.num_vertex_attributes = 0U;
-    shadowPipelineInfo.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
-    shadowPipelineInfo.rasterizer_state.fill_mode = SDL_GPU_FILLMODE_FILL;
-    shadowPipelineInfo.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
-    shadowPipelineInfo.rasterizer_state.depth_bias_constant_factor = 1.5f;
-    shadowPipelineInfo.rasterizer_state.depth_bias_slope_factor = 2.0f;
-    shadowPipelineInfo.rasterizer_state.enable_depth_bias = true;
-    shadowPipelineInfo.depth_stencil_state.enable_depth_test = true;
-    shadowPipelineInfo.depth_stencil_state.enable_depth_write = true;
-    shadowPipelineInfo.depth_stencil_state.compare_op = SDL_GPU_COMPAREOP_LESS;
-    shadowPipelineInfo.target_info.num_color_targets = 0U;
-    shadowPipelineInfo.target_info.has_depth_stencil_target = true;
-    shadowPipelineInfo.target_info.depth_stencil_format = SDL_GPU_TEXTUREFORMAT_D32_FLOAT;
-    surfaceShadowPipeline_ = SDL_CreateGPUGraphicsPipeline(gpuDevice_, &shadowPipelineInfo);
-
-    SDL_ReleaseGPUShader(gpuDevice_, globeVertexShader);
-    SDL_ReleaseGPUShader(gpuDevice_, surfaceVertexShader);
-    SDL_ReleaseGPUShader(gpuDevice_, fragmentShader);
-    SDL_ReleaseGPUShader(gpuDevice_, shadowVertexShader);
-    SDL_ReleaseGPUShader(gpuDevice_, shadowFragmentShader);
+    const SDL_GPUTextureFormat colorFormat = graphicsDevice.swapchainFormat();
+    orbitalGlobePipeline_ = graphicsDevice.acquireCachedGraphicsPipeline(
+        "world/orbitalGlobe",
+        colorFormat,
+        [&](SDL_GPUDevice* device) -> SDL_GPUGraphicsPipeline* {
+            SDL_GPUShader* vertexShader = graphicsDevice.createEmbeddedShader(device::ShaderLoadSpecification{
+                .resourcePath = "shader/world/PlanetGlobeGpu.vert",
+                .shaderStage = SDL_GPU_SHADERSTAGE_VERTEX,
+                .samplerCount = 0U,
+                .storageBufferCount = 3U,
+                .uniformBufferCount = 1U,
+            });
+            SDL_GPUShader* fragmentShader = graphicsDevice.createEmbeddedShader(device::ShaderLoadSpecification{
+                .resourcePath = "shader/world/ContinuumSurface.frag",
+                .shaderStage = SDL_GPU_SHADERSTAGE_FRAGMENT,
+                .samplerCount = kShadowCascadeCount,
+                .storageBufferCount = 1U,
+                .uniformBufferCount = 2U,
+            });
+            SDL_GPUGraphicsPipeline* pipeline = (vertexShader != nullptr && fragmentShader != nullptr)
+                ? createVertexPullingPipeline(device, vertexShader, fragmentShader, colorFormat)
+                : nullptr;
+            if (vertexShader != nullptr) SDL_ReleaseGPUShader(device, vertexShader);
+            if (fragmentShader != nullptr) SDL_ReleaseGPUShader(device, fragmentShader);
+            return pipeline;
+        }
+    );
+    surfaceColumnsPipeline_ = graphicsDevice.acquireCachedGraphicsPipeline(
+        "world/surfaceColumns",
+        colorFormat,
+        [&](SDL_GPUDevice* device) -> SDL_GPUGraphicsPipeline* {
+            SDL_GPUShader* vertexShader = graphicsDevice.createEmbeddedShader(device::ShaderLoadSpecification{
+                .resourcePath = "shader/world/SurfaceColumnGpu.vert",
+                .shaderStage = SDL_GPU_SHADERSTAGE_VERTEX,
+                .samplerCount = 0U,
+                .storageBufferCount = 1U,
+                .uniformBufferCount = 1U,
+            });
+            SDL_GPUShader* fragmentShader = graphicsDevice.createEmbeddedShader(device::ShaderLoadSpecification{
+                .resourcePath = "shader/world/ContinuumSurface.frag",
+                .shaderStage = SDL_GPU_SHADERSTAGE_FRAGMENT,
+                .samplerCount = kShadowCascadeCount,
+                .storageBufferCount = 1U,
+                .uniformBufferCount = 2U,
+            });
+            SDL_GPUGraphicsPipeline* pipeline = (vertexShader != nullptr && fragmentShader != nullptr)
+                ? createVertexPullingPipeline(device, vertexShader, fragmentShader, colorFormat)
+                : nullptr;
+            if (vertexShader != nullptr) SDL_ReleaseGPUShader(device, vertexShader);
+            if (fragmentShader != nullptr) SDL_ReleaseGPUShader(device, fragmentShader);
+            return pipeline;
+        }
+    );
+    surfaceShadowPipeline_ = graphicsDevice.acquireCachedGraphicsPipeline(
+        "world/surfaceShadow",
+        SDL_GPU_TEXTUREFORMAT_D32_FLOAT,
+        [&](SDL_GPUDevice* device) -> SDL_GPUGraphicsPipeline* {
+            SDL_GPUShader* shadowVertexShader = graphicsDevice.createEmbeddedShader(device::ShaderLoadSpecification{
+                .resourcePath = "shader/world/SurfaceShadowGpu.vert",
+                .shaderStage = SDL_GPU_SHADERSTAGE_VERTEX,
+                .samplerCount = 0U,
+                .storageBufferCount = 3U,
+                .uniformBufferCount = 1U,
+            });
+            SDL_GPUShader* shadowFragmentShader = graphicsDevice.createEmbeddedShader(device::ShaderLoadSpecification{
+                .resourcePath = "shader/world/SurfaceShadowGpu.frag",
+                .shaderStage = SDL_GPU_SHADERSTAGE_FRAGMENT,
+                .samplerCount = 0U,
+                .storageBufferCount = 0U,
+                .uniformBufferCount = 0U,
+            });
+            SDL_GPUGraphicsPipeline* pipeline = nullptr;
+            if (shadowVertexShader != nullptr && shadowFragmentShader != nullptr) {
+                SDL_GPUGraphicsPipelineCreateInfo shadowPipelineInfo{};
+                shadowPipelineInfo.vertex_shader = shadowVertexShader;
+                shadowPipelineInfo.fragment_shader = shadowFragmentShader;
+                shadowPipelineInfo.vertex_input_state.num_vertex_buffers = 0U;
+                shadowPipelineInfo.vertex_input_state.num_vertex_attributes = 0U;
+                shadowPipelineInfo.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
+                shadowPipelineInfo.rasterizer_state.fill_mode = SDL_GPU_FILLMODE_FILL;
+                shadowPipelineInfo.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
+                shadowPipelineInfo.rasterizer_state.depth_bias_constant_factor = 1.5f;
+                shadowPipelineInfo.rasterizer_state.depth_bias_slope_factor = 2.0f;
+                shadowPipelineInfo.rasterizer_state.enable_depth_bias = true;
+                shadowPipelineInfo.depth_stencil_state.enable_depth_test = true;
+                shadowPipelineInfo.depth_stencil_state.enable_depth_write = true;
+                shadowPipelineInfo.depth_stencil_state.compare_op = SDL_GPU_COMPAREOP_LESS;
+                shadowPipelineInfo.target_info.num_color_targets = 0U;
+                shadowPipelineInfo.target_info.has_depth_stencil_target = true;
+                shadowPipelineInfo.target_info.depth_stencil_format = SDL_GPU_TEXTUREFORMAT_D32_FLOAT;
+                pipeline = SDL_CreateGPUGraphicsPipeline(device, &shadowPipelineInfo);
+            }
+            if (shadowVertexShader != nullptr) SDL_ReleaseGPUShader(device, shadowVertexShader);
+            if (shadowFragmentShader != nullptr) SDL_ReleaseGPUShader(device, shadowFragmentShader);
+            return pipeline;
+        }
+    );
 
     SDL_GPUTextureCreateInfo shadowTexInfo{};
     shadowTexInfo.type = SDL_GPU_TEXTURETYPE_2D;
@@ -214,7 +236,7 @@ bool WorldRenderer::initialize(const device::GraphicsDevice& graphicsDevice) {
     shadowNearestClampSampler_ = SDL_CreateGPUSampler(gpuDevice_, &samplerInfo);
     shadowMapsInitialized_ = false;
 
-    surfaceEmitQuadsPipeline_ = graphicsDevice.createEmbeddedComputePipeline(device::ComputePipelineSpecification{
+    surfaceEmitQuadsPipeline_ = graphicsDevice.acquireCachedComputePipeline(device::ComputePipelineSpecification{
         .resourcePath = "shader/simulation/SurfaceEmitVisibleQuads.comp",
         .readOnlyStorageBufferCount = 3U,
         .readWriteStorageBufferCount = 2U,
@@ -275,18 +297,10 @@ void WorldRenderer::shutdown() noexcept {
     if (gpuDevice_ == nullptr) {
         return;
     }
-    if (orbitalGlobePipeline_ != nullptr) {
-        SDL_ReleaseGPUGraphicsPipeline(gpuDevice_, orbitalGlobePipeline_);
-        orbitalGlobePipeline_ = nullptr;
-    }
-    if (surfaceColumnsPipeline_ != nullptr) {
-        SDL_ReleaseGPUGraphicsPipeline(gpuDevice_, surfaceColumnsPipeline_);
-        surfaceColumnsPipeline_ = nullptr;
-    }
-    if (surfaceShadowPipeline_ != nullptr) {
-        SDL_ReleaseGPUGraphicsPipeline(gpuDevice_, surfaceShadowPipeline_);
-        surfaceShadowPipeline_ = nullptr;
-    }
+    // Graphics and compute pipelines are owned by GraphicsDevice's pipeline cache.
+    orbitalGlobePipeline_ = nullptr;
+    surfaceColumnsPipeline_ = nullptr;
+    surfaceShadowPipeline_ = nullptr;
     for (SDL_GPUTexture*& shadowTex : shadowMapTextures_) {
         if (shadowTex != nullptr) {
             SDL_ReleaseGPUTexture(gpuDevice_, shadowTex);
@@ -298,10 +312,7 @@ void WorldRenderer::shutdown() noexcept {
         shadowNearestClampSampler_ = nullptr;
     }
     shadowMapsInitialized_ = false;
-    if (surfaceEmitQuadsPipeline_ != nullptr) {
-        SDL_ReleaseGPUComputePipeline(gpuDevice_, surfaceEmitQuadsPipeline_);
-        surfaceEmitQuadsPipeline_ = nullptr;
-    }
+    surfaceEmitQuadsPipeline_ = nullptr;
     if (visibleQuadsBuffer_ != nullptr) {
         SDL_ReleaseGPUBuffer(gpuDevice_, visibleQuadsBuffer_);
         visibleQuadsBuffer_ = nullptr;

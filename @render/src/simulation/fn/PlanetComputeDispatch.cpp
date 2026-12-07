@@ -2,8 +2,7 @@
 #include "simulation/fn/PlanetComputeDispatch.hpp"
 
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
-#include "interior/fn/CrustalDifferentiationAndIsostasy.hpp"
-#include "interior/fn/InteriorThermalEngine.hpp"
+#include "interior/fn/InteriorProperties.hpp"
 #include "material/type/MaterialIdentifier.hpp"
 #include "simulation/fn/ComputeGpuPlanetDiagnostics.hpp"
 #include "simulation/fn/GpuTransferOperations.hpp"

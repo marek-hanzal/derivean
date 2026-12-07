@@ -34,63 +34,71 @@ bool InterfaceRenderBackend::initialize(const render::device::GraphicsDevice& gr
         return false;
     }
 
-    SDL_GPUShader* vertexShader = graphicsDevice.createEmbeddedShader(render::device::ShaderLoadSpecification{
-        .resourcePath = "shader/ui/InterfaceOverlay.vert",
-        .shaderStage = SDL_GPU_SHADERSTAGE_VERTEX,
-        .samplerCount = 0U,
-        .storageBufferCount = 0U,
-        .uniformBufferCount = 1U,
-    });
-    SDL_GPUShader* fragmentShader = graphicsDevice.createEmbeddedShader(render::device::ShaderLoadSpecification{
-        .resourcePath = "shader/ui/InterfaceOverlay.frag",
-        .shaderStage = SDL_GPU_SHADERSTAGE_FRAGMENT,
-        .samplerCount = 1U,
-        .storageBufferCount = 0U,
-        .uniformBufferCount = 1U,
-    });
-    if (vertexShader == nullptr || fragmentShader == nullptr) {
-        if (vertexShader != nullptr) SDL_ReleaseGPUShader(gpuDevice_, vertexShader);
-        if (fragmentShader != nullptr) SDL_ReleaseGPUShader(gpuDevice_, fragmentShader);
-        return false;
-    }
+    const SDL_GPUTextureFormat colorFormat = graphicsDevice.swapchainFormat();
+    interfacePipeline_ = graphicsDevice.acquireCachedGraphicsPipeline(
+        "ui/interfaceOverlay",
+        colorFormat,
+        [&](SDL_GPUDevice* device) -> SDL_GPUGraphicsPipeline* {
+            SDL_GPUShader* vertexShader = graphicsDevice.createEmbeddedShader(render::device::ShaderLoadSpecification{
+                .resourcePath = "shader/ui/InterfaceOverlay.vert",
+                .shaderStage = SDL_GPU_SHADERSTAGE_VERTEX,
+                .samplerCount = 0U,
+                .storageBufferCount = 0U,
+                .uniformBufferCount = 1U,
+            });
+            SDL_GPUShader* fragmentShader = graphicsDevice.createEmbeddedShader(render::device::ShaderLoadSpecification{
+                .resourcePath = "shader/ui/InterfaceOverlay.frag",
+                .shaderStage = SDL_GPU_SHADERSTAGE_FRAGMENT,
+                .samplerCount = 1U,
+                .storageBufferCount = 0U,
+                .uniformBufferCount = 1U,
+            });
+            if (vertexShader == nullptr || fragmentShader == nullptr) {
+                if (vertexShader != nullptr) SDL_ReleaseGPUShader(device, vertexShader);
+                if (fragmentShader != nullptr) SDL_ReleaseGPUShader(device, fragmentShader);
+                return nullptr;
+            }
 
-    SDL_GPUVertexBufferDescription vertexBufferDescription{};
-    vertexBufferDescription.slot = 0;
-    vertexBufferDescription.pitch = sizeof(Rml::Vertex);
-    vertexBufferDescription.input_rate = SDL_GPU_VERTEXINPUTRATE_VERTEX;
+            SDL_GPUVertexBufferDescription vertexBufferDescription{};
+            vertexBufferDescription.slot = 0;
+            vertexBufferDescription.pitch = sizeof(Rml::Vertex);
+            vertexBufferDescription.input_rate = SDL_GPU_VERTEXINPUTRATE_VERTEX;
 
-    SDL_GPUVertexAttribute attributes[3]{};
-    attributes[0] = {0, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT2, static_cast<Uint32>(offsetof(Rml::Vertex, position))};
-    attributes[1] = {1, 0, SDL_GPU_VERTEXELEMENTFORMAT_UBYTE4_NORM, static_cast<Uint32>(offsetof(Rml::Vertex, colour))};
-    attributes[2] = {2, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT2, static_cast<Uint32>(offsetof(Rml::Vertex, tex_coord))};
+            SDL_GPUVertexAttribute attributes[3]{};
+            attributes[0] = {0, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT2, static_cast<Uint32>(offsetof(Rml::Vertex, position))};
+            attributes[1] = {1, 0, SDL_GPU_VERTEXELEMENTFORMAT_UBYTE4_NORM, static_cast<Uint32>(offsetof(Rml::Vertex, colour))};
+            attributes[2] = {2, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT2, static_cast<Uint32>(offsetof(Rml::Vertex, tex_coord))};
 
-    SDL_GPUColorTargetDescription colorTarget{};
-    colorTarget.format = graphicsDevice.swapchainFormat();
-    colorTarget.blend_state.enable_blend = true;
-    colorTarget.blend_state.src_color_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
-    colorTarget.blend_state.dst_color_blendfactor = SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA;
-    colorTarget.blend_state.color_blend_op = SDL_GPU_BLENDOP_ADD;
-    colorTarget.blend_state.src_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
-    colorTarget.blend_state.dst_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA;
-    colorTarget.blend_state.alpha_blend_op = SDL_GPU_BLENDOP_ADD;
+            SDL_GPUColorTargetDescription colorTarget{};
+            colorTarget.format = colorFormat;
+            colorTarget.blend_state.enable_blend = true;
+            colorTarget.blend_state.src_color_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
+            colorTarget.blend_state.dst_color_blendfactor = SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA;
+            colorTarget.blend_state.color_blend_op = SDL_GPU_BLENDOP_ADD;
+            colorTarget.blend_state.src_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
+            colorTarget.blend_state.dst_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA;
+            colorTarget.blend_state.alpha_blend_op = SDL_GPU_BLENDOP_ADD;
 
-    SDL_GPUGraphicsPipelineCreateInfo pipelineInfo{};
-    pipelineInfo.vertex_shader = vertexShader;
-    pipelineInfo.fragment_shader = fragmentShader;
-    pipelineInfo.vertex_input_state.vertex_buffer_descriptions = &vertexBufferDescription;
-    pipelineInfo.vertex_input_state.num_vertex_buffers = 1;
-    pipelineInfo.vertex_input_state.vertex_attributes = attributes;
-    pipelineInfo.vertex_input_state.num_vertex_attributes = 3;
-    pipelineInfo.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
-    pipelineInfo.rasterizer_state.fill_mode = SDL_GPU_FILLMODE_FILL;
-    pipelineInfo.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
-    pipelineInfo.target_info.color_target_descriptions = &colorTarget;
-    pipelineInfo.target_info.num_color_targets = 1;
-    pipelineInfo.target_info.has_depth_stencil_target = false;
+            SDL_GPUGraphicsPipelineCreateInfo pipelineInfo{};
+            pipelineInfo.vertex_shader = vertexShader;
+            pipelineInfo.fragment_shader = fragmentShader;
+            pipelineInfo.vertex_input_state.vertex_buffer_descriptions = &vertexBufferDescription;
+            pipelineInfo.vertex_input_state.num_vertex_buffers = 1;
+            pipelineInfo.vertex_input_state.vertex_attributes = attributes;
+            pipelineInfo.vertex_input_state.num_vertex_attributes = 3;
+            pipelineInfo.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
+            pipelineInfo.rasterizer_state.fill_mode = SDL_GPU_FILLMODE_FILL;
+            pipelineInfo.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
+            pipelineInfo.target_info.color_target_descriptions = &colorTarget;
+            pipelineInfo.target_info.num_color_targets = 1;
+            pipelineInfo.target_info.has_depth_stencil_target = false;
 
-    interfacePipeline_ = SDL_CreateGPUGraphicsPipeline(gpuDevice_, &pipelineInfo);
-    SDL_ReleaseGPUShader(gpuDevice_, vertexShader);
-    SDL_ReleaseGPUShader(gpuDevice_, fragmentShader);
+            SDL_GPUGraphicsPipeline* pipeline = SDL_CreateGPUGraphicsPipeline(device, &pipelineInfo);
+            SDL_ReleaseGPUShader(device, vertexShader);
+            SDL_ReleaseGPUShader(device, fragmentShader);
+            return pipeline;
+        }
+    );
 
     const std::uint8_t whitePixel[4] = {255, 255, 255, 255};
     fallbackWhiteTexture_ = graphicsDevice.createTextureRgba8(whitePixel, 1U, 1U);
@@ -127,10 +135,8 @@ void InterfaceRenderBackend::shutdown() noexcept {
         SDL_ReleaseGPUTexture(gpuDevice_, fallbackWhiteTexture_);
         fallbackWhiteTexture_ = nullptr;
     }
-    if (interfacePipeline_ != nullptr) {
-        SDL_ReleaseGPUGraphicsPipeline(gpuDevice_, interfacePipeline_);
-        interfacePipeline_ = nullptr;
-    }
+    // Pipeline handle is owned by GraphicsDevice's pipeline cache.
+    interfacePipeline_ = nullptr;
     stagingCapacityBytes_ = 0;
     gpuDevice_ = nullptr;
 }

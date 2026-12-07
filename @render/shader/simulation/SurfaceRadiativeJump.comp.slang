@@ -8,6 +8,11 @@ struct SurfaceCellState {
     float4 precisionAndThermodynamics; // x = depth*T (low), y = cumulativeRadiated (low), z = thermoMaterialIndex, w = thermalColumnDepthMeters
 };
 
+struct SurfaceAnchorInteriorState {
+    float4 enthalpyAndColumnParameters; // x = depth*theta (high), y = depth*theta (low), z = thermalColumnDepthMeters, w = thermoMaterialIndex
+    float4 mantleAndCrustState;         // x = mantleDelta (high), y = mantleDelta (low), z = crustThicknessMeters, w = currentMaterialIndex
+};
+
 struct RadiativeJumpUniforms {
     uint elementCount;
     float jumpDeltaSeconds;
@@ -35,10 +40,12 @@ struct RadiativeJumpUniforms {
 #ifdef DERIVEAN_DXIL
 ConstantBuffer<RadiativeJumpUniforms> uniforms : register(b0, space2);
 StructuredBuffer<GpuMaterialParameters> materialTable : register(t0, space0);
+StructuredBuffer<SurfaceAnchorInteriorState> surfaceAnchorInteriorState : register(t1, space0);
 RWStructuredBuffer<SurfaceCellState> surfaceCellStates : register(u0, space1);
 #else
 ConstantBuffer<RadiativeJumpUniforms> uniforms;
 StructuredBuffer<GpuMaterialParameters> materialTable;
+StructuredBuffer<SurfaceAnchorInteriorState> surfaceAnchorInteriorState;
 RWStructuredBuffer<SurfaceCellState> surfaceCellStates;
 #endif
 
@@ -131,9 +138,10 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
         const float depthRatio = fluidDepthMeters / thermalLayerDepthMeters;
         float thermalColumnEnthalpyHigh = enthalpyHigh / depthRatio;
         float thermalColumnEnthalpyLow = enthalpyLow / depthRatio;
-        float localMantleDeltaHigh = uniforms.surfaceInteriorAnchorState.x;
-        float localMantleDeltaLow = 0.0;
-        float localCrustThickness = uniforms.surfaceInteriorAnchorState.y;
+        const SurfaceAnchorInteriorState anchorInterior = surfaceAnchorInteriorState[0];
+        float localMantleDeltaHigh = anchorInterior.mantleAndCrustState.x;
+        float localMantleDeltaLow = anchorInterior.mantleAndCrustState.y;
+        float localCrustThickness = anchorInterior.mantleAndCrustState.z;
         float dummyRadHigh = 0.0;
         float dummyRadLow = 0.0;
         float geothermalColumnDeltaHigh = 0.0;

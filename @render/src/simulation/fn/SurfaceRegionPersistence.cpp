@@ -1,4 +1,4 @@
-// Cohesive LRU cache, orbital macro-epoch invalidation, epoch-deduplicated vertex snapshot compaction, and eviction-recovery origin history for planetary landing transitions (748 lines).
+// Cohesive LRU cache, orbital macro-epoch invalidation, epoch-deduplicated vertex snapshot compaction, and eviction-recovery origin history for planetary landing transitions (774 lines).
 #include "simulation/fn/SurfaceRegionPersistence.hpp"
 
 #include "gpu/fn/BuildGpuInitialBuffers.hpp"
@@ -83,7 +83,8 @@ void saveDepartingRegionToCache(
 
     std::vector<engine::gpu::GpuSurfaceCellState> departingSnapshot;
     std::array<SurfaceDomainLedgerEntry, engine::gpu::gpuSurfaceDomainCount> departingLedger{};
-    if (!downloadActiveSurfaceAndLedger(resources, departingSnapshot, departingLedger)) {
+    SurfaceAnchorInteriorColumn departingInteriorColumn{};
+    if (!downloadActiveSurfaceAndLedger(resources, departingSnapshot, departingLedger, departingInteriorColumn)) {
         return;
     }
 
@@ -106,7 +107,7 @@ void saveDepartingRegionToCache(
         existingDeparting->domainShiftRemainderEastMeters = resources.domainShiftRemainderEastMeters;
         existingDeparting->domainShiftRemainderNorthMeters = resources.domainShiftRemainderNorthMeters;
         existingDeparting->boundaryLedger = departingLedger;
-        existingDeparting->interiorColumn = persistence.activeSurfaceInteriorColumn;
+        existingDeparting->interiorColumn = departingInteriorColumn;
         existingDeparting->surfaceCellStates = std::move(departingSnapshot);
         return;
     }
@@ -142,7 +143,7 @@ void saveDepartingRegionToCache(
         resources.domainShiftRemainderEastMeters,
         resources.domainShiftRemainderNorthMeters,
         departingLedger,
-        persistence.activeSurfaceInteriorColumn,
+        departingInteriorColumn,
         std::move(departingSnapshot),
     });
 }
@@ -161,15 +162,33 @@ SurfaceAnchorInteriorColumn sampleAuthoritativeHostInteriorColumn(
         worldState.currentPlanetState,
         anchor.anchorDirection
     );
-    const std::uint32_t cellCount = static_cast<std::uint32_t>(worldState.currentPlanetState.fluidDepthMeters.size());
-    const std::uint32_t cellIndex =
-        (cellCount > 0U) ? std::min(anchor.hostingPlanetCellIndex, cellCount - 1U) : 0U;
-    return SurfaceAnchorInteriorColumn{
+    const double columnDepthMeters = std::max(continuousSample.fluidDepthMeters, 1.0e-3);
+    const double depthEnthalpy = columnDepthMeters * continuousSample.specificEnthalpyEquivalentKelvin;
+    const float depthEnthalpyHigh = static_cast<float>(depthEnthalpy);
+    const float depthEnthalpyLow = static_cast<float>(depthEnthalpy - static_cast<double>(depthEnthalpyHigh));
+    const float mantleDeltaHigh = static_cast<float>(continuousSample.mantleTemperatureDeltaKelvin);
+    const float mantleDeltaLow =
+        static_cast<float>(continuousSample.mantleTemperatureDeltaKelvin - static_cast<double>(mantleDeltaHigh));
+
+    const auto primaryMaterial = worldState.currentPlanetState.primaryFluidMaterial;
+    const auto equilibrium = derivean::simulation::material::equilibratePhaseFromEnthalpy(
         continuousSample.specificEnthalpyEquivalentKelvin,
-        std::max(continuousSample.fluidDepthMeters, 1.0e-3),
-        continuousSample.mantleTemperatureDeltaKelvin,
-        continuousSample.crustThicknessMeters,
-        cellIndex,
+        primaryMaterial
+    );
+    const float thermoSlot =
+        static_cast<float>(derivean::simulation::material::computeGpuMaterialTableIndex(primaryMaterial));
+    const float currentSlot =
+        static_cast<float>(derivean::simulation::material::computeGpuMaterialTableIndex(equilibrium.effectiveMaterialIdentifier));
+
+    return SurfaceAnchorInteriorColumn{
+        depthEnthalpyHigh,
+        depthEnthalpyLow,
+        static_cast<float>(columnDepthMeters),
+        thermoSlot,
+        mantleDeltaHigh,
+        mantleDeltaLow,
+        static_cast<float>(continuousSample.crustThicknessMeters),
+        currentSlot,
     };
 }
 
@@ -235,7 +254,6 @@ void resetSurfaceRegionPersistence(
         );
     const SurfaceAnchorInteriorColumn initialInteriorColumn =
         sampleAuthoritativeHostInteriorColumn(worldState, worldState.surfaceAnchor);
-    persistence.activeSurfaceInteriorColumn = initialInteriorColumn;
     persistence.activeRegionHistory = VisitedSurfaceRegionHistory{
         worldState.surfaceAnchor,
         worldState.surfaceAnchor,
@@ -454,7 +472,13 @@ void preparePendingSurfaceTransition(
         worldState.pendingCrosshairTeleport = false;
         resources.domainShiftRemainderEastMeters = cachedTarget->domainShiftRemainderEastMeters;
         resources.domainShiftRemainderNorthMeters = cachedTarget->domainShiftRemainderNorthMeters;
-        uploadActiveSurfaceAndLedger(resources, cachedTarget->surfaceCellStates, cachedTarget->boundaryLedger, false);
+        uploadActiveSurfaceAndLedger(
+            resources,
+            cachedTarget->surfaceCellStates,
+            cachedTarget->boundaryLedger,
+            cachedTarget->interiorColumn,
+            false
+        );
 
         if (const VisitedSurfaceRegionHistory* targetHistory =
                 findVisitedRegionHistory(persistence, transition.targetAnchor, planetRadius)) {
@@ -467,7 +491,6 @@ void preparePendingSurfaceTransition(
             persistence,
             worldState,
             cachedTarget->surfaceAnchor,
-            cachedTarget->interiorColumn,
             cachedTarget->savedCompletedStepCount,
             executedStepCount,
             {}
@@ -508,14 +531,19 @@ void preparePendingSurfaceTransition(
             creationSpatialPatch.hasSpatialSamples ? &creationSpatialPatch : nullptr
         );
         const std::array<SurfaceDomainLedgerEntry, engine::gpu::gpuSurfaceDomainCount> zeroLedger{};
-        uploadActiveSurfaceAndLedger(resources, reconstructedInitial, zeroLedger, false);
+        uploadActiveSurfaceAndLedger(
+            resources,
+            reconstructedInitial,
+            zeroLedger,
+            evictedHistory->creationInteriorColumn,
+            false
+        );
 
         queueOrCompleteSurfaceReplay(
             resources,
             persistence,
             worldState,
             evictedHistory->creationAnchor,
-            evictedHistory->creationInteriorColumn,
             evictedHistory->creationEventIndex,
             executedStepCount,
             evictedHistory->appliedShifts
@@ -603,12 +631,11 @@ void preparePendingSurfaceTransition(
             return;
         }
 
-        // Continuously track the target anchor's barycentric interior thermal state across shifts (#93).
-        persistence.activeSurfaceInteriorColumn = targetInteriorColumn;
-
         const engine::gpu::GpuCrustReliefParams nearbyCrustRelief =
             engine::gpu::buildSurfaceCrustReliefParams(worldState.planetConfiguration, transition.targetAnchor);
         SDL_GPUCommandBuffer* shiftCommandBuffer = SDL_AcquireGPUCommandBuffer(resources.gpuDevice);
+        // Continuously track the target anchor's barycentric interior thermal state on GPU across shifts (#93, #112).
+        uploadSurfaceAnchorInteriorWithinCommandBuffer(shiftCommandBuffer, resources, targetInteriorColumn);
         dispatchSurfaceShift(
             shiftCommandBuffer,
             resources,
@@ -692,12 +719,11 @@ void preparePendingSurfaceTransition(
         anchorSample.fluidDepthMeters,
         &newSpatialPatch
     );
-    const std::array<SurfaceDomainLedgerEntry, engine::gpu::gpuSurfaceDomainCount> zeroLedger{};
-    uploadActiveSurfaceAndLedger(resources, initializedSurface, zeroLedger, false);
-
     const SurfaceAnchorInteriorColumn newInteriorColumn =
         sampleAuthoritativeHostInteriorColumn(worldState, transition.targetAnchor);
-    persistence.activeSurfaceInteriorColumn = newInteriorColumn;
+    const std::array<SurfaceDomainLedgerEntry, engine::gpu::gpuSurfaceDomainCount> zeroLedger{};
+    uploadActiveSurfaceAndLedger(resources, initializedSurface, zeroLedger, newInteriorColumn, false);
+
     persistence.activeRegionHistory = VisitedSurfaceRegionHistory{
         transition.targetAnchor,
         transition.targetAnchor,

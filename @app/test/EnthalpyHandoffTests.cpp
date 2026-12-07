@@ -1,4 +1,4 @@
-// Cohesive GPU contract test suite for #78 conserved enthalpy handoff, bounded normalization, and parent-shift phase equilibrium (397 lines).
+// Cohesive GPU contract test suite for #78 conserved enthalpy handoff, bounded normalization, and parent-shift phase equilibrium (558 lines).
 #include "GpuContractTestHelpers.hpp"
 #include "GpuContractTests.hpp"
 
@@ -6,7 +6,6 @@
 #include "material/fn/MaterialCatalog.hpp"
 #include "material/fn/PhaseEquilibrium.hpp"
 #include "math/fn/Vector3DoubleOperations.hpp"
-#include "planet/fn/AdvancePlanetContinuum.hpp"
 #include "planet/fn/InitializePlanetState.hpp"
 #include "planet/fn/InspectPlanetState.hpp"
 #include "sphere/fn/BuildVoronoiSphereGrid.hpp"
@@ -107,49 +106,88 @@ bool verifyEnthalpyHandoffAcrossPhaseBoundaries78(const render::device::Graphics
         return true;
     };
 
-    // 1. Peridotite straddling liquidus after 25-day jump (exact #78 reproduction direction).
+    // Helper to evolve any planet configuration strictly on the production GPU radiative jump path.
+    auto runGpuRadiativeJump = [&](engine::world::SimulationWorldState& targetWorld, double jumpSeconds) -> bool {
+        render::simulation::GpuSimulationEngine jumpEngine;
+        if (!jumpEngine.initialize(graphicsDevice, targetWorld)) {
+            return false;
+        }
+        SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
+        jumpEngine.dispatchRadiativeTimeJump(cmd, targetWorld, jumpSeconds);
+        SDL_SubmitGPUCommandBuffer(cmd);
+        SDL_WaitForGPUIdle(graphicsDevice.deviceHandle());
+        const bool synced = jumpEngine.syncCurrentPlanetStateBlocking(targetWorld);
+        jumpEngine.shutdown();
+        return synced;
+    };
+
+    // 1. Peridotite straddling liquidus after 25-day GPU jump (exact #78 reproduction direction).
     {
-        planet::PlanetConfiguration config{};
-        config.randomSeed = 42ULL;
-        config.targetCellSpacingKilometers = 440.0;
-        config.lloydRelaxationIterations = 16U;
-        config.referenceFluidDepthMeters = 2000.0;
-        const auto grid = sphere::buildVoronoiSphereGrid(
-            config.targetCellSpacingKilometers, config.planetRadiusMeters, config.lloydRelaxationIterations
+        engine::world::SimulationWorldState peridotiteWorld = engine::world::createInitialSimulationWorld(42ULL);
+        peridotiteWorld.planetConfiguration.targetCellSpacingKilometers = 440.0;
+        peridotiteWorld.planetConfiguration.lloydRelaxationIterations = 16U;
+        peridotiteWorld.planetConfiguration.referenceFluidDepthMeters = 2000.0;
+        peridotiteWorld.planetGrid = sphere::buildVoronoiSphereGrid(
+            peridotiteWorld.planetConfiguration.targetCellSpacingKilometers,
+            peridotiteWorld.planetConfiguration.planetRadiusMeters,
+            peridotiteWorld.planetConfiguration.lloydRelaxationIterations
         );
-        auto state = planet::initializePlanetState(grid, config);
-        planet::advancePlanetRadiativeJump(grid, config, state, 25.0 * 86400.0);
+        peridotiteWorld.initialPlanetState =
+            planet::initializePlanetState(peridotiteWorld.planetGrid, peridotiteWorld.planetConfiguration);
+        peridotiteWorld.currentPlanetState = peridotiteWorld.initialPlanetState;
+        if (!runGpuRadiativeJump(peridotiteWorld, 25.0 * 86400.0)) {
+            return false;
+        }
 
         const math::Vector3Double liquidusStraddleDir =
             math::normalizeVector(math::Vector3Double{0.939567207043, -0.178218272954, -0.292321245611});
-        if (!checkDomainEnthalpyMatchesAnchor("peridotite-liquidus", grid, config, state, liquidusStraddleDir, -1.0)) {
+        if (!checkDomainEnthalpyMatchesAnchor(
+                "peridotite-liquidus",
+                peridotiteWorld.planetGrid,
+                peridotiteWorld.planetConfiguration,
+                peridotiteWorld.currentPlanetState,
+                liquidusStraddleDir,
+                -1.0
+            )) {
             return false;
         }
     }
 
-    // 2. Isothermal Water freezing plateau at 273.15 K across multiple distinct melt fractions.
+    // 2. Isothermal Water freezing plateau at 273.15 K across multiple distinct melt fractions on GPU.
     {
-        planet::PlanetConfiguration waterConfig{};
-        waterConfig.randomSeed = 42ULL;
-        waterConfig.targetCellSpacingKilometers = 440.0;
-        waterConfig.lloydRelaxationIterations = 16U;
-        waterConfig.referenceFluidDepthMeters = 2000.0;
-        waterConfig.primaryFluidMaterial = material::MaterialIdentifier::Water;
-        waterConfig.initialMeanTemperatureKelvin = 280.0;
-        waterConfig.initialTemperatureAnomalyKelvin = 0.0;
-        waterConfig.initialWaveAmplitudeMeters = 0.0;
-        const auto grid = sphere::buildVoronoiSphereGrid(
-            waterConfig.targetCellSpacingKilometers, waterConfig.planetRadiusMeters, waterConfig.lloydRelaxationIterations
-        );
-
         const double testJumpDays[3] = {8600.0, 14966.05754, 21300.0};
         for (double jumpDays : testJumpDays) {
-            auto state = planet::initializePlanetState(grid, waterConfig);
-            planet::advancePlanetRadiativeJump(grid, waterConfig, state, jumpDays * 86400.0);
+            engine::world::SimulationWorldState waterWorld = engine::world::createInitialSimulationWorld(42ULL);
+            waterWorld.planetConfiguration.targetCellSpacingKilometers = 440.0;
+            waterWorld.planetConfiguration.lloydRelaxationIterations = 16U;
+            waterWorld.planetConfiguration.referenceFluidDepthMeters = 2000.0;
+            waterWorld.planetConfiguration.primaryFluidMaterial = material::MaterialIdentifier::Water;
+            waterWorld.planetConfiguration.initialMeanTemperatureKelvin = 280.0;
+            waterWorld.planetConfiguration.initialTemperatureAnomalyKelvin = 0.0;
+            waterWorld.planetConfiguration.initialWaveAmplitudeMeters = 0.0;
+            waterWorld.planetGrid = sphere::buildVoronoiSphereGrid(
+                waterWorld.planetConfiguration.targetCellSpacingKilometers,
+                waterWorld.planetConfiguration.planetRadiusMeters,
+                waterWorld.planetConfiguration.lloydRelaxationIterations
+            );
+            waterWorld.initialPlanetState =
+                planet::initializePlanetState(waterWorld.planetGrid, waterWorld.planetConfiguration);
+            waterWorld.currentPlanetState = waterWorld.initialPlanetState;
+            if (!runGpuRadiativeJump(waterWorld, jumpDays * 86400.0)) {
+                return false;
+            }
             const math::Vector3Double probeDir = math::normalizeVector(math::Vector3Double{0.5, 0.5, 0.70710678});
-            const double expectedSolid =
-                planet::samplePlanetContinuousAtDirection(grid, waterConfig, state, probeDir).solidFraction;
-            if (!checkDomainEnthalpyMatchesAnchor("water-isothermal-plateau", grid, waterConfig, state, probeDir, expectedSolid)) {
+            const double expectedSolid = planet::samplePlanetContinuousAtDirection(
+                waterWorld.planetGrid, waterWorld.planetConfiguration, waterWorld.currentPlanetState, probeDir
+            ).solidFraction;
+            if (!checkDomainEnthalpyMatchesAnchor(
+                    "water-isothermal-plateau",
+                    waterWorld.planetGrid,
+                    waterWorld.planetConfiguration,
+                    waterWorld.currentPlanetState,
+                    probeDir,
+                    expectedSolid
+                )) {
                 return false;
             }
         }
@@ -209,10 +247,11 @@ bool verifyEnthalpyHandoffAcrossPhaseBoundaries78(const render::device::Graphics
         waterWorld.planetConfiguration.initialTemperatureAnomalyKelvin = 0.0;
         waterWorld.planetConfiguration.initialWaveAmplitudeMeters = 0.0;
         waterWorld.initialPlanetState = planet::initializePlanetState(waterWorld.planetGrid, waterWorld.planetConfiguration);
-        planet::advancePlanetRadiativeJump(
-            waterWorld.planetGrid, waterWorld.planetConfiguration, waterWorld.initialPlanetState, 14966.05754 * 86400.0
-        );
         waterWorld.currentPlanetState = waterWorld.initialPlanetState;
+        if (!runGpuRadiativeJump(waterWorld, 14966.05754 * 86400.0)) {
+            return false;
+        }
+        waterWorld.initialPlanetState = waterWorld.currentPlanetState;
         const auto shiftedAnchor = engine::voxel::advanceSurfaceAnchorByLocalMeters(
             waterWorld.planetGrid, waterWorld.surfaceAnchor, 128.0, 0.0
         );

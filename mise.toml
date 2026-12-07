@@ -7,8 +7,8 @@ description = "Build and launch DeRivean desktop application"
 run = "mise -C @app run run"
 
 [tasks.diagnostics]
-description = "Build and run headless simulation diagnostics CLI"
-run = "mise -C @simulation run diagnostics"
+description = "Build and run headless GPU production simulation diagnostics CLI"
+run = "mise -C @app run diagnostics"
 
 [tasks.test]
 description = "Build and run all simulation and engine verification tests"

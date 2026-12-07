@@ -1,4 +1,4 @@
-// Cohesive RAII facade coordinating GPU planet/surface steps, canonical macro-step jumps, orbital time-warp, 4-slot probe ring, and D3-gated epoch-synced readbacks (692 lines).
+// Cohesive RAII facade coordinating GPU planet/surface steps, canonical macro-step jumps, orbital time-warp, 4-slot probe ring, and D3-gated epoch-synced readbacks (712 lines).
 #include "simulation/service/GpuSimulationEngine.hpp"
 
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
@@ -69,6 +69,9 @@ void applyPendingGpuResetsOnCommandBuffer(
         );
         resources.gpuPlanetCommittedElapsedSeconds = worldState.initialPlanetState.elapsedTimeSeconds;
         resources.gpuPlanetCommittedStepCount = worldState.initialPlanetState.completedStepCount;
+        const SurfaceAnchorInteriorColumn resetInteriorColumn =
+            sampleAuthoritativeHostInteriorColumn(worldState, worldState.surfaceAnchor);
+        uploadSurfaceAnchorInteriorWithinCommandBuffer(commandBuffer, resources, resetInteriorColumn);
         resetSurfaceRegionPersistence(persistence, worldState, true);
         worldState.requiresGpuPlanetReset = false;
     }
@@ -91,6 +94,9 @@ void applyPendingGpuResetsOnCommandBuffer(
             resources.domainBoundaryLedgerBuffer, resources.ledgerUploadStagingBuffer,
             zeroLedger.data(), static_cast<std::uint32_t>(zeroLedger.size() * sizeof(SurfaceDomainLedgerEntry))
         );
+        const SurfaceAnchorInteriorColumn resetSurfaceInteriorColumn =
+            sampleAuthoritativeHostInteriorColumn(worldState, worldState.surfaceAnchor);
+        uploadSurfaceAnchorInteriorWithinCommandBuffer(commandBuffer, resources, resetSurfaceInteriorColumn);
         resources.domainShiftRemainderEastMeters.fill(0.0);
         resources.domainShiftRemainderNorthMeters.fill(0.0);
         worldState.pendingGpuShiftEastMeters = 0.0;
@@ -227,7 +233,6 @@ void GpuSimulationEngine::dispatchRadiativeTimeJump(
                 resources_,
                 worldState,
                 worldState.surfaceAnchor,
-                persistence_.activeSurfaceInteriorColumn,
                 stepStartSeconds,
                 stepSeconds
             );
@@ -394,7 +399,7 @@ void GpuSimulationEngine::dispatchFrameSimulation(
         };
         const SurfaceAnchorInteriorColumn hostInteriorColumn =
             sampleAuthoritativeHostInteriorColumn(worldState, worldState.surfaceAnchor);
-        persistence_.activeSurfaceInteriorColumn = hostInteriorColumn;
+        uploadSurfaceAnchorInteriorWithinCommandBuffer(commandBuffer, resources_, hostInteriorColumn);
         const engine::gpu::GpuCrustReliefParams shiftCrustRelief =
             engine::gpu::buildSurfaceCrustReliefParams(worldState.planetConfiguration, worldState.surfaceAnchor);
         dispatchSurfaceShift(
@@ -451,7 +456,6 @@ void GpuSimulationEngine::dispatchFrameSimulation(
                     resources_,
                     worldState,
                     worldState.surfaceAnchor,
-                    persistence_.activeSurfaceInteriorColumn,
                     stepStartSeconds,
                     stepDeltaSeconds
                 );

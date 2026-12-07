@@ -1,13 +1,11 @@
-// Cohesive GPU surface compute pass dispatchers: substepped physics, two-way coupling, reflux, shift, cooling/geothermal, and probe (651 lines).
+// Cohesive GPU surface compute pass dispatchers: substepped physics, two-way coupling, reflux, shift, cooling/geothermal, and probe (586 lines).
 #include "simulation/fn/SurfaceComputeDispatch.hpp"
 
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
 #include "gpu/constant/GpuSurfaceDomainConstants.hpp"
 #include "gpu/fn/BuildHorizonSeamPatch.hpp"
-#include "interior/fn/InteriorThermalEngine.hpp"
 #include "material/fn/MaterialCatalog.hpp"
 #include "material/fn/PhaseEquilibrium.hpp"
-#include "material/fn/RadiativeTransfer.hpp"
 #include "material/type/MaterialIdentifier.hpp"
 #include "simulation/fn/GpuTransferOperations.hpp"
 #include "simulation/fn/PlanetComputeDispatch.hpp"
@@ -433,7 +431,6 @@ void dispatchSurfaceRadiativeCoolingPass(
     const GpuSimulationResources& resources,
     const engine::world::SimulationWorldState& worldState,
     const engine::voxel::SurfaceAnchor& surfaceAnchor,
-    SurfaceAnchorInteriorColumn& anchorInteriorColumn,
     double startElapsedSeconds,
     double jumpDeltaSeconds
 ) noexcept {
@@ -445,104 +442,42 @@ void dispatchSurfaceRadiativeCoolingPass(
         return;
     }
 
-    SDL_GPUStorageBufferReadWriteBinding surfaceBinding{
-        resources.surfaceCellStateBuffers[resources.activeSurfaceBufferIndex],
-        false,
-    };
-    SDL_GPUComputePass* jumpPass = SDL_BeginGPUComputePass(commandBuffer, nullptr, 0U, &surfaceBinding, 1U);
-    SDL_BindGPUComputePipeline(jumpPass, resources.surfaceRadiativeJumpPipeline);
-    SDL_GPUBuffer* materialBuffer = resources.materialTableBuffer;
-    SDL_BindGPUComputeStorageBuffers(jumpPass, 0U, &materialBuffer, 1U);
-
-    RadiativeJumpUniforms jumpUniforms = buildRadiativeJumpUniforms(
+    const RadiativeJumpUniforms jumpUniforms = buildRadiativeJumpUniforms(
         engine::gpu::gpuSurfaceTotalCellCount, worldState, surfaceAnchor, startElapsedSeconds, jumpDeltaSeconds
     );
-    jumpUniforms.surfaceInteriorAnchorState = glm::vec4{
-        static_cast<float>(anchorInteriorColumn.mantleTemperatureDeltaKelvin),
-        static_cast<float>(anchorInteriorColumn.crustThicknessMeters),
-        static_cast<float>(planetConfig.interiorConfiguration.crustSolidusTemperatureKelvin),
-        0.0f,
-    };
-    SDL_PushGPUComputeUniformData(commandBuffer, 0U, &jumpUniforms, sizeof(jumpUniforms));
-    SDL_DispatchGPUCompute(jumpPass, 64U, 64U, engine::gpu::gpuSurfaceDomainCount);
-    SDL_EndGPUComputePass(jumpPass);
 
-    // Advance the 1-cell hosting interior column mirror in lockstep (~15 ns) so subsequent macro-steps and
-    // historical replays feed the exact mantle delta-T and crust thickness to SurfaceRadiativeJump (#87, #93).
+    // Pass 1: Update all 1,048,576 surface columns reading the pre-step GPU anchor interior column state.
+    {
+        SDL_GPUStorageBufferReadWriteBinding surfaceBinding{
+            resources.surfaceCellStateBuffers[resources.activeSurfaceBufferIndex],
+            false,
+        };
+        SDL_GPUComputePass* jumpPass = SDL_BeginGPUComputePass(commandBuffer, nullptr, 0U, &surfaceBinding, 1U);
+        SDL_BindGPUComputePipeline(jumpPass, resources.surfaceRadiativeJumpPipeline);
+        SDL_GPUBuffer* readOnlyBuffers[2] = {
+            resources.materialTableBuffer,
+            resources.surfaceAnchorInteriorBuffer,
+        };
+        SDL_BindGPUComputeStorageBuffers(jumpPass, 0U, readOnlyBuffers, 2U);
+        SDL_PushGPUComputeUniformData(commandBuffer, 0U, &jumpUniforms, sizeof(jumpUniforms));
+        SDL_DispatchGPUCompute(jumpPass, 64U, 64U, engine::gpu::gpuSurfaceDomainCount);
+        SDL_EndGPUComputePass(jumpPass);
+    }
+
+    // Pass 2: Advance the 1-cell GPU hosting interior column strictly on GPU via the shared
+    // SolarInsolationCommon + InteriorThermalCommon contract (#87, #93, #112).
     if (applyInterior) {
-        using namespace derivean::simulation;
-        const auto primaryMaterial = planetConfig.primaryFluidMaterial;
-        const auto materialProps = material::getMaterialProperties(primaryMaterial);
-        const double columnDepth = std::max(
-            anchorInteriorColumn.thermalColumnDepthMeters > 0.0
-                ? anchorInteriorColumn.thermalColumnDepthMeters
-                : planetConfig.referenceFluidDepthMeters,
-            1.0e-3
-        );
-        double specificEnthalpy = anchorInteriorColumn.specificEnthalpyEquivalentKelvin;
-        if (applyRadiative && materialProps.thermalEmissivity > 0.0) {
-            const auto moltenSample = material::equilibratePhaseFromEnthalpy(
-                material::computeSpecificEnthalpyEquivalentKelvin(
-                    std::max(materialProps.liquidusTemperatureKelvin, 300.0) + 100.0, primaryMaterial
-                ),
-                primaryMaterial
-            );
-            const auto lockedSample = material::equilibratePhaseFromEnthalpy(
-                std::max(10.0, materialProps.solidusTemperatureKelvin - 50.0), primaryMaterial
-            );
-            const double liquidAlbedo =
-                material::computeSurfaceSolarAlbedo(material::getMaterialProperties(moltenSample.effectiveMaterialIdentifier));
-            const double solidAlbedo =
-                material::computeSurfaceSolarAlbedo(material::getMaterialProperties(lockedSample.effectiveMaterialIdentifier));
-            const double incidentSolarFlux = planetConfig.astronomyConfiguration.enableSolarInsolation
-                ? astronomy::computeIntervalIncidentSolarFluxWattsPerSquareMeter(
-                      planetConfig.astronomyConfiguration,
-                      surfaceAnchor.anchorDirection,
-                      startElapsedSeconds,
-                      jumpDeltaSeconds
-                  )
-                : 0.0;
-            const auto balance = material::advanceEnthalpyPhaseCoupledRadiativeBalance(
-                specificEnthalpy,
-                materialProps,
-                columnDepth,
-                incidentSolarFlux,
-                liquidAlbedo,
-                solidAlbedo,
-                planetConfig.spaceBackgroundTemperatureKelvin,
-                jumpDeltaSeconds
-            );
-            specificEnthalpy = balance.updatedSpecificEnthalpyEquivalentKelvin;
-        }
-        const auto preGeoEq = material::equilibratePhaseFromEnthalpy(specificEnthalpy, primaryMaterial);
-        const double startAgeSeconds =
-            planetConfig.astronomyConfiguration.initialEpochAgeSeconds + startElapsedSeconds;
-        const double radDeltaK = interior::computeIntervalRadiogenicMantleDeltaTemperatureKelvin(
-            planetConfig.interiorConfiguration, startAgeSeconds, jumpDeltaSeconds
-        );
-        const double minTheta = std::min(
-            planetConfig.spaceBackgroundTemperatureKelvin,
-            material::computeSpecificEnthalpyEquivalentKelvin(planetConfig.minimumTemperatureKelvin, primaryMaterial)
-        );
-        const double maxTheta =
-            material::computeSpecificEnthalpyEquivalentKelvin(planetConfig.maximumTemperatureKelvin, primaryMaterial);
-        const auto interiorResult = interior::advanceCellInteriorThermalExchange(
-            planetConfig.interiorConfiguration,
-            materialProps,
-            columnDepth,
-            specificEnthalpy,
-            preGeoEq.temperatureKelvin,
-            preGeoEq.solidFraction,
-            anchorInteriorColumn.mantleTemperatureDeltaKelvin,
-            anchorInteriorColumn.crustThicknessMeters,
-            radDeltaK,
-            minTheta,
-            maxTheta,
-            jumpDeltaSeconds
-        );
-        anchorInteriorColumn.specificEnthalpyEquivalentKelvin = interiorResult.updatedSurfaceSpecificEnthalpyEquivalentKelvin;
-        anchorInteriorColumn.mantleTemperatureDeltaKelvin = interiorResult.updatedMantleTemperatureDeltaKelvin;
-        anchorInteriorColumn.crustThicknessMeters = interiorResult.updatedCrustThicknessMeters;
+        SDL_GPUStorageBufferReadWriteBinding anchorBinding{
+            resources.surfaceAnchorInteriorBuffer,
+            false,
+        };
+        SDL_GPUComputePass* anchorPass = SDL_BeginGPUComputePass(commandBuffer, nullptr, 0U, &anchorBinding, 1U);
+        SDL_BindGPUComputePipeline(anchorPass, resources.surfaceAnchorInteriorStepPipeline);
+        SDL_GPUBuffer* materialBuffer = resources.materialTableBuffer;
+        SDL_BindGPUComputeStorageBuffers(anchorPass, 0U, &materialBuffer, 1U);
+        SDL_PushGPUComputeUniformData(commandBuffer, 0U, &jumpUniforms, sizeof(jumpUniforms));
+        SDL_DispatchGPUCompute(anchorPass, 1U, 1U, 1U);
+        SDL_EndGPUComputePass(anchorPass);
     }
 }
 

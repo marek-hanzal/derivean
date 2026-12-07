@@ -6,10 +6,16 @@
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_gpu.h>
 #include <cstdint>
+#include <functional>
+#include <mutex>
+#include <string>
+#include <string_view>
+#include <unordered_map>
 
 namespace derivean::render::device {
 
-// RAII owner for the native SDL_GPUDevice, window claim, depth render target, and samplers.
+// RAII owner for the native SDL_GPUDevice, window claim, depth render target, samplers,
+// and device-lifetime compiled compute/graphics pipeline caches.
 class GraphicsDevice {
 public:
     GraphicsDevice() = default;
@@ -24,6 +30,19 @@ public:
 
     SDL_GPUShader* createEmbeddedShader(const ShaderLoadSpecification& specification) const;
     SDL_GPUComputePipeline* createEmbeddedComputePipeline(const ComputePipelineSpecification& specification) const;
+
+    // Returns a device-owned cached compute pipeline compiled once per unique specification.
+    // Callers must NOT release the returned handle; GraphicsDevice::shutdown() releases all cached pipelines.
+    SDL_GPUComputePipeline* acquireCachedComputePipeline(const ComputePipelineSpecification& specification) const;
+
+    // Returns a device-owned cached graphics pipeline compiled once per (cacheName, colorFormat).
+    // Callers must NOT release the returned handle; GraphicsDevice::shutdown() releases all cached pipelines.
+    SDL_GPUGraphicsPipeline* acquireCachedGraphicsPipeline(
+        std::string_view cacheName,
+        SDL_GPUTextureFormat colorFormat,
+        const std::function<SDL_GPUGraphicsPipeline*(SDL_GPUDevice*)>& pipelineBuilder
+    ) const;
+
     SDL_GPUBuffer* createInitializedStorageBuffer(
         SDL_GPUBufferUsageFlags usageFlags,
         const void* initialDataPointer,
@@ -47,6 +66,10 @@ private:
     SDL_GPUSampler* linearClampSampler_ = nullptr;
     std::uint32_t depthWidthPixels_ = 0;
     std::uint32_t depthHeightPixels_ = 0;
+
+    mutable std::mutex pipelineCacheMutex_;
+    mutable std::unordered_map<std::string, SDL_GPUComputePipeline*> computePipelineCache_;
+    mutable std::unordered_map<std::string, SDL_GPUGraphicsPipeline*> graphicsPipelineCache_;
 };
 
 } // namespace derivean::render::device

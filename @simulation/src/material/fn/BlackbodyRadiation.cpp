@@ -1,7 +1,10 @@
 #include "material/fn/BlackbodyRadiation.hpp"
 
+#include "material/constant/ThermodynamicConstants.hpp"
+
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 
 namespace derivean::simulation::material {
 
@@ -79,6 +82,30 @@ LinearRgbColor computeBlackbodyLinearRgb(double temperatureKelvin) noexcept {
         std::max(0.0, greenChannel),
         std::max(0.0, blueChannel),
     };
+}
+
+double computeRadiativeHeatFluxWattsPerSquareMeter(
+    double thermalEmissivity,
+    double temperatureKelvin,
+    double spaceTemperatureKelvin
+) noexcept {
+    if (thermalEmissivity <= 0.0) {
+        return 0.0;
+    }
+    const double clampedTemperature = std::max(temperatureKelvin, spaceTemperatureKelvin);
+    const double temperatureSquared = clampedTemperature * clampedTemperature;
+    const double spaceSquared = spaceTemperatureKelvin * spaceTemperatureKelvin;
+    return thermalEmissivity *
+           stefanBoltzmannConstantWattsPerSquareMeterKelvinFourth *
+           (temperatureSquared * temperatureSquared - spaceSquared * spaceSquared);
+}
+
+double computeSurfaceSolarAlbedo(const MaterialProperties& materialProperties) noexcept {
+    const std::uint32_t hex = materialProperties.drySurfaceColorHex;
+    const double linearRed = std::pow(static_cast<double>((hex >> 16U) & 0xFFU) / 255.0, 2.2);
+    const double linearGreen = std::pow(static_cast<double>((hex >> 8U) & 0xFFU) / 255.0, 2.2);
+    const double linearBlue = std::pow(static_cast<double>(hex & 0xFFU) / 255.0, 2.2);
+    return std::clamp(0.2126 * linearRed + 0.7152 * linearGreen + 0.0722 * linearBlue, 0.0, 0.95);
 }
 
 } // namespace derivean::simulation::material

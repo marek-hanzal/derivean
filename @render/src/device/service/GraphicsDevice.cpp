@@ -1,9 +1,11 @@
+// Cohesive RAII owner for SDL_GPUDevice, swapchain/depth targets, embedded shader/buffer creation, and device-lifetime pipeline caches (389 lines).
 #include "device/service/GraphicsDevice.hpp"
 
 #include "resource/fn/EmbeddedResources.hpp"
 
 #include <cstdio>
 #include <cstring>
+#include <string>
 
 namespace derivean::render::device {
 
@@ -68,6 +70,22 @@ bool GraphicsDevice::initialize(SDL_Window* window) {
 void GraphicsDevice::shutdown() noexcept {
     if (gpuDevice_ == nullptr) {
         return;
+    }
+    SDL_WaitForGPUIdle(gpuDevice_);
+    {
+        std::scoped_lock lock(pipelineCacheMutex_);
+        for (const auto& [cacheKey, computePipeline] : computePipelineCache_) {
+            if (computePipeline != nullptr) {
+                SDL_ReleaseGPUComputePipeline(gpuDevice_, computePipeline);
+            }
+        }
+        computePipelineCache_.clear();
+        for (const auto& [cacheKey, graphicsPipeline] : graphicsPipelineCache_) {
+            if (graphicsPipeline != nullptr) {
+                SDL_ReleaseGPUGraphicsPipeline(gpuDevice_, graphicsPipeline);
+            }
+        }
+        graphicsPipelineCache_.clear();
     }
     if (depthTexture_ != nullptr) {
         SDL_ReleaseGPUTexture(gpuDevice_, depthTexture_);
@@ -184,6 +202,84 @@ SDL_GPUComputePipeline* GraphicsDevice::createEmbeddedComputePipeline(
                      SDL_GetError());
     }
     return pipelineHandle;
+}
+
+SDL_GPUComputePipeline* GraphicsDevice::acquireCachedComputePipeline(
+    const ComputePipelineSpecification& specification
+) const {
+    if (gpuDevice_ == nullptr) {
+        return nullptr;
+    }
+    std::string cacheKey;
+    cacheKey.reserve(specification.resourcePath.size() + 48U);
+    cacheKey.append(specification.resourcePath);
+    cacheKey.push_back('|');
+    cacheKey.append(std::to_string(specification.readOnlyStorageBufferCount));
+    cacheKey.push_back(',');
+    cacheKey.append(std::to_string(specification.readWriteStorageBufferCount));
+    cacheKey.push_back(',');
+    cacheKey.append(std::to_string(specification.uniformBufferCount));
+    cacheKey.push_back('|');
+    cacheKey.append(std::to_string(specification.threadCountX));
+    cacheKey.push_back('x');
+    cacheKey.append(std::to_string(specification.threadCountY));
+    cacheKey.push_back('x');
+    cacheKey.append(std::to_string(specification.threadCountZ));
+
+    {
+        std::scoped_lock lock(pipelineCacheMutex_);
+        const auto existing = computePipelineCache_.find(cacheKey);
+        if (existing != computePipelineCache_.end()) {
+            return existing->second;
+        }
+    }
+
+    SDL_GPUComputePipeline* compiledPipeline = createEmbeddedComputePipeline(specification);
+    if (compiledPipeline == nullptr) {
+        return nullptr;
+    }
+    std::scoped_lock lock(pipelineCacheMutex_);
+    const auto [iterator, inserted] = computePipelineCache_.emplace(std::move(cacheKey), compiledPipeline);
+    if (!inserted) {
+        SDL_ReleaseGPUComputePipeline(gpuDevice_, compiledPipeline);
+        return iterator->second;
+    }
+    return compiledPipeline;
+}
+
+SDL_GPUGraphicsPipeline* GraphicsDevice::acquireCachedGraphicsPipeline(
+    std::string_view cacheName,
+    SDL_GPUTextureFormat colorFormat,
+    const std::function<SDL_GPUGraphicsPipeline*(SDL_GPUDevice*)>& pipelineBuilder
+) const {
+    if (gpuDevice_ == nullptr) {
+        return nullptr;
+    }
+    std::string cacheKey;
+    cacheKey.reserve(cacheName.size() + 16U);
+    cacheKey.append(cacheName);
+    cacheKey.push_back('|');
+    cacheKey.append(std::to_string(static_cast<int>(colorFormat)));
+
+    {
+        std::scoped_lock lock(pipelineCacheMutex_);
+        const auto existing = graphicsPipelineCache_.find(cacheKey);
+        if (existing != graphicsPipelineCache_.end()) {
+            return existing->second;
+        }
+    }
+
+    SDL_GPUGraphicsPipeline* compiledPipeline = pipelineBuilder(gpuDevice_);
+    if (compiledPipeline == nullptr) {
+        return nullptr;
+    }
+    std::scoped_lock lock(pipelineCacheMutex_);
+    const auto [iterator, inserted] = graphicsPipelineCache_.emplace(std::move(cacheKey), compiledPipeline);
+    if (!inserted) {
+        SDL_ReleaseGPUGraphicsPipeline(gpuDevice_, compiledPipeline);
+        return iterator->second;
+    }
+    return compiledPipeline;
 }
 
 SDL_GPUBuffer* GraphicsDevice::createInitializedStorageBuffer(
