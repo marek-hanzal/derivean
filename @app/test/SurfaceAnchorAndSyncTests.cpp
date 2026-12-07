@@ -1,4 +1,4 @@
-// Cohesive GPU contract tests for #81 (replay-owned historical anchor), #87 (epoch-synced reanchor), #91 (same-frame reset+warp), and #120 (derived probe/horizon/flight limits) (1131 lines).
+// Cohesive GPU contract tests for #81 (replay-owned historical anchor), #87 (epoch-synced reanchor), #91 (same-frame reset+warp), and #120 (derived probe/horizon/flight limits) (1370 lines).
 #include "GpuContractTestHelpers.hpp"
 #include "GpuContractTests.hpp"
 
@@ -1245,6 +1245,96 @@ bool verifyDerivedProbeHorizonAndFlightLimits120(const render::device::GraphicsD
             );
             boundaryEngine.shutdown();
             return false;
+        }
+
+        // 3b. #120 P2 review regression: single-cell 64 m wide +1,000 m ridge in Domain 3 at E = 7,872 m
+        //     and E = 9,856 m viewed horizontally East from altitude 500 m (shallow grazing ray must NEVER
+        //     leap over a 64 m D3 ridge cell).
+        {
+            world::SimulationWorldState ridgeWorld = world::createInitialSimulationWorld(42ULL);
+            ridgeWorld.isSimulationPaused = true;
+            world::switchActiveViewMode(ridgeWorld, camera::ViewMode::SurfaceVoxels);
+            ridgeWorld.cameraState.isWalkModeEnabled = false;
+
+            render::simulation::GpuSimulationEngine ridgeEngine;
+            if (!ridgeEngine.initialize(graphicsDevice, ridgeWorld)) {
+                boundaryEngine.shutdown();
+                return false;
+            }
+            std::vector<gpu::GpuSurfaceCellState> ridgeStates;
+            if (!ridgeEngine.downloadActiveSurfaceStates(ridgeStates)) {
+                ridgeEngine.shutdown();
+                boundaryEngine.shutdown();
+                return false;
+            }
+
+            const float planetRefDepthMeters =
+                static_cast<float>(ridgeWorld.planetConfiguration.referenceFluidDepthMeters);
+            auto verifySingleDomain3RidgeAtEast = [&](float ridgeStartEastMeters, double& outHitEastMeters) -> bool {
+                const float ridgeEndEastMeters = ridgeStartEastMeters + 64.0f;
+                for (std::uint32_t domainIndex = 0U; domainIndex < gpu::gpuSurfaceDomainCount; ++domainIndex) {
+                    const float spacingMeters = gpu::gpuSurfaceDomainSpacingMeters[domainIndex];
+                    const float halfSpanMeters = static_cast<float>(gpu::computeGpuSurfaceDomainHalfExtentMeters(domainIndex));
+                    const float referenceDepthMeters = gpu::gpuSurfaceDomainReferenceDepthMeters[domainIndex];
+                    const std::size_t domainBase = static_cast<std::size_t>(domainIndex) * gpu::gpuSurfaceCellsPerDomain;
+                    for (std::uint32_t northIndex = 0U; northIndex < gpu::gpuSurfaceDomainDimension; ++northIndex) {
+                        for (std::uint32_t eastIndex = 0U; eastIndex < gpu::gpuSurfaceDomainDimension; ++eastIndex) {
+                            const float cellEastMeters = (static_cast<float>(eastIndex) + 0.5f) * spacingMeters - halfSpanMeters;
+                            auto& cell = ridgeStates[domainBase + static_cast<std::size_t>(northIndex) * gpu::gpuSurfaceDomainDimension + eastIndex];
+                            cell.fluidDepthMeters = referenceDepthMeters;
+                            cell.bedrockElevationMeters =
+                                (cellEastMeters >= ridgeStartEastMeters && cellEastMeters < ridgeEndEastMeters) ? 1000.0f : 0.0f;
+                            cell.temperatureKelvin = 320.0f;
+                            cell.solidFraction = 1.0f;
+                            cell.thermalColumnDepthMeters = planetRefDepthMeters;
+                        }
+                    }
+                }
+                if (!ridgeEngine.uploadSurfaceStatesBlocking(ridgeStates)) {
+                    return false;
+                }
+                ridgeWorld.cameraState.surfacePositionMeters = glm::vec3{0.0f, 500.0f, 0.0f};
+                ridgeWorld.cameraState.surfaceYawRadians = 0.5f * std::numbers::pi_v<float>; // Horizontal East (+X)
+                ridgeWorld.cameraState.surfacePitchRadians = 0.0f;
+                const camera::CameraRay eastRay = camera::computeCameraRayFromNormalizedScreen(
+                    ridgeWorld.cameraState, camera::ViewMode::SurfaceVoxels, 16.0f / 10.0f, 0.5f, 0.5f
+                );
+                SDL_GPUCommandBuffer* commandBuffer = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
+                ridgeEngine.dispatchFrameSimulation(
+                    commandBuffer, ridgeWorld, 0.0, eastRay.origin, eastRay.directionUnit, false
+                );
+                SDL_GPUFence* fence = SDL_SubmitGPUCommandBufferAndAcquireFence(commandBuffer);
+                ridgeEngine.trackSubmittedFence(fence, false);
+                ridgeEngine.pollCompletedReadbacks(ridgeWorld, true);
+                const gpu::GpuSurfaceProbeResult probe = ridgeEngine.latestProbeResult();
+                const auto report = world::buildFrameDiagnosticReport(ridgeWorld, probe, 16.0f / 10.0f, 0.5f, 0.5f, 60.0);
+                outHitEastMeters = report.inspectedVoxelColumn.localEastMeters;
+                return (probe.hitFoundFlag > 0.5f) &&
+                       (std::abs(probe.hitDomainIndex - 3.0f) < 0.5f) &&
+                       report.inspectedVoxelColumn.hasValidHit &&
+                       (outHitEastMeters >= static_cast<double>(ridgeStartEastMeters) - 5.0) &&
+                       (outHitEastMeters <= static_cast<double>(ridgeEndEastMeters) + 5.0);
+            };
+
+            double ridgeHitEast7872 = 0.0;
+            double ridgeHitEast9856 = 0.0;
+            const bool ridge7872Passed = verifySingleDomain3RidgeAtEast(7872.0f, ridgeHitEast7872);
+            const bool ridge9856Passed = verifySingleDomain3RidgeAtEast(9856.0f, ridgeHitEast9856);
+            ridgeEngine.shutdown();
+            if (!ridge7872Passed || !ridge9856Passed) {
+                std::fprintf(
+                    stderr,
+                    "[test-gpu] FAILED (#120 P2 shallow 64m D3 ridge): hit7872=%d(%.2f m) hit9856=%d(%.2f m)\n",
+                    ridge7872Passed ? 1 : 0, ridgeHitEast7872,
+                    ridge9856Passed ? 1 : 0, ridgeHitEast9856
+                );
+                boundaryEngine.shutdown();
+                return false;
+            }
+            std::printf(
+                "[test-gpu] #120 P2 shallow 64m D3 ridge hit: E7872=%.2f m | E9856=%.2f m (PASS)\n",
+                ridgeHitEast7872, ridgeHitEast9856
+            );
         }
 
         boundaryEngine.shutdown();

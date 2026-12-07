@@ -1,7 +1,7 @@
 // Cohesive GPU crosshair raymarch (with exact D1..D3 smooth bilinear heightfield & live Delaunay D3
 // outer-collar morph matching SurfaceEmitVisibleQuads #108), density-coupled fluid buoyancy state, and
 // exact D0-complete 32x32 fine (+/-2 m) + 32x32 coarse max-pooled (+/-16 m) solid + free-surface wave
-// collision patch probe (#110, #127) (662 lines).
+// collision patch probe (#110, #127) (669 lines).
 #include "simulation/PhaseEquilibriumCommon.slang"
 
 struct SurfaceCellState {
@@ -541,11 +541,18 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
     const float d3MinN = -d3HalfSpan - uniforms.domainRemainderNorthMeters[3];
     const float d3MaxN = d3HalfSpan - uniforms.domainRemainderNorthMeters[3];
 
+    const float horizontalDirectionLength = length(rayDirection.xz);
+    // Cap horizontal step length to <= 70% of a Domain 3 cell (44.8 m) so shallow rays never leap over
+    // a single 64 m wide D3 ridge cell, while steep 40 km corner rays still span > 52 km (#120 P2).
+    const float domain3NyquistStepMeters =
+        (0.70 * uniforms.domainSpacingsMeters[3]) / max(horizontalDirectionLength, 0.15);
+    const float maximumRaymarchStepMeters = min(256.0, domain3NyquistStepMeters);
+
     float previousDistanceMeters = 0.05;
     float currentDistanceMeters = 0.05;
     bool hitD3Boundary = false;
 
-    for (uint stepIndex = 0u; stepIndex < 384u; ++stepIndex) {
+    for (uint stepIndex = 0u; stepIndex < 1280u; ++stepIndex) {
         if (currentDistanceMeters > maximumDistanceMeters) {
             break;
         }
@@ -636,7 +643,7 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
         const float adaptiveStepMeters = clamp(
             0.35 * altitudeAboveSurfaceMeters + 0.008 * currentDistanceMeters,
             0.05,
-            256.0
+            maximumRaymarchStepMeters
         );
         currentDistanceMeters += adaptiveStepMeters;
     }
