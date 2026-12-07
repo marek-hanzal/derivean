@@ -8,6 +8,9 @@ namespace derivean::simulation::interior {
 // plus Airy + thermal isostatic bedrock topography, #95).
 struct CrustalIsostasyStepResult {
     double updatedChemicalCrustThicknessMeters = 0.0;
+    double updatedChemicalCrustMassKilogramsPerSquareMeter = 0.0;
+    double updatedMantleSourceMassDeltaKilogramsPerSquareMeter = 0.0;
+    double delaminatedRestiteMassKilogramsPerSquareMeter = 0.0;
     double updatedCrustFelsicFraction = 0.0;
     double updatedCrustAgeSeconds = 0.0;
     double updatedLithosphereThicknessMeters = 0.0;

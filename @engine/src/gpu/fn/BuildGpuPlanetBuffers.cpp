@@ -221,6 +221,12 @@ std::vector<GpuPlanetMantleLayerState> buildGpuPlanetInitialMantleLayerStates(
         const float isostaticOffsetM = (cellIndex < planetState.isostaticElevationMeters.size())
             ? static_cast<float>(planetState.isostaticElevationMeters[cellIndex])
             : 0.0f;
+        const float crustMassKgPerM2 = (cellIndex < planetState.chemicalCrustMassKilogramsPerSquareMeter.size())
+            ? static_cast<float>(planetState.chemicalCrustMassKilogramsPerSquareMeter[cellIndex])
+            : (chemCrust * crustDensity);
+        const float mantleSourceMassDelta = (cellIndex < planetState.mantleSourceMassDeltaKilogramsPerSquareMeter.size())
+            ? static_cast<float>(planetState.mantleSourceMassDeltaKilogramsPerSquareMeter[cellIndex])
+            : 0.0f;
         layerStates[cellIndex] = GpuPlanetMantleLayerState{
             lowerDeltaHigh,
             lowerDeltaLow,
@@ -234,6 +240,10 @@ std::vector<GpuPlanetMantleLayerState> buildGpuPlanetInitialMantleLayerStates(
             asthLog10Vis,
             dynTopo,
             isostaticOffsetM,
+            crustMassKgPerM2,
+            mantleSourceMassDelta,
+            0.0f,
+            0.0f,
         };
     }
     return layerStates;

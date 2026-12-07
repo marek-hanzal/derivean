@@ -2,6 +2,7 @@
 #include "simulation/fn/PlanetComputeDispatch.hpp"
 
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
+#include "interior/fn/CrustalDifferentiationAndIsostasy.hpp"
 #include "interior/fn/InteriorThermalEngine.hpp"
 #include "material/type/MaterialIdentifier.hpp"
 #include "simulation/fn/ComputeGpuPlanetDiagnostics.hpp"
@@ -145,9 +146,11 @@ void packInteriorUniformVectors(
               derivean::simulation::material::MaterialIdentifier::Granite
           ))
         : -1.0f;
+    const double initialUpperMantleSourceMass =
+        derivean::simulation::interior::computeInitialUpperMantleSourceMassKilogramsPerSquareMeter(interior);
     outDifferentiationDensityParameters = glm::vec4{
         static_cast<float>(interior.mantleReferenceAsthenosphereDensityKilogramsPerCubicMeter),
-        static_cast<float>(interior.maficCrustReferenceDensityKilogramsPerCubicMeter),
+        static_cast<float>(initialUpperMantleSourceMass),
         static_cast<float>(interior.felsicCrustReferenceDensityKilogramsPerCubicMeter),
         static_cast<float>(log10RefViscosity),
     };
@@ -545,6 +548,14 @@ void applyPlanetSnapshotToWorldState(
                 static_cast<double>(layer.dynamicTopographyMeters);
             livePlanet.isostaticElevationMeters[cellIndex] =
                 static_cast<double>(layer.isostaticBedrockOffsetMeters);
+            if (cellIndex < livePlanet.chemicalCrustMassKilogramsPerSquareMeter.size()) {
+                livePlanet.chemicalCrustMassKilogramsPerSquareMeter[cellIndex] =
+                    static_cast<double>(layer.chemicalCrustMassKilogramsPerSquareMeter);
+            }
+            if (cellIndex < livePlanet.mantleSourceMassDeltaKilogramsPerSquareMeter.size()) {
+                livePlanet.mantleSourceMassDeltaKilogramsPerSquareMeter[cellIndex] =
+                    static_cast<double>(layer.mantleSourceMassDeltaKilogramsPerSquareMeter);
+            }
         }
         livePlanet.crustThicknessMeters[cellIndex] = static_cast<double>(gpuState.crustThicknessMeters);
         livePlanet.basalGeothermalFluxWattsPerSquareMeter[cellIndex] =

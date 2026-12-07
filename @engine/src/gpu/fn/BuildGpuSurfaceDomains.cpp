@@ -3,6 +3,7 @@
 
 #include "gpu/constant/GpuSurfaceDomainConstants.hpp"
 #include "gpu/fn/BuildSurfaceCrustReliefParams.hpp"
+#include "interior/fn/CrustalDifferentiationAndIsostasy.hpp"
 #include "material/fn/MaterialCatalog.hpp"
 #include "material/fn/PhaseEquilibrium.hpp"
 #include "math/fn/DeterministicHash.hpp"
@@ -26,6 +27,8 @@ struct SurfacePlanetDelaunaySample {
     double bedrockElevationMeters = 0.0;
     double fluidDepthMeters = 2000.0;
     double specificEnthalpyEquivalentKelvin = 2250.0;
+    double chemicalCrustThicknessMeters = 0.0;
+    double crustFelsicFraction = 0.0;
 };
 
 SurfacePlanetDelaunaySample evaluateSurfacePlanetSpatialPatch(
@@ -98,10 +101,20 @@ SurfacePlanetDelaunaySample evaluateSurfacePlanetSpatialPatch(
         nw0 * (static_cast<double>(matched.depthEnthalpyHigh012[0]) + static_cast<double>(matched.depthEnthalpyLow012[0])) +
         nw1 * (static_cast<double>(matched.depthEnthalpyHigh012[1]) + static_cast<double>(matched.depthEnthalpyLow012[1])) +
         nw2 * (static_cast<double>(matched.depthEnthalpyHigh012[2]) + static_cast<double>(matched.depthEnthalpyLow012[2]));
+    const double chemicalCrust =
+        nw0 * static_cast<double>(matched.chemicalCrust012AndBasaltSlot[0]) +
+        nw1 * static_cast<double>(matched.chemicalCrust012AndBasaltSlot[1]) +
+        nw2 * static_cast<double>(matched.chemicalCrust012AndBasaltSlot[2]);
+    const double felsicFraction =
+        nw0 * static_cast<double>(matched.felsicFraction012AndGraniteSlot[0]) +
+        nw1 * static_cast<double>(matched.felsicFraction012AndGraniteSlot[1]) +
+        nw2 * static_cast<double>(matched.felsicFraction012AndGraniteSlot[2]);
     return SurfacePlanetDelaunaySample{
         bedrock,
         fluidDepth,
         depthEnthalpy / fluidDepth,
+        chemicalCrust,
+        felsicFraction,
     };
 }
 
@@ -194,6 +207,31 @@ SurfacePlanetSpatialPatch sampleSurfacePlanetSpatialPatch(
         const float ht0Lo = static_cast<float>(ht0 - static_cast<double>(ht0Hi));
         const float ht1Lo = static_cast<float>(ht1 - static_cast<double>(ht1Hi));
         const float ht2Lo = static_cast<float>(ht2 - static_cast<double>(ht2Hi));
+        const bool hasChemCrust = livePlanetState.chemicalCrustThicknessMeters.size() >= planetGrid.totalCellCount;
+        const bool hasFelsic = livePlanetState.crustFelsicFraction.size() >= planetGrid.totalCellCount;
+        const float chem0 = hasChemCrust ? static_cast<float>(livePlanetState.chemicalCrustThicknessMeters[i0]) : 0.0f;
+        const float chem1 = hasChemCrust ? static_cast<float>(livePlanetState.chemicalCrustThicknessMeters[i1]) : 0.0f;
+        const float chem2 = hasChemCrust ? static_cast<float>(livePlanetState.chemicalCrustThicknessMeters[i2]) : 0.0f;
+        const float felsic0 = hasFelsic ? static_cast<float>(livePlanetState.crustFelsicFraction[i0]) : 0.0f;
+        const float felsic1 = hasFelsic ? static_cast<float>(livePlanetState.crustFelsicFraction[i1]) : 0.0f;
+        const float felsic2 = hasFelsic ? static_cast<float>(livePlanetState.crustFelsicFraction[i2]) : 0.0f;
+        const bool differentiationActive =
+            planetConfiguration.interiorConfiguration.enableInteriorGeothermalHeat &&
+            planetConfiguration.interiorConfiguration.enableDifferentiationAndIsostasy;
+        const float basaltSlot = differentiationActive
+            ? static_cast<float>(simulation::material::computeGpuMaterialTableIndex(
+                  simulation::interior::resolveDifferentiatedCrustLithology(
+                      livePlanetState.primaryFluidMaterial, 500.0, 0.50
+                  )
+              ))
+            : -1.0f;
+        const float graniteSlot = differentiationActive
+            ? static_cast<float>(simulation::material::computeGpuMaterialTableIndex(
+                  simulation::interior::resolveDifferentiatedCrustLithology(
+                      livePlanetState.primaryFluidMaterial, 2500.0, 0.80
+                  )
+              ))
+            : -1.0f;
 
         patch.triangles[patch.triangleCount++] = GpuSurfacePlanetDelaunayTriangle{
             projectToAnchorEnu(c0, livePlanetState.bedrockElevationMeters[i0]),
@@ -202,6 +240,8 @@ SurfacePlanetSpatialPatch sampleSurfacePlanetSpatialPatch(
             std::array<float, 4>{static_cast<float>(h0), static_cast<float>(h1), static_cast<float>(h2), 0.0f},
             std::array<float, 4>{ht0Hi, ht1Hi, ht2Hi, 0.0f},
             std::array<float, 4>{ht0Lo, ht1Lo, ht2Lo, 0.0f},
+            std::array<float, 4>{chem0, chem1, chem2, basaltSlot},
+            std::array<float, 4>{felsic0, felsic1, felsic2, graniteSlot},
         };
     }
 
@@ -342,6 +382,11 @@ std::vector<GpuSurfaceCellState> buildGpuInitialSurfaceDomainsFromAnchorConditio
     std::vector<double> planetBaseEnthalpies(gpuSurfaceTotalCellCount, fallbackAnchorEnthalpy);
     std::vector<double> rawWaveEnthalpyAnomalies(gpuSurfaceTotalCellCount, 0.0);
     std::vector<double> cellMobileScales(gpuSurfaceTotalCellCount, 0.0);
+    std::vector<float> planetSampledChemicalCrust(gpuSurfaceTotalCellCount, 0.0f);
+    std::vector<float> planetSampledFelsicFraction(gpuSurfaceTotalCellCount, 0.0f);
+    const bool differentiationActive =
+        planetConfiguration.interiorConfiguration.enableInteriorGeothermalHeat &&
+        planetConfiguration.interiorConfiguration.enableDifferentiationAndIsostasy;
 
     const std::uint32_t totalRowWorkItems = gpuSurfaceDomainCount * gpuSurfaceDomainDimension;
     // Pass 1: Authoritative Delaunay planetary state + global sphere-anchored frozen crust relief (#108).
@@ -364,6 +409,8 @@ std::vector<GpuSurfaceCellState> buildGpuInitialSurfaceDomainsFromAnchorConditio
             double cellBedrockElevationMeters = 0.0;
             float cellThermalColumnDepthMeters = fallbackThermalColumnDepthMeters;
             double cellPlanetEnthalpy = fallbackAnchorEnthalpy;
+            double cellChemicalCrustMeters = 0.0;
+            double cellFelsicFraction = 0.0;
             if (useSpatialPatch) {
                 const SurfacePlanetDelaunaySample planetSample =
                     evaluateSurfacePlanetSpatialPatch(*spatialPatch, centerEastMeters, centerNorthMeters);
@@ -374,13 +421,17 @@ std::vector<GpuSurfaceCellState> buildGpuInitialSurfaceDomainsFromAnchorConditio
                     effectiveFloorEnthalpy,
                     maximumEnthalpy
                 );
+                cellChemicalCrustMeters = planetSample.chemicalCrustThicknessMeters;
+                cellFelsicFraction = planetSample.crustFelsicFraction;
             }
 
             const auto basePhaseEquilibrium =
                 simulation::material::equilibratePhaseFromEnthalpy(cellPlanetEnthalpy, primaryFluidMaterial);
             const double localWaveMobileScale =
                 simulation::material::computeMobileLiquidFraction(basePhaseEquilibrium.solidFraction);
-            const double solidCrustReliefScale = 1.0 - localWaveMobileScale;
+            const double crustMaturityScale =
+                differentiationActive ? std::clamp(cellChemicalCrustMeters / 200.0, 0.0, 1.0) : 0.0;
+            const double solidCrustReliefScale = (1.0 - localWaveMobileScale) * crustMaturityScale;
             if (solidCrustReliefScale > 0.0) {
                 cellBedrockElevationMeters += solidCrustReliefScale * evaluateSurfaceCrustReliefMeters(
                     crustReliefParams,
@@ -393,6 +444,8 @@ std::vector<GpuSurfaceCellState> buildGpuInitialSurfaceDomainsFromAnchorConditio
             const std::size_t cellFlatIndex = baseOffset + eastIndex;
             planetBaseEnthalpies[cellFlatIndex] = cellPlanetEnthalpy;
             cellMobileScales[cellFlatIndex] = localWaveMobileScale;
+            planetSampledChemicalCrust[cellFlatIndex] = static_cast<float>(cellChemicalCrustMeters);
+            planetSampledFelsicFraction[cellFlatIndex] = static_cast<float>(cellFelsicFraction);
 
             allDomainStates[cellFlatIndex] = GpuSurfaceCellState{
                 static_cast<float>(referenceDepthMeters),
@@ -583,8 +636,16 @@ std::vector<GpuSurfaceCellState> buildGpuInitialSurfaceDomainsFromAnchorConditio
             // Preserve each cell's spatially sampled planetary thermalColumnDepthMeters (#107).
             cell.temperatureKelvin = static_cast<float>(equilibrium.temperatureKelvin);
             cell.solidFraction = static_cast<float>(equilibrium.solidFraction);
+            auto resolvedSolidMaterial = equilibrium.effectiveMaterialIdentifier;
+            if (equilibrium.isRheologicallyLocked && differentiationActive) {
+                resolvedSolidMaterial = simulation::interior::resolveDifferentiatedCrustLithology(
+                    primaryFluidMaterial,
+                    static_cast<double>(planetSampledChemicalCrust[domainStart + offset]),
+                    static_cast<double>(planetSampledFelsicFraction[domainStart + offset])
+                );
+            }
             cell.gpuMaterialIndex =
-                static_cast<float>(simulation::material::computeGpuMaterialTableIndex(equilibrium.effectiveMaterialIdentifier));
+                static_cast<float>(simulation::material::computeGpuMaterialTableIndex(resolvedSolidMaterial));
         }
     });
 

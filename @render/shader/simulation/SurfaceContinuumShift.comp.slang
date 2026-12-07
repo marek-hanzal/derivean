@@ -15,6 +15,8 @@ struct PlanetDelaunayTriangle {
     float4 fluidDepth012;
     float4 depthEnthalpyHigh012;
     float4 depthEnthalpyLow012;
+    float4 chemicalCrust012AndBasaltSlot;
+    float4 felsicFraction012AndGraniteSlot;
 };
 
 struct ShiftUniforms {
@@ -94,6 +96,55 @@ float evaluateGlobalCrustRelief(float localEastMeters, float localNorthMeters, f
         }
     }
     return reliefMeters;
+}
+
+// Samples local planetary chemical crust maturity [0..1] from the Delaunay spatial patch so sub-grid crust
+// relief is strictly driven by authoritative differentiated crust thickness (zero when disabled or unextracted, #95).
+float samplePatchCrustMaturityScale(float localEastMeters, float localNorthMeters, float planetRadiusMeters, uint triCount) {
+    if (triCount == 0u) {
+        return 0.0;
+    }
+    const float radius = max(planetRadiusMeters, 1.0);
+    const float distanceMeters = sqrt(localEastMeters * localEastMeters + localNorthMeters * localNorthMeters);
+    const float theta = distanceMeters / radius;
+    const float sinc = (theta > 1.0e-5) ? (sin(theta) / theta) : (1.0 - (theta * theta) * (1.0 / 6.0));
+    const float3 pEnu = float3((localEastMeters / radius) * sinc, (localNorthMeters / radius) * sinc, cos(theta));
+
+    uint bestTriangle = 0u;
+    float bestMinWeight = -1.0e30;
+    float bestW0 = 1.0;
+    float bestW1 = 0.0;
+    float bestW2 = 0.0;
+    for (uint triIdx = 0u; triIdx < triCount; ++triIdx) {
+        const PlanetDelaunayTriangle tri = planetPatchTriangles[triIdx];
+        const float w0 = dot(pEnu, tri.dualBasis0AndBedrock0.xyz);
+        const float w1 = dot(pEnu, tri.dualBasis1AndBedrock1.xyz);
+        const float w2 = dot(pEnu, tri.dualBasis2AndBedrock2.xyz);
+        const float minW = min(w0, min(w1, w2));
+        if (minW > bestMinWeight) {
+            bestMinWeight = minW;
+            bestTriangle = triIdx;
+            bestW0 = w0;
+            bestW1 = w1;
+            bestW2 = w2;
+            if (minW >= -1.0e-5) {
+                break;
+            }
+        }
+    }
+    const PlanetDelaunayTriangle matched = planetPatchTriangles[bestTriangle];
+    if (matched.chemicalCrust012AndBasaltSlot.w < 0.0) {
+        return 0.0;
+    }
+    const float cw0 = max(bestW0, 0.0);
+    const float cw1 = max(bestW1, 0.0);
+    const float cw2 = max(bestW2, 0.0);
+    const float invSum = 1.0 / max(cw0 + cw1 + cw2, 1.0e-12);
+    const float localChemCrust =
+        (cw0 * matched.chemicalCrust012AndBasaltSlot.x +
+         cw1 * matched.chemicalCrust012AndBasaltSlot.y +
+         cw2 * matched.chemicalCrust012AndBasaltSlot.z) * invSum;
+    return clamp(localChemCrust / 200.0, 0.0, 1.0);
 }
 
 // Fast-math-safe 48-bit product (hi, lo) = a * b + residual using exact 12-bit mantissa splitting
@@ -244,17 +295,20 @@ void csMain(
                 const float parentNewNorth1 = newNorthMeters +
                     (((float(parentNorth1) + 0.5 - 256.0) * parentSpacing - uniforms.preShiftRemainderNorthMeters[parentDomain]) -
                      physicalNorthFromOldAnchor);
+                const uint patchTriCountForParent = uint(uniforms.planetPatchParameters.x + 0.5);
+                const float parentCrustMaturity =
+                    samplePatchCrustMaturityScale(newEastMeters, newNorthMeters, planetRadius, patchTriCountForParent);
                 const float reliefSW =
-                    (1.0 - computeMobileLiquidFraction(sampleSouthWest.enthalpyAndRates.w)) *
+                    (1.0 - computeMobileLiquidFraction(sampleSouthWest.enthalpyAndRates.w)) * parentCrustMaturity *
                     evaluateGlobalCrustRelief(parentNewEast0, parentNewNorth0, planetRadius);
                 const float reliefSE =
-                    (1.0 - computeMobileLiquidFraction(sampleSouthEast.enthalpyAndRates.w)) *
+                    (1.0 - computeMobileLiquidFraction(sampleSouthEast.enthalpyAndRates.w)) * parentCrustMaturity *
                     evaluateGlobalCrustRelief(parentNewEast1, parentNewNorth0, planetRadius);
                 const float reliefNW =
-                    (1.0 - computeMobileLiquidFraction(sampleNorthWest.enthalpyAndRates.w)) *
+                    (1.0 - computeMobileLiquidFraction(sampleNorthWest.enthalpyAndRates.w)) * parentCrustMaturity *
                     evaluateGlobalCrustRelief(parentNewEast0, parentNewNorth1, planetRadius);
                 const float reliefNE =
-                    (1.0 - computeMobileLiquidFraction(sampleNorthEast.enthalpyAndRates.w)) *
+                    (1.0 - computeMobileLiquidFraction(sampleNorthEast.enthalpyAndRates.w)) * parentCrustMaturity *
                     evaluateGlobalCrustRelief(parentNewEast1, parentNewNorth1, planetRadius);
                 const float parentResidualBedrock =
                     weightSouthWest * (sampleSouthWest.substrateAndMaterial.x - reliefSW) +
@@ -293,6 +347,12 @@ void csMain(
                     equilibratedMaterialIndex,
                     isRheologicallyLocked
                 );
+                equilibratedMaterialIndex = preserveDifferentiatedSolidMaterialIndex(
+                    parentMaterialIndex,
+                    sampleSouthWest.enthalpyAndRates.w,
+                    equilibratedMaterialIndex,
+                    isRheologicallyLocked
+                );
 
                 const float parentReferenceDepth = uniforms.domainReferenceDepthsMeters[parentDomain];
                 const float resolvedDepth = max(targetReferenceDepth * 0.2, targetReferenceDepth + (parentDepth - parentReferenceDepth));
@@ -324,7 +384,7 @@ void csMain(
                     equilibratedSolidFraction
                 );
                 const float childCrustRelief =
-                    (1.0 - computeMobileLiquidFraction(equilibratedSolidFraction)) *
+                    (1.0 - computeMobileLiquidFraction(equilibratedSolidFraction)) * parentCrustMaturity *
                     evaluateGlobalCrustRelief(newEastMeters, newNorthMeters, planetRadius);
                 resolvedState.substrateAndMaterial = float4(
                     parentResidualBedrock + childCrustRelief,
@@ -430,6 +490,22 @@ void csMain(
                     equilibratedMaterialIndex,
                     isRheologicallyLocked
                 );
+                const float localChemCrust =
+                    nw0 * matched.chemicalCrust012AndBasaltSlot.x +
+                    nw1 * matched.chemicalCrust012AndBasaltSlot.y +
+                    nw2 * matched.chemicalCrust012AndBasaltSlot.z;
+                const float localFelsicFrac =
+                    nw0 * matched.felsicFraction012AndGraniteSlot.x +
+                    nw1 * matched.felsicFraction012AndGraniteSlot.y +
+                    nw2 * matched.felsicFraction012AndGraniteSlot.z;
+                const bool diffActive = (matched.chemicalCrust012AndBasaltSlot.w >= 0.0);
+                if (isRheologicallyLocked && diffActive) {
+                    if (localChemCrust >= 2000.0 && localFelsicFrac >= 0.70 && matched.felsicFraction012AndGraniteSlot.w >= 0.0) {
+                        equilibratedMaterialIndex = uint(matched.felsicFraction012AndGraniteSlot.w + 0.5);
+                    } else if (localChemCrust >= 400.0 && localFelsicFrac >= 0.30) {
+                        equilibratedMaterialIndex = uint(matched.chemicalCrust012AndBasaltSlot.w + 0.5);
+                    }
+                }
 
                 float localEnthalpyHigh = 0.0;
                 float localEnthalpyLow = 0.0;
@@ -443,8 +519,9 @@ void csMain(
                     );
                 }
 
+                const float localCrustMaturity = diffActive ? clamp(localChemCrust / 200.0, 0.0, 1.0) : 0.0;
                 const float localCrustRelief =
-                    (1.0 - computeMobileLiquidFraction(equilibratedSolidFraction)) *
+                    (1.0 - computeMobileLiquidFraction(equilibratedSolidFraction)) * localCrustMaturity *
                     evaluateGlobalCrustRelief(newEastMeters, newNorthMeters, planetRadius);
                 resolvedState.depthMomentumTemperature = float4(fallbackDepth, 0.0, 0.0, equilibratedTemperature);
                 resolvedState.enthalpyAndRates = float4(localEnthalpyHigh, 0.0, 0.0, equilibratedSolidFraction);

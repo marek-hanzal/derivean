@@ -56,8 +56,11 @@ struct PlanetState {
     std::vector<double> cumulativeRadiogenicMantleDeltaKelvin;
     std::vector<double> cumulativeGeothermalDepthTemperature;
 
-    // Slice 4.3 (#95): Explicit 3-layer separation (Chemical Crust / Mechanical Lithosphere / Asthenosphere).
+    // Slice 4.3 (#95): Explicit 3-layer separation (Chemical Crust / Mechanical Lithosphere / Asthenosphere)
+    // with exact conserved column silicate mass (M_crust + M_mantle_source == const).
     std::vector<double> chemicalCrustThicknessMeters;
+    std::vector<double> chemicalCrustMassKilogramsPerSquareMeter;
+    std::vector<double> mantleSourceMassDeltaKilogramsPerSquareMeter;
     std::vector<double> crustFelsicFraction;
     std::vector<double> crustAgeSeconds;
     std::vector<double> lithosphereThicknessMeters;

@@ -684,16 +684,18 @@ int runInteriorThermalEngineTests() {
             (relief100y > 900.0) &&
             (relief2000y > 1800.0) &&
             (diag2000y.maximumChemicalCrustThicknessMeters > 4000.0) &&
-            (diag2000y.maximumCrustFelsicFraction >= 0.55) &&
+            (diag2000y.maximumCrustFelsicFraction >= 0.70) &&
             (distinctLithosphereCells > grid.totalCellCount / 4U) &&
             (minAsthVis >= 18.0 && maxAsthVis <= 25.0 && (maxAsthVis - minAsthVis) > 0.5) &&
-            (minCrustDensity < 2850.0 && maxCrustDensity >= 2949.0 && (maxCrustDensity - minCrustDensity) > 150.0) &&
+            (minCrustDensity < 2850.0 && maxCrustDensity >= 2950.0 && (maxCrustDensity - minCrustDensity) > 120.0) &&
             (maxCrustAge > 500.0 * kSecondsPerYear && minCrustAge < 0.55 * maxCrustAge) &&
             (basaltCells >= 1U && graniteCells >= 1U) &&
             (std::abs(diag100y.relativeMassDrift) < 1.0e-13) &&
             (std::abs(diag100y.relativeEnergyBudgetDrift) < 1.0e-13) &&
             (std::abs(diag2000y.relativeMassDrift) < 1.0e-13) &&
-            (std::abs(diag2000y.relativeEnergyBudgetDrift) < 1.0e-13);
+            (std::abs(diag2000y.relativeEnergyBudgetDrift) < 1.0e-13) &&
+            (std::abs(diag100y.relativeCrustMantleMassDrift) < 1.0e-14) &&
+            (std::abs(diag2000y.relativeCrustMantleMassDrift) < 1.0e-14);
 
         if (!slice43Passed) {
             std::fprintf(
@@ -779,6 +781,92 @@ int runInteriorThermalEngineTests() {
         failures += checkInteriorCondition(
             abTogglesPassed,
             "Slice 4.3 (#95): Same-seed A/B toggles (Exp A vs Exp A+B vs Exp A+B+Isostasy) & incremental baseline bedrock preservation"
+        );
+    }
+
+    // 12. Slice 4.3 (#95 review Finding 2 exact repro): Basal anatexis + restite delamination and volcanic extraction
+    //     must strictly conserve BOTH total silicate column mass (M_crust + M_mantle_source == const) and felsic mass.
+    {
+        interior::PlanetInteriorConfiguration cfg{};
+        cfg.plumeVolcanicExtractionRateMetersPerSecondAt100K = 0.0; // Pure basal anatexis reworking (exact repro)
+        const double h0 = 10000.0;
+        const double f0 = 0.25;
+        const double rho0 = interior::computeCrustBulkDensityKilogramsPerCubicMeter(cfg, f0);
+        const double mCrust0 = h0 * rho0;
+        const double mMantle0 = interior::computeInitialUpperMantleSourceMassKilogramsPerSquareMeter(cfg);
+        const double mFelsic0 = mCrust0 * f0;
+
+        const interior::CrustalIsostasyStepResult reworked = interior::advanceCrustalDifferentiationAndIsostasy(
+            cfg,
+            material::makeMoltenMaterial(material::MaterialIdentifier::Peridotite),
+            12000.0,
+            12000.0,
+            h0,
+            f0,
+            0.0,
+            0.0,
+            0.0,
+            400.0,
+            1.0,
+            2030.0,
+            2000.0 * kSecondsPerYear,
+            0.0
+        );
+        const double mCrust1 =
+            reworked.updatedChemicalCrustThicknessMeters * reworked.updatedCrustBulkDensityKilogramsPerCubicMeter;
+        const double mMantle1 = mMantle0 + reworked.updatedMantleSourceMassDeltaKilogramsPerSquareMeter;
+        const double totalMassErr = std::abs((mCrust1 + mMantle1) - (mCrust0 + mMantle0)) / mCrust0;
+        const double felsicMassErr = std::abs(mCrust1 * reworked.updatedCrustFelsicFraction - mFelsic0) / mFelsic0;
+        const double thickRhoErr =
+            std::abs(mCrust1 - reworked.updatedChemicalCrustMassKilogramsPerSquareMeter) / mCrust0;
+
+        // Also verify volcanic extraction from mantle into crust conserves total mass identically.
+        interior::PlanetInteriorConfiguration extractCfg{};
+        const interior::CrustalIsostasyStepResult extracted = interior::advanceCrustalDifferentiationAndIsostasy(
+            extractCfg,
+            material::makeMoltenMaterial(material::MaterialIdentifier::Peridotite),
+            100.0,
+            200.0,
+            500.0,
+            0.50,
+            0.0,
+            0.0,
+            0.0,
+            400.0,
+            1.0,
+            2150.0,
+            100.0 * kSecondsPerYear,
+            0.0
+        );
+        const double mExt0 = 500.0 * interior::computeCrustBulkDensityKilogramsPerCubicMeter(extractCfg, 0.50);
+        const double mExt1 =
+            extracted.updatedChemicalCrustThicknessMeters * extracted.updatedCrustBulkDensityKilogramsPerCubicMeter;
+        const double extractMassErr =
+            std::abs((mExt1 + extracted.updatedMantleSourceMassDeltaKilogramsPerSquareMeter) - mExt0) /
+            std::max(mExt1, 1.0);
+
+        const bool massClosed =
+            (reworked.updatedCrustFelsicFraction > 0.65) &&
+            (reworked.updatedCrustBulkDensityKilogramsPerCubicMeter < rho0) &&
+            (reworked.delaminatedRestiteMassKilogramsPerSquareMeter > 1.0e6) &&
+            (reworked.updatedChemicalCrustThicknessMeters < h0) &&
+            (totalMassErr < 1.0e-14) &&
+            (felsicMassErr < 1.0e-14) &&
+            (thickRhoErr < 1.0e-14) &&
+            (extracted.updatedMantleSourceMassDeltaKilogramsPerSquareMeter < -1.0e6) &&
+            (extractMassErr < 1.0e-14);
+        if (!massClosed) {
+            std::fprintf(
+                stderr,
+                "  [diag #95 Finding 2] f=%.4f rho=%.2f->%.2f h=%.1f->%.1f delam=%.2e totErr=%.2e felsErr=%.2e extErr=%.2e\n",
+                reworked.updatedCrustFelsicFraction, rho0, reworked.updatedCrustBulkDensityKilogramsPerCubicMeter,
+                h0, reworked.updatedChemicalCrustThicknessMeters, reworked.delaminatedRestiteMassKilogramsPerSquareMeter,
+                totalMassErr, felsicMassErr, extractMassErr
+            );
+        }
+        failures += checkInteriorCondition(
+            massClosed,
+            "Slice 4.3 (#95 review Finding 2): Basal anatexis restite delamination & mantle extraction conserve crust+mantle & felsic mass (< 1e-14)"
         );
     }
 

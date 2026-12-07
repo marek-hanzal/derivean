@@ -305,6 +305,10 @@ void advancePlanetRadiativeJump(
                     interiorConfig.initialMantlePotentialTemperatureKelvin + state.mantleTemperatureDeltaKelvin[cellIndex],
                     interiorConfig.minimumMantleTemperatureKelvin
                 );
+                const double currentMantleMassDelta =
+                    (cellIndex < state.mantleSourceMassDeltaKilogramsPerSquareMeter.size())
+                        ? state.mantleSourceMassDeltaKilogramsPerSquareMeter[cellIndex]
+                        : 0.0;
                 const interior::CrustalIsostasyStepResult isostasyStep = interior::advanceCrustalDifferentiationAndIsostasy(
                     interiorConfig,
                     state.primaryFluidMaterial,
@@ -318,9 +322,18 @@ void advancePlanetRadiativeJump(
                     equilibrium.temperatureKelvin,
                     equilibrium.solidFraction,
                     upperMantleTempKelvin,
-                    stepSeconds
+                    stepSeconds,
+                    currentMantleMassDelta
                 );
                 state.chemicalCrustThicknessMeters[cellIndex] = isostasyStep.updatedChemicalCrustThicknessMeters;
+                if (cellIndex < state.chemicalCrustMassKilogramsPerSquareMeter.size()) {
+                    state.chemicalCrustMassKilogramsPerSquareMeter[cellIndex] =
+                        isostasyStep.updatedChemicalCrustMassKilogramsPerSquareMeter;
+                }
+                if (cellIndex < state.mantleSourceMassDeltaKilogramsPerSquareMeter.size()) {
+                    state.mantleSourceMassDeltaKilogramsPerSquareMeter[cellIndex] =
+                        isostasyStep.updatedMantleSourceMassDeltaKilogramsPerSquareMeter;
+                }
                 state.crustFelsicFraction[cellIndex] = isostasyStep.updatedCrustFelsicFraction;
                 state.crustAgeSeconds[cellIndex] = isostasyStep.updatedCrustAgeSeconds;
                 state.lithosphereThicknessMeters[cellIndex] = isostasyStep.updatedLithosphereThicknessMeters;

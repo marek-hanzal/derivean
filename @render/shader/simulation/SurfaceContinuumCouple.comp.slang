@@ -302,6 +302,12 @@ void csMain(
                             equilibratedMatIndex,
                             isFineLocked
                         );
+                        equilibratedMatIndex = preserveDifferentiatedSolidMaterialIndex(
+                            fineMatIndex,
+                            fineState.enthalpyAndRates.w,
+                            equilibratedMatIndex,
+                            isFineLocked
+                        );
 
                         const float effectiveBlend = blendFactor * realizableScale;
                         const float updatedVelocityEast =
@@ -423,6 +429,12 @@ void csMain(
                     coarseThermoIndex,
                     equilibratedTemperature,
                     equilibratedSolidFraction,
+                    equilibratedMatIndex,
+                    isCoarseLocked
+                );
+                equilibratedMatIndex = preserveDifferentiatedSolidMaterialIndex(
+                    coarseMatIndex,
+                    coarseState.enthalpyAndRates.w,
                     equilibratedMatIndex,
                     isCoarseLocked
                 );

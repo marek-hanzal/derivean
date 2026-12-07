@@ -171,6 +171,23 @@ void equilibratePhaseFromEnthalpy(
     }
 }
 
+// Preserves differentiated solid rock lithologies (e.g. Basalt, Granite) across surface stepping,
+// AMR coupling, shifts, and radiative jumps when a column remains rheologically locked (#95).
+uint preserveDifferentiatedSolidMaterialIndex(
+    uint previousMaterialIndex,
+    float previousSolidFraction,
+    uint equilibratedMaterialIndex,
+    bool isEquilibratedLocked
+) {
+    if (isEquilibratedLocked &&
+        previousSolidFraction >= kRheologicalLockupSolidFraction &&
+        previousMaterialIndex < 64u &&
+        previousMaterialIndex != kSilicateMagmaMaterialIndex) {
+        return previousMaterialIndex;
+    }
+    return equilibratedMaterialIndex;
+}
+
 // Roscoe (1952) / Costa et al. (2009) suspension viscosity over Giordano et al. (2008) VFT melt viscosity.
 float evaluateSuspensionViscosityPascalSeconds(
     GpuMaterialParameters thermoMaterial,

@@ -2,6 +2,7 @@
 #include "planet/fn/InspectPlanetState.hpp"
 
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
+#include "interior/fn/CrustalDifferentiationAndIsostasy.hpp"
 #include "interior/fn/InteriorThermalEngine.hpp"
 #include "material/fn/MaterialCatalog.hpp"
 #include "material/fn/PhaseEquilibrium.hpp"
@@ -58,6 +59,7 @@ PlanetDiagnostics computePlanetDiagnostics(
     double totalLithosphereArea = 0.0;
     double maximumFelsicFraction = 0.0;
     double totalCrustAgeArea = 0.0;
+    double totalCrustMantleMassResidualKilograms = 0.0;
 
     const auto& interiorConfig = configuration.interiorConfiguration;
     const bool twoLayerMantleActive =
@@ -124,11 +126,20 @@ PlanetDiagnostics computePlanetDiagnostics(
             (cellIndex < state.crustFelsicFraction.size()) ? state.crustFelsicFraction[cellIndex] : 0.0;
         const double cellAge =
             (cellIndex < state.crustAgeSeconds.size()) ? state.crustAgeSeconds[cellIndex] : 0.0;
+        const double cellCrustMass =
+            (cellIndex < state.chemicalCrustMassKilogramsPerSquareMeter.size())
+                ? state.chemicalCrustMassKilogramsPerSquareMeter[cellIndex]
+                : (cellChemCrust * interior::computeCrustBulkDensityKilogramsPerCubicMeter(interiorConfig, cellFelsic));
+        const double cellMantleMassDelta =
+            (cellIndex < state.mantleSourceMassDeltaKilogramsPerSquareMeter.size())
+                ? state.mantleSourceMassDeltaKilogramsPerSquareMeter[cellIndex]
+                : 0.0;
         totalChemicalCrustArea += cellArea * cellChemCrust;
         maximumChemicalCrustMeters = std::max(maximumChemicalCrustMeters, cellChemCrust);
         totalLithosphereArea += cellArea * cellLith;
         maximumFelsicFraction = std::max(maximumFelsicFraction, cellFelsic);
         totalCrustAgeArea += cellArea * cellAge;
+        totalCrustMantleMassResidualKilograms += cellArea * (cellCrustMass + cellMantleMassDelta);
 
         diagnostics.minimumDepthMeters = std::min(diagnostics.minimumDepthMeters, depth);
         diagnostics.maximumDepthMeters = std::max(diagnostics.maximumDepthMeters, depth);
@@ -188,6 +199,11 @@ PlanetDiagnostics computePlanetDiagnostics(
     diagnostics.maximumCrustFelsicFraction = maximumFelsicFraction;
     diagnostics.meanCrustAgeSeconds =
         (grid.totalSurfaceAreaSquareMeters > 0.0) ? (totalCrustAgeArea / grid.totalSurfaceAreaSquareMeters) : 0.0;
+    const double totalInitialUpperMantleSourceMassKg =
+        grid.totalSurfaceAreaSquareMeters * interior::computeInitialUpperMantleSourceMassKilogramsPerSquareMeter(interiorConfig);
+    diagnostics.relativeCrustMantleMassDrift = (totalInitialUpperMantleSourceMassKg > 0.0)
+        ? (totalCrustMantleMassResidualKilograms / totalInitialUpperMantleSourceMassKg)
+        : 0.0;
     diagnostics.totalMechanicalEnergyJoules = totalPotentialEnergyJoules + totalKineticEnergyJoules;
 
     if (state.initialTotalFluidMassKilograms > 0.0) {

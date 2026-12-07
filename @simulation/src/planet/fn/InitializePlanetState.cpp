@@ -222,6 +222,8 @@ PlanetState initializePlanetState(
     state.cumulativeRadiogenicMantleDeltaKelvin.resize(totalCellCount, 0.0);
     state.cumulativeGeothermalDepthTemperature.resize(totalCellCount, 0.0);
     state.chemicalCrustThicknessMeters.resize(totalCellCount, 0.0);
+    state.chemicalCrustMassKilogramsPerSquareMeter.resize(totalCellCount, 0.0);
+    state.mantleSourceMassDeltaKilogramsPerSquareMeter.resize(totalCellCount, 0.0);
     state.crustFelsicFraction.resize(totalCellCount, 0.0);
     state.crustAgeSeconds.resize(totalCellCount, 0.0);
     state.lithosphereThicknessMeters.resize(totalCellCount, 0.0);

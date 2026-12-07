@@ -192,6 +192,12 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
         updatedMaterialIndex,
         isRheologicallyLocked
     );
+    updatedMaterialIndex = preserveDifferentiatedSolidMaterialIndex(
+        currentMaterialIndex,
+        centerState.enthalpyAndRates.w,
+        updatedMaterialIndex,
+        isRheologicallyLocked
+    );
     const float temperatureRate = (updatedTemperature - centerState.depthMomentumTemperature.w) / max(stepSeconds, 1.0e-5);
 
     float updatedMomentumEast = 0.0;

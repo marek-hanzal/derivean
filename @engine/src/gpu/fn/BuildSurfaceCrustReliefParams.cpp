@@ -29,7 +29,9 @@ GpuCrustReliefParams buildSurfaceCrustReliefParams(
     const voxel::SurfaceAnchor& surfaceAnchor
 ) noexcept {
     GpuCrustReliefParams params{};
-    if (planetConfiguration.initialWaveAmplitudeMeters <= 0.0) {
+    if (planetConfiguration.initialWaveAmplitudeMeters <= 0.0 ||
+        !planetConfiguration.interiorConfiguration.enableInteriorGeothermalHeat ||
+        !planetConfiguration.interiorConfiguration.enableDifferentiationAndIsostasy) {
         return params;
     }
 

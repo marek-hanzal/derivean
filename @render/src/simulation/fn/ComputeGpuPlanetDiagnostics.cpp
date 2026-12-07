@@ -2,6 +2,7 @@
 #include "simulation/fn/ComputeGpuPlanetDiagnostics.hpp"
 
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
+#include "interior/fn/CrustalDifferentiationAndIsostasy.hpp"
 #include "interior/fn/InteriorThermalEngine.hpp"
 #include "material/fn/MaterialCatalog.hpp"
 
@@ -47,6 +48,7 @@ struct ReductionChunk {
     double totalLithosphereArea = 0.0;
     double maximumFelsicFraction = 0.0;
     double totalCrustAgeArea = 0.0;
+    double totalCrustMantleMassResidualKg = 0.0;
 };
 
 } // namespace
@@ -163,6 +165,9 @@ derivean::simulation::planet::PlanetDiagnostics computeGpuPlanetDiagnostics(
                 local.totalLithosphereArea += lith * area;
                 local.maximumFelsicFraction = std::max(local.maximumFelsicFraction, felsic);
                 local.totalCrustAgeArea += age * area;
+                local.totalCrustMantleMassResidualKg +=
+                    (static_cast<double>(layer.chemicalCrustMassKilogramsPerSquareMeter) +
+                     static_cast<double>(layer.mantleSourceMassDeltaKilogramsPerSquareMeter)) * area;
             }
         }
         chunks[chunkIndex] = local;
@@ -218,6 +223,7 @@ derivean::simulation::planet::PlanetDiagnostics computeGpuPlanetDiagnostics(
         combined.totalLithosphereArea += chunk.totalLithosphereArea;
         combined.maximumFelsicFraction = std::max(combined.maximumFelsicFraction, chunk.maximumFelsicFraction);
         combined.totalCrustAgeArea += chunk.totalCrustAgeArea;
+        combined.totalCrustMantleMassResidualKg += chunk.totalCrustMantleMassResidualKg;
     }
 
     const auto& interiorConfig = planetConfiguration.interiorConfiguration;
@@ -282,6 +288,12 @@ derivean::simulation::planet::PlanetDiagnostics computeGpuPlanetDiagnostics(
         (planetGrid.totalSurfaceAreaSquareMeters > 0.0)
             ? (combined.totalCrustAgeArea / planetGrid.totalSurfaceAreaSquareMeters)
             : 0.0;
+    const double totalInitialUpperMantleSourceMassKg =
+        planetGrid.totalSurfaceAreaSquareMeters *
+        derivean::simulation::interior::computeInitialUpperMantleSourceMassKilogramsPerSquareMeter(interiorConfig);
+    diagnostics.relativeCrustMantleMassDrift = (totalInitialUpperMantleSourceMassKg > 0.0)
+        ? (combined.totalCrustMantleMassResidualKg / totalInitialUpperMantleSourceMassKg)
+        : 0.0;
     diagnostics.totalMechanicalEnergyJoules = combined.totalKineticEnergy + combined.totalPotentialEnergy;
     if (initialTotalMassKilograms > 0.0) {
         diagnostics.relativeMassDrift =

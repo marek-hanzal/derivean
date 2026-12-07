@@ -34,6 +34,7 @@ struct PlanetMantleLayerState {
     float4 lowerAndBroadState;            // x = lowerDelta hi, y = low, z = broadDelta hi, w = low
     float4 crustAndLithosphereState;      // x = chemicalCrustM, y = felsicFrac, z = crustAgeS, w = lithosphereM
     float4 densityViscosityAndTopography; // x = crustDensity, y = asthLog10Vis, z = dynTopoM, w = isostaticBedrockM
+    float4 massConservationState;         // x = crustMassKgPerM2, y = mantleSourceMassDelta, z = cumDelaminated, w = 0
 };
 
 struct PlanetEdgeFlux {
@@ -426,6 +427,7 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
     float updatedBedrockElevation = currentState.substrateAndMaterial.x;
     float4 crustAndLithosphereState = currentMantleLayer.crustAndLithosphereState;
     float4 densityViscosityAndTopography = currentMantleLayer.densityViscosityAndTopography;
+    float4 massConservationState = currentMantleLayer.massConservationState;
     advanceCrustalDifferentiationAndIsostasyGpu(
         uniforms.interiorReservoirParameters,
         uniforms.interiorCrustParameters,
@@ -446,6 +448,7 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
         stepSeconds,
         crustAndLithosphereState,
         densityViscosityAndTopography,
+        massConservationState,
         updatedBedrockElevation,
         updatedMaterialIndex
     );
@@ -493,5 +496,6 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
     );
     outputMantleLayer.crustAndLithosphereState = crustAndLithosphereState;
     outputMantleLayer.densityViscosityAndTopography = densityViscosityAndTopography;
+    outputMantleLayer.massConservationState = massConservationState;
     planetMantleLayerStatesOutput[cellIndex] = outputMantleLayer;
 }

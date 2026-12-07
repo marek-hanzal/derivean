@@ -316,6 +316,12 @@ void csMain(uint3 localThreadIdentifier : SV_GroupThreadID) {
             updatedMaterialIndex,
             isRheologicallyLocked
         );
+        updatedMaterialIndex = preserveDifferentiatedSolidMaterialIndex(
+            currentMaterialIndex,
+            coarseState.enthalpyAndRates.w,
+            updatedMaterialIndex,
+            isRheologicallyLocked
+        );
 
         const float momentumEast = isRheologicallyLocked ? 0.0 : (updatedDepth * velocityEast);
         const float momentumNorth = isRheologicallyLocked ? 0.0 : (updatedDepth * velocityNorth);

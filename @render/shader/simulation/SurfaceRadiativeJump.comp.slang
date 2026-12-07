@@ -195,6 +195,12 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
         updatedMaterialIndex,
         isRheologicallyLocked
     );
+    updatedMaterialIndex = preserveDifferentiatedSolidMaterialIndex(
+        currentMaterialIndex,
+        cellState.enthalpyAndRates.w,
+        updatedMaterialIndex,
+        isRheologicallyLocked
+    );
 
     const float outgoingFlux = applyRadiativeCooling
         ? computeOutgoingRadiativeFluxWattsPerSquareMeter(

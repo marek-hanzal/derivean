@@ -62,6 +62,7 @@ struct PlanetDiagnostics {
     double meanLithosphereThicknessMeters = 0.0;
     double maximumCrustFelsicFraction = 0.0;
     double meanCrustAgeSeconds = 0.0;
+    double relativeCrustMantleMassDrift = 0.0;
 };
 
 } // namespace derivean::simulation::planet

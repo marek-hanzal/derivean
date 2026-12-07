@@ -6,11 +6,16 @@
 
 namespace derivean::simulation::interior {
 
-// Returns derived crustal bulk density [kg/m^3] from continuous felsicFraction in [0, 1],
-// anchored to MaterialCatalog densities: Peridotite (0.0) -> Basalt (0.25) -> Granite (1.0) (Schon 2015).
+// Returns exact volume-conserving two-endmember harmonic crustal bulk density [kg/m^3] from felsic
+// mass fraction f in [0, 1]: 1/rho(f) = f/rho_felsic + (1-f)/rho_mantle (3300 -> 2958 Basalt @ 0.50 -> 2680 Granite; Schon 2015).
 double computeCrustBulkDensityKilogramsPerCubicMeter(
     const PlanetInteriorConfiguration& configuration,
     double crustFelsicFraction
+) noexcept;
+
+// Returns initial areal mass [kg/m^2] of the upper-mantle source reservoir (rho_mantle * H_upper_mantle).
+double computeInitialUpperMantleSourceMassKilogramsPerSquareMeter(
+    const PlanetInteriorConfiguration& configuration
 ) noexcept;
 
 // Returns log10 of solid-state creeping asthenosphere effective viscosity [log10(Pa*s)]
@@ -66,7 +71,8 @@ CrustalIsostasyStepResult advanceCrustalDifferentiationAndIsostasy(
     double surfaceTemperatureKelvin,
     double surfaceSolidFraction,
     double upperMantleTemperatureKelvin,
-    double deltaSeconds
+    double deltaSeconds,
+    double currentMantleSourceMassDeltaKilogramsPerSquareMeter = 0.0
 ) noexcept;
 
 } // namespace derivean::simulation::interior

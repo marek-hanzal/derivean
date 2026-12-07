@@ -1392,6 +1392,8 @@ bool verifyInteriorThermalEngineAndCrustGrowth93(const render::device::GraphicsD
 
         std::uint32_t highlandCell = 0U;
         std::uint32_t basinCell = 0U;
+        std::uint32_t graniteCell = UINT32_MAX;
+        std::uint32_t basaltCell = UINT32_MAX;
         double maxBedrockVal = -1.0e30;
         double minBedrockVal = 1.0e30;
         std::size_t basaltCount = 0U;
@@ -1411,8 +1413,14 @@ bool verifyInteriorThermalEngineAndCrustGrowth93(const render::device::GraphicsD
             }
             if (gpuWorld.currentPlanetState.cellMaterialIdentifiers[i] == material::MaterialIdentifier::Basalt) {
                 ++basaltCount;
+                if (basaltCell == UINT32_MAX && gpuWorld.currentPlanetState.solidFraction[i] >= 0.999) {
+                    basaltCell = i;
+                }
             } else if (gpuWorld.currentPlanetState.cellMaterialIdentifiers[i] == material::MaterialIdentifier::Granite) {
                 ++graniteCount;
+                if (graniteCell == UINT32_MAX && gpuWorld.currentPlanetState.solidFraction[i] >= 0.999) {
+                    graniteCell = i;
+                }
             }
             if (gpuWorld.currentPlanetState.lithosphereThicknessMeters[i] >
                 gpuWorld.currentPlanetState.chemicalCrustThicknessMeters[i] + 10.0) {
@@ -1422,8 +1430,15 @@ bool verifyInteriorThermalEngineAndCrustGrowth93(const render::device::GraphicsD
             maxAsthVis = std::max(maxAsthVis, gpuWorld.currentPlanetState.asthenosphereLog10ViscosityPascalSeconds[i]);
         }
 
-        // Land on the emergent Airy highland cell vs cold basin cell and verify D0 surface bedrock matches planetary Airy relief.
-        const auto sampleCenterBedrock = [&](std::uint32_t targetCell, double& outBedrock) -> bool {
+        // Land on the emergent Airy highland/basin AND differentiated Granite/Basalt cells:
+        // verify D0-D3 centers, GPU crosshair probe, and post-reanchor shifted/stepped D0 all preserve exact lithology (#95 Finding 1).
+        const auto landAndInspectCell = [&](
+            std::uint32_t targetCell,
+            double& outBedrock,
+            std::uint32_t outDomainSlots[4],
+            std::uint32_t& outProbeSlot,
+            std::uint32_t& outPostShiftSlot
+        ) -> bool {
             const auto dir = gpuWorld.planetGrid.cellDirections[targetCell];
             engine::world::switchActiveViewMode(gpuWorld, engine::camera::ViewMode::OrbitalGlobe);
             engine::world::landAtPlanetDirection(gpuWorld, dir);
@@ -1433,15 +1448,74 @@ bool verifyInteriorThermalEngineAndCrustGrowth93(const render::device::GraphicsD
                 return false;
             }
             outBedrock = static_cast<double>(states[flatSurfaceIndex(0U, 256U, 256U)].bedrockElevationMeters);
+            for (std::uint32_t d = 0U; d < 4U; ++d) {
+                outDomainSlots[d] = static_cast<std::uint32_t>(
+                    std::lround(states[flatSurfaceIndex(d, 256U, 256U)].gpuMaterialIndex)
+                );
+            }
+            // Run GPU crosshair probe + 8 m walking reanchor shift + live step and confirm lithology stays intact.
+            const float probeAlt = static_cast<float>(outBedrock + 200.0);
+            {
+                SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
+                gpuEngine.dispatchFrameSimulation(
+                    cmd, gpuWorld, 1.0 / 60.0, glm::vec3{0.0f, probeAlt, 0.0f}, glm::vec3{0.0f, -1.0f, 0.0f}, false
+                );
+                SDL_GPUFence* fence = SDL_SubmitGPUCommandBufferAndAcquireFence(cmd);
+                gpuEngine.trackSubmittedFence(fence, false);
+                gpuEngine.pollCompletedReadbacks(gpuWorld, true);
+            }
+            outProbeSlot = static_cast<std::uint32_t>(std::lround(gpuEngine.latestProbeResult().gpuMaterialIndex));
+
+            engine::world::moveSurfaceCameraAndReanchor(gpuWorld, 16.0f, 0.0f, 0.0f);
+            {
+                SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
+                gpuEngine.dispatchFrameSimulation(
+                    cmd, gpuWorld, 1.0 / 60.0, glm::vec3{0.0f, probeAlt, 0.0f}, glm::vec3{0.0f, -1.0f, 0.0f}, false
+                );
+                SDL_GPUFence* fence = SDL_SubmitGPUCommandBufferAndAcquireFence(cmd);
+                gpuEngine.trackSubmittedFence(fence, false);
+                gpuEngine.pollCompletedReadbacks(gpuWorld, true);
+            }
+            if (!gpuEngine.downloadActiveSurfaceStates(states)) {
+                return false;
+            }
+            outPostShiftSlot = static_cast<std::uint32_t>(
+                std::lround(states[flatSurfaceIndex(0U, 256U, 256U)].gpuMaterialIndex)
+            );
             return true;
         };
         double highlandD0Bedrock = 0.0;
         double basinD0Bedrock = 0.0;
-        const bool landedOk = sampleCenterBedrock(highlandCell, highlandD0Bedrock) &&
-                              sampleCenterBedrock(basinCell, basinD0Bedrock);
+        double graniteD0Bedrock = 0.0;
+        double basaltD0Bedrock = 0.0;
+        std::uint32_t tmpSlots[4]{}, graniteSlots[4]{}, basaltSlots[4]{};
+        std::uint32_t tmpProbe = 0U, tmpShift = 0U;
+        std::uint32_t graniteProbe = 0U, graniteShift = 0U;
+        std::uint32_t basaltProbe = 0U, basaltShift = 0U;
+        const bool landedOk =
+            landAndInspectCell(highlandCell, highlandD0Bedrock, tmpSlots, tmpProbe, tmpShift) &&
+            landAndInspectCell(basinCell, basinD0Bedrock, tmpSlots, tmpProbe, tmpShift) &&
+            (graniteCell != UINT32_MAX) &&
+            landAndInspectCell(graniteCell, graniteD0Bedrock, graniteSlots, graniteProbe, graniteShift) &&
+            (basaltCell != UINT32_MAX) &&
+            landAndInspectCell(basaltCell, basaltD0Bedrock, basaltSlots, basaltProbe, basaltShift);
         gpuEngine.shutdown();
 
-        // Same-seed A/B toggle check on Metal GPU: Exp A+B (isostasy OFF) must remain flat (relief == 0).
+        const std::uint32_t expectedGraniteSlot =
+            material::computeGpuMaterialTableIndex(material::MaterialIdentifier::Granite);
+        const std::uint32_t expectedBasaltSlot =
+            material::computeGpuMaterialTableIndex(material::MaterialIdentifier::Basalt);
+        const bool lithologyPreservedOnLanding =
+            landedOk &&
+            (graniteSlots[0] == expectedGraniteSlot && graniteSlots[1] == expectedGraniteSlot &&
+             graniteSlots[2] == expectedGraniteSlot && graniteSlots[3] == expectedGraniteSlot &&
+             graniteProbe == expectedGraniteSlot && graniteShift == expectedGraniteSlot) &&
+            (basaltSlots[0] == expectedBasaltSlot && basaltSlots[1] == expectedBasaltSlot &&
+             basaltSlots[2] == expectedBasaltSlot && basaltSlots[3] == expectedBasaltSlot &&
+             basaltProbe == expectedBasaltSlot && basaltShift == expectedBasaltSlot);
+
+        // Same-seed A/B toggle check on Metal GPU (#95 Finding 3): Exp A+B (isostasy OFF) must remain flat (0 m)
+        // in BOTH planetary state AND landed local D0-D3 bedrock!
         engine::world::SimulationWorldState abWorld = engine::world::createInitialSimulationWorld(42ULL);
         planet::applyPlanetPhysicsToggles(abWorld.planetConfiguration, planet::PlanetPhysicsToggles{true, true, false, false});
         abWorld.initialPlanetState = planet::initializePlanetState(abWorld.planetGrid, abWorld.planetConfiguration);
@@ -1463,10 +1537,29 @@ bool verifyInteriorThermalEngineAndCrustGrowth93(const render::device::GraphicsD
         const double abRelief =
             abWorld.latestPlanetDiagnostics.maximumBedrockElevationMeters -
             abWorld.latestPlanetDiagnostics.minimumBedrockElevationMeters;
+        engine::world::switchActiveViewMode(abWorld, engine::camera::ViewMode::OrbitalGlobe);
+        engine::world::landAtPlanetDirection(abWorld, abWorld.planetGrid.cellDirections[13032U % abWorld.planetGrid.totalCellCount]);
+        abEngine.preparePendingSurfaceTransition(abWorld);
+        std::vector<engine::gpu::GpuSurfaceCellState> abSurfaceStates;
+        const bool abDownloaded = abEngine.downloadActiveSurfaceStates(abSurfaceStates);
+        double abSurfaceMaxAbsBedrock = 0.0;
+        if (abDownloaded) {
+            for (std::uint32_t d = 0U; d < 4U; ++d) {
+                for (std::uint32_t n = 0U; n < 512U; n += 16U) {
+                    for (std::uint32_t e = 0U; e < 512U; e += 16U) {
+                        abSurfaceMaxAbsBedrock = std::max(
+                            abSurfaceMaxAbsBedrock,
+                            std::abs(static_cast<double>(abSurfaceStates[flatSurfaceIndex(d, e, n)].bedrockElevationMeters))
+                        );
+                    }
+                }
+            }
+        }
         abEngine.shutdown();
 
         const bool slice43GpuPassed =
-            landedOk &&
+            lithologyPreservedOnLanding &&
+            abDownloaded &&
             (relief100y > 900.0) &&
             (relief2000y > 1800.0) &&
             (maxBedrockParityErr < 1.5) &&
@@ -1475,21 +1568,27 @@ bool verifyInteriorThermalEngineAndCrustGrowth93(const render::device::GraphicsD
             (maxLithParityErr < 2.0) &&
             (maxAsthVisParityErr < 1.0e-2) &&
             (diag2000y.maximumChemicalCrustThicknessMeters > 4000.0) &&
-            (diag2000y.maximumCrustFelsicFraction >= 0.55) &&
+            (diag2000y.maximumCrustFelsicFraction >= 0.70) &&
             (basaltCount >= 1U && graniteCount >= 1U) &&
             (distinctLithCount > gpuWorld.planetGrid.totalCellCount / 4U) &&
             (minAsthVis >= 18.0 && maxAsthVis <= 25.0 && (maxAsthVis - minAsthVis) > 0.5) &&
             ((highlandD0Bedrock - basinD0Bedrock) > 1500.0) &&
             (abRelief < 1.0e-5) &&
+            (abSurfaceMaxAbsBedrock < 1.0e-5) &&
+            (std::abs(diag100y.relativeCrustMantleMassDrift) < 1.0e-6) &&
+            (std::abs(diag2000y.relativeCrustMantleMassDrift) < 1.0e-6) &&
             (std::abs(diag100y.relativeEnergyBudgetDrift) < 1.0e-9) &&
             (std::abs(diag2000y.relativeEnergyBudgetDrift) < 1.0e-9);
 
         std::printf(
             "[test-gpu] #95 Slice 4.3 GPU (+100y/+2000y): relief=%.1f/%.1f m | parity(bed=%.3f m chem=%.3f m f=%.2e lith=%.3f m vis=%.2e) | "
-            "D0(high=%.1f vs basin=%.1f m) | basalt=%zu granite=%zu | A/B_off=%.4f m | drift=%.2e\n",
+            "D0(high=%.1f vs basin=%.1f m) | landLith(G=%u/%u/%u/%u p=%u s=%u B=%u/%u/%u/%u p=%u s=%u) | basalt=%zu granite=%zu | A/B_off=(p=%.4f s=%.4f m) | massDrift=%.2e drift=%.2e\n",
             relief100y, relief2000y, maxBedrockParityErr, maxChemCrustParityErr, maxFelsicParityErr,
             maxLithParityErr, maxAsthVisParityErr, highlandD0Bedrock, basinD0Bedrock,
-            basaltCount, graniteCount, abRelief, diag2000y.relativeEnergyBudgetDrift
+            graniteSlots[0], graniteSlots[1], graniteSlots[2], graniteSlots[3], graniteProbe, graniteShift,
+            basaltSlots[0], basaltSlots[1], basaltSlots[2], basaltSlots[3], basaltProbe, basaltShift,
+            basaltCount, graniteCount, abRelief, abSurfaceMaxAbsBedrock,
+            diag2000y.relativeCrustMantleMassDrift, diag2000y.relativeEnergyBudgetDrift
         );
         if (!slice43GpuPassed) {
             std::fprintf(stderr, "[test-gpu] FAILED (#95 Slice 4.3 GPU contract)\n");
