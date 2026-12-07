@@ -1,3 +1,4 @@
+// Cohesive 4-domain GPU surface radiative cooling, group-shared anchor solar insolation, and basal geothermal exchange shader (258 lines).
 #include "simulation/InteriorThermalCommon.slang"
 #include "simulation/SolarInsolationCommon.slang"
 
@@ -52,14 +53,36 @@ RWStructuredBuffer<SurfaceCellState> surfaceCellStates;
 static const uint kDomainDimension = 512u;
 static const uint kCellsPerDomain = 512u * 512u;
 
+// Anchor incident solar flux is identical for all 64 threads in a threadgroup; computing it once per group
+// removes 63x redundant GPU quadrature evaluations across the 1,048,576-cell 4-domain surface grid (#79 Pass 2).
+groupshared float sharedAnchorIncidentSolarFlux;
+
 [shader("compute")]
 [numthreads(8, 8, 1)]
-void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
+void csMain(
+    uint3 dispatchThreadIdentifier : SV_DispatchThreadID,
+    uint groupThreadIndex : SV_GroupIndex
+) {
+    if (uniforms.jumpDeltaSeconds <= 0.0) {
+        return;
+    }
+    const bool applyRadiativeCooling = (uniforms.surfaceAnchorDirection.w > 0.5);
+    if (groupThreadIndex == 0u) {
+        sharedAnchorIncidentSolarFlux = applyRadiativeCooling
+            ? computeContinuousArcIncidentSolarFluxGpu(
+                  uniforms.surfaceAnchorDirection.xyz,
+                  uniforms.sunDirectionAndSolarConstant,
+                  uniforms.solarArcPhaseParameters,
+                  uniforms.solarArcGeometryParameters
+              )
+            : 0.0;
+    }
+    GroupMemoryBarrierWithGroupSync();
+
     const uint eastIndex = dispatchThreadIdentifier.x;
     const uint northIndex = dispatchThreadIdentifier.y;
     const uint domainIndex = dispatchThreadIdentifier.z;
-    if (eastIndex >= kDomainDimension || northIndex >= kDomainDimension || domainIndex >= 4u ||
-        uniforms.jumpDeltaSeconds <= 0.0) {
+    if (eastIndex >= kDomainDimension || northIndex >= kDomainDimension || domainIndex >= 4u) {
         return;
     }
 
@@ -87,7 +110,6 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
     const float minimumSpecificEnthalpy = computeMinimumSpecificEnthalpyEquivalentKelvin(material);
     const float maximumSpecificEnthalpy = computeMaximumSpecificEnthalpyEquivalentKelvin(material);
 
-    const bool applyRadiativeCooling = (uniforms.surfaceAnchorDirection.w > 0.5);
     float netDeltaTheta = 0.0;
     float absorbedSolarTheta = 0.0;
     float radiatedTheta = 0.0;
@@ -97,12 +119,7 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
         resolvePhaseOpticalMaterialIndices(thermoMaterialIndex, liquidOpticalSlot, solidOpticalSlot);
         const float liquidAlbedo = computeSurfaceSolarAlbedoGpu(materialTable[liquidOpticalSlot]);
         const float solidAlbedo = computeSurfaceSolarAlbedoGpu(materialTable[solidOpticalSlot]);
-        const float incidentSolarFlux = computeContinuousArcIncidentSolarFluxGpu(
-            uniforms.surfaceAnchorDirection.xyz,
-            uniforms.sunDirectionAndSolarConstant,
-            uniforms.solarArcPhaseParameters,
-            uniforms.solarArcGeometryParameters
-        );
+        const float incidentSolarFlux = sharedAnchorIncidentSolarFlux;
 
         computePhaseCoupledRadiativeBalanceGpu(
             initialSpecificEnthalpy,

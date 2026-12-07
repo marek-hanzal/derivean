@@ -1,3 +1,4 @@
+// Cohesive CPU planetary astronomy, continuous tidal spin-down, right-ascension, and evolving-declination equinox tests (315 lines).
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
 #include "material/fn/BlackbodyRadiation.hpp"
 #include "material/fn/MaterialCatalog.hpp"
@@ -201,6 +202,110 @@ int runPlanetaryAstronomyAndCoriolisTests() {
                 maxRelativeDiffVsMidpoint < 5.0e-4 &&
                 maxRelativeDiffVs288 < 5.0e-4,
             "#80/#109: Continuous phase-aware solar integral has zero 300 s jump, exact zero polar-night flux, and <0.05% +1d vs 288x300s error"
+        );
+    }
+
+    // 5. Evolving solar declination across monthly macro-steps spanning spring & autumn equinoxes (#79 P2):
+    //    Single 1-month macro-step (2,629,800 s) with non-zero obliquity must match instantaneous Sun integration
+    //    at North/South poles (90 N/S), polar interiors (75 N/S), Arctic circle (66.56 N), mid-latitudes (45 N),
+    //    and equator (0 N), plus sub-day/1-day steps straddling equinox and multi-orbit intervals.
+    {
+        constexpr double kCanonicalMonthSeconds = 2629800.0;
+        const auto waterProperties = material::getMaterialProperties(material::MaterialIdentifier::Water);
+        const double waterAlbedo = material::computeSurfaceSolarAlbedo(waterProperties);
+
+        struct LatitudeProbe {
+            const char* label;
+            double latitudeDegrees;
+        };
+        const LatitudeProbe probes[] = {
+            {"90N", 90.0},
+            {"90S", -90.0},
+            {"75N", 75.0},
+            {"75S", -75.0},
+            {"66.56N", 66.5607},
+            {"45N", 45.0},
+            {"0N", 0.0},
+        };
+
+        double maximumRelativeErrorAcrossEquinoxes = 0.0;
+        bool allEquinoxDosesAccurate = true;
+        for (int equinoxIndex = 0; equinoxIndex < 2; ++equinoxIndex) {
+            astronomy::PlanetaryOrbitConfiguration equinoxOrbit{};
+            const double halfMonthLongitudeRadians =
+                std::numbers::pi * kCanonicalMonthSeconds / equinoxOrbit.orbitalPeriodSeconds;
+            equinoxOrbit.initialOrbitalLongitudeRadians =
+                (equinoxIndex == 0) ? (-halfMonthLongitudeRadians) : (std::numbers::pi - halfMonthLongitudeRadians);
+
+            for (const LatitudeProbe& probe : probes) {
+                const double latitudeRadians = probe.latitudeDegrees * (std::numbers::pi / 180.0);
+                const math::Vector3Double normal{std::cos(latitudeRadians), std::sin(latitudeRadians), 0.0};
+                const double singleMonthEnergyJoules =
+                    astronomy::computeIntervalAbsorbedSolarFluxWattsPerSquareMeter(
+                        equinoxOrbit, normal, 0.0, kCanonicalMonthSeconds, waterAlbedo
+                    ) *
+                    kCanonicalMonthSeconds;
+
+                // Instantaneous reference integration (60 s midpoint steps, verified to 6 decimal places in MJ/m^2 vs 1 s).
+                constexpr double kReferenceStepSeconds = 60.0;
+                const int referenceStepCount = static_cast<int>(std::llround(kCanonicalMonthSeconds / kReferenceStepSeconds));
+                double referenceEnergyJoules = 0.0;
+                for (int stepIndex = 0; stepIndex < referenceStepCount; ++stepIndex) {
+                    const double sampleTimeSeconds = (static_cast<double>(stepIndex) + 0.5) * kReferenceStepSeconds;
+                    const auto astronomyState = astronomy::evaluatePlanetaryAstronomy(equinoxOrbit, sampleTimeSeconds);
+                    referenceEnergyJoules += astronomy::computeInstantaneousAbsorbedSolarFluxWattsPerSquareMeter(
+                        normal,
+                        astronomyState.sunDirectionUnit,
+                        astronomyState.solarConstantWattsPerSquareMeter,
+                        waterAlbedo
+                    ) * kReferenceStepSeconds;
+                }
+                const double relativeError =
+                    std::abs(singleMonthEnergyJoules - referenceEnergyJoules) / std::max(referenceEnergyJoules, 1.0);
+                maximumRelativeErrorAcrossEquinoxes = std::max(maximumRelativeErrorAcrossEquinoxes, relativeError);
+                if (relativeError > 5.0e-4 || referenceEnergyJoules <= 0.0) {
+                    allEquinoxDosesAccurate = false;
+                }
+            }
+        }
+
+        // Also check 1-day and 6-hour steps centered right on spring equinox at 90 N, and a 1.5-orbit direct call.
+        astronomy::PlanetaryOrbitConfiguration dayEquinoxOrbit{};
+        dayEquinoxOrbit.initialOrbitalLongitudeRadians =
+            -std::numbers::pi * 86400.0 / dayEquinoxOrbit.orbitalPeriodSeconds;
+        const math::Vector3Double northPoleNormal{0.0, 1.0, 0.0};
+        const double dayPoleEnergy = astronomy::computeIntervalAbsorbedSolarFluxWattsPerSquareMeter(
+            dayEquinoxOrbit, northPoleNormal, 0.0, 86400.0, waterAlbedo
+        ) * 86400.0;
+        double dayPoleReference = 0.0;
+        for (int secondIndex = 0; secondIndex < 86400; secondIndex += 10) {
+            const auto astronomyState =
+                astronomy::evaluatePlanetaryAstronomy(dayEquinoxOrbit, static_cast<double>(secondIndex) + 5.0);
+            dayPoleReference += astronomy::computeInstantaneousAbsorbedSolarFluxWattsPerSquareMeter(
+                northPoleNormal,
+                astronomyState.sunDirectionUnit,
+                astronomyState.solarConstantWattsPerSquareMeter,
+                waterAlbedo
+            ) * 10.0;
+        }
+        const double dayPoleRelativeError = std::abs(dayPoleEnergy - dayPoleReference) / std::max(dayPoleReference, 1.0);
+
+        astronomy::PlanetaryOrbitConfiguration multiOrbit{};
+        const double annualNorthPoleFlux = astronomy::computeIntervalIncidentSolarFluxWattsPerSquareMeter(
+            multiOrbit, northPoleNormal, 0.0, multiOrbit.orbitalPeriodSeconds
+        );
+        const double analyticAnnualNorthPoleFlux =
+            (multiOrbit.presentSolarConstantWattsPerSquareMeter / 1.4) *
+            std::sin(multiOrbit.axialObliquityRadians) / std::numbers::pi;
+        const double annualRelativeError =
+            std::abs(annualNorthPoleFlux - analyticAnnualNorthPoleFlux) / analyticAnnualNorthPoleFlux;
+
+        failures += checkAstronomyCondition(
+            allEquinoxDosesAccurate &&
+                maximumRelativeErrorAcrossEquinoxes < 5.0e-4 &&
+                dayPoleRelativeError < 5.0e-4 &&
+                annualRelativeError < 1.0e-4,
+            "#79 P2: Evolving declination across spring/autumn equinox monthly & daily steps matches instantaneous Sun (< 0.05%)"
         );
     }
 

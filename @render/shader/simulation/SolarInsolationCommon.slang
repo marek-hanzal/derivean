@@ -1,9 +1,16 @@
 #pragma once
-// Cohesive GPU continuous phase-aware solar arc (Berger 1978; NOAA), cancellation-free radiative balance (#109), 3-regime phase-coupled albedo balance (Budyko 1969), and 48-bit budget helpers (553 lines).
+// Cohesive GPU continuous phase-aware evolving-declination solar arc (Berger 1978; NOAA; Abramowitz & Stegun 1964), cancellation-free radiative balance (#109), 3-regime phase-coupled albedo balance (Budyko 1969), and 48-bit budget helpers (933 lines).
 #include "simulation/PhaseEquilibriumCommon.slang"
 
 static const float kPi = 3.14159265358979323846;
 static const float kTwoPi = 6.28318530717958647692;
+// 4-point Gauss-Legendre quadrature nodes and weights on [-1, +1] (Abramowitz & Stegun 1964, Table 25.4).
+static const float kGaussLegendreNodeInner = 0.33998104358485626480;
+static const float kGaussLegendreNodeOuter = 0.86113631159405257522;
+static const float kGaussLegendreWeightInner = 0.65214515486254614263;
+static const float kGaussLegendreWeightOuter = 0.34785484513745385737;
+static const float kMaximumDeclinationPanelRadians = 1.04719755119659774615; // pi / 3
+static const float kMaximumRemainderPanelRadians = 0.05;
 
 float wrapAngleMinusPiPiGpu(float angleRadians) {
     float wrapped = angleRadians - kTwoPi * floor((angleRadians + kPi) / kTwoPi);
@@ -15,36 +22,386 @@ float wrapAngleMinusPiPiGpu(float angleRadians) {
     return wrapped;
 }
 
-// Integrates max(0, sinLat*sinDec + cosLat*cosDec*cos(h)) over [hStart, hStart + deltaH]
-// while preserving short FP32 arc spans (e.g. 60 Hz live steps where deltaH ~ 1.2e-6 rad) without
-// forming (hStart + deltaH) - hStart cancellation (#80).
+// Integrates max(0, sinLat*sinDec + cosLat*cosDec*cos(h)) over [hourAngleStart, hourAngleStart + deltaHourAngle]
+// while preserving short FP32 arc spans (e.g. 60 Hz live steps where deltaHourAngle ~ 1.2e-6 rad) without
+// forming (hourAngleStart + deltaHourAngle) - hourAngleStart cancellation (#80).
 float integrateSunlitArcSpanGpu(
-    float hStart,
-    float deltaH,
-    float sinLatSinDec,
-    float cosLatCosDec,
-    float sunsetHourAngle
+    float hourAngleStartRadians,
+    float deltaHourAngleRadians,
+    float sineLatitudeSineDeclination,
+    float cosineLatitudeCosineDeclination,
+    float sunsetHourAngleRadians
 ) {
-    if (deltaH <= 0.0 || hStart >= sunsetHourAngle) {
+    if (deltaHourAngleRadians <= 0.0 || hourAngleStartRadians >= sunsetHourAngleRadians) {
         return 0.0;
     }
-    const float trimStart = max(0.0, -sunsetHourAngle - hStart);
-    if (trimStart >= deltaH) {
+    const float trimStartRadians = max(0.0, -sunsetHourAngleRadians - hourAngleStartRadians);
+    if (trimStartRadians >= deltaHourAngleRadians) {
         return 0.0;
     }
-    const float maxSpanBeforeSunset = max(0.0, sunsetHourAngle - hStart);
-    const float span = min(deltaH, maxSpanBeforeSunset) - trimStart;
-    if (span <= 0.0) {
+    const float maximumSpanBeforeSunset = max(0.0, sunsetHourAngleRadians - hourAngleStartRadians);
+    const float sunlitSpanRadians = min(deltaHourAngleRadians, maximumSpanBeforeSunset) - trimStartRadians;
+    if (sunlitSpanRadians <= 0.0) {
         return 0.0;
     }
-    const float clipStart = (hStart < -sunsetHourAngle) ? (-sunsetHourAngle) : hStart;
-    const float midpoint = clipStart + 0.5 * span;
-    const float sinDiff = 2.0 * cos(midpoint) * sin(0.5 * span);
-    return sinLatSinDec * span + cosLatCosDec * sinDiff;
+    const float clippedStartRadians =
+        (hourAngleStartRadians < -sunsetHourAngleRadians) ? (-sunsetHourAngleRadians) : hourAngleStartRadians;
+    const float midpointRadians = clippedStartRadians + 0.5 * sunlitSpanRadians;
+    const float sineDifference = 2.0 * cos(midpointRadians) * sin(0.5 * sunlitSpanRadians);
+    return sineLatitudeSineDeclination * sunlitSpanRadians + cosineLatitudeCosineDeclination * sineDifference;
+}
+
+// Exact Milankovitch daily-mean cosine of solar zenith angle at (latitudeSine, latitudeCosine, sineDeclination) (Berger 1978).
+float computeDailyMeanCosineZenithAtDeclinationGpu(
+    float latitudeSine,
+    float latitudeCosine,
+    float sineDeclination
+) {
+    const float clampedSineDeclination = clamp(sineDeclination, -1.0, 1.0);
+    const float cosineDeclination = sqrt(max(0.0, 1.0 - clampedSineDeclination * clampedSineDeclination));
+    const float sineProduct = latitudeSine * clampedSineDeclination;
+    const float cosineProduct = latitudeCosine * cosineDeclination;
+    if (cosineProduct <= 1.0e-6) {
+        return max(0.0, sineProduct);
+    }
+    if (-sineProduct >= cosineProduct) {
+        // Exact polar night: return 0.0 before acos(1.0) so Metal fast-math cannot inject positive noise (#109).
+        return 0.0;
+    }
+    if (-sineProduct <= -cosineProduct) {
+        // Exact polar day: sunset hour angle is pi, sin(pi) = 0, daily mean = latitudeSine * sineDeclination.
+        return max(0.0, sineProduct);
+    }
+    const float sunsetHourAngleRadians = acos(clamp(-sineProduct / cosineProduct, -1.0, 1.0));
+    const float dailyMeanCosineZenith =
+        (sineProduct * sunsetHourAngleRadians + cosineProduct * sin(sunsetHourAngleRadians)) / kPi;
+    return max(0.0, dailyMeanCosineZenith);
+}
+
+// 4-point Gauss-Legendre integral of daily-mean cosine zenith over a smooth orbital-longitude sub-interval
+// free of polar-day/polar-night kinks (Abramowitz & Stegun 1964, Table 25.4; Berger 1978; NOAA).
+float integrateSmoothDailyMeanCosineZenithPanelGpu(
+    float latitudeSine,
+    float latitudeCosine,
+    float sineAxialObliquity,
+    float subIntervalStartLongitudeRadians,
+    float subIntervalEndLongitudeRadians
+) {
+    const float halfWidthRadians = 0.5 * (subIntervalEndLongitudeRadians - subIntervalStartLongitudeRadians);
+    if (halfWidthRadians <= 0.0) {
+        return 0.0;
+    }
+    const float midpointLongitudeRadians = 0.5 * (subIntervalStartLongitudeRadians + subIntervalEndLongitudeRadians);
+    const float innerOffset = halfWidthRadians * kGaussLegendreNodeInner;
+    const float outerOffset = halfWidthRadians * kGaussLegendreNodeOuter;
+    const float innerSum =
+        computeDailyMeanCosineZenithAtDeclinationGpu(
+            latitudeSine, latitudeCosine, sineAxialObliquity * sin(midpointLongitudeRadians - innerOffset)
+        ) +
+        computeDailyMeanCosineZenithAtDeclinationGpu(
+            latitudeSine, latitudeCosine, sineAxialObliquity * sin(midpointLongitudeRadians + innerOffset)
+        );
+    const float outerSum =
+        computeDailyMeanCosineZenithAtDeclinationGpu(
+            latitudeSine, latitudeCosine, sineAxialObliquity * sin(midpointLongitudeRadians - outerOffset)
+        ) +
+        computeDailyMeanCosineZenithAtDeclinationGpu(
+            latitudeSine, latitudeCosine, sineAxialObliquity * sin(midpointLongitudeRadians + outerOffset)
+        );
+    return halfWidthRadians * (kGaussLegendreWeightInner * innerSum + kGaussLegendreWeightOuter * outerSum);
+}
+
+// Finds up to 2 exact polar-day / polar-night transition longitudes (lambda == +/-criticalAngle mod pi)
+// strictly inside a panel of width < pi.
+void findPolarTransitionRootsInPanelGpu(
+    float panelStartLongitudeRadians,
+    float panelEndLongitudeRadians,
+    bool hasPolarTransitions,
+    float criticalTransitionAngleRadians,
+    out float outFirstSplitLongitudeRadians,
+    out float outSecondSplitLongitudeRadians,
+    out int outSplitCount
+) {
+    outSplitCount = 0;
+    outFirstSplitLongitudeRadians = panelEndLongitudeRadians;
+    outSecondSplitLongitudeRadians = panelEndLongitudeRadians;
+    if (!hasPolarTransitions) {
+        return;
+    }
+    const float panelWidthRadians = panelEndLongitudeRadians - panelStartLongitudeRadians;
+    const float boundaryMarginRadians = 1.0e-5 * panelWidthRadians;
+    const float firstCandidate =
+        criticalTransitionAngleRadians +
+        kPi * floor((panelStartLongitudeRadians - criticalTransitionAngleRadians) / kPi + 1.0);
+    if (firstCandidate > panelStartLongitudeRadians + boundaryMarginRadians &&
+        firstCandidate < panelEndLongitudeRadians - boundaryMarginRadians) {
+        outFirstSplitLongitudeRadians = firstCandidate;
+        outSplitCount = 1;
+    }
+    if (criticalTransitionAngleRadians > 1.0e-5) {
+        const float secondCandidate =
+            -criticalTransitionAngleRadians +
+            kPi * floor((panelStartLongitudeRadians + criticalTransitionAngleRadians) / kPi + 1.0);
+        if (secondCandidate > panelStartLongitudeRadians + boundaryMarginRadians &&
+            secondCandidate < panelEndLongitudeRadians - boundaryMarginRadians) {
+            if (outSplitCount == 0) {
+                outFirstSplitLongitudeRadians = secondCandidate;
+                outSplitCount = 1;
+            } else if (abs(secondCandidate - outFirstSplitLongitudeRadians) > boundaryMarginRadians) {
+                if (secondCandidate < outFirstSplitLongitudeRadians) {
+                    outSecondSplitLongitudeRadians = outFirstSplitLongitudeRadians;
+                    outFirstSplitLongitudeRadians = secondCandidate;
+                } else {
+                    outSecondSplitLongitudeRadians = secondCandidate;
+                }
+                outSplitCount = 2;
+            }
+        }
+    }
+}
+
+float integrateDailyMeanCosineZenithOverBoundedSpanGpu(
+    float latitudeSine,
+    float latitudeCosine,
+    float sineAxialObliquity,
+    bool hasPolarTransitions,
+    float criticalTransitionAngleRadians,
+    float spanStartLongitudeRadians,
+    float spanEndLongitudeRadians
+) {
+    const float spanWidthRadians = spanEndLongitudeRadians - spanStartLongitudeRadians;
+    if (spanWidthRadians <= 0.0) {
+        return 0.0;
+    }
+    const int panelCount = max(1, int(ceil(spanWidthRadians / kMaximumDeclinationPanelRadians)));
+    const float panelStepRadians = spanWidthRadians / float(panelCount);
+    float integralSum = 0.0;
+    for (int panelIndex = 0; panelIndex < panelCount; ++panelIndex) {
+        const float panelStart = spanStartLongitudeRadians + float(panelIndex) * panelStepRadians;
+        const float panelEnd = (panelIndex + 1 == panelCount) ? spanEndLongitudeRadians : (panelStart + panelStepRadians);
+        float firstSplit = panelEnd;
+        float secondSplit = panelEnd;
+        int splitCount = 0;
+        findPolarTransitionRootsInPanelGpu(
+            panelStart, panelEnd, hasPolarTransitions, criticalTransitionAngleRadians, firstSplit, secondSplit, splitCount
+        );
+        float segmentStartLongitudeRadians = panelStart;
+        const int segmentCount = splitCount + 1;
+        for (int segmentIndex = 0; segmentIndex < segmentCount; ++segmentIndex) {
+            const float segmentEndLongitudeRadians = (segmentIndex == 0)
+                ? ((splitCount >= 1) ? firstSplit : panelEnd)
+                : ((segmentIndex == 1 && splitCount == 2) ? secondSplit : panelEnd);
+            integralSum += integrateSmoothDailyMeanCosineZenithPanelGpu(
+                latitudeSine, latitudeCosine, sineAxialObliquity, segmentStartLongitudeRadians, segmentEndLongitudeRadians
+            );
+            segmentStartLongitudeRadians = segmentEndLongitudeRadians;
+        }
+    }
+    return integralSum;
+}
+
+float integrateDailyMeanCosineZenithOverLongitudeIntervalGpu(
+    float latitudeSine,
+    float latitudeCosine,
+    float sineAxialObliquity,
+    float startLongitudeRadians,
+    float endLongitudeRadians
+) {
+    const float totalSpanRadians = endLongitudeRadians - startLongitudeRadians;
+    if (totalSpanRadians <= 0.0) {
+        return 0.0;
+    }
+    const float absoluteSineObliquity = abs(sineAxialObliquity);
+    const bool hasPolarTransitions =
+        (absoluteSineObliquity > 1.0e-6) && (latitudeCosine < absoluteSineObliquity);
+    const float criticalTransitionAngleRadians = hasPolarTransitions
+        ? asin(clamp(latitudeCosine / absoluteSineObliquity, 0.0, 1.0))
+        : 0.0;
+
+    // Single call-site loop over 1 pass (normal <= 2*pi span) or 2 passes (multi-orbit full + remainder)
+    // avoids duplicating inlined quadrature code across Metal/DXIL backends.
+    const bool exceedsSingleOrbit = (totalSpanRadians > kTwoPi);
+    const float fullOrbitCount = exceedsSingleOrbit ? floor(totalSpanRadians / kTwoPi) : 0.0;
+    const float remainderSpanRadians = exceedsSingleOrbit ? (totalSpanRadians - fullOrbitCount * kTwoPi) : totalSpanRadians;
+    const int passCount = exceedsSingleOrbit ? ((remainderSpanRadians > 1.0e-6) ? 2 : 1) : 1;
+    float accumulatedIntegral = 0.0;
+    for (int passIndex = 0; passIndex < passCount; ++passIndex) {
+        const bool isFullOrbitPass = (exceedsSingleOrbit && passIndex == 0);
+        // Symmetry sin(pi - lambda) == sin(lambda) gives integral over [0, 2*pi] == 2 * integral over [-pi/2, +pi/2].
+        const float passStart = isFullOrbitPass ? (-0.5 * kPi) : startLongitudeRadians;
+        const float passEnd = isFullOrbitPass ? (0.5 * kPi) : (startLongitudeRadians + remainderSpanRadians);
+        const float passWeight = isFullOrbitPass ? (2.0 * fullOrbitCount) : 1.0;
+        accumulatedIntegral += passWeight * integrateDailyMeanCosineZenithOverBoundedSpanGpu(
+            latitudeSine,
+            latitudeCosine,
+            sineAxialObliquity,
+            hasPolarTransitions,
+            criticalTransitionAngleRadians,
+            passStart,
+            passEnd
+        );
+    }
+    return accumulatedIntegral / totalSpanRadians;
+}
+
+float integrateSunlitRemainderArcAtDeclinationGpu(
+    float startHourAngleRadians,
+    float deltaHourAngleRadians,
+    float latitudeSine,
+    float latitudeCosine,
+    float sineDeclination
+) {
+    if (deltaHourAngleRadians <= 0.0) {
+        return 0.0;
+    }
+    const float clampedSineDeclination = clamp(sineDeclination, -1.0, 1.0);
+    const float cosineDeclination = sqrt(max(0.0, 1.0 - clampedSineDeclination * clampedSineDeclination));
+    const float sineProduct = latitudeSine * clampedSineDeclination;
+    const float cosineProduct = latitudeCosine * cosineDeclination;
+
+    float sunsetHourAngleRadians = 0.0;
+    if (cosineProduct <= 1.0e-6) {
+        if (sineProduct <= 0.0) {
+            return 0.0;
+        }
+        sunsetHourAngleRadians = kPi;
+    } else if (-sineProduct >= cosineProduct) {
+        return 0.0;
+    } else if (-sineProduct <= -cosineProduct) {
+        sunsetHourAngleRadians = kPi;
+    } else {
+        sunsetHourAngleRadians = acos(clamp(-sineProduct / cosineProduct, -1.0, 1.0));
+    }
+
+    const float wrappedStartHourAngle = wrapAngleMinusPiPiGpu(startHourAngleRadians);
+    const float distanceToPi = max(0.0, kPi - wrappedStartHourAngle);
+    if (deltaHourAngleRadians <= distanceToPi) {
+        return integrateSunlitArcSpanGpu(
+            wrappedStartHourAngle, deltaHourAngleRadians, sineProduct, cosineProduct, sunsetHourAngleRadians
+        );
+    }
+    return integrateSunlitArcSpanGpu(
+               wrappedStartHourAngle, distanceToPi, sineProduct, cosineProduct, sunsetHourAngleRadians
+           ) +
+           integrateSunlitArcSpanGpu(
+               -kPi, deltaHourAngleRadians - distanceToPi, sineProduct, cosineProduct, sunsetHourAngleRadians
+           );
+}
+
+float integrateSunlitRemainderSegmentPieceGpu(
+    float startHourAngleRadians,
+    float remainderDeltaHourAngleRadians,
+    float latitudeSine,
+    float latitudeCosine,
+    float sineAxialObliquity,
+    float remainderStartLongitudeRadians,
+    float remainderLongitudeSpanRadians,
+    float pieceStartLongitudeRadians,
+    float pieceEndLongitudeRadians
+) {
+    const float fractionStart = (pieceStartLongitudeRadians - remainderStartLongitudeRadians) / remainderLongitudeSpanRadians;
+    const float fractionEnd = (pieceEndLongitudeRadians - remainderStartLongitudeRadians) / remainderLongitudeSpanRadians;
+    const float segmentStartHourAngleRadians = startHourAngleRadians + fractionStart * remainderDeltaHourAngleRadians;
+    const float segmentDeltaHourAngleRadians = (fractionEnd - fractionStart) * remainderDeltaHourAngleRadians;
+    const float segmentMidpointSineDeclination =
+        sineAxialObliquity * sin(0.5 * (pieceStartLongitudeRadians + pieceEndLongitudeRadians));
+    return integrateSunlitRemainderArcAtDeclinationGpu(
+        segmentStartHourAngleRadians,
+        segmentDeltaHourAngleRadians,
+        latitudeSine,
+        latitudeCosine,
+        segmentMidpointSineDeclination
+    );
+}
+
+float integrateSunlitRemainderArcWithEvolvingDeclinationGpu(
+    float startHourAngleRadians,
+    float remainderDeltaHourAngleRadians,
+    float latitudeSine,
+    float latitudeCosine,
+    float sineAxialObliquity,
+    float remainderStartLongitudeRadians,
+    float remainderEndLongitudeRadians
+) {
+    if (remainderDeltaHourAngleRadians <= 0.0) {
+        return 0.0;
+    }
+    const float remainderLongitudeSpan = remainderEndLongitudeRadians - remainderStartLongitudeRadians;
+    if (remainderLongitudeSpan <= 1.0e-6 || abs(remainderLongitudeSpan * sineAxialObliquity) <= 1.0e-6) {
+        const float midpointSineDeclination =
+            sineAxialObliquity * sin(0.5 * (remainderStartLongitudeRadians + remainderEndLongitudeRadians));
+        return integrateSunlitRemainderArcAtDeclinationGpu(
+            startHourAngleRadians, remainderDeltaHourAngleRadians, latitudeSine, latitudeCosine, midpointSineDeclination
+        );
+    }
+
+    const float absoluteSineObliquity = abs(sineAxialObliquity);
+    const bool hasPolarTransitions =
+        (absoluteSineObliquity > 1.0e-6) && (latitudeCosine < absoluteSineObliquity);
+    const float criticalTransitionAngleRadians = hasPolarTransitions
+        ? asin(clamp(latitudeCosine / absoluteSineObliquity, 0.0, 1.0))
+        : 0.0;
+
+    const int panelCount = max(1, int(ceil(remainderLongitudeSpan / kMaximumRemainderPanelRadians)));
+    const float panelStepRadians = remainderLongitudeSpan / float(panelCount);
+    float integralSum = 0.0;
+    for (int panelIndex = 0; panelIndex < panelCount; ++panelIndex) {
+        const float panelStart = remainderStartLongitudeRadians + float(panelIndex) * panelStepRadians;
+        const float panelEnd =
+            (panelIndex + 1 == panelCount) ? remainderEndLongitudeRadians : (panelStart + panelStepRadians);
+        float firstSplit = panelEnd;
+        float secondSplit = panelEnd;
+        int splitCount = 0;
+        findPolarTransitionRootsInPanelGpu(
+            panelStart, panelEnd, hasPolarTransitions, criticalTransitionAngleRadians, firstSplit, secondSplit, splitCount
+        );
+        float segmentStartLongitudeRadians = panelStart;
+        const int segmentCount = splitCount + 1;
+        for (int segmentIndex = 0; segmentIndex < segmentCount; ++segmentIndex) {
+            const float segmentEndLongitudeRadians = (segmentIndex == 0)
+                ? ((splitCount >= 1) ? firstSplit : panelEnd)
+                : ((segmentIndex == 1 && splitCount == 2) ? secondSplit : panelEnd);
+            integralSum += integrateSunlitRemainderSegmentPieceGpu(
+                startHourAngleRadians, remainderDeltaHourAngleRadians, latitudeSine, latitudeCosine,
+                sineAxialObliquity, remainderStartLongitudeRadians, remainderLongitudeSpan,
+                segmentStartLongitudeRadians, segmentEndLongitudeRadians
+            );
+            segmentStartLongitudeRadians = segmentEndLongitudeRadians;
+        }
+    }
+    return integralSum;
+}
+
+float integrateStaticHourAngleOverLongitudeIntervalGpu(
+    float latitudeSine,
+    float latitudeCosine,
+    float hourAngleCosine,
+    float sineAxialObliquity,
+    float startLongitudeRadians,
+    float endLongitudeRadians
+) {
+    const float totalSpanRadians = endLongitudeRadians - startLongitudeRadians;
+    if (totalSpanRadians <= 0.0) {
+        const float sineDeclination = clamp(sineAxialObliquity * sin(startLongitudeRadians), -1.0, 1.0);
+        const float cosineDeclination = sqrt(max(0.0, 1.0 - sineDeclination * sineDeclination));
+        return max(0.0, latitudeSine * sineDeclination + latitudeCosine * cosineDeclination * hourAngleCosine);
+    }
+    const int sampleCount = clamp(int(ceil(totalSpanRadians / 0.05)), 4, 256);
+    const float stepRadians = totalSpanRadians / float(sampleCount);
+    float cosineZenithSum = 0.0;
+    for (int sampleIndex = 0; sampleIndex < sampleCount; ++sampleIndex) {
+        const float sampleLongitude = startLongitudeRadians + (float(sampleIndex) + 0.5) * stepRadians;
+        const float sineDeclination = clamp(sineAxialObliquity * sin(sampleLongitude), -1.0, 1.0);
+        const float cosineDeclination = sqrt(max(0.0, 1.0 - sineDeclination * sineDeclination));
+        cosineZenithSum +=
+            max(0.0, latitudeSine * sineDeclination + latitudeCosine * cosineDeclination * hourAngleCosine);
+    }
+    return cosineZenithSum / float(sampleCount);
 }
 
 // Continuous phase-aware top-of-atmosphere INCIDENT solar flux [W/m^2] (before surface albedo)
-// over [t0, t0 + dt] with zero 300 s branch discontinuity (Berger 1978; NOAA solar geometry, #80).
+// over [t0, t0 + dt] accounting for evolving orbital declination across macro-steps with zero
+// 300 s branch discontinuity and exact polar-transition splitting (Berger 1978; NOAA; Abramowitz & Stegun 1964, #79, #80).
 float computeContinuousArcIncidentSolarFluxGpu(
     float3 unitNormal,
     float4 sunDirectionAndSolarConstant,
@@ -55,49 +412,77 @@ float computeContinuousArcIncidentSolarFluxGpu(
     if (solarConstant <= 0.0) {
         return 0.0;
     }
-    const float sinLat = clamp(unitNormal.y, -1.0, 1.0);
-    const float cosLat = sqrt(max(0.0, 1.0 - sinLat * sinLat));
-    const float sinDec = solarArcGeometryParameters.y;
-    const float cosDec = solarArcGeometryParameters.z;
-    const float sinLatSinDec = sinLat * sinDec;
-    const float cosLatCosDec = cosLat * cosDec;
+    const float latitudeSine = clamp(unitNormal.y, -1.0, 1.0);
+    const float latitudeCosine = sqrt(max(0.0, 1.0 - latitudeSine * latitudeSine));
+    const float cellWestLongitudeRadians = (latitudeCosine > 1.0e-6) ? atan2(unitNormal.z, unitNormal.x) : 0.0;
+    const float startHourAngleRadians = wrapAngleMinusPiPiGpu(solarArcPhaseParameters.x - cellWestLongitudeRadians);
+    const float fullSolarDayCount = max(0.0, solarArcPhaseParameters.y);
+    const float remainderDeltaHourAngleRadians = max(0.0, solarArcPhaseParameters.z);
+    const float totalDeltaHourAngleRadians = max(0.0, solarArcPhaseParameters.w);
 
-    float sunsetHourAngle = 0.0;
-    if (cosLatCosDec <= 1.0e-6) {
-        if (sinLatSinDec <= 0.0) {
-            return 0.0;
+    const float startOrbitalLongitudeRadians = solarArcGeometryParameters.x;
+    const float deltaOrbitalLongitudeRadians = max(0.0, solarArcGeometryParameters.y);
+    const float sineAxialObliquity = solarArcGeometryParameters.z;
+    const float midpointSineDeclination = solarArcGeometryParameters.w;
+
+    // Zero-overhead fast path for 60 Hz live steps, short sub-hour arcs, and zero-obliquity orbits.
+    if (abs(deltaOrbitalLongitudeRadians * sineAxialObliquity) <= 1.0e-6) {
+        if (totalDeltaHourAngleRadians <= 1.0e-7) {
+            const float clampedSineDeclination = clamp(midpointSineDeclination, -1.0, 1.0);
+            const float cosineDeclination = sqrt(max(0.0, 1.0 - clampedSineDeclination * clampedSineDeclination));
+            return solarConstant * max(
+                0.0,
+                latitudeSine * clampedSineDeclination +
+                    latitudeCosine * cosineDeclination * cos(startHourAngleRadians + 0.5 * totalDeltaHourAngleRadians)
+            );
         }
-        sunsetHourAngle = kPi;
-    } else if (-sinLatSinDec >= cosLatCosDec) {
-        // Exact polar night: return 0.0 before acos(1.0) so Metal fast-math cannot inject positive noise (#109).
-        return 0.0;
-    } else if (-sinLatSinDec <= -cosLatCosDec) {
-        sunsetHourAngle = kPi;
-    } else {
-        sunsetHourAngle = acos(clamp(-sinLatSinDec / cosLatCosDec, -1.0, 1.0));
+        const float fullDayContribution = (fullSolarDayCount > 0.0)
+            ? ((kTwoPi * fullSolarDayCount / totalDeltaHourAngleRadians) *
+               computeDailyMeanCosineZenithAtDeclinationGpu(latitudeSine, latitudeCosine, midpointSineDeclination))
+            : 0.0;
+        const float remainderIntegral = integrateSunlitRemainderArcAtDeclinationGpu(
+            startHourAngleRadians, remainderDeltaHourAngleRadians, latitudeSine, latitudeCosine, midpointSineDeclination
+        );
+        return solarConstant * max(0.0, fullDayContribution + remainderIntegral / totalDeltaHourAngleRadians);
     }
 
-    const float cellWestLongitude = (cosLat > 1.0e-6) ? atan2(unitNormal.z, unitNormal.x) : 0.0;
-    const float h0 = wrapAngleMinusPiPiGpu(solarArcPhaseParameters.x - cellWestLongitude);
-    const float totalDeltaH = solarArcPhaseParameters.w;
-    if (totalDeltaH <= 1.0e-7) {
-        return solarConstant * max(0.0, sinLatSinDec + cosLatCosDec * cos(h0 + 0.5 * totalDeltaH));
+    const float endOrbitalLongitudeRadians = startOrbitalLongitudeRadians + deltaOrbitalLongitudeRadians;
+    if (totalDeltaHourAngleRadians <= 1.0e-7) {
+        const float meanCosineZenith = integrateStaticHourAngleOverLongitudeIntervalGpu(
+            latitudeSine,
+            latitudeCosine,
+            cos(startHourAngleRadians),
+            sineAxialObliquity,
+            startOrbitalLongitudeRadians,
+            endOrbitalLongitudeRadians
+        );
+        return solarConstant * meanCosineZenith;
     }
 
-    const float fullDayIntegral = 2.0 * (sinLatSinDec * sunsetHourAngle + cosLatCosDec * sin(sunsetHourAngle));
-    const float fullDays = solarArcPhaseParameters.y;
-    const float remDeltaH = solarArcPhaseParameters.z;
-    const float distToPi = max(0.0, kPi - h0);
-    float remainderIntegral = 0.0;
-    if (remDeltaH <= distToPi) {
-        remainderIntegral = integrateSunlitArcSpanGpu(h0, remDeltaH, sinLatSinDec, cosLatCosDec, sunsetHourAngle);
-    } else {
-        remainderIntegral =
-            integrateSunlitArcSpanGpu(h0, distToPi, sinLatSinDec, cosLatCosDec, sunsetHourAngle) +
-            integrateSunlitArcSpanGpu(-kPi, remDeltaH - distToPi, sinLatSinDec, cosLatCosDec, sunsetHourAngle);
-    }
-    const float meanCosZenith = max(0.0, (fullDays * fullDayIntegral + remainderIntegral) / totalDeltaH);
-    return solarConstant * meanCosZenith;
+    const float fullDaysFraction = clamp((kTwoPi * fullSolarDayCount) / totalDeltaHourAngleRadians, 0.0, 1.0);
+    const float fullDaysEndLongitudeRadians =
+        startOrbitalLongitudeRadians + deltaOrbitalLongitudeRadians * fullDaysFraction;
+    const float fullDayContribution =
+        (fullSolarDayCount > 0.0 && fullDaysEndLongitudeRadians > startOrbitalLongitudeRadians)
+            ? (fullDaysFraction * integrateDailyMeanCosineZenithOverLongitudeIntervalGpu(
+                                      latitudeSine,
+                                      latitudeCosine,
+                                      sineAxialObliquity,
+                                      startOrbitalLongitudeRadians,
+                                      fullDaysEndLongitudeRadians
+                                  ))
+            : 0.0;
+    const float remainderIntegral = integrateSunlitRemainderArcWithEvolvingDeclinationGpu(
+        startHourAngleRadians,
+        remainderDeltaHourAngleRadians,
+        latitudeSine,
+        latitudeCosine,
+        sineAxialObliquity,
+        fullDaysEndLongitudeRadians,
+        endOrbitalLongitudeRadians
+    );
+    const float meanCosineZenith = max(0.0, fullDayContribution + remainderIntegral / totalDeltaHourAngleRadians);
+    return solarConstant * meanCosineZenith;
 }
 
 float computeSurfaceSolarAlbedoGpu(GpuMaterialParameters material) {

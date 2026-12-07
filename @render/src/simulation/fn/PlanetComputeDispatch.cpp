@@ -215,10 +215,10 @@ RadiativeJumpUniforms buildRadiativeJumpUniforms(
         static_cast<float>(arc.totalDeltaHourAngleRadians),
     };
     jumpUniforms.solarArcGeometryParameters = glm::vec4{
-        static_cast<float>(arc.midpointDeclinationRadians),
+        static_cast<float>(arc.startOrbitalLongitudeRadians),
+        static_cast<float>(arc.deltaOrbitalLongitudeRadians),
+        static_cast<float>(arc.sineAxialObliquity),
         static_cast<float>(std::sin(arc.midpointDeclinationRadians)),
-        static_cast<float>(std::cos(arc.midpointDeclinationRadians)),
-        0.0f,
     };
 
     const auto& anchorDir = surfaceAnchor.anchorDirection;

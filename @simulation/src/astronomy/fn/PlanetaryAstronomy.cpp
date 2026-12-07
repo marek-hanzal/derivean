@@ -1,5 +1,5 @@
 // Cohesive planetary astronomy module: Gough (1981) Faint Young Sun, Darwin/Goldreich-Soter continuous tidal spin-down,
-// USNO unwrapped right ascension (#82), continuous phase-aware sunlit arc integral (#80, #109), and canonical macro quanta (388 lines).
+// USNO unwrapped right ascension (#82), evolving-declination phase-aware sunlit arc integral (#79, #80, #109), and canonical macro quanta (769 lines).
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
 
 #include "math/fn/Vector3DoubleOperations.hpp"
@@ -18,6 +18,14 @@ constexpr double kTwoPi = 2.0 * std::numbers::pi;
 constexpr double kQuarterDaySeconds = 21600.0;
 constexpr double kFullDaySeconds = 86400.0;
 constexpr double kCanonicalJulianMonthSeconds = 2629800.0; // Exact 1/12 of a 365.25-day Julian year (30.4375 d)
+
+// 4-point Gauss-Legendre quadrature nodes and weights on [-1, +1] (Abramowitz & Stegun 1964, Table 25.4).
+constexpr double kGaussLegendreNodeInner = 0.33998104358485626480;
+constexpr double kGaussLegendreNodeOuter = 0.86113631159405257522;
+constexpr double kGaussLegendreWeightInner = 0.65214515486254614263;
+constexpr double kGaussLegendreWeightOuter = 0.34785484513745385737;
+constexpr double kMaximumDeclinationPanelRadians = std::numbers::pi / 3.0;
+constexpr double kMaximumRemainderPanelRadians = 0.05;
 
 double wrapAngleToMinusPiPi(double angleRadians) noexcept {
     double wrapped = std::remainder(angleRadians, kTwoPi);
@@ -40,70 +48,443 @@ double computeUnwrappedRightAscension(double orbitalLongitudeRadians, double axi
     return orbitalLongitudeRadians + reductionRadians;
 }
 
-// Integrates max(0, sinLat*sinDec + cosLat*cosDec*cos(H)) dH over a single sub-interval [hStart, hEnd] in [-pi, +pi].
+// Integrates max(0, sinLat*sinDec + cosLat*cosDec*cos(H)) dH over a single sub-interval [hourAngleStart, hourAngleEnd] in [-pi, +pi].
 // Uses sin(b) - sin(a) = 2 * cos((a+b)/2) * sin((b-a)/2) to eliminate FP cancellation on tiny 60 Hz arcs (#80).
 double integrateSunlitHourAngleArc(
-    double hStart,
-    double hEnd,
-    double sinLatSinDec,
-    double cosLatCosDec,
+    double hourAngleStartRadians,
+    double hourAngleEndRadians,
+    double sineLatitudeSineDeclination,
+    double cosineLatitudeCosineDeclination,
     double sunsetHourAngleRadians
 ) noexcept {
-    const double clampedStart = std::max(hStart, -sunsetHourAngleRadians);
-    const double clampedEnd = std::min(hEnd, sunsetHourAngleRadians);
+    const double clampedStart = std::max(hourAngleStartRadians, -sunsetHourAngleRadians);
+    const double clampedEnd = std::min(hourAngleEndRadians, sunsetHourAngleRadians);
     if (clampedEnd <= clampedStart) {
         return 0.0;
     }
-    const double span = clampedEnd - clampedStart;
-    const double midpoint = 0.5 * (clampedStart + clampedEnd);
-    const double sinDifference = 2.0 * std::cos(midpoint) * std::sin(0.5 * span);
-    return sinLatSinDec * span + cosLatCosDec * sinDifference;
+    const double spanRadians = clampedEnd - clampedStart;
+    const double midpointRadians = 0.5 * (clampedStart + clampedEnd);
+    const double sineDifference = 2.0 * std::cos(midpointRadians) * std::sin(0.5 * spanRadians);
+    return sineLatitudeSineDeclination * spanRadians + cosineLatitudeCosineDeclination * sineDifference;
+}
+
+// Exact Milankovitch daily-mean cosine of solar zenith angle at (latitudeSine, latitudeCosine, sineDeclination) (Berger 1978).
+double computeDailyMeanCosineZenithAtDeclination(
+    double latitudeSine,
+    double latitudeCosine,
+    double sineDeclination
+) noexcept {
+    const double clampedSineDeclination = std::clamp(sineDeclination, -1.0, 1.0);
+    const double cosineDeclination = std::sqrt(std::max(0.0, 1.0 - clampedSineDeclination * clampedSineDeclination));
+    const double sineProduct = latitudeSine * clampedSineDeclination;
+    const double cosineProduct = latitudeCosine * cosineDeclination;
+    if (cosineProduct <= 1.0e-12) {
+        return std::max(0.0, sineProduct);
+    }
+    if (-sineProduct >= cosineProduct) {
+        return 0.0;
+    }
+    if (-sineProduct <= -cosineProduct) {
+        return std::max(0.0, sineProduct);
+    }
+    const double sunsetHourAngleRadians = std::acos(std::clamp(-sineProduct / cosineProduct, -1.0, 1.0));
+    const double dailyMeanCosineZenith =
+        (sineProduct * sunsetHourAngleRadians + cosineProduct * std::sin(sunsetHourAngleRadians)) / std::numbers::pi;
+    return std::max(0.0, dailyMeanCosineZenith);
+}
+
+// Evaluates 4-point Gauss-Legendre integral of daily-mean cosine zenith over a smooth orbital-longitude sub-interval
+// that contains no polar-day/polar-night transition kink (Abramowitz & Stegun 1964; Berger 1978; NOAA).
+double integrateSmoothDailyMeanCosineZenithPanel(
+    double latitudeSine,
+    double latitudeCosine,
+    double sineAxialObliquity,
+    double subIntervalStartLongitudeRadians,
+    double subIntervalEndLongitudeRadians
+) noexcept {
+    const double halfWidthRadians = 0.5 * (subIntervalEndLongitudeRadians - subIntervalStartLongitudeRadians);
+    if (halfWidthRadians <= 0.0) {
+        return 0.0;
+    }
+    const double midpointLongitudeRadians = 0.5 * (subIntervalStartLongitudeRadians + subIntervalEndLongitudeRadians);
+    const double innerNegative = computeDailyMeanCosineZenithAtDeclination(
+        latitudeSine, latitudeCosine, sineAxialObliquity * std::sin(midpointLongitudeRadians - halfWidthRadians * kGaussLegendreNodeInner)
+    );
+    const double innerPositive = computeDailyMeanCosineZenithAtDeclination(
+        latitudeSine, latitudeCosine, sineAxialObliquity * std::sin(midpointLongitudeRadians + halfWidthRadians * kGaussLegendreNodeInner)
+    );
+    const double outerNegative = computeDailyMeanCosineZenithAtDeclination(
+        latitudeSine, latitudeCosine, sineAxialObliquity * std::sin(midpointLongitudeRadians - halfWidthRadians * kGaussLegendreNodeOuter)
+    );
+    const double outerPositive = computeDailyMeanCosineZenithAtDeclination(
+        latitudeSine, latitudeCosine, sineAxialObliquity * std::sin(midpointLongitudeRadians + halfWidthRadians * kGaussLegendreNodeOuter)
+    );
+    return halfWidthRadians * (
+        kGaussLegendreWeightInner * (innerNegative + innerPositive) +
+        kGaussLegendreWeightOuter * (outerNegative + outerPositive)
+    );
+}
+
+// Finds up to 2 exact polar-day / polar-night transition longitudes (where |sin(declination)| == cos(latitude),
+// i.e., lambda == +/-criticalAngle mod pi) strictly inside a panel of width < pi.
+void findPolarTransitionRootsInPanel(
+    double panelStartLongitudeRadians,
+    double panelEndLongitudeRadians,
+    bool hasPolarTransitions,
+    double criticalTransitionAngleRadians,
+    double& outFirstSplitLongitudeRadians,
+    double& outSecondSplitLongitudeRadians,
+    int& outSplitCount
+) noexcept {
+    outSplitCount = 0;
+    outFirstSplitLongitudeRadians = panelEndLongitudeRadians;
+    outSecondSplitLongitudeRadians = panelEndLongitudeRadians;
+    if (!hasPolarTransitions) {
+        return;
+    }
+    const double panelWidthRadians = panelEndLongitudeRadians - panelStartLongitudeRadians;
+    const double boundaryMarginRadians = 1.0e-9 * panelWidthRadians;
+    const double firstCandidate =
+        criticalTransitionAngleRadians +
+        std::numbers::pi * std::floor((panelStartLongitudeRadians - criticalTransitionAngleRadians) / std::numbers::pi + 1.0);
+    if (firstCandidate > panelStartLongitudeRadians + boundaryMarginRadians &&
+        firstCandidate < panelEndLongitudeRadians - boundaryMarginRadians) {
+        outFirstSplitLongitudeRadians = firstCandidate;
+        outSplitCount = 1;
+    }
+    if (criticalTransitionAngleRadians > 1.0e-9) {
+        const double secondCandidate =
+            -criticalTransitionAngleRadians +
+            std::numbers::pi * std::floor((panelStartLongitudeRadians + criticalTransitionAngleRadians) / std::numbers::pi + 1.0);
+        if (secondCandidate > panelStartLongitudeRadians + boundaryMarginRadians &&
+            secondCandidate < panelEndLongitudeRadians - boundaryMarginRadians) {
+            if (outSplitCount == 0) {
+                outFirstSplitLongitudeRadians = secondCandidate;
+                outSplitCount = 1;
+            } else if (std::abs(secondCandidate - outFirstSplitLongitudeRadians) > boundaryMarginRadians) {
+                if (secondCandidate < outFirstSplitLongitudeRadians) {
+                    outSecondSplitLongitudeRadians = outFirstSplitLongitudeRadians;
+                    outFirstSplitLongitudeRadians = secondCandidate;
+                } else {
+                    outSecondSplitLongitudeRadians = secondCandidate;
+                }
+                outSplitCount = 2;
+            }
+        }
+    }
+}
+
+double integrateDailyMeanCosineZenithOverBoundedSpan(
+    double latitudeSine,
+    double latitudeCosine,
+    double sineAxialObliquity,
+    bool hasPolarTransitions,
+    double criticalTransitionAngleRadians,
+    double spanStartLongitudeRadians,
+    double spanEndLongitudeRadians
+) noexcept {
+    const double spanWidthRadians = spanEndLongitudeRadians - spanStartLongitudeRadians;
+    if (spanWidthRadians <= 0.0) {
+        return 0.0;
+    }
+    const int panelCount = std::max(1, static_cast<int>(std::ceil(spanWidthRadians / kMaximumDeclinationPanelRadians)));
+    const double panelStepRadians = spanWidthRadians / static_cast<double>(panelCount);
+    double integralSum = 0.0;
+    for (int panelIndex = 0; panelIndex < panelCount; ++panelIndex) {
+        const double panelStart = spanStartLongitudeRadians + static_cast<double>(panelIndex) * panelStepRadians;
+        const double panelEnd = (panelIndex + 1 == panelCount) ? spanEndLongitudeRadians : (panelStart + panelStepRadians);
+        double firstSplit = panelEnd;
+        double secondSplit = panelEnd;
+        int splitCount = 0;
+        findPolarTransitionRootsInPanel(
+            panelStart, panelEnd, hasPolarTransitions, criticalTransitionAngleRadians, firstSplit, secondSplit, splitCount
+        );
+        double segmentStartLongitudeRadians = panelStart;
+        const int segmentCount = splitCount + 1;
+        for (int segmentIndex = 0; segmentIndex < segmentCount; ++segmentIndex) {
+            const double segmentEndLongitudeRadians = (segmentIndex == 0)
+                ? ((splitCount >= 1) ? firstSplit : panelEnd)
+                : ((segmentIndex == 1 && splitCount == 2) ? secondSplit : panelEnd);
+            integralSum += integrateSmoothDailyMeanCosineZenithPanel(
+                latitudeSine, latitudeCosine, sineAxialObliquity, segmentStartLongitudeRadians, segmentEndLongitudeRadians
+            );
+            segmentStartLongitudeRadians = segmentEndLongitudeRadians;
+        }
+    }
+    return integralSum;
+}
+
+double integrateDailyMeanCosineZenithOverLongitudeInterval(
+    double latitudeSine,
+    double latitudeCosine,
+    double sineAxialObliquity,
+    double startLongitudeRadians,
+    double endLongitudeRadians
+) noexcept {
+    const double totalSpanRadians = endLongitudeRadians - startLongitudeRadians;
+    if (totalSpanRadians <= 0.0) {
+        return 0.0;
+    }
+    const double absoluteSineObliquity = std::abs(sineAxialObliquity);
+    const bool hasPolarTransitions =
+        (absoluteSineObliquity > 1.0e-12) && (latitudeCosine < absoluteSineObliquity);
+    const double criticalTransitionAngleRadians = hasPolarTransitions
+        ? std::asin(std::clamp(latitudeCosine / absoluteSineObliquity, 0.0, 1.0))
+        : 0.0;
+
+    if (totalSpanRadians <= kTwoPi) {
+        const double integral = integrateDailyMeanCosineZenithOverBoundedSpan(
+            latitudeSine,
+            latitudeCosine,
+            sineAxialObliquity,
+            hasPolarTransitions,
+            criticalTransitionAngleRadians,
+            startLongitudeRadians,
+            endLongitudeRadians
+        );
+        return integral / totalSpanRadians;
+    }
+
+    const double fullOrbitCount = std::floor(totalSpanRadians / kTwoPi);
+    const double remainderSpanRadians = totalSpanRadians - fullOrbitCount * kTwoPi;
+    // Symmetry sin(pi - lambda) == sin(lambda) gives integral over [0, 2*pi] == 2 * integral over [-pi/2, +pi/2].
+    const double fullOrbitIntegral = 2.0 * integrateDailyMeanCosineZenithOverBoundedSpan(
+        latitudeSine,
+        latitudeCosine,
+        sineAxialObliquity,
+        hasPolarTransitions,
+        criticalTransitionAngleRadians,
+        -0.5 * std::numbers::pi,
+        0.5 * std::numbers::pi
+    );
+    const double remainderIntegral = (remainderSpanRadians > 1.0e-12)
+        ? integrateDailyMeanCosineZenithOverBoundedSpan(
+              latitudeSine,
+              latitudeCosine,
+              sineAxialObliquity,
+              hasPolarTransitions,
+              criticalTransitionAngleRadians,
+              startLongitudeRadians,
+              startLongitudeRadians + remainderSpanRadians
+          )
+        : 0.0;
+    return (fullOrbitCount * fullOrbitIntegral + remainderIntegral) / totalSpanRadians;
+}
+
+double integrateSunlitRemainderArcAtDeclination(
+    double startHourAngleRadians,
+    double deltaHourAngleRadians,
+    double latitudeSine,
+    double latitudeCosine,
+    double sineDeclination
+) noexcept {
+    if (deltaHourAngleRadians <= 0.0) {
+        return 0.0;
+    }
+    const double clampedSineDeclination = std::clamp(sineDeclination, -1.0, 1.0);
+    const double cosineDeclination = std::sqrt(std::max(0.0, 1.0 - clampedSineDeclination * clampedSineDeclination));
+    const double sineProduct = latitudeSine * clampedSineDeclination;
+    const double cosineProduct = latitudeCosine * cosineDeclination;
+
+    double sunsetHourAngleRadians = 0.0;
+    if (cosineProduct <= 1.0e-12) {
+        if (sineProduct <= 0.0) {
+            return 0.0;
+        }
+        sunsetHourAngleRadians = std::numbers::pi;
+    } else if (-sineProduct >= cosineProduct) {
+        return 0.0;
+    } else if (-sineProduct <= -cosineProduct) {
+        sunsetHourAngleRadians = std::numbers::pi;
+    } else {
+        sunsetHourAngleRadians = std::acos(std::clamp(-sineProduct / cosineProduct, -1.0, 1.0));
+    }
+
+    const double wrappedStartHourAngle = wrapAngleToMinusPiPi(startHourAngleRadians);
+    const double endHourAngle = wrappedStartHourAngle + deltaHourAngleRadians;
+    if (endHourAngle <= std::numbers::pi) {
+        return integrateSunlitHourAngleArc(
+            wrappedStartHourAngle, endHourAngle, sineProduct, cosineProduct, sunsetHourAngleRadians
+        );
+    }
+    return integrateSunlitHourAngleArc(
+               wrappedStartHourAngle, std::numbers::pi, sineProduct, cosineProduct, sunsetHourAngleRadians
+           ) +
+           integrateSunlitHourAngleArc(
+               -std::numbers::pi, endHourAngle - kTwoPi, sineProduct, cosineProduct, sunsetHourAngleRadians
+           );
+}
+
+double integrateSunlitRemainderArcWithEvolvingDeclination(
+    double startHourAngleRadians,
+    double remainderDeltaHourAngleRadians,
+    double latitudeSine,
+    double latitudeCosine,
+    double sineAxialObliquity,
+    double remainderStartLongitudeRadians,
+    double remainderEndLongitudeRadians
+) noexcept {
+    if (remainderDeltaHourAngleRadians <= 0.0) {
+        return 0.0;
+    }
+    const double remainderLongitudeSpan = remainderEndLongitudeRadians - remainderStartLongitudeRadians;
+    if (remainderLongitudeSpan <= 1.0e-12 || std::abs(remainderLongitudeSpan * sineAxialObliquity) <= 1.0e-9) {
+        const double midpointSineDeclination =
+            sineAxialObliquity * std::sin(0.5 * (remainderStartLongitudeRadians + remainderEndLongitudeRadians));
+        return integrateSunlitRemainderArcAtDeclination(
+            startHourAngleRadians, remainderDeltaHourAngleRadians, latitudeSine, latitudeCosine, midpointSineDeclination
+        );
+    }
+
+    const double absoluteSineObliquity = std::abs(sineAxialObliquity);
+    const bool hasPolarTransitions =
+        (absoluteSineObliquity > 1.0e-12) && (latitudeCosine < absoluteSineObliquity);
+    const double criticalTransitionAngleRadians = hasPolarTransitions
+        ? std::asin(std::clamp(latitudeCosine / absoluteSineObliquity, 0.0, 1.0))
+        : 0.0;
+
+    auto integrateSegmentArcPiece = [&](double pieceStartLongitude, double pieceEndLongitude) noexcept {
+        const double fractionStart = (pieceStartLongitude - remainderStartLongitudeRadians) / remainderLongitudeSpan;
+        const double fractionEnd = (pieceEndLongitude - remainderStartLongitudeRadians) / remainderLongitudeSpan;
+        const double segmentStartHourAngleRadians = startHourAngleRadians + fractionStart * remainderDeltaHourAngleRadians;
+        const double segmentDeltaHourAngleRadians = (fractionEnd - fractionStart) * remainderDeltaHourAngleRadians;
+        const double segmentMidpointSineDeclination =
+            sineAxialObliquity * std::sin(0.5 * (pieceStartLongitude + pieceEndLongitude));
+        return integrateSunlitRemainderArcAtDeclination(
+            segmentStartHourAngleRadians,
+            segmentDeltaHourAngleRadians,
+            latitudeSine,
+            latitudeCosine,
+            segmentMidpointSineDeclination
+        );
+    };
+
+    const int panelCount = std::max(1, static_cast<int>(std::ceil(remainderLongitudeSpan / kMaximumRemainderPanelRadians)));
+    const double panelStepRadians = remainderLongitudeSpan / static_cast<double>(panelCount);
+    double integralSum = 0.0;
+    for (int panelIndex = 0; panelIndex < panelCount; ++panelIndex) {
+        const double panelStart = remainderStartLongitudeRadians + static_cast<double>(panelIndex) * panelStepRadians;
+        const double panelEnd =
+            (panelIndex + 1 == panelCount) ? remainderEndLongitudeRadians : (panelStart + panelStepRadians);
+        double firstSplit = panelEnd;
+        double secondSplit = panelEnd;
+        int splitCount = 0;
+        findPolarTransitionRootsInPanel(
+            panelStart, panelEnd, hasPolarTransitions, criticalTransitionAngleRadians, firstSplit, secondSplit, splitCount
+        );
+        double segmentStartLongitudeRadians = panelStart;
+        const int segmentCount = splitCount + 1;
+        for (int segmentIndex = 0; segmentIndex < segmentCount; ++segmentIndex) {
+            const double segmentEndLongitudeRadians = (segmentIndex == 0)
+                ? ((splitCount >= 1) ? firstSplit : panelEnd)
+                : ((segmentIndex == 1 && splitCount == 2) ? secondSplit : panelEnd);
+            integralSum += integrateSegmentArcPiece(segmentStartLongitudeRadians, segmentEndLongitudeRadians);
+            segmentStartLongitudeRadians = segmentEndLongitudeRadians;
+        }
+    }
+    return integralSum;
+}
+
+double integrateStaticHourAngleOverLongitudeInterval(
+    double latitudeSine,
+    double latitudeCosine,
+    double hourAngleCosine,
+    double sineAxialObliquity,
+    double startLongitudeRadians,
+    double endLongitudeRadians
+) noexcept {
+    const double totalSpanRadians = endLongitudeRadians - startLongitudeRadians;
+    if (totalSpanRadians <= 0.0) {
+        const double sineDeclination = std::clamp(sineAxialObliquity * std::sin(startLongitudeRadians), -1.0, 1.0);
+        const double cosineDeclination = std::sqrt(std::max(0.0, 1.0 - sineDeclination * sineDeclination));
+        return std::max(0.0, latitudeSine * sineDeclination + latitudeCosine * cosineDeclination * hourAngleCosine);
+    }
+    const int sampleCount = std::clamp(static_cast<int>(std::ceil(totalSpanRadians / 0.05)), 4, 256);
+    const double stepRadians = totalSpanRadians / static_cast<double>(sampleCount);
+    double cosineZenithSum = 0.0;
+    for (int sampleIndex = 0; sampleIndex < sampleCount; ++sampleIndex) {
+        const double sampleLongitude = startLongitudeRadians + (static_cast<double>(sampleIndex) + 0.5) * stepRadians;
+        const double sineDeclination = std::clamp(sineAxialObliquity * std::sin(sampleLongitude), -1.0, 1.0);
+        const double cosineDeclination = std::sqrt(std::max(0.0, 1.0 - sineDeclination * sineDeclination));
+        cosineZenithSum +=
+            std::max(0.0, latitudeSine * sineDeclination + latitudeCosine * cosineDeclination * hourAngleCosine);
+    }
+    return cosineZenithSum / static_cast<double>(sampleCount);
 }
 
 double evaluateContinuousArcMeanCosineZenith(
     const math::Vector3Double& unitSurfaceNormal,
     const SolarIntervalArcParameters& arc
 ) noexcept {
-    const double sinLat = std::clamp(unitSurfaceNormal.coordinateY, -1.0, 1.0);
-    const double cosLat = std::sqrt(std::max(0.0, 1.0 - sinLat * sinLat));
-    const double sinDec = std::sin(arc.midpointDeclinationRadians);
-    const double cosDec = std::cos(arc.midpointDeclinationRadians);
-    const double sinLatSinDec = sinLat * sinDec;
-    const double cosLatCosDec = cosLat * cosDec;
+    const double latitudeSine = std::clamp(unitSurfaceNormal.coordinateY, -1.0, 1.0);
+    const double latitudeCosine = std::sqrt(std::max(0.0, 1.0 - latitudeSine * latitudeSine));
+    const double cellWestLongitudeRadians =
+        (latitudeCosine > 1.0e-12) ? std::atan2(unitSurfaceNormal.coordinateZ, unitSurfaceNormal.coordinateX) : 0.0;
+    const double startHourAngleRadians = wrapAngleToMinusPiPi(arc.startSubsolarWestRadians - cellWestLongitudeRadians);
+    const double deltaOrbitalLongitudeRadians = std::max(0.0, arc.deltaOrbitalLongitudeRadians);
+    const double sineAxialObliquity = arc.sineAxialObliquity;
 
-    double sunsetHourAngle = 0.0;
-    if (cosLatCosDec <= 1.0e-12) {
-        if (sinLatSinDec <= 0.0) {
-            return 0.0;
+    if (std::abs(deltaOrbitalLongitudeRadians * sineAxialObliquity) <= 1.0e-9) {
+        const double midpointSineDeclination = std::sin(arc.midpointDeclinationRadians);
+        if (arc.totalDeltaHourAngleRadians <= 1.0e-12) {
+            const double midpointCosineDeclination =
+                std::sqrt(std::max(0.0, 1.0 - midpointSineDeclination * midpointSineDeclination));
+            return std::max(
+                0.0,
+                latitudeSine * midpointSineDeclination +
+                    latitudeCosine * midpointCosineDeclination * std::cos(startHourAngleRadians)
+            );
         }
-        sunsetHourAngle = std::numbers::pi;
-    } else if (-sinLatSinDec >= cosLatCosDec) {
-        return 0.0;
-    } else if (-sinLatSinDec <= -cosLatCosDec) {
-        sunsetHourAngle = std::numbers::pi;
-    } else {
-        sunsetHourAngle = std::acos(std::clamp(-sinLatSinDec / cosLatCosDec, -1.0, 1.0));
+        const double fullDayContribution = (arc.fullSolarDayCount > 0.0)
+            ? ((kTwoPi * arc.fullSolarDayCount / arc.totalDeltaHourAngleRadians) *
+               computeDailyMeanCosineZenithAtDeclination(latitudeSine, latitudeCosine, midpointSineDeclination))
+            : 0.0;
+        const double remainderIntegral = integrateSunlitRemainderArcAtDeclination(
+            startHourAngleRadians,
+            arc.remainderDeltaHourAngleRadians,
+            latitudeSine,
+            latitudeCosine,
+            midpointSineDeclination
+        );
+        return std::max(0.0, fullDayContribution + remainderIntegral / arc.totalDeltaHourAngleRadians);
     }
 
-    const double cellWestLongitude =
-        (cosLat > 1.0e-12) ? std::atan2(unitSurfaceNormal.coordinateZ, unitSurfaceNormal.coordinateX) : 0.0;
-    const double h0 = wrapAngleToMinusPiPi(arc.startSubsolarWestRadians - cellWestLongitude);
+    const double endOrbitalLongitudeRadians = arc.startOrbitalLongitudeRadians + deltaOrbitalLongitudeRadians;
     if (arc.totalDeltaHourAngleRadians <= 1.0e-12) {
-        return std::max(0.0, sinLatSinDec + cosLatCosDec * std::cos(h0));
+        return integrateStaticHourAngleOverLongitudeInterval(
+            latitudeSine,
+            latitudeCosine,
+            std::cos(startHourAngleRadians),
+            sineAxialObliquity,
+            arc.startOrbitalLongitudeRadians,
+            endOrbitalLongitudeRadians
+        );
     }
 
-    const double fullDayIntegral =
-        2.0 * (sinLatSinDec * sunsetHourAngle + cosLatCosDec * std::sin(sunsetHourAngle));
-    const double h1 = h0 + arc.remainderDeltaHourAngleRadians;
-    double remainderIntegral = 0.0;
-    if (h1 <= std::numbers::pi) {
-        remainderIntegral = integrateSunlitHourAngleArc(h0, h1, sinLatSinDec, cosLatCosDec, sunsetHourAngle);
-    } else {
-        remainderIntegral =
-            integrateSunlitHourAngleArc(h0, std::numbers::pi, sinLatSinDec, cosLatCosDec, sunsetHourAngle) +
-            integrateSunlitHourAngleArc(-std::numbers::pi, h1 - kTwoPi, sinLatSinDec, cosLatCosDec, sunsetHourAngle);
-    }
-    return std::max(0.0, (arc.fullSolarDayCount * fullDayIntegral + remainderIntegral) / arc.totalDeltaHourAngleRadians);
+    const double fullDaysFraction =
+        std::clamp((kTwoPi * arc.fullSolarDayCount) / arc.totalDeltaHourAngleRadians, 0.0, 1.0);
+    const double fullDaysEndLongitudeRadians =
+        arc.startOrbitalLongitudeRadians + deltaOrbitalLongitudeRadians * fullDaysFraction;
+    const double fullDayContribution =
+        (arc.fullSolarDayCount > 0.0 && fullDaysEndLongitudeRadians > arc.startOrbitalLongitudeRadians)
+            ? (fullDaysFraction * integrateDailyMeanCosineZenithOverLongitudeInterval(
+                                      latitudeSine,
+                                      latitudeCosine,
+                                      sineAxialObliquity,
+                                      arc.startOrbitalLongitudeRadians,
+                                      fullDaysEndLongitudeRadians
+                                  ))
+            : 0.0;
+    const double remainderIntegral = integrateSunlitRemainderArcWithEvolvingDeclination(
+        startHourAngleRadians,
+        arc.remainderDeltaHourAngleRadians,
+        latitudeSine,
+        latitudeCosine,
+        sineAxialObliquity,
+        fullDaysEndLongitudeRadians,
+        endOrbitalLongitudeRadians
+    );
+    return std::max(0.0, fullDayContribution + remainderIntegral / arc.totalDeltaHourAngleRadians);
 }
 
 // Evaluates Earth-Moon tidal spin state and exact closed-form integrated rotation phase over [0, elapsedSeconds].
@@ -260,7 +641,8 @@ SolarIntervalArcParameters computeSolarIntervalArcParameters(
 
     const double orbitalAngularRate = kTwoPi / std::max(configuration.orbitalPeriodSeconds, 1.0);
     const double startLambda = startState.orbitalLongitudeRadians;
-    const double endLambda = startLambda + orbitalAngularRate * deltaSeconds;
+    const double deltaOrbitalLongitudeRadians = orbitalAngularRate * deltaSeconds;
+    const double endLambda = startLambda + deltaOrbitalLongitudeRadians;
     const double startRA = computeUnwrappedRightAscension(startLambda, configuration.axialObliquityRadians);
     const double endRA = computeUnwrappedRightAscension(endLambda, configuration.axialObliquityRadians);
     const double totalDeltaH = std::max(0.0, spinAngleDelta - (endRA - startRA));
@@ -270,6 +652,9 @@ SolarIntervalArcParameters computeSolarIntervalArcParameters(
 
     arc.solarConstantWattsPerSquareMeter = midState.solarConstantWattsPerSquareMeter;
     arc.midpointDeclinationRadians = midState.solarDeclinationRadians;
+    arc.startOrbitalLongitudeRadians = wrapAngleToMinusPiPi(startLambda);
+    arc.deltaOrbitalLongitudeRadians = deltaOrbitalLongitudeRadians;
+    arc.sineAxialObliquity = std::sin(configuration.axialObliquityRadians);
     arc.startSubsolarWestRadians = wrapAngleToMinusPiPi(startState.subsolarWestAngleRadians);
     arc.fullSolarDayCount = fullDays;
     arc.remainderDeltaHourAngleRadians = remDeltaH;

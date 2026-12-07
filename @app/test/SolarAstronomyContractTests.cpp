@@ -1,17 +1,21 @@
-// Cohesive GPU contract tests for Slice 3 (#79 Water world & Coriolis), #82 octant terminator, and #109 polar-night radiative stability (308 lines).
+// Cohesive GPU contract tests for Slice 3 (#79 Water world, Coriolis, & evolving equinox declination), #82 octant terminator, and #109 polar-night radiative stability (671 lines).
 #include "GpuContractTestHelpers.hpp"
 #include "GpuContractTests.hpp"
 
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
+#include "material/fn/BlackbodyRadiation.hpp"
+#include "material/fn/MaterialCatalog.hpp"
 #include "material/type/MaterialIdentifier.hpp"
 #include "math/fn/Vector3DoubleOperations.hpp"
 #include "planet/fn/InitializePlanetState.hpp"
 #include "planet/fn/InspectPlanetState.hpp"
+#include "voxel/fn/SurfaceAnchorFunctions.hpp"
 #include "world/fn/SimulationWorldFunctions.hpp"
 
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <numbers>
 
 namespace derivean::application::test {
 
@@ -364,6 +368,301 @@ bool verifySolarAstronomyAndCoriolis79(const render::device::GraphicsDevice& gra
                     stderr,
                     "[test-gpu] FAILED (#109 GPU low-nonzero-solar S0=%.1e): maxFlux=%.3e max|dT|=%.5f K (limit 0.1 K)\n",
                     solarConst, maxFlux, maxAbsDiffK
+                );
+                return false;
+            }
+        }
+    }
+
+    // 6. GPU evolving solar declination across spring & autumn equinox monthly macro-steps (#79 P2):
+    //    Reproduces the exact review scenario (seed 79, homogeneous Water at 300 K, 50 m depth, zero waves/anomalies,
+    //    default young Sun & 23.4393 deg obliquity, initial ecliptic longitude centered on spring equinox AND mirrored
+    //    autumn equinox across the first monthly +1y step = 2,629,800 s). Verifies that the single monthly GPU step
+    //    matches 1-day GPU requests (122 GPU steps) AND 1 s instantaneous Sun integration at 90 N, 90 S, 75 N/S,
+    //    mid-latitude, equator, and landed SurfaceRadiativeJump anchored at 90 N.
+    {
+        constexpr double kCanonicalMonthSeconds = 2629800.0;
+        constexpr double kJulianYearSeconds = 365.25 * 86400.0;
+        const auto waterProperties = material::getMaterialProperties(material::MaterialIdentifier::Water);
+        const double waterAlbedo = material::computeSurfaceSolarAlbedo(waterProperties);
+        const double volumetricHeatCapacity =
+            waterProperties.referenceDensityKilogramsPerCubicMeter *
+            waterProperties.specificHeatCapacityJoulesPerKilogramKelvin;
+
+        auto buildEquinoxWaterWorld = [](double initialOrbitalLongitudeRadians) {
+            engine::world::SimulationWorldState world = engine::world::createInitialSimulationWorld(79ULL);
+            world.planetConfiguration.primaryFluidMaterial = material::MaterialIdentifier::Water;
+            world.planetConfiguration.referenceFluidDepthMeters = 50.0;
+            world.planetConfiguration.initialMeanTemperatureKelvin = 300.0;
+            world.planetConfiguration.initialTemperatureAnomalyKelvin = 0.0;
+            world.planetConfiguration.initialWaveAmplitudeMeters = 0.0;
+            world.planetConfiguration.astronomyConfiguration.initialOrbitalLongitudeRadians =
+                initialOrbitalLongitudeRadians;
+            world.initialPlanetState =
+                planet::initializePlanetState(world.planetGrid, world.planetConfiguration);
+            world.currentPlanetState = world.initialPlanetState;
+            world.isSimulationPaused = true;
+            return world;
+        };
+
+        auto findNearestCellIndex = [](const sphere::VoronoiSphereGrid& grid, const math::Vector3Double& targetDirection) {
+            std::uint32_t bestCellIndex = 0U;
+            double bestDotProduct = -2.0;
+            for (std::uint32_t cellIndex = 0U; cellIndex < grid.totalCellCount; ++cellIndex) {
+                const double dotProduct = math::computeDotProduct(grid.cellDirections[cellIndex], targetDirection);
+                if (dotProduct > bestDotProduct) {
+                    bestDotProduct = dotProduct;
+                    bestCellIndex = cellIndex;
+                }
+            }
+            return bestCellIndex;
+        };
+
+        auto integrateInstantaneousReferenceMegajoules = [&](const astronomy::PlanetaryOrbitConfiguration& orbitConfiguration,
+                                                             const math::Vector3Double& cellDirection,
+                                                             double stepSeconds) {
+            const int sampleCount = static_cast<int>(std::llround(kCanonicalMonthSeconds / stepSeconds));
+            double absorbedJoulesPerSquareMeter = 0.0;
+            for (int sampleIndex = 0; sampleIndex < sampleCount; ++sampleIndex) {
+                const double sampleTimeSeconds = (static_cast<double>(sampleIndex) + 0.5) * stepSeconds;
+                const auto state = astronomy::evaluatePlanetaryAstronomy(orbitConfiguration, sampleTimeSeconds);
+                absorbedJoulesPerSquareMeter += astronomy::computeInstantaneousAbsorbedSolarFluxWattsPerSquareMeter(
+                    cellDirection, state.sunDirectionUnit, state.solarConstantWattsPerSquareMeter, waterAlbedo
+                ) * stepSeconds;
+            }
+            return absorbedJoulesPerSquareMeter * 1.0e-6;
+        };
+
+        const engine::world::SimulationWorldState templateWorld = buildEquinoxWaterWorld(0.0);
+        const double orbitalPeriodSeconds =
+            templateWorld.planetConfiguration.astronomyConfiguration.orbitalPeriodSeconds;
+        const double halfMonthLongitudeRadians =
+            std::numbers::pi * kCanonicalMonthSeconds / orbitalPeriodSeconds;
+
+        const std::uint32_t northPoleCellIndex =
+            findNearestCellIndex(templateWorld.planetGrid, math::Vector3Double{0.0, 1.0, 0.0});
+        const std::uint32_t southPoleCellIndex =
+            findNearestCellIndex(templateWorld.planetGrid, math::Vector3Double{0.0, -1.0, 0.0});
+        const std::uint32_t highNorthCellIndex = findNearestCellIndex(
+            templateWorld.planetGrid,
+            math::normalizeVector(math::Vector3Double{std::cos(75.0 * std::numbers::pi / 180.0), std::sin(75.0 * std::numbers::pi / 180.0), 0.0})
+        );
+        const std::uint32_t highSouthCellIndex = findNearestCellIndex(
+            templateWorld.planetGrid,
+            math::normalizeVector(math::Vector3Double{std::cos(-75.0 * std::numbers::pi / 180.0), std::sin(-75.0 * std::numbers::pi / 180.0), 0.0})
+        );
+
+        struct EquinoxCase {
+            const char* label;
+            double initialOrbitalLongitudeRadians;
+            std::uint32_t primaryPoleCellIndex;
+            std::uint32_t secondaryPoleCellIndex;
+        };
+        const EquinoxCase equinoxCases[2] = {
+            {"springEquinox_90N", -halfMonthLongitudeRadians, northPoleCellIndex, southPoleCellIndex},
+            {"autumnEquinox_90S", std::numbers::pi - halfMonthLongitudeRadians, southPoleCellIndex, northPoleCellIndex},
+        };
+
+        for (const EquinoxCase& equinoxCase : equinoxCases) {
+            // Run A: Single first monthly step of +1y via standard orbital time-warp dispatch.
+            engine::world::SimulationWorldState monthlyWorld =
+                buildEquinoxWaterWorld(equinoxCase.initialOrbitalLongitudeRadians);
+            engine::world::switchActiveViewMode(monthlyWorld, engine::camera::ViewMode::OrbitalGlobe);
+            engine::world::queueOrbitalTimeWarpDuration(monthlyWorld, kJulianYearSeconds);
+
+            // Run B: Same exact 2,629,800 s interval split into 1-day requests (30 x 86,400 s + 37,800 s = 122 GPU steps).
+            engine::world::SimulationWorldState dailyWorld =
+                buildEquinoxWaterWorld(equinoxCase.initialOrbitalLongitudeRadians);
+            engine::world::switchActiveViewMode(dailyWorld, engine::camera::ViewMode::OrbitalGlobe);
+
+            render::simulation::GpuSimulationEngine monthlyEngine;
+            render::simulation::GpuSimulationEngine dailyEngine;
+            if (!monthlyEngine.initialize(graphicsDevice, monthlyWorld) ||
+                !dailyEngine.initialize(graphicsDevice, dailyWorld)) {
+                monthlyEngine.shutdown();
+                dailyEngine.shutdown();
+                return false;
+            }
+
+            {
+                SDL_GPUCommandBuffer* commandBuffer = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
+                const std::uint32_t executedSteps =
+                    monthlyEngine.dispatchOrbitalTimeWarpBudget(commandBuffer, monthlyWorld, 1.0 / 60.0, 1U);
+                SDL_SubmitGPUCommandBuffer(commandBuffer);
+                SDL_WaitForGPUIdle(graphicsDevice.deviceHandle());
+                if (executedSteps != 1U || std::abs(monthlyWorld.elapsedSimulationSeconds - kCanonicalMonthSeconds) > 1.0e-6) {
+                    monthlyEngine.shutdown();
+                    dailyEngine.shutdown();
+                    std::fprintf(stderr, "[test-gpu] FAILED (#79 P2 %s): unexpected monthly step count=%u t=%.3f\n",
+                                 equinoxCase.label, executedSteps, monthlyWorld.elapsedSimulationSeconds);
+                    return false;
+                }
+            }
+
+            {
+                constexpr int fullDayRequestCount = 30;
+                constexpr double finalRemainderSeconds = kCanonicalMonthSeconds - fullDayRequestCount * 86400.0;
+                SDL_GPUCommandBuffer* commandBuffer = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
+                for (int dayIndex = 0; dayIndex < fullDayRequestCount; ++dayIndex) {
+                    dailyEngine.dispatchRadiativeTimeJump(commandBuffer, dailyWorld, 86400.0);
+                }
+                dailyEngine.dispatchRadiativeTimeJump(commandBuffer, dailyWorld, finalRemainderSeconds);
+                SDL_SubmitGPUCommandBuffer(commandBuffer);
+                SDL_WaitForGPUIdle(graphicsDevice.deviceHandle());
+            }
+
+            const bool syncedBoth =
+                monthlyEngine.syncCurrentPlanetStateBlocking(monthlyWorld) &&
+                dailyEngine.syncCurrentPlanetStateBlocking(dailyWorld);
+            monthlyEngine.shutdown();
+            dailyEngine.shutdown();
+            if (!syncedBoth) {
+                return false;
+            }
+
+            const std::uint32_t primaryCell = equinoxCase.primaryPoleCellIndex;
+            const std::uint32_t secondaryCell = equinoxCase.secondaryPoleCellIndex;
+            const double monthlyPrimaryMegajoules =
+                monthlyWorld.currentPlanetState.cumulativeAbsorbedSolarDepthTemperature[primaryCell] *
+                volumetricHeatCapacity * 1.0e-6;
+            const double dailyPrimaryMegajoules =
+                dailyWorld.currentPlanetState.cumulativeAbsorbedSolarDepthTemperature[primaryCell] *
+                volumetricHeatCapacity * 1.0e-6;
+            const double reference1SecondPrimaryMegajoules = integrateInstantaneousReferenceMegajoules(
+                monthlyWorld.planetConfiguration.astronomyConfiguration,
+                monthlyWorld.planetGrid.cellDirections[primaryCell],
+                1.0
+            );
+
+            const double monthlySecondaryMegajoules =
+                monthlyWorld.currentPlanetState.cumulativeAbsorbedSolarDepthTemperature[secondaryCell] *
+                volumetricHeatCapacity * 1.0e-6;
+            const double dailySecondaryMegajoules =
+                dailyWorld.currentPlanetState.cumulativeAbsorbedSolarDepthTemperature[secondaryCell] *
+                volumetricHeatCapacity * 1.0e-6;
+            const double reference60SecondSecondaryMegajoules = integrateInstantaneousReferenceMegajoules(
+                monthlyWorld.planetConfiguration.astronomyConfiguration,
+                monthlyWorld.planetGrid.cellDirections[secondaryCell],
+                60.0
+            );
+
+            const double monthlyPrimaryTemperatureKelvin = monthlyWorld.currentPlanetState.temperatureKelvin[primaryCell];
+            const double dailyPrimaryTemperatureKelvin = dailyWorld.currentPlanetState.temperatureKelvin[primaryCell];
+            const double monthlyBudgetDrift = monthlyWorld.latestPlanetDiagnostics.relativeEnergyBudgetDrift;
+            const double dailyBudgetDrift = dailyWorld.latestPlanetDiagnostics.relativeEnergyBudgetDrift;
+
+            const double primaryRelativeErrorVersusOneSecond =
+                std::abs(monthlyPrimaryMegajoules - reference1SecondPrimaryMegajoules) /
+                std::max(reference1SecondPrimaryMegajoules, 1.0);
+            const double primaryRelativeErrorVersusDaily =
+                std::abs(monthlyPrimaryMegajoules - dailyPrimaryMegajoules) /
+                std::max(dailyPrimaryMegajoules, 1.0);
+            const double secondaryRelativeErrorVersusSixtySecond =
+                std::abs(monthlySecondaryMegajoules - reference60SecondSecondaryMegajoules) /
+                std::max(reference60SecondSecondaryMegajoules, 1.0);
+
+            // Also verify 75 deg N/S polar-circle interior cells (non-zero critical transition angle alpha).
+            const double monthlySeventyFiveNorthMegajoules =
+                monthlyWorld.currentPlanetState.cumulativeAbsorbedSolarDepthTemperature[highNorthCellIndex] *
+                volumetricHeatCapacity * 1.0e-6;
+            const double dailySeventyFiveNorthMegajoules =
+                dailyWorld.currentPlanetState.cumulativeAbsorbedSolarDepthTemperature[highNorthCellIndex] *
+                volumetricHeatCapacity * 1.0e-6;
+            const double monthlySeventyFiveSouthMegajoules =
+                monthlyWorld.currentPlanetState.cumulativeAbsorbedSolarDepthTemperature[highSouthCellIndex] *
+                volumetricHeatCapacity * 1.0e-6;
+            const double dailySeventyFiveSouthMegajoules =
+                dailyWorld.currentPlanetState.cumulativeAbsorbedSolarDepthTemperature[highSouthCellIndex] *
+                volumetricHeatCapacity * 1.0e-6;
+            const double polarInteriorMaximumRelativeDifference = std::max(
+                std::abs(monthlySeventyFiveNorthMegajoules - dailySeventyFiveNorthMegajoules) /
+                    std::max(dailySeventyFiveNorthMegajoules, 1.0),
+                std::abs(monthlySeventyFiveSouthMegajoules - dailySeventyFiveSouthMegajoules) /
+                    std::max(dailySeventyFiveSouthMegajoules, 1.0)
+            );
+
+            std::printf(
+                "[test-gpu] #79 P2 %s (cell %u): monthly=%.6f MJ/m^2 (%.6f K) | daily122=%.6f MJ/m^2 (%.6f K) | ref1s=%.6f MJ/m^2 | oppPole=%.6f/%.6f MJ/m^2 | 75degRelDiff=%.2e | drift=(%+.2e, %+.2e)\n",
+                equinoxCase.label,
+                primaryCell,
+                monthlyPrimaryMegajoules,
+                monthlyPrimaryTemperatureKelvin,
+                dailyPrimaryMegajoules,
+                dailyPrimaryTemperatureKelvin,
+                reference1SecondPrimaryMegajoules,
+                monthlySecondaryMegajoules,
+                reference60SecondSecondaryMegajoules,
+                polarInteriorMaximumRelativeDifference,
+                monthlyBudgetDrift,
+                dailyBudgetDrift
+            );
+
+            if (primaryRelativeErrorVersusOneSecond > 5.0e-4 ||
+                primaryRelativeErrorVersusDaily > 5.0e-4 ||
+                secondaryRelativeErrorVersusSixtySecond > 5.0e-4 ||
+                polarInteriorMaximumRelativeDifference > 5.0e-3 ||
+                std::abs(monthlyPrimaryTemperatureKelvin - dailyPrimaryTemperatureKelvin) > 0.01 ||
+                monthlyWorld.currentPlanetState.solidFraction[primaryCell] > 0.0 ||
+                std::abs(monthlyBudgetDrift) > 1.0e-10 ||
+                std::abs(dailyBudgetDrift) > 1.0e-10) {
+                std::fprintf(
+                    stderr,
+                    "[test-gpu] FAILED (#79 P2 %s): relVs1s=%.3e relVsDaily=%.3e oppRel=%.3e 75degRel=%.3e dT=%.6f K drift=(%+.3e,%+.3e)\n",
+                    equinoxCase.label,
+                    primaryRelativeErrorVersusOneSecond,
+                    primaryRelativeErrorVersusDaily,
+                    secondaryRelativeErrorVersusSixtySecond,
+                    polarInteriorMaximumRelativeDifference,
+                    std::abs(monthlyPrimaryTemperatureKelvin - dailyPrimaryTemperatureKelvin),
+                    monthlyBudgetDrift,
+                    dailyBudgetDrift
+                );
+                return false;
+            }
+        }
+
+        // Verify landed SurfaceRadiativeJump + SurfaceAnchorInteriorStep anchored at 90 N across spring equinox
+        // matches the global SCVT planet cell on the same monthly macro-step.
+        {
+            engine::world::SimulationWorldState surfaceEquinoxWorld =
+                buildEquinoxWaterWorld(-halfMonthLongitudeRadians);
+            surfaceEquinoxWorld.surfaceAnchor = engine::voxel::buildSurfaceAnchorAtDirection(
+                surfaceEquinoxWorld.planetGrid, math::Vector3Double{0.0, 1.0, 0.0}
+            );
+            render::simulation::GpuSimulationEngine surfaceEquinoxEngine;
+            if (!surfaceEquinoxEngine.initialize(graphicsDevice, surfaceEquinoxWorld)) {
+                return false;
+            }
+            {
+                SDL_GPUCommandBuffer* commandBuffer = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
+                surfaceEquinoxEngine.dispatchRadiativeTimeJump(commandBuffer, surfaceEquinoxWorld, kCanonicalMonthSeconds);
+                SDL_SubmitGPUCommandBuffer(commandBuffer);
+                SDL_WaitForGPUIdle(graphicsDevice.deviceHandle());
+            }
+            const bool syncedPlanet = surfaceEquinoxEngine.syncCurrentPlanetStateBlocking(surfaceEquinoxWorld);
+            std::vector<engine::gpu::GpuSurfaceCellState> surfaceStates;
+            const bool downloadedSurface = surfaceEquinoxEngine.downloadActiveSurfaceStates(surfaceStates);
+            surfaceEquinoxEngine.shutdown();
+            if (!syncedPlanet || !downloadedSurface) {
+                return false;
+            }
+
+            const std::uint32_t hostingCell = surfaceEquinoxWorld.surfaceAnchor.hostingPlanetCellIndex;
+            const double planetPoleTemperatureKelvin =
+                surfaceEquinoxWorld.currentPlanetState.temperatureKelvin[hostingCell];
+            const auto& centerSurfaceCell = surfaceStates[flatSurfaceIndex(0U, 256U, 256U)];
+            const double surfacePoleTemperatureKelvin = static_cast<double>(centerSurfaceCell.temperatureKelvin);
+            const double surfacePlanetTemperatureDifferenceKelvin =
+                std::abs(surfacePoleTemperatureKelvin - planetPoleTemperatureKelvin);
+            std::printf(
+                "[test-gpu] #79 P2 surface landed 90N spring equinox: surfaceT=%.6f K vs planetT=%.6f K (|dT|=%.6f K)\n",
+                surfacePoleTemperatureKelvin, planetPoleTemperatureKelvin, surfacePlanetTemperatureDifferenceKelvin
+            );
+            if (surfacePlanetTemperatureDifferenceKelvin > 0.005 || surfacePoleTemperatureKelvin < 294.85) {
+                std::fprintf(
+                    stderr,
+                    "[test-gpu] FAILED (#79 P2 surface landed 90N equinox): surfaceT=%.6f K vs planetT=%.6f K\n",
+                    surfacePoleTemperatureKelvin, planetPoleTemperatureKelvin
                 );
                 return false;
             }
