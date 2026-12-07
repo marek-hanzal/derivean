@@ -1082,7 +1082,7 @@ bool verifyBudgetedReplayFrameTime74(const render::device::GraphicsDevice& graph
                 SDL_GPUFence* submittedFence = SDL_SubmitGPUCommandBufferAndAcquireFence(commandBuffer);
                 targetResources.activeRecordingCommandBuffer = nullptr;
                 targetResources.lastDispatchedIncludedProbe = false;
-                targetResources.lastDispatchedIncludedPlanetSnapshot = false;
+                targetResources.recordedPlanetReadback.reset();
                 if (submittedFence == nullptr) {
                     return false;
                 }
@@ -3075,7 +3075,7 @@ bool verifyBudgetedReplayFrameTime74(const render::device::GraphicsDevice& graph
                 SDL_GPUFence* submittedFence = SDL_SubmitGPUCommandBufferAndAcquireFence(commandBuffer);
                 targetResources.activeRecordingCommandBuffer = nullptr;
                 targetResources.lastDispatchedIncludedProbe = false;
-                targetResources.lastDispatchedIncludedPlanetSnapshot = false;
+                targetResources.recordedPlanetReadback.reset();
                 if (submittedFence == nullptr) {
                     return false;
                 }

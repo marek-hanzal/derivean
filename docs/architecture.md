@@ -55,6 +55,8 @@ The surface probe reuses a D3 seam upload inside the recording command buffer or
 
 Planetary readback captures the simulation clock, completed step count, and continuum step duration with the cell and mantle data. A blocking read during planet writes on an open command buffer reads the protected pre-record slot and uses its metadata. The published Courant number uses the continuum duration for that snapshot. Initialization, reset, and thermal-only jumps publish zero because those snapshots followed no continuum step. When the diagnostics tool runs both live steps and a thermal jump, it checks continuum stability against the last live snapshot before the jump.
 
+An asynchronous copy records those metadata when both buffers are copied. The record belongs to the command buffer and survives later simulation steps that make no copy. A successful submission assigns the generation and binds the last recorded copy to the fence. Cancellation discards the record and restores any deferred request held at the start of the frame.
+
 ## Radiative forcing switches
 
 `enableSolarInsolation` gates incident shortwave and `enableRadiativeCoolingToSpace` gates signed longwave exchange on the planet, local surface, and hosting interior column. The GPU applies shortwave-only heat as a linear enthalpy input with a phase-dependent albedo transition. At the configured enthalpy cap, shortwave-only absorption and thermal-rate telemetry reflect the heat accepted by the column. A/B summaries report both switches and their integrated energies.
