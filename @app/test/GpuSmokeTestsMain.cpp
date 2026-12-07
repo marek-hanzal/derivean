@@ -1,6 +1,7 @@
-// Cohesive native GPU test runner and benchmark harness with --fast, --only <suite> filter, and per-suite timings (525 lines).
+// Cohesive native GPU test runner and benchmark harness with --fast, --only <suite> filter, and per-suite timings (532 lines).
 #include "FlatMapProjectionContractTests.hpp"
 #include "GpuContractTests.hpp"
+#include "LandingMaterializationRollbackTests.hpp"
 #include "ProductionPassPlanContractTests.hpp"
 #include "SurfaceBedrockEditTests.hpp"
 #include "SurfaceProbeSamplingTests.hpp"
@@ -66,6 +67,8 @@ int main(int argumentCount, char** argumentValues) {
         } else if (std::strcmp(suiteName, "landing-warp") == 0) {
             ok = application::test::verifySurfaceControlWaitsForLanding(graphicsDevice) &&
                 application::test::verifyLandingCancelsOrbitalWarp(graphicsDevice);
+        } else if (std::strcmp(suiteName, "landing-materialization") == 0) {
+            ok = application::test::verifyLandingMaterializationAcrossFrameRollback(graphicsDevice);
         } else if (std::strcmp(suiteName, "landing-replay-warp") == 0) {
             ok = application::test::verifyLandingReplayAcrossOrbitalWarp(graphicsDevice);
         } else if (std::strcmp(suiteName, "radiative") == 0) {
@@ -349,6 +352,9 @@ int main(int argumentCount, char** argumentValues) {
         const bool landingVerified = application::test::verifyLandingCancelsOrbitalWarp(graphicsDevice);
         return controlsVerified && replayVerified && landingVerified;
     });
+    const bool landingMaterializationVerified = runTimedSuite("landingMaterialization236", [&]() {
+        return application::test::verifyLandingMaterializationAcrossFrameRollback(graphicsDevice);
+    });
     const bool radiativeCoolingVerified = runTimedSuite("radiativeSlice1And76", [&]() {
         return application::test::verifyRadiativeCoolingAndDeepTimeJump(graphicsDevice);
     });
@@ -453,6 +459,7 @@ int main(int argumentCount, char** argumentValues) {
         sameAnchorLandingVerified &&
         landingPlanetCurrentVerified &&
         landingWarpVerified &&
+        landingMaterializationVerified &&
         radiativeCoolingVerified &&
         asyncReadbackVerified &&
         localGameClockVerified &&
