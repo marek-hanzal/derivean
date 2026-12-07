@@ -164,15 +164,15 @@ void applyOrbitalControlsOverlayAndHistogramToDocument(
             break;
         }
         case OrbitalDiagnosticOverlayMode::GeothermalFlux:
-            setElementInnerText(document, "overlay-legend-label", "Geothermal (magma)");
             std::snprintf(
                 formattedText,
                 sizeof(formattedText),
-                "0.01..1e5 W/m^2 · mean %.1e · max %.1e",
+                "Avg %+.1e max %+.1e",
                 diagnostics.meanBasalGeothermalFluxWattsPerSquareMeter,
                 diagnostics.maximumBasalGeothermalFluxWattsPerSquareMeter
             );
-            setElementInnerText(document, "overlay-legend-range", formattedText);
+            setElementInnerText(document, "overlay-legend-label", formattedText);
+            setElementInnerText(document, "overlay-legend-range", "Blue down · Light 0 · Rust up · log ±1e5 W/m²");
             break;
         case OrbitalDiagnosticOverlayMode::LithosphericStress:
         case OrbitalDiagnosticOverlayMode::PlateVelocity:

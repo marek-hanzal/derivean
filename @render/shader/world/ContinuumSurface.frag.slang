@@ -4,7 +4,7 @@
 // rock micro-normal relief, Schlick (1994) grazing Fresnel sheen, Planck (1901) + Wyman, Sloan &
 // Shirley (2013) CIE 1931 380-780 nm blackbody emission, submerged underside Snell-window & Beer-Lambert
 // fluid attenuation (Pope & Fry 1997), Orbital Lit/Unlit + 2:1 Flat Map, and Troy Sobotka AgX (16.5 EV)
-// display transform shared with the sky, and GPU-only Orbital Diagnostic Map Overlays (#97) (847 lines).
+// display transform shared with the sky, and GPU-only Orbital Diagnostic Map Overlays (#97) (850 lines).
 #include "simulation/PhaseEquilibriumCommon.slang"
 #include "world/CameraDisplayTransform.slang"
 #include "world/OrbitalPlayerArrow.slang"
@@ -602,7 +602,10 @@ float4 fsMain(VertexOutput input, bool isFrontFace : SV_IsFrontFace) : SV_Target
             orbitalDiagnosticOverlayMode,
             input.orbitalColorAndEmissivityOrHorizonWeights.x
         );
-        linearColor = saturate(scientificLinearRgb * reliefModulation);
+        // Keep a given heat flux at the same display color on every slope.
+        linearColor = orbitalDiagnosticOverlayMode == geothermalFluxOverlayMode
+            ? scientificLinearRgb
+            : saturate(scientificLinearRgb * reliefModulation);
     } else {
     uint materialIndex = min(uint(input.materialTableIndex + 0.5), 127u);
     float surfaceTemperatureKelvin = input.temperatureKelvin;

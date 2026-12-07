@@ -162,10 +162,13 @@ Every physical equation, reference constant, numerical scheme, and library used 
   - **Informs:** Nested regular-grid smooth terrain LOD transitions (continuous `D0` outer-boundary morphing into smooth `D1..D3` heightfield meshes with watertight boundary skirts) in `@render/shader/simulation/SurfaceEmitVisibleQuads.comp.slang`.
 - **Phong, B. T. (1975).** *Illumination for Computer Generated Pictures.* Communications of the ACM, 18(6), 311–317. https://doi.org/10.1145/360825.360839
   - **Informs:** Per-corner interpolated topographic slope normals across continuous LOD terrain quads and adaptive Delaunay horizon triangles in `@render/shader/simulation/SurfaceEmitVisibleQuads.comp.slang`, `@render/shader/world/SurfaceColumnGpu.vert.slang`, `@render/shader/world/PlanetGlobeGpu.vert.slang`, and `@render/shader/world/ContinuumSurface.frag.slang`.
-- **van der Walt, S., & Smith, N. (2015).** *mpl colormaps (`viridis`, `inferno`, `plasma`, `magma`).* SciPy 2015 / Matplotlib. https://bids.github.io/colormap/
-  - **Informs:** Perceptually uniform, colorblind-safe scientific colormaps (`inferno` for thermal state, `viridis` for bulk crustal density, `plasma` for crust formation age, and `magma` for basal geothermal flux) evaluated directly on the GPU in `@render/shader/world/ScientificColormapCommon.slang` and `@render/shader/world/ContinuumSurface.frag.slang`.
+- **van der Walt, S., & Smith, N. (2015).** *mpl colormaps (`viridis`, `inferno`, `plasma`).* SciPy 2015 / Matplotlib. https://bids.github.io/colormap/
+  - **Informs:** Perceptually uniform, colorblind-safe scientific colormaps (`inferno` for thermal state, `viridis` for bulk crustal density, and `plasma` for crust formation age) evaluated directly on the GPU in `@render/shader/world/ScientificColormapCommon.slang` and `@render/shader/world/ContinuumSurface.frag.slang`.
 - **Crameri, F., Shephard, G. E., & Heron, P. J. (2020).** *The misuse of colour in science communication.* Nature Communications, 11, 5444. https://doi.org/10.1038/s41467-020-19160-7
   - **Informs:** Perceptually uniform `batlow` scientific colormap for authoritative GPU chemical crust & mechanical lithosphere thickness visualization in `@render/shader/world/ScientificColormapCommon.slang` and `@render/shader/world/ContinuumSurface.frag.slang`.
+
+- **Crameri, F. (2026).** *Scientific colour maps* (version 9.0.0). Zenodo. https://doi.org/10.5281/zenodo.24343380
+  - **Informs:** Nine sRGB samples of the diverging `vik` palette for signed basal geothermal flux in `@render/shader/world/ScientificColormapCommon.slang`, resampled at eighth intervals from the [published color table](https://github.com/callumrollo/cmcrameri/blob/1c09125bca0a3eaf0b4c439d307d733177494fe4/cmcrameri/cmaps/vik.txt).
 
 ## Planetary Astronomy, Tidal Spin Evolution & Insolation
 
