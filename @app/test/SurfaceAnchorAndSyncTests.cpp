@@ -1,4 +1,4 @@
-// Cohesive GPU contract tests for #81 (replay-owned historical anchor), #87 (epoch-synced reanchor), #91 (same-frame reset+warp), and #120 (derived probe/horizon/flight limits) (1444 lines).
+// Cohesive GPU contract tests for #81 (replay-owned historical anchor), #87 (epoch-synced reanchor), #91 (same-frame reset+warp), and #120 (derived probe/horizon/flight limits) (1558 lines).
 #include "GpuContractTestHelpers.hpp"
 #include "GpuContractTests.hpp"
 
@@ -1393,21 +1393,135 @@ bool verifyDerivedProbeHorizonAndFlightLimits120(const render::device::GraphicsD
                     cornerClipAllPassed = false;
                 }
             }
+            // 3d. #120 review P2 smooth bilinear interior extremum regression:
+            //     4 neighboring D3 cell centers (379,322)=0 m, (380,322)=120 m, (379,323)=120 m, (380,323)=0 m
+            //     form a smooth bilinear saddle (hMax - hMin = 120 <= 128 m cliff threshold) whose interior
+            //     peak along the (+E,+N) ray from (7826, 4158) lies at (7946, 4278) with raw height 65.859375 m
+            //     (curved 59.46790 m). Verify positive grazing hits (-0.30 m and -0.02 m below peak) AND
+            //     negative grazing misses (+0.05 m and +0.50 m above peak).
+            for (std::uint32_t domainIndex = 0U; domainIndex < gpu::gpuSurfaceDomainCount; ++domainIndex) {
+                const float referenceDepthMeters = gpu::gpuSurfaceDomainReferenceDepthMeters[domainIndex];
+                const std::size_t domainBase = static_cast<std::size_t>(domainIndex) * gpu::gpuSurfaceCellsPerDomain;
+                for (std::uint32_t northIndex = 0U; northIndex < gpu::gpuSurfaceDomainDimension; ++northIndex) {
+                    for (std::uint32_t eastIndex = 0U; eastIndex < gpu::gpuSurfaceDomainDimension; ++eastIndex) {
+                        auto& cell =
+                            ridgeStates[domainBase + static_cast<std::size_t>(northIndex) * gpu::gpuSurfaceDomainDimension + eastIndex];
+                        const bool isElevatedSaddleCorner =
+                            (domainIndex == 3U) &&
+                            ((eastIndex == 380U && northIndex == 322U) || (eastIndex == 379U && northIndex == 323U));
+                        cell.fluidDepthMeters = referenceDepthMeters;
+                        cell.bedrockElevationMeters = isElevatedSaddleCorner ? 120.0f : 0.0f;
+                        cell.temperatureKelvin = 320.0f;
+                        cell.solidFraction = 1.0f;
+                        cell.thermalColumnDepthMeters = planetRefDepthMeters;
+                    }
+                }
+            }
+            bool bilinearSaddlePassed = ridgeEngine.uploadSurfaceStatesBlocking(ridgeStates);
+            auto dispatchExplicitProbeRay = [&](const glm::vec3& rayOriginMeters,
+                                                const glm::vec3& rayDirectionUnit,
+                                                gpu::GpuSurfaceProbeResult& probeOut) {
+                ridgeWorld.cameraState.surfacePositionMeters = rayOriginMeters;
+                SDL_GPUCommandBuffer* commandBuffer = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
+                ridgeEngine.dispatchFrameSimulation(
+                    commandBuffer, ridgeWorld, 0.0, rayOriginMeters, glm::normalize(rayDirectionUnit), false
+                );
+                SDL_GPUFence* fence = SDL_SubmitGPUCommandBufferAndAcquireFence(commandBuffer);
+                ridgeEngine.trackSubmittedFence(fence, false);
+                ridgeEngine.pollCompletedReadbacks(ridgeWorld, true);
+                probeOut = ridgeEngine.latestProbeResult();
+            };
+
+            gpu::GpuSurfaceProbeResult verticalPeakProbe{};
+            gpu::GpuSurfaceProbeResult positiveGraze30cmProbe{};
+            gpu::GpuSurfaceProbeResult positiveGraze2cmProbe{};
+            gpu::GpuSurfaceProbeResult negativeGraze5cmProbe{};
+            gpu::GpuSurfaceProbeResult negativeGraze50cmProbe{};
+            double verticalPeakCurvedY = 0.0;
+            if (bilinearSaddlePassed) {
+                dispatchExplicitProbeRay(glm::vec3{7946.0f, 150.0f, -4278.0f}, glm::vec3{0.0f, -1.0f, 0.0f}, verticalPeakProbe);
+                const double planetRadiusMeters = ridgeWorld.planetConfiguration.planetRadiusMeters;
+                const double peakDistanceSquared = 7946.0 * 7946.0 + 4278.0 * 4278.0;
+                const double peakCurvatureDropMeters =
+                    (peakDistanceSquared / (2.0 * planetRadiusMeters)) *
+                    (1.0 - peakDistanceSquared / (12.0 * planetRadiusMeters * planetRadiusMeters));
+                verticalPeakCurvedY = static_cast<double>(verticalPeakProbe.hitSurfaceHeightMeters) - peakCurvatureDropMeters;
+
+                const glm::vec3 diagonalDirectionUnit = glm::normalize(glm::vec3{1.0f, 0.0f, -1.0f});
+                dispatchExplicitProbeRay(
+                    glm::vec3{7826.0f, static_cast<float>(verticalPeakCurvedY - 0.30), -4158.0f},
+                    diagonalDirectionUnit,
+                    positiveGraze30cmProbe
+                );
+                dispatchExplicitProbeRay(
+                    glm::vec3{7826.0f, static_cast<float>(verticalPeakCurvedY - 0.02), -4158.0f},
+                    diagonalDirectionUnit,
+                    positiveGraze2cmProbe
+                );
+                dispatchExplicitProbeRay(
+                    glm::vec3{7826.0f, static_cast<float>(verticalPeakCurvedY + 0.05), -4158.0f},
+                    diagonalDirectionUnit,
+                    negativeGraze5cmProbe
+                );
+                dispatchExplicitProbeRay(
+                    glm::vec3{7826.0f, static_cast<float>(verticalPeakCurvedY + 0.50), -4158.0f},
+                    diagonalDirectionUnit,
+                    negativeGraze50cmProbe
+                );
+
+                bilinearSaddlePassed =
+                    (verticalPeakProbe.hitFoundFlag > 0.5f) &&
+                    (std::abs(verticalPeakProbe.hitDomainIndex - 3.0f) < 0.5f) &&
+                    (std::abs(verticalPeakProbe.hitSurfaceHeightMeters - 65.859375f) < 0.02f) &&
+                    (positiveGraze30cmProbe.hitFoundFlag > 0.5f) &&
+                    (std::abs(positiveGraze30cmProbe.hitDomainIndex - 3.0f) < 0.5f) &&
+                    (std::abs(positiveGraze30cmProbe.hitEastMeters - 7946.0f) < 12.0f) &&
+                    (std::abs(positiveGraze30cmProbe.hitNorthMeters - 4278.0f) < 12.0f) &&
+                    (positiveGraze2cmProbe.hitFoundFlag > 0.5f) &&
+                    (std::abs(positiveGraze2cmProbe.hitDomainIndex - 3.0f) < 0.5f) &&
+                    (std::abs(positiveGraze2cmProbe.hitEastMeters - 7946.0f) < 6.0f) &&
+                    (std::abs(positiveGraze2cmProbe.hitNorthMeters - 4278.0f) < 6.0f) &&
+                    (negativeGraze5cmProbe.hitFoundFlag < 0.5f) &&
+                    (negativeGraze50cmProbe.hitFoundFlag < 0.5f);
+            }
+
             ridgeEngine.shutdown();
-            if (!ridge7872Passed || !ridge9856Passed || !cornerClipAllPassed) {
+            if (!ridge7872Passed || !ridge9856Passed || !cornerClipAllPassed || !bilinearSaddlePassed) {
                 std::fprintf(
                     stderr,
-                    "[test-gpu] FAILED (#120 P2 shallow 64m D3 ridge/pillar): hit7872=%d(%.2f m) hit9856=%d(%.2f m) cornerClips=%d\n",
+                    "[test-gpu] FAILED (#120 P2 shallow 64m D3 ridge/pillar/saddle): hit7872=%d(%.2f m) hit9856=%d(%.2f m) cornerClips=%d saddle=%d "
+                    "(peakRaw=%.5f curved=%.5f graze30=%.0f@(%.1f,%.1f) graze2=%.0f@(%.1f,%.1f) miss5=%.0f miss50=%.0f)\n",
                     ridge7872Passed ? 1 : 0, ridgeHitEast7872,
                     ridge9856Passed ? 1 : 0, ridgeHitEast9856,
-                    cornerClipAllPassed ? 1 : 0
+                    cornerClipAllPassed ? 1 : 0,
+                    bilinearSaddlePassed ? 1 : 0,
+                    verticalPeakProbe.hitSurfaceHeightMeters,
+                    verticalPeakCurvedY,
+                    positiveGraze30cmProbe.hitFoundFlag,
+                    positiveGraze30cmProbe.hitEastMeters,
+                    positiveGraze30cmProbe.hitNorthMeters,
+                    positiveGraze2cmProbe.hitFoundFlag,
+                    positiveGraze2cmProbe.hitEastMeters,
+                    positiveGraze2cmProbe.hitNorthMeters,
+                    negativeGraze5cmProbe.hitFoundFlag,
+                    negativeGraze50cmProbe.hitFoundFlag
                 );
                 boundaryEngine.shutdown();
                 return false;
             }
             std::printf(
-                "[test-gpu] #120 P2 shallow 64m D3 DDA ridge & corner-clip (12.8/21.2/29.7m chords): E7872=%.2f m | E9856=%.2f m | maxCornerErr=%.2f m (PASS)\n",
-                ridgeHitEast7872, ridgeHitEast9856, worstCornerNorthErrorMeters
+                "[test-gpu] #120 P2 shallow 64m D3 DDA ridge, corner-clip & bilinear saddle: "
+                "E7872=%.2f m | E9856=%.2f m | maxCornerErr=%.2f m | "
+                "saddle(peakRaw=%.5fm curved=%.5fm graze-30cm=HIT@(%.1f,%.1f) graze-2cm=HIT@(%.1f,%.1f) +5cm=MISS +50cm=MISS) (PASS)\n",
+                ridgeHitEast7872,
+                ridgeHitEast9856,
+                worstCornerNorthErrorMeters,
+                verticalPeakProbe.hitSurfaceHeightMeters,
+                verticalPeakCurvedY,
+                positiveGraze30cmProbe.hitEastMeters,
+                positiveGraze30cmProbe.hitNorthMeters,
+                positiveGraze2cmProbe.hitEastMeters,
+                positiveGraze2cmProbe.hitNorthMeters
             );
         }
 
