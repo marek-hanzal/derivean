@@ -1,5 +1,7 @@
 #include "camera/fn/CameraOperations.hpp"
 
+#include "math/fn/Vector3DoubleOperations.hpp"
+
 #include <cmath>
 #include <glm/geometric.hpp>
 #include <glm/gtc/matrix_transform.hpp>
@@ -83,6 +85,35 @@ CameraRay computeCameraRayFromNormalizedScreen(
         upDirection * (normalizedDeviceY * tangentHalfFieldOfView)
     );
     return CameraRay{eyePosition, rayDirection};
+}
+
+CameraRay reprojectSurfaceCameraRay(
+    const CameraRay& ray,
+    const voxel::SurfaceAnchor& sourceAnchor,
+    const voxel::SurfaceAnchor& destinationAnchor
+) noexcept {
+    using namespace simulation::math;
+    const auto toPlanetFrame = [&](const glm::vec3& localVector) {
+        return addVectors(
+            addVectors(scaleVector(sourceAnchor.eastAxis, localVector.x), scaleVector(sourceAnchor.upAxis, localVector.y)),
+            scaleVector(sourceAnchor.northAxis, -localVector.z)
+        );
+    };
+    const auto toDestinationFrame = [&](const Vector3Double& planetVector) {
+        return glm::vec3{
+            static_cast<float>(computeDotProduct(planetVector, destinationAnchor.eastAxis)),
+            static_cast<float>(computeDotProduct(planetVector, destinationAnchor.upAxis)),
+            static_cast<float>(-computeDotProduct(planetVector, destinationAnchor.northAxis)),
+        };
+    };
+    const Vector3Double anchorOriginDisplacement = subtractVectors(
+        scaleVector(sourceAnchor.upAxis, sourceAnchor.planetRadiusMeters),
+        scaleVector(destinationAnchor.upAxis, destinationAnchor.planetRadiusMeters)
+    );
+    return CameraRay{
+        toDestinationFrame(addVectors(anchorOriginDisplacement, toPlanetFrame(ray.origin))),
+        toDestinationFrame(normalizeVector(toPlanetFrame(ray.directionUnit))),
+    };
 }
 
 } // namespace derivean::engine::camera

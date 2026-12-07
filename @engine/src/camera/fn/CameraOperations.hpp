@@ -3,6 +3,7 @@
 #include "camera/type/CameraRay.hpp"
 #include "camera/type/CameraState.hpp"
 #include "camera/type/ViewMode.hpp"
+#include "voxel/type/SurfaceAnchor.hpp"
 
 #include <glm/mat4x4.hpp>
 #include <glm/vec3.hpp>
@@ -29,6 +30,13 @@ CameraRay computeCameraRayFromNormalizedScreen(
     float aspectRatio,
     float normalizedScreenX,
     float normalizedScreenY
+) noexcept;
+
+// Expresses the same ray in the destination tangent frame, including the displacement between anchor origins.
+CameraRay reprojectSurfaceCameraRay(
+    const CameraRay& ray,
+    const voxel::SurfaceAnchor& sourceAnchor,
+    const voxel::SurfaceAnchor& destinationAnchor
 ) noexcept;
 
 } // namespace derivean::engine::camera

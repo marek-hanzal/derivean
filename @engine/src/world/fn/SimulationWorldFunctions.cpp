@@ -1,4 +1,4 @@
-// Cohesive world lifecycle, landing transitions, split simulation clock operations, deterministic 1/60 s micro-step accumulator, orbital time-warp queue, relief envelope, and derived horizon crosshair fallback (890 lines).
+// Cohesive world lifecycle, landing transitions, split simulation clock operations, deterministic 1/60 s micro-step accumulator, orbital time-warp queue, relief envelope, and derived horizon crosshair fallback (877 lines).
 #include "world/fn/SimulationWorldFunctions.hpp"
 
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
@@ -325,26 +325,13 @@ void moveSurfaceCameraAndReanchor(
             worldState.surfaceAnchor.grainOriginNorthMeters = previousGrainNorth + shiftNorthMeters;
             worldState.surfaceAnchorGeneration += 1ULL;
             if (worldState.pendingCrosshairTeleport) {
-                // Preserve a queued Shift+Click teleport ray across same-frame movement reanchors by translating
-                // its origin and reprojecting its ECEF direction into the new anchor's local ENU basis (#110 P2).
-                worldState.pendingTeleportRayOriginMeters.x -= static_cast<float>(shiftEastMeters);
-                worldState.pendingTeleportRayOriginMeters.z += static_cast<float>(shiftNorthMeters);
-                const glm::vec3 oldDir = worldState.pendingTeleportRayDirectionUnit;
-                const auto dirEcef = simulation::math::addVectors(
-                    simulation::math::addVectors(
-                        simulation::math::scaleVector(previousAnchor.eastAxis, static_cast<double>(oldDir.x)),
-                        simulation::math::scaleVector(previousAnchor.upAxis, static_cast<double>(oldDir.y))
-                    ),
-                    simulation::math::scaleVector(previousAnchor.northAxis, static_cast<double>(-oldDir.z))
+                const auto reprojectedRay = camera::reprojectSurfaceCameraRay(
+                    {worldState.pendingTeleportRayOriginMeters, worldState.pendingTeleportRayDirectionUnit},
+                    previousAnchor,
+                    worldState.surfaceAnchor
                 );
-                const glm::vec3 reprojectedDir{
-                    static_cast<float>(simulation::math::computeDotProduct(dirEcef, worldState.surfaceAnchor.eastAxis)),
-                    static_cast<float>(simulation::math::computeDotProduct(dirEcef, worldState.surfaceAnchor.upAxis)),
-                    static_cast<float>(-simulation::math::computeDotProduct(dirEcef, worldState.surfaceAnchor.northAxis)),
-                };
-                if (glm::length(reprojectedDir) > 1.0e-5f) {
-                    worldState.pendingTeleportRayDirectionUnit = glm::normalize(reprojectedDir);
-                }
+                worldState.pendingTeleportRayOriginMeters = reprojectedRay.origin;
+                worldState.pendingTeleportRayDirectionUnit = reprojectedRay.directionUnit;
                 worldState.pendingTeleportAnchorGeneration = worldState.surfaceAnchorGeneration;
             }
             worldState.pendingGpuShiftEastMeters += shiftEastMeters;
