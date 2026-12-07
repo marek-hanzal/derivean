@@ -1,4 +1,4 @@
-// Cohesive GPU contract tests for #81 (replay-owned historical anchor), #87 (epoch-synced reanchor), #91 (same-frame reset+warp), #120 (derived probe/horizon/flight limits), #138 (East-positive longitude parity), and #159 (horizon flow sampling) (1763 lines).
+// Cohesive GPU contract tests for #81 (replay-owned historical anchor), #87 (epoch-synced reanchor), #91 (same-frame reset+warp), #120 (derived probe/horizon/flight limits), #138 (East-positive longitude parity), and #159 (horizon flow sampling) (1766 lines).
 #include "GpuContractTestHelpers.hpp"
 #include "GpuContractTests.hpp"
 #include "LongitudeSignContractTests.hpp"
@@ -1752,6 +1752,9 @@ bool verifyDerivedProbeHorizonAndFlightLimits120(const render::device::GraphicsD
 } // namespace
 
 bool verifyReplayAnchorAndPostJumpSync81And87(const render::device::GraphicsDevice& graphicsDevice) {
+    if (!verifyStaleOrbitalSurfaceEpoch220(graphicsDevice)) {
+        return false;
+    }
     return verifyHorizonFlow159(graphicsDevice) &&
            verifyMidReplayRedirectHistoricalAnchor81(graphicsDevice) &&
            verifyWalkingReanchorSyncsPostJumpPlanet87(graphicsDevice) &&

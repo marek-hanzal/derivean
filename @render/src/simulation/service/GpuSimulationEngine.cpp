@@ -1,4 +1,4 @@
-// Cohesive RAII facade coordinating GPU planet/surface steps, atomic reset uploads and rollback, split-clock canonical macro-step jumps and frame-budgeted orbital time-warp, 4-slot probe ring, D3-gated epoch-synced readbacks, and completion-gated fence retirement (1710 lines).
+// Cohesive RAII facade coordinating GPU planet/surface steps, atomic reset uploads and rollback, split-clock canonical macro-step jumps and frame-budgeted orbital time-warp, 4-slot probe ring, D3-gated epoch-synced readbacks, and completion-gated fence retirement (1712 lines).
 #include "simulation/service/GpuSimulationEngine.hpp"
 
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
@@ -792,8 +792,9 @@ void dispatchRadiativeTimeJumpOnResources(
         return;
     }
 
+    const bool activeSurfaceIsCurrent = worldState.orbitalMacroEpoch == persistence.activeSurfaceBufferMacroEpoch;
     const bool hasUnsyncedLiveSurfaceShift =
-        (worldState.orbitalMacroEpoch == persistence.activeSurfaceBufferMacroEpoch) &&
+        activeSurfaceIsCurrent &&
         !persistence.replayState.isActive &&
         (std::abs(worldState.pendingGpuShiftEastMeters) > 1.0e-6 ||
          std::abs(worldState.pendingGpuShiftNorthMeters) > 1.0e-6);
@@ -835,7 +836,7 @@ void dispatchRadiativeTimeJumpOnResources(
         const bool hasUninitializedSurfaceReset =
             worldState.requiresGpuSurfaceReset &&
             resources.surfaceResetDomainsInitializedAnchorGeneration != worldState.surfaceAnchorGeneration;
-        if (!persistence.replayState.isActive && !hasUninitializedSurfaceReset) {
+        if (activeSurfaceIsCurrent && !persistence.replayState.isActive && !hasUninitializedSurfaceReset) {
             dispatchSurfaceRadiativeCoolingPassWithClock(
                 commandBuffer,
                 resources,
@@ -1413,6 +1414,7 @@ void dispatchFrameSimulation(
     const bool hasUninitializedSurfaceReset =
         worldState.requiresGpuSurfaceReset &&
         resources.surfaceResetDomainsInitializedAnchorGeneration != worldState.surfaceAnchorGeneration;
+    const bool activeSurfaceReady = !activeSurfaceStale && !hasUninitializedSurfaceReset;
 
     if (stepDeltaSeconds > 0.0) {
         const auto currentWorldClock = engine::world::resolveWorldSimulationClock(worldState);
@@ -1435,7 +1437,7 @@ void dispatchFrameSimulation(
             stepStartClock,
             stepDeltaSeconds
         );
-        if (!persistence.replayState.isActive && !hasUninitializedSurfaceReset) {
+        if (activeSurfaceReady && !persistence.replayState.isActive) {
             dispatchSurfaceStep(
                 commandBuffer,
                 resources,
@@ -1448,7 +1450,7 @@ void dispatchFrameSimulation(
         }
     }
 
-    if (persistence.replayState.isActive) {
+    if (!activeSurfaceStale && persistence.replayState.isActive) {
         const bool isPausedReplayFrame = worldState.isSimulationPaused && (stepDeltaSeconds <= 0.0);
         advanceReplayBudgetOnCommandBuffer(
             commandBuffer,
@@ -1462,9 +1464,9 @@ void dispatchFrameSimulation(
 
     const std::uint32_t probeSlot = resources.nextProbeBufferIndex;
     const bool shouldDispatchProbe =
+        activeSurfaceReady &&
         !persistence.replayState.isActive &&
         !hasUnsyncedLiveSurfaceShift &&
-        !hasUninitializedSurfaceReset &&
         resources.probeOutputBuffer != nullptr &&
         resources.probeDownloadBuffers[probeSlot] != nullptr;
     const bool probeDispatched = shouldDispatchProbe &&
