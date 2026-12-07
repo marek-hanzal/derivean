@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <cstdint>
 #include <glm/vec4.hpp>
 
@@ -50,6 +51,7 @@ struct RadiativeJumpUniforms {
     glm::vec4 interiorIsostasyParameters{1880.0f, 6.31152e10f, 120000.0f, 3.0e-5f};
     // x = lithosphericIsothermK, y = maxIsostaticReliefMeters, z = basaltMaterialSlot, w = graniteMaterialSlot
     glm::vec4 interiorIsostasyBoundsParameters{1473.15f, 9000.0f, 0.0f, 0.0f};
+    std::array<std::uint32_t, 4> crustAgeDurationWords{};
 };
 
 } // namespace derivean::render::simulation

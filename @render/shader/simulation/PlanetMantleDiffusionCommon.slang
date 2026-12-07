@@ -3,6 +3,7 @@
 // for fast-math-immune, bit-identically conservative GPU Chebyshev mantle diffusion on orthogonal SCVT meshes
 // (Droniou 2014; Tal-Ezer & Kosloff 1984; Bergamaschi & Vianello 2000; Dekker 1971).
 #include "simulation/RadiativeTransferCommon.slang"
+#include "simulation/WideUnsignedMultiply.slang"
 
 struct PlanetMantleDiffusionStencil {
     uint4 neighborCellIndicesLow;
@@ -80,22 +81,6 @@ float2 convertFixed64ToScaledTemperaturePairGpu(int2 fixedValue, float relativeI
     const float lowTemperature =
         (float(asuint(fixedValue.y)) * (1.0 / 1099511627776.0)) * relativeInverseArea;
     return float2(highTemperature, lowTemperature);
-}
-
-void multiplyUnsigned32x32To64Gpu(uint firstFactor, uint secondFactor, out uint productHigh, out uint productLow) {
-    const uint firstLow = firstFactor & 0xFFFFu;
-    const uint firstHigh = firstFactor >> 16u;
-    const uint secondLow = secondFactor & 0xFFFFu;
-    const uint secondHigh = secondFactor >> 16u;
-
-    const uint lowLow = firstLow * secondLow;
-    const uint lowHigh = firstLow * secondHigh;
-    const uint highLow = firstHigh * secondLow;
-    const uint highHigh = firstHigh * secondHigh;
-
-    const uint middleLow = (lowLow >> 16u) + (lowHigh & 0xFFFFu) + (highLow & 0xFFFFu);
-    productLow = (lowLow & 0xFFFFu) | (middleLow << 16u);
-    productHigh = highHigh + (lowHigh >> 16u) + (highLow >> 16u) + (middleLow >> 16u);
 }
 
 // Multiplies signed Q23.40 fixed-point value by scalarCoefficient (|scalar| <= 2.0) with unbiased round-to-nearest.

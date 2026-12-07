@@ -1,6 +1,7 @@
-// Cohesive GPU planet continuum step, continuous solar/interior/Slice 4.3 jump dispatch, and atomic split-clock async/blocking planet+mantle readback harvest & sync (922 lines).
+// Cohesive GPU planet continuum step, continuous solar/interior/Slice 4.3 jump dispatch, and atomic split-clock async/blocking planet+mantle readback harvest & sync (925 lines).
 #include "simulation/fn/PlanetComputeDispatch.hpp"
 
+#include "gpu/fn/GpuCrustAgeEncoding.hpp"
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
 #include "interior/fn/InteriorProperties.hpp"
 #include "material/type/MaterialIdentifier.hpp"
@@ -192,6 +193,7 @@ RadiativeJumpUniforms buildRadiativeJumpUniforms(
     RadiativeJumpUniforms jumpUniforms{};
     jumpUniforms.elementCount = elementCount;
     jumpUniforms.jumpDeltaSeconds = static_cast<float>(jumpDeltaSeconds);
+    jumpUniforms.crustAgeDurationWords = engine::gpu::packGpuCrustAgeSeconds(jumpDeltaSeconds);
     jumpUniforms.spaceBackgroundTemperatureKelvin =
         static_cast<float>(worldState.planetConfiguration.spaceBackgroundTemperatureKelvin);
     jumpUniforms.thermalMixedLayerReferenceDepthMeters =
@@ -365,6 +367,7 @@ void dispatchPlanetContinuumStep(
         PlanetCellUpdateUniforms cellUniforms{};
         cellUniforms.cellCount = resources.planetCellCount;
         cellUniforms.stepDeltaSeconds = static_cast<float>(stepDeltaSeconds);
+        cellUniforms.crustAgeDurationWords = engine::gpu::packGpuCrustAgeSeconds(stepDeltaSeconds);
         cellUniforms.gravityMetersPerSecondSquared =
             static_cast<float>(worldState.planetConfiguration.surfaceGravityMetersPerSecondSquared);
         cellUniforms.minimumTurbulentDragCoefficient =
@@ -652,7 +655,7 @@ bool applyPlanetSnapshotToWorldState(
             livePlanet.crustFelsicFraction[cellIndex] =
                 static_cast<double>(layer.crustFelsicFraction);
             livePlanet.crustAgeSeconds[cellIndex] =
-                static_cast<double>(layer.crustAgeSeconds);
+                engine::gpu::readGpuPlanetCrustAgeSeconds(layer);
             livePlanet.lithosphereThicknessMeters[cellIndex] =
                 static_cast<double>(layer.lithosphereThicknessMeters);
             livePlanet.crustBulkDensityKilogramsPerCubicMeter[cellIndex] =

@@ -1,5 +1,8 @@
 #pragma once
 
+#include <cstddef>
+#include <cstdint>
+
 namespace derivean::engine::gpu {
 
 // 96-byte (6 x float4) per-cell GPU storage for Slice 4.2b 2-layer Rayleigh-Benard mantle convection
@@ -12,10 +15,10 @@ struct GpuPlanetMantleLayerState {
     float broadUpperMantleDeltaHigh = 0.0f;
     float broadUpperMantleDeltaLow = 0.0f;
 
-    // float4 #1: Slice 4.3 chemical crust thickness [m], felsicFraction [0..1], crustAge [s], mechanical lithosphere [m].
+    // float4 #1: Slice 4.3 chemical crust thickness [m], felsicFraction [0..1], upper crust-age word, mechanical lithosphere [m].
     float chemicalCrustThicknessMeters = 0.0f;
     float crustFelsicFraction = 0.0f;
-    float crustAgeSeconds = 0.0f;
+    std::uint32_t crustAgeWholeSecondsHigh = 0U;
     float lithosphereThicknessMeters = 0.0f;
 
     // float4 #2: Slice 4.3 derived bulk density [kg/m^3], asthenosphere log10(viscosity [Pa*s]), dynamic & isostatic relief [m].
@@ -39,13 +42,17 @@ struct GpuPlanetMantleLayerState {
     float upperMantleReplenishedFertileFractionLow = 0.0f;
 
     // float4 #5: Slice 4.3 48-bit double-single cumulative melt depletion of the Rayleigh-Benard
-    // replenished lower-mantle component [kg/m^2] (#95).
+    // replenished lower-mantle component [kg/m^2] (#95) and the remaining Q64.32 crust-age words (#167).
     float upperMantleReplenishedDepletedMeltMassHigh = 0.0f;
     float upperMantleReplenishedDepletedMeltMassLow = 0.0f;
-    float replenishedMeltDepletionPaddingZero = 0.0f;
-    float replenishedMeltDepletionPaddingOne = 0.0f;
+    std::uint32_t crustAgeWholeSecondsLow = 0U;
+    std::uint32_t crustAgeFractionalSeconds = 0U;
 };
 
 static_assert(sizeof(GpuPlanetMantleLayerState) == 96U, "GpuPlanetMantleLayerState must be 6 x float4 (96 bytes)");
+
+static_assert(offsetof(GpuPlanetMantleLayerState, crustAgeWholeSecondsHigh) == 24U);
+static_assert(offsetof(GpuPlanetMantleLayerState, crustAgeWholeSecondsLow) == 88U);
+static_assert(offsetof(GpuPlanetMantleLayerState, crustAgeFractionalSeconds) == 92U);
 
 } // namespace derivean::engine::gpu

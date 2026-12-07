@@ -2,6 +2,7 @@
 // Evolves area-scaled heat increments q_k = (A_i / A_ref) * Delta_k in 64-bit integer fixed-point so
 // edge fluxes cancel to literal integer zero across every stage (Droniou 2014; Tal-Ezer & Kosloff 1984;
 // Bergamaschi & Vianello 2000; Dekker 1971).
+#include "simulation/PlanetMantleLayerState.slang"
 #include "simulation/PlanetMantleDiffusionCommon.slang"
 
 struct PlanetCellState {
@@ -12,15 +13,6 @@ struct PlanetCellState {
     float4 doubleSingleLow;
     float4 interiorThermalState;
     float4 interiorEnergyLedger;
-};
-
-struct PlanetMantleLayerState {
-    float4 lowerAndBroadState;
-    float4 crustAndLithosphereState;
-    float4 densityViscosityAndTopography;
-    float4 massConservationState;
-    float4 meltDepletionAndReplenishmentState;
-    float4 replenishedMeltDepletionState;
 };
 
 struct PlanetMantleDiffusionInitializeUniforms {

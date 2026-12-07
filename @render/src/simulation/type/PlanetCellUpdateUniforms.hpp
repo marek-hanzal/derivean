@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <cstdint>
 #include <glm/vec4.hpp>
 
@@ -41,6 +42,7 @@ struct PlanetCellUpdateUniforms {
     glm::vec4 interiorDifferentiationRateParameters{0.35f, 4.0e-7f, 35000.0f, 1500.0f};
     glm::vec4 interiorIsostasyParameters{1880.0f, 6.31152e10f, 120000.0f, 3.0e-5f};
     glm::vec4 interiorIsostasyBoundsParameters{1473.15f, 9000.0f, 0.0f, 0.0f};
+    std::array<std::uint32_t, 4> crustAgeDurationWords{};
 };
 
 } // namespace derivean::render::simulation

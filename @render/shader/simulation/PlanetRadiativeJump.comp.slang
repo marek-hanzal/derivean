@@ -1,4 +1,5 @@
-// Cohesive ping-pong deep-time planetary radiative + solar + 2-layer Rayleigh-Benard mantle convection + Slice 4.3 differentiation/isostasy shader (528 lines).
+// Cohesive ping-pong deep-time planetary radiative + solar + 2-layer Rayleigh-Benard mantle convection + Slice 4.3 differentiation/isostasy shader (529 lines).
+#include "simulation/PlanetMantleLayerState.slang"
 #include "simulation/InteriorThermalCommon.slang"
 #include "simulation/SolarInsolationCommon.slang"
 
@@ -30,15 +31,6 @@ struct PlanetCellState {
     float4 interiorEnergyLedger;
 };
 
-struct PlanetMantleLayerState {
-    float4 lowerAndBroadState;            // x = lowerDelta hi, y = low, z = broadDelta hi, w = low
-    float4 crustAndLithosphereState;      // x = chemicalCrustM, y = felsicFrac, z = crustAgeS, w = lithosphereM
-    float4 densityViscosityAndTopography; // x = crustDensity, y = asthLog10Vis, z = dynTopoM, w = isostaticBedrockM
-    float4 massConservationState;         // x = crustMassKgPerM2, y = mantleSourceMassDelta, z = cumDelaminated, w = mantleFelsicMassDelta
-    float4 meltDepletionAndReplenishmentState; // x = residentDepletedMeltMass high, y = low, z = replenishedFertileFraction high, w = low
-    float4 replenishedMeltDepletionState;      // x = replenishedDepletedMeltMass high, y = low, z = reserved, w = reserved
-};
-
 struct RadiativeJumpUniforms {
     uint elementCount;
     float jumpDeltaSeconds;
@@ -61,6 +53,7 @@ struct RadiativeJumpUniforms {
     float4 interiorDifferentiationRateParameters;
     float4 interiorIsostasyParameters;
     float4 interiorIsostasyBoundsParameters;
+    uint4 crustAgeDurationWords;
 };
 
 struct PlanetMantleDiffusionState {
@@ -435,11 +428,14 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
         cellState.depthAndMomentum.yzw = float3(0.0, 0.0, 0.0);
     }
     float updatedBedrockElevation = cellState.substrateAndMaterial.x;
-    float4 crustAndLithosphereState = currentMantleLayer.crustAndLithosphereState;
+    float3 crustAndLithosphereState = float3(
+        currentMantleLayer.chemicalCrustAndFelsicFraction, currentMantleLayer.lithosphereThicknessMeters
+    );
+    uint3 crustAgeWords = uint3(currentMantleLayer.crustAgeWholeSecondsHigh, currentMantleLayer.crustAgeLowWords);
     float4 densityViscosityAndTopography = currentMantleLayer.densityViscosityAndTopography;
     float4 massConservationState = currentMantleLayer.massConservationState;
     float4 meltDepletionAndReplenishmentState = currentMantleLayer.meltDepletionAndReplenishmentState;
-    float4 replenishedMeltDepletionState = currentMantleLayer.replenishedMeltDepletionState;
+    float2 replenishedMeltDepletionState = currentMantleLayer.replenishedMeltDepletionState;
     advanceCrustalDifferentiationAndIsostasyGpu(
         uniforms.interiorReservoirParameters,
         uniforms.interiorCrustParameters,
@@ -461,7 +457,9 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
         mantleDeltaLow,
         replenishedUpperMantleFraction,
         uniforms.jumpDeltaSeconds,
+        uniforms.crustAgeDurationWords.xyz,
         crustAndLithosphereState,
+        crustAgeWords,
         densityViscosityAndTopography,
         massConservationState,
         meltDepletionAndReplenishmentState,
@@ -519,7 +517,10 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
         broadUpperMantleDeltaHigh,
         broadUpperMantleDeltaLow
     );
-    outputMantleLayer.crustAndLithosphereState = crustAndLithosphereState;
+    outputMantleLayer.chemicalCrustAndFelsicFraction = crustAndLithosphereState.xy;
+    outputMantleLayer.lithosphereThicknessMeters = crustAndLithosphereState.z;
+    outputMantleLayer.crustAgeWholeSecondsHigh = crustAgeWords.x;
+    outputMantleLayer.crustAgeLowWords = crustAgeWords.yz;
     outputMantleLayer.densityViscosityAndTopography = densityViscosityAndTopography;
     outputMantleLayer.massConservationState = massConservationState;
     outputMantleLayer.meltDepletionAndReplenishmentState = meltDepletionAndReplenishmentState;

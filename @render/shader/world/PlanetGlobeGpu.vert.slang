@@ -1,8 +1,14 @@
 // Cohesive watertight dual-Delaunay planetary vertex shader supporting:
 // 1. Adaptive N=48 / N=4 / N=2 / N=1 1:1 surface-to-space horizon sphere (#107, #108),
 // 2. Smooth subdivided watertight 3D Orbital Globe preview with continuous topographic slope normals, smooth material albedo & GPU-only diagnostic overlays (#97),
-// 3. A three-strip equirectangular flat map. All views use the same vertex format and cell attributes (400 lines).
+// 3. A three-strip equirectangular flat map. All views use the same vertex format and cell attributes (397 lines).
+#include "simulation/PlanetMantleLayerState.slang"
 #include "simulation/PhaseEquilibriumCommon.slang"
+
+float readCrustAgeSecondsForOverlay(PlanetMantleLayerState layer) {
+    return float(layer.crustAgeWholeSecondsHigh) * 4294967296.0 +
+        (float(layer.crustAgeLowWords.x) + float(layer.crustAgeLowWords.y) * (1.0 / 4294967296.0));
+}
 
 struct GlobeVertexUniforms {
     float4x4 viewProjectionMatrix;
@@ -32,15 +38,6 @@ struct PlanetCellState {
     float4 doubleSingleLow;
     float4 interiorThermalState;
     float4 interiorEnergyLedger;
-};
-
-struct PlanetMantleLayerState {
-    float4 lowerAndBroadState;
-    float4 crustAndLithosphereState;
-    float4 densityViscosityAndTopography;
-    float4 massConservationState;
-    float4 meltDepletionAndReplenishmentState;
-    float4 replenishedMeltDepletionState;
 };
 
 #ifdef DERIVEAN_DXIL
@@ -296,13 +293,13 @@ VertexOutput vsMain(uint vertexIdentifier : SV_VertexID) {
             const PlanetMantleLayerState mantleLayer1 = planetMantleLayerStates[cellIndex1];
             const PlanetMantleLayerState mantleLayer2 = planetMantleLayerStates[cellIndex2];
             const float chemicalCrustMeters =
-                w0 * mantleLayer0.crustAndLithosphereState.x +
-                w1 * mantleLayer1.crustAndLithosphereState.x +
-                w2 * mantleLayer2.crustAndLithosphereState.x;
+                w0 * mantleLayer0.chemicalCrustAndFelsicFraction.x +
+                w1 * mantleLayer1.chemicalCrustAndFelsicFraction.x +
+                w2 * mantleLayer2.chemicalCrustAndFelsicFraction.x;
             const float lithosphereMeters =
-                w0 * mantleLayer0.crustAndLithosphereState.w +
-                w1 * mantleLayer1.crustAndLithosphereState.w +
-                w2 * mantleLayer2.crustAndLithosphereState.w;
+                w0 * mantleLayer0.lithosphereThicknessMeters +
+                w1 * mantleLayer1.lithosphereThicknessMeters +
+                w2 * mantleLayer2.lithosphereThicknessMeters;
             const float chemicalFraction = sqrt(
                 clamp(chemicalCrustMeters / max(uniforms.diagnosticOverlayScaleLimits.x, 1.0), 0.0, 1.0)
             );
@@ -341,9 +338,9 @@ VertexOutput vsMain(uint vertexIdentifier : SV_VertexID) {
             const PlanetMantleLayerState mantleLayer1 = planetMantleLayerStates[cellIndex1];
             const PlanetMantleLayerState mantleLayer2 = planetMantleLayerStates[cellIndex2];
             const float crustAgeSeconds =
-                w0 * mantleLayer0.crustAndLithosphereState.z +
-                w1 * mantleLayer1.crustAndLithosphereState.z +
-                w2 * mantleLayer2.crustAndLithosphereState.z;
+                w0 * readCrustAgeSecondsForOverlay(mantleLayer0) +
+                w1 * readCrustAgeSecondsForOverlay(mantleLayer1) +
+                w2 * readCrustAgeSecondsForOverlay(mantleLayer2);
             const float crustAgeYears = max(0.0, crustAgeSeconds / 31557600.0);
             const float referenceScaleYears = max(uniforms.diagnosticOverlayParameters.w, 1.0);
             diagnosticScalar = saturate(log(1.0 + crustAgeYears) / log(1.0 + referenceScaleYears));

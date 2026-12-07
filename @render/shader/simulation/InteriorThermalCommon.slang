@@ -1,9 +1,10 @@
 #pragma once
 // Cohesive Slice 4.1 + 4.2b + 4.3 deep interior mantle reservoir, 4-isotope radiogenic heating, 2-layer emergent Rayleigh-Benard
 // convection & Turing lateral inhibition, heat-pipe, continuous Stefan growth/erosion, piecewise enthalpy-regime geothermal exchange (#141),
-// 3-layer separation, Shaw (1970) & Katz et al. (2003) melt-capped batch melting, felsic conservation & Airy isostasy (1446 lines).
+// 3-layer separation, Shaw (1970) & Katz et al. (2003) melt-capped batch melting, felsic conservation & Airy isostasy (1443 lines).
 // References: Rayleigh (1916); Malkus & Veronis (1958); Chandrasekhar (1961); Turing (1952); Solomatov (1995, 2000); Turcotte & Schubert (2014); Korenaga (2008); Dye (2012); Sleep (1990); Schubert et al. (2001); Moore & Webb (2013); Corless & Jeffrey (2002); Voller, Cross & Markatos (1987); Airy (1855); McKenzie & Bickle (1988); Katz et al. (2003); Shaw (1970); Taylor & McLennan (1985); Hawkesworth & Kemp (2006).
 #include "simulation/PhaseEquilibriumCommon.slang"
+#include "simulation/CrustAge.slang"
 
 float computeOneMinusExpMinusXGpu(float x) {
     if (x <= 0.0) {
@@ -1000,11 +1001,13 @@ void advanceCrustalDifferentiationAndIsostasyGpu(
     float upperMantleDeltaLow,
     float replenishedUpperMantleFraction,
     float deltaSeconds,
-    inout float4 crustAndLithosphereState,
+    uint3 crustAgeDurationWords,
+    inout float3 crustAndLithosphereState,
+    inout uint3 crustAgeWords,
     inout float4 densityViscosityAndTopography,
     inout float4 massConservationState,
     inout float4 meltDepletionAndReplenishmentState,
-    inout float4 replenishedMeltDepletionState,
+    inout float2 replenishedMeltDepletionState,
     inout float bedrockElevationMeters,
     inout uint updatedMaterialIndex
 ) {
@@ -1025,7 +1028,6 @@ void advanceCrustalDifferentiationAndIsostasyGpu(
     // clamp stored thickness on input; derive thickness strictly from authoritative crust mass & density.
     const float safeInputThickness = max(crustAndLithosphereState.x, 0.0);
     float felsicFrac = clamp(crustAndLithosphereState.y, 0.0, 1.0);
-    float crustAge = max(crustAndLithosphereState.z, 0.0);
     const float initialRhoCrust = computeCrustBulkDensityGpu(diffDensityParams, felsicFrac);
     float crustMass = (massConservationState.x > 0.0 || safeInputThickness <= 0.0)
         ? max(massConservationState.x, 0.0)
@@ -1070,7 +1072,7 @@ void advanceCrustalDifferentiationAndIsostasyGpu(
         const float lithThickness = computeMechanicalLithosphereThicknessGpu(
             crustParams, isostasyBoundsParams, safeLid, chemCrust, surfaceTempKelvin, upperMantleTemp
         );
-        crustAndLithosphereState = float4(chemCrust, felsicFrac, crustAge, lithThickness);
+        crustAndLithosphereState = float3(chemCrust, felsicFrac, lithThickness);
         densityViscosityAndTopography = float4(initialRhoCrust, asthLog10Vis, 0.0, densityViscosityAndTopography.w);
         massConservationState = float4(crustMass, mantleSourceMassDelta, cumulativeDelaminated, mantleFelsicMassDelta);
         meltDepletionAndReplenishmentState = float4(
@@ -1079,11 +1081,8 @@ void advanceCrustalDifferentiationAndIsostasyGpu(
             upperMantleReplenishedFertileFractionHigh,
             upperMantleReplenishedFertileFractionLow
         );
-        replenishedMeltDepletionState = float4(
-            upperMantleReplenishedDepletedMeltMassHigh,
-            upperMantleReplenishedDepletedMeltMassLow,
-            0.0,
-            0.0
+        replenishedMeltDepletionState = float2(
+            upperMantleReplenishedDepletedMeltMassHigh, upperMantleReplenishedDepletedMeltMassLow
         );
         return;
     }
@@ -1191,7 +1190,6 @@ void advanceCrustalDifferentiationAndIsostasyGpu(
                     }
                 }
             }
-            crustAge *= (1.0 - remeltDecay);
             chemCrust = crustMass / initialRhoCrust;
         }
 
@@ -1310,8 +1308,10 @@ void advanceCrustalDifferentiationAndIsostasyGpu(
                             actualMinFelsic,
                             actualMaxFelsic
                         );
-                        const float survivingFrac = oldCrustMass / newCrustMass;
-                        crustAge = (crustAge + deltaSeconds) * survivingFrac;
+                        const float survivingFraction = oldCrustMass / newCrustMass;
+                        crustAgeWords = retainCrustAgeFractionGpu(
+                            addCrustAgeDurationGpu(crustAgeWords, crustAgeDurationWords), survivingFraction
+                        );
                         crustMass = newCrustMass;
                         felsicFrac = newFelsicFrac;
                         mantleSourceMassDelta -= actualAddedMass;
@@ -1358,18 +1358,18 @@ void advanceCrustalDifferentiationAndIsostasyGpu(
                             );
                         }
                     } else if (isRheologicallyLocked) {
-                        crustAge += deltaSeconds;
+                        crustAgeWords = addCrustAgeDurationGpu(crustAgeWords, crustAgeDurationWords);
                     }
                 } else if (isRheologicallyLocked) {
-                    crustAge += deltaSeconds;
+                    crustAgeWords = addCrustAgeDurationGpu(crustAgeWords, crustAgeDurationWords);
                 }
             } else if (isRheologicallyLocked) {
-                crustAge += deltaSeconds;
+                crustAgeWords = addCrustAgeDurationGpu(crustAgeWords, crustAgeDurationWords);
             }
         } else if (isRheologicallyLocked) {
-            crustAge += deltaSeconds;
+            crustAgeWords = addCrustAgeDurationGpu(crustAgeWords, crustAgeDurationWords);
         } else {
-            crustAge = 0.0;
+            crustAgeWords = uint3(0u);
         }
 
         const float preReworkRho = computeCrustBulkDensityGpu(diffDensityParams, felsicFrac);
@@ -1428,7 +1428,7 @@ void advanceCrustalDifferentiationAndIsostasyGpu(
         }
     }
 
-    crustAndLithosphereState = float4(chemCrust, felsicFrac, crustAge, lithThickness);
+    crustAndLithosphereState = float3(chemCrust, felsicFrac, lithThickness);
     densityViscosityAndTopography = float4(rhoCrust, asthLog10Vis, dynamicSwell, newIsostaticElev);
     massConservationState = float4(crustMass, mantleSourceMassDelta, cumulativeDelaminated, mantleFelsicMassDelta);
     meltDepletionAndReplenishmentState = float4(
@@ -1437,10 +1437,7 @@ void advanceCrustalDifferentiationAndIsostasyGpu(
         upperMantleReplenishedFertileFractionHigh,
         upperMantleReplenishedFertileFractionLow
     );
-    replenishedMeltDepletionState = float4(
-        upperMantleReplenishedDepletedMeltMassHigh,
-        upperMantleReplenishedDepletedMeltMassLow,
-        0.0,
-        0.0
+    replenishedMeltDepletionState = float2(
+        upperMantleReplenishedDepletedMeltMassHigh, upperMantleReplenishedDepletedMeltMassLow
     );
 }

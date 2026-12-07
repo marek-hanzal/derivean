@@ -1,6 +1,7 @@
-// Cohesive parallel E-core GPU planet snapshot conservation, deep interior, Slice 4.3 3-layer & Slice 4.4 elevation histogram diagnostics reduction (435 lines).
+// Cohesive parallel E-core GPU planet snapshot conservation, deep interior, Slice 4.3 3-layer & Slice 4.4 elevation histogram diagnostics reduction (436 lines).
 #include "simulation/fn/ComputeGpuPlanetDiagnostics.hpp"
 
+#include "gpu/fn/GpuCrustAgeEncoding.hpp"
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
 #include "time/fn/SimulationClockOperations.hpp"
 #include "interior/fn/InteriorProperties.hpp"
@@ -189,7 +190,7 @@ derivean::simulation::planet::PlanetDiagnostics computeGpuPlanetDiagnostics(
                 const double chemCrust = static_cast<double>(layer.chemicalCrustThicknessMeters);
                 const double lith = static_cast<double>(layer.lithosphereThicknessMeters);
                 const double felsic = static_cast<double>(layer.crustFelsicFraction);
-                const double age = static_cast<double>(layer.crustAgeSeconds);
+                const double age = engine::gpu::readGpuPlanetCrustAgeSeconds(layer);
                 const double crustDensity = static_cast<double>(layer.crustBulkDensityKilogramsPerCubicMeter);
                 local.totalChemicalCrustArea += chemCrust * area;
                 local.maximumChemicalCrustMeters = std::max(local.maximumChemicalCrustMeters, chemCrust);

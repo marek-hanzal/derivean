@@ -1,4 +1,5 @@
-// Cohesive SCVT planet continuum update: advection, solar/radiative balance, 2-layer Rayleigh-Benard mantle convection, Slice 4.3 differentiation/isostasy, equilibration & rheology (560 lines).
+// Cohesive SCVT planet continuum update: advection, solar/radiative balance, 2-layer Rayleigh-Benard mantle convection, Slice 4.3 differentiation/isostasy, equilibration & rheology (561 lines).
+#include "simulation/PlanetMantleLayerState.slang"
 #include "simulation/ContinuumViscosity.slang"
 #include "simulation/InteriorThermalCommon.slang"
 #include "simulation/SolarInsolationCommon.slang"
@@ -31,15 +32,6 @@ struct PlanetCellState {
     float4 interiorEnergyLedger; // x = cumRadiogenic high, y = low, z = cumGeothermal high, w = low
 };
 
-struct PlanetMantleLayerState {
-    float4 lowerAndBroadState;            // x = lowerDelta hi, y = low, z = broadDelta hi, w = low
-    float4 crustAndLithosphereState;      // x = chemicalCrustM, y = felsicFrac, z = crustAgeS, w = lithosphereM
-    float4 densityViscosityAndTopography; // x = crustDensity, y = asthLog10Vis, z = dynTopoM, w = isostaticBedrockM
-    float4 massConservationState;         // x = crustMassKgPerM2, y = mantleSourceMassDelta, z = cumDelaminated, w = mantleFelsicMassDelta
-    float4 meltDepletionAndReplenishmentState; // x = residentDepletedMeltMass high, y = low, z = replenishedFertileFraction high, w = low
-    float4 replenishedMeltDepletionState;      // x = replenishedDepletedMeltMass high, y = low, z = reserved, w = reserved
-};
-
 struct PlanetEdgeFlux {
     float4 scalarAndNormalFluxes;
     float4 tangentialFlux;
@@ -67,6 +59,7 @@ struct CellUpdateUniforms {
     float4 interiorDifferentiationRateParameters;
     float4 interiorIsostasyParameters;
     float4 interiorIsostasyBoundsParameters;
+    uint4 crustAgeDurationWords;
 };
 
 struct PlanetMantleDiffusionState {
@@ -467,11 +460,14 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
     }
 
     float updatedBedrockElevation = currentState.substrateAndMaterial.x;
-    float4 crustAndLithosphereState = currentMantleLayer.crustAndLithosphereState;
+    float3 crustAndLithosphereState = float3(
+        currentMantleLayer.chemicalCrustAndFelsicFraction, currentMantleLayer.lithosphereThicknessMeters
+    );
+    uint3 crustAgeWords = uint3(currentMantleLayer.crustAgeWholeSecondsHigh, currentMantleLayer.crustAgeLowWords);
     float4 densityViscosityAndTopography = currentMantleLayer.densityViscosityAndTopography;
     float4 massConservationState = currentMantleLayer.massConservationState;
     float4 meltDepletionAndReplenishmentState = currentMantleLayer.meltDepletionAndReplenishmentState;
-    float4 replenishedMeltDepletionState = currentMantleLayer.replenishedMeltDepletionState;
+    float2 replenishedMeltDepletionState = currentMantleLayer.replenishedMeltDepletionState;
     advanceCrustalDifferentiationAndIsostasyGpu(
         uniforms.interiorReservoirParameters,
         uniforms.interiorCrustParameters,
@@ -493,7 +489,9 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
         mantleDeltaLow,
         replenishedUpperMantleFraction,
         stepSeconds,
+        uniforms.crustAgeDurationWords.xyz,
         crustAndLithosphereState,
+        crustAgeWords,
         densityViscosityAndTopography,
         massConservationState,
         meltDepletionAndReplenishmentState,
@@ -551,7 +549,10 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
         broadUpperMantleDeltaHigh,
         broadUpperMantleDeltaLow
     );
-    outputMantleLayer.crustAndLithosphereState = crustAndLithosphereState;
+    outputMantleLayer.chemicalCrustAndFelsicFraction = crustAndLithosphereState.xy;
+    outputMantleLayer.lithosphereThicknessMeters = crustAndLithosphereState.z;
+    outputMantleLayer.crustAgeWholeSecondsHigh = crustAgeWords.x;
+    outputMantleLayer.crustAgeLowWords = crustAgeWords.yz;
     outputMantleLayer.densityViscosityAndTopography = densityViscosityAndTopography;
     outputMantleLayer.massConservationState = massConservationState;
     outputMantleLayer.meltDepletionAndReplenishmentState = meltDepletionAndReplenishmentState;

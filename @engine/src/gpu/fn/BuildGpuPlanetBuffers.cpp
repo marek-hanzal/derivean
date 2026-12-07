@@ -1,5 +1,7 @@
-// Packs the simulation buffers for the same planetary grid: edge geometry, cell topology and initial surface and interior state (296 lines).
+// Packs the simulation buffers for the same planetary grid: edge geometry, cell topology and initial surface and interior state (299 lines).
 #include "gpu/fn/BuildGpuInitialBuffers.hpp"
+
+#include "gpu/fn/GpuCrustAgeEncoding.hpp"
 
 #include "material/fn/MaterialCatalog.hpp"
 #include "material/fn/PhaseEquilibrium.hpp"
@@ -210,9 +212,10 @@ std::vector<GpuPlanetMantleLayerState> buildGpuPlanetInitialMantleLayerStates(
         const float felsicFrac = (cellIndex < planetState.crustFelsicFraction.size())
             ? static_cast<float>(planetState.crustFelsicFraction[cellIndex])
             : 0.0f;
-        const float crustAge = (cellIndex < planetState.crustAgeSeconds.size())
-            ? static_cast<float>(planetState.crustAgeSeconds[cellIndex])
-            : 0.0f;
+        const double crustAgeSeconds = (cellIndex < planetState.crustAgeSeconds.size())
+            ? planetState.crustAgeSeconds[cellIndex]
+            : 0.0;
+        const auto crustAgeWords = packGpuCrustAgeSeconds(crustAgeSeconds);
         const float lithThickness = (cellIndex < planetState.lithosphereThicknessMeters.size())
             ? static_cast<float>(planetState.lithosphereThicknessMeters[cellIndex])
             : 0.0f;
@@ -270,7 +273,7 @@ std::vector<GpuPlanetMantleLayerState> buildGpuPlanetInitialMantleLayerStates(
             broadDeltaLow,
             chemCrust,
             felsicFrac,
-            crustAge,
+            crustAgeWords[0],
             lithThickness,
             crustDensity,
             asthLog10Vis,
@@ -286,8 +289,8 @@ std::vector<GpuPlanetMantleLayerState> buildGpuPlanetInitialMantleLayerStates(
             upperMantleReplenishedFertileFractionLow,
             upperMantleReplenishedDepletedMeltMassHigh,
             upperMantleReplenishedDepletedMeltMassLow,
-            0.0f,
-            0.0f,
+            crustAgeWords[1],
+            crustAgeWords[2],
         };
     }
     return layerStates;
