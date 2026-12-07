@@ -107,7 +107,9 @@ struct PlanetInteriorConfiguration {
     double maximumChemicalCrustThicknessMeters = 35000.0;
     double crustalReworkingThresholdThicknessMeters = 1500.0;
     double crustalReworkingTemperatureThresholdKelvin = 1880.0;
-    double crustalReworkingTimescaleSeconds = 2000.0 * 365.25 * 86400.0;
+    // Hadean heat-pipe basal anatexis & restite-delamination timescale matched to volcanic plateau buildup
+    // so thick hot mafic basalt plateaus (Katz et al. 2003; C_liquid ~= 0.10-0.25) rework into Granite (f >= 0.70) over ~1-2 kyr.
+    double crustalReworkingTimescaleSeconds = 200.0 * 365.25 * 86400.0;
     double plumeDynamicSwellDepthMeters = 120000.0;
     double lithosphericIsothermTemperatureKelvin = 1473.15;                    // 1200 C mechanical lithosphere base
     double maximumIsostaticReliefMeters = 9000.0;

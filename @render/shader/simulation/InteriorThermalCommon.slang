@@ -1,6 +1,6 @@
 #pragma once
 // Cohesive Slice 4.1 + 4.2b + 4.3 deep interior mantle reservoir, 4-isotope radiogenic heating, 2-layer emergent Rayleigh-Benard
-// convection & Turing lateral inhibition, heat-pipe, continuous Stefan growth/erosion, 3-layer separation, Shaw (1970) & Katz et al. (2003) batch melting, felsic conservation & Airy isostasy (774 lines).
+// convection & Turing lateral inhibition, heat-pipe, continuous Stefan growth/erosion, 3-layer separation, Shaw (1970) & Katz et al. (2003) batch melting, felsic conservation & Airy isostasy (827 lines).
 // References: Rayleigh (1916); Malkus & Veronis (1958); Chandrasekhar (1961); Turing (1952); Solomatov (1995, 2000); Turcotte & Schubert (2014); Korenaga (2008); Dye (2012); Sleep (1990); Schubert et al. (2001); Moore & Webb (2013); Corless & Jeffrey (2002); Airy (1855); McKenzie & Bickle (1988); Katz et al. (2003); Shaw (1970); Taylor & McLennan (1985); Hawkesworth & Kemp (2006).
 #include "simulation/PhaseEquilibriumCommon.slang"
 
@@ -275,7 +275,7 @@ float advanceCrustThicknessGpu(
         const float equilibriumSquared = equilibriumThickness * equilibriumThickness;
         const float relaxationFactor = computeOneMinusExpMinusXGpu(twoKappaDt / equilibriumSquared);
         const float updatedSquared = max(0.0, currentSquared + (equilibriumSquared - currentSquared) * relaxationFactor);
-        return clamp(sqrt(updatedSquared), 0.0, maximumLithosphereThickness);
+        return clamp(sqrt(updatedSquared), clampedCrust, equilibriumThickness);
     }
     if (clampedCrust > equilibriumThickness) {
         const float currentTotalThickness = clampedCrust + boundaryLayerThickness;
@@ -289,7 +289,7 @@ float advanceCrustThicknessGpu(
         const float rhs = initialExcessRatio + log(initialExcessRatio) - decayArgument;
         const float updatedExcessRatio = solveWrightOmegaGpu(rhs);
         const float updatedTotalThickness = rawEquilibriumTotalThickness * (1.0 + updatedExcessRatio);
-        return clamp(updatedTotalThickness - boundaryLayerThickness, 0.0, maximumLithosphereThickness);
+        return clamp(updatedTotalThickness - boundaryLayerThickness, equilibriumThickness, clampedCrust);
     }
     return clampedCrust;
 }
@@ -497,22 +497,73 @@ float computeAsthenosphereLog10ViscosityGpu(
     return clamp(log10Ref + deltaLog10, 18.0, 25.0);
 }
 
-// Dry upper-mantle peridotite equilibrium batch partial-melt fraction F(T_u) in [0.01, 1.0]
-// at P = 3.5 GPa (~108 km upper-asthenosphere melting zone):
-//   T_sol(3.5 GPa) = 1358.85 + 132.9*3.5 - 5.1*3.5^2 = 1761.525 K (Katz et al. 2003 Table 2)
-//   T_liq(3.5 GPa) = 2053.15 + 45.0*3.5 - 2.0*3.5^2  = 2186.15 K  (Katz et al. 2003 Table 2)
-//   dT_latent      = T_ref * dS / c_p = 1850 * 400 / 1250 = 592.0 K (McKenzie & Bickle 1988)
-//   F(T_u)         = clamp(((T_u - T_sol) / ((T_liq - T_sol) + dT_latent))^1.5, 0.01, 1.0)
-float computeMantleBatchMeltFractionGpu(float upperMantleTempKelvin) {
-    const float dryPeridotiteSolidus35GPa = 1761.525;
-    const float effectiveEnthalpySpanKelvin = 1016.625;
-    const float supersolidusNormalized = clamp(
-        (upperMantleTempKelvin - dryPeridotiteSolidus35GPa) / effectiveEnthalpySpanKelvin,
+// Dry upper-mantle peridotite isobaric equilibrium batch partial-melt fraction F(P, T_u) in [0, 1]
+// following Katz, Spiegelman & Langmuir (2003, G3, §2.1 Eq. 2-10 & Table 2) at P = 3.5 GPa (~108 km
+// upper-asthenosphere melting zone).
+//
+// Input temperature contract and latent heat accounting:
+//   `upperMantleTemperatureKelvin` is the actual equilibrium in-situ upper-mantle temperature T_u [K]
+//   (the same equilibrium temperature governing Frank-Kamenetskii olivine viscosity, Rayleigh-Benard
+//   buoyancy, heat-pipe conductance, conductive flux, and crustal reworking), NOT an unmelted adiabatic
+//   potential temperature T_p and NOT an enthalpy-equivalent temperature theta = T + F * L / c_p.
+//   In Katz et al. (2003) §2.1, F(P, T) is a direct function of equilibrium temperature T satisfying
+//   F(P, T_solidus) = 0 and F(P, T_liquidus) = 1. Latent heat of fusion (Delta S ~= 400 J/(kg*K),
+//   McKenzie & Bickle 1988; Katz et al. 2003 §4) enters the isentropic decompression energy balance
+//   relating T_p to equilibrium T along an ascending adiabat and must NOT be added to (T_liquidus - T_solidus)
+//   when evaluating F(P, T_u). Surface magma fusion/crystallization latent heat is conserved separately
+//   via fixed-grid total enthalpy theta = T + phi_m * L_f / c_p in PhaseEquilibriumCommon.slang.
+//
+// Katz et al. (2003) Table 2 constants evaluated at P = 3.5 GPa (X_H2O = 0, M_cpx = 0.15):
+//   T_solidus(3.5 GPa)        = 1085.7 + 132.9*3.5 - 5.1*3.5^2 + 273.15 = 1761.525 K (1488.375 C)
+//   T_liquidus_lherz(3.5 GPa) = 1475.0 +  80.0*3.5 - 3.2*3.5^2 + 273.15 = 1988.950 K (1715.800 C)
+//   T_liquidus(3.5 GPa)       = 1780.0 +  45.0*3.5 - 2.0*3.5^2 + 273.15 = 2186.150 K (1913.000 C)
+//   R_cpx(3.5 GPa)            = 0.5 + 0.08*3.5 = 0.78
+//   F_cpx_out(3.5 GPa)        = M_cpx / R_cpx = 0.15 / 0.78 = 5/26 ~= 0.19230769
+//   T_cpx_out(3.5 GPa)        = T_solidus + F_cpx_out^(2/3) * (T_liquidus_lherz - T_solidus)
+//                             ~= 1837.295934 K (1564.145934 C)
+//   Branch 1 (lherzolite, T_solidus < T_u <= T_cpx_out, beta_1 = 1.5):
+//     F = ((T_u - T_solidus) / (T_liquidus_lherz - T_solidus))^(3/2)
+//   Branch 2 (harzburgite after clinopyroxene exhaustion, T_cpx_out < T_u < T_liquidus, beta_2 = 1.5):
+//     F = F_cpx_out + (1 - F_cpx_out) * ((T_u - T_cpx_out) / (T_liquidus - T_cpx_out))^(3/2)
+float computeMantleBatchMeltFractionGpu(float upperMantleTemperatureKelvin) {
+    const float dryPeridotiteSolidusKelvin = 1761.525;
+    const float dryPeridotiteLiquidusKelvin = 2186.15;
+    const float clinopyroxeneExhaustionMeltFraction = 5.0 / 26.0;
+    const float clinopyroxeneExhaustionTemperatureKelvin = 1837.295934050829;
+    const float inverseLherzoliteSpanPerKelvin = 1.0 / 227.425;
+    const float harzburgiteLiquidusSpanKelvin =
+        dryPeridotiteLiquidusKelvin - clinopyroxeneExhaustionTemperatureKelvin;
+    const float inverseHarzburgiteSpanPerKelvin = 1.0 / harzburgiteLiquidusSpanKelvin;
+
+    // SIMD-coherent branchless two-branch Katz et al. (2003) evaluation: zero warp divergence,
+    // zero runtime divisions, and a single hardware sqrt across lherzolite and harzburgite regimes.
+    const float4 lherzoliteBranchParameters = float4(
+        dryPeridotiteSolidusKelvin,
+        inverseLherzoliteSpanPerKelvin,
         0.0,
         1.0
     );
-    const float meltFraction = supersolidusNormalized * sqrt(supersolidusNormalized);
-    return clamp(meltFraction, 0.01, 1.0);
+    const float4 harzburgiteBranchParameters = float4(
+        clinopyroxeneExhaustionTemperatureKelvin,
+        inverseHarzburgiteSpanPerKelvin,
+        clinopyroxeneExhaustionMeltFraction,
+        1.0 - clinopyroxeneExhaustionMeltFraction
+    );
+    const bool isHarzburgiteBranch = (upperMantleTemperatureKelvin > clinopyroxeneExhaustionTemperatureKelvin);
+    const float4 branchParameters = select(
+        bool4(isHarzburgiteBranch, isHarzburgiteBranch, isHarzburgiteBranch, isHarzburgiteBranch),
+        harzburgiteBranchParameters,
+        lherzoliteBranchParameters
+    );
+
+    const float normalizedTemperature = clamp(
+        (upperMantleTemperatureKelvin - branchParameters.x) * branchParameters.y,
+        0.0,
+        1.0
+    );
+    const float meltFraction =
+        branchParameters.z + branchParameters.w * (normalizedTemperature * sqrt(normalizedTemperature));
+    return select(upperMantleTemperatureKelvin >= dryPeridotiteLiquidusKelvin, 1.0, meltFraction);
 }
 
 float computeMechanicalLithosphereThicknessGpu(
@@ -631,7 +682,9 @@ void advanceCrustalDifferentiationAndIsostasyGpu(
         }
 
         const float totalExtractMeters = max(0.0, primaryExtractMeters + volcanicExtractMeters);
-        if (totalExtractMeters > 0.0) {
+        const float batchMeltFraction =
+            (totalExtractMeters > 0.0) ? computeMantleBatchMeltFractionGpu(upperMantleTemp) : 0.0;
+        if (totalExtractMeters > 0.0 && batchMeltFraction > 0.0) {
             const float availableMantleMass = max(0.0, initialMantleSourceMass + mantleSourceMassDelta);
             const float availableMantleFelsicMass = clamp(
                 initialMantleFelsicMass + mantleFelsicMassDelta,
@@ -642,9 +695,9 @@ void advanceCrustalDifferentiationAndIsostasyGpu(
             const float mantleFelsicFrac =
                 (availableMantleMass > 1.0e-6) ? (availableMantleFelsicMass / availableMantleMass) : 0.0;
             // Shaw (1970) Eq. (11) equilibrium batch melting: C_liquid = C_source / (F + D * (1 - F)),
-            // where F is the local thermodynamic batch partial-melt fraction of upper-mantle peridotite
-            // (Katz et al. 2003; McKenzie & Bickle 1988), independent of C_source and step size dt.
-            const float batchMeltFraction = computeMantleBatchMeltFractionGpu(upperMantleTemp);
+            // where F = F(3.5 GPa, T_u) is the Katz et al. (2003) two-branch dry peridotite batch melt
+            // fraction (F = 0 at/below solidus 1761.525 K; F = 1 at/above liquidus 2186.15 K, yielding
+            // C_liquid = C_source identically at complete melting), independent of C_source and step size.
             const float extractFelsicTarget = (mantleFelsicFrac > 0.0)
                 ? clamp(
                       mantleFelsicFrac / (batchMeltFraction + felsicPartitionD * (1.0 - batchMeltFraction)),

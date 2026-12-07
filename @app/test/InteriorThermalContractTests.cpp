@@ -1,4 +1,4 @@
-// Cohesive GPU contract tests for Slice 4.1 (#93), Slice 4.2b (#106) & Slice 4.3 (#95): GPU 48-bit energy closure, emergent 2-layer Rayleigh-Benard plumes, 3-layer separation, Shaw (1970) & Katz et al. (2003) batch melting, crust age, Airy isostatic mountains/basins propagated to D0-D3 voxels, #95 mass-cap/remelt conservation, and same-seed A/B toggles (1930 lines).
+// Cohesive GPU contract tests for Slice 4.1 (#93), Slice 4.2b (#106) & Slice 4.3 (#95): GPU 48-bit energy closure, emergent 2-layer Rayleigh-Benard plumes, 3-layer separation, Shaw (1970) & Katz et al. (2003) batch melting, crust age, Airy isostatic mountains/basins propagated to D0-D3 voxels, #95 mass-cap/remelt conservation, and same-seed A/B toggles (2071 lines).
 #include "GpuContractTestHelpers.hpp"
 #include "GpuContractTests.hpp"
 
@@ -1726,200 +1726,341 @@ bool verifyInteriorThermalEngineAndCrustGrowth93(const render::device::GraphicsD
     }
 
     // 11. Regression (#95 review P1): Independent analytical Shaw (1970) equilibrium batch melting
-    //     C_liquid = C_source / (F + D * (1 - F)) using physical Katz et al. (2003) / McKenzie & Bickle (1988)
-    //     batch partial-melt fraction F(T_u) across 3 temperatures + enriched source linear scaling +
-    //     timestep semigroup consistency (1x10d vs 10x1d AND 1x1mo single dispatch vs 122 sub-day dispatches)
-    //     + exact total & felsic mass closure.
+    //     C_liquid = C_source / (F + D * (1 - F)) driven by the two-branch Katz, Spiegelman & Langmuir (2003,
+    //     §2.1 Eq. 2-10 & Table 2) dry peridotite isobaric melt fraction F(3.5 GPa, T_u) evaluated directly at
+    //     equilibrium upper-mantle temperature T_u (zero ad-hoc latent-heat shift in the liquidus span).
+    //     Verifies independently computed Table 2 expectations across every regime:
+    //       - below solidus (1700.0 K) and at solidus (1761.525 K): F = 0, zero chemical melt extracted while lid grows;
+    //       - incipient lherzolite (+3.475 K above solidus, 1765.0 K) and mid-lherzolite (1800.0 K);
+    //       - clinopyroxene exhaustion knee (T_cpx_out ~= 1837.295934 K, F_cpx_out = 5/26, C_L = 39/110);
+    //       - mid-harzburgite branch (2000.0 K) + 1.5x enriched source linear scaling (C_source = 0.15);
+    //       - exact liquidus (2186.15 K) and super-liquidus plume (2580.0 K): F = 1, C_liquid == C_source == 0.10;
+    //       - timestep semigroup consistency (1x10d vs 10x1d and 1x1mo vs 30x1d + remainder) + mass/felsic closure.
     {
-        constexpr double kDaySeconds = 86400.0;
-        constexpr double kCanonicalMonthSeconds = (365.25 / 12.0) * kDaySeconds; // 30.4375 days
-        constexpr double kDryPeridotiteSolidus35GPa = 1761.525;                  // Katz et al. (2003) Table 2 at 3.5 GPa
-        constexpr double kEffectiveEnthalpySpanKelvin = 1016.625;                // (2186.15 - 1761.525) + 592.0 K latent
-        constexpr double kPartitionD = 1.0 / 9.0;                                // Shaw (1970) Eq. (11)
+        constexpr double secondsPerDay = 86400.0;
+        constexpr double canonicalMonthSeconds = (365.25 / 12.0) * secondsPerDay; // 30.4375 days
+        constexpr double celsiusToKelvinOffset = 273.15;
+        constexpr double referencePressureGigapascals = 3.5;
 
-        auto analyticBatchMeltFraction = [&](double upperMantleTempK) {
-            const double norm =
-                std::clamp((upperMantleTempK - kDryPeridotiteSolidus35GPa) / kEffectiveEnthalpySpanKelvin, 0.0, 1.0);
-            return std::clamp(norm * std::sqrt(norm), 0.01, 1.0);
-        };
-        auto analyticShawLiquidFelsic = [&](double sourceFelsicFrac, double upperMantleTempK) {
-            const double meltF = analyticBatchMeltFraction(upperMantleTempK);
-            return std::clamp(sourceFelsicFrac / (meltF + kPartitionD * (1.0 - meltF)), 0.0, 1.0);
-        };
+        // Raw published Katz, Spiegelman & Langmuir (2003, G3, Table 2) dry peridotite coefficients:
+        constexpr double solidusCoefficientZero = 1085.7;
+        constexpr double solidusCoefficientOne = 132.9;
+        constexpr double solidusCoefficientTwo = -5.1;
+        constexpr double lherzoliteLiquidusCoefficientZero = 1475.0;
+        constexpr double lherzoliteLiquidusCoefficientOne = 80.0;
+        constexpr double lherzoliteLiquidusCoefficientTwo = -3.2;
+        constexpr double liquidusCoefficientZero = 1780.0;
+        constexpr double liquidusCoefficientOne = 45.0;
+        constexpr double liquidusCoefficientTwo = -2.0;
+        constexpr double clinopyroxeneModalFraction = 0.15;
+        constexpr double clinopyroxeneReactionConstantZero = 0.5;
+        constexpr double clinopyroxeneReactionConstantOne = 0.08;
+        constexpr double lherzoliteMeltingExponent = 1.5;
+        constexpr double harzburgiteMeltingExponent = 1.5;
+        constexpr double bulkPartitionCoefficient = 1.0 / 9.0; // Shaw (1970) Eq. (11)
 
-        constexpr std::uint32_t kCellLowF = 100U;      // T_u = 1920 K (low-degree melt, F ~ 0.0615, C_L ~ 0.603)
-        constexpr std::uint32_t kCellMidF = 4000U;     // T_u = 2080 K (plume flank basalt, F ~ 0.1754, C_L ~ 0.375)
-        constexpr std::uint32_t kCellHighF = 8000U;    // T_u = 2580 K (reviewer +330 K cell, F ~ 0.7224, C_L ~ 0.133)
-        constexpr std::uint32_t kCellEnriched = 12000U; // T_u = 2080 K, C_source = 0.15 (1.5x C_source linear check)
-        const std::uint32_t kShawCells[4] = {kCellLowF, kCellMidF, kCellHighF, kCellEnriched};
-        const double kShawSourceFrac[4] = {0.10, 0.10, 0.10, 0.15};
-        const double kShawTargetTempK[4] = {1920.0, 2080.0, 2580.0, 2080.0};
+        const double pressureSquared = referencePressureGigapascals * referencePressureGigapascals;
+        const double independentSolidusKelvin =
+            solidusCoefficientZero + solidusCoefficientOne * referencePressureGigapascals +
+            solidusCoefficientTwo * pressureSquared + celsiusToKelvinOffset;
+        const double independentLherzoliteLiquidusKelvin =
+            lherzoliteLiquidusCoefficientZero + lherzoliteLiquidusCoefficientOne * referencePressureGigapascals +
+            lherzoliteLiquidusCoefficientTwo * pressureSquared + celsiusToKelvinOffset;
+        const double independentLiquidusKelvin =
+            liquidusCoefficientZero + liquidusCoefficientOne * referencePressureGigapascals +
+            liquidusCoefficientTwo * pressureSquared + celsiusToKelvinOffset;
+        const double clinopyroxeneReactionCoefficient =
+            clinopyroxeneReactionConstantZero + clinopyroxeneReactionConstantOne * referencePressureGigapascals;
+        const double independentClinopyroxeneExhaustionFraction =
+            clinopyroxeneModalFraction / clinopyroxeneReactionCoefficient;
+        const double independentClinopyroxeneExhaustionKelvin =
+            independentSolidusKelvin +
+            std::pow(independentClinopyroxeneExhaustionFraction, 1.0 / lherzoliteMeltingExponent) *
+                (independentLherzoliteLiquidusKelvin - independentSolidusKelvin);
 
-        auto buildShawWorld = [&]() {
-            engine::world::SimulationWorldState w = engine::world::createInitialSimulationWorld(95ULL);
-            w.planetConfiguration.enableRadiativeCoolingToSpace = false;
-            w.planetConfiguration.astronomyConfiguration.enableSolarInsolation = false;
-            w.planetConfiguration.interiorConfiguration.enableRadiogenicDecay = false;
-            w.planetConfiguration.interiorConfiguration.enableInteriorGeothermalHeat = true;
-            w.planetConfiguration.interiorConfiguration.enableDifferentiationAndIsostasy = true;
-            w.planetConfiguration.interiorConfiguration.upperMantleLateralDiffusivitySquareMetersPerSecond = 0.0;
-            w.planetConfiguration.interiorConfiguration.lowerMantleLateralDiffusivitySquareMetersPerSecond = 0.0;
-            w.planetConfiguration.interiorConfiguration.broadInhibitionDiffusivitySquareMetersPerSecond = 0.0;
-            w.planetConfiguration.interiorConfiguration.rayleighBenardPlumeConductanceWattsPerSquareMeterKelvin = 0.0;
-            w.initialPlanetState = planet::initializePlanetState(w.planetGrid, w.planetConfiguration);
-
-            const auto& cfg = w.planetConfiguration.interiorConfiguration;
-            const auto primaryMat = w.initialPlanetState.primaryFluidMaterial;
-            const double mSource0 = interior::computeInitialUpperMantleSourceMassKilogramsPerSquareMeter(cfg);
-            const double mFelsic0 = interior::computeInitialUpperMantleFelsicMassKilogramsPerSquareMeter(cfg);
-            const double coldTheta = material::computeSpecificEnthalpyEquivalentKelvin(400.0, primaryMat);
-            const auto coldEq = material::equilibratePhaseFromEnthalpy(coldTheta, primaryMat);
-
-            for (int k = 0; k < 4; ++k) {
-                const std::uint32_t idx = kShawCells[k];
-                const double hFluid = w.initialPlanetState.fluidDepthMeters[idx];
-                w.initialPlanetState.depthTemperatureProduct[idx] = hFluid * coldTheta;
-                w.initialPlanetState.temperatureKelvin[idx] = coldEq.temperatureKelvin;
-                w.initialPlanetState.solidFraction[idx] = coldEq.solidFraction;
-                w.initialPlanetState.crustThicknessMeters[idx] = 70000.0;
-                w.initialPlanetState.mantleTemperatureDeltaKelvin[idx] =
-                    kShawTargetTempK[k] - cfg.initialMantlePotentialTemperatureKelvin;
-                w.initialPlanetState.chemicalCrustThicknessMeters[idx] = 0.0;
-                w.initialPlanetState.chemicalCrustMassKilogramsPerSquareMeter[idx] = 0.0;
-                w.initialPlanetState.mantleSourceMassDeltaKilogramsPerSquareMeter[idx] = 0.0;
-                w.initialPlanetState.mantleFelsicMassDeltaKilogramsPerSquareMeter[idx] =
-                    kShawSourceFrac[k] * mSource0 - mFelsic0;
-                w.initialPlanetState.crustFelsicFraction[idx] = 0.0;
-                w.initialPlanetState.crustBulkDensityKilogramsPerCubicMeter[idx] =
-                    interior::computeCrustBulkDensityKilogramsPerCubicMeter(cfg, 0.0);
+        auto evaluateIndependentKatzMeltFraction = [&](double equilibriumTemperatureKelvin) -> double {
+            if (equilibriumTemperatureKelvin <= independentSolidusKelvin) {
+                return 0.0;
             }
-            w.currentPlanetState = w.initialPlanetState;
-            w.isSimulationPaused = true;
-            engine::world::switchActiveViewMode(w, engine::camera::ViewMode::OrbitalGlobe);
-            return w;
+            if (equilibriumTemperatureKelvin >= independentLiquidusKelvin) {
+                return 1.0;
+            }
+            if (equilibriumTemperatureKelvin <= independentClinopyroxeneExhaustionKelvin) {
+                const double normalizedLherzolite =
+                    (equilibriumTemperatureKelvin - independentSolidusKelvin) /
+                    (independentLherzoliteLiquidusKelvin - independentSolidusKelvin);
+                return std::pow(normalizedLherzolite, lherzoliteMeltingExponent);
+            }
+            const double normalizedHarzburgite =
+                (equilibriumTemperatureKelvin - independentClinopyroxeneExhaustionKelvin) /
+                (independentLiquidusKelvin - independentClinopyroxeneExhaustionKelvin);
+            return independentClinopyroxeneExhaustionFraction +
+                   (1.0 - independentClinopyroxeneExhaustionFraction) *
+                       std::pow(normalizedHarzburgite, harzburgiteMeltingExponent);
+        };
+        auto evaluateIndependentShawLiquidFelsic = [&](double sourceFelsicFraction, double equilibriumTemperatureKelvin) -> double {
+            const double meltFraction = evaluateIndependentKatzMeltFraction(equilibriumTemperatureKelvin);
+            return std::clamp(
+                sourceFelsicFraction / (meltFraction + bulkPartitionCoefficient * (1.0 - meltFraction)),
+                0.0,
+                1.0
+            );
         };
 
-        // 11a. 1-day GPU jump verifying exact Shaw (1970) analytical match across 3 temperatures + enriched source.
-        engine::world::SimulationWorldState dayWorld = buildShawWorld();
-        render::simulation::GpuSimulationEngine dayEngine;
-        if (!dayEngine.initialize(graphicsDevice, dayWorld)) {
+        struct BatchMeltingProbeCase {
+            std::uint32_t cellIndex;
+            double targetTemperatureKelvin;
+            double sourceFelsicFraction;
+            double initialConductiveLidMeters;
+            bool expectZeroMeltExtraction;
+        };
+
+        constexpr std::size_t probeCaseCount = 9U;
+        const BatchMeltingProbeCase probeCases[probeCaseCount] = {
+            {100U, 1700.0, 0.10, 5.0, true},                                        // 0: subsolidus (F = 0)
+            {2000U, independentSolidusKelvin, 0.10, 5.0, true},                     // 1: exact solidus 1761.525 K (F = 0)
+            {4000U, 1765.0, 0.10, 5.0, false},                                      // 2: incipient lherzolite (F ~= 0.00189)
+            {6000U, 1800.0, 0.10, 5.0, false},                                      // 3: mid-lherzolite branch (F ~= 0.06958)
+            {8000U, independentClinopyroxeneExhaustionKelvin, 0.10, 5.0, false},    // 4: cpx-out knee (F = 5/26 ~= 0.19231)
+            {10000U, 2000.0, 0.10, 70000.0, false},                                 // 5: mid-harzburgite branch (F ~= 0.44957)
+            {12000U, independentLiquidusKelvin, 0.10, 70000.0, false},              // 6: exact liquidus 2186.15 K (F = 1, C_L = 0.10)
+            {14000U, 2580.0, 0.10, 70000.0, false},                                 // 7: super-liquidus plume 2580 K (F = 1, C_L = 0.10)
+            {16000U, 2000.0, 0.15, 70000.0, false},                                 // 8: enriched harzburgite (1.5x C_source check)
+        };
+
+        auto buildBatchMeltingWorld = [&]() {
+            engine::world::SimulationWorldState world = engine::world::createInitialSimulationWorld(95ULL);
+            world.planetConfiguration.enableRadiativeCoolingToSpace = false;
+            world.planetConfiguration.astronomyConfiguration.enableSolarInsolation = false;
+            world.planetConfiguration.interiorConfiguration.enableRadiogenicDecay = false;
+            world.planetConfiguration.interiorConfiguration.enableInteriorGeothermalHeat = true;
+            world.planetConfiguration.interiorConfiguration.enableDifferentiationAndIsostasy = true;
+            world.planetConfiguration.interiorConfiguration.upperMantleLateralDiffusivitySquareMetersPerSecond = 0.0;
+            world.planetConfiguration.interiorConfiguration.lowerMantleLateralDiffusivitySquareMetersPerSecond = 0.0;
+            world.planetConfiguration.interiorConfiguration.broadInhibitionDiffusivitySquareMetersPerSecond = 0.0;
+            world.planetConfiguration.interiorConfiguration.rayleighBenardPlumeConductanceWattsPerSquareMeterKelvin = 0.0;
+            world.initialPlanetState = planet::initializePlanetState(world.planetGrid, world.planetConfiguration);
+
+            const auto& interiorConfiguration = world.planetConfiguration.interiorConfiguration;
+            const auto primaryMaterial = world.initialPlanetState.primaryFluidMaterial;
+            const double initialSourceMass =
+                interior::computeInitialUpperMantleSourceMassKilogramsPerSquareMeter(interiorConfiguration);
+            const double initialFelsicMass =
+                interior::computeInitialUpperMantleFelsicMassKilogramsPerSquareMeter(interiorConfiguration);
+            const double coldSpecificEnthalpy =
+                material::computeSpecificEnthalpyEquivalentKelvin(400.0, primaryMaterial);
+            const auto coldPhaseEquilibrium =
+                material::equilibratePhaseFromEnthalpy(coldSpecificEnthalpy, primaryMaterial);
+
+            for (std::size_t caseIndex = 0U; caseIndex < probeCaseCount; ++caseIndex) {
+                const BatchMeltingProbeCase& probeCase = probeCases[caseIndex];
+                const std::uint32_t cellIndex = probeCase.cellIndex;
+                const double fluidDepth = world.initialPlanetState.fluidDepthMeters[cellIndex];
+                world.initialPlanetState.depthTemperatureProduct[cellIndex] = fluidDepth * coldSpecificEnthalpy;
+                world.initialPlanetState.temperatureKelvin[cellIndex] = coldPhaseEquilibrium.temperatureKelvin;
+                world.initialPlanetState.solidFraction[cellIndex] = coldPhaseEquilibrium.solidFraction;
+                world.initialPlanetState.crustThicknessMeters[cellIndex] = probeCase.initialConductiveLidMeters;
+                world.initialPlanetState.mantleTemperatureDeltaKelvin[cellIndex] =
+                    probeCase.targetTemperatureKelvin - interiorConfiguration.initialMantlePotentialTemperatureKelvin;
+                world.initialPlanetState.chemicalCrustThicknessMeters[cellIndex] = 0.0;
+                world.initialPlanetState.chemicalCrustMassKilogramsPerSquareMeter[cellIndex] = 0.0;
+                world.initialPlanetState.mantleSourceMassDeltaKilogramsPerSquareMeter[cellIndex] = 0.0;
+                world.initialPlanetState.mantleFelsicMassDeltaKilogramsPerSquareMeter[cellIndex] =
+                    probeCase.sourceFelsicFraction * initialSourceMass - initialFelsicMass;
+                world.initialPlanetState.crustFelsicFraction[cellIndex] = 0.0;
+                world.initialPlanetState.crustBulkDensityKilogramsPerCubicMeter[cellIndex] =
+                    interior::computeCrustBulkDensityKilogramsPerCubicMeter(interiorConfiguration, 0.0);
+            }
+            world.currentPlanetState = world.initialPlanetState;
+            world.isSimulationPaused = true;
+            engine::world::switchActiveViewMode(world, engine::camera::ViewMode::OrbitalGlobe);
+            return world;
+        };
+
+        // 11a. 1-day GPU jump verifying independent Katz (2003) + Shaw (1970) expectations across all 9 probe cases.
+        engine::world::SimulationWorldState singleDayWorld = buildBatchMeltingWorld();
+        render::simulation::GpuSimulationEngine singleDayEngine;
+        if (!singleDayEngine.initialize(graphicsDevice, singleDayWorld)) {
             return false;
         }
         {
-            SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
-            dayEngine.dispatchRadiativeTimeJump(cmd, dayWorld, kDaySeconds);
-            SDL_SubmitGPUCommandBuffer(cmd);
+            SDL_GPUCommandBuffer* commandBuffer = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
+            singleDayEngine.dispatchRadiativeTimeJump(commandBuffer, singleDayWorld, secondsPerDay);
+            SDL_SubmitGPUCommandBuffer(commandBuffer);
             SDL_WaitForGPUIdle(graphicsDevice.deviceHandle());
         }
-        const bool daySynced = dayEngine.syncCurrentPlanetStateBlocking(dayWorld);
-        dayEngine.shutdown();
-        if (!daySynced) {
+        const bool singleDaySynced = singleDayEngine.syncCurrentPlanetStateBlocking(singleDayWorld);
+        singleDayEngine.shutdown();
+        if (!singleDaySynced) {
             return false;
         }
 
-        const auto& dayCfg = dayWorld.planetConfiguration.interiorConfiguration;
-        const auto& daySt = dayWorld.currentPlanetState;
-        const double mSource0 = interior::computeInitialUpperMantleSourceMassKilogramsPerSquareMeter(dayCfg);
-        const double mFelsic0 = interior::computeInitialUpperMantleFelsicMassKilogramsPerSquareMeter(dayCfg);
-        double maxAnalyticErr = 0.0;
-        double maxTotalMassDrift = 0.0;
-        double maxFelsicMassDrift = 0.0;
-        double gpuCL[4]{};
-        for (int k = 0; k < 4; ++k) {
-            const std::uint32_t idx = kShawCells[k];
-            const double upperT = dayCfg.initialMantlePotentialTemperatureKelvin + daySt.mantleTemperatureDeltaKelvin[idx];
-            const double expectedCL = analyticShawLiquidFelsic(kShawSourceFrac[k], upperT);
-            gpuCL[k] = daySt.crustFelsicFraction[idx];
-            maxAnalyticErr = std::max(maxAnalyticErr, std::abs(gpuCL[k] - expectedCL));
+        const auto& dayConfiguration = singleDayWorld.planetConfiguration.interiorConfiguration;
+        const auto& dayPlanetState = singleDayWorld.currentPlanetState;
+        const double initialSourceMass =
+            interior::computeInitialUpperMantleSourceMassKilogramsPerSquareMeter(dayConfiguration);
+        const double initialFelsicMass =
+            interior::computeInitialUpperMantleFelsicMassKilogramsPerSquareMeter(dayConfiguration);
 
-            const double mCrust = daySt.chemicalCrustMassKilogramsPerSquareMeter[idx];
-            const double initFelsicDelta = kShawSourceFrac[k] * mSource0 - mFelsic0;
-            const double totalDrift =
-                std::abs(mCrust + daySt.mantleSourceMassDeltaKilogramsPerSquareMeter[idx]) / std::max(mCrust, 1.0);
-            const double felsicScale = std::max(mCrust * gpuCL[k], std::abs(initFelsicDelta));
-            const double felsicDrift =
-                std::abs(mCrust * gpuCL[k] + (daySt.mantleFelsicMassDeltaKilogramsPerSquareMeter[idx] - initFelsicDelta)) /
+        double maximumAnalyticError = 0.0;
+        double maximumTotalMassDrift = 0.0;
+        double maximumFelsicMassDrift = 0.0;
+        double measuredLiquidFelsic[probeCaseCount]{};
+        double measuredCrustMass[probeCaseCount]{};
+        bool subsolidusGuardsPassed = true;
+        bool supersolidusExtractionPassed = true;
+
+        for (std::size_t caseIndex = 0U; caseIndex < probeCaseCount; ++caseIndex) {
+            const BatchMeltingProbeCase& probeCase = probeCases[caseIndex];
+            const std::uint32_t cellIndex = probeCase.cellIndex;
+            const double upperMantleTemperature =
+                dayConfiguration.initialMantlePotentialTemperatureKelvin +
+                dayPlanetState.mantleTemperatureDeltaKelvin[cellIndex];
+            const double crustMass = dayPlanetState.chemicalCrustMassKilogramsPerSquareMeter[cellIndex];
+            const double liquidFelsicFraction = dayPlanetState.crustFelsicFraction[cellIndex];
+            measuredCrustMass[caseIndex] = crustMass;
+            measuredLiquidFelsic[caseIndex] = liquidFelsicFraction;
+
+            if (probeCase.expectZeroMeltExtraction) {
+                const bool lidGrewIndependently =
+                    dayPlanetState.crustThicknessMeters[cellIndex] > probeCase.initialConductiveLidMeters + 1.0e-4;
+                const bool zeroChemicalExtraction =
+                    (crustMass == 0.0) &&
+                    (dayPlanetState.chemicalCrustThicknessMeters[cellIndex] == 0.0) &&
+                    (dayPlanetState.mantleSourceMassDeltaKilogramsPerSquareMeter[cellIndex] == 0.0);
+                subsolidusGuardsPassed = subsolidusGuardsPassed && lidGrewIndependently && zeroChemicalExtraction;
+            } else {
+                supersolidusExtractionPassed = supersolidusExtractionPassed && (crustMass > 0.1);
+                const double expectedLiquidFelsic =
+                    evaluateIndependentShawLiquidFelsic(probeCase.sourceFelsicFraction, upperMantleTemperature);
+                maximumAnalyticError =
+                    std::max(maximumAnalyticError, std::abs(liquidFelsicFraction - expectedLiquidFelsic));
+            }
+
+            const double initialFelsicDelta = probeCase.sourceFelsicFraction * initialSourceMass - initialFelsicMass;
+            const double totalMassDrift =
+                std::abs(crustMass + dayPlanetState.mantleSourceMassDeltaKilogramsPerSquareMeter[cellIndex]) /
+                std::max(crustMass, 1.0);
+            const double felsicScale = std::max(crustMass * liquidFelsicFraction, std::abs(initialFelsicDelta));
+            const double felsicMassDrift =
+                std::abs(crustMass * liquidFelsicFraction +
+                         (dayPlanetState.mantleFelsicMassDeltaKilogramsPerSquareMeter[cellIndex] - initialFelsicDelta)) /
                 std::max(felsicScale, 1.0);
-            maxTotalMassDrift = std::max(maxTotalMassDrift, totalDrift);
-            maxFelsicMassDrift = std::max(maxFelsicMassDrift, felsicDrift);
+            maximumTotalMassDrift = std::max(maximumTotalMassDrift, totalMassDrift);
+            maximumFelsicMassDrift = std::max(maximumFelsicMassDrift, felsicMassDrift);
         }
-        const double enrichedRatio = gpuCL[3] / std::max(gpuCL[1], 1.0e-9);
+
+        const double enrichedSourceRatio = measuredLiquidFelsic[8] / std::max(measuredLiquidFelsic[5], 1.0e-9);
+        const bool tableBoundariesExact =
+            (std::abs(independentSolidusKelvin - 1761.525) < 1.0e-12) &&
+            (std::abs(independentLherzoliteLiquidusKelvin - 1988.95) < 1.0e-12) &&
+            (std::abs(independentLiquidusKelvin - 2186.15) < 1.0e-12);
+        const bool monotonicSupersolidusCurve =
+            (measuredLiquidFelsic[2] > measuredLiquidFelsic[3]) &&
+            (measuredLiquidFelsic[3] > measuredLiquidFelsic[4]) &&
+            (measuredLiquidFelsic[4] > measuredLiquidFelsic[5]) &&
+            (measuredLiquidFelsic[5] > measuredLiquidFelsic[6]);
 
         // 11b. Timestep semigroup consistency:
         //      (i) 1x10d vs 10x1d AND
-        //      (ii) 1x1mo (single 30.4375-day GPU dispatch) vs 30x1d + 10.5h (122 sub-day GPU dispatches).
-        auto runShawSchedule = [&](const std::vector<double>& stepDurationsSeconds,
-                                   engine::world::SimulationWorldState& outWorld) -> bool {
-            outWorld = buildShawWorld();
-            render::simulation::GpuSimulationEngine eng;
-            if (!eng.initialize(graphicsDevice, outWorld)) {
+        //      (ii) 1x1mo (single 30.4375-day GPU dispatch) vs 30x1d + 10.5h (31 sub-dispatches).
+        auto runBatchMeltingSchedule = [&](const std::vector<double>& stepDurationsSeconds,
+                                           engine::world::SimulationWorldState& outputWorld) -> bool {
+            outputWorld = buildBatchMeltingWorld();
+            render::simulation::GpuSimulationEngine scheduleEngine;
+            if (!scheduleEngine.initialize(graphicsDevice, outputWorld)) {
                 return false;
             }
             {
-                SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
-                for (double dt : stepDurationsSeconds) {
-                    eng.dispatchRadiativeTimeJump(cmd, outWorld, dt);
+                SDL_GPUCommandBuffer* commandBuffer = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
+                for (double stepDurationSeconds : stepDurationsSeconds) {
+                    scheduleEngine.dispatchRadiativeTimeJump(commandBuffer, outputWorld, stepDurationSeconds);
                 }
-                SDL_SubmitGPUCommandBuffer(cmd);
+                SDL_SubmitGPUCommandBuffer(commandBuffer);
                 SDL_WaitForGPUIdle(graphicsDevice.deviceHandle());
             }
-            const bool ok = eng.syncCurrentPlanetStateBlocking(outWorld);
-            eng.shutdown();
-            return ok;
+            const bool synced = scheduleEngine.syncCurrentPlanetStateBlocking(outputWorld);
+            scheduleEngine.shutdown();
+            return synced;
         };
 
-        engine::world::SimulationWorldState world1x10d, world10x1d, world1x1mo, worldSplit1mo;
-        std::vector<double> tenDaysSteps(10U, kDaySeconds);
-        std::vector<double> splitMonthSteps(30U, kDaySeconds);
-        splitMonthSteps.push_back(kCanonicalMonthSeconds - 30.0 * kDaySeconds);
-        if (!runShawSchedule({10.0 * kDaySeconds}, world1x10d) ||
-            !runShawSchedule(tenDaysSteps, world10x1d) ||
-            !runShawSchedule({kCanonicalMonthSeconds}, world1x1mo) ||
-            !runShawSchedule(splitMonthSteps, worldSplit1mo)) {
+        engine::world::SimulationWorldState worldSingleTenDays, worldTenSingleDays, worldSingleMonth, worldSplitMonth;
+        std::vector<double> tenDailySteps(10U, secondsPerDay);
+        std::vector<double> splitMonthSteps(30U, secondsPerDay);
+        splitMonthSteps.push_back(canonicalMonthSeconds - 30.0 * secondsPerDay);
+        if (!runBatchMeltingSchedule({10.0 * secondsPerDay}, worldSingleTenDays) ||
+            !runBatchMeltingSchedule(tenDailySteps, worldTenSingleDays) ||
+            !runBatchMeltingSchedule({canonicalMonthSeconds}, worldSingleMonth) ||
+            !runBatchMeltingSchedule(splitMonthSteps, worldSplitMonth)) {
             return false;
         }
 
-        double max10dFelsicDiff = 0.0;
-        double max1moFelsicDiff = 0.0;
-        double max1moMassRelDiff = 0.0;
-        for (int k = 0; k < 4; ++k) {
-            const std::uint32_t idx = kShawCells[k];
-            max10dFelsicDiff = std::max(
-                max10dFelsicDiff,
-                std::abs(world1x10d.currentPlanetState.crustFelsicFraction[idx] -
-                         world10x1d.currentPlanetState.crustFelsicFraction[idx])
+        double maximumTenDayFelsicDifference = 0.0;
+        double maximumOneMonthFelsicDifference = 0.0;
+        double maximumOneMonthMassRelativeDifference = 0.0;
+        bool multiStepSubsolidusZero = true;
+        for (std::size_t caseIndex = 0U; caseIndex < probeCaseCount; ++caseIndex) {
+            const BatchMeltingProbeCase& probeCase = probeCases[caseIndex];
+            const std::uint32_t cellIndex = probeCase.cellIndex;
+            maximumTenDayFelsicDifference = std::max(
+                maximumTenDayFelsicDifference,
+                std::abs(worldSingleTenDays.currentPlanetState.crustFelsicFraction[cellIndex] -
+                         worldTenSingleDays.currentPlanetState.crustFelsicFraction[cellIndex])
             );
-            max1moFelsicDiff = std::max(
-                max1moFelsicDiff,
-                std::abs(world1x1mo.currentPlanetState.crustFelsicFraction[idx] -
-                         worldSplit1mo.currentPlanetState.crustFelsicFraction[idx])
+            maximumOneMonthFelsicDifference = std::max(
+                maximumOneMonthFelsicDifference,
+                std::abs(worldSingleMonth.currentPlanetState.crustFelsicFraction[cellIndex] -
+                         worldSplitMonth.currentPlanetState.crustFelsicFraction[cellIndex])
             );
-            const double m1mo = world1x1mo.currentPlanetState.chemicalCrustMassKilogramsPerSquareMeter[idx];
-            const double mSplit = worldSplit1mo.currentPlanetState.chemicalCrustMassKilogramsPerSquareMeter[idx];
-            max1moMassRelDiff = std::max(max1moMassRelDiff, std::abs(m1mo - mSplit) / std::max(m1mo, 1.0));
+            const double singleMonthMass =
+                worldSingleMonth.currentPlanetState.chemicalCrustMassKilogramsPerSquareMeter[cellIndex];
+            const double splitMonthMass =
+                worldSplitMonth.currentPlanetState.chemicalCrustMassKilogramsPerSquareMeter[cellIndex];
+            if (probeCase.expectZeroMeltExtraction) {
+                multiStepSubsolidusZero =
+                    multiStepSubsolidusZero && (singleMonthMass == 0.0) && (splitMonthMass == 0.0);
+            } else {
+                maximumOneMonthMassRelativeDifference = std::max(
+                    maximumOneMonthMassRelativeDifference,
+                    std::abs(singleMonthMass - splitMonthMass) / std::max(singleMonthMass, 1.0)
+                );
+            }
         }
 
-        const bool shawContractOk =
-            (maxAnalyticErr < 1.0e-4) &&
-            (gpuCL[0] > 0.58 && gpuCL[0] < 0.63) &&
-            (gpuCL[1] > 0.35 && gpuCL[1] < 0.40) &&
-            (gpuCL[2] > 0.12 && gpuCL[2] < 0.15) &&
-            (std::abs(enrichedRatio - 1.5) < 1.0e-4) &&
-            (maxTotalMassDrift < 1.0e-6) &&
-            (maxFelsicMassDrift < 1.0e-6) &&
-            (max10dFelsicDiff < 1.0e-6) &&
-            (max1moFelsicDiff < 1.0e-5) &&
-            (max1moMassRelDiff < 1.0e-4);
+        const bool batchMeltingContractPassed =
+            tableBoundariesExact &&
+            subsolidusGuardsPassed &&
+            multiStepSubsolidusZero &&
+            supersolidusExtractionPassed &&
+            monotonicSupersolidusCurve &&
+            (maximumAnalyticError < 1.0e-5) &&
+            (std::abs(measuredLiquidFelsic[2] - 0.88660341) < 1.0e-4) &&
+            (std::abs(measuredLiquidFelsic[3] - 0.57815588) < 1.0e-4) &&
+            (std::abs(measuredLiquidFelsic[4] - (39.0 / 110.0)) < 1.0e-4) &&
+            (std::abs(measuredLiquidFelsic[5] - 0.19579825) < 1.0e-4) &&
+            (std::abs(measuredLiquidFelsic[6] - 0.10) < 1.0e-6) &&
+            (std::abs(measuredLiquidFelsic[7] - 0.10) < 1.0e-6) &&
+            (std::abs(enrichedSourceRatio - 1.5) < 1.0e-4) &&
+            (maximumTotalMassDrift < 1.0e-6) &&
+            (maximumFelsicMassDrift < 1.0e-6) &&
+            (maximumTenDayFelsicDifference < 1.0e-6) &&
+            (maximumOneMonthFelsicDifference < 1.0e-5) &&
+            (maximumOneMonthMassRelativeDifference < 1.0e-4);
 
         std::printf(
-            "[test-gpu] #95 review P1 Shaw(1970) GPU: C_L(1920K=%.5f, 2080K=%.5f, 2580K=%.5f, enriched=%.5f ratio=%.5f) | "
-            "analyticErr=%.2e | massDrift=%.2e/%.2e | stepDiff(10d=%.2e 1mo_122x=%.2e mass=%.2e)\n",
-            gpuCL[0], gpuCL[1], gpuCL[2], gpuCL[3], enrichedRatio,
-            maxAnalyticErr, maxTotalMassDrift, maxFelsicMassDrift,
-            max10dFelsicDiff, max1moFelsicDiff, max1moMassRelDiff
+            "[test-gpu] #95 review P1 Katz(2003)+Shaw(1970) GPU: subsol(1700K=%.1fkg, 1761.525K=%.1fkg) | "
+            "lherz(1765K=%.5f, 1800K=%.5f) | cpxOut(1837.30K=%.5f) | harz(2000K=%.5f, enriched=%.5f ratio=%.5f) | "
+            "liq(2186.15K=%.5f, 2580K=%.5f) | analyticErr=%.2e | massDrift=%.2e/%.2e | stepDiff(10d=%.2e 1mo=%.2e mass=%.2e)\n",
+            measuredCrustMass[0], measuredCrustMass[1],
+            measuredLiquidFelsic[2], measuredLiquidFelsic[3],
+            measuredLiquidFelsic[4],
+            measuredLiquidFelsic[5], measuredLiquidFelsic[8], enrichedSourceRatio,
+            measuredLiquidFelsic[6], measuredLiquidFelsic[7],
+            maximumAnalyticError, maximumTotalMassDrift, maximumFelsicMassDrift,
+            maximumTenDayFelsicDifference, maximumOneMonthFelsicDifference, maximumOneMonthMassRelativeDifference
         );
-        if (!shawContractOk) {
-            std::fprintf(stderr, "[test-gpu] FAILED (#95 review P1 analytical Shaw 1970 batch melting contract)\n");
+        if (!batchMeltingContractPassed) {
+            std::fprintf(stderr, "[test-gpu] FAILED (#95 review P1 Katz 2003 + Shaw 1970 batch melting contract)\n");
             return false;
         }
     }
