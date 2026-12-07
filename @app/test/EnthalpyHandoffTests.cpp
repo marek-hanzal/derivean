@@ -1,6 +1,7 @@
-// Cohesive GPU contracts for conserved enthalpy transport, handoff, bounded normalization, and parent-shift phase equilibrium (576 lines).
+// Cohesive GPU contracts for enthalpy transport, resistance heating, handoff, and parent-shift phase equilibrium (577 lines).
 #include "GpuContractTestHelpers.hpp"
 #include "GpuContractTests.hpp"
+#include "SurfaceDragHeatingTests.hpp"
 
 #include "gpu/constant/GpuSurfaceDomainConstants.hpp"
 #include "material/fn/MaterialCatalog.hpp"
@@ -22,7 +23,7 @@ namespace derivean::application::test {
 bool verifyEnthalpyHandoffAcrossPhaseBoundaries78(const render::device::GraphicsDevice& graphicsDevice) {
     using namespace derivean::simulation;
 
-    if (!verifySurfaceEnthalpyTransport(graphicsDevice)) {
+    if (!verifySurfaceDragHeating(graphicsDevice) || !verifySurfaceEnthalpyTransport(graphicsDevice)) {
         return false;
     }
 
