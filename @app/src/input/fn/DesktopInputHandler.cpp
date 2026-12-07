@@ -1,7 +1,8 @@
-// Cohesive SDL3 desktop input router for orbital 3D globe / 2:1 flat map / unlit toggles, surface camera controls, macOS Shift+wheel handling, Tab-only view toggle, and orbital time-warp (398 lines).
+// Cohesive SDL3 desktop input router for orbital 3D globe / 2:1 flat map / unlit toggles, surface camera controls, macOS Shift+wheel handling, Tab-only view toggle, and orbital time-warp (429 lines).
 #include "input/fn/DesktopInputHandler.hpp"
 
 #include "camera/fn/CameraOperations.hpp"
+#include "globe/constant/OrbitalGlobeRenderRadius.hpp"
 #include "globe/fn/RaycastPlanetGlobe.hpp"
 #include "player/fn/StepPlayerLocomotion.hpp"
 #include "world/fn/SimulationWorldFunctions.hpp"
@@ -17,7 +18,6 @@ namespace {
 constexpr float kMouseLookSensitivityRadiansPerPixel = 0.0024f;
 constexpr float kMaximumPitchRadians = 1.54f;
 constexpr double kDoubleSpaceWindowSeconds = 0.280;
-constexpr float kOrbitalGlobeRenderRadius = 10.0f;
 constexpr double kSecondsPerDay = 86400.0;
 constexpr double kSecondsPerJulianYear = 365.25 * 86400.0;
 
@@ -267,7 +267,7 @@ void handleDesktopEvent(
                     globeHit = engine::globe::raycastOrbitalGlobe(
                         ray.origin,
                         ray.directionUnit,
-                        kOrbitalGlobeRenderRadius
+                        engine::globe::orbitalGlobeRenderRadius
                     );
                 }
                 if (globeHit.hasValidHit) {
@@ -326,7 +326,8 @@ void handleDesktopEvent(
             } else {
                 const float altitudeRatio = std::max(
                     0.08f,
-                    (worldState.cameraState.orbitalDistanceUnits - kOrbitalGlobeRenderRadius) / kOrbitalGlobeRenderRadius
+                    (worldState.cameraState.orbitalDistanceUnits - engine::globe::orbitalGlobeRenderRadius) /
+                        engine::globe::orbitalGlobeRenderRadius
                 );
                 const float dragRadiansPerPixel =
                     (2.0f * altitudeRatio * std::tan(0.5f * worldState.cameraState.verticalFieldOfViewRadians)) /

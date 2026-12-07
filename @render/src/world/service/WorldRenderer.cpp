@@ -2,6 +2,7 @@
 #include "world/service/WorldRenderer.hpp"
 
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
+#include "globe/constant/OrbitalGlobeRenderRadius.hpp"
 #include "globe/fn/RaycastPlanetGlobe.hpp"
 #include "gpu/constant/GpuSurfaceDomainConstants.hpp"
 #include "gpu/fn/BuildHorizonSeamPatch.hpp"
@@ -41,7 +42,6 @@ namespace derivean::render::world {
 
 namespace {
 
-constexpr float kOrbitalGlobeRenderRadius = 10.0f;
 constexpr float kOrbitalGlobeRadialReliefScale = 0.000032f;
 constexpr std::uint32_t kOrbitalGlobeSubdivMultiplier = 4U; // N=2 smooth watertight Delaunay sphere
 constexpr std::uint32_t kMaximumVisibleQuadCapacity = 1500000U;
@@ -1003,7 +1003,7 @@ void WorldRenderer::drawWorld(
             GlobeVertexUniforms globeUniforms{};
             globeUniforms.viewProjectionMatrix = viewProjectionMatrix;
             globeUniforms.globeParameters = glm::vec4{
-                kOrbitalGlobeRenderRadius,
+                engine::globe::orbitalGlobeRenderRadius,
                 static_cast<float>(worldState.planetConfiguration.referenceFluidDepthMeters),
                 kOrbitalGlobeRadialReliefScale,
                 static_cast<float>(worldState.surfaceAnchor.hostingPlanetCellIndex),
@@ -1109,7 +1109,7 @@ void WorldRenderer::drawWorld(
             GlobeVertexUniforms horizonGlobeUniforms{};
             horizonGlobeUniforms.viewProjectionMatrix = viewProjectionMatrix;
             horizonGlobeUniforms.globeParameters = glm::vec4{
-                kOrbitalGlobeRenderRadius,
+                engine::globe::orbitalGlobeRenderRadius,
                 static_cast<float>(worldState.planetConfiguration.referenceFluidDepthMeters),
                 1.0f,
                 primaryThermoMaterialIndex,

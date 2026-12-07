@@ -10,6 +10,8 @@ struct SkyDomeUniforms {
     float4 atmosphereAndExposure;
     float4 skyAmbientIrradiance;
     float4 sunDirectIrradiance;
+    float4 atmosphereObserverPositionAndRadius;
+    float4 atmosphericSunDirectionAndPressureScale;
 };
 
 #ifdef DERIVEAN_DXIL

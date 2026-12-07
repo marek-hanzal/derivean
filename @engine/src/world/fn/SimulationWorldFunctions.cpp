@@ -1,8 +1,9 @@
-// Cohesive world lifecycle, landing transitions, live surface clock inputs, split simulation clock operations, deterministic 1/60 s micro-step accumulator, orbital time-warp queue, relief envelope, and derived horizon crosshair fallback (879 lines).
+// Cohesive world lifecycle, landing transitions, live surface clock inputs, split simulation clock operations, deterministic 1/60 s micro-step accumulator, orbital time-warp queue, relief envelope, and derived horizon crosshair fallback (878 lines).
 #include "world/fn/SimulationWorldFunctions.hpp"
 
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
 #include "camera/fn/CameraOperations.hpp"
+#include "globe/constant/OrbitalGlobeRenderRadius.hpp"
 #include "globe/fn/RaycastPlanetGlobe.hpp"
 #include "gpu/constant/GpuSurfaceDomainConstants.hpp"
 #include "material/fn/BlackbodyRadiation.hpp"
@@ -23,8 +24,6 @@
 namespace derivean::engine::world {
 
 namespace {
-
-inline constexpr float orbitalGlobeRenderRadius = 10.0f;
 
 void cancelOrbitalTimeWarp(SimulationWorldState& worldState) noexcept {
     worldState.orbitalWarpRateSecondsPerRealSecond = 0.0;
@@ -860,7 +859,7 @@ FrameDiagnosticReport buildFrameDiagnosticReport(
                 pointerNormalizedX,
                 pointerNormalizedY
             );
-            globeHit = globe::raycastOrbitalGlobe(ray.origin, ray.directionUnit, orbitalGlobeRenderRadius);
+            globeHit = globe::raycastOrbitalGlobe(ray.origin, ray.directionUnit, globe::orbitalGlobeRenderRadius);
         }
         if (globeHit.hasValidHit) {
             report.hasInspectedPlanetCell = true;

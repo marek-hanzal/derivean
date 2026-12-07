@@ -1,6 +1,7 @@
 #include "world/fn/BuildSkyDomeUniforms.hpp"
 
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
+#include "globe/constant/OrbitalGlobeRenderRadius.hpp"
 #include "world/fn/AtmosphericOpticalDepth.hpp"
 #include "world/fn/EvaluateSkyLight.hpp"
 #include "world/fn/SimulationWorldFunctions.hpp"
@@ -42,26 +43,26 @@ SkyDomeUniforms buildSkyDomeUniforms(
         computeAuthoritativeSolarIrradianceScale(astronomyState.solarConstantWattsPerSquareMeter)
     );
 
-    // Gate Rayleigh/Mie atmospheric optical depth and observer solar refraction strictly from the
-    // shared planetary pressure and altitude column contract (AtmosphericOpticalDepth.hpp). Above
-    // the atmosphere (e.g. 1,000 km Surface/Fly), column scale -> 0 so the Sun disc keeps its exact
-    // geometric direction matching Orbital view (Bennett 1982; #126 P2 review fix).
-    const double atmosphericColumnScaleDouble = computeCameraAtmosphericColumnScale(
-        worldState.currentPlanetState.surfaceAtmosphericPressurePascals,
-        static_cast<double>(cameraPositionMeters.y),
-        isOrbitalGlobeView
+    // Convert orbital display units and the surface tangent frame to planet-centered metres.
+    // Keep the render axes so the inverse projection and shading direction still describe the same ray.
+    const double planetRadiusMeters = worldState.planetConfiguration.planetRadiusMeters;
+    const glm::dvec3 observerPositionMeters = isOrbitalGlobeView
+        ? glm::dvec3(cameraPositionMeters) * (planetRadiusMeters / engine::globe::orbitalGlobeRenderRadius)
+        : glm::dvec3(cameraPositionMeters) + glm::dvec3{0.0, planetRadiusMeters, 0.0};
+    const double surfacePressurePascals = worldState.currentPlanetState.surfaceAtmosphericPressurePascals;
+    const double refractionColumnScale = computeCameraAtmosphericColumnScale(
+        surfacePressurePascals, glm::length(observerPositionMeters) - planetRadiusMeters, isOrbitalGlobeView
     );
-    const float atmosphericColumnScale = static_cast<float>(atmosphericColumnScaleDouble);
 
     const float shadingDirectionLength = glm::length(shadingDirectionUnit);
-    glm::vec3 apparentSkySunDirection =
+    const glm::vec3 geometricSkySunDirection =
         (shadingDirectionLength > 1.0e-6f)
             ? (shadingDirectionUnit / shadingDirectionLength)
             : glm::vec3{0.0f, 1.0f, 0.0f};
-    if (!isOrbitalGlobeView && atmosphericColumnScaleDouble > 1.0e-6) {
-        apparentSkySunDirection =
-            applyBennettAtmosphericRefractionToDirection(apparentSkySunDirection, atmosphericColumnScaleDouble);
-    }
+    // Refraction shifts the apparent disc near the observer. The shell still sees the geometric Sun.
+    const glm::vec3 apparentSkySunDirection = (refractionColumnScale > 1.0e-6)
+        ? applyBennettAtmosphericRefractionToDirection(geometricSkySunDirection, refractionColumnScale)
+        : geometricSkySunDirection;
     uniforms.sunDirectionAndSolarScale = glm::vec4{apparentSkySunDirection, solarLuminosityScale};
 
     // Planet rotates eastward around +Y by spinPhaseRadians (PlanetaryAstronomy.cpp); transforming
@@ -110,15 +111,22 @@ SkyDomeUniforms buildSkyDomeUniforms(
         uniforms.celestialBasisSouthOrAxisZ = transformEarthCenteredToCelestialInertial(anchorSouth);
     }
 
-    const bool enableSunDisc =
-        (solarLuminosityScale > 0.0f) &&
-        !(isOrbitalGlobeView && worldState.cameraState.orbitalUnlitEnabled);
+    const bool enableSkyLighting = !(isOrbitalGlobeView && worldState.cameraState.orbitalUnlitEnabled);
+    const bool enableSunDisc = enableSkyLighting && solarLuminosityScale > 0.0f;
+    const double surfacePressureScale = enableSkyLighting
+        ? computeSurfaceAtmosphericOpticalDepthScale(surfacePressurePascals) : 0.0;
 
     uniforms.atmosphereAndExposure = glm::vec4{
-        atmosphericColumnScale,
+        static_cast<float>(referenceAtmosphericScaleHeightMeters),
         toneMapExposure,
         isOrbitalGlobeView ? 1.0f : 0.0f,
         enableSunDisc ? 1.0f : 0.0f,
+    };
+    uniforms.atmosphereObserverPositionAndRadius = glm::vec4{
+        glm::vec3(observerPositionMeters), static_cast<float>(planetRadiusMeters),
+    };
+    uniforms.atmosphericSunDirectionAndPressureScale = glm::vec4{
+        geometricSkySunDirection, static_cast<float>(surfacePressureScale),
     };
     return uniforms;
 }
