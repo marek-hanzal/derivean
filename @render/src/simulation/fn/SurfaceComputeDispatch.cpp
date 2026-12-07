@@ -1,4 +1,4 @@
-// Cohesive GPU surface compute pass dispatchers: domain initialization, substepped physics, two-way coupling, reflux, atomic scratch-ledger shift, cooling/geothermal, origin foot sync, and probe (1270 lines).
+// Cohesive GPU surface compute pass dispatchers: domain initialization, substepped physics, two-way coupling, reflux, atomic scratch-ledger shift, cooling/geothermal, origin foot sync, and probe (1272 lines).
 #include "simulation/fn/SurfaceComputeDispatch.hpp"
 
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
@@ -498,11 +498,13 @@ bool initializeSurfaceDomainsAndResetLedgerOnGpu(
     }
     SDL_GPUTransferBufferLocation ledgerSource{resources.ledgerUploadStagingBuffer, 0U};
     SDL_GPUBufferRegion ledgerDestination{resources.domainBoundaryLedgerBuffer, 0U, ledgerBytes};
-    SDL_UploadToGPUBuffer(copyPass, &ledgerSource, &ledgerDestination, true);
+    // Disable destination cycling so cancelling a failed initialization command buffer never
+    // discards the departing region's backing GPU ledger or anchor-interior buffer handles (#107).
+    SDL_UploadToGPUBuffer(copyPass, &ledgerSource, &ledgerDestination, false);
 
     SDL_GPUTransferBufferLocation interiorSource{resources.surfaceAnchorInteriorUploadBuffer, 0U};
     SDL_GPUBufferRegion interiorDestination{resources.surfaceAnchorInteriorBuffer, 0U, anchorInteriorBytes};
-    SDL_UploadToGPUBuffer(copyPass, &interiorSource, &interiorDestination, true);
+    SDL_UploadToGPUBuffer(copyPass, &interiorSource, &interiorDestination, false);
     SDL_EndGPUCopyPass(copyPass);
 
     if (!dispatchSurfaceInitializeDomains(

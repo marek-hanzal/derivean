@@ -1,4 +1,4 @@
-// Cohesive RAII facade coordinating GPU planet/surface steps, canonical macro-step jumps, rate-independent orbital time-warp, 4-slot probe ring, and D3-gated epoch-synced readbacks (987 lines).
+// Cohesive RAII facade coordinating GPU planet/surface steps, canonical macro-step jumps, rate-independent orbital time-warp, 4-slot probe ring, D3-gated epoch-synced readbacks, and completion-gated fence retirement (1098 lines).
 #include "simulation/service/GpuSimulationEngine.hpp"
 
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
@@ -24,6 +24,103 @@
 namespace derivean::render::simulation {
 
 namespace {
+
+void retireCompletedSubmissionFences(
+    GpuSimulationResources& resources,
+    bool waitForAll
+) noexcept {
+    if (resources.gpuDevice == nullptr || resources.pendingRetiredSubmissionFences.empty()) {
+        return;
+    }
+    auto& pendingFences = resources.pendingRetiredSubmissionFences;
+    if (waitForAll) {
+        SDL_WaitForGPUFences(
+            resources.gpuDevice,
+            true,
+            pendingFences.data(),
+            static_cast<std::uint32_t>(pendingFences.size())
+        );
+        for (SDL_GPUFence* completedFence : pendingFences) {
+            if (completedFence != nullptr) {
+                SDL_ReleaseGPUFence(resources.gpuDevice, completedFence);
+            }
+        }
+        pendingFences.clear();
+        return;
+    }
+
+    constexpr std::size_t kCompletedBatchCapacity = 32U;
+    std::array<SDL_GPUFence*, kCompletedBatchCapacity> completedBatch{};
+    std::size_t completedBatchCount = 0U;
+    auto flushCompletedBatch = [&]() noexcept {
+        if (completedBatchCount == 0U) {
+            return;
+        }
+        // Wait on already-signaled fences (zero GPU stall) so SDL3 D3D12 purges completed
+        // command buffers from submittedCommandBuffers before returning fences to availableFences (#107).
+        SDL_WaitForGPUFences(
+            resources.gpuDevice,
+            true,
+            completedBatch.data(),
+            static_cast<std::uint32_t>(completedBatchCount)
+        );
+        for (std::size_t batchIndex = 0U; batchIndex < completedBatchCount; ++batchIndex) {
+            SDL_ReleaseGPUFence(resources.gpuDevice, completedBatch[batchIndex]);
+        }
+        completedBatchCount = 0U;
+    };
+
+    std::size_t writeIndex = 0U;
+    for (std::size_t readIndex = 0U; readIndex < pendingFences.size(); ++readIndex) {
+        SDL_GPUFence* candidateFence = pendingFences[readIndex];
+        if (candidateFence == nullptr) {
+            continue;
+        }
+        if (SDL_QueryGPUFence(resources.gpuDevice, candidateFence)) {
+            completedBatch[completedBatchCount++] = candidateFence;
+            if (completedBatchCount == kCompletedBatchCapacity) {
+                flushCompletedBatch();
+            }
+        } else {
+            pendingFences[writeIndex++] = candidateFence;
+        }
+    }
+    pendingFences.resize(writeIndex);
+    flushCompletedBatch();
+}
+
+void enqueueOrReleaseRetiredSubmissionFence(
+    GpuSimulationResources& resources,
+    SDL_GPUFence* retiredFence
+) noexcept {
+    if (resources.gpuDevice == nullptr || retiredFence == nullptr) {
+        return;
+    }
+    if (SDL_QueryGPUFence(resources.gpuDevice, retiredFence)) {
+        SDL_WaitForGPUFences(resources.gpuDevice, true, &retiredFence, 1U);
+        SDL_ReleaseGPUFence(resources.gpuDevice, retiredFence);
+        return;
+    }
+    auto& pendingFences = resources.pendingRetiredSubmissionFences;
+    pendingFences.push_back(retiredFence);
+    if (pendingFences.size() > GpuSimulationResources::kMaximumInFlightRetiredSubmissionFences) {
+        const std::size_t excessFenceCount =
+            pendingFences.size() - GpuSimulationResources::kMaximumInFlightRetiredSubmissionFences;
+        SDL_WaitForGPUFences(
+            resources.gpuDevice,
+            true,
+            pendingFences.data(),
+            static_cast<std::uint32_t>(excessFenceCount)
+        );
+        for (std::size_t fenceIndex = 0U; fenceIndex < excessFenceCount; ++fenceIndex) {
+            SDL_ReleaseGPUFence(resources.gpuDevice, pendingFences[fenceIndex]);
+        }
+        pendingFences.erase(
+            pendingFences.begin(),
+            pendingFences.begin() + static_cast<std::ptrdiff_t>(excessFenceCount)
+        );
+    }
+}
 
 void applyAuthoritativeSurfaceResetGrounding(
     GpuSimulationResources& resources,
@@ -404,6 +501,11 @@ bool harvestCompletedProbeSlots(
         if (fence != nullptr &&
             fence != resources.pendingPlanetReadbackFence &&
             !isFenceReferencedByProbeRing(resources, fence)) {
+            if (!waitForCompletion) {
+                // Zero-stall wait on an already-signaled fence so SDL3 D3D12 purges completed
+                // submittedCommandBuffers before returning the fence to availableFences (#107).
+                SDL_WaitForGPUFences(resources.gpuDevice, true, &fence, 1U);
+            }
             SDL_ReleaseGPUFence(resources.gpuDevice, fence);
         }
     }
@@ -883,6 +985,7 @@ void GpuSimulationEngine::trackSubmittedFence(
             (worldState != nullptr) ? worldState : persistence_.pendingFrameSubmissionSnapshot.worldState;
         rollbackPendingReplaySubmission(resources_, persistence_, rollbackWorldState);
         rollbackPendingFrameSubmission(resources_, persistence_, rollbackWorldState);
+        retireCompletedSubmissionFences(resources_, false);
         return;
     }
     commitPendingReplaySubmission(persistence_);
@@ -890,13 +993,15 @@ void GpuSimulationEngine::trackSubmittedFence(
     bool fenceOwned = false;
     if (resources_.lastDispatchedIncludedProbe) {
         const std::uint32_t slot = resources_.lastDispatchedProbeSlot;
-        if (resources_.probeFences[slot] != nullptr &&
-            resources_.probeFences[slot] != resources_.pendingPlanetReadbackFence) {
-            SDL_ReleaseGPUFence(resources_.gpuDevice, resources_.probeFences[slot]);
-        }
+        SDL_GPUFence* supersededProbeFence = resources_.probeFences[slot];
         resources_.probeFences[slot] = submittedFence;
         resources_.probeSequences[slot] = resources_.nextProbeSequence++;
         fenceOwned = true;
+        if (supersededProbeFence != nullptr &&
+            supersededProbeFence != resources_.pendingPlanetReadbackFence &&
+            !isFenceReferencedByProbeRing(resources_, supersededProbeFence)) {
+            enqueueOrReleaseRetiredSubmissionFence(resources_, supersededProbeFence);
+        }
     }
     resources_.lastDispatchedIncludedProbe = false;
 
@@ -912,8 +1017,9 @@ void GpuSimulationEngine::trackSubmittedFence(
     }
     resources_.lastDispatchedIncludedPlanetSnapshot = false;
 
+    retireCompletedSubmissionFences(resources_, false);
     if (!fenceOwned) {
-        SDL_ReleaseGPUFence(resources_.gpuDevice, submittedFence);
+        enqueueOrReleaseRetiredSubmissionFence(resources_, submittedFence);
     }
 }
 
@@ -921,6 +1027,8 @@ void GpuSimulationEngine::pollCompletedReadbacks(engine::world::SimulationWorldS
     if (resources_.gpuDevice == nullptr) {
         return;
     }
+
+    retireCompletedSubmissionFences(resources_, waitForCompletion);
 
     // Harvest every completed slot in the 4-slot probe ring via the shared generation-checked helper (#110 P1).
     harvestCompletedProbeSlots(resources_, worldState, waitForCompletion);
@@ -976,6 +1084,9 @@ void GpuSimulationEngine::pollCompletedReadbacks(engine::world::SimulationWorldS
                 }
             }
             if (!isFenceReferencedByProbeRing(resources_, resources_.pendingPlanetReadbackFence)) {
+                if (!waitForCompletion) {
+                    SDL_WaitForGPUFences(resources_.gpuDevice, true, &resources_.pendingPlanetReadbackFence, 1U);
+                }
                 SDL_ReleaseGPUFence(resources_.gpuDevice, resources_.pendingPlanetReadbackFence);
             }
             resources_.pendingPlanetReadbackFence = nullptr;

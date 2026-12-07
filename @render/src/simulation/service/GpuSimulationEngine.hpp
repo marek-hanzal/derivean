@@ -97,6 +97,9 @@ public:
     std::size_t activeRegionShiftCount() const noexcept {
         return persistence_.activeRegionHistory.appliedShifts.size();
     }
+    std::size_t pendingRetiredSubmissionFenceCount() const noexcept {
+        return resources_.pendingRetiredSubmissionFences.size();
+    }
 
     SDL_GPUBuffer* activePlanetCellStateBuffer() const noexcept {
         return resources_.planetCellStateBuffers[resources_.activePlanetBufferIndex];

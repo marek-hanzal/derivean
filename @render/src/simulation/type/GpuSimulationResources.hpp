@@ -56,6 +56,7 @@ struct GpuSimulationResources {
     SDL_GPUBuffer* surfaceAnchorInteriorBuffer = nullptr;
 
     static constexpr std::size_t kProbeRingSlotCount = 4U;
+    static constexpr std::size_t kMaximumInFlightRetiredSubmissionFences = 16U;
 
     SDL_GPUTransferBuffer* planetUploadStagingBuffer = nullptr;
     SDL_GPUTransferBuffer* planetMantleLayerUploadStagingBuffer = nullptr;
@@ -84,6 +85,12 @@ struct GpuSimulationResources {
     bool lastDispatchedIncludedProbe = false;
     std::uint64_t surfaceResetDomainsInitializedAnchorGeneration = 0ULL;
     SDL_GPUFence* pendingPlanetReadbackFence = nullptr;
+    // Unowned submission fences retained until GPU completion before SDL_ReleaseGPUFence.
+    // On SDL3 D3D12 (3.4.20), SDL_SubmitGPUCommandBufferAndAcquireFence sets autoReleaseFence = false
+    // without incrementing referenceCount beyond 1, so releasing an unsignaled fence returns it to
+    // availableFences while the command buffer is still in flight, aliasing later submissions onto the
+    // same ID3D12Fence and triggering premature command-allocator/buffer cleanup (#107).
+    std::vector<SDL_GPUFence*> pendingRetiredSubmissionFences;
     double pendingPlanetReadbackElapsedSeconds = 0.0;
     std::uint64_t pendingPlanetReadbackStepCount = 0ULL;
     std::uint64_t pendingPlanetReadbackGeneration = 0ULL;

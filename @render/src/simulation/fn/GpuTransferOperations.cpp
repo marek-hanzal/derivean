@@ -1,4 +1,4 @@
-// Cohesive SDL_GPU buffer/transfer lifecycle and single-pass surface/ledger/interior upload and download helpers (504 lines).
+// Cohesive SDL_GPU buffer/transfer lifecycle and single-pass surface/ledger/interior upload and download helpers (510 lines).
 #include "simulation/fn/GpuTransferOperations.hpp"
 
 #include <algorithm>
@@ -45,6 +45,12 @@ void releaseGpuSimulationResources(GpuSimulationResources& resources) noexcept {
         SDL_ReleaseGPUFence(device, resources.pendingPlanetReadbackFence);
         resources.pendingPlanetReadbackFence = nullptr;
     }
+    for (SDL_GPUFence* retiredFence : resources.pendingRetiredSubmissionFences) {
+        if (retiredFence != nullptr) {
+            SDL_ReleaseGPUFence(device, retiredFence);
+        }
+    }
+    resources.pendingRetiredSubmissionFences.clear();
     resources.lastDispatchedIncludedPlanetSnapshot = false;
 
     // Compute pipelines are owned by GraphicsDevice's pipeline cache.
