@@ -30,6 +30,7 @@ struct VertexOutput {
     float ambientOcclusionFactor : TEXCOORD4;
     float2 cellCoordinate : TEXCOORD5;
     float smoothSurfaceFactor : TEXCOORD6;
+    float3 surfaceLocalPosition : TEXCOORD7;
 };
 
 float3 unpackNormalXZ16(uint packed16) {
@@ -54,6 +55,7 @@ VertexOutput vsMain(uint vertexIdentifier : SV_VertexID) {
         degenerateOutput.ambientOcclusionFactor = 1.0;
         degenerateOutput.cellCoordinate = float2(0.5, 0.5);
         degenerateOutput.smoothSurfaceFactor = 1.0;
+        degenerateOutput.surfaceLocalPosition = float3(0.0, 0.0, 0.0);
         return degenerateOutput;
     }
 
@@ -103,8 +105,8 @@ VertexOutput vsMain(uint vertexIdentifier : SV_VertexID) {
     } else if (faceSlot == 1u) {
         // East wall (+X at maximumEastMeters): 0=bottomSouth, 1=bottomNorth, 2=topNorth, 3=topSouth
         const bool isSmoothSkirt = (quad.normalsAndMeta.y != 0u);
-        vertexNormal = isSmoothSkirt ? unpackNormalXZ16(quad.normalsAndMeta.x & 0xFFFFu) : float3(1.0, 0.0, 0.0);
-        ambientOcclusionFactor = (isSmoothSkirt || cornerIndex >= 2u) ? topAmbientOcclusion : (topAmbientOcclusion - 0.16);
+        vertexNormal = isSmoothSkirt ? unpackNormalXZ16(quad.normalsAndMeta.x & 0xFFFFu) : normalize(float3(0.85, 0.52, 0.0));
+        ambientOcclusionFactor = (isSmoothSkirt || cornerIndex >= 2u) ? topAmbientOcclusion : (topAmbientOcclusion - 0.06);
         if (cornerIndex == 0u) { vertexHeight = quad.cornerHeights.x; vertexPosition = float3(maximumEastMeters, vertexHeight, maximumWorldSouthMeters); }
         else if (cornerIndex == 1u) { vertexHeight = quad.cornerHeights.y; vertexPosition = float3(maximumEastMeters, vertexHeight, minimumWorldSouthMeters); }
         else if (cornerIndex == 2u) { vertexHeight = quad.cornerHeights.z; vertexPosition = float3(maximumEastMeters, vertexHeight, minimumWorldSouthMeters); }
@@ -112,8 +114,8 @@ VertexOutput vsMain(uint vertexIdentifier : SV_VertexID) {
     } else if (faceSlot == 2u) {
         // West wall (-X at minimumEastMeters): 0=bottomNorth, 1=bottomSouth, 2=topSouth, 3=topNorth
         const bool isSmoothSkirt = (quad.normalsAndMeta.y != 0u);
-        vertexNormal = isSmoothSkirt ? unpackNormalXZ16(quad.normalsAndMeta.x & 0xFFFFu) : float3(-1.0, 0.0, 0.0);
-        ambientOcclusionFactor = (isSmoothSkirt || cornerIndex >= 2u) ? topAmbientOcclusion : (topAmbientOcclusion - 0.16);
+        vertexNormal = isSmoothSkirt ? unpackNormalXZ16(quad.normalsAndMeta.x & 0xFFFFu) : normalize(float3(-0.85, 0.52, 0.0));
+        ambientOcclusionFactor = (isSmoothSkirt || cornerIndex >= 2u) ? topAmbientOcclusion : (topAmbientOcclusion - 0.06);
         if (cornerIndex == 0u) { vertexHeight = quad.cornerHeights.x; vertexPosition = float3(minimumEastMeters, vertexHeight, minimumWorldSouthMeters); }
         else if (cornerIndex == 1u) { vertexHeight = quad.cornerHeights.y; vertexPosition = float3(minimumEastMeters, vertexHeight, maximumWorldSouthMeters); }
         else if (cornerIndex == 2u) { vertexHeight = quad.cornerHeights.z; vertexPosition = float3(minimumEastMeters, vertexHeight, maximumWorldSouthMeters); }
@@ -121,8 +123,8 @@ VertexOutput vsMain(uint vertexIdentifier : SV_VertexID) {
     } else if (faceSlot == 3u) {
         // North wall (-Z at minimumWorldSouthMeters): 0=bottomEast, 1=bottomWest, 2=topWest, 3=topEast
         const bool isSmoothSkirt = (quad.normalsAndMeta.y != 0u);
-        vertexNormal = isSmoothSkirt ? unpackNormalXZ16(quad.normalsAndMeta.x & 0xFFFFu) : float3(0.0, 0.0, -1.0);
-        ambientOcclusionFactor = (isSmoothSkirt || cornerIndex >= 2u) ? topAmbientOcclusion : (topAmbientOcclusion - 0.16);
+        vertexNormal = isSmoothSkirt ? unpackNormalXZ16(quad.normalsAndMeta.x & 0xFFFFu) : normalize(float3(0.0, 0.52, -0.85));
+        ambientOcclusionFactor = (isSmoothSkirt || cornerIndex >= 2u) ? topAmbientOcclusion : (topAmbientOcclusion - 0.06);
         if (cornerIndex == 0u) { vertexHeight = quad.cornerHeights.x; vertexPosition = float3(maximumEastMeters, vertexHeight, minimumWorldSouthMeters); }
         else if (cornerIndex == 1u) { vertexHeight = quad.cornerHeights.y; vertexPosition = float3(minimumEastMeters, vertexHeight, minimumWorldSouthMeters); }
         else if (cornerIndex == 2u) { vertexHeight = quad.cornerHeights.z; vertexPosition = float3(minimumEastMeters, vertexHeight, minimumWorldSouthMeters); }
@@ -130,8 +132,8 @@ VertexOutput vsMain(uint vertexIdentifier : SV_VertexID) {
     } else {
         // South wall (+Z at maximumWorldSouthMeters): 0=bottomWest, 1=bottomEast, 2=topEast, 3=topWest
         const bool isSmoothSkirt = (quad.normalsAndMeta.y != 0u);
-        vertexNormal = isSmoothSkirt ? unpackNormalXZ16(quad.normalsAndMeta.x & 0xFFFFu) : float3(0.0, 0.0, 1.0);
-        ambientOcclusionFactor = (isSmoothSkirt || cornerIndex >= 2u) ? topAmbientOcclusion : (topAmbientOcclusion - 0.16);
+        vertexNormal = isSmoothSkirt ? unpackNormalXZ16(quad.normalsAndMeta.x & 0xFFFFu) : normalize(float3(0.0, 0.52, 0.85));
+        ambientOcclusionFactor = (isSmoothSkirt || cornerIndex >= 2u) ? topAmbientOcclusion : (topAmbientOcclusion - 0.06);
         if (cornerIndex == 0u) { vertexHeight = quad.cornerHeights.x; vertexPosition = float3(minimumEastMeters, vertexHeight, maximumWorldSouthMeters); }
         else if (cornerIndex == 1u) { vertexHeight = quad.cornerHeights.y; vertexPosition = float3(maximumEastMeters, vertexHeight, maximumWorldSouthMeters); }
         else if (cornerIndex == 2u) { vertexHeight = quad.cornerHeights.z; vertexPosition = float3(maximumEastMeters, vertexHeight, maximumWorldSouthMeters); }
@@ -147,5 +149,6 @@ VertexOutput vsMain(uint vertexIdentifier : SV_VertexID) {
     output.ambientOcclusionFactor = ambientOcclusionFactor;
     output.cellCoordinate = kQuadTextureCoordinates[cornerIndex];
     output.smoothSurfaceFactor = (faceSlot == 5u) ? 1.0 : smoothSurfaceFactor;
+    output.surfaceLocalPosition = vertexPosition;
     return output;
 }

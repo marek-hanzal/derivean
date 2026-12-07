@@ -16,6 +16,8 @@ struct SurfaceAnchor {
     double latitudeDegrees = 0.0;
     double longitudeDegrees = 0.0;
     std::uint32_t hostingPlanetCellIndex = 0;
+    double grainOriginEastMeters = 0.0;
+    double grainOriginNorthMeters = 0.0;
 };
 
 } // namespace derivean::engine::voxel

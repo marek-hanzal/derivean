@@ -1,4 +1,4 @@
-// Cohesive GPU surface frustum-culling, Losasso & Hoppe (2004) / Distant Horizons smooth LOD quads with Phong (1975) slope normals, D0 voxel-to-smooth morphing, and watertight cliff/seam skirts (905 lines).
+// Cohesive GPU surface frustum-culling, Losasso & Hoppe (2004) / Distant Horizons smooth LOD quads with Phong (1975) slope normals, D0 voxel-to-smooth morphing, and watertight cliff/seam skirts (908 lines).
 struct SurfaceCellState {
     float4 depthMomentumTemperature;
     float4 enthalpyAndRates;
@@ -513,29 +513,30 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
     const float centerNorthMeters = minimumNorthMeters + 0.5 * cellSpacingMeters;
 
     const bool isVoxelDomain = (domainIndex == 0u);
+    const float morphSkirtPad = (isVoxelDomain && cellSmoothFactor > 0.001) ? 0.08 : 0.0;
     float eastNeighborHeight = (eastCell + 1u < kDomainDimension)
-        ? (isVoxelDomain ? cEast.quantizedCurvedHeight : cEast.continuousCurvedHeight)
+        ? (isVoxelDomain ? (min(cEast.quantizedCurvedHeight, min(cornerH_SE, cornerH_NE)) - morphSkirtPad) : cEast.continuousCurvedHeight)
         : (cellMinTopHeight - sealDropMeters);
     float westNeighborHeight = (eastCell > 0u)
-        ? (isVoxelDomain ? cWest.quantizedCurvedHeight : cWest.continuousCurvedHeight)
+        ? (isVoxelDomain ? (min(cWest.quantizedCurvedHeight, min(cornerH_SW, cornerH_NW)) - morphSkirtPad) : cWest.continuousCurvedHeight)
         : (cellMinTopHeight - sealDropMeters);
     float northNeighborHeight = (northCell + 1u < kDomainDimension)
-        ? (isVoxelDomain ? cNorth.quantizedCurvedHeight : cNorth.continuousCurvedHeight)
+        ? (isVoxelDomain ? (min(cNorth.quantizedCurvedHeight, min(cornerH_NE, cornerH_NW)) - morphSkirtPad) : cNorth.continuousCurvedHeight)
         : (cellMinTopHeight - sealDropMeters);
     float southNeighborHeight = (northCell > 0u)
-        ? (isVoxelDomain ? cSouth.quantizedCurvedHeight : cSouth.continuousCurvedHeight)
+        ? (isVoxelDomain ? (min(cSouth.quantizedCurvedHeight, min(cornerH_SW, cornerH_SE)) - morphSkirtPad) : cSouth.continuousCurvedHeight)
         : (cellMinTopHeight - sealDropMeters);
 
-    // On smooth Distant Horizons domains (D1..D3), suppress internal staircase risers across gentle
-    // slopes (where corners already meet watertightly) and emit vertical walls ONLY on sheer cliffs
-    // or outer domain/seam boundaries (#88, #108).
-    bool eastIsSharpCliff = (eastCell + 1u == kDomainDimension) || (isVoxelDomain && cellSmoothFactor < 0.90) ||
+    // On smooth Distant Horizons domains (D1..D3) and D0's fully morphed outer ring (cellSmoothFactor >= 0.999),
+    // suppress internal staircase risers across gentle slopes and emit walls ONLY on sheer cliffs or seam rims.
+    // Keep D0 walls active all the way until cellSmoothFactor >= 0.999 so partially-morphed voxels never crack.
+    bool eastIsSharpCliff = (eastCell + 1u == kDomainDimension) || (isVoxelDomain && cellSmoothFactor < 0.999) ||
                             seCliff || neCliff;
-    bool westIsSharpCliff = (eastCell == 0u) || (isVoxelDomain && cellSmoothFactor < 0.90) ||
+    bool westIsSharpCliff = (eastCell == 0u) || (isVoxelDomain && cellSmoothFactor < 0.999) ||
                             swCliff || nwCliff;
-    bool northIsSharpCliff = (northCell + 1u == kDomainDimension) || (isVoxelDomain && cellSmoothFactor < 0.90) ||
+    bool northIsSharpCliff = (northCell + 1u == kDomainDimension) || (isVoxelDomain && cellSmoothFactor < 0.999) ||
                              neCliff || nwCliff;
-    bool southIsSharpCliff = (northCell == 0u) || (isVoxelDomain && cellSmoothFactor < 0.90) ||
+    bool southIsSharpCliff = (northCell == 0u) || (isVoxelDomain && cellSmoothFactor < 0.999) ||
                              swCliff || seCliff;
 
     // Ensure outer rims of finer domains and coarse seam skirts extend cleanly past sloped neighbors
@@ -844,7 +845,9 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
         );
         const float3 smoothSkirtNormal = normalize(pN_SW + pN_SE + pN_NE + pN_NW);
         const uint packedSkirtNormal = packTwoNormals32(smoothSkirtNormal, smoothSkirtNormal);
-        const bool smoothTerrainCell = (cellSmoothFactor >= 0.99);
+        // Use smooth slope normal on D1..D3 seam skirts AND on D0's outer morph ring (cellSmoothFactor > 0.25)
+        // so morphed rolling hillsides blend seamlessly into D1 without dark vertical voxel speckles.
+        const bool smoothTerrainCell = (cellSmoothFactor >= 0.25);
         if (d.emitEast) {
             const uint isSmoothSkirt = (smoothTerrainCell && !(seCliff || neCliff)) ? 1u : 0u;
             SurfaceRenderQuad sideQuad;

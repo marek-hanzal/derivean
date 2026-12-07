@@ -40,6 +40,7 @@ struct VertexOutput {
     float ambientOcclusionFactor : TEXCOORD4;
     float2 cellCoordinate : TEXCOORD5;
     float smoothSurfaceFactor : TEXCOORD6;
+    float3 surfaceLocalPosition : TEXCOORD7;
 };
 
 // 1-to-16 barycentric subdivision grid (10 upward + 6 downward CCW sub-triangles = 48 vertices)
@@ -204,6 +205,7 @@ VertexOutput vsMain(uint vertexIdentifier : SV_VertexID) {
         output.ambientOcclusionFactor = 1.0;
         output.cellCoordinate = float2(localPosition.x, -localPosition.z);
         output.smoothSurfaceFactor = 1.0;
+        output.surfaceLocalPosition = localPosition;
         return output;
     }
 
@@ -229,5 +231,6 @@ VertexOutput vsMain(uint vertexIdentifier : SV_VertexID) {
     output.ambientOcclusionFactor = isLandedCell ? 1.35 : 1.0;
     output.cellCoordinate = float2(sourceVertex.directionAndCoordinateU.w, 0.5);
     output.smoothSurfaceFactor = 0.0;
+    output.surfaceLocalPosition = sourceVertex.directionAndCoordinateU.xyz * renderRadius;
     return output;
 }

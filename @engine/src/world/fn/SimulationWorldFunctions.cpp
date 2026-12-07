@@ -1,4 +1,4 @@
-// Cohesive world lifecycle, landing transitions, deterministic 1/60 s micro-step accumulator, orbital time-warp queue, and horizon crosshair fallback (539 lines).
+// Cohesive world lifecycle, landing transitions, deterministic 1/60 s micro-step accumulator, orbital time-warp queue, and horizon crosshair fallback (543 lines).
 #include "world/fn/SimulationWorldFunctions.hpp"
 
 #include "camera/fn/CameraOperations.hpp"
@@ -255,12 +255,16 @@ void moveSurfaceCameraAndReanchor(
             const double shiftEastMeters = static_cast<double>(shiftEastSteps) * stepMeters;
             const double shiftNorthMeters = static_cast<double>(shiftNorthSteps) * stepMeters;
 
+            const double previousGrainEast = worldState.surfaceAnchor.grainOriginEastMeters;
+            const double previousGrainNorth = worldState.surfaceAnchor.grainOriginNorthMeters;
             worldState.surfaceAnchor = voxel::advanceSurfaceAnchorByLocalMeters(
                 worldState.planetGrid,
                 worldState.surfaceAnchor,
                 shiftEastMeters,
                 shiftNorthMeters
             );
+            worldState.surfaceAnchor.grainOriginEastMeters = previousGrainEast + shiftEastMeters;
+            worldState.surfaceAnchor.grainOriginNorthMeters = previousGrainNorth + shiftNorthMeters;
             worldState.pendingGpuShiftEastMeters += shiftEastMeters;
             worldState.pendingGpuShiftNorthMeters += shiftNorthMeters;
             worldState.cameraState.surfacePositionMeters.x -= static_cast<float>(shiftEastMeters);

@@ -1,4 +1,4 @@
-// Cohesive GPU-driven SCVT globe, 3-tier adaptive watertight 1:1 Delaunay surface-to-space horizon sphere, and indirect frustum-culled surface renderer (526 lines).
+// Cohesive GPU-driven SCVT globe, 3-tier adaptive watertight 1:1 Delaunay surface-to-space horizon sphere, and indirect frustum-culled surface renderer (543 lines).
 #include "world/service/WorldRenderer.hpp"
 
 #include "gpu/constant/GpuSurfaceDomainConstants.hpp"
@@ -419,9 +419,25 @@ void WorldRenderer::drawWorld(
 
     SDL_GPURenderPass* renderPass = SDL_BeginGPURenderPass(commandBuffer, &colorTarget, 1U, &depthTarget);
 
+    const auto wrapGrainCoord = [](double meters) noexcept -> float {
+        constexpr double kRepeat = 4096.0;
+        double wrapped = std::fmod(meters, kRepeat);
+        if (wrapped < 0.0) {
+            wrapped += kRepeat;
+        }
+        return static_cast<float>(wrapped);
+    };
+    const glm::vec4 grainOrigin{
+        wrapGrainCoord(worldState.surfaceAnchor.grainOriginEastMeters),
+        wrapGrainCoord(worldState.surfaceAnchor.grainOriginNorthMeters),
+        0.0f,
+        0.0f,
+    };
+
     WorldFragmentUniforms fragmentUniforms{};
     fragmentUniforms.viewFlags = glm::vec4{isOrbitalGlobe ? 1.0f : 0.0f, 0.0f, 0.0f, 0.0f};
     fragmentUniforms.shadingDirection = glm::vec4{shadingDirectionUnit, 0.0f};
+    fragmentUniforms.grainOriginMeters = grainOrigin;
     SDL_PushGPUFragmentUniformData(commandBuffer, 0U, &fragmentUniforms, sizeof(fragmentUniforms));
 
     SDL_GPUBuffer* materialTableBuffer = gpuSimulationEngine.materialTableBuffer();
@@ -480,6 +496,7 @@ void WorldRenderer::drawWorld(
             horizonFragmentUniforms.viewFlags = glm::vec4{0.0f, 1.0f, clipHalfSpanMeters, 0.0f};
             horizonFragmentUniforms.shadingDirection = glm::vec4{shadingDirectionUnit, 0.0f};
             horizonFragmentUniforms.horizonClipCenter = glm::vec4{-remEast.w, -remNorth.w, 0.0f, 0.0f};
+            horizonFragmentUniforms.grainOriginMeters = grainOrigin;
             SDL_PushGPUFragmentUniformData(commandBuffer, 0U, &horizonFragmentUniforms, sizeof(horizonFragmentUniforms));
 
             SDL_BindGPUGraphicsPipeline(renderPass, orbitalGlobePipeline_);

@@ -1,3 +1,4 @@
+// Cohesive Metal GPU test runner & benchmark harness with optional --only <suite> filter (330 lines).
 #include "GpuContractTests.hpp"
 
 #include "camera/fn/CameraOperations.hpp"
@@ -12,10 +13,17 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 #include <glm/geometric.hpp>
 
-int main(int /*argumentCount*/, char** /*argumentValues*/) {
+int main(int argumentCount, char** argumentValues) {
     using namespace derivean;
+    const char* onlySuite = nullptr;
+    for (int i = 1; i + 1 < argumentCount; ++i) {
+        if (std::strcmp(argumentValues[i], "--only") == 0) {
+            onlySuite = argumentValues[i + 1];
+        }
+    }
 
     if (!SDL_Init(SDL_INIT_VIDEO)) {
         std::fprintf(stderr, "[test-gpu] SDL_Init failed: %s\n", SDL_GetError());
@@ -34,6 +42,23 @@ int main(int /*argumentCount*/, char** /*argumentValues*/) {
         SDL_DestroyWindow(hiddenWindow);
         SDL_Quit();
         return 1;
+    }
+
+    if (onlySuite != nullptr) {
+        bool ok = false;
+        if (std::strcmp(onlySuite, "solar") == 0) {
+            ok = application::test::verifySolarAstronomyAndCoriolis79(graphicsDevice);
+        } else if (std::strcmp(onlySuite, "seams") == 0) {
+            ok = application::test::verifySurfaceSeamsMaterialIdentityAndBoundary88To90(graphicsDevice);
+        } else if (std::strcmp(onlySuite, "anchor") == 0) {
+            ok = application::test::verifyReplayAnchorAndPostJumpSync81And87(graphicsDevice);
+        } else {
+            std::fprintf(stderr, "[test-gpu] unknown --only suite: %s\n", onlySuite);
+        }
+        graphicsDevice.shutdown();
+        SDL_DestroyWindow(hiddenWindow);
+        SDL_Quit();
+        return ok ? 0 : 1;
     }
 
     engine::world::SimulationWorldState worldState = engine::world::createInitialSimulationWorld(42ULL);

@@ -1,4 +1,4 @@
-// Cohesive RAII facade coordinating GPU planet/surface steps, canonical macro-step jumps, orbital time-warp, and epoch-synced readbacks (547 lines).
+// Cohesive RAII facade coordinating GPU planet/surface steps, canonical macro-step jumps, orbital time-warp, and D3-gated epoch-synced readbacks (553 lines).
 #include "simulation/service/GpuSimulationEngine.hpp"
 
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
@@ -309,8 +309,12 @@ void GpuSimulationEngine::dispatchFrameSimulation(
         worldState.pendingGpuShiftEastMeters = 0.0;
         worldState.pendingGpuShiftNorthMeters = 0.0;
 
-        // Guarantee walking reanchors sample the submitted GPU planet epoch actually resident right now (#87),
-        // never a stale HUD snapshot or unsubmitted writes recorded on this open commandBuffer.
+        // Only stall for a blocking planet sync when Domain 3 actually shifts a column (every 64 m)
+        // or after a macro time-warp, avoiding per-4 m GPU pipeline stalls during smooth walking/flight (#87).
+        const double d3Spacing = static_cast<double>(engine::gpu::gpuSurfaceDomainSpacingMeters[3]);
+        const bool willShiftDomain3 =
+            (std::abs(resources_.domainShiftRemainderEastMeters[3] + shiftEast) >= 0.5 * d3Spacing) ||
+            (std::abs(resources_.domainShiftRemainderNorthMeters[3] + shiftNorth) >= 0.5 * d3Spacing);
         const bool hasUnsubmittedOnThisBuffer = (commandBuffer == resources_.activeRecordingCommandBuffer);
         const double readablePlanetElapsed = hasUnsubmittedOnThisBuffer
             ? resources_.preRecordPlanetElapsedSeconds
@@ -318,8 +322,10 @@ void GpuSimulationEngine::dispatchFrameSimulation(
         const std::uint64_t readablePlanetSteps = hasUnsubmittedOnThisBuffer
             ? resources_.preRecordPlanetStepCount
             : resources_.gpuPlanetCommittedStepCount;
-        if (std::abs(readablePlanetElapsed - worldState.lastSyncedPlanetTimeSeconds) > 1.0e-9 ||
-            worldState.currentPlanetState.completedStepCount != readablePlanetSteps) {
+        const bool planetSyncStale =
+            std::abs(readablePlanetElapsed - worldState.lastSyncedPlanetTimeSeconds) > 1.0e-9 ||
+            worldState.currentPlanetState.completedStepCount != readablePlanetSteps;
+        if (willShiftDomain3 && planetSyncStale) {
             simulation::syncCurrentPlanetStateBlocking(resources_, worldState, commandBuffer);
         }
 
