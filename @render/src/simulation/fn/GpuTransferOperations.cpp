@@ -68,7 +68,7 @@ void releaseGpuSimulationResources(GpuSimulationResources& resources) noexcept {
         }
     }
     resources.pendingRetiredSubmissionFences.clear();
-    resources.lastDispatchedIncludedPlanetSnapshot = false;
+    resources.recordedPlanetReadback.reset();
 
     // Compute pipelines are owned by GraphicsDevice's pipeline cache.
     resources.planetEdgeFluxPipeline = nullptr;

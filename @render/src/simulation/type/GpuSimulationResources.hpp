@@ -16,6 +16,7 @@
 #include <array>
 #include <cstdint>
 #include <glm/vec3.hpp>
+#include <optional>
 #include <vector>
 
 namespace derivean::render::simulation {
@@ -125,8 +126,7 @@ struct GpuSimulationResources {
     std::uint64_t nextPlanetReadbackGeneration = 1ULL;
     std::uint64_t publishedPlanetReadbackGeneration = 0ULL;
     bool deferredPlanetReadbackRequested = false; // Retains forced/jump readback when an earlier fence is pending (#87)
-    bool lastDispatchedIncludedPlanetSnapshot = false;
-    PlanetReadbackMetadata recordedPlanetReadback{};
+    std::optional<PlanetReadbackMetadata> recordedPlanetReadback;
     std::uint32_t nextProbeBufferIndex = 0U;
 
     std::uint32_t planetCellCount = 0U;

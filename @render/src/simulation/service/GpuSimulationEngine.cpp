@@ -1,4 +1,4 @@
-// Cohesive RAII facade coordinating GPU planet/surface steps, atomic reset uploads and rollback, split-clock canonical macro-step jumps and frame-budgeted orbital time-warp, 4-slot probe ring, D3-gated epoch-synced readbacks, and completion-gated fence retirement (1710 lines).
+// Cohesive RAII facade coordinating GPU planet/surface steps, atomic reset uploads and rollback, split-clock canonical macro-step jumps and frame-budgeted orbital time-warp, 4-slot probe ring, D3-gated epoch-synced readbacks, and completion-gated fence retirement (1709 lines).
 #include "simulation/service/GpuSimulationEngine.hpp"
 
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
@@ -28,6 +28,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <optional>
 #include <utility>
 
 namespace derivean::render::simulation {
@@ -409,6 +410,7 @@ bool applyPendingGpuResetsOnCommandBuffer(
             resources.pendingPlanetReadback = {};
         }
 
+        resources.recordedPlanetReadback.reset();
         FrameSubmissionRollbackSnapshot savedFrameSnapshot = persistence.pendingFrameSubmissionSnapshot;
         PlanetResetPersistenceBackup savedPersistenceBackup =
             capturePlanetResetPersistenceBackup(resources, persistence, worldState);
@@ -549,6 +551,7 @@ void capturePendingFrameSubmissionSnapshot(
     if (snapshot.isValid && snapshot.commandBuffer == commandBuffer && !staleResetSnapshotOnReusedPointer) {
         return;
     }
+    resources.recordedPlanetReadback.reset();
     if (snapshot.isValid && snapshot.commandBuffer != commandBuffer) {
         snapshot.isValid = false;
         if (persistence.committedSimulationEvents.eventRuns.size() >
@@ -1249,7 +1252,6 @@ void dispatchFrameSimulation(
             }
         }
         resources.lastDispatchedIncludedProbe = false;
-        resources.lastDispatchedIncludedPlanetSnapshot = false;
         return;
     }
 
@@ -1478,7 +1480,6 @@ void dispatchFrameSimulation(
     }
 
     resources.lastDispatchedIncludedProbe = false;
-    resources.lastDispatchedIncludedPlanetSnapshot = false;
     const bool wantsPlanetReadback = forcePlanetDiagnosticsReadback || resources.deferredPlanetReadbackRequested;
     const bool canCopyPlanetSnapshot =
         wantsPlanetReadback &&
@@ -1531,13 +1532,11 @@ void dispatchFrameSimulation(
                 };
                 SDL_GPUTransferBufferLocation mantleLayerDestination{resources.planetMantleLayerDownloadBuffer, 0U};
                 SDL_DownloadFromGPUBuffer(readbackCopyPass, &mantleLayerSource, &mantleLayerDestination);
-                resources.lastDispatchedIncludedPlanetSnapshot = true;
                 resources.deferredPlanetReadbackRequested = false;
-                resources.recordedPlanetReadback = {
+                resources.recordedPlanetReadback = PlanetReadbackMetadata{
                     resources.gpuPlanetCommittedClock,
                     resources.gpuPlanetCommittedStepCount,
                     resources.planetContinuumStepDurationSeconds,
-                    resources.nextPlanetReadbackGeneration++,
                 };
             }
             SDL_EndGPUCopyPass(readbackCopyPass);
@@ -1588,9 +1587,9 @@ void trackSubmittedFenceInternal(
     resolveProbeHorizonSeamSubmission(
         resources, persistence.pendingFrameSubmissionSnapshot.commandBuffer, submittedFence != nullptr
     );
+    const auto recordedPlanetReadback = std::exchange(resources.recordedPlanetReadback, std::nullopt);
     if (submittedFence == nullptr) {
         resources.lastDispatchedIncludedProbe = false;
-        resources.lastDispatchedIncludedPlanetSnapshot = false;
         engine::world::SimulationWorldState* rollbackWorldState =
             (worldState != nullptr) ? worldState : persistence.pendingFrameSubmissionSnapshot.worldState;
         rollbackPendingReplaySubmission(resources, persistence, rollbackWorldState);
@@ -1637,16 +1636,16 @@ void trackSubmittedFenceInternal(
     }
     resources.lastDispatchedIncludedProbe = false;
 
-    // Arm pendingPlanetReadbackFence strictly when dispatchFrameSimulation actually encoded both
-    // planet+mantle downloads onto this command buffer; ignore the caller hint so skipped-copy frames
-    // cannot arm a phantom fence with stale generation/clock metadata (#142).
+    // The last successful copy in this command buffer owns the metadata, even if a later step
+    // recorded no copy. Allocate its generation at submit so a pre-record blocking read cannot
+    // supersede bytes that will only become available after this fence.
     (void)includedPlanetDiagnosticsCopy;
-    if (resources.lastDispatchedIncludedPlanetSnapshot && resources.pendingPlanetReadbackFence == nullptr) {
+    if (recordedPlanetReadback && resources.pendingPlanetReadbackFence == nullptr) {
         resources.pendingPlanetReadbackFence = submittedFence;
-        resources.pendingPlanetReadback = resources.recordedPlanetReadback;
+        resources.pendingPlanetReadback = *recordedPlanetReadback;
+        resources.pendingPlanetReadback.generation = resources.nextPlanetReadbackGeneration++;
         fenceOwned = true;
     }
-    resources.lastDispatchedIncludedPlanetSnapshot = false;
 
     retireCompletedSubmissionFences(resources, false);
     if (!fenceOwned) {
