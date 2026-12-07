@@ -1,6 +1,8 @@
+// Cohesive GPU landing transition tests for authoritative surface control and orbital warp cancellation (319 lines).
 #include "GpuContractTests.hpp"
 
 #include "math/fn/Vector3DoubleOperations.hpp"
+#include "player/fn/StepPlayerLocomotion.hpp"
 #include "time/fn/SimulationClockOperations.hpp"
 #include "world/fn/SimulationWorldFunctions.hpp"
 
@@ -214,6 +216,103 @@ bool verifyLandingCancelsOrbitalWarp(const GraphicsDevice& graphicsDevice) {
         return false;
     }
     std::printf("[test-gpu] #214 landing clears orbital warp on new, same-site, cached, and cancelled-frame arrivals\n");
+    return true;
+}
+
+bool verifySurfaceControlWaitsForLanding(const GraphicsDevice& graphicsDevice) {
+    using namespace engine::world;
+    constexpr int replayStepCount = 8;
+    constexpr int replayFrameLimit = replayStepCount * 2;
+    constexpr double progressAwaitingArrivalProbe = 0.99;
+    auto worldState = createInitialSimulationWorld(42ULL);
+    worldState.isSimulationPaused = true;
+    GpuSimulationEngine simulationEngine;
+    if (!simulationEngine.initialize(graphicsDevice, worldState)) {
+        return false;
+    }
+    const auto initialDirection = worldState.surfaceAnchor.anchorDirection;
+    const auto oppositeDirection = simulation::math::scaleVector(initialDirection, -1.0);
+    switchActiveViewMode(worldState, ViewMode::OrbitalGlobe);
+    landAtPlanetDirection(worldState, oppositeDirection);
+    simulationEngine.preparePendingSurfaceTransition(worldState);
+    if (worldState.activeViewMode != ViewMode::SurfaceVoxels) {
+        return false;
+    }
+    simulationEngine.setReplayStepBudgetPerFrame(1U);
+    for (int stepIndex = 0; stepIndex < replayStepCount; ++stepIndex) {
+        if (!dispatchLandingFrame(graphicsDevice, simulationEngine, worldState, kCanonicalMicroStepSeconds, false)) {
+            return false;
+        }
+    }
+    switchActiveViewMode(worldState, ViewMode::OrbitalGlobe);
+    landAtPlanetDirection(worldState, initialDirection);
+    simulationEngine.preparePendingSurfaceTransition(worldState);
+    if (!simulationEngine.isSurfaceTransitionInProgress() ||
+        worldState.pendingSurfaceTransition.replayProgressFraction != 0.0 ||
+        worldState.activeSurfaceBufferMacroEpoch != worldState.orbitalMacroEpoch) {
+        std::fprintf(stderr, "[test-gpu] FAILED (#181 setup): expected a replay at step zero in the current epoch\n");
+        return false;
+    }
+
+    engine::player::PlayerLocomotionCommand playerInput{};
+    playerInput.forwardInput = 1.0f;
+    playerInput.zoomHeld = true;
+    const auto verifyTabStaysInOrbit = [&](const char* stage) {
+        const auto initialPosition = worldState.cameraState.surfacePositionMeters;
+        const float initialFieldOfView = worldState.playerLocomotion.currentFieldOfViewRadians;
+        const auto transition = worldState.pendingSurfaceTransition;
+        for (int pressIndex = 0; pressIndex < 3; ++pressIndex) {
+            const auto nextMode = worldState.activeViewMode == ViewMode::SurfaceVoxels
+                ? ViewMode::OrbitalGlobe
+                : ViewMode::SurfaceVoxels;
+            switchActiveViewMode(worldState, nextMode);
+            engine::player::stepPlayerLocomotion(worldState, playerInput, kCanonicalMicroStepSeconds);
+            if (worldState.activeViewMode != ViewMode::OrbitalGlobe ||
+                worldState.cameraState.surfacePositionMeters != initialPosition ||
+                worldState.playerLocomotion.currentFieldOfViewRadians != initialFieldOfView ||
+                worldState.pendingSurfaceTransition.pendingRegionSwitch != transition.pendingRegionSwitch ||
+                worldState.pendingSurfaceTransition.isReplayInProgress != transition.isReplayInProgress ||
+                worldState.pendingSurfaceTransition.replayProgressFraction != transition.replayProgressFraction) {
+                std::fprintf(stderr, "[test-gpu] FAILED (#181 %s): Tab exposed the unconfirmed surface or changed landing state\n", stage);
+                return false;
+            }
+        }
+        return true;
+    };
+
+    if (!verifyTabStaysInOrbit("replay at zero")) {
+        return false;
+    }
+    // Keep preparePendingSurfaceTransition out of this interval so it cannot consume the final arrival probe.
+    for (int frameIndex = 0;
+         frameIndex < replayFrameLimit && worldState.pendingSurfaceTransition.replayProgressFraction < progressAwaitingArrivalProbe;
+         ++frameIndex) {
+        if (!dispatchLandingFrame(graphicsDevice, simulationEngine, worldState, 0.0, false)) {
+            return false;
+        }
+    }
+    if (!simulationEngine.isSurfaceTransitionInProgress() ||
+        worldState.pendingSurfaceTransition.replayProgressFraction != progressAwaitingArrivalProbe ||
+        !verifyTabStaysInOrbit("awaiting arrival probe")) {
+        return false;
+    }
+    simulationEngine.preparePendingSurfaceTransition(worldState);
+    const float fieldOfViewBeforeControl = worldState.playerLocomotion.currentFieldOfViewRadians;
+    engine::player::stepPlayerLocomotion(worldState, playerInput, kCanonicalMicroStepSeconds);
+    if (simulationEngine.isSurfaceTransitionInProgress() || worldState.pendingSurfaceTransition.isReplayInProgress ||
+        worldState.activeViewMode != ViewMode::SurfaceVoxels ||
+        worldState.latestSurfaceProbeResult.probeAnchorGeneration != worldState.surfaceAnchorGeneration ||
+        worldState.playerLocomotion.currentFieldOfViewRadians >= fieldOfViewBeforeControl) {
+        std::fprintf(stderr, "[test-gpu] FAILED (#181 confirmed arrival): authoritative probe did not release surface control\n");
+        return false;
+    }
+
+    switchActiveViewMode(worldState, ViewMode::OrbitalGlobe);
+    landAtPlanetDirection(worldState, oppositeDirection);
+    if (!worldState.pendingSurfaceTransition.pendingRegionSwitch || !verifyTabStaysInOrbit("queued landing")) {
+        return false;
+    }
+    std::printf("[test-gpu] #181 Tab keeps surface controls locked while queued, replaying, or awaiting the arrival probe\n");
     return true;
 }
 

@@ -23,6 +23,7 @@ bool verifyLandingPersistenceAndWorldAccounting(
 
 bool verifyLandingCancelsOrbitalWarp(const render::device::GraphicsDevice& graphicsDevice);
 bool verifyLandingReplayAcrossOrbitalWarp(const render::device::GraphicsDevice& graphicsDevice);
+bool verifySurfaceControlWaitsForLanding(const render::device::GraphicsDevice& graphicsDevice);
 
 // Verifies Slice 1 & #76: live GPU Stefan-Boltzmann radiative cooling and multi-month/multi-year deep-time
 // jumps conserve E_thermal + E_radiated == E_0 across the global SCVT planet and all 4 surface domains,
