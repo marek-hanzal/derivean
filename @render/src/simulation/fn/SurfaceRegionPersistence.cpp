@@ -827,10 +827,9 @@ void preparePendingSurfaceTransition(
             return;
         }
         // Continuously track the target anchor's barycentric interior thermal state on GPU across shifts (#93, #111, #112).
-        // Both the interior column upload and the surface shift (including mandatory Delaunay spatial patch upload)
-        // participate in one atomic GPU transaction.
-        if (!uploadSurfaceAnchorInteriorWithinCommandBuffer(shiftCommandBuffer, resources, targetInteriorColumn) ||
-            !dispatchSurfaceShift(
+        // The surface shift (including mandatory Delaunay spatial patch upload) and interior column upload
+        // execute as one atomic preflight-validated GPU transaction inside dispatchSurfaceShift.
+        if (!dispatchSurfaceShift(
                 shiftCommandBuffer,
                 resources,
                 nearbyShiftDeltaEastMeters,
@@ -839,7 +838,8 @@ void preparePendingSurfaceTransition(
                 anchorSample.specificEnthalpyEquivalentKelvin,
                 anchorSample.fluidDepthMeters,
                 &nearbySpatialPatch,
-                &nearbyCrustRelief
+                &nearbyCrustRelief,
+                &targetInteriorColumn
             )) {
             std::fprintf(
                 stderr,

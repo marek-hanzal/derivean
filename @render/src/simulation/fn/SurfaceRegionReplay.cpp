@@ -210,12 +210,8 @@ void advanceReplayBudgetOnCommandBuffer(
                         persistence.recordedPlanetCellSnapshots
                     );
                 }
-                if (recordedShift.updatesInteriorColumn &&
-                    !uploadSurfaceAnchorInteriorWithinCommandBuffer(
-                        commandBuffer, resources, recordedShift.targetInteriorColumn
-                    )) {
-                    break;
-                }
+                const SurfaceAnchorInteriorColumn* targetInteriorColumnPointer =
+                    recordedShift.updatesInteriorColumn ? &recordedShift.targetInteriorColumn : nullptr;
                 const auto savedDomainShiftRemainderEastMeters = resources.domainShiftRemainderEastMeters;
                 const auto savedDomainShiftRemainderNorthMeters = resources.domainShiftRemainderNorthMeters;
                 if (!dispatchSurfaceShift(
@@ -227,7 +223,8 @@ void advanceReplayBudgetOnCommandBuffer(
                         recordedShift.planetFallbackSpecificEnthalpyEquivalentKelvin,
                         recordedShift.planetThermalColumnDepthMeters,
                         reconstructedPatch.hasSpatialSamples ? &reconstructedPatch : nullptr,
-                        &replayCrustRelief
+                        &replayCrustRelief,
+                        targetInteriorColumnPointer
                     )) {
                     resources.domainShiftRemainderEastMeters = savedDomainShiftRemainderEastMeters;
                     resources.domainShiftRemainderNorthMeters = savedDomainShiftRemainderNorthMeters;

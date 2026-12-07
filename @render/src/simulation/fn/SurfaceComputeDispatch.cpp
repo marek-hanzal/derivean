@@ -594,8 +594,16 @@ bool dispatchSurfaceShift(
     double fallbackSpecificEnthalpyEquivalentKelvin,
     double fallbackThermalColumnDepthMeters,
     const engine::gpu::SurfacePlanetSpatialPatch* planetSpatialPatch,
-    const engine::gpu::GpuCrustReliefParams* crustReliefParams
+    const engine::gpu::GpuCrustReliefParams* crustReliefParams,
+    const SurfaceAnchorInteriorColumn* targetAnchorInteriorColumn
 ) noexcept {
+    const bool hasSpatialPatch = (planetSpatialPatch != nullptr && planetSpatialPatch->hasSpatialSamples);
+    const std::uint32_t clampedPatchTriangleCount = hasSpatialPatch
+        ? std::min(planetSpatialPatch->triangleCount, engine::gpu::kMaxSurfacePlanetPatchTriangles)
+        : 0U;
+    const std::uint32_t patchByteCount =
+        clampedPatchTriangleCount * static_cast<std::uint32_t>(sizeof(engine::gpu::GpuSurfacePlanetDelaunayTriangle));
+
     if (commandBuffer == nullptr || resources.gpuDevice == nullptr ||
         resources.surfaceFluidShiftPipeline == nullptr ||
         resources.surfaceCellStateBuffers[0] == nullptr ||
@@ -607,6 +615,16 @@ bool dispatchSurfaceShift(
         resources.surfaceLedgerAccumulatePipeline == nullptr) {
         return false;
     }
+    if (hasSpatialPatch &&
+        (resources.surfacePlanetPatchUploadBuffer == nullptr || patchByteCount == 0U)) {
+        return false;
+    }
+    if (targetAnchorInteriorColumn != nullptr &&
+        (resources.surfaceAnchorInteriorBuffer == nullptr ||
+         resources.surfaceAnchorInteriorUploadBuffer == nullptr)) {
+        return false;
+    }
+
     SurfaceShiftUniforms shiftUniforms{};
     shiftUniforms.domainSpacingsMeters = glm::vec4{
         engine::gpu::gpuSurfaceDomainSpacingMeters[0],
@@ -651,37 +669,62 @@ bool dispatchSurfaceShift(
     }
 
     if (!anyDomainShifted) {
+        if (targetAnchorInteriorColumn != nullptr &&
+            !uploadSurfaceAnchorInteriorWithinCommandBuffer(
+                commandBuffer, resources, *targetAnchorInteriorColumn
+            )) {
+            return false;
+        }
         resources.domainShiftRemainderEastMeters = updatedRemainderEastMeters;
         resources.domainShiftRemainderNorthMeters = updatedRemainderNorthMeters;
         return true;
     }
 
-    if (planetSpatialPatch != nullptr && planetSpatialPatch->hasSpatialSamples) {
-        const std::uint32_t clampedTriangleCount =
-            std::min(planetSpatialPatch->triangleCount, engine::gpu::kMaxSurfacePlanetPatchTriangles);
-        const std::uint32_t patchByteCount =
-            clampedTriangleCount * static_cast<std::uint32_t>(sizeof(engine::gpu::GpuSurfacePlanetDelaunayTriangle));
-        if (!uploadBufferWithinCommandBuffer(
-                resources.gpuDevice,
-                commandBuffer,
-                resources.surfacePlanetPatchBuffer,
-                resources.surfacePlanetPatchUploadBuffer,
-                planetSpatialPatch->triangles.data(),
-                patchByteCount
-            )) {
+    // Stage all mandatory transfer payloads before encoding any GPU pass so any staging map failure
+    // leaves every GPU destination buffer and host remainder untouched (#111).
+    if (hasSpatialPatch) {
+        void* mappedPatchPointer =
+            SDL_MapGPUTransferBuffer(resources.gpuDevice, resources.surfacePlanetPatchUploadBuffer, true);
+        if (mappedPatchPointer == nullptr) {
             return false;
         }
+        std::memcpy(mappedPatchPointer, planetSpatialPatch->triangles.data(), patchByteCount);
+        SDL_UnmapGPUTransferBuffer(resources.gpuDevice, resources.surfacePlanetPatchUploadBuffer);
         shiftUniforms.planetPatchParameters = glm::vec4{
-            static_cast<float>(clampedTriangleCount),
+            static_cast<float>(clampedPatchTriangleCount),
             static_cast<float>(planetSpatialPatch->planetRadiusMeters),
             static_cast<float>(planetSpatialPatch->referenceFluidDepthMeters),
             0.0f,
         };
     }
+
+    if (targetAnchorInteriorColumn != nullptr) {
+        void* mappedInteriorPointer =
+            SDL_MapGPUTransferBuffer(resources.gpuDevice, resources.surfaceAnchorInteriorUploadBuffer, true);
+        if (mappedInteriorPointer == nullptr) {
+            return false;
+        }
+        std::memcpy(mappedInteriorPointer, targetAnchorInteriorColumn, sizeof(SurfaceAnchorInteriorColumn));
+        SDL_UnmapGPUTransferBuffer(resources.gpuDevice, resources.surfaceAnchorInteriorUploadBuffer);
+    }
+
+    if (hasSpatialPatch) {
+        SDL_GPUCopyPass* patchCopyPass = SDL_BeginGPUCopyPass(commandBuffer);
+        if (patchCopyPass == nullptr) {
+            return false;
+        }
+        SDL_GPUTransferBufferLocation patchTransferSource{resources.surfacePlanetPatchUploadBuffer, 0U};
+        SDL_GPUBufferRegion patchBufferDestination{resources.surfacePlanetPatchBuffer, 0U, patchByteCount};
+        SDL_UploadToGPUBuffer(patchCopyPass, &patchTransferSource, &patchBufferDestination, true);
+        SDL_EndGPUCopyPass(patchCopyPass);
+    }
+
     if (crustReliefParams != nullptr) {
-        for (std::size_t m = 0U; m < engine::gpu::kGpuCrustReliefModeCount; ++m) {
-            const auto& kv = crustReliefParams->waveVectorAndPhase[m];
-            shiftUniforms.crustReliefWaveVectorAndPhase[m] = glm::vec4{kv[0], kv[1], kv[2], kv[3]};
+        for (std::size_t modeIndex = 0U; modeIndex < engine::gpu::kGpuCrustReliefModeCount; ++modeIndex) {
+            const auto& waveVectorAndPhase = crustReliefParams->waveVectorAndPhase[modeIndex];
+            shiftUniforms.crustReliefWaveVectorAndPhase[modeIndex] = glm::vec4{
+                waveVectorAndPhase[0], waveVectorAndPhase[1], waveVectorAndPhase[2], waveVectorAndPhase[3]
+            };
         }
         shiftUniforms.crustReliefAmplitudes03 = glm::vec4{
             crustReliefParams->amplitudes03[0],
@@ -753,6 +796,27 @@ bool dispatchSurfaceShift(
             return false;
         }
     }
+
+    // Record the target anchor interior column copy only after shift and ledger passes are recorded
+    // so any failure before or during the shift never overwrites the departing anchor's GPU interior
+    // thermal column (#111).
+    if (targetAnchorInteriorColumn != nullptr) {
+        SDL_GPUCopyPass* interiorCopyPass = SDL_BeginGPUCopyPass(commandBuffer);
+        if (interiorCopyPass == nullptr) {
+            return false;
+        }
+        SDL_GPUTransferBufferLocation interiorTransferSource{resources.surfaceAnchorInteriorUploadBuffer, 0U};
+        SDL_GPUBufferRegion interiorBufferDestination{
+            resources.surfaceAnchorInteriorBuffer,
+            0U,
+            static_cast<std::uint32_t>(sizeof(SurfaceAnchorInteriorColumn)),
+        };
+        // Disable destination cycling so cancelling a transactional command buffer (Path C rollback)
+        // never swaps out the departing anchor's backing GPU buffer handle (#111).
+        SDL_UploadToGPUBuffer(interiorCopyPass, &interiorTransferSource, &interiorBufferDestination, false);
+        SDL_EndGPUCopyPass(interiorCopyPass);
+    }
+
     resources.domainShiftRemainderEastMeters = updatedRemainderEastMeters;
     resources.domainShiftRemainderNorthMeters = updatedRemainderNorthMeters;
     resources.activeSurfaceBufferIndex = nextSurfaceIndex;

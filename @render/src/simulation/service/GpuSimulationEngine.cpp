@@ -602,16 +602,7 @@ void dispatchFrameSimulation(
             sampleAuthoritativeHostInteriorColumn(worldState, worldState.surfaceAnchor);
         const engine::gpu::GpuCrustReliefParams shiftCrustRelief =
             engine::gpu::buildSurfaceCrustReliefParams(worldState.planetConfiguration, worldState.surfaceAnchor);
-        const bool canUploadInteriorColumn =
-            (resources.surfaceAnchorInteriorBuffer != nullptr) &&
-            (resources.surfaceAnchorInteriorUploadBuffer != nullptr);
-        const bool canUploadShiftSpatialPatch =
-            !shiftSpatialPatch.hasSpatialSamples ||
-            (resources.surfacePlanetPatchBuffer != nullptr &&
-             resources.surfacePlanetPatchUploadBuffer != nullptr);
-        if (canUploadInteriorColumn && canUploadShiftSpatialPatch &&
-            uploadSurfaceAnchorInteriorWithinCommandBuffer(commandBuffer, resources, hostInteriorColumn) &&
-            dispatchSurfaceShift(
+        if (dispatchSurfaceShift(
                 commandBuffer,
                 resources,
                 shiftEast,
@@ -620,7 +611,8 @@ void dispatchFrameSimulation(
                 anchorSample.specificEnthalpyEquivalentKelvin,
                 anchorSample.fluidDepthMeters,
                 &shiftSpatialPatch,
-                &shiftCrustRelief
+                &shiftCrustRelief,
+                &hostInteriorColumn
             )) {
             worldState.pendingGpuShiftEastMeters = 0.0;
             worldState.pendingGpuShiftNorthMeters = 0.0;

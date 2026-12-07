@@ -62,9 +62,12 @@ void dispatchSurfacePhysicsSubsteps(
     double stepDeltaSeconds
 ) noexcept;
 
-// Executes coordinate-preserving non-wrapping shift across all 4 domains + boundary ledger accounting.
-// Returns false without dispatching or mutating activeSurfaceBufferIndex / domainShiftRemainder*
-// if pipelines, buffers, or a mandatory spatial Delaunay patch upload fail (#111).
+// Executes coordinate-preserving non-wrapping shift across all 4 domains, boundary ledger accounting,
+// and optional target anchor interior column upload as one atomic GPU sequence.
+// Preflight-validates every required pipeline, storage buffer, and staging buffer and stages all upload
+// payloads before encoding any GPU pass, recording the interior column copy only after shift and ledger
+// passes succeed. Returns false without writing the interior column or mutating activeSurfaceBufferIndex /
+// domainShiftRemainder* on any validation, staging, or pass failure (#111).
 bool dispatchSurfaceShift(
     SDL_GPUCommandBuffer* commandBuffer,
     GpuSimulationResources& resources,
@@ -74,7 +77,8 @@ bool dispatchSurfaceShift(
     double fallbackSpecificEnthalpyEquivalentKelvin,
     double fallbackThermalColumnDepthMeters = 0.0,
     const engine::gpu::SurfacePlanetSpatialPatch* planetSpatialPatch = nullptr,
-    const engine::gpu::GpuCrustReliefParams* crustReliefParams = nullptr
+    const engine::gpu::GpuCrustReliefParams* crustReliefParams = nullptr,
+    const SurfaceAnchorInteriorColumn* targetAnchorInteriorColumn = nullptr
 ) noexcept;
 
 // Dispatches the authoritative GPU SurfaceProbe.comp shader at the player/origin footprint,
