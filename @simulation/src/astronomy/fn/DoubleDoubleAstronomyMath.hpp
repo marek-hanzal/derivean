@@ -170,20 +170,6 @@ inline DoubleDoubleValue computeThirteenthRootDoubleDouble(const DoubleDoubleVal
     return root;
 }
 
-// Cancellation-free 106-bit evaluation of 1 - u^(1/13) = (1 - u) / (1 + r + r^2 + ... + r^12) for r = u^(1/13) > 0.
-inline DoubleDoubleValue computeOneMinusThirteenthRootDoubleDouble(
-    const DoubleDoubleValue& radicand,
-    const DoubleDoubleValue& thirteenthRoot
-) noexcept {
-    const DoubleDoubleValue one = makeDoubleDouble(1.0);
-    const DoubleDoubleValue oneMinusRadicand = subtractDoubleDouble(one, radicand);
-    DoubleDoubleValue geometricSum = one;
-    for (int termIndex = 0; termIndex < 12; ++termIndex) {
-        geometricSum = addDoubleDouble(one, multiplyDoubleDouble(geometricSum, thirteenthRoot));
-    }
-    return divideDoubleDouble(oneMinusRadicand, geometricSum);
-}
-
 // Reduces an arbitrary double-word revolution count modulo 1 into (-pi, pi] radians with full 106-bit accuracy.
 inline DoubleDoubleValue wrapRevolutionsToMinusPiPiDoubleDouble(const DoubleDoubleValue& revolutions) noexcept {
     if (!std::isfinite(revolutions.highPart) || !std::isfinite(revolutions.lowPart)) {

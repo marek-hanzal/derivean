@@ -1,7 +1,8 @@
-// Cohesive planetary astronomy kinematics module: Gough (1981) Faint Young Sun, Darwin/Goldreich-Soter tidal spin-down, USNO right ascension, 106-bit double-word split-clock phase evaluation, clock-derived epoch/step tolerances, and GPU arc parameters (742 lines).
+// Planetary astronomy maps split-clock epochs and intervals to the common Sun geometry for the sky, Coriolis and GPU heating (474 lines).
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
 
 #include "astronomy/fn/DoubleDoubleAstronomyMath.hpp"
+#include "astronomy/fn/TidalSpin.hpp"
 #include "math/fn/Vector3DoubleOperations.hpp"
 #include "time/fn/SimulationClockOperations.hpp"
 
@@ -14,7 +15,6 @@ namespace derivean::simulation::astronomy {
 
 namespace {
 
-constexpr double kGravitationalConstantCubicMetersPerKilogramSecondSquared = 6.67430e-11;
 constexpr double kTwoPi = 2.0 * std::numbers::pi;
 constexpr double kQuarterDaySeconds = 21600.0;
 constexpr double kFullDaySeconds = 86400.0;
@@ -26,9 +26,6 @@ constexpr double kDeepGeologicalEpochStartSeconds = 10000.0 * kCanonicalJulianYe
 constexpr double kMinimumEpochTransitionGuardSeconds = 1.0e-9; // 1 ns << 1/60 s live micro-step
 constexpr double kClockResolutionToleranceMultiplier = 1024.0;
 constexpr double kStepAccumulationEpsilonMultiplier = 2048.0; // Bounded ~1024-frame FP64 accumulation (Higham 2002)
-constexpr double kTidalIntegralDoubleDoubleTaylorThreshold = 1.0e-2;
-constexpr int kTidalIntegralDoubleDoubleTaylorTermCount = 16;
-constexpr double kMinimumNormalizedDistancePower = 1.0e-12;
 
 double computeRightAscensionReduction(
     double sineOrbitalLongitude,
@@ -40,271 +37,6 @@ double computeRightAscensionReduction(
         (cosineObliquity - 1.0) * sineOrbitalLongitude * cosineOrbitalLongitude,
         cosineOrbitalLongitude * cosineOrbitalLongitude + cosineObliquity * sineOrbitalLongitude * sineOrbitalLongitude
     );
-}
-
-// Evaluates Earth-Moon tidal spin state and exact closed-form 106-bit double-word integrated rotation phase over
-// [startAgeSeconds, max(0, startAgeSeconds + signedDurationSeconds)] (Dekker 1971; Knuth 1997; Joldes, Muller &
-// Popescu 2017). Darwin (1879) / Goldreich & Soter (1966) recession ODE da/dt = kappa * a^(-11/2) integrates
-// analytically to a(tau) = a_now * u(tau)^(2/13), and total angular momentum conservation I*Omega + mu*sqrt(G*M*a)
-// = const yields Omega(tau) = Omega_now + K_L * (1 - u(tau)^(1/13)) with exact closed-form integral over tau.
-// Signed negative intervals integrate directly over the exact signed duration (clamped only if crossing t = 0)
-// without ever reconstructing duration via endAge - startAge (#132).
-void evaluateTidalSpinAndPhaseDoubleDouble(
-    const PlanetaryOrbitConfiguration& configuration,
-    const DoubleDoubleValue& startAgeSeconds,
-    const DoubleDoubleValue& signedDurationSeconds,
-    double& outEarthMoonDistanceMeters,
-    double& outSpinAngularVelocityRadiansPerSecond,
-    DoubleDoubleValue& outIntegratedSpinAngleRadians
-) noexcept {
-    const DoubleDoubleValue zero = makeDoubleDouble(0.0);
-    const DoubleDoubleValue clampedStartAgeSeconds = maxDoubleDouble(startAgeSeconds, zero);
-    const DoubleDoubleValue rawEndAgeSeconds = addDoubleDouble(clampedStartAgeSeconds, signedDurationSeconds);
-
-    DoubleDoubleValue effectiveSignedDurationSeconds = signedDurationSeconds;
-    DoubleDoubleValue currentAgeSeconds = rawEndAgeSeconds;
-    if (compareDoubleDouble(signedDurationSeconds, zero) < 0 && compareDoubleDouble(rawEndAgeSeconds, zero) < 0) {
-        currentAgeSeconds = zero;
-        effectiveSignedDurationSeconds = negateDoubleDouble(clampedStartAgeSeconds);
-    }
-
-    if (!configuration.enableTidalSpinEvolution) {
-        outEarthMoonDistanceMeters = configuration.presentEarthMoonDistanceMeters;
-        outSpinAngularVelocityRadiansPerSecond = configuration.presentSiderealAngularVelocityRadiansPerSecond;
-        outIntegratedSpinAngleRadians = multiplyDoubleDouble(
-            makeDoubleDouble(outSpinAngularVelocityRadiansPerSecond), effectiveSignedDurationSeconds
-        );
-        return;
-    }
-
-    const DoubleDoubleValue one = makeDoubleDouble(1.0);
-    const DoubleDoubleValue minimumDistancePower = makeDoubleDouble(kMinimumNormalizedDistancePower);
-    const double clampedPresentDistanceMeters = std::max(configuration.presentEarthMoonDistanceMeters, 1.0e6);
-    const double clampedInitialDistanceMeters =
-        std::clamp(configuration.initialEarthMoonDistanceMeters, 1.0e6, clampedPresentDistanceMeters);
-    const DoubleDoubleValue presentDistance = makeDoubleDouble(clampedPresentDistanceMeters);
-    const DoubleDoubleValue initialDistance = makeDoubleDouble(clampedInitialDistanceMeters);
-    const DoubleDoubleValue calibrationHorizon = makeDoubleDouble(std::max(configuration.tidalCalibrationHorizonSeconds, 1.0));
-
-    const DoubleDoubleValue normalizedInitialDistance = divideDoubleDouble(initialDistance, presentDistance);
-    const DoubleDoubleValue normalizedDistancePowerZero =
-        computeIntegerPowerThirteenDoubleDouble(computeSquareRootDoubleDouble(normalizedInitialDistance));
-    const DoubleDoubleValue oneMinusNormalizedDistancePowerZero =
-        subtractDoubleDouble(one, normalizedDistancePowerZero);
-
-    const DoubleDoubleValue normalizedDistancePowerStartUnclamped = addDoubleDouble(
-        normalizedDistancePowerZero,
-        multiplyDoubleDouble(
-            oneMinusNormalizedDistancePowerZero, divideDoubleDouble(clampedStartAgeSeconds, calibrationHorizon)
-        )
-    );
-    const DoubleDoubleValue normalizedDistancePowerCurrentUnclamped = addDoubleDouble(
-        normalizedDistancePowerZero,
-        multiplyDoubleDouble(
-            oneMinusNormalizedDistancePowerZero, divideDoubleDouble(currentAgeSeconds, calibrationHorizon)
-        )
-    );
-    const DoubleDoubleValue normalizedDistancePowerStart =
-        maxDoubleDouble(normalizedDistancePowerStartUnclamped, minimumDistancePower);
-    const DoubleDoubleValue normalizedDistancePowerCurrent =
-        maxDoubleDouble(normalizedDistancePowerCurrentUnclamped, minimumDistancePower);
-
-    const DoubleDoubleValue currentThirteenthRoot =
-        computeThirteenthRootDoubleDouble(normalizedDistancePowerCurrent);
-    const DoubleDoubleValue currentOneMinusThirteenthRoot =
-        computeOneMinusThirteenthRootDoubleDouble(normalizedDistancePowerCurrent, currentThirteenthRoot);
-    const DoubleDoubleValue earthMoonDistanceDoubleDouble = multiplyDoubleDouble(
-        presentDistance, multiplyDoubleDouble(currentThirteenthRoot, currentThirteenthRoot)
-    );
-    outEarthMoonDistanceMeters = toDoubleValue(earthMoonDistanceDoubleDouble);
-
-    const DoubleDoubleValue totalMass = maxDoubleDouble(
-        makeDoubleDoubleFromSum(configuration.earthMassKilograms, configuration.moonMassKilograms), one
-    );
-    const DoubleDoubleValue reducedMass = divideDoubleDouble(
-        makeDoubleDoubleFromProduct(configuration.earthMassKilograms, configuration.moonMassKilograms), totalMass
-    );
-    const DoubleDoubleValue gravitationalDistanceTerm = multiplyDoubleDouble(
-        multiplyDoubleDouble(makeDoubleDouble(kGravitationalConstantCubicMetersPerKilogramSecondSquared), totalMass),
-        presentDistance
-    );
-    const DoubleDoubleValue orbitalAngularMomentumScale = divideDoubleDouble(
-        multiplyDoubleDouble(reducedMass, computeSquareRootDoubleDouble(gravitationalDistanceTerm)),
-        makeDoubleDouble(std::max(configuration.earthMomentOfInertiaKilogramMetersSquared, 1.0))
-    );
-
-    const DoubleDoubleValue presentSpinRate =
-        makeDoubleDouble(configuration.presentSiderealAngularVelocityRadiansPerSecond);
-    const double lunarMeanMotion = std::sqrt(
-        (kGravitationalConstantCubicMetersPerKilogramSecondSquared * toDoubleValue(totalMass)) /
-        (outEarthMoonDistanceMeters * outEarthMoonDistanceMeters * outEarthMoonDistanceMeters)
-    );
-    const DoubleDoubleValue rawSpinRate = addDoubleDouble(
-        presentSpinRate, multiplyDoubleDouble(orbitalAngularMomentumScale, currentOneMinusThirteenthRoot)
-    );
-    outSpinAngularVelocityRadiansPerSecond = std::max(toDoubleValue(rawSpinRate), lunarMeanMotion);
-
-    // Exact closed-form 106-bit tidal spin-excess integral:
-    //   J = integral_0^T (1 - u(s)^(1/13)) ds, with r = (1 - u_0) / T_cal and x = (r * T) / u_start.
-    // Two well-conditioned double-word regimes partition x at |x| = 1e-2 (continuity < 2e-29):
-    //   1. |x| < 1e-2: 16-term double-word binomial Taylor series for M(x) - 1 = sum_{k=1}^{16} C(1/13, k)/(k+1) * x^k
-    //      (omitted 17th term < 1e-35 << 2^-106), avoiding cancellation for arbitrary small steps down to sub-nanoseconds.
-    //   2. |x| >= 1e-2: exact antiderivative F(u) = u * (1 + 13 * (1 - u^(1/13))) / 14 evaluated in 106-bit double-word
-    //      arithmetic, giving J = T_cal * (F(u_end) - F(u_start)) / (1 - u_0) with ~99-106 bits (~30 digits) accuracy
-    //      at 4.5 Gyr and zero decomposition drift across SimulationClock rollovers (#132, #139 v3).
-    // When u_unclamped(0) < u_floor = kMinimumNormalizedDistancePower, the clamped prefix [0, T_clamped] stays
-    // constant at u_floor until unclamp age t_unclamp = T_cal * (u_floor - u_0) / (1 - u_0), and any remaining
-    // unclamped suffix starts smoothly at u = u_floor (#139 v3).
-    const DoubleDoubleValue startThirteenthRoot =
-        computeThirteenthRootDoubleDouble(normalizedDistancePowerStart);
-    const DoubleDoubleValue startOneMinusThirteenthRoot =
-        computeOneMinusThirteenthRootDoubleDouble(normalizedDistancePowerStart, startThirteenthRoot);
-
-    DoubleDoubleValue integratedSpinExcessDurationSeconds = zero;
-    if (compareDoubleDouble(oneMinusNormalizedDistancePowerZero, zero) <= 0) {
-        integratedSpinExcessDurationSeconds =
-            multiplyDoubleDouble(effectiveSignedDurationSeconds, startOneMinusThirteenthRoot);
-    } else {
-        auto integrateForwardSpinExcessDurationSeconds = [&](
-            const DoubleDoubleValue& intervalStartAgeSeconds,
-            const DoubleDoubleValue& intervalDurationSeconds,
-            const DoubleDoubleValue& intervalStartPowerUnclamped,
-            const DoubleDoubleValue& intervalEndPowerUnclamped,
-            const DoubleDoubleValue& intervalStartPowerClamped,
-            const DoubleDoubleValue& intervalEndPowerClamped,
-            const DoubleDoubleValue& intervalStartOneMinusThirteenthRoot,
-            const DoubleDoubleValue& intervalStartThirteenthRoot,
-            const DoubleDoubleValue& intervalEndOneMinusThirteenthRoot
-        ) noexcept -> DoubleDoubleValue {
-            DoubleDoubleValue clampedDurationSeconds = zero;
-            DoubleDoubleValue unclampedDurationSeconds = intervalDurationSeconds;
-            if (compareDoubleDouble(intervalStartPowerUnclamped, minimumDistancePower) < 0) {
-                if (compareDoubleDouble(intervalEndPowerUnclamped, minimumDistancePower) <= 0) {
-                    clampedDurationSeconds = intervalDurationSeconds;
-                    unclampedDurationSeconds = zero;
-                } else {
-                    const DoubleDoubleValue unclampEpochAgeSeconds = multiplyDoubleDouble(
-                        calibrationHorizon,
-                        divideDoubleDouble(
-                            subtractDoubleDouble(minimumDistancePower, normalizedDistancePowerZero),
-                            oneMinusNormalizedDistancePowerZero
-                        )
-                    );
-                    clampedDurationSeconds = clampDoubleDouble(
-                        subtractDoubleDouble(unclampEpochAgeSeconds, intervalStartAgeSeconds),
-                        zero,
-                        intervalDurationSeconds
-                    );
-                    unclampedDurationSeconds = subtractDoubleDouble(intervalDurationSeconds, clampedDurationSeconds);
-                }
-            }
-
-            const DoubleDoubleValue clampedSpinExcessDurationSeconds =
-                multiplyDoubleDouble(clampedDurationSeconds, intervalStartOneMinusThirteenthRoot);
-            DoubleDoubleValue unclampedSpinExcessDurationSeconds = zero;
-            if (compareDoubleDouble(unclampedDurationSeconds, zero) > 0) {
-                const DoubleDoubleValue relativeProgress = divideDoubleDouble(
-                    multiplyDoubleDouble(
-                        oneMinusNormalizedDistancePowerZero,
-                        divideDoubleDouble(unclampedDurationSeconds, calibrationHorizon)
-                    ),
-                    intervalStartPowerClamped
-                );
-                if (std::abs(relativeProgress.highPart) < kTidalIntegralDoubleDoubleTaylorThreshold) {
-                    DoubleDoubleValue binomialCoefficient = one;
-                    DoubleDoubleValue progressPower = one;
-                    DoubleDoubleValue meanFactorMinusOne = zero;
-                    for (int termIndex = 1; termIndex <= kTidalIntegralDoubleDoubleTaylorTermCount; ++termIndex) {
-                        const DoubleDoubleValue numeratorFactor =
-                            makeDoubleDouble(static_cast<double>(1 - 13 * (termIndex - 1)));
-                        const DoubleDoubleValue denominatorFactor =
-                            makeDoubleDouble(static_cast<double>(13 * termIndex));
-                        binomialCoefficient = divideDoubleDouble(
-                            multiplyDoubleDouble(binomialCoefficient, numeratorFactor), denominatorFactor
-                        );
-                        progressPower = multiplyDoubleDouble(progressPower, relativeProgress);
-                        const DoubleDoubleValue seriesTerm = divideDoubleDouble(
-                            multiplyDoubleDouble(binomialCoefficient, progressPower),
-                            makeDoubleDouble(static_cast<double>(termIndex + 1))
-                        );
-                        meanFactorMinusOne = addDoubleDouble(meanFactorMinusOne, seriesTerm);
-                        if (std::abs(seriesTerm.highPart) <= std::abs(meanFactorMinusOne.highPart) * 1.0e-33) {
-                            break;
-                        }
-                    }
-                    unclampedSpinExcessDurationSeconds = multiplyDoubleDouble(
-                        unclampedDurationSeconds,
-                        subtractDoubleDouble(
-                            intervalStartOneMinusThirteenthRoot,
-                            multiplyDoubleDouble(intervalStartThirteenthRoot, meanFactorMinusOne)
-                        )
-                    );
-                } else {
-                    const DoubleDoubleValue thirteen = makeDoubleDouble(13.0);
-                    const DoubleDoubleValue fourteen = makeDoubleDouble(14.0);
-                    const DoubleDoubleValue endSpinExcessAntiderivative = divideDoubleDouble(
-                        multiplyDoubleDouble(
-                            intervalEndPowerClamped,
-                            addDoubleDouble(one, multiplyDoubleDouble(thirteen, intervalEndOneMinusThirteenthRoot))
-                        ),
-                        fourteen
-                    );
-                    const DoubleDoubleValue startSpinExcessAntiderivative = divideDoubleDouble(
-                        multiplyDoubleDouble(
-                            intervalStartPowerClamped,
-                            addDoubleDouble(one, multiplyDoubleDouble(thirteen, intervalStartOneMinusThirteenthRoot))
-                        ),
-                        fourteen
-                    );
-                    unclampedSpinExcessDurationSeconds = divideDoubleDouble(
-                        multiplyDoubleDouble(
-                            calibrationHorizon,
-                            subtractDoubleDouble(endSpinExcessAntiderivative, startSpinExcessAntiderivative)
-                        ),
-                        oneMinusNormalizedDistancePowerZero
-                    );
-                }
-            }
-            return addDoubleDouble(clampedSpinExcessDurationSeconds, unclampedSpinExcessDurationSeconds);
-        };
-
-        if (compareDoubleDouble(effectiveSignedDurationSeconds, zero) >= 0) {
-            integratedSpinExcessDurationSeconds = integrateForwardSpinExcessDurationSeconds(
-                clampedStartAgeSeconds,
-                effectiveSignedDurationSeconds,
-                normalizedDistancePowerStartUnclamped,
-                normalizedDistancePowerCurrentUnclamped,
-                normalizedDistancePowerStart,
-                normalizedDistancePowerCurrent,
-                startOneMinusThirteenthRoot,
-                startThirteenthRoot,
-                currentOneMinusThirteenthRoot
-            );
-        } else {
-            const DoubleDoubleValue reverseDurationSeconds = negateDoubleDouble(effectiveSignedDurationSeconds);
-            integratedSpinExcessDurationSeconds = negateDoubleDouble(integrateForwardSpinExcessDurationSeconds(
-                currentAgeSeconds,
-                reverseDurationSeconds,
-                normalizedDistancePowerCurrentUnclamped,
-                normalizedDistancePowerStartUnclamped,
-                normalizedDistancePowerCurrent,
-                normalizedDistancePowerStart,
-                currentOneMinusThirteenthRoot,
-                currentThirteenthRoot,
-                startOneMinusThirteenthRoot
-            ));
-        }
-    }
-
-    const DoubleDoubleValue unclampedSpinAngle = addDoubleDouble(
-        multiplyDoubleDouble(presentSpinRate, effectiveSignedDurationSeconds),
-        multiplyDoubleDouble(orbitalAngularMomentumScale, integratedSpinExcessDurationSeconds)
-    );
-    const DoubleDoubleValue lunarFloorSpinAngle =
-        multiplyDoubleDouble(makeDoubleDouble(lunarMeanMotion), effectiveSignedDurationSeconds);
-    outIntegratedSpinAngleRadians = (compareDoubleDouble(effectiveSignedDurationSeconds, zero) >= 0)
-        ? maxDoubleDouble(unclampedSpinAngle, lunarFloorSpinAngle)
-        : minDoubleDouble(unclampedSpinAngle, lunarFloorSpinAngle);
 }
 
 } // namespace
@@ -339,7 +71,7 @@ PlanetaryAstronomyState evaluatePlanetaryAstronomy(
     // physical instant is split across epochSeconds and localSeconds (zero rollover jump at 4.5 Gyr)
     // while preserving full sub-tick accuracy for both positive and negative local residuals.
     DoubleDoubleValue integratedSpinAngleDoubleDouble = zero;
-    evaluateTidalSpinAndPhaseDoubleDouble(
+    evaluateTidalSpinAndPhase(
         configuration,
         initialEpochAgeDoubleDouble,
         elapsedSecondsDoubleDouble,
@@ -446,7 +178,7 @@ SolarIntervalArcParameters computeSolarIntervalArcParameters(
     double ignoredDistanceMeters = 0.0;
     double ignoredSpinRateRadiansPerSecond = 0.0;
     DoubleDoubleValue spinAngleDeltaDoubleDouble = zero;
-    evaluateTidalSpinAndPhaseDoubleDouble(
+    evaluateTidalSpinAndPhase(
         configuration,
         startAgeDoubleDouble,
         makeDoubleDouble(deltaSeconds),
