@@ -5,6 +5,7 @@
 #include "gpu/type/GpuPlanetMantleLayerState.hpp"
 #include "gpu/type/GpuSurfaceProbeResult.hpp"
 #include "simulation/type/PlanetMantleDiffusionChebyshevCache.hpp"
+#include "time/type/SimulationClock.hpp"
 
 #include <SDL3/SDL_gpu.h>
 #include <array>
@@ -107,6 +108,7 @@ struct GpuSimulationResources {
     std::vector<SDL_GPUFence*> pendingRetiredSubmissionFences;
     // Per-submission replay timing records bound directly to each replay command buffer's GPU fence (#130).
     std::vector<PendingReplayTimingSubmission> pendingReplayTimingSubmissions;
+    derivean::simulation::time::SimulationClock pendingPlanetReadbackClock{};
     double pendingPlanetReadbackElapsedSeconds = 0.0;
     std::uint64_t pendingPlanetReadbackStepCount = 0ULL;
     std::uint64_t pendingPlanetReadbackGeneration = 0ULL;
@@ -114,6 +116,7 @@ struct GpuSimulationResources {
     std::uint64_t publishedPlanetReadbackGeneration = 0ULL;
     bool deferredPlanetReadbackRequested = false; // Retains forced/jump readback when an earlier fence is pending (#87)
     bool lastDispatchedIncludedPlanetSnapshot = false;
+    derivean::simulation::time::SimulationClock lastDispatchedPlanetReadbackClock{};
     double lastDispatchedPlanetReadbackElapsedSeconds = 0.0;
     std::uint64_t lastDispatchedPlanetReadbackStepCount = 0ULL;
     std::uint64_t lastDispatchedPlanetReadbackGeneration = 0ULL;
@@ -127,8 +130,10 @@ struct GpuSimulationResources {
     std::uint32_t activePlanetBufferIndex = 0U;
     std::uint32_t activeSurfaceBufferIndex = 0U;
     SDL_GPUCommandBuffer* activeRecordingCommandBuffer = nullptr; // Command buffer holding unsubmitted planet writes (#87)
+    derivean::simulation::time::SimulationClock preRecordPlanetClock{};
     double preRecordPlanetElapsedSeconds = 0.0;                   // Submitted planet epoch before activeRecordingCommandBuffer
     std::uint64_t preRecordPlanetStepCount = 0ULL;
+    derivean::simulation::time::SimulationClock gpuPlanetCommittedClock{};
     double gpuPlanetCommittedElapsedSeconds = 0.0;                // Recorded planet epoch including activeRecordingCommandBuffer (#87)
     std::uint64_t gpuPlanetCommittedStepCount = 0ULL;
     double lastPlanetStepDeltaSeconds = 0.016;

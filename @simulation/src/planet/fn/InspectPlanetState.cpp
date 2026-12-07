@@ -1,4 +1,4 @@
-// Cohesive global SCVT planet diagnostics reduction (including Slice 4.3 3-layer metrics & Slice 4.4 hypsometric elevation histogram), single-cell inspector, and continuous Delaunay sampler (497 lines).
+// Cohesive global SCVT planet diagnostics reduction (including Slice 4.3 3-layer metrics & Slice 4.4 hypsometric elevation histogram), single-cell inspector, and continuous Delaunay sampler (501 lines).
 #include "planet/fn/InspectPlanetState.hpp"
 
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
@@ -8,6 +8,7 @@
 #include "math/fn/Vector3DoubleOperations.hpp"
 #include "planet/fn/ComputeElevationHistogram.hpp"
 #include "sphere/fn/BuildVoronoiSphereGrid.hpp"
+#include "time/fn/SimulationClockOperations.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -22,7 +23,10 @@ PlanetDiagnostics computePlanetDiagnostics(
     const PlanetState& state
 ) noexcept {
     PlanetDiagnostics diagnostics{};
-    diagnostics.elapsedTimeSeconds = state.elapsedTimeSeconds;
+    const time::SimulationClock resolvedElapsedClock =
+        time::resolveSynchronizedSimulationClock(state.elapsedSimulationClock, state.elapsedTimeSeconds);
+    diagnostics.elapsedSimulationClock = resolvedElapsedClock;
+    diagnostics.elapsedTimeSeconds = time::toTotalSeconds(resolvedElapsedClock);
     diagnostics.completedStepCount = state.completedStepCount;
     diagnostics.courantFriedrichsLewyNumber = state.lastCourantFriedrichsLewyNumber;
 
@@ -267,7 +271,7 @@ PlanetDiagnostics computePlanetDiagnostics(
     }
 
     const astronomy::PlanetaryAstronomyState astronomyState =
-        astronomy::evaluatePlanetaryAstronomy(configuration.astronomyConfiguration, state.elapsedTimeSeconds);
+        astronomy::evaluatePlanetaryAstronomy(configuration.astronomyConfiguration, resolvedElapsedClock);
     diagnostics.solarConstantWattsPerSquareMeter = astronomyState.solarConstantWattsPerSquareMeter;
     diagnostics.solarDaySeconds = astronomyState.solarDaySeconds;
     diagnostics.earthMoonDistanceMeters = astronomyState.earthMoonDistanceMeters;

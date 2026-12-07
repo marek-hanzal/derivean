@@ -1,4 +1,4 @@
-// Cohesive GPU-driven SCVT globe (N=2 3D sphere + 3-strip 2:1 flat map), 4-cascade curved-horizon CSM shadow pass, adaptive N=48 near-collar + 3-tier watertight 1:1 Delaunay surface-to-space horizon sphere, live seam patch, indirect frustum-culled surface renderer, and physical Sun/sky/starfield pass (1165 lines).
+// Cohesive GPU-driven SCVT globe (N=2 3D sphere + 3-strip 2:1 flat map), 4-cascade curved-horizon CSM shadow pass, adaptive N=48 near-collar + 3-tier watertight 1:1 Delaunay surface-to-space horizon sphere, live seam patch, indirect frustum-culled surface renderer, and physical Sun/sky/starfield pass (1166 lines).
 #include "world/service/WorldRenderer.hpp"
 
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
@@ -18,6 +18,7 @@
 #include "world/fn/BuildSkyDomeUniforms.hpp"
 #include "world/fn/EvaluateSkyLight.hpp"
 #include "world/fn/ShadowCascadeBuilder.hpp"
+#include "world/fn/SimulationWorldFunctions.hpp"
 #include "world/type/GlobeVertexUniforms.hpp"
 #include "world/type/SurfaceCullUniforms.hpp"
 #include "world/type/SurfaceVertexUniforms.hpp"
@@ -774,7 +775,7 @@ void WorldRenderer::drawWorld(
     // and optical-depth contract (#126).
     const auto astronomyState = derivean::simulation::astronomy::evaluatePlanetaryAstronomy(
         worldState.planetConfiguration.astronomyConfiguration,
-        worldState.elapsedSimulationSeconds
+        engine::world::readWorldSimulationClock(worldState)
     );
     const double solarIrradianceScale =
         computeAuthoritativeSolarIrradianceScale(astronomyState.solarConstantWattsPerSquareMeter);

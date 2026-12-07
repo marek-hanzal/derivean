@@ -1,10 +1,12 @@
-// Cohesive frame-budgeted surface replay, shared command-buffer & adaptive paused physics time-budgeting (#130), submission-committed departure boundary ledger restoration, and arrival probe finalization (562 lines).
+// Cohesive frame-budgeted surface replay, shared command-buffer & adaptive paused physics time-budgeting (#130), split-clock event interval replay (#132), submission-committed departure boundary ledger restoration, and arrival probe finalization (568 lines).
 #include "simulation/fn/SurfaceRegionReplay.hpp"
 
 #include "gpu/fn/BuildGpuInitialBuffers.hpp"
 #include "gpu/fn/BuildSurfaceCrustReliefParams.hpp"
 #include "simulation/fn/GpuTransferOperations.hpp"
 #include "simulation/fn/SurfaceComputeDispatch.hpp"
+#include "simulation/fn/SurfaceRadiativeCoolingDispatch.hpp"
+#include "time/fn/SimulationClockOperations.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -352,13 +354,17 @@ void advanceReplayBudgetOnCommandBuffer(
                     replay.executedPhysicsEventsOnCommandBuffer >= maximumPhysicsEventsThisFrame) {
                     break;
                 }
+                const auto eventStartClock = derivean::simulation::time::resolveSynchronizedSimulationClock(
+                    event.startElapsedClock, event.startElapsedSeconds
+                );
+                const double eventStartSeconds = derivean::simulation::time::toTotalSeconds(eventStartClock);
                 if (event.isRadiativeCoolingEvent) {
-                    dispatchSurfaceRadiativeCoolingPass(
+                    dispatchSurfaceRadiativeCoolingPassWithClock(
                         commandBuffer,
                         resources,
                         worldState,
                         replay.replayAnchor,
-                        event.startElapsedSeconds,
+                        eventStartClock,
                         event.deltaSeconds
                     );
                 } else {
@@ -370,17 +376,17 @@ void advanceReplayBudgetOnCommandBuffer(
                         resources,
                         worldState,
                         replay.replayAnchor,
-                        event.startElapsedSeconds,
+                        eventStartSeconds,
                         event.deltaSeconds
                     );
                     if (worldState.planetConfiguration.enableRadiativeCoolingToSpace ||
                         worldState.planetConfiguration.interiorConfiguration.enableInteriorGeothermalHeat) {
-                        dispatchSurfaceRadiativeCoolingPass(
+                        dispatchSurfaceRadiativeCoolingPassWithClock(
                             commandBuffer,
                             resources,
                             worldState,
                             replay.replayAnchor,
-                            event.startElapsedSeconds,
+                            eventStartClock,
                             event.deltaSeconds
                         );
                     }

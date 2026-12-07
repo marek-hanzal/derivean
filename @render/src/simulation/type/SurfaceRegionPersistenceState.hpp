@@ -9,6 +9,7 @@
 #include "simulation/type/ReplaySubmissionRollbackSnapshot.hpp"
 #include "simulation/type/SurfaceAnchorInteriorColumn.hpp"
 #include "simulation/type/VisitedSurfaceRegionHistory.hpp"
+#include "time/type/SimulationClock.hpp"
 
 #include <array>
 #include <cstdint>
@@ -49,6 +50,8 @@ struct SurfaceRegionPersistenceState {
     std::uint64_t activeSurfaceBufferMacroEpoch = 0ULL; // Epoch currently resident in active GPU surface buffer (#87)
     std::uint64_t activePlanetSnapshotEpoch = 0ULL;
     std::uint64_t lastCapturedPlanetCompletedStepCount = 0ULL;
+    bool hasCapturedPlanetSynchronizedClock = false;
+    derivean::simulation::time::SimulationClock lastCapturedPlanetSynchronizedClock{};
     double lastCapturedPlanetSyncedTimeSeconds = -1.0;
     std::unordered_map<std::uint64_t, engine::gpu::CompactPlanetCellSnapshot> recordedPlanetCellSnapshots;
     std::vector<CachedSurfaceRegion> surfaceRegionCache;

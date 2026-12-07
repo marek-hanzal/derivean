@@ -1,7 +1,8 @@
-// Cohesive parallel E-core GPU planet snapshot conservation, deep interior, Slice 4.3 3-layer & Slice 4.4 elevation histogram diagnostics reduction (405 lines).
+// Cohesive parallel E-core GPU planet snapshot conservation, deep interior, Slice 4.3 3-layer & Slice 4.4 elevation histogram diagnostics reduction (436 lines).
 #include "simulation/fn/ComputeGpuPlanetDiagnostics.hpp"
 
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
+#include "time/fn/SimulationClockOperations.hpp"
 #include "interior/fn/InteriorProperties.hpp"
 #include "material/fn/MaterialCatalog.hpp"
 #include "material/fn/PhaseEquilibrium.hpp"
@@ -68,12 +69,14 @@ derivean::simulation::planet::PlanetDiagnostics computeGpuPlanetDiagnostics(
     double initialTotalMassKilograms,
     double initialTotalThermalEnergyJoules,
     double initialTotalMantleEnergyJoules,
-    double elapsedTimeSeconds,
+    const derivean::simulation::time::SimulationClock& elapsedSimulationClock,
     std::uint64_t completedStepCount,
     double lastStepDeltaSeconds,
     engine::threading::NativeThreadPool* efficiencyThreadPool
 ) noexcept {
     derivean::simulation::planet::PlanetDiagnostics diagnostics{};
+    const double elapsedTimeSeconds = derivean::simulation::time::toTotalSeconds(elapsedSimulationClock);
+    diagnostics.elapsedSimulationClock = elapsedSimulationClock;
     diagnostics.elapsedTimeSeconds = elapsedTimeSeconds;
     diagnostics.completedStepCount = completedStepCount;
 
@@ -371,7 +374,7 @@ derivean::simulation::planet::PlanetDiagnostics computeGpuPlanetDiagnostics(
         }
     }
     const auto astronomyState = derivean::simulation::astronomy::evaluatePlanetaryAstronomy(
-        planetConfiguration.astronomyConfiguration, elapsedTimeSeconds
+        planetConfiguration.astronomyConfiguration, elapsedSimulationClock
     );
     diagnostics.solarConstantWattsPerSquareMeter = astronomyState.solarConstantWattsPerSquareMeter;
     diagnostics.solarDaySeconds = astronomyState.solarDaySeconds;
@@ -400,6 +403,34 @@ derivean::simulation::planet::PlanetDiagnostics computeGpuPlanetDiagnostics(
             ? (combined.maximumWaveSpeedMetersPerSecond * lastStepDeltaSeconds / planetGrid.minimumCellWidthMeters)
             : 0.0;
     return diagnostics;
+}
+
+derivean::simulation::planet::PlanetDiagnostics computeGpuPlanetDiagnostics(
+    const derivean::simulation::sphere::VoronoiSphereGrid& planetGrid,
+    const derivean::simulation::planet::PlanetConfiguration& planetConfiguration,
+    std::span<const engine::gpu::GpuPlanetCellState> gpuCellStates,
+    std::span<const engine::gpu::GpuPlanetMantleLayerState> gpuMantleLayerStates,
+    double initialTotalMassKilograms,
+    double initialTotalThermalEnergyJoules,
+    double initialTotalMantleEnergyJoules,
+    double elapsedTimeSeconds,
+    std::uint64_t completedStepCount,
+    double lastStepDeltaSeconds,
+    engine::threading::NativeThreadPool* efficiencyThreadPool
+) noexcept {
+    return computeGpuPlanetDiagnostics(
+        planetGrid,
+        planetConfiguration,
+        gpuCellStates,
+        gpuMantleLayerStates,
+        initialTotalMassKilograms,
+        initialTotalThermalEnergyJoules,
+        initialTotalMantleEnergyJoules,
+        derivean::simulation::time::makeSimulationClock(elapsedTimeSeconds),
+        completedStepCount,
+        lastStepDeltaSeconds,
+        efficiencyThreadPool
+    );
 }
 
 } // namespace derivean::render::simulation

@@ -3,6 +3,7 @@
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
 #include "world/fn/AtmosphericOpticalDepth.hpp"
 #include "world/fn/EvaluateSkyLight.hpp"
+#include "world/fn/SimulationWorldFunctions.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -35,7 +36,7 @@ SkyDomeUniforms buildSkyDomeUniforms(
 
     const auto astronomyState = simulation::astronomy::evaluatePlanetaryAstronomy(
         worldState.planetConfiguration.astronomyConfiguration,
-        worldState.elapsedSimulationSeconds
+        engine::world::readWorldSimulationClock(worldState)
     );
     const float solarLuminosityScale = static_cast<float>(
         computeAuthoritativeSolarIrradianceScale(astronomyState.solarConstantWattsPerSquareMeter)
@@ -67,10 +68,11 @@ SkyDomeUniforms buildSkyDomeUniforms(
     // Earth-centered directions into the inertial celestial frame rotates by -spinPhaseRadians so stars
     // stay fixed on the celestial sphere and visibly rise in the East and set in the West.
     constexpr double twoPiRadians = 2.0 * std::numbers::pi;
-    const double unwrappedSpinPhaseRadians =
+    const double wrappedSpinPhaseRadians = std::remainder(
         worldState.planetConfiguration.astronomyConfiguration.initialSpinPhaseRadians +
-        astronomyState.integratedSpinAngleRadians;
-    const double wrappedSpinPhaseRadians = std::remainder(unwrappedSpinPhaseRadians, twoPiRadians);
+            astronomyState.wrappedIntegratedSpinAngleRadians,
+        twoPiRadians
+    );
     const double cosineSpinPhase = std::cos(wrappedSpinPhaseRadians);
     const double sineSpinPhase = std::sin(wrappedSpinPhaseRadians);
 

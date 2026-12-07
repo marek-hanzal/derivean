@@ -1,4 +1,4 @@
-// Cohesive world lifecycle, landing transitions, deterministic 1/60 s micro-step accumulator, orbital time-warp queue, relief envelope, and derived horizon crosshair fallback (816 lines).
+// Cohesive world lifecycle, landing transitions, split simulation clock operations, deterministic 1/60 s micro-step accumulator, orbital time-warp queue, relief envelope, and derived horizon crosshair fallback (869 lines).
 #include "world/fn/SimulationWorldFunctions.hpp"
 
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
@@ -13,6 +13,7 @@
 #include "planet/fn/InspectPlanetState.hpp"
 #include "sphere/fn/BuildVoronoiSphereGrid.hpp"
 #include "threading/type/ThreadQualityOfService.hpp"
+#include "time/fn/SimulationClockOperations.hpp"
 #include "voxel/constant/VoxelConstants.hpp"
 #include "voxel/fn/SurfaceAnchorFunctions.hpp"
 
@@ -47,6 +48,7 @@ SimulationWorldState createInitialSimulationWorld(std::uint64_t randomSeed) {
         worldState.planetConfiguration
     );
     worldState.currentPlanetState = worldState.initialPlanetState;
+    worldState.lastSynchronizedPlanetClock = simulation::time::SimulationClock{};
     worldState.lastSyncedPlanetTimeSeconds = 0.0;
     worldState.latestPlanetDiagnostics = simulation::planet::computePlanetDiagnostics(
         worldState.planetGrid,
@@ -79,12 +81,14 @@ void resetSimulationWorld(SimulationWorldState& worldState) {
         worldState.planetConfiguration
     );
     worldState.currentPlanetState = worldState.initialPlanetState;
+    worldState.lastSynchronizedPlanetClock = simulation::time::SimulationClock{};
     worldState.lastSyncedPlanetTimeSeconds = 0.0;
     worldState.latestPlanetDiagnostics = simulation::planet::computePlanetDiagnostics(
         worldState.planetGrid,
         worldState.planetConfiguration,
         worldState.initialPlanetState
     );
+    worldState.elapsedSimulationClock = simulation::time::SimulationClock{};
     worldState.elapsedSimulationSeconds = 0.0;
     worldState.completedSimulationSteps = 0ULL;
     worldState.pendingSingleStepCount = 0U;
@@ -259,7 +263,7 @@ bool hasActiveOrbitalTimeWarpWork(const SimulationWorldState& worldState) noexce
     }
     const double nextStepSeconds = simulation::astronomy::computeCanonicalOrbitalWarpStepQuantumSeconds(
         worldState.planetConfiguration.astronomyConfiguration,
-        worldState.elapsedSimulationSeconds,
+        readWorldSimulationClock(worldState),
         worldState.pendingOrbitalWarpSeconds,
         worldState.orbitalWarpRateSecondsPerRealSecond,
         worldState.isPendingOrbitalWarpGeological
@@ -352,6 +356,53 @@ void moveSurfaceCameraAndReanchor(
     }
 }
 
+simulation::time::SimulationClock readWorldSimulationClock(const SimulationWorldState& worldState) noexcept {
+    return simulation::time::resolveSynchronizedSimulationClock(
+        worldState.elapsedSimulationClock,
+        worldState.elapsedSimulationSeconds
+    );
+}
+
+simulation::time::SimulationClock resolveWorldSimulationClock(SimulationWorldState& worldState) noexcept {
+    const simulation::time::SimulationClock resolvedClock = readWorldSimulationClock(worldState);
+    worldState.elapsedSimulationClock = resolvedClock;
+    worldState.elapsedSimulationSeconds = simulation::time::toTotalSeconds(resolvedClock);
+    return resolvedClock;
+}
+
+void setWorldSimulationClock(
+    SimulationWorldState& worldState,
+    const simulation::time::SimulationClock& simulationClock
+) noexcept {
+    const simulation::time::SimulationClock clampedClock =
+        simulation::time::clampNonNegativeSimulationClock(simulationClock);
+    worldState.elapsedSimulationClock = clampedClock;
+    worldState.elapsedSimulationSeconds = simulation::time::toTotalSeconds(clampedClock);
+}
+
+void setWorldSimulationClockSeconds(
+    SimulationWorldState& worldState,
+    double epochSeconds,
+    double localSeconds
+) noexcept {
+    setWorldSimulationClock(
+        worldState,
+        simulation::time::makeSimulationClock(epochSeconds, localSeconds)
+    );
+}
+
+simulation::time::SimulationClock advanceWorldSimulationClock(
+    SimulationWorldState& worldState,
+    double deltaSeconds
+) noexcept {
+    const simulation::time::SimulationClock currentClock = resolveWorldSimulationClock(worldState);
+    const simulation::time::SimulationClock updatedClock =
+        simulation::time::advanceSimulationClock(currentClock, deltaSeconds);
+    worldState.elapsedSimulationClock = updatedClock;
+    worldState.elapsedSimulationSeconds = simulation::time::toTotalSeconds(updatedClock);
+    return updatedClock;
+}
+
 double consumeFrameSimulationDeltaSeconds(
     SimulationWorldState& worldState,
     double frameDeltaSeconds
@@ -366,7 +417,7 @@ double consumeFrameSimulationDeltaSeconds(
     if (executeSingleStep) {
         worldState.pendingSingleStepCount -= 1U;
     }
-    worldState.elapsedSimulationSeconds += deltaSeconds;
+    advanceWorldSimulationClock(worldState, deltaSeconds);
     worldState.completedSimulationSteps += 1ULL;
     return deltaSeconds;
 }
@@ -483,7 +534,9 @@ FrameDiagnosticReport buildFrameDiagnosticReport(
         worldState.efficiencyThreadPool ? worldState.efficiencyThreadPool->workerCount() : 0U;
 
     report.planetDiagnostics = worldState.latestPlanetDiagnostics;
-    report.planetDiagnostics.elapsedTimeSeconds = worldState.elapsedSimulationSeconds;
+    report.planetDiagnostics.elapsedSimulationClock = readWorldSimulationClock(worldState);
+    report.planetDiagnostics.elapsedTimeSeconds =
+        simulation::time::toTotalSeconds(report.planetDiagnostics.elapsedSimulationClock);
     report.planetDiagnostics.completedStepCount = worldState.completedSimulationSteps;
     report.landedAnchor = worldState.surfaceAnchor;
 

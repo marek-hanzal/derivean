@@ -2,6 +2,7 @@
 
 #include "camera/type/ViewMode.hpp"
 #include "gpu/constant/GpuSurfaceDomainConstants.hpp"
+#include "time/type/SimulationClock.hpp"
 #include "voxel/type/SurfaceAnchor.hpp"
 #include "world/type/SurfaceLandingTransition.hpp"
 
@@ -26,6 +27,7 @@ struct FrameSubmissionRollbackSnapshot {
     SDL_GPUCommandBuffer* commandBuffer = nullptr;
     engine::world::SimulationWorldState* worldState = nullptr;
 
+    derivean::simulation::time::SimulationClock worldElapsedSimulationClock{};
     double worldElapsedSimulationSeconds = 0.0;
     std::uint64_t worldCompletedSimulationSteps = 0ULL;
     double worldMicroStepAccumulatorSeconds = 0.0;
@@ -40,6 +42,7 @@ struct FrameSubmissionRollbackSnapshot {
     engine::camera::ViewMode worldActiveViewMode = engine::camera::ViewMode::OrbitalGlobe;
     bool worldRequiresGpuPlanetReset = false;
     bool worldRequiresGpuSurfaceReset = false;
+    derivean::simulation::time::SimulationClock worldLastSynchronizedPlanetClock{};
     double worldLastSynchronizedPlanetTimeSeconds = 0.0;
     std::uint64_t worldActiveSurfaceBufferMacroEpoch = 0ULL;
     float worldPlayerVerticalVelocityMetersPerSecond = 0.0f;
@@ -51,6 +54,7 @@ struct FrameSubmissionRollbackSnapshot {
 
     std::size_t committedSimulationEventCount = 0U;
     std::uint32_t activePlanetBufferIndex = 0U;
+    derivean::simulation::time::SimulationClock gpuPlanetCommittedClock{};
     double gpuPlanetCommittedElapsedSeconds = 0.0;
     std::uint64_t gpuPlanetCommittedStepCount = 0ULL;
     double lastPlanetStepDeltaSeconds = 0.0;

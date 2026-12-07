@@ -9,6 +9,7 @@
 #include "player/type/PlayerLocomotionState.hpp"
 #include "sphere/type/VoronoiSphereGrid.hpp"
 #include "threading/service/NativeThreadPool.hpp"
+#include "time/type/SimulationClock.hpp"
 #include "voxel/type/SurfaceAnchor.hpp"
 #include "world/type/SurfaceLandingTransition.hpp"
 
@@ -42,13 +43,15 @@ struct SimulationWorldState {
     bool isPendingOrbitalWarpGeological = false;      // Preserves geological epoch-quantum mode across boundary-clamped remainders (#97)
     std::uint64_t orbitalMacroEpoch = 0ULL;             // Bumped on orbit-only macro warp to supersede stale surface caches
     std::uint64_t activeSurfaceBufferMacroEpoch = 0ULL; // Macro epoch actually materialized in the active GPU surface buffer (#87)
-    double elapsedSimulationSeconds = 0.0;
+    simulation::time::SimulationClock elapsedSimulationClock{};
+    double elapsedSimulationSeconds = 0.0; // Synchronized scalar mirror of elapsedSimulationClock (#132)
     std::uint64_t completedSimulationSteps = 0ULL;
 
     double pendingGpuShiftEastMeters = 0.0;
     double pendingGpuShiftNorthMeters = 0.0;
     bool requiresGpuPlanetReset = true;
     bool requiresGpuSurfaceReset = true;
+    simulation::time::SimulationClock lastSynchronizedPlanetClock{};
     double lastSyncedPlanetTimeSeconds = 0.0;
 
     gpu::GpuSurfaceProbeResult latestSurfaceProbeResult;

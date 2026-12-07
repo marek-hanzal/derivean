@@ -2,12 +2,14 @@
 
 #include "math/type/Vector3Double.hpp"
 #include "planet/type/ElevationHistogram.hpp"
+#include "time/type/SimulationClock.hpp"
 
 #include <cstdint>
 
 namespace derivean::simulation::planet {
 
 struct PlanetDiagnostics {
+    time::SimulationClock elapsedSimulationClock{};
     double elapsedTimeSeconds = 0.0;
     std::uint64_t completedStepCount = 0;
 

@@ -4,6 +4,7 @@
 #include "gpu/type/GpuPlanetMantleLayerState.hpp"
 #include "simulation/type/GpuSimulationResources.hpp"
 #include "simulation/type/RadiativeJumpUniforms.hpp"
+#include "time/type/SimulationClock.hpp"
 #include "world/type/SimulationWorldState.hpp"
 
 #include <SDL3/SDL_gpu.h>
@@ -12,6 +13,14 @@
 namespace derivean::render::simulation {
 
 // Builds unified continuous phase-aware solar-insolation + radiative jump uniforms for planet and surface passes.
+RadiativeJumpUniforms buildRadiativeJumpUniforms(
+    std::uint32_t elementCount,
+    const engine::world::SimulationWorldState& worldState,
+    const engine::voxel::SurfaceAnchor& surfaceAnchor,
+    const derivean::simulation::time::SimulationClock& startElapsedClock,
+    double jumpDeltaSeconds
+) noexcept;
+
 RadiativeJumpUniforms buildRadiativeJumpUniforms(
     std::uint32_t elementCount,
     const engine::world::SimulationWorldState& worldState,
@@ -25,6 +34,14 @@ void dispatchPlanetContinuumStep(
     SDL_GPUCommandBuffer* commandBuffer,
     GpuSimulationResources& resources,
     const engine::world::SimulationWorldState& worldState,
+    const derivean::simulation::time::SimulationClock& startElapsedClock,
+    double stepDeltaSeconds
+) noexcept;
+
+void dispatchPlanetContinuumStep(
+    SDL_GPUCommandBuffer* commandBuffer,
+    GpuSimulationResources& resources,
+    const engine::world::SimulationWorldState& worldState,
     double startElapsedSeconds,
     double stepDeltaSeconds
 ) noexcept;
@@ -34,11 +51,28 @@ void dispatchPlanetRadiativeCoolingPass(
     SDL_GPUCommandBuffer* commandBuffer,
     GpuSimulationResources& resources,
     const engine::world::SimulationWorldState& worldState,
+    const derivean::simulation::time::SimulationClock& startElapsedClock,
+    double jumpDeltaSeconds
+) noexcept;
+
+void dispatchPlanetRadiativeCoolingPass(
+    SDL_GPUCommandBuffer* commandBuffer,
+    GpuSimulationResources& resources,
+    const engine::world::SimulationWorldState& worldState,
     double startElapsedSeconds,
     double jumpDeltaSeconds
 ) noexcept;
 
-// Projects a downloaded GPU planet cell & mantle-layer snapshot onto CPU worldState with the exact captured time and step.
+// Projects a downloaded GPU planet cell & mantle-layer snapshot onto CPU worldState with the exact captured clock and step.
+void applyPlanetSnapshotToWorldState(
+    const GpuSimulationResources& resources,
+    engine::world::SimulationWorldState& worldState,
+    std::span<const engine::gpu::GpuPlanetCellState> snapshot,
+    std::span<const engine::gpu::GpuPlanetMantleLayerState> mantleLayerSnapshot,
+    const derivean::simulation::time::SimulationClock& capturedElapsedClock,
+    std::uint64_t capturedStepCount
+);
+
 void applyPlanetSnapshotToWorldState(
     const GpuSimulationResources& resources,
     engine::world::SimulationWorldState& worldState,

@@ -26,6 +26,24 @@ void moveSurfaceCameraAndReanchor(
     float deltaUpMeters
 );
 
+// High-precision split simulation clock helpers keeping elapsedSimulationClock authoritative and
+// synchronized with the mirrored elapsedSimulationSeconds scalar (#132).
+simulation::time::SimulationClock readWorldSimulationClock(const SimulationWorldState& worldState) noexcept;
+simulation::time::SimulationClock resolveWorldSimulationClock(SimulationWorldState& worldState) noexcept;
+void setWorldSimulationClock(
+    SimulationWorldState& worldState,
+    const simulation::time::SimulationClock& simulationClock
+) noexcept;
+void setWorldSimulationClockSeconds(
+    SimulationWorldState& worldState,
+    double epochSeconds,
+    double localSeconds = 0.0
+) noexcept;
+simulation::time::SimulationClock advanceWorldSimulationClock(
+    SimulationWorldState& worldState,
+    double deltaSeconds
+) noexcept;
+
 // Computes the authoritative 1:1 physical simulation step delta for this frame (0.0 when paused).
 double consumeFrameSimulationDeltaSeconds(
     SimulationWorldState& worldState,

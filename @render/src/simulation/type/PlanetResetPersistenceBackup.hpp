@@ -5,6 +5,7 @@
 #include "simulation/type/CachedSurfaceRegion.hpp"
 #include "simulation/type/CommittedSimulationEvent.hpp"
 #include "simulation/type/VisitedSurfaceRegionHistory.hpp"
+#include "time/type/SimulationClock.hpp"
 
 #include <cstdint>
 #include <unordered_map>
@@ -24,6 +25,8 @@ struct PlanetResetPersistenceBackup {
     std::uint64_t activeSurfaceBufferMacroEpoch = 0ULL;
     std::uint64_t activePlanetSnapshotEpoch = 0ULL;
     std::uint64_t lastCapturedPlanetCompletedStepCount = 0ULL;
+    bool hasCapturedPlanetSynchronizedClock = false;
+    derivean::simulation::time::SimulationClock lastCapturedPlanetSynchronizedClock{};
     double lastCapturedPlanetSynchronizedTimeSeconds = -1.0;
     std::unordered_map<std::uint64_t, engine::gpu::CompactPlanetCellSnapshot> recordedPlanetCellSnapshots;
     std::vector<CachedSurfaceRegion> surfaceRegionCache;

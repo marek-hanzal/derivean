@@ -1,7 +1,8 @@
-// Cohesive CPU planetary astronomy kinematics, tidal spin-down, right-ascension, rate-independent geological macro-quantum, elevation histogram, and GPU arc-parameter contract tests (1235 lines).
+// Cohesive CPU planetary astronomy kinematics, tidal spin-down, right-ascension, rate-independent geological macro-quantum, split simulation clock (#132), elevation histogram, and GPU arc-parameter contract tests (1430 lines).
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
 #include "math/fn/Vector3DoubleOperations.hpp"
 #include "planet/fn/ComputeElevationHistogram.hpp"
+#include "time/fn/SimulationClockOperations.hpp"
 
 #include <algorithm>
 #include <array>
@@ -1226,6 +1227,200 @@ int runPlanetaryAstronomyAndCoriolisTests() {
                 clampedCrossingSemigroupError < 1.0e-14 &&
                 maximumClampedLargeSpanRelativeError < 1.0e-13,
             "#139 v3: Clamped-start (u < 1e-12) phase integrates constant floor smoothly across x = 0.5, u = 1e-12 transition, and all unclamped regimes"
+        );
+    }
+
+    // 9. Issue #132: Split SimulationClock live 1x ticking (60 canonical 1/60 s ticks) and smooth
+    //    solar azimuth + arc interval progression at t = 0, 1 My, 9 My (>= 2^48 s), and 4.5 Gyr,
+    //    plus clock-precision-derived epoch-transition and step-alignment tolerances.
+    {
+        constexpr double kCanonicalMonthSeconds = 2629800.0;
+        constexpr double kCanonicalJulianYearSeconds = 12.0 * kCanonicalMonthSeconds;
+        constexpr double kCanonicalCenturySeconds = 100.0 * kCanonicalJulianYearSeconds;
+        constexpr double kCanonicalMillenniumSeconds = 1000.0 * kCanonicalJulianYearSeconds;
+        constexpr double kDeepGeologicalEpochStartSeconds = 10000.0 * kCanonicalJulianYearSeconds;
+        constexpr double kCanonicalMicroStepSeconds = 1.0 / 60.0;
+
+        const astronomy::PlanetaryOrbitConfiguration orbitConfiguration{};
+        const std::array<double, 4> probeEpochSeconds = {
+            0.0,
+            1.0e6 * kCanonicalJulianYearSeconds,
+            9.0e6 * kCanonicalJulianYearSeconds, // > 2^48 s (284,018,400,000,000 s)
+            orbitConfiguration.tidalCalibrationHorizonSeconds, // ~4.5 Gyr (~1.42e17 s)
+        };
+
+        auto wrapSignedAngleRadians = [&](double angleRadians) noexcept {
+            double wrapped = std::remainder(angleRadians, kTwoPi);
+            if (wrapped <= -std::numbers::pi) {
+                wrapped += kTwoPi;
+            } else if (wrapped > std::numbers::pi) {
+                wrapped -= kTwoPi;
+            }
+            return wrapped;
+        };
+
+        bool allEpochsTickAndAzimuthValid = true;
+        for (double epochSeconds : probeEpochSeconds) {
+            const time::SimulationClock startClock = time::makeSimulationClock(epochSeconds, 0.0);
+            time::SimulationClock currentClock = startClock;
+            const auto initialAstronomy = astronomy::evaluatePlanetaryAstronomy(orbitConfiguration, startClock);
+            auto previousAstronomy = initialAstronomy;
+            double previousArcStartSubsolarWestRadians = 0.0;
+            bool hasPreviousArcStart = false;
+            double accumulatedSubsolarAzimuthSweepRadians = 0.0;
+            double accumulatedArcHourAngleSweepRadians = 0.0;
+
+            for (int tickIndex = 0; tickIndex < 60; ++tickIndex) {
+                const time::SimulationClock tickStartClock = currentClock;
+                const time::SimulationClock tickEndClock =
+                    time::advanceSimulationClock(tickStartClock, kCanonicalMicroStepSeconds);
+                const double tickDurationSeconds =
+                    time::computeSimulationClockDifferenceSeconds(tickEndClock, tickStartClock);
+                if (time::compareSimulationClocks(tickEndClock, tickStartClock) <= 0 ||
+                    std::abs(tickDurationSeconds - kCanonicalMicroStepSeconds) > 1.0e-13) {
+                    allEpochsTickAndAzimuthValid = false;
+                }
+
+                // Round-trip subtraction reconstructing stepStartClock from tickEndClock must stay exact.
+                const time::SimulationClock reconstructedStartClock =
+                    time::clampNonNegativeSimulationClock(
+                        time::advanceSimulationClock(tickEndClock, -kCanonicalMicroStepSeconds)
+                    );
+                if (std::abs(time::computeSimulationClockDifferenceSeconds(reconstructedStartClock, tickStartClock)) >
+                    1.0e-13) {
+                    allEpochsTickAndAzimuthValid = false;
+                }
+
+                const auto tickAstronomy = astronomy::evaluatePlanetaryAstronomy(orbitConfiguration, tickEndClock);
+                const double previousAzimuthRadians = std::atan2(
+                    previousAstronomy.sunDirectionUnit.coordinateZ,
+                    previousAstronomy.sunDirectionUnit.coordinateX
+                );
+                const double currentAzimuthRadians = std::atan2(
+                    tickAstronomy.sunDirectionUnit.coordinateZ,
+                    tickAstronomy.sunDirectionUnit.coordinateX
+                );
+                const double stepAzimuthDeltaRadians =
+                    wrapSignedAngleRadians(currentAzimuthRadians - previousAzimuthRadians);
+                if (stepAzimuthDeltaRadians <= 0.0) {
+                    allEpochsTickAndAzimuthValid = false;
+                }
+                accumulatedSubsolarAzimuthSweepRadians += stepAzimuthDeltaRadians;
+
+                const auto tickArc = astronomy::computeSolarIntervalArcParameters(
+                    orbitConfiguration, tickStartClock, kCanonicalMicroStepSeconds
+                );
+                if (tickArc.totalDeltaHourAngleRadians <= 0.0) {
+                    allEpochsTickAndAzimuthValid = false;
+                }
+                if (hasPreviousArcStart) {
+                    const double arcStartAdvanceRadians = wrapSignedAngleRadians(
+                        tickArc.startSubsolarWestRadians - previousArcStartSubsolarWestRadians
+                    );
+                    if (arcStartAdvanceRadians <= 0.0 ||
+                        std::abs(arcStartAdvanceRadians - tickArc.totalDeltaHourAngleRadians) /
+                                tickArc.totalDeltaHourAngleRadians >
+                            1.0e-5) {
+                        allEpochsTickAndAzimuthValid = false;
+                    }
+                }
+                previousArcStartSubsolarWestRadians = tickArc.startSubsolarWestRadians;
+                hasPreviousArcStart = true;
+                accumulatedArcHourAngleSweepRadians += tickArc.totalDeltaHourAngleRadians;
+
+                previousAstronomy = tickAstronomy;
+                currentClock = tickEndClock;
+            }
+
+            const double totalElapsedOneSecond =
+                time::computeSimulationClockDifferenceSeconds(currentClock, startClock);
+            const auto wholeSecondArc =
+                astronomy::computeSolarIntervalArcParameters(orbitConfiguration, startClock, 1.0);
+            const double azimuthRelativeError =
+                std::abs(accumulatedSubsolarAzimuthSweepRadians - wholeSecondArc.totalDeltaHourAngleRadians) /
+                wholeSecondArc.totalDeltaHourAngleRadians;
+            const double arcAdditivityRelativeError =
+                std::abs(accumulatedArcHourAngleSweepRadians - wholeSecondArc.totalDeltaHourAngleRadians) /
+                wholeSecondArc.totalDeltaHourAngleRadians;
+            if (std::abs(totalElapsedOneSecond - 1.0) > 1.0e-12 ||
+                azimuthRelativeError > 1.0e-5 ||
+                arcAdditivityRelativeError > 1.0e-9) {
+                allEpochsTickAndAzimuthValid = false;
+            }
+        }
+
+        // Split-clock equivalence, negative local offset around rollover, and clock-derived tolerances.
+        const time::SimulationClock splitClockA = time::makeSimulationClock(86400.0, 2.0);
+        const time::SimulationClock splitClockB = time::makeSimulationClock(86402.0, 0.0);
+        const time::SimulationClock rolloverStartClock = time::makeSimulationClock(
+            9.0e6 * kCanonicalJulianYearSeconds,
+            time::kLocalClockRolloverThresholdSeconds - kCanonicalMicroStepSeconds
+        );
+        const time::SimulationClock rolloverEndClock =
+            time::advanceSimulationClock(rolloverStartClock, kCanonicalMicroStepSeconds);
+        const time::SimulationClock rolloverStepBackClock =
+            time::advanceSimulationClock(rolloverEndClock, -kCanonicalMicroStepSeconds);
+        const double rolloverDifferenceSeconds =
+            time::computeSimulationClockDifferenceSeconds(rolloverEndClock, rolloverStartClock);
+        const double rolloverBackDifferenceSeconds =
+            time::computeSimulationClockDifferenceSeconds(rolloverStepBackClock, rolloverStartClock);
+        const auto rolloverBeforeAstronomy =
+            astronomy::evaluatePlanetaryAstronomy(orbitConfiguration, rolloverStepBackClock);
+        const auto rolloverAfterAstronomy =
+            astronomy::evaluatePlanetaryAstronomy(orbitConfiguration, rolloverEndClock);
+        const double rolloverAzimuthStepRadians = wrapSignedAngleRadians(
+            rolloverAfterAstronomy.wrappedSubsolarWestAngleRadians -
+            rolloverBeforeAstronomy.wrappedSubsolarWestAngleRadians
+        );
+
+        // Epoch-transition tolerance derived from SimulationClock precision must never swallow a live
+        // 1/60 s micro-step before 100 y or 10 ky, while sub-nanosecond boundary drift snaps cleanly.
+        const time::SimulationClock oneTickBeforeCenturyClock =
+            time::makeSimulationClock(kCanonicalCenturySeconds, -kCanonicalMicroStepSeconds);
+        const time::SimulationClock subNanosecondBeforeCenturyClock =
+            time::makeSimulationClock(kCanonicalCenturySeconds, -1.0e-12);
+        const time::SimulationClock oneTickBeforeDeepEpochClock =
+            time::makeSimulationClock(kDeepGeologicalEpochStartSeconds, -kCanonicalMicroStepSeconds);
+        const time::SimulationClock subNanosecondBeforeDeepEpochClock =
+            time::makeSimulationClock(kDeepGeologicalEpochStartSeconds, -1.0e-12);
+        const double centuryToleranceSeconds =
+            astronomy::computeEpochTransitionToleranceSeconds(oneTickBeforeCenturyClock, kCanonicalCenturySeconds);
+        const double deepEpochToleranceSeconds =
+            astronomy::computeEpochTransitionToleranceSeconds(
+                oneTickBeforeDeepEpochClock, kDeepGeologicalEpochStartSeconds
+            );
+        const double clampedBeforeCenturyQuantum =
+            astronomy::computeCanonicalGeologicalEpochQuantumSeconds(oneTickBeforeCenturyClock);
+        const double snappedAtCenturyQuantum =
+            astronomy::computeCanonicalGeologicalEpochQuantumSeconds(subNanosecondBeforeCenturyClock);
+        const double clampedBeforeDeepEpochQuantum =
+            astronomy::computeCanonicalGeologicalEpochQuantumSeconds(oneTickBeforeDeepEpochClock);
+        const double snappedAtDeepEpochQuantum =
+            astronomy::computeCanonicalGeologicalEpochQuantumSeconds(subNanosecondBeforeDeepEpochClock);
+        const double millenniumAlignmentToleranceSeconds =
+            astronomy::computeStepAlignmentToleranceSeconds(
+                time::makeSimulationClock(9.0e6 * kCanonicalJulianYearSeconds, 1.0),
+                kCanonicalMillenniumSeconds
+            );
+
+        const bool splitAndToleranceChecksValid =
+            time::areSimulationClocksEqual(splitClockA, splitClockB) &&
+            std::abs(time::computeSimulationClockDifferenceSeconds(splitClockA, splitClockB)) == 0.0 &&
+            std::abs(rolloverDifferenceSeconds - kCanonicalMicroStepSeconds) < 1.0e-10 &&
+            std::abs(rolloverBackDifferenceSeconds) < 1.0e-10 &&
+            rolloverAzimuthStepRadians > 0.0 &&
+            centuryToleranceSeconds < 1.0e-6 &&
+            deepEpochToleranceSeconds < 1.0e-6 &&
+            std::abs(clampedBeforeCenturyQuantum - kCanonicalMicroStepSeconds) < 1.0e-12 &&
+            std::abs(snappedAtCenturyQuantum - kCanonicalCenturySeconds) < 1.0e-9 &&
+            std::abs(clampedBeforeDeepEpochQuantum - kCanonicalMicroStepSeconds) < 1.0e-12 &&
+            std::abs(snappedAtDeepEpochQuantum - kCanonicalMillenniumSeconds) < 1.0e-9 &&
+            millenniumAlignmentToleranceSeconds > 0.0 &&
+            millenniumAlignmentToleranceSeconds < 0.1;
+
+        failureCount += checkAstronomyCondition(
+            allEpochsTickAndAzimuthValid && splitAndToleranceChecksValid,
+            "#132: Split SimulationClock advances exact 1.0000 s over 60x(1/60s) with monotonic solar azimuth & arc starts at 0, 1 My, 9 My, and 4.5 Gyr, and clock-derived tolerances preserve sub-tick boundaries"
         );
     }
 

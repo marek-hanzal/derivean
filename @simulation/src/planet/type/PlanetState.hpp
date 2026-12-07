@@ -1,6 +1,7 @@
 #pragma once
 
 #include "material/type/MaterialIdentifier.hpp"
+#include "time/type/SimulationClock.hpp"
 
 #include <cstdint>
 #include <vector>
@@ -12,6 +13,7 @@ namespace derivean::simulation::planet {
 struct PlanetState {
     material::MaterialIdentifier primaryFluidMaterial =
         material::makeMoltenMaterial(material::MaterialIdentifier::Peridotite);
+    time::SimulationClock elapsedSimulationClock{};
     double elapsedTimeSeconds = 0.0;
     std::uint64_t completedStepCount = 0;
 

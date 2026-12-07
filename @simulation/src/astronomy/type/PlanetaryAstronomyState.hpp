@@ -4,7 +4,7 @@
 
 namespace derivean::simulation::astronomy {
 
-// Authoritative instantaneous planetary astronomy state at elapsedSimulationSeconds.
+// Authoritative instantaneous planetary astronomy state at elapsedSimulationClock.
 struct PlanetaryAstronomyState {
     double geologicalAgeSeconds = 0.0;
     double solarConstantWattsPerSquareMeter = 972.142857;
@@ -16,6 +16,9 @@ struct PlanetaryAstronomyState {
     double orbitalLongitudeRadians = 0.0;
     double solarDeclinationRadians = 0.0;
     double subsolarWestAngleRadians = 0.0; // Smooth unwrapped phi_init + phi_rot(t) - alpha(lambda(t))
+    double wrappedIntegratedSpinAngleRadians = 0.0; // High-precision (-pi, pi] spin phase across deep epochs (#132)
+    double wrappedOrbitalLongitudeRadians = 0.0;    // High-precision (-pi, pi] orbital longitude across deep epochs (#132)
+    double wrappedSubsolarWestAngleRadians = 0.0;   // High-precision (-pi, pi] subsolar west angle across deep epochs (#132)
     math::Vector3Double sunDirectionUnit{1.0, 0.0, 0.0};
 };
 

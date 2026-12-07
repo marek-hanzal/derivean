@@ -4,6 +4,7 @@
 #include "material/type/MaterialIdentifier.hpp"
 #include "simulation/type/SurfaceAnchorInteriorColumn.hpp"
 #include "simulation/type/SurfaceDomainLedgerEntry.hpp"
+#include "time/type/SimulationClock.hpp"
 #include "voxel/type/SurfaceAnchor.hpp"
 
 #include <array>
@@ -59,6 +60,7 @@ struct VisitedSurfaceRegionHistory {
     std::uint64_t departureLedgerEventIndex = 0ULL;
     std::size_t departureLedgerShiftCount = 0U;
     std::array<SurfaceDomainLedgerEntry, engine::gpu::gpuSurfaceDomainCount> departureBoundaryLedger{};
+    derivean::simulation::time::SimulationClock creationElapsedClock{};
 };
 
 } // namespace derivean::render::simulation

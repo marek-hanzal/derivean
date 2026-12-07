@@ -1,4 +1,4 @@
-// Cohesive RAII facade coordinating GPU planet/surface steps, atomic reset uploads and rollback, canonical macro-step jumps, rate-independent orbital time-warp, 4-slot probe ring, D3-gated epoch-synced readbacks, and completion-gated fence retirement (1479 lines).
+// Cohesive RAII facade coordinating GPU planet/surface steps, atomic reset uploads and rollback, split-clock canonical macro-step jumps and orbital time-warp, 4-slot probe ring, D3-gated epoch-synced readbacks, and completion-gated fence retirement (1554 lines).
 #include "simulation/service/GpuSimulationEngine.hpp"
 
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
@@ -13,8 +13,11 @@
 #include "simulation/fn/GpuTransferOperations.hpp"
 #include "simulation/fn/PlanetComputeDispatch.hpp"
 #include "simulation/fn/SurfaceComputeDispatch.hpp"
+#include "simulation/fn/SurfaceRadiativeCoolingDispatch.hpp"
 #include "simulation/fn/SurfaceRegionPersistence.hpp"
 #include "simulation/fn/SurfaceRegionReplay.hpp"
+#include "time/fn/SimulationClockOperations.hpp"
+#include "world/fn/SimulationWorldFunctions.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -221,8 +224,16 @@ PlanetResetPersistenceBackup capturePlanetResetPersistenceBackup(
     discardPendingAsyncSurfaceCacheCapture(resources, persistence);
     PlanetResetPersistenceBackup persistenceBackup{};
     persistenceBackup.isValid = true;
+    const auto currentPlanetClock = derivean::simulation::time::resolveSynchronizedSimulationClock(
+        worldState.currentPlanetState.elapsedSimulationClock,
+        worldState.currentPlanetState.elapsedTimeSeconds
+    );
+    const auto initialPlanetClock = derivean::simulation::time::resolveSynchronizedSimulationClock(
+        worldState.initialPlanetState.elapsedSimulationClock,
+        worldState.initialPlanetState.elapsedTimeSeconds
+    );
     const bool currentPlanetDiffersFromInitial =
-        (worldState.currentPlanetState.elapsedTimeSeconds != worldState.initialPlanetState.elapsedTimeSeconds) ||
+        !derivean::simulation::time::areSimulationClocksEqual(currentPlanetClock, initialPlanetClock) ||
         (worldState.currentPlanetState.completedStepCount != worldState.initialPlanetState.completedStepCount);
     if (currentPlanetDiffersFromInitial) {
         persistenceBackup.hasSavedCurrentPlanetState = true;
@@ -233,6 +244,8 @@ PlanetResetPersistenceBackup capturePlanetResetPersistenceBackup(
     persistenceBackup.activeSurfaceBufferMacroEpoch = persistence.activeSurfaceBufferMacroEpoch;
     persistenceBackup.activePlanetSnapshotEpoch = persistence.activePlanetSnapshotEpoch;
     persistenceBackup.lastCapturedPlanetCompletedStepCount = persistence.lastCapturedPlanetCompletedStepCount;
+    persistenceBackup.hasCapturedPlanetSynchronizedClock = persistence.hasCapturedPlanetSynchronizedClock;
+    persistenceBackup.lastCapturedPlanetSynchronizedClock = persistence.lastCapturedPlanetSynchronizedClock;
     persistenceBackup.lastCapturedPlanetSynchronizedTimeSeconds = persistence.lastCapturedPlanetSyncedTimeSeconds;
     persistenceBackup.recordedPlanetCellSnapshots = std::move(persistence.recordedPlanetCellSnapshots);
     persistenceBackup.surfaceRegionCache = std::move(persistence.surfaceRegionCache);
@@ -257,6 +270,8 @@ void restorePlanetResetPersistenceBackup(
     persistence.activeSurfaceBufferMacroEpoch = persistenceBackup.activeSurfaceBufferMacroEpoch;
     persistence.activePlanetSnapshotEpoch = persistenceBackup.activePlanetSnapshotEpoch;
     persistence.lastCapturedPlanetCompletedStepCount = persistenceBackup.lastCapturedPlanetCompletedStepCount;
+    persistence.hasCapturedPlanetSynchronizedClock = persistenceBackup.hasCapturedPlanetSynchronizedClock;
+    persistence.lastCapturedPlanetSynchronizedClock = persistenceBackup.lastCapturedPlanetSynchronizedClock;
     persistence.lastCapturedPlanetSyncedTimeSeconds = persistenceBackup.lastCapturedPlanetSynchronizedTimeSeconds;
     persistence.recordedPlanetCellSnapshots = std::move(persistenceBackup.recordedPlanetCellSnapshots);
     persistence.surfaceRegionCache = std::move(persistenceBackup.surfaceRegionCache);
@@ -323,11 +338,19 @@ bool applyPendingGpuResetsOnCommandBuffer(
         resources.publishedPlanetReadbackGeneration = resetPublishedGeneration;
         savedFrameSnapshot.recordedPlanetReset = true;
         savedFrameSnapshot.planetResetPublishedGeneration = resetPublishedGeneration;
-        resources.gpuPlanetCommittedElapsedSeconds = worldState.initialPlanetState.elapsedTimeSeconds;
+        const auto initialResetClock = derivean::simulation::time::resolveSynchronizedSimulationClock(
+            worldState.initialPlanetState.elapsedSimulationClock,
+            worldState.initialPlanetState.elapsedTimeSeconds
+        );
+        resources.gpuPlanetCommittedClock = initialResetClock;
+        resources.gpuPlanetCommittedElapsedSeconds = derivean::simulation::time::toTotalSeconds(initialResetClock);
         resources.gpuPlanetCommittedStepCount = worldState.initialPlanetState.completedStepCount;
         // Guarantee planet reset and any subsequent surface reset consume the exact same initial epoch (#75).
         worldState.currentPlanetState = worldState.initialPlanetState;
-        worldState.lastSyncedPlanetTimeSeconds = worldState.initialPlanetState.elapsedTimeSeconds;
+        worldState.currentPlanetState.elapsedSimulationClock = initialResetClock;
+        worldState.currentPlanetState.elapsedTimeSeconds = resources.gpuPlanetCommittedElapsedSeconds;
+        worldState.lastSynchronizedPlanetClock = initialResetClock;
+        worldState.lastSyncedPlanetTimeSeconds = resources.gpuPlanetCommittedElapsedSeconds;
         resetSurfaceRegionPersistence(persistence, worldState, true, &resources);
         persistence.pendingFrameSubmissionSnapshot = savedFrameSnapshot;
         persistence.pendingPlanetResetPersistenceBackup = std::move(savedPersistenceBackup);
@@ -478,21 +501,35 @@ void capturePendingFrameSubmissionSnapshot(
         persistence.pendingPlanetResetPersistenceBackup = PlanetResetPersistenceBackup{};
     }
 
-    double preRecordElapsedSimulationSeconds = worldState.elapsedSimulationSeconds;
+    const auto resolvedWorldClock = engine::world::resolveWorldSimulationClock(worldState);
+    const auto resolvedGpuCommittedClock = derivean::simulation::time::resolveSynchronizedSimulationClock(
+        resources.gpuPlanetCommittedClock, resources.gpuPlanetCommittedElapsedSeconds
+    );
+    const auto resolvedWorldSynchronizedPlanetClock = derivean::simulation::time::resolveSynchronizedSimulationClock(
+        worldState.lastSynchronizedPlanetClock, worldState.lastSyncedPlanetTimeSeconds
+    );
+
+    derivean::simulation::time::SimulationClock preRecordElapsedSimulationClock = resolvedWorldClock;
     std::uint64_t preRecordCompletedSimulationSteps = worldState.completedSimulationSteps;
     if (preAppliedStepDeltaSeconds > 0.0) {
-        const double reconstructedElapsedSimulationSeconds =
-            std::max(0.0, worldState.elapsedSimulationSeconds - preAppliedStepDeltaSeconds);
+        const auto reconstructedElapsedSimulationClock =
+            derivean::simulation::time::clampNonNegativeSimulationClock(
+                derivean::simulation::time::advanceSimulationClock(resolvedWorldClock, -preAppliedStepDeltaSeconds)
+            );
         const std::uint64_t reconstructedCompletedSimulationSteps =
             (worldState.completedSimulationSteps > 0ULL) ? (worldState.completedSimulationSteps - 1ULL) : 0ULL;
         const double clockMatchToleranceSeconds =
-            std::max(1.0e-12, std::abs(reconstructedElapsedSimulationSeconds) * 1.0e-12);
+            derivean::simulation::astronomy::computeEpochTransitionToleranceSeconds(
+                reconstructedElapsedSimulationClock,
+                derivean::simulation::time::toTotalSeconds(reconstructedElapsedSimulationClock)
+            );
         if (resources.gpuPlanetCommittedStepCount == reconstructedCompletedSimulationSteps &&
-            std::abs(resources.gpuPlanetCommittedElapsedSeconds - reconstructedElapsedSimulationSeconds) <=
-                clockMatchToleranceSeconds) {
-            preRecordElapsedSimulationSeconds = resources.gpuPlanetCommittedElapsedSeconds;
+            std::abs(derivean::simulation::time::computeSimulationClockDifferenceSeconds(
+                resolvedGpuCommittedClock, reconstructedElapsedSimulationClock
+            )) <= clockMatchToleranceSeconds) {
+            preRecordElapsedSimulationClock = resolvedGpuCommittedClock;
         } else {
-            preRecordElapsedSimulationSeconds = reconstructedElapsedSimulationSeconds;
+            preRecordElapsedSimulationClock = reconstructedElapsedSimulationClock;
         }
         preRecordCompletedSimulationSteps = reconstructedCompletedSimulationSteps;
     }
@@ -500,7 +537,9 @@ void capturePendingFrameSubmissionSnapshot(
     snapshot.isValid = true;
     snapshot.commandBuffer = commandBuffer;
     snapshot.worldState = &worldState;
-    snapshot.worldElapsedSimulationSeconds = preRecordElapsedSimulationSeconds;
+    snapshot.worldElapsedSimulationClock = preRecordElapsedSimulationClock;
+    snapshot.worldElapsedSimulationSeconds =
+        derivean::simulation::time::toTotalSeconds(preRecordElapsedSimulationClock);
     snapshot.worldCompletedSimulationSteps = preRecordCompletedSimulationSteps;
     snapshot.worldMicroStepAccumulatorSeconds = worldState.microStepAccumulatorSeconds;
     snapshot.worldPendingSingleStepCount = worldState.pendingSingleStepCount;
@@ -514,7 +553,9 @@ void capturePendingFrameSubmissionSnapshot(
     snapshot.worldActiveViewMode = worldState.activeViewMode;
     snapshot.worldRequiresGpuPlanetReset = worldState.requiresGpuPlanetReset;
     snapshot.worldRequiresGpuSurfaceReset = worldState.requiresGpuSurfaceReset;
-    snapshot.worldLastSynchronizedPlanetTimeSeconds = worldState.lastSyncedPlanetTimeSeconds;
+    snapshot.worldLastSynchronizedPlanetClock = resolvedWorldSynchronizedPlanetClock;
+    snapshot.worldLastSynchronizedPlanetTimeSeconds =
+        derivean::simulation::time::toTotalSeconds(resolvedWorldSynchronizedPlanetClock);
     snapshot.worldActiveSurfaceBufferMacroEpoch = worldState.activeSurfaceBufferMacroEpoch;
     snapshot.worldPlayerVerticalVelocityMetersPerSecond = worldState.playerLocomotion.verticalVelocityMetersPerSecond;
     snapshot.worldPlayerIsGrounded = worldState.playerLocomotion.isGrounded;
@@ -523,7 +564,9 @@ void capturePendingFrameSubmissionSnapshot(
     snapshot.planetResetPublishedGeneration = 0ULL;
     snapshot.committedSimulationEventCount = persistence.committedSimulationEvents.size();
     snapshot.activePlanetBufferIndex = resources.activePlanetBufferIndex;
-    snapshot.gpuPlanetCommittedElapsedSeconds = resources.gpuPlanetCommittedElapsedSeconds;
+    snapshot.gpuPlanetCommittedClock = resolvedGpuCommittedClock;
+    snapshot.gpuPlanetCommittedElapsedSeconds =
+        derivean::simulation::time::toTotalSeconds(resolvedGpuCommittedClock);
     snapshot.gpuPlanetCommittedStepCount = resources.gpuPlanetCommittedStepCount;
     snapshot.lastPlanetStepDeltaSeconds = resources.lastPlanetStepDeltaSeconds;
     snapshot.deferredPlanetReadbackRequested = resources.deferredPlanetReadbackRequested;
@@ -558,7 +601,7 @@ void rollbackPendingFrameSubmission(
     engine::world::SimulationWorldState* targetWorldState =
         (worldState != nullptr) ? worldState : snapshot.worldState;
     if (targetWorldState != nullptr) {
-        targetWorldState->elapsedSimulationSeconds = snapshot.worldElapsedSimulationSeconds;
+        engine::world::setWorldSimulationClock(*targetWorldState, snapshot.worldElapsedSimulationClock);
         targetWorldState->completedSimulationSteps = snapshot.worldCompletedSimulationSteps;
         targetWorldState->microStepAccumulatorSeconds = snapshot.worldMicroStepAccumulatorSeconds;
         targetWorldState->pendingSingleStepCount = snapshot.worldPendingSingleStepCount;
@@ -572,6 +615,7 @@ void rollbackPendingFrameSubmission(
         targetWorldState->activeViewMode = snapshot.worldActiveViewMode;
         if (snapshot.recordedPlanetReset) {
             targetWorldState->requiresGpuPlanetReset = snapshot.worldRequiresGpuPlanetReset;
+            targetWorldState->lastSynchronizedPlanetClock = snapshot.worldLastSynchronizedPlanetClock;
             targetWorldState->lastSyncedPlanetTimeSeconds = snapshot.worldLastSynchronizedPlanetTimeSeconds;
             targetWorldState->activeSurfaceBufferMacroEpoch = snapshot.worldActiveSurfaceBufferMacroEpoch;
         }
@@ -594,8 +638,10 @@ void rollbackPendingFrameSubmission(
         persistence.activeRegionHistory.currentAnchor = snapshot.activeRegionCurrentAnchor;
     }
     resources.activePlanetBufferIndex = snapshot.activePlanetBufferIndex;
+    resources.gpuPlanetCommittedClock = snapshot.gpuPlanetCommittedClock;
     resources.gpuPlanetCommittedElapsedSeconds = snapshot.gpuPlanetCommittedElapsedSeconds;
     resources.gpuPlanetCommittedStepCount = snapshot.gpuPlanetCommittedStepCount;
+    resources.preRecordPlanetClock = snapshot.gpuPlanetCommittedClock;
     resources.preRecordPlanetElapsedSeconds = snapshot.gpuPlanetCommittedElapsedSeconds;
     resources.preRecordPlanetStepCount = snapshot.gpuPlanetCommittedStepCount;
     resources.lastPlanetStepDeltaSeconds = snapshot.lastPlanetStepDeltaSeconds;
@@ -650,29 +696,32 @@ void dispatchRadiativeTimeJumpOnResources(
     const auto& orbitConfiguration = worldState.planetConfiguration.astronomyConfiguration;
     double remainingSeconds = jumpDeltaSeconds;
     while (remainingSeconds > 1.0e-9) {
+        const auto stepStartClock = engine::world::resolveWorldSimulationClock(worldState);
         const double stepSeconds =
             derivean::simulation::astronomy::computeCanonicalMacroStepQuantumSeconds(
-                orbitConfiguration, worldState.elapsedSimulationSeconds, remainingSeconds
+                orbitConfiguration, stepStartClock, remainingSeconds
             );
         if (!std::isfinite(stepSeconds) || stepSeconds <= 0.0) {
             break;
         }
-        const double stepStartSeconds = worldState.elapsedSimulationSeconds;
-        worldState.elapsedSimulationSeconds += stepSeconds;
+        const double stepStartSeconds = derivean::simulation::time::toTotalSeconds(stepStartClock);
+        engine::world::advanceWorldSimulationClock(worldState, stepSeconds);
         worldState.completedSimulationSteps += 1ULL;
-        persistence.committedSimulationEvents.push_back(CommittedSimulationEvent{stepStartSeconds, stepSeconds, true});
+        persistence.committedSimulationEvents.push_back(
+            CommittedSimulationEvent{stepStartSeconds, stepSeconds, true, stepStartClock}
+        );
 
-        dispatchPlanetRadiativeCoolingPass(commandBuffer, resources, worldState, stepStartSeconds, stepSeconds);
+        dispatchPlanetRadiativeCoolingPass(commandBuffer, resources, worldState, stepStartClock, stepSeconds);
         const bool hasUninitializedSurfaceReset =
             worldState.requiresGpuSurfaceReset &&
             resources.surfaceResetDomainsInitializedAnchorGeneration != worldState.surfaceAnchorGeneration;
         if (!persistence.replayState.isActive && !hasUninitializedSurfaceReset) {
-            dispatchSurfaceRadiativeCoolingPass(
+            dispatchSurfaceRadiativeCoolingPassWithClock(
                 commandBuffer,
                 resources,
                 worldState,
                 committedSurfaceAnchor,
-                stepStartSeconds,
+                stepStartClock,
                 stepSeconds
             );
         }
@@ -805,11 +854,15 @@ bool GpuSimulationEngine::initialize(
     replayTimingObserver_.configureDevice(resources_.gpuDevice);
     worldState.requiresGpuPlanetReset = false;
     worldState.requiresGpuSurfaceReset = false;
+    const auto initialWorldClock = engine::world::resolveWorldSimulationClock(worldState);
+    const double initialWorldElapsedSeconds = derivean::simulation::time::toTotalSeconds(initialWorldClock);
     resources_.surfaceResetDomainsInitializedAnchorGeneration = 0ULL;
     resources_.activeRecordingCommandBuffer = nullptr;
-    resources_.preRecordPlanetElapsedSeconds = worldState.elapsedSimulationSeconds;
+    resources_.preRecordPlanetClock = initialWorldClock;
+    resources_.preRecordPlanetElapsedSeconds = initialWorldElapsedSeconds;
     resources_.preRecordPlanetStepCount = worldState.completedSimulationSteps;
-    resources_.gpuPlanetCommittedElapsedSeconds = worldState.elapsedSimulationSeconds;
+    resources_.gpuPlanetCommittedClock = initialWorldClock;
+    resources_.gpuPlanetCommittedElapsedSeconds = initialWorldElapsedSeconds;
     resources_.gpuPlanetCommittedStepCount = worldState.completedSimulationSteps;
     if (!publishAuthoritativeGpuOriginFootProbe(resources_, worldState, false)) {
         shutdown();
@@ -890,7 +943,7 @@ std::uint32_t GpuSimulationEngine::dispatchOrbitalTimeWarpBudget(
     const double firstStepSeconds =
         derivean::simulation::astronomy::computeCanonicalOrbitalWarpStepQuantumSeconds(
             orbitConfig,
-            worldState.elapsedSimulationSeconds,
+            engine::world::readWorldSimulationClock(worldState),
             candidatePendingOrbitalWarpSeconds,
             worldState.orbitalWarpRateSecondsPerRealSecond,
             candidateIsPendingOrbitalWarpGeological
@@ -916,20 +969,20 @@ std::uint32_t GpuSimulationEngine::dispatchOrbitalTimeWarpBudget(
     std::uint32_t executedSteps = 0U;
     double stepSeconds = firstStepSeconds;
     while (executedSteps < maxMacroStepsPerFrame && std::isfinite(stepSeconds) && stepSeconds > 0.0) {
-        const double remainderSnapEpsilon =
-            (stepSeconds >= 1.0) ? std::max(1.0e-6, stepSeconds * 1.0e-12) : 1.0e-9;
-        const double stepStartSeconds = worldState.elapsedSimulationSeconds;
-        worldState.elapsedSimulationSeconds += stepSeconds;
+        const auto stepStartClock = engine::world::resolveWorldSimulationClock(worldState);
+        const double remainderSnapToleranceSeconds =
+            derivean::simulation::astronomy::computeStepAlignmentToleranceSeconds(stepStartClock, stepSeconds);
+        engine::world::advanceWorldSimulationClock(worldState, stepSeconds);
         worldState.completedSimulationSteps += 1ULL;
         const double remainingPendingSeconds = worldState.pendingOrbitalWarpSeconds - stepSeconds;
-        if (remainingPendingSeconds <= remainderSnapEpsilon) {
+        if (remainingPendingSeconds <= remainderSnapToleranceSeconds) {
             worldState.pendingOrbitalWarpSeconds = 0.0;
             worldState.isPendingOrbitalWarpGeological = false;
         } else {
             worldState.pendingOrbitalWarpSeconds = remainingPendingSeconds;
         }
 
-        dispatchPlanetRadiativeCoolingPass(commandBuffer, resources_, worldState, stepStartSeconds, stepSeconds);
+        dispatchPlanetRadiativeCoolingPass(commandBuffer, resources_, worldState, stepStartClock, stepSeconds);
         ++executedSteps;
 
         if (executedSteps >= maxMacroStepsPerFrame || worldState.pendingOrbitalWarpSeconds <= 1.0e-9) {
@@ -937,7 +990,7 @@ std::uint32_t GpuSimulationEngine::dispatchOrbitalTimeWarpBudget(
         }
         stepSeconds = derivean::simulation::astronomy::computeCanonicalOrbitalWarpStepQuantumSeconds(
             orbitConfig,
-            worldState.elapsedSimulationSeconds,
+            engine::world::readWorldSimulationClock(worldState),
             worldState.pendingOrbitalWarpSeconds,
             worldState.orbitalWarpRateSecondsPerRealSecond,
             worldState.isPendingOrbitalWarpGeological
@@ -1022,8 +1075,13 @@ void dispatchFrameSimulation(
     capturePendingFrameSubmissionSnapshot(commandBuffer, resources, persistence, worldState, stepDeltaSeconds);
     if (!applyPendingGpuResetsOnCommandBuffer(commandBuffer, resources, persistence, worldState)) {
         if (stepDeltaSeconds > 0.0) {
-            worldState.elapsedSimulationSeconds =
-                std::max(0.0, worldState.elapsedSimulationSeconds - stepDeltaSeconds);
+            const auto currentWorldClock = engine::world::resolveWorldSimulationClock(worldState);
+            engine::world::setWorldSimulationClock(
+                worldState,
+                derivean::simulation::time::clampNonNegativeSimulationClock(
+                    derivean::simulation::time::advanceSimulationClock(currentWorldClock, -stepDeltaSeconds)
+                )
+            );
             if (worldState.completedSimulationSteps > 0ULL) {
                 worldState.completedSimulationSteps -= 1ULL;
             }
@@ -1052,14 +1110,23 @@ void dispatchFrameSimulation(
             (std::abs(resources.domainShiftRemainderEastMeters[3] + shiftEast) >= 0.5 * domain3SpacingMeters) ||
             (std::abs(resources.domainShiftRemainderNorthMeters[3] + shiftNorth) >= 0.5 * domain3SpacingMeters);
         const bool hasUnsubmittedOnThisBuffer = (commandBuffer == resources.activeRecordingCommandBuffer);
-        const double readablePlanetElapsed = hasUnsubmittedOnThisBuffer
-            ? resources.preRecordPlanetElapsedSeconds
-            : resources.gpuPlanetCommittedElapsedSeconds;
+        const auto readablePlanetClock = hasUnsubmittedOnThisBuffer
+            ? derivean::simulation::time::resolveSynchronizedSimulationClock(
+                  resources.preRecordPlanetClock, resources.preRecordPlanetElapsedSeconds
+              )
+            : derivean::simulation::time::resolveSynchronizedSimulationClock(
+                  resources.gpuPlanetCommittedClock, resources.gpuPlanetCommittedElapsedSeconds
+              );
+        const auto synchronizedPlanetClock = derivean::simulation::time::resolveSynchronizedSimulationClock(
+            worldState.lastSynchronizedPlanetClock, worldState.lastSyncedPlanetTimeSeconds
+        );
         const std::uint64_t readablePlanetSteps = hasUnsubmittedOnThisBuffer
             ? resources.preRecordPlanetStepCount
             : resources.gpuPlanetCommittedStepCount;
         const bool planetSyncStale =
-            std::abs(readablePlanetElapsed - worldState.lastSyncedPlanetTimeSeconds) > 1.0e-9 ||
+            std::abs(derivean::simulation::time::computeSimulationClockDifferenceSeconds(
+                readablePlanetClock, synchronizedPlanetClock
+            )) > 1.0e-9 ||
             worldState.currentPlanetState.completedStepCount != readablePlanetSteps;
         if (willShiftDomain3 && planetSyncStale) {
             simulation::syncCurrentPlanetStateBlocking(resources, worldState, commandBuffer);
@@ -1161,9 +1228,15 @@ void dispatchFrameSimulation(
         resources.surfaceResetDomainsInitializedAnchorGeneration != worldState.surfaceAnchorGeneration;
 
     if (stepDeltaSeconds > 0.0) {
-        const double stepStartSeconds = std::max(0.0, worldState.elapsedSimulationSeconds - stepDeltaSeconds);
-        persistence.committedSimulationEvents.push_back(CommittedSimulationEvent{stepStartSeconds, stepDeltaSeconds, false});
-        dispatchPlanetContinuumStep(commandBuffer, resources, worldState, stepStartSeconds, stepDeltaSeconds);
+        const auto currentWorldClock = engine::world::resolveWorldSimulationClock(worldState);
+        const auto stepStartClock = derivean::simulation::time::clampNonNegativeSimulationClock(
+            derivean::simulation::time::advanceSimulationClock(currentWorldClock, -stepDeltaSeconds)
+        );
+        const double stepStartSeconds = derivean::simulation::time::toTotalSeconds(stepStartClock);
+        persistence.committedSimulationEvents.push_back(
+            CommittedSimulationEvent{stepStartSeconds, stepDeltaSeconds, false, stepStartClock}
+        );
+        dispatchPlanetContinuumStep(commandBuffer, resources, worldState, stepStartClock, stepDeltaSeconds);
         if (!persistence.replayState.isActive && !hasUninitializedSurfaceReset) {
             dispatchSurfacePhysicsSubsteps(
                 commandBuffer, resources, worldState, committedSurfaceAnchor, stepStartSeconds, stepDeltaSeconds
@@ -1172,12 +1245,12 @@ void dispatchFrameSimulation(
             // double-single precision (#84, #86, #93) — zero deferred 2-second batch shifting pre-jump heating.
             if (worldState.planetConfiguration.enableRadiativeCoolingToSpace ||
                 worldState.planetConfiguration.interiorConfiguration.enableInteriorGeothermalHeat) {
-                dispatchSurfaceRadiativeCoolingPass(
+                dispatchSurfaceRadiativeCoolingPassWithClock(
                     commandBuffer,
                     resources,
                     worldState,
                     committedSurfaceAnchor,
-                    stepStartSeconds,
+                    stepStartClock,
                     stepDeltaSeconds
                 );
             }
@@ -1255,6 +1328,7 @@ void dispatchFrameSimulation(
             SDL_DownloadFromGPUBuffer(readbackCopyPass, &mantleLayerSource, &mantleLayerDestination);
             resources.lastDispatchedIncludedPlanetSnapshot = true;
             resources.deferredPlanetReadbackRequested = false;
+            resources.lastDispatchedPlanetReadbackClock = resources.gpuPlanetCommittedClock;
             resources.lastDispatchedPlanetReadbackElapsedSeconds = resources.gpuPlanetCommittedElapsedSeconds;
             resources.lastDispatchedPlanetReadbackStepCount = resources.gpuPlanetCommittedStepCount;
             resources.lastDispatchedPlanetReadbackGeneration = resources.nextPlanetReadbackGeneration++;
@@ -1353,6 +1427,7 @@ void trackSubmittedFenceInternal(
         (includedPlanetDiagnosticsCopy && resources.pendingPlanetReadbackFence == nullptr);
     if (recordedPlanetCopy && resources.pendingPlanetReadbackFence == nullptr) {
         resources.pendingPlanetReadbackFence = submittedFence;
+        resources.pendingPlanetReadbackClock = resources.lastDispatchedPlanetReadbackClock;
         resources.pendingPlanetReadbackElapsedSeconds = resources.lastDispatchedPlanetReadbackElapsedSeconds;
         resources.pendingPlanetReadbackStepCount = resources.lastDispatchedPlanetReadbackStepCount;
         resources.pendingPlanetReadbackGeneration = resources.lastDispatchedPlanetReadbackGeneration;
@@ -1457,7 +1532,7 @@ void GpuSimulationEngine::pollCompletedReadbacks(engine::world::SimulationWorldS
                         worldState,
                         resources_.planetReadbackScratch,
                         resources_.planetMantleLayerReadbackScratch,
-                        resources_.pendingPlanetReadbackElapsedSeconds,
+                        resources_.pendingPlanetReadbackClock,
                         resources_.pendingPlanetReadbackStepCount
                     );
                     resources_.publishedPlanetReadbackGeneration = resources_.pendingPlanetReadbackGeneration;

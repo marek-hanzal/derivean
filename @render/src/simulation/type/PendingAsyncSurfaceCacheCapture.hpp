@@ -3,6 +3,7 @@
 #include "gpu/constant/GpuSurfaceDomainConstants.hpp"
 #include "simulation/type/SurfaceAnchorInteriorColumn.hpp"
 #include "simulation/type/SurfaceDomainLedgerEntry.hpp"
+#include "time/type/SimulationClock.hpp"
 #include "voxel/type/SurfaceAnchor.hpp"
 
 #include <SDL3/SDL_gpu.h>
@@ -35,6 +36,7 @@ struct PendingAsyncSurfaceCacheCapture {
     std::array<double, engine::gpu::gpuSurfaceDomainCount> domainShiftRemainderNorthMeters{0.0, 0.0, 0.0, 0.0};
     std::array<SurfaceDomainLedgerEntry, engine::gpu::gpuSurfaceDomainCount> harvestedBoundaryLedger{};
     SurfaceAnchorInteriorColumn harvestedInteriorColumn{};
+    derivean::simulation::time::SimulationClock savedElapsedClock{};
 };
 
 } // namespace derivean::render::simulation

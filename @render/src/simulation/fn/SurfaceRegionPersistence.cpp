@@ -1,4 +1,4 @@
-// Cohesive LRU cache with warm in-place slot reuse, frame-budgeted async departing-region capture, orbital macro-epoch invalidation, epoch-deduplicated vertex snapshot compaction, and transactional GPU-initialized landing transitions (1264 lines).
+// Cohesive LRU cache with warm in-place slot reuse, frame-budgeted async departing-region capture, orbital macro-epoch invalidation, epoch-deduplicated vertex snapshot compaction, and transactional GPU-initialized landing transitions (1308 lines).
 #include "simulation/fn/SurfaceRegionPersistence.hpp"
 
 #include "gpu/fn/BuildGpuInitialBuffers.hpp"
@@ -11,6 +11,8 @@
 #include "simulation/fn/PlanetComputeDispatch.hpp"
 #include "simulation/fn/SurfaceComputeDispatch.hpp"
 #include "simulation/fn/SurfaceRegionReplay.hpp"
+#include "time/fn/SimulationClockOperations.hpp"
+#include "world/fn/SimulationWorldFunctions.hpp"
 
 #include <algorithm>
 #include <array>
@@ -232,6 +234,7 @@ bool beginAsyncDepartingRegionCacheCapture(
         }
     }
 
+    const auto departureClock = engine::world::readWorldSimulationClock(worldState);
     persistence.surfaceRegionCache[targetSlotIndex].isAsyncCaptureInProgress = true;
     persistence.pendingAsyncCacheCapture = PendingAsyncSurfaceCacheCapture{
         true,
@@ -245,13 +248,14 @@ bool beginAsyncDepartingRegionCacheCapture(
         planetRadius,
         departingAnchor,
         executedStepCount,
-        worldState.elapsedSimulationSeconds,
+        derivean::simulation::time::toTotalSeconds(departureClock),
         ++persistence.cacheAccessSequenceCounter,
         persistence.activeRegionHistory.appliedShifts.size(),
         resources.domainShiftRemainderEastMeters,
         resources.domainShiftRemainderNorthMeters,
         {},
         {},
+        departureClock,
     };
     return true;
 }
@@ -371,9 +375,15 @@ void compactActiveRegionShiftHistoryIfFullyEvicted(SurfaceRegionPersistenceState
     if (advancesCreationEvent) {
         const CommittedSimulationEvent& lastPrecedingEvent =
             persistence.committedSimulationEvents[static_cast<std::size_t>(tailEventIndex - 1ULL)];
+        const auto precedingEventStartClock = derivean::simulation::time::resolveSynchronizedSimulationClock(
+            lastPrecedingEvent.startElapsedClock, lastPrecedingEvent.startElapsedSeconds
+        );
         history.creationEventIndex = tailEventIndex;
+        history.creationElapsedClock = derivean::simulation::time::advanceSimulationClock(
+            precedingEventStartClock, lastPrecedingEvent.deltaSeconds
+        );
         history.creationElapsedTimeSeconds =
-            lastPrecedingEvent.startElapsedSeconds + lastPrecedingEvent.deltaSeconds;
+            derivean::simulation::time::toTotalSeconds(history.creationElapsedClock);
     }
 
     if (lo > 0U) {
@@ -465,12 +475,21 @@ std::uint64_t resolveCurrentPlanetSnapshotEpoch(
     SurfaceRegionPersistenceState& persistence,
     const engine::world::SimulationWorldState& worldState
 ) noexcept {
+    const auto synchronizedPlanetClock = derivean::simulation::time::resolveSynchronizedSimulationClock(
+        worldState.lastSynchronizedPlanetClock, worldState.lastSyncedPlanetTimeSeconds
+    );
     if (persistence.activePlanetSnapshotEpoch == 0ULL ||
+        !persistence.hasCapturedPlanetSynchronizedClock ||
         worldState.currentPlanetState.completedStepCount != persistence.lastCapturedPlanetCompletedStepCount ||
-        std::abs(worldState.lastSyncedPlanetTimeSeconds - persistence.lastCapturedPlanetSyncedTimeSeconds) > 1.0e-12) {
+        std::abs(derivean::simulation::time::computeSimulationClockDifferenceSeconds(
+            synchronizedPlanetClock, persistence.lastCapturedPlanetSynchronizedClock
+        )) > 1.0e-12) {
         persistence.activePlanetSnapshotEpoch += 1ULL;
         persistence.lastCapturedPlanetCompletedStepCount = worldState.currentPlanetState.completedStepCount;
-        persistence.lastCapturedPlanetSyncedTimeSeconds = worldState.lastSyncedPlanetTimeSeconds;
+        persistence.lastCapturedPlanetSynchronizedClock = synchronizedPlanetClock;
+        persistence.lastCapturedPlanetSyncedTimeSeconds =
+            derivean::simulation::time::toTotalSeconds(synchronizedPlanetClock);
+        persistence.hasCapturedPlanetSynchronizedClock = true;
     }
     return persistence.activePlanetSnapshotEpoch;
 }
@@ -600,6 +619,7 @@ void advancePendingAsyncSurfaceCacheCapture(
         targetSlot.surfaceAnchor = capture.departingAnchor;
         targetSlot.savedCompletedStepCount = capture.savedCompletedStepCount;
         targetSlot.savedElapsedTimeSeconds = capture.savedElapsedTimeSeconds;
+        targetSlot.savedElapsedClock = capture.savedElapsedClock;
         targetSlot.lastUsedSequenceNumber = capture.cacheAccessSequenceNumber;
         targetSlot.domainShiftRemainderEastMeters = capture.domainShiftRemainderEastMeters;
         targetSlot.domainShiftRemainderNorthMeters = capture.domainShiftRemainderNorthMeters;
@@ -644,6 +664,8 @@ void resetSurfaceRegionPersistence(
     persistence.recordedPlanetCellSnapshots.clear();
     persistence.activePlanetSnapshotEpoch = 0ULL;
     persistence.lastCapturedPlanetCompletedStepCount = 0ULL;
+    persistence.hasCapturedPlanetSynchronizedClock = false;
+    persistence.lastCapturedPlanetSynchronizedClock = derivean::simulation::time::SimulationClock{};
     persistence.lastCapturedPlanetSyncedTimeSeconds = -1.0;
 
     const std::uint64_t snapshotEpoch = resolveCurrentPlanetSnapshotEpoch(persistence, worldState);
@@ -664,11 +686,12 @@ void resetSurfaceRegionPersistence(
         );
     const SurfaceAnchorInteriorColumn initialInteriorColumn =
         sampleAuthoritativeHostInteriorColumn(worldState, worldState.surfaceAnchor);
+    const auto creationClock = engine::world::readWorldSimulationClock(worldState);
     persistence.activeRegionHistory = VisitedSurfaceRegionHistory{
         worldState.surfaceAnchor,
         worldState.surfaceAnchor,
         static_cast<std::uint64_t>(persistence.committedSimulationEvents.size()),
-        worldState.elapsedSimulationSeconds,
+        derivean::simulation::time::toTotalSeconds(creationClock),
         anchorSample.specificEnthalpyEquivalentKelvin,
         anchorSample.fluidDepthMeters,
         worldState.currentPlanetState.primaryFluidMaterial,
@@ -679,6 +702,7 @@ void resetSurfaceRegionPersistence(
         {},
         {},
     };
+    persistence.activeRegionHistory.creationElapsedClock = creationClock;
     persistence.visitedRegionHistories.push_back(persistence.activeRegionHistory);
 }
 
@@ -741,6 +765,8 @@ void preparePendingSurfaceTransition(
         persistence.recordedPlanetCellSnapshots.clear();
         persistence.activePlanetSnapshotEpoch = 0ULL;
         persistence.lastCapturedPlanetCompletedStepCount = 0ULL;
+        persistence.hasCapturedPlanetSynchronizedClock = false;
+        persistence.lastCapturedPlanetSynchronizedClock = derivean::simulation::time::SimulationClock{};
         persistence.lastCapturedPlanetSyncedTimeSeconds = -1.0;
         persistence.cachedOrbitalMacroEpoch = worldState.orbitalMacroEpoch;
     }
@@ -998,7 +1024,15 @@ void preparePendingSurfaceTransition(
     }
     if (canExecuteNearbyShiftPathC) {
         bool performedBlockingPlanetSync = false;
-        if (std::abs(resources.gpuPlanetCommittedElapsedSeconds - worldState.lastSyncedPlanetTimeSeconds) > 1.0e-9 ||
+        const auto committedPlanetClock = derivean::simulation::time::resolveSynchronizedSimulationClock(
+            resources.gpuPlanetCommittedClock, resources.gpuPlanetCommittedElapsedSeconds
+        );
+        const auto synchronizedPlanetClock = derivean::simulation::time::resolveSynchronizedSimulationClock(
+            worldState.lastSynchronizedPlanetClock, worldState.lastSyncedPlanetTimeSeconds
+        );
+        if (std::abs(derivean::simulation::time::computeSimulationClockDifferenceSeconds(
+                committedPlanetClock, synchronizedPlanetClock
+            )) > 1.0e-9 ||
             worldState.currentPlanetState.completedStepCount != resources.gpuPlanetCommittedStepCount) {
             syncCurrentPlanetStateBlocking(resources, worldState);
             performedBlockingPlanetSync = true;
@@ -1174,7 +1208,15 @@ void preparePendingSurfaceTransition(
     }
 
     // Path D: Brand-new distant unvisited region initialized directly on GPU from live synced planet state (#112, #111).
-    if (std::abs(resources.gpuPlanetCommittedElapsedSeconds - worldState.lastSyncedPlanetTimeSeconds) > 1.0e-9 ||
+    const auto committedPlanetClockPathD = derivean::simulation::time::resolveSynchronizedSimulationClock(
+        resources.gpuPlanetCommittedClock, resources.gpuPlanetCommittedElapsedSeconds
+    );
+    const auto synchronizedPlanetClockPathD = derivean::simulation::time::resolveSynchronizedSimulationClock(
+        worldState.lastSynchronizedPlanetClock, worldState.lastSyncedPlanetTimeSeconds
+    );
+    if (std::abs(derivean::simulation::time::computeSimulationClockDifferenceSeconds(
+            committedPlanetClockPathD, synchronizedPlanetClockPathD
+        )) > 1.0e-9 ||
         worldState.currentPlanetState.completedStepCount != resources.gpuPlanetCommittedStepCount) {
         syncCurrentPlanetStateBlocking(resources, worldState);
     }
@@ -1225,11 +1267,12 @@ void preparePendingSurfaceTransition(
     worldState.pendingGpuShiftNorthMeters = 0.0;
     resources.domainShiftRemainderEastMeters.fill(0.0);
     resources.domainShiftRemainderNorthMeters.fill(0.0);
+    const auto newRegionCreationClock = engine::world::readWorldSimulationClock(worldState);
     persistence.activeRegionHistory = VisitedSurfaceRegionHistory{
         transition.targetAnchor,
         transition.targetAnchor,
         executedStepCount,
-        worldState.elapsedSimulationSeconds,
+        derivean::simulation::time::toTotalSeconds(newRegionCreationClock),
         anchorSample.specificEnthalpyEquivalentKelvin,
         anchorSample.fluidDepthMeters,
         worldState.currentPlanetState.primaryFluidMaterial,
@@ -1240,6 +1283,7 @@ void preparePendingSurfaceTransition(
         {},
         {},
     };
+    persistence.activeRegionHistory.creationElapsedClock = newRegionCreationClock;
     upsertVisitedRegionHistory(persistence, persistence.activeRegionHistory, planetRadius);
 
     persistence.activeSurfaceBufferMacroEpoch = worldState.orbitalMacroEpoch;

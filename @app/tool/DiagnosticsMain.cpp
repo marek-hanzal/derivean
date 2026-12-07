@@ -329,7 +329,7 @@ int main(int argumentCount, char** argumentValues) {
             return 1;
         }
         for (std::uint64_t stepIndex = batchStart; stepIndex < batchEnd; ++stepIndex) {
-            worldState.elapsedSimulationSeconds += executedSubstepDeltaSeconds;
+            engine::world::advanceWorldSimulationClock(worldState, executedSubstepDeltaSeconds);
             worldState.completedSimulationSteps += 1ULL;
             gpuSimulationEngine.dispatchFrameSimulation(
                 commandBuffer,

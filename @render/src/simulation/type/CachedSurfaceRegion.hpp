@@ -4,6 +4,7 @@
 #include "gpu/type/GpuSurfaceCellState.hpp"
 #include "simulation/type/SurfaceAnchorInteriorColumn.hpp"
 #include "simulation/type/SurfaceDomainLedgerEntry.hpp"
+#include "time/type/SimulationClock.hpp"
 #include "voxel/type/SurfaceAnchor.hpp"
 
 #include <array>
@@ -24,6 +25,7 @@ struct CachedSurfaceRegion {
     std::vector<engine::gpu::GpuSurfaceCellState> surfaceCellStates;
     bool hasValidSnapshot = true;
     bool isAsyncCaptureInProgress = false;
+    derivean::simulation::time::SimulationClock savedElapsedClock{};
 };
 
 } // namespace derivean::render::simulation

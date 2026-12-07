@@ -1,4 +1,4 @@
-// Cohesive GPU planet continuum step, Chebyshev mantle diffusion dispatch, continuous solar/interior/Slice 4.3 jump dispatch, and epoch-stamped readback sync (819 lines).
+// Cohesive GPU planet continuum step, Chebyshev mantle diffusion dispatch, continuous solar/interior/Slice 4.3 jump dispatch, and split-clock epoch-stamped readback sync (905 lines).
 #include "simulation/fn/PlanetComputeDispatch.hpp"
 
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
@@ -12,6 +12,7 @@
 #include "simulation/type/PlanetMantleDiffusionInitializeUniforms.hpp"
 #include "simulation/type/PlanetMantleDiffusionStepUniforms.hpp"
 #include "simulation/type/RadiativeJumpUniforms.hpp"
+#include "time/fn/SimulationClockOperations.hpp"
 
 #include <algorithm>
 #include <array>
@@ -306,7 +307,7 @@ RadiativeJumpUniforms buildRadiativeJumpUniforms(
     std::uint32_t elementCount,
     const engine::world::SimulationWorldState& worldState,
     const engine::voxel::SurfaceAnchor& surfaceAnchor,
-    double startElapsedSeconds,
+    const derivean::simulation::time::SimulationClock& startElapsedClock,
     double jumpDeltaSeconds
 ) noexcept {
     RadiativeJumpUniforms jumpUniforms{};
@@ -319,10 +320,10 @@ RadiativeJumpUniforms buildRadiativeJumpUniforms(
 
     const auto& orbitConfig = worldState.planetConfiguration.astronomyConfiguration;
     const auto midAstronomy = derivean::simulation::astronomy::evaluatePlanetaryAstronomy(
-        orbitConfig, startElapsedSeconds + 0.5 * jumpDeltaSeconds
+        orbitConfig, derivean::simulation::time::advanceSimulationClock(startElapsedClock, 0.5 * jumpDeltaSeconds)
     );
     const auto arc = derivean::simulation::astronomy::computeSolarIntervalArcParameters(
-        orbitConfig, startElapsedSeconds, jumpDeltaSeconds
+        orbitConfig, startElapsedClock, jumpDeltaSeconds
     );
     const float solarConstant =
         (worldState.planetConfiguration.enableRadiativeCoolingToSpace && orbitConfig.enableSolarInsolation)
@@ -357,7 +358,7 @@ RadiativeJumpUniforms buildRadiativeJumpUniforms(
     };
     packInteriorUniformVectors(
         worldState.planetConfiguration,
-        startElapsedSeconds,
+        derivean::simulation::time::toTotalSeconds(startElapsedClock),
         jumpDeltaSeconds,
         jumpUniforms.interiorReservoirParameters,
         jumpUniforms.interiorCrustParameters,
@@ -382,12 +383,34 @@ RadiativeJumpUniforms buildRadiativeJumpUniforms(
     return jumpUniforms;
 }
 
+RadiativeJumpUniforms buildRadiativeJumpUniforms(
+    std::uint32_t elementCount,
+    const engine::world::SimulationWorldState& worldState,
+    const engine::voxel::SurfaceAnchor& surfaceAnchor,
+    double startElapsedSeconds,
+    double jumpDeltaSeconds
+) noexcept {
+    return buildRadiativeJumpUniforms(
+        elementCount,
+        worldState,
+        surfaceAnchor,
+        derivean::simulation::time::makeSimulationClock(startElapsedSeconds),
+        jumpDeltaSeconds
+    );
+}
+
 void beginPlanetWriteOnCommandBuffer(
     GpuSimulationResources& resources,
     SDL_GPUCommandBuffer* commandBuffer
 ) noexcept {
     if (commandBuffer != nullptr && commandBuffer != resources.activeRecordingCommandBuffer) {
         resources.activeRecordingCommandBuffer = commandBuffer;
+        const auto committedClock = derivean::simulation::time::resolveSynchronizedSimulationClock(
+            resources.gpuPlanetCommittedClock, resources.gpuPlanetCommittedElapsedSeconds
+        );
+        resources.gpuPlanetCommittedClock = committedClock;
+        resources.gpuPlanetCommittedElapsedSeconds = derivean::simulation::time::toTotalSeconds(committedClock);
+        resources.preRecordPlanetClock = committedClock;
         resources.preRecordPlanetElapsedSeconds = resources.gpuPlanetCommittedElapsedSeconds;
         resources.preRecordPlanetStepCount = resources.gpuPlanetCommittedStepCount;
     }
@@ -397,7 +420,7 @@ void dispatchPlanetContinuumStep(
     SDL_GPUCommandBuffer* commandBuffer,
     GpuSimulationResources& resources,
     const engine::world::SimulationWorldState& worldState,
-    double startElapsedSeconds,
+    const derivean::simulation::time::SimulationClock& startElapsedClock,
     double stepDeltaSeconds
 ) noexcept {
     if (resources.gpuDevice == nullptr || commandBuffer == nullptr || stepDeltaSeconds <= 0.0) {
@@ -452,7 +475,7 @@ void dispatchPlanetContinuumStep(
 
         const auto& orbitConfig = worldState.planetConfiguration.astronomyConfiguration;
         const auto midAstronomy = derivean::simulation::astronomy::evaluatePlanetaryAstronomy(
-            orbitConfig, startElapsedSeconds + 0.5 * stepDeltaSeconds
+            orbitConfig, derivean::simulation::time::advanceSimulationClock(startElapsedClock, 0.5 * stepDeltaSeconds)
         );
         const float solarConstant =
             (worldState.planetConfiguration.enableRadiativeCoolingToSpace && orbitConfig.enableSolarInsolation)
@@ -484,7 +507,7 @@ void dispatchPlanetContinuumStep(
         };
         packInteriorUniformVectors(
             worldState.planetConfiguration,
-            startElapsedSeconds,
+            derivean::simulation::time::toTotalSeconds(startElapsedClock),
             stepDeltaSeconds,
             cellUniforms.interiorReservoirParameters,
             cellUniforms.interiorCrustParameters,
@@ -508,16 +531,35 @@ void dispatchPlanetContinuumStep(
         SDL_DispatchGPUCompute(cellPass, (resources.planetCellCount + 63U) / 64U, 1U, 1U);
         SDL_EndGPUComputePass(cellPass);
         resources.activePlanetBufferIndex = nextPlanetIndex;
-        resources.gpuPlanetCommittedElapsedSeconds = startElapsedSeconds + stepDeltaSeconds;
+        resources.gpuPlanetCommittedClock =
+            derivean::simulation::time::advanceSimulationClock(startElapsedClock, stepDeltaSeconds);
+        resources.gpuPlanetCommittedElapsedSeconds =
+            derivean::simulation::time::toTotalSeconds(resources.gpuPlanetCommittedClock);
         resources.gpuPlanetCommittedStepCount += 1ULL;
     }
+}
+
+void dispatchPlanetContinuumStep(
+    SDL_GPUCommandBuffer* commandBuffer,
+    GpuSimulationResources& resources,
+    const engine::world::SimulationWorldState& worldState,
+    double startElapsedSeconds,
+    double stepDeltaSeconds
+) noexcept {
+    dispatchPlanetContinuumStep(
+        commandBuffer,
+        resources,
+        worldState,
+        derivean::simulation::time::makeSimulationClock(startElapsedSeconds),
+        stepDeltaSeconds
+    );
 }
 
 void dispatchPlanetRadiativeCoolingPass(
     SDL_GPUCommandBuffer* commandBuffer,
     GpuSimulationResources& resources,
     const engine::world::SimulationWorldState& worldState,
-    double startElapsedSeconds,
+    const derivean::simulation::time::SimulationClock& startElapsedClock,
     double jumpDeltaSeconds
 ) noexcept {
     if (resources.gpuDevice == nullptr || commandBuffer == nullptr || jumpDeltaSeconds <= 0.0) {
@@ -547,7 +589,7 @@ void dispatchPlanetRadiativeCoolingPass(
         SDL_BindGPUComputeStorageBuffers(jumpPass, 0U, readOnlyBuffers, 6U);
 
         RadiativeJumpUniforms jumpUniforms = buildRadiativeJumpUniforms(
-            resources.planetCellCount, worldState, worldState.surfaceAnchor, startElapsedSeconds, jumpDeltaSeconds
+            resources.planetCellCount, worldState, worldState.surfaceAnchor, startElapsedClock, jumpDeltaSeconds
         );
         if (mantleDiffusionAppliedExternally) {
             const std::uint32_t updatedFlags =
@@ -559,8 +601,27 @@ void dispatchPlanetRadiativeCoolingPass(
         SDL_EndGPUComputePass(jumpPass);
         resources.activePlanetBufferIndex = nextPlanetIndex;
     }
-    resources.gpuPlanetCommittedElapsedSeconds = startElapsedSeconds + jumpDeltaSeconds;
+    resources.gpuPlanetCommittedClock =
+        derivean::simulation::time::advanceSimulationClock(startElapsedClock, jumpDeltaSeconds);
+    resources.gpuPlanetCommittedElapsedSeconds =
+        derivean::simulation::time::toTotalSeconds(resources.gpuPlanetCommittedClock);
     resources.gpuPlanetCommittedStepCount += 1ULL;
+}
+
+void dispatchPlanetRadiativeCoolingPass(
+    SDL_GPUCommandBuffer* commandBuffer,
+    GpuSimulationResources& resources,
+    const engine::world::SimulationWorldState& worldState,
+    double startElapsedSeconds,
+    double jumpDeltaSeconds
+) noexcept {
+    dispatchPlanetRadiativeCoolingPass(
+        commandBuffer,
+        resources,
+        worldState,
+        derivean::simulation::time::makeSimulationClock(startElapsedSeconds),
+        jumpDeltaSeconds
+    );
 }
 
 void applyPlanetSnapshotToWorldState(
@@ -568,11 +629,13 @@ void applyPlanetSnapshotToWorldState(
     engine::world::SimulationWorldState& worldState,
     std::span<const engine::gpu::GpuPlanetCellState> snapshot,
     std::span<const engine::gpu::GpuPlanetMantleLayerState> mantleLayerSnapshot,
-    double capturedElapsedTimeSeconds,
+    const derivean::simulation::time::SimulationClock& capturedElapsedClock,
     std::uint64_t capturedStepCount
 ) {
     const std::size_t cellCount = std::min<std::size_t>(snapshot.size(), worldState.planetGrid.totalCellCount);
+    const double capturedElapsedTimeSeconds = derivean::simulation::time::toTotalSeconds(capturedElapsedClock);
     auto& livePlanet = worldState.currentPlanetState;
+    livePlanet.elapsedSimulationClock = capturedElapsedClock;
     livePlanet.elapsedTimeSeconds = capturedElapsedTimeSeconds;
     livePlanet.completedStepCount = capturedStepCount;
     if (livePlanet.solidFraction.size() < cellCount) {
@@ -734,6 +797,7 @@ void applyPlanetSnapshotToWorldState(
             static_cast<double>(gpuState.cumulativeGeothermalDepthTemperatureLow);
     }
 
+    worldState.lastSynchronizedPlanetClock = capturedElapsedClock;
     worldState.lastSyncedPlanetTimeSeconds = capturedElapsedTimeSeconds;
     worldState.latestPlanetDiagnostics = computeGpuPlanetDiagnostics(
         worldState.planetGrid,
@@ -743,7 +807,7 @@ void applyPlanetSnapshotToWorldState(
         worldState.initialPlanetState.initialTotalFluidMassKilograms,
         worldState.initialPlanetState.initialTotalThermalEnergyJoules,
         worldState.initialPlanetState.initialTotalMantleEnergyJoules,
-        capturedElapsedTimeSeconds,
+        capturedElapsedClock,
         capturedStepCount,
         resources.lastPlanetStepDeltaSeconds,
         worldState.efficiencyThreadPool.get()
@@ -755,6 +819,24 @@ void applyPlanetSnapshotToWorldState(
     livePlanet.cumulativeRadiogenicEnergyJoules = worldState.latestPlanetDiagnostics.totalRadiogenicEnergyJoules;
     livePlanet.lastInstantaneousRadiogenicPowerWatts = worldState.latestPlanetDiagnostics.instantaneousRadiogenicPowerWatts;
     livePlanet.lastInstantaneousGeothermalPowerWatts = worldState.latestPlanetDiagnostics.instantaneousGeothermalPowerWatts;
+}
+
+void applyPlanetSnapshotToWorldState(
+    const GpuSimulationResources& resources,
+    engine::world::SimulationWorldState& worldState,
+    std::span<const engine::gpu::GpuPlanetCellState> snapshot,
+    std::span<const engine::gpu::GpuPlanetMantleLayerState> mantleLayerSnapshot,
+    double capturedElapsedTimeSeconds,
+    std::uint64_t capturedStepCount
+) {
+    applyPlanetSnapshotToWorldState(
+        resources,
+        worldState,
+        snapshot,
+        mantleLayerSnapshot,
+        derivean::simulation::time::makeSimulationClock(capturedElapsedTimeSeconds),
+        capturedStepCount
+    );
 }
 
 bool syncCurrentPlanetStateBlocking(
@@ -791,9 +873,13 @@ bool syncCurrentPlanetStateBlocking(
     const bool hasUnsubmittedWritesOnCallerBuffer =
         (unsubmittedCommandBuffer != nullptr &&
          unsubmittedCommandBuffer == resources.activeRecordingCommandBuffer);
-    const double residentElapsedSeconds = hasUnsubmittedWritesOnCallerBuffer
-        ? resources.preRecordPlanetElapsedSeconds
-        : resources.gpuPlanetCommittedElapsedSeconds;
+    const auto residentElapsedClock = hasUnsubmittedWritesOnCallerBuffer
+        ? derivean::simulation::time::resolveSynchronizedSimulationClock(
+              resources.preRecordPlanetClock, resources.preRecordPlanetElapsedSeconds
+          )
+        : derivean::simulation::time::resolveSynchronizedSimulationClock(
+              resources.gpuPlanetCommittedClock, resources.gpuPlanetCommittedElapsedSeconds
+          );
     const std::uint64_t residentStepCount = hasUnsubmittedWritesOnCallerBuffer
         ? resources.preRecordPlanetStepCount
         : resources.gpuPlanetCommittedStepCount;
@@ -809,7 +895,7 @@ bool syncCurrentPlanetStateBlocking(
         worldState,
         resources.planetReadbackScratch,
         resources.planetMantleLayerReadbackScratch,
-        residentElapsedSeconds,
+        residentElapsedClock,
         residentStepCount
     );
     resources.publishedPlanetReadbackGeneration = syncGeneration;

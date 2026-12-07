@@ -1,4 +1,4 @@
-// Cohesive desktop application loop owning fixed 1/60 s micro-stepping, orbit-only time-warp dispatch, adaptive ground-to-space projection, and SDL_GPU presentation (294 lines).
+// Cohesive desktop application loop owning fixed 1/60 s split-clock micro-stepping, orbit-only time-warp dispatch, adaptive ground-to-space projection, and SDL_GPU presentation (296 lines).
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
 #include "camera/fn/CameraOperations.hpp"
 #include "device/service/GraphicsDevice.hpp"
@@ -197,7 +197,7 @@ int main(int /*argumentCount*/, char** /*argumentValues*/) {
                 );
             } else {
                 for (std::uint32_t microStep = 0U; microStep < fixedMicroStepCount; ++microStep) {
-                    worldState.elapsedSimulationSeconds += engine::world::kCanonicalMicroStepSeconds;
+                    engine::world::advanceWorldSimulationClock(worldState, engine::world::kCanonicalMicroStepSeconds);
                     worldState.completedSimulationSteps += 1ULL;
                     const bool isLastMicroStep = (microStep + 1U == fixedMicroStepCount);
                     gpuSimulationEngine.dispatchFrameSimulation(
@@ -240,7 +240,7 @@ int main(int /*argumentCount*/, char** /*argumentValues*/) {
                 engine::camera::computeActiveCameraPosition(worldState.cameraState, worldState.activeViewMode);
             const auto astronomyState = derivean::simulation::astronomy::evaluatePlanetaryAstronomy(
                 worldState.planetConfiguration.astronomyConfiguration,
-                worldState.elapsedSimulationSeconds
+                engine::world::readWorldSimulationClock(worldState)
             );
             const auto& sunEcef = astronomyState.sunDirectionUnit;
             glm::vec3 shadingDirection{
