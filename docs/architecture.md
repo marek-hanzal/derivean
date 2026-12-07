@@ -79,7 +79,7 @@ An open GPU frame appends replay events to the journal. Compaction waits for a s
 
 Planetary readback captures the simulation clock, completed step count, and continuum step duration with the cell and mantle data. A blocking read during planet writes on an open command buffer reads the protected pre-record slot and uses its metadata. The published Courant number uses the continuum duration for that snapshot. Initialization, reset, and thermal-only jumps publish zero because those snapshots followed no continuum step. When the diagnostics tool runs both live steps and a thermal jump, it checks continuum stability against the last live snapshot before the jump.
 
-An asynchronous copy records those metadata when both buffers are copied. The record belongs to the command buffer and survives later simulation steps that make no copy. A successful submission assigns the generation and binds the last recorded copy to the fence. Cancellation discards the record and restores any deferred request held at the start of the frame.
+An asynchronous copy records those metadata when both buffers are copied. The record belongs to the command buffer and survives later simulation steps that make no copy. A successful submission assigns a generation and binds the fence only when that command buffer recorded a copy. Cancellation discards the recorded metadata and retains any outstanding request, including requests made during the cancelled frame. A later frame retries with a fresh copy and its own metadata.
 
 The frame diagnostic report carries the live world clock and step count alongside the last published planetary snapshot. The HUD time badge follows the world clock. Planetary measurements display the timestamp and step count of the GPU snapshot they came from.
 
