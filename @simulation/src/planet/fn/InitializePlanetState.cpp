@@ -1,4 +1,4 @@
-// Cohesive deterministic SCVT planet initializer: seeded waves, surface temperatures, emergent 2-layer post-Theia mantle fluctuations & CG Helmholtz equilibrium, initial crust & Slice 4.3 3-layer baseline (497 lines).
+// Cohesive deterministic SCVT planet initializer: seeded waves, surface temperatures, emergent 2-layer post-Theia mantle fluctuations & CG Helmholtz equilibrium, initial crust & Slice 4.3 3-layer baseline (495 lines).
 #include "planet/fn/InitializePlanetState.hpp"
 
 #include "interior/fn/InteriorProperties.hpp"
@@ -471,9 +471,7 @@ PlanetState initializePlanetState(
     state.lastInstantaneousGeothermalPowerWatts = initialGeothermalPowerWatts;
     const double initialPlanetaryAgeSeconds = configuration.astronomyConfiguration.initialEpochAgeSeconds;
     const double initialRadiogenicSpecificPower =
-        interiorConfig.enableInteriorGeothermalHeat
-            ? interior::computeInstantaneousRadiogenicPowerWattsPerKilogram(interiorConfig, initialPlanetaryAgeSeconds)
-            : 0.0;
+        interior::computeInstantaneousRadiogenicPowerWattsPerKilogram(interiorConfig, initialPlanetaryAgeSeconds);
     const double totalMantleMassKilograms =
         grid.totalSurfaceAreaSquareMeters *
         interiorConfig.mantleReferenceDensityKilogramsPerCubicMeter *

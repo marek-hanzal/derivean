@@ -1,4 +1,4 @@
-// Planet readback diagnostics share field definitions across the global reduction, cell inspector, and continuous sampler (478 lines).
+// Planet readback diagnostics share field definitions across the global reduction, cell inspector, and continuous sampler (479 lines).
 #include "planet/fn/InspectPlanetState.hpp"
 
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
@@ -197,10 +197,10 @@ PlanetDiagnostics computePlanetDiagnostics(
     diagnostics.totalMantleThermalEnergyJoules =
         state.initialTotalMantleEnergyJoules + diagnostics.totalMantleEnergyDeltaJoules;
     diagnostics.totalRadiogenicEnergyJoules = mantleArealHeatCapacity * totalRadiogenicDeltaTemperatureArea;
-    diagnostics.instantaneousRadiogenicPowerWatts = interiorConfig.enableInteriorGeothermalHeat
-        ? (totalMantleMassKilograms *
-           interior::computeInstantaneousRadiogenicPowerWattsPerKilogram(interiorConfig, currentPlanetaryAgeSeconds))
-        : 0.0;
+    diagnostics.instantaneousRadiogenicPowerWatts = totalMantleMassKilograms *
+        interior::computeInstantaneousRadiogenicPowerWattsPerKilogram(
+            interiorConfig, currentPlanetaryAgeSeconds
+        );
     diagnostics.instantaneousGeothermalPowerWatts = totalGeothermalPowerWatts;
     diagnostics.minimumMantleTemperatureKelvin =
         interiorConfig.initialMantlePotentialTemperatureKelvin +
@@ -257,7 +257,8 @@ PlanetDiagnostics computePlanetDiagnostics(
             (diagnostics.totalThermalEnergyJoules - state.initialTotalThermalEnergyJoules) +
             diagnostics.totalRadiatedEnergyJoules -
             diagnostics.totalAbsorbedSolarEnergyJoules;
-        if (interiorConfig.enableInteriorGeothermalHeat && state.initialTotalMantleEnergyJoules > 0.0) {
+        if ((interiorConfig.enableInteriorGeothermalHeat || interiorConfig.enableRadiogenicDecay) &&
+            state.initialTotalMantleEnergyJoules > 0.0) {
             const double coupledResidualJoules =
                 surfaceAndRadiationDeltaJoules +
                 diagnostics.totalMantleEnergyDeltaJoules -

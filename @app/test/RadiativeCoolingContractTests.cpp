@@ -1,4 +1,4 @@
-// Cohesive GPU contract test suite for Slice 2.1 radiative cooling, #76 48-bit residual precision, #133 unified constant-forcing background/solar/sub-background/zero-background radiative balance, deep-time jump replay, and ledger conservation (1322 lines).
+// Cohesive GPU contract test suite for Slice 2.1 radiative cooling, #76 48-bit residual precision, #133 unified constant-forcing background/solar/sub-background/zero-background radiative balance, deep-time jump replay, and ledger conservation (1324 lines).
 #include "GpuContractTestHelpers.hpp"
 #include "GpuContractTests.hpp"
 
@@ -34,6 +34,7 @@ bool verifyLiveGpuRadiativeCoolingUnbiased76(const render::device::GraphicsDevic
         // Isolate pure Stefan-Boltzmann cooling for the #76 radiative-residual benchmark.
         world.planetConfiguration.astronomyConfiguration.enableSolarInsolation = false;
         world.planetConfiguration.interiorConfiguration.enableInteriorGeothermalHeat = false;
+        world.planetConfiguration.interiorConfiguration.enableRadiogenicDecay = false;
         world.initialPlanetState = derivean::simulation::planet::initializePlanetState(
             world.planetGrid,
             world.planetConfiguration
@@ -293,6 +294,7 @@ bool verifyBackgroundAndNearEquilibriumRadiativeContract133(const render::device
         world.planetConfiguration.astronomyConfiguration.presentSiderealAngularVelocityRadiansPerSecond =
             siderealAngularVelocityRadiansPerSecond;
         world.planetConfiguration.interiorConfiguration.enableInteriorGeothermalHeat = false;
+        world.planetConfiguration.interiorConfiguration.enableRadiogenicDecay = false;
         world.initialPlanetState = derivean::simulation::planet::initializePlanetState(
             world.planetGrid,
             world.planetConfiguration

@@ -140,7 +140,7 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
     float dummyRadiogenicLow = 0.0;
     float dummyGeothermalHigh = 0.0;
     float dummyGeothermalLow = 0.0;
-    applyInteriorGeothermalExchangeGpu(
+    advanceInteriorThermalColumnGpu(
         uniforms.interiorReservoirParameters,
         uniforms.interiorCrustParameters,
         uniforms.interiorConvectionParameters,

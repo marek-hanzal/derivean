@@ -1,4 +1,4 @@
-// Cohesive parallel E-core GPU planet snapshot conservation, deep interior, Slice 4.3 3-layer & Slice 4.4 elevation histogram diagnostics reduction (436 lines).
+// Cohesive parallel E-core GPU planet snapshot conservation, deep interior, Slice 4.3 3-layer & Slice 4.4 elevation histogram diagnostics reduction (435 lines).
 #include "simulation/fn/ComputeGpuPlanetDiagnostics.hpp"
 
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
@@ -287,12 +287,10 @@ derivean::simulation::planet::PlanetDiagnostics computeGpuPlanetDiagnostics(
     diagnostics.totalMantleThermalEnergyJoules =
         initialTotalMantleEnergyJoules + diagnostics.totalMantleEnergyDeltaJoules;
     diagnostics.totalRadiogenicEnergyJoules = mantleArealHeatCapacity * combined.totalRadiogenicDeltaTemperatureArea;
-    diagnostics.instantaneousRadiogenicPowerWatts = interiorConfig.enableInteriorGeothermalHeat
-        ? (totalMantleMassKilograms *
-           derivean::simulation::interior::computeInstantaneousRadiogenicPowerWattsPerKilogram(
-               interiorConfig, currentPlanetaryAgeSeconds
-           ))
-        : 0.0;
+    diagnostics.instantaneousRadiogenicPowerWatts = totalMantleMassKilograms *
+        derivean::simulation::interior::computeInstantaneousRadiogenicPowerWattsPerKilogram(
+            interiorConfig, currentPlanetaryAgeSeconds
+        );
     diagnostics.instantaneousGeothermalPowerWatts = combined.totalGeothermalPowerWatts;
     diagnostics.minimumMantleTemperatureKelvin =
         interiorConfig.initialMantlePotentialTemperatureKelvin + combined.minimumMantleDeltaKelvin;
@@ -361,7 +359,8 @@ derivean::simulation::planet::PlanetDiagnostics computeGpuPlanetDiagnostics(
             (diagnostics.totalThermalEnergyJoules - initialTotalThermalEnergyJoules) +
             diagnostics.totalRadiatedEnergyJoules -
             diagnostics.totalAbsorbedSolarEnergyJoules;
-        if (interiorConfig.enableInteriorGeothermalHeat && initialTotalMantleEnergyJoules > 0.0) {
+        if ((interiorConfig.enableInteriorGeothermalHeat || interiorConfig.enableRadiogenicDecay) &&
+            initialTotalMantleEnergyJoules > 0.0) {
             const double coupledResidualJoules =
                 surfaceAndRadiationDeltaJoules +
                 diagnostics.totalMantleEnergyDeltaJoules -

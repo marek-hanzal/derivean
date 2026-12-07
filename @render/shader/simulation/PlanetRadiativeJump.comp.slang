@@ -1,4 +1,4 @@
-// Cohesive ping-pong deep-time planetary radiative + solar + 2-layer Rayleigh-Benard mantle convection + Slice 4.3 differentiation/isostasy shader (514 lines).
+// Cohesive ping-pong deep-time planetary radiative + solar + 2-layer Rayleigh-Benard mantle convection + Slice 4.3 differentiation/isostasy shader (528 lines).
 #include "simulation/InteriorThermalCommon.slang"
 #include "simulation/SolarInsolationCommon.slang"
 
@@ -105,6 +105,22 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
         planetMantleLayerStatesOutput[cellIndex] = currentMantleLayer;
         return;
     }
+    const uint interiorFlags = uint(uniforms.interiorConvectionParameters.w + 0.5);
+    const bool enableGeothermalExchange = ((interiorFlags & 1u) != 0u);
+    const bool applyRadiativeCooling = (uniforms.surfaceAnchorDirection.w > 0.5);
+    if (!enableGeothermalExchange && !applyRadiativeCooling) {
+        // With no surface thermal forcing the whole mantle is an insulated reservoir.
+        applyRadiogenicMantleHeatingGpu(
+            uniforms.interiorReservoirParameters.w,
+            cellState.interiorThermalState.x,
+            cellState.interiorThermalState.y,
+            cellState.interiorEnergyLedger.x,
+            cellState.interiorEnergyLedger.y
+        );
+        planetCellStatesOutput[cellIndex] = cellState;
+        planetMantleLayerStatesOutput[cellIndex] = currentMantleLayer;
+        return;
+    }
     const uint currentMaterialIndex = min(uint(cellState.substrateAndMaterial.z + 0.5), 127u);
     const uint thermoMaterialIndex =
         resolveStoredThermodynamicMaterialIndex(cellState.doubleSingleLow.w, currentMaterialIndex, materialTable);
@@ -126,7 +142,6 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
     const float maximumSpecificEnthalpy = computeMaximumSpecificEnthalpyEquivalentKelvin(material);
 
     const float3 unitNormal = planetTopology[cellIndex].directionAndInverseArea.xyz;
-    const bool applyRadiativeCooling = (uniforms.surfaceAnchorDirection.w > 0.5);
     const float minimumEnthalpy = fluidDepthMeters * effectiveFloorSpecificEnthalpy;
     const float maximumEnthalpy = fluidDepthMeters * maximumSpecificEnthalpy;
     float meanAbsorbedSolarFlux = 0.0;
@@ -200,8 +215,7 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
     float broadUpperMantleDeltaHigh = currentMantleLayer.lowerAndBroadState.z;
     float broadUpperMantleDeltaLow = currentMantleLayer.lowerAndBroadState.w;
 
-    const uint interiorFlags = uint(uniforms.interiorConvectionParameters.w + 0.5);
-    const bool twoLayerMantleActive = ((interiorFlags & 1u) != 0u) && ((interiorFlags & 8u) != 0u);
+    const bool twoLayerMantleActive = enableGeothermalExchange && ((interiorFlags & 8u) != 0u);
     const bool mantleDiffusionAppliedExternally = ((interiorFlags & 32u) != 0u);
     const bool applyInlineLateralDiffusion =
         twoLayerMantleActive &&
@@ -359,7 +373,7 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
     float cumulativeRadiogenicLow = cellState.interiorEnergyLedger.y;
     float cumulativeGeothermalHigh = cellState.interiorEnergyLedger.z;
     float cumulativeGeothermalLow = cellState.interiorEnergyLedger.w;
-    applyInteriorGeothermalExchangeGpu(
+    advanceInteriorThermalColumnGpu(
         uniforms.interiorReservoirParameters,
         uniforms.interiorCrustParameters,
         uniforms.interiorConvectionParameters,
