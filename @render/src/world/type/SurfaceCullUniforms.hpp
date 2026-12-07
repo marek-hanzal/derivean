@@ -15,7 +15,7 @@ struct SurfaceCullUniforms {
     glm::vec4 domainRemainderEastMeters{0.0f, 0.0f, 0.0f, 0.0f};
     glm::vec4 domainRemainderNorthMeters{0.0f, 0.0f, 0.0f, 0.0f};
     glm::vec4 cameraPositionAndPlanetRadius{0.0f, 2.0f, 0.0f, 6371000.0f};
-    glm::vec4 pendingSurfaceShiftAndPadding{0.0f, 0.0f, 0.0f, 0.0f};
+    glm::uvec4 rigidSurfaceMaterialSlots{0U};
     std::uint32_t maximumQuadCapacity = 2000000U;
     float planetReferenceFluidDepthMeters = 2000.0f;
     std::uint32_t horizonSeamTriangleCount = 0U;

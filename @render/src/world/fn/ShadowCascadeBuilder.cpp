@@ -24,7 +24,7 @@ constexpr std::array<float, kShadowCascadeCount> kCascadeSplitsMeters = {36.0f, 
 constexpr std::array<float, kShadowCascadeCount> kCascadeVerticalPaddingMeters = {800.0f, 1500.0f, 4000.0f, 8000.0f};
 
 // Per-domain vertical elevation quantization steps [m] matching SurfaceShadowGpu.vert.slang:
-// D0 uses exact 1/16 voxel vertical layer step (0.0078125 m); D1..D3 scale with coarse heightfield LODs.
+// Rigid D0 columns use a 1/16 voxel vertical layer step (0.0078125 m); the table also scales cascade biases.
 constexpr std::array<float, 4> kDomainHeightQuantizationMeters = {
     static_cast<float>(engine::voxel::surfaceLayerStepMeters),
     0.0625f,
@@ -36,7 +36,7 @@ constexpr std::array<float, 4> kDomainHeightQuantizationMeters = {
 // (+-0.75, +-0.35) * 1.15 -> max radial footprint 0.9518 texels, leaving ~0.20 texels for nearest-texel
 // quantization margin while grazing slopes are handled by the slope-scaled normal offset in the fragment shader).
 constexpr float kShadowPcfDepthBiasTexelFactor = 1.15f;
-// Domain 0 renders stepped 0.125 m cubic voxel columns while SurfaceShadowGpu.vert.slang rasterizes a
+// Rigid D0 columns render stepped 0.125 m voxels while SurfaceShadowGpu.vert.slang rasterizes a
 // 4-corner bilinearly averaged heightfield, introducing up to 0.35 * voxelSizeMeters (0.04375 m) vertical offset.
 constexpr float kDomain0SteppedVoxelShadowMarginFactor = 0.35f;
 

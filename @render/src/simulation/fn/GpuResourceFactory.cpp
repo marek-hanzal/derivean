@@ -1,9 +1,10 @@
-// Cohesive GPU simulation compute pipeline acquisition and initial storage/uniform buffer factory (402 lines).
+// Cohesive GPU simulation compute pipeline acquisition and initial storage/uniform buffer factory (413 lines).
 #include "simulation/fn/GpuResourceFactory.hpp"
 
 #include "gpu/constant/GpuSurfaceDomainConstants.hpp"
 #include "gpu/fn/BuildGpuInitialBuffers.hpp"
 #include "gpu/type/GpuHorizonSeamTriangle.hpp"
+#include "material/type/RheologyModel.hpp"
 #include "planet/fn/InspectPlanetState.hpp"
 #include "simulation/fn/GpuTransferOperations.hpp"
 #include "simulation/fn/PlanetMantleDiffusionSchedule.hpp"
@@ -154,6 +155,16 @@ bool initializeGpuSimulationResources(
     }
 
     const auto materialTable = engine::gpu::buildGpuMaterialParametersTable(worldState.planetConfiguration);
+    // Both surface render passes need only the rigid material bit from each uploaded table entry.
+    // Keep the lookup in draw uniforms instead of rereading the full entry for every sampled vertex.
+    static_assert(derivean::simulation::material::gpuMaterialTableSlotCount == 4U * 32U);
+    constexpr float rigidSolidModel = static_cast<float>(derivean::simulation::material::RheologyModel::RigidSolid);
+    resources.rigidSurfaceMaterialSlots = glm::uvec4{0U};
+    for (std::uint32_t materialSlot = 0U; materialSlot < materialTable.size(); ++materialSlot) {
+        if (materialTable[materialSlot].rheologyModelCode == rigidSolidModel) {
+            resources.rigidSurfaceMaterialSlots[materialSlot / 32U] |= 1U << (materialSlot % 32U);
+        }
+    }
     const auto edgeGeometry = engine::gpu::buildGpuPlanetEdgeGeometry(worldState.planetGrid);
     const auto cellTopology = engine::gpu::buildGpuPlanetCellTopology(
         worldState.planetGrid, worldState.planetConfiguration, worldState.initialPlanetState

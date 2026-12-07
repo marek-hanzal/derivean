@@ -1,5 +1,7 @@
-// Depth-only 4-cascade CSM terrain shadow vertex shader pulling watertight shared-corner heightfield
-// meshes directly from authoritative GPU `surfaceStates` (D0..D3 + live D3 Delaunay collar morph).
+// Cohesive depth-only terrain caster for cascade coverage, shared-corner surface heights, and D3 collar morph.
+// Reads authoritative GPU surface columns for local shadows (266 lines).
+#include "world/SurfaceGeometryCommon.slang"
+
 struct SurfaceCellState {
     float4 depthMomentumTemperature;
     float4 enthalpyAndRates;
@@ -36,6 +38,7 @@ struct ShadowVertexUniforms {
     uint quadCountNorth;
     uint horizonSeamTriangleCount;
     uint innerExclusionEnabled;
+    uint4 rigidSurfaceMaterialSlots;
 };
 
 #ifdef DERIVEAN_DXIL
@@ -115,7 +118,14 @@ float evaluateLivePlanetDelaunayElevationMeters(
     return (cw0 * e0 + cw1 * e1 + cw2 * e2) * invSum;
 }
 
-float2 sampleCellCurvedHeights(int eastCell, int northCell) {
+struct ShadowColumnHeights {
+    float elevation;
+    float continuous;
+    float stepped;
+    bool usesRigidBlocks;
+};
+
+ShadowColumnHeights sampleCellCurvedHeights(int eastCell, int northCell) {
     const uint ce = uint(clamp(eastCell, 0, 511));
     const uint cn = uint(clamp(northCell, 0, 511));
     const uint flatIndex = uniforms.domainIndex * kCellsPerDomain + cn * kDomainDimension + ce;
@@ -159,9 +169,17 @@ float2 sampleCellCurvedHeights(int eastCell, int northCell) {
         }
     }
 
-    const float quantizedOffset = floor(rawElevationOffset / quantization) * quantization;
+    const bool usesBlocks = usesRigidSurfaceBlocks(
+        uniforms.domainIndex, state.substrateAndMaterial.y, uniforms.rigidSurfaceMaterialSlots
+    );
+    const float quantizedOffset = surfaceBlockElevationMeters(rawElevationOffset, quantization, usesBlocks);
     const float curvatureDrop = computeCurvatureDropMeters(centerEast, centerNorth, planetRadius);
-    return float2(rawElevationOffset - curvatureDrop, quantizedOffset - curvatureDrop);
+    ShadowColumnHeights result;
+    result.elevation = rawElevationOffset;
+    result.continuous = rawElevationOffset - curvatureDrop;
+    result.stepped = quantizedOffset - curvatureDrop;
+    result.usesRigidBlocks = usesBlocks;
+    return result;
 }
 
 struct VertexOutput {
@@ -219,18 +237,28 @@ VertexOutput vsMain(uint vertexIdentifier : SV_VertexID) {
     const int n0 = int(cornerN) - 1;
     const int n1 = int(cornerN);
 
-    const float2 h00 = sampleCellCurvedHeights(e0, n0);
-    const float2 h10 = sampleCellCurvedHeights(e1, n0);
-    const float2 h01 = sampleCellCurvedHeights(e0, n1);
-    const float2 h11 = sampleCellCurvedHeights(e1, n1);
+    const ShadowColumnHeights southwest = sampleCellCurvedHeights(e0, n0);
+    const ShadowColumnHeights southeast = sampleCellCurvedHeights(e1, n0);
+    const ShadowColumnHeights northwest = sampleCellCurvedHeights(e0, n1);
+    const ShadowColumnHeights northeast = sampleCellCurvedHeights(e1, n1);
+    const float4 heights = float4(southwest.continuous, southeast.continuous, northwest.continuous, northeast.continuous);
 
-    float cornerHeight = 0.25 * (h00.x + h10.x + h01.x + h11.x);
+    float cornerHeight = 0.25 * (heights.x + heights.y + heights.z + heights.w);
     if (uniforms.domainIndex == 0u) {
-        const float d0HalfSpan = uniforms.remainderAndSeamParams.w;
-        const float edgeFraction = max(abs(worldEast + remEast), abs(worldNorth + remNorth)) / max(d0HalfSpan, 1.0);
-        const float smoothMorph = smoothstep(0.60, 0.96, edgeFraction);
-        const float quantizedAvg = 0.25 * (h00.y + h10.y + h01.y + h11.y);
-        cornerHeight = lerp(quantizedAvg, cornerHeight, smoothMorph);
+        const bool touchesRigidBlocks = southwest.usesRigidBlocks || southeast.usesRigidBlocks ||
+            northwest.usesRigidBlocks || northeast.usesRigidBlocks;
+        if (touchesRigidBlocks) {
+            const float smoothMorph = surfaceBlockToSharedCornerWeight(
+                float2(worldEast + remEast, worldNorth + remNorth), max(uniforms.remainderAndSeamParams.w, 1.0)
+            );
+            const float steppedMean = 0.25 * (southwest.stepped + southeast.stepped + northwest.stepped + northeast.stepped);
+            cornerHeight = lerp(steppedMean, cornerHeight, smoothMorph);
+        } else {
+            const float4 elevations = float4(southwest.elevation, southeast.elevation, northwest.elevation, northeast.elevation);
+            cornerHeight = canShareSurfaceCorner(elevations, max(2.0, 2.0 * spacing))
+                ? averageSharedSurfaceCornerHeightMeters(heights)
+                : sampleCellCurvedHeights(int(baseCornerE), int(baseCornerN)).continuous;
+        }
     }
 
     output.clipPosition = mul(uniforms.lightViewProjectionMatrix, float4(worldEast, cornerHeight, worldSouth, 1.0));
