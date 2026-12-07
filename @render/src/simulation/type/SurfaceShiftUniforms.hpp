@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <glm/vec4.hpp>
 
 namespace derivean::render::simulation {
@@ -19,6 +20,10 @@ struct SurfaceShiftUniforms {
     // Exact local Delaunay planetary patch parameters (#107):
     // x = triangleCount, y = planetRadiusMeters, z = referenceFluidDepthMeters, w = reserved.
     glm::vec4 planetPatchParameters{0.0f, 6371000.0f, 2000.0f, 0.0f};
+    // Global sphere-anchored volcanic crust relief modes projected into post-shift anchor ENU (#108).
+    std::array<glm::vec4, 8> crustReliefWaveVectorAndPhase{};
+    glm::vec4 crustReliefAmplitudes03{0.0f, 0.0f, 0.0f, 0.0f};
+    glm::vec4 crustReliefAmplitudes47{0.0f, 0.0f, 0.0f, 0.0f};
 };
 
 } // namespace derivean::render::simulation

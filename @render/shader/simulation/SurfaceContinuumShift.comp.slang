@@ -1,4 +1,4 @@
-// Cohesive coordinate-preserving GPU surface domain shift with 48-bit parent enthalpy inheritance, exact GPU Delaunay patch, and shift ledger (457 lines).
+// Cohesive coordinate-preserving GPU surface domain shift with 48-bit parent enthalpy inheritance, exact GPU Delaunay patch, sphere-anchored crust relief, and shift ledger (531 lines).
 #include "simulation/PhaseEquilibriumCommon.slang"
 
 struct SurfaceCellState {
@@ -30,6 +30,9 @@ struct ShiftUniforms {
     float4 postShiftRemainderEastMeters;
     float4 postShiftRemainderNorthMeters;
     float4 planetPatchParameters;        // x = triangleCount, y = planetRadiusMeters, z = referenceFluidDepthMeters, w = reserved
+    float4 crustReliefWaveVectorAndPhase[8];
+    float4 crustReliefAmplitudes03;
+    float4 crustReliefAmplitudes47;
 };
 
 #ifdef DERIVEAN_DXIL
@@ -60,6 +63,37 @@ uint computeFlatIndexClamped(uint domainIndex, int eastIndex, int northIndex) {
     const uint clampedEast = uint(clamp(eastIndex, 0, 511));
     const uint clampedNorth = uint(clamp(northIndex, 0, 511));
     return domainIndex * kCellsPerDomain + clampedNorth * kDomainDimension + clampedEast;
+}
+
+// Evaluates the exact sphere-anchored volcanic crust relief [m] matching BuildSurfaceCrustReliefParams.cpp (#108).
+float evaluateGlobalCrustRelief(float localEastMeters, float localNorthMeters, float planetRadiusMeters) {
+    const float radius = max(planetRadiusMeters, 1.0);
+    const float distanceMeters = sqrt(localEastMeters * localEastMeters + localNorthMeters * localNorthMeters);
+    const float theta = distanceMeters / radius;
+    const float sinc = (theta > 1.0e-4) ? (sin(theta) / theta) : (1.0 - (theta * theta) * (1.0 / 6.0));
+    const float halfSin = sin(0.5 * theta);
+    const float dE = localEastMeters * sinc;
+    const float dN = localNorthMeters * sinc;
+    const float dU = -2.0 * radius * halfSin * halfSin;
+
+    float reliefMeters = 0.0;
+    [unroll]
+    for (uint m = 0u; m < 4u; ++m) {
+        const float amp = uniforms.crustReliefAmplitudes03[m];
+        if (amp > 0.0) {
+            const float4 kv = uniforms.crustReliefWaveVectorAndPhase[m];
+            reliefMeters += amp * sin(kv.w + kv.x * dE + kv.y * dN + kv.z * dU);
+        }
+    }
+    [unroll]
+    for (uint m = 0u; m < 4u; ++m) {
+        const float amp = uniforms.crustReliefAmplitudes47[m];
+        if (amp > 0.0) {
+            const float4 kv = uniforms.crustReliefWaveVectorAndPhase[m + 4u];
+            reliefMeters += amp * sin(kv.w + kv.x * dE + kv.y * dN + kv.z * dU);
+        }
+    }
+    return reliefMeters;
 }
 
 // Fast-math-safe 48-bit product (hi, lo) = a * b + residual using exact 12-bit mantissa splitting
@@ -121,6 +155,11 @@ void csMain(
             (float(sourceEast) + 0.5 - 256.0) * cellSpacing - uniforms.preShiftRemainderEastMeters[domainIndex];
         const float physicalNorthFromOldAnchor =
             (float(sourceNorth) + 0.5 - 256.0) * cellSpacing - uniforms.preShiftRemainderNorthMeters[domainIndex];
+        const float newEastMeters =
+            (float(eastIndex) + 0.5 - 256.0) * cellSpacing - uniforms.postShiftRemainderEastMeters[domainIndex];
+        const float newNorthMeters =
+            (float(northIndex) + 0.5 - 256.0) * cellSpacing - uniforms.postShiftRemainderNorthMeters[domainIndex];
+        const float planetRadius = max(uniforms.planetPatchParameters.y, 1.0);
 
         bool sampledFromParentDomain = false;
         for (uint parentDomain = domainIndex + 1u; parentDomain < 4u; ++parentDomain) {
@@ -186,11 +225,42 @@ void csMain(
                      weightSouthEast * sampleSouthEast.depthMomentumTemperature.z +
                      weightNorthWest * sampleNorthWest.depthMomentumTemperature.z +
                      weightNorthEast * sampleNorthEast.depthMomentumTemperature.z) / safeParentDepth;
-                const float parentBedrock =
-                    weightSouthWest * sampleSouthWest.substrateAndMaterial.x +
-                    weightSouthEast * sampleSouthEast.substrateAndMaterial.x +
-                    weightNorthWest * sampleNorthWest.substrateAndMaterial.x +
-                    weightNorthEast * sampleNorthEast.substrateAndMaterial.x;
+                // Differential sphere-anchored crust relief inheritance (#108): strip the parent stencil's
+                // analytic relief before bilinearly interpolating the smooth planetary/custom bedrock residual,
+                // then evaluate exact sphere-anchored relief at the child cell's true physical coordinates.
+                const int parentEast0 = clamp(baseEast, 0, 511);
+                const int parentEast1 = clamp(baseEast + 1, 0, 511);
+                const int parentNorth0 = clamp(baseNorth, 0, 511);
+                const int parentNorth1 = clamp(baseNorth + 1, 0, 511);
+                const float parentNewEast0 = newEastMeters +
+                    (((float(parentEast0) + 0.5 - 256.0) * parentSpacing - uniforms.preShiftRemainderEastMeters[parentDomain]) -
+                     physicalEastFromOldAnchor);
+                const float parentNewEast1 = newEastMeters +
+                    (((float(parentEast1) + 0.5 - 256.0) * parentSpacing - uniforms.preShiftRemainderEastMeters[parentDomain]) -
+                     physicalEastFromOldAnchor);
+                const float parentNewNorth0 = newNorthMeters +
+                    (((float(parentNorth0) + 0.5 - 256.0) * parentSpacing - uniforms.preShiftRemainderNorthMeters[parentDomain]) -
+                     physicalNorthFromOldAnchor);
+                const float parentNewNorth1 = newNorthMeters +
+                    (((float(parentNorth1) + 0.5 - 256.0) * parentSpacing - uniforms.preShiftRemainderNorthMeters[parentDomain]) -
+                     physicalNorthFromOldAnchor);
+                const float reliefSW =
+                    (1.0 - computeMobileLiquidFraction(sampleSouthWest.enthalpyAndRates.w)) *
+                    evaluateGlobalCrustRelief(parentNewEast0, parentNewNorth0, planetRadius);
+                const float reliefSE =
+                    (1.0 - computeMobileLiquidFraction(sampleSouthEast.enthalpyAndRates.w)) *
+                    evaluateGlobalCrustRelief(parentNewEast1, parentNewNorth0, planetRadius);
+                const float reliefNW =
+                    (1.0 - computeMobileLiquidFraction(sampleNorthWest.enthalpyAndRates.w)) *
+                    evaluateGlobalCrustRelief(parentNewEast0, parentNewNorth1, planetRadius);
+                const float reliefNE =
+                    (1.0 - computeMobileLiquidFraction(sampleNorthEast.enthalpyAndRates.w)) *
+                    evaluateGlobalCrustRelief(parentNewEast1, parentNewNorth1, planetRadius);
+                const float parentResidualBedrock =
+                    weightSouthWest * (sampleSouthWest.substrateAndMaterial.x - reliefSW) +
+                    weightSouthEast * (sampleSouthEast.substrateAndMaterial.x - reliefSE) +
+                    weightNorthWest * (sampleNorthWest.substrateAndMaterial.x - reliefNW) +
+                    weightNorthEast * (sampleNorthEast.substrateAndMaterial.x - reliefNE);
                 const float parentThermalColumnDepth = max(
                     weightSouthWest * sampleSouthWest.precisionAndThermodynamics.w +
                         weightSouthEast * sampleSouthEast.precisionAndThermodynamics.w +
@@ -253,8 +323,11 @@ void csMain(
                     0.0,
                     equilibratedSolidFraction
                 );
+                const float childCrustRelief =
+                    (1.0 - computeMobileLiquidFraction(equilibratedSolidFraction)) *
+                    evaluateGlobalCrustRelief(newEastMeters, newNorthMeters, planetRadius);
                 resolvedState.substrateAndMaterial = float4(
-                    parentBedrock,
+                    parentResidualBedrock + childCrustRelief,
                     float(equilibratedMaterialIndex),
                     sampleSouthWest.substrateAndMaterial.z,
                     0.0
@@ -277,11 +350,6 @@ void csMain(
                 // Evaluate the exact local spherical Delaunay triangulation at the cell's physical post-shift
                 // coordinates relative to the new anchor so traveling across Delaunay edges never smears
                 // temperatures, phases, bedrock, or thermal column depth (#107).
-                const float newEastMeters =
-                    (float(eastIndex) + 0.5 - 256.0) * cellSpacing - uniforms.postShiftRemainderEastMeters[domainIndex];
-                const float newNorthMeters =
-                    (float(northIndex) + 0.5 - 256.0) * cellSpacing - uniforms.postShiftRemainderNorthMeters[domainIndex];
-                const float planetRadius = max(uniforms.planetPatchParameters.y, 1.0);
                 const float distanceMeters = sqrt(newEastMeters * newEastMeters + newNorthMeters * newNorthMeters);
                 const float theta = distanceMeters / planetRadius;
                 const float sinc = (theta > 1.0e-4) ? (sin(theta) / theta) : (1.0 - (theta * theta) * (1.0 / 6.0));
@@ -375,10 +443,13 @@ void csMain(
                     );
                 }
 
+                const float localCrustRelief =
+                    (1.0 - computeMobileLiquidFraction(equilibratedSolidFraction)) *
+                    evaluateGlobalCrustRelief(newEastMeters, newNorthMeters, planetRadius);
                 resolvedState.depthMomentumTemperature = float4(fallbackDepth, 0.0, 0.0, equilibratedTemperature);
                 resolvedState.enthalpyAndRates = float4(localEnthalpyHigh, 0.0, 0.0, equilibratedSolidFraction);
                 resolvedState.substrateAndMaterial = float4(
-                    localBedrockElevation,
+                    localBedrockElevation + localCrustRelief,
                     float(equilibratedMaterialIndex),
                     0.0,
                     0.0
@@ -405,10 +476,13 @@ void csMain(
                     fallbackEnthalpyHigh,
                     fallbackEnthalpyLow
                 );
+                const float fallbackCrustRelief =
+                    (1.0 - computeMobileLiquidFraction(fallbackSolidFraction)) *
+                    evaluateGlobalCrustRelief(newEastMeters, newNorthMeters, planetRadius);
                 resolvedState.depthMomentumTemperature = float4(fallbackDepth, 0.0, 0.0, fallbackTemperature);
                 resolvedState.enthalpyAndRates = float4(fallbackEnthalpyHigh, 0.0, 0.0, fallbackSolidFraction);
                 resolvedState.substrateAndMaterial = float4(
-                    uniforms.planetFallbackState.w,
+                    uniforms.planetFallbackState.w + fallbackCrustRelief,
                     uniforms.planetFallbackState.z,
                     0.0,
                     0.0

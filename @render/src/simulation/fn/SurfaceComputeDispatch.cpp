@@ -1,4 +1,4 @@
-// Cohesive GPU surface compute pass dispatchers: substepped physics, two-way coupling, reflux, shift, cooling/geothermal, and probe (581 lines).
+// Cohesive GPU surface compute pass dispatchers: substepped physics, two-way coupling, reflux, shift, cooling/geothermal, and probe (600 lines).
 #include "simulation/fn/SurfaceComputeDispatch.hpp"
 
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
@@ -286,7 +286,8 @@ void dispatchSurfaceShift(
     const glm::vec4& planetFallbackState,
     double fallbackSpecificEnthalpyEquivalentKelvin,
     double fallbackThermalColumnDepthMeters,
-    const engine::gpu::SurfacePlanetSpatialPatch* planetSpatialPatch
+    const engine::gpu::SurfacePlanetSpatialPatch* planetSpatialPatch,
+    const engine::gpu::GpuCrustReliefParams* crustReliefParams
 ) noexcept {
     SurfaceShiftUniforms shiftUniforms{};
     shiftUniforms.domainSpacingsMeters = glm::vec4{
@@ -351,6 +352,24 @@ void dispatchSurfaceShift(
             static_cast<float>(planetSpatialPatch->planetRadiusMeters),
             static_cast<float>(planetSpatialPatch->referenceFluidDepthMeters),
             0.0f,
+        };
+    }
+    if (crustReliefParams != nullptr) {
+        for (std::size_t m = 0U; m < engine::gpu::kGpuCrustReliefModeCount; ++m) {
+            const auto& kv = crustReliefParams->waveVectorAndPhase[m];
+            shiftUniforms.crustReliefWaveVectorAndPhase[m] = glm::vec4{kv[0], kv[1], kv[2], kv[3]};
+        }
+        shiftUniforms.crustReliefAmplitudes03 = glm::vec4{
+            crustReliefParams->amplitudes03[0],
+            crustReliefParams->amplitudes03[1],
+            crustReliefParams->amplitudes03[2],
+            crustReliefParams->amplitudes03[3],
+        };
+        shiftUniforms.crustReliefAmplitudes47 = glm::vec4{
+            crustReliefParams->amplitudes47[0],
+            crustReliefParams->amplitudes47[1],
+            crustReliefParams->amplitudes47[2],
+            crustReliefParams->amplitudes47[3],
         };
     }
 
@@ -542,7 +561,7 @@ void dispatchSurfaceRaymarchProbe(
         cameraRayOriginMeters,
         static_cast<float>(worldState.planetConfiguration.planetRadiusMeters),
     };
-    probeUniforms.rayDirectionUnit = glm::vec4{cameraRayDirectionUnit, 16300.0f};
+    probeUniforms.rayDirectionUnit = glm::vec4{cameraRayDirectionUnit, 45000.0f};
     probeUniforms.domainSpacingsMeters = glm::vec4{
         engine::gpu::gpuSurfaceDomainSpacingMeters[0],
         engine::gpu::gpuSurfaceDomainSpacingMeters[1],

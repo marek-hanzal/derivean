@@ -96,17 +96,30 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
     uint footDomain = 0u;
     const float px = uniforms.playerPositionAndPadding.x;
     const float pn = uniforms.playerPositionAndPadding.y;
-    const float footSurfaceHeightMeters = evaluateCurvedSurfaceHeight(px, pn, footState, footDomain);
-    result.ratesFootAndDomain.z = footSurfaceHeightMeters;
+    const float footCenterHeightMeters = evaluateCurvedSurfaceHeight(px, pn, footState, footDomain);
 
-    // Sample 4 cardinal capsule-perimeter ground heights at PlayerRadius = 0.32 m for real cliff collision & step-up (#110).
+    // Sample foot core (+/-0.12 m) and 8-point circular capsule perimeter at PlayerRadius = 0.32 m
+    // so slopes, step edges, and diagonal cliff corners never clip into the player capsule (#110).
+    const float kFootCoreRadiusMeters = 0.12;
     const float kCapsuleRadiusMeters = 0.32;
+    const float kCapsuleDiagMeters = 0.226274; // 0.32 * sqrt(0.5)
     SurfaceCellState tmpState;
     uint tmpDomain = 0u;
-    const float footEastH = evaluateCurvedSurfaceHeight(px + kCapsuleRadiusMeters, pn, tmpState, tmpDomain);
-    const float footWestH = evaluateCurvedSurfaceHeight(px - kCapsuleRadiusMeters, pn, tmpState, tmpDomain);
-    const float footNorthH = evaluateCurvedSurfaceHeight(px, pn + kCapsuleRadiusMeters, tmpState, tmpDomain);
-    const float footSouthH = evaluateCurvedSurfaceHeight(px, pn - kCapsuleRadiusMeters, tmpState, tmpDomain);
+    float footSurfaceHeightMeters = footCenterHeightMeters;
+    footSurfaceHeightMeters = max(footSurfaceHeightMeters, evaluateCurvedSurfaceHeight(px + kFootCoreRadiusMeters, pn, tmpState, tmpDomain));
+    footSurfaceHeightMeters = max(footSurfaceHeightMeters, evaluateCurvedSurfaceHeight(px - kFootCoreRadiusMeters, pn, tmpState, tmpDomain));
+    footSurfaceHeightMeters = max(footSurfaceHeightMeters, evaluateCurvedSurfaceHeight(px, pn + kFootCoreRadiusMeters, tmpState, tmpDomain));
+    footSurfaceHeightMeters = max(footSurfaceHeightMeters, evaluateCurvedSurfaceHeight(px, pn - kFootCoreRadiusMeters, tmpState, tmpDomain));
+    result.ratesFootAndDomain.z = footSurfaceHeightMeters;
+
+    const float hNE = evaluateCurvedSurfaceHeight(px + kCapsuleDiagMeters, pn + kCapsuleDiagMeters, tmpState, tmpDomain);
+    const float hSE = evaluateCurvedSurfaceHeight(px + kCapsuleDiagMeters, pn - kCapsuleDiagMeters, tmpState, tmpDomain);
+    const float hNW = evaluateCurvedSurfaceHeight(px - kCapsuleDiagMeters, pn + kCapsuleDiagMeters, tmpState, tmpDomain);
+    const float hSW = evaluateCurvedSurfaceHeight(px - kCapsuleDiagMeters, pn - kCapsuleDiagMeters, tmpState, tmpDomain);
+    const float footEastH = max(evaluateCurvedSurfaceHeight(px + kCapsuleRadiusMeters, pn, tmpState, tmpDomain), max(hNE, hSE));
+    const float footWestH = max(evaluateCurvedSurfaceHeight(px - kCapsuleRadiusMeters, pn, tmpState, tmpDomain), max(hNW, hSW));
+    const float footNorthH = max(evaluateCurvedSurfaceHeight(px, pn + kCapsuleRadiusMeters, tmpState, tmpDomain), max(hNE, hNW));
+    const float footSouthH = max(evaluateCurvedSurfaceHeight(px, pn - kCapsuleRadiusMeters, tmpState, tmpDomain), max(hSE, hSW));
     result.footNeighborHeights = float4(footEastH, footWestH, footNorthH, footSouthH);
 
     const float footDepth = max(footState.depthMomentumTemperature.x, 1.0e-3);
@@ -142,7 +155,7 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
         if (samplePoint.y <= surfaceHeightMeters) {
             float lowerDistanceMeters = previousDistanceMeters;
             float upperDistanceMeters = currentDistanceMeters;
-            for (uint refinementIndex = 0u; refinementIndex < 6u; ++refinementIndex) {
+            for (uint refinementIndex = 0u; refinementIndex < 8u; ++refinementIndex) {
                 const float midpointDistanceMeters = 0.5 * (lowerDistanceMeters + upperDistanceMeters);
                 const float3 midpointPosition = rayOrigin + rayDirection * midpointDistanceMeters;
                 SurfaceCellState midpointState;
@@ -194,7 +207,7 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
 
         previousDistanceMeters = currentDistanceMeters;
         const float altitudeAboveSurfaceMeters = max(0.05, samplePoint.y - surfaceHeightMeters);
-        const float stepSizeMeters = clamp(altitudeAboveSurfaceMeters * 0.45, 0.08, max(2.0, currentDistanceMeters * 0.06));
+        const float stepSizeMeters = clamp(altitudeAboveSurfaceMeters * 0.45, 0.08, max(2.0, currentDistanceMeters * 0.08));
         currentDistanceMeters += stepSizeMeters;
     }
 

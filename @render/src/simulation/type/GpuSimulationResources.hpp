@@ -41,18 +41,25 @@ struct GpuSimulationResources {
     SDL_GPUBuffer* probeOutputBuffer = nullptr;
     SDL_GPUBuffer* surfacePlanetPatchBuffer = nullptr;
 
+    static constexpr std::size_t kProbeRingSlotCount = 4U;
+
     SDL_GPUTransferBuffer* planetUploadStagingBuffer = nullptr;
     SDL_GPUTransferBuffer* planetMantleLayerUploadStagingBuffer = nullptr;
     SDL_GPUTransferBuffer* surfaceUploadStagingBuffer = nullptr;
     SDL_GPUTransferBuffer* ledgerUploadStagingBuffer = nullptr;
     SDL_GPUTransferBuffer* surfacePlanetPatchUploadBuffer = nullptr;
-    std::array<SDL_GPUTransferBuffer*, 2> probeDownloadBuffers{nullptr, nullptr};
+    std::array<SDL_GPUTransferBuffer*, kProbeRingSlotCount> probeDownloadBuffers{nullptr, nullptr, nullptr, nullptr};
     SDL_GPUTransferBuffer* planetDownloadBuffer = nullptr;
     SDL_GPUTransferBuffer* planetMantleLayerDownloadBuffer = nullptr;
     SDL_GPUTransferBuffer* surfaceDownloadBuffer = nullptr;
     SDL_GPUTransferBuffer* ledgerDownloadBuffer = nullptr;
 
-    SDL_GPUFence* pendingProbeFence = nullptr;
+    std::array<SDL_GPUFence*, kProbeRingSlotCount> probeFences{nullptr, nullptr, nullptr, nullptr};
+    std::array<std::uint64_t, kProbeRingSlotCount> probeSequences{0ULL, 0ULL, 0ULL, 0ULL};
+    std::uint64_t nextProbeSequence = 1ULL;
+    std::uint64_t publishedProbeSequence = 0ULL;
+    std::uint32_t lastDispatchedProbeSlot = 0U;
+    bool lastDispatchedIncludedProbe = false;
     SDL_GPUFence* pendingPlanetReadbackFence = nullptr;
     double pendingPlanetReadbackElapsedSeconds = 0.0;
     std::uint64_t pendingPlanetReadbackStepCount = 0ULL;
@@ -64,7 +71,6 @@ struct GpuSimulationResources {
     double lastDispatchedPlanetReadbackElapsedSeconds = 0.0;
     std::uint64_t lastDispatchedPlanetReadbackStepCount = 0ULL;
     std::uint64_t lastDispatchedPlanetReadbackGeneration = 0ULL;
-    std::uint32_t pendingProbeBufferIndex = 0U;
     std::uint32_t nextProbeBufferIndex = 0U;
 
     std::uint32_t planetCellCount = 0U;
@@ -86,5 +92,17 @@ struct GpuSimulationResources {
     std::vector<engine::gpu::GpuPlanetCellState> planetReadbackScratch;
     std::vector<engine::gpu::GpuPlanetMantleLayerState> planetMantleLayerReadbackScratch;
 };
+
+inline bool isFenceReferencedByProbeRing(const GpuSimulationResources& resources, SDL_GPUFence* fence) noexcept {
+    if (fence == nullptr) {
+        return false;
+    }
+    for (SDL_GPUFence* probeFence : resources.probeFences) {
+        if (probeFence == fence) {
+            return true;
+        }
+    }
+    return false;
+}
 
 } // namespace derivean::render::simulation

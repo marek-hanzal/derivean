@@ -1,9 +1,11 @@
-// Cohesive RAII facade coordinating GPU planet/surface steps, canonical macro-step jumps, orbital time-warp, and D3-gated epoch-synced readbacks (553 lines).
+// Cohesive RAII facade coordinating GPU planet/surface steps, canonical macro-step jumps, orbital time-warp, 4-slot probe ring, and D3-gated epoch-synced readbacks (661 lines).
 #include "simulation/service/GpuSimulationEngine.hpp"
 
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
 #include "gpu/fn/BuildGpuInitialBuffers.hpp"
+#include "gpu/fn/BuildSurfaceCrustReliefParams.hpp"
 #include "material/fn/MaterialCatalog.hpp"
+#include "material/fn/PhaseEquilibrium.hpp"
 #include "pipeline/fn/CompileSimulationGraph.hpp"
 #include "planet/fn/InspectPlanetState.hpp"
 #include "simulation/fn/GpuResourceFactory.hpp"
@@ -35,7 +37,7 @@ void applyPendingGpuResetsOnCommandBuffer(
     if (worldState.requiresGpuPlanetReset) {
         if (resources.pendingPlanetReadbackFence != nullptr) {
             SDL_WaitForGPUFences(resources.gpuDevice, true, &resources.pendingPlanetReadbackFence, 1U);
-            if (resources.pendingPlanetReadbackFence != resources.pendingProbeFence) {
+            if (!isFenceReferencedByProbeRing(resources, resources.pendingPlanetReadbackFence)) {
                 SDL_ReleaseGPUFence(resources.gpuDevice, resources.pendingPlanetReadbackFence);
             }
             resources.pendingPlanetReadbackFence = nullptr;
@@ -108,6 +110,7 @@ void applyPendingGpuResetsOnCommandBuffer(
         resources.latestProbeResult.footNorthSurfaceHeightMeters = actualResetFootHeight;
         resources.latestProbeResult.footSouthSurfaceHeightMeters = actualResetFootHeight;
         resources.latestProbeResult.footSolidFraction = d0CenterReset.solidFraction;
+        resources.publishedProbeSequence = resources.nextProbeSequence++;
         worldState.latestSurfaceProbeResult = resources.latestProbeResult;
         worldState.cameraState.surfacePositionMeters.y =
             actualResetFootHeight + worldState.cameraState.eyeHeightAboveSurfaceMeters;
@@ -149,14 +152,34 @@ bool GpuSimulationEngine::initialize(
         worldState.planetGrid, worldState.planetConfiguration, worldState.currentPlanetState,
         worldState.surfaceAnchor.anchorDirection
     );
-    const float initFootH = static_cast<float>(initAnchorSample.surfaceElevationOffsetMeters);
+    const auto initEquilibrium = derivean::simulation::material::equilibratePhaseFromEnthalpy(
+        initAnchorSample.specificEnthalpyEquivalentKelvin,
+        worldState.currentPlanetState.primaryFluidMaterial
+    );
+    const double initSolidScale =
+        1.0 - derivean::simulation::material::computeMobileLiquidFraction(initEquilibrium.solidFraction);
+    const auto initCrustRelief =
+        engine::gpu::buildSurfaceCrustReliefParams(worldState.planetConfiguration, worldState.surfaceAnchor);
+    const double initReliefM = (initSolidScale > 0.0)
+        ? (initSolidScale * engine::gpu::evaluateSurfaceCrustReliefMeters(
+              initCrustRelief, 0.0, 0.0, worldState.planetConfiguration.planetRadiusMeters
+          ))
+        : 0.0;
+    const float initFootH = static_cast<float>(initAnchorSample.surfaceElevationOffsetMeters + initReliefM);
     resources_.latestProbeResult = engine::gpu::GpuSurfaceProbeResult{};
     resources_.latestProbeResult.playerFootSurfaceHeightMeters = initFootH;
     resources_.latestProbeResult.footEastSurfaceHeightMeters = initFootH;
     resources_.latestProbeResult.footWestSurfaceHeightMeters = initFootH;
     resources_.latestProbeResult.footNorthSurfaceHeightMeters = initFootH;
     resources_.latestProbeResult.footSouthSurfaceHeightMeters = initFootH;
+    resources_.latestProbeResult.footSolidFraction = static_cast<float>(initEquilibrium.solidFraction);
+    resources_.publishedProbeSequence = resources_.nextProbeSequence++;
     worldState.latestSurfaceProbeResult = resources_.latestProbeResult;
+    if (worldState.cameraState.isWalkModeEnabled ||
+        worldState.cameraState.surfacePositionMeters.y < initFootH + worldState.cameraState.eyeHeightAboveSurfaceMeters) {
+        worldState.cameraState.surfacePositionMeters.y =
+            initFootH + worldState.cameraState.eyeHeightAboveSurfaceMeters;
+    }
     resetSurfaceRegionPersistence(persistence_, worldState, true);
     return true;
 }
@@ -365,6 +388,8 @@ void GpuSimulationEngine::dispatchFrameSimulation(
         const SurfaceAnchorInteriorColumn hostInteriorColumn =
             sampleAuthoritativeHostInteriorColumn(worldState, worldState.surfaceAnchor);
         persistence_.activeSurfaceInteriorColumn = hostInteriorColumn;
+        const engine::gpu::GpuCrustReliefParams shiftCrustRelief =
+            engine::gpu::buildSurfaceCrustReliefParams(worldState.planetConfiguration, worldState.surfaceAnchor);
         dispatchSurfaceShift(
             commandBuffer,
             resources_,
@@ -373,7 +398,8 @@ void GpuSimulationEngine::dispatchFrameSimulation(
             fallbackState,
             anchorSample.specificEnthalpyEquivalentKelvin,
             anchorSample.fluidDepthMeters,
-            &shiftSpatialPatch
+            &shiftSpatialPatch,
+            &shiftCrustRelief
         );
         recordActiveRegionShift(
             persistence_,
@@ -430,10 +456,35 @@ void GpuSimulationEngine::dispatchFrameSimulation(
 
     dispatchSurfaceRaymarchProbe(commandBuffer, resources_, worldState, cameraRayOriginMeters, cameraRayDirectionUnit);
 
+    // Non-dropping 4-slot probe ring: if the next slot is still in flight (>3 frames behind),
+    // wait and harvest it before reusing its transfer buffer so probes NEVER drop at 120 FPS (#110).
+    const std::uint32_t probeSlot = resources_.nextProbeBufferIndex;
+    if (resources_.probeFences[probeSlot] != nullptr) {
+        SDL_WaitForGPUFences(resources_.gpuDevice, true, &resources_.probeFences[probeSlot], 1U);
+        if (resources_.probeSequences[probeSlot] > resources_.publishedProbeSequence) {
+            if (void* mappedProbe = SDL_MapGPUTransferBuffer(
+                    resources_.gpuDevice, resources_.probeDownloadBuffers[probeSlot], false)) {
+                std::memcpy(&resources_.latestProbeResult, mappedProbe, sizeof(engine::gpu::GpuSurfaceProbeResult));
+                SDL_UnmapGPUTransferBuffer(resources_.gpuDevice, resources_.probeDownloadBuffers[probeSlot]);
+                resources_.publishedProbeSequence = resources_.probeSequences[probeSlot];
+                worldState.latestSurfaceProbeResult = resources_.latestProbeResult;
+            }
+        }
+        if (resources_.probeFences[probeSlot] != resources_.pendingPlanetReadbackFence) {
+            SDL_ReleaseGPUFence(resources_.gpuDevice, resources_.probeFences[probeSlot]);
+        }
+        resources_.probeFences[probeSlot] = nullptr;
+        resources_.probeSequences[probeSlot] = 0ULL;
+    }
+
     SDL_GPUCopyPass* readbackCopyPass = SDL_BeginGPUCopyPass(commandBuffer);
     SDL_GPUBufferRegion probeSource{resources_.probeOutputBuffer, 0U, static_cast<std::uint32_t>(sizeof(engine::gpu::GpuSurfaceProbeResult))};
-    SDL_GPUTransferBufferLocation probeDestination{resources_.probeDownloadBuffers[resources_.nextProbeBufferIndex], 0U};
+    SDL_GPUTransferBufferLocation probeDestination{resources_.probeDownloadBuffers[probeSlot], 0U};
     SDL_DownloadFromGPUBuffer(readbackCopyPass, &probeSource, &probeDestination);
+    resources_.lastDispatchedProbeSlot = probeSlot;
+    resources_.lastDispatchedIncludedProbe = true;
+    resources_.nextProbeBufferIndex =
+        static_cast<std::uint32_t>((probeSlot + 1U) % GpuSimulationResources::kProbeRingSlotCount);
 
     resources_.lastDispatchedIncludedPlanetSnapshot = false;
     const bool wantsPlanetReadback = forcePlanetDiagnosticsReadback || resources_.deferredPlanetReadbackRequested;
@@ -463,16 +514,22 @@ void GpuSimulationEngine::dispatchFrameSimulation(
 void GpuSimulationEngine::trackSubmittedFence(SDL_GPUFence* submittedFence, bool includedPlanetDiagnosticsCopy) noexcept {
     resources_.activeRecordingCommandBuffer = nullptr;
     if (submittedFence == nullptr) {
+        resources_.lastDispatchedIncludedProbe = false;
+        resources_.lastDispatchedIncludedPlanetSnapshot = false;
         return;
     }
-    // Retain any in-flight planet readback fence independently of newer probe-only frames (#75).
-    if (resources_.pendingProbeFence != nullptr &&
-        resources_.pendingProbeFence != resources_.pendingPlanetReadbackFence) {
-        SDL_ReleaseGPUFence(resources_.gpuDevice, resources_.pendingProbeFence);
+    bool fenceOwned = false;
+    if (resources_.lastDispatchedIncludedProbe) {
+        const std::uint32_t slot = resources_.lastDispatchedProbeSlot;
+        if (resources_.probeFences[slot] != nullptr &&
+            resources_.probeFences[slot] != resources_.pendingPlanetReadbackFence) {
+            SDL_ReleaseGPUFence(resources_.gpuDevice, resources_.probeFences[slot]);
+        }
+        resources_.probeFences[slot] = submittedFence;
+        resources_.probeSequences[slot] = resources_.nextProbeSequence++;
+        fenceOwned = true;
     }
-    resources_.pendingProbeFence = submittedFence;
-    resources_.pendingProbeBufferIndex = resources_.nextProbeBufferIndex;
-    resources_.nextProbeBufferIndex = 1U - resources_.nextProbeBufferIndex;
+    resources_.lastDispatchedIncludedProbe = false;
 
     const bool recordedPlanetCopy =
         resources_.lastDispatchedIncludedPlanetSnapshot ||
@@ -482,8 +539,13 @@ void GpuSimulationEngine::trackSubmittedFence(SDL_GPUFence* submittedFence, bool
         resources_.pendingPlanetReadbackElapsedSeconds = resources_.lastDispatchedPlanetReadbackElapsedSeconds;
         resources_.pendingPlanetReadbackStepCount = resources_.lastDispatchedPlanetReadbackStepCount;
         resources_.pendingPlanetReadbackGeneration = resources_.lastDispatchedPlanetReadbackGeneration;
+        fenceOwned = true;
     }
     resources_.lastDispatchedIncludedPlanetSnapshot = false;
+
+    if (!fenceOwned) {
+        SDL_ReleaseGPUFence(resources_.gpuDevice, submittedFence);
+    }
 }
 
 void GpuSimulationEngine::pollCompletedReadbacks(engine::world::SimulationWorldState& worldState, bool waitForCompletion) {
@@ -491,25 +553,52 @@ void GpuSimulationEngine::pollCompletedReadbacks(engine::world::SimulationWorldS
         return;
     }
 
-    if (resources_.pendingProbeFence != nullptr) {
-        bool probeReady = false;
-        if (waitForCompletion) {
-            SDL_WaitForGPUFences(resources_.gpuDevice, true, &resources_.pendingProbeFence, 1U);
-            probeReady = true;
-        } else {
-            probeReady = SDL_QueryGPUFence(resources_.gpuDevice, resources_.pendingProbeFence);
-        }
+    // Harvest every completed slot in the 4-slot probe ring in chronological order and publish
+    // immediately to worldState.latestSurfaceProbeResult so player locomotion never reads stale probes (#110).
+    std::uint64_t bestReadySequence = resources_.publishedProbeSequence;
+    std::uint32_t bestReadySlot = static_cast<std::uint32_t>(GpuSimulationResources::kProbeRingSlotCount);
+    std::array<bool, GpuSimulationResources::kProbeRingSlotCount> readyMask{};
 
-        if (probeReady) {
-            if (void* mappedProbe = SDL_MapGPUTransferBuffer(
-                    resources_.gpuDevice, resources_.probeDownloadBuffers[resources_.pendingProbeBufferIndex], false)) {
-                std::memcpy(&resources_.latestProbeResult, mappedProbe, sizeof(engine::gpu::GpuSurfaceProbeResult));
-                SDL_UnmapGPUTransferBuffer(resources_.gpuDevice, resources_.probeDownloadBuffers[resources_.pendingProbeBufferIndex]);
+    for (std::uint32_t slot = 0U; slot < GpuSimulationResources::kProbeRingSlotCount; ++slot) {
+        SDL_GPUFence* fence = resources_.probeFences[slot];
+        if (fence == nullptr) {
+            continue;
+        }
+        bool ready = false;
+        if (waitForCompletion) {
+            SDL_WaitForGPUFences(resources_.gpuDevice, true, &fence, 1U);
+            ready = true;
+        } else {
+            ready = SDL_QueryGPUFence(resources_.gpuDevice, fence);
+        }
+        if (ready) {
+            readyMask[slot] = true;
+            if (resources_.probeSequences[slot] > bestReadySequence) {
+                bestReadySequence = resources_.probeSequences[slot];
+                bestReadySlot = slot;
             }
-            if (resources_.pendingProbeFence != resources_.pendingPlanetReadbackFence) {
-                SDL_ReleaseGPUFence(resources_.gpuDevice, resources_.pendingProbeFence);
-            }
-            resources_.pendingProbeFence = nullptr;
+        }
+    }
+
+    if (bestReadySlot < GpuSimulationResources::kProbeRingSlotCount) {
+        if (void* mappedProbe = SDL_MapGPUTransferBuffer(
+                resources_.gpuDevice, resources_.probeDownloadBuffers[bestReadySlot], false)) {
+            std::memcpy(&resources_.latestProbeResult, mappedProbe, sizeof(engine::gpu::GpuSurfaceProbeResult));
+            SDL_UnmapGPUTransferBuffer(resources_.gpuDevice, resources_.probeDownloadBuffers[bestReadySlot]);
+            resources_.publishedProbeSequence = bestReadySequence;
+            worldState.latestSurfaceProbeResult = resources_.latestProbeResult;
+        }
+    }
+
+    for (std::uint32_t slot = 0U; slot < GpuSimulationResources::kProbeRingSlotCount; ++slot) {
+        if (!readyMask[slot]) {
+            continue;
+        }
+        SDL_GPUFence* fence = resources_.probeFences[slot];
+        resources_.probeFences[slot] = nullptr;
+        resources_.probeSequences[slot] = 0ULL;
+        if (fence != nullptr && fence != resources_.pendingPlanetReadbackFence) {
+            SDL_ReleaseGPUFence(resources_.gpuDevice, fence);
         }
     }
 
@@ -518,7 +607,7 @@ void GpuSimulationEngine::pollCompletedReadbacks(engine::world::SimulationWorldS
         // obsolete and must be retired without publishing stale bytes into the reset world state.
         if (worldState.requiresGpuPlanetReset) {
             SDL_WaitForGPUFences(resources_.gpuDevice, true, &resources_.pendingPlanetReadbackFence, 1U);
-            if (resources_.pendingPlanetReadbackFence != resources_.pendingProbeFence) {
+            if (!isFenceReferencedByProbeRing(resources_, resources_.pendingPlanetReadbackFence)) {
                 SDL_ReleaseGPUFence(resources_.gpuDevice, resources_.pendingPlanetReadbackFence);
             }
             resources_.pendingPlanetReadbackFence = nullptr;
@@ -560,7 +649,7 @@ void GpuSimulationEngine::pollCompletedReadbacks(engine::world::SimulationWorldS
                     resources_.publishedPlanetReadbackGeneration = resources_.pendingPlanetReadbackGeneration;
                 }
             }
-            if (resources_.pendingPlanetReadbackFence != resources_.pendingProbeFence) {
+            if (!isFenceReferencedByProbeRing(resources_, resources_.pendingPlanetReadbackFence)) {
                 SDL_ReleaseGPUFence(resources_.gpuDevice, resources_.pendingPlanetReadbackFence);
             }
             resources_.pendingPlanetReadbackFence = nullptr;

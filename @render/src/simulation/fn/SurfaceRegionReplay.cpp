@@ -1,11 +1,56 @@
 #include "simulation/fn/SurfaceRegionReplay.hpp"
 
+#include "gpu/fn/BuildSurfaceCrustReliefParams.hpp"
+#include "material/fn/PhaseEquilibrium.hpp"
 #include "planet/fn/InspectPlanetState.hpp"
 #include "simulation/fn/SurfaceComputeDispatch.hpp"
 
 #include <algorithm>
 
 namespace derivean::render::simulation {
+
+namespace {
+
+void publishArrivalSurfaceFootHeight(
+    GpuSimulationResources& resources,
+    engine::world::SimulationWorldState& worldState
+) noexcept {
+    const auto arrivalSample = derivean::simulation::planet::samplePlanetContinuousAtDirection(
+        worldState.planetGrid,
+        worldState.planetConfiguration,
+        worldState.currentPlanetState,
+        worldState.surfaceAnchor.anchorDirection
+    );
+    const auto arrivalEq = derivean::simulation::material::equilibratePhaseFromEnthalpy(
+        arrivalSample.specificEnthalpyEquivalentKelvin,
+        worldState.currentPlanetState.primaryFluidMaterial
+    );
+    const double solidScale =
+        1.0 - derivean::simulation::material::computeMobileLiquidFraction(arrivalEq.solidFraction);
+    const auto reliefParams =
+        engine::gpu::buildSurfaceCrustReliefParams(worldState.planetConfiguration, worldState.surfaceAnchor);
+    const double reliefM = (solidScale > 0.0)
+        ? (solidScale * engine::gpu::evaluateSurfaceCrustReliefMeters(
+              reliefParams, 0.0, 0.0, worldState.planetConfiguration.planetRadiusMeters
+          ))
+        : 0.0;
+    const float footH = static_cast<float>(arrivalSample.surfaceElevationOffsetMeters + reliefM);
+    resources.latestProbeResult = engine::gpu::GpuSurfaceProbeResult{};
+    resources.latestProbeResult.playerFootSurfaceHeightMeters = footH;
+    resources.latestProbeResult.footEastSurfaceHeightMeters = footH;
+    resources.latestProbeResult.footWestSurfaceHeightMeters = footH;
+    resources.latestProbeResult.footNorthSurfaceHeightMeters = footH;
+    resources.latestProbeResult.footSouthSurfaceHeightMeters = footH;
+    resources.latestProbeResult.footSolidFraction = static_cast<float>(arrivalEq.solidFraction);
+    resources.publishedProbeSequence = resources.nextProbeSequence++;
+    worldState.latestSurfaceProbeResult = resources.latestProbeResult;
+    worldState.cameraState.surfacePositionMeters.y =
+        footH + worldState.cameraState.eyeHeightAboveSurfaceMeters;
+    worldState.playerLocomotion.verticalVelocityMetersPerSecond = 0.0f;
+    worldState.playerLocomotion.isGrounded = true;
+}
+
+} // namespace
 
 void advanceReplayBudgetOnCommandBuffer(
     SDL_GPUCommandBuffer* commandBuffer,
@@ -29,6 +74,8 @@ void advanceReplayBudgetOnCommandBuffer(
         if (replay.shiftHistoryCursor < replay.replayShifts.size() &&
             replay.replayShifts[replay.shiftHistoryCursor].eventIndex <= replay.replayEventCursor) {
             const RecordedSurfaceShift& recordedShift = replay.replayShifts[replay.shiftHistoryCursor];
+            const engine::gpu::GpuCrustReliefParams replayCrustRelief =
+                engine::gpu::buildSurfaceCrustReliefParams(worldState.planetConfiguration, recordedShift.targetAnchor);
             dispatchSurfaceShift(
                 commandBuffer,
                 resources,
@@ -37,7 +84,8 @@ void advanceReplayBudgetOnCommandBuffer(
                 recordedShift.planetFallbackState,
                 recordedShift.planetFallbackSpecificEnthalpyEquivalentKelvin,
                 recordedShift.planetThermalColumnDepthMeters,
-                recordedShift.planetSpatialPatch.hasSpatialSamples ? &recordedShift.planetSpatialPatch : nullptr
+                recordedShift.planetSpatialPatch.hasSpatialSamples ? &recordedShift.planetSpatialPatch : nullptr,
+                &replayCrustRelief
             );
             replay.replayAnchor = recordedShift.targetAnchor;
             if (recordedShift.updatesInteriorColumn) {
@@ -101,13 +149,7 @@ void advanceReplayBudgetOnCommandBuffer(
         replay.isActive = false;
         worldState.pendingSurfaceTransition.isReplayInProgress = false;
         worldState.pendingSurfaceTransition.replayProgressFraction = 1.0;
-        const auto arrivalSample = derivean::simulation::planet::samplePlanetContinuousAtDirection(
-            worldState.planetGrid, worldState.planetConfiguration, worldState.currentPlanetState,
-            worldState.surfaceAnchor.anchorDirection
-        );
-        resources.latestProbeResult = engine::gpu::GpuSurfaceProbeResult{};
-        resources.latestProbeResult.playerFootSurfaceHeightMeters =
-            static_cast<float>(arrivalSample.surfaceElevationOffsetMeters);
+        publishArrivalSurfaceFootHeight(resources, worldState);
         worldState.activeViewMode = engine::camera::ViewMode::SurfaceVoxels;
     } else {
         const std::uint64_t totalEventWork =
@@ -144,13 +186,7 @@ void queueOrCompleteSurfaceReplay(
         persistence.activeSurfaceInteriorColumn = initialReplayInteriorColumn;
         worldState.pendingSurfaceTransition.isReplayInProgress = false;
         worldState.pendingSurfaceTransition.replayProgressFraction = 1.0;
-        const auto arrivalSample = derivean::simulation::planet::samplePlanetContinuousAtDirection(
-            worldState.planetGrid, worldState.planetConfiguration, worldState.currentPlanetState,
-            worldState.surfaceAnchor.anchorDirection
-        );
-        resources.latestProbeResult = engine::gpu::GpuSurfaceProbeResult{};
-        resources.latestProbeResult.playerFootSurfaceHeightMeters =
-            static_cast<float>(arrivalSample.surfaceElevationOffsetMeters);
+        publishArrivalSurfaceFootHeight(resources, worldState);
         worldState.activeViewMode = engine::camera::ViewMode::SurfaceVoxels;
         return;
     }

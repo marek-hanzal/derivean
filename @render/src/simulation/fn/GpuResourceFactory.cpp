@@ -177,13 +177,18 @@ bool initializeGpuSimulationResources(
     resources.surfaceUploadStagingBuffer = SDL_CreateGPUTransferBuffer(resources.gpuDevice, &surfaceUploadInfo);
     resources.ledgerUploadStagingBuffer = SDL_CreateGPUTransferBuffer(resources.gpuDevice, &ledgerUploadInfo);
     resources.surfacePlanetPatchUploadBuffer = SDL_CreateGPUTransferBuffer(resources.gpuDevice, &surfacePlanetPatchUploadInfo);
-    resources.probeDownloadBuffers[0] = SDL_CreateGPUTransferBuffer(resources.gpuDevice, &probeDownloadInfo);
-    resources.probeDownloadBuffers[1] = SDL_CreateGPUTransferBuffer(resources.gpuDevice, &probeDownloadInfo);
+    for (std::size_t slot = 0U; slot < GpuSimulationResources::kProbeRingSlotCount; ++slot) {
+        resources.probeDownloadBuffers[slot] = SDL_CreateGPUTransferBuffer(resources.gpuDevice, &probeDownloadInfo);
+    }
     resources.planetDownloadBuffer = SDL_CreateGPUTransferBuffer(resources.gpuDevice, &planetDownloadInfo);
     resources.planetMantleLayerDownloadBuffer = SDL_CreateGPUTransferBuffer(resources.gpuDevice, &mantleLayerDownloadInfo);
     resources.surfaceDownloadBuffer = SDL_CreateGPUTransferBuffer(resources.gpuDevice, &surfaceDownloadInfo);
     resources.ledgerDownloadBuffer = SDL_CreateGPUTransferBuffer(resources.gpuDevice, &ledgerDownloadInfo);
 
+    bool allProbeBuffersCreated = true;
+    for (SDL_GPUTransferBuffer* probeBuffer : resources.probeDownloadBuffers) {
+        allProbeBuffersCreated = allProbeBuffersCreated && (probeBuffer != nullptr);
+    }
     if (resources.materialTableBuffer == nullptr || resources.planetEdgeBuffer == nullptr ||
         resources.planetTopologyBuffer == nullptr || resources.planetGlobeVertexBuffer == nullptr ||
         resources.planetEdgeFluxBuffer == nullptr || resources.planetCellStateBuffers[0] == nullptr ||
@@ -194,7 +199,7 @@ bool initializeGpuSimulationResources(
         resources.surfacePlanetPatchBuffer == nullptr || resources.planetUploadStagingBuffer == nullptr ||
         resources.planetMantleLayerUploadStagingBuffer == nullptr || resources.surfaceUploadStagingBuffer == nullptr ||
         resources.ledgerUploadStagingBuffer == nullptr || resources.surfacePlanetPatchUploadBuffer == nullptr ||
-        resources.probeDownloadBuffers[0] == nullptr || resources.probeDownloadBuffers[1] == nullptr ||
+        !allProbeBuffersCreated ||
         resources.planetDownloadBuffer == nullptr || resources.planetMantleLayerDownloadBuffer == nullptr ||
         resources.surfaceDownloadBuffer == nullptr || resources.ledgerDownloadBuffer == nullptr) {
         std::fprintf(stderr, "[render] Failed to allocate GPU simulation buffers.\n");

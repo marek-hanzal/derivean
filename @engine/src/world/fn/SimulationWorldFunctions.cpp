@@ -275,17 +275,26 @@ void moveSurfaceCameraAndReanchor(
     }
 
     if (!worldState.cameraState.isWalkModeEnabled) {
-        const auto anchorGroundSample = simulation::planet::samplePlanetContinuousAtDirection(
-            worldState.planetGrid, worldState.planetConfiguration, worldState.currentPlanetState,
-            worldState.surfaceAnchor.anchorDirection
-        );
-        const float groundElevation = std::max(
-            static_cast<float>(anchorGroundSample.surfaceElevationOffsetMeters),
-            worldState.latestSurfaceProbeResult.playerFootSurfaceHeightMeters
-        );
+        const auto& probe = worldState.latestSurfaceProbeResult;
+        float groundElevation = probe.playerFootSurfaceHeightMeters;
+        if (!std::isfinite(groundElevation)) {
+            const auto anchorGroundSample = simulation::planet::samplePlanetContinuousAtDirection(
+                worldState.planetGrid, worldState.planetConfiguration, worldState.currentPlanetState,
+                worldState.surfaceAnchor.anchorDirection
+            );
+            groundElevation = static_cast<float>(anchorGroundSample.surfaceElevationOffsetMeters);
+        } else {
+            const float perimMax = std::max(
+                std::max(probe.footEastSurfaceHeightMeters, probe.footWestSurfaceHeightMeters),
+                std::max(probe.footNorthSurfaceHeightMeters, probe.footSouthSurfaceHeightMeters)
+            );
+            if (std::isfinite(perimMax)) {
+                groundElevation = std::max(groundElevation, perimMax);
+            }
+        }
         worldState.cameraState.surfacePositionMeters.y = std::clamp(
             worldState.cameraState.surfacePositionMeters.y + deltaUpMeters,
-            groundElevation + 0.8f,
+            groundElevation + worldState.cameraState.eyeHeightAboveSurfaceMeters + 0.25f,
             groundElevation + 30000000.0f
         );
     }

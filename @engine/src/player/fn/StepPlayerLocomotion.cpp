@@ -1,3 +1,4 @@
+// Cohesive 1:1 original DeRivean Walk/Jump/Gravity/Collision, Fly, Z-zoom, and Shift+Click teleport controller (267 lines).
 #include "player/fn/StepPlayerLocomotion.hpp"
 
 #include "camera/fn/CameraOperations.hpp"
@@ -109,13 +110,18 @@ void stepPlayerLocomotion(
             speed = std::max(cruiseBase, altitudeAboveGround * 0.45f);
         }
 
+        const float flyPerimMax = std::max(
+            std::max(probe.footEastSurfaceHeightMeters, probe.footWestSurfaceHeightMeters),
+            std::max(probe.footNorthSurfaceHeightMeters, probe.footSouthSurfaceHeightMeters)
+        );
+        const float minimumFlyFeetY =
+            (std::isfinite(flyPerimMax) ? std::max(groundY, flyPerimMax) : groundY) + 0.25f;
         const float perFrameCap =
             (altitudeAboveGround > 40000.0f) ? 250000.0f : ((altitudeAboveGround > 2000.0f) ? 3000.0f : 350.0f);
         if (thrustLen > 1.0e-4f) {
             const glm::vec3 normalizedThrust = thrust / std::max(1.0f, thrustLen);
             glm::vec3 displacement = normalizedThrust * std::min(speed * dt, perFrameCap);
-            // Prevent flying underneath local ground ridges.
-            const float minimumFlyFeetY = groundY + 0.18f;
+            // Prevent flying underneath local ground ridges or hillsides.
             if (feetY + displacement.y < minimumFlyFeetY) {
                 displacement.y = minimumFlyFeetY - feetY;
             }
@@ -127,8 +133,8 @@ void stepPlayerLocomotion(
                 worldState.surfaceAnchor.eastAxis,
                 worldState.surfaceAnchor.northAxis
             );
-        } else if (feetY < groundY + 0.18f) {
-            cam.surfacePositionMeters.y = groundY + 0.18f + eyeHeight;
+        } else if (feetY < minimumFlyFeetY) {
+            cam.surfacePositionMeters.y = minimumFlyFeetY + eyeHeight;
         }
         return;
     }

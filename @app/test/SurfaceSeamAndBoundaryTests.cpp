@@ -4,6 +4,7 @@
 
 #include "camera/fn/CameraOperations.hpp"
 #include "gpu/constant/GpuSurfaceDomainConstants.hpp"
+#include "gpu/fn/BuildGpuInitialBuffers.hpp"
 #include "material/type/MaterialIdentifier.hpp"
 #include "math/fn/Vector3DoubleOperations.hpp"
 #include "planet/fn/AdvancePlanetContinuum.hpp"
@@ -1049,10 +1050,19 @@ bool verifyDistantHorizonsSmoothLod108(const render::device::GraphicsDevice& gra
             for (std::uint32_t k = 0U; k < 64U; ++k) {
                 const std::uint32_t fIdx = k * 8U + 4U;
                 const std::uint32_t cIdx = 224U + k;
-                const double dW = evalRawHeight(fine, 0U, fIdx) - evalRawHeight(coarse, 223U, cIdx);
-                const double dE = evalRawHeight(fine, 511U, fIdx) - evalRawHeight(coarse, 288U, cIdx);
-                const double dS = evalRawHeight(fine, fIdx, 0U) - evalRawHeight(coarse, cIdx, 223U);
-                const double dN = evalRawHeight(fine, fIdx, 511U) - evalRawHeight(coarse, cIdx, 288U);
+                // Fine rim cell center lies at 9/16 of the way from coarse outer neighbor (223/288)
+                // to coarse inner neighbor (224/287), so linear interpolation compares heights at the
+                // exact same physical coordinate (zero false slope error on genuine hillsides!).
+                constexpr double kInnerW = 9.0 / 16.0;
+                constexpr double kOuterW = 7.0 / 16.0;
+                const double cW = kOuterW * evalRawHeight(coarse, 223U, cIdx) + kInnerW * evalRawHeight(coarse, 224U, cIdx);
+                const double cE = kOuterW * evalRawHeight(coarse, 288U, cIdx) + kInnerW * evalRawHeight(coarse, 287U, cIdx);
+                const double cS = kOuterW * evalRawHeight(coarse, cIdx, 223U) + kInnerW * evalRawHeight(coarse, cIdx, 224U);
+                const double cN = kOuterW * evalRawHeight(coarse, cIdx, 288U) + kInnerW * evalRawHeight(coarse, cIdx, 287U);
+                const double dW = evalRawHeight(fine, 0U, fIdx) - cW;
+                const double dE = evalRawHeight(fine, 511U, fIdx) - cE;
+                const double dS = evalRawHeight(fine, fIdx, 0U) - cS;
+                const double dN = evalRawHeight(fine, fIdx, 511U) - cN;
                 signedSum += (dW + dE + dS + dN);
                 sampleCount += 4;
                 worstLocalStep = std::max(worstLocalStep, std::max(std::max(std::abs(dW), std::abs(dE)), std::max(std::abs(dS), std::abs(dN))));
@@ -1315,6 +1325,235 @@ bool verifyDistantHorizonsSmoothLod108(const render::device::GraphicsDevice& gra
     return true;
 }
 
+bool verifyCrustReliefPathIndependenceVolumeAndHighProbe108(const render::device::GraphicsDevice& graphicsDevice) {
+    auto computeNonOverlappingWaveVolumeError =
+        [](const std::vector<engine::gpu::GpuSurfaceCellState>& states, double& outD0MeanDepth) -> double {
+            double d0DepthSum = 0.0;
+            double totalVolumeDelta = 0.0;
+            for (std::uint32_t d = 0U; d < engine::gpu::gpuSurfaceDomainCount; ++d) {
+                const double dx = static_cast<double>(engine::gpu::gpuSurfaceDomainSpacingMeters[d]);
+                const double cellArea = dx * dx;
+                const double refDepth = static_cast<double>(engine::gpu::gpuSurfaceDomainReferenceDepthMeters[d]);
+                for (std::uint32_t n = 0U; n < 512U; ++n) {
+                    for (std::uint32_t e = 0U; e < 512U; ++e) {
+                        const double h = static_cast<double>(states[flatSurfaceIndex(d, e, n)].fluidDepthMeters);
+                        if (d == 0U) {
+                            d0DepthSum += h;
+                        }
+                        if (d > 0U && e >= 224U && e < 288U && n >= 224U && n < 288U) {
+                            continue; // Covered by finer domain d - 1.
+                        }
+                        totalVolumeDelta += (h - refDepth) * cellArea;
+                    }
+                }
+            }
+            outD0MeanDepth = d0DepthSum / static_cast<double>(engine::gpu::gpuSurfaceCellsPerDomain);
+            return totalVolumeDelta;
+        };
+
+    // 1. Finding 2 (molten t=0): exact zero-volume odd-symmetric local waves on D0..D3.
+    {
+        engine::world::SimulationWorldState moltenWorld = engine::world::createInitialSimulationWorld(42ULL);
+        const auto moltenStates = engine::gpu::buildGpuInitialSurfaceDomains(
+            moltenWorld.planetGrid,
+            moltenWorld.planetConfiguration,
+            moltenWorld.currentPlanetState,
+            moltenWorld.surfaceAnchor,
+            0.0,
+            *moltenWorld.performanceThreadPool
+        );
+        double d0MeanMolten = 0.0;
+        const double volErrMolten = computeNonOverlappingWaveVolumeError(moltenStates, d0MeanMolten);
+        if (std::abs(d0MeanMolten - 4.0) > 1.0e-4 || std::abs(volErrMolten) > 5.0) {
+            std::fprintf(
+                stderr,
+                "[test-gpu] FAILED (#108 Finding 2 molten volume): D0Mean=%.6f m (exp 4.0) nonOverlapVolErr=%+.3f m^3\n",
+                d0MeanMolten, volErrMolten
+            );
+            return false;
+        }
+    }
+
+    // 2. Findings 1, 2 (frozen), & 3: seed 42, +41.17 y, land at (-21.45, +97.12), fly 188 x (256 E, 192 N) = 60.16 km,
+    //    verify path-independent crust relief matching fresh landing at the exact same final anchor,
+    //    zero frozen wave volume drift, and downward GPU probe hits at 10 km, 17 km, 22 km, and 35 km.
+    engine::world::SimulationWorldState world = engine::world::createInitialSimulationWorld(42ULL);
+    world.isSimulationPaused = true;
+    engine::world::switchActiveViewMode(world, engine::camera::ViewMode::OrbitalGlobe);
+
+    render::simulation::GpuSimulationEngine engine;
+    if (!engine.initialize(graphicsDevice, world)) {
+        engine.shutdown();
+        return false;
+    }
+
+    constexpr double kFortyOneYearsSeconds = 41.17 * 365.25 * 86400.0;
+    {
+        SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
+        engine.dispatchRadiativeTimeJump(cmd, world, kFortyOneYearsSeconds);
+        SDL_SubmitGPUCommandBuffer(cmd);
+        SDL_WaitForGPUIdle(graphicsDevice.deviceHandle());
+    }
+    if (!engine.syncCurrentPlanetStateBlocking(world)) {
+        engine.shutdown();
+        return false;
+    }
+
+    const auto startDir = derivean::simulation::sphere::computeDirectionFromGeographicDegrees(-21.45, 97.12);
+    engine::world::landAtPlanetDirection(world, startDir);
+    engine.preparePendingSurfaceTransition(world);
+
+    std::vector<engine::gpu::GpuSurfaceCellState> initialFrozenStates;
+    if (!engine.downloadActiveSurfaceStates(initialFrozenStates)) {
+        engine.shutdown();
+        return false;
+    }
+    double d0MeanFrozen = 0.0;
+    const double volErrFrozen = computeNonOverlappingWaveVolumeError(initialFrozenStates, d0MeanFrozen);
+    if (std::abs(d0MeanFrozen - 4.0) > 1.0e-5 || std::abs(volErrFrozen) > 1.0) {
+        std::fprintf(
+            stderr,
+            "[test-gpu] FAILED (#108 Finding 2 frozen volume): D0Mean=%.6f m (exp 4.0) nonOverlapVolErr=%+.3f m^3\n",
+            d0MeanFrozen, volErrFrozen
+        );
+        engine.shutdown();
+        return false;
+    }
+
+    // Perform 188 shifts of (256 m E, 192 m N) = 320 m per frame (60.16 km total, paused time).
+    for (int step = 0; step < 188; ++step) {
+        engine::world::moveSurfaceCameraAndReanchor(world, 256.0f, 192.0f, 0.0f);
+        SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
+        engine.dispatchFrameSimulation(
+            cmd, world, 0.0, glm::vec3{0.0f, 200.0f, 0.0f}, glm::vec3{0.0f, -1.0f, 0.0f}, false
+        );
+        SDL_GPUFence* fence = SDL_SubmitGPUCommandBufferAndAcquireFence(cmd);
+        engine.trackSubmittedFence(fence, false);
+        engine.pollCompletedReadbacks(world, true);
+    }
+
+    std::vector<engine::gpu::GpuSurfaceCellState> flewStates;
+    if (!engine.downloadActiveSurfaceStates(flewStates)) {
+        engine.shutdown();
+        return false;
+    }
+
+    // Build direct fresh landing at the exact same final anchor & planet snapshot.
+    const auto directStates = engine::gpu::buildGpuInitialSurfaceDomains(
+        world.planetGrid,
+        world.planetConfiguration,
+        world.currentPlanetState,
+        world.surfaceAnchor,
+        world.elapsedSimulationSeconds,
+        *world.performanceThreadPool
+    );
+
+    const glm::vec4 remEast = engine.domainShiftRemainderEastMeters();
+    const glm::vec4 remNorth = engine.domainShiftRemainderNorthMeters();
+    const double planetRefDepth = world.planetConfiguration.referenceFluidDepthMeters;
+
+    auto cellTotalHeight = [&](const engine::gpu::GpuSurfaceCellState& c, std::uint32_t d) {
+        const double planetOffset =
+            (c.thermalColumnDepthMeters > 0.0f && planetRefDepth > 0.0)
+                ? (static_cast<double>(c.thermalColumnDepthMeters) - planetRefDepth)
+                : 0.0;
+        return static_cast<double>(c.bedrockElevationMeters) + planetOffset +
+               (static_cast<double>(c.fluidDepthMeters) -
+                static_cast<double>(engine::gpu::gpuSurfaceDomainReferenceDepthMeters[d]));
+    };
+
+    double maxDiffPerDomain[4] = {0.0, 0.0, 0.0, 0.0};
+    double d0MinBed = 1.0e9, d0MaxBed = -1.0e9;
+    double d2MinBed = 1.0e9, d2MaxBed = -1.0e9;
+    for (std::uint32_t d = 0U; d < 4U; ++d) {
+        const double dx = static_cast<double>(engine::gpu::gpuSurfaceDomainSpacingMeters[d]);
+        const double halfSpan = 256.0 * dx;
+        const double rE = static_cast<double>(remEast[static_cast<int>(d)]);
+        const double rN = static_cast<double>(remNorth[static_cast<int>(d)]);
+        const std::uint32_t stride = (d == 0U) ? 8U : 4U;
+        for (std::uint32_t n = 4U; n < 508U; n += stride) {
+            const double physNorth = (static_cast<double>(n) + 0.5) * dx - halfSpan - rN;
+            const double directNorthF = (physNorth + halfSpan) / dx - 0.5;
+            const int dn0 = std::clamp(static_cast<int>(std::floor(directNorthF)), 0, 510);
+            const double wn = std::clamp(directNorthF - static_cast<double>(dn0), 0.0, 1.0);
+            for (std::uint32_t e = 4U; e < 508U; e += stride) {
+                const double physEast = (static_cast<double>(e) + 0.5) * dx - halfSpan - rE;
+                const double directEastF = (physEast + halfSpan) / dx - 0.5;
+                const int de0 = std::clamp(static_cast<int>(std::floor(directEastF)), 0, 510);
+                const double we = std::clamp(directEastF - static_cast<double>(de0), 0.0, 1.0);
+
+                const auto& flewCell = flewStates[flatSurfaceIndex(d, e, n)];
+                if (d == 0U) {
+                    d0MinBed = std::min(d0MinBed, static_cast<double>(flewCell.bedrockElevationMeters));
+                    d0MaxBed = std::max(d0MaxBed, static_cast<double>(flewCell.bedrockElevationMeters));
+                } else if (d == 2U) {
+                    d2MinBed = std::min(d2MinBed, static_cast<double>(flewCell.bedrockElevationMeters));
+                    d2MaxBed = std::max(d2MaxBed, static_cast<double>(flewCell.bedrockElevationMeters));
+                }
+
+                const double hFlew = cellTotalHeight(flewCell, d);
+                const double hSW = cellTotalHeight(directStates[flatSurfaceIndex(d, static_cast<std::uint32_t>(de0), static_cast<std::uint32_t>(dn0))], d);
+                const double hSE = cellTotalHeight(directStates[flatSurfaceIndex(d, static_cast<std::uint32_t>(de0 + 1), static_cast<std::uint32_t>(dn0))], d);
+                const double hNW = cellTotalHeight(directStates[flatSurfaceIndex(d, static_cast<std::uint32_t>(de0), static_cast<std::uint32_t>(dn0 + 1))], d);
+                const double hNE = cellTotalHeight(directStates[flatSurfaceIndex(d, static_cast<std::uint32_t>(de0 + 1), static_cast<std::uint32_t>(dn0 + 1))], d);
+                const double hDirect =
+                    (1.0 - we) * (1.0 - wn) * hSW + we * (1.0 - wn) * hSE +
+                    (1.0 - we) * wn * hNW + we * wn * hNE;
+                maxDiffPerDomain[d] = std::max(maxDiffPerDomain[d], std::abs(hFlew - hDirect));
+            }
+        }
+    }
+
+    // 3. Finding 3: verify downward GPU raymarch probe hits actual D0 center height from 10 km, 17 km, 22 km, and 35 km.
+    const double actualCenterH = cellTotalHeight(flewStates[flatSurfaceIndex(0U, 256U, 256U)], 0U);
+    constexpr float kProbeAltitudes[4] = {10000.0f, 17000.0f, 22000.0f, 35000.0f};
+    double maxHighProbeErr = 0.0;
+    for (float alt : kProbeAltitudes) {
+        SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
+        engine.dispatchFrameSimulation(
+            cmd, world, 0.0, glm::vec3{0.0f, alt, 0.0f}, glm::vec3{0.0f, -1.0f, 0.0f}, false
+        );
+        SDL_GPUFence* fence = SDL_SubmitGPUCommandBufferAndAcquireFence(cmd);
+        engine.trackSubmittedFence(fence, false);
+        engine.pollCompletedReadbacks(world, true);
+        const auto probe = engine.latestProbeResult();
+        const double err = std::abs(static_cast<double>(probe.hitSurfaceHeightMeters) - actualCenterH);
+        maxHighProbeErr = std::max(maxHighProbeErr, err);
+        if (probe.hitFoundFlag < 0.5f || err > 0.5) {
+            std::fprintf(
+                stderr,
+                "[test-gpu] FAILED (#108 Finding 3 high-altitude probe at %.0f m): hit=%.1f probeH=%.3f actualH=%.3f err=%.3f\n",
+                alt, probe.hitFoundFlag, probe.hitSurfaceHeightMeters, actualCenterH, err
+            );
+            engine.shutdown();
+            return false;
+        }
+    }
+
+    engine.shutdown();
+
+    const bool hasRealRelief = ((d2MaxBed - d2MinBed) > 4.0) && ((d0MaxBed - d0MinBed) > 0.25);
+    const bool pathIndependent =
+        maxDiffPerDomain[0] < 0.05 && maxDiffPerDomain[1] < 0.05 &&
+        maxDiffPerDomain[2] < 0.05 && maxDiffPerDomain[3] < 0.05;
+    std::printf(
+        "[test-gpu] #108 60km travel relief/volume/45km-probe: D0bed=[%.2f..%.2f] D2bed=[%.2f..%.2f] | max|flew-direct|=(%.4f,%.4f,%.4f,%.4f) m | frozenVolErr=%+.3f m^3 | 35kmProbeErr=%.3f m\n",
+        d0MinBed, d0MaxBed, d2MinBed, d2MaxBed,
+        maxDiffPerDomain[0], maxDiffPerDomain[1], maxDiffPerDomain[2], maxDiffPerDomain[3],
+        volErrFrozen, maxHighProbeErr
+    );
+    if (!hasRealRelief || !pathIndependent) {
+        std::fprintf(
+            stderr,
+            "[test-gpu] FAILED (#108 Finding 1 path-independence): hasRealRelief=%d maxDiff=(%.4f,%.4f,%.4f,%.4f)\n",
+            hasRealRelief ? 1 : 0,
+            maxDiffPerDomain[0], maxDiffPerDomain[1], maxDiffPerDomain[2], maxDiffPerDomain[3]
+        );
+        return false;
+    }
+    return true;
+}
+
 } // namespace
 
 bool verifySurfaceSeamsMaterialIdentityAndBoundary88To90(const render::device::GraphicsDevice& graphicsDevice) {
@@ -1323,7 +1562,8 @@ bool verifySurfaceSeamsMaterialIdentityAndBoundary88To90(const render::device::G
            verifyDomain3PhysicalBoundaryNoWrap90(graphicsDevice) &&
            verifySurfaceHorizonRendering107(graphicsDevice) &&
            verifySpatialPlanetSamplingOnTravel107(graphicsDevice) &&
-           verifyDistantHorizonsSmoothLod108(graphicsDevice);
+           verifyDistantHorizonsSmoothLod108(graphicsDevice) &&
+           verifyCrustReliefPathIndependenceVolumeAndHighProbe108(graphicsDevice);
 }
 
 } // namespace derivean::application::test

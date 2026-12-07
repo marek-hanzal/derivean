@@ -35,12 +35,16 @@ void releaseGpuSimulationResources(GpuSimulationResources& resources) noexcept {
         return;
     }
     SDL_WaitForGPUIdle(device);
-    if (resources.pendingProbeFence != nullptr) {
-        if (resources.pendingProbeFence != resources.pendingPlanetReadbackFence) {
-            SDL_ReleaseGPUFence(device, resources.pendingProbeFence);
+    for (std::size_t slot = 0U; slot < GpuSimulationResources::kProbeRingSlotCount; ++slot) {
+        if (resources.probeFences[slot] != nullptr) {
+            if (resources.probeFences[slot] != resources.pendingPlanetReadbackFence) {
+                SDL_ReleaseGPUFence(device, resources.probeFences[slot]);
+            }
+            resources.probeFences[slot] = nullptr;
+            resources.probeSequences[slot] = 0ULL;
         }
-        resources.pendingProbeFence = nullptr;
     }
+    resources.lastDispatchedIncludedProbe = false;
     if (resources.pendingPlanetReadbackFence != nullptr) {
         SDL_ReleaseGPUFence(device, resources.pendingPlanetReadbackFence);
         resources.pendingPlanetReadbackFence = nullptr;
@@ -79,8 +83,9 @@ void releaseGpuSimulationResources(GpuSimulationResources& resources) noexcept {
     releaseTransferIfValid(device, resources.surfaceUploadStagingBuffer);
     releaseTransferIfValid(device, resources.ledgerUploadStagingBuffer);
     releaseTransferIfValid(device, resources.surfacePlanetPatchUploadBuffer);
-    releaseTransferIfValid(device, resources.probeDownloadBuffers[0]);
-    releaseTransferIfValid(device, resources.probeDownloadBuffers[1]);
+    for (SDL_GPUTransferBuffer*& probeBuffer : resources.probeDownloadBuffers) {
+        releaseTransferIfValid(device, probeBuffer);
+    }
     releaseTransferIfValid(device, resources.planetDownloadBuffer);
     releaseTransferIfValid(device, resources.planetMantleLayerDownloadBuffer);
     releaseTransferIfValid(device, resources.surfaceDownloadBuffer);

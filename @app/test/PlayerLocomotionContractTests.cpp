@@ -3,6 +3,7 @@
 #include "camera/fn/CameraOperations.hpp"
 #include "player/fn/StepPlayerLocomotion.hpp"
 #include "simulation/service/GpuSimulationEngine.hpp"
+#include "sphere/fn/BuildVoronoiSphereGrid.hpp"
 #include "world/fn/SimulationWorldFunctions.hpp"
 
 #include <cmath>
@@ -138,6 +139,70 @@ bool verifyPlayerLocomotionAndCollision110(const render::device::GraphicsDevice&
         SDL_WaitForGPUIdle(graphicsDevice.deviceHandle());
         eng.pollCompletedReadbacks(gpuWorld, false);
         const auto probe = eng.latestProbeResult();
+
+        // 2b. Verify pipelined 120 Hz non-blocking desktop loop on +120 y frozen crust at (+38.31, -73.06):
+        //     4-slot probe ring must continuously update worldState.latestSurfaceProbeResult (never drop fences!)
+        //     and keep camera eye cleanly above rolling crust ridges across 45 sprinting frames.
+        {
+            world::switchActiveViewMode(gpuWorld, camera::ViewMode::OrbitalGlobe);
+            constexpr double k120YearsSeconds = 120.0 * 365.25 * 86400.0;
+            {
+                SDL_GPUCommandBuffer* jumpCmd = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
+                eng.dispatchRadiativeTimeJump(jumpCmd, gpuWorld, k120YearsSeconds);
+                SDL_SubmitGPUCommandBuffer(jumpCmd);
+                SDL_WaitForGPUIdle(graphicsDevice.deviceHandle());
+            }
+            eng.syncCurrentPlanetStateBlocking(gpuWorld);
+            const auto targetDir = derivean::simulation::sphere::computeDirectionFromGeographicDegrees(38.31, -73.06);
+            world::landAtPlanetDirection(gpuWorld, targetDir);
+            eng.preparePendingSurfaceTransition(gpuWorld);
+
+            gpuWorld.cameraState.isWalkModeEnabled = true;
+            gpuWorld.cameraState.surfaceYawRadians = 0.4f;
+            float minEyeClearance = 1.0e9f;
+            std::uint32_t probeChangeCount = 0U;
+            float lastSeenFootH = gpuWorld.latestSurfaceProbeResult.playerFootSurfaceHeightMeters;
+
+            for (int frame = 0; frame < 45; ++frame) {
+                eng.pollCompletedReadbacks(gpuWorld, false);
+                if (std::abs(gpuWorld.latestSurfaceProbeResult.playerFootSurfaceHeightMeters - lastSeenFootH) > 1.0e-4f) {
+                    ++probeChangeCount;
+                    lastSeenFootH = gpuWorld.latestSurfaceProbeResult.playerFootSurfaceHeightMeters;
+                }
+                player::PlayerLocomotionCommand walkCmd{};
+                walkCmd.forwardInput = 1.0f;
+                walkCmd.sprintHeld = true;
+                player::stepPlayerLocomotion(gpuWorld, walkCmd, 1.0 / 120.0);
+
+                const float clearance =
+                    gpuWorld.cameraState.surfacePositionMeters.y - gpuWorld.latestSurfaceProbeResult.playerFootSurfaceHeightMeters;
+                minEyeClearance = std::min(minEyeClearance, clearance);
+
+                const auto walkRay = camera::computeCameraRayFromNormalizedScreen(
+                    gpuWorld.cameraState, camera::ViewMode::SurfaceVoxels, 16.0f / 10.0f, 0.5f, 0.5f
+                );
+                SDL_GPUCommandBuffer* frameCmd = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
+                eng.dispatchFrameSimulation(frameCmd, gpuWorld, 0.0, walkRay.origin, walkRay.directionUnit, false);
+                SDL_GPUFence* frameFence = SDL_SubmitGPUCommandBufferAndAcquireFence(frameCmd);
+                eng.trackSubmittedFence(frameFence, false);
+            }
+            eng.pollCompletedReadbacks(gpuWorld, true);
+            const float finalClearance =
+                gpuWorld.cameraState.surfacePositionMeters.y - gpuWorld.latestSurfaceProbeResult.playerFootSurfaceHeightMeters;
+            if (probeChangeCount == 0U || minEyeClearance < 1.2f || finalClearance < 1.2f) {
+                std::fprintf(
+                    stderr,
+                    "[test-gpu] FAILED (#110 pipelined 120Hz probe ring): updates=%u minClear=%.3f finalClear=%.3f\n",
+                    probeChangeCount, minEyeClearance, finalClearance
+                );
+                eng.shutdown();
+                return false;
+            }
+            std::printf(
+                "[test-gpu] #110 pipelined 120Hz probe ring (+120y crust): updates=%u/45 minEyeClearance=%.2f m finalClearance=%.2f m\n",
+                probeChangeCount, minEyeClearance, finalClearance
+            );
+        }
         eng.shutdown();
 
         const bool allFinite =
@@ -153,11 +218,11 @@ bool verifyPlayerLocomotionAndCollision110(const render::device::GraphicsDevice&
                      std::abs(probe.footSouthSurfaceHeightMeters - probe.playerFootSurfaceHeightMeters))
         );
         if (!allFinite || maxFootSpread > 1.5f) {
-            std::fprintf(stderr, "[test-gpu] FAILED (#110 GPU 5-point foot probe): spread=%.3f\n", maxFootSpread);
+            std::fprintf(stderr, "[test-gpu] FAILED (#110 GPU 8-point foot probe): spread=%.3f\n", maxFootSpread);
             return false;
         }
         std::printf(
-            "[test-gpu] #110 Player locomotion & GPU 5-pt capsule probe: jump/fall/cliff/fly/zoom/teleport=PASS | footH=%.2f m spread=%.3f m solid=%.2f\n",
+            "[test-gpu] #110 Player locomotion & GPU 8-pt capsule probe: jump/fall/cliff/fly/zoom/teleport=PASS | footH=%.2f m spread=%.3f m solid=%.2f\n",
             probe.playerFootSurfaceHeightMeters, maxFootSpread, probe.footSolidFraction
         );
     }

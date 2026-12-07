@@ -1,8 +1,10 @@
-// Cohesive LRU cache, orbital macro-epoch invalidation, and eviction-recovery origin history for planetary landing transitions (524 lines).
+// Cohesive LRU cache, orbital macro-epoch invalidation, and eviction-recovery origin history for planetary landing transitions (572 lines).
 #include "simulation/fn/SurfaceRegionPersistence.hpp"
 
 #include "gpu/fn/BuildGpuInitialBuffers.hpp"
+#include "gpu/fn/BuildSurfaceCrustReliefParams.hpp"
 #include "material/fn/MaterialCatalog.hpp"
+#include "material/fn/PhaseEquilibrium.hpp"
 #include "math/fn/Vector3DoubleOperations.hpp"
 #include "planet/fn/InspectPlanetState.hpp"
 #include "simulation/fn/GpuTransferOperations.hpp"
@@ -434,6 +436,8 @@ void preparePendingSurfaceTransition(
         // Continuously track the target anchor's barycentric interior thermal state across shifts (#93).
         persistence.activeSurfaceInteriorColumn = targetInteriorColumn;
 
+        const engine::gpu::GpuCrustReliefParams nearbyCrustRelief =
+            engine::gpu::buildSurfaceCrustReliefParams(worldState.planetConfiguration, transition.targetAnchor);
         SDL_GPUCommandBuffer* shiftCommandBuffer = SDL_AcquireGPUCommandBuffer(resources.gpuDevice);
         dispatchSurfaceShift(
             shiftCommandBuffer,
@@ -443,7 +447,8 @@ void preparePendingSurfaceTransition(
             fallbackState,
             anchorSample.specificEnthalpyEquivalentKelvin,
             anchorSample.fluidDepthMeters,
-            &nearbySpatialPatch
+            &nearbySpatialPatch,
+            &nearbyCrustRelief
         );
         SDL_GPUFence* fence = SDL_SubmitGPUCommandBufferAndAcquireFence(shiftCommandBuffer);
         if (fence != nullptr) {
@@ -451,11 +456,34 @@ void preparePendingSurfaceTransition(
             SDL_ReleaseGPUFence(resources.gpuDevice, fence);
         }
 
+        const auto arrivalEq = derivean::simulation::material::equilibratePhaseFromEnthalpy(
+            anchorSample.specificEnthalpyEquivalentKelvin,
+            worldState.currentPlanetState.primaryFluidMaterial
+        );
+        const double arrivalSolidScale =
+            1.0 - derivean::simulation::material::computeMobileLiquidFraction(arrivalEq.solidFraction);
+        const double arrivalReliefM = (arrivalSolidScale > 0.0)
+            ? (arrivalSolidScale * engine::gpu::evaluateSurfaceCrustReliefMeters(
+                  nearbyCrustRelief, 0.0, 0.0, worldState.planetConfiguration.planetRadiusMeters
+              ))
+            : 0.0;
+        const float arrivalFootH = static_cast<float>(anchorSample.surfaceElevationOffsetMeters + arrivalReliefM);
+
         worldState.pendingSurfaceTransition.isReplayInProgress = false;
         worldState.pendingSurfaceTransition.replayProgressFraction = 1.0;
         resources.latestProbeResult = engine::gpu::GpuSurfaceProbeResult{};
-        resources.latestProbeResult.playerFootSurfaceHeightMeters =
-            static_cast<float>(anchorSample.surfaceElevationOffsetMeters);
+        resources.latestProbeResult.playerFootSurfaceHeightMeters = arrivalFootH;
+        resources.latestProbeResult.footEastSurfaceHeightMeters = arrivalFootH;
+        resources.latestProbeResult.footWestSurfaceHeightMeters = arrivalFootH;
+        resources.latestProbeResult.footNorthSurfaceHeightMeters = arrivalFootH;
+        resources.latestProbeResult.footSouthSurfaceHeightMeters = arrivalFootH;
+        resources.latestProbeResult.footSolidFraction = static_cast<float>(arrivalEq.solidFraction);
+        resources.publishedProbeSequence = resources.nextProbeSequence++;
+        worldState.latestSurfaceProbeResult = resources.latestProbeResult;
+        worldState.cameraState.surfacePositionMeters.y =
+            arrivalFootH + worldState.cameraState.eyeHeightAboveSurfaceMeters;
+        worldState.playerLocomotion.verticalVelocityMetersPerSecond = 0.0f;
+        worldState.playerLocomotion.isGrounded = true;
         worldState.activeViewMode = engine::camera::ViewMode::SurfaceVoxels;
         return;
     }
@@ -532,6 +560,7 @@ void preparePendingSurfaceTransition(
     resources.latestProbeResult.footNorthSurfaceHeightMeters = actualCenterSurfaceHeight;
     resources.latestProbeResult.footSouthSurfaceHeightMeters = actualCenterSurfaceHeight;
     resources.latestProbeResult.footSolidFraction = d0CenterCell.solidFraction;
+    resources.publishedProbeSequence = resources.nextProbeSequence++;
     worldState.latestSurfaceProbeResult = resources.latestProbeResult;
     worldState.cameraState.surfacePositionMeters.y =
         actualCenterSurfaceHeight + worldState.cameraState.eyeHeightAboveSurfaceMeters;
