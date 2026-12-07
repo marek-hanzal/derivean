@@ -1,4 +1,4 @@
-// Cohesive RAII facade coordinating GPU planet/surface steps, canonical macro-step jumps, orbital time-warp, 4-slot probe ring, and D3-gated epoch-synced readbacks (767 lines).
+// Cohesive RAII facade coordinating GPU planet/surface steps, canonical macro-step jumps, orbital time-warp, 4-slot probe ring, and D3-gated epoch-synced readbacks (838 lines).
 #include "simulation/service/GpuSimulationEngine.hpp"
 
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
@@ -117,6 +117,72 @@ void applyPendingGpuResetsOnCommandBuffer(
     }
 }
 
+void capturePendingFrameSubmissionSnapshot(
+    SDL_GPUCommandBuffer* commandBuffer,
+    const GpuSimulationResources& resources,
+    SurfaceRegionPersistenceState& persistence
+) noexcept {
+    if (commandBuffer == nullptr) {
+        return;
+    }
+    auto& snapshot = persistence.pendingFrameSubmissionSnapshot;
+    if (snapshot.isValid && snapshot.commandBuffer == commandBuffer) {
+        return;
+    }
+    snapshot.isValid = true;
+    snapshot.commandBuffer = commandBuffer;
+    snapshot.committedSimulationEventCount = persistence.committedSimulationEvents.size();
+    snapshot.activePlanetBufferIndex = resources.activePlanetBufferIndex;
+    snapshot.gpuPlanetCommittedElapsedSeconds = resources.gpuPlanetCommittedElapsedSeconds;
+    snapshot.gpuPlanetCommittedStepCount = resources.gpuPlanetCommittedStepCount;
+    snapshot.lastPlanetStepDeltaSeconds = resources.lastPlanetStepDeltaSeconds;
+    snapshot.deferredPlanetReadbackRequested = resources.deferredPlanetReadbackRequested;
+    snapshot.nextPlanetReadbackGeneration = resources.nextPlanetReadbackGeneration;
+    snapshot.activeSurfaceBufferIndex = resources.activeSurfaceBufferIndex;
+    snapshot.domainShiftRemainderEastMeters = resources.domainShiftRemainderEastMeters;
+    snapshot.domainShiftRemainderNorthMeters = resources.domainShiftRemainderNorthMeters;
+    snapshot.nextProbeBufferIndex = resources.nextProbeBufferIndex;
+    snapshot.deferReplayWorkThisFrame = persistence.replayState.deferReplayWorkThisFrame;
+    snapshot.activeRegionAppliedShiftCount = persistence.activeRegionHistory.appliedShifts.size();
+    snapshot.activeRegionCurrentAnchor = persistence.activeRegionHistory.currentAnchor;
+}
+
+void commitPendingFrameSubmission(SurfaceRegionPersistenceState& persistence) noexcept {
+    persistence.pendingFrameSubmissionSnapshot = FrameSubmissionRollbackSnapshot{};
+}
+
+void rollbackPendingFrameSubmission(
+    GpuSimulationResources& resources,
+    SurfaceRegionPersistenceState& persistence
+) noexcept {
+    const FrameSubmissionRollbackSnapshot snapshot = persistence.pendingFrameSubmissionSnapshot;
+    if (!snapshot.isValid) {
+        return;
+    }
+    if (persistence.committedSimulationEvents.size() > snapshot.committedSimulationEventCount) {
+        persistence.committedSimulationEvents.resize(snapshot.committedSimulationEventCount);
+    }
+    resources.activePlanetBufferIndex = snapshot.activePlanetBufferIndex;
+    resources.gpuPlanetCommittedElapsedSeconds = snapshot.gpuPlanetCommittedElapsedSeconds;
+    resources.gpuPlanetCommittedStepCount = snapshot.gpuPlanetCommittedStepCount;
+    resources.preRecordPlanetElapsedSeconds = snapshot.gpuPlanetCommittedElapsedSeconds;
+    resources.preRecordPlanetStepCount = snapshot.gpuPlanetCommittedStepCount;
+    resources.lastPlanetStepDeltaSeconds = snapshot.lastPlanetStepDeltaSeconds;
+    resources.deferredPlanetReadbackRequested = snapshot.deferredPlanetReadbackRequested;
+    resources.nextPlanetReadbackGeneration =
+        std::max(snapshot.nextPlanetReadbackGeneration, resources.publishedPlanetReadbackGeneration + 1ULL);
+    resources.activeSurfaceBufferIndex = snapshot.activeSurfaceBufferIndex;
+    resources.domainShiftRemainderEastMeters = snapshot.domainShiftRemainderEastMeters;
+    resources.domainShiftRemainderNorthMeters = snapshot.domainShiftRemainderNorthMeters;
+    resources.nextProbeBufferIndex = snapshot.nextProbeBufferIndex;
+    persistence.replayState.deferReplayWorkThisFrame = snapshot.deferReplayWorkThisFrame;
+    if (persistence.activeRegionHistory.appliedShifts.size() > snapshot.activeRegionAppliedShiftCount) {
+        persistence.activeRegionHistory.appliedShifts.resize(snapshot.activeRegionAppliedShiftCount);
+    }
+    persistence.activeRegionHistory.currentAnchor = snapshot.activeRegionCurrentAnchor;
+    persistence.pendingFrameSubmissionSnapshot = FrameSubmissionRollbackSnapshot{};
+}
+
 void dispatchRadiativeTimeJumpOnResources(
     SDL_GPUCommandBuffer* commandBuffer,
     GpuSimulationResources& resources,
@@ -129,6 +195,7 @@ void dispatchRadiativeTimeJumpOnResources(
         return;
     }
     applyPendingGpuResetsOnCommandBuffer(commandBuffer, resources, persistence, worldState);
+    capturePendingFrameSubmissionSnapshot(commandBuffer, resources, persistence);
 
     const bool hasUnsyncedLiveSurfaceShift =
         (worldState.orbitalMacroEpoch == persistence.activeSurfaceBufferMacroEpoch) &&
@@ -336,6 +403,7 @@ std::uint32_t GpuSimulationEngine::dispatchOrbitalTimeWarpBudget(
     }
     // Commit any pending reset before encoding post-reset orbital warp passes on this command buffer (#91).
     applyPendingGpuResetsOnCommandBuffer(commandBuffer, resources_, persistence_, worldState);
+    capturePendingFrameSubmissionSnapshot(commandBuffer, resources_, persistence_);
 
     // For continuous warp rates, hold sub-quantum fractional remainder in pendingOrbitalWarpSeconds so
     // every executed step is a fixed canonical quantum (100% FPS-independent determinism).
@@ -421,6 +489,7 @@ void dispatchFrameSimulation(
     }
 
     applyPendingGpuResetsOnCommandBuffer(commandBuffer, resources, persistence, worldState);
+    capturePendingFrameSubmissionSnapshot(commandBuffer, resources, persistence);
 
     const bool activeSurfaceStale = (worldState.orbitalMacroEpoch != persistence.activeSurfaceBufferMacroEpoch);
     if (activeSurfaceStale) {
@@ -664,9 +733,11 @@ void GpuSimulationEngine::trackSubmittedFence(SDL_GPUFence* submittedFence, bool
         resources_.lastDispatchedIncludedProbe = false;
         resources_.lastDispatchedIncludedPlanetSnapshot = false;
         rollbackPendingReplaySubmission(resources_, persistence_);
+        rollbackPendingFrameSubmission(resources_, persistence_);
         return;
     }
     commitPendingReplaySubmission(persistence_);
+    commitPendingFrameSubmission(persistence_);
     bool fenceOwned = false;
     if (resources_.lastDispatchedIncludedProbe) {
         const std::uint32_t slot = resources_.lastDispatchedProbeSlot;
