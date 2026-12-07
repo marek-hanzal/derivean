@@ -80,6 +80,12 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
     precise float secondImmobileDepth = secondDepth - secondMobileDepth;
     precise float bedrockRiseToSecond = secondState.substrateAndMaterial.x - firstState.substrateAndMaterial.x;
     precise float effectiveBedrockRiseToSecond = bedrockRiseToSecond + (secondImmobileDepth - firstImmobileDepth);
+    // A rise above the lower column already blocks its entire mobile layer. Bound the magnitude
+    // before applying its sign, keeping the small depth separate from the absolute bed elevations.
+    const bool firstBedIsLower = effectiveBedrockRiseToSecond > 0.0;
+    const float lowerMobileDepth = firstBedIsLower ? firstMobileDepth : secondMobileDepth;
+    const float boundedBedrockRise = min(lowerMobileDepth, abs(effectiveBedrockRiseToSecond));
+    const float relativeBedrockRise = firstBedIsLower ? boundedBedrockRise : -boundedBedrockRise;
     float firstReconstructedDepth;
     float secondReconstructedDepth;
     reconstructHydrostaticInterfaceDepths(
@@ -88,7 +94,7 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
         0.0,
         0.0,
         0.0,
-        effectiveBedrockRiseToSecond,
+        relativeBedrockRise,
         firstReconstructedDepth,
         secondReconstructedDepth
     );
