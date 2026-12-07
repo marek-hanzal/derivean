@@ -1,4 +1,4 @@
-// Cohesive RAII facade coordinating GPU planet/surface steps, atomic reset uploads and rollback, split-clock canonical macro-step jumps and frame-budgeted orbital time-warp, 4-slot probe ring, D3-gated epoch-synced readbacks, and completion-gated fence retirement (1720 lines).
+// Cohesive RAII facade coordinating GPU planet/surface steps, atomic reset uploads and rollback, split-clock canonical macro-step jumps and frame-budgeted orbital time-warp, 4-slot probe ring, D3-gated epoch-synced readbacks, and completion-gated fence retirement (1705 lines).
 #include "simulation/service/GpuSimulationEngine.hpp"
 
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
@@ -552,13 +552,6 @@ void capturePendingFrameSubmissionSnapshot(
         return;
     }
     resources.recordedPlanetReadback.reset();
-    if (snapshot.isValid && snapshot.commandBuffer != commandBuffer) {
-        snapshot.isValid = false;
-        if (persistence.committedSimulationEvents.eventRuns.size() >
-            persistence.committedSimulationEvents.maximumRetainedEventRuns) {
-            compactCommittedSimulationEventLedger(persistence);
-        }
-    }
     if (persistence.pendingPlanetResetPersistenceBackup.isValid) {
         persistence.pendingPlanetResetPersistenceBackup = PlanetResetPersistenceBackup{};
     }
@@ -824,10 +817,6 @@ void dispatchRadiativeTimeJumpOnResources(
             persistence.committedSimulationEvents,
             CommittedSimulationEvent{stepStartSeconds, stepSeconds, true, stepStartClock}
         );
-        if (persistence.committedSimulationEvents.eventRuns.size() >
-            persistence.committedSimulationEvents.maximumRetainedEventRuns) {
-            compactCommittedSimulationEventLedger(persistence);
-        }
 
         dispatchPlanetRadiativeCoolingPass(
             commandBuffer,
@@ -1437,10 +1426,6 @@ void dispatchFrameSimulation(
             persistence.committedSimulationEvents,
             CommittedSimulationEvent{stepStartSeconds, stepDeltaSeconds, false, stepStartClock}
         );
-        if (persistence.committedSimulationEvents.eventRuns.size() >
-            persistence.committedSimulationEvents.maximumRetainedEventRuns) {
-            compactCommittedSimulationEventLedger(persistence);
-        }
         dispatchPlanetContinuumStep(
             commandBuffer,
             resources,

@@ -1,4 +1,4 @@
-// Cohesive native GPU test runner and benchmark harness with --fast, --only <suite> filter, and per-suite timings (487 lines).
+// Cohesive native GPU test runner and benchmark harness with --fast, --only <suite> filter, and per-suite timings (493 lines).
 #include "FlatMapProjectionContractTests.hpp"
 #include "GpuContractTests.hpp"
 #include "ProductionPassPlanContractTests.hpp"
@@ -114,6 +114,8 @@ int main(int argumentCount, char** argumentValues) {
             ok = application::test::verifyGeologicalWarpOverlaysAndAblation97(graphicsDevice);
         } else if (std::strcmp(suiteName, "replay") == 0) {
             ok = application::test::verifyBudgetedReplayFrameTime74(graphicsDevice);
+        } else if (std::strcmp(suiteName, "replay-journal") == 0) {
+            ok = application::test::verifyReplayJournalFrameRollback(graphicsDevice);
         } else if (std::strcmp(suiteName, "ledger") == 0) {
             ok = application::test::verifyBoundedReplayLedger137(graphicsDevice);
         } else if (std::strcmp(suiteName, "surface-bedrock-edit") == 0) {
@@ -344,6 +346,9 @@ int main(int argumentCount, char** argumentValues) {
     const bool enthalpyHandoffVerified = runTimedSuite("enthalpyHandoff78", [&]() {
         return application::test::verifyEnthalpyHandoffAcrossPhaseBoundaries78(graphicsDevice);
     });
+    const bool replayJournalVerified = runTimedSuite("replayJournal219", [&]() {
+        return application::test::verifyReplayJournalFrameRollback(graphicsDevice);
+    });
     const bool budgetedReplayVerified = runTimedSuite("budgetedReplay74", [&]() {
         return application::test::verifyBudgetedReplayFrameTime74(graphicsDevice);
     });
@@ -424,6 +429,7 @@ int main(int argumentCount, char** argumentValues) {
         phaseTransitionVerified &&
         surfaceProbeViscosityVerified &&
         enthalpyHandoffVerified &&
+        replayJournalVerified &&
         budgetedReplayVerified &&
         solarAstronomyVerified &&
         seamsIdentityBoundaryVerified &&
