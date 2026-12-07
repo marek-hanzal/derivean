@@ -1,4 +1,4 @@
-// Cohesive parallel E-core GPU planet snapshot conservation, deep interior, Slice 4.3 3-layer & Slice 4.4 elevation histogram diagnostics reduction (441 lines).
+// Cohesive parallel E-core GPU planet snapshot conservation, deep interior, Slice 4.3 3-layer & Slice 4.4 elevation histogram diagnostics reduction (440 lines).
 #include "simulation/fn/ComputeGpuPlanetDiagnostics.hpp"
 
 #include "gpu/fn/GpuCrustAgeEncoding.hpp"
@@ -20,9 +20,8 @@ namespace derivean::render::simulation {
 
 namespace {
 
-// Match the numerical depth in PlanetContinuumEdgeFlux: the Rusanov speed estimate
-// uses its regularized velocity divisor and an upper bound on reconstructed depth.
-constexpr double minimumContinuumDiagnosticDepthMeters = 1.0e-3;
+// Match PlanetContinuumEdgeFlux's velocity divisor. Physical depth bounds the reconstructed wave depth.
+constexpr double minimumVelocityDivisorMeters = 1.0e-3;
 
 struct ReductionChunk {
     double totalVolumeCubicMeters = 0.0;
@@ -119,7 +118,6 @@ derivean::simulation::planet::PlanetDiagnostics computeGpuPlanetDiagnostics(
             const engine::gpu::GpuPlanetCellState& state = gpuCellStates[cellIndex];
             const double area = planetGrid.cellAreasSquareMeters[cellIndex];
             const double physicalDepthMeters = std::max(static_cast<double>(state.fluidDepthMeters), 0.0);
-            const double continuumDepthMeters = std::max(physicalDepthMeters, minimumContinuumDiagnosticDepthMeters);
             const double cellBedrock = static_cast<double>(state.bedrockElevationMeters);
             surfaceElevationsMeters[cellIndex] = (cellBedrock - referenceDepth) + physicalDepthMeters;
             const double temperature = static_cast<double>(state.temperatureKelvin);
@@ -127,8 +125,9 @@ derivean::simulation::planet::PlanetDiagnostics computeGpuPlanetDiagnostics(
             const double momentumY = static_cast<double>(state.momentumComponentY);
             const double momentumZ = static_cast<double>(state.momentumComponentZ);
             const double momentumSquared = momentumX * momentumX + momentumY * momentumY + momentumZ * momentumZ;
-            const double flowSpeed = std::sqrt(momentumSquared) / continuumDepthMeters;
-            const double waveSpeed = flowSpeed + std::sqrt(gravity * continuumDepthMeters);
+            const double flowSpeed = physicalDepthMeters > 0.0
+                ? std::sqrt(momentumSquared) / std::max(physicalDepthMeters, minimumVelocityDivisorMeters) : 0.0;
+            const double waveSpeed = flowSpeed + std::sqrt(gravity * physicalDepthMeters);
 
             local.totalVolumeCubicMeters += physicalDepthMeters * area;
             local.totalDepthEnthalpyArea +=

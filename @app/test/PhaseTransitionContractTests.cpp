@@ -1,6 +1,7 @@
-// Cohesive GPU contract test suite for Slice 2.2 phase transitions: latent heat plateaus, rock freezing/melting, equal-mass Water<->Ice fusion, sensible heat & optical emissivity (#118), basalt-granite lithology, and #146 water drag at both scales (1185 lines).
+// Cohesive GPU contract test suite for Slice 2.2 phase transitions: latent heat plateaus, rock freezing/melting, equal-mass Water<->Ice fusion, sensible heat & optical emissivity (#118), basalt-granite lithology, and #146 water drag at both scales (1189 lines).
 #include "GpuContractTestHelpers.hpp"
 #include "GpuContractTests.hpp"
+#include "PlanetThinFilmContractTests.hpp"
 
 #include "material/constant/ThermodynamicConstants.hpp"
 #include "material/fn/BlackbodyRadiation.hpp"
@@ -21,6 +22,9 @@
 namespace derivean::application::test {
 
 bool verifyPhaseTransitionAndSolidification77(const render::device::GraphicsDevice& graphicsDevice) {
+    if (!verifyPlanetThinFilmDepth(graphicsDevice)) {
+        return false;
+    }
     if (!verifyWaterViscosity146(graphicsDevice)) {
         return false;
     }

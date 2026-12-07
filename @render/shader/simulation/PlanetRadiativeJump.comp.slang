@@ -1,4 +1,4 @@
-// Cohesive ping-pong deep-time planetary radiative + solar + 2-layer Rayleigh-Benard mantle convection + Slice 4.3 differentiation/isostasy shader (532 lines).
+// Cohesive ping-pong deep-time planetary radiative + solar + 2-layer Rayleigh-Benard mantle convection + Slice 4.3 differentiation/isostasy shader (538 lines).
 #include "simulation/PlanetMantleLayerState.slang"
 #include "simulation/InteriorThermalCommon.slang"
 #include "simulation/SolarInsolationCommon.slang"
@@ -120,14 +120,15 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
         resolveStoredThermodynamicMaterialIndex(cellState.doubleSingleLow.w, currentMaterialIndex, materialTable);
     const GpuMaterialParameters material = materialTable[thermoMaterialIndex];
 
-    const float fluidDepthMeters = max(cellState.depthAndMomentum.x, 1.0e-3);
-    float enthalpyHigh = cellState.thermalAndRates.x;
-    float enthalpyLow = cellState.doubleSingleLow.x;
+    const float fluidDepthMeters = cellState.depthAndMomentum.x;
+    const bool hasFluidColumn = fluidDepthMeters > 0.0;
+    float enthalpyHigh = hasFluidColumn ? cellState.thermalAndRates.x : 0.0;
+    float enthalpyLow = hasFluidColumn ? cellState.doubleSingleLow.x : 0.0;
     float radiatedHigh = cellState.radiativeBudget.x;
     float radiatedLow = cellState.doubleSingleLow.y;
     float solarHigh = cellState.radiativeBudget.w;
     float solarLow = cellState.doubleSingleLow.z;
-    const float initialSpecificEnthalpy = (enthalpyHigh + enthalpyLow) / fluidDepthMeters;
+    const float initialSpecificEnthalpy = hasFluidColumn ? (enthalpyHigh + enthalpyLow) / fluidDepthMeters : 0.0;
     const float spaceTemperature = max(uniforms.spaceBackgroundTemperatureKelvin, 0.0);
     const float effectiveFloorSpecificEnthalpy = computeSpecificEnthalpyEquivalentKelvin(
         min(spaceTemperature, material.dragAndTemperatureBounds.z),
@@ -140,7 +141,7 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
     const float maximumEnthalpy = fluidDepthMeters * maximumSpecificEnthalpy;
     float meanAbsorbedSolarFlux = 0.0;
 
-    if (applyRadiativeCooling || applySolarInsolation) {
+    if (hasFluidColumn && (applyRadiativeCooling || applySolarInsolation)) {
         uint liquidOpticalSlot = currentMaterialIndex;
         uint solidOpticalSlot = currentMaterialIndex;
         resolvePhaseOpticalMaterialIndices(
@@ -402,32 +403,35 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
     }
 
     // Mandatory Equilibration pass: derive true T, solidFraction, and material phase from conserved enthalpy.
-    const float updatedSpecificEnthalpy = clamp(
-        (enthalpyHigh + enthalpyLow) / fluidDepthMeters,
-        effectiveFloorSpecificEnthalpy,
-        maximumSpecificEnthalpy
-    );
-    float updatedTemperature = updatedSpecificEnthalpy;
-    float updatedSolidFraction = 0.0;
+    float updatedSpecificEnthalpy = 0.0;
+    float updatedTemperature = cellState.thermalAndRates.y;
+    float updatedSolidFraction = cellState.substrateAndMaterial.y;
     uint updatedMaterialIndex = currentMaterialIndex;
-    bool isRheologicallyLocked = false;
-    equilibratePhaseFromEnthalpy(
-        updatedSpecificEnthalpy,
-        material,
-        thermoMaterialIndex,
-        updatedTemperature,
-        updatedSolidFraction,
-        updatedMaterialIndex,
-        isRheologicallyLocked
-    );
-    updatedMaterialIndex = preserveDifferentiatedSolidMaterialIndex(
-        currentMaterialIndex,
-        cellState.substrateAndMaterial.y,
-        updatedMaterialIndex,
-        isRheologicallyLocked
-    );
+    bool isRheologicallyLocked = updatedSolidFraction >= kRheologicalLockupSolidFraction;
+    if (hasFluidColumn) {
+        updatedSpecificEnthalpy = clamp(
+            (enthalpyHigh + enthalpyLow) / fluidDepthMeters,
+            effectiveFloorSpecificEnthalpy,
+            maximumSpecificEnthalpy
+        );
+        equilibratePhaseFromEnthalpy(
+            updatedSpecificEnthalpy,
+            material,
+            thermoMaterialIndex,
+            updatedTemperature,
+            updatedSolidFraction,
+            updatedMaterialIndex,
+            isRheologicallyLocked
+        );
+        updatedMaterialIndex = preserveDifferentiatedSolidMaterialIndex(
+            currentMaterialIndex,
+            cellState.substrateAndMaterial.y,
+            updatedMaterialIndex,
+            isRheologicallyLocked
+        );
+    }
 
-    if (isRheologicallyLocked) {
+    if (!hasFluidColumn || isRheologicallyLocked) {
         cellState.depthAndMomentum.yzw = float3(0.0, 0.0, 0.0);
     }
     float updatedBedrockElevation = cellState.substrateAndMaterial.x;
@@ -471,15 +475,17 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
         updatedMaterialIndex
     );
 
-    const float outgoingFlux = applyRadiativeCooling
+    const float outgoingFlux = hasFluidColumn && applyRadiativeCooling
         ? computeOutgoingRadiativeFluxWattsPerSquareMeter(
               materialTable[updatedMaterialIndex].opticalSurfaceAndEmission.w,
               updatedTemperature,
               spaceTemperature
           )
         : 0.0;
-    const float instantaneousEnthalpyRate =
-        (meanAbsorbedSolarFlux + basalGeothermalFlux - outgoingFlux) * material.heatCapacityAndConductivity.y / fluidDepthMeters;
+    const float instantaneousEnthalpyRate = hasFluidColumn
+        ? (meanAbsorbedSolarFlux + basalGeothermalFlux - outgoingFlux) *
+            material.heatCapacityAndConductivity.y / fluidDepthMeters
+        : 0.0;
     const float instantaneousNetRate = computeTemperatureRateFromEnthalpyRate(
         updatedSpecificEnthalpy,
         instantaneousEnthalpyRate,
