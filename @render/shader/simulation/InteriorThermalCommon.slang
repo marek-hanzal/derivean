@@ -1,6 +1,6 @@
 #pragma once
 // Cohesive Slice 4.1 + 4.2b + 4.3 deep interior mantle reservoir, 4-isotope radiogenic heating, 2-layer emergent Rayleigh-Benard
-// convection & Turing lateral inhibition, heat-pipe, continuous Stefan growth/erosion, 3-layer separation, differentiation & Airy isostasy (652 lines).
+// convection & Turing lateral inhibition, heat-pipe, continuous Stefan growth/erosion, 3-layer separation, Shaw (1970) felsic conservation & Airy isostasy (725 lines).
 // References: Rayleigh (1916); Malkus & Veronis (1958); Chandrasekhar (1961); Turing (1952); Solomatov (1995, 2000); Turcotte & Schubert (2014); Korenaga (2008); Dye (2012); Sleep (1990); Schubert et al. (2001); Moore & Webb (2013); Corless & Jeffrey (2002); Airy (1855); McKenzie & Bickle (1988); Taylor & McLennan (1985); Hawkesworth & Kemp (2006).
 #include "simulation/PhaseEquilibriumCommon.slang"
 
@@ -553,16 +553,22 @@ void advanceCrustalDifferentiationAndIsostasyGpu(
     const float maxChemCrust = max(diffRateParams.z, 100.0);
     const float safeLid = max(updatedConductiveLidMeters, 0.0);
     const float initialMantleSourceMass = max(diffDensityParams.y, 1.0e6);
+    const float initialMantleFelsicMass = 0.10 * initialMantleSourceMass;
+    const float felsicPartitionD = 1.0 / 9.0; // Shaw (1970): f_m=0.10 -> f_ext=0.50
 
-    float chemCrust = clamp(crustAndLithosphereState.x, 0.0, maxChemCrust);
+    // Shared mass/volume/composition authority (identical on CPU and GPU, #95): never destructively
+    // clamp stored thickness on input; derive thickness strictly from authoritative crust mass & density.
+    const float safeInputThickness = max(crustAndLithosphereState.x, 0.0);
     float felsicFrac = clamp(crustAndLithosphereState.y, 0.0, 1.0);
     float crustAge = max(crustAndLithosphereState.z, 0.0);
     const float initialRhoCrust = computeCrustBulkDensityGpu(diffDensityParams, felsicFrac);
-    float crustMass = (massConservationState.x > 0.0 || chemCrust <= 0.0)
+    float crustMass = (massConservationState.x > 0.0 || safeInputThickness <= 0.0)
         ? max(massConservationState.x, 0.0)
-        : (chemCrust * initialRhoCrust);
+        : (safeInputThickness * initialRhoCrust);
+    float chemCrust = crustMass / initialRhoCrust;
     float mantleSourceMassDelta = massConservationState.y;
     float cumulativeDelaminated = massConservationState.z;
+    float mantleFelsicMassDelta = massConservationState.w;
 
     const float asthLog10Vis = computeAsthenosphereLog10ViscosityGpu(
         diffDensityParams, twoLayerParams, rbPhysicsParams, upperMantleTemp
@@ -574,20 +580,20 @@ void advanceCrustalDifferentiationAndIsostasyGpu(
         );
         crustAndLithosphereState = float4(chemCrust, felsicFrac, crustAge, lithThickness);
         densityViscosityAndTopography = float4(initialRhoCrust, asthLog10Vis, 0.0, densityViscosityAndTopography.w);
-        massConservationState = float4(crustMass, mantleSourceMassDelta, cumulativeDelaminated, 0.0);
+        massConservationState = float4(crustMass, mantleSourceMassDelta, cumulativeDelaminated, mantleFelsicMassDelta);
         return;
     }
 
     if (deltaSeconds > 0.0) {
-        const float freshMaficF = 0.50;
-        const float rhoFreshMafic = computeCrustBulkDensityGpu(diffDensityParams, freshMaficF);
+        const float rhoMantleEndmember = max(diffDensityParams.x, 1000.0);
+        const float rhoFelsicEndmember = max(diffDensityParams.z, 1000.0);
         const float lidGrowth = max(0.0, safeLid - max(previousConductiveLidMeters, 0.0));
         const float primaryExtractMeters = isRheologicallyLocked ? (clamp(diffRateParams.x, 0.0, 1.0) * lidGrowth) : 0.0;
 
         float volcanicExtractMeters = 0.0;
         const float plumeExcess = max(0.0, upperMantleTemp - upperRefTemp);
         if (plumeExcess > 0.0 && diffRateParams.y > 0.0) {
-            const float normThick = chemCrust / maxChemCrust;
+            const float normThick = min(chemCrust / maxChemCrust, 1.0);
             const float capTrans = max(0.0, 1.0 - normThick * normThick);
             const float rawRate = diffRateParams.y * (plumeExcess / 100.0) * capTrans;
             volcanicExtractMeters = min(rawRate * deltaSeconds, max(0.0, maxChemCrust - chemCrust - primaryExtractMeters));
@@ -597,25 +603,63 @@ void advanceCrustalDifferentiationAndIsostasyGpu(
         if (activeRemelt && volcanicExtractMeters <= 0.0) {
             const float remeltDecay = computeOneMinusExpMinusXGpu(deltaSeconds / 1.57788e9); // 50 yr
             const float returnedMass = (0.5 * remeltDecay) * crustMass;
+            const float returnedFelsicMass = returnedMass * felsicFrac;
             crustMass -= returnedMass;
             mantleSourceMassDelta += returnedMass;
+            mantleFelsicMassDelta += returnedFelsicMass;
             crustAge *= (1.0 - remeltDecay);
+            chemCrust = crustMass / initialRhoCrust;
         }
 
         const float totalExtractMeters = max(0.0, primaryExtractMeters + volcanicExtractMeters);
         if (totalExtractMeters > 0.0) {
             const float availableMantleMass = max(0.0, initialMantleSourceMass + mantleSourceMassDelta);
-            const float maxCrustMassCap = maxChemCrust * rhoFreshMafic;
-            const float maxAddableMass = min(availableMantleMass, max(0.0, maxCrustMassCap - crustMass));
-            const float extractedMass = min(totalExtractMeters * rhoFreshMafic, maxAddableMass);
+            const float availableMantleFelsicMass = clamp(
+                initialMantleFelsicMass + mantleFelsicMassDelta,
+                0.0,
+                availableMantleMass
+            );
+            const float availableMantleUltramaficMass = max(0.0, availableMantleMass - availableMantleFelsicMass);
+            const float mantleFelsicFrac =
+                (availableMantleMass > 1.0e-6) ? (availableMantleFelsicMass / availableMantleMass) : 0.0;
+            const float extractFelsicTarget = (mantleFelsicFrac > 0.0)
+                ? clamp(
+                      mantleFelsicFrac / (mantleFelsicFrac + felsicPartitionD * (1.0 - mantleFelsicFrac)),
+                      0.0,
+                      1.0
+                  )
+                : 0.0;
+            const float rhoExtractTarget = computeCrustBulkDensityGpu(diffDensityParams, extractFelsicTarget);
+            const float remainingCapMeters = max(0.0, maxChemCrust - chemCrust);
+            const float cappedExtractMeters = min(totalExtractMeters, remainingCapMeters);
+            float extractedMass = min(cappedExtractMeters * rhoExtractTarget, availableMantleMass);
             if (extractedMass > 0.0) {
-                const float oldCrustMass = crustMass;
-                const float newCrustMass = oldCrustMass + extractedMass;
-                felsicFrac = clamp((oldCrustMass * felsicFrac + extractedMass * freshMaficF) / newCrustMass, 0.0, 1.0);
-                const float survivingFrac = oldCrustMass / newCrustMass;
-                crustAge = (crustAge + deltaSeconds) * survivingFrac;
-                crustMass = newCrustMass;
-                mantleSourceMassDelta -= extractedMass;
+                const float minFelsicMass = max(0.0, extractedMass - availableMantleUltramaficMass);
+                const float maxFelsicMass = min(extractedMass, availableMantleFelsicMass);
+                float extractedFelsicMass = clamp(
+                    extractedMass * extractFelsicTarget,
+                    minFelsicMass,
+                    maxFelsicMass
+                );
+                const float addedThicknessMeters =
+                    extractedFelsicMass / rhoFelsicEndmember + (extractedMass - extractedFelsicMass) / rhoMantleEndmember;
+                if (addedThicknessMeters > remainingCapMeters && addedThicknessMeters > 1.0e-6) {
+                    const float volScale = remainingCapMeters / addedThicknessMeters;
+                    extractedMass *= volScale;
+                    extractedFelsicMass *= volScale;
+                }
+                if (extractedMass > 0.0) {
+                    const float oldCrustMass = crustMass;
+                    const float newCrustMass = oldCrustMass + extractedMass;
+                    felsicFrac = clamp((oldCrustMass * felsicFrac + extractedFelsicMass) / newCrustMass, 0.0, 1.0);
+                    const float survivingFrac = oldCrustMass / newCrustMass;
+                    crustAge = (crustAge + deltaSeconds) * survivingFrac;
+                    crustMass = newCrustMass;
+                    mantleSourceMassDelta -= extractedMass;
+                    mantleFelsicMassDelta -= extractedFelsicMass;
+                } else if (isRheologicallyLocked) {
+                    crustAge += deltaSeconds;
+                }
             } else if (isRheologicallyLocked) {
                 crustAge += deltaSeconds;
             }
@@ -677,5 +721,5 @@ void advanceCrustalDifferentiationAndIsostasyGpu(
 
     crustAndLithosphereState = float4(chemCrust, felsicFrac, crustAge, lithThickness);
     densityViscosityAndTopography = float4(rhoCrust, asthLog10Vis, dynamicSwell, newIsostaticElev);
-    massConservationState = float4(crustMass, mantleSourceMassDelta, cumulativeDelaminated, 0.0);
+    massConservationState = float4(crustMass, mantleSourceMassDelta, cumulativeDelaminated, mantleFelsicMassDelta);
 }

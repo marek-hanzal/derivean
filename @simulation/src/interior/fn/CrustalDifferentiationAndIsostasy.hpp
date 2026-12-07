@@ -18,6 +18,12 @@ double computeInitialUpperMantleSourceMassKilogramsPerSquareMeter(
     const PlanetInteriorConfiguration& configuration
 ) noexcept;
 
+// Returns initial areal felsic-component mass [kg/m^2] of the primitive upper-mantle reservoir
+// (f_m0 = 0.10 of upper-mantle mass so Shaw 1970 batch partitioning yields f_ext = 0.50 Basalt on fresh mantle).
+double computeInitialUpperMantleFelsicMassKilogramsPerSquareMeter(
+    const PlanetInteriorConfiguration& configuration
+) noexcept;
+
 // Returns log10 of solid-state creeping asthenosphere effective viscosity [log10(Pa*s)]
 // via Frank-Kamenetskii temperature scaling, clamped to [18, 25] (solid creep, never lava; Solomatov 2000).
 double computeAsthenosphereLog10ViscosityPascalSeconds(
@@ -55,7 +61,7 @@ double computeIsostaticElevationMeters(
 
 // Advances emergent magmatic differentiation, crust age, 3-layer thickness/viscosity separation, and
 // incremental Airy + thermal isostatic topography over deltaSeconds (Airy 1855; Turcotte & Schubert 2014;
-// McKenzie & Bickle 1988; Sleep 1990; Taylor & McLennan 1985; Hawkesworth & Kemp 2006).
+// Shaw 1970; McKenzie & Bickle 1988; Sleep 1990; Taylor & McLennan 1985; Hawkesworth & Kemp 2006).
 // Applies deltaIsostaticElevation onto currentBedrockElevationMeters so pre-existing baseline topography
 // is preserved (Audusse 2004 well-balanced). Mirrored identically in InteriorThermalCommon.slang.
 CrustalIsostasyStepResult advanceCrustalDifferentiationAndIsostasy(
@@ -72,7 +78,9 @@ CrustalIsostasyStepResult advanceCrustalDifferentiationAndIsostasy(
     double surfaceSolidFraction,
     double upperMantleTemperatureKelvin,
     double deltaSeconds,
-    double currentMantleSourceMassDeltaKilogramsPerSquareMeter = 0.0
+    double currentMantleSourceMassDeltaKilogramsPerSquareMeter = 0.0,
+    double currentMantleFelsicMassDeltaKilogramsPerSquareMeter = 0.0,
+    double currentChemicalCrustMassKilogramsPerSquareMeter = -1.0
 ) noexcept;
 
 } // namespace derivean::simulation::interior

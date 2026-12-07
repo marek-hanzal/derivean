@@ -309,6 +309,14 @@ void advancePlanetRadiativeJump(
                     (cellIndex < state.mantleSourceMassDeltaKilogramsPerSquareMeter.size())
                         ? state.mantleSourceMassDeltaKilogramsPerSquareMeter[cellIndex]
                         : 0.0;
+                const double currentMantleFelsicDelta =
+                    (cellIndex < state.mantleFelsicMassDeltaKilogramsPerSquareMeter.size())
+                        ? state.mantleFelsicMassDeltaKilogramsPerSquareMeter[cellIndex]
+                        : 0.0;
+                const double currentCrustMass =
+                    (cellIndex < state.chemicalCrustMassKilogramsPerSquareMeter.size())
+                        ? state.chemicalCrustMassKilogramsPerSquareMeter[cellIndex]
+                        : -1.0;
                 const interior::CrustalIsostasyStepResult isostasyStep = interior::advanceCrustalDifferentiationAndIsostasy(
                     interiorConfig,
                     state.primaryFluidMaterial,
@@ -323,7 +331,9 @@ void advancePlanetRadiativeJump(
                     equilibrium.solidFraction,
                     upperMantleTempKelvin,
                     stepSeconds,
-                    currentMantleMassDelta
+                    currentMantleMassDelta,
+                    currentMantleFelsicDelta,
+                    currentCrustMass
                 );
                 state.chemicalCrustThicknessMeters[cellIndex] = isostasyStep.updatedChemicalCrustThicknessMeters;
                 if (cellIndex < state.chemicalCrustMassKilogramsPerSquareMeter.size()) {
@@ -333,6 +343,10 @@ void advancePlanetRadiativeJump(
                 if (cellIndex < state.mantleSourceMassDeltaKilogramsPerSquareMeter.size()) {
                     state.mantleSourceMassDeltaKilogramsPerSquareMeter[cellIndex] =
                         isostasyStep.updatedMantleSourceMassDeltaKilogramsPerSquareMeter;
+                }
+                if (cellIndex < state.mantleFelsicMassDeltaKilogramsPerSquareMeter.size()) {
+                    state.mantleFelsicMassDeltaKilogramsPerSquareMeter[cellIndex] =
+                        isostasyStep.updatedMantleFelsicMassDeltaKilogramsPerSquareMeter;
                 }
                 state.crustFelsicFraction[cellIndex] = isostasyStep.updatedCrustFelsicFraction;
                 state.crustAgeSeconds[cellIndex] = isostasyStep.updatedCrustAgeSeconds;

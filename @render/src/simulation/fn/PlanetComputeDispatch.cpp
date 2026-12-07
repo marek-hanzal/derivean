@@ -556,6 +556,10 @@ void applyPlanetSnapshotToWorldState(
                 livePlanet.mantleSourceMassDeltaKilogramsPerSquareMeter[cellIndex] =
                     static_cast<double>(layer.mantleSourceMassDeltaKilogramsPerSquareMeter);
             }
+            if (cellIndex < livePlanet.mantleFelsicMassDeltaKilogramsPerSquareMeter.size()) {
+                livePlanet.mantleFelsicMassDeltaKilogramsPerSquareMeter[cellIndex] =
+                    static_cast<double>(layer.mantleFelsicMassDeltaKilogramsPerSquareMeter);
+            }
         }
         livePlanet.crustThicknessMeters[cellIndex] = static_cast<double>(gpuState.crustThicknessMeters);
         livePlanet.basalGeothermalFluxWattsPerSquareMeter[cellIndex] =

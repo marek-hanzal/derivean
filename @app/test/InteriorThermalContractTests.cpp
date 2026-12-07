@@ -1,8 +1,10 @@
-// Cohesive GPU contract tests for Slice 4.1 (#93), Slice 4.2b (#106) & Slice 4.3 (#95): interior parity, 48-bit energy closure, emergent 2-layer Rayleigh-Benard plumes, 3-layer separation, differentiation, crust age, Airy isostatic mountains/basins propagated to D0-D3 voxels, and same-seed A/B toggles (1503 lines).
+// Cohesive GPU contract tests for Slice 4.1 (#93), Slice 4.2b (#106) & Slice 4.3 (#95): interior parity, 48-bit energy closure, emergent 2-layer Rayleigh-Benard plumes, 3-layer separation, differentiation, crust age, Airy isostatic mountains/basins propagated to D0-D3 voxels, and same-seed A/B toggles (1710 lines).
 #include "GpuContractTestHelpers.hpp"
 #include "GpuContractTests.hpp"
 
+#include "interior/fn/CrustalDifferentiationAndIsostasy.hpp"
 #include "interior/fn/InteriorThermalEngine.hpp"
+#include "material/fn/PhaseEquilibrium.hpp"
 #include "math/fn/Vector3DoubleOperations.hpp"
 #include "planet/fn/AdvancePlanetContinuum.hpp"
 #include "planet/fn/InitializePlanetState.hpp"
@@ -1592,6 +1594,112 @@ bool verifyInteriorThermalEngineAndCrustGrowth93(const render::device::GraphicsD
         );
         if (!slice43GpuPassed) {
             std::fprintf(stderr, "[test-gpu] FAILED (#95 Slice 4.3 GPU contract)\n");
+            return false;
+        }
+    }
+
+    // 10. Regression (#95 follow-up P1 & P2 CPU/Metal parity):
+    //     Cell 0: 34,900 m @ f=0.85 solid column (must cap <= 35,000 m with zero mass loss on CPU & GPU).
+    //     Cell 1: pre-existing over-cap 37,361.49 m @ f=0.85 column (must preserve mass & thickness identically on CPU & GPU).
+    //     Cell 2: 6,000 m @ f=0.75 hot molten surface column (remelting returns felsic mass to mantle identically on CPU & GPU).
+    {
+        engine::world::SimulationWorldState parityWorld = engine::world::createInitialSimulationWorld(95ULL);
+        parityWorld.planetConfiguration.enableRadiativeCoolingToSpace = true;
+        parityWorld.planetConfiguration.astronomyConfiguration.enableSolarInsolation = false;
+        parityWorld.planetConfiguration.interiorConfiguration.enableInteriorGeothermalHeat = true;
+        parityWorld.planetConfiguration.interiorConfiguration.enableDifferentiationAndIsostasy = true;
+        parityWorld.initialPlanetState = planet::initializePlanetState(parityWorld.planetGrid, parityWorld.planetConfiguration);
+
+        const auto& cfg = parityWorld.planetConfiguration.interiorConfiguration;
+        const auto primaryMat = parityWorld.initialPlanetState.primaryFluidMaterial;
+        const double upperRefTemp = interior::computeUpperMantleInitialReferenceTemperatureKelvin(cfg);
+        const double upperDelta1850 = 1850.0 - cfg.initialMantlePotentialTemperatureKelvin;
+
+        auto configureColumn = [&](std::uint32_t idx, double hM, double f, double surfTempK, double lidM) {
+            const double rho = interior::computeCrustBulkDensityKilogramsPerCubicMeter(cfg, f);
+            const double mCrust = hM * rho;
+            const double mFels = mCrust * f;
+            const double hFluid = parityWorld.initialPlanetState.fluidDepthMeters[idx];
+            const double theta = material::computeSpecificEnthalpyEquivalentKelvin(surfTempK, primaryMat);
+            const auto eq = material::equilibratePhaseFromEnthalpy(theta, primaryMat);
+            parityWorld.initialPlanetState.depthTemperatureProduct[idx] = hFluid * theta;
+            parityWorld.initialPlanetState.temperatureKelvin[idx] = eq.temperatureKelvin;
+            parityWorld.initialPlanetState.solidFraction[idx] = eq.solidFraction;
+            parityWorld.initialPlanetState.crustThicknessMeters[idx] = lidM;
+            parityWorld.initialPlanetState.mantleTemperatureDeltaKelvin[idx] = upperDelta1850;
+            parityWorld.initialPlanetState.chemicalCrustThicknessMeters[idx] = hM;
+            parityWorld.initialPlanetState.chemicalCrustMassKilogramsPerSquareMeter[idx] = mCrust;
+            parityWorld.initialPlanetState.mantleSourceMassDeltaKilogramsPerSquareMeter[idx] = -mCrust;
+            parityWorld.initialPlanetState.mantleFelsicMassDeltaKilogramsPerSquareMeter[idx] = -mFels;
+            parityWorld.initialPlanetState.crustFelsicFraction[idx] = f;
+            parityWorld.initialPlanetState.crustBulkDensityKilogramsPerCubicMeter[idx] = rho;
+            parityWorld.initialPlanetState.lithosphereThicknessMeters[idx] =
+                interior::computeMechanicalLithosphereThicknessMeters(cfg, lidM, hM, eq.temperatureKelvin, upperRefTemp);
+        };
+
+        configureColumn(0U, 34900.0, 0.85, 400.0, 70000.0);
+        configureColumn(1U, 37361.49, 0.85, 400.0, 70000.0);
+        configureColumn(2U, 6000.0, 0.75, 2050.0, 0.0);
+        parityWorld.currentPlanetState = parityWorld.initialPlanetState;
+
+        planet::PlanetState cpuState = parityWorld.initialPlanetState;
+        planet::advancePlanetRadiativeJump(parityWorld.planetGrid, parityWorld.planetConfiguration, cpuState, 86400.0);
+
+        render::simulation::GpuSimulationEngine parityEngine;
+        if (!parityEngine.initialize(graphicsDevice, parityWorld)) {
+            return false;
+        }
+        {
+            SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
+            parityEngine.dispatchRadiativeTimeJump(cmd, parityWorld, 86400.0);
+            SDL_SubmitGPUCommandBuffer(cmd);
+            SDL_WaitForGPUIdle(graphicsDevice.deviceHandle());
+        }
+        const bool synced = parityEngine.syncCurrentPlanetStateBlocking(parityWorld);
+        parityEngine.shutdown();
+        if (!synced) {
+            return false;
+        }
+
+        const auto& gpuState = parityWorld.currentPlanetState;
+        const double h0Diff = std::abs(cpuState.chemicalCrustThicknessMeters[0] - gpuState.chemicalCrustThicknessMeters[0]);
+        const double h1Diff = std::abs(cpuState.chemicalCrustThicknessMeters[1] - gpuState.chemicalCrustThicknessMeters[1]);
+        const double m1CpuDrift =
+            std::abs(cpuState.chemicalCrustMassKilogramsPerSquareMeter[1] + cpuState.mantleSourceMassDeltaKilogramsPerSquareMeter[1]) /
+            std::max(cpuState.chemicalCrustMassKilogramsPerSquareMeter[1], 1.0);
+        const double m1GpuDrift =
+            std::abs(gpuState.chemicalCrustMassKilogramsPerSquareMeter[1] + gpuState.mantleSourceMassDeltaKilogramsPerSquareMeter[1]) /
+            std::max(gpuState.chemicalCrustMassKilogramsPerSquareMeter[1], 1.0);
+        const double f2CpuErr =
+            std::abs(cpuState.chemicalCrustMassKilogramsPerSquareMeter[2] * cpuState.crustFelsicFraction[2] +
+                     cpuState.mantleFelsicMassDeltaKilogramsPerSquareMeter[2]) /
+            std::max(parityWorld.initialPlanetState.chemicalCrustMassKilogramsPerSquareMeter[2] * 0.75, 1.0);
+        const double f2GpuErr =
+            std::abs(gpuState.chemicalCrustMassKilogramsPerSquareMeter[2] * gpuState.crustFelsicFraction[2] +
+                     gpuState.mantleFelsicMassDeltaKilogramsPerSquareMeter[2]) /
+            std::max(parityWorld.initialPlanetState.chemicalCrustMassKilogramsPerSquareMeter[2] * 0.75, 1.0);
+        const double f2ReturnedGpu =
+            gpuState.mantleFelsicMassDeltaKilogramsPerSquareMeter[2] -
+            parityWorld.initialPlanetState.mantleFelsicMassDeltaKilogramsPerSquareMeter[2];
+
+        const bool parityOk =
+            (cpuState.chemicalCrustThicknessMeters[0] <= 35000.01) &&
+            (gpuState.chemicalCrustThicknessMeters[0] <= 35000.01) &&
+            (h0Diff < 0.25) &&
+            (h1Diff < 0.25) &&
+            (m1CpuDrift < 1.0e-12) &&
+            (m1GpuDrift < 1.0e-5) &&
+            (f2CpuErr < 1.0e-12) &&
+            (f2GpuErr < 1.0e-5) &&
+            (f2ReturnedGpu > 1.0);
+        std::printf(
+            "[test-gpu] #95 follow-up P1/P2 CPU vs Metal 1d jump: c0(cpu=%.2f gpu=%.2f) | c1_overcap(cpu=%.2f gpu=%.2f mDrift=%.1e/%.1e) | c2_remelt(felsRet=%.1f kg/m2 err=%.1e/%.1e)\n",
+            cpuState.chemicalCrustThicknessMeters[0], gpuState.chemicalCrustThicknessMeters[0],
+            cpuState.chemicalCrustThicknessMeters[1], gpuState.chemicalCrustThicknessMeters[1],
+            m1CpuDrift, m1GpuDrift, f2ReturnedGpu, f2CpuErr, f2GpuErr
+        );
+        if (!parityOk) {
+            std::fprintf(stderr, "[test-gpu] FAILED (#95 follow-up P1/P2 CPU/Metal parity)\n");
             return false;
         }
     }

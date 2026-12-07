@@ -34,7 +34,7 @@ struct PlanetMantleLayerState {
     float4 lowerAndBroadState;            // x = lowerDelta hi, y = low, z = broadDelta hi, w = low
     float4 crustAndLithosphereState;      // x = chemicalCrustM, y = felsicFrac, z = crustAgeS, w = lithosphereM
     float4 densityViscosityAndTopography; // x = crustDensity, y = asthLog10Vis, z = dynTopoM, w = isostaticBedrockM
-    float4 massConservationState;         // x = crustMassKgPerM2, y = mantleSourceMassDelta, z = cumDelaminated, w = 0
+    float4 massConservationState;         // x = crustMassKgPerM2, y = mantleSourceMassDelta, z = cumDelaminated, w = mantleFelsicMassDelta
 };
 
 struct RadiativeJumpUniforms {

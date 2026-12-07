@@ -1,4 +1,4 @@
-// Cohesive CPU FP64 unit tests for Slice 4.1 (#93) radiogenic/crust engine, Slice 4.2b (#106) emergent 2-layer Rayleigh-Benard plumes, and Slice 4.3 (#95) 3-layer separation, differentiation, crust age, Airy isostasy & A/B physics toggles (788 lines).
+// Cohesive CPU FP64 unit tests for Slice 4.1 (#93) radiogenic/crust engine, Slice 4.2b (#106) emergent 2-layer Rayleigh-Benard plumes, and Slice 4.3 (#95) 3-layer separation, differentiation, crust age, Airy isostasy, conserved mantle felsic reservoir & A/B physics toggles (1132 lines).
 #include "interior/fn/CrustalDifferentiationAndIsostasy.hpp"
 #include "interior/fn/InteriorThermalEngine.hpp"
 #include "material/fn/MaterialCatalog.hpp"
@@ -867,6 +867,262 @@ int runInteriorThermalEngineTests() {
         failures += checkInteriorCondition(
             massClosed,
             "Slice 4.3 (#95 review Finding 2): Basal anatexis restite delamination & mantle extraction conserve crust+mantle & felsic mass (< 1e-14)"
+        );
+    }
+
+    // 13. Slice 4.3 (#95 follow-up P1 exact repro): 34,900 m crust @ f=0.85 with 70->82 km lid growth must
+    //     cap cleanly at <= 35,000 m via exact harmonic volume mixing with ZERO mass loss across consecutive steps
+    //     and ZERO destructive input clamping on pre-existing over-cap columns.
+    {
+        interior::PlanetInteriorConfiguration cfg{};
+        const double h0 = 34900.0;
+        const double f0 = 0.85;
+        const double rho0 = interior::computeCrustBulkDensityKilogramsPerCubicMeter(cfg, f0);
+        const double mCrust0 = h0 * rho0;
+        const double mFelsic0 = mCrust0 * f0;
+        const double mMantleDelta0 = -mCrust0;
+        const double mFelsicDelta0 = -mFelsic0;
+
+        const interior::CrustalIsostasyStepResult step1 = interior::advanceCrustalDifferentiationAndIsostasy(
+            cfg,
+            material::makeMoltenMaterial(material::MaterialIdentifier::Peridotite),
+            70000.0,
+            82000.0,
+            h0,
+            f0,
+            0.0,
+            0.0,
+            0.0,
+            400.0,
+            1.0,
+            1850.0,
+            kSecondsPerYear,
+            mMantleDelta0,
+            mFelsicDelta0,
+            mCrust0
+        );
+        const interior::CrustalIsostasyStepResult step2 = interior::advanceCrustalDifferentiationAndIsostasy(
+            cfg,
+            material::makeMoltenMaterial(material::MaterialIdentifier::Peridotite),
+            82000.0,
+            85000.0,
+            step1.updatedChemicalCrustThicknessMeters,
+            step1.updatedCrustFelsicFraction,
+            step1.updatedCrustAgeSeconds,
+            step1.updatedIsostaticElevationMeters,
+            step1.updatedBedrockElevationMeters,
+            400.0,
+            1.0,
+            1850.0,
+            kSecondsPerYear,
+            step1.updatedMantleSourceMassDeltaKilogramsPerSquareMeter,
+            step1.updatedMantleFelsicMassDeltaKilogramsPerSquareMeter,
+            step1.updatedChemicalCrustMassKilogramsPerSquareMeter
+        );
+
+        const double step1TotDrift =
+            std::abs(step1.updatedChemicalCrustMassKilogramsPerSquareMeter +
+                     step1.updatedMantleSourceMassDeltaKilogramsPerSquareMeter) / mCrust0;
+        const double step2TotDrift =
+            std::abs(step2.updatedChemicalCrustMassKilogramsPerSquareMeter +
+                     step2.updatedMantleSourceMassDeltaKilogramsPerSquareMeter) / mCrust0;
+        const double step2FelsicDrift =
+            std::abs(step2.updatedChemicalCrustMassKilogramsPerSquareMeter * step2.updatedCrustFelsicFraction +
+                     step2.updatedMantleFelsicMassDeltaKilogramsPerSquareMeter) / mFelsic0;
+
+        // Also test a synthetic pre-existing over-cap column (37,361.49 m @ f=0.85) across a step:
+        // must NEVER destructively clamp stored mass (zero mass loss, zero further extraction).
+        const double overH = 37361.49;
+        const double overM = overH * rho0;
+        const interior::CrustalIsostasyStepResult overStep = interior::advanceCrustalDifferentiationAndIsostasy(
+            cfg,
+            material::makeMoltenMaterial(material::MaterialIdentifier::Peridotite),
+            82000.0,
+            83000.0,
+            overH,
+            f0,
+            0.0,
+            0.0,
+            0.0,
+            400.0,
+            1.0,
+            1850.0,
+            86400.0,
+            -overM,
+            -(overM * f0),
+            overM
+        );
+        const double overTotDrift =
+            std::abs(overStep.updatedChemicalCrustMassKilogramsPerSquareMeter +
+                     overStep.updatedMantleSourceMassDeltaKilogramsPerSquareMeter) / overM;
+
+        const bool capConserved =
+            (step1.updatedChemicalCrustThicknessMeters <= cfg.maximumChemicalCrustThicknessMeters + 1.0e-6) &&
+            (step2.updatedChemicalCrustThicknessMeters <= cfg.maximumChemicalCrustThicknessMeters + 1.0e-6) &&
+            (step1.updatedChemicalCrustThicknessMeters >= cfg.maximumChemicalCrustThicknessMeters - 1.0e-3) &&
+            (step1TotDrift < 1.0e-14) &&
+            (step2TotDrift < 1.0e-14) &&
+            (step2FelsicDrift < 1.0e-14) &&
+            (std::abs(overStep.updatedChemicalCrustThicknessMeters - overH) < 1.0e-6) &&
+            (overTotDrift < 1.0e-14);
+        if (!capConserved) {
+            std::fprintf(
+                stderr,
+                "  [diag #95 P1] h1=%.4f h2=%.4f drift1=%.2e drift2=%.2e felsDrift2=%.2e overH=%.4f overDrift=%.2e\n",
+                step1.updatedChemicalCrustThicknessMeters, step2.updatedChemicalCrustThicknessMeters,
+                step1TotDrift, step2TotDrift, step2FelsicDrift,
+                overStep.updatedChemicalCrustThicknessMeters, overTotDrift
+            );
+        }
+        failures += checkInteriorCondition(
+            capConserved,
+            "Slice 4.3 (#95 follow-up P1): Exact volume-conserving 35 km cap & zero destructive input clamping (< 1e-14)"
+        );
+    }
+
+    // 14. Slice 4.3 (#95 follow-up P2 exact repro): Remelting 6 km crust @ f=0.75 returns felsic mass to the
+    //     mantle reservoir; repeated remelt -> re-extract cycles conserve BOTH total silicate mass and felsic
+    //     component mass (< 1e-14), and recycled felsic mantle produces measurably more felsic melt than depleted mantle.
+    {
+        interior::PlanetInteriorConfiguration cfg{};
+        const double h0 = 6000.0;
+        const double f0 = 0.75;
+        const double rho0 = interior::computeCrustBulkDensityKilogramsPerCubicMeter(cfg, f0);
+        double curH = h0;
+        double curF = f0;
+        double curM = h0 * rho0;
+        double curAge = 0.0;
+        double curIso = 0.0;
+        double curBed = 0.0;
+        double curMantleDelta = -curM;
+        double curMantleFelsicDelta = -(curM * curF);
+        const double initTotalBalance = curM + curMantleDelta;
+        const double initFelsicBalance = curM * curF + curMantleFelsicDelta;
+
+        double firstRemeltReturnedFelsic = 0.0;
+        double maxTotalErr = 0.0;
+        double maxFelsicErr = 0.0;
+        for (int cycle = 0; cycle < 3; ++cycle) {
+            const double prevMantleFelsic = curMantleFelsicDelta;
+            const auto remelted = interior::advanceCrustalDifferentiationAndIsostasy(
+                cfg,
+                material::makeMoltenMaterial(material::MaterialIdentifier::Peridotite),
+                0.0,
+                0.0,
+                curH,
+                curF,
+                curAge,
+                curIso,
+                curBed,
+                2050.0,
+                0.0,
+                1850.0,
+                50.0 * kSecondsPerYear,
+                curMantleDelta,
+                curMantleFelsicDelta,
+                curM
+            );
+            if (cycle == 0) {
+                firstRemeltReturnedFelsic =
+                    remelted.updatedMantleFelsicMassDeltaKilogramsPerSquareMeter - prevMantleFelsic;
+            }
+            curH = remelted.updatedChemicalCrustThicknessMeters;
+            curF = remelted.updatedCrustFelsicFraction;
+            curM = remelted.updatedChemicalCrustMassKilogramsPerSquareMeter;
+            curAge = remelted.updatedCrustAgeSeconds;
+            curIso = remelted.updatedIsostaticElevationMeters;
+            curBed = remelted.updatedBedrockElevationMeters;
+            curMantleDelta = remelted.updatedMantleSourceMassDeltaKilogramsPerSquareMeter;
+            curMantleFelsicDelta = remelted.updatedMantleFelsicMassDeltaKilogramsPerSquareMeter;
+            maxTotalErr = std::max(maxTotalErr, std::abs((curM + curMantleDelta) - initTotalBalance) / (h0 * rho0));
+            maxFelsicErr = std::max(maxFelsicErr, std::abs((curM * curF + curMantleFelsicDelta) - initFelsicBalance) / (h0 * rho0 * f0));
+
+            const auto reextracted = interior::advanceCrustalDifferentiationAndIsostasy(
+                cfg,
+                material::makeMoltenMaterial(material::MaterialIdentifier::Peridotite),
+                1000.0,
+                9000.0,
+                curH,
+                curF,
+                curAge,
+                curIso,
+                curBed,
+                400.0,
+                1.0,
+                2050.0,
+                100.0 * kSecondsPerYear,
+                curMantleDelta,
+                curMantleFelsicDelta,
+                curM
+            );
+            curH = reextracted.updatedChemicalCrustThicknessMeters;
+            curF = reextracted.updatedCrustFelsicFraction;
+            curM = reextracted.updatedChemicalCrustMassKilogramsPerSquareMeter;
+            curAge = reextracted.updatedCrustAgeSeconds;
+            curIso = reextracted.updatedIsostaticElevationMeters;
+            curBed = reextracted.updatedBedrockElevationMeters;
+            curMantleDelta = reextracted.updatedMantleSourceMassDeltaKilogramsPerSquareMeter;
+            curMantleFelsicDelta = reextracted.updatedMantleFelsicMassDeltaKilogramsPerSquareMeter;
+            maxTotalErr = std::max(maxTotalErr, std::abs((curM + curMantleDelta) - initTotalBalance) / (h0 * rho0));
+            maxFelsicErr = std::max(maxFelsicErr, std::abs((curM * curF + curMantleFelsicDelta) - initFelsicBalance) / (h0 * rho0 * f0));
+        }
+
+        // Verify Shaw (1970) sensitivity: felsic-enriched mantle (returned felsic crust) yields f_ext > 0.50,
+        // while depleted mantle yields f_ext < 0.50 (never hardcoded fixed f=0.50).
+        const auto enrichedExtract = interior::advanceCrustalDifferentiationAndIsostasy(
+            cfg,
+            material::makeMoltenMaterial(material::MaterialIdentifier::Peridotite),
+            0.0,
+            4000.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            400.0,
+            1.0,
+            1850.0,
+            kSecondsPerYear,
+            +2.0e7,
+            +1.5e7,
+            0.0
+        );
+        const auto depletedExtract = interior::advanceCrustalDifferentiationAndIsostasy(
+            cfg,
+            material::makeMoltenMaterial(material::MaterialIdentifier::Peridotite),
+            0.0,
+            4000.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            400.0,
+            1.0,
+            1850.0,
+            kSecondsPerYear,
+            -2.0e7,
+            -1.5e7,
+            0.0
+        );
+
+        const bool felsicCycleClosed =
+            (firstRemeltReturnedFelsic > 3.5e6 && firstRemeltReturnedFelsic < 4.5e6) &&
+            (maxTotalErr < 1.0e-14) &&
+            (maxFelsicErr < 1.0e-14) &&
+            (enrichedExtract.updatedCrustFelsicFraction > 0.52) &&
+            (depletedExtract.updatedCrustFelsicFraction < 0.48);
+        if (!felsicCycleClosed) {
+            std::fprintf(
+                stderr,
+                "  [diag #95 P2] retFels=%.2e maxTotErr=%.2e maxFelsErr=%.2e fEnr=%.4f fDep=%.4f\n",
+                firstRemeltReturnedFelsic, maxTotalErr, maxFelsicErr,
+                enrichedExtract.updatedCrustFelsicFraction, depletedExtract.updatedCrustFelsicFraction
+            );
+        }
+        failures += checkInteriorCondition(
+            felsicCycleClosed,
+            "Slice 4.3 (#95 follow-up P2): Mantle felsic reservoir closes repeated remelt/extraction cycles (< 1e-14) & responds to enrichment"
         );
     }
 

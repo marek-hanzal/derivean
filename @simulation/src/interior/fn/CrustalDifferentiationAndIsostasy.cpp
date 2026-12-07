@@ -1,4 +1,4 @@
-// Cohesive Slice 4.3 (#95) 3-layer Crust/Lithosphere/Asthenosphere separation, emergent Peridotite->Basalt->Granite differentiation, crust age resurfacing, and incremental Airy + thermal isostasy (291 lines).
+// Cohesive Slice 4.3 (#95) 3-layer Crust/Lithosphere/Asthenosphere separation, Shaw (1970) batch partitioning & mantle felsic mass reservoir, emergent Peridotite->Basalt->Granite differentiation, crust age resurfacing, and incremental Airy + thermal isostasy (404 lines).
 #include "interior/fn/CrustalDifferentiationAndIsostasy.hpp"
 
 #include "interior/fn/InteriorThermalEngine.hpp"
@@ -59,6 +59,15 @@ double computeInitialUpperMantleSourceMassKilogramsPerSquareMeter(
     const double upperThicknessMeters =
         std::max(configuration.mantleEffectiveThermalThicknessMeters, 1000.0) * upperFraction;
     return rhoMantle * upperThicknessMeters;
+}
+
+double computeInitialUpperMantleFelsicMassKilogramsPerSquareMeter(
+    const PlanetInteriorConfiguration& configuration
+) noexcept {
+    // Primitive upper-mantle fertile felsic-component mass fraction f_m0 = 0.10 so Shaw (1970) equilibrium
+    // batch partitioning with D_eff = f_m0 / (1 - f_m0) = 1/9 extracts f_ext = 0.50 Basalt on fresh mantle.
+    constexpr double kPrimitiveMantleFelsicFraction = 0.10;
+    return kPrimitiveMantleFelsicFraction * computeInitialUpperMantleSourceMassKilogramsPerSquareMeter(configuration);
 }
 
 double computeAsthenosphereLog10ViscosityPascalSeconds(
@@ -153,21 +162,34 @@ CrustalIsostasyStepResult advanceCrustalDifferentiationAndIsostasy(
     double surfaceSolidFraction,
     double upperMantleTemperatureKelvin,
     double deltaSeconds,
-    double currentMantleSourceMassDeltaKilogramsPerSquareMeter
+    double currentMantleSourceMassDeltaKilogramsPerSquareMeter,
+    double currentMantleFelsicMassDeltaKilogramsPerSquareMeter,
+    double currentChemicalCrustMassKilogramsPerSquareMeter
 ) noexcept {
     CrustalIsostasyStepResult result{};
     const double maxChemCrust = std::max(configuration.maximumChemicalCrustThicknessMeters, 100.0);
     const double upperRefTemp = computeUpperMantleInitialReferenceTemperatureKelvin(configuration);
     const bool isSilicate = isSilicateMagmaRegime(primaryFluidMaterial);
     const double safeLid = std::max(updatedConductiveLidThicknessMeters, 0.0);
-    double chemCrust = std::clamp(currentChemicalCrustThicknessMeters, 0.0, maxChemCrust);
     double felsicFrac = std::clamp(currentCrustFelsicFraction, 0.0, 1.0);
     double crustAge = std::max(currentCrustAgeSeconds, 0.0);
     const double initialRhoCrust = computeCrustBulkDensityKilogramsPerCubicMeter(configuration, felsicFrac);
-    double crustMass = chemCrust * initialRhoCrust;
+
+    // Shared mass/volume/composition authority (identical on CPU and GPU, #95): never destructively
+    // clamp stored thickness on input without returning mass to the mantle; derive thickness strictly
+    // from authoritative crust mass and harmonic bulk density.
+    const double safeInputThickness = std::max(currentChemicalCrustThicknessMeters, 0.0);
+    double crustMass = (currentChemicalCrustMassKilogramsPerSquareMeter >= 0.0 &&
+                        (currentChemicalCrustMassKilogramsPerSquareMeter > 0.0 || safeInputThickness <= 0.0))
+        ? currentChemicalCrustMassKilogramsPerSquareMeter
+        : (safeInputThickness * initialRhoCrust);
+    double chemCrust = crustMass / initialRhoCrust;
     double mantleSourceMassDelta = currentMantleSourceMassDeltaKilogramsPerSquareMeter;
+    double mantleFelsicMassDelta = currentMantleFelsicMassDeltaKilogramsPerSquareMeter;
     double delaminatedRestiteMass = 0.0;
     const double initialMantleSourceMass = computeInitialUpperMantleSourceMassKilogramsPerSquareMeter(configuration);
+    const double initialMantleFelsicMass = computeInitialUpperMantleFelsicMassKilogramsPerSquareMeter(configuration);
+    constexpr double kFelsicMeltPartitionCoefficient = 1.0 / 9.0; // Shaw (1970): f_m=0.10 -> f_ext=0.50
 
     const double asthenosphereLog10Vis =
         computeAsthenosphereLog10ViscosityPascalSeconds(configuration, upperMantleTemperatureKelvin);
@@ -179,6 +201,7 @@ CrustalIsostasyStepResult advanceCrustalDifferentiationAndIsostasy(
         result.updatedChemicalCrustThicknessMeters = chemCrust;
         result.updatedChemicalCrustMassKilogramsPerSquareMeter = crustMass;
         result.updatedMantleSourceMassDeltaKilogramsPerSquareMeter = mantleSourceMassDelta;
+        result.updatedMantleFelsicMassDeltaKilogramsPerSquareMeter = mantleFelsicMassDelta;
         result.delaminatedRestiteMassKilogramsPerSquareMeter = 0.0;
         result.updatedCrustFelsicFraction = felsicFrac;
         result.updatedCrustAgeSeconds = crustAge;
@@ -194,9 +217,8 @@ CrustalIsostasyStepResult advanceCrustalDifferentiationAndIsostasy(
 
     if (deltaSeconds > 0.0) {
         const bool isLockedSolid = (surfaceSolidFraction >= material::rheologicalLockupSolidFraction);
-        constexpr double kFreshMaficBasaltFelsicFraction = 0.50;
-        const double rhoFreshMafic =
-            computeCrustBulkDensityKilogramsPerCubicMeter(configuration, kFreshMaficBasaltFelsicFraction);
+        const double rhoFelsic = std::max(configuration.felsicCrustReferenceDensityKilogramsPerCubicMeter, 1000.0);
+        const double rhoMantle = std::max(configuration.mantleReferenceAsthenosphereDensityKilogramsPerCubicMeter, 1000.0);
 
         // 1. Primary solidification extraction from freshly grown conductive lid (Mantle -> Crust).
         const double lidGrowth = std::max(0.0, safeLid - std::max(previousConductiveLidThicknessMeters, 0.0));
@@ -207,7 +229,7 @@ CrustalIsostasyStepResult advanceCrustalDifferentiationAndIsostasy(
         double volcanicExtractMeters = 0.0;
         const double plumeExcessKelvin = std::max(0.0, upperMantleTemperatureKelvin - upperRefTemp);
         if (plumeExcessKelvin > 0.0 && configuration.plumeVolcanicExtractionRateMetersPerSecondAt100K > 0.0) {
-            const double normThickness = chemCrust / maxChemCrust;
+            const double normThickness = std::min(chemCrust / maxChemCrust, 1.0);
             const double capTransmission = std::max(0.0, 1.0 - normThickness * normThickness);
             const double rawRate =
                 configuration.plumeVolcanicExtractionRateMetersPerSecondAt100K *
@@ -215,36 +237,81 @@ CrustalIsostasyStepResult advanceCrustalDifferentiationAndIsostasy(
             volcanicExtractMeters = std::min(rawRate * deltaSeconds, std::max(0.0, maxChemCrust - chemCrust - primaryExtractMeters));
         }
 
-        // Remelting surface magma ocean returns exposed thin primary crust mass back to the mantle source reservoir.
+        // Remelting surface magma ocean returns both total and felsic crust mass back to the mantle source reservoir (#95).
         const bool activeSurfaceRemelt =
             (!isLockedSolid && surfaceTemperatureKelvin > configuration.crustSolidusTemperatureKelvin && crustMass > 0.0);
         if (activeSurfaceRemelt && volcanicExtractMeters <= 0.0) {
             const double remeltDecay = computeOneMinusExpMinus(deltaSeconds / (50.0 * 365.25 * 86400.0));
             const double returnedMass = (0.5 * remeltDecay) * crustMass;
+            const double returnedFelsicMass = returnedMass * felsicFrac;
             crustMass -= returnedMass;
             mantleSourceMassDelta += returnedMass;
+            mantleFelsicMassDelta += returnedFelsicMass;
             crustAge *= (1.0 - remeltDecay);
+            chemCrust = crustMass / initialRhoCrust;
         }
 
         const double totalExtractMeters = std::max(0.0, primaryExtractMeters + volcanicExtractMeters);
         if (totalExtractMeters > 0.0) {
             const double availableMantleMass = std::max(0.0, initialMantleSourceMass + mantleSourceMassDelta);
-            const double maxCrustMassCap = maxChemCrust * rhoFreshMafic;
-            const double maxAddableMass = std::min(availableMantleMass, std::max(0.0, maxCrustMassCap - crustMass));
-            const double extractedMass = std::min(totalExtractMeters * rhoFreshMafic, maxAddableMass);
+            const double availableMantleFelsicMass = std::clamp(
+                initialMantleFelsicMass + mantleFelsicMassDelta,
+                0.0,
+                availableMantleMass
+            );
+            const double availableMantleUltramaficMass = std::max(0.0, availableMantleMass - availableMantleFelsicMass);
+            const double mantleFelsicFrac =
+                (availableMantleMass > 1.0e-6) ? (availableMantleFelsicMass / availableMantleMass) : 0.0;
+
+            // Shaw (1970) equilibrium batch partial-melting partitioning: primitive mantle (f_m = 0.10) yields
+            // fresh basalt (f_ext = 0.50); remelted felsic crust enriches f_m (> 0.50); depleted mantle lowers f_ext.
+            const double extractFelsicFracTarget = (mantleFelsicFrac > 0.0)
+                ? std::clamp(
+                      mantleFelsicFrac /
+                          (mantleFelsicFrac + kFelsicMeltPartitionCoefficient * (1.0 - mantleFelsicFrac)),
+                      0.0,
+                      1.0
+                  )
+                : 0.0;
+            const double rhoExtractTarget =
+                computeCrustBulkDensityKilogramsPerCubicMeter(configuration, extractFelsicFracTarget);
+
+            // Exact harmonic volume-conserving thickness cap: h_new = h_old + dM_f/rho_f + dM_u/rho_m <= maxChemCrust.
+            const double remainingThicknessCapMeters = std::max(0.0, maxChemCrust - chemCrust);
+            const double cappedExtractMeters = std::min(totalExtractMeters, remainingThicknessCapMeters);
+            double extractedMass = std::min(cappedExtractMeters * rhoExtractTarget, availableMantleMass);
             if (extractedMass > 0.0) {
-                const double oldCrustMass = crustMass;
-                const double newCrustMass = oldCrustMass + extractedMass;
-                felsicFrac = std::clamp(
-                    (oldCrustMass * felsicFrac + extractedMass * kFreshMaficBasaltFelsicFraction) / newCrustMass,
-                    0.0,
-                    1.0
+                const double minFelsicMass = std::max(0.0, extractedMass - availableMantleUltramaficMass);
+                const double maxFelsicMass = std::min(extractedMass, availableMantleFelsicMass);
+                double extractedFelsicMass = std::clamp(
+                    extractedMass * extractFelsicFracTarget,
+                    minFelsicMass,
+                    maxFelsicMass
                 );
-                // Active volcanic emplacement resurfaces the column, resetting age proportionally to mass fraction.
-                const double survivingFraction = oldCrustMass / newCrustMass;
-                crustAge = (crustAge + deltaSeconds) * survivingFraction;
-                crustMass = newCrustMass;
-                mantleSourceMassDelta -= extractedMass;
+                const double addedThicknessMeters =
+                    extractedFelsicMass / rhoFelsic + (extractedMass - extractedFelsicMass) / rhoMantle;
+                if (addedThicknessMeters > remainingThicknessCapMeters && addedThicknessMeters > 1.0e-12) {
+                    const double volumeScale = remainingThicknessCapMeters / addedThicknessMeters;
+                    extractedMass *= volumeScale;
+                    extractedFelsicMass *= volumeScale;
+                }
+                if (extractedMass > 0.0) {
+                    const double oldCrustMass = crustMass;
+                    const double newCrustMass = oldCrustMass + extractedMass;
+                    felsicFrac = std::clamp(
+                        (oldCrustMass * felsicFrac + extractedFelsicMass) / newCrustMass,
+                        0.0,
+                        1.0
+                    );
+                    // Active volcanic emplacement resurfaces the column, resetting age proportionally to mass fraction.
+                    const double survivingFraction = oldCrustMass / newCrustMass;
+                    crustAge = (crustAge + deltaSeconds) * survivingFraction;
+                    crustMass = newCrustMass;
+                    mantleSourceMassDelta -= extractedMass;
+                    mantleFelsicMassDelta -= extractedFelsicMass;
+                } else if (isLockedSolid) {
+                    crustAge += deltaSeconds;
+                }
             } else if (isLockedSolid) {
                 crustAge += deltaSeconds;
             }
@@ -260,7 +327,7 @@ CrustalIsostasyStepResult advanceCrustalDifferentiationAndIsostasy(
 
         // 3. Basal crustal anatexis + dense ultramafic restite delamination (Taylor & McLennan 1985; Hawkesworth & Kemp 2006).
         //    Strictly conserves BOTH total silicate mass (M_crust + M_mantle_source == const) and felsic component mass
-        //    (M_felsic = f * M_crust == const) by returning dense restite (f_restite = 0) into the mantle source reservoir.
+        //    (M_felsic = f * M_crust == const) by returning pure ultramafic restite (f_restite = 0) to the mantle.
         if (chemCrust >= configuration.crustalReworkingThresholdThicknessMeters &&
             upperMantleTemperatureKelvin > configuration.crustalReworkingTemperatureThresholdKelvin &&
             configuration.crustalReworkingTimescaleSeconds > 0.0 &&
@@ -319,6 +386,7 @@ CrustalIsostasyStepResult advanceCrustalDifferentiationAndIsostasy(
     result.updatedChemicalCrustThicknessMeters = chemCrust;
     result.updatedChemicalCrustMassKilogramsPerSquareMeter = crustMass;
     result.updatedMantleSourceMassDeltaKilogramsPerSquareMeter = mantleSourceMassDelta;
+    result.updatedMantleFelsicMassDeltaKilogramsPerSquareMeter = mantleFelsicMassDelta;
     result.delaminatedRestiteMassKilogramsPerSquareMeter = delaminatedRestiteMass;
     result.updatedCrustFelsicFraction = felsicFrac;
     result.updatedCrustAgeSeconds = crustAge;

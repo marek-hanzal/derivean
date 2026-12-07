@@ -23,11 +23,12 @@ struct GpuPlanetMantleLayerState {
     float dynamicTopographyMeters = 0.0f;
     float isostaticBedrockOffsetMeters = 0.0f;
 
-    // float4 #3: Slice 4.3 conserved silicate mass reservoirs [kg/m^2]: M_crust + M_mantle_source == const.
+    // float4 #3: Slice 4.3 conserved silicate & felsic mass reservoirs [kg/m^2]:
+    // M_crust + M_mantle_source == const and f_crust * M_crust + M_felsic_mantle == const (#95).
     float chemicalCrustMassKilogramsPerSquareMeter = 0.0f;
     float mantleSourceMassDeltaKilogramsPerSquareMeter = 0.0f;
     float cumulativeDelaminatedRestiteMassKilogramsPerSquareMeter = 0.0f;
-    float reservedMassPadding = 0.0f;
+    float mantleFelsicMassDeltaKilogramsPerSquareMeter = 0.0f;
 };
 
 static_assert(sizeof(GpuPlanetMantleLayerState) == 64U, "GpuPlanetMantleLayerState must be 4 x float4 (64 bytes)");
