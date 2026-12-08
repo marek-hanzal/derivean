@@ -64,29 +64,38 @@ bool verifyConnectedColumnInspector(const render::device::GraphicsDevice& graphi
     const double initialEnergy = number("column-gravitational-energy");
     const bool starting = heights("15.00 mm", "5.00 mm") && balanced() &&
         initialLeft > 100.0f && initialRight > 30.0f && initialLeft > 2.0f * initialRight &&
-        content("column-elapsed-seconds") == "0.0 ms" && number("column-volume-flow") == 0.0 &&
+        content("column-elapsed-seconds") == "0.0 min" && number("column-volume-flow") == 0.0 &&
+        number("column-heat-generated") == 0.0 && number("column-viscous-power") == 0.0 &&
+        content("column-passage-viscosity") == "10.0 Pa·s" &&
         number("column-hydrostatic-head") > 185.0 && number("column-hydrostatic-head") < 190.0;
-    const bool first = click("advance-columns-eighth-period") && heights("13.54 mm", "6.46 mm") && balanced() &&
-        number("column-volume-flow") > 3.5 && number("column-volume-flow") < 3.7 &&
+    const bool first = click("advance-columns-one-minute") && heights("14.14 mm", "5.86 mm") && balanced() &&
+        content("column-elapsed-seconds") == "1.0 min" &&
+        number("column-volume-flow") > 1.2 && number("column-volume-flow") < 1.4 &&
+        number("column-viscous-power") > 0.19 && number("column-viscous-power") < 0.22 &&
         liquidHeight("left-communicating-column-liquid") < initialLeft &&
         liquidHeight("right-communicating-column-liquid") > initialRight;
-    const bool levelInMotion = click("advance-columns-eighth-period") && heights("10.00 mm", "10.00 mm") && balanced() &&
-        number("column-hydrostatic-head") == 0.0 && number("column-volume-flow") > 5.0 &&
-        std::abs(liquidHeight("left-communicating-column-liquid") - liquidHeight("right-communicating-column-liquid")) < 0.1f &&
-        std::abs(number("column-kinetic-energy") + number("column-gravitational-energy") - initialEnergy) < 0.002;
-    const bool reversed = click("advance-columns-quarter-period") && heights("5.00 mm", "15.00 mm") && balanced() &&
-        number("column-volume-flow") == 0.0 && number("column-hydrostatic-head") < -185.0 &&
-        click("advance-columns-eighth-period") && number("column-volume-flow") < -3.5 && balanced();
+    const double firstHeat = number("column-heat-generated");
+    const bool later = click("advance-columns-five-minutes") && heights("11.62 mm", "8.38 mm") && balanced() &&
+        content("column-elapsed-seconds") == "6.0 min" &&
+        number("column-volume-flow") > 0.49 && number("column-volume-flow") < 0.53 &&
+        firstHeat > 14.0 && firstHeat < 15.0 && number("column-heat-generated") > firstHeat;
+    const bool settled = click("advance-columns-one-hour") && heights("10.00 mm", "10.00 mm") && balanced() &&
+        content("column-elapsed-seconds") == "66.0 min" && number("column-volume-flow") == 0.0 &&
+        number("column-heat-generated") > 46.9 && number("column-heat-generated") < 47.2 &&
+        std::abs(number("column-heat-generated") + number("column-kinetic-energy") +
+            number("column-gravitational-energy") - initialEnergy) < 0.002;
     const bool resting = click("start-equal-columns") && heights("10.00 mm", "10.00 mm") &&
-        click("advance-columns-quarter-period") && heights("10.00 mm", "10.00 mm") &&
-        number("column-volume-flow") == 0.0 && number("column-kinetic-energy") == 0.0 && balanced();
+        click("advance-columns-one-hour") && heights("10.00 mm", "10.00 mm") &&
+        number("column-volume-flow") == 0.0 && number("column-kinetic-energy") == 0.0 &&
+        number("column-heat-generated") == 0.0 && balanced();
     const bool reset = click("reset-connected-columns") && heights("10.00 mm", "10.00 mm") &&
-        content("column-elapsed-seconds") == "0.0 ms" && click("start-unequal-columns") &&
-        heights("15.00 mm", "5.00 mm") && content("column-elapsed-seconds") == "0.0 ms" && balanced();
-    std::printf("[connected-columns] Initial %s, transfer %s, level in motion %s, reversal %s, rest %s, reset %s.\n",
-        starting ? "PASS" : "FAIL", first ? "PASS" : "FAIL", levelInMotion ? "PASS" : "FAIL",
-        reversed ? "PASS" : "FAIL", resting ? "PASS" : "FAIL", reset ? "PASS" : "FAIL");
-    return starting && first && levelInMotion && reversed && resting && reset;
+        content("column-elapsed-seconds") == "0.0 min" && click("start-unequal-columns") &&
+        heights("15.00 mm", "5.00 mm") && content("column-elapsed-seconds") == "0.0 min" &&
+        number("column-heat-generated") == 0.0 && balanced();
+    std::printf("[connected-columns] Initial %s, transfer %s, relaxation %s, heat balance at rest %s, equal start %s, reset %s.\n",
+        starting ? "PASS" : "FAIL", first ? "PASS" : "FAIL", later ? "PASS" : "FAIL",
+        settled ? "PASS" : "FAIL", resting ? "PASS" : "FAIL", reset ? "PASS" : "FAIL");
+    return starting && first && later && settled && resting && reset;
 }
 
 } // namespace derivean::application::test

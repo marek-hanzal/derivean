@@ -16,6 +16,7 @@ namespace derivean::application::ui {
         elasticSampleFluidGapMeters,
         elasticSampleLiquid.carrierDensityKilogramsPerCubicMeter,
         gravityMetersPerSecondSquared,
+        elasticSampleFluidViscosityPascalSeconds,
     };
 }
 

@@ -12,8 +12,9 @@
         </div>
         <div class="time-jump-group">
             <button id="reset-connected-columns" class="time-jump-button">Reset</button>
-            <button id="advance-columns-eighth-period" class="time-jump-button"></button>
-            <button id="advance-columns-quarter-period" class="time-jump-button"></button>
+            <button id="advance-columns-one-minute" class="time-jump-button">+1 min</button>
+            <button id="advance-columns-five-minutes" class="time-jump-button">+5 min</button>
+            <button id="advance-columns-one-hour" class="time-jump-button">+1 h</button>
         </div>
         <div id="connected-column-status" class="metric-warm"></div>
     </div>
@@ -47,6 +48,9 @@
                 <div class="metric-row">
                     <span class="metric-label">Volume flow (positive to the right)</span><span id="column-volume-flow" class="metric-value"></span>
                 </div>
+                <div class="metric-row">
+                    <span class="metric-label">Viscous heating</span><span id="column-viscous-power" class="metric-value"></span>
+                </div>
             </div>
 
             <div class="connected-column-cards connected-column-side-cards">
@@ -55,13 +59,15 @@
                     <div class="metric-row"><span class="metric-label">Total liquid mass</span><span id="column-total-mass" class="metric-value"></span></div>
                     <div class="metric-row"><span class="metric-label">Mass drift</span><span id="column-mass-drift" class="metric-value"></span></div>
                     <div class="metric-row connected-column-energy-start"><span class="metric-label">Gravitational energy</span><span id="column-gravitational-energy" class="metric-value"></span></div>
-                    <div class="metric-row"><span class="metric-label">Kinetic energy</span><span id="column-kinetic-energy" class="metric-warm"></span></div>
+                    <div class="metric-row"><span class="metric-label">Kinetic energy</span><span id="column-kinetic-energy" class="metric-value"></span></div>
+                    <div class="metric-row"><span class="metric-label">Heat generated</span><span id="column-heat-generated" class="metric-warm"></span></div>
                     <div class="metric-row"><span class="metric-label">Energy drift</span><span id="column-energy-drift" class="metric-value"></span></div>
                 </div>
                 <div class="diagnostic-card connected-column-card">
                     <div class="panel-heading">Fixture</div>
                     <div class="metric-row"><span class="metric-label">Gravity</span><span id="column-gravity" class="metric-value"></span></div>
                     <div class="metric-row"><span class="metric-label">Passage height</span><span id="column-passage-height" class="metric-value"></span></div>
+                    <div class="metric-row"><span class="metric-label">Dynamic viscosity</span><span id="column-passage-viscosity" class="metric-value"></span></div>
                 </div>
             </div>
         </div>

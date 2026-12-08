@@ -13,12 +13,13 @@ namespace derivean::application::ui {
 namespace {
 
 constexpr char resetIdentifier[] = "reset-connected-columns";
-constexpr char eighthPeriodIdentifier[] = "advance-columns-eighth-period";
-constexpr char quarterPeriodIdentifier[] = "advance-columns-quarter-period";
+constexpr char oneMinuteIdentifier[] = "advance-columns-one-minute";
+constexpr char fiveMinutesIdentifier[] = "advance-columns-five-minutes";
+constexpr char oneHourIdentifier[] = "advance-columns-one-hour";
 constexpr char unequalStartIdentifier[] = "start-unequal-columns";
 constexpr char equalStartIdentifier[] = "start-equal-columns";
-constexpr double eighthPeriodFraction = 1.0 / 8.0;
-constexpr double quarterPeriodFraction = 1.0 / 4.0;
+constexpr double secondsPerMinute = 60.0;
+constexpr double secondsPerHour = 60.0 * secondsPerMinute;
 
 } // namespace
 
@@ -35,7 +36,7 @@ ConnectedColumnControls::~ConnectedColumnControls() {
 
 bool ConnectedColumnControls::attach() {
     constexpr std::array identifiers{
-        resetIdentifier, eighthPeriodIdentifier, quarterPeriodIdentifier, unequalStartIdentifier, equalStartIdentifier,
+        resetIdentifier, oneMinuteIdentifier, fiveMinutesIdentifier, oneHourIdentifier, unequalStartIdentifier, equalStartIdentifier,
     };
     static_assert(identifiers.size() == std::tuple_size_v<decltype(buttons_)>);
     for (std::size_t index = 0; index < identifiers.size(); ++index) {
@@ -49,6 +50,7 @@ bool ConnectedColumnControls::attach() {
 
     setDocumentElementNumber(document_, "column-gravity", "%.2f m/s²", geometry_.gravityMetersPerSecondSquared);
     setDocumentElementNumber(document_, "column-passage-height", "%.2f mm", geometry_.passageTopMeters * 1000.0);
+    setDocumentElementNumber(document_, "column-passage-viscosity", "%.1f Pa·s", geometry_.passageDynamicViscosityPascalSeconds);
     return reset(false);
 }
 
@@ -64,17 +66,12 @@ bool ConnectedColumnControls::reset(bool equalLevels) {
     equalLevels_ = equalLevels;
     document_.GetElementById(equalStartIdentifier)->SetClass("is-active", equalLevels);
     document_.GetElementById(unequalStartIdentifier)->SetClass("is-active", !equalLevels);
-    setDocumentElementNumber(document_, eighthPeriodIdentifier, "+%.1f ms",
-        eighthPeriodFraction * initial_.undampedPeriodSeconds * 1000.0);
-    setDocumentElementNumber(document_, quarterPeriodIdentifier, "+%.1f ms",
-        quarterPeriodFraction * initial_.undampedPeriodSeconds * 1000.0);
-    publishConnectedColumnReadings(document_, *reading, initial_, state_.leftToRightFlowCubicMetersPerSecond, elapsedSeconds_);
+    publishConnectedColumnReadings(document_, *reading, initial_, state_, elapsedSeconds_);
     return true;
 }
 
-bool ConnectedColumnControls::advance(double periodFraction) {
+bool ConnectedColumnControls::advance(double stepSeconds) {
     using namespace simulation::connectedLiquidColumns;
-    const double stepSeconds = periodFraction * initial_.undampedPeriodSeconds;
     const auto next = advanceConnectedLiquidColumns(geometry_, state_, stepSeconds);
     if (!next) {
         return false;
@@ -85,7 +82,7 @@ bool ConnectedColumnControls::advance(double periodFraction) {
     }
     state_ = *next;
     elapsedSeconds_ += stepSeconds;
-    publishConnectedColumnReadings(document_, *reading, initial_, state_.leftToRightFlowCubicMetersPerSecond, elapsedSeconds_);
+    publishConnectedColumnReadings(document_, *reading, initial_, state_, elapsedSeconds_);
     return true;
 }
 
@@ -94,10 +91,12 @@ void ConnectedColumnControls::ProcessEvent(Rml::Event& event) {
     bool updated = false;
     if (identifier == resetIdentifier) {
         updated = reset(equalLevels_);
-    } else if (identifier == eighthPeriodIdentifier) {
-        updated = advance(eighthPeriodFraction);
-    } else if (identifier == quarterPeriodIdentifier) {
-        updated = advance(quarterPeriodFraction);
+    } else if (identifier == oneMinuteIdentifier) {
+        updated = advance(secondsPerMinute);
+    } else if (identifier == fiveMinutesIdentifier) {
+        updated = advance(5.0 * secondsPerMinute);
+    } else if (identifier == oneHourIdentifier) {
+        updated = advance(secondsPerHour);
     } else if (identifier == unequalStartIdentifier || identifier == equalStartIdentifier) {
         updated = reset(identifier == equalStartIdentifier);
     }

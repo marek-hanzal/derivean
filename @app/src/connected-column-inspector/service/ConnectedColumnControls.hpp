@@ -27,11 +27,11 @@ public:
 
 private:
     bool reset(bool equalLevels);
-    bool advance(double periodFraction);
+    bool advance(double stepSeconds);
 
     Rml::ElementDocument& document_;
     const simulation::connectedLiquidColumns::ConnectedLiquidColumnGeometry geometry_;
-    std::array<Rml::Element*, 5> buttons_{};
+    std::array<Rml::Element*, 6> buttons_{};
     simulation::connectedLiquidColumns::ConnectedLiquidColumnState state_{};
     simulation::connectedLiquidColumns::ConnectedLiquidColumnReadings initial_{};
     double elapsedSeconds_ = 0.0;
