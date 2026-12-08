@@ -84,7 +84,7 @@ void resolvePhaseOpticalMaterialIndices(
 }
 
 // Preserves differentiated solid rock lithologies (e.g. Basalt, Granite) across surface stepping,
-// AMR coupling, shifts, and radiative jumps when a column remains rheologically locked (#95).
+// AMR coupling, shifts, and radiative jumps when both phases can retain rock lithology (#95, #358).
 uint preserveDifferentiatedSolidMaterialIndex(
     uint previousMaterialIndex,
     float previousSolidFraction,
@@ -95,7 +95,8 @@ uint preserveDifferentiatedSolidMaterialIndex(
     if (previousMaterialIndex != equilibratedMaterialIndex &&
         isEquilibratedLocked &&
         previousSolidFraction >= kRheologicalLockupSolidFraction &&
-        isRetainableSolidMaterialIndex(previousMaterialIndex, materialTable)) {
+        isRetainableSolidMaterialIndex(previousMaterialIndex, materialTable) &&
+        isRetainableSolidMaterialIndex(equilibratedMaterialIndex, materialTable)) {
         return previousMaterialIndex;
     }
     return equilibratedMaterialIndex;
