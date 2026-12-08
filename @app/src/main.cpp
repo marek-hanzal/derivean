@@ -1,10 +1,11 @@
-// Cohesive SDL desktop loop ordering input, frame preparation, camera projection and GPU presentation (258 lines).
+// Cohesive SDL desktop loop ordering input, frame preparation, camera projection and GPU presentation (279 lines).
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
 #include "camera/fn/CameraOperations.hpp"
 #include "device/service/GraphicsDevice.hpp"
 #include "frame/fn/RecordSimulationAndCaptureTelemetry.hpp"
 #include "gpu/constant/GpuSurfaceDomainConstants.hpp"
 #include "input/fn/DesktopInputHandler.hpp"
+#include "input/service/OrbitalPointerPicking.hpp"
 #include "math/fn/Vector3DoubleOperations.hpp"
 #include "player/fn/StepPlayerLocomotion.hpp"
 #include "simulation/service/GpuSimulationEngine.hpp"
@@ -95,6 +96,18 @@ int main(int /*argumentCount*/, char** /*argumentValues*/) {
         return 1;
     }
 
+    application::input::OrbitalPointerPicking orbitalPicking;
+    if (!orbitalPicking.initialize(graphicsDevice)) {
+        orbitalPicking.shutdown();
+        diagnosticOverlay.shutdown();
+        worldRenderer.shutdown();
+        gpuSimulationEngine.shutdown();
+        graphicsDevice.shutdown();
+        SDL_DestroyWindow(mainWindow);
+        SDL_Quit();
+        return 1;
+    }
+
     application::input::DesktopInputState inputState{};
     std::uint64_t previousCounterTicks = SDL_GetTicksNS();
     std::uint64_t frameCounter = 0ULL;
@@ -129,6 +142,7 @@ int main(int /*argumentCount*/, char** /*argumentValues*/) {
             );
         }
 
+        const auto orbitalHover = orbitalPicking.update(mainWindow, worldState, inputState, viewport);
         application::input::applySurfaceKeyboardMovement(mainWindow, worldState, inputState, frameDeltaSeconds);
 
         const auto framePreparationStartTime = std::chrono::steady_clock::now();
@@ -165,7 +179,8 @@ int main(int /*argumentCount*/, char** /*argumentValues*/) {
                 frameDeltaSeconds,
                 smoothedFramesPerSecond,
                 previousFramePreparationAndSubmissionMilliseconds,
-                requestPlanetSnapshot
+                requestPlanetSnapshot,
+                orbitalHover
             ));
 
             const auto& activeProbe = gpuSimulationEngine.latestProbeResult();
@@ -216,6 +231,7 @@ int main(int /*argumentCount*/, char** /*argumentValues*/) {
                 });
             }
 
+            const glm::mat4 viewProjection = projectionMatrix * viewMatrix;
             const bool colorTargetReady = worldRenderer.drawWorld(
                 commandBuffer,
                 swapchainTexture,
@@ -223,7 +239,7 @@ int main(int /*argumentCount*/, char** /*argumentValues*/) {
                 {swapchainWidth, swapchainHeight},
                 gpuSimulationEngine,
                 worldState,
-                projectionMatrix * viewMatrix,
+                viewProjection,
                 cameraPosition,
                 shadingDirection,
                 SDL_GetWindowDisplayScale(mainWindow)
@@ -233,6 +249,10 @@ int main(int /*argumentCount*/, char** /*argumentValues*/) {
             }
 
             SDL_GPUFence* frameFence = SDL_SubmitGPUCommandBufferAndAcquireFence(commandBuffer);
+            orbitalPicking.rememberPresentedDepth(
+                frameFence != nullptr && worldRenderer.orbitalGlobeDepthRecorded() ? depthTarget : nullptr,
+                {swapchainWidth, swapchainHeight}, viewProjection, inputState.orbitalPointerGeneration
+            );
             diagnosticOverlay.finishFrameSubmission(frameFence != nullptr);
             worldRenderer.resolveHorizonSubmission(commandBuffer, frameFence != nullptr);
             gpuSimulationEngine.trackSubmittedFence(frameFence, requestPlanetSnapshot, &worldState);
@@ -248,6 +268,7 @@ int main(int /*argumentCount*/, char** /*argumentValues*/) {
         ++frameCounter;
     }
 
+    orbitalPicking.shutdown();
     diagnosticOverlay.shutdown();
     worldRenderer.shutdown();
     gpuSimulationEngine.shutdown();

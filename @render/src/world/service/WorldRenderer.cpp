@@ -1,4 +1,4 @@
-// Records the world render passes together so the globe, local surface, horizon, shadows and sky share the same camera and render targets (1361 lines).
+// Records the world render passes together so the globe, local surface, horizon, shadows and sky share the same camera and render targets (1363 lines).
 #include "world/service/WorldRenderer.hpp"
 
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
@@ -550,6 +550,7 @@ bool WorldRenderer::drawWorld(
     const glm::vec3& shadingDirectionUnit,
     float displayPixelScale
 ) const {
+    orbitalGlobeDepthRecorded_ = false;
     if (commandBuffer == nullptr || colorTargetTexture == nullptr) {
         return false;
     }
@@ -1348,6 +1349,7 @@ bool WorldRenderer::drawWorld(
     }
 
     SDL_EndGPURenderPass(renderPass);
+    orbitalGlobeDepthRecorded_ = drewOrbitalGlobe && !worldState.cameraState.orbitalFlatMapEnabled;
     if (drewOrbitalGlobe) {
         drawOrbitalPlayerMarker(
             commandBuffer, orbitalPlayerMarkerPipeline_, colorTargetTexture, viewportSizePixels,

@@ -3,15 +3,8 @@
 #include "globe/type/GlobeRaycastHit.hpp"
 
 #include <glm/vec2.hpp>
-#include <glm/vec3.hpp>
 
 namespace derivean::engine::globe {
-
-GlobeRaycastHit raycastOrbitalGlobe(
-    const glm::vec3& rayOrigin,
-    const glm::vec3& rayDirectionUnit,
-    float globeRadius
-) noexcept;
 
 // Computes NDC (scaleX, scaleY) for the 2:1 equirectangular flat map projection matching original DeRivean.
 [[nodiscard]] glm::vec2 computeOrbitalFlatMapScale(
