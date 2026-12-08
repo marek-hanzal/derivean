@@ -1,0 +1,137 @@
+#include "sphere/fn/BuildVoronoiSphereGrid.hpp"
+
+#include "math/fn/Vector3DoubleOperations.hpp"
+
+#include <algorithm>
+#include <array>
+
+namespace derivean::simulation::sphere {
+
+namespace {
+
+DelaunayBarycentricLocation walkDelaunayFromStartingTriangle(
+    const VoronoiSphereGrid& grid,
+    const math::Vector3Double& unitDirection,
+    std::uint32_t startingTriangleIndex
+) noexcept {
+    std::uint32_t currentTriangleIndex = startingTriangleIndex;
+    double signedVolume0 = 0.0;
+    double signedVolume1 = 0.0;
+    double signedVolume2 = 0.0;
+
+    for (std::uint32_t walkStep = 0; walkStep < 24U; ++walkStep) {
+        const DelaunayTriangle& triangle = grid.triangles[currentTriangleIndex];
+        const math::Vector3Double& vertex0 = grid.cellDirections[triangle.vertexIndices[0]];
+        const math::Vector3Double& vertex1 = grid.cellDirections[triangle.vertexIndices[1]];
+        const math::Vector3Double& vertex2 = grid.cellDirections[triangle.vertexIndices[2]];
+
+        signedVolume0 = math::computeDotProduct(unitDirection, math::computeCrossProduct(vertex0, vertex1));
+        signedVolume1 = math::computeDotProduct(unitDirection, math::computeCrossProduct(vertex1, vertex2));
+        signedVolume2 = math::computeDotProduct(unitDirection, math::computeCrossProduct(vertex2, vertex0));
+
+        if (signedVolume0 >= -1.0e-13 && signedVolume1 >= -1.0e-13 && signedVolume2 >= -1.0e-13) {
+            break;
+        }
+        if (signedVolume0 <= signedVolume1 && signedVolume0 <= signedVolume2) {
+            currentTriangleIndex = triangle.neighborTriangleIndices[0];
+        } else if (signedVolume1 <= signedVolume2) {
+            currentTriangleIndex = triangle.neighborTriangleIndices[1];
+        } else {
+            currentTriangleIndex = triangle.neighborTriangleIndices[2];
+        }
+    }
+
+    const DelaunayTriangle& matchedTriangle = grid.triangles[currentTriangleIndex];
+    const double clampedWeight0 = std::max(0.0, signedVolume1);
+    const double clampedWeight1 = std::max(0.0, signedVolume2);
+    const double clampedWeight2 = std::max(0.0, signedVolume0);
+    const double weightSum = clampedWeight0 + clampedWeight1 + clampedWeight2;
+    const double inverseWeightSum = (weightSum > 1.0e-18) ? (1.0 / weightSum) : 1.0;
+
+    const std::array<double, 3> weights = {
+        clampedWeight0 * inverseWeightSum,
+        clampedWeight1 * inverseWeightSum,
+        clampedWeight2 * inverseWeightSum,
+    };
+
+    std::uint32_t nearestCellIndex = matchedTriangle.vertexIndices[0];
+    double bestVertexDot = math::computeDotProduct(unitDirection, grid.cellDirections[nearestCellIndex]);
+    for (std::uint32_t cornerSlot = 1U; cornerSlot < 3U; ++cornerSlot) {
+        const std::uint32_t candidateCell = matchedTriangle.vertexIndices[cornerSlot];
+        const double candidateDot = math::computeDotProduct(unitDirection, grid.cellDirections[candidateCell]);
+        if (candidateDot > bestVertexDot) {
+            bestVertexDot = candidateDot;
+            nearestCellIndex = candidateCell;
+        }
+    }
+
+    return DelaunayBarycentricLocation{
+        currentTriangleIndex,
+        nearestCellIndex,
+        matchedTriangle.vertexIndices,
+        weights,
+    };
+}
+
+} // namespace
+
+DelaunayBarycentricLocation locateDelaunayBarycentric(
+    const VoronoiSphereGrid& grid,
+    const math::Vector3Double& unitDirection
+) noexcept {
+    // Descend icosahedral hierarchy in O(log(totalCellCount)) dot products.
+    std::uint32_t activeNodeIndex = grid.rootHierarchyNodeIndices[0];
+    double bestRootDot = -2.0;
+    for (const std::uint32_t rootIndex : grid.rootHierarchyNodeIndices) {
+        const double alignment = math::computeDotProduct(unitDirection, grid.hierarchyNodes[rootIndex].centroidDirection);
+        if (alignment > bestRootDot) {
+            bestRootDot = alignment;
+            activeNodeIndex = rootIndex;
+        }
+    }
+
+    while (!grid.hierarchyNodes[activeNodeIndex].isLeafNode) {
+        const auto& children = grid.hierarchyNodes[activeNodeIndex].childNodeIndices;
+        std::uint32_t bestChild = children[0];
+        double bestChildDot = -2.0;
+        for (std::uint32_t childSlot = 0; childSlot < 4U; ++childSlot) {
+            const std::uint32_t candidateIndex = children[childSlot];
+            const double alignment = math::computeDotProduct(unitDirection, grid.hierarchyNodes[candidateIndex].centroidDirection);
+            if (alignment > bestChildDot) {
+                bestChildDot = alignment;
+                bestChild = candidateIndex;
+            }
+        }
+        activeNodeIndex = bestChild;
+    }
+
+    return walkDelaunayFromStartingTriangle(grid, unitDirection, grid.hierarchyNodes[activeNodeIndex].leafTriangleIndex);
+}
+
+DelaunayBarycentricLocation locateDelaunayBarycentricWithHint(
+    const VoronoiSphereGrid& grid,
+    const math::Vector3Double& unitDirection,
+    std::uint32_t& hintTriangleIndex
+) noexcept {
+    if (hintTriangleIndex < static_cast<std::uint32_t>(grid.triangles.size())) {
+        const double alignment = math::computeDotProduct(unitDirection, grid.triangles[hintTriangleIndex].centroidDirection);
+        if (alignment > 0.85) {
+            const DelaunayBarycentricLocation location =
+                walkDelaunayFromStartingTriangle(grid, unitDirection, hintTriangleIndex);
+            hintTriangleIndex = location.triangleIndex;
+            return location;
+        }
+    }
+    const DelaunayBarycentricLocation location = locateDelaunayBarycentric(grid, unitDirection);
+    hintTriangleIndex = location.triangleIndex;
+    return location;
+}
+
+std::uint32_t locateVoronoiCell(
+    const VoronoiSphereGrid& grid,
+    const math::Vector3Double& unitDirection
+) noexcept {
+    return locateDelaunayBarycentric(grid, unitDirection).nearestCellIndex;
+}
+
+} // namespace derivean::simulation::sphere

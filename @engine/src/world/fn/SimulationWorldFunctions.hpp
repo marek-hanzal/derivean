@@ -4,6 +4,7 @@
 
 #include "gpu/type/GpuSurfaceProbeResult.hpp"
 #include "math/type/Vector3Double.hpp"
+#include "world/inspection/type/SurfaceReliefEnvelope.hpp"
 #include "world/type/FrameDiagnosticReport.hpp"
 #include "world/type/SimulationWorldState.hpp"
 
@@ -73,13 +74,6 @@ double computeReadyOrbitalWarpStepSeconds(
 
 // Reports active continuous playback or a queued quantum that can run now.
 bool hasActiveOrbitalTimeWarpWork(const SimulationWorldState& worldState) noexcept;
-
-// Authoritative planetary surface elevation envelope [m] relative to reference sphere planetRadiusMeters (datum = 0 m).
-// Derived from PlanetConfiguration + PlanetInteriorConfiguration physical bounds and observed latestPlanetDiagnostics (#120).
-struct SurfaceReliefEnvelope {
-    double minSurfaceElevationMeters = -11256.0;
-    double maxSurfaceElevationMeters = 11256.0;
-};
 
 // Computes the conservative global surface elevation envelope [m] (relative to planetRadiusMeters) shared by
 // the planetary horizon crosshair probe and flight collision clearance checks (#120).
