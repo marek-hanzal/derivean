@@ -1,18 +1,255 @@
-// Cohesive GPU contract test suite for #77 mixed melt/crust AMR coupling, conservative restriction equilibration, and reflux (546 lines).
+// Cohesive GPU contract test suite for #77 mixed melt/crust AMR coupling, conservative restriction equilibration, and reflux (783 lines).
 #include "GpuContractTestHelpers.hpp"
 #include "GpuContractTests.hpp"
 
 #include "material/fn/MaterialCatalog.hpp"
 #include "material/fn/PhaseEquilibrium.hpp"
 #include "material/type/MaterialIdentifier.hpp"
+#include "simulation/fn/GpuResourceFactory.hpp"
+#include "simulation/fn/GpuTransferOperations.hpp"
+#include "simulation/fn/SurfaceComputeDispatch.hpp"
+#include "simulation/type/SurfaceCouplingRefluxUniforms.hpp"
 #include "world/fn/SimulationWorldFunctions.hpp"
 
+#include <SDL3/SDL_timer.h>
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <memory>
 #include <vector>
 
 namespace derivean::application::test {
+
+namespace {
+
+engine::gpu::GpuSurfaceCellState makeRefluxWaterColumn(float depthMeters, float eastSpeedMetersPerSecond) {
+    constexpr auto waterMaterial = simulation::material::MaterialIdentifier::Water;
+    constexpr float temperatureKelvin = 290.0f;
+    const double enthalpy = depthMeters *
+        simulation::material::computeSpecificEnthalpyEquivalentKelvin(temperatureKelvin, waterMaterial);
+    engine::gpu::GpuSurfaceCellState column{};
+    column.fluidDepthMeters = depthMeters;
+    column.temperatureKelvin = temperatureKelvin;
+    column.momentumEastMetersSquaredPerSecond = depthMeters * eastSpeedMetersPerSecond;
+    column.gpuMaterialIndex = static_cast<float>(simulation::material::computeGpuMaterialTableIndex(waterMaterial));
+    column.thermodynamicMaterialIndex = column.gpuMaterialIndex;
+    column.depthTemperatureProduct = static_cast<float>(enthalpy);
+    column.depthTemperatureProductLow = static_cast<float>(enthalpy - column.depthTemperatureProduct);
+    return column;
+}
+
+bool waitForReflux(SDL_GPUDevice* device, SDL_GPUCommandBuffer* commands, double& elapsedMilliseconds) {
+    const auto submittedNanoseconds = SDL_GetTicksNS();
+    SDL_GPUFence* fence = SDL_SubmitGPUCommandBufferAndAcquireFence(commands);
+    if (fence == nullptr) {
+        return false;
+    }
+    const bool finished = SDL_WaitForGPUFences(device, true, &fence, 1U);
+    elapsedMilliseconds = static_cast<double>(SDL_GetTicksNS() - submittedNanoseconds) * 1.0e-6;
+    SDL_ReleaseGPUFence(device, fence);
+    return finished;
+}
+
+bool verifyRefluxPhaseLock(
+    const render::device::GraphicsDevice& graphicsDevice,
+    const render::simulation::GpuSimulationResources& resources,
+    std::vector<engine::gpu::GpuSurfaceCellState>& initialStates,
+    float receivingDepthMeters
+) {
+    using namespace render::simulation;
+    constexpr auto iceMaterial = simulation::material::MaterialIdentifier::Ice;
+    constexpr float columnDepthMeters = 1.0f;
+    constexpr float frozenTemperatureKelvin = 260.0f;
+    constexpr float pairedEastMomentum = 0.125f;
+    constexpr float pairedNorthMomentum = -0.0625f;
+    constexpr float maximumFineSpeedMetersPerSecond = 2.0f;
+    constexpr std::uint32_t minimumRingIndex = 223U;
+    constexpr std::uint32_t maximumRingIndex = 288U;
+    constexpr std::uint32_t middleRingIndex = 256U;
+    constexpr std::uint32_t ringWidth = maximumRingIndex - minimumRingIndex + 1U;
+    constexpr std::uint32_t coldSegmentIndex = middleRingIndex - minimumRingIndex;
+    constexpr std::uint32_t warmSegmentIndex = ringWidth + coldSegmentIndex;
+    const auto freezingCellIndex = flatSurfaceIndex(1U, middleRingIndex, minimumRingIndex);
+    const auto mobileCellIndex = flatSurfaceIndex(1U, middleRingIndex, maximumRingIndex);
+    initialStates.assign(engine::gpu::gpuSurfaceTotalCellCount, makeRefluxWaterColumn(0.0f, 0.0f));
+    initialStates[freezingCellIndex] = makeRefluxWaterColumn(columnDepthMeters, 0.0f);
+    initialStates[mobileCellIndex] = makeRefluxWaterColumn(receivingDepthMeters, 0.0f);
+
+    // Seed one facing transfer directly so the kernel must allocate a known impulse after one of
+    // two initially stationary receivers freezes. Positive scratch heat goes to the fine side.
+    constexpr std::uint32_t ringCellCount = 4U * (ringWidth - 1U);
+    // Clear the scratch space used by the transfer and donor-inflow slices.
+    constexpr std::uint32_t maximumExteriorRingCellCount = 264U;
+    constexpr std::uint32_t coarseInflowScratchStart = maximumExteriorRingCellCount + engine::gpu::gpuSurfaceDomainCount;
+    std::array<glm::vec4, coarseInflowScratchStart + ringCellCount> transfer;
+    transfer.fill(glm::vec4{0.0f});
+    const auto& original = initialStates[freezingCellIndex];
+    const double frozenEnthalpy = columnDepthMeters *
+        simulation::material::computeSpecificEnthalpyEquivalentKelvin(frozenTemperatureKelvin, iceMaterial);
+    transfer[coldSegmentIndex].y = static_cast<float>(
+        static_cast<double>(original.depthTemperatureProduct) + original.depthTemperatureProductLow - frozenEnthalpy
+    );
+    transfer[warmSegmentIndex].z = -pairedEastMomentum;
+    transfer[warmSegmentIndex].w = -pairedNorthMomentum;
+    transfer[coarseInflowScratchStart + warmSegmentIndex].w =
+        maximumFineSpeedMetersPerSecond * maximumFineSpeedMetersPerSecond;
+
+    SDL_GPUDevice* device = graphicsDevice.deviceHandle();
+    const auto releaseTransfer = [device](SDL_GPUTransferBuffer* buffer) { SDL_ReleaseGPUTransferBuffer(device, buffer); };
+    const SDL_GPUTransferBufferCreateInfo transferDescription{SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD, sizeof(transfer), 0U};
+    const std::unique_ptr<SDL_GPUTransferBuffer, decltype(releaseTransfer)> upload(
+        SDL_CreateGPUTransferBuffer(device, &transferDescription), releaseTransfer
+    );
+    if (!upload || !uploadActiveSurfaceStatesBlocking(resources, initialStates) ||
+        !uploadBufferBlocking(device, resources.groupFluxScratchBuffer, upload.get(), transfer.data(), sizeof(transfer))) {
+        return false;
+    }
+
+    auto* commands = SDL_AcquireGPUCommandBuffer(device);
+    if (commands == nullptr) {
+        return false;
+    }
+    const SDL_GPUStorageBufferReadWriteBinding outputBuffers[]{
+        {resources.surfaceCellStateBuffers[resources.activeSurfaceBufferIndex], false},
+        {activeDomainBoundaryLedgerBuffer(resources), false},
+    };
+    auto* pass = SDL_BeginGPUComputePass(commands, nullptr, 0U, outputBuffers, 2U);
+    if (pass == nullptr) {
+        SDL_CancelGPUCommandBuffer(commands);
+        return false;
+    }
+    SDL_BindGPUComputePipeline(pass, resources.surfaceCouplingRefluxPipeline);
+    SDL_GPUBuffer* inputBuffers[]{resources.groupFluxScratchBuffer, resources.materialTableBuffer};
+    SDL_BindGPUComputeStorageBuffers(pass, 0U, inputBuffers, 2U);
+    SurfaceCouplingRefluxUniforms uniforms{};
+    uniforms.scratchEntryCount = ringCellCount;
+    SDL_PushGPUComputeUniformData(commands, 0U, &uniforms, sizeof(uniforms));
+    SDL_DispatchGPUCompute(pass, 1U, 1U, 1U);
+    SDL_EndGPUComputePass(pass);
+    std::vector<engine::gpu::GpuSurfaceCellState> actual;
+    double elapsedMilliseconds = 0.0;
+    if (!waitForReflux(device, commands, elapsedMilliseconds) || !downloadActiveSurfaceStates(resources, actual)) {
+        return false;
+    }
+
+    const auto& frozen = actual[freezingCellIndex];
+    const auto& mobile = actual[mobileCellIndex];
+    const double measuredEnthalpy = static_cast<double>(frozen.depthTemperatureProduct) + frozen.depthTemperatureProductLow;
+    const float pairedMomentumMagnitude = std::hypot(pairedEastMomentum, pairedNorthMomentum);
+    const float transferFraction = std::min(1.0f, maximumFineSpeedMetersPerSecond * receivingDepthMeters / pairedMomentumMagnitude);
+    const float expectedEastMomentum = pairedEastMomentum * transferFraction;
+    const float expectedNorthMomentum = pairedNorthMomentum * transferFraction;
+    const bool passed = frozen.solidFraction == 1.0f && frozen.fluidDepthMeters == columnDepthMeters &&
+        std::abs(measuredEnthalpy - frozenEnthalpy) < 1.0e-4 &&
+        frozen.momentumEastMetersSquaredPerSecond == 0.0f && frozen.momentumNorthMetersSquaredPerSecond == 0.0f &&
+        std::abs(mobile.momentumEastMetersSquaredPerSecond - expectedEastMomentum) < 1.0e-8f &&
+        std::abs(mobile.momentumNorthMetersSquaredPerSecond - expectedNorthMomentum) < 1.0e-8f;
+    std::printf(
+        "[test-303] frozen fraction=%.3f, heat residual=%+.3e K*m, receiver depth=%.7f m, mobile momentum=(%.6f,%.6f), "
+        "expected=(%.6f,%.6f) m^2/s, submit-to-fence=%.3f ms (%s)\n",
+        frozen.solidFraction, measuredEnthalpy - frozenEnthalpy, receivingDepthMeters,
+        mobile.momentumEastMetersSquaredPerSecond, mobile.momentumNorthMetersSquaredPerSecond,
+        expectedEastMomentum, expectedNorthMomentum, elapsedMilliseconds, passed ? "PASS" : "FAIL"
+    );
+    return passed;
+}
+
+bool verifyRefluxThinFilm(
+    const render::device::GraphicsDevice& graphicsDevice,
+    const render::simulation::GpuSimulationResources& resources,
+    std::vector<engine::gpu::GpuSurfaceCellState>& initialStates
+) {
+    using namespace engine::gpu;
+    for (std::uint32_t domain = 0U; domain < gpuSurfaceDomainCount; ++domain) {
+        std::fill_n(initialStates.begin() + domain * gpuSurfaceCellsPerDomain, gpuSurfaceCellsPerDomain,
+            makeRefluxWaterColumn(gpuSurfaceDomainReferenceDepthMeters[domain], 0.0f));
+    }
+    for (std::uint32_t coordinate = 223U; coordinate <= 288U; ++coordinate) {
+        for (const std::size_t index : {flatSurfaceIndex(1U, 223U, coordinate), flatSurfaceIndex(1U, 288U, coordinate),
+                                       flatSurfaceIndex(1U, coordinate, 223U), flatSurfaceIndex(1U, coordinate, 288U)}) {
+            initialStates[index] = makeRefluxWaterColumn(0.0f, 0.0f);
+        }
+    }
+    constexpr float filmDepthMeters = 1.0f / 4096.0f;
+    constexpr float filmSpeedMetersPerSecond = 2.0f;
+    const auto movingCellIndex = flatSurfaceIndex(1U, 223U, 256U);
+    const auto standingCellIndex = flatSurfaceIndex(1U, 288U, 256U);
+    initialStates[movingCellIndex] = makeRefluxWaterColumn(filmDepthMeters, filmSpeedMetersPerSecond);
+    initialStates[standingCellIndex] = makeRefluxWaterColumn(10.0f, 0.0f);
+
+    if (!render::simulation::uploadActiveSurfaceStatesBlocking(resources, initialStates)) {
+        return false;
+    }
+    auto* commands = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
+    if (commands == nullptr) {
+        return false;
+    }
+    render::simulation::dispatchTwoWaySurfaceCoupling(commands, resources);
+    std::vector<GpuSurfaceCellState> actual;
+    double elapsedMilliseconds = 0.0;
+    if (!waitForReflux(graphicsDevice.deviceHandle(), commands, elapsedMilliseconds) ||
+        !render::simulation::downloadActiveSurfaceStates(resources, actual)) {
+        return false;
+    }
+
+    double integratedEastMomentum = 0.0;
+    double integratedNorthMomentum = 0.0;
+    double energyPerDensity = 0.0;
+    for (std::uint32_t domain = 0U; domain < gpuSurfaceDomainCount; ++domain) {
+        const double spacingMeters = gpuSurfaceDomainSpacingMeters[domain];
+        const double cellArea = spacingMeters * spacingMeters;
+        for (std::uint32_t north = 0U; north < gpuSurfaceDomainDimension; ++north) {
+            for (std::uint32_t east = 0U; east < gpuSurfaceDomainDimension; ++east) {
+                if (domain > 0U && east >= 224U && east < 288U && north >= 224U && north < 288U) {
+                    continue;
+                }
+                const auto& column = actual[flatSurfaceIndex(domain, east, north)];
+                if (column.fluidDepthMeters > 0.0f) {
+                    const double eastMomentum = column.momentumEastMetersSquaredPerSecond;
+                    const double northMomentum = column.momentumNorthMetersSquaredPerSecond;
+                    integratedEastMomentum += eastMomentum * cellArea;
+                    integratedNorthMomentum += northMomentum * cellArea;
+                    energyPerDensity += 0.5 * (eastMomentum * eastMomentum + northMomentum * northMomentum) *
+                        cellArea / column.fluidDepthMeters;
+                }
+            }
+        }
+    }
+    constexpr double initialMomentum = filmDepthMeters * filmSpeedMetersPerSecond; // D1 cell area is 1 m^2.
+    constexpr double initialEnergyPerDensity = 0.5 * initialMomentum * filmSpeedMetersPerSecond;
+    const double standingVelocity = actual[standingCellIndex].momentumEastMetersSquaredPerSecond /
+        actual[standingCellIndex].fluidDepthMeters;
+    const double filmSpeed = actual[movingCellIndex].momentumEastMetersSquaredPerSecond / actual[movingCellIndex].fluidDepthMeters;
+    const double momentumResidual = std::hypot(integratedEastMomentum - initialMomentum, integratedNorthMomentum);
+    const bool passed = actual[movingCellIndex].fluidDepthMeters > filmDepthMeters &&
+        energyPerDensity <= initialEnergyPerDensity + 1.0e-7 &&
+        momentumResidual < 1.0e-7 && standingVelocity >= -1.0e-8 &&
+        filmSpeed >= 0.0 && filmSpeed < filmSpeedMetersPerSecond;
+    std::printf("[test-303] wet film depth %.7f -> %.7f m, velocity %.5f m/s, standing %.3e m/s, "
+        "composite dK/rho=%+.6e m^5/s^2, residualP=%.3e m^4/s, submit-to-fence=%.3f ms (%s)\n",
+        filmDepthMeters, actual[movingCellIndex].fluidDepthMeters, filmSpeed, standingVelocity,
+        energyPerDensity - initialEnergyPerDensity, momentumResidual,
+        elapsedMilliseconds, passed ? "PASS" : "FAIL");
+    return passed;
+}
+
+} // namespace
+
+bool verifyRefluxMomentum303(const render::device::GraphicsDevice& graphicsDevice) {
+    const auto world = engine::world::createInitialSimulationWorld(42ULL);
+    using namespace render::simulation;
+    GpuSimulationResources resources{};
+    if (!initializeGpuSimulationResources(graphicsDevice, world, resources)) {
+        return false;
+    }
+    const auto releaseResources = [](GpuSimulationResources* state) { releaseGpuSimulationResources(*state); };
+    const std::unique_ptr<GpuSimulationResources, decltype(releaseResources)> owner(&resources, releaseResources);
+    std::vector<engine::gpu::GpuSurfaceCellState> initialStates(engine::gpu::gpuSurfaceTotalCellCount);
+    const bool filmPassed = verifyRefluxThinFilm(graphicsDevice, resources, initialStates);
+    const bool phasePassed = verifyRefluxPhaseLock(graphicsDevice, resources, initialStates, 1.0f);
+    const bool phaseWithThinReceiverPassed = verifyRefluxPhaseLock(graphicsDevice, resources, initialStates, 1.0f / 4096.0f);
+    return filmPassed && phasePassed && phaseWithThinReceiverPassed;
+}
 
 bool verifyMixedPhaseBoundaryCouplingConservation77(const render::device::GraphicsDevice& graphicsDevice) {
     using derivean::simulation::material::MaterialIdentifier;
@@ -540,7 +777,7 @@ bool verifyMixedPhaseBoundaryCouplingConservation77(const render::device::Graphi
         }
     }
 
-    return true;
+    return verifyRefluxMomentum303(graphicsDevice);
 }
 
 } // namespace derivean::application::test

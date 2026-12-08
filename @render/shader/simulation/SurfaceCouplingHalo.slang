@@ -69,7 +69,7 @@ float constrainScaleToExteriorFaceCell(
     return clamp(scale, 0.0, 1.0);
 }
 
-float4 relaxSurfaceHaloCell(uint2 fineCoordinate, uint edgeDistance) {
+float4 relaxSurfaceHaloCell(uint2 fineCoordinate, uint edgeDistance, inout float4 coarseInflow) {
     const uint eastIndex = fineCoordinate.x;
     const uint northIndex = fineCoordinate.y;
     const uint fineDomain = uniforms.fineDomainIndex;
@@ -285,6 +285,10 @@ float4 relaxSurfaceHaloCell(uint2 fineCoordinate, uint edgeDistance) {
 
             // Lockup transfers momentum to the rigid substrate. Only mobile momentum is paired by reflux.
             const float2 pairedMomentumChange = isFineLocked ? float2(0.0) : updatedMomentum - previousMomentum;
+            const float coarseInflowDepth = max(-depthChangeMeters, 0.0);
+            const float2 coarseInflowMomentum = isFineLocked ? float2(0.0) : previousVelocity * coarseInflowDepth;
+            coarseInflow.xyz += float3(coarseInflowMomentum, coarseInflowDepth) * uniforms.targetDomainCellAreaSquareMeters;
+            coarseInflow.w = max(coarseInflow.w, dot(previousVelocity, previousVelocity));
             // Pair the increment supplied to the split accumulator so that forming a single
             // floating-point enthalpy difference cannot drop a sub-resolution transfer.
             return float4(depthChangeMeters, actualDeltaEnthalpy, pairedMomentumChange) *
@@ -296,7 +300,7 @@ float4 relaxSurfaceHaloCell(uint2 fineCoordinate, uint edgeDistance) {
 
 // Each group owns one exterior coarse segment. Its 8 tangential lanes cover the
 // fine centers in that segment, and its normal lanes visit the 16-cell halo once.
-float4 relaxSurfaceHaloSegment(uint ringIndex, uint2 threadCoordinate) {
+float4 relaxSurfaceHaloSegment(uint ringIndex, uint2 threadCoordinate, inout float4 coarseInflow) {
     const uint2 ringMinimum = uint2(uniforms.ringMinimumEastIndex, uniforms.ringMinimumNorthIndex);
     const uint2 ringMaximum = uint2(uniforms.ringMaximumEastIndex, uniforms.ringMaximumNorthIndex);
     const uint2 exteriorCoordinate = resolveExteriorRingCoordinates(
@@ -326,7 +330,7 @@ float4 relaxSurfaceHaloSegment(uint ringIndex, uint2 threadCoordinate) {
         }
         const uint fineNormal = lowerFace ? distance : kDomainDimension - 1u - distance;
         const uint2 fineCoordinate = eastOrWestFace ? uint2(fineNormal, fineTangent) : uint2(fineTangent, fineNormal);
-        transfer += relaxSurfaceHaloCell(fineCoordinate, distance);
+        transfer += relaxSurfaceHaloCell(fineCoordinate, distance, coarseInflow);
     }
     return transfer;
 }

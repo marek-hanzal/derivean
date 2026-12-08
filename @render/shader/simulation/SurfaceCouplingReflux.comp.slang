@@ -32,7 +32,9 @@ RWStructuredBuffer<SurfaceDomainLedgerEntry> domainBoundaryLedger;
 #endif
 
 groupshared float4 sharedFineTransfer[256];
-groupshared uint sharedLocalVolumeOrEnthalpy[256];
+groupshared uint sharedMaterialTransfer[256];
+groupshared float sharedFineSpeedSquared[256];
+groupshared float2 sharedCoarsePhaseCapacity[256];
 groupshared float3 sharedMomentumBudget[256];
 groupshared float2 sharedCoarseTransfer[256];
 
@@ -49,15 +51,8 @@ float computeRefluxDepth(float previousDepth, float pairedVolume) {
     return max(min(previousDepth, minimumCoarseDepth), previousDepth + pairedVolume / uniforms.coarseCellAreaSquareMeters);
 }
 
-float2 computeAdvectedMomentum(float2 previousMomentum, float previousDepth, float updatedDepth) {
-    if (updatedDepth <= kDryDepthThresholdMeters) {
-        return float2(0.0);
-    }
-    return (updatedDepth == previousDepth) ? previousMomentum : previousMomentum * (updatedDepth / previousDepth);
-}
-
 float applyLocalRefluxEnthalpy(
-    inout SurfaceCellState coarseState, float updatedDepth, float requestedEnthalpyChange, out bool isRheologicallyLocked
+    inout SurfaceCellState coarseState, float updatedDepth, float requestedEnthalpyChange
 ) {
     const uint currentMaterialIndex = min(uint(coarseState.substrateAndMaterial.y + 0.5), 127u);
     const uint thermodynamicMaterialIndex = resolveStoredThermodynamicMaterialIndex(
@@ -84,6 +79,7 @@ float applyLocalRefluxEnthalpy(
     float temperatureKelvin;
     float solidFraction;
     uint equilibratedMaterialIndex;
+    bool isRheologicallyLocked;
     equilibratePhaseFromEnthalpy(
         specificEnthalpy, material, thermodynamicMaterialIndex, temperatureKelvin,
         solidFraction, equilibratedMaterialIndex, isRheologicallyLocked
@@ -108,107 +104,136 @@ void csMain(uint3 localThreadIdentifier : SV_GroupThreadID) {
     const float coarseArea = uniforms.coarseCellAreaSquareMeters;
     const uint ringCellCount = uniforms.scratchEntryCount;
     float4 fineTransfer = float4(0.0);
-    uint hasLocalVolumeOrEnthalpy = 0u;
+    uint hasLocalMaterialTransfer = 0u;
+    float maximumFineSpeedSquared = 0.0;
     for (uint ringIndex = laneIndex; ringIndex < ringCellCount; ringIndex += 256u) {
-        const float4 transfer = groupFluxScratch[uniforms.scratchStartOffset + ringIndex];
+        const uint scratchIndex = uniforms.scratchStartOffset + ringIndex;
+        const float4 transfer = groupFluxScratch[scratchIndex];
+        const float4 inflow = groupFluxScratch[kExteriorInflowScratchStart + scratchIndex];
         fineTransfer += transfer;
-        hasLocalVolumeOrEnthalpy |= any(transfer.xy != float2(0.0)) ? 1u : 0u;
+        hasLocalMaterialTransfer |= (any(transfer.xy != float2(0.0)) || inflow.z > 0.0) ? 1u : 0u;
+        maximumFineSpeedSquared = max(maximumFineSpeedSquared, inflow.w);
     }
     sharedFineTransfer[laneIndex] = fineTransfer;
-    sharedLocalVolumeOrEnthalpy[laneIndex] = hasLocalVolumeOrEnthalpy;
+    sharedMaterialTransfer[laneIndex] = hasLocalMaterialTransfer;
+    sharedFineSpeedSquared[laneIndex] = maximumFineSpeedSquared;
     GroupMemoryBarrierWithGroupSync();
     for (uint stride = 128u; stride > 0u; stride >>= 1u) {
         if (laneIndex < stride) {
             sharedFineTransfer[laneIndex] += sharedFineTransfer[laneIndex + stride];
-            sharedLocalVolumeOrEnthalpy[laneIndex] |= sharedLocalVolumeOrEnthalpy[laneIndex + stride];
+            sharedMaterialTransfer[laneIndex] |= sharedMaterialTransfer[laneIndex + stride];
+            sharedFineSpeedSquared[laneIndex] = max(sharedFineSpeedSquared[laneIndex], sharedFineSpeedSquared[laneIndex + stride]);
         }
         GroupMemoryBarrierWithGroupSync();
     }
     const float4 totalFineTransfer = sharedFineTransfer[0];
-    const bool hasThermalOrVolumeTransfer = sharedLocalVolumeOrEnthalpy[0] != 0u;
+    const bool hasMaterialTransfer = sharedMaterialTransfer[0] != 0u;
     if (laneIndex == 0u) {
         recordSurfaceBoundaryTransfer(domainBoundaryLedger, uniforms.fineDomainIndex, float3(totalFineTransfer.xy, 0.0));
     }
-    if (!hasThermalOrVolumeTransfer && all(totalFineTransfer.zw == float2(0.0))) {
+    if (!hasMaterialTransfer && all(totalFineTransfer.zw == float2(0.0))) {
         if (laneIndex == 0u) {
             recordSurfaceBoundaryTransfer(domainBoundaryLedger, uniforms.coarseDomainIndex, float3(0.0));
         }
         return;
     }
 
-    // Reconcile advection of existing coarse momentum after the local volume changes so that
-    // the remaining paired impulse still uses the complete wet mobile reservoir.
+    // Apply each paired mass and heat transfer once before measuring the receiving reservoir.
     float3 momentumBudget = float3(0.0);
+    float2 coarseTransfer = float2(0.0);
+    float2 coarsePhaseCapacity = float2(0.0); // peak speed squared, whether an initially mobile column lost mobility
     for (uint ringIndex = laneIndex; ringIndex < ringCellCount; ringIndex += 256u) {
-        const SurfaceCellState previous = surfaceStates[computeRefluxCellIndex(ringIndex)];
-        const float previousDepth = computeWetColumnDepthMeters(previous.depthMomentumTemperature.x);
-        const float mobileFraction = computeMobileLiquidFraction(previous.enthalpyAndRates.w);
-        if (previousDepth <= 0.0 || mobileFraction <= 0.0) {
+        const uint cellIndex = computeRefluxCellIndex(ringIndex);
+        SurfaceCellState coarseState = surfaceStates[cellIndex];
+        const float previousDepth = computeWetColumnDepthMeters(coarseState.depthMomentumTemperature.x);
+        const float initialMobileFraction = computeMobileLiquidFraction(coarseState.enthalpyAndRates.w);
+        if (previousDepth <= 0.0 || initialMobileFraction <= 0.0) {
             continue;
         }
-        const float pairedVolume = -groupFluxScratch[uniforms.scratchStartOffset + ringIndex].x;
-        const float updatedDepth = computeRefluxDepth(previousDepth, pairedVolume);
-        const float2 previousMomentum = previous.depthMomentumTemperature.yz;
-        const float2 advectedMomentum = computeAdvectedMomentum(previousMomentum, previousDepth, updatedDepth);
-        momentumBudget += float3((advectedMomentum - previousMomentum) * coarseArea,
-            computeWetColumnDepthMeters(updatedDepth) * mobileFraction * coarseArea);
+
+        const float2 previousMomentum = coarseState.depthMomentumTemperature.yz;
+        const float2 previousVelocity = previousMomentum / previousDepth;
+        coarsePhaseCapacity.x = max(coarsePhaseCapacity.x, dot(previousVelocity, previousVelocity));
+        const uint scratchIndex = uniforms.scratchStartOffset + ringIndex;
+        const float2 pairedTransfer = -groupFluxScratch[scratchIndex].xy;
+        const float3 inflow = groupFluxScratch[kExteriorInflowScratchStart + scratchIndex].xyz;
+        const bool changesVolumeOrEnthalpy = any(pairedTransfer != float2(0.0));
+        float updatedDepth = previousDepth;
+        float mobileFraction = initialMobileFraction;
+        if (changesVolumeOrEnthalpy || inflow.z > 0.0) {
+            float appliedEnthalpyChange = 0.0;
+            if (changesVolumeOrEnthalpy) {
+                updatedDepth = computeRefluxDepth(previousDepth, pairedTransfer.x);
+                appliedEnthalpyChange = applyLocalRefluxEnthalpy(coarseState, updatedDepth, pairedTransfer.y / coarseArea);
+            }
+            // A segment can send and receive mass in one dispatch. Use gross inflow to
+            // recover outflow, which carries the coarse donor's existing velocity.
+            const float outflowDepth = max(0.0, inflow.z / coarseArea - (updatedDepth - previousDepth));
+            const float retainedFraction = saturate(1.0 - outflowDepth / previousDepth);
+            const float2 retainedMomentum = retainedFraction * previousMomentum;
+            mobileFraction = computeMobileLiquidFraction(coarseState.enthalpyAndRates.w);
+            if (mobileFraction < initialMobileFraction) {
+                coarsePhaseCapacity.y = 1.0;
+            }
+            const float2 locallyPairedMomentum = retainedMomentum + inflow.xy / coarseArea;
+            momentumBudget.xy += (locallyPairedMomentum - previousMomentum) * coarseArea;
+            coarseState.depthMomentumTemperature.x = updatedDepth;
+            // Both the retained and newly deposited mass carry their momentum into the substrate at lockup.
+            if (mobileFraction > 0.0) {
+                coarseState.depthMomentumTemperature.yz = locallyPairedMomentum;
+            } else {
+                coarseState.depthMomentumTemperature.yz = float2(0.0);
+            }
+            surfaceStates[cellIndex] = coarseState;
+            coarseTransfer += float2(updatedDepth - previousDepth, appliedEnthalpyChange) * coarseArea;
+        }
+        momentumBudget.z += computeWetColumnDepthMeters(updatedDepth) * mobileFraction * coarseArea;
     }
     sharedMomentumBudget[laneIndex] = momentumBudget;
-    GroupMemoryBarrierWithGroupSync();
+    if (hasMaterialTransfer) {
+        sharedCoarseTransfer[laneIndex] = coarseTransfer;
+        sharedCoarsePhaseCapacity[laneIndex] = coarsePhaseCapacity;
+        // The impulse pass reads the phase-equilibrated columns from device memory.
+        AllMemoryBarrierWithGroupSync();
+    } else {
+        GroupMemoryBarrierWithGroupSync();
+    }
     for (uint stride = 128u; stride > 0u; stride >>= 1u) {
         if (laneIndex < stride) {
             sharedMomentumBudget[laneIndex] += sharedMomentumBudget[laneIndex + stride];
+            if (hasMaterialTransfer) {
+                sharedCoarseTransfer[laneIndex] += sharedCoarseTransfer[laneIndex + stride];
+                sharedCoarsePhaseCapacity[laneIndex] = max(sharedCoarsePhaseCapacity[laneIndex], sharedCoarsePhaseCapacity[laneIndex + stride]);
+            }
         }
         GroupMemoryBarrierWithGroupSync();
     }
     const float totalMomentumWeight = sharedMomentumBudget[0].z;
     const float2 residualMomentum = -totalFineTransfer.zw - sharedMomentumBudget[0].xy;
-    const float2 impulsePerMobileVolume = (totalMomentumWeight > 0.0) ? residualMomentum / totalMomentumWeight : float2(0.0);
-
-    float2 coarseTransfer = float2(0.0);
-    for (uint ringIndex = laneIndex; ringIndex < ringCellCount; ringIndex += 256u) {
-        const float2 pairedTransfer = -groupFluxScratch[uniforms.scratchStartOffset + ringIndex].xy;
-        const bool updateVolumeOrEnthalpy = any(pairedTransfer != float2(0.0));
-        if (!updateVolumeOrEnthalpy && all(impulsePerMobileVolume == float2(0.0))) {
-            continue;
+    if (totalMomentumWeight > 0.0 && any(residualMomentum != float2(0.0))) {
+        float2 impulsePerMobileVolume = residualMomentum / totalMomentumWeight;
+        if (hasMaterialTransfer && sharedCoarsePhaseCapacity[0].y > 0.0) {
+            // The halo limited its impulse against the pre-equilibration reservoir. When mobility falls,
+            // bound the added velocity by the fastest participating flow. The substrate takes the remainder.
+            const float speedLimit = sqrt(max(sharedFineSpeedSquared[0], sharedCoarsePhaseCapacity[0].x));
+            const float residualMagnitude = length(residualMomentum);
+            impulsePerMobileVolume = (residualMagnitude > speedLimit * totalMomentumWeight)
+                ? (residualMomentum / residualMagnitude) * speedLimit : impulsePerMobileVolume;
         }
-        const uint cellIndex = computeRefluxCellIndex(ringIndex);
-        SurfaceCellState coarseState = surfaceStates[cellIndex];
-        const float previousDepth = computeWetColumnDepthMeters(coarseState.depthMomentumTemperature.x);
-        const float mobileFraction = computeMobileLiquidFraction(coarseState.enthalpyAndRates.w);
-        if (previousDepth <= 0.0 || mobileFraction <= 0.0) {
-            continue;
-        }
-        const float updatedDepth = computeRefluxDepth(previousDepth, pairedTransfer.x);
-        float appliedEnthalpyChange = 0.0;
-        bool isRheologicallyLocked = false;
-        if (updateVolumeOrEnthalpy) {
-            appliedEnthalpyChange = applyLocalRefluxEnthalpy(
-                coarseState, updatedDepth, pairedTransfer.y / coarseArea, isRheologicallyLocked
-            );
-        }
-        const float2 advectedMomentum = computeAdvectedMomentum(
-            coarseState.depthMomentumTemperature.yz, previousDepth, updatedDepth
-        );
-        coarseState.depthMomentumTemperature.x = updatedDepth;
-        coarseState.depthMomentumTemperature.yz = isRheologicallyLocked ? float2(0.0) :
-            advectedMomentum + (computeWetColumnDepthMeters(updatedDepth) * mobileFraction) * impulsePerMobileVolume;
-        surfaceStates[cellIndex] = coarseState;
-        coarseTransfer += float2(updatedDepth - previousDepth, appliedEnthalpyChange) * coarseArea;
-    }
-
-    if (hasThermalOrVolumeTransfer) {
-        sharedCoarseTransfer[laneIndex] = coarseTransfer;
-        GroupMemoryBarrierWithGroupSync();
-        for (uint stride = 128u; stride > 0u; stride >>= 1u) {
-            if (laneIndex < stride) {
-                sharedCoarseTransfer[laneIndex] += sharedCoarseTransfer[laneIndex + stride];
+        for (uint ringIndex = laneIndex; ringIndex < ringCellCount; ringIndex += 256u) {
+            const uint cellIndex = computeRefluxCellIndex(ringIndex);
+            const SurfaceCellState coarseState = surfaceStates[cellIndex];
+            const float mobileDepth = computeWetColumnDepthMeters(coarseState.depthMomentumTemperature.x) *
+                computeMobileLiquidFraction(coarseState.enthalpyAndRates.w);
+            if (mobileDepth > 0.0) {
+                surfaceStates[cellIndex].depthMomentumTemperature.yz =
+                    coarseState.depthMomentumTemperature.yz + mobileDepth * impulsePerMobileVolume;
             }
-            GroupMemoryBarrierWithGroupSync();
         }
     }
+
     if (laneIndex == 0u) {
-        const float2 totalCoarseTransfer = hasThermalOrVolumeTransfer ? sharedCoarseTransfer[0] : float2(0.0);
+        const float2 totalCoarseTransfer = hasMaterialTransfer ? sharedCoarseTransfer[0] : float2(0.0);
         recordSurfaceBoundaryTransfer(domainBoundaryLedger, uniforms.coarseDomainIndex, float3(totalCoarseTransfer, 0.0));
     }
 }

@@ -1,4 +1,4 @@
-// Cohesive two-way AMR halo coupling and conservative 8x8 restriction shader with 48-bit enthalpy, paired momentum accounting (Berger & Colella 1989 §3), and mandatory phase equilibration (264 lines).
+// Cohesive two-way AMR halo coupling and conservative 8x8 restriction shader with 48-bit enthalpy, paired momentum accounting (Berger & Colella 1989 §3), and mandatory phase equilibration (277 lines).
 #include "simulation/SurfaceContinuumCommon.slang"
 #include "simulation/SurfaceCouplingRing.slang"
 
@@ -45,6 +45,7 @@ groupshared float sharedDeltaVolume[64];
 groupshared float sharedDeltaEnthalpy[64];
 groupshared float sharedDeltaMomentumEast[64];
 groupshared float sharedDeltaMomentumNorth[64];
+groupshared float4 sharedCoarseInflow[64];
 
 uint computeFlatCellIndex(uint domainIndex, uint eastIndex, uint northIndex) {
     return domainIndex * kCellsPerDomain + (northIndex & 511u) * kDomainDimension + (eastIndex & 511u);
@@ -67,6 +68,7 @@ void csMain(
     float localDeltaEnthalpyKelvinCubicMeters = 0.0;
     float localDeltaIntegratedMomentumEast = 0.0;
     float localDeltaIntegratedMomentumNorth = 0.0;
+    float4 coarseInflow = float4(0.0);
 
     const uint fineDomain = uniforms.fineDomainIndex;
     const uint coarseDomain = uniforms.coarseDomainIndex;
@@ -92,7 +94,7 @@ void csMain(
             }
         }
     } else if (uniforms.couplingDirection == 0u) {
-        const float4 transfer = relaxSurfaceHaloSegment(groupIdentifier.x, localThreadIdentifier.xy);
+        const float4 transfer = relaxSurfaceHaloSegment(groupIdentifier.x, localThreadIdentifier.xy, coarseInflow);
         localDeltaVolumeCubicMeters = transfer.x;
         localDeltaEnthalpyKelvinCubicMeters = transfer.y;
         localDeltaIntegratedMomentumEast = transfer.z;
@@ -236,6 +238,10 @@ void csMain(
     sharedDeltaEnthalpy[groupIndex] = localDeltaEnthalpyKelvinCubicMeters;
     sharedDeltaMomentumEast[groupIndex] = localDeltaIntegratedMomentumEast;
     sharedDeltaMomentumNorth[groupIndex] = localDeltaIntegratedMomentumNorth;
+    const bool transfersHaloMaterial = uniforms.couplingDirection == 0u;
+    if (transfersHaloMaterial) {
+        sharedCoarseInflow[groupIndex] = coarseInflow;
+    }
     GroupMemoryBarrierWithGroupSync();
 
     for (uint stride = 32u; stride > 0u; stride >>= 1u) {
@@ -244,6 +250,10 @@ void csMain(
             sharedDeltaEnthalpy[groupIndex] += sharedDeltaEnthalpy[groupIndex + stride];
             sharedDeltaMomentumEast[groupIndex] += sharedDeltaMomentumEast[groupIndex + stride];
             sharedDeltaMomentumNorth[groupIndex] += sharedDeltaMomentumNorth[groupIndex + stride];
+            if (transfersHaloMaterial) {
+                sharedCoarseInflow[groupIndex].xyz += sharedCoarseInflow[groupIndex + stride].xyz;
+                sharedCoarseInflow[groupIndex].w = max(sharedCoarseInflow[groupIndex].w, sharedCoarseInflow[groupIndex + stride].w);
+            }
         }
         GroupMemoryBarrierWithGroupSync();
     }
@@ -253,6 +263,9 @@ void csMain(
             ? kExteriorMomentumScratchStart + uniforms.fineDomainIndex
             : uniforms.scratchWriteStartOffset + groupIdentifier.y * uniforms.dispatchGroupCountX + groupIdentifier.x;
         // Direction 0 records a paired transfer for this exterior coarse cell.
+        if (transfersHaloMaterial) {
+            groupFluxScratch[kExteriorInflowScratchStart + scratchSlot] = sharedCoarseInflow[0];
+        }
         // Direction 1 (Fine->Coarse) feeds SurfaceLedgerAccumulate where .z is shifted radiative enthalpy (always 0.0 here).
         groupFluxScratch[scratchSlot] = float4(
             sharedDeltaVolume[0],
