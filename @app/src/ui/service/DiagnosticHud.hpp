@@ -1,6 +1,7 @@
 #pragma once
 
 #include "camera/type/OrbitalDiagnosticOverlayMode.hpp"
+#include "cooling-settling-inspector/fn/ApplyCoolingSettlingReadings.hpp"
 #include "device/service/GraphicsDevice.hpp"
 #include "mixture-inspector/fn/ApplyMixtureReadings.hpp"
 #include "mixture-inspector/schema/MixtureHeatControl.hpp"
@@ -58,6 +59,7 @@ public:
     void updateMixtureCooling(const simulation::mixtureCooling::MixtureCoolingState& state);
     void updateClosedSettling(const simulation::settlingEnthalpy::SettlingRegion& region);
     void updateSettledCooling(const simulation::mixtureRadialCooling::MixtureRadialCoolingState& cooling);
+    void updateCoolingSettlingSphere(const simulation::coolingSettlingSphere::CoupledSphereState& state);
     void updateSettlingInterface(const simulation::settlingInterface::SettlingInterfaceCoolingState& state);
     void updateCoupledSettling(const simulation::settlingEnthalpy::CoupledSettlingState& state);
     void renderOverlay(SDL_GPUCommandBuffer* commandBuffer, SDL_GPUTexture* colorTargetTexture);

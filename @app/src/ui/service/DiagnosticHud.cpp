@@ -197,6 +197,12 @@ void DiagnosticHud::updateSettledCooling(const simulation::mixtureRadialCooling:
     }
 }
 
+void DiagnosticHud::updateCoolingSettlingSphere(const simulation::coolingSettlingSphere::CoupledSphereState& state) {
+    if (document_ != nullptr) {
+        applyCoolingSettlingReadings(*document_, state);
+    }
+}
+
 void DiagnosticHud::updateSettlingInterface(const simulation::settlingInterface::SettlingInterfaceCoolingState& state) {
     if (document_ != nullptr) {
         applySettlingInterfaceReadings(*document_, state);

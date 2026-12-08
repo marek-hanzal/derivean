@@ -1,6 +1,7 @@
 #include "preview-window/fn/PublishMaterialPreview.hpp"
 
 #include "closed-settling-inspector/fn/PublishClosedSettling.hpp"
+#include "cooling-settling-inspector/fn/PublishCoolingSettlingSphere.hpp"
 #include "segregation-inspector/fn/PublishSegregationComparison.hpp"
 #include "settling-enthalpy-inspector/fn/PublishCoupledSettling.hpp"
 #include "settling-interface-inspector/fn/PublishSettlingInterfaceCooling.hpp"
@@ -17,6 +18,8 @@ bool publishMaterialPreview(DiagnosticHud& inspector, Preview preview, double el
             return publishClosedSettling(inspector, elapsedSeconds);
         case Preview::SettlingInterface:
             return publishSettlingInterfaceCooling(inspector, elapsedSeconds);
+        case Preview::CoolingSettlingSphere:
+            return publishCoolingSettlingSphere(inspector, elapsedSeconds);
         default:
             return false;
     }

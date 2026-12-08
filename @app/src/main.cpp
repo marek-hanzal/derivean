@@ -48,6 +48,7 @@ int runDesktopWindow(SDL_Window* mainWindow, const PreviewWindow& previewWindow)
         return 1;
     }
     const Preview preview = previewWindow.kind;
+    const bool useShortJumps = preview == Preview::SettlingInterface || preview == Preview::CoolingSettlingSphere;
     const bool drawGlobe = preview == Preview::Globe || preview == Preview::SettledCooling;
     auto* thermalPipeline = drawGlobe ? render::world::acquireThermalGlobePipeline(graphicsDevice) : nullptr;
     if (drawGlobe && thermalPipeline == nullptr) {
@@ -126,7 +127,7 @@ int runDesktopWindow(SDL_Window* mainWindow, const PreviewWindow& previewWindow)
         SDL_Event event{};
         while (desktopEvents.poll(event)) {
             if (event.type == SDL_EVENT_KEY_DOWN) {
-                if (preview == Preview::Mixture || (preview == Preview::SettlingInterface && event.key.key != SDLK_R)) {
+                if (preview == Preview::Mixture || (useShortJumps && event.key.key != SDLK_R)) {
                     continue;
                 }
                 switch (event.key.key) {
