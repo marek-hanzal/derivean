@@ -49,6 +49,7 @@ namespace derivean::simulation::test {
 int runAxialCompressionTests();
 int runSimpleShearTests();
 int runPlaneCouetteFlowTests();
+int runPlanePoiseuilleFlowTests();
 int runPlanetaryAstronomyAndCoriolisTests();
 int runPlanetContinuousSampleTests();
 int runSynchronousTidalSpinTests();
@@ -767,6 +768,7 @@ int main() {
     failureCount += derivean::simulation::test::runAxialCompressionTests();
     failureCount += derivean::simulation::test::runSimpleShearTests();
     failureCount += derivean::simulation::test::runPlaneCouetteFlowTests();
+    failureCount += derivean::simulation::test::runPlanePoiseuilleFlowTests();
     testInteriorPropertiesAndInitialPlanetState();
     failureCount += derivean::simulation::test::runPlanetContinuousSampleTests();
     failureCount += derivean::simulation::test::runPhaseEquilibriumAndPassDagTests();
