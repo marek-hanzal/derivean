@@ -1,4 +1,4 @@
-// Cohesive GPU surface compute pass dispatchers: domain initialization, substepped physics, two-way coupling, reflux, atomic scratch-ledger shift, origin foot sync, and probe (1406 lines).
+// Cohesive GPU surface compute pass dispatchers: domain initialization, substepped physics, two-way coupling, reflux, atomic scratch-ledger shift, origin foot sync, and probe (1408 lines).
 #include "simulation/fn/SurfaceComputeDispatch.hpp"
 
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
@@ -68,6 +68,8 @@ bool dispatchAllDomainLedgerAccumulation(
         accumulateUniforms.targetDomainIndex = domainIndex;
         accumulateUniforms.scratchStartOffset = domainIndex * kGroupsPerDomain;
         accumulateUniforms.scratchEntryCount = kGroupsPerDomain;
+        accumulateUniforms.scratchRadiatedEnthalpyResidualStartOffset =
+            engine::gpu::gpuSurfaceDomainCount * kGroupsPerDomain + accumulateUniforms.scratchStartOffset;
         SDL_PushGPUComputeUniformData(commandBuffer, 0U, &accumulateUniforms, sizeof(accumulateUniforms));
         SDL_DispatchGPUCompute(accumulatePass, 1U, 1U, 1U);
     }

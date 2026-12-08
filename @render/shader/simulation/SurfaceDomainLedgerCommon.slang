@@ -39,7 +39,7 @@ void addSurfaceLedgerMeasure(inout float highPart, inout float lowPart, float in
     lowPart = normalized.y;
 }
 
-float differenceOfSurfaceLedgerPairs(float2 next, float2 previous) {
+float2 subtractSurfaceLedgerParts(float2 next, float2 previous) {
 #if defined(DERIVEAN_DXIL)
     precise float2 difference = next - previous;
 #else
@@ -48,13 +48,19 @@ float differenceOfSurfaceLedgerPairs(float2 next, float2 previous) {
     const float2 oppositeSigns = asfloat(asuint(float2(-1.0, -1.0)) ^ (asuint(previous) & floatSignMask));
     const float2 difference = fma(oppositeSigns, abs(previous), next);
 #endif
+    return difference;
+}
+
+float differenceOfSurfaceLedgerPairs(float2 next, float2 previous) {
+    const float2 difference = subtractSurfaceLedgerParts(next, previous);
     return difference.x + difference.y;
 }
 
 void recordSurfaceBoundaryTransfer(
     RWStructuredBuffer<SurfaceDomainLedgerEntry> ledger,
     uint domainIndex,
-    float4 integratedTransfer
+    float4 integratedTransfer,
+    float integratedRadiatedEnthalpyResidual = 0.0
 ) {
     SurfaceDomainLedgerEntry entry = ledger[domainIndex];
     addSurfaceLedgerMeasure(
@@ -65,6 +71,10 @@ void recordSurfaceBoundaryTransfer(
     );
     addSurfaceLedgerMeasure(
         entry.volumeEnthalpyRadiationGeothermalHigh.z, entry.volumeEnthalpyRadiationGeothermalLow.z, integratedTransfer.z
+    );
+    addSurfaceLedgerMeasure(
+        entry.volumeEnthalpyRadiationGeothermalHigh.z, entry.volumeEnthalpyRadiationGeothermalLow.z,
+        integratedRadiatedEnthalpyResidual
     );
     addSurfaceLedgerMeasure(
         entry.volumeEnthalpyRadiationGeothermalHigh.w, entry.volumeEnthalpyRadiationGeothermalLow.w, integratedTransfer.w
