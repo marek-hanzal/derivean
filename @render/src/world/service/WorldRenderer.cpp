@@ -1,4 +1,4 @@
-// Records the world render passes together so the globe, local surface, horizon, shadows and sky share the same camera and render targets (1361 lines).
+// Records the world render passes together so the globe, local surface, horizon, shadows and sky share the same camera and render targets (1365 lines).
 #include "world/service/WorldRenderer.hpp"
 
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
@@ -147,6 +147,10 @@ std::array<glm::vec4, 6> extractZeroToOneFrustumPlanes(const glm::mat4& viewProj
 
 // Keep the screen rays and distant plane, with a 78 micrometre depth-clamp band for an 8 cm near plane.
 glm::mat4 extendLocalColorDepthRange(glm::mat4 viewProjection) noexcept {
+    // A constant homogeneous W identifies orthographic projections used by depth readback.
+    if (viewProjection[0][3] == 0.0f && viewProjection[1][3] == 0.0f && viewProjection[2][3] == 0.0f) {
+        return viewProjection;
+    }
     for (glm::length_t column = 0; column < viewProjection.length(); ++column) {
         viewProjection[column][2] *= localSurfaceColorDepthScale;
     }
