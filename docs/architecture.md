@@ -112,6 +112,10 @@ Live anchor shifts append to the region history under the same submission bounda
 
 The `CPU + wait` badge reports the previous desktop iteration’s wall time from frame preparation after input through command submission and its bookkeeping. That interval includes transition preparation, HUD telemetry, swapchain acquisition and any blocking on the host. GPU execution time requires a measurement of completed GPU work.
 
+## Swapchain depth on resize
+
+The render loop prepares a depth attachment for the acquired swapchain pixel dimensions. Input resize events update the HUD viewport. A failed depth allocation leaves the depth cache empty so a later frame retries. SDL presents an acquired swapchain image on submission. If the world draw has no depth attachment, it records a color-only clear and the HUD can load that background. A world draw that cannot initialize color suppresses the HUD pass. Simulation work and submission bookkeeping continue through the usual frame path. See the [SDL3 credits](credits.md#third-party-libraries--fonts) for the swapchain and render-pass contracts.
+
 ## HUD GPU uploads
 
 RmlUi geometry and textures keep their source bytes until the frame containing their copy pass is submitted. The same command buffer can draw the copies after that pass. If staging fails, the HUD draws its resident resources and retries live pending uploads in a later frame. Deferred releases keep resources referenced by that frame alive through submission or cancellation. Any retry drops the released resources and their source bytes. See the [SDL3 credits](credits.md#third-party-libraries--fonts) for the upload and release contracts.

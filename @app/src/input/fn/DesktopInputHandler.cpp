@@ -1,4 +1,4 @@
-// Cohesive SDL3 desktop input router for orbital 3D globe / 2:1 flat map / unlit toggles, surface camera controls, macOS Shift+wheel handling, Tab-only view toggle, and orbital time-warp (429 lines).
+// Cohesive SDL3 desktop input router for orbital 3D globe / 2:1 flat map / unlit toggles, surface camera controls, macOS Shift+wheel handling, Tab-only view toggle, and orbital time-warp (424 lines).
 #include "input/fn/DesktopInputHandler.hpp"
 
 #include "camera/fn/CameraOperations.hpp"
@@ -44,7 +44,6 @@ void applyViewModePointerCapture(SDL_Window* window, engine::camera::ViewMode vi
 void handleDesktopEvent(
     const SDL_Event& event,
     SDL_Window* mainWindow,
-    render::device::GraphicsDevice& graphicsDevice,
     ui::DiagnosticHud& diagnosticOverlay,
     engine::world::SimulationWorldState& worldState,
     DesktopInputState& inputState,
@@ -64,10 +63,6 @@ void handleDesktopEvent(
         int pixelWidth = 1440;
         int pixelHeight = 900;
         SDL_GetWindowSizeInPixels(mainWindow, &pixelWidth, &pixelHeight);
-        graphicsDevice.ensureDepthTargetSize(
-            static_cast<std::uint32_t>(pixelWidth),
-            static_cast<std::uint32_t>(pixelHeight)
-        );
         diagnosticOverlay.resizeViewport(
             static_cast<std::uint32_t>(pixelWidth),
             static_cast<std::uint32_t>(pixelHeight),
