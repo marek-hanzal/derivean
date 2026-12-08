@@ -161,6 +161,8 @@ bool verifySkyDomeAndPhysicalSun126(
     const render::device::GraphicsDevice& graphicsDevice
 );
 
+bool verifySiderealStarSampling(const render::device::GraphicsDevice& graphicsDevice);
+
 // Verifies Slice 4.4 (#97): bit-identical geological orbital time-warp across warp speeds and frame budgets,
 // authoritative GPU diagnostic map overlays (3D globe & 2:1 flat map), area-weighted elevation histogram,
 // and same-seed GPU A/B ablation comparison.

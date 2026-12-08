@@ -2,10 +2,11 @@
 // at true 1 AU angular diameter (~0.533 deg), atmospheric optical-depth-gated Rayleigh (1871) & Mie
 // (Henyey & Greenstein 1941; Nishita et al. 1993; Bruneton & Neyret 2008) sky dome and spherical limb,
 // deterministic sidereal starfield locked to the inertial frame, submerged Snell-window / bulk fluid
-// near-plane coverage (Pope & Fry 1997), and Troy Sobotka (2023) 16.5 EV AgX tone mapping (391 lines).
+// near-plane coverage (Pope & Fry 1997), and Troy Sobotka (2023) 16.5 EV AgX tone mapping (266 lines).
 #include "simulation/PhaseEquilibriumCommon.slang"
 #include "world/CameraDisplayTransform.slang"
 #include "world/PhysicalBlackbodyCommon.slang"
+#include "SiderealStarfield.slang"
 #include "SkyAtmosphericShell.slang"
 
 struct SkyDomeUniforms {
@@ -31,9 +32,6 @@ StructuredBuffer<GpuMaterialParameters> materialTable;
 StructuredBuffer<float4> cameraSubmergenceState;
 #endif
 
-static const float kPi = 3.14159265358979323846;
-static const float kHalfPi = 1.57079632679489661923;
-static const float kQuarterPi = 0.78539816339744830962;
 static const float kDegreesPerRadian = 57.2957795130823208768;
 static const float kRadiansPerDegree = 0.01745329251994329577;
 // IAU 2015 nominal solar radius R_sun = 6.957e8 m at 1 AU = 1.495978707e11 m -> angular radius 0.26645 deg (diameter 0.5329 deg).
@@ -42,11 +40,6 @@ static const float kSolarAngularRadiusRadians = 0.00465047;
 struct SkyDomeVertexOutput {
     float4 clipPosition : SV_Position;
     float3 unnormalizedViewRay : TEXCOORD0;
-};
-
-struct CubeFaceProjection {
-    uint faceIdentifier;
-    float2 equalAngleCoordinates;
 };
 
 // Dimensionless Kasten & Young (1989) relative optical air mass for spherical atmospheric shells.
@@ -122,107 +115,6 @@ float3 evaluateAtmosphericSkyRadiance(
     ) * skyRadianceScale;
 }
 
-// Deterministic lattice hash returning three independent uniform values in [0, 1).
-float3 hashVectorToUnitTriple(float3 inputCoordinates) {
-    float3 scrambled = frac(inputCoordinates * float3(0.1031, 0.1030, 0.0973));
-    scrambled += dot(scrambled, scrambled.yxz + 33.33);
-    return frac((scrambled.xxy + scrambled.yxx) * scrambled.zyx);
-}
-
-// Shared equal-angle cube-face projection evaluated once per sky pixel for all starfield layers.
-CubeFaceProjection projectCelestialDirectionToCubeFace(float3 celestialDirectionUnit) {
-    const float3 absoluteComponents = abs(celestialDirectionUnit);
-    CubeFaceProjection projection;
-    float2 tangentPlaneCoordinates = float2(0.0, 0.0);
-    if (absoluteComponents.x >= absoluteComponents.y && absoluteComponents.x >= absoluteComponents.z) {
-        const float axisSign = (celestialDirectionUnit.x >= 0.0) ? 1.0 : -1.0;
-        projection.faceIdentifier = (axisSign > 0.0) ? 0u : 1u;
-        tangentPlaneCoordinates =
-            float2(-axisSign * celestialDirectionUnit.z, celestialDirectionUnit.y) / max(absoluteComponents.x, 1.0e-5);
-    } else if (absoluteComponents.y >= absoluteComponents.x && absoluteComponents.y >= absoluteComponents.z) {
-        const float axisSign = (celestialDirectionUnit.y >= 0.0) ? 1.0 : -1.0;
-        projection.faceIdentifier = (axisSign > 0.0) ? 2u : 3u;
-        tangentPlaneCoordinates =
-            float2(celestialDirectionUnit.x, -axisSign * celestialDirectionUnit.z) / max(absoluteComponents.y, 1.0e-5);
-    } else {
-        const float axisSign = (celestialDirectionUnit.z >= 0.0) ? 1.0 : -1.0;
-        projection.faceIdentifier = (axisSign > 0.0) ? 4u : 5u;
-        tangentPlaneCoordinates =
-            float2(axisSign * celestialDirectionUnit.x, celestialDirectionUnit.y) / max(absoluteComponents.z, 1.0e-5);
-    }
-    projection.equalAngleCoordinates = (atan(tangentPlaneCoordinates) / kQuarterPi) * 0.5 + 0.5;
-    return projection;
-}
-
-float3 reconstructUnitDirectionFromCubeFace(uint faceIdentifier, float2 equalAngleCoordinates) {
-    const float2 tangentCoordinates = tan((equalAngleCoordinates * 2.0 - 1.0) * kQuarterPi);
-    if (faceIdentifier == 0u) {
-        return normalize(float3(1.0, tangentCoordinates.y, -tangentCoordinates.x));
-    }
-    if (faceIdentifier == 1u) {
-        return normalize(float3(-1.0, tangentCoordinates.y, tangentCoordinates.x));
-    }
-    if (faceIdentifier == 2u) {
-        return normalize(float3(tangentCoordinates.x, 1.0, -tangentCoordinates.y));
-    }
-    if (faceIdentifier == 3u) {
-        return normalize(float3(tangentCoordinates.x, -1.0, tangentCoordinates.y));
-    }
-    if (faceIdentifier == 4u) {
-        return normalize(float3(tangentCoordinates.x, tangentCoordinates.y, 1.0));
-    }
-    return normalize(float3(-tangentCoordinates.x, tangentCoordinates.y, -1.0));
-}
-
-// Isotropic spherical sidereal starfield layer: early-outs after a single hash on ~94% empty cells
-// and evaluates exact 3D spherical angular distance so stars remain perfectly circular in every corner.
-float3 evaluateSiderealStarLayer(
-    float3 celestialDirectionUnit,
-    CubeFaceProjection faceProjection,
-    float pixelAngularFootprintRadians,
-    float cellsPerCubeFace,
-    float cellOccupancyProbability,
-    float peakStarRadiance,
-    float layerSeedOffset
-) {
-    const float2 scaledGridPosition = faceProjection.equalAngleCoordinates * cellsPerCubeFace;
-    const float2 cellCoordinate = floor(scaledGridPosition);
-
-    const float3 primaryHash =
-        hashVectorToUnitTriple(float3(cellCoordinate, float(faceProjection.faceIdentifier) + layerSeedOffset));
-    if (primaryHash.x >= cellOccupancyProbability) {
-        return float3(0.0, 0.0, 0.0);
-    }
-
-    const float2 starCenterInCell = float2(0.22, 0.22) + float2(0.56, 0.56) * primaryHash.yz;
-    const float2 starEqualAngleCoordinates = (cellCoordinate + starCenterInCell) / cellsPerCubeFace;
-    const float3 starDirectionUnit =
-        reconstructUnitDirectionFromCubeFace(faceProjection.faceIdentifier, starEqualAngleCoordinates);
-    // Exact small-angle chord distance (error < 0.002% within a cell) without transcendental asin().
-    const float angularSeparationRadians = length(celestialDirectionUnit - starDirectionUnit);
-
-    const float cellAngularWidthRadians = kHalfPi / cellsPerCubeFace;
-    const float starSigmaRadians =
-        min(max(pixelAngularFootprintRadians * 0.35, 0.00028), cellAngularWidthRadians * 0.075);
-    const float normalizedRadialDistance = angularSeparationRadians / max(starSigmaRadians, 1.0e-5);
-    if (normalizedRadialDistance > 4.2) {
-        return float3(0.0, 0.0, 0.0);
-    }
-    const float spotProfile = exp(-0.5 * normalizedRadialDistance * normalizedRadialDistance);
-
-    const float3 secondaryHash =
-        hashVectorToUnitTriple(float3(cellCoordinate + 19.0, float(faceProjection.faceIdentifier) + layerSeedOffset + 11.0));
-    const float magnitudeScale = pow(secondaryHash.x, 2.6);
-    const float spectralClassSample = secondaryHash.y;
-    float3 spectralTint = float3(1.00, 0.98, 0.95);
-    if (spectralClassSample < 0.22) {
-        spectralTint = lerp(float3(0.70, 0.83, 1.00), float3(0.88, 0.94, 1.00), spectralClassSample / 0.22);
-    } else if (spectralClassSample > 0.65) {
-        spectralTint = lerp(float3(1.00, 0.94, 0.84), float3(1.00, 0.76, 0.54), (spectralClassSample - 0.65) / 0.35);
-    }
-    return spectralTint * (spotProfile * magnitudeScale * peakStarRadiance);
-}
-
 [shader("fragment")]
 float4 fsMain(SkyDomeVertexOutput input) : SV_Target {
     const float3 viewDirectionUnit = normalize(input.unnormalizedViewRay);
@@ -261,8 +153,8 @@ float4 fsMain(SkyDomeVertexOutput input) : SV_Target {
         return float4(encodeLinearToSrgb(toneMappedMagma), 1.0);
     }
 
-    const float pixelAngularFootprintRadians =
-        max(max(length(ddx(viewDirectionUnit)), length(ddy(viewDirectionUnit))), 1.0e-4);
+    const float3 viewRayRightPerPixel = ddx(input.unnormalizedViewRay);
+    const float3 viewRayDownPerPixel = ddy(input.unnormalizedViewRay);
 
     float3 solarTransmittance = float3(1.0, 1.0, 1.0);
     float3 starlightTransmittance = float3(1.0, 1.0, 1.0);
@@ -338,33 +230,16 @@ float4 fsMain(SkyDomeVertexOutput input) : SV_Target {
     const float starContrastVisibility = 1.0 / (1.0 + skyBackgroundLuminance * 280.0);
     float3 starfieldRadiance = float3(0.0, 0.0, 0.0);
     if (cameraSubmergenceDepthMeters <= 0.0 && starContrastVisibility > 0.03 && solarDiscCoverage < 0.999) {
-        const float3 celestialDirectionUnit = normalize(
-            skyDomeUniforms.celestialBasisEastOrAxisX.xyz * viewDirectionUnit.x +
-            skyDomeUniforms.celestialBasisUpOrAxisY.xyz * viewDirectionUnit.y +
-            skyDomeUniforms.celestialBasisSouthOrAxisZ.xyz * viewDirectionUnit.z
+        const float3x3 celestialAxes = float3x3(
+            skyDomeUniforms.celestialBasisEastOrAxisX.xyz,
+            skyDomeUniforms.celestialBasisUpOrAxisY.xyz,
+            skyDomeUniforms.celestialBasisSouthOrAxisZ.xyz
         );
-        const CubeFaceProjection sharedFaceProjection = projectCelestialDirectionToCubeFace(celestialDirectionUnit);
-        const float3 brightStarLayer = evaluateSiderealStarLayer(
-            celestialDirectionUnit,
-            sharedFaceProjection,
-            pixelAngularFootprintRadians,
-            64.0,
-            0.065,
-            0.65,
-            0.0
-        );
-        const float3 faintStarLayer = evaluateSiderealStarLayer(
-            celestialDirectionUnit,
-            sharedFaceProjection,
-            pixelAngularFootprintRadians,
-            136.0,
-            0.050,
-            0.22,
-            37.0
-        );
-        starfieldRadiance =
-            (brightStarLayer + faintStarLayer) *
-            (starContrastVisibility * (1.0 - solarDiscCoverage)) *
+        starfieldRadiance = evaluateSiderealStarfield(
+            mul(input.unnormalizedViewRay, celestialAxes),
+            mul(viewRayRightPerPixel, celestialAxes),
+            mul(viewRayDownPerPixel, celestialAxes)
+        ) * (starContrastVisibility * (1.0 - solarDiscCoverage)) *
             starlightTransmittance;
     }
 
