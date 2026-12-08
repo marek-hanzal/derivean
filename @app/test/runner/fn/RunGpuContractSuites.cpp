@@ -29,6 +29,7 @@
 #include "SurfaceReadbackRetryTests.hpp"
 #include "SurfaceShiftDepthTests.hpp"
 #include "VoxelShadowCasterTests.hpp"
+#include "sky/OrbitalAtmosphereTransportTests.hpp"
 #include "clock/radiation/RadiativePhaseBoundaryTests.hpp"
 
 #include <algorithm>
@@ -125,6 +126,7 @@ constexpr GpuContractSuite suites[]{
     {"star-sampling", "siderealStarSampling286", runDeviceContract<verifySiderealStarSampling>},
     {"submerged-sky", "submergedSky294", runDeviceContract<verifySubmergedSkyRefraction>},
     {"sky", "skyAndSun126", runDeviceContract<verifySkyDomeAndPhysicalSun126>},
+    {"orbital-atmosphere", "orbitalAtmosphere295", runDeviceContract<verifyOrbitalAtmosphereTransport>},
     {"orbital-globe-picking", "orbitalGlobePicking148", runDeviceContract<verifyOrbitalGlobePicking>},
     {"marker-relief", "markerRelief287", runDeviceContract<verifyOrbitalPlayerMarkerOnRenderedRelief>},
     {"horizon-subdivision", "horizonSubdivision292", runDeviceContract<verifyHorizonSubdivisionContinuity>},

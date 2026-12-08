@@ -2,12 +2,13 @@
 // texel-derived 4-cascade rotated Poisson PCF cast terrain shadows (zero acne & bounded cliff attachment),
 // Planck (1901) + Wyman-Sloan-Shirley (2013) CIE 1931 blackbody accuracy & 700 K continuity against
 // BlackbodyRadiation.cpp, orbital-to-surface transition parity across midday/golden-hour/twilight,
-// and watertight globe / flat map rendering, including cardinal voxel-wall illumination and horizon lithology (1142 lines).
+// and watertight globe / flat map rendering, including cardinal voxel-wall illumination and horizon lithology (1169 lines).
 #include "GpuContractTests.hpp"
 #include "HorizonLithologyContractTests.hpp"
 #include "ShadowCascadeBasisTests.hpp"
 
 #include "camera/fn/CameraOperations.hpp"
+#include "globe/constant/OrbitalGlobeRenderRadius.hpp"
 #include "globe/fn/RaycastPlanetGlobe.hpp"
 #include "gpu/constant/GpuSurfaceDomainConstants.hpp"
 #include "gpu/type/GpuPlanetCellState.hpp"
@@ -15,6 +16,7 @@
 #include "material/fn/BlackbodyRadiation.hpp"
 #include "material/fn/MaterialCatalog.hpp"
 #include "math/fn/Vector3DoubleOperations.hpp"
+#include "lighting/fn/AtmosphericOpticalDepth.hpp"
 #include "lighting/fn/CoolSurfaceForLightingFixture.hpp"
 #include "simulation/service/GpuSimulationEngine.hpp"
 #include "world/lifecycle/fn/SimulationWorldLifecycle.hpp"
@@ -666,9 +668,8 @@ bool verifySurfaceLightingAndCastShadows(const render::device::GraphicsDevice& g
         firstShadowEdgeRow, secondShadowEdgeRow, shadowEdgeContinuous ? "PASS" : "FAIL"
     );
 
-    // Part C: Verify orbital <-> surface landing brightness parity on identical Peridotite crust across
-    // midday (sunY = 0.72), golden hour (sunY = 0.18), and horizon twilight (sunY = -0.02) using the
-    // unified Kasten-Young (1989) + Bennett (1982) + Rayleigh/Mie/Chappuis-Ozone optical model.
+    // Part C: Match the short foreground paths for the surface and globe lighting comparison on identical
+    // Peridotite crust. The orbital atmospheric column at gameplay zoom is verified separately in #295.
     const float peridotiteIdx = static_cast<float>(
         derivean::simulation::material::computeGpuMaterialTableIndex(
             derivean::simulation::material::MaterialIdentifier::Peridotite
@@ -698,9 +699,19 @@ bool verifySurfaceLightingAndCastShadows(const render::device::GraphicsDevice& g
 
     const glm::mat4 flatProj =
         engine::camera::computeReversedZProjectionMatrix(0.95f, float(kW) / float(kH), 0.12f, 20000000.0f);
+    constexpr float parityCameraHeightMeters = 40.0f;
+    const glm::vec3 paritySurfaceEye{0.0f, parityCameraHeightMeters, 0.0f};
     const glm::mat4 flatView = glm::lookAtRH(
-        glm::vec3{0.0f, 40.0f, 0.0f}, glm::vec3{0.0f, 0.0f, -2.0f}, glm::vec3{0.0f, 0.0f, -1.0f}
+        paritySurfaceEye, glm::vec3{0.0f, 0.0f, -2.0f}, glm::vec3{0.0f, 0.0f, -1.0f}
     );
+    const float orbitalUnitsPerMeter = static_cast<float>(
+        engine::globe::orbitalGlobeRenderRadius / world.planetConfiguration.planetRadiusMeters
+    );
+    const glm::vec3 parityOrbitEye = anchorUpF *
+        (engine::globe::orbitalGlobeRenderRadius + parityCameraHeightMeters * orbitalUnitsPerMeter);
+    const glm::mat4 parityOrbitViewProjection = engine::camera::computeReversedZProjectionMatrix(
+        0.95f, static_cast<float>(kW) / kH, 0.12f * orbitalUnitsPerMeter, 20000000.0f * orbitalUnitsPerMeter
+    ) * glm::lookAtRH(parityOrbitEye, glm::vec3{0.0f}, anchorNorthF);
     const glm::vec3 orbitEye = anchorUpF * 18.0f;
     const glm::mat4 orbitView = glm::lookAtRH(orbitEye, glm::vec3{0.0f}, anchorNorthF);
 
@@ -764,7 +775,7 @@ bool verifySurfaceLightingAndCastShadows(const render::device::GraphicsDevice& g
         engine::world::switchActiveViewMode(world, engine::camera::ViewMode::SurfaceVoxels);
         std::vector<std::uint8_t> surfacePixels;
         const bool surfaceOk = renderFrame(
-            flatProj * flatView, glm::vec3{0.0f, 40.0f, 0.0f}, unitSunEnu, surfacePreview, surfacePixels
+            flatProj * flatView, paritySurfaceEye, unitSunEnu, surfacePreview, surfacePixels
         );
         outSurfaceStats = measureRectRgb(surfacePixels.data(), kW, kH, isBgra, 260U, 140U, 380U, 220U);
 
@@ -772,7 +783,7 @@ bool verifySurfaceLightingAndCastShadows(const render::device::GraphicsDevice& g
         world.cameraState.orbitalUnlitEnabled = false;
         world.cameraState.orbitalFlatMapEnabled = false;
         std::vector<std::uint8_t> orbitPixels;
-        const bool orbitOk = renderFrame(flatProj * orbitView, orbitEye, unitSunEcef, orbitPreview, orbitPixels);
+        const bool orbitOk = renderFrame(parityOrbitViewProjection, parityOrbitEye, unitSunEcef, orbitPreview, orbitPixels);
         // Sample south of the marker. Mirroring across the landing site keeps the same
         // solar zenith for this east-only sun azimuth without sampling the north-facing compass tip.
         outOrbitStats = measureRectRgb(orbitPixels.data(), kW, kH, isBgra, 315U, kH - 166U, 325U, kH - 148U);
@@ -867,6 +878,20 @@ bool verifySurfaceLightingAndCastShadows(const render::device::GraphicsDevice& g
     constexpr double kBlackbodyExposureAt1800K = 0.54;
     constexpr double nightCameraExposure = 1.48;
 
+    // These near-nadir midnight rays have no solar in-scattering. Use the independent analytic
+    // vertical Beer–Lambert limit to compare the transmitted Planck spectrum before AgX.
+    const double opticalDepthScale = render::world::computeSurfaceAtmosphericOpticalDepthScale(
+        world.currentPlanetState.surfaceAtmosphericPressurePascals
+    );
+    glm::dvec3 nearNadirTransmittance{1.0};
+    for (glm::length_t channel = 0; channel < nearNadirTransmittance.length(); ++channel) {
+        const double verticalOpticalDepth =
+            render::world::seaLevelRayleighScatteringPerMeter[channel] * render::world::referenceAtmosphericScaleHeightMeters +
+            render::world::baselineAerosolOpticalDepthAtOneBar * render::world::aerosolSpectralScaling[channel] +
+            render::world::ozoneChappuisOpticalDepthAtOneBar[channel];
+        nearNadirTransmittance[channel] = std::exp(-opticalDepthScale * verticalOpticalDepth);
+    }
+
     const glm::vec3 midnightSunEcef = -anchorUpF;
     constexpr std::array<double, 10> kBlackbodyTestTemperaturesKelvin = {
         550.0, 695.0, 700.0, 705.0, 1200.0, 1500.0, 1800.0, 2200.0, 2600.0, 3000.0
@@ -897,7 +922,9 @@ bool verifySurfaceLightingAndCastShadows(const render::device::GraphicsDevice& g
             referenceLinear.blueChannel * scaleFactor,
         };
         const glm::dvec3 expectedSrgb =
-            applyReferenceAgxToneMapAndSrgb(midnightReflectedRadiance + expectedEmission, nightCameraExposure);
+            applyReferenceAgxToneMapAndSrgb(
+                (midnightReflectedRadiance + expectedEmission) * nearNadirTransmittance, nightCameraExposure
+            );
         const double channelError = std::max({
             std::abs(measured.meanR - expectedSrgb.x),
             std::abs(measured.meanG - expectedSrgb.y),

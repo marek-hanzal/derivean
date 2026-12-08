@@ -1,3 +1,5 @@
+#pragma once
+
 // Exponential spherical atmosphere and single scattering along view and solar rays.
 // See Bruneton & Neyret (2008) and the atmospheric rendering entry in docs/credits.md.
 static const float3 referenceRayleighOpticalDepth = float3(0.04872, 0.11340, 0.27804);
@@ -98,7 +100,8 @@ float3 atmosphericShellSunTransmittance(
 float3 evaluateAtmosphericShellRadiance(
     float3 viewDirectionUnit, float3 sunDirectionUnit, float solarLuminosityScale,
     float3 observerPositionMeters, float planetRadiusMeters, float densityScaleHeightMeters,
-    float surfacePressureScale, float solarAngularRadiusRadians, out float3 viewTransmittance
+    float surfacePressureScale, float solarAngularRadiusRadians, out float3 viewTransmittance,
+    float visibleSurfaceDistanceMeters = -1.0
 ) {
     viewTransmittance = float3(1.0, 1.0, 1.0);
     // At twelve scale heights < 0.0007% of the vertical exponential column is above the shell.
@@ -114,9 +117,14 @@ float3 evaluateAtmosphericShellRadiance(
     const float atmosphereHalfChordMeters = sqrt(atmosphereDiscriminant);
     const float startMeters = max(observerProjectionMeters, -atmosphereHalfChordMeters);
     float endMeters = atmosphereHalfChordMeters;
-    const float surfaceDiscriminant = planetRadiusMeters * planetRadiusMeters - impactDistanceSquared;
-    if (observerProjectionMeters < 0.0 && surfaceDiscriminant > 0.0) {
-        endMeters = -sqrt(surfaceDiscriminant);
+    if (visibleSurfaceDistanceMeters >= 0.0) {
+        // The rasterized geometry terminates the view ray at its real depth in the rendered scene.
+        endMeters = min(endMeters, observerProjectionMeters + visibleSurfaceDistanceMeters);
+    } else {
+        const float surfaceDiscriminant = planetRadiusMeters * planetRadiusMeters - impactDistanceSquared;
+        if (observerProjectionMeters < 0.0 && surfaceDiscriminant > 0.0) {
+            endMeters = -sqrt(surfaceDiscriminant);
+        }
     }
     if (endMeters <= startMeters) {
         return float3(0.0, 0.0, 0.0);

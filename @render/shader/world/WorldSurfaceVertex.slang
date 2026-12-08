@@ -10,6 +10,7 @@ struct VertexOutput {
     float ambientOcclusionFactor : TEXCOORD4;
     float2 cellCoordinate : TEXCOORD5;
     float smoothSurfaceFactor : TEXCOORD6;
+    // Surface/horizon positions are in metres. The globe passes display units and the flat map a unit direction.
     float3 surfaceLocalPosition : TEXCOORD7;
     // Horizon draws pass homogeneous Delaunay weights in xyz and column depth in w.
     // Orbital draws pass albedo and emissivity or a diagnostic scalar.

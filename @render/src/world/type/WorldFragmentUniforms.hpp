@@ -17,7 +17,7 @@ struct alignas(16) WorldFragmentUniforms {
     glm::vec4 skySideRadiance{0.76f, 0.80f, 0.86f, 83.0f};   // rgb = sunward horizon sky fill, w = submergedFluidMaterialIndex (#127)
     glm::vec4 skyAntiRadiance{0.26f, 0.46f, 0.82f, 293.15f}; // rgb = anti-solar horizon sky fill, w = submergedFluidTemperatureKelvin (#127)
     glm::vec4 groundBounceRadiance{0.18f, 0.16f, 0.13f, 1.0f}; // rgb = sunlit ground bounce, w = authoritative solarIrradianceScale (#126)
-    glm::vec4 orbitalDisplayFlags{0.0f, 1.0f, 0.0f, 0.0f}; // x = orbitalUnlitEnabled [0/1], y = display pixel scale
+    glm::vec4 orbitalDisplayFlags{0.0f, 1.0f, 0.0f, 0.0f}; // x = orbitalUnlitEnabled [0/1], y = display pixel scale, z = orbital display radius
     glm::vec4 orbitalFlatParams{0.0f, 0.0f, 0.0f, 1.0f};     // x = isFlatMap [0/1], y = centerEastLonRad, z = centerLatRad, w = flatZoom
     glm::vec4 orbitalPlayerFlatPose{0.0f}; // xy = longitude and latitude, zw = heading in chart coordinates
     glm::vec4 orbitalDiagnosticParameters{0.0f, 0.0f, 0.0f, 0.0f}; // x = orbitalDiagnosticOverlayMode [0..9], y = inverseLogCrustAgeScale
