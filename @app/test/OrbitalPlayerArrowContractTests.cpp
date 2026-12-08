@@ -5,6 +5,7 @@
 #include "voxel/fn/SurfaceAnchorFunctions.hpp"
 #include "world/fn/SimulationWorldFunctions.hpp"
 
+#include <array>
 #include <cmath>
 #include <cstdio>
 #include <numbers>
@@ -90,6 +91,58 @@ bool verifyOrbitalPlayerArrow(
     camera.isWalkModeEnabled = true;
     camera.surfaceYawRadians = 0.0f;
     passed &= verifyHeading("flat walk after surface turn", playerColumn, centerRow, 0, -headingPixels);
+
+    struct PolarView {
+        int hemisphere;
+        double yawRadians;
+        double departureLongitudeDegrees;
+        double mapCenterDegrees;
+    };
+    constexpr std::array polarViews{
+        PolarView{1, std::numbers::pi / 2.0, 180.0, 170.0},
+        PolarView{-1, -std::numbers::pi / 4.0, -135.0, -95.0},
+    };
+    camera.orbitalFlatZoom = 1.0f;
+    camera.orbitalFlatCenterLatRadians = 0.0f;
+    const auto polarMapScale = engine::globe::computeOrbitalFlatMapScale(
+        static_cast<float>(imageWidth) / static_cast<float>(imageHeight), camera.orbitalFlatZoom
+    );
+    for (const auto& view : polarViews) {
+        camera.orbitalFlatCenterLonRadians = static_cast<float>(view.mapCenterDegrees * radiansPerDegree);
+        camera.surfaceYawRadians = static_cast<float>(view.yawRadians);
+        setAnchor(40.0);
+        if (!capture(reference)) {
+            return false;
+        }
+        worldState.surfaceAnchor = engine::voxel::buildSurfaceAnchorAtDirection(
+            worldState.planetGrid, {0.0, static_cast<double>(view.hemisphere), 0.0}
+        );
+        if (!capture(image)) {
+            return false;
+        }
+        // The known yaw at each pole gives a distinct departing meridian. The rear shoulders
+        // lie just inside the map edge and the arrow tip points farther along that meridian.
+        const int column = centerColumn + static_cast<int>(std::lround(
+            polarMapScale.x * (view.departureLongitudeDegrees - view.mapCenterDegrees) * imageWidth / 360.0
+        ));
+        const double edgeRow = (1.0 - view.hemisphere * polarMapScale.y) * imageHeight * 0.5;
+        const auto rowAt = [&](int inwardPixels) {
+            return static_cast<int>(std::floor(edgeRow + view.hemisphere * inwardPixels));
+        };
+        const int leftShoulder = colorDifference(column - 8, rowAt(4));
+        const int rightShoulder = colorDifference(column + 8, rowAt(4));
+        const int body = colorDifference(column, rowAt(14));
+        const int tip = colorDifference(column, rowAt(29));
+        const int besideTip = colorDifference(column + 8, rowAt(29));
+        const bool polarVisible = leftShoulder >= visibleColorDifference && rightShoulder >= visibleColorDifference &&
+            body >= visibleColorDifference && tip >= visibleColorDifference && besideTip <= unchangedColorDifference;
+        std::printf(
+            "[test-gpu] #304 %s pole at %.0f degrees: shoulders=%d/%d body=%d tip=%d beside=%d (%s)\n",
+            view.hemisphere > 0 ? "north" : "south", view.departureLongitudeDegrees, leftShoulder, rightShoulder,
+            body, tip, besideTip, polarVisible ? "PASS" : "FAIL"
+        );
+        passed &= polarVisible;
+    }
 
     camera.orbitalFlatMapEnabled = false;
     camera.orbitalAzimuthRadians = 0.0f;

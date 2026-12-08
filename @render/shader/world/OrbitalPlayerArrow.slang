@@ -1,5 +1,7 @@
 // Shape dimensions are in logical window pixels. Convert to drawable pixels for coverage and filtering.
 static const float orbitalPlayerArrowExtentPixels = 21.0;
+static const float orbitalPlayerArrowRearPixels = 12.0;
+static const float orbitalPlayerArrowOutlinePixels = 1.35;
 
 float orbitalPlayerArrowEdgeDistanceSquared(float2 point, float2 start, float2 end) {
     const float2 edge = end - start;
@@ -16,7 +18,7 @@ float orbitalPlayerArrowDistance(float2 offsetPixels, float2 headingPixels, floa
         dot(offsetPixels, heading)
     ) / displayPixelScale;
     const float2 tip = float2(0.0, 17.0);
-    const float2 shoulder = float2(12.0, -12.0);
+    const float2 shoulder = float2(12.0, -orbitalPlayerArrowRearPixels);
     const float2 notch = float2(0.0, -4.5);
 
     // Mirror one half across the heading axis. Only the two silhouette edges contribute
@@ -39,6 +41,11 @@ float flatMapPlayerArrowDistance(float2 fragmentAngles, float4 playerFlatPose, f
     const float fullTurnRadians = 2.0 * halfTurnRadians;
     float2 offsetAngles = fragmentAngles - playerFlatPose.xy;
     offsetAngles.x -= fullTurnRadians * floor((offsetAngles.x + halfTurnRadians) / fullTurnRadians);
+    if (abs(playerFlatPose.y) == halfTurnRadians * 0.5) {
+        // The polar heading points into the map. Leave room for the rear corners and their outline.
+        const float insetPixels = (orbitalPlayerArrowRearPixels + orbitalPlayerArrowOutlinePixels) * displayPixelScale + 1.0;
+        offsetAngles.y -= playerFlatPose.w * insetPixels * abs(radiansPerPixel.y);
+    }
     if (any(abs(offsetAngles) > orbitalPlayerArrowExtentPixels * displayPixelScale * abs(radiansPerPixel))) {
         return 100.0;
     }
@@ -82,7 +89,7 @@ float globePlayerArrowDistance(
 }
 
 float3 shadeOrbitalPlayerArrow(float3 background, float distancePixels, float displayPixelScale) {
-    const float outlineWidthPixels = 1.35 * displayPixelScale;
+    const float outlineWidthPixels = orbitalPlayerArrowOutlinePixels * displayPixelScale;
     const float outline = 1.0 - smoothstep(outlineWidthPixels - 0.5, outlineWidthPixels + 0.5, distancePixels);
     const float fill = 1.0 - smoothstep(-0.5, 0.5, distancePixels);
     return lerp(lerp(background, float3(0.005, 0.025, 0.038), outline), float3(0.15, 0.95, 1.0), fill);
