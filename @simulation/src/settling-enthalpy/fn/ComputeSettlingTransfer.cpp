@@ -1,7 +1,7 @@
 #include "settling-enthalpy/fn/ComputeSettlingTransfer.hpp"
 
 #include "gravity/fn/ComputeShellRedistributionWork.hpp"
-#include "mixture-cooling/fn/ComputeMixtureEnthalpy.hpp"
+#include "material-enthalpy/fn/ComputeMaterialEnthalpy.hpp"
 #include "settling-enthalpy/fn/EquilibrateSettlingShell.hpp"
 
 #include <cmath>
@@ -17,14 +17,17 @@ double computeCounterflowEnthalpyJoules(
     const CoupledSettlingConfiguration& configuration, double inwardVolumeCubicMeters,
     const SettlingThermalShell& inner, const SettlingThermalShell& outer
 ) noexcept {
-    using mixtureCooling::computeConstituentSpecificEnthalpyJoulesPerKilogram;
     const auto& material = configuration.sphere.material;
     const auto& dispersedDonor = inwardVolumeCubicMeters > 0.0 ? outer.equilibrium : inner.equilibrium;
     const auto& carrierDonor = inwardVolumeCubicMeters > 0.0 ? inner.equilibrium : outer.equilibrium;
-    const double dispersedEnthalpy = computeConstituentSpecificEnthalpyJoulesPerKilogram(
-        configuration.dispersedEnthalpy, dispersedDonor, configuration.referenceTemperatureKelvin);
-    const double carrierEnthalpy = computeConstituentSpecificEnthalpyJoulesPerKilogram(
-        configuration.carrierEnthalpy, carrierDonor, configuration.referenceTemperatureKelvin);
+    const auto liquidEnthalpy = [&](const materialEnthalpy::MaterialEnthalpyProperties& constituent, double temperatureKelvin) {
+        // At coexistence the mobile liquid carries the fusion energy of its own phase.
+        return materialEnthalpy::computeMaterialSensibleEnthalpyJoulesPerKilogram(
+            constituent, temperatureKelvin, configuration.referenceTemperatureKelvin) +
+            materialEnthalpy::computeMaterialLatentEnthalpyJoulesPerKilogram(constituent, 1.0);
+    };
+    const double dispersedEnthalpy = liquidEnthalpy(configuration.dispersedEnthalpy, dispersedDonor.temperatureKelvin);
+    const double carrierEnthalpy = liquidEnthalpy(configuration.carrierEnthalpy, carrierDonor.temperatureKelvin);
     return inwardVolumeCubicMeters * (material.dispersedDensityKilogramsPerCubicMeter * dispersedEnthalpy -
         material.carrierDensityKilogramsPerCubicMeter * carrierEnthalpy);
 }

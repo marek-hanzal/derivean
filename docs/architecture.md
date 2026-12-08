@@ -95,6 +95,14 @@ A cell's two fixed constituent masses determine its temperature through the shar
 
 This comparison uses the silicate carrier's reference thermal conductivity of 5 W/(m·K) as the effective conductivity throughout the mixture, and the same ideal radiating surface as the silicate sphere. Conduction is the only interior heat transport during this slice. [Thermal and material references](credits.md#magma-ocean-physics--material-properties)
 
+### Settling across a cooling interface
+
+A two-layer comparison couples liquid counterflow to conductive cooling and surface radiation. Each layer has the thickness of one reference droplet diameter (10 mm). This puts the active face close to the radiating surface and gives a controlled two-cell test of the coupling. The fixed, initially mixed mass below supplies gravity; the base is insulated and impermeable. Both active layers start at the dispersed material's fusion temperature on its liquid side. The reference uses 10 Pa·s for the liquid carrier, the upper tested continuous-phase viscosity in Monteux, Qaddah & Andrault (2023), Table 1, so that solidification and settling overlap in the test. The heat conduction and radiation properties are those of the settled-mixture comparison.
+
+For each constituent, the mobile fraction of cell volume is its total volume fraction times its equilibrium melt fraction. The face uses the smaller of the two neighboring total mobile fractions as its open area fraction. This closure represents shared liquid area by volume fractions. The existing hindered-settling law takes the relative constituent concentrations within that mobile volume. The exchanged volume is limited by the actual liquid masses of the two counterflow donors. Each transported constituent carries the sensible enthalpy and the full fusion enthalpy of its liquid phase.
+
+Each accepted step transports the mobile material, deposits its gravitational work, then conducts and radiates heat from the updated enthalpies. The next step uses the resulting phase fractions. The step size resolves the settling crossing time and thermal diffusion time, and further reduces the step when the thermal solve requires it. Tests compare against the same initial conditions with an insulated surface and independently compare the change in gravitational binding energy, thermal enthalpy, and emitted heat. [Settling, material and cooling references](credits.md#magma-ocean-physics--material-properties)
+
 ## Module ownership
 
 | Module | Ownership |

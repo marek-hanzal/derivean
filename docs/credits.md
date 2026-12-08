@@ -76,6 +76,7 @@ References to the retired local surface, shadow cascades, and anchor reprojectio
 - **Monteux, J., Qaddah, B., & Andrault, D. (2023).** *Conditions for Segregation of a Crystal-Rich Layer Within a Convective Magma Ocean.* Journal of Geophysical Research: Planets, 128(5), e2023JE007805. https://doi.org/10.1029/2023JE007805
   - **Informs:** Reference silicate density (3,000 kg/m³), specific heat capacity (1,000 J/(kg·K)), and thermal conductivity (5 W/(m·K)) from Table 1, and the 4,000 K upper thermal boundary used as the controlled hot starting condition in `@simulation/src/thermal-sphere/constant/ReferenceThermalSphere.hpp`.
   - **Informs:** Fixed thermal expansion, reference liquid viscosity, and solid packing fraction for `@simulation/src/thermal-convection/constant/ReferenceSilicateConvection.hpp` (Table 1 and §§2.1, 3.3).
+  - **Informs:** The upper tested 10 Pa·s carrier viscosity in the [cooling interface control](architecture.md#settling-across-a-cooling-interface), from Table 1.
 - **Desai, P. D. (1986).** *Thermodynamic properties of iron and silicon.* Journal of Physical and Chemical Reference Data, 15(3), 967–983. https://doi.org/10.1063/1.555761
   - **Informs:** Iron melting temperature, fusion enthalpy, liquid heat capacity, and the 1350–1811 K solid enthalpy secant (Table 2) in `@simulation/src/material-enthalpy/constant/ReferencePureIronEnthalpy.hpp`.
 - **NIST Chemistry WebBook (SRD 69).** *Iron*. https://webbook.nist.gov/cgi/cbook.cgi?ID=C7439896&Mask=2

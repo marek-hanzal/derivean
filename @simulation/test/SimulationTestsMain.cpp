@@ -1,4 +1,4 @@
-// Cohesive pure-CPU simulation unit tests: SCVT sphere geometry, East-positive geography & memoization, MaterialCatalog, Blackbody radiation, InteriorProperties, PhaseEquilibrium, Pass DAG, PlanetaryAstronomy, radiative and conductive cooling, radial segregation, mixture cooling, settling heat, and InitializePlanetState (772 lines).
+// Cohesive pure-CPU simulation unit tests: SCVT sphere geometry, East-positive geography & memoization, MaterialCatalog, Blackbody radiation, InteriorProperties, PhaseEquilibrium, Pass DAG, PlanetaryAstronomy, radiative and conductive cooling, radial segregation, mixture cooling, settling heat, and InitializePlanetState (774 lines).
 #include "CoupledSettlingTests.hpp"
 #include "MixtureCoolingTests.hpp"
 #include "MixtureRadialCoolingTests.hpp"
@@ -6,6 +6,7 @@
 #include "RadialCoolingTests.hpp"
 #include "RadialSegregationTests.hpp"
 #include "RadiativeCoolingTests.hpp"
+#include "SettlingInterfaceCoolingTests.hpp"
 #include "SphereSurfaceTopologyTests.hpp"
 #include "interior/mantle/fn/MantleThermalProperties.hpp"
 #include "interior/radiogenic/fn/ComputeRadiogenicHeating.hpp"
@@ -757,6 +758,7 @@ int main() {
     failureCount += derivean::simulation::test::runMixtureCoolingTests();
     failureCount += derivean::simulation::test::runCoupledSettlingTests();
     failureCount += derivean::simulation::test::runMixtureRadialCoolingTests();
+    failureCount += derivean::simulation::test::runSettlingInterfaceCoolingTests();
     testInteriorPropertiesAndInitialPlanetState();
     failureCount += derivean::simulation::test::runPlanetContinuousSampleTests();
     failureCount += derivean::simulation::test::runPhaseEquilibriumAndPassDagTests();
