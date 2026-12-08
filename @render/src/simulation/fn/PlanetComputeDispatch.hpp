@@ -35,8 +35,8 @@ RadiativeJumpUniforms buildRadiativeJumpUniforms(
     const derivean::simulation::pipeline::SimulationPlanToggleState* resolvedToggleState = nullptr
 ) noexcept;
 
-// Executes one explicit global SCVT planet GPU step: Pass A (edge fluxes) -> Pass B (cell update + solar/cooling + Coriolis).
-void dispatchPlanetContinuumStep(
+// Records the global SCVT planet step and publishes its GPU epoch only after successful recording.
+bool dispatchPlanetContinuumStep(
     SDL_GPUCommandBuffer* commandBuffer,
     GpuSimulationResources& resources,
     const engine::world::SimulationWorldState& worldState,
@@ -44,7 +44,7 @@ void dispatchPlanetContinuumStep(
     double stepDeltaSeconds
 ) noexcept;
 
-void dispatchPlanetContinuumStep(
+bool dispatchPlanetContinuumStep(
     SDL_GPUCommandBuffer* commandBuffer,
     GpuSimulationResources& resources,
     const engine::world::SimulationWorldState& worldState,
@@ -52,8 +52,8 @@ void dispatchPlanetContinuumStep(
     double stepDeltaSeconds
 ) noexcept;
 
-// Executes an instant closed-form Stefan-Boltzmann + solar radiative jump across all global SCVT cells.
-void dispatchPlanetRadiativeCoolingPass(
+// Records the global radiative jump and publishes its GPU epoch only after successful recording.
+bool dispatchPlanetRadiativeCoolingPass(
     SDL_GPUCommandBuffer* commandBuffer,
     GpuSimulationResources& resources,
     const engine::world::SimulationWorldState& worldState,
@@ -61,7 +61,7 @@ void dispatchPlanetRadiativeCoolingPass(
     double jumpDeltaSeconds
 ) noexcept;
 
-void dispatchPlanetRadiativeCoolingPass(
+bool dispatchPlanetRadiativeCoolingPass(
     SDL_GPUCommandBuffer* commandBuffer,
     GpuSimulationResources& resources,
     const engine::world::SimulationWorldState& worldState,

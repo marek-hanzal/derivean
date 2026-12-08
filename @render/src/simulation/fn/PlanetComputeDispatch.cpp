@@ -1,4 +1,4 @@
-// Cohesive GPU planet continuum step, continuous solar/interior/Slice 4.3 jump dispatch, and atomic split-clock async/blocking planet+mantle readback harvest & sync (1120 lines).
+// Cohesive GPU planet continuum step, continuous solar/interior/Slice 4.3 jump dispatch, and atomic split-clock async/blocking planet+mantle readback harvest & sync (1131 lines).
 #include "simulation/fn/PlanetComputeDispatch.hpp"
 
 #include "gpu/fn/GpuCrustAgeEncoding.hpp"
@@ -317,7 +317,7 @@ void beginPlanetWriteOnCommandBuffer(
     }
 }
 
-void dispatchPlanetContinuumStep(
+bool dispatchPlanetContinuumStep(
     SDL_GPUCommandBuffer* commandBuffer,
     GpuSimulationResources& resources,
     const engine::world::SimulationWorldState& worldState,
@@ -325,15 +325,15 @@ void dispatchPlanetContinuumStep(
     double stepDeltaSeconds
 ) noexcept {
     if (resources.gpuDevice == nullptr || commandBuffer == nullptr || stepDeltaSeconds <= 0.0) {
-        return;
+        return false;
     }
     if (!synchronizeProductionSimulationPlan(resources, worldState.planetConfiguration)) {
-        return;
+        return false;
     }
     const derivean::simulation::pipeline::CompiledSimulationGraph& planetStepGraph =
         resources.executionPlan.planetStepGraph;
     if (!planetStepGraph.isValid) {
-        return;
+        return false;
     }
     beginPlanetWriteOnCommandBuffer(resources, commandBuffer);
 
@@ -362,6 +362,9 @@ void dispatchPlanetContinuumStep(
                 // Pass A: 122,880 orthogonal Voronoi-Delaunay surface continuum edge fluxes.
                 SDL_GPUStorageBufferReadWriteBinding fluxBinding{resources.planetEdgeFluxBuffer, false};
                 SDL_GPUComputePass* fluxPass = SDL_BeginGPUComputePass(commandBuffer, nullptr, 0U, &fluxBinding, 1U);
+                if (fluxPass == nullptr) {
+                    return false;
+                }
                 SDL_BindGPUComputePipeline(fluxPass, resources.planetEdgeFluxPipeline);
                 SDL_GPUBuffer* readOnlyBuffers[2] = {
                     resources.planetEdgeBuffer,
@@ -424,7 +427,7 @@ void dispatchPlanetContinuumStep(
                 executedPassMask |= derivean::simulation::pipeline::simulationPassIdentifierBit(passIdentifier);
                 break;
             default:
-                return;
+                return false;
         }
     }
 
@@ -432,7 +435,7 @@ void dispatchPlanetContinuumStep(
         continuumAdvectionActive || radiativeCoolingActive || solarInsolationActive || interiorGeothermalActive;
     if (!edgeFluxDispatched || !continuumAdvectionActive || !rheologyDragActive ||
         (enthalpyWritten && !equilibrationActive)) {
-        return;
+        return false;
     }
 
     // Pass B: 40,962 SCVT cell updates + 2-layer Rayleigh-Benard mantle convection + rheology + cooling,
@@ -444,6 +447,9 @@ void dispatchPlanetContinuumStep(
             SDL_GPUStorageBufferReadWriteBinding{resources.planetMantleLayerBuffers[nextPlanetIndex], false},
         };
         SDL_GPUComputePass* cellPass = SDL_BeginGPUComputePass(commandBuffer, nullptr, 0U, cellBindings, 2U);
+        if (cellPass == nullptr) {
+            return false;
+        }
         SDL_BindGPUComputePipeline(cellPass, resources.planetCellUpdatePipeline);
         SDL_GPUBuffer* readOnlyBuffers[7] = {
             resources.planetTopologyBuffer,
@@ -538,16 +544,17 @@ void dispatchPlanetContinuumStep(
         resources.gpuPlanetCommittedStepCount += 1ULL;
         resources.planetContinuumStepDurationSeconds = stepDeltaSeconds;
     }
+    return true;
 }
 
-void dispatchPlanetContinuumStep(
+bool dispatchPlanetContinuumStep(
     SDL_GPUCommandBuffer* commandBuffer,
     GpuSimulationResources& resources,
     const engine::world::SimulationWorldState& worldState,
     double startElapsedSeconds,
     double stepDeltaSeconds
 ) noexcept {
-    dispatchPlanetContinuumStep(
+    return dispatchPlanetContinuumStep(
         commandBuffer,
         resources,
         worldState,
@@ -556,7 +563,7 @@ void dispatchPlanetContinuumStep(
     );
 }
 
-void dispatchPlanetRadiativeCoolingPass(
+bool dispatchPlanetRadiativeCoolingPass(
     SDL_GPUCommandBuffer* commandBuffer,
     GpuSimulationResources& resources,
     const engine::world::SimulationWorldState& worldState,
@@ -564,15 +571,15 @@ void dispatchPlanetRadiativeCoolingPass(
     double jumpDeltaSeconds
 ) noexcept {
     if (resources.gpuDevice == nullptr || commandBuffer == nullptr || jumpDeltaSeconds <= 0.0) {
-        return;
+        return false;
     }
     if (!synchronizeProductionSimulationPlan(resources, worldState.planetConfiguration)) {
-        return;
+        return false;
     }
     const derivean::simulation::pipeline::CompiledSimulationGraph& radiativeJumpGraph =
         resources.executionPlan.planetRadiativeJumpGraph;
     if (!radiativeJumpGraph.isValid) {
-        return;
+        return false;
     }
     beginPlanetWriteOnCommandBuffer(resources, commandBuffer);
     bool mantleDiffusionAppliedExternally = false;
@@ -624,7 +631,7 @@ void dispatchPlanetRadiativeCoolingPass(
                 executedPassMask |= derivean::simulation::pipeline::simulationPassIdentifierBit(passIdentifier);
                 break;
             default:
-                return;
+                return false;
         }
     }
 
@@ -632,7 +639,7 @@ void dispatchPlanetRadiativeCoolingPass(
     const bool hasActiveJumpWork = hasEnthalpyWritingWork || radiogenicHeatingActive;
     if (hasActiveJumpWork) {
         if (hasEnthalpyWritingWork && !equilibrationActive) {
-            return;
+            return false;
         }
         derivean::simulation::pipeline::SimulationPlanToggleState resolvedToggleState =
             resources.executionPlan.toggleState;
@@ -652,6 +659,9 @@ void dispatchPlanetRadiativeCoolingPass(
             SDL_GPUStorageBufferReadWriteBinding{resources.planetMantleLayerBuffers[nextPlanetIndex], false},
         };
         SDL_GPUComputePass* jumpPass = SDL_BeginGPUComputePass(commandBuffer, nullptr, 0U, planetBindings, 2U);
+        if (jumpPass == nullptr) {
+            return false;
+        }
         SDL_BindGPUComputePipeline(jumpPass, resources.planetRadiativeJumpPipeline);
         SDL_GPUBuffer* readOnlyBuffers[6] = {
             resources.materialTableBuffer,
@@ -688,16 +698,17 @@ void dispatchPlanetRadiativeCoolingPass(
         derivean::simulation::time::toTotalSeconds(resources.gpuPlanetCommittedClock);
     resources.gpuPlanetCommittedStepCount += 1ULL;
     resources.planetContinuumStepDurationSeconds = 0.0;
+    return true;
 }
 
-void dispatchPlanetRadiativeCoolingPass(
+bool dispatchPlanetRadiativeCoolingPass(
     SDL_GPUCommandBuffer* commandBuffer,
     GpuSimulationResources& resources,
     const engine::world::SimulationWorldState& worldState,
     double startElapsedSeconds,
     double jumpDeltaSeconds
 ) noexcept {
-    dispatchPlanetRadiativeCoolingPass(
+    return dispatchPlanetRadiativeCoolingPass(
         commandBuffer,
         resources,
         worldState,
