@@ -148,6 +148,7 @@ bool verifyPlanetaryAtmosphereDynamics384(const render::device::GraphicsDevice& 
     if (!atmosphere::verifyAtmosphereWellBalancedMountain(graphicsDevice) ||
         !atmosphere::verifyAtmosphereBaroclinicShearStability(graphicsDevice) ||
         !atmosphere::verifyAtmosphereAdiabaticCompressionAndExpansion(graphicsDevice) ||
+        !atmosphere::verifyAtmosphereCoriolisInertialConservation(graphicsDevice) ||
         !atmosphere::verifyAtmospherePerLayerAndThermalFrontCourantBounds(graphicsDevice) ||
         !atmosphere::verifyAtmosphereTelemetryReplacementAndResetEquivalence(graphicsDevice) ||
         !atmosphere::verifyAtmosphereDynamicConservation(graphicsDevice) ||

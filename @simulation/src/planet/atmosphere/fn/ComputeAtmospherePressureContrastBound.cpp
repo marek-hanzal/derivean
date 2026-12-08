@@ -2,6 +2,8 @@
 
 #include "planet/atmosphere/fn/AtmosphereDynamicsContract.hpp"
 #include "planet/atmosphere/fn/AtmosphereThermodynamics.hpp"
+#include "planet/atmosphere/fn/ComputeAtmosphereEdgeContrastRatios.hpp"
+#include "planet/atmosphere/type/AtmosphereContrastColumn.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -57,16 +59,21 @@ double computeAtmospherePerLayerRiemannExpansionBound(
     const double gpuGravity =
         static_cast<double>(static_cast<float>(std::max(configuration.surfaceGravityMetersPerSecondSquared, 0.0)));
     const double gpuSpecificGasConstant = static_cast<double>(static_cast<float>(specificGasConstant));
-    const double referenceDatumMeters = configuration.referenceFluidDepthMeters;
+    const double referenceDatumGeopotential = gpuGravity * configuration.referenceFluidDepthMeters;
+
+    const std::size_t cellCount = grid.totalCellCount;
+    std::vector<AtmosphereContrastColumn> columns(cellCount);
 
     double minimumTotalReferencedPressure = std::numeric_limits<double>::max();
     double maximumTotalReferencedPressure = 0.0;
-    double minimumLowerReferencedPressure = std::numeric_limits<double>::max();
-    double maximumLowerReferencedPressure = 0.0;
-    double minimumUpperReferencedPressure = std::numeric_limits<double>::max();
-    double maximumUpperReferencedPressure = 0.0;
+    double minimumBarotropicUpperPressure = std::numeric_limits<double>::max();
+    double maximumBarotropicUpperPressure = 0.0;
+    double minimumIsobaricUpperPressure = std::numeric_limits<double>::max();
+    double maximumIsobaricUpperPressure = 0.0;
+    double maximumSurfaceGeopotential = std::numeric_limits<double>::lowest();
+    double maximumInterfaceGeopotential = std::numeric_limits<double>::lowest();
+    bool hasAnyUpperInterface = false;
 
-    const std::size_t cellCount = grid.totalCellCount;
     for (std::size_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
         const double lowerMass = readNonNegativeScalar(state.atmosphereLowerLayerMassKilogramsPerSquareMeter, cellIndex);
         const double upperMass = readNonNegativeScalar(state.atmosphereUpperLayerMassKilogramsPerSquareMeter, cellIndex);
@@ -90,19 +97,34 @@ double computeAtmospherePerLayerRiemannExpansionBound(
             : 0.0;
         const double clampedUpperTemperature =
             (upperMass > 0.0) ? std::clamp(upperTemperature, minimumTemperature, maximumTemperature) : 0.0;
+        const double columnTemperature = (postTotalMass > 0.0)
+            ? ((postLowerMass * postLowerTemperature + upperMass * clampedUpperTemperature) / postTotalMass)
+            : 0.0;
         const double bedrockMeters = (cellIndex < state.bedrockElevationMeters.size())
             ? static_cast<double>(static_cast<float>(state.bedrockElevationMeters[cellIndex])) : 0.0;
         const double fluidDepthMeters = (cellIndex < state.fluidDepthMeters.size())
             ? std::max(static_cast<double>(static_cast<float>(state.fluidDepthMeters[cellIndex])), 0.0) : 0.0;
-        const double surfaceGeopotentialOffset =
-            gpuGravity * ((bedrockMeters + fluidDepthMeters) - referenceDatumMeters);
+        const double surfaceGeopotential = gpuGravity * (bedrockMeters + fluidDepthMeters);
+        const double interfaceThickness = (postLowerMass > 0.0 && upperMass > 1.0e-12 && gpuSpecificGasConstant > 0.0)
+            ? (gpuSpecificGasConstant * postLowerTemperature * std::log1p(postLowerMass / upperMass))
+            : 0.0;
+        const double interfaceGeopotential = surfaceGeopotential + interfaceThickness;
 
+        columns[cellIndex] = AtmosphereContrastColumn{
+            postLowerMass, upperMass, postTotalMass, postLowerTemperature, clampedUpperTemperature,
+            columnTemperature, surfaceGeopotential, interfaceGeopotential,
+        };
+        maximumSurfaceGeopotential = std::max(maximumSurfaceGeopotential, surfaceGeopotential);
+        if (upperMass > 1.0e-12) {
+            maximumInterfaceGeopotential = std::max(maximumInterfaceGeopotential, interfaceGeopotential);
+            hasAnyUpperInterface = true;
+        }
+
+        const double surfaceGeopotentialOffset = surfaceGeopotential - referenceDatumGeopotential;
         double totalReferencedPressure = 0.0;
-        double lowerReferencedPressure = 0.0;
-        double upperReferencedPressure = 0.0;
+        double barotropicUpperPressure = 0.0;
+        double isobaricUpperPressure = 0.0;
         if (postTotalMass > 0.0 && gpuSpecificGasConstant > 0.0) {
-            const double columnTemperature =
-                (postLowerMass * postLowerTemperature + upperMass * clampedUpperTemperature) / postTotalMass;
             const double columnScaleTemperature =
                 (postLowerMass > 0.0) ? lowerScaleTemperatureKelvin : upperScaleTemperatureKelvin;
             const double totalFactor = std::exp(std::clamp(
@@ -110,50 +132,86 @@ double computeAtmospherePerLayerRiemannExpansionBound(
             ));
             totalReferencedPressure = postTotalMass * gpuSpecificGasConstant * columnTemperature * totalFactor;
         }
-        if (postLowerMass > 0.0 && gpuSpecificGasConstant > 0.0) {
-            const double lowerFactor = std::exp(std::clamp(
-                surfaceGeopotentialOffset / (gpuSpecificGasConstant * lowerScaleTemperatureKelvin), -60.0, 60.0
-            ));
-            lowerReferencedPressure = postTotalMass * gpuSpecificGasConstant * postLowerTemperature * lowerFactor;
-        }
         if (upperMass > 0.0 && gpuSpecificGasConstant > 0.0) {
-            const double interfaceGeopotentialOffset = surfaceGeopotentialOffset +
-                ((postLowerMass > 0.0)
-                     ? (gpuSpecificGasConstant * postLowerTemperature * std::log(1.0 + postLowerMass / upperMass))
-                     : 0.0);
-            const double upperFactor = std::exp(std::clamp(
-                interfaceGeopotentialOffset / (gpuSpecificGasConstant * upperScaleTemperatureKelvin), -60.0, 60.0
+            const double upperBarotropicFactor = std::exp(std::clamp(
+                surfaceGeopotentialOffset / (gpuSpecificGasConstant * upperScaleTemperatureKelvin), -60.0, 60.0
             ));
-            upperReferencedPressure =
-                upperMass * gpuSpecificGasConstant * clampedUpperTemperature * upperFactor;
+            isobaricUpperPressure = upperMass * gpuSpecificGasConstant * clampedUpperTemperature;
+            barotropicUpperPressure = isobaricUpperPressure * upperBarotropicFactor;
         }
         minimumTotalReferencedPressure = std::min(minimumTotalReferencedPressure, totalReferencedPressure);
         maximumTotalReferencedPressure = std::max(maximumTotalReferencedPressure, totalReferencedPressure);
-        minimumLowerReferencedPressure = std::min(minimumLowerReferencedPressure, lowerReferencedPressure);
-        maximumLowerReferencedPressure = std::max(maximumLowerReferencedPressure, lowerReferencedPressure);
-        minimumUpperReferencedPressure = std::min(minimumUpperReferencedPressure, upperReferencedPressure);
-        maximumUpperReferencedPressure = std::max(maximumUpperReferencedPressure, upperReferencedPressure);
+        minimumBarotropicUpperPressure = std::min(minimumBarotropicUpperPressure, barotropicUpperPressure);
+        maximumBarotropicUpperPressure = std::max(maximumBarotropicUpperPressure, barotropicUpperPressure);
+        minimumIsobaricUpperPressure = std::min(minimumIsobaricUpperPressure, isobaricUpperPressure);
+        maximumIsobaricUpperPressure = std::max(maximumIsobaricUpperPressure, isobaricUpperPressure);
     }
+
+    // Global Audusse et al. (2004) hydrostatic slab reconstruction at (max Phi_s, max Phi_12) plus
+    // non-topographic baroclinic upper-layer contrast (max of barotropic and horizontal-interface ratios).
+    double minimumGlobalLowerPressure = std::numeric_limits<double>::max();
+    double maximumGlobalLowerPressure = 0.0;
+    double minimumGlobalUpperPressure = std::numeric_limits<double>::max();
+    double maximumGlobalUpperPressure = 0.0;
+    for (const auto& column : columns) {
+        const double lowerWeight = computeAtmosphereHydrostaticDecayWeight(
+            maximumSurfaceGeopotential - column.surfaceGeopotentialJoulesPerKilogram,
+            gpuSpecificGasConstant, lowerScaleTemperatureKelvin
+        );
+        const double totalReconstructed = column.totalMassKilogramsPerSquareMeter * lowerWeight;
+        const double upperWeight = (hasAnyUpperInterface && column.upperMassKilogramsPerSquareMeter > 1.0e-12)
+            ? computeAtmosphereHydrostaticDecayWeight(
+                  maximumInterfaceGeopotential - column.interfaceGeopotentialJoulesPerKilogram,
+                  gpuSpecificGasConstant, upperScaleTemperatureKelvin
+              )
+            : 0.0;
+        const double upperReconstructed = column.upperMassKilogramsPerSquareMeter * upperWeight;
+        const double lowerReconstructed = (column.lowerMassKilogramsPerSquareMeter > 0.0)
+            ? std::min(
+                  column.lowerMassKilogramsPerSquareMeter * lowerWeight,
+                  std::max(0.0, totalReconstructed - upperReconstructed)
+              )
+            : 0.0;
+        const double lowerPressure = lowerReconstructed * gpuSpecificGasConstant * column.lowerTemperatureKelvin;
+        const double upperPressure = upperReconstructed * gpuSpecificGasConstant * column.upperTemperatureKelvin;
+        minimumGlobalLowerPressure = std::min(minimumGlobalLowerPressure, lowerPressure);
+        maximumGlobalLowerPressure = std::max(maximumGlobalLowerPressure, lowerPressure);
+        minimumGlobalUpperPressure = std::min(minimumGlobalUpperPressure, upperPressure);
+        maximumGlobalUpperPressure = std::max(maximumGlobalUpperPressure, upperPressure);
+    }
+
+    const AtmosphereEdgeContrastRatios edgeRatios = computeAtmosphereEdgeHydrostaticContrastRatios(
+        grid, columns, gpuSpecificGasConstant, minimumTemperature
+    );
+    const double upperBaroclinicRatio = (maximumBarotropicUpperPressure > 0.0 && maximumIsobaricUpperPressure > 0.0)
+        ? std::max(
+              std::clamp(minimumBarotropicUpperPressure / maximumBarotropicUpperPressure, 0.0, 1.0),
+              std::clamp(minimumIsobaricUpperPressure / maximumIsobaricUpperPressure, 0.0, 1.0)
+          )
+        : 1.0;
 
     hasAnyAtmosphericMassOut = (maximumTotalReferencedPressure > 0.0);
     return std::max({
         computeAtmosphereRiemannRarefactionVelocityBound(
-            minimumTotalReferencedPressure,
-            maximumTotalReferencedPressure,
-            referenceAcousticSpeedMetersPerSecond,
-            gamma
+            minimumTotalReferencedPressure, maximumTotalReferencedPressure, referenceAcousticSpeedMetersPerSecond, gamma
         ),
         computeAtmosphereRiemannRarefactionVelocityBound(
-            minimumLowerReferencedPressure,
-            maximumLowerReferencedPressure,
-            lowerPeakAcousticSpeedMetersPerSecond,
-            gamma
+            minimumGlobalLowerPressure, maximumGlobalLowerPressure, lowerPeakAcousticSpeedMetersPerSecond, gamma
         ),
         computeAtmosphereRiemannRarefactionVelocityBound(
-            minimumUpperReferencedPressure,
-            maximumUpperReferencedPressure,
-            upperPeakAcousticSpeedMetersPerSecond,
-            gamma
+            minimumGlobalUpperPressure, maximumGlobalUpperPressure, upperPeakAcousticSpeedMetersPerSecond, gamma
+        ),
+        computeAtmosphereRiemannRarefactionVelocityBound(
+            upperBaroclinicRatio, 1.0, upperPeakAcousticSpeedMetersPerSecond, gamma
+        ),
+        computeAtmosphereRiemannRarefactionVelocityBound(
+            edgeRatios.minimumTotalPressureRatio, 1.0, referenceAcousticSpeedMetersPerSecond, gamma
+        ),
+        computeAtmosphereRiemannRarefactionVelocityBound(
+            edgeRatios.minimumLowerPressureRatio, 1.0, lowerPeakAcousticSpeedMetersPerSecond, gamma
+        ),
+        computeAtmosphereRiemannRarefactionVelocityBound(
+            edgeRatios.minimumUpperPressureRatio, 1.0, upperPeakAcousticSpeedMetersPerSecond, gamma
         ),
     });
 }

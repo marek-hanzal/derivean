@@ -24,6 +24,7 @@ struct FrontCourantCaseResult {
 };
 
 struct FrontCourantSpecification {
+    const char* caseLabel = "";
     double northernLowerMass = 0.0;
     double northernUpperMass = 0.0;
     double northernTemperatureKelvin = 0.0;
@@ -41,10 +42,8 @@ engine::world::SimulationWorldState buildFrontCourantWorld(const FrontCourantSpe
     options.enableSolarInsolation = false;
     options.enableInteriorGeothermalHeat = false;
     options.enableRadiogenicDecay = false;
-    const double minimumInitialTemperature =
-        std::min(specification.northernTemperatureKelvin, specification.southernTemperatureKelvin);
-    const double maximumInitialTemperature =
-        std::max(specification.northernTemperatureKelvin, specification.southernTemperatureKelvin);
+    const double minimumInitialTemperature = std::min(specification.northernTemperatureKelvin, specification.southernTemperatureKelvin);
+    const double maximumInitialTemperature = std::max(specification.northernTemperatureKelvin, specification.southernTemperatureKelvin);
     options.initialMeanTemperatureKelvin = minimumInitialTemperature;
     options.referenceFluidDepthMeters = 10.0;
     options.atmosphereConfiguration.enableAtmosphericDynamics = true;
@@ -57,7 +56,8 @@ engine::world::SimulationWorldState buildFrontCourantWorld(const FrontCourantSpe
     options.atmosphereConfiguration.verticalMomentumMixingTimescaleSeconds = 0.0;
     options.atmosphereConfiguration.initialLowerLayerTemperatureKelvin = minimumInitialTemperature;
     options.atmosphereConfiguration.initialUpperLayerTemperatureKelvin = minimumInitialTemperature;
-    options.atmosphereConfiguration.maximumAtmosphereTemperatureKelvin = std::max(3200.0, 2.0 * maximumInitialTemperature);
+    options.atmosphereConfiguration.maximumAtmosphereTemperatureKelvin =
+        std::max(3200.0, 2.0 * maximumInitialTemperature);
 
     engine::world::SimulationWorldState worldState = createAtmosphereContractWorld(options);
     worldState.planetConfiguration.astronomyConfiguration.enableCoriolisForce = false;
@@ -192,55 +192,58 @@ FrontCourantCaseResult runFrontCourantCase(
     return result;
 }
 
+bool checkDynamicFrontCase(
+    const render::device::GraphicsDevice& graphicsDevice,
+    const FrontCourantSpecification& specification,
+    double minimumExpectedWindMetersPerSecond
+) {
+    constexpr double courantLimit = 0.42;
+    const auto result = runFrontCourantCase(graphicsDevice, specification);
+    const bool passed =
+        result.succeeded && result.allFinitePositive &&
+        result.stepOneCourantNumber > 0.0 && result.stepOneCourantNumber <= courantLimit + 1.0e-6 &&
+        result.multiStepNoReadbackCourantNumber > 0.0 && result.multiStepNoReadbackCourantNumber <= courantLimit + 1.0e-6 &&
+        result.maximumWindSpeedMetersPerSecond >= minimumExpectedWindMetersPerSecond &&
+        std::abs(result.relativeMassDrift) < 1.0e-9 && std::abs(result.relativeEnergyDrift) < 1.0e-9;
+    std::printf(
+        "[test-atmosphere-dynamics] front CFL %s: step1/3x=%.3f/%.3f (<=%.2f) wind=%.1f m/s dM=%.2e dE=%.2e\n",
+        specification.caseLabel, result.stepOneCourantNumber, result.multiStepNoReadbackCourantNumber,
+        courantLimit, result.maximumWindSpeedMetersPerSecond, result.relativeMassDrift, result.relativeEnergyDrift
+    );
+    if (!passed) {
+        std::fprintf(stderr, "[test-atmosphere-dynamics] FAILED (front CFL %s)\n", specification.caseLabel);
+    }
+    return passed;
+}
+
 } // namespace
 
 bool verifyAtmospherePerLayerAndThermalFrontCourantBounds(const render::device::GraphicsDevice& graphicsDevice) {
     constexpr double courantLimit = 0.42;
+    const bool frontsPassed =
+        checkDynamicFrontCase(graphicsDevice, {"emptySwap(2500,0)/(0,2500)@600K", 2500.0, 0.0, 600.0, 0.0, 2500.0, 600.0, true}, 100.0) &&
+        checkDynamicFrontCase(graphicsDevice, {"thermal(5000,5000)@3000K/100K", 5000.0, 5000.0, 3000.0, 5000.0, 5000.0, 100.0, true}, 300.0) &&
+        checkDynamicFrontCase(graphicsDevice, {"thinSwap(2499.9,0.1)/(0.1,2499.9)@600K", 2499.9, 0.1, 600.0, 0.1, 2499.9, 600.0, true}, 50.0) &&
+        checkDynamicFrontCase(graphicsDevice, {"thinSwap(2499,1)/(1,2499)@600K", 2499.0, 1.0, 600.0, 1.0, 2499.0, 600.0, true}, 50.0) &&
+        checkDynamicFrontCase(graphicsDevice, {"thinUpper(2500,0.1)/(2500,2500)@600K", 2500.0, 0.1, 600.0, 2500.0, 2500.0, 600.0, true}, 50.0) &&
+        checkDynamicFrontCase(graphicsDevice, {"ratio3000K(2340,160)/(160,2340)@3000K", 2340.0, 160.0, 3000.0, 160.0, 2340.0, 3000.0, true}, 50.0);
 
-    const auto layerSwapFront =
-        runFrontCourantCase(graphicsDevice, {2500.0, 0.0, 600.0, 0.0, 2500.0, 600.0, true});
-    const auto thermalFront =
-        runFrontCourantCase(graphicsDevice, {5000.0, 5000.0, 3000.0, 5000.0, 5000.0, 100.0, true});
-    const auto calmControl =
-        runFrontCourantCase(graphicsDevice, {1250.0, 1250.0, 600.0, 1250.0, 1250.0, 600.0, false});
-
-    const bool layerSwapPassed =
-        layerSwapFront.succeeded && layerSwapFront.allFinitePositive &&
-        layerSwapFront.stepOneCourantNumber > 0.0 && layerSwapFront.stepOneCourantNumber <= courantLimit + 1.0e-6 &&
-        layerSwapFront.multiStepNoReadbackCourantNumber > 0.0 &&
-        layerSwapFront.multiStepNoReadbackCourantNumber <= courantLimit + 1.0e-6 &&
-        layerSwapFront.maximumWindSpeedMetersPerSecond > 100.0 &&
-        std::abs(layerSwapFront.relativeMassDrift) < 1.0e-9 && std::abs(layerSwapFront.relativeEnergyDrift) < 1.0e-9;
-
-    const bool thermalFrontPassed =
-        thermalFront.succeeded && thermalFront.allFinitePositive &&
-        thermalFront.stepOneCourantNumber > 0.0 && thermalFront.stepOneCourantNumber <= courantLimit + 1.0e-6 &&
-        thermalFront.multiStepNoReadbackCourantNumber > 0.0 &&
-        thermalFront.multiStepNoReadbackCourantNumber <= courantLimit + 1.0e-6 &&
-        thermalFront.maximumWindSpeedMetersPerSecond > 300.0 &&
-        std::abs(thermalFront.relativeMassDrift) < 1.0e-9 && std::abs(thermalFront.relativeEnergyDrift) < 1.0e-9;
-
+    const auto calmControl = runFrontCourantCase(
+        graphicsDevice, {"calmControl(1250,1250)@600K", 1250.0, 1250.0, 600.0, 1250.0, 1250.0, 600.0, false}
+    );
     const bool calmControlPassed =
         calmControl.succeeded && calmControl.allFinitePositive &&
         calmControl.stepOneCourantNumber > 0.30 && calmControl.stepOneCourantNumber <= courantLimit + 1.0e-6 &&
         calmControl.maximumWindSpeedMetersPerSecond < 1.0e-5 &&
         std::abs(calmControl.relativeMassDrift) < 1.0e-12 && std::abs(calmControl.relativeEnergyDrift) < 1.0e-12;
-
     std::printf(
-        "[test-atmosphere-dynamics] front CFL bounds (seed 38491): "
-        "layerSwap(step1/3x)=%.3f/%.3f wind=%.1f dE=%.2e | thermal3000K(step1/3x)=%.3f/%.3f wind=%.1f dE=%.2e | calmControl=%.3f wind=%.2e\n",
-        layerSwapFront.stepOneCourantNumber, layerSwapFront.multiStepNoReadbackCourantNumber,
-        layerSwapFront.maximumWindSpeedMetersPerSecond, layerSwapFront.relativeEnergyDrift,
-        thermalFront.stepOneCourantNumber, thermalFront.multiStepNoReadbackCourantNumber,
-        thermalFront.maximumWindSpeedMetersPerSecond, thermalFront.relativeEnergyDrift,
-        calmControl.stepOneCourantNumber, calmControl.maximumWindSpeedMetersPerSecond
+        "[test-atmosphere-dynamics] front CFL calmControl(1250,1250)@600K: step1=%.3f wind=%.2e m/s dE=%.2e\n",
+        calmControl.stepOneCourantNumber, calmControl.maximumWindSpeedMetersPerSecond, calmControl.relativeEnergyDrift
     );
-    if (!layerSwapPassed || !thermalFrontPassed || !calmControlPassed) {
-        std::fprintf(stderr, "[test-atmosphere-dynamics] FAILED (front CFL bounds): layerSwap=%d thermal=%d calm=%d\n",
-                     layerSwapPassed ? 1 : 0, thermalFrontPassed ? 1 : 0, calmControlPassed ? 1 : 0);
-        return false;
+    if (!calmControlPassed) {
+        std::fprintf(stderr, "[test-atmosphere-dynamics] FAILED (front CFL calmControl)\n");
     }
-    return true;
+    return frontsPassed && calmControlPassed;
 }
 
 } // namespace derivean::application::test::atmosphere

@@ -39,8 +39,8 @@ groupshared uint sharedMaximumWaveSpeedBits[64];
 
 // Two-layer SCVT atmosphere dynamics cell update: conservative 48-bit FVM flux divergence including
 // hydrostatic orographic geopotential work (Suarez & Takacs 1995 §3.2 eq. 23; Berrisford et al. 2011
-// §4.4 eq. 9), tangent projection, signed Coriolis rotation, Garratt (1992) surface+orographic drag,
-// vertical overturning & shear mixing, and workgroup peak wave-speed telemetry (#384).
+// §4.4 eq. 9), tangent projection, Lawson (1967) integrating-factor SSP-RK2 exact Coriolis rotation,
+// Garratt (1992) surface+orographic drag, vertical exchange, and peak wave-speed telemetry (#384).
 [shader("compute")]
 [numthreads(64, 1, 1)]
 void csMain(
@@ -167,9 +167,10 @@ void csMain(
             lowerMomentum -= unitNormal * dot(lowerMomentum, unitNormal);
             upperMomentum -= unitNormal * dot(upperMomentum, unitNormal);
 
-            const float signedCoriolisAngularVelocity = dynamicsUniforms.signedCoriolisAngularVelocityRadiansPerSecond;
-            if (abs(signedCoriolisAngularVelocity) > 0.0) {
-                const float coriolisAngle = 2.0 * signedCoriolisAngularVelocity * unitNormal.y * substepDeltaSeconds;
+            const bool isFinalStrongStabilityStage = (dynamicsUniforms.numericalStabilityParameters.w > 1.5);
+            const float coriolisAngle =
+                2.0 * dynamicsUniforms.signedCoriolisAngularVelocityRadiansPerSecond * unitNormal.y * substepDeltaSeconds;
+            if (!isFinalStrongStabilityStage && abs(coriolisAngle) > 0.0) {
                 float cosineAngle, sineAngle;
                 computeCoriolisRotationCoefficients(coriolisAngle, cosineAngle, sineAngle);
                 lowerMomentum = cosineAngle * lowerMomentum - sineAngle * cross(unitNormal, lowerMomentum);
@@ -182,11 +183,11 @@ void csMain(
                 minimumAtmosphereTemperature, maximumAtmosphereTemperature, lowerMomentum, upperMomentum,
                 lowerEnthalpyPlusKineticDoubleSingle, upperEnthalpyPlusKineticDoubleSingle
             );
-            const bool isFinalStrongStabilityStage = (dynamicsUniforms.numericalStabilityParameters.w > 1.5);
             if (isFinalStrongStabilityStage) {
-                blendStrongStabilityPreservingStageTwoGpu(
-                    planetAtmosphereBaseCellStatesInput[cellIndex], unitNormal, lowerMassDoubleSingle,
-                    upperMassDoubleSingle, lowerEnthalpyPlusKineticDoubleSingle, upperEnthalpyPlusKineticDoubleSingle,
+                blendLawsonStrongStabilityStageTwoGpu(
+                    planetAtmosphereBaseCellStatesInput[cellIndex], unitNormal, coriolisAngle,
+                    lowerMassDoubleSingle, upperMassDoubleSingle,
+                    lowerEnthalpyPlusKineticDoubleSingle, upperEnthalpyPlusKineticDoubleSingle,
                     lowerMomentum, upperMomentum
                 );
                 const float blendedLowerMass = max(0.0, lowerMassDoubleSingle.x + lowerMassDoubleSingle.y);

@@ -7,7 +7,7 @@ float computeLowerLayerBaroclinicWeightGpu(float lowerMass, float upperMass) {
     if (lowerMass <= 0.0) {
         return 0.0;
     }
-    if (upperMass <= 0.0) {
+    if (upperMass <= 1.0e-10 * lowerMass) {
         return 1.0;
     }
     const float massRatio = lowerMass / upperMass;
@@ -148,8 +148,9 @@ void computeAtmosphereLayerRusanovEdgeFluxGpu(
     tangentialMomentumFluxOut = float4(upwindTangentialVelocity * cappedMassFlux, 0.0);
 }
 
-// Factored 48-bit interface geopotential difference deltaPhi_12 so identical (r_L == r_R, T1_L == T1_R)
-// reduces exactly to deltaPhi_s without log cancellation across neighboring elevated columns.
+// Factored 48-bit interface geopotential difference deltaPhi_12 = deltaPhi_s + Delta(R_d*T_1*ln(1+m_1/m_2))
+// without artificial mass-ratio caps (Suarez & Takacs 1995 §2 eqs. 7-8), preserving both constant-ratio
+// and arbitrary-height horizontal-interface hydrostatic equilibria without cancellation across relief.
 float2 computeInterfaceGeopotentialDifferenceDoubleSingleGpu(
     float2 surfaceGeopotentialDifferenceDoubleSingle,
     float2 firstLowerMassDoubleSingle, float2 firstUpperMassDoubleSingle,
@@ -157,25 +158,22 @@ float2 computeInterfaceGeopotentialDifferenceDoubleSingleGpu(
     float2 edgeLowerTemperatureDoubleSingle, float2 lowerTemperatureDifferenceDoubleSingle,
     float specificGasConstantJoulesPerKilogramKelvin
 ) {
-    const float firstLowerMass = max(0.0, firstLowerMassDoubleSingle.x + firstLowerMassDoubleSingle.y);
-    const float secondLowerMass = max(0.0, secondLowerMassDoubleSingle.x + secondLowerMassDoubleSingle.y);
     const float firstUpperMass = max(0.0, firstUpperMassDoubleSingle.x + firstUpperMassDoubleSingle.y);
     const float secondUpperMass = max(0.0, secondUpperMassDoubleSingle.x + secondUpperMassDoubleSingle.y);
-    if (firstUpperMass <= 0.0 || secondUpperMass <= 0.0) {
+    if (firstUpperMass <= 1.0e-12 || secondUpperMass <= 1.0e-12) {
         return surfaceGeopotentialDifferenceDoubleSingle;
     }
-    const float2 effectiveFirstUpper =
-        (firstUpperMass <= (1.0 / 15.0) * firstLowerMass) ? float2((1.0 / 15.0) * firstLowerMass, 0.0) : firstUpperMassDoubleSingle;
-    const float2 effectiveSecondUpper =
-        (secondUpperMass <= (1.0 / 15.0) * secondLowerMass) ? float2((1.0 / 15.0) * secondLowerMass, 0.0) : secondUpperMassDoubleSingle;
-    const float2 firstMassRatioDoubleSingle = divideDoubleSinglePairGpu(firstLowerMassDoubleSingle, effectiveFirstUpper);
-    const float2 secondMassRatioDoubleSingle = divideDoubleSinglePairGpu(secondLowerMassDoubleSingle, effectiveSecondUpper);
+    const float2 firstMassRatioDoubleSingle = divideDoubleSinglePairGpu(firstLowerMassDoubleSingle, firstUpperMassDoubleSingle);
+    const float2 secondMassRatioDoubleSingle = divideDoubleSinglePairGpu(secondLowerMassDoubleSingle, secondUpperMassDoubleSingle);
     const float2 ratioDifferenceDoubleSingle = subtractDoubleSinglePairGpu(secondMassRatioDoubleSingle, firstMassRatioDoubleSingle);
     const float2 onePlusFirstRatio = addDoubleSinglePairGpu(float2(1.0, 0.0), firstMassRatioDoubleSingle);
     const float2 onePlusSecondRatio = addDoubleSinglePairGpu(float2(1.0, 0.0), secondMassRatioDoubleSingle);
-    const float2 logRatioDifference = naturalLogarithmDoubleSingleGpu(
-        addDoubleSinglePairGpu(float2(1.0, 0.0), divideDoubleSinglePairGpu(ratioDifferenceDoubleSingle, onePlusFirstRatio))
-    );
+    const float ratioDifferenceScalar = ratioDifferenceDoubleSingle.x + ratioDifferenceDoubleSingle.y;
+    const float onePlusFirstScalar = onePlusFirstRatio.x + onePlusFirstRatio.y;
+    const float2 ratioQuotientDoubleSingle = (abs(ratioDifferenceScalar) <= 0.5 * onePlusFirstScalar)
+        ? addDoubleSinglePairGpu(float2(1.0, 0.0), divideDoubleSinglePairGpu(ratioDifferenceDoubleSingle, onePlusFirstRatio))
+        : divideDoubleSinglePairGpu(onePlusSecondRatio, onePlusFirstRatio);
+    const float2 logRatioDifference = naturalLogarithmDoubleSingleGpu(ratioQuotientDoubleSingle);
     const float2 meanLogThicknessFactor = scaleDoubleSingleByPowerOfTwoGpu(
         addDoubleSinglePairGpu(naturalLogarithmDoubleSingleGpu(onePlusFirstRatio), naturalLogarithmDoubleSingleGpu(onePlusSecondRatio)), -1
     );
@@ -222,13 +220,15 @@ float2 reconstructHydrostaticLowerMassDoubleSingleGpu(
         : differenceDoubleSingle;
 }
 
-// Specific total energy c_p * T_k + Phi_base,k + 0.5 * |u_k|^2 [J/kg] (Suarez & Takacs 1995 §3.2).
+// Specific total energy c_p * T_k + Phi_base,k + 0.5 * |P_k|^2 / m_k^2 [J/kg] (Suarez & Takacs 1995 §3.2).
+// Matches CellUpdate's unregularized kinetic energy so thin-layer outflow never traps kinetic heat.
 float computeLayerSpecificTotalEnergyGpu(
-    float layerMass, float2 layerEnthalpyDoubleSingle, float3 layerVelocity, float layerBaseGeopotentialJoulesPerKilogram
+    float layerMass, float2 layerEnthalpyDoubleSingle, float3 layerMomentum, float layerBaseGeopotentialJoulesPerKilogram
 ) {
     if (layerMass <= 1.0e-12) {
         return 0.0;
     }
+    const float specificKineticEnergy = (0.5 * dot(layerMomentum, layerMomentum) / layerMass) / layerMass;
     return (layerEnthalpyDoubleSingle.x + layerEnthalpyDoubleSingle.y) / layerMass +
-           0.5 * dot(layerVelocity, layerVelocity) + layerBaseGeopotentialJoulesPerKilogram;
+           specificKineticEnergy + layerBaseGeopotentialJoulesPerKilogram;
 }

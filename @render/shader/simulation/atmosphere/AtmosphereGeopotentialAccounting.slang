@@ -93,18 +93,21 @@ void recordAtmosphereSurfaceBoundaryWorkGpu(
     );
 }
 
-// Computes hydrostatic Layer 1 thickness geopotential DeltaPhi_12 = R_d * T_1 * ln(1 + m_1 / m_2) [J/kg]
-// between the surface and the Layer 1/2 interface (Suarez & Takacs 1995 §3.2 eqs. 16-17; Vallis 2017 §3.3).
+// Computes exact hydrostatic Layer 1 thickness geopotential DeltaPhi_12 = R_d * T_1 * ln(1 + m_1 / m_2) [J/kg]
+// between the surface and Layer 1/2 interface (Suarez & Takacs 1995 §2 eqs. 7-8, §3.2 eqs. 16-17; Vallis 2017 §3.3).
 float computeInterfaceGeopotentialThicknessGpu(
     float lowerMass,
     float upperMass,
     float specificGasConstant,
     float lowerTemperature
 ) {
-    if (lowerMass <= 0.0 || upperMass <= 0.0 || specificGasConstant <= 0.0 || lowerTemperature <= 0.0) {
+    if (lowerMass <= 0.0 || upperMass <= 1.0e-12 || specificGasConstant <= 0.0 || lowerTemperature <= 0.0) {
         return 0.0;
     }
-    const float massRatio = (upperMass <= (1.0 / 15.0) * lowerMass) ? 15.0 : (lowerMass / upperMass);
+    if (upperMass <= 1.0e-30 * lowerMass) {
+        return specificGasConstant * lowerTemperature * max(log(lowerMass) - log(upperMass), 0.0);
+    }
+    const float massRatio = lowerMass / upperMass;
     const float logOnePlusRatio = (massRatio < 0.05)
         ? (massRatio * (1.0 - massRatio * (0.5 - massRatio * ((1.0 / 3.0) - 0.25 * massRatio))))
         : log(1.0 + massRatio);
@@ -139,28 +142,30 @@ float4 computeTwoLayerGeopotentialOffsetsGpu(
     return float4(surfaceGeopotential, upperInterfaceGeopotential, lowerPressureWork, upperPressureWork);
 }
 
-// Antiderivative Psi(m_1, m_2) of min(ln(1 + m_1/m_2), ln(16)) w.r.t. m_2 matching
-// computeInterfaceGeopotentialThicknessGpu identically (exact for m_1 / m_2 <= 15).
+// Exact singularity-free antiderivative Psi(m_1, m_2) = integral_0^{m_2} ln(1 + m_1/x) dx
+// = m_2 * ln(1 + m_1/m_2) + m_1 * ln(1 + m_2/m_1), matching computeInterfaceGeopotentialThicknessGpu
+// identically for all positive m_1, m_2 with smooth limit Psi(m_1, 0) = 0 and no artificial cap.
 float computeSymmetricLayerPotentialIntegralGpu(float lowerMass, float upperMass) {
     if (lowerMass <= 0.0 || upperMass <= 0.0) {
         return 0.0;
     }
-    const float kinkUpperMass = lowerMass * (1.0 / 15.0);
-    if (upperMass <= kinkUpperMass) {
-        return upperMass * log(16.0);
+    float firstTerm = 0.0;
+    if (upperMass > 1.0e-30 * lowerMass) {
+        const float lowerOverUpper = lowerMass / upperMass;
+        const float logOnePlusLowerOverUpper = (lowerOverUpper < 0.05)
+            ? (lowerOverUpper * (1.0 - lowerOverUpper * (0.5 - lowerOverUpper * ((1.0 / 3.0) - 0.25 * lowerOverUpper))))
+            : log(1.0 + lowerOverUpper);
+        firstTerm = upperMass * logOnePlusLowerOverUpper;
     }
-    const float kinkIntegral = kinkUpperMass * log(16.0);
-    const float kinkContinuousValue = kinkUpperMass * log(16.0) + lowerMass * log(1.0 + (1.0 / 15.0));
-    const float lowerOverUpper = lowerMass / upperMass;
-    const float upperOverLower = upperMass / lowerMass;
-    const float logOnePlusLowerOverUpper = (lowerOverUpper < 0.05)
-        ? (lowerOverUpper * (1.0 - lowerOverUpper * (0.5 - lowerOverUpper * ((1.0 / 3.0) - 0.25 * lowerOverUpper))))
-        : log(1.0 + lowerOverUpper);
-    const float logOnePlusUpperOverLower = (upperOverLower < 0.05)
-        ? (upperOverLower * (1.0 - upperOverLower * (0.5 - upperOverLower * ((1.0 / 3.0) - 0.25 * upperOverLower))))
-        : log(1.0 + upperOverLower);
-    return (upperMass * logOnePlusLowerOverUpper + lowerMass * logOnePlusUpperOverLower) -
-           (kinkContinuousValue - kinkIntegral);
+    float secondTerm = 0.0;
+    if (lowerMass > 1.0e-30 * upperMass) {
+        const float upperOverLower = upperMass / lowerMass;
+        const float logOnePlusUpperOverLower = (upperOverLower < 0.05)
+            ? (upperOverLower * (1.0 - upperOverLower * (0.5 - upperOverLower * ((1.0 / 3.0) - 0.25 * upperOverLower))))
+            : log(1.0 + upperOverLower);
+        secondTerm = lowerMass * logOnePlusUpperOverLower;
+    }
+    return firstTerm + secondTerm;
 }
 
 // Applies exact zero-sum conservative hydrostatic interlayer pressure work W_{2->1} = integral(DeltaPhi_12 dm_2)
@@ -193,7 +198,7 @@ void applyConservativeInterlayerPressureWorkGpu(
     const float midpointLowerMass = 0.5 * (initialLowerMass + updatedLowerMass);
     const float minimumUpperMass = min(initialUpperMass, updatedUpperMass);
     float2 interlayerWorkDoubleSingle = float2(0.0, 0.0);
-    if (minimumUpperMass > 0.0 && abs(deltaUpperMass) <= 0.05 * minimumUpperMass) {
+    if (minimumUpperMass > 1.0e-12 && abs(deltaUpperMass) <= 0.05 * minimumUpperMass) {
         const float midpointUpperMass = 0.5 * (initialUpperMass + updatedUpperMass);
         const float interfaceThickness = computeInterfaceGeopotentialThicknessGpu(
             midpointLowerMass, midpointUpperMass, specificGasConstant, initialLowerTemperature
@@ -209,14 +214,14 @@ void applyConservativeInterlayerPressureWorkGpu(
         interlayerWorkDoubleSingle = float2(specificGasConstant * initialLowerTemperature * potentialDelta, 0.0);
     }
 
-    const float lowerKineticEnergy = 0.5 * dot(lowerMomentum, lowerMomentum) / updatedLowerMass;
-    const float upperKineticEnergy = 0.5 * dot(upperMomentum, upperMomentum) / updatedUpperMass;
-    const float lowerThermalEnthalpy = max(
-        0.0, (lowerEnthalpyPlusKineticDoubleSingle.x + lowerEnthalpyPlusKineticDoubleSingle.y) - lowerKineticEnergy
-    );
-    const float upperThermalEnthalpy = max(
-        0.0, (upperEnthalpyPlusKineticDoubleSingle.x + upperEnthalpyPlusKineticDoubleSingle.y) - upperKineticEnergy
-    );
+    const float lowerTotalEnergy = lowerEnthalpyPlusKineticDoubleSingle.x + lowerEnthalpyPlusKineticDoubleSingle.y;
+    const float upperTotalEnergy = upperEnthalpyPlusKineticDoubleSingle.x + upperEnthalpyPlusKineticDoubleSingle.y;
+    const float lowerKineticEnergy =
+        min(0.5 * dot(lowerMomentum, lowerMomentum) / updatedLowerMass, max(0.0, lowerTotalEnergy));
+    const float upperKineticEnergy =
+        min(0.5 * dot(upperMomentum, upperMomentum) / updatedUpperMass, max(0.0, upperTotalEnergy));
+    const float lowerThermalEnthalpy = lowerTotalEnergy - lowerKineticEnergy;
+    const float upperThermalEnthalpy = upperTotalEnergy - upperKineticEnergy;
     const float lowerDropHeadroom = max(0.0, lowerThermalEnthalpy - updatedLowerMass * specificHeatCapacity * minimumAtmosphereTemperature);
     const float upperDropHeadroom = max(0.0, upperThermalEnthalpy - updatedUpperMass * specificHeatCapacity * minimumAtmosphereTemperature);
     const float lowerGainHeadroom = max(0.0, updatedLowerMass * specificHeatCapacity * maximumAtmosphereTemperature - lowerThermalEnthalpy);

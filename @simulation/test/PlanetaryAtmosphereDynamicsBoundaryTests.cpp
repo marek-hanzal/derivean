@@ -35,10 +35,7 @@ void testSubstepPlannerNeverStretchesAboveSafeLimit() {
     constexpr double requestedStepDeltaSeconds = 86400.0;
 
     const auto firstChunk = planet::computeAtmosphereDynamicsSubstepSchedule(
-        configuration,
-        minimumCellWidthMeters,
-        requestedStepDeltaSeconds,
-        referenceTemperatureKelvin
+        configuration, minimumCellWidthMeters, requestedStepDeltaSeconds, referenceTemperatureKelvin
     );
 
     double remainingSeconds = requestedStepDeltaSeconds;
@@ -238,12 +235,14 @@ void testPerLayerAndThermalFrontWaveSpeedBounds() {
 
 } // namespace
 
+int runPlanetaryAtmosphereContrastBoundTests();
+
 int runPlanetaryAtmosphereDynamicsBoundaryTests() {
     boundaryFailureCount = 0;
     testSubstepPlannerNeverStretchesAboveSafeLimit();
     testWaveSpeedBoundAndSurfaceGeopotentialAccounting();
     testPerLayerAndThermalFrontWaveSpeedBounds();
-    return boundaryFailureCount;
+    return boundaryFailureCount + runPlanetaryAtmosphereContrastBoundTests();
 }
 
 } // namespace derivean::simulation::test

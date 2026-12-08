@@ -91,6 +91,7 @@ bool verifyAtmosphereWellBalancedMountain(const render::device::GraphicsDevice& 
 bool verifyAtmosphereHorizontalInterfaceMountainRest(const render::device::GraphicsDevice& graphicsDevice);
 bool verifyAtmosphereBaroclinicShearStability(const render::device::GraphicsDevice& graphicsDevice);
 bool verifyAtmosphereAdiabaticCompressionAndExpansion(const render::device::GraphicsDevice& graphicsDevice);
+bool verifyAtmosphereCoriolisInertialConservation(const render::device::GraphicsDevice& graphicsDevice);
 bool verifyAtmospherePerLayerAndThermalFrontCourantBounds(const render::device::GraphicsDevice& graphicsDevice);
 bool verifyAtmosphereTelemetryReplacementAndResetEquivalence(const render::device::GraphicsDevice& graphicsDevice);
 bool verifyAtmosphereDynamicConservation(const render::device::GraphicsDevice& graphicsDevice);

@@ -211,8 +211,8 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
     lowerInput.firstReconstructedMass = firstLowerReconstructedMass;
     lowerInput.secondReconstructedMass = secondLowerReconstructedMass;
     lowerInput.reconstructedMassDifference = lowerMassDifferenceDoubleSingle.x + lowerMassDifferenceDoubleSingle.y;
-    lowerInput.firstTotalSpecificEnergy = computeLayerSpecificTotalEnergyGpu(firstLowerMass, firstAtmosphere.layerEnthalpyDoubleSingle.xy, firstLowerVelocity, firstGeopotentialOffsets.x);
-    lowerInput.secondTotalSpecificEnergy = computeLayerSpecificTotalEnergyGpu(secondLowerMass, secondAtmosphere.layerEnthalpyDoubleSingle.xy, secondLowerVelocity, secondGeopotentialOffsets.x);
+    lowerInput.firstTotalSpecificEnergy = computeLayerSpecificTotalEnergyGpu(firstLowerMass, firstAtmosphere.layerEnthalpyDoubleSingle.xy, firstAtmosphere.lowerLayerMomentumAndTemperature.xyz, firstGeopotentialOffsets.x);
+    lowerInput.secondTotalSpecificEnergy = computeLayerSpecificTotalEnergyGpu(secondLowerMass, secondAtmosphere.layerEnthalpyDoubleSingle.xy, secondAtmosphere.lowerLayerMomentumAndTemperature.xyz, secondGeopotentialOffsets.x);
     lowerInput.firstPressureWorkSpecificEnergy = firstGeopotentialOffsets.z;
     lowerInput.secondPressureWorkSpecificEnergy = secondGeopotentialOffsets.z;
     lowerInput.firstVelocity = firstLowerVelocity;
@@ -229,8 +229,8 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
     upperInput.firstReconstructedMass = firstUpperReconstructedMass;
     upperInput.secondReconstructedMass = secondUpperReconstructedMass;
     upperInput.reconstructedMassDifference = upperMassDifferenceDoubleSingle.x + upperMassDifferenceDoubleSingle.y;
-    upperInput.firstTotalSpecificEnergy = computeLayerSpecificTotalEnergyGpu(firstUpperMass, firstAtmosphere.layerEnthalpyDoubleSingle.zw, firstUpperVelocity, firstGeopotentialOffsets.y);
-    upperInput.secondTotalSpecificEnergy = computeLayerSpecificTotalEnergyGpu(secondUpperMass, secondAtmosphere.layerEnthalpyDoubleSingle.zw, secondUpperVelocity, secondGeopotentialOffsets.y);
+    upperInput.firstTotalSpecificEnergy = computeLayerSpecificTotalEnergyGpu(firstUpperMass, firstAtmosphere.layerEnthalpyDoubleSingle.zw, firstAtmosphere.upperLayerMomentumAndTemperature.xyz, firstGeopotentialOffsets.y);
+    upperInput.secondTotalSpecificEnergy = computeLayerSpecificTotalEnergyGpu(secondUpperMass, secondAtmosphere.layerEnthalpyDoubleSingle.zw, secondAtmosphere.upperLayerMomentumAndTemperature.xyz, secondGeopotentialOffsets.y);
     upperInput.firstPressureWorkSpecificEnergy = firstGeopotentialOffsets.w;
     upperInput.secondPressureWorkSpecificEnergy = secondGeopotentialOffsets.w;
     upperInput.firstVelocity = firstUpperVelocity;

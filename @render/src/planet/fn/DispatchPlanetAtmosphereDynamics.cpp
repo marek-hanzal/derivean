@@ -215,8 +215,9 @@ bool dispatchPlanetAtmosphereDynamicsSubsteps(
     const std::uint32_t cellWorkgroupCount = (resources.planetCellCount + 63U) / 64U;
     SDL_GPUBuffer* activePlanetCellBuffer = resources.planetCellStateBuffers[resources.activePlanetBufferIndex];
 
-    // Two-stage SSP-RK2 (Shu & Osher 1988; Gottlieb, Shu & Tadmor 2001) hyperbolic update followed by
-    // implicit drag and vertical overturning on Stage 2, preserving positivity and 48-bit conservation.
+    // Two-stage Lawson (1967) integrating-factor SSP-RK2 (Shu & Osher 1988; Gottlieb, Shu & Tadmor 2001):
+    // Stage 1 applies exact Coriolis rotation once to the hyperbolic predictor, and Stage 2 matches the
+    // rotation on the base state before the 48-bit convex blend, drag, and vertical exchange.
     for (std::uint32_t substepIndex = 0U; substepIndex < schedule.substepCount; ++substepIndex) {
         SDL_GPUBuffer* baseAtmosphereBuffer =
             resources.planetAtmosphereCellStateBuffers[resources.activePlanetAtmosphereBufferIndex];

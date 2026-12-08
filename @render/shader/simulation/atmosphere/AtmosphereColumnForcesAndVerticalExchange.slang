@@ -8,6 +8,7 @@
 #include "simulation/atmosphere/PlanetAtmosphereDynamicsUniforms.slang"
 #include "simulation/atmosphere/PlanetAtmosphereUniforms.slang"
 #include "simulation/interior/StableExponentialAndLogarithm.slang"
+#include "simulation/math/CoriolisRotation.slang"
 
 // Applies implicit Garratt (1992) turbulent surface + orographic drag to the lower layer and
 // optional Rayleigh damping to the upper layer (quasi-frictionless when timescale <= 0).
@@ -173,11 +174,11 @@ void applyAtmosphereVerticalExchangeGpu(
     }
 }
 
-// SSP-RK2 convex combination U^{n+1} = 0.5 * (U^n + U^{**}) in 48-bit double-single (Shu & Osher 1988;
-// Gottlieb, Shu & Tadmor 2001). Blending (m, P, E + K) preserves exact mass, total energy, and
-// positivity of both column mass and thermal enthalpy via convexity of |P|^2 / (2m).
-void blendStrongStabilityPreservingStageTwoGpu(
-    PlanetAtmosphereCellState baseState, float3 unitNormal,
+// Lawson (1967) integrating-factor SSP-RK2 convex blend U^{n+1} = 0.5 * (exp(dt*C) U^n + U^{**})
+// in 48-bit double-single (Shu & Osher 1988; Gottlieb, Shu & Tadmor 2001). Rotating base momentum
+// once into the t + dt frame preserves exact Coriolis norm, kinetic energy, and enthalpy positivity.
+void blendLawsonStrongStabilityStageTwoGpu(
+    PlanetAtmosphereCellState baseState, float3 unitNormal, float coriolisAngleRadians,
     inout float2 lowerMassDoubleSingle, inout float2 upperMassDoubleSingle,
     inout float2 lowerEnthalpyPlusKineticDoubleSingle, inout float2 upperEnthalpyPlusKineticDoubleSingle,
     inout float3 lowerMomentum, inout float3 upperMomentum
@@ -186,8 +187,8 @@ void blendStrongStabilityPreservingStageTwoGpu(
     const float2 baseUpperMassDoubleSingle = baseState.layerColumnMassDoubleSingle.zw;
     const float baseLowerMass = max(0.0, baseLowerMassDoubleSingle.x + baseLowerMassDoubleSingle.y);
     const float baseUpperMass = max(0.0, baseUpperMassDoubleSingle.x + baseUpperMassDoubleSingle.y);
-    const float3 baseLowerMomentum = (baseLowerMass > 1.0e-12) ? baseState.lowerLayerMomentumAndTemperature.xyz : float3(0.0, 0.0, 0.0);
-    const float3 baseUpperMomentum = (baseUpperMass > 1.0e-12) ? baseState.upperLayerMomentumAndTemperature.xyz : float3(0.0, 0.0, 0.0);
+    float3 baseLowerMomentum = (baseLowerMass > 1.0e-12) ? baseState.lowerLayerMomentumAndTemperature.xyz : float3(0.0, 0.0, 0.0);
+    float3 baseUpperMomentum = (baseUpperMass > 1.0e-12) ? baseState.upperLayerMomentumAndTemperature.xyz : float3(0.0, 0.0, 0.0);
     float2 baseLowerTotalEnergyDoubleSingle = baseState.layerEnthalpyDoubleSingle.xy;
     float2 baseUpperTotalEnergyDoubleSingle = baseState.layerEnthalpyDoubleSingle.zw;
     if (baseLowerMass > 1.0e-12) {
@@ -195,6 +196,14 @@ void blendStrongStabilityPreservingStageTwoGpu(
     }
     if (baseUpperMass > 1.0e-12) {
         addDoubleSingleFastMathSafe(baseUpperTotalEnergyDoubleSingle.x, baseUpperTotalEnergyDoubleSingle.y, 0.5 * dot(baseUpperMomentum, baseUpperMomentum) / baseUpperMass);
+    }
+    baseLowerMomentum -= unitNormal * dot(baseLowerMomentum, unitNormal);
+    baseUpperMomentum -= unitNormal * dot(baseUpperMomentum, unitNormal);
+    if (abs(coriolisAngleRadians) > 0.0) {
+        float cosineAngle, sineAngle;
+        computeCoriolisRotationCoefficients(coriolisAngleRadians, cosineAngle, sineAngle);
+        baseLowerMomentum = cosineAngle * baseLowerMomentum - sineAngle * cross(unitNormal, baseLowerMomentum);
+        baseUpperMomentum = cosineAngle * baseUpperMomentum - sineAngle * cross(unitNormal, baseUpperMomentum);
     }
     lowerMassDoubleSingle = scaleDoubleSingleByPowerOfTwoGpu(addDoubleSinglePairGpu(baseLowerMassDoubleSingle, lowerMassDoubleSingle), -1);
     upperMassDoubleSingle = scaleDoubleSingleByPowerOfTwoGpu(addDoubleSinglePairGpu(baseUpperMassDoubleSingle, upperMassDoubleSingle), -1);

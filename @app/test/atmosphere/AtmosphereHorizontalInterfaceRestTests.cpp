@@ -15,9 +15,14 @@
 
 namespace derivean::application::test::atmosphere {
 
-bool verifyAtmosphereHorizontalInterfaceMountainRest(const render::device::GraphicsDevice& graphicsDevice) {
+namespace {
+
+bool runHorizontalInterfaceMountainRestCase(
+    const render::device::GraphicsDevice& graphicsDevice,
+    double horizontalInterfaceElevationMeters,
+    bool requireMassRatioAboveFifteen
+) {
     constexpr double uniformAtmosphereTemperatureKelvin = 288.0;
-    constexpr double horizontalInterfaceElevationMeters = 12000.0;
     AtmosphereWorldOptions options{};
     options.randomSeed = 3841ULL;
     options.enablePlanetaryAtmosphere = true;
@@ -54,7 +59,8 @@ bool verifyAtmosphereHorizontalInterfaceMountainRest(const render::device::Graph
         grid, planetConfiguration, uniformAtmosphereTemperatureKelvin, worldState.initialPlanetState
     );
 
-    const double gpuGravity = static_cast<double>(static_cast<float>(planetConfiguration.surfaceGravityMetersPerSecondSquared));
+    const double gpuGravity =
+        static_cast<double>(static_cast<float>(planetConfiguration.surfaceGravityMetersPerSecondSquared));
     const double diagnosticGravity = planetConfiguration.surfaceGravityMetersPerSecondSquared;
     const double gpuSpecificGasConstant = static_cast<double>(static_cast<float>(
         simulation::planet::computeAtmosphereSpecificGasConstantJoulesPerKilogramKelvin(atmosphereConfiguration)
@@ -72,6 +78,8 @@ bool verifyAtmosphereHorizontalInterfaceMountainRest(const render::device::Graph
     double minimumInterfaceGeopotential = std::numeric_limits<double>::max();
     double maximumInterfaceGeopotential = std::numeric_limits<double>::lowest();
     double minimumLowerLayerMass = std::numeric_limits<double>::max();
+    double minimumMassRatio = std::numeric_limits<double>::max();
+    double maximumMassRatio = 0.0;
     double initialLowerThermalEnergyJoules = 0.0;
     double initialUpperThermalEnergyJoules = 0.0;
     double initialRawTotalEnergyJoules = 0.0;
@@ -92,6 +100,8 @@ bool verifyAtmosphereHorizontalInterfaceMountainRest(const render::device::Graph
         minimumInterfaceGeopotential = std::min(minimumInterfaceGeopotential, interfaceGeopotential);
         maximumInterfaceGeopotential = std::max(maximumInterfaceGeopotential, interfaceGeopotential);
         minimumLowerLayerMass = std::min(minimumLowerLayerMass, lowerColumnMass);
+        minimumMassRatio = std::min(minimumMassRatio, lowerColumnMass / upperColumnMass);
+        maximumMassRatio = std::max(maximumMassRatio, lowerColumnMass / upperColumnMass);
 
         const double lowerEnthalpy = lowerColumnMass * gpuSpecificHeatCapacity * uniformAtmosphereTemperatureKelvin;
         const double upperEnthalpy = upperColumnMass * gpuSpecificHeatCapacity * uniformAtmosphereTemperatureKelvin;
@@ -187,8 +197,12 @@ bool verifyAtmosphereHorizontalInterfaceMountainRest(const render::device::Graph
     const double rawEnergyRelativeDrift =
         (finalRawTotalEnergyJoules - initialRawTotalEnergyJoules) / std::max(initialRawTotalEnergyJoules, 1.0);
     const auto& diagnostics = worldState.latestPlanetDiagnostics;
+    const bool ratioRegimeValid = requireMassRatioAboveFifteen
+        ? (minimumMassRatio < 15.0 && maximumMassRatio > 30.0)
+        : (maximumMassRatio < 15.0);
     const bool passed =
         minimumLowerLayerMass > 1000.0 &&
+        ratioRegimeValid &&
         interfaceGeopotentialSpread < 1.0e-8 &&
         diagnostics.maximumLowerAtmosphereWindSpeedMetersPerSecond < 1.0e-5 &&
         diagnostics.maximumUpperAtmosphereWindSpeedMetersPerSecond < 1.0e-5 &&
@@ -197,24 +211,29 @@ bool verifyAtmosphereHorizontalInterfaceMountainRest(const render::device::Graph
         std::abs(diagnostics.relativeAtmosphereMassDrift) < 1.0e-12 &&
         std::abs(diagnostics.relativeEnergyBudgetDrift) < 1.0e-12 &&
         std::abs(rawEnergyRelativeDrift) < 1.0e-12;
-    if (!passed) {
-        std::fprintf(
-            stderr,
-            "[test-atmosphere-dynamics] FAILED (horizontal-interface mountain rest): phi12Spread=%.3e "
-            "maxSpeed(lower/upper)=%.3e/%.3e m/s massDrift=%.3e energyDrift=%.3e rawDrift=%.3e\n",
-            interfaceGeopotentialSpread, maximumRawLowerSpeed, maximumRawUpperSpeed,
-            diagnostics.relativeAtmosphereMassDrift, diagnostics.relativeEnergyBudgetDrift, rawEnergyRelativeDrift
-        );
-        return false;
-    }
-
     std::printf(
-        "[test-atmosphere-dynamics] mountain rest horizontal-interface (12 km, +1d): phi12Spread=%.2e "
-        "maxWind(lower/upper)=%.2e/%.2e m/s massDrift=%+.2e rawEnergyDrift=%+.2e\n",
+        "[test-atmosphere-dynamics] mountain rest horizontal-interface (%.0f km, m1/m2=%.1f..%.1f, +1d): "
+        "phi12Spread=%.2e maxWind(L/U)=%.2e/%.2e m/s massDrift=%+.2e rawEnergyDrift=%+.2e\n",
+        horizontalInterfaceElevationMeters * 0.001, minimumMassRatio, maximumMassRatio,
         interfaceGeopotentialSpread, maximumRawLowerSpeed, maximumRawUpperSpeed,
         diagnostics.relativeAtmosphereMassDrift, rawEnergyRelativeDrift
     );
+    if (!passed) {
+        std::fprintf(
+            stderr,
+            "[test-atmosphere-dynamics] FAILED (horizontal-interface %.0f km): ratioOk=%d\n",
+            horizontalInterfaceElevationMeters * 0.001, ratioRegimeValid ? 1 : 0
+        );
+        return false;
+    }
     return true;
+}
+
+} // namespace
+
+bool verifyAtmosphereHorizontalInterfaceMountainRest(const render::device::GraphicsDevice& graphicsDevice) {
+    return runHorizontalInterfaceMountainRestCase(graphicsDevice, 12000.0, false) &&
+           runHorizontalInterfaceMountainRestCase(graphicsDevice, 30000.0, true);
 }
 
 } // namespace derivean::application::test::atmosphere

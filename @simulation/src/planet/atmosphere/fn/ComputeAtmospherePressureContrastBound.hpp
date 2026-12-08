@@ -16,9 +16,10 @@ double computeAtmosphereRiemannRarefactionVelocityBound(
     double adiabaticIndexGamma
 ) noexcept;
 
-// Evaluates per-layer (total column, lower layer, and interface-referenced upper layer) hydrostatic
-// pressure-thickness contrasts across the SCVT sphere and returns the maximum compressible Riemann
-// rarefaction velocity bound [m/s] (vanishing identically for isothermal mountain rest states).
+// Evaluates global and per-edge hydrostatically reconstructed (Audusse et al. 2004) plus
+// non-topographic baroclinic per-layer pressure contrasts across the SCVT sphere and returns the
+// maximum compressible Riemann rarefaction velocity bound [m/s] (vanishing identically on calm,
+// constant-ratio mountain, and arbitrary-height horizontal-interface hydrostatic rest states).
 double computeAtmospherePerLayerRiemannExpansionBound(
     const sphere::VoronoiSphereGrid& grid,
     const PlanetConfiguration& configuration,
