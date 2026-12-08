@@ -4,7 +4,7 @@
 // rock micro-normal relief, Schlick (1994) grazing Fresnel sheen, Planck (1901) + Wyman, Sloan &
 // Shirley (2013) CIE 1931 380-780 nm blackbody emission, submerged underside Snell-window & Beer-Lambert
 // fluid attenuation (Pope & Fry 1997), Orbital Lit/Unlit + 2:1 Flat Map, and Troy Sobotka AgX (16.5 EV)
-// display transform shared with the sky, and GPU-only Orbital Diagnostic Map Overlays (#97) (729 lines).
+// display transform shared with the sky, and GPU-only Orbital Diagnostic Map Overlays (#97) (730 lines).
 #include "simulation/PlanetSurfaceMaterialCommon.slang"
 #include "world/CameraDisplayTransform.slang"
 #include "world/CameraSubmergenceState.slang"
@@ -29,7 +29,7 @@ struct WorldFragmentUniforms {
     float4 orbitalDisplayFlags;  // x = orbitalUnlitEnabled [0/1], y = display pixel scale
     float4 orbitalFlatParams;    // x = isFlatMap [0/1], y = centerEastLonRad, z = centerLatRad, w = flatZoom
     float4 orbitalPlayerFlatPose; // xy = longitude and latitude, zw = heading in chart coordinates
-    float4 orbitalDiagnosticParameters; // x = orbitalDiagnosticOverlayMode [0..9]
+    float4 orbitalDiagnosticParameters; // x = orbitalDiagnosticOverlayMode [0..9], y = inverseLogCrustAgeScale
 };
 
 struct ShadowFragmentUniforms {
@@ -506,7 +506,8 @@ float4 fsMain(VertexOutput input, bool isFrontFace : SV_IsFrontFace) : SV_Target
         const float reliefModulation = 0.84 + 0.22 * reliefHillshade;
         const float3 scientificLinearRgb = evaluateOrbitalDiagnosticOverlayLinearRgb(
             orbitalDiagnosticOverlayMode,
-            input.orbitalOpticsOrHorizonWeightsAndDepth.x
+            input.orbitalOpticsOrHorizonWeightsAndDepth.x,
+            worldFragmentUniforms.orbitalDiagnosticParameters.y
         );
         // Keep a given heat flux at the same display color on every slope.
         linearColor = orbitalDiagnosticOverlayMode == geothermalFluxOverlayMode

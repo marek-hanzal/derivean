@@ -1,7 +1,7 @@
 // Cohesive watertight dual-Delaunay planetary vertex shader supporting:
 // 1. Adaptive N=48 / N=4 / N=2 / N=1 1:1 surface-to-space horizon sphere (#107, #108),
 // 2. Smooth subdivided watertight 3D Orbital Globe preview with continuous topographic slope normals, smooth material albedo & GPU-only diagnostic overlays (#97),
-// 3. A three-strip equirectangular flat map. All views use the same vertex format and cell attributes (406 lines).
+// 3. A three-strip equirectangular flat map. All views use the same vertex format and cell attributes (404 lines).
 #include "simulation/PlanetMantleLayerState.slang"
 #include "simulation/SurfaceColumnElevation.slang"
 #include "simulation/PhaseEquilibriumCommon.slang"
@@ -21,7 +21,7 @@ struct GlobeVertexUniforms {
     float4 surfaceAnchorNorthAndBias;// xyz = anchor north ECEF, w = horizonRadialBiasMeters
     float4 flatMapParams;            // x = isFlatMap [0/1], y = centerEastLonRad, z = centerLatRad, w = stripLonOffsetRad
     float4 flatMapScale;             // xy = map scale, z = orbital subdivision multiplier, w = horizon parent blend
-    float4 diagnosticOverlayParameters;  // x = overlayModeIndex, y = initialMantleTemperatureKelvin, z = upperMantleReferenceTemperatureKelvin, w = crustAgeScaleYears
+    float4 diagnosticOverlayParameters;  // x = overlayModeIndex, y = initialMantleTemperatureKelvin, z = upperMantleReferenceTemperatureKelvin, w = unused
     float4 diagnosticOverlayScaleLimits; // x = maxChemicalCrustMeters, y = maxLithosphereMeters, z = felsicDensity, w = mantleDensity
 };
 
@@ -342,7 +342,7 @@ VertexOutput vsMain(uint vertexIdentifier : SV_VertexID) {
             const float densitySpan = max(uniforms.diagnosticOverlayScaleLimits.w - felsicDensity, 1.0);
             diagnosticScalar = saturate((bulkDensityKilogramsPerCubicMeter - felsicDensity) / densitySpan);
         } else if (overlayModeIndex == 4u) {
-            // Crust formation age [years, log-scaled to span young recycling through old cratonic nuclei].
+            // Keep the age in years through rasterization so the fragment can apply the logarithmic scale.
             const PlanetMantleLayerState mantleLayer0 = planetMantleLayerStates[cellIndex0];
             const PlanetMantleLayerState mantleLayer1 = planetMantleLayerStates[cellIndex1];
             const PlanetMantleLayerState mantleLayer2 = planetMantleLayerStates[cellIndex2];
@@ -350,9 +350,7 @@ VertexOutput vsMain(uint vertexIdentifier : SV_VertexID) {
                 w0 * readCrustAgeSecondsForOverlay(mantleLayer0) +
                 w1 * readCrustAgeSecondsForOverlay(mantleLayer1) +
                 w2 * readCrustAgeSecondsForOverlay(mantleLayer2);
-            const float crustAgeYears = max(0.0, crustAgeSeconds / 31557600.0);
-            const float referenceScaleYears = max(uniforms.diagnosticOverlayParameters.w, 1.0);
-            diagnosticScalar = saturate(log(1.0 + crustAgeYears) / log(1.0 + referenceScaleYears));
+            diagnosticScalar = crustAgeSeconds / 31557600.0;
         } else if (overlayModeIndex == 5u) {
             // Interpolate signed heat flux in W/m^2 before the non-linear display mapping.
             diagnosticScalar =
