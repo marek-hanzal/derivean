@@ -120,6 +120,8 @@ The player probe publishes an 8 m liquid contact patch aligned with the actual D
 
 ## Local surface probe measurements
 
+The fine solid and free-surface collision maps cover the central 4 m of the D0-aligned liquid patch. The GPU reads the actual voxel indices and the controller places the resulting cells using the same relative corner, including fractional domain shifts and translated probes. The coarse collision map is centered on the sampled foot position.
+
 The local GPU probe reports the sampled column's stored depth at the crosshair. Crosshair and foot velocities divide the sampled column momentum by its actual positive depth, including submillimeter films. Dry columns report zero velocity.
 
 The local crosshair probe evaluates the same GPU suspension viscosity as the surface continuum step. It uses the hit column's retained thermodynamic material, temperature, and solid fraction. The HUD reads that value and keeps the visible phase for the material label.
