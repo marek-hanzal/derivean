@@ -8,7 +8,7 @@ struct SurfaceLedgerAccumulateUniforms {
     std::uint32_t targetDomainIndex = 0U;
     std::uint32_t scratchStartOffset = 0U;
     std::uint32_t scratchEntryCount = 4096U;
-    std::uint32_t scratchRadiatedEnthalpyResidualStartOffset = 0U;
+    std::uint32_t scratchEnthalpyResidualStartOffset = 0U;
 };
 
 } // namespace derivean::render::simulation

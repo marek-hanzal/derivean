@@ -43,7 +43,7 @@ bool dispatchAllDomainLedgerAccumulation(
         accumulateUniforms.targetDomainIndex = domainIndex;
         accumulateUniforms.scratchStartOffset = domainIndex * kGroupsPerDomain;
         accumulateUniforms.scratchEntryCount = kGroupsPerDomain;
-        accumulateUniforms.scratchRadiatedEnthalpyResidualStartOffset =
+        accumulateUniforms.scratchEnthalpyResidualStartOffset =
             engine::gpu::gpuSurfaceDomainCount * kGroupsPerDomain + accumulateUniforms.scratchStartOffset;
         SDL_PushGPUComputeUniformData(commandBuffer, 0U, &accumulateUniforms, sizeof(accumulateUniforms));
         SDL_DispatchGPUCompute(accumulatePass, 1U, 1U, 1U);
