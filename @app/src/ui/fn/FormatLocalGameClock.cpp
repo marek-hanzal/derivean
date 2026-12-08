@@ -1,7 +1,5 @@
 #include "ui/fn/FormatLocalGameClock.hpp"
 
-#include "time/fn/SimulationClockOperations.hpp"
-
 #include <algorithm>
 #include <array>
 #include <chrono>
@@ -12,8 +10,7 @@
 namespace derivean::application::ui {
 
 std::string formatLocalGameClock(
-    const simulation::time::SimulationClock& worldClock,
-    double solarDaySeconds,
+    const simulation::astronomy::DoubleDoubleValue& elapsedMeanSolarDays,
     double longitudeDegrees
 ) {
     constexpr std::array monthNames{
@@ -31,19 +28,15 @@ std::string formatLocalGameClock(
     const int zoneHours = static_cast<int>(std::lround(
         std::clamp(longitudeDegrees, -180.0, 180.0) / degreesPerHour
     ));
-    const double daySeconds = std::isfinite(solarDaySeconds) && solarDaySeconds >= 3600.0
-        ? solarDaySeconds : 86400.0;
-
-    // Reduce the clock's high part before adding its low part, which holds live ticks at geological ages.
-    const auto clock = simulation::time::normalizeSimulationClock(worldClock);
-    const double epochDays = std::floor(clock.epochSeconds / daySeconds);
-    const double remainingSeconds = std::fma(-epochDays, daySeconds, clock.epochSeconds) + clock.localSeconds;
+    // Remove whole days before adding the low part, which holds live ticks at geological ages.
+    const double epochDays = std::floor(elapsedMeanSolarDays.highPart);
+    const double remainingDays = (elapsedMeanSolarDays.highPart - epochDays) + elapsedMeanSolarDays.lowPart;
 
     // The J2000 calendar convention starts at noon. Keep the original display's minute tolerance
     // and apply it before splitting out the date so a rounded midnight gets the matching date.
     constexpr double minuteBoundaryTolerance = 1.0e-6;
     const double localMinutes = std::floor(
-        remainingSeconds / daySeconds * minutesPerDay + (12 + zoneHours) * minutesPerHour + minuteBoundaryTolerance
+        remainingDays * minutesPerDay + (12 + zoneHours) * minutesPerHour + minuteBoundaryTolerance
     );
     const double localDays = std::floor(localMinutes / minutesPerDay);
     const double dayNumber = epochDays + localDays;

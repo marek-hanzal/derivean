@@ -1,5 +1,6 @@
 #pragma once
 
+#include "astronomy/type/DoubleDoubleValue.hpp"
 #include "math/type/Vector3Double.hpp"
 
 namespace derivean::simulation::astronomy {
@@ -12,6 +13,7 @@ struct PlanetaryAstronomyState {
     double spinAngularVelocityRadiansPerSecond = 3.3695e-4;
     double siderealDaySeconds = 18647.0;
     double solarDaySeconds = 18658.0;
+    DoubleDoubleValue elapsedMeanSolarDays{};
     double integratedSpinAngleRadians = 0.0;
     double orbitalLongitudeRadians = 0.0;
     double solarDeclinationRadians = 0.0;
