@@ -67,10 +67,9 @@ float computeContinuousArcIncidentSolarFluxGpu(
         return solarConstant * meanCosineZenith;
     }
 
-    const float endOrbitalLongitudeRadians = startOrbitalLongitudeRadians + deltaOrbitalLongitudeRadians;
     const float fullDaysFraction = clamp((kTwoPi * fullSolarDayCount) / totalDeltaHourAngleRadians, 0.0, 1.0);
-    const float fullDaysEndLongitudeRadians =
-        startOrbitalLongitudeRadians + deltaOrbitalLongitudeRadians * fullDaysFraction;
+    const float fullDaysLongitudeSpanRadians = deltaOrbitalLongitudeRadians * fullDaysFraction;
+    const float fullDaysEndLongitudeRadians = startOrbitalLongitudeRadians + fullDaysLongitudeSpanRadians;
     const float fullDayContribution =
         (fullSolarDayCount > 0.0 && fullDaysEndLongitudeRadians > startOrbitalLongitudeRadians)
             ? (fullDaysFraction * integrateDailyMeanCosineZenithOverLongitudeIntervalGpu(
@@ -81,14 +80,19 @@ float computeContinuousArcIncidentSolarFluxGpu(
                                       fullDaysEndLongitudeRadians
                                   ))
             : 0.0;
+    // Compute the remainder's span directly. Subtracting large end longitudes can erase even a whole remaining orbit.
+    const float remainderLongitudeSpanRadians =
+        deltaOrbitalLongitudeRadians * (remainderDeltaHourAngleRadians / totalDeltaHourAngleRadians);
+    const float remainderStartLongitudeRadians =
+        startOrbitalLongitudeRadians + fmod(fullDaysLongitudeSpanRadians, kTwoPi);
     const float remainderIntegral = integrateSunlitRemainderArcWithEvolvingDeclinationGpu(
         startHourAngleRadians,
         remainderDeltaHourAngleRadians,
         latitudeSine,
         latitudeCosine,
         sineAxialObliquity,
-        fullDaysEndLongitudeRadians,
-        endOrbitalLongitudeRadians
+        remainderStartLongitudeRadians,
+        remainderLongitudeSpanRadians
     );
     const float meanCosineZenith = max(0.0, fullDayContribution + remainderIntegral / totalDeltaHourAngleRadians);
     return solarConstant * meanCosineZenith;

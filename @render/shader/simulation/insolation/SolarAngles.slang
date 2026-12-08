@@ -14,6 +14,19 @@ float wrapAngleMinusPiPiGpu(float angleRadians) {
     return wrapped;
 }
 
+float computeSunsetHourAngleGpu(float verticalProjection, float horizontalProjection) {
+    if (horizontalProjection <= 1.0e-6) {
+        return verticalProjection > 0.0 ? kPi : 0.0;
+    }
+    if (verticalProjection <= -horizontalProjection) {
+        return 0.0;
+    }
+    if (verticalProjection >= horizontalProjection) {
+        return kPi;
+    }
+    return acos(clamp(-verticalProjection / horizontalProjection, -1.0, 1.0));
+}
+
 float computeInstantaneousIncidentSolarFluxGpu(
     float3 unitNormal,
     float3 sunDirectionUnit,
