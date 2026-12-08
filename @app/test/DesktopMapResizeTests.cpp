@@ -1,0 +1,147 @@
+#include "DesktopMapResizeTests.hpp"
+
+#include "input/fn/DesktopInputHandler.hpp"
+#include "sphere/fn/BuildVoronoiSphereGrid.hpp"
+#include "world/fn/SimulationWorldFunctions.hpp"
+
+#include <array>
+#include <cmath>
+#include <cstdio>
+#include <numbers>
+
+namespace derivean::application::test {
+namespace {
+
+constexpr int originalWindowSize = 800;
+constexpr int resizedWindowWidth = 1000;
+constexpr int resizedWindowHeight = 800;
+constexpr float pointerX = 600.0f;
+constexpr float dragEast = 60.0f;
+constexpr float dragDown = 30.0f;
+
+struct ResizeCase {
+    const char* name;
+    int pixelWidth;
+    int pixelHeight;
+    float pointerY;
+};
+
+SDL_Event windowSizeEvent(SDL_EventType type, SDL_WindowID windowId, int width, int height) {
+    SDL_Event event{};
+    event.window.type = type;
+    event.window.windowID = windowId;
+    event.window.data1 = width;
+    event.window.data2 = height;
+    return event;
+}
+
+SDL_Event leftButtonEvent(SDL_EventType type, SDL_WindowID windowId, float x, float y) {
+    SDL_Event event{};
+    event.button.type = type;
+    event.button.windowID = windowId;
+    event.button.button = SDL_BUTTON_LEFT;
+    event.button.x = x;
+    event.button.y = y;
+    return event;
+}
+
+SDL_Event leftButtonMotion(SDL_WindowID windowId, float x, float y) {
+    SDL_Event event{};
+    event.motion.type = SDL_EVENT_MOUSE_MOTION;
+    event.motion.windowID = windowId;
+    event.motion.state = SDL_BUTTON_LMASK;
+    event.motion.x = x;
+    event.motion.y = y;
+    event.motion.xrel = dragEast;
+    event.motion.yrel = dragDown;
+    return event;
+}
+
+bool verifyResizeCase(SDL_Window* window, const ResizeCase& resize, bool drag) {
+    auto world = engine::world::createInitialSimulationWorld(42ULL);
+    world.activeViewMode = engine::camera::ViewMode::OrbitalGlobe;
+    auto& camera = world.cameraState;
+    camera.orbitalFlatMapEnabled = true;
+    camera.orbitalFlatCenterLonRadians = 0.0f;
+    camera.orbitalFlatCenterLatRadians = 0.0f;
+    camera.orbitalFlatZoom = drag ? 2.0f : 1.0f;
+    input::DesktopInputState inputState{};
+    input::DesktopViewport viewport{originalWindowSize, originalWindowSize, originalWindowSize, originalWindowSize};
+    ui::DiagnosticHud diagnosticOverlay;
+    const auto windowId = SDL_GetWindowID(window);
+    const auto dispatch = [&](const SDL_Event& event) {
+        input::handleDesktopEvent(event, window, diagnosticOverlay, world, inputState, viewport, 0.0);
+    };
+
+    // Put the exact event ordering through the production router without waiting for a second main-loop iteration.
+    if (drag) {
+        dispatch(leftButtonEvent(SDL_EVENT_MOUSE_BUTTON_DOWN, windowId, pointerX - dragEast, resize.pointerY - dragDown));
+    }
+    dispatch(windowSizeEvent(SDL_EVENT_WINDOW_RESIZED, windowId, resizedWindowWidth, resizedWindowHeight));
+    dispatch(windowSizeEvent(SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED, windowId, resizedWindowWidth, resizedWindowHeight));
+    if (resize.pixelWidth != resizedWindowWidth || resize.pixelHeight != resizedWindowHeight) {
+        dispatch(windowSizeEvent(SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED, windowId, resize.pixelWidth, resize.pixelHeight));
+        dispatch(windowSizeEvent(SDL_EVENT_WINDOW_DISPLAY_SCALE_CHANGED, windowId, 0, 0));
+    }
+    if (drag) {
+        dispatch(leftButtonMotion(windowId, pointerX, resize.pointerY));
+    } else {
+        dispatch(leftButtonEvent(SDL_EVENT_MOUSE_BUTTON_DOWN, windowId, pointerX, resize.pointerY));
+    }
+    dispatch(leftButtonEvent(SDL_EVENT_MOUSE_BUTTON_UP, windowId, pointerX, resize.pointerY));
+
+    constexpr double degreesPerRadian = 180.0 / std::numbers::pi;
+    constexpr double coordinateToleranceDegrees = 0.0002;
+    const double drawableAspect = static_cast<double>(resize.pixelWidth) / resize.pixelHeight;
+    // These fixtures are inside the uncapped portion of the equirectangular viewport.
+    const double horizontalScale = 0.92 * camera.orbitalFlatZoom;
+    const double verticalScale = 0.46 * drawableAspect * camera.orbitalFlatZoom;
+    if (drag) {
+        const double expectedLongitude = -360.0 * dragEast / (resizedWindowWidth * horizontalScale);
+        const double expectedLatitude = 180.0 * dragDown / (resizedWindowHeight * verticalScale);
+        const double longitude = camera.orbitalFlatCenterLonRadians * degreesPerRadian;
+        const double latitude = camera.orbitalFlatCenterLatRadians * degreesPerRadian;
+        const bool passed = !world.pendingSurfaceTransition.pendingRegionSwitch && !inputState.globeLeftMouseDragging &&
+            std::abs(inputState.pointerNormalizedX - pointerX / resizedWindowWidth) < 1.0e-6f &&
+            std::abs(inputState.pointerNormalizedY - resize.pointerY / resizedWindowHeight) < 1.0e-6f &&
+            std::abs(longitude - expectedLongitude) < coordinateToleranceDegrees &&
+            std::abs(latitude - expectedLatitude) < coordinateToleranceDegrees;
+        std::printf(
+            "[test-gpu] #313 %s drag: longitude %.5f/%.5f latitude %.5f/%.5f (%s)\n",
+            resize.name, longitude, expectedLongitude, latitude, expectedLatitude, passed ? "PASS" : "FAIL"
+        );
+        return passed;
+    }
+
+    const double expectedLongitude = (2.0 * pointerX / resizedWindowWidth - 1.0) * 180.0 / horizontalScale;
+    const double expectedLatitude = (1.0 - 2.0 * resize.pointerY / resizedWindowHeight) * 90.0 / verticalScale;
+    const auto target = simulation::sphere::computeGeographicCoordinatesDegrees(
+        world.pendingSurfaceTransition.targetAnchor.anchorDirection
+    );
+    const bool passed = world.pendingSurfaceTransition.pendingRegionSwitch &&
+        std::abs(target.longitudeDegrees - expectedLongitude) < coordinateToleranceDegrees &&
+        std::abs(target.latitudeDegrees - expectedLatitude) < coordinateToleranceDegrees;
+    std::printf(
+        "[test-gpu] #313 %s click: longitude %.5f/%.5f latitude %.5f/%.5f (%s)\n",
+        resize.name, target.longitudeDegrees, expectedLongitude, target.latitudeDegrees, expectedLatitude,
+        passed ? "PASS" : "FAIL"
+    );
+    return passed;
+}
+
+} // namespace
+
+bool verifyDesktopMapResize(SDL_Window* window) {
+    constexpr std::array resizeCases{
+        ResizeCase{"resized", resizedWindowWidth, resizedWindowHeight, 400.0f},
+        ResizeCase{"density changed", 1501, 1199, 510.0f},
+    };
+    bool passed = true;
+    for (const auto& resize : resizeCases) {
+        passed &= verifyResizeCase(window, resize, false);
+        passed &= verifyResizeCase(window, resize, true);
+    }
+    return passed;
+}
+
+} // namespace derivean::application::test

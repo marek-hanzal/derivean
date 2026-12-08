@@ -1,4 +1,4 @@
-// Cohesive SDL3 desktop input router for orbital 3D globe / 2:1 flat map / unlit toggles, surface camera controls, macOS Shift+wheel handling, Tab-only view toggle, and orbital time-warp (435 lines).
+// Cohesive SDL3 desktop event router for window metrics, orbital map selection and panning, surface camera controls, and time-warp shortcuts (451 lines).
 #include "input/fn/DesktopInputHandler.hpp"
 
 #include "camera/fn/CameraOperations.hpp"
@@ -31,26 +31,31 @@ void constrainFlatMapLatitude(engine::camera::CameraState& camera, float viewpor
 
 } // namespace
 
-float computeWindowPixelAspectRatio(SDL_Window* window, float fallbackAspectRatio) noexcept {
-    int widthPixels = 0;
-    int heightPixels = 0;
-    if (SDL_GetWindowSizeInPixels(window, &widthPixels, &heightPixels) && widthPixels > 0 && heightPixels > 0) {
-        return static_cast<float>(widthPixels) / static_cast<float>(heightPixels);
+std::optional<DesktopViewport> readDesktopViewport(SDL_Window* window) noexcept {
+    int windowWidth = 0;
+    int windowHeight = 0;
+    int pixelWidth = 0;
+    int pixelHeight = 0;
+    if (!SDL_GetWindowSize(window, &windowWidth, &windowHeight) ||
+        !SDL_GetWindowSizeInPixels(window, &pixelWidth, &pixelHeight)) {
+        return std::nullopt;
     }
-    return fallbackAspectRatio;
+    if (std::min({windowWidth, windowHeight, pixelWidth, pixelHeight}) <= 0) {
+        SDL_SetError("Window or drawable size is empty");
+        return std::nullopt;
+    }
+    return DesktopViewport{
+        windowWidth, windowHeight,
+        static_cast<std::uint32_t>(pixelWidth), static_cast<std::uint32_t>(pixelHeight),
+    };
 }
 
-float computeDisplayPixelScale(SDL_Window* window) noexcept {
-    int pixelWidth = 1440;
-    int pixelHeight = 900;
-    int logicalWidth = 1440;
-    int logicalHeight = 900;
-    SDL_GetWindowSizeInPixels(window, &pixelWidth, &pixelHeight);
-    SDL_GetWindowSize(window, &logicalWidth, &logicalHeight);
-    if (logicalWidth > 0) {
-        return static_cast<float>(pixelWidth) / static_cast<float>(logicalWidth);
-    }
-    return 1.0f;
+float computeWindowPixelDensity(const DesktopViewport& viewport) noexcept {
+    return static_cast<float>(viewport.pixelWidth) / static_cast<float>(viewport.windowWidth);
+}
+
+float computeDrawableAspectRatio(std::uint32_t pixelWidth, std::uint32_t pixelHeight) noexcept {
+    return static_cast<float>(pixelWidth) / static_cast<float>(std::max(pixelHeight, 1U));
 }
 
 void applyViewModePointerCapture(SDL_Window* window, engine::camera::ViewMode viewMode) noexcept {
@@ -64,36 +69,47 @@ void handleDesktopEvent(
     ui::DiagnosticHud& diagnosticOverlay,
     engine::world::SimulationWorldState& worldState,
     DesktopInputState& inputState,
-    int logicalWidth,
-    int logicalHeight,
+    DesktopViewport& viewport,
     double currentWallClockSeconds
 ) {
-    const float aspectRatio =
-        static_cast<float>(std::max(logicalWidth, 1)) / static_cast<float>(std::max(logicalHeight, 1));
-
     if (event.type == SDL_EVENT_QUIT) {
         inputState.applicationRunning = false;
         return;
     }
 
-    if (event.type == SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED || event.type == SDL_EVENT_WINDOW_DISPLAY_SCALE_CHANGED) {
-        int pixelWidth = 0;
-        int pixelHeight = 0;
-        if (!SDL_GetWindowSizeInPixels(mainWindow, &pixelWidth, &pixelHeight) || pixelWidth <= 0 || pixelHeight <= 0) {
+    const bool windowSizeChanged = event.type == SDL_EVENT_WINDOW_RESIZED;
+    const bool pixelSizeChanged = event.type == SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED;
+    const bool displayScaleChanged = event.type == SDL_EVENT_WINDOW_DISPLAY_SCALE_CHANGED;
+    if (windowSizeChanged || pixelSizeChanged || displayScaleChanged) {
+        if (event.window.windowID != SDL_GetWindowID(mainWindow)) {
             return;
         }
-        if (worldState.cameraState.orbitalFlatMapEnabled) {
+        if (windowSizeChanged || pixelSizeChanged) {
+            if (event.window.data1 <= 0 || event.window.data2 <= 0) {
+                return;
+            }
+            if (windowSizeChanged) {
+                viewport.windowWidth = event.window.data1;
+                viewport.windowHeight = event.window.data2;
+            } else {
+                viewport.pixelWidth = static_cast<std::uint32_t>(event.window.data1);
+                viewport.pixelHeight = static_cast<std::uint32_t>(event.window.data2);
+            }
+        }
+        if ((pixelSizeChanged || displayScaleChanged) && worldState.cameraState.orbitalFlatMapEnabled) {
             constrainFlatMapLatitude(
-                worldState.cameraState, static_cast<float>(pixelWidth) / static_cast<float>(pixelHeight)
+                worldState.cameraState, computeDrawableAspectRatio(viewport.pixelWidth, viewport.pixelHeight)
             );
         }
         diagnosticOverlay.resizeViewport(
-            static_cast<std::uint32_t>(pixelWidth),
-            static_cast<std::uint32_t>(pixelHeight),
-            computeDisplayPixelScale(mainWindow)
+            viewport.pixelWidth, viewport.pixelHeight, computeWindowPixelDensity(viewport)
         );
         return;
     }
+
+    const float windowWidth = static_cast<float>(viewport.windowWidth);
+    const float windowHeight = static_cast<float>(viewport.windowHeight);
+    const float aspectRatio = computeDrawableAspectRatio(viewport.pixelWidth, viewport.pixelHeight);
 
     if (event.type == SDL_EVENT_KEY_DOWN && !event.key.repeat) {
         const SDL_Keycode keyCode = event.key.key;
@@ -263,14 +279,14 @@ void handleDesktopEvent(
                 !hudConsumedRelease && inputState.globeLeftMouseDragging && (inputState.globeDragAccumulatedPixels <= 4.0f);
             inputState.globeLeftMouseDragging = false;
             if (wasCleanClick) {
-                const float normalizedX = event.button.x / static_cast<float>(std::max(logicalWidth, 1));
-                const float normalizedY = event.button.y / static_cast<float>(std::max(logicalHeight, 1));
+                const float normalizedX = event.button.x / windowWidth;
+                const float normalizedY = event.button.y / windowHeight;
                 engine::globe::GlobeRaycastHit globeHit{};
                 if (worldState.cameraState.orbitalFlatMapEnabled) {
                     globeHit = engine::globe::raycastOrbitalFlatMap(
                         normalizedX,
                         normalizedY,
-                        computeWindowPixelAspectRatio(mainWindow, aspectRatio),
+                        aspectRatio,
                         worldState.cameraState.orbitalFlatCenterLonRadians,
                         worldState.cameraState.orbitalFlatCenterLatRadians,
                         worldState.cameraState.orbitalFlatZoom
@@ -299,8 +315,8 @@ void handleDesktopEvent(
     }
 
     if (event.type == SDL_EVENT_MOUSE_MOTION) {
-        inputState.pointerNormalizedX = event.motion.x / static_cast<float>(std::max(logicalWidth, 1));
-        inputState.pointerNormalizedY = event.motion.y / static_cast<float>(std::max(logicalHeight, 1));
+        inputState.pointerNormalizedX = event.motion.x / windowWidth;
+        inputState.pointerNormalizedY = event.motion.y / windowHeight;
         if (!SDL_GetWindowRelativeMouseMode(mainWindow)) {
             diagnosticOverlay.processMouseMotion(event.motion.x, event.motion.y);
         }
@@ -322,11 +338,11 @@ void handleDesktopEvent(
             if (worldState.cameraState.orbitalFlatMapEnabled) {
                 constexpr float halfTurnRadians = std::numbers::pi_v<float>;
                 const glm::vec2 projectionScale = engine::globe::computeOrbitalFlatMapScale(
-                    computeWindowPixelAspectRatio(mainWindow, aspectRatio),
+                    aspectRatio,
                     worldState.cameraState.orbitalFlatZoom
                 );
-                const float horizontalMotion = 2.0f * event.motion.xrel / static_cast<float>(std::max(logicalWidth, 1));
-                const float verticalMotion = -2.0f * event.motion.yrel / static_cast<float>(std::max(logicalHeight, 1));
+                const float horizontalMotion = 2.0f * event.motion.xrel / windowWidth;
+                const float verticalMotion = -2.0f * event.motion.yrel / windowHeight;
                 const float longitudeMotionRadians =
                     (horizontalMotion / std::max(projectionScale.x, 1.0e-5f)) * halfTurnRadians;
                 const float latitudeMotionRadians =
@@ -346,7 +362,7 @@ void handleDesktopEvent(
                 );
                 const float dragRadiansPerPixel =
                     (2.0f * altitudeRatio * std::tan(0.5f * worldState.cameraState.verticalFieldOfViewRadians)) /
-                    static_cast<float>(std::max(logicalHeight, 1));
+                    windowHeight;
                 const float orbitScale = dragRadiansPerPixel * 0.85f;
                 worldState.cameraState.orbitalAzimuthRadians += event.motion.xrel * orbitScale;
                 worldState.cameraState.orbitalElevationRadians = std::clamp(
@@ -367,7 +383,7 @@ void handleDesktopEvent(
                     1.0f,
                     8.0f
                 );
-                constrainFlatMapLatitude(worldState.cameraState, computeWindowPixelAspectRatio(mainWindow, aspectRatio));
+                constrainFlatMapLatitude(worldState.cameraState, aspectRatio);
             } else {
                 worldState.cameraState.orbitalDistanceUnits = std::clamp(
                     worldState.cameraState.orbitalDistanceUnits * std::pow(0.90f, event.wheel.y),

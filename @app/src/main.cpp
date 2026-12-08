@@ -1,4 +1,4 @@
-// Cohesive desktop application loop owning fixed 1/60 s split-clock micro-stepping, orbit-only time-warp dispatch, adaptive ground-to-space projection, and SDL_GPU presentation (310 lines).
+// Cohesive desktop application loop owning fixed 1/60 s split-clock micro-stepping, orbit-only time-warp dispatch, adaptive ground-to-space projection, and SDL_GPU presentation (301 lines).
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
 #include "camera/fn/CameraOperations.hpp"
 #include "device/service/GraphicsDevice.hpp"
@@ -44,6 +44,14 @@ int main(int /*argumentCount*/, char** /*argumentValues*/) {
         SDL_Quit();
         return 1;
     }
+    const auto initialViewport = application::input::readDesktopViewport(mainWindow);
+    if (!initialViewport) {
+        std::fprintf(stderr, "[application] Could not read window viewport: %s\n", SDL_GetError());
+        SDL_DestroyWindow(mainWindow);
+        SDL_Quit();
+        return 1;
+    }
+    auto viewport = *initialViewport;
 
     render::device::GraphicsDevice graphicsDevice;
     if (!graphicsDevice.initialize(mainWindow)) {
@@ -71,16 +79,12 @@ int main(int /*argumentCount*/, char** /*argumentValues*/) {
         return 1;
     }
 
-    int pixelWidth = 1440;
-    int pixelHeight = 900;
-    SDL_GetWindowSizeInPixels(mainWindow, &pixelWidth, &pixelHeight);
-
     application::ui::DiagnosticHud diagnosticOverlay;
     if (!diagnosticOverlay.initialize(
             graphicsDevice,
-            static_cast<std::uint32_t>(pixelWidth),
-            static_cast<std::uint32_t>(pixelHeight),
-            application::input::computeDisplayPixelScale(mainWindow)
+            viewport.pixelWidth,
+            viewport.pixelHeight,
+            application::input::computeWindowPixelDensity(viewport)
         )) {
         worldRenderer.shutdown();
         gpuSimulationEngine.shutdown();
@@ -106,12 +110,6 @@ int main(int /*argumentCount*/, char** /*argumentValues*/) {
         const double frameDeltaSeconds = std::clamp(wallDeltaSeconds, 0.0005, 0.1);
         smoothedFramesPerSecond = smoothedFramesPerSecond * 0.92 + (1.0 / frameDeltaSeconds) * 0.08;
 
-        int logicalWidth = 1440;
-        int logicalHeight = 900;
-        SDL_GetWindowSize(mainWindow, &logicalWidth, &logicalHeight);
-        const float aspectRatio =
-            static_cast<float>(std::max(logicalWidth, 1)) / static_cast<float>(std::max(logicalHeight, 1));
-
         // Harvest completed GPU probe & planet readbacks BEFORE processing input events so
         // Shift+Click teleport and locomotion always consume the latest rendered view's probe (#110).
         gpuSimulationEngine.pollCompletedReadbacks(worldState, false);
@@ -125,8 +123,7 @@ int main(int /*argumentCount*/, char** /*argumentValues*/) {
                 diagnosticOverlay,
                 worldState,
                 inputState,
-                logicalWidth,
-                logicalHeight,
+                viewport,
                 currentWallClockSeconds
             );
         }
@@ -149,15 +146,10 @@ int main(int /*argumentCount*/, char** /*argumentValues*/) {
 
         const bool orbitalWarpPending = engine::world::hasActiveOrbitalTimeWarpWork(worldState);
 
-        const float diagnosticAspectRatio =
-            worldState.activeViewMode == engine::camera::ViewMode::OrbitalGlobe &&
-            worldState.cameraState.orbitalFlatMapEnabled
-            ? application::input::computeWindowPixelAspectRatio(mainWindow, aspectRatio)
-            : aspectRatio;
         const engine::world::FrameDiagnosticReport report = engine::world::buildFrameDiagnosticReport(
             worldState,
             gpuSimulationEngine.latestProbeResult(),
-            diagnosticAspectRatio,
+            application::input::computeDrawableAspectRatio(viewport.pixelWidth, viewport.pixelHeight),
             inputState.pointerNormalizedX,
             inputState.pointerNormalizedY,
             smoothedFramesPerSecond,
@@ -175,8 +167,7 @@ int main(int /*argumentCount*/, char** /*argumentValues*/) {
             swapchainTexture != nullptr) {
             auto* depthTarget = graphicsDevice.prepareDepthTarget(swapchainWidth, swapchainHeight);
 
-            const float swapchainAspect =
-                static_cast<float>(swapchainWidth) / static_cast<float>(std::max(swapchainHeight, 1U));
+            const float swapchainAspect = application::input::computeDrawableAspectRatio(swapchainWidth, swapchainHeight);
             const engine::camera::CameraRay crosshairRay =
                 engine::player::resolveSurfaceProbeRayForFrame(worldState, swapchainAspect);
 
