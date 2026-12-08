@@ -1,8 +1,11 @@
+#include "simulation/surface/HorizonSeamMorph.slang"
 // Depth-only CSM shader for coarse D1..D3 shared-corner heightfields and the live D3 Delaunay collar.
 #include "simulation/SurfaceColumnElevation.slang"
 #include "simulation/SurfaceCellState.slang"
 
 #include "simulation/surface/HorizonSeamTriangle.slang"
+#include "simulation/surface/SurfaceCurvature.slang"
+#include "simulation/surface/HorizonSeamSampling.slang"
 
 #include "simulation/planet/PlanetCellState.slang"
 
@@ -36,12 +39,6 @@ StructuredBuffer<PlanetCellState> planetCellStates;
 static const uint kDomainDimension = 512u;
 static const uint kCellsPerDomain = 512u * 512u;
 
-float computeCurvatureDropMeters(float centerEastMeters, float centerNorthMeters, float planetRadiusMeters) {
-    const float d2 = centerEastMeters * centerEastMeters + centerNorthMeters * centerNorthMeters;
-    return (d2 / (2.0 * planetRadiusMeters)) *
-           (1.0 - d2 / (12.0 * planetRadiusMeters * planetRadiusMeters));
-}
-
 float evaluateLivePlanetDelaunayElevationMeters(
     float localEastMeters,
     float localNorthMeters,
@@ -49,49 +46,13 @@ float evaluateLivePlanetDelaunayElevationMeters(
     float planetRefDepthMeters,
     uint triangleCount
 ) {
-    const float radius = max(planetRadiusMeters, 1.0);
-    const float distanceMeters = sqrt(localEastMeters * localEastMeters + localNorthMeters * localNorthMeters);
-    const float theta = distanceMeters / radius;
-    const float sinc = (theta > 1.0e-4) ? (sin(theta) / theta) : (1.0 - (theta * theta) * (1.0 / 6.0));
-    const float halfSin = sin(0.5 * theta);
-    const float3 pEnu = float3(
-        (localEastMeters / radius) * sinc,
-        (localNorthMeters / radius) * sinc,
-        1.0 - 2.0 * halfSin * halfSin
+    const float3 direction = projectHorizonOffsetToUnitDirection(
+        localEastMeters, localNorthMeters, planetRadiusMeters, false
     );
-
-    uint bestTriangle = 0u;
-    float bestMinWeight = -1.0e30;
-    float bestW0 = 1.0;
-    float bestW1 = 0.0;
-    float bestW2 = 0.0;
-    for (uint triIdx = 0u; triIdx < triangleCount; ++triIdx) {
-        const HorizonSeamTriangle tri = horizonSeamTriangles[triIdx];
-        const float w0 = dot(pEnu, tri.dualBasis0AndCell0Bits.xyz);
-        const float w1 = dot(pEnu, tri.dualBasis1AndCell1Bits.xyz);
-        const float w2 = dot(pEnu, tri.dualBasis2AndCell2Bits.xyz);
-        const float minW = min(w0, min(w1, w2));
-        if (minW > bestMinWeight) {
-            bestMinWeight = minW;
-            bestTriangle = triIdx;
-            bestW0 = w0;
-            bestW1 = w1;
-            bestW2 = w2;
-            if (minW >= -1.0e-5) {
-                break;
-            }
-        }
-    }
-
-    const HorizonSeamTriangle matched = horizonSeamTriangles[bestTriangle];
-    const float cw0 = max(bestW0, 0.0);
-    const float cw1 = max(bestW1, 0.0);
-    const float cw2 = max(bestW2, 0.0);
-    const float invSum = 1.0 / max(cw0 + cw1 + cw2, 1.0e-12);
-
-    const PlanetCellState s0 = planetCellStates[asuint(matched.dualBasis0AndCell0Bits.w)];
-    const PlanetCellState s1 = planetCellStates[asuint(matched.dualBasis1AndCell1Bits.w)];
-    const PlanetCellState s2 = planetCellStates[asuint(matched.dualBasis2AndCell2Bits.w)];
+    const HorizonSeamSample sample = findHorizonSeamSample(horizonSeamTriangles, triangleCount, direction);
+    const PlanetCellState s0 = planetCellStates[sample.cellIndices.x];
+    const PlanetCellState s1 = planetCellStates[sample.cellIndices.y];
+    const PlanetCellState s2 = planetCellStates[sample.cellIndices.z];
     const float e0 = computePlanetarySurfaceColumnElevationMeters(
         s0.substrateAndMaterial.x, s0.depthAndMomentum.x, planetRefDepthMeters
     );
@@ -101,7 +62,7 @@ float evaluateLivePlanetDelaunayElevationMeters(
     const float e2 = computePlanetarySurfaceColumnElevationMeters(
         s2.substrateAndMaterial.x, s2.depthAndMomentum.x, planetRefDepthMeters
     );
-    return (cw0 * e0 + cw1 * e1 + cw2 * e2) * invSum;
+    return (sample.nonnegativeWeights.x * e0 + sample.nonnegativeWeights.y * e1 + sample.nonnegativeWeights.z * e2) * sample.inverseWeightSum;
 }
 
 float sampleColumnCurvedHeight(int eastCell, int northCell) {
@@ -130,9 +91,8 @@ float sampleColumnCurvedHeight(int eastCell, int northCell) {
 
     if (uniforms.domainIndex == 3u && uniforms.horizonSeamTriangleCount > 0u) {
         const float domainEdgeRadius = max(abs(domainLocalEast), abs(domainLocalNorth));
-        if (domainEdgeRadius > 11500.0) {
-            const float morphU = clamp((domainEdgeRadius - 11500.0) / (16256.0 - 11500.0), 0.0, 1.0);
-            const float smoothMorph = morphU * morphU * (3.0 - 2.0 * morphU);
+        if (domainEdgeRadius > horizonSeamMorphStartMeters) {
+            const float smoothMorph = computeHorizonSeamMorphWeight(domainEdgeRadius);
             const float planetElev = evaluateLivePlanetDelaunayElevationMeters(
                 centerEast,
                 centerNorth,

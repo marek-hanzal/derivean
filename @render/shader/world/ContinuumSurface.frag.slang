@@ -1,10 +1,3 @@
-// Cohesive physical surface & orbital shader: unified Kasten-Young (1989) + Bennett (1982) +
-// Rayleigh/Mie/Chappuis-Ozone directional solar & hemisphere sky fill + sunlit ground bounce,
-// 4-cascade rotated Poisson PCF cast shadows (Zhang et al. 2006; Reeves et al. 1987), Nyquist-filtered
-// rock micro-normal relief, Schlick (1994) grazing Fresnel sheen, Planck (1901) + Wyman, Sloan &
-// Shirley (2013) CIE 1931 380-780 nm blackbody emission, submerged underside Snell-window & Beer-Lambert
-// fluid attenuation (Pope & Fry 1997), Orbital Lit/Unlit + 2:1 Flat Map, and Troy Sobotka AgX (16.5 EV)
-// display transform shared with the sky, and GPU-only Orbital Diagnostic Map Overlays (#97) (765 lines).
 #include "simulation/material/SpecificEnthalpy.slang"
 #include "simulation/material/PhaseEquilibrium.slang"
 #include "simulation/PlanetSurfaceMaterialCommon.slang"
@@ -12,7 +5,6 @@
 #include "world/CameraSubmergenceState.slang"
 #include "world/OrbitalPlayerArrow.slang"
 #include "world/PhysicalBlackbodyCommon.slang"
-#include "world/ScientificColormapCommon.slang"
 #include "world/SubmergedOpticsCommon.slang"
 #include "world/SurfaceGrain.slang"
 #include "world/WorldSurfaceVertex.slang"
@@ -69,381 +61,21 @@ static const float kVogelFulcherMeltRheologyModel = 1.0;
 static const float granularCoulombRheologyModel = 2.0;
 static const float rigidSolidRheologyModel = 3.0;
 
-// 4-tap rotated Poisson PCF shadow cascade lookup (Reeves et al. 1987; Zhang et al. 2006).
-// Filter radius scale (1.15 texels) matches kShadowPcfDepthBiasTexelFactor in ShadowCascadeBuilder.cpp
-// (max radial sample offset = 1.15 * sqrt(0.75^2 + 0.35^2) = 0.9518 texels).
-static const float kShadowPcfFilterScaleTexels = 1.15;
+#include "world/lighting/SurfaceShadowSampling.slang"
 
-float sampleShadowCascade(Sampler2D shadowTex, float4 lightClip, float texelSize, float depthBias) {
-    const float3 ndc = lightClip.xyz / max(abs(lightClip.w), 1.0e-6);
-    const float2 uv = float2(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
-    if (uv.x < 0.002 || uv.x > 0.998 || uv.y < 0.002 || uv.y > 0.998 || ndc.z <= 0.0 || ndc.z >= 1.0) {
-        return 1.0;
-    }
-    static const float2 kPoissonOffsets[4] = {
-        float2(-0.75, -0.35),
-        float2( 0.35, -0.75),
-        float2( 0.75,  0.35),
-        float2(-0.35,  0.75),
-    };
-    float lit = 0.0;
-    [unroll]
-    for (int i = 0; i < 4; ++i) {
-        const float shadowDepth = shadowTex.SampleLevel(uv + kPoissonOffsets[i] * (texelSize * kShadowPcfFilterScaleTexels), 0.0).r;
-        // Standard ortho depth [0..1]: smaller z is closer to the Sun.
-        lit += (ndc.z <= shadowDepth + depthBias) ? 1.0 : 0.0;
-    }
-    return lit * 0.25;
-}
+#include "world/lighting/AtmosphericSurfaceLight.slang"
 
-float evaluateSunShadow(float3 surfaceLocalPos, float3 geometricNormal, float3 sunDirection, float viewRangeMeters) {
-    if (shadowFragmentUniforms.shadowParams.z < 0.5 || worldFragmentUniforms.shadingDirection.w <= -0.016) {
-        return 1.0;
-    }
-    // Slope-scaled normal offset [m] tied to cascade texel geometry in ShadowCascadeBuilder.cpp:
-    //   - Floor 0.0625 m = 0.5 * 0.125 m D0 voxel size (prevents stepped-voxel sidewall self-shadowing).
-    //   - Range slope 0.0014 m/m ~= 1.22 * (2.36 * viewRange / 2048) shadow texels across cascade splits.
-    //   - Ceiling 17.7 m = 1.25 * 14.16 m Cascade 3 texel width.
-    static const float kShadowNormalOffsetMinimumMeters = 0.0625;
-    static const float kShadowNormalOffsetPerRangeMeter = 0.0014;
-    static const float kShadowNormalOffsetMaximumMeters = 17.7;
-    const float ndlRaw = saturate(dot(geometricNormal, sunDirection));
-    const float slopeScale = 1.0 - 0.55 * ndlRaw;
-    const float normalBias = clamp(
-        kShadowNormalOffsetMinimumMeters + viewRangeMeters * kShadowNormalOffsetPerRangeMeter,
-        kShadowNormalOffsetMinimumMeters,
-        kShadowNormalOffsetMaximumMeters
-    ) * slopeScale;
-    const float4 p4 = float4(surfaceLocalPos + geometricNormal * normalBias, 1.0);
+#include "world/lighting/OrbitalSurfaceLight.slang"
 
-    const float texel = shadowFragmentUniforms.shadowParams.x;
-    const float s0 = shadowFragmentUniforms.cascadeSplitsMeters.x;
-    const float s1 = shadowFragmentUniforms.cascadeSplitsMeters.y;
-    const float s2 = shadowFragmentUniforms.cascadeSplitsMeters.z;
-    const float s3 = shadowFragmentUniforms.cascadeSplitsMeters.w;
+#include "world/material/HorizonSurfaceMaterial.slang"
 
-    if (viewRangeMeters < s0) {
-        float a = sampleShadowCascade(
-            shadowMap0, mul(shadowFragmentUniforms.lightViewProjectionMatrices[0], p4),
-            texel, shadowFragmentUniforms.cascadeDepthBiases.x
-        );
-        const float blend = smoothstep(s0 * 0.88, s0, viewRangeMeters);
-        if (blend > 0.001) {
-            const float b = sampleShadowCascade(
-                shadowMap1, mul(shadowFragmentUniforms.lightViewProjectionMatrices[1], p4),
-                texel, shadowFragmentUniforms.cascadeDepthBiases.y
-            );
-            a = lerp(a, b, blend);
-        }
-        return a;
-    } else if (viewRangeMeters < s1) {
-        float a = sampleShadowCascade(
-            shadowMap1, mul(shadowFragmentUniforms.lightViewProjectionMatrices[1], p4),
-            texel, shadowFragmentUniforms.cascadeDepthBiases.y
-        );
-        const float blend = smoothstep(s1 * 0.88, s1, viewRangeMeters);
-        if (blend > 0.001) {
-            const float b = sampleShadowCascade(
-                shadowMap2, mul(shadowFragmentUniforms.lightViewProjectionMatrices[2], p4),
-                texel, shadowFragmentUniforms.cascadeDepthBiases.z
-            );
-            a = lerp(a, b, blend);
-        }
-        return a;
-    } else if (viewRangeMeters < s2) {
-        float a = sampleShadowCascade(
-            shadowMap2, mul(shadowFragmentUniforms.lightViewProjectionMatrices[2], p4),
-            texel, shadowFragmentUniforms.cascadeDepthBiases.z
-        );
-        const float blend = smoothstep(s2 * 0.88, s2, viewRangeMeters);
-        if (blend > 0.001) {
-            const float b = sampleShadowCascade(
-                shadowMap3, mul(shadowFragmentUniforms.lightViewProjectionMatrices[3], p4),
-                texel, shadowFragmentUniforms.cascadeDepthBiases.w
-            );
-            a = lerp(a, b, blend);
-        }
-        return a;
-    } else if (viewRangeMeters < s3) {
-        const float a = sampleShadowCascade(
-            shadowMap3, mul(shadowFragmentUniforms.lightViewProjectionMatrices[3], p4),
-            texel, shadowFragmentUniforms.cascadeDepthBiases.w
-        );
-        return lerp(a, 1.0, smoothstep(s3 * 0.88, s3, viewRangeMeters));
-    }
-    return 1.0;
-}
+#include "world/material/SurfaceThermalEmission.slang"
 
-// Physical 3-lobe hemisphere sky fill + sunlit ground bounce + shadowed direct sunlight (original DeRivean Atmosphere.slang).
-float3 evaluateAtmosphericSurfaceLight(
-    float3 shadingNormal,
-    float3 sunDirection,
-    float openOcclusion,
-    float shadowLit,
-    out float directSunDotOut
-) {
-    const float ndl = max(dot(shadingNormal, sunDirection), 0.0);
-    directSunDotOut = ndl;
-    const float sunHorizLen = length(sunDirection.xz);
-    const float2 sunXZ = (sunHorizLen > 1.0e-4) ? (sunDirection.xz / sunHorizLen) : float2(1.0, 0.0);
-    const float sideWeight = dot(shadingNormal.xz, sunXZ) * 0.5 + 0.5;
-    const float3 horizonSky = lerp(
-        worldFragmentUniforms.skyAntiRadiance.xyz,
-        worldFragmentUniforms.skySideRadiance.xyz,
-        sideWeight
-    );
-    const float3 skyHemisphere = lerp(
-        horizonSky,
-        worldFragmentUniforms.skyAmbientRadiance.xyz,
-        smoothstep(0.0, 0.85, max(shadingNormal.y, 0.0))
-    );
-    const float upFactor = saturate(shadingNormal.y * 0.5 + 0.5);
-    const float3 ambient =
-        (skyHemisphere * upFactor + worldFragmentUniforms.groundBounceRadiance.xyz * (1.0 - upFactor)) * openOcclusion;
-    const float3 direct = worldFragmentUniforms.sunDirectRadiance.xyz * (ndl * shadowLit);
-    return ambient + direct;
-}
+#include "world/material/SurfaceMaterialDetail.slang"
 
-// --- Unified atmospheric optical constants (identical to EvaluateSkyLight.cpp) ---
-// Physically derived sea-level Rayleigh zenith optical depth (Bruneton & Neyret 2008):
-// {5.8e-6, 1.35e-5, 3.31e-5} m^-1 * 8400 m = {0.04872, 0.11340, 0.27804} (dimensionless).
-static const float3 kRayleighZenithOpticalDepth = float3(0.04872, 0.11340, 0.27804);
-// Clear-atmosphere Mie aerosol zenith optical depth at 550 nm (dimensionless), Angstrom ratios,
-// single-scattering albedo, and Henyey-Greenstein asymmetry g (Henyey & Greenstein 1941).
-static const float kBaselineAerosolOpticalDepth = 0.024;
-static const float3 kAerosolSpectralScaling = float3(0.82, 1.0, 1.24);
-static const float3 kAerosolSingleScatteringAlbedo = float3(0.92, 0.90, 0.87);
-static const float kAerosolPhaseAsymmetry = 0.72;
-// Chappuis-band column ozone zenith optical depth (~300 Dobson Units, dimensionless).
-static const float3 kOzoneChappuisOpticalDepth = float3(0.022, 0.036, 0.002);
-// Maximum horizon relative optical air mass [dimensionless] at -1 deg apparent elevation (Kasten & Young 1989).
-static const float kMaximumOpticalAirMass = 38.0;
+#include "world/lighting/ContinuumSurfaceReflection.slang"
 
-// Radiance calibration constants shared with EvaluateSkyLight.cpp.
-static const float kDirectSolarIrradianceExposureScale = 4.60;
-static const float kSkyDomeRadianceExposureScale = 2.85;
-static const float kSkyHemisphereIrradianceWeight = 0.52;
-static const float3 kNightAirglowRadiance = float3(0.0028, 0.0044, 0.0082);
-static const float3 kNightScotopicVisibilityFloor = float3(0.036, 0.048, 0.072);
-
-// Dimensionless Kasten & Young (1989) relative optical air mass for apparent elevation [radians].
-float evaluateKastenYoungOpticalAirMass(float elevationRadians) {
-    const float elevationDegrees = max(-1.0, elevationRadians * (180.0 * kInvPi));
-    const float denominator =
-        sin(max(0.0, elevationDegrees) * (kPi / 180.0)) +
-        0.50572 * pow(elevationDegrees + 6.07995, -1.6364);
-    return min(kMaximumOpticalAirMass, 1.0 / max(denominator, 1.0e-3));
-}
-
-// Bennett (1982) atmospheric horizon refraction [radians] scaled by atmospheric optical-depth scale.
-float applyBennettHorizonRefractionRadians(float trueElevationRadians, float atmosphericOpticalDepthScale) {
-    if (atmosphericOpticalDepthScale <= 1.0e-6) {
-        return trueElevationRadians;
-    }
-    const float elevationDegrees = trueElevationRadians * (180.0 * kInvPi);
-    if (elevationDegrees <= -2.5 || elevationDegrees > 89.5) {
-        return trueElevationRadians;
-    }
-    const float clampedDegrees = max(-0.5, elevationDegrees);
-    const float fadeRamp = (elevationDegrees >= -0.5) ? 1.0 : (elevationDegrees + 2.5) * 0.5;
-    const float smoothFade = fadeRamp * fadeRamp * (3.0 - 2.0 * fadeRamp);
-    const float refractionArcminutes =
-        1.0 / tan((clampedDegrees + 7.31 / (clampedDegrees + 4.4)) * (kPi / 180.0));
-    const float refractionRadians =
-        (refractionArcminutes / 60.0) * (kPi / 180.0) * smoothFade * min(atmosphericOpticalDepthScale, 10.0);
-    return min(kPi * 0.5 - 1.0e-5, trueElevationRadians + refractionRadians);
-}
-
-// Pressure-gated single + multiple scattering Rayleigh + Mie + Chappuis Ozone hemisphere irradiance
-// (zenith 55% + representative horizon 45%) with pressure-scaled optical depths passed from the caller
-// so Rayleigh, Mie, and Ozone columns are never recomputed redundantly across direct & sky paths
-// (Bruneton & Neyret 2008).
-float3 evaluateUnifiedOrbitalSkyHemisphereRadiance(
-    float apparentSunElevationSine,
-    float apparentSunElevationDegrees,
-    float solarAirMass,
-    float3 rayleighOpticalDepth,
-    float3 ozoneOpticalDepth,
-    float aerosolOpticalDepth,
-    float atmosphericPresence,
-    float solarIrradianceScale
-) {
-    const float solarDrivenAtmosphericPresence = atmosphericPresence * saturate(solarIrradianceScale);
-    const float twilightAttenuation = (apparentSunElevationDegrees >= 0.0) ? 1.0 : exp(apparentSunElevationDegrees * 0.34);
-    if (twilightAttenuation < 1.0e-5 || solarIrradianceScale <= 1.0e-7) {
-        return kNightAirglowRadiance * (kPi * kSkyHemisphereIrradianceWeight * solarDrivenAtmosphericPresence);
-    }
-
-    const float lowSunFactor = exp(-max(0.0, apparentSunElevationDegrees) / 9.0);
-    const float twilightHorizonWindow =
-        (1.0 - smoothstep(-0.6, 4.2, apparentSunElevationDegrees)) *
-        smoothstep(-6.5, -1.8, apparentSunElevationDegrees);
-    const float aerosolReddening = min(1.6, 0.35 + aerosolOpticalDepth * 4.5);
-    const float radianceScale = kSkyDomeRadianceExposureScale * 0.44 * twilightAttenuation * solarIrradianceScale;
-
-    const float ozoneTwilightWindow =
-        (1.0 - smoothstep(-0.5, 5.0, apparentSunElevationDegrees)) *
-        smoothstep(-16.0, -7.0, apparentSunElevationDegrees);
-    float ozoneTwilightBase = 0.0;
-    if (ozoneTwilightWindow > 0.0) {
-        const float ozoneOffset = (apparentSunElevationDegrees + 3.8) / 4.2;
-        ozoneTwilightBase =
-            exp(-ozoneOffset * ozoneOffset) * ozoneTwilightWindow * exp(-aerosolOpticalDepth * 0.5) *
-            atmosphericPresence * solarIrradianceScale;
-    }
-
-    static const float3 kTwilightAngstromRatios = float3(0.78, 1.05, 1.48);
-    static const float3 kOzoneTwilightTint = float3(0.006, 0.012, 0.026);
-    static const float3 kTwilightHorizonArchTint = float3(0.24, 0.032, 0.055);
-
-    const float3 mieOpticalDepth =
-        aerosolOpticalDepth *
-        kAerosolSpectralScaling *
-        (float3(1.0, 1.0, 1.0) + twilightHorizonWindow * (kTwilightAngstromRatios - float3(1.0, 1.0, 1.0)));
-    const float3 solarTransmittance = exp(
-        -(rayleighOpticalDepth +
-          mieOpticalDepth * 0.95 +
-          ozoneOpticalDepth * (1.0 + lowSunFactor * 2.1 + twilightHorizonWindow * 1.4)) *
-        solarAirMass
-    );
-    const float3 multiScatterSolarFactor =
-        0.28 * exp(-ozoneOpticalDepth * (solarAirMass * 0.8)) *
-        max(float3(0.08, 0.08, 0.08), solarTransmittance);
-    const float3 mieAlbedoLowSun = kAerosolSingleScatteringAlbedo * (1.0 + lowSunFactor * 0.65);
-    const float asymmetrySquared = kAerosolPhaseAsymmetry * kAerosolPhaseAsymmetry;
-    const float3 multiScatterOpticalDepth =
-        rayleighOpticalDepth * 0.65 + mieOpticalDepth * 0.45;
-    const float3 scaledNightAirglowRadiance = kNightAirglowRadiance * solarDrivenAtmosphericPresence;
-
-    // Zenith path: viewElevationSine = 1.0, Kasten-Young air mass = 0.999712, cosTheta = max(0, sunY).
-    static const float kZenithViewAirMass = 0.99971199;
-    const float zenithScatteringCosine = max(0.0, apparentSunElevationSine);
-    const float zenithRayleighPhase = 0.75 * (1.0 + zenithScatteringCosine * zenithScatteringCosine);
-    const float zenithMieDenominator =
-        max(0.04, 1.0 + asymmetrySquared - 2.0 * kAerosolPhaseAsymmetry * zenithScatteringCosine);
-    const float zenithMiePhase =
-        ((1.0 - asymmetrySquared) / (zenithMieDenominator * sqrt(zenithMieDenominator))) * 0.22;
-    const float zenithHorizonArchWeight =
-        (twilightHorizonWindow > 0.0 && zenithScatteringCosine > 0.0)
-            ? (twilightHorizonWindow * aerosolReddening * pow(zenithScatteringCosine, 2.2) * 0.00822975 *
-               atmosphericPresence * solarIrradianceScale)
-            : 0.0;
-    const float3 zenithRadiance =
-        (solarTransmittance *
-             ((float3(1.0, 1.0, 1.0) - exp(-rayleighOpticalDepth * kZenithViewAirMass)) * zenithRayleighPhase +
-              (float3(1.0, 1.0, 1.0) - exp(-mieOpticalDepth * kZenithViewAirMass)) * zenithMiePhase * mieAlbedoLowSun) +
-         (float3(1.0, 1.0, 1.0) - exp(-multiScatterOpticalDepth * kZenithViewAirMass)) * multiScatterSolarFactor) *
-            radianceScale +
-        ozoneTwilightBase * kOzoneTwilightTint +
-        zenithHorizonArchWeight * kTwilightHorizonArchTint +
-        scaledNightAirglowRadiance;
-
-    // Representative horizon path: viewElevationSine = 0.095, Kasten-Young air mass = 9.592105, cosTheta = 0.0.
-    static const float kHorizonViewAirMass = 9.59210534;
-    static const float kHorizonRayleighPhase = 0.75;
-    static const float kHorizonMiePhase = 0.05660372; // ((1 - g^2) / (1 + g^2)^1.5) * 0.22 for g = 0.72
-    const float3 horizonRadiance =
-        (solarTransmittance *
-             ((float3(1.0, 1.0, 1.0) - exp(-rayleighOpticalDepth * kHorizonViewAirMass)) * kHorizonRayleighPhase +
-              (float3(1.0, 1.0, 1.0) - exp(-mieOpticalDepth * kHorizonViewAirMass)) * kHorizonMiePhase * mieAlbedoLowSun) +
-         (float3(1.0, 1.0, 1.0) - exp(-multiScatterOpticalDepth * kHorizonViewAirMass)) * multiScatterSolarFactor) *
-            radianceScale +
-        (ozoneTwilightBase * (0.38 + 0.62 * 0.095)) * kOzoneTwilightTint +
-        scaledNightAirglowRadiance;
-
-    return (zenithRadiance * 0.55 + horizonRadiance * 0.45) * (kPi * kSkyHemisphereIrradianceWeight);
-}
-
-// Unified spherical-planet solar irradiance for OrbitalGlobe & high-altitude space flight sharing the
-// exact pressure-gated Kasten-Young (1989) air mass, Bennett (1982) refraction, Rayleigh/Mie/Ozone
-// optical depths (Bruneton & Neyret 2008) as EvaluateSkyLight.cpp.
-float3 evaluateOrbitalGlobeLight(
-    float3 radialNormal,
-    float3 slopedNormal,
-    float3 sunDirection,
-    float openOcclusion,
-    bool unlitMode,
-    float atmosphericOpticalDepthScale,
-    float solarIrradianceScale
-) {
-    if (unlitMode) {
-        // Explicit cartographic NW topographic hillshade diagnostic visualization mode (not physical sunlight).
-        const float3 poleY = float3(0.0, 1.0, 0.0);
-        const float3 eastCandidate = cross(poleY, radialNormal);
-        const float eastLength = length(eastCandidate);
-        const float3 localEast = (eastLength > 1.0e-4) ? (eastCandidate / eastLength) : float3(1.0, 0.0, 0.0);
-        const float3 localNorth = normalize(cross(radialNormal, localEast));
-        const float3 northwestKeyLight = normalize(radialNormal * 0.72 + localNorth * 0.48 - localEast * 0.48);
-        const float reliefHillshade = max(dot(slopedNormal, northwestKeyLight), 0.0);
-        return float3(1.0, 1.0, 1.0) * (1.50 + 1.85 * reliefHillshade);
-    }
-
-    const float clampedSolarScale = max(solarIrradianceScale, 0.0);
-    const float trueSunElevationSine = clamp(dot(radialNormal, sunDirection), -1.0, 1.0);
-    // Solar angular radius at 1 AU = 0.00465047 rad (~0.2665 deg), matching EvaluateSkyLight.cpp and SkyDome.frag.slang.
-    static const float kSolarAngularRadiusSine = 0.00465047;
-
-    // Fast vacuum path: zero refraction, unit Beer-Lambert transmittance, zero atmospheric scattering or night fill
-    // — skips all asin/sin/tan/exp/pow atmospheric transcendental calls on airless worlds.
-    if (atmosphericOpticalDepthScale <= 1.0e-6) {
-        const float solarDiscVisibility =
-            smoothstep(-kSolarAngularRadiusSine, kSolarAngularRadiusSine, trueSunElevationSine);
-        const float slopeSunCosine = max(dot(slopedNormal, sunDirection), 0.0);
-        return float3(1.0, 1.0, 1.0) *
-               (kDirectSolarIrradianceExposureScale * clampedSolarScale * solarDiscVisibility * slopeSunCosine);
-    }
-
-    const float atmosphericPresence = saturate(atmosphericOpticalDepthScale);
-    const float apparentSunElevationRadians =
-        applyBennettHorizonRefractionRadians(asin(trueSunElevationSine), atmosphericOpticalDepthScale);
-    const float apparentSunElevationSine = sin(apparentSunElevationRadians);
-    const float slopeSunCosine = max(dot(slopedNormal, sunDirection), 0.0);
-
-    const float horizonFadeLowerSine = lerp(-kSolarAngularRadiusSine, -0.016, atmosphericPresence);
-    const float horizonFadeUpperSine = lerp(kSolarAngularRadiusSine, 0.008, atmosphericPresence);
-    const float solarDiscVisibility = smoothstep(horizonFadeLowerSine, horizonFadeUpperSine, apparentSunElevationSine);
-
-    const float apparentSunElevationDegrees = apparentSunElevationRadians * (180.0 * kInvPi);
-    const float solarAirMass = evaluateKastenYoungOpticalAirMass(max(-0.012, apparentSunElevationRadians));
-    const float3 rayleighOpticalDepth = kRayleighZenithOpticalDepth * atmosphericOpticalDepthScale;
-    const float3 ozoneOpticalDepth = kOzoneChappuisOpticalDepth * atmosphericOpticalDepthScale;
-    const float aerosolOpticalDepth = kBaselineAerosolOpticalDepth * atmosphericOpticalDepthScale;
-
-    float3 directSolarRadiance = float3(0.0, 0.0, 0.0);
-    if (solarDiscVisibility > 0.0 && clampedSolarScale > 0.0) {
-        const float horizonReddeningFactor = 1.0 - smoothstep(-0.5, 3.5, apparentSunElevationDegrees);
-        const float ozoneTangentMultiplier = 1.0 + horizonReddeningFactor * 1.45;
-        static const float3 kHorizonAerosolSpectralShift = float3(-0.18, 0.12, 0.45);
-        const float3 totalZenithOpticalDepth =
-            rayleighOpticalDepth +
-            aerosolOpticalDepth *
-                kAerosolSpectralScaling *
-                (float3(1.0, 1.0, 1.0) + kHorizonAerosolSpectralShift * horizonReddeningFactor) +
-            ozoneOpticalDepth * ozoneTangentMultiplier;
-        directSolarRadiance =
-            exp(-totalZenithOpticalDepth * solarAirMass) *
-            (kDirectSolarIrradianceExposureScale * clampedSolarScale * solarDiscVisibility);
-    }
-
-    const float3 rawHemisphereIrradiance = evaluateUnifiedOrbitalSkyHemisphereRadiance(
-        apparentSunElevationSine,
-        apparentSunElevationDegrees,
-        solarAirMass,
-        rayleighOpticalDepth,
-        ozoneOpticalDepth,
-        aerosolOpticalDepth,
-        atmosphericPresence,
-        clampedSolarScale
-    );
-    const float rawHemisphereLuminance = dot(rawHemisphereIrradiance, float3(0.2126, 0.7152, 0.0722));
-    // Atmospheric night airglow requires both atmospheric presence and a non-zero solar energy source (#126 P2).
-    const float nightFloorFadeWeight =
-        exp(-rawHemisphereLuminance / 0.08) * (atmosphericPresence * saturate(clampedSolarScale));
-    const float3 skyAmbientIrradiance =
-        rawHemisphereIrradiance + kNightScotopicVisibilityFloor * nightFloorFadeWeight;
-
-    return skyAmbientIrradiance * openOcclusion + directSolarRadiance * slopeSunCosine;
-}
+#include "world/display/OrbitalScientificRelief.slang"
 
 [shader("fragment")]
 float4 fsMain(VertexOutput input, bool isFrontFace : SV_IsFrontFace) : SV_Target {
@@ -502,244 +134,88 @@ float4 fsMain(VertexOutput input, bool isFrontFace : SV_IsFrontFace) : SV_Target
 
     float3 linearColor = float3(0.0, 0.0, 0.0);
     if (orbitalDiagnosticOverlayMode > 0u) {
-        // Fast uniform GPU-only perceptually uniform scientific overlay path with subtle cartographic relief
-        // hillshading (van der Walt & Smith 2015; Crameri et al. 2020), bypassing unused surface micro-normals,
-        // 4-cascade shadows, Planck spectral integration, Fresnel, and AgX tone mapping (#97 Pass 2).
-        const float3 radialNormal = orbitalRadialDirection;
-        const float3 poleAxis = float3(0.0, 1.0, 0.0);
-        const float3 eastCandidate = cross(poleAxis, radialNormal);
-        const float eastLength = length(eastCandidate);
-        const float3 localEast = (eastLength > 1.0e-4) ? (eastCandidate / eastLength) : float3(1.0, 0.0, 0.0);
-        const float3 localNorth = normalize(cross(radialNormal, localEast));
-        const float3 northwestKeyLight = normalize(radialNormal * 0.72 + localNorth * 0.48 - localEast * 0.48);
-        const float reliefHillshade = max(dot(geometricNormal, northwestKeyLight), 0.0);
-        const float reliefModulation = 0.84 + 0.22 * reliefHillshade;
-        const float3 scientificLinearRgb = evaluateOrbitalDiagnosticOverlayLinearRgb(
-            orbitalDiagnosticOverlayMode,
-            input.orbitalOpticsOrHorizonWeightsAndDepth.x,
-            worldFragmentUniforms.orbitalDiagnosticParameters.y
-        );
-        // Keep a given heat flux at the same display color on every slope.
-        linearColor = orbitalDiagnosticOverlayMode == geothermalFluxOverlayMode
-            ? scientificLinearRgb
-            : saturate(scientificLinearRgb * reliefModulation);
+        linearColor = applyOrbitalScientificRelief(input, orbitalDiagnosticOverlayMode, orbitalRadialDirection, geometricNormal);
     } else {
-    uint materialIndex = min(uint(input.materialTableIndex + 0.5), 127u);
-    float surfaceTemperatureKelvin = input.temperatureKelvinOrHorizonColumnEnthalpy;
-    if (isSurfaceHorizonPass) {
-        const uint thermoMaterialIndex = resolveThermodynamicMaterialIndex(materialIndex, materialTable);
-        const GpuMaterialParameters thermoMaterial = materialTable[thermoMaterialIndex];
-        const float4 horizonWeightsAndDepth = input.orbitalOpticsOrHorizonWeightsAndDepth;
-        // The weights sum to the common radial scale. Apply the horizon's 1 micrometer
-        // depth guard in that scale so it covers the same physical depth at every LOD.
-        const float horizonWeightSum = dot(horizonWeightsAndDepth.xyz, float3(1.0));
-        const float supportedDepth = max(horizonWeightsAndDepth.w, 1.0e-6 * horizonWeightSum);
-        const float specificEnthalpy = input.temperatureKelvinOrHorizonColumnEnthalpy / supportedDepth;
-        const float minimumEnthalpy = computeMinimumSpecificEnthalpyEquivalentKelvin(thermoMaterial);
-        const float maximumEnthalpy = computeMaximumSpecificEnthalpyEquivalentKelvin(thermoMaterial);
-        const float clampedEnthalpy = clamp(specificEnthalpy, minimumEnthalpy, maximumEnthalpy);
-        float solidFraction = 0.0;
-        bool isLocked = false;
-        uint equilibriumMaterialIndex = 0u;
-        equilibratePhaseFromEnthalpy(
-            clampedEnthalpy,
-            thermoMaterial,
-            thermoMaterialIndex,
-            surfaceTemperatureKelvin,
-            solidFraction,
-            equilibriumMaterialIndex,
-            isLocked
-        );
-        const uint selectedMaterialIndex = selectDominantPlanetSurfaceMaterialIndex(
-            horizonWeightsAndDepth.xyz,
-            unpackHorizonMaterialIndices(input.packedHorizonMaterialIndicesOrSurfaceFaceSlot)
-        );
-        materialIndex = resolvePlanetSurfaceMaterialIndex(
-            selectedMaterialIndex, thermoMaterialIndex, equilibriumMaterialIndex, isLocked, materialTable
-        );
-    }
-    const GpuMaterialParameters material = materialTable[materialIndex];
+        float surfaceTemperatureKelvin;
+        const uint materialIndex = resolveSurfaceFragmentMaterial(input, isSurfaceHorizonPass, surfaceTemperatureKelvin);
 
-    const uint surfaceFaceSlot = input.packedHorizonMaterialIndicesOrSurfaceFaceSlot;
-    const bool isLocalTopFace = !isSurfaceHorizonPass && (surfaceFaceSlot == 0u || surfaceFaceSlot == 5u);
-    if (isLocalTopFace && isSurfaceUnderside && cameraSubmergenceDepthMeters > 0.0 &&
-        materialIndex == kWaterMaterialIndex && uint(authoritativeSubmergence.materialIndex + 0.5) == kWaterMaterialIndex) {
-        const float3 waterRayOffset = input.surfaceLocalPosition - worldFragmentUniforms.cameraPositionAndExposure.xyz;
-        const float waterPathMeters = length(waterRayOffset);
-        const float3 waterRay = waterRayOffset / waterPathMeters;
-        const float3 waterRayRightPerPixel =
-            (submergedPositionRightPerPixel - waterRay * dot(waterRay, submergedPositionRightPerPixel)) / waterPathMeters;
-        const float3 waterRayDownPerPixel =
-            (submergedPositionDownPerPixel - waterRay * dot(waterRay, submergedPositionDownPerPixel)) / waterPathMeters;
-        const float3 faceNormal = normalize(cross(submergedPositionRightPerPixel, submergedPositionDownPerPixel));
-        const float3 outwardNormal = faceNormal.y >= 0.0 ? faceNormal : -faceNormal;
-        const SubmergedOptics optics = evaluateSubmergedOptics(
-            cameraSubmergenceDepthMeters, authoritativeSubmergence.temperatureKelvin, material,
-            submergedSkyUniforms.skyAmbientIrradiance.xyz, submergedSkyUniforms.sunDirectIrradiance.xyz,
-            submergedSkyUniforms.submergedSunDirection.y
-        );
-        const float3 radiance = evaluateSubmergedWaterInterface(
-            optics, waterRay, waterRayRightPerPixel, waterRayDownPerPixel, outwardNormal, waterPathMeters,
-            material.phaseThermalAndOptical.y, submergedSkyUniforms
-        );
-        const float exposure = worldFragmentUniforms.cameraPositionAndExposure.w;
-        return float4(encodeLinearToSrgb(applyAgxToneMapping(radiance, exposure)), 1.0);
-    }
+        const GpuMaterialParameters material = materialTable[materialIndex];
 
-    const float3 sunDirection = normalize(worldFragmentUniforms.shadingDirection.xyz);
-
-    const float borderDistance = min(
-        min(input.cellCoordinate.x, 1.0 - input.cellCoordinate.x),
-        min(input.cellCoordinate.y, 1.0 - input.cellCoordinate.y)
-    );
-    const float voxelEdgeFactor = lerp(0.975, 1.0, smoothstep(0.0, 0.04, borderDistance));
-    const float edgeFactor = (isSurfaceHorizonPass || isOrbitalGlobeView)
-        ? 1.0
-        : lerp(voxelEdgeFactor, 1.0, clamp(input.smoothSurfaceFactor, 0.0, 1.0));
-
-    const float3 baseAlbedo = isOrbitalGlobeView
-        ? input.orbitalOpticsOrHorizonWeightsAndDepth.xyz
-        : material.opticalSurfaceAndEmission.xyz;
-    const float materialEmissivity = isOrbitalGlobeView
-        ? input.orbitalOpticsOrHorizonWeightsAndDepth.w
-        : material.opticalSurfaceAndEmission.w;
-
-    // Physical Planck + CIE 1931 blackbody thermal emission (visible on both day & night sides).
-    const float3 rawBlackbody =
-        computePhysicalBlackbodyLinearColor(surfaceTemperatureKelvin) * materialEmissivity;
-    // The active optical material slot carries the rheological phase of both the local mesh and horizon.
-    const float rheologyModel = material.rheologyParameters.x;
-    const bool usesMagmaSkinContrast =
-        !isOrbitalGlobeView && rheologyModel == kVogelFulcherMeltRheologyModel;
-    // Crust contrast fades with the surface view, leaving the same Planck emission as the orbital globe.
-    const float magmaSkinBlendWeight = usesMagmaSkinContrast
-        ? atmosphericWeight * smoothstep(1.0e-5, 2.0e-3, rawBlackbody.x)
-        : 0.0;
-
-    const bool usesMineralSurfaceGrain = !isOrbitalGlobeView &&
-        (rheologyModel == granularCoulombRheologyModel || rheologyModel == rigidSolidRheologyModel);
-    // Take derivatives across the whole pixel quad before branching on its material slots.
-    const float3 surfaceFootprintMeters = fwidth(input.surfaceLocalPosition);
-    float organicMacroNoise = 0.5;
-    float2 microSlope = float2(0.0);
-    const float surfaceGrainTone = usesMineralSurfaceGrain || magmaSkinBlendWeight > 0.0
-        ? evaluateWorldAnchoredSurfaceGrain(
-            input.surfaceLocalPosition, geometricNormal, surfaceFootprintMeters, worldFragmentUniforms.surfaceGrain,
-            organicMacroNoise, microSlope
-        )
-        : 1.0;
-    const float3 texturedAlbedo = baseAlbedo * (usesMineralSurfaceGrain ? surfaceGrainTone : 1.0);
-    // Liquid waves and planar column walls use their geometric normals for lighting.
-    const bool isPlanarColumnWall = !isSurfaceHorizonPass && geometricNormal.y == 0.0;
-    const float3 shadingNormal = usesMineralSurfaceGrain && !isPlanarColumnWall
-        ? normalize(geometricNormal + float3(-microSlope.x, 0.0, -microSlope.y) * (0.22 * atmosphericWeight))
-        : geometricNormal;
-
-    const float openOcclusion = saturate(input.ambientOcclusionFactor);
-    const float3 cameraOffset = worldFragmentUniforms.cameraPositionAndExposure.xyz - input.surfaceLocalPosition;
-    const float viewRangeMeters = length(cameraOffset);
-    const float3 viewDir = cameraOffset / max(viewRangeMeters, 1.0e-4);
-
-    const float surfaceAtmosphericOpticalDepthScale = max(worldFragmentUniforms.sunDirectRadiance.w, 0.0);
-    const float solarIrradianceScale = max(worldFragmentUniforms.groundBounceRadiance.w, 0.0);
-    float3 reflectedRadiance = float3(0.0, 0.0, 0.0);
-
-    if (isOrbitalGlobeView || atmosphericWeight < 0.001) {
-        const float3 radialNormal = isOrbitalGlobeView ? orbitalRadialDirection : geometricNormal;
-        const float3 orbitalLight = evaluateOrbitalGlobeLight(
-            radialNormal,
-            geometricNormal,
-            sunDirection,
-            openOcclusion,
-            isOrbitalUnlit,
-            surfaceAtmosphericOpticalDepthScale,
-            solarIrradianceScale
-        );
-        reflectedRadiance = texturedAlbedo * orbitalLight * kInvPi;
-    } else {
-        const float shadowLit = evaluateSunShadow(
-            input.surfaceLocalPosition, geometricNormal, sunDirection, viewRangeMeters
-        );
-        float directSunDot = 0.0;
-        const float3 surfaceLight = evaluateAtmosphericSurfaceLight(
-            shadingNormal, sunDirection, openOcclusion, shadowLit, directSunDot
-        );
-        // Normal-incidence dielectric reflectance (Pharr et al. 2018, section 8.2),
-        // followed by Schlick (1994) at the angle to the reflecting microfacet.
-        const float3 halfVector = normalize(sunDirection + viewDir);
-        const float normalHalfCosine = saturate(dot(shadingNormal, halfVector));
-        const float viewHalfCosine = saturate(dot(viewDir, halfVector));
-        const float refractiveIndexRelativeToAir = material.phaseThermalAndOptical.y;
-        const float normalIncidenceAmplitude = (refractiveIndexRelativeToAir - 1.0) / (refractiveIndexRelativeToAir + 1.0);
-        const float normalIncidenceReflectance = normalIncidenceAmplitude * normalIncidenceAmplitude;
-        const float fresnel = lerp(normalIncidenceReflectance, 1.0, pow(1.0 - viewHalfCosine, 5.0));
-        const float roughness = lerp(0.78, 0.35, magmaSkinBlendWeight);
-        const float shininess = lerp(42.0, 8.0, roughness);
-        const float specNorm = (shininess + 2.0) * 0.125;
-        const float3 specular =
-            worldFragmentUniforms.sunDirectRadiance.xyz *
-            (fresnel * pow(normalHalfCosine, shininess) * specNorm * 0.16 * directSunDot * shadowLit);
-
-        const float3 surfaceRadiance = texturedAlbedo * surfaceLight * kInvPi + specular;
-        if (atmosphericWeight < 0.999) {
-            const float3 orbitalLight = evaluateOrbitalGlobeLight(
-                geometricNormal,
-                geometricNormal,
-                sunDirection,
-                openOcclusion,
-                false,
-                surfaceAtmosphericOpticalDepthScale,
-                solarIrradianceScale
+        const uint surfaceFaceSlot = input.packedHorizonMaterialIndicesOrSurfaceFaceSlot;
+        const bool isLocalTopFace = !isSurfaceHorizonPass && (surfaceFaceSlot == 0u || surfaceFaceSlot == 5u);
+        if (isLocalTopFace && isSurfaceUnderside && cameraSubmergenceDepthMeters > 0.0 &&
+            materialIndex == kWaterMaterialIndex && uint(authoritativeSubmergence.materialIndex + 0.5) == kWaterMaterialIndex) {
+            const float3 waterRayOffset = input.surfaceLocalPosition - worldFragmentUniforms.cameraPositionAndExposure.xyz;
+            const float waterPathMeters = length(waterRayOffset);
+            const float3 waterRay = waterRayOffset / waterPathMeters;
+            const float3 waterRayRightPerPixel =
+                (submergedPositionRightPerPixel - waterRay * dot(waterRay, submergedPositionRightPerPixel)) / waterPathMeters;
+            const float3 waterRayDownPerPixel =
+                (submergedPositionDownPerPixel - waterRay * dot(waterRay, submergedPositionDownPerPixel)) / waterPathMeters;
+            const float3 faceNormal = normalize(cross(submergedPositionRightPerPixel, submergedPositionDownPerPixel));
+            const float3 outwardNormal = faceNormal.y >= 0.0 ? faceNormal : -faceNormal;
+            const SubmergedOptics optics = evaluateSubmergedOptics(
+                cameraSubmergenceDepthMeters, authoritativeSubmergence.temperatureKelvin, material,
+                submergedSkyUniforms.skyAmbientIrradiance.xyz, submergedSkyUniforms.sunDirectIrradiance.xyz,
+                submergedSkyUniforms.submergedSunDirection.y
             );
-            const float3 orbitalRadiance = texturedAlbedo * orbitalLight * kInvPi;
-            reflectedRadiance = lerp(orbitalRadiance, surfaceRadiance, atmosphericWeight);
-        } else {
-            reflectedRadiance = surfaceRadiance;
+            const float3 radiance = evaluateSubmergedWaterInterface(
+                optics, waterRay, waterRayRightPerPixel, waterRayDownPerPixel, outwardNormal, waterPathMeters,
+                material.phaseThermalAndOptical.y, submergedSkyUniforms
+            );
+            const float exposure = worldFragmentUniforms.cameraPositionAndExposure.w;
+            return float4(encodeLinearToSrgb(applyAgxToneMapping(radiance, exposure)), 1.0);
         }
-    }
 
-    float3 thermalEmissionRadiance = rawBlackbody;
-    if (magmaSkinBlendWeight > 0.0) {
-        const float3 chromaticity = rawBlackbody / max(rawBlackbody.x, 1.0e-5);
-        // Visual look-development log-compressed molten crust modulation for close-up surface magma
-        // under AgX 16.5 EV headroom: preserves dark cooled skin vs incandescent cracks.
-        const float exposedIntensity = log(1.0 + rawBlackbody.x * 0.32) * 1.35;
-        const float skinContrast = lerp(0.30, 1.35, smoothstep(0.18, 0.82, organicMacroNoise));
-        // The horizon origin lies on the sphere, one planet radius above its center in anchor coordinates.
-        const float slopeCosine = isSurfaceHorizonPass
-            ? dot(geometricNormal, normalize(input.surfaceLocalPosition +
-                float3(0.0, worldFragmentUniforms.horizonClipCenterAndPlanetRadius.z, 0.0)))
-            : geometricNormal.y;
-        const float slopeContrast = 0.60 + 0.65 * saturate(slopeCosine * 0.5 + 0.5);
-        const float voxelMagmaMod = clamp(1.0 + (surfaceGrainTone - 1.0) * 1.45, 0.55, 1.45);
-        const float moltenColorShift = clamp(skinContrast * slopeContrast * voxelMagmaMod, 0.20, 2.4);
-        const float3 magmaHue = float3(
-            chromaticity.x,
-            chromaticity.y * lerp(0.42, 1.15, saturate(moltenColorShift * 0.7)),
-            chromaticity.z * lerp(0.12, 0.85, saturate(moltenColorShift * 0.6))
+        const float3 sunDirection = normalize(worldFragmentUniforms.shadingDirection.xyz);
+
+        const float borderDistance = min(
+            min(input.cellCoordinate.x, 1.0 - input.cellCoordinate.x),
+            min(input.cellCoordinate.y, 1.0 - input.cellCoordinate.y)
         );
-        const float3 modulatedMagmaRadiance = magmaHue * exposedIntensity * moltenColorShift;
-        thermalEmissionRadiance = lerp(rawBlackbody, modulatedMagmaRadiance, magmaSkinBlendWeight);
-    }
+        const float voxelEdgeFactor = lerp(0.975, 1.0, smoothstep(0.0, 0.04, borderDistance));
+        const float edgeFactor = (isSurfaceHorizonPass || isOrbitalGlobeView)
+            ? 1.0
+            : lerp(voxelEdgeFactor, 1.0, clamp(input.smoothSurfaceFactor, 0.0, 1.0));
 
-    float3 hdrRadiance = (reflectedRadiance + thermalEmissionRadiance) * edgeFactor;
-
-    // Incandescent fluid remains opaque at the underside (#127).
-    if (isSurfaceUnderside && rawBlackbody.x > 1.0e-5) {
-        hdrRadiance = max(hdrRadiance * 0.65, thermalEmissionRadiance * 0.85);
-    }
-    if (cameraSubmergenceDepthMeters > 0.0) {
-        const uint submergedMaterialIndex = min(uint(authoritativeSubmergence.materialIndex + 0.5), 127u);
-        const float3 skyIrradiance = worldFragmentUniforms.skyAmbientRadiance.xyz;
-        const float3 directSolarIrradiance = worldFragmentUniforms.sunDirectRadiance.xyz;
-        const SubmergedOptics optics = evaluateSubmergedOptics(
-            cameraSubmergenceDepthMeters, authoritativeSubmergence.temperatureKelvin, materialTable[submergedMaterialIndex],
-            skyIrradiance, directSolarIrradiance, worldFragmentUniforms.shadingDirection.w
+        const SurfaceMaterialDetail detail = evaluateSurfaceMaterialDetail(
+            input, material, surfaceTemperatureKelvin, isOrbitalGlobeView, isSurfaceHorizonPass,
+            geometricNormal, atmosphericWeight
         );
-        hdrRadiance = transmitThroughSubmergedMedium(optics, hdrRadiance, viewRangeMeters);
-    }
 
-    linearColor = applyAgxToneMapping(hdrRadiance, worldFragmentUniforms.cameraPositionAndExposure.w);
+        const float openOcclusion = saturate(input.ambientOcclusionFactor);
+        const float3 cameraOffset = worldFragmentUniforms.cameraPositionAndExposure.xyz - input.surfaceLocalPosition;
+        const float viewRangeMeters = length(cameraOffset);
+        const float3 viewDir = cameraOffset / max(viewRangeMeters, 1.0e-4);
+
+        const float3 reflectedRadiance = evaluateContinuumSurfaceReflection(
+            detail, input.surfaceLocalPosition, geometricNormal, sunDirection, orbitalRadialDirection, viewDir, viewRangeMeters,
+            openOcclusion, atmosphericWeight, isOrbitalGlobeView, isOrbitalUnlit, material.phaseThermalAndOptical.y
+        );
+
+        const float3 thermalEmissionRadiance = evaluateSurfaceThermalEmission(
+            detail.rawBlackbody, detail.magmaSkinBlendWeight, detail.organicMacroNoise, detail.surfaceGrainTone,
+            isSurfaceHorizonPass, geometricNormal, input.surfaceLocalPosition
+        );
+
+        float3 hdrRadiance = (reflectedRadiance + thermalEmissionRadiance) * edgeFactor;
+
+        // Incandescent fluid remains opaque at the underside (#127).
+        if (isSurfaceUnderside && detail.rawBlackbody.x > 1.0e-5) {
+            hdrRadiance = max(hdrRadiance * 0.65, thermalEmissionRadiance * 0.85);
+        }
+        if (cameraSubmergenceDepthMeters > 0.0) {
+            const uint submergedMaterialIndex = min(uint(authoritativeSubmergence.materialIndex + 0.5), 127u);
+            const float3 skyIrradiance = worldFragmentUniforms.skyAmbientRadiance.xyz;
+            const float3 directSolarIrradiance = worldFragmentUniforms.sunDirectRadiance.xyz;
+            const SubmergedOptics optics = evaluateSubmergedOptics(
+                cameraSubmergenceDepthMeters, authoritativeSubmergence.temperatureKelvin, materialTable[submergedMaterialIndex],
+                skyIrradiance, directSolarIrradiance, worldFragmentUniforms.shadingDirection.w
+            );
+            hdrRadiance = transmitThroughSubmergedMedium(optics, hdrRadiance, viewRangeMeters);
+        }
+
+        linearColor = applyAgxToneMapping(hdrRadiance, worldFragmentUniforms.cameraPositionAndExposure.w);
     }
 
     if (isOrbitalFlatMap) {

@@ -1,9 +1,16 @@
 // Cohesive bit-exact fused two-substep Domain 0 continuum shader using 20x20 -> 16x16 -> 12x12 shared-memory
 // temporal tiling with in-place stencil reuse, exact workgroup CFL <= 0.499 fast path, and Zalesak (1979) donor
-// total-outflow-sum positivity limiting (340 lines, #130, #131). Preserves 12x12 output tiling, uses 14,104 B
+// total-outflow-sum positivity limiting (347 lines, #130, #131). Preserves 12x12 output tiling, uses 14,104 B
 // shared memory, skips both donor-scale passes and barriers on normal CFL <= 0.499 tiles, and keeps bit-exact
 // parity with two consecutive SurfaceContinuumStep dispatches across every interface and domain boundary.
-#include "simulation/SurfaceContinuumCommon.slang"
+#include "simulation/surface/SurfaceGridAddressing.slang"
+#include "simulation/surface/transport/AdvanceSurfaceCellSubstep.slang"
+#include "simulation/surface/transport/SurfaceDonorOutflow.slang"
+#include "simulation/surface/transport/SurfaceStencilCell.slang"
+#include "simulation/surface/transport/SurfaceStencilHalo.slang"
+#include "simulation/surface/transport/SurfaceStencilPacking.slang"
+#include "simulation/surface/transport/SurfaceStepUniforms.slang"
+#include "simulation/surface/transport/SurfaceTransportLimits.slang"
 
 #ifdef DERIVEAN_DXIL
 ConstantBuffer<SurfaceStepUniforms> uniforms : register(b0, space2);

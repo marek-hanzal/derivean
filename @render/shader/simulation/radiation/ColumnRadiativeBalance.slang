@@ -1,3 +1,4 @@
+// The constant-forcing radiative integrator keeps all equilibrium limits, Newton brackets and residual energy updates on one numerical path. (304 lines)
 #pragma once
 
 #include "simulation/material/GpuMaterialParameters.slang"

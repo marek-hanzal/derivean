@@ -1,3 +1,4 @@
+// Coarse-to-fine halo transfer computes the fine reconstruction and its paired coarse momentum and enthalpy adjustments together. (346 lines)
 #include "simulation/radiation/RadiativeBudgetArithmetic.slang"
 #include "simulation/material/SpecificEnthalpy.slang"
 #include "simulation/material/PhaseEquilibrium.slang"

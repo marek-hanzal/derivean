@@ -1,3 +1,4 @@
+// Phase-coupled radiation walks consecutive enthalpy regimes and splits the interval at the material transition with one energy ledger. (279 lines)
 #pragma once
 
 #include "simulation/DoubleSingleCommon.slang"

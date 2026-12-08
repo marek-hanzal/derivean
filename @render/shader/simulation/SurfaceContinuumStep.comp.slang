@@ -1,7 +1,14 @@
 // Single-substep 16x16 cooperative shared-memory surface continuum shader with 20x20 stencil halo,
 // exact workgroup CFL <= 0.499 fast path, and 18x18 Zalesak (1979) donor total-outflow-sum positivity limiter
-// using SurfaceContinuumCommon (#130, #131).
-#include "simulation/SurfaceContinuumCommon.slang"
+// (#130, #131).
+#include "simulation/surface/SurfaceGridAddressing.slang"
+#include "simulation/surface/transport/AdvanceSurfaceCellSubstep.slang"
+#include "simulation/surface/transport/SurfaceDonorOutflow.slang"
+#include "simulation/surface/transport/SurfaceStencilCell.slang"
+#include "simulation/surface/transport/SurfaceStencilHalo.slang"
+#include "simulation/surface/transport/SurfaceStencilPacking.slang"
+#include "simulation/surface/transport/SurfaceStepUniforms.slang"
+#include "simulation/surface/transport/SurfaceTransportLimits.slang"
 
 #ifdef DERIVEAN_DXIL
 ConstantBuffer<SurfaceStepUniforms> uniforms : register(b0, space2);

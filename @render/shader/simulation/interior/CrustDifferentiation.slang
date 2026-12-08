@@ -1,3 +1,4 @@
+// Crust differentiation and Airy compensation share one conserved mass, composition and energy budget across intermediate phase changes. (470 lines)
 #pragma once
 
 #include "simulation/CrustAge.slang"

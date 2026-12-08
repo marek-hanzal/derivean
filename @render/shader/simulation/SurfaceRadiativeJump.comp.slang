@@ -1,4 +1,4 @@
-// Cohesive 4-domain GPU surface radiative cooling, group-shared anchor solar insolation, and basal geothermal exchange shader (287 lines).
+// Surface radiative jump advances each column and commits its radiative and basal energy changes with the same phase state. (273 lines)
 #include "simulation/DoubleSingleCommon.slang"
 #include "simulation/insolation/SolarArcInsolation.slang"
 #include "simulation/interior/InteriorColumnStep.slang"
