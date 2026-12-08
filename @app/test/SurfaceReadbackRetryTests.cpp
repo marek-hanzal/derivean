@@ -1,12 +1,16 @@
+// Cohesive GPU regression fixtures for stale planetary readback during landing, live shifts, and surface edits (379 lines).
 #include "SurfaceReadbackRetryTests.hpp"
 
 #include "GpuContractTestHelpers.hpp"
+#include "gpu/fn/BuildGpuInitialBuffers.hpp"
 #include "math/fn/Vector3DoubleOperations.hpp"
 #include "planet/fn/InitializePlanetState.hpp"
+#include "planet/fn/InspectPlanetState.hpp"
 #include "simulation/fn/GpuResourceFactory.hpp"
 #include "simulation/fn/GpuTransferOperations.hpp"
 #include "simulation/fn/PlanetComputeDispatch.hpp"
 #include "simulation/fn/SurfaceComputeDispatch.hpp"
+#include "simulation/fn/SurfaceLocalModificationPersistence.hpp"
 #include "simulation/fn/SurfaceRegionPersistence.hpp"
 #include "time/fn/SimulationClockOperations.hpp"
 #include "voxel/fn/SurfaceAnchorFunctions.hpp"
@@ -105,14 +109,13 @@ bool submitFrame(
     return submitted;
 }
 
-bool verifySurfaceTransitionRetry(const GraphicsDevice& graphicsDevice, SurfaceTransition transition) {
-    using namespace engine::world;
-    using namespace simulation::math;
-    const bool isDistantLanding = transition == SurfaceTransition::DistantLanding;
-    const bool isWalkingShift = transition == SurfaceTransition::WalkingShift;
-    const char* label = isWalkingShift ? "walking D3" : isDistantLanding ? "distant landing" : "nearby landing";
-
-    auto worldState = createInitialSimulationWorld(42ULL);
+bool prepareFixtureWithUnpublishedCooling(
+    const GraphicsDevice& graphicsDevice,
+    SurfaceReadbackFixture& fixture,
+    SimulationWorldState& worldState,
+    ViewMode viewMode,
+    bool advanceOrbitalEpoch = false
+) {
     auto& configuration = worldState.planetConfiguration;
     configuration.initialMeanTemperatureKelvin = initialTemperatureKelvin;
     configuration.initialTemperatureAnomalyKelvin = 0.0;
@@ -122,8 +125,7 @@ bool verifySurfaceTransitionRetry(const GraphicsDevice& graphicsDevice, SurfaceT
     worldState.initialPlanetState = simulation::planet::initializePlanetState(worldState.planetGrid, configuration);
     worldState.currentPlanetState = worldState.initialPlanetState;
     worldState.isSimulationPaused = true;
-    switchActiveViewMode(worldState, isWalkingShift ? ViewMode::SurfaceVoxels : ViewMode::OrbitalGlobe);
-    SurfaceReadbackFixture fixture;
+    engine::world::switchActiveViewMode(worldState, viewMode);
     if (!renderer::initializeGpuSimulationResources(graphicsDevice, worldState, fixture.resources) ||
         !renderer::publishAuthoritativeGpuOriginFootProbe(fixture.resources, worldState, false)) {
         return false;
@@ -131,8 +133,24 @@ bool verifySurfaceTransitionRetry(const GraphicsDevice& graphicsDevice, SurfaceT
     worldState.requiresGpuPlanetReset = false;
     worldState.requiresGpuSurfaceReset = false;
     renderer::resetSurfaceRegionPersistence(fixture.persistence, worldState, true, &fixture.resources);
-    if (!submitFrame(fixture, worldState, true, isDistantLanding) ||
-        worldState.currentPlanetState.completedStepCount == fixture.resources.gpuPlanetCommittedStepCount) {
+    return submitFrame(fixture, worldState, true, advanceOrbitalEpoch) &&
+        !renderer::hasCurrentPlanetSnapshot(fixture.resources, worldState);
+}
+
+bool verifySurfaceTransitionRetry(const GraphicsDevice& graphicsDevice, SurfaceTransition transition) {
+    using namespace engine::world;
+    using namespace simulation::math;
+    const bool isDistantLanding = transition == SurfaceTransition::DistantLanding;
+    const bool isWalkingShift = transition == SurfaceTransition::WalkingShift;
+    const char* label = isWalkingShift ? "walking D3" : isDistantLanding ? "distant landing" : "nearby landing";
+
+    auto worldState = createInitialSimulationWorld(42ULL);
+    const auto& configuration = worldState.planetConfiguration;
+    SurfaceReadbackFixture fixture;
+    if (!prepareFixtureWithUnpublishedCooling(
+            graphicsDevice, fixture, worldState, isWalkingShift ? ViewMode::SurfaceVoxels : ViewMode::OrbitalGlobe,
+            isDistantLanding
+        )) {
         std::fprintf(stderr, "[test-gpu] FAILED (#156 %s setup): expected a stale host snapshot\n", label);
         return false;
     }
@@ -239,6 +257,123 @@ bool verifySurfaceReadbackRetry(const GraphicsDevice& graphicsDevice) {
     const bool nearbyPassed = verifySurfaceTransitionRetry(graphicsDevice, SurfaceTransition::NearbyLanding);
     const bool walkingPassed = verifySurfaceTransitionRetry(graphicsDevice, SurfaceTransition::WalkingShift);
     return distantPassed && nearbyPassed && walkingPassed;
+}
+
+bool verifySurfaceEditReadbackRetry(const GraphicsDevice& graphicsDevice) {
+    using namespace simulation::time;
+    auto worldState = engine::world::createInitialSimulationWorld(42ULL);
+    SurfaceReadbackFixture fixture;
+    if (!prepareFixtureWithUnpublishedCooling(graphicsDevice, fixture, worldState, ViewMode::SurfaceVoxels)) {
+        std::fprintf(stderr, "[test-gpu] FAILED (#319 setup): expected a stale host snapshot\n");
+        return false;
+    }
+
+    auto& resources = fixture.resources;
+    auto& persistence = fixture.persistence;
+    engine::voxel::SurfaceLocalModification edit{};
+    edit.centerUnitDirection = worldState.surfaceAnchor.anchorDirection;
+    edit.radiusMeters = 1.0;
+    edit.bedrockElevationDeltaMeters = 2.0f;
+
+    const auto verifyRejected = [&](const char* scenario, const SurfaceSnapshot& beforeSurface) {
+        const auto previousIdentifier = persistence.nextLocalModificationIdentifier;
+        const auto previousSnapshotEpoch = persistence.activePlanetSnapshotEpoch;
+        const auto previousSnapshotCount = persistence.recordedPlanetCellSnapshots.size();
+        const auto previousModificationCount = persistence.activeRegionHistory.appliedModifications.size();
+        const auto previousVisitedModificationCount = persistence.visitedRegionHistories.front().appliedModifications.size();
+        const auto previousSiteCount = persistence.persistentModifiedSites.size();
+        const auto previousSiteModificationCount = previousSiteCount == 0U
+            ? 0U : persistence.persistentModifiedSites.front().modifications.size();
+        const auto previousReadbackGeneration = resources.publishedPlanetReadbackGeneration;
+        auto* downloadBuffer = std::exchange(resources.planetDownloadBuffer, nullptr);
+        const bool editAccepted = renderer::commitLocalSurfaceModification(resources, persistence, worldState, edit);
+        resources.planetDownloadBuffer = downloadBuffer;
+
+        SurfaceSnapshot afterSurface;
+        const bool surfacePreserved = downloadSurface(fixture, afterSurface) && preservesSurface(beforeSurface, afterSurface);
+        const bool journalPreserved =
+            persistence.nextLocalModificationIdentifier == previousIdentifier &&
+            persistence.activePlanetSnapshotEpoch == previousSnapshotEpoch &&
+            persistence.recordedPlanetCellSnapshots.size() == previousSnapshotCount &&
+            persistence.activeRegionHistory.appliedModifications.size() == previousModificationCount &&
+            persistence.visitedRegionHistories.front().appliedModifications.size() == previousVisitedModificationCount &&
+            persistence.persistentModifiedSites.size() == previousSiteCount &&
+            (previousSiteCount == 0U ||
+                persistence.persistentModifiedSites.front().modifications.size() == previousSiteModificationCount);
+        std::printf(
+            "[test-gpu] #319 %s: accepted=%d surface preserved=%d journal preserved=%d sites=%zu\n",
+            scenario, editAccepted, surfacePreserved, journalPreserved, persistence.persistentModifiedSites.size()
+        );
+        return !editAccepted && surfacePreserved && journalPreserved &&
+            previousReadbackGeneration == resources.publishedPlanetReadbackGeneration &&
+            !renderer::hasCurrentPlanetSnapshot(resources, worldState);
+    };
+
+    SurfaceSnapshot previousSurface;
+    const auto previousPlanetSnapshotEpoch = persistence.activePlanetSnapshotEpoch;
+    const double staleTemperature = worldState.currentPlanetState.temperatureKelvin.front();
+    if (!downloadSurface(fixture, previousSurface) || !verifyRejected("unpublished cooling", previousSurface)) {
+        return false;
+    }
+
+    SurfaceSnapshot editedSurface;
+    if (!renderer::commitLocalSurfaceModification(resources, persistence, worldState, edit) ||
+        !downloadSurface(fixture, editedSurface) ||
+        !renderer::hasCurrentPlanetSnapshot(resources, worldState) ||
+        persistence.nextLocalModificationIdentifier != 1U ||
+        persistence.activeRegionHistory.appliedModifications.size() != 1U ||
+        persistence.visitedRegionHistories.front().appliedModifications.size() != 1U ||
+        persistence.persistentModifiedSites.size() != 1U) {
+        std::fprintf(stderr, "[test-gpu] FAILED (#319 retry): expected one edit from the submitted planet\n");
+        return false;
+    }
+
+    const auto& site = persistence.persistentModifiedSites.front();
+    const auto freshSample = simulation::planet::samplePlanetContinuousAtDirection(
+        worldState.planetGrid, worldState.planetConfiguration, worldState.currentPlanetState,
+        site.canonicalAnchor.anchorDirection
+    );
+    const auto center = flatSurfaceIndex(0U, surfaceCenter, surfaceCenter);
+    const float bedrockChange = editedSurface.cells[center].bedrockElevationMeters -
+        previousSurface.cells[center].bedrockElevationMeters;
+    const double storedInteriorSpecificEnthalpy =
+        (static_cast<double>(site.creationInteriorColumn.depthEnthalpyHigh) + site.creationInteriorColumn.depthEnthalpyLow) /
+        site.creationInteriorColumn.thermalColumnDepthMeters;
+    const auto replayPatch = engine::gpu::reconstructSurfacePlanetSpatialPatchFromSnapshots(
+        worldState.planetGrid, worldState.planetConfiguration, site.canonicalAnchor,
+        site.creationPlanetSnapshotEpoch, persistence.recordedPlanetCellSnapshots
+    );
+    const bool storedPatchMatches = site.hasCreationSpatialPatch && replayPatch.hasSpatialSamples &&
+        site.creationSpatialPatch.triangleCount == replayPatch.triangleCount &&
+        std::memcmp(
+            site.creationSpatialPatch.triangles.data(), replayPatch.triangles.data(),
+            replayPatch.triangleCount * sizeof(replayPatch.triangles.front())
+        ) == 0;
+    const bool freshSite =
+        site.creationPlanetSnapshotEpoch > previousPlanetSnapshotEpoch &&
+        site.creationPlanetSnapshotEpoch == persistence.activePlanetSnapshotEpoch &&
+        storedPatchMatches && site.modifications.size() == 1U &&
+        freshSample.temperatureKelvin < staleTemperature - 100.0 &&
+        std::abs(site.creationAnchorSpecificEnthalpyEquivalentKelvin - freshSample.specificEnthalpyEquivalentKelvin) < 1.0e-6 &&
+        std::abs(storedInteriorSpecificEnthalpy - freshSample.specificEnthalpyEquivalentKelvin) < 1.0e-3;
+    std::printf(
+        "[test-gpu] #319 retry: planet %.3f -> %.3f K, bedrock %+.6f m, fresh site=%d\n",
+        staleTemperature, freshSample.temperatureKelvin, bedrockChange, freshSite
+    );
+    const bool bedrockMatches = std::abs(bedrockChange - edit.bedrockElevationDeltaMeters) <= 1.0e-4f;
+    if (!freshSite || !bedrockMatches) {
+        return false;
+    }
+
+    // Isolate the split-clock guard. Both scalar mirrors and the completed step count agree.
+    const auto hostClock = makeSimulationClock(0x1p55);
+    worldState.lastSynchronizedPlanetClock = hostClock;
+    worldState.lastSyncedPlanetTimeSeconds = toTotalSeconds(hostClock);
+    resources.gpuPlanetCommittedClock = advanceSimulationClock(hostClock, 0.125);
+    resources.gpuPlanetCommittedElapsedSeconds = toTotalSeconds(resources.gpuPlanetCommittedClock);
+    return resources.gpuPlanetCommittedElapsedSeconds == worldState.lastSyncedPlanetTimeSeconds &&
+        resources.gpuPlanetCommittedStepCount == worldState.currentPlanetState.completedStepCount &&
+        verifyRejected("split-clock mismatch", editedSurface);
 }
 
 } // namespace derivean::application::test

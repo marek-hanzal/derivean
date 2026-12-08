@@ -1,19 +1,7 @@
 // Full-screen Reversed-Z far-plane triangle (z = 0.0) reconstructing exact camera view rays in local
 // surface (East/Up/South) or Earth-centered orbital coordinates via camera-relative inverse view-projection.
 
-struct SkyDomeUniforms {
-    float4x4 cameraRelativeInverseViewProjection;
-    float4 sunDirectionAndSolarScale;
-    float4 celestialBasisEastOrAxisX;
-    float4 celestialBasisUpOrAxisY;
-    float4 celestialBasisSouthOrAxisZ;
-    float4 atmosphereAndExposure;
-    float4 skyAmbientIrradiance;
-    float4 sunDirectIrradiance;
-    float4 atmosphereObserverPositionAndRadius;
-    float4 atmosphericSunDirectionAndPressureScale;
-    float4 submergedSunDirection;
-};
+#include "SkyDomeUniforms.slang"
 
 #ifdef DERIVEAN_DXIL
 ConstantBuffer<SkyDomeUniforms> skyDomeUniforms : register(b0, space1);

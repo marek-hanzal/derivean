@@ -1,4 +1,4 @@
-// Cohesive GPU planet continuum step, continuous solar/interior/Slice 4.3 jump dispatch, and atomic split-clock async/blocking planet+mantle readback harvest & sync (1137 lines).
+// Cohesive GPU planet continuum step, continuous solar/interior/Slice 4.3 jump dispatch, and atomic split-clock async/blocking planet+mantle readback harvest & sync (1120 lines).
 #include "simulation/fn/PlanetComputeDispatch.hpp"
 
 #include "gpu/fn/GpuCrustAgeEncoding.hpp"
@@ -7,6 +7,7 @@
 #include "material/type/MaterialIdentifier.hpp"
 #include "pipeline/fn/CompileProductionSimulationPlan.hpp"
 #include "simulation/fn/ComputeGpuPlanetDiagnostics.hpp"
+#include "simulation/fn/GpuSubmissionFences.hpp"
 #include "simulation/fn/GpuTransferOperations.hpp"
 #include "simulation/fn/PlanetMantleDiffusionDispatch.hpp"
 #include "simulation/fn/SimulationExecutionPlanDispatch.hpp"
@@ -931,12 +932,7 @@ bool harvestCompletedPlanetReadback(
     // obsolete and must be retired without publishing stale bytes into the reset world state.
     if (worldState.requiresGpuPlanetReset) {
         SDL_WaitForGPUFences(resources.gpuDevice, true, &resources.pendingPlanetReadbackFence, 1U);
-        if (!isFenceReferencedByProbeRing(resources, resources.pendingPlanetReadbackFence) &&
-            !isFenceReferencedByReplayTiming(resources, resources.pendingPlanetReadbackFence)) {
-            SDL_ReleaseGPUFence(resources.gpuDevice, resources.pendingPlanetReadbackFence);
-        }
-        resources.pendingPlanetReadbackFence = nullptr;
-        resources.pendingPlanetReadback = {};
+        retirePlanetReadbackFence(resources);
         resources.publishedPlanetReadbackGeneration = resources.nextPlanetReadbackGeneration++;
         return false;
     }
@@ -992,15 +988,7 @@ bool harvestCompletedPlanetReadback(
         }
     }
 
-    if (!isFenceReferencedByProbeRing(resources, resources.pendingPlanetReadbackFence) &&
-        !isFenceReferencedByReplayTiming(resources, resources.pendingPlanetReadbackFence)) {
-        if (!waitForCompletion) {
-            SDL_WaitForGPUFences(resources.gpuDevice, true, &resources.pendingPlanetReadbackFence, 1U);
-        }
-        SDL_ReleaseGPUFence(resources.gpuDevice, resources.pendingPlanetReadbackFence);
-    }
-    resources.pendingPlanetReadbackFence = nullptr;
-    resources.pendingPlanetReadback = {};
+    retirePlanetReadbackFence(resources);
     return publishedSnapshot;
 }
 
@@ -1079,12 +1067,7 @@ bool syncCurrentPlanetStateBlocking(
     if (resources.pendingPlanetReadbackFence != nullptr) {
         retiredPendingAsynchronousReadback = true;
         SDL_WaitForGPUFences(resources.gpuDevice, true, &resources.pendingPlanetReadbackFence, 1U);
-        if (!isFenceReferencedByProbeRing(resources, resources.pendingPlanetReadbackFence) &&
-            !isFenceReferencedByReplayTiming(resources, resources.pendingPlanetReadbackFence)) {
-            SDL_ReleaseGPUFence(resources.gpuDevice, resources.pendingPlanetReadbackFence);
-        }
-        resources.pendingPlanetReadbackFence = nullptr;
-        resources.pendingPlanetReadback = {};
+        retirePlanetReadbackFence(resources);
     }
 
     const std::uint32_t planetCellByteCount =

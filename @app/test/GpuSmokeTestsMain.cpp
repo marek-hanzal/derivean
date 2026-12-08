@@ -1,4 +1,4 @@
-// Cohesive native GPU test runner and benchmark harness with --fast, --only <suite> filter, and per-suite timings (712 lines).
+// Cohesive native GPU test runner and benchmark harness with --fast, --only <suite> filter, and per-suite timings (730 lines).
 #include "AblationExperimentDurationContractTests.hpp"
 #include "CameraSubmergenceTests.hpp"
 #include "DepthTargetResizeTests.hpp"
@@ -119,6 +119,8 @@ int main(int argumentCount, char** argumentValues) {
             ok = application::test::verifyNearSurfaceMotion(graphicsDevice);
         } else if (std::strcmp(suiteName, "submerged-light") == 0) {
             ok = application::test::verifySubmergedLight(graphicsDevice);
+        } else if (std::strcmp(suiteName, "shared-replay-fence") == 0) {
+            ok = application::test::verifySharedReplayFenceRetirement(graphicsDevice);
         } else if (std::strcmp(suiteName, "readback") == 0) {
             ok = application::test::verifyAsyncPlanetReadbackSurvival(graphicsDevice);
         } else if (std::strcmp(suiteName, "phase") == 0) {
@@ -181,6 +183,8 @@ int main(int argumentCount, char** argumentValues) {
             ok = application::test::verifySurfaceQuadCapacity(graphicsDevice);
         } else if (std::strcmp(suiteName, "star-sampling") == 0) {
             ok = application::test::verifySiderealStarSampling(graphicsDevice);
+        } else if (std::strcmp(suiteName, "submerged-sky") == 0) {
+            ok = application::test::verifySubmergedSkyRefraction(graphicsDevice);
         } else if (std::strcmp(suiteName, "sky") == 0) {
             ok = application::test::verifySkyDomeAndPhysicalSun126(graphicsDevice);
         } else if (std::strcmp(suiteName, "orbital-globe-picking") == 0) {
@@ -209,6 +213,8 @@ int main(int argumentCount, char** argumentValues) {
             ok = application::test::verifyBoundedReplayLedger137(graphicsDevice);
         } else if (std::strcmp(suiteName, "surface-bedrock-edit") == 0) {
             ok = application::test::verifySurfaceBedrockEditPreservesWater(graphicsDevice);
+        } else if (std::strcmp(suiteName, "surface-edit-readback") == 0) {
+            ok = application::test::verifySurfaceEditReadbackRetry(graphicsDevice);
         } else if (std::strcmp(suiteName, "surface-edit-anchor") == 0) {
             ok = application::test::verifySurfaceEditUsesCommittedAnchor(graphicsDevice);
         } else if (std::strcmp(suiteName, "site-shoreline") == 0) {
@@ -453,6 +459,9 @@ int main(int argumentCount, char** argumentValues) {
     const bool radiativeCoolingVerified = runTimedSuite("radiativeSlice1And76", [&]() {
         return application::test::verifyRadiativeCoolingAndDeepTimeJump(graphicsDevice);
     });
+    const bool sharedReplayFenceVerified = runTimedSuite("sharedReplayFence161", [&]() {
+        return application::test::verifySharedReplayFenceRetirement(graphicsDevice);
+    });
     const bool asyncReadbackVerified = runTimedSuite("asyncReadback75", [&]() {
         return application::test::verifyAsyncPlanetReadbackSurvival(graphicsDevice);
     });
@@ -534,6 +543,9 @@ int main(int argumentCount, char** argumentValues) {
     const bool starsVerified = runTimedSuite("siderealStarSampling286", [&]() {
         return application::test::verifySiderealStarSampling(graphicsDevice);
     });
+    const bool submergedSkyVerified = runTimedSuite("submergedSky294", [&]() {
+        return application::test::verifySubmergedSkyRefraction(graphicsDevice);
+    });
     const bool skyAndSunVerified = runTimedSuite("skyAndSun126", [&]() {
         return application::test::verifySkyDomeAndPhysicalSun126(graphicsDevice);
     });
@@ -560,6 +572,9 @@ int main(int argumentCount, char** argumentValues) {
     });
     const bool surfaceBedrockEditVerified = runTimedSuite("surfaceBedrockEdit192", [&]() {
         return application::test::verifySurfaceBedrockEditPreservesWater(graphicsDevice);
+    });
+    const bool surfaceEditReadbackVerified = runTimedSuite("surfaceEditReadback319", [&]() {
+        return application::test::verifySurfaceEditReadbackRetry(graphicsDevice);
     });
     const bool surfaceEditAnchorVerified = runTimedSuite("surfaceEditAnchor215", [&]() {
         return application::test::verifySurfaceEditUsesCommittedAnchor(graphicsDevice);
@@ -621,6 +636,7 @@ int main(int argumentCount, char** argumentValues) {
         depthTargetResizeVerified &&
         horizonSubmissionVerified &&
         radiativeCoolingVerified &&
+        sharedReplayFenceVerified &&
         asyncReadbackVerified &&
         localGameClockVerified &&
         hudFrameTimingVerified &&
@@ -648,6 +664,7 @@ int main(int argumentCount, char** argumentValues) {
         surfaceQuadCapacityVerified &&
         cameraSubmergenceVerified &&
         starsVerified &&
+        submergedSkyVerified &&
         skyAndSunVerified &&
         orbitalGlobePickingVerified &&
         markerReliefVerified &&
@@ -657,6 +674,7 @@ int main(int argumentCount, char** argumentValues) {
         desktopMapResizeVerified &&
         geologicalWarpVerified &&
         surfaceBedrockEditVerified &&
+        surfaceEditReadbackVerified &&
         surfaceEditAnchorVerified &&
         probeSamplingVerified &&
         surfaceShiftDepthVerified &&

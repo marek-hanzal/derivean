@@ -1,4 +1,4 @@
-// Records the world render passes together so the globe, local surface, horizon, shadows and sky share the same camera and render targets (1357 lines).
+// Records the world render passes together so the globe, local surface, horizon, shadows and sky share the same camera and render targets (1363 lines).
 #include "world/service/WorldRenderer.hpp"
 
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
@@ -16,6 +16,7 @@
 #include "player/fn/ComputePlayerMapPose.hpp"
 #include "sphere/fn/BuildVoronoiSphereGrid.hpp"
 #include "voxel/constant/VoxelConstants.hpp"
+#include "world/constant/LocalSurfaceColorDepth.hpp"
 #include "world/fn/AtmosphericOpticalDepth.hpp"
 #include "world/fn/BuildSkyDomeUniforms.hpp"
 #include "world/fn/BuildSurfaceGrainUniforms.hpp"
@@ -132,7 +133,7 @@ std::array<glm::vec4, 6> extractZeroToOneFrustumPlanes(const glm::mat4& viewProj
         row3 - row0, // Right
         row3 + row1, // Bottom
         row3 - row1, // Top
-        row3 - row2, // Upper depth (z <= w)
+        row3 - row2, // Upper depth (Reversed-Z near plane, index 4 in SurfaceEmitVisibleQuads)
         row2,        // Lower depth (z >= 0)
     };
     for (glm::vec4& plane : planes) {
@@ -142,6 +143,14 @@ std::array<glm::vec4, 6> extractZeroToOneFrustumPlanes(const glm::mat4& viewProj
         }
     }
     return planes;
+}
+
+// Keep the screen rays and distant plane, with a 78 micrometre depth-clamp band for an 8 cm near plane.
+glm::mat4 extendLocalColorDepthRange(glm::mat4 viewProjection) noexcept {
+    for (glm::length_t column = 0; column < viewProjection.length(); ++column) {
+        viewProjection[column][2] *= localSurfaceColorDepthScale;
+    }
+    return viewProjection;
 }
 
 SDL_GPUGraphicsPipeline* createVertexPullingPipeline(
@@ -163,6 +172,8 @@ SDL_GPUGraphicsPipeline* createVertexPullingPipeline(
     pipelineInfo.rasterizer_state.fill_mode = SDL_GPU_FILLMODE_FILL;
     pipelineInfo.rasterizer_state.cull_mode = cullMode;
     pipelineInfo.rasterizer_state.front_face = SDL_GPU_FRONTFACE_COUNTER_CLOCKWISE;
+    // Near water geometry relies on depth clamping (see the SDL rasterizer state in rendering credits).
+    pipelineInfo.rasterizer_state.enable_depth_clip = false;
     pipelineInfo.depth_stencil_state.compare_op = SDL_GPU_COMPAREOP_GREATER_OR_EQUAL; // Reversed-Z
     pipelineInfo.depth_stencil_state.enable_depth_test = true;
     pipelineInfo.depth_stencil_state.enable_depth_write = true;
@@ -202,7 +213,7 @@ bool WorldRenderer::initialize(const device::GraphicsDevice& graphicsDevice) {
                 .shaderStage = SDL_GPU_SHADERSTAGE_FRAGMENT,
                 .samplerCount = kShadowCascadeCount,
                 .storageBufferCount = 2U,
-                .uniformBufferCount = 2U,
+                .uniformBufferCount = 3U,
             });
             SDL_GPUGraphicsPipeline* pipeline = (vertexShader != nullptr && fragmentShader != nullptr)
                 ? createVertexPullingPipeline(device, vertexShader, fragmentShader, colorFormat, SDL_GPU_CULLMODE_BACK)
@@ -229,7 +240,7 @@ bool WorldRenderer::initialize(const device::GraphicsDevice& graphicsDevice) {
                 .shaderStage = SDL_GPU_SHADERSTAGE_FRAGMENT,
                 .samplerCount = kShadowCascadeCount,
                 .storageBufferCount = 2U,
-                .uniformBufferCount = 2U,
+                .uniformBufferCount = 3U,
             });
             // Disable backface culling on local surface domains so intentional diving beneath liquid
             // waves renders physical Snell-window / submerged-fluid undersides instead of sky/starfield void (#127).
@@ -1025,6 +1036,21 @@ bool WorldRenderer::drawWorld(
         : 0.0f;
     const float cameraExposure = std::lerp(neutralCameraExposure, nightCameraExposure, nightAdaptation);
 
+    const bool shouldDrawSkyDome =
+        (skyDomePipeline_ != nullptr) &&
+        !(isOrbitalGlobe && worldState.cameraState.orbitalFlatMapEnabled);
+    // A visible water underside uses the same atmospheric and solar radiance as the fullscreen sky.
+    SkyDomeUniforms skyDomeUniforms{};
+    if (shouldDrawSkyDome) {
+        skyDomeUniforms = buildSkyDomeUniforms(
+            worldState, viewProjectionMatrix, cameraPositionMeters, shadingDirectionUnit, cameraExposure, isOrbitalGlobe
+        );
+        skyDomeUniforms.skyAmbientIrradiance = glm::vec4{skyLight.skyAmbient, 0.0f};
+        skyDomeUniforms.sunDirectIrradiance = glm::vec4{skyLight.sunDirect, 0.0f};
+        skyDomeUniforms.submergedSunDirection = glm::vec4{skyLight.sunDirectionEnu, 0.0f};
+    }
+    SDL_PushGPUFragmentUniformData(commandBuffer, 2U, &skyDomeUniforms, sizeof(skyDomeUniforms));
+
     WorldFragmentUniforms fragmentUniforms{};
     fragmentUniforms.viewFlags = glm::vec4{isOrbitalGlobe ? 1.0f : 0.0f, 0.0f, 0.0f, atmosphericWeight};
     fragmentUniforms.shadingDirection = glm::vec4{
@@ -1200,7 +1226,7 @@ bool WorldRenderer::drawWorld(
             SDL_BindGPUVertexStorageBuffers(renderPass, 0U, &visibleQuadsBuffer_, 1U);
 
             SurfaceVertexUniforms surfaceUniforms{};
-            surfaceUniforms.viewProjectionMatrix = residentSurfaceViewProjectionMatrix;
+            surfaceUniforms.viewProjectionMatrix = extendLocalColorDepthRange(residentSurfaceViewProjectionMatrix);
             surfaceUniforms.maximumQuadCapacity = kMaximumVisibleQuadCapacity;
             SDL_PushGPUVertexUniformData(commandBuffer, 0U, &surfaceUniforms, sizeof(surfaceUniforms));
             SDL_DrawGPUPrimitivesIndirect(renderPass, indirectDrawCommandBuffer_, 0U, 1U);
@@ -1241,7 +1267,7 @@ bool WorldRenderer::drawWorld(
             SDL_BindGPUGraphicsPipeline(renderPass, orbitalGlobePipeline_);
 
             GlobeVertexUniforms horizonGlobeUniforms{};
-            horizonGlobeUniforms.viewProjectionMatrix = viewProjectionMatrix;
+            horizonGlobeUniforms.viewProjectionMatrix = extendLocalColorDepthRange(viewProjectionMatrix);
             horizonGlobeUniforms.globeParameters = glm::vec4{
                 engine::globe::orbitalGlobeRenderRadius,
                 static_cast<float>(worldState.planetConfiguration.referenceFluidDepthMeters),
@@ -1315,27 +1341,7 @@ bool WorldRenderer::drawWorld(
 
     // Draw full-screen Reversed-Z far-plane sky dome (z = 0.0, depth test >=, depth write off) strictly behind
     // uncovered sky pixels. Skip in 2:1 Flat Map mode to preserve a clean cartographic backdrop without 3D sun overlay.
-    const bool shouldDrawSkyDome =
-        (skyDomePipeline_ != nullptr) &&
-        !(isOrbitalGlobe && worldState.cameraState.orbitalFlatMapEnabled);
     if (shouldDrawSkyDome) {
-        // Pass the true geometric sun direction (ENU in Surface/Fly, ECEF in Orbital): buildSkyDomeUniforms
-        // applies observer-altitude-attenuated Bennett refraction so high-altitude flight above the atmosphere
-        // preserves exact geometric Sun direction matching Orbital view (#126 P2 review fix).
-        SkyDomeUniforms skyDomeUniforms = buildSkyDomeUniforms(
-            worldState,
-            viewProjectionMatrix,
-            cameraPositionMeters,
-            shadingDirectionUnit,
-            cameraExposure,
-            isOrbitalGlobe
-        );
-        // Pass current sky/sun irradiance for translucent submerged scatter; SkyDome.frag reads exact
-        // zero-latency camera-column submergence depth, material, and temperature directly from GPU
-        // cameraSubmergenceBuffer_ written by SurfaceEmitVisibleQuads on this same command buffer (#127).
-        skyDomeUniforms.skyAmbientIrradiance = glm::vec4{skyLight.skyAmbient, 0.0f};
-        skyDomeUniforms.sunDirectIrradiance = glm::vec4{skyLight.sunDirect, 0.0f};
-        skyDomeUniforms.submergedSunDirection = glm::vec4{skyLight.sunDirectionEnu, 0.0f};
         SDL_BindGPUGraphicsPipeline(renderPass, skyDomePipeline_);
         SDL_PushGPUVertexUniformData(commandBuffer, 0U, &skyDomeUniforms, sizeof(skyDomeUniforms));
         SDL_PushGPUFragmentUniformData(commandBuffer, 0U, &skyDomeUniforms, sizeof(skyDomeUniforms));

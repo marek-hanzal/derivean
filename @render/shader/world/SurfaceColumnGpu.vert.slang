@@ -33,7 +33,7 @@ VertexOutput vsMain(uint vertexIdentifier : SV_VertexID) {
         degenerateOutput.smoothSurfaceFactor = 1.0;
         degenerateOutput.surfaceLocalPosition = float3(0.0, 0.0, 0.0);
         degenerateOutput.orbitalOpticsOrHorizonWeightsAndDepth = float4(0.0, 0.0, 0.0, 0.0);
-        degenerateOutput.packedHorizonMaterialIndices = 0u;
+        degenerateOutput.packedHorizonMaterialIndicesOrSurfaceFaceSlot = 0u;
         return degenerateOutput;
     }
 
@@ -99,6 +99,6 @@ VertexOutput vsMain(uint vertexIdentifier : SV_VertexID) {
     output.smoothSurfaceFactor = (faceSlot == 5u) ? 1.0 : smoothSurfaceFactor;
     output.surfaceLocalPosition = vertexPosition;
     output.orbitalOpticsOrHorizonWeightsAndDepth = float4(0.0, 0.0, 0.0, 0.0);
-    output.packedHorizonMaterialIndices = 0u;
+    output.packedHorizonMaterialIndicesOrSurfaceFaceSlot = faceSlot;
     return output;
 }

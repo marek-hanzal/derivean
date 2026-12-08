@@ -1,5 +1,6 @@
 #include "GpuContractTests.hpp"
 
+#include "astronomy/fn/PlanetaryAstronomy.hpp"
 #include "planet/fn/InitializePlanetState.hpp"
 #include "sphere/fn/BuildVoronoiSphereGrid.hpp"
 #include "ui/fn/FormatLocalGameClock.hpp"
@@ -10,6 +11,7 @@
 #include <RmlUi/Core/Core.h>
 #include <RmlUi/Core/ElementDocument.h>
 #include <SDL3/SDL_gpu.h>
+#include <cmath>
 #include <cstdio>
 #include <numbers>
 #include <string_view>
@@ -19,39 +21,77 @@ namespace {
 
 bool verifyCalendarFormatting() {
     constexpr double earthDaySeconds = 86400.0;
-    constexpr double shortDaySeconds = 18720.0;
     // At 4.5 billion calendar years, a double cannot retain one 60 Hz tick or the date's minute boundary.
-    constexpr double deepEpochSeconds = 11250000.0 * 146097.0 * earthDaySeconds;
+    constexpr double deepEpochDays = 11250000.0 * 146097.0;
     struct CalendarCase {
-        simulation::time::SimulationClock worldClock;
-        double solarDaySeconds;
+        simulation::astronomy::DoubleDoubleValue elapsedMeanSolarDays;
         double longitudeDegrees;
         std::string_view expected;
     };
     constexpr CalendarCase cases[]{
-        {{}, earthDaySeconds, 0.0, "01 Jan 2000 · 12:00 UTC"},
-        {{}, earthDaySeconds, 7.49, "01 Jan 2000 · 12:00 UTC"},
-        {{}, earthDaySeconds, 7.5, "01 Jan 2000 · 13:00 UTC+1"},
-        {{}, earthDaySeconds, -7.5, "01 Jan 2000 · 11:00 UTC-1"},
-        {{39600.0, -0.02}, earthDaySeconds, 15.0, "01 Jan 2000 · 23:59 UTC+1"},
-        {{39600.0, 0.0}, earthDaySeconds, 15.0, "02 Jan 2000 · 00:00 UTC+1"},
-        {{-60.0, 0.0}, earthDaySeconds, 179.99, "01 Jan 2000 · 23:59 UTC+12"},
-        {{-60.0, 0.0}, earthDaySeconds, -179.99, "31 Dec 1999 · 23:59 UTC-12"},
-        {{}, earthDaySeconds, 179.99, "02 Jan 2000 · 00:00 UTC+12"},
-        {{}, earthDaySeconds, -179.99, "01 Jan 2000 · 00:00 UTC-12"},
-        {{shortDaySeconds / 4.0, 0.0}, shortDaySeconds, 0.0, "01 Jan 2000 · 18:00 UTC"},
-        {{59.0 * earthDaySeconds, 0.0}, earthDaySeconds, 0.0, "29 Feb 2000 · 12:00 UTC"},
-        {{deepEpochSeconds, -1.0 / 60.0}, earthDaySeconds, 180.0, "01 Jan 4500002000 · 23:59 UTC+12"},
-        {{deepEpochSeconds, 0.0}, earthDaySeconds, 180.0, "02 Jan 4500002000 · 00:00 UTC+12"},
+        {{}, 0.0, "01 Jan 2000 · 12:00 UTC"},
+        {{}, 7.49, "01 Jan 2000 · 12:00 UTC"},
+        {{}, 7.5, "01 Jan 2000 · 13:00 UTC+1"},
+        {{}, -7.5, "01 Jan 2000 · 11:00 UTC-1"},
+        {{(39600.0 - 0.02) / earthDaySeconds, 0.0}, 15.0, "01 Jan 2000 · 23:59 UTC+1"},
+        {{39600.0 / earthDaySeconds, 0.0}, 15.0, "02 Jan 2000 · 00:00 UTC+1"},
+        {{-60.0 / earthDaySeconds, 0.0}, 179.99, "01 Jan 2000 · 23:59 UTC+12"},
+        {{-60.0 / earthDaySeconds, 0.0}, -179.99, "31 Dec 1999 · 23:59 UTC-12"},
+        {{}, 179.99, "02 Jan 2000 · 00:00 UTC+12"},
+        {{}, -179.99, "01 Jan 2000 · 00:00 UTC-12"},
+        {{0.25, 0.0}, 0.0, "01 Jan 2000 · 18:00 UTC"},
+        {{59.0, 0.0}, 0.0, "29 Feb 2000 · 12:00 UTC"},
+        {{deepEpochDays, -1.0 / (60.0 * earthDaySeconds)}, 180.0, "01 Jan 4500002000 · 23:59 UTC+12"},
+        {{deepEpochDays, 0.0}, 180.0, "02 Jan 4500002000 · 00:00 UTC+12"},
     };
     for (const auto& testCase : cases) {
         const auto actual = ui::formatLocalGameClock(
-            testCase.worldClock, testCase.solarDaySeconds, testCase.longitudeDegrees
+            testCase.elapsedMeanSolarDays, testCase.longitudeDegrees
         );
         if (actual != testCase.expected) {
             std::fprintf(stderr, "[test-240] Calendar expected '%s', displayed '%s'.\n",
                          testCase.expected.data(), actual.c_str());
             return false;
+        }
+    }
+    return true;
+}
+
+bool verifyTidalClockProgress(engine::world::SimulationWorldState& worldState) {
+    using namespace engine::world;
+    using simulation::astronomy::evaluatePlanetaryAstronomy;
+    const auto& astronomy = worldState.planetConfiguration.astronomyConfiguration;
+    const double initialDaySeconds = evaluatePlanetaryAstronomy(astronomy, 0.0).solarDaySeconds;
+    constexpr double julianYearSeconds = 365.25 * 86400.0;
+    constexpr double stepSeconds = 1.0 / 60.0;
+    // At these ages the day length changes by far less than this (~9 microseconds) over half a day.
+    constexpr double dayFractionTolerance = 1.0e-10;
+    const auto reportCalendarDays = [&] {
+        return buildFrameDiagnosticReport(worldState, {}, 16.0f / 9.0f, 0.5f, 0.5f, 60.0).worldElapsedMeanSolarDays;
+    };
+
+    for (const double elapsedYears : {1.0e8, 4.5e9}) {
+        // Seed the clock at the end of a jump to exercise report and calendar plumbing at geological epochs.
+        const double elapsedSeconds = elapsedYears * julianYearSeconds;
+        setWorldSimulationClockSeconds(worldState, elapsedSeconds);
+        const auto start = reportCalendarDays();
+        const double currentDaySeconds = evaluatePlanetaryAstronomy(astronomy, elapsedSeconds).solarDaySeconds;
+        if (!(elapsedSeconds / currentDaySeconds < start.highPart && start.highPart < elapsedSeconds / initialDaySeconds)) {
+            std::fprintf(stderr, "[test-324] Calendar day count is outside the spin-down bounds at %.0f years.\n",
+                         elapsedYears);
+            return false;
+        }
+        for (const double durationSeconds : {currentDaySeconds / 2.0, stepSeconds}) {
+            setWorldSimulationClockSeconds(worldState, elapsedSeconds);
+            advanceWorldSimulationClock(worldState, durationSeconds);
+            const auto end = reportCalendarDays();
+            const double advancedDays = (end.highPart - start.highPart) + (end.lowPart - start.lowPart);
+            const double expectedDays = durationSeconds / currentDaySeconds;
+            if (!(std::abs(advancedDays - expectedDays) <= dayFractionTolerance)) {
+                std::fprintf(stderr, "[test-324] Calendar at %.0f years advanced %.12g days in %.12g s, expected %.12g.\n",
+                             elapsedYears, advancedDays, durationSeconds, expectedDays);
+                return false;
+            }
         }
     }
     return true;
@@ -90,6 +130,7 @@ bool verifyLocalGameClock(const render::device::GraphicsDevice& graphicsDevice) 
     auto worldState = createInitialSimulationWorld(42ULL);
     auto& configuration = worldState.planetConfiguration;
     auto& astronomy = configuration.astronomyConfiguration;
+    const auto tidalAstronomy = astronomy;
     // A fixed 12-hour mean solar day gives an independently predictable midnight jump.
     astronomy.enableTidalSpinEvolution = false;
     astronomy.orbitalPeriodSeconds = 2.0 * solarDaySeconds;
@@ -142,7 +183,11 @@ bool verifyLocalGameClock(const render::device::GraphicsDevice& graphicsDevice) 
 
     landAtPlanetDirection(worldState, landingDirection);
     simulationEngine.preparePendingSurfaceTransition(worldState);
-    return clockMatches(diagnosticHud, *context, worldState, "02 Jan 2000 · 00:00 UTC");
+    if (!clockMatches(diagnosticHud, *context, worldState, "02 Jan 2000 · 00:00 UTC")) {
+        return false;
+    }
+    astronomy = tidalAstronomy;
+    return verifyTidalClockProgress(worldState);
 }
 
 } // namespace derivean::application::test
