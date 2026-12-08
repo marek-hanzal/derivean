@@ -56,6 +56,11 @@
             <div class="metric-row"><span id="thermal-globe-probe-melt-label" class="metric-label"></span><span id="thermal-globe-probe-melt-fraction" class="metric-value"></span></div>
             <div class="metric-row"><span class="metric-label">Solid surface layer</span><span id="thermal-globe-solid-surface-depth" class="metric-value"></span></div>
         </div>
+        <div class="diagnostic-card">
+            <div class="panel-heading">Convection</div>
+            <div class="metric-row"><span class="metric-label">Peak outward heat flux</span><span id="thermal-globe-peak-convective-flux" class="metric-value"></span></div>
+            <div class="metric-row"><span class="metric-label">Depth of peak</span><span id="thermal-globe-peak-convective-flux-depth" class="metric-value"></span></div>
+        </div>
     </div>
 </body>
 </rml>

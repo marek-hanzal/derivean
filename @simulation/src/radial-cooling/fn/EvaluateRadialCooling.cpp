@@ -4,6 +4,9 @@
 #include "phase-change/fn/PhaseThermodynamics.hpp"
 #include "radial-cooling/fn/AdvanceRadialCooling.hpp"
 #include "radial-cooling/fn/BuildRadialShells.hpp"
+#include "radial-cooling/fn/FindRadialThresholdDepth.hpp"
+#include "radial-cooling/fn/MeasureConvectiveHeat.hpp"
+#include "radial-cooling/fn/PrepareRadialConvection.hpp"
 #include "thermal-sphere/fn/BuildSphericalThermalReservoir.hpp"
 
 #include <algorithm>
@@ -29,28 +32,6 @@ double sampleInteriorDrop(
     return std::lerp(outer.temperatureDropKelvin, inner->temperatureDropKelvin,
         (depthMeters - outer.midpointDepthMeters) / (inner->midpointDepthMeters - outer.midpointDepthMeters)
     );
-}
-
-double findSolidSurfaceDepthMeters(
-    std::span<const RadialThermalShell> shells,
-    double surfaceDropKelvin,
-    double solidusDropKelvin,
-    double radiusMeters
-) noexcept {
-    if (surfaceDropKelvin < solidusDropKelvin) {
-        return 0.0;
-    }
-    double outerDropKelvin = surfaceDropKelvin;
-    double outerDepthMeters = 0.0;
-    for (const auto& shell : shells) {
-        if (shell.temperatureDropKelvin < solidusDropKelvin) {
-            return std::lerp(outerDepthMeters, shell.midpointDepthMeters,
-                (outerDropKelvin - solidusDropKelvin) / (outerDropKelvin - shell.temperatureDropKelvin));
-        }
-        outerDropKelvin = shell.temperatureDropKelvin;
-        outerDepthMeters = shell.midpointDepthMeters;
-    }
-    return radiusMeters;
 }
 
 } // namespace
@@ -80,6 +61,7 @@ std::optional<RadialCoolingState> evaluateRadialCooling(
             initialMeltFraction,
             initialEnergy,
             0.0,
+            {},
         };
     }
 
@@ -89,6 +71,10 @@ std::optional<RadialCoolingState> evaluateRadialCooling(
     const double firstShellThicknessMeters = std::min(sphere.radiusMeters, radiationLengthMeters / samplesPerDoubling);
     const double growth = std::exp2(1.0 / samplesPerDoubling);
     auto shells = buildRadialShells(sphere, firstShellThicknessMeters, growth);
+    // Resolve the changing buoyancy and phase boundary in the lagged transport coefficient.
+    // See the radial convection resolution check in docs/architecture.md.
+    constexpr double convectiveTimeRefinementFactor = 4.0;
+    const double temporalGrowth = sphere.convection ? std::exp2(1.0 / (convectiveTimeRefinementFactor * samplesPerDoubling)) : growth;
     const double diffusivity = sphere.thermalConductivityWattsPerMeterKelvin /
         (sphere.densityKilogramsPerCubicMeter * sphere.specificHeatCapacityJoulesPerKilogramKelvin);
     const double firstStepSeconds = firstShellThicknessMeters * firstShellThicknessMeters / diffusivity;
@@ -96,7 +82,8 @@ std::optional<RadialCoolingState> evaluateRadialCooling(
     double currentSeconds = 0.0;
     while (currentSeconds < elapsedSeconds) {
         const double stepSeconds = std::min(elapsedSeconds - currentSeconds,
-            std::max(firstStepSeconds, currentSeconds * (growth - 1.0)));
+            std::max(firstStepSeconds, currentSeconds * (temporalGrowth - 1.0)));
+        prepareRadialConvection(shells, sphere, surfaceTemperature);
         const auto nextSurfaceTemperature = advanceRadialCooling(shells, sphere, stepSeconds);
         if (!nextSurfaceTemperature) {
             return std::nullopt;
@@ -128,12 +115,13 @@ std::optional<RadialCoolingState> evaluateRadialCooling(
             initialTemperature - shells.back().temperatureDropKelvin,
             initialTemperature - sensibleLoss / inventory.surfaceEnergyBudget.heatCapacityJoulesPerSquareMeterKelvin,
             phaseChange::computeMeltFraction(sampledTemperature, sphere.phaseChange),
-            findSolidSurfaceDepthMeters(shells, surfaceDrop, initialTemperature - sphere.phaseChange.solidusKelvin,
+            findRadialThresholdDepthMeters(shells, surfaceDrop, initialTemperature - sphere.phaseChange.solidusKelvin,
                 sphere.radiusMeters),
         },
         phaseChange::computeMeltFraction(surfaceTemperature, sphere.phaseChange),
         initialEnergy,
         interiorLoss,
+        measureConvectiveHeat(shells, sphere.radiusMeters),
     };
 }
 

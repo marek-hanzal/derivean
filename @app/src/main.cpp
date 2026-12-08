@@ -79,6 +79,7 @@ int runDesktopWindow(SDL_Window* mainWindow) {
             .radiatingSurfaceTemperatureKelvin = coolingState.surface.temperatureKelvin,
             .radiatingSurfaceMeltFraction = coolingState.surfaceMeltFraction,
             .interiorTemperatures = coolingState.interior,
+            .convectiveHeat = coolingState.convection,
             .planetDiagnostics = application::ui::buildCoolingDiagnostics(
                 coolingState, sphere.radiatingAreaSquareMeters
             ),

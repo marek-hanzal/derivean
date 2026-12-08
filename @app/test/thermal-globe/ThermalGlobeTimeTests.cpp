@@ -53,6 +53,7 @@ bool verifyThermalGlobeTime(const render::device::GraphicsDevice& graphicsDevice
         report.radiatingSurfaceTemperatureKelvin = state->surface.temperatureKelvin;
         report.radiatingSurfaceMeltFraction = state->surfaceMeltFraction;
         report.interiorTemperatures = state->interior;
+        report.convectiveHeat = state->convection;
         report.planetDiagnostics = ui::buildCoolingDiagnostics(*state, sphere.radiatingAreaSquareMeters);
         diagnosticHud.updateTelemetry(report);
         return true;
@@ -89,30 +90,49 @@ bool verifyThermalGlobeTime(const render::device::GraphicsDevice& graphicsDevice
     auto* surfaceMelt = document->GetElementById("thermal-globe-surface-melt-fraction");
     auto* subsurfaceMelt = document->GetElementById("thermal-globe-probe-melt-fraction");
     auto* solidDepth = document->GetElementById("thermal-globe-solid-surface-depth");
-    const bool passed = surfaceMelt != nullptr && subsurfaceMelt != nullptr && solidDepth != nullptr && time != nullptr && temperature != nullptr && mass != nullptr &&
+    auto* peakConvectiveFlux = document->GetElementById("thermal-globe-peak-convective-flux");
+    auto* peakFluxDepth = document->GetElementById("thermal-globe-peak-convective-flux-depth");
+    const bool passed = surfaceMelt != nullptr && subsurfaceMelt != nullptr && solidDepth != nullptr &&
+        peakConvectiveFlux != nullptr && peakFluxDepth != nullptr && time != nullptr && temperature != nullptr && mass != nullptr &&
         meanTemperature != nullptr && subsurface != nullptr && center != nullptr &&
         mass->GetInnerRML() == "3.2496e+24 kg" &&
         time->GetInnerRML() == "0.0 s" && temperature->GetInnerRML() == "4000.0 K" &&
         meanTemperature->GetInnerRML() == "4000.0000 K" && surfaceMelt->GetInnerRML() == "100.0%" &&
-        solidDepth->GetInnerRML() == "0.0 cm" &&
-        click("jump-one-day") && worldState.elapsedSimulationSeconds == 86400.0 &&
-        time->GetInnerRML() == "1.00 d" && temperature->GetInnerRML() == "822.6 K" &&
-        surfaceMelt->GetInnerRML() == "0.0%" && subsurfaceMelt->GetInnerRML() == "100.0%" &&
-        solidDepth->GetInnerRML() == "10.5 cm" &&
-        meanTemperature->GetInnerRML() == "3999.9994 K" &&
+        solidDepth->GetInnerRML() == "0.0 cm" && peakConvectiveFlux->GetInnerRML() == "0 W/m²" &&
+        peakFluxDepth->GetInnerRML() == "—" && click("jump-one-day") && worldState.elapsedSimulationSeconds == 86400.0 &&
+        time->GetInnerRML() == "1.00 d" && temperature->GetInnerRML() == "2017.7 K" &&
+        surfaceMelt->GetInnerRML() == "94.9%" && subsurfaceMelt->GetInnerRML() == "100.0%" &&
+        solidDepth->GetInnerRML() == "0.0 cm" && peakConvectiveFlux->GetInnerRML() == "9.4e+05 W/m²" &&
+        peakFluxDepth->GetInnerRML() == "1.47 m" && meanTemperature->GetInnerRML() == "3999.9872 K" &&
         click("reset-time") &&
         click("jump-hundred-days") && worldState.elapsedSimulationSeconds == 100.0 * 86400.0 &&
-        time->GetInnerRML() == "100.00 d" && temperature->GetInnerRML() == "472.6 K" &&
+        time->GetInnerRML() == "100.00 d" && temperature->GetInnerRML() == "2016.5 K" &&
+        solidDepth->GetInnerRML() == "0.0 cm" && peakFluxDepth->GetInnerRML() == "22.5 m" &&
         click("reset-time") && worldState.elapsedSimulationSeconds == 0.0 &&
         time->GetInnerRML() == "0.0 s" && temperature->GetInnerRML() == "4000.0 K" &&
         click("jump-ten-years") && worldState.elapsedSimulationSeconds == 315'576'000.0 &&
-        time->GetInnerRML() == "10.00 y" && temperature->GetInnerRML() == "304.3 K" &&
-        subsurface->GetInnerRML() == "1257.5 K" && center->GetInnerRML() == "4000.0 K" &&
+        time->GetInnerRML() == "10.00 y" && temperature->GetInnerRML() == "2005.1 K" &&
+        surfaceMelt->GetInnerRML() == "93.1%" && subsurfaceMelt->GetInnerRML() == "100.0%" &&
         click("reset-time") &&
         click("jump-thousand-years") && worldState.elapsedSimulationSeconds == 31'557'600'000.0 &&
-        time->GetInnerRML() == "1.00 ky" && temperature->GetInnerRML() == "172.3 K";
+        time->GetInnerRML() == "1.00 ky" && temperature->GetInnerRML() == "1175.6 K" &&
+        surfaceMelt->GetInnerRML() == "0.0%" && solidDepth->GetInnerRML() == "0.8 cm";
+    bool equivalentJumps = passed && click("reset-time") && click("jump-hundred-days");
+    if (equivalentJumps) {
+        const auto directTemperature = temperature->GetInnerRML();
+        const auto directConvectiveFlux = peakConvectiveFlux->GetInnerRML();
+        const auto directSolidDepth = solidDepth->GetInnerRML();
+        equivalentJumps = click("reset-time");
+        for (int jump = 0; equivalentJumps && jump < 10; ++jump) {
+            equivalentJumps = click("jump-ten-days");
+        }
+        equivalentJumps = equivalentJumps && worldState.elapsedSimulationSeconds == 100.0 * 86400.0 &&
+            temperature->GetInnerRML() == directTemperature && peakConvectiveFlux->GetInnerRML() == directConvectiveFlux &&
+            solidDepth->GetInnerRML() == directSolidDepth;
+    }
     std::printf("[test] Thermal globe time controls, cooling and reset: %s\n", passed ? "PASS" : "FAIL");
-    return passed;
+    std::printf("[test] Ten ten-day jumps match one hundred-day jump: %s\n", equivalentJumps ? "PASS" : "FAIL");
+    return passed && equivalentJumps;
 }
 
 } // namespace derivean::application::test

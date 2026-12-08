@@ -25,11 +25,12 @@ std::vector<RadialThermalShell> buildRadialShells(
         const double midpointDepthMeters = std::midpoint(outerDepthMeters, innerDepthMeters);
         if (!shells.empty()) {
             auto& outerShell = shells.back();
+            outerShell.inwardBoundaryDepthMeters = outerDepthMeters;
             outerShell.inwardConductanceWattsPerSquareMeterKelvin =
                 sphere.thermalConductivityWattsPerMeterKelvin * outerRadiusRatio * outerRadiusRatio /
                 (midpointDepthMeters - outerShell.midpointDepthMeters);
         }
-        shells.push_back({midpointDepthMeters, volumetricHeatCapacity * volumePerSquareMeter, 0.0});
+        shells.push_back({midpointDepthMeters, volumetricHeatCapacity * volumePerSquareMeter});
         outerDepthMeters = innerDepthMeters;
         shellThicknessMeters *= shellGrowth;
     }

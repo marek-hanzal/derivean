@@ -5,7 +5,9 @@ namespace derivean::simulation::radialCooling {
 struct RadialThermalShell {
     double midpointDepthMeters;
     double heatCapacityJoulesPerSquareMeterKelvin;
-    double inwardConductanceWattsPerSquareMeterKelvin;
+    double inwardConductanceWattsPerSquareMeterKelvin = 0.0;
+    double inwardBoundaryDepthMeters = 0.0;
+    double inwardConvectiveConductanceWattsPerSquareMeterKelvin = 0.0;
     double temperatureDropKelvin = 0.0;
     double previousTemperatureDropKelvin = 0.0;
     double previousLatentLossEquivalentKelvin = 0.0;

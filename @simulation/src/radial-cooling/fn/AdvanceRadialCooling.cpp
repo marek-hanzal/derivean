@@ -29,14 +29,18 @@ double solveSurfaceTemperature(double availableTemperatureKelvin, double resista
     }
 }
 
-void prepareConductionFactors(std::span<RadialThermalShell> shells, double stepSeconds) noexcept {
+double inwardHeatConductance(const RadialThermalShell& shell) noexcept {
+    return shell.inwardConductanceWattsPerSquareMeterKelvin + shell.inwardConvectiveConductanceWattsPerSquareMeterKelvin;
+}
+
+void prepareHeatTransferFactors(std::span<RadialThermalShell> shells, double stepSeconds) noexcept {
     double inwardUncoupledFraction = 1.0;
     for (std::size_t shellIndex = shells.size(); shellIndex > 0U; --shellIndex) {
         auto& shell = shells[shellIndex - 1U];
         const double stepOverCapacity = stepSeconds / shell.heatCapacityJoulesPerSquareMeterKelvin;
-        const double inwardTransfer = shell.inwardConductanceWattsPerSquareMeterKelvin * stepOverCapacity;
+        const double inwardTransfer = inwardHeatConductance(shell) * stepOverCapacity;
         const double outwardTransfer = shellIndex > 1U
-            ? shells[shellIndex - 2U].inwardConductanceWattsPerSquareMeterKelvin * stepOverCapacity : 0.0;
+            ? inwardHeatConductance(shells[shellIndex - 2U]) * stepOverCapacity : 0.0;
         const double uncoupledDiagonal = 1.0 + shell.latentCapacityRatio + inwardTransfer * inwardUncoupledFraction;
         shell.inverseDiagonal = 1.0 / (uncoupledDiagonal + outwardTransfer);
         shell.inwardWeight = inwardTransfer * shell.inverseDiagonal;
@@ -73,7 +77,7 @@ std::optional<double> advanceRadialCooling(
             shell.temperatureDropKelvin < dropAtSolidus;
         shell.latentCapacityRatio = latentSlope < 1.0 ? (partiallyMolten ? latentSlope : 0.0) : latentSlope / 2.0;
     }
-    prepareConductionFactors(shells, stepSeconds);
+    prepareHeatTransferFactors(shells, stepSeconds);
     auto& surfaceShell = shells.front();
     const double midpointRadiusRatio = 1.0 - surfaceShell.midpointDepthMeters / sphere.radiusMeters;
     const double surfaceResistance = surfaceShell.midpointDepthMeters /

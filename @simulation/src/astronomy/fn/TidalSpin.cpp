@@ -1,8 +1,9 @@
-// Tidal rate, distance and phase share the same calibrated orbit and two spin branches (254 lines).
+// Tidal rate, distance and phase share the same calibrated orbit and two spin branches (256 lines).
 #include "astronomy/fn/TidalSpin.hpp"
 
 #include "astronomy/fn/DoubleDoubleAstronomyMath.hpp"
 #include "astronomy/type/TidalSpinRates.hpp"
+#include "gravity/constant/NewtonianGravitationalConstant.hpp"
 
 #include <algorithm>
 #include <numeric>
@@ -14,7 +15,8 @@ namespace {
 constexpr auto kZero = makeDoubleDouble(0.0);
 constexpr auto kOne = makeDoubleDouble(1.0);
 constexpr auto kMinimumNormalizedDistancePower = makeDoubleDouble(1.0e-12);
-constexpr auto kGravitationalConstantCubicMetersPerKilogramSecondSquared = makeDoubleDouble(6.67430e-11);
+constexpr auto kGravitationalConstantCubicMetersPerKilogramSecondSquared =
+    makeDoubleDouble(gravity::newtonianGravitationalConstantCubicMetersPerKilogramSecondSquared);
 
 DoubleDoubleValue computeFreeSpinRate(const TidalSpinRates& rates, const DoubleDoubleValue& distanceRoot) noexcept {
     return addDoubleDouble(

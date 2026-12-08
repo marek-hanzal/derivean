@@ -1,6 +1,7 @@
 #pragma once
 
 #include "phase-change/constant/DryPeridotitePhaseChange.hpp"
+#include "thermal-convection/constant/ReferenceSilicateConvection.hpp"
 #include "thermal-sphere/schema/ThermalSphereProperties.hpp"
 
 namespace derivean::simulation::thermalSphere {
@@ -15,6 +16,7 @@ inline constexpr ThermalSphereProperties referenceThermalSphere{
     .emissivity = 1.0,                                  // Ideal blackbody limit of the Stefan–Boltzmann law.
     .thermalConductivityWattsPerMeterKelvin = 5.0,       // Monteux, Qaddah & Andrault (2023), Table 1.
     .phaseChange = phaseChange::dryPeridotitePhaseChange,
+    .convection = thermalConvection::referenceSilicateConvection,
 };
 
 } // namespace derivean::simulation::thermalSphere

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "radial-cooling/schema/ConvectiveHeatReadings.hpp"
 #include "radial-cooling/schema/InteriorTemperatureReadings.hpp"
 #include "radiative-cooling/schema/RadiativeCoolingState.hpp"
 
@@ -11,6 +12,7 @@ struct RadialCoolingState {
     double surfaceMeltFraction;
     double initialEnergyJoulesPerSquareMeter;
     double interiorEnergyLossJoulesPerSquareMeter;
+    ConvectiveHeatReadings convection;
 };
 
 } // namespace derivean::simulation::radialCooling

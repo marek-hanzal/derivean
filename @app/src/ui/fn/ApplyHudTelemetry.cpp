@@ -198,6 +198,16 @@ void applyTelemetryReportToDocument(
         }
         setDocumentElementText(document, "thermal-globe-solid-surface-depth", formattedText);
     }
+    if (const auto& convection = report.convectiveHeat) {
+        std::snprintf(formattedText, sizeof(formattedText), "%.3g W/m²", convection->peakOutwardFluxWattsPerSquareMeter);
+        setDocumentElementText(document, "thermal-globe-peak-convective-flux", formattedText);
+        if (convection->peakOutwardFluxWattsPerSquareMeter > 0.0) {
+            std::snprintf(formattedText, sizeof(formattedText), "%.3g m", convection->peakFluxDepthMeters);
+            setDocumentElementText(document, "thermal-globe-peak-convective-flux-depth", formattedText);
+        } else {
+            setDocumentElementText(document, "thermal-globe-peak-convective-flux-depth", "—");
+        }
+    }
     if (auto* power = document.GetElementById("thermal-globe-power")) {
         std::snprintf(formattedText, sizeof(formattedText), "%.4e W", report.planetDiagnostics.instantaneousRadiatedPowerWatts);
         power->SetInnerRML(formattedText);
