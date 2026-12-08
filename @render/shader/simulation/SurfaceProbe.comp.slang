@@ -1,6 +1,6 @@
 // GPU surface probe owns height sampling for crosshair targeting, capsule contact, and collision patches.
 // The shared samplers preserve D1–D3 interpolation and D3 live terrain morphing (#108, #110, #120, #127).
-// Ray traversal and foot support selection each have their own include. (704 lines).
+// Ray traversal, crosshair column sampling, and foot support each have their own include. (682 lines).
 #include "simulation/ContinuumViscosity.slang"
 #include "simulation/SurfaceColumnElevation.slang"
 
@@ -315,29 +315,7 @@ float2 evaluateCurvedSurfaceDynamics(float2 positionMeters, out SurfaceCellState
     );
 }
 
-float4 readProbeDepthMomentumAndBedrock(uint domainIndex, int2 cell) {
-    const SurfaceCellState state = readSurfaceProbeCell(domainIndex, uint2(cell));
-    return float4(state.depthMomentumTemperature.xyz, state.substrateAndMaterial.x);
-}
-
-SurfaceCellState sampleProbeCrosshairColumn(
-    uint domainIndex, SurfaceHeightPatch patch, float2 fraction, SurfaceCellState owningCell
-) {
-    if (patch.interpolatesCellCenters) {
-        const int2 maximumCell = min(patch.minimumCell + 1, 511);
-        const float4 southWest = readProbeDepthMomentumAndBedrock(domainIndex, patch.minimumCell);
-        const float4 southEast = readProbeDepthMomentumAndBedrock(domainIndex, int2(maximumCell.x, patch.minimumCell.y));
-        const float4 northWest = readProbeDepthMomentumAndBedrock(domainIndex, int2(patch.minimumCell.x, maximumCell.y));
-        const float4 northEast = readProbeDepthMomentumAndBedrock(domainIndex, maximumCell);
-        const float4 column = lerp(lerp(southWest, southEast, fraction.x), lerp(northWest, northEast, fraction.x), fraction.y);
-        // Keep momentum with its depth for velocity recovery. Material and phase metadata belong to the hit cell.
-        owningCell.depthMomentumTemperature.xyz = column.xyz;
-        owningCell.substrateAndMaterial.x = column.w;
-        owningCell.enthalpyAndRates.y = interpolateSurfaceProbePatch(patch.cornerRatesMetersPerSecond, fraction);
-    }
-    return owningCell;
-}
-
+#include "simulation/SurfaceProbeColumnSampling.slang"
 #include "simulation/SurfaceProbeRayTraversal.slang"
 
 float computeProbeLiquidDepthMeters(SurfaceCellState cellState) {
