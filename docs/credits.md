@@ -4,6 +4,15 @@ Every physical equation, reference constant, numerical scheme, and library used 
 
 References to the retired local surface, shadow cascades, and anchor reprojection describe the implementation at [6b3802cc](https://github.com/marek-hanzal/derivean/blob/6b3802ccb8c55d74ac8941bb8be171d5a4da6530/docs/credits.md). The [archived surface contracts](surface-cut-reference.md) index its reproductions and data layouts.
 
+## Solid elasticity
+
+- **Anderson, O. L., & Isaak, D. G. (1995).** *Elastic Constants of Mantle Minerals at High Temperature.* Mineral Physics & Crystallography, AGU Reference Shelf 2, 64–97. [DOI](https://doi.org/10.1029/RF002p0064). Table 18 is based on **Isaak, D. G., Anderson, O. L., Goto, T., & Suzuki, I. (1989).** *Elasticity of single-crystal forsterite measured to 1700 K.* Journal of Geophysical Research, 94(B5), 5895–5906. [DOI](https://doi.org/10.1029/JB094iB05p05895).
+  - **Informs:** Table 18 gives aggregate adiabatic bulk and shear moduli of 112.9 and 68.6 GPa at 1200 K and ambient pressure, used in `@simulation/src/silicate-elasticity/constant/ForsteriteElasticity.hpp`.
+- **Ling, S. J., Sanny, J., & Moebs, W. (2016).** *University Physics, Volume 1.* OpenStax. [§12.3 Stress, Strain, and Elastic Modulus](https://openstax.org/books/university-physics-volume-1/pages/12-3-stress-strain-and-elastic-modulus) and [§8.1 Potential Energy of a System](https://openstax.org/books/university-physics-volume-1/pages/8-1-potential-energy-of-a-system).
+  - **Informs:** The uniaxial form of Hooke's law and the integral of force over displacement for recoverable work in `@simulation/src/elastic-compression/fn/EvaluateAxialCompression.cpp`.
+- **COMSOL AB (2017).** *COMSOL Multiphysics Reference Manual, version 5.3a.* [Linear Elastic Material](https://doc.comsol.com/5.3a/doc/com.comsol.help.comsol/COMSOL_ReferenceManual.pdf#page=863).
+  - **Informs:** The isotropic relation between Young's, bulk and shear moduli used to convert the measurements.
+
 ## Planetary Geometry & Numerical Methods
 
 - **DeRivean, original implementation.** [Engine Origin, revision 8dcee47f](https://github.com/marek-hanzal/derivean/tree/8dcee47f).
