@@ -1,4 +1,4 @@
-// Cohesive native GPU test runner and benchmark harness with --fast, --only <suite> filter, and per-suite timings (717 lines).
+// Cohesive native GPU test runner and benchmark harness with --fast, --only <suite> filter, and per-suite timings (723 lines).
 #include "AblationExperimentDurationContractTests.hpp"
 #include "CameraSubmergenceTests.hpp"
 #include "DepthTargetResizeTests.hpp"
@@ -118,6 +118,8 @@ int main(int argumentCount, char** argumentValues) {
             ok = application::test::verifyNearSurfaceMotion(graphicsDevice);
         } else if (std::strcmp(suiteName, "submerged-light") == 0) {
             ok = application::test::verifySubmergedLight(graphicsDevice);
+        } else if (std::strcmp(suiteName, "shared-replay-fence") == 0) {
+            ok = application::test::verifySharedReplayFenceRetirement(graphicsDevice);
         } else if (std::strcmp(suiteName, "readback") == 0) {
             ok = application::test::verifyAsyncPlanetReadbackSurvival(graphicsDevice);
         } else if (std::strcmp(suiteName, "phase") == 0) {
@@ -454,6 +456,9 @@ int main(int argumentCount, char** argumentValues) {
     const bool radiativeCoolingVerified = runTimedSuite("radiativeSlice1And76", [&]() {
         return application::test::verifyRadiativeCoolingAndDeepTimeJump(graphicsDevice);
     });
+    const bool sharedReplayFenceVerified = runTimedSuite("sharedReplayFence161", [&]() {
+        return application::test::verifySharedReplayFenceRetirement(graphicsDevice);
+    });
     const bool asyncReadbackVerified = runTimedSuite("asyncReadback75", [&]() {
         return application::test::verifyAsyncPlanetReadbackSurvival(graphicsDevice);
     });
@@ -625,6 +630,7 @@ int main(int argumentCount, char** argumentValues) {
         depthTargetResizeVerified &&
         horizonSubmissionVerified &&
         radiativeCoolingVerified &&
+        sharedReplayFenceVerified &&
         asyncReadbackVerified &&
         localGameClockVerified &&
         hudFrameTimingVerified &&
