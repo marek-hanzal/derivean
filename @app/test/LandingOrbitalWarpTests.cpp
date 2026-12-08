@@ -1,5 +1,6 @@
-// Cohesive GPU landing transition tests for authoritative surface control and orbital warp cancellation (328 lines).
+// Cohesive GPU landing transition tests for authoritative surface control, world reset, and orbital warp cancellation (423 lines).
 #include "GpuContractTests.hpp"
+#include "LandingResetTests.hpp"
 
 #include "math/fn/Vector3DoubleOperations.hpp"
 #include "player/fn/ComputePlayerMapPose.hpp"
@@ -218,6 +219,100 @@ bool verifyLandingCancelsOrbitalWarp(const GraphicsDevice& graphicsDevice) {
     }
     std::printf("[test-gpu] #214 landing clears orbital warp on new, same-site, cached, and cancelled-frame arrivals\n");
     return true;
+}
+
+bool verifyResetCancelsLanding(const GraphicsDevice& graphicsDevice) {
+    using namespace engine::world;
+    constexpr int liveStepCount = 12;
+    constexpr double progressAwaitingArrivalProbe = 0.99;
+
+    const auto verifyResetAtLandingStage = [&](bool awaitingArrivalProbe) {
+        auto worldState = createInitialSimulationWorld(42ULL);
+        worldState.isSimulationPaused = true;
+        GpuSimulationEngine simulationEngine;
+        if (!simulationEngine.initialize(graphicsDevice, worldState)) {
+            return false;
+        }
+        const auto initialDirection = worldState.surfaceAnchor.anchorDirection;
+        const auto oppositeDirection = simulation::math::scaleVector(initialDirection, -1.0);
+        switchActiveViewMode(worldState, ViewMode::OrbitalGlobe);
+        landAtPlanetDirection(worldState, oppositeDirection);
+        simulationEngine.preparePendingSurfaceTransition(worldState);
+        if (worldState.activeViewMode != ViewMode::SurfaceVoxels) {
+            return false;
+        }
+        for (int stepIndex = 0; stepIndex < liveStepCount; ++stepIndex) {
+            if (!dispatchLandingFrame(graphicsDevice, simulationEngine, worldState, kCanonicalMicroStepSeconds, false)) {
+                return false;
+            }
+        }
+
+        simulationEngine.setReplayStepBudgetPerFrame(1U);
+        switchActiveViewMode(worldState, ViewMode::OrbitalGlobe);
+        landAtPlanetDirection(worldState, initialDirection);
+        simulationEngine.preparePendingSurfaceTransition(worldState);
+        const int replayFrameLimit = awaitingArrivalProbe ? liveStepCount * 2 : 1;
+        for (int frameIndex = 0;
+             frameIndex < replayFrameLimit &&
+                 worldState.pendingSurfaceTransition.replayProgressFraction < progressAwaitingArrivalProbe;
+             ++frameIndex) {
+            // Dispatch replay without preparing the next frame, which would consume the arrival probe.
+            if (!dispatchLandingFrame(graphicsDevice, simulationEngine, worldState, 0.0, false)) {
+                return false;
+            }
+        }
+        const double progressBeforeReset = worldState.pendingSurfaceTransition.replayProgressFraction;
+        const bool reachedStage = awaitingArrivalProbe
+            ? progressBeforeReset == progressAwaitingArrivalProbe
+            : progressBeforeReset > 0.0 && progressBeforeReset < progressAwaitingArrivalProbe;
+        if (!reachedStage || !simulationEngine.isSurfaceTransitionInProgress() ||
+            !worldState.pendingSurfaceTransition.isReplayInProgress || worldState.activeViewMode != ViewMode::OrbitalGlobe) {
+            std::fprintf(stderr, "[test-gpu] FAILED (#349 setup): expected landing stage, progress=%.3f\n", progressBeforeReset);
+            return false;
+        }
+
+        const auto landingIsCleared = [&] {
+            const auto& landing = worldState.pendingSurfaceTransition;
+            return !landing.pendingRegionSwitch && !landing.isReplayInProgress &&
+                landing.replayProgressFraction == SurfaceLandingTransition{}.replayProgressFraction &&
+                !landing.departingPlayerMapPose;
+        };
+        const auto resetIsPendingInOrbit = [&] {
+            return worldState.requiresGpuPlanetReset && worldState.requiresGpuSurfaceReset &&
+                worldState.activeViewMode == ViewMode::OrbitalGlobe && landingIsCleared() &&
+                worldState.latestSurfaceProbeResult.probeAnchorGeneration != worldState.surfaceAnchorGeneration;
+        };
+        resetSimulationWorld(worldState);
+        simulationEngine.preparePendingSurfaceTransition(worldState);
+        const bool preparationKeptReset = resetIsPendingInOrbit();
+        if (!dispatchLandingFrame(graphicsDevice, simulationEngine, worldState, 0.0, true)) {
+            return false;
+        }
+        simulationEngine.preparePendingSurfaceTransition(worldState);
+        const bool cancellationKeptReset = resetIsPendingInOrbit();
+        if (!dispatchLandingFrame(graphicsDevice, simulationEngine, worldState, 0.0, false)) {
+            return false;
+        }
+        simulationEngine.preparePendingSurfaceTransition(worldState);
+        const bool resetCommittedInOrbit = !worldState.requiresGpuPlanetReset && !worldState.requiresGpuSurfaceReset &&
+            worldState.activeViewMode == ViewMode::OrbitalGlobe && landingIsCleared() &&
+            !simulationEngine.isSurfaceTransitionInProgress() && worldState.elapsedSimulationSeconds == 0.0 &&
+            worldState.completedSimulationSteps == 0ULL &&
+            worldState.latestSurfaceProbeResult.probeAnchorGeneration == worldState.surfaceAnchorGeneration;
+        switchActiveViewMode(worldState, ViewMode::SurfaceVoxels);
+        const bool returnedToSurface = worldState.activeViewMode == ViewMode::SurfaceVoxels;
+        const bool passed = preparationKeptReset && cancellationKeptReset && resetCommittedInOrbit && returnedToSurface;
+        std::printf(
+            "[test-gpu] #349 %s at %.3f: reset prepared=%d cancel retried=%d committed in orbit=%d Tab returns=%d (%s)\n",
+            awaitingArrivalProbe ? "awaiting probe" : "replaying", progressBeforeReset, preparationKeptReset,
+            cancellationKeptReset, resetCommittedInOrbit, returnedToSurface, passed ? "PASS" : "FAIL"
+        );
+        return passed;
+    };
+
+    const bool resetWhileReplaying = verifyResetAtLandingStage(false);
+    const bool resetWhileAwaitingProbe = verifyResetAtLandingStage(true);
+    return resetWhileReplaying && resetWhileAwaitingProbe;
 }
 
 bool verifySurfaceControlWaitsForLanding(const GraphicsDevice& graphicsDevice) {
