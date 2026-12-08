@@ -1,16 +1,17 @@
-#include "radial-cooling/fn/AdvanceRadialCooling.hpp"
+#include "thermal-column/fn/AdvanceThermalColumn.hpp"
 
 #include "material/fn/BlackbodyRadiation.hpp"
 #include "phase-change/fn/PhaseThermodynamics.hpp"
 #include "radiating-surface/fn/SolveRadiatingSurfaceTemperature.hpp"
-#include "radiating-surface/fn/ComputeSphericalSurfaceResistance.hpp"
 
 #include <cmath>
 #include <limits>
 
-namespace derivean::simulation::radialCooling {
+namespace derivean::simulation::thermalColumn {
 
 namespace {
+
+using radialCooling::RadialThermalShell;
 
 double inwardHeatConductance(const RadialThermalShell& shell) noexcept {
     return shell.inwardConductanceWattsPerSquareMeterKelvin + shell.inwardConvectiveConductanceWattsPerSquareMeterKelvin;
@@ -35,11 +36,15 @@ void prepareHeatTransferFactors(std::span<RadialThermalShell> shells, double ste
 
 } // namespace
 
-std::optional<double> advanceRadialCooling(
+std::optional<double> advanceThermalColumn(
     std::span<RadialThermalShell> shells,
     const thermalSphere::ThermalSphereProperties& sphere,
+    double surfaceResistance,
     double stepSeconds
 ) noexcept {
+    if (shells.empty()) {
+        return std::nullopt;
+    }
     const double latentSlope = phaseChange::computeLatentEnthalpySlopeRatio(
         sphere.specificHeatCapacityJoulesPerKilogramKelvin, sphere.phaseChange
     );
@@ -62,8 +67,6 @@ std::optional<double> advanceRadialCooling(
     }
     prepareHeatTransferFactors(shells, stepSeconds);
     auto& surfaceShell = shells.front();
-    const double surfaceResistance = radiatingSurface::computeSphericalSurfaceResistance(
-        surfaceShell.midpointDepthMeters, sphere.radiusMeters, sphere.thermalConductivityWattsPerMeterKelvin);
     const double surfaceResponse = stepSeconds / surfaceShell.heatCapacityJoulesPerSquareMeterKelvin *
         surfaceShell.inverseDiagonal;
 
@@ -113,4 +116,4 @@ std::optional<double> advanceRadialCooling(
     return std::nullopt;
 }
 
-} // namespace derivean::simulation::radialCooling
+} // namespace derivean::simulation::thermalColumn

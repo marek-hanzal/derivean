@@ -54,6 +54,7 @@ int runGranularSlopeTests();
 int runGranularPileTests();
 int runGranularSurfaceTests();
 int runGranularSurfaceBedTests();
+int runThermalColumnPairTests();
 int runPlaneCouetteFlowTests();
 int runPlanePoiseuilleFlowTests();
 int runViscousMomentumExchangeTests();
@@ -782,6 +783,7 @@ int main() {
     failureCount += derivean::simulation::test::runGranularPileTests();
     failureCount += derivean::simulation::test::runGranularSurfaceTests();
     failureCount += derivean::simulation::test::runGranularSurfaceBedTests();
+    failureCount += derivean::simulation::test::runThermalColumnPairTests();
     failureCount += derivean::simulation::test::runPlaneCouetteFlowTests();
     failureCount += derivean::simulation::test::runPlanePoiseuilleFlowTests();
     failureCount += derivean::simulation::test::runViscousMomentumExchangeTests();

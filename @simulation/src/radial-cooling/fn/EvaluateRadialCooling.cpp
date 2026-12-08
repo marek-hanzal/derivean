@@ -2,13 +2,14 @@
 
 #include "material/fn/BlackbodyRadiation.hpp"
 #include "phase-change/fn/PhaseThermodynamics.hpp"
-#include "radial-cooling/fn/AdvanceRadialCooling.hpp"
 #include "radial-cooling/fn/BuildRadialShells.hpp"
 #include "radial-cooling/fn/FindRadialThresholdDepth.hpp"
 #include "radial-cooling/fn/MeasureConvectiveHeat.hpp"
 #include "radial-cooling/fn/PrepareRadialConvection.hpp"
 #include "thermal-sphere/fn/BuildSphericalThermalReservoir.hpp"
 #include "radiating-surface/fn/ComputeRadiationResistanceLength.hpp"
+#include "radiating-surface/fn/ComputeSphericalSurfaceResistance.hpp"
+#include "thermal-column/fn/AdvanceThermalColumn.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -72,6 +73,11 @@ std::optional<RadialCoolingState> evaluateRadialCooling(
     const double firstShellThicknessMeters = std::min(sphere.radiusMeters, radiationLengthMeters / samplesPerDoubling);
     const double growth = std::exp2(1.0 / samplesPerDoubling);
     auto shells = buildRadialShells(sphere, firstShellThicknessMeters, growth);
+    if (shells.empty()) {
+        return std::nullopt;
+    }
+    const double surfaceResistance = radiatingSurface::computeSphericalSurfaceResistance(
+        shells.front().midpointDepthMeters, sphere.radiusMeters, sphere.thermalConductivityWattsPerMeterKelvin);
     // Resolve the changing buoyancy and phase boundary in the lagged transport coefficient.
     // See the radial convection resolution check in docs/architecture.md.
     constexpr double convectiveTimeRefinementFactor = 4.0;
@@ -85,7 +91,7 @@ std::optional<RadialCoolingState> evaluateRadialCooling(
         const double stepSeconds = std::min(elapsedSeconds - currentSeconds,
             std::max(firstStepSeconds, currentSeconds * (temporalGrowth - 1.0)));
         prepareRadialConvection(shells, sphere, surfaceTemperature);
-        const auto nextSurfaceTemperature = advanceRadialCooling(shells, sphere, stepSeconds);
+        const auto nextSurfaceTemperature = thermalColumn::advanceThermalColumn(shells, sphere, surfaceResistance, stepSeconds);
         if (!nextSurfaceTemperature) {
             return std::nullopt;
         }
