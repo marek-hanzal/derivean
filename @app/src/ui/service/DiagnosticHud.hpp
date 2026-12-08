@@ -7,6 +7,7 @@
 #include "orbit/time/type/DesktopTimeControl.hpp"
 #include "closed-settling-inspector/fn/ApplyClosedSettlingReadings.hpp"
 #include "segregation-inspector/fn/ApplySegregationComparison.hpp"
+#include "settled-cooling-inspector/fn/ApplySettledCoolingReadings.hpp"
 #include "settling-enthalpy-inspector/fn/ApplyCoupledSettlingReadings.hpp"
 #include "ui/service/InterfaceFileBackend.hpp"
 #include "ui/service/InterfaceRenderBackend.hpp"
@@ -55,6 +56,7 @@ public:
         const simulation::radialSegregation::RadialSegregationState& seeded);
     void updateMixtureCooling(const simulation::mixtureCooling::MixtureCoolingState& state);
     void updateClosedSettling(const simulation::settlingEnthalpy::SettlingRegion& region);
+    void updateSettledCooling(const simulation::mixtureRadialCooling::MixtureRadialCoolingState& cooling);
     void updateCoupledSettling(const simulation::settlingEnthalpy::CoupledSettlingState& state);
     void renderOverlay(SDL_GPUCommandBuffer* commandBuffer, SDL_GPUTexture* colorTargetTexture);
     void finishFrameSubmission(bool wasSubmitted) noexcept;

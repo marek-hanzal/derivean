@@ -11,6 +11,7 @@
 #include "radial-cooling/constant/ReferenceRadialProbe.hpp"
 #include "radial-cooling/fn/EvaluateRadialCooling.hpp"
 #include "segregation-inspector/fn/PublishSegregationComparison.hpp"
+#include "settled-cooling-inspector/fn/PublishSettledCooling.hpp"
 #include "settling-enthalpy-inspector/fn/PublishCoupledSettling.hpp"
 #include "thermal-globe/fn/DrawThermalGlobe.hpp"
 #include "thermal-sphere/constant/ReferenceThermalSphere.hpp"
@@ -49,7 +50,7 @@ int runDesktopWindow(SDL_Window* mainWindow, const PreviewWindow& previewWindow)
         return 1;
     }
     const Preview preview = previewWindow.kind;
-    const bool drawGlobe = preview == Preview::Globe;
+    const bool drawGlobe = preview == Preview::Globe || preview == Preview::SettledCooling;
     auto* thermalPipeline = drawGlobe ? render::world::acquireThermalGlobePipeline(graphicsDevice) : nullptr;
     if (drawGlobe && thermalPipeline == nullptr) {
         std::fprintf(stderr, "[application] Could not initialize the thermal globe pipeline: %s\n", SDL_GetError());
@@ -87,6 +88,15 @@ int runDesktopWindow(SDL_Window* mainWindow, const PreviewWindow& previewWindow)
             .isSimulationPaused = worldState.isSimulationPaused,
             .worldElapsedSimulationClock = worldState.elapsedSimulationClock,
         };
+        if (preview == Preview::SettledCooling) {
+            diagnosticOverlay.updateTelemetry(report);
+            const auto temperature = application::ui::publishSettledCooling(diagnosticOverlay, worldState.elapsedSimulationSeconds);
+            if (!temperature) {
+                return false;
+            }
+            surfaceTemperatureKelvin = *temperature;
+            return true;
+        }
         if (!drawGlobe) {
             diagnosticOverlay.updateTelemetry(report);
             if (preview == Preview::ClosedSphere) {

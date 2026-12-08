@@ -188,6 +188,12 @@ void DiagnosticHud::updateClosedSettling(const simulation::settlingEnthalpy::Set
     }
 }
 
+void DiagnosticHud::updateSettledCooling(const simulation::mixtureRadialCooling::MixtureRadialCoolingState& cooling) {
+    if (document_ != nullptr) {
+        applySettledCoolingReadings(*document_, cooling);
+    }
+}
+
 void DiagnosticHud::updateCoupledSettling(const simulation::settlingEnthalpy::CoupledSettlingState& state) {
     if (document_ != nullptr) {
         applyCoupledSettlingReadings(*document_, state);
