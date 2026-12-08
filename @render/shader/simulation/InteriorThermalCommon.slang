@@ -1,7 +1,7 @@
 #pragma once
 // Cohesive Slice 4.1 + 4.2b + 4.3 deep interior mantle reservoir, 4-isotope radiogenic heating, 2-layer emergent Rayleigh-Benard
 // convection & Turing lateral inhibition, heat-pipe, continuous Stefan growth/erosion, piecewise enthalpy-regime geothermal exchange (#141),
-// 3-layer separation, Shaw (1970) & Katz et al. (2003) melt-capped batch melting, felsic conservation & Airy isostasy (1612 lines).
+// 3-layer separation, Shaw (1970) & Katz et al. (2003) melt-capped batch melting, felsic conservation & Airy isostasy (1607 lines).
 // References: Rayleigh (1916); Malkus & Veronis (1958); Chandrasekhar (1961); Turing (1952); Solomatov (1995, 2000); Turcotte & Schubert (2014); Korenaga (2008); Dye (2012); Sleep (1990); Schubert et al. (2001); Moore & Webb (2013); Corless & Jeffrey (2002); Voller, Cross & Markatos (1987); Airy (1855); McKenzie & Bickle (1988); Katz et al. (2003); Shaw (1970); Taylor & McLennan (1985); Hawkesworth & Kemp (2006).
 #include "simulation/PhaseEquilibriumCommon.slang"
 #include "simulation/CrustAge.slang"
@@ -1357,6 +1357,11 @@ void advanceCrustalDifferentiationAndIsostasyGpu(
             chemCrust = crustMass / initialRhoCrust;
         }
 
+        // Age belongs to rigid crust even when the mantle supplies no new material.
+        crustAgeWords = isRheologicallyLocked
+            ? addCrustAgeDurationGpu(crustAgeWords, crustAgeDurationWords)
+            : uint3(0u);
+
         const float totalExtractMeters = max(0.0, primaryExtractMeters + volcanicExtractMeters);
         const float excessAboveSolidusKelvin = computeMantleExcessAboveSolidusKelvinGpu(
             reservoirParams.x,
@@ -1472,10 +1477,10 @@ void advanceCrustalDifferentiationAndIsostasyGpu(
                             actualMinFelsic,
                             actualMaxFelsic
                         );
-                        const float survivingFraction = oldCrustMass / newCrustMass;
-                        crustAgeWords = retainCrustAgeFractionGpu(
-                            addCrustAgeDurationGpu(crustAgeWords, crustAgeDurationWords), survivingFraction
-                        );
+                        if (isRheologicallyLocked) {
+                            const float survivingCrustFraction = oldCrustMass / newCrustMass;
+                            crustAgeWords = retainCrustAgeFractionGpu(crustAgeWords, survivingCrustFraction);
+                        }
                         crustMass = newCrustMass;
                         felsicFrac = newFelsicFrac;
                         mantleSourceMassDelta -= actualAddedMass;
@@ -1521,19 +1526,9 @@ void advanceCrustalDifferentiationAndIsostasyGpu(
                                 replenishedAddedMass
                             );
                         }
-                    } else if (isRheologicallyLocked) {
-                        crustAgeWords = addCrustAgeDurationGpu(crustAgeWords, crustAgeDurationWords);
                     }
-                } else if (isRheologicallyLocked) {
-                    crustAgeWords = addCrustAgeDurationGpu(crustAgeWords, crustAgeDurationWords);
                 }
-            } else if (isRheologicallyLocked) {
-                crustAgeWords = addCrustAgeDurationGpu(crustAgeWords, crustAgeDurationWords);
             }
-        } else if (isRheologicallyLocked) {
-            crustAgeWords = addCrustAgeDurationGpu(crustAgeWords, crustAgeDurationWords);
-        } else {
-            crustAgeWords = uint3(0u);
         }
 
         const float preReworkRho = computeCrustBulkDensityGpu(diffDensityParams, felsicFrac);
