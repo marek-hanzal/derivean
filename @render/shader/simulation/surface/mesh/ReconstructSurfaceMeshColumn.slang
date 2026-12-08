@@ -14,7 +14,7 @@ SurfaceMeshColumnGeometry reconstructSurfaceMeshColumn(
 
     // Treat slopes up to ~63 deg as continuous connected mountain terrain; only true sheer cliffs (>2*dx
     // and >2 m) disconnect corners and emit vertical cliff walls (#88, #108).
-    const float cliffThresholdMeters = max(2.0, 2.0 * cellSpacingMeters);
+    const float cliffThresholdMeters = computeSurfaceCliffThresholdMeters(cellSpacingMeters);
 
     float continuousHeightSouthWest, continuousTemperatureSouthWest; float3 continuousNormalSouthWest;
     float continuousHeightSouthEast, continuousTemperatureSouthEast; float3 continuousNormalSouthEast;

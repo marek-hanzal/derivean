@@ -1,4 +1,4 @@
-// Ray traversal, crosshair column sampling, and foot support each have their own include. (676 lines).
+// Ray traversal, crosshair column sampling, and foot support each have their own include. (247 lines).
 #include "simulation/math/AccurateSinc.slang"
 #include "simulation/material/SpecificEnthalpy.slang"
 #include "simulation/ContinuumViscosity.slang"
@@ -76,6 +76,7 @@ static const float kCoarsePatchSpacingMeters = 1.0;
 #include "simulation/probe/SurfaceHeightPatch.slang"
 #include "simulation/probe/SurfaceProbeHeightInterpolation.slang"
 #include "simulation/probe/SurfaceProbeColumnSampling.slang"
+#include "simulation/probe/SurfaceProbeLiquidGeometry.slang"
 #include "simulation/probe/SurfaceProbeRayTraversal.slang"
 #include "simulation/probe/SurfaceProbeLiquidColumn.slang"
 #include "simulation/probe/SurfaceProbeFootSupport.slang"
