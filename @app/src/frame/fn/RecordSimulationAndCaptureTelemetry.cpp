@@ -15,7 +15,8 @@ engine::world::FrameDiagnosticReport recordSimulationAndCaptureTelemetry(
     double frameDeltaSeconds,
     double framesPerSecond,
     double previousFramePreparationAndSubmissionMilliseconds,
-    bool requestPlanetSnapshot
+    bool requestPlanetSnapshot,
+    const engine::globe::GlobeRaycastHit& orbitalGlobeHit
 ) {
     const bool orbitalWarpPending = engine::world::hasActiveOrbitalTimeWarpWork(worldState);
     const engine::camera::CameraRay crosshairRay =
@@ -77,7 +78,8 @@ engine::world::FrameDiagnosticReport recordSimulationAndCaptureTelemetry(
         normalizedPointer.x,
         normalizedPointer.y,
         framesPerSecond,
-        previousFramePreparationAndSubmissionMilliseconds
+        previousFramePreparationAndSubmissionMilliseconds,
+        orbitalGlobeHit
     );
 }
 

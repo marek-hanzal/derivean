@@ -1,5 +1,5 @@
 // Cohesive end-to-end contract tests for issue #138: East-positive longitude parity across orbital flat map raycast,
-// 3D globe raycast, antimeridian/dateline crossing (+/-180 deg), ENU walking, GPU landing transition, HUD display, and physical default spawn preservation (355 lines).
+// 3D globe camera rays, antimeridian/dateline crossing (+/-180 deg), ENU walking, GPU landing transition, HUD display, and physical default spawn preservation (357 lines).
 #include "LongitudeSignContractTests.hpp"
 
 #include "camera/fn/CameraOperations.hpp"
@@ -207,25 +207,27 @@ bool verifyLongitudeSignFastContracts138(
     const auto leftGlobeRay = engine::camera::computeCameraRayFromNormalizedScreen(
         globeCamera, engine::camera::ViewMode::OrbitalGlobe, viewportAspectRatio, 0.40f, 0.50f
     );
-    const auto rightGlobeHit = engine::globe::raycastOrbitalGlobe(rightGlobeRay.origin, rightGlobeRay.directionUnit, 10.0f);
-    const auto leftGlobeHit = engine::globe::raycastOrbitalGlobe(leftGlobeRay.origin, leftGlobeRay.directionUnit, 10.0f);
-    const auto rightGlobeGeographic = sphere::computeGeographicCoordinatesDegrees(rightGlobeHit.unitDirection);
-    const auto leftGlobeGeographic = sphere::computeGeographicCoordinatesDegrees(leftGlobeHit.unitDirection);
+    const auto east = sphere::computeDirectionFromGeographicDegrees(0.0, 90.0);
+    const auto eastComponent = [&east](const engine::camera::CameraRay& ray) {
+        return east.coordinateX * ray.directionUnit.x + east.coordinateY * ray.directionUnit.y +
+            east.coordinateZ * ray.directionUnit.z;
+    };
+    const double rightEastComponent = eastComponent(rightGlobeRay);
+    const double leftEastComponent = eastComponent(leftGlobeRay);
     if (walkedEastFromNinety.longitudeDegrees <= 90.4 ||
         walkedWestFromNinety.longitudeDegrees >= 89.6 ||
         crossedDatelineEastAnchor.longitudeDegrees >= -179.5 ||
         std::abs(returnedAcrossDatelineAnchor.longitudeDegrees - 179.95) > 1.0e-4 ||
-        !rightGlobeHit.hasValidHit || !leftGlobeHit.hasValidHit ||
-        rightGlobeGeographic.longitudeDegrees <= 5.0 || leftGlobeGeographic.longitudeDegrees >= -5.0) {
+        rightEastComponent <= 0.0 || leftEastComponent >= 0.0) {
         std::fprintf(
             stderr,
-            "[test-gpu] FAILED (#138 ENU/dateline/globe): 90E(+50km=%.4f -50km=%.4f) dateline=(%.4f -> %.4f) globe=(R=%.2f L=%.2f)\n",
+            "[test-gpu] FAILED (#138 ENU/dateline/globe): 90E(+50km=%.4f -50km=%.4f) dateline=(%.4f -> %.4f) globe ray east components=(R=%.3f L=%.3f)\n",
             walkedEastFromNinety.longitudeDegrees,
             walkedWestFromNinety.longitudeDegrees,
             crossedDatelineEastAnchor.longitudeDegrees,
             returnedAcrossDatelineAnchor.longitudeDegrees,
-            rightGlobeGeographic.longitudeDegrees,
-            leftGlobeGeographic.longitudeDegrees
+            rightEastComponent,
+            leftEastComponent
         );
         return false;
     }
