@@ -1,0 +1,174 @@
+#include "RadiogenicExchangeTests.hpp"
+
+#include "GpuContractTestHelpers.hpp"
+#include "interior/fn/InteriorProperties.hpp"
+#include "material/fn/MaterialCatalog.hpp"
+#include "material/fn/PhaseEquilibrium.hpp"
+#include "planet/fn/InitializePlanetState.hpp"
+#include "sphere/fn/BuildVoronoiSphereGrid.hpp"
+
+#include <cmath>
+#include <cstdio>
+
+namespace derivean::application::test {
+namespace {
+
+constexpr double monthSeconds = 365.25 * 86400.0 / 12.0;
+constexpr double conductanceWattsPerSquareMeterKelvin = 3.0;
+constexpr double columnDepthMeters = 1.0;
+constexpr double sourceTemperatureRiseKelvin = 30.0;
+
+// Closed-form convolution of a constant source with the two-reservoir relaxation kernel.
+double expectedExchangeJoulesPerSquareMeter(
+    double capacityJoulesPerSquareMeterKelvin, double contrastKelvin,
+    double heatingRateKelvinPerSecond, double durationSeconds
+) {
+    const double relaxationSeconds = capacityJoulesPerSquareMeterKelvin / conductanceWattsPerSquareMeterKelvin;
+    const double relaxedFraction = -std::expm1(-durationSeconds / relaxationSeconds);
+    return capacityJoulesPerSquareMeterKelvin * (
+        contrastKelvin * relaxedFraction + heatingRateKelvinPerSecond *
+            (durationSeconds - relaxationSeconds * relaxedFraction)
+    );
+}
+
+bool verifyRadiogenicExchangeCase(
+    const render::device::GraphicsDevice& graphicsDevice, bool startsOnMeltingPlateau,
+    double initialLiquidContrastKelvin, std::uint32_t intervalCount
+) {
+    using namespace simulation;
+    auto worldState = engine::world::createInitialSimulationWorld(190ULL);
+    auto& configuration = worldState.planetConfiguration;
+    configuration.targetCellSpacingKilometers = 1500.0;
+    configuration.primaryFluidMaterial = material::MaterialIdentifier::Water;
+    configuration.referenceFluidDepthMeters = columnDepthMeters;
+    configuration.initialWaveAmplitudeMeters = 0.0;
+    configuration.initialTemperatureAnomalyKelvin = 0.0;
+    configuration.minimumTemperatureKelvin = 100.0;
+    configuration.enableRadiativeCoolingToSpace = false;
+    configuration.astronomyConfiguration.enableSolarInsolation = false;
+
+    const auto water = material::getMaterialProperties(material::MaterialIdentifier::Water);
+    const double volumetricHeatCapacity = water.referenceDensityKilogramsPerCubicMeter *
+        water.specificHeatCapacityJoulesPerKilogramKelvin;
+    const double liquidCapacity = columnDepthMeters * volumetricHeatCapacity;
+    const double surfaceTemperatureKelvin = startsOnMeltingPlateau ? water.solidusTemperatureKelvin : 290.0;
+    const double initialContrastKelvin = startsOnMeltingPlateau ? 0.0 : initialLiquidContrastKelvin;
+    auto& interiorConfiguration = configuration.interiorConfiguration;
+    interiorConfiguration.enableCrustalGrowth = false;
+    interiorConfiguration.enableMantleConvectionAndPlumes = false;
+    interiorConfiguration.enableDifferentiationAndIsostasy = false;
+    interiorConfiguration.crustThermalConductivityWattsPerMeterKelvin = conductanceWattsPerSquareMeterKelvin;
+    interiorConfiguration.convectiveBoundaryLayerMinimumThicknessMeters = 1.0;
+    interiorConfiguration.initialCrustThicknessMeters = 0.0;
+    interiorConfiguration.initialMantlePerturbationRmsKelvin = 0.0;
+    interiorConfiguration.initialMantlePotentialTemperatureKelvin = surfaceTemperatureKelvin + initialContrastKelvin;
+    interiorConfiguration.mantleEffectiveThermalThicknessMeters = 1.0;
+    interiorConfiguration.enableRadiogenicDecay = true;
+    interiorConfiguration.radiogenicReferenceAgeSeconds = configuration.astronomyConfiguration.initialEpochAgeSeconds;
+    interiorConfiguration.uranium238HalfLifeSeconds = 1.0e18 * monthSeconds;
+    interiorConfiguration.uranium238PresentPowerWattsPerKilogram = sourceTemperatureRiseKelvin *
+        interiorConfiguration.mantleSpecificHeatCapacityJoulesPerKilogramKelvin / monthSeconds;
+    interiorConfiguration.uranium235PresentPowerWattsPerKilogram = 0.0;
+    interiorConfiguration.thorium232PresentPowerWattsPerKilogram = 0.0;
+    interiorConfiguration.potassium40PresentPowerWattsPerKilogram = 0.0;
+
+    const double mantleCapacity = interiorConfiguration.mantleReferenceDensityKilogramsPerCubicMeter *
+        interiorConfiguration.mantleEffectiveThermalThicknessMeters *
+        interiorConfiguration.mantleSpecificHeatCapacityJoulesPerKilogramKelvin;
+    const double reducedLiquidCapacity = 1.0 / (1.0 / liquidCapacity + 1.0 / mantleCapacity);
+    const double heatingRate = sourceTemperatureRiseKelvin / monthSeconds;
+    const double phaseChangeTimeSeconds = startsOnMeltingPlateau ? monthSeconds / 3.0 : 0.0;
+    // Choose the initial latent headroom so the analytic phase boundary occurs exactly at one third of the interval.
+    const double latentExchange = expectedExchangeJoulesPerSquareMeter(
+        mantleCapacity, initialContrastKelvin, heatingRate, phaseChangeTimeSeconds
+    );
+    const double contrastAtLiquidStart = initialContrastKelvin + heatingRate * phaseChangeTimeSeconds -
+        latentExchange / mantleCapacity;
+    const double expectedSurfaceGain = latentExchange + expectedExchangeJoulesPerSquareMeter(
+        reducedLiquidCapacity, contrastAtLiquidStart, heatingRate, monthSeconds - phaseChangeTimeSeconds
+    );
+    const double liquidusEnthalpy = material::computeLiquidusSpecificEnthalpyEquivalentKelvin(
+        material::MaterialIdentifier::Water
+    );
+    const double initialEnthalpy = startsOnMeltingPlateau
+        ? liquidusEnthalpy - latentExchange / liquidCapacity
+        : material::computeSpecificEnthalpyEquivalentKelvin(surfaceTemperatureKelvin, material::MaterialIdentifier::Water);
+    const auto equilibrium = material::equilibratePhaseFromEnthalpy(initialEnthalpy, material::MaterialIdentifier::Water);
+
+    worldState.planetGrid = sphere::buildVoronoiSphereGrid(
+        configuration.targetCellSpacingKilometers, configuration.planetRadiusMeters, configuration.lloydRelaxationIterations
+    );
+    worldState.initialPlanetState = planet::initializePlanetState(worldState.planetGrid, configuration);
+    auto& initialState = worldState.initialPlanetState;
+    for (std::size_t columnIndex = 0; columnIndex < initialState.fluidDepthMeters.size(); ++columnIndex) {
+        initialState.fluidDepthMeters[columnIndex] = columnDepthMeters;
+        initialState.depthTemperatureProduct[columnIndex] = columnDepthMeters * initialEnthalpy;
+        initialState.temperatureKelvin[columnIndex] = equilibrium.temperatureKelvin;
+        initialState.solidFraction[columnIndex] = equilibrium.solidFraction;
+        initialState.cellMaterialIdentifiers[columnIndex] = equilibrium.effectiveMaterialIdentifier;
+        initialState.mantleTemperatureDeltaKelvin[columnIndex] = 0.0;
+        initialState.crustThicknessMeters[columnIndex] = 0.0;
+    }
+    worldState.currentPlanetState = initialState;
+    worldState.isSimulationPaused = true;
+    engine::world::switchActiveViewMode(worldState, engine::camera::ViewMode::OrbitalGlobe);
+
+    render::simulation::GpuSimulationEngine engine;
+    std::vector<engine::gpu::GpuPlanetCellState> startingColumns;
+    std::vector<engine::gpu::GpuPlanetMantleLayerState> mantleLayers;
+    if (!engine.initialize(graphicsDevice, worldState) || !engine.downloadActivePlanetAndMantleStates(startingColumns, mantleLayers)) {
+        return false;
+    }
+    for (std::uint32_t intervalIndex = 0; intervalIndex < intervalCount; ++intervalIndex) {
+        SDL_GPUCommandBuffer* commands = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
+        if (commands == nullptr) {
+            return false;
+        }
+        engine.dispatchRadiativeTimeJump(commands, worldState, monthSeconds / intervalCount);
+        if (!SDL_SubmitGPUCommandBuffer(commands)) {
+            return false;
+        }
+    }
+    std::vector<engine::gpu::GpuPlanetCellState> finalColumns;
+    if (!engine.downloadActivePlanetAndMantleStates(finalColumns, mantleLayers) || finalColumns.empty() || startingColumns.empty()) {
+        return false;
+    }
+
+    const auto& startingColumn = startingColumns.front();
+    const auto& finalColumn = finalColumns.front();
+    const double surfaceGain = volumetricHeatCapacity *
+        ((static_cast<double>(finalColumn.depthTemperatureProduct) - startingColumn.depthTemperatureProduct) +
+            (static_cast<double>(finalColumn.depthTemperatureProductLow) - startingColumn.depthTemperatureProductLow));
+    const double mantleGain = mantleCapacity *
+        (static_cast<double>(finalColumn.mantleTemperatureDeltaHigh) + finalColumn.mantleTemperatureDeltaLow);
+    const double sourceGain = mantleCapacity *
+        (static_cast<double>(finalColumn.cumulativeRadiogenicMantleDeltaHigh) + finalColumn.cumulativeRadiogenicMantleDeltaLow);
+    const double expectedSource = mantleCapacity * sourceTemperatureRiseKelvin;
+    const double energyTolerance = expectedSource * 1.0e-5;
+    // The test starts from CPU-to-GPU float initial conditions. Allow for their rounding near the phase boundary.
+    const double analyticTolerance = expectedSource * 2.0e-4;
+    const bool passed = std::abs(sourceGain - expectedSource) < energyTolerance &&
+        std::abs(surfaceGain + mantleGain - sourceGain) < energyTolerance &&
+        std::abs(surfaceGain - expectedSurfaceGain) < analyticTolerance &&
+        std::abs(mantleGain - (expectedSource - expectedSurfaceGain)) < analyticTolerance &&
+        finalColumn.solidFraction < 1.0e-4f;
+    std::printf("[test-190] melting=%d contrast=%.1f K intervals=%u surface=%.6f/%.6f MJ/m2 mantle=%.6f MJ/m2 budget=%+.3f J/m2 %s\n",
+                startsOnMeltingPlateau, initialContrastKelvin, intervalCount, surfaceGain * 1.0e-6,
+                expectedSurfaceGain * 1.0e-6, mantleGain * 1.0e-6, surfaceGain + mantleGain - sourceGain,
+                passed ? "PASS" : "FAIL");
+    return passed;
+}
+
+} // namespace
+
+bool verifyRadiogenicExchange(const render::device::GraphicsDevice& graphicsDevice) {
+    bool passed = true;
+    for (const std::uint32_t intervalCount : {1U, 32U}) {
+        passed = verifyRadiogenicExchangeCase(graphicsDevice, false, 0.0, intervalCount) && passed;
+        passed = verifyRadiogenicExchangeCase(graphicsDevice, false, -4.0, intervalCount) && passed;
+        passed = verifyRadiogenicExchangeCase(graphicsDevice, true, 0.0, intervalCount) && passed;
+    }
+    return passed;
+}
+
+} // namespace derivean::application::test
