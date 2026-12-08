@@ -23,6 +23,8 @@ References to the retired local surface, shadow cascades, and anchor reprojectio
   - **Informs:** The integrated viscous dissipation and pressure work in `@simulation/src/plane-poiseuille-flow/fn/EvaluatePlanePoiseuilleFlow.cpp`.
 - **Ling, S. J., Sanny, J., & Moebs, W. (2016).** *University Physics, Volume 1.* OpenStax. [§14.1 Fluids, Density, and Pressure](https://openstax.org/books/university-physics-volume-1/pages/14-1-fluids-density-and-pressure).
   - **Informs:** The constant-density pressure difference from reservoir heads in `@simulation/src/hydrostatic-head/fn/ComputeHydrostaticHeadPressure.hpp`.
+- **Ling, S. J., Sanny, J., & Moebs, W. (2016).** *University Physics, Volume 1.* OpenStax. [§9.3 Conservation of Linear Momentum](https://openstax.org/books/university-physics-volume-1/pages/9-3-conservation-of-linear-momentum).
+  - **Informs:** The paired impulses for fixed masses in `@simulation/src/viscous-momentum-exchange/fn/AdvanceViscousMomentum.cpp`. Newtonian traction uses the same constant-viscosity law as the Couette fixture.
 
 ## Planetary Geometry & Numerical Methods
 

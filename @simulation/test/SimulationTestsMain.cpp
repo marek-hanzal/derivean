@@ -50,6 +50,7 @@ int runAxialCompressionTests();
 int runSimpleShearTests();
 int runPlaneCouetteFlowTests();
 int runPlanePoiseuilleFlowTests();
+int runViscousMomentumExchangeTests();
 int runPlanetaryAstronomyAndCoriolisTests();
 int runPlanetContinuousSampleTests();
 int runSynchronousTidalSpinTests();
@@ -769,6 +770,7 @@ int main() {
     failureCount += derivean::simulation::test::runSimpleShearTests();
     failureCount += derivean::simulation::test::runPlaneCouetteFlowTests();
     failureCount += derivean::simulation::test::runPlanePoiseuilleFlowTests();
+    failureCount += derivean::simulation::test::runViscousMomentumExchangeTests();
     testInteriorPropertiesAndInitialPlanetState();
     failureCount += derivean::simulation::test::runPlanetContinuousSampleTests();
     failureCount += derivean::simulation::test::runPhaseEquilibriumAndPassDagTests();
