@@ -114,6 +114,8 @@ Planetary readback captures the simulation clock, completed step count, and cont
 
 An asynchronous copy records those metadata when both buffers are copied. The record belongs to the command buffer and survives later simulation steps that make no copy. A successful submission assigns a generation and binds the fence only when that command buffer recorded a copy. Cancellation discards the recorded metadata and retains any outstanding request, including requests made during the cancelled frame. A later frame retries with a fresh copy and its own metadata.
 
+The headless ablation runner passes every warp batch's submission result to the simulation engine before recording the next one. The engine takes ownership of the SDL fence and closes the frame snapshot on success. A rejected submission goes through the same rollback as a desktop frame. [SDL fence contract](credits.md#third-party-libraries--fonts)
+
 An unvisited landing or a walking shift that exposes a column in the outer surface domain waits for the submitted planetary snapshot before sampling its new terrain. If blocking readback fails, the request stays queued and the published surface keeps its existing anchor and epoch. While a live shift is queued, surface physics still uses the committed anchor and probe publication waits for the shift.
 
 The frame diagnostic report carries the live world clock and step count alongside the last published planetary snapshot. The HUD time badge follows the world clock. Planetary measurements display the timestamp and step count of the GPU snapshot they came from.

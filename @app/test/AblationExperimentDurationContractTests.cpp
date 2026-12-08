@@ -1,3 +1,4 @@
+// Cohesive GPU ablation contracts for submitted batches, elapsed duration, and interactive warp credit (273 lines).
 #include "AblationExperimentDurationContractTests.hpp"
 
 #include "AblationExperimentRunner.hpp"
@@ -8,6 +9,7 @@
 #include "world/fn/SimulationWorldFunctions.hpp"
 
 #include <SDL3/SDL_gpu.h>
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
@@ -49,15 +51,17 @@ bool runAndVerifyExactAblationDuration(
         std::abs(outputSummary.elapsedDurationYears - requestedDurationYears) <= 1.0e-9 &&
         outputSummary.unexecutedRemainderSeconds == 0.0 &&
         outputSummary.unexecutedRemainderYears == 0.0 &&
-        outputSummary.executedMacroSteps == expectedMacroStepCount;
+        outputSummary.executedMacroSteps == expectedMacroStepCount &&
+        outputSummary.planetDiagnostics.completedStepCount == expectedMacroStepCount;
 
     if (!exactDurationCompleted) {
         std::fprintf(
             stderr,
-            "[test-144] FAILED (%.*s): elapsed=%.6f y (expected %.6f y), remainder=%.6f y, steps=%llu (expected %llu), massDrift=%.2e, energyDrift=%.2e, crustMantleDrift=%.2e\n",
+            "[test-144] FAILED (%.*s): elapsed=%.6f y (expected %.6f y), remainder=%.6f y, steps=%llu (readback %llu, expected %llu), massDrift=%.2e, energyDrift=%.2e, crustMantleDrift=%.2e\n",
             static_cast<int>(label.size()), label.data(), outputSummary.elapsedDurationYears,
             requestedDurationYears, outputSummary.unexecutedRemainderYears,
             static_cast<unsigned long long>(outputSummary.executedMacroSteps),
+            static_cast<unsigned long long>(outputSummary.planetDiagnostics.completedStepCount),
             static_cast<unsigned long long>(expectedMacroStepCount),
             outputSummary.planetDiagnostics.relativeMassDrift,
             outputSummary.planetDiagnostics.relativeEnergyBudgetDrift,
@@ -108,7 +112,10 @@ bool verifyInteractiveFractionalGeologicalAccumulationPreserved(
             const std::uint32_t dispatchedStepCount = interactiveSimulationEngine.dispatchOrbitalTimeWarpBudget(
                 commandBuffer, interactiveWorldState, 0.0, 256U
             );
-            if (!SDL_SubmitGPUCommandBuffer(commandBuffer)) {
+            SDL_GPUFence* submittedFence = SDL_SubmitGPUCommandBufferAndAcquireFence(commandBuffer);
+            const bool submitted = submittedFence != nullptr;
+            interactiveSimulationEngine.trackSubmittedFence(submittedFence, false, &interactiveWorldState);
+            if (!submitted || interactiveSimulationEngine.hasUnresolvedFrameSubmission()) {
                 return false;
             }
             if (dispatchedStepCount == 0U) {
@@ -163,10 +170,30 @@ bool verifyInteractiveFractionalGeologicalAccumulationPreserved(
 
 } // namespace
 
+bool verifyAblationFrameSubmission282(const render::device::GraphicsDevice& graphicsDevice) {
+    // Four years require 48 monthly steps. Even without diffusion, a batch can record at most 40.
+    constexpr double durationYears = 4.0;
+    constexpr std::uint64_t expectedMonthlySteps = 48U;
+    tool::AblationExperimentSummary summary{};
+    if (!runAndVerifyExactAblationDuration(
+            graphicsDevice, "AblationFrameSubmission282", durationYears, expectedMonthlySteps, {}, summary
+        )) {
+        return false;
+    }
+    std::printf(
+        "[test-282] Ablation closed every warp batch: %llu GPU steps in %.1f years with zero remainder.\n",
+        static_cast<unsigned long long>(summary.planetDiagnostics.completedStepCount), summary.elapsedDurationYears
+    );
+    return true;
+}
+
 bool verifyAblationExperimentDurationAndReporting144(
     const render::device::GraphicsDevice& graphicsDevice
 ) {
     const auto suiteStartTime = std::chrono::steady_clock::now();
+    if (!verifyAblationFrameSubmission282(graphicsDevice)) {
+        return false;
+    }
     const std::vector<tool::PhysicsToggleOverride> solarDisabledOverrides = {
         tool::PhysicsToggleOverride{"enableSolarInsolation", false},
     };
