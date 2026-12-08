@@ -1,4 +1,4 @@
-// Cohesive 4-domain GPU surface radiative cooling, group-shared anchor solar insolation, and basal geothermal exchange shader (285 lines).
+// Cohesive 4-domain GPU surface radiative cooling, group-shared anchor solar insolation, and basal geothermal exchange shader (287 lines).
 #include "simulation/InteriorThermalCommon.slang"
 #include "simulation/SolarInsolationCommon.slang"
 #include "simulation/SurfaceThermalDepth.slang"
@@ -90,18 +90,20 @@ void csMain(
         surfaceCellStates[flatIndex] = cellState;
         return;
     }
+    // Physical planetary mixed-layer thermal column depth (Cyriac et al., #85), independent of local AMR wave depth.
+    const float thermalLayerDepthMeters = resolveSurfaceThermalColumnDepthMeters(
+        cellState.precisionAndThermodynamics.w, uniforms.thermalMixedLayerReferenceDepthMeters
+    );
+    if (thermalLayerDepthMeters <= 0.0) {
+        // With no thermal reservoir, leave the mobile state and its accumulated energy unchanged.
+        cellState.enthalpyAndRates.z = 0.0;
+        surfaceCellStates[flatIndex] = cellState;
+        return;
+    }
     const uint currentMaterialIndex = min(uint(cellState.substrateAndMaterial.y + 0.5), 127u);
     const uint thermoMaterialIndex =
         resolveStoredThermodynamicMaterialIndex(cellState.precisionAndThermodynamics.z, currentMaterialIndex, materialTable);
     const GpuMaterialParameters material = materialTable[thermoMaterialIndex];
-
-    // Physical planetary mixed-layer thermal column depth (Cyriac et al., #85), independent of local AMR wave depth.
-    const float thermalLayerDepthMeters = max(
-        resolveSurfaceThermalColumnDepthMeters(
-            cellState.precisionAndThermodynamics.w, uniforms.thermalMixedLayerReferenceDepthMeters
-        ),
-        1.0e-3
-    );
     float enthalpyHigh = cellState.enthalpyAndRates.x;
     float enthalpyLow = cellState.precisionAndThermodynamics.x;
     float netRadiatedHigh = cellState.substrateAndMaterial.w;

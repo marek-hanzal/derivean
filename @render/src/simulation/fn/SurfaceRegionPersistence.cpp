@@ -1,4 +1,4 @@
-// Cohesive LRU cache with warm in-place slot reuse, frame-budgeted async departing-region capture, orbital macro-epoch invalidation, epoch-deduplicated vertex snapshot compaction, complete resident replay memory accounting, bounded event ledger compaction, and transactional GPU-initialized landing transitions (1749 lines).
+// Cohesive LRU cache with warm in-place slot reuse, frame-budgeted async departing-region capture, orbital macro-epoch invalidation, epoch-deduplicated vertex snapshot compaction, complete resident replay memory accounting, bounded event ledger compaction, and transactional GPU-initialized landing transitions (1750 lines).
 #include "simulation/fn/SurfaceRegionPersistence.hpp"
 
 #include "gpu/fn/BuildGpuInitialBuffers.hpp"
@@ -491,8 +491,9 @@ SurfaceAnchorInteriorColumn sampleAuthoritativeHostInteriorColumn(
         worldState.currentPlanetState,
         anchor.anchorDirection
     );
-    const double columnDepthMeters = std::max(continuousSample.fluidDepthMeters, 1.0e-3);
-    const double depthEnthalpy = columnDepthMeters * continuousSample.specificEnthalpyEquivalentKelvin;
+    const double columnDepthMeters = std::max(continuousSample.fluidDepthMeters, 0.0);
+    // Pack the conserved readback quantity directly to preserve the sampled column energy.
+    const double depthEnthalpy = columnDepthMeters > 0.0 ? continuousSample.columnEnthalpyEquivalentKelvinMeters : 0.0;
     const float depthEnthalpyHigh = static_cast<float>(depthEnthalpy);
     const float depthEnthalpyLow = static_cast<float>(depthEnthalpy - static_cast<double>(depthEnthalpyHigh));
     const float mantleDeltaHigh = static_cast<float>(continuousSample.mantleTemperatureDeltaKelvin);

@@ -1,3 +1,4 @@
+// Local GPU halo and reflux fixtures verify paired transfers, anchor shifts, and isothermal wetting (308 lines).
 #include "SurfaceLocalRefluxTests.hpp"
 
 #include "GpuContractTestHelpers.hpp"
@@ -42,6 +43,110 @@ double measureEnthalpyChange(
         (static_cast<double>(after.depthTemperatureProductLow) - before.depthTemperatureProductLow);
 }
 
+bool runSurfaceCoupling(
+    const render::device::GraphicsDevice& graphicsDevice,
+    render::simulation::GpuSimulationResources& resources,
+    const std::vector<engine::gpu::GpuSurfaceCellState>& before,
+    std::vector<engine::gpu::GpuSurfaceCellState>& after,
+    double& couplingMilliseconds
+) {
+    if (!render::simulation::uploadActiveSurfaceStatesBlocking(resources, before)) {
+        return false;
+    }
+    auto* commandBuffer = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
+    if (commandBuffer == nullptr) {
+        return false;
+    }
+    render::simulation::dispatchTwoWaySurfaceCoupling(commandBuffer, resources);
+    const auto submissionNanoseconds = SDL_GetTicksNS();
+    auto* fence = SDL_SubmitGPUCommandBufferAndAcquireFence(commandBuffer);
+    if (fence == nullptr) {
+        return false;
+    }
+    const bool completed = SDL_WaitForGPUFences(graphicsDevice.deviceHandle(), true, &fence, 1);
+    couplingMilliseconds = static_cast<double>(SDL_GetTicksNS() - submissionNanoseconds) * 1.0e-6;
+    SDL_ReleaseGPUFence(graphicsDevice.deviceHandle(), fence);
+    return completed && render::simulation::downloadActiveSurfaceStates(resources, after) &&
+        after.size() == engine::gpu::gpuSurfaceTotalCellCount;
+}
+
+std::vector<engine::gpu::GpuSurfaceCellState> makeUniformWaterSurface(float temperatureKelvin) {
+    using namespace engine::gpu;
+    std::vector<GpuSurfaceCellState> surface(gpuSurfaceTotalCellCount);
+    for (std::uint32_t domain = 0; domain < gpuSurfaceDomainCount; ++domain) {
+        std::fill_n(surface.begin() + domain * gpuSurfaceCellsPerDomain, gpuSurfaceCellsPerDomain,
+            makeWaterColumn(gpuSurfaceDomainReferenceDepthMeters[domain], temperatureKelvin));
+    }
+    return surface;
+}
+
+bool verifyDryWestHaloReflux(
+    const render::device::GraphicsDevice& graphicsDevice,
+    render::simulation::GpuSimulationResources& resources
+) {
+    using namespace engine::gpu;
+    constexpr float initialTemperatureKelvin = 290.0f;
+    constexpr std::uint32_t haloWidth = 16U;
+    constexpr std::uint32_t fineCellsPerCoarseCell = 8U;
+    constexpr std::uint32_t segmentStartNorth = gpuSurfaceDomainHalfDimension;
+    constexpr double fineSpacingMeters = gpuSurfaceDomainSpacingMeters[0];
+    constexpr double coarseSpacingMeters = gpuSurfaceDomainSpacingMeters[1];
+    constexpr double fineAreaSquareMeters = fineSpacingMeters * fineSpacingMeters;
+    constexpr double coarseAreaSquareMeters = coarseSpacingMeters * coarseSpacingMeters;
+    // Both grids reach the same temperature exactly in the isothermal limit. Allow
+    // 0.001 K for temperature reconstruction and phase evaluation in single precision.
+    constexpr double temperatureToleranceKelvin = 1.0e-3;
+    const auto dryColumn = makeWaterColumn(0.0f, initialTemperatureKelvin);
+    auto before = makeUniformWaterSurface(initialTemperatureKelvin);
+    resources.domainShiftRemainderEastMeters[1] = 0.0;
+    resources.domainShiftRemainderNorthMeters[1] = 0.0;
+    for (std::uint32_t north = 0; north < gpuSurfaceDomainDimension; ++north) {
+        std::fill_n(before.begin() + flatSurfaceIndex(0, 0, north), haloWidth, dryColumn);
+    }
+
+    std::vector<GpuSurfaceCellState> after;
+    double couplingMilliseconds = 0.0;
+    if (!runSurfaceCoupling(graphicsDevice, resources, before, after, couplingMilliseconds)) {
+        return false;
+    }
+
+    const auto donorIndex = flatSurfaceIndex(1, 223, 256);
+    const auto& donor = after[donorIndex];
+    const auto remainsLiquidAtInitialTemperature = [&](const GpuSurfaceCellState& cell) {
+        return std::abs(cell.temperatureKelvin - initialTemperatureKelvin) <= temperatureToleranceKelvin &&
+            cell.solidFraction == 0.0f && cell.gpuMaterialIndex == dryColumn.gpuMaterialIndex;
+    };
+    double fineVolumeGain = 0.0;
+    double fineEnthalpyGain = 0.0;
+    bool fineRewettedIsothermally = true;
+    for (std::uint32_t north = segmentStartNorth; north < segmentStartNorth + fineCellsPerCoarseCell; ++north) {
+        for (std::uint32_t east = 0; east < haloWidth; ++east) {
+            const auto& fine = after[flatSurfaceIndex(0, east, north)];
+            fineRewettedIsothermally = fineRewettedIsothermally && fine.fluidDepthMeters > 0.0f &&
+                remainsLiquidAtInitialTemperature(fine);
+            fineVolumeGain += static_cast<double>(fine.fluidDepthMeters) * fineAreaSquareMeters;
+            fineEnthalpyGain += measureEnthalpyChange(dryColumn, fine) * fineAreaSquareMeters;
+        }
+    }
+    const double donorVolumeChange =
+        (static_cast<double>(donor.fluidDepthMeters) - before[donorIndex].fluidDepthMeters) * coarseAreaSquareMeters;
+    const double donorEnthalpyChange = measureEnthalpyChange(before[donorIndex], donor) * coarseAreaSquareMeters;
+    const double volumeResidual = fineVolumeGain + donorVolumeChange;
+    const double enthalpyResidual = fineEnthalpyGain + donorEnthalpyChange;
+    const bool passed = fineRewettedIsothermally && remainsLiquidAtInitialTemperature(donor) &&
+        std::abs(volumeResidual) < 5.0e-6 && std::abs(enthalpyResidual) < 1.0e-3;
+    const auto& outerHalo = after[flatSurfaceIndex(0, 0, segmentStartNorth)];
+    const auto& innerHalo = after[flatSurfaceIndex(0, haloWidth - 1, segmentStartNorth)];
+    std::printf(
+        "[test-gpu] #331 dry west halo: outer %.6f m at %.5f K, inner %.6f m at %.5f K, donor %.6f m at %.5f K | "
+        "pair residual V=%+.3e m^3 H=%+.3e K*m^3 submit-to-fence %.3f ms (%s)\n",
+        outerHalo.fluidDepthMeters, outerHalo.temperatureKelvin, innerHalo.fluidDepthMeters, innerHalo.temperatureKelvin,
+        donor.fluidDepthMeters, donor.temperatureKelvin, volumeResidual, enthalpyResidual, couplingMilliseconds,
+        passed ? "PASS" : "FAIL"
+    );
+    return passed;
+}
+
 bool verifyRefluxSide(
     const render::device::GraphicsDevice& graphicsDevice,
     render::simulation::GpuSimulationResources& resources,
@@ -71,11 +176,7 @@ bool verifyRefluxSide(
             : flatSurfaceIndex(1, faceNormalIndex, tangentIndex);
     };
 
-    std::vector<engine::gpu::GpuSurfaceCellState> before(gpuSurfaceTotalCellCount);
-    for (std::uint32_t domain = 0; domain < gpuSurfaceDomainCount; ++domain) {
-        std::fill_n(before.begin() + domain * gpuSurfaceCellsPerDomain, gpuSurfaceCellsPerDomain,
-            makeWaterColumn(gpuSurfaceDomainReferenceDepthMeters[domain], backgroundTemperatureKelvin));
-    }
+    auto before = makeUniformWaterSurface(backgroundTemperatureKelvin);
 
     const auto perturbedFine = makeWaterColumn(gpuSurfaceDomainReferenceDepthMeters[0], shifted ? 280.0f : warmTemperatureKelvin);
     for (std::uint32_t tangent = fineSourceStart; tangent < fineSourceEnd; ++tangent) {
@@ -98,25 +199,9 @@ bool verifyRefluxSide(
         }
     }
 
-    if (!render::simulation::uploadActiveSurfaceStatesBlocking(resources, before)) {
-        return false;
-    }
-    SDL_GPUCommandBuffer* commandBuffer = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
-    if (commandBuffer == nullptr) {
-        return false;
-    }
-    render::simulation::dispatchTwoWaySurfaceCoupling(commandBuffer, resources);
-    const auto submissionNanoseconds = SDL_GetTicksNS();
-    SDL_GPUFence* fence = SDL_SubmitGPUCommandBufferAndAcquireFence(commandBuffer);
-    if (fence == nullptr) {
-        return false;
-    }
-    const bool completed = SDL_WaitForGPUFences(graphicsDevice.deviceHandle(), true, &fence, 1);
-    const double couplingMilliseconds = static_cast<double>(SDL_GetTicksNS() - submissionNanoseconds) * 1.0e-6;
-    SDL_ReleaseGPUFence(graphicsDevice.deviceHandle(), fence);
     std::vector<engine::gpu::GpuSurfaceCellState> after;
-    if (!completed || !render::simulation::downloadActiveSurfaceStates(resources, after) ||
-        after.size() != gpuSurfaceTotalCellCount) {
+    double couplingMilliseconds = 0.0;
+    if (!runSurfaceCoupling(graphicsDevice, resources, before, after, couplingMilliseconds)) {
         return false;
     }
 
@@ -212,11 +297,12 @@ bool verifyLocalSurfaceReflux(const render::device::GraphicsDevice& graphicsDevi
     }
     const bool alignedPassed = verifyRefluxSide(graphicsDevice, resources, false);
     const bool shiftedPassed = verifyRefluxSide(graphicsDevice, resources, true);
+    const bool dryHaloPassed = verifyDryWestHaloReflux(graphicsDevice, resources);
     render::simulation::releaseGpuSimulationResources(resources);
     if (!alignedPassed || !shiftedPassed) {
         std::fprintf(stderr, "[test-gpu] FAILED (#206): local surface reflux or conservation check failed\n");
     }
-    return alignedPassed && shiftedPassed;
+    return alignedPassed && shiftedPassed && dryHaloPassed;
 }
 
 } // namespace derivean::application::test

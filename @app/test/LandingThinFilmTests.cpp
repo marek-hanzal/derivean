@@ -1,3 +1,4 @@
+// One landing fixture checks reconstructed depth, replay and thermal evolution on the production GPU (329 lines).
 #include "GpuContractTestHelpers.hpp"
 #include "GpuContractTests.hpp"
 
@@ -5,16 +6,20 @@
 #include "material/fn/PhaseEquilibrium.hpp"
 #include "math/fn/Vector3DoubleOperations.hpp"
 #include "planet/fn/InitializePlanetState.hpp"
+#include "pipeline/type/SimulationPassIdentifier.hpp"
 #include "simulation/fn/GpuResourceFactory.hpp"
 #include "simulation/fn/GpuTransferOperations.hpp"
 #include "simulation/fn/PlanetComputeDispatch.hpp"
 #include "simulation/fn/SurfaceComputeDispatch.hpp"
 #include "simulation/fn/SurfaceRadiativeCoolingDispatch.hpp"
 #include "simulation/fn/SurfaceRegionPersistence.hpp"
+#include "simulation/service/GpuSimulationEngine.hpp"
 #include "sphere/fn/BuildVoronoiSphereGrid.hpp"
 
 #include <array>
+#include <cmath>
 #include <cstring>
+#include <span>
 
 namespace derivean::application::test {
 namespace {
@@ -46,6 +51,128 @@ struct FilmFixture {
     bool hasDryCorner;
 };
 
+bool verifyFilmThermalStep(
+    LandingResources& landing,
+    engine::world::SimulationWorldState& worldState,
+    const FilmFixture& fixture,
+    std::uint32_t planetCellIndex,
+    std::span<const engine::gpu::GpuSurfaceCellState> surfaceBefore,
+    std::vector<engine::gpu::GpuSurfaceCellState>& surfaceAfter
+) {
+    using namespace engine;
+    using derivean::simulation::pipeline::SimulationPassIdentifier;
+    using derivean::simulation::pipeline::simulationPassIdentifierBit;
+    auto& resources = landing.resources;
+    const auto hostColumn = gpuSimulation::sampleAuthoritativeHostInteriorColumn(worldState, worldState.surfaceAnchor);
+    const bool comparePlanet = !fixture.hasDryCorner;
+    const bool wetColumn = fixture.expectedThermalDepthMeters > 0.0;
+    // At 290 K the 30 s loss crosses the freezing plateau for a 0.1 mm film.
+    const double intervalSeconds = comparePlanet ? 30.0 : world::kCanonicalMicroStepSeconds;
+    auto* commands = SDL_AcquireGPUCommandBuffer(resources.gpuDevice);
+    if (commands == nullptr) {
+        return false;
+    }
+    if (!gpuSimulation::beginFrameSubmission(commands, resources, landing.persistence, worldState)) {
+        SDL_CancelGPUCommandBuffer(commands);
+        gpuSimulation::trackSubmittedFence(resources, landing.persistence, nullptr, false, &worldState);
+        return false;
+    }
+    const auto initialClock = world::readWorldSimulationClock(worldState);
+    if (comparePlanet) {
+        gpuSimulation::dispatchPlanetRadiativeCoolingPass(commands, resources, worldState, initialClock, intervalSeconds);
+    }
+    const auto executedPasses = gpuSimulation::dispatchSurfaceRadiativeCoolingPassWithClock(
+        commands, resources, worldState, worldState.surfaceAnchor, initialClock, intervalSeconds
+    );
+    constexpr std::uint64_t requiredPasses =
+        simulationPassIdentifierBit(SimulationPassIdentifier::SurfaceRadiativeCooling) |
+        simulationPassIdentifierBit(SimulationPassIdentifier::SurfaceAnchorInteriorStep);
+    if ((executedPasses & requiredPasses) != requiredPasses) {
+        SDL_CancelGPUCommandBuffer(commands);
+        gpuSimulation::trackSubmittedFence(resources, landing.persistence, nullptr, false, &worldState);
+        std::fprintf(stderr, "[test-gpu] FAILED (#317 %s): required thermal passes not dispatched\n", fixture.name);
+        return false;
+    }
+    auto* fence = SDL_SubmitGPUCommandBufferAndAcquireFence(commands);
+    gpuSimulation::trackSubmittedFence(resources, landing.persistence, fence, false, &worldState);
+    std::array<gpuSimulation::SurfaceDomainLedgerEntry, gpu::gpuSurfaceDomainCount> boundaryLedger{};
+    gpuSimulation::SurfaceAnchorInteriorColumn evolvedInterior{};
+    if (fence == nullptr ||
+        !gpuSimulation::downloadActiveSurfaceAndLedger(resources, surfaceAfter, boundaryLedger, evolvedInterior) ||
+        (comparePlanet && !gpuSimulation::syncCurrentPlanetStateBlocking(resources, worldState))) {
+        return false;
+    }
+
+    constexpr double depthToleranceMeters = 1.0e-9;
+    constexpr double temperatureToleranceKelvin = 0.002;
+    constexpr double solidFractionTolerance = 0.0001;
+    constexpr double columnEnthalpyTolerance = 1.0e-7;
+    const auto& planet = worldState.currentPlanetState;
+    const double planetaryTemperatureKelvin = planet.temperatureKelvin[planetCellIndex];
+    const double planetarySolidFraction = planet.solidFraction[planetCellIndex];
+    const double planetaryColumnEnthalpy = planet.depthTemperatureProduct[planetCellIndex];
+    const double interiorColumnEnthalpy =
+        static_cast<double>(evolvedInterior.depthEnthalpyHigh) + evolvedInterior.depthEnthalpyLow;
+    const double expectedHostEnthalpy = fixture.expectedThermalDepthMeters *
+        material::computeSpecificEnthalpyEquivalentKelvin(fixture.expectedTemperatureKelvin, water);
+    const double hostColumnEnthalpy = static_cast<double>(hostColumn.depthEnthalpyHigh) + hostColumn.depthEnthalpyLow;
+    const bool correctHost = std::abs(hostColumn.thermalColumnDepthMeters - fixture.expectedThermalDepthMeters) <=
+            depthToleranceMeters &&
+        std::abs(hostColumnEnthalpy - expectedHostEnthalpy) <= columnEnthalpyTolerance;
+    const bool correctInterior = std::abs(evolvedInterior.thermalColumnDepthMeters - fixture.expectedThermalDepthMeters) <=
+            depthToleranceMeters &&
+        (!comparePlanet || std::abs(interiorColumnEnthalpy - planetaryColumnEnthalpy) <= columnEnthalpyTolerance);
+
+    bool allDomainsMatch = true;
+    constexpr auto centerIndex = gpu::gpuSurfaceDomainHalfDimension;
+    for (std::uint32_t domain = 0U; domain < gpu::gpuSurfaceDomainCount; ++domain) {
+        const auto index = flatSurfaceIndex(domain, centerIndex, centerIndex);
+        const auto& before = surfaceBefore[domain];
+        const auto& after = surfaceAfter[index];
+        const bool sameDepth = after.thermalColumnDepthMeters == before.thermalColumnDepthMeters &&
+            after.fluidDepthMeters == before.fluidDepthMeters;
+        const bool wetPhaseMatches = std::abs(after.temperatureKelvin - planetaryTemperatureKelvin) <=
+                temperatureToleranceKelvin &&
+            std::abs(after.solidFraction - planetarySolidFraction) <= solidFractionTolerance;
+        const bool dryColumnUnchanged =
+            after.temperatureKelvin == before.temperatureKelvin &&
+            after.solidFraction == before.solidFraction &&
+            after.temperatureRateKelvinPerSecond == 0.0f &&
+            after.depthTemperatureProduct == before.depthTemperatureProduct &&
+            after.depthTemperatureProductLow == before.depthTemperatureProductLow &&
+            after.cumulativeRadiatedDepthTemperature == before.cumulativeRadiatedDepthTemperature &&
+            after.cumulativeRadiatedDepthTemperatureLow == before.cumulativeRadiatedDepthTemperatureLow;
+        bool wetEnergyMatches = false;
+        if (comparePlanet && wetColumn && after.fluidDepthMeters > 0.0f) {
+            // Local storage uses hydrodynamic depth. Scale back to the measured thermal column for the budget.
+            const double physicalDepthRatio = static_cast<double>(after.thermalColumnDepthMeters) / after.fluidDepthMeters;
+            const double surfaceColumnEnthalpy = physicalDepthRatio *
+                (static_cast<double>(after.depthTemperatureProduct) + after.depthTemperatureProductLow);
+            const double surfaceRadiation = physicalDepthRatio * (
+                (static_cast<double>(after.cumulativeRadiatedDepthTemperature) + after.cumulativeRadiatedDepthTemperatureLow) -
+                (static_cast<double>(before.cumulativeRadiatedDepthTemperature) + before.cumulativeRadiatedDepthTemperatureLow)
+            );
+            wetEnergyMatches = std::abs(surfaceColumnEnthalpy - planetaryColumnEnthalpy) <= columnEnthalpyTolerance &&
+                std::abs(surfaceRadiation - planet.cumulativeRadiatedDepthTemperature[planetCellIndex]) <= columnEnthalpyTolerance;
+        }
+        allDomainsMatch &= sameDepth && (!comparePlanet ||
+            (wetColumn ? wetPhaseMatches && wetEnergyMatches : dryColumnUnchanged));
+
+    }
+
+    const auto& sample = surfaceAfter[flatSurfaceIndex(0U, centerIndex, centerIndex)];
+    const bool crossesFreezingPlateau = fixture.depthMeters != 0.0001 || (planetarySolidFraction > 0.0 && planetarySolidFraction < 1.0);
+    const bool passed = correctHost && correctInterior && allDomainsMatch && (!comparePlanet || crossesFreezingPlateau);
+    std::printf(
+        "[test-gpu] #317 %s: host depth=%.9g m interior depth=%.9g m H=%.9g K*m, "
+        "planet H=%.9g K*m T=%.5f K solid=%.6f, surface T=%.5f K solid=%.6f (%s)\n",
+        fixture.name, hostColumn.thermalColumnDepthMeters, evolvedInterior.thermalColumnDepthMeters,
+        interiorColumnEnthalpy, planetaryColumnEnthalpy, planetaryTemperatureKelvin, planetarySolidFraction,
+        sample.temperatureKelvin, sample.solidFraction, passed ? "PASS" : "FAIL"
+    );
+    return passed;
+}
+
 bool verifyFilmLanding(const render::device::GraphicsDevice& graphicsDevice, const FilmFixture& fixture) {
     using namespace engine;
     constexpr double liquidTemperatureKelvin = 290.0;
@@ -55,6 +182,16 @@ bool verifyFilmLanding(const render::device::GraphicsDevice& graphicsDevice, con
     configuration.initialMeanTemperatureKelvin = liquidTemperatureKelvin;
     configuration.initialTemperatureAnomalyKelvin = 0.0;
     configuration.initialWaveAmplitudeMeters = 0.0;
+    configuration.enableRadiativeCoolingToSpace = true;
+    configuration.astronomyConfiguration.enableSolarInsolation = false;
+    // Keep the interior pass active, but isolate longwave cooling in the comparison.
+    auto& interior = configuration.interiorConfiguration;
+    interior.enableInteriorGeothermalHeat = true;
+    interior.enableMantleConvectionAndPlumes = false;
+    interior.enableCrustalGrowth = false;
+    interior.enableDifferentiationAndIsostasy = false;
+    interior.enableRadiogenicDecay = false;
+    interior.crustThermalConductivityWattsPerMeterKelvin = 0.0;
     worldState.isSimulationPaused = true;
     auto& initialState = worldState.initialPlanetState;
     initialState = planetary::initializePlanetState(worldState.planetGrid, configuration);
@@ -140,28 +277,10 @@ bool verifyFilmLanding(const render::device::GraphicsDevice& graphicsDevice, con
     }
     const bool replayMatches = std::memcmp(&freshSample, &surfaceStates[sampleIndex], sizeof(freshSample)) == 0;
 
-    // The local radiative step uses a numerical divisor floor without changing the reconstructed planetary depth.
-    SDL_GPUCommandBuffer* thermalCommandBuffer = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
-    if (thermalCommandBuffer == nullptr) {
-        std::fprintf(stderr, "[test-gpu] FAILED (#234 %s): acquire thermal command\n", fixture.name);
-        return false;
+    std::array<gpu::GpuSurfaceCellState, gpu::gpuSurfaceDomainCount> surfaceBefore{};
+    for (std::uint32_t domain = 0U; domain < gpu::gpuSurfaceDomainCount; ++domain) {
+        surfaceBefore[domain] = surfaceStates[flatSurfaceIndex(domain, centerIndex, centerIndex)];
     }
-    const auto executedThermalPasses = gpuSimulation::dispatchSurfaceRadiativeCoolingPassWithClock(
-        thermalCommandBuffer, resources, worldState, worldState.surfaceAnchor,
-        world::readWorldSimulationClock(worldState), world::kCanonicalMicroStepSeconds
-    );
-    if (executedThermalPasses == 0U) {
-        SDL_CancelGPUCommandBuffer(thermalCommandBuffer);
-        std::fprintf(stderr, "[test-gpu] FAILED (#234 %s): thermal dispatch\n", fixture.name);
-        return false;
-    }
-    if (!SDL_SubmitGPUCommandBuffer(thermalCommandBuffer) ||
-        !gpuSimulation::downloadActiveSurfaceStates(resources, surfaceStates)) {
-        std::fprintf(stderr, "[test-gpu] FAILED (#234 %s): thermal submission or readback\n", fixture.name);
-        return false;
-    }
-    const auto& heatedSample = surfaceStates[sampleIndex];
-    const bool retainedThermalDepth = heatedSample.thermalColumnDepthMeters == freshSample.thermalColumnDepthMeters;
 
     const bool wet = fixture.expectedThermalDepthMeters > 0.0;
     const double depthToleranceMeters = 1.0e-8;
@@ -176,17 +295,17 @@ bool verifyFilmLanding(const render::device::GraphicsDevice& graphicsDevice, con
         freshSample.gpuMaterialIndex == static_cast<float>(material::computeGpuMaterialTableIndex(water)) &&
         std::abs(specificEnthalpy -
             material::computeSpecificEnthalpyEquivalentKelvin(fixture.expectedTemperatureKelvin, water)) < 0.002;
-    const bool passed = footHeightMatches && replayMatches && retainedThermalDepth && (wet
+    const bool passed = footHeightMatches && replayMatches && (wet
         ? (thermalDepthErrorMeters < depthToleranceMeters && wetStateMatches)
         : (freshSample.thermalColumnDepthMeters == 0.0f && std::isfinite(freshSample.temperatureKelvin)));
     std::printf(
         "[test-gpu] #234 %s %s: thermal depth=%.9g m temperature=%.5f K solid=%.4f enthalpy=%.6f K "
-        "foot error=%.6f m replay=%s depth after heat=%.9g m\n",
+        "foot error=%.6f m replay=%s\n",
         fixture.name, passed ? "PASS" : "FAIL", freshSample.thermalColumnDepthMeters, freshSample.temperatureKelvin,
-        freshSample.solidFraction, specificEnthalpy, footHeightErrorMeters, replayMatches ? "identical" : "different",
-        heatedSample.thermalColumnDepthMeters
+        freshSample.solidFraction, specificEnthalpy, footHeightErrorMeters, replayMatches ? "identical" : "different"
     );
-    return passed;
+    const bool thermalStepPassed = verifyFilmThermalStep(landing, worldState, fixture, corners[0], surfaceBefore, surfaceStates);
+    return passed && thermalStepPassed;
 }
 
 } // namespace
@@ -194,6 +313,7 @@ bool verifyFilmLanding(const render::device::GraphicsDevice& graphicsDevice, con
 bool verifyLandingThinFilm(const render::device::GraphicsDevice& graphicsDevice) {
     constexpr std::array fixtures{
         FilmFixture{"0.1 mm film", 0.0001, 0.0001, 290.0, false},
+        FilmFixture{"0.5 µm film", 0.0000005, 0.0000005, 290.0, false},
         FilmFixture{"1 mm control", 0.001, 0.001, 290.0, false},
         // The wet corners have a 1:4 depth ratio, giving (290 + 4 * 310) / 5 = 306 K.
         FilmFixture{"mixed dry and wet corners", 0.0001, 0.0005 / 3.0, 306.0, true},

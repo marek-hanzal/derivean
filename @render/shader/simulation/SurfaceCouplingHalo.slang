@@ -1,4 +1,4 @@
-// Cohesive fine halo reconstruction, local capacity limits, and relaxation (332 lines).
+// Cohesive fine halo reconstruction, local capacity limits, and relaxation (336 lines).
 // A dry coarse face cannot balance a halo transfer. In a thin film the exchange falls with
 // the available column. Corners are limited by both faces.
 void constrainExteriorFaceCoupling(
@@ -162,10 +162,9 @@ float4 relaxSurfaceHaloCell(uint2 fineCoordinate, uint edgeDistance) {
     const float blendFactor =
         baseBlendFactor * min(fineMobileFraction, min(coarseMobileFraction, exteriorRingCouplingWeight));
 
-    if (blendFactor > 0.0) {
-        const float inverseFineWetDepth = (previousDepthMeters > kDryDepthThresholdMeters)
-            ? (1.0 / previousDepthMeters)
-            : 0.0;
+    const bool fineWasWet = previousDepthMeters > kDryDepthThresholdMeters;
+    if (blendFactor > 0.0 && (fineWasWet || coarseDepthMeters > kDryDepthThresholdMeters)) {
+        const float inverseFineWetDepth = fineWasWet ? (1.0 / previousDepthMeters) : 0.0;
         const float baseFineSpecificEnthalpy = previousEnthalpyHigh * inverseFineWetDepth;
         const float fineRelativeSpecificEnthalpy = previousEnthalpyLow * inverseFineWetDepth;
         const float coarseRelativeEnthalpy =
@@ -193,13 +192,18 @@ float4 relaxSurfaceHaloCell(uint2 fineCoordinate, uint edgeDistance) {
                 sampleNorthEast.depthMomentumTemperature.x,
                 baseFineSpecificEnthalpy
             );
-        const float coarseRelativeSpecificEnthalpy = coarseRelativeEnthalpy / safeCoarseDepth;
+        // Incoming liquid fills an empty halo with the reconstructed coarse specific enthalpy.
+        // The blend limits the transferred volume. The depth floor only regularizes wet-to-wet mixing.
+        const float coarseRelativeSpecificEnthalpy =
+            coarseRelativeEnthalpy / (fineWasWet ? safeCoarseDepth : coarseDepthMeters);
         const float proposedDepthMeters = lerp(previousDepthMeters, targetFineDepthMeters, blendFactor);
         const float rawDeltaDepth = proposedDepthMeters - previousDepthMeters;
-        const float blendedRelativeSpecificEnthalpy = lerp(fineRelativeSpecificEnthalpy, coarseRelativeSpecificEnthalpy, blendFactor);
-        const float rawDeltaEnthalpy =
-            rawDeltaDepth * (baseFineSpecificEnthalpy + blendedRelativeSpecificEnthalpy) +
-            previousDepthMeters * (blendedRelativeSpecificEnthalpy - fineRelativeSpecificEnthalpy);
+        const float blendedRelativeSpecificEnthalpy =
+            lerp(fineRelativeSpecificEnthalpy, coarseRelativeSpecificEnthalpy, blendFactor);
+        const float rawDeltaEnthalpy = fineWasWet
+            ? rawDeltaDepth * (baseFineSpecificEnthalpy + blendedRelativeSpecificEnthalpy) +
+                previousDepthMeters * (blendedRelativeSpecificEnthalpy - fineRelativeSpecificEnthalpy)
+            : rawDeltaDepth * coarseRelativeSpecificEnthalpy;
 
         float realizableScale = 1.0;
         if (eastIndex < kSurfaceHaloWidth) {

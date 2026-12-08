@@ -1,4 +1,4 @@
-// Planet readback diagnostics share field definitions across the global reduction, cell inspector, and continuous sampler (529 lines).
+// Planet readback diagnostics share field definitions across the global reduction, cell inspector, and continuous sampler (531 lines).
 #include "planet/fn/InspectPlanetState.hpp"
 
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
@@ -462,8 +462,9 @@ PlanetContinuousSample interpolateFromDelaunayLocation(
     // Interpolate conserved column enthalpy (h * theta) directly so phase boundaries and
     // isothermal latent-heat plateaus never lose or invent thermal energy across handoff (#78).
     // Sample the actual wet depth and use zero raw specific enthalpy on dry columns, as in the GPU landing patch.
+    const double columnEnthalpyEquivalentKelvinMeters = interpolate(state.depthTemperatureProduct);
     const double specificEnthalpyEquivalentKelvin =
-        depth > 0.0 ? interpolate(state.depthTemperatureProduct) / depth : 0.0;
+        depth > 0.0 ? columnEnthalpyEquivalentKelvinMeters / depth : 0.0;
     const material::PhaseEquilibriumState equilibrium =
         material::equilibratePhaseFromEnthalpy(specificEnthalpyEquivalentKelvin, state.primaryFluidMaterial);
 
@@ -488,6 +489,7 @@ PlanetContinuousSample interpolateFromDelaunayLocation(
         .surfaceElevationOffsetMeters = (bedrock + depth) - configuration.referenceFluidDepthMeters,
         .temperatureKelvin = equilibrium.temperatureKelvin,
         .specificEnthalpyEquivalentKelvin = specificEnthalpyEquivalentKelvin,
+        .columnEnthalpyEquivalentKelvinMeters = columnEnthalpyEquivalentKelvinMeters,
         .solidFraction = equilibrium.solidFraction,
         .flowEastMetersPerSecond = flowEast,
         .flowNorthMetersPerSecond = flowNorth,

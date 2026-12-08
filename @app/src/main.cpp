@@ -1,7 +1,8 @@
-// Cohesive desktop application loop owning fixed 1/60 s split-clock micro-stepping, orbit-only time-warp dispatch, adaptive ground-to-space projection, and SDL_GPU presentation (301 lines).
+// Cohesive SDL desktop loop ordering input, frame preparation, camera projection and GPU presentation (258 lines).
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
 #include "camera/fn/CameraOperations.hpp"
 #include "device/service/GraphicsDevice.hpp"
+#include "frame/fn/RecordSimulationAndCaptureTelemetry.hpp"
 #include "gpu/constant/GpuSurfaceDomainConstants.hpp"
 #include "input/fn/DesktopInputHandler.hpp"
 #include "math/fn/Vector3DoubleOperations.hpp"
@@ -144,19 +145,6 @@ int main(int /*argumentCount*/, char** /*argumentValues*/) {
         }
         gpuSimulationEngine.preparePendingSurfaceTransition(worldState);
 
-        const bool orbitalWarpPending = engine::world::hasActiveOrbitalTimeWarpWork(worldState);
-
-        const engine::world::FrameDiagnosticReport report = engine::world::buildFrameDiagnosticReport(
-            worldState,
-            gpuSimulationEngine.latestProbeResult(),
-            application::input::computeDrawableAspectRatio(viewport.pixelWidth, viewport.pixelHeight),
-            inputState.pointerNormalizedX,
-            inputState.pointerNormalizedY,
-            smoothedFramesPerSecond,
-            previousFramePreparationAndSubmissionMilliseconds
-        );
-        diagnosticOverlay.updateTelemetry(report);
-
         SDL_GPUCommandBuffer* commandBuffer = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
         SDL_GPUTexture* swapchainTexture = nullptr;
         std::uint32_t swapchainWidth = 0;
@@ -168,48 +156,17 @@ int main(int /*argumentCount*/, char** /*argumentValues*/) {
             auto* depthTarget = graphicsDevice.prepareDepthTarget(swapchainWidth, swapchainHeight);
 
             const float swapchainAspect = application::input::computeDrawableAspectRatio(swapchainWidth, swapchainHeight);
-            const engine::camera::CameraRay crosshairRay =
-                engine::player::resolveSurfaceProbeRayForFrame(worldState, swapchainAspect);
-
-            const bool simulationReady = gpuSimulationEngine.beginFrameSubmission(commandBuffer, worldState);
-            const std::uint32_t fixedMicroStepCount = simulationReady && !orbitalWarpPending
-                ? engine::world::consumeDeterministicMicroStepCount(worldState)
-                : 0U;
-
-            if (simulationReady && orbitalWarpPending) {
-                gpuSimulationEngine.dispatchOrbitalTimeWarpBudget(commandBuffer, worldState, frameDeltaSeconds, 32U);
-                gpuSimulationEngine.dispatchFrameSimulation(
-                    commandBuffer,
-                    worldState,
-                    0.0,
-                    crosshairRay.origin,
-                    crosshairRay.directionUnit,
-                    requestPlanetSnapshot
-                );
-            } else if (fixedMicroStepCount == 0U) {
-                gpuSimulationEngine.dispatchFrameSimulation(
-                    commandBuffer,
-                    worldState,
-                    0.0,
-                    crosshairRay.origin,
-                    crosshairRay.directionUnit,
-                    requestPlanetSnapshot
-                );
-            } else {
-                for (std::uint32_t microStep = 0U; microStep < fixedMicroStepCount; ++microStep) {
-                    engine::world::advanceWorldSimulationClock(worldState, engine::world::kCanonicalMicroStepSeconds);
-                    worldState.completedSimulationSteps += 1ULL;
-                    const bool isLastMicroStep = (microStep + 1U == fixedMicroStepCount);
-                    gpuSimulationEngine.dispatchFrameSimulation(
-                        commandBuffer,
-                        worldState,
-                        engine::world::kCanonicalMicroStepSeconds,
-                        crosshairRay.origin,
-                        crosshairRay.directionUnit,
-                        isLastMicroStep && requestPlanetSnapshot
-                    );
-                }
-            }
+            diagnosticOverlay.updateTelemetry(application::frame::recordSimulationAndCaptureTelemetry(
+                commandBuffer,
+                gpuSimulationEngine,
+                worldState,
+                swapchainAspect,
+                {inputState.pointerNormalizedX, inputState.pointerNormalizedY},
+                frameDeltaSeconds,
+                smoothedFramesPerSecond,
+                previousFramePreparationAndSubmissionMilliseconds,
+                requestPlanetSnapshot
+            ));
 
             const auto& activeProbe = gpuSimulationEngine.latestProbeResult();
             const float localGroundElevationMeters =
