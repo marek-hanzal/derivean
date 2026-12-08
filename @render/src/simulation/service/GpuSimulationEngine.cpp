@@ -1,4 +1,4 @@
-// Cohesive RAII facade coordinating GPU planet/surface steps and live shifts, atomic reset uploads and rollback, split-clock canonical macro-step jumps and frame-budgeted orbital time-warp, 4-slot probe ring, and completion-gated fence retirement (1605 lines).
+// Cohesive RAII facade coordinating GPU planet/surface steps and live shifts, atomic reset uploads and rollback, split-clock canonical macro-step jumps and frame-budgeted orbital time-warp, 4-slot probe ring, and completion-gated fence retirement (1613 lines).
 #include "simulation/service/GpuSimulationEngine.hpp"
 
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
@@ -1345,6 +1345,7 @@ void dispatchFrameSimulation(
         );
     }
 
+    constexpr auto ringSlotCount = static_cast<std::uint32_t>(GpuSimulationResources::kProbeRingSlotCount);
     std::uint32_t probeSlot = resources.nextProbeBufferIndex;
     const bool shouldDispatchProbe =
         activeSurfaceReady &&
@@ -1352,22 +1353,29 @@ void dispatchFrameSimulation(
         !hasUnsyncedLiveSurfaceShift &&
         resources.probeOutputBuffer != nullptr;
     if (shouldDispatchProbe && resources.probeFences[probeSlot] != nullptr) {
-        // A wrapped cursor waits for its slot before trying to reuse it (#110). An unread copy
-        // can keep that slot after a failed map, so look for a different free transfer buffer.
-        harvestCompletedProbeSlots(resources, worldState, true, probeSlot);
-        if (resources.probeFences[probeSlot] != nullptr) {
-            constexpr auto ringSlotCount = static_cast<std::uint32_t>(GpuSimulationResources::kProbeRingSlotCount);
-            for (std::uint32_t offset = 1U; offset < ringSlotCount; ++offset) {
-                const std::uint32_t alternateSlot = (probeSlot + offset) % ringSlotCount;
-                if (resources.probeFences[alternateSlot] == nullptr &&
-                    resources.probeDownloadBuffers[alternateSlot] != nullptr) {
-                    probeSlot = alternateSlot;
-                    break;
+        const auto cursorSlot = resources.nextProbeBufferIndex;
+        // A wrapped cursor waits for its slot before trying to reuse it (#110).
+        harvestCompletedProbeSlots(resources, worldState, true, cursorSlot);
+        if (resources.probeFences[cursorSlot] != nullptr) {
+            const auto findWritableProbeSlot = [&] {
+                for (std::uint32_t offset = 0U; offset < ringSlotCount; ++offset) {
+                    const std::uint32_t slot = (cursorSlot + offset) % ringSlotCount;
+                    if (resources.probeFences[slot] == nullptr && resources.probeDownloadBuffers[slot] != nullptr) {
+                        return slot;
+                    }
                 }
+                return ringSlotCount;
+            };
+            probeSlot = findWritableProbeSlot();
+            if (probeSlot == ringSlotCount) {
+                // A newer readable copy can supersede the unread cursor slot when the whole ring is occupied.
+                harvestCompletedProbeSlots(resources, worldState, true);
+                probeSlot = findWritableProbeSlot();
             }
         }
     }
     const bool probeDispatched = shouldDispatchProbe &&
+        probeSlot < ringSlotCount &&
         resources.probeFences[probeSlot] == nullptr &&
         resources.probeDownloadBuffers[probeSlot] != nullptr &&
         dispatchSurfaceRaymarchProbe(commandBuffer, resources, worldState, cameraRayOriginMeters, cameraRayDirectionUnit);
