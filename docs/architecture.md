@@ -139,7 +139,7 @@ The `CPU + wait` badge reports the previous desktop iteration’s wall time from
 
 ## Swapchain depth on resize
 
-The render loop prepares a depth attachment for the acquired swapchain pixel dimensions. Input resize events update the HUD viewport. A failed depth allocation leaves the depth cache empty so a later frame retries. SDL presents an acquired swapchain image on submission. If the world draw has no depth attachment, it records a color-only clear and the HUD can load that background. A world draw that cannot initialize color suppresses the HUD pass. Simulation work and submission bookkeeping continue through the usual frame path. See the [SDL3 credits](credits.md#third-party-libraries--fonts) for the swapchain and render-pass contracts.
+The render loop prepares a depth attachment for the acquired swapchain pixel dimensions. The desktop queue preserves both logical and drawable resize events in their original positions relative to input. The HUD, map picking, and dragging use the sizes observed at each event. SDL updates its native window observers before the desktop queue preserves the events. A failed depth allocation leaves the depth cache empty so a later frame retries. SDL presents an acquired swapchain image on submission. If the world draw has no depth attachment, it records a color-only clear and the HUD can load that background. A world draw that cannot initialize color suppresses the HUD pass. Simulation work and submission bookkeeping continue through the usual frame path. See the [SDL3 credits](credits.md#third-party-libraries--fonts) for the swapchain and render-pass contracts.
 
 ## HUD GPU uploads
 

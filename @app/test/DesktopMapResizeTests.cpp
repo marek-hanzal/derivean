@@ -1,12 +1,14 @@
 #include "DesktopMapResizeTests.hpp"
 
 #include "input/fn/DesktopInputHandler.hpp"
+#include "input/service/DesktopEventQueue.hpp"
 #include "sphere/fn/BuildVoronoiSphereGrid.hpp"
 #include "world/fn/SimulationWorldFunctions.hpp"
 
 #include <array>
 #include <cmath>
 #include <cstdio>
+#include <memory>
 #include <numbers>
 
 namespace derivean::application::test {
@@ -129,6 +131,91 @@ bool verifyResizeCase(SDL_Window* window, const ResizeCase& resize, bool drag) {
     return passed;
 }
 
+bool verifyQueuedResizeCase(bool drag) {
+    constexpr int finalWindowWidth = 1200;
+    constexpr float pointerY = 400.0f;
+
+    const std::unique_ptr<SDL_Window, decltype(&SDL_DestroyWindow)> window{
+        SDL_CreateWindow("Desktop resize event order", originalWindowSize, originalWindowSize,
+                         SDL_WINDOW_HIDDEN | SDL_WINDOW_RESIZABLE),
+        SDL_DestroyWindow,
+    };
+    if (!window) {
+        return false;
+    }
+    SDL_PumpEvents();
+    auto viewport = input::readDesktopViewport(window.get());
+    input::DesktopEventQueue events;
+    if (!viewport || !events.initialize(window.get())) {
+        return false;
+    }
+    SDL_Event event{};
+    while (events.poll(event)) {
+    }
+
+    auto world = engine::world::createInitialSimulationWorld(42ULL);
+    world.activeViewMode = engine::camera::ViewMode::OrbitalGlobe;
+    auto& camera = world.cameraState;
+    camera.orbitalFlatMapEnabled = true;
+    camera.orbitalFlatCenterLonRadians = 0.0f;
+    camera.orbitalFlatCenterLatRadians = 0.0f;
+    camera.orbitalFlatZoom = drag ? 2.0f : 1.0f;
+    input::DesktopInputState inputState{};
+    ui::DiagnosticHud diagnosticOverlay;
+
+    const auto resizeWindow = [&](int width) {
+        return SDL_SetWindowSize(window.get(), width, resizedWindowHeight) && SDL_SyncWindow(window.get());
+    };
+    const auto push = [](SDL_Event queuedEvent) { return SDL_PushEvent(&queuedEvent); };
+    const auto windowIdentifier = SDL_GetWindowID(window.get());
+    if (!resizeWindow(resizedWindowWidth)) {
+        return false;
+    }
+    const auto intermediate = input::readDesktopViewport(window.get());
+    if (!intermediate || intermediate->windowWidth != resizedWindowWidth) {
+        return false;
+    }
+
+    // SDL_SyncWindow updates the real window without draining the event queue.
+    // The second native resize supersedes the first if the queue does not preserve it.
+    if (!push(leftButtonEvent(SDL_EVENT_MOUSE_BUTTON_DOWN, windowIdentifier,
+                              drag ? pointerX - dragEast : pointerX, drag ? pointerY - dragDown : pointerY)) ||
+        (drag && !push(leftButtonMotion(windowIdentifier, pointerX, pointerY))) ||
+        !push(leftButtonEvent(SDL_EVENT_MOUSE_BUTTON_UP, windowIdentifier, pointerX, pointerY)) ||
+        !resizeWindow(finalWindowWidth)) {
+        return false;
+    }
+
+    while (events.poll(event)) {
+        input::handleDesktopEvent(event, window.get(), diagnosticOverlay, world, inputState, *viewport, 0.0);
+    }
+
+    constexpr double degreesPerRadian = 180.0 / std::numbers::pi;
+    constexpr double coordinateToleranceDegrees = 0.0002;
+    const double drawableAspect = static_cast<double>(intermediate->pixelWidth) / intermediate->pixelHeight;
+    const double horizontalScale = 0.92 * camera.orbitalFlatZoom;
+    const double verticalScale = 0.46 * drawableAspect * camera.orbitalFlatZoom;
+    const auto target = simulation::sphere::computeGeographicCoordinatesDegrees(
+        world.pendingSurfaceTransition.targetAnchor.anchorDirection
+    );
+    const double longitude = drag ? camera.orbitalFlatCenterLonRadians * degreesPerRadian : target.longitudeDegrees;
+    const double latitude = drag ? camera.orbitalFlatCenterLatRadians * degreesPerRadian : target.latitudeDegrees;
+    const double expectedLongitude = drag
+        ? -360.0 * dragEast / (resizedWindowWidth * horizontalScale)
+        : (2.0 * pointerX / resizedWindowWidth - 1.0) * 180.0 / horizontalScale;
+    const double expectedLatitude = drag ? 180.0 * dragDown / (resizedWindowHeight * verticalScale) : 0.0;
+    const bool passed = viewport->windowWidth == finalWindowWidth && !inputState.globeLeftMouseDragging &&
+        world.pendingSurfaceTransition.pendingRegionSwitch != drag &&
+        std::abs(longitude - expectedLongitude) < coordinateToleranceDegrees &&
+        std::abs(latitude - expectedLatitude) < coordinateToleranceDegrees;
+    std::printf(
+        "[test-gpu] #313 native resize queue %s: longitude %.5f/%.5f latitude %.5f/%.5f final width %d (%s)\n",
+        drag ? "drag" : "click", longitude, expectedLongitude, latitude, expectedLatitude,
+        viewport->windowWidth, passed ? "PASS" : "FAIL"
+    );
+    return passed;
+}
+
 } // namespace
 
 bool verifyDesktopMapResize(SDL_Window* window) {
@@ -141,7 +228,9 @@ bool verifyDesktopMapResize(SDL_Window* window) {
         passed &= verifyResizeCase(window, resize, false);
         passed &= verifyResizeCase(window, resize, true);
     }
-    return passed;
+    const bool queuedClickPassed = verifyQueuedResizeCase(false);
+    const bool queuedDragPassed = verifyQueuedResizeCase(true);
+    return passed && queuedClickPassed && queuedDragPassed;
 }
 
 } // namespace derivean::application::test
