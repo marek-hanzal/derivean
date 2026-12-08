@@ -1,16 +1,11 @@
 // Cohesive coordinate-preserving GPU surface domain shift with route-independent differential base-terrain
 // inheritance (#113), 48-bit conservative parent enthalpy handoff, exact GPU Delaunay patch, sphere-anchored
-// crust relief, and shift ledger (630 lines).
+// crust relief, and shift ledger (624 lines).
 #include "simulation/PhaseEquilibriumCommon.slang"
 #include "simulation/SurfaceDelaunayPatchCommon.slang"
 #include "simulation/SurfaceThermalDepth.slang"
-
-struct SurfaceCellState {
-    float4 depthMomentumTemperature;
-    float4 enthalpyAndRates;
-    float4 substrateAndMaterial;
-    float4 precisionAndThermodynamics;
-};
+#include "simulation/SurfaceCellState.slang"
+#include "simulation/SurfaceDomainLedgerCommon.slang"
 
 struct ShiftUniforms {
     int4 shiftColumnsEastPerDomain;
@@ -53,6 +48,7 @@ static const uint kGroupsPerDomain = 64u * 64u;
 groupshared float sharedDeltaVolume[64];
 groupshared float sharedDeltaEnthalpy[64];
 groupshared float sharedDeltaRadiatedEnthalpy[64];
+groupshared float sharedDeltaGeothermalEnthalpy[64];
 
 uint computeFlatIndexClamped(uint domainIndex, int eastIndex, int northIndex) {
     const uint clampedEast = uint(clamp(eastIndex, 0, 511));
@@ -124,6 +120,7 @@ void csMain(
         const uint sourceIndex = domainIndex * kCellsPerDomain + uint(sourceNorth) * kDomainDimension + uint(sourceEast);
         resolvedState = surfaceStatesInput[sourceIndex];
     } else {
+        resolvedState.cumulativeGeothermalDepthEnthalpy = float2(0.0);
         const float cellSpacing = uniforms.domainSpacingsMeters[domainIndex];
         const float targetReferenceDepth = uniforms.domainReferenceDepthsMeters[domainIndex];
         const float physicalEastFromOldAnchor =
@@ -595,18 +592,14 @@ void csMain(
     const float2 resolvedEnthalpy = float2(
         resolvedState.enthalpyAndRates.x, resolvedState.precisionAndThermodynamics.x
     );
-#if defined(DERIVEAN_DXIL)
-    precise float2 enthalpyDifference = resolvedEnthalpy - previousEnthalpy;
-#else
-    // As in the surface ledger sum, use fma to prevent Metal from reassociating the split parts.
-    const uint floatSignMask = 0x80000000u;
-    const float2 subtractionSigns = asfloat(asuint(float2(-1.0, -1.0)) ^ (asuint(previousEnthalpy) & floatSignMask));
-    const float2 enthalpyDifference = fma(subtractionSigns, abs(previousEnthalpy), resolvedEnthalpy);
-#endif
-    sharedDeltaEnthalpy[groupIndex] = (enthalpyDifference.x + enthalpyDifference.y) * cellArea;
-    sharedDeltaRadiatedEnthalpy[groupIndex] =
-        ((resolvedState.substrateAndMaterial.w - previousDestinationState.substrateAndMaterial.w) +
-         (resolvedState.precisionAndThermodynamics.y - previousDestinationState.precisionAndThermodynamics.y)) * cellArea;
+    sharedDeltaEnthalpy[groupIndex] = differenceOfSurfaceLedgerPairs(resolvedEnthalpy, previousEnthalpy) * cellArea;
+    sharedDeltaRadiatedEnthalpy[groupIndex] = differenceOfSurfaceLedgerPairs(
+        float2(resolvedState.substrateAndMaterial.w, resolvedState.precisionAndThermodynamics.y),
+        float2(previousDestinationState.substrateAndMaterial.w, previousDestinationState.precisionAndThermodynamics.y)
+    ) * cellArea;
+    sharedDeltaGeothermalEnthalpy[groupIndex] = differenceOfSurfaceLedgerPairs(
+        resolvedState.cumulativeGeothermalDepthEnthalpy, previousDestinationState.cumulativeGeothermalDepthEnthalpy
+    ) * cellArea;
     GroupMemoryBarrierWithGroupSync();
 
     for (uint stride = 32u; stride > 0u; stride >>= 1u) {
@@ -614,6 +607,7 @@ void csMain(
             sharedDeltaVolume[groupIndex] += sharedDeltaVolume[groupIndex + stride];
             sharedDeltaEnthalpy[groupIndex] += sharedDeltaEnthalpy[groupIndex + stride];
             sharedDeltaRadiatedEnthalpy[groupIndex] += sharedDeltaRadiatedEnthalpy[groupIndex + stride];
+            sharedDeltaGeothermalEnthalpy[groupIndex] += sharedDeltaGeothermalEnthalpy[groupIndex + stride];
         }
         GroupMemoryBarrierWithGroupSync();
     }
@@ -624,7 +618,7 @@ void csMain(
             sharedDeltaVolume[0],
             sharedDeltaEnthalpy[0],
             sharedDeltaRadiatedEnthalpy[0],
-            0.0
+            sharedDeltaGeothermalEnthalpy[0]
         );
     }
 }

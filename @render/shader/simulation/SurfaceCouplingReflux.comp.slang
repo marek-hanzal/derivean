@@ -127,11 +127,11 @@ void csMain(uint3 localThreadIdentifier : SV_GroupThreadID) {
     const float4 totalFineTransfer = sharedFineTransfer[0];
     const bool hasThermalOrVolumeTransfer = sharedLocalVolumeOrEnthalpy[0] != 0u;
     if (laneIndex == 0u) {
-        recordSurfaceBoundaryTransfer(domainBoundaryLedger, uniforms.fineDomainIndex, float3(totalFineTransfer.xy, 0.0));
+        recordSurfaceBoundaryTransfer(domainBoundaryLedger, uniforms.fineDomainIndex, float4(totalFineTransfer.xy, 0.0, 0.0));
     }
     if (!hasThermalOrVolumeTransfer && all(totalFineTransfer.zw == float2(0.0))) {
         if (laneIndex == 0u) {
-            recordSurfaceBoundaryTransfer(domainBoundaryLedger, uniforms.coarseDomainIndex, float3(0.0));
+            recordSurfaceBoundaryTransfer(domainBoundaryLedger, uniforms.coarseDomainIndex, float4(0.0));
         }
         return;
     }
@@ -209,6 +209,6 @@ void csMain(uint3 localThreadIdentifier : SV_GroupThreadID) {
     }
     if (laneIndex == 0u) {
         const float2 totalCoarseTransfer = hasThermalOrVolumeTransfer ? sharedCoarseTransfer[0] : float2(0.0);
-        recordSurfaceBoundaryTransfer(domainBoundaryLedger, uniforms.coarseDomainIndex, float3(totalCoarseTransfer, 0.0));
+        recordSurfaceBoundaryTransfer(domainBoundaryLedger, uniforms.coarseDomainIndex, float4(totalCoarseTransfer, 0.0, 0.0));
     }
 }

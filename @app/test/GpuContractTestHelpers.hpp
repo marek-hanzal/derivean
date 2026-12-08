@@ -20,10 +20,15 @@ inline std::size_t flatSurfaceIndex(std::uint32_t domainIndex, std::uint32_t eas
            static_cast<std::size_t>(eastIndex);
 }
 
+inline double readSurfaceGeothermalDepthEnthalpy(const engine::gpu::GpuSurfaceCellState& cell) noexcept {
+    return static_cast<double>(cell.cumulativeGeothermalDepthEnthalpyHigh) + cell.cumulativeGeothermalDepthEnthalpyLow;
+}
+
 struct DomainIntegratedBudgets {
     std::array<double, engine::gpu::gpuSurfaceDomainCount> volumeCubicMeters{};
     std::array<double, engine::gpu::gpuSurfaceDomainCount> enthalpyKelvinCubicMeters{};
     std::array<double, engine::gpu::gpuSurfaceDomainCount> radiatedEnthalpyKelvinCubicMeters{};
+    std::array<double, engine::gpu::gpuSurfaceDomainCount> geothermalEnthalpyKelvinCubicMeters{};
 };
 
 struct CompositePhysicalBudget {
@@ -43,6 +48,7 @@ inline DomainIntegratedBudgets integrateSurfaceBudgets(
         double volumeSum = 0.0;
         double enthalpySum = 0.0;
         double radiatedSum = 0.0;
+        double geothermalSum = 0.0;
         for (std::size_t cellIndex = 0U; cellIndex < engine::gpu::gpuSurfaceCellsPerDomain; ++cellIndex) {
             const auto& cell = surfaceStates[offset + cellIndex];
             volumeSum += static_cast<double>(cell.fluidDepthMeters) * cellArea;
@@ -50,10 +56,12 @@ inline DomainIntegratedBudgets integrateSurfaceBudgets(
                             static_cast<double>(cell.depthTemperatureProductLow)) * cellArea;
             radiatedSum += (static_cast<double>(cell.cumulativeRadiatedDepthTemperature) +
                             static_cast<double>(cell.cumulativeRadiatedDepthTemperatureLow)) * cellArea;
+            geothermalSum += readSurfaceGeothermalDepthEnthalpy(cell) * cellArea;
         }
         budgets.volumeCubicMeters[domainIndex] = volumeSum;
         budgets.enthalpyKelvinCubicMeters[domainIndex] = enthalpySum;
         budgets.radiatedEnthalpyKelvinCubicMeters[domainIndex] = radiatedSum;
+        budgets.geothermalEnthalpyKelvinCubicMeters[domainIndex] = geothermalSum;
     }
     return budgets;
 }
@@ -125,11 +133,16 @@ inline bool verifyLedgerMatchesIntegratedChange(
         const double actualDeltaVolume = currentBudgets.volumeCubicMeters[domainIndex] - initialBudgets.volumeCubicMeters[domainIndex];
         const double actualDeltaEnthalpy = currentBudgets.enthalpyKelvinCubicMeters[domainIndex] - initialBudgets.enthalpyKelvinCubicMeters[domainIndex];
         const double actualDeltaRadiated = currentBudgets.radiatedEnthalpyKelvinCubicMeters[domainIndex] - initialBudgets.radiatedEnthalpyKelvinCubicMeters[domainIndex];
+        const double actualDeltaGeothermal = currentBudgets.geothermalEnthalpyKelvinCubicMeters[domainIndex] -
+            initialBudgets.geothermalEnthalpyKelvinCubicMeters[domainIndex];
         const double ledgerVolume = readSurfaceBoundaryVolumeCubicMeters(ledger[domainIndex]);
         const double ledgerEnthalpy = readSurfaceBoundaryEnthalpyKelvinCubicMeters(ledger[domainIndex]);
         const double ledgerShiftedRadiated = readSurfaceShiftedRadiatedEnthalpyKelvinCubicMeters(ledger[domainIndex]);
 
-        const double totalAccountedEnthalpyChange = actualDeltaEnthalpy + (actualDeltaRadiated - ledgerShiftedRadiated);
+        const double ledgerShiftedGeothermal = readSurfaceShiftedGeothermalEnthalpyKelvinCubicMeters(ledger[domainIndex]);
+
+        const double totalAccountedEnthalpyChange = actualDeltaEnthalpy +
+            (actualDeltaRadiated - ledgerShiftedRadiated) - (actualDeltaGeothermal - ledgerShiftedGeothermal);
         const double relativeVolumeResidual =
             std::abs(actualDeltaVolume - ledgerVolume) / std::max(initialBudgets.volumeCubicMeters[domainIndex], 1.0);
         const double relativeEnthalpyResidual =
@@ -137,7 +150,7 @@ inline bool verifyLedgerMatchesIntegratedChange(
         if (relativeVolumeResidual > 1.0e-5 || relativeEnthalpyResidual > 1.0e-5) {
             std::fprintf(
                 stderr,
-                "[test-gpu] FAILED (%s): domain %u volume residual=%.3e (actual=%.4f vs ledger=%.4f), enthalpy+rad residual=%.3e (accounted=%.2f vs ledger=%.2f)\n",
+                "[test-gpu] FAILED (%s): domain %u volume residual=%.3e (actual=%.4f vs ledger=%.4f), thermal balance residual=%.3e (accounted=%.2f vs ledger=%.2f)\n",
                 stageLabel,
                 domainIndex,
                 relativeVolumeResidual,

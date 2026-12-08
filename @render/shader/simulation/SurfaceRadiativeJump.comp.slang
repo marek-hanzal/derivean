@@ -1,14 +1,8 @@
-// Cohesive 4-domain GPU surface radiative cooling, group-shared anchor solar insolation, and basal geothermal exchange shader (290 lines).
+// Cohesive 4-domain GPU surface radiative cooling, group-shared anchor solar insolation, and basal geothermal exchange shader (287 lines).
 #include "simulation/InteriorThermalCommon.slang"
 #include "simulation/SolarInsolationCommon.slang"
 #include "simulation/SurfaceThermalDepth.slang"
-
-struct SurfaceCellState {
-    float4 depthMomentumTemperature;   // x = fluidDepth, y = momentumEast, z = momentumNorth, w = temperatureKelvin
-    float4 enthalpyAndRates;           // x = depth*T (high), y = dh/dt, z = dT/dt, w = solidFraction
-    float4 substrateAndMaterial;       // x = bedrockElevation, y = gpuMaterialIndex, z = poreMoisture, w = cumulativeRadiatedDepthT (high)
-    float4 precisionAndThermodynamics; // x = depth*T (low), y = cumulativeRadiated (low), z = thermoMaterialIndex, w = thermalColumnDepthMeters
-};
+#include "simulation/SurfaceCellState.slang"
 
 struct SurfaceAnchorInteriorState {
     float4 enthalpyAndColumnParameters; // x = depth*theta (high), y = depth*theta (low), z = thermalColumnDepthMeters, w = thermoMaterialIndex
@@ -114,6 +108,8 @@ void csMain(
     float enthalpyLow = cellState.precisionAndThermodynamics.x;
     float netRadiatedHigh = cellState.substrateAndMaterial.w;
     float netRadiatedLow = cellState.precisionAndThermodynamics.y;
+    float geothermalHigh = cellState.cumulativeGeothermalDepthEnthalpy.x;
+    float geothermalLow = cellState.cumulativeGeothermalDepthEnthalpy.y;
     const float initialSpecificEnthalpy = (enthalpyHigh + enthalpyLow) / fluidDepthMeters;
     const float spaceTemperature = max(uniforms.spaceBackgroundTemperatureKelvin, 0.0);
     const float effectiveFloorSpecificEnthalpy = computeSpecificEnthalpyEquivalentKelvin(
@@ -222,7 +218,7 @@ void csMain(
             const float appliedGeothermalDelta = clamp(geothermalSurfaceDelta, -geoMaxDrop, geoMaxGain);
             if (appliedGeothermalDelta != 0.0) {
                 addDoubleSingleFastMathSafe(enthalpyHigh, enthalpyLow, appliedGeothermalDelta);
-                addDoubleSingleFastMathSafe(netRadiatedHigh, netRadiatedLow, -appliedGeothermalDelta);
+                addDoubleSingleFastMathSafe(geothermalHigh, geothermalLow, appliedGeothermalDelta);
             }
         }
     }
@@ -286,5 +282,6 @@ void csMain(
     cellState.precisionAndThermodynamics.x = enthalpyLow;
     cellState.precisionAndThermodynamics.y = netRadiatedLow;
     cellState.precisionAndThermodynamics.z = float(thermoMaterialIndex);
+    cellState.cumulativeGeothermalDepthEnthalpy = float2(geothermalHigh, geothermalLow);
     surfaceCellStates[flatIndex] = cellState;
 }

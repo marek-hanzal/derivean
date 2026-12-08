@@ -1,4 +1,4 @@
-// Cohesive production GPU contracts for thin-film enthalpy, radiative and geothermal exchange, and drainage (304 lines).
+// Cohesive production GPU contracts for thin-film enthalpy, radiative and geothermal exchange, and drainage (313 lines).
 #include "SurfaceFilmThermalContractTests.hpp"
 
 #include "GpuContractTestHelpers.hpp"
@@ -29,12 +29,15 @@ double readWaterEnthalpy(const engine::gpu::GpuSurfaceCellState& cell) {
 
 bool verifyThermalFilmPass(
     const render::device::GraphicsDevice& graphicsDevice,
-    bool enableGeothermalExchange
+    bool enableGeothermalExchange,
+    double mantleTemperatureKelvin
 ) {
     namespace material = derivean::simulation::material;
     constexpr float initialTemperatureKelvin = 290.0f;
     constexpr float thermalColumnDepthMeters = 100.0f;
-    constexpr double stepSeconds = 1.0 / 60.0;
+    const bool expectHeating = enableGeothermalExchange && mantleTemperatureKelvin > initialTemperatureKelvin;
+    // Keep the weak negative exchange above the enthalpy residual's quantization at 0.1 mm.
+    const double stepSeconds = enableGeothermalExchange && !expectHeating ? 1.0 : 1.0 / 60.0;
     auto world = engine::world::createInitialSimulationWorld(164ULL);
     auto& configuration = world.planetConfiguration;
     configuration.primaryFluidMaterial = material::MaterialIdentifier::Water;
@@ -45,6 +48,8 @@ bool verifyThermalFilmPass(
     configuration.enableRadiativeCoolingToSpace = !enableGeothermalExchange;
     configuration.astronomyConfiguration.enableSolarInsolation = false;
     configuration.interiorConfiguration.enableInteriorGeothermalHeat = enableGeothermalExchange;
+    configuration.interiorConfiguration.initialMantlePotentialTemperatureKelvin = mantleTemperatureKelvin;
+    configuration.interiorConfiguration.initialCrustThicknessMeters = 0.0;
     configuration.interiorConfiguration.enableRadiogenicDecay = false;
     configuration.interiorConfiguration.enableCrustalGrowth = false;
     configuration.interiorConfiguration.enableMantleConvectionAndPlumes = false;
@@ -95,7 +100,7 @@ bool verifyThermalFilmPass(
     if (commandBuffer == nullptr) {
         return false;
     }
-    // A one-tick jump isolates the production thermal dispatch used by both live steps and jumps.
+    // A short jump isolates the production thermal dispatch used by both live steps and jumps.
     simulationEngine.dispatchRadiativeTimeJump(commandBuffer, world, stepSeconds);
     auto* fence = SDL_SubmitGPUCommandBufferAndAcquireFence(commandBuffer);
     simulationEngine.trackSubmittedFence(fence, false, &world);
@@ -118,7 +123,7 @@ bool verifyThermalFilmPass(
         ? (readWaterEnthalpy(wetControl) - readWaterEnthalpy(originalCells[wetControlIndex])) / wetControl.fluidDepthMeters
         : radiativeChangePerMeter;
 
-    bool passed = enableGeothermalExchange ? referenceChangePerMeter > 0.0 : referenceChangePerMeter < 0.0;
+    bool passed = expectHeating ? referenceChangePerMeter > 0.0 : referenceChangePerMeter < 0.0;
     for (std::size_t caseIndex = 0; caseIndex < filmDepthsMeters.size(); ++caseIndex) {
         const auto& original = originalCells[caseIndex];
         const auto& updated = surfaceCells[flatSurfaceIndex(0U, centerIndex + static_cast<std::uint32_t>(caseIndex), centerIndex)];
@@ -128,10 +133,13 @@ bool verifyThermalFilmPass(
             updated.cumulativeRadiatedDepthTemperatureLow;
         const bool isDry = original.fluidDepthMeters == 0.0f;
         const double energyTolerance = std::abs(expectedChange) * 0.02;
-        const bool energyMatches = isDry
-            ? updated.depthTemperatureProduct == 0.0f && updated.depthTemperatureProductLow == 0.0f && radiated == 0.0
-            : std::abs(enthalpyChange - expectedChange) <= energyTolerance &&
-                (enableGeothermalExchange || std::abs(radiated + enthalpyChange) <= energyTolerance);
+        const double geothermal = readSurfaceGeothermalDepthEnthalpy(updated);
+        const bool sourcesMatch = enableGeothermalExchange
+            ? radiated == 0.0 && std::abs(geothermal - enthalpyChange) <= energyTolerance
+            : geothermal == 0.0 && std::abs(radiated + enthalpyChange) <= energyTolerance;
+        const bool energyMatches = sourcesMatch && (isDry
+            ? updated.depthTemperatureProduct == 0.0f && updated.depthTemperatureProductLow == 0.0f
+            : std::abs(enthalpyChange - expectedChange) <= energyTolerance);
         const bool columnPassed = energyMatches &&
             std::abs(updated.temperatureKelvin - original.temperatureKelvin) < 0.001f &&
             updated.fluidDepthMeters == original.fluidDepthMeters &&
@@ -144,12 +152,12 @@ bool verifyThermalFilmPass(
             updated.poreMoistureFraction == original.poreMoistureFraction &&
             updated.thermalColumnDepthMeters == original.thermalColumnDepthMeters;
         std::printf(
-            "[test-gpu] #164 %s cell %zu: depth=%.4f mm T=%.6f K solid=%.3f momentum=(%g,%g) "
-            "enthalpy delta=%+.9e / %+.9e K*m radiated=%+.9e K*m (%s)\n",
-            enableGeothermalExchange ? "geothermal" : "longwave", caseIndex,
+            "[test-gpu] #164/#191 %s cell %zu: depth=%.4f mm T=%.6f K solid=%.3f momentum=(%g,%g) "
+            "enthalpy delta=%+.9e / %+.9e K*m radiated=%+.9e K*m geothermal=%+.9e K*m (%s)\n",
+            enableGeothermalExchange ? (expectHeating ? "geothermal heating" : "geothermal cooling") : "longwave", caseIndex,
             1000.0 * updated.fluidDepthMeters, updated.temperatureKelvin, updated.solidFraction,
             updated.momentumEastMetersSquaredPerSecond, updated.momentumNorthMetersSquaredPerSecond,
-            enthalpyChange, expectedChange, radiated, columnPassed ? "PASS" : "FAIL"
+            enthalpyChange, expectedChange, radiated, geothermal, columnPassed ? "PASS" : "FAIL"
         );
         passed = passed && columnPassed;
     }
@@ -295,10 +303,11 @@ bool verifyThinFilmTransportAndGeothermal(const render::device::GraphicsDevice& 
 } // namespace
 
 bool verifySurfaceFilmThermalDepth(const render::device::GraphicsDevice& graphicsDevice) {
-    const bool longwavePassed = verifyThermalFilmPass(graphicsDevice, false);
-    const bool geothermalPassed = verifyThermalFilmPass(graphicsDevice, true);
+    const bool longwavePassed = verifyThermalFilmPass(graphicsDevice, false, 500.0);
+    const bool geothermalHeatingPassed = verifyThermalFilmPass(graphicsDevice, true, 500.0);
+    const bool geothermalCoolingPassed = verifyThermalFilmPass(graphicsDevice, true, 280.0);
     const bool thinFilmPassed = verifyThinFilmTransportAndGeothermal(graphicsDevice);
-    return longwavePassed && geothermalPassed && thinFilmPassed;
+    return longwavePassed && geothermalHeatingPassed && geothermalCoolingPassed && thinFilmPassed;
 }
 
 } // namespace derivean::application::test

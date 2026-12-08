@@ -1,15 +1,9 @@
 // GPU surface probe owns height sampling for crosshair targeting, capsule contact, and collision patches.
 // The shared samplers preserve D1–D3 interpolation and D3 live terrain morphing (#108, #110, #120, #127).
-// Ray traversal, crosshair column sampling, and foot support each have their own include. (682 lines).
+// Ray traversal, crosshair column sampling, and foot support each have their own include. (676 lines).
 #include "simulation/ContinuumViscosity.slang"
 #include "simulation/SurfaceColumnElevation.slang"
-
-struct SurfaceCellState {
-    float4 depthMomentumTemperature;
-    float4 enthalpyAndRates;
-    float4 substrateAndMaterial;
-    float4 precisionAndThermodynamics;
-};
+#include "simulation/SurfaceCellState.slang"
 
 struct HorizonSeamTriangle {
     float4 dualBasis0AndCell0Bits;

@@ -1,12 +1,6 @@
 // Depth-only CSM shader for coarse D1..D3 shared-corner heightfields and the live D3 Delaunay collar.
 #include "simulation/SurfaceColumnElevation.slang"
-
-struct SurfaceCellState {
-    float4 depthMomentumTemperature;
-    float4 enthalpyAndRates;
-    float4 substrateAndMaterial;
-    float4 precisionAndThermodynamics;
-};
+#include "simulation/SurfaceCellState.slang"
 
 struct HorizonSeamTriangle {
     float4 dualBasis0AndCell0Bits;

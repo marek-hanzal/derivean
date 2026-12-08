@@ -1,6 +1,7 @@
 #pragma once
 
 #include "gpu/constant/GpuSurfaceDomainConstants.hpp"
+#include "gpu/type/GpuSurfaceCellState.hpp"
 #include "simulation/type/SurfaceAnchorInteriorColumn.hpp"
 #include "simulation/type/SurfaceDomainLedgerEntry.hpp"
 #include "time/type/SimulationClock.hpp"
@@ -15,9 +16,10 @@
 namespace derivean::render::simulation {
 
 // Tracks a non-blocking GPU->RAM capture of a departing surface region across budgeted replay frames
-// so preparePendingSurfaceTransition never stalls on a synchronous 64 MiB download or memcpy (#111).
+// so preparePendingSurfaceTransition never stalls on a synchronous full-region download or memcpy (#111).
 struct PendingAsyncSurfaceCacheCapture {
-    static constexpr std::size_t kCellsPerHarvestSlice = 131072U; // 8 MiB per frame (8 frames per 64 MiB surface)
+    static constexpr std::size_t kCellsPerHarvestSlice =
+        (8U * 1024U * 1024U) / sizeof(engine::gpu::GpuSurfaceCellState);
 
     bool isActive = false;
     bool isDownloadSignaled = false;
