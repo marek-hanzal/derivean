@@ -191,23 +191,38 @@ float2 deriveLayerTemperatureDoubleSingleGpu(
 }
 
 // Reconstructs hydrostatic lower-layer mass between max(Phi_s_L, Phi_s_R) and max(Phi_12_L, Phi_12_R)
-// as m_1* = max(0, m_tot* - m_2*) so both constant-ratio (m_1/m_2 = const) and horizontal-interface
-// (m_2 = const, Phi_12 = const) resting isothermal atmospheres over mountains yield zero Rusanov jump (#384).
+// as m_1* = min(m_1 * w_1, max(0, m_tot* - m_2*)) in 48-bit double-single (Audusse et al. 2004).
+// Preserves both constant-ratio (m_1/m_2 = const, w_2 == w_1) and horizontal-interface (Phi_12 = const,
+// w_2 == 1 >= w_1) resting states over mountains while enforcing 0 <= m_1* <= m_1 * w_1 on baroclinic
+// internal shear modes (w_2 < w_1) so upper-layer mass cannot leak into m_1* and Rusanov damping stays positive.
 float2 reconstructHydrostaticLowerMassDoubleSingleGpu(
-    float lowerMass,
+    float2 lowerMassDoubleSingle,
+    float2 lowerWeightDoubleSingle,
     float2 totalReconstructedMassDoubleSingle,
     float2 upperReconstructedMassDoubleSingle
 ) {
-    if (lowerMass <= 0.0) {
+    if (lowerMassDoubleSingle.x + lowerMassDoubleSingle.y <= 0.0) {
         return float2(0.0, 0.0);
     }
     const float2 differenceDoubleSingle = subtractDoubleSinglePairGpu(
         totalReconstructedMassDoubleSingle,
         upperReconstructedMassDoubleSingle
     );
-    return (differenceDoubleSingle.x + differenceDoubleSingle.y > 0.0)
-        ? differenceDoubleSingle
-        : float2(0.0, 0.0);
+    if (differenceDoubleSingle.x + differenceDoubleSingle.y <= 0.0) {
+        return float2(0.0, 0.0);
+    }
+    const float2 hydrostaticUpperBoundDoubleSingle = multiplyDoubleSinglePairGpu(
+        lowerMassDoubleSingle,
+        lowerWeightDoubleSingle
+    );
+    const float2 excessOverUpperBoundDoubleSingle = subtractDoubleSinglePairGpu(
+        differenceDoubleSingle,
+        hydrostaticUpperBoundDoubleSingle
+    );
+    if (excessOverUpperBoundDoubleSingle.x + excessOverUpperBoundDoubleSingle.y > 0.0) {
+        return hydrostaticUpperBoundDoubleSingle;
+    }
+    return differenceDoubleSingle;
 }
 
 // Specific total hydrostatic dry energy h_tot = c_p * T + Phi_surface + 0.5 * |u|^2 [J/kg]

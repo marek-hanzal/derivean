@@ -89,6 +89,7 @@ bool verifyAtmosphereDryConvectiveAdjustment(const render::device::GraphicsDevic
 bool verifyAtmosphereOutgassingChannel(const render::device::GraphicsDevice& graphicsDevice);
 bool verifyAtmosphereWellBalancedMountain(const render::device::GraphicsDevice& graphicsDevice);
 bool verifyAtmosphereHorizontalInterfaceMountainRest(const render::device::GraphicsDevice& graphicsDevice);
+bool verifyAtmosphereBaroclinicShearStability(const render::device::GraphicsDevice& graphicsDevice);
 bool verifyAtmosphereDynamicConservation(const render::device::GraphicsDevice& graphicsDevice);
 bool verifyCoupledSolarRadiativeDynamicsClosure(const render::device::GraphicsDevice& graphicsDevice);
 bool verifyAtmosphereDynamicsMultiChunkBudget(const render::device::GraphicsDevice& graphicsDevice);

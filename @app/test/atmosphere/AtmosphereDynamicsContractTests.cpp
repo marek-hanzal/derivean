@@ -146,6 +146,7 @@ bool verifyPlanetaryAtmosphereDynamics384(const render::device::GraphicsDevice& 
     const auto suiteStartTime = std::chrono::steady_clock::now();
 
     if (!atmosphere::verifyAtmosphereWellBalancedMountain(graphicsDevice) ||
+        !atmosphere::verifyAtmosphereBaroclinicShearStability(graphicsDevice) ||
         !atmosphere::verifyAtmosphereDynamicConservation(graphicsDevice) ||
         !atmosphere::verifyAtmosphereDynamicsMultiChunkBudget(graphicsDevice) ||
         !atmosphere::verifyAtmosphereGlobalCirculationAndRotation(graphicsDevice) ||

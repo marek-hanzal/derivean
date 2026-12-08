@@ -122,8 +122,8 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
         ? subtractDoubleSinglePairGpu(secondLowerTemperatureDoubleSingle, firstLowerTemperatureDoubleSingle)
         : float2(0.0, 0.0);
 
-    // Upper-layer hydrostatic reconstruction at max(Phi_12_L, Phi_12_R), followed by exact lower-layer slab
-    // reconstruction m_1* = max(0, m_tot* - m_2*) between max(Phi_s) and max(Phi_12).
+    // Upper-layer hydrostatic reconstruction at max(Phi_12_L, Phi_12_R), followed by Audusse-bounded lower-layer
+    // slab reconstruction m_1* = min(m_1 * w_1, max(0, m_tot* - m_2*)) between max(Phi_s) and max(Phi_12).
     const float2 interfaceGeopotentialDifferenceDoubleSingle = computeInterfaceGeopotentialDifferenceDoubleSingleGpu(
         surfaceGeopotentialDifferenceDoubleSingle,
         firstLowerMassDoubleSingle, firstUpperMassDoubleSingle,
@@ -150,10 +150,12 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
         : float2(0.0, 0.0);
 
     const float2 firstLowerReconstructedMassDoubleSingle = reconstructHydrostaticLowerMassDoubleSingleGpu(
-        firstLowerMass, firstTotalReconstructedMassDoubleSingle, firstUpperReconstructedMassDoubleSingle
+        firstLowerMassDoubleSingle, firstLowerWeightDoubleSingle,
+        firstTotalReconstructedMassDoubleSingle, firstUpperReconstructedMassDoubleSingle
     );
     const float2 secondLowerReconstructedMassDoubleSingle = reconstructHydrostaticLowerMassDoubleSingleGpu(
-        secondLowerMass, secondTotalReconstructedMassDoubleSingle, secondUpperReconstructedMassDoubleSingle
+        secondLowerMassDoubleSingle, secondLowerWeightDoubleSingle,
+        secondTotalReconstructedMassDoubleSingle, secondUpperReconstructedMassDoubleSingle
     );
     const float2 lowerMassDifferenceDoubleSingle = subtractDoubleSinglePairGpu(
         secondLowerReconstructedMassDoubleSingle, firstLowerReconstructedMassDoubleSingle
