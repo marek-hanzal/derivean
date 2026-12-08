@@ -73,6 +73,7 @@ constexpr GpuContractSuite suites[]{
     {"orbital-jump", {}, runDeviceContract<verifyOrbitalWarpWorkBudget>},
     {"hud-clock", {}, runDeviceContract<verifyHudSnapshotClock>},
     {"thermal-globe-time", {}, runDeviceContract<verifyThermalGlobeTime>},
+    {"segregation-inspector", {}, runDeviceContract<verifySegregationInspector>},
     {"planet-inspection", {}, runDeviceContract<verifyBlockingPlanetInspectionPreservesAsyncSnapshot>},
     {"radiogenic", {}, runDeviceContract<verifyIndependentRadiogenicHeating>},
     {"ablation-submission", {}, runDeviceContract<verifyAblationFrameSubmission282>},

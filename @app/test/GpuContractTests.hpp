@@ -9,6 +9,7 @@ bool verifyRadiativeCoolingAndDeepTimeJump(const render::device::GraphicsDevice&
 bool verifyIndependentSolarHeating(const render::device::GraphicsDevice& graphicsDevice);
 bool verifyLivePhaseOptics(const render::device::GraphicsDevice& graphicsDevice);
 bool verifyThermalGlobeTime(const render::device::GraphicsDevice& graphicsDevice);
+bool verifySegregationInspector(const render::device::GraphicsDevice& graphicsDevice);
 bool verifyHudSnapshotClock(const render::device::GraphicsDevice& graphicsDevice);
 bool verifyHudFrameTiming(const render::device::GraphicsDevice& graphicsDevice);
 bool verifyMaterialInspectorClearsStaleValues(const render::device::GraphicsDevice& graphicsDevice);

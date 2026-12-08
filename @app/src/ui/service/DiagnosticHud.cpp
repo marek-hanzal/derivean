@@ -163,6 +163,13 @@ void DiagnosticHud::updateTelemetry(const engine::world::FrameDiagnosticReport& 
     applyTelemetryReportToDocument(*document_, report, estimatedWaitSeconds);
 }
 
+void DiagnosticHud::updateSegregation(const simulation::radialSegregation::RadialSegregationState& uniform,
+    const simulation::radialSegregation::RadialSegregationState& seeded) {
+    if (document_ != nullptr) {
+        applySegregationComparison(*document_, uniform, seeded);
+    }
+}
+
 void DiagnosticHud::renderOverlay(SDL_GPUCommandBuffer* commandBuffer, SDL_GPUTexture* colorTargetTexture) {
     if (context_ == nullptr) {
         return;

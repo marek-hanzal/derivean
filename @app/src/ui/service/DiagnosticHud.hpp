@@ -3,6 +3,7 @@
 #include "camera/type/OrbitalDiagnosticOverlayMode.hpp"
 #include "device/service/GraphicsDevice.hpp"
 #include "orbit/time/type/DesktopTimeControl.hpp"
+#include "segregation-inspector/fn/ApplySegregationComparison.hpp"
 #include "ui/service/InterfaceFileBackend.hpp"
 #include "ui/service/InterfaceRenderBackend.hpp"
 #include "ui/service/InterfaceSystemBackend.hpp"
@@ -45,6 +46,8 @@ public:
     std::optional<engine::camera::OrbitalDiagnosticOverlayMode> consumePendingOrbitalDiagnosticOverlayMode() noexcept;
 
     void updateTelemetry(const engine::world::FrameDiagnosticReport& report, double wallClockSeconds = 0.0);
+    void updateSegregation(const simulation::radialSegregation::RadialSegregationState& uniform,
+        const simulation::radialSegregation::RadialSegregationState& seeded);
     void renderOverlay(SDL_GPUCommandBuffer* commandBuffer, SDL_GPUTexture* colorTargetTexture);
     void finishFrameSubmission(bool wasSubmitted) noexcept;
 

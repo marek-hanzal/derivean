@@ -1,0 +1,101 @@
+.settling-inspector {
+    position: fixed;
+    display: flex;
+    flex-direction: column;
+    top: 100dp;
+    left: 18dp;
+    right: 18dp;
+    bottom: 14dp;
+    max-width: 760dp;
+    margin: 0 auto;
+    overflow-y: auto;
+    padding: 0 4dp;
+}
+
+.settling-header, .settling-legend, .settling-inventory, .settling-chart, .settling-axis {
+    display: flex;
+}
+
+.settling-header, .settling-axis {
+    justify-content: space-between;
+}
+
+.settling-title {
+    font-size: 24dp;
+    font-weight: bold;
+    color: #e8effb;
+}
+
+.settling-legend, .settling-inventory {
+    gap: 14dp;
+    color: #a4b9d1;
+}
+
+.settling-legend {
+    align-items: center;
+}
+
+.legend-current {
+    color: #ffb973;
+}
+
+.legend-initial {
+    color: #b7d5f3;
+}
+
+.settling-plot-caption {
+    margin-top: 15dp;
+    margin-bottom: 5dp;
+    color: #a4b9d1;
+}
+
+.settling-card {
+    display: flex;
+    flex-direction: column;
+    margin-bottom: 8dp;
+}
+
+.settling-card .panel-heading {
+    display: block;
+}
+
+.settling-chart {
+    height: 118dp;
+    margin-top: 5dp;
+}
+
+.settling-scale {
+    width: 43dp;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    color: #819ab9;
+}
+
+.composition-plot {
+    position: relative;
+    flex: 1;
+    overflow: hidden;
+    background-color: #121b2a;
+    border: 1dp #2e405b;
+}
+
+.composition-current, .composition-initial {
+    position: absolute;
+}
+
+.composition-current {
+    bottom: 0;
+    background-color: #eaa765;
+}
+
+.composition-initial {
+    height: 1dp;
+    background-color: #c3dcf9;
+}
+
+.settling-axis {
+    margin-left: 43dp;
+    margin-bottom: 6dp;
+    color: #819ab9;
+}
