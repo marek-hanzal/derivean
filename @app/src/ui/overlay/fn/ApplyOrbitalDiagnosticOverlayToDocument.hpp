@@ -6,7 +6,7 @@
 
 namespace derivean::application::ui {
 
-void applyOrbitalControlsOverlayAndHistogramToDocument(
+void applyOrbitalDiagnosticOverlayToDocument(
     Rml::ElementDocument& document,
     const engine::world::FrameDiagnosticReport& report
 );

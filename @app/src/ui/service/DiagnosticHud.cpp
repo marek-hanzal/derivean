@@ -2,6 +2,7 @@
 
 #include "orbit/time/constant/DesktopWarpRatePresets.hpp"
 #include "ui/fn/ApplyHudTelemetry.hpp"
+#include "ui/overlay/constant/OrbitalOverlaySelectors.hpp"
 
 #include <RmlUi/Core/Core.h>
 #include <RmlUi/Core/Element.h>
@@ -81,13 +82,9 @@ bool DiagnosticHud::initialize(
     attachTimeJumpButton("jump-1ky", 1000.0 * orbit::secondsPerJulianYear);
     attachTimeJumpButton("jump-100ky", 100000.0 * orbit::secondsPerJulianYear);
     attachTimeJumpButton("jump-1My", 1000000.0 * orbit::secondsPerJulianYear);
-    using engine::camera::OrbitalDiagnosticOverlayMode;
-    attachOverlayModeButton("overlay-natural-surface", OrbitalDiagnosticOverlayMode::NaturalSurface);
-    attachOverlayModeButton("overlay-crust-lithosphere", OrbitalDiagnosticOverlayMode::CrustAndLithosphereThickness);
-    attachOverlayModeButton("overlay-thermal-state", OrbitalDiagnosticOverlayMode::ThermalState);
-    attachOverlayModeButton("overlay-bulk-density", OrbitalDiagnosticOverlayMode::BulkDensity);
-    attachOverlayModeButton("overlay-crust-age", OrbitalDiagnosticOverlayMode::CrustAge);
-    attachOverlayModeButton("overlay-geothermal-flux", OrbitalDiagnosticOverlayMode::GeothermalFlux);
+    for (const auto& selector : orbitalOverlaySelectors) {
+        attachOverlayModeButton(selector.elementIdentifier, selector.overlayMode);
+    }
     document_->Show();
     return true;
 }

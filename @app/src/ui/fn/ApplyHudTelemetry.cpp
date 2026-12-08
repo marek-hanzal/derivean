@@ -1,7 +1,9 @@
 #include "ui/fn/ApplyHudTelemetry.hpp"
 
 #include "time/fn/SimulationClockOperations.hpp"
-#include "ui/fn/ApplyOrbitalHudOverlayAndHistogram.hpp"
+#include "ui/histogram/fn/ApplyElevationHistogramToDocument.hpp"
+#include "ui/overlay/fn/ApplyOrbitalDiagnosticOverlayToDocument.hpp"
+#include "ui/warp/fn/ApplyOrbitalWarpRateToDocument.hpp"
 #include "ui/fn/FormatLocalGameClock.hpp"
 #include "ui/binding/fn/NormalizeDisplayedDegrees.hpp"
 #include "ui/binding/fn/SetDocumentElementText.hpp"
@@ -137,7 +139,12 @@ void applyTelemetryReportToDocument(
                   report.planetDiagnostics.meanLithosphereThicknessMeters * 1.0e-3);
     setDocumentElementText(document, "global-crust-lithosphere", formattedText);
 
-    applyOrbitalControlsOverlayAndHistogramToDocument(document, report);
+    const double activeWarpRate = report.activeViewMode == engine::camera::ViewMode::OrbitalGlobe
+        ? report.orbitalWarpRateSecondsPerRealSecond
+        : 0.0;
+    applyOrbitalWarpRateToDocument(document, activeWarpRate);
+    applyOrbitalDiagnosticOverlayToDocument(document, report);
+    applyElevationHistogramToDocument(document, report.planetDiagnostics.elevationHistogram);
 
     std::snprintf(formattedText, sizeof(formattedText), "%.3f m/s · %.3f",
                   report.planetDiagnostics.maximumFlowSpeedMetersPerSecond,
