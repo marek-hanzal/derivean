@@ -1,4 +1,4 @@
-// Cohesive LRU cache with warm in-place slot reuse, frame-budgeted async departing-region capture, orbital macro-epoch invalidation, epoch-deduplicated vertex snapshot compaction, complete resident replay memory accounting, bounded event ledger compaction, and transactional GPU-initialized landing transitions (1750 lines).
+// Cohesive LRU cache with warm in-place slot reuse, frame-budgeted async departing-region capture, orbital macro-epoch invalidation, epoch-deduplicated vertex snapshot compaction, complete resident replay memory accounting, bounded event ledger compaction, and transactional GPU-initialized landing transitions (1756 lines).
 #include "simulation/fn/SurfaceRegionPersistence.hpp"
 
 #include "gpu/fn/BuildGpuInitialBuffers.hpp"
@@ -1412,8 +1412,12 @@ void preparePendingSurfaceTransition(
             ),
             static_cast<float>(anchorSample.bedrockElevationMeters),
         };
-        const SurfaceAnchorInteriorColumn targetInteriorColumn =
-            sampleAuthoritativeHostInteriorColumn(worldState, transition.targetAnchor);
+        // A queued redirect follows the previous scheduled anchor even while GPU replay is still catching up.
+        const bool changesHostingPlanetCell = transition.targetAnchor.hostingPlanetCellIndex !=
+            committedDepartingAnchor.hostingPlanetCellIndex;
+        const SurfaceAnchorInteriorColumn targetInteriorColumn = changesHostingPlanetCell
+            ? sampleAuthoritativeHostInteriorColumn(worldState, transition.targetAnchor)
+            : SurfaceAnchorInteriorColumn{};
 
         auto expectedPostRemaindersEast = wasReplayActive
             ? (persistence.activeRegionHistory.appliedShifts.empty()
@@ -1447,7 +1451,7 @@ void preparePendingSurfaceTransition(
             worldState.currentPlanetState.primaryFluidMaterial,
             expectedPostRemaindersEast,
             expectedPostRemaindersNorth,
-            true,
+            changesHostingPlanetCell,
             nearbySpatialPatch.hasSpatialSamples,
         };
 
@@ -1540,9 +1544,7 @@ void preparePendingSurfaceTransition(
         resources.protectedPreRecordSurfaceBufferIndex = savedActiveSurfaceBufferIndex;
         resources.protectedPreRecordDomainBoundaryLedgerBufferIndex = savedActiveBoundaryLedgerBufferIndex;
         resources.protectedPreRecordSurfaceAnchorInteriorBufferIndex = savedActiveAnchorInteriorBufferIndex;
-        // Continuously track the target anchor's barycentric interior thermal state on GPU across shifts (#93, #111, #112).
-        // The surface shift (including mandatory Delaunay spatial patch upload) and interior column upload
-        // execute as one atomic preflight-validated GPU transaction inside dispatchSurfaceShift.
+        // The surface shift and any host replacement commit as one preflight-validated GPU transaction.
         if (!dispatchSurfaceShift(
                 shiftCommandBuffer,
                 resources,
@@ -1553,7 +1555,7 @@ void preparePendingSurfaceTransition(
                 anchorSample.fluidDepthMeters,
                 &nearbySpatialPatch,
                 &nearbyCrustRelief,
-                &targetInteriorColumn,
+                nearbyShift.updatesInteriorColumn ? &nearbyShift.targetInteriorColumn : nullptr,
                 fallbackFloorTemperatureKelvin
             )) {
             std::fprintf(
@@ -1596,16 +1598,20 @@ void preparePendingSurfaceTransition(
         persistence.activeRegionHistory.currentAnchor = transition.targetAnchor;
         persistence.activeRegionHistory.hasDepartureBoundaryLedger = false;
         persistence.activeRegionHistory.appliedShifts.push_back(nearbyShift);
-        if (compactActiveRegionShiftHistoryIfFullyEvicted(persistence)) {
+        const bool isArrivalProbeReady = publishAuthoritativeGpuOriginFootProbe(resources, worldState, true);
+        if (isArrivalProbeReady) {
+            // Complete the departure capture before compaction can read the resident interior into shared staging.
+            advancePendingAsyncSurfaceCacheCapture(resources, persistence, true);
+        }
+        if (compactActiveRegionShiftHistoryIfFullyEvicted(persistence, &resources)) {
             compactCommittedSimulationEventLedger(persistence);
         }
         upsertVisitedRegionHistory(persistence, persistence.activeRegionHistory, planetRadius);
 
-        if (publishAuthoritativeGpuOriginFootProbe(resources, worldState, true)) {
+        if (isArrivalProbeReady) {
             worldState.pendingSurfaceTransition.isReplayInProgress = false;
             worldState.pendingSurfaceTransition.replayProgressFraction = 1.0;
             engine::world::switchActiveViewMode(worldState, engine::camera::ViewMode::SurfaceVoxels);
-            advancePendingAsyncSurfaceCacheCapture(resources, persistence, true);
         } else {
             persistence.replayState = PendingSurfaceReplayState{};
             persistence.replayState.isActive = true;

@@ -1,7 +1,8 @@
-// Cohesive live interior shift, same-host compaction, and cold replay GPU contracts with a shared fixture (272 lines).
+// Cohesive interior shift, nearby landing, and cold replay GPU contracts with a shared fixture (366 lines).
 #include "SurfaceInteriorShiftTests.hpp"
 
 #include "SurfaceHostBoundaryFixture.hpp"
+#include "math/fn/Vector3DoubleOperations.hpp"
 #include "planet/fn/InitializePlanetState.hpp"
 #include "simulation/fn/GpuResourceFactory.hpp"
 #include "simulation/fn/GpuTransferOperations.hpp"
@@ -90,14 +91,18 @@ struct InteriorShiftFixture {
     }
 
     bool readInterior(SurfaceAnchorInteriorColumn& column) {
+        renderer::advancePendingAsyncSurfaceCacheCapture(resources, persistence, true);
         std::array<renderer::SurfaceDomainLedgerEntry, engine::gpu::gpuSurfaceDomainCount> ledger{};
         return renderer::downloadActiveSurfaceAndLedger(resources, surfaceReadback, ledger, column);
     }
 
-    bool land(const simulation::math::Vector3Double& direction) {
+    void prepareLanding(const simulation::math::Vector3Double& direction) {
         engine::world::switchActiveViewMode(world, ViewMode::OrbitalGlobe);
         engine::world::landAtPlanetDirection(world, direction);
         renderer::preparePendingSurfaceTransition(resources, persistence, world);
+    }
+
+    bool finishLanding() {
         for (unsigned frame = 0; frame < 16 && world.activeViewMode == ViewMode::OrbitalGlobe; ++frame) {
             if (!submitFrame()) {
                 return false;
@@ -105,6 +110,11 @@ struct InteriorShiftFixture {
             renderer::preparePendingSurfaceTransition(resources, persistence, world);
         }
         return world.activeViewMode == ViewMode::SurfaceVoxels;
+    }
+
+    bool land(const simulation::math::Vector3Double& direction) {
+        prepareLanding(direction);
+        return finishLanding();
     }
 };
 
@@ -261,12 +271,96 @@ bool verifyChangedHostShift(const render::device::GraphicsDevice& graphicsDevice
     return pass;
 }
 
+bool verifyNearbyLandingInterior(
+    const render::device::GraphicsDevice& graphicsDevice,
+    float shiftMeters,
+    bool changesHost
+) {
+    const double metersBeforeBoundary = changesHost ? 2.0 : 6.0;
+    SurfaceAnchorInteriorColumn liveColumn{};
+    {
+        InteriorShiftFixture live;
+        SurfaceAnchorInteriorColumn evolved{};
+        if (!live.initialize(graphicsDevice, metersBeforeBoundary) || !advanceWithOlderPendingReadback(live, evolved)) {
+            return false;
+        }
+        engine::world::moveSurfaceCameraAndReanchor(live.world, shiftMeters, 0.0f, 0.0f);
+        if (!live.submitFrame() || live.world.pendingGpuShiftEastMeters != 0.0 || !live.readInterior(liveColumn)) {
+            return false;
+        }
+    }
+
+    InteriorShiftFixture landing;
+    SurfaceAnchorInteriorColumn evolved{};
+    if (!landing.initialize(graphicsDevice, metersBeforeBoundary) || !advanceWithOlderPendingReadback(landing, evolved)) {
+        return false;
+    }
+    const auto departureAnchor = landing.world.surfaceAnchor;
+    const auto targetAnchor = engine::voxel::advanceSurfaceAnchorByLocalMeters(
+        landing.world.planetGrid, departureAnchor, shiftMeters, 0.0
+    );
+    SurfaceAnchorInteriorColumn landedColumn{};
+    if ((targetAnchor.hostingPlanetCellIndex != departureAnchor.hostingPlanetCellIndex) != changesHost ||
+        !landing.land(targetAnchor.anchorDirection) || !landing.readInterior(landedColumn)) {
+        return false;
+    }
+    const auto& shifts = landing.persistence.activeRegionHistory.appliedShifts;
+    const auto expectedColumn = changesHost
+        ? renderer::sampleAuthoritativeHostInteriorColumn(landing.world, landing.world.surfaceAnchor)
+        : evolved;
+    const bool directPassed = shifts.size() == 1U && shifts.front().updatesInteriorColumn == changesHost &&
+        (!changesHost || (renderer::hasCurrentPlanetSnapshot(landing.resources, landing.world) &&
+            sameInterior(shifts.front().targetInteriorColumn, expectedColumn))) &&
+        sameInterior(landedColumn, expectedColumn) && sameInterior(landedColumn, liveColumn);
+    std::fprintf(directPassed ? stdout : stderr,
+        "[test-gpu] #337 nearby landing %+.0f m %u -> %u: columns match=%d, journal replaces interior=%d (%s)\n",
+        shiftMeters, departureAnchor.hostingPlanetCellIndex, targetAnchor.hostingPlanetCellIndex,
+        sameInterior(landedColumn, liveColumn), shifts.size() == 1U && shifts.front().updatesInteriorColumn,
+        directPassed ? "PASS" : "FAIL");
+
+    if (!landing.land(simulation::math::scaleVector(targetAnchor.anchorDirection, -1.0))) {
+        return false;
+    }
+    renderer::advancePendingAsyncSurfaceCacheCapture(landing.resources, landing.persistence, true);
+    landing.persistence.surfaceRegionCache.clear();
+    landing.persistence.replayStepBudgetPerFrame = 1U;
+    landing.prepareLanding(targetAnchor.anchorDirection);
+    const auto& replay = landing.persistence.replayState;
+    if (!replay.isActive || replay.replayShifts.size() != 1U ||
+        replay.replayAnchor.hostingPlanetCellIndex != departureAnchor.hostingPlanetCellIndex) {
+        return false;
+    }
+
+    // Queue a same-host redirect while GPU replay is still reconstructing the departing anchor.
+    const auto redirectAnchor = engine::voxel::advanceSurfaceAnchorByLocalMeters(
+        landing.world.planetGrid, landing.world.surfaceAnchor, changesHost ? 4.0 : -8.0, 0.0
+    );
+    if (redirectAnchor.hostingPlanetCellIndex != targetAnchor.hostingPlanetCellIndex) {
+        return false;
+    }
+    landing.prepareLanding(redirectAnchor.anchorDirection);
+    const bool recordedRedirect = replay.isActive && replay.replayShifts.size() == 2U &&
+        replay.replayShifts.front().updatesInteriorColumn == changesHost && !replay.replayShifts.back().updatesInteriorColumn;
+    SurfaceAnchorInteriorColumn replayedColumn{};
+    const bool completedReplay = landing.finishLanding() && landing.readInterior(replayedColumn);
+    const bool replayPassed = recordedRedirect && completedReplay && sameInterior(replayedColumn, expectedColumn);
+    std::fprintf(replayPassed ? stdout : stderr,
+        "[test-gpu] #337 cold replay %+.0f m and same-host redirect %u -> %u: column matches=%d (%s)\n",
+        shiftMeters, departureAnchor.hostingPlanetCellIndex, targetAnchor.hostingPlanetCellIndex,
+        completedReplay && sameInterior(replayedColumn, expectedColumn), replayPassed ? "PASS" : "FAIL");
+    return directPassed && replayPassed;
+}
+
 } // namespace
 
 bool verifySurfaceInteriorShift(const render::device::GraphicsDevice& graphicsDevice) {
     const bool sameHostPassed = verifySameHostShiftAndReplay(graphicsDevice);
     const bool changedHostPassed = verifyChangedHostShift(graphicsDevice);
-    return sameHostPassed && changedHostPassed;
+    const bool sameHostLandingPassed = verifyNearbyLandingInterior(graphicsDevice, 4.0f, false);
+    const bool sameHostOuterDomainLandingPassed = verifyNearbyLandingInterior(graphicsDevice, -4096.0f, false);
+    const bool changedHostLandingPassed = verifyNearbyLandingInterior(graphicsDevice, 4.0f, true);
+    return sameHostPassed && changedHostPassed &&
+        sameHostLandingPassed && sameHostOuterDomainLandingPassed && changedHostLandingPassed;
 }
 
 } // namespace derivean::application::test
