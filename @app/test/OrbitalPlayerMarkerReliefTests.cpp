@@ -11,8 +11,10 @@
 
 #include <algorithm>
 #include <cmath>
-#include <optional>
 #include <cstdio>
+#include <numbers>
+#include <optional>
+#include <span>
 
 namespace derivean::application::test {
 
@@ -129,9 +131,9 @@ bool verifyOrbitalPlayerMarkerOnRenderedRelief(const render::device::GraphicsDev
         return false;
     }
 
-    const auto captureAt = [&](const Vector3Double& direction, std::vector<std::uint8_t>& image) {
+    const auto captureAt = [&](const Vector3Double& direction, std::vector<std::uint8_t>& image, float displayPixelScale = 1.0f) {
         world.surfaceAnchor = engine::voxel::buildSurfaceAnchorAtDirection(world.planetGrid, direction);
-        return frame.capture(renderer, simulation, world, glm::vec3{1.0f, 0.0f, 0.0f}, 1.0f, image);
+        return frame.capture(renderer, simulation, world, glm::vec3{1.0f, 0.0f, 0.0f}, displayPixelScale, image);
     };
     std::vector<std::uint8_t> reference;
     std::vector<std::uint8_t> image;
@@ -151,7 +153,7 @@ bool verifyOrbitalPlayerMarkerOnRenderedRelief(const render::device::GraphicsDev
     if (!captureAt(peakDirection, image)) {
         return false;
     }
-    const auto visibleMarkerPixels = [](const auto& frame, const auto& background) {
+    const auto visibleMarkerPixels = [](std::span<const std::uint8_t> frame, std::span<const std::uint8_t> background) {
         unsigned changedPixels = 0U;
         for (std::size_t offset = 0; offset < frame.size(); offset += 4U) {
             if (std::abs(frame[offset] - background[offset]) + std::abs(frame[offset + 1U] - background[offset + 1U]) +
@@ -191,7 +193,45 @@ bool verifyOrbitalPlayerMarkerOnRenderedRelief(const render::device::GraphicsDev
         protrusionPixels, visiblePixels, northTip, southNotch, ridgeOccludes, narrowRidgeOccludes, farSideHidden,
         passed ? "PASS" : "FAIL"
     );
-    return passed;
+
+    // At 15 globe units and a 62-degree field of view, the marker center moves
+    // from about 1 pixel inside the viewport to 4 pixels above it. The tip faces the image.
+    world.cameraState.orbitalAzimuthRadians = 0.0f;
+    world.cameraState.orbitalDistanceUnits = 15.0f;
+    world.cameraState.surfaceYawRadians = std::numbers::pi_v<float>;
+    const auto atLatitude = [](double latitudeDegrees) {
+        return simulation::sphere::computeDirectionFromGeographicDegrees(latitudeDegrees, 0.0);
+    };
+    if (!captureAt(atLongitude(180.0), reference)) {
+        return false;
+    }
+    constexpr std::size_t topRowBytes = resolution * 4U;
+    bool clipsAtViewport = true;
+    for (const float displayPixelScale : {1.0f, 2.0f}) {
+        if (!captureAt(atLatitude(19.5), image, displayPixelScale)) {
+            return false;
+        }
+        const unsigned insidePixels = visibleMarkerPixels(image, reference);
+        if (!captureAt(atLatitude(20.0), image, displayPixelScale)) {
+            return false;
+        }
+        const unsigned clippedPixels = visibleMarkerPixels(image, reference);
+        const unsigned topRowPixels = visibleMarkerPixels(
+            std::span{image}.first(topRowBytes), std::span{reference}.first(topRowBytes)
+        );
+        if (!captureAt(atLatitude(26.0), image, displayPixelScale)) {
+            return false;
+        }
+        const unsigned outsidePixels = visibleMarkerPixels(image, reference);
+        const bool scaleClipsAtViewport =
+            clippedPixels > 0U && clippedPixels < insidePixels && topRowPixels > 0U && outsidePixels == 0U;
+        std::printf(
+            "[test-gpu] #342 viewport at %.0fx: inside=%u clipped=%u top row=%u outside=%u pixels (%s)\n",
+            displayPixelScale, insidePixels, clippedPixels, topRowPixels, outsidePixels, scaleClipsAtViewport ? "PASS" : "FAIL"
+        );
+        clipsAtViewport &= scaleClipsAtViewport;
+    }
+    return passed && clipsAtViewport;
 }
 
 } // namespace derivean::application::test

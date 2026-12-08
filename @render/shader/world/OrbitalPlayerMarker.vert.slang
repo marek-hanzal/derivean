@@ -148,7 +148,7 @@ bool orbitalGlobeOccludesMarker(float3 markerPosition, uint anchorSubdivisionTri
 MarkerVertex vsMain(uint vertexIdentifier : SV_VertexID) {
     MarkerVertex output = (MarkerVertex)0;
     output.clipPosition = float4(0.0, 0.0, -1.0, 1.0);
-    const float2 viewportPixels = float2(uniforms.viewportSizeAndBoundsCount.xy);
+    const float2 viewportPixels = max(float2(uniforms.viewportSizeAndBoundsCount.xy), float2(1.0));
     const float3 playerDirection = uniforms.playerDirectionAndDisplayScale.xyz;
     float3 firstCorner;
     float3 secondCorner;
@@ -162,7 +162,13 @@ MarkerVertex vsMain(uint vertexIdentifier : SV_VertexID) {
     const float markerRadius = dot(normal, firstCorner) / projectedNormal;
     const float3 markerPosition = playerDirection * markerRadius;
     const float4 centerClip = mul(uniforms.viewProjectionMatrix, float4(markerPosition, 1.0));
-    if (centerClip.w <= 0.0 || centerClip.z < 0.0 || any(abs(centerClip.xy) > centerClip.w) ||
+    const float displayPixelScale = uniforms.playerDirectionAndDisplayScale.w;
+    const float markerHalfExtentPixels = orbitalPlayerArrowExtentPixels * displayPixelScale;
+    const float2 pixelToNormalizedDeviceScale = float2(2.0, -2.0) / viewportPixels;
+    const float2 normalizedDeviceHalfExtent = markerHalfExtentPixels * abs(pixelToNormalizedDeviceScale);
+    // Let the rasterizer clip a partially visible quad, even when its center is offscreen.
+    if (centerClip.w <= 0.0 || centerClip.z < 0.0 || centerClip.z > centerClip.w ||
+        any(abs(centerClip.xy) > centerClip.w * (1.0 + normalizedDeviceHalfExtent)) ||
         orbitalGlobeOccludesMarker(markerPosition, anchorSubdivisionTriangle)) {
         return output;
     }
@@ -171,15 +177,15 @@ MarkerVertex vsMain(uint vertexIdentifier : SV_VertexID) {
     const float2 projectedHeading =
         (headingClip.xy - centerClip.xy * (headingClip.w / centerClip.w)) * viewportPixels * float2(1.0, -1.0);
     output.headingPixels = dot(projectedHeading, projectedHeading) > 1.0e-8 ? projectedHeading : float2(0.0, -1.0);
-    output.displayPixelScale = uniforms.playerDirectionAndDisplayScale.w;
+    output.displayPixelScale = displayPixelScale;
 
     const float2 quadCorner = float2(
         vertexIdentifier == 1u || vertexIdentifier == 2u || vertexIdentifier == 4u ? 1.0 : -1.0,
         vertexIdentifier == 2u || vertexIdentifier == 4u || vertexIdentifier == 5u ? 1.0 : -1.0
     );
-    output.offsetPixels = quadCorner * (orbitalPlayerArrowExtentPixels * output.displayPixelScale);
+    output.offsetPixels = quadCorner * markerHalfExtentPixels;
     output.clipPosition = float4(
-        centerClip.xy + output.offsetPixels * float2(2.0, -2.0) * centerClip.w / viewportPixels,
+        centerClip.xy + output.offsetPixels * pixelToNormalizedDeviceScale * centerClip.w,
         0.5 * centerClip.w, centerClip.w
     );
     return output;
