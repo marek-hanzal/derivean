@@ -1,6 +1,6 @@
 // Cohesive coordinate-preserving GPU surface domain shift with route-independent differential base-terrain
 // inheritance (#113), 48-bit conservative parent enthalpy handoff, exact GPU Delaunay patch, sphere-anchored
-// crust relief, and shift ledger (624 lines).
+// crust relief, and shift ledger (625 lines).
 #include "simulation/PhaseEquilibriumCommon.slang"
 #include "simulation/SurfaceDelaunayPatchCommon.slang"
 #include "simulation/SurfaceThermalDepth.slang"
@@ -421,7 +421,8 @@ void csMain(
                 if (hasRouteIndependentChildBase) {
                     const bool parentHasCustomSolidMaterial =
                         (nearestParentMaterialIndex != resolvedBaseMaterialForNearestParent) &&
-                        (nearestParentSample.enthalpyAndRates.w >= kRheologicalLockupSolidFraction);
+                        (nearestParentSample.enthalpyAndRates.w >= kRheologicalLockupSolidFraction) &&
+                        isRetainableSolidMaterialIndex(nearestParentMaterialIndex, materialTable);
                     if (parentHasCustomSolidMaterial && isRheologicallyLocked) {
                         equilibratedMaterialIndex = nearestParentMaterialIndex;
                     } else if (thermodynamicMaterialIndex == planetThermodynamicMaterialIndex) {
@@ -434,7 +435,7 @@ void csMain(
                             nearestParentMaterialIndex,
                             nearestParentSample.enthalpyAndRates.w,
                             equilibratedMaterialIndex,
-                            isRheologicallyLocked
+                            isRheologicallyLocked, materialTable
                         );
                     }
                 } else {
@@ -442,7 +443,7 @@ void csMain(
                         nearestParentMaterialIndex,
                         nearestParentSample.enthalpyAndRates.w,
                         equilibratedMaterialIndex,
-                        isRheologicallyLocked
+                        isRheologicallyLocked, materialTable
                     );
                 }
 

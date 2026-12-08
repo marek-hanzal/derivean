@@ -1,5 +1,5 @@
 #pragma once
-// Cohesive GPU total-enthalpy phase equilibrium and optical phase slot helpers (289 lines).
+// Cohesive GPU total-enthalpy phase equilibrium and optical phase slot helpers (292 lines).
 #include "simulation/RadiativeTransferCommon.slang"
 
 struct GpuMaterialParameters {
@@ -55,6 +55,13 @@ uint resolveStoredThermodynamicMaterialIndex(
     return resolveThermodynamicMaterialIndex(currentMaterialIndex, materialTable);
 }
 
+// Water and ice always take their slot from the water phase equilibrium.
+bool isRetainableSolidMaterialIndex(uint materialIndex, StructuredBuffer<GpuMaterialParameters> materialTable) {
+    return materialIndex < 64u &&
+        materialIndex != kIceMaterialIndex &&
+        uint(materialTable[materialIndex].rheologyParameters.x + 0.5) == 3u;
+}
+
 // Resolves the liquid (unlocked) and solid (locked) optical material slots for phase-coupled albedo and emissivity (#83, #118).
 // Preserves a valid differentiated solid rock slot (e.g. Granite or Basalt over a Peridotite thermodynamic parent) when active.
 void resolvePhaseOpticalMaterialIndices(
@@ -69,12 +76,7 @@ void resolvePhaseOpticalMaterialIndices(
         liquidSlotOut = kWaterMaterialIndex;
         solidSlotOut = kIceMaterialIndex;
     } else {
-        const bool currentIsValidSolid =
-            (currentMaterialIndex < 64u) &&
-            (currentMaterialIndex != kSilicateMagmaMaterialIndex) &&
-            (currentMaterialIndex != kWaterMaterialIndex) &&
-            (currentMaterialIndex != kIceMaterialIndex) &&
-            (uint(materialTable[currentMaterialIndex].rheologyParameters.x + 0.5) == 3u);
+        const bool currentIsValidSolid = isRetainableSolidMaterialIndex(currentMaterialIndex, materialTable);
         if (baseIndex == kSilicateMagmaMaterialIndex) {
             liquidSlotOut = kSilicateMagmaMaterialIndex | 64u;
             solidSlotOut = currentIsValidSolid ? currentMaterialIndex : kBasaltMaterialIndex;
@@ -277,12 +279,13 @@ uint preserveDifferentiatedSolidMaterialIndex(
     uint previousMaterialIndex,
     float previousSolidFraction,
     uint equilibratedMaterialIndex,
-    bool isEquilibratedLocked
+    bool isEquilibratedLocked,
+    StructuredBuffer<GpuMaterialParameters> materialTable
 ) {
-    if (isEquilibratedLocked &&
+    if (previousMaterialIndex != equilibratedMaterialIndex &&
+        isEquilibratedLocked &&
         previousSolidFraction >= kRheologicalLockupSolidFraction &&
-        previousMaterialIndex < 64u &&
-        previousMaterialIndex != kSilicateMagmaMaterialIndex) {
+        isRetainableSolidMaterialIndex(previousMaterialIndex, materialTable)) {
         return previousMaterialIndex;
     }
     return equilibratedMaterialIndex;

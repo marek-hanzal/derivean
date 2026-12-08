@@ -449,7 +449,7 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
                 currentMaterialIndex,
                 currentState.substrateAndMaterial.y,
                 updatedMaterialIndex,
-                isRheologicallyLocked
+                isRheologicallyLocked, materialTable
             );
         }
     } else if (hadFluidColumn) {

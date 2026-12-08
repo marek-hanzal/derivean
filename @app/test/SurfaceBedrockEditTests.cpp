@@ -5,8 +5,9 @@
 #include "voxel/type/SurfaceLocalModification.hpp"
 
 namespace derivean::application::test {
+namespace {
 
-bool verifySurfaceBedrockEditPreservesWater(const render::device::GraphicsDevice& graphicsDevice) {
+bool verifyBedrockAndDepthEdits(const render::device::GraphicsDevice& graphicsDevice) {
     using namespace engine;
     namespace material = derivean::simulation::material;
     auto worldState = world::createInitialSimulationWorld(42ULL);
@@ -105,6 +106,143 @@ bool verifySurfaceBedrockEditPreservesWater(const render::device::GraphicsDevice
     return verifyEdit("raise bedrock", 2.0f, 0.0f) &&
         verifyEdit("drain water", 0.0f, -1.0f) &&
         verifyEdit("rewet dry cells", 0.0f, 0.125f);
+}
+
+bool verifyMaterialOverridePhases(const render::device::GraphicsDevice& graphicsDevice) {
+    using namespace engine;
+    namespace material = derivean::simulation::material;
+    using material::MaterialIdentifier;
+    constexpr float editedDepthMeters = 0.5f;
+    constexpr float frozenWaterTemperatureKelvin = 250.0f;
+    constexpr float rockTemperatureKelvin = 300.0f;
+    constexpr auto centerIndex = gpu::gpuSurfaceDomainHalfDimension;
+    const auto centerCellIndex = flatSurfaceIndex(0U, centerIndex, centerIndex);
+    const auto materialSlot = [](MaterialIdentifier identifier) {
+        return static_cast<float>(material::computeGpuMaterialTableIndex(identifier));
+    };
+
+    auto worldState = world::createInitialSimulationWorld(42ULL);
+    auto& configuration = worldState.planetConfiguration;
+    configuration.surfaceGravityMetersPerSecondSquared = 0.0;
+    configuration.enableRadiativeCoolingToSpace = false;
+    configuration.astronomyConfiguration.enableSolarInsolation = false;
+    configuration.interiorConfiguration.enableInteriorGeothermalHeat = false;
+    world::switchActiveViewMode(worldState, camera::ViewMode::SurfaceVoxels);
+    render::simulation::GpuSimulationEngine simulationEngine;
+    if (!simulationEngine.initialize(graphicsDevice, worldState)) {
+        return false;
+    }
+
+    gpu::GpuSurfaceCellState dryCell{};
+    dryCell.fluidDepthMeters = 0.0f;
+    dryCell.depthTemperatureProduct = 0.0f;
+    dryCell.temperatureKelvin = rockTemperatureKelvin;
+    dryCell.gpuMaterialIndex = materialSlot(MaterialIdentifier::Water);
+    dryCell.thermodynamicMaterialIndex = dryCell.gpuMaterialIndex;
+    std::vector<gpu::GpuSurfaceCellState> dryStates(gpu::gpuSurfaceTotalCellCount, dryCell);
+    std::vector<gpu::GpuSurfaceCellState> surfaceStates;
+    const auto verifyColumn = [&](const char* stage, float temperatureKelvin,
+                                  MaterialIdentifier visibleMaterial, MaterialIdentifier parentMaterial) {
+        if (!simulationEngine.downloadActiveSurfaceStates(surfaceStates)) {
+            std::fprintf(stderr, "[test-gpu] FAILED (#339 %s): surface readback failed\n", stage);
+            return false;
+        }
+        const auto& column = surfaceStates[centerCellIndex];
+        const double expectedEnthalpy = editedDepthMeters *
+            material::computeSpecificEnthalpyEquivalentKelvin(temperatureKelvin, parentMaterial);
+        const double enthalpy = static_cast<double>(column.depthTemperatureProduct) + column.depthTemperatureProductLow;
+        const float visibleSlot = materialSlot(visibleMaterial);
+        const float parentSlot = materialSlot(parentMaterial);
+        const bool passed = column.gpuMaterialIndex == visibleSlot && column.thermodynamicMaterialIndex == parentSlot &&
+            column.solidFraction == 1.0f && column.fluidDepthMeters == editedDepthMeters &&
+            std::abs(column.temperatureKelvin - temperatureKelvin) < 0.001f &&
+            std::abs(enthalpy - expectedEnthalpy) < 0.001;
+        std::printf(
+            "[test-gpu] #339 %s: %s, slot %.0f/%.0f, parent %.0f/%.0f, solid %.3f, "
+            "depth %.3f m, temperature %.3f K, enthalpy error %+.6f K m\n",
+            stage, passed ? "PASS" : "FAIL", column.gpuMaterialIndex, visibleSlot, column.thermodynamicMaterialIndex,
+            parentSlot, column.solidFraction, column.fluidDepthMeters, column.temperatureKelvin,
+            enthalpy - expectedEnthalpy
+        );
+        return passed;
+    };
+
+    const auto advanceFiveLiveSteps = [&]() {
+        for (int stepIndex = 0; stepIndex < 5; ++stepIndex) {
+            auto* commandBuffer = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
+            if (commandBuffer == nullptr) {
+                return false;
+            }
+            simulationEngine.beginFrameSubmission(commandBuffer, worldState);
+            const double stepSeconds = world::consumeFrameSimulationDeltaSeconds(
+                worldState, world::kCanonicalMicroStepSeconds
+            );
+            const bool recordedStep = simulationEngine.dispatchFrameSimulation(
+                commandBuffer, worldState, stepSeconds, {0.0f, 20.0f, 0.0f}, {0.0f, -1.0f, 0.0f}, false
+            );
+            auto* fence = SDL_SubmitGPUCommandBufferAndAcquireFence(commandBuffer);
+            simulationEngine.trackSubmittedFence(fence, false, &worldState);
+            if (fence == nullptr || !recordedStep || stepSeconds <= 0.0) {
+                return false;
+            }
+        }
+        return true;
+    };
+
+    constexpr auto moltenBasalt = material::makeMoltenMaterial(MaterialIdentifier::Basalt);
+    constexpr auto moltenGranite = material::makeMoltenMaterial(MaterialIdentifier::Granite);
+    struct MaterialOverrideCase {
+        const char* name;
+        MaterialIdentifier overrideMaterial;
+        float temperatureKelvin;
+        MaterialIdentifier visibleMaterial;
+        MaterialIdentifier parentMaterial;
+    };
+    constexpr MaterialOverrideCase materialOverrides[]{
+        {"generic silicate magma override", MaterialIdentifier::SilicateMagma, rockTemperatureKelvin,
+            MaterialIdentifier::Basalt, MaterialIdentifier::SilicateMagma},
+        {"molten basalt override", moltenBasalt, rockTemperatureKelvin, MaterialIdentifier::Basalt, moltenBasalt},
+        {"solid granite override", MaterialIdentifier::Granite, rockTemperatureKelvin, MaterialIdentifier::Granite, moltenGranite},
+        {"cold water override", MaterialIdentifier::Water, frozenWaterTemperatureKelvin,
+            MaterialIdentifier::Ice, MaterialIdentifier::Water},
+    };
+    voxel::SurfaceLocalModification edit{};
+    edit.centerUnitDirection = worldState.surfaceAnchor.anchorDirection;
+    edit.radiusMeters = 3.0;
+    edit.fluidDepthDeltaMeters = editedDepthMeters;
+    bool passed = true;
+    for (const auto& fixture : materialOverrides) {
+        edit.overrideGpuMaterialIndex = materialSlot(fixture.overrideMaterial);
+        edit.overrideTemperatureKelvin = fixture.temperatureKelvin;
+        if (!simulationEngine.uploadSurfaceStatesBlocking(dryStates) ||
+            !simulationEngine.applyLocalSurfaceModification(worldState, edit)) {
+            return false;
+        }
+        passed = verifyColumn(fixture.name, fixture.temperatureKelvin, fixture.visibleMaterial, fixture.parentMaterial) &&
+            passed;
+    }
+    passed = advanceFiveLiveSteps() && verifyColumn(
+        "edited water after five live steps", frozenWaterTemperatureKelvin, MaterialIdentifier::Ice, MaterialIdentifier::Water
+    ) && passed;
+
+    // Seed cold, fully solid water with the stale pre-fix visible slot to exercise live retention independently.
+    auto legacyCell = dryCell;
+    legacyCell.fluidDepthMeters = editedDepthMeters;
+    legacyCell.temperatureKelvin = frozenWaterTemperatureKelvin;
+    legacyCell.solidFraction = 1.0f;
+    legacyCell.depthTemperatureProduct = static_cast<float>(editedDepthMeters *
+        material::computeSpecificEnthalpyEquivalentKelvin(frozenWaterTemperatureKelvin, MaterialIdentifier::Water));
+    std::fill(dryStates.begin(), dryStates.end(), legacyCell);
+    return simulationEngine.uploadSurfaceStatesBlocking(dryStates) && advanceFiveLiveSteps() &&
+        verifyColumn("stale water slot after five live steps", frozenWaterTemperatureKelvin,
+                     MaterialIdentifier::Ice, MaterialIdentifier::Water) && passed;
+}
+
+} // namespace
+
+bool verifySurfaceBedrockEditPreservesWater(const render::device::GraphicsDevice& graphicsDevice) {
+    const bool bedrockAndDepthEditsPassed = verifyBedrockAndDepthEdits(graphicsDevice);
+    return verifyMaterialOverridePhases(graphicsDevice) && bedrockAndDepthEditsPassed;
 }
 
 } // namespace derivean::application::test

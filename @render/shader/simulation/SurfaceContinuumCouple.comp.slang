@@ -202,7 +202,7 @@ void csMain(
                     coarseMatIndex,
                     coarseState.enthalpyAndRates.w,
                     equilibratedMatIndex,
-                    isCoarseLocked
+                    isCoarseLocked, materialTable
                 );
 
                 // Blend conserved momentum (h * u, h * v) directly (Berger & Colella 1989 §3).

@@ -216,7 +216,7 @@ void csMain(
                         equilibratedSolidFraction, equilibratedPhaseMaterialIndex, isRheologicallyLocked
                     );
                     equilibratedMaterialIndex = float(preserveDifferentiatedSolidMaterialIndex(
-                        sourceMaterialIndex, materialSample.enthalpyAndRates.w, equilibratedPhaseMaterialIndex, isRheologicallyLocked
+                        sourceMaterialIndex, materialSample.enthalpyAndRates.w, equilibratedPhaseMaterialIndex, isRheologicallyLocked, materialTable
                     ));
                     thermodynamicMaterialIndex = float(parentMaterialIndex);
                     computeDoubleSingleProductPlusResidual(

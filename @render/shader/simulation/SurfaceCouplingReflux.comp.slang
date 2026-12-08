@@ -90,7 +90,7 @@ float applyLocalRefluxEnthalpy(
     );
     coarseState.depthMomentumTemperature.w = temperatureKelvin;
     coarseState.substrateAndMaterial.y = float(preserveDifferentiatedSolidMaterialIndex(
-        currentMaterialIndex, coarseState.enthalpyAndRates.w, equilibratedMaterialIndex, isRheologicallyLocked
+        currentMaterialIndex, coarseState.enthalpyAndRates.w, equilibratedMaterialIndex, isRheologicallyLocked, materialTable
     ));
     coarseState.enthalpyAndRates.x = enthalpyHigh;
     coarseState.enthalpyAndRates.w = solidFraction;

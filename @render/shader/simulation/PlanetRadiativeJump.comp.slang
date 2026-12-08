@@ -427,7 +427,7 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
             currentMaterialIndex,
             cellState.substrateAndMaterial.y,
             updatedMaterialIndex,
-            isRheologicallyLocked
+            isRheologicallyLocked, materialTable
         );
     }
 
