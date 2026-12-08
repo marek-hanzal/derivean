@@ -73,6 +73,14 @@ Each component has a fixed mass and the two share a temperature in local thermal
 
 Peridotite uses the same fixed 1,000 J/(kg·K) sensible heat capacity and linear phase interval as the radial experiment. Pure iron at ambient pressure has a melting point of 1811 K and fusion enthalpy of 13,810 J/mol (247.29 kJ/kg). Its liquid heat capacity is 46.632 J/(mol·K). The solid heat capacity uses the secant between the tabulated 40,176 J/mol at 1350 K and 58,831 J/mol at the solid side of melting, so it spreads the solid-state transition contribution over the experimental interval. The experiment assumes fixed composition, fixed component properties, and additive enthalpy. [Material data](credits.md#magma-ocean-physics--material-properties)
 
+### Settling with thermal feedback
+
+Launch `derivean --coupled-settling` to observe a single face between the two outermost equal-volume shells of the radial segregation grid. The fixed, initially mixed interior supplies gravity beneath them. The face is at 16.63 km depth and the test domain extends to 33.36 km. Both shells start at the common fully liquid reference temperature of 2053.15 K. The experiment retains the two density and low-pressure enthalpy references under fixed volumes. The outer and inner boundaries of the pair are thermally and materially closed.
+
+Each step takes the same settling flux as the radial segregation model and limits the step by the same Courant condition. Iron moving inward carries its own specific enthalpy evaluated at the outer donor temperature. The counterflow carries the carrier enthalpy from the inner donor. Inward and outward enthalpy fluxes cancel across the pair. After adding local dissipated heat, each shell's new composition and total enthalpy determine its temperature and melt fractions. The reference experiment keeps both materials in the liquid regime, so it isolates advection and dissipation.
+
+The local heat is the gravitational work integrated inside each shell. For a closed radial redistribution, integration by parts of the spherical binding energy gives $U=-G/2\,[M(R)^2/R+\int M(r)^2/r^2\,dr]$, including any fixed interior contribution. Since the total mass stays fixed, the released work of one shell is $G\int M_{mean}(r)\Delta M(r)/r^2\,dr$ over the shell, where $M_{mean}$ is the average enclosed mass before and after the step. The solver integrates this expression analytically with each shell's uniform density. As an independent check it recomputes the original binding-energy sum from both final shell densities. The inspector reports the cumulative energy of counterflow, each shell's dissipated heat per kilogram of its current mass, and the difference between thermal gain and gravitational loss relative to dissipated heat. [Differentiation and energy sources](credits.md#magma-ocean-physics--material-properties)
+
 ## Module ownership
 
 | Module | Ownership |

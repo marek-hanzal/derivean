@@ -6,6 +6,7 @@
 #include "mixture-inspector/schema/MixtureHeatControl.hpp"
 #include "orbit/time/type/DesktopTimeControl.hpp"
 #include "segregation-inspector/fn/ApplySegregationComparison.hpp"
+#include "settling-enthalpy-inspector/fn/ApplyCoupledSettlingReadings.hpp"
 #include "ui/service/InterfaceFileBackend.hpp"
 #include "ui/service/InterfaceRenderBackend.hpp"
 #include "ui/service/InterfaceSystemBackend.hpp"
@@ -52,6 +53,7 @@ public:
     void updateSegregation(const simulation::radialSegregation::RadialSegregationState& uniform,
         const simulation::radialSegregation::RadialSegregationState& seeded);
     void updateMixtureCooling(const simulation::mixtureCooling::MixtureCoolingState& state);
+    void updateCoupledSettling(const simulation::settlingEnthalpy::CoupledSettlingState& state);
     void renderOverlay(SDL_GPUCommandBuffer* commandBuffer, SDL_GPUTexture* colorTargetTexture);
     void finishFrameSubmission(bool wasSubmitted) noexcept;
 

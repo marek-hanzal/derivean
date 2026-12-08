@@ -8,8 +8,8 @@
 #include "preview-background/fn/ClearInspectorBackground.hpp"
 #include "radial-cooling/constant/ReferenceRadialProbe.hpp"
 #include "radial-cooling/fn/EvaluateRadialCooling.hpp"
-#include "radial-segregation/constant/ReferenceRadialSegregation.hpp"
-#include "radial-segregation/fn/EvaluateRadialSegregation.hpp"
+#include "segregation-inspector/fn/PublishSegregationComparison.hpp"
+#include "settling-enthalpy-inspector/fn/PublishCoupledSettling.hpp"
 #include "thermal-globe/fn/DrawThermalGlobe.hpp"
 #include "thermal-sphere/constant/ReferenceThermalSphere.hpp"
 #include "thermal-sphere/fn/BuildSphericalThermalReservoir.hpp"
@@ -24,7 +24,7 @@
 
 namespace {
 
-enum class Preview { Globe, Segregation, Mixture };
+enum class Preview { Globe, Segregation, Mixture, CoupledSettling };
 
 int runDesktopWindow(SDL_Window* mainWindow, Preview preview) {
     using namespace derivean;
@@ -62,8 +62,9 @@ int runDesktopWindow(SDL_Window* mainWindow, Preview preview) {
     if (!diagnosticOverlay.initialize(
             graphicsDevice, viewport.pixelWidth, viewport.pixelHeight,
             application::input::computeWindowPixelDensity(viewport),
-            preview == Preview::Mixture ? "ui/mixture-cooling.rml" :
-                (preview == Preview::Segregation ? "ui/segregation.rml" : "ui/thermal-globe.rml")
+            preview == Preview::CoupledSettling ? "ui/coupled-settling.rml" :
+                (preview == Preview::Mixture ? "ui/mixture-cooling.rml" :
+                    (preview == Preview::Segregation ? "ui/segregation.rml" : "ui/thermal-globe.rml"))
         )) {
         return 1;
     }
@@ -85,17 +86,11 @@ int runDesktopWindow(SDL_Window* mainWindow, Preview preview) {
             .isSimulationPaused = worldState.isSimulationPaused,
             .worldElapsedSimulationClock = worldState.elapsedSimulationClock,
         };
-        if (preview == Preview::Segregation) {
-            using namespace simulation::radialSegregation;
-            const auto uniform = evaluateRadialSegregation(referenceRadialSegregation, worldState.elapsedSimulationSeconds);
-            const auto seeded = evaluateRadialSegregation(referenceRadialSegregation, worldState.elapsedSimulationSeconds,
-                referenceCompositionSeed);
-            if (!uniform || !seeded) {
-                return false;
-            }
+        if (!drawGlobe) {
             diagnosticOverlay.updateTelemetry(report);
-            diagnosticOverlay.updateSegregation(*uniform, *seeded);
-            return true;
+            return preview == Preview::Segregation ?
+                application::ui::publishSegregationComparison(diagnosticOverlay, worldState.elapsedSimulationSeconds) :
+                application::ui::publishCoupledSettling(diagnosticOverlay, worldState.elapsedSimulationSeconds);
         }
         const auto coolingState = simulation::radialCooling::evaluateRadialCooling(
             sphereProperties, worldState.elapsedSimulationSeconds, simulation::radialCooling::referenceInteriorProbeDepthMeters
@@ -213,8 +208,9 @@ int runDesktopWindow(SDL_Window* mainWindow, Preview preview) {
 
 int main(int argumentCount, char** argumentValues) {
     const std::string_view argument = argumentCount > 1 ? argumentValues[1] : "";
-    const Preview preview = argument == "--mixture" ? Preview::Mixture :
-        (argument == "--segregation" ? Preview::Segregation : Preview::Globe);
+    const Preview preview = argument == "--coupled-settling" ? Preview::CoupledSettling :
+        (argument == "--mixture" ? Preview::Mixture :
+            (argument == "--segregation" ? Preview::Segregation : Preview::Globe));
 
     if (!SDL_Init(SDL_INIT_VIDEO)) {
         std::fprintf(stderr, "[application] SDL_Init failed: %s\n", SDL_GetError());
@@ -222,8 +218,9 @@ int main(int argumentCount, char** argumentValues) {
     }
 
     SDL_Window* mainWindow = SDL_CreateWindow(
-        preview == Preview::Mixture ? "DeRivean · Mixture cooling" :
-            (preview == Preview::Segregation ? "DeRivean · Metal segregation" : "DeRivean"),
+        preview == Preview::CoupledSettling ? "DeRivean · Settling and heat" :
+            (preview == Preview::Mixture ? "DeRivean · Mixture cooling" :
+                (preview == Preview::Segregation ? "DeRivean · Metal segregation" : "DeRivean")),
         1440,
         900,
         SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY

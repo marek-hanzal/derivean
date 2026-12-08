@@ -182,6 +182,12 @@ void DiagnosticHud::updateMixtureCooling(const simulation::mixtureCooling::Mixtu
     }
 }
 
+void DiagnosticHud::updateCoupledSettling(const simulation::settlingEnthalpy::CoupledSettlingState& state) {
+    if (document_ != nullptr) {
+        applyCoupledSettlingReadings(*document_, state);
+    }
+}
+
 void DiagnosticHud::renderOverlay(SDL_GPUCommandBuffer* commandBuffer, SDL_GPUTexture* colorTargetTexture) {
     if (context_ == nullptr) {
         return;
