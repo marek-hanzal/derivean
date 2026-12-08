@@ -1,9 +1,11 @@
 #include "RadiativeCoolingTests.hpp"
 
 #include "radiative-cooling/fn/EvaluateRadiativeCooling.hpp"
+#include "thermal-sphere/fn/BuildSphericalThermalReservoir.hpp"
 
 #include <cmath>
 #include <cstdio>
+#include <numbers>
 
 namespace derivean::simulation::test {
 
@@ -52,6 +54,18 @@ int runRadiativeCoolingTests() {
     expect(noEmission.temperatureKelvin == initialTemperature && noEmission.emittedEnergyJoulesPerSquareMeter == 0.0 &&
         zeroEnergy.temperatureKelvin == 0.0 && zeroEnergy.radiativeFluxWattsPerSquareMeter == 0.0,
         "zero-emissivity and zero-temperature equilibria");
+    using namespace thermalSphere;
+    const auto smallSphere = buildSphericalThermalReservoir({3.0, 2.0, 3.0, initialTemperature, emissivity});
+    const auto largeSphere = buildSphericalThermalReservoir({6.0, 2.0, 3.0, initialTemperature, emissivity});
+    // A three-metre sphere has volume and area of 36 pi in their respective SI units.
+    expect(std::abs(smallSphere.massKilograms / (72.0 * std::numbers::pi) - 1.0) < 1.0e-15 &&
+        std::abs(smallSphere.radiatingAreaSquareMeters / (36.0 * std::numbers::pi) - 1.0) < 1.0e-15 &&
+        smallSphere.surfaceEnergyBudget.heatCapacityJoulesPerSquareMeterKelvin == 6.0,
+        "thermal inventory follows volume and radiating power follows area");
+    const auto smallAfterCooling = evaluateRadiativeCooling(smallSphere.surfaceEnergyBudget, 1.0);
+    const auto largeAfterCooling = evaluateRadiativeCooling(largeSphere.surfaceEnergyBudget, 2.0);
+    expect(std::abs(smallAfterCooling.temperatureKelvin / largeAfterCooling.temperatureKelvin - 1.0) < 1.0e-15,
+        "doubling radius doubles the interval required to reach the same temperature");
     return failures;
 }
 

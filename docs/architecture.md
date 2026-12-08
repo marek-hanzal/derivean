@@ -1,6 +1,6 @@
 # DeRivean architecture
 
-DeRivean is a native desktop voxel physics sandbox. This branch opens a uniform radiating sphere at 2250 K. The Simulation time panel holds Reset and the jumps from one day to a thousand Julian years. Keys 1–3 and 7 also advance time. The inspector displays CPU temperature, stored energy, energy transferred out of the system, and outgoing power. The [surface cut archive](surface-cut-reference.md) records historical regression fixtures and layout references.
+DeRivean is a native desktop voxel physics sandbox. This branch opens a uniform radiating sphere at 4000 K. The Simulation time panel holds Reset and the jumps from one day to a thousand Julian years. Keys 1–3 and 7 also advance time. The inspector displays CPU temperature, stored energy, energy transferred out of the system, and outgoing power. The [surface cut archive](surface-cut-reference.md) records historical regression fixtures and layout references.
 
 On macOS, install the Xcode Metal Toolchain with `xcodebuild -downloadComponent MetalToolchain` so Slang can compile native Metal libraries during the build.
 
@@ -8,7 +8,7 @@ On macOS, install the Xcode Metal Toolchain with `xcodebuild -downloadComponent 
 
 The CPU experiment replaces planetary and surface-material evolution. The GPU reference runtime is documented from Module ownership onward. Use separate builds to compare their behavior.
 
-- `@simulation` owns the physical state, material properties, and C++ rules that evolve that state. Store the quantities a process needs and derive values such as temperature from the stored state and the material law. Start with a single dry thermal reservoir per cell and radiative exchange with space.
+- `@simulation` owns the physical state, material properties, and C++ rules that evolve that state. Store the quantities a process needs and derive values such as temperature from the stored state and the material law. The first cooling experiment has a global thermal reservoir and radiative exchange with space.
 - Keep physical updates inspectable on the CPU. `@engine` schedules work within explicit budgets and publishes a complete confirmed version. `@render` consumes a projection of that version for drawing. Keep the simulation state independent of GPU buffer layouts.
 - Use the same authoritative rules in the game, diagnostics, and tests. Verify replay on the same backend. Test against independent analytic expectations, controlled scenes, and mass and energy balances with physically justified tolerances. Reference the source and validity range of each approximation. Seed physical starting conditions and evolve them by the rules.
 - Prefer readable, debuggable code. Measure the live game and preparation workloads before optimizing. If a measured workload warrants GPU execution later, move that rule as an explicit change of ownership and validate it against the same physical contract.
@@ -17,9 +17,20 @@ For parallel simulation work, keep workers parked while their queues are empty. 
 
 ### Uniform thermal reservoir
 
-The first production scene has identical columns over a spherical surface, represented by one areal model. The pressure and mechanical degrees of freedom are outside this isolated operator. The layer has fixed mass, heat capacity and grey emissivity. Its thermal energy per unit area is `E = C T` and it loses `epsilon sigma T^4` watts per square metre to a radiative sink with zero incident power. Separating this equation yields `T(t) = T(0) / cbrt(1 + 3 epsilon sigma T(0)^3 t / C)`. Radiated energy is the integrated loss and the simulation clock is the only changing input. See [Stefan and Boltzmann](credits.md#thermal-optics-radiative-transfer--gpu-driven-rendering).
+The experiment isolates radiative loss from a homogeneous sphere. The entire sphere has one temperature, equivalent to taking internal mixing to be instantaneous on the cooling timescale. This approximation gives a single thermal inventory and a closed-form result for arbitrary time jumps. Thermal stratification, heat transport between depths, latent heat, solar input, and separation into a core and mantle are outside this model.
 
-The desktop uses the existing reference initial temperature (2250 K), layer thickness (2000 m), planetary radius, and base material catalog reference values for density, specific heat capacity and emissivity as fixed scenario inputs. This is a controlled cooling experiment. Incident solar and background radiation, interior exchange, and changes of phase have their own physical contracts. The zero-irradiation approximation neglects the 2.7255 K background. Above 100 K its contribution to net flux is below 0.00006% of emitted power. The display projects the sphere and maps the temperature through the credited Planck emission and AgX display curves.
+| Input | Value and rationale |
+| --- | --- |
+| Radius | 6,371 km, the volume-equivalent GRS 80 Earth radius rounded to the nearest kilometre. This puts the experiment at the intended planetary scale. |
+| Density | 3,000 kg/m³, the hot silicate melt density in Monteux, Qaddah & Andrault (2023), Table 1. Treating it as uniform makes the mass follow directly from the volume. |
+| Specific heat capacity | 1,000 J/(kg·K), the specific heat capacity in the same table. Holding it constant isolates sensible heat loss. |
+| Initial temperature | 4,000 K, their imposed upper-boundary temperature in the hot silicate reservoir. This supplies a published hot starting condition for the experiment. |
+| Emissivity | 1, the ideal blackbody limit. This makes the loss for a given temperature directly calculable from the Stefan–Boltzmann law. |
+| Incoming power | Zero, to isolate cooling in a dark environment. Above 100 K the omitted 2.7255 K background contributes less than 0.00006% of emitted power. |
+
+For radius $R$, density $\rho$, and specific heat capacity $c_p$, the radiating area is $A = 4\pi R^2$ and the thermal mass is $M = 4\pi R^3\rho/3$. The heat capacity per unit area is $C_A = M c_p/A = \rho c_p R/3$. The factor of three follows from the volume-to-area ratio of a sphere. The reference body has mass $3.2496\times 10^{24}$ kg and $C_A = 6.371\times 10^{12}$ J/(m²·K).
+
+The stored sensible energy per square metre is $E = C_A T$. The surface loses $\epsilon\sigma T^4$ W/m². Separating the energy equation gives $T(t) = T(0)/(1 + 3\epsilon\sigma T(0)^3 t/C_A)^{1/3}$. Integrate the emitted energy from the same equation. The renderer projects the sphere and maps the temperature through the credited Planck emission and AgX display curves. [Property and geometry sources](credits.md#magma-ocean-physics--material-properties) · [Radiative law](credits.md#thermal-optics-radiative-transfer--gpu-driven-rendering)
 
 ## Module ownership
 

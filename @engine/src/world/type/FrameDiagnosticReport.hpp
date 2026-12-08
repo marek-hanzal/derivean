@@ -27,6 +27,7 @@ struct FrameDiagnosticReport {
 
     simulation::time::SimulationClock worldElapsedSimulationClock{};
     std::uint64_t worldCompletedSimulationSteps = 0ULL;
+    std::optional<double> radiatingBodyMassKilograms;
     simulation::planet::PlanetDiagnostics planetDiagnostics;
 
     bool hasInspectedPlanetCell = false;

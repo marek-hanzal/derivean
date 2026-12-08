@@ -166,6 +166,10 @@ void applyTelemetryReportToDocument(
                   report.planetDiagnostics.meanTemperatureKelvin,
                   report.planetDiagnostics.maximumTemperatureKelvin);
     setDocumentElementText(document, "global-temperature-range", formattedText);
+    if (const auto massKilograms = report.radiatingBodyMassKilograms) {
+        std::snprintf(formattedText, sizeof(formattedText), "%.4e kg", *massKilograms);
+        setDocumentElementText(document, "thermal-globe-mass", formattedText);
+    }
     if (auto* temperature = document.GetElementById("thermal-globe-temperature")) {
         std::snprintf(formattedText, sizeof(formattedText), "%.1f K", report.planetDiagnostics.meanTemperatureKelvin);
         temperature->SetInnerRML(formattedText);

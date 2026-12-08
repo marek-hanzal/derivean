@@ -4,9 +4,10 @@
 #include "input/service/DesktopEventQueue.hpp"
 #include "input/type/DesktopInputState.hpp"
 #include "input/viewport/fn/DesktopViewportMetrics.hpp"
-#include "material/fn/MaterialCatalog.hpp"
 #include "radiative-cooling/fn/EvaluateRadiativeCooling.hpp"
 #include "thermal-globe/fn/DrawThermalGlobe.hpp"
+#include "thermal-sphere/constant/ReferenceThermalSphere.hpp"
+#include "thermal-sphere/fn/BuildSphericalThermalReservoir.hpp"
 #include "time-jump/fn/ApplyDirectTimeJump.hpp"
 #include "ui/service/DiagnosticHud.hpp"
 #include "world/type/SimulationWorldState.hpp"
@@ -14,7 +15,6 @@
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_main.h>
 #include <cstdio>
-#include <numbers>
 
 namespace {
 
@@ -45,20 +45,10 @@ int runDesktopWindow(SDL_Window* mainWindow) {
 
     engine::world::SimulationWorldState worldState{};
     worldState.isSimulationPaused = true;
-    const auto& configuration = worldState.planetConfiguration;
-    const auto material = simulation::material::getMaterialProperties(
-        simulation::material::extractBaseMaterial(configuration.primaryFluidMaterial)
+    const auto sphere = simulation::thermalSphere::buildSphericalThermalReservoir(
+        simulation::thermalSphere::referenceThermalSphere
     );
-    const double heatCapacityJoulesPerSquareMeterKelvin = material.referenceDensityKilogramsPerCubicMeter *
-        configuration.referenceFluidDepthMeters * material.specificHeatCapacityJoulesPerKilogramKelvin;
-    const simulation::radiativeCooling::ThermalReservoir reservoir{
-        .initialEnergyJoulesPerSquareMeter = heatCapacityJoulesPerSquareMeterKelvin *
-            configuration.initialMeanTemperatureKelvin,
-        .heatCapacityJoulesPerSquareMeterKelvin = heatCapacityJoulesPerSquareMeterKelvin,
-        .emissivity = material.thermalEmissivity,
-    };
-    const double radiatingAreaSquareMeters = 4.0 * std::numbers::pi *
-        configuration.planetRadiusMeters * configuration.planetRadiusMeters;
+    const auto& reservoir = sphere.surfaceEnergyBudget;
 
     application::ui::DiagnosticHud diagnosticOverlay;
     if (!diagnosticOverlay.initialize(
@@ -75,8 +65,9 @@ int runDesktopWindow(SDL_Window* mainWindow) {
         diagnosticOverlay.updateTelemetry({
             .isSimulationPaused = worldState.isSimulationPaused,
             .worldElapsedSimulationClock = worldState.elapsedSimulationClock,
+            .radiatingBodyMassKilograms = sphere.massKilograms,
             .planetDiagnostics = application::ui::buildCoolingDiagnostics(
-                coolingState, reservoir.initialEnergyJoulesPerSquareMeter, radiatingAreaSquareMeters
+                coolingState, reservoir.initialEnergyJoulesPerSquareMeter, sphere.radiatingAreaSquareMeters
             ),
         });
     };
