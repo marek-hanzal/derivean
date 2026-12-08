@@ -1,4 +1,4 @@
-// Cohesive native GPU test runner and benchmark harness with --fast, --only <suite> filter, and per-suite timings (726 lines).
+// Cohesive native GPU test runner and benchmark harness with --fast, --only <suite> filter, and per-suite timings (732 lines).
 #include "AblationExperimentDurationContractTests.hpp"
 #include "CameraSubmergenceTests.hpp"
 #include "DepthTargetResizeTests.hpp"
@@ -137,6 +137,8 @@ int main(int argumentCount, char** argumentValues) {
             ok = application::test::verifySurfaceProbeViscosity(graphicsDevice);
         } else if (std::strcmp(suiteName, "probe-sampling") == 0) {
             ok = application::test::verifySurfaceProbeSampling(graphicsDevice);
+        } else if (std::strcmp(suiteName, "horizon-rates") == 0) {
+            ok = application::test::verifyHorizonInspectionRates348(graphicsDevice);
         } else if (std::strcmp(suiteName, "probe-frame") == 0) {
             ok = application::test::verifyProbeReadbackAcrossFramePasses(graphicsDevice);
         } else if (std::strcmp(suiteName, "probe-map-retry") == 0) {
@@ -483,6 +485,9 @@ int main(int argumentCount, char** argumentValues) {
     const bool surfaceProbeViscosityVerified = runTimedSuite("surfaceProbeViscosity224", [&]() {
         return application::test::verifySurfaceProbeViscosity(graphicsDevice);
     });
+    const bool horizonInspectionRatesVerified = runTimedSuite("horizonInspectionRates348", [&]() {
+        return application::test::verifyHorizonInspectionRates348(graphicsDevice);
+    });
     const bool enthalpyHandoffVerified = runTimedSuite("enthalpyHandoff78", [&]() {
         return application::test::verifyEnthalpyHandoffAcrossPhaseBoundaries78(graphicsDevice);
     });
@@ -641,6 +646,7 @@ int main(int argumentCount, char** argumentValues) {
         probeReadbackRetryVerified &&
         phaseTransitionVerified &&
         surfaceProbeViscosityVerified &&
+        horizonInspectionRatesVerified &&
         enthalpyHandoffVerified &&
         shiftHistoryRollbackVerified &&
         replayJournalVerified &&

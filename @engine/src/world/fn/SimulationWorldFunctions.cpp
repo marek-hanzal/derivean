@@ -1,4 +1,4 @@
-// Cohesive world lifecycle, landing transitions, live surface clock inputs, split simulation clock operations, deterministic 1/60 s micro-step accumulator, orbital time-warp queue, relief envelope, and derived horizon crosshair fallback (879 lines).
+// Cohesive world lifecycle, landing transitions, live surface clock inputs, split simulation clock operations, deterministic 1/60 s micro-step accumulator, orbital time-warp queue, relief envelope, and derived horizon crosshair fallback (885 lines).
 #include "world/fn/SimulationWorldFunctions.hpp"
 
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
@@ -605,8 +605,12 @@ FrameDiagnosticReport buildFrameDiagnosticReport(
             sample.flowEastMetersPerSecond = velocityEast;
             sample.flowNorthMetersPerSecond = velocityNorth;
             sample.flowSpeedMetersPerSecond = std::sqrt(velocityEast * velocityEast + velocityNorth * velocityNorth);
-            sample.depthRateMetersPerSecond = static_cast<double>(probeResult.depthRateMetersPerSecond);
-            sample.temperatureRateKelvinPerSecond = static_cast<double>(probeResult.temperatureRateKelvinPerSecond);
+            if (std::isfinite(probeResult.depthRateMetersPerSecond)) {
+                sample.depthRateMetersPerSecond = static_cast<double>(probeResult.depthRateMetersPerSecond);
+            }
+            if (std::isfinite(probeResult.temperatureRateKelvinPerSecond)) {
+                sample.temperatureRateKelvinPerSecond = static_cast<double>(probeResult.temperatureRateKelvinPerSecond);
+            }
             report.inspectedVoxelColumn = sample;
         } else if (!localDomainsVisible || hasValidCurrentGenerationCrosshairSample) {
             // Physically displaced 1:1 planet horizon fallback strictly beyond Domain 3 (+-16.3 km, #107).
@@ -825,6 +829,8 @@ FrameDiagnosticReport buildFrameDiagnosticReport(
                         sample.flowEastMetersPerSecond = hitPlanetSample.flowEastMetersPerSecond;
                         sample.flowNorthMetersPerSecond = hitPlanetSample.flowNorthMetersPerSecond;
                         sample.flowSpeedMetersPerSecond = hitPlanetSample.flowSpeedMetersPerSecond;
+                        sample.depthRateMetersPerSecond = hitPlanetSample.depthRateMetersPerSecond;
+                        sample.temperatureRateKelvinPerSecond = hitPlanetSample.temperatureRateKelvinPerSecond;
                         report.inspectedVoxelColumn = sample;
                     }
                 }

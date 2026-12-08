@@ -1,4 +1,4 @@
-// Planet readback diagnostics share field definitions across the global reduction, cell inspector, and continuous sampler (529 lines).
+// Planet readback diagnostics share field definitions across the global reduction, cell inspector, and continuous sampler (535 lines).
 #include "planet/fn/InspectPlanetState.hpp"
 
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
@@ -434,6 +434,10 @@ PlanetContinuousSample interpolateFromDelaunayLocation(
             ? interpolate(field)
             : fallback;
     };
+    const auto interpolateRate = [&](const std::vector<double>& field) noexcept -> std::optional<double> {
+        const double rate = interpolateOptional(field, std::numeric_limits<double>::quiet_NaN());
+        return std::isfinite(rate) ? std::optional{rate} : std::nullopt;
+    };
 
     // A material label comes from the dominant corner, with its GPU table slot breaking
     // ties, as in WorldSurfaceVertex.slang. Enthalpy continues to interpolate across the triangle.
@@ -492,6 +496,8 @@ PlanetContinuousSample interpolateFromDelaunayLocation(
         .flowEastMetersPerSecond = flowEast,
         .flowNorthMetersPerSecond = flowNorth,
         .flowSpeedMetersPerSecond = std::hypot(flowEast, flowNorth),
+        .depthRateMetersPerSecond = interpolateRate(state.depthRateMetersPerSecond),
+        .temperatureRateKelvinPerSecond = interpolateRate(state.temperatureRateKelvinPerSecond),
         .mantleTemperatureDeltaKelvin = interpolateOptional(state.mantleTemperatureDeltaKelvin, 0.0),
         .crustThicknessMeters = crustThickness,
         .chemicalCrustThicknessMeters = interpolateOptional(state.chemicalCrustThicknessMeters, 0.0),

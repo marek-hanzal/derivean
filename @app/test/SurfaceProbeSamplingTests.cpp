@@ -12,6 +12,7 @@
 #include <cstdio>
 #include <cstdint>
 #include <glm/geometric.hpp>
+#include <limits>
 #include <vector>
 
 namespace derivean::application::test {
@@ -137,6 +138,8 @@ bool verifyProbeSamplingCase(
     // Absolute position comparisons also allow for the oblique ray's curvature and root error.
     constexpr double toleranceMeters = 0.002;
     const double expectedEastVelocity = samplingCase.depthMeters > 0.0f ? 2.0 : 0.0;
+    const double measuredDepthRateMetersPerSecond =
+        column.depthRateMetersPerSecond.value_or(std::numeric_limits<double>::quiet_NaN());
     const bool passed = column.hasValidHit && probe.hasRayMetadata &&
         probe.hitDomainIndex == static_cast<float>(samplingCase.domainIndex) &&
         std::abs(column.localEastMeters - samplingCase.eastMeters) < toleranceMeters &&
@@ -144,7 +147,7 @@ bool verifyProbeSamplingCase(
         std::abs(column.continuousSurfaceHeightMeters - samplingCase.surfaceHeightMeters) < toleranceMeters &&
         std::abs(column.fluidDepthMeters - samplingCase.depthMeters) < toleranceMeters &&
         std::abs(bedrockAnomalyMeters - samplingCase.bedrockAnomalyMeters) < toleranceMeters &&
-        std::abs(column.depthRateMetersPerSecond - samplingCase.depthRateMetersPerSecond) < 0.001 &&
+        std::abs(measuredDepthRateMetersPerSecond - samplingCase.depthRateMetersPerSecond) < 0.001 &&
         std::abs(heightResidualMeters) < columnToleranceMeters &&
         std::abs(column.flowEastMetersPerSecond - expectedEastVelocity) < 1.0e-5 &&
         (samplingCase.shorelineMaterial == MaterialIdentifier::Air ||
@@ -156,7 +159,7 @@ bool verifyProbeSamplingCase(
         "flow=%.5f dh/dt=%.5f height residual=%+.7f m (%s)\n",
         samplingCase.name, probe.hitDomainIndex, column.localEastMeters, column.localNorthMeters,
         column.continuousSurfaceHeightMeters, column.fluidDepthMeters, bedrockAnomalyMeters,
-        column.flowEastMetersPerSecond, column.depthRateMetersPerSecond, heightResidualMeters, passed ? "PASS" : "FAIL"
+        column.flowEastMetersPerSecond, measuredDepthRateMetersPerSecond, heightResidualMeters, passed ? "PASS" : "FAIL"
     );
     return passed;
 }

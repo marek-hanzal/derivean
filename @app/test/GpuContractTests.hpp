@@ -121,6 +121,7 @@ bool verifyTimeEngineAndRadiativeContracts80To86(
 );
 
 bool verifyHorizonFlow159(const render::device::GraphicsDevice& graphicsDevice);
+bool verifyHorizonInspectionRates348(const render::device::GraphicsDevice& graphicsDevice);
 
 // Verifies #81 (replay-owned historical anchor during mid-replay redirects) and #87 (epoch-synchronized
 // walking reanchor fallback even while an earlier pre-jump async HUD readback is in flight).

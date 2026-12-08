@@ -1,4 +1,4 @@
-// Cohesive RmlUi telemetry formatter for the world and local game clocks, global conservation, geological orbital time-warp, and surface phase inspectors (324 lines).
+// Cohesive RmlUi telemetry formatter for the world and local game clocks, global conservation, geological orbital time-warp, and surface phase inspectors (330 lines).
 #include "ui/fn/ApplyHudTelemetry.hpp"
 
 #include "material/fn/MaterialCatalog.hpp"
@@ -255,12 +255,18 @@ void applyTelemetryReportToDocument(
             std::snprintf(formattedText, sizeof(formattedText), "%.2f m (%+.3f m)",
                           sample.fluidDepthMeters, sample.continuousSurfaceHeightMeters);
             setDocumentElementText(document, "inspect-depth", formattedText);
-            std::snprintf(formattedText, sizeof(formattedText), "%+.4f m/s", sample.depthRateMetersPerSecond);
-            setDocumentElementText(document, "inspect-depth-rate", formattedText);
+            if (sample.depthRateMetersPerSecond) {
+                std::snprintf(formattedText, sizeof(formattedText), "%+.4f m/s", *sample.depthRateMetersPerSecond);
+            }
+            setDocumentElementText(document, "inspect-depth-rate", sample.depthRateMetersPerSecond ? formattedText : "-");
             std::snprintf(formattedText, sizeof(formattedText), "%.2f K", sample.temperatureKelvin);
             setDocumentElementText(document, "inspect-temperature", formattedText);
-            std::snprintf(formattedText, sizeof(formattedText), "%+.4e K/s", sample.temperatureRateKelvinPerSecond);
-            setDocumentElementText(document, "inspect-temperature-rate", formattedText);
+            if (sample.temperatureRateKelvinPerSecond) {
+                std::snprintf(formattedText, sizeof(formattedText), "%+.4e K/s", *sample.temperatureRateKelvinPerSecond);
+            }
+            setDocumentElementText(
+                document, "inspect-temperature-rate", sample.temperatureRateKelvinPerSecond ? formattedText : "-"
+            );
             std::snprintf(formattedText, sizeof(formattedText), "%.3e W/m^2", sample.outgoingLongwaveFluxWattsPerSquareMeter);
             setDocumentElementText(document, "inspect-radiative-flux", formattedText);
             std::snprintf(formattedText, sizeof(formattedText), "%.1f kg/m^3", sample.densityKilogramsPerCubicMeter);

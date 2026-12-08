@@ -64,7 +64,21 @@ int runPlanetContinuousSampleTests() {
         "[%s] #320 dry sample specific enthalpy %.6f K-eq, solid fraction %.3f\n",
         dryPassed ? "PASS" : "FAIL", drySample.specificEnthalpyEquivalentKelvin, drySample.solidFraction
     );
-    return failures + static_cast<int>(!dryPassed);
+
+    state.depthRateMetersPerSecond.resize(grid.totalCellCount);
+    state.temperatureRateKelvinPerSecond.resize(grid.totalCellCount);
+    state.depthRateMetersPerSecond[wetCellIndex] = 0.5;
+    state.depthRateMetersPerSecond[firstDryCellIndex] = -0.125;
+    state.depthRateMetersPerSecond[secondDryCellIndex] = 0.375;
+    state.temperatureRateKelvinPerSecond[wetCellIndex] = -2.0;
+    state.temperatureRateKelvinPerSecond[firstDryCellIndex] = 0.5;
+    state.temperatureRateKelvinPerSecond[secondDryCellIndex] = 0.5;
+    const auto rateSample = planet::samplePlanetContinuousAtDirection(grid, configuration, state, queryDirection(0.25));
+    const bool ratesPassed = rateSample.depthRateMetersPerSecond && rateSample.temperatureRateKelvinPerSecond &&
+        std::abs(*rateSample.depthRateMetersPerSecond - 0.21875) < 1.0e-9 &&
+        std::abs(*rateSample.temperatureRateKelvinPerSecond + 0.125) < 1.0e-9;
+    std::printf("[%s] #348 signed rates at barycentric weights 1/4, 3/8, 3/8\n", ratesPassed ? "PASS" : "FAIL");
+    return failures + static_cast<int>(!dryPassed) + static_cast<int>(!ratesPassed);
 }
 
 } // namespace derivean::simulation::test
