@@ -75,102 +75,6 @@ bool runAndVerifyExactAblationDuration(
     return true;
 }
 
-bool verifyInteractiveFractionalGeologicalAccumulationPreserved(
-    const render::device::GraphicsDevice& graphicsDevice
-) {
-    engine::world::SimulationWorldState interactiveWorldState =
-        engine::world::createInitialSimulationWorld(kTestRandomSeed);
-    interactiveWorldState.planetConfiguration.targetCellSpacingKilometers = kTestSpacingKilometers;
-    interactiveWorldState.planetConfiguration.lloydRelaxationIterations = kTestLloydRelaxationIterations;
-    interactiveWorldState.planetGrid = simulation::sphere::buildVoronoiSphereGrid(
-        interactiveWorldState.planetConfiguration.targetCellSpacingKilometers,
-        interactiveWorldState.planetConfiguration.planetRadiusMeters,
-        interactiveWorldState.planetConfiguration.lloydRelaxationIterations
-    );
-    interactiveWorldState.initialPlanetState = simulation::planet::initializePlanetState(
-        interactiveWorldState.planetGrid,
-        interactiveWorldState.planetConfiguration
-    );
-    interactiveWorldState.currentPlanetState = interactiveWorldState.initialPlanetState;
-    interactiveWorldState.latestPlanetDiagnostics = simulation::planet::computePlanetDiagnostics(
-        interactiveWorldState.planetGrid,
-        interactiveWorldState.planetConfiguration,
-        interactiveWorldState.initialPlanetState
-    );
-    interactiveWorldState.isSimulationPaused = true;
-    engine::world::switchActiveViewMode(interactiveWorldState, engine::camera::ViewMode::OrbitalGlobe);
-
-    render::simulation::GpuSimulationEngine interactiveSimulationEngine;
-    if (!interactiveSimulationEngine.initialize(graphicsDevice, interactiveWorldState)) {
-        std::fprintf(stderr, "[test-144] FAILED: interactive GpuSimulationEngine initialize failed\n");
-        return false;
-    }
-
-    auto drainInteractiveWarp = [&]() -> bool {
-        while (interactiveWorldState.pendingOrbitalWarpSeconds > 1.0e-9) {
-            SDL_GPUCommandBuffer* commandBuffer = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
-            if (commandBuffer == nullptr) {
-                return false;
-            }
-            const std::uint32_t dispatchedStepCount = interactiveSimulationEngine.dispatchOrbitalTimeWarpBudget(
-                commandBuffer, interactiveWorldState, 0.0, 256U
-            );
-            SDL_GPUFence* submittedFence = SDL_SubmitGPUCommandBufferAndAcquireFence(commandBuffer);
-            const bool submitted = submittedFence != nullptr;
-            interactiveSimulationEngine.trackSubmittedFence(submittedFence, false, &interactiveWorldState);
-            if (!submitted || interactiveSimulationEngine.hasUnresolvedFrameSubmission()) {
-                return false;
-            }
-            if (dispatchedStepCount == 0U) {
-                break;
-            }
-        }
-        SDL_WaitForGPUIdle(graphicsDevice.deviceHandle());
-        return true;
-    };
-
-    // Queueing 199 y in interactive mode must advance [0, 100 y) in 1,200 monthly steps and hold the
-    // sub-quantum 99 y remainder with isPendingOrbitalWarpGeological=true until a full 100 y quantum accumulates.
-    engine::world::queueOrbitalTimeWarpDuration(interactiveWorldState, 199.0 * kSecondsPerJulianYear);
-    if (!drainInteractiveWarp()) {
-        interactiveSimulationEngine.shutdown();
-        return false;
-    }
-    const double expectedHeldElapsedSeconds = 100.0 * kSecondsPerJulianYear;
-    const double expectedHeldRemainderSeconds = 99.0 * kSecondsPerJulianYear;
-    const bool heldSubQuantumCorrectly =
-        std::abs(interactiveWorldState.elapsedSimulationSeconds - expectedHeldElapsedSeconds) < 1.0e-3 &&
-        std::abs(interactiveWorldState.pendingOrbitalWarpSeconds - expectedHeldRemainderSeconds) < 1.0e-3 &&
-        interactiveWorldState.isPendingOrbitalWarpGeological;
-
-    // Adding +1 y completes the 100 y century quantum (99 y + 1 y -> 200 y) cleanly without residual credit.
-    engine::world::queueOrbitalTimeWarpDuration(interactiveWorldState, 1.0 * kSecondsPerJulianYear);
-    if (!drainInteractiveWarp()) {
-        interactiveSimulationEngine.shutdown();
-        return false;
-    }
-    interactiveSimulationEngine.shutdown();
-
-    const double expectedCompletedElapsedSeconds = 200.0 * kSecondsPerJulianYear;
-    const bool accumulatedCenturyCorrectly =
-        std::abs(interactiveWorldState.elapsedSimulationSeconds - expectedCompletedElapsedSeconds) < 1.0e-3 &&
-        interactiveWorldState.pendingOrbitalWarpSeconds == 0.0 &&
-        !interactiveWorldState.isPendingOrbitalWarpGeological;
-
-    if (!heldSubQuantumCorrectly || !accumulatedCenturyCorrectly) {
-        std::fprintf(
-            stderr,
-            "[test-144] FAILED (interactive fractional warp): held=%d completed=%d elapsed=%.3f y pending=%.3f y geological=%d\n",
-            heldSubQuantumCorrectly ? 1 : 0, accumulatedCenturyCorrectly ? 1 : 0,
-            interactiveWorldState.elapsedSimulationSeconds / kSecondsPerJulianYear,
-            interactiveWorldState.pendingOrbitalWarpSeconds / kSecondsPerJulianYear,
-            interactiveWorldState.isPendingOrbitalWarpGeological ? 1 : 0
-        );
-        return false;
-    }
-    return true;
-}
-
 } // namespace
 
 bool verifyAblationFrameSubmission282(const render::device::GraphicsDevice& graphicsDevice) {
@@ -248,10 +152,6 @@ bool verifyAblationExperimentDurationAndReporting144(
     if (tool::verifyAblationSummaryDurationCompleted(incompleteSummary) ||
         tool::verifyAblationSummaryDurationCompleted(desynchronizedReadbackSummary)) {
         std::fprintf(stderr, "[test-144] FAILED: duration completion gate accepted truncated or desynchronized summary\n");
-        return false;
-    }
-
-    if (!verifyInteractiveFractionalGeologicalAccumulationPreserved(graphicsDevice)) {
         return false;
     }
 

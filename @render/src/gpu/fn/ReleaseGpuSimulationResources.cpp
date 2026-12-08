@@ -1,4 +1,5 @@
 #include "gpu/fn/ReleaseGpuSimulationResources.hpp"
+#include "frame/fn/GpuSubmissionFences.hpp"
 
 namespace derivean::render::simulation {
 
@@ -26,6 +27,12 @@ void releaseGpuSimulationResources(GpuSimulationResources& resources) noexcept {
         return;
     }
     SDL_WaitForGPUIdle(device);
+    if (SDL_GPUFence* jumpFence = resources.pendingOrbitalTimeJumpFence) {
+        resources.pendingOrbitalTimeJumpFence = nullptr;
+        if (!isSubmissionFenceReferenced(resources, jumpFence)) {
+            SDL_ReleaseGPUFence(device, jumpFence);
+        }
+    }
     for (const PendingReplayTimingSubmission& timingSubmission : resources.pendingReplayTimingSubmissions) {
         SDL_GPUFence* timingFence = timingSubmission.submissionFence;
         if (timingFence == nullptr || timingFence == resources.pendingPlanetReadbackFence) {

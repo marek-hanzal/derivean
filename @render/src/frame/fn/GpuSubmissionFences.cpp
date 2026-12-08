@@ -169,6 +169,7 @@ void harvestCompletedReplayTimingSubmissions(
             recordCompletedReplayFrameDuration(persistence, entry.physicsEventCount, elapsedMilliseconds);
         }
         if (entry.submissionFence != resources.pendingPlanetReadbackFence &&
+            entry.submissionFence != resources.pendingOrbitalTimeJumpFence &&
             !isFenceReferencedByProbeRing(resources, entry.submissionFence)) {
             queueRetiredSubmissionFence(resources, entry.submissionFence);
         }
@@ -179,10 +180,30 @@ void harvestCompletedReplayTimingSubmissions(
 void retirePlanetReadbackFence(GpuSimulationResources& resources) noexcept {
     SDL_GPUFence* completedFence = std::exchange(resources.pendingPlanetReadbackFence, nullptr);
     resources.pendingPlanetReadback = {};
-    if (completedFence != nullptr &&
-        !isFenceReferencedByProbeRing(resources, completedFence) &&
-        !isFenceReferencedByReplayTiming(resources, completedFence)) {
+    if (completedFence != nullptr && !isSubmissionFenceReferenced(resources, completedFence)) {
         queueRetiredSubmissionFence(resources, completedFence);
+    }
+}
+
+bool isSubmissionFenceReferenced(const GpuSimulationResources& resources, SDL_GPUFence* fence) noexcept {
+    return fence != nullptr && (fence == resources.pendingPlanetReadbackFence ||
+        fence == resources.pendingOrbitalTimeJumpFence ||
+        isFenceReferencedByProbeRing(resources, fence) || isFenceReferencedByReplayTiming(resources, fence));
+}
+
+void retireOrbitalTimeJumpFence(GpuSimulationResources& resources, bool waitForCompletion) noexcept {
+    SDL_GPUFence* const fence = resources.pendingOrbitalTimeJumpFence;
+    if (fence == nullptr) {
+        return;
+    }
+    const bool completed = waitForCompletion
+        ? SDL_WaitForGPUFences(resources.gpuDevice, true, &fence, 1U)
+        : SDL_QueryGPUFence(resources.gpuDevice, fence);
+    if (completed) {
+        resources.pendingOrbitalTimeJumpFence = nullptr;
+        if (!isSubmissionFenceReferenced(resources, fence)) {
+            enqueueOrReleaseRetiredSubmissionFence(resources, fence);
+        }
     }
 }
 

@@ -13,8 +13,7 @@ std::uint32_t dispatchOrbitalTimeWarpBudget(
     GpuSimulationResources& resources,
     SurfaceRegionPersistenceState& persistence,
     engine::world::SimulationWorldState& worldState,
-    double frameDeltaSeconds,
-    std::uint32_t maxMacroStepsPerFrame
+    std::uint32_t maximumMacroStepsPerFrame
 );
 
 } // namespace derivean::render::simulation

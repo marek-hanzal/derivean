@@ -10,6 +10,9 @@
 #include "sphere/type/VoronoiSphereGrid.hpp"
 #include "threading/service/NativeThreadPool.hpp"
 #include "time/type/SimulationClock.hpp"
+#include "world/time/type/OrbitalTimeJump.hpp"
+
+#include <optional>
 #include "voxel/type/SurfaceAnchor.hpp"
 #include "world/type/SurfaceLandingTransition.hpp"
 
@@ -38,10 +41,7 @@ struct SimulationWorldState {
     std::uint32_t pendingSingleStepCount = 0U;
     double pendingRadiativeTimeJumpSeconds = 0.0;
     double microStepAccumulatorSeconds = 0.0;
-    double orbitalWarpRateSecondsPerRealSecond = 0.0; // Orbit-only continuous visible warp (0 = live 1x)
-    double pendingOrbitalWarpSeconds = 0.0;           // Orbit-only visible playback target (+1d..+1My)
-    double pendingContinuousOrbitalWarpSeconds = 0.0; // Continuous share of the pending time, consumed after explicit jumps
-    bool isPendingOrbitalWarpGeological = false;      // Preserves geological epoch-quantum mode across boundary-clamped remainders (#97)
+    std::optional<OrbitalTimeJump> orbitalTimeJump;
     std::uint64_t orbitalMacroEpoch = 0ULL;             // Bumped on orbit-only macro warp to supersede stale surface caches
     std::uint64_t activeSurfaceBufferMacroEpoch = 0ULL; // Macro epoch actually materialized in the active GPU surface buffer (#87)
     simulation::time::SimulationClock elapsedSimulationClock{};

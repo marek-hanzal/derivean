@@ -112,14 +112,14 @@ bool verifyIceAlbedoAndOrbitalWarpDeterminism83(const render::device::GraphicsDe
         slowEngine.shutdown();
         return false;
     }
-    while (warpFast.pendingOrbitalWarpSeconds > 1.0e-6) {
+    while (engine::world::remainingOrbitalTimeJumpSeconds(warpFast) > 1.0e-6) {
         SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
-        fastEngine.dispatchOrbitalTimeWarpBudget(cmd, warpFast, 1.0 / 60.0, 8U);
+        fastEngine.dispatchOrbitalTimeWarpBudget(cmd, warpFast, 8U);
         SDL_SubmitGPUCommandBuffer(cmd);
     }
-    while (warpSlow.pendingOrbitalWarpSeconds > 1.0e-6) {
+    while (engine::world::remainingOrbitalTimeJumpSeconds(warpSlow) > 1.0e-6) {
         SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
-        slowEngine.dispatchOrbitalTimeWarpBudget(cmd, warpSlow, 1.0 / 60.0, 2U);
+        slowEngine.dispatchOrbitalTimeWarpBudget(cmd, warpSlow, 2U);
         SDL_SubmitGPUCommandBuffer(cmd);
     }
     SDL_WaitForGPUIdle(graphicsDevice.deviceHandle());

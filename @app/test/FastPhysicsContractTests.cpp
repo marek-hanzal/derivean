@@ -165,9 +165,9 @@ bool verifyFastPhysicsAndMathContracts(const render::device::GraphicsDevice& gra
     //    emergent Rayleigh-Benard plumes (#106), Airy isostasy (#95), and 5-term energy + crust/mantle closure.
     engine::world::switchActiveViewMode(world, engine::camera::ViewMode::OrbitalGlobe);
     engine::world::queueOrbitalTimeWarpDuration(world, 100.0 * kYearSeconds);
-    while (world.pendingOrbitalWarpSeconds > 1.0e-6) {
+    while (engine::world::remainingOrbitalTimeJumpSeconds(world) > 1.0e-6) {
         SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
-        const std::uint32_t dispatchedSteps = engine.dispatchOrbitalTimeWarpBudget(cmd, world, 0.0, 256U);
+        const std::uint32_t dispatchedSteps = engine.dispatchOrbitalTimeWarpBudget(cmd, world, 256U);
         SDL_SubmitGPUCommandBuffer(cmd);
         if (dispatchedSteps == 0U) {
             break;
@@ -244,7 +244,7 @@ bool verifyFastPhysicsAndMathContracts(const render::device::GraphicsDevice& gra
         for (int s = 0; s < 2; ++s) {
             engine::world::queueOrbitalTimeWarpDuration(capWorld, 10.0 * 86400.0);
             SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
-            capEngine.dispatchOrbitalTimeWarpBudget(cmd, capWorld, 0.0, 64U);
+            capEngine.dispatchOrbitalTimeWarpBudget(cmd, capWorld, 64U);
             SDL_SubmitGPUCommandBuffer(cmd);
             SDL_WaitForGPUIdle(graphicsDevice.deviceHandle());
         }

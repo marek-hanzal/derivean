@@ -79,13 +79,15 @@ bool verifySameFrameOrbitalJump(
     }
 
     const auto report = frame::recordSimulationAndCaptureTelemetry(
-        commandBuffer, simulationEngine, worldState, aspectRatio, {0.5f, 0.5f}, 0.0, 60.0, 0.0, true
+        commandBuffer, simulationEngine, worldState, aspectRatio, {0.5f, 0.5f}, 60.0, 0.0, true
     );
     // The desktop flow uses this clock for the same frame's astronomy, before submission.
     const double renderSeconds = simulation::time::toTotalSeconds(engine::world::readWorldSimulationClock(worldState));
     const double reportSeconds = simulation::time::toTotalSeconds(report.worldElapsedSimulationClock);
     ui::applyTelemetryReportToDocument(document, report);
-    const bool liveTextMatches = elementTextMatches(document, "time-badge", "[PAUSED] t = 13.00 ky");
+    const bool liveTextMatches = elementTextMatches(document, "time-badge", "[JUMP] t = 13.00 ky") &&
+        elementTextMatches(document, "time-jump-progress-label", "100% · Complete") &&
+        document.GetElementById("warp-1d") == nullptr;
     const bool snapshotTextMatches = elementTextMatches(document, "planetary-snapshot-time", "12.00 ky · step 0");
 
     SDL_GPUFence* submittedFence = SDL_SubmitGPUCommandBufferAndAcquireFence(commandBuffer);
@@ -141,7 +143,7 @@ bool verifyHudSnapshotClock(const render::device::GraphicsDevice& graphicsDevice
         return false;
     }
     simulationEngine.beginFrameSubmission(commandBuffer, worldState);
-    const auto recordedSteps = simulationEngine.dispatchOrbitalTimeWarpBudget(commandBuffer, worldState, 0.0, 1U);
+    const auto recordedSteps = simulationEngine.dispatchOrbitalTimeWarpBudget(commandBuffer, worldState, 1U);
     simulationEngine.dispatchFrameSimulation(
         commandBuffer, worldState, 0.0, glm::vec3{0.0f, 2.0f, 0.0f}, glm::vec3{0.0f, -1.0f, 0.0f}, true
     );

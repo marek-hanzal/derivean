@@ -1,6 +1,7 @@
 #include "ui/service/DiagnosticHud.hpp"
 
-#include "orbit/time/constant/DesktopWarpRatePresets.hpp"
+#include "orbit/time/constant/DesktopTimeJumpPresets.hpp"
+#include "time/fn/SimulationClockOperations.hpp"
 #include "ui/fn/ApplyHudTelemetry.hpp"
 #include "ui/overlay/constant/OrbitalOverlaySelectors.hpp"
 
@@ -70,18 +71,13 @@ bool DiagnosticHud::initialize(
         shutdown();
         return false;
     }
-    for (const auto& preset : orbit::desktopWarpRatePresets) {
-        attachWarpRateButton(preset.elementIdentifier, preset.rateSecondsPerRealSecond);
+    using TimeAction = orbit::DesktopTimeControl::Action;
+    attachTimeControlButton("live-time", {TimeAction::Live});
+    attachTimeControlButton("pause-time", {TimeAction::Pause});
+    attachTimeControlButton("stop-time-jump", {TimeAction::Stop});
+    for (const auto& preset : orbit::desktopTimeJumpPresets) {
+        attachTimeControlButton(preset.elementIdentifier, {TimeAction::Jump, preset.durationSeconds});
     }
-    attachTimeJumpButton("jump-1d", orbit::secondsPerDay);
-    attachTimeJumpButton("jump-10d", 10.0 * orbit::secondsPerDay);
-    attachTimeJumpButton("jump-100d", 100.0 * orbit::secondsPerDay);
-    attachTimeJumpButton("jump-1y", orbit::secondsPerJulianYear);
-    attachTimeJumpButton("jump-10y", 10.0 * orbit::secondsPerJulianYear);
-    attachTimeJumpButton("jump-100y", 100.0 * orbit::secondsPerJulianYear);
-    attachTimeJumpButton("jump-1ky", 1000.0 * orbit::secondsPerJulianYear);
-    attachTimeJumpButton("jump-100ky", 100000.0 * orbit::secondsPerJulianYear);
-    attachTimeJumpButton("jump-1My", 1000000.0 * orbit::secondsPerJulianYear);
     for (const auto& selector : orbitalOverlaySelectors) {
         attachOverlayModeButton(selector.elementIdentifier, selector.overlayMode);
     }
@@ -103,8 +99,9 @@ void DiagnosticHud::shutdown() noexcept {
         interfaceLibraryInitialized_ = false;
         isInterfaceLibraryActive = false;
     }
-    timeJumpListeners_.clear();
-    warpRateListeners_.clear();
+    timeControlListeners_.clear();
+    pendingTimeControl_.reset();
+    observedOrbitalTimeJump_.reset();
     overlayModeListeners_.clear();
     renderBackend_.shutdown();
 }
@@ -123,10 +120,36 @@ void DiagnosticHud::resizeViewport(
     }
 }
 
-void DiagnosticHud::updateTelemetry(const engine::world::FrameDiagnosticReport& report) {
-    if (document_ != nullptr) {
-        applyTelemetryReportToDocument(*document_, report);
+void DiagnosticHud::updateTelemetry(const engine::world::FrameDiagnosticReport& report, double wallClockSeconds) {
+    if (document_ == nullptr) {
+        return;
     }
+    std::optional<double> estimatedWaitSeconds;
+    if (const auto& jump = report.orbitalTimeJump) {
+        using simulation::time::areSimulationClocksEqual;
+        using simulation::time::computeSimulationClockDifferenceSeconds;
+        const double completedSeconds = computeSimulationClockDifferenceSeconds(
+            report.worldElapsedSimulationClock, jump->startClock
+        );
+        if (!observedOrbitalTimeJump_ ||
+            !areSimulationClocksEqual(jump->startClock, observedOrbitalTimeJump_->startClock) ||
+            !areSimulationClocksEqual(jump->targetClock, observedOrbitalTimeJump_->targetClock)) {
+            observedOrbitalTimeJump_ = jump;
+            firstObservedJumpCompletedSeconds_ = completedSeconds;
+            firstObservedJumpWallSeconds_ = wallClockSeconds;
+        }
+        const double measuredSimulationSeconds = completedSeconds - firstObservedJumpCompletedSeconds_;
+        const double measuredWallSeconds = wallClockSeconds - firstObservedJumpWallSeconds_;
+        if (measuredSimulationSeconds > 0.0 && measuredWallSeconds > 0.0) {
+            const double remainingSeconds = computeSimulationClockDifferenceSeconds(
+                jump->targetClock, report.worldElapsedSimulationClock
+            );
+            estimatedWaitSeconds = remainingSeconds * measuredWallSeconds / measuredSimulationSeconds;
+        }
+    } else {
+        observedOrbitalTimeJump_.reset();
+    }
+    applyTelemetryReportToDocument(*document_, report, estimatedWaitSeconds);
 }
 
 void DiagnosticHud::renderOverlay(SDL_GPUCommandBuffer* commandBuffer, SDL_GPUTexture* colorTargetTexture) {

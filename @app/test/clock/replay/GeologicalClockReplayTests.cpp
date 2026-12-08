@@ -270,7 +270,7 @@ bool verifyGeologicalClockLiveResumeAndReplay132(const render::device::GraphicsD
             if (!simulationEngine.initialize(graphicsDevice, worldState)) {
                 return false;
             }
-            // Execute a real +1 ky GPU orbital geological warp step past 9 My, then return explicitly to live 1x.
+            // Execute a real +1 ky GPU orbital geological warp step past 9 My, then land to resume live time.
             engine::world::queueOrbitalTimeWarpDuration(worldState, kOneKiloyearSeconds);
             {
                 SDL_GPUCommandBuffer* warpCommandBuffer = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
@@ -278,7 +278,7 @@ bool verifyGeologicalClockLiveResumeAndReplay132(const render::device::GraphicsD
                     return false;
                 }
                 const std::uint32_t executedWarpSteps =
-                    simulationEngine.dispatchOrbitalTimeWarpBudget(warpCommandBuffer, worldState, kCanonicalMicroStepSeconds, 32U);
+                    simulationEngine.dispatchOrbitalTimeWarpBudget(warpCommandBuffer, worldState, 32U);
                 SDL_GPUFence* warpFence = SDL_SubmitGPUCommandBufferAndAcquireFence(warpCommandBuffer);
                 simulationEngine.trackSubmittedFence(warpFence, false, &worldState);
                 SDL_WaitForGPUIdle(graphicsDevice.deviceHandle());
@@ -287,7 +287,6 @@ bool verifyGeologicalClockLiveResumeAndReplay132(const render::device::GraphicsD
                     return false;
                 }
             }
-            engine::world::setOrbitalWarpRate(worldState, 0.0);
             engine::world::landAtPlanetDirection(worldState, siteADirection);
             simulationEngine.preparePendingSurfaceTransition(worldState);
             return worldState.activeViewMode == engine::camera::ViewMode::SurfaceVoxels &&

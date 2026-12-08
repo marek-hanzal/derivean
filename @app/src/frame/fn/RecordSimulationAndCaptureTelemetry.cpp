@@ -18,12 +18,12 @@ engine::world::FrameDiagnosticReport recordSimulationAndCaptureTelemetry(
     engine::world::SimulationWorldState& worldState,
     float swapchainAspectRatio,
     const glm::vec2& normalizedPointer,
-    double frameDeltaSeconds,
     double framesPerSecond,
     double previousFramePreparationAndSubmissionMilliseconds,
     bool requestPlanetSnapshot,
     const engine::globe::GlobeRaycastHit& orbitalGlobeHit
 ) {
+    const auto orbitalTimeJump = worldState.orbitalTimeJump;
     const bool orbitalWarpPending = engine::world::hasActiveOrbitalTimeWarpWork(worldState);
     const engine::camera::CameraRay crosshairRay =
         engine::player::resolveSurfaceProbeRayForFrame(worldState, swapchainAspectRatio);
@@ -35,7 +35,7 @@ engine::world::FrameDiagnosticReport recordSimulationAndCaptureTelemetry(
         : 0U;
 
     if (simulationReady && orbitalWarpPending) {
-        simulationEngine.dispatchOrbitalTimeWarpBudget(commandBuffer, worldState, frameDeltaSeconds, 32U);
+        simulationEngine.dispatchOrbitalTimeWarpBudget(commandBuffer, worldState, 32U);
         simulationEngine.dispatchFrameSimulation(
             commandBuffer,
             worldState,
@@ -77,7 +77,7 @@ engine::world::FrameDiagnosticReport recordSimulationAndCaptureTelemetry(
         }
     }
 
-    return engine::world::buildFrameDiagnosticReport(
+    auto report = engine::world::buildFrameDiagnosticReport(
         worldState,
         simulationEngine.latestProbeResult(),
         swapchainAspectRatio,
@@ -87,6 +87,9 @@ engine::world::FrameDiagnosticReport recordSimulationAndCaptureTelemetry(
         previousFramePreparationAndSubmissionMilliseconds,
         orbitalGlobeHit
     );
+    // The final batch clears the scheduler target. Keep it in the frame that presents its result.
+    report.orbitalTimeJump = orbitalTimeJump;
+    return report;
 }
 
 } // namespace derivean::application::frame

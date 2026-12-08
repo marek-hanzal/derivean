@@ -3,47 +3,108 @@
 #include "time/fn/SimulationClockOperations.hpp"
 #include "ui/histogram/fn/ApplyElevationHistogramToDocument.hpp"
 #include "ui/overlay/fn/ApplyOrbitalDiagnosticOverlayToDocument.hpp"
-#include "ui/warp/fn/ApplyOrbitalWarpRateToDocument.hpp"
+#include "orbit/time/constant/DesktopTimeJumpPresets.hpp"
 #include "ui/fn/FormatLocalGameClock.hpp"
 #include "ui/binding/fn/NormalizeDisplayedDegrees.hpp"
 #include "ui/binding/fn/SetDocumentElementText.hpp"
 #include "ui/inspection/fn/ApplyMaterialInspectorToDocument.hpp"
 
+#include <algorithm>
+#include <cmath>
 #include <cstdio>
 
 namespace derivean::application::ui {
 
 namespace {
 
-constexpr double kSecondsPerDay = 86400.0;
-constexpr double kSecondsPerJulianYear = 365.25 * 86400.0;
-
 void formatSimulationElapsedTime(char* buffer, std::size_t bufferCapacity, double elapsedSeconds) noexcept {
-    const double elapsedYears = elapsedSeconds / kSecondsPerJulianYear;
+    const double elapsedYears = elapsedSeconds / orbit::secondsPerJulianYear;
     if (elapsedYears >= 1.0e9) {
         std::snprintf(buffer, bufferCapacity, "%.2f Gy", elapsedYears * 1.0e-9);
     } else if (elapsedYears >= 1.0e6) {
         std::snprintf(buffer, bufferCapacity, "%.2f My", elapsedYears * 1.0e-6);
     } else if (elapsedYears >= 1.0e3) {
         std::snprintf(buffer, bufferCapacity, "%.2f ky", elapsedYears * 1.0e-3);
-    } else if (elapsedSeconds >= kSecondsPerJulianYear) {
+    } else if (elapsedSeconds >= orbit::secondsPerJulianYear) {
         std::snprintf(buffer, bufferCapacity, "%.2f y", elapsedYears);
-    } else if (elapsedSeconds >= kSecondsPerDay) {
-        std::snprintf(buffer, bufferCapacity, "%.2f d", elapsedSeconds / kSecondsPerDay);
+    } else if (elapsedSeconds >= orbit::secondsPerDay) {
+        std::snprintf(buffer, bufferCapacity, "%.2f d", elapsedSeconds / orbit::secondsPerDay);
     } else {
         std::snprintf(buffer, bufferCapacity, "%.1f s", elapsedSeconds);
     }
+}
+
+void applyOrbitalTimeControls(
+    Rml::ElementDocument& document,
+    const engine::world::FrameDiagnosticReport& report,
+    std::optional<double> estimatedWaitSeconds
+) {
+    const auto setDisplay = [&](const char* identifier, const char* display) {
+        if (Rml::Element* element = document.GetElementById(identifier)) {
+            element->SetProperty("display", display);
+        }
+    };
+    const bool inOrbit = report.activeViewMode == engine::camera::ViewMode::OrbitalGlobe;
+    const auto& jump = report.orbitalTimeJump;
+    setDisplay("orbital-time-controls", inOrbit ? "flex" : "none");
+    setDisplay("time-jump-choices", jump ? "none" : "flex");
+    setDisplay("time-jump-progress", jump ? "flex" : "none");
+    if (Rml::Element* live = document.GetElementById("live-time")) {
+        live->SetClass("is-active", !report.isSimulationPaused);
+    }
+    if (Rml::Element* pause = document.GetElementById("pause-time")) {
+        pause->SetClass("is-active", report.isSimulationPaused);
+    }
+    if (!inOrbit || !jump) {
+        return;
+    }
+    using simulation::time::computeSimulationClockDifferenceSeconds;
+    const double durationSeconds = computeSimulationClockDifferenceSeconds(jump->targetClock, jump->startClock);
+    const double remainingSeconds = std::clamp(computeSimulationClockDifferenceSeconds(
+        jump->targetClock, report.worldElapsedSimulationClock
+    ), 0.0, durationSeconds);
+    const double progressPercent = 100.0 * (1.0 - remainingSeconds / durationSeconds);
+    char progressWidth[32];
+    std::snprintf(progressWidth, sizeof(progressWidth), "%.6f%%", progressPercent);
+    if (Rml::Element* fill = document.GetElementById("time-jump-progress-fill")) {
+        fill->SetProperty("width", progressWidth);
+    }
+    char remainingText[48];
+    if (remainingSeconds >= orbit::secondsPerJulianYear) {
+        std::snprintf(remainingText, sizeof(remainingText), "%.2f y", remainingSeconds / orbit::secondsPerJulianYear);
+    } else {
+        formatSimulationElapsedTime(remainingText, sizeof(remainingText), remainingSeconds);
+    }
+    char waitText[48];
+    if (estimatedWaitSeconds && std::isfinite(*estimatedWaitSeconds) && *estimatedWaitSeconds >= 0.0) {
+        const double seconds = *estimatedWaitSeconds;
+        if (seconds >= 3600.0) {
+            std::snprintf(waitText, sizeof(waitText), "%.1f h", seconds / 3600.0);
+        } else if (seconds >= 60.0) {
+            std::snprintf(waitText, sizeof(waitText), "%.1f min", seconds / 60.0);
+        } else {
+            std::snprintf(waitText, sizeof(waitText), "%.1f s", seconds);
+        }
+    } else {
+        std::snprintf(waitText, sizeof(waitText), "estimating");
+    }
+    char label[144];
+    const double displayedPercent = std::min(progressPercent, 99.9);
+    std::snprintf(label, sizeof(label), "%.*f%% · %s left · %s",
+        displayedPercent < 1.0 ? 4 : 1, displayedPercent, remainingText, waitText);
+    setDocumentElementText(document, "time-jump-progress-label", remainingSeconds > 0.0 ? label : "100% · Complete");
 }
 
 } // namespace
 
 void applyTelemetryReportToDocument(
     Rml::ElementDocument& document,
-    const engine::world::FrameDiagnosticReport& report
+    const engine::world::FrameDiagnosticReport& report,
+    std::optional<double> estimatedWaitSeconds
 ) {
     char formattedText[192]{};
 
-    if (report.isLandingTransitionInProgress) {
+    if (report.isLandingTransitionInProgress && !report.orbitalTimeJump) {
         std::snprintf(
             formattedText,
             sizeof(formattedText),
@@ -51,9 +112,9 @@ void applyTelemetryReportToDocument(
             report.landingTransitionProgressFraction * 100.0
         );
     } else {
-        const char* clockStatus = report.isSimulationPaused
-            ? "[PAUSED]"
-            : (report.isOrbitalWarpActive ? "[WARP]" : "[LIVE]");
+        const char* clockStatus = report.orbitalTimeJump
+            ? "[JUMP]"
+            : (report.isSimulationPaused ? "[PAUSED]" : "[LIVE]");
         char worldTime[48]{};
         formatSimulationElapsedTime(
             worldTime, sizeof(worldTime), simulation::time::toTotalSeconds(report.worldElapsedSimulationClock)
@@ -139,10 +200,7 @@ void applyTelemetryReportToDocument(
                   report.planetDiagnostics.meanLithosphereThicknessMeters * 1.0e-3);
     setDocumentElementText(document, "global-crust-lithosphere", formattedText);
 
-    const double activeWarpRate = report.activeViewMode == engine::camera::ViewMode::OrbitalGlobe
-        ? report.orbitalWarpRateSecondsPerRealSecond
-        : 0.0;
-    applyOrbitalWarpRateToDocument(document, activeWarpRate);
+    applyOrbitalTimeControls(document, report, estimatedWaitSeconds);
     applyOrbitalDiagnosticOverlayToDocument(document, report);
     applyElevationHistogramToDocument(document, report.planetDiagnostics.elevationHistogram);
 

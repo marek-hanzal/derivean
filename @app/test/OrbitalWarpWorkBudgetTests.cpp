@@ -1,5 +1,6 @@
 #include "GpuContractTests.hpp"
 
+#include "time/fn/SimulationClockOperations.hpp"
 #include "world/lifecycle/fn/SimulationWorldLifecycle.hpp"
 #include "world/transition/fn/RequestSurfaceTransition.hpp"
 #include "world/time/fn/WorldSimulationClock.hpp"
@@ -25,6 +26,7 @@ engine::world::SimulationWorldState makeWarpWorld(bool enableMantleDiffusion) {
     worldState.isSimulationPaused = true;
     engine::world::setWorldSimulationClockSeconds(worldState, startYears * secondsPerJulianYear);
     worldState.initialPlanetState.elapsedTimeSeconds = worldState.elapsedSimulationSeconds;
+    worldState.initialPlanetState.elapsedSimulationClock = engine::world::readWorldSimulationClock(worldState);
     worldState.currentPlanetState = worldState.initialPlanetState;
     if (!enableMantleDiffusion) {
         auto& interior = worldState.planetConfiguration.interiorConfiguration;
@@ -42,7 +44,7 @@ std::uint32_t dispatchWarpFrame(
     engine::world::SimulationWorldState& worldState,
     std::uint32_t maximumSteps,
     bool cancel,
-    double frameDeltaSeconds = 0.0
+    bool requestPreview = false
 ) {
     SDL_GPUCommandBuffer* commandBuffer = SDL_AcquireGPUCommandBuffer(device);
     if (commandBuffer == nullptr) {
@@ -51,8 +53,13 @@ std::uint32_t dispatchWarpFrame(
     }
     simulationEngine.beginFrameSubmission(commandBuffer, worldState);
     const std::uint32_t steps = simulationEngine.dispatchOrbitalTimeWarpBudget(
-        commandBuffer, worldState, frameDeltaSeconds, maximumSteps
+        commandBuffer, worldState, maximumSteps
     );
+    if (requestPreview) {
+        simulationEngine.dispatchFrameSimulation(
+            commandBuffer, worldState, 0.0, {0.0f, 20.0f, 0.0f}, {0.0f, -1.0f, 0.0f}, true
+        );
+    }
     if (cancel) {
         const bool cancelled = SDL_CancelGPUCommandBuffer(commandBuffer);
         simulationEngine.trackSubmittedFence(nullptr, false, &worldState);
@@ -60,71 +67,61 @@ std::uint32_t dispatchWarpFrame(
     }
     SDL_GPUFence* fence = SDL_SubmitGPUCommandBufferAndAcquireFence(commandBuffer);
     const bool completed = fence != nullptr && SDL_WaitForGPUFences(device, true, &fence, 1U);
-    simulationEngine.trackSubmittedFence(fence, false, &worldState);
+    simulationEngine.trackSubmittedFence(fence, requestPreview, &worldState);
+    if (requestPreview) {
+        simulationEngine.pollCompletedReadbacks(worldState, false);
+    }
     if (!completed) {
         std::fprintf(stderr, "[test-gpu] #140 warp submission failed: %s\n", SDL_GetError());
     }
     return completed ? steps : 0U;
 }
 
-bool verifyPauseWithContinuousBacklog(
+bool verifyStopAndStartAnotherJump(
     SDL_GPUDevice* device,
     render::simulation::GpuSimulationEngine& simulationEngine,
-    engine::world::SimulationWorldState& worldState,
-    std::uint32_t desktopStepLimit
+    engine::world::SimulationWorldState& worldState
 ) {
-    constexpr double frameDeltaSeconds = 1.0 / 60.0;
-    constexpr double stepSeconds = canonicalStepYears * secondsPerJulianYear;
-    engine::world::setOrbitalWarpRate(worldState, 1'000'000.0 * secondsPerJulianYear);
-    const std::uint32_t initialSteps = dispatchWarpFrame(
-        device, simulationEngine, worldState, desktopStepLimit, false, frameDeltaSeconds
-    );
-    const double continuousBacklogSeconds = worldState.pendingContinuousOrbitalWarpSeconds;
-    const double timeBeforePauseSeconds = worldState.elapsedSimulationSeconds;
-    if (initialSteps == 0U || continuousBacklogSeconds < stepSeconds ||
-        continuousBacklogSeconds != worldState.pendingOrbitalWarpSeconds) {
-        std::fprintf(stderr, "[test-gpu] #140 could not establish a continuous warp backlog\n");
-        return false;
-    }
-
-    worldState.isSimulationPaused = true;
-    if (engine::world::hasActiveOrbitalTimeWarpWork(worldState) ||
-        dispatchWarpFrame(device, simulationEngine, worldState, desktopStepLimit, false, frameDeltaSeconds) != 0U ||
-        worldState.elapsedSimulationSeconds != timeBeforePauseSeconds ||
-        worldState.pendingOrbitalWarpSeconds != continuousBacklogSeconds) {
-        std::fprintf(stderr, "[test-gpu] #140 paused warp consumed continuous time\n");
-        return false;
-    }
-
-    engine::world::queueOrbitalTimeWarpDuration(worldState, stepSeconds);
-    if (!engine::world::hasActiveOrbitalTimeWarpWork(worldState) ||
-        dispatchWarpFrame(device, simulationEngine, worldState, desktopStepLimit, false, frameDeltaSeconds) != 1U ||
-        engine::world::hasActiveOrbitalTimeWarpWork(worldState) ||
-        worldState.elapsedSimulationSeconds != timeBeforePauseSeconds + stepSeconds ||
-        worldState.pendingOrbitalWarpSeconds != continuousBacklogSeconds ||
-        worldState.pendingContinuousOrbitalWarpSeconds != continuousBacklogSeconds) {
-        std::fprintf(stderr, "[test-gpu] #140 paused explicit jump did not preserve continuous time\n");
-        return false;
-    }
-
+    using namespace engine::world;
+    using namespace simulation::time;
+    constexpr double centurySeconds = 100.0 * secondsPerJulianYear;
+    queueOrbitalTimeWarpDuration(worldState, 1'000'000'000.0 * secondsPerJulianYear);
+    const auto startClock = readWorldSimulationClock(worldState);
     worldState.isSimulationPaused = false;
-    if (dispatchWarpFrame(device, simulationEngine, worldState, desktopStepLimit, true, frameDeltaSeconds) == 0U ||
-        worldState.pendingOrbitalWarpSeconds != continuousBacklogSeconds ||
-        worldState.pendingContinuousOrbitalWarpSeconds != continuousBacklogSeconds ||
-        worldState.elapsedSimulationSeconds != timeBeforePauseSeconds + stepSeconds) {
-        std::fprintf(stderr, "[test-gpu] #140 rollback lost continuous backlog provenance\n");
+    SDL_GPUCommandBuffer* commandBuffer = SDL_AcquireGPUCommandBuffer(device);
+    if (commandBuffer == nullptr) {
         return false;
     }
-    const std::uint32_t resumedSteps = dispatchWarpFrame(device, simulationEngine, worldState, desktopStepLimit, false);
-    if (resumedSteps == 0U ||
-        worldState.elapsedSimulationSeconds != timeBeforePauseSeconds + (1U + resumedSteps) * stepSeconds ||
-        worldState.pendingContinuousOrbitalWarpSeconds != continuousBacklogSeconds - resumedSteps * stepSeconds) {
-        std::fprintf(stderr, "[test-gpu] #140 resumed warp did not consume the retained continuous time\n");
+    const auto steps = simulationEngine.dispatchOrbitalTimeWarpBudget(commandBuffer, worldState, 1U);
+    simulationEngine.dispatchFrameSimulation(
+        commandBuffer, worldState, 0.0, {0.0f, 20.0f, 0.0f}, {0.0f, -1.0f, 0.0f}, true
+    );
+    SDL_GPUFence* fence = SDL_SubmitGPUCommandBufferAndAcquireFence(commandBuffer);
+    simulationEngine.trackSubmittedFence(fence, true, &worldState, true);
+    if (fence == nullptr || steps != 1U || !simulationEngine.hasOrbitalTimeJumpBatchInFlight()) {
         return false;
     }
-    std::printf("[test-gpu] #140 continuous backlog: PASS | paused=%0.f y | explicit=1 resumed=%u rollback=1\n",
-        continuousBacklogSeconds / secondsPerJulianYear, resumedSteps);
-    return true;
+
+    stopOrbitalTimeJump(worldState);
+    const auto stoppedClock = readWorldSimulationClock(worldState);
+    simulationEngine.pollCompletedReadbacks(worldState, true);
+    if (!worldState.isSimulationPaused || worldState.orbitalTimeJump ||
+        simulationEngine.hasOrbitalTimeJumpBatchInFlight() ||
+        computeSimulationClockDifferenceSeconds(stoppedClock, startClock) != canonicalStepYears * secondsPerJulianYear ||
+        !areSimulationClocksEqual(stoppedClock, worldState.latestPlanetDiagnostics.elapsedSimulationClock) ||
+        dispatchWarpFrame(device, simulationEngine, worldState, 32U, false) != 0U) {
+        std::fprintf(stderr, "[test-gpu] #196 Stop did not preserve the completed batch.\n");
+        return false;
+    }
+
+    queueOrbitalTimeWarpDuration(worldState, centurySeconds);
+    queueOrbitalTimeWarpDuration(worldState, centurySeconds);
+    const bool finished = dispatchWarpFrame(device, simulationEngine, worldState, 32U, false, true) == 1U &&
+        !worldState.orbitalTimeJump &&
+        computeSimulationClockDifferenceSeconds(readWorldSimulationClock(worldState), stoppedClock) == centurySeconds &&
+        areSimulationClocksEqual(readWorldSimulationClock(worldState), worldState.latestPlanetDiagnostics.elapsedSimulationClock);
+    std::printf("[test-gpu] #196 stopped 1 Gy at one batch and reached +100 y from there: %s\n", finished ? "PASS" : "FAIL");
+    return finished;
 }
 
 template <typename State>
@@ -140,22 +137,25 @@ bool verifyOrbitalWarpWorkBudget(const render::device::GraphicsDevice& graphicsD
     auto diffusiveWorld = makeWarpWorld(true);
     auto inlineWorld = makeWarpWorld(false);
     auto controlWorld = makeWarpWorld(true);
+    auto inlineControlWorld = makeWarpWorld(false);
     render::simulation::GpuSimulationEngine diffusiveEngine;
     render::simulation::GpuSimulationEngine inlineEngine;
     render::simulation::GpuSimulationEngine controlEngine;
+    render::simulation::GpuSimulationEngine inlineControlEngine;
     if (!diffusiveEngine.initialize(graphicsDevice, diffusiveWorld) ||
         !inlineEngine.initialize(graphicsDevice, inlineWorld) ||
-        !controlEngine.initialize(graphicsDevice, controlWorld)) {
+        !controlEngine.initialize(graphicsDevice, controlWorld) ||
+        !inlineControlEngine.initialize(graphicsDevice, inlineControlWorld)) {
         std::fprintf(stderr, "[test-gpu] #140 could not initialize warp budget fixtures\n");
         return false;
     }
 
     constexpr std::uint32_t desktopStepLimit = 32U;
-    const double requestedSeconds = diffusiveWorld.pendingOrbitalWarpSeconds;
+    const double requestedSeconds = engine::world::remainingOrbitalTimeJumpSeconds(diffusiveWorld);
     const std::uint32_t cancelledSteps = dispatchWarpFrame(device, diffusiveEngine, diffusiveWorld, desktopStepLimit, true);
     const bool restoredCancelledFrame = cancelledSteps > 0U &&
         diffusiveWorld.elapsedSimulationSeconds == startYears * secondsPerJulianYear &&
-        diffusiveWorld.pendingOrbitalWarpSeconds == requestedSeconds && diffusiveWorld.isPendingOrbitalWarpGeological &&
+        engine::world::remainingOrbitalTimeJumpSeconds(diffusiveWorld) == requestedSeconds && diffusiveWorld.orbitalTimeJump &&
         diffusiveWorld.completedSimulationSteps == 0ULL && diffusiveWorld.orbitalMacroEpoch == 0ULL;
 
     const std::uint32_t firstDiffusiveSteps = dispatchWarpFrame(device, diffusiveEngine, diffusiveWorld, desktopStepLimit, false);
@@ -165,11 +165,11 @@ bool verifyOrbitalWarpWorkBudget(const render::device::GraphicsDevice& graphicsD
         firstDiffusiveSteps >= firstInlineSteps || firstInlineSteps != queuedStepCount ||
         diffusiveWorld.completedSimulationSteps != firstDiffusiveSteps ||
         diffusiveWorld.elapsedSimulationSeconds != startYears * secondsPerJulianYear + firstDiffusiveSteps * secondsPerStep ||
-        diffusiveWorld.pendingOrbitalWarpSeconds != requestedSeconds - firstDiffusiveSteps * secondsPerStep ||
-        !diffusiveWorld.isPendingOrbitalWarpGeological) {
+        engine::world::remainingOrbitalTimeJumpSeconds(diffusiveWorld) != requestedSeconds - firstDiffusiveSteps * secondsPerStep ||
+        !diffusiveWorld.orbitalTimeJump) {
         std::fprintf(stderr, "[test-gpu] #140 GPU work budget: rollback=%d cancelled=%u diffusive=%u inline=%u pending=%.0f y\n",
             restoredCancelledFrame, cancelledSteps, firstDiffusiveSteps, firstInlineSteps,
-            diffusiveWorld.pendingOrbitalWarpSeconds / secondsPerJulianYear);
+            engine::world::remainingOrbitalTimeJumpSeconds(diffusiveWorld) / secondsPerJulianYear);
         return false;
     }
 
@@ -183,7 +183,12 @@ bool verifyOrbitalWarpWorkBudget(const render::device::GraphicsDevice& graphicsD
         totalDiffusiveSteps += steps;
     }
     for (std::uint32_t stepIndex = 0U; stepIndex < queuedStepCount; ++stepIndex) {
-        if (dispatchWarpFrame(device, controlEngine, controlWorld, 1U, false) != 1U) {
+        const bool requestPreview = stepIndex % 3U == 0U;
+        if (dispatchWarpFrame(device, controlEngine, controlWorld, 1U, false, requestPreview) != 1U) {
+            std::fprintf(stderr, "[test-gpu] #140 single-step warp control failed\n");
+            return false;
+        }
+        if (dispatchWarpFrame(device, inlineControlEngine, inlineControlWorld, 1U, false, requestPreview) != 1U) {
             std::fprintf(stderr, "[test-gpu] #140 single-step warp control failed\n");
             return false;
         }
@@ -194,12 +199,24 @@ bool verifyOrbitalWarpWorkBudget(const render::device::GraphicsDevice& graphicsD
     const bool bitIdentical = diffusiveEngine.downloadActivePlanetAndMantleStates(diffusivePlanet, diffusiveMantle) &&
         controlEngine.downloadActivePlanetAndMantleStates(controlPlanet, controlMantle) &&
         haveSameState(diffusivePlanet, controlPlanet) && haveSameState(diffusiveMantle, controlMantle);
-    const bool completed = diffusiveWorld.completedSimulationSteps == queuedStepCount &&
+    std::vector<engine::gpu::GpuPlanetCellState> inlinePlanet, inlineControlPlanet;
+    std::vector<engine::gpu::GpuPlanetMantleLayerState> inlineMantle, inlineControlMantle;
+    const bool batchAndPreviewIndependent =
+        inlineEngine.downloadActivePlanetAndMantleStates(inlinePlanet, inlineMantle) &&
+        inlineControlEngine.downloadActivePlanetAndMantleStates(inlineControlPlanet, inlineControlMantle) &&
+        haveSameState(inlinePlanet, inlineControlPlanet) && haveSameState(inlineMantle, inlineControlMantle);
+    const bool conserved = diffusiveEngine.syncCurrentPlanetStateBlocking(diffusiveWorld) &&
+        std::abs(diffusiveWorld.latestPlanetDiagnostics.relativeMassDrift) < 1.0e-6 &&
+        std::abs(diffusiveWorld.latestPlanetDiagnostics.relativeEnergyBudgetDrift) < 1.0e-9 &&
+        std::abs(diffusiveWorld.latestPlanetDiagnostics.relativeCrustMantleMassDrift) < 1.0e-6;
+    const bool completed = conserved && batchAndPreviewIndependent && diffusiveWorld.completedSimulationSteps == queuedStepCount &&
         diffusiveWorld.elapsedSimulationSeconds == (startYears + queuedStepCount * canonicalStepYears) * secondsPerJulianYear &&
-        diffusiveWorld.pendingOrbitalWarpSeconds == 0.0 && !diffusiveWorld.isPendingOrbitalWarpGeological && bitIdentical;
+        engine::world::remainingOrbitalTimeJumpSeconds(diffusiveWorld) == 0.0 && !diffusiveWorld.orbitalTimeJump && bitIdentical;
     std::printf("[test-gpu] #140 work budget: %s | first-frame steps diffusion=%u inline=%u | rollback=1 planetAndMantleBitExact=%d\n",
         completed ? "PASS" : "FAIL", firstDiffusiveSteps, firstInlineSteps, bitIdentical);
-    return completed && verifyPauseWithContinuousBacklog(device, diffusiveEngine, diffusiveWorld, desktopStepLimit);
+    std::printf("[test-gpu] #196 different batch/preview cadence bit-exact=%d, mass and energy conserved=%d\n",
+        batchAndPreviewIndependent, conserved);
+    return completed && verifyStopAndStartAnotherJump(device, diffusiveEngine, diffusiveWorld);
 }
 
 } // namespace derivean::application::test

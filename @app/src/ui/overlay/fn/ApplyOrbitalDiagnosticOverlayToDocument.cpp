@@ -1,6 +1,6 @@
 #include "ui/overlay/fn/ApplyOrbitalDiagnosticOverlayToDocument.hpp"
 
-#include "orbit/time/constant/DesktopWarpRatePresets.hpp"
+#include "orbit/time/constant/DesktopTimeJumpPresets.hpp"
 #include "time/fn/SimulationClockOperations.hpp"
 #include "ui/binding/fn/SetDocumentElementActive.hpp"
 #include "ui/binding/fn/SetDocumentElementText.hpp"

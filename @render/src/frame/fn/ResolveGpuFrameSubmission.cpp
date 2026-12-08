@@ -15,7 +15,8 @@ void resolveGpuFrameSubmissionFence(
     ReplayFenceTimingObserver* replayTimingObserver,
     SDL_GPUFence* submittedFence,
     bool includedPlanetDiagnosticsCopy,
-    engine::world::SimulationWorldState* worldState
+    engine::world::SimulationWorldState* worldState,
+    bool observeOrbitalTimeJumpCompletion
 ) noexcept {
     const auto* failedSurfaceWriteCommandBuffer = std::exchange(resources.failedSurfaceWriteCommandBuffer, nullptr);
     if (submittedFence != nullptr && failedSurfaceWriteCommandBuffer != nullptr &&
@@ -51,10 +52,18 @@ void resolveGpuFrameSubmissionFence(
         retireCompletedSubmissionFences(resources, false);
         return;
     }
+    const auto& frameSnapshot = persistence.pendingFrameSubmissionSnapshot;
+    const bool recordedOrbitalJumpBatch = observeOrbitalTimeJumpCompletion &&
+        resources.pendingOrbitalTimeJumpFence == nullptr && frameSnapshot.isValid &&
+        frameSnapshot.worldState != nullptr &&
+        frameSnapshot.worldOrbitalMacroEpoch != frameSnapshot.worldState->orbitalMacroEpoch;
+    if (recordedOrbitalJumpBatch) {
+        resources.pendingOrbitalTimeJumpFence = submittedFence;
+    }
     commitPendingReplaySubmission(persistence);
     commitPendingFrameSubmission(resources, persistence);
     harvestCompletedReplayTimingSubmissions(resources, persistence, replayTimingObserver, false);
-    bool fenceOwned = false;
+    bool fenceOwned = recordedOrbitalJumpBatch;
     if (resources.gpuDevice != nullptr && persistence.replayState.lastDispatchedPhysicsEventCount > 0U) {
         const std::uint32_t dispatchedPhysicsEvents = persistence.replayState.lastDispatchedPhysicsEventCount;
         const std::uint64_t dispatchStartNanoseconds = persistence.replayState.lastDispatchedSteadyClockNanoseconds;
@@ -82,9 +91,7 @@ void resolveGpuFrameSubmissionFence(
         resources.probeSequences[slot] = resources.nextProbeSequence++;
         fenceOwned = true;
         if (supersededProbeFence != nullptr &&
-            supersededProbeFence != resources.pendingPlanetReadbackFence &&
-            !isFenceReferencedByProbeRing(resources, supersededProbeFence) &&
-            !isFenceReferencedByReplayTiming(resources, supersededProbeFence)) {
+            !isSubmissionFenceReferenced(resources, supersededProbeFence)) {
             enqueueOrReleaseRetiredSubmissionFence(resources, supersededProbeFence);
         }
     }

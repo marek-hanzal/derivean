@@ -1,4 +1,4 @@
-// Cohesive rollback contract capturing and restoring the same recorded-frame host state, clocks and protected GPU slots (284 lines).
+// Cohesive rollback contract capturing and restoring the same recorded-frame host state, clocks and protected GPU slots (280 lines).
 #include "frame/fn/RewindGpuSimulationFrame.hpp"
 #include "surface/fn/BackupSurfacePersistenceForPlanetReset.hpp"
 #include "chronology/fn/CanonicalOrbitalWarpQuantum.hpp"
@@ -97,9 +97,7 @@ void capturePendingFrameSubmissionSnapshot(
     snapshot.worldCompletedSimulationSteps = preRecordCompletedSimulationSteps;
     snapshot.worldMicroStepAccumulatorSeconds = worldState.microStepAccumulatorSeconds;
     snapshot.worldPendingSingleStepCount = worldState.pendingSingleStepCount;
-    snapshot.worldPendingOrbitalWarpSeconds = worldState.pendingOrbitalWarpSeconds;
-    snapshot.worldPendingContinuousOrbitalWarpSeconds = worldState.pendingContinuousOrbitalWarpSeconds;
-    snapshot.worldIsPendingOrbitalWarpGeological = worldState.isPendingOrbitalWarpGeological;
+    snapshot.worldOrbitalTimeJump = worldState.orbitalTimeJump;
     snapshot.worldOrbitalMacroEpoch = worldState.orbitalMacroEpoch;
     snapshot.worldPendingRadiativeTimeJumpSeconds = worldState.pendingRadiativeTimeJumpSeconds;
     snapshot.worldPendingGpuShiftEastMeters = worldState.pendingGpuShiftEastMeters;
@@ -176,9 +174,7 @@ void rollbackPendingFrameSubmission(
         targetWorldState->completedSimulationSteps = snapshot.worldCompletedSimulationSteps;
         targetWorldState->microStepAccumulatorSeconds = snapshot.worldMicroStepAccumulatorSeconds;
         targetWorldState->pendingSingleStepCount = snapshot.worldPendingSingleStepCount;
-        targetWorldState->pendingOrbitalWarpSeconds = snapshot.worldPendingOrbitalWarpSeconds;
-        targetWorldState->pendingContinuousOrbitalWarpSeconds = snapshot.worldPendingContinuousOrbitalWarpSeconds;
-        targetWorldState->isPendingOrbitalWarpGeological = snapshot.worldIsPendingOrbitalWarpGeological;
+        targetWorldState->orbitalTimeJump = snapshot.worldOrbitalTimeJump;
         targetWorldState->orbitalMacroEpoch = snapshot.worldOrbitalMacroEpoch;
         targetWorldState->pendingRadiativeTimeJumpSeconds = snapshot.worldPendingRadiativeTimeJumpSeconds;
         targetWorldState->pendingGpuShiftEastMeters = snapshot.worldPendingGpuShiftEastMeters;

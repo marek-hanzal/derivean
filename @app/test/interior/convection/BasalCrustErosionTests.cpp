@@ -79,9 +79,9 @@ bool verifyBasalCrustErosion(const render::device::GraphicsDevice& graphicsDevic
         }
         engine::world::switchActiveViewMode(w, engine::camera::ViewMode::OrbitalGlobe);
         engine::world::queueOrbitalTimeWarpDuration(w, kMonthSeconds);
-        while (w.pendingOrbitalWarpSeconds > 1.0e-6) {
+        while (engine::world::remainingOrbitalTimeJumpSeconds(w) > 1.0e-6) {
             SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
-            eng.dispatchOrbitalTimeWarpBudget(cmd, w, 1.0 / 60.0, 8U);
+            eng.dispatchOrbitalTimeWarpBudget(cmd, w, 8U);
             SDL_SubmitGPUCommandBuffer(cmd);
         }
         SDL_WaitForGPUIdle(graphicsDevice.deviceHandle());

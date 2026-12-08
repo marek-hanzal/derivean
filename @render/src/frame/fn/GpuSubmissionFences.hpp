@@ -26,4 +26,7 @@ void harvestCompletedReplayTimingSubmissions(
 // Drop the planet's ownership after the GPU copy has finished. The last owner queues retirement.
 void retirePlanetReadbackFence(GpuSimulationResources& resources) noexcept;
 
+bool isSubmissionFenceReferenced(const GpuSimulationResources& resources, SDL_GPUFence* fence) noexcept;
+void retireOrbitalTimeJumpFence(GpuSimulationResources& resources, bool waitForCompletion) noexcept;
+
 } // namespace derivean::render::simulation

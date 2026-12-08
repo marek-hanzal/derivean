@@ -265,10 +265,10 @@ bool verifyWalkingReanchorSyncsPostJumpPlanet87(const render::device::GraphicsDe
         // Queue +10y via standard desktop orbital warp route and drain 8-macro-step frames.
         const double yearSec = 365.25 * 86400.0;
         engine::world::queueOrbitalTimeWarpDuration(warpWorld, 10.0 * yearSec);
-        while (warpWorld.pendingOrbitalWarpSeconds > 1.0e-6) {
+        while (engine::world::remainingOrbitalTimeJumpSeconds(warpWorld) > 1.0e-6) {
             warpEngine.preparePendingSurfaceTransition(warpWorld);
             SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
-            warpEngine.dispatchOrbitalTimeWarpBudget(cmd, warpWorld, 1.0 / 60.0, 8U);
+            warpEngine.dispatchOrbitalTimeWarpBudget(cmd, warpWorld, 8U);
             warpEngine.dispatchFrameSimulation(cmd, warpWorld, 0.0, glm::vec3{0.0f, 2.0f, 0.0f}, glm::vec3{0.0f, -1.0f, 0.0f}, false);
             SDL_SubmitGPUCommandBuffer(cmd);
         }
@@ -316,10 +316,10 @@ bool verifyWalkingReanchorSyncsPostJumpPlanet87(const render::device::GraphicsDe
 
         // Also test Tab / switchActiveViewMode(SurfaceVoxels) after another +1y warp + 1 idle orbital frame.
         engine::world::queueOrbitalTimeWarpDuration(warpWorld, yearSec);
-        while (warpWorld.pendingOrbitalWarpSeconds > 1.0e-6) {
+        while (engine::world::remainingOrbitalTimeJumpSeconds(warpWorld) > 1.0e-6) {
             warpEngine.preparePendingSurfaceTransition(warpWorld);
             SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
-            warpEngine.dispatchOrbitalTimeWarpBudget(cmd, warpWorld, 1.0 / 60.0, 8U);
+            warpEngine.dispatchOrbitalTimeWarpBudget(cmd, warpWorld, 8U);
             warpEngine.dispatchFrameSimulation(cmd, warpWorld, 0.0, glm::vec3{0.0f, 2.0f, 0.0f}, glm::vec3{0.0f, -1.0f, 0.0f}, false);
             SDL_SubmitGPUCommandBuffer(cmd);
         }
@@ -439,7 +439,7 @@ bool verifyWalkingReanchorSyncsPostJumpPlanet87(const render::device::GraphicsDe
         combinedEngine.preparePendingSurfaceTransition(combinedWorld);
         {
             SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
-            combinedEngine.dispatchOrbitalTimeWarpBudget(cmd, combinedWorld, 1.0 / 60.0, 8U);
+            combinedEngine.dispatchOrbitalTimeWarpBudget(cmd, combinedWorld, 8U);
             combinedEngine.dispatchFrameSimulation(
                 cmd, combinedWorld, 0.0, glm::vec3{0.0f, 2.0f, 0.0f}, glm::vec3{0.0f, -1.0f, 0.0f}, false
             );
@@ -504,10 +504,10 @@ bool verifyResetAndOrbitalJumpSameFrame91(const render::device::GraphicsDevice& 
         // Optional already-evolved control: cool the world for +10y before hitting Reset.
         if (evolveBeforeReset) {
             engine::world::queueOrbitalTimeWarpDuration(world, 10.0 * 365.25 * 86400.0);
-            while (world.pendingOrbitalWarpSeconds > 1.0e-6) {
+            while (engine::world::remainingOrbitalTimeJumpSeconds(world) > 1.0e-6) {
                 engine.preparePendingSurfaceTransition(world);
                 SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
-                engine.dispatchOrbitalTimeWarpBudget(cmd, world, 1.0 / 60.0, 8U);
+                engine.dispatchOrbitalTimeWarpBudget(cmd, world, 8U);
                 engine.dispatchFrameSimulation(cmd, world, 0.0, glm::vec3{0.0f, 2.0f, 0.0f}, glm::vec3{0.0f, -1.0f, 0.0f}, false);
                 SDL_SubmitGPUCommandBuffer(cmd);
             }
@@ -519,7 +519,7 @@ bool verifyResetAndOrbitalJumpSameFrame91(const render::device::GraphicsDevice& 
             engine::world::queueOrbitalTimeWarpDuration(world, 86400.0);
             engine.preparePendingSurfaceTransition(world);
             SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
-            engine.dispatchOrbitalTimeWarpBudget(cmd, world, 1.0 / 60.0, 8U);
+            engine.dispatchOrbitalTimeWarpBudget(cmd, world, 8U);
             engine.dispatchFrameSimulation(cmd, world, 0.0, glm::vec3{0.0f, 2.0f, 0.0f}, glm::vec3{0.0f, -1.0f, 0.0f}, false);
             SDL_SubmitGPUCommandBuffer(cmd);
             SDL_WaitForGPUIdle(graphicsDevice.deviceHandle());
@@ -536,7 +536,7 @@ bool verifyResetAndOrbitalJumpSameFrame91(const render::device::GraphicsDevice& 
             engine.preparePendingSurfaceTransition(world);
             {
                 SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
-                engine.dispatchOrbitalTimeWarpBudget(cmd, world, 1.0 / 60.0, 8U);
+                engine.dispatchOrbitalTimeWarpBudget(cmd, world, 8U);
                 engine.dispatchFrameSimulation(cmd, world, 0.0, glm::vec3{0.0f, 2.0f, 0.0f}, glm::vec3{0.0f, -1.0f, 0.0f}, false);
                 SDL_SubmitGPUCommandBuffer(cmd);
                 SDL_WaitForGPUIdle(graphicsDevice.deviceHandle());
@@ -557,7 +557,7 @@ bool verifyResetAndOrbitalJumpSameFrame91(const render::device::GraphicsDevice& 
         );
         outWorldElapsed = world.elapsedSimulationSeconds;
         outWorldSteps = world.completedSimulationSteps;
-        outRemainingWarp = world.pendingOrbitalWarpSeconds;
+        outRemainingWarp = engine::world::remainingOrbitalTimeJumpSeconds(world);
         outGpuPlanetElapsed = world.currentPlanetState.elapsedTimeSeconds;
         outGpuPlanetSteps = world.currentPlanetState.completedStepCount;
         outPlanetTempK = planetSample.temperatureKelvin;

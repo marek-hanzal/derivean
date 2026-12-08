@@ -3,42 +3,25 @@
 #include <RmlUi/Core/Element.h>
 #include <RmlUi/Core/Event.h>
 #include <cmath>
+#include <utility>
 
 namespace derivean::application::ui {
 
-void DiagnosticHud::TimeJumpButtonListener::ProcessEvent(Rml::Event& /*event*/) {
-    pendingTargetSeconds_ += jumpDurationSeconds_;
-}
-
-void DiagnosticHud::WarpRateButtonListener::ProcessEvent(Rml::Event& /*event*/) {
-    pendingRate_ = warpRateSecondsPerRealSecond_;
+void DiagnosticHud::TimeControlButtonListener::ProcessEvent(Rml::Event& /*event*/) {
+    pendingControl_ = control_;
 }
 
 void DiagnosticHud::OverlayModeButtonListener::ProcessEvent(Rml::Event& /*event*/) {
     pendingOverlayMode_ = targetOverlayMode_;
 }
 
-void DiagnosticHud::attachTimeJumpButton(const char* elementIdentifier, double jumpDurationSeconds) {
-    if (document_ == nullptr) {
-        return;
-    }
-    if (Rml::Element* buttonElement = document_->GetElementById(elementIdentifier)) {
-        auto listener = std::make_unique<TimeJumpButtonListener>(pendingTimeJumpSeconds_, jumpDurationSeconds);
-        buttonElement->AddEventListener(Rml::EventId::Click, listener.get());
-        timeJumpListeners_.push_back(std::move(listener));
-    }
-}
-
-void DiagnosticHud::attachWarpRateButton(const char* elementIdentifier, double warpRateSecondsPerRealSecond) {
-    if (document_ == nullptr) {
-        return;
-    }
-    if (Rml::Element* buttonElement = document_->GetElementById(elementIdentifier)) {
-        auto listener = std::make_unique<WarpRateButtonListener>(
-            pendingWarpRateSecondsPerRealSecond_, warpRateSecondsPerRealSecond
-        );
-        buttonElement->AddEventListener(Rml::EventId::Click, listener.get());
-        warpRateListeners_.push_back(std::move(listener));
+void DiagnosticHud::attachTimeControlButton(const char* elementIdentifier, orbit::DesktopTimeControl control) {
+    if (document_ != nullptr) {
+        if (Rml::Element* buttonElement = document_->GetElementById(elementIdentifier)) {
+            auto listener = std::make_unique<TimeControlButtonListener>(pendingTimeControl_, control);
+            buttonElement->AddEventListener(Rml::EventId::Click, listener.get());
+            timeControlListeners_.push_back(std::move(listener));
+        }
     }
 }
 
@@ -58,10 +41,8 @@ void DiagnosticHud::attachOverlayModeButton(
     }
 }
 
-std::optional<double> DiagnosticHud::consumePendingWarpRateSecondsPerRealSecond() noexcept {
-    const std::optional<double> rate = pendingWarpRateSecondsPerRealSecond_;
-    pendingWarpRateSecondsPerRealSecond_.reset();
-    return rate;
+std::optional<orbit::DesktopTimeControl> DiagnosticHud::consumePendingTimeControl() noexcept {
+    return std::exchange(pendingTimeControl_, std::nullopt);
 }
 
 std::optional<engine::camera::OrbitalDiagnosticOverlayMode>
@@ -113,12 +94,6 @@ bool DiagnosticHud::processMouseButtonUp(float logicalPositionX, float logicalPo
     const bool hoveringButton = isHoveringInteractiveElement();
     context_->ProcessMouseButtonUp(buttonIndex, 0);
     return hoveringButton;
-}
-
-double DiagnosticHud::consumePendingTimeJumpSeconds() noexcept {
-    const double queuedSeconds = pendingTimeJumpSeconds_;
-    pendingTimeJumpSeconds_ = 0.0;
-    return queuedSeconds;
 }
 
 } // namespace derivean::application::ui

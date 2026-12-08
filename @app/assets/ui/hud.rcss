@@ -156,6 +156,27 @@ body {
     pointer-events: auto;
 }
 
+#time-jump-progress {
+    display: none;
+    gap: 7dp;
+    font-size: 11dp;
+    white-space: nowrap;
+}
+
+.time-jump-progress-track {
+    width: 115dp;
+    height: 7dp;
+    background-color: #182437;
+    border-radius: 3dp;
+    overflow: hidden;
+}
+
+#time-jump-progress-fill {
+    width: 0%;
+    height: 100%;
+    background-color: #6ee7e0;
+}
+
 .toolbar-separator {
     display: inline-block;
     width: 1dp;

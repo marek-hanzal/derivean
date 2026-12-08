@@ -2,6 +2,7 @@
 
 #include "world/time/fn/WorldSimulationClock.hpp"
 #include "world/time/fn/OrbitalTimeWarp.hpp"
+#include "world/time/fn/CancelOrbitalTimeWarp.hpp"
 #include "world/type/SimulationWorldState.hpp"
 
 #include <cmath>
@@ -50,10 +51,10 @@ bool verifyLiveSimulationScheduler() {
     deferredSubmission.pendingSingleStepCount = 1U;
     const auto manualStepCount = submitFrame(deferredSubmission, 0.25);
     deferredSubmission.isSimulationPaused = false;
-    setOrbitalWarpRate(deferredSubmission, 86400.0);
+    queueOrbitalTimeWarpDuration(deferredSubmission, 86400.0);
     accumulateLiveSimulationTime(deferredSubmission, 0.25);
     const bool deferredTimeRetained = deferredSubmission.microStepAccumulatorSeconds == recordedLiveSeconds;
-    setOrbitalWarpRate(deferredSubmission, 0.0);
+    cancelOrbitalTimeWarp(deferredSubmission);
     const auto resumedStepCount = submitFrame(deferredSubmission, 0.5 * kCanonicalMicroStepSeconds);
 
     SimulationWorldState nanosecondBoundary;

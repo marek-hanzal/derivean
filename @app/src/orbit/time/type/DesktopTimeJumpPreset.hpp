@@ -1,10 +1,13 @@
 #pragma once
 
+#include <SDL3/SDL_keycode.h>
+
 namespace derivean::application::orbit {
 
-struct DesktopWarpRatePreset {
+struct DesktopTimeJumpPreset {
     const char* elementIdentifier;
-    double rateSecondsPerRealSecond;
+    SDL_Keycode shortcut;
+    double durationSeconds;
 };
 
 } // namespace derivean::application::orbit

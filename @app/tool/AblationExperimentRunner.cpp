@@ -22,7 +22,6 @@ namespace derivean::application::tool {
 
 namespace {
 
-constexpr double kMinimumOrbitalWarpRemainderSeconds = 1.0e-9;
 constexpr std::uint32_t kHeadlessWarpBatchSteps = 256U;
 
 } // namespace
@@ -80,21 +79,7 @@ bool runSingleGeologicalExperimentArm(
     std::uint64_t executedMacroSteps = 0ULL;
     if (requestedDurationSeconds > 0.0) {
         engine::world::queueOrbitalTimeWarpDuration(worldState, requestedDurationSeconds);
-        while (worldState.pendingOrbitalWarpSeconds > kMinimumOrbitalWarpRemainderSeconds) {
-            if (!engine::world::hasActiveOrbitalTimeWarpWork(worldState)) {
-                if (!worldState.isPendingOrbitalWarpGeological) {
-                    break;
-                }
-                // Interactive orbital warp retains sub-quantum geological credits in
-                // pendingOrbitalWarpSeconds until a full epoch quantum accumulates.
-                // Batch headless experiments drain the remaining span to completion along the
-                // canonical stepping ladder (100 y -> 1 mo -> 1 d -> 6 h -> exact remainder)
-                // without altering interactive warp accumulation behavior (#144).
-                worldState.isPendingOrbitalWarpGeological = false;
-                if (!engine::world::hasActiveOrbitalTimeWarpWork(worldState)) {
-                    break;
-                }
-            }
+        while (engine::world::hasActiveOrbitalTimeWarpWork(worldState)) {
             SDL_GPUCommandBuffer* commandBuffer = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
             if (commandBuffer == nullptr) {
                 gpuSimulationEngine.shutdown();
@@ -103,7 +88,6 @@ bool runSingleGeologicalExperimentArm(
             const std::uint32_t executedInBatch = gpuSimulationEngine.dispatchOrbitalTimeWarpBudget(
                 commandBuffer,
                 worldState,
-                0.0,
                 kHeadlessWarpBatchSteps
             );
             SDL_GPUFence* submittedFence = SDL_SubmitGPUCommandBufferAndAcquireFence(commandBuffer);
@@ -158,8 +142,8 @@ bool runSingleGeologicalExperimentArm(
     const double durationDeficitSeconds = std::max(0.0, requestedDurationSeconds - elapsedSimulationSeconds);
     const double completionSnapToleranceSeconds = std::max(1.0e-6, requestedDurationSeconds * 1.0e-12);
     const double unexecutedRemainderSeconds =
-        (worldState.pendingOrbitalWarpSeconds > 0.0)
-            ? worldState.pendingOrbitalWarpSeconds
+        (engine::world::remainingOrbitalTimeJumpSeconds(worldState) > 0.0)
+            ? engine::world::remainingOrbitalTimeJumpSeconds(worldState)
             : ((durationDeficitSeconds > completionSnapToleranceSeconds) ? durationDeficitSeconds : 0.0);
 
     outputSummary = AblationExperimentSummary{};

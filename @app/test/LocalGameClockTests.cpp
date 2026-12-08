@@ -180,7 +180,7 @@ bool verifyLocalGameClock(const render::device::GraphicsDevice& graphicsDevice) 
         return false;
     }
     simulationEngine.beginFrameSubmission(commandBuffer, worldState);
-    const auto steps = simulationEngine.dispatchOrbitalTimeWarpBudget(commandBuffer, worldState, 0.0, 1U);
+    const auto steps = simulationEngine.dispatchOrbitalTimeWarpBudget(commandBuffer, worldState, 1U);
     SDL_GPUFence* fence = SDL_SubmitGPUCommandBufferAndAcquireFence(commandBuffer);
     simulationEngine.trackSubmittedFence(fence, false, &worldState);
     if (fence == nullptr || steps != 1U || !clockMatches(diagnosticHud, *context, worldState, {})) {

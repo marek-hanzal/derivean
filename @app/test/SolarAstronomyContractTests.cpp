@@ -516,7 +516,7 @@ bool verifySolarAstronomyAndCoriolis79(const render::device::GraphicsDevice& gra
             {
                 SDL_GPUCommandBuffer* commandBuffer = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
                 const std::uint32_t executedSteps =
-                    monthlyEngine.dispatchOrbitalTimeWarpBudget(commandBuffer, monthlyWorld, 1.0 / 60.0, 1U);
+                    monthlyEngine.dispatchOrbitalTimeWarpBudget(commandBuffer, monthlyWorld, 1U);
                 SDL_SubmitGPUCommandBuffer(commandBuffer);
                 SDL_WaitForGPUIdle(graphicsDevice.deviceHandle());
                 if (executedSteps != 1U || std::abs(monthlyWorld.elapsedSimulationSeconds - kCanonicalMonthSeconds) > 1.0e-6) {

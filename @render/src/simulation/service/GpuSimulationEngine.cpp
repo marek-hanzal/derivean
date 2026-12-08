@@ -108,11 +108,10 @@ void GpuSimulationEngine::dispatchRadiativeTimeJump(
 std::uint32_t GpuSimulationEngine::dispatchOrbitalTimeWarpBudget(
     SDL_GPUCommandBuffer* commandBuffer,
     engine::world::SimulationWorldState& worldState,
-    double frameDeltaSeconds,
-    std::uint32_t maxMacroStepsPerFrame
+    std::uint32_t maximumMacroStepsPerFrame
 ) {
     return simulation::dispatchOrbitalTimeWarpBudget(
-        commandBuffer, resources_, persistence_, worldState, frameDeltaSeconds, maxMacroStepsPerFrame
+        commandBuffer, resources_, persistence_, worldState, maximumMacroStepsPerFrame
     );
 }
 
@@ -210,7 +209,8 @@ bool GpuSimulationEngine::dispatchFrameSimulation(
 void GpuSimulationEngine::trackSubmittedFence(
     SDL_GPUFence* submittedFence,
     bool includedPlanetDiagnosticsCopy,
-    engine::world::SimulationWorldState* worldState
+    engine::world::SimulationWorldState* worldState,
+    bool observeOrbitalTimeJumpCompletion
 ) noexcept {
     resolveGpuFrameSubmissionFence(
         resources_,
@@ -218,7 +218,8 @@ void GpuSimulationEngine::trackSubmittedFence(
         &replayTimingObserver_,
         submittedFence,
         includedPlanetDiagnosticsCopy,
-        worldState
+        worldState,
+        observeOrbitalTimeJumpCompletion
     );
 }
 
@@ -238,6 +239,7 @@ void GpuSimulationEngine::pollCompletedReadbacks(engine::world::SimulationWorldS
 
     // Harvest completed async planet+mantle readback atomically (cells + mantle + epoch + diagnostics + generation, #142).
     harvestCompletedPlanetReadback(resources_, worldState, waitForCompletion);
+    retireOrbitalTimeJumpFence(resources_, waitForCompletion);
     retireCompletedSubmissionFences(resources_, waitForCompletion);
 }
 

@@ -3,6 +3,9 @@
 #include "camera/type/ViewMode.hpp"
 #include "gpu/constant/GpuSurfaceDomainConstants.hpp"
 #include "time/type/SimulationClock.hpp"
+#include "world/time/type/OrbitalTimeJump.hpp"
+
+#include <optional>
 #include "voxel/type/SurfaceAnchor.hpp"
 #include "world/type/SurfaceLandingTransition.hpp"
 
@@ -33,9 +36,7 @@ struct FrameSubmissionRollbackSnapshot {
     std::uint64_t worldCompletedSimulationSteps = 0ULL;
     double worldMicroStepAccumulatorSeconds = 0.0;
     std::uint32_t worldPendingSingleStepCount = 0U;
-    double worldPendingOrbitalWarpSeconds = 0.0;
-    double worldPendingContinuousOrbitalWarpSeconds = 0.0;
-    bool worldIsPendingOrbitalWarpGeological = false;
+    std::optional<engine::world::OrbitalTimeJump> worldOrbitalTimeJump;
     std::uint64_t worldOrbitalMacroEpoch = 0ULL;
     double worldPendingRadiativeTimeJumpSeconds = 0.0;
     double worldPendingGpuShiftEastMeters = 0.0;
