@@ -1,6 +1,10 @@
 #include "GpuContractTests.hpp"
 #include "surface/seams/SurfaceSeamChecks.hpp"
+#include "surface/horizon/FreshHorizonTravelSamplingTests.hpp"
 #include "surface/horizon/HorizonSeamChecks.hpp"
+#include "surface/horizon/WarpedHorizonTravelSamplingTests.hpp"
+#include "surface/persistence/PausedFlightReplayTests.hpp"
+#include "surface/persistence/PostStepFlightReplayTests.hpp"
 #include "surface/persistence/SurfaceReplayChecks.hpp"
 #include "surface/transport/ShallowFlowChecks.hpp"
 
@@ -15,7 +19,10 @@ bool verifySurfaceSeamsMaterialIdentityAndBoundary88To90(const render::device::G
            surface::transport::verifyDonorSumPositivityLimiterCourant131(graphicsDevice) &&
            surface::transport::verifyElevatedBedElevationShiftInvariance131(graphicsDevice) &&
            surface::horizon::verifySurfaceHorizonRendering107(graphicsDevice) &&
-           surface::horizon::verifySpatialPlanetSamplingOnTravel107(graphicsDevice) &&
+           surface::horizon::verifyFreshHorizonTravelSampling(graphicsDevice) &&
+           surface::persistence::verifyPausedFlightReplay(graphicsDevice) &&
+           surface::persistence::verifyPostStepFlightReplay(graphicsDevice) &&
+           surface::horizon::verifyWarpedHorizonTravelSampling(graphicsDevice) &&
            surface::persistence::verifyPathBDepartureLedgerUploadFailureRecovery107(graphicsDevice) &&
            surface::horizon::verifyDistantHorizonsSmoothLod108(graphicsDevice) &&
            surface::horizon::verifyCrustReliefPathIndependenceVolumeAndHighProbe108(graphicsDevice);
