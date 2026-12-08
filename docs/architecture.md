@@ -1,6 +1,6 @@
 # DeRivean architecture
 
-DeRivean is a native desktop voxel physics sandbox. This branch opens a uniform radiating sphere at 4000 K. The Simulation time panel holds Reset and the jumps from one day to a thousand Julian years. Keys 1–3, 5 and 7 also advance time. The inspector displays CPU temperature, stored energy, energy transferred out of the system, and outgoing power. The [surface cut archive](surface-cut-reference.md) records historical regression fixtures and layout references.
+DeRivean is a native desktop voxel physics sandbox. This branch opens a radiating sphere at a uniform initial temperature of 4000 K. The surface cools by radiation, and heat flows through the body by conduction. The Simulation time panel holds Reset and the jumps from one day to a thousand Julian years. Keys 1–3, 5 and 7 also advance time. The inspector shows the temperature at the surface, 10 m below it, and at the center, along with radiative loss and stored energy. The [surface cut archive](surface-cut-reference.md) records historical regression fixtures and layout references.
 
 On macOS, install the Xcode Metal Toolchain with `xcodebuild -downloadComponent MetalToolchain` so Slang can compile native Metal libraries during the build.
 
@@ -13,17 +13,18 @@ The CPU experiment replaces planetary and surface-material evolution. The GPU re
 - Use the same authoritative rules in the game, diagnostics, and tests. Verify replay on the same backend. Test against independent analytic expectations, controlled scenes, and mass and energy balances with physically justified tolerances. Reference the source and validity range of each approximation. Seed physical starting conditions and evolve them by the rules.
 - Prefer readable, debuggable code. Measure the live game and preparation workloads before optimizing. If a measured workload warrants GPU execution later, move that rule as an explicit change of ownership and validate it against the same physical contract.
 
-For parallel simulation work, keep workers parked while their queues are empty. Schedule frame-critical jobs with performance-core priority and background jobs with efficiency-core priority on supported hardware. Wake only the workers needed for the available batches. Measure useful work, wake-ups, and waits before increasing the worker count. The uniform reservoir uses a single evaluation on the main thread after a clock change.
+For parallel simulation work, keep workers parked while their queues are empty. Schedule frame-critical jobs with performance-core priority and background jobs with efficiency-core priority on supported hardware. Wake only the workers needed for the available batches. Measure useful work, wake-ups, and waits before increasing the worker count. The radial calculation evaluates only when the simulation clock changes. The current one-dimensional workload runs on the main thread.
 
 ### Uniform thermal reservoir
 
-The experiment isolates radiative loss from a homogeneous sphere. The entire sphere has one temperature, equivalent to taking internal mixing to be instantaneous on the cooling timescale. This approximation gives a single thermal inventory and a closed-form result for arbitrary time jumps. Thermal stratification, heat transport between depths, latent heat, solar input, and separation into a core and mantle are outside this model.
+The one-temperature solution is the analytic limit of a perfectly mixed sphere. It provides an independent radiative baseline. The running scene uses the same initial sphere and radiative law with finite heat transport by depth. The material remains homogeneous, with constant properties. Convection, phase transitions, solar input, and core–mantle differentiation are separate physical processes.
 
 | Input | Value and rationale |
 | --- | --- |
 | Radius | 6,371 km, the volume-equivalent GRS 80 Earth radius rounded to the nearest kilometre. This puts the experiment at the intended planetary scale. |
 | Density | 3,000 kg/m³, the hot silicate melt density in Monteux, Qaddah & Andrault (2023), Table 1. Treating it as uniform makes the mass follow directly from the volume. |
 | Specific heat capacity | 1,000 J/(kg·K), the specific heat capacity in the same table. Holding it constant isolates sensible heat loss. |
+| Thermal conductivity | 5 W/(m·K), from the same table. This fixes the Fourier heat flux through a given temperature gradient. |
 | Initial temperature | 4,000 K, their imposed upper-boundary temperature in the hot silicate reservoir. This supplies a published hot starting condition for the experiment. |
 | Emissivity | 1, the ideal blackbody limit. This makes the loss for a given temperature directly calculable from the Stefan–Boltzmann law. |
 | Incoming power | Zero, to isolate cooling in a dark environment. Above 100 K the omitted 2.7255 K background contributes less than 0.00006% of emitted power. |
@@ -31,6 +32,14 @@ The experiment isolates radiative loss from a homogeneous sphere. The entire sph
 For radius $R$, density $\rho$, and specific heat capacity $c_p$, the radiating area is $A = 4\pi R^2$ and the thermal mass is $M = 4\pi R^3\rho/3$. The heat capacity per unit area is $C_A = M c_p/A = \rho c_p R/3$. The factor of three follows from the volume-to-area ratio of a sphere. The reference body has mass $3.2496\times 10^{24}$ kg and $C_A = 6.371\times 10^{12}$ J/(m²·K).
 
 The stored sensible energy per square metre is $E = C_A T$. The surface loses $\epsilon\sigma T^4$ W/m². Separating the energy equation gives $T(t) = T(0)/(1 + 3\epsilon\sigma T(0)^3 t/C_A)^{1/3}$. Integrate the emitted energy from the same equation. The renderer projects the sphere and maps the temperature through the credited Planck emission and AgX display curves. [Property and geometry sources](credits.md#magma-ocean-physics--material-properties) · [Radiative law](credits.md#thermal-optics-radiative-transfer--gpu-driven-rendering)
+
+### Radial conduction
+
+The sphere is split into concentric shells. Each shell stores a temperature drop from the common initial temperature and has the mass of its full spherical volume. (Fourier's law, [Credits](credits.md#magma-ocean-physics--material-properties).) Across an interface of radius `r`, a temperature difference `differenceKelvin` over the distance `midpointSpacingMeters` yields power `4π r² × conductivity × differenceKelvin / midpointSpacingMeters`. The two adjacent shells receive equal and opposite heat transfers. The central interface has zero area. The outer boundary balances the conductive energy delivered to the surface against the Stefan–Boltzmann loss there.
+
+The first mesh width is the initial radiation resistance length `conductivity / (4 emissivity sigma initialTemperature³)` divided by the resolution. This length follows from balancing the conductive resistance of a layer against the differential radiation resistance, and sets numerical spacing at the boundary. All shells from the surface to the center participate. The first step is the corresponding diffusion time `firstWidth² / diffusivity`, where `diffusivity = conductivity / (density × specificHeat)`. Widths and later step sizes grow at 16 subdivisions per doubling. Doubling these subdivisions changes the tested surface temperatures, 10 m temperatures, and emitted energy by less than 0.4% from one day to a thousand years. The 10 m probe samples the gradient during the available time jumps and leaves the calculation unchanged.
+
+Each step uses an implicit energy balance. Eliminating the linear interior equations leaves one monotonic scalar radiation balance at the surface. Simulation age selects a deterministic evaluation from the initial state, so how the player partitions time jumps cannot change the result at the same age. Tests check the independent semi-infinite constant-flux limits at short times, resolution convergence, and agreement between the integrated loss in the shells and the separately integrated power radiated to space.
 
 ## Module ownership
 

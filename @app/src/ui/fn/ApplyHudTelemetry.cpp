@@ -174,6 +174,14 @@ void applyTelemetryReportToDocument(
         std::snprintf(formattedText, sizeof(formattedText), "%.1f K", report.planetDiagnostics.meanTemperatureKelvin);
         temperature->SetInnerRML(formattedText);
     }
+    if (const auto& interior = report.interiorTemperatures) {
+        std::snprintf(formattedText, sizeof(formattedText), "%.0f m below surface", interior->observationDepthMeters);
+        setDocumentElementText(document, "thermal-globe-probe-label", formattedText);
+        std::snprintf(formattedText, sizeof(formattedText), "%.1f K", interior->sampledTemperatureKelvin);
+        setDocumentElementText(document, "thermal-globe-probe-temperature", formattedText);
+        std::snprintf(formattedText, sizeof(formattedText), "%.1f K", interior->centerTemperatureKelvin);
+        setDocumentElementText(document, "thermal-globe-center-temperature", formattedText);
+    }
     if (auto* power = document.GetElementById("thermal-globe-power")) {
         std::snprintf(formattedText, sizeof(formattedText), "%.4e W", report.planetDiagnostics.instantaneousRadiatedPowerWatts);
         power->SetInnerRML(formattedText);

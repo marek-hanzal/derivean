@@ -21,7 +21,7 @@
     </div>
     <div class="inspector-stack">
         <div class="diagnostic-card">
-            <div class="panel-heading">Hot sphere</div>
+            <div class="panel-heading">Thermal profile</div>
             <div class="metric-row">
                 <span class="metric-label">Surface temperature</span>
                 <span id="thermal-globe-temperature" class="metric-warm"></span>
@@ -31,8 +31,12 @@
                 <span id="thermal-globe-mass" class="metric-value"></span>
             </div>
             <div class="metric-row">
-                <span class="metric-label">Temperature profile</span>
-                <span class="metric-value">Uniform</span>
+                <span id="thermal-globe-probe-label" class="metric-label"></span>
+                <span id="thermal-globe-probe-temperature" class="metric-warm"></span>
+            </div>
+            <div class="metric-row">
+                <span class="metric-label">Center</span>
+                <span id="thermal-globe-center-temperature" class="metric-warm"></span>
             </div>
         </div>
         <div class="diagnostic-card">

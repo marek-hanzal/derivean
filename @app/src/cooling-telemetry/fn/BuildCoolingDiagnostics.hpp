@@ -1,12 +1,12 @@
 #pragma once
 
-#include "radiative-cooling/schema/RadiativeCoolingState.hpp"
+#include "radial-cooling/schema/RadialCoolingState.hpp"
 #include "planet/type/PlanetDiagnostics.hpp"
 
 namespace derivean::application::ui {
 
 [[nodiscard]] simulation::planet::PlanetDiagnostics buildCoolingDiagnostics(
-    const simulation::radiativeCooling::RadiativeCoolingState& coolingState,
+    const simulation::radialCooling::RadialCoolingState& coolingState,
     double initialEnergyJoulesPerSquareMeter,
     double radiatingAreaSquareMeters
 ) noexcept;

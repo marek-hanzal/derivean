@@ -8,6 +8,7 @@ struct ThermalSphereProperties {
     double specificHeatCapacityJoulesPerKilogramKelvin;
     double initialTemperatureKelvin;
     double emissivity;
+    double thermalConductivityWattsPerMeterKelvin = 0.0;
 };
 
 } // namespace derivean::simulation::thermalSphere

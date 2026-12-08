@@ -12,6 +12,7 @@ inline constexpr ThermalSphereProperties referenceThermalSphere{
     .specificHeatCapacityJoulesPerKilogramKelvin = 1'000.0, // Same table, specific heat capacity.
     .initialTemperatureKelvin = 4'000.0,                  // Their hot reference temperature at the reservoir's top boundary.
     .emissivity = 1.0,                                  // Ideal blackbody limit of the Stefan–Boltzmann law.
+    .thermalConductivityWattsPerMeterKelvin = 5.0,       // Monteux, Qaddah & Andrault (2023), Table 1.
 };
 
 } // namespace derivean::simulation::thermalSphere

@@ -3,6 +3,7 @@
 #include "camera/type/OrbitalDiagnosticOverlayMode.hpp"
 #include "planet/type/PlanetCellSample.hpp"
 #include "planet/type/PlanetDiagnostics.hpp"
+#include "radial-cooling/schema/InteriorTemperatureReadings.hpp"
 #include "time/type/SimulationClock.hpp"
 
 #include "world/time/type/OrbitalTimeJump.hpp"
@@ -28,6 +29,7 @@ struct FrameDiagnosticReport {
     simulation::time::SimulationClock worldElapsedSimulationClock{};
     std::uint64_t worldCompletedSimulationSteps = 0ULL;
     std::optional<double> radiatingBodyMassKilograms;
+    std::optional<simulation::radialCooling::InteriorTemperatureReadings> interiorTemperatures;
     simulation::planet::PlanetDiagnostics planetDiagnostics;
 
     bool hasInspectedPlanetCell = false;

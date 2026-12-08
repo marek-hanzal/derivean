@@ -3,20 +3,20 @@
 namespace derivean::application::ui {
 
 simulation::planet::PlanetDiagnostics buildCoolingDiagnostics(
-    const simulation::radiativeCooling::RadiativeCoolingState& coolingState,
+    const simulation::radialCooling::RadialCoolingState& coolingState,
     double initialEnergyJoulesPerSquareMeter,
     double radiatingAreaSquareMeters
 ) noexcept {
     simulation::planet::PlanetDiagnostics diagnostics{};
-    diagnostics.meanTemperatureKelvin = coolingState.temperatureKelvin;
+    diagnostics.meanTemperatureKelvin = coolingState.surface.temperatureKelvin;
     diagnostics.totalThermalEnergyJoules =
-        coolingState.storedEnergyJoulesPerSquareMeter * radiatingAreaSquareMeters;
+        coolingState.surface.storedEnergyJoulesPerSquareMeter * radiatingAreaSquareMeters;
     diagnostics.totalRadiatedEnergyJoules =
-        coolingState.emittedEnergyJoulesPerSquareMeter * radiatingAreaSquareMeters;
+        coolingState.surface.emittedEnergyJoulesPerSquareMeter * radiatingAreaSquareMeters;
     diagnostics.instantaneousRadiatedPowerWatts =
-        coolingState.radiativeFluxWattsPerSquareMeter * radiatingAreaSquareMeters;
-    diagnostics.relativeEnergyBudgetDrift = (coolingState.storedEnergyJoulesPerSquareMeter +
-        coolingState.emittedEnergyJoulesPerSquareMeter - initialEnergyJoulesPerSquareMeter) /
+        coolingState.surface.radiativeFluxWattsPerSquareMeter * radiatingAreaSquareMeters;
+    diagnostics.relativeEnergyBudgetDrift = (coolingState.surface.emittedEnergyJoulesPerSquareMeter -
+        coolingState.interiorEnergyLossJoulesPerSquareMeter) /
         initialEnergyJoulesPerSquareMeter;
     return diagnostics;
 }

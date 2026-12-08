@@ -66,8 +66,14 @@ References to the retired local surface, shadow cascades, and anchor reprojectio
 
 ## Magma Ocean Physics & Material Properties
 
+- **Fourier, J. (1822).** *Théorie analytique de la chaleur.* Firmin Didot, Paris. https://digitalcollections.hkust.edu.hk/Detail/objects/b458351
+  - **Informs:** Conductive heat flow down a temperature gradient in `@simulation/src/radial-cooling/fn/BuildRadialShells.cpp`.
+- **Patankar, S. V. (1980).** *Numerical Heat Transfer and Fluid Flow.* Hemisphere Publishing. https://www.routledge.com/Numerical-Heat-Transfer-and-Fluid-Flow/Patankar/p/book/9780891165224
+  - **Informs:** Fully implicit one-dimensional control-volume conduction and elimination of the tridiagonal thermal system in `@simulation/src/radial-cooling/fn/AdvanceRadialCooling.cpp`.
+- **Carslaw, H. S., & Jaeger, J. C. (1959).** *Conduction of Heat in Solids* (2nd ed.). Clarendon Press. https://ndlsearch.ndl.go.jp/books/R100000046-I1000165604
+  - **Informs:** Independent semi-infinite constant-flux limits in `@simulation/test/RadialCoolingTests.cpp`.
 - **Monteux, J., Qaddah, B., & Andrault, D. (2023).** *Conditions for Segregation of a Crystal-Rich Layer Within a Convective Magma Ocean.* Journal of Geophysical Research: Planets, 128(5), e2023JE007805. https://doi.org/10.1029/2023JE007805
-  - **Informs:** Reference silicate density (3,000 kg/m³) and specific heat capacity (1,000 J/(kg·K)) from Table 1, and the 4,000 K upper thermal boundary used as the controlled hot starting condition in `@simulation/src/thermal-sphere/constant/ReferenceThermalSphere.hpp`.
+  - **Informs:** Reference silicate density (3,000 kg/m³), specific heat capacity (1,000 J/(kg·K)), and thermal conductivity (5 W/(m·K)) from Table 1, and the 4,000 K upper thermal boundary used as the controlled hot starting condition in `@simulation/src/thermal-sphere/constant/ReferenceThermalSphere.hpp`.
 - **Solomatov, V. S. (2000).** *Fluid Dynamics of a Terrestrial Magma Ocean.* In R. M. Canup & K. Righter (Eds.), *Origin of the Earth and Moon* (pp. 323–338). University of Arizona Press. https://doi.org/10.2307/j.ctv1v7zdmm.23
   - **Informs:** Post-Theia terrestrial magma ocean baseline properties (`SilicateMagma`: reference temperature `2200 K`, density `2900 kg/m^3`, specific heat capacity `1200 J/(kg·K)`, thermal expansion `3e-5 /K`, emissivity `0.96`, latent heat of fusion `400 kJ/kg`, solidus/liquidus reference bounds) in `@simulation/src/material/fn/MaterialCatalog.cpp` and `@simulation/src/planet/type/PlanetConfiguration.hpp`.
 - **Elkins-Tanton, L. T. (2012).** *Magma Oceans in the Inner Solar System.* Annual Review of Earth and Planetary Sciences, 40, 113–139. https://doi.org/10.1146/annurev-earth-042711-105503

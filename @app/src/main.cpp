@@ -4,7 +4,8 @@
 #include "input/service/DesktopEventQueue.hpp"
 #include "input/type/DesktopInputState.hpp"
 #include "input/viewport/fn/DesktopViewportMetrics.hpp"
-#include "radiative-cooling/fn/EvaluateRadiativeCooling.hpp"
+#include "radial-cooling/constant/ReferenceRadialProbe.hpp"
+#include "radial-cooling/fn/EvaluateRadialCooling.hpp"
 #include "thermal-globe/fn/DrawThermalGlobe.hpp"
 #include "thermal-sphere/constant/ReferenceThermalSphere.hpp"
 #include "thermal-sphere/fn/BuildSphericalThermalReservoir.hpp"
@@ -45,9 +46,8 @@ int runDesktopWindow(SDL_Window* mainWindow) {
 
     engine::world::SimulationWorldState worldState{};
     worldState.isSimulationPaused = true;
-    const auto sphere = simulation::thermalSphere::buildSphericalThermalReservoir(
-        simulation::thermalSphere::referenceThermalSphere
-    );
+    constexpr auto& sphereProperties = simulation::thermalSphere::referenceThermalSphere;
+    const auto sphere = simulation::thermalSphere::buildSphericalThermalReservoir(sphereProperties);
     const auto& reservoir = sphere.surfaceEnergyBudget;
 
     application::ui::DiagnosticHud diagnosticOverlay;
@@ -60,12 +60,18 @@ int runDesktopWindow(SDL_Window* mainWindow) {
 
     application::input::DesktopInputState inputState{};
 
-    auto coolingState = simulation::radiativeCooling::evaluateRadiativeCooling(reservoir, 0.0);
+    const auto evaluateCoolingAt = [&](double elapsedSeconds) {
+        return simulation::radialCooling::evaluateRadialCooling(
+            sphereProperties, elapsedSeconds, simulation::radialCooling::referenceInteriorProbeDepthMeters
+        );
+    };
+    auto coolingState = evaluateCoolingAt(0.0);
     const auto publishCoolingTelemetry = [&] {
         diagnosticOverlay.updateTelemetry({
             .isSimulationPaused = worldState.isSimulationPaused,
             .worldElapsedSimulationClock = worldState.elapsedSimulationClock,
             .radiatingBodyMassKilograms = sphere.massKilograms,
+            .interiorTemperatures = coolingState.interior,
             .planetDiagnostics = application::ui::buildCoolingDiagnostics(
                 coolingState, reservoir.initialEnergyJoulesPerSquareMeter, sphere.radiatingAreaSquareMeters
             ),
@@ -106,7 +112,7 @@ int runDesktopWindow(SDL_Window* mainWindow) {
             break;
         }
         if (worldState.elapsedSimulationSeconds != elapsedBeforeInput) {
-            coolingState = simulation::radiativeCooling::evaluateRadiativeCooling(reservoir, worldState.elapsedSimulationSeconds);
+            coolingState = evaluateCoolingAt(worldState.elapsedSimulationSeconds);
             publishCoolingTelemetry();
         }
         SDL_GPUCommandBuffer* commandBuffer = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
@@ -128,7 +134,7 @@ int runDesktopWindow(SDL_Window* mainWindow) {
             if (render::world::drawThermalGlobe(
                     commandBuffer, swapchainTexture, thermalPipeline, worldState.cameraState,
                     application::input::computeDrawableAspectRatio(swapchainWidth, swapchainHeight),
-                    static_cast<float>(coolingState.temperatureKelvin), static_cast<float>(reservoir.emissivity)
+                    static_cast<float>(coolingState.surface.temperatureKelvin), static_cast<float>(reservoir.emissivity)
                 )) {
                 diagnosticOverlay.renderOverlay(commandBuffer, swapchainTexture);
             } else {
