@@ -1,5 +1,5 @@
 // Nested-grid ray traversal and continuous height intersection form one first-hit query. The entry
-// and exit of each grid cell also bound its height patches and determine hit ownership (361 lines).
+// and exit of each grid cell also bound its height patches and determine hit ownership (388 lines).
 struct SurfaceProbeRayHit {
     float distanceMeters;
     float rawElevationOffsetMeters;
@@ -9,6 +9,8 @@ struct SurfaceProbeRayHit {
 
 static const uint kSurfaceProbeWorkgroupSize = 64u;
 static const float kTargetProbeCellsPerWorker = 8.0;
+static const float kMinimumSurfaceProbeDistanceMeters = 0.05;
+groupshared float sharedProbeStartingSide;
 groupshared float sharedProbeHitDistances[kSurfaceProbeWorkgroupSize];
 groupshared uint sharedFirstProbeHitWorker;
 groupshared SurfaceProbeRayHit sharedFirstProbeHit;
@@ -39,30 +41,34 @@ bool intersectProbeHeightPatch(
     float2 endFraction,
     float4 cornerHeightsMeters,
     float planetRadiusMeters,
+    float startingSide,
     out float hitFraction
 ) {
     hitFraction = 0.0;
-    if (probePatchClearance(startPoint, cornerHeightsMeters, startFraction, planetRadiusMeters) <= 0.0) {
+    if (startingSide * probePatchClearance(startPoint, cornerHeightsMeters, startFraction, planetRadiusMeters) <= 0.0) {
         return true;
     }
 
     // Within a dual quad, bilinear height is quadratic along the ray. Use the local quadratic
-    // curvature term to locate a possible interior minimum, then test the full curved height (#120).
+    // curvature term to locate a possible interior crossing, then test the full curved height (#120).
+    // Reversing the clearance for an underside ray makes a local maximum the crossing candidate.
     const float3 pointChange = endPoint - startPoint;
     const float2 fractionChange = endFraction - startFraction;
     const float southEastRise = cornerHeightsMeters.y - cornerHeightsMeters.x;
     const float westNorthRise = cornerHeightsMeters.z - cornerHeightsMeters.x;
     const float mixedRise = (cornerHeightsMeters.w - cornerHeightsMeters.z) - southEastRise;
     const float2 startGradient = float2(southEastRise, westNorthRise) + mixedRise * startFraction.yx;
-    const float clearanceSlope = pointChange.z + dot(startPoint.xy, pointChange.xy) / planetRadiusMeters -
-        dot(startGradient, fractionChange);
-    const float clearanceQuadratic = dot(pointChange.xy, pointChange.xy) / (2.0 * planetRadiusMeters) -
-        mixedRise * fractionChange.x * fractionChange.y;
+    const float clearanceSlope = startingSide * (
+        pointChange.z + dot(startPoint.xy, pointChange.xy) / planetRadiusMeters - dot(startGradient, fractionChange)
+    );
+    const float clearanceQuadratic = startingSide * (
+        dot(pointChange.xy, pointChange.xy) / (2.0 * planetRadiusMeters) - mixedRise * fractionChange.x * fractionChange.y
+    );
 
     float upperFraction = 1.0;
     if (clearanceQuadratic > 0.0) {
         const float minimumFraction = -clearanceSlope / (2.0 * clearanceQuadratic);
-        if (minimumFraction > 0.0 && minimumFraction < 1.0 && probePatchClearance(
+        if (minimumFraction > 0.0 && minimumFraction < 1.0 && startingSide * probePatchClearance(
                 startPoint + minimumFraction * pointChange,
                 cornerHeightsMeters,
                 startFraction + minimumFraction * fractionChange,
@@ -72,14 +78,14 @@ bool intersectProbeHeightPatch(
         }
     }
     if (upperFraction == 1.0 &&
-        probePatchClearance(endPoint, cornerHeightsMeters, endFraction, planetRadiusMeters) > 0.0) {
+        startingSide * probePatchClearance(endPoint, cornerHeightsMeters, endFraction, planetRadiusMeters) > 0.0) {
         return false;
     }
 
     float lowerFraction = 0.0;
     for (uint iteration = 0u; iteration < 16u; ++iteration) {
         const float midpoint = 0.5 * (lowerFraction + upperFraction);
-        if (probePatchClearance(
+        if (startingSide * probePatchClearance(
                 startPoint + midpoint * pointChange,
                 cornerHeightsMeters,
                 startFraction + midpoint * fractionChange,
@@ -101,6 +107,7 @@ bool traceProbeCell(
     int2 cell,
     float2 gridMinimum,
     float2 cellDistances,
+    float startingSide,
     out SurfaceProbeRayHit hit
 ) {
     hit = (SurfaceProbeRayHit)0;
@@ -109,19 +116,29 @@ bool traceProbeCell(
     const float cellElevationMeters = cellDynamics.x;
     const float3 startPoint = rayOrigin + rayDirection * cellDistances.x;
     const float3 endPoint = rayOrigin + rayDirection * cellDistances.y;
-    const float2 horizontalChange = endPoint.xy - startPoint.xy;
-    const float horizontalLengthSquared = dot(horizontalChange, horizontalChange);
-    const float nearestFraction = horizontalLengthSquared > 0.0
-        ? saturate(-dot(startPoint.xy, horizontalChange) / horizontalLengthSquared)
-        : 0.0;
-    const float2 nearestPoint = startPoint.xy + nearestFraction * horizontalChange;
     const float radiusMeters = max(uniforms.rayOriginMeters.w, 1.0);
-    const float minimumCurvatureDrop = computeCurvatureDropMeters(nearestPoint.x, nearestPoint.y, radiusMeters);
     const float spacingMeters = uniforms.domainSpacingsMeters[domainIndex];
     const float heightHeadroomMeters = domainIndex > 0u ? computeSurfaceCliffThresholdMeters(spacingMeters) : 0.0;
-    // A smooth patch containing this cell can rise by at most the cliff threshold above its height.
-    if (min(startPoint.z, endPoint.z) + minimumCurvatureDrop > cellElevationMeters + heightHeadroomMeters) {
-        return false;
+    // A smooth patch containing this cell differs from its height by at most the cliff threshold.
+    if (startingSide > 0.0) {
+        const float2 horizontalChange = endPoint.xy - startPoint.xy;
+        const float horizontalLengthSquared = dot(horizontalChange, horizontalChange);
+        const float nearestFraction = horizontalLengthSquared > 0.0
+            ? saturate(-dot(startPoint.xy, horizontalChange) / horizontalLengthSquared)
+            : 0.0;
+        const float2 nearestPoint = startPoint.xy + nearestFraction * horizontalChange;
+        const float minimumCurvatureDrop = computeCurvatureDropMeters(nearestPoint.x, nearestPoint.y, radiusMeters);
+        if (min(startPoint.z, endPoint.z) + minimumCurvatureDrop > cellElevationMeters + heightHeadroomMeters) {
+            return false;
+        }
+    } else {
+        const float maximumCurvatureDrop = max(
+            computeCurvatureDropMeters(startPoint.x, startPoint.y, radiusMeters),
+            computeCurvatureDropMeters(endPoint.x, endPoint.y, radiusMeters)
+        );
+        if (max(startPoint.z, endPoint.z) + maximumCurvatureDrop < cellElevationMeters - heightHeadroomMeters) {
+            return false;
+        }
     }
 
     // A cell intersects up to three dual quads along a ray. Clip each piece at its centerlines
@@ -153,7 +170,8 @@ bool traceProbeCell(
         const float2 endFraction = computeSurfaceHeightPatchFraction(patch, endCoordinate);
         float hitFraction;
         if (intersectProbeHeightPatch(
-                intervalStart, intervalEnd, startFraction, endFraction, patch.cornerHeightsMeters, radiusMeters, hitFraction
+                intervalStart, intervalEnd, startFraction, endFraction, patch.cornerHeightsMeters, radiusMeters,
+                startingSide, hitFraction
             )) {
             hit.distanceMeters = lerp(startDistance, endDistance, hitFraction);
             const float2 hitPatchFraction = lerp(startFraction, endFraction, hitFraction);
@@ -184,6 +202,7 @@ bool traceProbeGridRegion(
     uint domainIndex,
     float2 gridMinimum,
     float2 regionDistances,
+    float startingSide,
     out SurfaceProbeRayHit hit
 ) {
     hit = (SurfaceProbeRayHit)0;
@@ -206,7 +225,8 @@ bool traceProbeGridRegion(
         const float northDistance = probeBoundaryDistance(rayOrigin.y, rayDirection.y, boundary.y, regionDistances.y);
         const float exitDistance = min(regionDistances.y, min(eastDistance, northDistance));
         if (exitDistance > entryDistance && traceProbeCell(
-                rayOrigin, rayDirection, domainIndex, cell, gridMinimum, float2(entryDistance, exitDistance), hit
+                rayOrigin, rayDirection, domainIndex, cell, gridMinimum, float2(entryDistance, exitDistance),
+                startingSide, hit
             )) {
             return true;
         }
@@ -239,15 +259,11 @@ bool traceVerticalSurfaceProbe(float3 rayOrigin, float directionUp, float maximu
     const float rawHeightMeters = interpolateSurfaceProbePatch(patch.cornerHeightsMeters, hitPatchFraction);
     const float heightMeters = rawHeightMeters -
         computeCurvatureDropMeters(rayOrigin.x, rayOrigin.y, uniforms.rayOriginMeters.w);
-    const float minimumDistance = 0.05;
-    float hitDistance = minimumDistance;
-    if (rayOrigin.z + directionUp * minimumDistance > heightMeters) {
-        if (directionUp >= 0.0) {
-            return false;
-        }
-        hitDistance = (heightMeters - rayOrigin.z) / directionUp;
+    if (directionUp == 0.0) {
+        return false;
     }
-    if (hitDistance > maximumDistance) {
+    const float hitDistance = (heightMeters - rayOrigin.z) / directionUp;
+    if (hitDistance < kMinimumSurfaceProbeDistanceMeters || hitDistance > maximumDistance) {
         return false;
     }
     hit.distanceMeters = hitDistance;
@@ -286,11 +302,22 @@ bool traceSurfaceProbeRay(
         domainDistances[domainIndex] = float2(max(eastDistances.x, northDistances.x), min(eastDistances.y, northDistances.y));
     }
 
-    float startDistance = 0.05;
+    float startDistance = kMinimumSurfaceProbeDistanceMeters;
     const float endDistance = min(maximumDistance, domainDistances[3].y);
-    if (startDistance < domainDistances[3].x) {
+    if (startDistance < domainDistances[3].x || startDistance >= endDistance) {
         return false;
     }
+    // All workers must trace from the same side of the surface, even after a cell, domain,
+    // or work partition boundary. A change of side at a discontinuity still hits its riser.
+    if (workerIndex == 0u) {
+        const float3 startPoint = rayOrigin + rayDirection * startDistance;
+        SurfaceCellState startingCell;
+        const float surfaceHeightMeters = evaluateCurvedSurfaceDynamics(startPoint.xy, startingCell).x;
+        sharedProbeStartingSide = startPoint.z < surfaceHeightMeters ? -1.0 : 1.0;
+    }
+    GroupMemoryBarrierWithGroupSync();
+    const float startingSide = sharedProbeStartingSide;
+
     // Four nested footprints yield at most seven contiguous single-owner sections along a ray.
     for (uint region = 0u; region < 7u && startDistance < endDistance; ++region) {
         float stopDistance = endDistance;
@@ -328,7 +355,7 @@ bool traceSurfaceProbeRay(
                 workerDistances.y = stopDistance;
             }
             const bool found = traceProbeGridRegion(
-                rayOrigin, rayDirection, ownerDomain, gridMinimum[ownerDomain], workerDistances, workerHit
+                rayOrigin, rayDirection, ownerDomain, gridMinimum[ownerDomain], workerDistances, startingSide, workerHit
             );
             sharedProbeHitDistances[workerIndex] = found ? workerHit.distanceMeters : maximumDistance + 1.0;
         }

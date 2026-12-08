@@ -78,6 +78,8 @@ The outer horizon splits each Delaunay triangle into four from 60 to 400 km. Bet
 
 A crosshair hit on a smooth D1–D3 patch interpolates elevation, column depth, depth rate, horizontal momentum, and bedrock with the same four cell centers and weights. The local geometry, shadow, and probe use stored column depth for coarse-domain elevation, including dry columns and shallow films. On a patch with positive sampled depth, the corner with the greatest weighted depth supplies the material, thermodynamic parent, temperature, temperature rate, and solid fraction together. D0, cliff hits, and dry patches take those properties from the cell selected by ray traversal. The D3 collar morphs geometric height and its rate to the live planet. The collar and the 1:1 horizon both use the planet’s stored column depth for geometric height. The probe reads these fields without changing the simulation state.
 
+The local crosshair ray starts its search 5 cm from the eye. The side of the sampled surface at that point determines whether the oblique traversal seeks entry or exit, including across cliff risers and parallel work partitions. A vertical ray computes the surface intersection directly and accepts it within the same distance interval.
+
 The asynchronous surface probe publishes the newest readable copy for the current anchor. A completed copy whose transfer buffer cannot be mapped stays in the ring until it can be read, a newer sample is published, or its anchor becomes stale. A wrapped write cursor can use another free slot while that copy is retained. When the wrapped cursor keeps an unread copy and has no writable alternative, the frame harvests the whole ring and tries slot selection again.
 
 ## Orbital geothermal flux map
