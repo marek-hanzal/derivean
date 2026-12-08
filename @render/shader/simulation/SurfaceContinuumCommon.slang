@@ -1,7 +1,7 @@
 // Cohesive Audusse et al. (2004) elevation-shift-invariant hydrostatic reconstruction, LeVeque (2002) Rusanov flux,
 // Zalesak (1979) donor total-outflow-sum positivity limiter with exact workgroup CFL fast-path bound (#131), shared
 // tile halo indexers, Coriolis rotation, Savage-Hutter (1989) Coulomb friction, and 48-bit enthalpy cell update
-// shared by single and dual-substep shaders (506 lines, #130, #131, #175, #226).
+// shared by single and dual-substep shaders (507 lines, #130, #131, #175, #226, #281).
 #include "simulation/ContinuumViscosity.slang"
 #include "simulation/HydrostaticReconstruction.slang"
 
@@ -28,7 +28,7 @@ static const uint kDomainDimension = 512u;
 static const uint kCellsPerDomain = 512u * 512u;
 // Division-only depth floor for velocity and basal-drag denominators; never applied to authoritative fluid depth (#131).
 static const float kVelocityDivisionDepthFloorMeters = 1.0e-3;
-// Dry-cell cutoff below which fluid mass is zero for specific-enthalpy division and momentum retention (#131).
+// Hydrodynamic cutoff for momentum retention and faces between two near-dry columns (#131).
 static const float kDryDepthThresholdMeters = 1.0e-12;
 // FP32-safe donor total-outflow budget fraction (1 - epsilon = 0.9999 < 1) for Zalesak (1979) FCT-style
 // multidimensional donor-sum positivity limiting across all 4 cardinal faces (#131).
@@ -292,9 +292,10 @@ float4 computeInterfaceFlux(
         ? float2(leftCell.kinematicsAndEnthalpy.w, leftCell.thermodynamicsAndBedrock.z)
         : float2(rightCell.kinematicsAndEnthalpy.w, rightCell.thermodynamicsAndBedrock.z);
     // Both cells use the same donor and limiter for each component. Summing the components here
-    // would discard the thermal residual before it can move across the face.
+    // would discard the thermal residual before it can move across the face. A positive donor
+    // exports enthalpy with its mass even below the momentum cutoff.
     const float2 upwindSpecificEnthalpy =
-        (donorDepth > kDryDepthThresholdMeters) ? donorEnthalpy / donorDepth : float2(0.0, 0.0);
+        (donorDepth > 0.0) ? donorEnthalpy / donorDepth : float2(0.0, 0.0);
     const float2 enthalpyFlux = limitedDepthFlux * upwindSpecificEnthalpy;
     lowerEnthalpyFlux = enthalpyFlux.y;
 
@@ -385,7 +386,7 @@ SurfaceCellState advanceSurfaceCellSubstep(
     bool isRheologicallyLocked = (updatedSolidFraction >= kRheologicalLockupSolidFraction);
     float specificEnthalpyBeforeResistance = 0.0;
     float maximumSpecificEnthalpy = 0.0;
-    if (updatedDepth > kDryDepthThresholdMeters) {
+    if (updatedDepth > 0.0) {
         const float rawSpecificEnthalpy = (conservedEnthalpyHigh + conservedEnthalpyLow) / updatedDepth;
         const float minimumSpecificEnthalpy = computeMinimumSpecificEnthalpyEquivalentKelvin(material);
         maximumSpecificEnthalpy = computeMaximumSpecificEnthalpyEquivalentKelvin(material);
@@ -415,7 +416,7 @@ SurfaceCellState advanceSurfaceCellSubstep(
             updatedMaterialIndex,
             isRheologicallyLocked
         );
-    } else if (updatedDepth <= 0.0) {
+    } else {
         conservedEnthalpyHigh = 0.0;
         conservedEnthalpyLow = 0.0;
     }

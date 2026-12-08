@@ -1,4 +1,4 @@
-// Cohesive native GPU test runner and benchmark harness with --fast, --only <suite> filter, and per-suite timings (641 lines).
+// Cohesive native GPU test runner and benchmark harness with --fast, --only <suite> filter, and per-suite timings (644 lines).
 #include "AblationExperimentDurationContractTests.hpp"
 #include "FlatMapProjectionContractTests.hpp"
 #include "GpuContractTests.hpp"
@@ -12,6 +12,7 @@
 #include "ShiftHistoryRollbackTests.hpp"
 #include "SurfaceBedrockEditTests.hpp"
 #include "SurfaceEditAnchorTests.hpp"
+#include "SurfaceFilmThermalContractTests.hpp"
 #include "SurfaceProbeSamplingTests.hpp"
 #include "SurfaceReadbackRetryTests.hpp"
 #include "SurfaceShiftDepthTests.hpp"
@@ -79,6 +80,8 @@ int main(int argumentCount, char** argumentValues) {
             ok = application::test::verifySameAnchorLanding(graphicsDevice);
         } else if (std::strcmp(suiteName, "landing-thin-film") == 0) {
             ok = application::test::verifyLandingThinFilm(graphicsDevice);
+        } else if (std::strcmp(suiteName, "surface-film-thermal") == 0) {
+            ok = application::test::verifySurfaceFilmThermalDepth(graphicsDevice);
         } else if (std::strcmp(suiteName, "landing-warp") == 0) {
             ok = application::test::verifySurfaceControlWaitsForLanding(graphicsDevice) &&
                 application::test::verifyLandingCancelsOrbitalWarp(graphicsDevice);

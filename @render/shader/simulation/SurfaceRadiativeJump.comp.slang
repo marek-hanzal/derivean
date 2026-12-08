@@ -1,4 +1,4 @@
-// Cohesive 4-domain GPU surface radiative cooling, group-shared anchor solar insolation, and basal geothermal exchange shader (287 lines).
+// Cohesive 4-domain GPU surface radiative cooling, group-shared anchor solar insolation, and basal geothermal exchange shader (288 lines).
 #include "simulation/InteriorThermalCommon.slang"
 #include "simulation/SolarInsolationCommon.slang"
 #include "simulation/SurfaceThermalDepth.slang"
@@ -176,9 +176,9 @@ void csMain(
     // physical mixed-layer thermalColumnDepthMeters so all 4 AMR domains match the global SCVT planet.
     float basalGeothermalFlux = 0.0;
     {
-        const float depthRatio = fluidDepthMeters / thermalLayerDepthMeters;
-        float thermalColumnEnthalpyHigh = enthalpyHigh / depthRatio;
-        float thermalColumnEnthalpyLow = enthalpyLow / depthRatio;
+        // Form specific enthalpy first, since the ratio of two normal depths can flush to zero.
+        precise float thermalColumnEnthalpyHigh = (enthalpyHigh / fluidDepthMeters) * thermalLayerDepthMeters;
+        precise float thermalColumnEnthalpyLow = (enthalpyLow / fluidDepthMeters) * thermalLayerDepthMeters;
         const SurfaceAnchorInteriorState anchorInterior = surfaceAnchorInteriorState[0];
         float localMantleDeltaHigh = anchorInterior.mantleAndCrustState.x;
         float localMantleDeltaLow = anchorInterior.mantleAndCrustState.y;
@@ -212,7 +212,8 @@ void csMain(
             geothermalColumnDeltaHigh,
             geothermalColumnDeltaLow
         );
-        const float geothermalSurfaceDelta = (geothermalColumnDeltaHigh + geothermalColumnDeltaLow) * depthRatio;
+        precise float geothermalSpecificDelta = (geothermalColumnDeltaHigh + geothermalColumnDeltaLow) / thermalLayerDepthMeters;
+        precise float geothermalSurfaceDelta = geothermalSpecificDelta * fluidDepthMeters;
         if (geothermalSurfaceDelta != 0.0) {
             const float geoMaxDrop = max(0.0, (enthalpyHigh - minEnthalpy) + enthalpyLow);
             const float geoMaxGain = max(0.0, (maxEnthalpy - enthalpyHigh) - enthalpyLow);

@@ -1,3 +1,4 @@
+// Cohesive production GPU contracts for thin-film enthalpy, radiative and geothermal exchange, and drainage (304 lines).
 #include "SurfaceFilmThermalContractTests.hpp"
 
 #include "GpuContractTestHelpers.hpp"
@@ -6,7 +7,12 @@
 #include "material/fn/MaterialCatalog.hpp"
 #include "material/fn/PhaseEquilibrium.hpp"
 #include "planet/fn/InitializePlanetState.hpp"
+#include "simulation/fn/GpuResourceFactory.hpp"
+#include "simulation/fn/GpuTransferOperations.hpp"
+#include "simulation/fn/SurfaceComputeDispatch.hpp"
+#include "simulation/fn/SurfaceRadiativeCoolingDispatch.hpp"
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstddef>
@@ -150,12 +156,149 @@ bool verifyThermalFilmPass(
     return passed;
 }
 
+bool verifyThinFilmTransportAndGeothermal(const render::device::GraphicsDevice& graphicsDevice) {
+    namespace gpu = render::simulation;
+    namespace material = derivean::simulation::material;
+    constexpr float initialTemperatureKelvin = 290.0f;
+    constexpr float thermalColumnDepthMeters = 2000.0f;
+    constexpr double stepSeconds = 1.0 / 60.0;
+    constexpr auto centerIndex = engine::gpu::gpuSurfaceDomainHalfDimension;
+    const auto filmIndex = flatSurfaceIndex(0U, centerIndex, centerIndex);
+    const auto controlIndex = flatSurfaceIndex(0U, centerIndex + 1U, centerIndex);
+    constexpr auto water = material::MaterialIdentifier::Water;
+    const double initialSpecificEnthalpy = material::computeSpecificEnthalpyEquivalentKelvin(initialTemperatureKelvin, water);
+    const auto makeWaterCell = [&](float depthMeters) {
+        engine::gpu::GpuSurfaceCellState cell{};
+        cell.fluidDepthMeters = depthMeters;
+        cell.temperatureKelvin = initialTemperatureKelvin;
+        const double enthalpy = depthMeters * initialSpecificEnthalpy;
+        cell.depthTemperatureProduct = static_cast<float>(enthalpy);
+        cell.depthTemperatureProductLow = static_cast<float>(enthalpy - cell.depthTemperatureProduct);
+        cell.thermalColumnDepthMeters = thermalColumnDepthMeters;
+        cell.gpuMaterialIndex = static_cast<float>(material::computeGpuMaterialTableIndex(water));
+        cell.thermodynamicMaterialIndex = cell.gpuMaterialIndex;
+        return cell;
+    };
+
+    auto world = engine::world::createInitialSimulationWorld(281ULL);
+    auto& configuration = world.planetConfiguration;
+    configuration.primaryFluidMaterial = water;
+    configuration.referenceFluidDepthMeters = thermalColumnDepthMeters;
+    configuration.initialMeanTemperatureKelvin = initialTemperatureKelvin;
+    configuration.initialWaveAmplitudeMeters = 0.0;
+    configuration.initialTemperatureAnomalyKelvin = 0.0;
+    configuration.enableRadiativeCoolingToSpace = true;
+    configuration.astronomyConfiguration.enableSolarInsolation = false;
+    configuration.astronomyConfiguration.enableCoriolisForce = false;
+    configuration.interiorConfiguration.enableInteriorGeothermalHeat = false;
+    configuration.interiorConfiguration.enableRadiogenicDecay = false;
+    configuration.interiorConfiguration.enableCrustalGrowth = false;
+    configuration.interiorConfiguration.enableMantleConvectionAndPlumes = false;
+    world.initialPlanetState = derivean::simulation::planet::initializePlanetState(world.planetGrid, configuration);
+    world.currentPlanetState = world.initialPlanetState;
+    engine::world::switchActiveViewMode(world, engine::camera::ViewMode::SurfaceVoxels);
+    struct ScopedSimulationResources {
+        gpu::GpuSimulationResources resources{};
+        ~ScopedSimulationResources() {
+            gpu::releaseGpuSimulationResources(resources);
+        }
+    } scopedResources;
+    auto& resources = scopedResources.resources;
+    if (!gpu::initializeGpuSimulationResources(graphicsDevice, world, resources)) {
+        return false;
+    }
+
+    auto basin = makeWaterCell(1.0f);
+    // Flow past the shelf drives drainage through the reconstructed faces over a few live steps.
+    constexpr float basinSpeedMetersPerSecond = 2.0f;
+    basin.momentumEastMetersSquaredPerSecond = basin.fluidDepthMeters * basinSpeedMetersPerSecond;
+    std::vector<engine::gpu::GpuSurfaceCellState> surfaceCells(engine::gpu::gpuSurfaceTotalCellCount, basin);
+    constexpr float initialFilmDepthMeters = 2.0e-12f;
+    surfaceCells[filmIndex] = makeWaterCell(initialFilmDepthMeters);
+    surfaceCells[filmIndex].bedrockElevationMeters = 5.0f;
+    if (!gpu::uploadActiveSurfaceStatesBlocking(resources, surfaceCells)) {
+        return false;
+    }
+    float previousDepthMeters = initialFilmDepthMeters;
+    float peakTemperatureKelvin = initialTemperatureKelvin;
+    double peakSpecificEnthalpy = initialSpecificEnthalpy;
+    bool drainingPassed = true;
+    for (int step = 0; step < 15; ++step) {
+        auto* commandBuffer = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
+        if (commandBuffer == nullptr) {
+            return false;
+        }
+        gpu::dispatchSurfaceStep(commandBuffer, resources, world, world.surfaceAnchor,
+            engine::world::readWorldSimulationClock(world), stepSeconds);
+        if (!SDL_SubmitGPUCommandBuffer(commandBuffer) || !gpu::downloadActiveSurfaceStates(resources, surfaceCells)) {
+            return false;
+        }
+        engine::world::advanceWorldSimulationClock(world, stepSeconds);
+        const auto& film = surfaceCells[filmIndex];
+        const double specificEnthalpy = readWaterEnthalpy(film) / film.fluidDepthMeters;
+        drainingPassed = film.fluidDepthMeters > 0.0f && film.fluidDepthMeters < previousDepthMeters &&
+            std::abs(film.temperatureKelvin - initialTemperatureKelvin) < 0.005f && film.solidFraction == 0.0f &&
+            std::abs(specificEnthalpy - initialSpecificEnthalpy) < 0.005 && drainingPassed;
+        previousDepthMeters = film.fluidDepthMeters;
+        peakTemperatureKelvin = std::max(peakTemperatureKelvin, film.temperatureKelvin);
+        peakSpecificEnthalpy = std::max(peakSpecificEnthalpy, specificEnthalpy);
+    }
+    drainingPassed = drainingPassed && previousDepthMeters < 1.0e-12f;
+    std::printf(
+        "[test-gpu] #281 draining film: depth %.6e -> %.6e m, peak T=%.6f K, peak excess enthalpy=%+.6f K (%s)\n",
+        initialFilmDepthMeters, previousDepthMeters, peakTemperatureKelvin, peakSpecificEnthalpy - initialSpecificEnthalpy,
+        drainingPassed ? "PASS" : "FAIL"
+    );
+
+    configuration.enableRadiativeCoolingToSpace = false;
+    configuration.interiorConfiguration.enableInteriorGeothermalHeat = true;
+    std::fill(surfaceCells.begin(), surfaceCells.end(), makeWaterCell(0.0f));
+    constexpr float extremeFilmDepthMeters = 1.0e-37f;
+    constexpr float controlDepthMeters = 0.001f;
+    surfaceCells[filmIndex] = makeWaterCell(extremeFilmDepthMeters);
+    surfaceCells[controlIndex] = makeWaterCell(controlDepthMeters);
+    if (!gpu::uploadActiveSurfaceStatesBlocking(resources, surfaceCells)) {
+        return false;
+    }
+    auto* commandBuffer = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
+    if (commandBuffer == nullptr) {
+        return false;
+    }
+    // A long geothermal-only step makes the energy added to the film a normal float even at this depth.
+    constexpr double geothermalSeconds = 10000.0 * 365.25 * 86400.0;
+    if (gpu::dispatchSurfaceRadiativeCoolingPassWithClock(commandBuffer, resources, world, world.surfaceAnchor,
+            engine::world::readWorldSimulationClock(world), geothermalSeconds) == 0U) {
+        SDL_CancelGPUCommandBuffer(commandBuffer);
+        return false;
+    }
+    if (!SDL_SubmitGPUCommandBuffer(commandBuffer) || !gpu::downloadActiveSurfaceStates(resources, surfaceCells)) {
+        return false;
+    }
+    const auto& heatedFilm = surfaceCells[filmIndex];
+    const auto& heatedControl = surfaceCells[controlIndex];
+    const double filmSpecificEnthalpy = readWaterEnthalpy(heatedFilm) / extremeFilmDepthMeters;
+    const double controlSpecificEnthalpy = readWaterEnthalpy(heatedControl) / controlDepthMeters;
+    const bool geothermalPassed = heatedFilm.fluidDepthMeters == extremeFilmDepthMeters &&
+        heatedFilm.thermalColumnDepthMeters == thermalColumnDepthMeters &&
+        controlSpecificEnthalpy - initialSpecificEnthalpy > 0.25 &&
+        std::abs(filmSpecificEnthalpy - controlSpecificEnthalpy) < 0.005 &&
+        std::abs(heatedFilm.temperatureKelvin - heatedControl.temperatureKelvin) < 0.005f;
+    std::printf(
+        "[test-gpu] #281 geothermal %.3e m film: heat gain=%+.6f K, 1 mm control=%+.6f K, T=%.6f / %.6f K (%s)\n",
+        extremeFilmDepthMeters, filmSpecificEnthalpy - initialSpecificEnthalpy,
+        controlSpecificEnthalpy - initialSpecificEnthalpy, heatedFilm.temperatureKelvin, heatedControl.temperatureKelvin,
+        geothermalPassed ? "PASS" : "FAIL"
+    );
+    return drainingPassed && geothermalPassed;
+}
+
 } // namespace
 
 bool verifySurfaceFilmThermalDepth(const render::device::GraphicsDevice& graphicsDevice) {
     const bool longwavePassed = verifyThermalFilmPass(graphicsDevice, false);
     const bool geothermalPassed = verifyThermalFilmPass(graphicsDevice, true);
-    return longwavePassed && geothermalPassed;
+    const bool thinFilmPassed = verifyThinFilmTransportAndGeothermal(graphicsDevice);
+    return longwavePassed && geothermalPassed && thinFilmPassed;
 }
 
 } // namespace derivean::application::test
