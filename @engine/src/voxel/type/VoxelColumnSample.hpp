@@ -3,6 +3,7 @@
 #include "material/type/MaterialIdentifier.hpp"
 
 #include <cstdint>
+#include <optional>
 
 namespace derivean::engine::voxel {
 
@@ -30,8 +31,8 @@ struct VoxelColumnSample {
     double flowSpeedMetersPerSecond = 0.0;
     double flowEastMetersPerSecond = 0.0;
     double flowNorthMetersPerSecond = 0.0;
-    double depthRateMetersPerSecond = 0.0;
-    double temperatureRateKelvinPerSecond = 0.0;
+    std::optional<double> depthRateMetersPerSecond;
+    std::optional<double> temperatureRateKelvinPerSecond;
     double outgoingLongwaveFluxWattsPerSquareMeter = 0.0;
 };
 

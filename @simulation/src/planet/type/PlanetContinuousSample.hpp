@@ -2,6 +2,8 @@
 
 #include "material/type/MaterialIdentifier.hpp"
 
+#include <optional>
+
 namespace derivean::simulation::planet {
 
 struct PlanetContinuousSample {
@@ -16,6 +18,8 @@ struct PlanetContinuousSample {
     double flowEastMetersPerSecond = 0.0;
     double flowNorthMetersPerSecond = 0.0;
     double flowSpeedMetersPerSecond = 0.0;
+    std::optional<double> depthRateMetersPerSecond;
+    std::optional<double> temperatureRateKelvinPerSecond;
     double mantleTemperatureDeltaKelvin = 0.0;
     double crustThicknessMeters = 0.0;
     double chemicalCrustThicknessMeters = 0.0;
