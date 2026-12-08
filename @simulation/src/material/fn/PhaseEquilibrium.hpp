@@ -11,7 +11,7 @@ namespace derivean::simulation::material {
 inline constexpr double rheologicalLockupSolidFraction = 0.60;
 
 // Resolves the canonical thermodynamic parent slot shared between CPU initialization/diagnostics and
-// GPU PhaseEquilibriumCommon.slang so Water<->Ice, SilicateMagma<->Basalt, and Rock<->MoltenRock
+// GPU material/PhaseEquilibrium.slang so Water<->Ice, SilicateMagma<->Basalt, and Rock<->MoltenRock
 // preserve identical reference density, reference specific heat scale, and latent heat across phase changes.
 MaterialIdentifier resolveThermodynamicMaterialIdentifier(MaterialIdentifier materialIdentifier) noexcept;
 

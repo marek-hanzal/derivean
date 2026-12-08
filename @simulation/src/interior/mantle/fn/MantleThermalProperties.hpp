@@ -5,7 +5,7 @@
 namespace derivean::simulation::interior {
 
 // Static interior property formulas, initial-state seeding helpers, and GPU uniform evaluators.
-// All time evolution runs strictly on the GPU (@render/shader/simulation/InteriorThermalCommon.slang).
+// All time evolution runs strictly on the GPU (@render/shader/simulation/interior/).
 
 // Returns total BSE mantle areal heat capacity C_tot = rho_m * c_p,m * H_m [J / (m^2 * K)].
 double computeMantleArealHeatCapacityJoulesPerSquareMeterKelvin(

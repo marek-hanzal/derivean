@@ -138,7 +138,7 @@ std::uint64_t dispatchSurfaceRadiativeCoolingPassWithClock(
     }
 
     // Pass 2: Advance the 1-cell GPU hosting interior column strictly on GPU via the shared
-    // SolarInsolationCommon + InteriorThermalCommon contract (#87, #93, #112, #132).
+    // solar arc and interior-column thermodynamics (#87, #93, #112, #132).
     if (anchorInteriorStepActive) {
         SDL_GPUStorageBufferReadWriteBinding anchorBinding{
             activeSurfaceAnchorInteriorBuffer(resources),

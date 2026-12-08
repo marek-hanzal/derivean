@@ -12,8 +12,7 @@
 namespace derivean::render::simulation {
 
 // Initializes all 4 nested 512 x 512 GPU surface domains (1,048,576 cells) strictly on GPU via
-// SurfaceInitializeDomains.comp using the exact shared PhaseEquilibriumCommon & SurfaceDelaunayPatchCommon
-// rules (zero CPU per-cell surface physics or 64 MB staging uploads, #112, #111).
+// SurfaceInitializeDomains.comp using the shared phase equilibrium and authoritative base-surface rules (zero CPU per-cell surface physics or 64 MB staging uploads, #112, #111).
 // When `uploadSpatialPatchToGpu` is false, the caller has already staged and uploaded
 // `surfacePlanetPatchBuffer` onto `commandBuffer` inside a unified reset copy pass (#134).
 bool dispatchSurfaceInitializeDomains(

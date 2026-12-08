@@ -14,7 +14,7 @@ SurfaceReliefEnvelope computePlanetarySurfaceReliefEnvelope(const SimulationWorl
     const auto& interior = config.interiorConfiguration;
     const double planetRadius = std::max(config.planetRadiusMeters, 1.0);
 
-    // Bedrock elevation is clamped to [-maxRelief, +maxRelief] in InteriorThermalCommon.slang;
+    // Bedrock elevation is clamped to [-maxRelief, +maxRelief] in CrustDifferentiation.slang;
     // also include the Airy chemical-crust buoyancy upper bound for custom crust configurations.
     const double isostaticReliefBound = std::max(interior.maximumIsostaticReliefMeters, 100.0);
     const double mantleDensity = std::max(interior.mantleReferenceAsthenosphereDensityKilogramsPerCubicMeter, 1000.0);

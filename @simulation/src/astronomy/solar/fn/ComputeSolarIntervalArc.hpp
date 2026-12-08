@@ -7,7 +7,7 @@
 namespace derivean::simulation::astronomy {
 
 // Computes exact FP64 continuous phase-aware solar arc parameters over [startElapsedClock, startElapsedClock + deltaSeconds]
-// for GPU solar insolation dispatch (SolarInsolationCommon.slang).
+// for GPU solar insolation dispatch (SolarArcInsolation.slang).
 SolarIntervalArcParameters computeSolarIntervalArcParameters(
     const PlanetaryOrbitConfiguration& configuration,
     const time::SimulationClock& startElapsedClock,

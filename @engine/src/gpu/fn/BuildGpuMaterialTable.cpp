@@ -31,7 +31,7 @@ GpuMaterialParameters packGpuMaterialEntry(
 
     // Packs every active simulation/rendering field from MaterialCatalog.cpp into the 6 x float4 GPU slot:
     // - Slots [0..63]: native-phase materials (optical albedo/emissivity, solid/granular/liquid properties).
-    // - Slots [64..127]: molten counterparts resolved by PhaseEquilibriumCommon.slang::resolveThermodynamicMaterialIndex
+    // - Slots [64..127]: molten counterparts resolved by PhaseMaterialIdentity.slang::resolveThermodynamicMaterialIndex
     //   for Rock <-> MoltenRock and SilicateMagma <-> Basalt; Water <-> Ice resolves to native slot 11 (Water)
     //   so conserved enthalpy reference scale and L_f = 333,500 J/kg stay invariant across freezing/melting, while
     //   solidSpecificHeatCapacityRatio preserves distinct solid-phase c_p (Ice Ih 2097 vs Water 4182 J/(kg*K)).

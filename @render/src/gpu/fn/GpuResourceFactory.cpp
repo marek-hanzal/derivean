@@ -391,8 +391,8 @@ bool initializeGpuSimulationResources(
         GpuSimulationResources::kMaximumInFlightRetiredSubmissionFences + 1U
     );
 
-    // Initialize all 1,048,576 surface cells directly on GPU using the authoritative PhaseEquilibriumCommon +
-    // SurfaceDelaunayPatchCommon compute shader (zero CPU surface physics or 64 MB startup upload, #112).
+    // Initialize all 1,048,576 surface cells directly on GPU via SurfaceInitializeDomains.comp with the shared phase
+    // equilibrium and authoritative base-surface rules (zero CPU surface physics or 64 MB startup upload, #112).
     const auto initialAnchorSample = derivean::simulation::planet::samplePlanetContinuousAtDirection(
         worldState.planetGrid,
         worldState.planetConfiguration,
