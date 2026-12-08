@@ -31,7 +31,7 @@ namespace {
 
 constexpr std::uint32_t kEdgeFluxBytesPerEdge = 32U;
 constexpr std::uint32_t kGroupsPerDomain = 64U * 64U;
-// Surface shifts use the second block for the radiative residual of each workgroup.
+// Surface shifts use the second block for the column, radiative and geothermal residuals of each workgroup.
 constexpr std::uint32_t kGroupFluxScratchCapacityEntries = 2U * engine::gpu::gpuSurfaceDomainCount * kGroupsPerDomain;
 
 bool createSimulationPipelines(

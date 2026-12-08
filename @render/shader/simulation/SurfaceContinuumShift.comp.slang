@@ -1,4 +1,4 @@
-// A domain shift chooses authoritative retained, parent or base terrain state and records its transfer in one destination pass (#113). (647 lines)
+// A domain shift chooses authoritative retained, parent or base terrain state and records its transfer in one destination pass (#113). (651 lines)
 #include "simulation/material/GpuMaterialParameters.slang"
 #include "simulation/material/PhaseEquilibrium.slang"
 #include "simulation/material/PhaseMaterialIdentity.slang"
@@ -54,9 +54,9 @@ static const uint kCellsPerDomain = 512u * 512u;
 static const uint kGroupsPerDomain = 64u * 64u;
 
 groupshared float sharedDeltaVolume[64];
-groupshared float sharedDeltaEnthalpy[64];
+groupshared float2 sharedDeltaEnthalpy[64];
 groupshared float2 sharedDeltaRadiatedEnthalpy[64];
-groupshared float sharedDeltaGeothermalEnthalpy[64];
+groupshared float2 sharedDeltaGeothermalEnthalpy[64];
 
 uint computeFlatIndexClamped(uint domainIndex, int eastIndex, int northIndex) {
     const uint clampedEast = uint(clamp(eastIndex, 0, 511));
@@ -612,12 +612,12 @@ void csMain(
     const float2 resolvedEnthalpy = float2(
         resolvedState.enthalpyAndRates.x, resolvedState.precisionAndThermodynamics.x
     );
-    sharedDeltaEnthalpy[groupIndex] = differenceOfSurfaceLedgerPairs(resolvedEnthalpy, previousEnthalpy) * cellArea;
+    sharedDeltaEnthalpy[groupIndex] = subtractSurfaceLedgerParts(resolvedEnthalpy, previousEnthalpy) * cellArea;
     sharedDeltaRadiatedEnthalpy[groupIndex] = subtractSurfaceLedgerParts(
         float2(resolvedState.substrateAndMaterial.w, resolvedState.precisionAndThermodynamics.y),
         float2(previousDestinationState.substrateAndMaterial.w, previousDestinationState.precisionAndThermodynamics.y)
     ) * cellArea;
-    sharedDeltaGeothermalEnthalpy[groupIndex] = differenceOfSurfaceLedgerPairs(
+    sharedDeltaGeothermalEnthalpy[groupIndex] = subtractSurfaceLedgerParts(
         resolvedState.cumulativeGeothermalDepthEnthalpy, previousDestinationState.cumulativeGeothermalDepthEnthalpy
     ) * cellArea;
     GroupMemoryBarrierWithGroupSync();
@@ -636,12 +636,16 @@ void csMain(
         const uint scratchSlot = domainIndex * kGroupsPerDomain + groupIdentifier.y * 64u + groupIdentifier.x;
         groupFluxScratch[scratchSlot] = float4(
             sharedDeltaVolume[0],
-            sharedDeltaEnthalpy[0],
+            sharedDeltaEnthalpy[0].x,
             sharedDeltaRadiatedEnthalpy[0].x,
-            sharedDeltaGeothermalEnthalpy[0]
+            sharedDeltaGeothermalEnthalpy[0].x
         );
-        // The second scratch block carries the radiative residual alongside the four primary totals.
-        groupFluxScratch[4u * kGroupsPerDomain + scratchSlot] =
-            float4(sharedDeltaRadiatedEnthalpy[0].y, 0.0, 0.0, 0.0);
+        // Keep the trailing column, radiative, and geothermal transfers separate from their leading totals.
+        groupFluxScratch[4u * kGroupsPerDomain + scratchSlot] = float4(
+            sharedDeltaEnthalpy[0].y,
+            sharedDeltaRadiatedEnthalpy[0].y,
+            sharedDeltaGeothermalEnthalpy[0].y,
+            0.0
+        );
     }
 }

@@ -36,7 +36,7 @@ void recordSurfaceBoundaryTransfer(
     RWStructuredBuffer<SurfaceDomainLedgerEntry> ledger,
     uint domainIndex,
     float4 integratedTransfer,
-    float integratedRadiatedEnthalpyResidual = 0.0
+    float3 integratedEnthalpyResiduals = float3(0.0)
 ) {
     SurfaceDomainLedgerEntry entry = ledger[domainIndex];
     addSurfaceLedgerMeasure(
@@ -46,14 +46,22 @@ void recordSurfaceBoundaryTransfer(
         entry.volumeEnthalpyRadiationGeothermalHigh.y, entry.volumeEnthalpyRadiationGeothermalLow.y, integratedTransfer.y
     );
     addSurfaceLedgerMeasure(
+        entry.volumeEnthalpyRadiationGeothermalHigh.y, entry.volumeEnthalpyRadiationGeothermalLow.y,
+        integratedEnthalpyResiduals.x
+    );
+    addSurfaceLedgerMeasure(
         entry.volumeEnthalpyRadiationGeothermalHigh.z, entry.volumeEnthalpyRadiationGeothermalLow.z, integratedTransfer.z
     );
     addSurfaceLedgerMeasure(
         entry.volumeEnthalpyRadiationGeothermalHigh.z, entry.volumeEnthalpyRadiationGeothermalLow.z,
-        integratedRadiatedEnthalpyResidual
+        integratedEnthalpyResiduals.y
     );
     addSurfaceLedgerMeasure(
         entry.volumeEnthalpyRadiationGeothermalHigh.w, entry.volumeEnthalpyRadiationGeothermalLow.w, integratedTransfer.w
+    );
+    addSurfaceLedgerMeasure(
+        entry.volumeEnthalpyRadiationGeothermalHigh.w, entry.volumeEnthalpyRadiationGeothermalLow.w,
+        integratedEnthalpyResiduals.z
     );
     entry.accountingEventCount += 1.0;
     ledger[domainIndex] = entry;
