@@ -1,4 +1,5 @@
 #include "inclined-shear-release/fn/EvaluateInclinedShearRelease.hpp"
+#include "inclined-shear-release/fn/IsValidInclinedShearConfiguration.hpp"
 
 #include "elastoplastic-shear/fn/AdvanceElastoplasticShear.hpp"
 #include "elastoplastic-shear/fn/MeasureElastoplasticShear.hpp"
@@ -24,12 +25,15 @@ struct ReleaseMotion {
     double speedMetersPerSecond;
 };
 
-[[nodiscard]] ReleaseMotion elasticMotion(double equilibriumDisplacementMeters,
-    double angularFrequencyRadiansPerSecond, double phaseRadians) noexcept {
+[[nodiscard]] ReleaseMotion elasticMotion(ElasticRelease release, double forceRelativeToYield, double phaseRadians) noexcept {
     const double halfSine = std::sin(0.5 * phaseRadians);
+    // Scale each oscillation term before applying the yield displacement. The elastic
+    // equilibrium displacement can overflow even while the motion up to yield is finite.
+    const double displacementRelativeToYield = (forceRelativeToYield * halfSine) * (2.0 * halfSine);
+    const double scaledPhaseSine = forceRelativeToYield * std::sin(phaseRadians);
     return {
-        equilibriumDisplacementMeters * (2.0 * halfSine * halfSine),
-        equilibriumDisplacementMeters * (angularFrequencyRadiansPerSecond * std::sin(phaseRadians)),
+        release.yieldDisplacementMeters * displacementRelativeToYield,
+        release.angularFrequencyRadiansPerSecond * (release.yieldDisplacementMeters * scaledPhaseSine),
     };
 }
 
@@ -40,23 +44,21 @@ struct ReleaseMotion {
     if (!std::isfinite(forceRelativeToYield) || !std::isfinite(phaseRadians)) {
         return std::nullopt;
     }
-    const double equilibriumDisplacementMeters = forceRelativeToYield * release.yieldDisplacementMeters;
     if (forceRelativeToYield <= 0.5) {
         // With no yield, the first downhill excursion ends where the elastic solution stops.
         if (phaseRadians > std::numbers::pi && forceRelativeToYield > 0.0) {
             return std::nullopt;
         }
-        return elasticMotion(equilibriumDisplacementMeters, release.angularFrequencyRadiansPerSecond, phaseRadians);
+        return elasticMotion(release, forceRelativeToYield, phaseRadians);
     }
 
     const double yieldPhaseRadians = 2.0 * std::asin(std::sqrt(0.5 / forceRelativeToYield));
     if (phaseRadians <= yieldPhaseRadians) {
-        return elasticMotion(equilibriumDisplacementMeters, release.angularFrequencyRadiansPerSecond, phaseRadians);
+        return elasticMotion(release, forceRelativeToYield, phaseRadians);
     }
 
     // After yield, constant gravity and the constant shear limit leave constant acceleration.
-    const double yieldSpeed = elasticMotion(equilibriumDisplacementMeters, release.angularFrequencyRadiansPerSecond,
-        yieldPhaseRadians).speedMetersPerSecond;
+    const double yieldSpeed = elasticMotion(release, forceRelativeToYield, yieldPhaseRadians).speedMetersPerSecond;
     const double plasticSeconds = (phaseRadians - yieldPhaseRadians) / release.angularFrequencyRadiansPerSecond;
     const double accelerationMetersPerSecondSquared = (release.gravityForceNewtons - release.yieldForceNewtons) / massKilograms;
     const double speedMetersPerSecond = yieldSpeed + accelerationMetersPerSecondSquared * plasticSeconds;
@@ -74,10 +76,7 @@ struct ReleaseMotion {
 
 std::optional<InclinedShearResponse> evaluateInclinedShearRelease(
     InclinedShearConfiguration configuration, double elapsedSeconds) noexcept {
-    if (!std::isfinite(configuration.massKilograms) || configuration.massKilograms <= 0.0 ||
-        !std::isfinite(configuration.gravityMetersPerSecondSquared) || configuration.gravityMetersPerSecondSquared < 0.0 ||
-        !std::isfinite(configuration.slopeRadians) || configuration.slopeRadians < 0.0 ||
-        configuration.slopeRadians > std::numbers::pi / 2.0 || !std::isfinite(elapsedSeconds) || elapsedSeconds < 0.0) {
+    if (!isValidInclinedShearConfiguration(configuration) || !std::isfinite(elapsedSeconds) || elapsedSeconds < 0.0) {
         return std::nullopt;
     }
     const auto reference = elastoplasticShear::measureElastoplasticShear(configuration.layer, {});
@@ -88,7 +87,9 @@ std::optional<InclinedShearResponse> evaluateInclinedShearRelease(
     const double slopeSine = std::sin(configuration.slopeRadians);
     const double gravityForce = configuration.massKilograms * (configuration.gravityMetersPerSecondSquared * slopeSine);
     const double yieldForce = configuration.layer.loadedAreaSquareMeters * configuration.layer.shearYieldStressPascals;
-    const double frequency = std::sqrt((yieldForce / configuration.massKilograms) / reference->yieldDisplacementMeters);
+    // Square roots keep intermediates in range for sqrt(yield force / (mass * yield displacement)).
+    const double frequency = std::sqrt(yieldForce) /
+        (std::sqrt(configuration.massKilograms) * std::sqrt(reference->yieldDisplacementMeters));
     const double quarterPeriod = (std::numbers::pi / 2.0) / frequency;
     if (!std::isfinite(gravityForce) || !std::isfinite(quarterPeriod) || quarterPeriod <= 0.0) {
         return std::nullopt;

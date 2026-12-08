@@ -34,7 +34,7 @@ References to the retired local surface, shadow cascades, and anchor reprojectio
 ## Viscous loading
 
 - **MIT OpenCourseWare (2013).** *Couette & Poiseuille Flows.* MIT 2.25 Advanced Fluid Mechanics, handout dated 2008. [Course notes](https://ocw.mit.edu/courses/2-25-advanced-fluid-mechanics-fall-2013/1a114d602956fa0dd328155f9b45f93d_MIT2_25F13_Couet_and_Pois.pdf#page=1).
-  - **Informs:** The steady linear profile of Couette flow and the pressure-driven parabolic profile and wall traction of plane Poiseuille flow.
+  - **Informs:** The steady linear profile in `@simulation/src/plane-couette-flow/fn/EvaluatePlaneCouetteFlow.cpp` and the pressure-driven parabolic profile and wall traction in `@simulation/src/plane-poiseuille-flow/fn/EvaluatePlanePoiseuilleFlow.cpp`.
 - **Cantwell, B. J. (2022).** *Fundamentals of Compressible Flow*, §8.3.1. Stanford University. [The energy integral in plane Couette flow](https://web.stanford.edu/~cantwell/AA210A_Course_Material/AA210A_Course_BOOK/AA210_Fundamentals_of_Compressible_Flow_BOOK_Brian_J_Cantwell_Jan_2022.pdf#page=173).
   - **Informs:** The steady balance between wall work and heat in `@simulation/src/plane-couette-flow/fn/EvaluatePlaneCouetteFlow.cpp`. With constant viscosity and a linear velocity profile, its local heating rate is the derivative of shear work flux, equal to $\mu(\mathrm{d}u/\mathrm{d}y)^2$.
 - **KTH Royal Institute of Technology (2013).** *Fluid Mechanics SG2214, Exercise 8: Exact solutions to energy equation.* [Example 1, Energy Dissipation in Poiseuille Flow](https://www.mech.kth.se/~luca/Smak/rec8.pdf#page=1).

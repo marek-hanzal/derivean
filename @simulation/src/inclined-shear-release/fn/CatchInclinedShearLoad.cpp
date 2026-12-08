@@ -1,18 +1,30 @@
 #include "inclined-shear-release/fn/CatchInclinedShearLoad.hpp"
+#include "inclined-shear-release/fn/IsValidInclinedShearConfiguration.hpp"
 
 #include "elastoplastic-shear/fn/AdvanceElastoplasticShear.hpp"
 
 #include <cmath>
-#include <numbers>
 
 namespace derivean::simulation::inclinedShearRelease {
 
+namespace {
+
+[[nodiscard]] bool isNonnegativeFinite(double value) noexcept {
+    return std::isfinite(value) && value >= 0.0;
+}
+
+} // namespace
+
 std::optional<InclinedShearResponse> catchInclinedShearLoad(
     InclinedShearConfiguration configuration, InclinedShearResponse released) noexcept {
-    if (!(configuration.slopeRadians >= 0.0 && configuration.slopeRadians <= std::numbers::pi / 2.0) ||
-        !std::isfinite(released.kineticEnergyJoules) || released.kineticEnergyJoules < 0.0 ||
-        !std::isfinite(released.gravityWorkJoules) || released.gravityWorkJoules < 0.0 ||
-        !std::isfinite(released.workReturnedToFixtureJoules) || released.workReturnedToFixtureJoules < 0.0) {
+    if (!isValidInclinedShearConfiguration(configuration) ||
+        !isNonnegativeFinite(released.elapsedSeconds) ||
+        !std::isfinite(released.elasticQuarterPeriodSeconds) || released.elasticQuarterPeriodSeconds <= 0.0 ||
+        !isNonnegativeFinite(released.layer.elasticDisplacementMeters) ||
+        !isNonnegativeFinite(released.layer.plasticDisplacementMeters) ||
+        !isNonnegativeFinite(released.kineticEnergyJoules) ||
+        !isNonnegativeFinite(released.gravityWorkJoules) ||
+        !isNonnegativeFinite(released.workReturnedToFixtureJoules)) {
         return std::nullopt;
     }
     // The fixture takes the moving load at its present position. Without it, the layer unloads to its plastic offset.
@@ -22,6 +34,9 @@ std::optional<InclinedShearResponse> catchInclinedShearLoad(
         return std::nullopt;
     }
     const double returnedElasticWork = released.layer.accumulatedBoundaryWorkJoules - unloaded->accumulatedBoundaryWorkJoules;
+    if (!isNonnegativeFinite(returnedElasticWork)) {
+        return std::nullopt;
+    }
     released.workReturnedToFixtureJoules += released.kineticEnergyJoules + returnedElasticWork;
     released.layer = *unloaded;
     released.gravityForceAlongSlopeNewtons = 0.0;

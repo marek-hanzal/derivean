@@ -14,10 +14,13 @@ namespace derivean::application::ui {
         return std::nullopt;
     }
     const double radiusMeters = snapshot.shells.back().innerDepthMeters;
+    if (!std::isfinite(radiusMeters) || radiusMeters <= 0.0) {
+        return std::nullopt;
+    }
     const double massKilograms = snapshot.dispersedMassKilograms + snapshot.carrierMassKilograms;
     const double gravity = simulation::gravity::newtonianGravitationalConstantCubicMetersPerKilogramSecondSquared *
         massKilograms / (radiusMeters * radiusMeters);
-    if (radiusMeters <= 0.0 || !std::isfinite(gravity) || gravity <= 0.0) {
+    if (!std::isfinite(gravity) || gravity <= 0.0) {
         return std::nullopt;
     }
     return gravity;

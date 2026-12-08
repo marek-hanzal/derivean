@@ -74,6 +74,46 @@ int runInclinedShearReleaseTests() {
         flatRelease && flatRelease->heightDropMeters == 0.0 && flatRelease->kineticEnergyJoules == 0.0 &&
         !evaluateInclinedShearRelease(light, invalid),
         "transient yield can occur below static yield under sudden loading; a flat plane stays still");
+
+    if (heavyRelease) {
+        auto invalidResponse = *heavyRelease;
+        invalidResponse.layer.plasticDisplacementMeters = -0.5;
+        check(!catchInclinedShearLoad(heavy, invalidResponse), "a downhill release cannot have a negative plastic offset");
+
+        invalidResponse = *heavyRelease;
+        invalidResponse.elapsedSeconds = invalid;
+        check(!catchInclinedShearLoad(heavy, invalidResponse), "catch rejects invalid elapsed time");
+        invalidResponse = *heavyRelease;
+        invalidResponse.elasticQuarterPeriodSeconds = 0.0;
+        check(!catchInclinedShearLoad(heavy, invalidResponse), "catch rejects a zero elastic quarter period");
+
+        auto invalidConfiguration = heavy;
+        invalidConfiguration.massKilograms = 0.0;
+        check(!catchInclinedShearLoad(invalidConfiguration, *heavyRelease), "catch requires a positive loading mass");
+        invalidConfiguration = heavy;
+        invalidConfiguration.gravityMetersPerSecondSquared = invalid;
+        check(!catchInclinedShearLoad(invalidConfiguration, *heavyRelease), "catch requires finite gravity");
+    }
+
+    // At this numerical scale the elastic equilibrium displacement overflows, while the actual
+    // first excursion is finite on both sides of yield and is dominated by constant gravity.
+    constexpr InclinedShearConfiguration extremeOverload{
+        {1e108, 1.0, 1e-221, 1e-221}, 1e-30, 1e10, std::numbers::pi / 2.0,
+    };
+    const auto extremeElastic = evaluateInclinedShearRelease(extremeOverload, 1e49);
+    check(extremeElastic && near(extremeElastic->heightDropMeters / 1e108, 0.5) &&
+        near(extremeElastic->speedAlongSlopeMetersPerSecond / 1e59, 1.0),
+        "finite elastic motion survives an unrepresentable equilibrium displacement");
+    const auto extremePlastic = evaluateInclinedShearRelease(extremeOverload, 2e49);
+    check(extremePlastic && near(extremePlastic->heightDropMeters / 1e108, 2.0) &&
+        near(extremePlastic->speedAlongSlopeMetersPerSecond / 1e59, 2.0) &&
+        near(extremePlastic->kineticEnergyJoules / extremePlastic->gravityWorkJoules, 1.0),
+        "finite yield speed preserves the gravity work balance at extreme overload");
+
+    constexpr InclinedShearConfiguration stiffLayer{{1e5, 1.0, 1e200, 1e200}, 1e-110, 0.0, 0.0};
+    const auto stiffRelease = evaluateInclinedShearRelease(stiffLayer, 0.0);
+    check(stiffRelease && near(stiffRelease->elasticQuarterPeriodSeconds * std::sqrt(1e305), std::numbers::pi / 2.0),
+        "finite frequency survives overflow of yield force divided by mass");
     return failures;
 }
 
