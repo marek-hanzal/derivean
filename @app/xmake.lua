@@ -113,6 +113,7 @@ target("derivean-gpu-tests")
         "src/settling-interface-inspector/**.cpp", "src/cooling-settling-inspector/**.cpp",
         "src/elastic-sample-inspector/**.cpp", "src/flow-driven-shear-inspector/**.cpp",
         "src/pressure-driven-shear-inspector/**.cpp", "src/viscous-momentum-inspector/**.cpp",
+        "src/connected-column-inspector/**.cpp",
         "tool/AblationExperimentRunner.cpp", "tool/ablation/**.cpp")
     remove_files("test/surface/geometry/**.cpp")
     add_includedirs("src", "test", "tool")

@@ -1,8 +1,8 @@
 #include "ui/service/DiagnosticHud.hpp"
 
 #include "cooling-settling-inspector/fn/ComputeCoolingSettlingPreview.hpp"
+#include "cooling-settling-inspector/fn/ComputeCoolingSettlingSurfaceGravity.hpp"
 #include "elastic-sample-inspector/constant/ElasticSampleFixture.hpp"
-#include "gravity/constant/NewtonianGravitationalConstant.hpp"
 
 #include <utility>
 
@@ -16,15 +16,14 @@ bool DiagnosticHud::initializeElasticSamplePreview(ElasticSampleMode mode) {
         return false;
     }
     const auto snapshot = computeCoolingSettlingPreview(elasticSampleAgeSeconds);
-    if (!snapshot || snapshot->shells.empty()) {
+    if (!snapshot) {
         return false;
     }
-    const double radiusMeters = snapshot->shells.back().innerDepthMeters;
-    const double massKilograms = snapshot->dispersedMassKilograms + snapshot->carrierMassKilograms;
-    const double gravityMetersPerSecondSquared = simulation::gravity::newtonianGravitationalConstantCubicMetersPerKilogramSecondSquared *
-        massKilograms / (radiusMeters * radiusMeters);
-    auto controls = std::make_unique<ElasticSampleControls>(
-        *document_, snapshot->solidCarrierLayerDepthMeters, gravityMetersPerSecondSquared, mode);
+    const auto gravity = computeCoolingSettlingSurfaceGravityMetersPerSecondSquared(*snapshot);
+    if (!gravity) {
+        return false;
+    }
+    auto controls = std::make_unique<ElasticSampleControls>(*document_, snapshot->solidCarrierLayerDepthMeters, *gravity, mode);
     if (!controls->attach()) {
         return false;
     }

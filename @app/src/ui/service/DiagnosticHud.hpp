@@ -1,6 +1,7 @@
 #pragma once
 
 #include "camera/type/OrbitalDiagnosticOverlayMode.hpp"
+#include "connected-column-inspector/service/ConnectedColumnControls.hpp"
 #include "cooling-settling-inspector/fn/ApplyCoolingSettlingReadings.hpp"
 #include "device/service/GraphicsDevice.hpp"
 #include "elastic-sample-inspector/service/ElasticSampleControls.hpp"
@@ -65,6 +66,7 @@ public:
     void updateCoolingSettlingSphere(const simulation::coolingSettlingSphere::CoupledSphereState& state);
     bool initializeElasticSamplePreview(ElasticSampleMode mode = ElasticSampleMode::Compression);
     bool initializeViscousMomentumPreview();
+    bool initializeConnectedColumnPreview();
     void updateSettlingInterface(const simulation::settlingInterface::SettlingInterfaceCoolingState& state);
     void updateCoupledSettling(const simulation::settlingEnthalpy::CoupledSettlingState& state);
     void renderOverlay(SDL_GPUCommandBuffer* commandBuffer, SDL_GPUTexture* colorTargetTexture);
@@ -124,6 +126,7 @@ private:
     Rml::ElementDocument* document_ = nullptr;
     std::unique_ptr<ElasticSampleControls> elasticSampleControls_;
     std::unique_ptr<ViscousMomentumControls> viscousMomentumControls_;
+    std::unique_ptr<ConnectedColumnControls> connectedColumnControls_;
     std::vector<std::unique_ptr<TimeControlButtonListener>> timeControlListeners_;
     std::vector<std::unique_ptr<MixtureHeatButtonListener>> mixtureHeatListeners_;
     std::vector<std::unique_ptr<OverlayModeButtonListener>> overlayModeListeners_;

@@ -31,6 +31,8 @@ bool publishMaterialPreview(DiagnosticHud& inspector, Preview preview, double el
             return inspector.initializeElasticSamplePreview(ElasticSampleMode::PressureDrivenShear);
         case Preview::ViscousMomentum:
             return inspector.initializeViscousMomentumPreview();
+        case Preview::ConnectedLiquidColumns:
+            return inspector.initializeConnectedColumnPreview();
         default:
             return false;
     }

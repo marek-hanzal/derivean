@@ -153,6 +153,14 @@ Each cell represents one mean tangential momentum. Across the shared face the sh
 
 Viscous heat is the integrated product of force and relative speed. The inspector compares it with the loss of bulk kinetic energy and shows the individual momentum changes. The pair owns its accumulated heat as a single balance; this slice keeps viscosity fixed and does not compute temperature or heat transport. The exact-in-time update applies to this isolated face approximation. Transport across a network of faces is a separate spatial discretization. [Viscous loading references](credits.md#viscous-loading)
 
+### Connected liquid columns
+
+Launch `derivean --connected-columns` to move liquid through a shared bottom passage and change both surface heights. Each column has the previous 1 cm square section. The 1 cm passage reuses the 1 mm gap as its height. The columns use the previous liquid density and the ten-minute sphere's surface gravity. The mean level is one section width (10 mm). In the unequal start, moving half that height from right to left sets the free surfaces to 15 and 5 mm. Both stay above the connection throughout the motion. Equal start uses 10 mm on both sides. Both presets start at rest with the same total mass.
+
+The inviscid approximation uses one signed volume flow $Q$ and a uniform mean velocity in each section. With equal column areas $A$, passage area $A_p$, and passage length $L_p$, the density-normalized inertia is $I=L_p/A_p+(h_L+h_R)/A$. Equal areas and conservation of liquid volume keep $I$ constant. The head difference gives $\dot Q=g(h_L-h_R)/I$, and the same volume leaves one column and enters the other. The exact oscillator step uses $\omega^2=2g/(AI)$. The time buttons advance by one eighth or one quarter of the calculated period.
+
+The energy check sums the gravitational energy of liquid at the modeled heights and $\rho I Q^2/2$ across all three moving sections. Viscosity and local junction losses are outside the approximation. A pair released from rest with equal heights stays still. A moving pair continues through equal heights and oscillates. The graphic uses a common vertical scale and a horizontal schematic. [Viscous loading references](credits.md#viscous-loading)
+
 ## Module ownership
 
 | Module | Ownership |

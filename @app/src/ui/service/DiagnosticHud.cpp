@@ -97,6 +97,7 @@ bool DiagnosticHud::initialize(
 }
 
 void DiagnosticHud::shutdown() noexcept {
+    connectedColumnControls_.reset();
     viscousMomentumControls_.reset();
     elasticSampleControls_.reset();
     if (document_ != nullptr) {
