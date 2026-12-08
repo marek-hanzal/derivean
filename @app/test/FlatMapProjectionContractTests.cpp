@@ -1,4 +1,5 @@
 #include "FlatMapProjectionContractTests.hpp"
+#include "FlatMapNavigationContractTests.hpp"
 #include "OrbitalFrameCapture.hpp"
 #include "OrbitalPlayerArrowContractTests.hpp"
 #include "SignedGeothermalOverlayContractTests.hpp"
@@ -161,7 +162,8 @@ bool verifyFlatMapProjection(const render::device::GraphicsDevice& graphicsDevic
         graphicsDevice, simulation, world, imageWidth, imageHeight,
         [&](auto& image) { return capture(OrbitalDiagnosticOverlayMode::GeothermalFlux, image); }
     );
-    return passed && markerColorDifference >= 80 && playerArrowPassed && signedGeothermalPassed;
+    const bool navigationPassed = verifyFlatMapNavigation(graphicsDevice, simulation, renderer, world);
+    return passed && markerColorDifference >= 80 && playerArrowPassed && signedGeothermalPassed && navigationPassed;
 }
 
 } // namespace derivean::application::test

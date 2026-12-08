@@ -9,6 +9,7 @@
 
 namespace derivean::application::input {
 
+float computeWindowPixelAspectRatio(SDL_Window* window, float fallbackAspectRatio) noexcept;
 float computeDisplayPixelScale(SDL_Window* window) noexcept;
 void applyViewModePointerCapture(SDL_Window* window, engine::camera::ViewMode viewMode) noexcept;
 
