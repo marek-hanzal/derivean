@@ -1,4 +1,4 @@
-// Cohesive desktop application loop owning fixed 1/60 s split-clock micro-stepping, orbit-only time-warp dispatch, adaptive ground-to-space projection, and SDL_GPU presentation (302 lines).
+// Cohesive desktop application loop owning fixed 1/60 s split-clock micro-stepping, orbit-only time-warp dispatch, adaptive ground-to-space projection, and SDL_GPU presentation (304 lines).
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
 #include "camera/fn/CameraOperations.hpp"
 #include "device/service/GraphicsDevice.hpp"
@@ -7,6 +7,7 @@
 #include "math/fn/Vector3DoubleOperations.hpp"
 #include "player/fn/StepPlayerLocomotion.hpp"
 #include "simulation/service/GpuSimulationEngine.hpp"
+#include "ui/fn/MeasureFramePreparationAndSubmissionMilliseconds.hpp"
 #include "ui/service/DiagnosticHud.hpp"
 #include "world/fn/SimulationWorldFunctions.hpp"
 #include "world/service/WorldRenderer.hpp"
@@ -93,6 +94,7 @@ int main(int /*argumentCount*/, char** /*argumentValues*/) {
     std::uint64_t previousCounterTicks = SDL_GetTicksNS();
     std::uint64_t frameCounter = 0ULL;
     double smoothedFramesPerSecond = 60.0;
+    double previousFramePreparationAndSubmissionMilliseconds = 0.0;
 
     while (inputState.applicationRunning) {
         const std::uint64_t currentCounterTicks = SDL_GetTicksNS();
@@ -132,7 +134,7 @@ int main(int /*argumentCount*/, char** /*argumentValues*/) {
 
         application::input::applySurfaceKeyboardMovement(mainWindow, worldState, inputState, frameDeltaSeconds);
 
-        const auto dispatchStartTime = std::chrono::steady_clock::now();
+        const auto framePreparationStartTime = std::chrono::steady_clock::now();
         const engine::camera::ViewMode viewModeBeforeTransition = worldState.activeViewMode;
         const double hudJumpSeconds = diagnosticOverlay.consumePendingTimeJumpSeconds();
         if (hudJumpSeconds > 0.0) {
@@ -154,7 +156,8 @@ int main(int /*argumentCount*/, char** /*argumentValues*/) {
             aspectRatio,
             inputState.pointerNormalizedX,
             inputState.pointerNormalizedY,
-            smoothedFramesPerSecond
+            smoothedFramesPerSecond,
+            previousFramePreparationAndSubmissionMilliseconds
         );
         diagnosticOverlay.updateTelemetry(report);
 
@@ -286,9 +289,8 @@ int main(int /*argumentCount*/, char** /*argumentValues*/) {
             SDL_SubmitGPUCommandBuffer(commandBuffer);
         }
 
-        const auto dispatchEndTime = std::chrono::steady_clock::now();
-        worldState.lastGpuDispatchMilliseconds =
-            std::chrono::duration<double, std::milli>(dispatchEndTime - dispatchStartTime).count();
+        previousFramePreparationAndSubmissionMilliseconds =
+            application::ui::measureFramePreparationAndSubmissionMilliseconds(framePreparationStartTime);
         ++frameCounter;
     }
 

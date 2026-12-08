@@ -61,7 +61,6 @@ struct SimulationWorldState {
     glm::vec3 pendingTeleportRayOriginMeters{0.0f, 0.0f, 0.0f};
     glm::vec3 pendingTeleportRayDirectionUnit{0.0f, 0.0f, -1.0f};
     std::uint64_t pendingTeleportAnchorGeneration = 0ULL;
-    double lastGpuDispatchMilliseconds = 0.0;
 };
 
 } // namespace derivean::engine::world

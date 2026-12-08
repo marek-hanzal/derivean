@@ -145,6 +145,10 @@ body {
     white-space: pre;
 }
 
+#performance-badge {
+    width: 220dp;
+}
+
 .time-jump-group {
     display: flex;
     flex-direction: row;

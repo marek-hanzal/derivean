@@ -106,6 +106,10 @@ An open GPU frame appends replay events to the journal. Compaction waits for a s
 
 Live anchor shifts append to the region history under the same submission boundary. Successful submission invalidates the previous departure checkpoint and permits compaction of the origin and retained shift prefix. Cancelling leaves the checkpoint, confirmed origin and prefix available for replay.
 
+## HUD frame timing
+
+The `CPU + wait` badge reports the previous desktop iteration’s wall time from frame preparation after input through command submission and its bookkeeping. That interval includes transition preparation, HUD telemetry, swapchain acquisition and any blocking on the host. GPU execution time requires a measurement of completed GPU work.
+
 ## HUD GPU uploads
 
 RmlUi geometry and textures keep their source bytes until the frame containing their copy pass is submitted. The same command buffer can draw the copies after that pass. If staging fails, the HUD draws its resident resources and retries live pending uploads in a later frame. Deferred releases keep resources referenced by that frame alive through submission or cancellation. Any retry drops the released resources and their source bytes. See the [SDL3 credits](credits.md#third-party-libraries--fonts) for the upload and release contracts.

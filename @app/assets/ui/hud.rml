@@ -28,7 +28,7 @@
         </div>
         <div class="title-group">
             <span id="time-badge" class="badge">[LIVE] t = 0.0 s</span>
-            <span id="performance-badge" class="badge">0 FPS · GPU 0.00 ms</span>
+            <span id="performance-badge" class="badge">0 FPS · CPU + wait 0.00 ms</span>
         </div>
     </div>
 

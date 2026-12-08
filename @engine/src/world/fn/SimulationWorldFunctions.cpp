@@ -1,4 +1,4 @@
-// Cohesive world lifecycle, landing transitions, live surface clock inputs, split simulation clock operations, deterministic 1/60 s micro-step accumulator, orbital time-warp queue, relief envelope, and derived horizon crosshair fallback (878 lines).
+// Cohesive world lifecycle, landing transitions, live surface clock inputs, split simulation clock operations, deterministic 1/60 s micro-step accumulator, orbital time-warp queue, relief envelope, and derived horizon crosshair fallback (879 lines).
 #include "world/fn/SimulationWorldFunctions.hpp"
 
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
@@ -519,7 +519,8 @@ FrameDiagnosticReport buildFrameDiagnosticReport(
     float viewportAspectRatio,
     float pointerNormalizedX,
     float pointerNormalizedY,
-    double frameRateFramesPerSecond
+    double frameRateFramesPerSecond,
+    double framePreparationAndSubmissionMilliseconds
 ) noexcept {
     FrameDiagnosticReport report{};
     report.activeViewMode = worldState.activeViewMode;
@@ -534,7 +535,7 @@ FrameDiagnosticReport buildFrameDiagnosticReport(
     report.isOrbitalFlatMapEnabled = worldState.cameraState.orbitalFlatMapEnabled;
     report.activeOrbitalDiagnosticOverlayMode = worldState.cameraState.orbitalDiagnosticOverlayMode;
     report.frameRateFramesPerSecond = frameRateFramesPerSecond;
-    report.gpuDispatchMilliseconds = worldState.lastGpuDispatchMilliseconds;
+    report.framePreparationAndSubmissionMilliseconds = framePreparationAndSubmissionMilliseconds;
     report.gpuPlanetCellCount = worldState.planetGrid.totalCellCount;
     report.gpuSurfaceCellCount = gpu::gpuSurfaceTotalCellCount;
     report.performanceCoreWorkerCount =
