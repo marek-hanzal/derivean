@@ -2,10 +2,10 @@
 // at true 1 AU angular diameter (~0.533 deg), atmospheric optical-depth-gated Rayleigh (1871) & Mie
 // (Henyey & Greenstein 1941; Nishita et al. 1993; Bruneton & Neyret 2008) sky dome and spherical limb,
 // deterministic sidereal starfield locked to the inertial frame, submerged Snell-window / bulk fluid
-// near-plane coverage (Pope & Fry 1997), and Troy Sobotka (2023) 16.5 EV AgX tone mapping (266 lines).
-#include "simulation/PhaseEquilibriumCommon.slang"
+// near-plane coverage (Pope & Fry 1997), and Troy Sobotka (2023) 16.5 EV AgX tone mapping (246 lines).
 #include "world/CameraDisplayTransform.slang"
-#include "world/PhysicalBlackbodyCommon.slang"
+#include "world/CameraSubmergenceState.slang"
+#include "world/SubmergedOpticsCommon.slang"
 #include "SiderealStarfield.slang"
 #include "SkyAtmosphericShell.slang"
 
@@ -20,22 +20,21 @@ struct SkyDomeUniforms {
     float4 sunDirectIrradiance;
     float4 atmosphereObserverPositionAndRadius;
     float4 atmosphericSunDirectionAndPressureScale;
+    float4 submergedSunDirection;
 };
 
 #ifdef DERIVEAN_DXIL
 ConstantBuffer<SkyDomeUniforms> skyDomeUniforms : register(b0, space3);
 StructuredBuffer<GpuMaterialParameters> materialTable : register(t0, space2);
-StructuredBuffer<float4> cameraSubmergenceState : register(t1, space2);
+StructuredBuffer<CameraSubmergenceState> cameraSubmergenceState : register(t1, space2);
 #else
 ConstantBuffer<SkyDomeUniforms> skyDomeUniforms;
 StructuredBuffer<GpuMaterialParameters> materialTable;
-StructuredBuffer<float4> cameraSubmergenceState;
+StructuredBuffer<CameraSubmergenceState> cameraSubmergenceState;
 #endif
 
 static const float kDegreesPerRadian = 57.2957795130823208768;
 static const float kRadiansPerDegree = 0.01745329251994329577;
-// IAU 2015 nominal solar radius R_sun = 6.957e8 m at 1 AU = 1.495978707e11 m -> angular radius 0.26645 deg (diameter 0.5329 deg).
-static const float kSolarAngularRadiusRadians = 0.00465047;
 
 struct SkyDomeVertexOutput {
     float4 clipPosition : SV_Position;
@@ -123,34 +122,32 @@ float4 fsMain(SkyDomeVertexOutput input) : SV_Target {
     const float toneMapExposure = max(skyDomeUniforms.atmosphereAndExposure.y, 0.01);
     const bool isOrbitalGlobeView = (skyDomeUniforms.atmosphereAndExposure.z > 0.5);
     const bool enableSunDisc = (skyDomeUniforms.atmosphereAndExposure.w > 0.5);
-    const float4 authoritativeSubmergence = cameraSubmergenceState[0];
+    const CameraSubmergenceState authoritativeSubmergence = cameraSubmergenceState[0];
     const float cameraSubmergenceDepthMeters =
-        isOrbitalGlobeView ? 0.0 : max(authoritativeSubmergence.x, 0.0);
-    bool isIncandescentSubmergedFluid = false;
-    float3 submergedBulkRadiance = float3(0.0, 0.0, 0.0);
+        isOrbitalGlobeView ? 0.0 : authoritativeSubmergence.depthMeters;
     if (cameraSubmergenceDepthMeters > 0.0) {
-        const uint submergedMaterialIndex = min(uint(authoritativeSubmergence.y + 0.5), 127u);
-        const GpuMaterialParameters submergedMaterial = materialTable[submergedMaterialIndex];
-        const float submergedTemperatureKelvin = max(authoritativeSubmergence.z, 1.0);
-        const float3 submergedBlackbody =
-            computePhysicalBlackbodyLinearColor(submergedTemperatureKelvin) *
-            submergedMaterial.opticalSurfaceAndEmission.w;
-        isIncandescentSubmergedFluid = (submergedBlackbody.x > 1.0e-5);
-        const float3 depthLightAttenuation = exp(-cameraSubmergenceDepthMeters * float3(0.24, 0.09, 0.05));
-        submergedBulkRadiance = isIncandescentSubmergedFluid
-            ? (submergedBlackbody * 0.72)
-            : (submergedMaterial.opticalSurfaceAndEmission.xyz *
-                   (skyDomeUniforms.skyAmbientIrradiance.xyz * 0.45 +
-                    skyDomeUniforms.sunDirectIrradiance.xyz * 0.18) *
-                   depthLightAttenuation +
-               float3(0.004, 0.014, 0.022) * depthLightAttenuation);
-    }
-
-    // Optically dense incandescent fluid (e.g. molten magma): even when the free surface lies inside
-    // the 8 cm camera near plane (0 < depth < 0.08 m), never reveal stars or empty sky (#127 P2).
-    if (cameraSubmergenceDepthMeters > 0.0 && isIncandescentSubmergedFluid) {
-        const float3 toneMappedMagma = applyAgxToneMapping(submergedBulkRadiance, toneMapExposure);
-        return float4(encodeLinearToSrgb(toneMappedMagma), 1.0);
+        const uint submergedMaterialIndex = min(uint(authoritativeSubmergence.materialIndex + 0.5), 127u);
+        const float3 skyIrradiance = skyDomeUniforms.skyAmbientIrradiance.xyz;
+        const float3 directSolarIrradiance = skyDomeUniforms.sunDirectIrradiance.xyz;
+        const float3 submergedSunDirection = normalize(skyDomeUniforms.submergedSunDirection.xyz);
+        const SubmergedOptics optics = evaluateSubmergedOptics(
+            cameraSubmergenceDepthMeters, authoritativeSubmergence.temperatureKelvin, materialTable[submergedMaterialIndex],
+            skyIrradiance, directSolarIrradiance, skyDomeUniforms.submergedSunDirection.y
+        );
+        float3 radiance = optics.sourceRadiance;
+        const float3 outwardNormal = authoritativeSubmergence.outwardSurfaceNormal.xyz;
+        const float projectedRay = dot(viewDirectionUnit, outwardNormal);
+        // Intersect the clipped free surface's camera-column tangent plane in the resident render frame.
+        if (!optics.incandescent && projectedRay > 0.0) {
+            const float3 boundaryRadiance = evaluateSubmergedWaterInterface(
+                viewDirectionUnit, outwardNormal, optics.sourceRadiance,
+                skyIrradiance, directSolarIrradiance, submergedSunDirection
+            );
+            radiance = transmitThroughSubmergedMedium(
+                optics, boundaryRadiance, cameraSubmergenceDepthMeters * outwardNormal.y / projectedRay
+            );
+        }
+        return float4(encodeLinearToSrgb(applyAgxToneMapping(radiance, toneMapExposure)), 1.0);
     }
 
     const float3 viewRayRightPerPixel = ddx(input.unnormalizedViewRay);
@@ -180,7 +177,7 @@ float4 fsMain(SkyDomeVertexOutput input) : SV_Target {
             const float3 shellRadiance = evaluateAtmosphericShellRadiance(
                 viewDirectionUnit, skyDomeUniforms.atmosphericSunDirectionAndPressureScale.xyz,
                 solarLuminosityScale, observerPositionMeters, planetRadiusMeters,
-                densityScaleHeightMeters, surfacePressureScale, kSolarAngularRadiusRadians, shellTransmittance
+                densityScaleHeightMeters, surfacePressureScale, solarAngularRadiusRadians, shellTransmittance
             );
             skyDomeRadiance = lerp(skyDomeRadiance, shellRadiance, shellWeight);
             solarTransmittance = lerp(solarTransmittance, shellTransmittance, shellWeight);
@@ -197,12 +194,12 @@ float4 fsMain(SkyDomeVertexOutput input) : SV_Target {
         if (angularDistanceRadians < 0.14) {
             const float edgeFilterWidthRadians = max(fwidth(angularDistanceRadians), 1.0e-4);
             solarDiscCoverage = 1.0 - smoothstep(
-                kSolarAngularRadiusRadians - edgeFilterWidthRadians * 0.6,
-                kSolarAngularRadiusRadians + edgeFilterWidthRadians * 0.6,
+                solarAngularRadiusRadians - edgeFilterWidthRadians * 0.6,
+                solarAngularRadiusRadians + edgeFilterWidthRadians * 0.6,
                 angularDistanceRadians
             );
 
-            const float normalizedDiscRadius = min(angularDistanceRadians / kSolarAngularRadiusRadians, 1.0);
+            const float normalizedDiscRadius = min(angularDistanceRadians / solarAngularRadiusRadians, 1.0);
             const float cosineEmergenceAngle = sqrt(max(0.0, 1.0 - normalizedDiscRadius * normalizedDiscRadius));
             // Spectral broadband limb-darkening coefficients (Eddington u ~ 0.6; Cox 2000 / Hestroffer & Magnan 1998).
             const float3 limbDarkeningFactor =
@@ -210,7 +207,7 @@ float4 fsMain(SkyDomeVertexOutput input) : SV_Target {
             const float3 photosphereChromaticity = float3(1.00, 0.96, 0.90);
             const float3 coronaChromaticity = float3(1.00, 0.90, 0.72);
 
-            const float exteriorRadialRatio = max(angularDistanceRadians / kSolarAngularRadiusRadians - 1.0, 0.0);
+            const float exteriorRadialRatio = max(angularDistanceRadians / solarAngularRadiusRadians - 1.0, 0.0);
             const float innerCoronaGlow =
                 0.68 * exp(-2.2 * exteriorRadialRatio) +
                 0.085 / (1.0 + pow(exteriorRadialRatio * 1.15, 2.3));
@@ -243,24 +240,7 @@ float4 fsMain(SkyDomeVertexOutput input) : SV_Target {
             starlightTransmittance;
     }
 
-    float3 totalLinearRadiance = skyDomeRadiance + solarRadiance + starfieldRadiance;
-    if (cameraSubmergenceDepthMeters > 0.0) {
-        // Translucent submerged ceiling (e.g. water within or beyond the 8 cm near plane): Snell's window
-        // (n_water ~= 1.333, critical cosine ~= 0.661) transmits Beer-Lambert attenuated sky/Sun overhead
-        // while oblique rays show bulk submerged scatter with zero starfield void (#127 P2; Pope & Fry 1997).
-        const float upwardCosine = saturate(viewDirectionUnit.y);
-        const float snellWindowFactor = smoothstep(0.58, 0.74, upwardCosine);
-        const float opticalPathMeters = cameraSubmergenceDepthMeters / max(upwardCosine, 0.15);
-        const float3 waterTransmittance = exp(-opticalPathMeters * float3(0.42, 0.14, 0.08));
-        const float3 refractedSkyAndSun =
-            (skyDomeRadiance + solarRadiance) * waterTransmittance +
-            submergedBulkRadiance * (float3(1.0, 1.0, 1.0) - waterTransmittance);
-        totalLinearRadiance = lerp(
-            submergedBulkRadiance,
-            max(refractedSkyAndSun, submergedBulkRadiance),
-            snellWindowFactor
-        );
-    }
+    const float3 totalLinearRadiance = skyDomeRadiance + solarRadiance + starfieldRadiance;
     const float3 toneMappedLinear = applyAgxToneMapping(totalLinearRadiance, toneMapExposure);
     return float4(encodeLinearToSrgb(toneMappedLinear), 1.0);
 }

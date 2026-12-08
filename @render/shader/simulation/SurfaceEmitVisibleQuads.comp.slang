@@ -1,4 +1,5 @@
-// Emits the shared terrain geometry for camera and light frusta, including LOD morphs and watertight risers, with camera normals and submergence sampled from the same GPU columns (1232 lines).
+// Emits the shared terrain geometry for camera and light frusta, including LOD morphs and watertight risers, with camera normals and submergence sampled from the same GPU columns (1243 lines).
+#include "world/CameraSubmergenceState.slang"
 #include "world/SurfaceGeometryCommon.slang"
 #include "simulation/RadiativeTransferCommon.slang"
 #include "simulation/SurfaceColumnElevation.slang"
@@ -51,7 +52,7 @@ StructuredBuffer<HorizonSeamTriangle> horizonSeamTriangles : register(t1, space0
 StructuredBuffer<PlanetCellState> planetCellStates : register(t2, space0);
 RWStructuredBuffer<SurfaceRenderQuad> visibleQuads : register(u0, space1);
 RWStructuredBuffer<uint> indirectDrawCommandWords : register(u1, space1);
-RWStructuredBuffer<float4> cameraSubmergenceState : register(u2, space1);
+RWStructuredBuffer<CameraSubmergenceState> cameraSubmergenceState : register(u2, space1);
 #else
 ConstantBuffer<SurfaceCullUniforms> uniforms;
 StructuredBuffer<SurfaceCellState> surfaceStates;
@@ -59,7 +60,7 @@ StructuredBuffer<HorizonSeamTriangle> horizonSeamTriangles;
 StructuredBuffer<PlanetCellState> planetCellStates;
 RWStructuredBuffer<SurfaceRenderQuad> visibleQuads;
 RWStructuredBuffer<uint> indirectDrawCommandWords;
-RWStructuredBuffer<float4> cameraSubmergenceState;
+RWStructuredBuffer<CameraSubmergenceState> cameraSubmergenceState;
 #endif
 
 static const uint kDomainDimension = 512u;
@@ -507,6 +508,7 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
                 activePlanetRadiusMeters
             );
             float rawCameraSurfaceElevationMeters = sampledCameraColumn.rawElevationOffset;
+            float2 surfaceSlope = -float2(cameraEastMeters, cameraNorthMeters) / activePlanetRadiusMeters;
             if (cameraDomainIndex >= 1u) {
                 const float dualEast = cellCoordinateEast - 0.5;
                 const float dualNorth = cellCoordinateNorth - 0.5;
@@ -541,6 +543,10 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
                         lerp(height01, height11, fractionEast),
                         fractionNorth
                     );
+                    surfaceSlope += float2(
+                        lerp(height10 - height00, height11 - height01, fractionNorth),
+                        lerp(height01 - height00, height11 - height10, fractionEast)
+                    ) / cameraDomainSpacingMeters;
                 }
             }
             float cameraSurfaceCurvedHeightMeters =
@@ -567,17 +573,22 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
                     )
                 );
                 const float2 fraction = float2(cellCoordinateEast - float(cameraCellEast), cellCoordinateNorth - float(cameraCellNorth));
-                cameraSurfaceCurvedHeightMeters = sampleTriangulatedSurfaceHeightMeters(cornerHeights, fraction);
+                const float2 heightDeltasMeters = surfaceTriangleHeightDeltasMeters(cornerHeights, fraction);
+                cameraSurfaceCurvedHeightMeters =
+                    cornerHeights.x + fraction.x * heightDeltasMeters.x + fraction.y * heightDeltasMeters.y;
+                surfaceSlope = heightDeltasMeters / cameraDomainSpacingMeters;
             }
-            const float cameraSubmergenceDepthMeters = max(0.0, cameraSurfaceCurvedHeightMeters - cameraYMeters);
-            cameraSubmergenceState[0] = float4(
-                cameraSubmergenceDepthMeters,
-                sampledCameraColumn.gpuMaterialIndex,
-                sampledCameraColumn.temperatureKelvin,
-                1.0
-            );
+            CameraSubmergenceState submergence;
+            submergence.depthMeters = max(0.0, cameraSurfaceCurvedHeightMeters - cameraYMeters);
+            submergence.materialIndex = sampledCameraColumn.gpuMaterialIndex;
+            submergence.temperatureKelvin = sampledCameraColumn.temperatureKelvin;
+            submergence.padding = 0.0;
+            // The render frame's axes are east, up and south.
+            submergence.outwardSurfaceNormal = float4(normalize(float3(-surfaceSlope.x, 1.0, surfaceSlope.y)), 0.0);
+            cameraSubmergenceState[0] = submergence;
         } else {
-            cameraSubmergenceState[0] = float4(0.0, 0.0, 0.0, 0.0);
+            const CameraSubmergenceState dryCamera = {0.0, 0.0, 0.0, 0.0, float4(0.0, 1.0, 0.0, 0.0)};
+            cameraSubmergenceState[0] = dryCamera;
         }
     }
 
