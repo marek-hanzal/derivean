@@ -1,4 +1,4 @@
-// Cohesive GPU surface compute pass dispatchers: domain initialization, substepped physics, two-way coupling, reflux, atomic scratch-ledger shift, origin foot sync, and probe (1406 lines).
+// Cohesive GPU surface compute pass dispatchers: domain initialization, substepped physics, two-way coupling, reflux, atomic scratch-ledger shift, origin foot sync, and probe (1408 lines).
 #include "simulation/fn/SurfaceComputeDispatch.hpp"
 
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
@@ -1120,11 +1120,9 @@ bool publishAuthoritativeGpuOriginFootProbe(
     engine::world::SimulationWorldState& worldState,
     bool resetCameraHorizontalAndPitch
 ) noexcept {
-    const std::uint32_t probeSlot = resources.nextProbeBufferIndex;
     if (resources.gpuDevice == nullptr ||
         resources.surfaceProbePipeline == nullptr ||
         resources.probeOutputBuffer == nullptr ||
-        resources.probeDownloadBuffers[probeSlot] == nullptr ||
         resources.materialTableBuffer == nullptr ||
         resources.surfaceCellStateBuffers[resources.activeSurfaceBufferIndex] == nullptr ||
         resources.planetCellStateBuffers[resources.activePlanetBufferIndex] == nullptr ||
@@ -1132,16 +1130,21 @@ bool publishAuthoritativeGpuOriginFootProbe(
         return false;
     }
 
-    if (resources.probeFences[probeSlot] != nullptr) {
-        SDL_GPUFence* pendingFence = resources.probeFences[probeSlot];
-        SDL_WaitForGPUFences(resources.gpuDevice, true, &pendingFence, 1U);
-        resources.probeFences[probeSlot] = nullptr;
-        resources.probeSequences[probeSlot] = 0ULL;
-        if (pendingFence != resources.pendingPlanetReadbackFence &&
-            !isFenceReferencedByProbeRing(resources, pendingFence) &&
-            !isFenceReferencedByReplayTiming(resources, pendingFence)) {
-            SDL_ReleaseGPUFence(resources.gpuDevice, pendingFence);
+    constexpr auto probeSlotCount = static_cast<std::uint32_t>(GpuSimulationResources::kProbeRingSlotCount);
+    std::uint32_t probeSlot = probeSlotCount;
+    for (std::uint32_t offset = 0U; offset < probeSlotCount; ++offset) {
+        const auto candidateSlot = (resources.nextProbeBufferIndex + offset) % probeSlotCount;
+        const bool hasRecordedDownload =
+            resources.lastDispatchedIncludedProbe && candidateSlot == resources.lastDispatchedProbeSlot;
+        if (!hasRecordedDownload && resources.probeFences[candidateSlot] == nullptr &&
+            resources.probeDownloadBuffers[candidateSlot] != nullptr) {
+            probeSlot = candidateSlot;
+            break;
         }
+    }
+    if (probeSlot == probeSlotCount) {
+        // Leave readback retirement to the frame harvest so a failed origin probe cannot discard an unread sample.
+        return false;
     }
 
     SDL_GPUCommandBuffer* commandBuffer = SDL_AcquireGPUCommandBuffer(resources.gpuDevice);
@@ -1230,8 +1233,7 @@ bool publishAuthoritativeGpuOriginFootProbe(
 
     resources.latestProbeResult = probeResult;
     resources.publishedProbeSequence = resources.nextProbeSequence++;
-    resources.nextProbeBufferIndex =
-        static_cast<std::uint32_t>((probeSlot + 1U) % GpuSimulationResources::kProbeRingSlotCount);
+    resources.nextProbeBufferIndex = (probeSlot + 1U) % probeSlotCount;
     worldState.latestSurfaceProbeResult = resources.latestProbeResult;
 
     const float targetEyeY =

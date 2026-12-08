@@ -159,6 +159,7 @@ inline void stepEngineDesktopOrder(
     engine::world::SimulationWorldState& worldState,
     double stepDeltaSeconds
 ) {
+    simulationEngine.pollCompletedReadbacks(worldState, false);
     simulationEngine.preparePendingSurfaceTransition(worldState);
     const double consumedSeconds = engine::world::consumeFrameSimulationDeltaSeconds(worldState, stepDeltaSeconds);
     SDL_GPUCommandBuffer* commandBuffer = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());

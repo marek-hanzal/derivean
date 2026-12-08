@@ -1,4 +1,4 @@
-// Cohesive LRU cache with warm in-place slot reuse, frame-budgeted async departing-region capture, orbital macro-epoch invalidation, epoch-deduplicated vertex snapshot compaction, complete resident replay memory accounting, bounded event ledger compaction, and transactional GPU-initialized landing transitions (1735 lines).
+// Cohesive LRU cache with warm in-place slot reuse, frame-budgeted async departing-region capture, orbital macro-epoch invalidation, epoch-deduplicated vertex snapshot compaction, complete resident replay memory accounting, bounded event ledger compaction, and transactional GPU-initialized landing transitions (1743 lines).
 #include "simulation/fn/SurfaceRegionPersistence.hpp"
 
 #include "gpu/fn/BuildGpuInitialBuffers.hpp"
@@ -14,6 +14,7 @@
 #include "simulation/fn/SurfaceComputeDispatch.hpp"
 #include "simulation/fn/SurfaceLocalModificationPersistence.hpp"
 #include "simulation/fn/SurfaceRegionReplay.hpp"
+#include "simulation/service/GpuSimulationEngine.hpp"
 #include "time/fn/SimulationClockOperations.hpp"
 #include "world/fn/SimulationWorldFunctions.hpp"
 
@@ -1067,6 +1068,13 @@ void preparePendingSurfaceTransition(
         worldState.pendingSurfaceTransition.nearbyDeltaEastMeters = 0.0;
         worldState.pendingSurfaceTransition.nearbyDeltaNorthMeters = 0.0;
         worldState.pendingSurfaceTransition.pendingRegionSwitch = true;
+    }
+
+    if ((worldState.pendingSurfaceTransition.pendingRegionSwitch || persistence.replayState.awaitingArrivalProbe) &&
+        std::all_of(resources.probeFences.begin(), resources.probeFences.end(),
+            [](const SDL_GPUFence* fence) { return fence != nullptr; })) {
+        // An arrival stops recording frame probes, so a saturated ring needs a polling path even during replay.
+        harvestCompletedProbeSlots(resources, worldState, false);
     }
 
     if (!worldState.pendingSurfaceTransition.pendingRegionSwitch) {
