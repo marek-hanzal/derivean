@@ -2,7 +2,7 @@
 // texel-derived 4-cascade rotated Poisson PCF cast terrain shadows (zero acne & bounded cliff attachment),
 // Planck (1901) + Wyman-Sloan-Shirley (2013) CIE 1931 blackbody accuracy & 700 K continuity against
 // BlackbodyRadiation.cpp, orbital-to-surface transition parity across midday/golden-hour/twilight,
-// and watertight 3D globe / Unlit / 2:1 Flat Map. Runs the separate horizon lithology fixture (869 lines).
+// and watertight 3D globe / Unlit / 2:1 Flat Map. Runs the separate horizon lithology fixture (934 lines).
 #include "GpuContractTests.hpp"
 #include "HorizonLithologyContractTests.hpp"
 
@@ -285,14 +285,25 @@ bool verifySurfaceLightingAndCastShadows(const render::device::GraphicsDevice& g
     auto renderFrame = [&](const glm::mat4& vp, const glm::vec3& eye, const glm::vec3& sun,
                            const char* previewPath, std::vector<std::uint8_t>& outPixels) -> bool {
         SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
+        if (cmd == nullptr) {
+            return false;
+        }
         renderer.drawWorld(cmd, colorTex, depthTex, engine, world, vp, eye, sun);
         SDL_GPUCopyPass* cp = SDL_BeginGPUCopyPass(cmd);
+        if (cp == nullptr) {
+            SDL_CancelGPUCommandBuffer(cmd);
+            renderer.resolveHorizonSubmission(cmd, false);
+            return false;
+        }
         SDL_GPUTextureRegion sr{colorTex, 0U, 0U, 0U, 0U, 0U, kW, kH, 1U};
         SDL_GPUTextureTransferInfo dst{downloadBuf, 0U, kW, kH};
         SDL_DownloadFromGPUTexture(cp, &sr, &dst);
         SDL_EndGPUCopyPass(cp);
-        renderer.resolveHorizonSubmission(cmd, SDL_SubmitGPUCommandBuffer(cmd));
-        SDL_WaitForGPUIdle(graphicsDevice.deviceHandle());
+        const bool submitted = SDL_SubmitGPUCommandBuffer(cmd);
+        renderer.resolveHorizonSubmission(cmd, submitted);
+        if (!submitted || !SDL_WaitForGPUIdle(graphicsDevice.deviceHandle())) {
+            return false;
+        }
         const auto* mapped = static_cast<const std::uint8_t*>(
             SDL_MapGPUTransferBuffer(graphicsDevice.deviceHandle(), downloadBuf, false)
         );
@@ -350,10 +361,64 @@ bool verifySurfaceLightingAndCastShadows(const render::device::GraphicsDevice& g
         glm::vec3{0.0f, 0.0f, 0.0f},
         glm::vec3{0.0f, 0.0f, -1.0f}
     );
+    const glm::mat4 ridgeViewProjection = orthoProj * topView;
+    const glm::vec3 ridgeObserver{0.0f, 80.0f, 0.0f};
+    const double daytimePressure = world.currentPlanetState.surfaceAtmosphericPressurePascals;
+    auto& solarInsolationEnabled = world.planetConfiguration.astronomyConfiguration.enableSolarInsolation;
+    world.currentPlanetState.surfaceAtmosphericPressurePascals = 0.0;
+    solarInsolationEnabled = false;
+    bool cancelledFirstDraw = false;
+    if (SDL_GPUCommandBuffer* cancelledFrame = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle())) {
+        renderer.drawWorld(cancelledFrame, colorTex, depthTex, engine, world, ridgeViewProjection, ridgeObserver, lowSun);
+        cancelledFirstDraw = SDL_CancelGPUCommandBuffer(cancelledFrame);
+        renderer.resolveHorizonSubmission(cancelledFrame, false);
+    }
+    std::vector<std::uint8_t> coldUnlitPixels;
+    const bool coldUnlitRendered = renderFrame(
+        ridgeViewProjection, ridgeObserver, lowSun, "lighting_cold_unlit.ppm", coldUnlitPixels
+    );
+    solarInsolationEnabled = true;
+    std::vector<std::uint8_t> belowHorizonPixels;
+    const float belowHorizonAngle = glm::radians(0.6f);
+    const bool belowHorizonRendered = renderFrame(
+        ridgeViewProjection, ridgeObserver, {std::cos(belowHorizonAngle), -std::sin(belowHorizonAngle), 0.0f},
+        "lighting_vacuum_below_horizon.ppm", belowHorizonPixels
+    );
+    world.currentPlanetState.surfaceAtmosphericPressurePascals = daytimePressure;
     std::vector<std::uint8_t> ridgePixels;
     const bool ridgeRendered = renderFrame(
-        orthoProj * topView, glm::vec3{0.0f, 80.0f, 0.0f}, lowSun, "lighting_ridge_top.ppm", ridgePixels
+        ridgeViewProjection, ridgeObserver, lowSun, "lighting_ridge_top.ppm", ridgePixels
     );
+
+    world.currentPlanetState.surfaceAtmosphericPressurePascals = 0.0;
+    solarInsolationEnabled = false;
+    std::vector<std::uint8_t> warmUnlitPixels;
+    const bool warmUnlitRendered = renderFrame(
+        ridgeViewProjection, ridgeObserver, lowSun, "lighting_warm_unlit.ppm", warmUnlitPixels
+    );
+    solarInsolationEnabled = true;
+    world.currentPlanetState.surfaceAtmosphericPressurePascals = daytimePressure;
+    std::vector<std::uint8_t> restoredLightPixels;
+    const bool restoredLightRendered = renderFrame(
+        ridgeViewProjection, ridgeObserver, lowSun, "lighting_restored_sun.ppm", restoredLightPixels
+    );
+    // Retaining the previously lit maps must leave the unlit image identical to the cold start.
+    const bool shadowLightingTransitionsVerified =
+        cancelledFirstDraw && coldUnlitRendered && warmUnlitRendered && belowHorizonRendered &&
+        ridgeRendered && restoredLightRendered && coldUnlitPixels == warmUnlitPixels &&
+        coldUnlitPixels == belowHorizonPixels && ridgePixels == restoredLightPixels;
+    std::printf(
+        "[test-gpu] #293 cancelled first draw, zero direct light, and restored sun: %s\n",
+        shadowLightingTransitionsVerified ? "PASS" : "FAIL"
+    );
+    if (!shadowLightingTransitionsVerified) {
+        SDL_ReleaseGPUTransferBuffer(graphicsDevice.deviceHandle(), downloadBuf);
+        SDL_ReleaseGPUTexture(graphicsDevice.deviceHandle(), depthTex);
+        SDL_ReleaseGPUTexture(graphicsDevice.deviceHandle(), colorTex);
+        renderer.shutdown();
+        engine.shutdown();
+        return false;
+    }
 
     const PixelStats shadowPlain = measureRectRgb(ridgePixels.data(), kW, kH, isBgra, 170U, 120U, 275U, 240U);
     const PixelStats sunlitPlain = measureRectRgb(ridgePixels.data(), kW, kH, isBgra, 525U, 120U, 608U, 240U);
@@ -819,7 +884,7 @@ bool verifySurfaceLightingAndCastShadows(const render::device::GraphicsDevice& g
         blackbodyRenderedAll && (maxBlackbodySrgbChannelError <= 2.5) && (deltaAround700K <= 1.0) &&
         (gpuBlackbodyStats[6].meanR > 160.0) && (gpuBlackbodyStats[9].meanB > 150.0);
 
-    if (!ridgeRendered || !cascade0Rendered || !flatPlanetUploaded || !dayPairOk || !goldenPairOk ||
+    if (!cascade0Rendered || !flatPlanetUploaded || !dayPairOk || !goldenPairOk ||
         !twilightPairOk || !globeLitOk || !globeUnlitOk || !flatUnlitOk ||
         !castShadowStrong || !coolShadowTint || !noSunlitAcne || !noCliffPeterPanning ||
         !landingBrightnessContinuous || !unlitBrightensNight || flatInteriorHoles > 0U ||

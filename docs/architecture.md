@@ -80,6 +80,8 @@ The globe and flat map interpolate signed basal heat flux from the planetary GPU
 
 `WorldRenderer` supplies one exposure to the local surface, horizon, orbital globe and sky dome for each camera frame. Day/night adaptation uses the geometric Sun elevation at the observer's planet-relative zenith, so it follows the same rule across Surface, Fly and Orbital. Cartographic views and views with solar irradiance disabled use a fixed exposure. The surface and sky shaders each assemble their visible pixel's linear HDR radiance, including emission and optical transport, then apply the same AgX and sRGB display transform. A surface fragment's sun angle changes its incoming radiance. Scientific palettes and cartographic markings are display colors.
 
+Local terrain shadow cascades use the same direct solar RGB as the surface shader. When all three channels are zero, the renderer skips the shadow mesh and rasterization. Renderer initialization submits the depth clears before any frame binds the targets as samplers. When direct light returns, the renderer rebuilds the cascades from the current terrain.
+
 ## Atmospheric limb
 
 The sky pass converts the observer from surface tangent coordinates or orbital display units to the same planet-centered geometry. For each sky ray, the high-flight and orbital path integrates the pressure-scaled exponential atmosphere between its spherical boundaries. Light reaching each sample is attenuated along the solar path and weighted by the fraction of the solar disc visible above the local spherical horizon. The existing surface sky approximation blends into this integral between two and four density scale heights. Observer refraction affects the apparent solar disc separately. Unlit orbital view suppresses atmospheric lighting.
