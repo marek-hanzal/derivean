@@ -1,5 +1,5 @@
 // Builds the texel-snapped orthographic light cascades, caster bounds and depth bias in the same space
-// so the shadow pass and receiver agree across camera movement and surface anchor shifts (322 lines).
+// so the shadow pass and receiver agree across camera movement and surface anchor shifts (316 lines).
 #include "world/fn/ShadowCascadeBuilder.hpp"
 
 #include "gpu/constant/GpuSurfaceDomainConstants.hpp"
@@ -59,26 +59,20 @@ glm::mat4 buildTexelSnappedOrthoLightMatrix(
     const glm::vec3& focusPositionMeters,
     double grainOriginEastMeters,
     double grainOriginNorthMeters,
-    const glm::vec3& sunDirectionEnu,
+    const glm::vec3& lightDirection,
     float halfExtentMeters,
     float verticalPaddingMeters,
     std::uint32_t textureResolution,
     float& outDepthRangeMeters
 ) noexcept {
-    // Clamp grazing light slope so ortho shadows stay active down to discGate (-0.016) without infinite elongation.
-    const glm::vec3 lightDir = glm::normalize(glm::vec3{
-        sunDirectionEnu.x,
-        std::max(sunDirectionEnu.y, 0.055f),
-        sunDirectionEnu.z,
-    });
     // Smoothly rotate up basis near zenith to avoid a 90-degree snap when sun passes overhead.
-    const float tUp = std::clamp((std::abs(lightDir.y) - 0.85f) / 0.10f, 0.0f, 1.0f);
+    const float tUp = std::clamp((std::abs(lightDirection.y) - 0.85f) / 0.10f, 0.0f, 1.0f);
     const float sUp = tUp * tUp * (3.0f - 2.0f * tUp);
     const glm::vec3 upBasis = glm::normalize(glm::vec3{0.0f, 1.0f - sUp, sUp});
 
     const float lightDistance = halfExtentMeters * 2.0f + verticalPaddingMeters;
     const glm::mat4 lightView = glm::lookAtRH(
-        focusPositionMeters + lightDir * lightDistance,
+        focusPositionMeters + lightDirection * lightDistance,
         focusPositionMeters,
         upBasis
     );
