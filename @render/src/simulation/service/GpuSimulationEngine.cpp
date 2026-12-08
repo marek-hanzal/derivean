@@ -3,6 +3,7 @@
 #include "frame/fn/ResolveGpuFrameSubmission.hpp"
 #include "planet/fn/DispatchOrbitalTimeWarp.hpp"
 #include "planet/fn/DispatchRadiativeTimeJump.hpp"
+#include "planet/fn/TransferPlanetAtmosphereSnapshot.hpp"
 #include "planet/fn/TransferPlanetSnapshot.hpp"
 #include "planet/fn/ReadPlanetState.hpp"
 #include "gpu/fn/ReleaseGpuSimulationResources.hpp"
@@ -94,6 +95,28 @@ bool GpuSimulationEngine::downloadActivePlanetAndMantleStates(
         planetStateByteCount,
         outputPlanetMantleLayerStates.data(),
         mantleLayerByteCount
+    );
+}
+
+bool GpuSimulationEngine::downloadActivePlanetAtmosphereStates(
+    std::vector<engine::gpu::GpuPlanetAtmosphereCellState>& outputPlanetAtmosphereCellStates,
+    SDL_GPUCommandBuffer* unsubmittedCommandBuffer
+) const {
+    if (resources_.gpuDevice == nullptr || resources_.planetCellCount == 0U) {
+        return false;
+    }
+    outputPlanetAtmosphereCellStates.resize(resources_.planetCellCount);
+    const std::uint32_t atmosphereStateByteCount =
+        resources_.planetCellCount * static_cast<std::uint32_t>(sizeof(engine::gpu::GpuPlanetAtmosphereCellState));
+    const std::uint32_t residentPlanetBufferIndex =
+        unsubmittedCommandBuffer != nullptr && unsubmittedCommandBuffer == resources_.activeRecordingCommandBuffer
+            ? resources_.protectedPreRecordPlanetBufferIndex
+            : resources_.activePlanetBufferIndex;
+    return simulation::downloadPlanetAtmosphereStateBlocking(
+        resources_,
+        residentPlanetBufferIndex,
+        outputPlanetAtmosphereCellStates.data(),
+        atmosphereStateByteCount
     );
 }
 

@@ -56,6 +56,11 @@ public:
         std::vector<engine::gpu::GpuPlanetMantleLayerState>& outputPlanetMantleLayerStates,
         SDL_GPUCommandBuffer* unsubmittedCommandBuffer = nullptr
     ) const;
+    // Pass the open frame to inspect its last submitted 2-layer atmosphere state.
+    bool downloadActivePlanetAtmosphereStates(
+        std::vector<engine::gpu::GpuPlanetAtmosphereCellState>& outputPlanetAtmosphereCellStates,
+        SDL_GPUCommandBuffer* unsubmittedCommandBuffer = nullptr
+    ) const;
     bool syncCurrentPlanetStateBlocking(engine::world::SimulationWorldState& worldState);
     void trackSubmittedFence(
         SDL_GPUFence* submittedFence,
@@ -77,6 +82,9 @@ public:
     }
     SDL_GPUBuffer* activePlanetMantleLayerBuffer() const noexcept {
         return resources_.planetMantleLayerBuffers[resources_.activePlanetBufferIndex];
+    }
+    SDL_GPUBuffer* activePlanetAtmosphereBuffer() const noexcept {
+        return resources_.planetAtmosphereCellStateBuffers[resources_.activePlanetBufferIndex];
     }
     SDL_GPUBuffer* planetGlobeVertexBuffer() const noexcept { return resources_.planetGlobeVertexBuffer; }
     SDL_GPUBuffer* orbitalGlobeBoundsBuffer() const noexcept { return resources_.orbitalGlobeBoundsBuffer; }

@@ -31,6 +31,10 @@ enum class SimulationPassIdentifier : std::uint8_t {
     // Independent mantle radiogenic heating passes (#166).
     PlanetRadiogenicHeating = 31U,
     PlanetRadiativeJumpRadiogenicHeating = 32U,
+
+    // Epic #380 / #383: 2-layer dry planetary atmosphere radiative, sensible heat, convective, and outgassing passes.
+    PlanetAtmosphereRadiation = 33U,
+    PlanetRadiativeJumpAtmosphereRadiation = 34U,
 };
 
 constexpr std::uint64_t simulationPassIdentifierBit(SimulationPassIdentifier passIdentifier) noexcept {

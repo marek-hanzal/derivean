@@ -19,11 +19,13 @@ constexpr std::uint64_t dispatchIdentifierRange(
 
 constexpr std::uint64_t kPlanetStepDispatchBindings = dispatchIdentifierRange(
     SimulationPassIdentifier::PlanetEdgeFlux, SimulationPassIdentifier::PlanetCrustalDifferentiationAndIsostasy
-) | simulationPassIdentifierBit(SimulationPassIdentifier::PlanetRadiogenicHeating);
+) | simulationPassIdentifierBit(SimulationPassIdentifier::PlanetRadiogenicHeating) |
+    simulationPassIdentifierBit(SimulationPassIdentifier::PlanetAtmosphereRadiation);
 constexpr std::uint64_t kPlanetJumpDispatchBindings = dispatchIdentifierRange(
     SimulationPassIdentifier::PlanetRadiativeJumpMantleLateralDiffusion,
     SimulationPassIdentifier::PlanetRadiativeJumpDifferentiationAndIsostasy
-) | simulationPassIdentifierBit(SimulationPassIdentifier::PlanetRadiativeJumpRadiogenicHeating);
+) | simulationPassIdentifierBit(SimulationPassIdentifier::PlanetRadiativeJumpRadiogenicHeating) |
+    simulationPassIdentifierBit(SimulationPassIdentifier::PlanetRadiativeJumpAtmosphereRadiation);
 std::string findGraphDispatchBindingError(
     const CompiledSimulationGraph& graph,
     std::string_view graphName,

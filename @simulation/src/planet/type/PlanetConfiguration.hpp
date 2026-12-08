@@ -4,6 +4,7 @@
 #include "interior/type/PlanetInteriorConfiguration.hpp"
 #include "material/constant/ThermodynamicConstants.hpp"
 #include "material/type/MaterialIdentifier.hpp"
+#include "planet/type/PlanetAtmosphereConfiguration.hpp"
 #include "planet/type/PlanetPhysicsToggles.hpp"
 
 #include <cstdint>
@@ -41,6 +42,9 @@ struct PlanetConfiguration {
 
     // Slice 4.1: Deep interior mantle reservoir, 4-isotope radiogenic decay (U/Th/K), and conductive/convective crust.
     interior::PlanetInteriorConfiguration interiorConfiguration{};
+
+    // Epic #380 / #383: 2-layer dry planetary atmosphere parameters (enabled via physicsToggles.enablePlanetaryAtmosphere).
+    PlanetAtmosphereConfiguration atmosphereConfiguration{};
 
     // Dimensionless quadratic basal turbulent drag coefficient for deep continuum flow.
     double turbulentBasalDragCoefficient = 0.0025;

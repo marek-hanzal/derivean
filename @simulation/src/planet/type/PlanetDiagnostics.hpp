@@ -85,6 +85,17 @@ struct PlanetDiagnostics {
 
     // Slice 4.4 (#97): Area-weighted hypsometric surface elevation histogram.
     ElevationHistogram elevationHistogram{};
+
+    // Epic #380 / #383: 2-layer dry planetary atmosphere mass, thermal energy, temperature, and outgassing telemetry.
+    double totalAtmosphereMassKilograms = 0.0;
+    double relativeAtmosphereMassDrift = 0.0;
+    double meanSurfaceAtmosphericPressurePascals = 0.0;
+    double totalLowerAtmosphereThermalEnergyJoules = 0.0;
+    double totalUpperAtmosphereThermalEnergyJoules = 0.0;
+    double meanLowerAtmosphereTemperatureKelvin = 0.0;
+    double meanUpperAtmosphereTemperatureKelvin = 0.0;
+    double totalOutgassedAtmosphereMassKilograms = 0.0;
+    double totalOutgassedAtmosphereEnergyJoules = 0.0;
 };
 
 } // namespace derivean::simulation::planet

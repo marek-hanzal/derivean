@@ -8,19 +8,24 @@ bool uploadPlanetResetStateWithinCommandBuffer(
     const GpuSimulationResources& resources,
     std::uint32_t targetPlanetBufferIndex,
     std::span<const engine::gpu::GpuPlanetCellState> planetCellStates,
-    std::span<const engine::gpu::GpuPlanetMantleLayerState> planetMantleLayerStates
+    std::span<const engine::gpu::GpuPlanetMantleLayerState> planetMantleLayerStates,
+    std::span<const engine::gpu::GpuPlanetAtmosphereCellState> planetAtmosphereCellStates
 ) noexcept {
     if (commandBuffer == nullptr ||
         resources.gpuDevice == nullptr ||
         targetPlanetBufferIndex >= resources.planetCellStateBuffers.size() ||
         targetPlanetBufferIndex >= resources.planetMantleLayerBuffers.size() ||
+        targetPlanetBufferIndex >= resources.planetAtmosphereCellStateBuffers.size() ||
         resources.planetCellStateBuffers[targetPlanetBufferIndex] == nullptr ||
         resources.planetMantleLayerBuffers[targetPlanetBufferIndex] == nullptr ||
+        resources.planetAtmosphereCellStateBuffers[targetPlanetBufferIndex] == nullptr ||
         resources.planetUploadStagingBuffer == nullptr ||
         resources.planetMantleLayerUploadStagingBuffer == nullptr ||
+        resources.planetAtmosphereUploadStagingBuffer == nullptr ||
         resources.planetCellCount == 0U ||
         planetCellStates.size() != resources.planetCellCount ||
-        planetMantleLayerStates.size() != resources.planetCellCount) {
+        planetMantleLayerStates.size() != resources.planetCellCount ||
+        planetAtmosphereCellStates.size() != resources.planetCellCount) {
         return false;
     }
 
@@ -28,7 +33,10 @@ bool uploadPlanetResetStateWithinCommandBuffer(
         static_cast<std::uint32_t>(planetCellStates.size() * sizeof(engine::gpu::GpuPlanetCellState));
     const std::uint32_t mantleLayerByteCount =
         static_cast<std::uint32_t>(planetMantleLayerStates.size() * sizeof(engine::gpu::GpuPlanetMantleLayerState));
-    // Stage both payloads before recording either copy so a mapping failure can be retried.
+    const std::uint32_t atmosphereByteCount = static_cast<std::uint32_t>(
+        planetAtmosphereCellStates.size() * sizeof(engine::gpu::GpuPlanetAtmosphereCellState)
+    );
+    // Stage all three payloads before recording any copy so a mapping failure can be retried.
     void* mappedPlanetCells = SDL_MapGPUTransferBuffer(
         resources.gpuDevice, resources.planetUploadStagingBuffer, true
     );
@@ -46,6 +54,15 @@ bool uploadPlanetResetStateWithinCommandBuffer(
     }
     std::memcpy(mappedMantleLayers, planetMantleLayerStates.data(), mantleLayerByteCount);
     SDL_UnmapGPUTransferBuffer(resources.gpuDevice, resources.planetMantleLayerUploadStagingBuffer);
+
+    void* mappedAtmosphereCells = SDL_MapGPUTransferBuffer(
+        resources.gpuDevice, resources.planetAtmosphereUploadStagingBuffer, true
+    );
+    if (mappedAtmosphereCells == nullptr) {
+        return false;
+    }
+    std::memcpy(mappedAtmosphereCells, planetAtmosphereCellStates.data(), atmosphereByteCount);
+    SDL_UnmapGPUTransferBuffer(resources.gpuDevice, resources.planetAtmosphereUploadStagingBuffer);
 
     SDL_GPUCopyPass* copyPass = SDL_BeginGPUCopyPass(commandBuffer);
     if (copyPass == nullptr) {
@@ -66,6 +83,12 @@ bool uploadPlanetResetStateWithinCommandBuffer(
         resources.planetMantleLayerBuffers[targetPlanetBufferIndex], 0U, mantleLayerByteCount
     };
     SDL_UploadToGPUBuffer(copyPass, &mantleLayerSource, &mantleLayerDestination, false);
+
+    SDL_GPUTransferBufferLocation atmosphereSource{resources.planetAtmosphereUploadStagingBuffer, 0U};
+    SDL_GPUBufferRegion atmosphereDestination{
+        resources.planetAtmosphereCellStateBuffers[targetPlanetBufferIndex], 0U, atmosphereByteCount
+    };
+    SDL_UploadToGPUBuffer(copyPass, &atmosphereSource, &atmosphereDestination, false);
 
     SDL_EndGPUCopyPass(copyPass);
     return true;

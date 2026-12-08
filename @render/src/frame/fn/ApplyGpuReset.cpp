@@ -1,4 +1,5 @@
 #include "frame/fn/ApplyGpuReset.hpp"
+#include "gpu/fn/BuildGpuPlanetAtmosphereBuffers.hpp"
 #include "gpu/fn/BuildGpuPlanetBuffers.hpp"
 #include "planet/fn/RecordPlanetWriteEpoch.hpp"
 #include "planet/fn/UploadPlanetReset.hpp"
@@ -18,9 +19,11 @@ bool applyPendingGpuResetsOnCommandBuffer(
     }
     const auto planetCells = engine::gpu::buildGpuPlanetInitialCellStates(worldState.initialPlanetState);
     const auto mantleLayers = engine::gpu::buildGpuPlanetInitialMantleLayerStates(worldState.initialPlanetState);
+    const auto atmosphereCells =
+        engine::gpu::buildGpuPlanetInitialAtmosphereCellStates(worldState.initialPlanetState);
     const auto nextPlanetBufferIndex = selectWritablePlanetBufferIndex(resources);
     if (!uploadPlanetResetStateWithinCommandBuffer(
-            commandBuffer, resources, nextPlanetBufferIndex, planetCells, mantleLayers
+            commandBuffer, resources, nextPlanetBufferIndex, planetCells, mantleLayers, atmosphereCells
         )) {
         std::fprintf(stderr, "[render] Could not stage the GPU planet reset. It remains pending.\n");
         return false;

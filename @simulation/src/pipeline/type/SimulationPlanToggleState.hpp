@@ -13,6 +13,7 @@ struct SimulationPlanToggleState {
     bool enableMantleConvectionAndPlumes = true;
     bool enableTwoLayerMantleConvection = true;
     bool enableDifferentiationAndIsostasy = true;
+    bool enablePlanetaryAtmosphere = false;
 
     constexpr bool operator==(const SimulationPlanToggleState&) const noexcept = default;
 };

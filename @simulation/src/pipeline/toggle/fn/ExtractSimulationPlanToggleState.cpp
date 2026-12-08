@@ -26,6 +26,7 @@ SimulationPlanToggleState extractSimulationPlanToggleState(
         interior::isTwoLayerMantleConvectionActive(interiorConfiguration);
     toggleState.enableDifferentiationAndIsostasy =
         interiorConfiguration.enableInteriorGeothermalHeat && interiorConfiguration.enableDifferentiationAndIsostasy;
+    toggleState.enablePlanetaryAtmosphere = configuration.physicsToggles.enablePlanetaryAtmosphere;
     return toggleState;
 }
 

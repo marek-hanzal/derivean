@@ -1,5 +1,6 @@
 #pragma once
 
+#include "gpu/type/GpuPlanetAtmosphereCellState.hpp"
 #include "gpu/type/GpuPlanetCellState.hpp"
 #include "gpu/type/GpuPlanetMantleLayerState.hpp"
 #include "gpu/type/GpuSimulationResources.hpp"
@@ -9,7 +10,7 @@
 
 namespace derivean::render::simulation {
 
-// Uploads initial cell and mantle states in one copy pass targeting an inactive planet slot.
+// Uploads initial cell, mantle, and atmosphere states in one copy pass targeting an inactive planet slot.
 // Every required staging buffer is validated, mapped, copied, and unmapped before opening the copy
 // pass, and destination cycling is disabled so any staging/pass failure, command-buffer cancellation,
 // or post-execution null-fence rollback leaves every active GPU buffer untouched (#134).
@@ -18,7 +19,8 @@ bool uploadPlanetResetStateWithinCommandBuffer(
     const GpuSimulationResources& resources,
     std::uint32_t targetPlanetBufferIndex,
     std::span<const engine::gpu::GpuPlanetCellState> planetCellStates,
-    std::span<const engine::gpu::GpuPlanetMantleLayerState> planetMantleLayerStates
+    std::span<const engine::gpu::GpuPlanetMantleLayerState> planetMantleLayerStates,
+    std::span<const engine::gpu::GpuPlanetAtmosphereCellState> planetAtmosphereCellStates
 ) noexcept;
 
 } // namespace derivean::render::simulation

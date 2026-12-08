@@ -22,7 +22,7 @@ std::vector<std::string_view> collectDisabledProcessesForPlanetStep(
     std::span<const SimulationPassSpecification> passSpecifications
 ) {
     std::vector<std::string_view> disabledIdentifiers;
-    disabledIdentifiers.reserve(7U);
+    disabledIdentifiers.reserve(8U);
     if (!toggleState.enableTwoLayerMantleConvection && containsIdentifier(passSpecifications, "planet_mantle_lateral_diffusion")) {
         disabledIdentifiers.push_back("planet_mantle_lateral_diffusion");
     }
@@ -31,6 +31,9 @@ std::vector<std::string_view> collectDisabledProcessesForPlanetStep(
     }
     if (!toggleState.enableSolarInsolation && containsIdentifier(passSpecifications, "planet_solar_insolation")) {
         disabledIdentifiers.push_back("planet_solar_insolation");
+    }
+    if (!toggleState.enablePlanetaryAtmosphere && containsIdentifier(passSpecifications, "planet_atmosphere_radiation")) {
+        disabledIdentifiers.push_back("planet_atmosphere_radiation");
     }
     if (!toggleState.enableRadiogenicDecay && containsIdentifier(passSpecifications, "planet_radiogenic_heating")) {
         disabledIdentifiers.push_back("planet_radiogenic_heating");
@@ -53,7 +56,7 @@ std::vector<std::string_view> collectDisabledProcessesForPlanetRadiativeJump(
     std::span<const SimulationPassSpecification> passSpecifications
 ) {
     std::vector<std::string_view> disabledIdentifiers;
-    disabledIdentifiers.reserve(6U);
+    disabledIdentifiers.reserve(7U);
     if (!toggleState.enableTwoLayerMantleConvection &&
         containsIdentifier(passSpecifications, "planet_radiative_jump_mantle_lateral_diffusion")) {
         disabledIdentifiers.push_back("planet_radiative_jump_mantle_lateral_diffusion");
@@ -63,6 +66,10 @@ std::vector<std::string_view> collectDisabledProcessesForPlanetRadiativeJump(
     }
     if (!toggleState.enableSolarInsolation && containsIdentifier(passSpecifications, "solar_insolation_jump")) {
         disabledIdentifiers.push_back("solar_insolation_jump");
+    }
+    if (!toggleState.enablePlanetaryAtmosphere &&
+        containsIdentifier(passSpecifications, "planet_radiative_jump_atmosphere_radiation")) {
+        disabledIdentifiers.push_back("planet_radiative_jump_atmosphere_radiation");
     }
     if (!toggleState.enableRadiogenicDecay && containsIdentifier(passSpecifications, "planet_radiative_jump_radiogenic_heating")) {
         disabledIdentifiers.push_back("planet_radiative_jump_radiogenic_heating");

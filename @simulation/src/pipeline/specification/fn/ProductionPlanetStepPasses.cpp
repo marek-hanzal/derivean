@@ -11,7 +11,7 @@ constexpr std::uint8_t kPlanetEdgeFluxGroup = 1U;
 constexpr std::uint8_t kPlanetMantleDiffusionGroup = 2U;
 constexpr std::uint8_t kPlanetCellUpdateGroup = 3U;
 
-constexpr std::array<SimulationPassSpecification, 11> kProductionPlanetStepPasses = {{
+constexpr std::array<SimulationPassSpecification, 12> kProductionPlanetStepPasses = {{
     {
         "planet_edge_flux",
         SimulationPassKind::Process,
@@ -69,6 +69,19 @@ constexpr std::array<SimulationPassSpecification, 11> kProductionPlanetStepPasse
         kPlanetCellUpdateGroup,
     },
     {
+        "planet_atmosphere_radiation",
+        SimulationPassKind::Process,
+        SimulationFieldMask::FluidDepth | SimulationFieldMask::TotalEnthalpy | SimulationFieldMask::RadiativeBudget |
+            SimulationFieldMask::PlanetaryAtmosphere,
+        SimulationFieldMask::TotalEnthalpy | SimulationFieldMask::RadiativeBudget |
+            SimulationFieldMask::PlanetaryAtmosphere,
+        {"planet_continuum_advection"},
+        SimulationFieldMask::TotalEnthalpy,
+        SimulationFieldMask::None,
+        SimulationPassIdentifier::PlanetAtmosphereRadiation,
+        kPlanetCellUpdateGroup,
+    },
+    {
         "planet_radiogenic_heating",
         SimulationPassKind::Process,
         SimulationFieldMask::MantleThermalReservoir,
@@ -86,7 +99,7 @@ constexpr std::array<SimulationPassSpecification, 11> kProductionPlanetStepPasse
             SimulationFieldMask::MantleThermalReservoir | SimulationFieldMask::CrustThickness,
         SimulationFieldMask::TotalEnthalpy | SimulationFieldMask::MantleThermalReservoir |
             SimulationFieldMask::CrustThickness,
-        {"planet_radiative_cooling", "planet_solar_insolation", "planet_radiogenic_heating"},
+        {"planet_radiative_cooling", "planet_solar_insolation", "planet_atmosphere_radiation", "planet_radiogenic_heating"},
         SimulationFieldMask::TotalEnthalpy,
         SimulationFieldMask::None,
         SimulationPassIdentifier::PlanetInteriorGeothermal,

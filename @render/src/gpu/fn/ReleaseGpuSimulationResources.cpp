@@ -57,6 +57,9 @@ void releaseGpuSimulationResources(GpuSimulationResources& resources) noexcept {
     for (SDL_GPUBuffer*& planetMantleBuffer : resources.planetMantleLayerBuffers) {
         releaseBufferIfValid(device, planetMantleBuffer);
     }
+    for (SDL_GPUBuffer*& planetAtmosphereBuffer : resources.planetAtmosphereCellStateBuffers) {
+        releaseBufferIfValid(device, planetAtmosphereBuffer);
+    }
     releaseBufferIfValid(device, resources.planetMantleDiffusionStencilBuffer);
     releaseBufferIfValid(device, resources.planetMantleDiffusionFirstTermBuffer);
     for (SDL_GPUBuffer*& termBuffer : resources.planetMantleDiffusionTermBuffers) {
@@ -65,8 +68,10 @@ void releaseGpuSimulationResources(GpuSimulationResources& resources) noexcept {
     releaseBufferIfValid(device, resources.planetMantleDiffusionAccumulationBuffer);
     releaseTransferIfValid(device, resources.planetUploadStagingBuffer);
     releaseTransferIfValid(device, resources.planetMantleLayerUploadStagingBuffer);
+    releaseTransferIfValid(device, resources.planetAtmosphereUploadStagingBuffer);
     releaseTransferIfValid(device, resources.planetDownloadBuffer);
     releaseTransferIfValid(device, resources.planetMantleLayerDownloadBuffer);
+    releaseTransferIfValid(device, resources.planetAtmosphereDownloadBuffer);
     resources = {};
 }
 } // namespace derivean::render::simulation

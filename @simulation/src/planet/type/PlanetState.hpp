@@ -28,8 +28,13 @@ struct PlanetState {
     double lastInstantaneousRadiogenicPowerWatts = 0.0;
     double lastInstantaneousGeothermalPowerWatts = 0.0;
     double lastCourantFriedrichsLewyNumber = 0.0;
-    // Authoritative global mean surface atmospheric pressure [Pa] (0 Pa airless vacuum on Hadean worlds until Slice 6 #103).
+    // Authoritative global mean surface atmospheric pressure [Pa] (0 Pa when airless or atmosphere disabled).
     double surfaceAtmosphericPressurePascals = 0.0;
+    double initialTotalAtmosphereMassKilograms = 0.0;
+    double initialTotalLowerAtmosphereThermalEnergyJoules = 0.0;
+    double initialTotalUpperAtmosphereThermalEnergyJoules = 0.0;
+    double cumulativeOutgassedAtmosphereMassKilograms = 0.0;
+    double cumulativeOutgassedAtmosphereEnergyJoules = 0.0;
 
     std::vector<double> fluidDepthMeters;
     std::vector<double> bedrockElevationMeters;
@@ -78,6 +83,28 @@ struct PlanetState {
     std::vector<double> asthenosphereLog10ViscosityPascalSeconds;
     std::vector<double> dynamicTopographyMeters;
     std::vector<double> isostaticElevationMeters;
+
+    // Epic #380 / #383: Authoritative per-cell 2-layer dry planetary atmosphere state on the SCVT sphere.
+    std::vector<double> atmosphereLowerLayerMassKilogramsPerSquareMeter;
+    std::vector<double> atmosphereUpperLayerMassKilogramsPerSquareMeter;
+    std::vector<double> atmosphereLowerLayerMomentumComponentX;
+    std::vector<double> atmosphereLowerLayerMomentumComponentY;
+    std::vector<double> atmosphereLowerLayerMomentumComponentZ;
+    std::vector<double> atmosphereUpperLayerMomentumComponentX;
+    std::vector<double> atmosphereUpperLayerMomentumComponentY;
+    std::vector<double> atmosphereUpperLayerMomentumComponentZ;
+    std::vector<double> atmosphereLowerLayerEnthalpyJoulesPerSquareMeter;
+    std::vector<double> atmosphereUpperLayerEnthalpyJoulesPerSquareMeter;
+    std::vector<double> atmosphereLowerLayerTemperatureKelvin;
+    std::vector<double> atmosphereUpperLayerTemperatureKelvin;
+    std::vector<double> atmosphereCumulativeTopOfAtmosphereRadiatedJoulesPerSquareMeter;
+    std::vector<double> atmosphereCumulativeTopOfAtmosphereAbsorbedSolarJoulesPerSquareMeter;
+    std::vector<double> atmospherePendingOutgassingMassKilogramsPerSquareMeter;
+    std::vector<double> atmospherePendingOutgassingEnthalpyJoulesPerSquareMeter;
+    std::vector<double> atmosphereTopOfAtmosphereOutgoingLongwaveFluxWattsPerSquareMeter;
+    std::vector<double> atmosphereSurfaceSensibleHeatFluxWattsPerSquareMeter;
+    std::vector<double> atmosphereCumulativeOutgassedMassKilogramsPerSquareMeter;
+    std::vector<double> atmosphereCumulativeOutgassedEnthalpyJoulesPerSquareMeter;
 };
 
 } // namespace derivean::simulation::planet

@@ -10,6 +10,7 @@ struct PlanetPhysicsToggles {
     bool enableMantleConvectionAndPlumes = true;   // Exp B (Slice 4.2b)
     bool enableDifferentiationAndIsostasy = true;  // Exp E0 (Slice 4.3)
     bool enableSurfaceOceanCondensation = false;   // Reserved for Slice 6.2 (explicitly off in Slice 4-5)
+    bool enablePlanetaryAtmosphere = false;        // Epic #380 / #383: 2-layer dry planetary atmosphere (off by default to preserve vacuum #95 A/B suites)
 };
 
 } // namespace derivean::simulation::planet

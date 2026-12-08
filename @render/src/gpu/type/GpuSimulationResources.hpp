@@ -1,5 +1,6 @@
 #pragma once
 
+#include "gpu/type/GpuPlanetAtmosphereCellState.hpp"
 #include "gpu/type/GpuPlanetCellState.hpp"
 #include "gpu/type/GpuPlanetMantleLayerState.hpp"
 #include "pipeline/type/CompiledProductionSimulationPlan.hpp"
@@ -39,6 +40,7 @@ struct GpuSimulationResources {
     SDL_GPUBuffer* planetEdgeFluxBuffer = nullptr;
     std::array<SDL_GPUBuffer*, kPlanetBufferSlotCount> planetCellStateBuffers{nullptr, nullptr, nullptr};
     std::array<SDL_GPUBuffer*, kPlanetBufferSlotCount> planetMantleLayerBuffers{nullptr, nullptr, nullptr};
+    std::array<SDL_GPUBuffer*, kPlanetBufferSlotCount> planetAtmosphereCellStateBuffers{nullptr, nullptr, nullptr};
     SDL_GPUBuffer* planetMantleDiffusionStencilBuffer = nullptr;
     SDL_GPUBuffer* planetMantleDiffusionFirstTermBuffer = nullptr;
     std::array<SDL_GPUBuffer*, 3> planetMantleDiffusionTermBuffers{nullptr, nullptr, nullptr};
@@ -47,8 +49,10 @@ struct GpuSimulationResources {
 
     SDL_GPUTransferBuffer* planetUploadStagingBuffer = nullptr;
     SDL_GPUTransferBuffer* planetMantleLayerUploadStagingBuffer = nullptr;
+    SDL_GPUTransferBuffer* planetAtmosphereUploadStagingBuffer = nullptr;
     SDL_GPUTransferBuffer* planetDownloadBuffer = nullptr;
     SDL_GPUTransferBuffer* planetMantleLayerDownloadBuffer = nullptr;
+    SDL_GPUTransferBuffer* planetAtmosphereDownloadBuffer = nullptr;
     SDL_GPUFence* pendingPlanetReadbackFence = nullptr;
     SDL_GPUFence* pendingOrbitalTimeJumpFence = nullptr;
 
@@ -89,6 +93,7 @@ struct GpuSimulationResources {
 
     std::vector<engine::gpu::GpuPlanetCellState> planetReadbackScratch;
     std::vector<engine::gpu::GpuPlanetMantleLayerState> planetMantleLayerReadbackScratch;
+    std::vector<engine::gpu::GpuPlanetAtmosphereCellState> planetAtmosphereReadbackScratch;
     derivean::simulation::pipeline::CompiledProductionSimulationPlan executionPlan{};
     SimulationExecutionDispatchTrace executionDispatchTrace{};
 };

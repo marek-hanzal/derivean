@@ -109,6 +109,24 @@ PlanetCellSample samplePlanetCellByIndex(
         (clampedIndex < state.asthenosphereLog10ViscosityPascalSeconds.size())
             ? state.asthenosphereLog10ViscosityPascalSeconds[clampedIndex]
             : 22.29;
+    const double lowerAtmosphereMass =
+        (clampedIndex < state.atmosphereLowerLayerMassKilogramsPerSquareMeter.size())
+            ? std::max(state.atmosphereLowerLayerMassKilogramsPerSquareMeter[clampedIndex], 0.0)
+            : 0.0;
+    const double upperAtmosphereMass =
+        (clampedIndex < state.atmosphereUpperLayerMassKilogramsPerSquareMeter.size())
+            ? std::max(state.atmosphereUpperLayerMassKilogramsPerSquareMeter[clampedIndex], 0.0)
+            : 0.0;
+    sample.atmosphereSurfacePressurePascals =
+        (lowerAtmosphereMass + upperAtmosphereMass) * configuration.surfaceGravityMetersPerSecondSquared;
+    sample.atmosphereLowerLayerTemperatureKelvin =
+        (clampedIndex < state.atmosphereLowerLayerTemperatureKelvin.size())
+            ? state.atmosphereLowerLayerTemperatureKelvin[clampedIndex]
+            : 0.0;
+    sample.atmosphereUpperLayerTemperatureKelvin =
+        (clampedIndex < state.atmosphereUpperLayerTemperatureKelvin.size())
+            ? state.atmosphereUpperLayerTemperatureKelvin[clampedIndex]
+            : 0.0;
     return sample;
 }
 

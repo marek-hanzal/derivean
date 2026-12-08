@@ -1,5 +1,10 @@
-// Deep-time planetary cell update. The interval forcing, mantle exchange, and committed material state use a single cell snapshot. (462 lines)
+// Deep-time planetary cell update. The interval forcing, atmosphere, mantle exchange, and committed material state use a single cell snapshot. (570 lines)
 #include "simulation/PlanetMantleLayerState.slang"
+#include "simulation/atmosphere/AtmosphereEnergyAccounting.slang"
+#include "simulation/atmosphere/PlanetAtmosphereCellState.slang"
+#include "simulation/atmosphere/PlanetAtmosphereUniforms.slang"
+#include "simulation/atmosphere/TwoLayerAtmosphereColumnDriver.slang"
+#include "simulation/atmosphere/TwoLayerAtmosphereDiagnostics.slang"
 #include "simulation/DoubleSingleCommon.slang"
 #include "simulation/insolation/SolarArcInsolation.slang"
 #include "simulation/interior/CrustDifferentiation.slang"
@@ -32,24 +37,30 @@ struct PlanetMantleDiffusionState {
 
 #ifdef DERIVEAN_DXIL
 ConstantBuffer<RadiativeJumpUniforms> uniforms : register(b0, space2);
+ConstantBuffer<PlanetAtmosphereUniforms> atmosphereUniforms : register(b1, space2);
 StructuredBuffer<GpuMaterialParameters> materialTable : register(t0, space0);
 StructuredBuffer<PlanetCellTopology> planetTopology : register(t1, space0);
 StructuredBuffer<PlanetEdgeGeometry> planetEdges : register(t2, space0);
 StructuredBuffer<PlanetCellState> planetCellStatesInput : register(t3, space0);
 StructuredBuffer<PlanetMantleLayerState> planetMantleLayerStatesInput : register(t4, space0);
 StructuredBuffer<PlanetMantleDiffusionState> planetMantleDiffusionIncrements : register(t5, space0);
+StructuredBuffer<PlanetAtmosphereCellState> planetAtmosphereCellStatesInput : register(t6, space0);
 RWStructuredBuffer<PlanetCellState> planetCellStatesOutput : register(u0, space1);
 RWStructuredBuffer<PlanetMantleLayerState> planetMantleLayerStatesOutput : register(u1, space1);
+RWStructuredBuffer<PlanetAtmosphereCellState> planetAtmosphereCellStatesOutput : register(u2, space1);
 #else
 ConstantBuffer<RadiativeJumpUniforms> uniforms;
+ConstantBuffer<PlanetAtmosphereUniforms> atmosphereUniforms;
 StructuredBuffer<GpuMaterialParameters> materialTable;
 StructuredBuffer<PlanetCellTopology> planetTopology;
 StructuredBuffer<PlanetEdgeGeometry> planetEdges;
 StructuredBuffer<PlanetCellState> planetCellStatesInput;
 StructuredBuffer<PlanetMantleLayerState> planetMantleLayerStatesInput;
 StructuredBuffer<PlanetMantleDiffusionState> planetMantleDiffusionIncrements;
+StructuredBuffer<PlanetAtmosphereCellState> planetAtmosphereCellStatesInput;
 RWStructuredBuffer<PlanetCellState> planetCellStatesOutput;
 RWStructuredBuffer<PlanetMantleLayerState> planetMantleLayerStatesOutput;
+RWStructuredBuffer<PlanetAtmosphereCellState> planetAtmosphereCellStatesOutput;
 #endif
 
 [shader("compute")]
@@ -62,16 +73,19 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
 
     PlanetCellState cellState = planetCellStatesInput[cellIndex];
     const PlanetMantleLayerState currentMantleLayer = planetMantleLayerStatesInput[cellIndex];
+    PlanetAtmosphereCellState atmosphereState = planetAtmosphereCellStatesInput[cellIndex];
     if (uniforms.jumpDeltaSeconds <= 0.0) {
         planetCellStatesOutput[cellIndex] = cellState;
         planetMantleLayerStatesOutput[cellIndex] = currentMantleLayer;
+        planetAtmosphereCellStatesOutput[cellIndex] = atmosphereState;
         return;
     }
     const uint interiorFlags = uint(uniforms.interiorConvectionParameters.w + 0.5);
     const bool enableGeothermalExchange = ((interiorFlags & 1u) != 0u);
     const bool applyRadiativeCooling = (uniforms.radiativeCoolingAndCrustSolidus.x > 0.5);
     const bool applySolarInsolation = uniforms.sunDirectionAndSolarConstant.w > 0.0;
-    if (!enableGeothermalExchange && !applyRadiativeCooling && !applySolarInsolation) {
+    const bool atmosphereEnabled = (atmosphereUniforms.atmosphereFlagsAndThermodynamics.x > 0.5);
+    if (!enableGeothermalExchange && !applyRadiativeCooling && !applySolarInsolation && !atmosphereEnabled) {
         // With no surface thermal forcing the whole mantle is an insulated reservoir.
         applyRadiogenicMantleHeatingGpu(
             uniforms.interiorReservoirParameters.w,
@@ -82,6 +96,7 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
         );
         planetCellStatesOutput[cellIndex] = cellState;
         planetMantleLayerStatesOutput[cellIndex] = currentMantleLayer;
+        planetAtmosphereCellStatesOutput[cellIndex] = atmosphereState;
         return;
     }
     const uint currentMaterialIndex = min(uint(cellState.substrateAndMaterial.z + 0.5), 127u);
@@ -109,8 +124,57 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
     const float minimumEnthalpy = fluidDepthMeters * effectiveFloorSpecificEnthalpy;
     const float maximumEnthalpy = fluidDepthMeters * maximumSpecificEnthalpy;
     float meanAbsorbedSolarFlux = 0.0;
+    float continuousIncidentSolarFlux = 0.0;
+    if (atmosphereEnabled) {
+        consumeAtmosphereOutgassingSourceGpu(atmosphereState);
+    }
+    const float totalAtmosphereColumnMass =
+        max(0.0, atmosphereState.layerColumnMassDoubleSingle.x + atmosphereState.layerColumnMassDoubleSingle.y) +
+        max(0.0, atmosphereState.layerColumnMassDoubleSingle.z + atmosphereState.layerColumnMassDoubleSingle.w);
+    const bool atmosphereActive = atmosphereEnabled && (totalAtmosphereColumnMass > 0.0);
 
-    if (hasFluidColumn && (applyRadiativeCooling || applySolarInsolation)) {
+    if (atmosphereActive) {
+        uint liquidOpticalSlot = currentMaterialIndex;
+        uint solidOpticalSlot = currentMaterialIndex;
+        resolvePhaseOpticalMaterialIndices(
+            thermoMaterialIndex,
+            currentMaterialIndex,
+            materialTable,
+            liquidOpticalSlot,
+            solidOpticalSlot
+        );
+        const GpuMaterialParameters liquidOpticalMaterial = materialTable[liquidOpticalSlot];
+        const GpuMaterialParameters solidOpticalMaterial = materialTable[solidOpticalSlot];
+        if (applySolarInsolation) {
+            continuousIncidentSolarFlux = computeContinuousArcIncidentSolarFluxGpu(
+                unitNormal,
+                uniforms.sunDirectionAndSolarConstant,
+                uniforms.solarArcPhaseParameters,
+                uniforms.solarArcGeometryParameters
+            );
+        }
+        advanceTwoLayerAtmosphereColumnGpu(
+            atmosphereUniforms,
+            material,
+            material,
+            fluidDepthMeters,
+            computeSurfaceSolarAlbedoGpu(liquidOpticalMaterial),
+            computeSurfaceSolarAlbedoGpu(solidOpticalMaterial),
+            liquidOpticalMaterial.opticalSurfaceAndEmission.w,
+            solidOpticalMaterial.opticalSurfaceAndEmission.w,
+            continuousIncidentSolarFlux,
+            applyRadiativeCooling,
+            spaceTemperature,
+            minimumEnthalpy,
+            maximumEnthalpy,
+            uniforms.jumpDeltaSeconds,
+            16u,
+            enthalpyHigh,
+            enthalpyLow,
+            atmosphereState,
+            meanAbsorbedSolarFlux
+        );
+    } else if (hasFluidColumn && (applyRadiativeCooling || applySolarInsolation)) {
         uint liquidOpticalSlot = currentMaterialIndex;
         uint solidOpticalSlot = currentMaterialIndex;
         resolvePhaseOpticalMaterialIndices(
@@ -399,16 +463,59 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
         updatedMaterialIndex
     );
 
-    const float outgoingFlux = hasFluidColumn && applyRadiativeCooling
-        ? computeOutgoingRadiativeFluxWattsPerSquareMeter(
-              materialTable[updatedMaterialIndex].opticalSurfaceAndEmission.w,
-              updatedTemperature,
-              spaceTemperature
-          )
-        : 0.0;
+    float outgoingFlux = 0.0;
+    float instantaneousSurfaceNetFlux = 0.0;
+    if (atmosphereActive) {
+        float surfaceNetLongwaveHeating = 0.0;
+        float surfaceSensibleHeatFlux = 0.0;
+        evaluateTwoLayerAtmosphereDiagnosticsGpu(
+            atmosphereUniforms,
+            atmosphereState,
+            hasFluidColumn,
+            materialTable[updatedMaterialIndex].opticalSurfaceAndEmission.w,
+            updatedTemperature,
+            spaceTemperature,
+            applyRadiativeCooling,
+            outgoingFlux,
+            surfaceNetLongwaveHeating,
+            surfaceSensibleHeatFlux
+        );
+        atmosphereState.outgassingSourceAndInstantaneousFluxes.zw = float2(
+            outgoingFlux,
+            surfaceSensibleHeatFlux
+        );
+        float surfaceAbsorbedShortwaveFlux = 0.0;
+        if (hasFluidColumn && continuousIncidentSolarFlux > 0.0) {
+            const TwoLayerOpticalPropertiesGpu postStepOpticalProperties = evaluateTwoLayerOpticalPropertiesGpu(
+                max(0.0, atmosphereState.layerColumnMassDoubleSingle.x + atmosphereState.layerColumnMassDoubleSingle.y),
+                max(0.0, atmosphereState.layerColumnMassDoubleSingle.z + atmosphereState.layerColumnMassDoubleSingle.w),
+                max(atmosphereUniforms.atmosphereOpticalParameters.x, 0.0),
+                max(atmosphereUniforms.atmosphereOpticalParameters.y, 0.0)
+            );
+            const TwoLayerShortwaveAbsorptionGpu postStepShortwave = evaluateTwoLayerShortwaveAbsorptionGpu(
+                postStepOpticalProperties,
+                computeSurfaceSolarAlbedoGpu(materialTable[updatedMaterialIndex]),
+                continuousIncidentSolarFlux
+            );
+            surfaceAbsorbedShortwaveFlux = postStepShortwave.surfaceAbsorbedShortwaveWattsPerSquareMeter;
+        }
+        instantaneousSurfaceNetFlux =
+            surfaceAbsorbedShortwaveFlux + surfaceNetLongwaveHeating - surfaceSensibleHeatFlux + basalGeothermalFlux;
+    } else {
+        outgoingFlux = hasFluidColumn && applyRadiativeCooling
+            ? computeOutgoingRadiativeFluxWattsPerSquareMeter(
+                  materialTable[updatedMaterialIndex].opticalSurfaceAndEmission.w,
+                  updatedTemperature,
+                  spaceTemperature
+              )
+            : 0.0;
+        if (atmosphereEnabled) {
+            atmosphereState.outgassingSourceAndInstantaneousFluxes.zw = float2(outgoingFlux, 0.0);
+        }
+        instantaneousSurfaceNetFlux = meanAbsorbedSolarFlux + basalGeothermalFlux - outgoingFlux;
+    }
     const float instantaneousEnthalpyRate = hasFluidColumn
-        ? (meanAbsorbedSolarFlux + basalGeothermalFlux - outgoingFlux) *
-            material.heatCapacityAndConductivity.y / fluidDepthMeters
+        ? instantaneousSurfaceNetFlux * material.heatCapacityAndConductivity.y / fluidDepthMeters
         : 0.0;
     const float instantaneousNetRate = computeTemperatureRateFromEnthalpyRate(
         updatedSpecificEnthalpy,
@@ -459,4 +566,5 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
     outputMantleLayer.meltDepletionAndReplenishmentState = meltDepletionAndReplenishmentState;
     outputMantleLayer.replenishedMeltDepletionState = replenishedMeltDepletionState;
     planetMantleLayerStatesOutput[cellIndex] = outputMantleLayer;
+    planetAtmosphereCellStatesOutput[cellIndex] = atmosphereState;
 }

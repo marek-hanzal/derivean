@@ -40,6 +40,10 @@ struct PlanetCellSample {
     double lithosphereThicknessMeters = 0.0;
     double crustBulkDensityKilogramsPerCubicMeter = 3300.0;
     double asthenosphereLog10ViscosityPascalSeconds = 22.29;
+    // Epic #380 / #383: 2-layer dry planetary atmosphere inspection telemetry.
+    double atmosphereSurfacePressurePascals = 0.0;
+    double atmosphereLowerLayerTemperatureKelvin = 0.0;
+    double atmosphereUpperLayerTemperatureKelvin = 0.0;
 };
 
 } // namespace derivean::simulation::planet

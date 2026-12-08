@@ -8,6 +8,7 @@
 #include "LiveSimulationSchedulerTests.hpp"
 #include "LongitudeSignContractTests.hpp"
 #include "ProductionPassPlanContractTests.hpp"
+#include "atmosphere/AtmosphereRadiationContractTests.hpp"
 
 #include "camera/fn/CameraOperations.hpp"
 #include "interior/mantle/fn/MantleThermalProperties.hpp"
@@ -201,6 +202,11 @@ bool verifyFastPhysicsAndMathContracts(render::device::GraphicsDevice& graphicsD
 
     // 6. Production GPU pass-plan parity across toggle combinations & missing-equilibration rejection (#136).
     if (!verifyProductionPassPlanContracts136(graphicsDevice)) {
+        return false;
+    }
+
+    // 7. Active 2-layer planetary atmosphere mass & 7-term energy closure (#383).
+    if (!verifyFastPlanetaryAtmosphereClosure383(graphicsDevice)) {
         return false;
     }
 

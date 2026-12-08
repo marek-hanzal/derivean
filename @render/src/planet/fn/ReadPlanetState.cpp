@@ -1,6 +1,6 @@
 #include "planet/fn/ReadPlanetState.hpp"
 #include "planet/fn/ApplyPlanetSnapshot.hpp"
-#include "planet/fn/TransferPlanetSnapshot.hpp"
+#include "planet/fn/TransferPlanetAtmosphereSnapshot.hpp"
 #include "frame/fn/GpuSubmissionFences.hpp"
 #include "time/fn/SimulationClockOperations.hpp"
 #include <cmath>
@@ -45,15 +45,20 @@ bool harvestCompletedPlanetReadback(
             resources.planetCellCount * static_cast<std::uint32_t>(sizeof(engine::gpu::GpuPlanetCellState));
         const std::uint32_t mantleLayerByteCount =
             resources.planetCellCount * static_cast<std::uint32_t>(sizeof(engine::gpu::GpuPlanetMantleLayerState));
+        const std::uint32_t atmosphereCellByteCount =
+            resources.planetCellCount * static_cast<std::uint32_t>(sizeof(engine::gpu::GpuPlanetAtmosphereCellState));
         if (planetCellCount > 0U &&
             resources.planetReadbackScratch.size() >= planetCellCount &&
             resources.planetMantleLayerReadbackScratch.size() >= planetCellCount &&
-            copyDownloadedPlanetStateAndMantle(
+            resources.planetAtmosphereReadbackScratch.size() >= planetCellCount &&
+            copyDownloadedPlanetStateMantleAndAtmosphere(
                 resources,
                 resources.planetReadbackScratch.data(),
                 planetCellByteCount,
                 resources.planetMantleLayerReadbackScratch.data(),
-                mantleLayerByteCount
+                mantleLayerByteCount,
+                resources.planetAtmosphereReadbackScratch.data(),
+                atmosphereCellByteCount
             )) {
             const auto planetCellSnapshot = std::span<const engine::gpu::GpuPlanetCellState>{
                 resources.planetReadbackScratch.data(), planetCellCount
@@ -61,10 +66,14 @@ bool harvestCompletedPlanetReadback(
             const auto mantleLayerSnapshot = std::span<const engine::gpu::GpuPlanetMantleLayerState>{
                 resources.planetMantleLayerReadbackScratch.data(), planetCellCount
             };
+            const auto atmosphereSnapshot = std::span<const engine::gpu::GpuPlanetAtmosphereCellState>{
+                resources.planetAtmosphereReadbackScratch.data(), planetCellCount
+            };
             if (applyPlanetSnapshotToWorldState(
                     worldState,
                     planetCellSnapshot,
                     mantleLayerSnapshot,
+                    atmosphereSnapshot,
                     resources.pendingPlanetReadback
                 )) {
                 resources.publishedPlanetReadbackGeneration = resources.pendingPlanetReadback.generation;
@@ -125,11 +134,14 @@ bool syncCurrentPlanetStateBlocking(
         planetCellCount == 0U ||
         resources.planetReadbackScratch.size() < planetCellCount ||
         resources.planetMantleLayerReadbackScratch.size() < planetCellCount ||
+        resources.planetAtmosphereReadbackScratch.size() < planetCellCount ||
         residentPlanetBufferIndex >= GpuSimulationResources::kPlanetBufferSlotCount ||
         resources.planetCellStateBuffers[residentPlanetBufferIndex] == nullptr ||
         resources.planetMantleLayerBuffers[residentPlanetBufferIndex] == nullptr ||
+        resources.planetAtmosphereCellStateBuffers[residentPlanetBufferIndex] == nullptr ||
         resources.planetDownloadBuffer == nullptr ||
-        resources.planetMantleLayerDownloadBuffer == nullptr) {
+        resources.planetMantleLayerDownloadBuffer == nullptr ||
+        resources.planetAtmosphereDownloadBuffer == nullptr) {
         return false;
     }
 
@@ -147,13 +159,17 @@ bool syncCurrentPlanetStateBlocking(
         resources.planetCellCount * static_cast<std::uint32_t>(sizeof(engine::gpu::GpuPlanetCellState));
     const std::uint32_t mantleLayerByteCount =
         resources.planetCellCount * static_cast<std::uint32_t>(sizeof(engine::gpu::GpuPlanetMantleLayerState));
-    if (!downloadPlanetStateAndMantleBlocking(
+    const std::uint32_t atmosphereCellByteCount =
+        resources.planetCellCount * static_cast<std::uint32_t>(sizeof(engine::gpu::GpuPlanetAtmosphereCellState));
+    if (!downloadPlanetStateMantleAndAtmosphereBlocking(
             resources,
             residentPlanetBufferIndex,
             resources.planetReadbackScratch.data(),
             planetCellByteCount,
             resources.planetMantleLayerReadbackScratch.data(),
-            mantleLayerByteCount
+            mantleLayerByteCount,
+            resources.planetAtmosphereReadbackScratch.data(),
+            atmosphereCellByteCount
         )) {
         if (retiredPendingAsynchronousReadback) {
             resources.deferredPlanetReadbackRequested = true;
@@ -168,12 +184,16 @@ bool syncCurrentPlanetStateBlocking(
     const auto mantleLayerSnapshot = std::span<const engine::gpu::GpuPlanetMantleLayerState>{
         resources.planetMantleLayerReadbackScratch.data(), planetCellCount
     };
+    const auto atmosphereSnapshot = std::span<const engine::gpu::GpuPlanetAtmosphereCellState>{
+        resources.planetAtmosphereReadbackScratch.data(), planetCellCount
+    };
     // Stamp strictly with the epoch actually submitted and resident in the GPU planet buffer, never
     // with metadata from unsubmitted compute passes recorded on an open command buffer (#87).
     if (!applyPlanetSnapshotToWorldState(
             worldState,
             planetCellSnapshot,
             mantleLayerSnapshot,
+            atmosphereSnapshot,
             metadata
         )) {
         if (retiredPendingAsynchronousReadback) {

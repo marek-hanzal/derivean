@@ -1,5 +1,10 @@
-// Live planetary cell update. The transport, energy, and final material writes commit together from one immutable input cell. (560 lines)
+// Live planetary cell update. The transport, atmosphere, energy, and final material writes commit together from one immutable input cell. (649 lines)
 #include "simulation/PlanetMantleLayerState.slang"
+#include "simulation/atmosphere/AtmosphereEnergyAccounting.slang"
+#include "simulation/atmosphere/PlanetAtmosphereCellState.slang"
+#include "simulation/atmosphere/PlanetAtmosphereUniforms.slang"
+#include "simulation/atmosphere/TwoLayerAtmosphereColumnDriver.slang"
+#include "simulation/atmosphere/TwoLayerAtmosphereDiagnostics.slang"
 #include "simulation/ContinuumViscosity.slang"
 #include "simulation/math/CoriolisRotation.slang"
 #include "simulation/DoubleSingleCommon.slang"
@@ -63,6 +68,7 @@ struct PlanetMantleDiffusionState {
 
 #ifdef DERIVEAN_DXIL
 ConstantBuffer<CellUpdateUniforms> uniforms : register(b0, space2);
+ConstantBuffer<PlanetAtmosphereUniforms> atmosphereUniforms : register(b1, space2);
 StructuredBuffer<PlanetCellTopology> planetTopologies : register(t0, space0);
 StructuredBuffer<PlanetEdgeGeometry> planetEdges : register(t1, space0);
 StructuredBuffer<PlanetCellState> planetCellStatesInput : register(t2, space0);
@@ -70,10 +76,13 @@ StructuredBuffer<PlanetEdgeFlux> planetEdgeFluxes : register(t3, space0);
 StructuredBuffer<GpuMaterialParameters> materialTable : register(t4, space0);
 StructuredBuffer<PlanetMantleLayerState> planetMantleLayerStatesInput : register(t5, space0);
 StructuredBuffer<PlanetMantleDiffusionState> planetMantleDiffusionIncrements : register(t6, space0);
+StructuredBuffer<PlanetAtmosphereCellState> planetAtmosphereCellStatesInput : register(t7, space0);
 RWStructuredBuffer<PlanetCellState> planetCellStatesOutput : register(u0, space1);
 RWStructuredBuffer<PlanetMantleLayerState> planetMantleLayerStatesOutput : register(u1, space1);
+RWStructuredBuffer<PlanetAtmosphereCellState> planetAtmosphereCellStatesOutput : register(u2, space1);
 #else
 ConstantBuffer<CellUpdateUniforms> uniforms;
+ConstantBuffer<PlanetAtmosphereUniforms> atmosphereUniforms;
 StructuredBuffer<PlanetCellTopology> planetTopologies;
 StructuredBuffer<PlanetEdgeGeometry> planetEdges;
 StructuredBuffer<PlanetCellState> planetCellStatesInput;
@@ -81,8 +90,10 @@ StructuredBuffer<PlanetEdgeFlux> planetEdgeFluxes;
 StructuredBuffer<GpuMaterialParameters> materialTable;
 StructuredBuffer<PlanetMantleLayerState> planetMantleLayerStatesInput;
 StructuredBuffer<PlanetMantleDiffusionState> planetMantleDiffusionIncrements;
+StructuredBuffer<PlanetAtmosphereCellState> planetAtmosphereCellStatesInput;
 RWStructuredBuffer<PlanetCellState> planetCellStatesOutput;
 RWStructuredBuffer<PlanetMantleLayerState> planetMantleLayerStatesOutput;
+RWStructuredBuffer<PlanetAtmosphereCellState> planetAtmosphereCellStatesOutput;
 #endif
 
 [shader("compute")]
@@ -177,7 +188,59 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
     float incomingShortwaveFlux = 0.0;
 
     const bool applyRadiativeCooling = uniforms.radiativeCoolingEnabledFlag > 0.5;
-    if (hasFluidColumn && (applyRadiativeCooling || uniforms.sunDirectionAndSolarConstant.w > 0.0)) {
+    PlanetAtmosphereCellState atmosphereState = planetAtmosphereCellStatesInput[cellIndex];
+    const bool atmosphereEnabled = (atmosphereUniforms.atmosphereFlagsAndThermodynamics.x > 0.5);
+    if (atmosphereEnabled) {
+        consumeAtmosphereOutgassingSourceGpu(atmosphereState);
+    }
+    const float totalAtmosphereColumnMass =
+        max(0.0, atmosphereState.layerColumnMassDoubleSingle.x + atmosphereState.layerColumnMassDoubleSingle.y) +
+        max(0.0, atmosphereState.layerColumnMassDoubleSingle.z + atmosphereState.layerColumnMassDoubleSingle.w);
+    const bool atmosphereActive = atmosphereEnabled && (totalAtmosphereColumnMass > 0.0);
+
+    if (atmosphereActive) {
+        uint liquidOpticalMaterialIndex = advectedMaterialIndex;
+        uint solidOpticalMaterialIndex = advectedMaterialIndex;
+        resolvePhaseOpticalMaterialIndices(
+            thermoMaterialIndex,
+            advectedMaterialIndex,
+            materialTable,
+            liquidOpticalMaterialIndex,
+            solidOpticalMaterialIndex
+        );
+        const GpuMaterialParameters liquidOpticalMaterial = materialTable[liquidOpticalMaterialIndex];
+        const GpuMaterialParameters solidOpticalMaterial = materialTable[solidOpticalMaterialIndex];
+        const float incidentSolarFlux = (uniforms.sunDirectionAndSolarConstant.w > 0.0)
+            ? computeInstantaneousIncidentSolarFluxGpu(
+                  unitNormal,
+                  uniforms.sunDirectionAndSolarConstant.xyz,
+                  uniforms.sunDirectionAndSolarConstant.w
+              )
+            : 0.0;
+        const float minimumEnthalpy = updatedDepth * min(spaceSpecificEnthalpy, minimumSpecificEnthalpy);
+        const float maximumEnthalpy = updatedDepth * maximumSpecificEnthalpy;
+        advanceTwoLayerAtmosphereColumnGpu(
+            atmosphereUniforms,
+            material,
+            materialTable[advectedMaterialIndex],
+            updatedDepth,
+            computeSurfaceSolarAlbedoGpu(liquidOpticalMaterial),
+            computeSurfaceSolarAlbedoGpu(solidOpticalMaterial),
+            liquidOpticalMaterial.opticalSurfaceAndEmission.w,
+            solidOpticalMaterial.opticalSurfaceAndEmission.w,
+            incidentSolarFlux,
+            applyRadiativeCooling,
+            spaceTemperature,
+            minimumEnthalpy,
+            maximumEnthalpy,
+            stepSeconds,
+            4u,
+            conservedEnthalpyHigh,
+            conservedEnthalpyLow,
+            atmosphereState,
+            incomingShortwaveFlux
+        );
+    } else if (hasFluidColumn && (applyRadiativeCooling || uniforms.sunDirectionAndSolarConstant.w > 0.0)) {
         uint liquidOpticalMaterialIndex = advectedMaterialIndex;
         uint solidOpticalMaterialIndex = advectedMaterialIndex;
         resolvePhaseOpticalMaterialIndices(
@@ -499,13 +562,38 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
         updatedMaterialIndex
     );
 
-    const float outgoingLongwaveFlux = hasFluidColumn && applyRadiativeCooling
-        ? computeOutgoingRadiativeFluxWattsPerSquareMeter(
-              materialTable[updatedMaterialIndex].opticalSurfaceAndEmission.w,
-              updatedTemperature,
-              spaceTemperature
-          )
-        : 0.0;
+    float outgoingLongwaveFlux = 0.0;
+    if (atmosphereActive) {
+        float surfaceNetLongwaveHeating = 0.0;
+        float surfaceSensibleHeatFlux = 0.0;
+        evaluateTwoLayerAtmosphereDiagnosticsGpu(
+            atmosphereUniforms,
+            atmosphereState,
+            hasFluidColumn,
+            materialTable[updatedMaterialIndex].opticalSurfaceAndEmission.w,
+            updatedTemperature,
+            spaceTemperature,
+            applyRadiativeCooling,
+            outgoingLongwaveFlux,
+            surfaceNetLongwaveHeating,
+            surfaceSensibleHeatFlux
+        );
+        atmosphereState.outgassingSourceAndInstantaneousFluxes.zw = float2(
+            outgoingLongwaveFlux,
+            surfaceSensibleHeatFlux
+        );
+    } else {
+        outgoingLongwaveFlux = hasFluidColumn && applyRadiativeCooling
+            ? computeOutgoingRadiativeFluxWattsPerSquareMeter(
+                  materialTable[updatedMaterialIndex].opticalSurfaceAndEmission.w,
+                  updatedTemperature,
+                  spaceTemperature
+              )
+            : 0.0;
+        if (atmosphereEnabled) {
+            atmosphereState.outgassingSourceAndInstantaneousFluxes.zw = float2(outgoingLongwaveFlux, 0.0);
+        }
+    }
 
     PlanetCellState outputState;
     outputState.depthAndMomentum = float4(updatedDepth, updatedMomentum);
@@ -557,4 +645,5 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
     outputMantleLayer.meltDepletionAndReplenishmentState = meltDepletionAndReplenishmentState;
     outputMantleLayer.replenishedMeltDepletionState = replenishedMeltDepletionState;
     planetMantleLayerStatesOutput[cellIndex] = outputMantleLayer;
+    planetAtmosphereCellStatesOutput[cellIndex] = atmosphereState;
 }
