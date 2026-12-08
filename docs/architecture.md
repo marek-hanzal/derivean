@@ -106,6 +106,8 @@ Planetary volume, depth extrema, elevation and fluid-volume-weighted means use t
 
 The surface HUD uses the signed longwave rule for both the local probe and the planetary horizon. Both report zero longwave flux whenever `enableRadiativeCoolingToSpace` is disabled.
 
+Visible thermal emission uses the sampled temperature and the optical emissivity of the current phase. The local surface and horizon apply magma crust contrast to silicate melt slots using local relief and grain. Reflected sunlight is added separately. With solar insolation disabled, camera exposure stays fixed and the emitter is independent of the Sun direction.
+
 The Slice 1 budget above is the pure-background case. Including shortwave, the planetary ledger closes as $E_{\text{thermal}}(t) + E_{\text{radiated}}(t) - E_{\text{absorbed solar}}(t) = E_{\text{thermal}}(0)$ for the radiative step.
 
 ## Swimming and shoreline contact
