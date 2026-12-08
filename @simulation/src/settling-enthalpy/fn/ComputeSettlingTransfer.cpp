@@ -1,7 +1,7 @@
 #include "settling-enthalpy/fn/ComputeSettlingTransfer.hpp"
 
 #include "gravity/fn/ComputeShellRedistributionWork.hpp"
-#include "material-enthalpy/fn/ComputeMaterialEnthalpy.hpp"
+#include "mixture-cooling/fn/ComputeMixtureEnthalpy.hpp"
 #include "settling-enthalpy/fn/EquilibrateSettlingShell.hpp"
 
 #include <cmath>
@@ -20,14 +20,18 @@ double computeCounterflowEnthalpyJoules(
     const auto& material = configuration.sphere.material;
     const auto& dispersedDonor = inwardVolumeCubicMeters > 0.0 ? outer : inner;
     const auto& carrierDonor = inwardVolumeCubicMeters > 0.0 ? inner : outer;
-    const auto liquidEnthalpy = [&](const materialEnthalpy::MaterialEnthalpyProperties& constituent, double temperatureKelvin) {
-        // At coexistence the mobile liquid carries the fusion energy of its own phase.
-        return materialEnthalpy::computeMaterialSensibleEnthalpyJoulesPerKilogram(
-            constituent, temperatureKelvin, configuration.referenceTemperatureKelvin) +
-            materialEnthalpy::computeMaterialLatentEnthalpyJoulesPerKilogram(constituent, 1.0);
+    const auto transportEnthalpy = [&](const materialEnthalpy::MaterialEnthalpyProperties& constituent,
+        mixtureCooling::MixtureEquilibrium donor) {
+        // An isothermal transition can store phase progress at fixed temperature. For a melting interval
+        // the model stores one bulk composition, so its transported enthalpy follows the same equilibrium curve.
+        if (constituent.fusion.solidusKelvin == constituent.fusion.liquidusKelvin) {
+            donor.isothermalMeltFraction = 1.0;
+        }
+        return mixtureCooling::computeConstituentSpecificEnthalpyJoulesPerKilogram(
+            constituent, donor, configuration.referenceTemperatureKelvin);
     };
-    const double dispersedEnthalpy = liquidEnthalpy(configuration.dispersedEnthalpy, dispersedDonor.temperatureKelvin);
-    const double carrierEnthalpy = liquidEnthalpy(configuration.carrierEnthalpy, carrierDonor.temperatureKelvin);
+    const double dispersedEnthalpy = transportEnthalpy(configuration.dispersedEnthalpy, dispersedDonor);
+    const double carrierEnthalpy = transportEnthalpy(configuration.carrierEnthalpy, carrierDonor);
     return inwardVolumeCubicMeters * (material.dispersedDensityKilogramsPerCubicMeter * dispersedEnthalpy -
         material.carrierDensityKilogramsPerCubicMeter * carrierEnthalpy);
 }

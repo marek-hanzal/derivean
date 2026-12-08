@@ -20,7 +20,9 @@ radialSegregation::RadialSettlingFace computeMobileSettlingFlow(
     }
     const auto fullArea = radialSegregation::computeRadialSettlingFace(material, faceRadiusMeters, enclosedMassKilograms,
         outer.dispersedFractionOfCell / outerLiquid, inner.dispersedFractionOfCell / innerLiquid);
-    return {openFraction * fullArea.inwardRateCubicMetersPerSecond, openFraction * fullArea.maximumRateCubicMetersPerSecond};
+    // The concentration evolves in the liquid volume of either cell. Its liquid fraction is
+    // at least the open fraction, so using full area with total cell volume bounds both donors.
+    return {openFraction * fullArea.inwardRateCubicMetersPerSecond, fullArea.maximumRateCubicMetersPerSecond};
 }
 
 double limitMobileTransferCubicMeters(

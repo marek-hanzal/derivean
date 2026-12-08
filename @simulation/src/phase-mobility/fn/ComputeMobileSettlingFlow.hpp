@@ -6,6 +6,7 @@
 
 namespace derivean::simulation::phaseMobility {
 
+// The rate uses the mobile area. The maximum rate is the full-area bound for a Courant step using total volume.
 [[nodiscard]] radialSegregation::RadialSettlingFace computeMobileSettlingFlow(
     const dropletSettling::LiquidSettlingProperties& material, double faceRadiusMeters, double enclosedMassKilograms,
     MobileVolumes outer, MobileVolumes inner

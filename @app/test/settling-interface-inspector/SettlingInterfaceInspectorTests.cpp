@@ -74,8 +74,8 @@ bool verifySettlingInterfaceInspector(const render::device::GraphicsDevice& grap
         value("interface-transferred") > 0.0 && click("reset-time");
     const bool partial = click("jump-one-second") && click("jump-one-second") &&
         content("simulation-time") == "2.0 s" && content("interface-outer-temperature") == "1811.00 K" &&
-        value("interface-outer-iron-melt") > 60.0 && value("interface-outer-iron-melt") < 70.0 &&
-        value("interface-flow") > 1.0 && value("interface-flow") < 2.0;
+        value("interface-outer-iron-melt") > 15.0 && value("interface-outer-iron-melt") < 25.0 &&
+        value("interface-flow") > 0.7 && value("interface-flow") < 0.9;
     const bool frozen = click("jump-one-second") && content("simulation-time") == "3.0 s" &&
         content("interface-outer-iron-melt") == "0.0%" && value("interface-inner-iron-melt") > 0.0 &&
         content("interface-flow") == "0.000 kg/(m²·s)" && value("interface-outer-iron-stock") > 1.0;

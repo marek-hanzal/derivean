@@ -37,9 +37,23 @@ int runSettlingInterfaceCoolingTests() {
     const auto frozen = computeMobileSettlingFlow(material, fixtureRadius, enclosedMass, {}, innerLiquid);
     expect(mobile.inwardRateCubicMetersPerSecond == full.inwardRateCubicMetersPerSecond &&
         partiallyMolten.inwardRateCubicMetersPerSecond == 0.5 * full.inwardRateCubicMetersPerSecond &&
+        partiallyMolten.maximumRateCubicMetersPerSecond == full.maximumRateCubicMetersPerSecond &&
+        frozen.maximumRateCubicMetersPerSecond == 0.0 &&
         frozen.inwardRateCubicMetersPerSecond == 0.0 &&
         computeMobileSettlingFlow(material, fixtureRadius, enclosedMass, {0.0, 0.75}, innerLiquid).inwardRateCubicMetersPerSecond == 0.0,
         "an all-liquid face uses the shared law, with transport area and mobile donors limiting partial melt");
+    // Reproduce a thin connected melt fraction without relying on the donor cap for time stability.
+    constexpr double liquidFraction = 0.001;
+    constexpr double dispersedFractionInLiquid = 0.13;
+    constexpr double unitCellVolume = 1.0;
+    const MobileVolumes nearSolidus{liquidFraction * dispersedFractionInLiquid, liquidFraction * (1.0 - dispersedFractionInLiquid)};
+    const auto narrowFlow = computeMobileSettlingFlow(material, fixtureRadius, enclosedMass, nearSolidus, nearSolidus);
+    const double halfCourantSeconds = 0.5 * unitCellVolume / narrowFlow.maximumRateCubicMetersPerSecond;
+    const double requested = halfCourantSeconds * narrowFlow.inwardRateCubicMetersPerSecond;
+    expect(requested > 0.0 && requested < nearSolidus.dispersedFractionOfCell * unitCellVolume &&
+        limitMobileTransferCubicMeters(requested, nearSolidus, nearSolidus, unitCellVolume, unitCellVolume) == requested,
+        "an almost frozen cell respects its mobile inventory at the Courant limit before the donor cap");
+
     const MobileVolumes partiallyMoltenOuter{0.125, 0.25};
     const MobileVolumes partiallyMoltenInner{0.25, 0.125};
     expect(limitMobileTransferCubicMeters(20.0, partiallyMoltenOuter, partiallyMoltenInner, 4.0, 10.0) == 0.5 &&
@@ -49,14 +63,21 @@ int runSettlingInterfaceCoolingTests() {
     const double fusionTemperature = configuration.dispersedEnthalpy.fusion.liquidusKelvin;
     const settlingEnthalpy::SettlingThermalShell outer{0.25, 0.0, 0.0, {fusionTemperature, 0.20}};
     const settlingEnthalpy::SettlingThermalShell inner{0.25, 0.0, 0.0, {fusionTemperature, 0.80}};
-    const auto specificLiquidEnthalpy = [&](const materialEnthalpy::MaterialEnthalpyProperties& properties) {
+    const auto sensibleEnthalpy = [&](const materialEnthalpy::MaterialEnthalpyProperties& properties) {
         return materialEnthalpy::computeMaterialSensibleEnthalpyJoulesPerKilogram(
-            properties, fusionTemperature, configuration.referenceTemperatureKelvin) + properties.fusion.fusionEnthalpyJoulesPerKilogram;
+            properties, fusionTemperature, configuration.referenceTemperatureKelvin);
     };
-    const double expectedTransfer = material.dispersedDensityKilogramsPerCubicMeter * specificLiquidEnthalpy(configuration.dispersedEnthalpy)
-        - material.carrierDensityKilogramsPerCubicMeter * specificLiquidEnthalpy(configuration.carrierEnthalpy);
+    const auto& dispersed = configuration.dispersedEnthalpy;
+    const auto& carrier = configuration.carrierEnthalpy;
+    const double carrierMelt = (fusionTemperature - carrier.fusion.solidusKelvin) /
+        (carrier.fusion.liquidusKelvin - carrier.fusion.solidusKelvin);
+    const double expectedTransfer = material.dispersedDensityKilogramsPerCubicMeter *
+        (sensibleEnthalpy(dispersed) + dispersed.fusion.fusionEnthalpyJoulesPerKilogram) -
+        material.carrierDensityKilogramsPerCubicMeter *
+        (sensibleEnthalpy(carrier) + carrierMelt * carrier.fusion.fusionEnthalpyJoulesPerKilogram);
     const double transfer = settlingEnthalpy::computeCounterflowEnthalpyJoules(configuration, 1.0, inner.equilibrium, outer.equilibrium);
-    expect(std::abs(transfer / expectedTransfer - 1.0) < 1.0e-14, "transport carries liquid enthalpy through mixed-phase cells");
+    expect(std::abs(transfer / expectedTransfer - 1.0) < 1.0e-14,
+        "isothermal liquid carries its fusion enthalpy, and a melting interval follows the bulk equilibrium curve");
 
     const auto initial = evaluateSettlingInterfaceCooling(configuration, 0.0, conductivity, emissivity);
     const auto flowing = evaluateSettlingInterfaceCooling(configuration, 2.0, conductivity, emissivity);
@@ -84,6 +105,18 @@ int runSettlingInterfaceCoolingTests() {
         insulated->currentInwardFlowKilogramsPerSquareMeterSecond > 0.0 &&
         insulated->displacedMassKilogramsPerSquareMeter > blocked->displacedMassKilogramsPerSquareMeter,
         "the insulated control at the same age still transports iron");
+    // With no radiative loss, only the measured settling work can warm the initially uniform pair.
+    const auto sensibleCapacityPerArea = [&](const settlingEnthalpy::CoupledShellReading& shell) {
+        return (shell.dispersedMassKilograms * dispersed.liquidSpecificHeatJoulesPerKilogramKelvin +
+            shell.carrierMassKilograms * carrier.solidSpecificHeatJoulesPerKilogramKelvin) / area;
+    };
+    const double maximumWarming = insulated->localGravitationalHeatJoulesPerSquareMeter /
+        std::min(sensibleCapacityPerArea(insulated->inner), sensibleCapacityPerArea(insulated->outer));
+    for (const auto* shell : {&insulated->inner, &insulated->outer}) {
+        const double warming = shell->temperatureKelvin - fusionTemperature;
+        expect(shell->dispersedMeltFraction == 1.0 && warming >= -1.0e-9 && warming <= maximumWarming + 1.0e-9,
+            "the insulated pair stays molten and gains only the temperature allowed by gravitational work");
+    }
     for (const auto* state : {&*flowing, &*blocked, &*later, &*insulated, &*refined}) {
         const double independentlyMeasuredRelease = -state->bindingEnergyChangeJoulesPerSquareMeter;
         const double heatAndRadiation = state->materialEnthalpyChangeJoulesPerSquareMeter + state->emittedJoulesPerSquareMeter;

@@ -76,7 +76,7 @@ bool verifyCoolingSettlingInspector(const render::device::GraphicsDevice& graphi
         content("coupled-sphere-phase-plot") != initialPhase && content("coupled-sphere-flux-plot") != initialFlux &&
         content("coupled-sphere-shallow-melt") == "0.0%" && content("coupled-sphere-shallow-flux") == "0.000 kg/(m²·s)" &&
         content("coupled-sphere-deep-melt") == "100.0%" && value("coupled-sphere-deep-flux") > 4.0 &&
-        value("coupled-sphere-surface-temperature") < 1710.0 && value("coupled-sphere-surface-temperature") > 1700.0 &&
+        value("coupled-sphere-surface-temperature") < 1705.0 && value("coupled-sphere-surface-temperature") > 1695.0 &&
         value("coupled-sphere-energy-to-space") > 0.0;
     const double emittedAtOneSecond = value("coupled-sphere-energy-to-space");
     const bool later = click("jump-ten-seconds") && content("simulation-time") == "11.0 s" &&

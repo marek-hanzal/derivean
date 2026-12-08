@@ -138,6 +138,7 @@ std::optional<SettlingInterfaceCoolingState> evaluateSettlingInterfaceCooling(
             outerMobile, innerMobile);
         double step = std::min(elapsedSeconds - currentSeconds, std::max(firstStep, currentSeconds * growth));
         if (flow.inwardRateCubicMetersPerSecond != 0.0) {
+            // Refine split transport along with cooling, capped at half the monotone Courant limit.
             step = std::min(step, std::min(0.5, growth) * std::min(innerVolume, outerVolume) / flow.maximumRateCubicMetersPerSecond);
         }
         bool advanced = false;

@@ -53,6 +53,8 @@ int runCoolingSettlingSphereTests() {
         std::abs(deep.inwardDispersedFluxKilogramsPerSquareMeterSecond /
             sample(*refined, 1000.0).inwardDispersedFluxKilogramsPerSquareMeterSecond - 1.0) < 0.001,
         "refinement preserves surface cooling, shallow arrest and deep flow");
+    expect(std::abs(dark->surfaceTemperatureKelvin - initial->surfaceTemperatureKelvin) < 1.0e-3,
+        "an insulated sphere near its initially uniform surface warms only on the scale of local settling work");
     expect(tenSeconds->emittedJoules > second->emittedJoules &&
         tenSeconds->surfaceTemperatureKelvin < second->surfaceTemperatureKelvin && dark->emittedJoules == 0.0,
         "radiative energy keeps accumulating in the regulated experiment");
