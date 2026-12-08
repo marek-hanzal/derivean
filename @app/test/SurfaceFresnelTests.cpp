@@ -33,7 +33,8 @@ bool verifySurfaceMaterialFresnel(const render::device::GraphicsDevice& graphics
     std::ranges::fill(world.initialPlanetState.bedrockElevationMeters, 0.0);
     std::ranges::fill(world.initialPlanetState.fluidDepthMeters, configuration.referenceFluidDepthMeters);
     world.currentPlanetState = world.initialPlanetState;
-    world.currentPlanetState.surfaceAtmosphericPressurePascals = 101325.0;
+    // Keep atmospheric extinction out of the angular comparison.
+    world.currentPlanetState.surfaceAtmosphericPressurePascals = 0.0;
 
     render::simulation::GpuSimulationEngine simulation;
     render::world::WorldRenderer renderer;
