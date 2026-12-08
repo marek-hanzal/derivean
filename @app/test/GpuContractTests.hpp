@@ -6,6 +6,7 @@
 namespace derivean::application::test {
 
 bool verifyProbeHorizonSeamUpload(const render::device::GraphicsDevice& graphicsDevice);
+bool verifyResidentHorizonSeam(const render::device::GraphicsDevice& graphicsDevice);
 bool verifyProbeReadbackMapRecovery(const render::device::GraphicsDevice& graphicsDevice);
 
 // Verifies issue #73: race-free two-way GPU AMR coupling produces bit-identical results across

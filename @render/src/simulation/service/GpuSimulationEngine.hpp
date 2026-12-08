@@ -149,6 +149,9 @@ public:
     SDL_GPUBuffer* activeSurfaceCellStateBuffer() const noexcept {
         return resources_.surfaceCellStateBuffers[resources_.activeSurfaceBufferIndex];
     }
+    const engine::voxel::SurfaceAnchor& residentSurfaceAnchor() const noexcept {
+        return persistence_.activeRegionHistory.currentAnchor;
+    }
     SDL_GPUBuffer* materialTableBuffer() const noexcept { return resources_.materialTableBuffer; }
     glm::uvec4 rigidSurfaceMaterialSlots() const noexcept { return resources_.rigidSurfaceMaterialSlots; }
     const engine::gpu::GpuSurfaceProbeResult& latestProbeResult() const noexcept {

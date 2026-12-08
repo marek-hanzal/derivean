@@ -1,4 +1,4 @@
-// Records the world render passes together so the globe, local surface, horizon, shadows and sky share the same camera and render targets (1341 lines).
+// Records the world render passes together so the globe, local surface, horizon, shadows and sky share the same camera and render targets (1349 lines).
 #include "world/service/WorldRenderer.hpp"
 
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
@@ -620,11 +620,6 @@ void WorldRenderer::drawWorld(
                 static_cast<float>(worldState.surfaceAnchor.upAxis.coordinateY),
                 static_cast<float>(worldState.surfaceAnchor.upAxis.coordinateZ),
             };
-            const glm::vec3 anchorEast{
-                static_cast<float>(worldState.surfaceAnchor.eastAxis.coordinateX),
-                static_cast<float>(worldState.surfaceAnchor.eastAxis.coordinateY),
-                static_cast<float>(worldState.surfaceAnchor.eastAxis.coordinateZ),
-            };
             const glm::vec3 firstCellDir{
                 static_cast<float>(planetGrid.cellDirections[0].coordinateX),
                 static_cast<float>(planetGrid.cellDirections[0].coordinateY),
@@ -766,19 +761,32 @@ void WorldRenderer::drawWorld(
                 }
             }
 
-            // Upload the 48 closest spherical Delaunay triangles in the active anchor ENU basis so
-            // SurfaceEmitVisibleQuads smoothly morphs D3's outer collar onto exact live planetary elevation (#108).
+            // The local mesh and shadow casters sample the seam in the coordinate frame of the GPU cells.
+            // A queued shift has already advanced the camera's anchor, but the resident cells still use the old basis.
+            const auto& seamPatchAnchor = hasPendingSurfaceShift
+                ? gpuSimulationEngine.residentSurfaceAnchor()
+                : worldState.surfaceAnchor;
+            const glm::vec3 seamPatchUp{
+                static_cast<float>(seamPatchAnchor.upAxis.coordinateX),
+                static_cast<float>(seamPatchAnchor.upAxis.coordinateY),
+                static_cast<float>(seamPatchAnchor.upAxis.coordinateZ),
+            };
+            const glm::vec3 seamPatchEast{
+                static_cast<float>(seamPatchAnchor.eastAxis.coordinateX),
+                static_cast<float>(seamPatchAnchor.eastAxis.coordinateY),
+                static_cast<float>(seamPatchAnchor.eastAxis.coordinateZ),
+            };
             const bool needsSeamPatchRebuild =
                 drawLocalSurfaceDomains &&
                 ((horizonSeamTriangleCount_ == 0U) ||
                  (cachedSeamPatchPlanetCellCount_ != planetGrid.totalCellCount) ||
-                 (glm::length(anchorUp - cachedSeamPatchAnchorUp_) > 1.0e-7f) ||
-                 (glm::length(anchorEast - cachedSeamPatchAnchorEast_) > 1.0e-7f));
+                 (glm::length(seamPatchUp - cachedSeamPatchAnchorUp_) > 1.0e-7f) ||
+                 (glm::length(seamPatchEast - cachedSeamPatchAnchorEast_) > 1.0e-7f));
             if (needsSeamPatchRebuild && horizonSeamPatchBuffer_ != nullptr && horizonSeamPatchUploadBuffer_ != nullptr) {
                 horizonSeamTriangleCount_ = 0U;
                 std::array<GpuHorizonSeamTriangle, kMaxHorizonSeamTriangles> seamTriangles{};
                 const std::uint32_t seamCount =
-                    engine::gpu::buildHorizonSeamPatchTriangles(planetGrid, worldState.surfaceAnchor, seamTriangles);
+                    engine::gpu::buildHorizonSeamPatchTriangles(planetGrid, seamPatchAnchor, seamTriangles);
                 if (seamCount > 0U) {
                     const std::uint32_t bytes =
                         seamCount * static_cast<std::uint32_t>(sizeof(GpuHorizonSeamTriangle));
@@ -790,8 +798,8 @@ void WorldRenderer::drawWorld(
                         SDL_UploadToGPUBuffer(resetPass, &src, &dst, false);
                         horizonUploadCommandBuffer_ = commandBuffer;
                         horizonSeamTriangleCount_ = seamCount;
-                        cachedSeamPatchAnchorUp_ = anchorUp;
-                        cachedSeamPatchAnchorEast_ = anchorEast;
+                        cachedSeamPatchAnchorUp_ = seamPatchUp;
+                        cachedSeamPatchAnchorEast_ = seamPatchEast;
                         cachedSeamPatchPlanetCellCount_ = planetGrid.totalCellCount;
                     }
                 }

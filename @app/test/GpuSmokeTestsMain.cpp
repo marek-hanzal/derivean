@@ -1,4 +1,4 @@
-// Cohesive native GPU test runner and benchmark harness with --fast, --only <suite> filter, and per-suite timings (650 lines).
+// Cohesive native GPU test runner and benchmark harness with --fast, --only <suite> filter, and per-suite timings (656 lines).
 #include "AblationExperimentDurationContractTests.hpp"
 #include "FlatMapProjectionContractTests.hpp"
 #include "GpuContractTests.hpp"
@@ -121,6 +121,8 @@ int main(int argumentCount, char** argumentValues) {
             ok = application::test::verifySolarAstronomyAndCoriolis79(graphicsDevice);
         } else if (std::strcmp(suiteName, "probe-seam") == 0) {
             ok = application::test::verifyProbeHorizonSeamUpload(graphicsDevice);
+        } else if (std::strcmp(suiteName, "resident-horizon-seam") == 0) {
+            ok = application::test::verifyResidentHorizonSeam(graphicsDevice);
         } else if (std::strcmp(suiteName, "probe-viscosity") == 0) {
             ok = application::test::verifySurfaceProbeViscosity(graphicsDevice);
         } else if (std::strcmp(suiteName, "probe-sampling") == 0) {
@@ -421,6 +423,9 @@ int main(int argumentCount, char** argumentValues) {
     const bool horizonSubmissionVerified = runTimedSuite("horizonSubmission270", [&]() {
         return application::test::verifyHorizonSubmissionRecovery(graphicsDevice);
     });
+    const bool residentHorizonSeamVerified = runTimedSuite("residentHorizonSeam275", [&]() {
+        return application::test::verifyResidentHorizonSeam(graphicsDevice);
+    });
     const bool radiativeCoolingVerified = runTimedSuite("radiativeSlice1And76", [&]() {
         return application::test::verifyRadiativeCoolingAndDeepTimeJump(graphicsDevice);
     });
@@ -566,6 +571,7 @@ int main(int argumentCount, char** argumentValues) {
         landingMaterializationVerified &&
         surfaceReadbackVerified &&
         horizonSubmissionVerified &&
+        residentHorizonSeamVerified &&
         radiativeCoolingVerified &&
         asyncReadbackVerified &&
         localGameClockVerified &&
