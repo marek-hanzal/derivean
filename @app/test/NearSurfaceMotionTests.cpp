@@ -1,10 +1,11 @@
-// Cohesive offscreen surface regression for material-driven motion, geometry seams, and anchor-stable shading (321 lines).
+// Cohesive offscreen surface regression for material-driven motion, geometry seams, and anchor-stable shading (326 lines).
 #include "GpuContractTests.hpp"
 
 #include "camera/fn/CameraOperations.hpp"
 #include "gpu/constant/GpuSurfaceDomainConstants.hpp"
 #include "material/fn/PhaseEquilibrium.hpp"
 #include "planet/fn/InitializePlanetState.hpp"
+#include "world/constant/LocalSurfaceColorDepth.hpp"
 #include "world/fn/SimulationWorldFunctions.hpp"
 #include "world/service/WorldRenderer.hpp"
 
@@ -145,6 +146,10 @@ bool verifyNearSurfaceMotion(const render::device::GraphicsDevice& graphicsDevic
         frame.colors.assign(bytes, bytes + imageBytes);
         frame.depths.resize(imageSide * imageSide);
         std::memcpy(frame.depths.data(), bytes + imageBytes, imageBytes);
+        // Keep the motion threshold and ray agreement in the test camera's original projection.
+        for (float& depth : frame.depths) {
+            depth /= render::world::localSurfaceColorDepthScale;
+        }
         SDL_UnmapGPUTransferBuffer(device, transfer.get());
         return true;
     };

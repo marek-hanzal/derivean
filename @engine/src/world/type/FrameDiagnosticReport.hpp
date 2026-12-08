@@ -1,5 +1,6 @@
 #pragma once
 
+#include "astronomy/type/DoubleDoubleValue.hpp"
 #include "camera/type/OrbitalDiagnosticOverlayMode.hpp"
 #include "camera/type/ViewMode.hpp"
 #include "planet/type/PlanetCellSample.hpp"
@@ -36,7 +37,7 @@ struct FrameDiagnosticReport {
     simulation::planet::PlanetDiagnostics planetDiagnostics;
     voxel::SurfaceAnchor landedAnchor;
     double playerLongitudeDegrees = 0.0;
-    double worldSolarDaySeconds = 0.0;
+    simulation::astronomy::DoubleDoubleValue worldElapsedMeanSolarDays{};
 
     bool hasInspectedPlanetCell = false;
     simulation::planet::PlanetCellSample inspectedPlanetCell;

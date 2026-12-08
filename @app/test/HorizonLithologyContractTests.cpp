@@ -1,11 +1,13 @@
-// The same offscreen renderer and crosshair fixture compare lithology and depth-weighted phase across horizon LODs (369 lines).
+// Shared offscreen horizon captures compare lithology, depth-weighted phase and thermal emission across LODs (541 lines).
 #include "HorizonLithologyContractTests.hpp"
 
 #include "camera/fn/CameraOperations.hpp"
 #include "device/service/GraphicsDevice.hpp"
+#include "gpu/constant/GpuSurfaceDomainConstants.hpp"
 #include "material/fn/PhaseEquilibrium.hpp"
 #include "math/fn/Vector3DoubleOperations.hpp"
 #include "planet/fn/InitializePlanetState.hpp"
+#include "planet/fn/InspectPlanetState.hpp"
 #include "simulation/service/GpuSimulationEngine.hpp"
 #include "sphere/fn/BuildVoronoiSphereGrid.hpp"
 #include "voxel/fn/SurfaceAnchorFunctions.hpp"
@@ -60,9 +62,14 @@ bool captureHorizon(
     if (commands == nullptr) {
         return false;
     }
-    renderer.drawWorld(
-        commands, colorTarget, depthTarget, {imageSide, imageSide}, simulationEngine, world, viewProjection, cameraPosition, {0.0f, 1.0f, 0.0f}
-    );
+    if (!renderer.drawWorld(
+            commands, colorTarget, depthTarget, {imageSide, imageSide}, simulationEngine, world, viewProjection,
+            cameraPosition, {0.0f, 1.0f, 0.0f}
+        )) {
+        SDL_CancelGPUCommandBuffer(commands);
+        renderer.resolveHorizonSubmission(commands, false);
+        return false;
+    }
     auto* copyPass = SDL_BeginGPUCopyPass(commands);
     if (copyPass == nullptr) {
         SDL_CancelGPUCommandBuffer(commands);
@@ -203,6 +210,168 @@ bool verifyDepthWeightedHorizonPhase(
         passed = passed && viewPassed;
     }
     return passed;
+}
+
+
+bool verifyInterpolatedHorizonEmission(
+    const render::device::GraphicsDevice& graphicsDevice,
+    render::world::WorldRenderer& renderer,
+    SDL_GPUTexture* colorTarget,
+    SDL_GPUTexture* depthTarget,
+    SDL_GPUTransferBuffer* download
+) {
+    using namespace simulation::math;
+    constexpr auto thermalMaterial = MaterialIdentifier::SilicateMagma;
+    constexpr double coldDepthMeters = 30.0;
+    constexpr double hotDepthMeters = 0.1;
+    constexpr double coldTemperatureKelvin = 300.0;
+    constexpr double hotTemperatureKelvin = 1950.0;
+    constexpr double flightTargetNorthMeters = 23500.0; // Beyond the active D3 footprint.
+    constexpr float flightHeightMeters = 10000.0f;
+
+    auto world = engine::world::createInitialSimulationWorld(42ULL);
+    world.planetConfiguration.primaryFluidMaterial = thermalMaterial;
+    world.planetConfiguration.astronomyConfiguration.enableSolarInsolation = false;
+    world.planetConfiguration.initialTemperatureAnomalyKelvin = 0.0;
+    world.planetConfiguration.initialWaveAmplitudeMeters = 0.0;
+    world.initialPlanetState = simulation::planet::initializePlanetState(world.planetGrid, world.planetConfiguration);
+    engine::world::switchActiveViewMode(world, engine::camera::ViewMode::SurfaceVoxels);
+    world.cameraState.isWalkModeEnabled = false;
+
+    const auto triangle = simulation::sphere::locateDelaunayBarycentric(world.planetGrid, {1.0, 0.0, 0.0});
+    const auto& corners = triangle.vertexCellIndices;
+    const auto& directions = world.planetGrid.cellDirections;
+    const auto hotEdge = addVectors(directions[corners[1]], directions[corners[2]]);
+    const double coldSpecificEnthalpy = simulation::material::computeSpecificEnthalpyEquivalentKelvin(
+        coldTemperatureKelvin, thermalMaterial
+    );
+    const double hotSpecificEnthalpy = simulation::material::computeSpecificEnthalpyEquivalentKelvin(
+        hotTemperatureKelvin, thermalMaterial
+    );
+
+    const auto paintColumn = [&](std::uint32_t cellIndex, double depthMeters, double specificEnthalpy,
+                                 const simulation::material::PhaseEquilibriumState& phase) {
+        auto& state = world.initialPlanetState;
+        state.fluidDepthMeters[cellIndex] = depthMeters;
+        state.depthTemperatureProduct[cellIndex] = depthMeters * specificEnthalpy;
+        state.bedrockElevationMeters[cellIndex] = world.planetConfiguration.referenceFluidDepthMeters - depthMeters;
+        state.temperatureKelvin[cellIndex] = phase.temperatureKelvin;
+        state.cellMaterialIdentifiers[cellIndex] = phase.effectiveMaterialIdentifier;
+        state.solidFraction[cellIndex] = phase.solidFraction;
+    };
+    const auto paintUniform = [&](double specificEnthalpy) {
+        const auto phase = simulation::material::equilibratePhaseFromEnthalpy(specificEnthalpy, thermalMaterial);
+        for (std::uint32_t cellIndex = 0; cellIndex < world.planetGrid.totalCellCount; ++cellIndex) {
+            paintColumn(cellIndex, hotDepthMeters, specificEnthalpy, phase);
+        }
+    };
+    const auto coldPhase = simulation::material::equilibratePhaseFromEnthalpy(coldSpecificEnthalpy, thermalMaterial);
+    const auto renderColumn = [&](HorizonCapture& capture) {
+        world.currentPlanetState = world.initialPlanetState;
+        render::simulation::GpuSimulationEngine simulation;
+        return simulation.initialize(graphicsDevice, world) &&
+            simulation.syncCurrentPlanetStateBlocking(world) &&
+            captureHorizon(graphicsDevice, renderer, simulation, world, colorTarget, depthTarget, download, capture);
+    };
+
+    // The radial rays use the same centroid midway through the 350–400 km parent blend
+    // and on both sides of the N=2/N=1 mesh exchange. Fly samples near the hot edge.
+    constexpr std::array heightsMeters{375000.0f, 399999.5f, 400000.5f, flightHeightMeters};
+    std::array<HorizonCapture, heightsMeters.size()> mixedCaptures{};
+    bool passed = true;
+    for (std::size_t viewIndex = 0; viewIndex < heightsMeters.size(); ++viewIndex) {
+        const float altitudeMeters = heightsMeters[viewIndex];
+        const bool flightView = altitudeMeters == flightHeightMeters;
+        const double coldWeight = flightView ? 0.005 : 1.0 / 3.0;
+        const auto targetDirection = normalizeVector(addVectors(
+            scaleVector(directions[corners[0]], coldWeight), scaleVector(hotEdge, 0.5 * (1.0 - coldWeight))
+        ));
+        world.surfaceAnchor = engine::voxel::buildSurfaceAnchorAtDirection(world.planetGrid, targetDirection);
+        world.cameraState.surfaceYawRadians = 0.0f;
+        world.cameraState.surfacePitchRadians = -1.57079632679f;
+        if (flightView) {
+            const auto eyeGroundDirection = engine::voxel::convertLocalOffsetToPlanetDirection(
+                world.surfaceAnchor, 0.0, -flightTargetNorthMeters
+            );
+            world.surfaceAnchor = engine::voxel::buildSurfaceAnchorAtDirection(world.planetGrid, eyeGroundDirection);
+            const double radiusMeters = world.planetConfiguration.planetRadiusMeters;
+            const double targetEast = radiusMeters * computeDotProduct(targetDirection, world.surfaceAnchor.eastAxis);
+            const double targetNorth = radiusMeters * computeDotProduct(targetDirection, world.surfaceAnchor.northAxis);
+            if (std::max(std::abs(targetEast), std::abs(targetNorth)) <=
+                engine::gpu::gpuSurfaceHorizonClipHalfExtentMeters) {
+                std::fprintf(stderr, "[test-gpu] #305 flight target falls inside D3\n");
+                return false;
+            }
+            const double targetUp =
+                radiusMeters * (computeDotProduct(targetDirection, world.surfaceAnchor.upAxis) - 1.0);
+            world.cameraState.surfaceYawRadians = static_cast<float>(std::atan2(targetEast, targetNorth));
+            world.cameraState.surfacePitchRadians = static_cast<float>(std::atan2(
+                targetUp - altitudeMeters, std::hypot(targetEast, targetNorth)
+            ));
+            world.cameraState.surfacePositionMeters = {0.0f, altitudeMeters, 0.0f};
+        } else {
+            const auto forward = engine::camera::computeSurfaceForwardDirection(world.cameraState);
+            world.cameraState.surfacePositionMeters = forward * (altitudeMeters / forward.y);
+        }
+
+        paintUniform(hotSpecificEnthalpy);
+        paintColumn(corners[0], coldDepthMeters, coldSpecificEnthalpy, coldPhase);
+        auto& mixed = mixedCaptures[viewIndex];
+        if (!renderColumn(mixed)) {
+            return false;
+        }
+        // Ground truth comes from the committed GPU readback, with independently known
+        // barycentric coordinates and source column amounts in this fixture.
+        const auto observed = simulation::planet::samplePlanetContinuousAtDirection(
+            world.planetGrid, world.planetConfiguration, world.currentPlanetState, targetDirection
+        );
+        const double coldWeightedDepth = coldWeight * coldDepthMeters;
+        const double hotWeightedDepth = (1.0 - coldWeight) * hotDepthMeters;
+        const double expectedSpecificEnthalpy =
+            (coldWeightedDepth * coldSpecificEnthalpy + hotWeightedDepth * hotSpecificEnthalpy) /
+            (coldWeightedDepth + hotWeightedDepth);
+
+        HorizonCapture matchedReference{};
+        paintUniform(expectedSpecificEnthalpy);
+        if (!renderColumn(matchedReference)) {
+            return false;
+        }
+        HorizonCapture hotReference{};
+        paintUniform(hotSpecificEnthalpy);
+        if (!renderColumn(hotReference)) {
+            return false;
+        }
+
+        // One channel level allows display quantization. The hot control proves the center
+        // pixel reaches the horizon rather than the black sky or an occluding foreground.
+        const int matchedDifference = maximumColorDifference(mixed.pixel, matchedReference.pixel);
+        const int hotDifference = maximumColorDifference(mixed.pixel, hotReference.pixel);
+        const bool sampleMatches = std::abs(observed.specificEnthalpyEquivalentKelvin - expectedSpecificEnthalpy) <= 0.1;
+        // The glancing flight ray is more sensitive to the inspector's finite hit interval
+        // near the cold corner. The radial rays have a much smaller temperature error.
+        const double inspectorToleranceKelvin = flightView ? 1.0 : 0.1;
+        const bool inspectorMatches = mixed.column.hasValidHit &&
+            std::abs(mixed.column.temperatureKelvin - observed.temperatureKelvin) <= inspectorToleranceKelvin;
+        const bool viewPassed = sampleMatches && inspectorMatches && matchedDifference <= 1 && hotDifference >= 16;
+        std::printf(
+            "[test-gpu] #305 height=%.1f m committed sample %.3f K (inspector %.3f K)"
+            " / enthalpy %.3f vs %.3f K-equivalent"
+            " | matched pixel delta=%d hot pixel delta=%d (%s)\n",
+            altitudeMeters, observed.temperatureKelvin, mixed.column.temperatureKelvin,
+            observed.specificEnthalpyEquivalentKelvin,
+            expectedSpecificEnthalpy, matchedDifference, hotDifference, viewPassed ? "PASS" : "FAIL"
+        );
+        passed = passed && viewPassed;
+    }
+    constexpr std::size_t coarseViewIndex = 2U;
+    const auto& coarsePixel = mixedCaptures[coarseViewIndex].pixel;
+    const int subdivisionDifference = std::max(
+        maximumColorDifference(mixedCaptures[0].pixel, coarsePixel),
+        maximumColorDifference(mixedCaptures[1].pixel, coarsePixel)
+    );
+    std::printf("[test-gpu] #305 N=2 blend and boundary versus N=1 max center pixel delta=%d\n",
+        subdivisionDifference);
+    return passed && subdivisionDifference <= 1;
 }
 
 } // namespace
@@ -363,7 +532,10 @@ bool verifyHorizonLithology(const render::device::GraphicsDevice& graphicsDevice
     const bool depthWeightedPhaseMatches = verifyDepthWeightedHorizonPhase(
         graphicsDevice, renderer, world, colorTarget.get(), depthTarget.get(), download.get()
     );
-    return passed && phaseMatches && depthWeightedPhaseMatches;
+    const bool interpolatedEmissionMatches = verifyInterpolatedHorizonEmission(
+        graphicsDevice, renderer, colorTarget.get(), depthTarget.get(), download.get()
+    );
+    return passed && phaseMatches && depthWeightedPhaseMatches && interpolatedEmissionMatches;
 }
 
 } // namespace derivean::application::test

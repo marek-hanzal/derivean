@@ -1,14 +1,13 @@
 #pragma once
 
-#include "time/type/SimulationClock.hpp"
+#include "astronomy/type/DoubleDoubleValue.hpp"
 
 #include <string>
 
 namespace derivean::application::ui {
 
 std::string formatLocalGameClock(
-    const simulation::time::SimulationClock& worldClock,
-    double solarDaySeconds,
+    const simulation::astronomy::DoubleDoubleValue& elapsedMeanSolarDays,
     double longitudeDegrees
 );
 

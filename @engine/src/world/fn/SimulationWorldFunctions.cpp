@@ -556,9 +556,9 @@ FrameDiagnosticReport buildFrameDiagnosticReport(
             );
             report.playerLongitudeDegrees =
                 simulation::sphere::computeGeographicCoordinatesDegrees(playerDirection).longitudeDegrees;
-            report.worldSolarDaySeconds = simulation::astronomy::evaluatePlanetaryAstronomy(
+            report.worldElapsedMeanSolarDays = simulation::astronomy::evaluatePlanetaryAstronomy(
                 worldState.planetConfiguration.astronomyConfiguration, report.worldElapsedSimulationClock
-            ).solarDaySeconds;
+            ).elapsedMeanSolarDays;
         }
 
         const double cameraHeightMeters = static_cast<double>(playerPositionMeters.y);

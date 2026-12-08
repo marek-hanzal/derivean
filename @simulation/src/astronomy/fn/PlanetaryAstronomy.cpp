@@ -1,4 +1,4 @@
-// Planetary astronomy maps split-clock epochs and intervals to the common Sun geometry for the sky, Coriolis and GPU heating (477 lines).
+// Planetary astronomy maps split-clock epochs and intervals to the solar calendar, sky, Coriolis and GPU heating (483 lines).
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
 
 #include "astronomy/fn/DoubleDoubleAstronomyMath.hpp"
@@ -94,6 +94,12 @@ PlanetaryAstronomyState evaluatePlanetaryAstronomy(
 
     const DoubleDoubleValue orbitRevolutionsDoubleDouble =
         divideDoubleDouble(elapsedSecondsDoubleDouble, makeDoubleDouble(clampedOrbitalPeriodSeconds));
+    // The mean Sun advances with the uniform orbit (USNO, The Equation of Time).
+    // Both angles are relative to the start, preserving calendar noon at elapsed time zero.
+    state.elapsedMeanSolarDays = subtractDoubleDouble(
+        divideDoubleDouble(integratedSpinAngleDoubleDouble, kTwoPiDoubleDouble), orbitRevolutionsDoubleDouble
+    );
+
     const DoubleDoubleValue initialOrbitalLongitudeDoubleDouble =
         makeDoubleDouble(configuration.initialOrbitalLongitudeRadians);
     const DoubleDoubleValue orbitalLongitudeDoubleDouble = addDoubleDouble(

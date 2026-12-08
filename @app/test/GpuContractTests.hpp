@@ -58,6 +58,7 @@ bool verifyLiveTemperatureRate(const render::device::GraphicsDevice& graphicsDev
 bool verifyCrustAgePrecision(const render::device::GraphicsDevice& graphicsDevice);
 bool verifyPlanetReadbackStepDuration171(const render::device::GraphicsDevice& graphicsDevice);
 bool verifyDeferredPlanetReadbackAcrossFrameSteps(const render::device::GraphicsDevice& graphicsDevice);
+bool verifySharedReplayFenceRetirement(const render::device::GraphicsDevice& graphicsDevice);
 bool verifyProbeReadbackAcrossFramePasses(const render::device::GraphicsDevice& graphicsDevice);
 
 bool verifyWaterViscosity146(const render::device::GraphicsDevice& graphicsDevice);
@@ -162,6 +163,8 @@ bool verifySurfaceQuadCapacity(const render::device::GraphicsDevice& graphicsDev
 
 // Verifies #126: physical 1 AU Sun disc with Eddington limb darkening, terrain/globe Reversed-Z occlusion,
 // optical-depth-gated Rayleigh/Mie sky dome (vacuum 0 Pa vs 1-bar blue sky), and sidereal starfield rotation.
+bool verifySubmergedSkyRefraction(const render::device::GraphicsDevice& graphicsDevice);
+
 bool verifySkyDomeAndPhysicalSun126(
     const render::device::GraphicsDevice& graphicsDevice
 );
