@@ -55,6 +55,14 @@ The shared area and the outer reference area are both $L^2$. The conductance per
 
 The fixture resolves a year with at least 64 substeps. Halving the substep changes the tested one-year temperatures and lateral transfer by less than 0.5%. The controls evaluate from the initial state at the selected age. The test isolates conduction, phase change and radiation in a coarse shallow section. [Thermal references](credits.md#magma-ocean-physics--material-properties)
 
+### Thermal buoyancy
+
+Launch `derivean --thermal-buoyancy` to compare three fully submerged cubes of the same liquid silicate composition. Their side length and center depth come from the lower cell of the lateral column experiment. Use the two lower-cell temperatures at its 100-day checkpoint, when both cells are fully liquid. Their midpoint sets the surrounding fluid temperature and the neutral sample temperature. The midpoint makes the temperature departures symmetric and applies the reference melt density (3,000 kg/m³) at one common temperature. Gravity is constant across the cube and evaluated at its center using the reference homogeneous sphere.
+
+At fixed pressure and composition, the first-order density difference is `−referenceDensity × thermalExpansion × temperatureDifference`. The chosen temperatures change the density by about 0.53% in either direction, so the comparison uses the small-change regime of the linear law. Hydrostatic pressure is higher on the lower face by `referenceDensity × gravity × cubeSide`. This pressure difference times the face area is the upward force. The sample weight acts downward. The net outward force is computed directly as `−densityDifference × cubeVolume × gravity` to retain precision near equal density. [Buoyancy and material references](credits.md#thermal-buoyancy)
+
+Each selection is an independent static initial state with the same volume and a mass determined by its density. The comparison evaluates the force at release. Displacement and transport begin with a separate momentum step.
+
 ### Radial convection
 
 The model adds a local outward convective heat flux for a temperature increase with depth. At a shell interface, the parcel mixing length is its distance to the closer of the upper mobile boundary and the center. The upper mobile boundary is the interpolated crossing of the reference crystal packing fraction. Thermal buoyancy uses the Boussinesq approximation with fixed reference density and $g(r)=4\pi G\rho r/3$, the gravity of the mass inside radius $r$. The incompressible experiment uses the temperature gradient as the buoyancy gradient.

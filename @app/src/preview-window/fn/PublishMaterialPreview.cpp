@@ -45,6 +45,8 @@ bool publishMaterialPreview(DiagnosticHud& inspector, Preview preview, double el
             return inspector.initializeGranularSurfacePreview();
         case Preview::ThermalColumnPair:
             return inspector.initializeThermalColumnPairPreview();
+        case Preview::ThermalBuoyancy:
+            return inspector.initializeThermalBuoyancyPreview();
         default:
             return false;
     }

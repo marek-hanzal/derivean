@@ -31,6 +31,13 @@ References to the retired local surface, shadow cascades, and anchor reprojectio
 - **CODATA (2022).** *Standard acceleration of gravity*. NIST Fundamental Physical Constants. [Exact conventional value](https://physics.nist.gov/cgi-bin/cuu/Value?gn=).
   - **Informs:** The conventional standard gravity in `@simulation/src/gravity/constant/StandardGravity.hpp`.
 
+## Thermal buoyancy
+
+- **Ling, S. J., Sanny, J., & Moebs, W. (2016).** *University Physics, Volume 1.* OpenStax. [§14.4 Archimedes’ Principle and Buoyancy](https://openstax.org/books/university-physics-volume-1/pages/14-4-archimedes-principle-and-buoyancy).
+  - **Informs:** The pressure difference across the submerged sample and the balance with its weight in `@simulation/src/submerged-buoyancy/fn/ComputeSubmergedBuoyancy.hpp`.
+- **Monteux, J., Qaddah, B., & Andrault, D. (2023).** [Reference melt properties](#magma-ocean-physics--material-properties).
+  - **Informs:** The fixed-pressure, first-order thermal density change in `@simulation/src/thermal-expansion/fn/ComputeThermalDensityChange.hpp` uses their reference melt density and volumetric thermal expansion.
+
 ## Viscous loading
 
 - **MIT OpenCourseWare (2013).** *Couette & Poiseuille Flows.* MIT 2.25 Advanced Fluid Mechanics, handout dated 2008. [Course notes](https://ocw.mit.edu/courses/2-25-advanced-fluid-mechanics-fall-2013/1a114d602956fa0dd328155f9b45f93d_MIT2_25F13_Couet_and_Pois.pdf#page=1).

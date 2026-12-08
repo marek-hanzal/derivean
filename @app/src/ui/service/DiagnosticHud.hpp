@@ -18,6 +18,7 @@
 #include "settled-cooling-inspector/fn/ApplySettledCoolingReadings.hpp"
 #include "settling-enthalpy-inspector/fn/ApplyCoupledSettlingReadings.hpp"
 #include "settling-interface-inspector/fn/ApplySettlingInterfaceReadings.hpp"
+#include "thermal-buoyancy-inspector/service/ThermalBuoyancyControls.hpp"
 #include "thermal-column-pair-inspector/service/ThermalColumnPairControls.hpp"
 #include "ui/service/InterfaceFileBackend.hpp"
 #include "ui/service/InterfaceRenderBackend.hpp"
@@ -79,6 +80,7 @@ public:
     bool initializeGranularPilePreview();
     bool initializeGranularSurfacePreview();
     bool initializeThermalColumnPairPreview();
+    bool initializeThermalBuoyancyPreview();
     void updateSettlingInterface(const simulation::settlingInterface::SettlingInterfaceCoolingState& state);
     void updateCoupledSettling(const simulation::settlingEnthalpy::CoupledSettlingState& state);
     void renderOverlay(SDL_GPUCommandBuffer* commandBuffer, SDL_GPUTexture* colorTargetTexture);
@@ -145,6 +147,7 @@ private:
     std::unique_ptr<GranularPileControls> granularPileControls_;
     std::unique_ptr<GranularSurfaceControls> granularSurfaceControls_;
     std::unique_ptr<ThermalColumnPairControls> thermalColumnPairControls_;
+    std::unique_ptr<ThermalBuoyancyControls> thermalBuoyancyControls_;
     std::vector<std::unique_ptr<TimeControlButtonListener>> timeControlListeners_;
     std::vector<std::unique_ptr<MixtureHeatButtonListener>> mixtureHeatListeners_;
     std::vector<std::unique_ptr<OverlayModeButtonListener>> overlayModeListeners_;

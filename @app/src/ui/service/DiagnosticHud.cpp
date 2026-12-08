@@ -1,5 +1,4 @@
 #include "ui/service/DiagnosticHud.hpp"
-#include "ui/binding/fn/SetDocumentElementText.hpp"
 
 #include "chronology/fn/CanonicalOrbitalWarpQuantum.hpp"
 #include "granular-surface-view/service/GranularSurfaceView.hpp"
@@ -99,6 +98,7 @@ bool DiagnosticHud::initialize(
 }
 
 void DiagnosticHud::shutdown() noexcept {
+    thermalBuoyancyControls_.reset();
     thermalColumnPairControls_.reset();
     granularSurfaceControls_.reset();
     granularSlopeControls_.reset();
@@ -206,12 +206,6 @@ void DiagnosticHud::updateClosedSettling(const simulation::settlingEnthalpy::Set
 void DiagnosticHud::updateSettledCooling(const simulation::mixtureRadialCooling::MixtureRadialCoolingState& cooling) {
     if (document_ != nullptr) {
         applySettledCoolingReadings(*document_, cooling);
-    }
-}
-
-void DiagnosticHud::setCoolingSettlingPending(bool pending) {
-    if (document_ != nullptr) {
-        setDocumentElementText(*document_, "coupled-sphere-pending", pending ? "Calculating time jump…" : "");
     }
 }
 
