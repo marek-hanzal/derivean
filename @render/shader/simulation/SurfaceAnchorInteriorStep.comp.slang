@@ -1,5 +1,6 @@
 #include "simulation/InteriorThermalCommon.slang"
 #include "simulation/SolarInsolationCommon.slang"
+#include "simulation/SurfaceThermalDepth.slang"
 
 struct SurfaceAnchorInteriorState {
     float4 enthalpyAndColumnParameters; // x = depth*theta (high), y = depth*theta (low), z = thermalColumnDepthMeters, w = thermoMaterialIndex
@@ -53,15 +54,12 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
         resolveStoredThermodynamicMaterialIndex(columnState.enthalpyAndColumnParameters.w, currentMaterialIndex, materialTable);
     const GpuMaterialParameters material = materialTable[thermoMaterialIndex];
 
-    const float columnDepthMeters = max(
-        (columnState.enthalpyAndColumnParameters.z > 0.0)
-            ? columnState.enthalpyAndColumnParameters.z
-            : uniforms.thermalMixedLayerReferenceDepthMeters,
-        1.0e-3
-    );
+    const float columnDepthMeters = max(0.0, resolveSurfaceThermalColumnDepthMeters(
+        columnState.enthalpyAndColumnParameters.z, uniforms.thermalMixedLayerReferenceDepthMeters
+    ));
+    const bool hasThermalColumn = columnDepthMeters > 0.0;
     float enthalpyHigh = columnState.enthalpyAndColumnParameters.x;
     float enthalpyLow = columnState.enthalpyAndColumnParameters.y;
-    const float initialSpecificEnthalpy = (enthalpyHigh + enthalpyLow) / columnDepthMeters;
     const float spaceTemperature = max(uniforms.spaceBackgroundTemperatureKelvin, 0.0);
     const float effectiveFloorSpecificEnthalpy = computeSpecificEnthalpyEquivalentKelvin(
         min(spaceTemperature, material.dragAndTemperatureBounds.z),
@@ -81,7 +79,8 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
         solidOpticalSlot
     );
     const bool applyRadiativeCooling = (uniforms.surfaceAnchorDirection.w > 0.5);
-    if (applyRadiativeCooling || uniforms.sunDirectionAndSolarConstant.w > 0.0) {
+    if (hasThermalColumn && (applyRadiativeCooling || uniforms.sunDirectionAndSolarConstant.w > 0.0)) {
+        const float initialSpecificEnthalpy = (enthalpyHigh + enthalpyLow) / columnDepthMeters;
         const GpuMaterialParameters liquidOpticalMaterial = materialTable[liquidOpticalSlot];
         const GpuMaterialParameters solidOpticalMaterial = materialTable[solidOpticalSlot];
         const float liquidAlbedo = computeSurfaceSolarAlbedoGpu(liquidOpticalMaterial);
@@ -143,6 +142,7 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
     float dummyRadiogenicLow = 0.0;
     float dummyGeothermalHigh = 0.0;
     float dummyGeothermalLow = 0.0;
+    // The shared interior step accepts zero depth and evolves mantle radiogenic heating without basal exchange.
     advanceInteriorThermalColumnGpu(
         uniforms.interiorReservoirParameters,
         uniforms.interiorCrustParameters,
@@ -169,26 +169,28 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
         dummyGeothermalLow
     );
 
-    const float updatedSpecificEnthalpy = clamp(
-        (enthalpyHigh + enthalpyLow) / columnDepthMeters,
-        effectiveFloorSpecificEnthalpy,
-        maximumSpecificEnthalpy
-    );
-    float updatedTemperature = updatedSpecificEnthalpy;
-    float updatedSolidFraction = 0.0;
     uint updatedMaterialIndex = currentMaterialIndex;
-    bool isRheologicallyLocked = false;
-    equilibratePhaseFromEnthalpy(
-        updatedSpecificEnthalpy,
-        material,
-        thermoMaterialIndex,
-        updatedTemperature,
-        updatedSolidFraction,
-        updatedMaterialIndex,
-        isRheologicallyLocked
-    );
-    if (isRheologicallyLocked) {
-        updatedMaterialIndex = solidOpticalSlot;
+    if (hasThermalColumn) {
+        const float updatedSpecificEnthalpy = clamp(
+            (enthalpyHigh + enthalpyLow) / columnDepthMeters,
+            effectiveFloorSpecificEnthalpy,
+            maximumSpecificEnthalpy
+        );
+        float updatedTemperature = updatedSpecificEnthalpy;
+        float updatedSolidFraction = 0.0;
+        bool isRheologicallyLocked = false;
+        equilibratePhaseFromEnthalpy(
+            updatedSpecificEnthalpy,
+            material,
+            thermoMaterialIndex,
+            updatedTemperature,
+            updatedSolidFraction,
+            updatedMaterialIndex,
+            isRheologicallyLocked
+        );
+        if (isRheologicallyLocked) {
+            updatedMaterialIndex = solidOpticalSlot;
+        }
     }
 
     columnState.enthalpyAndColumnParameters = float4(

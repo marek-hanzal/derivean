@@ -11,6 +11,7 @@ struct PlanetContinuousSample {
     double surfaceElevationOffsetMeters = 0.0;
     double temperatureKelvin = 0.0;
     double specificEnthalpyEquivalentKelvin = 0.0;
+    double columnEnthalpyEquivalentKelvinMeters = 0.0;
     double solidFraction = 0.0;
     double flowEastMetersPerSecond = 0.0;
     double flowNorthMetersPerSecond = 0.0;
