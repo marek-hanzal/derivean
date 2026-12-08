@@ -2,7 +2,7 @@
 
 #include "simulation/radiation/RadiativeAntiderivatives.slang"
 
-// Exact transit time from initialTemperatureKelvin to targetTemperatureKelvin under dT/dt = -k*(T^4 - T_eq^4)
+// Transit time from initialTemperatureKelvin to targetTemperatureKelvin under dT/dt = -k*(T^4 - T_eq^4)
 // across both T_eq == 0 and T_eq > 0 (#133).
 float computeTimeToReachRadiativeTemperatureGpu(
     float initialTemperatureKelvin,
@@ -10,6 +10,10 @@ float computeTimeToReachRadiativeTemperatureGpu(
     float equilibriumTemperatureKelvin,
     float coolingRateCoefficient
 ) {
+    // A one-ULP enthalpy difference can already round to the boundary temperature.
+    if (initialTemperatureKelvin == targetTemperatureKelvin) {
+        return 0.0;
+    }
     if (coolingRateCoefficient <= 0.0) {
         return 1.0e38;
     }
@@ -42,19 +46,35 @@ float computeTimeToReachRadiativeTemperatureGpu(
     const float characteristicRatePerSecond =
         (coolingRateCoefficient * clampedEquilibriumTemperatureKelvin) *
         (clampedEquilibriumTemperatureKelvin * clampedEquilibriumTemperatureKelvin);
+    float dimensionlessTransitTime;
     if (abs(initialNormalizedDeviation) <= 1.0e-3 && abs(targetNormalizedDeviation) <= 1.0e-3) {
         const float bernoulliRatio =
             (initialNormalizedDeviation * (1.0 + 1.5 * targetNormalizedDeviation)) /
             (targetNormalizedDeviation * (1.0 + 1.5 * initialNormalizedDeviation));
-        const float bernoulliDimensionlessTime = 0.25 * log(max(bernoulliRatio, 1.0));
-        return (bernoulliDimensionlessTime > 0.0) ? (bernoulliDimensionlessTime / characteristicRatePerSecond) : 1.0e38;
+        dimensionlessTransitTime = 0.25 * log(max(bernoulliRatio, 1.0));
+    } else {
+        const float initialNormalizedDistance = abs(initialNormalizedDeviation);
+        const float targetNormalizedDistance = abs(targetNormalizedDeviation);
+        dimensionlessTransitTime = validCooling
+            ? (evaluateCoolingRadiativeAntiderivativeGpu(targetNormalizedDistance) -
+               evaluateCoolingRadiativeAntiderivativeGpu(initialNormalizedDistance))
+            : (evaluateWarmingRadiativeAntiderivativeGpu(targetNormalizedDistance) -
+               evaluateWarmingRadiativeAntiderivativeGpu(initialNormalizedDistance));
     }
-    const float initialNormalizedDistance = abs(initialNormalizedDeviation);
-    const float targetNormalizedDistance = abs(targetNormalizedDeviation);
-    const float antiderivativeDifference = validCooling
-        ? (evaluateCoolingRadiativeAntiderivativeGpu(targetNormalizedDistance) -
-           evaluateCoolingRadiativeAntiderivativeGpu(initialNormalizedDistance))
-        : (evaluateWarmingRadiativeAntiderivativeGpu(targetNormalizedDistance) -
-           evaluateWarmingRadiativeAntiderivativeGpu(initialNormalizedDistance));
-    return (antiderivativeDifference > 0.0) ? (antiderivativeDifference / characteristicRatePerSecond) : 1.0e38;
+    if (dimensionlessTransitTime > 0.0) {
+        return dimensionlessTransitTime / characteristicRatePerSecond;
+    }
+
+    // A reachable boundary can have a sub-resolution antiderivative difference. Integrate over the
+    // short temperature span with the factored Stefan-Boltzmann rate at its midpoint (docs/credits.md).
+    const float temperatureSpanKelvin = targetTemperatureKelvin - initialTemperatureKelvin;
+    const float midpointTemperatureKelvin = initialTemperatureKelvin + 0.5 * temperatureSpanKelvin;
+    const float midpointDeviationKelvin = 0.5 *
+        ((initialTemperatureKelvin - clampedEquilibriumTemperatureKelvin) +
+         (targetTemperatureKelvin - clampedEquilibriumTemperatureKelvin));
+    const float midpointFourthPowerDifference = abs(midpointDeviationKelvin) *
+        (midpointTemperatureKelvin + clampedEquilibriumTemperatureKelvin) *
+        (midpointTemperatureKelvin * midpointTemperatureKelvin +
+         clampedEquilibriumTemperatureKelvin * clampedEquilibriumTemperatureKelvin);
+    return (abs(temperatureSpanKelvin) / midpointFourthPowerDifference) / coolingRateCoefficient;
 }
