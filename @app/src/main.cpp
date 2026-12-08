@@ -1,18 +1,21 @@
-// Cohesive SDL desktop loop ordering input, frame preparation, camera projection and GPU presentation (283 lines).
-#include "astronomy/fn/PlanetaryAstronomy.hpp"
-#include "camera/fn/CameraOperations.hpp"
 #include "device/service/GraphicsDevice.hpp"
 #include "frame/fn/RecordSimulationAndCaptureTelemetry.hpp"
-#include "gpu/constant/GpuSurfaceDomainConstants.hpp"
-#include "input/fn/DesktopInputHandler.hpp"
+#include "frame/presentation/fn/PrepareWorldPresentation.hpp"
+#include "input/viewport/fn/DesktopViewportMetrics.hpp"
+#include "input/pointer/fn/ApplyViewModePointerCapture.hpp"
+#include "input/surface/fn/ApplySurfaceKeyboardMovement.hpp"
+#include "input/event/fn/HandleDesktopEvent.hpp"
+#include "input/type/DesktopInputState.hpp"
 #include "input/service/DesktopEventQueue.hpp"
 #include "input/service/OrbitalPointerPicking.hpp"
-#include "math/fn/Vector3DoubleOperations.hpp"
-#include "player/fn/StepPlayerLocomotion.hpp"
+#include "player/teleport/fn/CrosshairTeleport.hpp"
+#include "world/type/SimulationWorldState.hpp"
 #include "simulation/service/GpuSimulationEngine.hpp"
 #include "ui/fn/MeasureFramePreparationAndSubmissionMilliseconds.hpp"
 #include "ui/service/DiagnosticHud.hpp"
-#include "world/fn/SimulationWorldFunctions.hpp"
+#include "world/lifecycle/fn/SimulationWorldLifecycle.hpp"
+#include "world/time/fn/WorldSimulationClock.hpp"
+#include "world/time/fn/OrbitalTimeWarp.hpp"
 #include "world/service/WorldRenderer.hpp"
 
 #include <SDL3/SDL.h>
@@ -20,7 +23,6 @@
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
-#include <glm/geometric.hpp>
 
 namespace {
 
@@ -41,6 +43,7 @@ int runDesktopWindow(SDL_Window* mainWindow) {
     }
     auto viewport = *initialViewport;
 
+    // The device outlives every simulation, renderer, HUD and picking resource below.
     render::device::GraphicsDevice graphicsDevice;
     if (!graphicsDevice.initialize(mainWindow)) {
         return 1;
@@ -50,14 +53,11 @@ int runDesktopWindow(SDL_Window* mainWindow) {
 
     render::simulation::GpuSimulationEngine gpuSimulationEngine;
     if (!gpuSimulationEngine.initialize(graphicsDevice, worldState)) {
-        graphicsDevice.shutdown();
         return 1;
     }
 
     render::world::WorldRenderer worldRenderer;
     if (!worldRenderer.initialize(graphicsDevice)) {
-        gpuSimulationEngine.shutdown();
-        graphicsDevice.shutdown();
         return 1;
     }
 
@@ -68,19 +68,11 @@ int runDesktopWindow(SDL_Window* mainWindow) {
             viewport.pixelHeight,
             application::input::computeWindowPixelDensity(viewport)
         )) {
-        worldRenderer.shutdown();
-        gpuSimulationEngine.shutdown();
-        graphicsDevice.shutdown();
         return 1;
     }
 
     application::input::OrbitalPointerPicking orbitalPicking;
     if (!orbitalPicking.initialize(graphicsDevice)) {
-        orbitalPicking.shutdown();
-        diagnosticOverlay.shutdown();
-        worldRenderer.shutdown();
-        gpuSimulationEngine.shutdown();
-        graphicsDevice.shutdown();
         return 1;
     }
 
@@ -162,55 +154,9 @@ int runDesktopWindow(SDL_Window* mainWindow) {
                 orbitalHover
             ));
 
-            const auto& activeProbe = gpuSimulationEngine.latestProbeResult();
-            const float localGroundElevationMeters =
-                (activeProbe.patchValidFlag > 0.5f && std::isfinite(activeProbe.playerFootSurfaceHeightMeters))
-                    ? activeProbe.playerFootSurfaceHeightMeters
-                    : ((worldState.latestSurfaceProbeResult.patchValidFlag > 0.5f &&
-                        std::isfinite(worldState.latestSurfaceProbeResult.playerFootSurfaceHeightMeters))
-                           ? worldState.latestSurfaceProbeResult.playerFootSurfaceHeightMeters
-                           : (worldState.cameraState.surfacePositionMeters.y -
-                              worldState.cameraState.eyeHeightAboveSurfaceMeters));
-            const float heightAboveGroundMeters =
-                std::max(0.0f, worldState.cameraState.surfacePositionMeters.y - localGroundElevationMeters);
-            // Scale Reversed-Z near clip plane strictly by height ABOVE local terrain (never elevation above
-            // sea level), so standing on a +6 km Airy mountain keeps near = 0.08 m without slicing the ground.
-            const float nearPlaneMeters =
-                (worldState.activeViewMode == engine::camera::ViewMode::SurfaceVoxels)
-                    ? std::max(0.08f, std::max(0.0f, heightAboveGroundMeters - 200.0f) * 0.0005f)
-                    : 0.08f;
-            const glm::mat4 projectionMatrix = engine::camera::computeReversedZProjectionMatrix(
-                worldState.cameraState.verticalFieldOfViewRadians,
-                swapchainAspect,
-                nearPlaneMeters,
-                static_cast<float>(engine::gpu::gpuSurfaceRenderFarPlaneMeters)
+            const auto presentation = application::frame::prepareWorldPresentation(
+                worldState, gpuSimulationEngine.latestProbeResult(), swapchainAspect
             );
-            const glm::mat4 viewMatrix =
-                engine::camera::computeCameraViewMatrix(worldState.cameraState, worldState.activeViewMode);
-            const glm::vec3 cameraPosition =
-                engine::camera::computeActiveCameraPosition(worldState.cameraState, worldState.activeViewMode);
-            const auto astronomyState = derivean::simulation::astronomy::evaluatePlanetaryAstronomy(
-                worldState.planetConfiguration.astronomyConfiguration,
-                engine::world::readWorldSimulationClock(worldState)
-            );
-            const auto& sunEcef = astronomyState.sunDirectionUnit;
-            glm::vec3 shadingDirection{
-                static_cast<float>(sunEcef.coordinateX),
-                static_cast<float>(sunEcef.coordinateY),
-                static_cast<float>(sunEcef.coordinateZ),
-            };
-            if (worldState.activeViewMode != engine::camera::ViewMode::OrbitalGlobe) {
-                const double localEast = derivean::simulation::math::computeDotProduct(sunEcef, worldState.surfaceAnchor.eastAxis);
-                const double localUp = derivean::simulation::math::computeDotProduct(sunEcef, worldState.surfaceAnchor.upAxis);
-                const double localNorth = derivean::simulation::math::computeDotProduct(sunEcef, worldState.surfaceAnchor.northAxis);
-                shadingDirection = glm::normalize(glm::vec3{
-                    static_cast<float>(localEast),
-                    static_cast<float>(localUp),
-                    static_cast<float>(-localNorth),
-                });
-            }
-
-            const glm::mat4 viewProjection = projectionMatrix * viewMatrix;
             const bool colorTargetReady = worldRenderer.drawWorld(
                 commandBuffer,
                 swapchainTexture,
@@ -218,9 +164,9 @@ int runDesktopWindow(SDL_Window* mainWindow) {
                 {swapchainWidth, swapchainHeight},
                 gpuSimulationEngine,
                 worldState,
-                viewProjection,
-                cameraPosition,
-                shadingDirection,
+                presentation.viewProjection,
+                presentation.cameraPosition,
+                presentation.shadingDirection,
                 SDL_GetWindowDisplayScale(mainWindow)
             );
             if (colorTargetReady) {
@@ -230,7 +176,7 @@ int runDesktopWindow(SDL_Window* mainWindow) {
             SDL_GPUFence* frameFence = SDL_SubmitGPUCommandBufferAndAcquireFence(commandBuffer);
             orbitalPicking.rememberPresentedDepth(
                 frameFence != nullptr && worldRenderer.orbitalGlobeDepthRecorded() ? depthTarget : nullptr,
-                {swapchainWidth, swapchainHeight}, viewProjection, inputState.orbitalPointerGeneration
+                {swapchainWidth, swapchainHeight}, presentation.viewProjection, inputState.orbitalPointerGeneration
             );
             diagnosticOverlay.finishFrameSubmission(frameFence != nullptr);
             worldRenderer.resolveHorizonSubmission(commandBuffer, frameFence != nullptr);
@@ -247,11 +193,6 @@ int runDesktopWindow(SDL_Window* mainWindow) {
         ++frameCounter;
     }
 
-    orbitalPicking.shutdown();
-    diagnosticOverlay.shutdown();
-    worldRenderer.shutdown();
-    gpuSimulationEngine.shutdown();
-    graphicsDevice.shutdown();
     return 0;
 }
 

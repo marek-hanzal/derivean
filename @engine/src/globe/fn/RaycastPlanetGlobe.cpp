@@ -1,7 +1,8 @@
 #include "globe/fn/RaycastPlanetGlobe.hpp"
 
 #include "math/fn/Vector3DoubleOperations.hpp"
-#include "sphere/fn/BuildVoronoiSphereGrid.hpp"
+#include "geography/fn/GeographicCoordinates.hpp"
+#include "math/type/Vector3Double.hpp"
 
 #include <algorithm>
 #include <cmath>

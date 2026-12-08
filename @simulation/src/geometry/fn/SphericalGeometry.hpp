@@ -1,0 +1,58 @@
+#pragma once
+
+#include "math/fn/Vector3DoubleOperations.hpp"
+
+#include <algorithm>
+#include <cmath>
+
+namespace derivean::simulation::sphere {
+
+// Exact spherical triangle solid angle via Van Oosterom & Strackee (1983) / Girard spherical excess.
+inline double computeSphericalTriangleSolidAngle(
+    const math::Vector3Double& vertexA,
+    const math::Vector3Double& vertexB,
+    const math::Vector3Double& vertexC
+) noexcept {
+    const double numerator = std::abs(math::computeDotProduct(vertexA, math::computeCrossProduct(vertexB, vertexC)));
+    const double denominator = 1.0 +
+        math::computeDotProduct(vertexA, vertexB) +
+        math::computeDotProduct(vertexB, vertexC) +
+        math::computeDotProduct(vertexC, vertexA);
+    return 2.0 * std::atan2(numerator, denominator);
+}
+
+inline double computeGreatCircleArcLengthMeters(
+    const math::Vector3Double& firstDirection,
+    const math::Vector3Double& secondDirection,
+    double planetRadiusMeters
+) noexcept {
+    const double cosineAngle = std::clamp(math::computeDotProduct(firstDirection, secondDirection), -1.0, 1.0);
+    return std::acos(cosineAngle) * planetRadiusMeters;
+}
+
+inline math::Vector3Double computeSphericalCircumcenter(
+    const math::Vector3Double& vertex0,
+    const math::Vector3Double& vertex1,
+    const math::Vector3Double& vertex2
+) noexcept {
+    const math::Vector3Double edge01 = math::subtractVectors(vertex1, vertex0);
+    const math::Vector3Double edge02 = math::subtractVectors(vertex2, vertex0);
+    return math::normalizeVector(math::computeCrossProduct(edge01, edge02));
+}
+
+inline void computeLocalEastNorthTangents(
+    const math::Vector3Double& unitNormal,
+    math::Vector3Double& eastTangentOut,
+    math::Vector3Double& northTangentOut
+) noexcept {
+    const math::Vector3Double northPoleAxis{0.0, 1.0, 0.0};
+    math::Vector3Double eastCandidate = math::computeCrossProduct(northPoleAxis, unitNormal);
+    if (math::computeVectorLengthSquared(eastCandidate) < 1.0e-12) {
+        const math::Vector3Double fallbackAxis{0.0, 0.0, 1.0};
+        eastCandidate = math::computeCrossProduct(fallbackAxis, unitNormal);
+    }
+    eastTangentOut = math::normalizeVector(eastCandidate);
+    northTangentOut = math::normalizeVector(math::computeCrossProduct(unitNormal, eastTangentOut));
+}
+
+} // namespace derivean::simulation::sphere
