@@ -14,7 +14,8 @@ namespace derivean::application::ui {
 
 class ElasticSampleControls final : public Rml::EventListener {
 public:
-    ElasticSampleControls(Rml::ElementDocument& document, double unloadedLengthMeters, ElasticSampleMode mode) noexcept;
+    ElasticSampleControls(Rml::ElementDocument& document, double unloadedLengthMeters,
+        double gravityMetersPerSecondSquared, ElasticSampleMode mode) noexcept;
     ~ElasticSampleControls() override;
 
     ElasticSampleControls(const ElasticSampleControls&) = delete;
@@ -28,6 +29,7 @@ private:
 
     Rml::ElementDocument& document_;
     const double unloadedLengthMeters_;
+    const double gravityMetersPerSecondSquared_;
     const ElasticSampleMode mode_;
     std::array<Rml::Element*, 4> buttons_{};
 };

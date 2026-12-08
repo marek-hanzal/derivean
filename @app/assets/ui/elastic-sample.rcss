@@ -111,15 +111,15 @@
     display: none;
 }
 
-.elastic-sample-flow-only {
+.elastic-sample-flow-only, .elastic-sample-pressure-only {
     display: none;
 }
 
-.is-flow-driven .elastic-sample-flow-only {
+.is-flow-driven .elastic-sample-flow-only, .is-pressure-driven .elastic-sample-pressure-only {
     display: block;
 }
 
-.is-flow-driven .metric-row.elastic-sample-flow-only {
+.is-flow-driven .metric-row.elastic-sample-flow-only, .is-pressure-driven .metric-row.elastic-sample-pressure-only {
     display: flex;
 }
 
@@ -167,6 +167,28 @@
     transform-origin: left bottom;
 }
 
-.elastic-sample-power-balance {
+.is-pressure-driven .elastic-sample-fluid-profile {
+    display: none;
+}
+
+.elastic-sample-velocity-bar {
+    position: absolute;
+    height: 2dp;
+    background-color: #65d8ff;
+}
+
+#sample-pressure-profile-top {
+    top: 25%;
+}
+
+#sample-pressure-profile-center {
+    top: 50%;
+}
+
+#sample-pressure-profile-bottom {
+    top: 75%;
+}
+
+.elastic-sample-balance {
     margin-top: 12dp;
 }

@@ -6,7 +6,7 @@ namespace derivean::application {
 
 enum class Preview {
     Globe, Segregation, Mixture, CoupledSettling, ClosedSphere, SettledCooling,
-    SettlingInterface, CoolingSettlingSphere, ElasticSample, ElasticShear, FlowDrivenShear,
+    SettlingInterface, CoolingSettlingSphere, ElasticSample, ElasticShear, FlowDrivenShear, PressureDrivenShear,
 };
 
 struct PreviewWindow {
@@ -14,6 +14,7 @@ struct PreviewWindow {
     std::string_view argument;
     const char* title;
     const char* documentPath;
+    bool hasTimeControls = true;
 };
 
 } // namespace derivean::application

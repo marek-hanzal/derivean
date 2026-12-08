@@ -15,12 +15,12 @@ namespace {
 bool verifyFlowDrivenLoad(const auto& click, const auto& content, const auto& drawing, const auto& flowProfile) {
     const auto atRest = [&] {
         return content("sample-displacement") == "0.0000 nm" && content("sample-tangential-force") == "0.000 N" &&
-            content("sample-wall-input-power") == "0.000 mW" && content("sample-viscous-heating") == "0.000 mW" &&
+            content("sample-input-power") == "0.000 mW" && content("sample-viscous-heating") == "0.000 mW" &&
             content("sample-elastic-energy") == "0.000 pJ";
     };
     const auto checkPower = [&](const char* power) {
         const auto residual = content("sample-power-residual");
-        return content("sample-wall-input-power") == power && content("sample-viscous-heating") == power &&
+        return content("sample-input-power") == power && content("sample-viscous-heating") == power &&
             !residual.empty() && std::abs(std::strtod(residual.c_str(), nullptr)) < 1e-16;
     };
     const auto startingDrawing = drawing();
@@ -48,6 +48,46 @@ bool verifyFlowDrivenLoad(const auto& click, const auto& content, const auto& dr
         initial ? "PASS" : "FAIL", first ? "PASS" : "FAIL", faster ? "PASS" : "FAIL", reversed ? "PASS" : "FAIL",
         stopped ? "PASS" : "FAIL");
     return initial && first && faster && reversed && stopped;
+}
+
+bool verifyPressureDrivenLoad(const auto& click, const auto& content, const auto& drawing, const auto& barLeft) {
+    const auto atRest = [&] {
+        return content("sample-displacement") == "0.0000 nm" && content("sample-volume-flow") == "0.0000 mL/s" &&
+            content("sample-input-power") == "0.000 mW" && content("sample-viscous-heating") == "0.000 mW";
+    };
+    const auto checkBalances = [&](const char* pressure, const char* drag, const char* power) {
+        const auto residualMatches = [&](const char* identifier) {
+            const auto text = content(identifier);
+            char* end = nullptr;
+            const double value = std::strtod(text.c_str(), &end);
+            return end != text.c_str() && std::abs(value) < 1e-14;
+        };
+        return content("sample-pressure-force") == pressure && content("sample-wall-drag") == drag &&
+            content("sample-input-power") == power && content("sample-viscous-heating") == power &&
+            residualMatches("sample-force-residual") && residualMatches("sample-power-residual");
+    };
+    const auto startingDrawing = drawing();
+    const auto startingBarLeft = barLeft();
+    const bool initial = atRest() && !startingDrawing.empty() && !startingBarLeft.empty() &&
+        content("sample-gravity") == "6.27 m/s²" && content("sample-fluid-density") == "3000 kg/m³";
+    const bool first = click("apply-reference-load") && content("sample-setting-value") == "0.50 m" &&
+        content("sample-pressure-drop") == "9.405 kPa" && content("sample-volume-flow") == "0.0784 mL/s" &&
+        content("sample-displacement") == "0.0960 nm" && checkBalances("+0.0940 N", "-0.0940 N", "0.737 mW");
+    const auto firstDrawing = drawing();
+    const bool forward = click("apply-double-load") && content("sample-setting-value") == "1.00 m" &&
+        content("sample-pressure-drop") == "18.809 kPa" && content("sample-volume-flow") == "0.1567 mL/s" &&
+        content("sample-displacement") == "0.1921 nm" && drawing() != firstDrawing &&
+        checkBalances("+0.1881 N", "-0.1881 N", "2.948 mW");
+    const auto forwardDrawing = drawing();
+    const bool reverse = click("reverse-sample-flow") && content("sample-setting-value") == "-1.00 m" &&
+        content("sample-pressure-drop") == "-18.809 kPa" && content("sample-volume-flow") == "-0.1567 mL/s" &&
+        content("sample-displacement") == "-0.1921 nm" && drawing() != forwardDrawing && barLeft() != startingBarLeft &&
+        checkBalances("-0.1881 N", "+0.1881 N", "2.948 mW");
+    const bool equal = click("unload-sample") && atRest() && drawing() == startingDrawing && barLeft() == startingBarLeft;
+    std::printf("[pressure-driven-shear] Snapshot %s, half head %s, full head %s, reverse %s, equal levels %s.\n",
+        initial ? "PASS" : "FAIL", first ? "PASS" : "FAIL", forward ? "PASS" : "FAIL", reverse ? "PASS" : "FAIL",
+        equal ? "PASS" : "FAIL");
+    return initial && first && forward && reverse && equal;
 }
 
 bool verifyElasticSampleMode(const render::device::GraphicsDevice& graphicsDevice, ui::ElasticSampleMode mode) {
@@ -93,6 +133,14 @@ bool verifyElasticSampleMode(const render::device::GraphicsDevice& graphicsDevic
         };
         return verifyFlowDrivenLoad(click, content, drawing, flowProfile);
     }
+    if (mode == ui::ElasticSampleMode::PressureDrivenShear) {
+        const auto barLeft = [&] {
+            auto* profile = document->GetElementById("sample-pressure-profile-center");
+            const auto* position = profile == nullptr ? nullptr : profile->GetLocalProperty("left");
+            return position == nullptr ? Rml::String{} : position->ToString();
+        };
+        return verifyPressureDrivenLoad(click, content, drawing, barLeft);
+    }
     const auto startingThickness = content("sample-unloaded-thickness");
     const double startingThicknessMillimeters = std::strtod(startingThickness.c_str(), nullptr);
     const float startingHeight = height();
@@ -130,6 +178,10 @@ bool verifyElasticShearInspector(const render::device::GraphicsDevice& graphicsD
 
 bool verifyFlowDrivenShearInspector(const render::device::GraphicsDevice& graphicsDevice) {
     return verifyElasticSampleMode(graphicsDevice, ui::ElasticSampleMode::FlowDrivenShear);
+}
+
+bool verifyPressureDrivenShearInspector(const render::device::GraphicsDevice& graphicsDevice) {
+    return verifyElasticSampleMode(graphicsDevice, ui::ElasticSampleMode::PressureDrivenShear);
 }
 
 } // namespace derivean::application::test

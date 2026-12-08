@@ -3,9 +3,12 @@
 #include "elastic-compression/fn/EvaluateAxialCompression.hpp"
 #include "elastic-shear/fn/EvaluateSimpleShear.hpp"
 #include "elastic-sample-inspector/constant/ElasticSampleFixture.hpp"
+#include "elastic-sample-inspector/constant/ElasticSampleFluidGap.hpp"
 #include "elastic-sample-inspector/fn/SetElasticShearDrawing.hpp"
 #include "flow-driven-shear-inspector/constant/FlowDrivenShearFixture.hpp"
 #include "flow-driven-shear-inspector/fn/PublishFlowDrivenShear.hpp"
+#include "pressure-driven-shear-inspector/constant/PressureDrivenShearFixture.hpp"
+#include "pressure-driven-shear-inspector/fn/PublishPressureDrivenShear.hpp"
 #include "silicate-elasticity/constant/ForsteriteElasticity.hpp"
 #include "ui/binding/fn/SetDocumentElementNumber.hpp"
 
@@ -22,10 +25,19 @@ constexpr double buttonForcesNewtons[] = {0.0, elasticSampleReferenceForceNewton
 constexpr double buttonWallSpeedsMetersPerSecond[] = {
     0.0, flowShearReferenceSpeedMetersPerSecond, flowShearMaximumSpeedMetersPerSecond, -flowShearMaximumSpeedMetersPerSecond,
 };
+constexpr double buttonReservoirHeadMeters[] = {
+    0.0, pressureShearReferenceHeadMeters, pressureShearMaximumHeadMeters, -pressureShearMaximumHeadMeters,
+};
 
 std::span<const double> settingValues(ElasticSampleMode mode) noexcept {
-    return mode == ElasticSampleMode::FlowDrivenShear ? std::span<const double>{buttonWallSpeedsMetersPerSecond} :
-        std::span<const double>{buttonForcesNewtons};
+    switch (mode) {
+        case ElasticSampleMode::PressureDrivenShear:
+            return buttonReservoirHeadMeters;
+        case ElasticSampleMode::FlowDrivenShear:
+            return buttonWallSpeedsMetersPerSecond;
+        default:
+            return buttonForcesNewtons;
+    }
 }
 
 void showResponse(Rml::ElementDocument& document, double stressPascals, double strain,
@@ -72,8 +84,9 @@ bool showShear(Rml::ElementDocument& document, Rml::Element& specimen, double le
 } // namespace
 
 ElasticSampleControls::ElasticSampleControls(
-    Rml::ElementDocument& document, double unloadedLengthMeters, ElasticSampleMode mode
-) noexcept : document_(document), unloadedLengthMeters_(unloadedLengthMeters), mode_(mode) {}
+    Rml::ElementDocument& document, double unloadedLengthMeters, double gravityMetersPerSecondSquared, ElasticSampleMode mode
+) noexcept : document_(document), unloadedLengthMeters_(unloadedLengthMeters),
+    gravityMetersPerSecondSquared_(gravityMetersPerSecondSquared), mode_(mode) {}
 
 ElasticSampleControls::~ElasticSampleControls() {
     for (auto* button : buttons_) {
@@ -86,7 +99,8 @@ ElasticSampleControls::~ElasticSampleControls() {
 bool ElasticSampleControls::attach() {
     using namespace simulation::silicateElasticity;
     const bool shear = mode_ != ElasticSampleMode::Compression;
-    const bool flowDriven = mode_ == ElasticSampleMode::FlowDrivenShear;
+    const bool pressureDriven = mode_ == ElasticSampleMode::PressureDrivenShear;
+    const bool hasFluid = pressureDriven || mode_ == ElasticSampleMode::FlowDrivenShear;
     if (shear) {
         auto* inspector = document_.GetElementById("elastic-sample-inspector");
         if (inspector == nullptr) {
@@ -100,9 +114,16 @@ bool ElasticSampleControls::attach() {
         setDocumentElementText(document_, "sample-strain-label", "Shear strain");
         setDocumentElementText(document_, "sample-displacement-label", "Lateral displacement");
         setDocumentElementText(document_, "sample-drawing-caption", "Exaggerated displacement · line marks unloaded edge");
-        if (flowDriven) {
+        if (hasFluid) {
             inspector->SetClass("is-flow-driven", true);
-            initializeFlowDrivenShearReadings(document_);
+            setDocumentElementNumber(document_, "sample-fluid-gap", "%.2f mm", elasticSampleFluidGapMeters * 1e3);
+            setDocumentElementNumber(document_, "sample-fluid-viscosity", "%.2f Pa·s", elasticSampleFluidViscosityPascalSeconds);
+            if (pressureDriven) {
+                inspector->SetClass("is-pressure-driven", true);
+                initializePressureDrivenShearReadings(document_, gravityMetersPerSecondSquared_);
+            } else {
+                initializeFlowDrivenShearReadings(document_);
+            }
         }
     }
     setDocumentElementNumber(document_, "sample-age", "At %.0f min", elasticSampleAgeSeconds / 60.0);
@@ -111,14 +132,15 @@ bool ElasticSampleControls::attach() {
     const double modulus = shear ? forsteriteShearModulusPascalsAt1200Kelvin : forsteriteYoungModulusPascalsAt1200Kelvin;
     setDocumentElementNumber(document_, "sample-modulus", "%.2f GPa", modulus / 1e9);
     const auto settings = settingValues(mode_);
+    const char* settingFormat = pressureDriven ? "%+.2f m" : (hasFluid ? "%+.0f cm/s" : "%.0f N");
+    const double settingScale = mode_ == ElasticSampleMode::FlowDrivenShear ? 1e2 : 1.0;
     for (std::size_t index = 0; index < settings.size(); ++index) {
         auto* button = document_.GetElementById(buttonIdentifiers[index]);
         if (button == nullptr) {
             return false;
         }
         if (index != 0) {
-            setDocumentElementNumber(document_, buttonIdentifiers[index], flowDriven ? "%+.0f cm/s" : "%.0f N",
-                flowDriven ? settings[index] * 1e2 : settings[index]);
+            setDocumentElementNumber(document_, buttonIdentifiers[index], settingFormat, settings[index] * settingScale);
         }
         button->AddEventListener(Rml::EventId::Click, this);
         buttons_[index] = button;
@@ -155,11 +177,14 @@ bool ElasticSampleControls::showSetting(std::size_t selectedIndex) {
         case ElasticSampleMode::FlowDrivenShear:
             updated = publishFlowDrivenShear(document_, *specimen, unloadedLengthMeters_, setting);
             break;
+        case ElasticSampleMode::PressureDrivenShear:
+            updated = publishPressureDrivenShear(document_, *specimen, unloadedLengthMeters_, gravityMetersPerSecondSquared_, setting);
+            break;
     }
     if (!updated) {
         return false;
     }
-    if (mode_ != ElasticSampleMode::FlowDrivenShear) {
+    if (mode_ == ElasticSampleMode::Compression || mode_ == ElasticSampleMode::Shear) {
         setDocumentElementNumber(document_, "sample-setting-value", "%.0f N", setting);
     }
     for (std::size_t index = 0; index < settings.size(); ++index) {

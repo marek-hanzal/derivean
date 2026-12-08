@@ -7,15 +7,16 @@ namespace {
 constexpr PreviewWindow previewWindows[] = {
     {Preview::Globe, "", "DeRivean", "ui/thermal-globe.rml"},
     {Preview::Segregation, "--segregation", "DeRivean · Metal segregation", "ui/segregation.rml"},
-    {Preview::Mixture, "--mixture", "DeRivean · Mixture cooling", "ui/mixture-cooling.rml"},
+    {Preview::Mixture, "--mixture", "DeRivean · Mixture cooling", "ui/mixture-cooling.rml", false},
     {Preview::CoupledSettling, "--coupled-settling", "DeRivean · Settling and heat", "ui/coupled-settling.rml"},
     {Preview::ClosedSphere, "--coupled-sphere", "DeRivean · Closed sphere", "ui/closed-settling-sphere.rml"},
     {Preview::SettledCooling, "--settled-cooling", "DeRivean · Settled mixture cooling", "ui/settled-cooling.rml"},
     {Preview::SettlingInterface, "--settling-interface", "DeRivean · Settling and solidification", "ui/settling-interface.rml"},
     {Preview::CoolingSettlingSphere, "--cooling-settling-sphere", "DeRivean · Whole sphere cooling and settling", "ui/cooling-settling-sphere.rml"},
-    {Preview::ElasticSample, "--elastic-sample", "DeRivean · Elastic compression", "ui/elastic-sample.rml"},
-    {Preview::ElasticShear, "--elastic-shear", "DeRivean · Elastic shear", "ui/elastic-sample.rml"},
-    {Preview::FlowDrivenShear, "--flow-driven-shear", "DeRivean · Flow-driven shear", "ui/elastic-sample.rml"},
+    {Preview::ElasticSample, "--elastic-sample", "DeRivean · Elastic compression", "ui/elastic-sample.rml", false},
+    {Preview::ElasticShear, "--elastic-shear", "DeRivean · Elastic shear", "ui/elastic-sample.rml", false},
+    {Preview::FlowDrivenShear, "--flow-driven-shear", "DeRivean · Flow-driven shear", "ui/elastic-sample.rml", false},
+    {Preview::PressureDrivenShear, "--pressure-driven-shear", "DeRivean · Pressure-driven shear", "ui/elastic-sample.rml", false},
 };
 
 } // namespace
