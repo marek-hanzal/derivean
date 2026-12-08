@@ -2,6 +2,7 @@
 
 #include "simulation/math/AccurateSinc.slang"
 #include "simulation/insolation/DailyMeanInsolation.slang"
+#include "simulation/insolation/MultiOrbitRemainderInsolation.slang"
 #include "simulation/insolation/SolarAngles.slang"
 
 // A 0.05 rad midpoint-declination segment stays within 1.5e-3 in the measured polar remainder cases.
@@ -53,18 +54,9 @@ float integrateSunlitRemainderArcAtDeclinationGpu(
     const float sineProduct = latitudeSine * clampedSineDeclination;
     const float cosineProduct = latitudeCosine * cosineDeclination;
 
-    float sunsetHourAngleRadians = 0.0;
-    if (cosineProduct <= 1.0e-6) {
-        if (sineProduct <= 0.0) {
-            return 0.0;
-        }
-        sunsetHourAngleRadians = kPi;
-    } else if (-sineProduct >= cosineProduct) {
+    const float sunsetHourAngleRadians = computeSunsetHourAngleGpu(sineProduct, cosineProduct);
+    if (sunsetHourAngleRadians <= 0.0) {
         return 0.0;
-    } else if (-sineProduct <= -cosineProduct) {
-        sunsetHourAngleRadians = kPi;
-    } else {
-        sunsetHourAngleRadians = acos(clamp(-sineProduct / cosineProduct, -1.0, 1.0));
     }
 
     const float wrappedStartHourAngle = wrapAngleMinusPiPiGpu(startHourAngleRadians);
@@ -88,15 +80,13 @@ float integrateSunlitRemainderSegmentPieceGpu(
     float latitudeSine,
     float latitudeCosine,
     float sineAxialObliquity,
-    float remainderStartLongitudeRadians,
-    float remainderLongitudeSpanRadians,
+    float pieceStartFraction,
+    float pieceEndFraction,
     float pieceStartLongitudeRadians,
     float pieceEndLongitudeRadians
 ) {
-    const float fractionStart = (pieceStartLongitudeRadians - remainderStartLongitudeRadians) / remainderLongitudeSpanRadians;
-    const float fractionEnd = (pieceEndLongitudeRadians - remainderStartLongitudeRadians) / remainderLongitudeSpanRadians;
-    const float segmentStartHourAngleRadians = startHourAngleRadians + fractionStart * remainderDeltaHourAngleRadians;
-    const float segmentDeltaHourAngleRadians = (fractionEnd - fractionStart) * remainderDeltaHourAngleRadians;
+    const float segmentStartHourAngleRadians = startHourAngleRadians + pieceStartFraction * remainderDeltaHourAngleRadians;
+    const float segmentDeltaHourAngleRadians = (pieceEndFraction - pieceStartFraction) * remainderDeltaHourAngleRadians;
     const float segmentMidpointSineDeclination =
         sineAxialObliquity * sin(0.5 * (pieceStartLongitudeRadians + pieceEndLongitudeRadians));
     return integrateSunlitRemainderArcAtDeclinationGpu(
@@ -108,19 +98,19 @@ float integrateSunlitRemainderSegmentPieceGpu(
     );
 }
 
-float integrateSunlitRemainderArcWithEvolvingDeclinationGpu(
+float integrateSunlitRemainderArcWithinOneOrbitGpu(
     float startHourAngleRadians,
     float remainderDeltaHourAngleRadians,
     float latitudeSine,
     float latitudeCosine,
     float sineAxialObliquity,
     float remainderStartLongitudeRadians,
-    float remainderEndLongitudeRadians
+    float remainderLongitudeSpan
 ) {
     if (remainderDeltaHourAngleRadians <= 0.0) {
         return 0.0;
     }
-    const float remainderLongitudeSpan = remainderEndLongitudeRadians - remainderStartLongitudeRadians;
+    const float remainderEndLongitudeRadians = remainderStartLongitudeRadians + remainderLongitudeSpan;
     if (remainderLongitudeSpan <= 1.0e-6 || abs(remainderLongitudeSpan * sineAxialObliquity) <= 1.0e-6) {
         const float midpointSineDeclination =
             sineAxialObliquity * sin(0.5 * (remainderStartLongitudeRadians + remainderEndLongitudeRadians));
@@ -137,12 +127,14 @@ float integrateSunlitRemainderArcWithEvolvingDeclinationGpu(
         : 0.0;
 
     const int panelCount = max(1, int(ceil(remainderLongitudeSpan / kMaximumRemainderPanelRadians)));
-    const float panelStepRadians = remainderLongitudeSpan / float(panelCount);
     float integralSum = 0.0;
+    // Fractions tile the entire hour-angle sweep even when absolute longitudes round to the same float.
+    float panelStartFraction = 0.0;
     for (int panelIndex = 0; panelIndex < panelCount; ++panelIndex) {
-        const float panelStart = remainderStartLongitudeRadians + float(panelIndex) * panelStepRadians;
-        const float panelEnd =
-            (panelIndex + 1 == panelCount) ? remainderEndLongitudeRadians : (panelStart + panelStepRadians);
+        const float panelEndFraction = (panelIndex + 1 == panelCount)
+            ? 1.0 : float(panelIndex + 1) / float(panelCount);
+        const float panelStart = remainderStartLongitudeRadians + panelStartFraction * remainderLongitudeSpan;
+        const float panelEnd = remainderStartLongitudeRadians + panelEndFraction * remainderLongitudeSpan;
         float firstSplit = panelEnd;
         float secondSplit = panelEnd;
         int splitCount = 0;
@@ -150,18 +142,63 @@ float integrateSunlitRemainderArcWithEvolvingDeclinationGpu(
             panelStart, panelEnd, hasPolarTransitions, criticalTransitionAngleRadians, firstSplit, secondSplit, splitCount
         );
         float segmentStartLongitudeRadians = panelStart;
+        float segmentStartFraction = panelStartFraction;
         const int segmentCount = splitCount + 1;
         for (int segmentIndex = 0; segmentIndex < segmentCount; ++segmentIndex) {
             const float segmentEndLongitudeRadians = (segmentIndex == 0)
                 ? ((splitCount >= 1) ? firstSplit : panelEnd)
                 : ((segmentIndex == 1 && splitCount == 2) ? secondSplit : panelEnd);
+            const float segmentEndFraction = (segmentIndex + 1 == segmentCount) ? panelEndFraction : clamp(
+                (segmentEndLongitudeRadians - remainderStartLongitudeRadians) / remainderLongitudeSpan,
+                segmentStartFraction, panelEndFraction
+            );
             integralSum += integrateSunlitRemainderSegmentPieceGpu(
                 startHourAngleRadians, remainderDeltaHourAngleRadians, latitudeSine, latitudeCosine,
-                sineAxialObliquity, remainderStartLongitudeRadians, remainderLongitudeSpan,
+                sineAxialObliquity, segmentStartFraction, segmentEndFraction,
                 segmentStartLongitudeRadians, segmentEndLongitudeRadians
             );
             segmentStartLongitudeRadians = segmentEndLongitudeRadians;
+            segmentStartFraction = segmentEndFraction;
         }
+        panelStartFraction = panelEndFraction;
     }
     return integralSum;
+}
+
+float integrateSunlitRemainderArcWithEvolvingDeclinationGpu(
+    float startHourAngleRadians,
+    float remainderDeltaHourAngleRadians,
+    float latitudeSine,
+    float latitudeCosine,
+    float sineAxialObliquity,
+    float remainderStartLongitudeRadians,
+    float remainderLongitudeSpanRadians
+) {
+    if (remainderDeltaHourAngleRadians <= 0.0) {
+        return 0.0;
+    }
+    if (remainderLongitudeSpanRadians <= kTwoPi) {
+        return integrateSunlitRemainderArcWithinOneOrbitGpu(
+            startHourAngleRadians, remainderDeltaHourAngleRadians, latitudeSine, latitudeCosine,
+            sineAxialObliquity, remainderStartLongitudeRadians, remainderLongitudeSpanRadians
+        );
+    }
+
+    // Complete orbits share orbital phase; only the leftover span needs its own polar splits.
+    // Keep orbit counts in floating point. Only the single-orbit panel count is converted to int.
+    const float tailLongitudeSpanRadians = clamp(fmod(remainderLongitudeSpanRadians, kTwoPi), 0.0, kTwoPi);
+    const float fullOrbitCount = round((remainderLongitudeSpanRadians - tailLongitudeSpanRadians) / kTwoPi);
+    const float tailHourAngleSweepRadians =
+        remainderDeltaHourAngleRadians * (tailLongitudeSpanRadians / remainderLongitudeSpanRadians);
+    const float completeOrbitHourAngleSweepRadians = remainderDeltaHourAngleRadians - tailHourAngleSweepRadians;
+    const float meanCompleteOrbitProjection = averageCompleteOrbitsOfSolarRemainderGpu(
+        startHourAngleRadians, completeOrbitHourAngleSweepRadians, latitudeSine, latitudeCosine,
+        sineAxialObliquity, remainderStartLongitudeRadians, fullOrbitCount,
+        int(ceil(kTwoPi / kMaximumRemainderPanelRadians))
+    );
+    const float tailIntegral = integrateSunlitRemainderArcWithinOneOrbitGpu(
+        startHourAngleRadians + completeOrbitHourAngleSweepRadians, tailHourAngleSweepRadians, latitudeSine,
+        latitudeCosine, sineAxialObliquity, remainderStartLongitudeRadians, tailLongitudeSpanRadians
+    );
+    return meanCompleteOrbitProjection * completeOrbitHourAngleSweepRadians + tailIntegral;
 }

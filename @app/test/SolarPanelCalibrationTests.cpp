@@ -1,4 +1,5 @@
-// Cohesive production GPU solar panel calibration and analytic fixed-hour-angle dose checks (366 lines).
+// Production GPU solar panel calibration and analytic polar dose checks share a single configured world,
+// absorbed-dose ledger, dispatch path, and probe set (405 lines).
 #include "SolarPanelCalibrationTests.hpp"
 
 #include "astronomy/solar/fn/ComputeSolarIntervalArc.hpp"
@@ -17,6 +18,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <numbers>
@@ -190,6 +192,7 @@ bool verifySolarPanelCalibration(const render::device::GraphicsDevice& graphicsD
     constexpr double remainderBoundary = 0.05;
     // The offsets exceed FP32 geometry rounding and force opposite panel counts in the production shader.
     constexpr double boundaryOffset = 0.0001;
+    constexpr double almostFullDaySweepRadians = fullTurnRadians - 1.0e-8; // Rounds to one turn on the GPU.
     // Allow backend arithmetic error in addition to the panel approximation. Normalize by
     // normal-incidence absorbed dose so dark and near-dark cells have meaningful absolute bounds.
     constexpr double seasonalDoseTolerance = 0.00005;
@@ -216,22 +219,42 @@ bool verifySolarPanelCalibration(const render::device::GraphicsDevice& graphicsD
                       0.10 - boundaryOffset, 1.7, 2.4, remainderDoseTolerance},
         SolarPanelCase{"partial day with slower solar rotation", 30.0, 0.20, 0.31, 0.5, 2.6, remainderDoseTolerance},
         SolarPanelCase{"partial day near synchronous high tilt", 60.0, 0.14, 0.64, 1.0, -0.25, remainderDoseTolerance},
+        SolarPanelCase{"short partial day at a large starting longitude", 75.0, 3.0, 1.1e-6,
+                      0.0, 1.0e-4, remainderDoseTolerance},
+        SolarPanelCase{"partial day just below one orbit", 75.0, -2.40, fullTurnRadians - boundaryOffset,
+                      -2.8, almostFullDaySweepRadians, remainderDoseTolerance},
+        SolarPanelCase{"partial day just above one orbit", 75.0, -2.40, fullTurnRadians + boundaryOffset,
+                      -2.8, almostFullDaySweepRadians, remainderDoseTolerance},
+        SolarPanelCase{"partial day over two orbits and a remainder", 75.0, 2.61, 2.25 * fullTurnRadians,
+                      2.8, -5.9, remainderDoseTolerance},
+        SolarPanelCase{"partial day crossing the second daylight window", 60.0, 0.39, 9.5 * fullTurnRadians,
+                      2.4, 5.95, remainderDoseTolerance},
+        SolarPanelCase{"partial day over 200 orbits and a remainder", 30.0, -1.32, 200.25 * fullTurnRadians,
+                      0.7, 0.13, remainderDoseTolerance},
     };
     const auto water = material::getMaterialProperties(material::MaterialIdentifier::Water);
     const double waterAbsorptivity = 1.0 - material::computeSurfaceSolarAlbedo(water);
     const double volumetricHeatCapacity =
         water.referenceDensityKilogramsPerCubicMeter * water.specificHeatCapacityJoulesPerKilogramKelvin;
 
-    const auto dispatchAndDownload = [&](double durationSeconds) {
+    const auto dispatchAndDownload = [&](double durationSeconds, double* dispatchMilliseconds = nullptr) {
         const auto previousSteps = world.completedSimulationSteps;
         auto* commandBuffer = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
         if (commandBuffer == nullptr) {
             return false;
         }
         simulationEngine.dispatchRadiativeTimeJump(commandBuffer, world, durationSeconds);
+        const auto submissionTime = std::chrono::steady_clock::now();
         auto* fence = SDL_SubmitGPUCommandBufferAndAcquireFence(commandBuffer);
+        bool fenceCompleted = fence != nullptr;
+        if (dispatchMilliseconds != nullptr && fenceCompleted) {
+            fenceCompleted = SDL_WaitForGPUFences(graphicsDevice.deviceHandle(), true, &fence, 1U);
+            *dispatchMilliseconds = std::chrono::duration<double, std::milli>(
+                std::chrono::steady_clock::now() - submissionTime
+            ).count();
+        }
         simulationEngine.trackSubmittedFence(fence, false, &world);
-        return fence != nullptr && world.completedSimulationSteps == previousSteps + 1U &&
+        return fenceCompleted && world.completedSimulationSteps == previousSteps + 1U &&
             simulationEngine.downloadActivePlanetAndMantleStates(after, mantle) &&
             after.size() == directions.size() && before.size() == after.size();
     };
@@ -241,12 +264,14 @@ bool verifySolarPanelCalibration(const render::device::GraphicsDevice& graphicsD
         const auto startClock = engine::world::resolveWorldSimulationClock(world);
         configureInterval(orbit, testCase, simulation::time::toTotalSeconds(startClock), intervalSeconds);
         const auto arc = astronomy::computeSolarIntervalArcParameters(orbit, startClock, intervalSeconds);
-        if (!dispatchAndDownload(intervalSeconds)) {
+        const double expectedFullDays = std::floor(std::abs(testCase.hourAngleSweepRadians) / fullTurnRadians);
+        const bool seasonalCase = expectedFullDays > 0.0;
+        const bool measureLongPartialDay = !seasonalCase && testCase.longitudeSpanRadians > fullTurnRadians;
+        double dispatchMilliseconds = 0.0;
+        if (!dispatchAndDownload(intervalSeconds, measureLongPartialDay ? &dispatchMilliseconds : nullptr)) {
             return false;
         }
 
-        const double expectedFullDays = std::floor(std::abs(testCase.hourAngleSweepRadians) / fullTurnRadians);
-        const bool seasonalCase = expectedFullDays > 0.0;
         const double normalIncidenceDose = arc.solarConstantWattsPerSquareMeter * waterAbsorptivity * intervalSeconds;
         bool casePassed = std::abs(arc.deltaOrbitalLongitudeRadians - testCase.longitudeSpanRadians) < 1.0e-9 &&
             std::abs(arc.totalDeltaHourAngleRadians - testCase.hourAngleSweepRadians) < 1.0e-9 &&
@@ -257,7 +282,10 @@ bool verifySolarPanelCalibration(const render::device::GraphicsDevice& graphicsD
         double maximumInstantaneousReferenceError = 0.0;
         for (const auto cellIndex : probeIndices) {
             const auto& direction = directions[cellIndex];
-            constexpr int fineSampleCount = 1024;
+            // Resolve every season in a multi-orbit reference to keep the fine and coarse grids free of aliasing.
+            const int fineSampleCount = measureLongPartialDay
+                ? 1024 * static_cast<int>(std::ceil(testCase.longitudeSpanRadians / fullTurnRadians))
+                : 1024;
             const double expected = integrateReferenceMean(testCase, direction, fineSampleCount, false);
             const double coarse = integrateReferenceMean(testCase, direction, fineSampleCount / 2, false);
             double referenceDifference = std::abs(expected - coarse);
@@ -288,30 +316,38 @@ bool verifySolarPanelCalibration(const render::device::GraphicsDevice& graphicsD
                 maximumTimingModelError, maximumInstantaneousReferenceError
             );
         }
+        if (measureLongPartialDay) {
+            std::printf(", dispatch fence %.2f ms", dispatchMilliseconds);
+        }
         std::printf(" (%s)\n", casePassed ? "PASS" : "FAIL");
         passed &= casePassed;
         before.swap(after);
     }
-    struct FixedHourAngleCase {
+    struct AnalyticPolarDoseCase {
         double orbitCount;
         double startLongitudeRadians;
         double meanPositiveSine;
         double durationSeconds = intervalSeconds;
+        double hourAngleSweepRadians = 0.0;
     };
     constexpr double solsticeLongitudeRadians = std::numbers::pi / 2.0;
     constexpr double millenniumSeconds = 1000.0 * 365.25 * 86400.0;
     constexpr double deepEpochStartSeconds = 10.0 * millenniumSeconds;
     constexpr double longOrbitCount = 20'000'000.0;
-    constexpr std::array fixedHourAngleCases{
-        FixedHourAngleCase{0.25, solsticeLongitudeRadians, 1.0 / solsticeLongitudeRadians},
-        FixedHourAngleCase{0.25, -solsticeLongitudeRadians, 0.0},
-        FixedHourAngleCase{3.25, solsticeLongitudeRadians, 7.0 / (3.25 * fullTurnRadians)},
-        FixedHourAngleCase{3.25, -solsticeLongitudeRadians, 6.0 / (3.25 * fullTurnRadians)},
-        FixedHourAngleCase{256.0, solsticeLongitudeRadians, 1.0 / std::numbers::pi},
-        FixedHourAngleCase{256.0, -solsticeLongitudeRadians, 1.0 / std::numbers::pi},
-        FixedHourAngleCase{1000.0, solsticeLongitudeRadians, 1.0 / std::numbers::pi, millenniumSeconds},
+    constexpr std::array analyticPolarDoseCases{
+        AnalyticPolarDoseCase{0.25, solsticeLongitudeRadians, 1.0 / solsticeLongitudeRadians},
+        AnalyticPolarDoseCase{0.25, -solsticeLongitudeRadians, 0.0},
+        AnalyticPolarDoseCase{3.25, solsticeLongitudeRadians, 7.0 / (3.25 * fullTurnRadians)},
+        AnalyticPolarDoseCase{3.25, -solsticeLongitudeRadians, 6.0 / (3.25 * fullTurnRadians)},
+        AnalyticPolarDoseCase{256.0, solsticeLongitudeRadians, 1.0 / std::numbers::pi},
+        AnalyticPolarDoseCase{256.0, -solsticeLongitudeRadians, 1.0 / std::numbers::pi},
+        AnalyticPolarDoseCase{1000.0, solsticeLongitudeRadians, 1.0 / std::numbers::pi, millenniumSeconds},
         // Fit enough orbits into one deep-time quantum to exceed the old shader's INT32_MAX panel count.
-        FixedHourAngleCase{longOrbitCount, -solsticeLongitudeRadians, 1.0 / std::numbers::pi, millenniumSeconds},
+        AnalyticPolarDoseCase{longOrbitCount, -solsticeLongitudeRadians, 1.0 / std::numbers::pi, millenniumSeconds},
+        // The small nonzero sweeps exceed the fixed-hour-angle threshold. Since cos is 1-Lipschitz,
+        // they perturb the analytic dose by at most latitudeCosine times the sweep (less than 2e-6 here).
+        AnalyticPolarDoseCase{1000.0, solsticeLongitudeRadians, 1.0 / std::numbers::pi, millenniumSeconds, -1.0e-5},
+        AnalyticPolarDoseCase{longOrbitCount, -solsticeLongitudeRadians, 1.0 / std::numbers::pi, millenniumSeconds, 1.0e-5},
     };
     const auto probeCell = probeIndices[northPolarProbeIndex];
     const auto& direction = directions[probeCell];
@@ -322,12 +358,13 @@ bool verifySolarPanelCalibration(const render::device::GraphicsDevice& graphicsD
     // The clipped sine over these spans has midpoint error below 0.0001 of the normal-incidence dose.
     constexpr double doseTolerance = 0.0001;
     const double referenceIrradiance = orbit.presentSolarConstantWattsPerSquareMeter;
-    for (const auto& fixedHourAngleCase : fixedHourAngleCases) {
+    for (const auto& polarDoseCase : analyticPolarDoseCases) {
         const SolarPanelCase testCase{
-            "fixed hour angle", obliquityDegrees, fixedHourAngleCase.startLongitudeRadians,
-            fixedHourAngleCase.orbitCount * fullTurnRadians, subsolarWestRadians, 0.0, doseTolerance
+            "analytic polar dose", obliquityDegrees, polarDoseCase.startLongitudeRadians,
+            polarDoseCase.orbitCount * fullTurnRadians, subsolarWestRadians, polarDoseCase.hourAngleSweepRadians,
+            doseTolerance
         };
-        const double durationSeconds = fixedHourAngleCase.durationSeconds;
+        const double durationSeconds = polarDoseCase.durationSeconds;
         if (durationSeconds == millenniumSeconds &&
             simulation::time::toTotalSeconds(engine::world::resolveWorldSimulationClock(world)) < deepEpochStartSeconds) {
             engine::world::setWorldSimulationClockSeconds(world, deepEpochStartSeconds, 0.0);
@@ -337,7 +374,8 @@ bool verifySolarPanelCalibration(const render::device::GraphicsDevice& graphicsD
         const auto startClock = engine::world::resolveWorldSimulationClock(world);
         configureInterval(orbit, testCase, simulation::time::toTotalSeconds(startClock), durationSeconds);
         const auto arc = astronomy::computeSolarIntervalArcParameters(orbit, startClock, durationSeconds);
-        if (!dispatchAndDownload(durationSeconds)) {
+        double dispatchMilliseconds = 0.0;
+        if (!dispatchAndDownload(durationSeconds, &dispatchMilliseconds)) {
             return false;
         }
 
@@ -345,17 +383,18 @@ bool verifySolarPanelCalibration(const render::device::GraphicsDevice& graphicsD
         const double observed = (readAbsorbedDepthEnthalpy(after[probeCell]) -
             readAbsorbedDepthEnthalpy(before[probeCell])) * volumetricHeatCapacity / normalIncidenceDose;
         const double expected = direction.coordinateY * std::sin(obliquityDegrees * radiansPerDegree) *
-            fixedHourAngleCase.meanPositiveSine;
+            polarDoseCase.meanPositiveSine;
         const double reported = after[probeCell].incomingShortwaveFluxWattsPerSquareMeter * durationSeconds /
             normalIncidenceDose;
-        const bool casePassed = std::abs(arc.totalDeltaHourAngleRadians) <= 1.0e-7 &&
+        const bool casePassed = std::abs(arc.totalDeltaHourAngleRadians - polarDoseCase.hourAngleSweepRadians) <= 1.0e-7 &&
             std::abs(arc.deltaOrbitalLongitudeRadians / testCase.longitudeSpanRadians - 1.0) < 1.0e-12 &&
             std::abs(observed - expected) <= doseTolerance && std::abs(observed - reported) < 0.00001;
         std::printf(
-            "[test-gpu] #341 %.2f orbits from %+.6f rad: normalized dose %.7f / %.7f expected, "
-            "hour angle sweep %.2e rad (%s)\n",
-            fixedHourAngleCase.orbitCount, fixedHourAngleCase.startLongitudeRadians, observed, expected,
-            arc.totalDeltaHourAngleRadians, casePassed ? "PASS" : "FAIL"
+            "[test-gpu] #%d %.2f orbits from %+.6f rad: normalized dose %.7f / %.7f expected, "
+            "hour angle sweep %.2e rad, dispatch fence %.2f ms (%s)\n",
+            polarDoseCase.hourAngleSweepRadians == 0.0 ? 341 : 340,
+            polarDoseCase.orbitCount, polarDoseCase.startLongitudeRadians, observed, expected,
+            arc.totalDeltaHourAngleRadians, dispatchMilliseconds, casePassed ? "PASS" : "FAIL"
         );
         passed &= casePassed;
         before.swap(after);
