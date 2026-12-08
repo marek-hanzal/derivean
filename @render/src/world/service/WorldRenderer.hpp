@@ -9,6 +9,7 @@
 #include <SDL3/SDL_gpu.h>
 #include <array>
 #include <glm/mat4x4.hpp>
+#include <glm/vec2.hpp>
 #include <glm/vec3.hpp>
 
 namespace derivean::render::world {
@@ -30,6 +31,7 @@ public:
         SDL_GPUCommandBuffer* commandBuffer,
         SDL_GPUTexture* colorTargetTexture,
         SDL_GPUTexture* depthTargetTexture,
+        const glm::uvec2& viewportSizePixels,
         const simulation::GpuSimulationEngine& gpuSimulationEngine,
         const engine::world::SimulationWorldState& worldState,
         const glm::mat4& viewProjectionMatrix,
@@ -44,6 +46,7 @@ public:
 private:
     SDL_GPUDevice* gpuDevice_ = nullptr;
     SDL_GPUGraphicsPipeline* orbitalGlobePipeline_ = nullptr;
+    SDL_GPUGraphicsPipeline* orbitalPlayerMarkerPipeline_ = nullptr;
     SDL_GPUGraphicsPipeline* surfaceColumnsPipeline_ = nullptr;
     SDL_GPUGraphicsPipeline* surfaceShadowPipeline_ = nullptr;
     SDL_GPUGraphicsPipeline* voxelShadowPipeline_ = nullptr;

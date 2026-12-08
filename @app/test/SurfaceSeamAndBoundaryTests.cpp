@@ -1,4 +1,4 @@
-// Cohesive GPU contract tests for #88 (top-down & side-on seam clipping), #89 (SilicateMagma identity), #90 (Domain 3 boundary), #107 (watertight 1:1 Delaunay horizon, sky fallback, bounded shift history, exact spatial travel & Path B ledger recovery), #108 (Distant Horizons smooth LOD, fast-flight seams, D3/horizon ortho D32_FLOAT continuity & continuous flight to space), and #131 (shallow depth lake-at-rest, Zalesak donor-sum positivity-preserving flux-limited runoff, and elevated-bed elevation-shift invariance) (5739 lines).
+// Cohesive GPU contract tests for #88 (top-down & side-on seam clipping), #89 (SilicateMagma identity), #90 (Domain 3 boundary), #107 (watertight 1:1 Delaunay horizon, sky fallback, bounded shift history, exact spatial travel & Path B ledger recovery), #108 (Distant Horizons smooth LOD, fast-flight seams, D3/horizon ortho D32_FLOAT continuity & continuous flight to space), and #131 (shallow depth lake-at-rest, Zalesak donor-sum positivity-preserving flux-limited runoff, and elevated-bed elevation-shift invariance) (5740 lines).
 #include "GpuContractTestHelpers.hpp"
 #include "GpuContractTests.hpp"
 
@@ -119,6 +119,7 @@ bool verifySeamRenderingZeroHoles88(const render::device::GraphicsDevice& graphi
             cmd,
             colorTex,
             depthTex,
+            {kSize, kSize},
             engine,
             world,
             orthoProj * viewMat,
@@ -188,7 +189,7 @@ bool verifySeamRenderingZeroHoles88(const render::device::GraphicsDevice& graphi
                 const glm::mat4 viewMat = glm::lookAtRH(camPos, target, glm::vec3{0.0f, 1.0f, 0.0f});
                 SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
                 renderer.drawWorld(
-                    cmd, colorTex, depthTex, engine, world, proj * viewMat, camPos,
+                    cmd, colorTex, depthTex, {kSize, kSize}, engine, world, proj * viewMat, camPos,
                     glm::normalize(glm::vec3{0.3f, 0.9f, 0.3f})
                 );
                 SDL_GPUCopyPass* copyPass = SDL_BeginGPUCopyPass(cmd);
@@ -662,7 +663,7 @@ bool verifySurfaceHorizonRendering107(const render::device::GraphicsDevice& grap
         const glm::mat4 viewMat = glm::lookAtRH(camPos, target, glm::vec3{0.0f, 1.0f, 0.0f});
         SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
         renderer.drawWorld(
-            cmd, colorTex, depthTex, engine, world,
+            cmd, colorTex, depthTex, {kSize, kSize}, engine, world,
             perspectiveProj * viewMat, camPos, glm::normalize(glm::vec3{0.3f, 0.9f, 0.3f})
         );
         SDL_GPUCopyPass* copyPass = SDL_BeginGPUCopyPass(cmd);
@@ -1563,7 +1564,7 @@ bool verifyDistantHorizonsSmoothLod108(const render::device::GraphicsDevice& gra
     const glm::vec3 sunDir = glm::normalize(glm::vec3{0.82f, 0.42f, 0.20f});
 
     SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
-    renderer.drawWorld(cmd, colorTex, depthTex, engine, world, proj * view, camPos, sunDir);
+    renderer.drawWorld(cmd, colorTex, depthTex, {kW, kH}, engine, world, proj * view, camPos, sunDir);
     SDL_GPUCopyPass* cp = SDL_BeginGPUCopyPass(cmd);
     SDL_GPUTextureRegion sr{colorTex, 0U, 0U, 0U, 0U, 0U, kW, kH, 1U};
     SDL_GPUTextureTransferInfo dstInfo{downloadBuf, 0U, kW, kH};
@@ -1608,7 +1609,7 @@ bool verifyDistantHorizonsSmoothLod108(const render::device::GraphicsDevice& gra
         const glm::vec3 earthCenter{0.0f, -6371000.0f, 0.0f};
         const glm::mat4 spaceView = glm::lookAtRH(spaceEye, earthCenter, glm::vec3{0.0f, 0.0f, -1.0f});
         SDL_GPUCommandBuffer* spaceCmd = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
-        renderer.drawWorld(spaceCmd, colorTex, depthTex, engine, world, spaceProj * spaceView, spaceEye,
+        renderer.drawWorld(spaceCmd, colorTex, depthTex, {kW, kH}, engine, world, spaceProj * spaceView, spaceEye,
                            glm::normalize(glm::vec3{0.6f, 0.7f, 0.35f}));
         SDL_GPUCopyPass* scp = SDL_BeginGPUCopyPass(spaceCmd);
         SDL_GPUTextureRegion ssr{colorTex, 0U, 0U, 0U, 0U, 0U, kW, kH, 1U};
@@ -2002,7 +2003,7 @@ bool verifyCrustReliefPathIndependenceVolumeAndHighProbe108(const render::device
 
         SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
         renderer.drawWorld(
-            cmd, orthoColor, orthoDepth, engine, world, vp, camPos, glm::normalize(glm::vec3{0.4f, 0.85f, 0.3f})
+            cmd, orthoColor, orthoDepth, {kOrthoW, kOrthoH}, engine, world, vp, camPos, glm::normalize(glm::vec3{0.4f, 0.85f, 0.3f})
         );
         SDL_GPUCopyPass* copyPass = SDL_BeginGPUCopyPass(cmd);
         SDL_GPUTextureRegion srcRegion{};

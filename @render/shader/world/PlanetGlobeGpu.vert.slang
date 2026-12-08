@@ -1,10 +1,11 @@
 // Cohesive watertight dual-Delaunay planetary vertex shader supporting:
 // 1. Adaptive N=48 / N=4 / N=2 / N=1 1:1 surface-to-space horizon sphere (#107, #108),
 // 2. Smooth subdivided watertight 3D Orbital Globe preview with continuous topographic slope normals, smooth material albedo & GPU-only diagnostic overlays (#97),
-// 3. A three-strip equirectangular flat map. All views use the same vertex format and cell attributes (396 lines).
+// 3. A three-strip equirectangular flat map. All views use the same vertex format and cell attributes (340 lines).
 #include "simulation/PlanetMantleLayerState.slang"
 #include "simulation/SurfaceColumnElevation.slang"
 #include "simulation/PhaseEquilibriumCommon.slang"
+#include "world/PlanetGlobeGeometry.slang"
 #include "world/WorldSurfaceVertex.slang"
 
 float readCrustAgeSecondsForOverlay(PlanetMantleLayerState layer) {
@@ -24,24 +25,6 @@ struct GlobeVertexUniforms {
     float4 diagnosticOverlayScaleLimits; // x = maxChemicalCrustMeters, y = maxLithosphereMeters, z = felsicDensity, w = mantleDensity
 };
 
-struct PlanetGlobeVertex {
-    float4 directionAndFlatMapLongitude;
-    float flatMapLatitudeRadians;
-    uint sourceTriangleFirstVertex;
-    uint sourceTriangleCorner;
-    uint cellIndex;
-};
-
-struct PlanetCellState {
-    float4 depthAndMomentum;
-    float4 thermalAndRates;
-    float4 substrateAndMaterial;
-    float4 radiativeBudget;
-    float4 doubleSingleLow;
-    float4 interiorThermalState;
-    float4 interiorEnergyLedger;
-};
-
 #ifdef DERIVEAN_DXIL
 ConstantBuffer<GlobeVertexUniforms> uniforms : register(b0, space1);
 StructuredBuffer<PlanetGlobeVertex> globeVertices : register(t0, space0);
@@ -57,46 +40,6 @@ StructuredBuffer<PlanetMantleLayerState> planetMantleLayerStates;
 #endif
 
 static const float kPi = 3.14159265358979323846;
-
-// Exact closed-form integer barycentric subdivision for arbitrary N >= 1 (N * N CCW sub-triangles per Delaunay triangle).
-// Shared triangle edges evaluate identical integer ratios (iu/N, iv/N, iw/N) on both incident triangles (zero cracks, #107, #108).
-void decodeBarycentricSubdivisionVertex(
-    uint subVertexIndex,
-    uint subdivN,
-    out uint iuOut,
-    out uint ivOut
-) {
-    if (subdivN <= 1u) {
-        iuOut = (subVertexIndex == 1u) ? 1u : 0u;
-        ivOut = (subVertexIndex == 2u) ? 1u : 0u;
-        return;
-    }
-    const uint subTriIdx = subVertexIndex / 3u;
-    const uint corner = subVertexIndex - subTriIdx * 3u;
-    const uint totalSubTris = subdivN * subdivN;
-    const uint rev = (totalSubTris - 1u) - min(subTriIdx, totalSubTris - 1u);
-    uint k = uint(floor(sqrt(float(rev) + 0.25)));
-    if ((k + 1u) * (k + 1u) <= rev) {
-        k += 1u;
-    }
-    if (k * k > rev) {
-        k -= 1u;
-    }
-    const uint row = (subdivN - 1u) - k;
-    const uint rowStart = row * (2u * subdivN - row);
-    const uint offsetInRow = subTriIdx - rowStart;
-    const uint col = offsetInRow >> 1u;
-    const bool isInverted = (offsetInRow & 1u) != 0u;
-    if (!isInverted) {
-        // Upward CCW sub-triangle: (col, row), (col + 1, row), (col, row + 1)
-        iuOut = col + ((corner == 1u) ? 1u : 0u);
-        ivOut = row + ((corner == 2u) ? 1u : 0u);
-    } else {
-        // Inverted CCW sub-triangle: (col + 1, row), (col + 1, row + 1), (col, row + 1)
-        iuOut = col + ((corner == 2u) ? 0u : 1u);
-        ivOut = row + ((corner == 0u) ? 0u : 1u);
-    }
-}
 
 [shader("vertex")]
 VertexOutput vsMain(uint vertexIdentifier : SV_VertexID) {
@@ -268,9 +211,9 @@ VertexOutput vsMain(uint vertexIdentifier : SV_VertexID) {
     const PlanetCellState s2 = planetCellStates[cellIndex2];
 
     const float refDepth = uniforms.globeParameters.y;
-    const float elev0 = s0.substrateAndMaterial.x + max(s0.depthAndMomentum.x, 1.0e-3) - refDepth;
-    const float elev1 = s1.substrateAndMaterial.x + max(s1.depthAndMomentum.x, 1.0e-3) - refDepth;
-    const float elev2 = s2.substrateAndMaterial.x + max(s2.depthAndMomentum.x, 1.0e-3) - refDepth;
+    const float elev0 = computePlanetGlobeElevationOffsetMeters(s0, refDepth);
+    const float elev1 = computePlanetGlobeElevationOffsetMeters(s1, refDepth);
+    const float elev2 = computePlanetGlobeElevationOffsetMeters(s2, refDepth);
     const float elevationOffset = w0 * elev0 + w1 * elev1 + w2 * elev2;
     const float temperatureKelvin =
         w0 * s0.thermalAndRates.y + w1 * s1.thermalAndRates.y + w2 * s2.thermalAndRates.y;
@@ -387,10 +330,11 @@ VertexOutput vsMain(uint vertexIdentifier : SV_VertexID) {
         output.clipPosition = float4(horizontalClipCoordinate, verticalClipCoordinate, 0.5, 1.0);
         output.cellCoordinate = float2(longitudeRadians, latitudeRadians);
     } else {
-        const float scaledRelief = clamp(elevationOffset * uniforms.globeParameters.z, -0.22, 0.30);
-        const float renderRadius = uniforms.globeParameters.x + scaledRelief;
-        output.clipPosition = mul(uniforms.viewProjectionMatrix, float4(unitDirection * renderRadius, 1.0));
-        output.cellCoordinate = float2(renderRadius, 0.0); // Orbital globe has no chart coordinates.
+        const float3 globePosition = computeOrbitalGlobePosition(
+            unitDirection, elevationOffset, uniforms.globeParameters.x, uniforms.globeParameters.z
+        );
+        output.clipPosition = mul(uniforms.viewProjectionMatrix, float4(globePosition, 1.0));
+        output.cellCoordinate = float2(0.5);
     }
     return output;
 }

@@ -1,4 +1,4 @@
-// Cohesive POD container for GPU simulation compute pipelines, 3-slot rollback-protected storage buffers, transfer staging buffers, probe ring, and async readback state (253 lines).
+// Cohesive POD container for GPU simulation compute pipelines, 3-slot rollback-protected storage buffers, transfer staging buffers, probe ring, and async readback state (255 lines).
 #pragma once
 
 #include "gpu/constant/GpuSurfaceDomainConstants.hpp"
@@ -69,6 +69,7 @@ struct GpuSimulationResources {
     SDL_GPUBuffer* planetEdgeBuffer = nullptr;
     SDL_GPUBuffer* planetTopologyBuffer = nullptr;
     SDL_GPUBuffer* planetGlobeVertexBuffer = nullptr;
+    SDL_GPUBuffer* orbitalGlobeBoundsBuffer = nullptr;
     SDL_GPUBuffer* planetEdgeFluxBuffer = nullptr;
     std::array<SDL_GPUBuffer*, kPlanetBufferSlotCount> planetCellStateBuffers{nullptr, nullptr, nullptr};
     std::array<SDL_GPUBuffer*, kPlanetBufferSlotCount> planetMantleLayerBuffers{nullptr, nullptr, nullptr};
@@ -134,6 +135,7 @@ struct GpuSimulationResources {
     std::uint32_t planetCellCount = 0U;
     std::uint32_t planetEdgeCount = 0U;
     std::uint32_t planetGlobeVertexCount = 0U;
+    std::uint32_t orbitalGlobeBoundsCount = 0U;
     double planetLaplacianSpectralBoundPerSquareMeter = 0.0;
     PlanetMantleDiffusionChebyshevCache planetMantleDiffusionChebyshevCache{};
     std::uint32_t activePlanetBufferIndex = 0U;

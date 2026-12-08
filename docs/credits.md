@@ -4,6 +4,9 @@ Every physical equation, reference constant, numerical scheme, and library used 
 
 ## Planetary Geometry & Numerical Methods
 
+- **Pharr, M., Jakob, W., & Humphreys, G. (2023).** *Physically Based Rendering: From Theory to Implementation*, 4th ed., MIT Press. [Ray–bounds intersections](https://www.pbr-book.org/4ed/Shapes/Basic_Shape_Interface) and [Bounding Volume Hierarchies](https://www.pbr-book.org/4ed/Primitives_and_Intersection_Acceleration/Bounding_Volume_Hierarchies).
+  - **Informs:** The axis-aligned bounds, depth-first storage, and slab intersections used to test orbital marker visibility against the rendered terrain mesh.
+
 - **Du, Q., Gunzburger, M. D., & Ju, L. (2003).** *Constrained Centroidal Voronoi Tessellations for Surfaces.* SIAM Journal on Scientific Computing, 24(5), 1488–1506. https://doi.org/10.1137/S1064827501391576
   - **Informs:** Spherical Centroidal Voronoi Tessellation (SCVT) generator construction via geodesic icosahedral subdivision and Lloyd centroidal relaxation on $S^2$ in `@simulation/src/sphere/fn/BuildVoronoiSphereGrid.cpp`.
 - **Ringler, T. D., Thuburn, J., Klemp, J. B., & Skamarock, W. C. (2010).** *A unified approach to energy conservation and potential vorticity dynamics for arbitrarily-structured C-grids.* Journal of Computational Physics, 229(9), 3065–3090. https://doi.org/10.1016/j.jcp.2009.12.007

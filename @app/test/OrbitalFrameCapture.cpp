@@ -61,7 +61,7 @@ bool OrbitalFrameCapture::capture(
         return false;
     }
     renderer.drawWorld(
-        commandBuffer, colorTexture_, depthTexture_, simulation, world, viewProjection, cameraPosition,
+        commandBuffer, colorTexture_, depthTexture_, {width_, height_}, simulation, world, viewProjection, cameraPosition,
         shadingDirection, displayPixelScale
     );
     auto* copyPass = SDL_BeginGPUCopyPass(commandBuffer);

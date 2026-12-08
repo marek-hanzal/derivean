@@ -285,7 +285,7 @@ bool verifySurfaceLightingAndCastShadows(const render::device::GraphicsDevice& g
     auto renderFrame = [&](const glm::mat4& vp, const glm::vec3& eye, const glm::vec3& sun,
                            const char* previewPath, std::vector<std::uint8_t>& outPixels) -> bool {
         SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
-        renderer.drawWorld(cmd, colorTex, depthTex, engine, world, vp, eye, sun);
+        renderer.drawWorld(cmd, colorTex, depthTex, {kW, kH}, engine, world, vp, eye, sun);
         SDL_GPUCopyPass* cp = SDL_BeginGPUCopyPass(cmd);
         SDL_GPUTextureRegion sr{colorTex, 0U, 0U, 0U, 0U, 0U, kW, kH, 1U};
         SDL_GPUTextureTransferInfo dst{downloadBuf, 0U, kW, kH};
@@ -727,7 +727,7 @@ bool verifySurfaceLightingAndCastShadows(const render::device::GraphicsDevice& g
         for (int iteration = 0; iteration < kProfileIterations; ++iteration) {
             SDL_GPUCommandBuffer* commandBuffer = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
             renderer.drawWorld(
-                commandBuffer, colorTex, depthTex, engine, world,
+                commandBuffer, colorTex, depthTex, {kW, kH}, engine, world,
                 flatProj * closeHotOrbitView, closeHotOrbitEye, midnightSunEcef
             );
             renderer.resolveHorizonSubmission(commandBuffer, SDL_SubmitGPUCommandBuffer(commandBuffer));

@@ -111,7 +111,7 @@ bool verifyNearSurfaceMotion(const render::device::GraphicsDevice& graphicsDevic
         if (commands == nullptr) {
             return false;
         }
-        renderer.drawWorld(commands, color.get(), depth.get(), simulationEngine, worldState, matrix, eye, sunDirection);
+        renderer.drawWorld(commands, color.get(), depth.get(), {imageSide, imageSide}, simulationEngine, worldState, matrix, eye, sunDirection);
         auto* copyPass = SDL_BeginGPUCopyPass(commands);
         if (copyPass == nullptr) {
             SDL_CancelGPUCommandBuffer(commands);

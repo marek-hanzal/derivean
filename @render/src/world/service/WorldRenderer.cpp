@@ -1,4 +1,4 @@
-// Records the world render passes together so the globe, local surface, horizon, shadows and sky share the same camera and render targets (1317 lines).
+// Records the world render passes together so the globe, local surface, horizon, shadows and sky share the same camera and render targets (1325 lines).
 #include "world/service/WorldRenderer.hpp"
 
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
@@ -18,6 +18,7 @@
 #include "voxel/constant/VoxelConstants.hpp"
 #include "world/fn/AtmosphericOpticalDepth.hpp"
 #include "world/fn/BuildSkyDomeUniforms.hpp"
+#include "world/fn/DrawOrbitalPlayerMarker.hpp"
 #include "world/fn/EvaluateSkyLight.hpp"
 #include "world/fn/RecordSurfaceQuadDrawFinalization.hpp"
 #include "world/fn/ShadowCascadeBuilder.hpp"
@@ -45,7 +46,8 @@ namespace derivean::render::world {
 namespace {
 
 constexpr float kOrbitalGlobeRadialReliefScale = 0.000032f;
-constexpr std::uint32_t kOrbitalGlobeSubdivMultiplier = 4U; // N=2 smooth watertight Delaunay sphere
+constexpr std::uint32_t kOrbitalGlobeSubdivision = 2U;
+constexpr std::uint32_t kOrbitalGlobeSubdivMultiplier = kOrbitalGlobeSubdivision * kOrbitalGlobeSubdivision;
 constexpr std::uint32_t kMaximumVisibleQuadCapacity = 1500000U;
 constexpr std::uint32_t kSurfaceRenderQuadByteSize = 64U;
 constexpr std::uint32_t kMaxHorizonSeamTriangles = engine::gpu::kMaxHorizonSeamTriangles;
@@ -205,6 +207,7 @@ bool WorldRenderer::initialize(const device::GraphicsDevice& graphicsDevice) {
             return pipeline;
         }
     );
+    orbitalPlayerMarkerPipeline_ = acquireOrbitalPlayerMarkerPipeline(graphicsDevice);
     surfaceColumnsPipeline_ = graphicsDevice.acquireCachedGraphicsPipeline(
         "world/surfaceColumns",
         colorFormat,
@@ -361,7 +364,7 @@ bool WorldRenderer::initialize(const device::GraphicsDevice& graphicsDevice) {
     horizonSeamPatchBuffer_ = SDL_CreateGPUBuffer(gpuDevice_, &seamPatchBufferInfo);
     horizonSeamPatchUploadBuffer_ = SDL_CreateGPUTransferBuffer(gpuDevice_, &seamPatchTransferInfo);
 
-    if (orbitalGlobePipeline_ == nullptr || surfaceColumnsPipeline_ == nullptr ||
+    if (orbitalGlobePipeline_ == nullptr || orbitalPlayerMarkerPipeline_ == nullptr || surfaceColumnsPipeline_ == nullptr ||
         surfaceShadowPipeline_ == nullptr || voxelShadowPipeline_ == nullptr || skyDomePipeline_ == nullptr || !allShadowMapsCreated ||
         shadowNearestClampSampler_ == nullptr ||
         surfaceEmitQuadsPipeline_ == nullptr || surfaceFinalizeQuadDrawPipeline_ == nullptr || visibleQuadsBuffer_ == nullptr ||
@@ -391,6 +394,7 @@ void WorldRenderer::shutdown() noexcept {
     }
     // Graphics and compute pipelines are owned by GraphicsDevice's pipeline cache.
     orbitalGlobePipeline_ = nullptr;
+    orbitalPlayerMarkerPipeline_ = nullptr;
     surfaceColumnsPipeline_ = nullptr;
     surfaceShadowPipeline_ = nullptr;
     voxelShadowPipeline_ = nullptr;
@@ -486,6 +490,7 @@ void WorldRenderer::drawWorld(
     SDL_GPUCommandBuffer* commandBuffer,
     SDL_GPUTexture* colorTargetTexture,
     SDL_GPUTexture* depthTargetTexture,
+    const glm::uvec2& viewportSizePixels,
     const simulation::GpuSimulationEngine& gpuSimulationEngine,
     const engine::world::SimulationWorldState& worldState,
     const glm::mat4& viewProjectionMatrix,
@@ -1015,20 +1020,13 @@ void WorldRenderer::drawWorld(
     fragmentUniforms.skySideRadiance = glm::vec4{skyLight.skySide, 0.0f};
     fragmentUniforms.skyAntiRadiance = glm::vec4{skyLight.skyAnti, 0.0f};
     fragmentUniforms.groundBounceRadiance = glm::vec4{skyLight.groundBounce, static_cast<float>(solarIrradianceScale)};
+    const float markerDisplayScale = displayPixelScale > 0.0f ? displayPixelScale : 1.0f;
+    fragmentUniforms.orbitalDisplayFlags = glm::vec4{
+        worldState.cameraState.orbitalUnlitEnabled ? 1.0f : 0.0f, markerDisplayScale, 0.0f, 0.0f,
+    };
+    engine::player::PlayerMapPose playerMapPose{};
     if (isOrbitalGlobe) {
-        const auto playerMapPose = engine::player::computePlayerMapPose(worldState);
-        fragmentUniforms.orbitalPlayerAndUnlit = glm::vec4{
-            static_cast<float>(playerMapPose.positionDirection.coordinateX),
-            static_cast<float>(playerMapPose.positionDirection.coordinateY),
-            static_cast<float>(playerMapPose.positionDirection.coordinateZ),
-            worldState.cameraState.orbitalUnlitEnabled ? 1.0f : 0.0f,
-        };
-        fragmentUniforms.orbitalPlayerHeading = glm::vec4{
-            static_cast<float>(playerMapPose.headingDirection.coordinateX),
-            static_cast<float>(playerMapPose.headingDirection.coordinateY),
-            static_cast<float>(playerMapPose.headingDirection.coordinateZ),
-            displayPixelScale > 0.0f ? displayPixelScale : 1.0f,
-        };
+        playerMapPose = engine::player::computePlayerMapPose(worldState);
         if (worldState.cameraState.orbitalFlatMapEnabled) {
             const auto& position = playerMapPose.positionDirection;
             const auto& heading = playerMapPose.headingDirection;
@@ -1083,6 +1081,13 @@ void WorldRenderer::drawWorld(
         SDL_BindGPUFragmentStorageBuffers(renderPass, 0U, fragmentStorageBuffers, 2U);
     }
 
+    const glm::vec4 orbitalGlobeParameters = glm::vec4{
+        engine::globe::orbitalGlobeRenderRadius,
+        static_cast<float>(worldState.planetConfiguration.referenceFluidDepthMeters),
+        kOrbitalGlobeRadialReliefScale,
+        static_cast<float>(worldState.surfaceAnchor.hostingPlanetCellIndex),
+    };
+    bool drewOrbitalGlobe = false;
     if (isOrbitalGlobe) {
         if (orbitalGlobePipeline_ != nullptr && gpuSimulationEngine.planetGlobeVertexCount() > 0U &&
             materialTableBuffer != nullptr && gpuSimulationEngine.activePlanetMantleLayerBuffer() != nullptr) {
@@ -1111,12 +1116,7 @@ void WorldRenderer::drawWorld(
 
             GlobeVertexUniforms globeUniforms{};
             globeUniforms.viewProjectionMatrix = viewProjectionMatrix;
-            globeUniforms.globeParameters = glm::vec4{
-                engine::globe::orbitalGlobeRenderRadius,
-                static_cast<float>(worldState.planetConfiguration.referenceFluidDepthMeters),
-                kOrbitalGlobeRadialReliefScale,
-                static_cast<float>(worldState.surfaceAnchor.hostingPlanetCellIndex),
-            };
+            globeUniforms.globeParameters = orbitalGlobeParameters;
             globeUniforms.surfaceAnchorUpAndRadius = glm::vec4{
                 0.0f,
                 1.0f,
@@ -1171,6 +1171,7 @@ void WorldRenderer::drawWorld(
                     0U,
                     0U
                 );
+                drewOrbitalGlobe = true;
             }
         }
     } else if (surfaceColumnsPipeline_ != nullptr) {
@@ -1312,6 +1313,13 @@ void WorldRenderer::drawWorld(
     }
 
     SDL_EndGPURenderPass(renderPass);
+    if (drewOrbitalGlobe) {
+        drawOrbitalPlayerMarker(
+            commandBuffer, orbitalPlayerMarkerPipeline_, colorTargetTexture, viewportSizePixels,
+            worldState, gpuSimulationEngine, playerMapPose, viewProjectionMatrix, cameraPositionMeters, orbitalGlobeParameters,
+            kOrbitalGlobeSubdivision, markerDisplayScale
+        );
+    }
 }
 
 } // namespace derivean::render::world
