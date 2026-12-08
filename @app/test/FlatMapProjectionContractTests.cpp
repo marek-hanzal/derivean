@@ -1,6 +1,7 @@
 #include "FlatMapProjectionContractTests.hpp"
 #include "OrbitalFrameCapture.hpp"
 #include "OrbitalPlayerArrowContractTests.hpp"
+#include "SignedGeothermalOverlayContractTests.hpp"
 
 #include "device/service/GraphicsDevice.hpp"
 #include "globe/fn/RaycastPlanetGlobe.hpp"
@@ -156,7 +157,11 @@ bool verifyFlatMapProjection(const render::device::GraphicsDevice& graphicsDevic
         world, imageWidth, imageHeight,
         [&](auto& image) { return capture(OrbitalDiagnosticOverlayMode::ThermalState, image); }
     );
-    return passed && markerColorDifference >= 80 && playerArrowPassed;
+    const bool signedGeothermalPassed = verifySignedGeothermalOverlay(
+        graphicsDevice, simulation, world, imageWidth, imageHeight,
+        [&](auto& image) { return capture(OrbitalDiagnosticOverlayMode::GeothermalFlux, image); }
+    );
+    return passed && markerColorDifference >= 80 && playerArrowPassed && signedGeothermalPassed;
 }
 
 } // namespace derivean::application::test

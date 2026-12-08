@@ -1,7 +1,7 @@
 // Cohesive watertight dual-Delaunay planetary vertex shader supporting:
 // 1. Adaptive N=48 / N=4 / N=2 / N=1 1:1 surface-to-space horizon sphere (#107, #108),
 // 2. Smooth subdivided watertight 3D Orbital Globe preview with continuous topographic slope normals, smooth material albedo & GPU-only diagnostic overlays (#97),
-// 3. A three-strip equirectangular flat map. All views use the same vertex format and cell attributes (400 lines).
+// 3. A three-strip equirectangular flat map. All views use the same vertex format and cell attributes (398 lines).
 #include "simulation/PlanetMantleLayerState.slang"
 #include "simulation/SurfaceColumnElevation.slang"
 #include "simulation/PhaseEquilibriumCommon.slang"
@@ -347,13 +347,11 @@ VertexOutput vsMain(uint vertexIdentifier : SV_VertexID) {
             const float referenceScaleYears = max(uniforms.diagnosticOverlayParameters.w, 1.0);
             diagnosticScalar = saturate(log(1.0 + crustAgeYears) / log(1.0 + referenceScaleYears));
         } else if (overlayModeIndex == 5u) {
-            // Basal geothermal / heat-pipe flux [W/m^2, log10 across 0.01 .. 1e5 W/m^2] (reads planetCellStates only).
-            const float basalGeothermalFlux =
+            // Interpolate signed heat flux in W/m^2 before the non-linear display mapping.
+            diagnosticScalar =
                 w0 * s0.interiorThermalState.w +
                 w1 * s1.interiorThermalState.w +
                 w2 * s2.interiorThermalState.w;
-            const float logTenFlux = log(max(basalGeothermalFlux, 1.0e-3)) * 0.4342944819;
-            diagnosticScalar = saturate((logTenFlux + 2.0) / 7.0);
         }
         vertexColorOrDiagnostic = float4(diagnosticScalar, 0.0, 0.0, 0.0);
     }
