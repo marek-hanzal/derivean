@@ -27,6 +27,8 @@ The desktop event loop updates window dimensions and drawable pixel dimensions a
 
 Globe landing and inspection sample the same rendered depth attachment from the last submitted 3D globe frame. A one-pixel GPU readback retains that frame's drawable size and inverse view-projection. Reversed depth zero denotes the background. The sky and compass leave that depth untouched. The desktop loop converts logical pointer coordinates to a drawable pixel and reconstructs its planet-centered direction from the pixel center. Landing can submit independently of hover. A change of projection mode or world reset discards earlier requests, and a drawable resize waits for matching depth. [SDL GPU credits](credits.md#third-party-libraries--fonts)
 
+When the active inspector has no hit, the HUD shows its view-specific prompt and clears the material and measurement fields.
+
 The display radius `orbitalGlobeRenderRadius` is 10 orbital units and belongs to the engine globe contract. `WorldRenderer` scales the simulated elevation in metres by 0.000032 orbital units per metre to make surface features readable at planetary scale. `PlanetGlobeGeometry.slang` clamps the resulting radial offset to [−0.22, +0.30] orbital units, corresponding to elevations of approximately −6.875 km and +9.375 km. Those are display bounds, including the bounds used for compass occlusion. Picking observes the resulting rasterized mesh.
 
 The GPU readback publishes the collision probe to the world. On reanchor the world translates its patch center into the new frame and uses it until a probe for that generation arrives. HUD inspection reads its snapshot without publishing collision data.
