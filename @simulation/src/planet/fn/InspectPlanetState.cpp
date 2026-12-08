@@ -1,4 +1,4 @@
-// Planet readback diagnostics share field definitions across the global reduction, cell inspector, and continuous sampler (527 lines).
+// Planet readback diagnostics share field definitions across the global reduction, cell inspector, and continuous sampler (529 lines).
 #include "planet/fn/InspectPlanetState.hpp"
 
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
@@ -458,11 +458,12 @@ PlanetContinuousSample interpolateFromDelaunayLocation(
 
     const double depth = interpolate(state.fluidDepthMeters);
     const double bedrock = interpolate(state.bedrockElevationMeters);
-    const double supportedDepth = std::max(depth, 1.0e-6);
 
     // Interpolate conserved column enthalpy (h * theta) directly so phase boundaries and
     // isothermal latent-heat plateaus never lose or invent thermal energy across handoff (#78).
-    const double specificEnthalpyEquivalentKelvin = interpolate(state.depthTemperatureProduct) / supportedDepth;
+    // Sample the actual wet depth and use zero raw specific enthalpy on dry columns, as in the GPU landing patch.
+    const double specificEnthalpyEquivalentKelvin =
+        depth > 0.0 ? interpolate(state.depthTemperatureProduct) / depth : 0.0;
     const material::PhaseEquilibriumState equilibrium =
         material::equilibratePhaseFromEnthalpy(specificEnthalpyEquivalentKelvin, state.primaryFluidMaterial);
 
@@ -475,8 +476,9 @@ PlanetContinuousSample interpolateFromDelaunayLocation(
     math::Vector3Double eastTangent{};
     math::Vector3Double northTangent{};
     sphere::computeGeographicEastNorthTangents(unitDirection, eastTangent, northTangent);
-    const double flowEast = math::computeDotProduct(columnMomentum, eastTangent) / supportedDepth;
-    const double flowNorth = math::computeDotProduct(columnMomentum, northTangent) / supportedDepth;
+    const double momentumDepthMeters = std::max(depth, 1.0e-6);
+    const double flowEast = math::computeDotProduct(columnMomentum, eastTangent) / momentumDepthMeters;
+    const double flowNorth = math::computeDotProduct(columnMomentum, northTangent) / momentumDepthMeters;
     const double crustThickness = interpolateOptional(state.crustThicknessMeters, 0.0);
 
     return PlanetContinuousSample{
