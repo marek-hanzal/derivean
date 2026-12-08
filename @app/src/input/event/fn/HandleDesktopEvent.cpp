@@ -2,6 +2,7 @@
 #include "input/type/DesktopInputState.hpp"
 #include "input/type/DesktopViewport.hpp"
 #include "ui/service/DiagnosticHud.hpp"
+#include "world/lifecycle/fn/SimulationWorldLifecycle.hpp"
 #include "world/type/SimulationWorldState.hpp"
 #include "world/time/fn/OrbitalTimeWarp.hpp"
 
@@ -62,6 +63,9 @@ void handleDesktopEvent(
                 break;
             case TimeAction::Jump:
                 engine::world::queueOrbitalTimeWarpDuration(worldState, timeControl->durationSeconds);
+                break;
+            case TimeAction::Reset:
+                engine::world::resetSimulationWorld(worldState);
                 break;
         }
     }

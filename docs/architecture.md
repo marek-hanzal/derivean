@@ -1,6 +1,6 @@
 # DeRivean architecture
 
-DeRivean is a native desktop voxel physics sandbox. This branch opens a uniform hot sphere at a fixed 2250 K. Drag and scroll to navigate the orbital view. Press F for the flat map. The overlay displays the input temperature. The [surface cut archive](surface-cut-reference.md) records historical regression fixtures and layout references.
+DeRivean is a native desktop voxel physics sandbox. This branch opens a uniform radiating sphere at 2250 K. The Simulation time panel holds the day jumps and reset. Keys 1–3 also advance time. The inspector displays CPU temperature, stored energy, energy transferred out of the system, and outgoing power. The [surface cut archive](surface-cut-reference.md) records historical regression fixtures and layout references.
 
 On macOS, install the Xcode Metal Toolchain with `xcodebuild -downloadComponent MetalToolchain` so Slang can compile native Metal libraries during the build.
 
@@ -8,10 +8,18 @@ On macOS, install the Xcode Metal Toolchain with `xcodebuild -downloadComponent 
 
 The CPU experiment replaces planetary and surface-material evolution. The GPU reference runtime is documented from Module ownership onward. Use separate builds to compare their behavior.
 
-- `@simulation` owns the physical state, material properties, and C++ rules that evolve that state. Store the quantities a process needs and derive values such as temperature from the stored state and the material law. The first interactive slice displays a uniform thermal input. Advance to physical evolution after the user checks the globe.
+- `@simulation` owns the physical state, material properties, and C++ rules that evolve that state. Store the quantities a process needs and derive values such as temperature from the stored state and the material law. Start with a single dry thermal reservoir per cell and radiative exchange with space.
 - Keep physical updates inspectable on the CPU. `@engine` schedules work within explicit budgets and publishes a complete confirmed version. `@render` consumes a projection of that version for drawing. Keep the simulation state independent of GPU buffer layouts.
 - Use the same authoritative rules in the game, diagnostics, and tests. Verify replay on the same backend. Test against independent analytic expectations, controlled scenes, and mass and energy balances with physically justified tolerances. Reference the source and validity range of each approximation. Seed physical starting conditions and evolve them by the rules.
 - Prefer readable, debuggable code. Measure the live game and preparation workloads before optimizing. If a measured workload warrants GPU execution later, move that rule as an explicit change of ownership and validate it against the same physical contract.
+
+For parallel simulation work, keep workers parked while their queues are empty. Schedule frame-critical jobs with performance-core priority and background jobs with efficiency-core priority on supported hardware. Wake only the workers needed for the available batches. Measure useful work, wake-ups, and waits before increasing the worker count. The uniform reservoir uses a single evaluation on the main thread after a clock change.
+
+### Uniform thermal reservoir
+
+The first production scene has identical columns over a spherical surface, represented by one areal model. The pressure and mechanical degrees of freedom are outside this isolated operator. The layer has fixed mass, heat capacity and grey emissivity. Its thermal energy per unit area is `E = C T` and it loses `epsilon sigma T^4` watts per square metre to a radiative sink with zero incident power. Separating this equation yields `T(t) = T(0) / cbrt(1 + 3 epsilon sigma T(0)^3 t / C)`. Radiated energy is the integrated loss and the simulation clock is the only changing input. See [Stefan and Boltzmann](credits.md#thermal-optics-radiative-transfer--gpu-driven-rendering).
+
+The desktop uses the existing reference initial temperature (2250 K), layer thickness (2000 m), planetary radius, and base material catalog reference values for density, specific heat capacity and emissivity as fixed scenario inputs. This is a controlled cooling experiment. Incident solar and background radiation, interior exchange, and changes of phase have their own physical contracts. The zero-irradiation approximation neglects the 2.7255 K background. Above 100 K its contribution to net flux is below 0.00006% of emitted power. The display projects the sphere and maps the temperature through the credited Planck emission and AgX display curves.
 
 ## Module ownership
 

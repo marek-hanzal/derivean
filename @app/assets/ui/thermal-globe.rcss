@@ -9,9 +9,26 @@
     gap: 8dp;
 }
 
-.inspector-card {
+.diagnostic-card {
     padding: 10dp 12dp;
     background-color: #0b0e16e8;
     border: 1dp #2a3448b8;
     border-radius: 7dp;
+}
+
+.simulation-time-card {
+    position: fixed;
+    top: 14dp;
+    left: 14dp;
+    width: 220dp;
+    max-width: 90%;
+}
+
+.simulation-time-heading {
+    display: flex;
+    justify-content: space-between;
+}
+
+.simulation-time-actions {
+    flex-wrap: wrap;
 }

@@ -1,5 +1,5 @@
 -- Pure deterministic planetary configuration, topology, material catalog, astronomy, and Pass DAG library (`derivean-simulation`).
--- Zero GPU, windowing, or UI dependencies; all simulation physics evolves strictly on the GPU.
+-- CPU physics and contracts with zero GPU, windowing, or UI dependencies.
 add_rules("mode.release", "mode.debug")
 
 target("derivean-simulation")

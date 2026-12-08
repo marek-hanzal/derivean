@@ -1,16 +1,20 @@
+#include "cooling-telemetry/fn/BuildCoolingDiagnostics.hpp"
 #include "device/service/GraphicsDevice.hpp"
 #include "input/event/fn/HandleDesktopEvent.hpp"
 #include "input/service/DesktopEventQueue.hpp"
 #include "input/type/DesktopInputState.hpp"
 #include "input/viewport/fn/DesktopViewportMetrics.hpp"
 #include "material/fn/MaterialCatalog.hpp"
+#include "radiative-cooling/fn/EvaluateRadiativeCooling.hpp"
 #include "thermal-globe/fn/DrawThermalGlobe.hpp"
+#include "time-jump/fn/ApplyDirectTimeJump.hpp"
 #include "ui/service/DiagnosticHud.hpp"
 #include "world/type/SimulationWorldState.hpp"
 
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_main.h>
 #include <cstdio>
+#include <numbers>
 
 namespace {
 
@@ -40,12 +44,21 @@ int runDesktopWindow(SDL_Window* mainWindow) {
     }
 
     engine::world::SimulationWorldState worldState{};
+    worldState.isSimulationPaused = true;
     const auto& configuration = worldState.planetConfiguration;
     const auto material = simulation::material::getMaterialProperties(
         simulation::material::extractBaseMaterial(configuration.primaryFluidMaterial)
     );
-    const float surfaceTemperatureKelvin = static_cast<float>(configuration.initialMeanTemperatureKelvin);
-    const float emissivity = static_cast<float>(material.thermalEmissivity);
+    const double heatCapacityJoulesPerSquareMeterKelvin = material.referenceDensityKilogramsPerCubicMeter *
+        configuration.referenceFluidDepthMeters * material.specificHeatCapacityJoulesPerKilogramKelvin;
+    const simulation::radiativeCooling::ThermalReservoir reservoir{
+        .initialEnergyJoulesPerSquareMeter = heatCapacityJoulesPerSquareMeterKelvin *
+            configuration.initialMeanTemperatureKelvin,
+        .heatCapacityJoulesPerSquareMeterKelvin = heatCapacityJoulesPerSquareMeterKelvin,
+        .emissivity = material.thermalEmissivity,
+    };
+    const double radiatingAreaSquareMeters = 4.0 * std::numbers::pi *
+        configuration.planetRadiusMeters * configuration.planetRadiusMeters;
 
     application::ui::DiagnosticHud diagnosticOverlay;
     if (!diagnosticOverlay.initialize(
@@ -57,15 +70,33 @@ int runDesktopWindow(SDL_Window* mainWindow) {
 
     application::input::DesktopInputState inputState{};
 
-    engine::world::FrameDiagnosticReport report{};
-    report.planetDiagnostics.meanTemperatureKelvin = surfaceTemperatureKelvin;
-    diagnosticOverlay.updateTelemetry(report);
+    auto coolingState = simulation::radiativeCooling::evaluateRadiativeCooling(reservoir, 0.0);
+    const auto publishCoolingTelemetry = [&] {
+        diagnosticOverlay.updateTelemetry({
+            .isSimulationPaused = worldState.isSimulationPaused,
+            .worldElapsedSimulationClock = worldState.elapsedSimulationClock,
+            .planetDiagnostics = application::ui::buildCoolingDiagnostics(
+                coolingState, reservoir.initialEnergyJoulesPerSquareMeter, radiatingAreaSquareMeters
+            ),
+        });
+    };
+    publishCoolingTelemetry();
 
     while (inputState.applicationRunning) {
+        const double elapsedBeforeInput = worldState.elapsedSimulationSeconds;
         SDL_Event event{};
         while (desktopEvents.poll(event)) {
-            if (event.type == SDL_EVENT_KEY_DOWN && event.key.key != SDLK_F) {
-                continue;
+            if (event.type == SDL_EVENT_KEY_DOWN) {
+                switch (event.key.key) {
+                    case SDLK_F:
+                    case SDLK_R:
+                    case SDLK_1:
+                    case SDLK_2:
+                    case SDLK_3:
+                        break;
+                    default:
+                        continue;
+                }
             }
             application::input::handleDesktopEvent(
                 event,
@@ -75,10 +106,15 @@ int runDesktopWindow(SDL_Window* mainWindow) {
                 inputState,
                 viewport
             );
+            engine::world::applyDirectTimeJump(worldState);
         }
 
         if (!inputState.applicationRunning) {
             break;
+        }
+        if (worldState.elapsedSimulationSeconds != elapsedBeforeInput) {
+            coolingState = simulation::radiativeCooling::evaluateRadiativeCooling(reservoir, worldState.elapsedSimulationSeconds);
+            publishCoolingTelemetry();
         }
         SDL_GPUCommandBuffer* commandBuffer = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
         if (commandBuffer == nullptr) {
@@ -99,7 +135,7 @@ int runDesktopWindow(SDL_Window* mainWindow) {
             if (render::world::drawThermalGlobe(
                     commandBuffer, swapchainTexture, thermalPipeline, worldState.cameraState,
                     application::input::computeDrawableAspectRatio(swapchainWidth, swapchainHeight),
-                    surfaceTemperatureKelvin, emissivity
+                    static_cast<float>(coolingState.temperatureKelvin), static_cast<float>(reservoir.emissivity)
                 )) {
                 diagnosticOverlay.renderOverlay(commandBuffer, swapchainTexture);
             } else {

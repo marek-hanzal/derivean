@@ -5,8 +5,20 @@
     <link type="text/rcss" href="thermal-globe.rcss"/>
 </head>
 <body>
+    <div class="diagnostic-card simulation-time-card">
+        <div class="panel-heading simulation-time-heading">
+            <span>Simulation time</span>
+            <span id="simulation-time" class="metric-value"></span>
+        </div>
+        <div class="time-jump-group simulation-time-actions">
+            <button id="jump-one-day" class="time-jump-button">+1 d</button>
+            <button id="jump-ten-days" class="time-jump-button">+10 d</button>
+            <button id="jump-hundred-days" class="time-jump-button">+100 d</button>
+            <button id="reset-time" class="time-jump-button">Reset</button>
+        </div>
+    </div>
     <div class="inspector-stack">
-        <div class="inspector-card">
+        <div class="diagnostic-card">
             <div class="panel-heading">Hot sphere</div>
             <div class="metric-row">
                 <span class="metric-label">Surface temperature</span>
@@ -16,10 +28,13 @@
                 <span class="metric-label">Temperature profile</span>
                 <span class="metric-value">Uniform</span>
             </div>
-            <div class="metric-row">
-                <span class="metric-label">Thermal evolution</span>
-                <span class="metric-value">Fixed temperature</span>
-            </div>
+        </div>
+        <div class="diagnostic-card">
+            <div class="panel-heading">Radiative cooling</div>
+            <div class="metric-row"><span class="metric-label">Stored energy</span><span id="global-thermal" class="metric-value"></span></div>
+            <div class="metric-row"><span class="metric-label">Radiated to space</span><span id="global-radiated-energy" class="metric-warm"></span></div>
+            <div class="metric-row"><span class="metric-label">Outgoing power</span><span id="thermal-globe-power" class="metric-value"></span></div>
+            <div class="metric-row"><span class="metric-label">Relative energy drift</span><span id="global-thermal-drift" class="metric-value"></span></div>
         </div>
     </div>
 </body>

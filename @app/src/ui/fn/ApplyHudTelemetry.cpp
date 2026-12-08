@@ -109,6 +109,7 @@ void applyTelemetryReportToDocument(
     );
     std::snprintf(formattedText, sizeof(formattedText), "%s t = %s", clockStatus, worldTime);
     setDocumentElementText(document, "time-badge", formattedText);
+    setDocumentElementText(document, "simulation-time", worldTime);
 
     std::snprintf(formattedText, sizeof(formattedText), "%3.0f FPS · CPU + wait %5.2f ms",
                   report.frameRateFramesPerSecond, report.framePreparationAndSubmissionMilliseconds);
@@ -166,8 +167,12 @@ void applyTelemetryReportToDocument(
                   report.planetDiagnostics.maximumTemperatureKelvin);
     setDocumentElementText(document, "global-temperature-range", formattedText);
     if (auto* temperature = document.GetElementById("thermal-globe-temperature")) {
-        std::snprintf(formattedText, sizeof(formattedText), "%.0f K", report.planetDiagnostics.meanTemperatureKelvin);
+        std::snprintf(formattedText, sizeof(formattedText), "%.1f K", report.planetDiagnostics.meanTemperatureKelvin);
         temperature->SetInnerRML(formattedText);
+    }
+    if (auto* power = document.GetElementById("thermal-globe-power")) {
+        std::snprintf(formattedText, sizeof(formattedText), "%.4e W", report.planetDiagnostics.instantaneousRadiatedPowerWatts);
+        power->SetInnerRML(formattedText);
     }
 
     std::snprintf(formattedText, sizeof(formattedText), "%.1f%%",

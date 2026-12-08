@@ -77,6 +77,7 @@ bool DiagnosticHud::initialize(
     attachTimeControlButton("live-time", {TimeAction::Live});
     attachTimeControlButton("pause-time", {TimeAction::Pause});
     attachTimeControlButton("stop-time-jump", {TimeAction::Stop});
+    attachTimeControlButton("reset-time", {TimeAction::Reset});
     for (const auto& preset : orbit::desktopTimeJumpPresets) {
         attachTimeControlButton(preset.elementIdentifier, {TimeAction::Jump, preset.durationSeconds});
     }
