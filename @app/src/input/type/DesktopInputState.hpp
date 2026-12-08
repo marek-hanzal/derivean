@@ -1,5 +1,7 @@
 #pragma once
 
+#include <cstdint>
+#include <glm/vec2.hpp>
 #include <optional>
 
 namespace derivean::application::input {
@@ -14,6 +16,8 @@ struct DesktopInputState {
     float globeDragAccumulatedPixels = 0.0f;
     float pointerNormalizedX = 0.5f;
     float pointerNormalizedY = 0.5f;
+    std::optional<glm::vec2> orbitalLandingPointer;
+    std::uint64_t orbitalPointerGeneration = 0;
     std::optional<double> lastSurfaceSpacePressTimestampSeconds;
 };
 
