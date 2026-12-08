@@ -2,7 +2,7 @@
 // texel-derived 4-cascade rotated Poisson PCF cast terrain shadows (zero acne & bounded cliff attachment),
 // Planck (1901) + Wyman-Sloan-Shirley (2013) CIE 1931 blackbody accuracy & 700 K continuity against
 // BlackbodyRadiation.cpp, orbital-to-surface transition parity across midday/golden-hour/twilight,
-// and watertight 3D globe / Unlit / 2:1 Flat Map. Runs the separate horizon lithology fixture (1008 lines).
+// and watertight globe / flat map rendering, including cardinal voxel-wall illumination and horizon lithology (1091 lines).
 #include "GpuContractTests.hpp"
 #include "HorizonLithologyContractTests.hpp"
 
@@ -489,6 +489,88 @@ bool verifySurfaceLightingAndCastShadows(const render::device::GraphicsDevice& g
         }
     }
 
+    const bool voxelWallLightingVerified = [&] {
+        // A 2 m high granite platform occupies the northwest side of the origin. Its east and south
+        // faces belong to adjacent D0 columns and share an exposed corner in the camera view.
+        constexpr float platformHeightMeters = 2.0f;
+        constexpr std::uint32_t platformWidthInColumns = 16U;
+        constexpr std::uint32_t centerColumn = engine::gpu::gpuSurfaceDomainHalfDimension;
+        constexpr std::uint32_t domainWidth = engine::gpu::gpuSurfaceDomainDimension;
+        for (auto& cell : ridgeStates) {
+            cell.bedrockElevationMeters = 0.0f;
+        }
+        for (std::uint32_t northColumn = centerColumn; northColumn < centerColumn + platformWidthInColumns; ++northColumn) {
+            for (std::uint32_t eastColumn = centerColumn - platformWidthInColumns; eastColumn < centerColumn; ++eastColumn) {
+                ridgeStates[northColumn * domainWidth + eastColumn].bedrockElevationMeters = platformHeightMeters;
+            }
+        }
+        if (!engine.uploadSurfaceStatesBlocking(ridgeStates)) {
+            std::fprintf(stderr, "[test-gpu] FAILED (#312 upload granite fixture): %s\n", SDL_GetError());
+            return false;
+        }
+
+        const glm::vec3 eye{2.25f, 2.65f, 2.25f};
+        const glm::mat4 viewProjection = glm::orthoRH_ZO(-1.85f, 1.85f, -1.04f, 1.04f, 40.0f, 0.08f) *
+            glm::lookAtRH(eye, glm::vec3{-0.32f, 1.17f, -0.32f}, glm::vec3{0.0f, 1.0f, 0.0f});
+        const float sideSunUp = 0.60f;
+        const double savedPressure = world.currentPlanetState.surfaceAtmosphericPressurePascals;
+        world.currentPlanetState.surfaceAtmosphericPressurePascals = 0.0;
+        std::vector<std::uint8_t> zenithPixels;
+        std::vector<std::uint8_t> eastPixels;
+        std::vector<std::uint8_t> southPixels;
+        const bool rendered = renderFrame(
+            viewProjection, eye, {0.0f, 1.0f, 0.0f}, "wall_zenith.ppm", zenithPixels
+        ) && renderFrame(
+            viewProjection, eye, glm::normalize(glm::vec3{1.0f, sideSunUp, 0.0f}), "wall_east.ppm", eastPixels
+        ) && renderFrame(
+            viewProjection, eye, glm::normalize(glm::vec3{0.0f, sideSunUp, 1.0f}), "wall_south.ppm", southPixels
+        );
+        world.currentPlanetState.surfaceAtmosphericPressurePascals = savedPressure;
+        if (!rendered) {
+            std::fprintf(stderr, "[test-gpu] FAILED (#312 granite fixture readback): %s\n", SDL_GetError());
+            return false;
+        }
+
+        const auto luminanceAt = [&](const std::vector<std::uint8_t>& pixels, const glm::vec3& surfacePoint) {
+            const glm::vec4 clip = viewProjection * glm::vec4(surfacePoint, 1.0f);
+            const auto column = static_cast<std::uint32_t>((0.5f + 0.5f * clip.x / clip.w) * kW);
+            const auto row = static_cast<std::uint32_t>((0.5f - 0.5f * clip.y / clip.w) * kH);
+            // Average an interior patch to tolerate texture grain and subpixel rasterization.
+            return measureRectRgb(pixels.data(), kW, kH, isBgra, column - 3U, row - 3U, column + 4U, row + 4U).meanLuma;
+        };
+        const glm::vec3 eastFace{0.0f, 1.0f, -0.8f};
+        const glm::vec3 southFace{-0.8f, 1.0f, 0.0f};
+        const glm::vec3 eastNearCorner{0.0f, 1.0f, -0.09f};
+        const glm::vec3 southNearCorner{-0.09f, 1.0f, 0.0f};
+        const double zenithEast = luminanceAt(zenithPixels, eastFace);
+        const double zenithSouth = luminanceAt(zenithPixels, southFace);
+        const double zenithNearTop = luminanceAt(zenithPixels, {0.0f, 1.88f, -0.65f});
+        const double zenithTop = luminanceAt(zenithPixels, {-0.45f, platformHeightMeters, -0.45f});
+        const double eastFacing = luminanceAt(eastPixels, eastFace);
+        const double eastTangent = luminanceAt(eastPixels, southFace);
+        const double southFacing = luminanceAt(southPixels, southFace);
+        const double southTangent = luminanceAt(southPixels, eastFace);
+        const double eastCornerContrast = luminanceAt(eastPixels, eastNearCorner) -
+            luminanceAt(eastPixels, southNearCorner);
+        const double southCornerContrast = luminanceAt(southPixels, southNearCorner) -
+            luminanceAt(southPixels, eastNearCorner);
+
+        // A vertical face receives ground bounce in vacuum. Preserve a clear brightness separation
+        // between that indirect fill, the directly illuminated top, and the face turned toward the Sun.
+        const bool passed = std::max({zenithEast, zenithSouth, zenithNearTop}) < 40.0 &&
+            zenithTop > 90.0 && eastFacing > eastTangent + 50.0 && southFacing > southTangent + 50.0 &&
+            std::max(eastTangent, southTangent) < 40.0 &&
+            eastCornerContrast > 50.0 && southCornerContrast > 50.0;
+        std::printf(
+            "[test-gpu] #312 vacuum granite luma: zenith E/S/upper/top %.1f/%.1f/%.1f/%.1f"
+            " | East facing/tangent %.1f/%.1f | South facing/tangent %.1f/%.1f"
+            " | corner contrast E/S %.1f/%.1f (%s)\n",
+            zenithEast, zenithSouth, zenithNearTop, zenithTop, eastFacing, eastTangent,
+            southFacing, southTangent, eastCornerContrast, southCornerContrast, passed ? "PASS" : "FAIL"
+        );
+        return passed;
+    }();
+
     // Part B: Optional visual preview of sculpted rocky mountains & hills across D0..D3 under raking sunlight.
     if (std::getenv("DERIVEAN_PREVIEW_DIR") != nullptr) {
         std::vector<engine::gpu::GpuSurfaceCellState> scenicStates = states;
@@ -962,7 +1044,8 @@ bool verifySurfaceLightingAndCastShadows(const render::device::GraphicsDevice& g
         !twilightPairOk || !globeLitOk || !globeUnlitOk || !flatUnlitOk ||
         !castShadowStrong || !coolShadowTint || !noSunlitAcne || !noCliffPeterPanning ||
         !landingBrightnessContinuous || !unlitBrightensNight || flatInteriorHoles > 0U ||
-        !flatRaycastValid || !blackbodyMatchesReference || !orbitEmissionIndependentOfSun || !surfaceEmissionIndependentOfSun) {
+        !flatRaycastValid || !blackbodyMatchesReference || !orbitEmissionIndependentOfSun ||
+        !surfaceEmissionIndependentOfSun || !voxelWallLightingVerified) {
         std::fprintf(
             stderr,
             "[test-gpu] FAILED (lighting/shadows/blackbody): shadowLuma=%.1f sunlitLuma=%.1f (ratio=%.2fx) "
