@@ -9,6 +9,7 @@ namespace derivean::simulation::coolingSettlingSphere {
 struct CoupledSphereState {
     std::vector<CoupledSphereShellReading> shells;
     double surfaceTemperatureKelvin;
+    double solidCarrierLayerDepthMeters;
     double dispersedMassKilograms;
     double carrierMassKilograms;
     double depositedHeatJoules;

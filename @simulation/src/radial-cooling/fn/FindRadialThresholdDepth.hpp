@@ -2,7 +2,7 @@
 
 #include "radial-cooling/schema/RadialThermalShell.hpp"
 
-#include <cmath>
+#include "thermal-profile/fn/FindSurfaceConnectedThreshold.hpp"
 #include <span>
 
 namespace derivean::simulation::radialCooling {
@@ -14,20 +14,8 @@ namespace derivean::simulation::radialCooling {
     double thresholdDropKelvin,
     double radiusMeters
 ) noexcept {
-    if (surfaceDropKelvin < thresholdDropKelvin) {
-        return 0.0;
-    }
-    double outerDropKelvin = surfaceDropKelvin;
-    double outerDepthMeters = 0.0;
-    for (const auto& shell : shells) {
-        if (shell.temperatureDropKelvin < thresholdDropKelvin) {
-            return std::lerp(outerDepthMeters, shell.midpointDepthMeters,
-                (outerDropKelvin - thresholdDropKelvin) / (outerDropKelvin - shell.temperatureDropKelvin));
-        }
-        outerDropKelvin = shell.temperatureDropKelvin;
-        outerDepthMeters = shell.midpointDepthMeters;
-    }
-    return radiusMeters;
+    return thermalProfile::findSurfaceConnectedThresholdDepthMeters(shells, surfaceDropKelvin, thresholdDropKelvin,
+        radiusMeters, &RadialThermalShell::midpointDepthMeters, &RadialThermalShell::temperatureDropKelvin);
 }
 
 } // namespace derivean::simulation::radialCooling

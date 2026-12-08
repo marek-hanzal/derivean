@@ -2,6 +2,8 @@
 
 #include "mixture-cooling/constant/ReferenceIronSilicateMixture.hpp"
 #include "mixture-cooling/fn/EvaluateMixtureCooling.hpp"
+#include "mixture-cooling/fn/ComputeMixtureEnthalpy.hpp"
+#include "mixture-cooling/fn/EquilibrateMixtureEnthalpy.hpp"
 
 #include <cmath>
 #include <cstdio>
@@ -69,6 +71,22 @@ int runMixtureCoolingTests() {
             near(state->constituents[0].massKilograms, ironMass) && near(state->constituents[1].massKilograms, silicateMass),
             "each constituent mass and both enthalpy ledgers close");
     }
+    const std::array pureIron{MixtureConstituent{1.0, materialEnthalpy::referencePureIronEnthalpy}};
+    constexpr double molarMass = materialEnthalpy::ironMolarMassKilogramsPerMole;
+    expect(near(computeMixtureEnthalpyJoules(pureIron, {800.0, 0.0}, 0.0) * molarMass, 20'040.0) &&
+        near(computeMixtureEnthalpyJoules(pureIron, {1350.0, 0.0}, 0.0) * molarMass, 44'657.0) &&
+        near(computeMixtureEnthalpyJoules(pureIron, {1811.0, 0.0}, 0.0) * molarMass, 63'312.0),
+        "solid iron enthalpy matches the Desai knots on a common zero-K reference");
+    for (double temperature : {799.0, 800.0, 1100.0, 1350.0, 1500.0}) {
+        const double enthalpy = computeMixtureEnthalpyJoules(pureIron, {temperature, 0.0}, 0.0);
+        const auto equilibrium = equilibrateMixtureEnthalpy(pureIron, 0.0, enthalpy);
+        expect(equilibrium && near(equilibrium->temperatureKelvin, temperature) && equilibrium->temperatureSlopeKelvinPerJoule > 0.0,
+            "equilibrating enthalpy recovers temperatures across the solid heat capacity bands");
+    }
+    const auto atIsothermalSolidus = equilibrateMixtureEnthalpy(pureIron, 1811.0, 0.0);
+    expect(atIsothermalSolidus && atIsothermalSolidus->temperatureKelvin == 1811.0 &&
+        atIsothermalSolidus->isothermalMeltFraction == 0.0 && atIsothermalSolidus->temperatureSlopeKelvinPerJoule == 0.0,
+        "an enthalpy reference at the start of isothermal melting has zero temperature slope");
     return failures;
 }
 

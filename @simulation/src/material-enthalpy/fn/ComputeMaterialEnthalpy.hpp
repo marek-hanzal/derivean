@@ -34,19 +34,36 @@ namespace derivean::simulation::materialEnthalpy {
     return properties.fusion.fusionEnthalpyJoulesPerKilogram * meltFraction;
 }
 
+[[nodiscard]] constexpr double computeSolidSensibleEnthalpyJoulesPerKilogram(
+    const MaterialEnthalpyProperties& properties, double solidTemperatureKelvin, double referenceTemperatureKelvin
+) noexcept {
+    double lowerTemperature = 0.0;
+    double enthalpy = 0.0;
+    for (const auto& band : properties.lowerSolidHeatCapacityBands) {
+        const double temperatureSpan = std::clamp(solidTemperatureKelvin, lowerTemperature, band.upperTemperatureKelvin) -
+            std::clamp(referenceTemperatureKelvin, lowerTemperature, band.upperTemperatureKelvin);
+        enthalpy += band.specificHeatJoulesPerKilogramKelvin * temperatureSpan;
+        lowerTemperature = band.upperTemperatureKelvin;
+    }
+    const double upperSpan = std::max(lowerTemperature, solidTemperatureKelvin) -
+        std::max(lowerTemperature, referenceTemperatureKelvin);
+    return enthalpy + properties.solidSpecificHeatJoulesPerKilogramKelvin * upperSpan;
+}
+
 [[nodiscard]] constexpr double computeMaterialSensibleEnthalpyJoulesPerKilogram(
     const MaterialEnthalpyProperties& properties,
     double temperatureKelvin,
     double referenceTemperatureKelvin
 ) noexcept {
     const auto& fusion = properties.fusion;
-    const double solidTemperatureSpan = std::min(temperatureKelvin, fusion.solidusKelvin) - referenceTemperatureKelvin;
+    const double solidEnthalpy = computeSolidSensibleEnthalpyJoulesPerKilogram(
+        properties, std::min(temperatureKelvin, fusion.solidusKelvin), referenceTemperatureKelvin);
     const double partialTemperatureSpan = std::clamp(temperatureKelvin, fusion.solidusKelvin, fusion.liquidusKelvin) -
         fusion.solidusKelvin;
     const double liquidTemperatureSpan = std::max(0.0, temperatureKelvin - fusion.liquidusKelvin);
     const double partialSpecificHeat = std::midpoint(properties.solidSpecificHeatJoulesPerKilogramKelvin,
         properties.liquidSpecificHeatJoulesPerKilogramKelvin);
-    return properties.solidSpecificHeatJoulesPerKilogramKelvin * solidTemperatureSpan +
+    return solidEnthalpy +
         partialSpecificHeat * partialTemperatureSpan + properties.liquidSpecificHeatJoulesPerKilogramKelvin * liquidTemperatureSpan;
 }
 

@@ -78,7 +78,7 @@ References to the retired local surface, shadow cascades, and anchor reprojectio
   - **Informs:** Fixed thermal expansion, reference liquid viscosity, and solid packing fraction for `@simulation/src/thermal-convection/constant/ReferenceSilicateConvection.hpp` (Table 1 and §§2.1, 3.3).
   - **Informs:** The upper tested 10 Pa·s carrier viscosity in the [cooling interface control](architecture.md#settling-across-a-cooling-interface), from Table 1.
 - **Desai, P. D. (1986).** *Thermodynamic properties of iron and silicon.* Journal of Physical and Chemical Reference Data, 15(3), 967–983. https://doi.org/10.1063/1.555761
-  - **Informs:** Iron melting temperature, fusion enthalpy, liquid heat capacity, and the 1350–1811 K solid enthalpy secant (Table 2) in `@simulation/src/material-enthalpy/constant/ReferencePureIronEnthalpy.hpp`.
+  - **Informs:** Iron melting temperature, fusion enthalpy, liquid heat capacity, and the solid enthalpy secants with knots at 0, 800, 1350 and 1811 K (Section 2.2 and Table 2) in `@simulation/src/material-enthalpy/constant/ReferencePureIronEnthalpy.hpp`.
 - **NIST Chemistry WebBook (SRD 69).** *Iron*. https://webbook.nist.gov/cgi/cbook.cgi?ID=C7439896&Mask=2
   - **Informs:** Iron molar mass of 55.845 g/mol for conversion of Desai's molar data in `@simulation/src/material-enthalpy/constant/ReferencePureIronEnthalpy.hpp`.
 - **Rubie, D. C., Melosh, H. J., Reid, J. E., Liebske, C., & Righter, K. (2003).** *Mechanisms of metal–silicate equilibration in the terrestrial magma ocean.* Earth and Planetary Science Letters, 205(3–4), 239–255. https://doi.org/10.1016/S0012-821X(02)01044-0

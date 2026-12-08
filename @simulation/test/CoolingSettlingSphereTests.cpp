@@ -66,6 +66,25 @@ int runCoolingSettlingSphereTests() {
             std::abs(heatAndRadiation / state->depositedHeatJoules - 1.0) < 1.0e-9,
             "both constituent masses and independently measured binding and thermal budgets balance");
     }
+    const auto beforeLayer = evaluateCoolingSettlingSphere(configuration, 60.0, conductivity, emissivity);
+    const auto firstLayer = evaluateCoolingSettlingSphere(configuration, 120.0, conductivity, emissivity);
+    const auto refinedLayer = evaluateCoolingSettlingSphere(configuration, 120.0, conductivity, emissivity, 32U);
+    const auto grownLayer = evaluateCoolingSettlingSphere(configuration, 600.0, conductivity, emissivity);
+    expect(beforeLayer && firstLayer && refinedLayer && grownLayer && beforeLayer->solidCarrierLayerDepthMeters == 0.0 &&
+        firstLayer->surfaceTemperatureKelvin < configuration.carrierEnthalpy.fusion.solidusKelvin &&
+        firstLayer->solidCarrierLayerDepthMeters > 0.001 && firstLayer->solidCarrierLayerDepthMeters < 0.003 &&
+        grownLayer->solidCarrierLayerDepthMeters > 0.01 && grownLayer->solidCarrierLayerDepthMeters < 0.02 &&
+        std::abs(refinedLayer->solidCarrierLayerDepthMeters / firstLayer->solidCarrierLayerDepthMeters - 1.0) < 0.01,
+        "a shallow solid carrier layer first appears after one minute and grows with stable mesh refinement");
+    expect(grownLayer && std::abs(grownLayer->dispersedMassKilograms / initial->dispersedMassKilograms - 1.0) < 1.0e-12 &&
+        std::abs(grownLayer->carrierMassKilograms / initial->carrierMassKilograms - 1.0) < 1.0e-12 &&
+        std::abs((grownLayer->enthalpyChangeJoules + grownLayer->emittedJoules + grownLayer->bindingEnergyChangeJoules) /
+            grownLayer->depositedHeatJoules) < 1.0e-5,
+        "the ten-minute run maintains constituent mass and independently measured energy balance");
+    std::stop_source cancelled;
+    cancelled.request_stop();
+    expect(!evaluateCoolingSettlingSphere(configuration, 3600.0, conductivity, emissivity, 16U, cancelled.get_token()),
+        "a superseded time request can leave the numerical loop without publishing a partial state");
     if (failures == 0) {
         std::printf("[PASS] Whole sphere at 1 s: %.2f K at surface, near-surface iron frozen, deep iron flux %.3f kg/(m² s)\n",
             second->surfaceTemperatureKelvin, deep.inwardDispersedFluxKilogramsPerSquareMeterSecond);

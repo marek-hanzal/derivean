@@ -5,13 +5,14 @@
 
 #include <cstdint>
 #include <optional>
+#include <stop_token>
 
 namespace derivean::simulation::coolingSettlingSphere {
 
 // A uniform composition and temperature initialize a sphere with fixed constituent inventories.
 [[nodiscard]] std::optional<CoupledSphereState> evaluateCoolingSettlingSphere(
     settlingEnthalpy::CoupledSettlingConfiguration configuration, double elapsedSeconds,
-    double conductivityWattsPerMeterKelvin, double emissivity, std::uint32_t samplesPerDoubling = 16U
+    double conductivityWattsPerMeterKelvin, double emissivity, std::uint32_t samplesPerDoubling = 16U, std::stop_token stop = {}
 );
 
 } // namespace derivean::simulation::coolingSettlingSphere

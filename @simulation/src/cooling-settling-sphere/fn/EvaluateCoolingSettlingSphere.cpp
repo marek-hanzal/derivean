@@ -19,14 +19,14 @@ namespace derivean::simulation::coolingSettlingSphere {
 
 std::optional<CoupledSphereState> evaluateCoolingSettlingSphere(
     settlingEnthalpy::CoupledSettlingConfiguration configuration, double elapsedSeconds,
-    double conductivity, double emissivity, std::uint32_t samplesPerDoubling
+    double conductivity, double emissivity, std::uint32_t samplesPerDoubling, std::stop_token stop
 ) {
     const auto& sphere = configuration.sphere;
     const auto& material = sphere.material;
     const double radius = sphere.radiusMeters;
     const double initialTemperature = configuration.initialOuterTemperatureKelvin;
     const auto positiveFinite = [](double value) { return value > 0.0 && std::isfinite(value); };
-    if (!positiveFinite(radius) || !positiveFinite(initialTemperature) || !positiveFinite(conductivity) ||
+    if (stop.stop_requested() || !positiveFinite(radius) || !positiveFinite(initialTemperature) || !positiveFinite(conductivity) ||
         !positiveFinite(material.dispersedDensityKilogramsPerCubicMeter) || !positiveFinite(material.carrierDensityKilogramsPerCubicMeter) ||
         !positiveFinite(material.carrierDynamicViscosityPascalSeconds) || !positiveFinite(material.dropletDiameterMeters) ||
         !(elapsedSeconds >= 0.0) || !std::isfinite(elapsedSeconds) ||
@@ -75,11 +75,11 @@ std::optional<CoupledSphereState> evaluateCoolingSettlingSphere(
     double elapsed = 0.0;
     std::vector<mixtureRadialCooling::MixtureCoolingIteration> iteration(shells.size());
     auto trial = shells;
-    while (elapsed < elapsedSeconds) {
+    while (elapsed < elapsedSeconds && !stop.stop_requested()) {
         const double settlingStep = prepareSphereSettling(configuration, area, shells, faces);
         double step = std::min({elapsedSeconds - elapsed, std::max(firstStep, elapsed * (growth - 1.0)), settlingStep});
         bool accepted = false;
-        while (elapsed + step > elapsed) {
+        while (elapsed + step > elapsed && !stop.stop_requested()) {
             trial = shells;
             const auto heat = advanceSphereSettling(configuration, area, step, trial, faces);
             const auto temperature = heat ? mixtureRadialCooling::advanceMixtureRadialCooling(
@@ -98,6 +98,9 @@ std::optional<CoupledSphereState> evaluateCoolingSettlingSphere(
             return std::nullopt;
         }
         elapsed += step;
+    }
+    if (stop.stop_requested()) {
+        return std::nullopt;
     }
     static_cast<void>(prepareSphereSettling(configuration, area, shells, faces));
     return readCoolingSettlingSphere(configuration, area, surfaceTemperature, localHeat, emitted, initialBindingEnergy, shells, faces);
