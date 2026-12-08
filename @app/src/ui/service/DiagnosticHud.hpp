@@ -7,6 +7,7 @@
 #include "elastic-sample-inspector/service/ElasticSampleControls.hpp"
 #include "granular-pile-inspector/service/GranularPileControls.hpp"
 #include "granular-slope-inspector/service/GranularSlopeControls.hpp"
+#include "granular-surface-inspector/service/GranularSurfaceControls.hpp"
 #include "inclined-shear-inspector/service/InclinedShearControls.hpp"
 #include "mixture-inspector/fn/ApplyMixtureReadings.hpp"
 #include "mixture-inspector/schema/MixtureHeatControl.hpp"
@@ -75,6 +76,7 @@ public:
     bool initializeInclinedShearPreview();
     bool initializeGranularSlopePreview();
     bool initializeGranularPilePreview();
+    bool initializeGranularSurfacePreview();
     void updateSettlingInterface(const simulation::settlingInterface::SettlingInterfaceCoolingState& state);
     void updateCoupledSettling(const simulation::settlingEnthalpy::CoupledSettlingState& state);
     void renderOverlay(SDL_GPUCommandBuffer* commandBuffer, SDL_GPUTexture* colorTargetTexture);
@@ -139,6 +141,7 @@ private:
     std::unique_ptr<InclinedShearControls> inclinedShearControls_;
     std::unique_ptr<GranularSlopeControls> granularSlopeControls_;
     std::unique_ptr<GranularPileControls> granularPileControls_;
+    std::unique_ptr<GranularSurfaceControls> granularSurfaceControls_;
     std::vector<std::unique_ptr<TimeControlButtonListener>> timeControlListeners_;
     std::vector<std::unique_ptr<MixtureHeatButtonListener>> mixtureHeatListeners_;
     std::vector<std::unique_ptr<OverlayModeButtonListener>> overlayModeListeners_;

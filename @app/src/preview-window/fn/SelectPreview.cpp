@@ -23,6 +23,7 @@ constexpr PreviewWindow previewWindows[] = {
     {Preview::InclinedShear, "--inclined-shear", "DeRivean · Gravity-driven slope deformation", "ui/inclined-shear.rml", false},
     {Preview::GranularSlope, "--granular-slope", "DeRivean · Dry granular slope", "ui/granular-slope.rml", false},
     {Preview::GranularPile, "--granular-pile", "DeRivean · Dry granular pile", "ui/granular-pile.rml", false},
+    {Preview::GranularSurface, "--granular-surface-lab", "DeRivean · Dry granular surface", "ui/granular-surface-lab.rml", false},
 };
 
 } // namespace

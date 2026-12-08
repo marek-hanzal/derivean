@@ -197,6 +197,8 @@ With both transfers progressing proportionally, each driving height difference v
 
 ### Dry granular surface lab
 
+Launch `derivean --granular-surface-lab` for the native experiment. Step applies one relaxation update and Settle runs the same updates until motion stops. The orbit controls rotate the mesh of the current column heights. The preview and the headless snapshot exporter start from the same material inventory and use the same CPU solver.
+
 The surface test generalizes mass transfer to a graph of equal-footprint material columns on a flat bed. Each edge represents one shared face, and all center-to-center distances are equal. A face starts when its downhill grade exceeds the starting grade. Its last transfer direction carries the sliding state until it reaches the stopping grade or the direction reverses. Each proposal is half the excess mass difference across that face above the stopping grade. All proposals use the same starting masses.
 
 The shared scale starts at the reciprocal of the largest active degree. Each column's update is then a convex average of the isolated pair updates, which bounds withdrawals by its initial inventory. A further bound limits the step to the first active face that would reach its stopping grade. Work on each face integrates the changing height difference along the scaled transfer. The independent ledger measures the gravitational energy of all the columns. The scale controls numerical relaxation and the step count represents successive states at fixed packing.

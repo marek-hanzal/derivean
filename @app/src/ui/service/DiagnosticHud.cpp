@@ -2,6 +2,7 @@
 #include "ui/binding/fn/SetDocumentElementText.hpp"
 
 #include "chronology/fn/CanonicalOrbitalWarpQuantum.hpp"
+#include "granular-surface-view/service/GranularSurfaceView.hpp"
 #include "orbit/time/constant/DesktopTimeJumpPresets.hpp"
 #include "time/fn/SimulationClockOperations.hpp"
 #include "ui/fn/ApplyHudTelemetry.hpp"
@@ -68,6 +69,7 @@ bool DiagnosticHud::initialize(
     }
     context_->SetDensityIndependentPixelRatio(displayDensityScale_);
 
+    registerGranularSurfaceView();
     document_ = context_->LoadDocument(documentPath);
     if (document_ == nullptr) {
         std::fprintf(stderr, "[interface] Failed to load embedded %s.\n", documentPath);
@@ -97,6 +99,7 @@ bool DiagnosticHud::initialize(
 }
 
 void DiagnosticHud::shutdown() noexcept {
+    granularSurfaceControls_.reset();
     granularSlopeControls_.reset();
     granularPileControls_.reset();
     inclinedShearControls_.reset();

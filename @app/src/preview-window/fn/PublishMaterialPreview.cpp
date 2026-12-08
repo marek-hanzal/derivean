@@ -41,6 +41,8 @@ bool publishMaterialPreview(DiagnosticHud& inspector, Preview preview, double el
             return inspector.initializeGranularSlopePreview();
         case Preview::GranularPile:
             return inspector.initializeGranularPilePreview();
+        case Preview::GranularSurface:
+            return inspector.initializeGranularSurfacePreview();
         default:
             return false;
     }
