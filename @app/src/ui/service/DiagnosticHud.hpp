@@ -9,6 +9,7 @@
 #include "segregation-inspector/fn/ApplySegregationComparison.hpp"
 #include "settled-cooling-inspector/fn/ApplySettledCoolingReadings.hpp"
 #include "settling-enthalpy-inspector/fn/ApplyCoupledSettlingReadings.hpp"
+#include "settling-interface-inspector/fn/ApplySettlingInterfaceReadings.hpp"
 #include "ui/service/InterfaceFileBackend.hpp"
 #include "ui/service/InterfaceRenderBackend.hpp"
 #include "ui/service/InterfaceSystemBackend.hpp"
@@ -57,6 +58,7 @@ public:
     void updateMixtureCooling(const simulation::mixtureCooling::MixtureCoolingState& state);
     void updateClosedSettling(const simulation::settlingEnthalpy::SettlingRegion& region);
     void updateSettledCooling(const simulation::mixtureRadialCooling::MixtureRadialCoolingState& cooling);
+    void updateSettlingInterface(const simulation::settlingInterface::SettlingInterfaceCoolingState& state);
     void updateCoupledSettling(const simulation::settlingEnthalpy::CoupledSettlingState& state);
     void renderOverlay(SDL_GPUCommandBuffer* commandBuffer, SDL_GPUTexture* colorTargetTexture);
     void finishFrameSubmission(bool wasSubmitted) noexcept;

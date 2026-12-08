@@ -81,6 +81,9 @@ bool DiagnosticHud::initialize(
     for (const auto& preset : orbit::desktopTimeJumpPresets) {
         attachTimeControlButton(preset.elementIdentifier, {TimeAction::Jump, preset.durationSeconds});
     }
+    for (const auto& preset : orbit::desktopShortTimeJumpPresets) {
+        attachTimeControlButton(preset.elementIdentifier, {TimeAction::Jump, preset.durationSeconds});
+    }
     for (const auto& selector : orbitalOverlaySelectors) {
         attachOverlayModeButton(selector.elementIdentifier, selector.overlayMode);
     }
@@ -191,6 +194,12 @@ void DiagnosticHud::updateClosedSettling(const simulation::settlingEnthalpy::Set
 void DiagnosticHud::updateSettledCooling(const simulation::mixtureRadialCooling::MixtureRadialCoolingState& cooling) {
     if (document_ != nullptr) {
         applySettledCoolingReadings(*document_, cooling);
+    }
+}
+
+void DiagnosticHud::updateSettlingInterface(const simulation::settlingInterface::SettlingInterfaceCoolingState& state) {
+    if (document_ != nullptr) {
+        applySettlingInterfaceReadings(*document_, state);
     }
 }
 

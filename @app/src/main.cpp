@@ -1,4 +1,3 @@
-#include "closed-settling-inspector/fn/PublishClosedSettling.hpp"
 #include "cooling-telemetry/fn/BuildCoolingDiagnostics.hpp"
 #include "device/service/GraphicsDevice.hpp"
 #include "input/event/fn/HandleDesktopEvent.hpp"
@@ -7,12 +6,11 @@
 #include "input/viewport/fn/DesktopViewportMetrics.hpp"
 #include "mixture-inspector/fn/PublishMixtureCooling.hpp"
 #include "preview-background/fn/ClearInspectorBackground.hpp"
+#include "preview-window/fn/PublishMaterialPreview.hpp"
 #include "preview-window/fn/SelectPreview.hpp"
 #include "radial-cooling/constant/ReferenceRadialProbe.hpp"
 #include "radial-cooling/fn/EvaluateRadialCooling.hpp"
-#include "segregation-inspector/fn/PublishSegregationComparison.hpp"
 #include "settled-cooling-inspector/fn/PublishSettledCooling.hpp"
-#include "settling-enthalpy-inspector/fn/PublishCoupledSettling.hpp"
 #include "thermal-globe/fn/DrawThermalGlobe.hpp"
 #include "thermal-sphere/constant/ReferenceThermalSphere.hpp"
 #include "thermal-sphere/fn/BuildSphericalThermalReservoir.hpp"
@@ -99,12 +97,7 @@ int runDesktopWindow(SDL_Window* mainWindow, const PreviewWindow& previewWindow)
         }
         if (!drawGlobe) {
             diagnosticOverlay.updateTelemetry(report);
-            if (preview == Preview::ClosedSphere) {
-                return application::ui::publishClosedSettling(diagnosticOverlay, worldState.elapsedSimulationSeconds);
-            }
-            return preview == Preview::Segregation ?
-                application::ui::publishSegregationComparison(diagnosticOverlay, worldState.elapsedSimulationSeconds) :
-                application::ui::publishCoupledSettling(diagnosticOverlay, worldState.elapsedSimulationSeconds);
+            return application::ui::publishMaterialPreview(diagnosticOverlay, preview, worldState.elapsedSimulationSeconds);
         }
         const auto coolingState = simulation::radialCooling::evaluateRadialCooling(
             sphereProperties, worldState.elapsedSimulationSeconds, simulation::radialCooling::referenceInteriorProbeDepthMeters
@@ -133,7 +126,7 @@ int runDesktopWindow(SDL_Window* mainWindow, const PreviewWindow& previewWindow)
         SDL_Event event{};
         while (desktopEvents.poll(event)) {
             if (event.type == SDL_EVENT_KEY_DOWN) {
-                if (preview == Preview::Mixture) {
+                if (preview == Preview::Mixture || (preview == Preview::SettlingInterface && event.key.key != SDLK_R)) {
                     continue;
                 }
                 switch (event.key.key) {
