@@ -76,7 +76,7 @@ The world renderer reuses horizon cap, near collar, and seam uploads within the 
 
 The outer horizon splits each Delaunay triangle into four from 60 to 400 km. Between 350 and 400 km its edge midpoints and interpolated column data blend onto the unsubdivided parent triangles. At 400 km the subdivided triangles already lie on the parent planes, including their relief, so exchanging the capped mesh for the full unsubdivided sphere preserves the silhouette. The transition uses the same altitude function during ascent and descent.
 
-A crosshair hit on a smooth D1–D3 patch interpolates elevation, column depth, depth rate, horizontal momentum, and bedrock with the same four cell centers and weights. The local geometry, shadow, and probe use stored column depth for coarse-domain elevation, including dry columns and shallow films. D0 and cliff hits use the cell selected by ray traversal. Material, temperature, phase, and local viscosity describe that hit cell, including where the sampled height field blends wet and dry neighbors. The D3 collar morphs geometric height and its rate to the live planet. The collar and the 1:1 horizon both use the planet’s stored column depth for geometric height. The probe reads these fields without changing the simulation state.
+A crosshair hit on a smooth D1–D3 patch interpolates elevation, column depth, depth rate, horizontal momentum, and bedrock with the same four cell centers and weights. The local geometry, shadow, and probe use stored column depth for coarse-domain elevation, including dry columns and shallow films. On a patch with positive sampled depth, the corner with the greatest weighted depth supplies the material, thermodynamic parent, temperature, temperature rate, and solid fraction together. D0, cliff hits, and dry patches take those properties from the cell selected by ray traversal. The D3 collar morphs geometric height and its rate to the live planet. The collar and the 1:1 horizon both use the planet’s stored column depth for geometric height. The probe reads these fields without changing the simulation state.
 
 The asynchronous surface probe publishes the newest readable copy for the current anchor. A completed copy whose transfer buffer cannot be mapped stays in the ring until it can be read, a newer sample is published, or its anchor becomes stale. A wrapped write cursor can use another free slot while that copy is retained. When the wrapped cursor keeps an unread copy and has no writable alternative, the frame harvests the whole ring and tries slot selection again.
 
@@ -194,7 +194,7 @@ The fine solid and free-surface collision maps cover the central 4 m of the D0-a
 
 The local GPU probe reports the sampled column's stored depth at the crosshair. Crosshair and foot velocities divide the sampled column momentum by its actual positive depth, including submillimeter films. Dry columns report zero velocity.
 
-The local crosshair probe evaluates the same GPU suspension viscosity as the surface continuum step. It uses the hit column's retained thermodynamic material, temperature, and solid fraction. The HUD reads that value and keeps the visible phase for the material label.
+The local crosshair probe evaluates the same GPU suspension viscosity as the surface continuum step. It uses the sampled thermodynamic material, temperature, and solid fraction. The HUD reads that value and keeps the visible phase for the material label.
 
 ## Distant surface inspection
 
