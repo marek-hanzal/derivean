@@ -1,0 +1,75 @@
+#include "frame/fn/RecordSimulationAndCaptureTelemetry.hpp"
+
+#include "player/fn/StepPlayerLocomotion.hpp"
+#include "simulation/service/GpuSimulationEngine.hpp"
+#include "world/fn/SimulationWorldFunctions.hpp"
+
+namespace derivean::application::frame {
+
+engine::world::FrameDiagnosticReport recordSimulationAndCaptureTelemetry(
+    SDL_GPUCommandBuffer* commandBuffer,
+    render::simulation::GpuSimulationEngine& simulationEngine,
+    engine::world::SimulationWorldState& worldState,
+    float swapchainAspectRatio,
+    const glm::vec2& normalizedPointer,
+    double frameDeltaSeconds,
+    double framesPerSecond,
+    double previousFramePreparationAndSubmissionMilliseconds,
+    bool requestPlanetSnapshot
+) {
+    const bool orbitalWarpPending = engine::world::hasActiveOrbitalTimeWarpWork(worldState);
+    const engine::camera::CameraRay crosshairRay =
+        engine::player::resolveSurfaceProbeRayForFrame(worldState, swapchainAspectRatio);
+
+    const bool simulationReady = simulationEngine.beginFrameSubmission(commandBuffer, worldState);
+    const std::uint32_t fixedMicroStepCount = simulationReady && !orbitalWarpPending
+        ? engine::world::consumeDeterministicMicroStepCount(worldState)
+        : 0U;
+
+    if (simulationReady && orbitalWarpPending) {
+        simulationEngine.dispatchOrbitalTimeWarpBudget(commandBuffer, worldState, frameDeltaSeconds, 32U);
+        simulationEngine.dispatchFrameSimulation(
+            commandBuffer,
+            worldState,
+            0.0,
+            crosshairRay.origin,
+            crosshairRay.directionUnit,
+            requestPlanetSnapshot
+        );
+    } else if (fixedMicroStepCount == 0U) {
+        simulationEngine.dispatchFrameSimulation(
+            commandBuffer,
+            worldState,
+            0.0,
+            crosshairRay.origin,
+            crosshairRay.directionUnit,
+            requestPlanetSnapshot
+        );
+    } else {
+        for (std::uint32_t microStep = 0U; microStep < fixedMicroStepCount; ++microStep) {
+            engine::world::advanceWorldSimulationClock(worldState, engine::world::kCanonicalMicroStepSeconds);
+            worldState.completedSimulationSteps += 1ULL;
+            const bool isLastMicroStep = (microStep + 1U == fixedMicroStepCount);
+            simulationEngine.dispatchFrameSimulation(
+                commandBuffer,
+                worldState,
+                engine::world::kCanonicalMicroStepSeconds,
+                crosshairRay.origin,
+                crosshairRay.directionUnit,
+                isLastMicroStep && requestPlanetSnapshot
+            );
+        }
+    }
+
+    return engine::world::buildFrameDiagnosticReport(
+        worldState,
+        simulationEngine.latestProbeResult(),
+        swapchainAspectRatio,
+        normalizedPointer.x,
+        normalizedPointer.y,
+        framesPerSecond,
+        previousFramePreparationAndSubmissionMilliseconds
+    );
+}
+
+} // namespace derivean::application::frame
