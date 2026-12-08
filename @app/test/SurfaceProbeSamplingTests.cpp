@@ -1,3 +1,4 @@
+// One offscreen crosshair fixture covers shoreline thermodynamics, domain seams, cliffs, and the distant horizon (272 lines).
 #include "SurfaceProbeSamplingTests.hpp"
 #include "GpuContractTestHelpers.hpp"
 
@@ -30,7 +31,9 @@ struct ProbeSamplingCase {
     float bedrockAnomalyMeters;
     float depthRateMetersPerSecond;
     bool oblique;
-    MaterialIdentifier shorelineMaterial = MaterialIdentifier::Air;
+    MaterialIdentifier expectedMaterial = MaterialIdentifier::Air;
+    double expectedTemperatureKelvin = 0.0;
+    double expectedTemperatureRateKelvinPerSecond = 0.0;
 };
 
 std::vector<engine::gpu::GpuSurfaceCellState> createProbeSamplingFixture() {
@@ -66,7 +69,20 @@ std::vector<engine::gpu::GpuSurfaceCellState> createProbeSamplingFixture() {
                             isDry ? MaterialIdentifier::Basalt : MaterialIdentifier::Water
                         ));
                         cell.temperatureKelvin = isDry ? 1500.0f : 290.0f;
+                        cell.temperatureRateKelvinPerSecond = isDry ? -0.5f : 0.125f;
                         cell.solidFraction = isDry ? 1.0f : 0.0f;
+                        cell.thermodynamicMaterialIndex = static_cast<float>(
+                            simulation::material::computeGpuMaterialTableIndex(
+                                isDry ? simulation::material::makeMoltenMaterial(MaterialIdentifier::Basalt)
+                                      : MaterialIdentifier::Water
+                            )
+                        );
+                        if (eastMeters == 41.5f) {
+                            // This column can supply more depth even on the other side of its owning cell.
+                            cell.fluidDepthMeters = 2.0f;
+                            cell.temperatureKelvin = 300.0f;
+                            cell.temperatureRateKelvinPerSecond = 0.25f;
+                        }
                         if (eastMeters >= 50.0f) {
                             cell.fluidDepthMeters = 1.5f;
                             cell.depthRateMetersPerSecond = 8.0f;
@@ -137,6 +153,12 @@ bool verifyProbeSamplingCase(
     // Absolute position comparisons also allow for the oblique ray's curvature and root error.
     constexpr double toleranceMeters = 0.002;
     const double expectedEastVelocity = samplingCase.depthMeters > 0.0f ? 2.0 : 0.0;
+    const bool checksThermodynamics = samplingCase.expectedMaterial != MaterialIdentifier::Air;
+    const bool expectsSolidRock = samplingCase.expectedMaterial == MaterialIdentifier::Basalt;
+    const double expectedViscosity = expectsSolidRock ? 1.0e12 :
+        simulation::material::computeDynamicViscosityPascalSeconds(
+            samplingCase.expectedMaterial, samplingCase.expectedTemperatureKelvin
+        );
     const bool passed = column.hasValidHit && probe.hasRayMetadata &&
         probe.hitDomainIndex == static_cast<float>(samplingCase.domainIndex) &&
         std::abs(column.localEastMeters - samplingCase.eastMeters) < toleranceMeters &&
@@ -147,16 +169,21 @@ bool verifyProbeSamplingCase(
         std::abs(column.depthRateMetersPerSecond - samplingCase.depthRateMetersPerSecond) < 0.001 &&
         std::abs(heightResidualMeters) < columnToleranceMeters &&
         std::abs(column.flowEastMetersPerSecond - expectedEastVelocity) < 1.0e-5 &&
-        (samplingCase.shorelineMaterial == MaterialIdentifier::Air ||
-            (column.materialIdentifier == samplingCase.shorelineMaterial &&
-             column.temperatureKelvin == (samplingCase.shorelineMaterial == MaterialIdentifier::Basalt ? 1500.0 : 290.0) &&
-             column.solidFraction == (samplingCase.shorelineMaterial == MaterialIdentifier::Basalt ? 1.0 : 0.0)));
+        (!checksThermodynamics ||
+            (column.materialIdentifier == samplingCase.expectedMaterial &&
+             column.temperatureKelvin == samplingCase.expectedTemperatureKelvin &&
+             column.temperatureRateKelvinPerSecond == samplingCase.expectedTemperatureRateKelvinPerSecond &&
+             column.solidFraction == (expectsSolidRock ? 1.0 : 0.0) &&
+             std::abs(column.viscosityPascalSeconds / expectedViscosity - 1.0) < 1.0e-4));
     std::printf(
         "[test-gpu] #283 %s: D%.0f E=%.5f N=%.5f height=%.6f depth=%.6f bedrock anomaly=%.6f "
-        "flow=%.5f dh/dt=%.5f height residual=%+.7f m (%s)\n",
+        "flow=%.5f dh/dt=%.5f height residual=%+.7f m "
+        "material=%u T=%.2f dT/dt=%.3f solid=%.3f viscosity=%.6g Pa s (%s)\n",
         samplingCase.name, probe.hitDomainIndex, column.localEastMeters, column.localNorthMeters,
         column.continuousSurfaceHeightMeters, column.fluidDepthMeters, bedrockAnomalyMeters,
-        column.flowEastMetersPerSecond, column.depthRateMetersPerSecond, heightResidualMeters, passed ? "PASS" : "FAIL"
+        column.flowEastMetersPerSecond, column.depthRateMetersPerSecond, heightResidualMeters,
+        static_cast<unsigned int>(column.materialIdentifier), column.temperatureKelvin, column.temperatureRateKelvinPerSecond,
+        column.solidFraction, column.viscosityPascalSeconds, passed ? "PASS" : "FAIL"
     );
     return passed;
 }
@@ -217,11 +244,14 @@ bool verifySurfaceProbeSampling(const render::device::GraphicsDevice& graphicsDe
     // The D1 shoreline has wet weights 0.4 and 0.6. At the domain seam, 0.75 of the
     // east-side depth and grade combine with 0.75 of the north-side grade.
     constexpr std::array samplingCases{
-        ProbeSamplingCase{"shore dry side vertical", 39.9f, 0.0f, 1, 0.4f, 0.4f, 0.0f, 1.6f, false, MaterialIdentifier::Basalt},
-        ProbeSamplingCase{"shore wet side vertical", 40.1f, 0.0f, 1, 0.6f, 0.6f, 0.0f, 2.4f, false, MaterialIdentifier::Water},
-        ProbeSamplingCase{"shore dry side oblique", 39.9f, 0.0f, 1, 0.4f, 0.4f, 0.0f, 1.6f, true, MaterialIdentifier::Basalt},
-        ProbeSamplingCase{"shore wet side oblique", 40.1f, 0.0f, 1, 0.6f, 0.6f, 0.0f, 2.4f, true, MaterialIdentifier::Water},
-        ProbeSamplingCase{"fully dry D1 patch", 39.25f, 0.0f, 1, 0.0f, 0.0f, 0.0f, 0.0f, false, MaterialIdentifier::Basalt},
+        ProbeSamplingCase{"shore dry side vertical", 39.9f, 0.0f, 1, 0.4f, 0.4f, 0.0f, 1.6f, false, MaterialIdentifier::Water, 290.0, 0.125},
+        ProbeSamplingCase{"shore wet side vertical", 40.1f, 0.0f, 1, 0.6f, 0.6f, 0.0f, 2.4f, false, MaterialIdentifier::Water, 290.0, 0.125},
+        ProbeSamplingCase{"shore dry side oblique", 39.9f, 0.0f, 1, 0.4f, 0.4f, 0.0f, 1.6f, true, MaterialIdentifier::Water, 290.0, 0.125},
+        ProbeSamplingCase{"shore wet side oblique", 40.1f, 0.0f, 1, 0.6f, 0.6f, 0.0f, 2.4f, true, MaterialIdentifier::Water, 290.0, 0.125},
+        ProbeSamplingCase{"fully dry D1 patch", 39.25f, 0.0f, 1, 0.0f, 0.0f, 0.0f, 0.0f, false, MaterialIdentifier::Basalt, 1500.0, -0.5},
+        ProbeSamplingCase{"dry D1 patch edge", 39.5f, 0.0f, 1, 0.0f, 0.0f, 0.0f, 0.0f, false, MaterialIdentifier::Basalt, 1500.0, -0.5},
+        ProbeSamplingCase{"D1 submillimeter wet edge", 39.5005f, 0.0f, 1, 0.0005f, 0.0005f, 0.0f, 0.002f, false, MaterialIdentifier::Water, 290.0, 0.125},
+        ProbeSamplingCase{"deeper water contributor", 40.85f, 0.0f, 1, 1.35f, 1.35f, 0.0f, 4.0f, false, MaterialIdentifier::Water, 300.0, 0.25},
         ProbeSamplingCase{"fine side of domain seam", 31.75f, 0.25f, 0, 0.25f, 0.25f, 0.0f, 0.0f, false},
         ProbeSamplingCase{"coarse side of domain seam", 32.25f, 0.25f, 1, 1.1875f, 0.625f, 0.5625f, 3.0f, false},
         ProbeSamplingCase{"oblique ray crossing domain seam", 32.25f, 0.25f, 1, 1.1875f, 0.625f, 0.5625f, 3.0f, true},
