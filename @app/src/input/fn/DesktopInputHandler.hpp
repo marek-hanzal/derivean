@@ -11,6 +11,7 @@ namespace derivean::application::input {
 float computeWindowPixelAspectRatio(SDL_Window* window, float fallbackAspectRatio) noexcept;
 float computeDisplayPixelScale(SDL_Window* window) noexcept;
 void applyViewModePointerCapture(SDL_Window* window, engine::camera::ViewMode viewMode) noexcept;
+void cancelSurfaceSpaceInput(DesktopInputState& inputState) noexcept;
 
 // Processes a single polled SDL desktop event (window resize, keyboard shortcuts, HUD clicks, globe orbit/land, mouse look).
 void handleDesktopEvent(

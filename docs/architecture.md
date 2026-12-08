@@ -105,6 +105,10 @@ Each live interval measured by `SDL_GetTicksNS` ([credits](credits.md#third-part
 
 The surface HUD calendar starts at 1 January 2000, 12:00 at the prime meridian and scales the elapsed world clock by the mean solar day at that instant. It uses the original [Gregorian calendar and game time zone convention](credits.md#planetary-astronomy-tidal-spin-evolution--insolation). East-positive longitude rounds to the nearest 15 degrees for a whole-hour offset from UTC−12 to UTC+12. The longitude is projected from the player’s surface position through the current anchor. The clock appears after landing commits and follows world time through pause and orbital jumps.
 
+## Desktop surface controls
+
+A double press of Space switches between Walk and Fly when both presses are within the 280 ms gesture window in the same control context. Changing locomotion mode, switching between surface and orbit, or losing keyboard focus discards the first press and any queued jump. In orbit, Space toggles simulation pause.
+
 ## Replay journal submission
 
 An open GPU frame appends replay events to the journal. Compaction waits for a successful submission, so a cancelled frame can truncate its appended events and restore the previous tail clock without changing any confirmed event. The retained run limit applies at submission boundaries. The open frame may temporarily add runs for the events it records.
