@@ -4,7 +4,7 @@
 // rock micro-normal relief, Schlick (1994) grazing Fresnel sheen, Planck (1901) + Wyman, Sloan &
 // Shirley (2013) CIE 1931 380-780 nm blackbody emission, submerged underside Snell-window & Beer-Lambert
 // fluid attenuation (Pope & Fry 1997), Orbital Lit/Unlit + 2:1 Flat Map, and Troy Sobotka AgX (16.5 EV)
-// display transform shared with the sky, and GPU-only Orbital Diagnostic Map Overlays (#97) (846 lines).
+// display transform shared with the sky, and GPU-only Orbital Diagnostic Map Overlays (#97) (852 lines).
 #include "simulation/PlanetSurfaceMaterialCommon.slang"
 #include "world/CameraDisplayTransform.slang"
 #include "world/OrbitalPlayerArrow.slang"
@@ -601,7 +601,7 @@ float4 fsMain(VertexOutput input, bool isFrontFace : SV_IsFrontFace) : SV_Target
         const float reliefModulation = 0.84 + 0.22 * reliefHillshade;
         const float3 scientificLinearRgb = evaluateOrbitalDiagnosticOverlayLinearRgb(
             orbitalDiagnosticOverlayMode,
-            input.orbitalColorAndEmissivityOrHorizonWeights.x
+            input.orbitalOpticsOrHorizonWeightsAndDepth.x
         );
         // Keep a given heat flux at the same display color on every slope.
         linearColor = orbitalDiagnosticOverlayMode == geothermalFluxOverlayMode
@@ -609,13 +609,19 @@ float4 fsMain(VertexOutput input, bool isFrontFace : SV_IsFrontFace) : SV_Target
             : saturate(scientificLinearRgb * reliefModulation);
     } else {
     uint materialIndex = min(uint(input.materialTableIndex + 0.5), 127u);
-    float surfaceTemperatureKelvin = input.temperatureKelvin;
+    float surfaceTemperatureKelvin = input.temperatureKelvinOrHorizonColumnEnthalpy;
     if (isSurfaceHorizonPass) {
         const uint thermoMaterialIndex = resolveThermodynamicMaterialIndex(materialIndex, materialTable);
         const GpuMaterialParameters thermoMaterial = materialTable[thermoMaterialIndex];
-        const float minEnthalpy = computeMinimumSpecificEnthalpyEquivalentKelvin(thermoMaterial);
-        const float maxEnthalpy = computeMaximumSpecificEnthalpyEquivalentKelvin(thermoMaterial);
-        const float clampedEnthalpy = clamp(input.temperatureKelvin, minEnthalpy, maxEnthalpy);
+        const float4 horizonWeightsAndDepth = input.orbitalOpticsOrHorizonWeightsAndDepth;
+        // The weights sum to the common radial scale. Apply the inspector's 1 micrometer
+        // depth guard in that scale so it covers the same physical depth at every LOD.
+        const float horizonWeightSum = dot(horizonWeightsAndDepth.xyz, float3(1.0));
+        const float supportedDepth = max(horizonWeightsAndDepth.w, 1.0e-6 * horizonWeightSum);
+        const float specificEnthalpy = input.temperatureKelvinOrHorizonColumnEnthalpy / supportedDepth;
+        const float minimumEnthalpy = computeMinimumSpecificEnthalpyEquivalentKelvin(thermoMaterial);
+        const float maximumEnthalpy = computeMaximumSpecificEnthalpyEquivalentKelvin(thermoMaterial);
+        const float clampedEnthalpy = clamp(specificEnthalpy, minimumEnthalpy, maximumEnthalpy);
         float solidFraction = 0.0;
         bool isLocked = false;
         uint equilibriumMaterialIndex = 0u;
@@ -629,7 +635,7 @@ float4 fsMain(VertexOutput input, bool isFrontFace : SV_IsFrontFace) : SV_Target
             isLocked
         );
         const uint selectedMaterialIndex = selectDominantPlanetSurfaceMaterialIndex(
-            input.orbitalColorAndEmissivityOrHorizonWeights.xyz,
+            horizonWeightsAndDepth.xyz,
             unpackHorizonMaterialIndices(input.packedHorizonMaterialIndices)
         );
         materialIndex = resolvePlanetSurfaceMaterialIndex(
@@ -661,10 +667,10 @@ float4 fsMain(VertexOutput input, bool isFrontFace : SV_IsFrontFace) : SV_Target
         ? 1.0
         : evaluateWorldAnchoredSurfaceGrain(worldAnchoredPos, geometricNormal, organicMacroNoise, microSlopeXZ);
     const float3 baseAlbedo = isOrbitalGlobeView
-        ? input.orbitalColorAndEmissivityOrHorizonWeights.xyz
+        ? input.orbitalOpticsOrHorizonWeightsAndDepth.xyz
         : material.opticalSurfaceAndEmission.xyz;
     const float materialEmissivity = isOrbitalGlobeView
-        ? input.orbitalColorAndEmissivityOrHorizonWeights.w
+        ? input.orbitalOpticsOrHorizonWeightsAndDepth.w
         : material.opticalSurfaceAndEmission.w;
     const float3 texturedAlbedo = baseAlbedo * surfaceGrainTone;
 

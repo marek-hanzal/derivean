@@ -1,7 +1,7 @@
 // Cohesive watertight dual-Delaunay planetary vertex shader supporting:
 // 1. Adaptive N=48 / N=4 / N=2 / N=1 1:1 surface-to-space horizon sphere (#107, #108),
 // 2. Smooth subdivided watertight 3D Orbital Globe preview with continuous topographic slope normals, smooth material albedo & GPU-only diagnostic overlays (#97),
-// 3. A three-strip equirectangular flat map. All views use the same vertex format and cell attributes (398 lines).
+// 3. A three-strip equirectangular flat map. All views use the same vertex format and cell attributes (396 lines).
 #include "simulation/PlanetMantleLayerState.slang"
 #include "simulation/SurfaceColumnElevation.slang"
 #include "simulation/PhaseEquilibriumCommon.slang"
@@ -141,9 +141,6 @@ VertexOutput vsMain(uint vertexIdentifier : SV_VertexID) {
         const PlanetCellState s2 = planetCellStates[cellIndex2];
 
         const float refDepth = uniforms.globeParameters.y;
-        const float h0 = max(s0.depthAndMomentum.x, 1.0e-3);
-        const float h1 = max(s1.depthAndMomentum.x, 1.0e-3);
-        const float h2 = max(s2.depthAndMomentum.x, 1.0e-3);
         const float elev0 = computePlanetarySurfaceColumnElevationMeters(
             s0.substrateAndMaterial.x, s0.depthAndMomentum.x, refDepth
         );
@@ -155,24 +152,23 @@ VertexOutput vsMain(uint vertexIdentifier : SV_VertexID) {
         );
 
         float elevationOffset = 0.0;
-        float interpDepth = 0.0;
-        float interpDepthEnthalpy = 0.0;
+        float interpolatedDepthMeters = 0.0;
+        float interpolatedColumnEnthalpy = 0.0;
         if (iw > 0u) {
             elevationOffset += w0 * elev0;
-            interpDepth += w0 * h0;
-            interpDepthEnthalpy += w0 * (s0.thermalAndRates.x + s0.doubleSingleLow.x);
+            interpolatedDepthMeters += w0 * s0.depthAndMomentum.x;
+            interpolatedColumnEnthalpy += w0 * (s0.thermalAndRates.x + s0.doubleSingleLow.x);
         }
         if (iu > 0u) {
             elevationOffset += w1 * elev1;
-            interpDepth += w1 * h1;
-            interpDepthEnthalpy += w1 * (s1.thermalAndRates.x + s1.doubleSingleLow.x);
+            interpolatedDepthMeters += w1 * s1.depthAndMomentum.x;
+            interpolatedColumnEnthalpy += w1 * (s1.thermalAndRates.x + s1.doubleSingleLow.x);
         }
         if (iv > 0u) {
             elevationOffset += w2 * elev2;
-            interpDepth += w2 * h2;
-            interpDepthEnthalpy += w2 * (s2.thermalAndRates.x + s2.doubleSingleLow.x);
+            interpolatedDepthMeters += w2 * s2.depthAndMomentum.x;
+            interpolatedColumnEnthalpy += w2 * (s2.thermalAndRates.x + s2.doubleSingleLow.x);
         }
-        const float specificEnthalpy = interpDepthEnthalpy / max(interpDepth, 1.0e-3);
 
         const float3 anchorEast = uniforms.surfaceAnchorEastAndMode.xyz;
         const float3 anchorUp = uniforms.surfaceAnchorUpAndRadius.xyz;
@@ -208,20 +204,22 @@ VertexOutput vsMain(uint vertexIdentifier : SV_VertexID) {
             -dot(smoothSlopedEcef, anchorNorth)
         ));
 
+        // Carry the radial position coefficients through tessellation, using the same basis
+        // for Delaunay weights and both column quantities until the fragment divides them.
+        const float homogeneousScale = fullRadiusMeters * inverseDirectionLength;
+
         VertexOutput output;
         output.clipPosition = mul(uniforms.viewProjectionMatrix, float4(localPosition, 1.0));
         output.normalDirection = localNormal;
-        output.temperatureKelvin = specificEnthalpy;
+        output.temperatureKelvinOrHorizonColumnEnthalpy = interpolatedColumnEnthalpy * homogeneousScale;
         output.elevationOffsetMeters = elevationOffset;
         output.materialTableIndex = uniforms.globeParameters.w;
         output.ambientOcclusionFactor = 1.0;
         output.cellCoordinate = float2(localPosition.x, -localPosition.z);
         output.smoothSurfaceFactor = 1.0;
         output.surfaceLocalPosition = localPosition;
-        // Interpolate coefficients of the actual radial position. Their common scale
-        // cancels when comparing weights, matching the CPU's ray-plane barycentrics.
-        const float homogeneousScale = fullRadiusMeters * inverseDirectionLength;
-        output.orbitalColorAndEmissivityOrHorizonWeights = float4(float3(w0, w1, w2) * homogeneousScale, 0.0);
+        output.orbitalOpticsOrHorizonWeightsAndDepth =
+            float4(w0, w1, w2, interpolatedDepthMeters) * homogeneousScale;
         output.packedHorizonMaterialIndices = packHorizonMaterialIndices(
             float3(s0.substrateAndMaterial.z, s1.substrateAndMaterial.z, s2.substrateAndMaterial.z)
         );
@@ -370,13 +368,13 @@ VertexOutput vsMain(uint vertexIdentifier : SV_VertexID) {
 
     VertexOutput output;
     output.normalDirection = smoothNormal;
-    output.temperatureKelvin = temperatureKelvin;
+    output.temperatureKelvinOrHorizonColumnEnthalpy = temperatureKelvin;
     output.elevationOffsetMeters = elevationOffset;
     output.materialTableIndex = s0.substrateAndMaterial.z;
     output.ambientOcclusionFactor = 1.0;
     output.smoothSurfaceFactor = 1.0;
     output.surfaceLocalPosition = unitDirection;
-    output.orbitalColorAndEmissivityOrHorizonWeights = vertexColorOrDiagnostic;
+    output.orbitalOpticsOrHorizonWeightsAndDepth = vertexColorOrDiagnostic;
     output.packedHorizonMaterialIndices = 0u;
 
     if (isFlatMap) {

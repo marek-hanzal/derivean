@@ -1,4 +1,4 @@
-// The same offscreen renderer and crosshair fixture compare rock lithology and water phase through the horizon (264 lines).
+// The same offscreen renderer and crosshair fixture compare lithology and depth-weighted phase across horizon LODs (369 lines).
 #include "HorizonLithologyContractTests.hpp"
 
 #include "camera/fn/CameraOperations.hpp"
@@ -24,7 +24,9 @@ namespace {
 
 using simulation::material::MaterialIdentifier;
 using Pixel = std::array<std::uint8_t, 4>;
-constexpr std::uint32_t imageSide = 128U;
+// An odd viewport puts the sampled pixel exactly on the inspector's crosshair ray.
+constexpr std::uint32_t imageSide = 129U;
+constexpr std::uint32_t downloadPixelsPerRow = 128U; // Aligned pitch for a one-pixel download.
 
 struct HorizonCapture {
     Pixel pixel{};
@@ -50,7 +52,7 @@ bool captureHorizon(
     HorizonCapture& capture
 ) {
     const auto viewProjection = engine::camera::computeReversedZProjectionMatrix(
-        world.cameraState.verticalFieldOfViewRadians, 1.0f, 0.08f, 400000.0f
+        world.cameraState.verticalFieldOfViewRadians, 1.0f, 0.08f, 750000.0f
     ) * engine::camera::computeCameraViewMatrix(world.cameraState, world.activeViewMode);
     const auto cameraPosition = engine::camera::computeActiveCameraPosition(world.cameraState, world.activeViewMode);
     const auto device = graphicsDevice.deviceHandle();
@@ -75,7 +77,7 @@ bool captureHorizon(
     source.w = source.h = source.d = 1U;
     SDL_GPUTextureTransferInfo destination{};
     destination.transfer_buffer = download;
-    destination.pixels_per_row = imageSide;
+    destination.pixels_per_row = downloadPixelsPerRow;
     destination.rows_per_layer = 1U;
     SDL_DownloadFromGPUTexture(copyPass, &source, &destination);
     SDL_EndGPUCopyPass(copyPass);
@@ -101,6 +103,106 @@ bool captureHorizon(
         world, {}, 1.0f, pixelCenter, pixelCenter, 60.0
     ).inspectedVoxelColumn;
     return true;
+}
+
+bool verifyDepthWeightedHorizonPhase(
+    const render::device::GraphicsDevice& graphicsDevice,
+    render::world::WorldRenderer& renderer,
+    engine::world::SimulationWorldState& world,
+    SDL_GPUTexture* colorTarget,
+    SDL_GPUTexture* depthTarget,
+    SDL_GPUTransferBuffer* download
+) {
+    using namespace simulation::math;
+    constexpr double liquidTemperatureKelvin = 300.0;
+    constexpr double iceTemperatureKelvin = 230.0;
+    constexpr double liquidDepthMeters = 2000.0;
+    constexpr double iceDepthMeters = 2.0;
+    const auto specificEnthalpy = [](double temperatureKelvin) {
+        return simulation::material::computeSpecificEnthalpyEquivalentKelvin(temperatureKelvin, MaterialIdentifier::Water);
+    };
+    // At the spherical centroid the three source weights are equal. The resulting phase is liquid,
+    // whose specific enthalpy in the catalog rises one equivalent kelvin per kelvin of temperature.
+    const double expectedTemperatureKelvin = liquidTemperatureKelvin +
+        (2.0 * iceDepthMeters / (liquidDepthMeters + 2.0 * iceDepthMeters)) *
+        (specificEnthalpy(iceTemperatureKelvin) - specificEnthalpy(liquidTemperatureKelvin));
+
+    const auto triangle = simulation::sphere::locateDelaunayBarycentric(world.planetGrid, {1.0, 0.0, 0.0});
+    const auto& directions = world.planetGrid.cellDirections;
+    const auto& corners = triangle.vertexCellIndices;
+    const auto centroid = normalizeVector(addVectors(addVectors(directions[corners[0]], directions[corners[1]]),
+                                                     directions[corners[2]]));
+    world.surfaceAnchor = engine::voxel::buildSurfaceAnchorAtDirection(world.planetGrid, centroid);
+    const auto forward = engine::camera::computeSurfaceForwardDirection(world.cameraState);
+    constexpr std::array altitudesMeters{55000.0f, 450000.0f};
+    constexpr std::size_t waterControl = 0;
+    constexpr std::size_t iceControl = 1;
+    constexpr std::size_t mixedScene = 2;
+    std::array<std::array<HorizonCapture, altitudesMeters.size()>, mixedScene + 1> captures{};
+
+    for (std::size_t sceneIndex = 0; sceneIndex < captures.size(); ++sceneIndex) {
+        auto& state = world.initialPlanetState;
+        const auto setColumn = [&](std::uint32_t cellIndex, MaterialIdentifier material, double depthMeters, double temperatureKelvin) {
+            state.fluidDepthMeters[cellIndex] = depthMeters;
+            state.depthTemperatureProduct[cellIndex] = depthMeters * specificEnthalpy(temperatureKelvin);
+            state.temperatureKelvin[cellIndex] = temperatureKelvin;
+            state.cellMaterialIdentifiers[cellIndex] = material;
+            state.solidFraction[cellIndex] = material == MaterialIdentifier::Ice ? 1.0 : 0.0;
+            // Hold elevation, normals, lighting and exposure constant between the controls and mixed scene.
+            state.bedrockElevationMeters[cellIndex] = world.planetConfiguration.referenceFluidDepthMeters - depthMeters;
+        };
+        for (std::uint32_t cellIndex = 0; cellIndex < world.planetGrid.totalCellCount; ++cellIndex) {
+            if (sceneIndex == iceControl) {
+                setColumn(cellIndex, MaterialIdentifier::Ice, iceDepthMeters, iceTemperatureKelvin);
+            } else {
+                setColumn(cellIndex, MaterialIdentifier::Water, liquidDepthMeters,
+                    sceneIndex == waterControl ? expectedTemperatureKelvin : liquidTemperatureKelvin);
+            }
+        }
+        if (sceneIndex == mixedScene) {
+            setColumn(corners[1], MaterialIdentifier::Ice, iceDepthMeters, iceTemperatureKelvin);
+            setColumn(corners[2], MaterialIdentifier::Ice, iceDepthMeters, iceTemperatureKelvin);
+        }
+        world.currentPlanetState = state;
+        render::simulation::GpuSimulationEngine simulationEngine;
+        if (!simulationEngine.initialize(graphicsDevice, world) || !simulationEngine.syncCurrentPlanetStateBlocking(world)) {
+            std::fprintf(stderr, "[test-gpu] FAILED (#274 horizon phase upload/readback)\n");
+            return false;
+        }
+        for (std::size_t altitudeIndex = 0; altitudeIndex < altitudesMeters.size(); ++altitudeIndex) {
+            world.cameraState.surfacePositionMeters = forward * (altitudesMeters[altitudeIndex] / forward.y);
+            if (!captureHorizon(graphicsDevice, renderer, simulationEngine, world, colorTarget, depthTarget,
+                                download, captures[sceneIndex][altitudeIndex])) {
+                std::fprintf(stderr, "[test-gpu] FAILED (#274 horizon phase render/readback)\n");
+                return false;
+            }
+        }
+    }
+
+    bool passed = true;
+    for (std::size_t viewIndex = 0; viewIndex < altitudesMeters.size(); ++viewIndex) {
+        const auto& water = captures[waterControl][viewIndex];
+        const auto& ice = captures[iceControl][viewIndex];
+        const auto& mixed = captures[mixedScene][viewIndex];
+        const int waterDifference = maximumColorDifference(water.pixel, mixed.pixel);
+        const int iceDifference = maximumColorDifference(ice.pixel, mixed.pixel);
+        const bool viewPassed =
+            water.column.hasValidHit && water.column.materialIdentifier == MaterialIdentifier::Water &&
+            ice.column.hasValidHit && ice.column.materialIdentifier == MaterialIdentifier::Ice &&
+            mixed.column.hasValidHit && mixed.column.materialIdentifier == MaterialIdentifier::Water &&
+            mixed.column.solidFraction == 0.0 &&
+            std::abs(mixed.column.temperatureKelvin - expectedTemperatureKelvin) <= 0.02 &&
+            maximumColorDifference(water.pixel, ice.pixel) >= 8 && waterDifference <= 1;
+        std::printf(
+            "[test-gpu] #274 altitude=%.0f km material=%u temperature=%.3f K (expected %.3f K) "
+            "mixed pixel distance to water=%d ice=%d (%s)\n",
+            altitudesMeters[viewIndex] / 1000.0f, static_cast<unsigned>(mixed.column.materialIdentifier),
+            mixed.column.temperatureKelvin, expectedTemperatureKelvin, waterDifference, iceDifference,
+            viewPassed ? "PASS" : "FAIL"
+        );
+        passed = passed && viewPassed;
+    }
+    return passed;
 }
 
 } // namespace
@@ -144,7 +246,7 @@ bool verifyHorizonLithology(const render::device::GraphicsDevice& graphicsDevice
     );
     SDL_GPUTransferBufferCreateInfo transferInformation{};
     transferInformation.usage = SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD;
-    transferInformation.size = imageSide * static_cast<std::uint32_t>(Pixel{}.size());
+    transferInformation.size = downloadPixelsPerRow * static_cast<std::uint32_t>(Pixel{}.size());
     const auto releaseTransfer = [device](SDL_GPUTransferBuffer* transfer) { SDL_ReleaseGPUTransferBuffer(device, transfer); };
     const std::unique_ptr<SDL_GPUTransferBuffer, decltype(releaseTransfer)> download(
         SDL_CreateGPUTransferBuffer(device, &transferInformation), releaseTransfer
@@ -258,7 +360,10 @@ bool verifyHorizonLithology(const render::device::GraphicsDevice& graphicsDevice
         static_cast<unsigned>(meltColumn.materialIdentifier), meltColumn.temperatureKelvin,
         meltColumn.solidFraction, meltColorDifference, phaseMatches ? "PASS" : "FAIL"
     );
-    return passed && phaseMatches;
+    const bool depthWeightedPhaseMatches = verifyDepthWeightedHorizonPhase(
+        graphicsDevice, renderer, world, colorTarget.get(), depthTarget.get(), download.get()
+    );
+    return passed && phaseMatches && depthWeightedPhaseMatches;
 }
 
 } // namespace derivean::application::test
