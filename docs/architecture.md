@@ -195,6 +195,16 @@ Cell masses are authoritative. A face can transfer downhill when its slope at th
 
 With both transfers progressing proportionally, each driving height difference varies linearly over the step. Frictional work for each face is the mass moved times gravity times its mean initial and final driving height difference. The inspector compares their sum against the independent change in gravitational energy of all three columns. The model assumes fixed packing and reports one settled step for the faces that begin unstable. The next step checks the updated slopes. A descending row tests propagation when the first transfer raises the middle cell enough to trigger the second face. [Granular transport references](credits.md#dry-granular-transport)
 
+### Dry granular surface lab
+
+The surface test generalizes mass transfer to a graph of equal-footprint material columns on a flat bed. Each edge represents one shared face, and all center-to-center distances are equal. A face starts when its downhill grade exceeds the starting grade. Its last transfer direction carries the sliding state until it reaches the stopping grade or the direction reverses. Each proposal is half the excess mass difference across that face above the stopping grade. All proposals use the same starting masses.
+
+The shared scale starts at the reciprocal of the largest active degree. Each column's update is then a convex average of the isolated pair updates, which bounds withdrawals by its initial inventory. A further bound limits the step to the first active face that would reach its stopping grade. Work on each face integrates the changing height difference along the scaled transfer. The independent ledger measures the gravitational energy of all the columns. The scale controls numerical relaxation and the step count represents successive states at fixed packing.
+
+The lab uses 19 regular hexagons in two rings around a center. There are five footprints along the central row. The 138 mm drum bore sets that row's span and gives a 27.6 mm pitch. The lab uses the cited 250 g load, the same dry sand properties, and Earth gravity. The inner ring starts halfway between the stopping and starting grades, and the remaining mass starts in the center. This leaves the outer ring initially empty so the first transfer can trigger motion farther out. The walls close the inventory. Each hexagonal column is drawn at its computed thickness, summarized by one mass and one surface height. [Granular transport references](credits.md#dry-granular-transport)
+
+Build and run the test snapshot exporter with `mise -C @simulation exec -- xmake build granular-surface-lab` and `.out/simulation/granular-surface-lab`. The output contains each confirmed profile, total mass, potential energy, and frictional dissipation.
+
 ## Module ownership
 
 | Module | Ownership |

@@ -27,7 +27,7 @@ References to the retired local surface, shadow cascades, and anchor reprojectio
 ## Dry granular transport
 
 - **Sauret, A., Balmforth, N. J., Caulfield, C. P., & McElwaine, J. N. (2014).** *Bulldozing of granular material*. Journal of Fluid Mechanics, 748, 143–174. [Article](https://doi.org/10.1017/jfm.2014.181), [Table 1](https://arxiv.org/pdf/1405.0183#page=5).
-  - **Informs:** The aquarium sand bulk-density range, grain size and slow-drum start and stop angles in `@simulation/src/granular-material/constant/AquariumSandReference.hpp`. The 138 mm drum bore and 1 kg experimental mass set the scale of the two-cell fixture. The three-cell fixture retains that cell spacing, mean loading and material.
+  - **Informs:** The aquarium sand bulk-density range, grain size and slow-drum start and stop angles in `@simulation/src/granular-material/constant/AquariumSandReference.hpp`. The 138 mm drum bore and 1 kg experimental mass set the scale of the two-cell fixture. The three-cell fixture retains that cell spacing, mean loading and material. The hexagonal surface lab uses the same bore and the 250 g experimental mass.
 - **CODATA (2022).** *Standard acceleration of gravity*. NIST Fundamental Physical Constants. [Exact conventional value](https://physics.nist.gov/cgi-bin/cuu/Value?gn=).
   - **Informs:** The conventional standard gravity in `@simulation/src/gravity/constant/StandardGravity.hpp`.
 
