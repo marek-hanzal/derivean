@@ -24,12 +24,12 @@ public:
     void ProcessEvent(Rml::Event& event) override;
 
 private:
-    bool showLoad(double forceNewtons);
+    bool showSetting(std::size_t selectedIndex);
 
     Rml::ElementDocument& document_;
     const double unloadedLengthMeters_;
     const ElasticSampleMode mode_;
-    std::array<Rml::Element*, 3> buttons_{};
+    std::array<Rml::Element*, 4> buttons_{};
 };
 
 } // namespace derivean::application::ui

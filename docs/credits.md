@@ -13,6 +13,13 @@ References to the retired local surface, shadow cascades, and anchor reprojectio
 - **COMSOL AB (2017).** *COMSOL Multiphysics Reference Manual, version 5.3a.* [Linear Elastic Material](https://doc.comsol.com/5.3a/doc/com.comsol.help.comsol/COMSOL_ReferenceManual.pdf#page=863).
   - **Informs:** The isotropic relation between Young's, bulk and shear moduli used to convert the measurements.
 
+## Viscous loading
+
+- **MIT OpenCourseWare (2013).** *Couette & Poiseuille Flows.* MIT 2.25 Advanced Fluid Mechanics, handout dated 2008. [Course notes](https://ocw.mit.edu/courses/2-25-advanced-fluid-mechanics-fall-2013/1a114d602956fa0dd328155f9b45f93d_MIT2_25F13_Couet_and_Pois.pdf#page=1).
+  - **Informs:** The steady linear velocity profile and wall traction in `@simulation/src/plane-couette-flow/fn/EvaluatePlaneCouetteFlow.cpp`.
+- **Cantwell, B. J. (2022).** *Fundamentals of Compressible Flow*, §8.3.1. Stanford University. [The energy integral in plane Couette flow](https://web.stanford.edu/~cantwell/AA210A_Course_Material/AA210A_Course_BOOK/AA210_Fundamentals_of_Compressible_Flow_BOOK_Brian_J_Cantwell_Jan_2022.pdf#page=173).
+  - **Informs:** The steady balance between wall work and heat. With constant viscosity and a linear velocity profile, its local heating rate is the derivative of shear work flux, equal to $\mu(\mathrm{d}u/\mathrm{d}y)^2$.
+
 ## Planetary Geometry & Numerical Methods
 
 - **DeRivean, original implementation.** [Engine Origin, revision 8dcee47f](https://github.com/marek-hanzal/derivean/tree/8dcee47f).
@@ -85,7 +92,7 @@ References to the retired local surface, shadow cascades, and anchor reprojectio
 - **Monteux, J., Qaddah, B., & Andrault, D. (2023).** *Conditions for Segregation of a Crystal-Rich Layer Within a Convective Magma Ocean.* Journal of Geophysical Research: Planets, 128(5), e2023JE007805. https://doi.org/10.1029/2023JE007805
   - **Informs:** Reference silicate density (3,000 kg/m³), specific heat capacity (1,000 J/(kg·K)), and thermal conductivity (5 W/(m·K)) from Table 1, and the 4,000 K upper thermal boundary used as the controlled hot starting condition in `@simulation/src/thermal-sphere/constant/ReferenceThermalSphere.hpp`.
   - **Informs:** Fixed thermal expansion, reference liquid viscosity, and solid packing fraction for `@simulation/src/thermal-convection/constant/ReferenceSilicateConvection.hpp` (Table 1 and §§2.1, 3.3).
-  - **Informs:** The upper tested 10 Pa·s carrier viscosity in the [cooling interface control](architecture.md#settling-across-a-cooling-interface), from Table 1.
+  - **Informs:** The upper tested 10 Pa·s carrier viscosity from Table 1 in the [cooling interface control](architecture.md#settling-across-a-cooling-interface) and the [flow-driven shear fixture](architecture.md#flow-driven-shear).
 - **Desai, P. D. (1986).** *Thermodynamic properties of iron and silicon.* Journal of Physical and Chemical Reference Data, 15(3), 967–983. https://doi.org/10.1063/1.555761
   - **Informs:** Iron melting temperature, fusion enthalpy, liquid heat capacity, and the solid enthalpy secants with knots at 0, 800, 1350 and 1811 K (Section 2.2 and Table 2) in `@simulation/src/material-enthalpy/constant/ReferencePureIronEnthalpy.hpp`.
 - **NIST Chemistry WebBook (SRD 69).** *Iron*. https://webbook.nist.gov/cgi/cbook.cgi?ID=C7439896&Mask=2

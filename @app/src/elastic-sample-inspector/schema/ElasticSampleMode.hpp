@@ -2,6 +2,6 @@
 
 namespace derivean::application::ui {
 
-enum class ElasticSampleMode { Compression, Shear };
+enum class ElasticSampleMode { Compression, Shear, FlowDrivenShear };
 
 } // namespace derivean::application::ui

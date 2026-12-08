@@ -14,6 +14,11 @@
                     <span>Solid silicate layer</span><span id="sample-age" class="metric-value"></span>
                 </div>
                 <div class="elastic-sample-drawing">
+                    <div class="elastic-sample-liquid elastic-sample-flow-only">
+                        <div class="elastic-sample-driving-wall"></div>
+                        <div class="elastic-sample-fluid-zero"></div>
+                        <div id="sample-fluid-profile" class="elastic-sample-fluid-profile"></div>
+                    </div>
                     <div class="elastic-sample-unloaded-level"></div>
                     <div id="sample-specimen" class="elastic-sample-specimen">
                         <div id="sample-upper-platen" class="elastic-sample-upper-platen"></div>
@@ -24,19 +29,29 @@
                 <div class="metric-row"><span class="metric-label">Unloaded thickness</span><span id="sample-unloaded-thickness" class="metric-value"></span></div>
                 <div class="metric-row"><span class="metric-label">Cross section</span><span id="sample-cross-section" class="metric-value"></span></div>
                 <div class="metric-row"><span id="sample-modulus-label" class="metric-label">Young’s modulus</span><span id="sample-modulus" class="metric-value"></span></div>
+                <div class="metric-row elastic-sample-flow-only"><span class="metric-label">Fluid gap</span><span id="sample-fluid-gap" class="metric-value"></span></div>
+                <div class="metric-row elastic-sample-flow-only"><span class="metric-label">Dynamic viscosity</span><span id="sample-fluid-viscosity" class="metric-value"></span></div>
             </div>
             <div class="diagnostic-card elastic-sample-card">
-                <div class="panel-heading elastic-sample-heading"><span id="sample-force-label">Applied load</span><span id="sample-force" class="metric-value"></span></div>
+                <div class="panel-heading elastic-sample-heading"><span id="sample-setting-label">Applied load</span><span id="sample-setting-value" class="metric-value"></span></div>
                 <div class="time-jump-group elastic-sample-actions">
                     <button id="unload-sample" class="time-jump-button">Unload</button>
                     <button id="apply-reference-load" class="time-jump-button"></button>
                     <button id="apply-double-load" class="time-jump-button"></button>
+                    <button id="reverse-sample-flow" class="time-jump-button elastic-sample-flow-only"></button>
                 </div>
+                <div class="metric-row elastic-sample-flow-only"><span class="metric-label">Force on specimen</span><span id="sample-tangential-force" class="metric-value"></span></div>
                 <div class="metric-row"><span id="sample-stress-label" class="metric-label">Compressive stress</span><span id="sample-stress" class="metric-value"></span></div>
                 <div class="metric-row"><span id="sample-strain-label" class="metric-label">Compressive strain</span><span id="sample-strain" class="metric-value"></span></div>
                 <div class="metric-row"><span id="sample-displacement-label" class="metric-label">Shortening</span><span id="sample-displacement" class="metric-warm"></span></div>
                 <div class="metric-row elastic-sample-thickness-change"><span class="metric-label">Loaded thickness</span><span id="sample-loaded-thickness" class="metric-value"></span></div>
                 <div class="metric-row"><span class="metric-label">Stored elastic energy</span><span id="sample-elastic-energy" class="metric-value"></span></div>
+                <div class="elastic-sample-power-balance elastic-sample-flow-only">
+                    <div class="panel-heading elastic-sample-heading"><span>Steady power balance</span></div>
+                    <div class="metric-row"><span class="metric-label">Wall input</span><span id="sample-wall-input-power" class="metric-value"></span></div>
+                    <div class="metric-row"><span class="metric-label">Viscous heating</span><span id="sample-viscous-heating" class="metric-value"></span></div>
+                    <div class="metric-row"><span class="metric-label">Residual</span><span id="sample-power-residual" class="metric-value"></span></div>
+                </div>
             </div>
         </div>
     </div>

@@ -25,6 +25,8 @@ bool publishMaterialPreview(DiagnosticHud& inspector, Preview preview, double el
             return inspector.initializeElasticSamplePreview();
         case Preview::ElasticShear:
             return inspector.initializeElasticSamplePreview(ElasticSampleMode::Shear);
+        case Preview::FlowDrivenShear:
+            return inspector.initializeElasticSamplePreview(ElasticSampleMode::FlowDrivenShear);
         default:
             return false;
     }

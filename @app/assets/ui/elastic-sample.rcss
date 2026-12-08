@@ -110,3 +110,63 @@
 .is-shear .elastic-sample-thickness-change {
     display: none;
 }
+
+.elastic-sample-flow-only {
+    display: none;
+}
+
+.is-flow-driven .elastic-sample-flow-only {
+    display: block;
+}
+
+.is-flow-driven .metric-row.elastic-sample-flow-only {
+    display: flex;
+}
+
+.is-flow-driven .elastic-sample-drawing {
+    margin-top: 55dp;
+}
+
+.is-flow-driven .elastic-sample-unloaded-level {
+    top: 0;
+}
+
+.elastic-sample-liquid {
+    position: absolute;
+    top: -34dp;
+    bottom: 100%;
+    left: 5%;
+    right: 5%;
+    background-color: #132d41;
+}
+
+.elastic-sample-driving-wall {
+    position: absolute;
+    top: -6dp;
+    left: 0;
+    right: 0;
+    height: 6dp;
+    background-color: #608aa9;
+}
+
+.elastic-sample-fluid-zero, .elastic-sample-fluid-profile {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: 50%;
+}
+
+.elastic-sample-fluid-zero {
+    width: 1dp;
+    background-color: #456277;
+}
+
+.elastic-sample-fluid-profile {
+    width: 2dp;
+    background-color: #65d8ff;
+    transform-origin: left bottom;
+}
+
+.elastic-sample-power-balance {
+    margin-top: 12dp;
+}

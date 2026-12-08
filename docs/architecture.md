@@ -133,6 +133,12 @@ Launch `derivean --elastic-shear` to apply a tangential force to the upper face 
 
 The fixture uses the Table 18 forsterite shear modulus of 68.6 GPa at 1200 K as the same homogeneous silicate proxy. Loads are prescribed and the thermal snapshot is held fixed. The drawing exaggerates lateral displacement and holds the base fixed. The vertical line marks the unloaded edge. [Elasticity references](credits.md#solid-elasticity)
 
+### Flow-driven shear
+
+Launch `derivean --flow-driven-shear` to load the same specimen from a moving wall across a narrow fluid gap. The fixture takes one tenth of the specimen face width as the gap, giving 1 mm. Its 10 Pa·s liquid viscosity comes from the existing cooling interface control. The wall presets are 5 cm/s and ±10 cm/s. At the maximum speed the reference density and gap give a gap Reynolds number of 0.03.
+
+The gap uses steady planar Couette flow with constant Newtonian viscosity, parallel no-slip walls and zero pressure gradient. The specimen face is at rest in each equilibrium. For wall speed $U$ across gap $h$, the velocity gradient is $U/h$ and the shear stress is $\tau=\mu U/h$. The force exerted by the fluid on the specimen is $\tau A$, which feeds the existing simple shear law. The wall input is the driving force times its speed, $\tau AU$. The separate heating calculation integrates the volumetric dissipation $\mu(U/h)^2$ over volume $Ah$. These rates agree in steady flow. The specimen's stored elastic energy is shown separately in joules. The controls select successive equilibria at a fixed thermal snapshot. They do not integrate a transient or accumulate heat into the temperature field. The line in the fluid gap plots signed velocity, and the drawing exaggerates deformation. [Viscous loading references](credits.md#viscous-loading)
+
 ## Module ownership
 
 | Module | Ownership |
