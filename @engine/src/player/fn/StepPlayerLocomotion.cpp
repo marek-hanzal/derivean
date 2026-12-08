@@ -1,4 +1,4 @@
-// Player movement controller (1271 lines). Walking, swimming, flying and teleporting share the
+// Player movement controller (1302 lines). Walking, swimming, flying and teleporting share the
 // surface probe, locomotion state and anchor-relative camera position.
 #include "player/fn/StepPlayerLocomotion.hpp"
 
@@ -13,6 +13,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <glm/geometric.hpp>
 
 namespace derivean::engine::player {
@@ -64,15 +65,33 @@ struct CapsuleHeightSample {
     float maxCliffPenetrationMeters = 0.0f;
     float liquidSurfaceHeightMeters = -1.0e9f;
     float liquidDepthMeters = 0.0f;
+    float contactedLiquidSurfaceHeightMeters = -std::numeric_limits<float>::infinity();
 };
 
-void includeLiquidColumn(CapsuleHeightSample& sample, float surfaceHeightMeters, float depthMeters) noexcept {
-    if (depthMeters > kLiquidSurfaceSeparationThresholdMeters &&
-        (surfaceHeightMeters > sample.liquidSurfaceHeightMeters ||
-         (surfaceHeightMeters == sample.liquidSurfaceHeightMeters && depthMeters > sample.liquidDepthMeters))) {
+constexpr float kNoLiquidContactQuery = std::numeric_limits<float>::infinity();
+
+void includeLiquidColumn(
+    CapsuleHeightSample& sample, float surfaceHeightMeters, float depthMeters,
+    float feetElevationMeters = kNoLiquidContactQuery
+) noexcept {
+    if (!(depthMeters > kLiquidSurfaceSeparationThresholdMeters)) return;
+    if (surfaceHeightMeters > sample.liquidSurfaceHeightMeters ||
+        (surfaceHeightMeters == sample.liquidSurfaceHeightMeters && depthMeters > sample.liquidDepthMeters)) {
         sample.liquidSurfaceHeightMeters = surfaceHeightMeters;
         sample.liquidDepthMeters = depthMeters;
     }
+    // Test the vertical span before taking a maximum so an elevated pool cannot hide lower water.
+    if (feetElevationMeters <= surfaceHeightMeters &&
+        feetElevationMeters + kAvatarCollisionHeightMeters >= surfaceHeightMeters - depthMeters) {
+        sample.contactedLiquidSurfaceHeightMeters =
+            std::max(sample.contactedLiquidSurfaceHeightMeters, surfaceHeightMeters);
+    }
+}
+
+void mergeLiquidSamples(CapsuleHeightSample& destination, const CapsuleHeightSample& source) noexcept {
+    includeLiquidColumn(destination, source.liquidSurfaceHeightMeters, source.liquidDepthMeters);
+    destination.contactedLiquidSurfaceHeightMeters =
+        std::max(destination.contactedLiquidSurfaceHeightMeters, source.contactedLiquidSurfaceHeightMeters);
 }
 
 float computeWaveRiseLatencyLeadMeters(const gpu::GpuSurfaceProbeResult& probe) noexcept {
@@ -159,7 +178,8 @@ CapsuleHeightSample sampleSingleHeightPatchGrid(
     float centerEastMeters,
     float centerNorthMeters,
     float capsuleRadiusMeters,
-    float blockingThresholdY
+    float blockingThresholdY,
+    float feetElevationMeters
 ) noexcept {
     CapsuleHeightSample out{};
     constexpr int kDim = static_cast<int>(gpu::kGpuSurfaceProbePatchDimension);
@@ -212,7 +232,7 @@ CapsuleHeightSample sampleSingleHeightPatchGrid(
                     const float reference = solidOrLiquidGrid[cellIndex];
                     if (std::isfinite(reference)) {
                         const float depthMeters = gridContainsCoarseLiquidDepth ? reference : cellH - reference;
-                        includeLiquidColumn(out, cellH, depthMeters);
+                        includeLiquidColumn(out, cellH, depthMeters, feetElevationMeters);
                     }
                 }
             }
@@ -245,7 +265,8 @@ CapsuleHeightSample sampleMultiScaleCapsulePatch(
     float centerEastMeters,
     float centerNorthMeters,
     float capsuleRadiusMeters,
-    float blockingThresholdY
+    float blockingThresholdY,
+    float feetElevationMeters = kNoLiquidContactQuery
 ) noexcept {
     if (probe.patchValidFlag < 0.5f) {
         return CapsuleHeightSample{};
@@ -261,7 +282,8 @@ CapsuleHeightSample sampleMultiScaleCapsulePatch(
         centerEastMeters,
         centerNorthMeters,
         capsuleRadiusMeters,
-        blockingThresholdY
+        blockingThresholdY,
+        feetElevationMeters
     );
     if (fine.isFullyCovered) {
         return fine;
@@ -276,7 +298,8 @@ CapsuleHeightSample sampleMultiScaleCapsulePatch(
         centerEastMeters,
         centerNorthMeters,
         capsuleRadiusMeters,
-        blockingThresholdY
+        blockingThresholdY,
+        feetElevationMeters
     );
     if (fine.hasSample) {
         coarse.hasSample = true;
@@ -284,7 +307,7 @@ CapsuleHeightSample sampleMultiScaleCapsulePatch(
         if constexpr (ComputeCliffPenetration) {
             coarse.maxCliffPenetrationMeters = std::max(coarse.maxCliffPenetrationMeters, fine.maxCliffPenetrationMeters);
         } else {
-            includeLiquidColumn(coarse, fine.liquidSurfaceHeightMeters, fine.liquidDepthMeters);
+            mergeLiquidSamples(coarse, fine);
         }
     }
     return coarse;
@@ -310,9 +333,12 @@ CapsuleHeightSample sampleCapsuleSurfacePatch(
     const gpu::GpuSurfaceProbeResult& probe,
     float centerEastMeters,
     float centerNorthMeters,
-    float capsuleRadiusMeters
+    float capsuleRadiusMeters,
+    float feetElevationMeters = kNoLiquidContactQuery
 ) noexcept {
-    return sampleMultiScaleCapsulePatch<false>(probe, centerEastMeters, centerNorthMeters, capsuleRadiusMeters, 1.0e9f);
+    return sampleMultiScaleCapsulePatch<false>(
+        probe, centerEastMeters, centerNorthMeters, capsuleRadiusMeters, 1.0e9f, feetElevationMeters
+    );
 }
 
 void refineCapsuleLiquidContact(
@@ -320,7 +346,8 @@ void refineCapsuleLiquidContact(
     float centerEastMeters,
     float centerNorthMeters,
     float capsuleRadiusMeters,
-    CapsuleHeightSample& surface
+    CapsuleHeightSample& surface,
+    float feetElevationMeters = kNoLiquidContactQuery
 ) noexcept {
     const auto* liquidPatch = probe.liquidContactPatch.get();
     if (liquidPatch == nullptr || liquidPatch->validFlag < 0.5f) {
@@ -366,14 +393,15 @@ void refineCapsuleLiquidContact(
                 liquidPatchCoversCapsule = false;
                 continue;
             }
-            includeLiquidColumn(liquid, column.surfaceHeightMeters, column.liquidDepthMeters);
+            includeLiquidColumn(liquid, column.surfaceHeightMeters, column.liquidDepthMeters, feetElevationMeters);
         }
     }
     if (liquidPatchCoversCapsule) {
         surface.liquidSurfaceHeightMeters = liquid.liquidSurfaceHeightMeters;
         surface.liquidDepthMeters = liquid.liquidDepthMeters;
+        surface.contactedLiquidSurfaceHeightMeters = liquid.contactedLiquidSurfaceHeightMeters;
     } else {
-        includeLiquidColumn(surface, liquid.liquidSurfaceHeightMeters, liquid.liquidDepthMeters);
+        mergeLiquidSamples(surface, liquid);
     }
 }
 
@@ -876,36 +904,38 @@ void stepPlayerLocomotion(
     // Walk & Swim Mode: authoritative gravity, continuous density-coupled Archimedes buoyancy + 3D swimming/diving
     // in mobile liquids, Space jumping, 0.28 m step-up & floor-stick, and swept 32x32 capsule collision (#110, #127).
     const float gravity = static_cast<float>(worldState.planetConfiguration.surfaceGravityMetersPerSecondSquared);
-    const bool onMobileLiquid = probe.patchValidFlag >= 0.5f
-        ? (probe.footMobileFluidDepthMeters > 0.0f)
-        : (probe.footSolidFraction < 0.60f);
     const CapsuleHeightSample startSolid = sampleCapsuleSolidPatch(
         probe, startEast, startNorth, kPlayerCapsuleRadiusMeters, feetY + kPlayerStepUpHeightMeters
     );
-    const CapsuleHeightSample startSurface = sampleCapsuleSurfacePatch(
-        probe, startEast, startNorth, kPlayerCapsuleRadiusMeters
+    CapsuleHeightSample startSurface = sampleCapsuleSurfacePatch(
+        probe, startEast, startNorth, kPlayerCapsuleRadiusMeters, feetY
     );
-    const float startLiquidThicknessMeters =
-        (startSurface.hasSample && startSolid.hasSample)
-            ? std::max(0.0f, startSurface.maxHeightMeters - startSolid.maxHeightMeters)
-            : 0.0f;
-    float mobileFluidDepth = std::max(probe.footMobileFluidDepthMeters, startLiquidThicknessMeters);
-    if (mobileFluidDepth <= 0.05f && onMobileLiquid && probe.patchValidFlag < 0.5f) {
-        mobileFluidDepth = (probe.fluidDepthMeters > 0.05f) ? probe.fluidDepthMeters : 4.0f;
+    refineCapsuleLiquidContact(probe, startEast, startNorth, kPlayerCapsuleRadiusMeters, startSurface, feetY);
+    const bool unpositionedProbeHasLiquid = probe.patchValidFlag < 0.5f && probe.footSolidFraction < 0.60f;
+    float unpositionedLiquidDepthMeters = 0.0f;
+    if (unpositionedProbeHasLiquid) {
+        unpositionedLiquidDepthMeters = probe.footMobileFluidDepthMeters;
+        if (unpositionedLiquidDepthMeters <= kLiquidSurfaceSeparationThresholdMeters) {
+            unpositionedLiquidDepthMeters = probe.fluidDepthMeters > kLiquidSurfaceSeparationThresholdMeters
+                ? probe.fluidDepthMeters : 4.0f;
+        }
+        CapsuleHeightSample unpositionedContact{};
+        includeLiquidColumn(unpositionedContact, groundY, unpositionedLiquidDepthMeters, feetY);
+        startSurface.contactedLiquidSurfaceHeightMeters = std::max(
+            startSurface.contactedLiquidSurfaceHeightMeters, unpositionedContact.contactedLiquidSurfaceHeightMeters
+        );
     }
     const float currentSurfaceY =
         (startSurface.hasSample && startSurface.isFullyCovered
              ? std::max(groundY, startSurface.maxHeightMeters)
              : groundY) +
         waveRiseLeadMeters;
-    const bool hasMobileLiquidAtStart =
-        onMobileLiquid || (startLiquidThicknessMeters > kLiquidSurfaceSeparationThresholdMeters);
-    const bool startsInLiquidColumn =
-        hasMobileLiquidAtStart && (mobileFluidDepth > 0.05f) && (feetY <= currentSurfaceY + 0.08f);
-    const float startSubmergeDepth = startsInLiquidColumn ? std::max(0.0f, currentSurfaceY - feetY) : 0.0f;
-    const float liquidDrag = startsInLiquidColumn
-        ? std::max(0.45f, 1.0f - 0.45f * std::min(startSubmergeDepth, 1.4f))
-        : (onMobileLiquid ? 0.62f : 1.0f);
+    // Horizontal drag and current require contact with measured liquid. The predicted crest below
+    // is used for vertical response and clearance while the next GPU probe is pending.
+    const bool touchesLiquidAtStart = std::isfinite(startSurface.contactedLiquidSurfaceHeightMeters);
+    const float startSubmergeDepthMeters = touchesLiquidAtStart
+        ? startSurface.contactedLiquidSurfaceHeightMeters - feetY : 0.0f;
+    const float liquidDrag = std::max(0.45f, 1.0f - 0.45f * std::min(startSubmergeDepthMeters, 1.4f));
 
     float moveSpeed = command.sprintHeld ? kPlayerSprintSpeedMetersPerSecond : kPlayerWalkSpeedMetersPerSecond;
     if (command.boostHeld) {
@@ -922,7 +952,7 @@ void stepPlayerLocomotion(
     float velNorth = -wishHorizontal.z * moveSpeed;
 
     // Couple live GPU surface current drift when wading or swimming in mobile liquid.
-    if (startsInLiquidColumn || (onMobileLiquid && loco.isGrounded)) {
+    if (touchesLiquidAtStart) {
         velEast += std::clamp(probe.footFlowVelocityEastMetersPerSecond * 0.55f, -3.5f, 3.5f);
         velNorth += std::clamp(probe.footFlowVelocityNorthMetersPerSecond * 0.55f, -3.5f, 3.5f);
     }
@@ -941,10 +971,11 @@ void stepPlayerLocomotion(
     const float destinationNorth = startNorth + deltaNorth;
     const bool movedHorizontally =
         (std::abs(deltaEast) > 1.0e-6f || std::abs(deltaNorth) > 1.0e-6f);
-    CapsuleHeightSample finalSurface = movedHorizontally
-        ? sampleCapsuleSurfacePatch(probe, destinationEast, destinationNorth, kPlayerCapsuleRadiusMeters)
-        : startSurface;
-    refineCapsuleLiquidContact(probe, destinationEast, destinationNorth, kPlayerCapsuleRadiusMeters, finalSurface);
+    CapsuleHeightSample finalSurface = startSurface;
+    if (movedHorizontally) {
+        finalSurface = sampleCapsuleSurfacePatch(probe, destinationEast, destinationNorth, kPlayerCapsuleRadiusMeters);
+        refineCapsuleLiquidContact(probe, destinationEast, destinationNorth, kPlayerCapsuleRadiusMeters, finalSurface);
+    }
     const CapsuleHeightSample sweptWalkWave = movedHorizontally
         ? sampleSweptCapsuleWaveHeightPatch(
               probe,
@@ -958,8 +989,8 @@ void stepPlayerLocomotion(
         : startSurface;
     // A positioned patch can confirm liquid at the destination. Its old foot sample cannot fill gaps in coverage.
     const bool footprintContainsLiquid = finalSurface.liquidDepthMeters > kLiquidSurfaceSeparationThresholdMeters;
-    const bool unpositionedProbeHasLiquid = probe.patchValidFlag < 0.5f && onMobileLiquid;
-    const float effectiveLiquidDepthMeters = footprintContainsLiquid ? finalSurface.liquidDepthMeters : mobileFluidDepth;
+    const float effectiveLiquidDepthMeters = footprintContainsLiquid
+        ? finalSurface.liquidDepthMeters : unpositionedLiquidDepthMeters;
     const bool destinationHasMobileLiquid = footprintContainsLiquid || unpositionedProbeHasLiquid;
     const float rawDestinationSurfaceHeightMeters = finalSurface.hasSample
         ? (finalSurface.isFullyCovered ? finalSurface.maxHeightMeters : std::max(groundY, finalSurface.maxHeightMeters))
