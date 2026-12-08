@@ -99,6 +99,7 @@ bool copyDownloadedPlanetStateAndMantle(
 ) noexcept;
 
 // Downloads planet and mantle buffers from the same slot in one copy pass + one fence (#111, #142).
+// Uses private transfer buffers when an asynchronous publication owns the shared staging.
 bool downloadPlanetStateAndMantleBlocking(
     const GpuSimulationResources& resources,
     std::uint32_t planetBufferIndex,
