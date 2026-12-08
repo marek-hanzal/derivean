@@ -8,7 +8,7 @@ struct GpuMaterialParameters {
     float4 dragAndTemperatureBounds;    // x = basalDrag, y = coulombTangent, z = minTempK, w = maxTempK
     float4 opticalSurfaceAndEmission;   // xyz = linearAlbedo, w = thermalEmissivity
     float4 heatCapacityAndConductivity; // x = specificHeat, y = invVolumetricHeatCap, z = conductivity, w = latentHeat
-    float4 phaseThermalParameters;      // x = solidSpecificHeatCapacityRatio (c_p,solid / c_p,reference), yzw = reserved
+    float4 phaseThermalAndOptical;      // x = solidSpecificHeatCapacityRatio, y = refractiveIndexRelativeToAir, zw = reserved
 };
 
 // Critical crystal packing fraction where magma locks rheologically into a solid crust (Roscoe 1952; Costa et al. 2009).
@@ -102,7 +102,7 @@ float computeSolidSpecificHeatCapacityRatio(GpuMaterialParameters material) {
     if (computeLatentTemperatureEquivalentKelvin(material) <= 0.0) {
         return 1.0;
     }
-    const float ratio = material.phaseThermalParameters.x;
+    const float ratio = material.phaseThermalAndOptical.x;
     return (ratio > 0.0) ? ratio : 1.0;
 }
 
@@ -148,7 +148,7 @@ float computeTemperatureRateFromEnthalpyRate(
     if (latentTemperatureEquivalent <= 0.0) {
         return enthalpyRateKelvinPerSecond;
     }
-    const float rawRatio = material.phaseThermalParameters.x;
+    const float rawRatio = material.phaseThermalAndOptical.x;
     const float solidHeatCapacityRatio = (rawRatio > 0.0) ? rawRatio : 1.0;
     const float solidusTemperatureKelvin = material.densityAndThermodynamics.z;
     const float liquidusTemperatureKelvin = max(material.densityAndThermodynamics.w, solidusTemperatureKelvin);

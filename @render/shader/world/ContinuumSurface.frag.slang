@@ -4,7 +4,7 @@
 // rock micro-normal relief, Schlick (1994) grazing Fresnel sheen, Planck (1901) + Wyman, Sloan &
 // Shirley (2013) CIE 1931 380-780 nm blackbody emission, submerged underside Snell-window & Beer-Lambert
 // fluid attenuation (Pope & Fry 1997), Orbital Lit/Unlit + 2:1 Flat Map, and Troy Sobotka AgX (16.5 EV)
-// display transform shared with the sky, and GPU-only Orbital Diagnostic Map Overlays (#97) (846 lines).
+// display transform shared with the sky, and GPU-only Orbital Diagnostic Map Overlays (#97) (850 lines).
 #include "simulation/PlanetSurfaceMaterialCommon.slang"
 #include "world/CameraDisplayTransform.slang"
 #include "world/OrbitalPlayerArrow.slang"
@@ -720,17 +720,21 @@ float4 fsMain(VertexOutput input, bool isFrontFace : SV_IsFrontFace) : SV_Target
         const float3 surfaceLight = evaluateAtmosphericSurfaceLight(
             shadingNormal, sunDirection, openOcclusion, shadowLit, directSunDot
         );
-        // Subtle physically based dielectric grazing Fresnel & rough rock sheen (Schlick 1994).
-        const float3 halfVec = normalize(sunDirection + viewDir);
-        const float ndh = saturate(dot(shadingNormal, halfVec));
-        const float vdh = saturate(dot(viewDir, halfVec));
-        const float fresnel = 0.04 + 0.96 * pow(1.0 - vdh, 5.0);
+        // Normal-incidence dielectric reflectance (Pharr et al. 2018, section 8.2),
+        // followed by Schlick (1994) at the angle to the reflecting microfacet.
+        const float3 halfVector = normalize(sunDirection + viewDir);
+        const float normalHalfCosine = saturate(dot(shadingNormal, halfVector));
+        const float viewHalfCosine = saturate(dot(viewDir, halfVector));
+        const float refractiveIndexRelativeToAir = material.phaseThermalAndOptical.y;
+        const float normalIncidenceAmplitude = (refractiveIndexRelativeToAir - 1.0) / (refractiveIndexRelativeToAir + 1.0);
+        const float normalIncidenceReflectance = normalIncidenceAmplitude * normalIncidenceAmplitude;
+        const float fresnel = lerp(normalIncidenceReflectance, 1.0, pow(1.0 - viewHalfCosine, 5.0));
         const float roughness = lerp(0.78, 0.35, magmaSkinBlendWeight);
         const float shininess = lerp(42.0, 8.0, roughness);
         const float specNorm = (shininess + 2.0) * 0.125;
         const float3 specular =
             worldFragmentUniforms.sunDirectRadiance.xyz *
-            (fresnel * pow(ndh, shininess) * specNorm * 0.16 * directSunDot * shadowLit);
+            (fresnel * pow(normalHalfCosine, shininess) * specNorm * 0.16 * directSunDot * shadowLit);
 
         const float3 surfaceRadiance = texturedAlbedo * surfaceLight * kInvPi + specular;
         if (atmosphericWeight < 0.999) {

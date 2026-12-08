@@ -33,9 +33,9 @@ struct GpuMaterialParameters {
     // Solid-to-reference isobaric specific heat ratio c_p,solid / c_p,reference for piecewise
     // conserved enthalpy below solidus (Feistel & Wagner 2006 for Ice Ih 2097 / 4182; Schon 2015 for rocks).
     float solidSpecificHeatCapacityRatio = 1.0f;
-    float reservedPhaseThermalParameterOne = 0.0f;
-    float reservedPhaseThermalParameterTwo = 0.0f;
-    float reservedPhaseThermalParameterThree = 0.0f;
+    float refractiveIndexRelativeToAir = 1.5f;
+    float reservedMaterialParameterOne = 0.0f;
+    float reservedMaterialParameterTwo = 0.0f;
 };
 static_assert(sizeof(GpuMaterialParameters) == 96U, "GpuMaterialParameters must be 6 x float4 (96 bytes)");
 

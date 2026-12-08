@@ -556,7 +556,7 @@ void computeNetRadiativeBalanceEnthalpyGpu(
         (thermalEmissivity * kStefanBoltzmannConstantWattsPerSquareMeterKelvinFourth * inverseVolumetricHeatCapacity) /
         thermalLayerDepthMeters;
     const float latentTemperatureEquivalent = computeLatentTemperatureEquivalentKelvin(thermodynamicMaterial);
-    const float rawSolidHeatCapacityRatio = thermodynamicMaterial.phaseThermalParameters.x;
+    const float rawSolidHeatCapacityRatio = thermodynamicMaterial.phaseThermalAndOptical.x;
     const float solidHeatCapacityRatio =
         (latentTemperatureEquivalent > 0.0 && rawSolidHeatCapacityRatio > 0.0) ? rawSolidHeatCapacityRatio : 1.0;
     const float solidusTemperatureKelvin = thermodynamicMaterial.densityAndThermodynamics.z;
@@ -827,7 +827,7 @@ void computePhaseCoupledRadiativeBalanceGpu(
     const float invVolHeatCap = thermoMaterial.heatCapacityAndConductivity.y;
     const float latentTemp = computeLatentTemperatureEquivalentKelvin(thermoMaterial);
     const bool hasPhaseTransition = (latentTemp > 0.0);
-    const float rawSolidRatio = thermoMaterial.phaseThermalParameters.x;
+    const float rawSolidRatio = thermoMaterial.phaseThermalAndOptical.x;
     const float solidHeatCapacityRatio = (hasPhaseTransition && rawSolidRatio > 0.0) ? rawSolidRatio : 1.0;
     const float solidus = thermoMaterial.densityAndThermodynamics.z;
     const float liquidus = max(thermoMaterial.densityAndThermodynamics.w, solidus);
