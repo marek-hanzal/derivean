@@ -2,9 +2,10 @@
 // texel-derived 4-cascade rotated Poisson PCF cast terrain shadows (zero acne & bounded cliff attachment),
 // Planck (1901) + Wyman-Sloan-Shirley (2013) CIE 1931 blackbody accuracy & 700 K continuity against
 // BlackbodyRadiation.cpp, orbital-to-surface transition parity across midday/golden-hour/twilight,
-// and watertight 3D globe / Unlit / 2:1 Flat Map. Runs the separate horizon lithology fixture (1008 lines).
+// and watertight 3D globe / Unlit / 2:1 Flat Map. Runs the separate horizon lithology fixture (1059 lines).
 #include "GpuContractTests.hpp"
 #include "HorizonLithologyContractTests.hpp"
+#include "ShadowCascadeBasisTests.hpp"
 
 #include "camera/fn/CameraOperations.hpp"
 #include "globe/fn/RaycastPlanetGlobe.hpp"
@@ -205,6 +206,10 @@ std::uint32_t countDarkAcnePixels(
 } // namespace
 
 bool verifySurfaceLightingAndCastShadows(const render::device::GraphicsDevice& graphicsDevice) {
+    if (!verifyShadowCascadeBasis()) {
+        return false;
+    }
+
     engine::world::SimulationWorldState world = engine::world::createInitialSimulationWorld(42ULL);
     world.isSimulationPaused = true;
     // Configure a 1-bar Earth-like atmosphere so this suite verifies 1-bar Rayleigh blue sky bounce in
@@ -532,6 +537,52 @@ bool verifySurfaceLightingAndCastShadows(const render::device::GraphicsDevice& g
             "lighting_mountains.ppm", scenicPixels
         );
     }
+
+    // A diagonal D0 ridge casts a measurable edge as the Sun crosses the audited direction.
+    const float finestSpacingMeters = engine::gpu::gpuSurfaceDomainSpacingMeters[0];
+    for (std::uint32_t northCell = 0U; northCell < 512U; ++northCell) {
+        const float northMeters = (static_cast<float>(northCell) + 0.5f - 256.0f) * finestSpacingMeters;
+        for (std::uint32_t eastCell = 0U; eastCell < 512U; ++eastCell) {
+            const float eastMeters = (static_cast<float>(eastCell) + 0.5f - 256.0f) * finestSpacingMeters;
+            const bool insideRidge = std::abs(northMeters - eastMeters) < 0.75f &&
+                std::abs(northMeters + eastMeters) < 5.0f;
+            cliffStates[northCell * 512U + eastCell].bedrockElevationMeters = insideRidge ? 1.5f : 0.0f;
+        }
+    }
+
+    const double lightingAtmospherePascals = world.currentPlanetState.surfaceAtmosphericPressurePascals;
+    world.currentPlanetState.surfaceAtmosphericPressurePascals = 0.0;
+    const glm::vec3 shadowEdgeEye{0.0f, 4.0f, 0.0f};
+    const glm::mat4 shadowEdgeProjection =
+        glm::orthoRH_ZO(-6.0f, 6.0f, -3.375f, 3.375f, 80.0f, 0.5f) *
+        glm::lookAtRH(shadowEdgeEye, glm::vec3{0.0f}, glm::vec3{0.0f, 0.0f, -1.0f});
+    std::vector<std::uint8_t> firstShadowEdgePixels;
+    std::vector<std::uint8_t> secondShadowEdgePixels;
+    const bool shadowEdgeRendered = engine.uploadSurfaceStatesBlocking(cliffStates) &&
+        renderFrame(shadowEdgeProjection, shadowEdgeEye, shadowBasisBoundaryDirections.front(),
+            "lighting_shadow_basis_before.ppm", firstShadowEdgePixels) &&
+        renderFrame(shadowEdgeProjection, shadowEdgeEye, shadowBasisBoundaryDirections.back(),
+            "lighting_shadow_basis_after.ppm", secondShadowEdgePixels);
+    world.currentPlanetState.surfaceAtmosphericPressurePascals = lightingAtmospherePascals;
+    const auto findShadowEdgeRow = [&](const std::vector<std::uint8_t>& shadowPixels) {
+        const auto sunlit = measureRectRgb(shadowPixels.data(), kW, kH, isBgra, 316U, 65U, 324U, 80U);
+        for (std::uint32_t row = 90U; row < 136U; ++row) {
+            const auto receiver = measureRectRgb(shadowPixels.data(), kW, kH, isBgra, 316U, row, 324U, row + 1U);
+            if (sunlit.meanLuma > 40.0 && receiver.meanLuma < sunlit.meanLuma * 0.65) {
+                return static_cast<int>(row);
+            }
+        }
+        return -1;
+    };
+    const int firstShadowEdgeRow = shadowEdgeRendered ? findShadowEdgeRow(firstShadowEdgePixels) : -1;
+    const int secondShadowEdgeRow = shadowEdgeRendered ? findShadowEdgeRow(secondShadowEdgePixels) : -1;
+    // The projected width of a C0 texel at this camera is 2.3 pixels.
+    const bool shadowEdgeContinuous = firstShadowEdgeRow >= 0 && secondShadowEdgeRow >= 0 &&
+        std::abs(firstShadowEdgeRow - secondShadowEdgeRow) <= 3;
+    std::printf(
+        "[test-gpu] #306 diagonal D0 shadow edge: rows %d and %d (%s)\n",
+        firstShadowEdgeRow, secondShadowEdgeRow, shadowEdgeContinuous ? "PASS" : "FAIL"
+    );
 
     // Part C: Verify orbital <-> surface landing brightness parity on identical Peridotite crust across
     // midday (sunY = 0.72), golden hour (sunY = 0.18), and horizon twilight (sunY = -0.02) using the
@@ -1002,7 +1053,7 @@ bool verifySurfaceLightingAndCastShadows(const render::device::GraphicsDevice& g
         hotGlobeAvgFrameMilliseconds,
         globeNightLit.meanLuma, globeNightUnlit.meanLuma, flatInteriorHoles
     );
-    return verifyHorizonLithology(graphicsDevice);
+    return shadowEdgeContinuous && verifyHorizonLithology(graphicsDevice);
 }
 
 } // namespace derivean::application::test

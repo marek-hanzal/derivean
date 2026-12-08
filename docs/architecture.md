@@ -94,6 +94,8 @@ The nearest shadow cascade rasterizes the rendered D0 voxel tops, exposed risers
 
 Terrain culling atomically reserves quads in an emission counter. A reservation that reaches capacity writes its remaining prefix. After the emitter's compute pass completes, a second pass publishes the number of written vertices and the number of discarded quads. Camera and nearest-cascade draws each consume their own finalized indirect command. Each pass keeps the first quads in GPU reservation order when the buffer fills. See the [SDL3 credits](credits.md#third-party-libraries--fonts) for the indirect layout and compute pass ordering.
 
+All four cascades construct their light-facing frame from the zenith camera. Reflecting its screen-up axis across the plane normal to the sum of zenith and the light direction gives a unit up axis perpendicular to the light. The construction is continuous across the active light hemisphere and the projection snaps to the same planetary texel origin as the camera moves.
+
 Procedural stars are seeded in equal-angle cube cells in the inertial sky. The sky shader searches every face and cell touched by a pixel's filter support. It projects each occupied star to the camera image plane and integrates a normalized separable tent over the pixel, so translating a star across the raster redistributes its contribution before exposure and tone mapping. The camera point-spread width matches the previous 0.35-pixel Gaussian scale at a vertical resolution of 900 pixels and a 60-degree field of view. A half-pixel minimum tent radius provides continuous coverage for unresolved stars. The radiance scale uses the nominal solid angle of a central pixel.
 
 ## Desktop live simulation clock
