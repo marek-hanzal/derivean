@@ -16,8 +16,10 @@ namespace derivean::application::test {
 
 class VacuumSkyCapture {
 public:
-    explicit VacuumSkyCapture(const render::device::GraphicsDevice& graphicsDevice)
-        : graphicsDevice_(graphicsDevice) {}
+    explicit VacuumSkyCapture(
+        const render::device::GraphicsDevice& graphicsDevice,
+        float verticalFieldOfViewRadians = std::numbers::pi_v<float> / 3.0f
+    ) : graphicsDevice_(graphicsDevice), verticalFieldOfViewRadians_(verticalFieldOfViewRadians) {}
 
     VacuumSkyCapture(const VacuumSkyCapture&) = delete;
     VacuumSkyCapture& operator=(const VacuumSkyCapture&) = delete;
@@ -83,9 +85,8 @@ public:
         double& milliseconds,
         float exposureScale = 1.48f
     ) const {
-        constexpr float verticalFieldOfViewRadians = std::numbers::pi_v<float> / 3.0f;
         glm::mat4 projection = engine::camera::computeReversedZProjectionMatrix(
-            verticalFieldOfViewRadians, 1.0f, 0.08f, 20'000'000.0f
+            verticalFieldOfViewRadians_, 1.0f, 0.08f, 20'000'000.0f
         );
         // An off-center projection translates the same perspective image by the requested fraction of a pixel.
         projection[2][0] -= 2.0f * shiftPixels.x / static_cast<float>(imageSize_);
@@ -148,6 +149,7 @@ public:
 
 private:
     const render::device::GraphicsDevice& graphicsDevice_;
+    const float verticalFieldOfViewRadians_;
     SDL_GPUGraphicsPipeline* pipeline_ = nullptr; // Device cache owns this handle.
     SDL_GPUTexture* target_ = nullptr;
     SDL_GPUTransferBuffer* readback_ = nullptr;
