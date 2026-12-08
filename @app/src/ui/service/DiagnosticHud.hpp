@@ -8,6 +8,7 @@
 #include "mixture-inspector/fn/ApplyMixtureReadings.hpp"
 #include "mixture-inspector/schema/MixtureHeatControl.hpp"
 #include "orbit/time/type/DesktopTimeControl.hpp"
+#include "plastic-shear-inspector/service/PlasticShearControls.hpp"
 #include "closed-settling-inspector/fn/ApplyClosedSettlingReadings.hpp"
 #include "segregation-inspector/fn/ApplySegregationComparison.hpp"
 #include "settled-cooling-inspector/fn/ApplySettledCoolingReadings.hpp"
@@ -67,6 +68,7 @@ public:
     bool initializeElasticSamplePreview(ElasticSampleMode mode = ElasticSampleMode::Compression);
     bool initializeViscousMomentumPreview();
     bool initializeConnectedColumnPreview();
+    bool initializePlasticShearPreview();
     void updateSettlingInterface(const simulation::settlingInterface::SettlingInterfaceCoolingState& state);
     void updateCoupledSettling(const simulation::settlingEnthalpy::CoupledSettlingState& state);
     void renderOverlay(SDL_GPUCommandBuffer* commandBuffer, SDL_GPUTexture* colorTargetTexture);
@@ -127,6 +129,7 @@ private:
     std::unique_ptr<ElasticSampleControls> elasticSampleControls_;
     std::unique_ptr<ViscousMomentumControls> viscousMomentumControls_;
     std::unique_ptr<ConnectedColumnControls> connectedColumnControls_;
+    std::unique_ptr<PlasticShearControls> plasticShearControls_;
     std::vector<std::unique_ptr<TimeControlButtonListener>> timeControlListeners_;
     std::vector<std::unique_ptr<MixtureHeatButtonListener>> mixtureHeatListeners_;
     std::vector<std::unique_ptr<OverlayModeButtonListener>> overlayModeListeners_;

@@ -33,6 +33,8 @@ bool publishMaterialPreview(DiagnosticHud& inspector, Preview preview, double el
             return inspector.initializeViscousMomentumPreview();
         case Preview::ConnectedLiquidColumns:
             return inspector.initializeConnectedColumnPreview();
+        case Preview::PlasticShear:
+            return inspector.initializePlasticShearPreview();
         default:
             return false;
     }

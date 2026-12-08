@@ -133,6 +133,14 @@ Launch `derivean --elastic-shear` to apply a tangential force to the upper face 
 
 The fixture uses the Table 18 forsterite shear modulus of 68.6 GPa at 1200 K as the same homogeneous silicate proxy. Loads are prescribed and the thermal snapshot is held fixed. The drawing exaggerates lateral displacement and holds the base fixed. The vertical line marks the unloaded edge. [Elasticity references](credits.md#solid-elasticity)
 
+### Permanent shear deformation
+
+Launch `derivean --plastic-shear` to move the top of the same elastic specimen while its base stays fixed. The fixture uses the same thickness, area, and 68.6 GPa shear modulus. It splits the prescribed displacement into reversible elastic motion and an irreversible plastic offset. The elastic shear law supplies the force. The scalar, perfectly plastic material rule caps that force at the value set by the shear yield input. Each monotone displacement step integrates the work through the linear segment and any constant-force segment. Unloading finds the zero-force displacement by removing the elastic part. The remaining displacement is the stored plastic offset.
+
+The shear yield input is a laboratory proxy. Demouchy et al. (2023), Table 1, report 80 MPa differential stress for the small-strain CMT16-6 SIII olivine test at 1000 °C, 300 MPa confining pressure, and $1.9\times10^{-6}$ s⁻¹ equivalent strain rate. The table reports 0.11% finite strain and an uncertainty of 20 MPa in stress. For the axisymmetric compression test the von Mises equivalent stress is the axial-to-lateral stress difference. For simple shear it is $\sqrt{3}|\tau|$. The fixture therefore uses $80/\sqrt{3}$ MPa, about 46.19 MPa, as the model's shear limit. This uses the measured stress at the reported small-strain condition as a proxy for the onset of plasticity. The fixture treats the solid as homogeneous and uses a constant, pressure-independent limit to isolate permanent displacement.
+
+The displacement buttons select half or twice the modeled displacement at yield, measured from the original alignment. Unload sets the tangential force to zero. Reset starts with a fresh specimen. The work balance compares the integrated net loading work with the stored elastic energy and accumulated irreversible work. Plastic work is stored in this ledger as internal energy, with no thermal feedback or partition between heat and microstructural energy at this stage. [Plasticity references](credits.md#solid-plasticity)
+
 ### Flow-driven shear
 
 Launch `derivean --flow-driven-shear` to load the same specimen from a moving wall across a narrow fluid gap. The fixture takes one tenth of the specimen face width as the gap, giving 1 mm. Its 10 Pa·s liquid viscosity comes from the existing cooling interface control. The wall presets are 5 cm/s and ±10 cm/s. At the maximum speed the reference density and gap give a gap Reynolds number of 0.03.
