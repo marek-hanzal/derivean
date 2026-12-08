@@ -6,6 +6,7 @@
 namespace derivean::application::test {
 
 bool verifyProbeHorizonSeamUpload(const render::device::GraphicsDevice& graphicsDevice);
+bool verifyResidentHorizonSeam(const render::device::GraphicsDevice& graphicsDevice);
 bool verifyProbeReadbackMapRecovery(const render::device::GraphicsDevice& graphicsDevice);
 bool verifySurfaceMaterialFresnel(const render::device::GraphicsDevice& graphicsDevice);
 

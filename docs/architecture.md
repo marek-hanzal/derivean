@@ -81,7 +81,7 @@ The GPU readback publishes the collision probe to the world. On reanchor the wor
 
 The surface probe reuses a D3 seam upload inside the recording command buffer or after successful submission. Cancelling an upload invalidates the probe cache because SDL may already have cycled its buffer backing. A failed upload suppresses that probe readback and the next probe retries with the current anchor.
 
-The world renderer reuses horizon cap, near collar, and seam uploads within the recording command buffer or after successful submission. Cancelling a frame that recorded these uploads invalidates the horizon cache so the next draw rebuilds it for the current anchor. [SDL GPU credits](credits.md#third-party-libraries--fonts)
+The world renderer reuses horizon cap, near collar, and seam uploads within the recording command buffer or after successful submission. The D3 seam upload is keyed to the resident surface anchor used by the local mesh and shadow casters while a GPU shift is pending. The globe cap still follows the camera anchor. Cancelling a frame that recorded these uploads invalidates the horizon cache so the next draw rebuilds them for their active anchors. [SDL GPU credits](credits.md#third-party-libraries--fonts)
 
 The outer horizon splits each Delaunay triangle into four from 60 to 400 km. Between 350 and 400 km its edge midpoints and interpolated column data blend onto the unsubdivided parent triangles. At 400 km the subdivided triangles already lie on the parent planes, including their relief, so exchanging the capped mesh for the full unsubdivided sphere preserves the silhouette. The transition uses the same altitude function during ascent and descent.
 
