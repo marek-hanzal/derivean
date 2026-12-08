@@ -145,6 +145,14 @@ Launch `derivean --pressure-driven-shear` to apply a reservoir head difference t
 
 The two fixed walls impose zero velocity at the faces. In the ideal fully developed plane Poiseuille model, the streamwise speed is parabolic across the gap and the wall shear is $\tau=\Delta p\,h/(2L)$ for gap $h$ and channel length $L$. The force on the specimen is the traction times its face area and drives the existing reversible shear law. The inspector compares the pressure force $\Delta p\,wh$ with the opposing drag from both walls. It separately compares $\Delta p\,Q$ with the integral of $\mu(\mathrm{d}u/\mathrm{d}y)^2$ over the channel. The bars sample the profile at one quarter, one half, and three quarters of its gap. The fixture compares steady states with prescribed reservoir heads, fixed viscosity and a fixed thermal snapshot. The model resolves the direction across the gap and treats side walls and entrances as outside the planar approximation. [Viscous loading references](credits.md#viscous-loading)
 
+### Viscous momentum exchange
+
+Launch `derivean --viscous-momentum` to advance two fluid cells with one shared face. Split the previous 1 mm gap into two 0.5 mm slabs with the same 1 cm square section, density and viscosity. Each slab has 0.15 g of mass. Start the upper cell at the previous 10 cm/s wall speed and the lower cell at rest. The outer boundaries have zero tangential traction, the fluid moves parallel to the shared face, and each cell keeps its mass. The preview advances only when asked to step.
+
+Each cell represents one mean tangential momentum. Across the shared face the shear approximation gives a force $k(u_1-u_2)$, with $k=\mu A/d$ for face area $A$ and centroid separation $d$. The first cell loses the impulse the second gains. Their relative speed obeys $\dot u_{\mathrm{rel}}=-(k/m_{\mathrm{red}})u_{\mathrm{rel}}$, where $m_{\mathrm{red}}=(1/m_1+1/m_2)^{-1}$. The closed-form update integrates that force over the requested time. The resulting time constant $m_{\mathrm{red}}/k$ is 37.5 µs for the fixture. The buttons advance by one or three time constants.
+
+Viscous heat is the integrated product of force and relative speed. The inspector compares it with the loss of bulk kinetic energy and shows the individual momentum changes. The pair owns its accumulated heat as a single balance; this slice keeps viscosity fixed and does not compute temperature or heat transport. The exact-in-time update applies to this isolated face approximation. Transport across a network of faces is a separate spatial discretization. [Viscous loading references](credits.md#viscous-loading)
+
 ## Module ownership
 
 | Module | Ownership |
