@@ -1,6 +1,7 @@
 #include "ui/fn/ApplyOrbitalHudOverlayAndHistogram.hpp"
 
 #include "camera/type/OrbitalDiagnosticOverlayMode.hpp"
+#include "orbit/time/constant/DesktopWarpRatePresets.hpp"
 #include "planet/type/ElevationHistogram.hpp"
 #include "time/fn/SimulationClockOperations.hpp"
 
@@ -13,9 +14,6 @@
 namespace derivean::application::ui {
 
 namespace {
-
-constexpr double kSecondsPerDay = 86400.0;
-constexpr double kSecondsPerJulianYear = 365.25 * 86400.0;
 
 void setElementInnerText(Rml::ElementDocument& document, const char* elementIdentifier, const char* textValue) {
     if (Rml::Element* element = document.GetElementById(elementIdentifier)) {
@@ -57,23 +55,8 @@ void applyOrbitalControlsOverlayAndHistogramToDocument(
     const bool isOrbitalView = (report.activeViewMode == engine::camera::ViewMode::OrbitalGlobe);
 
     // Highlight active orbital warp rate button without reflow jitter.
-    struct WarpButtonBinding {
-        const char* elementIdentifier;
-        double rateSecondsPerRealSecond;
-    };
-    static constexpr std::array<WarpButtonBinding, 9> kWarpButtonBindings = {{
-        {"warp-1x", 0.0},
-        {"warp-1d", kSecondsPerDay},
-        {"warp-1mo", kSecondsPerJulianYear / 12.0},
-        {"warp-1y", kSecondsPerJulianYear},
-        {"warp-10y", 10.0 * kSecondsPerJulianYear},
-        {"warp-100y", 100.0 * kSecondsPerJulianYear},
-        {"warp-1ky", 1000.0 * kSecondsPerJulianYear},
-        {"warp-100ky", 100000.0 * kSecondsPerJulianYear},
-        {"warp-1My", 1000000.0 * kSecondsPerJulianYear},
-    }};
     const double activeWarpRate = isOrbitalView ? report.orbitalWarpRateSecondsPerRealSecond : 0.0;
-    for (const WarpButtonBinding& binding : kWarpButtonBindings) {
+    for (const auto& binding : orbit::desktopWarpRatePresets) {
         const bool isActiveRate = (binding.rateSecondsPerRealSecond == 0.0)
             ? (activeWarpRate <= 1.0e-6)
             : (std::abs(activeWarpRate - binding.rateSecondsPerRealSecond) <=
@@ -156,9 +139,9 @@ void applyOrbitalControlsOverlayAndHistogramToDocument(
             const double maximumAgeYears = std::max(
                 simulation::time::toTotalSeconds(report.worldElapsedSimulationClock),
                 diagnostics.maximumCrustAgeSeconds
-            ) / kSecondsPerJulianYear;
+            ) / orbit::secondsPerJulianYear;
             formatAgeDurationCompact(maximumAgeLabel, sizeof(maximumAgeLabel), maximumAgeYears);
-            formatAgeDurationCompact(meanAgeLabel, sizeof(meanAgeLabel), diagnostics.meanCrustAgeSeconds / kSecondsPerJulianYear);
+            formatAgeDurationCompact(meanAgeLabel, sizeof(meanAgeLabel), diagnostics.meanCrustAgeSeconds / orbit::secondsPerJulianYear);
             std::snprintf(formattedText, sizeof(formattedText), "0..%s (mean %s · log)", maximumAgeLabel, meanAgeLabel);
             setElementInnerText(document, "overlay-legend-range", formattedText);
             break;
