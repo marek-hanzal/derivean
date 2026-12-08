@@ -39,6 +39,7 @@ struct ShiftDepthFixture {
     float initialDepthMeters;
     float incomingDepthMeters;
     double shiftMeters;
+    bool verifyDrySubstrate = false;
 };
 
 bool submitShift(
@@ -125,10 +126,19 @@ bool verifyShiftDepthFixture(renderer::GpuSimulationResources& resources, const 
             ? column.fluidDepthMeters == 0.0f && columnEnthalpy == 0.0
             : std::abs(column.fluidDepthMeters - fixture.incomingDepthMeters) <= 1.0e-5 &&
               std::abs(columnEnthalpy - fixture.incomingDepthMeters * waterEnthalpyKelvin) <= 1.0e-4;
+        const bool drySubstrateMatches =
+            std::abs(column.temperatureKelvin - waterTemperatureKelvin) <= 1.0e-4 &&
+            column.solidFraction == 0.0f &&
+            column.gpuMaterialIndex == waterMaterialIndex &&
+            column.thermodynamicMaterialIndex == waterMaterialIndex &&
+            column.depthTemperatureProduct == 0.0f && column.depthTemperatureProductLow == 0.0f &&
+            std::abs(column.bedrockElevationMeters - bedrockElevationMeters) <= 1.0e-5f &&
+            std::abs(column.thermalColumnDepthMeters - thermalColumnDepthMeters) <= 1.0e-5f;
         // Each leg replaces one strip. The return discards the previously reconstructed strip, so
         // the round trip retains one strip of net change even when the incoming water is deeper.
         const bool passes =
             columnMatches &&
+            (!fixture.verifyDrySubstrate || drySubstrateMatches) &&
             column.momentumEastMetersSquaredPerSecond == 0.0f && column.momentumNorthMetersSquaredPerSecond == 0.0f &&
             std::abs(measuredVolumeChange - expectedVolumeChangeCubicMeters) <= 1.0e-4 &&
             std::abs(ledgerVolume - expectedVolumeChangeCubicMeters) <= 1.0e-4 &&
@@ -141,6 +151,13 @@ bool verifyShiftDepthFixture(renderer::GpuSimulationResources& resources, const 
             fixture.description, signedShiftMeters, column.fluidDepthMeters, fixture.incomingDepthMeters,
             measuredVolumeChange, ledgerVolume, expectedVolumeChangeCubicMeters,
             measuredEnthalpyChange, ledgerEnthalpy, expectedEnthalpyChange, passes ? "PASS" : "FAIL");
+        if (fixture.verifyDrySubstrate) {
+            std::fprintf(drySubstrateMatches ? stdout : stderr,
+                "[test-gpu] #333 dry D1 substrate after shift %+.0f m: temperature %.4f K, solid fraction %.3f, "
+                "material %.0f/%.0f (%s)\n",
+                signedShiftMeters, column.temperatureKelvin, column.solidFraction, column.gpuMaterialIndex,
+                waterMaterialIndex, drySubstrateMatches ? "PASS" : "FAIL");
+        }
         allShiftsPassed = allShiftsPassed && passes;
     }
     return allShiftsPassed;
@@ -154,9 +171,10 @@ bool verifySurfaceShiftDepth(const render::device::GraphicsDevice& graphicsDevic
     if (!renderer::initializeGpuSimulationResources(graphicsDevice, world, resources.state)) {
         return false;
     }
-    constexpr std::array<ShiftDepthFixture, 4> fixtures = {{
+    constexpr std::array<ShiftDepthFixture, 5> fixtures = {{
         {"parent shallows", 0U, -3.75f, 0.25f, 0.25f, 1.0},
         {"parent dry", 0U, -4.25f, 0.0f, 0.0f, 1.0},
+        {"dry parent substrate", 0U, -16.25f, 0.0f, 0.0f, 1.0, true},
         {"fallback shallows", 3U, -255.75f, 0.125f, 0.25f, 64.0},
         {"fallback dry", 3U, -256.25f, 0.0f, 0.0f, 64.0},
     }};
