@@ -1,6 +1,7 @@
 #pragma once
 // Cohesive GPU single-phase Stefan-Boltzmann radiative transfer primitives, unified constant-forcing analytical
-// integrator, cancellation-free signed flux, accurate sinc, and 48-bit double-single accounting (529 lines).
+// integrator, cancellation-free signed flux, accurate sinc, and 48-bit double-single radiative accounting (508 lines).
+#include "simulation/DoubleSingleCommon.slang"
 
 // Evaluates sinc(x) = sin(x) / x with full 24-bit FP32 relative precision for all finite angles (#128, #129).
 // Direct3D / HLSL hardware sin(x) only guarantees an absolute error bound (<= 0.0008 per the Microsoft
@@ -450,28 +451,6 @@ float computeOutgoingRadiativeFluxWattsPerSquareMeter(
         clampedSpaceTemperatureKelvin * clampedSpaceTemperatureKelvin;
     return thermalEmissivity * kStefanBoltzmannConstantWattsPerSquareMeterKelvinFourth *
            ((temperatureDifference * temperatureSum) * sumOfSquares);
-}
-
-// Fast-math-safe 48-bit double-single accumulation: (hi, lo) += delta (#76).
-// Extracts an exact IEEE-754 power-of-two carry quantum = 2 * ULP(max(|hi|, |hi + sumLo|, 1.0)) so
-// `hi += carry` is strictly bit-exact with zero rounding error even under Metal fast-math, while `lo`
-// retains full FP32 sub-quantum precision without delaying thermal cooling or biasing cumulative ledgers.
-void addDoubleSingleFastMathSafe(inout float hi, inout float lo, float delta) {
-    const float sumLo = lo + delta;
-    const float peakMagnitude = max(max(abs(hi), abs(hi + sumLo)), 1.0);
-    const uint peakBits = asuint(peakMagnitude);
-    const int unbiasedExponent = int((peakBits >> 23u) & 255u) - 127;
-    // Center `lo` around zero with round-to-nearest integer multiples of carryQuantum so rounding errors
-    // are symmetric and |lo| stays <= 0.5 * ULP(hi). Guard power-of-two boundary with exact double quantum.
-    float carryQuantum = asfloat(uint(max(unbiasedExponent - 23 + 127, 1)) << 23u);
-    float carry = round(sumLo / carryQuantum) * carryQuantum;
-    const float nextPowerOfTwo = asfloat(uint(min(unbiasedExponent + 1 + 127, 254)) << 23u);
-    if (abs(hi + carry) >= nextPowerOfTwo) {
-        carryQuantum *= 2.0;
-        carry = trunc(sumLo / carryQuantum) * carryQuantum;
-    }
-    hi += carry;
-    lo = sumLo - carry;
 }
 
 // Fast-math-safe 48-bit residual (highValue + lowValue) - factorA * factorB.

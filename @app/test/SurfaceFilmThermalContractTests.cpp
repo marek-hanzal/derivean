@@ -1,4 +1,4 @@
-// Cohesive production GPU contracts for thin-film enthalpy, radiative and geothermal exchange, and drainage (313 lines).
+// Cohesive production GPU contracts for thin-film enthalpy, radiative and geothermal exchange, and drainage (386 lines).
 #include "SurfaceFilmThermalContractTests.hpp"
 
 #include "GpuContractTestHelpers.hpp"
@@ -18,6 +18,9 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
+#include <cstring>
+#include <limits>
+#include <memory>
 #include <vector>
 
 namespace derivean::application::test {
@@ -217,46 +220,116 @@ bool verifyThinFilmTransportAndGeothermal(const render::device::GraphicsDevice& 
     }
 
     auto basin = makeWaterCell(1.0f);
-    // Flow past the shelf drives drainage through the reconstructed faces over a few live steps.
+    // Flow past the shelves drives drainage through the reconstructed faces.
     constexpr float basinSpeedMetersPerSecond = 2.0f;
     basin.momentumEastMetersSquaredPerSecond = basin.fluidDepthMeters * basinSpeedMetersPerSecond;
     std::vector<engine::gpu::GpuSurfaceCellState> surfaceCells(engine::gpu::gpuSurfaceTotalCellCount, basin);
-    constexpr float initialFilmDepthMeters = 2.0e-12f;
-    surfaceCells[filmIndex] = makeWaterCell(initialFilmDepthMeters);
-    surfaceCells[filmIndex].bedrockElevationMeters = 5.0f;
+    constexpr std::array initialFilmDepthsMeters{2.0e-12f, 2.0e-10f};
+    const std::array drainingFilmIndices{filmIndex, flatSurfaceIndex(0U, centerIndex, centerIndex + 64U)};
+    for (std::size_t film = 0; film < drainingFilmIndices.size(); ++film) {
+        auto& cell = surfaceCells[drainingFilmIndices[film]];
+        cell = makeWaterCell(initialFilmDepthsMeters[film]);
+        cell.bedrockElevationMeters = 5.0f;
+    }
     if (!gpu::uploadActiveSurfaceStatesBlocking(resources, surfaceCells)) {
         return false;
     }
-    float previousDepthMeters = initialFilmDepthMeters;
-    float peakTemperatureKelvin = initialTemperatureKelvin;
-    double peakSpecificEnthalpy = initialSpecificEnthalpy;
-    bool drainingPassed = true;
-    for (int step = 0; step < 15; ++step) {
-        auto* commandBuffer = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
+
+    auto* device = graphicsDevice.deviceHandle();
+    constexpr auto cellBytes = static_cast<std::uint32_t>(sizeof(engine::gpu::GpuSurfaceCellState));
+    const SDL_GPUTransferBufferCreateInfo readbackInformation{
+        SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD, cellBytes * static_cast<std::uint32_t>(drainingFilmIndices.size()), 0U,
+    };
+    const auto releaseReadback = [device](SDL_GPUTransferBuffer* buffer) { SDL_ReleaseGPUTransferBuffer(device, buffer); };
+    const std::unique_ptr<SDL_GPUTransferBuffer, decltype(releaseReadback)> filmReadback(
+        SDL_CreateGPUTransferBuffer(device, &readbackInformation), releaseReadback
+    );
+    if (!filmReadback) {
+        return false;
+    }
+
+    auto previousDepthsMeters = initialFilmDepthsMeters;
+    std::array previousTemperaturesKelvin{initialTemperatureKelvin, initialTemperatureKelvin};
+    auto peakTemperaturesKelvin = previousTemperaturesKelvin;
+    std::array<float, drainingFilmIndices.size()> greatestWarmingStepsKelvin{};
+    std::array<float, drainingFilmIndices.size()> largestResiduesInUnitsInLastPlace{};
+    std::array drainingPassed{true, true};
+    constexpr int drainageTickCount = 160;
+    for (int step = 0; step < drainageTickCount; ++step) {
+        auto* commandBuffer = SDL_AcquireGPUCommandBuffer(device);
         if (commandBuffer == nullptr) {
             return false;
         }
         gpu::dispatchSurfaceStep(commandBuffer, resources, world, world.surfaceAnchor,
             engine::world::readWorldSimulationClock(world), stepSeconds);
-        if (!SDL_SubmitGPUCommandBuffer(commandBuffer) || !gpu::downloadActiveSurfaceStates(resources, surfaceCells)) {
+        auto* copyPass = SDL_BeginGPUCopyPass(commandBuffer);
+        if (copyPass == nullptr) {
+            SDL_CancelGPUCommandBuffer(commandBuffer);
             return false;
         }
+        // Inspect both columns after each production tick without downloading the full AMR grid.
+        for (std::uint32_t film = 0; film < drainingFilmIndices.size(); ++film) {
+            const SDL_GPUBufferRegion source{
+                resources.surfaceCellStateBuffers[resources.activeSurfaceBufferIndex],
+                cellBytes * static_cast<std::uint32_t>(drainingFilmIndices[film]),
+                cellBytes,
+            };
+            const SDL_GPUTransferBufferLocation destination{filmReadback.get(), cellBytes * film};
+            SDL_DownloadFromGPUBuffer(copyPass, &source, &destination);
+        }
+        SDL_EndGPUCopyPass(copyPass);
+        auto* fence = SDL_SubmitGPUCommandBufferAndAcquireFence(commandBuffer);
+        if (fence == nullptr) {
+            return false;
+        }
+        const bool finished = SDL_WaitForGPUFences(device, true, &fence, 1U);
+        SDL_ReleaseGPUFence(device, fence);
+        if (!finished) {
+            return false;
+        }
+        const auto* samples = static_cast<const std::byte*>(
+            SDL_MapGPUTransferBuffer(device, filmReadback.get(), false)
+        );
+        if (samples == nullptr) {
+            return false;
+        }
+        for (std::size_t film = 0; film < drainingFilmIndices.size(); ++film) {
+            engine::gpu::GpuSurfaceCellState cell{};
+            std::memcpy(&cell, samples + cellBytes * film, sizeof(cell));
+            const double specificEnthalpy = readWaterEnthalpy(cell) / cell.fluidDepthMeters;
+            const float highMagnitude = std::abs(cell.depthTemperatureProduct);
+            const float unitInLastPlace =
+                std::nextafter(highMagnitude, std::numeric_limits<float>::infinity()) - highMagnitude;
+            const float residueInUnitsInLastPlace = std::abs(cell.depthTemperatureProductLow) / unitInLastPlace;
+            const float warmingKelvin = cell.temperatureKelvin - previousTemperaturesKelvin[film];
+            // Cooling over the measurement window is below the thermodynamic readback resolution in this 2 km column.
+            // Allow float transport roundoff while rejecting secular heating, freezing, and cancellation between words.
+            drainingPassed[film] = drainingPassed[film] && cell.fluidDepthMeters > 0.0f &&
+                cell.fluidDepthMeters < previousDepthsMeters[film] && cell.solidFraction == 0.0f &&
+                std::abs(specificEnthalpy - initialSpecificEnthalpy) < 0.005 &&
+                std::abs(cell.temperatureKelvin - initialTemperatureKelvin) < 0.005f &&
+                warmingKelvin < 0.001f && residueInUnitsInLastPlace <= 0.5f;
+            previousDepthsMeters[film] = cell.fluidDepthMeters;
+            previousTemperaturesKelvin[film] = cell.temperatureKelvin;
+            peakTemperaturesKelvin[film] = std::max(peakTemperaturesKelvin[film], cell.temperatureKelvin);
+            greatestWarmingStepsKelvin[film] = std::max(greatestWarmingStepsKelvin[film], warmingKelvin);
+            largestResiduesInUnitsInLastPlace[film] = std::max(
+                largestResiduesInUnitsInLastPlace[film], residueInUnitsInLastPlace
+            );
+        }
+        SDL_UnmapGPUTransferBuffer(device, filmReadback.get());
         engine::world::advanceWorldSimulationClock(world, stepSeconds);
-        const auto& film = surfaceCells[filmIndex];
-        const double specificEnthalpy = readWaterEnthalpy(film) / film.fluidDepthMeters;
-        drainingPassed = film.fluidDepthMeters > 0.0f && film.fluidDepthMeters < previousDepthMeters &&
-            std::abs(film.temperatureKelvin - initialTemperatureKelvin) < 0.005f && film.solidFraction == 0.0f &&
-            std::abs(specificEnthalpy - initialSpecificEnthalpy) < 0.005 && drainingPassed;
-        previousDepthMeters = film.fluidDepthMeters;
-        peakTemperatureKelvin = std::max(peakTemperatureKelvin, film.temperatureKelvin);
-        peakSpecificEnthalpy = std::max(peakSpecificEnthalpy, specificEnthalpy);
     }
-    drainingPassed = drainingPassed && previousDepthMeters < 1.0e-12f;
-    std::printf(
-        "[test-gpu] #281 draining film: depth %.6e -> %.6e m, peak T=%.6f K, peak excess enthalpy=%+.6f K (%s)\n",
-        initialFilmDepthMeters, previousDepthMeters, peakTemperatureKelvin, peakSpecificEnthalpy - initialSpecificEnthalpy,
-        drainingPassed ? "PASS" : "FAIL"
-    );
+    for (std::size_t film = 0; film < drainingFilmIndices.size(); ++film) {
+        drainingPassed[film] = drainingPassed[film] && previousDepthsMeters[film] < 1.0e-18f;
+        std::printf(
+            "[test-gpu] #330 draining film (%d ticks): depth %.6e -> %.6e m, peak T=%.6f K, maximum tick warming=%+.6f K, "
+            "maximum residue=%g ulp (%s)\n",
+            drainageTickCount, initialFilmDepthsMeters[film], previousDepthsMeters[film], peakTemperaturesKelvin[film],
+            greatestWarmingStepsKelvin[film], largestResiduesInUnitsInLastPlace[film],
+            drainingPassed[film] ? "PASS" : "FAIL"
+        );
+    }
 
     configuration.enableRadiativeCoolingToSpace = false;
     configuration.interiorConfiguration.enableInteriorGeothermalHeat = true;
@@ -297,7 +370,7 @@ bool verifyThinFilmTransportAndGeothermal(const render::device::GraphicsDevice& 
         controlSpecificEnthalpy - initialSpecificEnthalpy, heatedFilm.temperatureKelvin, heatedControl.temperatureKelvin,
         geothermalPassed ? "PASS" : "FAIL"
     );
-    return drainingPassed && geothermalPassed;
+    return drainingPassed[0] && drainingPassed[1] && geothermalPassed;
 }
 
 } // namespace
