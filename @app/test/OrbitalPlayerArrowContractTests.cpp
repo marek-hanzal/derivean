@@ -100,7 +100,9 @@ bool verifyOrbitalPlayerArrow(
     };
     constexpr std::array polarViews{
         PolarView{1, std::numbers::pi / 2.0, 180.0, 170.0},
+        PolarView{1, 0.0, -90.0, 170.0},
         PolarView{-1, -std::numbers::pi / 4.0, -135.0, -95.0},
+        PolarView{-1, std::numbers::pi / 2.0, 0.0, -95.0},
     };
     camera.orbitalFlatZoom = 1.0f;
     camera.orbitalFlatCenterLatRadians = 0.0f;
@@ -122,8 +124,11 @@ bool verifyOrbitalPlayerArrow(
         }
         // The known yaw at each pole gives a distinct departing meridian. The rear shoulders
         // lie just inside the map edge and the arrow tip points farther along that meridian.
+        const double longitudeOffsetDegrees = std::remainder(
+            view.departureLongitudeDegrees - view.mapCenterDegrees, 360.0
+        );
         const int column = centerColumn + static_cast<int>(std::lround(
-            polarMapScale.x * (view.departureLongitudeDegrees - view.mapCenterDegrees) * imageWidth / 360.0
+            polarMapScale.x * longitudeOffsetDegrees * imageWidth / 360.0
         ));
         const double edgeRow = (1.0 - view.hemisphere * polarMapScale.y) * imageHeight * 0.5;
         const auto rowAt = [&](int inwardPixels) {
@@ -134,12 +139,24 @@ bool verifyOrbitalPlayerArrow(
         const int body = colorDifference(column, rowAt(14));
         const int tip = colorDifference(column, rowAt(29));
         const int besideTip = colorDifference(column + 8, rowAt(29));
+        const int notch = colorDifference(column, rowAt(5));
+        int visibleRows = 0;
+        for (int inwardPixels = 0; inwardPixels <= 35; ++inwardPixels) {
+            bool rowIsVisible = false;
+            for (int across = -13; across <= 13; ++across) {
+                rowIsVisible |= colorDifference(column + across, rowAt(inwardPixels)) >= visibleColorDifference;
+            }
+            visibleRows += rowIsVisible ? 1 : 0;
+        }
+        // The compass silhouette spans 29 logical pixels before subpixel filtering.
+        constexpr int minimumVisibleHeightPixels = 27;
         const bool polarVisible = leftShoulder >= visibleColorDifference && rightShoulder >= visibleColorDifference &&
-            body >= visibleColorDifference && tip >= visibleColorDifference && besideTip <= unchangedColorDifference;
+            body >= visibleColorDifference && tip >= visibleColorDifference && besideTip <= unchangedColorDifference &&
+            notch <= unchangedColorDifference && visibleRows >= minimumVisibleHeightPixels;
         std::printf(
-            "[test-gpu] #304 %s pole at %.0f degrees: shoulders=%d/%d body=%d tip=%d beside=%d (%s)\n",
+            "[test-gpu] #304 %s pole at %.0f degrees: shoulders=%d/%d body=%d tip=%d beside=%d notch=%d height=%d (%s)\n",
             view.hemisphere > 0 ? "north" : "south", view.departureLongitudeDegrees, leftShoulder, rightShoulder,
-            body, tip, besideTip, polarVisible ? "PASS" : "FAIL"
+            body, tip, besideTip, notch, visibleRows, polarVisible ? "PASS" : "FAIL"
         );
         passed &= polarVisible;
     }
