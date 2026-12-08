@@ -70,9 +70,11 @@ public:
     );
 
     bool downloadActiveSurfaceStates(std::vector<engine::gpu::GpuSurfaceCellState>& outStates) const;
+    // Pass the open frame to inspect its last submitted planet and mantle pair.
     bool downloadActivePlanetAndMantleStates(
         std::vector<engine::gpu::GpuPlanetCellState>& outputPlanetCellStates,
-        std::vector<engine::gpu::GpuPlanetMantleLayerState>& outputPlanetMantleLayerStates
+        std::vector<engine::gpu::GpuPlanetMantleLayerState>& outputPlanetMantleLayerStates,
+        SDL_GPUCommandBuffer* unsubmittedCommandBuffer = nullptr
     ) const;
     bool uploadSurfaceStatesBlocking(std::span<const engine::gpu::GpuSurfaceCellState> states);
     bool downloadSurfaceBoundaryLedger(

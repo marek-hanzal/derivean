@@ -1,4 +1,4 @@
-// Cohesive RAII facade coordinating GPU planet/surface steps and live shifts, atomic reset uploads and rollback, split-clock canonical macro-step jumps and frame-budgeted orbital time-warp, 4-slot probe ring, and completion-gated submission integration (1473 lines).
+// Cohesive RAII facade coordinating GPU planet/surface steps and live shifts, atomic reset uploads and rollback, split-clock canonical macro-step jumps and frame-budgeted orbital time-warp, 4-slot probe ring, and completion-gated submission integration (1478 lines).
 #include "simulation/service/GpuSimulationEngine.hpp"
 
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
@@ -1026,7 +1026,8 @@ bool GpuSimulationEngine::downloadActiveSurfaceStates(
 
 bool GpuSimulationEngine::downloadActivePlanetAndMantleStates(
     std::vector<engine::gpu::GpuPlanetCellState>& outputPlanetCellStates,
-    std::vector<engine::gpu::GpuPlanetMantleLayerState>& outputPlanetMantleLayerStates
+    std::vector<engine::gpu::GpuPlanetMantleLayerState>& outputPlanetMantleLayerStates,
+    SDL_GPUCommandBuffer* unsubmittedCommandBuffer
 ) const {
     if (resources_.gpuDevice == nullptr || resources_.planetCellCount == 0U) {
         return false;
@@ -1037,9 +1038,13 @@ bool GpuSimulationEngine::downloadActivePlanetAndMantleStates(
         resources_.planetCellCount * static_cast<std::uint32_t>(sizeof(engine::gpu::GpuPlanetCellState));
     const std::uint32_t mantleLayerByteCount =
         resources_.planetCellCount * static_cast<std::uint32_t>(sizeof(engine::gpu::GpuPlanetMantleLayerState));
+    const std::uint32_t residentPlanetBufferIndex =
+        unsubmittedCommandBuffer != nullptr && unsubmittedCommandBuffer == resources_.activeRecordingCommandBuffer
+            ? resources_.protectedPreRecordPlanetBufferIndex
+            : resources_.activePlanetBufferIndex;
     return simulation::downloadPlanetStateAndMantleBlocking(
         resources_,
-        resources_.activePlanetBufferIndex,
+        residentPlanetBufferIndex,
         outputPlanetCellStates.data(),
         planetStateByteCount,
         outputPlanetMantleLayerStates.data(),

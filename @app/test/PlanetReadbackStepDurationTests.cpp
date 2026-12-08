@@ -5,8 +5,11 @@
 #include "simulation/fn/PlanetComputeDispatch.hpp"
 #include "world/fn/SimulationWorldFunctions.hpp"
 
+#include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstdio>
+#include <cstring>
 
 namespace derivean::application::test {
 
@@ -134,6 +137,109 @@ bool verifyPlanetReadbackStepDuration171(const render::device::GraphicsDevice& g
     const bool asynchronousPassed = verifyAsynchronousReadback(graphicsDevice);
     const bool blockingPassed = verifyBlockingReadback(graphicsDevice);
     return asynchronousPassed && blockingPassed;
+}
+
+bool verifyBlockingPlanetInspectionPreservesAsyncSnapshot(const render::device::GraphicsDevice& graphicsDevice) {
+    auto worldState = engine::world::createInitialSimulationWorld(42ULL);
+    render::simulation::GpuSimulationEngine simulationEngine;
+    if (!simulationEngine.initialize(graphicsDevice, worldState)) {
+        return false;
+    }
+
+    SDL_GPUDevice* gpuDevice = graphicsDevice.deviceHandle();
+    const auto submitFrame = [&](SDL_GPUCommandBuffer* commandBuffer, bool requestPlanetSnapshot) {
+        SDL_GPUFence* submittedFence = SDL_SubmitGPUCommandBufferAndAcquireFence(commandBuffer);
+        simulationEngine.trackSubmittedFence(submittedFence, requestPlanetSnapshot, &worldState);
+        return submittedFence != nullptr;
+    };
+    SDL_GPUCommandBuffer* capturedCommandBuffer = SDL_AcquireGPUCommandBuffer(gpuDevice);
+    if (capturedCommandBuffer == nullptr) {
+        return false;
+    }
+    constexpr double snapshotSeconds = 1.0;
+    engine::world::advanceWorldSimulationClock(worldState, snapshotSeconds);
+    ++worldState.completedSimulationSteps;
+    simulationEngine.dispatchFrameSimulation(
+        capturedCommandBuffer, worldState, snapshotSeconds, probeRayOriginMeters, probeRayDirectionUnit, true
+    );
+    std::vector<engine::gpu::GpuPlanetCellState> capturedPlanetCells;
+    std::vector<engine::gpu::GpuPlanetMantleLayerState> capturedMantleLayers;
+    if (!submitFrame(capturedCommandBuffer, true) ||
+        !simulationEngine.downloadActivePlanetAndMantleStates(capturedPlanetCells, capturedMantleLayers)) {
+        return false;
+    }
+
+    // The reported ten-year jump makes the captured and later payloads distinguishable.
+    constexpr double thermalJumpSeconds = 10.0 * 365.25 * 86400.0;
+    SDL_GPUCommandBuffer* newerCommandBuffer = SDL_AcquireGPUCommandBuffer(gpuDevice);
+    if (newerCommandBuffer == nullptr) {
+        return false;
+    }
+    simulationEngine.dispatchRadiativeTimeJump(newerCommandBuffer, worldState, thermalJumpSeconds);
+    std::vector<engine::gpu::GpuPlanetCellState> newerPlanetCells;
+    std::vector<engine::gpu::GpuPlanetMantleLayerState> newerMantleLayers;
+    if (!submitFrame(newerCommandBuffer, false) ||
+        !simulationEngine.downloadActivePlanetAndMantleStates(newerPlanetCells, newerMantleLayers)) {
+        return false;
+    }
+
+    SDL_GPUCommandBuffer* openCommandBuffer = SDL_AcquireGPUCommandBuffer(gpuDevice);
+    if (openCommandBuffer == nullptr) {
+        return false;
+    }
+    simulationEngine.dispatchRadiativeTimeJump(openCommandBuffer, worldState, thermalJumpSeconds);
+    std::vector<engine::gpu::GpuPlanetCellState> inspectedPlanetCells;
+    std::vector<engine::gpu::GpuPlanetMantleLayerState> inspectedMantleLayers;
+    const bool inspectedWhileRecording = simulationEngine.downloadActivePlanetAndMantleStates(
+        inspectedPlanetCells, inspectedMantleLayers, openCommandBuffer
+    );
+    const bool cancelled = SDL_CancelGPUCommandBuffer(openCommandBuffer);
+    simulationEngine.trackSubmittedFence(nullptr, false, &worldState);
+    const auto identical = [](const auto& first, const auto& second) {
+        return first.size() == second.size() &&
+            std::memcmp(first.data(), second.data(), first.size() * sizeof(first.front())) == 0;
+    };
+    const bool matchedSubmittedPair = inspectedWhileRecording && cancelled &&
+        identical(inspectedPlanetCells, newerPlanetCells) && identical(inspectedMantleLayers, newerMantleLayers);
+
+    simulationEngine.pollCompletedReadbacks(worldState, true);
+    const auto& published = worldState.currentPlanetState;
+    bool matchedCapturedSnapshot = published.completedStepCount == 1ULL &&
+        worldState.latestPlanetDiagnostics.completedStepCount == 1ULL &&
+        published.elapsedTimeSeconds == snapshotSeconds && worldState.lastSyncedPlanetTimeSeconds == snapshotSeconds;
+    double maximumTemperatureChangeKelvin = 0.0;
+    double maximumMantleTemperatureChangeKelvin = 0.0;
+    double maximumPublicationErrorKelvin = 0.0;
+    for (std::size_t cellIndex = 0U; cellIndex < capturedPlanetCells.size(); ++cellIndex) {
+        const double capturedTemperatureKelvin = capturedPlanetCells[cellIndex].temperatureKelvin;
+        const auto& capturedMantle = capturedMantleLayers[cellIndex];
+        const auto& newerMantle = newerMantleLayers[cellIndex];
+        const double capturedLowerMantleDeltaKelvin =
+            static_cast<double>(capturedMantle.lowerMantleDeltaHigh) + capturedMantle.lowerMantleDeltaLow;
+        const double newerLowerMantleDeltaKelvin =
+            static_cast<double>(newerMantle.lowerMantleDeltaHigh) + newerMantle.lowerMantleDeltaLow;
+        maximumTemperatureChangeKelvin = std::max(
+            maximumTemperatureChangeKelvin, std::abs(newerPlanetCells[cellIndex].temperatureKelvin - capturedTemperatureKelvin)
+        );
+        maximumMantleTemperatureChangeKelvin = std::max(
+            maximumMantleTemperatureChangeKelvin, std::abs(newerLowerMantleDeltaKelvin - capturedLowerMantleDeltaKelvin)
+        );
+        maximumPublicationErrorKelvin = std::max(
+            maximumPublicationErrorKelvin, std::abs(published.temperatureKelvin[cellIndex] - capturedTemperatureKelvin)
+        );
+        matchedCapturedSnapshot = matchedCapturedSnapshot &&
+            published.temperatureKelvin[cellIndex] == capturedTemperatureKelvin &&
+            published.lowerMantleTemperatureDeltaKelvin[cellIndex] == capturedLowerMantleDeltaKelvin;
+    }
+    const bool passed = matchedSubmittedPair && matchedCapturedSnapshot &&
+        maximumTemperatureChangeKelvin > 1.0 && maximumMantleTemperatureChangeKelvin > 0.0;
+    std::fprintf(passed ? stdout : stderr,
+        "[test-gpu] #343 planet inspection: %s, open frame pair=%s, published step=%llu at %.3f s, "
+        "temperature change %.6f K, mantle change %.9g K, publication error %.6f K\n",
+        passed ? "PASS" : "FAIL", matchedSubmittedPair ? "PASS" : "FAIL",
+        static_cast<unsigned long long>(published.completedStepCount), published.elapsedTimeSeconds,
+        maximumTemperatureChangeKelvin, maximumMantleTemperatureChangeKelvin, maximumPublicationErrorKelvin);
+    return passed;
 }
 
 } // namespace derivean::application::test

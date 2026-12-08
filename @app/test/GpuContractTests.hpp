@@ -57,6 +57,7 @@ bool verifyLiveTemperatureRate(const render::device::GraphicsDevice& graphicsDev
 
 bool verifyCrustAgePrecision(const render::device::GraphicsDevice& graphicsDevice);
 bool verifyPlanetReadbackStepDuration171(const render::device::GraphicsDevice& graphicsDevice);
+bool verifyBlockingPlanetInspectionPreservesAsyncSnapshot(const render::device::GraphicsDevice& graphicsDevice);
 bool verifyDeferredPlanetReadbackAcrossFrameSteps(const render::device::GraphicsDevice& graphicsDevice);
 bool verifySharedReplayFenceRetirement(const render::device::GraphicsDevice& graphicsDevice);
 bool verifyProbeReadbackAcrossFramePasses(const render::device::GraphicsDevice& graphicsDevice);
