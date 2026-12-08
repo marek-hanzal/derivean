@@ -42,6 +42,17 @@ int runSettlingInterfaceCoolingTests() {
         frozen.inwardRateCubicMetersPerSecond == 0.0 &&
         computeMobileSettlingFlow(material, fixtureRadius, enclosedMass, {0.0, 0.75}, innerLiquid).inwardRateCubicMetersPerSecond == 0.0,
         "an all-liquid face uses the shared law, with transport area and mobile donors limiting partial melt");
+    auto buoyantMaterial = material;
+    buoyantMaterial.dispersedDensityKilogramsPerCubicMeter = 0.5 * material.carrierDensityKilogramsPerCubicMeter;
+    const auto blockedInward = computeMobileSettlingFlow(material, fixtureRadius, enclosedMass, {0.0, 0.75}, innerLiquid);
+    const auto blockedOutward = computeMobileSettlingFlow(buoyantMaterial, fixtureRadius, enclosedMass, outerLiquid, {0.0, 0.75});
+    const auto blockedCounterflow = computeMobileSettlingFlow(buoyantMaterial, fixtureRadius, enclosedMass, {0.75, 0.0}, innerLiquid);
+    const auto buoyant = computeMobileSettlingFlow(buoyantMaterial, fixtureRadius, enclosedMass, outerLiquid, innerLiquid);
+    expect(blockedInward.maximumRateCubicMetersPerSecond == 0.0 &&
+        blockedOutward.inwardRateCubicMetersPerSecond == 0.0 && blockedOutward.maximumRateCubicMetersPerSecond == 0.0 &&
+        blockedCounterflow.inwardRateCubicMetersPerSecond == 0.0 && blockedCounterflow.maximumRateCubicMetersPerSecond == 0.0 &&
+        buoyant.inwardRateCubicMetersPerSecond < 0.0 && buoyant.maximumRateCubicMetersPerSecond > 0.0,
+        "an open face with a missing donor has no flux or Courant constraint in either direction");
     // Reproduce a thin connected melt fraction without relying on the donor cap for time stability.
     constexpr double liquidFraction = 0.001;
     constexpr double dispersedFractionInLiquid = 0.13;

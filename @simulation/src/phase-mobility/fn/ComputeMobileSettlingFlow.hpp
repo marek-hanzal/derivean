@@ -6,7 +6,8 @@
 
 namespace derivean::simulation::phaseMobility {
 
-// The rate uses the mobile area. The maximum rate is the full-area bound for a Courant step using total volume.
+// With both donors present, the rate uses the mobile area and the Courant bound uses full area and total volume.
+// An immobile face needs no Courant constraint.
 [[nodiscard]] radialSegregation::RadialSettlingFace computeMobileSettlingFlow(
     const dropletSettling::LiquidSettlingProperties& material, double faceRadiusMeters, double enclosedMassKilograms,
     MobileVolumes outer, MobileVolumes inner

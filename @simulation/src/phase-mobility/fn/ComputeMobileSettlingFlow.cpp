@@ -18,6 +18,12 @@ radialSegregation::RadialSettlingFace computeMobileSettlingFlow(
     if (openFraction <= 0.0) {
         return {};
     }
+    const bool sinks = material.dispersedDensityKilogramsPerCubicMeter >= material.carrierDensityKilogramsPerCubicMeter;
+    const auto& dispersedDonor = sinks ? outer : inner;
+    const auto& carrierDonor = sinks ? inner : outer;
+    if (dispersedDonor.dispersedFractionOfCell == 0.0 || carrierDonor.carrierFractionOfCell == 0.0) {
+        return {std::copysign(0.0, sinks ? 1.0 : -1.0), 0.0};
+    }
     const auto fullArea = radialSegregation::computeRadialSettlingFace(material, faceRadiusMeters, enclosedMassKilograms,
         outer.dispersedFractionOfCell / outerLiquid, inner.dispersedFractionOfCell / innerLiquid);
     // The concentration evolves in the liquid volume of either cell. Its liquid fraction is
