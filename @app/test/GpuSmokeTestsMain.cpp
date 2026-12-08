@@ -1,4 +1,4 @@
-// Cohesive native GPU test runner and benchmark harness with --fast, --only <suite> filter, and per-suite timings (644 lines).
+// Cohesive native GPU test runner and benchmark harness with --fast, --only <suite> filter, and per-suite timings (650 lines).
 #include "AblationExperimentDurationContractTests.hpp"
 #include "FlatMapProjectionContractTests.hpp"
 #include "GpuContractTests.hpp"
@@ -97,6 +97,8 @@ int main(int argumentCount, char** argumentValues) {
             ok = application::test::verifyLivePhaseOptics(graphicsDevice);
         } else if (std::strcmp(suiteName, "hud-clock") == 0) {
             ok = application::test::verifyHudSnapshotClock(graphicsDevice);
+        } else if (std::strcmp(suiteName, "hud-frame-timing") == 0) {
+            ok = application::test::verifyHudFrameTiming(graphicsDevice);
         } else if (std::strcmp(suiteName, "hud-upload-retry") == 0) {
             ok = application::test::verifyHudUploadRecovery(graphicsDevice);
         } else if (std::strcmp(suiteName, "local-game-clock") == 0) {
@@ -425,6 +427,9 @@ int main(int argumentCount, char** argumentValues) {
     const bool asyncReadbackVerified = runTimedSuite("asyncReadback75", [&]() {
         return application::test::verifyAsyncPlanetReadbackSurvival(graphicsDevice);
     });
+    const bool hudFrameTimingVerified = runTimedSuite("hudFrameTiming297", [&]() {
+        return application::test::verifyHudFrameTiming(graphicsDevice);
+    });
     const bool hudUploadRecoveryVerified = runTimedSuite("hudUploadRecovery273", [&]() {
         return application::test::verifyHudUploadRecovery(graphicsDevice);
     });
@@ -564,6 +569,7 @@ int main(int argumentCount, char** argumentValues) {
         radiativeCoolingVerified &&
         asyncReadbackVerified &&
         localGameClockVerified &&
+        hudFrameTimingVerified &&
         hudUploadRecoveryVerified &&
         probeReadbackRetryVerified &&
         phaseTransitionVerified &&

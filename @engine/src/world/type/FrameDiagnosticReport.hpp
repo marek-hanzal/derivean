@@ -25,7 +25,7 @@ struct FrameDiagnosticReport {
         camera::OrbitalDiagnosticOverlayMode::NaturalSurface;
 
     double frameRateFramesPerSecond = 0.0;
-    double gpuDispatchMilliseconds = 0.0;
+    double framePreparationAndSubmissionMilliseconds = 0.0; // Previous iteration on the CPU, including waits.
     std::uint32_t gpuPlanetCellCount = 0U;
     std::uint32_t gpuSurfaceCellCount = 0U;
     std::uint32_t performanceCoreWorkerCount = 0U;

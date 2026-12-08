@@ -139,8 +139,8 @@ void applyTelemetryReportToDocument(
         localGameClock->SetInnerRML(clockText);
     }
 
-    std::snprintf(formattedText, sizeof(formattedText), "%3.0f FPS · GPU %5.2f ms",
-                  report.frameRateFramesPerSecond, report.gpuDispatchMilliseconds);
+    std::snprintf(formattedText, sizeof(formattedText), "%3.0f FPS · CPU + wait %5.2f ms",
+                  report.frameRateFramesPerSecond, report.framePreparationAndSubmissionMilliseconds);
     setDocumentElementText(document, "performance-badge", formattedText);
 
     char snapshotTime[48]{};

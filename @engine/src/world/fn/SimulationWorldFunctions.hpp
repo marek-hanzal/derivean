@@ -90,7 +90,8 @@ FrameDiagnosticReport buildFrameDiagnosticReport(
     float viewportAspectRatio,
     float pointerNormalizedX,
     float pointerNormalizedY,
-    double frameRateFramesPerSecond
+    double frameRateFramesPerSecond,
+    double framePreparationAndSubmissionMilliseconds = 0.0
 ) noexcept;
 
 } // namespace derivean::engine::world
