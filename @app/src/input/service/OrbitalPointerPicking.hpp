@@ -37,9 +37,9 @@ private:
     std::uint64_t presentedGeneration_ = 0;
     std::uint64_t submittedLandingGeneration_ = 0;
     std::uint64_t submittedHoverGeneration_ = 0;
-    glm::vec2 submittedHoverPointer_{};
+    glm::uvec2 submittedHoverSize_{};
     std::uint64_t finishedHoverGeneration_ = 0;
-    glm::vec2 finishedHoverPointer_{};
+    glm::uvec2 finishedHoverSize_{};
     engine::globe::GlobeRaycastHit finishedHoverHit_{};
 };
 

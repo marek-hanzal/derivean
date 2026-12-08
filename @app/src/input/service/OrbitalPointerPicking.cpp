@@ -47,16 +47,18 @@ engine::globe::GlobeRaycastHit OrbitalPointerPicking::update(
 ) {
     if (const auto completedHover = hoverPicker_.poll()) {
         finishedHoverHit_ = planetDirection(*completedHover);
-        finishedHoverPointer_ = submittedHoverPointer_;
+        finishedHoverSize_ = submittedHoverSize_;
         finishedHoverGeneration_ = submittedHoverGeneration_;
     }
     const auto completedLanding = landingPicker_.poll();
     if (world.activeViewMode != engine::camera::ViewMode::OrbitalGlobe || world.cameraState.orbitalFlatMapEnabled) {
         input.orbitalLandingPointer.reset();
+        finishedHoverHit_ = {};
         return {};
     }
     const auto generation = input.orbitalPointerGeneration;
-    if (completedLanding && submittedLandingGeneration_ == generation) {
+    // A later click still waiting for submission supersedes the completed result.
+    if (completedLanding && submittedLandingGeneration_ == generation && !input.orbitalLandingPointer) {
         const auto hit = planetDirection(*completedLanding);
         if (hit.hasValidHit) {
             engine::world::landAtPlanetDirection(world, hit.unitDirection);
@@ -67,18 +69,24 @@ engine::globe::GlobeRaycastHit OrbitalPointerPicking::update(
     }
 
     const glm::vec2 pointer{input.pointerNormalizedX, input.pointerNormalizedY};
-    if (presentedGeneration_ == generation && presentedFrame_.sizePixels == glm::uvec2(viewport.pixelWidth, viewport.pixelHeight)) {
+    const glm::uvec2 viewportSize{viewport.pixelWidth, viewport.pixelHeight};
+    if (presentedGeneration_ == generation && presentedFrame_.sizePixels == viewportSize) {
         if (input.orbitalLandingPointer && landingPicker_.submit(presentedFrame_, *input.orbitalLandingPointer)) {
             submittedLandingGeneration_ = generation;
             input.orbitalLandingPointer.reset();
         }
         if (hoverPicker_.submit(presentedFrame_, pointer)) {
             submittedHoverGeneration_ = generation;
-            submittedHoverPointer_ = pointer;
+            submittedHoverSize_ = viewportSize;
         }
     }
-    return finishedHoverGeneration_ == generation && finishedHoverPointer_ == pointer ? finishedHoverHit_
-                                                                                         : engine::globe::GlobeRaycastHit{};
+    const bool pointerInViewport = pointer.x >= 0.0f && pointer.x < 1.0f && pointer.y >= 0.0f && pointer.y < 1.0f;
+    // Hover follows the latest finished sample while the next pixel is on the GPU.
+    if (pointerInViewport && finishedHoverGeneration_ == generation && finishedHoverSize_ == viewportSize &&
+        presentedGeneration_ == generation && presentedFrame_.texture != nullptr) {
+        return finishedHoverHit_;
+    }
+    return {};
 }
 
 } // namespace derivean::application::input

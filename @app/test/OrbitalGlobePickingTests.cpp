@@ -1,4 +1,4 @@
-// Cohesive rendered-depth fixture for relief, one-pixel readback, inspection, and desktop landing (281 lines).
+// Cohesive rendered-depth fixture for relief, one-pixel readback, inspection, and desktop landing (304 lines).
 #include "OrbitalGlobePickingTests.hpp"
 
 #include "camera/fn/CameraOperations.hpp"
@@ -142,36 +142,59 @@ bool testDesktopSelection(
     auto* window = graphics.windowHandle();
     picker.rememberPresentedDepth(capture.frame.texture, imageSize, capture.viewProjection, state.orbitalPointerGeneration);
     const auto coordinates = pixelCenter(column, probeRow);
+    auto* device = graphics.deviceHandle();
+    const auto update = [&] { return picker.update(window, world, state, viewport); };
+    const auto queueClick = [&](glm::vec2 click) {
+        for (const SDL_EventType eventType : {SDL_EVENT_MOUSE_BUTTON_DOWN, SDL_EVENT_MOUSE_BUTTON_UP}) {
+            SDL_Event event{};
+            event.button.type = eventType;
+            event.button.windowID = SDL_GetWindowID(window);
+            event.button.button = SDL_BUTTON_LEFT;
+            event.button.x = click.x * viewport.windowWidth;
+            event.button.y = click.y * viewport.windowHeight;
+            input::handleDesktopEvent(event, window, hud, world, state, viewport, 0.0);
+        }
+    };
+    const auto earlierPixel = pixelCenter(imageSize.x / 2U, probeRow);
+    state.pointerNormalizedX = earlierPixel.x;
+    state.pointerNormalizedY = earlierPixel.y;
+    static_cast<void>(update());
+    if (!SDL_WaitForGPUIdle(device)) {
+        return false;
+    }
     state.pointerNormalizedX = coordinates.x;
     state.pointerNormalizedY = coordinates.y;
-    // Leave hover pending when the click arrives to exercise the independent landing readback.
-    static_cast<void>(picker.update(window, world, state, viewport));
-    for (const SDL_EventType eventType : {SDL_EVENT_MOUSE_BUTTON_DOWN, SDL_EVENT_MOUSE_BUTTON_UP}) {
-        SDL_Event event{};
-        event.button.type = eventType;
-        event.button.windowID = SDL_GetWindowID(window);
-        event.button.button = SDL_BUTTON_LEFT;
-        event.button.x = coordinates.x * viewport.windowWidth;
-        event.button.y = coordinates.y * viewport.windowHeight;
-        input::handleDesktopEvent(event, window, hud, world, state, viewport, 0.0);
+    // Moving before the previous readback is consumed must keep its visible hit until the new sample arrives.
+    if (!update().hasValidHit) {
+        std::fprintf(stderr, "[test-148] moving the pointer discarded the completed visible hover\n");
+        return false;
     }
+    if (shouldHit) {
+        // Two different valid clicks before the first result is consumed. The later one owns landing.
+        queueClick(earlierPixel);
+        static_cast<void>(update());
+        if (!SDL_WaitForGPUIdle(device)) {
+            return false;
+        }
+    }
+    queueClick(coordinates);
     if (!state.orbitalLandingPointer || world.pendingSurfaceTransition.pendingRegionSwitch) {
         return false;
     }
-    static_cast<void>(picker.update(window, world, state, viewport));
-    if (!SDL_WaitForGPUIdle(graphics.deviceHandle())) {
+    static_cast<void>(update());
+    if (world.pendingSurfaceTransition.pendingRegionSwitch || !SDL_WaitForGPUIdle(device)) {
+        std::fprintf(stderr, "[test-148] an earlier click superseded a newer click\n");
         return false;
     }
-    const auto hovered = picker.update(window, world, state, viewport);
-    // A successful landing consumes the hit before the next report. Re-use the same presented pixel for inspection.
+    auto reportHit = update();
     const auto direction = world.pendingSurfaceTransition.targetAnchor.anchorDirection;
-    auto reportHit = hovered;
     if (shouldHit) {
-        static_cast<void>(picker.update(window, world, state, viewport));
-        if (!SDL_WaitForGPUIdle(graphics.deviceHandle())) {
+        // A successful landing returns before publishing hover. Read the next report over the same visible pixel.
+        static_cast<void>(update());
+        if (!SDL_WaitForGPUIdle(device)) {
             return false;
         }
-        reportHit = picker.update(window, world, state, viewport);
+        reportHit = update();
     }
     const auto report = engine::world::buildFrameDiagnosticReport(world, {}, aspectRatio,
         coordinates.x, coordinates.y, 60.0, 0.0, reportHit);
