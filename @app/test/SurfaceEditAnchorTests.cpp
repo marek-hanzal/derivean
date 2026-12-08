@@ -1,4 +1,4 @@
-// Cohesive GPU regression for the edit, live shift, and landing lifecycle (260 lines).
+// Cohesive GPU regression for the edit, live shift, and landing lifecycle (329 lines).
 #include "SurfaceEditAnchorTests.hpp"
 
 #include "GpuContractTestHelpers.hpp"
@@ -11,8 +11,10 @@
 #include "voxel/fn/SurfaceAnchorFunctions.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 #include <vector>
 
 namespace derivean::application::test {
@@ -30,6 +32,59 @@ struct SurfaceEditAnchorFixture {
         gpuSimulation::releaseGpuSimulationResources(resources);
     }
 };
+
+bool verifySurfaceEditRejected(
+    SurfaceEditAnchorFixture& fixture,
+    engine::world::SimulationWorldState& worldState,
+    const engine::voxel::SurfaceLocalModification& edit,
+    const char* stage
+) {
+    auto& resources = fixture.resources;
+    auto& persistence = fixture.persistence;
+    const auto captureJournalCounts = [&] {
+        std::size_t visitedModificationCount = 0U;
+        for (const auto& history : persistence.visitedRegionHistories) {
+            visitedModificationCount += history.appliedModifications.size();
+        }
+        std::size_t persistentModificationCount = 0U;
+        for (const auto& site : persistence.persistentModifiedSites) {
+            persistentModificationCount += site.modifications.size();
+        }
+        return std::array{
+            persistence.activeRegionHistory.appliedModifications.size(),
+            visitedModificationCount,
+            persistentModificationCount,
+        };
+    };
+
+    std::vector<engine::gpu::GpuSurfaceCellState> surfaceBefore;
+    std::vector<engine::gpu::GpuSurfaceCellState> surfaceAfter;
+    std::array<gpuSimulation::SurfaceDomainLedgerEntry, engine::gpu::gpuSurfaceDomainCount> ledgerBefore{};
+    std::array<gpuSimulation::SurfaceDomainLedgerEntry, engine::gpu::gpuSurfaceDomainCount> ledgerAfter{};
+    gpuSimulation::SurfaceAnchorInteriorColumn interiorBefore{};
+    gpuSimulation::SurfaceAnchorInteriorColumn interiorAfter{};
+    if (!gpuSimulation::downloadActiveSurfaceAndLedger(resources, surfaceBefore, ledgerBefore, interiorBefore)) {
+        return false;
+    }
+    const auto nextIdentifierBefore = persistence.nextLocalModificationIdentifier;
+    const auto journalCountsBefore = captureJournalCounts();
+    const bool accepted = gpuSimulation::commitLocalSurfaceModification(resources, persistence, worldState, edit);
+    if (!gpuSimulation::downloadActiveSurfaceAndLedger(resources, surfaceAfter, ledgerAfter, interiorAfter)) {
+        return false;
+    }
+    const bool surfacePreserved = surfaceAfter.size() == surfaceBefore.size() &&
+        std::memcmp(surfaceBefore.data(), surfaceAfter.data(), surfaceBefore.size() * sizeof(surfaceBefore.front())) == 0 &&
+        std::memcmp(ledgerBefore.data(), ledgerAfter.data(), sizeof(ledgerBefore)) == 0 &&
+        std::memcmp(&interiorBefore, &interiorAfter, sizeof(interiorBefore)) == 0;
+    const bool journalPreserved = captureJournalCounts() == journalCountsBefore &&
+        persistence.nextLocalModificationIdentifier == nextIdentifierBefore;
+    const bool passed = !accepted && surfacePreserved && journalPreserved;
+    std::fprintf(
+        passed ? stdout : stderr, "[test-gpu] #318 %s: accepted=%d, surface preserved=%d, journal preserved=%d\n",
+        stage, accepted, surfacePreserved, journalPreserved
+    );
+    return passed;
+}
 
 } // namespace
 
@@ -190,13 +245,20 @@ bool verifySurfaceEditUsesCommittedAnchor(const render::device::GraphicsDevice& 
     persistence.surfaceRegionCache.clear();
     persistence.replayStepBudgetPerFrame = 1U;
     land(targetDirection);
+    const double replayAnchorOffsetMeters = departingAnchor.planetRadiusMeters *
+        simulation::math::computeVectorLength(
+            simulation::math::subtractVectors(persistence.replayState.replayAnchor.anchorDirection, targetDirection)
+        );
     if (!persistence.replayState.isActive || persistence.replayState.replayShifts.size() != 1U ||
-        persistence.replayState.replayModifications.size() != 2U || !finishLanding()) {
+        persistence.replayState.replayModifications.size() != 2U ||
+        worldState.orbitalMacroEpoch != persistence.activeSurfaceBufferMacroEpoch ||
+        std::abs(replayAnchorOffsetMeters - shiftMeters) >= 0.001) {
         std::fprintf(stderr, "[test-gpu] #215 expected replay of two edits followed by one shift\n");
         return false;
     }
 
-    if (!gpuSimulation::downloadActiveSurfaceStates(resources, surfaceCells)) {
+    if (!verifySurfaceEditRejected(fixture, worldState, centralEdit, "active replay") || !finishLanding() ||
+        !gpuSimulation::downloadActiveSurfaceStates(resources, surfaceCells)) {
         return false;
     }
     const float replayEdgeDifference = bedrockAt(surfaceCells, edgeIndex - shiftCellCount) - shiftedEdgeBedrock;
@@ -254,7 +316,14 @@ bool verifySurfaceEditUsesCommittedAnchor(const render::device::GraphicsDevice& 
         "[test-gpu] #215 cache return: journal offset %.6f m, edit target %+.6f m\n",
         cachedJournalDistance, cachedEditDelta
     );
-    return std::abs(cachedEditDelta - 2.0f) < 0.0001f;
+    if (std::abs(cachedEditDelta - 2.0f) >= 0.0001f) {
+        return false;
+    }
+
+    // Inject the epoch mismatch left by a committed orbital warp, without changing the resident surface.
+    world::switchActiveViewMode(worldState, camera::ViewMode::OrbitalGlobe);
+    worldState.orbitalMacroEpoch = persistence.activeSurfaceBufferMacroEpoch + 1U;
+    return verifySurfaceEditRejected(fixture, worldState, cachedEdit, "stale orbital epoch");
 }
 
 } // namespace derivean::application::test
