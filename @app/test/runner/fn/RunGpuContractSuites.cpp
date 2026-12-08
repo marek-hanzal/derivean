@@ -43,6 +43,7 @@ struct GpuContractSuite {
     std::string_view selector;
     const char* fullTimingLabel;
     bool (*run)(const GpuContractContext&);
+    bool reportInSummary = false;
     std::string_view selectorAlias{};
     bool (*runSelected)(const GpuContractContext&) = nullptr;
 };
@@ -75,38 +76,38 @@ bool verifyFullLandingWarp(const GpuContractContext& context) {
 
 // Full-suite order is significant for comparison of reports and benchmark receipts.
 constexpr GpuContractSuite suites[]{
-    {{}, "couplingOverlap73", verifyBenchmarkCoupling},
-    {"landing", "landingPersistence72", runDeviceContract<verifyLandingPersistenceAndWorldAccounting>},
+    {{}, "couplingOverlap73", verifyBenchmarkCoupling, true},
+    {"landing", "landingPersistence72", runDeviceContract<verifyLandingPersistenceAndWorldAccounting>, true},
     {"same-anchor-landing", "sameAnchorLanding154", runDeviceContract<verifySameAnchorLanding>},
     {"landing-current", "landingPlanetCurrent233", runDeviceContract<verifyLandingPlanetCurrent>},
     {"landing-thin-film", "landingThinFilm234", runDeviceContract<verifyLandingThinFilm>},
     {"landing-lithology", "landingLithology235", runDeviceContract<verifyLandingLithology>},
-    {"landing-warp", "landing181And213And214", verifyFullLandingWarp, {}, verifySelectedLandingWarp},
+    {"landing-warp", "landing181And213And214", verifyFullLandingWarp, false, {}, verifySelectedLandingWarp},
     {"landing-reset", "landingReset349", runDeviceContract<verifyResetCancelsLanding>},
     {"landing-materialization", "landingMaterialization236", runDeviceContract<verifyLandingMaterializationAcrossFrameRollback>},
     {"landing-readback", "landingReadback156", runDeviceContract<verifySurfaceReadbackRetry>},
     {"depth-target-resize", "depthTargetResize296", runDeviceContract<verifyDepthTargetResize>},
     {"horizon-submission", "horizonSubmission270", runDeviceContract<verifyHorizonSubmissionRecovery>},
     {"resident-horizon-seam", "residentHorizonSeam275", runDeviceContract<verifyResidentHorizonSeam>},
-    {"radiative", "radiativeSlice1And76", runDeviceContract<verifyRadiativeCoolingAndDeepTimeJump>},
+    {"radiative", "radiativeSlice1And76", runDeviceContract<verifyRadiativeCoolingAndDeepTimeJump>, true},
     {"shared-replay-fence", "sharedReplayFence161", runDeviceContract<verifySharedReplayFenceRetirement>},
-    {"readback", "asyncReadback75", runDeviceContract<verifyAsyncPlanetReadbackSurvival>},
+    {"readback", "asyncReadback75", runDeviceContract<verifyAsyncPlanetReadbackSurvival>, true},
     {"hud-frame-timing", "hudFrameTiming297", runDeviceContract<verifyHudFrameTiming>},
     {"hud-upload-retry", "hudUploadRecovery273", runDeviceContract<verifyHudUploadRecovery>},
     {"local-game-clock", "localGameClock240", runDeviceContract<verifyLocalGameClock>},
     {"probe-map-retry", "probeMapRetry239", runDeviceContract<verifyProbeReadbackMapRecovery>},
-    {"phase", "phaseTransition77", runDeviceContract<verifyPhaseTransitionAndSolidification77>},
+    {"phase", "phaseTransition77", runDeviceContract<verifyPhaseTransitionAndSolidification77>, true},
     {"probe-viscosity", "surfaceProbeViscosity224", runDeviceContract<verifySurfaceProbeViscosity>},
     {"horizon-rates", "horizonInspectionRates348", runDeviceContract<verifyHorizonInspectionRates348>},
-    {"enthalpy", "enthalpyHandoff78", runDeviceContract<verifyEnthalpyHandoffAcrossPhaseBoundaries78>},
+    {"enthalpy", "enthalpyHandoff78", runDeviceContract<verifyEnthalpyHandoffAcrossPhaseBoundaries78>, true},
     {"shift-history-rollback", "shiftHistoryRollback180", runDeviceContract<verifyShiftHistoryFrameRollback>},
     {"replay-journal", "replayJournal219", runDeviceContract<verifyReplayJournalFrameRollback>},
-    {"replay", "budgetedReplay74", runDeviceContract<verifyBudgetedReplayFrameTime74>},
-    {"solar", "solarSlice3And79", runDeviceContract<verifySolarAstronomyAndCoriolis79>},
-    {"seams", "seamsIdBoundary88To90", runDeviceContract<verifySurfaceSeamsMaterialIdentityAndBoundary88To90>},
-    {"time", "timeEngine80To86", runDeviceContract<verifyTimeEngineAndRadiativeContracts80To86>},
-    {"anchor", "anchorSync81And87", runDeviceContract<verifyReplayAnchorAndPostJumpSync81And87>},
-    {"interior", "interiorSlice41And93", runDeviceContract<verifyInteriorThermalEngineAndCrustGrowth93>},
+    {"replay", "budgetedReplay74", runDeviceContract<verifyBudgetedReplayFrameTime74>, true},
+    {"solar", "solarSlice3And79", runDeviceContract<verifySolarAstronomyAndCoriolis79>, true},
+    {"seams", "seamsIdBoundary88To90", runDeviceContract<verifySurfaceSeamsMaterialIdentityAndBoundary88To90>, true},
+    {"time", "timeEngine80To86", runDeviceContract<verifyTimeEngineAndRadiativeContracts80To86>, true},
+    {"anchor", "anchorSync81And87", runDeviceContract<verifyReplayAnchorAndPostJumpSync81And87>, true},
+    {"interior", "interiorSlice41And93", runDeviceContract<verifyInteriorThermalEngineAndCrustGrowth93>, true},
     {"temperature-rate", "temperatureRate158", runDeviceContract<verifyLiveTemperatureRate>},
     {"crust-age", "crustAge167", runDeviceContract<verifyCrustAgePrecision>},
     {"fly-support", "flyFootSupport228", runDeviceContract<verifyFlyFootSupportRate228>},
@@ -129,7 +130,7 @@ constexpr GpuContractSuite suites[]{
     {"crust-age-overlay", "crustAgeOverlay327", runDeviceContract<verifyCrustAgeOverlay>},
     {"desktop-map-resize", "desktopMapResize313", runWindowContract<verifyDesktopMapResize>},
     {"desktop-space-input", "desktopSpaceInput326", runWindowContract<verifyDesktopSpaceInput>},
-    {"warp", "geologicalWarp97", runDeviceContract<verifyGeologicalWarpOverlaysAndAblation97>, "geological"},
+    {"warp", "geologicalWarp97", runDeviceContract<verifyGeologicalWarpOverlaysAndAblation97>, false, "geological"},
     {"surface-bedrock-edit", "surfaceBedrockEdit192", runDeviceContract<verifySurfaceBedrockEditPreservesWater>},
     {"surface-edit-readback", "surfaceEditReadback319", runDeviceContract<verifySurfaceEditReadbackRetry>},
     {"surface-edit-anchor", "surfaceEditAnchor215", runDeviceContract<verifySurfaceEditUsesCommittedAnchor>},
@@ -139,7 +140,7 @@ constexpr GpuContractSuite suites[]{
     {"surface-ledger-precision", "surfaceLedgerPrecision227", runDeviceContract<verifySurfaceLedgerPrecision>},
     {"near-surface-motion", "nearSurfaceMotion244", runDeviceContract<verifyNearSurfaceMotion>},
     {"submerged-light", "submergedLight285", runDeviceContract<verifySubmergedLight>},
-    {"route", "routePersistence113", runDeviceContract<verifyRouteIndependenceAndLocalPersistence113>, "route113"},
+    {"route", "routePersistence113", runDeviceContract<verifyRouteIndependenceAndLocalPersistence113>, false, "route113"},
     {"departure-ledger", "departureLedger237", runDeviceContract<verifyDepartureLedgerSurvivesCancelledShift>},
     {"pass-plan", "productionPassPlan136", runDeviceContract<verifyProductionPassPlanContracts136>},
 
@@ -161,12 +162,6 @@ constexpr GpuContractSuite suites[]{
     {"ablation-submission", {}, runDeviceContract<verifyAblationFrameSubmission282>},
     {"ledger", {}, runDeviceContract<verifyBoundedReplayLedger137>},
     {"site-shoreline", {}, runDeviceContract<verifyPersistentSiteShoreline>},
-};
-
-constexpr const char* summaryLabels[]{
-    "couplingOverlap73", "landingPersistence72", "radiativeSlice1And76", "asyncReadback75",
-    "phaseTransition77", "enthalpyHandoff78", "budgetedReplay74", "solarSlice3And79",
-    "seamsIdBoundary88To90", "timeEngine80To86", "anchorSync81And87", "interiorSlice41And93",
 };
 
 } // namespace
@@ -200,17 +195,15 @@ GpuContractResults runFullGpuContracts(const GpuContractContext& context) {
         const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
         std::printf("[test-gpu] timing %-22s = %5.2fs (%s)\n", suite.fullTimingLabel, seconds, passed ? "PASS" : "FAIL");
         results.passed &= passed;
-        results.timings.emplace_back(suite.fullTimingLabel, passed);
+        if (suite.reportInSummary) {
+            results.summaryResults.emplace_back(suite.fullTimingLabel, passed);
+        }
     }
     return results;
 }
 
 void printGpuContractSummary(const GpuContractResults& results) {
-    for (const char* label : summaryLabels) {
-        const auto timing = std::find_if(results.timings.begin(), results.timings.end(), [label](const auto& entry) {
-            return entry.first == label;
-        });
-        const bool passed = timing != results.timings.end() && timing->second;
+    for (const auto& [label, passed] : results.summaryResults) {
         std::printf(" | %s=%s", label, passed ? "PASS" : "FAIL");
     }
 }
