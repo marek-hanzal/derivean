@@ -57,6 +57,16 @@ std::vector<GpuPlanetAtmosphereCellState> buildGpuPlanetInitialAtmosphereCellSta
         const auto cumulativeOutgassedEnthalpySplit = splitGpuDoubleSingle(
             readOptionalCellScalar(planetState.atmosphereCumulativeOutgassedEnthalpyJoulesPerSquareMeter, cellIndex)
         );
+        const auto cumulativeSurfaceGeopotentialWorkSplit = splitGpuDoubleSingle(
+            readOptionalCellScalar(
+                planetState.atmosphereCumulativeSurfaceGeopotentialWorkJoulesPerSquareMeter, cellIndex
+            )
+        );
+        const auto cumulativeOutgassedSurfaceGeopotentialSplit = splitGpuDoubleSingle(
+            readOptionalCellScalar(
+                planetState.atmosphereCumulativeOutgassedSurfaceGeopotentialJoulesPerSquareMeter, cellIndex
+            )
+        );
 
         const double pendingOutgassingMass = std::max(
             0.0, readOptionalCellScalar(planetState.atmospherePendingOutgassingMassKilogramsPerSquareMeter, cellIndex)
@@ -98,6 +108,10 @@ std::vector<GpuPlanetAtmosphereCellState> buildGpuPlanetInitialAtmosphereCellSta
             cumulativeOutgassedMassSplit[1],
             cumulativeOutgassedEnthalpySplit[0],
             cumulativeOutgassedEnthalpySplit[1],
+            cumulativeSurfaceGeopotentialWorkSplit[0],
+            cumulativeSurfaceGeopotentialWorkSplit[1],
+            cumulativeOutgassedSurfaceGeopotentialSplit[0],
+            cumulativeOutgassedSurfaceGeopotentialSplit[1],
         };
     }
 

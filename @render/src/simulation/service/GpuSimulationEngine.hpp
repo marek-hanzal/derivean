@@ -73,6 +73,10 @@ public:
             resources_.activeRecordingCommandBuffer != nullptr;
     }
 
+    bool wasFrameSimulationRecordingRolledBack() const noexcept {
+        return resources_.pendingFrameSubmission.simulationRecordingRejected;
+    }
+
     bool hasOrbitalTimeJumpBatchInFlight() const noexcept {
         return resources_.pendingOrbitalTimeJumpFence != nullptr;
     }

@@ -1,4 +1,5 @@
 #include "simulation/atmosphere/AtmosphereDoubleSingleMath.slang"
+#include "simulation/atmosphere/AtmosphereGeopotentialAccounting.slang"
 #include "simulation/atmosphere/AtmosphereWellBalancedFlux.slang"
 #include "simulation/atmosphere/PlanetAtmosphereCellState.slang"
 #include "simulation/atmosphere/PlanetAtmosphereDynamicsUniforms.slang"
@@ -27,7 +28,9 @@ RWStructuredBuffer<PlanetAtmosphereEdgeFlux> planetAtmosphereEdgeFluxesOutput;
 #endif
 
 // Two-layer SCVT atmosphere finite-volume edge flux with 48-bit double-single Audusse et al. (2004) /
-// Vallis (2017) well-balanced hydrostatic reconstruction over orography and Rusanov/HLL numerical flux (#384).
+// Vallis (2017) well-balanced hydrostatic reconstruction over orography (preserving both constant-ratio
+// and horizontal-interface resting states), full hydrostatic dry static + kinetic energy flux
+// (Suarez & Takacs 1995; Berrisford et al. 2011), and Rusanov/HLL numerical flux (#384).
 [shader("compute")]
 [numthreads(64, 1, 1)]
 void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
@@ -80,20 +83,10 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
     const float adiabaticIndexGamma = max(dynamicsUniforms.numericalStabilityParameters.z, 1.0);
     const float2 specificHeatDoubleSingle = float2(specificHeatCapacity, 0.0);
 
-    // Derive layer temperatures in 48-bit double-single so isothermal columns over 8 km topography
-    // have zero FP32 ULP mismatch across neighboring cells.
-    const float2 firstLowerTemperatureDoubleSingle = (firstLowerMass > 0.0 && specificHeatCapacity > 0.0)
-        ? divideDoubleSinglePairGpu(firstAtmosphere.layerEnthalpyDoubleSingle.xy, multiplyDoubleSinglePairGpu(firstLowerMassDoubleSingle, specificHeatDoubleSingle))
-        : float2(0.0, 0.0);
-    const float2 secondLowerTemperatureDoubleSingle = (secondLowerMass > 0.0 && specificHeatCapacity > 0.0)
-        ? divideDoubleSinglePairGpu(secondAtmosphere.layerEnthalpyDoubleSingle.xy, multiplyDoubleSinglePairGpu(secondLowerMassDoubleSingle, specificHeatDoubleSingle))
-        : float2(0.0, 0.0);
-    const float2 firstUpperTemperatureDoubleSingle = (firstUpperMass > 0.0 && specificHeatCapacity > 0.0)
-        ? divideDoubleSinglePairGpu(firstAtmosphere.layerEnthalpyDoubleSingle.zw, multiplyDoubleSinglePairGpu(firstUpperMassDoubleSingle, specificHeatDoubleSingle))
-        : float2(0.0, 0.0);
-    const float2 secondUpperTemperatureDoubleSingle = (secondUpperMass > 0.0 && specificHeatCapacity > 0.0)
-        ? divideDoubleSinglePairGpu(secondAtmosphere.layerEnthalpyDoubleSingle.zw, multiplyDoubleSinglePairGpu(secondUpperMassDoubleSingle, specificHeatDoubleSingle))
-        : float2(0.0, 0.0);
+    const float2 firstLowerTemperatureDoubleSingle = deriveLayerTemperatureDoubleSingleGpu(firstLowerMass, firstLowerMassDoubleSingle, firstAtmosphere.layerEnthalpyDoubleSingle.xy, specificHeatDoubleSingle);
+    const float2 secondLowerTemperatureDoubleSingle = deriveLayerTemperatureDoubleSingleGpu(secondLowerMass, secondLowerMassDoubleSingle, secondAtmosphere.layerEnthalpyDoubleSingle.xy, specificHeatDoubleSingle);
+    const float2 firstUpperTemperatureDoubleSingle = deriveLayerTemperatureDoubleSingleGpu(firstUpperMass, firstUpperMassDoubleSingle, firstAtmosphere.layerEnthalpyDoubleSingle.zw, specificHeatDoubleSingle);
+    const float2 secondUpperTemperatureDoubleSingle = deriveLayerTemperatureDoubleSingleGpu(secondUpperMass, secondUpperMassDoubleSingle, secondAtmosphere.layerEnthalpyDoubleSingle.zw, specificHeatDoubleSingle);
 
     const float2 edgeLowerTemperatureDoubleSingle = (firstLowerMass > 0.0 && secondLowerMass > 0.0)
         ? scaleDoubleSingleByPowerOfTwoGpu(addDoubleSinglePairGpu(firstLowerTemperatureDoubleSingle, secondLowerTemperatureDoubleSingle), -1)
@@ -103,18 +96,11 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
         : ((firstUpperMass > 0.0) ? firstUpperTemperatureDoubleSingle : secondUpperTemperatureDoubleSingle);
 
     // Pairwise 48-bit surface geopotential jump deltaPhi_s = g * ((b_R - b_L) + (h_R - h_L)).
-    const float2 bedrockDifferenceDoubleSingle = subtractDoubleSinglePairGpu(
-        float2(secondCell.substrateAndMaterial.x, 0.0), float2(firstCell.substrateAndMaterial.x, 0.0)
-    );
-    const float2 fluidDepthDifferenceDoubleSingle = subtractDoubleSinglePairGpu(
-        float2(secondCell.depthAndMomentum.x, 0.0), float2(firstCell.depthAndMomentum.x, 0.0)
-    );
-    const float2 surfaceGeopotentialDifferenceDoubleSingle = multiplyDoubleSinglePairGpu(
-        float2(surfaceGravity, 0.0),
-        addDoubleSinglePairGpu(bedrockDifferenceDoubleSingle, fluidDepthDifferenceDoubleSingle)
-    );
+    const float2 bedrockDifferenceDoubleSingle = subtractDoubleSinglePairGpu(float2(secondCell.substrateAndMaterial.x, 0.0), float2(firstCell.substrateAndMaterial.x, 0.0));
+    const float2 fluidDepthDifferenceDoubleSingle = subtractDoubleSinglePairGpu(float2(max(secondCell.depthAndMomentum.x, 0.0), 0.0), float2(max(firstCell.depthAndMomentum.x, 0.0), 0.0));
+    const float2 surfaceGeopotentialDifferenceDoubleSingle = multiplyDoubleSinglePairGpu(float2(surfaceGravity, 0.0), addDoubleSinglePairGpu(bedrockDifferenceDoubleSingle, fluidDepthDifferenceDoubleSingle));
 
-    // Lower-layer well-balanced reconstruction at max(Phi_s_L, Phi_s_R).
+    // Total column hydrostatic reconstruction at max(Phi_s_L, Phi_s_R).
     float2 firstLowerWeightDoubleSingle = float2(1.0, 0.0);
     float2 secondLowerWeightDoubleSingle = float2(1.0, 0.0);
     if (firstLowerMass > 0.0 || secondLowerMass > 0.0) {
@@ -127,18 +113,51 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
         );
     }
 
-    const float2 firstLowerReconstructedMassDoubleSingle = multiplyDoubleSinglePairGpu(firstLowerMassDoubleSingle, firstLowerWeightDoubleSingle);
-    const float2 secondLowerReconstructedMassDoubleSingle = multiplyDoubleSinglePairGpu(secondLowerMassDoubleSingle, secondLowerWeightDoubleSingle);
     const float2 firstTotalMassDoubleSingle = addDoubleSinglePairGpu(firstLowerMassDoubleSingle, firstUpperMassDoubleSingle);
     const float2 secondTotalMassDoubleSingle = addDoubleSinglePairGpu(secondLowerMassDoubleSingle, secondUpperMassDoubleSingle);
     const float2 firstTotalReconstructedMassDoubleSingle = multiplyDoubleSinglePairGpu(firstTotalMassDoubleSingle, firstLowerWeightDoubleSingle);
     const float2 secondTotalReconstructedMassDoubleSingle = multiplyDoubleSinglePairGpu(secondTotalMassDoubleSingle, secondLowerWeightDoubleSingle);
-
-    const float2 lowerMassDifferenceDoubleSingle = subtractDoubleSinglePairGpu(secondLowerReconstructedMassDoubleSingle, firstLowerReconstructedMassDoubleSingle);
     const float2 totalMassDifferenceDoubleSingle = subtractDoubleSinglePairGpu(secondTotalReconstructedMassDoubleSingle, firstTotalReconstructedMassDoubleSingle);
     const float2 lowerTemperatureDifferenceDoubleSingle = (firstLowerMass > 0.0 && secondLowerMass > 0.0)
         ? subtractDoubleSinglePairGpu(secondLowerTemperatureDoubleSingle, firstLowerTemperatureDoubleSingle)
         : float2(0.0, 0.0);
+
+    // Upper-layer hydrostatic reconstruction at max(Phi_12_L, Phi_12_R), followed by exact lower-layer slab
+    // reconstruction m_1* = max(0, m_tot* - m_2*) between max(Phi_s) and max(Phi_12).
+    const float2 interfaceGeopotentialDifferenceDoubleSingle = computeInterfaceGeopotentialDifferenceDoubleSingleGpu(
+        surfaceGeopotentialDifferenceDoubleSingle,
+        firstLowerMassDoubleSingle, firstUpperMassDoubleSingle,
+        secondLowerMassDoubleSingle, secondUpperMassDoubleSingle,
+        edgeLowerTemperatureDoubleSingle, lowerTemperatureDifferenceDoubleSingle,
+        specificGasConstant
+    );
+    float2 firstUpperWeightDoubleSingle = float2(1.0, 0.0);
+    float2 secondUpperWeightDoubleSingle = float2(1.0, 0.0);
+    if (firstUpperMass > 0.0 || secondUpperMass > 0.0) {
+        const float2 clampedUpperEdgeTemperature = ((edgeUpperTemperatureDoubleSingle.x + edgeUpperTemperatureDoubleSingle.y) >= minimumAtmosphereTemperature)
+            ? edgeUpperTemperatureDoubleSingle
+            : float2(minimumAtmosphereTemperature, 0.0);
+        computeWellBalancedInterfaceWeightsGpu(
+            interfaceGeopotentialDifferenceDoubleSingle, specificGasConstant, clampedUpperEdgeTemperature,
+            firstUpperWeightDoubleSingle, secondUpperWeightDoubleSingle
+        );
+    }
+    const float2 firstUpperReconstructedMassDoubleSingle = multiplyDoubleSinglePairGpu(firstUpperMassDoubleSingle, firstUpperWeightDoubleSingle);
+    const float2 secondUpperReconstructedMassDoubleSingle = multiplyDoubleSinglePairGpu(secondUpperMassDoubleSingle, secondUpperWeightDoubleSingle);
+    const float2 upperMassDifferenceDoubleSingle = subtractDoubleSinglePairGpu(secondUpperReconstructedMassDoubleSingle, firstUpperReconstructedMassDoubleSingle);
+    const float2 upperTemperatureDifferenceDoubleSingle = (firstUpperMass > 0.0 && secondUpperMass > 0.0)
+        ? subtractDoubleSinglePairGpu(secondUpperTemperatureDoubleSingle, firstUpperTemperatureDoubleSingle)
+        : float2(0.0, 0.0);
+
+    const float2 firstLowerReconstructedMassDoubleSingle = reconstructHydrostaticLowerMassDoubleSingleGpu(
+        firstLowerMass, firstTotalReconstructedMassDoubleSingle, firstUpperReconstructedMassDoubleSingle
+    );
+    const float2 secondLowerReconstructedMassDoubleSingle = reconstructHydrostaticLowerMassDoubleSingleGpu(
+        secondLowerMass, secondTotalReconstructedMassDoubleSingle, secondUpperReconstructedMassDoubleSingle
+    );
+    const float2 lowerMassDifferenceDoubleSingle = subtractDoubleSinglePairGpu(
+        secondLowerReconstructedMassDoubleSingle, firstLowerReconstructedMassDoubleSingle
+    );
 
     const float firstLowerReconstructedMass = max(0.0, firstLowerReconstructedMassDoubleSingle.x + firstLowerReconstructedMassDoubleSingle.y);
     const float secondLowerReconstructedMass = max(0.0, secondLowerReconstructedMassDoubleSingle.x + secondLowerReconstructedMassDoubleSingle.y);
@@ -159,32 +178,6 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
             (lowerTemperatureDifferenceDoubleSingle.x + lowerTemperatureDifferenceDoubleSingle.y)
     );
 
-    const float2 interfaceGeopotentialDifferenceDoubleSingle = computeInterfaceGeopotentialDifferenceDoubleSingleGpu(
-        surfaceGeopotentialDifferenceDoubleSingle,
-        firstLowerMassDoubleSingle, firstUpperMassDoubleSingle,
-        secondLowerMassDoubleSingle, secondUpperMassDoubleSingle,
-        edgeLowerTemperatureDoubleSingle, lowerTemperatureDifferenceDoubleSingle,
-        specificGasConstant
-    );
-
-    float2 firstUpperWeightDoubleSingle = float2(1.0, 0.0);
-    float2 secondUpperWeightDoubleSingle = float2(1.0, 0.0);
-    if (firstUpperMass > 0.0 || secondUpperMass > 0.0) {
-        const float2 clampedUpperEdgeTemperature = ((edgeUpperTemperatureDoubleSingle.x + edgeUpperTemperatureDoubleSingle.y) >= minimumAtmosphereTemperature)
-            ? edgeUpperTemperatureDoubleSingle
-            : float2(minimumAtmosphereTemperature, 0.0);
-        computeWellBalancedInterfaceWeightsGpu(
-            interfaceGeopotentialDifferenceDoubleSingle, specificGasConstant, clampedUpperEdgeTemperature,
-            firstUpperWeightDoubleSingle, secondUpperWeightDoubleSingle
-        );
-    }
-    const float2 firstUpperReconstructedMassDoubleSingle = multiplyDoubleSinglePairGpu(firstUpperMassDoubleSingle, firstUpperWeightDoubleSingle);
-    const float2 secondUpperReconstructedMassDoubleSingle = multiplyDoubleSinglePairGpu(secondUpperMassDoubleSingle, secondUpperWeightDoubleSingle);
-    const float2 upperMassDifferenceDoubleSingle = subtractDoubleSinglePairGpu(secondUpperReconstructedMassDoubleSingle, firstUpperReconstructedMassDoubleSingle);
-    const float2 upperTemperatureDifferenceDoubleSingle = (firstUpperMass > 0.0 && secondUpperMass > 0.0)
-        ? subtractDoubleSinglePairGpu(secondUpperTemperatureDoubleSingle, firstUpperTemperatureDoubleSingle)
-        : float2(0.0, 0.0);
-
     const float firstUpperReconstructedMass = max(0.0, firstUpperReconstructedMassDoubleSingle.x + firstUpperReconstructedMassDoubleSingle.y);
     const float secondUpperReconstructedMass = max(0.0, secondUpperReconstructedMassDoubleSingle.x + secondUpperReconstructedMassDoubleSingle.y);
     const float meanUpperReconstructedMass = 0.5 * (firstUpperReconstructedMass + secondUpperReconstructedMass);
@@ -198,10 +191,14 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
     const float3 firstUpperVelocity = (firstUpperMass > 0.0) ? (firstAtmosphere.upperLayerMomentumAndTemperature.xyz / max(firstUpperMass, minimumMassRegularization)) : float3(0.0, 0.0, 0.0);
     const float3 secondUpperVelocity = (secondUpperMass > 0.0) ? (secondAtmosphere.upperLayerMomentumAndTemperature.xyz / max(secondUpperMass, minimumMassRegularization)) : float3(0.0, 0.0, 0.0);
 
-    const float firstLowerSpecificTotalEnergy = computeLayerSpecificTotalEnergyGpu(firstLowerMass, firstAtmosphere.layerEnthalpyDoubleSingle.xy, firstAtmosphere.lowerLayerMomentumAndTemperature.xyz);
-    const float secondLowerSpecificTotalEnergy = computeLayerSpecificTotalEnergyGpu(secondLowerMass, secondAtmosphere.layerEnthalpyDoubleSingle.xy, secondAtmosphere.lowerLayerMomentumAndTemperature.xyz);
-    const float firstUpperSpecificTotalEnergy = computeLayerSpecificTotalEnergyGpu(firstUpperMass, firstAtmosphere.layerEnthalpyDoubleSingle.zw, firstAtmosphere.upperLayerMomentumAndTemperature.xyz);
-    const float secondUpperSpecificTotalEnergy = computeLayerSpecificTotalEnergyGpu(secondUpperMass, secondAtmosphere.layerEnthalpyDoubleSingle.zw, secondAtmosphere.upperLayerMomentumAndTemperature.xyz);
+    const float2 firstSurfaceGeopotentialDoubleSingle = computeSurfaceGeopotentialDoubleSingleGpu(
+        surfaceGravity, firstCell.substrateAndMaterial.x, firstCell.depthAndMomentum.x
+    );
+    const float2 secondSurfaceGeopotentialDoubleSingle = computeSurfaceGeopotentialDoubleSingleGpu(
+        surfaceGravity, secondCell.substrateAndMaterial.x, secondCell.depthAndMomentum.x
+    );
+    const float firstSurfaceGeopotential = firstSurfaceGeopotentialDoubleSingle.x + firstSurfaceGeopotentialDoubleSingle.y;
+    const float secondSurfaceGeopotential = secondSurfaceGeopotentialDoubleSingle.x + secondSurfaceGeopotentialDoubleSingle.y;
 
     AtmosphereLayerEdgeFluxInputGpu lowerInput;
     lowerInput.edgeLengthMeters = edge.edgeLengthMeters;
@@ -215,8 +212,8 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
     lowerInput.firstReconstructedMass = firstLowerReconstructedMass;
     lowerInput.secondReconstructedMass = secondLowerReconstructedMass;
     lowerInput.reconstructedMassDifference = lowerMassDifferenceDoubleSingle.x + lowerMassDifferenceDoubleSingle.y;
-    lowerInput.firstTotalSpecificEnergy = firstLowerSpecificTotalEnergy;
-    lowerInput.secondTotalSpecificEnergy = secondLowerSpecificTotalEnergy;
+    lowerInput.firstTotalSpecificEnergy = computeLayerSpecificTotalEnergyGpu(firstLowerMass, firstAtmosphere.layerEnthalpyDoubleSingle.xy, firstAtmosphere.lowerLayerMomentumAndTemperature.xyz, firstSurfaceGeopotential);
+    lowerInput.secondTotalSpecificEnergy = computeLayerSpecificTotalEnergyGpu(secondLowerMass, secondAtmosphere.layerEnthalpyDoubleSingle.xy, secondAtmosphere.lowerLayerMomentumAndTemperature.xyz, secondSurfaceGeopotential);
     lowerInput.firstVelocity = firstLowerVelocity;
     lowerInput.secondVelocity = secondLowerVelocity;
     lowerInput.outwardFirstTangent = edge.outwardFirst.xyz;
@@ -231,8 +228,8 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
     upperInput.firstReconstructedMass = firstUpperReconstructedMass;
     upperInput.secondReconstructedMass = secondUpperReconstructedMass;
     upperInput.reconstructedMassDifference = upperMassDifferenceDoubleSingle.x + upperMassDifferenceDoubleSingle.y;
-    upperInput.firstTotalSpecificEnergy = firstUpperSpecificTotalEnergy;
-    upperInput.secondTotalSpecificEnergy = secondUpperSpecificTotalEnergy;
+    upperInput.firstTotalSpecificEnergy = computeLayerSpecificTotalEnergyGpu(firstUpperMass, firstAtmosphere.layerEnthalpyDoubleSingle.zw, firstAtmosphere.upperLayerMomentumAndTemperature.xyz, firstSurfaceGeopotential);
+    upperInput.secondTotalSpecificEnergy = computeLayerSpecificTotalEnergyGpu(secondUpperMass, secondAtmosphere.layerEnthalpyDoubleSingle.zw, secondAtmosphere.upperLayerMomentumAndTemperature.xyz, secondSurfaceGeopotential);
     upperInput.firstVelocity = firstUpperVelocity;
     upperInput.secondVelocity = secondUpperVelocity;
     upperInput.firstAcousticSpeed = (firstUpperMass > 0.0) ? sqrt(max(adiabaticIndexGamma * specificGasConstant * max(firstUpperTemperatureDoubleSingle.x + firstUpperTemperatureDoubleSingle.y, 0.0), 0.0)) : 0.0;

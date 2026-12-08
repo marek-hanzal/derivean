@@ -47,13 +47,38 @@ bool verifyDynamicAirlessOutgassingExpansion(const render::device::GraphicsDevic
     if (!simulationEngine.initialize(graphicsDevice, worldState)) {
         return false;
     }
-    const bool evolved = atmosphere::advanceAtmosphereDynamicsStepsAndSync(
-        graphicsDevice, simulationEngine, worldState, 4, 1800.0
-    );
-    simulationEngine.shutdown();
-    if (!evolved) {
-        return false;
+
+    const double courantLimit = worldState.planetConfiguration.atmosphereConfiguration.maximumAtmosphereCourantNumber;
+    double maximumObservedCourantNumber = 0.0;
+    double maximumObservedLowerWindMetersPerSecond = 0.0;
+    double maximumObservedUpperWindMetersPerSecond = 0.0;
+    bool everyStepWithinCourantLimit = true;
+    for (int stepIndex = 0; stepIndex < 4; ++stepIndex) {
+        if (!atmosphere::advanceAtmosphereDynamicsStepsAndSync(
+                graphicsDevice, simulationEngine, worldState, 1, 1800.0
+            )) {
+            simulationEngine.shutdown();
+            return false;
+        }
+        const auto& stepDiagnostics = worldState.latestPlanetDiagnostics;
+        maximumObservedCourantNumber = std::max(
+            maximumObservedCourantNumber, stepDiagnostics.atmosphereCourantFriedrichsLewyNumber
+        );
+        maximumObservedLowerWindMetersPerSecond = std::max(
+            maximumObservedLowerWindMetersPerSecond,
+            stepDiagnostics.maximumLowerAtmosphereWindSpeedMetersPerSecond
+        );
+        maximumObservedUpperWindMetersPerSecond = std::max(
+            maximumObservedUpperWindMetersPerSecond,
+            stepDiagnostics.maximumUpperAtmosphereWindSpeedMetersPerSecond
+        );
+        if (!std::isfinite(stepDiagnostics.atmosphereCourantFriedrichsLewyNumber) ||
+            stepDiagnostics.atmosphereCourantFriedrichsLewyNumber <= 0.0 ||
+            stepDiagnostics.atmosphereCourantFriedrichsLewyNumber > courantLimit + 1.0e-6) {
+            everyStepWithinCourantLimit = false;
+        }
     }
+    simulationEngine.shutdown();
 
     const auto& state = worldState.currentPlanetState;
     const auto& grid = worldState.planetGrid;
@@ -84,6 +109,7 @@ bool verifyDynamicAirlessOutgassingExpansion(const render::device::GraphicsDevic
         std::abs(atmosphere::computeSurfaceAndAtmosphereNormalizedEnergyResidual(worldState));
     const bool passed =
         allFiniteAndValid &&
+        everyStepWithinCourantLimit &&
         upperLayerMassKilograms > 1.0e15 &&
         diagnostics.totalUpperAtmosphereThermalEnergyJoules > 1.0e20 &&
         diagnostics.meanUpperAtmosphereTemperatureKelvin > 100.0 &&
@@ -94,27 +120,22 @@ bool verifyDynamicAirlessOutgassingExpansion(const render::device::GraphicsDevic
     if (!passed) {
         std::fprintf(
             stderr,
-            "[test-atmosphere-dynamics] FAILED (airless dynamic outgassing): finite=%d upperMass=%.3e "
-            "upperTemperature=%.2f southMass=%.3e massDrift=%.3e energyDrift=%.3e residual=%.3e\n",
-            allFiniteAndValid ? 1 : 0,
-            upperLayerMassKilograms,
-            diagnostics.meanUpperAtmosphereTemperatureKelvin,
-            southernExpansionMassKilograms,
-            diagnostics.relativeAtmosphereMassDrift,
-            diagnostics.relativeEnergyBudgetDrift,
-            normalizedResidual
+            "[test-atmosphere-dynamics] FAILED (airless dynamic outgassing): finite=%d courantOk=%d maxCourant=%.4f "
+            "(limit=%.2f) wind=%.1f/%.1f upperMass=%.3e southMass=%.3e massDrift=%.3e energyDrift=%.3e residual=%.3e\n",
+            allFiniteAndValid ? 1 : 0, everyStepWithinCourantLimit ? 1 : 0, maximumObservedCourantNumber,
+            courantLimit, maximumObservedLowerWindMetersPerSecond, maximumObservedUpperWindMetersPerSecond,
+            upperLayerMassKilograms, southernExpansionMassKilograms, diagnostics.relativeAtmosphereMassDrift,
+            diagnostics.relativeEnergyBudgetDrift, normalizedResidual
         );
         return false;
     }
 
     std::printf(
-        "[test-atmosphere-dynamics] airless dynamic outgassing (+2h): upperMass=%.3e kg upperTemperature=%.1f K "
-        "southMass=%.3e kg massDrift=%+.2e energyDrift=%+.2e\n",
-        upperLayerMassKilograms,
-        diagnostics.meanUpperAtmosphereTemperatureKelvin,
-        southernExpansionMassKilograms,
-        diagnostics.relativeAtmosphereMassDrift,
-        diagnostics.relativeEnergyBudgetDrift
+        "[test-atmosphere-dynamics] airless dynamic outgassing (+2h): maxCourant=%.3f (<=%.2f) "
+        "peakWind=%.1f/%.1f m/s upperMass=%.3e kg southMass=%.3e kg massDrift=%+.2e energyDrift=%+.2e\n",
+        maximumObservedCourantNumber, courantLimit, maximumObservedLowerWindMetersPerSecond,
+        maximumObservedUpperWindMetersPerSecond, upperLayerMassKilograms, southernExpansionMassKilograms,
+        diagnostics.relativeAtmosphereMassDrift, diagnostics.relativeEnergyBudgetDrift
     );
     return true;
 }
@@ -126,8 +147,10 @@ bool verifyPlanetaryAtmosphereDynamics384(const render::device::GraphicsDevice& 
 
     if (!atmosphere::verifyAtmosphereWellBalancedMountain(graphicsDevice) ||
         !atmosphere::verifyAtmosphereDynamicConservation(graphicsDevice) ||
+        !atmosphere::verifyAtmosphereDynamicsMultiChunkBudget(graphicsDevice) ||
         !atmosphere::verifyAtmosphereGlobalCirculationAndRotation(graphicsDevice) ||
         !atmosphere::verifyAtmosphereDynamicsNullFenceRollback(graphicsDevice) ||
+        !atmosphere::verifyAtmosphereDynamicsRejectionRollback(graphicsDevice) ||
         !verifyDynamicAirlessOutgassingExpansion(graphicsDevice)) {
         return false;
     }

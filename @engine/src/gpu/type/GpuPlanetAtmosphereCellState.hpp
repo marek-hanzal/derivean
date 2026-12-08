@@ -5,11 +5,11 @@
 
 namespace derivean::engine::gpu {
 
-// 112-byte (7 x float4), 16-byte-aligned authoritative per-cell GPU storage for the 2-layer dry
-// planetary atmosphere on SCVT (Epic #380 / #383; ~13.13 MiB across 3 triple-buffered slots at 40,962 cells).
+// 128-byte (8 x float4), 16-byte-aligned authoritative per-cell GPU storage for the 2-layer dry
+// planetary atmosphere on SCVT (Epic #380 / #383 / #384; ~15.00 MiB across 3 triple-buffered slots at 40,962 cells).
 // Mirrors the separate-buffer pattern of GpuPlanetMantleLayerState without expanding GpuPlanetCellState.
-// Double-single pairs preserve 48-bit mass, enthalpy, top-of-atmosphere radiative, and outgassing closure
-// across 60 Hz steps and multi-kiloyear geological jumps.
+// Double-single pairs preserve 48-bit mass, enthalpy, top-of-atmosphere radiative, outgassing, and
+// hydrostatic surface geopotential energy closure across 60 Hz steps and multi-kiloyear geological jumps.
 struct alignas(16) GpuPlanetAtmosphereCellState {
     // float4 #0 (offset 0): Conserved 48-bit column mass per layer [kg/m^2].
     float lowerLayerMassKilogramsPerSquareMeterHigh = 0.0f;
@@ -54,11 +54,18 @@ struct alignas(16) GpuPlanetAtmosphereCellState {
     float cumulativeOutgassedMassKilogramsPerSquareMeterLow = 0.0f;
     float cumulativeOutgassedEnthalpyJoulesPerSquareMeterHigh = 0.0f;
     float cumulativeOutgassedEnthalpyJoulesPerSquareMeterLow = 0.0f;
+
+    // float4 #7 (offset 112): Cumulative 48-bit moving-surface boundary geopotential work [J/m^2]
+    // (identically zero on fixed orography) and outgassed surface geopotential energy [J/m^2].
+    float cumulativeSurfaceGeopotentialWorkJoulesPerSquareMeterHigh = 0.0f;
+    float cumulativeSurfaceGeopotentialWorkJoulesPerSquareMeterLow = 0.0f;
+    float cumulativeOutgassedSurfaceGeopotentialJoulesPerSquareMeterHigh = 0.0f;
+    float cumulativeOutgassedSurfaceGeopotentialJoulesPerSquareMeterLow = 0.0f;
 };
 
 static_assert(
-    sizeof(GpuPlanetAtmosphereCellState) == 112U,
-    "GpuPlanetAtmosphereCellState must be 7 x float4 (112 bytes)"
+    sizeof(GpuPlanetAtmosphereCellState) == 128U,
+    "GpuPlanetAtmosphereCellState must be 8 x float4 (128 bytes)"
 );
 static_assert(
     alignof(GpuPlanetAtmosphereCellState) == 16U,
@@ -75,5 +82,6 @@ static_assert(offsetof(GpuPlanetAtmosphereCellState, lowerLayerEnthalpyJoulesPer
 static_assert(offsetof(GpuPlanetAtmosphereCellState, cumulativeTopOfAtmosphereRadiatedJoulesPerSquareMeterHigh) == 64U);
 static_assert(offsetof(GpuPlanetAtmosphereCellState, pendingOutgassingMassKilogramsPerSquareMeter) == 80U);
 static_assert(offsetof(GpuPlanetAtmosphereCellState, cumulativeOutgassedMassKilogramsPerSquareMeterHigh) == 96U);
+static_assert(offsetof(GpuPlanetAtmosphereCellState, cumulativeSurfaceGeopotentialWorkJoulesPerSquareMeterHigh) == 112U);
 
 } // namespace derivean::engine::gpu

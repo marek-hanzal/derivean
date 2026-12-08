@@ -1,4 +1,4 @@
-// Cohesive parallel E-core GPU planet snapshot conservation, deep interior, Slice 4.3 3-layer, atmosphere & Slice 4.4 elevation histogram diagnostics reduction (473 lines).
+// Cohesive parallel E-core GPU planet snapshot conservation, deep interior, Slice 4.3 3-layer, atmosphere & Slice 4.4 elevation histogram diagnostics reduction (474 lines).
 #include "planet/fn/ComputeGpuPlanetDiagnostics.hpp"
 
 #include "gpu/fn/GpuCrustAgeEncoding.hpp"
@@ -373,6 +373,7 @@ derivean::simulation::planet::PlanetDiagnostics computeGpuPlanetDiagnostics(
     reduceGpuPlanetAtmosphereDiagnostics(
         planetGrid,
         planetConfiguration,
+        gpuCellStates,
         gpuAtmosphereStates,
         initialAtmosphereBaseline,
         initialTotalThermalEnergyJoules,

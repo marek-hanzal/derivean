@@ -4,6 +4,7 @@
 #include "gpu/type/GpuPlanetCellState.hpp"
 #include "gpu/type/GpuPlanetMantleLayerState.hpp"
 #include "pipeline/type/CompiledProductionSimulationPlan.hpp"
+#include "planet/atmosphere/type/AtmosphereDynamicsWaveSpeedBound.hpp"
 #include "planet/mantle/type/PlanetMantleDiffusionChebyshevCache.hpp"
 #include "readback/type/PlanetReadbackMetadata.hpp"
 #include "frame/type/SimulationExecutionDispatchTrace.hpp"
@@ -41,6 +42,7 @@ struct GpuSimulationResources {
     SDL_GPUBuffer* orbitalGlobeBoundsBuffer = nullptr;
     SDL_GPUBuffer* planetEdgeFluxBuffer = nullptr;
     SDL_GPUBuffer* planetAtmosphereEdgeFluxBuffer = nullptr;
+    SDL_GPUBuffer* planetAtmospherePeakWaveSpeedBuffer = nullptr;
     std::array<SDL_GPUBuffer*, kPlanetBufferSlotCount> planetCellStateBuffers{nullptr, nullptr, nullptr};
     std::array<SDL_GPUBuffer*, kPlanetBufferSlotCount> planetMantleLayerBuffers{nullptr, nullptr, nullptr};
     std::array<SDL_GPUBuffer*, kPlanetBufferSlotCount> planetAtmosphereCellStateBuffers{nullptr, nullptr, nullptr};
@@ -53,9 +55,11 @@ struct GpuSimulationResources {
     SDL_GPUTransferBuffer* planetUploadStagingBuffer = nullptr;
     SDL_GPUTransferBuffer* planetMantleLayerUploadStagingBuffer = nullptr;
     SDL_GPUTransferBuffer* planetAtmosphereUploadStagingBuffer = nullptr;
+    SDL_GPUTransferBuffer* planetAtmospherePeakWaveSpeedZeroUploadBuffer = nullptr;
     SDL_GPUTransferBuffer* planetDownloadBuffer = nullptr;
     SDL_GPUTransferBuffer* planetMantleLayerDownloadBuffer = nullptr;
     SDL_GPUTransferBuffer* planetAtmosphereDownloadBuffer = nullptr;
+    SDL_GPUTransferBuffer* planetAtmospherePeakWaveSpeedDownloadBuffer = nullptr;
     SDL_GPUFence* pendingPlanetReadbackFence = nullptr;
     SDL_GPUFence* pendingOrbitalTimeJumpFence = nullptr;
 
@@ -94,11 +98,15 @@ struct GpuSimulationResources {
     std::uint64_t preRecordPlanetStepCount = 0ULL;
     double preRecordPlanetContinuumStepDurationSeconds = 0.0;
     double preRecordAtmosphereDynamicsSubstepDurationSeconds = 0.0;
+    double preRecordObservedGpuPeakAtmosphereWaveSpeedMetersPerSecond = 0.0;
     derivean::simulation::time::SimulationClock gpuPlanetCommittedClock{};
     double gpuPlanetCommittedElapsedSeconds = 0.0;                // Recorded planet epoch including activeRecordingCommandBuffer (#87)
     std::uint64_t gpuPlanetCommittedStepCount = 0ULL;
     double planetContinuumStepDurationSeconds = 0.0;
     double planetAtmosphereDynamicsSubstepDurationSeconds = 0.0;
+    double observedGpuPeakAtmosphereWaveSpeedMetersPerSecond = 0.0;
+    bool planetAtmospherePeakWaveSpeedTelemetryValid = false;
+    derivean::simulation::planet::AtmosphereDynamicsWaveSpeedBound cachedAtmosphereDynamicsSpeedBound{};
 
     std::vector<engine::gpu::GpuPlanetCellState> planetReadbackScratch;
     std::vector<engine::gpu::GpuPlanetMantleLayerState> planetMantleLayerReadbackScratch;

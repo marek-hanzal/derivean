@@ -49,6 +49,10 @@ void applyPlanetAtmosphereSnapshotToPlanetState(
     ensureAtmosphereVectorLength(livePlanet.atmosphereSurfaceSensibleHeatFluxWattsPerSquareMeter, cellCount);
     ensureAtmosphereVectorLength(livePlanet.atmosphereCumulativeOutgassedMassKilogramsPerSquareMeter, cellCount);
     ensureAtmosphereVectorLength(livePlanet.atmosphereCumulativeOutgassedEnthalpyJoulesPerSquareMeter, cellCount);
+    ensureAtmosphereVectorLength(livePlanet.atmosphereCumulativeSurfaceGeopotentialWorkJoulesPerSquareMeter, cellCount);
+    ensureAtmosphereVectorLength(
+        livePlanet.atmosphereCumulativeOutgassedSurfaceGeopotentialJoulesPerSquareMeter, cellCount
+    );
 
     for (std::size_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
         const engine::gpu::GpuPlanetAtmosphereCellState& state = atmosphereSnapshot[cellIndex];
@@ -104,6 +108,12 @@ void applyPlanetAtmosphereSnapshotToPlanetState(
         livePlanet.atmosphereCumulativeOutgassedEnthalpyJoulesPerSquareMeter[cellIndex] =
             static_cast<double>(state.cumulativeOutgassedEnthalpyJoulesPerSquareMeterHigh) +
             static_cast<double>(state.cumulativeOutgassedEnthalpyJoulesPerSquareMeterLow);
+        livePlanet.atmosphereCumulativeSurfaceGeopotentialWorkJoulesPerSquareMeter[cellIndex] =
+            static_cast<double>(state.cumulativeSurfaceGeopotentialWorkJoulesPerSquareMeterHigh) +
+            static_cast<double>(state.cumulativeSurfaceGeopotentialWorkJoulesPerSquareMeterLow);
+        livePlanet.atmosphereCumulativeOutgassedSurfaceGeopotentialJoulesPerSquareMeter[cellIndex] =
+            static_cast<double>(state.cumulativeOutgassedSurfaceGeopotentialJoulesPerSquareMeterHigh) +
+            static_cast<double>(state.cumulativeOutgassedSurfaceGeopotentialJoulesPerSquareMeterLow);
     }
 }
 

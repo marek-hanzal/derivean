@@ -88,8 +88,13 @@ bool verifyAtmosphereSensiblePhaseCrossing(const render::device::GraphicsDevice&
 bool verifyAtmosphereDryConvectiveAdjustment(const render::device::GraphicsDevice& graphicsDevice);
 bool verifyAtmosphereOutgassingChannel(const render::device::GraphicsDevice& graphicsDevice);
 bool verifyAtmosphereWellBalancedMountain(const render::device::GraphicsDevice& graphicsDevice);
+bool verifyAtmosphereHorizontalInterfaceMountainRest(const render::device::GraphicsDevice& graphicsDevice);
 bool verifyAtmosphereDynamicConservation(const render::device::GraphicsDevice& graphicsDevice);
+bool verifyCoupledSolarRadiativeDynamicsClosure(const render::device::GraphicsDevice& graphicsDevice);
+bool verifyAtmosphereDynamicsMultiChunkBudget(const render::device::GraphicsDevice& graphicsDevice);
 bool verifyAtmosphereGlobalCirculationAndRotation(const render::device::GraphicsDevice& graphicsDevice);
 bool verifyAtmosphereDynamicsNullFenceRollback(const render::device::GraphicsDevice& graphicsDevice);
+bool verifyAtmosphereDynamicsRejectionRollback(const render::device::GraphicsDevice& graphicsDevice);
+bool verifyDesktopTelemetryPathRejectedStepAtomicity(const render::device::GraphicsDevice& graphicsDevice);
 
 } // namespace derivean::application::test::atmosphere

@@ -22,6 +22,8 @@ void beginPlanetWriteOnCommandBuffer(
         resources.preRecordPlanetContinuumStepDurationSeconds = resources.planetContinuumStepDurationSeconds;
         resources.preRecordAtmosphereDynamicsSubstepDurationSeconds =
             resources.planetAtmosphereDynamicsSubstepDurationSeconds;
+        resources.preRecordObservedGpuPeakAtmosphereWaveSpeedMetersPerSecond =
+            resources.observedGpuPeakAtmosphereWaveSpeedMetersPerSecond;
     }
 }
 

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "planet/atmosphere/type/AtmosphereDynamicsWaveSpeedBound.hpp"
 #include "time/type/SimulationClock.hpp"
 #include "world/time/type/OrbitalTimeJump.hpp"
 
@@ -28,6 +29,7 @@ struct FrameSubmissionRollbackSnapshot {
 
     bool recordedPlanetReset = false;
     bool recordedOrbitalTimeJump = false;
+    bool simulationRecordingRejected = false;
 
     std::uint32_t activePlanetBufferIndex = 0U;
     std::uint32_t activePlanetAtmosphereBufferIndex = 0U;
@@ -36,6 +38,8 @@ struct FrameSubmissionRollbackSnapshot {
     std::uint64_t gpuPlanetCommittedStepCount = 0ULL;
     double planetContinuumStepDurationSeconds = 0.0;
     double planetAtmosphereDynamicsSubstepDurationSeconds = 0.0;
+    double observedGpuPeakAtmosphereWaveSpeedMetersPerSecond = 0.0;
+    derivean::simulation::planet::AtmosphereDynamicsWaveSpeedBound cachedAtmosphereDynamicsSpeedBound{};
     bool deferredPlanetReadbackRequested = false;
 };
 

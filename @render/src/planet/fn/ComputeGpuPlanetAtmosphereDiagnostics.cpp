@@ -19,6 +19,9 @@ struct AtmosphereReductionChunk {
     double totalLowerThermalEnergyJoules = 0.0;
     double totalUpperThermalEnergyJoules = 0.0;
     double totalAtmosphereKineticEnergyJoules = 0.0;
+    double totalAtmosphereSurfaceGeopotentialEnergyJoules = 0.0;
+    double totalOutgassedSurfaceGeopotentialEnergyJoules = 0.0;
+    double totalSurfaceGeopotentialWorkJoules = 0.0;
     double maximumLowerWindSpeedMetersPerSecond = 0.0;
     double maximumUpperWindSpeedMetersPerSecond = 0.0;
     double maximumLowerTemperatureKelvin = 0.0;
@@ -34,6 +37,7 @@ struct AtmosphereReductionChunk {
 void reduceGpuPlanetAtmosphereDiagnostics(
     const derivean::simulation::sphere::VoronoiSphereGrid& planetGrid,
     const derivean::simulation::planet::PlanetConfiguration& planetConfiguration,
+    std::span<const engine::gpu::GpuPlanetCellState> gpuCellStates,
     std::span<const engine::gpu::GpuPlanetAtmosphereCellState> gpuAtmosphereStates,
     const AtmosphereInitialEnergyBaseline& initialAtmosphereBaseline,
     double initialTotalSurfaceThermalEnergyJoules,
@@ -43,9 +47,9 @@ void reduceGpuPlanetAtmosphereDiagnostics(
 ) noexcept {
     const std::size_t cellCount = std::min<std::size_t>(gpuAtmosphereStates.size(), planetGrid.totalCellCount);
     const double minimumMassDivisor = std::max(
-        planetConfiguration.atmosphereConfiguration.minimumRegularizationColumnMassKilogramsPerSquareMeter,
-        1.0e-6
+        planetConfiguration.atmosphereConfiguration.minimumRegularizationColumnMassKilogramsPerSquareMeter, 1.0e-6
     );
+    const double gravity = std::max(planetConfiguration.surfaceGravityMetersPerSecondSquared, 0.0);
     AtmosphereReductionChunk combined{};
 
     if (cellCount > 0U) {
@@ -59,14 +63,12 @@ void reduceGpuPlanetAtmosphereDiagnostics(
                 const engine::gpu::GpuPlanetAtmosphereCellState& state = gpuAtmosphereStates[cellIndex];
                 const double cellArea = planetGrid.cellAreasSquareMeters[cellIndex];
                 const double lowerMass = std::max(
-                    0.0,
-                    static_cast<double>(state.lowerLayerMassKilogramsPerSquareMeterHigh) +
-                        static_cast<double>(state.lowerLayerMassKilogramsPerSquareMeterLow)
+                    0.0, static_cast<double>(state.lowerLayerMassKilogramsPerSquareMeterHigh) +
+                             static_cast<double>(state.lowerLayerMassKilogramsPerSquareMeterLow)
                 );
                 const double upperMass = std::max(
-                    0.0,
-                    static_cast<double>(state.upperLayerMassKilogramsPerSquareMeterHigh) +
-                        static_cast<double>(state.upperLayerMassKilogramsPerSquareMeterLow)
+                    0.0, static_cast<double>(state.upperLayerMassKilogramsPerSquareMeterHigh) +
+                             static_cast<double>(state.upperLayerMassKilogramsPerSquareMeterLow)
                 );
                 const double lowerMomentumX = static_cast<double>(state.lowerLayerMomentumComponentX);
                 const double lowerMomentumY = static_cast<double>(state.lowerLayerMomentumComponentY);
@@ -74,7 +76,6 @@ void reduceGpuPlanetAtmosphereDiagnostics(
                 const double upperMomentumX = static_cast<double>(state.upperLayerMomentumComponentX);
                 const double upperMomentumY = static_cast<double>(state.upperLayerMomentumComponentY);
                 const double upperMomentumZ = static_cast<double>(state.upperLayerMomentumComponentZ);
-
                 const double lowerKineticEnergy =
                     derivean::simulation::planet::computeAtmosphereLayerKineticEnergyJoulesPerSquareMeter(
                         lowerMass, lowerMomentumX, lowerMomentumY, lowerMomentumZ
@@ -84,50 +85,52 @@ void reduceGpuPlanetAtmosphereDiagnostics(
                         upperMass, upperMomentumX, upperMomentumY, upperMomentumZ
                     );
                 const double lowerWindSpeed = (lowerMass > 0.0)
-                    ? (std::sqrt(lowerMomentumX * lowerMomentumX + lowerMomentumY * lowerMomentumY +
-                                 lowerMomentumZ * lowerMomentumZ) /
-                       std::max(lowerMass, minimumMassDivisor))
+                    ? (std::hypot(lowerMomentumX, lowerMomentumY, lowerMomentumZ) / std::max(lowerMass, minimumMassDivisor))
                     : 0.0;
                 const double upperWindSpeed = (upperMass > 0.0)
-                    ? (std::sqrt(upperMomentumX * upperMomentumX + upperMomentumY * upperMomentumY +
-                                 upperMomentumZ * upperMomentumZ) /
-                       std::max(upperMass, minimumMassDivisor))
+                    ? (std::hypot(upperMomentumX, upperMomentumY, upperMomentumZ) / std::max(upperMass, minimumMassDivisor))
                     : 0.0;
-
-                const double lowerEnthalpy =
-                    static_cast<double>(state.lowerLayerEnthalpyJoulesPerSquareMeterHigh) +
-                    static_cast<double>(state.lowerLayerEnthalpyJoulesPerSquareMeterLow);
-                const double upperEnthalpy =
-                    static_cast<double>(state.upperLayerEnthalpyJoulesPerSquareMeterHigh) +
-                    static_cast<double>(state.upperLayerEnthalpyJoulesPerSquareMeterLow);
+                const double lowerEnthalpy = static_cast<double>(state.lowerLayerEnthalpyJoulesPerSquareMeterHigh) +
+                                             static_cast<double>(state.lowerLayerEnthalpyJoulesPerSquareMeterLow);
+                const double upperEnthalpy = static_cast<double>(state.upperLayerEnthalpyJoulesPerSquareMeterHigh) +
+                                             static_cast<double>(state.upperLayerEnthalpyJoulesPerSquareMeterLow);
                 const double outgassedMass = std::max(
-                    0.0,
-                    static_cast<double>(state.cumulativeOutgassedMassKilogramsPerSquareMeterHigh) +
-                        static_cast<double>(state.cumulativeOutgassedMassKilogramsPerSquareMeterLow)
+                    0.0, static_cast<double>(state.cumulativeOutgassedMassKilogramsPerSquareMeterHigh) +
+                             static_cast<double>(state.cumulativeOutgassedMassKilogramsPerSquareMeterLow)
                 );
                 const double outgassedEnergy =
                     static_cast<double>(state.cumulativeOutgassedEnthalpyJoulesPerSquareMeterHigh) +
                     static_cast<double>(state.cumulativeOutgassedEnthalpyJoulesPerSquareMeterLow);
+                const double surfaceGeopotentialWork =
+                    static_cast<double>(state.cumulativeSurfaceGeopotentialWorkJoulesPerSquareMeterHigh) +
+                    static_cast<double>(state.cumulativeSurfaceGeopotentialWorkJoulesPerSquareMeterLow);
+                const double outgassedSurfaceGeopotential =
+                    static_cast<double>(state.cumulativeOutgassedSurfaceGeopotentialJoulesPerSquareMeterHigh) +
+                    static_cast<double>(state.cumulativeOutgassedSurfaceGeopotentialJoulesPerSquareMeterLow);
                 const double radiatedEnergy =
                     static_cast<double>(state.cumulativeTopOfAtmosphereRadiatedJoulesPerSquareMeterHigh) +
                     static_cast<double>(state.cumulativeTopOfAtmosphereRadiatedJoulesPerSquareMeterLow);
                 const double absorbedSolarEnergy =
                     static_cast<double>(state.cumulativeTopOfAtmosphereAbsorbedSolarJoulesPerSquareMeterHigh) +
                     static_cast<double>(state.cumulativeTopOfAtmosphereAbsorbedSolarJoulesPerSquareMeterLow);
+                const double surfaceElevationMeters = (cellIndex < gpuCellStates.size())
+                    ? (static_cast<double>(gpuCellStates[cellIndex].bedrockElevationMeters) +
+                       std::max(static_cast<double>(gpuCellStates[cellIndex].fluidDepthMeters), 0.0))
+                    : 0.0;
+                const double surfaceGeopotential = gravity * surfaceElevationMeters;
 
                 local.totalLowerMassKilograms += cellArea * lowerMass;
                 local.totalUpperMassKilograms += cellArea * upperMass;
                 local.totalLowerThermalEnergyJoules += cellArea * lowerEnthalpy;
                 local.totalUpperThermalEnergyJoules += cellArea * upperEnthalpy;
                 local.totalAtmosphereKineticEnergyJoules += cellArea * (lowerKineticEnergy + upperKineticEnergy);
-                local.maximumLowerWindSpeedMetersPerSecond =
-                    std::max(local.maximumLowerWindSpeedMetersPerSecond, lowerWindSpeed);
-                local.maximumUpperWindSpeedMetersPerSecond =
-                    std::max(local.maximumUpperWindSpeedMetersPerSecond, upperWindSpeed);
-                local.maximumLowerTemperatureKelvin =
-                    std::max(local.maximumLowerTemperatureKelvin, static_cast<double>(state.lowerLayerTemperatureKelvin));
-                local.maximumUpperTemperatureKelvin =
-                    std::max(local.maximumUpperTemperatureKelvin, static_cast<double>(state.upperLayerTemperatureKelvin));
+                local.totalAtmosphereSurfaceGeopotentialEnergyJoules += cellArea * (lowerMass + upperMass) * surfaceGeopotential;
+                local.totalOutgassedSurfaceGeopotentialEnergyJoules += cellArea * outgassedSurfaceGeopotential;
+                local.totalSurfaceGeopotentialWorkJoules += cellArea * surfaceGeopotentialWork;
+                local.maximumLowerWindSpeedMetersPerSecond = std::max(local.maximumLowerWindSpeedMetersPerSecond, lowerWindSpeed);
+                local.maximumUpperWindSpeedMetersPerSecond = std::max(local.maximumUpperWindSpeedMetersPerSecond, upperWindSpeed);
+                local.maximumLowerTemperatureKelvin = std::max(local.maximumLowerTemperatureKelvin, static_cast<double>(state.lowerLayerTemperatureKelvin));
+                local.maximumUpperTemperatureKelvin = std::max(local.maximumUpperTemperatureKelvin, static_cast<double>(state.upperLayerTemperatureKelvin));
                 local.totalOutgassedMassKilograms += cellArea * outgassedMass;
                 local.totalOutgassedEnergyJoules += cellArea * outgassedEnergy;
                 local.totalAtmosphereRadiatedEnergyJoules += cellArea * radiatedEnergy;
@@ -152,14 +155,13 @@ void reduceGpuPlanetAtmosphereDiagnostics(
             combined.totalLowerThermalEnergyJoules += chunk.totalLowerThermalEnergyJoules;
             combined.totalUpperThermalEnergyJoules += chunk.totalUpperThermalEnergyJoules;
             combined.totalAtmosphereKineticEnergyJoules += chunk.totalAtmosphereKineticEnergyJoules;
-            combined.maximumLowerWindSpeedMetersPerSecond =
-                std::max(combined.maximumLowerWindSpeedMetersPerSecond, chunk.maximumLowerWindSpeedMetersPerSecond);
-            combined.maximumUpperWindSpeedMetersPerSecond =
-                std::max(combined.maximumUpperWindSpeedMetersPerSecond, chunk.maximumUpperWindSpeedMetersPerSecond);
-            combined.maximumLowerTemperatureKelvin =
-                std::max(combined.maximumLowerTemperatureKelvin, chunk.maximumLowerTemperatureKelvin);
-            combined.maximumUpperTemperatureKelvin =
-                std::max(combined.maximumUpperTemperatureKelvin, chunk.maximumUpperTemperatureKelvin);
+            combined.totalAtmosphereSurfaceGeopotentialEnergyJoules += chunk.totalAtmosphereSurfaceGeopotentialEnergyJoules;
+            combined.totalOutgassedSurfaceGeopotentialEnergyJoules += chunk.totalOutgassedSurfaceGeopotentialEnergyJoules;
+            combined.totalSurfaceGeopotentialWorkJoules += chunk.totalSurfaceGeopotentialWorkJoules;
+            combined.maximumLowerWindSpeedMetersPerSecond = std::max(combined.maximumLowerWindSpeedMetersPerSecond, chunk.maximumLowerWindSpeedMetersPerSecond);
+            combined.maximumUpperWindSpeedMetersPerSecond = std::max(combined.maximumUpperWindSpeedMetersPerSecond, chunk.maximumUpperWindSpeedMetersPerSecond);
+            combined.maximumLowerTemperatureKelvin = std::max(combined.maximumLowerTemperatureKelvin, chunk.maximumLowerTemperatureKelvin);
+            combined.maximumUpperTemperatureKelvin = std::max(combined.maximumUpperTemperatureKelvin, chunk.maximumUpperTemperatureKelvin);
             combined.totalOutgassedMassKilograms += chunk.totalOutgassedMassKilograms;
             combined.totalOutgassedEnergyJoules += chunk.totalOutgassedEnergyJoules;
             combined.totalAtmosphereRadiatedEnergyJoules += chunk.totalAtmosphereRadiatedEnergyJoules;
@@ -177,42 +179,39 @@ void reduceGpuPlanetAtmosphereDiagnostics(
         initialAtmosphereBaseline.initialTotalAtmosphereMassKilograms,
         combined.totalOutgassedMassKilograms
     );
-    diagnostics.meanSurfaceAtmosphericPressurePascals =
-        (planetGrid.totalSurfaceAreaSquareMeters > 0.0)
-            ? ((diagnostics.totalAtmosphereMassKilograms / planetGrid.totalSurfaceAreaSquareMeters) *
-               planetConfiguration.surfaceGravityMetersPerSecondSquared)
-            : 0.0;
+    diagnostics.meanSurfaceAtmosphericPressurePascals = (planetGrid.totalSurfaceAreaSquareMeters > 0.0)
+        ? ((diagnostics.totalAtmosphereMassKilograms / planetGrid.totalSurfaceAreaSquareMeters) * gravity)
+        : 0.0;
     diagnostics.totalLowerAtmosphereThermalEnergyJoules = combined.totalLowerThermalEnergyJoules;
     diagnostics.totalUpperAtmosphereThermalEnergyJoules = combined.totalUpperThermalEnergyJoules;
     diagnostics.totalAtmosphereKineticEnergyJoules = combined.totalAtmosphereKineticEnergyJoules;
+    diagnostics.totalAtmosphereSurfaceGeopotentialEnergyJoules = combined.totalAtmosphereSurfaceGeopotentialEnergyJoules;
+    diagnostics.totalOutgassedAtmosphereSurfaceGeopotentialEnergyJoules = combined.totalOutgassedSurfaceGeopotentialEnergyJoules;
+    diagnostics.totalAtmosphereSurfaceGeopotentialWorkJoules = combined.totalSurfaceGeopotentialWorkJoules;
     diagnostics.maximumLowerAtmosphereWindSpeedMetersPerSecond = combined.maximumLowerWindSpeedMetersPerSecond;
     diagnostics.maximumUpperAtmosphereWindSpeedMetersPerSecond = combined.maximumUpperWindSpeedMetersPerSecond;
-    diagnostics.meanLowerAtmosphereTemperatureKelvin =
-        (combined.totalLowerMassKilograms > 0.0 && specificHeatCapacity > 0.0)
-            ? (combined.totalLowerThermalEnergyJoules / (specificHeatCapacity * combined.totalLowerMassKilograms))
-            : 0.0;
-    diagnostics.meanUpperAtmosphereTemperatureKelvin =
-        (combined.totalUpperMassKilograms > 0.0 && specificHeatCapacity > 0.0)
-            ? (combined.totalUpperThermalEnergyJoules / (specificHeatCapacity * combined.totalUpperMassKilograms))
-            : 0.0;
+    diagnostics.meanLowerAtmosphereTemperatureKelvin = (combined.totalLowerMassKilograms > 0.0 && specificHeatCapacity > 0.0)
+        ? (combined.totalLowerThermalEnergyJoules / (specificHeatCapacity * combined.totalLowerMassKilograms))
+        : 0.0;
+    diagnostics.meanUpperAtmosphereTemperatureKelvin = (combined.totalUpperMassKilograms > 0.0 && specificHeatCapacity > 0.0)
+        ? (combined.totalUpperThermalEnergyJoules / (specificHeatCapacity * combined.totalUpperMassKilograms))
+        : 0.0;
 
     const double maximumWindSpeed = std::max(
         diagnostics.maximumLowerAtmosphereWindSpeedMetersPerSecond,
         diagnostics.maximumUpperAtmosphereWindSpeedMetersPerSecond
     );
-    const double peakAtmosphereTemperature = std::max(
-        combined.maximumLowerTemperatureKelvin,
-        combined.maximumUpperTemperatureKelvin
+    const double peakAtmosphereTemperature = std::max(combined.maximumLowerTemperatureKelvin, combined.maximumUpperTemperatureKelvin);
+    const double acousticWaveSpeed = derivean::simulation::planet::computeAtmosphereAcousticWaveSpeedMetersPerSecond(
+        atmosphereConfiguration, peakAtmosphereTemperature
     );
-    const double acousticWaveSpeed =
-        derivean::simulation::planet::computeAtmosphereAcousticWaveSpeedMetersPerSecond(
-            atmosphereConfiguration,
-            peakAtmosphereTemperature
-        );
+    const double effectivePeakWaveSpeed = std::max(
+        maximumWindSpeed + acousticWaveSpeed,
+        initialAtmosphereBaseline.observedPeakAtmosphereWaveSpeedMetersPerSecond
+    );
     diagnostics.atmosphereCourantFriedrichsLewyNumber =
         (planetGrid.minimumCellWidthMeters > 0.0 && initialAtmosphereBaseline.lastAtmosphereDynamicsSubstepSeconds > 0.0)
-            ? (initialAtmosphereBaseline.lastAtmosphereDynamicsSubstepSeconds *
-               (maximumWindSpeed + acousticWaveSpeed) / planetGrid.minimumCellWidthMeters)
+            ? (initialAtmosphereBaseline.lastAtmosphereDynamicsSubstepSeconds * effectivePeakWaveSpeed / planetGrid.minimumCellWidthMeters)
             : 0.0;
 
     if (planetConfiguration.physicsToggles.enablePlanetaryAtmosphere) {
@@ -238,6 +237,10 @@ void reduceGpuPlanetAtmosphereDiagnostics(
         diagnostics.totalOutgassedAtmosphereEnergyJoules,
         diagnostics.totalAtmosphereKineticEnergyJoules,
         initialAtmosphereBaseline.initialTotalAtmosphereKineticEnergyJoules,
+        diagnostics.totalAtmosphereSurfaceGeopotentialEnergyJoules,
+        initialAtmosphereBaseline.initialTotalAtmosphereSurfaceGeopotentialEnergyJoules,
+        diagnostics.totalOutgassedAtmosphereSurfaceGeopotentialEnergyJoules,
+        diagnostics.totalAtmosphereSurfaceGeopotentialWorkJoules,
     };
     diagnostics.relativeEnergyBudgetDrift =
         derivean::simulation::planet::computeCoupledPlanetaryEnergyBudgetDrift(energyBudgetInput);

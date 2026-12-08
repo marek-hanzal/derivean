@@ -36,14 +36,19 @@ void initializePlanetAtmosphere(
     state.atmosphereSurfaceSensibleHeatFluxWattsPerSquareMeter.assign(totalCellCount, 0.0);
     state.atmosphereCumulativeOutgassedMassKilogramsPerSquareMeter.assign(totalCellCount, 0.0);
     state.atmosphereCumulativeOutgassedEnthalpyJoulesPerSquareMeter.assign(totalCellCount, 0.0);
+    state.atmosphereCumulativeSurfaceGeopotentialWorkJoulesPerSquareMeter.assign(totalCellCount, 0.0);
+    state.atmosphereCumulativeOutgassedSurfaceGeopotentialJoulesPerSquareMeter.assign(totalCellCount, 0.0);
 
     state.surfaceAtmosphericPressurePascals = 0.0;
     state.initialTotalAtmosphereMassKilograms = 0.0;
     state.initialTotalLowerAtmosphereThermalEnergyJoules = 0.0;
     state.initialTotalUpperAtmosphereThermalEnergyJoules = 0.0;
     state.initialTotalAtmosphereKineticEnergyJoules = 0.0;
+    state.initialTotalAtmosphereSurfaceGeopotentialEnergyJoules = 0.0;
     state.cumulativeOutgassedAtmosphereMassKilograms = 0.0;
     state.cumulativeOutgassedAtmosphereEnergyJoules = 0.0;
+    state.cumulativeOutgassedAtmosphereSurfaceGeopotentialEnergyJoules = 0.0;
+    state.cumulativeAtmosphereSurfaceGeopotentialWorkJoules = 0.0;
 
     if (!configuration.physicsToggles.enablePlanetaryAtmosphere) {
         return;
@@ -76,11 +81,19 @@ void initializePlanetAtmosphere(
     double totalAtmosphereMassKilograms = 0.0;
     double totalLowerThermalEnergyJoules = 0.0;
     double totalUpperThermalEnergyJoules = 0.0;
+    double totalAtmosphereSurfaceGeopotentialEnergyJoules = 0.0;
     double totalTopOfAtmosphereRadiatedPowerWatts = 0.0;
 
     for (std::uint32_t cellIndex = 0U; cellIndex < totalCellCount; ++cellIndex) {
         const double cellArea = grid.cellAreasSquareMeters[cellIndex];
         const double surfaceTemperature = state.temperatureKelvin[cellIndex];
+        const double bedrockMeters = (cellIndex < state.bedrockElevationMeters.size())
+            ? static_cast<double>(static_cast<float>(state.bedrockElevationMeters[cellIndex]))
+            : 0.0;
+        const double fluidDepthMeters = (cellIndex < state.fluidDepthMeters.size())
+            ? std::max(static_cast<double>(static_cast<float>(state.fluidDepthMeters[cellIndex])), 0.0)
+            : 0.0;
+        const double surfaceGeopotentialJoulesPerKilogram = gravity * (bedrockMeters + fluidDepthMeters);
 
         const double lowerTemperature = (lowerColumnMass > 0.0)
             ? std::clamp(
@@ -148,12 +161,15 @@ void initializePlanetAtmosphere(
         totalAtmosphereMassKilograms += cellArea * totalColumnMass;
         totalLowerThermalEnergyJoules += cellArea * lowerEnthalpy;
         totalUpperThermalEnergyJoules += cellArea * upperEnthalpy;
+        totalAtmosphereSurfaceGeopotentialEnergyJoules +=
+            cellArea * totalColumnMass * surfaceGeopotentialJoulesPerKilogram;
         totalTopOfAtmosphereRadiatedPowerWatts += cellArea * topOfAtmosphereOutgoingFlux;
     }
 
     state.initialTotalAtmosphereMassKilograms = totalAtmosphereMassKilograms;
     state.initialTotalLowerAtmosphereThermalEnergyJoules = totalLowerThermalEnergyJoules;
     state.initialTotalUpperAtmosphereThermalEnergyJoules = totalUpperThermalEnergyJoules;
+    state.initialTotalAtmosphereSurfaceGeopotentialEnergyJoules = totalAtmosphereSurfaceGeopotentialEnergyJoules;
     if (grid.totalSurfaceAreaSquareMeters > 0.0) {
         state.surfaceAtmosphericPressurePascals =
             (totalAtmosphereMassKilograms / grid.totalSurfaceAreaSquareMeters) * gravity;

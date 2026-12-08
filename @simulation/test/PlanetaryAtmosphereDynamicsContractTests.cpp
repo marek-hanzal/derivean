@@ -230,12 +230,14 @@ void testAtmosphereDynamicsPassGraphActivation() {
 
 } // namespace
 
+int runPlanetaryAtmosphereDynamicsBoundaryTests();
+
 int runPlanetaryAtmosphereDynamicsContractTests() {
     dynamicsFailureCount = 0;
     testAcousticWaveSpeedAndCourantSubstepSchedule();
     testHydrostaticMountainInitializerAndKineticEnergyClosure();
     testAtmosphereDynamicsPassGraphActivation();
-    return dynamicsFailureCount;
+    return dynamicsFailureCount + runPlanetaryAtmosphereDynamicsBoundaryTests();
 }
 
 } // namespace derivean::simulation::test

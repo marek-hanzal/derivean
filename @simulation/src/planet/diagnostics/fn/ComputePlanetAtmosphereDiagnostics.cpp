@@ -20,11 +20,15 @@ void populatePlanetAtmosphereDiagnostics(
         configuration.atmosphereConfiguration.minimumRegularizationColumnMassKilogramsPerSquareMeter,
         1.0e-6
     );
+    const double gravity = std::max(configuration.surfaceGravityMetersPerSecondSquared, 0.0);
     double totalLowerMassKilograms = 0.0;
     double totalUpperMassKilograms = 0.0;
     double totalLowerThermalEnergyJoules = 0.0;
     double totalUpperThermalEnergyJoules = 0.0;
     double totalAtmosphereKineticEnergyJoules = 0.0;
+    double totalAtmosphereSurfaceGeopotentialEnergyJoules = 0.0;
+    double totalOutgassedSurfaceGeopotentialEnergyJoules = 0.0;
+    double totalSurfaceGeopotentialWorkJoules = 0.0;
     double maximumLowerWindSpeedMetersPerSecond = 0.0;
     double maximumUpperWindSpeedMetersPerSecond = 0.0;
     double totalOutgassedMassKilograms = 0.0;
@@ -84,6 +88,21 @@ void populatePlanetAtmosphereDiagnostics(
             (cellIndex < state.atmosphereCumulativeOutgassedEnthalpyJoulesPerSquareMeter.size())
                 ? state.atmosphereCumulativeOutgassedEnthalpyJoulesPerSquareMeter[cellIndex]
                 : 0.0;
+        const double outgassedSurfaceGeopotential =
+            (cellIndex < state.atmosphereCumulativeOutgassedSurfaceGeopotentialJoulesPerSquareMeter.size())
+                ? state.atmosphereCumulativeOutgassedSurfaceGeopotentialJoulesPerSquareMeter[cellIndex]
+                : 0.0;
+        const double surfaceGeopotentialWork =
+            (cellIndex < state.atmosphereCumulativeSurfaceGeopotentialWorkJoulesPerSquareMeter.size())
+                ? state.atmosphereCumulativeSurfaceGeopotentialWorkJoulesPerSquareMeter[cellIndex]
+                : 0.0;
+        const double bedrockMeters = (cellIndex < state.bedrockElevationMeters.size())
+            ? static_cast<double>(static_cast<float>(state.bedrockElevationMeters[cellIndex]))
+            : 0.0;
+        const double fluidDepthMeters = (cellIndex < state.fluidDepthMeters.size())
+            ? std::max(static_cast<double>(static_cast<float>(state.fluidDepthMeters[cellIndex])), 0.0)
+            : 0.0;
+        const double surfaceGeopotentialJoulesPerKilogram = gravity * (bedrockMeters + fluidDepthMeters);
         const double cellRadiatedDepthTemperature =
             (cellIndex < state.cumulativeRadiatedDepthTemperature.size())
                 ? state.cumulativeRadiatedDepthTemperature[cellIndex]
@@ -123,10 +142,14 @@ void populatePlanetAtmosphereDiagnostics(
         totalLowerThermalEnergyJoules += cellArea * lowerEnthalpy;
         totalUpperThermalEnergyJoules += cellArea * upperEnthalpy;
         totalAtmosphereKineticEnergyJoules += cellArea * (lowerKineticEnergy + upperKineticEnergy);
+        totalAtmosphereSurfaceGeopotentialEnergyJoules +=
+            cellArea * (lowerMass + upperMass) * surfaceGeopotentialJoulesPerKilogram;
         maximumLowerWindSpeedMetersPerSecond = std::max(maximumLowerWindSpeedMetersPerSecond, lowerWindSpeed);
         maximumUpperWindSpeedMetersPerSecond = std::max(maximumUpperWindSpeedMetersPerSecond, upperWindSpeed);
         totalOutgassedMassKilograms += cellArea * outgassedMass;
         totalOutgassedEnergyJoules += cellArea * outgassedEnergy;
+        totalOutgassedSurfaceGeopotentialEnergyJoules += cellArea * outgassedSurfaceGeopotential;
+        totalSurfaceGeopotentialWorkJoules += cellArea * surfaceGeopotentialWork;
         totalCellRadiatedDepthTemperatureArea += cellArea * cellRadiatedDepthTemperature;
         totalCellAbsorbedSolarDepthTemperatureArea += cellArea * cellAbsorbedSolarDepthTemperature;
         totalAtmosphereRadiatedEnergyJoules += cellArea * radiatedEnergy;
@@ -151,6 +174,9 @@ void populatePlanetAtmosphereDiagnostics(
     diagnostics.totalLowerAtmosphereThermalEnergyJoules = totalLowerThermalEnergyJoules;
     diagnostics.totalUpperAtmosphereThermalEnergyJoules = totalUpperThermalEnergyJoules;
     diagnostics.totalAtmosphereKineticEnergyJoules = totalAtmosphereKineticEnergyJoules;
+    diagnostics.totalAtmosphereSurfaceGeopotentialEnergyJoules = totalAtmosphereSurfaceGeopotentialEnergyJoules;
+    diagnostics.totalOutgassedAtmosphereSurfaceGeopotentialEnergyJoules = totalOutgassedSurfaceGeopotentialEnergyJoules;
+    diagnostics.totalAtmosphereSurfaceGeopotentialWorkJoules = totalSurfaceGeopotentialWorkJoules;
     diagnostics.maximumLowerAtmosphereWindSpeedMetersPerSecond = maximumLowerWindSpeedMetersPerSecond;
     diagnostics.maximumUpperAtmosphereWindSpeedMetersPerSecond = maximumUpperWindSpeedMetersPerSecond;
     diagnostics.meanLowerAtmosphereTemperatureKelvin =

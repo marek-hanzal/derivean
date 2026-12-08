@@ -8,6 +8,8 @@
 #include "gpu/fn/BuildGpuPlanetGlobeVertices.hpp"
 #include "gpu/fn/ReleaseGpuSimulationResources.hpp"
 #include "gpu/type/GpuPlanetAtmosphereEdgeFlux.hpp"
+#include "planet/atmosphere/fn/ComputeAtmosphereDynamicsWaveSpeedBound.hpp"
+#include "planet/fn/TransferAtmosphereWaveSpeedTelemetry.hpp"
 #include "planet/mantle/fn/PlanetMantleDiffusionSchedule.hpp"
 #include "frame/fn/SimulationExecutionPlanDispatch.hpp"
 #include "planet/mantle/type/PlanetMantleDiffusionState.hpp"
@@ -58,7 +60,7 @@ bool createSimulationPipelines(
     });
     resources.planetAtmosphereCellUpdatePipeline = graphicsDevice.acquireCachedComputePipeline({
         .resourcePath = "shader/simulation/PlanetAtmosphereCellUpdate.comp",
-        .readOnlyStorageBufferCount = 5U, .readWriteStorageBufferCount = 1U, .uniformBufferCount = 2U,
+        .readOnlyStorageBufferCount = 5U, .readWriteStorageBufferCount = 2U, .uniformBufferCount = 2U,
         .threadCountX = 64U, .threadCountY = 1U, .threadCountZ = 1U,
     });
     return resources.planetEdgeFluxPipeline != nullptr &&
@@ -206,7 +208,8 @@ bool initializeGpuSimulationResources(
             (resources.planetMantleLayerBuffers[slotIndex] != nullptr) &&
             (resources.planetAtmosphereCellStateBuffers[slotIndex] != nullptr);
     }
-    if (resources.materialTableBuffer == nullptr || resources.planetEdgeBuffer == nullptr ||
+    if (!initializeAtmosphereWaveSpeedTelemetryBuffers(graphicsDevice, resources) ||
+        resources.materialTableBuffer == nullptr || resources.planetEdgeBuffer == nullptr ||
         resources.planetTopologyBuffer == nullptr || resources.planetDelaunayTopologyBuffer == nullptr ||
         resources.planetGlobeVertexBuffer == nullptr ||
         resources.orbitalGlobeBoundsBuffer == nullptr ||
@@ -228,6 +231,13 @@ bool initializeGpuSimulationResources(
         return false;
     }
 
+    resources.observedGpuPeakAtmosphereWaveSpeedMetersPerSecond = 0.0;
+    resources.preRecordObservedGpuPeakAtmosphereWaveSpeedMetersPerSecond = 0.0;
+    resources.cachedAtmosphereDynamicsSpeedBound =
+        derivean::simulation::planet::computeAtmosphereDynamicsWaveSpeedBound(
+            worldState.planetGrid, worldState.planetConfiguration, worldState.initialPlanetState,
+            worldState.latestPlanetDiagnostics, 0.0
+        );
     resources.pendingRetiredSubmissionFences.reserve(
         GpuSimulationResources::kMaximumInFlightRetiredSubmissionFences + 1U
     );

@@ -96,8 +96,12 @@ struct PlanetDiagnostics {
     double meanUpperAtmosphereTemperatureKelvin = 0.0;
     double totalOutgassedAtmosphereMassKilograms = 0.0;
     double totalOutgassedAtmosphereEnergyJoules = 0.0;
-    // Issue #384: 2-layer atmospheric kinetic energy, peak layer winds, and acoustic/advective CFL telemetry.
+    // Issue #384: 2-layer atmospheric kinetic & surface geopotential energy (Suarez & Takacs 1995;
+    // Berrisford et al. 2011), peak layer winds, and acoustic/advective CFL telemetry.
     double totalAtmosphereKineticEnergyJoules = 0.0;
+    double totalAtmosphereSurfaceGeopotentialEnergyJoules = 0.0;
+    double totalOutgassedAtmosphereSurfaceGeopotentialEnergyJoules = 0.0;
+    double totalAtmosphereSurfaceGeopotentialWorkJoules = 0.0;
     double maximumLowerAtmosphereWindSpeedMetersPerSecond = 0.0;
     double maximumUpperAtmosphereWindSpeedMetersPerSecond = 0.0;
     double atmosphereCourantFriedrichsLewyNumber = 0.0;

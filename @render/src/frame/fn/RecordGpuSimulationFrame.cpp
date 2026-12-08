@@ -33,6 +33,10 @@ bool dispatchFrameSimulation(
     if (resources.gpuDevice == nullptr || commandBuffer == nullptr) {
         return false;
     }
+    if (resources.pendingFrameSubmission.commandBuffer == commandBuffer &&
+        resources.pendingFrameSubmission.simulationRecordingRejected) {
+        return false;
+    }
 
     if (!capturePendingFrameSubmissionSnapshot(commandBuffer, resources, worldState, stepDeltaSeconds) ||
         !applyPendingGpuResetsOnCommandBuffer(commandBuffer, resources, worldState)) {
@@ -63,11 +67,20 @@ bool dispatchFrameSimulation(
         const auto stepStartClock = derivean::simulation::time::clampNonNegativeSimulationClock(
             derivean::simulation::time::advanceSimulationClock(currentWorldClock, -stepDeltaSeconds)
         );
-        if (!dispatchPlanetContinuumStep(commandBuffer, resources, worldState, stepStartClock, stepDeltaSeconds)) {
-            // Callers pre-advance the live clock. Restore the clock for the rejected step.
-            rewindPreAppliedLiveStep(resources, worldState, stepDeltaSeconds);
-            resources.deferredPlanetReadbackRequested =
-                resources.deferredPlanetReadbackRequested || forcePlanetDiagnosticsReadback;
+        bool mutatedCommittedWorkingSlots = false;
+        if (!dispatchPlanetContinuumStep(
+                commandBuffer, resources, worldState, stepStartClock, stepDeltaSeconds, mutatedCommittedWorkingSlots
+            )) {
+            if (mutatedCommittedWorkingSlots) {
+                // Any working-slot mutation before rejection invalidates earlier unsubmitted microsteps on
+                // this command buffer. Roll back the whole frame transaction to the untouched pre-record slots.
+                rollbackRejectedFrameSimulationRecording(resources, forcePlanetDiagnosticsReadback);
+            } else {
+                // Callers pre-advance the live clock. Restore the clock for the rejected step.
+                rewindPreAppliedLiveStep(resources, worldState, stepDeltaSeconds);
+                resources.deferredPlanetReadbackRequested =
+                    resources.deferredPlanetReadbackRequested || forcePlanetDiagnosticsReadback;
+            }
             return false;
         }
     }

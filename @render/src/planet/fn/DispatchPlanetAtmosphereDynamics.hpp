@@ -2,12 +2,21 @@
 
 #include "gpu/type/GpuSimulationResources.hpp"
 #include "pipeline/type/SimulationPlanToggleState.hpp"
+#include "planet/atmosphere/type/AtmosphereDynamicsSubstepSchedule.hpp"
 #include "planet/type/PlanetAtmosphereUniforms.hpp"
 #include "world/type/SimulationWorldState.hpp"
 
 #include <SDL3/SDL_gpu.h>
 
 namespace derivean::render::simulation {
+
+// Plans one CFL-safe dynamics dispatch chunk (never stretching substepDeltaSeconds above
+// maximumSafeSubstepSeconds) from cached state, Riemann bounds, and GPU peak wave-speed telemetry (#384).
+derivean::simulation::planet::AtmosphereDynamicsSubstepSchedule planPlanetAtmosphereDynamicsChunkSchedule(
+    const GpuSimulationResources& resources,
+    const engine::world::SimulationWorldState& worldState,
+    double remainingStepDeltaSeconds
+) noexcept;
 
 // Dispatches deterministic CFL-safe 2-layer SCVT atmosphere dynamics substeps (EdgeFlux -> CellUpdate)
 // ping-ponging across writable atmosphere buffer slots while preserving the protected rollback slot (#384, #299).
@@ -17,8 +26,9 @@ bool dispatchPlanetAtmosphereDynamicsSubsteps(
     const engine::world::SimulationWorldState& worldState,
     const derivean::simulation::pipeline::SimulationPlanToggleState& activeProcessToggles,
     const PlanetAtmosphereUniforms& atmosphereUniforms,
-    double stepDeltaSeconds,
-    double signedCoriolisAngularVelocityRadiansPerSecond
+    const derivean::simulation::planet::AtmosphereDynamicsSubstepSchedule& schedule,
+    double signedCoriolisAngularVelocityRadiansPerSecond,
+    bool resetPeakWaveSpeedTelemetry
 ) noexcept;
 
 } // namespace derivean::render::simulation

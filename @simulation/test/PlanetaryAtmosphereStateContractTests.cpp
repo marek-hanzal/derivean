@@ -53,10 +53,16 @@ void testPlanetInitializationDiagnosticsOutgassingAndPassDag() {
     // Simulate a conservative per-cell outgassing credit and mixed vacuum->outgassing + partial-outgassing ledgers.
     const double injectedMassPerSquareMeter = 250.0;
     const double injectedEnthalpyPerSquareMeter = 250.0 * 1004.0 * 600.0;
+    const double cellZeroSurfaceGeopotentialJoulesPerKilogram =
+        atmosphereConfiguration.surfaceGravityMetersPerSecondSquared *
+        (static_cast<double>(static_cast<float>(atmosphereState.bedrockElevationMeters[0U])) +
+         static_cast<double>(static_cast<float>(atmosphereState.fluidDepthMeters[0U])));
     atmosphereState.atmosphereLowerLayerMassKilogramsPerSquareMeter[0U] += injectedMassPerSquareMeter;
     atmosphereState.atmosphereLowerLayerEnthalpyJoulesPerSquareMeter[0U] += injectedEnthalpyPerSquareMeter;
     atmosphereState.atmosphereCumulativeOutgassedMassKilogramsPerSquareMeter[0U] += injectedMassPerSquareMeter;
     atmosphereState.atmosphereCumulativeOutgassedEnthalpyJoulesPerSquareMeter[0U] += injectedEnthalpyPerSquareMeter;
+    atmosphereState.atmosphereCumulativeOutgassedSurfaceGeopotentialJoulesPerSquareMeter[0U] +=
+        injectedMassPerSquareMeter * cellZeroSurfaceGeopotentialJoulesPerKilogram;
     // Prior vacuum radiation on cell 1 plus active-atmosphere TOA radiation/solar on cell 0 with non-zero cached scalars.
     const double priorVacuumRadiatedDepthTemperature = 2.0;
     const double priorVacuumSolarDepthTemperature = 0.5;

@@ -21,11 +21,14 @@ double computeAtmosphereAcousticWaveSpeedMetersPerSecond(
 
 // Computes the deterministic CFL-safe substep schedule for a requested dynamics interval on SCVT (#384).
 // Live 60 Hz / 1 s steps execute in 1 substep; longer sub-daily intervals subdivide deterministically.
+// Never stretches substepDeltaSeconds above maximumSafeSubstepSeconds when the per-dispatch substep
+// budget is exhausted; remainingDurationSeconds carries any unscheduled remainder explicitly.
 AtmosphereDynamicsSubstepSchedule computeAtmosphereDynamicsSubstepSchedule(
     const PlanetConfiguration& configuration,
     double minimumCellWidthMeters,
     double requestedStepDeltaSeconds,
-    double referenceTemperatureKelvin
+    double referenceTemperatureKelvin,
+    double requiredWindSpeedAllowanceMetersPerSecond = 0.0
 ) noexcept;
 
 // Shared layer kinetic energy per unit area K = |P|^2 / (2 * m) [J/m^2] (0 when m <= 0).

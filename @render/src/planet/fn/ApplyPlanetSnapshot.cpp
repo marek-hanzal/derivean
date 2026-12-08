@@ -176,7 +176,9 @@ bool applyPlanetSnapshotToWorldState(
         worldState.initialPlanetState.initialTotalLowerAtmosphereThermalEnergyJoules,
         worldState.initialPlanetState.initialTotalUpperAtmosphereThermalEnergyJoules,
         worldState.initialPlanetState.initialTotalAtmosphereKineticEnergyJoules,
+        worldState.initialPlanetState.initialTotalAtmosphereSurfaceGeopotentialEnergyJoules,
         metadata.atmosphereDynamicsSubstepDurationSeconds,
+        metadata.observedPeakAtmosphereWaveSpeedMetersPerSecond,
     };
     worldState.latestPlanetDiagnostics = computeGpuPlanetDiagnostics(
         worldState.planetGrid,
@@ -207,6 +209,10 @@ bool applyPlanetSnapshotToWorldState(
         worldState.latestPlanetDiagnostics.totalOutgassedAtmosphereMassKilograms;
     livePlanet.cumulativeOutgassedAtmosphereEnergyJoules =
         worldState.latestPlanetDiagnostics.totalOutgassedAtmosphereEnergyJoules;
+    livePlanet.cumulativeOutgassedAtmosphereSurfaceGeopotentialEnergyJoules =
+        worldState.latestPlanetDiagnostics.totalOutgassedAtmosphereSurfaceGeopotentialEnergyJoules;
+    livePlanet.cumulativeAtmosphereSurfaceGeopotentialWorkJoules =
+        worldState.latestPlanetDiagnostics.totalAtmosphereSurfaceGeopotentialWorkJoules;
     return true;
 }
 

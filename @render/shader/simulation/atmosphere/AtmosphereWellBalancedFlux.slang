@@ -175,14 +175,53 @@ float2 computeInterfaceGeopotentialDifferenceDoubleSingleGpu(
     return addDoubleSinglePairGpu(surfaceGeopotentialDifferenceDoubleSingle, thicknessJumpDoubleSingle);
 }
 
+float2 deriveLayerTemperatureDoubleSingleGpu(
+    float layerMass,
+    float2 layerMassDoubleSingle,
+    float2 layerEnthalpyDoubleSingle,
+    float2 specificHeatDoubleSingle
+) {
+    if (layerMass <= 0.0 || specificHeatDoubleSingle.x <= 0.0) {
+        return float2(0.0, 0.0);
+    }
+    return divideDoubleSinglePairGpu(
+        layerEnthalpyDoubleSingle,
+        multiplyDoubleSinglePairGpu(layerMassDoubleSingle, specificHeatDoubleSingle)
+    );
+}
+
+// Reconstructs hydrostatic lower-layer mass between max(Phi_s_L, Phi_s_R) and max(Phi_12_L, Phi_12_R)
+// as m_1* = max(0, m_tot* - m_2*) so both constant-ratio (m_1/m_2 = const) and horizontal-interface
+// (m_2 = const, Phi_12 = const) resting isothermal atmospheres over mountains yield zero Rusanov jump (#384).
+float2 reconstructHydrostaticLowerMassDoubleSingleGpu(
+    float lowerMass,
+    float2 totalReconstructedMassDoubleSingle,
+    float2 upperReconstructedMassDoubleSingle
+) {
+    if (lowerMass <= 0.0) {
+        return float2(0.0, 0.0);
+    }
+    const float2 differenceDoubleSingle = subtractDoubleSinglePairGpu(
+        totalReconstructedMassDoubleSingle,
+        upperReconstructedMassDoubleSingle
+    );
+    return (differenceDoubleSingle.x + differenceDoubleSingle.y > 0.0)
+        ? differenceDoubleSingle
+        : float2(0.0, 0.0);
+}
+
+// Specific total hydrostatic dry energy h_tot = c_p * T + Phi_surface + 0.5 * |u|^2 [J/kg]
+// (Suarez & Takacs 1995 §3.2 eq. 23; Berrisford et al. 2011 §4.4 eq. 9).
 float computeLayerSpecificTotalEnergyGpu(
     float layerMass,
     float2 layerEnthalpyDoubleSingle,
-    float3 layerMomentum
+    float3 layerMomentum,
+    float surfaceGeopotentialJoulesPerKilogram
 ) {
     if (layerMass <= 0.0) {
         return 0.0;
     }
     return ((layerEnthalpyDoubleSingle.x + layerEnthalpyDoubleSingle.y) +
-            0.5 * dot(layerMomentum, layerMomentum) / layerMass) / layerMass;
+            0.5 * dot(layerMomentum, layerMomentum) / layerMass) / layerMass +
+           surfaceGeopotentialJoulesPerKilogram;
 }

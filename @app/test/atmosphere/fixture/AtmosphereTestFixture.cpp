@@ -177,8 +177,12 @@ double computeSurfaceAndAtmosphereNormalizedEnergyResidual(
         (diagnostics.totalUpperAtmosphereThermalEnergyJoules -
          initial.initialTotalUpperAtmosphereThermalEnergyJoules) +
         (diagnostics.totalAtmosphereKineticEnergyJoules -
-         initial.initialTotalAtmosphereKineticEnergyJoules) -
-        diagnostics.totalOutgassedAtmosphereEnergyJoules;
+         initial.initialTotalAtmosphereKineticEnergyJoules) +
+        (diagnostics.totalAtmosphereSurfaceGeopotentialEnergyJoules -
+         initial.initialTotalAtmosphereSurfaceGeopotentialEnergyJoules) -
+        diagnostics.totalOutgassedAtmosphereEnergyJoules -
+        diagnostics.totalOutgassedAtmosphereSurfaceGeopotentialEnergyJoules -
+        diagnostics.totalAtmosphereSurfaceGeopotentialWorkJoules;
     const double interiorResidualJoules = interiorCoupled
         ? (diagnostics.totalMantleEnergyDeltaJoules - diagnostics.totalRadiogenicEnergyJoules)
         : 0.0;
@@ -195,7 +199,9 @@ double computeSurfaceAndAtmosphereNormalizedEnergyResidual(
             initial.initialTotalLowerAtmosphereThermalEnergyJoules +
             initial.initialTotalUpperAtmosphereThermalEnergyJoules +
             initial.initialTotalAtmosphereKineticEnergyJoules +
-            diagnostics.totalOutgassedAtmosphereEnergyJoules
+            std::max(initial.initialTotalAtmosphereSurfaceGeopotentialEnergyJoules, 0.0) +
+            diagnostics.totalOutgassedAtmosphereEnergyJoules +
+            std::max(diagnostics.totalOutgassedAtmosphereSurfaceGeopotentialEnergyJoules, 0.0)
     );
     return totalResidualJoules / normalizationScaleJoules;
 }

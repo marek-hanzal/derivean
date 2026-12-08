@@ -34,8 +34,11 @@ struct PlanetState {
     double initialTotalLowerAtmosphereThermalEnergyJoules = 0.0;
     double initialTotalUpperAtmosphereThermalEnergyJoules = 0.0;
     double initialTotalAtmosphereKineticEnergyJoules = 0.0;
+    double initialTotalAtmosphereSurfaceGeopotentialEnergyJoules = 0.0;
     double cumulativeOutgassedAtmosphereMassKilograms = 0.0;
     double cumulativeOutgassedAtmosphereEnergyJoules = 0.0;
+    double cumulativeOutgassedAtmosphereSurfaceGeopotentialEnergyJoules = 0.0;
+    double cumulativeAtmosphereSurfaceGeopotentialWorkJoules = 0.0;
 
     std::vector<double> fluidDepthMeters;
     std::vector<double> bedrockElevationMeters;
@@ -106,6 +109,8 @@ struct PlanetState {
     std::vector<double> atmosphereSurfaceSensibleHeatFluxWattsPerSquareMeter;
     std::vector<double> atmosphereCumulativeOutgassedMassKilogramsPerSquareMeter;
     std::vector<double> atmosphereCumulativeOutgassedEnthalpyJoulesPerSquareMeter;
+    std::vector<double> atmosphereCumulativeSurfaceGeopotentialWorkJoulesPerSquareMeter;
+    std::vector<double> atmosphereCumulativeOutgassedSurfaceGeopotentialJoulesPerSquareMeter;
 };
 
 } // namespace derivean::simulation::planet

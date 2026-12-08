@@ -156,7 +156,7 @@ bool verifyAtmosphereWellBalancedMountain(const render::device::GraphicsDevice& 
         diagnostics.relativeAtmosphereMassDrift,
         diagnostics.relativeEnergyBudgetDrift
     );
-    return true;
+    return verifyAtmosphereHorizontalInterfaceMountainRest(graphicsDevice);
 }
 
 } // namespace derivean::application::test::atmosphere

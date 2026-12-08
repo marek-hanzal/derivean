@@ -1,8 +1,10 @@
 #include "planet/fn/ReadPlanetState.hpp"
 #include "planet/fn/ApplyPlanetSnapshot.hpp"
+#include "planet/fn/TransferAtmosphereWaveSpeedTelemetry.hpp"
 #include "planet/fn/TransferPlanetAtmosphereSnapshot.hpp"
 #include "frame/fn/GpuSubmissionFences.hpp"
 #include "time/fn/SimulationClockOperations.hpp"
+#include <algorithm>
 #include <cmath>
 #include <span>
 
@@ -69,14 +71,26 @@ bool harvestCompletedPlanetReadback(
             const auto atmosphereSnapshot = std::span<const engine::gpu::GpuPlanetAtmosphereCellState>{
                 resources.planetAtmosphereReadbackScratch.data(), planetCellCount
             };
+            PlanetReadbackMetadata resolvedMetadata = resources.pendingPlanetReadback;
+            if (resolvedMetadata.includesAtmospherePeakWaveSpeedTelemetry &&
+                resolvedMetadata.atmosphereDynamicsSubstepDurationSeconds > 0.0) {
+                const double downloadedPeakWaveSpeed =
+                    readDownloadedAtmospherePeakWaveSpeedMetersPerSecond(resources);
+                resolvedMetadata.observedPeakAtmosphereWaveSpeedMetersPerSecond = std::max(
+                    resolvedMetadata.observedPeakAtmosphereWaveSpeedMetersPerSecond, downloadedPeakWaveSpeed
+                );
+            }
             if (applyPlanetSnapshotToWorldState(
-                    worldState,
-                    planetCellSnapshot,
-                    mantleLayerSnapshot,
-                    atmosphereSnapshot,
-                    resources.pendingPlanetReadback
+                    worldState, planetCellSnapshot, mantleLayerSnapshot, atmosphereSnapshot, resolvedMetadata
                 )) {
                 resources.publishedPlanetReadbackGeneration = resources.pendingPlanetReadback.generation;
+                refreshAtmosphereDynamicsSpeedBound(
+                    resources, worldState,
+                    std::max(
+                        resources.observedGpuPeakAtmosphereWaveSpeedMetersPerSecond,
+                        resolvedMetadata.observedPeakAtmosphereWaveSpeedMetersPerSecond
+                    )
+                );
                 publishedSnapshot = true;
             }
         }
@@ -110,6 +124,7 @@ PlanetReadbackMetadata resolveBlockingPlanetReadbackMetadata(
             resources.preRecordPlanetStepCount,
             resources.preRecordPlanetContinuumStepDurationSeconds,
             resources.preRecordAtmosphereDynamicsSubstepDurationSeconds,
+            resources.preRecordObservedGpuPeakAtmosphereWaveSpeedMetersPerSecond,
         };
     }
     return {
@@ -117,6 +132,7 @@ PlanetReadbackMetadata resolveBlockingPlanetReadbackMetadata(
         resources.gpuPlanetCommittedStepCount,
         resources.planetContinuumStepDurationSeconds,
         resources.planetAtmosphereDynamicsSubstepDurationSeconds,
+        resources.observedGpuPeakAtmosphereWaveSpeedMetersPerSecond,
     };
 }
 
@@ -183,7 +199,15 @@ bool syncCurrentPlanetStateBlocking(
         }
         return false;
     }
-    const auto metadata = resolveBlockingPlanetReadbackMetadata(resources, hasUnsubmittedWritesOnCallerBuffer);
+    PlanetReadbackMetadata metadata = resolveBlockingPlanetReadbackMetadata(resources, hasUnsubmittedWritesOnCallerBuffer);
+    if (!hasUnsubmittedWritesOnCallerBuffer &&
+        resources.planetAtmospherePeakWaveSpeedTelemetryValid &&
+        metadata.atmosphereDynamicsSubstepDurationSeconds > 0.0) {
+        const double downloadedPeakWaveSpeed = downloadAtmospherePeakWaveSpeedBlocking(resources);
+        metadata.observedPeakAtmosphereWaveSpeedMetersPerSecond = std::max(
+            metadata.observedPeakAtmosphereWaveSpeedMetersPerSecond, downloadedPeakWaveSpeed
+        );
+    }
 
     const auto planetCellSnapshot = std::span<const engine::gpu::GpuPlanetCellState>{
         resources.planetReadbackScratch.data(), planetCellCount
@@ -212,6 +236,9 @@ bool syncCurrentPlanetStateBlocking(
         resources.activeRecordingCommandBuffer = nullptr;
         resources.protectedPreRecordPlanetBufferIndex = GpuSimulationResources::kPlanetBufferSlotCount;
         resources.protectedPreRecordPlanetAtmosphereBufferIndex = GpuSimulationResources::kPlanetBufferSlotCount;
+        refreshAtmosphereDynamicsSpeedBound(
+            resources, worldState, metadata.observedPeakAtmosphereWaveSpeedMetersPerSecond
+        );
     }
     const std::uint64_t synchronizedGeneration = resources.nextPlanetReadbackGeneration++;
     resources.publishedPlanetReadbackGeneration = synchronizedGeneration;

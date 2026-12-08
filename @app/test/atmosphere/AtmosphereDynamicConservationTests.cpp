@@ -16,7 +16,55 @@ namespace derivean::application::test::atmosphere {
 
 namespace {
 
-bool verifyCrossPolarAdiabaticFlowConservation(const render::device::GraphicsDevice& graphicsDevice) {
+struct RawAtmosphereEnergyBreakdown {
+    double enthalpyJoules = 0.0;
+    double kineticJoules = 0.0;
+    double surfaceGeopotentialJoules = 0.0;
+    double totalPhysicalEnergyJoules = 0.0;
+};
+
+RawAtmosphereEnergyBreakdown computeRawAtmospherePhysicalEnergy(
+    const simulation::sphere::VoronoiSphereGrid& grid,
+    const simulation::planet::PlanetConfiguration& configuration,
+    const simulation::planet::PlanetState& state
+) noexcept {
+    RawAtmosphereEnergyBreakdown breakdown{};
+    const double gravity = std::max(configuration.surfaceGravityMetersPerSecondSquared, 0.0);
+    for (std::uint32_t cellIndex = 0U; cellIndex < grid.totalCellCount; ++cellIndex) {
+        const double cellArea = grid.cellAreasSquareMeters[cellIndex];
+        const double lowerMass = state.atmosphereLowerLayerMassKilogramsPerSquareMeter[cellIndex];
+        const double upperMass = state.atmosphereUpperLayerMassKilogramsPerSquareMeter[cellIndex];
+        const double surfaceElevationMeters =
+            static_cast<double>(static_cast<float>(state.bedrockElevationMeters[cellIndex])) +
+            std::max(static_cast<double>(static_cast<float>(state.fluidDepthMeters[cellIndex])), 0.0);
+        const double lowerKinetic = simulation::planet::computeAtmosphereLayerKineticEnergyJoulesPerSquareMeter(
+            lowerMass,
+            state.atmosphereLowerLayerMomentumComponentX[cellIndex],
+            state.atmosphereLowerLayerMomentumComponentY[cellIndex],
+            state.atmosphereLowerLayerMomentumComponentZ[cellIndex]
+        );
+        const double upperKinetic = simulation::planet::computeAtmosphereLayerKineticEnergyJoulesPerSquareMeter(
+            upperMass,
+            state.atmosphereUpperLayerMomentumComponentX[cellIndex],
+            state.atmosphereUpperLayerMomentumComponentY[cellIndex],
+            state.atmosphereUpperLayerMomentumComponentZ[cellIndex]
+        );
+        breakdown.enthalpyJoules += cellArea * (
+            state.atmosphereLowerLayerEnthalpyJoulesPerSquareMeter[cellIndex] +
+            state.atmosphereUpperLayerEnthalpyJoulesPerSquareMeter[cellIndex]
+        );
+        breakdown.kineticJoules += cellArea * (lowerKinetic + upperKinetic);
+        breakdown.surfaceGeopotentialJoules += cellArea * (lowerMass + upperMass) * gravity * surfaceElevationMeters;
+    }
+    breakdown.totalPhysicalEnergyJoules =
+        breakdown.enthalpyJoules + breakdown.kineticJoules + breakdown.surfaceGeopotentialJoules;
+    return breakdown;
+}
+
+bool runCrossPolarAdiabaticFlowCase(
+    const render::device::GraphicsDevice& graphicsDevice,
+    bool includeMountainRidge
+) {
     constexpr double baselineTemperatureKelvin = 290.0;
     AtmosphereWorldOptions options{};
     options.randomSeed = 3842ULL;
@@ -35,12 +83,11 @@ bool verifyCrossPolarAdiabaticFlowConservation(const render::device::GraphicsDev
     const auto& grid = worldState.planetGrid;
     const double specificHeat = options.atmosphereConfiguration.specificHeatCapacityJoulesPerKilogramKelvin;
 
-    // Seed gentle topography (0..4,000 m) and strong cross-polar solid-body flow around the X axis
-    // (velocity = omega_cross * cross(e_x, n) = (0, -v0 * n_z, +v0 * n_y)) sweeping straight over both poles.
     for (std::uint32_t cellIndex = 0U; cellIndex < grid.totalCellCount; ++cellIndex) {
         const auto& direction = grid.cellDirections[cellIndex];
-        const double ridgeElevationMeters = 4000.0 * std::max(0.0, direction.coordinateX * direction.coordinateZ);
-        worldState.initialPlanetState.bedrockElevationMeters[cellIndex] = ridgeElevationMeters;
+        worldState.initialPlanetState.bedrockElevationMeters[cellIndex] = includeMountainRidge
+            ? (4000.0 * std::max(0.0, direction.coordinateX * direction.coordinateZ))
+            : 0.0;
     }
     simulation::planet::initializeHydrostaticAtmosphereOverOrography(
         grid, worldState.planetConfiguration, baselineTemperatureKelvin, worldState.initialPlanetState
@@ -50,7 +97,6 @@ bool verifyCrossPolarAdiabaticFlowConservation(const render::device::GraphicsDev
     double initialKineticEnergyJoules = 0.0;
     double initialLowerThermalEnergyJoules = 0.0;
     double initialUpperThermalEnergyJoules = 0.0;
-
     for (std::uint32_t cellIndex = 0U; cellIndex < grid.totalCellCount; ++cellIndex) {
         const auto& direction = grid.cellDirections[cellIndex];
         const double cellArea = grid.cellAreasSquareMeters[cellIndex];
@@ -68,7 +114,6 @@ bool verifyCrossPolarAdiabaticFlowConservation(const render::device::GraphicsDev
             lowerMass * specificHeat * lowerTemperature;
         worldState.initialPlanetState.atmosphereUpperLayerEnthalpyJoulesPerSquareMeter[cellIndex] =
             upperMass * specificHeat * upperTemperature;
-
         worldState.initialPlanetState.atmosphereLowerLayerMomentumComponentX[cellIndex] = 0.0;
         worldState.initialPlanetState.atmosphereLowerLayerMomentumComponentY[cellIndex] = lowerMass * velocityY;
         worldState.initialPlanetState.atmosphereLowerLayerMomentumComponentZ[cellIndex] = lowerMass * velocityZ;
@@ -97,6 +142,9 @@ bool verifyCrossPolarAdiabaticFlowConservation(const render::device::GraphicsDev
         grid, worldState.planetConfiguration, worldState.initialPlanetState
     );
 
+    const RawAtmosphereEnergyBreakdown initialRawEnergy =
+        computeRawAtmospherePhysicalEnergy(grid, worldState.planetConfiguration, worldState.initialPlanetState);
+
     render::simulation::GpuSimulationEngine simulationEngine;
     if (!simulationEngine.initialize(graphicsDevice, worldState)) {
         return false;
@@ -111,6 +159,8 @@ bool verifyCrossPolarAdiabaticFlowConservation(const render::device::GraphicsDev
 
     const auto& state = worldState.currentPlanetState;
     const auto& diagnostics = worldState.latestPlanetDiagnostics;
+    const RawAtmosphereEnergyBreakdown finalRawEnergy =
+        computeRawAtmospherePhysicalEnergy(grid, worldState.planetConfiguration, state);
     const double globalMeanColumnMass =
         diagnostics.totalAtmosphereMassKilograms / grid.totalSurfaceAreaSquareMeters;
     const double polarSineThreshold = std::sin(80.0 * std::numbers::pi / 180.0);
@@ -118,7 +168,6 @@ bool verifyCrossPolarAdiabaticFlowConservation(const render::device::GraphicsDev
     double minimumPolarColumnMass = std::numeric_limits<double>::max();
     std::uint32_t polarCellCount = 0U;
     bool allFiniteAndPositive = true;
-
     for (std::uint32_t cellIndex = 0U; cellIndex < grid.totalCellCount; ++cellIndex) {
         const double lowerMass = state.atmosphereLowerLayerMassKilogramsPerSquareMeter[cellIndex];
         const double upperMass = state.atmosphereUpperLayerMassKilogramsPerSquareMeter[cellIndex];
@@ -138,11 +187,19 @@ bool verifyCrossPolarAdiabaticFlowConservation(const render::device::GraphicsDev
 
     const double polarMaximumRatio = maximumPolarColumnMass / std::max(globalMeanColumnMass, 1.0);
     const double polarMinimumRatio = minimumPolarColumnMass / std::max(globalMeanColumnMass, 1.0);
-    const double kineticLossJoules = initialKineticEnergyJoules - diagnostics.totalAtmosphereKineticEnergyJoules;
-    const double thermalGainJoules =
-        (diagnostics.totalLowerAtmosphereThermalEnergyJoules + diagnostics.totalUpperAtmosphereThermalEnergyJoules) -
-        (initialLowerThermalEnergyJoules + initialUpperThermalEnergyJoules);
+    const double kineticLossJoules = initialRawEnergy.kineticJoules - finalRawEnergy.kineticJoules;
+    const double thermalGainJoules = finalRawEnergy.enthalpyJoules - initialRawEnergy.enthalpyJoules;
+    const double geopotentialChangeJoules =
+        finalRawEnergy.surfaceGeopotentialJoules - initialRawEnergy.surfaceGeopotentialJoules;
+    const double rawTotalEnergyRelativeDrift =
+        (finalRawEnergy.totalPhysicalEnergyJoules - initialRawEnergy.totalPhysicalEnergyJoules) /
+        std::max(initialRawEnergy.totalPhysicalEnergyJoules, 1.0);
+    const double dissipationClosureError =
+        std::abs((thermalGainJoules + geopotentialChangeJoules) - kineticLossJoules) /
+        std::max(initialRawEnergy.totalPhysicalEnergyJoules, 1.0);
     const double surfaceAtmosphereResidual = std::abs(computeSurfaceAndAtmosphereNormalizedEnergyResidual(worldState));
+    const double courantLimit = worldState.planetConfiguration.atmosphereConfiguration.maximumAtmosphereCourantNumber;
+    const char* caseLabel = includeMountainRidge ? "mountain" : "flat";
 
     const bool passed =
         allFiniteAndPositive &&
@@ -152,98 +209,40 @@ bool verifyCrossPolarAdiabaticFlowConservation(const render::device::GraphicsDev
         diagnostics.maximumUpperAtmosphereWindSpeedMetersPerSecond > 5.0 &&
         kineticLossJoules > 0.0 &&
         thermalGainJoules > 0.0 &&
+        (!includeMountainRidge || std::abs(geopotentialChangeJoules) > 1.0e19) &&
+        diagnostics.totalAtmosphereSurfaceGeopotentialWorkJoules == 0.0 &&
+        diagnostics.atmosphereCourantFriedrichsLewyNumber <= courantLimit + 1.0e-6 &&
+        std::abs(rawTotalEnergyRelativeDrift) < 1.0e-9 &&
+        dissipationClosureError < 1.0e-9 &&
         std::abs(diagnostics.relativeAtmosphereMassDrift) < 1.0e-8 &&
         std::abs(diagnostics.relativeEnergyBudgetDrift) < 1.0e-9 &&
         surfaceAtmosphereResidual < 1.0e-8;
     if (!passed) {
         std::fprintf(
             stderr,
-            "[test-atmosphere-dynamics] FAILED (cross-polar conservation): finite=%d polarRatio=%.3f..%.3f "
-            "kineticLoss=%.3e thermalGain=%.3e massDrift=%.3e energyDrift=%.3e residual=%.3e\n",
-            allFiniteAndPositive ? 1 : 0,
-            polarMinimumRatio,
-            polarMaximumRatio,
-            kineticLossJoules,
-            thermalGainJoules,
-            diagnostics.relativeAtmosphereMassDrift,
-            diagnostics.relativeEnergyBudgetDrift,
-            surfaceAtmosphereResidual
+            "[test-atmosphere-dynamics] FAILED (cross-polar %s): finite=%d polar=%.3f..%.3f dK=%.3e dH=%.3e "
+            "dPhi=%.3e rawDrift=%.3e diagDrift=%.3e cfl=%.4f\n",
+            caseLabel, allFiniteAndPositive ? 1 : 0, polarMinimumRatio, polarMaximumRatio, kineticLossJoules,
+            thermalGainJoules, geopotentialChangeJoules, rawTotalEnergyRelativeDrift,
+            diagnostics.relativeEnergyBudgetDrift, diagnostics.atmosphereCourantFriedrichsLewyNumber
         );
         return false;
     }
 
     std::printf(
-        "[test-atmosphere-dynamics] cross-polar flow (+2d): polarMassRatio=%.3f..%.3f "
-        "dragHeat=%.3e J massDrift=%+.2e energyDrift=%+.2e\n",
-        polarMinimumRatio,
-        polarMaximumRatio,
-        thermalGainJoules,
-        diagnostics.relativeAtmosphereMassDrift,
-        diagnostics.relativeEnergyBudgetDrift
+        "[test-atmosphere-dynamics] cross-polar flow (%s, +2d): polarMassRatio=%.3f..%.3f dPhi=%+.3e J "
+        "dragHeat=%.3e J rawEnergyDrift=%+.2e massDrift=%+.2e\n",
+        caseLabel, polarMinimumRatio, polarMaximumRatio, geopotentialChangeJoules, thermalGainJoules,
+        rawTotalEnergyRelativeDrift, diagnostics.relativeAtmosphereMassDrift
     );
-    return true;
-}
-
-bool verifyCoupledSolarRadiativeDynamicsClosure(const render::device::GraphicsDevice& graphicsDevice) {
-    AtmosphereWorldOptions options{};
-    options.randomSeed = 3843ULL;
-    options.enablePlanetaryAtmosphere = true;
-    options.enableRadiativeCoolingToSpace = true;
-    options.enableSolarInsolation = true;
-    options.enableInteriorGeothermalHeat = true;
-    options.enableRadiogenicDecay = true;
-    options.initialMeanTemperatureKelvin = 310.0;
-    options.referenceFluidDepthMeters = 200.0;
-    options.atmosphereConfiguration.enableAtmosphericDynamics = true;
-
-    engine::world::SimulationWorldState worldState = createAtmosphereContractWorld(options);
-    const auto expectedPlan = simulation::pipeline::compileProductionSimulationPlan(worldState.planetConfiguration);
-
-    render::simulation::GpuSimulationEngine simulationEngine;
-    if (!simulationEngine.initialize(graphicsDevice, worldState)) {
-        return false;
-    }
-    const bool evolved = advanceAtmosphereDynamicsStepsAndSync(
-        graphicsDevice, simulationEngine, worldState, 4, 21600.0
-    );
-    const auto dispatchTrace = simulationEngine.executionDispatchTrace();
-    simulationEngine.shutdown();
-    if (!evolved) {
-        return false;
-    }
-
-    const auto& diagnostics = worldState.latestPlanetDiagnostics;
-    const double surfaceAtmosphereResidual = std::abs(computeSurfaceAndAtmosphereNormalizedEnergyResidual(worldState));
-    const bool passMaskMatches =
-        expectedPlan.isValid &&
-        dispatchTrace.lastPlanetStepPassMask == expectedPlan.planetStepGraph.activeDispatchPassIdentifierMask;
-    const bool passed =
-        passMaskMatches &&
-        diagnostics.atmosphereCourantFriedrichsLewyNumber > 0.0 &&
-        diagnostics.atmosphereCourantFriedrichsLewyNumber < 0.6 &&
-        std::abs(diagnostics.relativeAtmosphereMassDrift) < 1.0e-10 &&
-        std::abs(diagnostics.relativeEnergyBudgetDrift) < 1.0e-9 &&
-        surfaceAtmosphereResidual < 1.0e-7;
-    if (!passed) {
-        std::fprintf(
-            stderr,
-            "[test-atmosphere-dynamics] FAILED (coupled solar+dynamics): passMask=%d courant=%.3f "
-            "massDrift=%.3e energyDrift=%.3e residual=%.3e\n",
-            passMaskMatches ? 1 : 0,
-            diagnostics.atmosphereCourantFriedrichsLewyNumber,
-            diagnostics.relativeAtmosphereMassDrift,
-            diagnostics.relativeEnergyBudgetDrift,
-            surfaceAtmosphereResidual
-        );
-        return false;
-    }
     return true;
 }
 
 } // namespace
 
 bool verifyAtmosphereDynamicConservation(const render::device::GraphicsDevice& graphicsDevice) {
-    return verifyCrossPolarAdiabaticFlowConservation(graphicsDevice) &&
+    return runCrossPolarAdiabaticFlowCase(graphicsDevice, true) &&
+           runCrossPolarAdiabaticFlowCase(graphicsDevice, false) &&
            verifyCoupledSolarRadiativeDynamicsClosure(graphicsDevice);
 }
 

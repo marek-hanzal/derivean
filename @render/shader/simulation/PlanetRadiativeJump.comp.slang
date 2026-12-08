@@ -1,6 +1,7 @@
-// Deep-time planetary cell update. The interval forcing, atmosphere, mantle exchange, and committed material state use a single cell snapshot. (573 lines)
+// Deep-time planetary cell update. The interval forcing, atmosphere, mantle exchange, and committed material state use a single cell snapshot. (594 lines)
 #include "simulation/PlanetMantleLayerState.slang"
 #include "simulation/atmosphere/AtmosphereEnergyAccounting.slang"
+#include "simulation/atmosphere/AtmosphereGeopotentialAccounting.slang"
 #include "simulation/atmosphere/PlanetAtmosphereCellState.slang"
 #include "simulation/atmosphere/PlanetAtmosphereUniforms.slang"
 #include "simulation/atmosphere/TwoLayerAtmosphereColumnDriver.slang"
@@ -85,8 +86,18 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
     const bool applyRadiativeCooling = (uniforms.radiativeCoolingAndCrustSolidus.x > 0.5);
     const bool applySolarInsolation = uniforms.sunDirectionAndSolarConstant.w > 0.0;
     const bool atmosphereEnabled = (atmosphereUniforms.atmosphereFlagsAndThermodynamics.x > 0.5);
+    const float atmosphereSurfaceGravity = max(atmosphereUniforms.atmosphereGravityAndReserved.x, 0.0);
     if (atmosphereEnabled) {
+        const float pendingOutgassingMass = max(0.0, atmosphereState.outgassingSourceAndInstantaneousFluxes.x);
         consumeAtmosphereOutgassingSourceGpu(atmosphereState);
+        if (pendingOutgassingMass > 0.0) {
+            const float2 initialSurfaceGeopotentialDoubleSingle = computeSurfaceGeopotentialDoubleSingleGpu(
+                atmosphereSurfaceGravity, cellState.substrateAndMaterial.x, cellState.depthAndMomentum.x
+            );
+            recordAtmosphereOutgassedSurfaceGeopotentialGpu(
+                atmosphereState, pendingOutgassingMass, initialSurfaceGeopotentialDoubleSingle
+            );
+        }
     }
     const float totalAtmosphereColumnMass =
         max(0.0, atmosphereState.layerColumnMassDoubleSingle.x + atmosphereState.layerColumnMassDoubleSingle.y) +
@@ -465,6 +476,16 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
         updatedBedrockElevation,
         updatedMaterialIndex
     );
+    if (atmosphereEnabled) {
+        recordAtmosphereSurfaceBoundaryWorkGpu(
+            atmosphereState,
+            atmosphereSurfaceGravity,
+            cellState.substrateAndMaterial.x,
+            cellState.depthAndMomentum.x,
+            updatedBedrockElevation,
+            fluidDepthMeters
+        );
+    }
 
     float outgoingFlux = 0.0;
     float instantaneousSurfaceNetFlux = 0.0;

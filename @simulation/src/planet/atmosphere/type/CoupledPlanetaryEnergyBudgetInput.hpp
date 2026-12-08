@@ -23,9 +23,17 @@ struct CoupledPlanetaryEnergyBudgetInput {
     double totalRadiogenicEnergyJoules = 0.0;
     double totalOutgassedAtmosphereEnergyJoules = 0.0;
 
-    // Issue #384: Atmospheric kinetic energy K = sum_i A_i (|P_1|^2/(2 m_1) + |P_2|^2/(2 m_2)) [J].
+    // Issue #384: Atmospheric kinetic energy K = sum_i A_i (|P_1|^2/(2 m_1) + |P_2|^2/(2 m_2)) [J],
+    // hydrostatic surface geopotential energy sum_i A_i (m_1 + m_2) * Phi_surface [J]
+    // (Suarez & Takacs 1995 §3.2 eq. 23; Berrisford et al. 2011 §4.4 eq. 9),
+    // outgassed surface geopotential energy [J], and moving-surface boundary lifting work [J]
+    // (identically zero on stationary topography).
     double atmosphereKineticEnergyJoules = 0.0;
     double initialAtmosphereKineticEnergyJoules = 0.0;
+    double atmosphereSurfaceGeopotentialEnergyJoules = 0.0;
+    double initialAtmosphereSurfaceGeopotentialEnergyJoules = 0.0;
+    double totalOutgassedAtmosphereSurfaceGeopotentialEnergyJoules = 0.0;
+    double totalAtmosphereSurfaceGeopotentialWorkJoules = 0.0;
 };
 
 } // namespace derivean::simulation::planet

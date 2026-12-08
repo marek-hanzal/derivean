@@ -28,6 +28,11 @@ void resolveGpuFrameSubmissionFence(
     }
 
     const auto frame = std::exchange(resources.pendingFrameSubmission, {});
+    if (frame.simulationRecordingRejected) {
+        retireCompletedSubmissionFences(resources, false);
+        enqueueOrReleaseRetiredSubmissionFence(resources, submittedFence);
+        return;
+    }
     if (frame.recordedPlanetReset) {
         auto& world = *frame.worldState;
         world.currentPlanetState = world.initialPlanetState;

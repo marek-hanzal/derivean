@@ -35,7 +35,8 @@ float2 multiplyDoubleSinglePairGpu(float2 firstValue, float2 secondValue) {
     return float2(productHigh, productLow);
 }
 
-// Fast-math-safe 48-bit double-single division via two Karp-Markstein residual refinements.
+// Fast-math-safe 48-bit double-single three-term residual-refined division
+// (Hida, Li, & Bailey 2001; Joldes, Muller, & Popescu 2017).
 float2 divideDoubleSinglePairGpu(float2 numerator, float2 denominator) {
     if (denominator.x == 0.0 && denominator.y == 0.0) {
         return float2(0.0, 0.0);

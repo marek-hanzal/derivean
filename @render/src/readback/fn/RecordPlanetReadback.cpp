@@ -41,6 +41,17 @@ void recordPlanetReadback(
     SDL_DownloadFromGPUBuffer(copyPass, &planetSource, &planetDestination);
     SDL_DownloadFromGPUBuffer(copyPass, &mantleSource, &mantleDestination);
     SDL_DownloadFromGPUBuffer(copyPass, &atmosphereSource, &atmosphereDestination);
+    const bool includesAtmospherePeakWaveSpeedTelemetry =
+        resources.planetAtmospherePeakWaveSpeedTelemetryValid &&
+        resources.planetAtmospherePeakWaveSpeedBuffer != nullptr &&
+        resources.planetAtmospherePeakWaveSpeedDownloadBuffer != nullptr;
+    if (includesAtmospherePeakWaveSpeedTelemetry) {
+        const SDL_GPUBufferRegion waveSpeedSource{resources.planetAtmospherePeakWaveSpeedBuffer, 0U, 16U};
+        const SDL_GPUTransferBufferLocation waveSpeedDestination{
+            resources.planetAtmospherePeakWaveSpeedDownloadBuffer, 0U
+        };
+        SDL_DownloadFromGPUBuffer(copyPass, &waveSpeedSource, &waveSpeedDestination);
+    }
     SDL_EndGPUCopyPass(copyPass);
 
     resources.deferredPlanetReadbackRequested = false;
@@ -49,6 +60,8 @@ void recordPlanetReadback(
         resources.gpuPlanetCommittedStepCount,
         resources.planetContinuumStepDurationSeconds,
         resources.planetAtmosphereDynamicsSubstepDurationSeconds,
+        resources.observedGpuPeakAtmosphereWaveSpeedMetersPerSecond,
+        includesAtmospherePeakWaveSpeedTelemetry,
     };
 }
 

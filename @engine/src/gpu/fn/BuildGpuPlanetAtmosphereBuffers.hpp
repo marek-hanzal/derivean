@@ -8,7 +8,7 @@
 namespace derivean::engine::gpu {
 
 // Packs initial or reset per-cell 2-layer atmosphere state from PlanetState into 16-byte-aligned
-// 48-bit double-single GPU storage records matching GpuPlanetAtmosphereCellState (112 B).
+// 48-bit double-single GPU storage records matching GpuPlanetAtmosphereCellState (128 B).
 std::vector<GpuPlanetAtmosphereCellState> buildGpuPlanetInitialAtmosphereCellStates(
     const simulation::planet::PlanetState& planetState
 );

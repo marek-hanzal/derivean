@@ -55,11 +55,13 @@ engine::world::FrameDiagnosticReport recordSimulationAndCaptureTelemetry(
                     engine::world::kCanonicalMicroStepSeconds,
                     isLastMicroStep && requestPlanetSnapshot
                 )) {
-                if (singleStepRequested) {
-                    ++worldState.pendingSingleStepCount;
-                } else {
-                    worldState.microStepAccumulatorSeconds +=
-                        (fixedMicroStepCount - microStep) * engine::world::kCanonicalMicroStepSeconds;
+                if (!simulationEngine.wasFrameSimulationRecordingRolledBack()) {
+                    if (singleStepRequested) {
+                        ++worldState.pendingSingleStepCount;
+                    } else {
+                        worldState.microStepAccumulatorSeconds +=
+                            (fixedMicroStepCount - microStep) * engine::world::kCanonicalMicroStepSeconds;
+                    }
                 }
                 break;
             }

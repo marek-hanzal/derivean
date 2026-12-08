@@ -2,6 +2,8 @@
 
 #include "planet/atmosphere/type/CoupledPlanetaryEnergyBudgetInput.hpp"
 
+#include <algorithm>
+
 namespace derivean::simulation::planet {
 
 // Exact relative atmosphere mass closure accounting for external outgassing (#383, #102, #18):
@@ -52,8 +54,11 @@ inline double computeCoupledPlanetaryEnergyBudgetDrift(
     const double atmosphereEnergyDeltaJoules =
         (input.lowerAtmosphereThermalEnergyJoules - input.initialLowerAtmosphereThermalEnergyJoules) +
         (input.upperAtmosphereThermalEnergyJoules - input.initialUpperAtmosphereThermalEnergyJoules) +
-        (input.atmosphereKineticEnergyJoules - input.initialAtmosphereKineticEnergyJoules) -
-        input.totalOutgassedAtmosphereEnergyJoules;
+        (input.atmosphereKineticEnergyJoules - input.initialAtmosphereKineticEnergyJoules) +
+        (input.atmosphereSurfaceGeopotentialEnergyJoules - input.initialAtmosphereSurfaceGeopotentialEnergyJoules) -
+        input.totalOutgassedAtmosphereEnergyJoules -
+        input.totalOutgassedAtmosphereSurfaceGeopotentialEnergyJoules -
+        input.totalAtmosphereSurfaceGeopotentialWorkJoules;
     const double surfaceAtmosphereAndRadiationDeltaJoules =
         (input.surfaceThermalEnergyJoules - input.initialSurfaceThermalEnergyJoules) +
         atmosphereEnergyDeltaJoules +
@@ -64,7 +69,9 @@ inline double computeCoupledPlanetaryEnergyBudgetDrift(
         input.initialLowerAtmosphereThermalEnergyJoules +
         input.initialUpperAtmosphereThermalEnergyJoules +
         input.initialAtmosphereKineticEnergyJoules +
-        input.totalOutgassedAtmosphereEnergyJoules;
+        std::max(input.initialAtmosphereSurfaceGeopotentialEnergyJoules, 0.0) +
+        input.totalOutgassedAtmosphereEnergyJoules +
+        std::max(input.totalOutgassedAtmosphereSurfaceGeopotentialEnergyJoules, 0.0);
 
     if (input.interiorEnergyCoupled && input.initialMantleThermalEnergyJoules > 0.0) {
         const double coupledResidualJoules =

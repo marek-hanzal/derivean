@@ -1,6 +1,6 @@
 #pragma once
 
-// Keep the seven 16-byte rows in sync with @engine/src/gpu/type/GpuPlanetAtmosphereCellState.hpp.
+// Keep the eight 16-byte rows in sync with @engine/src/gpu/type/GpuPlanetAtmosphereCellState.hpp.
 struct PlanetAtmosphereCellState {
     // x = lowerMassHigh, y = lowerMassLow, z = upperMassHigh, w = upperMassLow [kg/m^2]
     float4 layerColumnMassDoubleSingle;
@@ -17,4 +17,7 @@ struct PlanetAtmosphereCellState {
     float4 outgassingSourceAndInstantaneousFluxes;
     // x = outgassedMassHigh, y = outgassedMassLow, z = outgassedEnthalpyHigh, w = outgassedEnthalpyLow
     float4 cumulativeOutgassedLedger;
+    // x = surfaceGeopotentialWorkHigh, y = surfaceGeopotentialWorkLow,
+    // z = outgassedSurfaceGeopotentialHigh, w = outgassedSurfaceGeopotentialLow [J/m^2]
+    float4 cumulativeSurfaceAndOutgassedGeopotentialLedger;
 };
