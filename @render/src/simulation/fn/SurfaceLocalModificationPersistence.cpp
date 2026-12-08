@@ -1,6 +1,6 @@
 // Cohesive physical-location persistent modified surface site lifecycle, GPU-only incremental timeline
 // evolution (including orbital macro-warp radiative cooling), bounded run-length event archiving (#137),
-// bounded LRU snapshot eviction, and 3-state domain materialization synchronization (#113, 1014 lines).
+// bounded LRU snapshot eviction, and 3-state domain materialization synchronization (#113, 1016 lines).
 #include "simulation/fn/SurfaceLocalModificationPersistence.hpp"
 
 #include "gpu/constant/GpuSurfaceDomainConstants.hpp"
@@ -551,6 +551,10 @@ bool commitLocalSurfaceModification(
     if (resources.gpuDevice == nullptr || requestedModification.radiusMeters <= 0.0) {
         return false;
     }
+    // Replay owns the resident surface until arrival, and an orbital warp can supersede its epoch.
+    if (persistence.replayState.isActive || worldState.orbitalMacroEpoch != persistence.activeSurfaceBufferMacroEpoch) {
+        return false;
+    }
     advancePendingAsyncSurfaceCacheCapture(resources, persistence, true);
 
     if (std::abs(resources.gpuPlanetCommittedElapsedSeconds - worldState.lastSyncedPlanetTimeSeconds) > 1.0e-9 ||
@@ -560,10 +564,8 @@ bool commitLocalSurfaceModification(
 
     // Match live physics while a camera reanchor is ahead of the resident GPU surface.
     const bool hasUnsyncedLiveSurfaceShift =
-        worldState.orbitalMacroEpoch == persistence.activeSurfaceBufferMacroEpoch &&
-        !persistence.replayState.isActive &&
-        (std::abs(worldState.pendingGpuShiftEastMeters) > 1.0e-6 ||
-         std::abs(worldState.pendingGpuShiftNorthMeters) > 1.0e-6);
+        std::abs(worldState.pendingGpuShiftEastMeters) > 1.0e-6 ||
+        std::abs(worldState.pendingGpuShiftNorthMeters) > 1.0e-6;
     const auto& committedSurfaceAnchor =
         hasUnsyncedLiveSurfaceShift ? persistence.activeRegionHistory.currentAnchor : worldState.surfaceAnchor;
 
