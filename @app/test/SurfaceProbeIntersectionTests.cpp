@@ -7,6 +7,7 @@
 #include "planet/fn/InitializePlanetState.hpp"
 #include "player/fn/StepPlayerLocomotion.hpp"
 #include "simulation/service/GpuSimulationEngine.hpp"
+#include "world/constant/LocalSurfaceColorDepth.hpp"
 #include "world/fn/SimulationWorldFunctions.hpp"
 #include "world/service/WorldRenderer.hpp"
 
@@ -138,7 +139,8 @@ bool verifySurfaceProbeIntersections(const render::device::GraphicsDevice& graph
         if (reversedDepth <= 0.0f) {
             return false;
         }
-        const glm::vec4 position = glm::inverse(viewProjection) * glm::vec4{0.0f, 0.0f, reversedDepth, 1.0f};
+        const float projectionDepth = reversedDepth / render::world::localSurfaceColorDepthScale;
+        const glm::vec4 position = glm::inverse(viewProjection) * glm::vec4{0.0f, 0.0f, projectionDepth, 1.0f};
         hit = glm::vec3(position) / position.w;
         return true;
     };
