@@ -2,7 +2,7 @@
 // texel-derived 4-cascade rotated Poisson PCF cast terrain shadows (zero acne & bounded cliff attachment),
 // Planck (1901) + Wyman-Sloan-Shirley (2013) CIE 1931 blackbody accuracy & 700 K continuity against
 // BlackbodyRadiation.cpp, orbital-to-surface transition parity across midday/golden-hour/twilight,
-// and watertight globe / flat map rendering, including cardinal voxel-wall illumination and horizon lithology (1144 lines).
+// and watertight globe / flat map rendering, including cardinal voxel-wall illumination and horizon lithology (1142 lines).
 #include "GpuContractTests.hpp"
 #include "HorizonLithologyContractTests.hpp"
 #include "ShadowCascadeBasisTests.hpp"
@@ -15,6 +15,7 @@
 #include "material/fn/BlackbodyRadiation.hpp"
 #include "material/fn/MaterialCatalog.hpp"
 #include "math/fn/Vector3DoubleOperations.hpp"
+#include "lighting/fn/CoolSurfaceForLightingFixture.hpp"
 #include "simulation/service/GpuSimulationEngine.hpp"
 #include "world/lifecycle/fn/SimulationWorldLifecycle.hpp"
 #include "world/transition/fn/RequestSurfaceTransition.hpp"
@@ -229,12 +230,9 @@ bool verifySurfaceLightingAndCastShadows(const render::device::GraphicsDevice& g
         return false;
     }
 
-    // Cool crust solidly so thermal emission is zero and pure solar + shadow + sky shading is measured.
-    {
-        SDL_GPUCommandBuffer* coolCmd = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
-        engine.dispatchRadiativeTimeJump(coolCmd, world, 150.0 * 365.25 * 86400.0);
-        SDL_SubmitGPUCommandBuffer(coolCmd);
-        SDL_WaitForGPUIdle(graphicsDevice.deviceHandle());
+    // Cool the crust until solar and sky lighting can be measured without volcanic emission.
+    if (!coolSurfaceForLightingFixture(graphicsDevice.deviceHandle(), engine, world)) {
+        return false;
     }
 
     constexpr std::uint32_t kW = 640U;

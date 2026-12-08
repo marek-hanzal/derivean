@@ -2,7 +2,7 @@
 // Reversed-Z terrain and planet occlusion, pressure-gated Rayleigh/Mie sky dome and illuminated limb
 // and pressure-coupled terrain/orbital lighting (0 Pa vacuum vs 101,325 Pa 1-bar across grazing Sun,
 // cast shadows, and deep night), and deterministic sidereal starfield rotating with planetary spin phase
-// from evaluatePlanetaryAstronomy (1247 lines).
+// from evaluatePlanetaryAstronomy (1245 lines).
 #include "GpuContractTests.hpp"
 
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
@@ -12,6 +12,7 @@
 #include "gpu/type/GpuSurfaceCellState.hpp"
 #include "material/fn/MaterialCatalog.hpp"
 #include "math/fn/Vector3DoubleOperations.hpp"
+#include "lighting/fn/CoolSurfaceForLightingFixture.hpp"
 #include "simulation/service/GpuSimulationEngine.hpp"
 #include "sky/fn/BuildSkyDomeUniforms.hpp"
 #include "world/lifecycle/fn/SimulationWorldLifecycle.hpp"
@@ -149,12 +150,9 @@ bool verifySkyDomeAndPhysicalSun126(const render::device::GraphicsDevice& graphi
         return false;
     }
 
-    // Cool the crust solidly so zero volcanic thermal glow confounds solar disc / sky / occlusion measurements.
-    {
-        SDL_GPUCommandBuffer* coolingCommandBuffer = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
-        simulationEngine.dispatchRadiativeTimeJump(coolingCommandBuffer, worldState, 150.0 * 365.25 * 86400.0);
-        SDL_SubmitGPUCommandBuffer(coolingCommandBuffer);
-        SDL_WaitForGPUIdle(graphicsDevice.deviceHandle());
+    // Cool the crust until solar and sky lighting can be measured without volcanic emission.
+    if (!coolSurfaceForLightingFixture(graphicsDevice.deviceHandle(), simulationEngine, worldState)) {
+        return false;
     }
 
     constexpr std::uint32_t renderWidth = 640U;
