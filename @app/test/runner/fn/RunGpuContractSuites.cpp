@@ -139,6 +139,7 @@ constexpr GpuContractSuite suites[]{
     {"surface-shift-depth", "surfaceShiftDepth169", runDeviceContract<verifySurfaceShiftDepth>},
     {"surface-interior-shift", "surfaceInteriorShift188", runDeviceContract<verifySurfaceInteriorShift>},
     {"surface-ledger-precision", "surfaceLedgerPrecision227", runDeviceContract<verifySurfaceLedgerPrecision>},
+    {"surface-edit-composite-ledger", "surfaceEditCompositeLedger354", runDeviceContract<verifySurfaceEditAndCompositeLedgerPrecision>},
     {"near-surface-motion", "nearSurfaceMotion244", runDeviceContract<verifyNearSurfaceMotion>},
     {"submerged-light", "submergedLight285", runDeviceContract<verifySubmergedLight>},
     {"route", "routePersistence113", runDeviceContract<verifyRouteIndependenceAndLocalPersistence113>, false, "route113"},
