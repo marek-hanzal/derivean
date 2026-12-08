@@ -19,6 +19,12 @@ GlobeRaycastHit raycastOrbitalGlobe(
     float flatZoom
 ) noexcept;
 
+// Clamp the center so a map taller than the viewport ends at the pole. Smaller maps stay centered.
+[[nodiscard]] float clampOrbitalFlatMapCenterLatitude(
+    float centerLatitudeRadians,
+    float verticalProjectionScale
+) noexcept;
+
 // Raycasts normalized screen coordinates [0..1] onto the 2:1 equirectangular flat planet map
 // using East-positive center longitude and North-positive center latitude in radians.
 [[nodiscard]] GlobeRaycastHit raycastOrbitalFlatMap(

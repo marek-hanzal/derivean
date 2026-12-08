@@ -1,4 +1,4 @@
-// Cohesive desktop application loop owning fixed 1/60 s split-clock micro-stepping, orbit-only time-warp dispatch, adaptive ground-to-space projection, and SDL_GPU presentation (304 lines).
+// Cohesive desktop application loop owning fixed 1/60 s split-clock micro-stepping, orbit-only time-warp dispatch, adaptive ground-to-space projection, and SDL_GPU presentation (309 lines).
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
 #include "camera/fn/CameraOperations.hpp"
 #include "device/service/GraphicsDevice.hpp"
@@ -150,10 +150,15 @@ int main(int /*argumentCount*/, char** /*argumentValues*/) {
 
         const bool orbitalWarpPending = engine::world::hasActiveOrbitalTimeWarpWork(worldState);
 
+        const float diagnosticAspectRatio =
+            worldState.activeViewMode == engine::camera::ViewMode::OrbitalGlobe &&
+            worldState.cameraState.orbitalFlatMapEnabled
+            ? application::input::computeWindowPixelAspectRatio(mainWindow, aspectRatio)
+            : aspectRatio;
         const engine::world::FrameDiagnosticReport report = engine::world::buildFrameDiagnosticReport(
             worldState,
             gpuSimulationEngine.latestProbeResult(),
-            aspectRatio,
+            diagnosticAspectRatio,
             inputState.pointerNormalizedX,
             inputState.pointerNormalizedY,
             smoothedFramesPerSecond,
