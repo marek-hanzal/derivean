@@ -1,4 +1,4 @@
-// Records the world render passes together so the globe, local surface, horizon, shadows and sky share the same camera and render targets (1325 lines).
+// Records the world render passes together so the globe, local surface, horizon, shadows and sky share the same camera and render targets (1332 lines).
 #include "world/service/WorldRenderer.hpp"
 
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
@@ -53,6 +53,8 @@ constexpr std::uint32_t kSurfaceRenderQuadByteSize = 64U;
 constexpr std::uint32_t kMaxHorizonSeamTriangles = engine::gpu::kMaxHorizonSeamTriangles;
 constexpr std::uint32_t kNearHorizonSubdivN = 48U;
 constexpr std::uint32_t kNearHorizonSubdivMultiplier = kNearHorizonSubdivN * kNearHorizonSubdivN;
+constexpr float kHorizonParentBlendStartAltitudeMeters = 350000.0f;
+constexpr float kHorizonCoarseAltitudeMeters = 400000.0f;
 using engine::gpu::GpuHorizonSeamTriangle;
 
 SDL_GPUGraphicsPipeline* acquireSurfaceShadowPipeline(
@@ -514,7 +516,7 @@ void WorldRenderer::drawWorld(
     // - Tier 2 (alt > 400 km, orbital space): full 360 deg planet sphere, 1-to-1 Delaunay (~245k verts)
     const float cameraAltitudeMeters = std::max(0.0f, cameraPositionMeters.y);
     const std::uint32_t targetHorizonTier =
-        (cameraAltitudeMeters > 400000.0f) ? 2U : ((cameraAltitudeMeters > 60000.0f) ? 1U : 0U);
+        (cameraAltitudeMeters > kHorizonCoarseAltitudeMeters) ? 2U : ((cameraAltitudeMeters > 60000.0f) ? 1U : 0U);
     const float localDomainsMaxAltitudeMeters =
         static_cast<float>(engine::gpu::gpuSurfaceLocalDomainsMaxAltitudeMeters);
     SDL_GPUBuffer* materialTableBuffer = gpuSimulationEngine.materialTableBuffer();
@@ -1278,6 +1280,11 @@ void WorldRenderer::drawWorld(
                     static_cast<float>(worldState.surfaceAnchor.northAxis.coordinateZ),
                     horizonRadialBiasMeters,
                 };
+                if (targetHorizonTier == 1U) {
+                    horizonGlobeUniforms.flatMapScale.w = glm::smoothstep(
+                        kHorizonParentBlendStartAltitudeMeters, kHorizonCoarseAltitudeMeters, cameraAltitudeMeters
+                    );
+                }
                 SDL_PushGPUVertexUniformData(commandBuffer, 0U, &horizonGlobeUniforms, sizeof(horizonGlobeUniforms));
                 SDL_DrawGPUPrimitives(renderPass, horizonGlobeVertexCount_ * subdivMultiplier, 1U, 0U, 0U);
             }
