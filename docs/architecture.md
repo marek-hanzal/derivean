@@ -127,6 +127,12 @@ The mechanical rule takes only unloaded length $L$, area $A$, Young's modulus $E
 
 The specimen uses an isotropic aggregate modulus of about 171.14 GPa, calculated as $9KG/(3K+G)$ from measured forsterite data at ambient pressure and 1200 K. That tabulated temperature falls inside the ten-minute solid layer's thermal range, approximately 1121 K at the surface to 1359 K at the solidus. The single modulus approximates the hot silicate layer as a homogeneous elastic specimen. The fixture holds the thermal profile fixed and models small, recoverable strain in isolation. Rock texture, depth-dependent stiffness, creep, permanent deformation and fracture are outside this model. [Elasticity references](credits.md#solid-elasticity)
 
+### Elastic shear of the same specimen
+
+Launch `derivean --elastic-shear` to apply a tangential force to the upper face of the same ten-minute specimen. The opposing face stays fixed. The same 1 cm square section gives 1 and 2 MPa of shear stress at 100 and 200 N. The pure shear law accepts a signed force $F$, loaded area $A$, separation $L$ and shear modulus $G$. For small reversible strain it returns $\tau=F/A$, $\gamma=\tau/G$, lateral displacement $\Delta x=L\gamma$ and stored work $F\,\Delta x/2$. Reversing the force reverses displacement while preserving stored energy at equal force magnitude.
+
+The fixture uses the Table 18 forsterite shear modulus of 68.6 GPa at 1200 K as the same homogeneous silicate proxy. Loads are prescribed and the thermal snapshot is held fixed. The drawing exaggerates lateral displacement and holds the base fixed. The vertical line marks the unloaded edge. [Elasticity references](credits.md#solid-elasticity)
+
 ## Module ownership
 
 | Module | Ownership |

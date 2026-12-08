@@ -7,7 +7,7 @@
 
 namespace derivean::application::ui {
 
-bool DiagnosticHud::initializeElasticSamplePreview() {
+bool DiagnosticHud::initializeElasticSamplePreview(ElasticSampleMode mode) {
     if (elasticSampleControls_) {
         return true;
     }
@@ -18,7 +18,7 @@ bool DiagnosticHud::initializeElasticSamplePreview() {
     if (!snapshot) {
         return false;
     }
-    auto controls = std::make_unique<ElasticSampleControls>(*document_, snapshot->solidCarrierLayerDepthMeters);
+    auto controls = std::make_unique<ElasticSampleControls>(*document_, snapshot->solidCarrierLayerDepthMeters, mode);
     if (!controls->attach()) {
         return false;
     }

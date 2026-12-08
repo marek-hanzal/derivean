@@ -363,6 +363,7 @@ References to the retired local surface, shadow cascades, and anchor reprojectio
 - **Microsoft Corporation (2021).** *HLSL variable syntax.* Microsoft Learn. https://learn.microsoft.com/en-us/windows/win32/direct3dhlsl/dx-graphics-hlsl-variable-syntax#storage_class
   - **Informs:** The `precise` qualifier preserves operation order for the surface transport temperature-rate calculation in `@render/shader/simulation/surface/transport/AdvanceSurfaceCellSubstep.slang` so standalone and fused DXIL substeps round it consistently.
 - **Apple Inc.**, [Building a shader library by precompiling source files](https://developer.apple.com/documentation/metal/building-a-shader-library-by-precompiling-source-files), Metal developer documentation. Slang invokes the Xcode Metal Toolchain to generate the native library embedded in the binary. The renderer loads that library through [SDL3 GPU shader formats](https://wiki.libsdl.org/SDL3/SDL_GPUShaderFormat), available since SDL 3.2.
-- **RmlUi** (MIT License) — Embedded HTML/CSS-style C++ diagnostic HUD. https://mikke89.github.io/RmlUiDoc/
+- **RmlUi** (MIT License) — Embedded HTML/CSS-style C++ diagnostic HUD. [Documentation](https://mikke89.github.io/RmlUiDoc/).
+  - **Informs:** RCSS transforms and transform origins for the elastic specimen drawing. [Animations, transitions, and transforms](https://mikke89.github.io/RmlUiDoc/pages/rcss/animations_transitions_transforms.html).
 - **GLM** (MIT License) — Graphics vector and matrix math. https://github.com/g-truc/glm
 - **Inter** (Rasmus Andersson, SIL OFL 1.1) and **JetBrains Mono** (JetBrains, SIL OFL 1.1) — Embedded HUD typefaces.

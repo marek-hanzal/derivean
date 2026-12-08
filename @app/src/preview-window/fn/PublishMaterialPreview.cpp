@@ -23,6 +23,8 @@ bool publishMaterialPreview(DiagnosticHud& inspector, Preview preview, double el
             return publishCoolingSettlingSphere(inspector, elapsedSeconds);
         case Preview::ElasticSample:
             return inspector.initializeElasticSamplePreview();
+        case Preview::ElasticShear:
+            return inspector.initializeElasticSamplePreview(ElasticSampleMode::Shear);
         default:
             return false;
     }

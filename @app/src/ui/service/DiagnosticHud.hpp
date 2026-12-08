@@ -62,7 +62,7 @@ public:
     void updateSettledCooling(const simulation::mixtureRadialCooling::MixtureRadialCoolingState& cooling);
     void setCoolingSettlingPending(bool pending);
     void updateCoolingSettlingSphere(const simulation::coolingSettlingSphere::CoupledSphereState& state);
-    bool initializeElasticSamplePreview();
+    bool initializeElasticSamplePreview(ElasticSampleMode mode = ElasticSampleMode::Compression);
     void updateSettlingInterface(const simulation::settlingInterface::SettlingInterfaceCoolingState& state);
     void updateCoupledSettling(const simulation::settlingEnthalpy::CoupledSettlingState& state);
     void renderOverlay(SDL_GPUCommandBuffer* commandBuffer, SDL_GPUTexture* colorTargetTexture);

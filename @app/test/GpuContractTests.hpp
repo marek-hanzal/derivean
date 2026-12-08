@@ -17,6 +17,7 @@ bool verifySettledCoolingInspector(const render::device::GraphicsDevice& graphic
 bool verifySettlingInterfaceInspector(const render::device::GraphicsDevice& graphicsDevice);
 bool verifyCoolingSettlingInspector(const render::device::GraphicsDevice& graphicsDevice);
 bool verifyElasticSampleInspector(const render::device::GraphicsDevice& graphicsDevice);
+bool verifyElasticShearInspector(const render::device::GraphicsDevice& graphicsDevice);
 bool verifyHudSnapshotClock(const render::device::GraphicsDevice& graphicsDevice);
 bool verifyHudFrameTiming(const render::device::GraphicsDevice& graphicsDevice);
 bool verifyMaterialInspectorClearsStaleValues(const render::device::GraphicsDevice& graphicsDevice);

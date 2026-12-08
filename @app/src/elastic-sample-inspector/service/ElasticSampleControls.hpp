@@ -1,6 +1,6 @@
 #pragma once
 
-#include "elastic-compression/schema/AxialCompressionInput.hpp"
+#include "elastic-sample-inspector/schema/ElasticSampleMode.hpp"
 
 #include <RmlUi/Core/EventListener.h>
 #include <array>
@@ -14,7 +14,7 @@ namespace derivean::application::ui {
 
 class ElasticSampleControls final : public Rml::EventListener {
 public:
-    ElasticSampleControls(Rml::ElementDocument& document, double unloadedLengthMeters) noexcept;
+    ElasticSampleControls(Rml::ElementDocument& document, double unloadedLengthMeters, ElasticSampleMode mode) noexcept;
     ~ElasticSampleControls() override;
 
     ElasticSampleControls(const ElasticSampleControls&) = delete;
@@ -27,7 +27,8 @@ private:
     bool showLoad(double forceNewtons);
 
     Rml::ElementDocument& document_;
-    const simulation::elasticCompression::AxialCompressionInput input_;
+    const double unloadedLengthMeters_;
+    const ElasticSampleMode mode_;
     std::array<Rml::Element*, 3> buttons_{};
 };
 

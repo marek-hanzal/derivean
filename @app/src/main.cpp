@@ -74,7 +74,6 @@ int runDesktopWindow(SDL_Window* mainWindow, const PreviewWindow& previewWindow)
     }
 
     application::input::DesktopInputState inputState{};
-
     double surfaceTemperatureKelvin = sphereProperties.initialTemperatureKelvin;
     double heatRemovedJoules = 0.0;
     const auto publishPreview = [&]() {
@@ -133,7 +132,8 @@ int runDesktopWindow(SDL_Window* mainWindow, const PreviewWindow& previewWindow)
         SDL_Event event{};
         while (desktopEvents.poll(event)) {
             if (event.type == SDL_EVENT_KEY_DOWN) {
-                if (preview == Preview::Mixture || preview == Preview::ElasticSample || (useShortJumps && event.key.key != SDLK_R)) {
+                if (preview == Preview::Mixture || preview == Preview::ElasticSample || preview == Preview::ElasticShear ||
+                    (useShortJumps && event.key.key != SDLK_R)) {
                     continue;
                 }
                 switch (event.key.key) {

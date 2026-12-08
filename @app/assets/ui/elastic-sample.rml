@@ -6,8 +6,8 @@
     <link type="text/rcss" href="elastic-sample.rcss"/>
 </head>
 <body>
-    <div class="elastic-sample-inspector">
-        <div class="elastic-sample-title">Elastic compression</div>
+    <div id="elastic-sample-inspector" class="elastic-sample-inspector">
+        <div id="elastic-sample-title" class="elastic-sample-title">Elastic compression</div>
         <div class="elastic-sample-cards">
             <div class="diagnostic-card elastic-sample-card">
                 <div class="panel-heading elastic-sample-heading">
@@ -16,26 +16,26 @@
                 <div class="elastic-sample-drawing">
                     <div class="elastic-sample-unloaded-level"></div>
                     <div id="sample-specimen" class="elastic-sample-specimen">
-                        <div class="elastic-sample-upper-platen"></div>
+                        <div id="sample-upper-platen" class="elastic-sample-upper-platen"></div>
                     </div>
                     <div class="elastic-sample-lower-platen"></div>
                 </div>
-                <div class="elastic-sample-caption">Exaggerated shortening · line marks unloaded level</div>
+                <div id="sample-drawing-caption" class="elastic-sample-caption">Exaggerated shortening · line marks unloaded level</div>
                 <div class="metric-row"><span class="metric-label">Unloaded thickness</span><span id="sample-unloaded-thickness" class="metric-value"></span></div>
                 <div class="metric-row"><span class="metric-label">Cross section</span><span id="sample-cross-section" class="metric-value"></span></div>
-                <div class="metric-row"><span class="metric-label">Young’s modulus</span><span id="sample-young-modulus" class="metric-value"></span></div>
+                <div class="metric-row"><span id="sample-modulus-label" class="metric-label">Young’s modulus</span><span id="sample-modulus" class="metric-value"></span></div>
             </div>
             <div class="diagnostic-card elastic-sample-card">
-                <div class="panel-heading elastic-sample-heading"><span>Applied load</span><span id="sample-force" class="metric-value"></span></div>
+                <div class="panel-heading elastic-sample-heading"><span id="sample-force-label">Applied load</span><span id="sample-force" class="metric-value"></span></div>
                 <div class="time-jump-group elastic-sample-actions">
                     <button id="unload-sample" class="time-jump-button">Unload</button>
                     <button id="apply-reference-load" class="time-jump-button"></button>
                     <button id="apply-double-load" class="time-jump-button"></button>
                 </div>
-                <div class="metric-row"><span class="metric-label">Compressive stress</span><span id="sample-compressive-stress" class="metric-value"></span></div>
-                <div class="metric-row"><span class="metric-label">Compressive strain</span><span id="sample-compressive-strain" class="metric-value"></span></div>
-                <div class="metric-row"><span class="metric-label">Shortening</span><span id="sample-shortening" class="metric-warm"></span></div>
-                <div class="metric-row"><span class="metric-label">Loaded thickness</span><span id="sample-loaded-thickness" class="metric-value"></span></div>
+                <div class="metric-row"><span id="sample-stress-label" class="metric-label">Compressive stress</span><span id="sample-stress" class="metric-value"></span></div>
+                <div class="metric-row"><span id="sample-strain-label" class="metric-label">Compressive strain</span><span id="sample-strain" class="metric-value"></span></div>
+                <div class="metric-row"><span id="sample-displacement-label" class="metric-label">Shortening</span><span id="sample-displacement" class="metric-warm"></span></div>
+                <div class="metric-row elastic-sample-thickness-change"><span class="metric-label">Loaded thickness</span><span id="sample-loaded-thickness" class="metric-value"></span></div>
                 <div class="metric-row"><span class="metric-label">Stored elastic energy</span><span id="sample-elastic-energy" class="metric-value"></span></div>
             </div>
         </div>
