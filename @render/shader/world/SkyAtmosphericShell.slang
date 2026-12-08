@@ -118,7 +118,7 @@ float3 evaluateAtmosphericShellRadiance(
     const float startMeters = max(observerProjectionMeters, -atmosphereHalfChordMeters);
     float endMeters = atmosphereHalfChordMeters;
     if (visibleSurfaceDistanceMeters >= 0.0) {
-        // The rasterized geometry terminates the view ray at its real depth in the rendered scene.
+        // The visible surface terminates the optical path at its physical position.
         endMeters = min(endMeters, observerProjectionMeters + visibleSurfaceDistanceMeters);
     } else {
         const float surfaceDiscriminant = planetRadiusMeters * planetRadiusMeters - impactDistanceSquared;

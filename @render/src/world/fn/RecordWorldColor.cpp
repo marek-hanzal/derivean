@@ -97,7 +97,7 @@ bool WorldRenderer::recordWorldColor(
     const float markerDisplayScale = view.displayPixelScale > 0.0f ? view.displayPixelScale : 1.0f;
     fragmentUniforms.orbitalDisplayFlags = glm::vec4{
         worldState.cameraState.orbitalUnlitEnabled ? 1.0f : 0.0f, markerDisplayScale,
-        engine::globe::orbitalGlobeRenderRadius, 0.0f,
+        0.0f, 0.0f,
     };
     engine::player::PlayerMapPose playerMapPose{};
     if (view.isOrbitalGlobe) {

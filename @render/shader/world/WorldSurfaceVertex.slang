@@ -5,6 +5,7 @@ struct VertexOutput {
     float3 normalDirection : TEXCOORD0;
     // Horizon column enthalpy uses the same homogeneous scale as the depth and weights.
     float temperatureKelvinOrHorizonColumnEnthalpy : TEXCOORD1;
+    // The globe passes the interpolated physical elevation before applying display relief.
     float elevationOffsetMeters : TEXCOORD2;
     float materialTableIndex : TEXCOORD3;
     float ambientOcclusionFactor : TEXCOORD4;

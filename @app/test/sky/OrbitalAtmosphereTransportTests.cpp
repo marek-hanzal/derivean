@@ -1,8 +1,13 @@
+// Orbital atmosphere checks share one renderer and one camera fixture for finite-path extinction,
+// limb continuity, display relief and synchronized frame timing (270 lines).
 #include "OrbitalAtmosphereTransportTests.hpp"
 
 #include "OrbitalFrameCapture.hpp"
+#include "ReferenceDisplayRadiance.hpp"
 #include "device/service/GraphicsDevice.hpp"
 #include "globe/constant/OrbitalGlobeRenderRadius.hpp"
+#include "lighting/fn/AtmosphericOpticalDepth.hpp"
+#include "material/fn/BlackbodyRadiation.hpp"
 #include "material/fn/MaterialCatalog.hpp"
 #include "planet/fn/InitializePlanetState.hpp"
 #include "simulation/service/GpuSimulationEngine.hpp"
@@ -25,7 +30,43 @@ namespace derivean::application::test {
 namespace {
 
 constexpr std::uint32_t imageSide = 512U;
-constexpr double oneAtmospherePascals = 101325.0;
+constexpr double oneAtmospherePascals = render::world::standardEarthSurfacePressurePascals;
+constexpr double graniteTemperatureKelvin = 1450.0;
+
+bool matchesNadirEmission(double elevationMeters, double vacuumRed, double atmosphereRed) {
+    using namespace render::world;
+    namespace material = simulation::material;
+    // Integrate exp(-altitude / scale height) from the surface to the top of the atmosphere.
+    // With no Sun, the only radiance is the granite's Planck emission times Beer-Lambert transmittance.
+    const double columnFraction = std::exp(-elevationMeters / referenceAtmosphericScaleHeightMeters) - std::exp(-12.0);
+    glm::dvec3 transmittance{};
+    for (glm::length_t channel = 0; channel < transmittance.length(); ++channel) {
+        const double verticalOpticalDepth = seaLevelRayleighScatteringPerMeter[channel] * referenceAtmosphericScaleHeightMeters +
+            baselineAerosolOpticalDepthAtOneBar * aerosolSpectralScaling[channel] + ozoneChappuisOpticalDepthAtOneBar[channel];
+        transmittance[channel] = std::exp(-verticalOpticalDepth * columnFraction);
+    }
+    const auto blackbody = material::computeBlackbodyLinearRgb(graniteTemperatureKelvin);
+    const double emissivity = material::getMaterialProperties(material::MaterialIdentifier::Granite).thermalEmissivity;
+    const auto referenceBlackbody = material::computeBlackbodyLinearRgb(1800.0);
+    const double referenceLuminance = 0.2126 * referenceBlackbody.redChannel +
+        0.7152 * referenceBlackbody.greenChannel + 0.0722 * referenceBlackbody.blueChannel;
+    // PhysicalBlackbodyCommon.slang calibrates 1800 K to luminance 0.54 before neutral exposure.
+    constexpr double exposure = 0.94;
+    const glm::dvec3 emission = glm::dvec3{blackbody.redChannel, blackbody.greenChannel, blackbody.blueChannel} *
+        (emissivity * 0.54 / referenceLuminance);
+    const double expectedRedDrop = applyReferenceAgxToneMapAndSrgb(emission, exposure).r -
+        applyReferenceAgxToneMapAndSrgb(emission * transmittance, exposure).r;
+    const double measuredRedDrop = vacuumRed - atmosphereRed;
+    // Two rounded 8-bit readbacks allow one code value of error in the difference. Allow another
+    // 0.1 for the tiny off-nadir footprint and midpoint integration of this column.
+    const bool passed = std::abs(measuredRedDrop - expectedRedDrop) <= 1.1;
+    std::printf(
+        "[test-gpu] #295 %.0f m nadir red vacuum/1 bar %.2f/%.2f, drop %.2f vs analytic %.2f "
+        "(linear transmittance %.4f) (%s)\n",
+        elevationMeters, vacuumRed, atmosphereRed, measuredRedDrop, expectedRedDrop, transmittance.r, passed ? "PASS" : "FAIL"
+    );
+    return passed;
+}
 
 glm::dvec3 meanColor(
     const std::vector<std::uint8_t>& image,
@@ -80,16 +121,19 @@ bool verifyOrbitalAtmosphereTransport(const render::device::GraphicsDevice& grap
     auto world = engine::world::createInitialSimulationWorld(42ULL);
     auto& configuration = world.planetConfiguration;
     configuration.primaryFluidMaterial = material::MaterialIdentifier::Granite;
-    configuration.initialMeanTemperatureKelvin = 1450.0;
+    configuration.initialMeanTemperatureKelvin = graniteTemperatureKelvin;
     configuration.initialTemperatureAnomalyKelvin = 0.0;
     configuration.initialWaveAmplitudeMeters = 0.0;
     configuration.referenceFluidDepthMeters = 1.0;
     configuration.astronomyConfiguration.enableSolarInsolation = false;
     auto& initial = world.initialPlanetState;
     initial = simulation::planet::initializePlanetState(world.planetGrid, configuration);
-    std::ranges::fill(initial.bedrockElevationMeters, 0.0);
     std::ranges::fill(initial.cellMaterialIdentifiers, material::MaterialIdentifier::Granite);
-    world.currentPlanetState = initial;
+    const auto setBedrockElevation = [&](double elevationMeters) {
+        std::ranges::fill(initial.bedrockElevationMeters, elevationMeters);
+        world.currentPlanetState = initial;
+    };
+    setBedrockElevation(0.0);
     world.surfaceAnchor = engine::voxel::buildSurfaceAnchorAtDirection(world.planetGrid, {-1.0, 0.0, 0.0});
     engine::world::switchActiveViewMode(world, engine::camera::ViewMode::OrbitalGlobe);
     auto& camera = world.cameraState;
@@ -198,7 +242,29 @@ bool verifyOrbitalAtmosphereTransport(const render::device::GraphicsDevice& grap
             return false;
         }
     }
-    return emissionPassed && limbPassed;
+    simulation.shutdown();
+    constexpr double elevatedBedrockMeters = 6000.0;
+    setBedrockElevation(elevatedBedrockMeters);
+    camera.orbitalDistanceUnits = 24.0f;
+    configuration.astronomyConfiguration.enableSolarInsolation = false;
+    std::vector<std::uint8_t> elevatedVacuum;
+    std::vector<std::uint8_t> elevatedAtmosphere;
+    if (!simulation.initialize(graphicsDevice, world) || !drawAtPressure(0.0, elevatedVacuum) ||
+        !drawAtPressure(oneAtmospherePascals, elevatedAtmosphere)) {
+        return false;
+    }
+    const bool elevatedEmissionPassed = matchesNadirEmission(
+        elevatedBedrockMeters, meanColor(elevatedVacuum, centerColumn, blueGreenRedAlpha).r,
+        meanColor(elevatedAtmosphere, centerColumn, blueGreenRedAlpha).r
+    );
+    // This pixel lies just beyond the smooth globe and inside the exaggerated 6 km silhouette.
+    const int reliefColumn = outerLimbColumn + 1;
+    const double smoothVacuumRed = meanColor(vacuum, reliefColumn, blueGreenRedAlpha, 0).r;
+    const double reliefVacuumRed = meanColor(elevatedVacuum, reliefColumn, blueGreenRedAlpha, 0).r;
+    const bool reliefPreserved = smoothVacuumRed < 30.0 && reliefVacuumRed > 30.0;
+    std::printf("[test-gpu] #295 display relief vacuum beyond smooth limb red %.2f/%.2f (%s)\n",
+        smoothVacuumRed, reliefVacuumRed, reliefPreserved ? "PASS" : "FAIL");
+    return emissionPassed && limbPassed && elevatedEmissionPassed && reliefPreserved;
 }
 
 } // namespace derivean::application::test
