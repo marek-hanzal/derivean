@@ -537,7 +537,7 @@ void testInteriorPropertiesAndInitialPlanetState() {
             firstState.temperatureKelvin == secondState.temperatureKelvin &&
             firstState.mantleTemperatureDeltaKelvin == secondState.mantleTemperatureDeltaKelvin &&
             firstState.broadUpperMantleDeltaKelvin == secondState.broadUpperMantleDeltaKelvin &&
-            std::abs(diagnostics.meanMantleTemperatureKelvin -
+            std::abs(diagnostics.meanWholeMantleTemperatureKelvin -
                      configuration.interiorConfiguration.initialMantlePotentialTemperatureKelvin) < 1.0e-10 &&
             std::abs(diagnostics.relativeMassDrift) < 1.0e-14 &&
             std::abs(diagnostics.relativeEnergyBudgetDrift) < 1.0e-14,

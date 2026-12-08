@@ -1,4 +1,4 @@
-// Cohesive headless GPU production diagnostics CLI with strict token validation, CFL-safe live substep decomposition, macro radiative jump dispatch, headless A/B ablation harness (#97, #144), and post-run stability verification (524 lines).
+// Cohesive headless GPU production diagnostics CLI with strict token validation, CFL-safe live substep decomposition, macro radiative jump dispatch, headless A/B ablation harness (#97, #144), and post-run stability verification (526 lines).
 #include "AblationExperimentRunner.hpp"
 #include "device/service/GraphicsDevice.hpp"
 #include "material/fn/MaterialCatalog.hpp"
@@ -455,10 +455,12 @@ int main(int argumentCount, char** argumentValues) {
                 finalDiagnostics.instantaneousRadiatedPowerWatts,
                 finalDiagnostics.totalAbsorbedSolarEnergyJoules,
                 finalDiagnostics.relativeEnergyBudgetDrift);
-    std::printf("Deep Interior:        T_mantle = %.1f..%.1f K (mean %.2f K) | Radiogenic = %.2f TW (%.3e J) | Lid = %.2f..%.2f m | ChemCrust = %.2f m (max %.2f m, f_max = %.3f) | Relief = %.1f..%.1f m\n",
-                finalDiagnostics.minimumMantleTemperatureKelvin,
-                finalDiagnostics.maximumMantleTemperatureKelvin,
-                finalDiagnostics.meanMantleTemperatureKelvin,
+    std::printf("Deep Interior:        Upper mantle = %.1f..%.1f K | Whole mantle mean = %.2f K"
+                " | Radiogenic = %.2f TW (%.3e J) | Lid = %.2f..%.2f m"
+                " | ChemCrust = %.2f m (max %.2f m, f_max = %.3f) | Relief = %.1f..%.1f m\n",
+                finalDiagnostics.minimumUpperMantleTemperatureKelvin,
+                finalDiagnostics.maximumUpperMantleTemperatureKelvin,
+                finalDiagnostics.meanWholeMantleTemperatureKelvin,
                 finalDiagnostics.instantaneousRadiogenicPowerWatts * 1.0e-12,
                 finalDiagnostics.totalRadiogenicEnergyJoules,
                 finalDiagnostics.minimumCrustThicknessMeters,
