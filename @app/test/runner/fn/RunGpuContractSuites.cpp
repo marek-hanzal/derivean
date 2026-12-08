@@ -83,6 +83,7 @@ constexpr GpuContractSuite suites[]{
     {"connected-column-inspector", {}, runDeviceContract<verifyConnectedColumnInspector>},
     {"viscous-momentum-inspector", {}, runDeviceContract<verifyViscousMomentumInspector>},
     {"elastic-sample-inspector", {}, runDeviceContract<verifyElasticSampleInspector>},
+    {"inclined-shear-inspector", {}, runDeviceContract<verifyInclinedShearInspector>},
     {"plastic-shear-inspector", {}, runDeviceContract<verifyPlasticShearInspector>},
     {"elastic-shear-inspector", {}, runDeviceContract<verifyElasticShearInspector>},
     {"flow-driven-shear-inspector", {}, runDeviceContract<verifyFlowDrivenShearInspector>},

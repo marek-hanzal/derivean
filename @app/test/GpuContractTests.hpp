@@ -19,6 +19,7 @@ bool verifyCoolingSettlingInspector(const render::device::GraphicsDevice& graphi
 bool verifyConnectedColumnInspector(const render::device::GraphicsDevice& graphicsDevice);
 bool verifyViscousMomentumInspector(const render::device::GraphicsDevice& graphicsDevice);
 bool verifyElasticSampleInspector(const render::device::GraphicsDevice& graphicsDevice);
+bool verifyInclinedShearInspector(const render::device::GraphicsDevice& graphicsDevice);
 bool verifyPlasticShearInspector(const render::device::GraphicsDevice& graphicsDevice);
 bool verifyElasticShearInspector(const render::device::GraphicsDevice& graphicsDevice);
 bool verifyFlowDrivenShearInspector(const render::device::GraphicsDevice& graphicsDevice);

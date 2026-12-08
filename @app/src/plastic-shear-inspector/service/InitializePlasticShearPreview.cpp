@@ -1,9 +1,7 @@
 #include "ui/service/DiagnosticHud.hpp"
 
 #include "cooling-settling-inspector/fn/ComputeCoolingSettlingPreview.hpp"
-#include "elastic-sample-inspector/constant/ElasticSampleFixture.hpp"
-#include "olivine-shear-reference/constant/OlivineShearReference.hpp"
-#include "silicate-elasticity/constant/ForsteriteElasticity.hpp"
+#include "plastic-shear-inspector/constant/MakePlasticShearFixture.hpp"
 
 #include <utility>
 
@@ -20,12 +18,7 @@ bool DiagnosticHud::initializePlasticShearPreview() {
     if (!snapshot) {
         return false;
     }
-    const simulation::elastoplasticShear::ElastoplasticShearSample sample{
-        snapshot->solidCarrierLayerDepthMeters,
-        elasticSampleCrossSectionSquareMeters,
-        simulation::silicateElasticity::forsteriteShearModulusPascalsAt1200Kelvin,
-        simulation::olivineShearReference::olivineShearYieldProxyPascals,
-    };
+    const auto sample = makePlasticShearFixture(snapshot->solidCarrierLayerDepthMeters);
     auto controls = std::make_unique<PlasticShearControls>(*document_, sample);
     if (!controls->attach()) {
         return false;

@@ -20,6 +20,7 @@ constexpr PreviewWindow previewWindows[] = {
     {Preview::ViscousMomentum, "--viscous-momentum", "DeRivean · Viscous momentum exchange", "ui/viscous-momentum.rml", false},
     {Preview::ConnectedLiquidColumns, "--connected-columns", "DeRivean · Connected liquid columns", "ui/connected-columns.rml", false},
     {Preview::PlasticShear, "--plastic-shear", "DeRivean · Permanent shear deformation", "ui/plastic-shear.rml", false},
+    {Preview::InclinedShear, "--inclined-shear", "DeRivean · Gravity-driven slope deformation", "ui/inclined-shear.rml", false},
 };
 
 } // namespace

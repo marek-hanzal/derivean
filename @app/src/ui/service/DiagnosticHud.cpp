@@ -97,6 +97,7 @@ bool DiagnosticHud::initialize(
 }
 
 void DiagnosticHud::shutdown() noexcept {
+    inclinedShearControls_.reset();
     plasticShearControls_.reset();
     connectedColumnControls_.reset();
     viscousMomentumControls_.reset();

@@ -141,6 +141,14 @@ The shear yield input is a laboratory proxy. Demouchy et al. (2023), Table 1, re
 
 The displacement buttons select half or twice the modeled displacement at yield, measured from the original alignment. Unload sets the tangential force to zero. Reset starts with a fresh specimen. The work balance compares the integrated net loading work with the stored elastic energy and accumulated irreversible work. Plastic work is stored in this ledger as internal energy, with no thermal feedback or partition between heat and microstructural energy at this stage. [Plasticity references](credits.md#solid-plasticity)
 
+### Gravity-driven slope deformation
+
+Launch `derivean --inclined-shear` to release a loading mass on the same silicate specimen tilted 30° from the horizontal. The incline makes the height drop half the displacement along the layer. The ten-minute sphere supplies surface gravity. The two loading masses are derived from $m=F_g/(g\sin\theta)$ with downslope weights of a quarter and twice the modeled yield force. The quarter-load preset stays in the elastic region even during a sudden release, whose maximum elastic force is twice the static load. The laboratory-based yield proxy remains constant in this fixture.
+
+The tester starts with a supported load and an undeformed layer. Release follows the first downslope excursion for one quarter of the elastic period of the selected mass. Before yield, the displacement satisfies $m\ddot{x}=mg\sin\theta-kx$, with shear stiffness $k=GA/L$. After yield, the reaction is capped at $F_y$ and the remaining weight accelerates the mass. The solver advances the elastic segment and the subsequent constant-acceleration segment analytically. The existing plastic shear rule integrates the irreversible work at the computed displacement.
+
+Catch and unload takes the moving mass at its current position and then releases the shear load quasistatically. The fixture takes up the remaining kinetic energy and the returned elastic work. The indicated height is that of the specimen's upper face. Its elastic recovery raises it by the recoverable part of the drop and leaves the vertical projection of the plastic offset. The inspector compares gravity work with kinetic energy, stored elastic energy, irreversible work, and work recovered by the fixture. The drawing exaggerates deformation and the layer stays attached to its base. [Mechanics references](credits.md#solid-plasticity)
+
 ### Flow-driven shear
 
 Launch `derivean --flow-driven-shear` to load the same specimen from a moving wall across a narrow fluid gap. The fixture takes one tenth of the specimen face width as the gap, giving 1 mm. Its 10 Pa·s liquid viscosity comes from the existing cooling interface control. The wall presets are 5 cm/s and ±10 cm/s. At the maximum speed the reference density and gap give a gap Reynolds number of 0.03.
