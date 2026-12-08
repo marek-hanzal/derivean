@@ -1,7 +1,7 @@
 // Cohesive depth-only terrain caster for cascade coverage, shared-corner surface heights, and D3 collar morph.
-// Reads authoritative GPU surface columns for local shadows (266 lines).
+// Reads authoritative GPU surface columns for local shadows (264 lines).
 #include "world/SurfaceGeometryCommon.slang"
-#include "simulation/SurfaceThermalDepth.slang"
+#include "simulation/SurfaceColumnElevation.slang"
 
 struct SurfaceCellState {
     float4 depthMomentumTemperature;
@@ -140,12 +140,10 @@ ShadowColumnHeights sampleCellCurvedHeights(int eastCell, int northCell) {
     const float remNorth = uniforms.remainderAndSeamParams.y;
     const float planetRefDepth = uniforms.remainderAndSeamParams.z;
 
-    const float depthMeters = max(state.depthMomentumTemperature.x, 1.0e-3);
-    const float planetaryFluidOffsetMeters = computePlanetaryFluidElevationOffsetMeters(
-        state.precisionAndThermodynamics.w, planetRefDepth
+    float rawElevationOffset = computeLocalSurfaceColumnElevationMeters(
+        uniforms.domainIndex, state.substrateAndMaterial.x, state.depthMomentumTemperature.x,
+        refDepth, state.precisionAndThermodynamics.w, planetRefDepth
     );
-    float rawElevationOffset =
-        state.substrateAndMaterial.x + planetaryFluidOffsetMeters + (depthMeters - refDepth);
 
     const float halfSpan = 256.0 * spacing;
     const float domainLocalEast = (float(ce) + 0.5) * spacing - halfSpan;

@@ -1,8 +1,8 @@
 // GPU surface probe owns height sampling for crosshair targeting, capsule contact, and collision patches.
 // The shared samplers preserve D1–D3 interpolation and D3 live terrain morphing (#108, #110, #120, #127).
-// Ray traversal and foot support selection each have their own include. (699 lines).
+// Ray traversal and foot support selection each have their own include. (692 lines).
 #include "simulation/ContinuumViscosity.slang"
-#include "simulation/SurfaceThermalDepth.slang"
+#include "simulation/SurfaceColumnElevation.slang"
 
 struct SurfaceCellState {
     float4 depthMomentumTemperature;
@@ -181,12 +181,11 @@ float2 evaluateCellRawSurfaceDynamics(
     outState = readSurfaceProbeCell(domainIndex, uint2(ce, cn));
 
     const float planetRefDepth = uniforms.playerPositionAndPadding.z;
-    const float planetaryFluidOffsetMeters = computePlanetaryFluidElevationOffsetMeters(
-        outState.precisionAndThermodynamics.w, planetRefDepth
-    );
     float2 surfaceDynamics = float2(
-        outState.substrateAndMaterial.x + planetaryFluidOffsetMeters +
-            (max(outState.depthMomentumTemperature.x, 1.0e-3) - uniforms.domainReferenceDepthsMeters[domainIndex]),
+        computeLocalSurfaceColumnElevationMeters(
+            domainIndex, outState.substrateAndMaterial.x, outState.depthMomentumTemperature.x,
+            uniforms.domainReferenceDepthsMeters[domainIndex], outState.precisionAndThermodynamics.w, planetRefDepth
+        ),
         outState.enthalpyAndRates.y
     );
 
@@ -327,6 +326,7 @@ SurfaceCellState sampleProbeCrosshairColumn(
         // Keep momentum with its depth for velocity recovery. Material and phase metadata belong to the hit cell.
         owningCell.depthMomentumTemperature.xyz = column.xyz;
         owningCell.substrateAndMaterial.x = column.w;
+        owningCell.enthalpyAndRates.y = interpolateSurfaceProbePatch(patch.cornerRatesMetersPerSecond, fraction);
     }
     return owningCell;
 }
@@ -360,11 +360,10 @@ float2 computeProbeColumnVelocityMetersPerSecond(SurfaceCellState cellState) {
 
 float computeDomainZeroSurfaceElevationOffsetMeters(SurfaceCellState cellState) {
     const float planetReferenceDepthMeters = uniforms.playerPositionAndPadding.z;
-    const float planetaryFluidOffsetMeters = computePlanetaryFluidElevationOffsetMeters(
-        cellState.precisionAndThermodynamics.w, planetReferenceDepthMeters
+    return computeLocalSurfaceColumnElevationMeters(
+        0u, cellState.substrateAndMaterial.x, cellState.depthMomentumTemperature.x,
+        uniforms.domainReferenceDepthsMeters[0], cellState.precisionAndThermodynamics.w, planetReferenceDepthMeters
     );
-    return cellState.substrateAndMaterial.x + planetaryFluidOffsetMeters +
-        (max(cellState.depthMomentumTemperature.x, 1.0e-3) - uniforms.domainReferenceDepthsMeters[0]);
 }
 
 void evaluateCurvedObstacleAndSurfaceHeights(
@@ -442,13 +441,10 @@ void evaluateCoarseMaxObstacleAndSurfaceHeights(
             const uint rowBase = uint(northCell) * kDomainDimension;
             for (int eastCell = eastBegin; eastCell <= eastEnd; ++eastCell) {
                 const SurfaceCellState cellState = surfaceStates[rowBase + uint(eastCell)];
-                const float planetaryFluidOffsetMeters = computePlanetaryFluidElevationOffsetMeters(
-                    cellState.precisionAndThermodynamics.w, planetReferenceDepth
+                const float rawSurfaceOffsetMeters = computeLocalSurfaceColumnElevationMeters(
+                    0u, cellState.substrateAndMaterial.x, cellState.depthMomentumTemperature.x,
+                    domain0ReferenceDepth, cellState.precisionAndThermodynamics.w, planetReferenceDepth
                 );
-                const float cellDepthMeters = max(cellState.depthMomentumTemperature.x, 1.0e-3);
-                const float rawSurfaceOffsetMeters =
-                    cellState.substrateAndMaterial.x + planetaryFluidOffsetMeters +
-                    (cellDepthMeters - domain0ReferenceDepth);
                 const float rawSolidOffsetMeters = rawSurfaceOffsetMeters - computeProbeLiquidDepthMeters(cellState);
                 maximumRawSurfaceOffsetMeters = max(maximumRawSurfaceOffsetMeters, rawSurfaceOffsetMeters);
                 maximumRawSolidOffsetMeters = max(maximumRawSolidOffsetMeters, rawSolidOffsetMeters);
@@ -480,13 +476,10 @@ void evaluateCoarseMaxObstacleAndSurfaceHeights(
             const uint rowBase = kCellsPerDomain + uint(northCell) * kDomainDimension;
             for (int eastCell = eastBegin; eastCell <= eastEnd; ++eastCell) {
                 const SurfaceCellState cellState = surfaceStates[rowBase + uint(eastCell)];
-                const float planetaryFluidOffsetMeters = computePlanetaryFluidElevationOffsetMeters(
-                    cellState.precisionAndThermodynamics.w, planetReferenceDepth
+                const float rawSurfaceOffsetMeters = computeLocalSurfaceColumnElevationMeters(
+                    1u, cellState.substrateAndMaterial.x, cellState.depthMomentumTemperature.x,
+                    domain1ReferenceDepth, cellState.precisionAndThermodynamics.w, planetReferenceDepth
                 );
-                const float cellDepthMeters = max(cellState.depthMomentumTemperature.x, 1.0e-3);
-                const float rawSurfaceOffsetMeters =
-                    cellState.substrateAndMaterial.x + planetaryFluidOffsetMeters +
-                    (cellDepthMeters - domain1ReferenceDepth);
                 const float rawSolidOffsetMeters = rawSurfaceOffsetMeters - computeProbeLiquidDepthMeters(cellState);
                 maximumRawSurfaceOffsetMeters = max(maximumRawSurfaceOffsetMeters, rawSurfaceOffsetMeters);
                 maximumRawSolidOffsetMeters = max(maximumRawSolidOffsetMeters, rawSolidOffsetMeters);
