@@ -1,15 +1,18 @@
 #pragma once
 
 #include "input/type/DesktopInputState.hpp"
+#include "input/type/DesktopViewport.hpp"
 #include "ui/service/DiagnosticHud.hpp"
 #include "world/type/SimulationWorldState.hpp"
 
 #include <SDL3/SDL.h>
+#include <optional>
 
 namespace derivean::application::input {
 
-float computeWindowPixelAspectRatio(SDL_Window* window, float fallbackAspectRatio) noexcept;
-float computeDisplayPixelScale(SDL_Window* window) noexcept;
+std::optional<DesktopViewport> readDesktopViewport(SDL_Window* window) noexcept;
+float computeWindowPixelDensity(const DesktopViewport& viewport) noexcept;
+float computeDrawableAspectRatio(std::uint32_t pixelWidth, std::uint32_t pixelHeight) noexcept;
 void applyViewModePointerCapture(SDL_Window* window, engine::camera::ViewMode viewMode) noexcept;
 
 // Processes a single polled SDL desktop event (window resize, keyboard shortcuts, HUD clicks, globe orbit/land, mouse look).
@@ -19,8 +22,7 @@ void handleDesktopEvent(
     ui::DiagnosticHud& diagnosticOverlay,
     engine::world::SimulationWorldState& worldState,
     DesktopInputState& inputState,
-    int logicalWidth,
-    int logicalHeight,
+    DesktopViewport& viewport,
     double currentWallClockSeconds
 );
 

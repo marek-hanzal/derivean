@@ -76,9 +76,22 @@ bool verifyFlatMapNavigation(
     ui::DiagnosticHud inputHud;
     input::DesktopInputState desktopInput{};
     // Simulate width rounding when logical coordinates and backing pixels have different aspect ratios.
-    const auto sendEvent = [&](const SDL_Event& event, SDL_Window* window, const Viewport& viewport) {
-        input::handleDesktopEvent(event, window, inputHud, world, desktopInput,
-                                  viewport.width - 1, viewport.height, 0.0);
+    const auto makeInputViewport = [](const Viewport& viewport) {
+        return input::DesktopViewport{
+            viewport.width - 1, viewport.height,
+            static_cast<std::uint32_t>(viewport.width), static_cast<std::uint32_t>(viewport.height),
+        };
+    };
+    auto squareInputViewport = makeInputViewport(square);
+    auto wideInputViewport = makeInputViewport(wide);
+    const auto sendEvent = [&](SDL_Event event, SDL_Window* window, const Viewport& viewport) {
+        auto& inputViewport = window == squareWindow.get() ? squareInputViewport : wideInputViewport;
+        if (event.type == SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED) {
+            event.window.windowID = SDL_GetWindowID(window);
+            event.window.data1 = viewport.width;
+            event.window.data2 = viewport.height;
+        }
+        input::handleDesktopEvent(event, window, inputHud, world, desktopInput, inputViewport, 0.0);
     };
     auto& camera = world.cameraState;
     camera.orbitalDiagnosticOverlayMode = engine::camera::OrbitalDiagnosticOverlayMode::ThermalState;
