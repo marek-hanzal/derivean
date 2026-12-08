@@ -5,6 +5,7 @@
 #include "mixture-radial-cooling/fn/BuildMixtureCoolingShells.hpp"
 #include "radiating-surface/fn/ComputeRadiationResistanceLength.hpp"
 #include "radiating-surface/fn/ComputeSphericalSurfaceResistance.hpp"
+#include "settling-enthalpy/fn/EquilibrateSettlingShell.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -53,7 +54,12 @@ std::optional<MixtureRadialCoolingState> evaluateMixtureRadialCooling(
         conductivityWattsPerMeterKelvin, initialSurfaceTemperature, blackbodyFlux);
     const double firstThickness = std::min(radius, radiationLength / samplesPerDoubling);
     const double growth = std::exp2(1.0 / samplesPerDoubling);
-    auto shells = buildMixtureCoolingShells(configuration, source.shells, conductivityWattsPerMeterKelvin, firstThickness, growth);
+    const auto enthalpyTable = settlingEnthalpy::buildSettlingEnthalpyTable(configuration, 0.0);
+    if (!enthalpyTable) {
+        return std::nullopt;
+    }
+    auto shells = buildMixtureCoolingShells(
+        configuration, *enthalpyTable, source.shells, conductivityWattsPerMeterKelvin, firstThickness, growth);
     if (shells.empty()) {
         return std::nullopt;
     }
@@ -74,7 +80,7 @@ std::optional<MixtureRadialCoolingState> evaluateMixtureRadialCooling(
         double step = std::min(elapsedSeconds - currentSeconds, std::max(firstStep, currentSeconds * (growth - 1.0)));
         std::optional<double> nextSurface;
         while (currentSeconds + step > currentSeconds) {
-            nextSurface = advanceMixtureRadialCooling(shells, iteration, surfaceResistance, emissivity, step);
+            nextSurface = advanceMixtureRadialCooling(*enthalpyTable, shells, iteration, surfaceResistance, emissivity, step);
             if (nextSurface) {
                 break;
             }

@@ -35,12 +35,16 @@ std::optional<CoupledSphereState> evaluateCoolingSettlingSphere(
         return std::nullopt;
     }
     configuration.referenceTemperatureKelvin = 0.0;
+    const auto enthalpyTable = settlingEnthalpy::buildSettlingEnthalpyTable(configuration, configuration.referenceTemperatureKelvin);
+    if (!enthalpyTable) {
+        return std::nullopt;
+    }
     const double area = 4.0 * std::numbers::pi * radius * radius;
     const double bodyVolume = area * radius / 3.0;
     const auto constituents = settlingEnthalpy::shellConstituents(configuration, sphere.dispersedVolumeFraction, bodyVolume);
     const double enthalpy = mixtureCooling::computeMixtureEnthalpyJoules(constituents, {initialTemperature, 1.0}, 0.0);
     const auto initial = settlingEnthalpy::equilibrateSettlingShell(
-        configuration, bodyVolume, sphere.dispersedVolumeFraction, enthalpy, 0.0);
+        configuration, *enthalpyTable, bodyVolume, sphere.dispersedVolumeFraction, enthalpy, 0.0);
     if (!initial) {
         return std::nullopt;
     }
@@ -52,7 +56,8 @@ std::optional<CoupledSphereState> evaluateCoolingSettlingSphere(
     const double radiationLength = radiatingSurface::computeRadiationResistanceLengthMeters(conductivity, initialTemperature, blackbodyFlux);
     const double firstThickness = std::min(radius, radiationLength / samplesPerDoubling);
     const double growth = std::exp2(1.0 / samplesPerDoubling);
-    auto shells = mixtureRadialCooling::buildMixtureCoolingShells(configuration, source, conductivity, firstThickness, growth);
+    auto shells = mixtureRadialCooling::buildMixtureCoolingShells(
+        configuration, *enthalpyTable, source, conductivity, firstThickness, growth);
     if (shells.empty()) {
         return std::nullopt;
     }
@@ -82,9 +87,9 @@ std::optional<CoupledSphereState> evaluateCoolingSettlingSphere(
         bool accepted = false;
         while (elapsed + step > elapsed && !stop.stop_requested()) {
             trial = shells;
-            const auto heat = advanceSphereSettling(configuration, area, step, trial, faces);
+            const auto heat = advanceSphereSettling(configuration, *enthalpyTable, area, step, trial, faces);
             const auto temperature = heat ? mixtureRadialCooling::advanceMixtureRadialCooling(
-                trial, iteration, surfaceResistance, emissivity, step) : std::nullopt;
+                *enthalpyTable, trial, iteration, surfaceResistance, emissivity, step) : std::nullopt;
             if (temperature) {
                 trial.swap(shells);
                 surfaceTemperature = *temperature;

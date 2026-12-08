@@ -47,7 +47,8 @@ double computeShellSettlingHeatJoules(
 }
 
 std::optional<SettlingThermalShell> applyShellTransfers(
-    const CoupledSettlingConfiguration& configuration, const SettlingThermalShell& shell,
+    const CoupledSettlingConfiguration& configuration, const mixtureCooling::MixtureEnthalpyTable& enthalpyTable,
+    const SettlingThermalShell& shell,
     double innerRadiusMeters, double outerRadiusMeters, double volumeCubicMeters,
     const SettlingFaceTransfer& inner, const SettlingFaceTransfer& outer
 ) noexcept {
@@ -57,9 +58,9 @@ std::optional<SettlingThermalShell> applyShellTransfers(
     const double oldDensity = computeMixtureDensity(material, shell.dispersedVolumeFraction);
     const double localHeat = computeShellSettlingHeatJoules(
         densityContrast, oldDensity, innerRadiusMeters, outerRadiusMeters, volumeCubicMeters, inner, outer);
-    return equilibrateSettlingShell(configuration, volumeCubicMeters, shell.dispersedVolumeFraction + fractionChange,
+    return equilibrateSettlingShell(configuration, enthalpyTable, volumeCubicMeters, shell.dispersedVolumeFraction + fractionChange,
         shell.thermalEnthalpyJoules + (outer.inwardEnthalpyJoules - inner.inwardEnthalpyJoules) + localHeat,
-        shell.depositedHeatJoules + localHeat);
+        shell.depositedHeatJoules + localHeat, shell.equilibrium.upperEnthalpyKnotIndex);
 }
 
 } // namespace derivean::simulation::settlingEnthalpy

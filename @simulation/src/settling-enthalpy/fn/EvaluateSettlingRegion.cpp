@@ -63,6 +63,10 @@ std::optional<SettlingRegion> evaluateSettlingRegion(
     }
     const auto& sphere = configuration.sphere;
     const auto& material = sphere.material;
+    const auto enthalpyTable = buildSettlingEnthalpyTable(configuration, configuration.referenceTemperatureKelvin);
+    if (!enthalpyTable) {
+        return std::nullopt;
+    }
     const double radius = sphere.radiusMeters;
     const double shellCount = static_cast<double>(sphere.shellCount);
     const double volume = (4.0 * std::numbers::pi / 3.0) * radius * radius * radius / shellCount;
@@ -87,7 +91,7 @@ std::optional<SettlingRegion> evaluateSettlingRegion(
         const auto constituents = shellConstituents(configuration, fraction, volume);
         const double enthalpy = mixtureCooling::computeMixtureEnthalpyJoules(
             constituents, {temperature, 1.0}, configuration.referenceTemperatureKelvin);
-        const auto shell = equilibrateSettlingShell(configuration, volume, fraction, enthalpy, 0.0);
+        const auto shell = equilibrateSettlingShell(configuration, *enthalpyTable, volume, fraction, enthalpy, 0.0);
         if (!shell) {
             return std::nullopt;
         }
@@ -122,7 +126,7 @@ std::optional<SettlingRegion> evaluateSettlingRegion(
             break;
         }
         for (std::size_t shellIndex = 0; shellIndex < activeShellCount; ++shellIndex) {
-            const auto next = applyShellTransfers(configuration, shells[shellIndex], radii[shellIndex], radii[shellIndex + 1U],
+            const auto next = applyShellTransfers(configuration, *enthalpyTable, shells[shellIndex], radii[shellIndex], radii[shellIndex + 1U],
                 volume, faces[shellIndex], faces[shellIndex + 1U]);
             if (!next) {
                 return std::nullopt;

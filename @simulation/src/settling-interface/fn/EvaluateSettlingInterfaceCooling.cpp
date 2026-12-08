@@ -4,6 +4,7 @@
 #include "material/fn/BlackbodyRadiation.hpp"
 #include "mixture-cooling/fn/ComputeMixtureEnthalpy.hpp"
 #include "mixture-cooling/fn/EquilibrateMixtureEnthalpy.hpp"
+#include "mixture-cooling/fn/MixtureConstituentMasses.hpp"
 #include "mixture-radial-cooling/fn/AdvanceMixtureRadialCooling.hpp"
 #include "phase-mobility/fn/ComputeMobileSettlingFlow.hpp"
 #include "phase-mobility/fn/ComputeMobileVolumes.hpp"
@@ -32,22 +33,25 @@ using namespace settlingEnthalpy;
 }
 
 [[nodiscard]] std::optional<SettlingThermalShell> initializeShell(
-    const CoupledSettlingConfiguration& configuration, double volume, double temperature
+    const CoupledSettlingConfiguration& configuration, const mixtureCooling::MixtureEnthalpyTable& enthalpyTable,
+    double volume, double temperature
 ) noexcept {
     const double fraction = configuration.sphere.dispersedVolumeFraction;
     const auto constituents = shellConstituents(configuration, fraction, volume);
     const double enthalpy = mixtureCooling::computeMixtureEnthalpyJoules(
         constituents, {temperature, 1.0}, configuration.referenceTemperatureKelvin);
-    return equilibrateSettlingShell(configuration, volume, fraction, enthalpy, 0.0);
+    return equilibrateSettlingShell(configuration, enthalpyTable, volume, fraction, enthalpy, 0.0);
 }
 
 [[nodiscard]] std::optional<mixtureRadialCooling::MixtureCoolingShell> makeCoolingShell(
-    const CoupledSettlingConfiguration& configuration, const SettlingThermalShell& shell,
+    const CoupledSettlingConfiguration& configuration, const mixtureCooling::MixtureEnthalpyTable& enthalpyTable,
+    const SettlingThermalShell& shell,
     double volume, double area, double midpointDepth, double inwardConductance
 ) noexcept {
     const auto constituents = shellConstituents(configuration, shell.dispersedVolumeFraction, volume / area);
     const double enthalpy = shell.thermalEnthalpyJoules / area;
-    const auto equilibrium = mixtureCooling::equilibrateMixtureEnthalpy(constituents, 0.0, enthalpy);
+    const auto equilibrium = mixtureCooling::equilibrateMixtureEnthalpy(
+        enthalpyTable, mixtureCooling::mixtureConstituentMasses(constituents), enthalpy, shell.equilibrium.upperEnthalpyKnotIndex);
     if (!equilibrium) {
         return std::nullopt;
     }
@@ -55,11 +59,12 @@ using namespace settlingEnthalpy;
 }
 
 [[nodiscard]] bool applyConductedHeat(
-    const CoupledSettlingConfiguration& configuration, SettlingThermalShell& shell,
+    const CoupledSettlingConfiguration& configuration, const mixtureCooling::MixtureEnthalpyTable& enthalpyTable,
+    SettlingThermalShell& shell,
     double volume, double enthalpyChangeJoules
 ) noexcept {
-    const auto cooled = equilibrateSettlingShell(configuration, volume, shell.dispersedVolumeFraction,
-        shell.thermalEnthalpyJoules + enthalpyChangeJoules, shell.depositedHeatJoules);
+    const auto cooled = equilibrateSettlingShell(configuration, enthalpyTable, volume, shell.dispersedVolumeFraction,
+        shell.thermalEnthalpyJoules + enthalpyChangeJoules, shell.depositedHeatJoules, shell.equilibrium.upperEnthalpyKnotIndex);
     if (!cooled) {
         return false;
     }
@@ -96,8 +101,12 @@ std::optional<SettlingInterfaceCoolingState> evaluateSettlingInterfaceCooling(
     const double outerVolume = shellVolume(interfaceRadius, radius);
     const double initialDensity = computeMixtureDensity(material, sphere.dispersedVolumeFraction);
     const double fixedInteriorMass = sphereVolume(lowerRadius) * initialDensity;
-    const auto initialInner = initializeShell(configuration, innerVolume, configuration.initialInnerTemperatureKelvin);
-    const auto initialOuter = initializeShell(configuration, outerVolume, configuration.initialOuterTemperatureKelvin);
+    const auto enthalpyTable = buildSettlingEnthalpyTable(configuration, configuration.referenceTemperatureKelvin);
+    if (!enthalpyTable) {
+        return std::nullopt;
+    }
+    const auto initialInner = initializeShell(configuration, *enthalpyTable, innerVolume, configuration.initialInnerTemperatureKelvin);
+    const auto initialOuter = initializeShell(configuration, *enthalpyTable, outerVolume, configuration.initialOuterTemperatureKelvin);
     if (!initialInner || !initialOuter) {
         return std::nullopt;
     }
@@ -148,26 +157,29 @@ std::optional<SettlingInterfaceCoolingState> evaluateSettlingInterfaceCooling(
                 step * flow.inwardRateCubicMetersPerSecond, outerMobile, innerMobile, outerVolume, innerVolume);
             const SettlingFaceTransfer transfer{.enclosedMassKilograms = interfaceMass, .inwardVolumeCubicMeters = moved,
                 .inwardEnthalpyJoules = computeCounterflowEnthalpyJoules(configuration, moved, inner.equilibrium, outer.equilibrium)};
-            auto nextInner = applyShellTransfers(configuration, inner, lowerRadius, interfaceRadius, innerVolume,
+            auto nextInner = applyShellTransfers(configuration, *enthalpyTable, inner, lowerRadius, interfaceRadius, innerVolume,
                 {.enclosedMassKilograms = fixedInteriorMass}, transfer);
-            auto nextOuter = applyShellTransfers(configuration, outer, interfaceRadius, radius, outerVolume, transfer, {});
+            auto nextOuter = applyShellTransfers(configuration, *enthalpyTable, outer, interfaceRadius, radius, outerVolume, transfer, {});
             if (!nextInner || !nextOuter) {
                 return std::nullopt;
             }
-            const auto innerCooling = makeCoolingShell(configuration, *nextInner, innerVolume, surfaceArea, 1.5 * thickness, 0.0);
-            const auto outerCooling = makeCoolingShell(configuration, *nextOuter, outerVolume, surfaceArea, 0.5 * thickness, inwardConductance);
+            const auto innerCooling = makeCoolingShell(configuration, *enthalpyTable, *nextInner, innerVolume, surfaceArea, 1.5 * thickness, 0.0);
+            const auto outerCooling = makeCoolingShell(configuration, *enthalpyTable, *nextOuter, outerVolume, surfaceArea, 0.5 * thickness, inwardConductance);
             if (!innerCooling || !outerCooling) {
                 return std::nullopt;
             }
             std::array cooling{*outerCooling, *innerCooling};
             std::array<mixtureRadialCooling::MixtureCoolingIteration, 2> iteration{};
-            const auto surface = mixtureRadialCooling::advanceMixtureRadialCooling(cooling, iteration, surfaceResistance, emissivity, step);
+            const auto surface = mixtureRadialCooling::advanceMixtureRadialCooling(
+                *enthalpyTable, cooling, iteration, surfaceResistance, emissivity, step);
             if (!surface) {
                 step *= 0.5;
                 continue;
             }
-            if (!applyConductedHeat(configuration, *nextInner, innerVolume, cooling[1].enthalpyChangeJoulesPerSquareMeter * surfaceArea) ||
-                !applyConductedHeat(configuration, *nextOuter, outerVolume, cooling[0].enthalpyChangeJoulesPerSquareMeter * surfaceArea)) {
+            if (!applyConductedHeat(configuration, *enthalpyTable, *nextInner, innerVolume,
+                    cooling[1].enthalpyChangeJoulesPerSquareMeter * surfaceArea) ||
+                !applyConductedHeat(configuration, *enthalpyTable, *nextOuter, outerVolume,
+                    cooling[0].enthalpyChangeJoulesPerSquareMeter * surfaceArea)) {
                 return std::nullopt;
             }
             inner = *nextInner;

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "mixture-cooling/schema/MixtureEnthalpyTable.hpp"
 #include "settling-enthalpy/schema/CoupledSettlingConfiguration.hpp"
 #include "settling-enthalpy/schema/SettlingFaceTransfer.hpp"
 #include "settling-enthalpy/schema/SettlingThermalShell.hpp"
@@ -23,7 +24,8 @@ namespace derivean::simulation::settlingEnthalpy {
 ) noexcept;
 
 [[nodiscard]] std::optional<SettlingThermalShell> applyShellTransfers(
-    const CoupledSettlingConfiguration& configuration, const SettlingThermalShell& shell,
+    const CoupledSettlingConfiguration& configuration, const mixtureCooling::MixtureEnthalpyTable& enthalpyTable,
+    const SettlingThermalShell& shell,
     double innerRadiusMeters, double outerRadiusMeters, double volumeCubicMeters,
     const SettlingFaceTransfer& inner, const SettlingFaceTransfer& outer
 ) noexcept;

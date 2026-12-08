@@ -1,6 +1,7 @@
 #include "cooling-settling-sphere/fn/AdvanceSphereSettling.hpp"
 
 #include "mixture-cooling/fn/EquilibrateMixtureEnthalpy.hpp"
+#include "mixture-cooling/fn/MixtureConstituentMasses.hpp"
 #include "phase-mobility/fn/ComputeMobileSettlingFlow.hpp"
 #include "phase-mobility/fn/ComputeMobileVolumes.hpp"
 #include "settling-enthalpy/fn/ComputeSettlingTransfer.hpp"
@@ -65,7 +66,8 @@ double prepareSphereSettling(
 }
 
 std::optional<double> advanceSphereSettling(
-    const settlingEnthalpy::CoupledSettlingConfiguration& configuration, double surfaceArea, double stepSeconds,
+    const settlingEnthalpy::CoupledSettlingConfiguration& configuration,
+    const mixtureCooling::MixtureEnthalpyTable& enthalpyTable, double surfaceArea, double stepSeconds,
     std::span<mixtureRadialCooling::MixtureCoolingShell> trialShells, std::span<CoupledSphereFace> faces
 ) noexcept {
     const auto& material = configuration.sphere.material;
@@ -102,8 +104,10 @@ std::optional<double> advanceSphereSettling(
         shell.constituentsPerSquareMeter[1].massKilograms -= dispersedVolumeChange * material.carrierDensityKilogramsPerCubicMeter;
         shell.enthalpyChangeJoulesPerSquareMeter +=
             (outer.transfer.inwardEnthalpyJoules - inner.transfer.inwardEnthalpyJoules) / surfaceArea + heat;
-        const auto equilibrium = mixtureCooling::equilibrateMixtureEnthalpy(shell.constituentsPerSquareMeter, 0.0,
-            shell.initialEnthalpyJoulesPerSquareMeter + shell.enthalpyChangeJoulesPerSquareMeter);
+        const auto equilibrium = mixtureCooling::equilibrateMixtureEnthalpy(enthalpyTable,
+            mixtureCooling::mixtureConstituentMasses(shell.constituentsPerSquareMeter),
+            shell.initialEnthalpyJoulesPerSquareMeter + shell.enthalpyChangeJoulesPerSquareMeter,
+            shell.equilibrium.upperEnthalpyKnotIndex);
         if (!equilibrium) {
             return std::nullopt;
         }

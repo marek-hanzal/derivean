@@ -1,14 +1,65 @@
 #include "MixtureCoolingTests.hpp"
 
 #include "mixture-cooling/constant/ReferenceIronSilicateMixture.hpp"
+#include "mixture-cooling/fn/BuildMixtureEnthalpyTable.hpp"
 #include "mixture-cooling/fn/EvaluateMixtureCooling.hpp"
 #include "mixture-cooling/fn/ComputeMixtureEnthalpy.hpp"
 #include "mixture-cooling/fn/EquilibrateMixtureEnthalpy.hpp"
 
+#include <array>
 #include <cmath>
 #include <cstdio>
 
 namespace derivean::simulation::test {
+
+namespace {
+
+bool verifiesPreparedMixtureEnthalpy() {
+    using namespace mixtureCooling;
+    using namespace materialEnthalpy;
+    constexpr std::array firstMaterialBands{SolidHeatCapacityBand{100.0, 1.0}};
+    const std::array materials{
+        MaterialEnthalpyProperties{2.0, 3.0, {200.0, 200.0, 40.0}, firstMaterialBands},
+        MaterialEnthalpyProperties{4.0, 6.0, {200.0, 200.0, 60.0}},
+        MaterialEnthalpyProperties{1.0, 3.0, {300.0, 400.0, 100.0}},
+    };
+    const auto table = buildMixtureEnthalpyTable(materials, 50.0);
+    if (!table) {
+        return false;
+    }
+
+    constexpr std::array mixedMasses{1.0, 2.0, 0.0};
+    constexpr std::array secondMaterialOnly{0.0, 2.0, 0.0};
+    constexpr std::array thirdMaterialOnly{0.0, 0.0, 1.0};
+    const auto check = [&](auto masses, double enthalpy, double temperature, double slope, double melt, std::size_t hint) {
+        const auto equilibrium = equilibrateMixtureEnthalpy(*table, masses, enthalpy, hint);
+        return equilibrium && std::abs(equilibrium->temperatureKelvin - temperature) < 1e-12 &&
+            std::abs(equilibrium->temperatureSlopeKelvinPerJoule - slope) < 1e-14 &&
+            equilibrium->isothermalMeltFraction == melt;
+    };
+
+    // At 100 K the mixture has 450 J. At 200 K the coincident transitions add 40 + 2*60 J.
+    // Exercise hints on either side of the plateau and reweigh its limits after a change of composition.
+    const auto plateau = equilibrateMixtureEnthalpy(*table, mixedMasses, 1530.0, table->knots.size());
+    if (!plateau) {
+        return false;
+    }
+    return check(mixedMasses, 225.0, 75.0, 1.0 / 9.0, 0.0, plateau->upperEnthalpyKnotIndex) &&
+        check(mixedMasses, 450.0, 100.0, 1.0 / 10.0, 1.0, plateau->upperEnthalpyKnotIndex) &&
+        check(mixedMasses, 1450.0, 200.0, 0.0, 0.0, 0) &&
+        check(mixedMasses, 1530.0, 200.0, 0.0, 0.5, table->knots.size()) &&
+        check(mixedMasses, 1610.0, 200.0, 0.0, 1.0, 0) &&
+        check(mixedMasses, 1640.0, 202.0, 1.0 / 15.0, 0.0, plateau->upperEnthalpyKnotIndex) &&
+        check(mixedMasses, 6110.0, 500.0, 1.0 / 15.0, 1.0, 0) &&
+        check(secondMaterialOnly, 1530.0, 217.5, 1.0 / 12.0, 0.0, plateau->upperEnthalpyKnotIndex) &&
+        check(thirdMaterialOnly, 400.0, 350.0, 1.0 / 3.0, 0.0, 0) &&
+        !equilibrateMixtureEnthalpy(*table, std::array{1.0, 2.0}, 1530.0) &&
+        !equilibrateMixtureEnthalpy(*table, std::array{0.0, 0.0, 0.0}, 1530.0) &&
+        !equilibrateMixtureEnthalpy(*table, std::array{1.0, -2.0, 0.0}, 1530.0) &&
+        !buildMixtureEnthalpyTable(materials, 250.0);
+}
+
+} // namespace
 
 int runMixtureCoolingTests() {
     using namespace mixtureCooling;
@@ -87,6 +138,8 @@ int runMixtureCoolingTests() {
     expect(atIsothermalSolidus && atIsothermalSolidus->temperatureKelvin == 1811.0 &&
         atIsothermalSolidus->isothermalMeltFraction == 0.0 && atIsothermalSolidus->temperatureSlopeKelvinPerJoule == 0.0,
         "an enthalpy reference at the start of isothermal melting has zero temperature slope");
+    expect(verifiesPreparedMixtureEnthalpy(),
+        "the prepared table preserves slopes and plateau endpoints as hints and constituent masses change");
     return failures;
 }
 

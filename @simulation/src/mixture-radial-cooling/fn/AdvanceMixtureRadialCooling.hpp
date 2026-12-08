@@ -1,5 +1,6 @@
 #pragma once
 
+#include "mixture-cooling/schema/MixtureEnthalpyTable.hpp"
 #include "mixture-radial-cooling/schema/MixtureCoolingIteration.hpp"
 #include "mixture-radial-cooling/schema/MixtureCoolingShell.hpp"
 
@@ -10,6 +11,7 @@ namespace derivean::simulation::mixtureRadialCooling {
 
 // Commits enthalpy only after the conductive and radiative fluxes satisfy local equilibrium.
 [[nodiscard]] std::optional<double> advanceMixtureRadialCooling(
+    const mixtureCooling::MixtureEnthalpyTable& enthalpyTable,
     std::span<MixtureCoolingShell> shells, std::span<MixtureCoolingIteration> iteration,
     double surfaceResistanceSquareMeterKelvinsPerWatt, double emissivity, double stepSeconds
 ) noexcept;

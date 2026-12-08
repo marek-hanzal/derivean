@@ -1,95 +1,106 @@
 #include "mixture-cooling/fn/EquilibrateMixtureEnthalpy.hpp"
 
-#include "mixture-cooling/fn/ComputeMixtureEnthalpy.hpp"
+#include "mixture-cooling/fn/BuildMixtureEnthalpyTable.hpp"
 
+#include <algorithm>
 #include <cmath>
-#include <limits>
 
 namespace derivean::simulation::mixtureCooling {
 
-std::optional<MixtureEquilibrium> equilibrateMixtureEnthalpy(
-    std::span<const MixtureConstituent> constituents,
-    double referenceTemperatureKelvin,
-    double enthalpyJoules
+namespace {
+
+struct WeightedEnthalpyKnot {
+    double temperatureKelvin;
+    double solidSideJoules;
+    double liquidSideJoules;
+};
+
+[[nodiscard]] WeightedEnthalpyKnot weighKnot(
+    const MixtureEnthalpyKnot& knot, std::span<const double> massesKilograms
 ) noexcept {
-    if (!std::isfinite(enthalpyJoules) || enthalpyJoules < 0.0 || !std::isfinite(referenceTemperatureKelvin) ||
-        referenceTemperatureKelvin < 0.0 || constituents.empty()) {
+    WeightedEnthalpyKnot weighted{knot.temperatureKelvin, 0.0, 0.0};
+    for (std::size_t index = 0; index < massesKilograms.size(); ++index) {
+        const double mass = massesKilograms[index];
+        const auto& limits = knot.constituents[index];
+        weighted.solidSideJoules += mass * limits.solidSideJoulesPerKilogram;
+        weighted.liquidSideJoules += mass * limits.liquidSideJoulesPerKilogram;
+    }
+    return weighted;
+}
+
+// At a plateau both endpoints retain zero slope. A regular knot belongs to the interval above it.
+[[nodiscard]] bool atOrBelowKnot(double enthalpyJoules, const WeightedEnthalpyKnot& knot) noexcept {
+    return enthalpyJoules < knot.liquidSideJoules ||
+        (enthalpyJoules == knot.liquidSideJoules && knot.liquidSideJoules > knot.solidSideJoules);
+}
+
+} // namespace
+
+std::optional<MixtureEquilibrium> equilibrateMixtureEnthalpy(
+    const MixtureEnthalpyTable& table, std::span<const double> massesKilograms, double enthalpyJoules,
+    std::size_t upperKnotHint
+) noexcept {
+    if (!std::isfinite(enthalpyJoules) || enthalpyJoules < 0.0 || massesKilograms.size() != table.liquidSpecificHeats.size()) {
         return std::nullopt;
     }
     double liquidHeatCapacity = 0.0;
-    for (const auto& constituent : constituents) {
-        const auto& material = constituent.enthalpy;
-        if (!std::isfinite(constituent.massKilograms) || constituent.massKilograms < 0.0 ||
-            !std::isfinite(material.solidSpecificHeatJoulesPerKilogramKelvin) || material.solidSpecificHeatJoulesPerKilogramKelvin <= 0.0 ||
-            !std::isfinite(material.liquidSpecificHeatJoulesPerKilogramKelvin) || material.liquidSpecificHeatJoulesPerKilogramKelvin <= 0.0 ||
-            !(referenceTemperatureKelvin <= material.fusion.solidusKelvin && material.fusion.solidusKelvin <= material.fusion.liquidusKelvin) ||
-            !std::isfinite(material.fusion.liquidusKelvin) || !std::isfinite(material.fusion.fusionEnthalpyJoulesPerKilogram) ||
-            material.fusion.fusionEnthalpyJoulesPerKilogram < 0.0) {
+    for (std::size_t index = 0; index < massesKilograms.size(); ++index) {
+        const double mass = massesKilograms[index];
+        if (!std::isfinite(mass) || mass < 0.0) {
             return std::nullopt;
         }
-        double lowerTemperature = 0.0;
-        for (const auto& band : material.lowerSolidHeatCapacityBands) {
-            if (!(band.upperTemperatureKelvin > lowerTemperature && band.upperTemperatureKelvin <= material.fusion.solidusKelvin) ||
-                !std::isfinite(band.specificHeatJoulesPerKilogramKelvin) || band.specificHeatJoulesPerKilogramKelvin <= 0.0) {
-                return std::nullopt;
-            }
-            lowerTemperature = band.upperTemperatureKelvin;
-        }
-        liquidHeatCapacity += constituent.massKilograms * material.liquidSpecificHeatJoulesPerKilogramKelvin;
+        liquidHeatCapacity += mass * table.liquidSpecificHeats[index];
     }
     if (liquidHeatCapacity <= 0.0 || !std::isfinite(liquidHeatCapacity)) {
         return std::nullopt;
     }
 
-    double lowerKelvin = referenceTemperatureKelvin;
-    double upperKelvin = std::numeric_limits<double>::infinity();
-    double lowerEnthalpy = 0.0;
-    double upperEnthalpy = std::numeric_limits<double>::infinity();
-    const auto visitThreshold = [&](double threshold) -> std::optional<MixtureEquilibrium> {
-        if (threshold < referenceTemperatureKelvin) {
-            return std::nullopt;
+    const WeightedEnthalpyKnot reference{table.referenceTemperatureKelvin, 0.0, 0.0};
+    const auto& knots = table.knots;
+    std::size_t upperIndex = std::min(upperKnotHint, knots.size());
+    auto lower = reference;
+    while (upperIndex > 0) {
+        const auto previous = weighKnot(knots[upperIndex - 1], massesKilograms);
+        if (!atOrBelowKnot(enthalpyJoules, previous)) {
+            lower = previous;
+            break;
         }
-        const double solidSide = computeMixtureEnthalpyJoules(constituents, {threshold, 0.0}, referenceTemperatureKelvin);
-        const double liquidSide = computeMixtureEnthalpyJoules(constituents, {threshold, 1.0}, referenceTemperatureKelvin);
-        if (liquidSide > solidSide && enthalpyJoules >= solidSide && enthalpyJoules <= liquidSide) {
-            // Constituents with the same isothermal transition share the plateau progress.
-            return MixtureEquilibrium{threshold, (enthalpyJoules - solidSide) / (liquidSide - solidSide)};
+        --upperIndex;
+    }
+    for (; upperIndex < knots.size(); ++upperIndex) {
+        const auto upper = weighKnot(knots[upperIndex], massesKilograms);
+        if (atOrBelowKnot(enthalpyJoules, upper)) {
+            if (upper.liquidSideJoules > upper.solidSideJoules && enthalpyJoules >= upper.solidSideJoules) {
+                const double meltFraction = (enthalpyJoules - upper.solidSideJoules) /
+                    (upper.liquidSideJoules - upper.solidSideJoules);
+                return MixtureEquilibrium{upper.temperatureKelvin, meltFraction, 0.0, upperIndex};
+            }
+            const double enthalpySpan = upper.solidSideJoules - lower.liquidSideJoules;
+            const double progress = (enthalpyJoules - lower.liquidSideJoules) / enthalpySpan;
+            const double temperature = std::lerp(lower.temperatureKelvin, upper.temperatureKelvin, progress);
+            return MixtureEquilibrium{temperature, temperature == lower.temperatureKelvin ? 1.0 : 0.0,
+                (upper.temperatureKelvin - lower.temperatureKelvin) / enthalpySpan, upperIndex};
         }
-        if (liquidSide <= enthalpyJoules && threshold >= lowerKelvin) {
-            lowerKelvin = threshold;
-            lowerEnthalpy = liquidSide;
-        }
-        if (solidSide > enthalpyJoules && threshold <= upperKelvin) {
-            upperKelvin = threshold;
-            upperEnthalpy = solidSide;
-        }
-        return std::nullopt;
-    };
-    // Heat-capacity bands and phase thresholds bound the affine enthalpy intervals.
+        lower = upper;
+    }
+
+    const double temperature = lower.temperatureKelvin + (enthalpyJoules - lower.liquidSideJoules) / liquidHeatCapacity;
+    return std::isfinite(temperature) ? std::optional{MixtureEquilibrium{temperature, 1.0, 1.0 / liquidHeatCapacity, upperIndex}} : std::nullopt;
+}
+
+std::optional<MixtureEquilibrium> equilibrateMixtureEnthalpy(
+    std::span<const MixtureConstituent> constituents, double referenceTemperatureKelvin, double enthalpyJoules
+) {
+    std::vector<materialEnthalpy::MaterialEnthalpyProperties> materials;
+    std::vector<double> masses;
+    materials.reserve(constituents.size());
+    masses.reserve(constituents.size());
     for (const auto& constituent : constituents) {
-        const auto& material = constituent.enthalpy;
-        for (const auto& band : material.lowerSolidHeatCapacityBands) {
-            if (const auto plateau = visitThreshold(band.upperTemperatureKelvin)) {
-                return plateau;
-            }
-        }
-        if (const auto plateau = visitThreshold(material.fusion.solidusKelvin)) {
-            return plateau;
-        }
-        if (material.fusion.liquidusKelvin > material.fusion.solidusKelvin) {
-            if (const auto plateau = visitThreshold(material.fusion.liquidusKelvin)) {
-                return plateau;
-            }
-        }
+        materials.push_back(constituent.enthalpy);
+        masses.push_back(constituent.massKilograms);
     }
-    if (!std::isfinite(upperKelvin)) {
-        const double temperatureKelvin = lowerKelvin + (enthalpyJoules - lowerEnthalpy) / liquidHeatCapacity;
-        return std::isfinite(temperatureKelvin) ? std::optional{MixtureEquilibrium{temperatureKelvin, 1.0, 1.0 / liquidHeatCapacity}} : std::nullopt;
-    }
-    const double progress = (enthalpyJoules - lowerEnthalpy) / (upperEnthalpy - lowerEnthalpy);
-    const double temperature = std::lerp(lowerKelvin, upperKelvin, progress);
-    return MixtureEquilibrium{temperature, temperature == lowerKelvin ? 1.0 : 0.0,
-        (upperKelvin - lowerKelvin) / (upperEnthalpy - lowerEnthalpy)};
+    const auto table = buildMixtureEnthalpyTable(materials, referenceTemperatureKelvin);
+    return table ? equilibrateMixtureEnthalpy(*table, masses, enthalpyJoules) : std::nullopt;
 }
 
 } // namespace derivean::simulation::mixtureCooling

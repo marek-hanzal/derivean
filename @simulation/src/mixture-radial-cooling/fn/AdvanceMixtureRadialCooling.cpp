@@ -2,6 +2,7 @@
 
 #include "material/fn/BlackbodyRadiation.hpp"
 #include "mixture-cooling/fn/EquilibrateMixtureEnthalpy.hpp"
+#include "mixture-cooling/fn/MixtureConstituentMasses.hpp"
 #include "radiating-surface/fn/SolveRadiatingSurfaceTemperature.hpp"
 
 #include <algorithm>
@@ -47,6 +48,7 @@ namespace {
 }
 
 [[nodiscard]] std::optional<bool> confirmEnthalpyTransfers(
+    const mixtureCooling::MixtureEnthalpyTable& enthalpyTable,
     std::span<const MixtureCoolingShell> shells, std::span<MixtureCoolingIteration> iteration,
     double radiativeFluxWattsPerSquareMeter, double stepSeconds
 ) noexcept {
@@ -66,7 +68,9 @@ namespace {
         const double enthalpy = shell.initialEnthalpyJoulesPerSquareMeter +
             (shell.enthalpyChangeJoulesPerSquareMeter + trial.trialChangeJoulesPerSquareMeter);
         if (enthalpy != trial.evaluatedEnthalpyJoulesPerSquareMeter) {
-            const auto equilibrium = mixtureCooling::equilibrateMixtureEnthalpy(shell.constituentsPerSquareMeter, 0.0, enthalpy);
+            const auto equilibrium = mixtureCooling::equilibrateMixtureEnthalpy(enthalpyTable,
+                mixtureCooling::mixtureConstituentMasses(shell.constituentsPerSquareMeter), enthalpy,
+                trial.equilibrium.upperEnthalpyKnotIndex);
             if (!equilibrium) {
                 return std::nullopt;
             }
@@ -83,6 +87,7 @@ namespace {
 } // namespace
 
 std::optional<double> advanceMixtureRadialCooling(
+    const mixtureCooling::MixtureEnthalpyTable& enthalpyTable,
     std::span<MixtureCoolingShell> shells, std::span<MixtureCoolingIteration> iteration,
     double surfaceResistanceSquareMeterKelvinsPerWatt, double emissivity, double stepSeconds
 ) noexcept {
@@ -101,7 +106,7 @@ std::optional<double> advanceMixtureRadialCooling(
             return std::nullopt;
         }
         const double outgoingFlux = material::computeRadiativeHeatFluxWattsPerSquareMeter(emissivity, *surfaceTemperature, 0.0);
-        const auto converged = confirmEnthalpyTransfers(shells, iteration, outgoingFlux, stepSeconds);
+        const auto converged = confirmEnthalpyTransfers(enthalpyTable, shells, iteration, outgoingFlux, stepSeconds);
         if (!converged) {
             return std::nullopt;
         }

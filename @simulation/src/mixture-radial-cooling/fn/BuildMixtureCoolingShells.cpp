@@ -2,6 +2,7 @@
 
 #include "mixture-cooling/fn/ComputeMixtureEnthalpy.hpp"
 #include "mixture-cooling/fn/EquilibrateMixtureEnthalpy.hpp"
+#include "mixture-cooling/fn/MixtureConstituentMasses.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -20,6 +21,7 @@ namespace {
 
 std::vector<MixtureCoolingShell> buildMixtureCoolingShells(
     const settlingEnthalpy::CoupledSettlingConfiguration& configuration,
+    const mixtureCooling::MixtureEnthalpyTable& enthalpyTable,
     std::span<const settlingEnthalpy::CoupledShellReading> source,
     double conductivityWattsPerMeterKelvin, double firstThicknessMeters, double growth
 ) {
@@ -47,7 +49,8 @@ std::vector<MixtureCoolingShell> buildMixtureCoolingShells(
             };
             const double enthalpy = parent->thermalEnthalpyJoules * sharePerSquareMeter +
                 mixtureCooling::computeMixtureEnthalpyJoules(constituents, {configuration.referenceTemperatureKelvin, 0.0}, 0.0);
-            const auto equilibrium = mixtureCooling::equilibrateMixtureEnthalpy(constituents, 0.0, enthalpy);
+            const auto equilibrium = mixtureCooling::equilibrateMixtureEnthalpy(
+                enthalpyTable, mixtureCooling::mixtureConstituentMasses(constituents), enthalpy);
             if (!equilibrium) {
                 return {};
             }

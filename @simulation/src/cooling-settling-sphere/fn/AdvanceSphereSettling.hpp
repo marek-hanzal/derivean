@@ -1,6 +1,7 @@
 #pragma once
 
 #include "cooling-settling-sphere/schema/CoupledSphereFace.hpp"
+#include "mixture-cooling/schema/MixtureEnthalpyTable.hpp"
 #include "mixture-radial-cooling/schema/MixtureCoolingShell.hpp"
 #include "settling-enthalpy/schema/CoupledSettlingConfiguration.hpp"
 
@@ -20,7 +21,8 @@ namespace derivean::simulation::coolingSettlingSphere {
 
 // Write the trial state using pre-step face fluxes and return thermalized gravitational work per surface area.
 [[nodiscard]] std::optional<double> advanceSphereSettling(
-    const settlingEnthalpy::CoupledSettlingConfiguration& configuration, double surfaceArea, double stepSeconds,
+    const settlingEnthalpy::CoupledSettlingConfiguration& configuration,
+    const mixtureCooling::MixtureEnthalpyTable& enthalpyTable, double surfaceArea, double stepSeconds,
     std::span<mixtureRadialCooling::MixtureCoolingShell> trialShells, std::span<CoupledSphereFace> faces
 ) noexcept;
 
