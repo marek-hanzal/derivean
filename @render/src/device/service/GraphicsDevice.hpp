@@ -26,7 +26,12 @@ public:
 
     bool initialize(SDL_Window* window);
     void shutdown() noexcept;
-    void ensureDepthTargetSize(std::uint32_t widthPixels, std::uint32_t heightPixels);
+    // Returns a device-owned depth attachment for these exact dimensions, or null on allocation failure.
+    [[nodiscard]] SDL_GPUTexture* prepareDepthTarget(
+        std::uint32_t widthPixels,
+        std::uint32_t heightPixels,
+        decltype(&SDL_CreateGPUTexture) createTexture = SDL_CreateGPUTexture
+    );
 
     SDL_GPUShader* createEmbeddedShader(const ShaderLoadSpecification& specification) const;
     SDL_GPUComputePipeline* createEmbeddedComputePipeline(const ComputePipelineSpecification& specification) const;
