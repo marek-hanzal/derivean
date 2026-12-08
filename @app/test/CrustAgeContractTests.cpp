@@ -1,7 +1,10 @@
+// Cohesive crust-age GPU contracts for precision, replay, and differentiation (301 lines).
 #include "GpuContractTests.hpp"
 
 #include "gpu/fn/GpuCrustAgeEncoding.hpp"
 
+#include "interior/fn/InteriorProperties.hpp"
+#include "material/fn/PhaseEquilibrium.hpp"
 #include "planet/fn/InitializePlanetState.hpp"
 #include "world/fn/SimulationWorldFunctions.hpp"
 
@@ -198,6 +201,89 @@ bool verifyAgeDilution(const render::device::GraphicsDevice& graphicsDevice) {
     return true;
 }
 
+bool verifyMoltenCrustAgeReset(const render::device::GraphicsDevice& graphicsDevice) {
+    constexpr double seededAgeSeconds = 1.0e8 * secondsPerJulianYear + 0.5;
+    constexpr double moltenTemperatureKelvin = 1900.0;
+    constexpr double lockedTemperatureKelvin = 1050.0;
+    constexpr double seededCrustMass = 3'300'000.0;
+    constexpr double plumeTemperatureDeltaKelvin = 200.0;
+    constexpr struct Scenario {
+        const char* description;
+        double surfaceTemperatureKelvin;
+        double mantleTemperatureDeltaKelvin;
+        double initialCrustMass;
+        bool depleted;
+        bool addsCrust;
+    } scenarios[] = {
+        {"molten without plume", moltenTemperatureKelvin, -100.0, 0.0, true, false},
+        {"molten with depleted plume", moltenTemperatureKelvin, plumeTemperatureDeltaKelvin, 0.0, true, false},
+        {"molten with fertile plume", moltenTemperatureKelvin, plumeTemperatureDeltaKelvin, seededCrustMass, false, true},
+        {"locked with depleted plume", lockedTemperatureKelvin, plumeTemperatureDeltaKelvin, seededCrustMass, true, false},
+    };
+
+    auto world = makeCrustAgeWorld(2050.0, 1.0e-3);
+    auto& initialState = world.initialPlanetState;
+    const double fullSourceMass = simulation::interior::computeInitialUpperMantleSourceMassKilogramsPerSquareMeter(
+        world.planetConfiguration.interiorConfiguration
+    );
+    for (std::size_t cellIndex = 0U; cellIndex < std::size(scenarios); ++cellIndex) {
+        const auto& scenario = scenarios[cellIndex];
+        const double specificEnthalpy = simulation::material::computeSpecificEnthalpyEquivalentKelvin(
+            scenario.surfaceTemperatureKelvin, initialState.primaryFluidMaterial
+        );
+        const auto phase = simulation::material::equilibratePhaseFromEnthalpy(specificEnthalpy, initialState.primaryFluidMaterial);
+        initialState.temperatureKelvin[cellIndex] = phase.temperatureKelvin;
+        initialState.solidFraction[cellIndex] = phase.solidFraction;
+        initialState.cellMaterialIdentifiers[cellIndex] = phase.effectiveMaterialIdentifier;
+        initialState.depthTemperatureProduct[cellIndex] = initialState.fluidDepthMeters[cellIndex] * specificEnthalpy;
+        initialState.crustAgeSeconds[cellIndex] = seededAgeSeconds;
+        initialState.chemicalCrustMassKilogramsPerSquareMeter[cellIndex] = scenario.initialCrustMass;
+        initialState.chemicalCrustThicknessMeters[cellIndex] = scenario.initialCrustMass > 0.0 ? 1000.0 : 0.0;
+        initialState.mantleSourceMassDeltaKilogramsPerSquareMeter[cellIndex] = -scenario.initialCrustMass;
+        initialState.mantleTemperatureDeltaKelvin[cellIndex] = scenario.mantleTemperatureDeltaKelvin;
+        initialState.upperMantleDepletedMeltMassKilogramsPerSquareMeter[cellIndex] = scenario.depleted ? fullSourceMass : 0.0;
+    }
+    world.currentPlanetState = initialState;
+
+    render::simulation::GpuSimulationEngine simulationEngine;
+    if (!simulationEngine.initialize(graphicsDevice, world)) {
+        return false;
+    }
+    auto* device = graphicsDevice.deviceHandle();
+    engine::world::queueOrbitalTimeWarpDuration(world, macroStepSeconds);
+    auto* buffer = SDL_AcquireGPUCommandBuffer(device);
+    if (buffer == nullptr) {
+        return false;
+    }
+    const auto macroSteps = simulationEngine.dispatchOrbitalTimeWarpBudget(buffer, world, 0.0, 1U);
+    std::vector<engine::gpu::GpuPlanetCellState> cells;
+    std::vector<engine::gpu::GpuPlanetMantleLayerState> layers;
+    if (!submitAndWait(device, buffer, simulationEngine, world) || macroSteps != 1U ||
+        !simulationEngine.downloadActivePlanetAndMantleStates(cells, layers)) {
+        return false;
+    }
+
+    bool passed = true;
+    for (std::size_t cellIndex = 0U; cellIndex < std::size(scenarios); ++cellIndex) {
+        const auto& scenario = scenarios[cellIndex];
+        const auto& layer = layers[cellIndex];
+        const bool expectedLocked = scenario.surfaceTemperatureKelvin == lockedTemperatureKelvin;
+        const bool locked = cells[cellIndex].solidFraction >= simulation::material::rheologicalLockupSolidFraction;
+        const double age = engine::gpu::readGpuPlanetCrustAgeSeconds(layer);
+        const double expectedAge = expectedLocked ? seededAgeSeconds + macroStepSeconds : 0.0;
+        const double crustMass = layer.chemicalCrustMassKilogramsPerSquareMeter;
+        const double columnMassChange = crustMass + layer.mantleSourceMassDeltaKilogramsPerSquareMeter;
+        std::printf("[test-gpu] #344 %s: %.3f K, solid fraction %.3f, crust mass %.9g, age %.17g s (expected %.17g)\n",
+            scenario.description, cells[cellIndex].temperatureKelvin, cells[cellIndex].solidFraction, crustMass, age, expectedAge);
+        passed &= locked == expectedLocked && age == expectedAge &&
+            std::abs(cells[cellIndex].temperatureKelvin - scenario.surfaceTemperatureKelvin) < 0.01 &&
+            std::abs(cells[cellIndex].solidFraction - initialState.solidFraction[cellIndex]) < 0.0001 &&
+            (scenario.addsCrust ? crustMass > scenario.initialCrustMass : crustMass == scenario.initialCrustMass) &&
+            std::abs(columnMassChange) <= crustMass * 0x1p-22;
+    }
+    return passed;
+}
+
 } // namespace
 
 bool verifyCrustAgePrecision(const render::device::GraphicsDevice& graphicsDevice) {
@@ -209,7 +295,7 @@ bool verifyCrustAgePrecision(const render::device::GraphicsDevice& graphicsDevic
         std::fprintf(stderr, "[test-gpu] #167 crust age or same-backend replay failed\n");
         return false;
     }
-    return verifyAgeDilution(graphicsDevice);
+    return verifyAgeDilution(graphicsDevice) && verifyMoltenCrustAgeReset(graphicsDevice);
 }
 
 } // namespace derivean::application::test
