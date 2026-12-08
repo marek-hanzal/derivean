@@ -43,6 +43,7 @@ private:
     SDL_GPUGraphicsPipeline* orbitalGlobePipeline_ = nullptr;
     SDL_GPUGraphicsPipeline* surfaceColumnsPipeline_ = nullptr;
     SDL_GPUGraphicsPipeline* surfaceShadowPipeline_ = nullptr;
+    SDL_GPUGraphicsPipeline* voxelShadowPipeline_ = nullptr;
     SDL_GPUGraphicsPipeline* skyDomePipeline_ = nullptr;
     SDL_GPUComputePipeline* surfaceEmitQuadsPipeline_ = nullptr;
 

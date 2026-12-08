@@ -1,6 +1,5 @@
-// Cohesive texel-snapped 4-cascade ortho CSM light matrix and nested domain (D0..D3) sub-grid caster
-// builder with texel- and quantization-derived depth biases preventing shadow swimming, acne, and
-// peter-panning across camera movement and surface anchor shifts (327 lines).
+// Builds the texel-snapped orthographic light cascades, caster bounds and depth bias in the same space
+// so the shadow pass and receiver agree across camera movement and surface anchor shifts (318 lines).
 #include "world/fn/ShadowCascadeBuilder.hpp"
 
 #include "gpu/constant/GpuSurfaceDomainConstants.hpp"
@@ -23,8 +22,8 @@ constexpr std::array<float, kShadowCascadeCount> kCascadeSplitsMeters = {36.0f, 
 // Light-axis vertical padding [m] enclosing tall upwind mountain ridges without clipping orthographic depth.
 constexpr std::array<float, kShadowCascadeCount> kCascadeVerticalPaddingMeters = {800.0f, 1500.0f, 4000.0f, 8000.0f};
 
-// Per-domain vertical elevation quantization steps [m] matching SurfaceShadowGpu.vert.slang:
-// Rigid D0 columns use a 1/16 voxel vertical layer step (0.0078125 m); the table also scales cascade biases.
+// Per-cascade vertical bias margins [m]. The rendered D0 surface includes 1/16-voxel elevation steps
+// for rigid columns. D1..D3 use their coarse heightfield LOD margins.
 constexpr std::array<float, 4> kDomainHeightQuantizationMeters = {
     static_cast<float>(engine::voxel::surfaceLayerStepMeters),
     0.0625f,
@@ -36,13 +35,9 @@ constexpr std::array<float, 4> kDomainHeightQuantizationMeters = {
 // (+-0.75, +-0.35) * 1.15 -> max radial footprint 0.9518 texels, leaving ~0.20 texels for nearest-texel
 // quantization margin while grazing slopes are handled by the slope-scaled normal offset in the fragment shader).
 constexpr float kShadowPcfDepthBiasTexelFactor = 1.15f;
-// Rigid D0 columns render stepped 0.125 m voxels while SurfaceShadowGpu.vert.slang rasterizes a
-// 4-corner bilinearly averaged heightfield, introducing up to 0.35 * voxelSizeMeters (0.04375 m) vertical offset.
-constexpr float kDomain0SteppedVoxelShadowMarginFactor = 0.35f;
-
 // Derives the per-cascade light-space depth bias [m] from cascade texel geometry, vertical height
-// quantization, and Domain 0 stepped-voxel discretization (no hand-tuned magic bias table):
-//   C0 (w=0.0430 m, q=0.0078 m, voxel=0.125 m) -> 0.1010 m (2.35 texels)
+// quantization:
+//   C0 (w=0.0430 m, q=0.0078 m) -> 0.0572 m (1.33 texels)
 //   C1 (w=0.2539 m, q=0.0625 m)                -> 0.3545 m (1.40 texels)
 //   C2 (w=1.7578 m, q=0.1250 m)                -> 2.1465 m (1.22 texels)
 //   C3 (w=14.160 m, q=0.2500 m)                -> 16.534 m (1.17 texels)
@@ -57,11 +52,7 @@ constexpr float kDomain0SteppedVoxelShadowMarginFactor = 0.35f;
         (2.0f * cascadeHalfExtentMeters) / static_cast<float>(shadowMapResolution);
     const float pcfAndTexelMarginMeters = kShadowPcfDepthBiasTexelFactor * worldMetersPerShadowTexel;
     const float verticalQuantizationMarginMeters = kDomainHeightQuantizationMeters[cascadeIndex];
-    const float steppedVoxelMarginMeters =
-        (cascadeIndex == 0U)
-            ? (kDomain0SteppedVoxelShadowMarginFactor * static_cast<float>(engine::voxel::voxelSizeMeters))
-            : 0.0f;
-    return pcfAndTexelMarginMeters + verticalQuantizationMarginMeters + steppedVoxelMarginMeters;
+    return pcfAndTexelMarginMeters + verticalQuantizationMarginMeters;
 }
 
 glm::mat4 buildTexelSnappedOrthoLightMatrix(
@@ -180,14 +171,14 @@ ShadowDomainDrawCommand buildDomainShadowDraw(
     cmd.uniforms.domainParameters = glm::vec4{
         spacing,
         engine::gpu::gpuSurfaceDomainReferenceDepthMeters[domainIndex],
-        kDomainHeightQuantizationMeters[domainIndex],
+        0.0f,
         planetRadiusMeters,
     };
     cmd.uniforms.remainderAndSeamParams = glm::vec4{
         remEast,
         remNorth,
         planetReferenceFluidDepthMeters,
-        256.0f * engine::gpu::gpuSurfaceDomainSpacingMeters[0],
+        0.0f,
     };
     if (excludeFinerDomain && domainIndex > 0U) {
         const std::uint32_t fineDomain = domainIndex - 1U;

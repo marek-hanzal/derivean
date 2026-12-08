@@ -78,6 +78,10 @@ The asynchronous surface probe publishes the newest readable copy for the curren
 
 The sky pass converts the observer from surface tangent coordinates or orbital display units to the same planet-centered geometry. For each sky ray, the high-flight and orbital path integrates the pressure-scaled exponential atmosphere between its spherical boundaries. Light reaching each sample is attenuated along the solar path and weighted by the fraction of the solar disc visible above the local spherical horizon. The existing surface sky approximation blends into this integral between two and four density scale heights. Observer refraction affects the apparent solar disc separately. Unlit orbital view suppresses atmospheric lighting.
 
+## Surface shadow geometry
+
+The nearest shadow cascade rasterizes the rendered D0 voxel tops, exposed risers, and morph-ring geometry. The light-facing emission uses the cascade frustum and the same GPU columns, mesh emitter, and vertex geometry as the color pass. After the light draw, the renderer resets the indirect count and reuses the quad storage for camera culling. D1–D3 keep their shared-corner heightfield casters. The nearest cascade's depth bias uses its texel and vertical layer sizes, as described in [Rendering credits](credits.md#thermal-optics-radiative-transfer--gpu-driven-rendering).
+
 ## Desktop live simulation clock
 
 Each live interval measured by `SDL_GetTicksNS` ([credits](credits.md#third-party-libraries--fonts)) goes into the pending micro-step time before input changes the mode, even when the frame has no swapchain texture. A frame consumes at most four 1/60 s steps after GPU reset preparation succeeds. The simulation clock advances by those steps. An unsuccessful submission restores the step count, clock and pending time together. A frame rejected during GPU reset preparation keeps its pending time even if rendering submits successfully. Sustained throughput below 60 steps per real second makes the simulation lag. Later frames catch up as capacity allows. Pause and orbital warp hold the existing live backlog and add no time to it. A manual step advances the simulation separately from the backlog.

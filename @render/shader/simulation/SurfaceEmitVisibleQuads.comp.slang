@@ -1,24 +1,13 @@
-// Cohesive GPU surface frustum-culling, Losasso & Hoppe (2004) / Distant Horizons smooth LOD quads with Phong (1975) slope normals, heightfield valley AO, D0 voxel-to-smooth morphing, live Delaunay D3-to-horizon collar morph, watertight cliff/seam skirts, and zero-latency camera-column submergence state (1234 lines).
+// Emits the shared terrain geometry for camera and light frusta, including LOD morphs and watertight risers, with camera normals and submergence sampled from the same GPU columns (1226 lines).
 #include "world/SurfaceGeometryCommon.slang"
 #include "simulation/RadiativeTransferCommon.slang"
 #include "simulation/SurfaceThermalDepth.slang"
+#include "world/SurfaceRenderQuadCommon.slang"
 struct SurfaceCellState {
     float4 depthMomentumTemperature;
     float4 enthalpyAndRates;
     float4 substrateAndMaterial;
     float4 precisionAndThermodynamics;
-};
-
-// 64-byte GPU render quad supporting both crisp near-field voxel columns (D0 inner) and
-// Distant Horizons-style continuous smooth terrain quads (D0 outer morph + D1..D3) with
-// shared per-corner heights, temperatures, and octahedral-packed Phong-interpolated slope normals (#108).
-// - Top/Smooth quad (faceSlot 0 or 5): cornerHeights = (hSW, hSE, hNE, hNW), cornerTemperatures = (tSW, tSE, tNE, tNW).
-// - Vertical cliff/voxel riser (faceSlot 1..4): cornerHeights = (bottomLeft, bottomRight, topRight, topLeft).
-struct SurfaceRenderQuad {
-    float4 boundsAndExtents;
-    float4 cornerHeights;
-    float4 cornerTemperatures;
-    uint4 normalsAndMeta; // x = pack2(nSW, nSE), y = pack2(nNE, nNW), z = asuint(smoothSurfaceFactor), w = packedMeta
 };
 
 struct HorizonSeamTriangle {
@@ -47,6 +36,7 @@ struct SurfaceCullUniforms {
     float4 domainRemainderNorthMeters;
     float4 cameraPositionAndPlanetRadius;
     uint4 rigidSurfaceMaterialSlots;
+    float4 shadowLightDirectionAndMode; // xyz = direction toward the light, w = shadow pass
     uint maximumQuadCapacity;
     float planetReferenceFluidDepthMeters;
     uint horizonSeamTriangleCount;
@@ -465,7 +455,8 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
         return;
     }
 
-    if (eastCell == 0u && northCell == 0u && domainIndex == 0u) {
+    const bool shadowPass = uniforms.shadowLightDirectionAndMode.w > 0.5;
+    if (!shadowPass && eastCell == 0u && northCell == 0u && domainIndex == 0u) {
         // Evaluate authoritative zero-latency free-surface elevation, material, and temperature at the
         // exact active camera column across D0..D3 in the resident GPU surface buffer frame (already
         // shifted on deferred-shift frames by WorldRenderer) so submergence optics and rendered terrain
@@ -857,6 +848,7 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
     }
 
     const float3 cameraPosition = uniforms.cameraPositionAndPlanetRadius.xyz;
+    const float3 lightDirection = uniforms.shadowLightDirectionAndMode.xyz;
     PieceWallDecisions decisions[4];
     uint emittedQuadCount = 0u;
     float columnMinHeightMeters = cellMinTopHeight;
@@ -904,7 +896,7 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
         const float seamMaxEast = min(pieceMaxEast, fineMaxEast);
 
         // East wall (+X at pieceMaxEast): left=(maxE, maxS)->pSE, right=(maxE, minS)->pNE
-        if (cameraPosition.x > pieceMaxEast) {
+        if (shadowPass ? lightDirection.x > 0.0 : cameraPosition.x > pieceMaxEast) {
             const bool onCoarseEdge = (pieceMaxEast >= maximumEastMeters - clipEpsilon);
             const bool onFineSeam =
                 (domainIndex > 0u) && (abs(pieceMaxEast - fineMinEast) <= clipEpsilon) && (seamMaxSouth > seamMinSouth + clipEpsilon);
@@ -945,7 +937,7 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
         }
 
         // West wall (-X at pieceMinEast): left=(minE, minS)->pNW, right=(minE, maxS)->pSW
-        if (cameraPosition.x < pieceMinEast) {
+        if (shadowPass ? lightDirection.x < 0.0 : cameraPosition.x < pieceMinEast) {
             const bool onCoarseEdge = (pieceMinEast <= minimumEastMeters + clipEpsilon);
             const bool onFineSeam =
                 (domainIndex > 0u) && (abs(pieceMinEast - fineMaxEast) <= clipEpsilon) && (seamMaxSouth > seamMinSouth + clipEpsilon);
@@ -986,7 +978,7 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
         }
 
         // North wall (-Z at pieceMinSouth): left=(maxE, minS)->pNE, right=(minE, minS)->pNW
-        if (cameraPosition.z < pieceMinSouth) {
+        if (shadowPass ? lightDirection.z < 0.0 : cameraPosition.z < pieceMinSouth) {
             const bool onCoarseEdge = (pieceMinSouth <= minimumWorldSouthMeters + clipEpsilon);
             const bool onFineSeam =
                 (domainIndex > 0u) && (abs(pieceMinSouth - fineMaxWorldSouth) <= clipEpsilon) && (seamMaxEast > seamMinEast + clipEpsilon);
@@ -1027,7 +1019,7 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
         }
 
         // South wall (+Z at pieceMaxSouth): left=(minE, maxS)->pSW, right=(maxE, maxS)->pSE
-        if (cameraPosition.z > pieceMaxSouth) {
+        if (shadowPass ? lightDirection.z > 0.0 : cameraPosition.z > pieceMaxSouth) {
             const bool onCoarseEdge = (pieceMaxSouth >= maximumWorldSouthMeters - clipEpsilon);
             const bool onFineSeam =
                 (domainIndex > 0u) && (abs(pieceMaxSouth - fineMinWorldSouth) <= clipEpsilon) && (seamMaxEast > seamMinEast + clipEpsilon);
