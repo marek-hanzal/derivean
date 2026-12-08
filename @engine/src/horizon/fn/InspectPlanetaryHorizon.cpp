@@ -1,3 +1,4 @@
+// The complete horizon-column inspection evaluates terrain, material properties and rate fields for one geographic sample (254 lines).
 #include "horizon/fn/InspectPlanetaryHorizon.hpp"
 
 #include "camera/fn/CameraOperations.hpp"

@@ -1,3 +1,4 @@
+// The paused landing fixture varies source current and radial momentum to verify the same conservative momentum transfer (254 lines).
 #include "device/service/GraphicsDevice.hpp"
 #include "gpu/constant/GpuSurfaceDomainConstants.hpp"
 #include "gpu/type/GpuSurfaceCellState.hpp"

@@ -1,3 +1,4 @@
+// The readback scheduling fixture checks rejected submissions and queued follow-up publication against the same ownership contract (255 lines).
 #include "frame/fn/ResolveGpuFrameSubmission.hpp"
 #include "GpuContractTests.hpp"
 

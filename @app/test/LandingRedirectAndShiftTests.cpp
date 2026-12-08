@@ -1,3 +1,4 @@
+// The landing and coupling fixture checks coordinate continuity and conserved quantities when the active surface frame changes (305 lines).
 #include "device/service/GraphicsDevice.hpp"
 #include "gpu/type/GpuSurfaceCellState.hpp"
 #include "runner/fn/StepDesktopGpuFrame.hpp"

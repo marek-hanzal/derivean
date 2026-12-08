@@ -1,6 +1,6 @@
 // Cohesive physical-location persistent modified surface site lifecycle, GPU-only incremental timeline
 // evolution (including orbital macro-warp radiative cooling), bounded run-length event archiving (#137),
-// bounded LRU snapshot eviction, and 3-state domain materialization synchronization (#113, 1022 lines).
+// bounded LRU snapshot eviction, and 3-state domain materialization synchronization (#113, 1023 lines).
 #include "surface/modification/fn/SurfaceLocalModificationPersistence.hpp"
 
 #include "gpu/constant/GpuSurfaceDomainConstants.hpp"

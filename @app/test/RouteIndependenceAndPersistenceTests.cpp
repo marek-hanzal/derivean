@@ -1,7 +1,7 @@
 // Cohesive GPU contract tests for #113: route-independent & anchor-orientation-independent base terrain
 // (including near the North Pole) and physical-location persistence of local surface modifications
 // across flight beyond D3, orbital cache hit (Path A), LRU eviction (Path B), fresh nearby landing
-// (Path D), elapsed simulation time, orbital macro-warp, rollback, compaction, and repeated revisits without duplication (1288 lines).
+// (Path D), elapsed simulation time, orbital macro-warp, rollback, compaction, and repeated revisits without duplication (1297 lines).
 #include "device/service/GraphicsDevice.hpp"
 #include "gpu/type/GpuSurfaceCellState.hpp"
 #include "runner/fn/StepDesktopGpuFrame.hpp"

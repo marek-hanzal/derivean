@@ -1,3 +1,4 @@
+// One radiation fixture crosses the optical phase threshold and compares the same transition across timestep subdivisions (253 lines).
 #include "GpuContractTests.hpp"
 
 #include "astronomy/fn/PlanetaryAstronomy.hpp"

@@ -1,5 +1,5 @@
 // Cohesive end-to-end contract tests for issue #138: East-positive longitude parity across orbital flat map raycast,
-// 3D globe camera rays, antimeridian/dateline crossing (+/-180 deg), ENU walking, GPU landing transition, HUD display, and physical default spawn preservation (357 lines).
+// 3D globe camera rays, antimeridian/dateline crossing (+/-180 deg), ENU walking, GPU landing transition, HUD display, and physical default spawn preservation (363 lines).
 #include "LongitudeSignContractTests.hpp"
 
 #include "camera/fn/CameraOperations.hpp"

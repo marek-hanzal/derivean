@@ -1,3 +1,4 @@
+// The GPU edit fixture checks the same material authority through bedrock, depth and explicit phase edits (258 lines).
 #include "SurfaceBedrockEditTests.hpp"
 #include "device/service/GraphicsDevice.hpp"
 #include "gpu/constant/GpuSurfaceDomainConstants.hpp"

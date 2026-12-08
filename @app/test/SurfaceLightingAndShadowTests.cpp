@@ -2,7 +2,7 @@
 // texel-derived 4-cascade rotated Poisson PCF cast terrain shadows (zero acne & bounded cliff attachment),
 // Planck (1901) + Wyman-Sloan-Shirley (2013) CIE 1931 blackbody accuracy & 700 K continuity against
 // BlackbodyRadiation.cpp, orbital-to-surface transition parity across midday/golden-hour/twilight,
-// and watertight globe / flat map rendering, including cardinal voxel-wall illumination and horizon lithology (1142 lines).
+// and watertight globe / flat map rendering, including cardinal voxel-wall illumination and horizon lithology (1144 lines).
 #include "GpuContractTests.hpp"
 #include "HorizonLithologyContractTests.hpp"
 #include "ShadowCascadeBasisTests.hpp"

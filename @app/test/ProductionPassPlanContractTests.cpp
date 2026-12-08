@@ -1,6 +1,6 @@
 // Cohesive production-path GPU contract test verifying live GpuSimulationEngine pass-plan parity across
 // toggle combinations, runtime toggle recompilation, post-dispatch GPU phase equilibrium, and rejection of
-// missing or unbound production equilibration passes (#136, 532 lines).
+// missing or unbound production equilibration passes (#136, 538 lines).
 #include "gpu/type/GpuSurfaceCellState.hpp"
 #include "frame/fn/ResolveGpuFrameSubmission.hpp"
 #include "ProductionPassPlanContractTests.hpp"

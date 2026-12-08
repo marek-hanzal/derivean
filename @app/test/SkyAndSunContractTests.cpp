@@ -2,7 +2,7 @@
 // Reversed-Z terrain and planet occlusion, pressure-gated Rayleigh/Mie sky dome and illuminated limb
 // and pressure-coupled terrain/orbital lighting (0 Pa vacuum vs 101,325 Pa 1-bar across grazing Sun,
 // cast shadows, and deep night), and deterministic sidereal starfield rotating with planetary spin phase
-// from evaluatePlanetaryAstronomy (1244 lines).
+// from evaluatePlanetaryAstronomy (1247 lines).
 #include "GpuContractTests.hpp"
 
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
