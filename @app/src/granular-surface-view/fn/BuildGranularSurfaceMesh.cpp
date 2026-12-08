@@ -1,5 +1,7 @@
 #include "granular-surface-view/fn/BuildGranularSurfaceMesh.hpp"
 
+#include "granular-surface-lab/fn/MeasureAxialCellEast.hpp"
+
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -29,19 +31,21 @@ void appendPanel(Rml::Mesh& mesh, std::span<const Rml::Vector2f> corners, Rml::C
     }
 }
 
-[[nodiscard]] double neighboringHeight(std::span<const AxialCell> cells, std::span<const double> heightsMeters,
-    AxialCell cell, AxialCell offset) {
+[[nodiscard]] double neighboringElevation(std::span<const AxialCell> cells, std::span<const double> surfaceElevations,
+    AxialCell cell, AxialCell offset, double outsideElevation) {
     const auto neighbor = std::ranges::find_if(cells, [=](AxialCell candidate) {
         return candidate.column == cell.column + offset.column && candidate.row == cell.row + offset.row;
     });
-    return neighbor == cells.end() ? 0.0 : heightsMeters[static_cast<std::size_t>(neighbor - cells.begin())];
+    return neighbor == cells.end() ? outsideElevation : surfaceElevations[static_cast<std::size_t>(neighbor - cells.begin())];
 }
 
 } // namespace
 
-Rml::Mesh buildGranularSurfaceMesh(std::span<const AxialCell> cells, std::span<const double> heightsMeters,
+Rml::Mesh buildGranularSurfaceMesh(std::span<const AxialCell> cells, std::span<const double> bedElevationsMeters,
+    std::span<const double> heightsMeters,
     double spacingMeters, double referenceHeightMeters, double azimuthRadians, Rml::Vector2f viewportPixels) {
-    if (cells.empty() || cells.size() != heightsMeters.size() || viewportPixels.x <= 0.0f || viewportPixels.y <= 0.0f) {
+    if (cells.empty() || cells.size() != heightsMeters.size() || cells.size() != bedElevationsMeters.size() ||
+        viewportPixels.x <= 0.0f || viewportPixels.y <= 0.0f) {
         return {};
     }
     constexpr double elevationRadians = 32.0 * std::numbers::pi / 180.0;
@@ -56,14 +60,18 @@ Rml::Mesh buildGranularSurfaceMesh(std::span<const AxialCell> cells, std::span<c
     };
 
     std::vector<ProjectedColumn> columns;
+    std::vector<double> surfaceElevations;
+    const double lowestBed = *std::ranges::min_element(bedElevationsMeters);
     double minimumHorizontal = std::numeric_limits<double>::infinity();
     double maximumHorizontal = -minimumHorizontal;
     double minimumVertical = minimumHorizontal;
     double maximumVertical = maximumHorizontal;
     for (std::size_t cellIndex = 0; cellIndex < cells.size(); ++cellIndex) {
         const auto [column, row] = cells[cellIndex];
-        const double east = spacingMeters * (column + 0.5 * row);
+        const double east = simulation::granularSurfaceLab::axialCellEastMeters(cells[cellIndex], spacingMeters);
         const double north = spacingMeters * (std::numbers::sqrt3 / 2.0) * row;
+        const double bed = bedElevationsMeters[cellIndex];
+        surfaceElevations.push_back(bed + heightsMeters[cellIndex]);
         // Frame the initial peak and allow the shoulders to grow within the same camera scale.
         const double envelopeHeight = column == 0 && row == 0 ? referenceHeightMeters : 0.5 * referenceHeightMeters;
         ProjectedColumn projected{{}, rotate(east, north), cellIndex};
@@ -74,8 +82,8 @@ Rml::Mesh buildGranularSurfaceMesh(std::span<const AxialCell> cells, std::span<c
             minimumHorizontal = std::min(minimumHorizontal, static_cast<double>(location.x));
             maximumHorizontal = std::max(maximumHorizontal, static_cast<double>(location.x));
             minimumVertical = std::min(minimumVertical, sineElevation * location.y -
-                cosineElevation * std::max(envelopeHeight, heightsMeters[cellIndex]));
-            maximumVertical = std::max(maximumVertical, sineElevation * location.y);
+                cosineElevation * (bed + std::max(envelopeHeight, heightsMeters[cellIndex])));
+            maximumVertical = std::max(maximumVertical, sineElevation * location.y - cosineElevation * lowestBed);
         }
         columns.push_back(projected);
     }
@@ -91,38 +99,42 @@ Rml::Mesh buildGranularSurfaceMesh(std::span<const AxialCell> cells, std::span<c
     };
 
     Rml::Mesh mesh;
-    for (const auto& column : columns) {
-        std::array<Rml::Vector2f, 6> ground;
-        for (std::size_t corner = 0; corner < ground.size(); ++corner) {
-            const auto inset = column.center + (column.footprint[corner] - column.center) * 0.975f;
-            ground[corner] = project(inset, 0.0);
-        }
-        appendPanel(mesh, ground, {48, 62, 80, 255});
-    }
     std::ranges::stable_sort(columns, {}, [](const ProjectedColumn& column) { return column.center.y; });
     constexpr std::array<AxialCell, 6> offsets{{{0, 1}, {-1, 1}, {-1, 0}, {0, -1}, {1, -1}, {1, 0}}};
     const std::array<Rml::ColourbPremultiplied, 6> faceColors{{
         {180, 122, 60, 255}, {159, 102, 48, 255}, {127, 80, 39, 255},
         {127, 80, 39, 255}, {143, 92, 45, 255}, {166, 110, 53, 255},
     }};
-    // Draw back to front and emit only the part of a front face above its neighbor.
+    constexpr float bedFootprintScale = 0.975f;
+    const Rml::ColourbPremultiplied bedTop{64, 81, 102, 255};
+    const Rml::ColourbPremultiplied bedWall{42, 55, 73, 255};
+    const auto appendWall = [&](Rml::Vector2f first, Rml::Vector2f second, double bottom, double top,
+        Rml::ColourbPremultiplied color) {
+        const std::array wall{project(first, bottom), project(second, bottom), project(second, top), project(first, top)};
+        appendPanel(mesh, wall, color);
+    };
+    // Draw both materials back to front, showing only the part of each wall above the adjacent surface.
     for (const auto& column : columns) {
-        const double top = heightsMeters[column.cellIndex];
-        if (top <= 0.0) {
-            continue;
-        }
+        const double bed = bedElevationsMeters[column.cellIndex];
+        const double top = surfaceElevations[column.cellIndex];
+        const bool hasSand = heightsMeters[column.cellIndex] > 0.0;
         std::array<Rml::Vector2f, 6> surface;
         for (std::size_t side = 0; side < offsets.size(); ++side) {
             const auto first = column.footprint[side];
             const auto second = column.footprint[(side + 1) % offsets.size()];
-            surface[side] = project(first, top);
-            const double bottom = neighboringHeight(cells, heightsMeters, cells[column.cellIndex], offsets[side]);
-            if (top > bottom && 0.5f * (first.y + second.y) > column.center.y) {
-                const std::array face{project(first, bottom), project(second, bottom), project(second, top), surface[side]};
-                appendPanel(mesh, face, faceColors[side]);
+            surface[side] = project(hasSand ? first : column.center + (first - column.center) * bedFootprintScale, top);
+            if (0.5f * (first.y + second.y) <= column.center.y) {
+                continue;
+            }
+            const double adjacent = neighboringElevation(cells, surfaceElevations, cells[column.cellIndex], offsets[side], lowestBed);
+            if (bed > adjacent) {
+                appendWall(first, second, adjacent, bed, bedWall);
+            }
+            if (hasSand && top > adjacent) {
+                appendWall(first, second, std::max(bed, adjacent), top, faceColors[side]);
             }
         }
-        appendPanel(mesh, surface, {212, 161, 98, 255});
+        appendPanel(mesh, surface, hasSand ? Rml::ColourbPremultiplied{212, 161, 98, 255} : bedTop);
     }
     return mesh;
 }

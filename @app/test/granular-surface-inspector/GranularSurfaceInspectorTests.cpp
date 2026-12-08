@@ -81,10 +81,22 @@ bool verifyGranularSurfaceInspector(const render::device::GraphicsDevice& graphi
         click("turn-granular-surface-right") && atStep(settledStep.c_str(), "41.44 mm", "Settled");
     const bool reset = click("reset-granular-surface") && atStep("0", "119.41 mm", "Ready") &&
         content("granular-surface-friction") == "0.000 mJ";
-    std::printf("[granular-surface] Ready %s, step %s, settle %s, rotation %s, reset %s.\n",
+    const bool inclineStarts = click("select-inclined-granular-bed") && atStep("0", "119.41 mm", "Ready") &&
+        content("granular-surface-downhill") == "0.00 mm" &&
+        click("step-granular-surface") && atStep("1", "78.88 mm", "Relaxing") &&
+        content("granular-surface-downhill") == "0.86 mm";
+    const bool inclineSettles = click("settle-granular-surface") && content("granular-surface-phase") == "Settled" &&
+        content("granular-surface-center") == "30.93 mm" && content("granular-surface-downhill") == "8.84 mm" &&
+        content("granular-surface-friction") == "69.779 mJ" && balanced();
+    const bool inclineReset = click("reset-granular-surface") && atStep("0", "119.41 mm", "Ready") &&
+        click("step-granular-surface") && content("granular-surface-downhill") == "0.86 mm";
+    const bool switchesToFlat = click("select-flat-granular-bed") && atStep("0", "119.41 mm", "Ready") &&
+        click("step-granular-surface") && content("granular-surface-downhill") == "0.00 mm" && balanced();
+    std::printf("[granular-surface] Ready %s, step %s, settle %s, rotation %s, reset %s, inclined bed %s, flat restore %s.\n",
         ready ? "PASS" : "FAIL", stepped ? "PASS" : "FAIL", settled ? "PASS" : "FAIL", turned ? "PASS" : "FAIL",
-        reset ? "PASS" : "FAIL");
-    return ready && stepped && settled && turned && reset;
+        reset ? "PASS" : "FAIL", inclineStarts && inclineSettles && inclineReset ? "PASS" : "FAIL",
+        switchesToFlat ? "PASS" : "FAIL");
+    return ready && stepped && settled && turned && reset && inclineStarts && inclineSettles && inclineReset && switchesToFlat;
 }
 
 } // namespace derivean::application::test

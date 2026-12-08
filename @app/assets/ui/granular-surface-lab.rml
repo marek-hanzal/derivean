@@ -20,6 +20,10 @@
                     <button id="settle-granular-surface" class="time-jump-button">Settle</button>
                 </div>
                 <div class="time-jump-group">
+                    <button id="select-flat-granular-bed" class="time-jump-button">Flat bed</button>
+                    <button id="select-inclined-granular-bed" class="time-jump-button">Inclined bed</button>
+                </div>
+                <div class="time-jump-group">
                     <button id="turn-granular-surface-left" class="time-jump-button">Rotate left</button>
                     <button id="turn-granular-surface-right" class="time-jump-button">Rotate right</button>
                 </div>
@@ -28,7 +32,8 @@
             <granular-surface-view id="granular-surface-profile"></granular-surface-view>
             <div class="granular-surface-readings">
                 <div class="granular-surface-reading"><div class="metric-label">Step</div><div id="granular-surface-step" class="metric-value"></div></div>
-                <div class="granular-surface-reading"><div class="metric-label">Center height</div><div id="granular-surface-center" class="metric-value"></div></div>
+                <div class="granular-surface-reading"><div class="metric-label">Center thickness</div><div id="granular-surface-center" class="metric-value"></div></div>
+                <div class="granular-surface-reading"><div class="metric-label">Downhill shift</div><div id="granular-surface-downhill" class="metric-value"></div></div>
                 <div class="granular-surface-reading"><div class="metric-label">Mass</div><div id="granular-surface-mass" class="metric-value"></div></div>
                 <div class="granular-surface-reading"><div class="metric-label">Friction</div><div id="granular-surface-friction" class="metric-warm"></div></div>
                 <div class="granular-surface-reading"><div class="metric-label">Energy residual</div><div id="granular-surface-energy-residual" class="metric-value"></div></div>

@@ -8,7 +8,8 @@
 namespace derivean::application::ui {
 
 [[nodiscard]] Rml::Mesh buildGranularSurfaceMesh(std::span<const simulation::granularSurfaceLab::AxialCell> cells,
-    std::span<const double> heightsMeters, double spacingMeters, double referenceHeightMeters,
+    std::span<const double> bedElevationsMeters, std::span<const double> heightsMeters,
+    double spacingMeters, double referenceHeightMeters,
     double azimuthRadians, Rml::Vector2f viewportPixels);
 
 } // namespace derivean::application::ui

@@ -12,8 +12,10 @@ namespace derivean::application::ui {
 GranularSurfaceView::GranularSurfaceView(const Rml::String& tag) : Rml::Element(tag) {}
 
 void GranularSurfaceView::setProfile(std::span<const simulation::granularSurfaceLab::AxialCell> cells,
-    std::span<const double> heightsMeters, double spacingMeters, double referenceHeightMeters, double azimuthRadians) {
+    std::span<const double> bedElevationsMeters, std::span<const double> heightsMeters,
+    double spacingMeters, double referenceHeightMeters, double azimuthRadians) {
     cells_.assign(cells.begin(), cells.end());
+    bedElevationsMeters_.assign(bedElevationsMeters.begin(), bedElevationsMeters.end());
     heightsMeters_.assign(heightsMeters.begin(), heightsMeters.end());
     spacingMeters_ = spacingMeters;
     referenceHeightMeters_ = referenceHeightMeters;
@@ -32,7 +34,8 @@ void GranularSurfaceView::OnRender() {
             return;
         }
         mesh_ = renderManager->MakeGeometry(buildGranularSurfaceMesh(
-            cells_, heightsMeters_, spacingMeters_, referenceHeightMeters_, azimuthRadians_, GetBox().GetSize(Rml::BoxArea::Content)));
+            cells_, bedElevationsMeters_, heightsMeters_, spacingMeters_, referenceHeightMeters_, azimuthRadians_,
+            GetBox().GetSize(Rml::BoxArea::Content)));
         needsMesh_ = false;
     }
     if (mesh_) {
