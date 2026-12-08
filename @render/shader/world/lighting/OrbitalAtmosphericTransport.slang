@@ -5,8 +5,8 @@
 // Compose surface radiance with foreground air before AgX (Bruneton 2017, aerial perspective, docs/credits.md).
 float3 applyOrbitalAtmosphericTransport(
     float3 surfaceRadiance,
-    float3 surfacePositionDisplayUnits,
-    float orbitalDisplayRadius,
+    float3 surfaceRadialDirection,
+    float surfaceElevationMeters,
     SkyDomeUniforms skyUniforms
 ) {
     const float pressureScale = skyUniforms.atmosphericSunDirectionAndPressureScale.w;
@@ -16,8 +16,8 @@ float3 applyOrbitalAtmosphericTransport(
 
     const float planetRadiusMeters = skyUniforms.atmosphereObserverPositionAndRadius.w;
     const float3 observerPositionMeters = skyUniforms.atmosphereObserverPositionAndRadius.xyz;
-    const float3 observerToSurfaceMeters =
-        surfacePositionDisplayUnits * (planetRadiusMeters / orbitalDisplayRadius) - observerPositionMeters;
+    const float3 surfacePositionMeters = surfaceRadialDirection * (planetRadiusMeters + surfaceElevationMeters);
+    const float3 observerToSurfaceMeters = surfacePositionMeters - observerPositionMeters;
     const float distanceToSurfaceMeters = length(observerToSurfaceMeters);
     if (distanceToSurfaceMeters <= 0.0) {
         return surfaceRadiance;

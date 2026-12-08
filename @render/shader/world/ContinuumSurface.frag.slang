@@ -20,7 +20,7 @@ struct WorldFragmentUniforms {
     float4 skySideRadiance;      // rgb = sunward horizon sky fill, w = submergedFluidMaterialIndex (#127)
     float4 skyAntiRadiance;      // rgb = anti-solar horizon sky fill, w = submergedFluidTemperatureKelvin (#127)
     float4 groundBounceRadiance; // rgb = sunlit ground bounce, w = authoritative solarIrradianceScale (#126)
-    float4 orbitalDisplayFlags;  // x = orbitalUnlitEnabled [0/1], y = display pixel scale, z = orbital display radius
+    float4 orbitalDisplayFlags;  // x = orbitalUnlitEnabled [0/1], y = display pixel scale
     float4 orbitalFlatParams;    // x = isFlatMap [0/1], y = centerEastLonRad, z = centerLatRad, w = flatZoom
     float4 orbitalPlayerFlatPose; // xy = longitude and latitude, zw = heading in chart coordinates
     float4 orbitalDiagnosticParameters; // x = orbitalDiagnosticOverlayMode [0..9], y = inverseLogCrustAgeScale
@@ -218,7 +218,7 @@ float4 fsMain(VertexOutput input, bool isFrontFace : SV_IsFrontFace) : SV_Target
 
         if (isOrbitalGlobeView && !isOrbitalFlatMap && !isOrbitalUnlit) {
             hdrRadiance = applyOrbitalAtmosphericTransport(
-                hdrRadiance, input.surfaceLocalPosition, worldFragmentUniforms.orbitalDisplayFlags.z, worldSkyUniforms
+                hdrRadiance, orbitalRadialDirection, input.elevationOffsetMeters, worldSkyUniforms
             );
         }
         linearColor = applyAgxToneMapping(hdrRadiance, worldFragmentUniforms.cameraPositionAndExposure.w);
