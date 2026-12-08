@@ -2,7 +2,6 @@
 
 #include "clock/warp/OrbitalJumpPreview.hpp"
 #include "device/service/GraphicsDevice.hpp"
-#include "runner/fn/GpuDeviceErrorClassification.hpp"
 #include "runner/fn/GpuDeviceFailureDetection.hpp"
 #include "runner/fn/RunGpuContractSuites.hpp"
 #include "runner/service/ScopedGpuErrorObserver.hpp"

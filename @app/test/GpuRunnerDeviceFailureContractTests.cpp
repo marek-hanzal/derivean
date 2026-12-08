@@ -2,7 +2,6 @@
 
 #include "device/service/GraphicsDevice.hpp"
 #include "runner/GpuRunnerContinuationContractTests.hpp"
-#include "runner/GpuRunnerProbeFatalLogTests.hpp"
 #include "runner/GpuRunnerRecoverableFailureTests.hpp"
 #include "runner/GpuRunnerSuiteAbortContractTests.hpp"
 #include "runner/fn/GpuDeviceFailureDetection.hpp"
@@ -17,29 +16,29 @@
 namespace derivean::application::test {
 namespace {
 
-SDL_GPUCommandBuffer* SDLCALL acquireDeviceRemovedOnSecondFrame(SDL_GPUDevice* deviceHandle) {
+SDL_GPUCommandBuffer* SDLCALL acquirePersistentFailureFromSecondCall(SDL_GPUDevice* deviceHandle) {
     auto* const counters = activeRunnerContractCounters();
     ++counters->acquireCalls;
     if (counters->acquireCalls == 2) {
-        SDL_SetError("Simulated DXGI_ERROR_DEVICE_REMOVED (0x887A0005) on acquire");
+        SDL_SetError("Simulated persistent acquire device failure");
+        return nullptr;
+    }
+    if (counters->acquireCalls > 2) {
+        SDL_SetError("Simulated probe acquire device failure");
         return nullptr;
     }
     return SDL_AcquireGPUCommandBuffer(deviceHandle);
 }
 
-SDL_GPUFence* SDLCALL submitDeviceLostOnFirstFrame(SDL_GPUCommandBuffer* commandBuffer) {
+SDL_GPUFence* SDLCALL submitPersistentFailure(SDL_GPUCommandBuffer* commandBuffer) {
     auto* const counters = activeRunnerContractCounters();
     ++counters->submitCalls;
     SDL_CancelGPUCommandBuffer(commandBuffer);
-    SDL_SetError("Simulated VK_ERROR_DEVICE_LOST on submit");
-    return nullptr;
-}
-
-SDL_GPUFence* SDLCALL submitPersistentOpaqueFailure(SDL_GPUCommandBuffer* commandBuffer) {
-    auto* const counters = activeRunnerContractCounters();
-    ++counters->submitCalls;
-    SDL_CancelGPUCommandBuffer(commandBuffer);
-    SDL_SetError("Simulated persistent command queue submit failure");
+    if (counters->submitCalls == 1) {
+        SDL_SetError("Simulated persistent command queue submit failure");
+    } else {
+        SDL_SetError("Simulated probe submit failure");
+    }
     return nullptr;
 }
 
@@ -52,16 +51,12 @@ bool verifyBenchmarkConfirmedDeviceFailures(const GpuContractContext& context) {
         return runPlanetBenchmark(benchmarkContext.graphicsDevice, operations);
     };
 
-    // Unambiguous acquire-command-buffer device removal aborts immediately with zero probe calls.
+    // Persistent acquire failure confirmed by behavioral health probe reports original error and runs 0 suites.
     {
         GpuRunnerContractCounters counters{};
         activeRunnerContractCounters() = &counters;
         GpuRunnerOperations operations = createIsolatedRunnerOperations(counters);
-        operations.acquireCommandBuffer = acquireDeviceRemovedOnSecondFrame;
-        operations.confirmDeviceHealth = [&counters](SDL_GPUDevice*, const GpuRunnerOperations&) {
-            ++counters.healthCheckCalls;
-            return GpuDeviceHealthStatus{true, {}, {}};
-        };
+        operations.acquireCommandBuffer = acquirePersistentFailureFromSecondCall;
 
         const GpuSmokeRunResult runResult = executeGpuSmokeRun(context, suites, runBenchmark, operations);
         const std::string formatted = formatGpuDeviceFailureReport(runResult.deviceFailure);
@@ -70,58 +65,27 @@ bool verifyBenchmarkConfirmedDeviceFailures(const GpuContractContext& context) {
             runResult.deviceFailure.confirmed &&
             runResult.deviceFailure.targetName == "live-globe-benchmark" &&
             runResult.deviceFailure.failurePhase == "acquire-command-buffer" &&
-            runResult.deviceFailure.originalError.find("DXGI_ERROR_DEVICE_REMOVED") != std::string::npos &&
+            runResult.deviceFailure.originalError == "Simulated persistent acquire device failure" &&
             formatted.find("target=live-globe-benchmark") != std::string::npos &&
             formatted.find("phase=acquire-command-buffer") != std::string::npos &&
-            formatted.find("DXGI_ERROR_DEVICE_REMOVED") != std::string::npos &&
+            formatted.find("Simulated persistent acquire device failure") != std::string::npos &&
+            counters.acquireCalls == 3 &&
             counters.firstSuiteCalls == 0 &&
             counters.secondSuiteCalls == 0 &&
-            counters.healthCheckCalls == 0 &&
             counters.reportedFailures.size() == 1U;
         if (!passed) {
-            std::fprintf(stderr, "[test-386] FAIL: benchmark acquire-command-buffer device failure case\n");
+            std::fprintf(stderr, "[test-386] FAIL: benchmark persistent acquire device failure case\n");
             return false;
         }
     }
 
-    // Unambiguous submit-command-buffer device loss aborts immediately with zero probe calls.
+    // Persistent submit failure confirmed by behavioral health probe reports original error and runs 0 suites.
     {
         GpuRunnerContractCounters counters{};
         activeRunnerContractCounters() = &counters;
         GpuRunnerOperations operations = createIsolatedRunnerOperations(counters);
         operations.acquireCommandBuffer = countingAcquireCommandBuffer;
-        operations.submitCommandBufferAndAcquireFence = submitDeviceLostOnFirstFrame;
-        operations.confirmDeviceHealth = [&counters](SDL_GPUDevice*, const GpuRunnerOperations&) {
-            ++counters.healthCheckCalls;
-            return GpuDeviceHealthStatus{true, {}, {}};
-        };
-
-        const GpuSmokeRunResult runResult = executeGpuSmokeRun(context, suites, runBenchmark, operations);
-        const bool passed = !runResult.passed &&
-            runResult.abortedByDeviceFailure &&
-            runResult.deviceFailure.confirmed &&
-            runResult.deviceFailure.targetName == "live-globe-benchmark" &&
-            runResult.deviceFailure.failurePhase == "submit-command-buffer" &&
-            runResult.deviceFailure.originalError == "Simulated VK_ERROR_DEVICE_LOST on submit" &&
-            counters.acquireCalls == 1 &&
-            counters.submitCalls == 1 &&
-            counters.firstSuiteCalls == 0 &&
-            counters.secondSuiteCalls == 0 &&
-            counters.healthCheckCalls == 0 &&
-            counters.reportedFailures.size() == 1U;
-        if (!passed) {
-            std::fprintf(stderr, "[test-386] FAIL: benchmark submit-command-buffer direct device loss case\n");
-            return false;
-        }
-    }
-
-    // Persistent opaque submit failure confirms via failure-path health probe and aborts remaining suites.
-    {
-        GpuRunnerContractCounters counters{};
-        activeRunnerContractCounters() = &counters;
-        GpuRunnerOperations operations = createIsolatedRunnerOperations(counters);
-        operations.acquireCommandBuffer = countingAcquireCommandBuffer;
-        operations.submitCommandBufferAndAcquireFence = submitPersistentOpaqueFailure;
+        operations.submitCommandBufferAndAcquireFence = submitPersistentFailure;
 
         const GpuSmokeRunResult runResult = executeGpuSmokeRun(context, suites, runBenchmark, operations);
         const bool passed = !runResult.passed &&
@@ -136,7 +100,34 @@ bool verifyBenchmarkConfirmedDeviceFailures(const GpuContractContext& context) {
             counters.secondSuiteCalls == 0 &&
             counters.reportedFailures.size() == 1U;
         if (!passed) {
-            std::fprintf(stderr, "[test-386] FAIL: benchmark persistent opaque submit failure probe abort case\n");
+            std::fprintf(stderr, "[test-386] FAIL: benchmark persistent submit device failure case\n");
+            return false;
+        }
+    }
+
+    // Null device handle in benchmark aborts immediately with 0 GPU calls and 0 contract suites.
+    {
+        render::device::GraphicsDevice uninitializedDevice;
+        const GpuContractContext uninitializedContext{uninitializedDevice, nullptr};
+        GpuRunnerContractCounters counters{};
+        activeRunnerContractCounters() = &counters;
+        GpuRunnerOperations operations = createIsolatedRunnerOperations(counters);
+        operations.acquireCommandBuffer = countingAcquireCommandBuffer;
+
+        const GpuSmokeRunResult runResult = executeGpuSmokeRun(
+            uninitializedContext, suites, runBenchmark, operations
+        );
+        const bool passed = !runResult.passed &&
+            runResult.abortedByDeviceFailure &&
+            runResult.deviceFailure.confirmed &&
+            runResult.deviceFailure.targetName == "live-globe-benchmark" &&
+            runResult.deviceFailure.failurePhase == "device-handle" &&
+            counters.acquireCalls == 0 &&
+            counters.firstSuiteCalls == 0 &&
+            counters.secondSuiteCalls == 0 &&
+            counters.reportedFailures.size() == 1U;
+        if (!passed) {
+            std::fprintf(stderr, "[test-386] FAIL: benchmark null device handle abort case\n");
             return false;
         }
     }
@@ -150,18 +141,16 @@ bool verifyGpuRunnerDeviceFailureContract(render::device::GraphicsDevice& graphi
     const bool benchmarkVerified = verifyBenchmarkConfirmedDeviceFailures(context);
     const bool suiteAbortVerified = benchmarkVerified && verifySuiteDeviceFailureAborts(context);
     const bool recoverableVerified = suiteAbortVerified && verifyRecoverableGpuFailures(context);
-    const bool probeFatalVerified = recoverableVerified && verifyHealthProbeFatalLogDetection(context);
     const bool ordinaryAndSelectedVerified =
-        probeFatalVerified && verifyOrdinaryFailuresAndSelectedAndHealthyRuns(context);
+        recoverableVerified && verifyOrdinaryFailuresAndSelectedAndHealthyRuns(context);
     activeRunnerContractCounters() = nullptr;
     SDL_ClearError();
     const bool passed = benchmarkVerified &&
         suiteAbortVerified &&
         recoverableVerified &&
-        probeFatalVerified &&
         ordinaryAndSelectedVerified;
     std::printf(
-        "[test-386] GPU runner device-failure abort, recoverable continuation, probe fatal logs, --only error return, and zero-probe healthy order: %s\n",
+        "[test-386] GPU runner behavioral device-failure abort, recoverable continuation, --only error return, and zero-probe healthy order: %s\n",
         passed ? "PASS" : "FAIL"
     );
     return passed;

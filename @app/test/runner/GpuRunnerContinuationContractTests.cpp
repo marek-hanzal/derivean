@@ -1,12 +1,12 @@
 #include "runner/GpuRunnerContinuationContractTests.hpp"
 
 #include "device/service/GraphicsDevice.hpp"
-#include "runner/fn/GpuDeviceFailureDetection.hpp"
 #include "runner/fn/GpuRunnerContractFixture.hpp"
 #include "runner/fn/RunGpuContractSuites.hpp"
 #include "runner/fn/RunGpuSmokeBenchmark.hpp"
 
 #include <array>
+#include <cstddef>
 #include <cstdio>
 #include <string_view>
 #include <vector>
@@ -14,7 +14,7 @@
 namespace derivean::application::test {
 
 bool verifyOrdinaryFailuresAndSelectedAndHealthyRuns(const GpuContractContext& context) {
-    // Ordinary contract failure (even with a benign injected SDL_SetError) on a real healthy GPU continues.
+    // Ordinary contract failure (with an injected non-fatal SDL_SetError) on a real healthy GPU continues.
     {
         constexpr std::array<GpuContractSuite, 3> suites{{
             {"healthy-first", "healthyFirst", recordFirstRunnerSuitePass, true},
@@ -68,44 +68,102 @@ bool verifyOrdinaryFailuresAndSelectedAndHealthyRuns(const GpuContractContext& c
         }
     }
 
-    // --only unknown selector, ordinary failure, and confirmed device failure all return false cleanly.
+    // --only unknown/missing selectors, ordinary failure, confirmed device failure, and null device return false.
     {
         constexpr std::array<GpuContractSuite, 2> suites{{
             {"ordinary-only-failure", nullptr, recordSecondRunnerSuiteOrdinaryFailure, false},
-            {"device-only-failure", nullptr, recordSecondRunnerSuiteDirectDeviceRemoved, false},
+            {"device-only-failure", nullptr, recordSecondRunnerSuiteOpaqueDeviceFailure, false},
         }};
-        GpuRunnerContractCounters counters{};
-        activeRunnerContractCounters() = &counters;
-        GpuRunnerOperations operations = createIsolatedRunnerOperations(counters);
-        operations.confirmDeviceHealth = [&counters](SDL_GPUDevice*, const GpuRunnerOperations&) {
-            ++counters.healthCheckCalls;
-            return GpuDeviceHealthStatus{true, {}, {}};
-        };
+        GpuRunnerContractCounters ordinaryCounters{};
+        activeRunnerContractCounters() = &ordinaryCounters;
+        GpuRunnerOperations ordinaryOperations = createIsolatedRunnerOperations(ordinaryCounters);
+        ordinaryOperations.acquireCommandBuffer = countingAcquireCommandBuffer;
+        ordinaryOperations.submitCommandBufferAndAcquireFence = countingSubmitCommandBuffer;
+        ordinaryOperations.waitForFences = countingWaitForFences;
+        ordinaryOperations.releaseFence = countingReleaseFence;
 
-        const bool unknownPassed = executeSelectedGpuContract(suites, "unknown-suite-386", context, operations);
-        const bool ordinaryPassed = executeSelectedGpuContract(suites, "ordinary-only-failure", context, operations);
-        const int healthChecksBeforeFatal = counters.healthCheckCalls;
-        const bool fatalPassed = executeSelectedGpuContract(suites, "device-only-failure", context, operations);
+        const bool unknownPassed = executeSelectedGpuContract(suites, "unknown-suite-386", context, ordinaryOperations);
+        const bool nullSelectorPassed = executeSelectedGpuContract(suites, nullptr, context, ordinaryOperations);
+        const bool emptySelectorPassed = executeSelectedGpuContract(suites, "", context, ordinaryOperations);
+        const bool ordinaryPassed =
+            executeSelectedGpuContract(suites, "ordinary-only-failure", context, ordinaryOperations);
+
+        GpuRunnerContractCounters fatalCounters{};
+        activeRunnerContractCounters() = &fatalCounters;
+        GpuRunnerOperations fatalOperations = createIsolatedRunnerOperations(fatalCounters);
+        fatalOperations.acquireCommandBuffer = countingAcquireCommandBuffer;
+        fatalOperations.submitCommandBufferAndAcquireFence = countingSubmitCommandBuffer;
+        fatalOperations.waitForFences = waitFailAfterDrainingRealFence;
+        fatalOperations.releaseFence = countingReleaseFence;
+        const bool fatalPassed = executeSelectedGpuContract(suites, "device-only-failure", context, fatalOperations);
+
+        render::device::GraphicsDevice uninitializedDevice;
+        const GpuContractContext uninitializedContext{uninitializedDevice, nullptr};
+        GpuRunnerContractCounters nullDeviceCounters{};
+        activeRunnerContractCounters() = &nullDeviceCounters;
+        const GpuRunnerOperations nullDeviceOperations = createIsolatedRunnerOperations(nullDeviceCounters);
+        const bool nullDevicePassed =
+            executeSelectedGpuContract(suites, "ordinary-only-failure", uninitializedContext, nullDeviceOperations);
+
         const bool passed = !unknownPassed &&
+            !nullSelectorPassed &&
+            !emptySelectorPassed &&
             !ordinaryPassed &&
+            ordinaryCounters.acquireCalls == 1 &&
+            ordinaryCounters.waitCalls == 1 &&
+            ordinaryCounters.releaseFenceCalls == 1 &&
+            ordinaryCounters.reportedFailures.empty() &&
             !fatalPassed &&
-            healthChecksBeforeFatal == 1 &&
-            counters.healthCheckCalls == 1 &&
-            counters.reportedFailures.size() == 1U &&
-            counters.reportedFailures[0].targetName == "device-only-failure" &&
-            counters.reportedFailures[0].failurePhase == "suite-execution";
+            fatalCounters.acquireCalls == 1 &&
+            fatalCounters.waitCalls == 1 &&
+            fatalCounters.releaseFenceCalls == 1 &&
+            fatalCounters.reportedFailures.size() == 1U &&
+            fatalCounters.reportedFailures[0].targetName == "device-only-failure" &&
+            fatalCounters.reportedFailures[0].failurePhase == "suite-execution (confirmed via wait-for-fence)" &&
+            fatalCounters.reportedFailures[0].originalError == "Original driver fault before cleanup" &&
+            !nullDevicePassed &&
+            nullDeviceCounters.secondSuiteCalls == 0 &&
+            nullDeviceCounters.reportedFailures.size() == 1U &&
+            nullDeviceCounters.reportedFailures[0].failurePhase == "device-handle";
         if (!passed) {
             std::fprintf(stderr, "[test-386] FAIL: --only error return contract\n");
             return false;
         }
     }
 
-    // Healthy full run preserves suite order with zero device-health probes between passing suites.
+    // Healthy full run preserves exact 25-suite production order with zero device-health probes between passing suites.
     {
         constexpr std::array<GpuContractSuite, 3> suites{{
             {"first", "firstLabel", recordFirstRunnerSuitePass, true},
             {"second", "secondLabel", recordSecondRunnerSuitePass, false},
             {"third", "thirdLabel", recordThirdRunnerSuitePass, true},
+        }};
+        constexpr std::array<std::string_view, 25> expectedProductionFullLabels{{
+            "depthTargetResize296",
+            "radiativeSlice1And76",
+            "radiativePhaseBoundary352",
+            "coldRadiativeWarming353",
+            "asyncReadback75",
+            "hudFrameTiming297",
+            "hudUploadRecovery273",
+            "materialInspector361",
+            "phaseTransition77",
+            "solarSlice3And79",
+            "smallAngleCoriolis355",
+            "planetaryClock",
+            "interiorSlice41And93",
+            "temperatureRate158",
+            "crustAge167",
+            "siderealStarSampling286",
+            "orbitalAtmosphere295",
+            "orbitalGlobePicking148",
+            "flatMap149",
+            "crustAgeOverlay327",
+            "desktopMapResize313",
+            "geologicalWarp97",
+            "productionPassPlan136",
+            "schedulerRollback107",
+            "planetAuthority381",
         }};
         GpuRunnerContractCounters counters{};
         activeRunnerContractCounters() = &counters;
@@ -123,40 +181,18 @@ bool verifyOrdinaryFailuresAndSelectedAndHealthyRuns(const GpuContractContext& c
                 productionFullLabels.emplace_back(suite.fullTimingLabel);
             }
         }
+        bool productionOrderMatches = productionFullLabels.size() == expectedProductionFullLabels.size();
+        for (std::size_t index = 0U; productionOrderMatches && index < expectedProductionFullLabels.size(); ++index) {
+            productionOrderMatches = productionFullLabels[index] == expectedProductionFullLabels[index];
+        }
         const bool passed = results.passed &&
             !results.abortedByDeviceFailure &&
             counters.executionOrder == std::vector<int>{1, 2, 3} &&
             counters.healthCheckCalls == 0 &&
             results.summaryResults.size() == 2U &&
-            productionFullLabels.size() == 25U &&
-            productionFullLabels.front() == "depthTargetResize296" &&
-            productionFullLabels.back() == "planetAuthority381";
+            productionOrderMatches;
         if (!passed) {
-            std::fprintf(stderr, "[test-386] FAIL: healthy async order and production suite scope check\n");
-            return false;
-        }
-    }
-
-    // Empty original error still preserves the failing phase alongside the health-check confirmation phase.
-    {
-        GpuRunnerContractCounters counters{};
-        GpuRunnerOperations operations = createIsolatedRunnerOperations(counters);
-        operations.confirmDeviceHealth = [](SDL_GPUDevice*, const GpuRunnerOperations&) {
-            return GpuDeviceHealthStatus{false, "acquire-command-buffer", "Probe command acquisition failed"};
-        };
-        const GpuDeviceFailureReport report = evaluateGpuFailureAfterFailedTarget(
-            context.graphicsDevice.deviceHandle(),
-            "live-globe-benchmark",
-            "readback-verification",
-            {},
-            operations
-        );
-        const bool passed = report.confirmed &&
-            report.targetName == "live-globe-benchmark" &&
-            report.failurePhase == "readback-verification (confirmed via acquire-command-buffer)" &&
-            report.originalError == "Probe command acquisition failed";
-        if (!passed) {
-            std::fprintf(stderr, "[test-386] FAIL: empty original error did not preserve failure phase\n");
+            std::fprintf(stderr, "[test-386] FAIL: healthy async order and 25-suite production scope check\n");
             return false;
         }
     }

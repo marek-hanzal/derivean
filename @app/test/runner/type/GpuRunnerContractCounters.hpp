@@ -10,6 +10,7 @@ struct GpuRunnerContractCounters {
     int acquireCalls = 0;
     int submitCalls = 0;
     int waitCalls = 0;
+    int releaseFenceCalls = 0;
     int healthCheckCalls = 0;
     int firstSuiteCalls = 0;
     int secondSuiteCalls = 0;

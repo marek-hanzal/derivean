@@ -1,6 +1,7 @@
 #include "runner/GpuRunnerRecoverableFailureTests.hpp"
 
-#include "runner/fn/GpuDeviceErrorClassification.hpp"
+#include "device/service/GraphicsDevice.hpp"
+#include "runner/fn/GpuDeviceFailureDetection.hpp"
 #include "runner/fn/GpuRunnerContractFixture.hpp"
 #include "runner/fn/RunGpuContractSuites.hpp"
 #include "runner/fn/RunGpuSmokeBenchmark.hpp"
@@ -33,35 +34,6 @@ SDL_GPUFence* SDLCALL transientSubmitFailOnceOnFirstCall(SDL_GPUCommandBuffer* c
     return SDL_SubmitGPUCommandBufferAndAcquireFence(commandBuffer);
 }
 
-bool verifyErrorClassificationMatrix() {
-    const bool nonFatalClassifiedFalse =
-        !isUnrecoverableGpuErrorMessage("MTLCommandBufferErrorDomain ... invalidResource") &&
-        !isUnrecoverableGpuErrorMessage("Error Domain=MTLCommandBufferErrorDomain Code=9 \"Invalid Resource\"") &&
-        !isUnrecoverableGpuErrorMessage("Error Domain=MTLCommandBufferErrorDomain Code=8 outOfMemory") &&
-        !isUnrecoverableGpuErrorMessage("Error Domain=MTLCommandBufferErrorDomain Code=10 memoryless") &&
-        !isUnrecoverableGpuErrorMessage("Error Domain=MTLCommandBufferErrorDomain Code=40 future") &&
-        !isUnrecoverableGpuErrorMessage("Error Domain=MTLCommandBufferErrorDomain Code=110 future") &&
-        !isUnrecoverableGpuErrorMessage("kIOGPUCommandBufferCallbackErrorOutOfMemory") &&
-        !isUnrecoverableGpuErrorMessage("SDL_AcquireGPUCommandBuffer returned null") &&
-        !isUnrecoverableGpuErrorMessage("SDL_SubmitGPUCommandBufferAndAcquireFence returned null");
-    const bool fatalClassifiedTrue =
-        isUnrecoverableGpuErrorMessage("MTLCommandBufferErrorDeviceRemoved") &&
-        isUnrecoverableGpuErrorMessage("MTLCommandBufferErrorAccessRevoked") &&
-        isUnrecoverableGpuErrorMessage("MTLCommandBufferErrorDomain ... deviceRemoved") &&
-        isUnrecoverableGpuErrorMessage("MTLCommandBufferErrorDomain ... accessRevoked") &&
-        isUnrecoverableGpuErrorMessage("Error Domain=MTLCommandBufferErrorDomain Code=4 \"Ignored\"") &&
-        isUnrecoverableGpuErrorMessage("Error Domain=MTLCommandBufferErrorDomain Code=11 \"Removed\"") &&
-        isUnrecoverableGpuErrorMessage("kIOGPUCommandBufferCallbackErrorSubmissionsIgnored") &&
-        isUnrecoverableGpuErrorMessage("DXGI_ERROR_DEVICE_REMOVED (0x887A0005)") &&
-        isUnrecoverableGpuErrorMessage("DXGI_ERROR_DRIVER_INTERNAL_ERROR (0x887A0020)") &&
-        isUnrecoverableGpuErrorMessage("VK_ERROR_DEVICE_LOST");
-    if (!nonFatalClassifiedFalse || !fatalClassifiedTrue) {
-        std::fprintf(stderr, "[test-386] FAIL: GPU error classification matrix mismatch\n");
-        return false;
-    }
-    return true;
-}
-
 bool verifyTransientBenchmarkFailuresContinue(const GpuContractContext& context) {
     constexpr std::array<GpuContractSuite, 2> suites{{
         {"first-after-transient-benchmark", "firstAfterTransientBenchmark", recordFirstRunnerSuitePass, true},
@@ -79,6 +51,7 @@ bool verifyTransientBenchmarkFailuresContinue(const GpuContractContext& context)
         operations.acquireCommandBuffer = transientAcquireFailOnceOnSecondCall;
         operations.submitCommandBufferAndAcquireFence = countingSubmitCommandBuffer;
         operations.waitForFences = countingWaitForFences;
+        operations.releaseFence = countingReleaseFence;
 
         const GpuSmokeRunResult runResult = executeGpuSmokeRun(context, suites, runBenchmark, operations);
         const bool passed = !runResult.passed &&
@@ -87,6 +60,7 @@ bool verifyTransientBenchmarkFailuresContinue(const GpuContractContext& context)
             counters.acquireCalls == 3 &&
             counters.submitCalls == 2 &&
             counters.waitCalls == 1 &&
+            counters.releaseFenceCalls == 1 &&
             counters.firstSuiteCalls == 1 &&
             counters.secondSuiteCalls == 1 &&
             counters.reportedFailures.empty();
@@ -104,6 +78,7 @@ bool verifyTransientBenchmarkFailuresContinue(const GpuContractContext& context)
         operations.acquireCommandBuffer = countingAcquireCommandBuffer;
         operations.submitCommandBufferAndAcquireFence = transientSubmitFailOnceOnFirstCall;
         operations.waitForFences = countingWaitForFences;
+        operations.releaseFence = countingReleaseFence;
 
         const GpuSmokeRunResult runResult = executeGpuSmokeRun(context, suites, runBenchmark, operations);
         const bool passed = !runResult.passed &&
@@ -112,6 +87,7 @@ bool verifyTransientBenchmarkFailuresContinue(const GpuContractContext& context)
             counters.acquireCalls == 2 &&
             counters.submitCalls == 2 &&
             counters.waitCalls == 1 &&
+            counters.releaseFenceCalls == 1 &&
             counters.firstSuiteCalls == 1 &&
             counters.secondSuiteCalls == 1 &&
             counters.reportedFailures.empty();
@@ -123,34 +99,66 @@ bool verifyTransientBenchmarkFailuresContinue(const GpuContractContext& context)
     return true;
 }
 
-bool verifyNonDeviceLossMetalErrorContinues(const GpuContractContext& context) {
-    // Non-device-loss Metal command-buffer invalidResource on a healthy GPU probes health and continues.
-    constexpr std::array<GpuContractSuite, 3> suites{{
-        {"healthy-first", "healthyFirst", recordFirstRunnerSuitePass, true},
-        {"metal-invalid-resource", "metalInvalidResource", recordSecondRunnerSuiteMetalInvalidResourceFailure, true},
-        {"healthy-after-metal-error", "healthyAfterMetalError", recordThirdRunnerSuitePass, true},
-    }};
-    GpuRunnerContractCounters counters{};
-    activeRunnerContractCounters() = &counters;
-    GpuRunnerOperations operations = createIsolatedRunnerOperations(counters);
-    operations.acquireCommandBuffer = countingAcquireCommandBuffer;
-    operations.submitCommandBufferAndAcquireFence = countingSubmitCommandBuffer;
-    operations.waitForFences = countingWaitForFences;
+bool verifyArbitrarySuiteErrorStringsContinueOnHealthyGpu(const GpuContractContext& context) {
+    // Error strings are never parsed for abort classification; a healthy GPU probe allows suites to continue.
+    {
+        constexpr std::array<GpuContractSuite, 3> suites{{
+            {"healthy-first", "healthyFirst", recordFirstRunnerSuitePass, true},
+            {"metal-invalid-resource", "metalInvalidResource", recordSecondRunnerSuiteMetalInvalidResourceFailure, true},
+            {"healthy-after-metal-error", "healthyAfterMetalError", recordThirdRunnerSuitePass, true},
+        }};
+        GpuRunnerContractCounters counters{};
+        activeRunnerContractCounters() = &counters;
+        GpuRunnerOperations operations = createIsolatedRunnerOperations(counters);
+        operations.acquireCommandBuffer = countingAcquireCommandBuffer;
+        operations.submitCommandBufferAndAcquireFence = countingSubmitCommandBuffer;
+        operations.waitForFences = countingWaitForFences;
+        operations.releaseFence = countingReleaseFence;
 
-    const GpuContractResults results = executeFullGpuContractSuites(suites, context, operations);
-    const bool passed = !results.passed &&
-        !results.abortedByDeviceFailure &&
-        !results.deviceFailure.confirmed &&
-        counters.acquireCalls == 1 &&
-        counters.submitCalls == 1 &&
-        counters.waitCalls == 1 &&
-        counters.firstSuiteCalls == 1 &&
-        counters.secondSuiteCalls == 1 &&
-        counters.thirdSuiteCalls == 1 &&
-        counters.reportedFailures.empty();
-    if (!passed) {
-        std::fprintf(stderr, "[test-386] FAIL: Metal invalidResource on healthy GPU did not continue\n");
-        return false;
+        const GpuContractResults results = executeFullGpuContractSuites(suites, context, operations);
+        const bool passed = !results.passed &&
+            !results.abortedByDeviceFailure &&
+            !results.deviceFailure.confirmed &&
+            counters.acquireCalls == 1 &&
+            counters.submitCalls == 1 &&
+            counters.waitCalls == 1 &&
+            counters.releaseFenceCalls == 1 &&
+            counters.firstSuiteCalls == 1 &&
+            counters.secondSuiteCalls == 1 &&
+            counters.thirdSuiteCalls == 1 &&
+            counters.reportedFailures.empty();
+        if (!passed) {
+            std::fprintf(stderr, "[test-386] FAIL: Metal invalidResource on healthy GPU did not continue\n");
+            return false;
+        }
+    }
+
+    // Even a device-loss-like text string does not trigger an abort when the real GPU probe confirms health.
+    {
+        GpuRunnerContractCounters counters{};
+        activeRunnerContractCounters() = &counters;
+        GpuRunnerOperations operations = createIsolatedRunnerOperations(counters);
+        operations.acquireCommandBuffer = countingAcquireCommandBuffer;
+        operations.submitCommandBufferAndAcquireFence = countingSubmitCommandBuffer;
+        operations.waitForFences = countingWaitForFences;
+        operations.releaseFence = countingReleaseFence;
+
+        const GpuDeviceFailureReport report = evaluateGpuFailureAfterFailedTarget(
+            context.graphicsDevice.deviceHandle(),
+            "arbitrary-error-suite",
+            "suite-execution",
+            "DXGI_ERROR_DEVICE_REMOVED (0x887A0005) simulated message on functional GPU",
+            operations
+        );
+        const bool passed = !report.confirmed &&
+            counters.acquireCalls == 1 &&
+            counters.submitCalls == 1 &&
+            counters.waitCalls == 1 &&
+            counters.releaseFenceCalls == 1;
+        if (!passed) {
+            std::fprintf(stderr, "[test-386] FAIL: behavioral probe must override arbitrary error text\n");
+            return false;
+        }
     }
     return true;
 }
@@ -158,9 +166,8 @@ bool verifyNonDeviceLossMetalErrorContinues(const GpuContractContext& context) {
 } // namespace
 
 bool verifyRecoverableGpuFailures(const GpuContractContext& context) {
-    return verifyErrorClassificationMatrix() &&
-        verifyTransientBenchmarkFailuresContinue(context) &&
-        verifyNonDeviceLossMetalErrorContinues(context);
+    return verifyTransientBenchmarkFailuresContinue(context) &&
+        verifyArbitrarySuiteErrorStringsContinueOnHealthyGpu(context);
 }
 
 } // namespace derivean::application::test

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "runner/service/ScopedGpuErrorObserver.hpp"
 #include "runner/type/GpuDeviceFailureReport.hpp"
 #include "runner/type/GpuDeviceHealthStatus.hpp"
 #include "runner/type/GpuRunnerOperations.hpp"
@@ -9,6 +10,11 @@
 #include <string_view>
 
 namespace derivean::application::test {
+
+[[nodiscard]] std::string resolveObservedGpuError(
+    const ScopedGpuErrorObserver& errorObserver,
+    std::string_view fallbackError = {}
+);
 
 [[nodiscard]] GpuDeviceHealthStatus confirmGpuDeviceHealth(
     SDL_GPUDevice* deviceHandle,

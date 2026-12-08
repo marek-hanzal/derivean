@@ -14,7 +14,6 @@
 #include "clock/radiation/RadiativePhaseBoundaryTests.hpp"
 #include "clock/scheduling/DesktopSchedulerRollbackTests.hpp"
 #include "device/service/GraphicsDevice.hpp"
-#include "runner/fn/GpuDeviceErrorClassification.hpp"
 #include "runner/fn/GpuDeviceFailureDetection.hpp"
 #include "runner/service/ScopedGpuErrorObserver.hpp"
 #include "sky/OrbitalAtmosphereTransportTests.hpp"

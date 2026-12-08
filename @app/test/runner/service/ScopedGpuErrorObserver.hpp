@@ -2,13 +2,12 @@
 
 #include <SDL3/SDL_log.h>
 #include <string>
-#include <vector>
 
 namespace derivean::application::test {
 
 // RAII observer for SDL_LOG_CATEGORY_GPU errors using SDL_SetLogOutputFunction
-// (SDL3 log callback contract, docs/credits.md) so earliest and fatal GPU backend errors
-// are preserved even if subsequent cleanup overwrites SDL_GetError().
+// (SDL3 log callback contract, docs/credits.md) so the earliest GPU backend error
+// is preserved for diagnostics even if cleanup overwrites SDL_GetError().
 class ScopedGpuErrorObserver {
 public:
     explicit ScopedGpuErrorObserver(bool forwardToPrevious = true);
@@ -18,7 +17,6 @@ public:
     ScopedGpuErrorObserver& operator=(const ScopedGpuErrorObserver&) = delete;
 
     [[nodiscard]] std::string firstGpuError() const;
-    [[nodiscard]] std::vector<std::string> recordedGpuErrors() const;
 
 private:
     static void SDLCALL handleSdlLogMessage(
@@ -29,7 +27,7 @@ private:
     );
 
     bool forwardToPrevious_ = true;
-    std::vector<std::string> recordedGpuErrors_;
+    std::string firstGpuError_;
 };
 
 } // namespace derivean::application::test
