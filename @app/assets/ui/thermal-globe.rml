@@ -2,12 +2,24 @@
 <head>
     <title>DeRivean Thermal Globe</title>
     <link type="text/rcss" href="hud.rcss"/>
+    <link type="text/rcss" href="thermal-globe.rcss"/>
 </head>
 <body>
-    <div class="top-bar">
-        <div class="title-group">
-            <span class="badge">Surface temperature</span>
-            <span id="thermal-globe-temperature" class="badge"></span>
+    <div class="inspector-stack">
+        <div class="inspector-card">
+            <div class="panel-heading">Hot sphere</div>
+            <div class="metric-row">
+                <span class="metric-label">Surface temperature</span>
+                <span id="thermal-globe-temperature" class="metric-warm"></span>
+            </div>
+            <div class="metric-row">
+                <span class="metric-label">Temperature profile</span>
+                <span class="metric-value">Uniform</span>
+            </div>
+            <div class="metric-row">
+                <span class="metric-label">Thermal evolution</span>
+                <span class="metric-value">Fixed temperature</span>
+            </div>
         </div>
     </div>
 </body>
