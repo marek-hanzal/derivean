@@ -1,5 +1,7 @@
 #include "CoupledSettlingTests.hpp"
 
+#include "radial-segregation/fn/EvaluateRadialSegregation.hpp"
+#include "settling-enthalpy/fn/EvaluateClosedSettlingSphere.hpp"
 #include "settling-enthalpy/constant/ReferenceCoupledSettling.hpp"
 #include "settling-enthalpy/fn/EvaluateCoupledSettling.hpp"
 
@@ -84,6 +86,48 @@ int runCoupledSettlingTests() {
     const auto reverseResult = evaluateCoupledSettling(reverse, 86400.0);
     expect(reverseResult && reverseResult->inwardDispersedMassKilograms < 0.0 && reverseResult->inner.depositedHeatJoules > 0.0 &&
         reverseResult->outer.depositedHeatJoules > 0.0, "reverse density contrast reverses the transport while still dissipating heat");
+    for (const auto seed : {std::optional<std::uint64_t>{}, std::optional<std::uint64_t>{42}}) {
+        const double age = 100.0 * 86400.0;
+        const auto sphereStart = evaluateClosedSettlingSphere(configuration, 0.0, seed);
+        const auto sphereEnd = evaluateClosedSettlingSphere(configuration, age, seed);
+        const auto mechanical = radialSegregation::evaluateRadialSegregation(configuration.sphere, age, seed);
+        if (!sphereStart || !sphereEnd || !mechanical) {
+            expect(false, "closed spheres reach 100 days");
+            continue;
+        }
+        const auto& before = sphereEnd->initial;
+        const auto& after = sphereEnd->current;
+        expect(sphereEnd->shells.size() == configuration.sphere.shellCount &&
+            sphereEnd->shells.front().innerRadiusMeters == 0.0 &&
+            sphereEnd->shells.back().outerRadiusMeters == configuration.sphere.radiusMeters,
+            "all shells participate from the center to the surface");
+        expect(sphereEnd->initialDispersedVolumeFractions == mechanical->initialDispersedVolumeFractions &&
+            relativeError(after.dispersedMassKilograms, before.dispersedMassKilograms) < 1.0e-13 &&
+            relativeError(after.carrierMassKilograms, before.carrierMassKilograms) < 1.0e-13,
+            "seeding changes the initial profile and both constituent masses remain fixed");
+        const double gravityReleased = before.gravitationalEnergyJoules - after.gravitationalEnergyJoules;
+        const double thermalGain = after.thermalEnthalpyJoules - before.thermalEnthalpyJoules;
+        expect(relativeError(after.depositedHeatJoules, gravityReleased) < 1.0e-10 &&
+            relativeError(thermalGain, gravityReleased) < 1.0e-10 && sphereStart->current.depositedHeatJoules == 0.0,
+            "independent binding energy accounts for both local dissipation and total thermal gain");
+        expect(after.meanDispersedRadiusMeters < before.meanDispersedRadiusMeters &&
+            sphereEnd->shells.front().dispersedMassKilograms > sphereStart->shells.front().dispersedMassKilograms &&
+            sphereEnd->shells.back().dispersedMassKilograms < sphereStart->shells.back().dispersedMassKilograms,
+            "iron sinks and accumulates at the center");
+        bool matchesMechanical = true;
+        bool locallyHeated = true;
+        for (std::size_t shellIndex = 0; shellIndex < sphereEnd->shells.size(); ++shellIndex) {
+            const auto& shell = sphereEnd->shells[shellIndex];
+            const double ironVolume = shell.dispersedMassKilograms / material.dispersedDensityKilogramsPerCubicMeter;
+            const double silicateVolume = shell.carrierMassKilograms / material.carrierDensityKilogramsPerCubicMeter;
+            matchesMechanical &= std::abs(ironVolume / (ironVolume + silicateVolume) -
+                mechanical->dispersedVolumeFractions[shellIndex]) < 1.0e-13;
+            locallyHeated &= shell.temperatureKelvin > sphereStart->shells[shellIndex].temperatureKelvin &&
+                shell.depositedHeatJoules > 0.0;
+        }
+        expect(matchesMechanical && locallyHeated,
+            "the new transport preserves the settling profile and heats every shell locally");
+    }
     return failures;
 }
 

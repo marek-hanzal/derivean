@@ -81,6 +81,12 @@ Each step takes the same settling flux as the radial segregation model and limit
 
 The local heat is the gravitational work integrated inside each shell. For a closed radial redistribution, integration by parts of the spherical binding energy gives $U=-G/2\,[M(R)^2/R+\int M(r)^2/r^2\,dr]$, including any fixed interior contribution. Since the total mass stays fixed, the released work of one shell is $G\int M_{mean}(r)\Delta M(r)/r^2\,dr$ over the shell, where $M_{mean}$ is the average enclosed mass before and after the step. The solver integrates this expression analytically with each shell's uniform density. As an independent check it recomputes the original binding-energy sum from both final shell densities. The inspector reports the cumulative energy of counterflow, each shell's dissipated heat per kilogram of its current mass, and the difference between thermal gain and gravitational loss relative to dissipated heat. [Differentiation and energy sources](credits.md#magma-ocean-physics--material-properties)
 
+### Closed iron–peridotite sphere
+
+The closed sphere applies the same face transfers and local gravitational work across the entire radial grid. The uniform and seeded compositions use the same material inventory and the common fully liquid starting temperature. Each interior face reads both donor enthalpies from the start of the step and contributes the same signed transfer to its adjacent shells. Net volume and enthalpy fluxes at the center and surface are zero. The only thermal processes in this comparison are transport with matter and dissipation of settling work. Densities, viscosity and droplet diameter remain the fixed liquid reference properties.
+
+The profile is plotted against radius from the center. Temperature comes from the current local mixture enthalpy. Dissipated heat measures the accumulated work deposited in that shell, divided by its current mass. Heat deposited earlier can subsequently leave a shell in an enthalpy flux. Whole-sphere constituent masses and independently integrated binding energy verify the closed mass and energy balances.
+
 ## Module ownership
 
 | Module | Ownership |

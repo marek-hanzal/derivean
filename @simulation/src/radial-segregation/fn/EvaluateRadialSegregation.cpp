@@ -1,10 +1,8 @@
 #include "radial-segregation/fn/EvaluateRadialSegregation.hpp"
 
-#include "droplet-settling/fn/ComputeSettlingFlux.hpp"
-#include "droplet-settling/fn/ComputeSettlingLaw.hpp"
-#include "gravity/constant/NewtonianGravitationalConstant.hpp"
 #include "gravity/fn/ComputeShellGravitationalEnergy.hpp"
 #include "radial-segregation/fn/BuildInitialComposition.hpp"
+#include "radial-segregation/fn/ComputeRadialSettlingFace.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -70,17 +68,11 @@ constexpr double sphereSolidAngle = 4.0 * std::numbers::pi;
         const double density = std::lerp(material.carrierDensityKilogramsPerCubicMeter,
             material.dispersedDensityKilogramsPerCubicMeter, innerFraction);
         enclosedMassKilograms += density * shellVolumeCubicMeters;
-        const double radius = radiiMeters[interfaceIndex];
-        const double gravity = gravity::newtonianGravitationalConstantCubicMetersPerKilogramSecondSquared *
-            enclosedMassKilograms / (radius * radius);
-        const auto settling = dropletSettling::computeSettlingLaw(material, gravity);
-        const double area = sphereSolidAngle * radius * radius;
-        inwardRatesCubicMetersPerSecond[interfaceIndex] = area * dropletSettling::computeInwardSettlingFluxMetersPerSecond(
-            fractions[interfaceIndex], innerFraction, settling
-        );
-        const double volumeRate = area * std::abs(settling.inwardTerminalSpeedMetersPerSecond);
-        maximumVolumeRate = std::max(maximumVolumeRate, volumeRate + previousVolumeRate);
-        previousVolumeRate = volumeRate;
+        const auto face = computeRadialSettlingFace(material, radiiMeters[interfaceIndex], enclosedMassKilograms,
+            fractions[interfaceIndex], innerFraction);
+        inwardRatesCubicMetersPerSecond[interfaceIndex] = face.inwardRateCubicMetersPerSecond;
+        maximumVolumeRate = std::max(maximumVolumeRate, face.maximumRateCubicMetersPerSecond + previousVolumeRate);
+        previousVolumeRate = face.maximumRateCubicMetersPerSecond;
     }
     return maximumVolumeRate;
 }

@@ -11,6 +11,6 @@ namespace derivean::simulation::settlingEnthalpy {
 // The two closed shells start fully liquid and dissipate the mechanical work of settling.
 [[nodiscard]] std::optional<CoupledSettlingState> evaluateCoupledSettling(
     const CoupledSettlingConfiguration& configuration, double elapsedSeconds
-) noexcept;
+);
 
 } // namespace derivean::simulation::settlingEnthalpy
