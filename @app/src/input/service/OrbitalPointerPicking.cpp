@@ -68,7 +68,7 @@ engine::globe::GlobeRaycastHit OrbitalPointerPicking::update(
         }
     }
 
-    const glm::vec2 pointer{input.pointerNormalizedX, input.pointerNormalizedY};
+    const glm::vec2 pointer = computeNormalizedDesktopPointerPosition(input, viewport);
     const glm::uvec2 viewportSize{viewport.pixelWidth, viewport.pixelHeight};
     if (presentedGeneration_ == generation && presentedFrame_.sizePixels == viewportSize) {
         if (input.orbitalLandingPointer && landingPicker_.submit(presentedFrame_, *input.orbitalLandingPointer)) {

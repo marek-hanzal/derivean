@@ -154,7 +154,7 @@ int runDesktopWindow(SDL_Window* mainWindow) {
                 gpuSimulationEngine,
                 worldState,
                 swapchainAspect,
-                {inputState.pointerNormalizedX, inputState.pointerNormalizedY},
+                application::input::computeNormalizedDesktopPointerPosition(inputState, viewport),
                 frameDeltaSeconds,
                 smoothedFramesPerSecond,
                 previousFramePreparationAndSubmissionMilliseconds,

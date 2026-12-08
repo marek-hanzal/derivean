@@ -13,6 +13,9 @@ namespace derivean::application::input {
 std::optional<DesktopViewport> readDesktopViewport(SDL_Window* window) noexcept;
 float computeWindowPixelDensity(const DesktopViewport& viewport) noexcept;
 float computeDrawableAspectRatio(std::uint32_t pixelWidth, std::uint32_t pixelHeight) noexcept;
+glm::vec2 computeNormalizedDesktopPointerPosition(
+    const DesktopInputState& inputState, const DesktopViewport& viewport
+) noexcept;
 void applyViewModePointerCapture(SDL_Window* window, engine::camera::ViewMode viewMode) noexcept;
 void cancelSurfaceSpaceInput(DesktopInputState& inputState) noexcept;
 
