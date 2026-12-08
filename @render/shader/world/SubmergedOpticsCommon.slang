@@ -2,14 +2,12 @@
 
 #include "simulation/PhaseEquilibriumCommon.slang"
 #include "world/PhysicalBlackbodyCommon.slang"
+#include "world/SkyRadiance.slang"
 
 // Renderer RGB extinction for water (Pope & Fry 1997) and the existing dense molten-rock look.
 static const float3 waterExtinctionPerMeter = float3(0.42, 0.14, 0.08);
 static const float3 incandescentExtinctionPerMeter = float3(2.8, 3.6, 4.8);
-static const float waterRefractiveIndex = 1.333;
 static const float inversePi = 0.3183098861837907;
-// IAU 2015 nominal solar radius 6.957e8 m at 1 AU (1.495978707e11 m), shared with SkyDome.frag.
-static const float solarAngularRadiusRadians = 0.00465047;
 
 struct SubmergedOptics {
     float3 extinctionPerMeter;
@@ -46,18 +44,21 @@ float3 transmitThroughSubmergedMedium(SubmergedOptics optics, float3 boundaryRad
 }
 
 float3 evaluateSubmergedWaterInterface(
-    float3 viewRay,
+    SubmergedOptics optics,
+    float3 waterRay,
     float3 outwardNormal,
-    float3 reflectedMediumRadiance,
-    float3 skyIrradiance,
-    float3 directSolarIrradiance,
-    float3 sunDirection
+    float waterPathMeters,
+    float waterRefractiveIndex,
+    SkyDomeUniforms skyUniforms
 ) {
-    const float waterCosine = saturate(dot(viewRay, outwardNormal));
-    const float airSineSquared = waterRefractiveIndex * waterRefractiveIndex * (1.0 - waterCosine * waterCosine);
-    // Beyond the critical angle the ray sees only the reflected radiance from the water side.
-    if (airSineSquared >= 1.0) {
-        return reflectedMediumRadiance;
+    if (optics.incandescent) {
+        return optics.sourceRadiance;
+    }
+    const float waterCosine = dot(waterRay, outwardNormal);
+    const float3 airTangent = waterRefractiveIndex * (waterRay - waterCosine * outwardNormal);
+    const float airSineSquared = dot(airTangent, airTangent);
+    if (waterCosine <= 0.0 || airSineSquared >= 1.0) {
+        return optics.sourceRadiance;
     }
 
     // Snell refraction and unpolarized dielectric Fresnel reflection (Pharr et al. 2023, §9.3).
@@ -67,13 +68,18 @@ float3 evaluateSubmergedWaterInterface(
     const float parallel = (waterCosine - waterRefractiveIndex * airCosine) /
         (waterCosine + waterRefractiveIndex * airCosine);
     const float reflectance = 0.5 * (perpendicular * perpendicular + parallel * parallel);
-    const float3 refractedRay = waterRefractiveIndex * (viewRay - waterCosine * outwardNormal) + airCosine * outwardNormal;
-    const float solarDiscCosine = cos(solarAngularRadiusRadians);
-    const float solarDiscProjectedSolidAngle = sin(solarAngularRadiusRadians) * sin(solarAngularRadiusRadians) / inversePi;
-    const float3 solarDiscRadiance = dot(refractedRay, sunDirection) >= solarDiscCosine
-        ? directSolarIrradiance / solarDiscProjectedSolidAngle
-        : float3(0.0);
-    const float3 exteriorRadiance = skyIrradiance * inversePi + solarDiscRadiance;
+    const float3 airRay = airTangent + airCosine * outwardNormal;
+    float solarDiscCoverage;
+    float3 skyRadiance;
+    float3 starlightTransmittance;
+    // Submerged geometry can point a refracted ray below the planetary horizon without rasterizing its occluder.
+    const bool directSunVisible = any(skyUniforms.sunDirectIrradiance.xyz > 0.0);
+    const float3 exteriorRadiance = evaluateSkyAndSunRadiance(
+        airRay, skyUniforms, directSunVisible, solarDiscCoverage, skyRadiance, starlightTransmittance
+    );
     // L / n² is invariant across transmission between two optical media (Pharr et al. 2023, §9.5.2).
-    return lerp(exteriorRadiance * (waterRefractiveIndex * waterRefractiveIndex), reflectedMediumRadiance, reflectance);
+    const float3 boundaryRadiance = lerp(
+        exteriorRadiance * (waterRefractiveIndex * waterRefractiveIndex), optics.sourceRadiance, reflectance
+    );
+    return transmitThroughSubmergedMedium(optics, boundaryRadiance, waterPathMeters);
 }

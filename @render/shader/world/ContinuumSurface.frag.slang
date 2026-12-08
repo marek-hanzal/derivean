@@ -4,7 +4,7 @@
 // rock micro-normal relief, Schlick (1994) grazing Fresnel sheen, Planck (1901) + Wyman, Sloan &
 // Shirley (2013) CIE 1931 380-780 nm blackbody emission, submerged underside Snell-window & Beer-Lambert
 // fluid attenuation (Pope & Fry 1997), Orbital Lit/Unlit + 2:1 Flat Map, and Troy Sobotka AgX (16.5 EV)
-// display transform shared with the sky, and GPU-only Orbital Diagnostic Map Overlays (#97) (729 lines).
+// display transform shared with the sky, and GPU-only Orbital Diagnostic Map Overlays (#97) (748 lines).
 #include "simulation/PlanetSurfaceMaterialCommon.slang"
 #include "world/CameraDisplayTransform.slang"
 #include "world/CameraSubmergenceState.slang"
@@ -42,6 +42,7 @@ struct ShadowFragmentUniforms {
 #ifdef DERIVEAN_DXIL
 ConstantBuffer<WorldFragmentUniforms> worldFragmentUniforms : register(b0, space3);
 ConstantBuffer<ShadowFragmentUniforms> shadowFragmentUniforms : register(b1, space3);
+ConstantBuffer<SkyDomeUniforms> submergedSkyUniforms : register(b2, space3);
 Sampler2D shadowMap0 : register(t0, space2) : register(s0, space2);
 Sampler2D shadowMap1 : register(t1, space2) : register(s1, space2);
 Sampler2D shadowMap2 : register(t2, space2) : register(s2, space2);
@@ -51,6 +52,7 @@ StructuredBuffer<CameraSubmergenceState> cameraSubmergenceState : register(t5, s
 #else
 ConstantBuffer<WorldFragmentUniforms> worldFragmentUniforms;
 ConstantBuffer<ShadowFragmentUniforms> shadowFragmentUniforms;
+ConstantBuffer<SkyDomeUniforms> submergedSkyUniforms;
 Sampler2D shadowMap0;
 Sampler2D shadowMap1;
 Sampler2D shadowMap2;
@@ -541,13 +543,34 @@ float4 fsMain(VertexOutput input, bool isFrontFace : SV_IsFrontFace) : SV_Target
         );
         const uint selectedMaterialIndex = selectDominantPlanetSurfaceMaterialIndex(
             horizonWeightsAndDepth.xyz,
-            unpackHorizonMaterialIndices(input.packedHorizonMaterialIndices)
+            unpackHorizonMaterialIndices(input.packedHorizonMaterialIndicesOrSurfaceFaceSlot)
         );
         materialIndex = resolvePlanetSurfaceMaterialIndex(
             selectedMaterialIndex, thermoMaterialIndex, equilibriumMaterialIndex, isLocked, materialTable
         );
     }
     const GpuMaterialParameters material = materialTable[materialIndex];
+
+    const uint surfaceFaceSlot = input.packedHorizonMaterialIndicesOrSurfaceFaceSlot;
+    const bool isLocalTopFace = !isSurfaceHorizonPass && (surfaceFaceSlot == 0u || surfaceFaceSlot == 5u);
+    if (isLocalTopFace && isSurfaceUnderside && cameraSubmergenceDepthMeters > 0.0 &&
+        materialIndex == kWaterMaterialIndex && uint(authoritativeSubmergence.materialIndex + 0.5) == kWaterMaterialIndex) {
+        const float3 waterRayOffset = input.surfaceLocalPosition - worldFragmentUniforms.cameraPositionAndExposure.xyz;
+        const float waterPathMeters = length(waterRayOffset);
+        const float3 faceNormal = normalize(cross(ddx(input.surfaceLocalPosition), ddy(input.surfaceLocalPosition)));
+        const float3 outwardNormal = faceNormal.y >= 0.0 ? faceNormal : -faceNormal;
+        const SubmergedOptics optics = evaluateSubmergedOptics(
+            cameraSubmergenceDepthMeters, authoritativeSubmergence.temperatureKelvin, material,
+            submergedSkyUniforms.skyAmbientIrradiance.xyz, submergedSkyUniforms.sunDirectIrradiance.xyz,
+            submergedSkyUniforms.submergedSunDirection.y
+        );
+        const float3 radiance = evaluateSubmergedWaterInterface(
+            optics, waterRayOffset / waterPathMeters, outwardNormal, waterPathMeters,
+            material.phaseThermalAndOptical.y, submergedSkyUniforms
+        );
+        const float exposure = worldFragmentUniforms.cameraPositionAndExposure.w;
+        return float4(encodeLinearToSrgb(applyAgxToneMapping(radiance, exposure)), 1.0);
+    }
 
     const float3 sunDirection = normalize(worldFragmentUniforms.shadingDirection.xyz);
 
@@ -682,6 +705,7 @@ float4 fsMain(VertexOutput input, bool isFrontFace : SV_IsFrontFace) : SV_Target
 
     float3 hdrRadiance = (reflectedRadiance + thermalEmissionRadiance) * edgeFactor;
 
+    // Incandescent fluid remains opaque at the underside (#127).
     if (isSurfaceUnderside && rawBlackbody.x > 1.0e-5) {
         hdrRadiance = max(hdrRadiance * 0.65, thermalEmissionRadiance * 0.85);
     }
@@ -693,11 +717,6 @@ float4 fsMain(VertexOutput input, bool isFrontFace : SV_IsFrontFace) : SV_Target
             cameraSubmergenceDepthMeters, authoritativeSubmergence.temperatureKelvin, materialTable[submergedMaterialIndex],
             skyIrradiance, directSolarIrradiance, worldFragmentUniforms.shadingDirection.w
         );
-        if (isSurfaceUnderside && materialIndex == submergedMaterialIndex && !optics.incandescent) {
-            hdrRadiance = evaluateSubmergedWaterInterface(
-                -viewDir, rawGeometricNormal, optics.sourceRadiance, skyIrradiance, directSolarIrradiance, sunDirection
-            );
-        }
         hdrRadiance = transmitThroughSubmergedMedium(optics, hdrRadiance, viewRangeMeters);
     }
 
