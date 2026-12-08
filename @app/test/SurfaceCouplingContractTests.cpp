@@ -1,7 +1,8 @@
 // Cohesive GPU contract fixtures for deterministic two-way surface coupling and composite volume,
-// enthalpy, and horizontal momentum conservation across coarse-fine overlaps and wet/dry rings (959 lines).
+// enthalpy, and horizontal momentum conservation across coarse-fine overlaps and wet/dry rings (964 lines).
 #include "GpuContractTestHelpers.hpp"
 #include "GpuContractTests.hpp"
+#include "SurfaceLocalRefluxTests.hpp"
 
 #include <algorithm>
 #include <array>
@@ -833,6 +834,10 @@ bool verifyDeterministicSurfaceCouplingOverlap(
     const render::device::GraphicsDevice& graphicsDevice,
     render::simulation::GpuSimulationEngine& gpuSimulationEngine
 ) {
+    if (!verifyLocalSurfaceReflux(graphicsDevice)) {
+        return false;
+    }
+
     std::vector<engine::gpu::GpuSurfaceCellState> initialStates(engine::gpu::gpuSurfaceTotalCellCount);
 
     for (std::uint32_t domainIndex = 0U; domainIndex < engine::gpu::gpuSurfaceDomainCount; ++domainIndex) {

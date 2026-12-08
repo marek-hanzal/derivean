@@ -39,7 +39,6 @@ namespace derivean::render::simulation {
 namespace {
 
 constexpr std::uint32_t kGroupsPerDomain = 64U * 64U;
-constexpr std::uint32_t kHaloPerimeterGroupCount = 496U;
 constexpr std::uint32_t kSummarizeExteriorMomentum = 2U;
 
 bool dispatchAllDomainLedgerAccumulation(
@@ -139,12 +138,13 @@ SurfaceCouplingUniforms buildSurfaceCouplingUniforms(
         static_cast<std::uint32_t>(std::floor(fineBoxMinNorth + kBoundaryEpsilon) - 1.0);
     const std::uint32_t ringMaxNorth =
         static_cast<std::uint32_t>(std::ceil(fineBoxMaxNorth - kBoundaryEpsilon));
+    const std::uint32_t exteriorRingCellCount = 2U * ((ringMaxEast - ringMinEast) + (ringMaxNorth - ringMinNorth));
 
     SurfaceCouplingUniforms uniforms{};
     uniforms.fineDomainIndex = fineDomainIndex;
     uniforms.coarseDomainIndex = coarseDomainIndex;
     uniforms.couplingDirection = couplingDirection;
-    uniforms.dispatchGroupCountX = couplingDirection == 1U ? 8U : kHaloPerimeterGroupCount;
+    uniforms.dispatchGroupCountX = couplingDirection == 1U ? 8U : exteriorRingCellCount;
     uniforms.fineReferenceDepthMeters = engine::gpu::gpuSurfaceDomainReferenceDepthMeters[fineDomainIndex];
     uniforms.coarseReferenceDepthMeters = engine::gpu::gpuSurfaceDomainReferenceDepthMeters[coarseDomainIndex];
     uniforms.boundaryBlendWeight = 0.45f;

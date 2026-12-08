@@ -1,5 +1,5 @@
 // Player interaction fixtures share the production probe and locomotion path for swept collision,
-// ray-bound teleport, buoyancy, and deferred probe readbacks (#110, #127, #172, #204, #221, #230) (2544 lines).
+// ray-bound teleport, buoyancy, and deferred probe readbacks (#110, #127, #172, #204, #221, #230) (2546 lines).
 #include "FineCollisionPatchTests.hpp"
 #include "GpuContractTestHelpers.hpp"
 #include "GpuContractTests.hpp"
@@ -1394,6 +1394,8 @@ bool verifyPlayerLocomotionAndCollision110(const render::device::GraphicsDevice&
                         cell.temperatureKelvin = temperatureKelvin;
                         cell.depthTemperatureProduct = referenceDepthMeters * enthalpyKelvin;
                         cell.depthTemperatureProductLow = 0.0f;
+                        // The hydrostatic fixture starts at rest after the moving-wave checks.
+                        cell.depthRateMetersPerSecond = 0.0f;
                         cell.solidFraction = 0.0f;
                         cell.gpuMaterialIndex = materialSlot;
                         cell.thermodynamicMaterialIndex = materialSlot;
