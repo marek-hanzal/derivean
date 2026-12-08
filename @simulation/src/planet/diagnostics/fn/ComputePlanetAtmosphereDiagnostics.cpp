@@ -1,8 +1,10 @@
 #include "planet/diagnostics/fn/ComputePlanetAtmosphereDiagnostics.hpp"
 
 #include "planet/atmosphere/fn/AtmosphereDiagnosticsClosure.hpp"
+#include "planet/atmosphere/fn/AtmosphereDynamicsContract.hpp"
 
 #include <algorithm>
+#include <cmath>
 
 namespace derivean::simulation::planet {
 
@@ -14,10 +16,17 @@ void populatePlanetAtmosphereDiagnostics(
     PlanetDiagnostics& diagnostics
 ) noexcept {
     const std::uint32_t cellCount = grid.totalCellCount;
+    const double minimumMassDivisor = std::max(
+        configuration.atmosphereConfiguration.minimumRegularizationColumnMassKilogramsPerSquareMeter,
+        1.0e-6
+    );
     double totalLowerMassKilograms = 0.0;
     double totalUpperMassKilograms = 0.0;
     double totalLowerThermalEnergyJoules = 0.0;
     double totalUpperThermalEnergyJoules = 0.0;
+    double totalAtmosphereKineticEnergyJoules = 0.0;
+    double maximumLowerWindSpeedMetersPerSecond = 0.0;
+    double maximumUpperWindSpeedMetersPerSecond = 0.0;
     double totalOutgassedMassKilograms = 0.0;
     double totalOutgassedEnergyJoules = 0.0;
     double totalCellRadiatedDepthTemperatureArea = 0.0;
@@ -34,6 +43,30 @@ void populatePlanetAtmosphereDiagnostics(
         const double upperMass =
             (cellIndex < state.atmosphereUpperLayerMassKilogramsPerSquareMeter.size())
                 ? std::max(state.atmosphereUpperLayerMassKilogramsPerSquareMeter[cellIndex], 0.0)
+                : 0.0;
+        const double lowerMomentumX =
+            (cellIndex < state.atmosphereLowerLayerMomentumComponentX.size())
+                ? state.atmosphereLowerLayerMomentumComponentX[cellIndex]
+                : 0.0;
+        const double lowerMomentumY =
+            (cellIndex < state.atmosphereLowerLayerMomentumComponentY.size())
+                ? state.atmosphereLowerLayerMomentumComponentY[cellIndex]
+                : 0.0;
+        const double lowerMomentumZ =
+            (cellIndex < state.atmosphereLowerLayerMomentumComponentZ.size())
+                ? state.atmosphereLowerLayerMomentumComponentZ[cellIndex]
+                : 0.0;
+        const double upperMomentumX =
+            (cellIndex < state.atmosphereUpperLayerMomentumComponentX.size())
+                ? state.atmosphereUpperLayerMomentumComponentX[cellIndex]
+                : 0.0;
+        const double upperMomentumY =
+            (cellIndex < state.atmosphereUpperLayerMomentumComponentY.size())
+                ? state.atmosphereUpperLayerMomentumComponentY[cellIndex]
+                : 0.0;
+        const double upperMomentumZ =
+            (cellIndex < state.atmosphereUpperLayerMomentumComponentZ.size())
+                ? state.atmosphereUpperLayerMomentumComponentZ[cellIndex]
                 : 0.0;
         const double lowerEnthalpy =
             (cellIndex < state.atmosphereLowerLayerEnthalpyJoulesPerSquareMeter.size())
@@ -68,10 +101,30 @@ void populatePlanetAtmosphereDiagnostics(
                 ? state.atmosphereCumulativeTopOfAtmosphereAbsorbedSolarJoulesPerSquareMeter[cellIndex]
                 : 0.0;
 
+        const double lowerKineticEnergy = computeAtmosphereLayerKineticEnergyJoulesPerSquareMeter(
+            lowerMass, lowerMomentumX, lowerMomentumY, lowerMomentumZ
+        );
+        const double upperKineticEnergy = computeAtmosphereLayerKineticEnergyJoulesPerSquareMeter(
+            upperMass, upperMomentumX, upperMomentumY, upperMomentumZ
+        );
+        const double lowerWindSpeed = (lowerMass > 0.0)
+            ? (std::sqrt(lowerMomentumX * lowerMomentumX + lowerMomentumY * lowerMomentumY +
+                         lowerMomentumZ * lowerMomentumZ) /
+               std::max(lowerMass, minimumMassDivisor))
+            : 0.0;
+        const double upperWindSpeed = (upperMass > 0.0)
+            ? (std::sqrt(upperMomentumX * upperMomentumX + upperMomentumY * upperMomentumY +
+                         upperMomentumZ * upperMomentumZ) /
+               std::max(upperMass, minimumMassDivisor))
+            : 0.0;
+
         totalLowerMassKilograms += cellArea * lowerMass;
         totalUpperMassKilograms += cellArea * upperMass;
         totalLowerThermalEnergyJoules += cellArea * lowerEnthalpy;
         totalUpperThermalEnergyJoules += cellArea * upperEnthalpy;
+        totalAtmosphereKineticEnergyJoules += cellArea * (lowerKineticEnergy + upperKineticEnergy);
+        maximumLowerWindSpeedMetersPerSecond = std::max(maximumLowerWindSpeedMetersPerSecond, lowerWindSpeed);
+        maximumUpperWindSpeedMetersPerSecond = std::max(maximumUpperWindSpeedMetersPerSecond, upperWindSpeed);
         totalOutgassedMassKilograms += cellArea * outgassedMass;
         totalOutgassedEnergyJoules += cellArea * outgassedEnergy;
         totalCellRadiatedDepthTemperatureArea += cellArea * cellRadiatedDepthTemperature;
@@ -97,6 +150,9 @@ void populatePlanetAtmosphereDiagnostics(
             : 0.0;
     diagnostics.totalLowerAtmosphereThermalEnergyJoules = totalLowerThermalEnergyJoules;
     diagnostics.totalUpperAtmosphereThermalEnergyJoules = totalUpperThermalEnergyJoules;
+    diagnostics.totalAtmosphereKineticEnergyJoules = totalAtmosphereKineticEnergyJoules;
+    diagnostics.maximumLowerAtmosphereWindSpeedMetersPerSecond = maximumLowerWindSpeedMetersPerSecond;
+    diagnostics.maximumUpperAtmosphereWindSpeedMetersPerSecond = maximumUpperWindSpeedMetersPerSecond;
     diagnostics.meanLowerAtmosphereTemperatureKelvin =
         (totalLowerMassKilograms > 0.0 && specificHeatCapacity > 0.0)
             ? (totalLowerThermalEnergyJoules / (specificHeatCapacity * totalLowerMassKilograms))

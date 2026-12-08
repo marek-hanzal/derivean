@@ -109,12 +109,14 @@ PlanetReadbackMetadata resolveBlockingPlanetReadbackMetadata(
             resolveSynchronizedSimulationClock(resources.preRecordPlanetClock, resources.preRecordPlanetElapsedSeconds),
             resources.preRecordPlanetStepCount,
             resources.preRecordPlanetContinuumStepDurationSeconds,
+            resources.preRecordAtmosphereDynamicsSubstepDurationSeconds,
         };
     }
     return {
         resolveSynchronizedSimulationClock(resources.gpuPlanetCommittedClock, resources.gpuPlanetCommittedElapsedSeconds),
         resources.gpuPlanetCommittedStepCount,
         resources.planetContinuumStepDurationSeconds,
+        resources.planetAtmosphereDynamicsSubstepDurationSeconds,
     };
 }
 
@@ -129,6 +131,9 @@ bool syncCurrentPlanetStateBlocking(
     const std::uint32_t residentPlanetBufferIndex = hasUnsubmittedWritesOnCallerBuffer
         ? resources.protectedPreRecordPlanetBufferIndex
         : resources.activePlanetBufferIndex;
+    const std::uint32_t residentAtmosphereBufferIndex = hasUnsubmittedWritesOnCallerBuffer
+        ? resources.protectedPreRecordPlanetAtmosphereBufferIndex
+        : resources.activePlanetAtmosphereBufferIndex;
     const std::size_t planetCellCount = resources.planetCellCount;
     if (resources.gpuDevice == nullptr ||
         planetCellCount == 0U ||
@@ -136,9 +141,10 @@ bool syncCurrentPlanetStateBlocking(
         resources.planetMantleLayerReadbackScratch.size() < planetCellCount ||
         resources.planetAtmosphereReadbackScratch.size() < planetCellCount ||
         residentPlanetBufferIndex >= GpuSimulationResources::kPlanetBufferSlotCount ||
+        residentAtmosphereBufferIndex >= GpuSimulationResources::kPlanetBufferSlotCount ||
         resources.planetCellStateBuffers[residentPlanetBufferIndex] == nullptr ||
         resources.planetMantleLayerBuffers[residentPlanetBufferIndex] == nullptr ||
-        resources.planetAtmosphereCellStateBuffers[residentPlanetBufferIndex] == nullptr ||
+        resources.planetAtmosphereCellStateBuffers[residentAtmosphereBufferIndex] == nullptr ||
         resources.planetDownloadBuffer == nullptr ||
         resources.planetMantleLayerDownloadBuffer == nullptr ||
         resources.planetAtmosphereDownloadBuffer == nullptr) {
@@ -164,6 +170,7 @@ bool syncCurrentPlanetStateBlocking(
     if (!downloadPlanetStateMantleAndAtmosphereBlocking(
             resources,
             residentPlanetBufferIndex,
+            residentAtmosphereBufferIndex,
             resources.planetReadbackScratch.data(),
             planetCellByteCount,
             resources.planetMantleLayerReadbackScratch.data(),
@@ -204,6 +211,7 @@ bool syncCurrentPlanetStateBlocking(
     if (!hasUnsubmittedWritesOnCallerBuffer) {
         resources.activeRecordingCommandBuffer = nullptr;
         resources.protectedPreRecordPlanetBufferIndex = GpuSimulationResources::kPlanetBufferSlotCount;
+        resources.protectedPreRecordPlanetAtmosphereBufferIndex = GpuSimulationResources::kPlanetBufferSlotCount;
     }
     const std::uint64_t synchronizedGeneration = resources.nextPlanetReadbackGeneration++;
     resources.publishedPlanetReadbackGeneration = synchronizedGeneration;

@@ -51,6 +51,14 @@ bool advanceLiveGpuStepsAndSync(
     double stepDeltaSeconds
 );
 
+bool advanceAtmosphereDynamicsStepsAndSync(
+    const render::device::GraphicsDevice& graphicsDevice,
+    render::simulation::GpuSimulationEngine& simulationEngine,
+    engine::world::SimulationWorldState& worldState,
+    int stepCount,
+    double stepDeltaSeconds
+);
+
 bool advanceRadiativeTimeJumpsAndSync(
     const render::device::GraphicsDevice& graphicsDevice,
     render::simulation::GpuSimulationEngine& simulationEngine,
@@ -79,5 +87,9 @@ bool verifyAtmosphereRestHoldAndSensibleHeat(const render::device::GraphicsDevic
 bool verifyAtmosphereSensiblePhaseCrossing(const render::device::GraphicsDevice& graphicsDevice);
 bool verifyAtmosphereDryConvectiveAdjustment(const render::device::GraphicsDevice& graphicsDevice);
 bool verifyAtmosphereOutgassingChannel(const render::device::GraphicsDevice& graphicsDevice);
+bool verifyAtmosphereWellBalancedMountain(const render::device::GraphicsDevice& graphicsDevice);
+bool verifyAtmosphereDynamicConservation(const render::device::GraphicsDevice& graphicsDevice);
+bool verifyAtmosphereGlobalCirculationAndRotation(const render::device::GraphicsDevice& graphicsDevice);
+bool verifyAtmosphereDynamicsNullFenceRollback(const render::device::GraphicsDevice& graphicsDevice);
 
 } // namespace derivean::application::test::atmosphere

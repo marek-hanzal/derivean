@@ -22,7 +22,7 @@ std::vector<std::string_view> collectDisabledProcessesForPlanetStep(
     std::span<const SimulationPassSpecification> passSpecifications
 ) {
     std::vector<std::string_view> disabledIdentifiers;
-    disabledIdentifiers.reserve(8U);
+    disabledIdentifiers.reserve(10U);
     if (!toggleState.enableTwoLayerMantleConvection && containsIdentifier(passSpecifications, "planet_mantle_lateral_diffusion")) {
         disabledIdentifiers.push_back("planet_mantle_lateral_diffusion");
     }
@@ -47,6 +47,14 @@ std::vector<std::string_view> collectDisabledProcessesForPlanetStep(
     if (!toggleState.enableDifferentiationAndIsostasy &&
         containsIdentifier(passSpecifications, "planet_crustal_differentiation_and_isostasy")) {
         disabledIdentifiers.push_back("planet_crustal_differentiation_and_isostasy");
+    }
+    if (!toggleState.enableAtmosphericDynamics &&
+        containsIdentifier(passSpecifications, "planet_atmosphere_edge_flux")) {
+        disabledIdentifiers.push_back("planet_atmosphere_edge_flux");
+    }
+    if (!toggleState.enableAtmosphericDynamics &&
+        containsIdentifier(passSpecifications, "planet_atmosphere_cell_update")) {
+        disabledIdentifiers.push_back("planet_atmosphere_cell_update");
     }
     return disabledIdentifiers;
 }

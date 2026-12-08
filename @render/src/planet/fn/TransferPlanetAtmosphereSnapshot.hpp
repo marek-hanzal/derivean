@@ -17,11 +17,12 @@ bool copyDownloadedPlanetStateMantleAndAtmosphere(
     std::uint32_t atmosphereCellByteCount
 ) noexcept;
 
-// Downloads planet cell, mantle layer, and atmosphere buffers from the same slot in one copy pass + one fence.
+// Downloads planet cell, mantle layer, and atmosphere buffers from their active slots in one copy pass + one fence.
 // Uses private transfer buffers when an asynchronous readback owns the shared staging buffers.
 bool downloadPlanetStateMantleAndAtmosphereBlocking(
     const GpuSimulationResources& resources,
     std::uint32_t planetBufferIndex,
+    std::uint32_t atmosphereBufferIndex,
     void* destinationPlanetCellData,
     std::uint32_t planetCellByteCount,
     void* destinationMantleLayerData,

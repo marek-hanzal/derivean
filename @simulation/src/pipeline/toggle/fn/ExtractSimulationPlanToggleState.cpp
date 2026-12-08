@@ -27,6 +27,9 @@ SimulationPlanToggleState extractSimulationPlanToggleState(
     toggleState.enableDifferentiationAndIsostasy =
         interiorConfiguration.enableInteriorGeothermalHeat && interiorConfiguration.enableDifferentiationAndIsostasy;
     toggleState.enablePlanetaryAtmosphere = configuration.physicsToggles.enablePlanetaryAtmosphere;
+    toggleState.enableAtmosphericDynamics =
+        configuration.physicsToggles.enablePlanetaryAtmosphere &&
+        configuration.atmosphereConfiguration.enableAtmosphericDynamics;
     return toggleState;
 }
 

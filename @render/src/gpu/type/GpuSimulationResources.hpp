@@ -30,6 +30,8 @@ struct GpuSimulationResources {
     SDL_GPUComputePipeline* planetRadiativeJumpPipeline = nullptr;
     SDL_GPUComputePipeline* planetMantleDiffusionInitializePipeline = nullptr;
     SDL_GPUComputePipeline* planetMantleDiffusionStepPipeline = nullptr;
+    SDL_GPUComputePipeline* planetAtmosphereEdgeFluxPipeline = nullptr;
+    SDL_GPUComputePipeline* planetAtmosphereCellUpdatePipeline = nullptr;
     static constexpr std::uint32_t kPlanetBufferSlotCount = 3U;
     SDL_GPUBuffer* materialTableBuffer = nullptr;
     SDL_GPUBuffer* planetEdgeBuffer = nullptr;
@@ -38,6 +40,7 @@ struct GpuSimulationResources {
     SDL_GPUBuffer* planetGlobeVertexBuffer = nullptr;
     SDL_GPUBuffer* orbitalGlobeBoundsBuffer = nullptr;
     SDL_GPUBuffer* planetEdgeFluxBuffer = nullptr;
+    SDL_GPUBuffer* planetAtmosphereEdgeFluxBuffer = nullptr;
     std::array<SDL_GPUBuffer*, kPlanetBufferSlotCount> planetCellStateBuffers{nullptr, nullptr, nullptr};
     std::array<SDL_GPUBuffer*, kPlanetBufferSlotCount> planetMantleLayerBuffers{nullptr, nullptr, nullptr};
     std::array<SDL_GPUBuffer*, kPlanetBufferSlotCount> planetAtmosphereCellStateBuffers{nullptr, nullptr, nullptr};
@@ -80,16 +83,22 @@ struct GpuSimulationResources {
     // (such as Reset + Jump) so even an executed command buffer whose submission returns a null fence
     // never overwrites committed pre-frame GPU planet or mantle buffers (#134).
     std::uint32_t protectedPreRecordPlanetBufferIndex = kPlanetBufferSlotCount;
+    // Tracks the triple-buffered atmosphere slot independently so N-substep dynamics ping-pong cleanly
+    // across the two writable slots while keeping the pre-record rollback slot frozen (#384, #299).
+    std::uint32_t activePlanetAtmosphereBufferIndex = 0U;
+    std::uint32_t protectedPreRecordPlanetAtmosphereBufferIndex = kPlanetBufferSlotCount;
     FrameSubmissionRollbackSnapshot pendingFrameSubmission{};
     SDL_GPUCommandBuffer* activeRecordingCommandBuffer = nullptr; // Command buffer holding unsubmitted planet writes (#87)
     derivean::simulation::time::SimulationClock preRecordPlanetClock{};
     double preRecordPlanetElapsedSeconds = 0.0;                   // Submitted planet epoch before activeRecordingCommandBuffer
     std::uint64_t preRecordPlanetStepCount = 0ULL;
     double preRecordPlanetContinuumStepDurationSeconds = 0.0;
+    double preRecordAtmosphereDynamicsSubstepDurationSeconds = 0.0;
     derivean::simulation::time::SimulationClock gpuPlanetCommittedClock{};
     double gpuPlanetCommittedElapsedSeconds = 0.0;                // Recorded planet epoch including activeRecordingCommandBuffer (#87)
     std::uint64_t gpuPlanetCommittedStepCount = 0ULL;
     double planetContinuumStepDurationSeconds = 0.0;
+    double planetAtmosphereDynamicsSubstepDurationSeconds = 0.0;
 
     std::vector<engine::gpu::GpuPlanetCellState> planetReadbackScratch;
     std::vector<engine::gpu::GpuPlanetMantleLayerState> planetMantleLayerReadbackScratch;
@@ -106,6 +115,16 @@ inline std::uint32_t selectWritablePlanetBufferIndex(const GpuSimulationResource
         }
     }
     return (resources.activePlanetBufferIndex + 1U) % GpuSimulationResources::kPlanetBufferSlotCount;
+}
+
+inline std::uint32_t selectWritablePlanetAtmosphereBufferIndex(const GpuSimulationResources& resources) noexcept {
+    for (std::uint32_t candidateIndex = 0U; candidateIndex < GpuSimulationResources::kPlanetBufferSlotCount; ++candidateIndex) {
+        if (candidateIndex != resources.activePlanetAtmosphereBufferIndex &&
+            candidateIndex != resources.protectedPreRecordPlanetAtmosphereBufferIndex) {
+            return candidateIndex;
+        }
+    }
+    return (resources.activePlanetAtmosphereBufferIndex + 1U) % GpuSimulationResources::kPlanetBufferSlotCount;
 }
 
 } // namespace derivean::render::simulation

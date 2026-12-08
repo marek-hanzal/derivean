@@ -87,12 +87,26 @@ void consumeAtmosphereOutgassingSourceGpu(
     float cumulativeOutgassedEnthalpyHigh = atmosphereState.cumulativeOutgassedLedger.z;
     float cumulativeOutgassedEnthalpyLow = atmosphereState.cumulativeOutgassedLedger.w;
 
+    const float lowerLayerMassBeforeOutgassing = max(0.0, lowerLayerMassHigh + lowerLayerMassLow);
+    const float3 lowerLayerMomentum = atmosphereState.lowerLayerMomentumAndTemperature.xyz;
+    const float kineticEnergyBeforeOutgassing = (lowerLayerMassBeforeOutgassing > 0.0)
+        ? (0.5 * dot(lowerLayerMomentum, lowerLayerMomentum) / lowerLayerMassBeforeOutgassing)
+        : 0.0;
+
     if (pendingOutgassingMass > 0.0) {
         addDoubleSingleFastMathSafe(lowerLayerMassHigh, lowerLayerMassLow, pendingOutgassingMass);
         addDoubleSingleFastMathSafe(cumulativeOutgassedMassHigh, cumulativeOutgassedMassLow, pendingOutgassingMass);
     }
 
     const float lowerLayerMassAfterOutgassing = max(0.0, lowerLayerMassHigh + lowerLayerMassLow);
+    if (pendingOutgassingMass > 0.0 && lowerLayerMassAfterOutgassing > 0.0 && kineticEnergyBeforeOutgassing > 0.0) {
+        const float kineticEnergyAfterOutgassing =
+            0.5 * dot(lowerLayerMomentum, lowerLayerMomentum) / lowerLayerMassAfterOutgassing;
+        const float outgassingKineticDissipation = max(0.0, kineticEnergyBeforeOutgassing - kineticEnergyAfterOutgassing);
+        if (outgassingKineticDissipation > 0.0) {
+            addDoubleSingleFastMathSafe(lowerLayerEnthalpyHigh, lowerLayerEnthalpyLow, outgassingKineticDissipation);
+        }
+    }
     if (pendingOutgassingEnthalpy > 0.0 && lowerLayerMassAfterOutgassing > 0.0) {
         addDoubleSingleFastMathSafe(lowerLayerEnthalpyHigh, lowerLayerEnthalpyLow, pendingOutgassingEnthalpy);
         addDoubleSingleFastMathSafe(

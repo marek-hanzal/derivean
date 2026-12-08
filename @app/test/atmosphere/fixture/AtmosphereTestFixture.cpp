@@ -88,6 +88,31 @@ bool advanceLiveGpuStepsAndSync(
     return simulationEngine.syncCurrentPlanetStateBlocking(worldState);
 }
 
+bool advanceAtmosphereDynamicsStepsAndSync(
+    const render::device::GraphicsDevice& graphicsDevice,
+    render::simulation::GpuSimulationEngine& simulationEngine,
+    engine::world::SimulationWorldState& worldState,
+    int stepCount,
+    double stepDeltaSeconds
+) {
+    for (int stepIndex = 0; stepIndex < stepCount; ++stepIndex) {
+        SDL_GPUCommandBuffer* commandBuffer = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
+        if (commandBuffer == nullptr) {
+            return false;
+        }
+        engine::world::advanceWorldSimulationClock(worldState, stepDeltaSeconds);
+        ++worldState.completedSimulationSteps;
+        if (!simulationEngine.dispatchFrameSimulation(commandBuffer, worldState, stepDeltaSeconds, false)) {
+            SDL_CancelGPUCommandBuffer(commandBuffer);
+            simulationEngine.trackSubmittedFence(nullptr);
+            return false;
+        }
+        submitSimulationFrame(commandBuffer, simulationEngine);
+    }
+    SDL_WaitForGPUIdle(graphicsDevice.deviceHandle());
+    return simulationEngine.syncCurrentPlanetStateBlocking(worldState);
+}
+
 bool advanceRadiativeTimeJumpsAndSync(
     const render::device::GraphicsDevice& graphicsDevice,
     render::simulation::GpuSimulationEngine& simulationEngine,
@@ -150,7 +175,9 @@ double computeSurfaceAndAtmosphereNormalizedEnergyResidual(
         (diagnostics.totalLowerAtmosphereThermalEnergyJoules -
          initial.initialTotalLowerAtmosphereThermalEnergyJoules) +
         (diagnostics.totalUpperAtmosphereThermalEnergyJoules -
-         initial.initialTotalUpperAtmosphereThermalEnergyJoules) -
+         initial.initialTotalUpperAtmosphereThermalEnergyJoules) +
+        (diagnostics.totalAtmosphereKineticEnergyJoules -
+         initial.initialTotalAtmosphereKineticEnergyJoules) -
         diagnostics.totalOutgassedAtmosphereEnergyJoules;
     const double interiorResidualJoules = interiorCoupled
         ? (diagnostics.totalMantleEnergyDeltaJoules - diagnostics.totalRadiogenicEnergyJoules)
@@ -167,6 +194,7 @@ double computeSurfaceAndAtmosphereNormalizedEnergyResidual(
         initial.initialTotalThermalEnergyJoules +
             initial.initialTotalLowerAtmosphereThermalEnergyJoules +
             initial.initialTotalUpperAtmosphereThermalEnergyJoules +
+            initial.initialTotalAtmosphereKineticEnergyJoules +
             diagnostics.totalOutgassedAtmosphereEnergyJoules
     );
     return totalResidualJoules / normalizationScaleJoules;

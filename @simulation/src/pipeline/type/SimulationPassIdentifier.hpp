@@ -35,6 +35,10 @@ enum class SimulationPassIdentifier : std::uint8_t {
     // Epic #380 / #383: 2-layer dry planetary atmosphere radiative, sensible heat, convective, and outgassing passes.
     PlanetAtmosphereRadiation = 33U,
     PlanetRadiativeJumpAtmosphereRadiation = 34U,
+
+    // Epic #380 / #384: 2-layer SCVT planetary atmosphere finite-volume wind dynamics passes.
+    PlanetAtmosphereEdgeFlux = 35U,
+    PlanetAtmosphereCellUpdate = 36U,
 };
 
 constexpr std::uint64_t simulationPassIdentifierBit(SimulationPassIdentifier passIdentifier) noexcept {

@@ -21,6 +21,7 @@ bool verifyAirlessMixedHemisphereOutgassing(const render::device::GraphicsDevice
     options.initialMeanTemperatureKelvin = 500.0;
     options.referenceFluidDepthMeters = 10.0;
     options.atmosphereConfiguration.initialReferenceSurfacePressurePascals = 0.0;
+    options.atmosphereConfiguration.enableAtmosphericDynamics = false;
 
     engine::world::SimulationWorldState worldState = createAtmosphereContractWorld(options);
     const double specificHeat = options.atmosphereConfiguration.specificHeatCapacityJoulesPerKilogramKelvin;

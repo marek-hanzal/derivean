@@ -10,8 +10,10 @@ namespace {
 constexpr std::uint8_t kPlanetEdgeFluxGroup = 1U;
 constexpr std::uint8_t kPlanetMantleDiffusionGroup = 2U;
 constexpr std::uint8_t kPlanetCellUpdateGroup = 3U;
+constexpr std::uint8_t kPlanetAtmosphereEdgeFluxGroup = 4U;
+constexpr std::uint8_t kPlanetAtmosphereCellUpdateGroup = 5U;
 
-constexpr std::array<SimulationPassSpecification, 12> kProductionPlanetStepPasses = {{
+constexpr std::array<SimulationPassSpecification, 14> kProductionPlanetStepPasses = {{
     {
         "planet_edge_flux",
         SimulationPassKind::Process,
@@ -152,6 +154,30 @@ constexpr std::array<SimulationPassSpecification, 12> kProductionPlanetStepPasse
         SimulationFieldMask::None,
         SimulationPassIdentifier::PlanetCrustalDifferentiationAndIsostasy,
         kPlanetCellUpdateGroup,
+    },
+    {
+        "planet_atmosphere_edge_flux",
+        SimulationPassKind::Process,
+        SimulationFieldMask::FluidDepth | SimulationFieldMask::BedrockElevation |
+            SimulationFieldMask::PlanetaryAtmosphere,
+        SimulationFieldMask::None,
+        {"planet_crustal_differentiation_and_isostasy"},
+        SimulationFieldMask::None,
+        SimulationFieldMask::None,
+        SimulationPassIdentifier::PlanetAtmosphereEdgeFlux,
+        kPlanetAtmosphereEdgeFluxGroup,
+    },
+    {
+        "planet_atmosphere_cell_update",
+        SimulationPassKind::Process,
+        SimulationFieldMask::FluidDepth | SimulationFieldMask::BedrockElevation |
+            SimulationFieldMask::PlanetaryAtmosphere,
+        SimulationFieldMask::PlanetaryAtmosphere,
+        {"planet_atmosphere_edge_flux"},
+        SimulationFieldMask::None,
+        SimulationFieldMask::None,
+        SimulationPassIdentifier::PlanetAtmosphereCellUpdate,
+        kPlanetAtmosphereCellUpdateGroup,
     },
 }};
 

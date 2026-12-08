@@ -84,7 +84,7 @@ public:
         return resources_.planetMantleLayerBuffers[resources_.activePlanetBufferIndex];
     }
     SDL_GPUBuffer* activePlanetAtmosphereBuffer() const noexcept {
-        return resources_.planetAtmosphereCellStateBuffers[resources_.activePlanetBufferIndex];
+        return resources_.planetAtmosphereCellStateBuffers[resources_.activePlanetAtmosphereBufferIndex];
     }
     SDL_GPUBuffer* planetGlobeVertexBuffer() const noexcept { return resources_.planetGlobeVertexBuffer; }
     SDL_GPUBuffer* orbitalGlobeBoundsBuffer() const noexcept { return resources_.orbitalGlobeBoundsBuffer; }

@@ -77,11 +77,14 @@ bool capturePendingFrameSubmissionSnapshot(
     snapshot.recordedPlanetReset = false;
     snapshot.recordedOrbitalTimeJump = false;
     snapshot.activePlanetBufferIndex = resources.activePlanetBufferIndex;
+    snapshot.activePlanetAtmosphereBufferIndex = resources.activePlanetAtmosphereBufferIndex;
     snapshot.gpuPlanetCommittedClock = resolvedGpuCommittedClock;
     snapshot.gpuPlanetCommittedElapsedSeconds =
         derivean::simulation::time::toTotalSeconds(resolvedGpuCommittedClock);
     snapshot.gpuPlanetCommittedStepCount = resources.gpuPlanetCommittedStepCount;
     snapshot.planetContinuumStepDurationSeconds = resources.planetContinuumStepDurationSeconds;
+    snapshot.planetAtmosphereDynamicsSubstepDurationSeconds =
+        resources.planetAtmosphereDynamicsSubstepDurationSeconds;
     snapshot.deferredPlanetReadbackRequested = resources.deferredPlanetReadbackRequested;
     return true;
 }
@@ -103,10 +106,13 @@ void rollbackPendingFrameSubmission(
     world.requiresGpuPlanetReset = snapshot.worldRequiresGpuPlanetReset;
 
     resources.activePlanetBufferIndex = snapshot.activePlanetBufferIndex;
+    resources.activePlanetAtmosphereBufferIndex = snapshot.activePlanetAtmosphereBufferIndex;
     resources.gpuPlanetCommittedClock = snapshot.gpuPlanetCommittedClock;
     resources.gpuPlanetCommittedElapsedSeconds = snapshot.gpuPlanetCommittedElapsedSeconds;
     resources.gpuPlanetCommittedStepCount = snapshot.gpuPlanetCommittedStepCount;
     resources.planetContinuumStepDurationSeconds = snapshot.planetContinuumStepDurationSeconds;
+    resources.planetAtmosphereDynamicsSubstepDurationSeconds =
+        snapshot.planetAtmosphereDynamicsSubstepDurationSeconds;
     resources.deferredPlanetReadbackRequested = snapshot.deferredPlanetReadbackRequested;
     resources.pendingFrameSubmission = {};
 }

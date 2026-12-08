@@ -18,6 +18,7 @@ bool uploadPlanetResetStateWithinCommandBuffer(
     SDL_GPUCommandBuffer* commandBuffer,
     const GpuSimulationResources& resources,
     std::uint32_t targetPlanetBufferIndex,
+    std::uint32_t targetAtmosphereBufferIndex,
     std::span<const engine::gpu::GpuPlanetCellState> planetCellStates,
     std::span<const engine::gpu::GpuPlanetMantleLayerState> planetMantleLayerStates,
     std::span<const engine::gpu::GpuPlanetAtmosphereCellState> planetAtmosphereCellStates

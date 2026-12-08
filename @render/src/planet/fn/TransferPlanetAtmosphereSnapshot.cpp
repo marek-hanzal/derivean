@@ -85,6 +85,7 @@ bool copyDownloadedPlanetStateMantleAndAtmosphere(
 bool downloadPlanetStateMantleAndAtmosphereBlocking(
     const GpuSimulationResources& resources,
     std::uint32_t planetBufferIndex,
+    std::uint32_t atmosphereBufferIndex,
     void* destinationPlanetCellData,
     std::uint32_t planetCellByteCount,
     void* destinationMantleLayerData,
@@ -100,24 +101,19 @@ bool downloadPlanetStateMantleAndAtmosphereBlocking(
         mantleLayerByteCount == 0U ||
         atmosphereCellByteCount == 0U ||
         planetBufferIndex >= GpuSimulationResources::kPlanetBufferSlotCount ||
+        atmosphereBufferIndex >= GpuSimulationResources::kPlanetBufferSlotCount ||
         resources.planetCellStateBuffers[planetBufferIndex] == nullptr ||
         resources.planetMantleLayerBuffers[planetBufferIndex] == nullptr ||
-        resources.planetAtmosphereCellStateBuffers[planetBufferIndex] == nullptr) {
+        resources.planetAtmosphereCellStateBuffers[atmosphereBufferIndex] == nullptr) {
         return false;
     }
 
     const auto releaseTransferBuffer = [gpuDevice = resources.gpuDevice](SDL_GPUTransferBuffer* transferBuffer) {
         SDL_ReleaseGPUTransferBuffer(gpuDevice, transferBuffer);
     };
-    std::unique_ptr<SDL_GPUTransferBuffer, decltype(releaseTransferBuffer)> privatePlanetBuffer{
-        nullptr, releaseTransferBuffer
-    };
-    std::unique_ptr<SDL_GPUTransferBuffer, decltype(releaseTransferBuffer)> privateMantleBuffer{
-        nullptr, releaseTransferBuffer
-    };
-    std::unique_ptr<SDL_GPUTransferBuffer, decltype(releaseTransferBuffer)> privateAtmosphereBuffer{
-        nullptr, releaseTransferBuffer
-    };
+    std::unique_ptr<SDL_GPUTransferBuffer, decltype(releaseTransferBuffer)> privatePlanetBuffer{nullptr, releaseTransferBuffer};
+    std::unique_ptr<SDL_GPUTransferBuffer, decltype(releaseTransferBuffer)> privateMantleBuffer{nullptr, releaseTransferBuffer};
+    std::unique_ptr<SDL_GPUTransferBuffer, decltype(releaseTransferBuffer)> privateAtmosphereBuffer{nullptr, releaseTransferBuffer};
 
     SDL_GPUTransferBuffer* planetDownloadBuffer = resources.planetDownloadBuffer;
     SDL_GPUTransferBuffer* mantleDownloadBuffer = resources.planetMantleLayerDownloadBuffer;
@@ -154,7 +150,7 @@ bool downloadPlanetStateMantleAndAtmosphereBlocking(
     const SDL_GPUTransferBufferLocation mantleDestination{mantleDownloadBuffer, 0U};
     SDL_DownloadFromGPUBuffer(copyPass, &mantleSource, &mantleDestination);
 
-    const SDL_GPUBufferRegion atmosphereSource{resources.planetAtmosphereCellStateBuffers[planetBufferIndex], 0U, atmosphereCellByteCount};
+    const SDL_GPUBufferRegion atmosphereSource{resources.planetAtmosphereCellStateBuffers[atmosphereBufferIndex], 0U, atmosphereCellByteCount};
     const SDL_GPUTransferBufferLocation atmosphereDestination{atmosphereDownloadBuffer, 0U};
     SDL_DownloadFromGPUBuffer(copyPass, &atmosphereSource, &atmosphereDestination);
     SDL_EndGPUCopyPass(copyPass);

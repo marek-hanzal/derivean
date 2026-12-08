@@ -1,6 +1,6 @@
 # Two-layer planetary atmosphere contract
 
-This document defines the authoritative GPU physical and memory contract for the two-layer dry planetary atmosphere on the SCVT sphere ([#380](https://github.com/marek-hanzal/derivean/issues/380), [#383](https://github.com/marek-hanzal/derivean/issues/383)). It complements the [architecture overview](architecture.md) and [world authority contract](world-authority.md#volcanic-carriers-and-atmospheric-contract).
+This document defines the authoritative GPU physical and memory contract for the two-layer dry planetary atmosphere on the SCVT sphere ([#380](https://github.com/marek-hanzal/derivean/issues/380), [#383](https://github.com/marek-hanzal/derivean/issues/383), [#384](https://github.com/marek-hanzal/derivean/issues/384)). It complements the [architecture overview](architecture.md) and [world authority contract](world-authority.md#volcanic-carriers-and-atmospheric-contract).
 
 ## Vertical structure and scope
 
@@ -13,7 +13,7 @@ Each SCVT Voronoi cell (~40,962 cells on the default Earth-like globe) carries a
 
 ## Authoritative GPU state layout and VRAM budget
 
-Per-cell atmospheric state lives in a separate 16-byte-aligned `112 B` (`7 × float4`) storage buffer `GpuPlanetAtmosphereCellState` ([GpuPlanetAtmosphereCellState.hpp](../@engine/src/gpu/type/GpuPlanetAtmosphereCellState.hpp)), triple-buffered in lockstep with `GpuPlanetCellState` (112 B) and `GpuPlanetMantleLayerState` (96 B) via `activePlanetBufferIndex` and `protectedPreRecordPlanetBufferIndex`. At 40,962 cells, three GPU slots occupy **13,763,232 B (13.13 MiB)** of VRAM without enlarging `GpuPlanetCellState`.
+Per-cell atmospheric state lives in a separate 16-byte-aligned `112 B` (`7 × float4`) storage buffer `GpuPlanetAtmosphereCellState` ([GpuPlanetAtmosphereCellState.hpp](../@engine/src/gpu/type/GpuPlanetAtmosphereCellState.hpp)), triple-buffered across 3 GPU slots via `activePlanetAtmosphereBufferIndex` and `protectedPreRecordPlanetAtmosphereBufferIndex` (preserving the `#299` pre-record rollback guarantee alongside `GpuPlanetCellState` (112 B) and `GpuPlanetMantleLayerState` (96 B) across multi-substep dynamics ping-pong). At 40,962 cells, three GPU slots occupy **13,763,232 B (13.13 MiB)** of VRAM without enlarging `GpuPlanetCellState`.
 
 | Offset | `float4` group | Fields and SI units |
 | ---: | --- | --- |
@@ -83,7 +83,43 @@ with exact paired 48-bit updates $\Delta E_1 = -\Delta E_{1 \to 2}$ and $\Delta 
 - **Coupled live & geological macro-step:** Both `PlanetContinuumCellUpdate` and `PlanetRadiativeJump` advance the coupled 3-reservoir system $(E_s, E_1, E_2)$ using an unconditionally stable implicit $3 \times 3$ Backward Euler Newton step (with adaptive substeps on large geological jumps in `PlanetRadiativeJump` to resolve radiative-convective equilibrium and phase transitions without stepping wind dynamics across millennia), and exact closed-form exponential transfer when radiation is disabled.
 - **7-term global energy and mass closure:**
   $$M_{\text{atmosphere}} - M_{\text{outgassed}} \equiv M_{\text{atmosphere},0}$$
-  $$E_{\text{surface}} + E_{\text{mantle}} + E_{\text{atmosphere,lower}} + E_{\text{atmosphere,upper}} + E_{\text{radiated,TOA}} - E_{\text{solar,TOA}} - E_{\text{radiogenic}} - E_{\text{outgassed}} \equiv E_0$$
-  where $E_{\text{radiated,TOA}} = \sum_i A_i (\rho_s c_{p,s} R_{\text{cell},i} + R_{\text{atm,TOA},i})$ and $E_{\text{solar,TOA}} = \sum_i A_i (\rho_s c_{p,s} S_{\text{cell},i} + S_{\text{atm,TOA},i})$ ensure seamless conservation across vacuum $\leftrightarrow$ atmospheric transitions.
+  $$E_{\text{surface}} + E_{\text{mantle}} + E_{\text{atmosphere,lower}} + E_{\text{atmosphere,upper}} + K_{\text{atmosphere}} + E_{\text{radiated,TOA}} - E_{\text{solar,TOA}} - E_{\text{radiogenic}} - E_{\text{outgassed}} \equiv E_0$$
+  where $K_{\text{atmosphere}} = \sum_i A_i \big(|\mathbf{P}_{1,i}|^2 / (2 m_{1,i}) + |\mathbf{P}_{2,i}|^2 / (2 m_{2,i})\big)$, $E_{\text{radiated,TOA}} = \sum_i A_i (\rho_s c_{p,s} R_{\text{cell},i} + R_{\text{atm,TOA},i})$, and $E_{\text{solar,TOA}} = \sum_i A_i (\rho_s c_{p,s} S_{\text{cell},i} + S_{\text{atm,TOA},i})$ ensure seamless conservation across vacuum $\leftrightarrow$ atmospheric transitions and active wind spin-up.
+
+## Two-layer SCVT wind dynamics (#384)
+
+When `PlanetPhysicsToggles::enablePlanetaryAtmosphere` and `PlanetAtmosphereConfiguration::enableAtmosphericDynamics` are both `true`, live planetary steps (`PlanetStep`) execute two dedicated dynamics passes after surface/radiative equilibration (`PlanetAtmosphereEdgeFlux` and `PlanetAtmosphereCellUpdate`), subdivided into deterministic CFL-safe substeps (`computeAtmosphereDynamicsSubstepSchedule`, $\Delta t_{\max} = \text{CFL}_{\max} \Delta x_{\min} / (\sqrt{\gamma R_d T_{\text{ref}}} + U_{\text{allow}})$). Geological jumps (`PlanetRadiativeJump`) remain purely radiative-convective without minute-scale wind stepping.
+
+### Transient edge-flux buffer and dynamics bindings
+
+- **`GpuPlanetAtmosphereEdgeFlux` (`64 B`, `4 × float4`, `alignas(16)`):** single-buffered transient storage (`122,880 × 64 B = 7.50 MiB` on the default 40,962-cell SCVT globe; [GpuPlanetAtmosphereEdgeFlux.hpp](../@engine/src/gpu/type/GpuPlanetAtmosphereEdgeFlux.hpp)):
+  - `#0` (`+0`): `(lowerMassFlux [kg/s], lowerTotalEnergyFlux [W], lowerNetNormalMomentumFirst [N], lowerNetNormalMomentumSecond [N])`
+  - `#1` (`+16`): `(lowerTangentialMomentumFlux.{x,y,z} [N], reserved)`
+  - `#2` (`+32`): `(upperMassFlux [kg/s], upperTotalEnergyFlux [W], upperNetNormalMomentumFirst [N], upperNetNormalMomentumSecond [N])`
+  - `#3` (`+48`): `(upperTangentialMomentumFlux.{x,y,z} [N], reserved)`
+- **`PlanetAtmosphereDynamicsUniforms` (`64 B`, `4 × float4`, `b0, space2`)** paired with `PlanetAtmosphereUniforms` (`b1, space2`):
+  - `#0`: `(edgeCount [uint], cellCount [uint], substepDeltaSeconds, signedCoriolisAngularVelocityRadiansPerSecond)`
+  - `#1`: `(surfaceMomentumDragCoefficient, orographicDragCoefficient, orographicDragScaleHeightMeters, referenceSurfaceElevationMeters)`
+  - `#2`: `(targetLowerLayerMassFraction, verticalMassExchangeTimescaleSeconds, verticalMomentumMixingTimescaleSeconds, upperLayerRayleighDampingTimescaleSeconds)`
+  - `#3`: `(maximumEdgeOutflowDonorFraction, minimumRegularizationColumnMass, adiabaticIndexGamma, dynamicsEnabledFlag)`
+- **Pipelines:** `PlanetAtmosphereEdgeFlux.comp.slang` binds `4` readonly (`t0` edges, `t1` topologies, `t2` cells, `t3` atmosphereIn), `1` readwrite (`u0` atmosphereEdgeFluxes), `2` uniform (`b0`, `b1`); `PlanetAtmosphereCellUpdate.comp.slang` binds `5` readonly (`t0` topologies, `t1` edges, `t2` cells, `t3` atmosphereIn, `t4` atmosphereEdgeFluxes), `1` readwrite (`u0` atmosphereOut), `2` uniform (`b0`, `b1`).
+
+### Well-balanced hydrostatic reconstruction over orography (Audusse et al. 2004; Vallis 2017)
+
+On each SCVT edge $e = (L, R)$ over physical surface elevation $z_s = b + h$ (`bedrockElevation + fluidDepth`, pairwise difference $\Delta \Phi_s = g((b_R - b_L) + (h_R - h_L))$ evaluated in double-single) and interface geopotential $\Phi_{12} = \Phi_s + R_d T_1 \ln(1 + m_1 / m_2)$:
+
+- Reconstruct lower/total interface masses at $\max(\Phi_{s,L}, \Phi_{s,R})$ via double-single `exp`: $w_{1,c} = \exp(-\max(0, \pm \Delta \Phi_s)/(R_d T_{1,e}))$, $m_{\text{tot},c}^* = m_{\text{tot},c} w_{1,c}$, $m_{1,c}^* = m_{1,c} w_{1,c}$, and upper interface masses at $\max(\Phi_{12,L}, \Phi_{12,R})$ via $w_{2,c} = \exp(-\max(0, \pm \Delta \Phi_{12})/(R_d T_{2,e}))$, $m_{2,c}^* = m_{2,c} w_{2,c}$.
+- Evaluate Local Lax-Friedrichs / Rusanov fluxes (Rusanov 1961; Harten, Lax & van Leer 1983) with acoustic wave speed $c_k = \sqrt{\gamma R_d T_k}$ and per-edge positivity outflow cap $|F_{m,k}| \le \alpha_{\text{cap}} A_{\text{donor}} m_{k,\text{donor}} / \Delta t$ ($\alpha_{\text{cap}} = 0.15$).
+- Evaluate exact well-balanced edge pressure jumps:
+  $$\Delta \Pi_{1,e} = \bar{m}_{1,e}^* \left[ R_d T_{1,e} \frac{m_{\text{tot},R}^* - m_{\text{tot},L}^*}{\max(\bar{m}_{\text{tot},e}^*, m_{\text{floor}})} + R_d \bar{f}_e (T_{1,R} - T_{1,L}) \right], \qquad f(r) = 1 - \frac{\ln(1 + r)}{r}$$
+  $$\Delta \Pi_{2,e} = R_d T_{2,e} (m_{2,R}^* - m_{2,L}^*) + R_d \bar{m}_{2,e}^* (T_{2,R} - T_{2,L})$$
+  with net normal momentum fluxes $F_{\text{net},k,L} = L_e (F_{P,k}^{\text{adv}} + \frac{1}{2}\Delta \Pi_{k,e})$ and $F_{\text{net},k,R} = L_e (F_{P,k}^{\text{adv}} - \frac{1}{2}\Delta \Pi_{k,e})$. For an isothermal hydrostatic atmosphere at rest ($m_k(z_s) = f_k m_0 e^{-g(z_s - z_{\text{ref}})/(R_d T_0)}$, $\mathbf{u}_k = \mathbf{0}$), every mass, momentum, and energy flux vanishes to double-single precision (`|v| < 1e-5 m/s` over `0..8,000 m` relief).
+
+### Coriolis, drag dissipation, vertical overturning, and atomic rollback
+
+- **Coriolis & tangent projection:** After conservative flux divergence and projection onto `unitNormal`, both layers undergo exact kinetic-energy-conserving rotation by $\theta = 2 \Omega n_y \Delta t$ (`CoriolisRotation.slang`), preserving signed $\Omega$ (`abs(Omega) > 0`) for $+\Omega$, $0$, and $-\Omega$ symmetry controls (Held & Suarez 1994).
+- **Surface/orographic drag (Garratt 1992):** Implicit lower-layer damping $\mathbf{P}_1 \leftarrow \mathbf{P}_1 / (1 + \Delta t (\gamma_{\text{surf}} + \gamma_{\text{oro}}))$ with $\gamma_{\text{surf}} = \rho_{\text{air},s} C_D U_{\text{eff}} / m_1$ and $\gamma_{\text{oro}} = (\rho_{\text{air},s} C_{D,\text{oro}} U_{\text{eff}} / m_1) \max(0, z_s - z_{\text{ref}}) / H_{\text{oro}}$; upper layer stays quasi-frictionless for jet streams.
+- **Conservative vertical overturning & 48-bit energy closure:** Sigma-layer mass excess $\Delta m_{1 \to 2} = (1 - e^{-\Delta t/\tau_{\text{vert}}})((1 - f_1)m_1 - f_1 m_2)$ (clamped to $[-0.5 m_2, 0.5 m_1]$) advects upwind momentum and total energy $c_p T + \frac{1}{2}|\mathbf{u}|^2$ between layers, paired with optional conservative vertical shear mixing. Updating total energy $E_k + K_k$ in 48-bit double-single and recovering $E_k^{\text{new}} = E_{\text{tot},k}^{\text{new}} - K_k^{\text{new}}$ converts all drag, shear, and projection kinetic losses conservatively into internal thermal enthalpy.
+- **Multi-substep rollback (`#299`):** Triple-buffered atmosphere slots track `activePlanetAtmosphereBufferIndex` and `protectedPreRecordPlanetAtmosphereBufferIndex` so any substep count $N \ge 1$ ping-pongs strictly across the two writable slots while keeping the committed pre-record slot untouched for bit-exact null-fence rollback.
 
 See [planetary atmosphere credits](credits.md#planetary-atmosphere--boundary-layer-physics).

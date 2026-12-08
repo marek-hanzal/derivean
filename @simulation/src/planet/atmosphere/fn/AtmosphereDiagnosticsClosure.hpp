@@ -51,7 +51,8 @@ inline double computeCoupledPlanetaryEnergyBudgetDrift(
 
     const double atmosphereEnergyDeltaJoules =
         (input.lowerAtmosphereThermalEnergyJoules - input.initialLowerAtmosphereThermalEnergyJoules) +
-        (input.upperAtmosphereThermalEnergyJoules - input.initialUpperAtmosphereThermalEnergyJoules) -
+        (input.upperAtmosphereThermalEnergyJoules - input.initialUpperAtmosphereThermalEnergyJoules) +
+        (input.atmosphereKineticEnergyJoules - input.initialAtmosphereKineticEnergyJoules) -
         input.totalOutgassedAtmosphereEnergyJoules;
     const double surfaceAtmosphereAndRadiationDeltaJoules =
         (input.surfaceThermalEnergyJoules - input.initialSurfaceThermalEnergyJoules) +
@@ -62,6 +63,7 @@ inline double computeCoupledPlanetaryEnergyBudgetDrift(
         input.initialSurfaceThermalEnergyJoules +
         input.initialLowerAtmosphereThermalEnergyJoules +
         input.initialUpperAtmosphereThermalEnergyJoules +
+        input.initialAtmosphereKineticEnergyJoules +
         input.totalOutgassedAtmosphereEnergyJoules;
 
     if (input.interiorEnergyCoupled && input.initialMantleThermalEnergyJoules > 0.0) {

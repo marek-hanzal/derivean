@@ -12,6 +12,7 @@
 namespace derivean::simulation::test {
 
 int runPlanetaryAtmosphereStateContractTests();
+int runPlanetaryAtmosphereDynamicsContractTests();
 
 namespace {
 
@@ -217,6 +218,7 @@ int runPlanetaryAtmosphereContractTests() {
     testThermodynamicsSensibleHeatAndConvectiveContract();
     testTwoLayerGreyRadiationAndAnalyticEquilibrium();
     localFailureCount += runPlanetaryAtmosphereStateContractTests();
+    localFailureCount += runPlanetaryAtmosphereDynamicsContractTests();
     return localFailureCount;
 }
 

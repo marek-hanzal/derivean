@@ -1,4 +1,4 @@
-// Cohesive planet finite-volume frame dispatch, including its validated pass order, packed uniforms, and recorded epoch (281 lines).
+// Cohesive planet finite-volume frame dispatch, including its validated pass order, packed uniforms, atmosphere dynamics substeps, and recorded epoch (313 lines).
 #include "planet/fn/DispatchPlanetContinuum.hpp"
 #include "gpu/fn/GpuCrustAgeEncoding.hpp"
 
@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <cmath>
 #include "planet/fn/BuildPlanetAtmosphereUniforms.hpp"
+#include "planet/fn/DispatchPlanetAtmosphereDynamics.hpp"
 #include "planet/fn/PackInteriorUniformVectors.hpp"
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
 #include "time/type/SimulationClock.hpp"
@@ -46,6 +47,8 @@ bool dispatchPlanetContinuumStep(
     bool radiativeCoolingActive = false;
     bool solarInsolationActive = false;
     bool atmosphereRadiationActive = false;
+    bool atmosphereEdgeFluxActive = false;
+    bool atmosphereCellUpdateActive = false;
     bool radiogenicHeatingActive = false;
     bool interiorGeothermalActive = false;
     bool equilibrationActive = false;
@@ -133,6 +136,14 @@ bool dispatchPlanetContinuumStep(
                 differentiationActive = true;
                 executedPassMask |= derivean::simulation::pipeline::simulationPassIdentifierBit(passIdentifier);
                 break;
+            case derivean::simulation::pipeline::SimulationPassIdentifier::PlanetAtmosphereEdgeFlux:
+                atmosphereEdgeFluxActive = true;
+                executedPassMask |= derivean::simulation::pipeline::simulationPassIdentifierBit(passIdentifier);
+                break;
+            case derivean::simulation::pipeline::SimulationPassIdentifier::PlanetAtmosphereCellUpdate:
+                atmosphereCellUpdateActive = true;
+                executedPassMask |= derivean::simulation::pipeline::simulationPassIdentifierBit(passIdentifier);
+                break;
             default:
                 return false;
         }
@@ -150,10 +161,11 @@ bool dispatchPlanetContinuumStep(
     // with all process toggles derived strictly from the validated compiled PlanetStep graph.
     {
         const std::uint32_t nextPlanetIndex = selectWritablePlanetBufferIndex(resources);
+        const std::uint32_t nextAtmosphereIndex = selectWritablePlanetAtmosphereBufferIndex(resources);
         SDL_GPUStorageBufferReadWriteBinding cellBindings[3] = {
             SDL_GPUStorageBufferReadWriteBinding{resources.planetCellStateBuffers[nextPlanetIndex], false},
             SDL_GPUStorageBufferReadWriteBinding{resources.planetMantleLayerBuffers[nextPlanetIndex], false},
-            SDL_GPUStorageBufferReadWriteBinding{resources.planetAtmosphereCellStateBuffers[nextPlanetIndex], false},
+            SDL_GPUStorageBufferReadWriteBinding{resources.planetAtmosphereCellStateBuffers[nextAtmosphereIndex], false},
         };
         SDL_GPUComputePass* cellPass = SDL_BeginGPUComputePass(commandBuffer, nullptr, 0U, cellBindings, 3U);
         if (cellPass == nullptr) {
@@ -168,7 +180,7 @@ bool dispatchPlanetContinuumStep(
             resources.materialTableBuffer,
             resources.planetMantleLayerBuffers[resources.activePlanetBufferIndex],
             resources.planetMantleDiffusionAccumulationBuffer,
-            resources.planetAtmosphereCellStateBuffers[resources.activePlanetBufferIndex],
+            resources.planetAtmosphereCellStateBuffers[resources.activePlanetAtmosphereBufferIndex],
         };
         SDL_BindGPUComputeStorageBuffers(cellPass, 0U, readOnlyBuffers, 8U);
 
@@ -177,6 +189,8 @@ bool dispatchPlanetContinuumStep(
         resolvedToggleState.enableRadiativeCoolingToSpace = radiativeCoolingActive;
         resolvedToggleState.enableSolarInsolation = solarInsolationActive;
         resolvedToggleState.enablePlanetaryAtmosphere = atmosphereRadiationActive;
+        resolvedToggleState.enableAtmosphericDynamics =
+            atmosphereRadiationActive && atmosphereEdgeFluxActive && atmosphereCellUpdateActive;
         resolvedToggleState.enableCoriolisForce = coriolisRotationActive;
         resolvedToggleState.enableInteriorGeothermalHeat = interiorGeothermalActive;
         resolvedToggleState.enableRadiogenicDecay = radiogenicHeatingActive;
@@ -251,6 +265,24 @@ bool dispatchPlanetContinuumStep(
         SDL_DispatchGPUCompute(cellPass, (resources.planetCellCount + 63U) / 64U, 1U, 1U);
         SDL_EndGPUComputePass(cellPass);
         resources.activePlanetBufferIndex = nextPlanetIndex;
+        resources.activePlanetAtmosphereBufferIndex = nextAtmosphereIndex;
+
+        if (resolvedToggleState.enableAtmosphericDynamics) {
+            if (!dispatchPlanetAtmosphereDynamicsSubsteps(
+                    commandBuffer,
+                    resources,
+                    worldState,
+                    resolvedToggleState,
+                    atmosphereUniforms,
+                    stepDeltaSeconds,
+                    midAstronomy.spinAngularVelocityRadiansPerSecond
+                )) {
+                return false;
+            }
+        } else {
+            resources.planetAtmosphereDynamicsSubstepDurationSeconds = 0.0;
+        }
+
         resources.executionDispatchTrace.lastPlanetStepPassMask = executedPassMask;
         resources.gpuPlanetCommittedClock =
             derivean::simulation::time::advanceSimulationClock(startElapsedClock, stepDeltaSeconds);

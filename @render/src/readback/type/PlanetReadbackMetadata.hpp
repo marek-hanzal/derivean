@@ -10,6 +10,7 @@ struct PlanetReadbackMetadata {
     derivean::simulation::time::SimulationClock elapsedClock{};
     std::uint64_t completedStepCount = 0ULL;
     double continuumStepDurationSeconds = 0.0;
+    double atmosphereDynamicsSubstepDurationSeconds = 0.0;
     std::uint64_t generation = 0ULL;
 };
 

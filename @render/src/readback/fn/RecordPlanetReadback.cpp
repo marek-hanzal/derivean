@@ -15,7 +15,7 @@ void recordPlanetReadback(
         resources.planetAtmosphereDownloadBuffer == nullptr ||
         resources.planetCellStateBuffers[resources.activePlanetBufferIndex] == nullptr ||
         resources.planetMantleLayerBuffers[resources.activePlanetBufferIndex] == nullptr ||
-        resources.planetAtmosphereCellStateBuffers[resources.activePlanetBufferIndex] == nullptr) {
+        resources.planetAtmosphereCellStateBuffers[resources.activePlanetAtmosphereBufferIndex] == nullptr) {
         return;
     }
     SDL_GPUCopyPass* copyPass = SDL_BeginGPUCopyPass(commandBuffer);
@@ -33,7 +33,7 @@ void recordPlanetReadback(
         resources.planetMantleLayerBuffers[resources.activePlanetBufferIndex], 0U, mantleBytes
     };
     const SDL_GPUBufferRegion atmosphereSource{
-        resources.planetAtmosphereCellStateBuffers[resources.activePlanetBufferIndex], 0U, atmosphereBytes
+        resources.planetAtmosphereCellStateBuffers[resources.activePlanetAtmosphereBufferIndex], 0U, atmosphereBytes
     };
     const SDL_GPUTransferBufferLocation planetDestination{resources.planetDownloadBuffer, 0U};
     const SDL_GPUTransferBufferLocation mantleDestination{resources.planetMantleLayerDownloadBuffer, 0U};
@@ -48,6 +48,7 @@ void recordPlanetReadback(
         resources.gpuPlanetCommittedClock,
         resources.gpuPlanetCommittedStepCount,
         resources.planetContinuumStepDurationSeconds,
+        resources.planetAtmosphereDynamicsSubstepDurationSeconds,
     };
 }
 

@@ -175,6 +175,8 @@ bool applyPlanetSnapshotToWorldState(
         worldState.initialPlanetState.initialTotalAtmosphereMassKilograms,
         worldState.initialPlanetState.initialTotalLowerAtmosphereThermalEnergyJoules,
         worldState.initialPlanetState.initialTotalUpperAtmosphereThermalEnergyJoules,
+        worldState.initialPlanetState.initialTotalAtmosphereKineticEnergyJoules,
+        metadata.atmosphereDynamicsSubstepDurationSeconds,
     };
     worldState.latestPlanetDiagnostics = computeGpuPlanetDiagnostics(
         worldState.planetGrid,

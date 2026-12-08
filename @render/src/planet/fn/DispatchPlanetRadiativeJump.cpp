@@ -109,10 +109,11 @@ bool dispatchPlanetRadiativeCoolingPass(
         resolvedToggleState.enableTwoLayerMantleConvection = interiorGeothermalActive && twoLayerMantleActive;
         resolvedToggleState.enableDifferentiationAndIsostasy = interiorGeothermalActive && differentiationActive;
         const std::uint32_t nextPlanetIndex = selectWritablePlanetBufferIndex(resources);
+        const std::uint32_t nextAtmosphereIndex = selectWritablePlanetAtmosphereBufferIndex(resources);
         SDL_GPUStorageBufferReadWriteBinding planetBindings[3] = {
             SDL_GPUStorageBufferReadWriteBinding{resources.planetCellStateBuffers[nextPlanetIndex], false},
             SDL_GPUStorageBufferReadWriteBinding{resources.planetMantleLayerBuffers[nextPlanetIndex], false},
-            SDL_GPUStorageBufferReadWriteBinding{resources.planetAtmosphereCellStateBuffers[nextPlanetIndex], false},
+            SDL_GPUStorageBufferReadWriteBinding{resources.planetAtmosphereCellStateBuffers[nextAtmosphereIndex], false},
         };
         SDL_GPUComputePass* jumpPass = SDL_BeginGPUComputePass(commandBuffer, nullptr, 0U, planetBindings, 3U);
         if (jumpPass == nullptr) {
@@ -126,7 +127,7 @@ bool dispatchPlanetRadiativeCoolingPass(
             resources.planetCellStateBuffers[resources.activePlanetBufferIndex],
             resources.planetMantleLayerBuffers[resources.activePlanetBufferIndex],
             resources.planetMantleDiffusionAccumulationBuffer,
-            resources.planetAtmosphereCellStateBuffers[resources.activePlanetBufferIndex],
+            resources.planetAtmosphereCellStateBuffers[resources.activePlanetAtmosphereBufferIndex],
         };
         SDL_BindGPUComputeStorageBuffers(jumpPass, 0U, readOnlyBuffers, 7U);
 
@@ -149,6 +150,7 @@ bool dispatchPlanetRadiativeCoolingPass(
         SDL_DispatchGPUCompute(jumpPass, (resources.planetCellCount + 63U) / 64U, 1U, 1U);
         SDL_EndGPUComputePass(jumpPass);
         resources.activePlanetBufferIndex = nextPlanetIndex;
+        resources.activePlanetAtmosphereBufferIndex = nextAtmosphereIndex;
     }
     resources.executionDispatchTrace.lastPlanetRadiativeJumpPassMask = executedPassMask;
     resources.gpuPlanetCommittedClock =
@@ -157,6 +159,7 @@ bool dispatchPlanetRadiativeCoolingPass(
         derivean::simulation::time::toTotalSeconds(resources.gpuPlanetCommittedClock);
     resources.gpuPlanetCommittedStepCount += 1ULL;
     resources.planetContinuumStepDurationSeconds = 0.0;
+    resources.planetAtmosphereDynamicsSubstepDurationSeconds = 0.0;
     return true;
 }
 

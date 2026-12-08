@@ -41,6 +41,7 @@ void initializePlanetAtmosphere(
     state.initialTotalAtmosphereMassKilograms = 0.0;
     state.initialTotalLowerAtmosphereThermalEnergyJoules = 0.0;
     state.initialTotalUpperAtmosphereThermalEnergyJoules = 0.0;
+    state.initialTotalAtmosphereKineticEnergyJoules = 0.0;
     state.cumulativeOutgassedAtmosphereMassKilograms = 0.0;
     state.cumulativeOutgassedAtmosphereEnergyJoules = 0.0;
 

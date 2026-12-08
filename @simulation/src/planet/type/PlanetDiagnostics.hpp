@@ -96,6 +96,11 @@ struct PlanetDiagnostics {
     double meanUpperAtmosphereTemperatureKelvin = 0.0;
     double totalOutgassedAtmosphereMassKilograms = 0.0;
     double totalOutgassedAtmosphereEnergyJoules = 0.0;
+    // Issue #384: 2-layer atmospheric kinetic energy, peak layer winds, and acoustic/advective CFL telemetry.
+    double totalAtmosphereKineticEnergyJoules = 0.0;
+    double maximumLowerAtmosphereWindSpeedMetersPerSecond = 0.0;
+    double maximumUpperAtmosphereWindSpeedMetersPerSecond = 0.0;
+    double atmosphereCourantFriedrichsLewyNumber = 0.0;
 };
 
 } // namespace derivean::simulation::planet

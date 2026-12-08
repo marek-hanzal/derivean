@@ -22,8 +22,15 @@ bool applyPendingGpuResetsOnCommandBuffer(
     const auto atmosphereCells =
         engine::gpu::buildGpuPlanetInitialAtmosphereCellStates(worldState.initialPlanetState);
     const auto nextPlanetBufferIndex = selectWritablePlanetBufferIndex(resources);
+    const auto nextAtmosphereBufferIndex = selectWritablePlanetAtmosphereBufferIndex(resources);
     if (!uploadPlanetResetStateWithinCommandBuffer(
-            commandBuffer, resources, nextPlanetBufferIndex, planetCells, mantleLayers, atmosphereCells
+            commandBuffer,
+            resources,
+            nextPlanetBufferIndex,
+            nextAtmosphereBufferIndex,
+            planetCells,
+            mantleLayers,
+            atmosphereCells
         )) {
         std::fprintf(stderr, "[render] Could not stage the GPU planet reset. It remains pending.\n");
         return false;
@@ -31,6 +38,7 @@ bool applyPendingGpuResetsOnCommandBuffer(
 
     beginPlanetWriteOnCommandBuffer(resources, commandBuffer);
     resources.activePlanetBufferIndex = nextPlanetBufferIndex;
+    resources.activePlanetAtmosphereBufferIndex = nextAtmosphereBufferIndex;
     resources.gpuPlanetCommittedClock = derivean::simulation::time::resolveSynchronizedSimulationClock(
         worldState.initialPlanetState.elapsedSimulationClock, worldState.initialPlanetState.elapsedTimeSeconds
     );
@@ -38,6 +46,7 @@ bool applyPendingGpuResetsOnCommandBuffer(
         derivean::simulation::time::toTotalSeconds(resources.gpuPlanetCommittedClock);
     resources.gpuPlanetCommittedStepCount = worldState.initialPlanetState.completedStepCount;
     resources.planetContinuumStepDurationSeconds = 0.0;
+    resources.planetAtmosphereDynamicsSubstepDurationSeconds = 0.0;
     resources.pendingFrameSubmission.recordedPlanetReset = true;
     resources.deferredPlanetReadbackRequested = true;
     worldState.requiresGpuPlanetReset = false;

@@ -33,10 +33,12 @@ bool GpuSimulationEngine::initialize(
     resources_.preRecordPlanetElapsedSeconds = initialWorldElapsedSeconds;
     resources_.preRecordPlanetStepCount = worldState.completedSimulationSteps;
     resources_.preRecordPlanetContinuumStepDurationSeconds = 0.0;
+    resources_.preRecordAtmosphereDynamicsSubstepDurationSeconds = 0.0;
     resources_.gpuPlanetCommittedClock = initialWorldClock;
     resources_.gpuPlanetCommittedElapsedSeconds = initialWorldElapsedSeconds;
     resources_.gpuPlanetCommittedStepCount = worldState.completedSimulationSteps;
     resources_.planetContinuumStepDurationSeconds = 0.0;
+    resources_.planetAtmosphereDynamicsSubstepDurationSeconds = 0.0;
     return true;
 }
 
@@ -108,13 +110,13 @@ bool GpuSimulationEngine::downloadActivePlanetAtmosphereStates(
     outputPlanetAtmosphereCellStates.resize(resources_.planetCellCount);
     const std::uint32_t atmosphereStateByteCount =
         resources_.planetCellCount * static_cast<std::uint32_t>(sizeof(engine::gpu::GpuPlanetAtmosphereCellState));
-    const std::uint32_t residentPlanetBufferIndex =
+    const std::uint32_t residentAtmosphereBufferIndex =
         unsubmittedCommandBuffer != nullptr && unsubmittedCommandBuffer == resources_.activeRecordingCommandBuffer
-            ? resources_.protectedPreRecordPlanetBufferIndex
-            : resources_.activePlanetBufferIndex;
+            ? resources_.protectedPreRecordPlanetAtmosphereBufferIndex
+            : resources_.activePlanetAtmosphereBufferIndex;
     return simulation::downloadPlanetAtmosphereStateBlocking(
         resources_,
-        residentPlanetBufferIndex,
+        residentAtmosphereBufferIndex,
         outputPlanetAtmosphereCellStates.data(),
         atmosphereStateByteCount
     );

@@ -8,6 +8,7 @@
 #include "LiveSimulationSchedulerTests.hpp"
 #include "LongitudeSignContractTests.hpp"
 #include "ProductionPassPlanContractTests.hpp"
+#include "atmosphere/AtmosphereDynamicsContractTests.hpp"
 #include "atmosphere/AtmosphereRadiationContractTests.hpp"
 
 #include "camera/fn/CameraOperations.hpp"
@@ -207,6 +208,11 @@ bool verifyFastPhysicsAndMathContracts(render::device::GraphicsDevice& graphicsD
 
     // 7. Active 2-layer planetary atmosphere mass & 7-term energy closure (#383).
     if (!verifyFastPlanetaryAtmosphereClosure383(graphicsDevice)) {
+        return false;
+    }
+
+    // 8. Well-balanced 2-layer atmosphere resting mountain & CFL dynamics closure (#384).
+    if (!verifyFastPlanetaryAtmosphereDynamics384(graphicsDevice)) {
         return false;
     }
 

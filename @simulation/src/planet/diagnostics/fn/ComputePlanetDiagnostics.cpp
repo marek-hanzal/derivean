@@ -1,4 +1,4 @@
-// Cohesive reduction of one coherent planet snapshot into extrema, mass, energy, and astronomy telemetry (302 lines).
+// Cohesive reduction of one coherent planet snapshot into extrema, mass, energy, and astronomy telemetry (304 lines).
 #include "planet/atmosphere/fn/AtmosphereDiagnosticsClosure.hpp"
 #include "planet/diagnostics/fn/ComputePlanetAtmosphereDiagnostics.hpp"
 #include "planet/diagnostics/type/CellMechanicalEnergy.hpp"
@@ -282,6 +282,8 @@ PlanetDiagnostics computePlanetDiagnostics(
         diagnostics.totalAbsorbedSolarEnergyJoules,
         diagnostics.totalRadiogenicEnergyJoules,
         diagnostics.totalOutgassedAtmosphereEnergyJoules,
+        diagnostics.totalAtmosphereKineticEnergyJoules,
+        state.initialTotalAtmosphereKineticEnergyJoules,
     };
     diagnostics.relativeEnergyBudgetDrift = computeCoupledPlanetaryEnergyBudgetDrift(energyBudgetInput);
 

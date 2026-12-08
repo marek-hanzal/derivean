@@ -30,10 +30,12 @@ struct FrameSubmissionRollbackSnapshot {
     bool recordedOrbitalTimeJump = false;
 
     std::uint32_t activePlanetBufferIndex = 0U;
+    std::uint32_t activePlanetAtmosphereBufferIndex = 0U;
     derivean::simulation::time::SimulationClock gpuPlanetCommittedClock{};
     double gpuPlanetCommittedElapsedSeconds = 0.0;
     std::uint64_t gpuPlanetCommittedStepCount = 0ULL;
     double planetContinuumStepDurationSeconds = 0.0;
+    double planetAtmosphereDynamicsSubstepDurationSeconds = 0.0;
     bool deferredPlanetReadbackRequested = false;
 };
 

@@ -33,6 +33,7 @@ struct PlanetState {
     double initialTotalAtmosphereMassKilograms = 0.0;
     double initialTotalLowerAtmosphereThermalEnergyJoules = 0.0;
     double initialTotalUpperAtmosphereThermalEnergyJoules = 0.0;
+    double initialTotalAtmosphereKineticEnergyJoules = 0.0;
     double cumulativeOutgassedAtmosphereMassKilograms = 0.0;
     double cumulativeOutgassedAtmosphereEnergyJoules = 0.0;
 

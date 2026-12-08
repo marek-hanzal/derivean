@@ -1,6 +1,7 @@
 #include "runner/fn/RunGpuContractSuites.hpp"
 
 #include "AblationExperimentDurationContractTests.hpp"
+#include "atmosphere/AtmosphereDynamicsContractTests.hpp"
 #include "atmosphere/AtmosphereRadiationContractTests.hpp"
 #include "CrustAgeOverlayContractTests.hpp"
 #include "DepthTargetResizeTests.hpp"
@@ -78,6 +79,7 @@ constexpr GpuContractSuite suites[]{
     {"scheduler-rollback", "schedulerRollback107", runDeviceContract<clock::scheduling::verifyDesktopSchedulerRollback>},
     {"planet-authority", "planetAuthority381", runDeviceContract<verifyPlanetAuthorityAndResetRetry>},
     {"atmosphere-radiation", "atmosphereRadiation383", runDeviceContract<verifyPlanetaryAtmosphereRadiation383>, true},
+    {"atmosphere-dynamics", "atmosphereDynamics384", runDeviceContract<verifyPlanetaryAtmosphereDynamics384>, true},
     {"fast", {}, runDeviceContract<verifyFastPhysicsAndMathContracts>},
     {"gpu-runner-device-failure", {}, runDeviceContract<verifyGpuRunnerDeviceFailureContract>},
     {"live-phase-optics", {}, runDeviceContract<verifyLivePhaseOptics>},

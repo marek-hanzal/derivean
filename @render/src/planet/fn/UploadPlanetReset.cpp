@@ -7,6 +7,7 @@ bool uploadPlanetResetStateWithinCommandBuffer(
     SDL_GPUCommandBuffer* commandBuffer,
     const GpuSimulationResources& resources,
     std::uint32_t targetPlanetBufferIndex,
+    std::uint32_t targetAtmosphereBufferIndex,
     std::span<const engine::gpu::GpuPlanetCellState> planetCellStates,
     std::span<const engine::gpu::GpuPlanetMantleLayerState> planetMantleLayerStates,
     std::span<const engine::gpu::GpuPlanetAtmosphereCellState> planetAtmosphereCellStates
@@ -15,10 +16,10 @@ bool uploadPlanetResetStateWithinCommandBuffer(
         resources.gpuDevice == nullptr ||
         targetPlanetBufferIndex >= resources.planetCellStateBuffers.size() ||
         targetPlanetBufferIndex >= resources.planetMantleLayerBuffers.size() ||
-        targetPlanetBufferIndex >= resources.planetAtmosphereCellStateBuffers.size() ||
+        targetAtmosphereBufferIndex >= resources.planetAtmosphereCellStateBuffers.size() ||
         resources.planetCellStateBuffers[targetPlanetBufferIndex] == nullptr ||
         resources.planetMantleLayerBuffers[targetPlanetBufferIndex] == nullptr ||
-        resources.planetAtmosphereCellStateBuffers[targetPlanetBufferIndex] == nullptr ||
+        resources.planetAtmosphereCellStateBuffers[targetAtmosphereBufferIndex] == nullptr ||
         resources.planetUploadStagingBuffer == nullptr ||
         resources.planetMantleLayerUploadStagingBuffer == nullptr ||
         resources.planetAtmosphereUploadStagingBuffer == nullptr ||
@@ -86,7 +87,7 @@ bool uploadPlanetResetStateWithinCommandBuffer(
 
     SDL_GPUTransferBufferLocation atmosphereSource{resources.planetAtmosphereUploadStagingBuffer, 0U};
     SDL_GPUBufferRegion atmosphereDestination{
-        resources.planetAtmosphereCellStateBuffers[targetPlanetBufferIndex], 0U, atmosphereByteCount
+        resources.planetAtmosphereCellStateBuffers[targetAtmosphereBufferIndex], 0U, atmosphereByteCount
     };
     SDL_UploadToGPUBuffer(copyPass, &atmosphereSource, &atmosphereDestination, false);
 

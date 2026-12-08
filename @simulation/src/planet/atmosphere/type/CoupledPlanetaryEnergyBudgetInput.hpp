@@ -22,6 +22,10 @@ struct CoupledPlanetaryEnergyBudgetInput {
     double totalAbsorbedSolarEnergyJoules = 0.0;
     double totalRadiogenicEnergyJoules = 0.0;
     double totalOutgassedAtmosphereEnergyJoules = 0.0;
+
+    // Issue #384: Atmospheric kinetic energy K = sum_i A_i (|P_1|^2/(2 m_1) + |P_2|^2/(2 m_2)) [J].
+    double atmosphereKineticEnergyJoules = 0.0;
+    double initialAtmosphereKineticEnergyJoules = 0.0;
 };
 
 } // namespace derivean::simulation::planet

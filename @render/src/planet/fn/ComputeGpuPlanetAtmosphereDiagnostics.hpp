@@ -14,6 +14,8 @@ struct AtmosphereInitialEnergyBaseline {
     double initialTotalAtmosphereMassKilograms = 0.0;
     double initialTotalLowerAtmosphereThermalEnergyJoules = 0.0;
     double initialTotalUpperAtmosphereThermalEnergyJoules = 0.0;
+    double initialTotalAtmosphereKineticEnergyJoules = 0.0;
+    double lastAtmosphereDynamicsSubstepSeconds = 0.0;
 };
 
 // Reduces GPU 2-layer atmosphere state into PlanetDiagnostics and closes the 7-term planetary energy

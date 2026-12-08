@@ -2,12 +2,15 @@
 
 #include "material/constant/ThermodynamicConstants.hpp"
 
+#include <cstdint>
+
 namespace derivean::simulation::planet {
 
 // Authoritative physical parameters for the 2-layer dry hydrostatic planetary atmosphere on SCVT
-// (Pierrehumbert 2010 Ch. 3-4; Vallis 2017 Ch. 3; Garratt 1992 Ch. 4-5 & 9).
-// Scope (#380 / #383): dry gaseous two-layer column (lower boundary/tropospheric layer + upper
-// tropospheric/stratospheric layer). Water vapor, clouds, and precipitation are deferred to #102 / #250.
+// (Pierrehumbert 2010 Ch. 3-4; Vallis 2017 Ch. 3; Garratt 1992 Ch. 4-5 & 9; Held & Suarez 1994).
+// Scope (#380 / #383 / #384): dry gaseous two-layer column (lower boundary/tropospheric layer + upper
+// tropospheric/stratospheric layer) with radiative-convective balance and horizontal/vertical wind dynamics.
+// Water vapor, clouds, and precipitation are deferred to #102 / #250.
 struct PlanetAtmosphereConfiguration {
     // Initial hydrostatic surface pressure [Pa] (Earth sea-level reference 101,325 Pa).
     // Setting 0.0 Pa seeds an airless vacuum planet ready to receive conservative outgassing (#102 / #18).
@@ -58,6 +61,28 @@ struct PlanetAtmosphereConfiguration {
     // Physical temperature bounds [K] matching the planetary continuum limits.
     double minimumAtmosphereTemperatureKelvin = material::cosmicMicrowaveBackgroundTemperatureKelvin;
     double maximumAtmosphereTemperatureKelvin = 3200.0;
+
+    // Issue #384: 2-layer SCVT horizontal/vertical atmospheric wind dynamics (Vallis 2017 Ch. 3;
+    // Audusse et al. 2004; Garratt 1992; Held & Suarez 1994). Active whenever enablePlanetaryAtmosphere
+    // and enableAtmosphericDynamics are both true (set false for column-only radiative/outgassing isolation).
+    bool enableAtmosphericDynamics = true;
+    // Quadratic turbulent surface momentum drag C_D applied strictly to the lower boundary layer (Garratt 1992).
+    double surfaceMomentumDragCoefficient = 0.0020;
+    // Orographic form drag coefficient and relief scale height applied to the lower layer over elevated terrain.
+    double orographicDragCoefficient = 0.0020;
+    double orographicDragScaleHeightMeters = 4000.0;
+    // Optional upper-layer Rayleigh damping timescale [s] (<= 0.0 keeps upper layer quasi-frictionless for jet streams).
+    double upperLayerRayleighDampingTimescaleSeconds = 0.0;
+    // Conservative vertical mass overturning timescale [s] relaxing sigma-layer mass excess (<= 0.0 disables).
+    double verticalMassExchangeTimescaleSeconds = 3600.0;
+    // Conservative turbulent vertical momentum shear-mixing timescale [s] between lower and upper layers (<= 0.0 disables).
+    double verticalMomentumMixingTimescaleSeconds = 86400.0;
+    // Deterministic CFL substep stability controls for SCVT explicit finite-volume dynamics.
+    double maximumAtmosphereCourantNumber = 0.42;
+    double maximumEdgeOutflowDonorFraction = 0.15;
+    double minimumRegularizationColumnMassKilogramsPerSquareMeter = 1.0e-3;
+    double referenceDynamicsWindSpeedAllowanceMetersPerSecond = 100.0;
+    std::uint32_t maximumDynamicsSubstepsPerDispatch = 1024U;
 };
 
 } // namespace derivean::simulation::planet
