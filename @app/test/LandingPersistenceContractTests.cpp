@@ -1,4 +1,4 @@
-// Landing persistence checks share the same GPU fixtures for nearby shifts, detours, and replay (381 lines).
+// Landing persistence checks share the same GPU fixtures for nearby shifts, detours, and replay (388 lines).
 #include "GpuContractTestHelpers.hpp"
 #include "GpuContractTests.hpp"
 
@@ -10,6 +10,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <span>
 #include <vector>
 
 namespace derivean::application::test {
@@ -33,14 +34,20 @@ bool verifyNearbyRoundTripAndRemainderProbe(
 
     // Inject a 258 m test peak in Domain 3 at (300, 256) (physical east = +2848 m).
     constexpr float peakDepthMeters = 258.0f;
-    const std::size_t peakIndex = flatSurfaceIndex(3U, 300U, 256U);
-    const std::size_t southNeighborIndex = flatSurfaceIndex(3U, 300U, 255U);
+    constexpr auto peakDomain = 3U;
+    const std::size_t peakIndex = flatSurfaceIndex(peakDomain, 300U, 256U);
+    const std::size_t southNeighborIndex = flatSurfaceIndex(peakDomain, 300U, 255U);
     preShiftStates[peakIndex].fluidDepthMeters = peakDepthMeters;
     preShiftStates[peakIndex].depthTemperatureProduct = peakDepthMeters * preShiftStates[peakIndex].temperatureKelvin;
+    // Isolate the shift fixture from geothermal history accumulated by earlier steps at this site.
+    const std::size_t domainStart = flatSurfaceIndex(peakDomain, 0U, 0U);
+    const auto domainColumns = std::span{preShiftStates}.subspan(domainStart, engine::gpu::gpuSurfaceCellsPerDomain);
+    for (auto& column : domainColumns) {
+        column.cumulativeGeothermalDepthEnthalpyHigh = 0.0f;
+        column.cumulativeGeothermalDepthEnthalpyLow = 0.0f;
+    }
     // An eastward shift evicts this west-edge column while the peak remains resident.
-    constexpr auto departingColumn = 0U;
-    constexpr auto peakDomain = 3U;
-    const auto departingIndex = flatSurfaceIndex(peakDomain, departingColumn, 256U);
+    const auto departingIndex = flatSurfaceIndex(peakDomain, 0U, 256U);
     preShiftStates[departingIndex].cumulativeGeothermalDepthEnthalpyHigh = -2.0f;
     preShiftStates[departingIndex].cumulativeGeothermalDepthEnthalpyLow = 0x1p-22f;
     preShiftStates[peakIndex].cumulativeGeothermalDepthEnthalpyHigh = 1.0f;
