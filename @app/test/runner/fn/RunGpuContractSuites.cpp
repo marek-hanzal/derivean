@@ -29,6 +29,7 @@
 #include "SurfaceReadbackRetryTests.hpp"
 #include "SurfaceShiftDepthTests.hpp"
 #include "VoxelShadowCasterTests.hpp"
+#include "clock/radiation/RadiationClockChecks.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -90,6 +91,7 @@ constexpr GpuContractSuite suites[]{
     {"horizon-submission", "horizonSubmission270", runDeviceContract<verifyHorizonSubmissionRecovery>},
     {"resident-horizon-seam", "residentHorizonSeam275", runDeviceContract<verifyResidentHorizonSeam>},
     {"radiative", "radiativeSlice1And76", runDeviceContract<verifyRadiativeCoolingAndDeepTimeJump>, true},
+    {"cold-radiative-warming", "coldRadiativeWarming353", runDeviceContract<clock::radiation::verifyColdRadiativeWarmingSemigroup>},
     {"shared-replay-fence", "sharedReplayFence161", runDeviceContract<verifySharedReplayFenceRetirement>},
     {"readback", "asyncReadback75", runDeviceContract<verifyAsyncPlanetReadbackSurvival>, true},
     {"hud-frame-timing", "hudFrameTiming297", runDeviceContract<verifyHudFrameTiming>},
