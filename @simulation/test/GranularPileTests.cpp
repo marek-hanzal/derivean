@@ -54,6 +54,43 @@ int runGranularPileTests() {
         near(oneUnstable->centerMassKilograms, 12.5) && oneUnstable->rightMassKilograms == 8.0,
         "one active face can remove the other face's excess; a face at the starting threshold stays still");
 
+    // The first step reduces the left difference from 16 to 5 kg and raises the right difference from 8 to 13.5 kg.
+    constexpr GranularPileState descendingRow{26.0, 10.0, 2.0};
+    const auto firstStep = relaxGranularPile(geometry, material, descendingRow);
+    const auto secondStep = firstStep ? relaxGranularPile(geometry, material, *firstStep) : std::nullopt;
+    const auto stableRow = secondStep ? relaxGranularPile(geometry, material, *secondStep) : std::nullopt;
+    const auto firstProfile = firstStep ? measureGranularPile(geometry, material, *firstStep) : std::nullopt;
+    const auto secondProfile = secondStep ? measureGranularPile(geometry, material, *secondStep) : std::nullopt;
+    check(firstStep && firstProfile && near(firstStep->leftMassKilograms, 20.5) &&
+        near(firstStep->centerMassKilograms, 15.5) && firstStep->rightMassKilograms == 2.0 &&
+        firstProfile->rightOutwardSlopeRadians > material.startAngleRadians,
+        "the first step loads the middle cell and triggers the right face for the next step");
+    check(secondStep && stableRow && near(secondStep->leftMassKilograms, 20.5) &&
+        near(secondStep->centerMassKilograms, 11.25) && near(secondStep->rightMassKilograms, 6.25) &&
+        stableRow->dissipatedEnergyJoules == secondStep->dissipatedEnergyJoules &&
+        stableRow->centerMassKilograms == secondStep->centerMassKilograms,
+        "only the newly triggered face moves in the second step and the third step is at rest");
+    check(firstStep && secondStep && firstProfile && secondProfile &&
+        near(firstProfile->totalMassKilograms, 38.0) && near(secondProfile->totalMassKilograms, 38.0) &&
+        near(firstStep->dissipatedEnergyJoules, 57.75) && near(secondStep->dissipatedEnergyJoules, 97.0625) &&
+        near(firstProfile->gravitationalEnergyJoules + firstStep->dissipatedEnergyJoules, 390.0) &&
+        near(secondProfile->gravitationalEnergyJoules + secondStep->dissipatedEnergyJoules, 390.0),
+        "both steps conserve mass and independently balance gravitational and frictional energy");
+
+    const auto falling = relaxGranularPile(geometry, material, {30.0, 12.0, 0.0});
+    const auto fallingMirrored = relaxGranularPile(geometry, material, {0.0, 12.0, 30.0});
+    const auto filling = relaxGranularPile(geometry, material, {19.0, 2.0, 19.0});
+    check(falling && fallingMirrored && near(falling->leftMassKilograms, 19.0) &&
+        near(falling->centerMassKilograms, 14.0) && near(falling->rightMassKilograms, 9.0) &&
+        near(falling->dissipatedEnergyJoules, 203.0) && falling->leftMassKilograms == fallingMirrored->rightMassKilograms &&
+        falling->centerMassKilograms == fallingMirrored->centerMassKilograms &&
+        falling->rightMassKilograms == fallingMirrored->leftMassKilograms &&
+        falling->dissipatedEnergyJoules == fallingMirrored->dissipatedEnergyJoules,
+        "simultaneous throughflow settles both faces and is symmetric under reflection");
+    check(filling && near(filling->leftMassKilograms, 15.0) && near(filling->centerMassKilograms, 10.0) &&
+        near(filling->rightMassKilograms, 15.0) && near(filling->dissipatedEnergyJoules, 88.0),
+        "simultaneously unstable shoulders can fill the center");
+
     const auto mild = relaxGranularPile(geometry, material, {2.0, 12.0, 2.0, 2.0});
     const auto repeated = settled ? relaxGranularPile(geometry, material, *settled) : std::nullopt;
     auto weightless = geometry;

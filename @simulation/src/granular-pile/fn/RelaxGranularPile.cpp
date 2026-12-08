@@ -14,11 +14,25 @@ namespace {
     return std::isfinite(value) && value >= 0.0;
 }
 
-[[nodiscard]] double computeOutwardTransfer(double excessMass, double oppositeExcessMass) noexcept {
-    // At the stopping grade, twice this transfer plus the opposite transfer removes the excess.
-    // Clamp the two-face solution between zero and the transfer with this face acting alone.
-    const double coupledTransfer = (2.0 / 3.0) * (excessMass - 0.5 * oppositeExcessMass);
-    return std::clamp(coupledTransfer, 0.0, 0.5 * excessMass);
+[[nodiscard]] double computeSignedTransfer(double outwardMassDifference, double oppositeOutwardMassDifference,
+    double stopMassDifference, bool unstable, bool oppositeUnstable) noexcept {
+    if (!unstable) {
+        return 0.0;
+    }
+    const double excessMass = std::max(0.0, std::abs(outwardMassDifference) - stopMassDifference);
+    const double isolatedTransfer = 0.5 * excessMass;
+    if (!oppositeUnstable) {
+        return std::copysign(isolatedTransfer, outwardMassDifference);
+    }
+
+    // Both transfers alter the center, so twice this transfer and a signed contribution
+    // from the opposite transfer remove the excess at this face.
+    const double oppositeExcessMass = std::max(0.0, std::abs(oppositeOutwardMassDifference) - stopMassDifference);
+    const bool transfersOppose = std::signbit(outwardMassDifference) == std::signbit(oppositeOutwardMassDifference);
+    const double coupledTransfer = transfersOppose
+        ? std::clamp((2.0 / 3.0) * (excessMass - 0.5 * oppositeExcessMass), 0.0, isolatedTransfer)
+        : (2.0 / 3.0) * excessMass + (1.0 / 3.0) * oppositeExcessMass;
+    return std::copysign(coupledTransfer, outwardMassDifference);
 }
 
 [[nodiscard]] double computeFrictionWork(double transferredMass, double gravity,
@@ -64,8 +78,8 @@ std::optional<GranularPileState> relaxGranularPile(
     if (!initial) {
         return std::nullopt;
     }
-    const bool leftUnstable = initial->leftOutwardSlopeRadians > material.startAngleRadians;
-    const bool rightUnstable = initial->rightOutwardSlopeRadians > material.startAngleRadians;
+    const bool leftUnstable = std::abs(initial->leftOutwardSlopeRadians) > material.startAngleRadians;
+    const bool rightUnstable = std::abs(initial->rightOutwardSlopeRadians) > material.startAngleRadians;
     if (geometry.gravityMetersPerSecondSquared == 0.0 || (!leftUnstable && !rightUnstable)) {
         return state;
     }
@@ -78,11 +92,11 @@ std::optional<GranularPileState> relaxGranularPile(
     }
     const double leftDifference = state.centerMassKilograms - state.leftMassKilograms;
     const double rightDifference = state.centerMassKilograms - state.rightMassKilograms;
-    const double leftExcess = leftUnstable ? std::max(0.0, leftDifference - stopMassDifference) : 0.0;
-    const double rightExcess = rightUnstable ? std::max(0.0, rightDifference - stopMassDifference) : 0.0;
-    const double leftTransfer = computeOutwardTransfer(leftExcess, rightExcess);
-    const double rightTransfer = computeOutwardTransfer(rightExcess, leftExcess);
-    // Subtract the shared outgoing inventory once. The faces consume the same starting state.
+    const double leftTransfer = computeSignedTransfer(
+        leftDifference, rightDifference, stopMassDifference, leftUnstable, rightUnstable);
+    const double rightTransfer = computeSignedTransfer(
+        rightDifference, leftDifference, stopMassDifference, rightUnstable, leftUnstable);
+    // Apply the signed net transfer to the center once, after both faces have read the starting state.
     GranularPileState next{
         state.leftMassKilograms + leftTransfer, state.centerMassKilograms - (leftTransfer + rightTransfer),
         state.rightMassKilograms + rightTransfer, state.dissipatedEnergyJoules,
@@ -92,7 +106,8 @@ std::optional<GranularPileState> relaxGranularPile(
     const double rightWork = computeFrictionWork(rightTransfer, geometry.gravityMetersPerSecondSquared,
         rightDifference / massPerHeight, (next.centerMassKilograms - next.rightMassKilograms) / massPerHeight);
     next.dissipatedEnergyJoules += leftWork + rightWork;
-    if (!isNonnegativeFinite(next.centerMassKilograms) || !isNonnegativeFinite(next.dissipatedEnergyJoules)) {
+    if (!isNonnegativeFinite(next.centerMassKilograms) || !isNonnegativeFinite(next.leftMassKilograms) ||
+        !isNonnegativeFinite(next.rightMassKilograms) || !isNonnegativeFinite(next.dissipatedEnergyJoules)) {
         return std::nullopt;
     }
     return next;

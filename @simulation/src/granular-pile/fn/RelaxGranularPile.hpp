@@ -8,7 +8,7 @@
 
 namespace derivean::simulation::granularPile {
 
-// One simultaneous outward avalanche from the center to the initially unstable faces.
+// One simultaneous avalanche across the initially unstable faces of three equal cells.
 [[nodiscard]] std::optional<GranularPileState> relaxGranularPile(
     granularSlope::GranularSlopeGeometry geometry, granularMaterial::GranularMaterial material,
     GranularPileState state) noexcept;
