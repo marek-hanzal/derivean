@@ -1,4 +1,4 @@
-// Cohesive native GPU test runner and benchmark harness with --fast, --only <suite> filter, and per-suite timings (657 lines).
+// Cohesive native GPU test runner and benchmark harness with --fast, --only <suite> filter, and per-suite timings (663 lines).
 #include "AblationExperimentDurationContractTests.hpp"
 #include "DepthTargetResizeTests.hpp"
 #include "FlatMapProjectionContractTests.hpp"
@@ -154,6 +154,8 @@ int main(int argumentCount, char** argumentValues) {
             ok = application::test::verifyHorizonSubmissionRecovery(graphicsDevice);
         } else if (std::strcmp(suiteName, "lighting") == 0) {
             ok = application::test::verifySurfaceLightingAndCastShadows(graphicsDevice);
+        } else if (std::strcmp(suiteName, "surface-material-grain") == 0) {
+            ok = application::test::verifySurfaceMaterialGrain(graphicsDevice);
         } else if (std::strcmp(suiteName, "horizon-lithology") == 0) {
             ok = application::test::verifyHorizonLithology(graphicsDevice);
         } else if (std::strcmp(suiteName, "voxel-shadow") == 0) {
@@ -493,6 +495,9 @@ int main(int argumentCount, char** argumentValues) {
     const bool lightingAndShadowsVerified = runTimedSuite("lightingShadows", [&]() {
         return application::test::verifySurfaceLightingAndCastShadows(graphicsDevice);
     });
+    const bool surfaceMaterialGrainVerified = runTimedSuite("surfaceMaterialGrain321", [&]() {
+        return application::test::verifySurfaceMaterialGrain(graphicsDevice);
+    });
     const bool thinVoxelShadowVerified = runTimedSuite("thinVoxelShadow271", [&]() {
         return application::test::verifyThinVoxelCasterShadows(graphicsDevice);
     });
@@ -595,6 +600,7 @@ int main(int argumentCount, char** argumentValues) {
         flyFootSupportVerified &&
         playerLocomotionVerified &&
         lightingAndShadowsVerified &&
+        surfaceMaterialGrainVerified &&
         thinVoxelShadowVerified &&
         surfaceQuadCapacityVerified &&
         starsVerified &&

@@ -141,7 +141,7 @@ Planetary volume, depth extrema, elevation and fluid-volume-weighted means use t
 
 The surface HUD uses the signed longwave rule for both the local probe and the planetary horizon. Both report zero longwave flux whenever `enableRadiativeCoolingToSpace` is disabled.
 
-Visible thermal emission uses the sampled temperature and the optical emissivity of the current phase. The local surface and horizon apply magma crust contrast to silicate melt slots using local relief and grain. Reflected sunlight is added separately. With solar insolation disabled, camera exposure stays fixed and the emitter is independent of the Sun direction.
+Visible thermal emission uses the sampled temperature and the optical emissivity of the current phase. The local surface and horizon apply magma crust contrast to silicate melt slots using local relief and grain. Reflected light uses grain and microrelief for rigid and granular materials. Liquid lighting uses the GPU surface geometry and the albedo of the visible material. With solar insolation disabled, camera exposure stays fixed and the emitter is independent of the Sun direction.
 
 On the local GPU surface, every outgoing depth flux carries both components of the positive-depth donor's enthalpy in the same proportion, including below the momentum cutoff. Geothermal exchange uses the film's specific enthalpy to enter the physical mixed layer and scales the returned specific enthalpy increment by the film depth. A dry bed at zero depth carries no mobile enthalpy (#281).
 

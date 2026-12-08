@@ -4,7 +4,7 @@
 // rock micro-normal relief, Schlick (1994) grazing Fresnel sheen, Planck (1901) + Wyman, Sloan &
 // Shirley (2013) CIE 1931 380-780 nm blackbody emission, submerged underside Snell-window & Beer-Lambert
 // fluid attenuation (Pope & Fry 1997), Orbital Lit/Unlit + 2:1 Flat Map, and Troy Sobotka AgX (16.5 EV)
-// display transform shared with the sky, and GPU-only Orbital Diagnostic Map Overlays (#97) (844 lines).
+// display transform shared with the sky, and GPU-only Orbital Diagnostic Map Overlays (#97) (852 lines).
 #include "simulation/PlanetSurfaceMaterialCommon.slang"
 #include "world/CameraDisplayTransform.slang"
 #include "world/OrbitalPlayerArrow.slang"
@@ -59,6 +59,8 @@ StructuredBuffer<float4> cameraSubmergenceState;
 static const float kPi = 3.14159265358979323846;
 static const float kInvPi = 0.31830988618379067154;
 static const float kVogelFulcherMeltRheologyModel = 1.0;
+static const float granularCoulombRheologyModel = 2.0;
+static const float rigidSolidRheologyModel = 3.0;
 
 // Deterministic world-anchored 3D lattice hash & analytic-gradient value noise (faded via fwidth
 // before Nyquist aliasing) for per-voxel grain and rock micro-normal relief without inventing matter.
@@ -98,12 +100,14 @@ float2 rotateOctaveTranspose(float2 g) {
 float evaluateWorldAnchoredSurfaceGrain(
     float3 worldPosMeters,
     float3 unitNormal,
+    float3 surfaceFootprintMeters,
     out float organicMacroOut,
     out float2 microSlopeXZOut
 ) {
     // 1. Per-voxel 0.125 m lattice tone + subtle bevel seam + sub-voxel mineral specks (original DeRivean trick).
     const float3 voxelCell = worldPosMeters * 8.0;
-    const float voxelFootprint = max(max(fwidth(voxelCell.x), fwidth(voxelCell.y)), fwidth(voxelCell.z));
+    const float groundFootprintMeters = max(surfaceFootprintMeters.x, surfaceFootprintMeters.z);
+    const float voxelFootprint = 8.0 * max(groundFootprintMeters, surfaceFootprintMeters.y);
     float tone = 1.0;
     if (voxelFootprint < 0.70) {
         const float3 cube = floor(voxelCell);
@@ -123,12 +127,11 @@ float evaluateWorldAnchoredSurfaceGrain(
 
     // 2. Rotated multi-scale Nyquist-filtered organic rock mottling & micro-slope gradients (1.3 m, 7.5 m, 42 m).
     const float2 xz = worldPosMeters.xz;
-    const float fp1m = max(fwidth(xz.x), fwidth(xz.y));
     float macroAccum = 0.5;
     float2 microSlope = float2(0.0, 0.0);
 
     const float2 p1 = rotateOctave(xz * 0.77 + float2(3.1, 7.4));
-    const float fpA = fp1m * 0.77;
+    const float fpA = groundFootprintMeters * 0.77;
     if (fpA < 0.80) {
         const float wA = 1.0 - smoothstep(0.18, 0.80, fpA);
         const float3 nA = valueNoise2DWithGrad(p1);
@@ -137,7 +140,7 @@ float evaluateWorldAnchoredSurfaceGrain(
         microSlope += rotateOctaveTranspose(nA.yz) * (0.28 * wA);
     }
     const float2 p2 = rotateOctave(rotateOctave(xz * 0.133 + float2(17.3, 9.1)));
-    const float fpB = fp1m * 0.133;
+    const float fpB = groundFootprintMeters * 0.133;
     if (fpB < 0.80) {
         const float wB = 1.0 - smoothstep(0.18, 0.80, fpB);
         const float3 nB = valueNoise2DWithGrad(p2);
@@ -146,7 +149,7 @@ float evaluateWorldAnchoredSurfaceGrain(
         microSlope += rotateOctaveTranspose(rotateOctaveTranspose(nB.yz)) * (0.24 * wB);
     }
     const float2 p3 = rotateOctave(rotateOctave(rotateOctave(xz * 0.024 + float2(43.7, 29.4))));
-    const float fpC = fp1m * 0.024;
+    const float fpC = groundFootprintMeters * 0.024;
     if (fpC < 0.80) {
         const float wC = 1.0 - smoothstep(0.18, 0.80, fpC);
         const float3 nC = valueNoise2DWithGrad(p3);
@@ -654,40 +657,45 @@ float4 fsMain(VertexOutput input, bool isFrontFace : SV_IsFrontFace) : SV_Target
         ? 1.0
         : lerp(voxelEdgeFactor, 1.0, clamp(input.smoothSurfaceFactor, 0.0, 1.0));
 
-    // World-anchored per-voxel grain and Nyquist-filtered rock micro-normal relief (never applied on orbital globe).
-    const float3 worldAnchoredPos = input.surfaceLocalPosition + float3(
-        worldFragmentUniforms.grainOriginMeters.x,
-        0.0,
-        -worldFragmentUniforms.grainOriginMeters.y
-    );
-    float organicMacroNoise = 0.5;
-    float2 microSlopeXZ = float2(0.0, 0.0);
-    const float surfaceGrainTone = isOrbitalGlobeView
-        ? 1.0
-        : evaluateWorldAnchoredSurfaceGrain(worldAnchoredPos, geometricNormal, organicMacroNoise, microSlopeXZ);
     const float3 baseAlbedo = isOrbitalGlobeView
         ? input.orbitalOpticsOrHorizonWeightsAndDepth.xyz
         : material.opticalSurfaceAndEmission.xyz;
     const float materialEmissivity = isOrbitalGlobeView
         ? input.orbitalOpticsOrHorizonWeightsAndDepth.w
         : material.opticalSurfaceAndEmission.w;
-    const float3 texturedAlbedo = baseAlbedo * surfaceGrainTone;
 
     // Physical Planck + CIE 1931 blackbody thermal emission (visible on both day & night sides).
     const float3 rawBlackbody =
         computePhysicalBlackbodyLinearColor(surfaceTemperatureKelvin) * materialEmissivity;
     // The active optical material slot carries the rheological phase of both the local mesh and horizon.
+    const float rheologyModel = material.rheologyParameters.x;
     const bool usesMagmaSkinContrast =
-        !isOrbitalGlobeView && material.rheologyParameters.x == kVogelFulcherMeltRheologyModel;
+        !isOrbitalGlobeView && rheologyModel == kVogelFulcherMeltRheologyModel;
     const float magmaSkinBlendWeight = usesMagmaSkinContrast
         ? smoothstep(1.0e-5, 2.0e-3, rawBlackbody.x)
         : 0.0;
 
-    // Perturb shading normal slightly with Nyquist-filtered rock micro-relief on cool solid terrain.
-    const float bumpWeight = lerp(0.22 * atmosphericWeight, 0.02, magmaSkinBlendWeight);
-    const float3 shadingNormal = normalize(
-        geometricNormal + float3(-microSlopeXZ.x, 0.0, -microSlopeXZ.y) * bumpWeight
+    const bool usesMineralSurfaceGrain = !isOrbitalGlobeView &&
+        (rheologyModel == granularCoulombRheologyModel || rheologyModel == rigidSolidRheologyModel);
+    const float3 worldAnchoredPosition = input.surfaceLocalPosition + float3(
+        worldFragmentUniforms.grainOriginMeters.x,
+        0.0,
+        -worldFragmentUniforms.grainOriginMeters.y
     );
+    // Take derivatives across the whole pixel quad before branching on its material slots.
+    const float3 surfaceFootprintMeters = fwidth(worldAnchoredPosition);
+    float organicMacroNoise = 0.5;
+    float2 microSlope = float2(0.0);
+    const float surfaceGrainTone = usesMineralSurfaceGrain || magmaSkinBlendWeight > 0.0
+        ? evaluateWorldAnchoredSurfaceGrain(
+            worldAnchoredPosition, geometricNormal, surfaceFootprintMeters, organicMacroNoise, microSlope
+        )
+        : 1.0;
+    const float3 texturedAlbedo = baseAlbedo * (usesMineralSurfaceGrain ? surfaceGrainTone : 1.0);
+    // Liquid lighting follows the geometric normal of the GPU surface, including waves.
+    const float3 shadingNormal = usesMineralSurfaceGrain
+        ? normalize(geometricNormal + float3(-microSlope.x, 0.0, -microSlope.y) * (0.22 * atmosphericWeight))
+        : geometricNormal;
 
     const float openOcclusion = saturate(input.ambientOcclusionFactor);
     const float3 cameraOffset = worldFragmentUniforms.cameraPositionAndExposure.xyz - input.surfaceLocalPosition;

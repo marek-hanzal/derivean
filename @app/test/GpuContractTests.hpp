@@ -154,6 +154,8 @@ bool verifySurfaceLightingAndCastShadows(
     const render::device::GraphicsDevice& graphicsDevice
 );
 
+bool verifySurfaceMaterialGrain(const render::device::GraphicsDevice& graphicsDevice);
+
 bool verifySurfaceQuadCapacity(const render::device::GraphicsDevice& graphicsDevice);
 
 // Verifies #126: physical 1 AU Sun disc with Eddington limb darkening, terrain/globe Reversed-Z occlusion,
