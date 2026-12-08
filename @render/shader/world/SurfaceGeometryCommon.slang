@@ -22,6 +22,10 @@ float surfaceBlockToSharedCornerWeight(float2 domainLocalCornerMeters, float dom
     return smoothstep(0.60, 0.96, edgeFraction);
 }
 
+float computeSurfaceCliffThresholdMeters(float spacingMeters) {
+    return max(2.0, 2.0 * spacingMeters);
+}
+
 bool canShareSurfaceCorner(float4 elevationsMeters, float cliffThresholdMeters) {
     const float lowest = min(min(elevationsMeters.x, elevationsMeters.y), min(elevationsMeters.z, elevationsMeters.w));
     const float highest = max(max(elevationsMeters.x, elevationsMeters.y), max(elevationsMeters.z, elevationsMeters.w));

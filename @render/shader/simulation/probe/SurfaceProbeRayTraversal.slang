@@ -1,5 +1,5 @@
 // Nested-grid ray traversal and continuous height intersection form one first-hit query. The entry
-// and exit of each grid cell also bound its height patches and determine hit ownership (386 lines).
+// and exit of each grid cell also bound its height patches and determine hit ownership (419 lines).
 struct SurfaceProbeRayHit {
     float distanceMeters;
     float rawElevationOffsetMeters;
@@ -117,6 +117,27 @@ bool traceProbeCell(
     const float3 endPoint = rayOrigin + rayDirection * cellDistances.y;
     const float radiusMeters = max(uniforms.rayOriginMeters.w, 1.0);
     const float spacingMeters = uniforms.domainSpacingsMeters[domainIndex];
+    if (probeUsesDetailedLiquidTop(domainIndex, cellState)) {
+        const float2 cellMinimumMeters = gridMinimum + float2(cell) * spacingMeters;
+        const float2 startFraction = saturate((startPoint.xy - cellMinimumMeters) / spacingMeters);
+        const float2 endFraction = saturate((endPoint.xy - cellMinimumMeters) / spacingMeters);
+        const float4 cornerHeightsMeters = readDetailedLiquidTopHeights(cell, cellElevationMeters);
+        float hitFraction;
+        if (!intersectDetailedLiquidTop(
+                startPoint, endPoint, startFraction, endFraction, cornerHeightsMeters, startingSide, hitFraction
+            )) {
+            return false;
+        }
+        hit.distanceMeters = lerp(cellDistances.x, cellDistances.y, hitFraction);
+        const float2 positionMeters = rayOrigin.xy + rayDirection.xy * hit.distanceMeters;
+        const float2 cellFraction = lerp(startFraction, endFraction, hitFraction);
+        hit.rawElevationOffsetMeters = detailedLiquidTopHeightMeters(cornerHeightsMeters, cellFraction) +
+            computeCurvatureDropMeters(positionMeters.x, positionMeters.y, radiusMeters);
+        hit.domainIndex = domainIndex;
+        hit.cellState = cellState;
+        return true;
+    }
+
     const float heightHeadroomMeters = domainIndex > 0u ? computeSurfaceCliffThresholdMeters(spacingMeters) : 0.0;
     // A smooth patch containing this cell differs from its height by at most the cliff threshold.
     if (startingSide > 0.0) {
@@ -255,9 +276,13 @@ bool traceVerticalSurfaceProbe(float3 rayOrigin, float directionUp, float maximu
     SurfaceCellState cellState;
     float2 hitPatchFraction;
     const SurfaceHeightPatch patch = readSurfaceHeightPatchAtPoint(rayOrigin.xy, cellState, domainIndex, hitPatchFraction);
-    const float rawHeightMeters = interpolateSurfaceProbePatch(patch.cornerHeightsMeters, hitPatchFraction);
-    const float heightMeters = rawHeightMeters -
-        computeCurvatureDropMeters(rayOrigin.x, rayOrigin.y, uniforms.rayOriginMeters.w);
+    const float curvatureDropMeters = computeCurvatureDropMeters(rayOrigin.x, rayOrigin.y, uniforms.rayOriginMeters.w);
+    float rawHeightMeters = interpolateSurfaceProbePatch(patch.cornerHeightsMeters, hitPatchFraction);
+    float heightMeters = rawHeightMeters - curvatureDropMeters;
+    if (probeUsesDetailedLiquidTop(domainIndex, cellState)) {
+        heightMeters = readDetailedLiquidTopHeightAtPoint(rayOrigin.xy, rawHeightMeters);
+        rawHeightMeters = heightMeters + curvatureDropMeters;
+    }
     if (directionUp == 0.0) {
         return false;
     }
@@ -309,8 +334,16 @@ bool traceSurfaceProbeRay(
     // All workers must trace from the same side of the surface, even after a cell, domain,
     // or work partition boundary. A change of side at a discontinuity still hits its riser.
     if (workerIndex == 0u) {
+        uint startingDomain;
+        float2 startingFraction;
         SurfaceCellState startingCell;
-        const float surfaceHeightMeters = evaluateCurvedSurfaceDynamics(rayOrigin.xy, startingCell).x;
+        const SurfaceHeightPatch patch = readSurfaceHeightPatchAtPoint(
+            rayOrigin.xy, startingCell, startingDomain, startingFraction
+        );
+        const float surfaceHeightMeters = probeUsesDetailedLiquidTop(startingDomain, startingCell)
+            ? readDetailedLiquidTopHeightAtPoint(rayOrigin.xy, patch.cornerHeightsMeters.x)
+            : interpolateSurfaceProbePatch(patch.cornerHeightsMeters, startingFraction) -
+                computeCurvatureDropMeters(rayOrigin.x, rayOrigin.y, uniforms.rayOriginMeters.w);
         sharedProbeStartingSide = rayOrigin.z < surfaceHeightMeters ? -1.0 : 1.0;
     }
     GroupMemoryBarrierWithGroupSync();

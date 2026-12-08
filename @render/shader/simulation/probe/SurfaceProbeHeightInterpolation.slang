@@ -1,8 +1,6 @@
 #pragma once
 
-float computeSurfaceCliffThresholdMeters(float spacingMeters) {
-    return max(2.0, 2.0 * spacingMeters);
-}
+#include "world/SurfaceGeometryCommon.slang"
 
 SurfaceHeightPatch readSurfaceHeightPatch(uint domainIndex, float2 cellCoordinate, float2 cellDynamics) {
     SurfaceHeightPatch patch;

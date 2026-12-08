@@ -1,3 +1,4 @@
+// Rendering and crosshair probes share one offscreen fixture for first-hit and liquid geometry checks (328 lines).
 #include "gpu/type/GpuSurfaceCellState.hpp"
 #include "SurfaceProbeIntersectionTests.hpp"
 
@@ -8,6 +9,7 @@
 #include "planet/fn/InitializePlanetState.hpp"
 #include "player/teleport/fn/CrosshairTeleport.hpp"
 #include "simulation/service/GpuSimulationEngine.hpp"
+#include "surface/fixture/SurfaceCellIndex.hpp"
 #include "surface/color/constant/LocalSurfaceColorDepth.hpp"
 #include "world/lifecycle/fn/SimulationWorldLifecycle.hpp"
 #include "world/transition/fn/RequestSurfaceTransition.hpp"
@@ -236,6 +238,90 @@ bool verifySurfaceProbeIntersections(const render::device::GraphicsDevice& graph
         std::abs(world.cameraState.surfacePositionMeters.x - probe.hitEastMeters) < positionToleranceMeters;
     std::printf("[test-gpu] #345 Shift+click: east travel %.6f m (%s)\n",
         world.cameraState.surfacePositionMeters.x - underWater.x, teleported ? "PASS" : "FAIL");
+    const auto verifyDetailedHit = [&](const char* description, const glm::vec3& origin, const glm::vec3& direction,
+                                       float expectedColumnDepthMeters, float expectedTemperatureKelvin,
+                                       float expectedMaterialIndex) {
+        world.cameraState.surfacePositionMeters = origin;
+        glm::vec3 renderedHit{};
+        if (!captureRenderedHit(origin, direction, renderedHit) || !submitProbe(origin, direction)) {
+            std::fprintf(stderr, "[test-gpu] #346 %s: raster or probe readback failed\n", description);
+            return false;
+        }
+        const auto& hit = simulation.latestProbeResult();
+        const glm::vec3 probeHit{hit.hitEastMeters, hit.hitSurfaceHeightMeters, -hit.hitNorthMeters};
+        const float errorMeters = glm::length(renderedHit - probeHit);
+        const bool matches = hit.hitFoundFlag > 0.5f && hit.hitDomainIndex == 0.0f &&
+            errorMeters < positionToleranceMeters &&
+            std::abs(hit.fluidDepthMeters - expectedColumnDepthMeters) < 1.0e-5f &&
+            hit.temperatureKelvin == expectedTemperatureKelvin && hit.gpuMaterialIndex == expectedMaterialIndex;
+        std::printf(
+            "[test-gpu] #346 %s: raster %.6f m, probe %.6f m, error %.6f m, column %.6f m at %.1f K (%s)\n",
+            description, renderedHit.y, probeHit.y, errorMeters, hit.fluidDepthMeters, hit.temperatureKelvin,
+            matches ? "PASS" : "FAIL"
+        );
+        return matches;
+    };
+    passed = verifyDetailedHit("flat control", aboveWater, verticalDown, 4.0f, temperatureKelvin, materialIndex) && passed;
+    constexpr auto center = gpu::gpuSurfaceDomainHalfDimension;
+    constexpr auto spacing = gpu::gpuSurfaceDomainSpacingMeters[0];
+    for (std::uint32_t north = center - 2U; north <= center + 2U; ++north) {
+        for (std::uint32_t east = center - 2U; east <= center + 2U; ++east) {
+            const auto offset = static_cast<std::int32_t>(east) - static_cast<std::int32_t>(center);
+            auto& column = surface[flatSurfaceIndex(0U, east, north)];
+            column.fluidDepthMeters = 4.0f + (static_cast<float>(offset) + 0.5f) * spacing;
+            column.temperatureKelvin = 300.0f + 2.0f * static_cast<float>(offset);
+            column.depthTemperatureProduct = column.fluidDepthMeters * static_cast<float>(
+                material::computeSpecificEnthalpyEquivalentKelvin(column.temperatureKelvin, water)
+            );
+        }
+    }
+    if (!simulation.uploadSurfaceStatesBlocking(surface)) {
+        return false;
+    }
+    passed = verifyDetailedHit("slope inside cell", aboveWater, verticalDown, 4.0625f, 300.0f, materialIndex) && passed;
+    passed = verifyDetailedHit("slope at east edge", {0.125f, 1.0f, 0.029f}, verticalDown, 4.1875f, 302.0f, materialIndex) && passed;
+    passed = verifyDetailedHit("slope oblique from below", {-0.21f, -0.3f, 0.029f},
+                                 {0.6f, 0.8f, 0.0f}, 4.0625f, 300.0f, materialIndex) && passed;
+    passed = verifyDetailedHit("oblique start between flat and rendered heights", {0.105f, 0.085f, 0.029f},
+                                 {0.6f, 0.8f, 0.0f}, 4.1875f, 302.0f, materialIndex) && passed;
+    auto& northeastColumn = surface[flatSurfaceIndex(0U, center + 1U, center + 1U)];
+    northeastColumn.fluidDepthMeters += 0.75f;
+    northeastColumn.depthTemperatureProduct = northeastColumn.fluidDepthMeters * static_cast<float>(
+        material::computeSpecificEnthalpyEquivalentKelvin(northeastColumn.temperatureKelvin, water)
+    );
+    if (!simulation.uploadSurfaceStatesBlocking(surface)) {
+        return false;
+    }
+    passed = verifyDetailedHit("nonplanar quad southeast triangle", {0.08f, 1.0f, -0.05f},
+                                 verticalDown, 4.0625f, 300.0f, materialIndex) && passed;
+    passed = verifyDetailedHit("nonplanar quad northwest triangle", {0.05f, 1.0f, -0.08f},
+                                 verticalDown, 4.0625f, 300.0f, materialIndex) && passed;
+    // The ray stays 6.5 cm above the underlying slope. The raised corner puts the diagonal
+    // above the ray, so both triangle crossings lie between entry and exit of this same cell.
+    passed = verifyDetailedHit("oblique first crossing before the diagonal", {0.10f, 0.165f, -0.025f},
+                                 glm::normalize(glm::vec3{-1.0f, -1.0f, -1.0f}), 4.0625f, 300.0f, materialIndex) && passed;
+    const auto bedrock = material::MaterialIdentifier::Bedrock;
+    const float bedrockMaterialIndex = static_cast<float>(material::computeGpuMaterialTableIndex(bedrock));
+    for (std::uint32_t north = center - 2U; north <= center + 2U; ++north) {
+        for (std::uint32_t east = center - 2U; east <= center + 2U; ++east) {
+            auto& column = surface[flatSurfaceIndex(0U, east, north)];
+            column.fluidDepthMeters = 0.0f;
+            column.temperatureKelvin = temperatureKelvin;
+            column.depthTemperatureProduct = 0.0f;
+            column.solidFraction = 1.0f;
+            column.gpuMaterialIndex = column.thermodynamicMaterialIndex = bedrockMaterialIndex;
+            // D0 uses a 1 mm geometric depth floor even when the column is dry.
+            column.bedrockElevationMeters = gpu::gpuSurfaceDomainReferenceDepthMeters[0] - 0.001f +
+                (east > center ? 2.0f * spacing : 0.0f);
+        }
+    }
+    if (!simulation.uploadSurfaceStatesBlocking(surface)) {
+        return false;
+    }
+    passed = verifyDetailedHit("low side of rigid step", {0.124f, 1.0f, 0.029f},
+                              verticalDown, 0.0f, temperatureKelvin, bedrockMaterialIndex) && passed;
+    passed = verifyDetailedHit("high side of rigid step", {0.126f, 1.0f, 0.029f},
+                              verticalDown, 0.0f, temperatureKelvin, bedrockMaterialIndex) && passed;
     return passed && teleported;
 }
 
