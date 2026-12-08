@@ -1,6 +1,7 @@
-// Live planetary cell update. The transport, energy, and final material writes commit together from one immutable input cell. (557 lines)
+// Live planetary cell update. The transport, energy, and final material writes commit together from one immutable input cell. (560 lines)
 #include "simulation/PlanetMantleLayerState.slang"
 #include "simulation/ContinuumViscosity.slang"
+#include "simulation/math/CoriolisRotation.slang"
 #include "simulation/DoubleSingleCommon.slang"
 #include "simulation/insolation/SolarAngles.slang"
 #include "simulation/interior/CrustDifferentiation.slang"
@@ -423,11 +424,13 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
         updatedMomentum = currentState.depthAndMomentum.yzw + stepSeconds * accumulatedMomentumFlux * inverseArea;
         updatedMomentum -= unitNormal * dot(updatedMomentum, unitNormal);
 
-        // Slice 3: Exact energy-conserving 3D tangent-plane Coriolis rotation by -2 * Omega * sin(lat) * dt.
+        // Slice 3: Energy-conserving tangent-plane Coriolis rotation by -2 * Omega * sin(latitude) * stepSeconds.
         if (uniforms.coriolisSpinAngularVelocityRadiansPerSecond > 0.0) {
             const float coriolisAngle =
                 2.0 * uniforms.coriolisSpinAngularVelocityRadiansPerSecond * unitNormal.y * stepSeconds;
-            updatedMomentum = cos(coriolisAngle) * updatedMomentum - sin(coriolisAngle) * cross(unitNormal, updatedMomentum);
+            float cosineAngle, sineAngle;
+            computeCoriolisRotationCoefficients(coriolisAngle, cosineAngle, sineAngle);
+            updatedMomentum = cosineAngle * updatedMomentum - sineAngle * cross(unitNormal, updatedMomentum);
         }
 
         const float viscosity = evaluateSuspensionViscosityPascalSeconds(

@@ -19,6 +19,7 @@
 #include "OrbitalPlayerMarkerReliefTests.hpp"
 #include "ProductionPassPlanContractTests.hpp"
 #include "ShiftHistoryRollbackTests.hpp"
+#include "SmallAngleCoriolisTests.hpp"
 #include "SurfaceBedrockEditTests.hpp"
 #include "SurfaceEditAnchorTests.hpp"
 #include "SurfaceFilmThermalContractTests.hpp"
@@ -107,6 +108,7 @@ constexpr GpuContractSuite suites[]{
     {"replay-journal", "replayJournal219", runDeviceContract<verifyReplayJournalFrameRollback>},
     {"replay", "budgetedReplay74", runDeviceContract<verifyBudgetedReplayFrameTime74>, true},
     {"solar", "solarSlice3And79", runDeviceContract<verifySolarAstronomyAndCoriolis79>, true},
+    {"coriolis", "smallAngleCoriolis355", runDeviceContract<verifySmallAngleCoriolis>},
     {"seams", "seamsIdBoundary88To90", runDeviceContract<verifySurfaceSeamsMaterialIdentityAndBoundary88To90>, true},
     {"time", "timeEngine80To86", runDeviceContract<verifyTimeEngineAndRadiativeContracts80To86>, true},
     {"anchor", "anchorSync81And87", runDeviceContract<verifyReplayAnchorAndPostJumpSync81And87>, true},
