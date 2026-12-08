@@ -153,6 +153,8 @@ bool verifySurfaceLightingAndCastShadows(
     const render::device::GraphicsDevice& graphicsDevice
 );
 
+bool verifySurfaceQuadCapacity(const render::device::GraphicsDevice& graphicsDevice);
+
 // Verifies #126: physical 1 AU Sun disc with Eddington limb darkening, terrain/globe Reversed-Z occlusion,
 // optical-depth-gated Rayleigh/Mie sky dome (vacuum 0 Pa vs 1-bar blue sky), and sidereal starfield rotation.
 bool verifySkyDomeAndPhysicalSun126(

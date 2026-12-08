@@ -49,6 +49,7 @@ private:
     SDL_GPUGraphicsPipeline* voxelShadowPipeline_ = nullptr;
     SDL_GPUGraphicsPipeline* skyDomePipeline_ = nullptr;
     SDL_GPUComputePipeline* surfaceEmitQuadsPipeline_ = nullptr;
+    SDL_GPUComputePipeline* surfaceFinalizeQuadDrawPipeline_ = nullptr;
 
     std::array<SDL_GPUTexture*, kShadowCascadeCount> shadowMapTextures_{};
     SDL_GPUSampler* shadowNearestClampSampler_ = nullptr;

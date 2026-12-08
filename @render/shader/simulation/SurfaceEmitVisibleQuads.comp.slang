@@ -1,8 +1,9 @@
-// Emits the shared terrain geometry for camera and light frusta, including LOD morphs and watertight risers, with camera normals and submergence sampled from the same GPU columns (1230 lines).
+// Emits the shared terrain geometry for camera and light frusta, including LOD morphs and watertight risers, with camera normals and submergence sampled from the same GPU columns (1232 lines).
 #include "world/SurfaceGeometryCommon.slang"
 #include "simulation/RadiativeTransferCommon.slang"
 #include "simulation/SurfaceColumnElevation.slang"
 #include "world/SurfaceRenderQuadCommon.slang"
+#include "world/SurfaceQuadDrawCommand.slang"
 struct SurfaceCellState {
     float4 depthMomentumTemperature;
     float4 enthalpyAndRates;
@@ -1099,10 +1100,11 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
         }
     }
 
-    uint baseVertexOffset = 0u;
-    InterlockedAdd(indirectDrawCommandWords[0], emittedQuadCount * 6u, baseVertexOffset);
-    uint writeQuadIndex = baseVertexOffset / 6u;
-    if (writeQuadIndex + emittedQuadCount > uniforms.maximumQuadCapacity) {
+    // With at most four pieces and five faces per cell, four 512² domains request at most 20,971,520 quads.
+    uint writeQuadIndex = 0u;
+    InterlockedAdd(indirectDrawCommandWords[requestedSurfaceQuadCountWord], emittedQuadCount, writeQuadIndex);
+    const uint writeQuadLimit = min(writeQuadIndex + emittedQuadCount, uniforms.maximumQuadCapacity);
+    if (writeQuadIndex >= writeQuadLimit) {
         return;
     }
 
@@ -1126,7 +1128,7 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
     const float topAo = lerp(voxelAo, smoothValleyAo, cellSmoothFactor);
     const uint topFaceSlot = (cellSmoothFactor >= 0.99) ? 5u : 0u;
 
-    for (uint pieceIndex = 0u; pieceIndex < pieceCount; ++pieceIndex) {
+    for (uint pieceIndex = 0u; pieceIndex < pieceCount && writeQuadIndex < writeQuadLimit; ++pieceIndex) {
         const float4 piece = visiblePieces[pieceIndex];
         const PieceWallDecisions d = decisions[pieceIndex];
 
@@ -1170,7 +1172,7 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
         // Use smooth slope normal on D1..D3 seam skirts AND on D0's outer morph ring (cellSmoothFactor > 0.25)
         // so morphed rolling hillsides blend seamlessly into D1 without dark vertical voxel speckles.
         const bool smoothTerrainCell = (cellSmoothFactor >= 0.25);
-        if (d.emitEast) {
+        if (d.emitEast && writeQuadIndex < writeQuadLimit) {
             const uint isSmoothSkirt = (smoothTerrainCell && !(seCliff || neCliff)) ? 1u : 0u;
             SurfaceRenderQuad sideQuad;
             sideQuad.boundsAndExtents = d.eastBounds;
@@ -1184,7 +1186,7 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
             );
             visibleQuads[writeQuadIndex++] = sideQuad;
         }
-        if (d.emitWest) {
+        if (d.emitWest && writeQuadIndex < writeQuadLimit) {
             const uint isSmoothSkirt = (smoothTerrainCell && !(swCliff || nwCliff)) ? 1u : 0u;
             SurfaceRenderQuad sideQuad;
             sideQuad.boundsAndExtents = d.westBounds;
@@ -1198,7 +1200,7 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
             );
             visibleQuads[writeQuadIndex++] = sideQuad;
         }
-        if (d.emitNorth) {
+        if (d.emitNorth && writeQuadIndex < writeQuadLimit) {
             const uint isSmoothSkirt = (smoothTerrainCell && !(neCliff || nwCliff)) ? 1u : 0u;
             SurfaceRenderQuad sideQuad;
             sideQuad.boundsAndExtents = d.northBounds;
@@ -1212,7 +1214,7 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
             );
             visibleQuads[writeQuadIndex++] = sideQuad;
         }
-        if (d.emitSouth) {
+        if (d.emitSouth && writeQuadIndex < writeQuadLimit) {
             const uint isSmoothSkirt = (smoothTerrainCell && !(swCliff || seCliff)) ? 1u : 0u;
             SurfaceRenderQuad sideQuad;
             sideQuad.boundsAndExtents = d.southBounds;
