@@ -1,5 +1,5 @@
 #pragma once
-// Cohesive GPU continuous phase-aware evolving-declination solar arc (Berger 1978; NOAA; Abramowitz & Stegun 1964), small-angle sinc accuracy (#128), unified 3-regime cancellation-free radiative balance (#109, #133), phase-coupled albedo/emissivity balance (Budyko 1969; #118), and 48-bit budget helpers (1070 lines).
+// Cohesive GPU continuous phase-aware evolving-declination solar arc (Berger 1978; NOAA; Abramowitz & Stegun 1964), small-angle sinc accuracy (#128), unified 3-regime cancellation-free radiative balance (#109, #133), phase-coupled albedo/emissivity balance (Budyko 1969; #118), and 48-bit budget helpers (1073 lines).
 #include "simulation/PhaseEquilibriumCommon.slang"
 
 static const float kPi = 3.14159265358979323846;
@@ -9,7 +9,10 @@ static const float kGaussLegendreNodeInner = 0.33998104358485626480;
 static const float kGaussLegendreNodeOuter = 0.86113631159405257522;
 static const float kGaussLegendreWeightInner = 0.65214515486254614263;
 static const float kGaussLegendreWeightOuter = 0.34785484513745385737;
+// #163 calibrates normalized absorbed dose against independent zenith samples. See docs/architecture.md.
+// Four daily-mean samples per smooth segment keep the high-tilt solstice error within 5e-5 at pi / 3.
 static const float kMaximumDeclinationPanelRadians = 1.04719755119659774615; // pi / 3
+// A 0.05 rad midpoint-declination segment stays within 1.5e-3 in the measured polar remainder cases.
 static const float kMaximumRemainderPanelRadians = 0.05;
 
 float wrapAngleMinusPiPiGpu(float angleRadians) {
