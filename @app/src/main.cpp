@@ -1,10 +1,11 @@
-// Cohesive SDL desktop loop ordering input, frame preparation, camera projection and GPU presentation (261 lines).
+// Cohesive SDL desktop loop ordering input, frame preparation, camera projection and GPU presentation (264 lines).
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
 #include "camera/fn/CameraOperations.hpp"
 #include "device/service/GraphicsDevice.hpp"
 #include "frame/fn/RecordSimulationAndCaptureTelemetry.hpp"
 #include "gpu/constant/GpuSurfaceDomainConstants.hpp"
 #include "input/fn/DesktopInputHandler.hpp"
+#include "input/service/DesktopEventQueue.hpp"
 #include "math/fn/Vector3DoubleOperations.hpp"
 #include "player/fn/StepPlayerLocomotion.hpp"
 #include "simulation/service/GpuSimulationEngine.hpp"
@@ -24,40 +25,23 @@ namespace {
 
 constexpr std::uint64_t kPlanetDiagnosticsReadbackIntervalFrames = 30ULL;
 
-} // namespace
-
-int main(int /*argumentCount*/, char** /*argumentValues*/) {
+int runDesktopWindow(SDL_Window* mainWindow) {
     using namespace derivean;
 
-    if (!SDL_Init(SDL_INIT_VIDEO)) {
-        std::fprintf(stderr, "[application] SDL_Init failed: %s\n", SDL_GetError());
-        return 1;
-    }
-
-    SDL_Window* mainWindow = SDL_CreateWindow(
-        "DeRivean",
-        1440,
-        900,
-        SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY
-    );
-    if (mainWindow == nullptr) {
-        std::fprintf(stderr, "[application] SDL_CreateWindow failed: %s\n", SDL_GetError());
-        SDL_Quit();
+    application::input::DesktopEventQueue desktopEvents;
+    if (!desktopEvents.initialize(mainWindow)) {
+        std::fprintf(stderr, "[application] Could not initialize the desktop event queue: %s\n", SDL_GetError());
         return 1;
     }
     const auto initialViewport = application::input::readDesktopViewport(mainWindow);
     if (!initialViewport) {
         std::fprintf(stderr, "[application] Could not read window viewport: %s\n", SDL_GetError());
-        SDL_DestroyWindow(mainWindow);
-        SDL_Quit();
         return 1;
     }
     auto viewport = *initialViewport;
 
     render::device::GraphicsDevice graphicsDevice;
     if (!graphicsDevice.initialize(mainWindow)) {
-        SDL_DestroyWindow(mainWindow);
-        SDL_Quit();
         return 1;
     }
 
@@ -66,8 +50,6 @@ int main(int /*argumentCount*/, char** /*argumentValues*/) {
     render::simulation::GpuSimulationEngine gpuSimulationEngine;
     if (!gpuSimulationEngine.initialize(graphicsDevice, worldState)) {
         graphicsDevice.shutdown();
-        SDL_DestroyWindow(mainWindow);
-        SDL_Quit();
         return 1;
     }
 
@@ -75,8 +57,6 @@ int main(int /*argumentCount*/, char** /*argumentValues*/) {
     if (!worldRenderer.initialize(graphicsDevice)) {
         gpuSimulationEngine.shutdown();
         graphicsDevice.shutdown();
-        SDL_DestroyWindow(mainWindow);
-        SDL_Quit();
         return 1;
     }
 
@@ -90,8 +70,6 @@ int main(int /*argumentCount*/, char** /*argumentValues*/) {
         worldRenderer.shutdown();
         gpuSimulationEngine.shutdown();
         graphicsDevice.shutdown();
-        SDL_DestroyWindow(mainWindow);
-        SDL_Quit();
         return 1;
     }
 
@@ -117,7 +95,7 @@ int main(int /*argumentCount*/, char** /*argumentValues*/) {
         engine::player::completePendingCrosshairTeleport(worldState);
 
         SDL_Event event{};
-        while (SDL_PollEvent(&event)) {
+        while (desktopEvents.poll(event)) {
             application::input::handleDesktopEvent(
                 event,
                 mainWindow,
@@ -255,7 +233,32 @@ int main(int /*argumentCount*/, char** /*argumentValues*/) {
     worldRenderer.shutdown();
     gpuSimulationEngine.shutdown();
     graphicsDevice.shutdown();
+    return 0;
+}
+
+} // namespace
+
+int main(int /*argumentCount*/, char** /*argumentValues*/) {
+    using namespace derivean;
+
+    if (!SDL_Init(SDL_INIT_VIDEO)) {
+        std::fprintf(stderr, "[application] SDL_Init failed: %s\n", SDL_GetError());
+        return 1;
+    }
+
+    SDL_Window* mainWindow = SDL_CreateWindow(
+        "DeRivean",
+        1440,
+        900,
+        SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY
+    );
+    if (mainWindow == nullptr) {
+        std::fprintf(stderr, "[application] SDL_CreateWindow failed: %s\n", SDL_GetError());
+        SDL_Quit();
+        return 1;
+    }
+    const int exitCode = runDesktopWindow(mainWindow);
     SDL_DestroyWindow(mainWindow);
     SDL_Quit();
-    return 0;
+    return exitCode;
 }
