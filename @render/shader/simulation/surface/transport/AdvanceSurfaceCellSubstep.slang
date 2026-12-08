@@ -184,10 +184,16 @@ SurfaceCellState advanceSurfaceCellSubstep(
         }
     }
 
-    const float temperatureRate = (updatedTemperature - centerState.depthMomentumTemperature.w) / max(stepSeconds, 1.0e-5);
+    // DXIL precise (docs/credits.md) keeps both temperature samples rounded to FP32 before
+    // subtraction, whether the preceding substep is fused or loaded from the surface buffer.
+#ifdef DERIVEAN_DXIL
+    precise
+#endif
+    const float temperatureRateKelvinPerSecond =
+        (updatedTemperature - centerState.depthMomentumTemperature.w) / max(stepSeconds, 1.0e-5);
     SurfaceCellState outputState = centerState;
     outputState.depthMomentumTemperature = float4(updatedDepth, updatedMomentumEast, updatedMomentumNorth, updatedTemperature);
-    outputState.enthalpyAndRates = float4(conservedEnthalpyHigh, depthRate, temperatureRate, updatedSolidFraction);
+    outputState.enthalpyAndRates = float4(conservedEnthalpyHigh, depthRate, temperatureRateKelvinPerSecond, updatedSolidFraction);
     outputState.substrateAndMaterial = float4(
         centerState.substrateAndMaterial.x,
         float(updatedMaterialIndex),
