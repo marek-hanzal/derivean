@@ -1,4 +1,4 @@
-// Cohesive desktop application loop owning fixed 1/60 s split-clock micro-stepping, orbit-only time-warp dispatch, adaptive ground-to-space projection, and SDL_GPU presentation (301 lines).
+// Cohesive desktop application loop owning fixed 1/60 s split-clock micro-stepping, orbit-only time-warp dispatch, adaptive ground-to-space projection, and SDL_GPU presentation (302 lines).
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
 #include "camera/fn/CameraOperations.hpp"
 #include "device/service/GraphicsDevice.hpp"
@@ -120,7 +120,6 @@ int main(int /*argumentCount*/, char** /*argumentValues*/) {
             application::input::handleDesktopEvent(
                 event,
                 mainWindow,
-                graphicsDevice,
                 diagnosticOverlay,
                 worldState,
                 inputState,
@@ -166,7 +165,7 @@ int main(int /*argumentCount*/, char** /*argumentValues*/) {
 
         if (SDL_WaitAndAcquireGPUSwapchainTexture(commandBuffer, mainWindow, &swapchainTexture, &swapchainWidth, &swapchainHeight) &&
             swapchainTexture != nullptr) {
-            graphicsDevice.ensureDepthTargetSize(swapchainWidth, swapchainHeight);
+            auto* depthTarget = graphicsDevice.prepareDepthTarget(swapchainWidth, swapchainHeight);
 
             const float swapchainAspect =
                 static_cast<float>(swapchainWidth) / static_cast<float>(std::max(swapchainHeight, 1U));
@@ -261,10 +260,10 @@ int main(int /*argumentCount*/, char** /*argumentValues*/) {
                 });
             }
 
-            worldRenderer.drawWorld(
+            const bool colorTargetReady = worldRenderer.drawWorld(
                 commandBuffer,
                 swapchainTexture,
-                graphicsDevice.depthTexture(),
+                depthTarget,
                 gpuSimulationEngine,
                 worldState,
                 projectionMatrix * viewMatrix,
@@ -272,7 +271,9 @@ int main(int /*argumentCount*/, char** /*argumentValues*/) {
                 shadingDirection,
                 SDL_GetWindowDisplayScale(mainWindow)
             );
-            diagnosticOverlay.renderOverlay(commandBuffer, swapchainTexture);
+            if (colorTargetReady) {
+                diagnosticOverlay.renderOverlay(commandBuffer, swapchainTexture);
+            }
 
             SDL_GPUFence* frameFence = SDL_SubmitGPUCommandBufferAndAcquireFence(commandBuffer);
             diagnosticOverlay.finishFrameSubmission(frameFence != nullptr);

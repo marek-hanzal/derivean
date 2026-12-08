@@ -100,6 +100,10 @@ An open GPU frame appends replay events to the journal. Compaction waits for a s
 
 Live anchor shifts append to the region history under the same submission boundary. Successful submission invalidates the previous departure checkpoint and permits compaction of the origin and retained shift prefix. Cancelling leaves the checkpoint, confirmed origin and prefix available for replay.
 
+## Swapchain depth on resize
+
+The render loop prepares a depth attachment for the acquired swapchain pixel dimensions. Input resize events update the HUD viewport. A failed depth allocation leaves the depth cache empty so a later frame retries. SDL presents an acquired swapchain image on submission. If the world draw has no depth attachment, it records a color-only clear and the HUD can load that background. A world draw that cannot initialize color suppresses the HUD pass. Simulation work and submission bookkeeping continue through the usual frame path. See the [SDL3 credits](credits.md#third-party-libraries--fonts) for the swapchain and render-pass contracts.
+
 ## HUD GPU uploads
 
 RmlUi geometry and textures keep their source bytes until the frame containing their copy pass is submitted. The same command buffer can draw the copies after that pass. If staging fails, the HUD draws its resident resources and retries live pending uploads in a later frame. Deferred releases keep resources referenced by that frame alive through submission or cancellation. Any retry drops the released resources and their source bytes. See the [SDL3 credits](credits.md#third-party-libraries--fonts) for the upload and release contracts.
