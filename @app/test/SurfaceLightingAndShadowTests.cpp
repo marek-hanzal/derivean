@@ -291,7 +291,7 @@ bool verifySurfaceLightingAndCastShadows(const render::device::GraphicsDevice& g
         SDL_GPUTextureTransferInfo dst{downloadBuf, 0U, kW, kH};
         SDL_DownloadFromGPUTexture(cp, &sr, &dst);
         SDL_EndGPUCopyPass(cp);
-        SDL_SubmitGPUCommandBuffer(cmd);
+        renderer.resolveHorizonSubmission(cmd, SDL_SubmitGPUCommandBuffer(cmd));
         SDL_WaitForGPUIdle(graphicsDevice.deviceHandle());
         const auto* mapped = static_cast<const std::uint8_t*>(
             SDL_MapGPUTransferBuffer(graphicsDevice.deviceHandle(), downloadBuf, false)
@@ -730,7 +730,7 @@ bool verifySurfaceLightingAndCastShadows(const render::device::GraphicsDevice& g
                 commandBuffer, colorTex, depthTex, engine, world,
                 flatProj * closeHotOrbitView, closeHotOrbitEye, midnightSunEcef
             );
-            SDL_SubmitGPUCommandBuffer(commandBuffer);
+            renderer.resolveHorizonSubmission(commandBuffer, SDL_SubmitGPUCommandBuffer(commandBuffer));
         }
         SDL_WaitForGPUIdle(graphicsDevice.deviceHandle());
         const auto profileEnd = std::chrono::steady_clock::now();

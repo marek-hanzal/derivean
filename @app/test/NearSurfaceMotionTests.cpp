@@ -1,4 +1,4 @@
-// Cohesive offscreen regression for material-driven surface motion, mixed boundaries, and downsampled surface geometry (272 lines).
+// Cohesive offscreen regression for material-driven surface motion, mixed boundaries, and downsampled surface geometry (274 lines).
 #include "GpuContractTests.hpp"
 
 #include "camera/fn/CameraOperations.hpp"
@@ -115,6 +115,7 @@ bool verifyNearSurfaceMotion(const render::device::GraphicsDevice& graphicsDevic
         auto* copyPass = SDL_BeginGPUCopyPass(commands);
         if (copyPass == nullptr) {
             SDL_CancelGPUCommandBuffer(commands);
+            renderer.resolveHorizonSubmission(commands, false);
             return false;
         }
         SDL_GPUTextureRegion source{};
@@ -128,6 +129,7 @@ bool verifyNearSurfaceMotion(const render::device::GraphicsDevice& graphicsDevic
         SDL_DownloadFromGPUTexture(copyPass, &source, &destination);
         SDL_EndGPUCopyPass(copyPass);
         auto* fence = SDL_SubmitGPUCommandBufferAndAcquireFence(commands);
+        renderer.resolveHorizonSubmission(commands, fence != nullptr);
         if (fence == nullptr) {
             return false;
         }

@@ -130,7 +130,7 @@ bool verifySeamRenderingZeroHoles88(const render::device::GraphicsDevice& graphi
         SDL_GPUTextureTransferInfo dstInfo{downloadBuf, 0U, kSize, kSize};
         SDL_DownloadFromGPUTexture(copyPass, &srcRegion, &dstInfo);
         SDL_EndGPUCopyPass(copyPass);
-        SDL_SubmitGPUCommandBuffer(cmd);
+        renderer.resolveHorizonSubmission(cmd, SDL_SubmitGPUCommandBuffer(cmd));
         SDL_WaitForGPUIdle(graphicsDevice.deviceHandle());
 
         const auto* pixels =
@@ -196,7 +196,7 @@ bool verifySeamRenderingZeroHoles88(const render::device::GraphicsDevice& graphi
                 SDL_GPUTextureTransferInfo dstInfo{downloadBuf, 0U, kSize, kSize};
                 SDL_DownloadFromGPUTexture(copyPass, &srcRegion, &dstInfo);
                 SDL_EndGPUCopyPass(copyPass);
-                SDL_SubmitGPUCommandBuffer(cmd);
+                renderer.resolveHorizonSubmission(cmd, SDL_SubmitGPUCommandBuffer(cmd));
                 SDL_WaitForGPUIdle(graphicsDevice.deviceHandle());
 
                 const auto* pixels = static_cast<const std::uint8_t*>(
@@ -670,7 +670,7 @@ bool verifySurfaceHorizonRendering107(const render::device::GraphicsDevice& grap
         SDL_GPUTextureTransferInfo dstInfo{downloadBuf, 0U, kSize, kSize};
         SDL_DownloadFromGPUTexture(copyPass, &srcRegion, &dstInfo);
         SDL_EndGPUCopyPass(copyPass);
-        SDL_SubmitGPUCommandBuffer(cmd);
+        renderer.resolveHorizonSubmission(cmd, SDL_SubmitGPUCommandBuffer(cmd));
         SDL_WaitForGPUIdle(graphicsDevice.deviceHandle());
 
         const auto* pixels =
@@ -1569,7 +1569,7 @@ bool verifyDistantHorizonsSmoothLod108(const render::device::GraphicsDevice& gra
     SDL_GPUTextureTransferInfo dstInfo{downloadBuf, 0U, kW, kH};
     SDL_DownloadFromGPUTexture(cp, &sr, &dstInfo);
     SDL_EndGPUCopyPass(cp);
-    SDL_SubmitGPUCommandBuffer(cmd);
+    renderer.resolveHorizonSubmission(cmd, SDL_SubmitGPUCommandBuffer(cmd));
     SDL_WaitForGPUIdle(graphicsDevice.deviceHandle());
 
     std::uint32_t lowerClearPixels = 0U;
@@ -1615,7 +1615,7 @@ bool verifyDistantHorizonsSmoothLod108(const render::device::GraphicsDevice& gra
         SDL_GPUTextureTransferInfo sdst{downloadBuf, 0U, kW, kH};
         SDL_DownloadFromGPUTexture(scp, &ssr, &sdst);
         SDL_EndGPUCopyPass(scp);
-        SDL_SubmitGPUCommandBuffer(spaceCmd);
+        renderer.resolveHorizonSubmission(spaceCmd, SDL_SubmitGPUCommandBuffer(spaceCmd));
         SDL_WaitForGPUIdle(graphicsDevice.deviceHandle());
 
         std::uint32_t centerDiskHoles = 0U;
@@ -2016,7 +2016,7 @@ bool verifyCrustReliefPathIndependenceVolumeAndHighProbe108(const render::device
         dstInfo.rows_per_layer = kOrthoH;
         SDL_DownloadFromGPUTexture(copyPass, &srcRegion, &dstInfo);
         SDL_EndGPUCopyPass(copyPass);
-        SDL_SubmitGPUCommandBuffer(cmd);
+        renderer.resolveHorizonSubmission(cmd, SDL_SubmitGPUCommandBuffer(cmd));
         SDL_WaitForGPUIdle(graphicsDevice.deviceHandle());
 
         std::vector<float> depthPixels(kOrthoW * kOrthoH, 0.0f);

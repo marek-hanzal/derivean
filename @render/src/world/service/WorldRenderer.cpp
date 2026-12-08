@@ -1,4 +1,4 @@
-// Records the world render passes together so the globe, local surface, horizon, shadows and sky share the same camera and render targets (1279 lines).
+// Records the world render passes together so the globe, local surface, horizon, shadows and sky share the same camera and render targets (1303 lines).
 #include "world/service/WorldRenderer.hpp"
 
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
@@ -445,6 +445,7 @@ void WorldRenderer::shutdown() noexcept {
         SDL_ReleaseGPUTransferBuffer(gpuDevice_, horizonSeamPatchUploadBuffer_);
         horizonSeamPatchUploadBuffer_ = nullptr;
     }
+    horizonUploadCommandBuffer_ = nullptr;
     horizonGlobeVertexCapacity_ = 0U;
     horizonGlobeVertexCount_ = 0U;
     nearHorizonGlobeVertexCapacity_ = 0U;
@@ -461,6 +462,19 @@ void WorldRenderer::shutdown() noexcept {
     gpuDevice_ = nullptr;
 }
 
+void WorldRenderer::resolveHorizonSubmission(SDL_GPUCommandBuffer* commandBuffer, bool submitted) const noexcept {
+    if (commandBuffer == nullptr || horizonUploadCommandBuffer_ != commandBuffer) {
+        return;
+    }
+    horizonUploadCommandBuffer_ = nullptr;
+    if (!submitted) {
+        // A cancelled upload can leave the destination with bytes from the previous cap or anchor.
+        horizonGlobeVertexCount_ = 0U;
+        nearHorizonGlobeVertexCount_ = 0U;
+        horizonSeamTriangleCount_ = 0U;
+    }
+}
+
 void WorldRenderer::drawWorld(
     SDL_GPUCommandBuffer* commandBuffer,
     SDL_GPUTexture* colorTargetTexture,
@@ -474,6 +488,9 @@ void WorldRenderer::drawWorld(
 ) const {
     if (commandBuffer == nullptr || colorTargetTexture == nullptr || depthTargetTexture == nullptr) {
         return;
+    }
+    if (horizonUploadCommandBuffer_ != nullptr && horizonUploadCommandBuffer_ != commandBuffer) {
+        resolveHorizonSubmission(horizonUploadCommandBuffer_, false);
     }
 
     const bool isOrbitalGlobe = (worldState.activeViewMode == engine::camera::ViewMode::OrbitalGlobe);
@@ -630,6 +647,7 @@ void WorldRenderer::drawWorld(
                         SDL_GPUTransferBufferLocation src{xferBuf, 0U};
                         SDL_GPUBufferRegion dst{dstBuf, 0U, bytes};
                         SDL_UploadToGPUBuffer(resetPass, &src, &dst, false);
+                        horizonUploadCommandBuffer_ = commandBuffer;
                         count = needed;
                     }
                 }
@@ -693,17 +711,21 @@ void WorldRenderer::drawWorld(
                         capVertices, horizonGlobeVertexBuffer_, horizonGlobeUploadBuffer_,
                         horizonGlobeVertexCapacity_, horizonGlobeVertexCount_
                     );
-                    cachedHorizonCapAnchor_ = anchorUp;
-                    cachedHorizonPlanetCellCount_ = planetGrid.totalCellCount;
-                    cachedHorizonCapTier_ = targetHorizonTier;
-                    cachedHorizonFirstCellDirection_ = firstCellDir;
+                    if (horizonGlobeVertexCount_ > 0U) {
+                        cachedHorizonCapAnchor_ = anchorUp;
+                        cachedHorizonPlanetCellCount_ = planetGrid.totalCellCount;
+                        cachedHorizonCapTier_ = targetHorizonTier;
+                        cachedHorizonFirstCellDirection_ = firstCellDir;
+                    }
                 }
                 if (needsNearCollarRebuild) {
                     uploadVertexList(
                         nearCollarVertices, nearHorizonGlobeVertexBuffer_, nearHorizonGlobeUploadBuffer_,
                         nearHorizonGlobeVertexCapacity_, nearHorizonGlobeVertexCount_
                     );
-                    cachedNearHorizonCapAnchor_ = anchorUp;
+                    if (nearHorizonGlobeVertexCount_ > 0U) {
+                        cachedNearHorizonCapAnchor_ = anchorUp;
+                    }
                 }
             }
 
@@ -716,6 +738,7 @@ void WorldRenderer::drawWorld(
                  (glm::length(anchorUp - cachedSeamPatchAnchorUp_) > 1.0e-7f) ||
                  (glm::length(anchorEast - cachedSeamPatchAnchorEast_) > 1.0e-7f));
             if (needsSeamPatchRebuild && horizonSeamPatchBuffer_ != nullptr && horizonSeamPatchUploadBuffer_ != nullptr) {
+                horizonSeamTriangleCount_ = 0U;
                 std::array<GpuHorizonSeamTriangle, kMaxHorizonSeamTriangles> seamTriangles{};
                 const std::uint32_t seamCount =
                     engine::gpu::buildHorizonSeamPatchTriangles(planetGrid, worldState.surfaceAnchor, seamTriangles);
@@ -728,6 +751,7 @@ void WorldRenderer::drawWorld(
                         SDL_GPUTransferBufferLocation src{horizonSeamPatchUploadBuffer_, 0U};
                         SDL_GPUBufferRegion dst{horizonSeamPatchBuffer_, 0U, bytes};
                         SDL_UploadToGPUBuffer(resetPass, &src, &dst, false);
+                        horizonUploadCommandBuffer_ = commandBuffer;
                         horizonSeamTriangleCount_ = seamCount;
                         cachedSeamPatchAnchorUp_ = anchorUp;
                         cachedSeamPatchAnchorEast_ = anchorEast;

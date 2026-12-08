@@ -1,4 +1,4 @@
-// The same offscreen renderer and crosshair fixture compare rock lithology and water phase through the horizon (262 lines).
+// The same offscreen renderer and crosshair fixture compare rock lithology and water phase through the horizon (264 lines).
 #include "HorizonLithologyContractTests.hpp"
 
 #include "camera/fn/CameraOperations.hpp"
@@ -64,6 +64,7 @@ bool captureHorizon(
     auto* copyPass = SDL_BeginGPUCopyPass(commands);
     if (copyPass == nullptr) {
         SDL_CancelGPUCommandBuffer(commands);
+        renderer.resolveHorizonSubmission(commands, false);
         return false;
     }
     constexpr std::uint32_t centerPixel = imageSide / 2U;
@@ -79,6 +80,7 @@ bool captureHorizon(
     SDL_DownloadFromGPUTexture(copyPass, &source, &destination);
     SDL_EndGPUCopyPass(copyPass);
     auto* fence = SDL_SubmitGPUCommandBufferAndAcquireFence(commands);
+    renderer.resolveHorizonSubmission(commands, fence != nullptr);
     if (fence == nullptr) {
         return false;
     }
