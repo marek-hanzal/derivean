@@ -1,7 +1,7 @@
 // Cohesive watertight dual-Delaunay planetary vertex shader supporting:
 // 1. Adaptive N=48 / N=4 / N=2 / N=1 1:1 surface-to-space horizon sphere (#107, #108),
 // 2. Smooth subdivided watertight 3D Orbital Globe preview with continuous topographic slope normals, smooth material albedo & GPU-only diagnostic overlays (#97),
-// 3. A three-strip equirectangular flat map. All views use the same vertex format and cell attributes (400 lines).
+// 3. A three-strip equirectangular flat map. All views use the same vertex format and cell attributes (406 lines).
 #include "simulation/PlanetMantleLayerState.slang"
 #include "simulation/SurfaceColumnElevation.slang"
 #include "simulation/PhaseEquilibriumCommon.slang"
@@ -180,8 +180,12 @@ VertexOutput vsMain(uint vertexIdentifier : SV_VertexID) {
         if (parentBlend > 0.0 && subdivN == 2u && iw < subdivN && iu < subdivN && iv < subdivN) {
             // The N=2 interior vertices are edge midpoints. Move each onto the rendered
             // parent chord, including the endpoint relief, and interpolate the parent varyings.
-            const float3 firstCornerDirection = normalize(iw > 0u ? d0 : d1);
-            const float3 secondCornerDirection = normalize(iv > 0u ? d2 : d1);
+            const float3 firstCorner = iw > 0u ? d0 : d1;
+            const float3 secondCorner = iv > 0u ? d2 : d1;
+            const float firstInverseLength = rsqrt(dot(firstCorner, firstCorner));
+            const float secondInverseLength = rsqrt(dot(secondCorner, secondCorner));
+            const float3 firstCornerDirection = firstCorner * firstInverseLength;
+            const float3 secondCornerDirection = secondCorner * secondInverseLength;
             const float radialBiasMeters = uniforms.surfaceAnchorNorthAndBias.w;
             const float firstCornerElevationMeters = (iw > 0u ? elev0 : elev1) + radialBiasMeters;
             const float secondCornerElevationMeters = (iv > 0u ? elev2 : elev1) + radialBiasMeters;
@@ -201,7 +205,9 @@ VertexOutput vsMain(uint vertexIdentifier : SV_VertexID) {
             localNormal = lerp(localNormal, 0.5 * (firstCornerNormal + secondCornerNormal), parentBlend);
 
             const float3 parentRadii = planetRadiusMeters + (float3(elev0, elev1, elev2) + radialBiasMeters);
-            const float3 parentWeights = float3(w0, w1, w2) * parentRadii;
+            const float3 parentInverseLengths = float3(firstInverseLength,
+                iw > 0u ? secondInverseLength : firstInverseLength, secondInverseLength);
+            const float3 parentWeights = float3(w0, w1, w2) * (parentRadii * parentInverseLengths);
             const float parentDepth = dot(parentWeights, float3(s0.depthAndMomentum.x, s1.depthAndMomentum.x, s2.depthAndMomentum.x));
             const float parentEnthalpy = dot(parentWeights, float3(
                 s0.thermalAndRates.x + s0.doubleSingleLow.x,
