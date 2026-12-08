@@ -1,14 +1,16 @@
-#include "GranularSurfaceLab.hpp"
-
+#include "granular-material/constant/AquariumSandReference.hpp"
+#include "granular-surface-lab/constant/GranularSurfaceLabReference.hpp"
+#include "granular-surface-lab/fn/MakeGranularSurfaceLab.hpp"
 #include "granular-surface/fn/MeasureGranularSurface.hpp"
 #include "granular-surface/fn/RelaxGranularSurface.hpp"
 
+#include <algorithm>
 #include <cstdio>
 #include <utility>
 
 int main() {
     using namespace derivean::simulation;
-    using namespace derivean::simulation::test;
+    using namespace derivean::simulation::granularSurfaceLab;
     const auto lab = makeGranularSurfaceLab();
     constexpr auto& material = granularMaterial::referenceAquariumSand;
     const double massPerHeight = granularLabGeometry.cellAreaSquareMeters * material.bulkDensityKilogramsPerCubicMeter;

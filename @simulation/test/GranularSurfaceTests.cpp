@@ -1,14 +1,20 @@
+#include "granular-material/constant/AquariumSandReference.hpp"
 #include "granular-slope/fn/RelaxGranularSlope.hpp"
-#include "granular-surface-lab/GranularSurfaceLab.hpp"
+#include "granular-surface-lab/constant/GranularSurfaceLabReference.hpp"
+#include "granular-surface-lab/fn/MakeGranularSurfaceLab.hpp"
+#include "granular-surface-lab/fn/MeasureAxialCellDistance.hpp"
 #include "granular-surface/fn/MeasureGranularSurface.hpp"
 #include "granular-surface/fn/RelaxGranularSurface.hpp"
 
 #include <array>
+#include <cmath>
 #include <cstdio>
 
 namespace derivean::simulation::test {
 
 namespace {
+
+using granularSurfaceLab::AxialCell;
 
 [[nodiscard]] AxialCell rotateOneSector(AxialCell cell) noexcept {
     return {-cell.row, cell.column + cell.row};
@@ -22,6 +28,7 @@ namespace {
 
 int runGranularSurfaceTests() {
     using namespace granularSurface;
+    using namespace granularSurfaceLab;
     int failures = 0;
     const auto check = [&](bool passed, const char* message) {
         if (!passed) {
