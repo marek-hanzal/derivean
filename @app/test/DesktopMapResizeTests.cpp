@@ -1,6 +1,7 @@
 #include "DesktopMapResizeTests.hpp"
 
 #include "input/fn/DesktopInputHandler.hpp"
+#include "planet/fn/InspectPlanetState.hpp"
 #include "sphere/fn/BuildVoronoiSphereGrid.hpp"
 #include "world/fn/SimulationWorldFunctions.hpp"
 
@@ -101,9 +102,10 @@ bool verifyResizeCase(SDL_Window* window, const ResizeCase& resize, bool drag) {
         const double expectedLatitude = 180.0 * dragDown / (resizedWindowHeight * verticalScale);
         const double longitude = camera.orbitalFlatCenterLonRadians * degreesPerRadian;
         const double latitude = camera.orbitalFlatCenterLatRadians * degreesPerRadian;
+        const auto normalizedPointer = input::computeNormalizedDesktopPointerPosition(inputState, viewport);
         const bool passed = !world.pendingSurfaceTransition.pendingRegionSwitch && !inputState.globeLeftMouseDragging &&
-            std::abs(inputState.pointerNormalizedX - pointerX / resizedWindowWidth) < 1.0e-6f &&
-            std::abs(inputState.pointerNormalizedY - resize.pointerY / resizedWindowHeight) < 1.0e-6f &&
+            std::abs(normalizedPointer.x - pointerX / resizedWindowWidth) < 1.0e-6f &&
+            std::abs(normalizedPointer.y - resize.pointerY / resizedWindowHeight) < 1.0e-6f &&
             std::abs(longitude - expectedLongitude) < coordinateToleranceDegrees &&
             std::abs(latitude - expectedLatitude) < coordinateToleranceDegrees;
         std::printf(
@@ -129,6 +131,63 @@ bool verifyResizeCase(SDL_Window* window, const ResizeCase& resize, bool drag) {
     return passed;
 }
 
+bool verifyStationaryInspectorAfterResize(
+    SDL_Window* window,
+    const char* description,
+    const input::DesktopViewport& resizedViewport
+) {
+    auto world = engine::world::createInitialSimulationWorld(42ULL);
+    world.activeViewMode = engine::camera::ViewMode::OrbitalGlobe;
+    world.cameraState.orbitalFlatMapEnabled = true;
+    world.cameraState.orbitalFlatCenterLonRadians = 0.0f;
+    world.cameraState.orbitalFlatCenterLatRadians = 0.0f;
+    world.cameraState.orbitalFlatZoom = 1.0f;
+    input::DesktopInputState inputState{};
+    input::DesktopViewport viewport{originalWindowSize, originalWindowSize, originalWindowSize, originalWindowSize};
+    ui::DiagnosticHud diagnosticOverlay;
+    const auto windowId = SDL_GetWindowID(window);
+    const auto dispatch = [&](const SDL_Event& event) {
+        input::handleDesktopEvent(event, window, diagnosticOverlay, world, inputState, viewport, 0.0);
+    };
+
+    constexpr float pointerY = 400.0f;
+    SDL_Event motion{};
+    motion.motion.type = SDL_EVENT_MOUSE_MOTION;
+    motion.motion.windowID = windowId;
+    motion.motion.x = pointerX;
+    motion.motion.y = pointerY;
+    dispatch(motion);
+    dispatch(windowSizeEvent(SDL_EVENT_WINDOW_RESIZED, windowId, resizedViewport.windowWidth, resizedViewport.windowHeight));
+    dispatch(windowSizeEvent(
+        SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED, windowId,
+        static_cast<int>(resizedViewport.pixelWidth), static_cast<int>(resizedViewport.pixelHeight)
+    ));
+    if (resizedViewport.pixelWidth != static_cast<std::uint32_t>(resizedViewport.windowWidth)) {
+        dispatch(windowSizeEvent(SDL_EVENT_WINDOW_DISPLAY_SCALE_CHANGED, windowId, 0, 0));
+    }
+
+    const auto normalizedPointer = input::computeNormalizedDesktopPointerPosition(inputState, viewport);
+    const auto report = engine::world::buildFrameDiagnosticReport(
+        world, {}, input::computeDrawableAspectRatio(viewport.pixelWidth, viewport.pixelHeight),
+        normalizedPointer.x, normalizedPointer.y, 60.0
+    );
+    dispatch(leftButtonEvent(SDL_EVENT_MOUSE_BUTTON_DOWN, windowId, pointerX, pointerY));
+    dispatch(leftButtonEvent(SDL_EVENT_MOUSE_BUTTON_UP, windowId, pointerX, pointerY));
+    const auto target = simulation::planet::samplePlanetAtDirection(
+        world.planetGrid, world.planetConfiguration, world.currentPlanetState,
+        world.pendingSurfaceTransition.targetAnchor.anchorDirection
+    );
+    const bool passed = report.hasInspectedPlanetCell && world.pendingSurfaceTransition.pendingRegionSwitch &&
+        report.inspectedPlanetCell.cellIndex == target.cellIndex;
+    std::printf(
+        "[test-gpu] #350 %s: inspector %.2f / %.2f (cell %u), click %.2f / %.2f (cell %u) (%s)\n",
+        description, report.inspectedPlanetCell.longitudeDegrees, report.inspectedPlanetCell.latitudeDegrees,
+        report.inspectedPlanetCell.cellIndex, target.longitudeDegrees, target.latitudeDegrees, target.cellIndex,
+        passed ? "PASS" : "FAIL"
+    );
+    return passed;
+}
+
 } // namespace
 
 bool verifyDesktopMapResize(SDL_Window* window) {
@@ -141,6 +200,9 @@ bool verifyDesktopMapResize(SDL_Window* window) {
         passed &= verifyResizeCase(window, resize, false);
         passed &= verifyResizeCase(window, resize, true);
     }
+    passed &= verifyStationaryInspectorAfterResize(window, "width only", {1000, 800, 1000U, 800U});
+    passed &= verifyStationaryInspectorAfterResize(window, "height only", {800, 1000, 800U, 1000U});
+    passed &= verifyStationaryInspectorAfterResize(window, "backing scale changed", {1000, 1000, 1501U, 1499U});
     return passed;
 }
 

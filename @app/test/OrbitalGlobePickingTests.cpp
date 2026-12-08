@@ -1,4 +1,4 @@
-// Cohesive rendered-depth fixture for relief, one-pixel readback, inspection, and desktop landing (304 lines).
+// Cohesive rendered-depth fixture for relief, one-pixel readback, inspection, and desktop landing (318 lines).
 #include "OrbitalGlobePickingTests.hpp"
 
 #include "camera/fn/CameraOperations.hpp"
@@ -144,6 +144,14 @@ bool testDesktopSelection(
     const auto coordinates = pixelCenter(column, probeRow);
     auto* device = graphics.deviceHandle();
     const auto update = [&] { return picker.update(window, world, state, viewport); };
+    const auto movePointer = [&](const glm::vec2& position) {
+        SDL_Event event{};
+        event.motion.type = SDL_EVENT_MOUSE_MOTION;
+        event.motion.windowID = SDL_GetWindowID(window);
+        event.motion.x = position.x * viewport.windowWidth;
+        event.motion.y = position.y * viewport.windowHeight;
+        input::handleDesktopEvent(event, window, hud, world, state, viewport, 0.0);
+    };
     const auto queueClick = [&](glm::vec2 click) {
         for (const SDL_EventType eventType : {SDL_EVENT_MOUSE_BUTTON_DOWN, SDL_EVENT_MOUSE_BUTTON_UP}) {
             SDL_Event event{};
@@ -156,14 +164,12 @@ bool testDesktopSelection(
         }
     };
     const auto earlierPixel = pixelCenter(imageSize.x / 2U, probeRow);
-    state.pointerNormalizedX = earlierPixel.x;
-    state.pointerNormalizedY = earlierPixel.y;
+    movePointer(earlierPixel);
     static_cast<void>(update());
     if (!SDL_WaitForGPUIdle(device)) {
         return false;
     }
-    state.pointerNormalizedX = coordinates.x;
-    state.pointerNormalizedY = coordinates.y;
+    movePointer(coordinates);
     // Moving before the previous readback is consumed must keep its visible hit until the new sample arrives.
     if (!update().hasValidHit) {
         std::fprintf(stderr, "[test-148] moving the pointer discarded the completed visible hover\n");
@@ -205,10 +211,18 @@ bool testDesktopSelection(
         (!shouldHit || glm::length(landingDirection - expectedDirection) < 2.0e-5);
     const bool correctHover = report.hasInspectedPlanetCell == shouldHit &&
         (!shouldHit || glm::length(hoverDirection - expectedDirection) < 2.0e-5);
+    SDL_Event leave{};
+    leave.window.type = SDL_EVENT_WINDOW_MOUSE_LEAVE;
+    leave.window.windowID = SDL_GetWindowID(window);
+    input::handleDesktopEvent(leave, window, hud, world, state, viewport, 0.0);
+    const bool clearedHover = !update().hasValidHit;
+    if (!clearedHover) {
+        std::fprintf(stderr, "[test-148] leaving the window kept the previous hover\n");
+    }
     std::printf("[test-148] desktop pixel %u,%u landing=%d hover=%d %s\n", column, probeRow,
         world.pendingSurfaceTransition.pendingRegionSwitch, report.hasInspectedPlanetCell,
-        correctLanding && correctHover ? "PASS" : "FAIL");
-    return correctLanding && correctHover;
+        correctLanding && correctHover && clearedHover ? "PASS" : "FAIL");
+    return correctLanding && correctHover && clearedHover;
 }
 
 } // namespace

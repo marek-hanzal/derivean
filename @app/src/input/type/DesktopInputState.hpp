@@ -13,9 +13,9 @@ struct DesktopInputState {
     bool surfaceLeftMouseDragging = false;
     bool jumpQueued = false;
     bool zoomHeld = false;
+    bool pointerOutsideWindow = false;
     float globeDragAccumulatedPixels = 0.0f;
-    float pointerNormalizedX = 0.5f;
-    float pointerNormalizedY = 0.5f;
+    std::optional<glm::vec2> pointerPositionInWindow;
     std::optional<glm::vec2> orbitalLandingPointer;
     std::uint64_t orbitalPointerGeneration = 0;
     std::optional<double> lastSurfaceSpacePressTimestampSeconds;

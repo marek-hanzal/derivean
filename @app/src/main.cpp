@@ -178,7 +178,7 @@ int main(int /*argumentCount*/, char** /*argumentValues*/) {
                 gpuSimulationEngine,
                 worldState,
                 swapchainAspect,
-                {inputState.pointerNormalizedX, inputState.pointerNormalizedY},
+                application::input::computeNormalizedDesktopPointerPosition(inputState, viewport),
                 frameDeltaSeconds,
                 smoothedFramesPerSecond,
                 previousFramePreparationAndSubmissionMilliseconds,
