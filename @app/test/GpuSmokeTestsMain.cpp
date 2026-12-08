@@ -1,4 +1,4 @@
-// Cohesive native GPU test runner and benchmark harness with --fast, --only <suite> filter, and per-suite timings (696 lines).
+// Cohesive native GPU test runner and benchmark harness with --fast, --only <suite> filter, and per-suite timings (698 lines).
 #include "AblationExperimentDurationContractTests.hpp"
 #include "DepthTargetResizeTests.hpp"
 #include "DesktopMapResizeTests.hpp"
@@ -145,6 +145,8 @@ int main(int argumentCount, char** argumentValues) {
             ok = application::test::verifyFlyFootSupportRate228(graphicsDevice);
         } else if (std::strcmp(suiteName, "player") == 0) {
             ok = application::test::verifyPlayerLocomotionAndCollision110(graphicsDevice);
+        } else if (std::strcmp(suiteName, "shoreline") == 0) {
+            ok = application::test::verifyShorelineLocomotion203(graphicsDevice);
         } else if (std::strcmp(suiteName, "probe-column") == 0) {
             ok = application::test::verifySurfaceProbeColumnMeasurements(graphicsDevice);
         } else if (std::strcmp(suiteName, "radiogenic") == 0) {
