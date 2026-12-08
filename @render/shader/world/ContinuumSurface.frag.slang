@@ -4,7 +4,7 @@
 // rock micro-normal relief, Schlick (1994) grazing Fresnel sheen, Planck (1901) + Wyman, Sloan &
 // Shirley (2013) CIE 1931 380-780 nm blackbody emission, submerged underside Snell-window & Beer-Lambert
 // fluid attenuation (Pope & Fry 1997), Orbital Lit/Unlit + 2:1 Flat Map, and Troy Sobotka AgX (16.5 EV)
-// display transform shared with the sky, and GPU-only Orbital Diagnostic Map Overlays (#97) (754 lines).
+// display transform shared with the sky, and GPU-only Orbital Diagnostic Map Overlays (#97) (765 lines).
 #include "simulation/PlanetSurfaceMaterialCommon.slang"
 #include "world/CameraDisplayTransform.slang"
 #include "world/CameraSubmergenceState.slang"
@@ -456,6 +456,12 @@ float4 fsMain(VertexOutput input, bool isFrontFace : SV_IsFrontFace) : SV_Target
     const CameraSubmergenceState authoritativeSubmergence = cameraSubmergenceState[0];
     const float cameraSubmergenceDepthMeters =
         isOrbitalGlobeView ? 0.0 : authoritativeSubmergence.depthMeters;
+    float3 submergedPositionRightPerPixel = float3(0.0);
+    float3 submergedPositionDownPerPixel = float3(0.0);
+    if (cameraSubmergenceDepthMeters > 0.0) {
+        submergedPositionRightPerPixel = ddx(input.surfaceLocalPosition);
+        submergedPositionDownPerPixel = ddy(input.surfaceLocalPosition);
+    }
     if (isOrbitalFlatMap) {
         if (abs(input.cellCoordinate.x) > kPi || abs(input.cellCoordinate.y) > kPi * 0.5) {
             discard;
@@ -558,7 +564,12 @@ float4 fsMain(VertexOutput input, bool isFrontFace : SV_IsFrontFace) : SV_Target
         materialIndex == kWaterMaterialIndex && uint(authoritativeSubmergence.materialIndex + 0.5) == kWaterMaterialIndex) {
         const float3 waterRayOffset = input.surfaceLocalPosition - worldFragmentUniforms.cameraPositionAndExposure.xyz;
         const float waterPathMeters = length(waterRayOffset);
-        const float3 faceNormal = normalize(cross(ddx(input.surfaceLocalPosition), ddy(input.surfaceLocalPosition)));
+        const float3 waterRay = waterRayOffset / waterPathMeters;
+        const float3 waterRayRightPerPixel =
+            (submergedPositionRightPerPixel - waterRay * dot(waterRay, submergedPositionRightPerPixel)) / waterPathMeters;
+        const float3 waterRayDownPerPixel =
+            (submergedPositionDownPerPixel - waterRay * dot(waterRay, submergedPositionDownPerPixel)) / waterPathMeters;
+        const float3 faceNormal = normalize(cross(submergedPositionRightPerPixel, submergedPositionDownPerPixel));
         const float3 outwardNormal = faceNormal.y >= 0.0 ? faceNormal : -faceNormal;
         const SubmergedOptics optics = evaluateSubmergedOptics(
             cameraSubmergenceDepthMeters, authoritativeSubmergence.temperatureKelvin, material,
@@ -566,7 +577,7 @@ float4 fsMain(VertexOutput input, bool isFrontFace : SV_IsFrontFace) : SV_Target
             submergedSkyUniforms.submergedSunDirection.y
         );
         const float3 radiance = evaluateSubmergedWaterInterface(
-            optics, waterRayOffset / waterPathMeters, outwardNormal, waterPathMeters,
+            optics, waterRay, waterRayRightPerPixel, waterRayDownPerPixel, outwardNormal, waterPathMeters,
             material.phaseThermalAndOptical.y, submergedSkyUniforms
         );
         const float exposure = worldFragmentUniforms.cameraPositionAndExposure.w;

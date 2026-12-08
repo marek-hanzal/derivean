@@ -84,13 +84,16 @@ float3 evaluateAtmosphericSkyRadiance(
     ) * skyRadianceScale;
 }
 
-float3 evaluateSkyAndSunRadiance(
+float3 evaluateDirectionalSkyRadiance(
     float3 viewDirectionUnit,
     SkyDomeUniforms uniforms,
     bool directSunVisible,
     out float solarDiscCoverage,
     out float3 skyDomeRadiance,
-    out float3 starlightTransmittance
+    out float3 starlightTransmittance,
+    out float3 photosphereRadiance,
+    float refractedDiscCoverage = -1.0,
+    float unresolvedPhotosphereWeight = 0.0
 ) {
     const float3 sunDirectionUnit = normalize(uniforms.sunDirectionAndSolarScale.xyz);
     const float solarLuminosityScale = max(uniforms.sunDirectionAndSolarScale.w, 0.0);
@@ -130,20 +133,28 @@ float3 evaluateSkyAndSunRadiance(
 
     // Physical Sun disc with Eddington (1926) / Hestroffer & Magnan (1998) limb darkening & subtle inner corona.
     solarDiscCoverage = 0.0;
-    float3 solarRadiance = float3(0.0, 0.0, 0.0);
+    photosphereRadiance = float3(0.0);
+    float3 coronaRadiance = float3(0.0);
     if (enableSunDisc && solarLuminosityScale > 0.0) {
         const float angularDistanceRadians =
             2.0 * asin(min(1.0, 0.5 * length(viewDirectionUnit - sunDirectionUnit)));
-        if (angularDistanceRadians < 0.14) {
-            const float edgeFilterWidthRadians = max(fwidth(angularDistanceRadians), 1.0e-4);
-            solarDiscCoverage = 1.0 - smoothstep(
-                kSolarAngularRadiusRadians - edgeFilterWidthRadians * 0.6,
-                kSolarAngularRadiusRadians + edgeFilterWidthRadians * 0.6,
-                angularDistanceRadians
-            );
+        if (angularDistanceRadians < 0.14 || refractedDiscCoverage > 0.0) {
+            if (refractedDiscCoverage >= 0.0) {
+                solarDiscCoverage = refractedDiscCoverage;
+            } else {
+                const float edgeFilterWidthRadians = max(fwidth(angularDistanceRadians), 1.0e-4);
+                solarDiscCoverage = 1.0 - smoothstep(
+                    kSolarAngularRadiusRadians - edgeFilterWidthRadians * 0.6,
+                    kSolarAngularRadiusRadians + edgeFilterWidthRadians * 0.6,
+                    angularDistanceRadians
+                );
+            }
 
             const float normalizedDiscRadius = min(angularDistanceRadians / kSolarAngularRadiusRadians, 1.0);
-            const float cosineEmergenceAngle = sqrt(max(0.0, 1.0 - normalizedDiscRadius * normalizedDiscRadius));
+            const float centerCosine = sqrt(max(0.0, 1.0 - normalizedDiscRadius * normalizedDiscRadius));
+            // The projected disc mean of sqrt(1 - radius²) is 2/3. Use it when the
+            // refracted disc spans few pixels so a change of raster phase cannot change its total radiance.
+            const float cosineEmergenceAngle = lerp(centerCosine, 2.0 / 3.0, unresolvedPhotosphereWeight);
             // Spectral broadband limb-darkening coefficients (Eddington u ~ 0.6; Cox 2000 / Hestroffer & Magnan 1998).
             const float3 limbDarkeningFactor =
                 float3(1.0, 1.0, 1.0) - float3(0.50, 0.60, 0.72) * (1.0 - cosineEmergenceAngle);
@@ -156,13 +167,13 @@ float3 evaluateSkyAndSunRadiance(
                 0.085 / (1.0 + pow(exteriorRadialRatio * 1.15, 2.3));
             const float coronaAngularWindow = 1.0 - smoothstep(0.045, 0.13, angularDistanceRadians);
 
-            solarRadiance =
-                (photosphereChromaticity * limbDarkeningFactor * (solarDiscCoverage * 36.0) +
-                 coronaChromaticity * (innerCoronaGlow * coronaAngularWindow * 1.85)) *
-                solarLuminosityScale *
-                solarTransmittance;
+            const float3 incidentSolarRadiance = solarLuminosityScale * solarTransmittance;
+            photosphereRadiance =
+                photosphereChromaticity * limbDarkeningFactor * (solarDiscCoverage * 36.0) * incidentSolarRadiance;
+            coronaRadiance =
+                coronaChromaticity * (innerCoronaGlow * coronaAngularWindow * 1.85) * incidentSolarRadiance;
         }
     }
 
-    return solarRadiance + skyDomeRadiance;
+    return coronaRadiance + skyDomeRadiance;
 }

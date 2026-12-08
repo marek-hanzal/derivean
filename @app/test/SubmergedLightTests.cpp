@@ -1,5 +1,7 @@
-// Cohesive offscreen submerged-light fixture with controlled GPU surface and depth readback (253 lines).
+// Submerged rendering checks share the same controlled GPU surface, offscreen render and depth readback (359 lines).
 #include "GpuContractTests.hpp"
+#include "NeutralDisplayRadiance.hpp"
+#include "VacuumSkyCapture.hpp"
 
 #include "camera/fn/CameraOperations.hpp"
 #include "gpu/constant/GpuSurfaceDomainConstants.hpp"
@@ -10,26 +12,55 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <glm/geometric.hpp>
 #include <glm/gtc/matrix_transform.hpp>
+#include <limits>
 #include <memory>
+#include <numbers>
 #include <vector>
 
 namespace derivean::application::test {
 namespace {
 
 namespace material = simulation::material;
-constexpr std::uint32_t imageSide = 128U;
+constexpr std::uint32_t imageSide = 512U;
 constexpr std::uint32_t imageBytes = imageSide * imageSide * 4U;
 constexpr std::uint32_t centerPixel = (imageSide / 2U) * (imageSide + 1U);
 
 struct LightSample {
     std::array<int, 3> color{};
     float depth = 0.0f;
+    double solarRadianceSum = 0.0;
+    glm::dvec2 solarCentroidPixels{0.0};
+    double captureMilliseconds = 0.0;
+    int peakRed = 0;
+    int measurableSolarPixels = 0;
 };
+
+void measureSolarDisc(LightSample& sample, const std::uint8_t* bytes, bool blueFirst) {
+    const auto redAt = [&](int eastPixel, int downPixel) {
+        constexpr int centerCoordinate = static_cast<int>(imageSide / 2U);
+        const auto pixel = static_cast<std::size_t>(centerCoordinate + downPixel) * imageSide +
+            static_cast<std::size_t>(centerCoordinate + eastPixel);
+        return bytes[4U * pixel + (blueFirst ? 2U : 0U)];
+    };
+    const double background = neutralAgxRadianceByByte[redAt(-5, -5)];
+    for (int downPixel = -5; downPixel < 5; ++downPixel) {
+        for (int eastPixel = -5; eastPixel < 5; ++eastPixel) {
+            const int red = redAt(eastPixel, downPixel);
+            const double radiance = std::max(0.0, neutralAgxRadianceByByte[red] - background);
+            sample.peakRed = std::max(sample.peakRed, red);
+            sample.measurableSolarPixels += red >= 70;
+            sample.solarRadianceSum += radiance;
+            sample.solarCentroidPixels += radiance * glm::dvec2{eastPixel + 0.5, downPixel + 0.5};
+        }
+    }
+    if (sample.solarRadianceSum > 0.0) sample.solarCentroidPixels /= sample.solarRadianceSum;
+}
 
 int brightestChannel(const LightSample& sample) {
     return std::ranges::max(sample.color);
@@ -94,12 +125,13 @@ bool verifySubmergedLight(const render::device::GraphicsDevice& graphicsDevice) 
 
     const bool blueFirst = colorInformation.format == SDL_GPU_TEXTUREFORMAT_B8G8R8A8_UNORM ||
         colorInformation.format == SDL_GPU_TEXTUREFORMAT_B8G8R8A8_UNORM_SRGB;
-    const glm::vec3 sunDirection = glm::normalize(glm::vec3{-0.5f, 0.83f, -0.29f});
+    glm::vec3 sunDirection = glm::normalize(glm::vec3{-0.5f, 0.83f, -0.29f});
     const glm::vec3 up{0.0f, 1.0f, 0.0f};
     const glm::vec3 grazing = glm::normalize(glm::vec3{0.93f, 0.35f, 0.1f});
     const glm::vec3 screenUp{0.0f, 0.0f, 1.0f};
-    const auto projection = camera::computeReversedZProjectionMatrix(0.53f, 1.0f, 0.08f, 2.0e7f);
-    const auto capture = [&](float cameraHeightMeters, glm::vec3 direction, LightSample& sample, float eastMeters = 0.0f) {
+    const auto capture = [&](float cameraHeightMeters, glm::vec3 direction, LightSample& sample, float eastMeters = 0.0f,
+                             float fieldOfViewRadians = 0.53f, bool measureDisc = false) {
+        const auto projection = camera::computeReversedZProjectionMatrix(fieldOfViewRadians, 1.0f, 0.08f, 2.0e7f);
         const glm::vec3 eye{eastMeters, cameraHeightMeters, 0.0f};
         worldState.cameraState.surfacePositionMeters = eye;
         const auto matrix = projection * glm::lookAtRH(eye, eye + direction, screenUp);
@@ -127,12 +159,16 @@ bool verifySubmergedLight(const render::device::GraphicsDevice& graphicsDevice) 
         destination.offset = imageBytes;
         SDL_DownloadFromGPUTexture(copyPass, &source, &destination);
         SDL_EndGPUCopyPass(copyPass);
+        const auto submissionTime = std::chrono::steady_clock::now();
         auto* fence = SDL_SubmitGPUCommandBufferAndAcquireFence(commands);
         renderer.resolveHorizonSubmission(commands, fence != nullptr);
         if (fence == nullptr) {
             return false;
         }
         const bool finished = SDL_WaitForGPUFences(device, true, &fence, 1U);
+        sample.captureMilliseconds = std::chrono::duration<double, std::milli>(
+            std::chrono::steady_clock::now() - submissionTime
+        ).count();
         SDL_ReleaseGPUFence(device, fence);
         if (!finished) {
             return false;
@@ -144,6 +180,7 @@ bool verifySubmergedLight(const render::device::GraphicsDevice& graphicsDevice) 
         const auto* center = bytes + centerPixel * 4U;
         sample.color = {center[blueFirst ? 2 : 0], center[1], center[blueFirst ? 0 : 2]};
         std::memcpy(&sample.depth, center + imageBytes, sizeof(sample.depth));
+        if (measureDisc) measureSolarDisc(sample, bytes, blueFirst);
         SDL_UnmapGPUTransferBuffer(device, transfer.get());
         return true;
     };
@@ -247,7 +284,76 @@ bool verifySubmergedLight(const render::device::GraphicsDevice& graphicsDevice) 
     const bool hotFluid = glowsWithoutLight(magmaBulk) && glowsWithoutLight(magmaUnderside) && magmaUnderside.depth > 0.0f;
     std::printf("[test-gpu] #285 unlit magma bulk/underside red: %d/%d %s\n",
         magmaBulk.color[0], magmaUnderside.color[0], hotFluid ? "(PASS)" : "(FAIL)");
-    return darkWater && litWater && continuousTransition && continuousSlope && hotFluid;
+    // Keep the solar signal below display clipping so the inverse curve measures relative linear radiance.
+    configuration.astronomyConfiguration.enableSolarInsolation = true;
+    configuration.astronomyConfiguration.presentSolarConstantWattsPerSquareMeter = 38.0;
+    if (!uploadFluid(material::MaterialIdentifier::Water, 300.0f)) return false;
+    constexpr float solarFieldOfViewRadians = 62.0f * std::numbers::pi_v<float> / 180.0f;
+    const render::world::CameraSubmergenceState clippedCamera{
+        {0.02f, static_cast<float>(material::computeGpuMaterialTableIndex(material::MaterialIdentifier::Water)), 300.0f, 0.0f},
+        {0.0f, 1.0f, 0.0f, 0.0f}
+    };
+    // The local sheet is depth-clamped before the near plane. Draw the production sky pass alone
+    // to exercise pixels where no local water fragment is emitted.
+    VacuumSkyCapture skyCapture{graphicsDevice, solarFieldOfViewRadians};
+    if (!skyCapture.initialize(imageSide, clippedCamera, simulationEngine.materialTableBuffer())) return false;
+    const auto skyProjection = camera::computeReversedZProjectionMatrix(solarFieldOfViewRadians, 1.0f, 0.08f, 2.0e7f);
+    std::vector<std::uint8_t> skyImage;
+    const float rayStep = 2.0f * std::tan(0.5f * solarFieldOfViewRadians) / imageSide;
+    constexpr std::array phases{glm::vec2{0.0f, 0.0f}, glm::vec2{0.25f, 0.0f},
+        glm::vec2{0.0f, 0.5f}, glm::vec2{0.5f, 0.5f}};
+    bool solarDiscPassed = true;
+    for (const float airZenithRadians : {0.0f, std::numbers::pi_v<float> / 6.0f}) {
+        sunDirection = {std::sin(airZenithRadians), std::cos(airZenithRadians), 0.0f};
+        const float waterZenithRadians = std::asin(std::sin(airZenithRadians) / 1.333f);
+        const glm::vec3 solarRay{std::sin(waterZenithRadians), std::cos(waterZenithRadians), 0.0f};
+        const auto screenRight = glm::normalize(glm::cross(solarRay, screenUp));
+        for (const bool skyPass : {true, false}) {
+            const float depthMeters = skyPass ? clippedCamera.depthMaterialAndTemperature.x : 0.20f;
+            double smallestRadiance = std::numeric_limits<double>::infinity();
+            double largestRadiance = 0.0;
+            glm::dvec2 firstCentroidPixels{0.0};
+            bool footprintPassed = true;
+            for (const auto phase : phases) {
+                const glm::vec3 aim = glm::normalize(solarRay + rayStep * (phase.x * screenRight - phase.y * screenUp));
+                LightSample sample;
+                if (skyPass) {
+                    render::world::SkyDomeUniforms uniforms{};
+                    uniforms.cameraRelativeInverseViewProjection =
+                        glm::inverse(skyProjection * glm::lookAtRH(glm::vec3{0.0f}, aim, screenUp));
+                    uniforms.sunDirectionAndSolarScale = {sunDirection, 0.028f};
+                    uniforms.sunDirectIrradiance = {0.1f, 0.1f, 0.1f, 0.0f};
+                    uniforms.submergedSunDirection = {sunDirection, 0.0f};
+                    if (!skyCapture.render(uniforms, &skyImage, sample.captureMilliseconds)) return false;
+                    measureSolarDisc(sample, skyImage.data(), false);
+                } else if (!capture(-depthMeters, aim, sample, 0.0f, solarFieldOfViewRadians, true)) {
+                    return false;
+                }
+                smallestRadiance = std::min(smallestRadiance, sample.solarRadianceSum);
+                largestRadiance = std::max(largestRadiance, sample.solarRadianceSum);
+                const glm::dvec2 centroidPixels = sample.solarCentroidPixels + glm::dvec2{phase};
+                if (phase.x == 0.0f && phase.y == 0.0f) firstCentroidPixels = centroidPixels;
+                const double centerError = glm::length(centroidPixels);
+                const double centroidDrift = glm::length(centroidPixels - firstCentroidPixels);
+                footprintPassed &= (skyPass || sample.depth > 0.0f) &&
+                    sample.peakRed >= 95 && sample.peakRed < 245 &&
+                    centerError <= 0.15 && centroidDrift <= 0.10;
+                std::printf(
+                    "[test-338] %s water zenith %.3f degrees depth=%.2f m phase=(%.2f,%.2f) radiance=%.5f "
+                    "peak=%d pixels=%d center error=%.3f px drift=%.3f px submit-to-fence=%.3f ms\n",
+                    skyPass ? "sky" : "underside", waterZenithRadians * 180.0f / std::numbers::pi_v<float>,
+                    depthMeters, phase.x, phase.y,
+                    sample.solarRadianceSum, sample.peakRed, sample.measurableSolarPixels, centerError, centroidDrift,
+                    sample.captureMilliseconds
+                );
+            }
+            const double ratio = largestRadiance > 0.0 ? smallestRadiance / largestRadiance : 0.0;
+            const bool passed = footprintPassed && ratio >= 0.96;
+            std::printf("[test-338] integrated disc stability: min/max=%.5f (%s)\n", ratio, passed ? "PASS" : "FAIL");
+            solarDiscPassed &= passed;
+        }
+    }
+    return darkWater && litWater && continuousTransition && continuousSlope && hotFluid && solarDiscPassed;
 }
 
 } // namespace derivean::application::test

@@ -28,6 +28,8 @@ float4 fsMain(SkyDomeVertexOutput input) : SV_Target {
     const float cameraSubmergenceDepthMeters =
         isOrbitalGlobeView ? 0.0 : authoritativeSubmergence.depthMeters;
     if (cameraSubmergenceDepthMeters > 0.0) {
+        const float3 submergedRayRightPerPixel = ddx(viewDirectionUnit);
+        const float3 submergedRayDownPerPixel = ddy(viewDirectionUnit);
         const uint submergedMaterialIndex = min(uint(authoritativeSubmergence.materialIndex + 0.5), 127u);
         const GpuMaterialParameters material = materialTable[submergedMaterialIndex];
         const SubmergedOptics optics = evaluateSubmergedOptics(
@@ -41,7 +43,8 @@ float4 fsMain(SkyDomeVertexOutput input) : SV_Target {
         if (submergedMaterialIndex == kWaterMaterialIndex && projectedRay > 0.0) {
             const float pathMeters = cameraSubmergenceDepthMeters * outwardNormal.y / projectedRay;
             radiance = evaluateSubmergedWaterInterface(
-                optics, viewDirectionUnit, outwardNormal, pathMeters, material.phaseThermalAndOptical.y, skyDomeUniforms
+                optics, viewDirectionUnit, submergedRayRightPerPixel, submergedRayDownPerPixel,
+                outwardNormal, pathMeters, material.phaseThermalAndOptical.y, skyDomeUniforms
             );
         }
         return float4(encodeLinearToSrgb(applyAgxToneMapping(radiance, toneMapExposure)), 1.0);
@@ -52,8 +55,9 @@ float4 fsMain(SkyDomeVertexOutput input) : SV_Target {
     float solarDiscCoverage;
     float3 skyDomeRadiance;
     float3 starlightTransmittance;
-    const float3 skyAndSunRadiance = evaluateSkyAndSunRadiance(
-        viewDirectionUnit, skyDomeUniforms, true, solarDiscCoverage, skyDomeRadiance, starlightTransmittance
+    float3 photosphereRadiance;
+    const float3 skyAndCoronaRadiance = evaluateDirectionalSkyRadiance(
+        viewDirectionUnit, skyDomeUniforms, true, solarDiscCoverage, skyDomeRadiance, starlightTransmittance, photosphereRadiance
     );
 
     // Physical daytime sky luminance suppresses starfield contrast naturally (zero stars in bright 1-bar daylight,
@@ -75,6 +79,6 @@ float4 fsMain(SkyDomeVertexOutput input) : SV_Target {
             starlightTransmittance;
     }
 
-    const float3 toneMappedLinear = applyAgxToneMapping(skyAndSunRadiance + starfieldRadiance, toneMapExposure);
+    const float3 toneMappedLinear = applyAgxToneMapping(skyAndCoronaRadiance + photosphereRadiance + starfieldRadiance, toneMapExposure);
     return float4(encodeLinearToSrgb(toneMappedLinear), 1.0);
 }
