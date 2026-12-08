@@ -1,4 +1,4 @@
-// Cohesive native GPU test runner and benchmark harness with --fast, --only <suite> filter, and per-suite timings (759 lines).
+// Cohesive native GPU test runner and benchmark harness with --fast, --only <suite> filter, and per-suite timings (766 lines).
 #include "AblationExperimentDurationContractTests.hpp"
 #include "CameraSubmergenceTests.hpp"
 #include "CrustAgeOverlayContractTests.hpp"
@@ -22,6 +22,7 @@
 #include "SurfaceFilmThermalContractTests.hpp"
 #include "SurfaceLocalRefluxTests.hpp"
 #include "SurfaceInteriorShiftTests.hpp"
+#include "SurfaceProbeIntersectionTests.hpp"
 #include "SurfaceProbeSamplingTests.hpp"
 #include "SurfaceReadbackRetryTests.hpp"
 #include "SurfaceShiftDepthTests.hpp"
@@ -194,6 +195,8 @@ int main(int argumentCount, char** argumentValues) {
             ok = application::test::verifyThinVoxelCasterShadows(graphicsDevice);
         } else if (std::strcmp(suiteName, "camera-submergence") == 0) {
             ok = application::test::verifyCameraSubmergenceOnRenderedTerrain(graphicsDevice);
+        } else if (std::strcmp(suiteName, "probe-intersection") == 0) {
+            ok = application::test::verifySurfaceProbeIntersections(graphicsDevice);
         } else if (std::strcmp(suiteName, "surface-quad-capacity") == 0) {
             ok = application::test::verifySurfaceQuadCapacity(graphicsDevice);
         } else if (std::strcmp(suiteName, "star-sampling") == 0) {
@@ -557,6 +560,9 @@ int main(int argumentCount, char** argumentValues) {
     const bool cameraSubmergenceVerified = runTimedSuite("cameraSubmergence290", [&]() {
         return application::test::verifyCameraSubmergenceOnRenderedTerrain(graphicsDevice);
     });
+    const bool surfaceProbeIntersectionsVerified = runTimedSuite("surfaceProbeIntersections345", [&]() {
+        return application::test::verifySurfaceProbeIntersections(graphicsDevice);
+    });
     const bool surfaceQuadCapacityVerified = runTimedSuite("surfaceQuadCapacity289", [&]() {
         return application::test::verifySurfaceQuadCapacity(graphicsDevice);
     });
@@ -690,6 +696,7 @@ int main(int argumentCount, char** argumentValues) {
         thinVoxelShadowVerified &&
         surfaceQuadCapacityVerified &&
         cameraSubmergenceVerified &&
+        surfaceProbeIntersectionsVerified &&
         starsVerified &&
         submergedSkyVerified &&
         skyAndSunVerified &&
