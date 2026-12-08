@@ -54,6 +54,7 @@ void handleDesktopViewportEvent(
     SDL_Window* mainWindow,
     ui::DiagnosticHud& diagnosticOverlay,
     engine::camera::CameraState& camera,
+    DesktopInputState& inputState,
     DesktopViewport& viewport
 ) {
     const bool windowSizeChanged = event.type == SDL_EVENT_WINDOW_RESIZED;
@@ -62,6 +63,7 @@ void handleDesktopViewportEvent(
     if (event.windowID != SDL_GetWindowID(mainWindow)) {
         return;
     }
+    const DesktopViewport previousViewport = viewport;
     if (windowSizeChanged || pixelSizeChanged) {
         if (event.data1 <= 0 || event.data2 <= 0) {
             return;
@@ -73,6 +75,11 @@ void handleDesktopViewportEvent(
             viewport.pixelWidth = static_cast<std::uint32_t>(event.data1);
             viewport.pixelHeight = static_cast<std::uint32_t>(event.data2);
         }
+    }
+    if (displayScaleChanged ||
+        viewport.windowWidth != previousViewport.windowWidth || viewport.windowHeight != previousViewport.windowHeight ||
+        viewport.pixelWidth != previousViewport.pixelWidth || viewport.pixelHeight != previousViewport.pixelHeight) {
+        invalidateOrbitalPointerPicking(inputState);
     }
     if ((pixelSizeChanged || displayScaleChanged) && camera.orbitalFlatMapEnabled) {
         constrainFlatMapLatitude(

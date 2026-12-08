@@ -39,7 +39,9 @@ void handleDesktopEvent(
     const bool pixelSizeChanged = event.type == SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED;
     const bool displayScaleChanged = event.type == SDL_EVENT_WINDOW_DISPLAY_SCALE_CHANGED;
     if (windowSizeChanged || pixelSizeChanged || displayScaleChanged) {
-        handleDesktopViewportEvent(event.window, mainWindow, diagnosticOverlay, worldState.cameraState, viewport);
+        handleDesktopViewportEvent(
+            event.window, mainWindow, diagnosticOverlay, worldState.cameraState, inputState, viewport
+        );
         return;
     }
     if (event.type == SDL_EVENT_KEY_DOWN || event.type == SDL_EVENT_KEY_UP) {

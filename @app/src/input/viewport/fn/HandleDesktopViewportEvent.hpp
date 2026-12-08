@@ -1,5 +1,6 @@
 #pragma once
 
+#include "input/type/DesktopInputState.hpp"
 #include "input/type/DesktopViewport.hpp"
 #include "ui/service/DiagnosticHud.hpp"
 #include "camera/type/CameraState.hpp"
@@ -13,6 +14,7 @@ void handleDesktopViewportEvent(
     SDL_Window* mainWindow,
     ui::DiagnosticHud& diagnosticOverlay,
     engine::camera::CameraState& camera,
+    DesktopInputState& inputState,
     DesktopViewport& viewport
 );
 
