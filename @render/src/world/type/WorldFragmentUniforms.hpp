@@ -9,7 +9,7 @@ namespace derivean::render::world {
 struct alignas(16) WorldFragmentUniforms {
     glm::vec4 viewFlags{0.0f, 0.0f, 0.0f, 0.0f};            // x = isOrbitalGlobe [0/1], y = isSurfaceHorizon [0/1], z = domain3ClipHalfSpanMeters, w = atmosphericLightingWeight [0..1]
     glm::vec4 shadingDirection{0.4f, 0.85f, 0.35f, 0.0f};   // xyz = normalized sun direction (ENU in surface mode, ECEF in orbital mode), w = sunElevationSine
-    glm::vec4 horizonClipCenter{0.0f, 0.0f, 0.0f, 0.0f};    // xy = (-remEast3, -remNorth3) center of translated D3 footprint
+    glm::vec4 horizonClipCenterAndPlanetRadius{0.0f};         // xy = translated D3 footprint center, z = planet radius [m]
     SurfaceGrainUniforms surfaceGrain{};
     glm::vec4 cameraPositionAndExposure{0.0f}; // xyz = active camera position (m), w = frame AgX exposure
     glm::vec4 sunDirectRadiance{2.6f, 2.5f, 2.3f, 0.0f};     // rgb = Beer-Lambert direct solar irradiance, w = surfaceAtmosphericOpticalDepthScale (P / 101,325 Pa)

@@ -1,8 +1,9 @@
-// Shared offscreen horizon captures compare lithology, depth-weighted phase and thermal emission across LODs (541 lines).
+// Shared offscreen horizon captures compare lithology, depth-weighted phase and thermal emission across LODs (649 lines).
 #include "HorizonLithologyContractTests.hpp"
 
 #include "camera/fn/CameraOperations.hpp"
 #include "device/service/GraphicsDevice.hpp"
+#include "globe/constant/OrbitalGlobeRenderRadius.hpp"
 #include "gpu/constant/GpuSurfaceDomainConstants.hpp"
 #include "material/fn/PhaseEquilibrium.hpp"
 #include "math/fn/Vector3DoubleOperations.hpp"
@@ -19,6 +20,7 @@
 #include <cmath>
 #include <cstdio>
 #include <memory>
+#include <numbers>
 
 namespace derivean::application::test {
 
@@ -51,10 +53,11 @@ bool captureHorizon(
     SDL_GPUTexture* colorTarget,
     SDL_GPUTexture* depthTarget,
     SDL_GPUTransferBuffer* download,
-    HorizonCapture& capture
+    HorizonCapture& capture,
+    float farPlaneDistance = 750000.0f
 ) {
     const auto viewProjection = engine::camera::computeReversedZProjectionMatrix(
-        world.cameraState.verticalFieldOfViewRadians, 1.0f, 0.08f, 750000.0f
+        world.cameraState.verticalFieldOfViewRadians, 1.0f, 0.08f, farPlaneDistance
     ) * engine::camera::computeCameraViewMatrix(world.cameraState, world.activeViewMode);
     const auto cameraPosition = engine::camera::computeActiveCameraPosition(world.cameraState, world.activeViewMode);
     const auto device = graphicsDevice.deviceHandle();
@@ -374,6 +377,108 @@ bool verifyInterpolatedHorizonEmission(
     return passed && subdivisionDifference <= 1;
 }
 
+bool verifyMoltenHorizonEmission(
+    const render::device::GraphicsDevice& graphicsDevice,
+    render::world::WorldRenderer& renderer,
+    engine::world::SimulationWorldState& world,
+    SDL_GPUTexture* colorTarget,
+    SDL_GPUTexture* depthTarget,
+    SDL_GPUTransferBuffer* download
+) {
+    constexpr double temperatureKelvin = 1800.0;
+    const auto moltenGranite = simulation::material::makeMoltenMaterial(MaterialIdentifier::Granite);
+    world.planetConfiguration.primaryFluidMaterial = MaterialIdentifier::Granite;
+    world.planetConfiguration.astronomyConfiguration.enableSolarInsolation = false;
+    auto& initialState = world.initialPlanetState;
+    initialState = simulation::planet::initializePlanetState(world.planetGrid, world.planetConfiguration);
+    const double depthMeters = world.planetConfiguration.referenceFluidDepthMeters;
+    const double columnEnthalpy = depthMeters * simulation::material::computeSpecificEnthalpyEquivalentKelvin(
+        temperatureKelvin, MaterialIdentifier::Granite
+    );
+    std::ranges::fill(initialState.bedrockElevationMeters, 0.0);
+    std::ranges::fill(initialState.fluidDepthMeters, depthMeters);
+    std::ranges::fill(initialState.depthTemperatureProduct, columnEnthalpy);
+    std::ranges::fill(initialState.temperatureKelvin, temperatureKelvin);
+    std::ranges::fill(initialState.solidFraction, 0.0);
+    std::ranges::fill(initialState.cellMaterialIdentifiers, moltenGranite);
+    initialState.surfaceAtmosphericPressurePascals = 0.0;
+    world.currentPlanetState = initialState;
+    world.surfaceAnchor = engine::voxel::buildSurfaceAnchorAtDirection(world.planetGrid, {1.0, 0.0, 0.0});
+
+    render::simulation::GpuSimulationEngine simulationEngine;
+    if (!simulationEngine.initialize(graphicsDevice, world) || !simulationEngine.syncCurrentPlanetStateBlocking(world)) {
+        std::fprintf(stderr, "[test-gpu] FAILED (#332 molten sphere fixture upload)\n");
+        return false;
+    }
+
+    const float planetRadiusMeters = static_cast<float>(world.planetConfiguration.planetRadiusMeters);
+    constexpr float sixtyDegreesRadians = std::numbers::pi_v<float> / 3.0f;
+    constexpr float fortyFiveDegreesRadians = std::numbers::pi_v<float> / 4.0f;
+    constexpr float orbitalAltitudeMeters = 10000000.0f;
+    constexpr float blendAltitudeMeters = 65000.0f;
+    const float farPlaneMeters = orbitalAltitudeMeters + 2.0f * planetRadiusMeters;
+    const auto capture = [&](HorizonCapture& observation, float farPlane = 750000.0f) {
+        return captureHorizon(graphicsDevice, renderer, simulationEngine, world, colorTarget, depthTarget,
+                              download, observation, farPlane);
+    };
+    engine::world::switchActiveViewMode(world, engine::camera::ViewMode::SurfaceVoxels);
+    world.cameraState.isWalkModeEnabled = false;
+    world.cameraState.surfaceYawRadians = std::numbers::pi_v<float> / 2.0f;
+    const auto captureFromSurfaceFrame = [&](float angleRadians, float cameraHeightMeters, bool useVerticalRay,
+                                             HorizonCapture& observation) {
+        const float targetEastMeters = planetRadiusMeters * std::sin(angleRadians);
+        const float targetUpMeters = planetRadiusMeters * (std::cos(angleRadians) - 1.0f);
+        // The translated vertical ray holds the renderer's blend height fixed even off-axis.
+        const float cameraEastMeters = useVerticalRay ? targetEastMeters : 0.0f;
+        world.cameraState.surfacePositionMeters = {cameraEastMeters, cameraHeightMeters, 0.0f};
+        world.cameraState.surfacePitchRadians = std::atan2(targetUpMeters - cameraHeightMeters,
+                                                           targetEastMeters - cameraEastMeters);
+        return capture(observation, farPlaneMeters);
+    };
+    HorizonCapture flightOverAnchor;
+    HorizonCapture flightSixtyDegrees;
+    HorizonCapture blendOverAnchor;
+    HorizonCapture blendFortyFiveDegrees;
+    if (!captureFromSurfaceFrame(0.0f, orbitalAltitudeMeters, false, flightOverAnchor) ||
+        !captureFromSurfaceFrame(sixtyDegreesRadians, orbitalAltitudeMeters, false, flightSixtyDegrees) ||
+        !captureFromSurfaceFrame(0.0f, blendAltitudeMeters, true, blendOverAnchor) ||
+        !captureFromSurfaceFrame(fortyFiveDegreesRadians, blendAltitudeMeters, true, blendFortyFiveDegrees)) {
+        std::fprintf(stderr, "[test-gpu] FAILED (#332 molten horizon readback): %s\n", SDL_GetError());
+        return false;
+    }
+
+    engine::world::switchActiveViewMode(world, engine::camera::ViewMode::OrbitalGlobe);
+    world.cameraState.orbitalElevationRadians = 0.0f;
+    world.cameraState.orbitalDistanceUnits = engine::globe::orbitalGlobeRenderRadius *
+        (1.0f + orbitalAltitudeMeters / planetRadiusMeters);
+    world.cameraState.orbitalAzimuthRadians = 0.0f;
+    HorizonCapture orbitOverAnchor;
+    HorizonCapture orbitSixtyDegrees;
+    const bool capturedAnchorInOrbit = capture(orbitOverAnchor);
+    world.cameraState.orbitalAzimuthRadians = -sixtyDegreesRadians;
+    if (!capturedAnchorInOrbit || !capture(orbitSixtyDegrees)) {
+        std::fprintf(stderr, "[test-gpu] FAILED (#332 molten orbit readback): %s\n", SDL_GetError());
+        return false;
+    }
+
+    const int orbitalVariation = maximumColorDifference(orbitOverAnchor.pixel, orbitSixtyDegrees.pixel);
+    const int flightVariation = maximumColorDifference(flightOverAnchor.pixel, flightSixtyDegrees.pixel);
+    const int flightToOrbit = maximumColorDifference(flightOverAnchor.pixel, orbitOverAnchor.pixel);
+    const int blendVariation = maximumColorDifference(blendOverAnchor.pixel, blendFortyFiveDegrees.pixel);
+    const int retainedContrast = maximumColorDifference(blendOverAnchor.pixel, orbitOverAnchor.pixel);
+    // At these footprints the shader filters out grain. Permit one 8-bit display code for rounding.
+    // The bright controls prevent a missing draw from appearing to match across views.
+    const bool passed = std::max({orbitOverAnchor.pixel[0], orbitOverAnchor.pixel[1], orbitOverAnchor.pixel[2]}) > 150 &&
+        std::max({blendOverAnchor.pixel[0], blendOverAnchor.pixel[1], blendOverAnchor.pixel[2]}) > 100 &&
+        orbitalVariation <= 1 && flightVariation <= 1 && flightToOrbit <= 1 && blendVariation <= 1 && retainedContrast > 5;
+    std::printf(
+        "[test-gpu] #332 molten sphere max channel deltas: orbit 0/60=%d, flight 0/60=%d, flight/orbit=%d, "
+        "blend 0/45=%d, blend/orbit=%d (%s)\n",
+        orbitalVariation, flightVariation, flightToOrbit, blendVariation, retainedContrast, passed ? "PASS" : "FAIL"
+    );
+    return passed;
+}
+
 } // namespace
 
 bool verifyHorizonLithology(const render::device::GraphicsDevice& graphicsDevice) {
@@ -535,7 +640,10 @@ bool verifyHorizonLithology(const render::device::GraphicsDevice& graphicsDevice
     const bool interpolatedEmissionMatches = verifyInterpolatedHorizonEmission(
         graphicsDevice, renderer, colorTarget.get(), depthTarget.get(), download.get()
     );
-    return passed && phaseMatches && depthWeightedPhaseMatches && interpolatedEmissionMatches;
+    const bool moltenHorizonMatches = verifyMoltenHorizonEmission(
+        graphicsDevice, renderer, world, colorTarget.get(), depthTarget.get(), download.get()
+    );
+    return passed && phaseMatches && depthWeightedPhaseMatches && interpolatedEmissionMatches && moltenHorizonMatches;
 }
 
 } // namespace derivean::application::test
