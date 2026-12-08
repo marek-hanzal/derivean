@@ -1,3 +1,4 @@
+// Uses one offscreen renderer and readback fixture to compare voxel and heightfield casters across the D0/D1 boundary (260 lines).
 #include "VoxelShadowCasterTests.hpp"
 
 #include "gpu/constant/GpuSurfaceDomainConstants.hpp"
@@ -116,13 +117,14 @@ bool verifyThinVoxelCasterShadows(const render::device::GraphicsDevice& graphics
         }
     }
 
-    const glm::vec3 eyeMeters{3.0f, 12.0f, 0.0f};
     const glm::vec3 sunDirection = glm::normalize(glm::vec3{-1.0f, sunElevationTangent, 0.0f});
-    const glm::mat4 viewProjection = glm::orthoRH_ZO(-6.0f, 6.0f, -3.0f, 3.0f, 80.0f, 0.5f) *
-        glm::lookAtRH(eyeMeters, glm::vec3{3.0f, 0.0f, 0.0f}, glm::vec3{0.0f, 0.0f, -1.0f});
     const bool usesBlueFirst = colorInformation.format == SDL_GPU_TEXTUREFORMAT_B8G8R8A8_UNORM ||
         colorInformation.format == SDL_GPU_TEXTUREFORMAT_B8G8R8A8_UNORM_SRGB;
-    const auto captureLuminance = [&](ColumnLuminances& luminances, double& frameMilliseconds) {
+    const auto captureLuminance = [&](float originEastMeters, ColumnLuminances& luminances, double& frameMilliseconds) {
+        const float centerEastMeters = originEastMeters + 3.0f;
+        const glm::vec3 eyeMeters{centerEastMeters, 12.0f, 0.0f};
+        const glm::mat4 viewProjection = glm::orthoRH_ZO(-6.0f, 6.0f, -3.0f, 3.0f, 80.0f, 0.5f) *
+            glm::lookAtRH(eyeMeters, glm::vec3{centerEastMeters, 0.0f, 0.0f}, glm::vec3{0.0f, 0.0f, -1.0f});
         const auto start = std::chrono::steady_clock::now();
         SDL_GPUCommandBuffer* commands = SDL_AcquireGPUCommandBuffer(device);
         if (commands == nullptr) {
@@ -180,7 +182,7 @@ bool verifyThinVoxelCasterShadows(const render::device::GraphicsDevice& graphics
             }
         }
         if (!simulationEngine.uploadSurfaceStatesBlocking(surfaceStates) ||
-            !captureLuminance(captures[scene], frameMilliseconds[scene])) {
+            !captureLuminance(0.0f, captures[scene], frameMilliseconds[scene])) {
             std::fprintf(stderr, "[test-271] Rendering wall width %u failed: %s\n", wallWidthsInVoxels[scene], SDL_GetError());
             return false;
         }
@@ -206,7 +208,53 @@ bool verifyThinVoxelCasterShadows(const render::device::GraphicsDevice& graphics
         open, thin, wide, thinEndMeters, wideEndMeters, expectedEndMeters,
         frameMilliseconds[0], frameMilliseconds[1], frameMilliseconds[2], passed ? "PASS" : "FAIL"
     );
-    return passed;
+    // Put the wall in D1, just west of D0's -32 m boundary. The receiver strip spans both domains.
+    constexpr float coarseOriginEastMeters = -34.0f;
+    constexpr std::uint32_t coarseWallEndColumn = center - 34U;
+    std::array<ColumnLuminances, 4> coarseCaptures{};
+    std::array<double, coarseCaptures.size()> coarseFrameMilliseconds{};
+    constexpr std::array coarseWallWidthsInCells{0U, 1U, 1U, 4U};
+    constexpr std::array coarseWallOffsetsInCells{0U, 0U, 1U, 0U};
+    for (std::size_t scene = 0U; scene < coarseCaptures.size(); ++scene) {
+        const auto wallEndColumn = coarseWallEndColumn - coarseWallOffsetsInCells[scene];
+        for (auto row = center - 20U; row < center + 20U; ++row) {
+            for (auto column = coarseWallEndColumn - 4U; column < coarseWallEndColumn; ++column) {
+                const bool withinWall = column >= wallEndColumn - coarseWallWidthsInCells[scene] &&
+                    column < wallEndColumn;
+                surfaceStates[gpu::gpuSurfaceCellsPerDomain + row * dimension + column].bedrockElevationMeters =
+                    withinWall ? 4.0f : 0.0f;
+            }
+        }
+        if (!simulationEngine.uploadSurfaceStatesBlocking(surfaceStates) ||
+            !captureLuminance(coarseOriginEastMeters, coarseCaptures[scene], coarseFrameMilliseconds[scene])) {
+            std::fprintf(stderr, "[test-310] Rendering D1 wall failed: %s\n", SDL_GetError());
+            return false;
+        }
+    }
+
+    bool coarsePassed = true;
+    // At 4.65 m the old 2 m averaged caster should miss. The other strips straddle the D0/D1 boundary.
+    for (const float receiverEastMeters : {1.5f, 2.5f, 4.65f}) {
+        std::array<double, coarseCaptures.size()> luminances{};
+        for (std::size_t scene = 0U; scene < coarseCaptures.size(); ++scene) {
+            luminances[scene] = averageLuminance(
+                coarseCaptures[scene], receiverEastMeters - 0.15f, receiverEastMeters + 0.15f
+            );
+        }
+        const bool receiverPassed = luminances[0] - luminances[3] >= 30.0 &&
+            std::abs(luminances[1] - luminances[3]) <= 12.0 && std::abs(luminances[2] - luminances[3]) <= 12.0;
+        std::printf(
+            "[test-310] luminance at %.2f m (open/thin odd/thin even/wide)=%.1f/%.1f/%.1f/%.1f (%s)\n",
+            receiverEastMeters, luminances[0], luminances[1], luminances[2], luminances[3],
+            receiverPassed ? "PASS" : "FAIL"
+        );
+        coarsePassed = receiverPassed && coarsePassed;
+    }
+    std::printf(
+        "[test-310] frame+readback (open/thin odd/thin even/wide)=%.2f/%.2f/%.2f/%.2f ms\n",
+        coarseFrameMilliseconds[0], coarseFrameMilliseconds[1], coarseFrameMilliseconds[2], coarseFrameMilliseconds[3]
+    );
+    return passed && coarsePassed;
 }
 
 } // namespace derivean::application::test
