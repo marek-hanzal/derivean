@@ -1,4 +1,4 @@
-// Cohesive offscreen regression for material-driven surface motion, mixed boundaries, and downsampled surface geometry (274 lines).
+// Cohesive offscreen surface regression for material-driven motion, geometry seams, and anchor-stable shading (319 lines).
 #include "GpuContractTests.hpp"
 
 #include "camera/fn/CameraOperations.hpp"
@@ -268,7 +268,52 @@ bool verifyNearSurfaceMotion(const render::device::GraphicsDevice& graphicsDevic
     const bool mixedWallSealed = std::abs(actualWallDepth - expectedWallDepth) < 1.0e-5f;
     std::printf("[test-gpu] #244 mixed rigid and sandy edge: %s | reversed depth %.8f expected %.8f\n",
         mixedWallSealed ? "PASS" : "FAIL", actualWallDepth, expectedWallDepth);
-    return waterMoved && blocksPreserved && nearSandMoved && sandMoved && mixedWallSealed;
+
+    if (!installSurface(material::MaterialIdentifier::Granite, 0.0f)) {
+        return false;
+    }
+    // At this height the image sees the flat D0 plane. A shift by two D0 cells leaves its
+    // geometry identical, so committing the shift only changes the frame used to draw it.
+    constexpr glm::vec3 grainEye{0.25f, 2.0f, 0.50f};
+    const glm::vec3 grainDirection = glm::normalize(glm::vec3{0.27f, -0.78f, -0.56f});
+    const auto captureGrain = [&](glm::dvec2 origin, glm::dvec2 pendingShift, glm::vec3 eye, RenderedFrame& frame) {
+        worldState.surfaceAnchor.grainOriginEastMeters = origin.x;
+        worldState.surfaceAnchor.grainOriginNorthMeters = origin.y;
+        worldState.pendingGpuShiftEastMeters = pendingShift.x;
+        worldState.pendingGpuShiftNorthMeters = pendingShift.y;
+        return captureFrame(eye, grainDirection, wallUp, frame);
+    };
+    bool grainStable = true;
+    for (const auto& shift : std::array{glm::dvec2{0.25, 0.0}, glm::dvec2{0.0, -0.25}}) {
+        const glm::dvec2 originalOrigin = shift.x != 0.0 ? glm::dvec2{4095.875, 13.0} : glm::dvec2{9.0, -4095.875};
+        const glm::vec3 shiftedEye = grainEye - glm::vec3{static_cast<float>(shift.x), 0.0f, -static_cast<float>(shift.y)};
+        RenderedFrame original, pending, committed, differentSite;
+        if (!captureGrain(originalOrigin, {}, grainEye, original) ||
+            !captureGrain(originalOrigin + shift, shift, shiftedEye, pending) ||
+            !captureGrain(originalOrigin + shift, {}, shiftedEye, committed) ||
+            !captureGrain(originalOrigin + glm::dvec2{17.125, -9.625}, {}, grainEye, differentSite)) {
+            return false;
+        }
+        const std::size_t changedPending = countChangedPixels(original.colors, pending.colors);
+        const std::size_t changedCommitted = countChangedPixels(original.colors, committed.colors);
+        const std::size_t changedAtDifferentSite = countChangedPixels(original.colors, differentSite.colors);
+        const std::size_t covered = static_cast<std::size_t>(std::ranges::count_if(
+            original.depths, [](float distance) { return distance > 0.0f; }
+        ));
+        // A two-code-value threshold ignores small raster and shading roundoff on either backend.
+        // The shifted-site control proves the scene is sensitive to grain phase.
+        constexpr std::size_t pixelCount = imageSide * imageSide;
+        const bool sameSite = changedPending < pixelCount / 100 && changedCommitted < pixelCount / 100;
+        const bool informativeScene = covered == pixelCount && changedAtDifferentSite > pixelCount / 4;
+        const bool passed = sameSite && informativeScene;
+        std::printf(
+            "[test-gpu] #307 %s wrap: pending=%zu committed=%zu different-site=%zu covered=%zu/%zu (%s)\n",
+            shift.x != 0.0 ? "positive east" : "negative north", changedPending, changedCommitted,
+            changedAtDifferentSite, covered, pixelCount, passed ? "PASS" : "FAIL"
+        );
+        grainStable = grainStable && passed;
+    }
+    return waterMoved && blocksPreserved && nearSandMoved && sandMoved && mixedWallSealed && grainStable;
 }
 
 } // namespace derivean::application::test

@@ -1,5 +1,7 @@
 #pragma once
 
+#include "world/type/SurfaceGrainUniforms.hpp"
+
 #include <glm/vec4.hpp>
 
 namespace derivean::render::world {
@@ -8,7 +10,7 @@ struct alignas(16) WorldFragmentUniforms {
     glm::vec4 viewFlags{0.0f, 0.0f, 0.0f, 0.0f};            // x = isOrbitalGlobe [0/1], y = isSurfaceHorizon [0/1], z = domain3ClipHalfSpanMeters, w = atmosphericLightingWeight [0..1]
     glm::vec4 shadingDirection{0.4f, 0.85f, 0.35f, 0.0f};   // xyz = normalized sun direction (ENU in surface mode, ECEF in orbital mode), w = sunElevationSine
     glm::vec4 horizonClipCenter{0.0f, 0.0f, 0.0f, 0.0f};    // xy = (-remEast3, -remNorth3) center of translated D3 footprint
-    glm::vec4 grainOriginMeters{0.0f, 0.0f, 0.0f, 0.0f};    // xy = wrapped anchor world (east, north) m for locked per-voxel grain
+    SurfaceGrainUniforms surfaceGrain{};
     glm::vec4 cameraPositionAndExposure{0.0f}; // xyz = active camera position (m), w = frame AgX exposure
     glm::vec4 sunDirectRadiance{2.6f, 2.5f, 2.3f, 0.0f};     // rgb = Beer-Lambert direct solar irradiance, w = surfaceAtmosphericOpticalDepthScale (P / 101,325 Pa)
     glm::vec4 skyAmbientRadiance{0.24f, 0.44f, 0.78f, 0.0f}; // rgb = zenith hemisphere sky fill, w = cameraSubmergenceDepthMeters (#127)
@@ -20,6 +22,6 @@ struct alignas(16) WorldFragmentUniforms {
     glm::vec4 orbitalPlayerFlatPose{0.0f}; // xy = longitude and latitude, zw = heading in chart coordinates
     glm::vec4 orbitalDiagnosticParameters{0.0f, 0.0f, 0.0f, 0.0f}; // x = orbitalDiagnosticOverlayMode [0..9]
 };
-static_assert(sizeof(WorldFragmentUniforms) == 224U);
+static_assert(sizeof(WorldFragmentUniforms) == 288U);
 
 } // namespace derivean::render::world
