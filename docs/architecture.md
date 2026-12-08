@@ -19,6 +19,8 @@ The map arrow uses the surface player position relative to the terrain anchor an
 
 On the flat map a player at either pole faces into the map along the meridian selected by their tangent heading. At and near both poles, the renderer moves only the displayed latitude of the compass inward as needed to fit the rotated tip, both shoulders and the antialiased outline inside the geographic edge.
 
+On the globe, the rasterizer clips the marker at the edge of the viewport. The vertex shader culls a marker outside the horizontal or vertical view only once its entire display-scaled quad is outside.
+
 The desktop event loop updates window dimensions and drawable pixel dimensions as SDL supplies each event. Picking and dragging normalize pointer coordinates in window units and project them with the current drawable aspect ratio. Rendering derives the same aspect ratio from the acquired swapchain texture. [SDL viewport credits](credits.md#third-party-libraries--fonts)
 
 The GPU readback publishes the collision probe to the world. On reanchor the world translates its patch center into the new frame and uses it until a probe for that generation arrives. HUD inspection reads its snapshot without publishing collision data.
