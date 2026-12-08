@@ -14,6 +14,7 @@ std::optional<DesktopViewport> readDesktopViewport(SDL_Window* window) noexcept;
 float computeWindowPixelDensity(const DesktopViewport& viewport) noexcept;
 float computeDrawableAspectRatio(std::uint32_t pixelWidth, std::uint32_t pixelHeight) noexcept;
 void applyViewModePointerCapture(SDL_Window* window, engine::camera::ViewMode viewMode) noexcept;
+void cancelSurfaceSpaceInput(DesktopInputState& inputState) noexcept;
 
 // Processes a single polled SDL desktop event (window resize, keyboard shortcuts, HUD clicks, globe orbit/land, mouse look).
 void handleDesktopEvent(

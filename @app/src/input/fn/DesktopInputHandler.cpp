@@ -1,4 +1,4 @@
-// Cohesive SDL3 desktop event router for window metrics, orbital map selection and panning, surface camera controls, and time-warp shortcuts (451 lines).
+// Cohesive SDL3 desktop event router for window metrics, orbital map selection and panning, surface gestures and camera controls, and time-warp shortcuts (475 lines).
 #include "input/fn/DesktopInputHandler.hpp"
 
 #include "camera/fn/CameraOperations.hpp"
@@ -27,6 +27,15 @@ void constrainFlatMapLatitude(engine::camera::CameraState& camera, float viewpor
     camera.orbitalFlatCenterLatRadians = engine::globe::clampOrbitalFlatMapCenterLatitude(
         camera.orbitalFlatCenterLatRadians, projectionScale.y
     );
+}
+
+void toggleSurfaceLocomotionMode(
+    engine::world::SimulationWorldState& worldState,
+    DesktopInputState& inputState
+) noexcept {
+    worldState.cameraState.isWalkModeEnabled = !worldState.cameraState.isWalkModeEnabled;
+    worldState.playerLocomotion.verticalVelocityMetersPerSecond = 0.0f;
+    cancelSurfaceSpaceInput(inputState);
 }
 
 } // namespace
@@ -63,6 +72,11 @@ void applyViewModePointerCapture(SDL_Window* window, engine::camera::ViewMode vi
     SDL_SetWindowRelativeMouseMode(window, shouldLockPointer);
 }
 
+void cancelSurfaceSpaceInput(DesktopInputState& inputState) noexcept {
+    inputState.lastSurfaceSpacePressTimestampSeconds.reset();
+    inputState.jumpQueued = false;
+}
+
 void handleDesktopEvent(
     const SDL_Event& event,
     SDL_Window* mainWindow,
@@ -74,6 +88,12 @@ void handleDesktopEvent(
 ) {
     if (event.type == SDL_EVENT_QUIT) {
         inputState.applicationRunning = false;
+        return;
+    }
+
+    // SDL_EventType defines keyboard focus loss for each window (docs/credits.md).
+    if (event.type == SDL_EVENT_WINDOW_FOCUS_LOST && event.window.windowID == SDL_GetWindowID(mainWindow)) {
+        cancelSurfaceSpaceInput(inputState);
         return;
     }
 
@@ -113,6 +133,7 @@ void handleDesktopEvent(
 
     if (event.type == SDL_EVENT_KEY_DOWN && !event.key.repeat) {
         const SDL_Keycode keyCode = event.key.key;
+        const auto previousViewMode = worldState.activeViewMode;
         if (keyCode == SDLK_ESCAPE) {
             if (worldState.activeViewMode == engine::camera::ViewMode::OrbitalGlobe) {
                 engine::world::switchActiveViewMode(worldState, engine::camera::ViewMode::SurfaceVoxels);
@@ -133,13 +154,13 @@ void handleDesktopEvent(
         } else if (keyCode == SDLK_SPACE) {
             if (worldState.activeViewMode == engine::camera::ViewMode::OrbitalGlobe) {
                 worldState.isSimulationPaused = !worldState.isSimulationPaused;
-            } else if (currentWallClockSeconds - inputState.lastSpacePressTimestampSeconds <= kDoubleSpaceWindowSeconds) {
-                worldState.cameraState.isWalkModeEnabled = !worldState.cameraState.isWalkModeEnabled;
-                worldState.playerLocomotion.verticalVelocityMetersPerSecond = 0.0f;
-                inputState.jumpQueued = false;
-                inputState.lastSpacePressTimestampSeconds = -1.0e9;
+            } else if (
+                inputState.lastSurfaceSpacePressTimestampSeconds &&
+                currentWallClockSeconds - *inputState.lastSurfaceSpacePressTimestampSeconds <= kDoubleSpaceWindowSeconds
+            ) {
+                toggleSurfaceLocomotionMode(worldState, inputState);
             } else {
-                inputState.lastSpacePressTimestampSeconds = currentWallClockSeconds;
+                inputState.lastSurfaceSpacePressTimestampSeconds = currentWallClockSeconds;
                 if (worldState.cameraState.isWalkModeEnabled) {
                     inputState.jumpQueued = true;
                 }
@@ -223,9 +244,12 @@ void handleDesktopEvent(
                     worldState.cameraState.orbitalFlatCenterLatRadians = 0.0f;
                 }
             } else {
-                worldState.cameraState.isWalkModeEnabled = !worldState.cameraState.isWalkModeEnabled;
-                worldState.playerLocomotion.verticalVelocityMetersPerSecond = 0.0f;
+                toggleSurfaceLocomotionMode(worldState, inputState);
             }
+        }
+        // A departure and return can both be handled before the next movement update.
+        if (worldState.activeViewMode != previousViewMode) {
+            cancelSurfaceSpaceInput(inputState);
         }
         return;
     }
@@ -415,7 +439,7 @@ void applySurfaceKeyboardMovement(
     double frameDeltaSeconds
 ) {
     if (worldState.activeViewMode != engine::camera::ViewMode::SurfaceVoxels) {
-        inputState.jumpQueued = false;
+        cancelSurfaceSpaceInput(inputState);
         return;
     }
 

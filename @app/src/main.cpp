@@ -1,4 +1,4 @@
-// Cohesive SDL desktop loop ordering input, frame preparation, camera projection and GPU presentation (258 lines).
+// Cohesive SDL desktop loop ordering input, frame preparation, camera projection and GPU presentation (261 lines).
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
 #include "camera/fn/CameraOperations.hpp"
 #include "device/service/GraphicsDevice.hpp"
@@ -139,6 +139,9 @@ int main(int /*argumentCount*/, char** /*argumentValues*/) {
         }
         if (const auto requestedWarpRate = diagnosticOverlay.consumePendingWarpRateSecondsPerRealSecond()) {
             engine::world::setOrbitalWarpRate(worldState, *requestedWarpRate);
+        }
+        if (worldState.activeViewMode != viewModeBeforeTransition) {
+            application::input::cancelSurfaceSpaceInput(inputState);
         }
         if (const auto requestedOverlayMode = diagnosticOverlay.consumePendingOrbitalDiagnosticOverlayMode()) {
             worldState.cameraState.orbitalDiagnosticOverlayMode = *requestedOverlayMode;
