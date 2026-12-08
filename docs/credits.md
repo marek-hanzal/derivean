@@ -13,6 +13,15 @@ References to the retired local surface, shadow cascades, and anchor reprojectio
 - **COMSOL AB (2017).** *COMSOL Multiphysics Reference Manual, version 5.3a.* [Linear Elastic Material](https://doc.comsol.com/5.3a/doc/com.comsol.help.comsol/COMSOL_ReferenceManual.pdf#page=863).
   - **Informs:** The isotropic relation between Young's, bulk and shear moduli used to convert the measurements.
 
+## Solid plasticity
+
+- **Jönköping University.** *Applied Mechanics*, Chapter 9.18, [Plasticity](https://mechanics.ju.se/SolidMechanics/Plasticity.html).
+  - **Informs:** The one-dimensional elastic spring and ideal plastic response in `@simulation/src/elastoplastic-shear/fn/AdvanceElastoplasticShear.cpp`.
+- **Roylance, D. (2001).** *Yield and Plastic Flow*. MIT 3.11, Mechanics of Materials. [Von Mises uniaxial and shear yield](https://ocw.mit.edu/courses/3-11-mechanics-of-materials-fall-1999/913c0305981479e7474e1a229f53d2d9_MIT3_11F99_yield.pdf#page=5).
+  - **Informs:** The equivalent-stress conversion in `@simulation/src/olivine-shear-reference/constant/OlivineShearReference.hpp`.
+- **Demouchy, S., Thieme, M., Barou, F., Beausir, B., Taupin, V., & Cordier, P. (2023).** *Dislocation and disclination densities in experimentally deformed polycrystalline olivine*. European Journal of Mineralogy, 35, 219–236. [Table 1](https://ejm.copernicus.org/articles/35/219/2023/#T1).
+  - **Informs:** The measured differential stress, temperature, confining pressure and strain condition of CMT16-6 SIII for the yield proxy in `@simulation/src/olivine-shear-reference/constant/OlivineShearReference.hpp`.
+
 ## Viscous loading
 
 - **MIT OpenCourseWare (2013).** *Couette & Poiseuille Flows.* MIT 2.25 Advanced Fluid Mechanics, handout dated 2008. [Course notes](https://ocw.mit.edu/courses/2-25-advanced-fluid-mechanics-fall-2013/1a114d602956fa0dd328155f9b45f93d_MIT2_25F13_Couet_and_Pois.pdf#page=1).
