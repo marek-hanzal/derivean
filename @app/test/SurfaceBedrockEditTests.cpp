@@ -1,4 +1,4 @@
-// The GPU edit fixture checks the same material authority through bedrock, depth and explicit phase edits (258 lines).
+// The GPU edit fixture checks the same material authority through bedrock, depth and explicit phase edits (273 lines).
 #include "SurfaceBedrockEditTests.hpp"
 #include "device/service/GraphicsDevice.hpp"
 #include "gpu/constant/GpuSurfaceDomainConstants.hpp"
@@ -234,6 +234,21 @@ bool verifyMaterialOverridePhases(const render::device::GraphicsDevice& graphics
     passed = advanceFiveLiveSteps() && verifyColumn(
         "edited water after five live steps", frozenWaterTemperatureKelvin, MaterialIdentifier::Ice, MaterialIdentifier::Water
     ) && passed;
+
+    auto dryWaterSubstrate = dryCell;
+    dryWaterSubstrate.gpuMaterialIndex = materialSlot(MaterialIdentifier::Bedrock);
+    dryWaterSubstrate.temperatureKelvin = frozenWaterTemperatureKelvin;
+    dryWaterSubstrate.solidFraction = 1.0f;
+    std::fill(dryStates.begin(), dryStates.end(), dryWaterSubstrate);
+    auto rewetEdit = edit;
+    rewetEdit.overrideGpuMaterialIndex = voxel::SurfaceLocalModification{}.overrideGpuMaterialIndex;
+    rewetEdit.overrideTemperatureKelvin = frozenWaterTemperatureKelvin;
+    if (!simulationEngine.uploadSurfaceStatesBlocking(dryStates) ||
+        !simulationEngine.applyLocalSurfaceModification(worldState, rewetEdit)) {
+        return false;
+    }
+    passed = verifyColumn("#358 rewetted bedrock", frozenWaterTemperatureKelvin,
+                          MaterialIdentifier::Ice, MaterialIdentifier::Water) && passed;
 
     // Seed cold, fully solid water with the stale pre-fix visible slot to exercise live retention independently.
     auto legacyCell = dryCell;

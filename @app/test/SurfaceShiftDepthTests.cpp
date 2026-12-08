@@ -1,8 +1,9 @@
-// Cohesive GPU surface-shift depth, dry material and boundary ledger regressions sharing one fixture (274 lines).
+// Cohesive GPU surface-shift depth, dry material and boundary ledger regressions sharing one fixture (381 lines).
 #include "SurfaceShiftDepthTests.hpp"
 
 #include "device/service/GraphicsDevice.hpp"
 #include "gpu/constant/GpuSurfaceDomainConstants.hpp"
+#include "gpu/fn/BuildGpuSurfaceDomains.hpp"
 #include "gpu/type/GpuSurfaceCellState.hpp"
 #include "surface/ledger/fn/ReadSurfaceDomainLedger.hpp"
 #include "surface/fixture/SurfaceCellIndex.hpp"
@@ -17,6 +18,7 @@
 #include "surface/fn/DispatchSurfaceShift.hpp"
 
 #include <SDL3/SDL_gpu.h>
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdio>
@@ -54,14 +56,15 @@ bool submitShift(
     renderer::GpuSimulationResources& resources,
     double eastwardShiftMeters,
     const glm::vec4& fallback,
-    double waterEnthalpyKelvin
+    double waterEnthalpyKelvin,
+    const surface::SurfacePlanetSpatialPatch* planetaryPatch = nullptr
 ) {
     auto* commandBuffer = SDL_AcquireGPUCommandBuffer(resources.gpuDevice);
     if (commandBuffer == nullptr) {
         return false;
     }
     if (!renderer::dispatchSurfaceShift(commandBuffer, resources, eastwardShiftMeters, 0.0, fallback,
-            waterEnthalpyKelvin, thermalColumnDepthMeters)) {
+            waterEnthalpyKelvin, thermalColumnDepthMeters, planetaryPatch)) {
         SDL_CancelGPUCommandBuffer(commandBuffer);
         return false;
     }
@@ -171,6 +174,109 @@ bool verifyShiftDepthFixture(renderer::GpuSimulationResources& resources, const 
     return allShiftsPassed;
 }
 
+bool verifyColdWaterShift(
+    renderer::GpuSimulationResources& resources,
+    engine::world::SimulationWorldState& world
+) {
+    using material::MaterialIdentifier;
+    constexpr float coldWaterTemperatureKelvin = 250.0f;
+    constexpr double eastwardShiftMeters = 1.0;
+    constexpr auto centerIndex = surface::gpuSurfaceDomainHalfDimension;
+    constexpr auto dimension = surface::gpuSurfaceDomainDimension;
+    constexpr auto firstExposedColumn = dimension -
+        static_cast<std::uint32_t>(eastwardShiftMeters / surface::gpuSurfaceDomainSpacingMeters[0]);
+    // The first exposed D0 center is at 32.0625 m in the old frame. Its D1 samples are centered at
+    // 31.5 m (wet) and 32.5 m (dry), so the dry bedrock is the nearest material and 7/16 of the depth is wet.
+    constexpr auto wetParentColumn = centerIndex + 31U;
+    constexpr float wetParentDepthMeters = 32.0f;
+    constexpr float wetChildDepthMeters = wetParentDepthMeters * (7.0f / 16.0f) -
+        (surface::gpuSurfaceDomainReferenceDepthMeters[1] - surface::gpuSurfaceDomainReferenceDepthMeters[0]);
+    const auto materialSlot = [](MaterialIdentifier identifier) {
+        return static_cast<float>(material::computeGpuMaterialTableIndex(identifier));
+    };
+    const float waterSlot = materialSlot(MaterialIdentifier::Water);
+    const float iceSlot = materialSlot(MaterialIdentifier::Ice);
+    const double waterEnthalpyKelvin = material::computeSpecificEnthalpyEquivalentKelvin(
+        coldWaterTemperatureKelvin, MaterialIdentifier::Water
+    );
+    auto& configuration = world.planetConfiguration;
+    configuration.primaryFluidMaterial = MaterialIdentifier::Water;
+    configuration.initialMeanTemperatureKelvin = coldWaterTemperatureKelvin;
+    configuration.minimumTemperatureKelvin = coldWaterTemperatureKelvin;
+    configuration.initialTemperatureAnomalyKelvin = 0.0;
+    configuration.initialWaveAmplitudeMeters = 0.0;
+    engine::world::resetSimulationWorld(world);
+    const auto patch = surface::sampleSurfacePlanetSpatialPatch(
+        world.planetGrid, configuration, world.currentPlanetState, world.surfaceAnchor
+    );
+    if (!patch.hasSpatialSamples) {
+        return false;
+    }
+
+    surface::GpuSurfaceCellState dryBedrock{};
+    dryBedrock.fluidDepthMeters = 0.0f;
+    dryBedrock.depthTemperatureProduct = 0.0f;
+    dryBedrock.temperatureKelvin = coldWaterTemperatureKelvin;
+    dryBedrock.bedrockElevationMeters = bedrockElevationMeters;
+    dryBedrock.solidFraction = 1.0f;
+    dryBedrock.gpuMaterialIndex = materialSlot(MaterialIdentifier::Bedrock);
+    dryBedrock.thermodynamicMaterialIndex = waterSlot;
+    dryBedrock.thermalColumnDepthMeters = thermalColumnDepthMeters;
+    auto iceColumn = dryBedrock;
+    iceColumn.fluidDepthMeters = wetParentDepthMeters;
+    iceColumn.gpuMaterialIndex = iceSlot;
+    const double wetParentEnthalpy = wetParentDepthMeters * waterEnthalpyKelvin;
+    iceColumn.depthTemperatureProduct = static_cast<float>(wetParentEnthalpy);
+    iceColumn.depthTemperatureProductLow = static_cast<float>(
+        wetParentEnthalpy - static_cast<double>(iceColumn.depthTemperatureProduct)
+    );
+
+    struct ColdWaterShiftCase {
+        const char* description;
+        bool wetParent;
+        const surface::SurfacePlanetSpatialPatch* patch;
+    };
+    const std::array cases{
+        ColdWaterShiftCase{"mixed shore without patch", true, nullptr},
+        ColdWaterShiftCase{"mixed shore with matching water patch", true, &patch},
+        ColdWaterShiftCase{"all-dry parent with matching water patch", false, &patch},
+    };
+    const glm::vec4 fallback{0.0f, coldWaterTemperatureKelvin, waterSlot, bedrockElevationMeters};
+    std::vector<surface::GpuSurfaceCellState> states(surface::gpuSurfaceTotalCellCount);
+    bool allCasesPassed = true;
+    for (const auto& testCase : cases) {
+        resources.domainShiftRemainderEastMeters.fill(0.0);
+        resources.domainShiftRemainderNorthMeters.fill(0.0);
+        std::fill(states.begin(), states.end(), dryBedrock);
+        if (testCase.wetParent) {
+            for (std::uint32_t north = 0U; north < dimension; ++north) {
+                states[flatSurfaceIndex(1U, wetParentColumn, north)] = iceColumn;
+            }
+        }
+        if (!renderer::uploadActiveSurfaceStatesBlocking(resources, states) ||
+            !renderer::uploadSurfaceBoundaryLedgerBlocking(resources, {}) ||
+            !submitShift(resources, eastwardShiftMeters, fallback, waterEnthalpyKelvin, testCase.patch) ||
+            !renderer::downloadActiveSurfaceStates(resources, states)) {
+            return false;
+        }
+        const auto& column = states[flatSurfaceIndex(0U, firstExposedColumn, centerIndex)];
+        const float expectedDepth = testCase.wetParent ? wetChildDepthMeters : 0.0f;
+        const double enthalpy = static_cast<double>(column.depthTemperatureProduct) + column.depthTemperatureProductLow;
+        const bool passed = column.gpuMaterialIndex == iceSlot && column.thermodynamicMaterialIndex == waterSlot &&
+            std::abs(column.fluidDepthMeters - expectedDepth) < 1.0e-5f && column.solidFraction == 1.0f &&
+            std::abs(column.temperatureKelvin - coldWaterTemperatureKelvin) < 0.001f &&
+            std::abs(enthalpy - expectedDepth * waterEnthalpyKelvin) < 0.001;
+        std::fprintf(passed ? stdout : stderr,
+            "[test-gpu] #358 %s: depth %.5f/%.5f m, material %.0f/%.0f, parent %.0f/%.0f, "
+            "temperature %.5f K, solid %.3f, enthalpy %.6f K m (%s)\n",
+            testCase.description, column.fluidDepthMeters, expectedDepth, column.gpuMaterialIndex, iceSlot,
+            column.thermodynamicMaterialIndex, waterSlot, column.temperatureKelvin, column.solidFraction, enthalpy,
+            passed ? "PASS" : "FAIL");
+        allCasesPassed &= passed;
+    }
+    return allCasesPassed;
+}
+
 bool verifyShiftedRadiatedEnthalpy(renderer::GpuSimulationResources& resources) {
     struct RadiationShiftFixture {
         std::uint32_t radiatingColumns;
@@ -268,7 +374,8 @@ bool verifySurfaceShiftDepth(const render::device::GraphicsDevice& graphicsDevic
     for (const auto& fixture : fixtures) {
         passes = verifyShiftDepthFixture(resources.state, fixture) && passes;
     }
-    return verifyShiftedRadiatedEnthalpy(resources.state) && passes;
+    const bool radiationPassed = verifyShiftedRadiatedEnthalpy(resources.state);
+    return verifyColdWaterShift(resources.state, world) && radiationPassed && passes;
 }
 
 } // namespace derivean::application::test

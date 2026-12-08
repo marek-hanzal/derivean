@@ -1,4 +1,4 @@
-// A domain shift chooses authoritative retained, parent or base terrain state and records its transfer in one destination pass (#113). (647 lines)
+// A domain shift chooses authoritative retained, parent or base terrain state and records its transfer in one destination pass (#113). (649 lines)
 #include "simulation/material/GpuMaterialParameters.slang"
 #include "simulation/material/PhaseEquilibrium.slang"
 #include "simulation/material/PhaseMaterialIdentity.slang"
@@ -306,7 +306,8 @@ void csMain(
                         // phase and lithology from the existing patch rule, including solid edits.
                         drySubstrateTemperatureKelvin = childBase.temperatureKelvin;
                         drySubstrateSolidFraction = childBase.solidFraction;
-                        drySubstrateMaterialIndex = parentHasCustomSolidMaterial && childBase.isRheologicallyLocked
+                        drySubstrateMaterialIndex = parentHasCustomSolidMaterial && childBase.isRheologicallyLocked &&
+                            isRetainableSolidMaterialIndex(childBase.materialIndex, materialTable)
                             ? nearestParentMaterialIndex
                             : childBase.materialIndex;
                     } else if (parentMatchesPlanetThermodynamics) {
@@ -432,7 +433,8 @@ void csMain(
                     isRheologicallyLocked
                 );
                 if (hasRouteIndependentChildBase) {
-                    if (parentHasCustomSolidMaterial && isRheologicallyLocked) {
+                    if (parentHasCustomSolidMaterial && isRheologicallyLocked &&
+                        isRetainableSolidMaterialIndex(equilibratedMaterialIndex, materialTable)) {
                         equilibratedMaterialIndex = nearestParentMaterialIndex;
                     } else if (parentMatchesPlanetThermodynamics) {
                         equilibratedMaterialIndex = resolvePlanetSurfaceMaterialIndex(
