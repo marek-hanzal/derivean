@@ -1,6 +1,7 @@
 #include "planet/initialization/fn/InitializePlanetBalance.hpp"
 
-#include "interior/fn/InteriorProperties.hpp"
+#include "interior/mantle/fn/MantleThermalProperties.hpp"
+#include "interior/radiogenic/fn/ComputeRadiogenicHeating.hpp"
 #include "material/type/MaterialProperties.hpp"
 #include "planet/type/PlanetConfiguration.hpp"
 #include "planet/type/PlanetState.hpp"

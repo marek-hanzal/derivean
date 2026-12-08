@@ -1,8 +1,11 @@
 #include "diagnostics/report/PrintLiveDiagnosticReport.hpp"
 
 #include "material/fn/MaterialCatalog.hpp"
-#include "planet/fn/InspectPlanetState.hpp"
-#include "sphere/fn/BuildVoronoiSphereGrid.hpp"
+#include "planet/inspection/fn/SamplePlanetCell.hpp"
+#include "math/type/Vector3Double.hpp"
+#include "planet/type/PlanetCellSample.hpp"
+#include "planet/type/PlanetDiagnostics.hpp"
+#include "geography/fn/GeographicCoordinates.hpp"
 
 #include <cmath>
 #include <cstdio>

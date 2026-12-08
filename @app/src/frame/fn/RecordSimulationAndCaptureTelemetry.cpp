@@ -1,8 +1,14 @@
 #include "frame/fn/RecordSimulationAndCaptureTelemetry.hpp"
 
-#include "player/fn/StepPlayerLocomotion.hpp"
+#include "player/teleport/fn/CrosshairTeleport.hpp"
+#include "world/type/SimulationWorldState.hpp"
+#include "camera/type/CameraRay.hpp"
 #include "simulation/service/GpuSimulationEngine.hpp"
-#include "world/fn/SimulationWorldFunctions.hpp"
+#include "world/time/fn/WorldSimulationClock.hpp"
+#include "world/time/fn/OrbitalTimeWarp.hpp"
+#include "world/inspection/fn/BuildFrameDiagnosticReport.hpp"
+#include "world/type/FrameDiagnosticReport.hpp"
+#include "globe/type/GlobeRaycastHit.hpp"
 
 namespace derivean::application::frame {
 

@@ -1,4 +1,6 @@
-#include "world/fn/SimulationWorldFunctions.hpp"
+#include "world/time/fn/WorldSimulationClock.hpp"
+#include "world/time/fn/OrbitalTimeWarp.hpp"
+#include "world/type/SimulationWorldState.hpp"
 
 #include "time/fn/SimulationClockOperations.hpp"
 

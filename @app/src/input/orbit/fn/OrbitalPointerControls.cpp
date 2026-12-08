@@ -1,8 +1,10 @@
 #include "input/orbit/fn/OrbitalPointerControls.hpp"
 
+#include "input/pointer/fn/ApplyViewModePointerCapture.hpp"
 #include "globe/constant/OrbitalGlobeRenderRadius.hpp"
 #include "globe/fn/RaycastPlanetGlobe.hpp"
-#include "world/fn/SimulationWorldFunctions.hpp"
+#include "world/transition/fn/RequestSurfaceTransition.hpp"
+#include "world/type/SimulationWorldState.hpp"
 
 #include <algorithm>
 #include <cmath>

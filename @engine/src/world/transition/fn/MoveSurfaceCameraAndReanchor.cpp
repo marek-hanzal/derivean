@@ -1,8 +1,9 @@
-#include "world/fn/SimulationWorldFunctions.hpp"
+#include "world/transition/fn/MoveSurfaceCameraAndReanchor.hpp"
+#include "world/type/SimulationWorldState.hpp"
 
 #include "camera/fn/CameraOperations.hpp"
 #include "gpu/constant/GpuSurfaceDomainConstants.hpp"
-#include "planet/fn/InspectPlanetState.hpp"
+#include "planet/inspection/fn/SampleContinuousPlanet.hpp"
 #include "voxel/constant/VoxelConstants.hpp"
 #include "voxel/fn/SurfaceAnchorFunctions.hpp"
 

@@ -1,4 +1,5 @@
-#include "interior/fn/InteriorProperties.hpp"
+#include "interior/radiogenic/fn/ComputeRadiogenicHeating.hpp"
+#include "interior/type/PlanetInteriorConfiguration.hpp"
 
 #include <algorithm>
 #include <array>

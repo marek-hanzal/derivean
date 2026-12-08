@@ -1,10 +1,17 @@
-#include "planet/fn/InspectPlanetState.hpp"
+#include "planet/inspection/fn/SamplePlanetCell.hpp"
+#include "math/type/Vector3Double.hpp"
+#include "planet/type/PlanetCellSample.hpp"
+#include "planet/type/PlanetConfiguration.hpp"
+#include "planet/type/PlanetState.hpp"
+#include "sphere/type/VoronoiSphereGrid.hpp"
 
-#include "interior/fn/InteriorProperties.hpp"
+#include "material/type/MaterialIdentifier.hpp"
 #include "material/fn/MaterialCatalog.hpp"
 #include "material/fn/PhaseEquilibrium.hpp"
 #include "math/fn/Vector3DoubleOperations.hpp"
-#include "sphere/fn/BuildVoronoiSphereGrid.hpp"
+#include "sphere/location/fn/LocateDelaunayCell.hpp"
+#include "geography/fn/GeographicCoordinates.hpp"
+#include "geography/type/GeographicCoordinatesDegrees.hpp"
 
 #include <algorithm>
 #include <cmath>

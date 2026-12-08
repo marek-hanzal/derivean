@@ -1,7 +1,7 @@
 #include "player/contact/fn/SweepCapsuleHorizontal.hpp"
 
 #include "player/contact/fn/SampleCapsuleHeightPatch.hpp"
-#include "player/fn/StepPlayerLocomotion.hpp"
+#include "player/locomotion/constant/PlayerLocomotionConstants.hpp"
 
 #include <algorithm>
 #include <cmath>

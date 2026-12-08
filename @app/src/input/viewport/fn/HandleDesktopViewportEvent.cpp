@@ -1,5 +1,6 @@
 #include "input/viewport/fn/HandleDesktopViewportEvent.hpp"
 
+#include "input/viewport/fn/DesktopViewportMetrics.hpp"
 #include "input/orbit/fn/OrbitalPointerControls.hpp"
 
 #include <algorithm>

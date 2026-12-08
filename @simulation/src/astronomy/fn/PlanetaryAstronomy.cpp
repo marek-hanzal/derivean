@@ -1,4 +1,7 @@
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
+#include "astronomy/type/PlanetaryOrbitConfiguration.hpp"
+#include "astronomy/type/PlanetaryAstronomyState.hpp"
+#include "time/type/SimulationClock.hpp"
 
 #include "astronomy/solar/constant/OrbitalRevolutionRadians.hpp"
 #include "astronomy/solar/fn/ComputeRightAscensionReduction.hpp"

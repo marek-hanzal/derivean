@@ -1,10 +1,13 @@
 #include "input/service/OrbitalPointerPicking.hpp"
 
-#include "input/fn/DesktopInputHandler.hpp"
+#include "input/viewport/fn/DesktopViewportMetrics.hpp"
+#include "input/pointer/fn/ApplyViewModePointerCapture.hpp"
 #include "input/type/DesktopInputState.hpp"
 #include "input/type/DesktopViewport.hpp"
 #include "math/fn/Vector3DoubleOperations.hpp"
-#include "world/fn/SimulationWorldFunctions.hpp"
+#include "world/transition/fn/RequestSurfaceTransition.hpp"
+#include "world/type/SimulationWorldState.hpp"
+#include "globe/type/GlobeRaycastHit.hpp"
 
 #include <glm/matrix.hpp>
 

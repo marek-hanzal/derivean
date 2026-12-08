@@ -1,4 +1,6 @@
-#include "world/fn/SimulationWorldFunctions.hpp"
+#include "world/transition/fn/RequestSurfaceTransition.hpp"
+#include "world/type/SimulationWorldState.hpp"
+#include "math/type/Vector3Double.hpp"
 
 #include "math/fn/Vector3DoubleOperations.hpp"
 #include "voxel/fn/SurfaceAnchorFunctions.hpp"

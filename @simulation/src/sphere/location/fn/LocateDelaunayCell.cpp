@@ -1,4 +1,7 @@
-#include "sphere/fn/BuildVoronoiSphereGrid.hpp"
+#include "sphere/location/fn/LocateDelaunayCell.hpp"
+#include "math/type/Vector3Double.hpp"
+#include "sphere/type/DelaunayBarycentricLocation.hpp"
+#include "sphere/type/VoronoiSphereGrid.hpp"
 
 #include "math/fn/Vector3DoubleOperations.hpp"
 

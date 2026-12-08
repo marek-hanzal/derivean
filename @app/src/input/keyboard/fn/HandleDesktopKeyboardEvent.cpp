@@ -1,9 +1,14 @@
 #include "input/keyboard/fn/HandleDesktopKeyboardEvent.hpp"
 
+#include "input/pointer/fn/ApplyViewModePointerCapture.hpp"
+#include "input/surface/fn/ApplySurfaceKeyboardMovement.hpp"
 #include "camera/fn/CameraOperations.hpp"
 #include "input/orbit/fn/OrbitalPointerControls.hpp"
 #include "orbit/time/constant/DesktopWarpRatePresets.hpp"
-#include "world/fn/SimulationWorldFunctions.hpp"
+#include "world/lifecycle/fn/SimulationWorldLifecycle.hpp"
+#include "world/transition/fn/RequestSurfaceTransition.hpp"
+#include "world/time/fn/OrbitalTimeWarp.hpp"
+#include "world/type/SimulationWorldState.hpp"
 
 #include <algorithm>
 

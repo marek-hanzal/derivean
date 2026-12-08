@@ -1,4 +1,5 @@
 #include "sphere/fn/BuildVoronoiSphereGrid.hpp"
+#include "sphere/type/VoronoiSphereGrid.hpp"
 
 #include "sphere/construction/fn/BuildIcosahedralSubdivision.hpp"
 #include "sphere/construction/fn/OrderVoronoiCellsSpatially.hpp"

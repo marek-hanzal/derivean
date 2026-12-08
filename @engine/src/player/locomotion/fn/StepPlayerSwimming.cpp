@@ -3,7 +3,8 @@
 #include "material/fn/MaterialCatalog.hpp"
 #include "material/type/MaterialIdentifier.hpp"
 #include "player/contact/constant/LiquidContactThresholds.hpp"
-#include "player/fn/StepPlayerLocomotion.hpp"
+#include "player/locomotion/constant/PlayerLocomotionConstants.hpp"
+#include "player/type/PlayerLocomotionCommand.hpp"
 
 #include <algorithm>
 #include <cmath>

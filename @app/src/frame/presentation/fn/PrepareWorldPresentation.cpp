@@ -5,7 +5,9 @@
 #include "camera/fn/CameraOperations.hpp"
 #include "gpu/constant/GpuSurfaceDomainConstants.hpp"
 #include "math/fn/Vector3DoubleOperations.hpp"
-#include "world/fn/SimulationWorldFunctions.hpp"
+#include "world/time/fn/WorldSimulationClock.hpp"
+#include "world/type/SimulationWorldState.hpp"
+#include "gpu/type/GpuSurfaceProbeResult.hpp"
 
 #include <algorithm>
 #include <cmath>

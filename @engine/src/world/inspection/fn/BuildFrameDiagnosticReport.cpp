@@ -1,15 +1,21 @@
-#include "world/fn/SimulationWorldFunctions.hpp"
+#include "world/time/fn/WorldSimulationClock.hpp"
+#include "world/time/fn/OrbitalTimeWarp.hpp"
+#include "world/inspection/fn/BuildFrameDiagnosticReport.hpp"
+#include "world/type/SimulationWorldState.hpp"
+#include "world/type/FrameDiagnosticReport.hpp"
+#include "globe/type/GlobeRaycastHit.hpp"
+#include "gpu/type/GpuSurfaceProbeResult.hpp"
 
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
 #include "globe/fn/RaycastPlanetGlobe.hpp"
 #include "gpu/constant/GpuSurfaceDomainConstants.hpp"
 #include "material/fn/BlackbodyRadiation.hpp"
 #include "material/fn/MaterialCatalog.hpp"
-#include "planet/fn/InspectPlanetState.hpp"
-#include "sphere/fn/BuildVoronoiSphereGrid.hpp"
+#include "planet/inspection/fn/SamplePlanetCell.hpp"
+#include "geography/fn/GeographicCoordinates.hpp"
 #include "voxel/constant/VoxelConstants.hpp"
 #include "voxel/fn/SurfaceAnchorFunctions.hpp"
-#include "world/inspection/fn/InspectPlanetaryHorizon.hpp"
+#include "horizon/fn/InspectPlanetaryHorizon.hpp"
 
 #include <algorithm>
 #include <cmath>

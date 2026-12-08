@@ -1,6 +1,6 @@
 #include "planet/initialization/fn/SeedInitialMantleTemperature.hpp"
 
-#include "interior/fn/InteriorProperties.hpp"
+#include "interior/mantle/fn/MantleThermalProperties.hpp"
 #include "math/fn/DeterministicHash.hpp"
 #include "math/fn/Vector3DoubleOperations.hpp"
 #include "planet/initialization/fn/ResolveInitialMantleTemperatureField.hpp"

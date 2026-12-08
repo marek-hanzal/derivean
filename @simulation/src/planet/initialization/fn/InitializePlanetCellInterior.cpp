@@ -1,6 +1,8 @@
 #include "planet/initialization/fn/InitializePlanetCellInterior.hpp"
 
-#include "interior/fn/InteriorProperties.hpp"
+#include "interior/geothermal/fn/ComputeGeothermalProperties.hpp"
+#include "interior/lithosphere/fn/ComputeLithosphereProperties.hpp"
+#include "interior/type/PlanetInteriorConfiguration.hpp"
 #include "material/fn/PhaseEquilibrium.hpp"
 #include "planet/initialization/type/InitialMantleTemperatureDeltas.hpp"
 #include "planet/type/PlanetState.hpp"

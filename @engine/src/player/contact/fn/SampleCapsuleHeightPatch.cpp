@@ -2,7 +2,8 @@
 
 #include "player/contact/fn/ComputeFineCollisionPatchCenter.hpp"
 #include "player/contact/fn/MergeCapsuleLiquidContact.hpp"
-#include "player/fn/StepPlayerLocomotion.hpp"
+#include "player/locomotion/constant/PlayerLocomotionConstants.hpp"
+#include "player/contact/fn/HasPlayerSupportAtLandingHeight.hpp"
 
 #include <algorithm>
 #include <cmath>

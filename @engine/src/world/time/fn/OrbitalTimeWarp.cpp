@@ -1,7 +1,9 @@
 #include "world/time/fn/CancelOrbitalTimeWarp.hpp"
 
-#include "astronomy/fn/PlanetaryAstronomy.hpp"
-#include "world/fn/SimulationWorldFunctions.hpp"
+#include "chronology/fn/CanonicalOrbitalWarpQuantum.hpp"
+#include "world/time/fn/WorldSimulationClock.hpp"
+#include "world/time/fn/OrbitalTimeWarp.hpp"
+#include "world/type/SimulationWorldState.hpp"
 
 #include <algorithm>
 

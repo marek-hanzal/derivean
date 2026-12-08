@@ -1,4 +1,6 @@
-#include "interior/fn/InteriorProperties.hpp"
+#include "interior/mantle/fn/MantleThermalProperties.hpp"
+#include "interior/geothermal/fn/ComputeGeothermalProperties.hpp"
+#include "interior/type/PlanetInteriorConfiguration.hpp"
 
 #include "material/fn/PhaseEquilibrium.hpp"
 

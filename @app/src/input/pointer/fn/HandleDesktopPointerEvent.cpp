@@ -1,8 +1,11 @@
 #include "input/pointer/fn/HandleDesktopPointerEvent.hpp"
 
+#include "input/pointer/fn/ApplyViewModePointerCapture.hpp"
+#include "input/viewport/fn/DesktopViewportMetrics.hpp"
 #include "input/orbit/fn/OrbitalPointerControls.hpp"
 #include "input/surface/fn/SurfacePointerControls.hpp"
-#include "player/fn/StepPlayerLocomotion.hpp"
+#include "player/teleport/fn/CrosshairTeleport.hpp"
+#include "world/type/SimulationWorldState.hpp"
 
 namespace derivean::application::input {
 

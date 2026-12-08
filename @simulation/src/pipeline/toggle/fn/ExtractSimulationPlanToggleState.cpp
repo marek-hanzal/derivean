@@ -1,7 +1,7 @@
 #include "pipeline/fn/CompileProductionSimulationPlan.hpp"
 
 
-#include "interior/fn/InteriorProperties.hpp"
+#include "interior/mantle/fn/MantleThermalProperties.hpp"
 
 namespace derivean::simulation::pipeline {
 

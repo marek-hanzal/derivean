@@ -1,6 +1,9 @@
-#include "input/fn/DesktopInputHandler.hpp"
+#include "input/surface/fn/ApplySurfaceKeyboardMovement.hpp"
+#include "input/type/DesktopInputState.hpp"
 
-#include "player/fn/StepPlayerLocomotion.hpp"
+#include "player/locomotion/fn/StepPlayerLocomotion.hpp"
+#include "world/type/SimulationWorldState.hpp"
+#include "player/type/PlayerLocomotionCommand.hpp"
 
 namespace derivean::application::input {
 

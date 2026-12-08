@@ -4,9 +4,14 @@
 #include "player/contact/fn/SampleCapsuleHeightPatch.hpp"
 #include "player/contact/fn/SampleSweptCapsuleWaveHeightPatch.hpp"
 #include "player/contact/fn/SweepCapsuleHorizontal.hpp"
-#include "player/fn/StepPlayerLocomotion.hpp"
+#include "player/locomotion/constant/PlayerLocomotionConstants.hpp"
+#include "player/locomotion/fn/ComputeSafeUnprobedFlightFeetElevation.hpp"
+#include "world/type/SimulationWorldState.hpp"
+#include "player/type/PlayerLocomotionCommand.hpp"
 #include "player/locomotion/fn/ReprojectYawAfterAnchorTransport.hpp"
-#include "world/fn/SimulationWorldFunctions.hpp"
+#include "world/transition/fn/MoveSurfaceCameraAndReanchor.hpp"
+#include "horizon/fn/ComputePlanetarySurfaceReliefEnvelope.hpp"
+#include "horizon/type/SurfaceReliefEnvelope.hpp"
 
 #include <algorithm>
 #include <cmath>

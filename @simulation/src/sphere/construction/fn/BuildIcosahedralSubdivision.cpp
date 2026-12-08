@@ -1,7 +1,7 @@
 #include "sphere/construction/fn/BuildIcosahedralSubdivision.hpp"
 
 #include "sphere/construction/fn/OrderedVertexPairKey.hpp"
-#include "sphere/geodesy/fn/SphericalGeometry.hpp"
+#include "geometry/fn/SphericalGeometry.hpp"
 #include "sphere/type/VoronoiSphereGrid.hpp"
 
 #include <array>

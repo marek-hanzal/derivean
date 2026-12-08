@@ -1,6 +1,10 @@
 #pragma once
 
-#include "input/fn/DesktopInputHandler.hpp"
+#include "input/type/DesktopViewport.hpp"
+#include "ui/service/DiagnosticHud.hpp"
+#include "camera/type/CameraState.hpp"
+
+#include <SDL3/SDL_events.h>
 
 namespace derivean::application::input {
 
