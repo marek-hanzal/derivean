@@ -1,5 +1,6 @@
-// Cohesive native GPU test runner and benchmark harness with --fast, --only <suite> filter, and per-suite timings (698 lines).
+// Cohesive native GPU test runner and benchmark harness with --fast, --only <suite> filter, and per-suite timings (705 lines).
 #include "AblationExperimentDurationContractTests.hpp"
+#include "CameraSubmergenceTests.hpp"
 #include "DepthTargetResizeTests.hpp"
 #include "DesktopMapResizeTests.hpp"
 #include "FlatMapProjectionContractTests.hpp"
@@ -173,6 +174,8 @@ int main(int argumentCount, char** argumentValues) {
             ok = application::test::verifyHorizonLithology(graphicsDevice);
         } else if (std::strcmp(suiteName, "voxel-shadow") == 0) {
             ok = application::test::verifyThinVoxelCasterShadows(graphicsDevice);
+        } else if (std::strcmp(suiteName, "camera-submergence") == 0) {
+            ok = application::test::verifyCameraSubmergenceOnRenderedTerrain(graphicsDevice);
         } else if (std::strcmp(suiteName, "surface-quad-capacity") == 0) {
             ok = application::test::verifySurfaceQuadCapacity(graphicsDevice);
         } else if (std::strcmp(suiteName, "star-sampling") == 0) {
@@ -519,6 +522,9 @@ int main(int argumentCount, char** argumentValues) {
     const bool thinVoxelShadowVerified = runTimedSuite("thinVoxelShadow271", [&]() {
         return application::test::verifyThinVoxelCasterShadows(graphicsDevice);
     });
+    const bool cameraSubmergenceVerified = runTimedSuite("cameraSubmergence290", [&]() {
+        return application::test::verifyCameraSubmergenceOnRenderedTerrain(graphicsDevice);
+    });
     const bool surfaceQuadCapacityVerified = runTimedSuite("surfaceQuadCapacity289", [&]() {
         return application::test::verifySurfaceQuadCapacity(graphicsDevice);
     });
@@ -634,6 +640,7 @@ int main(int argumentCount, char** argumentValues) {
         surfaceMaterialGrainVerified &&
         thinVoxelShadowVerified &&
         surfaceQuadCapacityVerified &&
+        cameraSubmergenceVerified &&
         starsVerified &&
         skyAndSunVerified &&
         markerReliefVerified &&

@@ -9,7 +9,7 @@ namespace derivean::render::world {
 
 inline constexpr device::ComputePipelineSpecification surfaceQuadEmissionPipelineSpecification{
     .resourcePath = "shader/simulation/SurfaceEmitVisibleQuads.comp",
-    .readOnlyStorageBufferCount = 3U,
+    .readOnlyStorageBufferCount = 4U,
     .readWriteStorageBufferCount = 3U,
     .uniformBufferCount = 1U,
     .threadCountX = 8U,

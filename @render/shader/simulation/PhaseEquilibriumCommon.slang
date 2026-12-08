@@ -8,7 +8,7 @@ struct GpuMaterialParameters {
     float4 dragAndTemperatureBounds;    // x = basalDrag, y = coulombTangent, z = minTempK, w = maxTempK
     float4 opticalSurfaceAndEmission;   // xyz = linearAlbedo, w = thermalEmissivity
     float4 heatCapacityAndConductivity; // x = specificHeat, y = invVolumetricHeatCap, z = conductivity, w = latentHeat
-    float4 phaseThermalAndOptical;      // x = solidSpecificHeatCapacityRatio, y = refractiveIndexRelativeToAir, zw = reserved
+    float4 phaseThermalAndOptical;      // x = solidSpecificHeatCapacityRatio, y = refractiveIndexRelativeToAir, z = hasLiquidPhase, w = reserved
 };
 
 // Critical crystal packing fraction where magma locks rheologically into a solid crust (Roscoe 1952; Costa et al. 2009).

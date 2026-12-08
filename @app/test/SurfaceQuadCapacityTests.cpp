@@ -1,9 +1,12 @@
 #include "GpuContractTests.hpp"
 
 #include "device/service/GraphicsDevice.hpp"
+#include "gpu/fn/BuildGpuInitialBuffers.hpp"
 #include "gpu/type/GpuSurfaceCellState.hpp"
+#include "planet/type/PlanetConfiguration.hpp"
 #include "simulation/fn/GpuTransferOperations.hpp"
 #include "world/fn/RecordSurfaceQuadDrawFinalization.hpp"
+#include "world/type/CameraSubmergenceState.hpp"
 #include "world/type/SurfaceCullUniforms.hpp"
 #include "world/type/SurfaceQuadDrawCommand.hpp"
 
@@ -87,15 +90,22 @@ bool verifySurfaceQuadCapacity(const render::device::GraphicsDevice& graphicsDev
     constexpr std::uint32_t quadByteCount = (fixtureQuadCapacity + 1U) * sizeof(QuadWords);
     auto surfaceBuffer = createBuffer(SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ, surfaceByteCount);
     auto unusedReadBuffer = createBuffer(SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ, 128U);
+    const auto materials = engine::gpu::buildGpuMaterialParametersTable(simulation::planet::PlanetConfiguration{});
+    const std::unique_ptr<SDL_GPUBuffer, decltype(releaseBuffer)> materialTable{
+        graphicsDevice.createInitializedStorageBuffer(
+            SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ, materials.data(),
+            static_cast<std::uint32_t>(materials.size() * sizeof(materials.front()))
+        ), releaseBuffer
+    };
     auto quadBuffer = createBuffer(SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE, quadByteCount);
     auto indirectBuffer = createBuffer(
         SDL_GPU_BUFFERUSAGE_INDIRECT | SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE, sizeof(SurfaceQuadDrawCommand)
     );
-    auto submergenceBuffer = createBuffer(SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE, sizeof(glm::vec4));
+    auto submergenceBuffer = createBuffer(SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE, sizeof(render::world::CameraSubmergenceState));
     auto uploadBuffer = createTransfer(SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD, surfaceByteCount);
     auto downloadBuffer = createTransfer(SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD, quadByteCount);
     if (!surfaceBuffer || !unusedReadBuffer || !quadBuffer || !indirectBuffer || !submergenceBuffer ||
-        !uploadBuffer || !downloadBuffer) {
+        !uploadBuffer || !downloadBuffer || !materialTable) {
         return false;
     }
 
@@ -138,8 +148,8 @@ bool verifySurfaceQuadCapacity(const render::device::GraphicsDevice& graphicsDev
             return false;
         }
         SDL_BindGPUComputePipeline(pass, emitPipeline);
-        SDL_GPUBuffer* inputs[] = {surfaceBuffer.get(), unusedReadBuffer.get(), unusedReadBuffer.get()};
-        SDL_BindGPUComputeStorageBuffers(pass, 0U, inputs, 3U);
+        SDL_GPUBuffer* inputs[] = {surfaceBuffer.get(), unusedReadBuffer.get(), unusedReadBuffer.get(), materialTable.get()};
+        SDL_BindGPUComputeStorageBuffers(pass, 0U, inputs, 4U);
         SDL_PushGPUComputeUniformData(commandBuffer, 0U, &uniforms, sizeof(uniforms));
         SDL_DispatchGPUCompute(pass, groupCount, groupCount, 1U);
         SDL_EndGPUComputePass(pass);
