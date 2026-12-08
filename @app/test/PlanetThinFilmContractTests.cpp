@@ -1,4 +1,4 @@
-// Cohesive #170 GPU contract for planetary film conservation, radiation and wet/dry transport (281 lines).
+// Cohesive #170 GPU contract for planetary film conservation, radiation and wet/dry transport (278 lines).
 #include "PlanetThinFilmContractTests.hpp"
 
 #include "device/service/GraphicsDevice.hpp"
@@ -12,7 +12,6 @@
 #include "planet/fn/DispatchPlanetContinuum.hpp"
 #include "simulation/service/GpuSimulationEngine.hpp"
 #include "world/lifecycle/fn/SimulationWorldLifecycle.hpp"
-#include "world/transition/fn/RequestSurfaceTransition.hpp"
 #include "world/time/fn/WorldSimulationClock.hpp"
 #include "world/type/SimulationWorldState.hpp"
 
@@ -82,7 +81,6 @@ bool verifyStationaryThinFilmAndDryColumn(const render::device::GraphicsDevice& 
     world.initialPlanetState.initialTotalFluidMassKilograms = initialVolumeCubicMeters *
         water.referenceDensityKilogramsPerCubicMeter;
     world.currentPlanetState = world.initialPlanetState;
-    engine::world::switchActiveViewMode(world, engine::camera::ViewMode::OrbitalGlobe);
 
     render::simulation::GpuSimulationEngine engine;
     std::vector<GpuPlanetCellState> before;
@@ -99,10 +97,9 @@ bool verifyStationaryThinFilmAndDryColumn(const render::device::GraphicsDevice& 
     }
     const double consumedStep = engine::world::consumeFrameSimulationDeltaSeconds(world, liveStepSeconds);
     engine.dispatchFrameSimulation(
-        liveCommandBuffer, world, consumedStep, glm::vec3{0.0f, 2.0f, 0.0f}, glm::vec3{0.0f, -1.0f, 0.0f}, false
-    );
+        liveCommandBuffer, world, consumedStep, false);
     auto* liveFence = SDL_SubmitGPUCommandBufferAndAcquireFence(liveCommandBuffer);
-    engine.trackSubmittedFence(liveFence, false, &world);
+    engine.trackSubmittedFence(liveFence);
     if (liveFence == nullptr || !engine.downloadActivePlanetAndMantleStates(after, mantle) ||
         !engine.syncCurrentPlanetStateBlocking(world) || after.size() != before.size()) {
         return false;
@@ -133,7 +130,7 @@ bool verifyStationaryThinFilmAndDryColumn(const render::device::GraphicsDevice& 
     }
     engine.dispatchRadiativeTimeJump(jumpCommandBuffer, world, liveStepSeconds);
     auto* jumpFence = SDL_SubmitGPUCommandBufferAndAcquireFence(jumpCommandBuffer);
-    engine.trackSubmittedFence(jumpFence, false, &world);
+    engine.trackSubmittedFence(jumpFence);
     if (jumpFence == nullptr || !engine.downloadActivePlanetAndMantleStates(after, mantle) || after.size() != before.size()) {
         return false;
     }

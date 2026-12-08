@@ -1,8 +1,6 @@
 #include "frame/fn/RecordSimulationAndCaptureTelemetry.hpp"
 
-#include "player/teleport/fn/CrosshairTeleport.hpp"
 #include "world/type/SimulationWorldState.hpp"
-#include "camera/type/CameraRay.hpp"
 #include "simulation/service/GpuSimulationEngine.hpp"
 #include "world/time/fn/WorldSimulationClock.hpp"
 #include "world/time/fn/OrbitalTimeWarp.hpp"
@@ -25,9 +23,6 @@ engine::world::FrameDiagnosticReport recordSimulationAndCaptureTelemetry(
 ) {
     const auto orbitalTimeJump = worldState.orbitalTimeJump;
     const bool orbitalWarpPending = engine::world::hasActiveOrbitalTimeWarpWork(worldState);
-    const engine::camera::CameraRay crosshairRay =
-        engine::player::resolveSurfaceProbeRayForFrame(worldState, swapchainAspectRatio);
-
     const bool simulationReady = simulationEngine.beginFrameSubmission(commandBuffer, worldState);
     const bool singleStepRequested = worldState.pendingSingleStepCount > 0U;
     const std::uint32_t fixedMicroStepCount = simulationReady && !orbitalWarpPending
@@ -40,8 +35,6 @@ engine::world::FrameDiagnosticReport recordSimulationAndCaptureTelemetry(
             commandBuffer,
             worldState,
             0.0,
-            crosshairRay.origin,
-            crosshairRay.directionUnit,
             requestPlanetSnapshot
         );
     } else if (fixedMicroStepCount == 0U) {
@@ -49,8 +42,6 @@ engine::world::FrameDiagnosticReport recordSimulationAndCaptureTelemetry(
             commandBuffer,
             worldState,
             0.0,
-            crosshairRay.origin,
-            crosshairRay.directionUnit,
             requestPlanetSnapshot
         );
     } else {
@@ -62,8 +53,6 @@ engine::world::FrameDiagnosticReport recordSimulationAndCaptureTelemetry(
                     commandBuffer,
                     worldState,
                     engine::world::kCanonicalMicroStepSeconds,
-                    crosshairRay.origin,
-                    crosshairRay.directionUnit,
                     isLastMicroStep && requestPlanetSnapshot
                 )) {
                 if (singleStepRequested) {
@@ -79,7 +68,6 @@ engine::world::FrameDiagnosticReport recordSimulationAndCaptureTelemetry(
 
     auto report = engine::world::buildFrameDiagnosticReport(
         worldState,
-        simulationEngine.latestProbeResult(),
         swapchainAspectRatio,
         normalizedPointer.x,
         normalizedPointer.y,

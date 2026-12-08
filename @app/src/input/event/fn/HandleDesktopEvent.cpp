@@ -5,7 +5,6 @@
 #include "world/type/SimulationWorldState.hpp"
 #include "world/time/fn/OrbitalTimeWarp.hpp"
 
-#include "input/surface/fn/ApplySurfaceKeyboardMovement.hpp"
 #include "input/keyboard/fn/HandleDesktopKeyboardEvent.hpp"
 #include "input/pointer/fn/HandleDesktopPointerEvent.hpp"
 #include "input/viewport/fn/HandleDesktopViewportEvent.hpp"
@@ -18,8 +17,7 @@ void handleDesktopEvent(
     ui::DiagnosticHud& diagnosticOverlay,
     engine::world::SimulationWorldState& worldState,
     DesktopInputState& inputState,
-    DesktopViewport& viewport,
-    double currentWallClockSeconds
+    DesktopViewport& viewport
 ) {
     if (event.type == SDL_EVENT_QUIT) {
         inputState.applicationRunning = false;
@@ -28,7 +26,7 @@ void handleDesktopEvent(
 
     // SDL_EventType defines keyboard focus loss for each window (docs/credits.md).
     if (event.type == SDL_EVENT_WINDOW_FOCUS_LOST && event.window.windowID == SDL_GetWindowID(mainWindow)) {
-        cancelSurfaceSpaceInput(inputState);
+        inputState.globeLeftMouseDragging = false;
         return;
     }
 
@@ -46,12 +44,11 @@ void handleDesktopEvent(
         return;
     }
     if (event.type == SDL_EVENT_KEY_DOWN || event.type == SDL_EVENT_KEY_UP) {
-        handleDesktopKeyboardEvent(event.key, mainWindow, worldState, inputState, currentWallClockSeconds);
+        handleDesktopKeyboardEvent(event.key, worldState, inputState);
         return;
     }
-    handleDesktopPointerEvent(event, mainWindow, diagnosticOverlay, worldState, inputState, viewport);
-    if (const auto timeControl = diagnosticOverlay.consumePendingTimeControl();
-        timeControl && worldState.activeViewMode == engine::camera::ViewMode::OrbitalGlobe) {
+    handleDesktopPointerEvent(event, diagnosticOverlay, worldState, inputState, viewport);
+    if (const auto timeControl = diagnosticOverlay.consumePendingTimeControl()) {
         using TimeAction = orbit::DesktopTimeControl::Action;
         switch (timeControl->action) {
             case TimeAction::Live:

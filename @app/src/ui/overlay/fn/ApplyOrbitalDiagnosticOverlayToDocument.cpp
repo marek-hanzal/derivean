@@ -30,12 +30,6 @@ void applyOrbitalDiagnosticOverlayToDocument(
     const engine::world::FrameDiagnosticReport& report
 ) {
     char formattedText[192]{};
-    const bool isOrbitalView = (report.activeViewMode == engine::camera::ViewMode::OrbitalGlobe);
-
-    // Show Orbital Diagnostic Map Overlay selector bar strictly in OrbitalGlobe view.
-    if (Rml::Element* overlayBarElement = document.GetElementById("orbital-overlay-bar")) {
-        overlayBarElement->SetProperty("display", isOrbitalView ? "flex" : "none");
-    }
 
     using engine::camera::OrbitalDiagnosticOverlayMode;
     for (const auto& selector : orbitalOverlaySelectors) {

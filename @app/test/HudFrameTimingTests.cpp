@@ -37,8 +37,7 @@ bool verifyHudFrameTiming(const render::device::GraphicsDevice& graphicsDevice) 
     SDL_Delay(hostDelayMilliseconds);
     const double measuredMilliseconds = ui::measureFramePreparationAndSubmissionMilliseconds(framePreparationStartTime);
     const auto report = engine::world::buildFrameDiagnosticReport(
-        worldState, {}, 16.0f / 9.0f, 0.5f, 0.5f, 60.0, measuredMilliseconds
-    );
+        worldState, 16.0f / 9.0f, 0.5f, 0.5f, 60.0, measuredMilliseconds);
     diagnosticHud.updateTelemetry(report);
 
     char expectedText[64]{};

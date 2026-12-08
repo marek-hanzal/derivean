@@ -1,6 +1,6 @@
 #pragma once
 
-// GPU buffers and mesh reconstruction shared by the globe and its player marker.
+// GPU buffers and mesh reconstruction for the globe and the flat map.
 struct PlanetGlobeVertex {
     float4 directionAndFlatMapLongitude;
     float flatMapLatitudeRadians;

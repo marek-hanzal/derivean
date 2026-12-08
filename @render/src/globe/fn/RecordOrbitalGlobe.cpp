@@ -12,10 +12,10 @@ bool WorldRenderer::recordOrbitalGlobe(
     const simulation::GpuSimulationEngine& gpuSimulationEngine,
     const engine::world::SimulationWorldState& worldState,
     SDL_GPURenderPass* renderPass,
-    SDL_GPUBuffer* materialTableBuffer,
     const glm::mat4& viewProjectionMatrix,
     const glm::vec4& orbitalGlobeParameters
 ) const {
+    auto* materialTableBuffer = gpuSimulationEngine.materialTableBuffer();
     if (orbitalGlobePipeline_ != nullptr && gpuSimulationEngine.planetGlobeVertexCount() > 0U &&
         materialTableBuffer != nullptr && gpuSimulationEngine.activePlanetMantleLayerBuffer() != nullptr) {
         SDL_BindGPUGraphicsPipeline(renderPass, orbitalGlobePipeline_);
@@ -36,12 +36,7 @@ bool WorldRenderer::recordOrbitalGlobe(
         GlobeVertexUniforms globeUniforms{};
         globeUniforms.viewProjectionMatrix = viewProjectionMatrix;
         globeUniforms.globeParameters = orbitalGlobeParameters;
-        globeUniforms.surfaceAnchorUpAndRadius = glm::vec4{
-            0.0f,
-            1.0f,
-            0.0f,
-            static_cast<float>(worldState.planetConfiguration.planetRadiusMeters),
-        };
+        globeUniforms.planetRadiusMeters = glm::vec4{static_cast<float>(worldState.planetConfiguration.planetRadiusMeters), 0.0f, 0.0f, 0.0f};
         globeUniforms.diagnosticOverlayParameters = glm::vec4{
             static_cast<float>(static_cast<std::uint32_t>(worldState.cameraState.orbitalDiagnosticOverlayMode)),
             static_cast<float>(interiorConfiguration.initialMantlePotentialTemperatureKelvin),

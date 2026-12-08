@@ -2,7 +2,12 @@
 
 Every physical equation, reference constant, numerical scheme, and library used in DeRivean is credited here alongside its primary source.
 
+References to the retired local surface, shadow cascades, and anchor reprojection describe the implementation at [6b3802cc](https://github.com/marek-hanzal/derivean/blob/6b3802ccb8c55d74ac8941bb8be171d5a4da6530/docs/credits.md). The [archived surface contracts](surface-cut-reference.md) index its reproductions and data layouts.
+
 ## Planetary Geometry & Numerical Methods
+
+- **DeRivean, original implementation.** [Engine Origin, revision 8dcee47f](https://github.com/marek-hanzal/derivean/tree/8dcee47f).
+  - **Informs:** The historical comparison of tile identity, residency and publication in [archived surface contracts](surface-cut-reference.md#engine-origin-comparison).
 
 - **Pharr, M., Jakob, W., & Humphreys, G. (2023).** *Physically Based Rendering: From Theory to Implementation*, 4th ed., MIT Press. [Ray–bounds intersections](https://www.pbr-book.org/4ed/Shapes/Basic_Shape_Interface) and [Bounding Volume Hierarchies](https://www.pbr-book.org/4ed/Primitives_and_Intersection_Acceleration/Bounding_Volume_Hierarchies).
   - **Informs:** The axis-aligned bounds, depth-first storage, and slab intersections used to test orbital marker visibility against the rendered terrain mesh.

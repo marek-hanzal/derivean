@@ -1,4 +1,4 @@
-// Cohesive GPU planet readback tests for captured step metadata, published diagnostics, and inspection staging (267 lines).
+// Cohesive GPU planet readback tests for captured step metadata, published diagnostics, and inspection staging (260 lines).
 #include "GpuContractTests.hpp"
 
 #include "simulation/service/GpuSimulationEngine.hpp"
@@ -52,11 +52,9 @@ bool verifyAsynchronousReadback(const render::device::GraphicsDevice& graphicsDe
                 worldState, durationSeconds
             );
             simulationEngine.dispatchFrameSimulation(
-                commandBuffer, worldState, stepDurationSeconds,
-                probeRayOriginMeters, probeRayDirectionUnit, requestPlanetSnapshot
-            );
+                commandBuffer, worldState, stepDurationSeconds, requestPlanetSnapshot);
             SDL_GPUFence* fence = SDL_SubmitGPUCommandBufferAndAcquireFence(commandBuffer);
-            simulationEngine.trackSubmittedFence(fence, requestPlanetSnapshot, &worldState);
+            simulationEngine.trackSubmittedFence(fence);
             return fence != nullptr && stepDurationSeconds == durationSeconds;
         };
 
@@ -86,18 +84,14 @@ bool verifyAsynchronousReadback(const render::device::GraphicsDevice& graphicsDe
 bool verifyBlockingReadback(const render::device::GraphicsDevice& graphicsDevice) {
     auto worldState = engine::world::createInitialSimulationWorld(42ULL);
     render::simulation::GpuSimulationResources resources;
-    render::simulation::SurfaceRegionPersistenceState persistence;
     if (!render::simulation::initializeGpuSimulationResources(graphicsDevice, worldState, resources)) {
         return false;
     }
     worldState.requiresGpuPlanetReset = false;
-    worldState.requiresGpuSurfaceReset = false;
     const auto recordLiveFrame = [&](SDL_GPUCommandBuffer* commandBuffer, double durationSeconds) {
         const double stepDurationSeconds = engine::world::consumeFrameSimulationDeltaSeconds(worldState, durationSeconds);
         render::simulation::dispatchFrameSimulation(
-            commandBuffer, resources, persistence, worldState, stepDurationSeconds,
-            probeRayOriginMeters, probeRayDirectionUnit, false
-        );
+            commandBuffer, resources, worldState, stepDurationSeconds, false);
     };
     const bool passed = [&] {
         SDL_GPUCommandBuffer* firstCommandBuffer = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
@@ -106,7 +100,7 @@ bool verifyBlockingReadback(const render::device::GraphicsDevice& graphicsDevice
         }
         recordLiveFrame(firstCommandBuffer, capturedStepDurationSeconds);
         SDL_GPUFence* firstFence = SDL_SubmitGPUCommandBufferAndAcquireFence(firstCommandBuffer);
-        render::simulation::trackSubmittedFence(resources, persistence, firstFence, false, &worldState);
+        render::simulation::resolveGpuFrameSubmissionFence(resources, firstFence);
         if (firstFence == nullptr || !render::simulation::syncCurrentPlanetStateBlocking(resources, worldState)) {
             return false;
         }
@@ -134,7 +128,7 @@ bool verifyBlockingReadback(const render::device::GraphicsDevice& graphicsDevice
             matchesCommittedState();
         const double openCommandBufferCourantNumber = worldState.latestPlanetDiagnostics.courantFriedrichsLewyNumber;
         const bool cancelled = SDL_CancelGPUCommandBuffer(openCommandBuffer);
-        render::simulation::trackSubmittedFence(resources, persistence, nullptr, false, &worldState);
+        render::simulation::resolveGpuFrameSubmissionFence(resources, nullptr);
         const bool matchedAfterRollback = cancelled &&
             render::simulation::syncCurrentPlanetStateBlocking(resources, worldState) && matchesCommittedState();
         const bool committedMatchesPublished = committedCourantNumber > 0.0 &&
@@ -171,7 +165,7 @@ bool verifyBlockingPlanetInspectionPreservesAsyncSnapshot(const render::device::
     SDL_GPUDevice* gpuDevice = graphicsDevice.deviceHandle();
     const auto submitFrame = [&](SDL_GPUCommandBuffer* commandBuffer, bool requestPlanetSnapshot) {
         SDL_GPUFence* submittedFence = SDL_SubmitGPUCommandBufferAndAcquireFence(commandBuffer);
-        simulationEngine.trackSubmittedFence(submittedFence, requestPlanetSnapshot, &worldState);
+        simulationEngine.trackSubmittedFence(submittedFence);
         return submittedFence != nullptr;
     };
     SDL_GPUCommandBuffer* capturedCommandBuffer = SDL_AcquireGPUCommandBuffer(gpuDevice);
@@ -182,8 +176,7 @@ bool verifyBlockingPlanetInspectionPreservesAsyncSnapshot(const render::device::
     engine::world::advanceWorldSimulationClock(worldState, snapshotSeconds);
     ++worldState.completedSimulationSteps;
     simulationEngine.dispatchFrameSimulation(
-        capturedCommandBuffer, worldState, snapshotSeconds, probeRayOriginMeters, probeRayDirectionUnit, true
-    );
+        capturedCommandBuffer, worldState, snapshotSeconds, true);
     std::vector<engine::gpu::GpuPlanetCellState> capturedPlanetCells;
     std::vector<engine::gpu::GpuPlanetMantleLayerState> capturedMantleLayers;
     if (!submitFrame(capturedCommandBuffer, true) ||
@@ -216,7 +209,7 @@ bool verifyBlockingPlanetInspectionPreservesAsyncSnapshot(const render::device::
         inspectedPlanetCells, inspectedMantleLayers, openCommandBuffer
     );
     const bool cancelled = SDL_CancelGPUCommandBuffer(openCommandBuffer);
-    simulationEngine.trackSubmittedFence(nullptr, false, &worldState);
+    simulationEngine.trackSubmittedFence(nullptr);
     const auto identical = [](const auto& first, const auto& second) {
         return first.size() == second.size() &&
             std::memcmp(first.data(), second.data(), first.size() * sizeof(first.front())) == 0;

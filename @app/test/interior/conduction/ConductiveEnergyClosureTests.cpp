@@ -1,3 +1,4 @@
+#include "runner/fn/SubmitSimulationFrame.hpp"
 #include "interior/conduction/ConductionChecks.hpp"
 
 #include "interior/fixture/InteriorWarpFixture.hpp"
@@ -10,7 +11,6 @@
 #include "material/fn/MaterialCatalog.hpp"
 #include "material/fn/PhaseEquilibrium.hpp"
 #include "planet/fn/InitializePlanetState.hpp"
-#include "voxel/fn/SurfaceAnchorFunctions.hpp"
 #include "world/lifecycle/fn/SimulationWorldLifecycle.hpp"
 #include "world/time/fn/WorldSimulationClock.hpp"
 
@@ -43,10 +43,9 @@ bool verifyConductiveEnergyClosure(const render::device::GraphicsDevice& graphic
         for (int step = 0; step < 60; ++step) {
             const double dt = engine::world::consumeFrameSimulationDeltaSeconds(gpuWorld, 1.0 / 60.0);
             gpuEngine.dispatchFrameSimulation(
-                cmd, gpuWorld, dt, glm::vec3{0.0f, 2.0f, 0.0f}, glm::vec3{0.0f, -1.0f, 0.0f}, false
-            );
+                cmd, gpuWorld, dt, false);
         }
-        SDL_SubmitGPUCommandBuffer(cmd);
+        submitSimulationFrame(cmd, gpuEngine);
         SDL_WaitForGPUIdle(graphicsDevice.deviceHandle());
     }
     if (!gpuEngine.syncCurrentPlanetStateBlocking(gpuWorld)) {
@@ -60,7 +59,7 @@ bool verifyConductiveEnergyClosure(const render::device::GraphicsDevice& graphic
     {
         SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
         gpuEngine.dispatchRadiativeTimeJump(cmd, gpuWorld, interiorJulianYearSeconds);
-        SDL_SubmitGPUCommandBuffer(cmd);
+        submitSimulationFrame(cmd, gpuEngine);
         SDL_WaitForGPUIdle(graphicsDevice.deviceHandle());
     }
     if (!gpuEngine.syncCurrentPlanetStateBlocking(gpuWorld)) {
@@ -72,7 +71,7 @@ bool verifyConductiveEnergyClosure(const render::device::GraphicsDevice& graphic
     {
         SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
         gpuEngine.dispatchRadiativeTimeJump(cmd, gpuWorld, 9.0 * interiorJulianYearSeconds);
-        SDL_SubmitGPUCommandBuffer(cmd);
+        submitSimulationFrame(cmd, gpuEngine);
         SDL_WaitForGPUIdle(graphicsDevice.deviceHandle());
     }
 
@@ -81,10 +80,9 @@ bool verifyConductiveEnergyClosure(const render::device::GraphicsDevice& graphic
         for (int step = 0; step < 60; ++step) {
             const double dt = engine::world::consumeFrameSimulationDeltaSeconds(gpuWorld, 1.0 / 60.0);
             gpuEngine.dispatchFrameSimulation(
-                cmd, gpuWorld, dt, glm::vec3{0.0f, 2.0f, 0.0f}, glm::vec3{0.0f, -1.0f, 0.0f}, false
-            );
+                cmd, gpuWorld, dt, false);
         }
-        SDL_SubmitGPUCommandBuffer(cmd);
+        submitSimulationFrame(cmd, gpuEngine);
         SDL_WaitForGPUIdle(graphicsDevice.deviceHandle());
     }
     if (!gpuEngine.syncCurrentPlanetStateBlocking(gpuWorld)) {
@@ -97,7 +95,7 @@ bool verifyConductiveEnergyClosure(const render::device::GraphicsDevice& graphic
     {
         SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
         gpuEngine.dispatchRadiativeTimeJump(cmd, gpuWorld, 90.0 * interiorJulianYearSeconds);
-        SDL_SubmitGPUCommandBuffer(cmd);
+        submitSimulationFrame(cmd, gpuEngine);
         SDL_WaitForGPUIdle(graphicsDevice.deviceHandle());
     }
     const bool synced100y = gpuEngine.syncCurrentPlanetStateBlocking(gpuWorld);

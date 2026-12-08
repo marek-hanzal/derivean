@@ -7,7 +7,6 @@
 #include "planet/fn/InitializePlanetState.hpp"
 #include "simulation/service/GpuSimulationEngine.hpp"
 #include "world/lifecycle/fn/SimulationWorldLifecycle.hpp"
-#include "world/transition/fn/RequestSurfaceTransition.hpp"
 
 #include <algorithm>
 #include <array>
@@ -62,7 +61,6 @@ bool verifyAbsorbedSolarDose(
     orbit.initialSpinPhaseRadians = cellWestLongitudeRadians + startHourAngleRadians;
     world.initialPlanetState = simulation::planet::initializePlanetState(world.planetGrid, configuration);
     world.currentPlanetState = world.initialPlanetState;
-    engine::world::switchActiveViewMode(world, engine::camera::ViewMode::OrbitalGlobe);
 
     render::simulation::GpuSimulationEngine simulationEngine;
     if (!simulationEngine.initialize(graphicsDevice, world)) {
@@ -74,7 +72,7 @@ bool verifyAbsorbedSolarDose(
     }
     simulationEngine.dispatchRadiativeTimeJump(commandBuffer, world, durationSeconds);
     auto* fence = SDL_SubmitGPUCommandBufferAndAcquireFence(commandBuffer);
-    simulationEngine.trackSubmittedFence(fence, false, &world);
+    simulationEngine.trackSubmittedFence(fence);
     std::vector<engine::gpu::GpuPlanetCellState> planetCells;
     std::vector<engine::gpu::GpuPlanetMantleLayerState> mantleCells;
     if (fence == nullptr || world.completedSimulationSteps != 1U ||

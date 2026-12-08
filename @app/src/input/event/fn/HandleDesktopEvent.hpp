@@ -8,15 +8,14 @@
 
 namespace derivean::application::input {
 
-// Processes a single polled SDL desktop event (window resize, keyboard shortcuts, HUD clicks, globe orbit/land, mouse look).
+// Routes desktop resize, keyboard, HUD and orbital camera events.
 void handleDesktopEvent(
     const SDL_Event& event,
     SDL_Window* mainWindow,
     ui::DiagnosticHud& diagnosticOverlay,
     engine::world::SimulationWorldState& worldState,
     DesktopInputState& inputState,
-    DesktopViewport& viewport,
-    double currentWallClockSeconds
+    DesktopViewport& viewport
 );
 
 } // namespace derivean::application::input

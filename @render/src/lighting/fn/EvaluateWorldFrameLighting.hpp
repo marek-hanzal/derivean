@@ -8,8 +8,7 @@
 namespace derivean::render::world {
 
 WorldFrameLighting evaluateWorldFrameLighting(
-    const engine::world::SimulationWorldState& worldState,
-    const glm::vec3& shadingDirectionUnit
+    const engine::world::SimulationWorldState& worldState
 ) noexcept;
 
 } // namespace derivean::render::world

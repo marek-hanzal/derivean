@@ -7,9 +7,6 @@ struct SkyDomeUniforms {
     float4 celestialBasisUpOrAxisY;
     float4 celestialBasisSouthOrAxisZ;
     float4 atmosphereAndExposure;
-    float4 skyAmbientIrradiance;
-    float4 sunDirectIrradiance;
     float4 atmosphereObserverPositionAndRadius;
     float4 atmosphericSunDirectionAndPressureScale;
-    float4 submergedSunDirection;
 };

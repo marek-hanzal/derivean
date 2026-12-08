@@ -1,9 +1,9 @@
+#include "runner/fn/SubmitSimulationFrame.hpp"
 #include "RadiogenicExchangeTests.hpp"
 
 #include "device/service/GraphicsDevice.hpp"
 #include "simulation/service/GpuSimulationEngine.hpp"
 #include "world/lifecycle/fn/SimulationWorldLifecycle.hpp"
-#include "world/transition/fn/RequestSurfaceTransition.hpp"
 #include "material/type/MaterialIdentifier.hpp"
 #include "material/fn/MaterialCatalog.hpp"
 #include "material/fn/PhaseEquilibrium.hpp"
@@ -145,7 +145,6 @@ bool verifyRadiogenicExchangeCase(
     }
     worldState.currentPlanetState = initialState;
     worldState.isSimulationPaused = true;
-    engine::world::switchActiveViewMode(worldState, engine::camera::ViewMode::OrbitalGlobe);
 
     render::simulation::GpuSimulationEngine engine;
     std::vector<engine::gpu::GpuPlanetCellState> startingColumns;
@@ -160,7 +159,7 @@ bool verifyRadiogenicExchangeCase(
             return false;
         }
         engine.dispatchRadiativeTimeJump(commands, worldState, monthSeconds / jumpRequestCount);
-        if (!SDL_SubmitGPUCommandBuffer(commands)) {
+        if (!submitSimulationFrame(commands, engine)) {
             return false;
         }
     }

@@ -2,7 +2,6 @@
 
 #include "camera/fn/CameraOperations.hpp"
 #include "device/service/GraphicsDevice.hpp"
-#include "surface/color/type/CameraSubmergenceState.hpp"
 #include "sky/type/SkyDomeUniforms.hpp"
 
 #include <SDL3/SDL_gpu.h>
@@ -27,15 +26,11 @@ public:
 
     ~VacuumSkyCapture() {
         SDL_GPUDevice* device = graphicsDevice_.deviceHandle();
-        if (submergenceStorage_ != nullptr) SDL_ReleaseGPUBuffer(device, submergenceStorage_);
         if (readback_ != nullptr) SDL_ReleaseGPUTransferBuffer(device, readback_);
         if (target_ != nullptr) SDL_ReleaseGPUTexture(device, target_);
     }
 
-    bool initialize(
-        std::uint32_t imageSize, const render::world::CameraSubmergenceState& submergence = {},
-        SDL_GPUBuffer* materialTable = nullptr
-    ) {
+    bool initialize(std::uint32_t imageSize) {
         imageSize_ = imageSize;
         SDL_GPUDevice* device = graphicsDevice_.deviceHandle();
         SDL_GPUTextureCreateInfo textureInfo{};
@@ -51,17 +46,13 @@ public:
             SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD, 4U * imageSize_ * imageSize_, 0U
         };
         readback_ = SDL_CreateGPUTransferBuffer(device, &readbackInfo);
-        submergenceStorage_ = graphicsDevice_.createInitializedStorageBuffer(
-            SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ, &submergence, sizeof(submergence)
-        );
-        materialTable_ = materialTable != nullptr ? materialTable : submergenceStorage_;
         pipeline_ = graphicsDevice_.acquireCachedGraphicsPipeline(
             "test/sky-dome-capture", textureInfo.format, [&](SDL_GPUDevice* pipelineDevice) {
                 SDL_GPUShader* vertexShader = graphicsDevice_.createEmbeddedShader(
                     {"shader/world/SkyDome.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0U, 0U, 1U}
                 );
                 SDL_GPUShader* fragmentShader = graphicsDevice_.createEmbeddedShader(
-                    {"shader/world/SkyDome.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 0U, 2U, 1U}
+                    {"shader/world/SkyDome.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 0U, 0U, 1U}
                 );
                 SDL_GPUGraphicsPipeline* pipeline = nullptr;
                 if (vertexShader != nullptr && fragmentShader != nullptr) {
@@ -79,7 +70,7 @@ public:
                 return pipeline;
             }
         );
-        return target_ != nullptr && readback_ != nullptr && submergenceStorage_ != nullptr && pipeline_ != nullptr;
+        return target_ != nullptr && readback_ != nullptr && pipeline_ != nullptr;
     }
 
     bool render(
@@ -123,8 +114,6 @@ public:
         SDL_BindGPUGraphicsPipeline(renderPass, pipeline_);
         SDL_PushGPUVertexUniformData(commandBuffer, 0U, &uniforms, sizeof(uniforms));
         SDL_PushGPUFragmentUniformData(commandBuffer, 0U, &uniforms, sizeof(uniforms));
-        SDL_GPUBuffer* storage[]{materialTable_, submergenceStorage_};
-        SDL_BindGPUFragmentStorageBuffers(renderPass, 0U, storage, 2U);
         SDL_DrawGPUPrimitives(renderPass, 3U, 1U, 0U, 0U);
         SDL_EndGPURenderPass(renderPass);
         if (image != nullptr) {
@@ -162,8 +151,6 @@ private:
     SDL_GPUGraphicsPipeline* pipeline_ = nullptr; // Device cache owns this handle.
     SDL_GPUTexture* target_ = nullptr;
     SDL_GPUTransferBuffer* readback_ = nullptr;
-    SDL_GPUBuffer* materialTable_ = nullptr;
-    SDL_GPUBuffer* submergenceStorage_ = nullptr;
     std::uint32_t imageSize_ = 0;
 };
 

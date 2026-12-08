@@ -5,8 +5,6 @@
 namespace derivean::render::simulation {
 
 struct GpuSimulationResources;
-struct SurfaceRegionPersistenceState;
-class ReplayFenceTimingObserver;
 
 // Release unowned submission fences after completion and SDL's command-buffer cleanup.
 void retireCompletedSubmissionFences(GpuSimulationResources& resources, bool waitForAll) noexcept;
@@ -16,14 +14,6 @@ void enqueueOrReleaseRetiredSubmissionFence(
     SDL_GPUFence* retiredFence
 ) noexcept;
 
-void harvestCompletedReplayTimingSubmissions(
-    GpuSimulationResources& resources,
-    SurfaceRegionPersistenceState& persistence,
-    ReplayFenceTimingObserver* replayTimingObserver,
-    bool waitForCompletion
-) noexcept;
-
-// Drop the planet's ownership after the GPU copy has finished. The last owner queues retirement.
 void retirePlanetReadbackFence(GpuSimulationResources& resources) noexcept;
 
 bool isSubmissionFenceReferenced(const GpuSimulationResources& resources, SDL_GPUFence* fence) noexcept;

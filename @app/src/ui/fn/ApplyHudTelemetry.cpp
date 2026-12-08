@@ -4,8 +4,6 @@
 #include "ui/histogram/fn/ApplyElevationHistogramToDocument.hpp"
 #include "ui/overlay/fn/ApplyOrbitalDiagnosticOverlayToDocument.hpp"
 #include "orbit/time/constant/DesktopTimeJumpPresets.hpp"
-#include "ui/fn/FormatLocalGameClock.hpp"
-#include "ui/binding/fn/NormalizeDisplayedDegrees.hpp"
 #include "ui/binding/fn/SetDocumentElementText.hpp"
 #include "ui/inspection/fn/ApplyMaterialInspectorToDocument.hpp"
 
@@ -44,9 +42,7 @@ void applyOrbitalTimeControls(
             element->SetProperty("display", display);
         }
     };
-    const bool inOrbit = report.activeViewMode == engine::camera::ViewMode::OrbitalGlobe;
     const auto& jump = report.orbitalTimeJump;
-    setDisplay("orbital-time-controls", inOrbit ? "flex" : "none");
     setDisplay("time-jump-choices", jump ? "none" : "flex");
     setDisplay("time-jump-progress", jump ? "flex" : "none");
     if (Rml::Element* live = document.GetElementById("live-time")) {
@@ -55,7 +51,7 @@ void applyOrbitalTimeControls(
     if (Rml::Element* pause = document.GetElementById("pause-time")) {
         pause->SetClass("is-active", report.isSimulationPaused);
     }
-    if (!inOrbit || !jump) {
+    if (!jump) {
         return;
     }
     using simulation::time::computeSimulationClockDifferenceSeconds;
@@ -104,36 +100,15 @@ void applyTelemetryReportToDocument(
 ) {
     char formattedText[192]{};
 
-    if (report.isLandingTransitionInProgress && !report.orbitalTimeJump) {
-        std::snprintf(
-            formattedText,
-            sizeof(formattedText),
-            "[SYNC] %.0f%%",
-            report.landingTransitionProgressFraction * 100.0
-        );
-    } else {
-        const char* clockStatus = report.orbitalTimeJump
-            ? "[JUMP]"
-            : (report.isSimulationPaused ? "[PAUSED]" : "[LIVE]");
-        char worldTime[48]{};
-        formatSimulationElapsedTime(
-            worldTime, sizeof(worldTime), simulation::time::toTotalSeconds(report.worldElapsedSimulationClock)
-        );
-        std::snprintf(formattedText, sizeof(formattedText), "%s t = %s", clockStatus, worldTime);
-    }
+    const char* clockStatus = report.orbitalTimeJump
+        ? "[JUMP]"
+        : (report.isSimulationPaused ? "[PAUSED]" : "[LIVE]");
+    char worldTime[48]{};
+    formatSimulationElapsedTime(
+        worldTime, sizeof(worldTime), simulation::time::toTotalSeconds(report.worldElapsedSimulationClock)
+    );
+    std::snprintf(formattedText, sizeof(formattedText), "%s t = %s", clockStatus, worldTime);
     setDocumentElementText(document, "time-badge", formattedText);
-
-    if (Rml::Element* localGameClock = document.GetElementById("local-game-clock")) {
-        const bool showLocalClock = report.activeViewMode == engine::camera::ViewMode::SurfaceVoxels &&
-            !report.isLandingTransitionInProgress;
-        const auto clockText = showLocalClock
-            ? formatLocalGameClock(
-                report.worldElapsedMeanSolarDays, report.playerLongitudeDegrees
-            )
-            : std::string{};
-        localGameClock->SetProperty("display", clockText.empty() ? "none" : "inline-block");
-        localGameClock->SetInnerRML(clockText);
-    }
 
     std::snprintf(formattedText, sizeof(formattedText), "%3.0f FPS · CPU + wait %5.2f ms",
                   report.frameRateFramesPerSecond, report.framePreparationAndSubmissionMilliseconds);
@@ -209,15 +184,7 @@ void applyTelemetryReportToDocument(
                   report.planetDiagnostics.courantFriedrichsLewyNumber);
     setDocumentElementText(document, "global-flow-courant", formattedText);
 
-    // Signed East-positive geographic coordinates (+N / +E) matching ENU and orbital flat map.
-    std::snprintf(formattedText, sizeof(formattedText), "lat %+.2f, lon %+.2f (cell %u)",
-                  normalizeDisplayedDegrees(report.landedAnchor.latitudeDegrees, 0.005),
-                  normalizeDisplayedDegrees(report.landedAnchor.longitudeDegrees, 0.005),
-                  report.landedAnchor.hostingPlanetCellIndex);
-    setDocumentElementText(document, "anchor-coordinates", formattedText);
-
-    std::snprintf(formattedText, sizeof(formattedText), "%u globe + %u surface",
-                  report.gpuPlanetCellCount, report.gpuSurfaceCellCount);
+    std::snprintf(formattedText, sizeof(formattedText), "%u planet cells", report.gpuPlanetCellCount);
     setDocumentElementText(document, "gpu-compute-grid", formattedText);
 
     std::snprintf(formattedText, sizeof(formattedText), "%u P-core · %u E-core",

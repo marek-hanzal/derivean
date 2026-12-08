@@ -20,9 +20,4 @@ std::vector<std::string_view> collectDisabledProcessesForPlanetRadiativeJump(
     std::span<const SimulationPassSpecification> passSpecifications
 );
 
-std::vector<std::string_view> collectDisabledProcessesForSurface(
-    const SimulationPlanToggleState& toggleState,
-    std::span<const SimulationPassSpecification> passSpecifications
-);
-
 } // namespace derivean::simulation::pipeline

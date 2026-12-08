@@ -1,19 +1,13 @@
-// Cohesive GPU contract test suite for Slice 2.1 radiative cooling, #76 48-bit residual precision, #133 unified constant-forcing background/solar/sub-background/zero-background radiative balance, deep-time jump replay, and ledger conservation (1343 lines).
+// The GPU radiative cooling fixture relates live and jump histories with the same signed radiation, forcing and ledger contracts (1187 lines).
+#include "runner/fn/SubmitSimulationFrame.hpp"
 #include "device/service/GraphicsDevice.hpp"
-#include "gpu/constant/GpuSurfaceDomainConstants.hpp"
-#include "gpu/type/GpuSurfaceCellState.hpp"
 #include "runner/fn/StepDesktopGpuFrame.hpp"
-#include "surface/ledger/fn/ReadSurfaceDomainLedger.hpp"
 #include "simulation/service/GpuSimulationEngine.hpp"
-#include "surface/transport/SurfaceBudgetMeasurements.hpp"
 #include "world/lifecycle/fn/SimulationWorldLifecycle.hpp"
-#include "world/transition/fn/RequestSurfaceTransition.hpp"
 #include "world/time/fn/WorldSimulationClock.hpp"
 #include "world/inspection/fn/BuildFrameDiagnosticReport.hpp"
-#include "gpu/type/GpuSurfaceProbeResult.hpp"
 #include "world/type/SimulationWorldState.hpp"
 #include "GpuContractTests.hpp"
-#include "SurfaceFilmThermalContractTests.hpp"
 
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
 #include "material/constant/ThermodynamicConstants.hpp"
@@ -93,7 +87,7 @@ bool verifyLiveGpuRadiativeCoolingUnbiased76(const render::device::GraphicsDevic
     {
         SDL_GPUCommandBuffer* commandBuffer = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
         gpuJumpEngine.dispatchRadiativeTimeJump(commandBuffer, gpuJumpWorld, totalDurationSeconds);
-        SDL_SubmitGPUCommandBuffer(commandBuffer);
+        submitSimulationFrame(commandBuffer, gpuJumpEngine);
         SDL_WaitForGPUIdle(graphicsDevice.deviceHandle());
     }
     const bool syncedJump = gpuJumpEngine.syncCurrentPlanetStateBlocking(gpuJumpWorld);
@@ -123,12 +117,9 @@ bool verifyLiveGpuRadiativeCoolingUnbiased76(const render::device::GraphicsDevic
                     commandBuffer,
                     liveWorld,
                     consumed,
-                    glm::vec3{0.0f, 2.0f, 0.0f},
-                    glm::vec3{0.0f, -0.5f, -0.866f},
-                    false
-                );
+                    false);
             }
-            SDL_SubmitGPUCommandBuffer(commandBuffer);
+            submitSimulationFrame(commandBuffer, liveEngine);
         }
         SDL_WaitForGPUIdle(graphicsDevice.deviceHandle());
         const bool synced = liveEngine.syncCurrentPlanetStateBlocking(liveWorld);
@@ -179,7 +170,7 @@ bool verifyLiveGpuRadiativeCoolingUnbiased76(const render::device::GraphicsDevic
         {
             SDL_GPUCommandBuffer* jumpBuffer = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
             postJumpEngine.dispatchRadiativeTimeJump(jumpBuffer, postJumpWorld, 10.0 * 365.25 * 86400.0);
-            SDL_SubmitGPUCommandBuffer(jumpBuffer);
+            submitSimulationFrame(jumpBuffer, postJumpEngine);
             SDL_WaitForGPUIdle(graphicsDevice.deviceHandle());
         }
         if (!postJumpEngine.syncCurrentPlanetStateBlocking(postJumpWorld)) {
@@ -220,11 +211,9 @@ bool verifyLiveGpuRadiativeCoolingUnbiased76(const render::device::GraphicsDevic
                 for (int stepIndex = batchStart; stepIndex < batchEnd; ++stepIndex) {
                     const double consumed = engine::world::consumeFrameSimulationDeltaSeconds(postJumpWorld, stepSeconds);
                     postJumpEngine.dispatchFrameSimulation(
-                        commandBuffer, postJumpWorld, consumed,
-                        glm::vec3{0.0f, 2.0f, 0.0f}, glm::vec3{0.0f, -0.5f, -0.866f}, false
-                    );
+                        commandBuffer, postJumpWorld, consumed, false);
                 }
-                SDL_SubmitGPUCommandBuffer(commandBuffer);
+                submitSimulationFrame(commandBuffer, postJumpEngine);
             }
             SDL_WaitForGPUIdle(graphicsDevice.deviceHandle());
         };
@@ -339,8 +328,7 @@ bool verifyBackgroundAndNearEquilibriumRadiativeContract133(const render::device
         double siderealAngularVelocityRadiansPerSecond,
         double totalDurationSeconds,
         int subdivisionCount,
-        engine::world::SimulationWorldState& outputWorld,
-        engine::gpu::GpuSurfaceProbeResult* outputSurfaceProbe = nullptr
+        engine::world::SimulationWorldState& outputWorld
     ) -> bool {
         outputWorld = buildUniformSolidPeridotiteWorld(
             initialTemperatureKelvin,
@@ -358,29 +346,10 @@ bool verifyBackgroundAndNearEquilibriumRadiativeContract133(const render::device
         for (int stepIndex = 0; stepIndex < subdivisionCount; ++stepIndex) {
             SDL_GPUCommandBuffer* commandBuffer = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
             simulationEngine.dispatchRadiativeTimeJump(commandBuffer, outputWorld, subStepSeconds);
-            SDL_SubmitGPUCommandBuffer(commandBuffer);
+            submitSimulationFrame(commandBuffer, simulationEngine);
             SDL_WaitForGPUIdle(graphicsDevice.deviceHandle());
         }
         const bool synced = simulationEngine.syncCurrentPlanetStateBlocking(outputWorld);
-        if (synced && outputSurfaceProbe != nullptr) {
-            engine::world::switchActiveViewMode(outputWorld, engine::camera::ViewMode::SurfaceVoxels);
-            outputWorld.cameraState.surfacePositionMeters = glm::vec3{0.0f, 100.0f, 0.0f};
-            SDL_GPUCommandBuffer* commandBuffer = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
-            if (commandBuffer == nullptr) {
-                return false;
-            }
-            simulationEngine.dispatchFrameSimulation(
-                commandBuffer, outputWorld, 0.0, outputWorld.cameraState.surfacePositionMeters,
-                glm::vec3{0.0f, -1.0f, 0.0f}, false
-            );
-            SDL_GPUFence* fence = SDL_SubmitGPUCommandBufferAndAcquireFence(commandBuffer);
-            simulationEngine.trackSubmittedFence(fence, false, &outputWorld);
-            if (fence == nullptr) {
-                return false;
-            }
-            simulationEngine.pollCompletedReadbacks(outputWorld, true);
-            *outputSurfaceProbe = simulationEngine.latestProbeResult();
-        }
         simulationEngine.shutdown();
         return synced;
     };
@@ -631,11 +600,10 @@ bool verifyBackgroundAndNearEquilibriumRadiativeContract133(const render::device
         constexpr double shortDurationSeconds = 0.1;
         engine::world::SimulationWorldState tinySolarSingleWorld;
         engine::world::SimulationWorldState tinySolarSplitWorld;
-        engine::gpu::GpuSurfaceProbeResult surfaceProbe{};
         if (!runRadiativeJumpSubdivisions(
                 initialTemperatureKelvin, backgroundTemperatureKelvin, thermalLayerDepthMeters,
                 true, tinySolarConstantWattsPerSquareMeter, 7.2921159e-5, shortDurationSeconds, 1,
-                tinySolarSingleWorld, &surfaceProbe
+                tinySolarSingleWorld
             ) ||
             !runRadiativeJumpSubdivisions(
                 initialTemperatureKelvin, backgroundTemperatureKelvin, thermalLayerDepthMeters,
@@ -723,16 +691,6 @@ bool verifyBackgroundAndNearEquilibriumRadiativeContract133(const render::device
             return false;
         }
 
-        constexpr float viewportAspectRatio = 16.0f / 9.0f;
-        const auto localSample = engine::world::buildFrameDiagnosticReport(
-            tinySolarSingleWorld, surfaceProbe, viewportAspectRatio, 0.5f, 0.5f, 60.0
-        ).inspectedVoxelColumn;
-        // Above the local domain visibility limit, the crosshair uses the planet readback.
-        tinySolarSingleWorld.cameraState.surfacePositionMeters.y = 60000.0f;
-        tinySolarSingleWorld.cameraState.surfacePitchRadians = -0.75f;
-        const auto horizonSample = engine::world::buildFrameDiagnosticReport(
-            tinySolarSingleWorld, {}, viewportAspectRatio, 0.5f, 0.5f, 60.0
-        ).inspectedVoxelColumn;
         const auto expectedFlux = [&](double temperatureKelvin) {
             return solidEmissivity * stefanBoltzmannConstant *
                 (std::pow(temperatureKelvin, 4) - std::pow(backgroundTemperatureKelvin, 4));
@@ -746,20 +704,10 @@ bool verifyBackgroundAndNearEquilibriumRadiativeContract133(const render::device
         const auto matchesExpectedFlux = [&](double fluxWattsPerSquareMeter, double temperatureKelvin) {
             return std::abs(fluxWattsPerSquareMeter - expectedFlux(temperatureKelvin)) <= fluxToleranceWattsPerSquareMeter;
         };
-        const bool fluxesAgree = localSample.hasValidHit && horizonSample.hasValidHit &&
-            localSample.temperatureKelvin > initialTemperatureKelvin &&
-            matchesExpectedFlux(initialFlux, initialTemperatureKelvin) &&
-            std::abs(initialMeanFlux - initialFlux) <= fluxToleranceWattsPerSquareMeter &&
-            matchesExpectedFlux(planetFlux, tinySolarSingleWorld.currentPlanetState.temperatureKelvin[0U]) &&
-            matchesExpectedFlux(localSample.outgoingLongwaveFluxWattsPerSquareMeter, localSample.temperatureKelvin) &&
-            matchesExpectedFlux(horizonSample.outgoingLongwaveFluxWattsPerSquareMeter, horizonSample.temperatureKelvin);
-        std::printf(
-            "[test-gpu] #133 signed longwave flux (W/m^2): initial=%.3f gpu=%.3f local=%.3f horizon=%.3f hits=%d/%d (%s)\n",
-            initialFlux, planetFlux, localSample.outgoingLongwaveFluxWattsPerSquareMeter,
-            horizonSample.outgoingLongwaveFluxWattsPerSquareMeter, localSample.hasValidHit, horizonSample.hasValidHit,
-            fluxesAgree ? "PASS" : "FAIL"
-        );
-        if (!fluxesAgree) {
+        if (!matchesExpectedFlux(initialFlux, initialTemperatureKelvin) ||
+            std::abs(initialMeanFlux - initialFlux) > fluxToleranceWattsPerSquareMeter ||
+            !matchesExpectedFlux(planetFlux, tinySolarSingleWorld.currentPlanetState.temperatureKelvin[0U])) {
+            std::fprintf(stderr, "[test-gpu] FAILED (#133): GPU longwave differs from signed Stefan–Boltzmann flux\n");
             return false;
         }
     }
@@ -1193,9 +1141,6 @@ bool verifyBackgroundAndNearEquilibriumRadiativeContract133(const render::device
 } // namespace
 
 bool verifyRadiativeCoolingAndDeepTimeJump(const render::device::GraphicsDevice& graphicsDevice) {
-    if (!verifySurfaceFilmThermalDepth(graphicsDevice)) {
-        return false;
-    }
     if (!verifyLivePhaseOptics(graphicsDevice) || !verifyIndependentSolarHeating(graphicsDevice)) {
         return false;
     }
@@ -1206,75 +1151,16 @@ bool verifyRadiativeCoolingAndDeepTimeJump(const render::device::GraphicsDevice&
         return false;
     }
     engine::world::SimulationWorldState referenceWorld = engine::world::createInitialSimulationWorld(42ULL);
-    engine::world::SimulationWorldState detourWorld = engine::world::createInitialSimulationWorld(42ULL);
-    engine::world::switchActiveViewMode(referenceWorld, engine::camera::ViewMode::SurfaceVoxels);
-    engine::world::switchActiveViewMode(detourWorld, engine::camera::ViewMode::SurfaceVoxels);
-
     render::simulation::GpuSimulationEngine referenceEngine;
-    render::simulation::GpuSimulationEngine detourEngine;
-    if (!referenceEngine.initialize(graphicsDevice, referenceWorld) ||
-        !detourEngine.initialize(graphicsDevice, detourWorld)) {
+    if (!referenceEngine.initialize(graphicsDevice, referenceWorld)) {
         return false;
     }
-
-    std::vector<engine::gpu::GpuSurfaceCellState> initialSurfaceStates;
-    if (!referenceEngine.downloadActiveSurfaceStates(initialSurfaceStates)) {
-        return false;
-    }
-    const DomainIntegratedBudgets initialBudgets = integrateSurfaceBudgets(initialSurfaceStates);
     const double initialMeanTemperatureKelvin = referenceWorld.latestPlanetDiagnostics.meanTemperatureKelvin;
-    const auto siteADirection = detourWorld.surfaceAnchor.anchorDirection;
-    const auto siteBDirection = derivean::simulation::math::scaleVector(siteADirection, -1.0);
-
-    for (int stepIndex = 0; stepIndex < 5; ++stepIndex) {
-        stepEngineDesktopOrder(graphicsDevice, referenceEngine, referenceWorld, 0.016);
-        stepEngineDesktopOrder(graphicsDevice, detourEngine, detourWorld, 0.016);
-    }
-
-    engine::world::switchActiveViewMode(detourWorld, engine::camera::ViewMode::OrbitalGlobe);
-    engine::world::landAtPlanetDirection(detourWorld, siteBDirection);
-
-    constexpr double hundredDaysSeconds = 100.0 * 86400.0;
-    referenceWorld.pendingRadiativeTimeJumpSeconds += hundredDaysSeconds;
-    detourWorld.pendingRadiativeTimeJumpSeconds += hundredDaysSeconds;
+    referenceWorld.pendingRadiativeTimeJumpSeconds = 100.0 * 86400.0;
     stepEngineDesktopOrder(graphicsDevice, referenceEngine, referenceWorld, 0.016);
-    stepEngineDesktopOrder(graphicsDevice, detourEngine, detourWorld, 0.016);
-
-    for (int stepIndex = 0; stepIndex < 4; ++stepIndex) {
-        stepEngineDesktopOrder(graphicsDevice, referenceEngine, referenceWorld, 0.016);
-        stepEngineDesktopOrder(graphicsDevice, detourEngine, detourWorld, 0.016);
-    }
-
-    engine::world::switchActiveViewMode(detourWorld, engine::camera::ViewMode::OrbitalGlobe);
-    engine::world::landAtPlanetDirection(detourWorld, siteADirection);
-    stepEngineDesktopOrder(graphicsDevice, referenceEngine, referenceWorld, 0.016);
-    stepEngineDesktopOrder(graphicsDevice, detourEngine, detourWorld, 0.016);
-    int replayDrainGuard = 0;
-    while (detourEngine.isSurfaceTransitionInProgress() && replayDrainGuard < 64) {
-        stepEngineDesktopOrder(graphicsDevice, referenceEngine, referenceWorld, 0.016);
-        stepEngineDesktopOrder(graphicsDevice, detourEngine, detourWorld, 0.016);
-        ++replayDrainGuard;
-    }
-
-    std::vector<engine::gpu::GpuSurfaceCellState> referenceSurfaceAfterJump;
-    std::vector<engine::gpu::GpuSurfaceCellState> detourSurfaceAfterJump;
-    std::array<render::simulation::SurfaceDomainLedgerEntry, engine::gpu::gpuSurfaceDomainCount> referenceLedger{};
-    if (!referenceEngine.downloadActiveSurfaceStates(referenceSurfaceAfterJump) ||
-        !detourEngine.downloadActiveSurfaceStates(detourSurfaceAfterJump) ||
-        !referenceEngine.downloadSurfaceBoundaryLedger(referenceLedger) ||
-        !referenceEngine.syncCurrentPlanetStateBlocking(referenceWorld)) {
+    if (!referenceEngine.syncCurrentPlanetStateBlocking(referenceWorld)) {
         return false;
     }
-
-    if (std::memcmp(
-            referenceSurfaceAfterJump.data(),
-            detourSurfaceAfterJump.data(),
-            referenceSurfaceAfterJump.size() * sizeof(engine::gpu::GpuSurfaceCellState)
-        ) != 0) {
-        std::fprintf(stderr, "[test-gpu] FAILED (Slice 1): detour replay across +100d deep-time jump diverged!\n");
-        return false;
-    }
-
     const auto& postJumpDiagnostics = referenceWorld.latestPlanetDiagnostics;
     const double temperatureDropKelvin = initialMeanTemperatureKelvin - postJumpDiagnostics.meanTemperatureKelvin;
     // Latent heat of fusion (400 kJ/kg) buffers the 2000..1400 K mush zone, so +100d drops ~576 K while radiating ~2.80e27 J.
@@ -1295,48 +1181,6 @@ bool verifyRadiativeCoolingAndDeepTimeJump(const render::device::GraphicsDevice&
         return false;
     }
 
-    const DomainIntegratedBudgets postJumpSurfaceBudgets = integrateSurfaceBudgets(referenceSurfaceAfterJump);
-    if (!verifyLedgerMatchesIntegratedChange("slice1-after-100d-jump", initialBudgets, postJumpSurfaceBudgets, referenceLedger)) {
-        return false;
-    }
-
-    for (std::uint32_t domainIndex = 0U; domainIndex < engine::gpu::gpuSurfaceDomainCount; ++domainIndex) {
-        const double domainMeanSpecificEnthalpy =
-            postJumpSurfaceBudgets.enthalpyKelvinCubicMeters[domainIndex] /
-            std::max(postJumpSurfaceBudgets.volumeCubicMeters[domainIndex], 1.0);
-        // After +100d in the Peridotite mush zone, conserved specific enthalpy theta = T + phi_m * (L_f / c_p)
-        // sits in [1400, 1850] K while radiating substantial latent + sensible heat to space.
-        if (domainMeanSpecificEnthalpy >= 1850.0 || domainMeanSpecificEnthalpy <= 1200.0 ||
-            postJumpSurfaceBudgets.radiatedEnthalpyKelvinCubicMeters[domainIndex] <= 0.0) {
-            std::fprintf(
-                stderr,
-                "[test-gpu] FAILED (Slice 1 surface +100d): domain %u meanTheta=%.2f K, radiated=%.3e\n",
-                domainIndex,
-                domainMeanSpecificEnthalpy,
-                postJumpSurfaceBudgets.radiatedEnthalpyKelvinCubicMeters[domainIndex]
-            );
-            return false;
-        }
-    }
-
-    referenceWorld.pendingRadiativeTimeJumpSeconds += 365.25 * 86400.0;
-    stepEngineDesktopOrder(graphicsDevice, referenceEngine, referenceWorld, 0.016);
-    if (!referenceEngine.syncCurrentPlanetStateBlocking(referenceWorld)) {
-        return false;
-    }
-    if (referenceWorld.latestPlanetDiagnostics.meanTemperatureKelvin >= 1150.0 ||
-        std::abs(referenceWorld.latestPlanetDiagnostics.relativeEnergyBudgetDrift) > 1.0e-5) {
-        std::fprintf(
-            stderr,
-            "[test-gpu] FAILED (Slice 1 planet +1y): meanT=%.2f K, budgetDrift=%+.3e\n",
-            referenceWorld.latestPlanetDiagnostics.meanTemperatureKelvin,
-            referenceWorld.latestPlanetDiagnostics.relativeEnergyBudgetDrift
-        );
-        return false;
-    }
-
-    referenceEngine.shutdown();
-    detourEngine.shutdown();
     return true;
 }
 

@@ -1,16 +1,11 @@
 #include "SmallAngleCoriolisTests.hpp"
 
-#include "gpu/constant/GpuSurfaceDomainConstants.hpp"
-#include "gpu/type/GpuSurfaceCellState.hpp"
 #include "material/fn/MaterialCatalog.hpp"
 #include "material/fn/PhaseEquilibrium.hpp"
 #include "planet/diagnostics/fn/ComputePlanetDiagnostics.hpp"
 #include "planet/fn/InitializePlanetState.hpp"
 #include "runner/fn/StepDesktopGpuFrame.hpp"
-#include "surface/fixture/SurfaceCellIndex.hpp"
-#include "voxel/fn/SurfaceAnchorFunctions.hpp"
 #include "world/lifecycle/fn/SimulationWorldLifecycle.hpp"
-#include "world/transition/fn/RequestSurfaceTransition.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -25,40 +20,19 @@ constexpr double waterDepthMeters = 4.0;
 constexpr double waterTemperatureKelvin = 290.0;
 constexpr double eastwardSpeedMetersPerSecond = 0.5;
 constexpr auto waterMaterial = simulation::material::MaterialIdentifier::Water;
-constexpr std::uint32_t surfaceCenter = engine::gpu::gpuSurfaceDomainHalfDimension;
 
 bool stepWaterFixture(
     const render::device::GraphicsDevice& graphicsDevice,
-    engine::world::SimulationWorldState& world,
-    engine::gpu::GpuSurfaceCellState& centerCell
+    engine::world::SimulationWorldState& world
 ) {
     render::simulation::GpuSimulationEngine simulationEngine;
     if (!simulationEngine.initialize(graphicsDevice, world)) {
         return false;
     }
 
-    engine::gpu::GpuSurfaceCellState waterCell{};
-    waterCell.fluidDepthMeters = static_cast<float>(waterDepthMeters);
-    waterCell.momentumEastMetersSquaredPerSecond = static_cast<float>(waterDepthMeters * eastwardSpeedMetersPerSecond);
-    waterCell.temperatureKelvin = static_cast<float>(waterTemperatureKelvin);
-    waterCell.depthTemperatureProduct = static_cast<float>(world.initialPlanetState.depthTemperatureProduct.front());
-    waterCell.gpuMaterialIndex = static_cast<float>(simulation::material::computeGpuMaterialTableIndex(waterMaterial));
-    waterCell.thermodynamicMaterialIndex = waterCell.gpuMaterialIndex;
-    std::vector surfaceStates(engine::gpu::gpuSurfaceTotalCellCount, waterCell);
-    if (!simulationEngine.uploadSurfaceStatesBlocking(surfaceStates)) {
-        return false;
-    }
-
     stepEngineDesktopOrder(graphicsDevice, simulationEngine, world, stepSeconds);
-    if (world.completedSimulationSteps != 1U ||
-        !simulationEngine.syncCurrentPlanetStateBlocking(world) ||
-        !simulationEngine.downloadActiveSurfaceStates(surfaceStates) ||
-        surfaceStates.size() != engine::gpu::gpuSurfaceTotalCellCount) {
-        return false;
-    }
-
-    centerCell = surfaceStates[flatSurfaceIndex(0U, surfaceCenter, surfaceCenter)];
-    return centerCell.fluidDepthMeters == waterDepthMeters &&
+    return world.completedSimulationSteps == 1U &&
+        simulationEngine.syncCurrentPlanetStateBlocking(world) &&
         std::abs(world.latestPlanetDiagnostics.relativeMassDrift) < 1.0e-6;
 }
 
@@ -99,8 +73,6 @@ engine::world::SimulationWorldState makeWaterFixture(bool enableCoriolisForce) {
     );
     initialState.initialTotalFluidMassKilograms = world.latestPlanetDiagnostics.totalFluidMassKilograms;
     world.currentPlanetState = initialState;
-    engine::world::switchActiveViewMode(world, engine::camera::ViewMode::SurfaceVoxels);
-    world.surfaceAnchor = engine::voxel::buildSurfaceAnchorAtDirection(world.planetGrid, {1.0, 1.0, 0.0});
 
     return world;
 }
@@ -110,9 +82,8 @@ engine::world::SimulationWorldState makeWaterFixture(bool enableCoriolisForce) {
 bool verifySmallAngleCoriolis(const render::device::GraphicsDevice& graphicsDevice) {
     auto world = makeWaterFixture(false);
     auto rotatingWorld = makeWaterFixture(true);
-    engine::gpu::GpuSurfaceCellState controlCenter{}, rotatingCenter{};
-    if (!stepWaterFixture(graphicsDevice, world, controlCenter) ||
-        !stepWaterFixture(graphicsDevice, rotatingWorld, rotatingCenter)) {
+    if (!stepWaterFixture(graphicsDevice, world) ||
+        !stepWaterFixture(graphicsDevice, rotatingWorld)) {
         std::fprintf(stderr, "[test-gpu] FAILED (#355): 60 Hz live step, conservation, or readback failed\n");
         return false;
     }
@@ -121,15 +92,6 @@ bool verifySmallAngleCoriolis(const render::device::GraphicsDevice& graphicsDevi
     // Residual drag multiplies both components, so the angle and comparison to the no-spin norm isolate the rotation.
     const double polarAngleRadians =
         2.0 * world.planetConfiguration.astronomyConfiguration.presentSiderealAngularVelocityRadiansPerSecond * stepSeconds;
-    const double expectedSurfaceAngleRadians = -polarAngleRadians * world.surfaceAnchor.anchorDirection.coordinateY;
-    const double surfaceAngleRadians = std::atan2(
-        rotatingCenter.momentumNorthMetersSquaredPerSecond, rotatingCenter.momentumEastMetersSquaredPerSecond
-    ) - std::atan2(controlCenter.momentumNorthMetersSquaredPerSecond, controlCenter.momentumEastMetersSquaredPerSecond);
-    const double surfaceRelativeError = std::abs(surfaceAngleRadians / expectedSurfaceAngleRadians - 1.0);
-    const double surfaceMomentumRatio = std::hypot(
-        rotatingCenter.momentumEastMetersSquaredPerSecond, rotatingCenter.momentumNorthMetersSquaredPerSecond
-    ) / std::hypot(controlCenter.momentumEastMetersSquaredPerSecond, controlCenter.momentumNorthMetersSquaredPerSecond);
-
     const auto& cellDirections = world.planetGrid.cellDirections;
     const auto& controlPlanet = world.currentPlanetState;
     const auto& rotatingPlanet = rotatingWorld.currentPlanetState;
@@ -172,16 +134,13 @@ bool verifySmallAngleCoriolis(const render::device::GraphicsDevice& graphicsDevi
 
     // Bound weak-turn error well below the reported ~12% hardware quantization, allowing unrelated FP32 flux/drag rounding.
     constexpr double relativeDeflectionTolerance = 3.0e-3;
-    // Rotation should conserve momentum norm, allowing several binary32 roundoffs in transport and the five D0 substeps.
+    // Rotation should conserve momentum norm, allowing several binary32 roundoffs in transport.
     constexpr double relativeMomentumTolerance = 2.0e-6;
     const bool passed = northernSamples > 0U && southernSamples > 0U &&
-        surfaceRelativeError < relativeDeflectionTolerance && maximumPlanetRelativeError < relativeDeflectionTolerance &&
-        std::abs(surfaceMomentumRatio - 1.0) < relativeMomentumTolerance &&
-        maximumPlanetMomentumError < relativeMomentumTolerance;
+        maximumPlanetRelativeError < relativeDeflectionTolerance && maximumPlanetMomentumError < relativeMomentumTolerance;
     std::printf(
-        "[test-gpu] #355 Coriolis 60 Hz: D0 angle %.9g rad (expected %.9g, relative error %.3e, norm error %.3e), "
+        "[test-gpu] #355 Coriolis 60 Hz: "
         "planet relative error %.3e, norm error %.3e (%zu north / %zu south cells): %s\n",
-        surfaceAngleRadians, expectedSurfaceAngleRadians, surfaceRelativeError, std::abs(surfaceMomentumRatio - 1.0),
         maximumPlanetRelativeError, maximumPlanetMomentumError, northernSamples, southernSamples, passed ? "PASS" : "FAIL"
     );
     return passed;

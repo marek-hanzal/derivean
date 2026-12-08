@@ -26,7 +26,6 @@ bool verifyMaterialInspectorClearsStaleValues(const render::device::GraphicsDevi
 
     constexpr std::array inspectorFields{
         "inspect-material",
-        "inspect-voxel-layer",
         "inspect-depth",
         "inspect-depth-rate",
         "inspect-temperature",
@@ -56,7 +55,6 @@ bool verifyMaterialInspectorClearsStaleValues(const render::device::GraphicsDevi
     };
 
     engine::world::FrameDiagnosticReport report{};
-    report.activeViewMode = engine::camera::ViewMode::OrbitalGlobe;
     report.hasInspectedPlanetCell = true;
     report.inspectedPlanetCell.cellIndex = 42U;
     report.inspectedPlanetCell.temperatureKelvin = 975.0;
@@ -71,17 +69,7 @@ bool verifyMaterialInspectorClearsStaleValues(const render::device::GraphicsDevi
     diagnosticHud.updateTelemetry(report);
     passed = verifyFields("cursor reenters the globe", true) && passed;
 
-    report.activeViewMode = engine::camera::ViewMode::SurfaceVoxels;
-    report.inspectedVoxelColumn.hasValidHit = true;
-    report.inspectedVoxelColumn.depthRateMetersPerSecond = 0.125;
-    report.inspectedVoxelColumn.temperatureRateKelvinPerSecond = -0.5;
-    diagnosticHud.updateTelemetry(report);
-    passed = verifyFields("surface hit fills the inspector", true) && passed;
-
-    report.activeViewMode = engine::camera::ViewMode::OrbitalGlobe;
-    report.hasInspectedPlanetCell = false;
-    diagnosticHud.updateTelemetry(report);
-    return verifyFields("surface to orbit without a hit", false) && passed;
+    return passed;
 }
 
 } // namespace derivean::application::test

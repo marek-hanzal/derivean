@@ -2,20 +2,10 @@
 
 #include "camera/type/OrbitalDiagnosticOverlayMode.hpp"
 
-#include <glm/vec3.hpp>
 
 namespace derivean::engine::camera {
 
 struct CameraState {
-    // Surface camera state in local ENU coordinates (X=East, Y=Up, Z=-North).
-    glm::vec3 surfacePositionMeters{0.0f, 1.62f, 0.0f};
-    float surfaceYawRadians = 0.0f;
-    float surfacePitchRadians = -0.18f;
-    float surfaceWalkSpeedMetersPerSecond = 4.6f;
-    float surfaceMoveSpeedMetersPerSecond = 12.0f;
-    float eyeHeightAboveSurfaceMeters = 1.62f;
-    bool isWalkModeEnabled = true;
-
     // Orbital planet preview state (3D sphere + 2:1 equirectangular flat map, unlit toggle & live GPU diagnostic overlays).
     float orbitalAzimuthRadians = 0.55f;
     float orbitalElevationRadians = 0.30f;

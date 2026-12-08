@@ -135,7 +135,7 @@ CompiledSimulationGraph compileSimulationGraph(
     }
 
     // 4. Verify equilibration dirty-field invariant across the ordered execution trace:
-    //    any non-Equilibration pass that writes or dirties TotalEnthalpy (or AnchorInteriorEnthalpy)
+    //    any non-Equilibration pass that writes or dirties TotalEnthalpy
     //    must be followed by an enabled Equilibration pass clearing that bit before downstream passes read
     //    derived phase/temperature, before transitioning to another GPU execution group, and before the step concludes.
     SimulationFieldMask dirtyEquilibration = SimulationFieldMask::None;
@@ -183,9 +183,7 @@ CompiledSimulationGraph compileSimulationGraph(
             if (hasSimulationField(passSpecification.writes, SimulationFieldMask::TotalEnthalpy)) {
                 effectiveDirtyFields = effectiveDirtyFields | SimulationFieldMask::TotalEnthalpy;
             }
-            if (hasSimulationField(passSpecification.writes, SimulationFieldMask::AnchorInteriorEnthalpy)) {
-                effectiveDirtyFields = effectiveDirtyFields | SimulationFieldMask::AnchorInteriorEnthalpy;
-            }
+
         }
 
         const bool passIsActiveForDispatch =

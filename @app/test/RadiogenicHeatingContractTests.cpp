@@ -1,3 +1,4 @@
+#include "runner/fn/SubmitSimulationFrame.hpp"
 #include "GpuContractTests.hpp"
 #include "RadiogenicExchangeTests.hpp"
 
@@ -6,7 +7,6 @@
 #include "planet/diagnostics/fn/ComputePlanetDiagnostics.hpp"
 #include "sphere/fn/BuildVoronoiSphereGrid.hpp"
 #include "world/lifecycle/fn/SimulationWorldLifecycle.hpp"
-#include "world/transition/fn/RequestSurfaceTransition.hpp"
 #include "world/time/fn/OrbitalTimeWarp.hpp"
 #include "world/type/SimulationWorldState.hpp"
 
@@ -51,7 +51,6 @@ bool verifyRadiogenicHeatingCase(
         world.planetGrid, configuration, world.initialPlanetState
     );
     world.isSimulationPaused = true;
-    engine::world::switchActiveViewMode(world, engine::camera::ViewMode::OrbitalGlobe);
     render::simulation::GpuSimulationEngine engine;
     if (!engine.initialize(graphicsDevice, world)) {
         return false;
@@ -70,7 +69,7 @@ bool verifyRadiogenicHeatingCase(
         return false;
     }
     const std::uint32_t steps = engine.dispatchOrbitalTimeWarpBudget(commandBuffer, world, 1U);
-    if (!SDL_SubmitGPUCommandBuffer(commandBuffer) || steps != 1U || !engine.syncCurrentPlanetStateBlocking(world)) {
+    if (!submitSimulationFrame(commandBuffer, engine) || steps != 1U || !engine.syncCurrentPlanetStateBlocking(world)) {
         return false;
     }
 

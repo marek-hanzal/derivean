@@ -1,24 +1,13 @@
 #include "frame/fn/GpuSubmissionFences.hpp"
 
-#include "replay/fn/SurfaceRegionReplay.hpp"
-#include "replay/service/ReplayFenceTimingObserver.hpp"
 #include "gpu/type/GpuSimulationResources.hpp"
 
 #include <array>
-#include <chrono>
 #include <utility>
 
 namespace derivean::render::simulation {
 
 namespace {
-
-std::uint64_t currentSteadyClockNanosecondsNow() noexcept {
-    return static_cast<std::uint64_t>(
-        std::chrono::duration_cast<std::chrono::nanoseconds>(
-            std::chrono::steady_clock::now().time_since_epoch()
-        ).count()
-    );
-}
 
 void queueRetiredSubmissionFence(GpuSimulationResources& resources, SDL_GPUFence* retiredFence) noexcept {
     auto& pendingFences = resources.pendingRetiredSubmissionFences;
@@ -123,60 +112,6 @@ void enqueueOrReleaseRetiredSubmissionFence(
     queueRetiredSubmissionFence(resources, retiredFence);
 }
 
-void harvestCompletedReplayTimingSubmissions(
-    GpuSimulationResources& resources,
-    SurfaceRegionPersistenceState& persistence,
-    ReplayFenceTimingObserver* replayTimingObserver,
-    bool waitForCompletion
-) noexcept {
-    if (resources.gpuDevice == nullptr || resources.pendingReplayTimingSubmissions.empty()) {
-        return;
-    }
-    auto& pendingSubmissions = resources.pendingReplayTimingSubmissions;
-    std::size_t writeIndex = 0U;
-    for (std::size_t readIndex = 0U; readIndex < pendingSubmissions.size(); ++readIndex) {
-        PendingReplayTimingSubmission entry = pendingSubmissions[readIndex];
-        if (entry.submissionFence == nullptr) {
-            continue;
-        }
-        std::uint64_t completionNanoseconds = 0ULL;
-        ObservedFenceCompletionStatus completionStatus = ObservedFenceCompletionStatus::InFlight;
-        if (replayTimingObserver != nullptr) {
-            completionStatus = replayTimingObserver->tryConsumeCompletionStatus(
-                entry.submissionFence,
-                waitForCompletion,
-                completionNanoseconds
-            );
-        } else if (SDL_QueryGPUFence(resources.gpuDevice, entry.submissionFence)) {
-            // Without an observer watching unsignaled->signaled transitions, an already-signaled
-            // fence has an unknown completion instant and must not be recorded as GPU physics cost.
-            completionStatus = ObservedFenceCompletionStatus::CompletedWithoutTimestamp;
-        }
-        if (completionStatus == ObservedFenceCompletionStatus::InFlight && waitForCompletion) {
-            SDL_WaitForGPUFences(resources.gpuDevice, true, &entry.submissionFence, 1U);
-            completionNanoseconds = currentSteadyClockNanosecondsNow();
-            completionStatus = ObservedFenceCompletionStatus::CompletedWithTimestamp;
-        }
-        if (completionStatus == ObservedFenceCompletionStatus::InFlight) {
-            pendingSubmissions[writeIndex++] = entry;
-            continue;
-        }
-        if (completionStatus == ObservedFenceCompletionStatus::CompletedWithTimestamp &&
-            entry.physicsEventCount > 0U &&
-            completionNanoseconds > entry.dispatchStartSteadyClockNanoseconds) {
-            const double elapsedMilliseconds =
-                static_cast<double>(completionNanoseconds - entry.dispatchStartSteadyClockNanoseconds) * 1.0e-6;
-            recordCompletedReplayFrameDuration(persistence, entry.physicsEventCount, elapsedMilliseconds);
-        }
-        if (entry.submissionFence != resources.pendingPlanetReadbackFence &&
-            entry.submissionFence != resources.pendingOrbitalTimeJumpFence &&
-            !isFenceReferencedByProbeRing(resources, entry.submissionFence)) {
-            queueRetiredSubmissionFence(resources, entry.submissionFence);
-        }
-    }
-    pendingSubmissions.resize(writeIndex);
-}
-
 void retirePlanetReadbackFence(GpuSimulationResources& resources) noexcept {
     SDL_GPUFence* completedFence = std::exchange(resources.pendingPlanetReadbackFence, nullptr);
     resources.pendingPlanetReadback = {};
@@ -187,8 +122,7 @@ void retirePlanetReadbackFence(GpuSimulationResources& resources) noexcept {
 
 bool isSubmissionFenceReferenced(const GpuSimulationResources& resources, SDL_GPUFence* fence) noexcept {
     return fence != nullptr && (fence == resources.pendingPlanetReadbackFence ||
-        fence == resources.pendingOrbitalTimeJumpFence ||
-        isFenceReferencedByProbeRing(resources, fence) || isFenceReferencedByReplayTiming(resources, fence));
+        fence == resources.pendingOrbitalTimeJumpFence);
 }
 
 void retireOrbitalTimeJumpFence(GpuSimulationResources& resources, bool waitForCompletion) noexcept {

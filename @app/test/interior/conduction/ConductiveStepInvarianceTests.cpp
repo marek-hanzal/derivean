@@ -1,3 +1,4 @@
+#include "runner/fn/SubmitSimulationFrame.hpp"
 #include "interior/conduction/ConductionChecks.hpp"
 
 #include "interior/fixture/InteriorWarpFixture.hpp"
@@ -9,7 +10,6 @@
 #include "material/fn/MaterialCatalog.hpp"
 #include "material/fn/PhaseEquilibrium.hpp"
 #include "planet/fn/InitializePlanetState.hpp"
-#include "voxel/fn/SurfaceAnchorFunctions.hpp"
 #include "world/lifecycle/fn/SimulationWorldLifecycle.hpp"
 
 #include <algorithm>
@@ -40,12 +40,12 @@ bool verifyConductiveStepInvariance(const render::device::GraphicsDevice& graphi
     {
         SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
         singleEngine.dispatchRadiativeTimeJump(cmd, singleWorld, 10.0 * interiorJulianYearSeconds);
-        SDL_SubmitGPUCommandBuffer(cmd);
+        submitSimulationFrame(cmd, singleEngine);
     }
     for (int year = 0; year < 10; ++year) {
         SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
         chunkedEngine.dispatchRadiativeTimeJump(cmd, chunkedWorld, interiorJulianYearSeconds);
-        SDL_SubmitGPUCommandBuffer(cmd);
+        submitSimulationFrame(cmd, chunkedEngine);
     }
     SDL_WaitForGPUIdle(graphicsDevice.deviceHandle());
     const bool synced =

@@ -5,7 +5,6 @@
 #include "frame/fn/ApplyGpuReset.hpp"
 #include "chronology/fn/CanonicalOrbitalWarpQuantum.hpp"
 #include "planet/fn/DispatchPlanetRadiativeJump.hpp"
-#include "surface/modification/fn/SurfaceLocalModificationPersistence.hpp"
 #include "world/time/fn/WorldSimulationClock.hpp"
 #include "world/time/fn/OrbitalTimeWarp.hpp"
 #include "world/type/SimulationWorldState.hpp"
@@ -16,7 +15,6 @@ namespace derivean::render::simulation {
 std::uint32_t dispatchOrbitalTimeWarpBudget(
     SDL_GPUCommandBuffer* commandBuffer,
     GpuSimulationResources& resources,
-    SurfaceRegionPersistenceState& persistence,
     engine::world::SimulationWorldState& worldState,
     std::uint32_t maximumMacroStepsPerFrame
 ) {
@@ -27,8 +25,8 @@ std::uint32_t dispatchOrbitalTimeWarpBudget(
 
     // Capture pre-reset/pre-warp host clock/scheduler/epoch state and commit any pending reset before
     // encoding orbital warp passes so any upload or submission failure rolls back atomically (#91, #107, #134).
-    capturePendingFrameSubmissionSnapshot(commandBuffer, resources, persistence, worldState);
-    if (!applyPendingGpuResetsOnCommandBuffer(commandBuffer, resources, persistence, worldState)) {
+    if (!capturePendingFrameSubmissionSnapshot(commandBuffer, resources, worldState) ||
+        !applyPendingGpuResetsOnCommandBuffer(commandBuffer, resources, worldState)) {
         return 0U;
     }
     // Express the frame allowance in full-grid diffusion passes on the default globe. On finer grids
@@ -71,13 +69,11 @@ std::uint32_t dispatchOrbitalTimeWarpBudget(
             engine::world::advanceWorldSimulationClock(worldState, stepSeconds);
         }
         ++worldState.completedSimulationSteps;
-        recordOrbitalMacroWarpStepForPersistentSites(persistence, stepStartClock, stepSeconds);
         ++executedSteps;
-
     }
 
     if (executedSteps > 0U) {
-        worldState.orbitalMacroEpoch += 1ULL;
+        resources.pendingFrameSubmission.recordedOrbitalTimeJump = true;
         resources.deferredPlanetReadbackRequested = true;
     }
     return executedSteps;

@@ -1,8 +1,7 @@
-// Cohesive GPU contract tests for Slice 3 (#79 Water world, Coriolis, & evolving equinox declination), #82 octant terminator, and #109 polar-night radiative stability (738 lines).
+// The solar and Coriolis fixtures compare GPU forcing, conservation and phase changes against astronomy and analytic expectations (684 lines).
+#include "runner/fn/SubmitSimulationFrame.hpp"
 #include "device/service/GraphicsDevice.hpp"
-#include "gpu/type/GpuSurfaceCellState.hpp"
 #include "simulation/service/GpuSimulationEngine.hpp"
-#include "surface/fixture/SurfaceCellIndex.hpp"
 #include "world/type/SimulationWorldState.hpp"
 #include "GpuContractTests.hpp"
 #include "SignedSolarDayContractTests.hpp"
@@ -17,9 +16,7 @@
 #include "planet/fn/InitializePlanetState.hpp"
 #include "math/type/Vector3Double.hpp"
 #include "sphere/type/VoronoiSphereGrid.hpp"
-#include "voxel/fn/SurfaceAnchorFunctions.hpp"
 #include "world/lifecycle/fn/SimulationWorldLifecycle.hpp"
-#include "world/transition/fn/RequestSurfaceTransition.hpp"
 #include "world/time/fn/WorldSimulationClock.hpp"
 #include "world/time/fn/OrbitalTimeWarp.hpp"
 
@@ -62,7 +59,7 @@ bool verifySolarAstronomyAndCoriolis79(const render::device::GraphicsDevice& gra
         {
             SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
             waterEngine.dispatchRadiativeTimeJump(cmd, waterWorld, 10.0 * 365.25 * 86400.0);
-            SDL_SubmitGPUCommandBuffer(cmd);
+            submitSimulationFrame(cmd, waterEngine);
             SDL_WaitForGPUIdle(graphicsDevice.deviceHandle());
         }
         {
@@ -70,10 +67,9 @@ bool verifySolarAstronomyAndCoriolis79(const render::device::GraphicsDevice& gra
             for (int step = 0; step < 60; ++step) {
                 const double dt = engine::world::consumeFrameSimulationDeltaSeconds(waterWorld, 1.0 / 60.0);
                 waterEngine.dispatchFrameSimulation(
-                    cmd, waterWorld, dt, glm::vec3{0.0f, 2.0f, 0.0f}, glm::vec3{0.0f, -0.5f, -0.866f}, false
-                );
+                    cmd, waterWorld, dt, false);
             }
-            SDL_SubmitGPUCommandBuffer(cmd);
+            submitSimulationFrame(cmd, waterEngine);
             SDL_WaitForGPUIdle(graphicsDevice.deviceHandle());
         }
         const bool synced = waterEngine.syncCurrentPlanetStateBlocking(waterWorld);
@@ -161,10 +157,9 @@ bool verifySolarAstronomyAndCoriolis79(const render::device::GraphicsDevice& gra
                 coriolisWorld.elapsedSimulationSeconds += 10.0;
                 coriolisWorld.completedSimulationSteps += 1ULL;
                 coriolisEngine.dispatchFrameSimulation(
-                    cmd, coriolisWorld, 10.0, glm::vec3{0.0f, 2.0f, 0.0f}, glm::vec3{0.0f, -0.5f, -0.866f}, false
-                );
+                    cmd, coriolisWorld, 10.0, false);
             }
-            SDL_SubmitGPUCommandBuffer(cmd);
+            submitSimulationFrame(cmd, coriolisEngine);
             SDL_WaitForGPUIdle(graphicsDevice.deviceHandle());
         }
         const bool synced = coriolisEngine.syncCurrentPlanetStateBlocking(coriolisWorld);
@@ -215,9 +210,8 @@ bool verifySolarAstronomyAndCoriolis79(const render::device::GraphicsDevice& gra
             const double dt = engine::world::consumeFrameSimulationDeltaSeconds(octantWorld, stepSeconds);
             SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
             octantEngine.dispatchFrameSimulation(
-                cmd, octantWorld, dt, glm::vec3{0.0f, 2.0f, 0.0f}, glm::vec3{0.0f, -1.0f, 0.0f}, false
-            );
-            SDL_SubmitGPUCommandBuffer(cmd);
+                cmd, octantWorld, dt, false);
+            submitSimulationFrame(cmd, octantEngine);
             SDL_WaitForGPUIdle(graphicsDevice.deviceHandle());
         }
         const bool synced = octantEngine.syncCurrentPlanetStateBlocking(octantWorld);
@@ -273,7 +267,7 @@ bool verifySolarAstronomyAndCoriolis79(const render::device::GraphicsDevice& gra
         for (int day = 0; day < 30; ++day) {
             SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
             polarEngine.dispatchRadiativeTimeJump(cmd, polarWorld, 86400.0);
-            SDL_SubmitGPUCommandBuffer(cmd);
+            submitSimulationFrame(cmd, polarEngine);
             SDL_WaitForGPUIdle(graphicsDevice.deviceHandle());
         }
         const bool synced = polarEngine.syncCurrentPlanetStateBlocking(polarWorld);
@@ -342,7 +336,7 @@ bool verifySolarAstronomyAndCoriolis79(const render::device::GraphicsDevice& gra
             for (int day = 0; day < 30; ++day) {
                 SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
                 eng.dispatchRadiativeTimeJump(cmd, w, 86400.0);
-                SDL_SubmitGPUCommandBuffer(cmd);
+                submitSimulationFrame(cmd, eng);
                 SDL_WaitForGPUIdle(graphicsDevice.deviceHandle());
             }
             const bool synced = eng.syncCurrentPlanetStateBlocking(w);
@@ -395,7 +389,7 @@ bool verifySolarAstronomyAndCoriolis79(const render::device::GraphicsDevice& gra
     //    default young Sun & 23.4393 deg obliquity, initial ecliptic longitude centered on spring equinox AND mirrored
     //    autumn equinox across the first monthly +1y step = 2,629,800 s). Verifies that the single monthly GPU step
     //    matches 1-day GPU requests (122 GPU steps) AND 1 s instantaneous Sun integration at 90 N, 90 S, 75 N/S,
-    //    mid-latitude, equator, and landed SurfaceRadiativeJump anchored at 90 N.
+    //    mid-latitude and equator.
     {
         constexpr double kCanonicalMonthSeconds = 2629800.0;
         constexpr double kJulianYearSeconds = 365.25 * 86400.0;
@@ -496,13 +490,11 @@ bool verifySolarAstronomyAndCoriolis79(const render::device::GraphicsDevice& gra
             // Run A: Single first monthly step of +1y via standard orbital time-warp dispatch.
             engine::world::SimulationWorldState monthlyWorld =
                 buildEquinoxWaterWorld(equinoxCase.initialOrbitalLongitudeRadians);
-            engine::world::switchActiveViewMode(monthlyWorld, engine::camera::ViewMode::OrbitalGlobe);
             engine::world::queueOrbitalTimeWarpDuration(monthlyWorld, kJulianYearSeconds);
 
             // Run B: Same exact 2,629,800 s interval split into 1-day requests (30 x 86,400 s + 37,800 s = 122 GPU steps).
             engine::world::SimulationWorldState dailyWorld =
                 buildEquinoxWaterWorld(equinoxCase.initialOrbitalLongitudeRadians);
-            engine::world::switchActiveViewMode(dailyWorld, engine::camera::ViewMode::OrbitalGlobe);
 
             render::simulation::GpuSimulationEngine monthlyEngine;
             render::simulation::GpuSimulationEngine dailyEngine;
@@ -517,7 +509,7 @@ bool verifySolarAstronomyAndCoriolis79(const render::device::GraphicsDevice& gra
                 SDL_GPUCommandBuffer* commandBuffer = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
                 const std::uint32_t executedSteps =
                     monthlyEngine.dispatchOrbitalTimeWarpBudget(commandBuffer, monthlyWorld, 1U);
-                SDL_SubmitGPUCommandBuffer(commandBuffer);
+                submitSimulationFrame(commandBuffer, monthlyEngine);
                 SDL_WaitForGPUIdle(graphicsDevice.deviceHandle());
                 if (executedSteps != 1U || std::abs(monthlyWorld.elapsedSimulationSeconds - kCanonicalMonthSeconds) > 1.0e-6) {
                     monthlyEngine.shutdown();
@@ -536,7 +528,7 @@ bool verifySolarAstronomyAndCoriolis79(const render::device::GraphicsDevice& gra
                     dailyEngine.dispatchRadiativeTimeJump(commandBuffer, dailyWorld, 86400.0);
                 }
                 dailyEngine.dispatchRadiativeTimeJump(commandBuffer, dailyWorld, finalRemainderSeconds);
-                SDL_SubmitGPUCommandBuffer(commandBuffer);
+                submitSimulationFrame(commandBuffer, dailyEngine);
                 SDL_WaitForGPUIdle(graphicsDevice.deviceHandle());
             }
 
@@ -684,52 +676,6 @@ bool verifySolarAstronomyAndCoriolis79(const render::device::GraphicsDevice& gra
             }
         }
 
-        // Verify landed SurfaceRadiativeJump + SurfaceAnchorInteriorStep anchored at 90 N across spring equinox
-        // matches the global SCVT planet cell on the same monthly macro-step.
-        {
-            engine::world::SimulationWorldState surfaceEquinoxWorld =
-                buildEquinoxWaterWorld(-halfMonthLongitudeRadians);
-            surfaceEquinoxWorld.surfaceAnchor = engine::voxel::buildSurfaceAnchorAtDirection(
-                surfaceEquinoxWorld.planetGrid, math::Vector3Double{0.0, 1.0, 0.0}
-            );
-            render::simulation::GpuSimulationEngine surfaceEquinoxEngine;
-            if (!surfaceEquinoxEngine.initialize(graphicsDevice, surfaceEquinoxWorld)) {
-                return false;
-            }
-            {
-                SDL_GPUCommandBuffer* commandBuffer = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
-                surfaceEquinoxEngine.dispatchRadiativeTimeJump(commandBuffer, surfaceEquinoxWorld, kCanonicalMonthSeconds);
-                SDL_SubmitGPUCommandBuffer(commandBuffer);
-                SDL_WaitForGPUIdle(graphicsDevice.deviceHandle());
-            }
-            const bool syncedPlanet = surfaceEquinoxEngine.syncCurrentPlanetStateBlocking(surfaceEquinoxWorld);
-            std::vector<engine::gpu::GpuSurfaceCellState> surfaceStates;
-            const bool downloadedSurface = surfaceEquinoxEngine.downloadActiveSurfaceStates(surfaceStates);
-            surfaceEquinoxEngine.shutdown();
-            if (!syncedPlanet || !downloadedSurface) {
-                return false;
-            }
-
-            const std::uint32_t hostingCell = surfaceEquinoxWorld.surfaceAnchor.hostingPlanetCellIndex;
-            const double planetPoleTemperatureKelvin =
-                surfaceEquinoxWorld.currentPlanetState.temperatureKelvin[hostingCell];
-            const auto& centerSurfaceCell = surfaceStates[flatSurfaceIndex(0U, 256U, 256U)];
-            const double surfacePoleTemperatureKelvin = static_cast<double>(centerSurfaceCell.temperatureKelvin);
-            const double surfacePlanetTemperatureDifferenceKelvin =
-                std::abs(surfacePoleTemperatureKelvin - planetPoleTemperatureKelvin);
-            std::printf(
-                "[test-gpu] #79 P2 surface landed 90N spring equinox: surfaceT=%.6f K vs planetT=%.6f K (|dT|=%.6f K)\n",
-                surfacePoleTemperatureKelvin, planetPoleTemperatureKelvin, surfacePlanetTemperatureDifferenceKelvin
-            );
-            if (surfacePlanetTemperatureDifferenceKelvin > 0.005 || surfacePoleTemperatureKelvin < 294.85) {
-                std::fprintf(
-                    stderr,
-                    "[test-gpu] FAILED (#79 P2 surface landed 90N equinox): surfaceT=%.6f K vs planetT=%.6f K\n",
-                    surfacePoleTemperatureKelvin, planetPoleTemperatureKelvin
-                );
-                return false;
-            }
-        }
     }
 
     return true;

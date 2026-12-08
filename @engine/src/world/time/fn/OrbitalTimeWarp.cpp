@@ -3,7 +3,6 @@
 #include "time/fn/SimulationClockOperations.hpp"
 #include "world/time/fn/CancelOrbitalTimeWarp.hpp"
 #include "world/time/fn/WorldSimulationClock.hpp"
-#include "world/transition/fn/RequestSurfaceTransition.hpp"
 #include "world/type/SimulationWorldState.hpp"
 
 namespace derivean::engine::world {
@@ -20,7 +19,6 @@ void queueOrbitalTimeWarpDuration(SimulationWorldState& worldState, double durat
     const auto targetClock = simulation::time::advanceSimulationClock(startClock, durationSeconds);
     if (std::isfinite(simulation::time::toTotalSeconds(targetClock)) &&
         simulation::time::compareSimulationClocks(targetClock, startClock) > 0) {
-        switchActiveViewMode(worldState, camera::ViewMode::OrbitalGlobe);
         worldState.orbitalTimeJump = OrbitalTimeJump{startClock, targetClock};
     }
 }
@@ -41,7 +39,7 @@ double remainingOrbitalTimeJumpSeconds(const SimulationWorldState& worldState) n
 }
 
 bool hasActiveOrbitalTimeWarpWork(const SimulationWorldState& worldState) noexcept {
-    return worldState.activeViewMode == camera::ViewMode::OrbitalGlobe && worldState.orbitalTimeJump.has_value();
+    return worldState.orbitalTimeJump.has_value();
 }
 
 } // namespace derivean::engine::world

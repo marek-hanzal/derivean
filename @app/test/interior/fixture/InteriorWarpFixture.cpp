@@ -1,8 +1,8 @@
+#include "runner/fn/SubmitSimulationFrame.hpp"
 #include "interior/fixture/InteriorWarpFixture.hpp"
 
 #include "device/service/GraphicsDevice.hpp"
 #include "simulation/service/GpuSimulationEngine.hpp"
-#include "world/transition/fn/RequestSurfaceTransition.hpp"
 #include "world/time/fn/OrbitalTimeWarp.hpp"
 #include "world/type/SimulationWorldState.hpp"
 
@@ -31,12 +31,11 @@ void advancePlanetOnlyWarpYears(
     engine::world::SimulationWorldState& world,
     double deltaYears
 ) {
-    engine::world::switchActiveViewMode(world, engine::camera::ViewMode::OrbitalGlobe);
     engine::world::queueOrbitalTimeWarpDuration(world, deltaYears * (365.25 * 86400.0));
     while (engine::world::remainingOrbitalTimeJumpSeconds(world) > 1.0e-6) {
         SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
         const std::uint32_t dispatchedSteps = engine.dispatchOrbitalTimeWarpBudget(cmd, world, 256U);
-        SDL_SubmitGPUCommandBuffer(cmd);
+        submitSimulationFrame(cmd, engine);
         if (dispatchedSteps == 0U) {
             break;
         }

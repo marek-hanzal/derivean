@@ -40,16 +40,11 @@ public:
         const engine::world::SimulationWorldState& worldState
     ) {
         const auto presentation = frame::prepareWorldPresentation(
-            worldState, simulationEngine.latestProbeResult(), static_cast<float>(width) / height
-        );
+            worldState, static_cast<float>(width) / height);
         return renderer_.drawWorld(
-            commandBuffer, colorTarget_.get(), depthTarget_.get(), {width, height}, simulationEngine, worldState,
+            commandBuffer, colorTarget_.get(), depthTarget_.get(), simulationEngine, worldState,
             presentation.viewProjection, presentation.cameraPosition, presentation.shadingDirection
         ) && renderer_.orbitalGlobeDepthRecorded();
-    }
-
-    void resolve(SDL_GPUCommandBuffer* commandBuffer, bool submitted) {
-        renderer_.resolveHorizonSubmission(commandBuffer, submitted);
     }
 
 private:

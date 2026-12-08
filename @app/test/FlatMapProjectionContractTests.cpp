@@ -1,7 +1,6 @@
 #include "FlatMapProjectionContractTests.hpp"
 #include "FlatMapNavigationContractTests.hpp"
 #include "OrbitalFrameCapture.hpp"
-#include "OrbitalPlayerArrowContractTests.hpp"
 #include "SignedGeothermalOverlayContractTests.hpp"
 
 #include "device/service/GraphicsDevice.hpp"
@@ -48,7 +47,6 @@ bool verifyFlatMapProjection(const render::device::GraphicsDevice& graphicsDevic
     constexpr double halfTurn = std::numbers::pi;
     constexpr double quarterTurn = halfTurn * 0.5;
     auto world = engine::world::createInitialSimulationWorld(42ULL);
-    world.activeViewMode = engine::camera::ViewMode::OrbitalGlobe;
     world.cameraState.orbitalFlatMapEnabled = true;
     world.cameraState.orbitalUnlitEnabled = true;
 
@@ -67,7 +65,7 @@ bool verifyFlatMapProjection(const render::device::GraphicsDevice& graphicsDevic
     using engine::camera::OrbitalDiagnosticOverlayMode;
     const auto capture = [&](OrbitalDiagnosticOverlayMode overlayMode, std::vector<std::uint8_t>& image) {
         world.cameraState.orbitalDiagnosticOverlayMode = overlayMode;
-        return frame.capture(renderer, simulation, world, glm::vec3{0.0f, 1.0f, 0.0f}, 1.0f, image);
+        return frame.capture(renderer, simulation, world, glm::vec3{0.0f, 1.0f, 0.0f}, image);
     };
 
     struct MapView {
@@ -145,45 +143,12 @@ bool verifyFlatMapProjection(const render::device::GraphicsDevice& graphicsDevic
         passed &= expectedSurfacePixels > 0U && missingSurfacePixels == 0U &&
             unexpectedSurfacePixels == 0U && wrongDirectionPixels == 0U;
     }
-    // This pixel lies inside the supplemental north-pole triangle, away from its original meridian.
-    // Moving the landing marker to the picked direction should paint its center at the same pixel.
-    constexpr std::uint32_t markerColumn = 1213U;
-    constexpr std::uint32_t markerRow = 71U;
-    const auto& northView = views.front();
-    world.cameraState.orbitalFlatZoom = northView.zoom;
-    world.cameraState.orbitalFlatCenterLonRadians = northView.centerLongitudeRadians;
-    world.cameraState.orbitalFlatCenterLatRadians = northView.centerLatitudeRadians;
-    const auto markerHit = engine::globe::raycastOrbitalFlatMap(
-        (static_cast<float>(markerColumn) + 0.5f) / imageWidth,
-        (static_cast<float>(markerRow) + 0.5f) / imageHeight,
-        viewportAspect, northView.centerLongitudeRadians, northView.centerLatitudeRadians, northView.zoom
-    );
-    if (!markerHit.hasValidHit || !capture(OrbitalDiagnosticOverlayMode::ThermalState, thermalImage)) {
-        std::fprintf(stderr, "[test-gpu] flat map polar marker baseline failed: %s\n", SDL_GetError());
-        return false;
-    }
-    world.surfaceAnchor.anchorDirection = markerHit.unitDirection;
-    if (!capture(OrbitalDiagnosticOverlayMode::ThermalState, crustImage)) {
-        std::fprintf(stderr, "[test-gpu] flat map polar marker capture failed: %s\n", SDL_GetError());
-        return false;
-    }
-    const auto markerOffset = (static_cast<std::size_t>(markerRow) * imageWidth + markerColumn) * bytesPerPixel;
-    int markerColorDifference = 0;
-    for (std::size_t channelIndex = 0U; channelIndex < 3U; ++channelIndex) {
-        markerColorDifference += std::abs(crustImage[markerOffset + channelIndex] - thermalImage[markerOffset + channelIndex]);
-    }
-    // Coverage alone passes when the marker is displaced. The center must change visibly.
-    std::printf("[test-gpu] flat map picked polar marker: color difference=%d\n", markerColorDifference);
-    const bool playerArrowPassed = verifyOrbitalPlayerArrow(
-        world, imageWidth, imageHeight,
-        [&](auto& image) { return capture(OrbitalDiagnosticOverlayMode::ThermalState, image); }
-    );
     const bool signedGeothermalPassed = verifySignedGeothermalOverlay(
         graphicsDevice, simulation, world, imageWidth, imageHeight,
         [&](auto& image) { return capture(OrbitalDiagnosticOverlayMode::GeothermalFlux, image); }
     );
     const bool navigationPassed = verifyFlatMapNavigation(graphicsDevice, simulation, renderer, world);
-    return passed && markerColorDifference >= 80 && playerArrowPassed && signedGeothermalPassed && navigationPassed;
+    return passed && signedGeothermalPassed && navigationPassed;
 }
 
 } // namespace derivean::application::test

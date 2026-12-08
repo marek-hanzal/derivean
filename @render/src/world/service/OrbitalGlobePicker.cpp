@@ -123,7 +123,7 @@ std::optional<OrbitalGlobePickResult> OrbitalGlobePicker::poll() {
     float depth;
     std::memcpy(&depth, mappedDepth, sizeof(depth));
     SDL_UnmapGPUTransferBuffer(device_, downloadBuffer_);
-    // Reversed depth clears to 0. The sky and the player marker leave this attachment untouched.
+    // Reversed depth clears to 0. The sky leaves this attachment untouched.
     if (!(depth > 0.0f && depth <= 1.0f)) {
         return OrbitalGlobePickResult{};
     }

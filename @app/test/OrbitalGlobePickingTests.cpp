@@ -1,4 +1,4 @@
-// Cohesive rendered-depth fixture for relief, one-pixel readback, inspection, and desktop landing (323 lines).
+// One rendered-depth fixture exercises relief, one-pixel GPU readback and asynchronous desktop hover (280 lines).
 #include "OrbitalGlobePickingTests.hpp"
 
 #include "camera/fn/CameraOperations.hpp"
@@ -48,8 +48,7 @@ glm::vec2 pixelCenter(std::uint32_t column, std::uint32_t row) {
 engine::camera::CameraRay rayThrough(const engine::camera::CameraState& camera, std::uint32_t column) {
     const auto pixel = pixelCenter(column, probeRow);
     return engine::camera::computeCameraRayFromNormalizedScreen(
-        camera, engine::camera::ViewMode::OrbitalGlobe, aspectRatio, pixel.x, pixel.y
-    );
+        camera, aspectRatio, pixel.x, pixel.y);
 }
 
 // Independent check from the camera ray and the scalar reversed-depth projection equation.
@@ -81,23 +80,21 @@ bool captureGlobe(
     }
     using namespace engine::camera;
     output.viewProjection = computeReversedZProjectionMatrix(world.cameraState.verticalFieldOfViewRadians,
-        aspectRatio, nearPlane, farPlane) * computeCameraViewMatrix(world.cameraState, world.activeViewMode);
+        aspectRatio, nearPlane, farPlane) * computeCameraViewMatrix(world.cameraState);
     auto* device = graphics.deviceHandle();
     auto* commands = SDL_AcquireGPUCommandBuffer(device);
     if (commands == nullptr) {
         return false;
     }
-    if (!renderer.drawWorld(commands, colorTexture, depthTexture, imageSize, simulation, world, output.viewProjection,
-            computeActiveCameraPosition(world.cameraState, world.activeViewMode), glm::vec3{1.0f, 0.0f, 0.0f}) ||
+    if (!renderer.drawWorld(commands, colorTexture, depthTexture, simulation, world, output.viewProjection,
+            computeActiveCameraPosition(world.cameraState), glm::vec3{1.0f, 0.0f, 0.0f}) ||
         !renderer.orbitalGlobeDepthRecorded()) {
         SDL_CancelGPUCommandBuffer(commands);
-        renderer.resolveHorizonSubmission(commands, false);
         return false;
     }
     auto* copyPass = SDL_BeginGPUCopyPass(commands);
     if (copyPass == nullptr) {
         SDL_CancelGPUCommandBuffer(commands);
-        renderer.resolveHorizonSubmission(commands, false);
         return false;
     }
     SDL_GPUTextureRegion source{};
@@ -112,7 +109,6 @@ bool captureGlobe(
     SDL_DownloadFromGPUTexture(copyPass, &source, &destination);
     SDL_EndGPUCopyPass(copyPass);
     auto* fence = SDL_SubmitGPUCommandBufferAndAcquireFence(commands);
-    renderer.resolveHorizonSubmission(commands, fence != nullptr);
     if (fence == nullptr) {
         return false;
     }
@@ -148,25 +144,14 @@ bool testDesktopSelection(
     picker.rememberPresentedDepth(capture.frame.texture, imageSize, capture.viewProjection, state.orbitalPointerGeneration);
     const auto coordinates = pixelCenter(column, probeRow);
     auto* device = graphics.deviceHandle();
-    const auto update = [&] { return picker.update(window, world, state, viewport); };
+    const auto update = [&] { return picker.update(world, state, viewport); };
     const auto movePointer = [&](const glm::vec2& position) {
         SDL_Event event{};
         event.motion.type = SDL_EVENT_MOUSE_MOTION;
         event.motion.windowID = SDL_GetWindowID(window);
         event.motion.x = position.x * viewport.windowWidth;
         event.motion.y = position.y * viewport.windowHeight;
-        input::handleDesktopEvent(event, window, hud, world, state, viewport, 0.0);
-    };
-    const auto queueClick = [&](glm::vec2 click) {
-        for (const SDL_EventType eventType : {SDL_EVENT_MOUSE_BUTTON_DOWN, SDL_EVENT_MOUSE_BUTTON_UP}) {
-            SDL_Event event{};
-            event.button.type = eventType;
-            event.button.windowID = SDL_GetWindowID(window);
-            event.button.button = SDL_BUTTON_LEFT;
-            event.button.x = click.x * viewport.windowWidth;
-            event.button.y = click.y * viewport.windowHeight;
-            input::handleDesktopEvent(event, window, hud, world, state, viewport, 0.0);
-        }
+        input::handleDesktopEvent(event, window, hud, world, state, viewport);
     };
     const auto earlierPixel = pixelCenter(imageSize.x / 2U, probeRow);
     movePointer(earlierPixel);
@@ -180,54 +165,27 @@ bool testDesktopSelection(
         std::fprintf(stderr, "[test-148] moving the pointer discarded the completed visible hover\n");
         return false;
     }
-    if (shouldHit) {
-        // Two different valid clicks before the first result is consumed. The later one owns landing.
-        queueClick(earlierPixel);
-        static_cast<void>(update());
-        if (!SDL_WaitForGPUIdle(device)) {
-            return false;
-        }
-    }
-    queueClick(coordinates);
-    if (!state.orbitalLandingPointer || world.pendingSurfaceTransition.pendingRegionSwitch) {
+    if (!SDL_WaitForGPUIdle(device)) {
         return false;
     }
-    static_cast<void>(update());
-    if (world.pendingSurfaceTransition.pendingRegionSwitch || !SDL_WaitForGPUIdle(device)) {
-        std::fprintf(stderr, "[test-148] an earlier click superseded a newer click\n");
-        return false;
-    }
-    auto reportHit = update();
-    const auto direction = world.pendingSurfaceTransition.targetAnchor.anchorDirection;
-    if (shouldHit) {
-        // A successful landing returns before publishing hover. Read the next report over the same visible pixel.
-        static_cast<void>(update());
-        if (!SDL_WaitForGPUIdle(device)) {
-            return false;
-        }
-        reportHit = update();
-    }
-    const auto report = engine::world::buildFrameDiagnosticReport(world, {}, aspectRatio,
+    const auto reportHit = update();
+    const auto report = engine::world::buildFrameDiagnosticReport(world, aspectRatio,
         coordinates.x, coordinates.y, 60.0, 0.0, reportHit);
-    const glm::dvec3 landingDirection{direction.coordinateX, direction.coordinateY, direction.coordinateZ};
     const glm::dvec3 hoverDirection{reportHit.unitDirection.coordinateX, reportHit.unitDirection.coordinateY,
         reportHit.unitDirection.coordinateZ};
-    const bool correctLanding = world.pendingSurfaceTransition.pendingRegionSwitch == shouldHit &&
-        (!shouldHit || glm::length(landingDirection - expectedDirection) < 2.0e-5);
     const bool correctHover = report.hasInspectedPlanetCell == shouldHit &&
         (!shouldHit || glm::length(hoverDirection - expectedDirection) < 2.0e-5);
     SDL_Event leave{};
     leave.window.type = SDL_EVENT_WINDOW_MOUSE_LEAVE;
     leave.window.windowID = SDL_GetWindowID(window);
-    input::handleDesktopEvent(leave, window, hud, world, state, viewport, 0.0);
+    input::handleDesktopEvent(leave, window, hud, world, state, viewport);
     const bool clearedHover = !update().hasValidHit;
     if (!clearedHover) {
         std::fprintf(stderr, "[test-148] leaving the window kept the previous hover\n");
     }
-    std::printf("[test-148] desktop pixel %u,%u landing=%d hover=%d %s\n", column, probeRow,
-        world.pendingSurfaceTransition.pendingRegionSwitch, report.hasInspectedPlanetCell,
-        correctLanding && correctHover && clearedHover ? "PASS" : "FAIL");
-    return correctLanding && correctHover && clearedHover;
+    std::printf("[test-148] desktop pixel %u,%u hover=%d %s\n", column, probeRow,
+        report.hasInspectedPlanetCell, correctHover && clearedHover ? "PASS" : "FAIL");
+    return correctHover && clearedHover;
 }
 
 } // namespace
@@ -266,7 +224,6 @@ bool verifyOrbitalGlobePicking(const render::device::GraphicsDevice& graphics) {
 
     for (const double reliefMeters : {4000.0, -4000.0}) {
         auto world = engine::world::createInitialSimulationWorld(42ULL);
-        world.activeViewMode = engine::camera::ViewMode::OrbitalGlobe;
         world.cameraState.orbitalFlatMapEnabled = false;
         world.cameraState.orbitalUnlitEnabled = true;
         world.cameraState.orbitalDistanceUnits = 26.0f;

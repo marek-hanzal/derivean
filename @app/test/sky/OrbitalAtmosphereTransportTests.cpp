@@ -1,5 +1,5 @@
 // Orbital atmosphere checks share one renderer and one camera fixture for finite-path extinction,
-// limb continuity, display relief and synchronized frame timing (270 lines).
+// limb continuity, display relief and synchronized frame timing (271 lines).
 #include "OrbitalAtmosphereTransportTests.hpp"
 
 #include "OrbitalFrameCapture.hpp"
@@ -11,10 +11,8 @@
 #include "material/fn/MaterialCatalog.hpp"
 #include "planet/fn/InitializePlanetState.hpp"
 #include "simulation/service/GpuSimulationEngine.hpp"
-#include "voxel/fn/SurfaceAnchorFunctions.hpp"
 #include "world/lifecycle/fn/SimulationWorldLifecycle.hpp"
 #include "world/service/WorldRenderer.hpp"
-#include "world/transition/fn/RequestSurfaceTransition.hpp"
 #include "world/type/SimulationWorldState.hpp"
 
 #include <SDL3/SDL_timer.h>
@@ -39,6 +37,11 @@ bool matchesNadirEmission(double elevationMeters, double vacuumRed, double atmos
     // Integrate exp(-altitude / scale height) from the surface to the top of the atmosphere.
     // With no Sun, the only radiance is the granite's Planck emission times Beer-Lambert transmittance.
     const double columnFraction = std::exp(-elevationMeters / referenceAtmosphericScaleHeightMeters) - std::exp(-12.0);
+    // The test integrates the one-bar zenith column analytically. See the rendering credits for the optical constants.
+    constexpr std::array<double, 3> seaLevelRayleighScatteringPerMeter{5.8e-6, 1.35e-5, 3.31e-5};
+    constexpr double baselineAerosolOpticalDepthAtOneBar = 0.024;
+    constexpr std::array<double, 3> aerosolSpectralScaling{0.82, 1.0, 1.24};
+    constexpr std::array<double, 3> ozoneChappuisOpticalDepthAtOneBar{0.022, 0.036, 0.002};
     glm::dvec3 transmittance{};
     for (glm::length_t channel = 0; channel < transmittance.length(); ++channel) {
         const double verticalOpticalDepth = seaLevelRayleighScatteringPerMeter[channel] * referenceAtmosphericScaleHeightMeters +
@@ -99,13 +102,13 @@ double measureOrbitalFrameMedianMilliseconds(
     const glm::vec3& sunDirection
 ) {
     std::vector<std::uint8_t> image;
-    if (!capture.capture(renderer, simulation, world, sunDirection, 1.0f, image)) {
+    if (!capture.capture(renderer, simulation, world, sunDirection, image)) {
         return -1.0;
     }
     std::array<double, 11> timesMilliseconds{};
     for (double& elapsedMilliseconds : timesMilliseconds) {
         const auto startNanoseconds = SDL_GetTicksNS();
-        if (!capture.capture(renderer, simulation, world, sunDirection, 1.0f, image)) {
+        if (!capture.capture(renderer, simulation, world, sunDirection, image)) {
             return -1.0;
         }
         elapsedMilliseconds = static_cast<double>(SDL_GetTicksNS() - startNanoseconds) * 1.0e-6;
@@ -134,8 +137,6 @@ bool verifyOrbitalAtmosphereTransport(const render::device::GraphicsDevice& grap
         world.currentPlanetState = initial;
     };
     setBedrockElevation(0.0);
-    world.surfaceAnchor = engine::voxel::buildSurfaceAnchorAtDirection(world.planetGrid, {-1.0, 0.0, 0.0});
-    engine::world::switchActiveViewMode(world, engine::camera::ViewMode::OrbitalGlobe);
     auto& camera = world.cameraState;
     camera.orbitalFlatMapEnabled = false;
     camera.orbitalUnlitEnabled = false;
@@ -164,7 +165,7 @@ bool verifyOrbitalAtmosphereTransport(const render::device::GraphicsDevice& grap
 
     auto drawAtPressure = [&](double pressurePascals, std::vector<std::uint8_t>& image) {
         world.currentPlanetState.surfaceAtmosphericPressurePascals = pressurePascals;
-        return capture.capture(renderer, simulation, world, sunDirection, 1.0f, image);
+        return capture.capture(renderer, simulation, world, sunDirection, image);
     };
     std::vector<std::uint8_t> vacuum;
     std::vector<std::uint8_t> atmosphere;

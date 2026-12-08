@@ -34,7 +34,6 @@ public:
         const render::simulation::GpuSimulationEngine& simulation,
         const engine::world::SimulationWorldState& world,
         const glm::vec3& shadingDirection,
-        float displayPixelScale,
         std::vector<std::uint8_t>& image
     ) const;
 

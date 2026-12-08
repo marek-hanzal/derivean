@@ -35,7 +35,6 @@ bool verifyCrustAgeOverlay(const render::device::GraphicsDevice& graphicsDevice)
     constexpr double centroidAgeSeconds = oldAgeSeconds / 3.0;
 
     auto world = engine::world::createInitialSimulationWorld(42ULL);
-    world.activeViewMode = engine::camera::ViewMode::OrbitalGlobe;
     world.isSimulationPaused = true;
     world.latestPlanetDiagnostics.maximumCrustAgeSeconds = oldAgeSeconds;
     auto& camera = world.cameraState;
@@ -92,7 +91,7 @@ bool verifyCrustAgeOverlay(const render::device::GraphicsDevice& graphicsDevice)
         std::vector<std::uint8_t> image;
         for (std::size_t projection = 0; projection < samples.size(); ++projection) {
             camera.orbitalFlatMapEnabled = projection == 1;
-            if (!frame.capture(renderer, simulation, world, glm::vec3{0.0f, 1.0f, 0.0f}, 1.0f, image)) {
+            if (!frame.capture(renderer, simulation, world, glm::vec3{0.0f, 1.0f, 0.0f}, image)) {
                 return false;
             }
             const auto readPixel = [&](std::uint32_t column) -> PixelColor {

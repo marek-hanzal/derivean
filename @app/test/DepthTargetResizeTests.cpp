@@ -4,7 +4,6 @@
 #include "device/service/GraphicsDevice.hpp"
 #include "simulation/service/GpuSimulationEngine.hpp"
 #include "world/lifecycle/fn/SimulationWorldLifecycle.hpp"
-#include "world/transition/fn/RequestSurfaceTransition.hpp"
 #include "world/type/SimulationWorldState.hpp"
 #include "world/service/WorldRenderer.hpp"
 
@@ -77,20 +76,18 @@ bool captureWorldFrame(
     const auto projection = engine::camera::computeReversedZProjectionMatrix(
         world.cameraState.verticalFieldOfViewRadians, static_cast<float>(width) / height, 0.08f, 400000.0f
     );
-    const auto view = engine::camera::computeCameraViewMatrix(world.cameraState, world.activeViewMode);
-    const auto observer = engine::camera::computeActiveCameraPosition(world.cameraState, world.activeViewMode);
+    const auto view = engine::camera::computeCameraViewMatrix(world.cameraState);
+    const auto observer = engine::camera::computeActiveCameraPosition(world.cameraState);
     if (!renderer.drawWorld(
-            commands, color.get(), depthTexture, {width, height}, simulation, world, projection * view, observer, {0.0f, 1.0f, 0.0f}
+            commands, color.get(), depthTexture, simulation, world, projection * view, observer, {0.0f, 1.0f, 0.0f}
         )) {
         SDL_CancelGPUCommandBuffer(commands);
-        renderer.resolveHorizonSubmission(commands, false);
         return false;
     }
 
     auto* copyPass = SDL_BeginGPUCopyPass(commands);
     if (copyPass == nullptr) {
         SDL_CancelGPUCommandBuffer(commands);
-        renderer.resolveHorizonSubmission(commands, false);
         return false;
     }
     const SDL_GPUTextureRegion source{.texture = color.get(), .w = width, .h = height, .d = 1U};
@@ -100,7 +97,6 @@ bool captureWorldFrame(
     SDL_DownloadFromGPUTexture(copyPass, &source, &destination);
     SDL_EndGPUCopyPass(copyPass);
     auto* fence = SDL_SubmitGPUCommandBufferAndAcquireFence(commands);
-    renderer.resolveHorizonSubmission(commands, fence != nullptr);
     if (fence == nullptr) {
         return false;
     }
@@ -141,7 +137,6 @@ SDL_GPUTexture* SDLCALL rejectDepthAllocation(SDL_GPUDevice*, const SDL_GPUTextu
 bool verifyDepthTargetResize(render::device::GraphicsDevice& graphicsDevice) {
     auto world = engine::world::createInitialSimulationWorld(42ULL);
     world.isSimulationPaused = true;
-    engine::world::switchActiveViewMode(world, engine::camera::ViewMode::OrbitalGlobe);
     render::simulation::GpuSimulationEngine simulation;
     render::world::WorldRenderer renderer;
     if (!simulation.initialize(graphicsDevice, world) || !renderer.initialize(graphicsDevice)) {

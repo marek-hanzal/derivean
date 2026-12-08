@@ -65,7 +65,7 @@ bool verifyColdRadiativeWarmingSemigroup(const render::device::GraphicsDevice& g
             }
             simulationEngine.dispatchRadiativeTimeJump(commandBuffer, world, durationSeconds / jumpCount);
             auto* fence = SDL_SubmitGPUCommandBufferAndAcquireFence(commandBuffer);
-            simulationEngine.trackSubmittedFence(fence, false, &world);
+            simulationEngine.trackSubmittedFence(fence);
             if (fence == nullptr || world.pendingRadiativeTimeJumpSeconds != 0.0) {
                 return false;
             }

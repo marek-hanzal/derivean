@@ -28,22 +28,6 @@ enum class SimulationPassIdentifier : std::uint8_t {
     PlanetRadiativeJumpThermodynamicEquilibration = 15U,
     PlanetRadiativeJumpDifferentiationAndIsostasy = 16U,
 
-    // Local 4-domain AMR surface continuum and thermal step passes.
-    SurfaceContinuumStep = 17U,
-    SurfaceThermodynamicEquilibration = 18U,
-    SurfaceCoriolisRotation = 19U,
-    SurfaceRheologyDrag = 20U,
-    SurfaceTwoWayCoupling = 21U,
-    SurfaceCouplingThermodynamicEquilibration = 22U,
-    SurfaceCouplingReflux = 23U,
-    SurfaceRefluxThermodynamicEquilibration = 24U,
-    SurfaceRadiativeCooling = 25U,
-    SurfaceSolarInsolation = 26U,
-    SurfaceInteriorGeothermal = 27U,
-    SurfaceRadiativeThermodynamicEquilibration = 28U,
-    SurfaceAnchorInteriorStep = 29U,
-    SurfaceAnchorInteriorEquilibration = 30U,
-
     // Independent mantle radiogenic heating passes (#166).
     PlanetRadiogenicHeating = 31U,
     PlanetRadiativeJumpRadiogenicHeating = 32U,

@@ -1,4 +1,4 @@
-// Cohesive live planet telemetry contract with production-GPU fixtures for cooling, phase change, and transport (265 lines).
+// Cohesive live planet telemetry contract with production-GPU fixtures for cooling, phase change, and transport (262 lines).
 #include "GpuContractTests.hpp"
 
 #include "material/constant/ThermodynamicConstants.hpp"
@@ -6,7 +6,6 @@
 #include "material/fn/PhaseEquilibrium.hpp"
 #include "planet/fn/InitializePlanetState.hpp"
 #include "world/lifecycle/fn/SimulationWorldLifecycle.hpp"
-#include "world/transition/fn/RequestSurfaceTransition.hpp"
 #include "world/time/fn/WorldSimulationClock.hpp"
 #include "world/type/SimulationWorldState.hpp"
 
@@ -26,7 +25,6 @@ engine::world::SimulationWorldState makeCoolingWorld(
     MaterialIdentifier material, double temperatureKelvin, double depthMeters
 ) {
     auto world = engine::world::createInitialSimulationWorld(158ULL);
-    engine::world::switchActiveViewMode(world, engine::camera::ViewMode::OrbitalGlobe);
     world.isSimulationPaused = false;
     auto& configuration = world.planetConfiguration;
     configuration.primaryFluidMaterial = material;
@@ -70,12 +68,11 @@ bool advanceLiveTicks(
     for (unsigned int tickIndex = 0U; tickIndex < tickCount; ++tickIndex) {
         const double seconds = engine::world::consumeFrameSimulationDeltaSeconds(world, liveStepSeconds);
         simulationEngine.dispatchFrameSimulation(
-            buffer, world, seconds, glm::vec3{0.0f, 2.0f, 0.0f}, glm::vec3{0.0f, -1.0f, 0.0f}, false
-        );
+            buffer, world, seconds, false);
     }
     SDL_GPUFence* fence = SDL_SubmitGPUCommandBufferAndAcquireFence(buffer);
     const bool completed = fence != nullptr && SDL_WaitForGPUFences(device, true, &fence, 1U);
-    simulationEngine.trackSubmittedFence(fence, false, &world);
+    simulationEngine.trackSubmittedFence(fence);
     return completed;
 }
 

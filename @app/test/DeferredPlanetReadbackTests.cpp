@@ -1,4 +1,4 @@
-// The readback scheduling fixture checks rejected submissions and queued follow-up publication against the same ownership contract (255 lines).
+// The readback scheduling fixture checks rejected submissions and queued follow-up publication against the same ownership contract (248 lines).
 #include "frame/fn/ResolveGpuFrameSubmission.hpp"
 #include "GpuContractTests.hpp"
 
@@ -28,13 +28,11 @@ bool verifyFailedPlanetReadbackSubmission(const render::device::GraphicsDevice& 
         }
     } scopedResources;
     auto& resources = scopedResources.state;
-    renderer::SurfaceRegionPersistenceState persistence;
     auto worldState = engine::world::createInitialSimulationWorld(42ULL);
     if (!renderer::initializeGpuSimulationResources(graphicsDevice, worldState, resources)) {
         return false;
     }
     worldState.requiresGpuPlanetReset = false;
-    worldState.requiresGpuSurfaceReset = false;
     const auto initialGeneration = resources.publishedPlanetReadbackGeneration;
     const auto initialNextGeneration = resources.nextPlanetReadbackGeneration;
     const auto initialPlanetEnthalpy = worldState.currentPlanetState.depthTemperatureProduct;
@@ -47,9 +45,7 @@ bool verifyFailedPlanetReadbackSubmission(const render::device::GraphicsDevice& 
                 ++worldState.completedSimulationSteps;
             }
             renderer::dispatchFrameSimulation(
-                commandBuffer, resources, persistence, worldState, durationSeconds,
-                glm::vec3{0.0f, 2.0f, 0.0f}, glm::vec3{0.0f, -1.0f, 0.0f}, requestPlanetSnapshot
-            );
+                commandBuffer, resources, worldState, durationSeconds, requestPlanetSnapshot);
         }
         return commandBuffer;
     };
@@ -63,13 +59,13 @@ bool verifyFailedPlanetReadbackSubmission(const render::device::GraphicsDevice& 
         resources.recordedPlanetReadback->completedStepCount == 1ULL;
     SDL_GPUFence* rejectedFence = SDL_SubmitGPUCommandBufferAndAcquireFence(rejectedCommandBuffer);
     if (rejectedFence == nullptr) {
-        renderer::trackSubmittedFence(resources, persistence, nullptr, true, &worldState);
+        renderer::resolveGpuFrameSubmissionFence(resources, nullptr);
         return false;
     }
     // Let the rejected frame populate staging so a phantom fence can publish actual stale bytes.
     const bool rejectedCopyCompleted = SDL_WaitForGPUFences(graphicsDevice.deviceHandle(), true, &rejectedFence, 1U);
     SDL_ReleaseGPUFence(graphicsDevice.deviceHandle(), rejectedFence);
-    renderer::trackSubmittedFence(resources, persistence, nullptr, true, &worldState);
+    renderer::resolveGpuFrameSubmissionFence(resources, nullptr);
     const bool retryQueued = resources.deferredPlanetReadbackRequested;
     if (!copyRecorded || !rejectedCopyCompleted || resources.recordedPlanetReadback ||
         resources.gpuPlanetCommittedElapsedSeconds != 0.0 || worldState.completedSimulationSteps != 0ULL) {
@@ -85,7 +81,7 @@ bool verifyFailedPlanetReadbackSubmission(const render::device::GraphicsDevice& 
         return false;
     }
     SDL_GPUFence* skippedCopyFence = SDL_SubmitGPUCommandBufferAndAcquireFence(skippedCopyCommandBuffer);
-    renderer::trackSubmittedFence(resources, persistence, skippedCopyFence, true, &worldState);
+    renderer::resolveGpuFrameSubmissionFence(resources, skippedCopyFence);
     if (skippedCopyFence == nullptr || resources.pendingPlanetReadbackFence != nullptr ||
         renderer::harvestCompletedPlanetReadback(resources, worldState, true) ||
         resources.publishedPlanetReadbackGeneration != initialGeneration ||
@@ -107,7 +103,7 @@ bool verifyFailedPlanetReadbackSubmission(const render::device::GraphicsDevice& 
         return false;
     }
     SDL_GPUFence* retryFence = SDL_SubmitGPUCommandBufferAndAcquireFence(retryCommandBuffer);
-    renderer::trackSubmittedFence(resources, persistence, retryFence, false, &worldState);
+    renderer::resolveGpuFrameSubmissionFence(resources, retryFence);
     const bool retryPublished = retryFence != nullptr && resources.pendingPlanetReadbackFence == retryFence &&
         renderer::harvestCompletedPlanetReadback(resources, worldState, true);
     if (!retryPublished || resources.publishedPlanetReadbackGeneration != initialNextGeneration ||
@@ -146,10 +142,7 @@ bool verifyDeferredPlanetReadbackAcrossFrameSteps(const render::device::Graphics
                 commandBuffer,
                 worldState,
                 engine::world::kCanonicalMicroStepSeconds,
-                glm::vec3{0.0f, 2.0f, 0.0f},
-                glm::vec3{0.0f, -0.5f, -0.866f},
-                requestPlanetSnapshot && stepIndex + 1U == stepCount
-            );
+                requestPlanetSnapshot && stepIndex + 1U == stepCount);
         }
         return commandBuffer;
     };
@@ -160,7 +153,7 @@ bool verifyDeferredPlanetReadbackAcrossFrameSteps(const render::device::Graphics
             return false;
         }
         SDL_GPUFence* submittedFence = SDL_SubmitGPUCommandBufferAndAcquireFence(commandBuffer);
-        simulationEngine.trackSubmittedFence(submittedFence, requestPlanetSnapshot, &worldState);
+        simulationEngine.trackSubmittedFence(submittedFence);
         return submittedFence != nullptr;
     };
 
@@ -216,7 +209,7 @@ bool verifyDeferredPlanetReadbackAcrossFrameSteps(const render::device::Graphics
         return false;
     }
     const bool commandBufferCancelled = SDL_CancelGPUCommandBuffer(cancelledCommandBuffer);
-    simulationEngine.trackSubmittedFence(nullptr, false, &worldState);
+    simulationEngine.trackSubmittedFence(nullptr);
     if (!commandBufferCancelled || worldState.completedSimulationSteps != 6ULL || !snapshotMatches(5ULL) ||
         !submitFrame(2U, false)) {
         std::fprintf(stderr, "[test-gpu] FAILED (#200 cancelled frame did not restore the deferred request)\n");

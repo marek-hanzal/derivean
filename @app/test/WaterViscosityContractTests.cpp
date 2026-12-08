@@ -1,13 +1,9 @@
 #include "GpuContractTests.hpp"
 
 #include "device/service/GraphicsDevice.hpp"
-#include "gpu/constant/GpuSurfaceDomainConstants.hpp"
-#include "gpu/type/GpuSurfaceCellState.hpp"
 #include "runner/fn/StepDesktopGpuFrame.hpp"
 #include "simulation/service/GpuSimulationEngine.hpp"
-#include "surface/fixture/SurfaceCellIndex.hpp"
 #include "world/lifecycle/fn/SimulationWorldLifecycle.hpp"
-#include "world/transition/fn/RequestSurfaceTransition.hpp"
 #include "material/fn/MaterialCatalog.hpp"
 #include "material/fn/PhaseEquilibrium.hpp"
 #include "planet/fn/InitializePlanetState.hpp"
@@ -31,8 +27,7 @@ constexpr double stepDurationSeconds = 0.004;
 bool measureDampedWaterSpeeds(
     const render::device::GraphicsDevice& graphicsDevice,
     double temperatureKelvin,
-    double& planetSpeedMetersPerSecond,
-    double& surfaceSpeedMetersPerSecond
+    double& planetSpeedMetersPerSecond
 ) {
     using namespace simulation;
     constexpr auto water = material::MaterialIdentifier::Water;
@@ -68,34 +63,17 @@ bool measureDampedWaterSpeeds(
     world.latestPlanetDiagnostics = planet::computePlanetDiagnostics(world.planetGrid, configuration, state);
     state.initialTotalFluidMassKilograms = world.latestPlanetDiagnostics.totalFluidMassKilograms;
     world.currentPlanetState = state;
-    engine::world::switchActiveViewMode(world, engine::camera::ViewMode::SurfaceVoxels);
 
     render::simulation::GpuSimulationEngine simulationEngine;
     if (!simulationEngine.initialize(graphicsDevice, world)) {
         return false;
     }
 
-    engine::gpu::GpuSurfaceCellState surfaceCell{};
-    surfaceCell.fluidDepthMeters = static_cast<float>(waterDepthMeters);
-    surfaceCell.momentumEastMetersSquaredPerSecond = static_cast<float>(columnMomentum);
-    surfaceCell.temperatureKelvin = static_cast<float>(temperatureKelvin);
-    surfaceCell.depthTemperatureProduct = static_cast<float>(columnEnthalpy);
-    surfaceCell.gpuMaterialIndex = static_cast<float>(material::computeGpuMaterialTableIndex(water));
-    surfaceCell.thermodynamicMaterialIndex = surfaceCell.gpuMaterialIndex;
-    std::vector<engine::gpu::GpuSurfaceCellState> surfaceStates(engine::gpu::gpuSurfaceTotalCellCount, surfaceCell);
-    if (!simulationEngine.uploadSurfaceStatesBlocking(surfaceStates)) {
-        return false;
-    }
-
     stepEngineDesktopOrder(graphicsDevice, simulationEngine, world, stepDurationSeconds);
-    if (!simulationEngine.syncCurrentPlanetStateBlocking(world) ||
-        !simulationEngine.downloadActiveSurfaceStates(surfaceStates)) {
+    if (!simulationEngine.syncCurrentPlanetStateBlocking(world)) {
         return false;
     }
 
-    const auto& centerCell = surfaceStates[flatSurfaceIndex(
-        0U, engine::gpu::gpuSurfaceDomainDimension / 2U, engine::gpu::gpuSurfaceDomainDimension / 2U
-    )];
     const auto& planetState = world.currentPlanetState;
     for (std::uint32_t cellIndex = 0; cellIndex < world.planetGrid.totalCellCount; ++cellIndex) {
         const double cellSpeed = std::hypot(
@@ -105,17 +83,8 @@ bool measureDampedWaterSpeeds(
         ) / planetState.fluidDepthMeters[cellIndex];
         planetSpeedMetersPerSecond = std::max(planetSpeedMetersPerSecond, cellSpeed);
     }
-    surfaceSpeedMetersPerSecond = centerCell.momentumEastMetersSquaredPerSecond / centerCell.fluidDepthMeters;
-    const double massDrift = world.latestPlanetDiagnostics.relativeMassDrift;
-    const bool stateIsValid =
-        std::abs(centerCell.fluidDepthMeters - waterDepthMeters) < 1.0e-8 &&
-        std::abs(centerCell.temperatureKelvin - temperatureKelvin) < 1.0e-3 &&
-        std::abs(massDrift) < 1.0e-6;
-    if (!stateIsValid) {
-        std::fprintf(stderr, "[test-gpu] #146 fixture: depth=%.9g m, temperature=%.9g K, mass drift=%+.3e\n",
-                     centerCell.fluidDepthMeters, centerCell.temperatureKelvin, massDrift);
-    }
-    return stateIsValid;
+
+    return std::abs(world.latestPlanetDiagnostics.relativeMassDrift) < 1.0e-6;
 }
 
 } // namespace
@@ -123,10 +92,8 @@ bool measureDampedWaterSpeeds(
 bool verifyWaterViscosity146(const render::device::GraphicsDevice& graphicsDevice) {
     double coldPlanetSpeed = 0.0;
     double warmPlanetSpeed = 0.0;
-    double coldSurfaceSpeed = 0.0;
-    double warmSurfaceSpeed = 0.0;
-    if (!measureDampedWaterSpeeds(graphicsDevice, 278.15, coldPlanetSpeed, coldSurfaceSpeed) ||
-        !measureDampedWaterSpeeds(graphicsDevice, 368.15, warmPlanetSpeed, warmSurfaceSpeed)) {
+    if (!measureDampedWaterSpeeds(graphicsDevice, 278.15, coldPlanetSpeed) ||
+        !measureDampedWaterSpeeds(graphicsDevice, 368.15, warmPlanetSpeed)) {
         std::fprintf(stderr, "[test-gpu] FAILED (#146 water viscosity fixture setup or conservation)\n");
         return false;
     }
@@ -135,7 +102,7 @@ bool verifyWaterViscosity146(const render::device::GraphicsDevice& graphicsDevic
     constexpr double coldViscosityPascalSeconds = 1519.3e-6;
     constexpr double warmViscosityPascalSeconds = 297.8e-6;
     const auto waterProperties = simulation::material::getMaterialProperties(simulation::material::MaterialIdentifier::Water);
-    const auto analyticSurfaceSpeed = [&](double viscosityPascalSeconds) {
+    const auto analyticColumnSpeed = [&](double viscosityPascalSeconds) {
         const double molecularDragPerSecond = 3.0 * viscosityPascalSeconds /
             (waterProperties.referenceDensityKilogramsPerCubicMeter * waterDepthMeters * waterDepthMeters);
         const double turbulentDragPerSecond =
@@ -144,17 +111,14 @@ bool verifyWaterViscosity146(const render::device::GraphicsDevice& graphicsDevic
             (1.0 + stepDurationSeconds * (molecularDragPerSecond + turbulentDragPerSecond));
     };
     const double expectedSpeedDifference =
-        analyticSurfaceSpeed(warmViscosityPascalSeconds) - analyticSurfaceSpeed(coldViscosityPascalSeconds);
+        analyticColumnSpeed(warmViscosityPascalSeconds) - analyticColumnSpeed(coldViscosityPascalSeconds);
     // Compare the planetary temperature effect at identical geometry and flux, allowing FP32 readback rounding.
     constexpr double speedToleranceMetersPerSecond = 4.0e-7;
     const bool passed =
-        std::abs(warmPlanetSpeed - coldPlanetSpeed - expectedSpeedDifference) < speedToleranceMetersPerSecond &&
-        std::abs(coldSurfaceSpeed - analyticSurfaceSpeed(coldViscosityPascalSeconds)) < speedToleranceMetersPerSecond &&
-        std::abs(warmSurfaceSpeed - analyticSurfaceSpeed(warmViscosityPascalSeconds)) < speedToleranceMetersPerSecond;
+        std::abs(warmPlanetSpeed - coldPlanetSpeed - expectedSpeedDifference) < speedToleranceMetersPerSecond;
     std::printf(
-        "[test-gpu] #146 water viscosity %s: planet 5/95 C %.9f/%.9f, surface %.9f/%.9f, expected speed gap %.9f m/s\n",
-        passed ? "PASS" : "FAIL",
-        coldPlanetSpeed, warmPlanetSpeed, coldSurfaceSpeed, warmSurfaceSpeed, expectedSpeedDifference
+        "[test-gpu] #146 water viscosity %s: planet 5/95 C %.9f/%.9f, expected speed gap %.9f m/s\n",
+        passed ? "PASS" : "FAIL", coldPlanetSpeed, warmPlanetSpeed, expectedSpeedDifference
     );
     return passed;
 }

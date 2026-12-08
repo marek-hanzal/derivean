@@ -18,7 +18,7 @@ run = [
 ]
 
 [tasks.test-full]
-description = "Full endurance, replay benchmark, and offscreen visual verification suite"
+description = "Full planetary endurance and offscreen visual verification suite"
 run = [
   "mise -C @simulation run test",
   "mise -C @app run smoke",

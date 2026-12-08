@@ -95,14 +95,14 @@ bool verifyFlatMapNavigation(
             event.window.data1 = viewport.width;
             event.window.data2 = viewport.height;
         }
-        input::handleDesktopEvent(event, window, inputHud, world, desktopInput, inputViewport, 0.0);
+        input::handleDesktopEvent(event, window, inputHud, world, desktopInput, inputViewport);
     };
     auto& camera = world.cameraState;
     camera.orbitalDiagnosticOverlayMode = engine::camera::OrbitalDiagnosticOverlayMode::ThermalState;
     camera.orbitalFlatCenterLonRadians = 0.0f;
     std::vector<std::uint8_t> image;
     const auto capture = [&](const OrbitalFrameCapture& frame) {
-        return frame.capture(renderer, simulation, world, {0.0f, 1.0f, 0.0f}, 1.0f, image);
+        return frame.capture(renderer, simulation, world, {0.0f, 1.0f, 0.0f}, image);
     };
 
     bool passed = true;

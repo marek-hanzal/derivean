@@ -16,7 +16,7 @@ namespace derivean::engine::world { struct SimulationWorldState; }
 
 namespace derivean::application::input {
 
-// Keeps the projection of the displayed depth and lets landing bypass any pending hover readback.
+// Keeps the displayed depth and projection together for asynchronous hover.
 class OrbitalPointerPicking {
 public:
     bool initialize(const render::device::GraphicsDevice& graphicsDevice);
@@ -26,16 +26,14 @@ public:
         std::uint64_t interactionGeneration
     ) noexcept;
     [[nodiscard]] engine::globe::GlobeRaycastHit update(
-        SDL_Window* window, engine::world::SimulationWorldState& world, DesktopInputState& input,
+        const engine::world::SimulationWorldState& world, const DesktopInputState& input,
         const DesktopViewport& viewport
     );
 
 private:
     render::world::OrbitalGlobePicker hoverPicker_;
-    render::world::OrbitalGlobePicker landingPicker_;
     render::world::OrbitalGlobeDepthFrame presentedFrame_{};
     std::uint64_t presentedGeneration_ = 0;
-    std::uint64_t submittedLandingGeneration_ = 0;
     std::uint64_t submittedHoverGeneration_ = 0;
     glm::uvec2 submittedHoverSize_{};
     std::uint64_t finishedHoverGeneration_ = 0;

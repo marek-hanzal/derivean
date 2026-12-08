@@ -1,11 +1,9 @@
 #include "input/service/OrbitalPointerPicking.hpp"
 
 #include "input/viewport/fn/DesktopViewportMetrics.hpp"
-#include "input/pointer/fn/ApplyViewModePointerCapture.hpp"
 #include "input/type/DesktopInputState.hpp"
 #include "input/type/DesktopViewport.hpp"
 #include "math/fn/Vector3DoubleOperations.hpp"
-#include "world/transition/fn/RequestSurfaceTransition.hpp"
 #include "world/type/SimulationWorldState.hpp"
 #include "globe/type/GlobeRaycastHit.hpp"
 
@@ -25,12 +23,11 @@ engine::globe::GlobeRaycastHit planetDirection(const render::world::OrbitalGlobe
 } // namespace
 
 bool OrbitalPointerPicking::initialize(const render::device::GraphicsDevice& graphicsDevice) {
-    return hoverPicker_.initialize(graphicsDevice) && landingPicker_.initialize(graphicsDevice);
+    return hoverPicker_.initialize(graphicsDevice);
 }
 
 void OrbitalPointerPicking::shutdown() noexcept {
     hoverPicker_.shutdown();
-    landingPicker_.shutdown();
     presentedFrame_ = {};
 }
 
@@ -45,7 +42,7 @@ void OrbitalPointerPicking::rememberPresentedDepth(
 }
 
 engine::globe::GlobeRaycastHit OrbitalPointerPicking::update(
-    SDL_Window* window, engine::world::SimulationWorldState& world, DesktopInputState& input,
+    const engine::world::SimulationWorldState& world, const DesktopInputState& input,
     const DesktopViewport& viewport
 ) {
     if (const auto completedHover = hoverPicker_.poll()) {
@@ -53,31 +50,14 @@ engine::globe::GlobeRaycastHit OrbitalPointerPicking::update(
         finishedHoverSize_ = submittedHoverSize_;
         finishedHoverGeneration_ = submittedHoverGeneration_;
     }
-    const auto completedLanding = landingPicker_.poll();
-    if (world.activeViewMode != engine::camera::ViewMode::OrbitalGlobe || world.cameraState.orbitalFlatMapEnabled) {
-        input.orbitalLandingPointer.reset();
+    if (world.cameraState.orbitalFlatMapEnabled) {
         finishedHoverHit_ = {};
         return {};
     }
     const auto generation = input.orbitalPointerGeneration;
-    // A later click still waiting for submission supersedes the completed result.
-    if (completedLanding && submittedLandingGeneration_ == generation && !input.orbitalLandingPointer) {
-        const auto hit = planetDirection(*completedLanding);
-        if (hit.hasValidHit) {
-            engine::world::landAtPlanetDirection(world, hit.unitDirection);
-            applyViewModePointerCapture(window, world.activeViewMode);
-            input.orbitalLandingPointer.reset();
-            return {};
-        }
-    }
-
     const glm::vec2 pointer = computeNormalizedDesktopPointerPosition(input, viewport);
     const glm::uvec2 viewportSize{viewport.pixelWidth, viewport.pixelHeight};
     if (presentedGeneration_ == generation && presentedFrame_.sizePixels == viewportSize) {
-        if (input.orbitalLandingPointer && landingPicker_.submit(presentedFrame_, *input.orbitalLandingPointer)) {
-            submittedLandingGeneration_ = generation;
-            input.orbitalLandingPointer.reset();
-        }
         if (hoverPicker_.submit(presentedFrame_, pointer)) {
             submittedHoverGeneration_ = generation;
             submittedHoverSize_ = viewportSize;

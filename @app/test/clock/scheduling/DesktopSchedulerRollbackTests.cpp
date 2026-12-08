@@ -1,15 +1,11 @@
 #include "clock/scheduling/DesktopSchedulerRollbackTests.hpp"
 
-#include "surface/persistence/DepartureLedgerFixture.hpp"
 
 #include "device/service/GraphicsDevice.hpp"
-#include "gpu/type/GpuSurfaceCellState.hpp"
-#include "surface/ledger/fn/ReadSurfaceDomainLedger.hpp"
 #include "simulation/service/GpuSimulationEngine.hpp"
 #include "world/type/SimulationWorldState.hpp"
 
 #include "world/lifecycle/fn/SimulationWorldLifecycle.hpp"
-#include "world/transition/fn/RequestSurfaceTransition.hpp"
 #include "world/time/fn/WorldSimulationClock.hpp"
 
 #include <SDL3/SDL_gpu.h>
@@ -29,7 +25,6 @@ bool verifyDesktopSchedulerRollback(const render::device::GraphicsDevice& graphi
     render::simulation::GpuSimulationEngine cleanSchedulerEngine;
     engine::world::SimulationWorldState cleanSchedulerWorld = engine::world::createInitialSimulationWorld(42ULL);
     cleanSchedulerWorld.isSimulationPaused = false;
-    engine::world::switchActiveViewMode(cleanSchedulerWorld, engine::camera::ViewMode::SurfaceVoxels);
     if (!cleanSchedulerEngine.initialize(graphicsDevice, cleanSchedulerWorld)) {
         std::fprintf(stderr, "[test-gpu] FAILED (#107 review P2 scheduler rollback): clean initialize failed.\n");
         return false;
@@ -38,7 +33,6 @@ bool verifyDesktopSchedulerRollback(const render::device::GraphicsDevice& graphi
     render::simulation::GpuSimulationEngine cancelledSchedulerEngine;
     engine::world::SimulationWorldState cancelledSchedulerWorld = engine::world::createInitialSimulationWorld(42ULL);
     cancelledSchedulerWorld.isSimulationPaused = false;
-    engine::world::switchActiveViewMode(cancelledSchedulerWorld, engine::camera::ViewMode::SurfaceVoxels);
     if (!cancelledSchedulerEngine.initialize(graphicsDevice, cancelledSchedulerWorld)) {
         cleanSchedulerEngine.shutdown();
         std::fprintf(stderr, "[test-gpu] FAILED (#107 review P2 scheduler rollback): fault initialize failed.\n");
@@ -65,10 +59,7 @@ bool verifyDesktopSchedulerRollback(const render::device::GraphicsDevice& graphi
                 commandBuffer,
                 worldState,
                 0.0,
-                worldState.cameraState.surfacePositionMeters,
-                glm::vec3{0.0f, -1.0f, 0.0f},
-                false
-            );
+                false);
         } else {
             for (std::uint32_t microStepIndex = 0U; microStepIndex < fixedMicroStepCount; ++microStepIndex) {
                 engine::world::advanceWorldSimulationClock(worldState, engine::world::kCanonicalMicroStepSeconds);
@@ -77,19 +68,16 @@ bool verifyDesktopSchedulerRollback(const render::device::GraphicsDevice& graphi
                     commandBuffer,
                     worldState,
                     engine::world::kCanonicalMicroStepSeconds,
-                    worldState.cameraState.surfacePositionMeters,
-                    glm::vec3{0.0f, -1.0f, 0.0f},
-                    false
-                );
+                    false);
             }
         }
         if (cancelSubmission) {
             SDL_CancelGPUCommandBuffer(commandBuffer);
-            simulationEngine.trackSubmittedFence(nullptr, false, &worldState);
+            simulationEngine.trackSubmittedFence(nullptr);
             return true;
         }
         SDL_GPUFence* frameFence = SDL_SubmitGPUCommandBufferAndAcquireFence(commandBuffer);
-        simulationEngine.trackSubmittedFence(frameFence, false, &worldState);
+        simulationEngine.trackSubmittedFence(frameFence);
         return frameFence != nullptr;
     };
 
@@ -175,21 +163,11 @@ bool verifyDesktopSchedulerRollback(const render::device::GraphicsDevice& graphi
 
     std::vector<engine::gpu::GpuPlanetCellState> cleanSchedulerPlanetStates;
     std::vector<engine::gpu::GpuPlanetMantleLayerState> cleanSchedulerMantleStates;
-    std::vector<engine::gpu::GpuSurfaceCellState> cleanSchedulerSurfaceStates;
-    std::array<render::simulation::SurfaceDomainLedgerEntry, engine::gpu::gpuSurfaceDomainCount>
-        cleanSchedulerBoundaryLedger{};
     std::vector<engine::gpu::GpuPlanetCellState> cancelledSchedulerPlanetStates;
     std::vector<engine::gpu::GpuPlanetMantleLayerState> cancelledSchedulerMantleStates;
-    std::vector<engine::gpu::GpuSurfaceCellState> cancelledSchedulerSurfaceStates;
-    std::array<render::simulation::SurfaceDomainLedgerEntry, engine::gpu::gpuSurfaceDomainCount>
-        cancelledSchedulerBoundaryLedger{};
     const bool schedulerDownloaded =
         cleanSchedulerEngine.downloadActivePlanetAndMantleStates(cleanSchedulerPlanetStates, cleanSchedulerMantleStates) &&
-        cleanSchedulerEngine.downloadActiveSurfaceStates(cleanSchedulerSurfaceStates) &&
-        cleanSchedulerEngine.downloadSurfaceBoundaryLedger(cleanSchedulerBoundaryLedger) &&
-        cancelledSchedulerEngine.downloadActivePlanetAndMantleStates(cancelledSchedulerPlanetStates, cancelledSchedulerMantleStates) &&
-        cancelledSchedulerEngine.downloadActiveSurfaceStates(cancelledSchedulerSurfaceStates) &&
-        cancelledSchedulerEngine.downloadSurfaceBoundaryLedger(cancelledSchedulerBoundaryLedger);
+        cancelledSchedulerEngine.downloadActivePlanetAndMantleStates(cancelledSchedulerPlanetStates, cancelledSchedulerMantleStates);
     cleanSchedulerEngine.shutdown();
     cancelledSchedulerEngine.shutdown();
 
@@ -209,20 +187,13 @@ bool verifyDesktopSchedulerRollback(const render::device::GraphicsDevice& graphi
              cancelledSchedulerMantleStates.data(),
              cleanSchedulerMantleStates.size() * sizeof(engine::gpu::GpuPlanetMantleLayerState)
          ) == 0);
-    if (!schedulerStateExact ||
-        !surface::persistence::verifyAllDomainsBitIdentical(
-            "desktop scheduler cancelled-submission vs clean run",
-            cleanSchedulerSurfaceStates,
-            cancelledSchedulerSurfaceStates,
-            cleanSchedulerBoundaryLedger,
-            cancelledSchedulerBoundaryLedger
-        )) {
+    if (!schedulerStateExact) {
         std::fprintf(stderr, "[test-gpu] FAILED (#107 review P2 desktop scheduler parity).\n");
         return false;
     }
     std::printf(
         "[test-gpu] #107 review P2 desktop beginFrameSubmission scheduler rollback: steps=%llu elapsed=%.6fs "
-        "pendingSingleStepCount=%u | planetAndMantleBitExact=1 surfaceBitExact=1\n",
+        "pendingSingleStepCount=%u | planetAndMantleBitExact=1\n",
         static_cast<unsigned long long>(cancelledSchedulerWorld.completedSimulationSteps),
         cancelledSchedulerWorld.elapsedSimulationSeconds,
         cancelledSchedulerWorld.pendingSingleStepCount

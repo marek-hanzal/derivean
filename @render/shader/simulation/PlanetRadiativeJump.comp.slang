@@ -69,7 +69,7 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
     }
     const uint interiorFlags = uint(uniforms.interiorConvectionParameters.w + 0.5);
     const bool enableGeothermalExchange = ((interiorFlags & 1u) != 0u);
-    const bool applyRadiativeCooling = (uniforms.surfaceAnchorDirection.w > 0.5);
+    const bool applyRadiativeCooling = (uniforms.radiativeCoolingAndCrustSolidus.x > 0.5);
     const bool applySolarInsolation = uniforms.sunDirectionAndSolarConstant.w > 0.0;
     if (!enableGeothermalExchange && !applyRadiativeCooling && !applySolarInsolation) {
         // With no surface thermal forcing the whole mantle is an insulated reservoir.
@@ -298,7 +298,7 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
         uniforms.interiorPlumeParameters,
         uniforms.interiorTwoLayerParameters,
         uniforms.interiorInverseHeatCapacitySplit,
-        uniforms.surfaceInteriorAnchorState.z,
+        uniforms.radiativeCoolingAndCrustSolidus.y,
         material,
         thermoMaterialIndex,
         fluidDepthMeters,
@@ -375,7 +375,7 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
         uniforms.interiorDifferentiationRateParameters,
         uniforms.interiorIsostasyParameters,
         uniforms.interiorIsostasyBoundsParameters,
-        uniforms.surfaceInteriorAnchorState.z,
+        uniforms.radiativeCoolingAndCrustSolidus.y,
         previousConductiveLidMeters,
         crustThicknessMeters,
         updatedTemperature,

@@ -1,3 +1,4 @@
+#include "runner/fn/SubmitSimulationFrame.hpp"
 #include "interior/radiogenic/RadiogenicChecks.hpp"
 
 #include "interior/fixture/InteriorWarpFixture.hpp"
@@ -10,7 +11,6 @@
 #include "material/fn/MaterialCatalog.hpp"
 #include "material/fn/PhaseEquilibrium.hpp"
 #include "planet/fn/InitializePlanetState.hpp"
-#include "voxel/fn/SurfaceAnchorFunctions.hpp"
 #include "world/lifecycle/fn/SimulationWorldLifecycle.hpp"
 
 #include <algorithm>
@@ -42,7 +42,7 @@ bool verifyInsulatedRadiogenicWarp(const render::device::GraphicsDevice& graphic
     {
         SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
         insulatedEngine.dispatchRadiativeTimeJump(cmd, insulatedWorld, 10.0 * interiorJulianYearSeconds);
-        SDL_SubmitGPUCommandBuffer(cmd);
+        submitSimulationFrame(cmd, insulatedEngine);
         SDL_WaitForGPUIdle(graphicsDevice.deviceHandle());
     }
     const bool synced = insulatedEngine.syncCurrentPlanetStateBlocking(insulatedWorld);

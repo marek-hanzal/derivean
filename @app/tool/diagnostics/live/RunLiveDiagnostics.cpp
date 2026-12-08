@@ -51,9 +51,7 @@ bool runLiveDiagnostics(
         );
     }
 
-    // Compute the explicit CFL-safe live substep ceiling from both the surface Domain 1 bound (0.024 s)
-    // and the global planetary shallow-water wave speed so --step-seconds can never blow past CFL (#112).
-    constexpr double kSurfaceDomainSafeLiveSubstepSeconds = 0.024;
+    // Use the canonical live quantum and the planetary CFL limit for the configured grid.
     constexpr std::uint64_t kMaximumLiveSubstepBudget = 7200ULL;
     const double gravityWaveSpeedMetersPerSecond = std::sqrt(
         std::max(worldState.planetConfiguration.surfaceGravityMetersPerSecondSquared, 1.0e-3) *
@@ -64,7 +62,7 @@ bool runLiveDiagnostics(
         std::max(worldState.planetGrid.minimumCellWidthMeters, 1.0) /
         std::max(gravityWaveSpeedMetersPerSecond, 1.0e-3);
     const double maximumSafeLiveSubstepSeconds =
-        std::min(kSurfaceDomainSafeLiveSubstepSeconds, planetCflSafeStepSeconds);
+        std::min(engine::world::kCanonicalMicroStepSeconds, planetCflSafeStepSeconds);
 
     std::uint64_t substepsPerRequestedStep = 1ULL;
     std::uint64_t totalLiveSubsteps = 0ULL;
@@ -115,13 +113,11 @@ bool runLiveDiagnostics(
                 commandBuffer,
                 worldState,
                 executedSubstepDeltaSeconds,
-                glm::vec3{0.0f, 2.0f, 0.0f},
-                glm::vec3{0.0f, -0.5f, -0.866f},
                 false
             );
         }
         SDL_GPUFence* fence = SDL_SubmitGPUCommandBufferAndAcquireFence(commandBuffer);
-        gpuSimulationEngine.trackSubmittedFence(fence, false, &worldState);
+        gpuSimulationEngine.trackSubmittedFence(fence);
         if (fence == nullptr) {
             std::fprintf(stderr, "[diagnostics] Failed to submit GPU command buffer during live stepping.\n");
             return false;
@@ -150,7 +146,7 @@ bool runLiveDiagnostics(
         }
         gpuSimulationEngine.dispatchRadiativeTimeJump(jumpCommandBuffer, worldState, options.jumpDurationSeconds);
         SDL_GPUFence* fence = SDL_SubmitGPUCommandBufferAndAcquireFence(jumpCommandBuffer);
-        gpuSimulationEngine.trackSubmittedFence(fence, false, &worldState);
+        gpuSimulationEngine.trackSubmittedFence(fence);
         if (fence == nullptr) {
             std::fprintf(stderr, "[diagnostics] Failed to submit GPU command buffer for radiative jump.\n");
             return false;

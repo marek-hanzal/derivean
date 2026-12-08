@@ -14,22 +14,18 @@ inline void stepEngineDesktopOrder(
     double stepDeltaSeconds
 ) {
     simulationEngine.pollCompletedReadbacks(worldState, false);
-    simulationEngine.preparePendingSurfaceTransition(worldState);
     const double consumedSeconds = engine::world::consumeFrameSimulationDeltaSeconds(worldState, stepDeltaSeconds);
     SDL_GPUCommandBuffer* commandBuffer = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
     simulationEngine.dispatchFrameSimulation(
         commandBuffer,
         worldState,
         consumedSeconds,
-        glm::vec3{0.0f, 2.0f, 0.0f},
-        glm::vec3{0.0f, -0.5f, -0.866f},
-        false
-    );
+        false);
     SDL_GPUFence* fence = SDL_SubmitGPUCommandBufferAndAcquireFence(commandBuffer);
     if (fence != nullptr) {
         SDL_WaitForGPUFences(graphicsDevice.deviceHandle(), true, &fence, 1U);
     }
-    simulationEngine.trackSubmittedFence(fence, false);
+    simulationEngine.trackSubmittedFence(fence);
 }
 
 } // namespace derivean::application::test
