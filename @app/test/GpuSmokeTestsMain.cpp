@@ -1,4 +1,4 @@
-// Cohesive native GPU test runner and benchmark harness with --fast, --only <suite> filter, and per-suite timings (740 lines).
+// Cohesive native GPU test runner and benchmark harness with --fast, --only <suite> filter, and per-suite timings (747 lines).
 #include "AblationExperimentDurationContractTests.hpp"
 #include "CameraSubmergenceTests.hpp"
 #include "CrustAgeOverlayContractTests.hpp"
@@ -12,6 +12,7 @@
 #include "HorizonSubmissionTests.hpp"
 #include "LandingLithologyTests.hpp"
 #include "LandingMaterializationRollbackTests.hpp"
+#include "OrbitalGlobePickingTests.hpp"
 #include "OrbitalPlayerCompassContractTests.hpp"
 #include "OrbitalPlayerMarkerReliefTests.hpp"
 #include "ProductionPassPlanContractTests.hpp"
@@ -193,6 +194,8 @@ int main(int argumentCount, char** argumentValues) {
             ok = application::test::verifySubmergedSkyRefraction(graphicsDevice);
         } else if (std::strcmp(suiteName, "sky") == 0) {
             ok = application::test::verifySkyDomeAndPhysicalSun126(graphicsDevice);
+        } else if (std::strcmp(suiteName, "orbital-globe-picking") == 0) {
+            ok = application::test::verifyOrbitalGlobePicking(graphicsDevice);
         } else if (std::strcmp(suiteName, "marker-relief") == 0) {
             ok = application::test::verifyOrbitalPlayerMarkerOnRenderedRelief(graphicsDevice);
         } else if (std::strcmp(suiteName, "compass-marker") == 0) {
@@ -555,6 +558,9 @@ int main(int argumentCount, char** argumentValues) {
     const bool skyAndSunVerified = runTimedSuite("skyAndSun126", [&]() {
         return application::test::verifySkyDomeAndPhysicalSun126(graphicsDevice);
     });
+    const bool orbitalGlobePickingVerified = runTimedSuite("orbitalGlobePicking148", [&]() {
+        return application::test::verifyOrbitalGlobePicking(graphicsDevice);
+    });
     const bool markerReliefVerified = runTimedSuite("markerRelief287", [&]() {
         return application::test::verifyOrbitalPlayerMarkerOnRenderedRelief(graphicsDevice);
     });
@@ -675,6 +681,7 @@ int main(int argumentCount, char** argumentValues) {
         starsVerified &&
         submergedSkyVerified &&
         skyAndSunVerified &&
+        orbitalGlobePickingVerified &&
         markerReliefVerified &&
         horizonSubdivisionVerified &&
         compassMarkerVerified &&

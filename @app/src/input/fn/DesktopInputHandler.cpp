@@ -1,4 +1,4 @@
-// Cohesive SDL3 desktop event router for window metrics, orbital map selection and panning, surface gestures and camera controls, and time-warp shortcuts (475 lines).
+// Cohesive SDL3 desktop event router for window metrics, orbital map selection and panning, surface gestures and camera controls, and time-warp shortcuts (476 lines).
 #include "input/fn/DesktopInputHandler.hpp"
 
 #include "camera/fn/CameraOperations.hpp"
@@ -21,6 +21,11 @@ constexpr float kMaximumPitchRadians = 1.54f;
 constexpr double kDoubleSpaceWindowSeconds = 0.280;
 constexpr double kSecondsPerDay = 86400.0;
 constexpr double kSecondsPerJulianYear = 365.25 * 86400.0;
+
+void invalidateOrbitalPointerPicking(DesktopInputState& inputState) noexcept {
+    inputState.orbitalLandingPointer.reset();
+    ++inputState.orbitalPointerGeneration;
+}
 
 void constrainFlatMapLatitude(engine::camera::CameraState& camera, float viewportAspectRatio) noexcept {
     const auto projectionScale = engine::globe::computeOrbitalFlatMapScale(viewportAspectRatio, camera.orbitalFlatZoom);
@@ -97,6 +102,10 @@ void handleDesktopEvent(
         return;
     }
 
+    if (event.type == SDL_EVENT_WINDOW_MOUSE_LEAVE && event.window.windowID == SDL_GetWindowID(mainWindow)) {
+        inputState.pointerNormalizedX = inputState.pointerNormalizedY = -1.0f;
+    }
+
     const bool windowSizeChanged = event.type == SDL_EVENT_WINDOW_RESIZED;
     const bool pixelSizeChanged = event.type == SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED;
     const bool displayScaleChanged = event.type == SDL_EVENT_WINDOW_DISPLAY_SCALE_CHANGED;
@@ -136,6 +145,7 @@ void handleDesktopEvent(
         const auto previousViewMode = worldState.activeViewMode;
         if (keyCode == SDLK_ESCAPE) {
             if (worldState.activeViewMode == engine::camera::ViewMode::OrbitalGlobe) {
+                invalidateOrbitalPointerPicking(inputState);
                 engine::world::switchActiveViewMode(worldState, engine::camera::ViewMode::SurfaceVoxels);
                 applyViewModePointerCapture(mainWindow, worldState.activeViewMode);
             } else if (SDL_GetWindowRelativeMouseMode(mainWindow)) {
@@ -144,6 +154,7 @@ void handleDesktopEvent(
                 inputState.applicationRunning = false;
             }
         } else if (keyCode == SDLK_TAB) {
+            invalidateOrbitalPointerPicking(inputState);
             inputState.globeLeftMouseDragging = false;
             const engine::camera::ViewMode nextMode =
                 (worldState.activeViewMode == engine::camera::ViewMode::SurfaceVoxels)
@@ -231,6 +242,7 @@ void handleDesktopEvent(
             worldState.isSimulationPaused = true;
             worldState.pendingSingleStepCount += 1U;
         } else if (keyCode == SDLK_R) {
+            invalidateOrbitalPointerPicking(inputState);
             engine::world::resetSimulationWorld(worldState);
         } else if (keyCode == SDLK_U) {
             if (worldState.activeViewMode == engine::camera::ViewMode::OrbitalGlobe) {
@@ -238,6 +250,7 @@ void handleDesktopEvent(
             }
         } else if (keyCode == SDLK_F) {
             if (worldState.activeViewMode == engine::camera::ViewMode::OrbitalGlobe) {
+                invalidateOrbitalPointerPicking(inputState);
                 worldState.cameraState.orbitalFlatMapEnabled = !worldState.cameraState.orbitalFlatMapEnabled;
                 if (!worldState.cameraState.orbitalFlatMapEnabled) {
                     worldState.cameraState.orbitalFlatZoom = 1.0f;
@@ -305,9 +318,8 @@ void handleDesktopEvent(
             if (wasCleanClick) {
                 const float normalizedX = event.button.x / windowWidth;
                 const float normalizedY = event.button.y / windowHeight;
-                engine::globe::GlobeRaycastHit globeHit{};
                 if (worldState.cameraState.orbitalFlatMapEnabled) {
-                    globeHit = engine::globe::raycastOrbitalFlatMap(
+                    const auto globeHit = engine::globe::raycastOrbitalFlatMap(
                         normalizedX,
                         normalizedY,
                         aspectRatio,
@@ -315,23 +327,12 @@ void handleDesktopEvent(
                         worldState.cameraState.orbitalFlatCenterLatRadians,
                         worldState.cameraState.orbitalFlatZoom
                     );
-                } else {
-                    const engine::camera::CameraRay ray = engine::camera::computeCameraRayFromNormalizedScreen(
-                        worldState.cameraState,
-                        engine::camera::ViewMode::OrbitalGlobe,
-                        aspectRatio,
-                        normalizedX,
-                        normalizedY
-                    );
-                    globeHit = engine::globe::raycastOrbitalGlobe(
-                        ray.origin,
-                        ray.directionUnit,
-                        engine::globe::orbitalGlobeRenderRadius
-                    );
-                }
-                if (globeHit.hasValidHit) {
-                    engine::world::landAtPlanetDirection(worldState, globeHit.unitDirection);
-                    applyViewModePointerCapture(mainWindow, worldState.activeViewMode);
+                    if (globeHit.hasValidHit) {
+                        engine::world::landAtPlanetDirection(worldState, globeHit.unitDirection);
+                        applyViewModePointerCapture(mainWindow, worldState.activeViewMode);
+                    }
+                } else if (normalizedX >= 0.0f && normalizedX < 1.0f && normalizedY >= 0.0f && normalizedY < 1.0f) {
+                    inputState.orbitalLandingPointer = glm::vec2{normalizedX, normalizedY};
                 }
             }
         }
