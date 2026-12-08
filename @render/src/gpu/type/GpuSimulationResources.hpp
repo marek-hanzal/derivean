@@ -119,6 +119,8 @@ struct GpuSimulationResources {
     double planetAtmosphereDynamicsSubstepDurationSeconds = 0.0;
     double observedGpuPeakAtmosphereWaveSpeedMetersPerSecond = 0.0;
     bool planetAtmospherePeakWaveSpeedTelemetryValid = false;
+    bool preRecordHasActiveAirborneOrPendingAtmosphereTracer = false;
+    bool hasActiveAirborneOrPendingAtmosphereTracer = false;
     derivean::simulation::planet::AtmosphereDynamicsWaveSpeedBound cachedAtmosphereDynamicsSpeedBound{};
 
     std::vector<engine::gpu::GpuPlanetCellState> planetReadbackScratch;

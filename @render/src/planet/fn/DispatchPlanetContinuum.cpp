@@ -1,4 +1,4 @@
-// Cohesive planet finite-volume frame dispatch, including its validated pass order, packed uniforms, CFL-chunked atmosphere dynamics/tracer substeps, atomic slot restoration, and recorded epoch (457 lines).
+// Cohesive planet finite-volume frame dispatch, including its validated pass order, packed uniforms, CFL-chunked atmosphere dynamics/tracer substeps, atomic slot restoration, and recorded epoch (459 lines).
 #include "planet/fn/DispatchPlanetContinuum.hpp"
 #include "gpu/fn/GpuCrustAgeEncoding.hpp"
 
@@ -147,6 +147,8 @@ void restorePreRecordPlanetResources(GpuSimulationResources& resources) noexcept
     resources.observedGpuPeakAtmosphereWaveSpeedMetersPerSecond =
         resources.preRecordObservedGpuPeakAtmosphereWaveSpeedMetersPerSecond;
     resources.planetAtmospherePeakWaveSpeedTelemetryValid = false;
+    resources.hasActiveAirborneOrPendingAtmosphereTracer =
+        resources.preRecordHasActiveAirborneOrPendingAtmosphereTracer;
 }
 
 } // namespace

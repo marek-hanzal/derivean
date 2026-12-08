@@ -4,6 +4,7 @@
 #include "gpu/type/GpuPlanetAtmosphereTracerCellState.hpp"
 #include "gpu/type/GpuPlanetAtmosphereTracerEdgeFlux.hpp"
 #include "gpu/type/GpuPlanetAtmosphereTracerLimiter.hpp"
+#include "planet/fn/AtmosphereTracerMacroGuard.hpp"
 
 #include <cstdint>
 
@@ -85,6 +86,10 @@ bool createPlanetAtmosphereTracerResources(
 
     resources.activePlanetAtmosphereTracerBufferIndex = 0U;
     resources.protectedPreRecordPlanetAtmosphereTracerBufferIndex = GpuSimulationResources::kPlanetBufferSlotCount;
+    resources.hasActiveAirborneOrPendingAtmosphereTracer =
+        hasActiveAirborneOrPendingAtmosphereTracer(initialTracerStates);
+    resources.preRecordHasActiveAirborneOrPendingAtmosphereTracer =
+        resources.hasActiveAirborneOrPendingAtmosphereTracer;
 
     const SDL_GPUTransferBufferCreateInfo tracerUploadInfo{
         SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD, tracerStateBytes, 0U

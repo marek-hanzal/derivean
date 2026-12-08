@@ -1,4 +1,5 @@
 #include "planet/fn/DispatchPlanetRadiativeJump.hpp"
+#include "planet/fn/AtmosphereTracerMacroGuard.hpp"
 #include "planet/fn/RecordPlanetWriteEpoch.hpp"
 #include "pipeline/fn/CompileProductionSimulationPlan.hpp"
 #include "planet/mantle/fn/PlanetMantleDiffusionDispatch.hpp"
@@ -27,7 +28,8 @@ bool dispatchPlanetRadiativeCoolingPass(
     }
     const derivean::simulation::pipeline::CompiledSimulationGraph& radiativeJumpGraph =
         resources.executionPlan.planetRadiativeJumpGraph;
-    if (!radiativeJumpGraph.isValid) {
+    if (!radiativeJumpGraph.isValid ||
+        shouldBlockMacroRadiativeJumpForActiveAtmosphereTracer(resources, resources.executionPlan.toggleState)) {
         return false;
     }
     beginPlanetWriteOnCommandBuffer(resources, commandBuffer);

@@ -125,7 +125,10 @@ bool advanceRadiativeTimeJumpsAndSync(
         if (commandBuffer == nullptr) {
             return false;
         }
-        simulationEngine.dispatchRadiativeTimeJump(commandBuffer, worldState, jumpDeltaSeconds);
+        if (!simulationEngine.dispatchRadiativeTimeJump(commandBuffer, worldState, jumpDeltaSeconds)) {
+            submitSimulationFrame(commandBuffer, simulationEngine);
+            return false;
+        }
         submitSimulationFrame(commandBuffer, simulationEngine);
     }
     SDL_WaitForGPUIdle(graphicsDevice.deviceHandle());

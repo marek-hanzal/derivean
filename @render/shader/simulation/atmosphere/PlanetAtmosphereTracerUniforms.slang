@@ -6,6 +6,6 @@ struct PlanetAtmosphereTracerUniforms {
     // z = upperRemovalTimescaleSeconds [s], w = verticalTracerExchangeEnabledFlag
     float4 tracerFlagsAndTimescales;
     // x = lowerShortwaveExtinctionCrossSection [m^2/kg], y = upperShortwaveExtinctionCrossSection [m^2/kg],
-    // z = minimumTracerMassRegularization [kg/m^2], w = maximumTracerOpticalDepth
+    // z = reservedPadding (0.0), w = maximumTracerOpticalDepth
     float4 tracerOpticsAndBounds;
 };

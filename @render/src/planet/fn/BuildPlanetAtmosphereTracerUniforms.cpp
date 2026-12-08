@@ -27,9 +27,7 @@ PlanetAtmosphereTracerUniforms buildPlanetAtmosphereTracerUniforms(
         static_cast<float>(std::max(
             atmosphereConfiguration.upperLayerTracerShortwaveExtinctionCrossSectionSquareMetersPerKilogram, 0.0
         )),
-        static_cast<float>(std::max(
-            atmosphereConfiguration.minimumTracerMassRegularizationKilogramsPerSquareMeter, 1.0e-18
-        )),
+        0.0f,
         static_cast<float>(std::max(atmosphereConfiguration.maximumTracerOpticalDepth, 0.0)),
     };
     return uniforms;

@@ -26,6 +26,8 @@ void beginPlanetWriteOnCommandBuffer(
             resources.planetAtmosphereDynamicsSubstepDurationSeconds;
         resources.preRecordObservedGpuPeakAtmosphereWaveSpeedMetersPerSecond =
             resources.observedGpuPeakAtmosphereWaveSpeedMetersPerSecond;
+        resources.preRecordHasActiveAirborneOrPendingAtmosphereTracer =
+            resources.hasActiveAirborneOrPendingAtmosphereTracer;
     }
 }
 

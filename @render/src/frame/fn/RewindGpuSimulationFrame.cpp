@@ -90,6 +90,7 @@ bool capturePendingFrameSubmissionSnapshot(
     snapshot.observedGpuPeakAtmosphereWaveSpeedMetersPerSecond =
         resources.observedGpuPeakAtmosphereWaveSpeedMetersPerSecond;
     snapshot.cachedAtmosphereDynamicsSpeedBound = resources.cachedAtmosphereDynamicsSpeedBound;
+    snapshot.hasActiveAirborneOrPendingAtmosphereTracer = resources.hasActiveAirborneOrPendingAtmosphereTracer;
     snapshot.deferredPlanetReadbackRequested = resources.deferredPlanetReadbackRequested;
     return true;
 }
@@ -122,6 +123,8 @@ void restoreFrameSubmissionStateFromSnapshot(
         snapshot.observedGpuPeakAtmosphereWaveSpeedMetersPerSecond;
     resources.planetAtmospherePeakWaveSpeedTelemetryValid = false;
     resources.cachedAtmosphereDynamicsSpeedBound = snapshot.cachedAtmosphereDynamicsSpeedBound;
+    resources.hasActiveAirborneOrPendingAtmosphereTracer = snapshot.hasActiveAirborneOrPendingAtmosphereTracer;
+    resources.preRecordHasActiveAirborneOrPendingAtmosphereTracer = snapshot.hasActiveAirborneOrPendingAtmosphereTracer;
     resources.deferredPlanetReadbackRequested = snapshot.deferredPlanetReadbackRequested;
 }
 

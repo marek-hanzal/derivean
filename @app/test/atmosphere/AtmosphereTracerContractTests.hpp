@@ -20,6 +20,8 @@ bool verifyAtmosphereTracerDecayingJumpQuadrature(const render::device::Graphics
 bool verifyAtmosphereTracerSnapshotReload(const render::device::GraphicsDevice& graphicsDevice);
 bool verifyAtmosphereTracerNullFenceRollback(const render::device::GraphicsDevice& graphicsDevice);
 bool verifyAtmosphereTracerRejectionRollback(const render::device::GraphicsDevice& graphicsDevice);
+bool verifyAtmosphereTracerMacroGuard(const render::device::GraphicsDevice& graphicsDevice);
+bool verifyActiveAtmosphereTracerLiveFrameBenchmark(const render::device::GraphicsDevice& graphicsDevice);
 bool verifyAtmosphereTracerPassPlanParity(const render::device::GraphicsDevice& graphicsDevice);
 
 } // namespace atmosphere

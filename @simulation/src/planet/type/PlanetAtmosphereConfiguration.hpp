@@ -101,8 +101,7 @@ struct PlanetAtmosphereConfiguration {
     // tau_tracer = kappa_lower * m_lower_suspended + kappa_upper * m_upper_suspended, S_effective = S_0 * exp(-tau_tracer).
     double lowerLayerTracerShortwaveExtinctionCrossSectionSquareMetersPerKilogram = 50.0;
     double upperLayerTracerShortwaveExtinctionCrossSectionSquareMetersPerKilogram = 3000.0;
-    // Numerical positivity floor [kg/m^2] and optical-depth ceiling preventing transcendental overflow.
-    double minimumTracerMassRegularizationKilogramsPerSquareMeter = 1.0e-12;
+    // Optical-depth ceiling preventing Beer-Lambert transcendental overflow.
     double maximumTracerOpticalDepth = 50.0;
 };
 

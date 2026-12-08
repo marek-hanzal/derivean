@@ -14,6 +14,7 @@
 #include "frame/fn/GpuSubmissionFences.hpp"
 #include "time/fn/SimulationClockOperations.hpp"
 #include "world/time/fn/WorldSimulationClock.hpp"
+#include <cmath>
 
 namespace derivean::render::simulation {
 
@@ -55,13 +56,19 @@ bool GpuSimulationEngine::beginFrameSubmission(
     return simulation::beginFrameSubmission(commandBuffer, resources_, worldState);
 }
 
-void GpuSimulationEngine::dispatchRadiativeTimeJump(
+bool GpuSimulationEngine::dispatchRadiativeTimeJump(
     SDL_GPUCommandBuffer* commandBuffer,
     engine::world::SimulationWorldState& worldState,
     double jumpDeltaSeconds
 ) {
-    worldState.pendingRadiativeTimeJumpSeconds +=
+    if (resources_.gpuDevice == nullptr || commandBuffer == nullptr ||
+        !std::isfinite(jumpDeltaSeconds) || jumpDeltaSeconds <= 0.0) {
+        return false;
+    }
+    const double unconsumedSeconds =
         dispatchRadiativeTimeJumpOnResources(commandBuffer, resources_, worldState, jumpDeltaSeconds);
+    worldState.pendingRadiativeTimeJumpSeconds += unconsumedSeconds;
+    return unconsumedSeconds <= 1.0e-9;
 }
 
 std::uint32_t GpuSimulationEngine::dispatchOrbitalTimeWarpBudget(

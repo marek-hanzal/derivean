@@ -1,7 +1,9 @@
 #include "planet/fn/DispatchRadiativeTimeJump.hpp"
 #include "frame/fn/RewindGpuSimulationFrame.hpp"
 #include "frame/fn/ApplyGpuReset.hpp"
+#include "frame/fn/SimulationExecutionPlanDispatch.hpp"
 #include "chronology/fn/CanonicalOrbitalWarpQuantum.hpp"
+#include "planet/fn/AtmosphereTracerMacroGuard.hpp"
 #include "planet/fn/DispatchPlanetRadiativeJump.hpp"
 #include "time/fn/SimulationClockOperations.hpp"
 #include "world/time/fn/WorldSimulationClock.hpp"
@@ -22,6 +24,10 @@ double dispatchRadiativeTimeJumpOnResources(
     }
     if (!capturePendingFrameSubmissionSnapshot(commandBuffer, resources, worldState) ||
         !applyPendingGpuResetsOnCommandBuffer(commandBuffer, resources, worldState)) {
+        return jumpDeltaSeconds;
+    }
+    if (!synchronizeProductionSimulationPlan(resources, worldState.planetConfiguration) ||
+        shouldBlockMacroRadiativeJumpForActiveAtmosphereTracer(resources, resources.executionPlan.toggleState)) {
         return jumpDeltaSeconds;
     }
 

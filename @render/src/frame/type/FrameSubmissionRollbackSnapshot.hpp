@@ -41,6 +41,7 @@ struct FrameSubmissionRollbackSnapshot {
     double planetAtmosphereDynamicsSubstepDurationSeconds = 0.0;
     double observedGpuPeakAtmosphereWaveSpeedMetersPerSecond = 0.0;
     derivean::simulation::planet::AtmosphereDynamicsWaveSpeedBound cachedAtmosphereDynamicsSpeedBound{};
+    bool hasActiveAirborneOrPendingAtmosphereTracer = false;
     bool deferredPlanetReadbackRequested = false;
 };
 

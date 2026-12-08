@@ -30,17 +30,24 @@ void populatePlanetAtmosphereTracerDiagnostics(
     double totalTracerEnthalpyJoules = 0.0;
     double totalSourceEnthalpyJoules = 0.0;
     double maximumOpticalDepth = 0.0;
+    bool hasActiveAirborneOrPendingTracer = false;
 
     for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
         const double cellArea = grid.cellAreasSquareMeters[cellIndex];
-        const double lowerSuspendedMass = std::max(
-            readOptionalCellScalar(state.atmosphereLowerLayerSuspendedTracerMassKilogramsPerSquareMeter, cellIndex),
-            0.0
-        );
-        const double upperSuspendedMass = std::max(
-            readOptionalCellScalar(state.atmosphereUpperLayerSuspendedTracerMassKilogramsPerSquareMeter, cellIndex),
-            0.0
-        );
+        const double rawLowerSuspendedMass =
+            readOptionalCellScalar(state.atmosphereLowerLayerSuspendedTracerMassKilogramsPerSquareMeter, cellIndex);
+        const double rawUpperSuspendedMass =
+            readOptionalCellScalar(state.atmosphereUpperLayerSuspendedTracerMassKilogramsPerSquareMeter, cellIndex);
+        const double rawPendingLowerSourceMass =
+            readOptionalCellScalar(state.atmospherePendingLowerLayerTracerSourceMassKilogramsPerSquareMeter, cellIndex);
+        const double rawPendingUpperSourceMass =
+            readOptionalCellScalar(state.atmospherePendingUpperLayerTracerSourceMassKilogramsPerSquareMeter, cellIndex);
+        if (!(rawLowerSuspendedMass <= 0.0) || !(rawUpperSuspendedMass <= 0.0) ||
+            !(rawPendingLowerSourceMass <= 0.0) || !(rawPendingUpperSourceMass <= 0.0)) {
+            hasActiveAirborneOrPendingTracer = true;
+        }
+        const double lowerSuspendedMass = std::max(rawLowerSuspendedMass, 0.0);
+        const double upperSuspendedMass = std::max(rawUpperSuspendedMass, 0.0);
         const double lowerDepositedMass = std::max(
             readOptionalCellScalar(state.atmosphereLowerLayerDepositedTracerMassKilogramsPerSquareMeter, cellIndex),
             0.0
@@ -114,6 +121,7 @@ void populatePlanetAtmosphereTracerDiagnostics(
         totalSourceEnthalpyJoules
     );
     diagnostics.maximumAtmosphereTracerOpticalDepth = maximumOpticalDepth;
+    diagnostics.hasActiveAirborneOrPendingAtmosphereTracer = hasActiveAirborneOrPendingTracer;
 }
 
 } // namespace derivean::simulation::planet

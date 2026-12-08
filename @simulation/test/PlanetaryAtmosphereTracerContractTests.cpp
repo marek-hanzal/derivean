@@ -117,6 +117,7 @@ void testUniformMixingRatioSeederAndTracerBudgetClosure() {
         configuration.lloydRelaxationIterations
     );
     planet::PlanetState state = planet::initializePlanetState(grid, configuration);
+    const planet::PlanetDiagnostics zeroTracerDiagnostics = planet::computePlanetDiagnostics(grid, configuration, state);
     // Make cell 0 airless to verify zero airborne injection/seeding on airless cells.
     state.atmosphereLowerLayerMassKilogramsPerSquareMeter[0U] = 0.0;
     state.atmosphereUpperLayerMassKilogramsPerSquareMeter[0U] = 0.0;
@@ -160,7 +161,8 @@ void testUniformMixingRatioSeederAndTracerBudgetClosure() {
         state.atmosphereLowerLayerSuspendedTracerMassKilogramsPerSquareMeter[0U] +
         state.atmosphereUpperLayerSuspendedTracerMassKilogramsPerSquareMeter[0U];
     requireTracerCondition(
-        expectedAirlessMass == 0.0 &&
+        expectedAirlessMass == 0.0 && !zeroTracerDiagnostics.hasActiveAirborneOrPendingAtmosphereTracer &&
+            initialDiagnostics.hasActiveAirborneOrPendingAtmosphereTracer &&
             initialDiagnostics.totalLowerAtmosphereSuspendedTracerMassKilograms > 0.0 &&
             initialDiagnostics.totalUpperAtmosphereSuspendedTracerMassKilograms > 0.0 &&
             initialDiagnostics.maximumAtmosphereTracerOpticalDepth > 0.0 &&

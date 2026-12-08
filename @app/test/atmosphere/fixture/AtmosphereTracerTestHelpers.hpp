@@ -1,9 +1,11 @@
 #pragma once
 
+#include "atmosphere/fixture/AtmosphereTestFixture.hpp"
 #include "gpu/type/GpuPlanetAtmosphereCellState.hpp"
 #include "gpu/type/GpuPlanetAtmosphereTracerCellState.hpp"
 #include "gpu/type/GpuPlanetCellState.hpp"
 #include "gpu/type/GpuPlanetMantleLayerState.hpp"
+#include "planet/diagnostics/fn/ComputePlanetDiagnostics.hpp"
 #include "simulation/service/GpuSimulationEngine.hpp"
 #include "world/type/SimulationWorldState.hpp"
 
@@ -68,6 +70,109 @@ inline void seedLocalizedEruptionPlume(engine::world::SimulationWorldState& worl
         }
     }
     worldState.currentPlanetState = initialState;
+}
+
+inline void seedZonalWindAndSuspendedUpperPlume(
+    engine::world::SimulationWorldState& worldState,
+    double eastwardZonalSpeedMetersPerSecond,
+    bool seedAirborneUpperPlume
+) noexcept {
+    const auto& grid = worldState.planetGrid;
+    auto& initialState = worldState.initialPlanetState;
+    constexpr double plumeSpecificEnthalpyJoulesPerKilogram = 600000.0;
+    double totalInitialTracerMassKilograms = 0.0;
+    double totalInitialTracerEnthalpyJoules = 0.0;
+
+    for (std::uint32_t cellIndex = 0U; cellIndex < grid.totalCellCount; ++cellIndex) {
+        const auto& direction = grid.cellDirections[cellIndex];
+        const auto& eastTangent = grid.cellEastTangents[cellIndex];
+        const double cosineLatitude = std::sqrt(std::max(0.0, 1.0 - direction.coordinateY * direction.coordinateY));
+        const double zonalSpeed = eastwardZonalSpeedMetersPerSecond * cosineLatitude;
+        const double lowerAirMass = initialState.atmosphereLowerLayerMassKilogramsPerSquareMeter[cellIndex];
+        const double upperAirMass = initialState.atmosphereUpperLayerMassKilogramsPerSquareMeter[cellIndex];
+        initialState.atmosphereLowerLayerMomentumComponentX[cellIndex] = lowerAirMass * zonalSpeed * eastTangent.coordinateX;
+        initialState.atmosphereLowerLayerMomentumComponentY[cellIndex] = lowerAirMass * zonalSpeed * eastTangent.coordinateY;
+        initialState.atmosphereLowerLayerMomentumComponentZ[cellIndex] = lowerAirMass * zonalSpeed * eastTangent.coordinateZ;
+        initialState.atmosphereUpperLayerMomentumComponentX[cellIndex] = upperAirMass * zonalSpeed * eastTangent.coordinateX;
+        initialState.atmosphereUpperLayerMomentumComponentY[cellIndex] = upperAirMass * zonalSpeed * eastTangent.coordinateY;
+        initialState.atmosphereUpperLayerMomentumComponentZ[cellIndex] = upperAirMass * zonalSpeed * eastTangent.coordinateZ;
+
+        if (seedAirborneUpperPlume && direction.coordinateX > 0.985) {
+            const double plumeMass = 0.01 * ((direction.coordinateX - 0.985) / 0.015);
+            const double plumeEnthalpy = plumeMass * plumeSpecificEnthalpyJoulesPerKilogram;
+            initialState.atmosphereUpperLayerSuspendedTracerMassKilogramsPerSquareMeter[cellIndex] = plumeMass;
+            initialState.atmosphereUpperLayerSuspendedTracerEnthalpyJoulesPerSquareMeter[cellIndex] = plumeEnthalpy;
+            totalInitialTracerMassKilograms += grid.cellAreasSquareMeters[cellIndex] * plumeMass;
+            totalInitialTracerEnthalpyJoules += grid.cellAreasSquareMeters[cellIndex] * plumeEnthalpy;
+        }
+    }
+
+    initialState.initialTotalAtmosphereTracerMassKilograms = totalInitialTracerMassKilograms;
+    initialState.initialTotalAtmosphereTracerEnthalpyJoules = totalInitialTracerEnthalpyJoules;
+    const auto baselineDiagnostics =
+        simulation::planet::computePlanetDiagnostics(grid, worldState.planetConfiguration, initialState);
+    initialState.initialTotalAtmosphereMassKilograms = baselineDiagnostics.totalAtmosphereMassKilograms;
+    initialState.initialTotalLowerAtmosphereThermalEnergyJoules = baselineDiagnostics.totalLowerAtmosphereThermalEnergyJoules;
+    initialState.initialTotalUpperAtmosphereThermalEnergyJoules = baselineDiagnostics.totalUpperAtmosphereThermalEnergyJoules;
+    initialState.initialTotalAtmosphereKineticEnergyJoules = baselineDiagnostics.totalAtmosphereKineticEnergyJoules;
+    initialState.initialTotalAtmosphereSurfaceGeopotentialEnergyJoules =
+        baselineDiagnostics.totalAtmosphereSurfaceGeopotentialEnergyJoules;
+    worldState.currentPlanetState = initialState;
+    worldState.latestPlanetDiagnostics = baselineDiagnostics;
+}
+
+inline double computeUpperPlumeEastwardCentroidRadians(const engine::world::SimulationWorldState& worldState) noexcept {
+    const auto& grid = worldState.planetGrid;
+    const auto& state = worldState.currentPlanetState;
+    double weightedSum = 0.0;
+    double massSum = 0.0;
+    for (std::uint32_t cellIndex = 0U; cellIndex < grid.totalCellCount; ++cellIndex) {
+        const double upperMass = state.atmosphereUpperLayerSuspendedTracerMassKilogramsPerSquareMeter[cellIndex];
+        if (upperMass <= 0.0) {
+            continue;
+        }
+        const auto& direction = grid.cellDirections[cellIndex];
+        const double cellMass = grid.cellAreasSquareMeters[cellIndex] * upperMass;
+        weightedSum += cellMass * std::atan2(-direction.coordinateZ, direction.coordinateX);
+        massSum += cellMass;
+    }
+    return weightedSum / std::max(massSum, 1.0);
+}
+
+inline engine::world::SimulationWorldState createReviewerMacroGuardWorld(
+    bool seedAirborneUpperPlume,
+    bool enableAtmosphericDynamics,
+    double removalTimescaleSeconds
+) {
+    AtmosphereWorldOptions options{};
+    options.randomSeed = 38591ULL;
+    options.enablePlanetaryAtmosphere = true;
+    options.enableRadiativeCoolingToSpace = false;
+    options.enableSolarInsolation = false;
+    options.initialMeanTemperatureKelvin = 300.0;
+    options.referenceFluidDepthMeters = 25.0;
+    auto& atmosphereConfiguration = options.atmosphereConfiguration;
+    atmosphereConfiguration.enableAtmosphericDynamics = enableAtmosphericDynamics;
+    atmosphereConfiguration.enableAtmosphericTracerTransport = true;
+    atmosphereConfiguration.enableVerticalTracerExchange = false;
+    atmosphereConfiguration.enableDryConvectiveAdjustment = false;
+    atmosphereConfiguration.sensibleHeatTransferCoefficient = 0.0;
+    atmosphereConfiguration.initialLowerLayerTemperatureKelvin = 300.0;
+    atmosphereConfiguration.initialUpperLayerTemperatureKelvin = 300.0;
+    atmosphereConfiguration.surfaceMomentumDragCoefficient = 0.0;
+    atmosphereConfiguration.orographicDragCoefficient = 0.0;
+    atmosphereConfiguration.upperLayerRayleighDampingTimescaleSeconds = 0.0;
+    atmosphereConfiguration.verticalMassExchangeTimescaleSeconds = 0.0;
+    atmosphereConfiguration.verticalMomentumMixingTimescaleSeconds = 0.0;
+    atmosphereConfiguration.lowerLayerTracerSedimentationTimescaleSeconds = removalTimescaleSeconds;
+    atmosphereConfiguration.upperLayerTracerRemovalTimescaleSeconds = removalTimescaleSeconds;
+    atmosphereConfiguration.lowerLayerTracerShortwaveExtinctionCrossSectionSquareMetersPerKilogram = 0.0;
+    atmosphereConfiguration.upperLayerTracerShortwaveExtinctionCrossSectionSquareMetersPerKilogram = 0.0;
+
+    engine::world::SimulationWorldState worldState = createAtmosphereContractWorld(options);
+    worldState.planetConfiguration.astronomyConfiguration.enableCoriolisForce = false;
+    seedZonalWindAndSuspendedUpperPlume(worldState, 60.0, seedAirborneUpperPlume);
+    return worldState;
 }
 
 inline MixingRatioResiduals measureMixingRatioResiduals(

@@ -14,8 +14,8 @@ struct alignas(16) PlanetAtmosphereTracerUniforms {
     // z = upperRemovalTimescaleSeconds [s], w = verticalTracerExchangeEnabledFlag
     glm::vec4 tracerFlagsAndTimescales{0.0f, 0.0f, 0.0f, 0.0f};
     // x = lowerShortwaveExtinctionCrossSection [m^2/kg], y = upperShortwaveExtinctionCrossSection [m^2/kg],
-    // z = minimumTracerMassRegularization [kg/m^2], w = maximumTracerOpticalDepth
-    glm::vec4 tracerOpticsAndBounds{0.0f, 0.0f, 1.0e-12f, 50.0f};
+    // z = reservedPadding (0.0), w = maximumTracerOpticalDepth
+    glm::vec4 tracerOpticsAndBounds{0.0f, 0.0f, 0.0f, 50.0f};
 };
 
 static_assert(

@@ -20,6 +20,7 @@ struct AtmosphereTracerReductionChunk {
     double totalTracerEnthalpyJoules = 0.0;
     double totalSourceEnthalpyJoules = 0.0;
     double maximumOpticalDepth = 0.0;
+    bool hasActiveAirborneOrPendingTracer = false;
 };
 
 double unpackDoubleSingle(float highPart, float lowPart) noexcept {
@@ -52,20 +53,22 @@ void reduceGpuPlanetAtmosphereTracerDiagnostics(
         for (std::size_t cellIndex = beginIndex; cellIndex < endIndex; ++cellIndex) {
             const engine::gpu::GpuPlanetAtmosphereTracerCellState& state = gpuTracerStates[cellIndex];
             const double cellArea = planetGrid.cellAreasSquareMeters[cellIndex];
-            const double lowerSuspendedMass = std::max(
-                0.0,
-                unpackDoubleSingle(
-                    state.lowerLayerSuspendedTracerMassKilogramsPerSquareMeterHigh,
-                    state.lowerLayerSuspendedTracerMassKilogramsPerSquareMeterLow
-                )
+            const double rawLowerSuspendedMass = unpackDoubleSingle(
+                state.lowerLayerSuspendedTracerMassKilogramsPerSquareMeterHigh,
+                state.lowerLayerSuspendedTracerMassKilogramsPerSquareMeterLow
             );
-            const double upperSuspendedMass = std::max(
-                0.0,
-                unpackDoubleSingle(
-                    state.upperLayerSuspendedTracerMassKilogramsPerSquareMeterHigh,
-                    state.upperLayerSuspendedTracerMassKilogramsPerSquareMeterLow
-                )
+            const double rawUpperSuspendedMass = unpackDoubleSingle(
+                state.upperLayerSuspendedTracerMassKilogramsPerSquareMeterHigh,
+                state.upperLayerSuspendedTracerMassKilogramsPerSquareMeterLow
             );
+            if (!(rawLowerSuspendedMass <= 0.0) ||
+                !(rawUpperSuspendedMass <= 0.0) ||
+                !(state.pendingLowerLayerTracerSourceMassKilogramsPerSquareMeter <= 0.0f) ||
+                !(state.pendingUpperLayerTracerSourceMassKilogramsPerSquareMeter <= 0.0f)) {
+                local.hasActiveAirborneOrPendingTracer = true;
+            }
+            const double lowerSuspendedMass = std::max(0.0, rawLowerSuspendedMass);
+            const double upperSuspendedMass = std::max(0.0, rawUpperSuspendedMass);
             const double lowerDepositedMass = std::max(
                 0.0,
                 unpackDoubleSingle(
@@ -157,6 +160,8 @@ void reduceGpuPlanetAtmosphereTracerDiagnostics(
         combined.totalTracerEnthalpyJoules += chunk.totalTracerEnthalpyJoules;
         combined.totalSourceEnthalpyJoules += chunk.totalSourceEnthalpyJoules;
         combined.maximumOpticalDepth = std::max(combined.maximumOpticalDepth, chunk.maximumOpticalDepth);
+        combined.hasActiveAirborneOrPendingTracer =
+            combined.hasActiveAirborneOrPendingTracer || chunk.hasActiveAirborneOrPendingTracer;
     }
 
     const double totalTracerMassKilograms =
@@ -182,6 +187,7 @@ void reduceGpuPlanetAtmosphereTracerDiagnostics(
             combined.totalSourceEnthalpyJoules
         );
     diagnostics.maximumAtmosphereTracerOpticalDepth = combined.maximumOpticalDepth;
+    diagnostics.hasActiveAirborneOrPendingAtmosphereTracer = combined.hasActiveAirborneOrPendingTracer;
 }
 
 } // namespace derivean::render::simulation

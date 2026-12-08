@@ -117,6 +117,7 @@ struct PlanetDiagnostics {
     double totalAtmosphereTracerSourceEnthalpyJoules = 0.0;
     double relativeAtmosphereTracerEnthalpyDrift = 0.0;
     double maximumAtmosphereTracerOpticalDepth = 0.0;
+    bool hasActiveAirborneOrPendingAtmosphereTracer = false;
 };
 
 } // namespace derivean::simulation::planet

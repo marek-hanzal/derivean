@@ -39,7 +39,7 @@ public:
         bool requestPlanetDiagnosticsReadback
     );
 
-    void dispatchRadiativeTimeJump(
+    bool dispatchRadiativeTimeJump(
         SDL_GPUCommandBuffer* commandBuffer,
         engine::world::SimulationWorldState& worldState,
         double jumpDeltaSeconds
@@ -85,6 +85,10 @@ public:
 
     bool hasOrbitalTimeJumpBatchInFlight() const noexcept {
         return resources_.pendingOrbitalTimeJumpFence != nullptr;
+    }
+
+    bool hasActiveAirborneOrPendingAtmosphereTracer() const noexcept {
+        return resources_.hasActiveAirborneOrPendingAtmosphereTracer;
     }
 
     SDL_GPUBuffer* activePlanetCellStateBuffer() const noexcept {

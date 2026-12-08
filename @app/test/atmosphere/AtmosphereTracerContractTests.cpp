@@ -155,6 +155,8 @@ bool verifyPlanetaryAtmosphereTracer385(const render::device::GraphicsDevice& gr
     allPassed = atmosphere::verifyAtmosphereTracerSnapshotReload(graphicsDevice) && allPassed;
     allPassed = atmosphere::verifyAtmosphereTracerNullFenceRollback(graphicsDevice) && allPassed;
     allPassed = atmosphere::verifyAtmosphereTracerRejectionRollback(graphicsDevice) && allPassed;
+    allPassed = atmosphere::verifyAtmosphereTracerMacroGuard(graphicsDevice) && allPassed;
+    allPassed = atmosphere::verifyActiveAtmosphereTracerLiveFrameBenchmark(graphicsDevice) && allPassed;
     allPassed = atmosphere::verifyAtmosphereTracerPassPlanParity(graphicsDevice) && allPassed;
     if (!allPassed) {
         return false;
@@ -232,14 +234,10 @@ bool verifyFastPlanetaryAtmosphereTracer385(const render::device::GraphicsDevice
     if (!passed) {
         std::fprintf(
             stderr,
-            "[test-fast] FAILED (#385 tracer): source=%.2e deposited=%.2e opticalDepth=%.3f "
-            "tracerDrift=%.2e/%.2e energyDrift=%.2e\n",
-            diagnostics.totalAtmosphereTracerSourceMassKilograms,
-            diagnostics.totalLowerAtmosphereDepositedTracerMassKilograms,
-            diagnostics.maximumAtmosphereTracerOpticalDepth,
-            diagnostics.relativeAtmosphereTracerMassDrift,
-            diagnostics.relativeAtmosphereTracerEnthalpyDrift,
-            diagnostics.relativeEnergyBudgetDrift
+            "[test-fast] FAILED (#385 tracer): source=%.2e deposited=%.2e opticalDepth=%.3f tracerDrift=%.2e/%.2e energyDrift=%.2e\n",
+            diagnostics.totalAtmosphereTracerSourceMassKilograms, diagnostics.totalLowerAtmosphereDepositedTracerMassKilograms,
+            diagnostics.maximumAtmosphereTracerOpticalDepth, diagnostics.relativeAtmosphereTracerMassDrift,
+            diagnostics.relativeAtmosphereTracerEnthalpyDrift, diagnostics.relativeEnergyBudgetDrift
         );
         return false;
     }

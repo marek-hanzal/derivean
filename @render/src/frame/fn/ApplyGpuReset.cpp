@@ -1,6 +1,7 @@
 #include "frame/fn/ApplyGpuReset.hpp"
 #include "gpu/fn/BuildGpuPlanetAtmosphereBuffers.hpp"
 #include "gpu/fn/BuildGpuPlanetBuffers.hpp"
+#include "planet/fn/AtmosphereTracerMacroGuard.hpp"
 #include "planet/fn/RecordPlanetWriteEpoch.hpp"
 #include "planet/fn/TransferAtmosphereWaveSpeedTelemetry.hpp"
 #include "planet/fn/UploadPlanetReset.hpp"
@@ -47,6 +48,8 @@ bool applyPendingGpuResetsOnCommandBuffer(
     resources.activePlanetBufferIndex = nextPlanetBufferIndex;
     resources.activePlanetAtmosphereBufferIndex = nextAtmosphereBufferIndex;
     resources.activePlanetAtmosphereTracerBufferIndex = nextAtmosphereTracerBufferIndex;
+    resources.hasActiveAirborneOrPendingAtmosphereTracer =
+        hasActiveAirborneOrPendingAtmosphereTracer(atmosphereTracerCells);
     resources.gpuPlanetCommittedClock = derivean::simulation::time::resolveSynchronizedSimulationClock(
         worldState.initialPlanetState.elapsedSimulationClock, worldState.initialPlanetState.elapsedTimeSeconds
     );

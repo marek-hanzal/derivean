@@ -1,5 +1,6 @@
 #include "planet/fn/ReadPlanetState.hpp"
 #include "planet/fn/ApplyPlanetSnapshot.hpp"
+#include "planet/fn/AtmosphereTracerMacroGuard.hpp"
 #include "planet/fn/TransferAtmosphereWaveSpeedTelemetry.hpp"
 #include "planet/fn/TransferPlanetAtmosphereSnapshot.hpp"
 #include "planet/fn/TransferPlanetAtmosphereTracerSnapshot.hpp"
@@ -128,6 +129,9 @@ bool harvestCompletedPlanetReadback(
                 refreshAtmosphereDynamicsSpeedBound(
                     resources, worldState, resolvedMetadata.observedPeakAtmosphereWaveSpeedMetersPerSecond
                 );
+                synchronizeActiveAtmosphereTracerFlagAfterReadback(
+                    resources, worldState.latestPlanetDiagnostics.hasActiveAirborneOrPendingAtmosphereTracer, false
+                );
                 publishedSnapshot = true;
             }
         }
@@ -233,6 +237,9 @@ bool syncCurrentPlanetStateBlocking(
         resources.protectedPreRecordPlanetAtmosphereTracerBufferIndex = GpuSimulationResources::kPlanetBufferSlotCount;
         refreshAtmosphereDynamicsSpeedBound(
             resources, worldState, metadata.observedPeakAtmosphereWaveSpeedMetersPerSecond
+        );
+        synchronizeActiveAtmosphereTracerFlagAfterReadback(
+            resources, worldState.latestPlanetDiagnostics.hasActiveAirborneOrPendingAtmosphereTracer, true
         );
     }
     const std::uint64_t synchronizedGeneration = resources.nextPlanetReadbackGeneration++;
