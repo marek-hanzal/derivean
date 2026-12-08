@@ -169,6 +169,8 @@ bool verifySurfaceProbeIntersections(const render::device::GraphicsDevice& graph
 
     constexpr glm::vec3 underWater{0.105f, -1.0f, 0.029f};
     constexpr glm::vec3 aboveWater{0.105f, 1.0f, 0.029f};
+    constexpr glm::vec3 justUnderWater{0.105f, -0.02f, 0.029f};
+    constexpr glm::vec3 justAboveWater{0.105f, 0.02f, 0.029f};
     constexpr glm::vec3 verticalUp{0.0f, 1.0f, 0.0f};
     constexpr glm::vec3 verticalDown{0.0f, -1.0f, 0.0f};
     // Allow two millimeters for D32 unprojection, curved mesh tessellation, and ray bisection.
@@ -184,7 +186,7 @@ bool verifySurfaceProbeIntersections(const render::device::GraphicsDevice& graph
         const glm::vec3 probeHit{probe.hitEastMeters, probe.hitSurfaceHeightMeters, -probe.hitNorthMeters};
         const float errorMeters = glm::length(renderedHit - probeHit);
         const bool passed = probe.hitFoundFlag > 0.5f && errorMeters < positionToleranceMeters &&
-            glm::dot(probeHit - origin, direction) > 0.05f;
+            glm::dot(probeHit - origin, direction) > 0.0f;
         std::printf(
             "[test-gpu] #345 %s: hit=%.0f raster=%.6f m probe=%.6f m position error=%.6f m (%s)\n",
             description, probe.hitFoundFlag, glm::length(renderedHit - origin), glm::length(probeHit - origin),
@@ -194,6 +196,10 @@ bool verifySurfaceProbeIntersections(const render::device::GraphicsDevice& graph
     };
     bool passed = verifyHit("vertical from below", underWater, verticalUp);
     passed = verifyHit("vertical from above", aboveWater, verticalDown) && passed;
+    passed = verifyHit("near vertical from below", justUnderWater, verticalUp) && passed;
+    passed = verifyHit("near vertical from above", justAboveWater, verticalDown) && passed;
+    passed = verifyHit("near oblique from below", justUnderWater, {0.6f, 0.8f, 0.0f}) && passed;
+    passed = verifyHit("near oblique from above", justAboveWater, {0.6f, -0.8f, 0.0f}) && passed;
     passed = verifyHit("oblique from above", aboveWater, {0.6f, -0.8f, 0.0f}) && passed;
     passed = verifyHit("oblique below coarse water", {39.105f, -1.0f, 0.029f}, {0.6f, 0.8f, 0.0f}) && passed;
 
@@ -204,8 +210,7 @@ bool verifySurfaceProbeIntersections(const render::device::GraphicsDevice& graph
     };
     for (const auto& miss : std::array{
         MissCase{"vertical away below water", underWater, verticalDown},
-        MissCase{"oblique away below water", underWater, {0.6f, -0.8f, 0.0f}},
-        MissCase{"vertical exit inside the near guard", {0.105f, -0.02f, 0.029f}, verticalUp}
+        MissCase{"oblique away below water", underWater, {0.6f, -0.8f, 0.0f}}
     }) {
         const bool missed = submitProbe(miss.origin, miss.direction) && simulation.latestProbeResult().hitFoundFlag < 0.5f;
         std::printf("[test-gpu] #345 %s: %s\n", miss.description, missed ? "PASS" : "FAIL");

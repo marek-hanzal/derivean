@@ -1,5 +1,5 @@
 // Nested-grid ray traversal and continuous height intersection form one first-hit query. The entry
-// and exit of each grid cell also bound its height patches and determine hit ownership (388 lines).
+// and exit of each grid cell also bound its height patches and determine hit ownership (386 lines).
 struct SurfaceProbeRayHit {
     float distanceMeters;
     float rawElevationOffsetMeters;
@@ -9,7 +9,6 @@ struct SurfaceProbeRayHit {
 
 static const uint kSurfaceProbeWorkgroupSize = 64u;
 static const float kTargetProbeCellsPerWorker = 8.0;
-static const float kMinimumSurfaceProbeDistanceMeters = 0.05;
 groupshared float sharedProbeStartingSide;
 groupshared float sharedProbeHitDistances[kSurfaceProbeWorkgroupSize];
 groupshared uint sharedFirstProbeHitWorker;
@@ -263,7 +262,7 @@ bool traceVerticalSurfaceProbe(float3 rayOrigin, float directionUp, float maximu
         return false;
     }
     const float hitDistance = (heightMeters - rayOrigin.z) / directionUp;
-    if (hitDistance < kMinimumSurfaceProbeDistanceMeters || hitDistance > maximumDistance) {
+    if (hitDistance < 0.0 || hitDistance > maximumDistance) {
         return false;
     }
     hit.distanceMeters = hitDistance;
@@ -302,7 +301,7 @@ bool traceSurfaceProbeRay(
         domainDistances[domainIndex] = float2(max(eastDistances.x, northDistances.x), min(eastDistances.y, northDistances.y));
     }
 
-    float startDistance = kMinimumSurfaceProbeDistanceMeters;
+    float startDistance = 0.0;
     const float endDistance = min(maximumDistance, domainDistances[3].y);
     if (startDistance < domainDistances[3].x || startDistance >= endDistance) {
         return false;
@@ -310,10 +309,9 @@ bool traceSurfaceProbeRay(
     // All workers must trace from the same side of the surface, even after a cell, domain,
     // or work partition boundary. A change of side at a discontinuity still hits its riser.
     if (workerIndex == 0u) {
-        const float3 startPoint = rayOrigin + rayDirection * startDistance;
         SurfaceCellState startingCell;
-        const float surfaceHeightMeters = evaluateCurvedSurfaceDynamics(startPoint.xy, startingCell).x;
-        sharedProbeStartingSide = startPoint.z < surfaceHeightMeters ? -1.0 : 1.0;
+        const float surfaceHeightMeters = evaluateCurvedSurfaceDynamics(rayOrigin.xy, startingCell).x;
+        sharedProbeStartingSide = rayOrigin.z < surfaceHeightMeters ? -1.0 : 1.0;
     }
     GroupMemoryBarrierWithGroupSync();
     const float startingSide = sharedProbeStartingSide;
