@@ -52,7 +52,8 @@ struct GpuSurfaceProbeCollisionPayload {
     float footFlowVelocityNorthMetersPerSecond = 0.0f;
     float footGpuMaterialIndex = 83.0f;
 
-    // Authoritative mobile liquid depth under feet [m] and local 32x32 D0 patch center [m].
+    // Authoritative mobile liquid depth under feet [m] and sampled foot/coarse patch center [m].
+    // The fine height patches share their D0 alignment with the separate liquid contact patch.
     float footMobileFluidDepthMeters = 0.0f;
     float patchCenterEastMeters = 0.0f;
     float patchCenterNorthMeters = 0.0f;

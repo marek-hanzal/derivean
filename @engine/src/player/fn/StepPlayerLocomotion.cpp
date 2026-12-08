@@ -1,4 +1,4 @@
-// Player movement controller (1252 lines). Walking, swimming, flying and teleporting share the
+// Player movement controller (1271 lines). Walking, swimming, flying and teleporting share the
 // surface probe, locomotion state and anchor-relative camera position.
 #include "player/fn/StepPlayerLocomotion.hpp"
 
@@ -221,6 +221,23 @@ CapsuleHeightSample sampleSingleHeightPatchGrid(
     return out;
 }
 
+glm::vec2 computeFineCollisionPatchCenterMeters(const gpu::GpuSurfaceProbeResult& probe) noexcept {
+    const glm::vec2 probeCenterMeters{probe.patchCenterEastMeters, probe.patchCenterNorthMeters};
+    const auto* liquidPatch = probe.liquidContactPatch.get();
+    if (liquidPatch == nullptr || liquidPatch->validFlag < 0.5f) {
+        return probeCenterMeters;
+    }
+
+    // The fine patch occupies the middle of the liquid patch and inherits its anchor-relative phase.
+    static_assert(gpu::kGpuSurfaceProbePatchSpacingMeters == gpu::gpuSurfaceDomainSpacingMeters[0U]);
+    constexpr float liquidPatchHalfSpanMeters =
+        0.5f * static_cast<float>(gpu::kGpuSurfaceProbeLiquidPatchDimension) * gpu::kGpuSurfaceProbePatchSpacingMeters;
+    return probeCenterMeters + glm::vec2{
+        liquidPatch->minimumRelativeEastMeters + liquidPatchHalfSpanMeters,
+        liquidPatch->minimumRelativeNorthMeters + liquidPatchHalfSpanMeters,
+    };
+}
+
 // Multi-scale GPU patch lookup: fine (+/-2.0 m, 0.125 m) when fully covered, else coarse (+/-16.0 m, 1.0 m max-pooled).
 template <bool ComputeCliffPenetration>
 CapsuleHeightSample sampleMultiScaleCapsulePatch(
@@ -233,13 +250,14 @@ CapsuleHeightSample sampleMultiScaleCapsulePatch(
     if (probe.patchValidFlag < 0.5f) {
         return CapsuleHeightSample{};
     }
+    const glm::vec2 finePatchCenterMeters = computeFineCollisionPatchCenterMeters(probe);
     const CapsuleHeightSample fine = sampleSingleHeightPatchGrid<ComputeCliffPenetration>(
         ComputeCliffPenetration ? probe.localSolidHeightPatch : probe.localSurfaceHeightPatch,
         probe.localSolidHeightPatch,
         false,
         gpu::kGpuSurfaceProbePatchSpacingMeters,
-        probe.patchCenterEastMeters,
-        probe.patchCenterNorthMeters,
+        finePatchCenterMeters.x,
+        finePatchCenterMeters.y,
         centerEastMeters,
         centerNorthMeters,
         capsuleRadiusMeters,
@@ -489,12 +507,13 @@ CapsuleHeightSample sampleSweptCapsuleWaveHeightPatch(
     if (probe.patchValidFlag < 0.5f) {
         return CapsuleHeightSample{};
     }
+    const glm::vec2 finePatchCenterMeters = computeFineCollisionPatchCenterMeters(probe);
     const CapsuleHeightSample fine = sampleSingleSweptWavePatchGrid(
         probe.localSurfaceHeightPatch,
         probe.localSolidHeightPatch,
         gpu::kGpuSurfaceProbePatchSpacingMeters,
-        probe.patchCenterEastMeters,
-        probe.patchCenterNorthMeters,
+        finePatchCenterMeters.x,
+        finePatchCenterMeters.y,
         startEastMeters,
         startNorthMeters,
         endEastMeters,
