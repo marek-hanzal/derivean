@@ -20,7 +20,8 @@ struct alignas(16) ShadowVertexUniforms {
     std::uint32_t quadCountNorth = 0U;
     std::uint32_t horizonSeamTriangleCount = 0U;
     std::uint32_t innerExclusionEnabled = 0U;
+    glm::uvec4 rigidSurfaceMaterialSlots{0U};
 };
-static_assert(sizeof(ShadowVertexUniforms) == 144U);
+static_assert(sizeof(ShadowVertexUniforms) == 160U);
 
 } // namespace derivean::render::world

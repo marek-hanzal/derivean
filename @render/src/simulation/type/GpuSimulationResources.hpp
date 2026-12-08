@@ -1,4 +1,4 @@
-// Cohesive POD container for GPU simulation compute pipelines, 3-slot rollback-protected storage buffers, transfer staging buffers, probe ring, and async readback state (249 lines).
+// Cohesive POD container for GPU simulation compute pipelines, 3-slot rollback-protected storage buffers, transfer staging buffers, probe ring, and async readback state (253 lines).
 #pragma once
 
 #include "gpu/constant/GpuSurfaceDomainConstants.hpp"
@@ -16,6 +16,7 @@
 #include <array>
 #include <cstdint>
 #include <glm/vec3.hpp>
+#include <glm/vec4.hpp>
 #include <optional>
 #include <vector>
 
@@ -64,6 +65,7 @@ struct GpuSimulationResources {
     static constexpr std::uint32_t kSurfaceAnchorInteriorBufferSlotCount = 3U;
 
     SDL_GPUBuffer* materialTableBuffer = nullptr;
+    glm::uvec4 rigidSurfaceMaterialSlots{0U};
     SDL_GPUBuffer* planetEdgeBuffer = nullptr;
     SDL_GPUBuffer* planetTopologyBuffer = nullptr;
     SDL_GPUBuffer* planetGlobeVertexBuffer = nullptr;

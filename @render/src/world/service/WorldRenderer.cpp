@@ -1,4 +1,4 @@
-// Records the world render passes together so the globe, local surface, horizon, shadows and sky share the same camera and render targets (1209 lines).
+// Records the world render passes together so the globe, local surface, horizon, shadows and sky share the same camera and render targets (1212 lines).
 #include "world/service/WorldRenderer.hpp"
 
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
@@ -473,7 +473,10 @@ void WorldRenderer::drawWorld(
         (cameraAltitudeMeters > 400000.0f) ? 2U : ((cameraAltitudeMeters > 60000.0f) ? 1U : 0U);
     const float localDomainsMaxAltitudeMeters =
         static_cast<float>(engine::gpu::gpuSurfaceLocalDomainsMaxAltitudeMeters);
-    const bool drawLocalSurfaceDomains = (cameraAltitudeMeters <= localDomainsMaxAltitudeMeters);
+    SDL_GPUBuffer* materialTableBuffer = gpuSimulationEngine.materialTableBuffer();
+    const glm::uvec4 rigidSurfaceMaterialSlots = gpuSimulationEngine.rigidSurfaceMaterialSlots();
+    const bool drawLocalSurfaceDomains =
+        cameraAltitudeMeters <= localDomainsMaxAltitudeMeters && materialTableBuffer != nullptr;
 
     // Unified coordinate transform for deferred surface-shift frames (#127 P2):
     // When moveSurfaceCameraAndReanchor advances worldState.surfaceAnchor and cameraPositionMeters
@@ -758,7 +761,7 @@ void WorldRenderer::drawWorld(
                 residentSurfaceCameraPositionMeters,
                 static_cast<float>(worldState.planetConfiguration.planetRadiusMeters),
             };
-            cullUniforms.pendingSurfaceShiftAndPadding = glm::vec4{0.0f, 0.0f, 0.0f, 0.0f};
+            cullUniforms.rigidSurfaceMaterialSlots = rigidSurfaceMaterialSlots;
             cullUniforms.maximumQuadCapacity = kMaximumVisibleQuadCapacity;
             cullUniforms.planetReferenceFluidDepthMeters =
                 static_cast<float>(worldState.planetConfiguration.referenceFluidDepthMeters);
@@ -822,9 +825,10 @@ void WorldRenderer::drawWorld(
             SDL_BindGPUGraphicsPipeline(shadowPass, surfaceShadowPipeline_);
             SDL_BindGPUVertexStorageBuffers(shadowPass, 0U, shadowVertexBuffers, 3U);
             for (std::uint32_t d = 0U; d < shadowPlan.cascadeDrawCounts[c]; ++d) {
-                const auto& drawCmd = shadowPlan.cascadeDraws[c][d];
-                SDL_PushGPUVertexUniformData(commandBuffer, 0U, &drawCmd.uniforms, sizeof(drawCmd.uniforms));
-                SDL_DrawGPUPrimitives(shadowPass, drawCmd.vertexCount, 1U, 0U, 0U);
+                auto& drawCommand = shadowPlan.cascadeDraws[c][d];
+                drawCommand.uniforms.rigidSurfaceMaterialSlots = rigidSurfaceMaterialSlots;
+                SDL_PushGPUVertexUniformData(commandBuffer, 0U, &drawCommand.uniforms, sizeof(drawCommand.uniforms));
+                SDL_DrawGPUPrimitives(shadowPass, drawCommand.vertexCount, 1U, 0U, 0U);
             }
             SDL_EndGPURenderPass(shadowPass);
         }
@@ -969,7 +973,6 @@ void WorldRenderer::drawWorld(
     }
     SDL_BindGPUFragmentSamplers(renderPass, 0U, shadowSamplerBindings.data(), kShadowCascadeCount);
 
-    SDL_GPUBuffer* materialTableBuffer = gpuSimulationEngine.materialTableBuffer();
     if (materialTableBuffer != nullptr && cameraSubmergenceBuffer_ != nullptr) {
         SDL_GPUBuffer* fragmentStorageBuffers[2] = {materialTableBuffer, cameraSubmergenceBuffer_};
         SDL_BindGPUFragmentStorageBuffers(renderPass, 0U, fragmentStorageBuffers, 2U);

@@ -143,6 +143,7 @@ public:
         return resources_.surfaceCellStateBuffers[resources_.activeSurfaceBufferIndex];
     }
     SDL_GPUBuffer* materialTableBuffer() const noexcept { return resources_.materialTableBuffer; }
+    glm::uvec4 rigidSurfaceMaterialSlots() const noexcept { return resources_.rigidSurfaceMaterialSlots; }
     const engine::gpu::GpuSurfaceProbeResult& latestProbeResult() const noexcept {
         return resources_.latestProbeResult;
     }
