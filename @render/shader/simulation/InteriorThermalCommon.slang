@@ -1,7 +1,7 @@
 #pragma once
 // Cohesive Slice 4.1 + 4.2b + 4.3 deep interior mantle reservoir, 4-isotope radiogenic heating, 2-layer emergent Rayleigh-Benard
 // convection & Turing lateral inhibition, heat-pipe, continuous Stefan growth/erosion, piecewise enthalpy-regime geothermal exchange (#141),
-// 3-layer separation, Shaw (1970) & Katz et al. (2003) melt-capped batch melting, felsic conservation & Airy isostasy (1610 lines).
+// 3-layer separation, Shaw (1970) & Katz et al. (2003) melt-capped batch melting, felsic conservation & Airy isostasy (1612 lines).
 // References: Rayleigh (1916); Malkus & Veronis (1958); Chandrasekhar (1961); Turing (1952); Solomatov (1995, 2000); Turcotte & Schubert (2014); Korenaga (2008); Dye (2012); Sleep (1990); Schubert et al. (2001); Moore & Webb (2013); Corless & Jeffrey (2002); Voller, Cross & Markatos (1987); Airy (1855); McKenzie & Bickle (1988); Katz et al. (2003); Shaw (1970); Taylor & McLennan (1985); Hawkesworth & Kemp (2006).
 #include "simulation/PhaseEquilibriumCommon.slang"
 #include "simulation/CrustAge.slang"
@@ -845,7 +845,9 @@ void advanceInteriorThermalColumnGpu(
     // equilibrium the mantle still warms, so only the initial flux can deplete the headroom.
     const float maximumHeadroomLossKelvin =
         max(0.0, conductance * initialTemperatureContrastKelvin * deltaSeconds / mantleArealHeatCapacity - radiogenicDeltaKelvin);
+    // With both reservoirs at or above the floor, passive exchange and a positive source preserve that bound.
     const bool mayReachMantleFloor = radiogenicDeltaKelvin > 0.0 && conductance > 0.0 &&
+        (initialHeadroomKelvin < 0.0 || preSurfaceTemp < minimumMantleTemperature) &&
         initialHeadroomKelvin < maximumHeadroomLossKelvin;
     const float requestedExchangeJPerM2 = mayReachMantleFloor
         ? computeFloorLimitedGeothermalExchangeJoulesPerSquareMeterGpu(
