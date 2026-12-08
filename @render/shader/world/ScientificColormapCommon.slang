@@ -1,9 +1,10 @@
 #pragma once
 // Perceptually uniform scientific colormaps for GPU-only Orbital Diagnostic Map Overlays (#97).
 // References:
-//   - van der Walt, S., & Smith, N. (2015). mpl colormaps (viridis, inferno, plasma, magma). SciPy 2015.
+//   - van der Walt, S., & Smith, N. (2015). mpl colormaps (viridis, inferno, plasma). SciPy 2015.
 //   - Crameri, F., Shephard, G. E., & Heron, P. J. (2020). The misuse of colour in science communication.
 //     Nature Communications, 11, 5444 (batlow).
+//   - Crameri, F. (2026). Scientific colour maps, version 9.0.0 (vik). See docs/credits.md.
 //   - IEC 61966-2-1 (1999) exact piecewise sRGB transfer function.
 
 float3 convertScientificSrgbToLinear(float3 srgbColor) {
@@ -76,37 +77,53 @@ float3 evaluatePlasmaLinearRgb(float normalizedValue) {
     return convertScientificSrgbToLinear(sampleEightStopColormapSrgb(normalizedValue, kPlasmaSrgbStops));
 }
 
-float3 evaluateMagmaLinearRgb(float normalizedValue) {
-    static const float3 kMagmaSrgbStops[8] = {
-        float3(0.001, 0.000, 0.014),
-        float3(0.140, 0.068, 0.318),
-        float3(0.354, 0.085, 0.494),
-        float3(0.569, 0.169, 0.506),
-        float3(0.780, 0.240, 0.451),
-        float3(0.945, 0.376, 0.365),
-        float3(0.995, 0.659, 0.451),
-        float3(0.987, 0.991, 0.750),
+static const uint geothermalFluxOverlayMode = 5u;
+
+float3 evaluateSignedGeothermalFluxLinearRgb(float heatFluxWattsPerSquareMeter) {
+    // Nine evenly spaced samples from Crameri's vik palette. Zero is the midpoint.
+    static const float3 colorStops[9] = {
+        float3(0.0088, 0.0376, 0.1528),
+        float3(0.1724, 0.2867, 0.4068),
+        float3(0.3163, 0.5041, 0.6252),
+        float3(0.6183, 0.7325, 0.8024),
+        float3(0.9664, 0.9608, 0.9587),
+        float3(0.8246, 0.6922, 0.6257),
+        float3(0.6614, 0.4415, 0.3374),
+        float3(0.4216, 0.2382, 0.1916),
+        float3(0.1529, 0.0138, 0.0319),
     };
-    return convertScientificSrgbToLinear(sampleEightStopColormapSrgb(normalizedValue, kMagmaSrgbStops));
+    // Retain the previous visual scale limits as the logarithmic knee and endpoint. The knee
+    // resolves weak flux around zero; logarithmic compression above it leaves room for strong flux.
+    static const float kneeWattsPerSquareMeter = 0.01;
+    static const float limitWattsPerSquareMeter = 100000.0;
+    const float magnitudeWattsPerSquareMeter = min(abs(heatFluxWattsPerSquareMeter), limitWattsPerSquareMeter);
+    const float normalizedMagnitude = log(1.0 + magnitudeWattsPerSquareMeter / kneeWattsPerSquareMeter) /
+        log(1.0 + limitWattsPerSquareMeter / kneeWattsPerSquareMeter);
+    const float palettePosition = 4.0 + 4.0 * sign(heatFluxWattsPerSquareMeter) * normalizedMagnitude;
+    const uint lowerStop = min(uint(floor(palettePosition)), 7u);
+    return convertScientificSrgbToLinear(lerp(
+        colorStops[lowerStop], colorStops[lowerStop + 1u], palettePosition - float(lowerStop)
+    ));
 }
 
 // Evaluates the calibrated linear-RGB scientific colormap for active Slice 4.4 modes (1..5)
 // or a clean neutral zero-field slate baseline for reserved Slice 5 modes (6..9).
-float3 evaluateOrbitalDiagnosticOverlayLinearRgb(uint overlayModeIndex, float normalizedScalar) {
+// Geothermal flux uses signed W/m^2. The other active overlays pass a normalized value.
+float3 evaluateOrbitalDiagnosticOverlayLinearRgb(uint overlayModeIndex, float diagnosticValue) {
     if (overlayModeIndex == 1u) {
-        return evaluateBatlowLinearRgb(normalizedScalar);
+        return evaluateBatlowLinearRgb(diagnosticValue);
     }
     if (overlayModeIndex == 2u) {
-        return evaluateInfernoLinearRgb(normalizedScalar);
+        return evaluateInfernoLinearRgb(diagnosticValue);
     }
     if (overlayModeIndex == 3u) {
-        return evaluateViridisLinearRgb(normalizedScalar);
+        return evaluateViridisLinearRgb(diagnosticValue);
     }
     if (overlayModeIndex == 4u) {
-        return evaluatePlasmaLinearRgb(normalizedScalar);
+        return evaluatePlasmaLinearRgb(diagnosticValue);
     }
-    if (overlayModeIndex == 5u) {
-        return evaluateMagmaLinearRgb(normalizedScalar);
+    if (overlayModeIndex == geothermalFluxOverlayMode) {
+        return evaluateSignedGeothermalFluxLinearRgb(diagnosticValue);
     }
     // Reserved Slice 5 slots (LithosphericStress, PlateVelocity, PlasticStrain, FaultDamage):
     // clean neutral zero-field baseline with zero synthetic procedural noise.

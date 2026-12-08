@@ -73,6 +73,7 @@ bool OrbitalFrameCapture::capture(
     source.texture = colorTexture_;
     source.w = width_;
     source.h = height_;
+    source.d = 1U;
     SDL_GPUTextureTransferInfo destination{};
     destination.transfer_buffer = downloadBuffer_;
     destination.pixels_per_row = width_;
