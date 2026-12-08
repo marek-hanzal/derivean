@@ -70,7 +70,7 @@ The world renderer reuses horizon cap, near collar, and seam uploads within the 
 
 A crosshair hit on a smooth D1–D3 patch interpolates elevation, column depth, depth rate, horizontal momentum, and bedrock with the same four cell centers and weights. The local geometry, shadow, and probe use stored column depth for coarse-domain elevation, including dry columns and shallow films. D0 and cliff hits use the cell selected by ray traversal. Material, temperature, phase, and local viscosity describe that hit cell, including where the sampled height field blends wet and dry neighbors. The D3 collar morphs geometric height and its rate to the live planet. The collar and the 1:1 horizon both use the planet’s stored column depth for geometric height. The probe reads these fields without changing the simulation state.
 
-The asynchronous surface probe publishes the newest readable copy for the current anchor. A completed copy whose transfer buffer cannot be mapped stays in the ring until it can be read, a newer sample is published, or its anchor becomes stale. A wrapped write cursor can use another free slot while that copy is retained.
+The asynchronous surface probe publishes the newest readable copy for the current anchor. A completed copy whose transfer buffer cannot be mapped stays in the ring until it can be read, a newer sample is published, or its anchor becomes stale. A wrapped write cursor can use another free slot while that copy is retained. When the wrapped cursor keeps an unread copy and has no writable alternative, the frame harvests the whole ring and tries slot selection again.
 
 ## Orbital geothermal flux map
 
