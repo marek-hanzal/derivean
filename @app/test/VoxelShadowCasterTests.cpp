@@ -1,3 +1,4 @@
+// Both shadow regressions use the same GPU terrain fixture, render targets, and luminance measurement (295 lines).
 #include "VoxelShadowCasterTests.hpp"
 
 #include "gpu/constant/GpuSurfaceDomainConstants.hpp"
@@ -14,6 +15,7 @@
 #include <glm/geometric.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 #include <memory>
+#include <numbers>
 #include <vector>
 
 namespace derivean::application::test {
@@ -27,11 +29,17 @@ constexpr float wallHeightMeters = 2.0f;
 constexpr float sunElevationTangent = 0.5f;
 using ColumnLuminances = std::array<double, imageWidth>;
 
-double averageLuminance(const ColumnLuminances& luminances, float minimumEastMeters, float maximumEastMeters) {
+double averageLuminance(
+    const ColumnLuminances& luminances,
+    float minimumEastMeters,
+    float maximumEastMeters,
+    float leftEastMeters,
+    float columnWidthMeters
+) {
     double sum = 0.0;
     std::uint32_t columnCount = 0U;
     for (std::uint32_t column = 0U; column < imageWidth; ++column) {
-        const float eastMeters = imageLeftEastMeters + (static_cast<float>(column) + 0.5f) * metersPerPixel;
+        const float eastMeters = leftEastMeters + (static_cast<float>(column) + 0.5f) * columnWidthMeters;
         if (eastMeters >= minimumEastMeters && eastMeters < maximumEastMeters) {
             sum += luminances[column];
             ++columnCount;
@@ -43,11 +51,13 @@ double averageLuminance(const ColumnLuminances& luminances, float minimumEastMet
 float measureShadowEndMeters(
     const ColumnLuminances& openLuminances,
     const ColumnLuminances& wallLuminances,
-    double minimumDarkening
+    double minimumDarkening,
+    float leftEastMeters,
+    float columnWidthMeters
 ) {
     float lastShadowedMeters = 0.0f;
     for (std::uint32_t column = 0U; column < imageWidth; ++column) {
-        const float eastMeters = imageLeftEastMeters + (static_cast<float>(column) + 0.5f) * metersPerPixel;
+        const float eastMeters = leftEastMeters + (static_cast<float>(column) + 0.5f) * columnWidthMeters;
         if (eastMeters >= 0.5f && openLuminances[column] - wallLuminances[column] >= minimumDarkening) {
             lastShadowedMeters = eastMeters;
         }
@@ -118,11 +128,23 @@ bool verifyThinVoxelCasterShadows(const render::device::GraphicsDevice& graphics
 
     const glm::vec3 eyeMeters{3.0f, 12.0f, 0.0f};
     const glm::vec3 sunDirection = glm::normalize(glm::vec3{-1.0f, sunElevationTangent, 0.0f});
-    const glm::mat4 viewProjection = glm::orthoRH_ZO(-6.0f, 6.0f, -3.0f, 3.0f, 80.0f, 0.5f) *
-        glm::lookAtRH(eyeMeters, glm::vec3{3.0f, 0.0f, 0.0f}, glm::vec3{0.0f, 0.0f, -1.0f});
     const bool usesBlueFirst = colorInformation.format == SDL_GPU_TEXTUREFORMAT_B8G8R8A8_UNORM ||
         colorInformation.format == SDL_GPU_TEXTUREFORMAT_B8G8R8A8_UNORM_SRGB;
-    const auto captureLuminance = [&](ColumnLuminances& luminances, double& frameMilliseconds) {
+    const auto captureLuminance = [&](
+        ColumnLuminances& luminances,
+        double& frameMilliseconds,
+        const glm::vec3& cameraPositionMeters,
+        float halfImageWidthMeters,
+        const glm::vec3& lightDirection
+    ) {
+        const float halfImageHeightMeters = halfImageWidthMeters * static_cast<float>(imageHeight) / imageWidth;
+        const glm::mat4 viewProjection = glm::orthoRH_ZO(
+            -halfImageWidthMeters, halfImageWidthMeters, -halfImageHeightMeters, halfImageHeightMeters, 80.0f, 0.5f
+        ) * glm::lookAtRH(
+            cameraPositionMeters,
+            glm::vec3{cameraPositionMeters.x, 0.0f, cameraPositionMeters.z},
+            glm::vec3{0.0f, 0.0f, -1.0f}
+        );
         const auto start = std::chrono::steady_clock::now();
         SDL_GPUCommandBuffer* commands = SDL_AcquireGPUCommandBuffer(device);
         if (commands == nullptr) {
@@ -130,7 +152,7 @@ bool verifyThinVoxelCasterShadows(const render::device::GraphicsDevice& graphics
         }
         renderer.drawWorld(
             commands, colorTarget.get(), depthTarget.get(), {imageWidth, imageHeight}, simulationEngine, worldState,
-            viewProjection, eyeMeters, sunDirection
+            viewProjection, cameraPositionMeters, lightDirection
         );
         SDL_GPUCopyPass* copy = SDL_BeginGPUCopyPass(commands);
         if (copy == nullptr) {
@@ -173,25 +195,32 @@ bool verifyThinVoxelCasterShadows(const render::device::GraphicsDevice& graphics
     constexpr auto dimension = gpu::gpuSurfaceDomainDimension;
     std::array<ColumnLuminances, wallWidthsInVoxels.size()> captures{};
     std::array<double, wallWidthsInVoxels.size()> frameMilliseconds{};
-    for (std::size_t scene = 0U; scene < wallWidthsInVoxels.size(); ++scene) {
+    const auto setWallHeight = [&](std::uint32_t widthInVoxels, float heightMeters) {
         for (std::uint32_t row = center - 80U; row < center + 80U; ++row) {
-            for (std::uint32_t column = center - wallWidthsInVoxels[scene]; column < center; ++column) {
-                surfaceStates[row * dimension + column].bedrockElevationMeters = wallHeightMeters;
+            for (std::uint32_t column = center - widthInVoxels; column < center; ++column) {
+                surfaceStates[row * dimension + column].bedrockElevationMeters = heightMeters;
             }
         }
+    };
+    for (std::size_t scene = 0U; scene < wallWidthsInVoxels.size(); ++scene) {
+        setWallHeight(wallWidthsInVoxels[scene], wallHeightMeters);
         if (!simulationEngine.uploadSurfaceStatesBlocking(surfaceStates) ||
-            !captureLuminance(captures[scene], frameMilliseconds[scene])) {
+            !captureLuminance(captures[scene], frameMilliseconds[scene], eyeMeters, 6.0f, sunDirection)) {
             std::fprintf(stderr, "[test-271] Rendering wall width %u failed: %s\n", wallWidthsInVoxels[scene], SDL_GetError());
             return false;
         }
     }
 
-    const double open = averageLuminance(captures[0], 2.8f, 3.2f);
-    const double thin = averageLuminance(captures[1], 2.8f, 3.2f);
-    const double wide = averageLuminance(captures[2], 2.8f, 3.2f);
+    const double open = averageLuminance(captures[0], 2.8f, 3.2f, imageLeftEastMeters, metersPerPixel);
+    const double thin = averageLuminance(captures[1], 2.8f, 3.2f, imageLeftEastMeters, metersPerPixel);
+    const double wide = averageLuminance(captures[2], 2.8f, 3.2f, imageLeftEastMeters, metersPerPixel);
     const double minimumDarkening = 0.5 * (open - wide);
-    const float thinEndMeters = measureShadowEndMeters(captures[0], captures[1], minimumDarkening);
-    const float wideEndMeters = measureShadowEndMeters(captures[0], captures[2], minimumDarkening);
+    const float thinEndMeters = measureShadowEndMeters(
+        captures[0], captures[1], minimumDarkening, imageLeftEastMeters, metersPerPixel
+    );
+    const float wideEndMeters = measureShadowEndMeters(
+        captures[0], captures[2], minimumDarkening, imageLeftEastMeters, metersPerPixel
+    );
     constexpr float expectedEndMeters = wallHeightMeters / sunElevationTangent;
     // At this angle, the C0 PCF and nearest-texel footprint projects to about 0.14 m along the ground.
     // The receiver's normal offset projects to about 0.12 m. Allow the remaining margin for image sampling
@@ -206,7 +235,61 @@ bool verifyThinVoxelCasterShadows(const render::device::GraphicsDevice& graphics
         open, thin, wide, thinEndMeters, wideEndMeters, expectedEndMeters,
         frameMilliseconds[0], frameMilliseconds[1], frameMilliseconds[2], passed ? "PASS" : "FAIL"
     );
-    return passed;
+    // A one-meter wall at 0.9 degrees casts a 63.657 m shadow in vacuum. Position the camera so the first
+    // cascade covers the receiver on the adjacent surface domain beyond the maximum accepted shadow length.
+    constexpr float sunriseElevationRadians = 0.9f * std::numbers::pi_v<float> / 180.0f;
+    constexpr float sunriseWallHeightMeters = 1.0f;
+    constexpr std::uint32_t sunriseWallWidthInVoxels = 16U;
+    constexpr glm::vec3 sunriseCameraPositionMeters{46.0f, 8.0f, 0.0f};
+    constexpr float sunriseHalfImageWidthMeters = 36.0f;
+    constexpr float sunriseLeftEastMeters = sunriseCameraPositionMeters.x - sunriseHalfImageWidthMeters;
+    constexpr float sunriseColumnWidthMeters = 2.0f * sunriseHalfImageWidthMeters / imageWidth;
+    const float sunriseElevationTangent = std::tan(sunriseElevationRadians);
+    const glm::vec3 sunriseDirection = glm::normalize(glm::vec3{-1.0f, sunriseElevationTangent, 0.0f});
+    worldState.currentPlanetState.surfaceAtmosphericPressurePascals = 0.0;
+    ColumnLuminances sunriseOpen{};
+    ColumnLuminances sunriseWall{};
+    double sunriseOpenMilliseconds = 0.0;
+    double sunriseWallMilliseconds = 0.0;
+    setWallHeight(sunriseWallWidthInVoxels, 0.0f);
+    if (!simulationEngine.uploadSurfaceStatesBlocking(surfaceStates) ||
+        !captureLuminance(
+            sunriseOpen, sunriseOpenMilliseconds, sunriseCameraPositionMeters, sunriseHalfImageWidthMeters, sunriseDirection
+        )) {
+        std::fprintf(stderr, "[test-291] Rendering unobstructed sunrise failed: %s\n", SDL_GetError());
+        return false;
+    }
+    setWallHeight(sunriseWallWidthInVoxels, sunriseWallHeightMeters);
+    if (!simulationEngine.uploadSurfaceStatesBlocking(surfaceStates) ||
+        !captureLuminance(
+            sunriseWall, sunriseWallMilliseconds, sunriseCameraPositionMeters, sunriseHalfImageWidthMeters, sunriseDirection
+        )) {
+        std::fprintf(stderr, "[test-291] Rendering wall at sunrise failed: %s\n", SDL_GetError());
+        return false;
+    }
+    const double litGround = averageLuminance(
+        sunriseOpen, 26.0f, 28.0f, sunriseLeftEastMeters, sunriseColumnWidthMeters
+    );
+    const double shadedGround = averageLuminance(
+        sunriseWall, 26.0f, 28.0f, sunriseLeftEastMeters, sunriseColumnWidthMeters
+    );
+    const double sunriseDarkeningThreshold = litGround * 0.5;
+    const float sunriseEndMeters = measureShadowEndMeters(
+        sunriseOpen, sunriseWall, sunriseDarkeningThreshold, sunriseLeftEastMeters, sunriseColumnWidthMeters
+    );
+    const float sunriseExpectedEndMeters = sunriseWallHeightMeters / sunriseElevationTangent;
+    // At 0.9 degrees a receiver offset of up to about 0.105 m and a 1.5-texel footprint (about 0.064 m
+    // in the first cascade) project to about 10.8 m of possible movement along the ground.
+    const float sunriseEndToleranceMeters = 0.18f / sunriseElevationTangent + sunriseColumnWidthMeters;
+    const bool sunrisePassed = litGround >= 4.0 && shadedGround <= sunriseDarkeningThreshold &&
+        std::abs(sunriseEndMeters - sunriseExpectedEndMeters) <= sunriseEndToleranceMeters;
+    std::printf(
+        "[test-291] luminance at 27 m (open/wall)=%.1f/%.1f | shadow end (measured/expected)=%.3f/%.3f m | "
+        "frame+readback=%.2f/%.2f ms (%s)\n",
+        litGround, shadedGround, sunriseEndMeters, sunriseExpectedEndMeters,
+        sunriseOpenMilliseconds, sunriseWallMilliseconds, sunrisePassed ? "PASS" : "FAIL"
+    );
+    return passed && sunrisePassed;
 }
 
 } // namespace derivean::application::test
