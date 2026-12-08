@@ -2,10 +2,15 @@
 
 #include "cooling-settling-sphere/constant/ReferenceCoolingSettlingSphere.hpp"
 #include "cooling-settling-sphere/fn/EvaluateCoolingSettlingSphere.hpp"
+#include "droplet-settling/fn/ComputeSettlingFlux.hpp"
+#include "droplet-settling/fn/ComputeSettlingLaw.hpp"
+#include "gravity/constant/NewtonianGravitationalConstant.hpp"
 
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <limits>
+#include <numbers>
 
 namespace derivean::simulation::test {
 
@@ -24,7 +29,8 @@ int runCoolingSettlingSphereTests() {
     const auto initial = evaluateCoolingSettlingSphere(configuration, 0.0, conductivity, emissivity);
     const auto second = evaluateCoolingSettlingSphere(configuration, 1.0, conductivity, emissivity);
     const auto tenSeconds = evaluateCoolingSettlingSphere(configuration, 10.0, conductivity, emissivity);
-    const auto dark = evaluateCoolingSettlingSphere(configuration, 1.0, conductivity, 0.0);
+    constexpr double insulatedSeconds = 1.0;
+    const auto dark = evaluateCoolingSettlingSphere(configuration, insulatedSeconds, conductivity, 0.0);
     const auto refined = evaluateCoolingSettlingSphere(configuration, 1.0, conductivity, emissivity, 32U);
     if (!initial || !second || !tenSeconds || !dark || !refined) {
         expect(false, "both radiation conditions and both meshes reach their targets");
@@ -53,11 +59,39 @@ int runCoolingSettlingSphereTests() {
         std::abs(deep.inwardDispersedFluxKilogramsPerSquareMeterSecond /
             sample(*refined, 1000.0).inwardDispersedFluxKilogramsPerSquareMeterSecond - 1.0) < 0.001,
         "refinement preserves surface cooling, shallow arrest and deep flow");
-    expect(std::abs(dark->surfaceTemperatureKelvin - initial->surfaceTemperatureKelvin) < 1.0e-3,
-        "an insulated sphere near its initially uniform surface warms only on the scale of local settling work");
+    const auto& material = configuration.sphere.material;
+    const double dispersedDensity = material.dispersedDensityKilogramsPerCubicMeter;
+    const double carrierDensity = material.carrierDensityKilogramsPerCubicMeter;
+    const double gravityBound = (4.0 * std::numbers::pi / 3.0) *
+        gravity::newtonianGravitationalConstantCubicMetersPerKilogramSecondSquared *
+        std::max(dispersedDensity, carrierDensity) * radius;
+    const auto fastestSettling = dropletSettling::computeSettlingLaw(material, gravityBound);
+    const double peakConcentration = 1.0 / (1.0 + fastestSettling.hindranceExponent);
+    const double settlingFluxBound = std::abs(dropletSettling::computeInwardSettlingFluxMetersPerSecond(
+        peakConcentration, peakConcentration, fastestSettling));
+    const double minimumVolumetricSensibleCapacity = std::min(
+        dispersedDensity * configuration.dispersedEnthalpy.liquidSpecificHeatJoulesPerKilogramKelvin,
+        carrierDensity * std::min(configuration.carrierEnthalpy.solidSpecificHeatJoulesPerKilogramKelvin,
+            configuration.carrierEnthalpy.liquidSpecificHeatJoulesPerKilogramKelvin));
+    // The local work integrates gravity times transported excess mass over depth.
+    // The outer face area times shell width is at most three times the shell volume.
+    const double maximumGravitationalWarming = 3.0 * std::abs(dispersedDensity - carrierDensity) * gravityBound *
+        settlingFluxBound * insulatedSeconds / minimumVolumetricSensibleCapacity;
+    const double roundoffKelvin = 32.0 * std::numeric_limits<double>::epsilon() * initial->surfaceTemperatureKelvin;
+    const auto temperatureWithinWorkBound = [&](double temperatureKelvin) {
+        const double warming = temperatureKelvin - initial->surfaceTemperatureKelvin;
+        return warming >= -roundoffKelvin && warming <= maximumGravitationalWarming + roundoffKelvin;
+    };
+    expect(temperatureWithinWorkBound(dark->surfaceTemperatureKelvin) &&
+        std::ranges::all_of(dark->shells, [&](const CoupledSphereShellReading& shell) {
+            return temperatureWithinWorkBound(shell.temperatureKelvin) &&
+                shell.dispersedMeltFraction >= 1.0 - 32.0 * std::numeric_limits<double>::epsilon();
+        }),
+        "every layer of the insulated sphere keeps the iron molten and warms within the settling-work bound");
     expect(tenSeconds->emittedJoules > second->emittedJoules &&
         tenSeconds->surfaceTemperatureKelvin < second->surfaceTemperatureKelvin && dark->emittedJoules == 0.0,
         "radiative energy keeps accumulating in the regulated experiment");
+    // The independent binding-energy change subtracts body energies much larger than the released work.
     for (const auto* state : {&*second, &*tenSeconds, &*dark, &*refined}) {
         const double heatAndRadiation = state->enthalpyChangeJoules + state->emittedJoules;
         expect(std::abs(state->dispersedMassKilograms / initial->dispersedMassKilograms - 1.0) < 1.0e-13 &&

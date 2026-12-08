@@ -4,6 +4,7 @@
 #include "mixture-radial-cooling/fn/AdvanceMixtureRadialCooling.hpp"
 #include "mixture-radial-cooling/fn/BuildMixtureCoolingShells.hpp"
 #include "radiating-surface/fn/ComputeRadiationResistanceLength.hpp"
+#include "radiating-surface/fn/ComputeSphericalSurfaceResistance.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -57,7 +58,8 @@ std::optional<MixtureRadialCoolingState> evaluateMixtureRadialCooling(
         return std::nullopt;
     }
     const auto& outer = shells.front();
-    const double surfaceResistance = outer.midpointDepthMeters / (conductivityWattsPerMeterKelvin * (1.0 - outer.midpointDepthMeters / radius));
+    const double surfaceResistance = radiatingSurface::computeSphericalSurfaceResistance(
+        outer.midpointDepthMeters, radius, conductivityWattsPerMeterKelvin);
     double firstShellLiquidHeatCapacity = 0.0;
     for (const auto& constituent : outer.constituentsPerSquareMeter) {
         firstShellLiquidHeatCapacity += constituent.massKilograms * constituent.enthalpy.liquidSpecificHeatJoulesPerKilogramKelvin;

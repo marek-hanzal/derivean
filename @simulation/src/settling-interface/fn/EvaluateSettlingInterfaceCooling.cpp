@@ -7,6 +7,7 @@
 #include "mixture-radial-cooling/fn/AdvanceMixtureRadialCooling.hpp"
 #include "phase-mobility/fn/ComputeMobileSettlingFlow.hpp"
 #include "phase-mobility/fn/ComputeMobileVolumes.hpp"
+#include "radiating-surface/fn/ComputeSphericalSurfaceResistance.hpp"
 #include "settling-enthalpy/fn/ComputeSettlingTransfer.hpp"
 #include "settling-enthalpy/fn/EquilibrateSettlingShell.hpp"
 #include "settling-enthalpy/fn/MeasureSettlingRegion.hpp"
@@ -118,7 +119,7 @@ std::optional<SettlingInterfaceCoolingState> evaluateSettlingInterfaceCooling(
     const double initialGravity = bindingEnergy();
     const double interfaceRadiusRatio = interfaceRadius / radius;
     const double inwardConductance = conductivity * interfaceRadiusRatio * interfaceRadiusRatio / thickness;
-    const double surfaceResistance = thickness / (2.0 * conductivity) / (1.0 - thickness / (2.0 * radius));
+    const double surfaceResistance = radiatingSurface::computeSphericalSurfaceResistance(0.5 * thickness, radius, conductivity);
     const double sensibleCapacity = sphere.dispersedVolumeFraction * material.dispersedDensityKilogramsPerCubicMeter *
         configuration.dispersedEnthalpy.liquidSpecificHeatJoulesPerKilogramKelvin +
         (1.0 - sphere.dispersedVolumeFraction) * material.carrierDensityKilogramsPerCubicMeter *
@@ -187,9 +188,11 @@ std::optional<SettlingInterfaceCoolingState> evaluateSettlingInterfaceCooling(
     const auto outerReading = readSettlingShell(configuration, outer, outerVolume, interfaceRadius, radius);
     const auto flow = phaseMobility::computeMobileSettlingFlow(material, interfaceRadius, enclosedAtInterface(),
         mobileVolumes(outer), mobileVolumes(inner));
-    const double massPerVolumeArea = material.dispersedDensityKilogramsPerCubicMeter / surfaceArea;
+    const double interfaceArea = 4.0 * std::numbers::pi * interfaceRadius * interfaceRadius;
+    const double dispersedDensityPerInterfaceArea = material.dispersedDensityKilogramsPerCubicMeter / interfaceArea;
     return SettlingInterfaceCoolingState{innerReading, outerReading, outwardTemperature,
-        flow.inwardRateCubicMetersPerSecond * massPerVolumeArea, inwardDispersedVolume * massPerVolumeArea, emitted,
+        flow.inwardRateCubicMetersPerSecond * dispersedDensityPerInterfaceArea,
+        inwardDispersedVolume * dispersedDensityPerInterfaceArea, emitted,
         (inner.depositedHeatJoules + outer.depositedHeatJoules) / surfaceArea,
         ((inner.thermalEnthalpyJoules - initialInner->thermalEnthalpyJoules) +
         (outer.thermalEnthalpyJoules - initialOuter->thermalEnthalpyJoules)) / surfaceArea,

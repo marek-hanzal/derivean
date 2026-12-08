@@ -89,6 +89,25 @@ int runSettlingInterfaceCoolingTests() {
         expect(false, "radiating and insulated controls both finish");
         return failures;
     }
+    auto smallSphere = configuration;
+    const double layerDepth = material.dropletDiameterMeters;
+    smallSphere.sphere.radiusMeters = 10.0 * layerDepth;
+    const auto small = evaluateSettlingInterfaceCooling(smallSphere, 0.0, conductivity, emissivity);
+    const double smallFaceRadius = smallSphere.sphere.radiusMeters - layerDepth;
+    const double smallFaceArea = 4.0 * std::numbers::pi * smallFaceRadius * smallFaceRadius;
+    const double uniformDensity = std::lerp(material.carrierDensityKilogramsPerCubicMeter, material.dispersedDensityKilogramsPerCubicMeter,
+        smallSphere.sphere.dispersedVolumeFraction);
+    const double smallEnclosedMass = smallFaceArea * smallFaceRadius * uniformDensity / 3.0;
+    const double ironMeltVolume = smallSphere.sphere.dispersedVolumeFraction;
+    const double carrierMeltVolume = (1.0 - ironMeltVolume) * carrierMelt;
+    const double mobileFraction = ironMeltVolume + carrierMeltVolume;
+    const double relativeIron = ironMeltVolume / mobileFraction;
+    const auto smallFullAreaFlow = radialSegregation::computeRadialSettlingFace(
+        material, smallFaceRadius, smallEnclosedMass, relativeIron, relativeIron);
+    const double expectedLocalFlux = smallFullAreaFlow.inwardRateCubicMetersPerSecond * mobileFraction *
+        material.dispersedDensityKilogramsPerCubicMeter / smallFaceArea;
+    expect(small && std::abs(small->currentInwardFlowKilogramsPerSquareMeterSecond / expectedLocalFlux - 1.0) < 1.0e-10,
+        "the two-layer iron flux is measured per interface area even when the interface and surface areas differ");
     const double radius = configuration.sphere.radiusMeters;
     const double area = 4.0 * std::numbers::pi * radius * radius;
     const double trappedMass = blocked->outer.dispersedMassKilograms / area;

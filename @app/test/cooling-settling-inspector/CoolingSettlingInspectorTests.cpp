@@ -2,6 +2,8 @@
 
 #include "cooling-settling-inspector/fn/PublishCoolingSettlingSphere.hpp"
 #include "cooling-settling-inspector/service/CoolingSettlingPreviewWorker.hpp"
+#include "cooling-settling-sphere/constant/ReferenceCoolingSettlingSphere.hpp"
+#include "cooling-settling-sphere/fn/EvaluateCoolingSettlingSphere.hpp"
 #include "input/event/fn/HandleDesktopEvent.hpp"
 #include "input/type/DesktopInputState.hpp"
 #include "input/type/DesktopViewport.hpp"
@@ -12,6 +14,7 @@
 #include <RmlUi/Core/Box.h>
 #include <RmlUi/Core/Core.h>
 #include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <thread>
@@ -104,7 +107,21 @@ bool verifyCoolingSettlingInspector(const render::device::GraphicsDevice& graphi
     const bool solidLayer = click("jump-ten-minutes", true) && waitForPublication() &&
         content("simulation-time") == "600.0 s" && content("coupled-sphere-solid-layer") == "1.40 cm" &&
         content("coupled-sphere-phase-plot").find("sphere-solid-boundary") != Rml::String::npos;
-    const bool passed = initial && second && later && reset && resetDuringJump && solidLayer;
+    using namespace simulation::coolingSettlingSphere;
+    auto neutralConfiguration = referenceCoolingSettlingMixture;
+    neutralConfiguration.sphere.material.dispersedDensityKilogramsPerCubicMeter =
+        neutralConfiguration.sphere.material.carrierDensityKilogramsPerCubicMeter;
+    const auto neutralRadiation = evaluateCoolingSettlingSphere(neutralConfiguration, 1.0,
+        referenceCoupledConductivityWattsPerMeterKelvin, referenceCoupledEmissivity);
+    bool radiationBalanceVisible = false;
+    if (neutralRadiation && neutralRadiation->depositedHeatJoules == 0.0 && neutralRadiation->emittedJoules > 0.0) {
+        diagnosticHud.updateCoolingSettlingSphere(*neutralRadiation);
+        const auto balanceText = content("coupled-sphere-energy-error");
+        char* end = nullptr;
+        const double balance = std::strtod(balanceText.c_str(), &end);
+        radiationBalanceVisible = end != balanceText.c_str() && *end == '\0' && std::abs(balance) < 1.0e-8;
+    }
+    const bool passed = initial && second && later && reset && resetDuringJump && solidLayer && radiationBalanceVisible;
     std::printf("[test] Whole-sphere cooling shows a solid layer and supports resetting background jumps: %s\n", passed ? "PASS" : "FAIL");
     return passed;
 }

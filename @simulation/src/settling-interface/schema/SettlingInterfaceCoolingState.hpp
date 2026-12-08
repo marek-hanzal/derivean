@@ -8,6 +8,7 @@ struct SettlingInterfaceCoolingState {
     settlingEnthalpy::CoupledShellReading inner;
     settlingEnthalpy::CoupledShellReading outer;
     double surfaceTemperatureKelvin;
+    // Transport readings are per interface area. Stocks and energy readings are per outer surface area.
     double currentInwardFlowKilogramsPerSquareMeterSecond;
     double displacedMassKilogramsPerSquareMeter;
     double emittedJoulesPerSquareMeter;

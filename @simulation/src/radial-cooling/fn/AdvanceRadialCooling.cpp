@@ -3,6 +3,7 @@
 #include "material/fn/BlackbodyRadiation.hpp"
 #include "phase-change/fn/PhaseThermodynamics.hpp"
 #include "radiating-surface/fn/SolveRadiatingSurfaceTemperature.hpp"
+#include "radiating-surface/fn/ComputeSphericalSurfaceResistance.hpp"
 
 #include <cmath>
 #include <limits>
@@ -61,9 +62,8 @@ std::optional<double> advanceRadialCooling(
     }
     prepareHeatTransferFactors(shells, stepSeconds);
     auto& surfaceShell = shells.front();
-    const double midpointRadiusRatio = 1.0 - surfaceShell.midpointDepthMeters / sphere.radiusMeters;
-    const double surfaceResistance = surfaceShell.midpointDepthMeters /
-        (sphere.thermalConductivityWattsPerMeterKelvin * midpointRadiusRatio);
+    const double surfaceResistance = radiatingSurface::computeSphericalSurfaceResistance(
+        surfaceShell.midpointDepthMeters, sphere.radiusMeters, sphere.thermalConductivityWattsPerMeterKelvin);
     const double surfaceResponse = stepSeconds / surfaceShell.heatCapacityJoulesPerSquareMeterKelvin *
         surfaceShell.inverseDiagonal;
 

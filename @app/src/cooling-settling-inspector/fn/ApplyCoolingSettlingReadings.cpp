@@ -113,9 +113,10 @@ void applyCoolingSettlingReadings(Rml::ElementDocument& document, const CoupledS
     setReading("coupled-sphere-surface-temperature", "%.2f K", state.surfaceTemperatureKelvin);
     setReading("coupled-sphere-energy-to-space", "%.4e J", state.emittedJoules);
     setReading("coupled-sphere-gravity-heat", "%.4e J", state.depositedHeatJoules);
-    if (state.depositedHeatJoules > 0.0) {
+    const double energyScale = std::max(state.depositedHeatJoules, state.emittedJoules);
+    if (energyScale > 0.0) {
         setReading("coupled-sphere-energy-error", "%+.2e", (state.enthalpyChangeJoules + state.bindingEnergyChangeJoules +
-            state.emittedJoules) / state.depositedHeatJoules);
+            state.emittedJoules) / energyScale);
     } else {
         setDocumentElementText(document, "coupled-sphere-energy-error", "—");
     }

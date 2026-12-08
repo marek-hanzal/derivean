@@ -9,6 +9,7 @@
 #include "settling-enthalpy/fn/EquilibrateSettlingShell.hpp"
 #include "settling-enthalpy/fn/MeasureSettlingRegion.hpp"
 #include "radiating-surface/fn/ComputeRadiationResistanceLength.hpp"
+#include "radiating-surface/fn/ComputeSphericalSurfaceResistance.hpp"
 
 #include <algorithm>
 #include <array>
@@ -56,7 +57,7 @@ std::optional<CoupledSphereState> evaluateCoolingSettlingSphere(
         return std::nullopt;
     }
     const double firstDepth = shells.front().midpointDepthMeters;
-    const double surfaceResistance = firstDepth / (conductivity * (1.0 - firstDepth / radius));
+    const double surfaceResistance = radiatingSurface::computeSphericalSurfaceResistance(firstDepth, radius, conductivity);
     double sensibleCapacity = 0.0;
     for (const auto& constituent : shells.front().constituentsPerSquareMeter) {
         sensibleCapacity += constituent.massKilograms * constituent.enthalpy.liquidSpecificHeatJoulesPerKilogramKelvin;
