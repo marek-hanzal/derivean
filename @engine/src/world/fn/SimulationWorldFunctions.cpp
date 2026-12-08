@@ -1,4 +1,4 @@
-// Cohesive world lifecycle, landing transitions, live surface clock inputs, split simulation clock operations, deterministic 1/60 s micro-step accumulator, orbital time-warp queue, relief envelope, and derived horizon crosshair fallback (879 lines).
+// Cohesive world lifecycle, landing transitions, live surface clock inputs, split simulation clock operations, deterministic 1/60 s micro-step accumulator, orbital time-warp queue, relief envelope, and derived horizon crosshair fallback (878 lines).
 #include "world/fn/SimulationWorldFunctions.hpp"
 
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
@@ -565,8 +565,7 @@ FrameDiagnosticReport buildFrameDiagnosticReport(
         const bool localDomainsVisible = gpu::isLocalSurfaceDomainsVisibleAtCameraHeight(cameraHeightMeters);
         const bool hasValidCurrentGenerationCrosshairSample =
             probeResult.hasCrosshairRaySample &&
-            (!worldState.requiresGpuSurfaceReset ||
-             !probeResult.hasRayMetadata ||
+            (!probeResult.hasRayMetadata ||
              probeResult.probeAnchorGeneration == worldState.surfaceAnchorGeneration);
         if (localDomainsVisible && hasValidCurrentGenerationCrosshairSample && probeResult.hitFoundFlag > 0.5f) {
             const double surfaceHeightMeters = static_cast<double>(probeResult.hitSurfaceHeightMeters);
