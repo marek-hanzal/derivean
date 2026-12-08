@@ -1,4 +1,4 @@
-// Cohesive GPU surface frustum-culling, Losasso & Hoppe (2004) / Distant Horizons smooth LOD quads with Phong (1975) slope normals, heightfield valley AO, D0 voxel-to-smooth morphing, live Delaunay D3-to-horizon collar morph, watertight cliff/seam skirts, and zero-latency camera-column submergence state (1232 lines).
+// Cohesive GPU surface frustum-culling, Losasso & Hoppe (2004) / Distant Horizons smooth LOD quads with Phong (1975) slope normals, heightfield valley AO, D0 voxel-to-smooth morphing, live Delaunay D3-to-horizon collar morph, watertight cliff/seam skirts, and zero-latency camera-column submergence state (1238 lines).
 #include "world/SurfaceGeometryCommon.slang"
 #include "simulation/RadiativeTransferCommon.slang"
 #include "simulation/SurfaceColumnElevation.slang"
@@ -144,9 +144,15 @@ float evaluateLivePlanetDelaunayElevationMeters(
     const PlanetCellState s0 = planetCellStates[asuint(matched.dualBasis0AndCell0Bits.w)];
     const PlanetCellState s1 = planetCellStates[asuint(matched.dualBasis1AndCell1Bits.w)];
     const PlanetCellState s2 = planetCellStates[asuint(matched.dualBasis2AndCell2Bits.w)];
-    const float e0 = s0.substrateAndMaterial.x + max(s0.depthAndMomentum.x, 1.0e-3) - planetRefDepthMeters;
-    const float e1 = s1.substrateAndMaterial.x + max(s1.depthAndMomentum.x, 1.0e-3) - planetRefDepthMeters;
-    const float e2 = s2.substrateAndMaterial.x + max(s2.depthAndMomentum.x, 1.0e-3) - planetRefDepthMeters;
+    const float e0 = computePlanetarySurfaceColumnElevationMeters(
+        s0.substrateAndMaterial.x, s0.depthAndMomentum.x, planetRefDepthMeters
+    );
+    const float e1 = computePlanetarySurfaceColumnElevationMeters(
+        s1.substrateAndMaterial.x, s1.depthAndMomentum.x, planetRefDepthMeters
+    );
+    const float e2 = computePlanetarySurfaceColumnElevationMeters(
+        s2.substrateAndMaterial.x, s2.depthAndMomentum.x, planetRefDepthMeters
+    );
     return nw0 * e0 + nw1 * e1 + nw2 * e2;
 }
 

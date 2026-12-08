@@ -1,8 +1,9 @@
 // Cohesive watertight dual-Delaunay planetary vertex shader supporting:
 // 1. Adaptive N=48 / N=4 / N=2 / N=1 1:1 surface-to-space horizon sphere (#107, #108),
 // 2. Smooth subdivided watertight 3D Orbital Globe preview with continuous topographic slope normals, smooth material albedo & GPU-only diagnostic overlays (#97),
-// 3. A three-strip equirectangular flat map. All views use the same vertex format and cell attributes (393 lines).
+// 3. A three-strip equirectangular flat map. All views use the same vertex format and cell attributes (400 lines).
 #include "simulation/PlanetMantleLayerState.slang"
+#include "simulation/SurfaceColumnElevation.slang"
 #include "simulation/PhaseEquilibriumCommon.slang"
 #include "world/WorldSurfaceVertex.slang"
 
@@ -143,9 +144,15 @@ VertexOutput vsMain(uint vertexIdentifier : SV_VertexID) {
         const float h0 = max(s0.depthAndMomentum.x, 1.0e-3);
         const float h1 = max(s1.depthAndMomentum.x, 1.0e-3);
         const float h2 = max(s2.depthAndMomentum.x, 1.0e-3);
-        const float elev0 = s0.substrateAndMaterial.x + h0 - refDepth;
-        const float elev1 = s1.substrateAndMaterial.x + h1 - refDepth;
-        const float elev2 = s2.substrateAndMaterial.x + h2 - refDepth;
+        const float elev0 = computePlanetarySurfaceColumnElevationMeters(
+            s0.substrateAndMaterial.x, s0.depthAndMomentum.x, refDepth
+        );
+        const float elev1 = computePlanetarySurfaceColumnElevationMeters(
+            s1.substrateAndMaterial.x, s1.depthAndMomentum.x, refDepth
+        );
+        const float elev2 = computePlanetarySurfaceColumnElevationMeters(
+            s2.substrateAndMaterial.x, s2.depthAndMomentum.x, refDepth
+        );
 
         float elevationOffset = 0.0;
         float interpDepth = 0.0;

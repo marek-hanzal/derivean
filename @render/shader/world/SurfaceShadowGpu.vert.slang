@@ -1,5 +1,5 @@
 // Cohesive depth-only terrain caster for cascade coverage, shared-corner surface heights, and D3 collar morph.
-// Reads authoritative GPU surface columns for local shadows (264 lines).
+// Reads authoritative GPU surface columns for local shadows (270 lines).
 #include "world/SurfaceGeometryCommon.slang"
 #include "simulation/SurfaceColumnElevation.slang"
 
@@ -113,9 +113,15 @@ float evaluateLivePlanetDelaunayElevationMeters(
     const PlanetCellState s0 = planetCellStates[asuint(matched.dualBasis0AndCell0Bits.w)];
     const PlanetCellState s1 = planetCellStates[asuint(matched.dualBasis1AndCell1Bits.w)];
     const PlanetCellState s2 = planetCellStates[asuint(matched.dualBasis2AndCell2Bits.w)];
-    const float e0 = s0.substrateAndMaterial.x + max(s0.depthAndMomentum.x, 1.0e-3) - planetRefDepthMeters;
-    const float e1 = s1.substrateAndMaterial.x + max(s1.depthAndMomentum.x, 1.0e-3) - planetRefDepthMeters;
-    const float e2 = s2.substrateAndMaterial.x + max(s2.depthAndMomentum.x, 1.0e-3) - planetRefDepthMeters;
+    const float e0 = computePlanetarySurfaceColumnElevationMeters(
+        s0.substrateAndMaterial.x, s0.depthAndMomentum.x, planetRefDepthMeters
+    );
+    const float e1 = computePlanetarySurfaceColumnElevationMeters(
+        s1.substrateAndMaterial.x, s1.depthAndMomentum.x, planetRefDepthMeters
+    );
+    const float e2 = computePlanetarySurfaceColumnElevationMeters(
+        s2.substrateAndMaterial.x, s2.depthAndMomentum.x, planetRefDepthMeters
+    );
     return (cw0 * e0 + cw1 * e1 + cw2 * e2) * invSum;
 }
 

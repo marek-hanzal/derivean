@@ -19,3 +19,12 @@ float computeLocalSurfaceColumnElevationMeters(
     return bedrockElevationMeters + planetaryFluidOffsetMeters +
         (max(fluidDepthMeters, minimumGeometricDepthMeters) - referenceDepthMeters);
 }
+
+// The D3 collar and the 1:1 horizon use the same geometric height of the live planet.
+float computePlanetarySurfaceColumnElevationMeters(
+    float bedrockElevationMeters,
+    float fluidDepthMeters,
+    float referenceDepthMeters
+) {
+    return bedrockElevationMeters + max(fluidDepthMeters, 0.0) - referenceDepthMeters;
+}

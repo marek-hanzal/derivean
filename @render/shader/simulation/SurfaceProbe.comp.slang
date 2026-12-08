@@ -1,6 +1,6 @@
 // GPU surface probe owns height sampling for crosshair targeting, capsule contact, and collision patches.
 // The shared samplers preserve D1–D3 interpolation and D3 live terrain morphing (#108, #110, #120, #127).
-// Ray traversal and foot support selection each have their own include. (692 lines).
+// Ray traversal and foot support selection each have their own include. (698 lines).
 #include "simulation/ContinuumViscosity.slang"
 #include "simulation/SurfaceColumnElevation.slang"
 
@@ -144,9 +144,15 @@ float2 evaluateLivePlanetDelaunaySurfaceDynamics(
     const PlanetCellState s0 = planetCellStates[asuint(matched.dualBasis0AndCell0Bits.w)];
     const PlanetCellState s1 = planetCellStates[asuint(matched.dualBasis1AndCell1Bits.w)];
     const PlanetCellState s2 = planetCellStates[asuint(matched.dualBasis2AndCell2Bits.w)];
-    const float e0 = s0.substrateAndMaterial.x + max(s0.depthAndMomentum.x, 1.0e-3) - planetRefDepthMeters;
-    const float e1 = s1.substrateAndMaterial.x + max(s1.depthAndMomentum.x, 1.0e-3) - planetRefDepthMeters;
-    const float e2 = s2.substrateAndMaterial.x + max(s2.depthAndMomentum.x, 1.0e-3) - planetRefDepthMeters;
+    const float e0 = computePlanetarySurfaceColumnElevationMeters(
+        s0.substrateAndMaterial.x, s0.depthAndMomentum.x, planetRefDepthMeters
+    );
+    const float e1 = computePlanetarySurfaceColumnElevationMeters(
+        s1.substrateAndMaterial.x, s1.depthAndMomentum.x, planetRefDepthMeters
+    );
+    const float e2 = computePlanetarySurfaceColumnElevationMeters(
+        s2.substrateAndMaterial.x, s2.depthAndMomentum.x, planetRefDepthMeters
+    );
     return float2(
         cw0 * e0 + cw1 * e1 + cw2 * e2,
         cw0 * s0.thermalAndRates.z + cw1 * s1.thermalAndRates.z + cw2 * s2.thermalAndRates.z

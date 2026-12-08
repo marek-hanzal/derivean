@@ -77,6 +77,8 @@ std::vector<engine::gpu::GpuSurfaceCellState> createProbeSamplingFixture() {
                     if (eastMeters >= 40.0f * spacingMeters) {
                         cell.fluidDepthMeters = 1.25f;
                         cell.depthRateMetersPerSecond = 4.0f;
+                    } else if (domainIndex == 3 && eastMeters < -16256.0f) {
+                        cell.fluidDepthMeters = 0.0f;
                     } else if (eastMeters < -40.0f * spacingMeters) {
                         cell.fluidDepthMeters = 0.00025f;
                     }
@@ -126,9 +128,9 @@ bool verifyProbeSamplingCase(
     const auto& column = report.inspectedVoxelColumn;
     const double bedrockAnomalyMeters =
         column.bedrockElevationMeters - engine::gpu::gpuSurfaceDomainReferenceDepthMeters[samplingCase.domainIndex];
-    // Compare the geometry to the reported column at the same hit. This fixture has no
-    // imported planetary depth offset or D3 collar morph. The tolerance covers interpolation
-    // and subtraction at the fixture's reference depths, and resolves a quarter-millimeter film.
+    // The test columns have no imported planetary depth offset. In the dry D3 collar,
+    // the planet and local columns have the same physical elevation. The tolerance covers
+    // interpolation and subtraction at the fixture's reference depths.
     constexpr double columnToleranceMeters = 0.00005;
     const double heightResidualMeters =
         column.continuousSurfaceHeightMeters - (bedrockAnomalyMeters + column.fluidDepthMeters);
@@ -196,6 +198,16 @@ bool verifySurfaceProbeSampling(const render::device::GraphicsDevice& graphicsDe
     worldState.isSimulationPaused = true;
     engine::world::switchActiveViewMode(worldState, engine::camera::ViewMode::SurfaceVoxels);
     worldState.cameraState.isWalkModeEnabled = false;
+    // The local D3 collar and its live planetary morph target are both flat and dry.
+    auto& planet = worldState.initialPlanetState;
+    std::ranges::fill(planet.bedrockElevationMeters, worldState.planetConfiguration.referenceFluidDepthMeters);
+    std::ranges::fill(planet.fluidDepthMeters, 0.0);
+    std::ranges::fill(planet.depthTemperatureProduct, 0.0);
+    std::ranges::fill(planet.depthRateMetersPerSecond, 0.0);
+    std::ranges::fill(planet.momentumComponentX, 0.0);
+    std::ranges::fill(planet.momentumComponentY, 0.0);
+    std::ranges::fill(planet.momentumComponentZ, 0.0);
+    worldState.currentPlanetState = planet;
     render::simulation::GpuSimulationEngine simulationEngine;
     if (!simulationEngine.initialize(graphicsDevice, worldState) ||
         !simulationEngine.uploadSurfaceStatesBlocking(createProbeSamplingFixture())) {
@@ -218,6 +230,7 @@ bool verifySurfaceProbeSampling(const render::device::GraphicsDevice& graphicsDe
         ProbeSamplingCase{"D2 smooth column", 322.0f, 0.0f, 2, 1.0f, 1.0f, 0.0f, 3.0f, false},
         ProbeSamplingCase{"D2 quarter-millimeter film", -336.0f, 0.0f, 2, 0.00025f, 0.00025f, 0.0f, 0.0f, false},
         ProbeSamplingCase{"D3 smooth column", 2576.0f, 0.0f, 3, 1.0f, 1.0f, 0.0f, 3.0f, false},
+        ProbeSamplingCase{"dry D3 collar at full planetary morph", -16352.0f, 0.0f, 3, 0.0f, 0.0f, 0.0f, 0.0f, false},
     };
     bool passed = true;
     for (const auto& samplingCase : samplingCases) {
