@@ -14,7 +14,12 @@ namespace derivean::simulation::settlingEnthalpy {
 
 [[nodiscard]] double computeCounterflowEnthalpyJoules(
     const CoupledSettlingConfiguration& configuration, double inwardVolumeCubicMeters,
-    const SettlingThermalShell& inner, const SettlingThermalShell& outer
+    mixtureCooling::MixtureEquilibrium inner, mixtureCooling::MixtureEquilibrium outer
+) noexcept;
+
+[[nodiscard]] double computeShellSettlingHeatJoules(
+    double densityContrast, double oldDensity, double innerRadiusMeters, double outerRadiusMeters, double volumeCubicMeters,
+    const SettlingFaceTransfer& inner, const SettlingFaceTransfer& outer
 ) noexcept;
 
 [[nodiscard]] std::optional<SettlingThermalShell> applyShellTransfers(

@@ -145,7 +145,7 @@ std::optional<SettlingInterfaceCoolingState> evaluateSettlingInterfaceCooling(
             const double moved = phaseMobility::limitMobileTransferCubicMeters(
                 step * flow.inwardRateCubicMetersPerSecond, outerMobile, innerMobile, outerVolume, innerVolume);
             const SettlingFaceTransfer transfer{.enclosedMassKilograms = interfaceMass, .inwardVolumeCubicMeters = moved,
-                .inwardEnthalpyJoules = computeCounterflowEnthalpyJoules(configuration, moved, inner, outer)};
+                .inwardEnthalpyJoules = computeCounterflowEnthalpyJoules(configuration, moved, inner.equilibrium, outer.equilibrium)};
             auto nextInner = applyShellTransfers(configuration, inner, lowerRadius, interfaceRadius, innerVolume,
                 {.enclosedMassKilograms = fixedInteriorMass}, transfer);
             auto nextOuter = applyShellTransfers(configuration, outer, interfaceRadius, radius, outerVolume, transfer, {});

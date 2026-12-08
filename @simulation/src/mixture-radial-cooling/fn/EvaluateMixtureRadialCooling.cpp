@@ -3,6 +3,7 @@
 #include "material/fn/BlackbodyRadiation.hpp"
 #include "mixture-radial-cooling/fn/AdvanceMixtureRadialCooling.hpp"
 #include "mixture-radial-cooling/fn/BuildMixtureCoolingShells.hpp"
+#include "radiating-surface/fn/ComputeRadiationResistanceLength.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -47,7 +48,8 @@ std::optional<MixtureRadialCoolingState> evaluateMixtureRadialCooling(
         return std::nullopt;
     }
     // Resolve the differential radiative resistance even for a non-radiating control.
-    const double radiationLength = conductivityWattsPerMeterKelvin * initialSurfaceTemperature / (4.0 * blackbodyFlux);
+    const double radiationLength = radiatingSurface::computeRadiationResistanceLengthMeters(
+        conductivityWattsPerMeterKelvin, initialSurfaceTemperature, blackbodyFlux);
     const double firstThickness = std::min(radius, radiationLength / samplesPerDoubling);
     const double growth = std::exp2(1.0 / samplesPerDoubling);
     auto shells = buildMixtureCoolingShells(configuration, source.shells, conductivityWattsPerMeterKelvin, firstThickness, growth);

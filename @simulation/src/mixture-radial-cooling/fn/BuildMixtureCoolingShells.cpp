@@ -57,7 +57,9 @@ std::vector<MixtureCoolingShell> buildMixtureCoolingShells(
                 outer.inwardConductanceWattsPerSquareMeterKelvin = conductivityWattsPerMeterKelvin * radiusRatio * radiusRatio /
                     (midpointDepth - outer.midpointDepthMeters);
             }
-            shells.push_back({midpointDepth, enthalpy, constituents, 0.0, 0.0, *equilibrium});
+            const double volumePerSquareMeter = (innerDepth - outerDepth) *
+                radialVolumeFactor(radius - outerDepth, radius - innerDepth) / (3.0 * radius * radius);
+            shells.push_back({midpointDepth, enthalpy, constituents, 0.0, 0.0, *equilibrium, innerDepth, volumePerSquareMeter});
             outerDepth = innerDepth;
             thickness *= growth;
         }

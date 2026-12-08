@@ -116,7 +116,7 @@ std::optional<SettlingRegion> evaluateSettlingRegion(
             face.inwardVolumeCubicMeters = face.inwardRateCubicMetersPerSecond * stepSeconds;
             transferred |= face.inwardVolumeCubicMeters != 0.0;
             face.inwardEnthalpyJoules = computeCounterflowEnthalpyJoules(configuration, face.inwardVolumeCubicMeters,
-                shells[faceIndex - 1U], shells[faceIndex]);
+                shells[faceIndex - 1U].equilibrium, shells[faceIndex].equilibrium);
         }
         if (!transferred) {
             break;

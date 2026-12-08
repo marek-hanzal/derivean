@@ -8,6 +8,7 @@
 #include "radial-cooling/fn/MeasureConvectiveHeat.hpp"
 #include "radial-cooling/fn/PrepareRadialConvection.hpp"
 #include "thermal-sphere/fn/BuildSphericalThermalReservoir.hpp"
+#include "radiating-surface/fn/ComputeRadiationResistanceLength.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -66,8 +67,8 @@ std::optional<RadialCoolingState> evaluateRadialCooling(
     }
 
     // Match the near-boundary resolution to the initial differential radiation resistance, k / (4 epsilon sigma T^3).
-    const double radiationLengthMeters = sphere.thermalConductivityWattsPerMeterKelvin * initialTemperature /
-        (4.0 * radiativeFlux);
+    const double radiationLengthMeters = radiatingSurface::computeRadiationResistanceLengthMeters(
+        sphere.thermalConductivityWattsPerMeterKelvin, initialTemperature, radiativeFlux);
     const double firstShellThicknessMeters = std::min(sphere.radiusMeters, radiationLengthMeters / samplesPerDoubling);
     const double growth = std::exp2(1.0 / samplesPerDoubling);
     auto shells = buildRadialShells(sphere, firstShellThicknessMeters, growth);

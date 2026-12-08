@@ -55,7 +55,7 @@ int runSettlingInterfaceCoolingTests() {
     };
     const double expectedTransfer = material.dispersedDensityKilogramsPerCubicMeter * specificLiquidEnthalpy(configuration.dispersedEnthalpy)
         - material.carrierDensityKilogramsPerCubicMeter * specificLiquidEnthalpy(configuration.carrierEnthalpy);
-    const double transfer = settlingEnthalpy::computeCounterflowEnthalpyJoules(configuration, 1.0, inner, outer);
+    const double transfer = settlingEnthalpy::computeCounterflowEnthalpyJoules(configuration, 1.0, inner.equilibrium, outer.equilibrium);
     expect(std::abs(transfer / expectedTransfer - 1.0) < 1.0e-14, "transport carries liquid enthalpy through mixed-phase cells");
 
     const auto initial = evaluateSettlingInterfaceCooling(configuration, 0.0, conductivity, emissivity);

@@ -14,6 +14,8 @@ struct MixtureCoolingShell {
     double inwardConductanceWattsPerSquareMeterKelvin = 0.0;
     double enthalpyChangeJoulesPerSquareMeter = 0.0;
     mixtureCooling::MixtureEquilibrium equilibrium;
+    double inwardBoundaryDepthMeters = 0.0;
+    double volumePerSquareMeter = 0.0;
 };
 
 } // namespace derivean::simulation::mixtureRadialCooling

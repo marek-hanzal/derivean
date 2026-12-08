@@ -1,0 +1,20 @@
+#pragma once
+
+#include "cooling-settling-sphere/schema/CoupledSphereShellReading.hpp"
+
+#include <vector>
+
+namespace derivean::simulation::coolingSettlingSphere {
+
+struct CoupledSphereState {
+    std::vector<CoupledSphereShellReading> shells;
+    double surfaceTemperatureKelvin;
+    double dispersedMassKilograms;
+    double carrierMassKilograms;
+    double depositedHeatJoules;
+    double enthalpyChangeJoules;
+    double bindingEnergyChangeJoules;
+    double emittedJoules;
+};
+
+} // namespace derivean::simulation::coolingSettlingSphere

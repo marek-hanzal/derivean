@@ -103,6 +103,14 @@ For each constituent, the mobile fraction of cell volume is its total volume fra
 
 Each accepted step transports the mobile material, deposits its gravitational work, then conducts and radiates heat from the updated enthalpies. The next step uses the resulting phase fractions. The step size resolves the settling crossing time and thermal diffusion time, and further reduces the step when the thermal solve requires it. Tests compare against the same initial conditions with an insulated surface and independently compare the change in gravitational binding energy, thermal enthalpy, and emitted heat. [Settling, material and cooling references](credits.md#magma-ocean-physics--material-properties)
 
+### Whole-sphere cooling and settling
+
+The short coupled experiment initializes a uniform sphere with the composition, temperature, viscosity and surface properties of the [two-layer comparison](#settling-across-a-cooling-interface). One surface-to-center mesh stores both constituent masses and enthalpy in each cell. Its first width follows the existing differential radiative resistance length, and the widths grow geometrically inward. Transport and conduction read the same local mixture equilibrium. The outer boundary radiates energy but closes material flow; the center closes both flows.
+
+Each shared face stores one bounded liquid counterflow and its enthalpy. An accepted CPU step applies equal and opposite intercell transfers and local gravitational heating before the implicit conduction and radiation step. The common step follows both the conductive refinement schedule and the active-face transport Courant limit. A rejected thermal or material trial keeps the previous state and retries a shorter step. The independent binding-energy integral, thermal enthalpy change and integrated radiation supply the energy balance.
+
+The first second resolves the qualitative freezing of near-surface iron and continuing liquid flow at depth. Doubling the resolution changes the surface temperature by less than 1 K and the emitted energy by less than 0.5%. The local amount of iron trapped in the thinnest surface cells remains resolution-sensitive. This experiment uses the existing continuous liquid-area closure on the graded grid.
+
 ## Module ownership
 
 | Module | Ownership |

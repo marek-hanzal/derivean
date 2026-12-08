@@ -15,11 +15,11 @@ double computeMixtureDensity(const dropletSettling::LiquidSettlingProperties& ma
 
 double computeCounterflowEnthalpyJoules(
     const CoupledSettlingConfiguration& configuration, double inwardVolumeCubicMeters,
-    const SettlingThermalShell& inner, const SettlingThermalShell& outer
+    mixtureCooling::MixtureEquilibrium inner, mixtureCooling::MixtureEquilibrium outer
 ) noexcept {
     const auto& material = configuration.sphere.material;
-    const auto& dispersedDonor = inwardVolumeCubicMeters > 0.0 ? outer.equilibrium : inner.equilibrium;
-    const auto& carrierDonor = inwardVolumeCubicMeters > 0.0 ? inner.equilibrium : outer.equilibrium;
+    const auto& dispersedDonor = inwardVolumeCubicMeters > 0.0 ? outer : inner;
+    const auto& carrierDonor = inwardVolumeCubicMeters > 0.0 ? inner : outer;
     const auto liquidEnthalpy = [&](const materialEnthalpy::MaterialEnthalpyProperties& constituent, double temperatureKelvin) {
         // At coexistence the mobile liquid carries the fusion energy of its own phase.
         return materialEnthalpy::computeMaterialSensibleEnthalpyJoulesPerKilogram(
@@ -32,6 +32,16 @@ double computeCounterflowEnthalpyJoules(
         material.carrierDensityKilogramsPerCubicMeter * carrierEnthalpy);
 }
 
+double computeShellSettlingHeatJoules(
+    double densityContrast, double oldDensity, double innerRadiusMeters, double outerRadiusMeters, double volumeCubicMeters,
+    const SettlingFaceTransfer& inner, const SettlingFaceTransfer& outer
+) noexcept {
+    const double densityChange = (outer.inwardVolumeCubicMeters - inner.inwardVolumeCubicMeters) / volumeCubicMeters * densityContrast;
+    const double innerMassChange = inner.inwardVolumeCubicMeters * densityContrast;
+    return gravity::computeShellRedistributionWorkJoules(innerRadiusMeters, outerRadiusMeters,
+        oldDensity + densityChange / 2.0, densityChange, inner.enclosedMassKilograms + innerMassChange / 2.0, innerMassChange);
+}
+
 std::optional<SettlingThermalShell> applyShellTransfers(
     const CoupledSettlingConfiguration& configuration, const SettlingThermalShell& shell,
     double innerRadiusMeters, double outerRadiusMeters, double volumeCubicMeters,
@@ -40,11 +50,9 @@ std::optional<SettlingThermalShell> applyShellTransfers(
     const auto& material = configuration.sphere.material;
     const double densityContrast = material.dispersedDensityKilogramsPerCubicMeter - material.carrierDensityKilogramsPerCubicMeter;
     const double fractionChange = (outer.inwardVolumeCubicMeters - inner.inwardVolumeCubicMeters) / volumeCubicMeters;
-    const double densityChange = fractionChange * densityContrast;
-    const double innerMassChange = inner.inwardVolumeCubicMeters * densityContrast;
     const double oldDensity = computeMixtureDensity(material, shell.dispersedVolumeFraction);
-    const double localHeat = gravity::computeShellRedistributionWorkJoules(innerRadiusMeters, outerRadiusMeters,
-        oldDensity + densityChange / 2.0, densityChange, inner.enclosedMassKilograms + innerMassChange / 2.0, innerMassChange);
+    const double localHeat = computeShellSettlingHeatJoules(
+        densityContrast, oldDensity, innerRadiusMeters, outerRadiusMeters, volumeCubicMeters, inner, outer);
     return equilibrateSettlingShell(configuration, volumeCubicMeters, shell.dispersedVolumeFraction + fractionChange,
         shell.thermalEnthalpyJoules + (outer.inwardEnthalpyJoules - inner.inwardEnthalpyJoules) + localHeat,
         shell.depositedHeatJoules + localHeat);
