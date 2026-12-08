@@ -1,6 +1,6 @@
 #pragma once
 
-#include "simulation/PhaseEquilibriumCommon.slang"
+#include "simulation/material/GpuMaterialParameters.slang"
 #include "world/PhysicalBlackbodyCommon.slang"
 #include "world/SkyRadiance.slang"
 #include "world/RefractedSolarDisc.slang"

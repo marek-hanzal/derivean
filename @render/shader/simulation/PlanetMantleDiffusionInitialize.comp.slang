@@ -5,15 +5,7 @@
 #include "simulation/PlanetMantleLayerState.slang"
 #include "simulation/PlanetMantleDiffusionCommon.slang"
 
-struct PlanetCellState {
-    float4 depthAndMomentum;
-    float4 thermalAndRates;
-    float4 substrateAndMaterial;
-    float4 radiativeBudget;
-    float4 doubleSingleLow;
-    float4 interiorThermalState;
-    float4 interiorEnergyLedger;
-};
+#include "simulation/planet/PlanetCellState.slang"
 
 struct PlanetMantleDiffusionInitializeUniforms {
     uint cellCount;

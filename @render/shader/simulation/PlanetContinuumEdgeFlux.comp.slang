@@ -1,24 +1,9 @@
 #include "simulation/HydrostaticReconstruction.slang"
-#include "simulation/PhaseEquilibriumCommon.slang"
+#include "simulation/material/SpecificEnthalpy.slang"
 
-struct PlanetEdgeGeometry {
-    uint firstCellIndex;
-    uint secondCellIndex;
-    float edgeLengthMeters;
-    float centerDistanceMeters;
-    float4 outwardFirst;
-    float4 outwardSecond;
-};
+#include "simulation/planet/PlanetEdgeGeometry.slang"
 
-struct PlanetCellState {
-    float4 depthAndMomentum;      // x = fluidDepth, yzw = momentum (m^2/s)
-    float4 thermalAndRates;       // x = depth*theta high, y = T, z = dh/dt, w = dT/dt
-    float4 substrateAndMaterial;  // x = bedrockElevation, y = solidFraction, z = gpuMaterialIndex, w = poreMoisture
-    float4 radiativeBudget;       // x = cumulativeRadiated high, y = outgoingLongwaveFlux, z = incomingShortwave, w = cumulativeSolar high
-    float4 doubleSingleLow;       // x = depth*theta low, y = cumulativeRadiated low, z = cumulativeSolar low, w = thermoMaterialIndex
-    float4 interiorThermalState;  // x = mantleDeltaT high, y = mantleDeltaT low, z = crustThicknessMeters, w = basalGeothermalFlux
-    float4 interiorEnergyLedger;  // x = cumRadiogenicDeltaT high, y = low, z = cumGeothermalDepthTheta high, w = low
-};
+#include "simulation/planet/PlanetCellState.slang"
 
 struct PlanetEdgeFlux {
     float4 scalarAndNormalFluxes; // x = volumeFlux, y = enthalpyFlux, z = netNormalFirst, w = netNormalSecond

@@ -1,5 +1,11 @@
-#include "simulation/InteriorThermalCommon.slang"
-#include "simulation/SolarInsolationCommon.slang"
+#include "simulation/insolation/SolarArcInsolation.slang"
+#include "simulation/interior/InteriorColumnStep.slang"
+#include "simulation/material/GpuMaterialParameters.slang"
+#include "simulation/material/PhaseEquilibrium.slang"
+#include "simulation/material/PhaseMaterialIdentity.slang"
+#include "simulation/material/SpecificEnthalpy.slang"
+#include "simulation/radiation/ColumnRadiativeBalance.slang"
+#include "simulation/radiation/PhaseCoupledRadiativeBalance.slang"
 #include "simulation/SurfaceThermalDepth.slang"
 
 struct SurfaceAnchorInteriorState {
@@ -7,29 +13,7 @@ struct SurfaceAnchorInteriorState {
     float4 mantleAndCrustState;         // x = mantleDelta (high), y = mantleDelta (low), z = crustThicknessMeters, w = currentMaterialIndex
 };
 
-struct RadiativeJumpUniforms {
-    uint elementCount;
-    float jumpDeltaSeconds;
-    float spaceBackgroundTemperatureKelvin;
-    float thermalMixedLayerReferenceDepthMeters;
-    float4 sunDirectionAndSolarConstant;
-    float4 solarArcPhaseParameters;
-    float4 solarArcGeometryParameters;
-    float4 surfaceAnchorDirection;
-    float4 interiorReservoirParameters;
-    float4 interiorCrustParameters;
-    float4 interiorConvectionParameters;
-    float4 surfaceInteriorAnchorState;
-    float4 interiorPlumeParameters;
-    float4 interiorTwoLayerParameters;
-    float4 interiorRayleighBenardParameters;
-    float4 interiorInverseHeatCapacitySplit;
-    float4 interiorRayleighPhysicsParameters;
-    float4 interiorDifferentiationDensityParameters;
-    float4 interiorDifferentiationRateParameters;
-    float4 interiorIsostasyParameters;
-    float4 interiorIsostasyBoundsParameters;
-};
+#include "simulation/radiation/RadiativeJumpUniforms.slang"
 
 #ifdef DERIVEAN_DXIL
 ConstantBuffer<RadiativeJumpUniforms> uniforms : register(b0, space2);

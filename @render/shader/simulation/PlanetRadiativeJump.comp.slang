@@ -1,60 +1,29 @@
-// Cohesive ping-pong deep-time planetary radiative + solar + 2-layer Rayleigh-Benard mantle convection + Slice 4.3 differentiation/isostasy shader (538 lines).
+// Deep-time planetary cell update. The interval forcing, mantle exchange, and committed material state use a single cell snapshot. (459 lines)
 #include "simulation/PlanetMantleLayerState.slang"
-#include "simulation/InteriorThermalCommon.slang"
-#include "simulation/SolarInsolationCommon.slang"
+#include "simulation/DoubleSingleCommon.slang"
+#include "simulation/insolation/SolarArcInsolation.slang"
+#include "simulation/interior/CrustDifferentiation.slang"
+#include "simulation/interior/InteriorColumnStep.slang"
+#include "simulation/interior/MantleConvection.slang"
+#include "simulation/interior/MantleInlineDiffusion.slang"
+#include "simulation/interior/RadiogenicHeating.slang"
+#include "simulation/material/GpuMaterialParameters.slang"
+#include "simulation/material/PhaseEquilibrium.slang"
+#include "simulation/material/PhaseMaterialIdentity.slang"
+#include "simulation/material/SpecificEnthalpy.slang"
+#include "simulation/radiation/BackgroundRadiativeExchange.slang"
+#include "simulation/radiation/ColumnRadiativeBalance.slang"
+#include "simulation/radiation/PhaseCoupledRadiativeBalance.slang"
 
-struct PlanetCellTopology {
-    float4 directionAndInverseArea;
-    float4 areaAndCounts;
-    uint4 incidentEdgesLow;
-    uint4 incidentEdgesHigh;
-    float4 incidentSignsLow;
-    float4 incidentSignsHigh;
-};
+#include "simulation/planet/PlanetCellTopology.slang"
 
-struct PlanetEdgeGeometry {
-    uint firstCellIndex;
-    uint secondCellIndex;
-    float edgeLengthMeters;
-    float centerDistanceMeters;
-    float4 outwardFirst;
-    float4 outwardSecond;
-};
+#include "simulation/planet/PlanetEdgeGeometry.slang"
 
-struct PlanetCellState {
-    float4 depthAndMomentum;
-    float4 thermalAndRates;
-    float4 substrateAndMaterial;
-    float4 radiativeBudget;
-    float4 doubleSingleLow;
-    float4 interiorThermalState;
-    float4 interiorEnergyLedger;
-};
+#include "simulation/planet/PlanetCellState.slang"
 
-struct RadiativeJumpUniforms {
-    uint elementCount;
-    float jumpDeltaSeconds;
-    float spaceBackgroundTemperatureKelvin;
-    float thermalMixedLayerReferenceDepthMeters;
-    float4 sunDirectionAndSolarConstant;
-    float4 solarArcPhaseParameters;
-    float4 solarArcGeometryParameters;
-    float4 surfaceAnchorDirection;
-    float4 interiorReservoirParameters;
-    float4 interiorCrustParameters;
-    float4 interiorConvectionParameters;
-    float4 surfaceInteriorAnchorState;
-    float4 interiorPlumeParameters;
-    float4 interiorTwoLayerParameters;
-    float4 interiorRayleighBenardParameters;
-    float4 interiorInverseHeatCapacitySplit;
-    float4 interiorRayleighPhysicsParameters;
-    float4 interiorDifferentiationDensityParameters;
-    float4 interiorDifferentiationRateParameters;
-    float4 interiorIsostasyParameters;
-    float4 interiorIsostasyBoundsParameters;
-    uint4 crustAgeDurationWords;
-};
+#define DERIVEAN_PLANET_RADIATIVE_JUMP
+#include "simulation/radiation/RadiativeJumpUniforms.slang"
+#undef DERIVEAN_PLANET_RADIATIVE_JUMP
 
 struct PlanetMantleDiffusionState {
     float4 upperAndLowerDoubleSingle;
@@ -222,28 +191,12 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
          uniforms.interiorTwoLayerParameters.w > 0.0);
     if (twoLayerMantleActive && mantleDiffusionAppliedExternally) {
         const PlanetMantleDiffusionState diffusionIncrement = planetMantleDiffusionIncrements[cellIndex];
-        if (diffusionIncrement.upperAndLowerDoubleSingle.x != 0.0) {
-            addDoubleSingleFastMathSafe(mantleDeltaHigh, mantleDeltaLow, diffusionIncrement.upperAndLowerDoubleSingle.x);
-        }
-        if (diffusionIncrement.upperAndLowerDoubleSingle.y != 0.0) {
-            addDoubleSingleFastMathSafe(mantleDeltaHigh, mantleDeltaLow, diffusionIncrement.upperAndLowerDoubleSingle.y);
-        }
-        if (diffusionIncrement.upperAndLowerDoubleSingle.z != 0.0) {
-            addDoubleSingleFastMathSafe(lowerMantleDeltaHigh, lowerMantleDeltaLow, diffusionIncrement.upperAndLowerDoubleSingle.z);
-        }
-        if (diffusionIncrement.upperAndLowerDoubleSingle.w != 0.0) {
-            addDoubleSingleFastMathSafe(lowerMantleDeltaHigh, lowerMantleDeltaLow, diffusionIncrement.upperAndLowerDoubleSingle.w);
-        }
-        if (diffusionIncrement.broadDoubleSingleAndReserved.x != 0.0) {
-            addDoubleSingleFastMathSafe(
-                broadUpperMantleDeltaHigh, broadUpperMantleDeltaLow, diffusionIncrement.broadDoubleSingleAndReserved.x
-            );
-        }
-        if (diffusionIncrement.broadDoubleSingleAndReserved.y != 0.0) {
-            addDoubleSingleFastMathSafe(
-                broadUpperMantleDeltaHigh, broadUpperMantleDeltaLow, diffusionIncrement.broadDoubleSingleAndReserved.y
-            );
-        }
+        applyMantleDiffusionIncrements(
+            diffusionIncrement.upperAndLowerDoubleSingle.xy, diffusionIncrement.upperAndLowerDoubleSingle.zw,
+            diffusionIncrement.broadDoubleSingleAndReserved.xy,
+            mantleDeltaHigh, mantleDeltaLow, lowerMantleDeltaHigh, lowerMantleDeltaLow,
+            broadUpperMantleDeltaHigh, broadUpperMantleDeltaLow
+        );
     } else if (applyInlineLateralDiffusion) {
         const PlanetCellTopology topology = planetTopology[cellIndex];
         const uint edgeIndices[6] = {
@@ -267,12 +220,11 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
         const float selfLowerTemperature =
             currentMantleLayer.lowerAndBroadState.x + currentMantleLayer.lowerAndBroadState.y;
         const float2 selfBroadState = currentMantleLayer.lowerAndBroadState.zw;
-        float accumulatedUpperFluxHigh = 0.0;
-        float accumulatedUpperFluxLow = 0.0;
-        float accumulatedLowerFluxHigh = 0.0;
-        float accumulatedLowerFluxLow = 0.0;
-        float accumulatedBroadFluxHigh = 0.0;
-        float accumulatedBroadFluxLow = 0.0;
+        const float3 thermalDiffusivity = float3(uniforms.interiorPlumeParameters.w, uniforms.interiorTwoLayerParameters.zw);
+        MantleEdgeFluxAccumulator accumulatedFlux;
+        accumulatedFlux.upper = float2(0.0);
+        accumulatedFlux.lower = float2(0.0);
+        accumulatedFlux.broad = float2(0.0);
         for (uint slotIndex = 0u; slotIndex < incidentCount; ++slotIndex) {
             const PlanetEdgeGeometry edge = planetEdges[edgeIndices[slotIndex]];
             const bool isCurrentCellFirst = (edge.firstCellIndex == cellIndex);
@@ -292,48 +244,17 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
                 (firstBroadState.x - secondBroadState.x) +
                 (firstBroadState.y - secondBroadState.y);
 
-            const float upperFlux = computePassiveMantleEdgeDiffusiveFluxGpu(
-                uniforms.interiorPlumeParameters.w, firstUpper, secondUpper,
-                edge.edgeLengthMeters, edge.centerDistanceMeters
+            accumulateMantleEdgeDiffusion(
+                edge, edgeSigns[slotIndex], thermalDiffusivity,
+                firstUpper, secondUpper, firstLower, secondLower, broadDifference, accumulatedFlux
             );
-            const float lowerFlux = computePassiveMantleEdgeDiffusiveFluxGpu(
-                uniforms.interiorTwoLayerParameters.z, firstLower, secondLower,
-                edge.edgeLengthMeters, edge.centerDistanceMeters
-            );
-            const float broadFlux = computePassiveMantleEdgeDiffusiveFluxGpu(
-                uniforms.interiorTwoLayerParameters.w, broadDifference, 0.0,
-                edge.edgeLengthMeters, edge.centerDistanceMeters
-            );
-            const float edgeSign = edgeSigns[slotIndex];
-            addDoubleSingleFastMathSafe(accumulatedUpperFluxHigh, accumulatedUpperFluxLow, -edgeSign * upperFlux);
-            addDoubleSingleFastMathSafe(accumulatedLowerFluxHigh, accumulatedLowerFluxLow, -edgeSign * lowerFlux);
-            addDoubleSingleFastMathSafe(accumulatedBroadFluxHigh, accumulatedBroadFluxLow, -edgeSign * broadFlux);
         }
         const float timeOverArea = uniforms.jumpDeltaSeconds * topology.directionAndInverseArea.w;
-        const float upperLateralHigh = accumulatedUpperFluxHigh * timeOverArea;
-        const float upperLateralLow = accumulatedUpperFluxLow * timeOverArea;
-        const float lowerLateralHigh = accumulatedLowerFluxHigh * timeOverArea;
-        const float lowerLateralLow = accumulatedLowerFluxLow * timeOverArea;
-        const float broadLateralHigh = accumulatedBroadFluxHigh * timeOverArea;
-        const float broadLateralLow = accumulatedBroadFluxLow * timeOverArea;
-        if (upperLateralHigh != 0.0) {
-            addDoubleSingleFastMathSafe(mantleDeltaHigh, mantleDeltaLow, upperLateralHigh);
-        }
-        if (upperLateralLow != 0.0) {
-            addDoubleSingleFastMathSafe(mantleDeltaHigh, mantleDeltaLow, upperLateralLow);
-        }
-        if (lowerLateralHigh != 0.0) {
-            addDoubleSingleFastMathSafe(lowerMantleDeltaHigh, lowerMantleDeltaLow, lowerLateralHigh);
-        }
-        if (lowerLateralLow != 0.0) {
-            addDoubleSingleFastMathSafe(lowerMantleDeltaHigh, lowerMantleDeltaLow, lowerLateralLow);
-        }
-        if (broadLateralHigh != 0.0) {
-            addDoubleSingleFastMathSafe(broadUpperMantleDeltaHigh, broadUpperMantleDeltaLow, broadLateralHigh);
-        }
-        if (broadLateralLow != 0.0) {
-            addDoubleSingleFastMathSafe(broadUpperMantleDeltaHigh, broadUpperMantleDeltaLow, broadLateralLow);
-        }
+        applyMantleDiffusionIncrements(
+            accumulatedFlux.upper * timeOverArea, accumulatedFlux.lower * timeOverArea, accumulatedFlux.broad * timeOverArea,
+            mantleDeltaHigh, mantleDeltaLow, lowerMantleDeltaHigh, lowerMantleDeltaLow,
+            broadUpperMantleDeltaHigh, broadUpperMantleDeltaLow
+        );
     }
     float replenishedUpperMantleFraction = 0.0;
     if (twoLayerMantleActive) {

@@ -2,7 +2,7 @@
 // Shared 64-bit exact fixed-point (Q23.40: range +/-8.38e6 K, quantum 2^-40 K ~= 9.09e-13 K) arithmetic
 // for fast-math-immune, bit-identically conservative GPU Chebyshev mantle diffusion on orthogonal SCVT meshes
 // (Droniou 2014; Tal-Ezer & Kosloff 1984; Bergamaschi & Vianello 2000; Dekker 1971).
-#include "simulation/RadiativeTransferCommon.slang"
+#include "simulation/DoubleSingleCommon.slang"
 #include "simulation/WideUnsignedMultiply.slang"
 
 struct PlanetMantleDiffusionStencil {

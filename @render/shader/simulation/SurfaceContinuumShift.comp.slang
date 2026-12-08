@@ -1,8 +1,16 @@
-// Cohesive coordinate-preserving GPU surface domain shift with route-independent differential base-terrain
-// inheritance (#113), 48-bit conservative parent enthalpy handoff, exact GPU Delaunay patch, sphere-anchored
-// crust relief, and shift ledger (639 lines).
-#include "simulation/PhaseEquilibriumCommon.slang"
-#include "simulation/SurfaceDelaunayPatchCommon.slang"
+// A domain shift chooses authoritative retained, parent or base terrain state and records its transfer in one destination pass (#113). (647 lines)
+#include "simulation/material/GpuMaterialParameters.slang"
+#include "simulation/material/PhaseEquilibrium.slang"
+#include "simulation/material/PhaseMaterialIdentity.slang"
+#include "simulation/material/SpecificEnthalpy.slang"
+#include "simulation/radiation/RadiativeBudgetArithmetic.slang"
+#include "simulation/math/DoubleSingleProductPlusResidual.slang"
+#include "simulation/surface/planetPatch/AuthoritativeBaseSurfaceSample.slang"
+#include "simulation/surface/planetPatch/EvaluateAuthoritativeBaseSurface.slang"
+#include "simulation/surface/planetPatch/PlanetDelaunayTriangle.slang"
+#include "simulation/surface/planetPatch/SamplePlanetDelaunayPatch.slang"
+#include "simulation/surface/planetPatch/SphereAnchoredCrustRelief.slang"
+#include "simulation/surface/planetPatch/SurfaceDelaunaySample.slang"
 #include "simulation/SurfaceThermalDepth.slang"
 #include "simulation/SurfaceCellState.slang"
 #include "simulation/SurfaceDomainLedgerCommon.slang"

@@ -1,4 +1,4 @@
-// Cohesive RAII owner for SDL_GPUDevice, swapchain/depth targets, embedded shader/buffer creation, and device-lifetime pipeline caches (401 lines).
+// Cohesive RAII owner for SDL_GPUDevice, swapchain/depth targets, embedded shader/buffer creation, and device-lifetime pipeline caches (397 lines).
 #include "device/service/GraphicsDevice.hpp"
 
 #include "resource/fn/EmbeddedResources.hpp"
@@ -9,19 +9,23 @@
 
 namespace derivean::render::device {
 
+namespace {
+
+#if defined(__APPLE__)
+constexpr SDL_GPUShaderFormat embeddedShaderFormat = SDL_GPU_SHADERFORMAT_METALLIB;
+#else
+constexpr SDL_GPUShaderFormat embeddedShaderFormat = SDL_GPU_SHADERFORMAT_DXIL;
+#endif
+
+} // namespace
+
 GraphicsDevice::~GraphicsDevice() {
     shutdown();
 }
 
 bool GraphicsDevice::initialize(SDL_Window* window) {
     window_ = window;
-#if defined(__APPLE__)
-    const SDL_GPUShaderFormat shaderFormat = SDL_GPU_SHADERFORMAT_MSL;
-#else
-    const SDL_GPUShaderFormat shaderFormat = SDL_GPU_SHADERFORMAT_DXIL;
-#endif
-
-    gpuDevice_ = SDL_CreateGPUDevice(shaderFormat, false, nullptr);
+    gpuDevice_ = SDL_CreateGPUDevice(embeddedShaderFormat, false, nullptr);
     if (gpuDevice_ == nullptr) {
         std::fprintf(stderr, "[render] SDL_CreateGPUDevice failed: %s\n", SDL_GetError());
         return false;
@@ -160,11 +164,7 @@ SDL_GPUShader* GraphicsDevice::createEmbeddedShader(const ShaderLoadSpecificatio
     shaderInfo.num_storage_buffers = specification.storageBufferCount;
     shaderInfo.num_uniform_buffers = specification.uniformBufferCount;
     shaderInfo.entrypoint = (specification.shaderStage == SDL_GPU_SHADERSTAGE_VERTEX) ? "vsMain" : "fsMain";
-#if defined(__APPLE__)
-    shaderInfo.format = SDL_GPU_SHADERFORMAT_MSL;
-#else
-    shaderInfo.format = SDL_GPU_SHADERFORMAT_DXIL;
-#endif
+    shaderInfo.format = embeddedShaderFormat;
 
     SDL_GPUShader* shaderHandle = SDL_CreateGPUShader(gpuDevice_, &shaderInfo);
     if (shaderHandle == nullptr) {
@@ -191,11 +191,7 @@ SDL_GPUComputePipeline* GraphicsDevice::createEmbeddedComputePipeline(
     pipelineInfo.code = resourceView.dataPointer;
     pipelineInfo.code_size = resourceView.byteCount;
     pipelineInfo.entrypoint = "csMain";
-#if defined(__APPLE__)
-    pipelineInfo.format = SDL_GPU_SHADERFORMAT_MSL;
-#else
-    pipelineInfo.format = SDL_GPU_SHADERFORMAT_DXIL;
-#endif
+    pipelineInfo.format = embeddedShaderFormat;
     pipelineInfo.num_readonly_storage_buffers = specification.readOnlyStorageBufferCount;
     pipelineInfo.num_readwrite_storage_buffers = specification.readWriteStorageBufferCount;
     pipelineInfo.num_uniform_buffers = specification.uniformBufferCount;

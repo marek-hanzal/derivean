@@ -1,4 +1,11 @@
-#include "simulation/SurfaceContinuumCommon.slang"
+#include "simulation/radiation/RadiativeBudgetArithmetic.slang"
+#include "simulation/material/SpecificEnthalpy.slang"
+#include "simulation/material/PhaseEquilibrium.slang"
+#include "simulation/DoubleSingleCommon.slang"
+#include "simulation/surface/transport/AdvanceSurfaceCellSubstep.slang"
+#include "simulation/surface/SurfaceGridAddressing.slang"
+#include "simulation/SurfaceCellState.slang"
+#include "simulation/surface/transport/SurfaceTransportLimits.slang"
 #include "simulation/SurfaceCouplingRing.slang"
 #include "simulation/SurfaceDomainLedgerCommon.slang"
 

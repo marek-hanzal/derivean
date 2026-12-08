@@ -1,4 +1,5 @@
 // Fullscreen sky, sidereal stars, and bulk colour for uncovered underwater rays.
+#include "simulation/material/PhaseMaterialIdentity.slang"
 #include "world/CameraDisplayTransform.slang"
 #include "SiderealStarfield.slang"
 #include "CameraSubmergenceState.slang"

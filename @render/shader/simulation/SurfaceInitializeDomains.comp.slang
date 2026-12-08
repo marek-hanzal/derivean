@@ -1,7 +1,13 @@
 // GPU-authoritative single-pass 4-domain surface initializer sharing exact PhaseEquilibriumCommon and
 // evaluateAuthoritativeBaseSurfaceSampleCommon rules with SurfaceContinuumShift.comp (#112, #113, #129).
-#include "simulation/PhaseEquilibriumCommon.slang"
-#include "simulation/SurfaceDelaunayPatchCommon.slang"
+#include "simulation/material/GpuMaterialParameters.slang"
+#include "simulation/material/PhaseEquilibrium.slang"
+#include "simulation/material/PhaseMaterialIdentity.slang"
+#include "simulation/math/DoubleSingleProductPlusResidual.slang"
+#include "simulation/surface/planetPatch/AuthoritativeBaseSurfaceSample.slang"
+#include "simulation/surface/planetPatch/EvaluateAuthoritativeBaseSurface.slang"
+#include "simulation/surface/planetPatch/PlanetDelaunayTriangle.slang"
+#include "simulation/surface/planetPatch/SamplePlanetDelaunayPatch.slang"
 #include "simulation/SurfaceCellState.slang"
 
 struct SurfaceInitializeUniforms {

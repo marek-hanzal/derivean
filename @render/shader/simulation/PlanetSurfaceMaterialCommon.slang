@@ -1,6 +1,7 @@
 #pragma once
 
-#include "simulation/PhaseEquilibriumCommon.slang"
+#include "simulation/material/GpuMaterialParameters.slang"
+#include "simulation/material/PhaseMaterialIdentity.slang"
 
 uint selectDominantPlanetSurfaceMaterialIndex(float3 weights, uint3 materialIndices) {
     // Match the committed planet inspector's categorical selection, including ties on triangle edges.
