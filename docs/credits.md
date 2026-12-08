@@ -24,6 +24,13 @@ References to the retired local surface, shadow cascades, and anchor reprojectio
 - **Ling, S. J., Sanny, J., & Moebs, W. (2016).** *University Physics, Volume 1*. OpenStax. [§6.2 Inclined-plane force components](https://openstax.org/books/university-physics-volume-1/pages/6-2-friction) and [§7.2 Work and kinetic energy](https://openstax.org/books/university-physics-volume-1/pages/7-2-kinetic-energy-and-the-work-energy-theorem).
   - **Informs:** The gravity component and work balance in `@simulation/src/inclined-shear-release/fn/EvaluateInclinedShearRelease.cpp`. The shear reaction comes from the existing elastic-plastic law.
 
+## Dry granular transport
+
+- **Sauret, A., Balmforth, N. J., Caulfield, C. P., & McElwaine, J. N. (2014).** *Bulldozing of granular material*. Journal of Fluid Mechanics, 748, 143–174. [Article](https://doi.org/10.1017/jfm.2014.181), [Table 1](https://arxiv.org/pdf/1405.0183#page=5).
+  - **Informs:** The aquarium sand bulk-density range, grain size and slow-drum start and stop angles in `@simulation/src/granular-material/constant/AquariumSandReference.hpp`. The 138 mm drum bore and 1 kg experimental mass set the scale of the two-cell fixture.
+- **Thompson, A., & Taylor, B. N. (2008).** *Guide for the Use of the International System of Units (SI)*. NIST Special Publication 811. [Appendix B.8](https://www.nist.gov/pml/special-publication-811/nist-guide-si-appendix-b8).
+  - **Informs:** The conventional standard gravity in `@simulation/src/gravity/constant/StandardGravity.hpp`.
+
 ## Viscous loading
 
 - **MIT OpenCourseWare (2013).** *Couette & Poiseuille Flows.* MIT 2.25 Advanced Fluid Mechanics, handout dated 2008. [Course notes](https://ocw.mit.edu/courses/2-25-advanced-fluid-mechanics-fall-2013/1a114d602956fa0dd328155f9b45f93d_MIT2_25F13_Couet_and_Pois.pdf#page=1).

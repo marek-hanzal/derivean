@@ -1,6 +1,7 @@
 #pragma once
 
 #include "astronomy/type/PlanetaryOrbitConfiguration.hpp"
+#include "gravity/constant/StandardGravity.hpp"
 #include "interior/type/PlanetInteriorConfiguration.hpp"
 #include "material/constant/ThermodynamicConstants.hpp"
 #include "material/type/MaterialIdentifier.hpp"
@@ -18,7 +19,7 @@ struct PlanetConfiguration {
 
     // Mean Earth reference parameters (Moritz 2000, GRS80).
     double planetRadiusMeters = 6371000.0;
-    double surfaceGravityMetersPerSecondSquared = 9.80665;
+    double surfaceGravityMetersPerSecondSquared = gravity::standardGravityMetersPerSecondSquared;
 
     // Default initial planetary continuum material (Year-0 post-Theia molten ultramafic silicate mantle,
     // Solomatov 2000; Elkins-Tanton 2012). Switching to Water or Sand runs the exact same continuum solver.
