@@ -8,6 +8,8 @@ namespace derivean::simulation::radialCooling {
 struct RadialCoolingState {
     radiativeCooling::RadiativeCoolingState surface;
     InteriorTemperatureReadings interior;
+    double surfaceMeltFraction;
+    double initialEnergyJoulesPerSquareMeter;
     double interiorEnergyLossJoulesPerSquareMeter;
 };
 

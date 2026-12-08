@@ -174,6 +174,10 @@ void applyTelemetryReportToDocument(
         std::snprintf(formattedText, sizeof(formattedText), "%.1f K", *surfaceTemperatureKelvin);
         setDocumentElementText(document, "thermal-globe-temperature", formattedText);
     }
+    if (const auto surfaceMeltFraction = report.radiatingSurfaceMeltFraction) {
+        std::snprintf(formattedText, sizeof(formattedText), "%.1f%%", 100.0 * *surfaceMeltFraction);
+        setDocumentElementText(document, "thermal-globe-surface-melt-fraction", formattedText);
+    }
     if (const auto& interior = report.interiorTemperatures) {
         std::snprintf(formattedText, sizeof(formattedText), "%.4f K", report.planetDiagnostics.meanTemperatureKelvin);
         setDocumentElementText(document, "thermal-globe-mean-temperature", formattedText);
@@ -183,6 +187,16 @@ void applyTelemetryReportToDocument(
         setDocumentElementText(document, "thermal-globe-probe-temperature", formattedText);
         std::snprintf(formattedText, sizeof(formattedText), "%.1f K", interior->centerTemperatureKelvin);
         setDocumentElementText(document, "thermal-globe-center-temperature", formattedText);
+        std::snprintf(formattedText, sizeof(formattedText), "Melt fraction at %.0f m", interior->observationDepthMeters);
+        setDocumentElementText(document, "thermal-globe-probe-melt-label", formattedText);
+        std::snprintf(formattedText, sizeof(formattedText), "%.1f%%", 100.0 * interior->sampledMeltFraction);
+        setDocumentElementText(document, "thermal-globe-probe-melt-fraction", formattedText);
+        if (interior->solidSurfaceDepthMeters < 1.0) {
+            std::snprintf(formattedText, sizeof(formattedText), "%.1f cm", 100.0 * interior->solidSurfaceDepthMeters);
+        } else {
+            std::snprintf(formattedText, sizeof(formattedText), "%.2f m", interior->solidSurfaceDepthMeters);
+        }
+        setDocumentElementText(document, "thermal-globe-solid-surface-depth", formattedText);
     }
     if (auto* power = document.GetElementById("thermal-globe-power")) {
         std::snprintf(formattedText, sizeof(formattedText), "%.4e W", report.planetDiagnostics.instantaneousRadiatedPowerWatts);

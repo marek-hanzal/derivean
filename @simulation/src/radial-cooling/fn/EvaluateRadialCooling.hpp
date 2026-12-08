@@ -4,11 +4,12 @@
 #include "thermal-sphere/schema/ThermalSphereProperties.hpp"
 
 #include <cstdint>
+#include <optional>
 
 namespace derivean::simulation::radialCooling {
 
 // Positive material properties and radius, nonnegative age and observation depth, and at least one sample per doubling.
-[[nodiscard]] RadialCoolingState evaluateRadialCooling(
+[[nodiscard]] std::optional<RadialCoolingState> evaluateRadialCooling(
     const thermalSphere::ThermalSphereProperties& sphere,
     double elapsedSeconds,
     double observationDepthMeters,

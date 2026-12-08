@@ -1,5 +1,6 @@
 #pragma once
 
+#include "phase-change/constant/DryPeridotitePhaseChange.hpp"
 #include "thermal-sphere/schema/ThermalSphereProperties.hpp"
 
 namespace derivean::simulation::thermalSphere {
@@ -13,6 +14,7 @@ inline constexpr ThermalSphereProperties referenceThermalSphere{
     .initialTemperatureKelvin = 4'000.0,                  // Their hot reference temperature at the reservoir's top boundary.
     .emissivity = 1.0,                                  // Ideal blackbody limit of the Stefan–Boltzmann law.
     .thermalConductivityWattsPerMeterKelvin = 5.0,       // Monteux, Qaddah & Andrault (2023), Table 1.
+    .phaseChange = phaseChange::dryPeridotitePhaseChange,
 };
 
 } // namespace derivean::simulation::thermalSphere

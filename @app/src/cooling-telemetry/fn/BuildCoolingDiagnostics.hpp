@@ -7,7 +7,6 @@ namespace derivean::application::ui {
 
 [[nodiscard]] simulation::planet::PlanetDiagnostics buildCoolingDiagnostics(
     const simulation::radialCooling::RadialCoolingState& coolingState,
-    double initialEnergyJoulesPerSquareMeter,
     double radiatingAreaSquareMeters
 ) noexcept;
 

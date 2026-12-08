@@ -1,5 +1,7 @@
 #pragma once
 
+#include "phase-change/schema/PhaseChangeProperties.hpp"
+
 namespace derivean::simulation::thermalSphere {
 
 struct ThermalSphereProperties {
@@ -8,7 +10,8 @@ struct ThermalSphereProperties {
     double specificHeatCapacityJoulesPerKilogramKelvin;
     double initialTemperatureKelvin;
     double emissivity;
-    double thermalConductivityWattsPerMeterKelvin = 0.0;
+    double thermalConductivityWattsPerMeterKelvin;
+    phaseChange::PhaseChangeProperties phaseChange;
 };
 
 } // namespace derivean::simulation::thermalSphere

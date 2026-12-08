@@ -43,16 +43,19 @@ bool verifyThermalGlobeTime(const render::device::GraphicsDevice& graphicsDevice
             simulation::thermalSphere::referenceThermalSphere, worldState.elapsedSimulationSeconds,
             simulation::radialCooling::referenceInteriorProbeDepthMeters
         );
+        if (!state) {
+            return false;
+        }
         engine::world::FrameDiagnosticReport report{};
         report.worldElapsedSimulationClock = worldState.elapsedSimulationClock;
         report.isSimulationPaused = worldState.isSimulationPaused;
         report.radiatingBodyMassKilograms = sphere.massKilograms;
-        report.radiatingSurfaceTemperatureKelvin = state.surface.temperatureKelvin;
-        report.interiorTemperatures = state.interior;
-        report.planetDiagnostics = ui::buildCoolingDiagnostics(
-            state, sphere.surfaceEnergyBudget.initialEnergyJoulesPerSquareMeter, sphere.radiatingAreaSquareMeters
-        );
+        report.radiatingSurfaceTemperatureKelvin = state->surface.temperatureKelvin;
+        report.radiatingSurfaceMeltFraction = state->surfaceMeltFraction;
+        report.interiorTemperatures = state->interior;
+        report.planetDiagnostics = ui::buildCoolingDiagnostics(*state, sphere.radiatingAreaSquareMeters);
         diagnosticHud.updateTelemetry(report);
+        return true;
     };
     const auto click = [&](const char* identifier) {
         context->Update();
@@ -71,36 +74,43 @@ bool verifyThermalGlobeTime(const render::device::GraphicsDevice& graphicsDevice
         event.button.type = SDL_EVENT_MOUSE_BUTTON_UP;
         input::handleDesktopEvent(event, nullptr, diagnosticHud, worldState, inputState, viewport);
         engine::world::applyDirectTimeJump(worldState);
-        publish();
-        return true;
+        return publish();
     };
 
-    publish();
+    if (!publish()) {
+        return false;
+    }
     auto* time = document->GetElementById("simulation-time");
     auto* temperature = document->GetElementById("thermal-globe-temperature");
     auto* meanTemperature = document->GetElementById("thermal-globe-mean-temperature");
     auto* mass = document->GetElementById("thermal-globe-mass");
     auto* subsurface = document->GetElementById("thermal-globe-probe-temperature");
     auto* center = document->GetElementById("thermal-globe-center-temperature");
-    const bool passed = time != nullptr && temperature != nullptr && mass != nullptr &&
+    auto* surfaceMelt = document->GetElementById("thermal-globe-surface-melt-fraction");
+    auto* subsurfaceMelt = document->GetElementById("thermal-globe-probe-melt-fraction");
+    auto* solidDepth = document->GetElementById("thermal-globe-solid-surface-depth");
+    const bool passed = surfaceMelt != nullptr && subsurfaceMelt != nullptr && solidDepth != nullptr && time != nullptr && temperature != nullptr && mass != nullptr &&
         meanTemperature != nullptr && subsurface != nullptr && center != nullptr &&
         mass->GetInnerRML() == "3.2496e+24 kg" &&
         time->GetInnerRML() == "0.0 s" && temperature->GetInnerRML() == "4000.0 K" &&
-        meanTemperature->GetInnerRML() == "4000.0000 K" &&
+        meanTemperature->GetInnerRML() == "4000.0000 K" && surfaceMelt->GetInnerRML() == "100.0%" &&
+        solidDepth->GetInnerRML() == "0.0 cm" &&
         click("jump-one-day") && worldState.elapsedSimulationSeconds == 86400.0 &&
-        time->GetInnerRML() == "1.00 d" && temperature->GetInnerRML() == "814.3 K" &&
+        time->GetInnerRML() == "1.00 d" && temperature->GetInnerRML() == "822.6 K" &&
+        surfaceMelt->GetInnerRML() == "0.0%" && subsurfaceMelt->GetInnerRML() == "100.0%" &&
+        solidDepth->GetInnerRML() == "10.5 cm" &&
         meanTemperature->GetInnerRML() == "3999.9994 K" &&
         click("reset-time") &&
         click("jump-hundred-days") && worldState.elapsedSimulationSeconds == 100.0 * 86400.0 &&
-        time->GetInnerRML() == "100.00 d" && temperature->GetInnerRML() == "467.5 K" &&
+        time->GetInnerRML() == "100.00 d" && temperature->GetInnerRML() == "472.6 K" &&
         click("reset-time") && worldState.elapsedSimulationSeconds == 0.0 &&
         time->GetInnerRML() == "0.0 s" && temperature->GetInnerRML() == "4000.0 K" &&
         click("jump-ten-years") && worldState.elapsedSimulationSeconds == 315'576'000.0 &&
-        time->GetInnerRML() == "10.00 y" && temperature->GetInnerRML() == "301.0 K" &&
-        subsurface->GetInnerRML() == "1213.3 K" && center->GetInnerRML() == "4000.0 K" &&
+        time->GetInnerRML() == "10.00 y" && temperature->GetInnerRML() == "304.3 K" &&
+        subsurface->GetInnerRML() == "1257.5 K" && center->GetInnerRML() == "4000.0 K" &&
         click("reset-time") &&
         click("jump-thousand-years") && worldState.elapsedSimulationSeconds == 31'557'600'000.0 &&
-        time->GetInnerRML() == "1.00 ky" && temperature->GetInnerRML() == "170.4 K";
+        time->GetInnerRML() == "1.00 ky" && temperature->GetInnerRML() == "172.3 K";
     std::printf("[test] Thermal globe time controls, cooling and reset: %s\n", passed ? "PASS" : "FAIL");
     return passed;
 }

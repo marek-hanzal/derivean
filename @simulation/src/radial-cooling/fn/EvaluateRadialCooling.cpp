@@ -1,6 +1,7 @@
 #include "radial-cooling/fn/EvaluateRadialCooling.hpp"
 
 #include "material/fn/BlackbodyRadiation.hpp"
+#include "phase-change/fn/PhaseThermodynamics.hpp"
 #include "radial-cooling/fn/AdvanceRadialCooling.hpp"
 #include "radial-cooling/fn/BuildRadialShells.hpp"
 #include "thermal-sphere/fn/BuildSphericalThermalReservoir.hpp"
@@ -30,23 +31,54 @@ double sampleInteriorDrop(
     );
 }
 
+double findSolidSurfaceDepthMeters(
+    std::span<const RadialThermalShell> shells,
+    double surfaceDropKelvin,
+    double solidusDropKelvin,
+    double radiusMeters
+) noexcept {
+    if (surfaceDropKelvin < solidusDropKelvin) {
+        return 0.0;
+    }
+    double outerDropKelvin = surfaceDropKelvin;
+    double outerDepthMeters = 0.0;
+    for (const auto& shell : shells) {
+        if (shell.temperatureDropKelvin < solidusDropKelvin) {
+            return std::lerp(outerDepthMeters, shell.midpointDepthMeters,
+                (outerDropKelvin - solidusDropKelvin) / (outerDropKelvin - shell.temperatureDropKelvin));
+        }
+        outerDropKelvin = shell.temperatureDropKelvin;
+        outerDepthMeters = shell.midpointDepthMeters;
+    }
+    return radiusMeters;
+}
+
 } // namespace
 
-RadialCoolingState evaluateRadialCooling(
+std::optional<RadialCoolingState> evaluateRadialCooling(
     const thermalSphere::ThermalSphereProperties& sphere,
     double elapsedSeconds,
     double observationDepthMeters,
     std::uint32_t samplesPerDoubling
 ) {
+    if (!std::isfinite(elapsedSeconds) || elapsedSeconds < 0.0 || samplesPerDoubling == 0U) {
+        return std::nullopt;
+    }
     const auto inventory = thermalSphere::buildSphericalThermalReservoir(sphere);
-    const double initialEnergy = inventory.surfaceEnergyBudget.initialEnergyJoulesPerSquareMeter;
     const double initialTemperature = sphere.initialTemperatureKelvin;
+    const double initialMeltFraction = phaseChange::computeMeltFraction(initialTemperature, sphere.phaseChange);
+    const double initialEnergy = inventory.surfaceEnergyBudget.initialEnergyJoulesPerSquareMeter +
+        initialMeltFraction * sphere.phaseChange.fusionEnthalpyJoulesPerKilogram *
+        inventory.massKilograms / inventory.radiatingAreaSquareMeters;
     double surfaceTemperature = initialTemperature;
     double radiativeFlux = material::computeRadiativeHeatFluxWattsPerSquareMeter(sphere.emissivity, initialTemperature, 0.0);
     if (elapsedSeconds == 0.0 || radiativeFlux == 0.0) {
-        return {
+        return RadialCoolingState{
             {initialTemperature, initialEnergy, 0.0, radiativeFlux},
-            {observationDepthMeters, initialTemperature, initialTemperature, initialTemperature},
+            {observationDepthMeters, initialTemperature, initialTemperature, initialTemperature, initialMeltFraction,
+                initialMeltFraction == 0.0 ? sphere.radiusMeters : 0.0},
+            initialMeltFraction,
+            initialEnergy,
             0.0,
         };
     }
@@ -65,23 +97,42 @@ RadialCoolingState evaluateRadialCooling(
     while (currentSeconds < elapsedSeconds) {
         const double stepSeconds = std::min(elapsedSeconds - currentSeconds,
             std::max(firstStepSeconds, currentSeconds * (growth - 1.0)));
-        surfaceTemperature = advanceRadialCooling(shells, sphere, stepSeconds);
+        const auto nextSurfaceTemperature = advanceRadialCooling(shells, sphere, stepSeconds);
+        if (!nextSurfaceTemperature) {
+            return std::nullopt;
+        }
+        surfaceTemperature = *nextSurfaceTemperature;
         radiativeFlux = material::computeRadiativeHeatFluxWattsPerSquareMeter(sphere.emissivity, surfaceTemperature, 0.0);
         emittedEnergy += stepSeconds * radiativeFlux;
         currentSeconds += stepSeconds;
     }
-    double interiorLoss = 0.0;
+    const double latentSlope = phaseChange::computeLatentEnthalpySlopeRatio(
+        sphere.specificHeatCapacityJoulesPerKilogramKelvin, sphere.phaseChange
+    );
+    double sensibleLoss = 0.0;
+    double latentLoss = 0.0;
     for (const auto& shell : shells) {
-        interiorLoss += shell.temperatureDropKelvin * shell.heatCapacityJoulesPerSquareMeterKelvin;
+        sensibleLoss += shell.temperatureDropKelvin * shell.heatCapacityJoulesPerSquareMeterKelvin;
+        latentLoss += phaseChange::computeLatentEnthalpyLossEquivalentKelvin(
+            initialTemperature, shell.temperatureDropKelvin, latentSlope, sphere.phaseChange
+        ) * shell.heatCapacityJoulesPerSquareMeterKelvin;
     }
-    return {
+    const double interiorLoss = sensibleLoss + latentLoss;
+    const double surfaceDrop = initialTemperature - surfaceTemperature;
+    const double sampledTemperature = initialTemperature - sampleInteriorDrop(shells, surfaceDrop, observationDepthMeters);
+    return RadialCoolingState{
         {surfaceTemperature, initialEnergy - interiorLoss, emittedEnergy, radiativeFlux},
         {
             observationDepthMeters,
-            initialTemperature - sampleInteriorDrop(shells, initialTemperature - surfaceTemperature, observationDepthMeters),
+            sampledTemperature,
             initialTemperature - shells.back().temperatureDropKelvin,
-            initialTemperature - interiorLoss / inventory.surfaceEnergyBudget.heatCapacityJoulesPerSquareMeterKelvin,
+            initialTemperature - sensibleLoss / inventory.surfaceEnergyBudget.heatCapacityJoulesPerSquareMeterKelvin,
+            phaseChange::computeMeltFraction(sampledTemperature, sphere.phaseChange),
+            findSolidSurfaceDepthMeters(shells, surfaceDrop, initialTemperature - sphere.phaseChange.solidusKelvin,
+                sphere.radiusMeters),
         },
+        phaseChange::computeMeltFraction(surfaceTemperature, sphere.phaseChange),
+        initialEnergy,
         interiorLoss,
     };
 }

@@ -50,6 +50,12 @@
             <div class="metric-row"><span class="metric-label">Outgoing power</span><span id="thermal-globe-power" class="metric-value"></span></div>
             <div class="metric-row"><span class="metric-label">Relative energy drift</span><span id="global-thermal-drift" class="metric-value"></span></div>
         </div>
+        <div class="diagnostic-card">
+            <div class="panel-heading">Solidification</div>
+            <div class="metric-row"><span class="metric-label">Surface melt fraction</span><span id="thermal-globe-surface-melt-fraction" class="metric-value"></span></div>
+            <div class="metric-row"><span id="thermal-globe-probe-melt-label" class="metric-label"></span><span id="thermal-globe-probe-melt-fraction" class="metric-value"></span></div>
+            <div class="metric-row"><span class="metric-label">Solid surface layer</span><span id="thermal-globe-solid-surface-depth" class="metric-value"></span></div>
+        </div>
     </div>
 </body>
 </rml>

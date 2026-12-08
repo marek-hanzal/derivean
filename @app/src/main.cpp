@@ -65,16 +65,22 @@ int runDesktopWindow(SDL_Window* mainWindow) {
             sphereProperties, elapsedSeconds, simulation::radialCooling::referenceInteriorProbeDepthMeters
         );
     };
-    auto coolingState = evaluateCoolingAt(0.0);
+    const auto initialCoolingState = evaluateCoolingAt(0.0);
+    if (!initialCoolingState) {
+        std::fprintf(stderr, "[application] Could not initialize radial cooling.\n");
+        return 1;
+    }
+    auto coolingState = *initialCoolingState;
     const auto publishCoolingTelemetry = [&] {
         diagnosticOverlay.updateTelemetry({
             .isSimulationPaused = worldState.isSimulationPaused,
             .worldElapsedSimulationClock = worldState.elapsedSimulationClock,
             .radiatingBodyMassKilograms = sphere.massKilograms,
             .radiatingSurfaceTemperatureKelvin = coolingState.surface.temperatureKelvin,
+            .radiatingSurfaceMeltFraction = coolingState.surfaceMeltFraction,
             .interiorTemperatures = coolingState.interior,
             .planetDiagnostics = application::ui::buildCoolingDiagnostics(
-                coolingState, reservoir.initialEnergyJoulesPerSquareMeter, sphere.radiatingAreaSquareMeters
+                coolingState, sphere.radiatingAreaSquareMeters
             ),
         });
     };
@@ -113,7 +119,13 @@ int runDesktopWindow(SDL_Window* mainWindow) {
             break;
         }
         if (worldState.elapsedSimulationSeconds != elapsedBeforeInput) {
-            coolingState = evaluateCoolingAt(worldState.elapsedSimulationSeconds);
+            const auto nextCoolingState = evaluateCoolingAt(worldState.elapsedSimulationSeconds);
+            if (!nextCoolingState) {
+                std::fprintf(stderr, "[application] Radial cooling failed at %.17g seconds.\n",
+                    worldState.elapsedSimulationSeconds);
+                return 1;
+            }
+            coolingState = *nextCoolingState;
             publishCoolingTelemetry();
         }
         SDL_GPUCommandBuffer* commandBuffer = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());

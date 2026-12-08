@@ -7,6 +7,8 @@ struct InteriorTemperatureReadings {
     double sampledTemperatureKelvin;
     double centerTemperatureKelvin;
     double meanTemperatureKelvin;
+    double sampledMeltFraction;
+    double solidSurfaceDepthMeters;
 };
 
 } // namespace derivean::simulation::radialCooling

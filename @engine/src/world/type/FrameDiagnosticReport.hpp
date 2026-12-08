@@ -30,6 +30,7 @@ struct FrameDiagnosticReport {
     std::uint64_t worldCompletedSimulationSteps = 0ULL;
     std::optional<double> radiatingBodyMassKilograms;
     std::optional<double> radiatingSurfaceTemperatureKelvin;
+    std::optional<double> radiatingSurfaceMeltFraction;
     std::optional<simulation::radialCooling::InteriorTemperatureReadings> interiorTemperatures;
     simulation::planet::PlanetDiagnostics planetDiagnostics;
 

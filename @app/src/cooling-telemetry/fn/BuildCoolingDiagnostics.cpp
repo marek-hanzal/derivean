@@ -4,7 +4,6 @@ namespace derivean::application::ui {
 
 simulation::planet::PlanetDiagnostics buildCoolingDiagnostics(
     const simulation::radialCooling::RadialCoolingState& coolingState,
-    double initialEnergyJoulesPerSquareMeter,
     double radiatingAreaSquareMeters
 ) noexcept {
     simulation::planet::PlanetDiagnostics diagnostics{};
@@ -17,7 +16,7 @@ simulation::planet::PlanetDiagnostics buildCoolingDiagnostics(
         coolingState.surface.radiativeFluxWattsPerSquareMeter * radiatingAreaSquareMeters;
     diagnostics.relativeEnergyBudgetDrift = (coolingState.surface.emittedEnergyJoulesPerSquareMeter -
         coolingState.interiorEnergyLossJoulesPerSquareMeter) /
-        initialEnergyJoulesPerSquareMeter;
+        coolingState.initialEnergyJoulesPerSquareMeter;
     return diagnostics;
 }
 
