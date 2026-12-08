@@ -18,15 +18,10 @@ std::optional<SphereSurfaceFaceCoordinate> locateSphereSurfaceCell(
         !std::isfinite(earthFixedDirection.coordinateZ)) {
         return std::nullopt;
     }
-    double strongestNormal = 0.0;
-    std::uint32_t faceIndex = 0;
-    for (std::uint32_t candidateIndex = 0; candidateIndex < kSphereSurfaceFaceFrames.size(); ++candidateIndex) {
-        const double normal = math::computeDotProduct(earthFixedDirection, kSphereSurfaceFaceFrames[candidateIndex][0]);
-        if (normal > strongestNormal) {
-            strongestNormal = normal;
-            faceIndex = candidateIndex;
-        }
-    }
+    const double strongestNormal = std::max({
+        std::abs(earthFixedDirection.coordinateX), std::abs(earthFixedDirection.coordinateY),
+        std::abs(earthFixedDirection.coordinateZ),
+    });
     if (strongestNormal == 0.0) {
         return std::nullopt;
     }
@@ -35,19 +30,28 @@ std::optional<SphereSurfaceFaceCoordinate> locateSphereSurfaceCell(
     // The chart-angle gradient has norm at most sqrt(3) on the unit face. Allow
     // 1e-13 direction error plus host rounding without moving any cell center.
     constexpr double projectionTieToleranceRadians = 2.5e-13;
+    // On the strongest face a candidate axis is within the seam band when its
+    // chart angle reaches pi/4 minus the same tolerance used for lattice lines.
+    static const double minimumNormalRatio = std::tan(faceAngleRadians / 2.0 - projectionTieToleranceRadians);
     const double tieToleranceInCells = (projectionTieToleranceRadians / faceAngleRadians) * cellsPerFace;
-    const auto chartCell = [&](const math::Vector3Double& axis) {
-        const double tangent = math::computeDotProduct(earthFixedDirection, axis) / strongestNormal;
-        double latticeCoordinate = (std::atan(tangent) / faceAngleRadians + 0.5) * cellsPerFace;
-        const double nearestBoundary = std::round(latticeCoordinate);
-        if (std::abs(latticeCoordinate - nearestBoundary) <= tieToleranceInCells) {
-            latticeCoordinate = nearestBoundary;
+    for (std::uint32_t faceIndex = 0; faceIndex < kSphereSurfaceFaceFrames.size(); ++faceIndex) {
+        const auto& faceFrame = kSphereSurfaceFaceFrames[faceIndex];
+        const double faceNormal = math::computeDotProduct(earthFixedDirection, faceFrame[0]);
+        if (faceNormal / strongestNormal < minimumNormalRatio) {
+            continue;
         }
-        return static_cast<std::uint64_t>(std::clamp(latticeCoordinate, 0.0, cellsPerFace - 1.0));
-    };
-    return SphereSurfaceFaceCoordinate{
-        chartCell(kSphereSurfaceFaceFrames[faceIndex][1]), chartCell(kSphereSurfaceFaceFrames[faceIndex][2]), faceIndex,
-    };
+        const auto chartCell = [&](const math::Vector3Double& axis) {
+            const double tangent = math::computeDotProduct(earthFixedDirection, axis) / faceNormal;
+            double latticeCoordinate = (std::atan(tangent) / faceAngleRadians + 0.5) * cellsPerFace;
+            const double nearestBoundary = std::round(latticeCoordinate);
+            if (std::abs(latticeCoordinate - nearestBoundary) <= tieToleranceInCells) {
+                latticeCoordinate = nearestBoundary;
+            }
+            return static_cast<std::uint64_t>(std::clamp(latticeCoordinate, 0.0, cellsPerFace - 1.0));
+        };
+        return SphereSurfaceFaceCoordinate{chartCell(faceFrame[1]), chartCell(faceFrame[2]), faceIndex};
+    }
+    return std::nullopt;
 }
 
 } // namespace derivean::simulation::surface

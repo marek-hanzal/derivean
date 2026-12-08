@@ -1,5 +1,7 @@
 #include "SphereSurfaceTopologyTests.hpp"
 
+#include "geography/fn/GeographicCoordinates.hpp"
+#include "math/fn/Vector3DoubleOperations.hpp"
 #include "surface/geometry/constant/SphereSurfaceFaceTransitions.hpp"
 #include "surface/geometry/fn/LocateSphereSurfaceCell.hpp"
 #include "surface/geometry/fn/SphereSurfaceGrid.hpp"
@@ -12,6 +14,7 @@
 #include <cstdlib>
 #include <limits>
 #include <map>
+#include <numbers>
 #include <set>
 #include <tuple>
 
@@ -156,13 +159,76 @@ bool verifyTileKeysAndInverse() {
         && !locateSphereSurfaceCell({}, earth);
 }
 
+bool verifyInverseLocation(
+    const char* fixture, const math::Vector3Double& direction, std::uint32_t tiles,
+    SphereSurfaceFaceCoordinate expected, int scaleExponent = 0
+) {
+    const auto located = locateSphereSurfaceCell(math::scaleVector(direction, std::ldexp(1.0, scaleExponent)), tiles);
+    if (located == expected) {
+        return true;
+    }
+    std::printf("Inverse location (%s, %u tiles per face, scale 2^%d): ",
+        fixture, tiles, scaleExponent);
+    if (located) {
+        std::printf("got (%u, %llu, %llu), ", located->cubeFaceIndex,
+            static_cast<unsigned long long>(located->coordinateU), static_cast<unsigned long long>(located->coordinateV));
+    } else {
+        std::printf("no cell, ");
+    }
+    std::printf("expected (%u, %llu, %llu)\n", expected.cubeFaceIndex,
+        static_cast<unsigned long long>(expected.coordinateU), static_cast<unsigned long long>(expected.coordinateV));
+    return false;
+}
+
+bool verifyInverseSeams() {
+    constexpr double seamAngle = std::numbers::pi / 4.0;
+    const double seamTangent = std::tan(seamAngle);
+    const auto positiveXChart = math::normalizeVector({1.0, 0.0, -seamTangent});
+    const auto negativeZChart = math::normalizeVector({seamTangent, 0.0, -1.0});
+    const auto corner = math::normalizeVector({seamTangent, 1.0, seamTangent});
+    const auto directWest = math::normalizeVector({-1.0, 0.0, 1.0});
+    const auto geographicWest = sphere::computeDirectionFromGeographicDegrees(0.0, -135.0);
+    // On PositiveX, V lies within the snapping band below pi/8. Using the
+    // stronger NegativeZ normal in the denominator would move V outside it.
+    const math::Vector3Double roundedSeam{1.0, std::tan(seamAngle / 2.0 - 1.5e-13), -std::tan(seamAngle + 2.0e-13)};
+    const math::Vector3Double outsideSeamBand{1.0, 0.0, -std::tan(seamAngle + 3.0e-13)};
+
+    bool passed = true;
+    for (const auto tiles : {kSphereSurfaceMinimumTilesPerFace, 1U << 20, kSphereSurfaceMaximumTilesPerFace}) {
+        const auto width = std::uint64_t{tiles} * kSphereSurfaceCellsPerTile;
+        const auto middle = width / 2;
+        const auto last = width - 1;
+        for (const int scaleExponent : {0, -1023, 1000}) {
+            passed &= verifyInverseLocation("PositiveX chart seam", positiveXChart, tiles, {last, middle, 0}, scaleExponent);
+            passed &= verifyInverseLocation("NegativeZ chart seam", negativeZChart, tiles, {last, middle, 0}, scaleExponent);
+            passed &= verifyInverseLocation("chart corner", corner, tiles, {0, last, 0}, scaleExponent);
+            passed &= verifyInverseLocation("direct west seam", directWest, tiles, {last, middle, 2}, scaleExponent);
+            passed &= verifyInverseLocation("geographic west seam", geographicWest, tiles, {last, middle, 2}, scaleExponent);
+            passed &= verifyInverseLocation("selected face denominator", roundedSeam, tiles, {last, 3 * width / 4, 0}, scaleExponent);
+            passed &= verifyInverseLocation("outside seam band", outsideSeamBand, tiles, {0, middle, 1}, scaleExponent);
+        }
+
+        const double halfCellAngle = seamAngle / static_cast<double>(width);
+        const double outerCellTangent = std::tan(seamAngle - halfCellAngle);
+        const double middleCellTangent = std::tan(halfCellAngle);
+        passed &= verifyInverseLocation("PositiveX outer center", {1.0, middleCellTangent, -outerCellTangent}, tiles, {last, middle, 0});
+        passed &= verifyInverseLocation("NegativeZ outer center", {outerCellTangent, middleCellTangent, -1.0}, tiles, {0, middle, 1});
+        passed &= verifyInverseLocation("NegativeX outer center", {-1.0, middleCellTangent, outerCellTangent}, tiles, {last, middle, 2});
+        passed &= verifyInverseLocation("PositiveZ outer center", {-outerCellTangent, middleCellTangent, 1.0}, tiles, {0, middle, 3});
+    }
+    return passed;
+}
+
 } // namespace
 
 int runSphereSurfaceTopologyTests() {
     const bool seams = verifySeams(1024) && verifySeams(1ULL << 32);
     const bool keys = verifyTileKeysAndInverse() && verifyTileSamples();
+    const bool inverseSeams = verifyInverseSeams();
     std::printf("Sphere surface topology: 12 seams, 8 corners, two rings and key bounds: %s\n", seams && keys ? "PASS" : "FAIL");
-    return static_cast<int>(!seams) + static_cast<int>(!keys);
+    std::printf("Sphere surface inverse: rounded seams, corner, outer cell centers and direction scales at L4/L20/L26: %s\n",
+        inverseSeams ? "PASS" : "FAIL");
+    return static_cast<int>(!seams) + static_cast<int>(!keys) + static_cast<int>(!inverseSeams);
 }
 
 } // namespace derivean::simulation::test

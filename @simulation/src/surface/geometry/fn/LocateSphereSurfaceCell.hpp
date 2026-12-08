@@ -7,8 +7,8 @@
 
 namespace derivean::simulation::surface {
 
-// Exact chart ties select the lowest incident face. Lattice boundaries use the
-// increasing cell index within the projection's angular roundoff band.
+// The projection's angular roundoff band gives near-seam directions to the
+// lowest incident face and snaps near-boundary chart angles to the lattice.
 std::optional<SphereSurfaceFaceCoordinate> locateSphereSurfaceCell(
     const math::Vector3Double& earthFixedDirection, std::uint32_t tilesPerFace
 ) noexcept;
