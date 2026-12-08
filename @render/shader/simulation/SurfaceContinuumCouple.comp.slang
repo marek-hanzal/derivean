@@ -253,12 +253,12 @@ void csMain(
             ? kExteriorMomentumScratchStart + uniforms.fineDomainIndex
             : uniforms.scratchWriteStartOffset + groupIdentifier.y * uniforms.dispatchGroupCountX + groupIdentifier.x;
         // Direction 0 records a paired transfer for this exterior coarse cell.
-        // Direction 1 (Fine->Coarse) feeds SurfaceLedgerAccumulate where .z is shifted radiative enthalpy (always 0.0 here).
+        // Fine-to-coarse restriction records no changes to either cumulative thermal source.
         groupFluxScratch[scratchSlot] = float4(
             sharedDeltaVolume[0],
             sharedDeltaEnthalpy[0],
-            sharedDeltaMomentumEast[0],
-            sharedDeltaMomentumNorth[0]
+            uniforms.couplingDirection == 1u ? 0.0 : sharedDeltaMomentumEast[0],
+            uniforms.couplingDirection == 1u ? 0.0 : sharedDeltaMomentumNorth[0]
         );
     }
 }

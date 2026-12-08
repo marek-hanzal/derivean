@@ -22,7 +22,7 @@ bool dispatchApplySurfaceLocalModification(
     const engine::voxel::SurfaceLocalModification& modification
 ) noexcept;
 
-// Uploads only the 16 MiB domain slices selected by domainMask into the inactive ping-pong VRAM buffer
+// Uploads only the domain slices selected by domainMask into the inactive ping-pong VRAM buffer
 // and encodes SurfaceCompositePersistentSite.comp + boundary ledger update onto commandBuffer (#113).
 bool dispatchCompositeSinglePersistentSite(
     SDL_GPUCommandBuffer* commandBuffer,

@@ -140,7 +140,7 @@ void abortPendingAsyncSurfaceCacheCapture(
                 targetSlot.isAsyncCaptureInProgress = false;
             }
         } else {
-            // Partial overwrite already modified targetSlot.surfaceCellStates: keep the warm 64 MiB allocation
+            // Partial overwrite already modified targetSlot.surfaceCellStates: keep the warm region allocation
             // for future reuse, but permanently invalidate its snapshot metadata so findCached never returns a
             // half-overwritten hybrid region (#111 P2).
             targetSlot.hasValidSnapshot = false;
@@ -172,7 +172,7 @@ bool beginAsyncDepartingRegionCacheCapture(
 
     // Reuse (1) the departing region's existing valid slot, (2) any previously invalidated warm slot,
     // or (3) the oldest evictable valid slot IN PLACE so cache evictions never VirtualAlloc/VirtualFree
-    // 64 MiB vectors on the transition frame (#111).
+    // full-region vectors on the transition frame (#111).
     std::size_t targetSlotIndex = persistence.surfaceRegionCache.size();
     bool isAppendedSlot = false;
     for (std::size_t slotIndex = 0U; slotIndex < persistence.surfaceRegionCache.size(); ++slotIndex) {
@@ -875,7 +875,7 @@ void advancePendingAsyncSurfaceCacheCapture(
                 sourceCells + sliceCellCount
             );
         } else {
-            // Warm reused slot: overwrite existing 64 MiB storage in place (zero VirtualAlloc/VirtualFree).
+            // Warm reused slot: overwrite existing region storage in place (zero VirtualAlloc/VirtualFree).
             if (targetSlot.surfaceCellStates.size() < targetEndCellCount) {
                 targetSlot.surfaceCellStates.resize(targetEndCellCount);
             }

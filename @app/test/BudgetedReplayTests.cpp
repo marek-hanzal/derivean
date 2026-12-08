@@ -126,7 +126,7 @@ bool verifyBudgetedReplayFrameTime74(const render::device::GraphicsDevice& graph
     }
 
     // Regression A (#74, #111 review): Evicted site with 256 same-epoch 4 m shifts at t = 0 must NOT
-    // drain all 256 shifts synchronously OR stall on a 64 MiB departing-region cache download/copy inside
+    // drain all 256 shifts synchronously OR stall on a full departing-region cache download/copy inside
     // preparePendingSurfaceTransition. Measure initial startup, per-frame prep/harvest, GPU dispatch+sync,
     // and total replay frame separately, and verify async capture roundtrip + early-interruption parity.
     double shift256TransitionMs = 0.0;
@@ -206,9 +206,9 @@ bool verifyBudgetedReplayFrameTime74(const render::device::GraphicsDevice& graph
         // Exercise exact desktop frame order (pollCompletedReadbacks(false) -> preparePendingSurfaceTransition ->
         // dispatchFrameSimulation -> submit/wait -> trackSubmittedFence) and verify that BOTH pollCompletedReadbacks
         // and preparePendingSurfaceTransition share one unified 8 MiB/frame harvest budget (#111 P3).
-        constexpr std::size_t kMaximumAsyncHarvestBytesPerFrame =
-            render::simulation::PendingAsyncSurfaceCacheCapture::kCellsPerHarvestSlice *
-            sizeof(engine::gpu::GpuSurfaceCellState);
+        constexpr std::size_t kMaximumAsyncHarvestBytesPerFrame = 8U * 1024U * 1024U;
+        constexpr std::size_t kExpectedAsyncHarvestBytesPerFrame =
+            kMaximumAsyncHarvestBytesPerFrame - kMaximumAsyncHarvestBytesPerFrame % sizeof(engine::gpu::GpuSurfaceCellState);
         std::size_t worstAsyncHarvestBytesInOneFrame = 0U;
         std::size_t previousAsyncCopiedBytes = shiftEngine.pendingAsyncSurfaceCacheCopiedBytes();
         bool verifiedSignaledSingleSliceDesktopFrame = false;
@@ -234,8 +234,8 @@ bool verifyBudgetedReplayFrameTime74(const render::device::GraphicsDevice& graph
                 worstAsyncHarvestBytesInOneFrame = std::max(worstAsyncHarvestBytesInOneFrame, frameHarvestDeltaBytes);
                 if (shift256Frames == 0) {
                     verifiedSignaledSingleSliceDesktopFrame =
-                        (copiedBytesAfterPoll == kMaximumAsyncHarvestBytesPerFrame) &&
-                        (copiedBytesAfterPrepare == kMaximumAsyncHarvestBytesPerFrame);
+                        (copiedBytesAfterPoll == kExpectedAsyncHarvestBytesPerFrame) &&
+                        (copiedBytesAfterPrepare == kExpectedAsyncHarvestBytesPerFrame);
                 }
                 previousAsyncCopiedBytes = copiedBytesAfterPrepare;
             } else if (previousAsyncCopiedBytes > 0U) {
@@ -315,7 +315,7 @@ bool verifyBudgetedReplayFrameTime74(const render::device::GraphicsDevice& graph
 
         // Verify early interruption: depart distantSites[4] toward Site A (cached now -> evict Site A again via
         // distantSites[0] so Site A enters multi-frame Path B with active async capture), run only 2 replay
-        // frames (2 of 8 slices harvested), then immediately return to distantSites[4] and verify bit-exactness.
+        // frames (two slices harvested), then immediately return to distantSites[4] and verify bit-exactness.
         for (int revisitIndex = 0; revisitIndex < 4; ++revisitIndex) {
             engine::world::switchActiveViewMode(shiftWorld, engine::camera::ViewMode::OrbitalGlobe);
             engine::world::landAtPlanetDirection(shiftWorld, distantSites[revisitIndex]);

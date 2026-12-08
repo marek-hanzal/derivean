@@ -466,7 +466,7 @@ bool uploadActiveSurfaceAndLedger(
     SDL_GPUBufferRegion surfaceDestination{
         resources.surfaceCellStateBuffers[resources.activeSurfaceBufferIndex], 0U, surfaceBytes
     };
-    // Disable destination cycling so Path A never allocates an extra 64 MiB pooled VRAM copy on D3D12 (#111).
+    // Disable destination cycling so Path A never allocates an extra full-region pooled VRAM copy on D3D12 (#111).
     SDL_UploadToGPUBuffer(copyPass, &surfaceSource, &surfaceDestination, false);
 
     SDL_GPUTransferBufferLocation ledgerSource{resources.ledgerUploadStagingBuffer, 0U};

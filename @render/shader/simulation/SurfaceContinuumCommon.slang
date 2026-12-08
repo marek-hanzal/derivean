@@ -1,16 +1,11 @@
 // Cohesive Audusse et al. (2004) elevation-shift-invariant hydrostatic reconstruction, LeVeque (2002) Rusanov flux,
 // Zalesak (1979) donor total-outflow-sum positivity limiter with exact workgroup CFL fast-path bound (#131), shared
 // tile halo indexers, Coriolis rotation, Savage-Hutter (1989) Coulomb friction, and 48-bit enthalpy cell update
-// shared by single and dual-substep shaders (507 lines, #130, #131, #175, #226, #281).
+// shared by single and dual-substep shaders (502 lines, #130, #131, #175, #226, #281).
 #include "simulation/ContinuumViscosity.slang"
 #include "simulation/HydrostaticReconstruction.slang"
 
-struct SurfaceCellState {
-    float4 depthMomentumTemperature;   // x = fluidDepth, y = momentumEast, z = momentumNorth, w = temperatureKelvin
-    float4 enthalpyAndRates;           // x = depth*T (high), y = dh/dt, z = dT/dt, w = solidFraction
-    float4 substrateAndMaterial;       // x = bedrockElevation, y = gpuMaterialIndex, z = poreMoisture, w = cumulativeRadiatedDepthT (high)
-    float4 precisionAndThermodynamics; // x = depth*T (low), y = cumulativeRadiated (low), z = thermodynamicMaterialIndex, w = thermalColumnDepthMeters
-};
+#include "simulation/SurfaceCellState.slang"
 
 struct SurfaceStepUniforms {
     float4 domainSpacingsMeters;
@@ -488,7 +483,7 @@ SurfaceCellState advanceSurfaceCellSubstep(
     }
 
     const float temperatureRate = (updatedTemperature - centerState.depthMomentumTemperature.w) / max(stepSeconds, 1.0e-5);
-    SurfaceCellState outputState;
+    SurfaceCellState outputState = centerState;
     outputState.depthMomentumTemperature = float4(updatedDepth, updatedMomentumEast, updatedMomentumNorth, updatedTemperature);
     outputState.enthalpyAndRates = float4(conservedEnthalpyHigh, depthRate, temperatureRate, updatedSolidFraction);
     outputState.substrateAndMaterial = float4(

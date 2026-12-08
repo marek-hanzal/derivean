@@ -1,4 +1,4 @@
-// Landing persistence checks share the same GPU fixtures for nearby shifts, detours, and replay (356 lines).
+// Landing persistence checks share the same GPU fixtures for nearby shifts, detours, and replay (381 lines).
 #include "GpuContractTestHelpers.hpp"
 #include "GpuContractTests.hpp"
 
@@ -37,6 +37,13 @@ bool verifyNearbyRoundTripAndRemainderProbe(
     const std::size_t southNeighborIndex = flatSurfaceIndex(3U, 300U, 255U);
     preShiftStates[peakIndex].fluidDepthMeters = peakDepthMeters;
     preShiftStates[peakIndex].depthTemperatureProduct = peakDepthMeters * preShiftStates[peakIndex].temperatureKelvin;
+    // An eastward shift evicts this west-edge column while the peak remains resident.
+    constexpr auto departingColumn = 0U;
+    constexpr auto peakDomain = 3U;
+    const auto departingIndex = flatSurfaceIndex(peakDomain, departingColumn, 256U);
+    preShiftStates[departingIndex].cumulativeGeothermalDepthEnthalpyHigh = -2.0f;
+    preShiftStates[departingIndex].cumulativeGeothermalDepthEnthalpyLow = 0x1p-22f;
+    preShiftStates[peakIndex].cumulativeGeothermalDepthEnthalpyHigh = 1.0f;
     const float expectedProbeDepthMeters = 0.5f * (peakDepthMeters + preShiftStates[southNeighborIndex].fluidDepthMeters);
     if (!detourEngine.uploadSurfaceStatesBlocking(preShiftStates)) {
         return false;
@@ -123,7 +130,25 @@ bool verifyNearbyRoundTripAndRemainderProbe(
             after.cumulativeShiftedRadiatedEnthalpyKelvinCubicMetersHigh - before.cumulativeShiftedRadiatedEnthalpyKelvinCubicMetersHigh;
         shift.cumulativeShiftedRadiatedEnthalpyKelvinCubicMetersLow =
             after.cumulativeShiftedRadiatedEnthalpyKelvinCubicMetersLow - before.cumulativeShiftedRadiatedEnthalpyKelvinCubicMetersLow;
+        shift.cumulativeShiftedGeothermalEnthalpyKelvinCubicMetersHigh =
+            after.cumulativeShiftedGeothermalEnthalpyKelvinCubicMetersHigh -
+            before.cumulativeShiftedGeothermalEnthalpyKelvinCubicMetersHigh;
+        shift.cumulativeShiftedGeothermalEnthalpyKelvinCubicMetersLow =
+            after.cumulativeShiftedGeothermalEnthalpyKelvinCubicMetersLow -
+            before.cumulativeShiftedGeothermalEnthalpyKelvinCubicMetersLow;
     }
+    const double shiftedGeothermal =
+        readSurfaceShiftedGeothermalEnthalpyKelvinCubicMeters(postShiftLedger[peakDomain]) -
+        readSurfaceShiftedGeothermalEnthalpyKelvinCubicMeters(preShiftLedger[peakDomain]);
+    const double spacingMeters = engine::gpu::gpuSurfaceDomainSpacingMeters[peakDomain];
+    const double expectedShiftedGeothermal =
+        -readSurfaceGeothermalDepthEnthalpy(preShiftStates[departingIndex]) * spacingMeters * spacingMeters;
+    if (shiftedGeothermal != expectedShiftedGeothermal) {
+        std::fprintf(stderr, "[test-gpu] FAILED (#191 shifted geothermal): got %.9f, expected %.9f K*m^3\n",
+            shiftedGeothermal, expectedShiftedGeothermal);
+        return false;
+    }
+
     if (!verifyLedgerMatchesIntegratedChange("after-80m-nearby-shift", preShiftBudgets, integrateSurfaceBudgets(postShiftStates), shiftOnlyLedger)) {
         return false;
     }

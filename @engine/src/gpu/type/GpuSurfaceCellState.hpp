@@ -2,7 +2,7 @@
 
 namespace derivean::engine::gpu {
 
-// 64-byte (4 x float4, cache-line aligned) authoritative per-column surface continuum state for all 4 two-way
+// Authoritative per-column surface continuum state for all 4 two-way
 // coupled 512 x 512 GPU compute domains (1,048,576 live cells from 0.125 m voxels to 32.8 km horizon).
 struct GpuSurfaceCellState {
     float fluidDepthMeters = 4.0f;
@@ -25,7 +25,10 @@ struct GpuSurfaceCellState {
     float cumulativeRadiatedDepthTemperatureLow = 0.0f;
     float thermodynamicMaterialIndex = -1.0f; // <0 = infer from gpuMaterialIndex
     float thermalColumnDepthMeters = -1.0f;   // Negative = unknown. Zero is a dry planetary column.
+    // Signed geothermal heat accepted by this column, in depth-weighted equivalent kelvin.
+    float cumulativeGeothermalDepthEnthalpyHigh = 0.0f;
+    float cumulativeGeothermalDepthEnthalpyLow = 0.0f;
 };
-static_assert(sizeof(GpuSurfaceCellState) == 64U, "GpuSurfaceCellState must be 4 x float4 (64 bytes)");
+static_assert(sizeof(GpuSurfaceCellState) == 72U, "GpuSurfaceCellState must match the GPU structured buffer stride");
 
 } // namespace derivean::engine::gpu

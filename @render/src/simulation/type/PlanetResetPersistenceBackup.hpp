@@ -16,7 +16,7 @@ namespace derivean::render::simulation {
 
 // O(1) move-captured backup of SurfaceRegionPersistenceState containers and optional pre-reset
 // host PlanetState saved when a GPU planet reset is recorded onto an open command buffer so a
-// cancelled or failed GPU submission restores pre-reset state without copying 64 MiB caches (#134).
+// cancelled or failed GPU submission restores pre-reset state without copying full-region caches (#134).
 struct PlanetResetPersistenceBackup {
     bool isValid = false;
     bool hasSavedCurrentPlanetState = false;

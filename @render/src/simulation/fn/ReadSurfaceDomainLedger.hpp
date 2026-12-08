@@ -18,4 +18,9 @@ inline double readSurfaceShiftedRadiatedEnthalpyKelvinCubicMeters(const SurfaceD
         entry.cumulativeShiftedRadiatedEnthalpyKelvinCubicMetersLow;
 }
 
+inline double readSurfaceShiftedGeothermalEnthalpyKelvinCubicMeters(const SurfaceDomainLedgerEntry& entry) noexcept {
+    return static_cast<double>(entry.cumulativeShiftedGeothermalEnthalpyKelvinCubicMetersHigh) +
+        entry.cumulativeShiftedGeothermalEnthalpyKelvinCubicMetersLow;
+}
+
 } // namespace derivean::render::simulation

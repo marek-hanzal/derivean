@@ -1,4 +1,4 @@
-// Cohesive GPU and ledger contract tests for #137 (bounded run-length replay event ledger, complete resident memory accounting, 24h 5.184M-tick & variable-delta bounds, prefix-pruning clock invariance, cancellation rollback, and bit-exact Path A / Path B / #113 GPU replay) (705 lines).
+// Cohesive GPU and ledger contract tests for #137 (bounded run-length replay event ledger, complete resident memory accounting, 24h 5.184M-tick & variable-delta bounds, prefix-pruning clock invariance, cancellation rollback, and bit-exact Path A / Path B / #113 GPU replay) (710 lines).
 #include "GpuContractTestHelpers.hpp"
 #include "GpuContractTests.hpp"
 
@@ -451,7 +451,7 @@ bool verifyBoundedReplayLedger137(const render::device::GraphicsDevice& graphics
 
     // Part C (#137): End-to-end Metal GPU verification covering cancellation rollback, Path A cache hit,
     // Path B cache eviction (interleaved live + radiative + live runs AND variable-delta runs), complete
-    // resident memory accounting (metadata + 64 MiB hot cache slots), and #113 same-physical-place edit parity.
+    // resident memory accounting (metadata + hot cache slots), and #113 same-physical-place edit parity.
     {
         engine::world::SimulationWorldState referenceWorld = engine::world::createInitialSimulationWorld(42ULL);
         engine::world::SimulationWorldState detourWorld = engine::world::createInitialSimulationWorld(42ULL);
@@ -600,7 +600,7 @@ bool verifyBoundedReplayLedger137(const render::device::GraphicsDevice& graphics
             return false;
         }
 
-        // Path B (evicted from 4-slot 256 MiB LRU cache): visit 5 distant sites, run 20 live ticks +
+        // Path B (evicted from four-slot LRU cache): visit 5 distant sites, run 20 live ticks +
         // +3600 s radiative jump + 16 alternating variable-delta ticks, return to evicted home and verify
         // 100% bit-exact GPU cells, boundary ledger, and #113 local modification parity.
         for (int evictionIndex = 0; evictionIndex < 5; ++evictionIndex) {
@@ -659,6 +659,10 @@ bool verifyBoundedReplayLedger137(const render::device::GraphicsDevice& graphics
             detourEngine.shutdown();
             return false;
         }
+        const bool geothermalExchangeWasRecorded = std::any_of(
+            referenceStates.begin(), referenceStates.end(),
+            [](const auto& cell) { return readSurfaceGeothermalDepthEnthalpy(cell) != 0.0; }
+        );
         const bool pathBBitExact =
             (referenceStates.size() == detourStates.size()) &&
             (std::memcmp(
@@ -672,13 +676,14 @@ bool verifyBoundedReplayLedger137(const render::device::GraphicsDevice& graphics
         referenceEngine.shutdown();
         detourEngine.shutdown();
 
-        if (!pathBBitExact ||
+        if (!geothermalExchangeWasRecorded || !pathBBitExact ||
             pathBAccounting.committedEventLogicalCount != 97ULL ||
             pathBAccounting.committedEventRunCount != 18U ||
             pathBAccounting.totalReplayMetadataBytes >= 256U * 1024U) {
             std::fprintf(
                 stderr,
-                "[test-gpu] FAILED (#137 Part C Path B): bitExact=%d events=%llu runs=%zu metaBytes=%zu totalResident=%zu\n",
+                "[test-gpu] FAILED (#137/#191 Part C Path B): geothermalExchange=%d bitExact=%d events=%llu runs=%zu metaBytes=%zu totalResident=%zu\n",
+                geothermalExchangeWasRecorded ? 1 : 0,
                 pathBBitExact ? 1 : 0,
                 static_cast<unsigned long long>(pathBAccounting.committedEventLogicalCount),
                 pathBAccounting.committedEventRunCount,

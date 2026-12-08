@@ -2,13 +2,7 @@
 // evaluateAuthoritativeBaseSurfaceSampleCommon rules with SurfaceContinuumShift.comp (#112, #113, #129).
 #include "simulation/PhaseEquilibriumCommon.slang"
 #include "simulation/SurfaceDelaunayPatchCommon.slang"
-
-struct SurfaceCellState {
-    float4 depthMomentumTemperature;
-    float4 enthalpyAndRates;
-    float4 substrateAndMaterial;
-    float4 precisionAndThermodynamics;
-};
+#include "simulation/SurfaceCellState.slang"
 
 struct SurfaceInitializeUniforms {
     float4 domainSpacingsMeters;
@@ -177,5 +171,6 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
     );
 
     const uint cellFlatIndex = domainIndex * kCellsPerDomain + northIndex * kDomainDimension + eastIndex;
+    outputState.cumulativeGeothermalDepthEnthalpy = float2(0.0);
     surfaceStatesOutput[cellFlatIndex] = outputState;
 }

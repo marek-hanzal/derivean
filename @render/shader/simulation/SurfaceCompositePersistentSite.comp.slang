@@ -1,15 +1,10 @@
+// Reprojects a persistent site into the destination surface and records the resulting boundary transfer (282 lines).
 // Cohesive idempotent sphere-projected compositing of a GPU-evolved canonical persistent modified site
-// onto an arbitrarily oriented active SurfaceAnchor across selected domains D0..D3 (#113, 288 lines).
+// onto an arbitrarily oriented active SurfaceAnchor across selected domains D0..D3 (#113, 282 lines).
 #include "simulation/PhaseEquilibriumCommon.slang"
 #include "simulation/SurfaceDelaunayPatchCommon.slang"
 #include "simulation/SurfaceThermalDepth.slang"
-
-struct SurfaceCellState {
-    float4 depthMomentumTemperature;
-    float4 enthalpyAndRates;
-    float4 substrateAndMaterial;
-    float4 precisionAndThermodynamics;
-};
+#include "simulation/SurfaceCellState.slang"
 
 struct SurfaceCompositeSiteUniforms {
     float4 domainSpacingsMeters;
@@ -231,9 +226,8 @@ void csMain(
 
                 const uint destinationIndex = domainIndex * kCellsPerDomain + northIndex * kDomainDimension + eastIndex;
                 const SurfaceCellState previousState = activeSurfaceStates[destinationIndex];
-                // Preserve destination cell cumulative radiated enthalpy so compositing an existing physical site
-                // never overwrites historical radiation or injects spurious negative ledger deltas (#113).
-                SurfaceCellState compositedState;
+                // Keep the destination's thermal history. The composite's energy change enters the boundary ledger.
+                SurfaceCellState compositedState = previousState;
                 compositedState.depthMomentumTemperature = float4(
                     depthMeters,
                     isRheologicallyLocked ? 0.0 : activeMomentumEast,
