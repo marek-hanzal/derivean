@@ -1,4 +1,4 @@
-// Cohesive SDL desktop resize fixtures for ordered events, picking, dragging, and stationary inspection (304 lines).
+// Cohesive SDL desktop resize fixtures for ordered events, picking, dragging, and stationary inspection (361 lines).
 #include "DesktopMapResizeTests.hpp"
 
 #include "input/viewport/fn/DesktopViewportMetrics.hpp"
@@ -281,6 +281,62 @@ bool verifyStationaryInspectorAfterResize(
     return passed;
 }
 
+bool verifyFlatMapInspectorOutsideViewport(SDL_Window* window) {
+    auto world = engine::world::createInitialSimulationWorld(42ULL);
+    world.activeViewMode = engine::camera::ViewMode::OrbitalGlobe;
+    auto& camera = world.cameraState;
+    camera.orbitalFlatMapEnabled = true;
+    camera.orbitalFlatCenterLonRadians = 0.0f;
+    camera.orbitalFlatCenterLatRadians = 0.0f;
+    camera.orbitalFlatZoom = 2.0f;
+    input::DesktopInputState inputState{};
+    input::DesktopViewport viewport{originalWindowSize, originalWindowSize, originalWindowSize, originalWindowSize};
+    ui::DiagnosticHud diagnosticOverlay;
+    const auto windowId = SDL_GetWindowID(window);
+    const auto dispatch = [&](const SDL_Event& event) {
+        input::handleDesktopEvent(event, window, diagnosticOverlay, world, inputState, viewport, 0.0);
+    };
+    const auto resize = [&](int width, int height) {
+        dispatch(windowSizeEvent(SDL_EVENT_WINDOW_RESIZED, windowId, width, height));
+        dispatch(windowSizeEvent(SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED, windowId, width, height));
+    };
+    const auto inspect = [&](const glm::vec2& normalizedPointer) {
+        return engine::world::buildFrameDiagnosticReport(
+            world, {}, input::computeDrawableAspectRatio(viewport.pixelWidth, viewport.pixelHeight),
+            normalizedPointer.x, normalizedPointer.y, 60.0
+        ).hasInspectedPlanetCell;
+    };
+
+    SDL_Event motion{};
+    motion.motion.type = SDL_EVENT_MOUSE_MOTION;
+    motion.motion.windowID = windowId;
+    motion.motion.x = pointerX;
+    motion.motion.y = 400.0f;
+    dispatch(motion);
+    const bool inspectedBeforeShrink = inspect(input::computeNormalizedDesktopPointerPosition(inputState, viewport));
+    resize(500, originalWindowSize);
+    const auto pointerAfterShrink = input::computeNormalizedDesktopPointerPosition(inputState, viewport);
+    const bool inspectedAfterShrink = inspect(pointerAfterShrink);
+    const bool shrinkPassed = inspectedBeforeShrink && pointerAfterShrink == glm::vec2{1.2f, 0.5f} &&
+        !inspectedAfterShrink;
+
+    camera.orbitalFlatZoom = 5.0f;
+    resize(1440, 900);
+    const bool inspectedBeforeLeave = inspect(input::computeNormalizedDesktopPointerPosition(inputState, viewport));
+    dispatch(windowSizeEvent(SDL_EVENT_WINDOW_MOUSE_LEAVE, windowId, 0, 0));
+    const auto pointerAfterLeave = input::computeNormalizedDesktopPointerPosition(inputState, viewport);
+    const bool inspectedAfterLeave = inspect(pointerAfterLeave);
+    const bool leavePassed = inspectedBeforeLeave && pointerAfterLeave == glm::vec2{-1.0f, -1.0f} &&
+        !inspectedAfterLeave;
+
+    std::printf(
+        "[test-gpu] #359 flat map: window shrink hit=%d -> %d (%s), mouse leave hit=%d -> %d (%s)\n",
+        inspectedBeforeShrink, inspectedAfterShrink, shrinkPassed ? "PASS" : "FAIL",
+        inspectedBeforeLeave, inspectedAfterLeave, leavePassed ? "PASS" : "FAIL"
+    );
+    return shrinkPassed && leavePassed;
+}
+
 } // namespace
 
 bool verifyDesktopMapResize(SDL_Window* window) {
@@ -298,6 +354,7 @@ bool verifyDesktopMapResize(SDL_Window* window) {
     passed &= verifyStationaryInspectorAfterResize(window, "width only", {1000, 800, 1000U, 800U});
     passed &= verifyStationaryInspectorAfterResize(window, "height only", {800, 1000, 800U, 1000U});
     passed &= verifyStationaryInspectorAfterResize(window, "backing scale changed", {1000, 1000, 1501U, 1499U});
+    passed &= verifyFlatMapInspectorOutsideViewport(window);
     return passed;
 }
 

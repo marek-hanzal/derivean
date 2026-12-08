@@ -41,6 +41,13 @@ GlobeRaycastHit raycastOrbitalFlatMap(
     float flatCenterLatitudeRadians,
     float flatZoom
 ) noexcept {
+    const bool pointerInsideViewport =
+        normalizedScreenX >= 0.0f && normalizedScreenX < 1.0f &&
+        normalizedScreenY >= 0.0f && normalizedScreenY < 1.0f;
+    if (!pointerInsideViewport) {
+        return GlobeRaycastHit{};
+    }
+
     constexpr double piDouble = std::numbers::pi;
     constexpr double radiansToDegrees = 180.0 / std::numbers::pi;
     const double normalizedDeviceCoordinateX = static_cast<double>(normalizedScreenX) * 2.0 - 1.0;

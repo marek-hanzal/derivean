@@ -14,12 +14,32 @@
 #include <array>
 #include <cmath>
 #include <cstdio>
+#include <limits>
 #include <numbers>
 #include <vector>
 
 namespace derivean::application::test {
 
 bool verifyFlatMapProjection(const render::device::GraphicsDevice& graphicsDevice) {
+    constexpr float invalidCoordinate = std::numeric_limits<float>::quiet_NaN();
+    constexpr float infiniteCoordinate = std::numeric_limits<float>::infinity();
+    constexpr std::array outsideCoordinates{
+        glm::vec2{-0.01f, 0.5f}, glm::vec2{0.5f, -0.01f},
+        glm::vec2{1.0f, 0.5f}, glm::vec2{0.5f, 1.0f},
+        glm::vec2{invalidCoordinate, 0.5f}, glm::vec2{0.5f, invalidCoordinate},
+        glm::vec2{infiniteCoordinate, 0.5f}, glm::vec2{0.5f, -infiniteCoordinate},
+    };
+    const auto mapHasHit = [](const glm::vec2& pointer) {
+        return engine::globe::raycastOrbitalFlatMap(pointer.x, pointer.y, 1.6f, 0.0f, 0.0f, 5.0f).hasValidHit;
+    };
+    const float lastIncludedCoordinate = std::nextafter(1.0f, 0.0f);
+    if (!mapHasHit({0.0f, 0.0f}) || !mapHasHit({lastIncludedCoordinate, lastIncludedCoordinate}) ||
+        std::any_of(outsideCoordinates.begin(), outsideCoordinates.end(), mapHasHit)) {
+        std::fprintf(stderr, "[test-gpu] #359 flat map viewport bounds: FAIL\n");
+        return false;
+    }
+    std::printf("[test-gpu] #359 flat map viewport bounds: PASS\n");
+
     constexpr std::uint32_t imageWidth = 1280U;
     constexpr std::uint32_t imageHeight = 720U;
     constexpr float viewportAspect = static_cast<float>(imageWidth) / imageHeight;
