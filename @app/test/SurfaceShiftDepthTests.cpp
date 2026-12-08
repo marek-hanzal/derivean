@@ -1,4 +1,4 @@
-// Cohesive GPU surface-shift depth, dry material and boundary ledger regressions sharing one fixture (381 lines).
+// Cohesive GPU surface-shift depth, dry material and boundary ledger regressions sharing one fixture (549 lines).
 #include "SurfaceShiftDepthTests.hpp"
 
 #include "device/service/GraphicsDevice.hpp"
@@ -16,6 +16,7 @@
 #include "gpu/fn/ReleaseGpuSimulationResources.hpp"
 #include "surface/fn/TransferSurfaceBuffers.hpp"
 #include "surface/fn/DispatchSurfaceShift.hpp"
+#include "surface/type/SurfaceShiftUniforms.hpp"
 
 #include <SDL3/SDL_gpu.h>
 #include <algorithm>
@@ -52,6 +53,16 @@ struct ShiftDepthFixture {
     bool verifyDrySubstrate = false;
 };
 
+bool submitShiftAndWait(const renderer::GpuSimulationResources& resources, SDL_GPUCommandBuffer* commandBuffer) {
+    auto* fence = SDL_SubmitGPUCommandBufferAndAcquireFence(commandBuffer);
+    if (fence == nullptr) {
+        return false;
+    }
+    const bool completed = SDL_WaitForGPUFences(resources.gpuDevice, true, &fence, 1U);
+    SDL_ReleaseGPUFence(resources.gpuDevice, fence);
+    return completed;
+}
+
 bool submitShift(
     renderer::GpuSimulationResources& resources,
     double eastwardShiftMeters,
@@ -68,13 +79,7 @@ bool submitShift(
         SDL_CancelGPUCommandBuffer(commandBuffer);
         return false;
     }
-    auto* fence = SDL_SubmitGPUCommandBufferAndAcquireFence(commandBuffer);
-    if (fence == nullptr) {
-        return false;
-    }
-    const bool completed = SDL_WaitForGPUFences(resources.gpuDevice, true, &fence, 1U);
-    SDL_ReleaseGPUFence(resources.gpuDevice, fence);
-    return completed;
+    return submitShiftAndWait(resources, commandBuffer);
 }
 
 bool verifyShiftDepthFixture(renderer::GpuSimulationResources& resources, const ShiftDepthFixture& fixture) {
@@ -277,6 +282,168 @@ bool verifyColdWaterShift(
     return allCasesPassed;
 }
 
+bool submitShiftWithEqualReferenceDepths(renderer::GpuSimulationResources& resources, double eastwardShiftMeters) {
+    // The production reference-depth difference makes a child of a submillimeter parent dry.
+    // Equal reference depths isolate the parent-to-child reconstruction with liquid in both columns.
+    renderer::SurfaceShiftUniforms uniforms{};
+    uniforms.domainReferenceDepthsMeters.x = 0.0f;
+    uniforms.domainReferenceDepthsMeters.y = 0.0f;
+    uniforms.shiftColumnsEastPerDomain.x =
+        static_cast<int>(eastwardShiftMeters / surface::gpuSurfaceDomainSpacingMeters[0]);
+    const std::uint32_t outputIndex = renderer::selectWritableSurfaceBufferIndex(resources);
+    auto* commandBuffer = SDL_AcquireGPUCommandBuffer(resources.gpuDevice);
+    if (commandBuffer == nullptr) {
+        return false;
+    }
+    const SDL_GPUStorageBufferReadWriteBinding outputs[] = {
+        {resources.surfaceCellStateBuffers[outputIndex], false},
+        {resources.groupFluxScratchBuffer, false},
+    };
+    auto* pass = SDL_BeginGPUComputePass(commandBuffer, nullptr, 0U, outputs, 2U);
+    if (pass == nullptr) {
+        SDL_CancelGPUCommandBuffer(commandBuffer);
+        return false;
+    }
+    SDL_GPUBuffer* inputs[] = {
+        resources.surfaceCellStateBuffers[resources.activeSurfaceBufferIndex],
+        resources.materialTableBuffer,
+        resources.surfacePlanetPatchBuffer,
+    };
+    SDL_BindGPUComputePipeline(pass, resources.surfaceFluidShiftPipeline);
+    SDL_BindGPUComputeStorageBuffers(pass, 0U, inputs, 3U);
+    SDL_PushGPUComputeUniformData(commandBuffer, 0U, &uniforms, sizeof(uniforms));
+    constexpr std::uint32_t shiftThreadGroupWidth = 8U;
+    constexpr std::uint32_t groupsPerAxis = surface::gpuSurfaceDomainDimension / shiftThreadGroupWidth;
+    SDL_DispatchGPUCompute(pass, groupsPerAxis, groupsPerAxis, 1U);
+    SDL_EndGPUComputePass(pass);
+    if (!submitShiftAndWait(resources, commandBuffer)) {
+        return false;
+    }
+    resources.activeSurfaceBufferIndex = outputIndex;
+    return true;
+}
+
+bool verifyShallowFilmShift(
+    renderer::GpuSimulationResources& resources,
+    engine::world::SimulationWorldState& world
+) {
+    constexpr float filmDepthMeters = 0.0001f;
+    constexpr double eastwardShiftMeters = 1.0;
+    constexpr float eastVelocityMetersPerSecond = 1.0f;
+    constexpr float northVelocityMetersPerSecond = -0.5f;
+    const float waterMaterialIndex = static_cast<float>(
+        material::computeGpuMaterialTableIndex(material::MaterialIdentifier::Water)
+    );
+    const double waterEnthalpyKelvin = material::computeSpecificEnthalpyEquivalentKelvin(
+        waterTemperatureKelvin, material::MaterialIdentifier::Water
+    );
+    surface::GpuSurfaceCellState film{};
+    film.fluidDepthMeters = filmDepthMeters;
+    film.momentumEastMetersSquaredPerSecond = filmDepthMeters * eastVelocityMetersPerSecond;
+    film.momentumNorthMetersSquaredPerSecond = filmDepthMeters * northVelocityMetersPerSecond;
+    film.temperatureKelvin = waterTemperatureKelvin;
+    film.gpuMaterialIndex = waterMaterialIndex;
+    film.thermodynamicMaterialIndex = waterMaterialIndex;
+    film.bedrockElevationMeters = bedrockElevationMeters;
+    film.thermalColumnDepthMeters = thermalColumnDepthMeters;
+    const double filmEnthalpyKelvinMeters = filmDepthMeters * waterEnthalpyKelvin;
+    film.depthTemperatureProduct = static_cast<float>(filmEnthalpyKelvinMeters);
+    film.depthTemperatureProductLow = static_cast<float>(filmEnthalpyKelvinMeters - film.depthTemperatureProduct);
+    auto dry = film;
+    dry.fluidDepthMeters = 0.0f;
+    dry.momentumEastMetersSquaredPerSecond = 0.0f;
+    dry.momentumNorthMetersSquaredPerSecond = 0.0f;
+    dry.depthTemperatureProduct = 0.0f;
+    dry.depthTemperatureProductLow = 0.0f;
+    std::vector<surface::GpuSurfaceCellState> states(surface::gpuSurfaceTotalCellCount, film);
+    constexpr std::uint32_t coastalNorth = surface::gpuSurfaceDomainHalfDimension;
+    constexpr std::uint32_t uniformNorth = coastalNorth + 8U;
+    // At the last new D0 column and coastalNorth, D1 coordinates are (288 + 7/16, 255 + 9/16).
+    // Only the southwest contributor is dry, with weight (9/16)*(7/16). The row 1 m farther north is all wet.
+    constexpr double coastalWetWeight = 1.0 - 63.0 / 256.0;
+    states[flatSurfaceIndex(1U, 288U, 255U)] = dry;
+    const glm::vec4 fallback{0.0f, waterTemperatureKelvin, waterMaterialIndex, bedrockElevationMeters};
+    // A uniform cooler planetary base makes the local film carry a known positive thermal anomaly.
+    constexpr double baseTemperatureKelvin = 280.0;
+    auto& configuration = world.planetConfiguration;
+    configuration.primaryFluidMaterial = material::MaterialIdentifier::Water;
+    configuration.initialMeanTemperatureKelvin = baseTemperatureKelvin;
+    configuration.minimumTemperatureKelvin = baseTemperatureKelvin;
+    configuration.initialTemperatureAnomalyKelvin = 0.0;
+    configuration.initialWaveAmplitudeMeters = 0.0;
+    engine::world::resetSimulationWorld(world);
+    const auto patch = surface::sampleSurfacePlanetSpatialPatch(
+        world.planetGrid, configuration, world.currentPlanetState, world.surfaceAnchor
+    );
+    if (!patch.hasSpatialSamples) {
+        return false;
+    }
+
+    struct ShallowFilmShiftCase {
+        const char* description;
+        bool equalReferenceDepths;
+        const surface::SurfacePlanetSpatialPatch* patch;
+    };
+    const std::array cases{
+        ShallowFilmShiftCase{"production reference depths", false, nullptr},
+        ShallowFilmShiftCase{"production reference depths with matching water patch", false, &patch},
+        ShallowFilmShiftCase{"equal reference depths", true, nullptr},
+    };
+    const std::array<renderer::SurfaceDomainLedgerEntry, surface::gpuSurfaceDomainCount> ledger{};
+    bool passes = true;
+    for (const auto& testCase : cases) {
+        resources.domainShiftRemainderEastMeters.fill(0.0);
+        resources.domainShiftRemainderNorthMeters.fill(0.0);
+        if (!renderer::uploadActiveSurfaceStatesBlocking(resources, states) ||
+            !renderer::uploadSurfaceBoundaryLedgerBlocking(resources, ledger)) {
+            return false;
+        }
+        const bool submitted = testCase.equalReferenceDepths
+            ? submitShiftWithEqualReferenceDepths(resources, eastwardShiftMeters)
+            : submitShift(resources, eastwardShiftMeters, fallback, waterEnthalpyKelvin, testCase.patch);
+        std::vector<surface::GpuSurfaceCellState> shifted;
+        if (!submitted || !renderer::downloadActiveSurfaceStates(resources, shifted)) {
+            return false;
+        }
+        for (const std::uint32_t north : {uniformNorth, coastalNorth}) {
+            const bool atShore = north == coastalNorth;
+            const auto& column = shifted[flatSurfaceIndex(0U, surface::gpuSurfaceDomainDimension - 1U, north)];
+            const double expectedDepthMeters = testCase.equalReferenceDepths
+                ? filmDepthMeters * (atShore ? coastalWetWeight : 1.0)
+                : 0.0;
+            const double enthalpyKelvinMeters =
+                static_cast<double>(column.depthTemperatureProduct) + column.depthTemperatureProductLow;
+            const double eastVelocity = column.fluidDepthMeters > 0.0f
+                ? column.momentumEastMetersSquaredPerSecond / column.fluidDepthMeters
+                : 0.0;
+            const double northVelocity = column.fluidDepthMeters > 0.0f
+                ? column.momentumNorthMetersSquaredPerSecond / column.fluidDepthMeters
+                : 0.0;
+            // Allow rounding of the GPU interpolation and phase conversion; the dry depth is exact.
+            const bool mobileStateMatches = testCase.equalReferenceDepths
+                ? std::abs(column.fluidDepthMeters - expectedDepthMeters) <= 1.0e-10 &&
+                  std::abs(enthalpyKelvinMeters - expectedDepthMeters * waterEnthalpyKelvin) <= 1.0e-8 &&
+                  std::abs(eastVelocity - eastVelocityMetersPerSecond) <= 2.0e-6 &&
+                  std::abs(northVelocity - northVelocityMetersPerSecond) <= 2.0e-6
+                : column.fluidDepthMeters == 0.0f && enthalpyKelvinMeters == 0.0 &&
+                  column.momentumEastMetersSquaredPerSecond == 0.0f &&
+                  column.momentumNorthMetersSquaredPerSecond == 0.0f;
+            const bool matches = mobileStateMatches && column.solidFraction == 0.0f &&
+                column.gpuMaterialIndex == waterMaterialIndex && column.thermodynamicMaterialIndex == waterMaterialIndex &&
+                std::abs(column.temperatureKelvin - waterTemperatureKelvin) <= 1.0e-4;
+            std::fprintf(matches ? stdout : stderr,
+                "[test-gpu] #356 %s, %s: depth %.9f m (expected %.9f), temperature %.5f K, "
+                "solid fraction %.3f, material %.0f, velocity (%+.6f,%+.6f) m/s, enthalpy %.9f K m (%s)\n",
+                testCase.description,
+                atShore ? "dry southwest contributor" : "uniform film", column.fluidDepthMeters, expectedDepthMeters,
+                column.temperatureKelvin, column.solidFraction, column.gpuMaterialIndex, eastVelocity, northVelocity,
+                enthalpyKelvinMeters, matches ? "PASS" : "FAIL");
+            passes = matches && passes;
+        }
+    }
+    return passes;
+}
+
 bool verifyShiftedRadiatedEnthalpy(renderer::GpuSimulationResources& resources) {
     struct RadiationShiftFixture {
         std::uint32_t radiatingColumns;
@@ -374,8 +541,9 @@ bool verifySurfaceShiftDepth(const render::device::GraphicsDevice& graphicsDevic
     for (const auto& fixture : fixtures) {
         passes = verifyShiftDepthFixture(resources.state, fixture) && passes;
     }
-    const bool radiationPassed = verifyShiftedRadiatedEnthalpy(resources.state);
-    return verifyColdWaterShift(resources.state, world) && radiationPassed && passes;
+    passes = verifyShiftedRadiatedEnthalpy(resources.state) && passes;
+    passes = verifyColdWaterShift(resources.state, world) && passes;
+    return verifyShallowFilmShift(resources.state, world) && passes;
 }
 
 } // namespace derivean::application::test
