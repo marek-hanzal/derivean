@@ -4,7 +4,7 @@
 // rock micro-normal relief, Schlick (1994) grazing Fresnel sheen, Planck (1901) + Wyman, Sloan &
 // Shirley (2013) CIE 1931 380-780 nm blackbody emission, submerged underside Snell-window & Beer-Lambert
 // fluid attenuation (Pope & Fry 1997), Orbital Lit/Unlit + 2:1 Flat Map, and Troy Sobotka AgX (16.5 EV)
-// display transform shared with the sky, and GPU-only Orbital Diagnostic Map Overlays (#97) (841 lines).
+// display transform shared with the sky, and GPU-only Orbital Diagnostic Map Overlays (#97) (846 lines).
 #include "simulation/PlanetSurfaceMaterialCommon.slang"
 #include "world/CameraDisplayTransform.slang"
 #include "world/OrbitalPlayerArrow.slang"
@@ -59,6 +59,7 @@ StructuredBuffer<float4> cameraSubmergenceState;
 
 static const float kPi = 3.14159265358979323846;
 static const float kInvPi = 0.31830988618379067154;
+static const float kVogelFulcherMeltRheologyModel = 1.0;
 
 // Deterministic world-anchored 3D lattice hash & analytic-gradient value noise (faded via fwidth
 // before Nyquist aliasing) for per-voxel grain and rock micro-normal relief without inventing matter.
@@ -670,8 +671,12 @@ float4 fsMain(VertexOutput input, bool isFrontFace : SV_IsFrontFace) : SV_Target
     // Physical Planck + CIE 1931 blackbody thermal emission (visible on both day & night sides).
     const float3 rawBlackbody =
         computePhysicalBlackbodyLinearColor(surfaceTemperatureKelvin) * materialEmissivity;
-    // Smooth C1 blend into surface-only molten crust visual contrast (never applied in orbital views).
-    const float magmaSkinBlendWeight = isOrbitalGlobeView ? 0.0 : smoothstep(1.0e-5, 2.0e-3, rawBlackbody.x);
+    // The active optical material slot carries the rheological phase of both the local mesh and horizon.
+    const bool usesMagmaSkinContrast =
+        !isOrbitalGlobeView && material.rheologyParameters.x == kVogelFulcherMeltRheologyModel;
+    const float magmaSkinBlendWeight = usesMagmaSkinContrast
+        ? smoothstep(1.0e-5, 2.0e-3, rawBlackbody.x)
+        : 0.0;
 
     // Perturb shading normal slightly with Nyquist-filtered rock micro-relief on cool solid terrain.
     const float bumpWeight = lerp(0.22 * atmosphericWeight, 0.02, magmaSkinBlendWeight);

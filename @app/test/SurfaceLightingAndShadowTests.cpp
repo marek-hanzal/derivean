@@ -2,7 +2,7 @@
 // texel-derived 4-cascade rotated Poisson PCF cast terrain shadows (zero acne & bounded cliff attachment),
 // Planck (1901) + Wyman-Sloan-Shirley (2013) CIE 1931 blackbody accuracy & 700 K continuity against
 // BlackbodyRadiation.cpp, orbital-to-surface transition parity across midday/golden-hour/twilight,
-// and watertight 3D globe / Unlit / 2:1 Flat Map. Runs the separate horizon lithology fixture (869 lines).
+// and watertight 3D globe / Unlit / 2:1 Flat Map. Runs the separate horizon lithology fixture (941 lines).
 #include "GpuContractTests.hpp"
 #include "HorizonLithologyContractTests.hpp"
 
@@ -739,56 +739,128 @@ bool verifySurfaceLightingAndCastShadows(const render::device::GraphicsDevice& g
             static_cast<double>(kProfileIterations);
     }
 
-    // With no incoming radiation, flipping the Sun across the terminator leaves a fixed emitter unchanged.
+    // With no incoming radiation, changing the Sun direction leaves a fixed emitter unchanged.
     world.currentPlanetState.surfaceAtmosphericPressurePascals = 0.0;
     world.planetConfiguration.astronomyConfiguration.enableSolarInsolation = false;
-    auto verifyEmitterAcrossTerminator = [&](const char* viewName,
-                                              const glm::mat4& viewProjection,
-                                              const glm::vec3& cameraPosition,
-                                              const glm::vec3& daysideSunDirection,
-                                              std::uint32_t sampleLeft,
-                                              std::uint32_t sampleRight) -> bool {
-        std::vector<std::uint8_t> daysidePixels;
-        std::vector<std::uint8_t> nightsidePixels;
-        if (!renderFrame(viewProjection, cameraPosition, daysideSunDirection, nullptr, daysidePixels) ||
-            !renderFrame(viewProjection, cameraPosition, -daysideSunDirection, nullptr, nightsidePixels)) {
+    const auto maximumColorDifference = [](const PixelStats& measured, const glm::dvec3& expected) {
+        return std::max({
+            std::abs(measured.meanR - expected.x),
+            std::abs(measured.meanG - expected.y),
+            std::abs(measured.meanB - expected.z),
+        });
+    };
+    const auto verifyEmitter = [&](const char* emitterName,
+                                   const glm::mat4& viewProjection,
+                                   const glm::vec3& cameraPosition,
+                                   const glm::vec3& firstSunDirection,
+                                   const glm::vec3& secondSunDirection,
+                                   std::uint32_t sampleLeft,
+                                   std::uint32_t sampleRight,
+                                   PixelStats& firstSample) {
+        std::vector<std::uint8_t> firstPixels;
+        std::vector<std::uint8_t> secondPixels;
+        if (!renderFrame(viewProjection, cameraPosition, firstSunDirection, nullptr, firstPixels) ||
+            !renderFrame(viewProjection, cameraPosition, secondSunDirection, nullptr, secondPixels)) {
             return false;
         }
-        const PixelStats dayside = measureRectRgb(
-            daysidePixels.data(), kW, kH, isBgra, sampleLeft, 155U, sampleRight, 205U
+        firstSample = measureRectRgb(
+            firstPixels.data(), kW, kH, isBgra, sampleLeft, 155U, sampleRight, 205U
         );
-        const PixelStats nightside = measureRectRgb(
-            nightsidePixels.data(), kW, kH, isBgra, sampleLeft, 155U, sampleRight, 205U
+        const PixelStats secondSample = measureRectRgb(
+            secondPixels.data(), kW, kH, isBgra, sampleLeft, 155U, sampleRight, 205U
         );
-        const double maximumChannelDifference = std::max({
-            std::abs(dayside.meanR - nightside.meanR),
-            std::abs(dayside.meanG - nightside.meanG),
-            std::abs(dayside.meanB - nightside.meanB),
-        });
+        const double maximumChannelDifference =
+            maximumColorDifference(firstSample, {secondSample.meanR, secondSample.meanG, secondSample.meanB});
         std::printf(
-            "[test-gpu] Airless %s 1500 K with zero solar irradiance: front=(%.1f,%.1f,%.1f), "
-            "back=(%.1f,%.1f,%.1f), maxDelta=%.2f/255\n",
-            viewName, dayside.meanR, dayside.meanG, dayside.meanB, nightside.meanR, nightside.meanG, nightside.meanB,
+            "[test-gpu] Airless %s with zero solar irradiance: first=(%.1f,%.1f,%.1f), "
+            "second=(%.1f,%.1f,%.1f), maxDelta=%.2f/255\n",
+            emitterName, firstSample.meanR, firstSample.meanG, firstSample.meanB,
+            secondSample.meanR, secondSample.meanG, secondSample.meanB,
             maximumChannelDifference
         );
-        // Allow one 8-bit display code for noise. A 1500 K emitter must be visibly red on both sides.
-        return dayside.meanR > 75.0 && maximumChannelDifference <= 1.0;
+        return firstSample.meanR > 75.0 && maximumChannelDifference <= 1.0;
     };
-    const bool orbitEmissionIndependentOfSun = uploadUniformPlanetCells(1500.0f, peridotiteIdx) &&
-        verifyEmitterAcrossTerminator("orbit", flatProj * orbitView, orbitEye, anchorUpF, 355U, 405U);
+    // At the same temperature, peridotite is rheologically locked and granite is fully molten.
+    constexpr float emitterTemperatureKelvin = 1500.0f;
+    PixelStats orbitalEmission{};
+    const bool orbitEmissionIndependentOfSun = uploadUniformPlanetCells(emitterTemperatureKelvin, peridotiteIdx) &&
+        verifyEmitter(
+            "1500 K orbit", flatProj * orbitView, orbitEye, anchorUpF, -anchorUpF, 355U, 405U, orbitalEmission
+        );
 
+    const float peridotiteSolidFraction = static_cast<float>(
+        (peridotiteProperties.liquidusTemperatureKelvin - emitterTemperatureKelvin) /
+        (peridotiteProperties.liquidusTemperatureKelvin - peridotiteProperties.solidusTemperatureKelvin)
+    );
     for (auto& cell : flatStates) {
-        cell.temperatureKelvin = 1500.0f;
+        cell.temperatureKelvin = emitterTemperatureKelvin;
+        cell.solidFraction = peridotiteSolidFraction;
     }
     engine::world::switchActiveViewMode(world, engine::camera::ViewMode::SurfaceVoxels);
     const glm::vec3 emitterSurfaceEye{0.0f, world.cameraState.eyeHeightAboveSurfaceMeters, 0.0f};
     const glm::mat4 emitterSurfaceView = glm::lookAtRH(
         emitterSurfaceEye, glm::vec3{0.0f}, glm::vec3{0.0f, 0.0f, -1.0f}
     );
-    const bool surfaceEmissionIndependentOfSun = engine.uploadSurfaceStatesBlocking(flatStates) &&
-        verifyEmitterAcrossTerminator(
-            "surface", flatProj * emitterSurfaceView, emitterSurfaceEye, glm::vec3{0.0f, 1.0f, 0.0f}, 295U, 345U
+    const glm::mat4 emitterSurfaceViewProjection = flatProj * emitterSurfaceView;
+    const glm::vec3 eastSunDirection{0.8f, 0.6f, 0.0f};
+    const glm::vec3 westSunDirection{-0.8f, 0.6f, 0.0f};
+    PixelStats solidSurfaceEmission{};
+    const bool solidEmissionIndependentOfSun = engine.uploadSurfaceStatesBlocking(flatStates) &&
+        verifyEmitter(
+            "1500 K solid surface", emitterSurfaceViewProjection, emitterSurfaceEye,
+            eastSunDirection, westSunDirection, 295U, 345U, solidSurfaceEmission
         );
+    // In vacuum, orbital rendering supplies an unmodulated Planck reference with the same exposure and emissivity.
+    // Allow three display codes for the local voxel-edge attenuation and 8-bit quantization.
+    const double solidEmissionError = maximumColorDifference(
+        solidSurfaceEmission, {orbitalEmission.meanR, orbitalEmission.meanG, orbitalEmission.meanB}
+    );
+
+    world.planetConfiguration.astronomyConfiguration.enableSolarInsolation = true;
+    std::vector<std::uint8_t> illuminatedSolidPixels;
+    const bool illuminatedSolidRendered = renderFrame(
+        emitterSurfaceViewProjection, emitterSurfaceEye, eastSunDirection, nullptr, illuminatedSolidPixels
+    );
+    const PixelStats illuminatedSolid = illuminatedSolidRendered
+        ? measureRectRgb(illuminatedSolidPixels.data(), kW, kH, isBgra, 295U, 155U, 345U, 205U)
+        : PixelStats{};
+    const double reflectedLightLuma = illuminatedSolid.meanLuma - solidSurfaceEmission.meanLuma;
+    world.planetConfiguration.astronomyConfiguration.enableSolarInsolation = false;
+
+    const auto moltenGranite = derivean::simulation::material::makeMoltenMaterial(
+        derivean::simulation::material::MaterialIdentifier::Granite
+    );
+    const float moltenMaterialIndex = static_cast<float>(
+        derivean::simulation::material::computeGpuMaterialTableIndex(moltenGranite)
+    );
+    for (auto& cell : flatStates) {
+        cell.solidFraction = 0.0f;
+        cell.gpuMaterialIndex = moltenMaterialIndex;
+    }
+    PixelStats moltenSurfaceEmission{};
+    // Cross the terminator so any modulation by the solar incidence angle is visible.
+    const bool moltenEmissionIndependentOfSun = engine.uploadSurfaceStatesBlocking(flatStates) &&
+        verifyEmitter(
+            "1500 K molten granite", emitterSurfaceViewProjection, emitterSurfaceEye,
+            eastSunDirection, -eastSunDirection, 295U, 345U, moltenSurfaceEmission
+        );
+    PixelStats moltenOrbitalEmission{};
+    engine::world::switchActiveViewMode(world, engine::camera::ViewMode::OrbitalGlobe);
+    const bool moltenOrbitRendered = uploadUniformPlanetCells(emitterTemperatureKelvin, moltenMaterialIndex) &&
+        verifyEmitter(
+            "1500 K molten granite in orbit", flatProj * orbitView, orbitEye, anchorUpF, -anchorUpF, 355U, 405U,
+            moltenOrbitalEmission
+        );
+    const double moltenContrast = maximumColorDifference(
+        moltenSurfaceEmission, {moltenOrbitalEmission.meanR, moltenOrbitalEmission.meanG, moltenOrbitalEmission.meanB}
+    );
+    const bool surfaceEmissionIndependentOfSun = solidEmissionIndependentOfSun && solidEmissionError <= 3.0 &&
+        illuminatedSolidRendered && reflectedLightLuma > 3.0 &&
+        moltenEmissionIndependentOfSun && moltenOrbitRendered && moltenContrast > 5.0;
+    std::printf(
+        "[test-gpu] #276 solid Planck error %.2f/255, reflected luma %.2f/255, molten contrast %.2f/255: %s\n",
+        solidEmissionError, reflectedLightLuma, moltenContrast, surfaceEmissionIndependentOfSun ? "PASS" : "FAIL"
+    );
 
     if (planetUploadTransfer != nullptr) {
         SDL_ReleaseGPUTransferBuffer(graphicsDevice.deviceHandle(), planetUploadTransfer);
