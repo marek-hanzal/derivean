@@ -4,7 +4,7 @@
 // rock micro-normal relief, Schlick (1994) grazing Fresnel sheen, Planck (1901) + Wyman, Sloan &
 // Shirley (2013) CIE 1931 380-780 nm blackbody emission, submerged underside Snell-window & Beer-Lambert
 // fluid attenuation (Pope & Fry 1997), Orbital Lit/Unlit + 2:1 Flat Map, and Troy Sobotka AgX (16.5 EV)
-// display transform shared with the sky, and GPU-only Orbital Diagnostic Map Overlays (#97) (724 lines).
+// display transform shared with the sky, and GPU-only Orbital Diagnostic Map Overlays (#97) (729 lines).
 #include "simulation/PlanetSurfaceMaterialCommon.slang"
 #include "world/CameraDisplayTransform.slang"
 #include "world/CameraSubmergenceState.slang"
@@ -62,6 +62,8 @@ StructuredBuffer<CameraSubmergenceState> cameraSubmergenceState;
 static const float kPi = 3.14159265358979323846;
 static const float kInvPi = 0.31830988618379067154;
 static const float kVogelFulcherMeltRheologyModel = 1.0;
+static const float granularCoulombRheologyModel = 2.0;
+static const float rigidSolidRheologyModel = 3.0;
 
 // 4-tap rotated Poisson PCF shadow cascade lookup (Reeves et al. 1987; Zhang et al. 2006).
 // Filter radius scale (1.15 texels) matches kShadowPcfDepthBiasTexelFactor in ShadowCascadeBuilder.cpp
@@ -558,39 +560,42 @@ float4 fsMain(VertexOutput input, bool isFrontFace : SV_IsFrontFace) : SV_Target
         ? 1.0
         : lerp(voxelEdgeFactor, 1.0, clamp(input.smoothSurfaceFactor, 0.0, 1.0));
 
-    // World-anchored per-voxel grain and Nyquist-filtered rock micro-normal relief (never applied on orbital globe).
-    float organicMacroNoise = 0.5;
-    float2 microSlopeXZ = float2(0.0, 0.0);
-    const float surfaceGrainTone = isOrbitalGlobeView
-        ? 1.0
-        : evaluateWorldAnchoredSurfaceGrain(
-            input.surfaceLocalPosition, geometricNormal, worldFragmentUniforms.surfaceGrain, organicMacroNoise, microSlopeXZ
-        );
     const float3 baseAlbedo = isOrbitalGlobeView
         ? input.orbitalOpticsOrHorizonWeightsAndDepth.xyz
         : material.opticalSurfaceAndEmission.xyz;
     const float materialEmissivity = isOrbitalGlobeView
         ? input.orbitalOpticsOrHorizonWeightsAndDepth.w
         : material.opticalSurfaceAndEmission.w;
-    const float3 texturedAlbedo = baseAlbedo * surfaceGrainTone;
 
     // Physical Planck + CIE 1931 blackbody thermal emission (visible on both day & night sides).
     const float3 rawBlackbody =
         computePhysicalBlackbodyLinearColor(surfaceTemperatureKelvin) * materialEmissivity;
     // The active optical material slot carries the rheological phase of both the local mesh and horizon.
+    const float rheologyModel = material.rheologyParameters.x;
     const bool usesMagmaSkinContrast =
-        !isOrbitalGlobeView && material.rheologyParameters.x == kVogelFulcherMeltRheologyModel;
+        !isOrbitalGlobeView && rheologyModel == kVogelFulcherMeltRheologyModel;
     const float magmaSkinBlendWeight = usesMagmaSkinContrast
         ? smoothstep(1.0e-5, 2.0e-3, rawBlackbody.x)
         : 0.0;
 
-    // Column walls encode their planar normal exactly. The horizontal heightfield grain can
-    // perturb tops and smooth skirts while flat walls keep their face normal for lighting.
-    const bool isPlanarColumnWall = !isOrbitalGlobeView && !isSurfaceHorizonPass && geometricNormal.y == 0.0;
-    const float bumpWeight = isPlanarColumnWall ? 0.0 : lerp(0.22 * atmosphericWeight, 0.02, magmaSkinBlendWeight);
-    const float3 shadingNormal = normalize(
-        geometricNormal + float3(-microSlopeXZ.x, 0.0, -microSlopeXZ.y) * bumpWeight
-    );
+    const bool usesMineralSurfaceGrain = !isOrbitalGlobeView &&
+        (rheologyModel == granularCoulombRheologyModel || rheologyModel == rigidSolidRheologyModel);
+    // Take derivatives across the whole pixel quad before branching on its material slots.
+    const float3 surfaceFootprintMeters = fwidth(input.surfaceLocalPosition);
+    float organicMacroNoise = 0.5;
+    float2 microSlope = float2(0.0);
+    const float surfaceGrainTone = usesMineralSurfaceGrain || magmaSkinBlendWeight > 0.0
+        ? evaluateWorldAnchoredSurfaceGrain(
+            input.surfaceLocalPosition, geometricNormal, surfaceFootprintMeters, worldFragmentUniforms.surfaceGrain,
+            organicMacroNoise, microSlope
+        )
+        : 1.0;
+    const float3 texturedAlbedo = baseAlbedo * (usesMineralSurfaceGrain ? surfaceGrainTone : 1.0);
+    // Liquid waves and planar column walls use their geometric normals for lighting.
+    const bool isPlanarColumnWall = !isSurfaceHorizonPass && geometricNormal.y == 0.0;
+    const float3 shadingNormal = usesMineralSurfaceGrain && !isPlanarColumnWall
+        ? normalize(geometricNormal + float3(-microSlope.x, 0.0, -microSlope.y) * (0.22 * atmosphericWeight))
+        : geometricNormal;
 
     const float openOcclusion = saturate(input.ambientOcclusionFactor);
     const float3 cameraOffset = worldFragmentUniforms.cameraPositionAndExposure.xyz - input.surfaceLocalPosition;
