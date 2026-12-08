@@ -4,6 +4,15 @@ DeRivean is a native desktop voxel physics sandbox. This revision provides a 3D 
 
 On macOS, install the Xcode Metal Toolchain with `xcodebuild -downloadComponent MetalToolchain` so Slang can compile native Metal libraries during the build.
 
+## CPU simulation contract
+
+The CPU experiment replaces planetary and surface-material evolution. The existing GPU runtime described below is the starting implementation. Use separate builds to compare their behavior.
+
+- `@simulation` owns the physical state, material properties, and C++ rules that evolve that state. Store the quantities a process needs and derive values such as temperature from the stored state and the material law. Start with a single dry thermal reservoir per cell and radiative exchange with space.
+- Keep physical updates inspectable on the CPU. `@engine` schedules work within explicit budgets and publishes a complete confirmed version. `@render` consumes a projection of that version for drawing. Keep the simulation state independent of GPU buffer layouts.
+- Use the same authoritative rules in the game, diagnostics, and tests. Verify replay on the same backend. Test against independent analytic expectations, controlled scenes, and mass and energy balances with physically justified tolerances. Reference the source and validity range of each approximation. Seed physical starting conditions and evolve them by the rules.
+- Prefer readable, debuggable code. Measure the live game and preparation workloads before optimizing. If a measured workload warrants GPU execution later, move that rule as an explicit change of ownership and validate it against the same physical contract.
+
 ## Module ownership
 
 | Module | Ownership |
