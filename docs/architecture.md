@@ -117,6 +117,14 @@ The whole-sphere inspector also reads the thickness of the surface-connected ful
 
 The full-sphere preview offers jumps of one and ten minutes and one hour. A sleeping CPU worker requests efficiency-core scheduling through the engine's thread QoS function. The render thread retains the last complete snapshot and shows pending status until the latest request completes. A later jump or Reset cancels the previous evaluation between solver steps. Each completed state is evaluated from the same initial conditions, with the same conservative radial transport and conduction.
 
+### Elastic compression of a solid specimen
+
+Launch `derivean --elastic-sample` for the mechanical fixture. It reads the fully solid silicate layer thickness after 600 seconds from the whole-sphere experiment. Ten minutes gives a resolved layer about 14 mm thick, so its thickness can be used as the length of a small test specimen. The 1 cm square section is fixture geometry. Loads of 100 and 200 N give 1 and 2 MPa on that section so the test stays at strains of order $10^{-5}$.
+
+The mechanical rule takes only unloaded length $L$, area $A$, Young's modulus $E$, and compressive force $F$. For uniform axial compression with free sides it returns stress $F/A$, strain $F/(AE)$ and shortening $LF/(AE)$. The stored energy is the quasistatic loading work $F\,\Delta L/2$. Doubling the force quadruples this energy. Unloading returns it as mechanical work to the prescribed loading boundary. The inspector exaggerates axial shortening for visibility and shows real displacement in micrometres.
+
+The specimen uses an isotropic aggregate modulus of about 171.14 GPa, calculated as $9KG/(3K+G)$ from measured forsterite data at ambient pressure and 1200 K. That tabulated temperature falls inside the ten-minute solid layer's thermal range, approximately 1121 K at the surface to 1359 K at the solidus. The single modulus approximates the hot silicate layer as a homogeneous elastic specimen. The fixture holds the thermal profile fixed and models small, recoverable strain in isolation. Rock texture, depth-dependent stiffness, creep, permanent deformation and fracture are outside this model. [Elasticity references](credits.md#solid-elasticity)
+
 ## Module ownership
 
 | Module | Ownership |

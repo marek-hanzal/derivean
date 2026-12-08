@@ -13,6 +13,7 @@ constexpr PreviewWindow previewWindows[] = {
     {Preview::SettledCooling, "--settled-cooling", "DeRivean · Settled mixture cooling", "ui/settled-cooling.rml"},
     {Preview::SettlingInterface, "--settling-interface", "DeRivean · Settling and solidification", "ui/settling-interface.rml"},
     {Preview::CoolingSettlingSphere, "--cooling-settling-sphere", "DeRivean · Whole sphere cooling and settling", "ui/cooling-settling-sphere.rml"},
+    {Preview::ElasticSample, "--elastic-sample", "DeRivean · Elastic compression", "ui/elastic-sample.rml"},
 };
 
 } // namespace

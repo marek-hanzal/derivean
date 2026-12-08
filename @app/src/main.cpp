@@ -133,7 +133,7 @@ int runDesktopWindow(SDL_Window* mainWindow, const PreviewWindow& previewWindow)
         SDL_Event event{};
         while (desktopEvents.poll(event)) {
             if (event.type == SDL_EVENT_KEY_DOWN) {
-                if (preview == Preview::Mixture || (useShortJumps && event.key.key != SDLK_R)) {
+                if (preview == Preview::Mixture || preview == Preview::ElasticSample || (useShortJumps && event.key.key != SDLK_R)) {
                     continue;
                 }
                 switch (event.key.key) {

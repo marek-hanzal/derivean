@@ -97,6 +97,7 @@ bool DiagnosticHud::initialize(
 }
 
 void DiagnosticHud::shutdown() noexcept {
+    elasticSampleControls_.reset();
     if (document_ != nullptr) {
         document_->Close();
         document_ = nullptr;

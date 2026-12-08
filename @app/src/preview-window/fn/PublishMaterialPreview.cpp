@@ -5,6 +5,7 @@
 #include "segregation-inspector/fn/PublishSegregationComparison.hpp"
 #include "settling-enthalpy-inspector/fn/PublishCoupledSettling.hpp"
 #include "settling-interface-inspector/fn/PublishSettlingInterfaceCooling.hpp"
+#include "ui/service/DiagnosticHud.hpp"
 
 namespace derivean::application::ui {
 
@@ -20,6 +21,8 @@ bool publishMaterialPreview(DiagnosticHud& inspector, Preview preview, double el
             return publishSettlingInterfaceCooling(inspector, elapsedSeconds);
         case Preview::CoolingSettlingSphere:
             return publishCoolingSettlingSphere(inspector, elapsedSeconds);
+        case Preview::ElasticSample:
+            return inspector.initializeElasticSamplePreview();
         default:
             return false;
     }

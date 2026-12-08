@@ -1,0 +1,91 @@
+.elastic-sample-inspector {
+    position: fixed;
+    top: 64dp;
+    bottom: 14dp;
+    left: 18dp;
+    right: 18dp;
+    max-width: 720dp;
+    margin: 0 auto;
+    padding: 0 4dp;
+    overflow-y: auto;
+}
+
+.elastic-sample-title {
+    font-size: 24dp;
+    font-weight: bold;
+    color: #e8effb;
+    margin-bottom: 10dp;
+}
+
+.elastic-sample-cards {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    gap: 8dp;
+}
+
+.elastic-sample-card {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    min-width: 230dp;
+}
+
+.elastic-sample-heading {
+    display: flex;
+    justify-content: space-between;
+}
+
+.elastic-sample-actions {
+    margin: 6dp 0 12dp;
+}
+
+.elastic-sample-drawing {
+    position: relative;
+    height: 126dp;
+    width: 194dp;
+    margin: 20dp auto 12dp;
+}
+
+.elastic-sample-unloaded-level {
+    position: absolute;
+    top: 0;
+    left: 0;
+    right: 0;
+    height: 1dp;
+    background-color: #9cb1c8;
+}
+
+.elastic-sample-specimen {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: 27%;
+    right: 27%;
+    background-color: #9d5a31;
+}
+
+.elastic-sample-upper-platen, .elastic-sample-lower-platen {
+    position: absolute;
+    height: 7dp;
+    background-color: #91a7c0;
+}
+
+.elastic-sample-upper-platen {
+    top: 0;
+    left: -9dp;
+    right: -9dp;
+}
+
+.elastic-sample-lower-platen {
+    bottom: 0;
+    left: 22%;
+    right: 22%;
+}
+
+.elastic-sample-caption {
+    margin-bottom: 10dp;
+    text-align: center;
+    font-size: 11dp;
+    color: #9cb1c8;
+}
