@@ -82,6 +82,8 @@ A crosshair hit on a smooth D1–D3 patch interpolates elevation, column depth, 
 
 The asynchronous surface probe publishes the newest readable copy for the current anchor. A completed copy whose transfer buffer cannot be mapped stays in the ring until it can be read, a newer sample is published, or its anchor becomes stale. A wrapped write cursor can use another free slot while that copy is retained. When the wrapped cursor keeps an unread copy and has no writable alternative, the frame harvests the whole ring and tries slot selection again.
 
+The local crosshair inspector waits for a probe from the current anchor after a reanchor. Locomotion can continue using its collision patch rebased onto the new anchor.
+
 ## Orbital geothermal flux map
 
 The globe and flat map interpolate signed basal heat flux from the planetary GPU cells in W/m². Positive flux transfers heat upward to the surface column. The display applies a symmetric `log(1 + |flux| / 0.01 W/m²)` scale up to `±100 kW/m²`. The knee gives weak flux a continuous slope through zero and the logarithm compresses the seven decades to the display limit. The `vik` palette puts downflow in blue, zero at its light midpoint, and upflow in rust. The map uses that palette directly so terrain relief cannot darken equal fluxes by different amounts.
