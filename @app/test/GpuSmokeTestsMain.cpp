@@ -1,4 +1,4 @@
-// Cohesive native GPU test runner and benchmark harness with --fast, --only <suite> filter, and per-suite timings (676 lines).
+// Cohesive native GPU test runner and benchmark harness with --fast, --only <suite> filter, and per-suite timings (682 lines).
 #include "AblationExperimentDurationContractTests.hpp"
 #include "DepthTargetResizeTests.hpp"
 #include "FlatMapProjectionContractTests.hpp"
@@ -193,6 +193,8 @@ int main(int argumentCount, char** argumentValues) {
             ok = application::test::verifyBoundedReplayLedger137(graphicsDevice);
         } else if (std::strcmp(suiteName, "surface-bedrock-edit") == 0) {
             ok = application::test::verifySurfaceBedrockEditPreservesWater(graphicsDevice);
+        } else if (std::strcmp(suiteName, "surface-edit-readback") == 0) {
+            ok = application::test::verifySurfaceEditReadbackRetry(graphicsDevice);
         } else if (std::strcmp(suiteName, "surface-edit-anchor") == 0) {
             ok = application::test::verifySurfaceEditUsesCommittedAnchor(graphicsDevice);
         } else if (std::strcmp(suiteName, "site-shoreline") == 0) {
@@ -530,6 +532,9 @@ int main(int argumentCount, char** argumentValues) {
     const bool surfaceBedrockEditVerified = runTimedSuite("surfaceBedrockEdit192", [&]() {
         return application::test::verifySurfaceBedrockEditPreservesWater(graphicsDevice);
     });
+    const bool surfaceEditReadbackVerified = runTimedSuite("surfaceEditReadback319", [&]() {
+        return application::test::verifySurfaceEditReadbackRetry(graphicsDevice);
+    });
     const bool surfaceEditAnchorVerified = runTimedSuite("surfaceEditAnchor215", [&]() {
         return application::test::verifySurfaceEditUsesCommittedAnchor(graphicsDevice);
     });
@@ -621,6 +626,7 @@ int main(int argumentCount, char** argumentValues) {
         flatMapVerified &&
         geologicalWarpVerified &&
         surfaceBedrockEditVerified &&
+        surfaceEditReadbackVerified &&
         surfaceEditAnchorVerified &&
         probeSamplingVerified &&
         surfaceShiftDepthVerified &&
