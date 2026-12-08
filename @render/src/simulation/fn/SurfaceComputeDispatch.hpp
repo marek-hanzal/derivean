@@ -55,7 +55,7 @@ bool initializeSurfaceDomainsAndResetLedgerOnGpu(
 // Executes race-free V-cycle two-way AMR coupling with conservative exterior-ring reflux (Berger & Colella 1989).
 void dispatchTwoWaySurfaceCoupling(
     SDL_GPUCommandBuffer* commandBuffer,
-    const GpuSimulationResources& resources
+    GpuSimulationResources& resources
 ) noexcept;
 
 // Executes substepped 4-domain surface shallow-continuum finite-volume steps + f-plane Coriolis followed by V-cycle coupling,

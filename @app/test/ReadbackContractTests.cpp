@@ -1,4 +1,4 @@
-// Cohesive GPU planet readback and reset contract suite: #75 async snapshot survival/reset fencing, #121 zero-step mechanical energy datum parity, #134 atomic GPU reset upload/submission rollback (including Reset + live 1x/3x microsteps), and #142 atomic async & blocking planet+mantle readback fault injection (2526 lines).
+// GPU readback, rollback, and reset contracts share the complete committed GPU snapshot fixture (2681 lines).
 #include "GpuContractTestHelpers.hpp"
 #include "GpuContractTests.hpp"
 #include "PlanetDepthDiagnosticTests.hpp"
@@ -536,6 +536,150 @@ bool downloadCompleteGpuResetStateSnapshot(
                outputSnapshot.surfaceBoundaryLedger,
                outputSnapshot.anchorInteriorColumn
            );
+}
+
+bool verifySurfaceWriteRollback(
+    const render::device::GraphicsDevice& graphicsDevice,
+    bool advanceLiveStep,
+    bool resetPlanetOnly,
+    bool failWritePreparation = false
+) {
+    namespace gpu = render::simulation;
+    constexpr double coolingJumpSeconds = 86400.0;
+    // At the initial epoch this jump occupies four canonical six-hour quanta.
+    const std::uint64_t expectedSteps = advanceLiveStep ? 1U : 4U;
+    const char* scenario = failWritePreparation ? "live microstep with missing writable ledger" :
+        advanceLiveStep ? "live microstep" : resetPlanetOnly ? "planet-only reset and jump" : "radiative jump";
+    const auto run = [&](bool injectFailure, CompleteGpuResetStateSnapshot& finalSnapshot) {
+        auto worldState = engine::world::createInitialSimulationWorld(42ULL);
+        auto& configuration = worldState.planetConfiguration;
+        configuration.primaryFluidMaterial = simulation::material::MaterialIdentifier::Water;
+        configuration.initialMeanTemperatureKelvin = 290.0;
+        configuration.initialTemperatureAnomalyKelvin = 0.0;
+        configuration.initialWaveAmplitudeMeters = 0.0;
+        worldState.initialPlanetState = simulation::planet::initializePlanetState(worldState.planetGrid, configuration);
+        worldState.currentPlanetState = worldState.initialPlanetState;
+        worldState.isSimulationPaused = true;
+        engine::world::switchActiveViewMode(worldState, engine::camera::ViewMode::SurfaceVoxels);
+        gpu::GpuSimulationResources resources{};
+        gpu::SurfaceRegionPersistenceState persistence{};
+        struct ResourceCleanup {
+            gpu::GpuSimulationResources& resources;
+            gpu::SurfaceRegionPersistenceState& persistence;
+            ~ResourceCleanup() {
+                gpu::discardPendingAsyncSurfaceCacheCapture(resources, persistence);
+                gpu::releaseGpuSimulationResources(resources);
+            }
+        } cleanup{resources, persistence};
+        if (!gpu::initializeGpuSimulationResources(graphicsDevice, worldState, resources)) {
+            return false;
+        }
+        worldState.requiresGpuPlanetReset = resetPlanetOnly;
+        worldState.requiresGpuSurfaceReset = false;
+        gpu::resetSurfaceRegionPersistence(persistence, worldState, true, &resources);
+        if (advanceLiveStep) {
+            worldState.pendingSingleStepCount = 1U;
+        } else {
+            worldState.pendingRadiativeTimeJumpSeconds = coolingJumpSeconds;
+        }
+
+        const auto dispatch = [&](bool injectSubmissionFailure) {
+            SDL_GPUCommandBuffer* commandBuffer = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
+            if (commandBuffer == nullptr) {
+                return false;
+            }
+            if (!gpu::beginFrameSubmission(commandBuffer, resources, persistence, worldState)) {
+                SDL_CancelGPUCommandBuffer(commandBuffer);
+                gpu::trackSubmittedFence(resources, persistence, nullptr, false, &worldState);
+                return false;
+            }
+            const bool removeWritableLedger = injectSubmissionFailure && failWritePreparation;
+            auto& writableLedger = resources.domainBoundaryLedgerBuffers[gpu::selectWritableDomainBoundaryLedgerBufferIndex(resources)];
+            SDL_GPUBuffer* savedLedger = writableLedger;
+            if (removeWritableLedger) {
+                writableLedger = nullptr;
+            }
+            const double stepSeconds = engine::world::consumeFrameSimulationDeltaSeconds(worldState, 1.0 / 60.0);
+            const bool frameRecorded = gpu::dispatchFrameSimulation(
+                commandBuffer, resources, persistence, worldState, stepSeconds, {0.0f, 2.0f, 0.0f},
+                {0.0f, -1.0f, 0.0f}, false
+            );
+            writableLedger = savedLedger;
+            SDL_GPUFence* fence = SDL_SubmitGPUCommandBufferAndAcquireFence(commandBuffer);
+            if (fence == nullptr) {
+                gpu::trackSubmittedFence(resources, persistence, nullptr, false, &worldState);
+                return false;
+            }
+            if (injectSubmissionFailure && !failWritePreparation) {
+                // Execute the writes before reporting the rejected submission, as in the #134 fault injection.
+                SDL_WaitForGPUFences(graphicsDevice.deviceHandle(), true, &fence, 1U);
+                SDL_ReleaseGPUFence(graphicsDevice.deviceHandle(), fence);
+                gpu::trackSubmittedFence(resources, persistence, nullptr, false, &worldState);
+            } else {
+                gpu::trackSubmittedFence(resources, persistence, fence, false, &worldState);
+                gpu::harvestCompletedProbeSlots(resources, worldState, true);
+            }
+            return frameRecorded != removeWritableLedger;
+        };
+
+        bool preserved = true;
+        if (injectFailure) {
+            CompleteGpuResetStateSnapshot before{};
+            CompleteGpuResetStateSnapshot rolledBack{};
+            if (!downloadCompleteGpuResetStateSnapshot(resources, before) || !dispatch(true) ||
+                !downloadCompleteGpuResetStateSnapshot(resources, rolledBack)) {
+                return false;
+            }
+            const bool surfacePreserved = areVectorsBitIdentical(before.surfaceCellStates, rolledBack.surfaceCellStates);
+            const bool ledgerPreserved = std::memcmp(
+                before.surfaceBoundaryLedger.data(), rolledBack.surfaceBoundaryLedger.data(), sizeof(before.surfaceBoundaryLedger)
+            ) == 0;
+            const bool interiorPreserved = std::memcmp(
+                &before.anchorInteriorColumn, &rolledBack.anchorInteriorColumn, sizeof(before.anchorInteriorColumn)
+            ) == 0;
+            preserved = areSnapshotsBitIdentical(before, rolledBack) && worldState.elapsedSimulationSeconds == 0.0 &&
+                worldState.completedSimulationSteps == 0U && worldState.requiresGpuPlanetReset == resetPlanetOnly &&
+                (advanceLiveStep ? worldState.pendingSingleStepCount == 1U
+                                 : worldState.pendingRadiativeTimeJumpSeconds == coolingJumpSeconds);
+            constexpr auto center = engine::gpu::gpuSurfaceDomainHalfDimension;
+            const auto centerIndex = flatSurfaceIndex(0U, center, center);
+            std::printf(
+                "[test-gpu] #299 %s rollback: surface=%d ledger=%d interior=%d temperature %.6f -> %.6f K (%s)\n",
+                scenario, surfacePreserved, ledgerPreserved, interiorPreserved,
+                before.surfaceCellStates[centerIndex].temperatureKelvin,
+                rolledBack.surfaceCellStates[centerIndex].temperatureKelvin, preserved ? "PASS" : "FAIL"
+            );
+        }
+
+        const bool dispatched = dispatch(false) && downloadCompleteGpuResetStateSnapshot(resources, finalSnapshot);
+        if (dispatched) {
+            constexpr auto center = engine::gpu::gpuSurfaceDomainHalfDimension;
+            const auto centerIndex = flatSurfaceIndex(0U, center, center);
+            std::printf(
+                "[test-gpu] #299 %s %s: %.6f K at %.6f s (%llu steps)\n", scenario, injectFailure ? "retry" : "clean",
+                finalSnapshot.surfaceCellStates[centerIndex].temperatureKelvin, worldState.elapsedSimulationSeconds,
+                static_cast<unsigned long long>(worldState.completedSimulationSteps)
+            );
+        }
+        return preserved && dispatched && worldState.completedSimulationSteps == expectedSteps &&
+            std::abs(worldState.elapsedSimulationSeconds - (advanceLiveStep ? 1.0 / 60.0 : coolingJumpSeconds)) < 1.0e-9 &&
+            !worldState.requiresGpuPlanetReset;
+    };
+
+    CompleteGpuResetStateSnapshot clean{};
+    CompleteGpuResetStateSnapshot retried{};
+    const bool cleanPassed = run(false, clean);
+    const bool retryPassed = run(true, retried);
+    constexpr auto center = engine::gpu::gpuSurfaceDomainHalfDimension;
+    const auto centerIndex = flatSurfaceIndex(0U, center, center);
+    const bool surfaceEvolved = cleanPassed && (advanceLiveStep
+        ? std::any_of(clean.surfaceBoundaryLedger.begin(), clean.surfaceBoundaryLedger.end(), [](const auto& entry) {
+            return entry.accountingEventCount > 0.0f;
+        })
+        : clean.surfaceCellStates[centerIndex].temperatureKelvin < 290.0f);
+    const bool matches = surfaceEvolved && retryPassed && areSnapshotsBitIdentical(clean, retried);
+    std::printf("[test-gpu] #299 %s retry matches clean (%s)\n", scenario, matches ? "PASS" : "FAIL");
+    return matches;
 }
 
 bool verifyAtomicGpuResetUploadAndSubmission134(const render::device::GraphicsDevice& graphicsDevice) {
@@ -2279,6 +2423,14 @@ bool verifyAtomicAsynchronousPlanetReadback142(const render::device::GraphicsDev
 
 } // namespace
 
+bool verifyInPlaceSurfaceRollback(const render::device::GraphicsDevice& graphicsDevice) {
+    const bool radiative = verifySurfaceWriteRollback(graphicsDevice, false, false);
+    const bool live = verifySurfaceWriteRollback(graphicsDevice, true, false);
+    const bool planetOnlyReset = verifySurfaceWriteRollback(graphicsDevice, false, true);
+    const bool copyUnavailable = verifySurfaceWriteRollback(graphicsDevice, true, false, true);
+    return radiative && live && planetOnlyReset && copyUnavailable;
+}
+
 bool verifyAsyncPlanetReadbackSurvival(const render::device::GraphicsDevice& graphicsDevice) {
     if (!verifyPlanetDepthDiagnostics(graphicsDevice)) {
         return false;
@@ -2296,6 +2448,9 @@ bool verifyAsyncPlanetReadbackSurvival(const render::device::GraphicsDevice& gra
         return false;
     }
     if (!verifyAtomicGpuResetUploadAndSubmission134(graphicsDevice)) {
+        return false;
+    }
+    if (!verifyInPlaceSurfaceRollback(graphicsDevice)) {
         return false;
     }
     if (!verifyAtomicAsynchronousPlanetReadback142(graphicsDevice)) {

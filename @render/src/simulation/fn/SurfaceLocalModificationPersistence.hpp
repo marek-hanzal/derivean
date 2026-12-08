@@ -58,7 +58,7 @@ bool preparePersistentModifiedSitesForAnchor(
 // Returns false if any required GPU upload or composite compute dispatch failed.
 bool compositePersistentModifiedSitesOnCommandBuffer(
     SDL_GPUCommandBuffer* commandBuffer,
-    const GpuSimulationResources& resources,
+    GpuSimulationResources& resources,
     SurfaceRegionPersistenceState& persistence,
     const engine::world::SimulationWorldState& worldState,
     const engine::voxel::SurfaceAnchor& activeAnchor,

@@ -3,6 +3,7 @@
 #include "gpu/constant/GpuSurfaceDomainConstants.hpp"
 #include "pipeline/type/SimulationPassIdentifier.hpp"
 #include "simulation/fn/PlanetComputeDispatch.hpp"
+#include "simulation/fn/PrepareSurfaceBufferWrites.hpp"
 #include "simulation/fn/SimulationExecutionPlanDispatch.hpp"
 #include "simulation/type/RadiativeJumpUniforms.hpp"
 
@@ -86,6 +87,12 @@ std::uint64_t dispatchSurfaceRadiativeCoolingPassWithClock(
     }
     if ((hasSurfaceThermalWork && !radiativeEquilibrationActive) ||
         (anchorInteriorStepActive && !anchorInteriorEquilibrationActive)) {
+        return 0ULL;
+    }
+    if (!prepareSurfaceBufferWrites(commandBuffer, resources, {
+            .surfaceCells = hasSurfaceThermalWork,
+            .anchorInterior = anchorInteriorStepActive,
+        })) {
         return 0ULL;
     }
 
