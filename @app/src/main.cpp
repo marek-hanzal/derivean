@@ -1,4 +1,4 @@
-#include "closed-settling-inspector/fn/PublishClosedSettlingComparison.hpp"
+#include "closed-settling-inspector/fn/PublishClosedSettling.hpp"
 #include "cooling-telemetry/fn/BuildCoolingDiagnostics.hpp"
 #include "device/service/GraphicsDevice.hpp"
 #include "input/event/fn/HandleDesktopEvent.hpp"
@@ -90,7 +90,7 @@ int runDesktopWindow(SDL_Window* mainWindow, const PreviewWindow& previewWindow)
         if (!drawGlobe) {
             diagnosticOverlay.updateTelemetry(report);
             if (preview == Preview::ClosedSphere) {
-                return application::ui::publishClosedSettlingComparison(diagnosticOverlay, worldState.elapsedSimulationSeconds);
+                return application::ui::publishClosedSettling(diagnosticOverlay, worldState.elapsedSimulationSeconds);
             }
             return preview == Preview::Segregation ?
                 application::ui::publishSegregationComparison(diagnosticOverlay, worldState.elapsedSimulationSeconds) :

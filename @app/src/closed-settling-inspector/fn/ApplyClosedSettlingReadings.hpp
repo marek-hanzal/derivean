@@ -10,9 +10,6 @@ struct SettlingRegion;
 
 namespace derivean::application::ui {
 
-void applyClosedSettlingComparison(
-    Rml::ElementDocument& document, const simulation::settlingEnthalpy::SettlingRegion& uniform,
-    const simulation::settlingEnthalpy::SettlingRegion& seeded
-);
+void applyClosedSettlingReadings(Rml::ElementDocument& document, const simulation::settlingEnthalpy::SettlingRegion& region);
 
 } // namespace derivean::application::ui

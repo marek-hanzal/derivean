@@ -1,4 +1,4 @@
-#include "closed-settling-inspector/fn/ApplyClosedSettlingComparison.hpp"
+#include "closed-settling-inspector/fn/ApplyClosedSettlingReadings.hpp"
 
 #include "settling-enthalpy/constant/ReferenceCoupledSettling.hpp"
 #include "settling-enthalpy/schema/SettlingRegion.hpp"
@@ -34,7 +34,7 @@ constexpr double initialTemperature = referenceCoupledSettling.initialOuterTempe
 }
 
 template <typename Reading>
-void applyProfile(Rml::ElementDocument& document, const std::string& identifier, const SettlingRegion& region,
+void applyProfile(Rml::ElementDocument& document, const char* identifier, const SettlingRegion& region,
     double maximum, Reading read, bool showInitial = false) {
     auto* plot = document.GetElementById(identifier);
     if (plot == nullptr) {
@@ -68,42 +68,48 @@ template <typename Reading>
         [read](const auto& first, const auto& second) { return read(first) < read(second); });
 }
 
-void applyRegion(Rml::ElementDocument& document, const std::string& prefix, const SettlingRegion& region,
-    double maximumWarming, double maximumSpecificHeat) {
-    applyProfile(document, prefix + "-iron-profile", region, 1.0, ironVolumeFraction, true);
-    applyProfile(document, prefix + "-temperature-profile", region, maximumWarming, warmingKelvin);
-    applyProfile(document, prefix + "-heat-profile", region, maximumSpecificHeat, heatKilojoulesPerKilogram);
-    const auto setField = [&](const char* suffix, const char* text) {
-        setDocumentElementText(document, (prefix + suffix).c_str(), text);
-    };
+} // namespace
+
+void applyClosedSettlingReadings(Rml::ElementDocument& document, const SettlingRegion& region) {
+    const auto& warmest = peak(region, warmingKelvin);
+    const auto& mostHeated = peak(region, heatKilojoulesPerKilogram);
+    const double maximumWarming = std::max(0.0, warmingKelvin(warmest));
+    const double maximumSpecificHeat = heatKilojoulesPerKilogram(mostHeated);
+    applyProfile(document, "closed-sphere-iron-profile", region, 1.0, ironVolumeFraction, true);
+    applyProfile(document, "closed-sphere-temperature-profile", region, maximumWarming, warmingKelvin);
+    applyProfile(document, "closed-sphere-heat-profile", region, maximumSpecificHeat, heatKilojoulesPerKilogram);
     char formatted[112];
+    std::snprintf(formatted, sizeof(formatted), "Warming above %.2f K", initialTemperature);
+    setDocumentElementText(document, "closed-sphere-warming-label", formatted);
     std::snprintf(formatted, sizeof(formatted), "0–%.2f K", maximumWarming);
-    setField("-temperature-scale", formatted);
+    setDocumentElementText(document, "closed-sphere-temperature-scale", maximumWarming > 0.0 ? formatted : "0 K");
     std::snprintf(formatted, sizeof(formatted), "0–%.2f kJ/kg", maximumSpecificHeat);
-    setField("-heat-scale", formatted);
+    setDocumentElementText(document, "closed-sphere-heat-scale", maximumSpecificHeat > 0.0 ? formatted : "0 kJ/kg");
 
     const auto& before = region.initial;
     const auto& after = region.current;
+    std::snprintf(formatted, sizeof(formatted), "%.4e kg", after.dispersedMassKilograms);
+    setDocumentElementText(document, "closed-sphere-iron", formatted);
+    std::snprintf(formatted, sizeof(formatted), "%.4e kg", after.carrierMassKilograms);
+    setDocumentElementText(document, "closed-sphere-silicate", formatted);
     std::snprintf(formatted, sizeof(formatted), "%.1f → %.1f km",
         before.meanDispersedRadiusMeters / 1000.0, after.meanDispersedRadiusMeters / 1000.0);
-    setField("-mean-iron-radius", formatted);
+    setDocumentElementText(document, "closed-sphere-mean-iron-radius", formatted);
     std::snprintf(formatted, sizeof(formatted), "%.4e J", after.depositedHeatJoules);
-    setField("-deposited-heat", formatted);
+    setDocumentElementText(document, "closed-sphere-deposited-heat", formatted);
 
     const double surfaceRadius = region.shells.back().outerRadiusMeters;
-    const auto& warmest = peak(region, warmingKelvin);
-    const auto& mostHeated = peak(region, heatKilojoulesPerKilogram);
     if (after.depositedHeatJoules == 0.0) {
         std::snprintf(formatted, sizeof(formatted), "%.2f K throughout", initialTemperature);
-        setField("-warmest-layer", formatted);
-        setField("-most-heated-layer", "—");
+        setDocumentElementText(document, "closed-sphere-warmest-layer", formatted);
+        setDocumentElementText(document, "closed-sphere-most-heated-layer", "—");
     } else {
-        std::snprintf(formatted, sizeof(formatted), "%.2f K at %.0f–%.0f km", warmest.temperatureKelvin,
+        std::snprintf(formatted, sizeof(formatted), "%.2f K at %.0f–%.0f km depth", warmest.temperatureKelvin,
             (surfaceRadius - warmest.outerRadiusMeters) / 1000.0, (surfaceRadius - warmest.innerRadiusMeters) / 1000.0);
-        setField("-warmest-layer", formatted);
-        std::snprintf(formatted, sizeof(formatted), "%.2f kJ/kg at %.0f–%.0f km", heatKilojoulesPerKilogram(mostHeated),
+        setDocumentElementText(document, "closed-sphere-warmest-layer", formatted);
+        std::snprintf(formatted, sizeof(formatted), "%.2f kJ/kg at %.0f–%.0f km depth", heatKilojoulesPerKilogram(mostHeated),
             (surfaceRadius - mostHeated.outerRadiusMeters) / 1000.0, (surfaceRadius - mostHeated.innerRadiusMeters) / 1000.0);
-        setField("-most-heated-layer", formatted);
+        setDocumentElementText(document, "closed-sphere-most-heated-layer", formatted);
     }
     const double energyResidual =
         ((after.thermalEnthalpyJoules - before.thermalEnthalpyJoules) +
@@ -111,26 +117,7 @@ void applyRegion(Rml::ElementDocument& document, const std::string& prefix, cons
     const double massResidual = std::max(std::abs(after.dispersedMassKilograms / before.dispersedMassKilograms - 1.0),
         std::abs(after.carrierMassKilograms / before.carrierMassKilograms - 1.0));
     std::snprintf(formatted, sizeof(formatted), "%.1e / %.1e", massResidual, std::abs(energyResidual));
-    setField("-conservation-error", formatted);
-}
-
-} // namespace
-
-void applyClosedSettlingComparison(Rml::ElementDocument& document, const SettlingRegion& uniform, const SettlingRegion& seeded) {
-    const double maximumWarming = std::max(0.0, std::max(warmingKelvin(peak(uniform, warmingKelvin)),
-        warmingKelvin(peak(seeded, warmingKelvin))));
-    const double maximumSpecificHeat = std::max(heatKilojoulesPerKilogram(peak(uniform, heatKilojoulesPerKilogram)),
-        heatKilojoulesPerKilogram(peak(seeded, heatKilojoulesPerKilogram)));
-    applyRegion(document, "uniform-sphere", uniform, maximumWarming, maximumSpecificHeat);
-    applyRegion(document, "seeded-sphere", seeded, maximumWarming, maximumSpecificHeat);
-    char formatted[106];
-    std::snprintf(formatted, sizeof(formatted), "%.4e kg", uniform.initial.dispersedMassKilograms);
-    setDocumentElementText(document, "closed-sphere-iron", formatted);
-    std::snprintf(formatted, sizeof(formatted), "%.4e kg", uniform.initial.carrierMassKilograms);
-    setDocumentElementText(document, "closed-sphere-silicate", formatted);
-    std::snprintf(formatted, sizeof(formatted), "%llu",
-        static_cast<unsigned long long>(simulation::radialSegregation::referenceCompositionSeed));
-    setDocumentElementText(document, "closed-sphere-seed", formatted);
+    setDocumentElementText(document, "closed-sphere-conservation-error", formatted);
 }
 
 } // namespace derivean::application::ui

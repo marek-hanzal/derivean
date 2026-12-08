@@ -182,10 +182,9 @@ void DiagnosticHud::updateMixtureCooling(const simulation::mixtureCooling::Mixtu
     }
 }
 
-void DiagnosticHud::updateClosedSettling(const simulation::settlingEnthalpy::SettlingRegion& uniform,
-    const simulation::settlingEnthalpy::SettlingRegion& seeded) {
+void DiagnosticHud::updateClosedSettling(const simulation::settlingEnthalpy::SettlingRegion& region) {
     if (document_ != nullptr) {
-        applyClosedSettlingComparison(*document_, uniform, seeded);
+        applyClosedSettlingReadings(*document_, region);
     }
 }
 

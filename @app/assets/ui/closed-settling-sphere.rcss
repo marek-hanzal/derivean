@@ -4,7 +4,7 @@
     left: 18dp;
     right: 18dp;
     bottom: 14dp;
-    max-width: 1032dp;
+    max-width: 660dp;
     margin: 0 auto;
     overflow-y: auto;
     padding: 0 4dp;
@@ -16,7 +16,7 @@
     font-weight: bold;
 }
 
-.closed-sphere-inventory, .closed-sphere-comparison, .closed-sphere-plot-heading, .closed-sphere-axis {
+.closed-sphere-inventory, .closed-sphere-plot-heading, .closed-sphere-axis {
     display: flex;
 }
 
@@ -26,16 +26,9 @@
     margin: 3dp 0 12dp;
 }
 
-.closed-sphere-comparison {
-    gap: 10dp;
-    align-items: flex-start;
-}
-
 .closed-sphere-card {
     display: flex;
-    flex: 1;
     flex-direction: column;
-    min-width: 0;
 }
 
 .closed-sphere-card .panel-heading {

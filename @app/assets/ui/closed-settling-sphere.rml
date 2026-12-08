@@ -22,39 +22,21 @@
         <div class="closed-sphere-inventory">
             <span>Iron <span id="closed-sphere-iron" class="metric-value"></span></span>
             <span>Silicate <span id="closed-sphere-silicate" class="metric-value"></span></span>
-            <span class="closed-sphere-reference">Shared starting inventories</span>
         </div>
-        <div class="closed-sphere-comparison">
-            <div class="diagnostic-card closed-sphere-card">
-                <div class="panel-heading">Uniform start</div>
-                <div class="closed-sphere-plot-heading"><span>Iron by volume</span><span class="closed-sphere-reference">0–100% · light line = initial</span></div>
-                <div id="uniform-sphere-iron-profile" class="settling-profile iron-profile"></div>
-                <div class="closed-sphere-plot-heading"><span>Warming above start</span><span id="uniform-sphere-temperature-scale" class="closed-sphere-reference"></span></div>
-                <div id="uniform-sphere-temperature-profile" class="settling-profile temperature-profile"></div>
-                <div class="closed-sphere-plot-heading"><span>Dissipated heat</span><span id="uniform-sphere-heat-scale" class="closed-sphere-reference"></span></div>
-                <div id="uniform-sphere-heat-profile" class="settling-profile heat-profile"></div>
-                <div class="closed-sphere-axis"><span>Center</span><span>Surface</span></div>
-                <div class="metric-row"><span class="metric-label">Mean iron radius</span><span id="uniform-sphere-mean-iron-radius" class="metric-value"></span></div>
-                <div class="metric-row"><span class="metric-label">Warmest shell</span><span id="uniform-sphere-warmest-layer" class="metric-value"></span></div>
-                <div class="metric-row"><span class="metric-label">Peak heat per kg</span><span id="uniform-sphere-most-heated-layer" class="metric-value"></span></div>
-                <div class="metric-row"><span class="metric-label">Total deposited heat</span><span id="uniform-sphere-deposited-heat" class="metric-value"></span></div>
-                <div class="metric-row"><span class="metric-label">Relative mass / energy error</span><span id="uniform-sphere-conservation-error" class="metric-value"></span></div>
-            </div>
-            <div class="diagnostic-card closed-sphere-card">
-                <div class="panel-heading">Seeded start · <span id="closed-sphere-seed"></span></div>
-                <div class="closed-sphere-plot-heading"><span>Iron by volume</span><span class="closed-sphere-reference">0–100% · light line = initial</span></div>
-                <div id="seeded-sphere-iron-profile" class="settling-profile iron-profile"></div>
-                <div class="closed-sphere-plot-heading"><span>Warming above start</span><span id="seeded-sphere-temperature-scale" class="closed-sphere-reference"></span></div>
-                <div id="seeded-sphere-temperature-profile" class="settling-profile temperature-profile"></div>
-                <div class="closed-sphere-plot-heading"><span>Dissipated heat</span><span id="seeded-sphere-heat-scale" class="closed-sphere-reference"></span></div>
-                <div id="seeded-sphere-heat-profile" class="settling-profile heat-profile"></div>
-                <div class="closed-sphere-axis"><span>Center</span><span>Surface</span></div>
-                <div class="metric-row"><span class="metric-label">Mean iron radius</span><span id="seeded-sphere-mean-iron-radius" class="metric-value"></span></div>
-                <div class="metric-row"><span class="metric-label">Warmest shell</span><span id="seeded-sphere-warmest-layer" class="metric-value"></span></div>
-                <div class="metric-row"><span class="metric-label">Peak heat per kg</span><span id="seeded-sphere-most-heated-layer" class="metric-value"></span></div>
-                <div class="metric-row"><span class="metric-label">Total deposited heat</span><span id="seeded-sphere-deposited-heat" class="metric-value"></span></div>
-                <div class="metric-row"><span class="metric-label">Relative mass / energy error</span><span id="seeded-sphere-conservation-error" class="metric-value"></span></div>
-            </div>
+        <div class="diagnostic-card closed-sphere-card">
+            <div class="panel-heading">Uniform start</div>
+            <div class="closed-sphere-plot-heading"><span>Iron by volume</span><span class="closed-sphere-reference">0–100% · light line = start</span></div>
+            <div id="closed-sphere-iron-profile" class="settling-profile iron-profile"></div>
+            <div class="closed-sphere-plot-heading"><span id="closed-sphere-warming-label"></span><span id="closed-sphere-temperature-scale" class="closed-sphere-reference"></span></div>
+            <div id="closed-sphere-temperature-profile" class="settling-profile temperature-profile"></div>
+            <div class="closed-sphere-plot-heading"><span>Settling heat per current kg</span><span id="closed-sphere-heat-scale" class="closed-sphere-reference"></span></div>
+            <div id="closed-sphere-heat-profile" class="settling-profile heat-profile"></div>
+            <div class="closed-sphere-axis"><span>Center</span><span>Surface</span></div>
+            <div class="metric-row"><span class="metric-label">Mean iron radius</span><span id="closed-sphere-mean-iron-radius" class="metric-value"></span></div>
+            <div class="metric-row"><span class="metric-label">Warmest shell</span><span id="closed-sphere-warmest-layer" class="metric-value"></span></div>
+            <div class="metric-row"><span class="metric-label">Peak settling heat per kg</span><span id="closed-sphere-most-heated-layer" class="metric-value"></span></div>
+            <div class="metric-row"><span class="metric-label">Total deposited heat</span><span id="closed-sphere-deposited-heat" class="metric-value"></span></div>
+            <div class="metric-row"><span class="metric-label">Relative mass / energy error</span><span id="closed-sphere-conservation-error" class="metric-value"></span></div>
         </div>
     </div>
 </body>
