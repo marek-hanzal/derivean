@@ -1,4 +1,5 @@
 #include "GpuContractTests.hpp"
+#include "RadiogenicExchangeTests.hpp"
 
 #include "interior/fn/InteriorProperties.hpp"
 #include "planet/fn/InitializePlanetState.hpp"
@@ -151,7 +152,7 @@ bool verifyIndependentRadiogenicHeating(const render::device::GraphicsDevice& gr
         }
         passed = verifyRadiogenicHeatingCase(graphicsDevice, false, enableRadiogenicDecay, false) && passed;
     }
-    return passed;
+    return verifyRadiogenicExchange(graphicsDevice) && passed;
 }
 
 } // namespace derivean::application::test
