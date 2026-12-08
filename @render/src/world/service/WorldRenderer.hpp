@@ -2,6 +2,7 @@
 
 #include "camera/type/ViewMode.hpp"
 #include "device/service/GraphicsDevice.hpp"
+#include "horizon/type/HorizonSeamPatchCache.hpp"
 #include "simulation/service/GpuSimulationEngine.hpp"
 #include "world/type/ShadowFragmentUniforms.hpp"
 #include "world/type/SimulationWorldState.hpp"
@@ -16,6 +17,11 @@ namespace derivean::render::world {
 
 // RAII GPU-driven hardware renderer pulling SCVT globe geometry, 4-cascade curved-horizon CSM
 // terrain shadow maps, and frustum-culled indirect surface quads straight from GPU storage buffers.
+struct ShadowCascadeDrawPlan;
+struct WorldFrameLighting;
+struct WorldRenderView;
+struct WorldFragmentUniforms;
+
 class WorldRenderer {
 public:
     WorldRenderer() = default;
@@ -48,6 +54,74 @@ public:
     void resolveHorizonSubmission(SDL_GPUCommandBuffer* commandBuffer, bool submitted) const noexcept;
 
 private:
+    void acquireWorldGraphicsPipelines(
+        const device::GraphicsDevice& graphicsDevice
+    );
+
+    void resetIndirectQuadDraw(
+        SDL_GPUCopyPass* copyPass
+    ) const;
+
+    void recordHorizonGeometry(
+        SDL_GPUCommandBuffer* commandBuffer,
+        const simulation::GpuSimulationEngine& gpuSimulationEngine,
+        const engine::world::SimulationWorldState& worldState,
+        SDL_GPUCopyPass* resetPass,
+        std::uint32_t targetHorizonTier,
+        bool drawLocalSurfaceDomains,
+        bool hasPendingSurfaceShift
+    ) const;
+
+    bool emitSurfaceQuads(
+        SDL_GPUCommandBuffer* commandBuffer,
+        const simulation::GpuSimulationEngine& gpuSimulationEngine,
+        const engine::world::SimulationWorldState& worldState,
+        SDL_GPUBuffer* materialTableBuffer,
+        const glm::uvec4& rigidSurfaceMaterialSlots,
+        const glm::vec3& residentSurfaceCameraPositionMeters,
+        const glm::mat4& drawViewProjectionMatrix,
+        const glm::vec4& shadowLightDirectionAndMode,
+        std::uint32_t domainCount
+    ) const;
+
+    bool recordWorldShadows(
+        SDL_GPUCommandBuffer* commandBuffer,
+        const simulation::GpuSimulationEngine& gpuSimulationEngine,
+        const ShadowCascadeDrawPlan& shadowPlan
+    ) const;
+
+    bool recordOrbitalGlobe(
+        SDL_GPUCommandBuffer* commandBuffer,
+        const simulation::GpuSimulationEngine& gpuSimulationEngine,
+        const engine::world::SimulationWorldState& worldState,
+        SDL_GPURenderPass* renderPass,
+        SDL_GPUBuffer* materialTableBuffer,
+        const glm::mat4& viewProjectionMatrix,
+        const glm::vec4& orbitalGlobeParameters
+    ) const;
+
+    void recordHorizonColor(
+        SDL_GPUCommandBuffer* commandBuffer,
+        const simulation::GpuSimulationEngine& gpuSimulationEngine,
+        const engine::world::SimulationWorldState& worldState,
+        SDL_GPURenderPass* renderPass,
+        SDL_GPUBuffer* materialTableBuffer,
+        const WorldRenderView& view,
+        const WorldFragmentUniforms& fragmentUniforms
+    ) const;
+
+    bool recordWorldColor(
+        SDL_GPUCommandBuffer* commandBuffer,
+        const simulation::GpuSimulationEngine& gpuSimulationEngine,
+        const engine::world::SimulationWorldState& worldState,
+        const SDL_GPUColorTargetInfo& colorTarget,
+        SDL_GPUTexture* depthTargetTexture,
+        SDL_GPUBuffer* materialTableBuffer,
+        const WorldRenderView& view,
+        const ShadowCascadeDrawPlan& shadowPlan,
+        const WorldFrameLighting& lighting
+    ) const;
+
     SDL_GPUDevice* gpuDevice_ = nullptr;
     SDL_GPUGraphicsPipeline* orbitalGlobePipeline_ = nullptr;
     SDL_GPUGraphicsPipeline* orbitalPlayerMarkerPipeline_ = nullptr;
@@ -83,12 +157,9 @@ private:
     mutable std::uint32_t nearHorizonGlobeVertexCount_ = 0U;
     SDL_GPUBuffer* horizonSeamPatchBuffer_ = nullptr;
     SDL_GPUTransferBuffer* horizonSeamPatchUploadBuffer_ = nullptr;
-    mutable std::uint32_t horizonSeamTriangleCount_ = 0U;
+    mutable horizon::HorizonSeamPatchCache horizonSeamPatchCache_{};
     mutable glm::vec3 cachedHorizonCapAnchor_{0.0f, 0.0f, 0.0f};
     mutable glm::vec3 cachedNearHorizonCapAnchor_{0.0f, 0.0f, 0.0f};
-    mutable glm::vec3 cachedSeamPatchAnchorUp_{0.0f, 0.0f, 0.0f};
-    mutable glm::vec3 cachedSeamPatchAnchorEast_{0.0f, 0.0f, 0.0f};
-    mutable std::uint32_t cachedSeamPatchPlanetCellCount_ = 0U;
     mutable std::uint32_t cachedHorizonPlanetCellCount_ = 0U;
     mutable std::uint32_t cachedHorizonCapTier_ = UINT32_MAX;
     mutable glm::vec3 cachedHorizonFirstCellDirection_{0.0f, 0.0f, 0.0f};

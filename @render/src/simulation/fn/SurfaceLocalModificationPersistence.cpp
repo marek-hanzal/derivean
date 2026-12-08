@@ -1,21 +1,25 @@
 // Cohesive physical-location persistent modified surface site lifecycle, GPU-only incremental timeline
 // evolution (including orbital macro-warp radiative cooling), bounded run-length event archiving (#137),
-// bounded LRU snapshot eviction, and 3-state domain materialization synchronization (#113, 1031 lines).
+// bounded LRU snapshot eviction, and 3-state domain materialization synchronization (#113, 1022 lines).
 #include "simulation/fn/SurfaceLocalModificationPersistence.hpp"
 
 #include "gpu/constant/GpuSurfaceDomainConstants.hpp"
-#include "gpu/fn/BuildGpuInitialBuffers.hpp"
+#include "gpu/fn/BuildGpuSurfaceDomains.hpp"
 #include "material/fn/MaterialCatalog.hpp"
 #include "material/fn/PhaseEquilibrium.hpp"
 #include "math/fn/Vector3DoubleOperations.hpp"
 #include "planet/fn/InspectPlanetState.hpp"
 #include "simulation/fn/CommittedSimulationEventLedger.hpp"
-#include "simulation/fn/GpuTransferOperations.hpp"
-#include "simulation/fn/PlanetComputeDispatch.hpp"
-#include "simulation/fn/SurfaceComputeDispatch.hpp"
+#include "surface/fn/TransferSurfaceSnapshot.hpp"
+#include "planet/fn/ReadPlanetState.hpp"
+#include "surface/fn/InitializeSurfaceDomains.hpp"
+#include "surface/fn/DispatchSurfaceStep.hpp"
 #include "simulation/fn/SurfaceModificationDispatch.hpp"
 #include "simulation/fn/SurfaceRadiativeCoolingDispatch.hpp"
-#include "simulation/fn/SurfaceRegionPersistence.hpp"
+#include "surface/cache/fn/CaptureDepartingSurfaceRegion.hpp"
+#include "thermal/fn/SampleSurfaceInteriorColumn.hpp"
+#include "replay/fn/ResolvePlanetSnapshotEpoch.hpp"
+#include "surface/fn/ComputeGreatCircleDistance.hpp"
 #include "time/fn/SimulationClockOperations.hpp"
 #include "voxel/fn/SurfaceAnchorFunctions.hpp"
 
@@ -33,19 +37,6 @@ constexpr std::size_t kMaximumHotPersistentSiteSnapshots = 4U;
 // inside Domain 0's +/-32 m fine footprint with an 8 m safety margin (#113).
 constexpr double kMaximumDomainZeroClusterExtentMeters = 24.0;
 constexpr std::uint64_t kArchivedTimelineModificationEpochSentinel = (std::numeric_limits<std::uint64_t>::max)();
-
-double computeGreatCircleDistanceMeters(
-    const derivean::simulation::math::Vector3Double& firstDirection,
-    const derivean::simulation::math::Vector3Double& secondDirection,
-    double planetRadiusMeters
-) noexcept {
-    const double cosineAngle = std::clamp(
-        derivean::simulation::math::computeDotProduct(firstDirection, secondDirection),
-        -1.0,
-        1.0
-    );
-    return std::acos(cosineAngle) * planetRadiusMeters;
-}
 
 bool doesModificationDisturbMobileFluid(
     const engine::voxel::SurfaceLocalModification& modification,

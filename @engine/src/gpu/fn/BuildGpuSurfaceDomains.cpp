@@ -1,5 +1,6 @@
-// Cohesive zero-allocation Delaunay spatial patch builder and epoch-keyed planetary vertex snapshot resolver for surface initialization and replay (#107, #111) (268 lines).
-#include "gpu/fn/BuildGpuInitialBuffers.hpp"
+// Cohesive zero-allocation Delaunay spatial patch builder and epoch-keyed planetary vertex snapshot resolver for surface initialization and replay (#107, #111) (259 lines).
+#include "gpu/fn/ComputeDelaunayDualBasis.hpp"
+#include "gpu/fn/BuildGpuSurfaceDomains.hpp"
 
 #include "material/fn/MaterialCatalog.hpp"
 #include "math/fn/Vector3DoubleOperations.hpp"
@@ -135,31 +136,21 @@ SurfacePlanetSpatialPatch buildSurfacePlanetSpatialPatchWithResolver(
         const auto& v1 = planetGrid.cellDirections[i1];
         const auto& v2 = planetGrid.cellDirections[i2];
 
-        const auto c0 = simulation::math::computeCrossProduct(v1, v2);
-        const auto c1 = simulation::math::computeCrossProduct(v2, v0);
-        const auto c2 = simulation::math::computeCrossProduct(v0, v1);
-        const double det = simulation::math::computeDotProduct(v0, c0);
-        if (std::abs(det) < 1.0e-18) {
+        const auto dualBasis = computeDelaunayDualBasis(v0, v1, v2, surfaceAnchor);
+        if (!dualBasis) {
             continue;
         }
-        const double invDet = 1.0 / det;
-        const auto projectToAnchorEnu = [&](const simulation::math::Vector3Double& vec, float wVal) {
-            const auto scaled = simulation::math::scaleVector(vec, invDet);
-            return std::array<float, 4>{
-                static_cast<float>(simulation::math::computeDotProduct(scaled, surfaceAnchor.eastAxis)),
-                static_cast<float>(simulation::math::computeDotProduct(scaled, surfaceAnchor.northAxis)),
-                static_cast<float>(simulation::math::computeDotProduct(scaled, surfaceAnchor.upAxis)),
-                wVal,
-            };
+        const auto packBasisAndElevation = [](const std::array<float, 3>& basis, float elevationMeters) {
+            return std::array<float, 4>{basis[0], basis[1], basis[2], elevationMeters};
         };
 
         const CompactPlanetCellSnapshot s0 = resolveVertex(i0);
         const CompactPlanetCellSnapshot s1 = resolveVertex(i1);
         const CompactPlanetCellSnapshot s2 = resolveVertex(i2);
         patch.triangles[patch.triangleCount++] = GpuSurfacePlanetDelaunayTriangle{
-            projectToAnchorEnu(c0, s0.bedrockElevationMeters),
-            projectToAnchorEnu(c1, s1.bedrockElevationMeters),
-            projectToAnchorEnu(c2, s2.bedrockElevationMeters),
+            packBasisAndElevation((*dualBasis)[0], s0.bedrockElevationMeters),
+            packBasisAndElevation((*dualBasis)[1], s1.bedrockElevationMeters),
+            packBasisAndElevation((*dualBasis)[2], s2.bedrockElevationMeters),
             std::array<float, 4>{s0.fluidDepthMeters, s1.fluidDepthMeters, s2.fluidDepthMeters, 0.0f},
             std::array<float, 4>{s0.depthEnthalpyHigh, s1.depthEnthalpyHigh, s2.depthEnthalpyHigh, 0.0f},
             std::array<float, 4>{s0.depthEnthalpyLow, s1.depthEnthalpyLow, s2.depthEnthalpyLow, 0.0f},

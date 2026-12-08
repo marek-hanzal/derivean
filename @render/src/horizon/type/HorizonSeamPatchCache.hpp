@@ -4,11 +4,11 @@
 #include <cstdint>
 #include <glm/vec3.hpp>
 
-namespace derivean::render::simulation {
+namespace derivean::render::horizon {
 
 // A recorded upload is usable by later passes in the same command buffer. Other command buffers
-// can reuse it once submitted. Cancelling leaves the cycled backing without its recorded bytes.
-struct ProbeHorizonSeamPatchCache {
+// can reuse it once submitted. Cancel invalidates the recorded patch.
+struct HorizonSeamPatchCache {
     SDL_GPUCommandBuffer* recordingCommandBuffer = nullptr;
     std::uint32_t triangleCount = 0U;
     std::uint32_t planetCellCount = 0U;
@@ -16,4 +16,4 @@ struct ProbeHorizonSeamPatchCache {
     glm::vec3 anchorEast{0.0f};
 };
 
-} // namespace derivean::render::simulation
+} // namespace derivean::render::horizon

@@ -1,14 +1,16 @@
 #include "simulation/fn/SurfaceLiveShift.hpp"
 
-#include "gpu/fn/BuildGpuInitialBuffers.hpp"
+#include "gpu/fn/BuildGpuSurfaceDomains.hpp"
 #include "gpu/fn/BuildSurfaceCrustReliefParams.hpp"
 #include "material/fn/MaterialCatalog.hpp"
 #include "material/fn/PhaseEquilibrium.hpp"
 #include "planet/fn/InspectPlanetState.hpp"
-#include "simulation/fn/PlanetComputeDispatch.hpp"
-#include "simulation/fn/SurfaceComputeDispatch.hpp"
+#include "planet/fn/ReadPlanetState.hpp"
+#include "surface/fn/DispatchSurfaceShift.hpp"
 #include "simulation/fn/SurfaceLocalModificationPersistence.hpp"
-#include "simulation/fn/SurfaceRegionPersistence.hpp"
+#include "thermal/fn/SampleSurfaceInteriorColumn.hpp"
+#include "replay/fn/ResolvePlanetSnapshotEpoch.hpp"
+#include "replay/fn/RecordSurfaceRegionShift.hpp"
 
 #include <algorithm>
 #include <cmath>

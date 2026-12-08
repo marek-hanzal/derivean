@@ -1,16 +1,21 @@
-// Cohesive GPU simulation compute pipeline acquisition and initial storage/uniform buffer factory (422 lines).
+// Cohesive GPU simulation compute pipeline acquisition and initial storage/uniform buffer factory (427 lines).
 #include "simulation/fn/GpuResourceFactory.hpp"
+#include "gpu/type/GpuSurfaceCellState.hpp"
+
 
 #include "gpu/constant/GpuSurfaceDomainConstants.hpp"
-#include "gpu/fn/BuildGpuInitialBuffers.hpp"
+#include "gpu/fn/BuildGpuMaterialTable.hpp"
+#include "gpu/fn/BuildGpuPlanetBuffers.hpp"
+#include "gpu/fn/BuildGpuPlanetGlobeVertices.hpp"
+#include "gpu/fn/BuildGpuSurfaceDomains.hpp"
 #include "gpu/type/GpuHorizonSeamTriangle.hpp"
 #include "material/type/RheologyModel.hpp"
 #include "planet/fn/InspectPlanetState.hpp"
-#include "simulation/fn/GpuTransferOperations.hpp"
+#include "gpu/fn/ReleaseGpuSimulationResources.hpp"
 #include "simulation/fn/PlanetMantleDiffusionSchedule.hpp"
 #include "simulation/fn/SimulationExecutionPlanDispatch.hpp"
-#include "simulation/fn/SurfaceComputeDispatch.hpp"
-#include "simulation/fn/SurfaceRegionPersistence.hpp"
+#include "surface/fn/InitializeSurfaceDomains.hpp"
+#include "thermal/fn/SampleSurfaceInteriorColumn.hpp"
 #include "simulation/type/PlanetMantleDiffusionState.hpp"
 #include "simulation/type/PlanetMantleDiffusionStencil.hpp"
 #include "simulation/type/SurfaceAnchorInteriorColumn.hpp"

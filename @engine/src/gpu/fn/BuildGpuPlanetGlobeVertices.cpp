@@ -1,4 +1,4 @@
-#include "gpu/fn/BuildGpuInitialBuffers.hpp"
+#include "gpu/fn/BuildGpuPlanetGlobeVertices.hpp"
 
 #include "math/fn/Vector3DoubleOperations.hpp"
 

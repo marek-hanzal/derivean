@@ -1,4 +1,5 @@
 #include "gpu/fn/BuildHorizonSeamPatch.hpp"
+#include "gpu/fn/ComputeDelaunayDualBasis.hpp"
 
 #include "math/fn/Vector3DoubleOperations.hpp"
 #include "sphere/fn/BuildVoronoiSphereGrid.hpp"
@@ -67,26 +68,14 @@ std::uint32_t buildHorizonSeamPatchTriangles(
         const auto& v0 = planetGrid.cellDirections[i0];
         const auto& v1 = planetGrid.cellDirections[i1];
         const auto& v2 = planetGrid.cellDirections[i2];
-        const auto c0 = simulation::math::computeCrossProduct(v1, v2);
-        const auto c1 = simulation::math::computeCrossProduct(v2, v0);
-        const auto c2 = simulation::math::computeCrossProduct(v0, v1);
-        const double det = simulation::math::computeDotProduct(v0, c0);
-        if (std::abs(det) < 1.0e-18) {
+        const auto dualBasis = computeDelaunayDualBasis(v0, v1, v2, surfaceAnchor);
+        if (!dualBasis) {
             continue;
         }
-        const double invDet = 1.0 / det;
-        const auto projectVec = [&](const simulation::math::Vector3Double& vec) {
-            const auto s = simulation::math::scaleVector(vec, invDet);
-            return std::array<float, 3>{
-                static_cast<float>(simulation::math::computeDotProduct(s, surfaceAnchor.eastAxis)),
-                static_cast<float>(simulation::math::computeDotProduct(s, surfaceAnchor.northAxis)),
-                static_cast<float>(simulation::math::computeDotProduct(s, surfaceAnchor.upAxis)),
-            };
-        };
         outTriangles[seamCount++] = GpuHorizonSeamTriangle{
-            projectVec(c0), i0,
-            projectVec(c1), i1,
-            projectVec(c2), i2,
+            (*dualBasis)[0], i0,
+            (*dualBasis)[1], i1,
+            (*dualBasis)[2], i2,
         };
     }
     return seamCount;

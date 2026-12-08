@@ -1,11 +1,14 @@
-// Cohesive frame-budgeted surface replay, shared command-buffer & adaptive paused physics time-budgeting (#130), split-clock event interval replay (#132), bounded run-length ledger playback (#137), submission-committed departure boundary ledger restoration, and arrival probe finalization (846 lines).
+// Cohesive frame-budgeted surface replay, shared command-buffer & adaptive paused physics time-budgeting (#130), split-clock event interval replay (#132), bounded run-length ledger playback (#137), submission-committed departure boundary ledger restoration, and arrival probe finalization (849 lines).
 #include "simulation/fn/SurfaceRegionReplay.hpp"
 
-#include "gpu/fn/BuildGpuInitialBuffers.hpp"
+#include "gpu/fn/BuildGpuSurfaceDomains.hpp"
 #include "gpu/fn/BuildSurfaceCrustReliefParams.hpp"
 #include "simulation/fn/CommittedSimulationEventLedger.hpp"
-#include "simulation/fn/GpuTransferOperations.hpp"
-#include "simulation/fn/SurfaceComputeDispatch.hpp"
+#include "gpu/fn/TransferGpuBuffer.hpp"
+#include "surface/fn/TransferSurfaceBuffers.hpp"
+#include "surface/fn/DispatchSurfaceStep.hpp"
+#include "surface/fn/DispatchSurfaceShift.hpp"
+#include "surface/fn/PublishOriginFootProbe.hpp"
 #include "simulation/fn/SurfaceLocalModificationPersistence.hpp"
 #include "simulation/fn/SurfaceModificationDispatch.hpp"
 #include "simulation/fn/SurfaceRadiativeCoolingDispatch.hpp"

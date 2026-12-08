@@ -1,6 +1,7 @@
-// Cohesive POD container for GPU simulation compute pipelines, 3-slot rollback-protected storage buffers, transfer staging buffers, probe ring, and async readback state (257 lines).
 #pragma once
 
+#include "readback/type/ProbeSlotDispatchMetadata.hpp"
+#include "replay/type/PendingReplayTimingSubmission.hpp"
 #include "gpu/constant/GpuSurfaceDomainConstants.hpp"
 #include "gpu/type/GpuPlanetCellState.hpp"
 #include "gpu/type/GpuPlanetMantleLayerState.hpp"
@@ -8,7 +9,7 @@
 #include "pipeline/type/CompiledProductionSimulationPlan.hpp"
 #include "simulation/type/PlanetMantleDiffusionChebyshevCache.hpp"
 #include "simulation/type/PlanetReadbackMetadata.hpp"
-#include "simulation/type/ProbeHorizonSeamPatchCache.hpp"
+#include "horizon/type/HorizonSeamPatchCache.hpp"
 #include "simulation/type/SimulationExecutionDispatchTrace.hpp"
 #include "time/type/SimulationClock.hpp"
 
@@ -21,20 +22,6 @@
 #include <vector>
 
 namespace derivean::render::simulation {
-
-struct ProbeSlotDispatchMetadata {
-    std::uint64_t anchorGeneration = 0ULL;
-    glm::vec3 rayOriginMeters{0.0f, 0.0f, 0.0f};
-    glm::vec3 rayDirectionUnit{0.0f, 0.0f, -1.0f};
-    float domain3RemainderEastMeters = 0.0f;
-    float domain3RemainderNorthMeters = 0.0f;
-};
-
-struct PendingReplayTimingSubmission {
-    SDL_GPUFence* submissionFence = nullptr;
-    std::uint32_t physicsEventCount = 0U;
-    std::uint64_t dispatchStartSteadyClockNanoseconds = 0ULL;
-};
 
 // Plain POD handle container for GPU Compute pipelines, VRAM storage buffers, transfer staging buffers,
 // ping-pong indices, and async readback fences owned by GpuSimulationEngine.
@@ -100,7 +87,7 @@ struct GpuSimulationResources {
     SDL_GPUTransferBuffer* surfacePlanetPatchUploadBuffer = nullptr;
     SDL_GPUTransferBuffer* probeHorizonSeamPatchUploadBuffer = nullptr;
     SDL_GPUTransferBuffer* surfaceAnchorInteriorUploadBuffer = nullptr;
-    ProbeHorizonSeamPatchCache probeHorizonSeamPatchCache{};
+    horizon::HorizonSeamPatchCache probeHorizonSeamPatchCache{};
     std::array<SDL_GPUTransferBuffer*, kProbeRingSlotCount> probeDownloadBuffers{nullptr, nullptr, nullptr, nullptr};
     SDL_GPUTransferBuffer* planetDownloadBuffer = nullptr;
     SDL_GPUTransferBuffer* planetMantleLayerDownloadBuffer = nullptr;

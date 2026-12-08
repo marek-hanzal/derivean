@@ -2,7 +2,7 @@
 
 #include "gpu/constant/GpuSurfaceDomainConstants.hpp"
 #include "pipeline/type/SimulationPassIdentifier.hpp"
-#include "simulation/fn/PlanetComputeDispatch.hpp"
+#include "thermal/fn/BuildRadiativeJumpUniforms.hpp"
 #include "simulation/fn/PrepareSurfaceBufferWrites.hpp"
 #include "simulation/fn/SimulationExecutionPlanDispatch.hpp"
 #include "simulation/type/RadiativeJumpUniforms.hpp"

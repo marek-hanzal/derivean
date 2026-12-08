@@ -188,38 +188,8 @@ private:
     ReplayFenceTimingObserver replayTimingObserver_{};
 };
 
-// Operations on the GPU simulation state at the command-buffer boundary.
-bool beginFrameSubmission(
-    SDL_GPUCommandBuffer* commandBuffer,
-    GpuSimulationResources& resources,
-    SurfaceRegionPersistenceState& persistence,
-    engine::world::SimulationWorldState& worldState
-);
-
-bool dispatchFrameSimulation(
-    SDL_GPUCommandBuffer* commandBuffer,
-    GpuSimulationResources& resources,
-    SurfaceRegionPersistenceState& persistence,
-    engine::world::SimulationWorldState& worldState,
-    double stepDeltaSeconds,
-    const glm::vec3& cameraRayOriginMeters,
-    const glm::vec3& cameraRayDirectionUnit,
-    bool requestPlanetDiagnosticsReadback
-);
-
-void trackSubmittedFence(
-    GpuSimulationResources& resources,
-    SurfaceRegionPersistenceState& persistence,
-    SDL_GPUFence* submittedFence,
-    bool includedPlanetDiagnosticsCopy,
-    engine::world::SimulationWorldState* worldState = nullptr
-) noexcept;
-
-bool harvestCompletedProbeSlots(
-    GpuSimulationResources& resources,
-    engine::world::SimulationWorldState& worldState,
-    bool waitForCompletion,
-    std::uint32_t singleSlot = static_cast<std::uint32_t>(GpuSimulationResources::kProbeRingSlotCount)
-) noexcept;
-
 } // namespace derivean::render::simulation
+
+#include "frame/fn/RecordGpuSimulationFrame.hpp"
+#include "frame/fn/ResolveGpuFrameSubmission.hpp"
+#include "readback/fn/PublishGpuSurfaceProbe.hpp"
