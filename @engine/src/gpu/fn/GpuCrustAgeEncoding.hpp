@@ -7,12 +7,12 @@
 
 namespace derivean::engine::gpu {
 
-inline std::array<std::uint32_t, 4> packGpuCrustAgeSeconds(double seconds) noexcept {
+inline std::array<std::uint32_t, 3> packGpuCrustAgeSeconds(double seconds) noexcept {
     if (!(seconds > 0.0)) {
         return {};
     }
     if (seconds >= 0x1p64) {
-        return {0xFFFFFFFFU, 0xFFFFFFFFU, 0xFFFFFFFFU, 0U};
+        return {0xFFFFFFFFU, 0xFFFFFFFFU, 0xFFFFFFFFU};
     }
 
     double wholeSeconds = 0.0;
@@ -22,7 +22,6 @@ inline std::array<std::uint32_t, 4> packGpuCrustAgeSeconds(double seconds) noexc
         static_cast<std::uint32_t>(wholeSecondsWord >> 32U),
         static_cast<std::uint32_t>(wholeSecondsWord),
         static_cast<std::uint32_t>(fractionalSeconds * 0x1p32),
-        0U,
     };
 }
 

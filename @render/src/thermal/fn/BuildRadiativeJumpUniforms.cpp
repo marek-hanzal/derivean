@@ -92,7 +92,8 @@ RadiativeJumpUniforms buildRadiativeJumpUniforms(
         jumpUniforms.interiorDifferentiationDensityParameters,
         jumpUniforms.interiorDifferentiationRateParameters,
         jumpUniforms.interiorIsostasyParameters,
-        jumpUniforms.interiorIsostasyBoundsParameters
+        jumpUniforms.interiorIsostasyBoundsParameters,
+        jumpUniforms.initialMantleSourceMassLow
     );
     const auto& interiorConfiguration = worldState.planetConfiguration.interiorConfiguration;
     jumpUniforms.surfaceInteriorAnchorState = glm::vec4{

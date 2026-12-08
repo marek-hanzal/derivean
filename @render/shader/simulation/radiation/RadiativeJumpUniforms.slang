@@ -1,6 +1,6 @@
 #pragma once
 
-// Matches RadiativeJumpUniforms.hpp. Only the planet jump reads the crust-age tail.
+// Matches RadiativeJumpUniforms.hpp. Only the planet jump reads the differentiation tail.
 struct RadiativeJumpUniforms {
     uint elementCount;
     float jumpDeltaSeconds;
@@ -24,6 +24,9 @@ struct RadiativeJumpUniforms {
     float4 interiorIsostasyParameters;
     float4 interiorIsostasyBoundsParameters;
 #if defined(DERIVEAN_PLANET_RADIATIVE_JUMP)
-    uint4 crustAgeDurationWords;
+    uint crustAgeWholeSecondsHigh;
+    uint crustAgeWholeSecondsLow;
+    uint crustAgeFractionalSeconds;
+    float initialMantleSourceMassLow;
 #endif
 };

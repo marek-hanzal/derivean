@@ -225,7 +225,8 @@ bool dispatchPlanetContinuumStep(
             cellUniforms.interiorDifferentiationDensityParameters,
             cellUniforms.interiorDifferentiationRateParameters,
             cellUniforms.interiorIsostasyParameters,
-            cellUniforms.interiorIsostasyBoundsParameters
+            cellUniforms.interiorIsostasyBoundsParameters,
+            cellUniforms.initialMantleSourceMassLow
         );
         if (mantleDiffusionAppliedExternally) {
             const std::uint32_t updatedFlags =

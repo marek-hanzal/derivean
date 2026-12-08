@@ -1,4 +1,4 @@
-// Deep-time planetary cell update. The interval forcing, mantle exchange, and committed material state use a single cell snapshot. (459 lines)
+// Deep-time planetary cell update. The interval forcing, mantle exchange, and committed material state use a single cell snapshot. (462 lines)
 #include "simulation/PlanetMantleLayerState.slang"
 #include "simulation/DoubleSingleCommon.slang"
 #include "simulation/insolation/SolarArcInsolation.slang"
@@ -371,6 +371,7 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
         uniforms.interiorTwoLayerParameters,
         uniforms.interiorRayleighPhysicsParameters,
         uniforms.interiorDifferentiationDensityParameters,
+        uniforms.initialMantleSourceMassLow,
         uniforms.interiorDifferentiationRateParameters,
         uniforms.interiorIsostasyParameters,
         uniforms.interiorIsostasyBoundsParameters,
@@ -385,7 +386,9 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
         mantleDeltaLow,
         replenishedUpperMantleFraction,
         uniforms.jumpDeltaSeconds,
-        uniforms.crustAgeDurationWords.xyz,
+        uint3(
+            uniforms.crustAgeWholeSecondsHigh, uniforms.crustAgeWholeSecondsLow, uniforms.crustAgeFractionalSeconds
+        ),
         crustAndLithosphereState,
         crustAgeWords,
         densityViscosityAndTopography,

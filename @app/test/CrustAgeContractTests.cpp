@@ -1,4 +1,4 @@
-// Cohesive crust-age GPU contracts for precision, replay, and differentiation (305 lines).
+// Cohesive crust-age GPU contracts for precision, replay, and differentiation (310 lines).
 #include "GpuContractTests.hpp"
 
 #include "gpu/fn/GpuCrustAgeEncoding.hpp"
@@ -17,6 +17,7 @@
 #include <cstdio>
 #include <cstring>
 #include <iterator>
+#include <optional>
 #include <vector>
 
 namespace derivean::application::test {
@@ -216,13 +217,13 @@ bool verifyMoltenCrustAgeReset(const render::device::GraphicsDevice& graphicsDev
         double surfaceTemperatureKelvin;
         double mantleTemperatureDeltaKelvin;
         double initialCrustMass;
-        bool depleted;
-        bool addsCrust;
+        std::optional<double> remainingMeltSupply;
     } scenarios[] = {
-        {"molten without plume", moltenTemperatureKelvin, -100.0, 0.0, true, false},
-        {"molten with depleted plume", moltenTemperatureKelvin, plumeTemperatureDeltaKelvin, 0.0, true, false},
-        {"molten with fertile plume", moltenTemperatureKelvin, plumeTemperatureDeltaKelvin, seededCrustMass, false, true},
-        {"locked with depleted plume", lockedTemperatureKelvin, plumeTemperatureDeltaKelvin, seededCrustMass, true, false},
+        {"molten without plume", moltenTemperatureKelvin, -100.0, 0.0, 0.0},
+        {"molten with depleted plume", moltenTemperatureKelvin, plumeTemperatureDeltaKelvin, 0.0, 0.0},
+        {"molten with fertile plume", moltenTemperatureKelvin, plumeTemperatureDeltaKelvin, seededCrustMass, std::nullopt},
+        {"locked with depleted plume", lockedTemperatureKelvin, plumeTemperatureDeltaKelvin, seededCrustMass, 0.0},
+        {"molten with sub-ULP melt supply", moltenTemperatureKelvin, plumeTemperatureDeltaKelvin, 0.0, 0.25},
     };
 
     auto world = makeCrustAgeWorld(2050.0, 1.0e-3);
@@ -245,7 +246,8 @@ bool verifyMoltenCrustAgeReset(const render::device::GraphicsDevice& graphicsDev
         initialState.chemicalCrustThicknessMeters[cellIndex] = scenario.initialCrustMass > 0.0 ? 1000.0 : 0.0;
         initialState.mantleSourceMassDeltaKilogramsPerSquareMeter[cellIndex] = -scenario.initialCrustMass;
         initialState.mantleTemperatureDeltaKelvin[cellIndex] = scenario.mantleTemperatureDeltaKelvin;
-        initialState.upperMantleDepletedMeltMassKilogramsPerSquareMeter[cellIndex] = scenario.depleted ? fullSourceMass : 0.0;
+        initialState.upperMantleDepletedMeltMassKilogramsPerSquareMeter[cellIndex] =
+            scenario.remainingMeltSupply ? fullSourceMass - *scenario.remainingMeltSupply : 0.0;
     }
     world.currentPlanetState = initialState;
 
@@ -279,10 +281,13 @@ bool verifyMoltenCrustAgeReset(const render::device::GraphicsDevice& graphicsDev
         const double columnMassChange = crustMass + layer.mantleSourceMassDeltaKilogramsPerSquareMeter;
         std::printf("[test-gpu] #344 %s: %.3f K, solid fraction %.3f, crust mass %.9g, age %.17g s (expected %.17g)\n",
             scenario.description, cells[cellIndex].temperatureKelvin, cells[cellIndex].solidFraction, crustMass, age, expectedAge);
+        const bool crustMassMatchesSupply = scenario.remainingMeltSupply
+            ? crustMass == scenario.initialCrustMass + *scenario.remainingMeltSupply
+            : crustMass > scenario.initialCrustMass;
         passed &= locked == expectedLocked && age == expectedAge &&
             std::abs(cells[cellIndex].temperatureKelvin - scenario.surfaceTemperatureKelvin) < 0.01 &&
             std::abs(cells[cellIndex].solidFraction - initialState.solidFraction[cellIndex]) < 0.0001 &&
-            (scenario.addsCrust ? crustMass > scenario.initialCrustMass : crustMass == scenario.initialCrustMass) &&
+            crustMassMatchesSupply &&
             std::abs(columnMassChange) <= crustMass * 0x1p-22;
     }
     return passed;

@@ -1,4 +1,4 @@
-// Live planetary cell update. The transport, energy, and final material writes commit together from one immutable input cell. (551 lines)
+// Live planetary cell update. The transport, energy, and final material writes commit together from one immutable input cell. (557 lines)
 #include "simulation/PlanetMantleLayerState.slang"
 #include "simulation/ContinuumViscosity.slang"
 #include "simulation/DoubleSingleCommon.slang"
@@ -49,7 +49,10 @@ struct CellUpdateUniforms {
     float4 interiorDifferentiationRateParameters;
     float4 interiorIsostasyParameters;
     float4 interiorIsostasyBoundsParameters;
-    uint4 crustAgeDurationWords;
+    uint crustAgeWholeSecondsHigh;
+    uint crustAgeWholeSecondsLow;
+    uint crustAgeFractionalSeconds;
+    float initialMantleSourceMassLow;
 };
 
 struct PlanetMantleDiffusionState {
@@ -465,6 +468,7 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
         uniforms.interiorTwoLayerParameters,
         uniforms.interiorRayleighPhysicsParameters,
         uniforms.interiorDifferentiationDensityParameters,
+        uniforms.initialMantleSourceMassLow,
         uniforms.interiorDifferentiationRateParameters,
         uniforms.interiorIsostasyParameters,
         uniforms.interiorIsostasyBoundsParameters,
@@ -479,7 +483,9 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
         mantleDeltaLow,
         replenishedUpperMantleFraction,
         stepSeconds,
-        uniforms.crustAgeDurationWords.xyz,
+        uint3(
+            uniforms.crustAgeWholeSecondsHigh, uniforms.crustAgeWholeSecondsLow, uniforms.crustAgeFractionalSeconds
+        ),
         crustAndLithosphereState,
         crustAgeWords,
         densityViscosityAndTopography,

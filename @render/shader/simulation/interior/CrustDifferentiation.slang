@@ -1,10 +1,11 @@
-// Crust differentiation and Airy compensation share one conserved mass, composition and energy budget across intermediate phase changes. (470 lines)
+// Crust differentiation and Airy compensation share one conserved mass, composition and energy budget across intermediate phase changes. (471 lines)
 #pragma once
 
 #include "simulation/CrustAge.slang"
 #include "simulation/DoubleSingleCommon.slang"
 #include "simulation/interior/CrustComposition.slang"
 #include "simulation/interior/CrustMassQuantization.slang"
+#include "simulation/interior/MantleMeltSupply.slang"
 #include "simulation/interior/StableExponentialAndLogarithm.slang"
 
 void advanceCrustalDifferentiationAndIsostasyGpu(
@@ -14,6 +15,7 @@ void advanceCrustalDifferentiationAndIsostasyGpu(
     float4 twoLayerParams,
     float4 rbPhysicsParams,
     float4 diffDensityParams,
+    float initialMantleSourceMassLow,
     float4 diffRateParams,
     float4 isostasyParams,
     float4 isostasyBoundsParams,
@@ -47,8 +49,8 @@ void advanceCrustalDifferentiationAndIsostasyGpu(
     const float upperRefTemp = twoLayerParams.y;
     const float maxChemCrust = max(diffRateParams.z, 100.0);
     const float safeLid = max(updatedConductiveLidMeters, 0.0);
-    const float initialMantleSourceMass = max(diffDensityParams.y, 1.0e6);
-    const float initialMantleFelsicMass = 0.10 * initialMantleSourceMass;
+    const float initialMantleSourceMassHigh = diffDensityParams.y;
+    const float initialMantleFelsicMass = 0.10 * initialMantleSourceMassHigh;
     const float felsicPartitionD = 1.0 / 9.0; // Shaw (1970) bulk solid/melt partition coefficient D for incompatible felsic component
 
     // Shared mass/volume/composition authority (identical on CPU and GPU, #95): never destructively
@@ -236,11 +238,14 @@ void advanceCrustalDifferentiationAndIsostasyGpu(
         const float batchMeltFraction =
             (totalExtractMeters > 0.0) ? computeMantleBatchMeltFractionFromExcessGpu(excessAboveSolidusKelvin) : 0.0;
         if (totalExtractMeters > 0.0 && batchMeltFraction > 0.0) {
-            const float availableMantleMass = max(0.0, initialMantleSourceMass + mantleSourceMassDelta);
-            const float totalColumnSilicateMass = max(
-                0.0,
-                initialMantleSourceMass + (mantleSourceMassDelta + crustMass)
-            );
+            float availableMantleMassHigh = initialMantleSourceMassHigh;
+            float availableMantleMassLow = initialMantleSourceMassLow;
+            addDoubleSingleFastMathSafe(availableMantleMassHigh, availableMantleMassLow, mantleSourceMassDelta);
+            const float availableMantleMass = max(0.0, availableMantleMassHigh + availableMantleMassLow);
+            float columnMassHigh = availableMantleMassHigh;
+            float columnMassLow = availableMantleMassLow;
+            addDoubleSingleFastMathSafe(columnMassHigh, columnMassLow, crustMass);
+            const float2 totalColumnSilicateMass = float2(columnMassHigh, columnMassLow);
             // Physical Katz et al. (2003, §2.1) equilibrium melt-supply upper bound over the persisted
             // two-pool upper-mantle source state (resident depleted fraction 1 - phi_replenished with
             // cumulative depletion D_resident, plus replenished lower-mantle fraction phi_replenished with
@@ -259,19 +264,15 @@ void advanceCrustalDifferentiationAndIsostasyGpu(
                 0.0,
                 (1.0 - upperMantleReplenishedFertileFractionHigh) - upperMantleReplenishedFertileFractionLow
             );
-            const float residentEquilibriumMeltPotential =
-                batchMeltFraction * (residentColumnFraction * totalColumnSilicateMass);
-            const float residentEquilibriumMeltMass = max(
-                0.0,
-                (residentEquilibriumMeltPotential - upperMantleDepletedMeltMassHigh) -
-                    upperMantleDepletedMeltMassLow
+            const float residentEquilibriumMeltMass = computeRemainingMantleMeltMassGpu(
+                totalColumnSilicateMass,
+                batchMeltFraction * residentColumnFraction,
+                float2(upperMantleDepletedMeltMassHigh, upperMantleDepletedMeltMassLow)
             );
-            const float replenishedEquilibriumMeltPotential =
-                batchMeltFraction * (currentReplenishedFertileFraction * totalColumnSilicateMass);
-            const float replenishedEquilibriumMeltMass = max(
-                0.0,
-                (replenishedEquilibriumMeltPotential - upperMantleReplenishedDepletedMeltMassHigh) -
-                    upperMantleReplenishedDepletedMeltMassLow
+            const float replenishedEquilibriumMeltMass = computeRemainingMantleMeltMassGpu(
+                totalColumnSilicateMass,
+                batchMeltFraction * currentReplenishedFertileFraction,
+                float2(upperMantleReplenishedDepletedMeltMassHigh, upperMantleReplenishedDepletedMeltMassLow)
             );
             const float combinedEquilibriumMeltMass =
                 residentEquilibriumMeltMass + replenishedEquilibriumMeltMass;

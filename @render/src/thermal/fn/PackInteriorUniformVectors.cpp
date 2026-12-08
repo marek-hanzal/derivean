@@ -41,7 +41,8 @@ void packInteriorUniformVectors(
     glm::vec4& outDifferentiationDensityParameters,
     glm::vec4& outDifferentiationRateParameters,
     glm::vec4& outIsostasyParameters,
-    glm::vec4& outIsostasyBoundsParameters
+    glm::vec4& outIsostasyBoundsParameters,
+    float& outInitialMantleSourceMassLow
 ) noexcept {
     const auto& interior = planetConfiguration.interiorConfiguration;
     const double mantleArealHeatCapacity =
@@ -147,11 +148,16 @@ void packInteriorUniformVectors(
               derivean::simulation::material::MaterialIdentifier::Granite
           ))
         : -1.0f;
-    const double initialUpperMantleSourceMass =
-        derivean::simulation::interior::computeInitialUpperMantleSourceMassKilogramsPerSquareMeter(interior);
+    const double initialMantleSourceMass = std::max(
+        derivean::simulation::interior::computeInitialUpperMantleSourceMassKilogramsPerSquareMeter(interior),
+        1.0e6
+    );
+    const float initialMantleSourceMassHigh = static_cast<float>(initialMantleSourceMass);
+    outInitialMantleSourceMassLow =
+        static_cast<float>(initialMantleSourceMass - static_cast<double>(initialMantleSourceMassHigh));
     outDifferentiationDensityParameters = glm::vec4{
         static_cast<float>(interior.mantleReferenceAsthenosphereDensityKilogramsPerCubicMeter),
-        static_cast<float>(initialUpperMantleSourceMass),
+        initialMantleSourceMassHigh,
         static_cast<float>(interior.felsicCrustReferenceDensityKilogramsPerCubicMeter),
         static_cast<float>(log10RefViscosity),
     };

@@ -22,7 +22,8 @@ void packInteriorUniformVectors(
     glm::vec4& outDifferentiationDensityParameters,
     glm::vec4& outDifferentiationRateParameters,
     glm::vec4& outIsostasyParameters,
-    glm::vec4& outIsostasyBoundsParameters
+    glm::vec4& outIsostasyBoundsParameters,
+    float& outInitialMantleSourceMassLow
 ) noexcept;
 
 } // namespace derivean::render::simulation
