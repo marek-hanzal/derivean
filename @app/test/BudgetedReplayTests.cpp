@@ -1,4 +1,4 @@
-// Cohesive GPU contract test suite for #74/#111/#112/#130/#137 frame-budgeted replay, async departing-region capture, transactional Path A-D & live-shift rollback, authoritative GPU origin foot height parity, crosshair separation, deferred reset grounding, and bounded event ledger verification (3811 lines).
+// Cohesive GPU contract test suite for #74/#111/#112/#130/#137 frame-budgeted replay, async departing-region capture, transactional Path A-D & live-shift rollback, authoritative GPU origin foot height parity, crosshair separation, deferred reset grounding, and bounded event ledger verification (3821 lines).
 #include "GpuContractTestHelpers.hpp"
 #include "GpuContractTests.hpp"
 #include "SurfaceHostBoundaryFixture.hpp"
@@ -673,11 +673,12 @@ bool verifyBudgetedReplayFrameTime74(const render::device::GraphicsDevice& graph
             return false;
         }
 
-        // C3 (#111 P2 review repro): Path C nearby (+80 m East) landing must roll back cleanly when
+        // C3 (#111 P2 review repro): A nearby landing across a host boundary must roll back cleanly when
         // surfaceAnchorInteriorUploadBuffer is unavailable (preserving departing 32-byte GPU interior column,
         // anchor, generation, and pending transition), then commit the +120 K target interior column on retry.
         {
             engine::world::SimulationWorldState pathCWorld = engine::world::createInitialSimulationWorld(42ULL);
+            pathCWorld.surfaceAnchor = anchorBeforeEastwardHostBoundary(pathCWorld, 40.0);
             pathCWorld.isSimulationPaused = true;
             engine::world::switchActiveViewMode(pathCWorld, engine::camera::ViewMode::OrbitalGlobe);
 
@@ -712,6 +713,11 @@ bool verifyBudgetedReplayFrameTime74(const render::device::GraphicsDevice& graph
             const auto targetAnchor = engine::voxel::advanceSurfaceAnchorByLocalMeters(
                 pathCWorld.planetGrid, pathCWorld.surfaceAnchor, 80.0, 0.0
             );
+            if (targetAnchor.hostingPlanetCellIndex == initialAnchor.hostingPlanetCellIndex) {
+                std::fprintf(stderr, "[test-gpu] #111 Path C upload fixture did not cross a host boundary\n");
+                render::simulation::releaseGpuSimulationResources(pathCResources);
+                return false;
+            }
             const render::simulation::SurfaceAnchorInteriorColumn expectedTargetColumn =
                 render::simulation::sampleAuthoritativeHostInteriorColumn(pathCWorld, targetAnchor);
 
@@ -782,7 +788,7 @@ bool verifyBudgetedReplayFrameTime74(const render::device::GraphicsDevice& graph
             }
         }
 
-        // C4 (#111 P2 review repro): Path C nearby (+80 m East, +120 K mantle) landing must abort and roll back
+        // C4 (#111 P2 review repro): A nearby landing across a host boundary (+120 K mantle) must roll back
         // the entire transaction when the mandatory 48-triangle Delaunay spatial patch upload fails
         // (surfacePlanetPatchUploadBuffer unavailable while surfaceAnchorInteriorUploadBuffer stays valid),
         // preserving departing Domain 3 GPU hash, full surface VRAM, anchor, generation, boundary ledger, interior
@@ -814,6 +820,8 @@ bool verifyBudgetedReplayFrameTime74(const render::device::GraphicsDevice& graph
 
             engine::world::SimulationWorldState referenceWorld = engine::world::createInitialSimulationWorld(42ULL);
             engine::world::SimulationWorldState patchFailureWorld = engine::world::createInitialSimulationWorld(42ULL);
+            referenceWorld.surfaceAnchor = anchorBeforeEastwardHostBoundary(referenceWorld, 40.0);
+            patchFailureWorld.surfaceAnchor = referenceWorld.surfaceAnchor;
             referenceWorld.isSimulationPaused = true;
             patchFailureWorld.isSimulationPaused = true;
             engine::world::switchActiveViewMode(referenceWorld, engine::camera::ViewMode::OrbitalGlobe);
@@ -915,8 +923,10 @@ bool verifyBudgetedReplayFrameTime74(const render::device::GraphicsDevice& graph
                 return false;
             }
             const std::uint64_t referenceDomain3Hash = computeDomain3StateHash(referenceSurfaceStates);
-            if (referenceDomain3Hash == departingDomain3Hash) {
-                std::fprintf(stderr, "[test-gpu] FAILED (#111 P2 Path C spatial patch): reference +80 m shift did not modify Domain 3!\n");
+            if (referenceDomain3Hash == departingDomain3Hash ||
+                std::memcmp(&referenceInteriorColumn, &departingInteriorColumn, sizeof(referenceInteriorColumn)) == 0) {
+                std::fprintf(stderr,
+                    "[test-gpu] FAILED (#111 P2 Path C spatial patch): reference did not update Domain 3 and interior\n");
                 render::simulation::releaseGpuSimulationResources(referenceResources);
                 render::simulation::releaseGpuSimulationResources(patchFailureResources);
                 return false;
