@@ -5,6 +5,7 @@
 #include "ui/binding/fn/NormalizeDisplayedDegrees.hpp"
 #include "ui/binding/fn/SetDocumentElementText.hpp"
 
+#include <array>
 #include <cmath>
 #include <cstdio>
 
@@ -64,6 +65,27 @@ void formatViscosityLabel(char* buffer, std::size_t bufferCapacity, double visco
         std::snprintf(buffer, bufferCapacity, "%.2e Pa*s", viscosityPascalSeconds);
     } else {
         std::snprintf(buffer, bufferCapacity, "%.4f Pa*s", viscosityPascalSeconds);
+    }
+}
+
+void clearMaterialInspectorFields(Rml::ElementDocument& document) {
+    constexpr std::array fieldIdentifiers{
+        "inspect-material",
+        "inspect-voxel-layer",
+        "inspect-depth",
+        "inspect-depth-rate",
+        "inspect-temperature",
+        "inspect-temperature-rate",
+        "inspect-radiative-flux",
+        "inspect-density",
+        "inspect-viscosity",
+        "inspect-velocity",
+    };
+    for (const char* fieldIdentifier : fieldIdentifiers) {
+        if (Rml::Element* field = document.GetElementById(fieldIdentifier);
+            field != nullptr && field->GetInnerRML() != "-") {
+            field->SetInnerRML("-");
+        }
     }
 }
 
@@ -127,16 +149,7 @@ void applyMaterialInspectorToDocument(
             setDocumentElementText(document, "inspect-velocity", formattedText);
         } else {
             setDocumentElementText(document, "inspect-location", "Aim crosshair at surface");
-            setDocumentElementText(document, "inspect-material", "-");
-            setDocumentElementText(document, "inspect-voxel-layer", "-");
-            setDocumentElementText(document, "inspect-depth", "-");
-            setDocumentElementText(document, "inspect-depth-rate", "-");
-            setDocumentElementText(document, "inspect-temperature", "-");
-            setDocumentElementText(document, "inspect-temperature-rate", "-");
-            setDocumentElementText(document, "inspect-radiative-flux", "-");
-            setDocumentElementText(document, "inspect-density", "-");
-            setDocumentElementText(document, "inspect-viscosity", "-");
-            setDocumentElementText(document, "inspect-velocity", "-");
+            clearMaterialInspectorFields(document);
         }
     } else {
         setDocumentElementText(document, "inspector-heading", "PLANET CELL INSPECTOR (CURSOR · CLICK TO LAND)");
@@ -172,6 +185,7 @@ void applyMaterialInspectorToDocument(
             setDocumentElementText(document, "inspect-velocity", formattedText);
         } else {
             setDocumentElementText(document, "inspect-location", "Hover planet globe to inspect");
+            clearMaterialInspectorFields(document);
         }
     }
 }

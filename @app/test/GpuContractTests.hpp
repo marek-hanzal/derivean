@@ -45,6 +45,7 @@ bool verifySubmergedLight(const render::device::GraphicsDevice& graphicsDevice);
 
 bool verifyHudSnapshotClock(const render::device::GraphicsDevice& graphicsDevice);
 bool verifyHudFrameTiming(const render::device::GraphicsDevice& graphicsDevice);
+bool verifyMaterialInspectorClearsStaleValues(const render::device::GraphicsDevice& graphicsDevice);
 bool verifyLocalGameClock(const render::device::GraphicsDevice& graphicsDevice);
 bool verifyHudUploadRecovery(const render::device::GraphicsDevice& graphicsDevice);
 bool verifyInPlaceSurfaceRollback(const render::device::GraphicsDevice& graphicsDevice);

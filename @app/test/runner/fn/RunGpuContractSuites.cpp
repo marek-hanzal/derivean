@@ -94,6 +94,7 @@ constexpr GpuContractSuite suites[]{
     {"readback", "asyncReadback75", runDeviceContract<verifyAsyncPlanetReadbackSurvival>, true},
     {"hud-frame-timing", "hudFrameTiming297", runDeviceContract<verifyHudFrameTiming>},
     {"hud-upload-retry", "hudUploadRecovery273", runDeviceContract<verifyHudUploadRecovery>},
+    {"material-inspector", "materialInspector361", runDeviceContract<verifyMaterialInspectorClearsStaleValues>},
     {"local-game-clock", "localGameClock240", runDeviceContract<verifyLocalGameClock>},
     {"probe-map-retry", "probeMapRetry239", runDeviceContract<verifyProbeReadbackMapRecovery>},
     {"phase", "phaseTransition77", runDeviceContract<verifyPhaseTransitionAndSolidification77>, true},
