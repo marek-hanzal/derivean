@@ -174,6 +174,9 @@ float computeSinglePhaseRadiativeTemperatureDeltaKelvinGpu(
                 normalizedDistance = bernoulliDistanceGuess;
             }
         }
+    } else if (initialNormalizedDistance >= 0.3 && targetAntiderivative < 0.5) {
+        // A cold column initially warms at nearly unit dimensionless rate.
+        normalizedDistance = max(lowerDistanceBound, initialNormalizedDistance - dimensionlessTime);
     } else {
         const float exponentialDecayComplementGuess = 1.0 - exp(-4.0 * dimensionlessTime);
         const float bernoulliDistanceGuess =
@@ -203,7 +206,7 @@ float computeSinglePhaseRadiativeTemperatureDeltaKelvinGpu(
         } else {
             upperDistanceBound = normalizedDistance;
         }
-        float candidateDistance = 0.5 * (lowerDistanceBound + upperDistanceBound);
+        float candidateDistance;
         if (isCooling) {
             if (normalizedDistance > 1.0e4) {
                 const float normalizedTemperatureEstimate = 1.0 + normalizedDistance;
@@ -221,6 +224,10 @@ float computeSinglePhaseRadiativeTemperatureDeltaKelvinGpu(
             const float distanceTerm = normalizedDistance * (2.0 - normalizedDistance);
             const float derivativeDenominator = distanceTerm * (2.0 - distanceTerm);
             candidateDistance = normalizedDistance + residual * derivativeDenominator;
+        }
+        // The residual can exceed its tolerance even when the Newton correction rounds back to the same float.
+        if (candidateDistance == normalizedDistance) {
+            break;
         }
         normalizedDistance =
             (candidateDistance > lowerDistanceBound && candidateDistance < upperDistanceBound)
