@@ -4,6 +4,7 @@
 #include "material/fn/MaterialCatalog.hpp"
 #include "material/fn/PhaseEquilibrium.hpp"
 #include "planet/fn/InitializePlanetState.hpp"
+#include "simulation/fn/ComputeGpuPlanetDiagnostics.hpp"
 #include "simulation/service/GpuSimulationEngine.hpp"
 #include "world/fn/SimulationWorldFunctions.hpp"
 
@@ -84,11 +85,19 @@ bool verifyPlanetDepthDiagnostics(const render::device::GraphicsDevice& graphics
             ? temperatureVolumeKelvinCubicMeters / totalVolumeCubicMeters : configuration.initialMeanTemperatureKelvin;
         const double meanSolid = totalVolumeCubicMeters > 0.0 ? solidVolumeCubicMeters / totalVolumeCubicMeters : 0.0;
         const auto& diagnostics = world.latestPlanetDiagnostics;
+        // Evaluate the Courant estimate for one live interval on the same stationary GPU snapshot.
+        constexpr double liveStepSeconds = 1.0 / 60.0;
+        const auto continuumDiagnostics = render::simulation::computeGpuPlanetDiagnostics(
+            grid, configuration, planetCells, mantleCells, expectedMass, 0.0, 0.0, liveStepSeconds, 1ULL, liveStepSeconds, nullptr
+        );
+        const double expectedCourant = liveStepSeconds / grid.minimumCellWidthMeters *
+            std::sqrt(configuration.surfaceGravityMetersPerSecondSquared * std::max(depthsMeters[0], depthsMeters[1]));
         // Allow binary64 accumulation order differences in the independent and parallel sums.
         constexpr double relativeTolerance = 2.0e-12;
         constexpr double depthToleranceMeters = 5.0e-12;
         const bool casePassed = seededDepthsMatch && diagnostics.completedStepCount == 0 &&
             diagnostics.courantFriedrichsLewyNumber == 0.0 &&
+            std::abs(continuumDiagnostics.courantFriedrichsLewyNumber - expectedCourant) <= expectedCourant * relativeTolerance &&
             std::abs(diagnostics.totalFluidMassKilograms - expectedMass) <= expectedMass * relativeTolerance &&
             std::abs(diagnostics.relativeMassDrift) < relativeTolerance &&
             diagnostics.minimumDepthMeters == std::min(depthsMeters[0], depthsMeters[1]) &&
@@ -101,11 +110,11 @@ bool verifyPlanetDepthDiagnostics(const render::device::GraphicsDevice& graphics
             std::abs(diagnostics.meanSolidFraction - meanSolid) < relativeTolerance;
         std::printf(
             "[test-gpu] #222 depths=(%.6g,%.6g) m dry=%zu/%zu mass=%.10g expected=%.10g kg "
-            "min=%.6g max=%.6g m mean=%g/%g m temperature=%g/%g K solid=%g/%g (%s)\n",
+            "min=%.6g max=%.6g m mean=%g/%g m temperature=%g/%g K solid=%g/%g Courant=%.8g/%.8g (%s)\n",
             depthsMeters[0], depthsMeters[1], dryCellCount, planetCells.size(),
             diagnostics.totalFluidMassKilograms, expectedMass, diagnostics.minimumDepthMeters, diagnostics.maximumDepthMeters,
             diagnostics.meanDepthMeters, meanDepth, diagnostics.meanTemperatureKelvin, meanTemperature,
-            diagnostics.meanSolidFraction, meanSolid, casePassed ? "PASS" : "FAIL"
+            diagnostics.meanSolidFraction, meanSolid, continuumDiagnostics.courantFriedrichsLewyNumber, expectedCourant, casePassed ? "PASS" : "FAIL"
         );
         passed &= casePassed;
     }

@@ -1,5 +1,7 @@
 // Depth-only 4-cascade CSM terrain shadow vertex shader pulling watertight shared-corner heightfield
 // meshes directly from authoritative GPU `surfaceStates` (D0..D3 + live D3 Delaunay collar morph).
+#include "simulation/SurfaceThermalDepth.slang"
+
 struct SurfaceCellState {
     float4 depthMomentumTemperature;
     float4 enthalpyAndRates;
@@ -130,10 +132,9 @@ float2 sampleCellCurvedHeights(int eastCell, int northCell) {
     const float planetRefDepth = uniforms.remainderAndSeamParams.z;
 
     const float depthMeters = max(state.depthMomentumTemperature.x, 1.0e-3);
-    const float planetaryFluidOffsetMeters =
-        (state.precisionAndThermodynamics.w > 0.0 && planetRefDepth > 0.0)
-            ? (state.precisionAndThermodynamics.w - planetRefDepth)
-            : 0.0;
+    const float planetaryFluidOffsetMeters = computePlanetaryFluidElevationOffsetMeters(
+        state.precisionAndThermodynamics.w, planetRefDepth
+    );
     float rawElevationOffset =
         state.substrateAndMaterial.x + planetaryFluidOffsetMeters + (depthMeters - refDepth);
 

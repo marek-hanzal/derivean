@@ -23,10 +23,10 @@ struct alignas(16) GpuSurfacePlanetDelaunayTriangle {
     std::array<float, 4> depthEnthalpyHigh012{};
     // xyz = vertex 0, 1, 2 conserved column enthalpy (h * theta) low FP32 [m*K], w = reserved
     std::array<float, 4> depthEnthalpyLow012{};
-    // xyz = vertex 0, 1, 2 authoritative chemicalCrustThicknessMeters [m], w = Basalt GPU slot (<0 if disabled)
-    std::array<float, 4> chemicalCrust012AndBasaltSlot{};
-    // xyz = vertex 0, 1, 2 authoritative crustFelsicFraction [0..1], w = Granite GPU slot (<0 if disabled)
-    std::array<float, 4> felsicFraction012AndGraniteSlot{};
+    // xyz = chemical crust thickness [m] at the three vertices, w = differentiation enabled (0 or 1)
+    std::array<float, 4> chemicalCrustMetersAndDifferentiation{};
+    // xyz = authoritative material-table slots at the three vertices, w = reserved
+    std::array<std::uint32_t, 4> vertexMaterialIndices{};
     // xyz = column momentum in the anchor's East, North, Up frame [m²/s], w = reserved
     std::array<float, 4> firstVertexColumnMomentumInAnchor{};
     std::array<float, 4> secondVertexColumnMomentumInAnchor{};

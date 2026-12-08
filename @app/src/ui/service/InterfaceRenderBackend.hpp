@@ -5,6 +5,7 @@
 #include <RmlUi/Core/RenderInterface.h>
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_gpu.h>
+#include <cstddef>
 #include <cstdint>
 #include <glm/mat4x4.hpp>
 #include <unordered_map>
@@ -15,7 +16,9 @@ namespace derivean::application::ui {
 // RAII SDL_GPU backend implementing Rml::RenderInterface with batched pre-pass uploads.
 class InterfaceRenderBackend final : public Rml::RenderInterface {
 public:
-    InterfaceRenderBackend() = default;
+    using TransferBufferMapper = decltype(SDL_MapGPUTransferBuffer);
+    explicit InterfaceRenderBackend(TransferBufferMapper& mapTransferBuffer = SDL_MapGPUTransferBuffer) noexcept
+        : mapTransferBuffer_(mapTransferBuffer) {}
     ~InterfaceRenderBackend() override;
 
     InterfaceRenderBackend(const InterfaceRenderBackend&) = delete;
@@ -26,6 +29,8 @@ public:
 
     void beginFrameRecording(std::uint32_t viewportWidthPixels, std::uint32_t viewportHeightPixels);
     void uploadAndDrawFrame(SDL_GPUCommandBuffer* commandBuffer, SDL_GPUTexture* colorTargetTexture);
+    // Resolve the recorded upload batch after this frame's command buffer is submitted or cancelled.
+    void finishFrameSubmission(bool wasSubmitted) noexcept;
 
     Rml::CompiledGeometryHandle CompileGeometry(
         Rml::Span<const Rml::Vertex> vertices,
@@ -53,17 +58,26 @@ private:
         SDL_GPUBuffer* vertexBuffer = nullptr;
         SDL_GPUBuffer* indexBuffer = nullptr;
         std::uint32_t indexCount = 0;
+        bool isUploaded = false;
+    };
+
+    struct CompiledGpuTexture {
+        SDL_GPUTexture* texture = nullptr;
+        bool isUploaded = false;
     };
 
     struct PendingBufferUpload {
         SDL_GPUBuffer* destinationBuffer = nullptr;
+        Rml::CompiledGeometryHandle resourceHandle = 0;
         std::uint32_t sourceByteOffset = 0;
         std::uint32_t byteCount = 0;
     };
 
     struct PendingTextureUpload {
         SDL_GPUTexture* destinationTexture = nullptr;
+        Rml::TextureHandle resourceHandle = 0;
         std::uint32_t sourceByteOffset = 0;
+        std::uint32_t byteCount = 0;
         std::uint32_t widthPixels = 0;
         std::uint32_t heightPixels = 0;
     };
@@ -77,14 +91,22 @@ private:
         float translationX = 0.0f;
         float translationY = 0.0f;
         SDL_Rect scissorRectangle{};
+        bool requiresPendingUploads = false;
     };
 
+    bool canQueueUpload(std::size_t byteCount) const noexcept;
+    bool recordPendingUploads(SDL_GPUCommandBuffer* commandBuffer);
+    void clearPendingUploads() noexcept;
+    void releaseDeferredResources() noexcept;
+
+    TransferBufferMapper& mapTransferBuffer_;
     SDL_GPUDevice* gpuDevice_ = nullptr;
     SDL_GPUGraphicsPipeline* interfacePipeline_ = nullptr;
     SDL_GPUSampler* linearSampler_ = nullptr;
     SDL_GPUTexture* fallbackWhiteTexture_ = nullptr;
     SDL_GPUTransferBuffer* stagingTransferBuffer_ = nullptr;
     std::uint32_t stagingCapacityBytes_ = 0;
+    bool uploadBatchRecorded_ = false;
 
     std::vector<std::uint8_t> pendingBufferBytes_;
     std::vector<PendingBufferUpload> pendingBufferUploads_;
@@ -103,7 +125,7 @@ private:
     Rml::CompiledGeometryHandle nextGeometryHandle_ = 1;
     Rml::TextureHandle nextTextureHandle_ = 1;
     std::unordered_map<Rml::CompiledGeometryHandle, CompiledGpuGeometry> geometries_;
-    std::unordered_map<Rml::TextureHandle, SDL_GPUTexture*> textures_;
+    std::unordered_map<Rml::TextureHandle, CompiledGpuTexture> textures_;
 };
 
 } // namespace derivean::application::ui

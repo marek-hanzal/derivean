@@ -1,10 +1,13 @@
-// Cohesive native GPU test runner and benchmark harness with --fast, --only <suite> filter, and per-suite timings (532 lines).
+// Cohesive native GPU test runner and benchmark harness with --fast, --only <suite> filter, and per-suite timings (571 lines).
 #include "FlatMapProjectionContractTests.hpp"
 #include "GpuContractTests.hpp"
+#include "LandingLithologyTests.hpp"
 #include "LandingMaterializationRollbackTests.hpp"
 #include "ProductionPassPlanContractTests.hpp"
+#include "ShiftHistoryRollbackTests.hpp"
 #include "SurfaceBedrockEditTests.hpp"
 #include "SurfaceProbeSamplingTests.hpp"
+#include "SurfaceReadbackRetryTests.hpp"
 
 #include "camera/fn/CameraOperations.hpp"
 #include "device/service/GraphicsDevice.hpp"
@@ -60,10 +63,14 @@ int main(int argumentCount, char** argumentValues) {
             ok = application::test::verifyFastPhysicsAndMathContracts(graphicsDevice);
         } else if (std::strcmp(suiteName, "landing-current") == 0) {
             ok = application::test::verifyLandingPlanetCurrent(graphicsDevice);
+        } else if (std::strcmp(suiteName, "landing-lithology") == 0) {
+            ok = application::test::verifyLandingLithology(graphicsDevice);
         } else if (std::strcmp(suiteName, "landing") == 0) {
             ok = application::test::verifyLandingPersistenceAndWorldAccounting(graphicsDevice);
         } else if (std::strcmp(suiteName, "same-anchor-landing") == 0) {
             ok = application::test::verifySameAnchorLanding(graphicsDevice);
+        } else if (std::strcmp(suiteName, "landing-thin-film") == 0) {
+            ok = application::test::verifyLandingThinFilm(graphicsDevice);
         } else if (std::strcmp(suiteName, "landing-warp") == 0) {
             ok = application::test::verifySurfaceControlWaitsForLanding(graphicsDevice) &&
                 application::test::verifyLandingCancelsOrbitalWarp(graphicsDevice);
@@ -71,12 +78,16 @@ int main(int argumentCount, char** argumentValues) {
             ok = application::test::verifyLandingMaterializationAcrossFrameRollback(graphicsDevice);
         } else if (std::strcmp(suiteName, "landing-replay-warp") == 0) {
             ok = application::test::verifyLandingReplayAcrossOrbitalWarp(graphicsDevice);
+        } else if (std::strcmp(suiteName, "landing-readback") == 0) {
+            ok = application::test::verifySurfaceReadbackRetry(graphicsDevice);
         } else if (std::strcmp(suiteName, "radiative") == 0) {
             ok = application::test::verifyRadiativeCoolingAndDeepTimeJump(graphicsDevice);
         } else if (std::strcmp(suiteName, "live-phase-optics") == 0) {
             ok = application::test::verifyLivePhaseOptics(graphicsDevice);
         } else if (std::strcmp(suiteName, "hud-clock") == 0) {
             ok = application::test::verifyHudSnapshotClock(graphicsDevice);
+        } else if (std::strcmp(suiteName, "hud-upload-retry") == 0) {
+            ok = application::test::verifyHudUploadRecovery(graphicsDevice);
         } else if (std::strcmp(suiteName, "local-game-clock") == 0) {
             ok = application::test::verifyLocalGameClock(graphicsDevice);
         } else if (std::strcmp(suiteName, "surface-ledger-precision") == 0) {
@@ -129,6 +140,10 @@ int main(int argumentCount, char** argumentValues) {
             ok = application::test::verifyGeologicalWarpOverlaysAndAblation97(graphicsDevice);
         } else if (std::strcmp(suiteName, "replay") == 0) {
             ok = application::test::verifyBudgetedReplayFrameTime74(graphicsDevice);
+        } else if (std::strcmp(suiteName, "departure-ledger") == 0) {
+            ok = application::test::verifyDepartureLedgerSurvivesCancelledShift(graphicsDevice);
+        } else if (std::strcmp(suiteName, "shift-history-rollback") == 0) {
+            ok = application::test::verifyShiftHistoryFrameRollback(graphicsDevice);
         } else if (std::strcmp(suiteName, "replay-journal") == 0) {
             ok = application::test::verifyReplayJournalFrameRollback(graphicsDevice);
         } else if (std::strcmp(suiteName, "ledger") == 0) {
@@ -304,7 +319,7 @@ int main(int argumentCount, char** argumentValues) {
             glm::normalize(glm::vec3{0.4f, 0.85f, 0.35f})
         );
         diagnosticHud.renderOverlay(globeCommandBuffer, offscreenColor);
-        SDL_SubmitGPUCommandBuffer(globeCommandBuffer);
+        diagnosticHud.finishFrameSubmission(SDL_SubmitGPUCommandBuffer(globeCommandBuffer));
         SDL_WaitForGPUIdle(graphicsDevice.deviceHandle());
     }
 
@@ -346,6 +361,12 @@ int main(int argumentCount, char** argumentValues) {
     const bool landingPlanetCurrentVerified = runTimedSuite("landingPlanetCurrent233", [&]() {
         return application::test::verifyLandingPlanetCurrent(graphicsDevice);
     });
+    const bool landingThinFilmVerified = runTimedSuite("landingThinFilm234", [&]() {
+        return application::test::verifyLandingThinFilm(graphicsDevice);
+    });
+    const bool landingLithologyVerified = runTimedSuite("landingLithology235", [&]() {
+        return application::test::verifyLandingLithology(graphicsDevice);
+    });
     const bool landingWarpVerified = runTimedSuite("landing181And213And214", [&]() {
         const bool controlsVerified = application::test::verifySurfaceControlWaitsForLanding(graphicsDevice);
         const bool replayVerified = application::test::verifyLandingReplayAcrossOrbitalWarp(graphicsDevice);
@@ -355,11 +376,17 @@ int main(int argumentCount, char** argumentValues) {
     const bool landingMaterializationVerified = runTimedSuite("landingMaterialization236", [&]() {
         return application::test::verifyLandingMaterializationAcrossFrameRollback(graphicsDevice);
     });
+    const bool surfaceReadbackVerified = runTimedSuite("landingReadback156", [&]() {
+        return application::test::verifySurfaceReadbackRetry(graphicsDevice);
+    });
     const bool radiativeCoolingVerified = runTimedSuite("radiativeSlice1And76", [&]() {
         return application::test::verifyRadiativeCoolingAndDeepTimeJump(graphicsDevice);
     });
     const bool asyncReadbackVerified = runTimedSuite("asyncReadback75", [&]() {
         return application::test::verifyAsyncPlanetReadbackSurvival(graphicsDevice);
+    });
+    const bool hudUploadRecoveryVerified = runTimedSuite("hudUploadRecovery273", [&]() {
+        return application::test::verifyHudUploadRecovery(graphicsDevice);
     });
     const bool localGameClockVerified = runTimedSuite("localGameClock240", [&]() {
         return application::test::verifyLocalGameClock(graphicsDevice);
@@ -375,6 +402,9 @@ int main(int argumentCount, char** argumentValues) {
     });
     const bool enthalpyHandoffVerified = runTimedSuite("enthalpyHandoff78", [&]() {
         return application::test::verifyEnthalpyHandoffAcrossPhaseBoundaries78(graphicsDevice);
+    });
+    const bool shiftHistoryRollbackVerified = runTimedSuite("shiftHistoryRollback180", [&]() {
+        return application::test::verifyShiftHistoryFrameRollback(graphicsDevice);
     });
     const bool replayJournalVerified = runTimedSuite("replayJournal219", [&]() {
         return application::test::verifyReplayJournalFrameRollback(graphicsDevice);
@@ -433,6 +463,9 @@ int main(int argumentCount, char** argumentValues) {
     const bool routeIndependenceVerified = runTimedSuite("routePersistence113", [&]() {
         return application::test::verifyRouteIndependenceAndLocalPersistence113(graphicsDevice);
     });
+    const bool departureLedgerVerified = runTimedSuite("departureLedger237", [&]() {
+        return application::test::verifyDepartureLedgerSurvivesCancelledShift(graphicsDevice);
+    });
     const bool productionPassPlanVerified = runTimedSuite("productionPassPlan136", [&]() {
         return application::test::verifyProductionPassPlanContracts136(graphicsDevice);
     });
@@ -458,15 +491,20 @@ int main(int argumentCount, char** argumentValues) {
         landingPersistenceVerified &&
         sameAnchorLandingVerified &&
         landingPlanetCurrentVerified &&
+        landingThinFilmVerified &&
+        landingLithologyVerified &&
         landingWarpVerified &&
         landingMaterializationVerified &&
+        surfaceReadbackVerified &&
         radiativeCoolingVerified &&
         asyncReadbackVerified &&
         localGameClockVerified &&
+        hudUploadRecoveryVerified &&
         probeReadbackRetryVerified &&
         phaseTransitionVerified &&
         surfaceProbeViscosityVerified &&
         enthalpyHandoffVerified &&
+        shiftHistoryRollbackVerified &&
         replayJournalVerified &&
         budgetedReplayVerified &&
         solarAstronomyVerified &&
@@ -486,6 +524,7 @@ int main(int argumentCount, char** argumentValues) {
         probeSamplingVerified &&
         surfaceLedgerPrecisionVerified &&
         routeIndependenceVerified &&
+        departureLedgerVerified &&
         productionPassPlanVerified &&
         finalReport.inspectedVoxelColumn.hasValidHit &&
         finalReport.inspectedVoxelColumn.temperatureKelvin >= 1700.0 &&

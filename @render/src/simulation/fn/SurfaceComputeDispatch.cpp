@@ -1,4 +1,4 @@
-// Cohesive GPU surface compute pass dispatchers: domain initialization, substepped physics, two-way coupling, reflux, atomic scratch-ledger shift, origin foot sync, and probe (1403 lines).
+// Cohesive GPU surface compute pass dispatchers: domain initialization, substepped physics, two-way coupling, reflux, atomic scratch-ledger shift, origin foot sync, and probe (1406 lines).
 #include "simulation/fn/SurfaceComputeDispatch.hpp"
 
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
@@ -245,10 +245,9 @@ bool dispatchSurfaceInitializeDomains(
             derivean::simulation::material::resolveThermodynamicMaterialIdentifier(primaryFluidMaterial)
         )
     );
-    const float fallbackThermalDepth = static_cast<float>(std::max(
-        (anchorThermalColumnDepthMeters > 0.0) ? anchorThermalColumnDepthMeters : planetConfiguration.referenceFluidDepthMeters,
-        1.0e-3
-    ));
+    const float fallbackThermalDepth = static_cast<float>(
+        (anchorThermalColumnDepthMeters >= 0.0) ? anchorThermalColumnDepthMeters : planetConfiguration.referenceFluidDepthMeters
+    );
     const bool differentiationActive =
         planetConfiguration.interiorConfiguration.enableInteriorGeothermalHeat &&
         planetConfiguration.interiorConfiguration.enableDifferentiationAndIsostasy;
@@ -931,7 +930,11 @@ bool prepareSurfaceShiftOnScratchBuffers(
     const std::uint32_t fallbackMaterialSlot = static_cast<std::uint32_t>(
         std::clamp(std::lround(static_cast<double>(planetFallbackState.z)), 0L, 127L)
     );
-    const auto fallbackMaterial = derivean::simulation::material::decodeGpuMaterialTableIndex(fallbackMaterialSlot);
+    // Nearby landings and historical shifts can supply the visible slot. Match the retained parent
+    // slot used by phase equilibrium when reconstructing a newly exposed child column.
+    const auto fallbackMaterial = derivean::simulation::material::resolveThermodynamicMaterialIdentifier(
+        derivean::simulation::material::decodeGpuMaterialTableIndex(fallbackMaterialSlot)
+    );
     // Carry full FP64 fallback specific enthalpy split into 48-bit (hi, lo) so newly exposed Domain 3 cells
     // retain sub-ULP radiative cooling without FP32 rounding collapse (#78, #86).
     const double fallbackSpecificEnthalpy = fallbackSpecificEnthalpyEquivalentKelvin;
@@ -953,8 +956,8 @@ bool prepareSurfaceShiftOnScratchBuffers(
     shiftUniforms.planetFallbackThermodynamics = glm::vec4{
         fallbackSpecificEnthalpyHigh,
         static_cast<float>(fallbackEquilibrium.solidFraction),
-        static_cast<float>(fallbackMaterialSlot),
-        static_cast<float>(std::max(fallbackThermalColumnDepthMeters, 0.0)),
+        static_cast<float>(derivean::simulation::material::computeGpuMaterialTableIndex(fallbackMaterial)),
+        static_cast<float>(fallbackThermalColumnDepthMeters),
     };
     const double fallbackFloorSpecificEnthalpy =
         (fallbackFloorTemperatureKelvin > 0.0)

@@ -36,8 +36,8 @@ inline constexpr std::array<double, 3> ozoneChappuisOpticalDepthAtOneBar = {0.02
     return surfaceAtmosphericPressurePascals / standardEarthSurfacePressurePascals;
 }
 
-// Altitude-attenuated atmospheric column optical-depth scale above the active camera for sky dome
-// rendering: (P / 101,325 Pa) * exp(-max(cameraAltitudeMeters, 0) / H_Rayleigh), zero in orbit or vacuum.
+// Altitude-attenuated atmospheric column optical-depth scale above the active camera for observer
+// solar refraction: (P / 101,325 Pa) * exp(-max(cameraAltitudeMeters, 0) / H_Rayleigh), zero in orbit or vacuum.
 [[nodiscard]] inline double computeCameraAtmosphericColumnScale(
     double surfaceAtmosphericPressurePascals,
     double cameraAltitudeMeters,

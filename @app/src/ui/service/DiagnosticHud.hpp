@@ -45,6 +45,7 @@ public:
 
     void updateTelemetry(const engine::world::FrameDiagnosticReport& report);
     void renderOverlay(SDL_GPUCommandBuffer* commandBuffer, SDL_GPUTexture* colorTargetTexture);
+    void finishFrameSubmission(bool wasSubmitted) noexcept;
 
 private:
     class TimeJumpButtonListener final : public Rml::EventListener {

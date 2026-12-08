@@ -41,6 +41,7 @@ bool verifySurfaceLedgerPrecision(const render::device::GraphicsDevice& graphics
 
 bool verifyHudSnapshotClock(const render::device::GraphicsDevice& graphicsDevice);
 bool verifyLocalGameClock(const render::device::GraphicsDevice& graphicsDevice);
+bool verifyHudUploadRecovery(const render::device::GraphicsDevice& graphicsDevice);
 
 // Verifies #75: an in-flight planet diagnostics readback survives subsequent probe-only frames without
 // being dropped and stamps the CPU planet state with the exact captured step count and timestamp.
@@ -58,6 +59,7 @@ bool verifyProbeReadbackAcrossFramePasses(const render::device::GraphicsDevice& 
 bool verifyWaterViscosity146(const render::device::GraphicsDevice& graphicsDevice);
 bool verifySurfaceEnthalpyTransport(const render::device::GraphicsDevice& graphicsDevice);
 bool verifySurfaceProbeViscosity(const render::device::GraphicsDevice& graphicsDevice);
+bool verifyLandingThinFilm(const render::device::GraphicsDevice& graphicsDevice);
 
 // Verifies Slice 2 & #77: conserved total enthalpy latent-heat solidification transitions molten Peridotite
 // through crystal mush into rheologically locked solid Peridotite below 1400 K across planet & all 4 surface
@@ -172,6 +174,7 @@ bool verifyRouteIndependenceAndLocalPersistence113(
     const render::device::GraphicsDevice& graphicsDevice
 );
 bool verifyPersistentSiteShoreline(const render::device::GraphicsDevice& graphicsDevice);
+bool verifyDepartureLedgerSurvivesCancelledShift(const render::device::GraphicsDevice& graphicsDevice);
 
 // Sub-5-second core GPU physics & mathematics loop (conservation, AMR coupling, radiative/solar/phase,
 // +100y emergent interior/isostasy, #95 cap/remelt felsic balance, sky fallback & #110 player collision).

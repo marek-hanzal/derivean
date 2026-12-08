@@ -64,7 +64,7 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
     const float maximumEnthalpy = uniforms.enthalpyBoundsAndScale.z;
 
     float resolvedBedrockMeters = 0.0;
-    float resolvedThermalColumnDepthMeters = max(uniforms.fallbackEnthalpyAndMaterial.w, 1.0e-3);
+    float resolvedThermalColumnDepthMeters = uniforms.fallbackEnthalpyAndMaterial.w;
     float finalTemperatureKelvin = 0.0;
     float finalSolidFraction = 0.0;
     float2 localColumnMomentum = float2(0.0, 0.0);
@@ -79,6 +79,7 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
             centerEastMeters,
             centerNorthMeters,
             planetRadiusMeters,
+            materialTable,
             thermodynamicMaterial,
             thermodynamicMaterialIndex,
             effectiveFloorEnthalpy,

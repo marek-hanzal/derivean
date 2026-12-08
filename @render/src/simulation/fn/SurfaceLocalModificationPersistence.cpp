@@ -1,6 +1,6 @@
 // Cohesive physical-location persistent modified surface site lifecycle, GPU-only incremental timeline
 // evolution (including orbital macro-warp radiative cooling), bounded run-length event archiving (#137),
-// bounded LRU snapshot eviction, and 3-state domain materialization synchronization (#113, 1006 lines).
+// bounded LRU snapshot eviction, and 3-state domain materialization synchronization (#113, 1005 lines).
 #include "simulation/fn/SurfaceLocalModificationPersistence.hpp"
 
 #include "gpu/constant/GpuSurfaceDomainConstants.hpp"
@@ -356,7 +356,6 @@ bool ensurePersistentSiteEvolvedToEventOnGpu(
             reconstructedSpatialPatch = engine::gpu::reconstructSurfacePlanetSpatialPatchFromSnapshots(
                 worldState.planetGrid,
                 worldState.planetConfiguration,
-                site.creationPrimaryMaterial,
                 site.canonicalAnchor,
                 site.creationPlanetSnapshotEpoch,
                 persistence.recordedPlanetCellSnapshots

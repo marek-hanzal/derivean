@@ -1,7 +1,7 @@
 #pragma once
 // Cohesive Slice 4.1 + 4.2b + 4.3 deep interior mantle reservoir, 4-isotope radiogenic heating, 2-layer emergent Rayleigh-Benard
 // convection & Turing lateral inhibition, heat-pipe, continuous Stefan growth/erosion, piecewise enthalpy-regime geothermal exchange (#141),
-// 3-layer separation, Shaw (1970) & Katz et al. (2003) melt-capped batch melting, felsic conservation & Airy isostasy (1448 lines).
+// 3-layer separation, Shaw (1970) & Katz et al. (2003) melt-capped batch melting, felsic conservation & Airy isostasy (1447 lines).
 // References: Rayleigh (1916); Malkus & Veronis (1958); Chandrasekhar (1961); Turing (1952); Solomatov (1995, 2000); Turcotte & Schubert (2014); Korenaga (2008); Dye (2012); Sleep (1990); Schubert et al. (2001); Moore & Webb (2013); Corless & Jeffrey (2002); Voller, Cross & Markatos (1987); Airy (1855); McKenzie & Bickle (1988); Katz et al. (2003); Shaw (1970); Taylor & McLennan (1985); Hawkesworth & Kemp (2006).
 #include "simulation/PhaseEquilibriumCommon.slang"
 #include "simulation/CrustAge.slang"
@@ -426,7 +426,7 @@ float computeReducedTwoReservoirHeatCapacityGpu(
 // while preserving semigroup-exact latent heat and phase crossings (Voller, Cross & Markatos 1987).
 float computePiecewiseGeothermalExchangeJoulesPerSquareMeterGpu(
     GpuMaterialParameters thermodynamicMaterial,
-    float safeDepthMeters,
+    float surfaceDepthMeters,
     float inverseVolumetricHeatCapacity,
     float surfaceEnthalpyHigh,
     float surfaceEnthalpyLow,
@@ -443,7 +443,7 @@ float computePiecewiseGeothermalExchangeJoulesPerSquareMeterGpu(
         return 0.0;
     }
 
-    const float surfaceReferenceArealHeatCapacity = safeDepthMeters / inverseVolumetricHeatCapacity;
+    const float surfaceReferenceArealHeatCapacity = surfaceDepthMeters / inverseVolumetricHeatCapacity;
     const float liquidReducedHeatCapacity = computeReducedTwoReservoirHeatCapacityGpu(
         surfaceReferenceArealHeatCapacity,
         mantleArealHeatCapacityJoulesPerSquareMeterKelvin
@@ -474,8 +474,8 @@ float computePiecewiseGeothermalExchangeJoulesPerSquareMeterGpu(
         const float solidusSpecificEnthalpy = solidHeatCapacityRatio * solidusTemperatureKelvin;
         const float liquidusSpecificEnthalpy =
             computeLiquidusSpecificEnthalpyEquivalentKelvin(thermodynamicMaterial);
-        const float solidusDepthEnthalpy = safeDepthMeters * solidusSpecificEnthalpy;
-        const float liquidusDepthEnthalpy = safeDepthMeters * liquidusSpecificEnthalpy;
+        const float solidusDepthEnthalpy = surfaceDepthMeters * solidusSpecificEnthalpy;
+        const float liquidusDepthEnthalpy = surfaceDepthMeters * liquidusSpecificEnthalpy;
         const float totalMushEnergyJoulesPerSquareMeter =
             max(0.0, liquidusDepthEnthalpy - solidusDepthEnthalpy) / inverseVolumetricHeatCapacity;
 
@@ -627,7 +627,7 @@ void advanceInteriorThermalColumnGpu(
     const uint interiorFlags = uint(convectionParameters.w + 0.5);
     const bool enableGeothermal = ((interiorFlags & 1u) != 0u);
     const float invVolHeatCap = thermoMaterial.heatCapacityAndConductivity.y;
-    if (!enableGeothermal || invVolHeatCap <= 0.0) {
+    if (!enableGeothermal || surfaceDepthMeters <= 0.0 || invVolHeatCap <= 0.0) {
         return;
     }
 
@@ -639,8 +639,7 @@ void advanceInteriorThermalColumnGpu(
     );
 
     // 2. Equilibrate current surface enthalpy to evaluate conductive/convective crust thickness and temperature contrast.
-    const float safeDepthMeters = max(surfaceDepthMeters, 1.0e-3);
-    const float preSpecificEnthalpy = (surfaceEnthalpyHigh + surfaceEnthalpyLow) / safeDepthMeters;
+    const float preSpecificEnthalpy = (surfaceEnthalpyHigh + surfaceEnthalpyLow) / surfaceDepthMeters;
     float preSurfaceTemp = preSpecificEnthalpy;
     float preSolidFraction = 0.0;
     uint preMaterialSlot = thermoMaterialIndex;
@@ -692,7 +691,7 @@ void advanceInteriorThermalColumnGpu(
         : ((initialMantleTemperature - preSurfaceTemp) + rawMantleDeltaKelvin);
     const float requestedExchangeJPerM2 = computePiecewiseGeothermalExchangeJoulesPerSquareMeterGpu(
         thermoMaterial,
-        safeDepthMeters,
+        surfaceDepthMeters,
         invVolHeatCap,
         surfaceEnthalpyHigh,
         surfaceEnthalpyLow,

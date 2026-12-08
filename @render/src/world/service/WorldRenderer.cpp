@@ -1,7 +1,8 @@
-// Records the world render passes together so the globe, local surface, horizon, shadows and sky share the same camera and render targets (1192 lines).
+// Records the world render passes together so the globe, local surface, horizon, shadows and sky share the same camera and render targets (1208 lines).
 #include "world/service/WorldRenderer.hpp"
 
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
+#include "globe/constant/OrbitalGlobeRenderRadius.hpp"
 #include "globe/fn/RaycastPlanetGlobe.hpp"
 #include "gpu/constant/GpuSurfaceDomainConstants.hpp"
 #include "gpu/fn/BuildHorizonSeamPatch.hpp"
@@ -30,6 +31,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <glm/common.hpp>
 #include <glm/geometric.hpp>
 #include <queue>
 #include <unordered_set>
@@ -40,7 +42,6 @@ namespace derivean::render::world {
 
 namespace {
 
-constexpr float kOrbitalGlobeRenderRadius = 10.0f;
 constexpr float kOrbitalGlobeRadialReliefScale = 0.000032f;
 constexpr std::uint32_t kOrbitalGlobeSubdivMultiplier = 4U; // N=2 smooth watertight Delaunay sphere
 constexpr std::uint32_t kMaximumVisibleQuadCapacity = 1500000U;
@@ -882,6 +883,21 @@ void WorldRenderer::drawWorld(
     const float spaceBlendT = std::clamp((cameraAltitudeMeters - localDomainsMaxAltitudeMeters) / 80000.0f, 0.0f, 1.0f);
     const float spaceBlendSmooth = spaceBlendT * spaceBlendT * (3.0f - 2.0f * spaceBlendT);
     const float atmosphericWeight = isOrbitalGlobe ? 0.0f : (1.0f - spaceBlendSmooth);
+    // Use the observer's planet-relative zenith in both camera coordinate frames. This preserves
+    // day/night adaptation across flight and orbit while giving every pixel the same exposure.
+    const glm::vec3 observerPositionFromPlanetCenter = isOrbitalGlobe
+        ? cameraPositionMeters
+        : cameraPositionMeters + glm::vec3{0.0f, static_cast<float>(worldState.planetConfiguration.planetRadiusMeters), 0.0f};
+    const float observerSunElevationSine = glm::dot(observerPositionFromPlanetCenter, shadingDirectionUnit) /
+        std::max(glm::length(observerPositionFromPlanetCenter), 1.0e-6f);
+    const bool usesCartographicLighting = isOrbitalGlobe &&
+        (worldState.cameraState.orbitalFlatMapEnabled || worldState.cameraState.orbitalUnlitEnabled);
+    constexpr float neutralCameraExposure = 0.94f;
+    constexpr float nightCameraExposure = 1.48f;
+    const float nightAdaptation = (solarIrradianceScale > 0.0 && !usesCartographicLighting)
+        ? 1.0f - glm::smoothstep(-0.08f, 0.20f, observerSunElevationSine)
+        : 0.0f;
+    const float cameraExposure = std::lerp(neutralCameraExposure, nightCameraExposure, nightAdaptation);
 
     WorldFragmentUniforms fragmentUniforms{};
     fragmentUniforms.viewFlags = glm::vec4{isOrbitalGlobe ? 1.0f : 0.0f, 0.0f, 0.0f, atmosphericWeight};
@@ -890,7 +906,7 @@ void WorldRenderer::drawWorld(
         skyLight.sunElevationSine,
     };
     fragmentUniforms.grainOriginMeters = residentGrainOrigin;
-    fragmentUniforms.cameraPositionMeters = glm::vec4{residentSurfaceCameraPositionMeters, skyLight.exposure};
+    fragmentUniforms.cameraPositionAndExposure = glm::vec4{residentSurfaceCameraPositionMeters, cameraExposure};
     fragmentUniforms.sunDirectRadiance = glm::vec4{skyLight.sunDirect, surfaceAtmosphericOpticalDepthScale};
     fragmentUniforms.skyAmbientRadiance = glm::vec4{skyLight.skyAmbient, 0.0f};
     fragmentUniforms.skySideRadiance = glm::vec4{skyLight.skySide, 0.0f};
@@ -987,7 +1003,7 @@ void WorldRenderer::drawWorld(
             GlobeVertexUniforms globeUniforms{};
             globeUniforms.viewProjectionMatrix = viewProjectionMatrix;
             globeUniforms.globeParameters = glm::vec4{
-                kOrbitalGlobeRenderRadius,
+                engine::globe::orbitalGlobeRenderRadius,
                 static_cast<float>(worldState.planetConfiguration.referenceFluidDepthMeters),
                 kOrbitalGlobeRadialReliefScale,
                 static_cast<float>(worldState.surfaceAnchor.hostingPlanetCellIndex),
@@ -1085,7 +1101,7 @@ void WorldRenderer::drawWorld(
                 0.0f,
             };
             horizonFragmentUniforms.grainOriginMeters = anchorGrainOrigin;
-            horizonFragmentUniforms.cameraPositionMeters = glm::vec4{cameraPositionMeters, skyLight.exposure};
+            horizonFragmentUniforms.cameraPositionAndExposure = glm::vec4{cameraPositionMeters, cameraExposure};
             SDL_PushGPUFragmentUniformData(commandBuffer, 0U, &horizonFragmentUniforms, sizeof(horizonFragmentUniforms));
 
             SDL_BindGPUGraphicsPipeline(renderPass, orbitalGlobePipeline_);
@@ -1093,7 +1109,7 @@ void WorldRenderer::drawWorld(
             GlobeVertexUniforms horizonGlobeUniforms{};
             horizonGlobeUniforms.viewProjectionMatrix = viewProjectionMatrix;
             horizonGlobeUniforms.globeParameters = glm::vec4{
-                kOrbitalGlobeRenderRadius,
+                engine::globe::orbitalGlobeRenderRadius,
                 static_cast<float>(worldState.planetConfiguration.referenceFluidDepthMeters),
                 1.0f,
                 primaryThermoMaterialIndex,
@@ -1172,7 +1188,7 @@ void WorldRenderer::drawWorld(
             viewProjectionMatrix,
             cameraPositionMeters,
             shadingDirectionUnit,
-            isOrbitalGlobe ? 0.94f : skyLight.exposure,
+            cameraExposure,
             isOrbitalGlobe
         );
         // Pass current sky/sun irradiance for translucent submerged scatter; SkyDome.frag reads exact

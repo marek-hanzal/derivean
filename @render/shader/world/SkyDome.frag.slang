@@ -1,10 +1,12 @@
 // Physical Sun disc with Eddington (1926) / Hestroffer & Magnan (1998) / Cox (2000) broadband limb darkening
 // at true 1 AU angular diameter (~0.533 deg), atmospheric optical-depth-gated Rayleigh (1871) & Mie
-// (Henyey & Greenstein 1941; Nishita et al. 1993; Bruneton & Neyret 2008) sky dome, deterministic isotropic
-// sidereal starfield locked to the inertial celestial frame, submerged Snell-window / bulk fluid
-// near-plane coverage (Pope & Fry 1997), and Troy Sobotka (2023) 16.5 EV AgX tone mapping (427 lines).
+// (Henyey & Greenstein 1941; Nishita et al. 1993; Bruneton & Neyret 2008) sky dome and spherical limb,
+// deterministic sidereal starfield locked to the inertial frame, submerged Snell-window / bulk fluid
+// near-plane coverage (Pope & Fry 1997), and Troy Sobotka (2023) 16.5 EV AgX tone mapping (391 lines).
 #include "simulation/PhaseEquilibriumCommon.slang"
+#include "world/CameraDisplayTransform.slang"
 #include "world/PhysicalBlackbodyCommon.slang"
+#include "SkyAtmosphericShell.slang"
 
 struct SkyDomeUniforms {
     float4x4 cameraRelativeInverseViewProjection;
@@ -15,6 +17,8 @@ struct SkyDomeUniforms {
     float4 atmosphereAndExposure;
     float4 skyAmbientIrradiance;
     float4 sunDirectIrradiance;
+    float4 atmosphereObserverPositionAndRadius;
+    float4 atmosphericSunDirectionAndPressureScale;
 };
 
 #ifdef DERIVEAN_DXIL
@@ -81,9 +85,9 @@ float3 evaluateAtmosphericSkyRadiance(
     const float cosineScatteringAngle = clamp(dot(viewDirectionUnit, sunDirectionUnit), -1.0, 1.0);
 
     // 1-bar reference vertical optical depths scaled strictly by authoritative atmospheric column density.
-    const float3 rayleighOpticalDepth = float3(0.04872, 0.11340, 0.27804) * atmosphericColumnScale;
-    const float3 mieOpticalDepth = float3(0.01968, 0.02400, 0.02976) * atmosphericColumnScale;
-    const float3 ozoneOpticalDepth = float3(0.02200, 0.03600, 0.00200) * atmosphericColumnScale;
+    const float3 rayleighOpticalDepth = referenceRayleighOpticalDepth * atmosphericColumnScale;
+    const float3 mieOpticalDepth = referenceMieOpticalDepth * atmosphericColumnScale;
+    const float3 ozoneOpticalDepth = referenceOzoneOpticalDepth * atmosphericColumnScale;
 
     const float lowSunFactor = exp(-max(0.0, sunElevationDegrees) / 9.0);
     const float3 solarColumnOpticalDepth =
@@ -98,7 +102,7 @@ float3 evaluateAtmosphericSkyRadiance(
     }
 
     const float rayleighPhase = 0.75 * (1.0 + cosineScatteringAngle * cosineScatteringAngle);
-    const float mieAsymmetry = 0.74;
+    const float mieAsymmetry = referenceMieAsymmetry;
     const float mieAsymmetrySquared = mieAsymmetry * mieAsymmetry;
     const float mieDenominator = max(0.035, 1.0 + mieAsymmetrySquared - 2.0 * mieAsymmetry * cosineScatteringAngle);
     const float miePhase = 0.22 * (1.0 - mieAsymmetrySquared) / pow(mieDenominator, 1.5);
@@ -219,69 +223,11 @@ float3 evaluateSiderealStarLayer(
     return spectralTint * (spotProfile * magnitudeScale * peakStarRadiance);
 }
 
-// Exact AgX (16.5 EV) hue-preserving tone mapping matching ContinuumSurface.frag.slang (Troy Sobotka 2023).
-float3 evaluateAgxContrastCurve(float3 logEncodedColor) {
-    const float3 squared = logEncodedColor * logEncodedColor;
-    const float3 fourthPower = squared * squared;
-    return 15.5 * fourthPower * squared
-         - 40.14 * fourthPower * logEncodedColor
-         + 31.96 * fourthPower
-         - 6.868 * squared * logEncodedColor
-         + 0.4298 * squared
-         + 0.1191 * logEncodedColor
-         - 0.00232;
-}
-
-float3 applyAgxToneMapping(float3 linearRadiance, float exposureScale) {
-    const float3x3 srgbToRec2020Matrix = float3x3(
-        0.6274, 0.3293, 0.0433,
-        0.0691, 0.9195, 0.0113,
-        0.0164, 0.0880, 0.8956
-    );
-    const float3x3 rec2020ToSrgbMatrix = float3x3(
-        1.6605, -0.5876, -0.0728,
-        -0.1246, 1.1329, -0.0083,
-        -0.0182, -0.1006, 1.1187
-    );
-    const float3x3 agxInsetMatrix = float3x3(
-        0.856627153315983, 0.0951212405381588, 0.0482516061458583,
-        0.137318972929847, 0.761241990602591,  0.101439036467562,
-        0.11189821299995,  0.0767994186031903, 0.811302368396859
-    );
-    const float3x3 agxOutsetMatrix = float3x3(
-        1.1271005818144368, -0.11060664309660323, -0.016493938717834573,
-        -0.1413297634984383, 1.157823702216272,   -0.016493938717834257,
-        -0.14132976349843826, -0.11060664309660294, 1.2519364065950405
-    );
-    const float minimumExposureValue = -12.47393;
-    const float maximumExposureValue = 4.026069;
-
-    float3 workingColor = max(linearRadiance * exposureScale, float3(0.0, 0.0, 0.0));
-    workingColor = mul(srgbToRec2020Matrix, workingColor);
-    workingColor = mul(agxInsetMatrix, workingColor);
-    workingColor = max(workingColor, float3(1.0e-10, 1.0e-10, 1.0e-10));
-    workingColor = log2(workingColor);
-    workingColor = saturate((workingColor - minimumExposureValue) / (maximumExposureValue - minimumExposureValue));
-    workingColor = evaluateAgxContrastCurve(workingColor);
-    workingColor = mul(agxOutsetMatrix, workingColor);
-    workingColor = pow(max(workingColor, float3(0.0, 0.0, 0.0)), float3(2.2, 2.2, 2.2));
-    workingColor = mul(rec2020ToSrgbMatrix, workingColor);
-    return saturate(workingColor);
-}
-
-float3 encodeLinearToSrgb(float3 linearColor) {
-    const float3 lowSegment = linearColor * 12.92;
-    const float3 highSegment =
-        1.055 * pow(max(linearColor, float3(0.0, 0.0, 0.0)), float3(1.0 / 2.4, 1.0 / 2.4, 1.0 / 2.4)) - 0.055;
-    return select(linearColor <= 0.0031308, lowSegment, highSegment);
-}
-
 [shader("fragment")]
 float4 fsMain(SkyDomeVertexOutput input) : SV_Target {
     const float3 viewDirectionUnit = normalize(input.unnormalizedViewRay);
     const float3 sunDirectionUnit = normalize(skyDomeUniforms.sunDirectionAndSolarScale.xyz);
     const float solarLuminosityScale = max(skyDomeUniforms.sunDirectionAndSolarScale.w, 0.0);
-    const float atmosphericColumnScale = max(skyDomeUniforms.atmosphereAndExposure.x, 0.0);
     const float toneMapExposure = max(skyDomeUniforms.atmosphereAndExposure.y, 0.01);
     const bool isOrbitalGlobeView = (skyDomeUniforms.atmosphereAndExposure.z > 0.5);
     const bool enableSunDisc = (skyDomeUniforms.atmosphereAndExposure.w > 0.5);
@@ -321,15 +267,33 @@ float4 fsMain(SkyDomeVertexOutput input) : SV_Target {
     float3 solarTransmittance = float3(1.0, 1.0, 1.0);
     float3 starlightTransmittance = float3(1.0, 1.0, 1.0);
     float3 skyDomeRadiance = float3(0.0, 0.0, 0.0);
-    if (!isOrbitalGlobeView && atmosphericColumnScale > 1.0e-5) {
-        skyDomeRadiance = evaluateAtmosphericSkyRadiance(
-            viewDirectionUnit,
-            sunDirectionUnit,
-            atmosphericColumnScale,
-            solarLuminosityScale,
-            solarTransmittance,
-            starlightTransmittance
-        );
+    const float surfacePressureScale = skyDomeUniforms.atmosphericSunDirectionAndPressureScale.w;
+    if (surfacePressureScale > 0.0) {
+        const float3 observerPositionMeters = skyDomeUniforms.atmosphereObserverPositionAndRadius.xyz;
+        const float planetRadiusMeters = skyDomeUniforms.atmosphereObserverPositionAndRadius.w;
+        const float densityScaleHeightMeters = skyDomeUniforms.atmosphereAndExposure.x;
+        const float observerAltitudeInScaleHeights =
+            max(0.0, length(observerPositionMeters) - planetRadiusMeters) / densityScaleHeightMeters;
+        // Blend the near-ground lighting approximation into the curved ray integral across 2–4 scale heights.
+        const float shellWeight = isOrbitalGlobeView ? 1.0 : smoothstep(2.0, 4.0, observerAltitudeInScaleHeights);
+        if (shellWeight < 1.0) {
+            skyDomeRadiance = evaluateAtmosphericSkyRadiance(
+                viewDirectionUnit, sunDirectionUnit,
+                surfacePressureScale * exp(-observerAltitudeInScaleHeights), solarLuminosityScale,
+                solarTransmittance, starlightTransmittance
+            );
+        }
+        if (shellWeight > 0.0) {
+            float3 shellTransmittance;
+            const float3 shellRadiance = evaluateAtmosphericShellRadiance(
+                viewDirectionUnit, skyDomeUniforms.atmosphericSunDirectionAndPressureScale.xyz,
+                solarLuminosityScale, observerPositionMeters, planetRadiusMeters,
+                densityScaleHeightMeters, surfacePressureScale, kSolarAngularRadiusRadians, shellTransmittance
+            );
+            skyDomeRadiance = lerp(skyDomeRadiance, shellRadiance, shellWeight);
+            solarTransmittance = lerp(solarTransmittance, shellTransmittance, shellWeight);
+            starlightTransmittance = lerp(starlightTransmittance, shellTransmittance, shellWeight);
+        }
     }
 
     // Physical Sun disc with Eddington (1926) / Hestroffer & Magnan (1998) limb darkening & subtle inner corona.

@@ -1,9 +1,9 @@
 #pragma once
 // Cohesive shared GPU local spherical Delaunay patch sampling, sphere-anchored volcanic crust relief,
-// route-independent base surface evaluation (#113), differentiated lithology resolution, and Dekker (1971)
-// 48-bit product helpers shared by SurfaceInitializeDomains.comp and SurfaceContinuumShift.comp (376 lines).
+// route-independent base surface evaluation (#113), authoritative material sampling, and Dekker (1971)
+// 48-bit product helpers shared by SurfaceInitializeDomains.comp and SurfaceContinuumShift.comp (359 lines).
 
-#include "simulation/PhaseEquilibriumCommon.slang"
+#include "simulation/PlanetSurfaceMaterialCommon.slang"
 
 struct PlanetDelaunayTriangle {
     float4 dualBasis0AndBedrock0;
@@ -12,8 +12,8 @@ struct PlanetDelaunayTriangle {
     float4 fluidDepth012;
     float4 depthEnthalpyHigh012;
     float4 depthEnthalpyLow012;
-    float4 chemicalCrust012AndBasaltSlot;
-    float4 felsicFraction012AndGraniteSlot;
+    float4 chemicalCrustMetersAndDifferentiation;
+    uint4 vertexMaterialIndices;
     float4 firstVertexColumnMomentumInAnchor;
     float4 secondVertexColumnMomentumInAnchor;
     float4 thirdVertexColumnMomentumInAnchor;
@@ -25,9 +25,7 @@ struct SurfaceDelaunaySample {
     float baseTheta;
     float residualTheta;
     float chemicalCrustMeters;
-    float felsicFraction;
-    float basaltSlot;
-    float graniteSlot;
+    uint selectedMaterialIndex;
     bool differentiationActive;
     uint matchedTriangleIndex;
     float3 barycentricWeights;
@@ -186,22 +184,30 @@ SurfaceDelaunaySample samplePlanetDelaunayPatchHintedCommon(
     const float normalizedWeight1 = clampedWeight1 * inverseWeightSum;
     const float normalizedWeight2 = clampedWeight2 * inverseWeightSum;
 
-    const float depth0 = max(matched.fluidDepth012.x, 1.0e-3);
-    const float depth1 = max(matched.fluidDepth012.y, 1.0e-3);
-    const float depth2 = max(matched.fluidDepth012.z, 1.0e-3);
-    const float localThermalColumnDepth =
-        max(normalizedWeight0 * depth0 + normalizedWeight1 * depth1 + normalizedWeight2 * depth2, 1.0e-3);
+    const float3 sourceDepthMeters = max(matched.fluidDepth012.xyz, 0.0);
+    const float3 weightedDepthMeters =
+        float3(normalizedWeight0, normalizedWeight1, normalizedWeight2) * sourceDepthMeters;
+    const float localThermalColumnDepth = weightedDepthMeters.x + weightedDepthMeters.y + weightedDepthMeters.z;
 
-    const float baseTheta = matched.depthEnthalpyHigh012.x / depth0;
-    const float residual0 = computeDoubleSingleProductResidual(
-        matched.depthEnthalpyHigh012.x, matched.depthEnthalpyLow012.x, depth0, baseTheta
-    );
-    const float residual1 = computeDoubleSingleProductResidual(
-        matched.depthEnthalpyHigh012.y, matched.depthEnthalpyLow012.y, depth1, baseTheta
-    );
-    const float residual2 = computeDoubleSingleProductResidual(
-        matched.depthEnthalpyHigh012.z, matched.depthEnthalpyLow012.z, depth2, baseTheta
-    );
+    // A dry sample carries zero column enthalpy and reaches the existing phase floor without division.
+    // A wet sample uses the same physical depths for the denominator and the split enthalpy residuals.
+    float baseTheta = 0.0;
+    float residualTheta = 0.0;
+    if (localThermalColumnDepth > 0.0) {
+        const uint referenceCorner = weightedDepthMeters.x > 0.0 ? 0u : (weightedDepthMeters.y > 0.0 ? 1u : 2u);
+        baseTheta = matched.depthEnthalpyHigh012[referenceCorner] / sourceDepthMeters[referenceCorner];
+        const float residual0 = sourceDepthMeters.x > 0.0 ? computeDoubleSingleProductResidual(
+            matched.depthEnthalpyHigh012.x, matched.depthEnthalpyLow012.x, sourceDepthMeters.x, baseTheta
+        ) : 0.0;
+        const float residual1 = sourceDepthMeters.y > 0.0 ? computeDoubleSingleProductResidual(
+            matched.depthEnthalpyHigh012.y, matched.depthEnthalpyLow012.y, sourceDepthMeters.y, baseTheta
+        ) : 0.0;
+        const float residual2 = sourceDepthMeters.z > 0.0 ? computeDoubleSingleProductResidual(
+            matched.depthEnthalpyHigh012.z, matched.depthEnthalpyLow012.z, sourceDepthMeters.z, baseTheta
+        ) : 0.0;
+        residualTheta = (normalizedWeight0 * residual0 + normalizedWeight1 * residual1 + normalizedWeight2 * residual2) /
+            localThermalColumnDepth;
+    }
 
     SurfaceDelaunaySample result;
     result.bedrockElevationMeters =
@@ -210,20 +216,15 @@ SurfaceDelaunaySample samplePlanetDelaunayPatchHintedCommon(
         normalizedWeight2 * matched.dualBasis2AndBedrock2.w;
     result.thermalColumnDepthMeters = localThermalColumnDepth;
     result.baseTheta = baseTheta;
-    result.residualTheta =
-        (normalizedWeight0 * residual0 + normalizedWeight1 * residual1 + normalizedWeight2 * residual2) /
-        localThermalColumnDepth;
+    result.residualTheta = residualTheta;
     result.chemicalCrustMeters =
-        normalizedWeight0 * matched.chemicalCrust012AndBasaltSlot.x +
-        normalizedWeight1 * matched.chemicalCrust012AndBasaltSlot.y +
-        normalizedWeight2 * matched.chemicalCrust012AndBasaltSlot.z;
-    result.felsicFraction =
-        normalizedWeight0 * matched.felsicFraction012AndGraniteSlot.x +
-        normalizedWeight1 * matched.felsicFraction012AndGraniteSlot.y +
-        normalizedWeight2 * matched.felsicFraction012AndGraniteSlot.z;
-    result.basaltSlot = matched.chemicalCrust012AndBasaltSlot.w;
-    result.graniteSlot = matched.felsicFraction012AndGraniteSlot.w;
-    result.differentiationActive = (result.basaltSlot >= 0.0);
+        normalizedWeight0 * matched.chemicalCrustMetersAndDifferentiation.x +
+        normalizedWeight1 * matched.chemicalCrustMetersAndDifferentiation.y +
+        normalizedWeight2 * matched.chemicalCrustMetersAndDifferentiation.z;
+    result.selectedMaterialIndex = selectDominantPlanetSurfaceMaterialIndex(
+        float3(bestWeight0, bestWeight1, bestWeight2), matched.vertexMaterialIndices.xyz
+    );
+    result.differentiationActive = matched.chemicalCrustMetersAndDifferentiation.w > 0.5;
     result.matchedTriangleIndex = bestTriangle;
     result.barycentricWeights = float3(normalizedWeight0, normalizedWeight1, normalizedWeight2);
     result.queryDirectionInAnchor = pointEastNorthUp;
@@ -247,22 +248,6 @@ SurfaceDelaunaySample samplePlanetDelaunayPatchCommon(
     );
 }
 
-uint resolveDifferentiatedSolidSlotCommon(
-    uint equilibratedMaterialIndex,
-    bool isRheologicallyLocked,
-    SurfaceDelaunaySample sample
-) {
-    if (isRheologicallyLocked && sample.differentiationActive) {
-        if (sample.chemicalCrustMeters >= 2000.0 && sample.felsicFraction >= 0.70 && sample.graniteSlot >= 0.0) {
-            return uint(sample.graniteSlot + 0.5);
-        }
-        if (sample.chemicalCrustMeters >= 400.0 && sample.felsicFraction >= 0.30) {
-            return uint(sample.basaltSlot + 0.5);
-        }
-    }
-    return equilibratedMaterialIndex;
-}
-
 // Single authoritative route-independent base surface evaluator shared by SurfaceInitializeDomains.comp
 // and SurfaceContinuumShift.comp (#113): evaluates sphere-intrinsic Delaunay state, phase equilibrium,
 // differentiated solid lithology, and sphere-anchored volcanic crust relief at true physical coordinates.
@@ -272,6 +257,7 @@ AuthoritativeBaseSurfaceSample evaluateAuthoritativeBaseSurfaceSampleCommon(
     float localEastMeters,
     float localNorthMeters,
     float planetRadiusMeters,
+    StructuredBuffer<GpuMaterialParameters> materialTable,
     GpuMaterialParameters thermodynamicMaterial,
     uint thermodynamicMaterialIndex,
     float effectiveFloorEnthalpy,
@@ -308,13 +294,10 @@ AuthoritativeBaseSurfaceSample evaluateAuthoritativeBaseSurfaceSampleCommon(
         equilibratedMaterialIndex,
         isRheologicallyLocked
     );
-    if (differentiationEnabled) {
-        equilibratedMaterialIndex = resolveDifferentiatedSolidSlotCommon(
-            equilibratedMaterialIndex,
-            isRheologicallyLocked,
-            patchSample
-        );
-    }
+    equilibratedMaterialIndex = resolvePlanetSurfaceMaterialIndex(
+        patchSample.selectedMaterialIndex, thermodynamicMaterialIndex, equilibratedMaterialIndex,
+        isRheologicallyLocked, materialTable
+    );
 
     const float localWaveMobileScale = computeMobileLiquidFraction(equilibratedSolidFraction);
     const float crustMaturityScale =

@@ -1,5 +1,5 @@
 #pragma once
-// Cohesive GPU total-enthalpy phase equilibrium and optical phase slot helpers (288 lines).
+// Cohesive GPU total-enthalpy phase equilibrium and optical phase slot helpers (289 lines).
 #include "simulation/RadiativeTransferCommon.slang"
 
 struct GpuMaterialParameters {
@@ -14,6 +14,7 @@ struct GpuMaterialParameters {
 // Critical crystal packing fraction where magma locks rheologically into a solid crust (Roscoe 1952; Costa et al. 2009).
 static const float kRheologicalLockupSolidFraction = 0.60;
 static const uint kBasaltMaterialIndex = 6u;
+static const uint kBedrockMaterialIndex = 9u;
 static const uint kWaterMaterialIndex = 11u;
 static const uint kIceMaterialIndex = 32u;
 static const uint kSilicateMagmaMaterialIndex = 33u;

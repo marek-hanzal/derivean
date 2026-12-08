@@ -91,7 +91,7 @@ SampledSurfacePoint sampleSurfaceStateAtPlanetDirection(
         static_cast<double>(engine::gpu::gpuSurfaceDomainReferenceDepthMeters[domainIndex]);
     auto computeTotalHeight = [&](const engine::gpu::GpuSurfaceCellState& cell) noexcept {
         const double planetOffset =
-            (cell.thermalColumnDepthMeters > 0.0f && referenceFluidDepth > 0.0)
+            (cell.thermalColumnDepthMeters >= 0.0f && referenceFluidDepth > 0.0)
                 ? (static_cast<double>(cell.thermalColumnDepthMeters) - referenceFluidDepth)
                 : 0.0;
         return static_cast<double>(cell.bedrockElevationMeters) + planetOffset +

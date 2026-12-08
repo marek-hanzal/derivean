@@ -1,4 +1,4 @@
-// Cohesive RAII owner for the embedded RmlUi context, event listeners, and diagnostic HUD rendering (271 lines).
+// Cohesive RAII owner for the embedded RmlUi context, event listeners, and diagnostic HUD rendering (274 lines).
 #include "ui/service/DiagnosticHud.hpp"
 
 #include "ui/fn/ApplyHudTelemetry.hpp"
@@ -265,6 +265,10 @@ void DiagnosticHud::renderOverlay(SDL_GPUCommandBuffer* commandBuffer, SDL_GPUTe
     renderBackend_.beginFrameRecording(viewportWidthPixels_, viewportHeightPixels_);
     context_->Render();
     renderBackend_.uploadAndDrawFrame(commandBuffer, colorTargetTexture);
+}
+
+void DiagnosticHud::finishFrameSubmission(bool wasSubmitted) noexcept {
+    renderBackend_.finishFrameSubmission(wasSubmitted);
 }
 
 } // namespace derivean::application::ui
