@@ -137,7 +137,7 @@ The headless ablation runner passes every warp batch's submission result to the 
 
 An unvisited landing or a walking shift that exposes a column in the outer surface domain waits for the submitted planetary snapshot before sampling its new terrain. A live shift within the same hosting SCVT cell retains its evolved GPU interior column. A shift to another host waits for the submitted planetary snapshot and seeds its interior from the continuous sample at the destination. The recorded shift carries that interior replacement decision and payload into replay. If blocking readback fails, the request stays queued and the published surface keeps its existing anchor and epoch. While a live shift is queued, surface physics still uses the committed anchor and probe publication waits for the shift.
 
-The frame diagnostic report carries the live world clock and step count alongside the last published planetary snapshot. The HUD time badge follows the world clock. Planetary measurements display the timestamp and step count of the GPU snapshot they came from.
+The frame diagnostic report carries the live world clock and step count alongside the last published planetary snapshot. The HUD time badge follows the world clock after recording the simulation for the same frame used to draw the world and evaluate astronomy. Planetary measurements display the timestamp and step count of the GPU snapshot they came from.
 
 Planetary volume, depth extrema, elevation and fluid-volume-weighted means use the stored physical depth. A dry cell contributes zero fluid volume. The Courant estimate uses physical depth for wave speed and the edge-flux kernel's denominator floor for near-dry velocity.
 

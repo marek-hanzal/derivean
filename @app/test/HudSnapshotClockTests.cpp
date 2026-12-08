@@ -1,5 +1,6 @@
 #include "GpuContractTests.hpp"
 
+#include "frame/fn/RecordSimulationAndCaptureTelemetry.hpp"
 #include "material/type/MaterialIdentifier.hpp"
 #include "planet/fn/InitializePlanetState.hpp"
 #include "time/fn/SimulationClockOperations.hpp"
@@ -17,6 +18,20 @@ namespace derivean::application::test {
 
 namespace {
 
+bool elementTextMatches(Rml::ElementDocument& document, const char* identifier, std::string_view expected) {
+    auto* element = document.GetElementById(identifier);
+    if (element == nullptr) {
+        std::fprintf(stderr, "[test-gpu] HUD element %s is missing.\n", identifier);
+        return false;
+    }
+    const auto text = element->GetInnerRML();
+    if (text != expected) {
+        std::fprintf(stderr, "[test-gpu] HUD element %s displayed '%s'.\n", identifier, text.c_str());
+        return false;
+    }
+    return true;
+}
+
 bool hudMatchesSnapshot(
     Rml::ElementDocument& document,
     const engine::world::FrameDiagnosticReport& report,
@@ -25,22 +40,61 @@ bool hudMatchesSnapshot(
     std::string_view expectedTemperature
 ) {
     ui::applyTelemetryReportToDocument(document, report);
-    const auto textMatches = [&](const char* identifier, std::string_view expected) {
-        auto* element = document.GetElementById(identifier);
-        if (element == nullptr) {
-            std::fprintf(stderr, "[test-223] HUD element %s is missing.\n", identifier);
-            return false;
-        }
-        const auto text = element->GetInnerRML();
-        if (text != expected) {
-            std::fprintf(stderr, "[test-223] HUD element %s displayed '%s'.\n", identifier, text.c_str());
-            return false;
-        }
-        return true;
-    };
-    return textMatches("time-badge", expectedClock) &&
-        textMatches("planetary-snapshot-time", expectedSnapshot) &&
-        textMatches("global-temperature-range", expectedTemperature);
+    return elementTextMatches(document, "time-badge", expectedClock) &&
+        elementTextMatches(document, "planetary-snapshot-time", expectedSnapshot) &&
+        elementTextMatches(document, "global-temperature-range", expectedTemperature);
+}
+
+bool verifySameFrameOrbitalJump(
+    const render::device::GraphicsDevice& graphicsDevice,
+    Rml::ElementDocument& document
+) {
+    constexpr double secondsPerJulianYear = 365.25 * 86400.0;
+    constexpr double initialSeconds = 12'000.0 * secondsPerJulianYear;
+    constexpr double jumpSeconds = 1'000.0 * secondsPerJulianYear;
+    constexpr float aspectRatio = 16.0f / 9.0f;
+
+    auto worldState = engine::world::createInitialSimulationWorld(42ULL);
+    engine::world::switchActiveViewMode(worldState, engine::camera::ViewMode::OrbitalGlobe);
+    worldState.isSimulationPaused = true;
+    engine::world::setWorldSimulationClockSeconds(worldState, initialSeconds);
+    worldState.initialPlanetState.elapsedTimeSeconds = initialSeconds;
+    worldState.initialPlanetState.elapsedSimulationClock = engine::world::readWorldSimulationClock(worldState);
+    worldState.currentPlanetState = worldState.initialPlanetState;
+
+    render::simulation::GpuSimulationEngine simulationEngine;
+    if (!simulationEngine.initialize(graphicsDevice, worldState) ||
+        !simulationEngine.syncCurrentPlanetStateBlocking(worldState)) {
+        return false;
+    }
+    engine::world::queueOrbitalTimeWarpDuration(worldState, jumpSeconds);
+    SDL_GPUCommandBuffer* commandBuffer = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
+    if (commandBuffer == nullptr) {
+        return false;
+    }
+
+    const auto report = frame::recordSimulationAndCaptureTelemetry(
+        commandBuffer, simulationEngine, worldState, aspectRatio, {0.5f, 0.5f}, 0.0, 60.0, 0.0, true
+    );
+    // The desktop flow uses this clock for the same frame's astronomy, before submission.
+    const double renderSeconds = simulation::time::toTotalSeconds(engine::world::readWorldSimulationClock(worldState));
+    const double reportSeconds = simulation::time::toTotalSeconds(report.worldElapsedSimulationClock);
+    ui::applyTelemetryReportToDocument(document, report);
+    const bool liveTextMatches = elementTextMatches(document, "time-badge", "[PAUSED] t = 13.00 ky");
+    const bool snapshotTextMatches = elementTextMatches(document, "planetary-snapshot-time", "12.00 ky · step 0");
+
+    SDL_GPUFence* submittedFence = SDL_SubmitGPUCommandBufferAndAcquireFence(commandBuffer);
+    simulationEngine.trackSubmittedFence(submittedFence, true, &worldState);
+    const bool passed = submittedFence != nullptr && renderSeconds == initialSeconds + jumpSeconds &&
+        reportSeconds == renderSeconds && report.worldCompletedSimulationSteps == 1ULL &&
+        report.planetDiagnostics.elapsedTimeSeconds == initialSeconds &&
+        report.planetDiagnostics.completedStepCount == 0ULL && liveTextMatches && snapshotTextMatches;
+    std::printf(
+        "[test-329] Render %.2f ky, live HUD %.2f ky, snapshot %.2f ky: %s\n",
+        renderSeconds / (1'000.0 * secondsPerJulianYear), reportSeconds / (1'000.0 * secondsPerJulianYear),
+        report.planetDiagnostics.elapsedTimeSeconds / (1'000.0 * secondsPerJulianYear), passed ? "PASS" : "FAIL"
+    );
+    return passed;
 }
 
 } // namespace
@@ -131,6 +185,8 @@ bool verifyHudSnapshotClock(const render::device::GraphicsDevice& graphicsDevice
         hudMatchesSnapshot(
             *document, afterReadbackReport, "[PAUSED] t = 21600.0 s", "21600.0 s · step 1", "288 / 288 / 288 K"
         );
+    simulationEngine.shutdown();
+    const bool sameFramePassed = document != nullptr && verifySameFrameOrbitalJump(graphicsDevice, *document);
     const bool passed = reportPassed && hudPassed;
 
     const auto& before = duringReadbackReport.planetDiagnostics;
@@ -141,7 +197,7 @@ bool verifyHudSnapshotClock(const render::device::GraphicsDevice& graphicsDevice
         after.elapsedTimeSeconds, static_cast<unsigned long long>(after.completedStepCount), after.meanTemperatureKelvin,
         passed ? "PASS" : "FAIL"
     );
-    return passed;
+    return passed && sameFramePassed;
 }
 
 } // namespace derivean::application::test
