@@ -53,8 +53,8 @@ PlanetDiagnostics computePlanetDiagnostics(
     double totalMantleDeltaTemperatureArea = 0.0;
     double totalRadiogenicDeltaTemperatureArea = 0.0;
     double totalCrustThicknessArea = 0.0;
-    double minimumMantleDeltaKelvin = std::numeric_limits<double>::max();
-    double maximumMantleDeltaKelvin = std::numeric_limits<double>::lowest();
+    double minimumUpperMantleDeltaKelvin = std::numeric_limits<double>::max();
+    double maximumUpperMantleDeltaKelvin = std::numeric_limits<double>::lowest();
     double minimumCrustThicknessMeters = std::numeric_limits<double>::max();
     double maximumCrustThicknessMeters = 0.0;
     double totalGeothermalPowerWatts = 0.0;
@@ -131,8 +131,8 @@ PlanetDiagnostics computePlanetDiagnostics(
         totalMantleDeltaTemperatureArea += cellArea * cellCombinedMantleDeltaKelvin;
         totalRadiogenicDeltaTemperatureArea += cellArea * cellRadiogenicDeltaKelvin;
         totalCrustThicknessArea += cellArea * cellCrustMeters;
-        minimumMantleDeltaKelvin = std::min(minimumMantleDeltaKelvin, cellUpperMantleDeltaKelvin);
-        maximumMantleDeltaKelvin = std::max(maximumMantleDeltaKelvin, cellUpperMantleDeltaKelvin);
+        minimumUpperMantleDeltaKelvin = std::min(minimumUpperMantleDeltaKelvin, cellUpperMantleDeltaKelvin);
+        maximumUpperMantleDeltaKelvin = std::max(maximumUpperMantleDeltaKelvin, cellUpperMantleDeltaKelvin);
         minimumCrustThicknessMeters = std::min(minimumCrustThicknessMeters, cellCrustMeters);
         maximumCrustThicknessMeters = std::max(maximumCrustThicknessMeters, cellCrustMeters);
         totalGeothermalPowerWatts += cellArea * cellGeothermalFlux;
@@ -202,17 +202,17 @@ PlanetDiagnostics computePlanetDiagnostics(
             interiorConfig, currentPlanetaryAgeSeconds
         );
     diagnostics.instantaneousGeothermalPowerWatts = totalGeothermalPowerWatts;
-    diagnostics.minimumMantleTemperatureKelvin =
+    diagnostics.minimumUpperMantleTemperatureKelvin =
         interiorConfig.initialMantlePotentialTemperatureKelvin +
-        ((grid.totalCellCount > 0U) ? minimumMantleDeltaKelvin : 0.0);
-    diagnostics.meanMantleTemperatureKelvin =
+        ((grid.totalCellCount > 0U) ? minimumUpperMantleDeltaKelvin : 0.0);
+    diagnostics.meanWholeMantleTemperatureKelvin =
         interiorConfig.initialMantlePotentialTemperatureKelvin +
         (grid.totalSurfaceAreaSquareMeters > 0.0
              ? (totalMantleDeltaTemperatureArea / grid.totalSurfaceAreaSquareMeters)
              : 0.0);
-    diagnostics.maximumMantleTemperatureKelvin =
+    diagnostics.maximumUpperMantleTemperatureKelvin =
         interiorConfig.initialMantlePotentialTemperatureKelvin +
-        ((grid.totalCellCount > 0U) ? maximumMantleDeltaKelvin : 0.0);
+        ((grid.totalCellCount > 0U) ? maximumUpperMantleDeltaKelvin : 0.0);
     diagnostics.minimumCrustThicknessMeters = (grid.totalCellCount > 0U) ? minimumCrustThicknessMeters : 0.0;
     diagnostics.meanCrustThicknessMeters =
         (grid.totalSurfaceAreaSquareMeters > 0.0) ? (totalCrustThicknessArea / grid.totalSurfaceAreaSquareMeters) : 0.0;

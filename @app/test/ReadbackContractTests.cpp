@@ -1722,9 +1722,9 @@ bool arePlanetDiagnosticsBitIdentical(
            (firstDiagnostics.totalRadiogenicEnergyJoules == secondDiagnostics.totalRadiogenicEnergyJoules) &&
            (firstDiagnostics.instantaneousRadiogenicPowerWatts == secondDiagnostics.instantaneousRadiogenicPowerWatts) &&
            (firstDiagnostics.instantaneousGeothermalPowerWatts == secondDiagnostics.instantaneousGeothermalPowerWatts) &&
-           (firstDiagnostics.minimumMantleTemperatureKelvin == secondDiagnostics.minimumMantleTemperatureKelvin) &&
-           (firstDiagnostics.meanMantleTemperatureKelvin == secondDiagnostics.meanMantleTemperatureKelvin) &&
-           (firstDiagnostics.maximumMantleTemperatureKelvin == secondDiagnostics.maximumMantleTemperatureKelvin) &&
+           (firstDiagnostics.minimumUpperMantleTemperatureKelvin == secondDiagnostics.minimumUpperMantleTemperatureKelvin) &&
+           (firstDiagnostics.meanWholeMantleTemperatureKelvin == secondDiagnostics.meanWholeMantleTemperatureKelvin) &&
+           (firstDiagnostics.maximumUpperMantleTemperatureKelvin == secondDiagnostics.maximumUpperMantleTemperatureKelvin) &&
            (firstDiagnostics.meanChemicalCrustThicknessMeters == secondDiagnostics.meanChemicalCrustThicknessMeters) &&
            (firstDiagnostics.meanLithosphereThicknessMeters == secondDiagnostics.meanLithosphereThicknessMeters) &&
            (firstDiagnostics.relativeCrustMantleMassDrift == secondDiagnostics.relativeCrustMantleMassDrift);

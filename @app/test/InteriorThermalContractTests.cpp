@@ -1,4 +1,4 @@
-// Cohesive GPU contract tests for Slice 4.1 (#93), Slice 4.2b (#106), Slice 4.3 (#95), #140 mantle diffusion, and #141 piecewise enthalpy-regime geothermal exchange: GPU 48-bit energy closure, emergent 2-layer Rayleigh-Benard plumes, 3-layer separation, Shaw (1970) & Katz et al. (2003) melt-capped batch melting, crust age, Airy isostatic mountains/basins propagated to D0-D3 voxels, #95 mass-cap/remelt conservation, #140 Chebyshev mantle diffusivity invariance/conservation, #141 isothermal/mushy/multi-regime geothermal exchange, and same-seed A/B toggles (3916 lines).
+// Cohesive GPU contract tests for Slice 4.1 (#93), Slice 4.2b (#106), Slice 4.3 (#95), #140 mantle diffusion, and #141 piecewise enthalpy-regime geothermal exchange: GPU 48-bit energy closure, emergent 2-layer Rayleigh-Benard plumes, 3-layer separation, Shaw (1970) & Katz et al. (2003) melt-capped batch melting, crust age, Airy isostatic mountains/basins propagated to D0-D3 voxels, #95 mass-cap/remelt conservation, #140 Chebyshev mantle diffusivity invariance/conservation, #141 isothermal/mushy/multi-regime geothermal exchange, and same-seed A/B toggles (3953 lines).
 #include "GpuContractTestHelpers.hpp"
 #include "GpuContractTests.hpp"
 #include "IsostaticReliefContractTests.hpp"
@@ -346,25 +346,52 @@ bool verifyInteriorThermalEngineAndCrustGrowth93(const render::device::GraphicsD
         // 4a. Default planet +100y (zero seeded blobs at t=0): emergent volcanic hotspots on GPU.
         engine::world::SimulationWorldState plumeWorld = engine::world::createInitialSimulationWorld(94ULL);
         plumeWorld.isSimulationPaused = true;
-        const auto initDiag = planet::computePlanetDiagnostics(
+        const auto initialDiagnostics = planet::computePlanetDiagnostics(
             plumeWorld.planetGrid, plumeWorld.planetConfiguration, plumeWorld.initialPlanetState
         );
         if (plumeWorld.planetConfiguration.interiorConfiguration.enableSeededPlumeFallback ||
             plumeWorld.planetConfiguration.interiorConfiguration.initialMantlePlumeCount != 0U ||
-            initDiag.maximumMantleTemperatureKelvin >=
+            initialDiagnostics.maximumUpperMantleTemperatureKelvin >=
                 plumeWorld.planetConfiguration.interiorConfiguration.plumeHeatPipeThresholdTemperatureKelvin ||
-            std::abs(initDiag.meanMantleTemperatureKelvin -
+            std::abs(initialDiagnostics.meanWholeMantleTemperatureKelvin -
                      plumeWorld.planetConfiguration.interiorConfiguration.initialMantlePotentialTemperatureKelvin) > 1.0e-11) {
             std::fprintf(
                 stderr,
                 "[test-gpu] FAILED (#106 t=0 zero-blob precondition): maxTm=%.1f meanTm=%.4f\n",
-                initDiag.maximumMantleTemperatureKelvin, initDiag.meanMantleTemperatureKelvin
+                initialDiagnostics.maximumUpperMantleTemperatureKelvin, initialDiagnostics.meanWholeMantleTemperatureKelvin
             );
             return false;
         }
 
         render::simulation::GpuSimulationEngine plumeEngine;
         if (!plumeEngine.initialize(graphicsDevice, plumeWorld)) {
+            return false;
+        }
+        if (!plumeEngine.syncCurrentPlanetStateBlocking(plumeWorld)) {
+            return false;
+        }
+        const auto& initialGpuDiagnostics = plumeWorld.latestPlanetDiagnostics;
+        // The split-float upload preserves the seeded temperature extrema to well below one microkelvin.
+        constexpr double initialTemperatureToleranceKelvin = 1.0e-6;
+        const bool twoLayerTemperaturePassed =
+            std::abs(initialGpuDiagnostics.minimumUpperMantleTemperatureKelvin -
+                     initialDiagnostics.minimumUpperMantleTemperatureKelvin) < initialTemperatureToleranceKelvin &&
+            std::abs(initialGpuDiagnostics.maximumUpperMantleTemperatureKelvin -
+                     initialDiagnostics.maximumUpperMantleTemperatureKelvin) < initialTemperatureToleranceKelvin &&
+            std::abs(initialGpuDiagnostics.meanWholeMantleTemperatureKelvin -
+                     initialDiagnostics.meanWholeMantleTemperatureKelvin) < initialTemperatureToleranceKelvin &&
+            initialGpuDiagnostics.minimumUpperMantleTemperatureKelvin <
+                initialGpuDiagnostics.maximumUpperMantleTemperatureKelvin &&
+            initialGpuDiagnostics.maximumUpperMantleTemperatureKelvin <
+                initialGpuDiagnostics.meanWholeMantleTemperatureKelvin;
+        if (!twoLayerTemperaturePassed) {
+            std::fprintf(
+                stderr,
+                "[test-gpu] FAILED (#328 two-layer mantle): upper=%.6f..%.6f K, whole mean=%.6f K\n",
+                initialGpuDiagnostics.minimumUpperMantleTemperatureKelvin,
+                initialGpuDiagnostics.maximumUpperMantleTemperatureKelvin,
+                initialGpuDiagnostics.meanWholeMantleTemperatureKelvin
+            );
             return false;
         }
         advancePlanetOnlyWarpYears(graphicsDevice, plumeEngine, plumeWorld, 100.0);
@@ -376,12 +403,12 @@ bool verifyInteriorThermalEngineAndCrustGrowth93(const render::device::GraphicsD
         const auto& gpuDiag = plumeWorld.latestPlanetDiagnostics;
         const double surfNormDrift = std::abs(computeSurfaceNormalizedBudgetResidual(plumeWorld));
         const double mantleContrastKelvin =
-            gpuDiag.maximumMantleTemperatureKelvin - gpuDiag.minimumMantleTemperatureKelvin;
+            gpuDiag.maximumUpperMantleTemperatureKelvin - gpuDiag.minimumUpperMantleTemperatureKelvin;
 
         std::printf(
             "[test-gpu] #106 Slice 4.2b GPU (+100y emergent RB plumes): T_surf=%.1f..%.1f K | T_upper=%.1f..%.1f K (contrast=%.1f K) | crust=%.2f..%.2f m | budgetDrift=%+.2e\n",
             gpuDiag.minimumTemperatureKelvin, gpuDiag.maximumTemperatureKelvin,
-            gpuDiag.minimumMantleTemperatureKelvin, gpuDiag.maximumMantleTemperatureKelvin,
+            gpuDiag.minimumUpperMantleTemperatureKelvin, gpuDiag.maximumUpperMantleTemperatureKelvin,
             mantleContrastKelvin,
             gpuDiag.minimumCrustThicknessMeters, gpuDiag.maximumCrustThicknessMeters,
             gpuDiag.relativeEnergyBudgetDrift
@@ -422,7 +449,7 @@ bool verifyInteriorThermalEngineAndCrustGrowth93(const render::device::GraphicsD
         diffWorld.isSimulationPaused = true;
         const auto beforeDiag =
             planet::computePlanetDiagnostics(diffWorld.planetGrid, diffWorld.planetConfiguration, diffWorld.initialPlanetState);
-        const double spanBefore = beforeDiag.maximumMantleTemperatureKelvin - beforeDiag.minimumMantleTemperatureKelvin;
+        const double spanBefore = beforeDiag.maximumUpperMantleTemperatureKelvin - beforeDiag.minimumUpperMantleTemperatureKelvin;
 
         render::simulation::GpuSimulationEngine diffEngine;
         if (!diffEngine.initialize(graphicsDevice, diffWorld)) {
@@ -435,12 +462,12 @@ bool verifyInteriorThermalEngineAndCrustGrowth93(const render::device::GraphicsD
             return false;
         }
         const auto& afterDiag = diffWorld.latestPlanetDiagnostics;
-        const double spanAfter = afterDiag.maximumMantleTemperatureKelvin - afterDiag.minimumMantleTemperatureKelvin;
+        const double spanAfter = afterDiag.maximumUpperMantleTemperatureKelvin - afterDiag.minimumUpperMantleTemperatureKelvin;
         const double mantleRelDrift =
             std::abs(afterDiag.totalMantleEnergyDeltaJoules) / diffWorld.initialPlanetState.initialTotalMantleEnergyJoules;
         if (spanAfter >= spanBefore * 0.99 ||
-            afterDiag.minimumMantleTemperatureKelvin <= beforeDiag.minimumMantleTemperatureKelvin ||
-            afterDiag.maximumMantleTemperatureKelvin >= beforeDiag.maximumMantleTemperatureKelvin ||
+            afterDiag.minimumUpperMantleTemperatureKelvin <= beforeDiag.minimumUpperMantleTemperatureKelvin ||
+            afterDiag.maximumUpperMantleTemperatureKelvin >= beforeDiag.maximumUpperMantleTemperatureKelvin ||
             mantleRelDrift > 1.0e-10) {
             std::fprintf(
                 stderr,
@@ -3597,14 +3624,22 @@ bool verifyInteriorThermalEngineAndCrustGrowth93(const render::device::GraphicsD
             measureMeanTransferredMegajoulesPerSquareMeter(finiteMantleSingleWorld);
         const double finiteMantleChunkedMegajoules =
             measureMeanTransferredMegajoulesPerSquareMeter(finiteMantleChunkedWorld);
-        const double finiteMantleTemperatureKelvin =
-            finiteMantleSingleWorld.latestPlanetDiagnostics.meanMantleTemperatureKelvin;
+        const auto& finiteMantleDiagnostics = finiteMantleSingleWorld.latestPlanetDiagnostics;
+        // The one-layer fixture starts uniform and every column exchanges the same heat.
+        constexpr double finiteMantleTemperatureToleranceKelvin = 1.0e-3;
+        const bool singleLayerTemperaturePassed =
+            std::abs(finiteMantleDiagnostics.minimumUpperMantleTemperatureKelvin -
+                     analyticFiniteMantleTemperatureKelvin) < finiteMantleTemperatureToleranceKelvin &&
+            std::abs(finiteMantleDiagnostics.maximumUpperMantleTemperatureKelvin -
+                     analyticFiniteMantleTemperatureKelvin) < finiteMantleTemperatureToleranceKelvin &&
+            std::abs(finiteMantleDiagnostics.meanWholeMantleTemperatureKelvin -
+                     analyticFiniteMantleTemperatureKelvin) < finiteMantleTemperatureToleranceKelvin;
         const bool finiteMantlePassed =
             std::abs(finiteMantleSingleMegajoules - analyticFiniteMantleExchangeJoules * 1.0e-6) /
                 (analyticFiniteMantleExchangeJoules * 1.0e-6) < 1.0e-4 &&
             std::abs(finiteMantleSingleMegajoules - finiteMantleChunkedMegajoules) /
                 (analyticFiniteMantleExchangeJoules * 1.0e-6) < 1.0e-4 &&
-            std::abs(finiteMantleTemperatureKelvin - analyticFiniteMantleTemperatureKelvin) < 1.0e-3 &&
+            singleLayerTemperaturePassed &&
             std::abs(finiteMantleSingleWorld.latestPlanetDiagnostics.meanTemperatureKelvin - 273.15) < 1.0e-3 &&
             std::abs(finiteMantleSingleWorld.latestPlanetDiagnostics.relativeEnergyBudgetDrift) < 1.0e-10 &&
             std::abs(computeSurfaceNormalizedBudgetResidual(finiteMantleSingleWorld)) < 1.0e-7;
@@ -3865,7 +3900,7 @@ bool verifyInteriorThermalEngineAndCrustGrowth93(const render::device::GraphicsD
 
         std::printf(
             "[test-gpu] #141 piecewise geothermal exchange: waterPlateau(1x=%.4f 2x=%.4f 32x=%.4f surf=%.4f analytic=%.4f MJ/m^2 ice=%.3f%% exp=%.3f%% drift=%.2e) | "
-            "finiteMantle(1x=%.4f 20x=%.4f exp=%.4f MJ/m^2 Tm=%.4fK exp=%.4fK) | "
+            "finiteMantle(1x=%.4f 20x=%.4f exp=%.4f MJ/m^2 upper=%.4f..%.4f K mean=%.4f K exp=%.4f K) | "
             "waterCross(heat=%.4f/%.4f exp=%.4fK | cool=%.4f/%.4f exp=%.4fK) | "
             "peridotite(mush=%.4f/%.4f exp=%.4fK | heat=%.3f/%.3f exp=%.3fK | cool=%.3f/%.3f exp=%.3fK)\n",
             waterSingleMegajoules,
@@ -3879,7 +3914,9 @@ bool verifyInteriorThermalEngineAndCrustGrowth93(const render::device::GraphicsD
             finiteMantleSingleMegajoules,
             finiteMantleChunkedMegajoules,
             analyticFiniteMantleExchangeJoules * 1.0e-6,
-            finiteMantleTemperatureKelvin,
+            finiteMantleDiagnostics.minimumUpperMantleTemperatureKelvin,
+            finiteMantleDiagnostics.maximumUpperMantleTemperatureKelvin,
+            finiteMantleDiagnostics.meanWholeMantleTemperatureKelvin,
             analyticFiniteMantleTemperatureKelvin,
             heatCrossSingleTemperatureKelvin,
             heatCrossChunkedTemperatureKelvin,

@@ -139,6 +139,8 @@ The frame diagnostic report carries the live world clock and step count alongsid
 
 Planetary volume, depth extrema, elevation and fluid-volume-weighted means use the stored physical depth. A dry cell contributes zero fluid volume. The Courant estimate uses physical depth for wave speed and the edge-flux kernel's denominator floor for near-dry velocity.
 
+The orbital thermal map uses surface and upper-mantle temperatures. Its legend reports the upper-mantle range. Planet diagnostics report this range and the whole-mantle mean separately. The mean is weighted by cell area and the heat capacity of each active mantle layer.
+
 ## Radiative forcing switches
 
 `enableSolarInsolation` gates incident shortwave and `enableRadiativeCoolingToSpace` gates signed longwave exchange on the planet, local surface, and hosting interior column. The GPU applies shortwave-only heat as a linear enthalpy input with a phase-dependent albedo transition. At the configured enthalpy cap, shortwave-only absorption and thermal-rate telemetry reflect the heat accepted by the column. A/B summaries report both switches and their integrated energies.

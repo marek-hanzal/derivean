@@ -130,11 +130,11 @@ void applyOrbitalControlsOverlayAndHistogramToDocument(
             std::snprintf(
                 formattedText,
                 sizeof(formattedText),
-                "Surf %.0f..%.0f K · Mantle %.0f..%.0f K",
+                "Surf %.0f..%.0f K · Upper Mantle %.0f..%.0f K",
                 diagnostics.minimumTemperatureKelvin,
                 diagnostics.maximumTemperatureKelvin,
-                diagnostics.minimumMantleTemperatureKelvin,
-                diagnostics.maximumMantleTemperatureKelvin
+                diagnostics.minimumUpperMantleTemperatureKelvin,
+                diagnostics.maximumUpperMantleTemperatureKelvin
             );
             setElementInnerText(document, "overlay-legend-range", formattedText);
             break;

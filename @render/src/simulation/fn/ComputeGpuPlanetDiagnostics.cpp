@@ -35,8 +35,8 @@ struct ReductionChunk {
     double totalMantleDeltaTemperatureArea = 0.0;
     double totalRadiogenicDeltaTemperatureArea = 0.0;
     double totalCrustThicknessArea = 0.0;
-    double minimumMantleDeltaKelvin = std::numeric_limits<double>::max();
-    double maximumMantleDeltaKelvin = std::numeric_limits<double>::lowest();
+    double minimumUpperMantleDeltaKelvin = std::numeric_limits<double>::max();
+    double maximumUpperMantleDeltaKelvin = std::numeric_limits<double>::lowest();
     double minimumCrustThicknessMeters = std::numeric_limits<double>::max();
     double maximumCrustThicknessMeters = 0.0;
     double totalGeothermalPowerWatts = 0.0;
@@ -155,8 +155,8 @@ derivean::simulation::planet::PlanetDiagnostics computeGpuPlanetDiagnostics(
                         static_cast<double>(gpuMantleLayerStates[cellIndex].lowerMantleDeltaLow)))
                 : cellUpperMantleDelta;
             local.totalMantleDeltaTemperatureArea += cellCombinedMantleDelta * area;
-            local.minimumMantleDeltaKelvin = std::min(local.minimumMantleDeltaKelvin, cellUpperMantleDelta);
-            local.maximumMantleDeltaKelvin = std::max(local.maximumMantleDeltaKelvin, cellUpperMantleDelta);
+            local.minimumUpperMantleDeltaKelvin = std::min(local.minimumUpperMantleDeltaKelvin, cellUpperMantleDelta);
+            local.maximumUpperMantleDeltaKelvin = std::max(local.maximumUpperMantleDeltaKelvin, cellUpperMantleDelta);
             local.totalRadiogenicDeltaTemperatureArea +=
                 (static_cast<double>(state.cumulativeRadiogenicMantleDeltaHigh) +
                  static_cast<double>(state.cumulativeRadiogenicMantleDeltaLow)) * area;
@@ -236,10 +236,10 @@ derivean::simulation::planet::PlanetDiagnostics computeGpuPlanetDiagnostics(
         combined.totalMantleDeltaTemperatureArea += chunk.totalMantleDeltaTemperatureArea;
         combined.totalRadiogenicDeltaTemperatureArea += chunk.totalRadiogenicDeltaTemperatureArea;
         combined.totalCrustThicknessArea += chunk.totalCrustThicknessArea;
-        combined.minimumMantleDeltaKelvin =
-            std::min(combined.minimumMantleDeltaKelvin, chunk.minimumMantleDeltaKelvin);
-        combined.maximumMantleDeltaKelvin =
-            std::max(combined.maximumMantleDeltaKelvin, chunk.maximumMantleDeltaKelvin);
+        combined.minimumUpperMantleDeltaKelvin =
+            std::min(combined.minimumUpperMantleDeltaKelvin, chunk.minimumUpperMantleDeltaKelvin);
+        combined.maximumUpperMantleDeltaKelvin =
+            std::max(combined.maximumUpperMantleDeltaKelvin, chunk.maximumUpperMantleDeltaKelvin);
         combined.minimumCrustThicknessMeters =
             std::min(combined.minimumCrustThicknessMeters, chunk.minimumCrustThicknessMeters);
         combined.maximumCrustThicknessMeters =
@@ -297,15 +297,15 @@ derivean::simulation::planet::PlanetDiagnostics computeGpuPlanetDiagnostics(
             interiorConfig, currentPlanetaryAgeSeconds
         );
     diagnostics.instantaneousGeothermalPowerWatts = combined.totalGeothermalPowerWatts;
-    diagnostics.minimumMantleTemperatureKelvin =
-        interiorConfig.initialMantlePotentialTemperatureKelvin + combined.minimumMantleDeltaKelvin;
-    diagnostics.meanMantleTemperatureKelvin =
+    diagnostics.minimumUpperMantleTemperatureKelvin =
+        interiorConfig.initialMantlePotentialTemperatureKelvin + combined.minimumUpperMantleDeltaKelvin;
+    diagnostics.meanWholeMantleTemperatureKelvin =
         interiorConfig.initialMantlePotentialTemperatureKelvin +
         (planetGrid.totalSurfaceAreaSquareMeters > 0.0
              ? (combined.totalMantleDeltaTemperatureArea / planetGrid.totalSurfaceAreaSquareMeters)
              : 0.0);
-    diagnostics.maximumMantleTemperatureKelvin =
-        interiorConfig.initialMantlePotentialTemperatureKelvin + combined.maximumMantleDeltaKelvin;
+    diagnostics.maximumUpperMantleTemperatureKelvin =
+        interiorConfig.initialMantlePotentialTemperatureKelvin + combined.maximumUpperMantleDeltaKelvin;
     diagnostics.minimumCrustThicknessMeters = combined.minimumCrustThicknessMeters;
     diagnostics.meanCrustThicknessMeters =
         (planetGrid.totalSurfaceAreaSquareMeters > 0.0)
