@@ -1,0 +1,85 @@
+#include "thermal-globe/fn/DrawThermalGlobe.hpp"
+
+#include "camera/fn/CameraOperations.hpp"
+#include "globe/constant/OrbitalGlobeRenderRadius.hpp"
+#include "globe/fn/RaycastPlanetGlobe.hpp"
+#include "thermal-globe/schema/ThermalGlobeUniforms.hpp"
+
+#include <glm/matrix.hpp>
+
+namespace derivean::render::world {
+
+SDL_GPUGraphicsPipeline* acquireThermalGlobePipeline(const device::GraphicsDevice& graphicsDevice) {
+    const auto colorFormat = graphicsDevice.swapchainFormat();
+    return graphicsDevice.acquireCachedGraphicsPipeline("thermal-globe", colorFormat, [&](SDL_GPUDevice* gpuDevice) {
+        auto* vertexShader = graphicsDevice.createEmbeddedShader({
+            .resourcePath = "shader/thermal-globe/ThermalGlobe.vert",
+            .shaderStage = SDL_GPU_SHADERSTAGE_VERTEX,
+            .uniformBufferCount = 1U,
+        });
+        auto* fragmentShader = graphicsDevice.createEmbeddedShader({
+            .resourcePath = "shader/thermal-globe/ThermalGlobe.frag",
+            .shaderStage = SDL_GPU_SHADERSTAGE_FRAGMENT,
+            .uniformBufferCount = 1U,
+        });
+        SDL_GPUGraphicsPipeline* pipeline = nullptr;
+        if (vertexShader != nullptr && fragmentShader != nullptr) {
+            SDL_GPUColorTargetDescription colorTargetDescription{};
+            colorTargetDescription.format = colorFormat;
+            SDL_GPUGraphicsPipelineCreateInfo pipelineInfo{};
+            pipelineInfo.vertex_shader = vertexShader;
+            pipelineInfo.fragment_shader = fragmentShader;
+            pipelineInfo.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
+            pipelineInfo.target_info.color_target_descriptions = &colorTargetDescription;
+            pipelineInfo.target_info.num_color_targets = 1U;
+            pipeline = SDL_CreateGPUGraphicsPipeline(gpuDevice, &pipelineInfo);
+        }
+        if (vertexShader != nullptr) {
+            SDL_ReleaseGPUShader(gpuDevice, vertexShader);
+        }
+        if (fragmentShader != nullptr) {
+            SDL_ReleaseGPUShader(gpuDevice, fragmentShader);
+        }
+        return pipeline;
+    });
+}
+
+bool drawThermalGlobe(
+    SDL_GPUCommandBuffer* commandBuffer,
+    SDL_GPUTexture* colorTarget,
+    SDL_GPUGraphicsPipeline* pipeline,
+    const engine::camera::CameraState& camera,
+    float viewportAspectRatio,
+    float temperatureKelvin,
+    float emissivity
+) {
+    const auto projection = engine::camera::computeReversedZProjectionMatrix(
+        camera.verticalFieldOfViewRadians, viewportAspectRatio, 0.08f, 100.0f
+    );
+    const auto mapScale = engine::globe::computeOrbitalFlatMapScale(viewportAspectRatio, camera.orbitalFlatZoom);
+    const ThermalGlobeUniforms uniforms{
+        .inverseViewProjection = glm::inverse(projection * engine::camera::computeCameraViewMatrix(camera)),
+        .cameraPositionAndRadius = {engine::camera::computeActiveCameraPosition(camera), engine::globe::orbitalGlobeRenderRadius},
+        .temperatureEmissivityAndMapCenter = {
+            temperatureKelvin, emissivity, camera.orbitalFlatCenterLonRadians, camera.orbitalFlatCenterLatRadians,
+        },
+        .mapScaleAndVisibility = {mapScale.x, mapScale.y, camera.orbitalFlatMapEnabled ? 1.0f : 0.0f, 0.0f},
+    };
+    SDL_GPUColorTargetInfo target{};
+    target.texture = colorTarget;
+    target.clear_color = {0.015f, 0.014f, 0.022f, 1.0f};
+    target.load_op = SDL_GPU_LOADOP_CLEAR;
+    target.store_op = SDL_GPU_STOREOP_STORE;
+    auto* pass = SDL_BeginGPURenderPass(commandBuffer, &target, 1U, nullptr);
+    if (pass == nullptr) {
+        return false;
+    }
+    SDL_BindGPUGraphicsPipeline(pass, pipeline);
+    SDL_PushGPUVertexUniformData(commandBuffer, 0U, &uniforms, sizeof(uniforms));
+    SDL_PushGPUFragmentUniformData(commandBuffer, 0U, &uniforms, sizeof(uniforms));
+    SDL_DrawGPUPrimitives(pass, 3U, 1U, 0U, 0U);
+    SDL_EndGPURenderPass(pass);
+    return true;
+}
+
+} // namespace derivean::render::world

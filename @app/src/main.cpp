@@ -1,28 +1,18 @@
 #include "device/service/GraphicsDevice.hpp"
-#include "frame/fn/RecordSimulationAndCaptureTelemetry.hpp"
-#include "frame/presentation/fn/PrepareWorldPresentation.hpp"
-#include "input/viewport/fn/DesktopViewportMetrics.hpp"
 #include "input/event/fn/HandleDesktopEvent.hpp"
-#include "input/type/DesktopInputState.hpp"
 #include "input/service/DesktopEventQueue.hpp"
-#include "input/service/OrbitalPointerPicking.hpp"
-#include "world/type/SimulationWorldState.hpp"
-#include "simulation/service/GpuSimulationEngine.hpp"
-#include "ui/fn/MeasureFramePreparationAndSubmissionMilliseconds.hpp"
+#include "input/type/DesktopInputState.hpp"
+#include "input/viewport/fn/DesktopViewportMetrics.hpp"
+#include "material/fn/MaterialCatalog.hpp"
+#include "thermal-globe/fn/DrawThermalGlobe.hpp"
 #include "ui/service/DiagnosticHud.hpp"
-#include "world/lifecycle/fn/SimulationWorldLifecycle.hpp"
-#include "world/time/fn/WorldSimulationClock.hpp"
-#include "world/service/WorldRenderer.hpp"
+#include "world/type/SimulationWorldState.hpp"
 
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_main.h>
-#include <algorithm>
-#include <chrono>
 #include <cstdio>
 
 namespace {
-
-constexpr std::uint64_t kPlanetDiagnosticsReadbackIntervalFrames = 30ULL;
 
 int runDesktopWindow(SDL_Window* mainWindow) {
     using namespace derivean;
@@ -39,61 +29,44 @@ int runDesktopWindow(SDL_Window* mainWindow) {
     }
     auto viewport = *initialViewport;
 
-    // The device outlives every simulation, renderer, HUD and picking resource below.
     render::device::GraphicsDevice graphicsDevice;
     if (!graphicsDevice.initialize(mainWindow)) {
         return 1;
     }
-
-    engine::world::SimulationWorldState worldState = engine::world::createInitialSimulationWorld(42ULL);
-
-    render::simulation::GpuSimulationEngine gpuSimulationEngine;
-    if (!gpuSimulationEngine.initialize(graphicsDevice, worldState)) {
+    auto* thermalPipeline = render::world::acquireThermalGlobePipeline(graphicsDevice);
+    if (thermalPipeline == nullptr) {
+        std::fprintf(stderr, "[application] Could not initialize the thermal globe pipeline: %s\n", SDL_GetError());
         return 1;
     }
 
-    render::world::WorldRenderer worldRenderer;
-    if (!worldRenderer.initialize(graphicsDevice)) {
-        return 1;
-    }
+    engine::world::SimulationWorldState worldState{};
+    const auto& configuration = worldState.planetConfiguration;
+    const auto material = simulation::material::getMaterialProperties(
+        simulation::material::extractBaseMaterial(configuration.primaryFluidMaterial)
+    );
+    const float surfaceTemperatureKelvin = static_cast<float>(configuration.initialMeanTemperatureKelvin);
+    const float emissivity = static_cast<float>(material.thermalEmissivity);
 
     application::ui::DiagnosticHud diagnosticOverlay;
     if (!diagnosticOverlay.initialize(
-            graphicsDevice,
-            viewport.pixelWidth,
-            viewport.pixelHeight,
-            application::input::computeWindowPixelDensity(viewport)
+            graphicsDevice, viewport.pixelWidth, viewport.pixelHeight,
+            application::input::computeWindowPixelDensity(viewport), "ui/thermal-globe.rml"
         )) {
         return 1;
     }
 
-    application::input::OrbitalPointerPicking orbitalPicking;
-    if (!orbitalPicking.initialize(graphicsDevice)) {
-        return 1;
-    }
-
     application::input::DesktopInputState inputState{};
-    std::uint64_t previousCounterTicks = SDL_GetTicksNS();
-    std::uint64_t previousFrameTicks = previousCounterTicks;
-    std::uint64_t frameCounter = 0ULL;
-    double smoothedFramesPerSecond = 60.0;
-    double previousFramePreparationAndSubmissionMilliseconds = 0.0;
+
+    engine::world::FrameDiagnosticReport report{};
+    report.planetDiagnostics.meanTemperatureKelvin = surfaceTemperatureKelvin;
+    diagnosticOverlay.updateTelemetry(report);
 
     while (inputState.applicationRunning) {
-        const std::uint64_t currentCounterTicks = SDL_GetTicksNS();
-        const double currentWallClockSeconds = static_cast<double>(currentCounterTicks) * 1.0e-9;
-        const double wallDeltaSeconds = static_cast<double>(currentCounterTicks - previousCounterTicks) * 1.0e-9;
-        previousCounterTicks = currentCounterTicks;
-        // Charge the interval to the mode that was active before this frame's input changes it.
-        if (!gpuSimulationEngine.hasOrbitalTimeJumpBatchInFlight()) {
-            engine::world::accumulateLiveSimulationTime(worldState, wallDeltaSeconds);
-        }
-
-        // Publish completed planet readbacks and retire jump fences before processing input.
-        gpuSimulationEngine.pollCompletedReadbacks(worldState, false);
-
         SDL_Event event{};
         while (desktopEvents.poll(event)) {
+            if (event.type == SDL_EVENT_KEY_DOWN && event.key.key != SDLK_F) {
+                continue;
+            }
             application::input::handleDesktopEvent(
                 event,
                 mainWindow,
@@ -107,24 +80,6 @@ int runDesktopWindow(SDL_Window* mainWindow) {
         if (!inputState.applicationRunning) {
             break;
         }
-        if (gpuSimulationEngine.hasOrbitalTimeJumpBatchInFlight()) {
-            // Keep pumping input while the presented batch completes (SDL timing contract in docs/credits.md).
-            SDL_Delay(1);
-            continue;
-        }
-        const double frameDeltaSeconds = std::clamp(
-            static_cast<double>(currentCounterTicks - previousFrameTicks) * 1.0e-9, 0.0005, 0.1
-        );
-        previousFrameTicks = currentCounterTicks;
-        smoothedFramesPerSecond = smoothedFramesPerSecond * 0.92 + (1.0 / frameDeltaSeconds) * 0.08;
-
-        const auto orbitalHover = orbitalPicking.update(worldState, inputState, viewport);
-
-        const auto framePreparationStartTime = std::chrono::steady_clock::now();
-        if (const auto requestedOverlayMode = diagnosticOverlay.consumePendingOrbitalDiagnosticOverlayMode()) {
-            worldState.cameraState.orbitalDiagnosticOverlayMode = *requestedOverlayMode;
-        }
-
         SDL_GPUCommandBuffer* commandBuffer = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
         if (commandBuffer == nullptr) {
             std::fprintf(stderr, "[application] Could not acquire a frame command buffer: %s\n", SDL_GetError());
@@ -133,56 +88,33 @@ int runDesktopWindow(SDL_Window* mainWindow) {
         SDL_GPUTexture* swapchainTexture = nullptr;
         std::uint32_t swapchainWidth = 0;
         std::uint32_t swapchainHeight = 0;
-        const bool requestPlanetSnapshot = (frameCounter % kPlanetDiagnosticsReadbackIntervalFrames == 0ULL);
-
-        if (SDL_WaitAndAcquireGPUSwapchainTexture(commandBuffer, mainWindow, &swapchainTexture, &swapchainWidth, &swapchainHeight) &&
-            swapchainTexture != nullptr) {
-            auto* depthTarget = graphicsDevice.prepareDepthTarget(swapchainWidth, swapchainHeight);
-
-            const float swapchainAspect = application::input::computeDrawableAspectRatio(swapchainWidth, swapchainHeight);
-            diagnosticOverlay.updateTelemetry(application::frame::recordSimulationAndCaptureTelemetry(
-                commandBuffer,
-                gpuSimulationEngine,
-                worldState,
-                swapchainAspect,
-                application::input::computeNormalizedDesktopPointerPosition(inputState, viewport),
-                smoothedFramesPerSecond,
-                previousFramePreparationAndSubmissionMilliseconds,
-                requestPlanetSnapshot,
-                orbitalHover
-            ), currentWallClockSeconds);
-
-            const auto presentation = application::frame::prepareWorldPresentation(
-                worldState, swapchainAspect
-            );
-            const bool colorTargetReady = worldRenderer.drawWorld(
-                commandBuffer,
-                swapchainTexture,
-                depthTarget,
-                gpuSimulationEngine,
-                worldState,
-                presentation.viewProjection,
-                presentation.cameraPosition,
-                presentation.shadingDirection
-            );
-            if (colorTargetReady) {
-                diagnosticOverlay.renderOverlay(commandBuffer, swapchainTexture);
-            }
-
-            SDL_GPUFence* frameFence = SDL_SubmitGPUCommandBufferAndAcquireFence(commandBuffer);
-            orbitalPicking.rememberPresentedDepth(
-                frameFence != nullptr && worldRenderer.orbitalGlobeDepthRecorded() ? depthTarget : nullptr,
-                {swapchainWidth, swapchainHeight}, presentation.viewProjection, inputState.orbitalPointerGeneration
-            );
-            diagnosticOverlay.finishFrameSubmission(frameFence != nullptr);
-            gpuSimulationEngine.trackSubmittedFence(frameFence, true);
-        } else {
-            SDL_SubmitGPUCommandBuffer(commandBuffer);
+        if (!SDL_WaitAndAcquireGPUSwapchainTexture(
+                commandBuffer, mainWindow, &swapchainTexture, &swapchainWidth, &swapchainHeight
+            )) {
+            std::fprintf(stderr, "[application] Could not acquire the swapchain image: %s\n", SDL_GetError());
+            SDL_CancelGPUCommandBuffer(commandBuffer);
+            return 1;
         }
-
-        previousFramePreparationAndSubmissionMilliseconds =
-            application::ui::measureFramePreparationAndSubmissionMilliseconds(framePreparationStartTime);
-        ++frameCounter;
+        if (swapchainTexture != nullptr) {
+            if (render::world::drawThermalGlobe(
+                    commandBuffer, swapchainTexture, thermalPipeline, worldState.cameraState,
+                    application::input::computeDrawableAspectRatio(swapchainWidth, swapchainHeight),
+                    surfaceTemperatureKelvin, emissivity
+                )) {
+                diagnosticOverlay.renderOverlay(commandBuffer, swapchainTexture);
+            } else {
+                const char* renderError = SDL_GetError();
+                std::fprintf(stderr, "[application] Could not draw the thermal globe: %s\n", renderError);
+                diagnosticOverlay.finishFrameSubmission(SDL_SubmitGPUCommandBuffer(commandBuffer));
+                return 1;
+            }
+        }
+        const bool frameSubmitted = SDL_SubmitGPUCommandBuffer(commandBuffer);
+        diagnosticOverlay.finishFrameSubmission(frameSubmitted);
+        if (!frameSubmitted) {
+            std::fprintf(stderr, "[application] Could not submit the frame: %s\n", SDL_GetError());
+            return 1;
+        }
     }
 
     return 0;

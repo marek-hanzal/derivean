@@ -32,7 +32,8 @@ public:
         const render::device::GraphicsDevice& graphicsDevice,
         std::uint32_t viewportWidthPixels,
         std::uint32_t viewportHeightPixels,
-        float displayDensityScale
+        float displayDensityScale,
+        const char* documentPath = "ui/hud.rml"
     );
     void shutdown() noexcept;
 

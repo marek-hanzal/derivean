@@ -26,7 +26,8 @@ bool DiagnosticHud::initialize(
     const render::device::GraphicsDevice& graphicsDevice,
     std::uint32_t viewportWidthPixels,
     std::uint32_t viewportHeightPixels,
-    float displayDensityScale
+    float displayDensityScale,
+    const char* documentPath
 ) {
     viewportWidthPixels_ = viewportWidthPixels;
     viewportHeightPixels_ = viewportHeightPixels;
@@ -66,9 +67,9 @@ bool DiagnosticHud::initialize(
     }
     context_->SetDensityIndependentPixelRatio(displayDensityScale_);
 
-    document_ = context_->LoadDocument("ui/hud.rml");
+    document_ = context_->LoadDocument(documentPath);
     if (document_ == nullptr) {
-        std::fprintf(stderr, "[interface] Failed to load embedded ui/hud.rml.\n");
+        std::fprintf(stderr, "[interface] Failed to load embedded %s.\n", documentPath);
         shutdown();
         return false;
     }

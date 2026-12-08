@@ -165,6 +165,10 @@ void applyTelemetryReportToDocument(
                   report.planetDiagnostics.meanTemperatureKelvin,
                   report.planetDiagnostics.maximumTemperatureKelvin);
     setDocumentElementText(document, "global-temperature-range", formattedText);
+    if (auto* temperature = document.GetElementById("thermal-globe-temperature")) {
+        std::snprintf(formattedText, sizeof(formattedText), "%.0f K", report.planetDiagnostics.meanTemperatureKelvin);
+        temperature->SetInnerRML(formattedText);
+    }
 
     std::snprintf(formattedText, sizeof(formattedText), "%.1f%%",
                   report.planetDiagnostics.meanSolidFraction * 100.0);

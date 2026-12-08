@@ -1,14 +1,14 @@
 # DeRivean architecture
 
-DeRivean is a native desktop voxel physics sandbox. This revision provides a 3D orbital globe and a flat map of the live GPU SCVT planet. Startup and restart use the default seeded planet. The player can orbit, drag and zoom, inspect the planet, change overlays, pause, single-step and request a geological time jump. Landing, local flight, walking, swimming, voxel edits and returning to visited terrain are temporarily unavailable. The [surface cut archive](surface-cut-reference.md) records the historical regression fixtures and layout references.
+DeRivean is a native desktop voxel physics sandbox. This branch opens a uniform hot sphere at a fixed 2250 K. Drag and scroll to navigate the orbital view. Press F for the flat map. The overlay displays the input temperature. The [surface cut archive](surface-cut-reference.md) records historical regression fixtures and layout references.
 
 On macOS, install the Xcode Metal Toolchain with `xcodebuild -downloadComponent MetalToolchain` so Slang can compile native Metal libraries during the build.
 
 ## CPU simulation contract
 
-The CPU experiment replaces planetary and surface-material evolution. The existing GPU runtime described below is the starting implementation. Use separate builds to compare their behavior.
+The CPU experiment replaces planetary and surface-material evolution. The GPU reference runtime is documented from Module ownership onward. Use separate builds to compare their behavior.
 
-- `@simulation` owns the physical state, material properties, and C++ rules that evolve that state. Store the quantities a process needs and derive values such as temperature from the stored state and the material law. Start with a single dry thermal reservoir per cell and radiative exchange with space.
+- `@simulation` owns the physical state, material properties, and C++ rules that evolve that state. Store the quantities a process needs and derive values such as temperature from the stored state and the material law. The first interactive slice displays a uniform thermal input. Advance to physical evolution after the user checks the globe.
 - Keep physical updates inspectable on the CPU. `@engine` schedules work within explicit budgets and publishes a complete confirmed version. `@render` consumes a projection of that version for drawing. Keep the simulation state independent of GPU buffer layouts.
 - Use the same authoritative rules in the game, diagnostics, and tests. Verify replay on the same backend. Test against independent analytic expectations, controlled scenes, and mass and energy balances with physically justified tolerances. Reference the source and validity range of each approximation. Seed physical starting conditions and evolve them by the rules.
 - Prefer readable, debuggable code. Measure the live game and preparation workloads before optimizing. If a measured workload warrants GPU execution later, move that rule as an explicit change of ownership and validate it against the same physical contract.
