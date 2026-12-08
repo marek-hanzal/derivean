@@ -1,7 +1,7 @@
 // Cohesive watertight dual-Delaunay planetary vertex shader supporting:
 // 1. Adaptive N=48 / N=4 / N=2 / N=1 1:1 surface-to-space horizon sphere (#107, #108),
 // 2. Smooth subdivided watertight 3D Orbital Globe preview with continuous topographic slope normals, smooth material albedo & GPU-only diagnostic overlays (#97),
-// 3. A three-strip equirectangular flat map. All views use the same vertex format and cell attributes (340 lines).
+// 3. A three-strip equirectangular flat map. All views use the same vertex format and cell attributes (406 lines).
 #include "simulation/PlanetMantleLayerState.slang"
 #include "simulation/SurfaceColumnElevation.slang"
 #include "simulation/PhaseEquilibriumCommon.slang"
@@ -20,7 +20,7 @@ struct GlobeVertexUniforms {
     float4 surfaceAnchorUpAndRadius; // xyz = anchor up ECEF, w = planetRadiusMeters
     float4 surfaceAnchorNorthAndBias;// xyz = anchor north ECEF, w = horizonRadialBiasMeters
     float4 flatMapParams;            // x = isFlatMap [0/1], y = centerEastLonRad, z = centerLatRad, w = stripLonOffsetRad
-    float4 flatMapScale;             // x = scaleX, y = scaleY, z = orbitalSubdivMultiplier, w = unused
+    float4 flatMapScale;             // xy = map scale, z = orbital subdivision multiplier, w = horizon parent blend
     float4 diagnosticOverlayParameters;  // x = overlayModeIndex, y = initialMantleTemperatureKelvin, z = upperMantleReferenceTemperatureKelvin, w = crustAgeScaleYears
     float4 diagnosticOverlayScaleLimits; // x = maxChemicalCrustMeters, y = maxLithosphereMeters, z = felsicDensity, w = mantleDensity
 };
@@ -40,6 +40,42 @@ StructuredBuffer<PlanetMantleLayerState> planetMantleLayerStates;
 #endif
 
 static const float kPi = 3.14159265358979323846;
+
+float3 computeHorizonLocalPosition(
+    float3 direction,
+    float elevationMeters,
+    float planetRadiusMeters,
+    float3 anchorEast,
+    float3 anchorUp,
+    float3 anchorNorth
+) {
+    // Cancellation-free transform from the ECEF sphere to local ENU (+X east, +Y up, +Z south).
+    const float eastComponent = dot(direction, anchorEast);
+    const float northComponent = dot(direction, anchorNorth);
+    const float upComponent = dot(direction, anchorUp);
+    const float radialDrop = upComponent >= 0.0
+        ? -(eastComponent * eastComponent + northComponent * northComponent) / (1.0 + upComponent)
+        : upComponent - 1.0;
+    const float fullRadiusMeters = planetRadiusMeters + elevationMeters;
+    return float3(
+        fullRadiusMeters * eastComponent,
+        planetRadiusMeters * radialDrop + elevationMeters * upComponent,
+        -fullRadiusMeters * northComponent
+    );
+}
+
+float3 computeHorizonLocalNormal(
+    float3 direction,
+    float3 slopePerturbation,
+    float3 anchorEast,
+    float3 anchorUp,
+    float3 anchorNorth
+) {
+    const float3 slopedDirection = normalize(direction + slopePerturbation);
+    return normalize(float3(
+        dot(slopedDirection, anchorEast), dot(slopedDirection, anchorUp), -dot(slopedDirection, anchorNorth)
+    ));
+}
 
 [shader("vertex")]
 VertexOutput vsMain(uint vertexIdentifier : SV_VertexID) {
@@ -119,17 +155,8 @@ VertexOutput vsMain(uint vertexIdentifier : SV_VertexID) {
         const float planetRadiusMeters = uniforms.surfaceAnchorUpAndRadius.w;
         const float totalElevationMeters = elevationOffset + uniforms.surfaceAnchorNorthAndBias.w;
 
-        // Exact cancellation-free transform from 1:1 ECEF sphere to local ENU (+X=East, +Y=Up, +Z=-North).
-        const float pEast = dot(unitDirection, anchorEast);
-        const float pNorth = dot(unitDirection, anchorNorth);
-        const float pUp = dot(unitDirection, anchorUp);
-        const float radialDropFactor =
-            (pUp >= 0.0) ? (-(pEast * pEast + pNorth * pNorth) / (1.0 + pUp)) : (pUp - 1.0);
-        const float fullRadiusMeters = planetRadiusMeters + totalElevationMeters;
-        const float3 localPosition = float3(
-            fullRadiusMeters * pEast,
-            planetRadiusMeters * radialDropFactor + totalElevationMeters * pUp,
-            -fullRadiusMeters * pNorth
+        float3 localPosition = computeHorizonLocalPosition(
+            unitDirection, totalElevationMeters, planetRadiusMeters, anchorEast, anchorUp, anchorNorth
         );
 
         // Zero-facet topographic slope normal perturbation from real Delaunay vertex relief (#108):
@@ -140,29 +167,68 @@ VertexOutput vsMain(uint vertexIdentifier : SV_VertexID) {
             planetRadiusMeters * e10 + (elev1 - elev0) * flatTriNormal,
             planetRadiusMeters * e20 + (elev2 - elev0) * flatTriNormal
         ));
-        const float3 smoothSlopedEcef = normalize(unitDirection + (slopedTriNormal - flatTriNormal));
-        const float3 localNormal = normalize(float3(
-            dot(smoothSlopedEcef, anchorEast),
-            dot(smoothSlopedEcef, anchorUp),
-            -dot(smoothSlopedEcef, anchorNorth)
-        ));
+        const float3 slopePerturbation = slopedTriNormal - flatTriNormal;
+        float3 localNormal = computeHorizonLocalNormal(unitDirection, slopePerturbation, anchorEast, anchorUp, anchorNorth);
 
         // Carry the radial position coefficients through tessellation, using the same basis
         // for Delaunay weights and both column quantities until the fragment divides them.
-        const float homogeneousScale = fullRadiusMeters * inverseDirectionLength;
+        const float homogeneousScale = (planetRadiusMeters + totalElevationMeters) * inverseDirectionLength;
+        float columnEnthalpy = interpolatedColumnEnthalpy * homogeneousScale;
+        float4 columnWeightsAndDepth = float4(w0, w1, w2, interpolatedDepthMeters) * homogeneousScale;
+
+        const float parentBlend = uniforms.flatMapScale.w;
+        if (parentBlend > 0.0 && subdivN == 2u && iw < subdivN && iu < subdivN && iv < subdivN) {
+            // The N=2 interior vertices are edge midpoints. Move each onto the rendered
+            // parent chord, including the endpoint relief, and interpolate the parent varyings.
+            const float3 firstCorner = iw > 0u ? d0 : d1;
+            const float3 secondCorner = iv > 0u ? d2 : d1;
+            const float firstInverseLength = rsqrt(dot(firstCorner, firstCorner));
+            const float secondInverseLength = rsqrt(dot(secondCorner, secondCorner));
+            const float3 firstCornerDirection = firstCorner * firstInverseLength;
+            const float3 secondCornerDirection = secondCorner * secondInverseLength;
+            const float radialBiasMeters = uniforms.surfaceAnchorNorthAndBias.w;
+            const float firstCornerElevationMeters = (iw > 0u ? elev0 : elev1) + radialBiasMeters;
+            const float secondCornerElevationMeters = (iv > 0u ? elev2 : elev1) + radialBiasMeters;
+            const float3 firstCornerPosition = computeHorizonLocalPosition(
+                firstCornerDirection, firstCornerElevationMeters, planetRadiusMeters, anchorEast, anchorUp, anchorNorth
+            );
+            const float3 secondCornerPosition = computeHorizonLocalPosition(
+                secondCornerDirection, secondCornerElevationMeters, planetRadiusMeters, anchorEast, anchorUp, anchorNorth
+            );
+            localPosition = lerp(localPosition, 0.5 * (firstCornerPosition + secondCornerPosition), parentBlend);
+            const float3 firstCornerNormal = computeHorizonLocalNormal(
+                firstCornerDirection, slopePerturbation, anchorEast, anchorUp, anchorNorth
+            );
+            const float3 secondCornerNormal = computeHorizonLocalNormal(
+                secondCornerDirection, slopePerturbation, anchorEast, anchorUp, anchorNorth
+            );
+            localNormal = lerp(localNormal, 0.5 * (firstCornerNormal + secondCornerNormal), parentBlend);
+
+            const float3 parentRadii = planetRadiusMeters + (float3(elev0, elev1, elev2) + radialBiasMeters);
+            const float3 parentInverseLengths = float3(firstInverseLength,
+                iw > 0u ? secondInverseLength : firstInverseLength, secondInverseLength);
+            const float3 parentWeights = float3(w0, w1, w2) * (parentRadii * parentInverseLengths);
+            const float parentDepth = dot(parentWeights, float3(s0.depthAndMomentum.x, s1.depthAndMomentum.x, s2.depthAndMomentum.x));
+            const float parentEnthalpy = dot(parentWeights, float3(
+                s0.thermalAndRates.x + s0.doubleSingleLow.x,
+                s1.thermalAndRates.x + s1.doubleSingleLow.x,
+                s2.thermalAndRates.x + s2.doubleSingleLow.x
+            ));
+            columnWeightsAndDepth = lerp(columnWeightsAndDepth, float4(parentWeights, parentDepth), parentBlend);
+            columnEnthalpy = lerp(columnEnthalpy, parentEnthalpy, parentBlend);
+        }
 
         VertexOutput output;
         output.clipPosition = mul(uniforms.viewProjectionMatrix, float4(localPosition, 1.0));
         output.normalDirection = localNormal;
-        output.temperatureKelvinOrHorizonColumnEnthalpy = interpolatedColumnEnthalpy * homogeneousScale;
+        output.temperatureKelvinOrHorizonColumnEnthalpy = columnEnthalpy;
         output.elevationOffsetMeters = elevationOffset;
         output.materialTableIndex = uniforms.globeParameters.w;
         output.ambientOcclusionFactor = 1.0;
         output.cellCoordinate = float2(localPosition.x, -localPosition.z);
         output.smoothSurfaceFactor = 1.0;
         output.surfaceLocalPosition = localPosition;
-        output.orbitalOpticsOrHorizonWeightsAndDepth =
-            float4(w0, w1, w2, interpolatedDepthMeters) * homogeneousScale;
+        output.orbitalOpticsOrHorizonWeightsAndDepth = columnWeightsAndDepth;
         output.packedHorizonMaterialIndices = packHorizonMaterialIndices(
             float3(s0.substrateAndMaterial.z, s1.substrateAndMaterial.z, s2.substrateAndMaterial.z)
         );
