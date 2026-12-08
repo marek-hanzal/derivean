@@ -1,4 +1,4 @@
-// Records the world render passes together so the globe, local surface, horizon, shadows and sky share the same camera and render targets (1363 lines).
+// Records the world render passes together so the globe, local surface, horizon, shadows and sky share the same camera and render targets (1368 lines).
 #include "world/service/WorldRenderer.hpp"
 
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
@@ -387,6 +387,16 @@ bool WorldRenderer::initialize(const device::GraphicsDevice& graphicsDevice) {
     std::memcpy(mappedReset, &resetCommand, sizeof(resetCommand));
     SDL_UnmapGPUTransferBuffer(gpuDevice_, indirectResetTransferBuffer_);
 
+    void* mappedSubmergenceReset = SDL_MapGPUTransferBuffer(gpuDevice_, cameraSubmergenceResetTransferBuffer_, false);
+    if (mappedSubmergenceReset == nullptr) {
+        std::fprintf(stderr, "[render] Failed to map camera submergence reset: %s\n", SDL_GetError());
+        shutdown();
+        return false;
+    }
+    const CameraSubmergenceState zeroSubmergenceState{};
+    std::memcpy(mappedSubmergenceReset, &zeroSubmergenceState, sizeof(zeroSubmergenceState));
+    SDL_UnmapGPUTransferBuffer(gpuDevice_, cameraSubmergenceResetTransferBuffer_);
+
     // Queue texture initialization independently so a cancelled first frame cannot discard the clears.
     SDL_GPUCommandBuffer* shadowInitialization = SDL_AcquireGPUCommandBuffer(gpuDevice_);
     if (shadowInitialization == nullptr) {
@@ -616,12 +626,6 @@ bool WorldRenderer::drawWorld(
 
     // Initialize the indirect draw before either the light-facing or the camera-facing quad pass.
     if (!isOrbitalGlobe && surfaceEmitQuadsPipeline_ != nullptr) {
-        const CameraSubmergenceState zeroSubmergenceState{};
-        if (void* mappedSubmergenceReset =
-                SDL_MapGPUTransferBuffer(gpuDevice_, cameraSubmergenceResetTransferBuffer_, true)) {
-            std::memcpy(mappedSubmergenceReset, &zeroSubmergenceState, sizeof(zeroSubmergenceState));
-            SDL_UnmapGPUTransferBuffer(gpuDevice_, cameraSubmergenceResetTransferBuffer_);
-        }
         SDL_GPUCopyPass* resetPass = SDL_BeginGPUCopyPass(commandBuffer);
         if (resetPass == nullptr) {
             return clearColorTarget();
@@ -629,7 +633,7 @@ bool WorldRenderer::drawWorld(
         resetIndirectQuadDraw(resetPass);
         SDL_GPUTransferBufferLocation submergenceResetSource{cameraSubmergenceResetTransferBuffer_, 0U};
         SDL_GPUBufferRegion submergenceResetDestination{
-            cameraSubmergenceBuffer_, 0U, static_cast<std::uint32_t>(sizeof(zeroSubmergenceState))
+            cameraSubmergenceBuffer_, 0U, static_cast<std::uint32_t>(sizeof(CameraSubmergenceState))
         };
         SDL_UploadToGPUBuffer(resetPass, &submergenceResetSource, &submergenceResetDestination, false);
 
@@ -836,12 +840,13 @@ bool WorldRenderer::drawWorld(
             return false;
         }
         SDL_BindGPUComputePipeline(cullPass, surfaceEmitQuadsPipeline_);
-        SDL_GPUBuffer* cullReadBuffers[3] = {
+        SDL_GPUBuffer* cullReadBuffers[4] = {
             gpuSimulationEngine.activeSurfaceCellStateBuffer(),
             horizonSeamPatchBuffer_,
             gpuSimulationEngine.activePlanetCellStateBuffer(),
+            materialTableBuffer,
         };
-        SDL_BindGPUComputeStorageBuffers(cullPass, 0U, cullReadBuffers, 3U);
+        SDL_BindGPUComputeStorageBuffers(cullPass, 0U, cullReadBuffers, 4U);
         SurfaceCullUniforms cullUniforms{};
         cullUniforms.frustumPlanes = extractZeroToOneFrustumPlanes(drawViewProjectionMatrix);
         cullUniforms.domainSpacingsMeters = glm::vec4{

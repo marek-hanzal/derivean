@@ -75,7 +75,7 @@ GpuMaterialParameters packGpuMaterialEntry(
         static_cast<float>(properties.latentHeatFusionJoulesPerKilogram),
         solidSpecificHeatCapacityRatio,
         static_cast<float>(properties.refractiveIndexRelativeToAir),
-        0.0f,
+        properties.phase == simulation::material::MaterialPhase::Liquid ? 1.0f : 0.0f,
         0.0f,
     };
 }

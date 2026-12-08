@@ -1,7 +1,7 @@
-// Emits the shared terrain geometry for camera and light frusta, including LOD morphs and watertight risers, with camera normals and submergence sampled from the same GPU columns (1243 lines).
+// Emits the shared terrain geometry for camera and light frusta, including LOD morphs and watertight risers, with camera normals and submergence sampled from the same GPU columns (1132 lines).
 #include "world/CameraSubmergenceState.slang"
 #include "world/SurfaceGeometryCommon.slang"
-#include "simulation/RadiativeTransferCommon.slang"
+#include "simulation/PhaseEquilibriumCommon.slang"
 #include "simulation/SurfaceColumnElevation.slang"
 #include "world/SurfaceRenderQuadCommon.slang"
 #include "world/SurfaceQuadDrawCommand.slang"
@@ -50,6 +50,7 @@ ConstantBuffer<SurfaceCullUniforms> uniforms : register(b0, space2);
 StructuredBuffer<SurfaceCellState> surfaceStates : register(t0, space0);
 StructuredBuffer<HorizonSeamTriangle> horizonSeamTriangles : register(t1, space0);
 StructuredBuffer<PlanetCellState> planetCellStates : register(t2, space0);
+StructuredBuffer<GpuMaterialParameters> materialTable : register(t3, space0);
 RWStructuredBuffer<SurfaceRenderQuad> visibleQuads : register(u0, space1);
 RWStructuredBuffer<uint> indirectDrawCommandWords : register(u1, space1);
 RWStructuredBuffer<CameraSubmergenceState> cameraSubmergenceState : register(u2, space1);
@@ -58,6 +59,7 @@ ConstantBuffer<SurfaceCullUniforms> uniforms;
 StructuredBuffer<SurfaceCellState> surfaceStates;
 StructuredBuffer<HorizonSeamTriangle> horizonSeamTriangles;
 StructuredBuffer<PlanetCellState> planetCellStates;
+StructuredBuffer<GpuMaterialParameters> materialTable;
 RWStructuredBuffer<SurfaceRenderQuad> visibleQuads;
 RWStructuredBuffer<uint> indirectDrawCommandWords;
 RWStructuredBuffer<CameraSubmergenceState> cameraSubmergenceState;
@@ -268,39 +270,6 @@ void evaluateSharedCorner(
     }
 }
 
-float sampleDomain0ContinuousCornerHeight(
-    int eastCorner,
-    int northCorner,
-    float spacingMeters,
-    float referenceDepthMeters,
-    float layerStepMeters,
-    float planetRadiusMeters,
-    float ownContinuousHeight
-) {
-    const SampledColumnPoint southwest = sampleColumnPoint(
-        0u, eastCorner - 1, northCorner - 1, spacingMeters, referenceDepthMeters, layerStepMeters, planetRadiusMeters
-    );
-    const SampledColumnPoint southeast = sampleColumnPoint(
-        0u, eastCorner, northCorner - 1, spacingMeters, referenceDepthMeters, layerStepMeters, planetRadiusMeters
-    );
-    const SampledColumnPoint northwest = sampleColumnPoint(
-        0u, eastCorner - 1, northCorner, spacingMeters, referenceDepthMeters, layerStepMeters, planetRadiusMeters
-    );
-    const SampledColumnPoint northeast = sampleColumnPoint(
-        0u, eastCorner, northCorner, spacingMeters, referenceDepthMeters, layerStepMeters, planetRadiusMeters
-    );
-    const float4 elevations = float4(
-        southwest.rawElevationOffset, southeast.rawElevationOffset, northwest.rawElevationOffset, northeast.rawElevationOffset
-    );
-    const float4 heights = float4(
-        southwest.continuousCurvedHeight, southeast.continuousCurvedHeight,
-        northwest.continuousCurvedHeight, northeast.continuousCurvedHeight
-    );
-    return canShareSurfaceCorner(elevations, max(2.0, 2.0 * spacingMeters))
-        ? averageSharedSurfaceCornerHeightMeters(heights)
-        : ownContinuousHeight;
-}
-
 float computeDomain0SmoothMorph(float cornerEastMeters, float cornerNorthMeters) {
     const float halfSpan = 256.0 * uniforms.domainSpacingsMeters[0];
     const float2 domainLocalCorner = float2(
@@ -428,6 +397,42 @@ float2 resolveMixedSurfaceWallBottom(
     return min(adjoiningTop, wallTop);
 }
 
+bool containsSurfacePoint(float4 bounds, float2 point) {
+    // The emitter computes shared boundaries identically. Half-open bounds give the camera one owner.
+    return all(point >= bounds.xy) && all(point < bounds.zw);
+}
+
+void sampleCameraSubmergence(uint columnIndex, float3 cameraPositionMeters, float4 piece, float4 pieceHeights) {
+    const SurfaceCellState column = surfaceStates[columnIndex];
+    if (column.depthMomentumTemperature.x <= 0.0 || computeMobileLiquidFraction(column.enthalpyAndRates.w) <= 0.0) {
+        return;
+    }
+    const uint materialIndex = min(uint(column.substrateAndMaterial.y + 0.5), 127u);
+    if (materialTable[materialIndex].phaseThermalAndOptical.z < 0.5) {
+        return;
+    }
+
+    const float2 extent = piece.zw - piece.xy;
+    const float2 fraction = saturate(float2(
+        (cameraPositionMeters.x - piece.x) / extent.x,
+        (piece.w - cameraPositionMeters.z) / extent.y
+    ));
+    const float2 heightDeltasMeters = surfaceTriangleHeightDeltasMeters(pieceHeights, fraction);
+    const float surfaceHeightMeters = pieceHeights.x + dot(heightDeltasMeters, fraction);
+    const float submergenceMeters = surfaceHeightMeters - cameraPositionMeters.y;
+    if (submergenceMeters > 0.0) {
+        const float2 surfaceSlope = heightDeltasMeters / extent;
+        CameraSubmergenceState submergence;
+        submergence.depthMeters = submergenceMeters;
+        submergence.materialIndex = float(materialIndex);
+        submergence.temperatureKelvin = column.depthMomentumTemperature.w;
+        submergence.padding = 0.0;
+        // The render frame's axes are east, up and south.
+        submergence.outwardSurfaceNormal = float4(normalize(float3(-surfaceSlope.x, 1.0, surfaceSlope.y)), 0.0);
+        cameraSubmergenceState[0] = submergence;
+    }
+}
+
 struct PieceWallDecisions {
     bool emitEast;
     bool emitWest;
@@ -462,136 +467,6 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
     }
 
     const bool shadowPass = uniforms.shadowLightDirectionAndMode.w > 0.5;
-    if (!shadowPass && eastCell == 0u && northCell == 0u && domainIndex == 0u) {
-        // Evaluate authoritative zero-latency free-surface elevation, material, and temperature at the
-        // exact active camera column across D0..D3 in the resident GPU surface buffer frame (already
-        // shifted on deferred-shift frames by WorldRenderer) so submergence optics and rendered terrain
-        // geometry always share one unified coordinate frame (#127).
-        const float cameraEastMeters = uniforms.cameraPositionAndPlanetRadius.x;
-        const float cameraNorthMeters = -uniforms.cameraPositionAndPlanetRadius.z;
-        const float cameraYMeters = uniforms.cameraPositionAndPlanetRadius.y;
-        const float activePlanetRadiusMeters = max(uniforms.cameraPositionAndPlanetRadius.w, 1.0);
-
-        uint cameraDomainIndex = 3u;
-        for (uint candidateDomain = 0u; candidateDomain < 3u; ++candidateDomain) {
-            const float candidateHalfSpan = 256.0 * uniforms.domainSpacingsMeters[candidateDomain];
-            const float shiftedEast = cameraEastMeters + uniforms.domainRemainderEastMeters[candidateDomain];
-            const float shiftedNorth = cameraNorthMeters + uniforms.domainRemainderNorthMeters[candidateDomain];
-            if (abs(shiftedEast) < candidateHalfSpan && abs(shiftedNorth) < candidateHalfSpan) {
-                cameraDomainIndex = candidateDomain;
-                break;
-            }
-        }
-        const float cameraDomainSpacingMeters = uniforms.domainSpacingsMeters[cameraDomainIndex];
-        const float cameraDomainHalfSpanMeters = 256.0 * cameraDomainSpacingMeters;
-        const float shiftedCameraEast =
-            cameraEastMeters + uniforms.domainRemainderEastMeters[cameraDomainIndex];
-        const float shiftedCameraNorth =
-            cameraNorthMeters + uniforms.domainRemainderNorthMeters[cameraDomainIndex];
-        if (abs(shiftedCameraEast) < cameraDomainHalfSpanMeters &&
-            abs(shiftedCameraNorth) < cameraDomainHalfSpanMeters) {
-            const float cellCoordinateEast =
-                (shiftedCameraEast + cameraDomainHalfSpanMeters) / cameraDomainSpacingMeters;
-            const float cellCoordinateNorth =
-                (shiftedCameraNorth + cameraDomainHalfSpanMeters) / cameraDomainSpacingMeters;
-            const int cameraCellEast = clamp(int(floor(cellCoordinateEast)), 0, 511);
-            const int cameraCellNorth = clamp(int(floor(cellCoordinateNorth)), 0, 511);
-            const float cameraReferenceDepthMeters = uniforms.domainReferenceDepthsMeters[cameraDomainIndex];
-            const float cameraQuantizationMeters = uniforms.domainQuantizationMeters[cameraDomainIndex];
-            const SampledColumnPoint sampledCameraColumn = sampleColumnPoint(
-                cameraDomainIndex,
-                cameraCellEast,
-                cameraCellNorth,
-                cameraDomainSpacingMeters,
-                cameraReferenceDepthMeters,
-                cameraQuantizationMeters,
-                activePlanetRadiusMeters
-            );
-            float rawCameraSurfaceElevationMeters = sampledCameraColumn.rawElevationOffset;
-            float2 surfaceSlope = -float2(cameraEastMeters, cameraNorthMeters) / activePlanetRadiusMeters;
-            if (cameraDomainIndex >= 1u) {
-                const float dualEast = cellCoordinateEast - 0.5;
-                const float dualNorth = cellCoordinateNorth - 0.5;
-                const int east0 = clamp(int(floor(dualEast)), 0, 511);
-                const int north0 = clamp(int(floor(dualNorth)), 0, 511);
-                const int east1 = min(east0 + 1, 511);
-                const int north1 = min(north0 + 1, 511);
-                const float fractionEast = clamp(dualEast - float(east0), 0.0, 1.0);
-                const float fractionNorth = clamp(dualNorth - float(north0), 0.0, 1.0);
-                const float height00 = sampleColumnPoint(
-                    cameraDomainIndex, east0, north0, cameraDomainSpacingMeters,
-                    cameraReferenceDepthMeters, cameraQuantizationMeters, activePlanetRadiusMeters
-                ).rawElevationOffset;
-                const float height10 = sampleColumnPoint(
-                    cameraDomainIndex, east1, north0, cameraDomainSpacingMeters,
-                    cameraReferenceDepthMeters, cameraQuantizationMeters, activePlanetRadiusMeters
-                ).rawElevationOffset;
-                const float height01 = sampleColumnPoint(
-                    cameraDomainIndex, east0, north1, cameraDomainSpacingMeters,
-                    cameraReferenceDepthMeters, cameraQuantizationMeters, activePlanetRadiusMeters
-                ).rawElevationOffset;
-                const float height11 = sampleColumnPoint(
-                    cameraDomainIndex, east1, north1, cameraDomainSpacingMeters,
-                    cameraReferenceDepthMeters, cameraQuantizationMeters, activePlanetRadiusMeters
-                ).rawElevationOffset;
-                const float minimumHeight = min(min(height00, height10), min(height01, height11));
-                const float maximumHeight = max(max(height00, height10), max(height01, height11));
-                const float cliffThresholdMeters = max(2.0, 2.0 * cameraDomainSpacingMeters);
-                if ((maximumHeight - minimumHeight) <= cliffThresholdMeters) {
-                    rawCameraSurfaceElevationMeters = lerp(
-                        lerp(height00, height10, fractionEast),
-                        lerp(height01, height11, fractionEast),
-                        fractionNorth
-                    );
-                    surfaceSlope += float2(
-                        lerp(height10 - height00, height11 - height01, fractionNorth),
-                        lerp(height01 - height00, height11 - height10, fractionEast)
-                    ) / cameraDomainSpacingMeters;
-                }
-            }
-            float cameraSurfaceCurvedHeightMeters =
-                rawCameraSurfaceElevationMeters -
-                computeCurvatureDropMeters(cameraEastMeters, cameraNorthMeters, activePlanetRadiusMeters);
-            if (cameraDomainIndex == 0u && !sampledCameraColumn.usesRigidBlocks) {
-                const float ownHeight = sampledCameraColumn.continuousCurvedHeight;
-                const float4 cornerHeights = float4(
-                    sampleDomain0ContinuousCornerHeight(
-                        cameraCellEast, cameraCellNorth, cameraDomainSpacingMeters,
-                        cameraReferenceDepthMeters, cameraQuantizationMeters, activePlanetRadiusMeters, ownHeight
-                    ),
-                    sampleDomain0ContinuousCornerHeight(
-                        cameraCellEast + 1, cameraCellNorth, cameraDomainSpacingMeters,
-                        cameraReferenceDepthMeters, cameraQuantizationMeters, activePlanetRadiusMeters, ownHeight
-                    ),
-                    sampleDomain0ContinuousCornerHeight(
-                        cameraCellEast + 1, cameraCellNorth + 1, cameraDomainSpacingMeters,
-                        cameraReferenceDepthMeters, cameraQuantizationMeters, activePlanetRadiusMeters, ownHeight
-                    ),
-                    sampleDomain0ContinuousCornerHeight(
-                        cameraCellEast, cameraCellNorth + 1, cameraDomainSpacingMeters,
-                        cameraReferenceDepthMeters, cameraQuantizationMeters, activePlanetRadiusMeters, ownHeight
-                    )
-                );
-                const float2 fraction = float2(cellCoordinateEast - float(cameraCellEast), cellCoordinateNorth - float(cameraCellNorth));
-                const float2 heightDeltasMeters = surfaceTriangleHeightDeltasMeters(cornerHeights, fraction);
-                cameraSurfaceCurvedHeightMeters =
-                    cornerHeights.x + fraction.x * heightDeltasMeters.x + fraction.y * heightDeltasMeters.y;
-                surfaceSlope = heightDeltasMeters / cameraDomainSpacingMeters;
-            }
-            CameraSubmergenceState submergence;
-            submergence.depthMeters = max(0.0, cameraSurfaceCurvedHeightMeters - cameraYMeters);
-            submergence.materialIndex = sampledCameraColumn.gpuMaterialIndex;
-            submergence.temperatureKelvin = sampledCameraColumn.temperatureKelvin;
-            submergence.padding = 0.0;
-            // The render frame's axes are east, up and south.
-            submergence.outwardSurfaceNormal = float4(normalize(float3(-surfaceSlope.x, 1.0, surfaceSlope.y)), 0.0);
-            cameraSubmergenceState[0] = submergence;
-        } else {
-            const CameraSubmergenceState dryCamera = {0.0, 0.0, 0.0, 0.0, float4(0.0, 1.0, 0.0, 0.0)};
-            cameraSubmergenceState[0] = dryCamera;
-        }
-    }
-
     const float cellSpacingMeters = uniforms.domainSpacingsMeters[domainIndex];
     const float referenceDepthMeters = uniforms.domainReferenceDepthsMeters[domainIndex];
     const float verticalQuantizationMeters = uniforms.domainQuantizationMeters[domainIndex];
@@ -691,15 +566,24 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
         }
     }
 
-    // Stage 1 fast reject against purely vertical frustum planes (|plane.y| <= 1e-5).
-    [unroll]
-    for (uint planeIndex = 0u; planeIndex < 6u; ++planeIndex) {
-        const float4 plane = uniforms.frustumPlanes[planeIndex];
-        if (abs(plane.y) <= 1.0e-5) {
-            const float px = (plane.x >= 0.0) ? maximumEastMeters : minimumEastMeters;
-            const float pz = (plane.z >= 0.0) ? maximumWorldSouthMeters : minimumWorldSouthMeters;
-            if (plane.x * px + plane.z * pz + plane.w < -1.0e-4) {
-                return;
+    const float3 cameraPosition = uniforms.cameraPositionAndPlanetRadius.xyz;
+    const float4 columnBounds = float4(minimumEastMeters, minimumWorldSouthMeters, maximumEastMeters, maximumWorldSouthMeters);
+    const float4 fineBounds = float4(fineMinEast, fineMinWorldSouth, fineMaxEast, fineMaxWorldSouth);
+    const bool ownsCameraColumn = !shadowPass && containsSurfacePoint(columnBounds, cameraPosition.xz) &&
+        (domainIndex == 0u || !containsSurfacePoint(fineBounds, cameraPosition.xz));
+
+    // The camera column can lie behind a frustum plane even while the viewer is underwater.
+    if (!ownsCameraColumn) {
+        // Stage 1 fast reject against purely vertical frustum planes (|plane.y| <= 1e-5).
+        [unroll]
+        for (uint planeIndex = 0u; planeIndex < 6u; ++planeIndex) {
+            const float4 plane = uniforms.frustumPlanes[planeIndex];
+            if (abs(plane.y) <= 1.0e-5) {
+                const float extremeEast = (plane.x >= 0.0) ? maximumEastMeters : minimumEastMeters;
+                const float extremeSouth = (plane.z >= 0.0) ? maximumWorldSouthMeters : minimumWorldSouthMeters;
+                if (plane.x * extremeEast + plane.z * extremeSouth + plane.w < -1.0e-4) {
+                    return;
+                }
             }
         }
     }
@@ -863,7 +747,6 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
         }
     }
 
-    const float3 cameraPosition = uniforms.cameraPositionAndPlanetRadius.xyz;
     const float3 lightDirection = uniforms.shadowLightDirectionAndMode.xyz;
     PieceWallDecisions decisions[4];
     uint emittedQuadCount = 0u;
@@ -887,6 +770,12 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
         const float pSE = bilerpQuad(cornerH_SW, cornerH_SE, cornerH_NE, cornerH_NW, u1, v0);
         const float pNE = bilerpQuad(cornerH_SW, cornerH_SE, cornerH_NE, cornerH_NW, u1, v1);
         const float pNW = bilerpQuad(cornerH_SW, cornerH_SE, cornerH_NE, cornerH_NW, u0, v1);
+
+        if (ownsCameraColumn && containsSurfacePoint(piece, cameraPosition.xz)) {
+            // Use the top of the clipped piece before culling and allocation. It has its own triangle diagonal.
+            const uint columnIndex = domainIndex * kCellsPerDomain + northCell * kDomainDimension + eastCell;
+            sampleCameraSubmergence(columnIndex, cameraPosition, piece, float4(pSW, pSE, pNE, pNW));
+        }
 
         PieceWallDecisions d;
         d.emitEast = false;
