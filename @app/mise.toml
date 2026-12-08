@@ -38,3 +38,7 @@ if otool -L ../.out/app/derivean | tail -n +2 | grep -v -E '^[[:space:]]+(/Syste
 fi
 echo "OK: 100% single-binary static link (system frameworks only)."
 """
+
+[tasks.test-sphere-geometry]
+description = "Build and run the production sphere geometry shader contract in a separate GPU test binary"
+run = "([ -f .xmake/macosx/arm64/xmake.conf ] || xmake f -m release -y) && xmake build derivean-sphere-geometry-tests && xmake run derivean-sphere-geometry-tests"

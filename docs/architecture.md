@@ -13,6 +13,10 @@ On macOS, install the Xcode Metal Toolchain with `xcodebuild -downloadComponent 
 | [@render](../@render) | SDL_GPU resources, authoritative planetary evolution, GPU frame submission and readback, globe, map and sky rendering. |
 | [@app](../@app) | SDL desktop input, frame scheduling and RmlUi diagnostic HUD. |
 
+## Fixed surface geometry
+
+The [cubed-sphere geometry contract](sphere-surface-geometry.md) defines persistent fine-surface addresses, edge ownership, GPU metrics and the SCVT interpolation layout.
+
 ## Matter and the GPU pass graph
 
 `GpuPlanetCellState` (112 B) and `GpuPlanetMantleLayerState` (96 B) form one planet state per SCVT cell. `PlanetContinuumEdgeFlux` and `PlanetContinuumCellUpdate` evolve the live planet. `PlanetRadiativeJump` evolves the same state on geological quanta alongside mantle diffusion. Both graphs come from the production pass specifications and current `PlanetConfiguration`. The compiler validates dependencies and dispatch bindings and requires thermodynamic equilibration after any write to total enthalpy. Optional processes may be disabled individually. The same dispatch operates in production, diagnostics and GPU tests.

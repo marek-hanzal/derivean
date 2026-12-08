@@ -47,6 +47,7 @@ void releaseGpuSimulationResources(GpuSimulationResources& resources) noexcept {
     releaseBufferIfValid(device, resources.materialTableBuffer);
     releaseBufferIfValid(device, resources.planetEdgeBuffer);
     releaseBufferIfValid(device, resources.planetTopologyBuffer);
+    releaseBufferIfValid(device, resources.planetDelaunayTopologyBuffer);
     releaseBufferIfValid(device, resources.planetGlobeVertexBuffer);
     releaseBufferIfValid(device, resources.orbitalGlobeBoundsBuffer);
     releaseBufferIfValid(device, resources.planetEdgeFluxBuffer);

@@ -32,6 +32,7 @@ struct GpuSimulationResources {
     static constexpr std::uint32_t kPlanetBufferSlotCount = 3U;
     SDL_GPUBuffer* materialTableBuffer = nullptr;
     SDL_GPUBuffer* planetEdgeBuffer = nullptr;
+    SDL_GPUBuffer* planetDelaunayTopologyBuffer = nullptr;
     SDL_GPUBuffer* planetTopologyBuffer = nullptr;
     SDL_GPUBuffer* planetGlobeVertexBuffer = nullptr;
     SDL_GPUBuffer* orbitalGlobeBoundsBuffer = nullptr;
@@ -64,6 +65,7 @@ struct GpuSimulationResources {
     std::optional<PlanetReadbackMetadata> recordedPlanetReadback;
 
     std::uint32_t planetCellCount = 0U;
+    std::uint32_t planetDelaunayTriangleCount = 0U;
     std::uint32_t planetEdgeCount = 0U;
     std::uint32_t planetGlobeVertexCount = 0U;
     std::uint32_t orbitalGlobeBoundsCount = 0U;

@@ -3,6 +3,7 @@
 
 #include "gpu/fn/BuildGpuMaterialTable.hpp"
 #include "gpu/fn/BuildGpuPlanetBuffers.hpp"
+#include "gpu/fn/BuildGpuPlanetDelaunayTopology.hpp"
 #include "gpu/fn/BuildGpuPlanetGlobeVertices.hpp"
 #include "gpu/fn/ReleaseGpuSimulationResources.hpp"
 #include "planet/mantle/fn/PlanetMantleDiffusionSchedule.hpp"
@@ -73,6 +74,14 @@ bool initializeGpuSimulationResources(
         return false;
     }
 
+    const auto delaunayTopology = engine::gpu::buildGpuPlanetDelaunayTopology(worldState.planetGrid);
+    if (delaunayTopology.empty()) {
+        std::fprintf(stderr, "[render] Invalid GPU Delaunay topology.\n");
+        releaseGpuSimulationResources(resources);
+        return false;
+    }
+    resources.planetDelaunayTriangleCount = static_cast<std::uint32_t>(delaunayTopology.size());
+
     const auto materialTable = engine::gpu::buildGpuMaterialParametersTable(worldState.planetConfiguration);
     const auto edgeGeometry = engine::gpu::buildGpuPlanetEdgeGeometry(worldState.planetGrid);
     const auto cellTopology = engine::gpu::buildGpuPlanetCellTopology(
@@ -121,6 +130,10 @@ bool initializeGpuSimulationResources(
     );
     resources.planetEdgeBuffer = graphicsDevice.createInitializedStorageBuffer(SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ, edgeGeometry.data(), edgeBytes);
     resources.planetTopologyBuffer = graphicsDevice.createInitializedStorageBuffer(SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ, cellTopology.data(), topologyBytes);
+    resources.planetDelaunayTopologyBuffer = graphicsDevice.createInitializedStorageBuffer(
+        SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ, delaunayTopology.data(),
+        static_cast<std::uint32_t>(delaunayTopology.size() * sizeof(engine::gpu::GpuPlanetDelaunayTriangleTopology))
+    );
     resources.planetGlobeVertexBuffer = graphicsDevice.createInitializedStorageBuffer(SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ, globeVertices.data(), globeVertexBytes);
     resources.orbitalGlobeBoundsBuffer = graphicsDevice.createInitializedStorageBuffer(
         SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ, globeBounds.data(),
@@ -161,7 +174,8 @@ bool initializeGpuSimulationResources(
             (resources.planetMantleLayerBuffers[slotIndex] != nullptr);
     }
     if (resources.materialTableBuffer == nullptr || resources.planetEdgeBuffer == nullptr ||
-        resources.planetTopologyBuffer == nullptr || resources.planetGlobeVertexBuffer == nullptr ||
+        resources.planetTopologyBuffer == nullptr || resources.planetDelaunayTopologyBuffer == nullptr ||
+        resources.planetGlobeVertexBuffer == nullptr ||
         resources.orbitalGlobeBoundsBuffer == nullptr ||
         resources.planetEdgeFluxBuffer == nullptr || !allPlanetStateBuffersCreated ||
         resources.planetMantleDiffusionStencilBuffer == nullptr ||

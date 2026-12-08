@@ -42,6 +42,9 @@ target("derivean-render")
         local shaderFiles = os.files(path.join(shaderIncludeDirectory, "**.slang"))
         table.sort(shaderFiles)
         local latestHeaderMtime = os.mtime(sharedWaterViscosity)
+        for _, sharedHeader in ipairs(os.files(path.join(simulationIncludeDirectory, "surface/geometry/constant/*.inc"))) do
+            latestHeaderMtime = math.max(latestHeaderMtime, os.mtime(sharedHeader))
+        end
         local compilationRecipeMtime = os.mtime(path.join(renderDirectory, "xmake.lua"))
         for _, candidatePath in ipairs(shaderFiles) do
             local candidateName = path.filename(candidatePath)
