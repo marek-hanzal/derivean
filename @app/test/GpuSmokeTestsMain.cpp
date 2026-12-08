@@ -1,4 +1,4 @@
-// Cohesive native GPU test runner and benchmark harness with --fast, --only <suite> filter, and per-suite timings (723 lines).
+// Cohesive native GPU test runner and benchmark harness with --fast, --only <suite> filter, and per-suite timings (726 lines).
 #include "AblationExperimentDurationContractTests.hpp"
 #include "CameraSubmergenceTests.hpp"
 #include "DepthTargetResizeTests.hpp"
@@ -17,6 +17,7 @@
 #include "SurfaceBedrockEditTests.hpp"
 #include "SurfaceEditAnchorTests.hpp"
 #include "SurfaceFilmThermalContractTests.hpp"
+#include "SurfaceLocalRefluxTests.hpp"
 #include "SurfaceInteriorShiftTests.hpp"
 #include "SurfaceProbeSamplingTests.hpp"
 #include "SurfaceReadbackRetryTests.hpp"
@@ -142,6 +143,8 @@ int main(int argumentCount, char** argumentValues) {
             ok = application::test::verifyProbeReadbackMapRecovery(graphicsDevice);
         } else if (std::strcmp(suiteName, "seams") == 0) {
             ok = application::test::verifySurfaceSeamsMaterialIdentityAndBoundary88To90(graphicsDevice);
+        } else if (std::strcmp(suiteName, "surface-local-reflux") == 0) {
+            ok = application::test::verifyLocalSurfaceReflux(graphicsDevice);
         } else if (std::strcmp(suiteName, "anchor") == 0) {
             ok = application::test::verifyReplayAnchorAndPostJumpSync81And87(graphicsDevice);
         } else if (std::strcmp(suiteName, "fly-support") == 0) {
