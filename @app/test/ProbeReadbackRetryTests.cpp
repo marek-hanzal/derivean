@@ -113,7 +113,54 @@ bool verifyProbeReadbackRetry(
         "[test-239] Wrapped cursor: used free slot=%d, newer result superseded unread slot=%d\n",
         reusedFreeSlot, supersededUnreadProbe
     );
-    return reusedFreeSlot && supersededUnreadProbe;
+    if (!reusedFreeSlot || !supersededUnreadProbe) {
+        return false;
+    }
+
+    constexpr auto ringSlotCount = static_cast<std::uint32_t>(gpu::GpuSimulationResources::kProbeRingSlotCount);
+    constexpr float firstEastMeters = 5.0f;
+    const auto wrappedSlot = resources.nextProbeBufferIndex;
+    const auto publishedBeforeWrap = resources.publishedProbeSequence;
+    for (std::uint32_t frameIndex = 0; frameIndex < ringSlotCount; ++frameIndex) {
+        if (!submitProbe(firstEastMeters + static_cast<float>(frameIndex), frameIndex == 0U)) {
+            return false;
+        }
+    }
+    SDL_GPUFence* wrappedSharedFence = resources.probeFences[wrappedSlot];
+    if (!SDL_WaitForGPUIdle(resources.gpuDevice) || countPendingProbes() != ringSlotCount ||
+        resources.nextProbeBufferIndex != wrappedSlot || wrappedSharedFence == nullptr ||
+        resources.pendingPlanetReadbackFence != wrappedSharedFence ||
+        resources.publishedProbeSequence != publishedBeforeWrap) {
+        std::fprintf(stderr, "[test-300] Expected the submission cursor to wrap over a full completed ring.\n");
+        return false;
+    }
+
+    const auto firstRecoverySequence = resources.nextProbeSequence;
+    const float firstRecoveryEastMeters = firstEastMeters + static_cast<float>(ringSlotCount);
+    const float secondRecoveryEastMeters = firstRecoveryEastMeters + 1.0f;
+    SDL_GPUTransferBuffer* wrappedBuffer = std::exchange(resources.probeDownloadBuffers[wrappedSlot], nullptr);
+    const bool submittedFirstRecovery = submitProbe(firstRecoveryEastMeters);
+    const bool publishedLatestCompleted = publishedProbeMatches(firstRecoverySequence - 1ULL, firstRecoveryEastMeters - 1.0f);
+    const bool queuedFirstRecovery = submittedFirstRecovery &&
+        resources.lastDispatchedProbeSlot != wrappedSlot &&
+        resources.nextProbeSequence == firstRecoverySequence + 1ULL;
+    const bool submittedSecondRecovery = submitProbe(secondRecoveryEastMeters);
+    const bool queuedSecondRecovery = submittedSecondRecovery &&
+        resources.lastDispatchedProbeSlot != wrappedSlot &&
+        resources.nextProbeSequence == firstRecoverySequence + 2ULL;
+    const bool preservedSharedFence = resources.pendingPlanetReadbackFence == wrappedSharedFence;
+    const bool publishedSecondRecovery = gpu::harvestCompletedProbeSlots(resources, worldState, true) &&
+        publishedProbeMatches(firstRecoverySequence + 1ULL, secondRecoveryEastMeters) && countPendingProbes() == 0U;
+    resources.probeDownloadBuffers[wrappedSlot] = wrappedBuffer;
+    const bool publishedPlanetSnapshot = gpu::harvestCompletedPlanetReadback(resources, worldState, true) &&
+        resources.pendingPlanetReadbackFence == nullptr;
+    std::printf(
+        "[test-300] Full-ring wrap: latest completed=%d, queued frames=%d/%d, newest published=%d, shared planet fence=%d\n",
+        publishedLatestCompleted, queuedFirstRecovery, queuedSecondRecovery, publishedSecondRecovery,
+        preservedSharedFence && publishedPlanetSnapshot
+    );
+    return publishedLatestCompleted && queuedFirstRecovery && queuedSecondRecovery &&
+        publishedSecondRecovery && preservedSharedFence && publishedPlanetSnapshot;
 }
 
 } // namespace

@@ -51,6 +51,17 @@ glm::vec2 computeOrbitalFlatMapScale(
     return glm::vec2{scaleX, scaleY};
 }
 
+float clampOrbitalFlatMapCenterLatitude(
+    float centerLatitudeRadians,
+    float verticalProjectionScale
+) noexcept {
+    constexpr float poleLatitudeRadians = std::numbers::pi_v<float> * 0.5f;
+    // One viewport half-height spans the inverse projection scale in fractions of a pole latitude.
+    const float maximumCenterLatitudeRadians =
+        poleLatitudeRadians * (1.0f - 1.0f / std::max(verticalProjectionScale, 1.0f));
+    return std::clamp(centerLatitudeRadians, -maximumCenterLatitudeRadians, maximumCenterLatitudeRadians);
+}
+
 GlobeRaycastHit raycastOrbitalFlatMap(
     float normalizedScreenX,
     float normalizedScreenY,

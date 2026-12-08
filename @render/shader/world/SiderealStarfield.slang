@@ -14,8 +14,38 @@ struct SiderealStarPixel {
     float3 downProjectionNumerator;
     float3 projectionDenominator;
     float2 profileHalfWidthPixels;
-    float inversePixelSolidAngle;
 };
+
+float projectedStarPixelSolidAngle(
+    float3 centerRay, float3 rightPerPixel, float3 downPerPixel, float absoluteDeterminant
+) {
+    const float3 halfRight = 0.5 * rightPerPixel;
+    const float3 halfDown = 0.5 * downPerPixel;
+    const float3 upperLeft = centerRay - halfRight - halfDown;
+    const float3 upperRight = centerRay + halfRight - halfDown;
+    const float3 lowerRight = centerRay + halfRight + halfDown;
+    const float3 lowerLeft = centerRay - halfRight + halfDown;
+    const float4 inverseLengths = rsqrt(float4(
+        dot(upperLeft, upperLeft), dot(upperRight, upperRight),
+        dot(lowerRight, lowerRight), dot(lowerLeft, lowerLeft)
+    ));
+    const float3 unitUpperLeft = upperLeft * inverseLengths.x;
+    const float3 unitUpperRight = upperRight * inverseLengths.y;
+    const float3 unitLowerRight = lowerRight * inverseLengths.z;
+    const float3 unitLowerLeft = lowerLeft * inverseLengths.w;
+
+    // Each ray triangle uses van Oosterom & Strackee (1983), see docs/credits.md.
+    // Both unnormalized triple products equal the pixel determinant in magnitude. Reuse it to
+    // avoid crossing nearly parallel unit corner rays, which can lose precision at high resolutions.
+    const float diagonalDenominator = 1.0 + dot(unitUpperLeft, unitLowerRight);
+    const float upperDenominator = diagonalDenominator +
+        dot(unitUpperLeft, unitUpperRight) + dot(unitUpperRight, unitLowerRight);
+    const float lowerDenominator = diagonalDenominator +
+        dot(unitUpperLeft, unitLowerLeft) + dot(unitLowerLeft, unitLowerRight);
+    const float diagonalNumerator = absoluteDeterminant * inverseLengths.x * inverseLengths.z;
+    return 2.0 * (atan2(diagonalNumerator * inverseLengths.y, upperDenominator) +
+        atan2(diagonalNumerator * inverseLengths.w, lowerDenominator));
+}
 
 float3 hashStarCellToUnitTriple(float3 inputCoordinates) {
     float3 scrambled = frac(inputCoordinates * float3(0.1031, 0.1030, 0.0973));
@@ -100,7 +130,7 @@ float3 evaluateSiderealStarLayer(
             radiance += spectralTint * (coverage.x * coverage.y * magnitudeScale * peakStarRadiance);
         }
     }
-    return radiance * (starRadianceSolidAngle * pixel.inversePixelSolidAngle);
+    return radiance;
 }
 
 float3 evaluateSiderealStarfield(float3 celestialRay, float3 rayRightPerPixel, float3 rayDownPerPixel) {
@@ -117,7 +147,6 @@ float3 evaluateSiderealStarfield(float3 celestialRay, float3 rayRightPerPixel, f
     pixel.downProjectionNumerator = cross(celestialRay, rayRightPerPixel) * orientation;
     pixel.projectionDenominator = projectionNormal * orientation;
     pixel.profileHalfWidthPixels = max(0.5, starAngularHalfWidthRadians * planeDepth / rayLengthPerPixel);
-    pixel.inversePixelSolidAngle = planeDepth * planeDepth / projectionArea;
 
     // Enclose the rectangular pixel expanded by the profile's support with a conservative spherical cap.
     // Rays within that rectangle differ from the center ray by at most this ratio of lengths. The
@@ -151,5 +180,9 @@ float3 evaluateSiderealStarfield(float3 celestialRay, float3 rayRightPerPixel, f
         radiance += evaluateSiderealStarLayer(pixel, faceIdentifier, lowerFaceCoordinates, upperFaceCoordinates,
             136, 0.050, 0.22, 37.0);
     }
-    return radiance;
+    if (!any(radiance > 0.0)) return radiance;
+    const float pixelSolidAngle = projectedStarPixelSolidAngle(
+        celestialRay, rayRightPerPixel, rayDownPerPixel, abs(determinant)
+    );
+    return radiance * (starRadianceSolidAngle / pixelSolidAngle);
 }

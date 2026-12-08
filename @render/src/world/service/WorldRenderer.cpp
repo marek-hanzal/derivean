@@ -1,4 +1,4 @@
-// Records the world render passes together so the globe, local surface, horizon, shadows and sky share the same camera and render targets (1332 lines).
+// Records the world render passes together so the globe, local surface, horizon, shadows and sky share the same camera and render targets (1368 lines).
 #include "world/service/WorldRenderer.hpp"
 
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
@@ -36,6 +36,7 @@
 #include <cstring>
 #include <glm/common.hpp>
 #include <glm/geometric.hpp>
+#include <glm/vector_relational.hpp>
 #include <queue>
 #include <unordered_set>
 #include <utility>
@@ -314,7 +315,6 @@ bool WorldRenderer::initialize(const device::GraphicsDevice& graphicsDevice) {
     samplerInfo.address_mode_v = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
     samplerInfo.address_mode_w = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
     shadowNearestClampSampler_ = SDL_CreateGPUSampler(gpuDevice_, &samplerInfo);
-    shadowMapsInitialized_ = false;
 
     surfaceEmitQuadsPipeline_ = graphicsDevice.acquireCachedComputePipeline(surfaceQuadEmissionPipelineSpecification);
     surfaceFinalizeQuadDrawPipeline_ =
@@ -387,6 +387,34 @@ bool WorldRenderer::initialize(const device::GraphicsDevice& graphicsDevice) {
     const SurfaceQuadDrawCommand resetCommand{};
     std::memcpy(mappedReset, &resetCommand, sizeof(resetCommand));
     SDL_UnmapGPUTransferBuffer(gpuDevice_, indirectResetTransferBuffer_);
+
+    // Queue texture initialization independently so a cancelled first frame cannot discard the clears.
+    SDL_GPUCommandBuffer* shadowInitialization = SDL_AcquireGPUCommandBuffer(gpuDevice_);
+    if (shadowInitialization == nullptr) {
+        std::fprintf(stderr, "[render] Failed to acquire the shadow initialization command buffer: %s\n", SDL_GetError());
+        shutdown();
+        return false;
+    }
+    for (SDL_GPUTexture* shadowMap : shadowMapTextures_) {
+        SDL_GPUDepthStencilTargetInfo clearTarget{};
+        clearTarget.texture = shadowMap;
+        clearTarget.clear_depth = 1.0f;
+        clearTarget.load_op = SDL_GPU_LOADOP_CLEAR;
+        clearTarget.store_op = SDL_GPU_STOREOP_STORE;
+        SDL_GPURenderPass* clearPass = SDL_BeginGPURenderPass(shadowInitialization, nullptr, 0U, &clearTarget);
+        if (clearPass == nullptr) {
+            std::fprintf(stderr, "[render] Failed to record a shadow map clear: %s\n", SDL_GetError());
+            SDL_CancelGPUCommandBuffer(shadowInitialization);
+            shutdown();
+            return false;
+        }
+        SDL_EndGPURenderPass(clearPass);
+    }
+    if (!SDL_SubmitGPUCommandBuffer(shadowInitialization)) {
+        std::fprintf(stderr, "[render] Failed to submit the shadow map clears: %s\n", SDL_GetError());
+        shutdown();
+        return false;
+    }
     return true;
 }
 
@@ -411,7 +439,6 @@ void WorldRenderer::shutdown() noexcept {
         SDL_ReleaseGPUSampler(gpuDevice_, shadowNearestClampSampler_);
         shadowNearestClampSampler_ = nullptr;
     }
-    shadowMapsInitialized_ = false;
     surfaceEmitQuadsPipeline_ = nullptr;
     surfaceFinalizeQuadDrawPipeline_ = nullptr;
     if (visibleQuadsBuffer_ != nullptr) {
@@ -488,7 +515,7 @@ void WorldRenderer::resolveHorizonSubmission(SDL_GPUCommandBuffer* commandBuffer
     }
 }
 
-void WorldRenderer::drawWorld(
+bool WorldRenderer::drawWorld(
     SDL_GPUCommandBuffer* commandBuffer,
     SDL_GPUTexture* colorTargetTexture,
     SDL_GPUTexture* depthTargetTexture,
@@ -500,8 +527,27 @@ void WorldRenderer::drawWorld(
     const glm::vec3& shadingDirectionUnit,
     float displayPixelScale
 ) const {
-    if (commandBuffer == nullptr || colorTargetTexture == nullptr || depthTargetTexture == nullptr) {
-        return;
+    if (commandBuffer == nullptr || colorTargetTexture == nullptr) {
+        return false;
+    }
+
+    SDL_GPUColorTargetInfo colorTarget{};
+    colorTarget.texture = colorTargetTexture;
+    colorTarget.clear_color = {0.015f, 0.014f, 0.022f, 1.0f};
+    colorTarget.load_op = SDL_GPU_LOADOP_CLEAR;
+    colorTarget.store_op = SDL_GPU_STOREOP_STORE;
+    const auto clearColorTarget = [&] {
+        // SDL submits an acquired swapchain target for presentation. Initialize its color even if
+        // the depth attachment was unavailable so a HUD pass may safely load this background.
+        SDL_GPURenderPass* clearPass = SDL_BeginGPURenderPass(commandBuffer, &colorTarget, 1U, nullptr);
+        if (clearPass == nullptr) {
+            return false;
+        }
+        SDL_EndGPURenderPass(clearPass);
+        return true;
+    };
+    if (depthTargetTexture == nullptr) {
+        return clearColorTarget();
     }
     if (horizonUploadCommandBuffer_ != nullptr && horizonUploadCommandBuffer_ != commandBuffer) {
         resolveHorizonSubmission(horizonUploadCommandBuffer_, false);
@@ -579,7 +625,7 @@ void WorldRenderer::drawWorld(
         }
         SDL_GPUCopyPass* resetPass = SDL_BeginGPUCopyPass(commandBuffer);
         if (resetPass == nullptr) {
-            return;
+            return clearColorTarget();
         }
         resetIndirectQuadDraw(resetPass);
         SDL_GPUTransferBufferLocation submergenceResetSource{cameraSubmergenceResetTransferBuffer_, 0U};
@@ -858,9 +904,10 @@ void WorldRenderer::drawWorld(
         solarIrradianceScale
     );
 
-    // 4-cascade curved-horizon CSM shadow pass straight from authoritative GPU surfaceStates (D0..D3).
+    // The terrain shader uses cascade visibility only for direct sunlight.
+    const bool hasDirectSunlight = glm::any(glm::greaterThan(skyLight.sunDirect, glm::vec3{0.0f}));
     ShadowCascadeDrawPlan shadowPlan{};
-    if (!isOrbitalGlobe && drawLocalSurfaceDomains && surfaceShadowPipeline_ != nullptr) {
+    if (!isOrbitalGlobe && drawLocalSurfaceDomains && surfaceShadowPipeline_ != nullptr && hasDirectSunlight) {
         shadowPlan = buildShadowCascadeDrawPlan(
             residentSurfaceCameraPositionMeters,
             skyLight.sunDirectionEnu,
@@ -881,7 +928,7 @@ void WorldRenderer::drawWorld(
             shadowPlan.fragmentUniforms.lightViewProjectionMatrices[0],
             glm::vec4{skyLight.sunDirectionEnu, 1.0f}, 1U
         )) {
-        return;
+        return clearColorTarget();
     }
 
     if (shadowPlan.shadowsActive && surfaceShadowPipeline_ != nullptr) {
@@ -898,6 +945,9 @@ void WorldRenderer::drawWorld(
             shadowDepthTarget.store_op = SDL_GPU_STOREOP_STORE;
 
             SDL_GPURenderPass* shadowPass = SDL_BeginGPURenderPass(commandBuffer, nullptr, 0U, &shadowDepthTarget);
+            if (shadowPass == nullptr) {
+                return clearColorTarget();
+            }
             SDL_BindGPUGraphicsPipeline(shadowPass, surfaceShadowPipeline_);
             SDL_BindGPUVertexStorageBuffers(shadowPass, 0U, shadowVertexBuffers, 3U);
             for (std::uint32_t d = 0U; d < shadowPlan.cascadeDrawCounts[c]; ++d) {
@@ -920,18 +970,6 @@ void WorldRenderer::drawWorld(
             }
             SDL_EndGPURenderPass(shadowPass);
         }
-        shadowMapsInitialized_ = true;
-    } else if (!shadowMapsInitialized_) {
-        for (std::uint32_t c = 0U; c < kShadowCascadeCount; ++c) {
-            SDL_GPUDepthStencilTargetInfo clearDepthTarget{};
-            clearDepthTarget.texture = shadowMapTextures_[c];
-            clearDepthTarget.clear_depth = 1.0f;
-            clearDepthTarget.load_op = SDL_GPU_LOADOP_CLEAR;
-            clearDepthTarget.store_op = SDL_GPU_STOREOP_STORE;
-            SDL_GPURenderPass* clearPass = SDL_BeginGPURenderPass(commandBuffer, nullptr, 0U, &clearDepthTarget);
-            SDL_EndGPURenderPass(clearPass);
-        }
-        shadowMapsInitialized_ = true;
     }
 
     if (!isOrbitalGlobe && drawLocalSurfaceDomains && surfaceEmitQuadsPipeline_ != nullptr) {
@@ -939,7 +977,7 @@ void WorldRenderer::drawWorld(
             // The light pass has consumed its quads. Reuse the same buffers for the visible mesh.
             SDL_GPUCopyPass* resetPass = SDL_BeginGPUCopyPass(commandBuffer);
             if (resetPass == nullptr) {
-                return;
+                return clearColorTarget();
             }
             resetIndirectQuadDraw(resetPass);
             SDL_EndGPUCopyPass(resetPass);
@@ -947,15 +985,9 @@ void WorldRenderer::drawWorld(
         if (!emitSurfaceQuads(
                 residentSurfaceViewProjectionMatrix, glm::vec4{0.0f}, engine::gpu::gpuSurfaceDomainCount
             )) {
-            return;
+            return clearColorTarget();
         }
     }
-
-    SDL_GPUColorTargetInfo colorTarget{};
-    colorTarget.texture = colorTargetTexture;
-    colorTarget.clear_color = {0.015f, 0.014f, 0.022f, 1.0f};
-    colorTarget.load_op = SDL_GPU_LOADOP_CLEAR;
-    colorTarget.store_op = SDL_GPU_STOREOP_STORE;
 
     SDL_GPUDepthStencilTargetInfo depthTarget{};
     depthTarget.texture = depthTargetTexture;
@@ -964,6 +996,9 @@ void WorldRenderer::drawWorld(
     depthTarget.store_op = SDL_GPU_STOREOP_STORE;
 
     SDL_GPURenderPass* renderPass = SDL_BeginGPURenderPass(commandBuffer, &colorTarget, 1U, &depthTarget);
+    if (renderPass == nullptr) {
+        return clearColorTarget();
+    }
 
     const auto wrapGrainCoord = [](double meters) noexcept -> float {
         constexpr double kRepeat = 4096.0;
@@ -1327,6 +1362,7 @@ void WorldRenderer::drawWorld(
             kOrbitalGlobeSubdivision, markerDisplayScale
         );
     }
+    return true;
 }
 
 } // namespace derivean::render::world

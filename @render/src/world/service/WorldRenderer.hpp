@@ -27,7 +27,8 @@ public:
     bool initialize(const device::GraphicsDevice& graphicsDevice);
     void shutdown() noexcept;
 
-    void drawWorld(
+    // True when the color target is ready to load, including the clear-only frame without a depth attachment.
+    bool drawWorld(
         SDL_GPUCommandBuffer* commandBuffer,
         SDL_GPUTexture* colorTargetTexture,
         SDL_GPUTexture* depthTargetTexture,
@@ -56,7 +57,6 @@ private:
 
     std::array<SDL_GPUTexture*, kShadowCascadeCount> shadowMapTextures_{};
     SDL_GPUSampler* shadowNearestClampSampler_ = nullptr;
-    mutable bool shadowMapsInitialized_ = false;
 
     SDL_GPUBuffer* visibleQuadsBuffer_ = nullptr;
     SDL_GPUBuffer* indirectDrawCommandBuffer_ = nullptr;
