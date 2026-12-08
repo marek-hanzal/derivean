@@ -146,7 +146,6 @@ bool verifyDeferredLandingSurvivesFrameCancellation(
             return false;
         }
     }
-    switchActiveViewMode(worldState, ViewMode::OrbitalGlobe);
     queueOrbitalTimeWarpDuration(worldState, requestedWarpSeconds);
     const auto clockBeforeLanding = readWorldSimulationClock(worldState);
     const auto macroEpochBeforeLanding = worldState.orbitalMacroEpoch;

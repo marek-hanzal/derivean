@@ -3,6 +3,7 @@
 #include "time/fn/SimulationClockOperations.hpp"
 #include "world/time/fn/CancelOrbitalTimeWarp.hpp"
 #include "world/time/fn/WorldSimulationClock.hpp"
+#include "world/transition/fn/RequestSurfaceTransition.hpp"
 #include "world/type/SimulationWorldState.hpp"
 
 namespace derivean::engine::world {
@@ -12,14 +13,14 @@ void cancelOrbitalTimeWarp(SimulationWorldState& worldState) noexcept {
 }
 
 void queueOrbitalTimeWarpDuration(SimulationWorldState& worldState, double durationSeconds) noexcept {
-    if (!std::isfinite(durationSeconds) || durationSeconds <= 0.0 ||
-        worldState.activeViewMode != camera::ViewMode::OrbitalGlobe || worldState.orbitalTimeJump) {
+    if (!std::isfinite(durationSeconds) || durationSeconds <= 0.0 || worldState.orbitalTimeJump) {
         return;
     }
     const auto startClock = readWorldSimulationClock(worldState);
     const auto targetClock = simulation::time::advanceSimulationClock(startClock, durationSeconds);
     if (std::isfinite(simulation::time::toTotalSeconds(targetClock)) &&
         simulation::time::compareSimulationClocks(targetClock, startClock) > 0) {
+        switchActiveViewMode(worldState, camera::ViewMode::OrbitalGlobe);
         worldState.orbitalTimeJump = OrbitalTimeJump{startClock, targetClock};
     }
 }
