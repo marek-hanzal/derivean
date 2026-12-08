@@ -5,7 +5,7 @@
 [shader("fragment")]
 float4 fsMain(MarkerVertex input) : SV_Target {
     const float distancePixels = orbitalPlayerArrowDistance(
-        input.offsetPixels, input.headingPixels, input.displayPixelScale
+        input.offsetPixels, normalize(input.headingPixels), input.displayPixelScale
     );
     const float2 coverage = orbitalPlayerArrowCoverage(distancePixels, input.displayPixelScale);
     const float outlineOpacity = coverage.x * (1.0 - coverage.y);

@@ -1,6 +1,7 @@
 #include "OrbitalPlayerCompassContractTests.hpp"
 
 #include "OrbitalFrameCapture.hpp"
+#include "OrbitalPolarCompassTests.hpp"
 
 #include "device/service/GraphicsDevice.hpp"
 #include "globe/fn/RaycastPlanetGlobe.hpp"
@@ -219,6 +220,7 @@ bool verifyOrbitalPlayerCompassMarker(const render::device::GraphicsDevice& grap
             );
             passed &= valid;
         }
+        passed &= verifyPolarCompassSilhouettes(frame, renderer, simulation, world, width, height, pixelScale);
     }
     const auto [smallest, largest] = std::minmax_element(originalDensity.begin(), originalDensity.end(),
         [](const CompassFootprint& left, const CompassFootprint& right) { return left.logicalArea < right.logicalArea; });
