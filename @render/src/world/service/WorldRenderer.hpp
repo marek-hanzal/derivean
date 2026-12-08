@@ -56,7 +56,6 @@ private:
 
     std::array<SDL_GPUTexture*, kShadowCascadeCount> shadowMapTextures_{};
     SDL_GPUSampler* shadowNearestClampSampler_ = nullptr;
-    mutable bool shadowMapsInitialized_ = false;
 
     SDL_GPUBuffer* visibleQuadsBuffer_ = nullptr;
     SDL_GPUBuffer* indirectDrawCommandBuffer_ = nullptr;
