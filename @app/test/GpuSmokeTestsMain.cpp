@@ -1,5 +1,6 @@
-// Cohesive native GPU test runner and benchmark harness with --fast, --only <suite> filter, and per-suite timings (644 lines).
+// Cohesive native GPU test runner and benchmark harness with --fast, --only <suite> filter, and per-suite timings (651 lines).
 #include "AblationExperimentDurationContractTests.hpp"
+#include "DepthTargetResizeTests.hpp"
 #include "FlatMapProjectionContractTests.hpp"
 #include "GpuContractTests.hpp"
 #include "HorizonLithologyContractTests.hpp"
@@ -145,6 +146,8 @@ int main(int argumentCount, char** argumentValues) {
             ok = application::test::verifyLiveTemperatureRate(graphicsDevice);
         } else if (std::strcmp(suiteName, "crust-age") == 0) {
             ok = application::test::verifyCrustAgePrecision(graphicsDevice);
+        } else if (std::strcmp(suiteName, "depth-target-resize") == 0) {
+            ok = application::test::verifyDepthTargetResize(graphicsDevice);
         } else if (std::strcmp(suiteName, "horizon-submission") == 0) {
             ok = application::test::verifyHorizonSubmissionRecovery(graphicsDevice);
         } else if (std::strcmp(suiteName, "lighting") == 0) {
@@ -242,9 +245,9 @@ int main(int argumentCount, char** argumentValues) {
     colorTargetInfo.num_levels = 1U;
     colorTargetInfo.sample_count = SDL_GPU_SAMPLECOUNT_1;
     SDL_GPUTexture* offscreenColor = SDL_CreateGPUTexture(graphicsDevice.deviceHandle(), &colorTargetInfo);
-    graphicsDevice.ensureDepthTargetSize(640U, 360U);
+    auto* offscreenDepth = graphicsDevice.prepareDepthTarget(640U, 360U);
 
-    const bool renderSucceeded = (offscreenColor != nullptr);
+    const bool renderSucceeded = offscreenColor != nullptr && offscreenDepth != nullptr;
     const double initialLatitude = worldState.surfaceAnchor.latitudeDegrees;
 
     constexpr int benchmarkFrameCount = 30;
@@ -303,7 +306,7 @@ int main(int argumentCount, char** argumentValues) {
         worldRenderer.drawWorld(
             commandBuffer,
             offscreenColor,
-            graphicsDevice.depthTexture(),
+            offscreenDepth,
             {colorTargetInfo.width, colorTargetInfo.height},
             gpuSimulationEngine,
             worldState,
@@ -345,7 +348,7 @@ int main(int argumentCount, char** argumentValues) {
         worldRenderer.drawWorld(
             globeCommandBuffer,
             offscreenColor,
-            graphicsDevice.depthTexture(),
+            offscreenDepth,
             {colorTargetInfo.width, colorTargetInfo.height},
             gpuSimulationEngine,
             worldState,
@@ -415,6 +418,9 @@ int main(int argumentCount, char** argumentValues) {
     });
     const bool surfaceReadbackVerified = runTimedSuite("landingReadback156", [&]() {
         return application::test::verifySurfaceReadbackRetry(graphicsDevice);
+    });
+    const bool depthTargetResizeVerified = runTimedSuite("depthTargetResize296", [&]() {
+        return application::test::verifyDepthTargetResize(graphicsDevice);
     });
     const bool horizonSubmissionVerified = runTimedSuite("horizonSubmission270", [&]() {
         return application::test::verifyHorizonSubmissionRecovery(graphicsDevice);
@@ -560,6 +566,7 @@ int main(int argumentCount, char** argumentValues) {
         landingWarpVerified &&
         landingMaterializationVerified &&
         surfaceReadbackVerified &&
+        depthTargetResizeVerified &&
         horizonSubmissionVerified &&
         radiativeCoolingVerified &&
         asyncReadbackVerified &&
