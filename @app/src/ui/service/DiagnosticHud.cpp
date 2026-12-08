@@ -98,6 +98,7 @@ bool DiagnosticHud::initialize(
 
 void DiagnosticHud::shutdown() noexcept {
     granularSlopeControls_.reset();
+    granularPileControls_.reset();
     inclinedShearControls_.reset();
     plasticShearControls_.reset();
     connectedColumnControls_.reset();

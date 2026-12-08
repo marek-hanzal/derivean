@@ -1,51 +1,21 @@
 #include "granular-slope-inspector/fn/PublishGranularSlopeReadings.hpp"
 
+#include "granular-profile-drawing/fn/SetGranularProfileGeometry.hpp"
 #include "granular-slope-inspector/constant/GranularSlopeFixture.hpp"
 #include "ui/binding/fn/SetDocumentElementNumber.hpp"
 
-#include <cmath>
-#include <cstdio>
 #include <numbers>
 
 namespace derivean::application::ui {
-
-namespace {
-
-bool setFillHeight(Rml::ElementDocument& document, const char* identifier, double heightMeters) {
-    auto* fill = document.GetElementById(identifier);
-    if (fill == nullptr) {
-        return false;
-    }
-    char height[32];
-    std::snprintf(height, sizeof(height), "%.5f%%", 100.0 * heightMeters / granularSlopeFixtureWidthMeters);
-    return fill->SetProperty("height", height);
-}
-
-bool setSlopeLine(Rml::ElementDocument& document, const simulation::granularSlope::GranularSlopeReadings& profile) {
-    auto* line = document.GetElementById("granular-slope-line");
-    if (line == nullptr) {
-        return false;
-    }
-    // Both plot axes share the same scale, so the line passes through the centers of the cell surfaces.
-    const double heightDifference = profile.leftHeightMeters - profile.rightHeightMeters;
-    const double lineLength = std::hypot(granularSlopeFixtureGeometry.centerSpacingMeters, heightDifference);
-    char width[32];
-    char height[32];
-    char rotation[32];
-    std::snprintf(width, sizeof(width), "%.5f%%", 100.0 * lineLength / granularSlopeFixtureWidthMeters);
-    std::snprintf(height, sizeof(height), "%.5f%%", 100.0 * profile.leftHeightMeters / granularSlopeFixtureWidthMeters);
-    std::snprintf(rotation, sizeof(rotation), "rotate(%.5fdeg)", profile.slopeRadians * (180.0 / std::numbers::pi));
-    return line->SetProperty("width", width) && line->SetProperty("bottom", height) && line->SetProperty("transform", rotation);
-}
-
-} // namespace
 
 bool publishGranularSlopeReadings(Rml::ElementDocument& document,
     const simulation::granularSlope::GranularSlopeReadings& current,
     const simulation::granularSlope::GranularSlopeReadings& initial,
     const simulation::granularSlope::GranularSlopeState& state, double leftToRightMassKilograms) {
-    if (!setFillHeight(document, "granular-slope-left-fill", current.leftHeightMeters) ||
-        !setFillHeight(document, "granular-slope-right-fill", current.rightHeightMeters) || !setSlopeLine(document, current)) {
+    if (!setGranularFillHeight(document, "granular-slope-left-fill", current.leftHeightMeters, granularSlopeFixtureWidthMeters) ||
+        !setGranularFillHeight(document, "granular-slope-right-fill", current.rightHeightMeters, granularSlopeFixtureWidthMeters) ||
+        !setGranularSurfaceLine(document, "granular-slope-line", current.leftHeightMeters, current.rightHeightMeters,
+            granularSlopeFixtureGeometry.centerSpacingMeters, granularSlopeFixtureWidthMeters)) {
         return false;
     }
 

@@ -187,6 +187,14 @@ The laboratory fixture uses the mean start and stop angles of aquarium sand from
 
 Relax checks the starting angle. If the pair exceeds it, one transfer lowers the donor and raises the receiver to the measured stopping grade. With $\Delta h$ the initial height difference and $\Delta h_{\mathrm{stop}}=d\tan\theta_{\mathrm{stop}}$, the transferred mass is $\rho_{\mathrm{bulk}}A(|\Delta h|-\Delta h_{\mathrm{stop}})/2$. The step represents the settled state after one avalanche. It keeps packing fixed and accounts for the gravitational work as frictional dissipation. Integrating the linearly falling head over the transferred mass gives $gm_{\mathrm{moved}}(|\Delta h|+\Delta h_{\mathrm{stop}})/2$. The inspector compares that with the independently measured change in gravitational energy, using each column's center of mass. [Granular transport references](credits.md#dry-granular-transport)
 
+### Dry granular pile
+
+Launch `derivean --granular-pile` to relax a central column through two shared faces on a flat bed. The fixture extends the dry slope by one cell, retaining the 69 mm spacing, 0.5 kg mean inventory per cell, and laboratory material thresholds. It uses three equal-footprint cells and 1.5 kg total. The two symmetric presets retain the previous grades.
+
+Cell masses are authoritative. Only outward slopes initially steeper than the starting angle can participate in this event. For either such face, its excess mass difference $e$ is the initial center-minus-neighbor mass difference less the difference at the stopping grade. When $q$ crosses that face and $q_{\mathrm{other}}$ crosses the opposite face, the initial mass difference falls by $2q+q_{\mathrm{other}}$. The two transfers are solved together. Each is bounded by zero and its single-face limit $e/2$. A face can settle through the lowering of the center alone. Symmetric faces each receive $e/3$. The center loses the sum of the two transfers in one update.
+
+The fixture treats the avalanche as a single settled step. With both transfers progressing proportionally, each driving height difference varies linearly over the step. Frictional work for each face is the mass moved times gravity times its mean initial and final driving height difference. The inspector compares their sum against the independent change in gravitational energy of all three columns. The model assumes fixed packing and outputs the settled mass profile and frictional dissipation for one outward event from the center. [Granular transport references](credits.md#dry-granular-transport)
+
 ## Module ownership
 
 | Module | Ownership |
