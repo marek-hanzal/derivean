@@ -90,6 +90,8 @@ The local crosshair ray starts its search at the eye. The side of the sampled su
 
 The asynchronous surface probe publishes the newest readable copy for the current anchor. A completed copy whose transfer buffer cannot be mapped stays in the ring until it can be read, a newer sample is published, or its anchor becomes stale. A wrapped write cursor can use another free slot while that copy is retained. When the wrapped cursor keeps an unread copy and has no writable alternative, the frame harvests the whole ring and tries slot selection again.
 
+The synchronous landing probe borrows the first free transfer buffer from the cursor and skips the slot reserved for the open frame’s pending readback. When all slots have fences, transition preparation polls the normal readbacks without waiting. Landing stays pending while no slot is free. A failed landing probe leaves unread copies, sequence numbers and the cursor unchanged.
+
 The local crosshair inspector waits for a probe from the current anchor after a reanchor. Locomotion can continue using its collision patch rebased onto the new anchor.
 
 ## Orbital geothermal flux map

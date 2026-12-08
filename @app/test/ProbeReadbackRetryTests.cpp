@@ -1,12 +1,15 @@
+// One shared GPU fixture covers probe ring mapping, origin publication, and recovery under slot pressure (320 lines).
 #include "GpuContractTests.hpp"
 
 #include "simulation/fn/GpuResourceFactory.hpp"
 #include "simulation/fn/GpuTransferOperations.hpp"
 #include "simulation/fn/PlanetComputeDispatch.hpp"
+#include "simulation/fn/SurfaceComputeDispatch.hpp"
 #include "simulation/fn/SurfaceRegionPersistence.hpp"
 #include "world/fn/SimulationWorldFunctions.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <utility>
 
@@ -19,22 +22,31 @@ bool verifyProbeReadbackRetry(
     engine::world::SimulationWorldState& worldState
 ) {
     namespace gpu = render::simulation;
-    const auto submitProbe = [&](float eastMeters, bool requestPlanetDiagnostics = false) {
+    const auto recordProbe = [&](float eastMeters, bool requestPlanetDiagnostics) {
         SDL_GPUCommandBuffer* commandBuffer = SDL_AcquireGPUCommandBuffer(resources.gpuDevice);
         if (commandBuffer == nullptr) {
             std::fprintf(stderr, "[test-239] Acquiring a probe command buffer failed: %s\n", SDL_GetError());
-            return false;
+            return commandBuffer;
         }
         gpu::dispatchFrameSimulation(
             commandBuffer, resources, persistence, worldState,
             0.0, {eastMeters, 1000.0f, 0.0f}, {0.0f, -1.0f, 0.0f}, requestPlanetDiagnostics
         );
+        return commandBuffer;
+    };
+    const auto submitRecordedProbe = [&](SDL_GPUCommandBuffer* commandBuffer, bool requestPlanetDiagnostics) {
+        if (commandBuffer == nullptr) {
+            return false;
+        }
         SDL_GPUFence* submittedFence = SDL_SubmitGPUCommandBufferAndAcquireFence(commandBuffer);
         gpu::trackSubmittedFence(resources, persistence, submittedFence, requestPlanetDiagnostics, &worldState);
         if (submittedFence == nullptr) {
             std::fprintf(stderr, "[test-239] Probe submission failed: %s\n", SDL_GetError());
         }
         return submittedFence != nullptr;
+    };
+    const auto submitProbe = [&](float eastMeters, bool requestPlanetDiagnostics = false) {
+        return submitRecordedProbe(recordProbe(eastMeters, requestPlanetDiagnostics), requestPlanetDiagnostics);
     };
     const auto publishedProbeMatches = [&](std::uint64_t sequence, float eastMeters) {
         const auto& probe = worldState.latestSurfaceProbeResult;
@@ -159,8 +171,131 @@ bool verifyProbeReadbackRetry(
         publishedLatestCompleted, queuedFirstRecovery, queuedSecondRecovery, publishedSecondRecovery,
         preservedSharedFence && publishedPlanetSnapshot
     );
-    return publishedLatestCompleted && queuedFirstRecovery && queuedSecondRecovery &&
-        publishedSecondRecovery && preservedSharedFence && publishedPlanetSnapshot;
+    if (!(publishedLatestCompleted && queuedFirstRecovery && queuedSecondRecovery &&
+          publishedSecondRecovery && preservedSharedFence && publishedPlanetSnapshot)) {
+        return false;
+    }
+
+    constexpr float faultProbeEastMeters = 20.0f;
+    const auto faultSlot = resources.nextProbeBufferIndex;
+    if (!submitProbe(faultProbeEastMeters, true) || !SDL_WaitForGPUIdle(resources.gpuDevice) ||
+        countPendingProbes() != 1U || resources.pendingPlanetReadbackFence != resources.probeFences[faultSlot]) {
+        std::fprintf(stderr, "[test-301] Expected one unread probe with a shared planet fence.\n");
+        return false;
+    }
+    const auto faultSequence = resources.probeSequences[faultSlot];
+    const auto publishedBeforeFault = resources.publishedProbeSequence;
+    const auto nextSequenceBeforeFault = resources.nextProbeSequence;
+    const auto cameraPositionBeforeFault = worldState.cameraState.surfacePositionMeters;
+    const auto fencesBeforeFault = resources.probeFences;
+    const auto sequencesBeforeFault = resources.probeSequences;
+    resources.nextProbeBufferIndex = faultSlot;
+    // Force seam re-upload to fail after slot selection while keeping the unread GPU bytes intact.
+    resources.probeHorizonSeamPatchCache = {};
+    auto* seamUploadBuffer = std::exchange(resources.probeHorizonSeamPatchUploadBuffer, nullptr);
+    const bool originPublishedDuringFault = gpu::publishAuthoritativeGpuOriginFootProbe(resources, worldState, true);
+    resources.probeHorizonSeamPatchUploadBuffer = seamUploadBuffer;
+    const bool unreadProbeRetained = resources.probeFences == fencesBeforeFault &&
+        resources.probeSequences == sequencesBeforeFault;
+    const bool faultStatePreserved = resources.nextProbeBufferIndex == faultSlot &&
+        resources.publishedProbeSequence == publishedBeforeFault &&
+        resources.nextProbeSequence == nextSequenceBeforeFault &&
+        worldState.cameraState.surfacePositionMeters == cameraPositionBeforeFault;
+    const bool recoveredFaultProbe = gpu::harvestCompletedProbeSlots(resources, worldState, true) &&
+        publishedProbeMatches(faultSequence, faultProbeEastMeters);
+    const bool recoveredFaultPlanet = resources.pendingPlanetReadbackFence == fencesBeforeFault[faultSlot] &&
+        gpu::harvestCompletedPlanetReadback(resources, worldState, true);
+    std::printf(
+        "[test-301] Origin dispatch failure: published=%d, retained unread=%d, preserved state=%d, "
+        "retry harvested=%d, shared planet fence=%d\n",
+        originPublishedDuringFault, unreadProbeRetained, faultStatePreserved, recoveredFaultProbe, recoveredFaultPlanet
+    );
+    if (originPublishedDuringFault || !unreadProbeRetained || !faultStatePreserved ||
+        !recoveredFaultProbe || !recoveredFaultPlanet) {
+        return false;
+    }
+
+    const auto occupiedSlot = resources.nextProbeBufferIndex;
+    if (!submitProbe(21.0f) || countPendingProbes() != 1U) {
+        return false;
+    }
+    resources.nextProbeBufferIndex = occupiedSlot;
+    const auto unavailableSlot = (occupiedSlot + 1U) % ringSlotCount;
+    const auto expectedOriginSlot = (occupiedSlot + 2U) % ringSlotCount;
+    const auto fencesBeforeOrigin = resources.probeFences;
+    const auto sequencesBeforeOrigin = resources.probeSequences;
+    const auto originSequence = resources.nextProbeSequence;
+    auto* unavailableBuffer = std::exchange(resources.probeDownloadBuffers[unavailableSlot], nullptr);
+    const bool originPublished = gpu::publishAuthoritativeGpuOriginFootProbe(resources, worldState, true);
+    resources.probeDownloadBuffers[unavailableSlot] = unavailableBuffer;
+    const auto& originResult = worldState.latestSurfaceProbeResult;
+    const auto& camera = worldState.cameraState;
+    const bool publishedLandingPatch = originPublished && originResult.patchValidFlag > 0.5f &&
+        std::isfinite(originResult.playerFootSurfaceHeightMeters) && !originResult.hasCrosshairRaySample &&
+        !originResult.hasRayMetadata && originResult.hitFoundFlag == 0.0f &&
+        originResult.probeAnchorGeneration == worldState.surfaceAnchorGeneration &&
+        camera.surfacePositionMeters == glm::vec3(
+            0.0f, originResult.playerFootSurfaceHeightMeters + camera.eyeHeightAboveSurfaceMeters, 0.0f
+        ) &&
+        resources.publishedProbeSequence == originSequence && resources.nextProbeSequence == originSequence + 1ULL;
+    const bool usedWritableSlot = resources.nextProbeBufferIndex == (expectedOriginSlot + 1U) % ringSlotCount &&
+        resources.probeFences == fencesBeforeOrigin && resources.probeSequences == sequencesBeforeOrigin;
+    gpu::harvestCompletedProbeSlots(resources, worldState, true);
+    const bool retiredSupersededProbe = countPendingProbes() == 0U &&
+        resources.publishedProbeSequence == originSequence;
+    std::printf(
+        "[test-301] Origin publication: landing patch=%d, skipped occupied and unavailable slots=%d, "
+        "retired superseded probe=%d\n",
+        publishedLandingPatch, usedWritableSlot, retiredSupersededProbe
+    );
+    if (!publishedLandingPatch || !usedWritableSlot || !retiredSupersededProbe) {
+        return false;
+    }
+
+    constexpr float pressureProbeEastMeters = 22.0f;
+    for (std::uint32_t slot = 0U; slot + 1U < ringSlotCount; ++slot) {
+        if (!submitProbe(pressureProbeEastMeters + static_cast<float>(slot))) {
+            return false;
+        }
+    }
+    const float newestEastMeters = pressureProbeEastMeters + static_cast<float>(ringSlotCount - 1U);
+    SDL_GPUCommandBuffer* pendingCommandBuffer = recordProbe(newestEastMeters, false);
+    if (pendingCommandBuffer == nullptr) {
+        return false;
+    }
+    const auto reservedSlot = resources.lastDispatchedProbeSlot;
+    const auto cursorBeforePressure = resources.nextProbeBufferIndex;
+    const auto sequenceBeforePressure = resources.nextProbeSequence;
+    const auto fencesBeforePressure = resources.probeFences;
+    const auto sequencesBeforePressure = resources.probeSequences;
+    const bool rejectedRecordedSlot = resources.lastDispatchedIncludedProbe &&
+        resources.probeFences[reservedSlot] == nullptr && countPendingProbes() == ringSlotCount - 1U &&
+        !gpu::publishAuthoritativeGpuOriginFootProbe(resources, worldState, true) &&
+        resources.lastDispatchedIncludedProbe && resources.lastDispatchedProbeSlot == reservedSlot &&
+        resources.nextProbeBufferIndex == cursorBeforePressure &&
+        resources.nextProbeSequence == sequenceBeforePressure && resources.publishedProbeSequence == originSequence &&
+        resources.probeFences == fencesBeforePressure && resources.probeSequences == sequencesBeforePressure;
+    if (!submitRecordedProbe(pendingCommandBuffer, false)) {
+        return false;
+    }
+    const auto fullRingFences = resources.probeFences;
+    const auto fullRingSequences = resources.probeSequences;
+    const bool rejectedFullRing = countPendingProbes() == ringSlotCount &&
+        !gpu::publishAuthoritativeGpuOriginFootProbe(resources, worldState, true) &&
+        resources.nextProbeBufferIndex == cursorBeforePressure &&
+        resources.nextProbeSequence == sequenceBeforePressure + 1ULL &&
+        resources.publishedProbeSequence == originSequence &&
+        resources.probeFences == fullRingFences && resources.probeSequences == fullRingSequences;
+    const bool recoveredFullRing = gpu::harvestCompletedProbeSlots(resources, worldState, true) &&
+        publishedProbeMatches(sequenceBeforePressure, newestEastMeters) && countPendingProbes() == 0U;
+    const bool publishedRetriedOrigin = gpu::publishAuthoritativeGpuOriginFootProbe(resources, worldState, true) &&
+        resources.publishedProbeSequence == sequenceBeforePressure + 1ULL;
+    std::printf(
+        "[test-301] Origin pressure: skipped recorded slot=%d, preserved full ring=%d, "
+        "harvested newest=%d, retried origin=%d\n",
+        rejectedRecordedSlot, rejectedFullRing, recoveredFullRing, publishedRetriedOrigin
+    );
+    return rejectedRecordedSlot && rejectedFullRing && recoveredFullRing && publishedRetriedOrigin;
 }
 
 } // namespace
