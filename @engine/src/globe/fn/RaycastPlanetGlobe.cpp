@@ -1,5 +1,6 @@
 #include "globe/fn/RaycastPlanetGlobe.hpp"
 
+#include "math/fn/Vector3DoubleOperations.hpp"
 #include "sphere/fn/BuildVoronoiSphereGrid.hpp"
 
 #include <algorithm>
