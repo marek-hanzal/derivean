@@ -156,7 +156,7 @@ bool verifyRefluxPhaseLock(
 
 bool verifyRefluxThinFilm(
     const render::device::GraphicsDevice& graphicsDevice,
-    const render::simulation::GpuSimulationResources& resources,
+    render::simulation::GpuSimulationResources& resources,
     std::vector<engine::gpu::GpuSurfaceCellState>& initialStates
 ) {
     using namespace engine::gpu;

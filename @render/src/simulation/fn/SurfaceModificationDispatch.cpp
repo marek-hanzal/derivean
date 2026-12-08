@@ -1,10 +1,11 @@
-// Cohesive GPU compute pass encoders for sphere-anchored local surface modification and domain-scoped persistent-site compositing (#113, 300 lines).
+// Cohesive GPU compute pass encoders for sphere-anchored local surface modification and domain-scoped persistent-site compositing (#113, 307 lines).
 #include "simulation/fn/SurfaceModificationDispatch.hpp"
 
 #include "gpu/constant/GpuSurfaceDomainConstants.hpp"
 #include "material/fn/MaterialCatalog.hpp"
 #include "material/fn/PhaseEquilibrium.hpp"
 #include "math/fn/Vector3DoubleOperations.hpp"
+#include "simulation/fn/PrepareSurfaceBufferWrites.hpp"
 #include "simulation/type/SurfaceCompositeSiteUniforms.hpp"
 #include "simulation/type/SurfaceLedgerAccumulateUniforms.hpp"
 #include "simulation/type/SurfaceModificationUniforms.hpp"
@@ -103,7 +104,7 @@ bool uploadSelectedDomainSlicesToBuffer(
 
 bool dispatchApplySurfaceLocalModification(
     SDL_GPUCommandBuffer* commandBuffer,
-    const GpuSimulationResources& resources,
+    GpuSimulationResources& resources,
     const derivean::simulation::planet::PlanetConfiguration& planetConfiguration,
     derivean::simulation::material::MaterialIdentifier primaryFluidMaterial,
     const engine::voxel::SurfaceAnchor& activeAnchor,
@@ -113,6 +114,9 @@ bool dispatchApplySurfaceLocalModification(
         resources.surfaceApplyModificationPipeline == nullptr ||
         resources.surfaceCellStateBuffers[resources.activeSurfaceBufferIndex] == nullptr ||
         modification.radiusMeters <= 0.0) {
+        return false;
+    }
+    if (!prepareSurfaceBufferWrites(commandBuffer, resources, {.surfaceCells = true, .boundaryLedger = true})) {
         return false;
     }
 
@@ -187,7 +191,7 @@ bool dispatchApplySurfaceLocalModification(
 
 bool dispatchCompositeSinglePersistentSite(
     SDL_GPUCommandBuffer* commandBuffer,
-    const GpuSimulationResources& resources,
+    GpuSimulationResources& resources,
     const PersistentModifiedSurfaceSite& site,
     const engine::voxel::SurfaceAnchor& activeAnchor,
     double compositeRadiusMeters,
@@ -201,6 +205,9 @@ bool dispatchCompositeSinglePersistentSite(
         return false;
     }
 
+    if (!prepareSurfaceBufferWrites(commandBuffer, resources, {.surfaceCells = true, .boundaryLedger = true})) {
+        return false;
+    }
     const std::uint32_t inactiveSurfaceIndex = selectWritableSurfaceBufferIndex(resources);
     if (resources.surfaceCellStateBuffers[resources.activeSurfaceBufferIndex] == nullptr ||
         resources.surfaceCellStateBuffers[inactiveSurfaceIndex] == nullptr) {

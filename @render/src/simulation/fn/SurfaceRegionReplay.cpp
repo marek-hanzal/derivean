@@ -1,4 +1,4 @@
-// Cohesive frame-budgeted surface replay, shared command-buffer & adaptive paused physics time-budgeting (#130), split-clock event interval replay (#132), bounded run-length ledger playback (#137), submission-committed departure boundary ledger restoration, and arrival probe finalization (788 lines).
+// Cohesive frame-budgeted surface replay, shared command-buffer & adaptive paused physics time-budgeting (#130), split-clock event interval replay (#132), bounded run-length ledger playback (#137), submission-committed departure boundary ledger restoration, and arrival probe finalization (846 lines).
 #include "simulation/fn/SurfaceRegionReplay.hpp"
 
 #include "gpu/fn/BuildGpuInitialBuffers.hpp"
@@ -102,16 +102,32 @@ bool compositeMissingPersistentSitesBeforeArrivalProbe(
         restoreMaterializationStates();
         return false;
     }
+    const auto previousSurfaceIndex = resources.activeSurfaceBufferIndex;
+    const auto previousLedgerIndex = resources.activeDomainBoundaryLedgerBufferIndex;
+    const auto previousProtectedSurfaceIndex = resources.protectedPreRecordSurfaceBufferIndex;
+    const auto previousProtectedLedgerIndex = resources.protectedPreRecordDomainBoundaryLedgerBufferIndex;
+    resources.protectedPreRecordSurfaceBufferIndex = previousSurfaceIndex;
+    resources.protectedPreRecordDomainBoundaryLedgerBufferIndex = previousLedgerIndex;
+    const auto rollbackComposition = [&]() noexcept {
+        if (resources.failedSurfaceWriteCommandBuffer == compositeCommandBuffer) {
+            resources.failedSurfaceWriteCommandBuffer = nullptr;
+        }
+        resources.activeSurfaceBufferIndex = previousSurfaceIndex;
+        resources.activeDomainBoundaryLedgerBufferIndex = previousLedgerIndex;
+        resources.protectedPreRecordSurfaceBufferIndex = previousProtectedSurfaceIndex;
+        resources.protectedPreRecordDomainBoundaryLedgerBufferIndex = previousProtectedLedgerIndex;
+        restoreMaterializationStates();
+    };
     if (!compositePersistentModifiedSitesOnCommandBuffer(
             compositeCommandBuffer, resources, persistence, worldState, worldState.surfaceAnchor, false, currentEventIndex
         )) {
         SDL_CancelGPUCommandBuffer(compositeCommandBuffer);
-        restoreMaterializationStates();
+        rollbackComposition();
         return false;
     }
     SDL_GPUFence* compositeFence = SDL_SubmitGPUCommandBufferAndAcquireFence(compositeCommandBuffer);
     if (compositeFence == nullptr) {
-        restoreMaterializationStates();
+        rollbackComposition();
         return false;
     }
     SDL_WaitForGPUFences(resources.gpuDevice, true, &compositeFence, 1U);
@@ -120,6 +136,10 @@ bool compositeMissingPersistentSitesBeforeArrivalProbe(
     // Keep independently committed domains in the outer frame's rollback state even if the arrival probe fails.
     auto& frameSnapshot = persistence.pendingFrameSubmissionSnapshot;
     if (frameSnapshot.isValid && frameSnapshot.worldState == &worldState) {
+        frameSnapshot.activeSurfaceBufferIndex = resources.activeSurfaceBufferIndex;
+        frameSnapshot.activeDomainBoundaryLedgerBufferIndex = resources.activeDomainBoundaryLedgerBufferIndex;
+        resources.protectedPreRecordSurfaceBufferIndex = resources.activeSurfaceBufferIndex;
+        resources.protectedPreRecordDomainBoundaryLedgerBufferIndex = resources.activeDomainBoundaryLedgerBufferIndex;
         const std::size_t recordedSiteCount = std::min(
             savedStates.size(), frameSnapshot.persistentSiteMaterializationStates.size()
         );
@@ -135,6 +155,9 @@ bool compositeMissingPersistentSitesBeforeArrivalProbe(
                 }
             }
         }
+    } else {
+        resources.protectedPreRecordSurfaceBufferIndex = previousProtectedSurfaceIndex;
+        resources.protectedPreRecordDomainBoundaryLedgerBufferIndex = previousProtectedLedgerIndex;
     }
     return true;
 }
@@ -399,6 +422,22 @@ void advanceReplayBudgetOnCommandBuffer(
 
     bool recordedReplayGpuWork = false;
 
+    // The short replay can record without an outer frame. Keep its original slots protected
+    // across repeated recordings on the same command buffer, just as a desktop frame does.
+    const auto previousProtectedSurfaceIndex = resources.protectedPreRecordSurfaceBufferIndex;
+    const auto previousProtectedLedgerIndex = resources.protectedPreRecordDomainBoundaryLedgerBufferIndex;
+    const auto previousProtectedInteriorIndex = resources.protectedPreRecordSurfaceAnchorInteriorBufferIndex;
+    const auto& replayRollback = replay.pendingSubmissionSnapshot.isValid ? replay.pendingSubmissionSnapshot : preRecordSnapshot;
+    if (previousProtectedSurfaceIndex == GpuSimulationResources::kSurfaceBufferSlotCount) {
+        resources.protectedPreRecordSurfaceBufferIndex = replayRollback.activeSurfaceBufferIndex;
+    }
+    if (previousProtectedLedgerIndex == GpuSimulationResources::kDomainBoundaryLedgerBufferSlotCount) {
+        resources.protectedPreRecordDomainBoundaryLedgerBufferIndex = replayRollback.activeDomainBoundaryLedgerBufferIndex;
+    }
+    if (previousProtectedInteriorIndex == GpuSimulationResources::kSurfaceAnchorInteriorBufferSlotCount) {
+        resources.protectedPreRecordSurfaceAnchorInteriorBufferIndex = replayRollback.activeSurfaceAnchorInteriorBufferIndex;
+    }
+
     auto restoreDepartureLedgerIfReached = [&]() noexcept -> bool {
         if (!replay.hasDepartureBoundaryLedger ||
             replay.replayEventCursor != replay.departureLedgerEventIndex ||
@@ -414,10 +453,14 @@ void advanceReplayBudgetOnCommandBuffer(
         }
         const std::uint32_t departureLedgerByteCount =
             engine::gpu::gpuSurfaceDomainCount * static_cast<std::uint32_t>(sizeof(SurfaceDomainLedgerEntry));
+        const auto activeLedgerIndex = resources.activeDomainBoundaryLedgerBufferIndex;
+        const auto targetLedgerIndex = activeLedgerIndex == resources.protectedPreRecordDomainBoundaryLedgerBufferIndex
+            ? selectWritableDomainBoundaryLedgerBufferIndex(resources)
+            : activeLedgerIndex;
         if (!uploadBufferWithinCommandBuffer(
                 resources.gpuDevice,
                 commandBuffer,
-                activeDomainBoundaryLedgerBuffer(resources),
+                resources.domainBoundaryLedgerBuffers[targetLedgerIndex],
                 resources.ledgerUploadStagingBuffer,
                 replay.departureBoundaryLedger.data(),
                 departureLedgerByteCount,
@@ -425,6 +468,7 @@ void advanceReplayBudgetOnCommandBuffer(
             )) {
             return false;
         }
+        resources.activeDomainBoundaryLedgerBufferIndex = targetLedgerIndex;
         replay.hasDepartureBoundaryLedger = false;
         recordedReplayGpuWork = true;
         return true;
@@ -602,7 +646,11 @@ void advanceReplayBudgetOnCommandBuffer(
                         eventStartClock,
                         event.deltaSeconds
                     );
-
+                }
+                if (resources.failedSurfaceWriteCommandBuffer == commandBuffer) {
+                    break;
+                }
+                if (!event.isRadiativeCoolingEvent) {
                     ++replay.executedPhysicsEventsOnCommandBuffer;
                 }
                 ++replay.replayEventCursor;
@@ -618,11 +666,15 @@ void advanceReplayBudgetOnCommandBuffer(
         }
     }
 
+    resources.protectedPreRecordSurfaceBufferIndex = previousProtectedSurfaceIndex;
+    resources.protectedPreRecordDomainBoundaryLedgerBufferIndex = previousProtectedLedgerIndex;
+    resources.protectedPreRecordSurfaceAnchorInteriorBufferIndex = previousProtectedInteriorIndex;
     replay.lastRecordedReplayEventCount = replay.executedReplayEventsOnCommandBuffer;
     replay.lastRecordedReplayPhysicsEventCount = replay.executedPhysicsEventsOnCommandBuffer;
     replay.lastDispatchedPhysicsEventCount = replay.executedPhysicsEventsOnCommandBuffer;
 
-    if (recordedReplayGpuWork && !replay.pendingSubmissionSnapshot.isValid) {
+    if ((recordedReplayGpuWork || resources.failedSurfaceWriteCommandBuffer == commandBuffer) &&
+        !replay.pendingSubmissionSnapshot.isValid) {
         replay.pendingSubmissionSnapshot = preRecordSnapshot;
     }
 
@@ -761,6 +813,12 @@ void queueOrCompleteSurfaceReplay(
             persistence.replayStepBudgetPerFrame,
             worldState.isSimulationPaused
         );
+        if (resources.failedSurfaceWriteCommandBuffer == replayCommandBuffer) {
+            SDL_CancelGPUCommandBuffer(replayCommandBuffer);
+            resources.failedSurfaceWriteCommandBuffer = nullptr;
+            rollbackPendingReplaySubmission(resources, persistence, &worldState);
+            return;
+        }
         SDL_GPUFence* submissionFence = SDL_SubmitGPUCommandBufferAndAcquireFence(replayCommandBuffer);
         if (submissionFence != nullptr) {
             SDL_WaitForGPUFences(resources.gpuDevice, true, &submissionFence, 1U);

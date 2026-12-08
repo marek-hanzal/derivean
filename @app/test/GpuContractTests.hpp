@@ -46,6 +46,7 @@ bool verifyHudSnapshotClock(const render::device::GraphicsDevice& graphicsDevice
 bool verifyHudFrameTiming(const render::device::GraphicsDevice& graphicsDevice);
 bool verifyLocalGameClock(const render::device::GraphicsDevice& graphicsDevice);
 bool verifyHudUploadRecovery(const render::device::GraphicsDevice& graphicsDevice);
+bool verifyInPlaceSurfaceRollback(const render::device::GraphicsDevice& graphicsDevice);
 
 // Verifies #75: an in-flight planet diagnostics readback survives subsequent probe-only frames without
 // being dropped and stamps the CPU planet state with the exact captured step count and timestamp.

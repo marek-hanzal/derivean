@@ -1,4 +1,4 @@
-// Cohesive GPU surface compute pass dispatchers: domain initialization, substepped physics, two-way coupling, reflux, atomic scratch-ledger shift, origin foot sync, and probe (1406 lines).
+// Cohesive GPU surface compute pass dispatchers: domain initialization, substepped physics, two-way coupling, reflux, atomic scratch-ledger shift, origin foot sync, and probe (1420 lines).
 #include "simulation/fn/SurfaceComputeDispatch.hpp"
 
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
@@ -13,6 +13,7 @@
 #include "pipeline/type/SimulationPassIdentifier.hpp"
 #include "player/fn/StepPlayerLocomotion.hpp"
 #include "simulation/fn/GpuTransferOperations.hpp"
+#include "simulation/fn/PrepareSurfaceBufferWrites.hpp"
 #include "simulation/fn/SimulationExecutionPlanDispatch.hpp"
 #include "simulation/fn/SurfaceRadiativeCoolingDispatch.hpp"
 #include "time/fn/SimulationClockOperations.hpp"
@@ -435,7 +436,7 @@ bool initializeSurfaceDomainsAndResetLedgerOnGpu(
 
 void dispatchTwoWaySurfaceCoupling(
     SDL_GPUCommandBuffer* commandBuffer,
-    const GpuSimulationResources& resources
+    GpuSimulationResources& resources
 ) noexcept {
     const derivean::simulation::pipeline::CompiledSimulationGraph& surfaceStepGraph =
         resources.executionPlan.surfaceStepGraph;
@@ -455,6 +456,9 @@ void dispatchTwoWaySurfaceCoupling(
         return;
     }
 
+    if (!prepareSurfaceBufferWrites(commandBuffer, resources, {.surfaceCells = true, .boundaryLedger = true})) {
+        return;
+    }
     SDL_GPUComputePass* momentumPass = beginSurfaceCouplingPass(commandBuffer, resources);
     if (momentumPass == nullptr) {
         return;
@@ -720,6 +724,16 @@ void dispatchSurfaceStep(
 ) noexcept {
     if (stepDeltaSeconds <= 0.0 ||
         !synchronizeProductionSimulationPlan(resources, worldState.planetConfiguration)) {
+        return;
+    }
+    // The continuum pass produces a new surface slot. The ledger and anchor pass mutate their inputs.
+    const bool advancesAnchorInterior = resources.executionPlan.surfaceStepGraph.isPassIdentifierActiveForDispatch(
+        derivean::simulation::pipeline::SimulationPassIdentifier::SurfaceAnchorInteriorStep
+    );
+    if (!prepareSurfaceBufferWrites(commandBuffer, resources, {
+            .boundaryLedger = true,
+            .anchorInterior = advancesAnchorInterior,
+        })) {
         return;
     }
     const double startElapsedSeconds = derivean::simulation::time::toTotalSeconds(startElapsedClock);

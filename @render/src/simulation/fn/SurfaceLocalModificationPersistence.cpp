@@ -1,6 +1,6 @@
 // Cohesive physical-location persistent modified surface site lifecycle, GPU-only incremental timeline
 // evolution (including orbital macro-warp radiative cooling), bounded run-length event archiving (#137),
-// bounded LRU snapshot eviction, and 3-state domain materialization synchronization (#113, 1014 lines).
+// bounded LRU snapshot eviction, and 3-state domain materialization synchronization (#113, 1031 lines).
 #include "simulation/fn/SurfaceLocalModificationPersistence.hpp"
 
 #include "gpu/constant/GpuSurfaceDomainConstants.hpp"
@@ -219,7 +219,7 @@ void evictExcessHotPersistentSiteSnapshots(
     }
 }
 
-void dispatchSingleTimelineEventForSite(
+bool dispatchSingleTimelineEventForSite(
     SDL_GPUCommandBuffer* commandBuffer,
     GpuSimulationResources& resources,
     engine::world::SimulationWorldState& worldState,
@@ -249,6 +249,7 @@ void dispatchSingleTimelineEventForSite(
             committedEvent.deltaSeconds
         );
     }
+    return resources.failedSurfaceWriteCommandBuffer != commandBuffer;
 }
 
 bool ensurePersistentSiteEvolvedToEventOnGpu(
@@ -291,6 +292,8 @@ bool ensurePersistentSiteEvolvedToEventOnGpu(
     const auto savedRemainderEastMeters = resources.domainShiftRemainderEastMeters;
     const auto savedRemainderNorthMeters = resources.domainShiftRemainderNorthMeters;
     const std::uint32_t savedActiveSurfaceBufferIndex = resources.activeSurfaceBufferIndex;
+    const std::uint32_t savedActiveBoundaryLedgerBufferIndex = resources.activeDomainBoundaryLedgerBufferIndex;
+    const std::uint32_t savedActiveAnchorInteriorBufferIndex = resources.activeSurfaceAnchorInteriorBufferIndex;
     if (!downloadActiveSurfaceAndLedger(
             resources, savedActiveSurfaceStates, savedActiveLedger, savedActiveInteriorColumn
         )) {
@@ -299,6 +302,8 @@ bool ensurePersistentSiteEvolvedToEventOnGpu(
 
     auto restoreActiveLiveSurface = [&]() noexcept {
         resources.activeSurfaceBufferIndex = savedActiveSurfaceBufferIndex;
+        resources.activeDomainBoundaryLedgerBufferIndex = savedActiveBoundaryLedgerBufferIndex;
+        resources.activeSurfaceAnchorInteriorBufferIndex = savedActiveAnchorInteriorBufferIndex;
         resources.domainShiftRemainderEastMeters = savedRemainderEastMeters;
         resources.domainShiftRemainderNorthMeters = savedRemainderNorthMeters;
         uploadActiveSurfaceAndLedger(
@@ -441,13 +446,16 @@ bool ensurePersistentSiteEvolvedToEventOnGpu(
                         archivedEvent,
                         &archivedEventRunIndexHint
                     )) {
-                    dispatchSingleTimelineEventForSite(
+                    if (!dispatchSingleTimelineEventForSite(
                         batchCommandBuffer,
                         resources,
                         worldState,
                         site.canonicalAnchor,
                         archivedEvent
-                    );
+                    )) {
+                        batchFailed = true;
+                        break;
+                    }
                     ++eventsInBatch;
                 }
                 ++archivedEventCursor;
@@ -492,13 +500,16 @@ bool ensurePersistentSiteEvolvedToEventOnGpu(
                         committedEvent,
                         &currentEventRunIndexHint
                     )) {
-                    dispatchSingleTimelineEventForSite(
+                    if (!dispatchSingleTimelineEventForSite(
                         batchCommandBuffer,
                         resources,
                         worldState,
                         site.canonicalAnchor,
                         committedEvent
-                    );
+                    )) {
+                        batchFailed = true;
+                        break;
+                    }
                     ++eventsInBatch;
                 }
                 ++eventCursor;
@@ -508,6 +519,9 @@ bool ensurePersistentSiteEvolvedToEventOnGpu(
         }
         if (batchFailed) {
             SDL_CancelGPUCommandBuffer(batchCommandBuffer);
+            if (resources.failedSurfaceWriteCommandBuffer == batchCommandBuffer) {
+                resources.failedSurfaceWriteCommandBuffer = nullptr;
+            }
             restoreActiveLiveSurface();
             return false;
         }
@@ -588,6 +602,9 @@ bool commitLocalSurfaceModification(
             recorded
         )) {
         SDL_CancelGPUCommandBuffer(commandBuffer);
+        if (resources.failedSurfaceWriteCommandBuffer == commandBuffer) {
+            resources.failedSurfaceWriteCommandBuffer = nullptr;
+        }
         return false;
     }
     SDL_GPUFence* fence = SDL_SubmitGPUCommandBufferAndAcquireFence(commandBuffer);
@@ -844,7 +861,7 @@ bool preparePersistentModifiedSitesForAnchor(
 
 bool compositePersistentModifiedSitesOnCommandBuffer(
     SDL_GPUCommandBuffer* commandBuffer,
-    const GpuSimulationResources& resources,
+    GpuSimulationResources& resources,
     SurfaceRegionPersistenceState& persistence,
     const engine::world::SimulationWorldState& worldState,
     const engine::voxel::SurfaceAnchor& activeAnchor,
