@@ -1,7 +1,7 @@
 #include "replay/fn/ResetSurfaceRegionPersistence.hpp"
 #include "surface/cache/fn/CaptureDepartingSurfaceRegion.hpp"
 #include "planet/fn/InspectPlanetState.hpp"
-#include "simulation/fn/CommittedSimulationEventLedger.hpp"
+#include "replay/fn/CommittedSimulationEventLedger.hpp"
 
 #include "thermal/fn/SampleSurfaceInteriorColumn.hpp"
 #include "replay/fn/ResolvePlanetSnapshotEpoch.hpp"

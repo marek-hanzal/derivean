@@ -2,7 +2,7 @@
 
 #include "gpu/type/GpuPlanetCellState.hpp"
 #include "gpu/type/GpuPlanetMantleLayerState.hpp"
-#include "simulation/type/PlanetReadbackMetadata.hpp"
+#include "readback/type/PlanetReadbackMetadata.hpp"
 #include "world/type/SimulationWorldState.hpp"
 #include <span>
 

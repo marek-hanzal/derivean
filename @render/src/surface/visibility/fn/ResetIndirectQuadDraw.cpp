@@ -1,5 +1,5 @@
 #include "world/service/WorldRenderer.hpp"
-#include "world/type/SurfaceQuadDrawCommand.hpp"
+#include "surface/visibility/type/SurfaceQuadDrawCommand.hpp"
 
 namespace derivean::render::world {
 

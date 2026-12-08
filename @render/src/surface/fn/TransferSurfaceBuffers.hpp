@@ -1,10 +1,10 @@
 #pragma once
 
-#include "simulation/type/GpuSimulationResources.hpp"
+#include "gpu/type/GpuSimulationResources.hpp"
 #include "gpu/constant/GpuSurfaceDomainConstants.hpp"
 #include "gpu/type/GpuSurfaceCellState.hpp"
-#include "simulation/type/SurfaceDomainLedgerEntry.hpp"
-#include "simulation/type/SurfaceAnchorInteriorColumn.hpp"
+#include "surface/ledger/type/SurfaceDomainLedgerEntry.hpp"
+#include "thermal/type/SurfaceAnchorInteriorColumn.hpp"
 #include <SDL3/SDL_gpu.h>
 #include <cstdint>
 #include <array>

@@ -2,7 +2,7 @@
 #include "globe/constant/OrbitalGlobeGeometry.hpp"
 #include "globe/fn/RaycastPlanetGlobe.hpp"
 #include "interior/fn/InteriorProperties.hpp"
-#include "world/type/GlobeVertexUniforms.hpp"
+#include "globe/type/GlobeVertexUniforms.hpp"
 #include <glm/geometric.hpp>
 
 namespace derivean::render::world {

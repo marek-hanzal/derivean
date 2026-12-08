@@ -1,7 +1,7 @@
 #pragma once
 
 #include "pipeline/type/SimulationPlanToggleState.hpp"
-#include "simulation/type/RadiativeJumpUniforms.hpp"
+#include "thermal/type/RadiativeJumpUniforms.hpp"
 #include "time/type/SimulationClock.hpp"
 #include "world/type/SimulationWorldState.hpp"
 #include <cstdint>

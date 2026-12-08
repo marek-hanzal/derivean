@@ -5,8 +5,8 @@
 #include "material/fn/MaterialCatalog.hpp"
 #include "material/fn/PhaseEquilibrium.hpp"
 #include "math/fn/DeterministicHash.hpp"
-#include "simulation/type/SurfaceInitializeUniforms.hpp"
-#include "simulation/type/SurfaceDomainLedgerEntry.hpp"
+#include "surface/type/SurfaceInitializeUniforms.hpp"
+#include "surface/ledger/type/SurfaceDomainLedgerEntry.hpp"
 #include <algorithm>
 #include <cmath>
 #include <cstring>

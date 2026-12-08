@@ -3,7 +3,7 @@
 #include "world/fn/SimulationWorldFunctions.hpp"
 
 #include "horizon/fn/RecordHorizonSeamPatch.hpp"
-#include "simulation/type/SurfaceProbeUniforms.hpp"
+#include "readback/type/SurfaceProbeUniforms.hpp"
 #include <array>
 #include <glm/geometric.hpp>
 #include <optional>

@@ -4,15 +4,15 @@
 
 #include "planet/fn/RecordPlanetWriteEpoch.hpp"
 #include "pipeline/fn/CompileProductionSimulationPlan.hpp"
-#include "simulation/fn/PlanetMantleDiffusionDispatch.hpp"
-#include "simulation/fn/SimulationExecutionPlanDispatch.hpp"
+#include "planet/mantle/fn/PlanetMantleDiffusionDispatch.hpp"
+#include "frame/fn/SimulationExecutionPlanDispatch.hpp"
 #include "time/fn/SimulationClockOperations.hpp"
 #include <algorithm>
 #include <cmath>
 #include "thermal/fn/PackInteriorUniformVectors.hpp"
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
-#include "simulation/type/PlanetCellUpdateUniforms.hpp"
-#include "simulation/type/PlanetEdgeFluxUniforms.hpp"
+#include "planet/type/PlanetCellUpdateUniforms.hpp"
+#include "planet/type/PlanetEdgeFluxUniforms.hpp"
 
 namespace derivean::render::simulation {
 

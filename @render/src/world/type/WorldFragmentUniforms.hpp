@@ -1,6 +1,6 @@
 #pragma once
 
-#include "world/type/SurfaceGrainUniforms.hpp"
+#include "surface/color/type/SurfaceGrainUniforms.hpp"
 
 #include <glm/vec4.hpp>
 

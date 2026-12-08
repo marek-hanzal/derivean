@@ -1,9 +1,9 @@
 #include "lighting/fn/EvaluateWorldFrameLighting.hpp"
 
-#include "world/fn/EvaluateSkyLight.hpp"
+#include "lighting/fn/EvaluateSkyLight.hpp"
 
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
-#include "world/fn/AtmosphericOpticalDepth.hpp"
+#include "lighting/fn/AtmosphericOpticalDepth.hpp"
 #include "world/fn/SimulationWorldFunctions.hpp"
 
 namespace derivean::render::world {

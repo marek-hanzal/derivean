@@ -1,7 +1,7 @@
 #pragma once
 
 #include "shadow/type/ShadowDomainDrawCommand.hpp"
-#include "world/type/ShadowFragmentUniforms.hpp"
+#include "shadow/type/ShadowFragmentUniforms.hpp"
 #include <array>
 #include <cstdint>
 

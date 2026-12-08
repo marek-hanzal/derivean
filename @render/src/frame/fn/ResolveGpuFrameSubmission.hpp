@@ -1,10 +1,10 @@
 #pragma once
 
-#include "simulation/type/GpuSimulationResources.hpp"
-#include "simulation/type/SurfaceRegionPersistenceState.hpp"
+#include "gpu/type/GpuSimulationResources.hpp"
+#include "replay/type/SurfaceRegionPersistenceState.hpp"
 #include "world/type/SimulationWorldState.hpp"
 #include <SDL3/SDL_gpu.h>
-#include "simulation/service/ReplayFenceTimingObserver.hpp"
+#include "replay/service/ReplayFenceTimingObserver.hpp"
 
 namespace derivean::render::simulation {
 

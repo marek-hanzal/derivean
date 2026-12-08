@@ -2,10 +2,10 @@
 #include "gpu/constant/GpuSurfaceDomainConstants.hpp"
 #include "globe/constant/OrbitalGlobeRenderRadius.hpp"
 #include "world/type/WorldFragmentUniforms.hpp"
-#include "world/type/GlobeVertexUniforms.hpp"
+#include "globe/type/GlobeVertexUniforms.hpp"
 #include "world/type/WorldRenderView.hpp"
-#include "world/fn/BuildSurfaceGrainUniforms.hpp"
-#include "world/fn/ExtendLocalColorDepthRange.hpp"
+#include "surface/color/fn/BuildSurfaceGrainUniforms.hpp"
+#include "surface/color/fn/ExtendLocalColorDepthRange.hpp"
 #include "horizon/constant/HorizonTiers.hpp"
 #include "material/fn/MaterialCatalog.hpp"
 #include <glm/common.hpp>

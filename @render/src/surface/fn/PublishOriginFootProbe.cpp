@@ -6,7 +6,7 @@
 #include "gpu/fn/DecodeGpuSurfaceProbeReadback.hpp"
 #include "player/fn/StepPlayerLocomotion.hpp"
 #include "world/fn/SimulationWorldFunctions.hpp"
-#include "simulation/type/SurfaceProbeUniforms.hpp"
+#include "readback/type/SurfaceProbeUniforms.hpp"
 #include <algorithm>
 #include <cmath>
 #include <cstring>

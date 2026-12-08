@@ -1,7 +1,7 @@
 #include "surface/landing/fn/ReconstructVisitedSurfaceRegion.hpp"
 #include "gpu/fn/BuildGpuSurfaceDomains.hpp"
 #include "surface/cache/fn/CaptureDepartingSurfaceRegion.hpp"
-#include "simulation/fn/SurfaceRegionReplay.hpp"
+#include "replay/fn/SurfaceRegionReplay.hpp"
 #include "surface/fn/InitializeSurfaceDomains.hpp"
 #include <cstdio>
 

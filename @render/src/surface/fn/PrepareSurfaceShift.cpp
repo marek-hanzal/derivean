@@ -3,9 +3,9 @@
 #include "gpu/constant/GpuSurfaceDomainConstants.hpp"
 #include "material/fn/MaterialCatalog.hpp"
 #include "material/fn/PhaseEquilibrium.hpp"
-#include "simulation/type/SurfaceDomainLedgerEntry.hpp"
-#include "simulation/type/SurfaceLedgerAccumulateUniforms.hpp"
-#include "simulation/type/SurfaceShiftUniforms.hpp"
+#include "surface/ledger/type/SurfaceDomainLedgerEntry.hpp"
+#include "surface/ledger/type/SurfaceLedgerAccumulateUniforms.hpp"
+#include "surface/type/SurfaceShiftUniforms.hpp"
 #include <algorithm>
 #include <cmath>
 #include <cstring>

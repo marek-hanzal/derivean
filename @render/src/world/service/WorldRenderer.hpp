@@ -4,7 +4,7 @@
 #include "device/service/GraphicsDevice.hpp"
 #include "horizon/type/HorizonSeamPatchCache.hpp"
 #include "simulation/service/GpuSimulationEngine.hpp"
-#include "world/type/ShadowFragmentUniforms.hpp"
+#include "shadow/type/ShadowFragmentUniforms.hpp"
 #include "world/type/SimulationWorldState.hpp"
 
 #include <SDL3/SDL_gpu.h>

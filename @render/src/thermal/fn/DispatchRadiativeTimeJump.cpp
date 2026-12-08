@@ -2,10 +2,10 @@
 #include "frame/fn/RewindGpuSimulationFrame.hpp"
 #include "frame/fn/ApplyGpuReset.hpp"
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
-#include "simulation/fn/CommittedSimulationEventLedger.hpp"
+#include "replay/fn/CommittedSimulationEventLedger.hpp"
 #include "planet/fn/DispatchPlanetRadiativeJump.hpp"
-#include "simulation/fn/SurfaceLocalModificationPersistence.hpp"
-#include "simulation/fn/SurfaceRadiativeCoolingDispatch.hpp"
+#include "surface/modification/fn/SurfaceLocalModificationPersistence.hpp"
+#include "thermal/fn/SurfaceRadiativeCoolingDispatch.hpp"
 #include "time/fn/SimulationClockOperations.hpp"
 #include "world/fn/SimulationWorldFunctions.hpp"
 #include <algorithm>

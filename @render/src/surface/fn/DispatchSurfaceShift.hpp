@@ -2,9 +2,9 @@
 
 #include "gpu/type/SurfaceCrustReliefParams.hpp"
 #include "gpu/type/SurfacePlanetSpatialPatch.hpp"
-#include "simulation/type/GpuSimulationResources.hpp"
-#include "simulation/type/PreparedSurfaceShiftTransaction.hpp"
-#include "simulation/type/SurfaceAnchorInteriorColumn.hpp"
+#include "gpu/type/GpuSimulationResources.hpp"
+#include "surface/type/PreparedSurfaceShiftTransaction.hpp"
+#include "thermal/type/SurfaceAnchorInteriorColumn.hpp"
 #include <SDL3/SDL_gpu.h>
 #include <glm/vec4.hpp>
 

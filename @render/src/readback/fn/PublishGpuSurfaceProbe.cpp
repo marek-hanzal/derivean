@@ -1,6 +1,6 @@
 #include "readback/fn/PublishGpuSurfaceProbe.hpp"
 #include "gpu/fn/DecodeGpuSurfaceProbeReadback.hpp"
-#include "simulation/fn/GpuSubmissionFences.hpp"
+#include "frame/fn/GpuSubmissionFences.hpp"
 #include "player/fn/StepPlayerLocomotion.hpp"
 #include <array>
 #include <cstdio>

@@ -9,7 +9,7 @@
 #include "planet/fn/InspectPlanetState.hpp"
 #include "planet/fn/UploadPlanetReset.hpp"
 #include "planet/fn/RecordPlanetWriteEpoch.hpp"
-#include "simulation/fn/GpuSubmissionFences.hpp"
+#include "frame/fn/GpuSubmissionFences.hpp"
 #include "replay/fn/ResetSurfaceRegionPersistence.hpp"
 #include "thermal/fn/SampleSurfaceInteriorColumn.hpp"
 #include "surface/fn/InitializeSurfaceDomains.hpp"

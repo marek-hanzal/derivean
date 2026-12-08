@@ -1,7 +1,7 @@
 #include "surface/landing/fn/RestoreCachedSurfaceRegion.hpp"
 #include "replay/fn/VisitedSurfaceRegions.hpp"
 #include "surface/cache/fn/CaptureDepartingSurfaceRegion.hpp"
-#include "simulation/fn/SurfaceRegionReplay.hpp"
+#include "replay/fn/SurfaceRegionReplay.hpp"
 #include "surface/fn/TransferSurfaceSnapshot.hpp"
 #include <cstdio>
 #include <utility>

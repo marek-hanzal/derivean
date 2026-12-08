@@ -1,8 +1,8 @@
 #include "planet/fn/DispatchPlanetRadiativeJump.hpp"
 #include "planet/fn/RecordPlanetWriteEpoch.hpp"
 #include "pipeline/fn/CompileProductionSimulationPlan.hpp"
-#include "simulation/fn/PlanetMantleDiffusionDispatch.hpp"
-#include "simulation/fn/SimulationExecutionPlanDispatch.hpp"
+#include "planet/mantle/fn/PlanetMantleDiffusionDispatch.hpp"
+#include "frame/fn/SimulationExecutionPlanDispatch.hpp"
 #include "time/fn/SimulationClockOperations.hpp"
 #include <algorithm>
 #include <cmath>

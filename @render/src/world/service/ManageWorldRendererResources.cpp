@@ -1,9 +1,9 @@
 #include "world/service/WorldRenderer.hpp"
 #include "gpu/fn/BuildHorizonSeamPatch.hpp"
 #include "surface/visibility/constant/SurfaceQuadCapacity.hpp"
-#include "world/fn/RecordSurfaceQuadDrawFinalization.hpp"
-#include "world/type/SurfaceQuadDrawCommand.hpp"
-#include "world/type/CameraSubmergenceState.hpp"
+#include "surface/visibility/fn/RecordSurfaceQuadDrawFinalization.hpp"
+#include "surface/visibility/type/SurfaceQuadDrawCommand.hpp"
+#include "surface/color/type/CameraSubmergenceState.hpp"
 #include <cstdio>
 #include <cstring>
 

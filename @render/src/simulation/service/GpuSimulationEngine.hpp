@@ -4,11 +4,11 @@
 #include "gpu/constant/GpuSurfaceDomainConstants.hpp"
 #include "gpu/type/GpuSurfaceCellState.hpp"
 #include "gpu/type/GpuSurfaceProbeResult.hpp"
-#include "simulation/service/ReplayFenceTimingObserver.hpp"
-#include "simulation/type/GpuSimulationResources.hpp"
-#include "simulation/type/ResidentReplayMemoryAccounting.hpp"
-#include "simulation/type/SurfaceDomainLedgerEntry.hpp"
-#include "simulation/type/SurfaceRegionPersistenceState.hpp"
+#include "replay/service/ReplayFenceTimingObserver.hpp"
+#include "gpu/type/GpuSimulationResources.hpp"
+#include "replay/type/ResidentReplayMemoryAccounting.hpp"
+#include "surface/ledger/type/SurfaceDomainLedgerEntry.hpp"
+#include "replay/type/SurfaceRegionPersistenceState.hpp"
 #include "voxel/type/SurfaceLocalModification.hpp"
 #include "world/type/SimulationWorldState.hpp"
 
@@ -189,7 +189,3 @@ private:
 };
 
 } // namespace derivean::render::simulation
-
-#include "frame/fn/RecordGpuSimulationFrame.hpp"
-#include "frame/fn/ResolveGpuFrameSubmission.hpp"
-#include "readback/fn/PublishGpuSurfaceProbe.hpp"

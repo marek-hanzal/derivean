@@ -2,7 +2,7 @@
 
 #include "gpu/constant/GpuSurfaceDomainConstants.hpp"
 #include "material/type/MaterialIdentifier.hpp"
-#include "simulation/type/SurfaceAnchorInteriorColumn.hpp"
+#include "thermal/type/SurfaceAnchorInteriorColumn.hpp"
 #include "voxel/type/SurfaceAnchor.hpp"
 #include <array>
 #include <cstdint>

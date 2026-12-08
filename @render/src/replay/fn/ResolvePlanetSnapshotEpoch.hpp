@@ -1,6 +1,6 @@
 #pragma once
 
-#include "simulation/type/SurfaceRegionPersistenceState.hpp"
+#include "replay/type/SurfaceRegionPersistenceState.hpp"
 #include "world/type/SimulationWorldState.hpp"
 #include <cstdint>
 

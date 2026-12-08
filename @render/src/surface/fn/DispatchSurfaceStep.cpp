@@ -4,12 +4,12 @@
 #include "gpu/constant/GpuSurfaceDomainConstants.hpp"
 #include "material/fn/MaterialCatalog.hpp"
 #include "pipeline/type/SimulationPassIdentifier.hpp"
-#include "simulation/fn/PrepareSurfaceBufferWrites.hpp"
-#include "simulation/fn/SimulationExecutionPlanDispatch.hpp"
-#include "simulation/fn/SurfaceRadiativeCoolingDispatch.hpp"
+#include "surface/fn/PrepareSurfaceBufferWrites.hpp"
+#include "frame/fn/SimulationExecutionPlanDispatch.hpp"
+#include "thermal/fn/SurfaceRadiativeCoolingDispatch.hpp"
 #include "surface/fn/DispatchSurfaceCoupling.hpp"
 #include "time/fn/SimulationClockOperations.hpp"
-#include "simulation/type/SurfaceStepUniforms.hpp"
+#include "surface/type/SurfaceStepUniforms.hpp"
 #include <algorithm>
 #include <cmath>
 #include <numbers>

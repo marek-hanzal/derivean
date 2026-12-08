@@ -1,7 +1,7 @@
 #include "planet/fn/ApplyPlanetSnapshot.hpp"
 #include "gpu/fn/GpuCrustAgeEncoding.hpp"
 #include "material/type/MaterialIdentifier.hpp"
-#include "simulation/fn/ComputeGpuPlanetDiagnostics.hpp"
+#include "planet/fn/ComputeGpuPlanetDiagnostics.hpp"
 #include "time/fn/SimulationClockOperations.hpp"
 #include <algorithm>
 #include <cmath>

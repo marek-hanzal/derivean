@@ -1,8 +1,8 @@
 #pragma once
 
-#include "simulation/type/SurfaceRegionPersistenceState.hpp"
+#include "replay/type/SurfaceRegionPersistenceState.hpp"
 #include "voxel/type/SurfaceAnchor.hpp"
-#include "simulation/type/SurfaceAnchorInteriorColumn.hpp"
+#include "thermal/type/SurfaceAnchorInteriorColumn.hpp"
 #include <glm/vec4.hpp>
 
 namespace derivean::render::simulation {

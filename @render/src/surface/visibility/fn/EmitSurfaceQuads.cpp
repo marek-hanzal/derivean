@@ -1,8 +1,8 @@
 #include "world/service/WorldRenderer.hpp"
 #include "gpu/constant/GpuSurfaceDomainConstants.hpp"
 #include "voxel/constant/VoxelConstants.hpp"
-#include "world/fn/RecordSurfaceQuadDrawFinalization.hpp"
-#include "world/type/SurfaceCullUniforms.hpp"
+#include "surface/visibility/fn/RecordSurfaceQuadDrawFinalization.hpp"
+#include "surface/visibility/type/SurfaceCullUniforms.hpp"
 #include "surface/visibility/constant/SurfaceQuadCapacity.hpp"
 #include <glm/geometric.hpp>
 #include <cmath>

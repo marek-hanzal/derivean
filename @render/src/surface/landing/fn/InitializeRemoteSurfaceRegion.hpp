@@ -1,7 +1,7 @@
 #pragma once
 
-#include "simulation/type/SurfaceRegionPersistenceState.hpp"
-#include "simulation/type/GpuSimulationResources.hpp"
+#include "replay/type/SurfaceRegionPersistenceState.hpp"
+#include "gpu/type/GpuSimulationResources.hpp"
 #include "world/type/SimulationWorldState.hpp"
 #include <cstdint>
 

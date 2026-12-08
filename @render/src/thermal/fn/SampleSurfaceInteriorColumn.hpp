@@ -1,6 +1,6 @@
 #pragma once
 
-#include "simulation/type/SurfaceAnchorInteriorColumn.hpp"
+#include "thermal/type/SurfaceAnchorInteriorColumn.hpp"
 #include "world/type/SimulationWorldState.hpp"
 #include "voxel/type/SurfaceAnchor.hpp"
 

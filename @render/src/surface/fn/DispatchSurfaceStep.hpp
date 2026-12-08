@@ -1,6 +1,6 @@
 #pragma once
 
-#include "simulation/type/GpuSimulationResources.hpp"
+#include "gpu/type/GpuSimulationResources.hpp"
 #include "time/type/SimulationClock.hpp"
 #include "voxel/type/SurfaceAnchor.hpp"
 #include "world/type/SimulationWorldState.hpp"

@@ -1,6 +1,6 @@
 #include "world/service/WorldRenderer.hpp"
 #include "shadow/type/ShadowCascadeDrawPlan.hpp"
-#include "world/type/SurfaceVertexUniforms.hpp"
+#include "surface/visibility/type/SurfaceVertexUniforms.hpp"
 #include "surface/visibility/constant/SurfaceQuadCapacity.hpp"
 
 namespace derivean::render::world {

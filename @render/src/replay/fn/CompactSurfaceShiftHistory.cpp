@@ -3,7 +3,7 @@
 #include "gpu/fn/TransferGpuBuffer.hpp"
 #include "time/fn/SimulationClockOperations.hpp"
 
-#include "simulation/fn/CommittedSimulationEventLedger.hpp"
+#include "replay/fn/CommittedSimulationEventLedger.hpp"
 #include <algorithm>
 #include <array>
 #include <cmath>

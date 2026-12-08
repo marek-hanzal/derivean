@@ -1,9 +1,9 @@
 #pragma once
 
 #include "replay/type/RecordedSurfaceShift.hpp"
-#include "simulation/type/ReplaySubmissionRollbackSnapshot.hpp"
+#include "replay/type/ReplaySubmissionRollbackSnapshot.hpp"
 #include "gpu/constant/GpuSurfaceDomainConstants.hpp"
-#include "simulation/type/SurfaceDomainLedgerEntry.hpp"
+#include "surface/ledger/type/SurfaceDomainLedgerEntry.hpp"
 #include "voxel/type/SurfaceAnchor.hpp"
 #include "voxel/type/SurfaceLocalModification.hpp"
 #include <SDL3/SDL_gpu.h>

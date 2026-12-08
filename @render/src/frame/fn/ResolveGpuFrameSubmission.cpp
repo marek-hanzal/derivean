@@ -1,10 +1,10 @@
 #include "frame/fn/ResolveGpuFrameSubmission.hpp"
 #include "horizon/fn/RecordHorizonSeamPatch.hpp"
 #include "frame/fn/RewindGpuSimulationFrame.hpp"
-#include "simulation/fn/GpuSubmissionFences.hpp"
+#include "frame/fn/GpuSubmissionFences.hpp"
 #include "surface/fn/DispatchSurfaceProbe.hpp"
 #include "replay/fn/CommitSurfaceReplayFrame.hpp"
-#include "simulation/fn/SurfaceRegionReplay.hpp"
+#include "replay/fn/SurfaceRegionReplay.hpp"
 #include <utility>
 
 namespace derivean::render::simulation {

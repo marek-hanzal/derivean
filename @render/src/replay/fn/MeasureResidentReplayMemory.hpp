@@ -1,7 +1,7 @@
 #pragma once
 
-#include "simulation/type/SurfaceRegionPersistenceState.hpp"
-#include "simulation/type/ResidentReplayMemoryAccounting.hpp"
+#include "replay/type/SurfaceRegionPersistenceState.hpp"
+#include "replay/type/ResidentReplayMemoryAccounting.hpp"
 #include <cstddef>
 
 namespace derivean::render::simulation {

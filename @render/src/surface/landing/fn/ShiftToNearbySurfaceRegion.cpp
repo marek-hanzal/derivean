@@ -10,11 +10,11 @@
 #include "replay/fn/VisitedSurfaceRegions.hpp"
 #include "surface/cache/fn/CaptureDepartingSurfaceRegion.hpp"
 #include "replay/fn/CompactSurfaceShiftHistory.hpp"
-#include "simulation/fn/SurfaceLocalModificationPersistence.hpp"
+#include "surface/modification/fn/SurfaceLocalModificationPersistence.hpp"
 #include "surface/fn/DispatchSurfaceShift.hpp"
 #include "surface/fn/PublishOriginFootProbe.hpp"
 #include "gpu/fn/BuildSurfaceCrustReliefParams.hpp"
-#include "simulation/fn/SurfaceRegionReplay.hpp"
+#include "replay/fn/SurfaceRegionReplay.hpp"
 #include "time/fn/SimulationClockOperations.hpp"
 #include "world/fn/SimulationWorldFunctions.hpp"
 #include <cmath>

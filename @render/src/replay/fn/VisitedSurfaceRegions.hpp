@@ -1,6 +1,6 @@
 #pragma once
 
-#include "simulation/type/SurfaceRegionPersistenceState.hpp"
+#include "replay/type/SurfaceRegionPersistenceState.hpp"
 #include "voxel/type/SurfaceAnchor.hpp"
 
 namespace derivean::render::simulation {

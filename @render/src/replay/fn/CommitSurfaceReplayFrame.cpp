@@ -1,7 +1,7 @@
 #include "replay/fn/CommitSurfaceReplayFrame.hpp"
 #include "replay/fn/MeasureResidentReplayMemory.hpp"
 #include "replay/fn/CompactSurfaceShiftHistory.hpp"
-#include "simulation/fn/CommittedSimulationEventLedger.hpp"
+#include "replay/fn/CommittedSimulationEventLedger.hpp"
 #include <algorithm>
 #include <utility>
 

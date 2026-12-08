@@ -1,6 +1,6 @@
 #pragma once
 
-#include "world/type/SkyLightingState.hpp"
+#include "lighting/type/SkyLightingState.hpp"
 
 namespace derivean::render::world {
 

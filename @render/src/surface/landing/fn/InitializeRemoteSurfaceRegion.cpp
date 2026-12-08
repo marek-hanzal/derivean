@@ -6,7 +6,7 @@
 #include "planet/fn/InspectPlanetState.hpp"
 #include "replay/fn/VisitedSurfaceRegions.hpp"
 #include "surface/cache/fn/CaptureDepartingSurfaceRegion.hpp"
-#include "simulation/fn/SurfaceLocalModificationPersistence.hpp"
+#include "surface/modification/fn/SurfaceLocalModificationPersistence.hpp"
 #include "surface/fn/InitializeSurfaceDomains.hpp"
 #include "surface/fn/PublishOriginFootProbe.hpp"
 #include "time/fn/SimulationClockOperations.hpp"

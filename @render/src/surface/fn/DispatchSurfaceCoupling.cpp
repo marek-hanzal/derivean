@@ -1,10 +1,10 @@
 #include "surface/fn/DispatchSurfaceCoupling.hpp"
 #include "gpu/constant/GpuSurfaceDomainConstants.hpp"
 #include "pipeline/type/SimulationPassIdentifier.hpp"
-#include "simulation/fn/PrepareSurfaceBufferWrites.hpp"
-#include "simulation/type/SurfaceCouplingRefluxUniforms.hpp"
-#include "simulation/type/SurfaceCouplingUniforms.hpp"
-#include "simulation/type/SurfaceLedgerAccumulateUniforms.hpp"
+#include "surface/fn/PrepareSurfaceBufferWrites.hpp"
+#include "surface/coupling/type/SurfaceCouplingRefluxUniforms.hpp"
+#include "surface/coupling/type/SurfaceCouplingUniforms.hpp"
+#include "surface/ledger/type/SurfaceLedgerAccumulateUniforms.hpp"
 #include <algorithm>
 #include <cmath>
 

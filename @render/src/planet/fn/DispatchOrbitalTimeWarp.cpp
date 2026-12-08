@@ -1,12 +1,12 @@
 #include "planet/fn/DispatchOrbitalTimeWarp.hpp"
 #include "frame/fn/RewindGpuSimulationFrame.hpp"
-#include "simulation/fn/PlanetMantleDiffusionDispatch.hpp"
+#include "planet/mantle/fn/PlanetMantleDiffusionDispatch.hpp"
 
 #include "frame/fn/ApplyGpuReset.hpp"
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
 #include "planet/fn/DispatchPlanetRadiativeJump.hpp"
 #include "planet/fn/DispatchPlanetContinuum.hpp"
-#include "simulation/fn/SurfaceLocalModificationPersistence.hpp"
+#include "surface/modification/fn/SurfaceLocalModificationPersistence.hpp"
 #include "time/fn/SimulationClockOperations.hpp"
 #include "world/fn/SimulationWorldFunctions.hpp"
 #include <algorithm>

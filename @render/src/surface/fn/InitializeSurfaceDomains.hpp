@@ -3,8 +3,8 @@
 #include "gpu/type/SurfacePlanetSpatialPatch.hpp"
 #include "material/type/MaterialIdentifier.hpp"
 #include "planet/type/PlanetConfiguration.hpp"
-#include "simulation/type/GpuSimulationResources.hpp"
-#include "simulation/type/SurfaceAnchorInteriorColumn.hpp"
+#include "gpu/type/GpuSimulationResources.hpp"
+#include "thermal/type/SurfaceAnchorInteriorColumn.hpp"
 #include "voxel/type/SurfaceAnchor.hpp"
 #include <SDL3/SDL_gpu.h>
 #include <cstdint>

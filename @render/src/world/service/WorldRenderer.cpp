@@ -2,11 +2,11 @@
 #include "gpu/constant/GpuSurfaceDomainConstants.hpp"
 #include "horizon/constant/HorizonTiers.hpp"
 #include "surface/visibility/fn/TransformResidentSurfaceRenderFrame.hpp"
-#include "world/fn/EvaluateSkyLight.hpp"
+#include "lighting/fn/EvaluateSkyLight.hpp"
 #include "lighting/fn/EvaluateWorldFrameLighting.hpp"
 #include "world/type/WorldRenderView.hpp"
-#include "world/fn/ShadowCascadeBuilder.hpp"
-#include "world/type/CameraSubmergenceState.hpp"
+#include "shadow/fn/ShadowCascadeBuilder.hpp"
+#include "surface/color/type/CameraSubmergenceState.hpp"
 #include <algorithm>
 #include <glm/vector_relational.hpp>
 

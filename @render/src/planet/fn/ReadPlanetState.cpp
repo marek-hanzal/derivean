@@ -1,7 +1,7 @@
 #include "planet/fn/ReadPlanetState.hpp"
 #include "planet/fn/ApplyPlanetSnapshot.hpp"
 #include "planet/fn/TransferPlanetSnapshot.hpp"
-#include "simulation/fn/GpuSubmissionFences.hpp"
+#include "frame/fn/GpuSubmissionFences.hpp"
 #include "time/fn/SimulationClockOperations.hpp"
 #include <cmath>
 #include <span>

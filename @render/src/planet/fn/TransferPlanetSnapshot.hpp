@@ -1,6 +1,6 @@
 #pragma once
 
-#include "simulation/type/GpuSimulationResources.hpp"
+#include "gpu/type/GpuSimulationResources.hpp"
 #include <cstdint>
 
 namespace derivean::render::simulation {

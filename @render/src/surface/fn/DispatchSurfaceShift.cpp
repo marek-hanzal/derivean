@@ -1,5 +1,5 @@
 #include "surface/fn/DispatchSurfaceShift.hpp"
-#include "simulation/type/SurfaceDomainLedgerEntry.hpp"
+#include "surface/ledger/type/SurfaceDomainLedgerEntry.hpp"
 #include <cstdint>
 
 namespace derivean::render::simulation {

@@ -1,6 +1,6 @@
 #pragma once
 
-#include "world/type/ShadowVertexUniforms.hpp"
+#include "shadow/type/ShadowVertexUniforms.hpp"
 #include <cstdint>
 
 namespace derivean::render::world {

@@ -2,7 +2,7 @@
 #include "replay/fn/CompactSurfaceShiftHistory.hpp"
 #include "replay/fn/CommitSurfaceReplayFrame.hpp"
 
-#include "simulation/fn/CommittedSimulationEventLedger.hpp"
+#include "replay/fn/CommittedSimulationEventLedger.hpp"
 #include "replay/fn/VisitedSurfaceRegions.hpp"
 #include <utility>
 
