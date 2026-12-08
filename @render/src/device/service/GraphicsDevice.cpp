@@ -1,4 +1,4 @@
-// Cohesive RAII owner for SDL_GPUDevice, swapchain/depth targets, embedded shader/buffer creation, and device-lifetime pipeline caches (398 lines).
+// Cohesive RAII owner for SDL_GPUDevice, swapchain/depth targets, embedded shader/buffer creation, and device-lifetime pipeline caches (401 lines).
 #include "device/service/GraphicsDevice.hpp"
 
 #include "resource/fn/EmbeddedResources.hpp"
@@ -128,7 +128,7 @@ SDL_GPUTexture* GraphicsDevice::prepareDepthTarget(
     SDL_GPUTextureCreateInfo textureInfo{};
     textureInfo.type = SDL_GPU_TEXTURETYPE_2D;
     textureInfo.format = SDL_GPU_TEXTUREFORMAT_D32_FLOAT;
-    textureInfo.usage = SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET;
+    textureInfo.usage = SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER;
     textureInfo.width = widthPixels;
     textureInfo.height = heightPixels;
     textureInfo.layer_count_or_depth = 1;
@@ -199,6 +199,7 @@ SDL_GPUComputePipeline* GraphicsDevice::createEmbeddedComputePipeline(
     pipelineInfo.num_readonly_storage_buffers = specification.readOnlyStorageBufferCount;
     pipelineInfo.num_readwrite_storage_buffers = specification.readWriteStorageBufferCount;
     pipelineInfo.num_uniform_buffers = specification.uniformBufferCount;
+    pipelineInfo.num_samplers = specification.samplerCount;
     pipelineInfo.threadcount_x = specification.threadCountX;
     pipelineInfo.threadcount_y = specification.threadCountY;
     pipelineInfo.threadcount_z = specification.threadCountZ;
@@ -228,6 +229,8 @@ SDL_GPUComputePipeline* GraphicsDevice::acquireCachedComputePipeline(
     cacheKey.append(std::to_string(specification.readWriteStorageBufferCount));
     cacheKey.push_back(',');
     cacheKey.append(std::to_string(specification.uniformBufferCount));
+    cacheKey.push_back(',');
+    cacheKey.append(std::to_string(specification.samplerCount));
     cacheKey.push_back('|');
     cacheKey.append(std::to_string(specification.threadCountX));
     cacheKey.push_back('x');

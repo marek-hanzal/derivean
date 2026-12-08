@@ -13,6 +13,7 @@ struct ComputePipelineSpecification {
     std::uint32_t threadCountX = 64U;
     std::uint32_t threadCountY = 1U;
     std::uint32_t threadCountZ = 1U;
+    std::uint32_t samplerCount = 0U;
 };
 
 } // namespace derivean::render::device

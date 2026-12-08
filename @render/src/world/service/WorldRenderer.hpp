@@ -27,6 +27,9 @@ public:
     bool initialize(const device::GraphicsDevice& graphicsDevice);
     void shutdown() noexcept;
 
+    // The last draw recorded a 3D orbital globe in the supplied depth target.
+    bool orbitalGlobeDepthRecorded() const noexcept { return orbitalGlobeDepthRecorded_; }
+
     // True when the color target is ready to load, including the clear-only frame without a depth attachment.
     bool drawWorld(
         SDL_GPUCommandBuffer* commandBuffer,
@@ -68,6 +71,7 @@ private:
     // - nearHorizonGlobeVertexBuffer_: <=3.1 deg collar subdivided N=48 (<=0.13 m chord sagitta) around D3.
     // - horizonGlobeVertexBuffer_: outer 25/55/360 deg sphere cap (N=4 / N=2 / N=1).
     // - horizonSeamPatchBuffer_: 48 closest live Delaunay triangles for exact D3 outer-ring morphing.
+    mutable bool orbitalGlobeDepthRecorded_ = false;
     mutable SDL_GPUCommandBuffer* horizonUploadCommandBuffer_ = nullptr;
     mutable SDL_GPUBuffer* horizonGlobeVertexBuffer_ = nullptr;
     mutable SDL_GPUTransferBuffer* horizonGlobeUploadBuffer_ = nullptr;
