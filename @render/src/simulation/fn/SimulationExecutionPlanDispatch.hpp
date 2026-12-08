@@ -13,7 +13,7 @@ bool synchronizeProductionSimulationPlan(
     const derivean::simulation::planet::PlanetConfiguration& configuration
 ) noexcept;
 
-// Installs an externally compiled candidate production plan only if all four Pass DAGs validate cleanly.
+// Installs the canonical production plan when the candidate matches its specifications and dispatch activation.
 bool installValidatedProductionSimulationPlan(
     GpuSimulationResources& resources,
     const derivean::simulation::pipeline::CompiledProductionSimulationPlan& candidatePlan

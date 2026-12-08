@@ -22,6 +22,7 @@ engine::world::FrameDiagnosticReport recordSimulationAndCaptureTelemetry(
         engine::player::resolveSurfaceProbeRayForFrame(worldState, swapchainAspectRatio);
 
     const bool simulationReady = simulationEngine.beginFrameSubmission(commandBuffer, worldState);
+    const bool singleStepRequested = worldState.pendingSingleStepCount > 0U;
     const std::uint32_t fixedMicroStepCount = simulationReady && !orbitalWarpPending
         ? engine::world::consumeDeterministicMicroStepCount(worldState)
         : 0U;
@@ -50,14 +51,22 @@ engine::world::FrameDiagnosticReport recordSimulationAndCaptureTelemetry(
             engine::world::advanceWorldSimulationClock(worldState, engine::world::kCanonicalMicroStepSeconds);
             worldState.completedSimulationSteps += 1ULL;
             const bool isLastMicroStep = (microStep + 1U == fixedMicroStepCount);
-            simulationEngine.dispatchFrameSimulation(
-                commandBuffer,
-                worldState,
-                engine::world::kCanonicalMicroStepSeconds,
-                crosshairRay.origin,
-                crosshairRay.directionUnit,
-                isLastMicroStep && requestPlanetSnapshot
-            );
+            if (!simulationEngine.dispatchFrameSimulation(
+                    commandBuffer,
+                    worldState,
+                    engine::world::kCanonicalMicroStepSeconds,
+                    crosshairRay.origin,
+                    crosshairRay.directionUnit,
+                    isLastMicroStep && requestPlanetSnapshot
+                )) {
+                if (singleStepRequested) {
+                    ++worldState.pendingSingleStepCount;
+                } else {
+                    worldState.microStepAccumulatorSeconds +=
+                        (fixedMicroStepCount - microStep) * engine::world::kCanonicalMicroStepSeconds;
+                }
+                break;
+            }
         }
     }
 
