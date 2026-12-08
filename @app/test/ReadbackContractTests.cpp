@@ -1204,7 +1204,7 @@ bool verifyAtomicGpuResetUploadAndSubmission134(const render::device::GraphicsDe
                 SDL_GPUCommandBuffer* evolveCommandBuffer =
                     SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
                 simulationEngine.beginFrameSubmission(evolveCommandBuffer, orbitalWorld);
-                simulationEngine.dispatchOrbitalTimeWarpBudget(evolveCommandBuffer, orbitalWorld, 1.0 / 60.0, 32U);
+                simulationEngine.dispatchOrbitalTimeWarpBudget(evolveCommandBuffer, orbitalWorld, 32U);
                 simulationEngine.dispatchFrameSimulation(
                     evolveCommandBuffer,
                     orbitalWorld,
@@ -1232,7 +1232,7 @@ bool verifyAtomicGpuResetUploadAndSubmission134(const render::device::GraphicsDe
                 SDL_GPUCommandBuffer* failedCommandBuffer =
                     SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
                 simulationEngine.beginFrameSubmission(failedCommandBuffer, orbitalWorld);
-                simulationEngine.dispatchOrbitalTimeWarpBudget(failedCommandBuffer, orbitalWorld, 1.0 / 60.0, 32U);
+                simulationEngine.dispatchOrbitalTimeWarpBudget(failedCommandBuffer, orbitalWorld, 32U);
                 simulationEngine.dispatchFrameSimulation(
                     failedCommandBuffer,
                     orbitalWorld,
@@ -1264,7 +1264,7 @@ bool verifyAtomicGpuResetUploadAndSubmission134(const render::device::GraphicsDe
                     orbitalWorld.requiresGpuPlanetReset &&
                     orbitalWorld.requiresGpuSurfaceReset &&
                     orbitalWorld.orbitalMacroEpoch == 0ULL &&
-                    std::abs(orbitalWorld.pendingOrbitalWarpSeconds - coolingJumpDurationSeconds) <= 1.0e-9 &&
+                    std::abs(engine::world::remainingOrbitalTimeJumpSeconds(orbitalWorld) - coolingJumpDurationSeconds) <= 1.0e-9 &&
                     areVectorsBitIdentical(afterFailurePlanetCells, preResetPlanetCells) &&
                     areVectorsBitIdentical(afterFailureMantleLayers, preResetMantleLayers);
                 if (!afterFailureIntact) {
@@ -1277,7 +1277,7 @@ bool verifyAtomicGpuResetUploadAndSubmission134(const render::device::GraphicsDe
                 SDL_GPUCommandBuffer* submitCommandBuffer =
                     SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
                 simulationEngine.beginFrameSubmission(submitCommandBuffer, orbitalWorld);
-                simulationEngine.dispatchOrbitalTimeWarpBudget(submitCommandBuffer, orbitalWorld, 1.0 / 60.0, 32U);
+                simulationEngine.dispatchOrbitalTimeWarpBudget(submitCommandBuffer, orbitalWorld, 32U);
                 simulationEngine.dispatchFrameSimulation(
                     submitCommandBuffer,
                     orbitalWorld,
@@ -1294,7 +1294,7 @@ bool verifyAtomicGpuResetUploadAndSubmission134(const render::device::GraphicsDe
 
             const bool synchronized =
                 !orbitalWorld.requiresGpuPlanetReset &&
-                orbitalWorld.pendingOrbitalWarpSeconds == 0.0 &&
+                engine::world::remainingOrbitalTimeJumpSeconds(orbitalWorld) == 0.0 &&
                 orbitalWorld.orbitalMacroEpoch == 1ULL &&
                 simulationEngine.syncCurrentPlanetStateBlocking(orbitalWorld) &&
                 simulationEngine.downloadActivePlanetAndMantleStates(outputPlanetCellStates, outputMantleLayerStates);

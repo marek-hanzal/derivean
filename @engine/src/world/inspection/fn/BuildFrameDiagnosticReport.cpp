@@ -1,5 +1,4 @@
 #include "world/time/fn/WorldSimulationClock.hpp"
-#include "world/time/fn/OrbitalTimeWarp.hpp"
 #include "world/inspection/fn/BuildFrameDiagnosticReport.hpp"
 #include "world/type/SimulationWorldState.hpp"
 #include "world/type/FrameDiagnosticReport.hpp"
@@ -40,8 +39,7 @@ FrameDiagnosticReport buildFrameDiagnosticReport(
         worldState.pendingSurfaceTransition.pendingRegionSwitch ||
         worldState.pendingSurfaceTransition.isReplayInProgress;
     report.landingTransitionProgressFraction = worldState.pendingSurfaceTransition.replayProgressFraction;
-    report.isOrbitalWarpActive = hasActiveOrbitalTimeWarpWork(worldState);
-    report.orbitalWarpRateSecondsPerRealSecond = worldState.orbitalWarpRateSecondsPerRealSecond;
+    report.orbitalTimeJump = worldState.orbitalTimeJump;
     report.isOrbitalFlatMapEnabled = worldState.cameraState.orbitalFlatMapEnabled;
     report.activeOrbitalDiagnosticOverlayMode = worldState.cameraState.orbitalDiagnosticOverlayMode;
     report.frameRateFramesPerSecond = frameRateFramesPerSecond;

@@ -88,9 +88,7 @@ bool dispatchFrameSimulation(
         // warp cancellation together if the open frame rolls back.
         frameSnapshot.worldPendingSurfaceTransition = worldState.pendingSurfaceTransition;
         frameSnapshot.worldActiveViewMode = worldState.activeViewMode;
-        frameSnapshot.worldPendingOrbitalWarpSeconds = worldState.pendingOrbitalWarpSeconds;
-        frameSnapshot.worldPendingContinuousOrbitalWarpSeconds = worldState.pendingContinuousOrbitalWarpSeconds;
-        frameSnapshot.worldIsPendingOrbitalWarpGeological = worldState.isPendingOrbitalWarpGeological;
+        frameSnapshot.worldOrbitalTimeJump = worldState.orbitalTimeJump;
     }
 
     bool forcePlanetDiagnosticsReadback = requestPlanetDiagnosticsReadback;

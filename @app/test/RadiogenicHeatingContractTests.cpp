@@ -69,7 +69,7 @@ bool verifyRadiogenicHeatingCase(
     if (commandBuffer == nullptr) {
         return false;
     }
-    const std::uint32_t steps = engine.dispatchOrbitalTimeWarpBudget(commandBuffer, world, 0.0, 1U);
+    const std::uint32_t steps = engine.dispatchOrbitalTimeWarpBudget(commandBuffer, world, 1U);
     if (!SDL_SubmitGPUCommandBuffer(commandBuffer) || steps != 1U || !engine.syncCurrentPlanetStateBlocking(world)) {
         return false;
     }

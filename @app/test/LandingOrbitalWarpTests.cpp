@@ -29,8 +29,7 @@ using render::simulation::GpuSimulationEngine;
 std::optional<std::uint32_t> dispatchOrbitalFrame(
     const GraphicsDevice& graphicsDevice,
     GpuSimulationEngine& simulationEngine,
-    SimulationWorldState& worldState,
-    double frameDeltaSeconds
+    SimulationWorldState& worldState
 ) {
     SDL_GPUCommandBuffer* commandBuffer = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
     if (commandBuffer == nullptr) {
@@ -38,7 +37,7 @@ std::optional<std::uint32_t> dispatchOrbitalFrame(
         return std::nullopt;
     }
     const auto recordedSteps = simulationEngine.dispatchOrbitalTimeWarpBudget(
-        commandBuffer, worldState, frameDeltaSeconds, 1U
+        commandBuffer, worldState, 1U
     );
     SDL_GPUFence* fence = SDL_SubmitGPUCommandBufferAndAcquireFence(commandBuffer);
     simulationEngine.trackSubmittedFence(fence, false, &worldState);
@@ -64,13 +63,10 @@ bool verifyQuietOrbitAfterLanding(
         return false;
     }
     const bool schedulerCleared =
-        worldState.pendingOrbitalWarpSeconds == 0.0 &&
-        worldState.pendingContinuousOrbitalWarpSeconds == 0.0 &&
-        worldState.orbitalWarpRateSecondsPerRealSecond == 0.0 &&
-        !worldState.isPendingOrbitalWarpGeological;
+        !worldState.orbitalTimeJump;
 
     switchActiveViewMode(worldState, ViewMode::OrbitalGlobe);
-    const auto resumedSteps = dispatchOrbitalFrame(graphicsDevice, simulationEngine, worldState, 0.1);
+    const auto resumedSteps = dispatchOrbitalFrame(graphicsDevice, simulationEngine, worldState);
     const bool planetTimeUnchanged =
         worldState.orbitalMacroEpoch == macroEpochBeforeLanding &&
         simulation::time::areSimulationClocksEqual(clockBeforeLanding, readWorldSimulationClock(worldState));
@@ -203,14 +199,7 @@ bool verifyLandingCancelsOrbitalWarp(const GraphicsDevice& graphicsDevice) {
         return false;
     }
 
-    // A sub-quantum frame exercises the production accumulation of held geological warp credit.
-    setOrbitalWarpRate(worldState, 100.0 * 365.25 * secondsPerDay);
-    const auto creditedSteps = dispatchOrbitalFrame(graphicsDevice, simulationEngine, worldState, 0.0001);
-    if (creditedSteps != 0U || worldState.pendingContinuousOrbitalWarpSeconds <= 0.0 ||
-        !worldState.isPendingOrbitalWarpGeological) {
-        std::fprintf(stderr, "[test-gpu] FAILED (#214 setup): continuous warp did not hold sub-quantum credit\n");
-        return false;
-    }
+    queueOrbitalTimeWarpDuration(worldState, secondsPerDay);
     if (!confirmLandingCancelsWarp(graphicsDevice, simulationEngine, worldState, oppositeDirection, "same site")) {
         return false;
     }

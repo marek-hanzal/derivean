@@ -104,6 +104,8 @@ struct GpuSimulationResources {
     bool lastDispatchedIncludedProbe = false;
     std::uint64_t surfaceResetDomainsInitializedAnchorGeneration = 0ULL;
     SDL_GPUFence* pendingPlanetReadbackFence = nullptr;
+    SDL_GPUFence* pendingOrbitalTimeJumpFence = nullptr;
+
     // Unowned submission fences retained until GPU completion before SDL_ReleaseGPUFence.
     // On SDL3 D3D12 (3.4.20), SDL_SubmitGPUCommandBufferAndAcquireFence sets autoReleaseFence = false
     // without incrementing referenceCount beyond 1, so releasing an unsignaled fence returns it to

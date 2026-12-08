@@ -3,6 +3,7 @@
 #include "input/type/DesktopViewport.hpp"
 #include "ui/service/DiagnosticHud.hpp"
 #include "world/type/SimulationWorldState.hpp"
+#include "world/time/fn/OrbitalTimeWarp.hpp"
 
 #include "input/surface/fn/ApplySurfaceKeyboardMovement.hpp"
 #include "input/keyboard/fn/HandleDesktopKeyboardEvent.hpp"
@@ -49,6 +50,24 @@ void handleDesktopEvent(
         return;
     }
     handleDesktopPointerEvent(event, mainWindow, diagnosticOverlay, worldState, inputState, viewport);
+    if (const auto timeControl = diagnosticOverlay.consumePendingTimeControl();
+        timeControl && worldState.activeViewMode == engine::camera::ViewMode::OrbitalGlobe) {
+        using TimeAction = orbit::DesktopTimeControl::Action;
+        switch (timeControl->action) {
+            case TimeAction::Live:
+                worldState.isSimulationPaused = false;
+                break;
+            case TimeAction::Pause:
+                worldState.isSimulationPaused = true;
+                break;
+            case TimeAction::Stop:
+                engine::world::stopOrbitalTimeJump(worldState);
+                break;
+            case TimeAction::Jump:
+                engine::world::queueOrbitalTimeWarpDuration(worldState, timeControl->durationSeconds);
+                break;
+        }
+    }
 }
 
 } // namespace derivean::application::input

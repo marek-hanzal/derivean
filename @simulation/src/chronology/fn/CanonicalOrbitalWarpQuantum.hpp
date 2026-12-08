@@ -19,11 +19,6 @@ double computeStepAlignmentToleranceSeconds(
     double referenceDurationSeconds
 ) noexcept;
 
-// Returns true when durationSeconds belongs to the geological deep-time tier (>= 100 Julian years).
-bool isGeologicalWarpDurationSeconds(
-    double durationSeconds
-) noexcept;
-
 // Canonical rate-independent geological epoch quantum at elapsedSimulationClock:
 // - [0, 100 y) epoch: exact 1/12 Julian year (~30.4375 d), clamped cleanly to the 100 y boundary
 // - [100 y, 10 ky) epoch: exact 100 Julian years, clamped cleanly to the 10 ky boundary
@@ -52,45 +47,6 @@ double computeCanonicalMacroStepQuantumSeconds(
     const PlanetaryOrbitConfiguration& configuration,
     double elapsedSimulationSeconds,
     double remainingSeconds
-) noexcept;
-
-// Canonical step quantum for continuous Orbital Globe Time-Warp at elapsedSimulationClock:
-// - Geological warp tier (>= 100 y/s: 100y/s, 1ky/s, 100ky/s, 1My/s) shares ONE strictly rate-independent
-//   epoch-aligned schedule ([0, 100 y) -> 1 mo, [100 y, 10 ky) -> 100 y, [10 ky, +inf) -> 1 ky) so display
-//   warp speed only paces time accumulation and never alters the physical step sequence.
-// - Seasonal warp tier ([1 mo/s, 100 y/s): 1mo/s, 1y/s, 10y/s) uses exact 1-month seasonal quanta.
-// - Diurnal warp tier (< 1 mo/s: 1d/s) uses diurnal-resolved 6-hour quanta.
-double computeCanonicalContinuousWarpQuantumSeconds(
-    const PlanetaryOrbitConfiguration& configuration,
-    const time::SimulationClock& elapsedSimulationClock,
-    double warpRateSecondsPerRealSecond
-) noexcept;
-
-double computeCanonicalContinuousWarpQuantumSeconds(
-    const PlanetaryOrbitConfiguration& configuration,
-    double elapsedSimulationSeconds,
-    double warpRateSecondsPerRealSecond
-) noexcept;
-
-// Unified Orbital Globe Time-Warp step selector for both continuous warp rates and discrete orbital jumps.
-// Geological-tier pending requests (isPendingWarpGeological) take precedence over lower-tier stored warp
-// rates (e.g. a discrete +100 y jump queued while paused with seasonal 1 y/s selected) so queued geological
-// jumps and boundary-clamped remainders always obey the canonical epoch-aligned schedule without ever
-// dropping into seasonal 1-month or diurnal 6-hour steps (#97).
-double computeCanonicalOrbitalWarpStepQuantumSeconds(
-    const PlanetaryOrbitConfiguration& configuration,
-    const time::SimulationClock& elapsedSimulationClock,
-    double pendingWarpSeconds,
-    double warpRateSecondsPerRealSecond,
-    bool isPendingWarpGeological
-) noexcept;
-
-double computeCanonicalOrbitalWarpStepQuantumSeconds(
-    const PlanetaryOrbitConfiguration& configuration,
-    double elapsedSimulationSeconds,
-    double pendingWarpSeconds,
-    double warpRateSecondsPerRealSecond,
-    bool isPendingWarpGeological
 ) noexcept;
 
 } // namespace derivean::simulation::astronomy

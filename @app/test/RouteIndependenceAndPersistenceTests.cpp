@@ -10,6 +10,7 @@
 #include "surface/fixture/SurfaceCellIndex.hpp"
 #include "world/type/SimulationWorldState.hpp"
 #include "GpuContractTests.hpp"
+#include "world/time/fn/OrbitalTimeWarp.hpp"
 
 #include "gpu/constant/GpuSurfaceDomainConstants.hpp"
 #include "material/fn/MaterialCatalog.hpp"
@@ -1107,12 +1108,11 @@ bool verifyRouteIndependenceAndLocalPersistence113(const render::device::Graphic
         // land back at baseSiteDirection -> 1950 K molten Granite edit MUST cool physically (< 1200 K, solid Granite 12)
         // instead of reheating back to 1950 K!
         engine::world::switchActiveViewMode(regressionWorld, engine::camera::ViewMode::OrbitalGlobe);
-        regressionWorld.pendingOrbitalWarpSeconds = 100.0 * 365.25 * 86400.0;
-        regressionWorld.isPendingOrbitalWarpGeological = true;
+        engine::world::queueOrbitalTimeWarpDuration(regressionWorld, 100.0 * 365.25 * 86400.0);
         int warpGuardFrames = 0;
-        while (regressionWorld.pendingOrbitalWarpSeconds > 1.0e-6 && warpGuardFrames < 600) {
+        while (engine::world::remainingOrbitalTimeJumpSeconds(regressionWorld) > 1.0e-6 && warpGuardFrames < 600) {
             SDL_GPUCommandBuffer* warpCommandBuffer = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
-            regressionEngine.dispatchOrbitalTimeWarpBudget(warpCommandBuffer, regressionWorld, 0.016, 16U);
+            regressionEngine.dispatchOrbitalTimeWarpBudget(warpCommandBuffer, regressionWorld, 16U);
             SDL_GPUFence* warpFence = SDL_SubmitGPUCommandBufferAndAcquireFence(warpCommandBuffer);
             regressionEngine.trackSubmittedFence(warpFence, false);
             regressionEngine.pollCompletedReadbacks(regressionWorld, true);

@@ -2,6 +2,7 @@
 
 #include "camera/type/OrbitalDiagnosticOverlayMode.hpp"
 #include "device/service/GraphicsDevice.hpp"
+#include "orbit/time/type/DesktopTimeControl.hpp"
 #include "ui/service/InterfaceFileBackend.hpp"
 #include "ui/service/InterfaceRenderBackend.hpp"
 #include "ui/service/InterfaceSystemBackend.hpp"
@@ -39,35 +40,24 @@ public:
     void processMouseMotion(float logicalPositionX, float logicalPositionY);
     bool processMouseButtonDown(float logicalPositionX, float logicalPositionY, int buttonIndex);
     bool processMouseButtonUp(float logicalPositionX, float logicalPositionY, int buttonIndex);
-    double consumePendingTimeJumpSeconds() noexcept;
-    std::optional<double> consumePendingWarpRateSecondsPerRealSecond() noexcept;
+    std::optional<orbit::DesktopTimeControl> consumePendingTimeControl() noexcept;
     std::optional<engine::camera::OrbitalDiagnosticOverlayMode> consumePendingOrbitalDiagnosticOverlayMode() noexcept;
 
-    void updateTelemetry(const engine::world::FrameDiagnosticReport& report);
+    void updateTelemetry(const engine::world::FrameDiagnosticReport& report, double wallClockSeconds = 0.0);
     void renderOverlay(SDL_GPUCommandBuffer* commandBuffer, SDL_GPUTexture* colorTargetTexture);
     void finishFrameSubmission(bool wasSubmitted) noexcept;
 
 private:
-    class TimeJumpButtonListener final : public Rml::EventListener {
+    class TimeControlButtonListener final : public Rml::EventListener {
     public:
-        TimeJumpButtonListener(double& pendingTargetSeconds, double jumpDurationSeconds) noexcept
-            : pendingTargetSeconds_(pendingTargetSeconds), jumpDurationSeconds_(jumpDurationSeconds) {}
+        TimeControlButtonListener(
+            std::optional<orbit::DesktopTimeControl>& pendingControl, orbit::DesktopTimeControl control
+        ) noexcept : pendingControl_(pendingControl), control_(control) {}
         void ProcessEvent(Rml::Event& event) override;
 
     private:
-        double& pendingTargetSeconds_;
-        double jumpDurationSeconds_ = 0.0;
-    };
-
-    class WarpRateButtonListener final : public Rml::EventListener {
-    public:
-        WarpRateButtonListener(std::optional<double>& pendingRate, double warpRateSecondsPerRealSecond) noexcept
-            : pendingRate_(pendingRate), warpRateSecondsPerRealSecond_(warpRateSecondsPerRealSecond) {}
-        void ProcessEvent(Rml::Event& event) override;
-
-    private:
-        std::optional<double>& pendingRate_;
-        double warpRateSecondsPerRealSecond_ = 0.0;
+        std::optional<orbit::DesktopTimeControl>& pendingControl_;
+        orbit::DesktopTimeControl control_;
     };
 
     class OverlayModeButtonListener final : public Rml::EventListener {
@@ -85,8 +75,7 @@ private:
             engine::camera::OrbitalDiagnosticOverlayMode::NaturalSurface;
     };
 
-    void attachTimeJumpButton(const char* elementIdentifier, double jumpDurationSeconds);
-    void attachWarpRateButton(const char* elementIdentifier, double warpRateSecondsPerRealSecond);
+    void attachTimeControlButton(const char* elementIdentifier, orbit::DesktopTimeControl control);
     void attachOverlayModeButton(
         const char* elementIdentifier,
         engine::camera::OrbitalDiagnosticOverlayMode targetOverlayMode
@@ -98,15 +87,16 @@ private:
     InterfaceRenderBackend renderBackend_;
     Rml::Context* context_ = nullptr;
     Rml::ElementDocument* document_ = nullptr;
-    std::vector<std::unique_ptr<TimeJumpButtonListener>> timeJumpListeners_;
-    std::vector<std::unique_ptr<WarpRateButtonListener>> warpRateListeners_;
+    std::vector<std::unique_ptr<TimeControlButtonListener>> timeControlListeners_;
     std::vector<std::unique_ptr<OverlayModeButtonListener>> overlayModeListeners_;
     bool interfaceLibraryInitialized_ = false;
     std::uint32_t viewportWidthPixels_ = 1280;
     std::uint32_t viewportHeightPixels_ = 720;
     float displayDensityScale_ = 1.0f;
-    double pendingTimeJumpSeconds_ = 0.0;
-    std::optional<double> pendingWarpRateSecondsPerRealSecond_;
+    std::optional<orbit::DesktopTimeControl> pendingTimeControl_;
+    std::optional<engine::world::OrbitalTimeJump> observedOrbitalTimeJump_;
+    double firstObservedJumpWallSeconds_ = 0.0;
+    double firstObservedJumpCompletedSeconds_ = 0.0;
     std::optional<engine::camera::OrbitalDiagnosticOverlayMode> pendingOrbitalDiagnosticOverlayMode_;
 };
 

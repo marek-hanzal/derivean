@@ -15,7 +15,6 @@
 #include "ui/service/DiagnosticHud.hpp"
 #include "world/lifecycle/fn/SimulationWorldLifecycle.hpp"
 #include "world/time/fn/WorldSimulationClock.hpp"
-#include "world/time/fn/OrbitalTimeWarp.hpp"
 #include "world/service/WorldRenderer.hpp"
 
 #include <SDL3/SDL.h>
@@ -78,6 +77,7 @@ int runDesktopWindow(SDL_Window* mainWindow) {
 
     application::input::DesktopInputState inputState{};
     std::uint64_t previousCounterTicks = SDL_GetTicksNS();
+    std::uint64_t previousFrameTicks = previousCounterTicks;
     std::uint64_t frameCounter = 0ULL;
     double smoothedFramesPerSecond = 60.0;
     double previousFramePreparationAndSubmissionMilliseconds = 0.0;
@@ -88,9 +88,9 @@ int runDesktopWindow(SDL_Window* mainWindow) {
         const double wallDeltaSeconds = static_cast<double>(currentCounterTicks - previousCounterTicks) * 1.0e-9;
         previousCounterTicks = currentCounterTicks;
         // Charge the interval to the mode that was active before this frame's input changes it.
-        engine::world::accumulateLiveSimulationTime(worldState, wallDeltaSeconds);
-        const double frameDeltaSeconds = std::clamp(wallDeltaSeconds, 0.0005, 0.1);
-        smoothedFramesPerSecond = smoothedFramesPerSecond * 0.92 + (1.0 / frameDeltaSeconds) * 0.08;
+        if (!gpuSimulationEngine.hasOrbitalTimeJumpBatchInFlight()) {
+            engine::world::accumulateLiveSimulationTime(worldState, wallDeltaSeconds);
+        }
 
         // Harvest completed GPU probe & planet readbacks BEFORE processing input events so
         // Shift+Click teleport and locomotion always consume the latest rendered view's probe (#110).
@@ -110,27 +110,35 @@ int runDesktopWindow(SDL_Window* mainWindow) {
             );
         }
 
+        if (!inputState.applicationRunning) {
+            break;
+        }
+        if (gpuSimulationEngine.hasOrbitalTimeJumpBatchInFlight()) {
+            // Keep pumping input while the presented batch completes (SDL timing contract in docs/credits.md).
+            SDL_Delay(1);
+            continue;
+        }
+        const double frameDeltaSeconds = std::clamp(
+            static_cast<double>(currentCounterTicks - previousFrameTicks) * 1.0e-9, 0.0005, 0.1
+        );
+        previousFrameTicks = currentCounterTicks;
+        smoothedFramesPerSecond = smoothedFramesPerSecond * 0.92 + (1.0 / frameDeltaSeconds) * 0.08;
+
         const auto orbitalHover = orbitalPicking.update(mainWindow, worldState, inputState, viewport);
         application::input::applySurfaceKeyboardMovement(mainWindow, worldState, inputState, frameDeltaSeconds);
 
         const auto framePreparationStartTime = std::chrono::steady_clock::now();
         const engine::camera::ViewMode viewModeBeforeTransition = worldState.activeViewMode;
-        const double hudJumpSeconds = diagnosticOverlay.consumePendingTimeJumpSeconds();
-        if (hudJumpSeconds > 0.0) {
-            engine::world::queueOrbitalTimeWarpDuration(worldState, hudJumpSeconds);
-        }
-        if (const auto requestedWarpRate = diagnosticOverlay.consumePendingWarpRateSecondsPerRealSecond()) {
-            engine::world::setOrbitalWarpRate(worldState, *requestedWarpRate);
-        }
-        if (worldState.activeViewMode != viewModeBeforeTransition) {
-            application::input::cancelSurfaceSpaceInput(inputState);
-        }
         if (const auto requestedOverlayMode = diagnosticOverlay.consumePendingOrbitalDiagnosticOverlayMode()) {
             worldState.cameraState.orbitalDiagnosticOverlayMode = *requestedOverlayMode;
         }
         gpuSimulationEngine.preparePendingSurfaceTransition(worldState);
 
         SDL_GPUCommandBuffer* commandBuffer = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
+        if (commandBuffer == nullptr) {
+            std::fprintf(stderr, "[application] Could not acquire a frame command buffer: %s\n", SDL_GetError());
+            return 1;
+        }
         SDL_GPUTexture* swapchainTexture = nullptr;
         std::uint32_t swapchainWidth = 0;
         std::uint32_t swapchainHeight = 0;
@@ -147,12 +155,11 @@ int runDesktopWindow(SDL_Window* mainWindow) {
                 worldState,
                 swapchainAspect,
                 application::input::computeNormalizedDesktopPointerPosition(inputState, viewport),
-                frameDeltaSeconds,
                 smoothedFramesPerSecond,
                 previousFramePreparationAndSubmissionMilliseconds,
                 requestPlanetSnapshot,
                 orbitalHover
-            ));
+            ), currentWallClockSeconds);
 
             const auto presentation = application::frame::prepareWorldPresentation(
                 worldState, gpuSimulationEngine.latestProbeResult(), swapchainAspect
@@ -180,7 +187,7 @@ int runDesktopWindow(SDL_Window* mainWindow) {
             );
             diagnosticOverlay.finishFrameSubmission(frameFence != nullptr);
             worldRenderer.resolveHorizonSubmission(commandBuffer, frameFence != nullptr);
-            gpuSimulationEngine.trackSubmittedFence(frameFence, requestPlanetSnapshot, &worldState);
+            gpuSimulationEngine.trackSubmittedFence(frameFence, requestPlanetSnapshot, &worldState, true);
             if (worldState.activeViewMode != viewModeBeforeTransition) {
                 application::input::applyViewModePointerCapture(mainWindow, worldState.activeViewMode);
             }

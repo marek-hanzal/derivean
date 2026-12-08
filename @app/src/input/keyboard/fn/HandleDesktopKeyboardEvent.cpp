@@ -4,13 +4,11 @@
 #include "input/surface/fn/ApplySurfaceKeyboardMovement.hpp"
 #include "camera/fn/CameraOperations.hpp"
 #include "input/orbit/fn/OrbitalPointerControls.hpp"
-#include "orbit/time/constant/DesktopWarpRatePresets.hpp"
+#include "orbit/time/constant/DesktopTimeJumpPresets.hpp"
 #include "world/lifecycle/fn/SimulationWorldLifecycle.hpp"
 #include "world/transition/fn/RequestSurfaceTransition.hpp"
 #include "world/time/fn/OrbitalTimeWarp.hpp"
 #include "world/type/SimulationWorldState.hpp"
-
-#include <algorithm>
 
 namespace derivean::application::input {
 
@@ -76,47 +74,6 @@ void handleDesktopKeyboardEvent(
             inputState.zoomHeld = true;
         } else if (keyCode == SDLK_0 || keyCode == SDLK_P) {
             worldState.isSimulationPaused = !worldState.isSimulationPaused;
-        } else if (keyCode == SDLK_1) {
-            engine::world::queueOrbitalTimeWarpDuration(worldState, orbit::secondsPerDay);
-            applyViewModePointerCapture(mainWindow, worldState.activeViewMode);
-        } else if (keyCode == SDLK_2) {
-            engine::world::queueOrbitalTimeWarpDuration(worldState, 10.0 * orbit::secondsPerDay);
-            applyViewModePointerCapture(mainWindow, worldState.activeViewMode);
-        } else if (keyCode == SDLK_3) {
-            engine::world::queueOrbitalTimeWarpDuration(worldState, 100.0 * orbit::secondsPerDay);
-            applyViewModePointerCapture(mainWindow, worldState.activeViewMode);
-        } else if (keyCode == SDLK_4) {
-            engine::world::queueOrbitalTimeWarpDuration(worldState, orbit::secondsPerJulianYear);
-            applyViewModePointerCapture(mainWindow, worldState.activeViewMode);
-        } else if (keyCode == SDLK_5) {
-            engine::world::queueOrbitalTimeWarpDuration(worldState, 10.0 * orbit::secondsPerJulianYear);
-            applyViewModePointerCapture(mainWindow, worldState.activeViewMode);
-        } else if (keyCode == SDLK_6) {
-            engine::world::queueOrbitalTimeWarpDuration(worldState, 100.0 * orbit::secondsPerJulianYear);
-            applyViewModePointerCapture(mainWindow, worldState.activeViewMode);
-        } else if (keyCode == SDLK_7) {
-            engine::world::queueOrbitalTimeWarpDuration(worldState, 1000.0 * orbit::secondsPerJulianYear);
-            applyViewModePointerCapture(mainWindow, worldState.activeViewMode);
-        } else if (keyCode == SDLK_8) {
-            engine::world::queueOrbitalTimeWarpDuration(worldState, 100000.0 * orbit::secondsPerJulianYear);
-            applyViewModePointerCapture(mainWindow, worldState.activeViewMode);
-        } else if (keyCode == SDLK_9) {
-            engine::world::queueOrbitalTimeWarpDuration(worldState, 1000000.0 * orbit::secondsPerJulianYear);
-            applyViewModePointerCapture(mainWindow, worldState.activeViewMode);
-        } else if (keyCode == SDLK_LEFTBRACKET || keyCode == SDLK_RIGHTBRACKET) {
-            const auto& warpPresets = orbit::desktopWarpRatePresets;
-            const int presetCount = static_cast<int>(warpPresets.size());
-            int currentPresetIndex = 0;
-            for (int presetIndex = 0; presetIndex < presetCount; ++presetIndex) {
-                if (worldState.orbitalWarpRateSecondsPerRealSecond >=
-                    warpPresets[presetIndex].rateSecondsPerRealSecond - 1.0) {
-                    currentPresetIndex = presetIndex;
-                }
-            }
-            const int nextPresetIndex =
-                std::clamp(currentPresetIndex + ((keyCode == SDLK_RIGHTBRACKET) ? 1 : -1), 0, presetCount - 1);
-            engine::world::setOrbitalWarpRate(worldState, warpPresets[nextPresetIndex].rateSecondsPerRealSecond);
-            applyViewModePointerCapture(mainWindow, worldState.activeViewMode);
         } else if (keyCode == SDLK_M) {
             if (worldState.activeViewMode == engine::camera::ViewMode::OrbitalGlobe) {
                 const bool reverseCycle = (event.mod & SDL_KMOD_SHIFT) != 0;
@@ -146,6 +103,15 @@ void handleDesktopKeyboardEvent(
                 }
             } else {
                 toggleSurfaceLocomotionMode(worldState, inputState);
+            }
+        }
+        if (keyCode != SDLK_UNKNOWN) {
+            for (const auto& preset : orbit::desktopTimeJumpPresets) {
+                if (keyCode == preset.shortcut) {
+                    engine::world::queueOrbitalTimeWarpDuration(worldState, preset.durationSeconds);
+                    applyViewModePointerCapture(mainWindow, worldState.activeViewMode);
+                    break;
+                }
             }
         }
         // A departure and return can both be handled before the next movement update.

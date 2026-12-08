@@ -13,6 +13,7 @@
 #include "world/inspection/fn/BuildFrameDiagnosticReport.hpp"
 #include "world/type/FrameDiagnosticReport.hpp"
 
+#include <RmlUi/Core/Box.h>
 #include <RmlUi/Core/Core.h>
 #include <RmlUi/Core/Element.h>
 #include <cmath>
@@ -50,6 +51,39 @@ bool hudMatchesSnapshot(
         elementTextMatches(document, "global-temperature-range", expectedTemperature);
 }
 
+bool verifyOrbitalTimeButtons(ui::DiagnosticHud& diagnosticHud, Rml::ElementDocument& document) {
+    using Action = orbit::DesktopTimeControl::Action;
+    auto* context = document.GetContext();
+    const auto click = [&](const char* identifier) {
+        context->Update();
+        auto* button = document.GetElementById(identifier);
+        if (button == nullptr) {
+            return std::optional<orbit::DesktopTimeControl>{};
+        }
+        const auto center = button->GetAbsoluteOffset(Rml::BoxArea::Border) +
+            0.5f * button->GetBox().GetSize(Rml::BoxArea::Border);
+        if (!diagnosticHud.processMouseButtonDown(center.x, center.y, 0) ||
+            !diagnosticHud.processMouseButtonUp(center.x, center.y, 0)) {
+            return std::optional<orbit::DesktopTimeControl>{};
+        }
+        return diagnosticHud.consumePendingTimeControl();
+    };
+    engine::world::FrameDiagnosticReport report;
+    diagnosticHud.updateTelemetry(report);
+    const auto jump = click("jump-billion-years");
+    const auto pause = click("pause-time");
+    const auto live = click("live-time");
+    constexpr double billionYearsSeconds = 1'000'000'000.0 * 365.25 * 86400.0;
+    report.orbitalTimeJump = engine::world::OrbitalTimeJump{{}, {billionYearsSeconds, 0.0}};
+    diagnosticHud.updateTelemetry(report);
+    const auto stop = click("stop-time-jump");
+    const bool passed = jump && jump->action == Action::Jump && jump->durationSeconds == billionYearsSeconds &&
+        pause && pause->action == Action::Pause && live && live->action == Action::Live &&
+        stop && stop->action == Action::Stop;
+    std::printf("[test-196] Pointer hit-testing for +1 Gy, Pause, 1× and Stop: %s\n", passed ? "PASS" : "FAIL");
+    return passed;
+}
+
 bool verifySameFrameOrbitalJump(
     const render::device::GraphicsDevice& graphicsDevice,
     Rml::ElementDocument& document
@@ -79,13 +113,15 @@ bool verifySameFrameOrbitalJump(
     }
 
     const auto report = frame::recordSimulationAndCaptureTelemetry(
-        commandBuffer, simulationEngine, worldState, aspectRatio, {0.5f, 0.5f}, 0.0, 60.0, 0.0, true
+        commandBuffer, simulationEngine, worldState, aspectRatio, {0.5f, 0.5f}, 60.0, 0.0, true
     );
     // The desktop flow uses this clock for the same frame's astronomy, before submission.
     const double renderSeconds = simulation::time::toTotalSeconds(engine::world::readWorldSimulationClock(worldState));
     const double reportSeconds = simulation::time::toTotalSeconds(report.worldElapsedSimulationClock);
     ui::applyTelemetryReportToDocument(document, report);
-    const bool liveTextMatches = elementTextMatches(document, "time-badge", "[PAUSED] t = 13.00 ky");
+    const bool liveTextMatches = elementTextMatches(document, "time-badge", "[JUMP] t = 13.00 ky") &&
+        elementTextMatches(document, "time-jump-progress-label", "100% · Complete") &&
+        document.GetElementById("warp-1d") == nullptr;
     const bool snapshotTextMatches = elementTextMatches(document, "planetary-snapshot-time", "12.00 ky · step 0");
 
     SDL_GPUFence* submittedFence = SDL_SubmitGPUCommandBufferAndAcquireFence(commandBuffer);
@@ -141,7 +177,7 @@ bool verifyHudSnapshotClock(const render::device::GraphicsDevice& graphicsDevice
         return false;
     }
     simulationEngine.beginFrameSubmission(commandBuffer, worldState);
-    const auto recordedSteps = simulationEngine.dispatchOrbitalTimeWarpBudget(commandBuffer, worldState, 0.0, 1U);
+    const auto recordedSteps = simulationEngine.dispatchOrbitalTimeWarpBudget(commandBuffer, worldState, 1U);
     simulationEngine.dispatchFrameSimulation(
         commandBuffer, worldState, 0.0, glm::vec3{0.0f, 2.0f, 0.0f}, glm::vec3{0.0f, -1.0f, 0.0f}, true
     );
@@ -192,6 +228,7 @@ bool verifyHudSnapshotClock(const render::device::GraphicsDevice& graphicsDevice
         );
     simulationEngine.shutdown();
     const bool sameFramePassed = document != nullptr && verifySameFrameOrbitalJump(graphicsDevice, *document);
+    const bool buttonsPassed = document != nullptr && verifyOrbitalTimeButtons(diagnosticHud, *document);
     const bool passed = reportPassed && hudPassed;
 
     const auto& before = duringReadbackReport.planetDiagnostics;
@@ -202,7 +239,7 @@ bool verifyHudSnapshotClock(const render::device::GraphicsDevice& graphicsDevice
         after.elapsedTimeSeconds, static_cast<unsigned long long>(after.completedStepCount), after.meanTemperatureKelvin,
         passed ? "PASS" : "FAIL"
     );
-    return passed && sameFramePassed;
+    return passed && sameFramePassed && buttonsPassed;
 }
 
 } // namespace derivean::application::test

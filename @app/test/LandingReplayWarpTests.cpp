@@ -43,7 +43,7 @@ bool dispatchReplayFrame(
         return false;
     }
     if (engine::world::hasActiveOrbitalTimeWarpWork(worldState)) {
-        simulationEngine.dispatchOrbitalTimeWarpBudget(commandBuffer, worldState, 0.0, 32U);
+        simulationEngine.dispatchOrbitalTimeWarpBudget(commandBuffer, worldState, 32U);
     }
     if (liveStepSeconds > 0.0) {
         engine::world::advanceWorldSimulationClock(worldState, liveStepSeconds);

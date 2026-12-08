@@ -5,26 +5,29 @@
 </head>
 <body>
     <div class="top-bar">
-        <div class="time-jump-group">
-            <button id="warp-1x" class="time-jump-button">1x</button>
-            <button id="warp-1d" class="time-jump-button">1d/s</button>
-            <button id="warp-1mo" class="time-jump-button">1mo/s</button>
-            <button id="warp-1y" class="time-jump-button">1y/s</button>
-            <button id="warp-10y" class="time-jump-button">10y/s</button>
-            <button id="warp-100y" class="time-jump-button">100y/s</button>
-            <button id="warp-1ky" class="time-jump-button">1ky/s</button>
-            <button id="warp-100ky" class="time-jump-button">100ky/s</button>
-            <button id="warp-1My" class="time-jump-button">1My/s</button>
-            <span class="toolbar-separator"></span>
-            <button id="jump-1d" class="time-jump-button">+1d</button>
-            <button id="jump-10d" class="time-jump-button">+10d</button>
-            <button id="jump-100d" class="time-jump-button">+100d</button>
-            <button id="jump-1y" class="time-jump-button">+1y</button>
-            <button id="jump-10y" class="time-jump-button">+10y</button>
-            <button id="jump-100y" class="time-jump-button">+100y</button>
-            <button id="jump-1ky" class="time-jump-button">+1ky</button>
-            <button id="jump-100ky" class="time-jump-button">+100ky</button>
-            <button id="jump-1My" class="time-jump-button">+1My</button>
+        <div>
+            <div id="orbital-time-controls" class="time-jump-group">
+                <div id="time-jump-choices" class="time-jump-group">
+                    <button id="live-time" class="time-jump-button">1×</button>
+                    <button id="pause-time" class="time-jump-button">Pause</button>
+                    <span class="toolbar-separator"></span>
+                    <button id="jump-one-day" class="time-jump-button">+1d</button>
+                    <button id="jump-ten-days" class="time-jump-button">+10d</button>
+                    <button id="jump-hundred-days" class="time-jump-button">+100d</button>
+                    <button id="jump-one-year" class="time-jump-button">+1y</button>
+                    <button id="jump-ten-years" class="time-jump-button">+10y</button>
+                    <button id="jump-hundred-years" class="time-jump-button">+100y</button>
+                    <button id="jump-thousand-years" class="time-jump-button">+1ky</button>
+                    <button id="jump-hundred-thousand-years" class="time-jump-button">+100ky</button>
+                    <button id="jump-million-years" class="time-jump-button">+1My</button>
+                    <button id="jump-billion-years" class="time-jump-button">+1Gy</button>
+                </div>
+                <div id="time-jump-progress" class="time-jump-group">
+                    <button id="stop-time-jump" class="time-jump-button">Stop</button>
+                    <div class="time-jump-progress-track"><div id="time-jump-progress-fill"></div></div>
+                    <span id="time-jump-progress-label"></span>
+                </div>
+            </div>
         </div>
         <div class="title-group">
             <span id="time-badge" class="badge">[LIVE] t = 0.0 s</span>

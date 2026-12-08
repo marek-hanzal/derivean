@@ -65,8 +65,7 @@ public:
     std::uint32_t dispatchOrbitalTimeWarpBudget(
         SDL_GPUCommandBuffer* commandBuffer,
         engine::world::SimulationWorldState& worldState,
-        double frameDeltaSeconds,
-        std::uint32_t maxMacroStepsPerFrame = 8U
+        std::uint32_t maximumMacroStepsPerFrame = 8U
     );
 
     bool downloadActiveSurfaceStates(std::vector<engine::gpu::GpuSurfaceCellState>& outStates) const;
@@ -92,7 +91,8 @@ public:
     void trackSubmittedFence(
         SDL_GPUFence* submittedFence,
         bool includedPlanetDiagnosticsCopy,
-        engine::world::SimulationWorldState* worldState = nullptr
+        engine::world::SimulationWorldState* worldState = nullptr,
+        bool observeOrbitalTimeJumpCompletion = false
     ) noexcept;
     void pollCompletedReadbacks(engine::world::SimulationWorldState& worldState, bool waitForCompletion);
 
@@ -128,6 +128,10 @@ public:
     double smoothedReplayMillisecondsPerPhysicsEvent() const noexcept {
         return persistence_.smoothedMillisecondsPerPhysicsEvent;
     }
+    bool hasOrbitalTimeJumpBatchInFlight() const noexcept {
+        return resources_.pendingOrbitalTimeJumpFence != nullptr;
+    }
+
     std::uint64_t completedReplayTimingSampleCount() const noexcept {
         return persistence_.completedReplayTimingSampleCount;
     }

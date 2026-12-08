@@ -145,7 +145,7 @@ bool runCrustAgeSequence(
         return false;
     }
     simulationEngine.beginFrameSubmission(buffer, world);
-    const auto macroSteps = simulationEngine.dispatchOrbitalTimeWarpBudget(buffer, world, 0.0, 1U);
+    const auto macroSteps = simulationEngine.dispatchOrbitalTimeWarpBudget(buffer, world, 1U);
     if (!submitAndWait(device, buffer, simulationEngine, world) || macroSteps != 1U ||
         !simulationEngine.downloadActivePlanetAndMantleStates(cells, afterMacro) || !advanceLiveSecond() ||
         !simulationEngine.downloadActivePlanetAndMantleStates(cells, finalLayers)) {
@@ -181,7 +181,7 @@ bool verifyAgeDilution(const render::device::GraphicsDevice& graphicsDevice) {
     if (buffer == nullptr) {
         return false;
     }
-    const auto macroSteps = simulationEngine.dispatchOrbitalTimeWarpBudget(buffer, world, 0.0, 1U);
+    const auto macroSteps = simulationEngine.dispatchOrbitalTimeWarpBudget(buffer, world, 1U);
     std::vector<engine::gpu::GpuPlanetCellState> cells;
     std::vector<engine::gpu::GpuPlanetMantleLayerState> layers;
     if (!submitAndWait(device, buffer, simulationEngine, world) || macroSteps != 1U ||
@@ -261,7 +261,7 @@ bool verifyMoltenCrustAgeReset(const render::device::GraphicsDevice& graphicsDev
     if (buffer == nullptr) {
         return false;
     }
-    const auto macroSteps = simulationEngine.dispatchOrbitalTimeWarpBudget(buffer, world, 0.0, 1U);
+    const auto macroSteps = simulationEngine.dispatchOrbitalTimeWarpBudget(buffer, world, 1U);
     std::vector<engine::gpu::GpuPlanetCellState> cells;
     std::vector<engine::gpu::GpuPlanetMantleLayerState> layers;
     if (!submitAndWait(device, buffer, simulationEngine, world) || macroSteps != 1U ||

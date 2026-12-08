@@ -14,7 +14,8 @@ void resolveGpuFrameSubmissionFence(
     ReplayFenceTimingObserver* replayTimingObserver,
     SDL_GPUFence* submittedFence,
     bool includedPlanetDiagnosticsCopy,
-    engine::world::SimulationWorldState* worldState
+    engine::world::SimulationWorldState* worldState,
+    bool observeOrbitalTimeJumpCompletion = false
 ) noexcept;
 
 void trackSubmittedFence(

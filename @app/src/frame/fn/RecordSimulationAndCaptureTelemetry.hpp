@@ -23,7 +23,6 @@ engine::world::FrameDiagnosticReport recordSimulationAndCaptureTelemetry(
     engine::world::SimulationWorldState& worldState,
     float swapchainAspectRatio,
     const glm::vec2& normalizedPointer,
-    double frameDeltaSeconds,
     double framesPerSecond,
     double previousFramePreparationAndSubmissionMilliseconds,
     bool requestPlanetSnapshot,

@@ -152,6 +152,7 @@ constexpr GpuContractSuite suites[]{
     {"surface-film-thermal", {}, runDeviceContract<verifySurfaceFilmThermalDepth>},
     {"landing-replay-warp", {}, runDeviceContract<verifyLandingReplayAcrossOrbitalWarp>},
     {"live-phase-optics", {}, runDeviceContract<verifyLivePhaseOptics>},
+    {"orbital-jump", {}, runDeviceContract<verifyOrbitalWarpWorkBudget>},
     {"hud-clock", {}, runDeviceContract<verifyHudSnapshotClock>},
     {"reflux-momentum", {}, runDeviceContract<verifyRefluxMomentum303>},
     {"planet-inspection", {}, runDeviceContract<verifyBlockingPlanetInspectionPreservesAsyncSnapshot>},

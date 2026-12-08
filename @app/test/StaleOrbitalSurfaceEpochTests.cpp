@@ -69,7 +69,7 @@ bool verifyStaleOrbitalSurfaceEpoch220(const render::device::GraphicsDevice& gra
         }
         simulationEngine.beginFrameSubmission(commandBuffer, worldState);
         const bool warpStarted = !runOrbitalWarp || simulationEngine.dispatchOrbitalTimeWarpBudget(
-            commandBuffer, worldState, 0.0, 8U
+            commandBuffer, worldState, 8U
         ) > 0U;
         if (liveDurationSeconds > 0.0) {
             engine::world::advanceWorldSimulationClock(worldState, liveDurationSeconds);
@@ -91,7 +91,7 @@ bool verifyStaleOrbitalSurfaceEpoch220(const render::device::GraphicsDevice& gra
     }
     engine::world::queueOrbitalTimeWarpDuration(worldState, secondsPerDay);
     simulationEngine.preparePendingSurfaceTransition(worldState);
-    if (!submitFrame(true, 0.0) || worldState.pendingOrbitalWarpSeconds != 0.0 ||
+    if (!submitFrame(true, 0.0) || engine::world::remainingOrbitalTimeJumpSeconds(worldState) != 0.0 ||
         worldState.activeViewMode != engine::camera::ViewMode::OrbitalGlobe ||
         worldState.activeSurfaceBufferMacroEpoch == worldState.orbitalMacroEpoch) {
         std::fprintf(stderr, "[test-gpu] FAILED (#220): orbital warp did not invalidate the active surface\n");

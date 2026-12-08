@@ -1,4 +1,5 @@
 #include "readback/fn/PublishGpuSurfaceProbe.hpp"
+#include "frame/fn/GpuSubmissionFences.hpp"
 #include "gpu/fn/DecodeGpuSurfaceProbeReadback.hpp"
 #include "frame/fn/GpuSubmissionFences.hpp"
 #include "world/type/SimulationWorldState.hpp"
@@ -114,9 +115,7 @@ bool harvestCompletedProbeSlots(
         resources.probeFences[slot] = nullptr;
         resources.probeSequences[slot] = 0ULL;
         if (fence != nullptr &&
-            fence != resources.pendingPlanetReadbackFence &&
-            !isFenceReferencedByProbeRing(resources, fence) &&
-            !isFenceReferencedByReplayTiming(resources, fence)) {
+            !isSubmissionFenceReferenced(resources, fence)) {
             if (!waitForCompletion) {
                 // Zero-stall wait on an already-signaled fence so SDL3 D3D12 purges completed
                 // submittedCommandBuffers before returning the fence to availableFences (#107).

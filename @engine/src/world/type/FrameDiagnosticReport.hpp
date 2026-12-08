@@ -9,7 +9,10 @@
 #include "voxel/type/SurfaceAnchor.hpp"
 #include "voxel/type/VoxelColumnSample.hpp"
 
+#include "world/time/type/OrbitalTimeJump.hpp"
+
 #include <cstdint>
+#include <optional>
 
 namespace derivean::engine::world {
 
@@ -19,8 +22,7 @@ struct FrameDiagnosticReport {
     bool isWalkModeEnabled = true;
     bool isLandingTransitionInProgress = false;
     double landingTransitionProgressFraction = 1.0;
-    bool isOrbitalWarpActive = false;
-    double orbitalWarpRateSecondsPerRealSecond = 0.0;
+    std::optional<OrbitalTimeJump> orbitalTimeJump;
     bool isOrbitalFlatMapEnabled = false;
     camera::OrbitalDiagnosticOverlayMode activeOrbitalDiagnosticOverlayMode =
         camera::OrbitalDiagnosticOverlayMode::NaturalSurface;
