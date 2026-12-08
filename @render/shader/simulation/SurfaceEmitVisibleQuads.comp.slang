@@ -1,6 +1,7 @@
-// Emits the shared terrain geometry for camera and light frusta, including LOD morphs and watertight risers, with camera normals and submergence sampled from the same GPU columns (1243 lines).
+// Emits the shared terrain geometry for camera and light frusta, including LOD morphs and watertight risers, with camera normals and submergence sampled from the same GPU columns (1255 lines).
 #include "world/CameraSubmergenceState.slang"
 #include "world/SurfaceGeometryCommon.slang"
+#include "simulation/PhaseEquilibriumCommon.slang"
 #include "simulation/RadiativeTransferCommon.slang"
 #include "simulation/SurfaceColumnElevation.slang"
 #include "world/SurfaceRenderQuadCommon.slang"
@@ -691,10 +692,15 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
         }
     }
 
+    const uint reversedZNearPlaneIndex = 4u;
     // Stage 1 fast reject against purely vertical frustum planes (|plane.y| <= 1e-5).
     [unroll]
     for (uint planeIndex = 0u; planeIndex < 6u; ++planeIndex) {
-        const float4 plane = uniforms.frustumPlanes[planeIndex];
+        float4 plane = uniforms.frustumPlanes[planeIndex];
+        if (!shadowPass && planeIndex == reversedZNearPlaneIndex) {
+            // The exact test restores the original near plane for other materials.
+            plane.w = -dot(plane.xyz, uniforms.cameraPositionAndPlanetRadius.xyz);
+        }
         if (abs(plane.y) <= 1.0e-5) {
             const float px = (plane.x >= 0.0) ? maximumEastMeters : minimumEastMeters;
             const float pz = (plane.z >= 0.0) ? maximumWorldSouthMeters : minimumWorldSouthMeters;
@@ -1100,7 +1106,13 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
     const float3 columnAabbMax = float3(maximumEastMeters, cellMaxTopHeight, maximumWorldSouthMeters);
     [unroll]
     for (uint planeIndex = 0u; planeIndex < 6u; ++planeIndex) {
-        const float4 plane = uniforms.frustumPlanes[planeIndex];
+        float4 plane = uniforms.frustumPlanes[planeIndex];
+        if (!shadowPass && planeIndex == reversedZNearPlaneIndex &&
+            uint(cCenter.gpuMaterialIndex + 0.5) == kWaterMaterialIndex) {
+            // Keep the water interface inside the standard near plane. The local color projection
+            // gives these fragments their own depth so closer water can occlude farther faces.
+            plane.w = -dot(plane.xyz, uniforms.cameraPositionAndPlanetRadius.xyz);
+        }
         const float3 positiveCorner = float3(
             (plane.x >= 0.0) ? columnAabbMax.x : columnAabbMin.x,
             (plane.y >= 0.0) ? columnAabbMax.y : columnAabbMin.y,

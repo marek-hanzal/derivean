@@ -3,6 +3,7 @@
 #include "device/service/GraphicsDevice.hpp"
 #include "gpu/type/GpuSurfaceCellState.hpp"
 #include "simulation/fn/GpuTransferOperations.hpp"
+#include "world/type/CameraSubmergenceState.hpp"
 #include "world/fn/RecordSurfaceQuadDrawFinalization.hpp"
 #include "world/type/SurfaceCullUniforms.hpp"
 #include "world/type/SurfaceQuadDrawCommand.hpp"
@@ -91,7 +92,7 @@ bool verifySurfaceQuadCapacity(const render::device::GraphicsDevice& graphicsDev
     auto indirectBuffer = createBuffer(
         SDL_GPU_BUFFERUSAGE_INDIRECT | SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE, sizeof(SurfaceQuadDrawCommand)
     );
-    auto submergenceBuffer = createBuffer(SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE, sizeof(glm::vec4));
+    auto submergenceBuffer = createBuffer(SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE, sizeof(render::world::CameraSubmergenceState));
     auto uploadBuffer = createTransfer(SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD, surfaceByteCount);
     auto downloadBuffer = createTransfer(SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD, quadByteCount);
     if (!surfaceBuffer || !unusedReadBuffer || !quadBuffer || !indirectBuffer || !submergenceBuffer ||

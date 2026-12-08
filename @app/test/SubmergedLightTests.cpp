@@ -176,19 +176,19 @@ bool verifySubmergedLight(const render::device::GraphicsDevice& graphicsDevice) 
     LightSample darkAbove;
     LightSample darkBulk;
     LightSample darkReflection;
-    LightSample darkClipped;
+    LightSample darkNearSurface;
     if (!uploadFluid(material::MaterialIdentifier::Water, 300.0f) ||
         !capture(2.0f, -up, darkAbove) || !capture(-2.0f, -up, darkBulk) ||
-        !capture(-2.0f, grazing, darkReflection) || !capture(-0.02f, up, darkClipped)) {
+        !capture(-2.0f, grazing, darkReflection) || !capture(-0.02f, up, darkNearSurface)) {
         return false;
     }
     const bool darkWater = brightestChannel(darkAbove) == 0 && brightestChannel(darkBulk) == 0 &&
-        brightestChannel(darkReflection) == 0 && brightestChannel(darkClipped) == 0 &&
-        darkAbove.depth > 0.0f && darkBulk.depth == 0.0f && darkReflection.depth > 0.0f && darkClipped.depth == 0.0f;
+        brightestChannel(darkReflection) == 0 && brightestChannel(darkNearSurface) == 0 &&
+        darkAbove.depth > 0.0f && darkBulk.depth == 0.0f && darkReflection.depth > 0.0f && darkNearSurface.depth > 0.0f;
     std::printf(
-        "[test-gpu] #285 dark water peak channels above/bulk/reflection/clipped: %d/%d/%d/%d | depths %.4f/%.4f/%.4f/%.4f %s\n",
-        brightestChannel(darkAbove), brightestChannel(darkBulk), brightestChannel(darkReflection), brightestChannel(darkClipped),
-        darkAbove.depth, darkBulk.depth, darkReflection.depth, darkClipped.depth, darkWater ? "(PASS)" : "(FAIL)"
+        "[test-gpu] #285 dark water peak channels above/bulk/reflection/near-surface: %d/%d/%d/%d | depths %.4f/%.4f/%.4f/%.4f %s\n",
+        brightestChannel(darkAbove), brightestChannel(darkBulk), brightestChannel(darkReflection), brightestChannel(darkNearSurface),
+        darkAbove.depth, darkBulk.depth, darkReflection.depth, darkNearSurface.depth, darkWater ? "(PASS)" : "(FAIL)"
     );
 
     configuration.astronomyConfiguration.enableSolarInsolation = true;
@@ -208,30 +208,30 @@ bool verifySubmergedLight(const render::device::GraphicsDevice& graphicsDevice) 
         return false;
     }
     const int transitionDifference = greatestColorDifference(insideNearPlane, outsideNearPlane);
-    const bool continuousTransition = insideNearPlane.depth == 0.0f && outsideNearPlane.depth > 0.0f &&
+    const bool continuousTransition = insideNearPlane.depth > 0.0f && outsideNearPlane.depth > 0.0f &&
         brightestChannel(insideNearPlane) > 4 && transitionDifference <= 3;
     std::printf("[test-gpu] #285 near plane change: maximum RGB delta %d, depths %.4f/%.4f %s\n",
         transitionDifference, insideNearPlane.depth, outsideNearPlane.depth, continuousTransition ? "(PASS)" : "(FAIL)");
 
     // At 45 degrees this east-rising plane reaches the near plane at a vertical camera depth of 0.04525 m.
     // Its outward normal puts the ray beyond the critical angle, while a horizontal reference plane does not.
-    LightSample clippedSlope;
-    LightSample visibleSlope;
+    LightSample nearSlope;
+    LightSample farSlope;
     const glm::vec3 slopeView = glm::normalize(glm::vec3{1.0f, 1.0f, 0.0f});
     constexpr float eastSlope = 0.2f;
     constexpr float slopeEyeEastMeters = 0.094f;
     constexpr float slopeSurfaceMeters = eastSlope * slopeEyeEastMeters;
-    // At the shallower point the entire intersected cell is behind the near plane, even with depth clamping.
+    // The shallow sample intersects the surface inside the standard 8 cm near plane.
     if (!uploadFluid(material::MaterialIdentifier::Water, 300.0f, eastSlope) ||
-        !capture(slopeSurfaceMeters - 0.020f, slopeView, clippedSlope, slopeEyeEastMeters) ||
-        !capture(slopeSurfaceMeters - 0.046f, slopeView, visibleSlope, slopeEyeEastMeters)) {
+        !capture(slopeSurfaceMeters - 0.020f, slopeView, nearSlope, slopeEyeEastMeters) ||
+        !capture(slopeSurfaceMeters - 0.046f, slopeView, farSlope, slopeEyeEastMeters)) {
         return false;
     }
-    const int slopeDifference = greatestColorDifference(clippedSlope, visibleSlope);
-    const bool continuousSlope = clippedSlope.depth == 0.0f && visibleSlope.depth > 0.0f &&
-        brightestChannel(clippedSlope) > 4 && slopeDifference <= 3;
+    const int slopeDifference = greatestColorDifference(nearSlope, farSlope);
+    const bool continuousSlope = nearSlope.depth > 0.0f && farSlope.depth > 0.0f &&
+        brightestChannel(nearSlope) > 4 && slopeDifference <= 3;
     std::printf("[test-gpu] #285 sloped near plane change: maximum RGB delta %d, depths %.4f/%.4f %s\n",
-        slopeDifference, clippedSlope.depth, visibleSlope.depth, continuousSlope ? "(PASS)" : "(FAIL)");
+        slopeDifference, nearSlope.depth, farSlope.depth, continuousSlope ? "(PASS)" : "(FAIL)");
 
     configuration.astronomyConfiguration.enableSolarInsolation = false;
     worldState.currentPlanetState.surfaceAtmosphericPressurePascals = 0.0;

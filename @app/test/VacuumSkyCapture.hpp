@@ -2,6 +2,7 @@
 
 #include "camera/fn/CameraOperations.hpp"
 #include "device/service/GraphicsDevice.hpp"
+#include "world/type/CameraSubmergenceState.hpp"
 #include "world/type/SkyDomeUniforms.hpp"
 
 #include <SDL3/SDL_gpu.h>
@@ -47,7 +48,7 @@ public:
             SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD, 4U * imageSize_ * imageSize_, 0U
         };
         readback_ = SDL_CreateGPUTransferBuffer(device, &readbackInfo);
-        const glm::vec4 emptyStorage{0.0f};
+        const render::world::CameraSubmergenceState emptyStorage{};
         zeroStorage_ = graphicsDevice_.createInitializedStorageBuffer(
             SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ, &emptyStorage, sizeof(emptyStorage)
         );

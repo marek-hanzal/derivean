@@ -14,7 +14,8 @@ struct VertexOutput {
     // Horizon draws pass homogeneous Delaunay weights in xyz and column depth in w.
     // Orbital draws pass albedo and emissivity or a diagnostic scalar.
     float4 orbitalOpticsOrHorizonWeightsAndDepth : TEXCOORD8;
-    nointerpolation uint packedHorizonMaterialIndices : TEXCOORD9;
+    // Local geometry carries its face slot here instead of the horizon material indices.
+    nointerpolation uint packedHorizonMaterialIndicesOrSurfaceFaceSlot : TEXCOORD9;
 };
 
 static const uint kHorizonMaterialIndexBits = 7u;
