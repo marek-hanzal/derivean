@@ -229,7 +229,7 @@ VertexOutput vsMain(uint vertexIdentifier : SV_VertexID) {
         output.smoothSurfaceFactor = 1.0;
         output.surfaceLocalPosition = localPosition;
         output.orbitalOpticsOrHorizonWeightsAndDepth = columnWeightsAndDepth;
-        output.packedHorizonMaterialIndices = packHorizonMaterialIndices(
+        output.packedHorizonMaterialIndicesOrSurfaceFaceSlot = packHorizonMaterialIndices(
             float3(s0.substrateAndMaterial.z, s1.substrateAndMaterial.z, s2.substrateAndMaterial.z)
         );
         return output;
@@ -384,7 +384,7 @@ VertexOutput vsMain(uint vertexIdentifier : SV_VertexID) {
     output.smoothSurfaceFactor = 1.0;
     output.surfaceLocalPosition = unitDirection;
     output.orbitalOpticsOrHorizonWeightsAndDepth = vertexColorOrDiagnostic;
-    output.packedHorizonMaterialIndices = 0u;
+    output.packedHorizonMaterialIndicesOrSurfaceFaceSlot = 0u;
 
     if (isFlatMap) {
         const float longitudeRadians =
