@@ -1,5 +1,5 @@
 // Cohesive GPU contract fixtures for deterministic two-way surface coupling and composite volume,
-// enthalpy, and horizontal momentum conservation across coarse-fine overlaps and wet/dry rings (964 lines).
+// enthalpy, and horizontal momentum conservation across coarse-fine overlaps and wet/dry rings (975 lines).
 #include "GpuContractTestHelpers.hpp"
 #include "GpuContractTests.hpp"
 #include "SurfaceLocalRefluxTests.hpp"
@@ -622,7 +622,7 @@ bool verifyPairedMomentumConservation135(
     // Case 6: Authoritative dry cells (h = 0.0, solidFraction = 0.0) and sub-millimeter wet film (h = 2e-4 m)
     // on the exterior coarse ring during both pure-momentum and volume+enthalpy+momentum coupling (#131/#135).
     for (int subcaseIndex = 0; subcaseIndex < 3; ++subcaseIndex) {
-        const bool isPureMomentumCase = (subcaseIndex == 0);
+        const bool hasMatchedFineReferenceState = (subcaseIndex == 0);
         const bool isCoarseDonorCase = (subcaseIndex == 1);
         std::vector<engine::gpu::GpuSurfaceCellState> initialStates(engine::gpu::gpuSurfaceTotalCellCount);
         for (std::uint32_t domainIndex = 0U; domainIndex < engine::gpu::gpuSurfaceDomainCount; ++domainIndex) {
@@ -634,10 +634,10 @@ bool verifyPairedMomentumConservation135(
                     float velocityNorth = -0.5f;
                     float temperatureKelvin = 2200.0f;
                     if (domainIndex == 0U) {
-                        depthMeters = isPureMomentumCase ? 4.0f : (isCoarseDonorCase ? 0.6f : 5.2f);
+                        depthMeters = hasMatchedFineReferenceState ? 4.0f : (isCoarseDonorCase ? 0.6f : 5.2f);
                         velocityEast = 0.0f;
                         velocityNorth = 0.25f;
-                        temperatureKelvin = isPureMomentumCase ? 2200.0f : 2150.0f;
+                        temperatureKelvin = hasMatchedFineReferenceState ? 2200.0f : 2150.0f;
                     } else if (domainIndex == 1U) {
                         const bool isWestExteriorRing = (eastIndex == 223U && northIndex >= 223U && northIndex <= 288U);
                         const bool isSubmillimeterFilmCell = (eastIndex == 288U && northIndex == 256U);
@@ -684,16 +684,27 @@ bool verifyPairedMomentumConservation135(
                 return false;
             }
         }
-        if (isPureMomentumCase) {
-            const auto& filmCell = coupledStates[flatSurfaceIndex(1U, 288U, 256U)];
-            const auto& deepRingCell = coupledStates[flatSurfaceIndex(1U, 288U, 257U)];
-            const float filmVelocityEast = filmCell.momentumEastMetersSquaredPerSecond / filmCell.fluidDepthMeters;
-            const float deepVelocityEast = deepRingCell.momentumEastMetersSquaredPerSecond / deepRingCell.fluidDepthMeters;
-            if (!std::isfinite(filmVelocityEast) || std::abs(filmVelocityEast - deepVelocityEast) > 1.0e-4f) {
+        if (hasMatchedFineReferenceState) {
+            const auto filmIndex = flatSurfaceIndex(1U, 288U, 256U);
+            const auto deepIndex = flatSurfaceIndex(1U, 288U, 257U);
+            const auto& filmCell = coupledStates[filmIndex];
+            const auto& deepRingCell = coupledStates[deepIndex];
+            // Shallow coarse relief still admits inflow even at the fine reference depth.
+            // Melt coming from D0 carries zero east momentum in this fixture. Remove the
+            // inherited momentum before comparing the uniform relaxation impulse per wet volume.
+            const float filmImpulseVelocity =
+                (filmCell.momentumEastMetersSquaredPerSecond - initialStates[filmIndex].momentumEastMetersSquaredPerSecond) /
+                filmCell.fluidDepthMeters;
+            const float deepImpulseVelocity =
+                (deepRingCell.momentumEastMetersSquaredPerSecond - initialStates[deepIndex].momentumEastMetersSquaredPerSecond) /
+                deepRingCell.fluidDepthMeters;
+            if (filmCell.fluidDepthMeters <= initialStates[filmIndex].fluidDepthMeters ||
+                deepRingCell.fluidDepthMeters < initialStates[deepIndex].fluidDepthMeters ||
+                !std::isfinite(filmImpulseVelocity) || std::abs(filmImpulseVelocity - deepImpulseVelocity) > 1.0e-4f) {
                 std::fprintf(
                     stderr,
                     "[test-gpu] FAILED (#135 sub-mm film uniform velocity impulse): filmU=%.6f vs deepU=%.6f\n",
-                    filmVelocityEast, deepVelocityEast
+                    filmImpulseVelocity, deepImpulseVelocity
                 );
                 return false;
             }

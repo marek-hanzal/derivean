@@ -6,6 +6,8 @@ static const int kUnshiftedCoarseFootprintOrigin = int((kDomainDimension - kCoar
 // gives at most 67 columns, hence 264 distinct ring cells. The three momentum
 // summaries are above every pair's local transfer records.
 static const uint kExteriorMomentumScratchStart = 4u * (kCoarseFootprintWidth + 2u);
+// The halo uses the next ring-sized slice for coarse inflow momentum, gross volume and peak fine speed squared.
+static const uint kExteriorInflowScratchStart = kExteriorMomentumScratchStart + 4u;
 
 // Work in fine-index units so forward and inverse mappings share the same rounding
 // at half-cell offsets. A fine center on a coarse edge belongs to the higher index.

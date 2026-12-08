@@ -80,6 +80,8 @@ bool verifyMixedPhaseBoundaryCouplingConservation77(
     const render::device::GraphicsDevice& graphicsDevice
 );
 
+bool verifyRefluxMomentum303(const render::device::GraphicsDevice& graphicsDevice);
+
 // Verifies #78: fresh landings, replay origins, and exposed shift fallback cells hand off authoritative
 // conserved column enthalpy across Peridotite liquidus boundaries and isothermal Water freezing plateaus.
 bool verifyEnthalpyHandoffAcrossPhaseBoundaries78(
