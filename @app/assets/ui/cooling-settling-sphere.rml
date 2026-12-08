@@ -16,7 +16,11 @@
             <button id="jump-tenth-second" class="time-jump-button">+0.1 s</button>
             <button id="jump-one-second" class="time-jump-button">+1 s</button>
             <button id="jump-ten-seconds" class="time-jump-button">+10 s</button>
+            <button id="jump-one-minute" class="time-jump-button">+1 min</button>
+            <button id="jump-ten-minutes" class="time-jump-button">+10 min</button>
+            <button id="jump-one-hour" class="time-jump-button">+1 h</button>
         </div>
+        <div id="coupled-sphere-pending" class="metric-label"></div>
     </div>
     <div class="coupled-inspector cooling-settling-sphere-inspector">
         <div class="coupled-title">Cooling and settling · Whole sphere</div>
@@ -27,6 +31,7 @@
             <div id="coupled-sphere-flux-plot" class="sphere-profile sphere-flux-profile"></div>
             <div id="coupled-sphere-depth-axis" class="sphere-depth-axis"></div>
             <div class="sphere-axis-label metric-label">Depth below surface · logarithmic scale</div>
+            <div class="metric-row"><span class="metric-label">Fully solid silicate layer</span><span id="coupled-sphere-solid-layer" class="metric-value"></span></div>
         </div>
         <div class="coupled-layers">
             <div class="diagnostic-card coupled-layer">

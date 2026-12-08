@@ -1,4 +1,5 @@
 #include "ui/service/DiagnosticHud.hpp"
+#include "ui/binding/fn/SetDocumentElementText.hpp"
 
 #include "chronology/fn/CanonicalOrbitalWarpQuantum.hpp"
 #include "orbit/time/constant/DesktopTimeJumpPresets.hpp"
@@ -194,6 +195,12 @@ void DiagnosticHud::updateClosedSettling(const simulation::settlingEnthalpy::Set
 void DiagnosticHud::updateSettledCooling(const simulation::mixtureRadialCooling::MixtureRadialCoolingState& cooling) {
     if (document_ != nullptr) {
         applySettledCoolingReadings(*document_, cooling);
+    }
+}
+
+void DiagnosticHud::setCoolingSettlingPending(bool pending) {
+    if (document_ != nullptr) {
+        setDocumentElementText(*document_, "coupled-sphere-pending", pending ? "Calculating time jump…" : "");
     }
 }
 

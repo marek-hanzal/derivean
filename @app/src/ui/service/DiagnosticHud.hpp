@@ -59,6 +59,7 @@ public:
     void updateMixtureCooling(const simulation::mixtureCooling::MixtureCoolingState& state);
     void updateClosedSettling(const simulation::settlingEnthalpy::SettlingRegion& region);
     void updateSettledCooling(const simulation::mixtureRadialCooling::MixtureRadialCoolingState& cooling);
+    void setCoolingSettlingPending(bool pending);
     void updateCoolingSettlingSphere(const simulation::coolingSettlingSphere::CoupledSphereState& state);
     void updateSettlingInterface(const simulation::settlingInterface::SettlingInterfaceCoolingState& state);
     void updateCoupledSettling(const simulation::settlingEnthalpy::CoupledSettlingState& state);

@@ -1,6 +1,7 @@
 #include "GpuContractTests.hpp"
 
 #include "cooling-settling-inspector/fn/PublishCoolingSettlingSphere.hpp"
+#include "cooling-settling-inspector/service/CoolingSettlingPreviewWorker.hpp"
 #include "input/event/fn/HandleDesktopEvent.hpp"
 #include "input/type/DesktopInputState.hpp"
 #include "input/type/DesktopViewport.hpp"
@@ -10,8 +11,10 @@
 
 #include <RmlUi/Core/Box.h>
 #include <RmlUi/Core/Core.h>
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
+#include <thread>
 
 namespace derivean::application::test {
 
@@ -37,7 +40,8 @@ bool verifyCoolingSettlingInspector(const render::device::GraphicsDevice& graphi
         });
         return ui::publishCoolingSettlingSphere(diagnosticHud, worldState.elapsedSimulationSeconds);
     };
-    const auto click = [&](const char* identifier) {
+    ui::CoolingSettlingPreviewWorker worker;
+    const auto click = [&](const char* identifier, bool background = false) {
         context->Update();
         auto* button = document->GetElementById(identifier);
         if (button == nullptr) {
@@ -54,7 +58,7 @@ bool verifyCoolingSettlingInspector(const render::device::GraphicsDevice& graphi
         event.button.type = SDL_EVENT_MOUSE_BUTTON_UP;
         input::handleDesktopEvent(event, nullptr, diagnosticHud, worldState, inputState, viewport);
         engine::world::applyDirectTimeJump(worldState);
-        return publish();
+        return background ? ui::updateCoolingSettlingPreview(diagnosticHud, worker, worldState, true) : publish();
     };
     if (!publish()) {
         return false;
@@ -83,8 +87,25 @@ bool verifyCoolingSettlingInspector(const render::device::GraphicsDevice& graphi
         value("coupled-sphere-energy-to-space") > emittedAtOneSecond;
     const bool reset = click("reset-time") && content("simulation-time") == "0.0 s" &&
         content("coupled-sphere-phase-plot") == initialPhase && content("coupled-sphere-flux-plot") == initialFlux;
-    const bool passed = initial && second && later && reset;
-    std::printf("[test] Whole-sphere cooling shows shallow arrest, deep flow and continued radiation: %s\n", passed ? "PASS" : "FAIL");
+    const auto waitForPublication = [&] {
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+        while (!content("coupled-sphere-pending").empty()) {
+            if (std::chrono::steady_clock::now() >= deadline ||
+                !ui::updateCoolingSettlingPreview(diagnosticHud, worker, worldState, false)) {
+                return false;
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        return true;
+    };
+    const bool resetDuringJump = click("jump-one-hour", true) && content("simulation-time") == "0.0 s" &&
+        !content("coupled-sphere-pending").empty() && click("reset-time", true) && waitForPublication() &&
+        content("simulation-time") == "0.0 s" && content("coupled-sphere-solid-layer") == "0.00 mm";
+    const bool solidLayer = click("jump-ten-minutes", true) && waitForPublication() &&
+        content("simulation-time") == "600.0 s" && content("coupled-sphere-solid-layer") == "1.40 cm" &&
+        content("coupled-sphere-phase-plot").find("sphere-solid-boundary") != Rml::String::npos;
+    const bool passed = initial && second && later && reset && resetDuringJump && solidLayer;
+    std::printf("[test] Whole-sphere cooling shows a solid layer and supports resetting background jumps: %s\n", passed ? "PASS" : "FAIL");
     return passed;
 }
 

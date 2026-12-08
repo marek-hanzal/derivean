@@ -1,3 +1,5 @@
+#include "cooling-settling-inspector/fn/PublishCoolingSettlingSphere.hpp"
+#include "cooling-settling-inspector/service/CoolingSettlingPreviewWorker.hpp"
 #include "cooling-telemetry/fn/BuildCoolingDiagnostics.hpp"
 #include "device/service/GraphicsDevice.hpp"
 #include "input/event/fn/HandleDesktopEvent.hpp"
@@ -21,6 +23,7 @@
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_main.h>
 #include <cstdio>
+#include <optional>
 #include <string_view>
 
 namespace {
@@ -121,6 +124,9 @@ int runDesktopWindow(SDL_Window* mainWindow, const PreviewWindow& previewWindow)
         return 1;
     }
 
+    using CoolingWorker = std::optional<application::ui::CoolingSettlingPreviewWorker>;
+    auto coolingWorker = preview == Preview::CoolingSettlingSphere ? CoolingWorker{std::in_place} : CoolingWorker{};
+
     while (inputState.applicationRunning) {
         const double elapsedBeforeInput = worldState.elapsedSimulationSeconds;
         const double heatBeforeInput = heatRemovedJoules;
@@ -166,7 +172,10 @@ int runDesktopWindow(SDL_Window* mainWindow, const PreviewWindow& previewWindow)
             break;
         }
         const bool changed = worldState.elapsedSimulationSeconds != elapsedBeforeInput || heatRemovedJoules != heatBeforeInput;
-        if (changed && !publishPreview()) {
+        const bool previewUpdated = coolingWorker ?
+            application::ui::updateCoolingSettlingPreview(diagnosticOverlay, *coolingWorker, worldState, changed) :
+            (!changed || publishPreview());
+        if (!previewUpdated) {
             std::fprintf(stderr, "[application] Could not compute the simulation preview at %.17g seconds.\n",
                 worldState.elapsedSimulationSeconds);
             return 1;

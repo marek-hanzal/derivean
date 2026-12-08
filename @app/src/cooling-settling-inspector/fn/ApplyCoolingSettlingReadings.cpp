@@ -50,6 +50,11 @@ void applyProfiles(Rml::ElementDocument& document, const CoupledSphereState& sta
             "<div class='sphere-profile-bar' style='left:%.6f%%;width:%.6f%%;height:%.6f%%'></div>", left, width, fluxHeight);
         fluxMarkup += formatted;
     }
+    if (state.solidCarrierLayerDepthMeters > 0.0) {
+        std::snprintf(formatted, sizeof(formatted), "<div class='sphere-solid-boundary' style='left:%.6f%%'></div>",
+            depthPercent(state.solidCarrierLayerDepthMeters, scale, radius));
+        phaseMarkup += formatted;
+    }
     phases->SetInnerRML(phaseMarkup);
     flux->SetInnerRML(fluxMarkup);
     std::snprintf(formatted, sizeof(formatted), "0–%.2f kg/(m²·s)", maximumFlux);
@@ -97,6 +102,14 @@ void applyCoolingSettlingReadings(Rml::ElementDocument& document, const CoupledS
         std::snprintf(formatted, sizeof(formatted), format, value);
         setDocumentElementText(document, identifier, formatted);
     };
+    const double solidDepth = state.solidCarrierLayerDepthMeters;
+    if (solidDepth < 0.01) {
+        setReading("coupled-sphere-solid-layer", "%.2f mm", 1000.0 * solidDepth);
+    } else if (solidDepth < 1.0) {
+        setReading("coupled-sphere-solid-layer", "%.2f cm", 100.0 * solidDepth);
+    } else {
+        setReading("coupled-sphere-solid-layer", "%.2f m", solidDepth);
+    }
     setReading("coupled-sphere-surface-temperature", "%.2f K", state.surfaceTemperatureKelvin);
     setReading("coupled-sphere-energy-to-space", "%.4e J", state.emittedJoules);
     setReading("coupled-sphere-gravity-heat", "%.4e J", state.depositedHeatJoules);
