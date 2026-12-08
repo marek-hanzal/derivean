@@ -1,5 +1,7 @@
 #pragma once
 
+#include "globe/type/GlobeRaycastHit.hpp"
+
 #include <glm/vec2.hpp>
 
 struct SDL_GPUCommandBuffer;
@@ -24,7 +26,8 @@ engine::world::FrameDiagnosticReport recordSimulationAndCaptureTelemetry(
     double frameDeltaSeconds,
     double framesPerSecond,
     double previousFramePreparationAndSubmissionMilliseconds,
-    bool requestPlanetSnapshot
+    bool requestPlanetSnapshot,
+    const engine::globe::GlobeRaycastHit& orbitalGlobeHit = {}
 );
 
 } // namespace derivean::application::frame
