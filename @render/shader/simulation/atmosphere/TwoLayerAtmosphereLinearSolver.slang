@@ -1,18 +1,19 @@
 #pragma once
 
-#include "simulation/material/GpuMaterialParameters.slang"
-#include "simulation/material/PhaseMaterialIdentity.slang"
-#include "simulation/material/SpecificEnthalpy.slang"
-#include "simulation/radiation/ColumnRadiativeBalance.slang"
+#include "simulation/atmosphere/AtmosphereSurfacePhaseBridge.slang"
+#include "simulation/radiation/RadiativeEquilibrium.slang"
 
 // Solves a 3x3 linear system using row-scaled Gaussian elimination with partial pivoting
 // so stiffness ratios up to 1e12 across geological jumps never overflow FP32 determinants.
-float3 solveLinearSystem3x3Gpu(
+// Returns false if any pivot is singular or the resulting solution is non-finite.
+bool solveLinearSystem3x3Gpu(
     float3 matrixRow0,
     float3 matrixRow1,
     float3 matrixRow2,
-    float3 rightHandSide
+    float3 rightHandSide,
+    out float3 solutionOut
 ) {
+    solutionOut = float3(0.0, 0.0, 0.0);
     float augmented[3][4];
     augmented[0][0] = matrixRow0.x; augmented[0][1] = matrixRow0.y; augmented[0][2] = matrixRow0.z; augmented[0][3] = rightHandSide.x;
     augmented[1][0] = matrixRow1.x; augmented[1][1] = matrixRow1.y; augmented[1][2] = matrixRow1.z; augmented[1][3] = rightHandSide.y;
@@ -23,13 +24,14 @@ float3 solveLinearSystem3x3Gpu(
             abs(augmented[rowIndex][0]),
             max(abs(augmented[rowIndex][1]), abs(augmented[rowIndex][2]))
         );
-        if (rowScale > 0.0) {
-            const float inverseRowScale = 1.0 / rowScale;
-            augmented[rowIndex][0] *= inverseRowScale;
-            augmented[rowIndex][1] *= inverseRowScale;
-            augmented[rowIndex][2] *= inverseRowScale;
-            augmented[rowIndex][3] *= inverseRowScale;
+        if (rowScale <= 1.0e-30) {
+            return false;
         }
+        const float inverseRowScale = 1.0 / rowScale;
+        augmented[rowIndex][0] *= inverseRowScale;
+        augmented[rowIndex][1] *= inverseRowScale;
+        augmented[rowIndex][2] *= inverseRowScale;
+        augmented[rowIndex][3] *= inverseRowScale;
     }
 
     for (uint pivotColumn = 0u; pivotColumn < 3u; ++pivotColumn) {
@@ -51,7 +53,7 @@ float3 solveLinearSystem3x3Gpu(
         }
         const float pivotValue = augmented[pivotColumn][pivotColumn];
         if (abs(pivotValue) <= 1.0e-30) {
-            return float3(0.0, 0.0, 0.0);
+            return false;
         }
         for (uint targetRow = pivotColumn + 1u; targetRow < 3u; ++targetRow) {
             const float eliminationFactor = augmented[targetRow][pivotColumn] / pivotValue;
@@ -65,107 +67,111 @@ float3 solveLinearSystem3x3Gpu(
     solution[2] = augmented[2][3] / augmented[2][2];
     solution[1] = (augmented[1][3] - augmented[1][2] * solution[2]) / augmented[1][1];
     solution[0] = (augmented[0][3] - augmented[0][1] * solution[1] - augmented[0][2] * solution[2]) / augmented[0][0];
-    return float3(solution[0], solution[1], solution[2]);
+    const float3 solvedVector = float3(solution[0], solution[1], solution[2]);
+    if (!(abs(solvedVector.x) < 1.0e38 && abs(solvedVector.y) < 1.0e38 && abs(solvedVector.z) < 1.0e38)) {
+        return false;
+    }
+    solutionOut = solvedVector;
+    return true;
 }
 
-// Piecewise Voller-Prakash surface temperature T(theta) and slope dT/dtheta matching PhaseEquilibrium.slang.
-void evaluateSurfaceTemperatureAndSlopeFromSpecificEnthalpyGpu(
-    float specificEnthalpyEquivalentKelvin,
-    GpuMaterialParameters thermodynamicMaterial,
-    out float surfaceTemperatureKelvinOut,
-    out float temperatureSlopeOut
-) {
-    const float latentTemperatureEquivalent = computeLatentTemperatureEquivalentKelvin(thermodynamicMaterial);
-    if (latentTemperatureEquivalent <= 0.0) {
-        surfaceTemperatureKelvinOut = max(specificEnthalpyEquivalentKelvin, 0.0);
-        temperatureSlopeOut = 1.0;
-        return;
-    }
-
-    const float solidHeatCapacityRatio = computeSolidSpecificHeatCapacityRatio(thermodynamicMaterial);
-    const float solidusTemperatureKelvin = thermodynamicMaterial.densityAndThermodynamics.z;
-    const float liquidusTemperatureKelvin = max(thermodynamicMaterial.densityAndThermodynamics.w, solidusTemperatureKelvin);
-    const float solidusEnthalpy = solidHeatCapacityRatio * solidusTemperatureKelvin;
-    const float liquidEnthalpyOffset =
-        latentTemperatureEquivalent -
-        0.5 * (1.0 - solidHeatCapacityRatio) * (solidusTemperatureKelvin + liquidusTemperatureKelvin);
-    const float liquidusEnthalpy = liquidusTemperatureKelvin + liquidEnthalpyOffset;
-
-    if (specificEnthalpyEquivalentKelvin <= solidusEnthalpy) {
-        surfaceTemperatureKelvinOut = max(specificEnthalpyEquivalentKelvin / solidHeatCapacityRatio, 0.0);
-        temperatureSlopeOut = 1.0 / solidHeatCapacityRatio;
-        return;
-    }
-    if (specificEnthalpyEquivalentKelvin >= liquidusEnthalpy) {
-        surfaceTemperatureKelvinOut = max(specificEnthalpyEquivalentKelvin - liquidEnthalpyOffset, 0.0);
-        temperatureSlopeOut = 1.0;
-        return;
-    }
-
-    const float meltingIntervalKelvin = liquidusTemperatureKelvin - solidusTemperatureKelvin;
-    if (meltingIntervalKelvin <= 1.0e-4) {
-        surfaceTemperatureKelvinOut = solidusTemperatureKelvin;
-        temperatureSlopeOut = 0.0;
-        return;
-    }
-    const float denominator = max(liquidusEnthalpy - solidusEnthalpy, 1.0e-6);
-    const float meltFraction = clamp((specificEnthalpyEquivalentKelvin - solidusEnthalpy) / denominator, 0.0, 1.0);
-    surfaceTemperatureKelvinOut = solidusTemperatureKelvin + meltFraction * meltingIntervalKelvin;
-    temperatureSlopeOut = meltingIntervalKelvin / denominator;
-}
-
-// Resolves phase-coupled surface albedo and thermal emissivity matching PhaseCoupledRadiativeBalance.slang.
-void resolveAtmosphereSurfaceOpticalPropertiesGpu(
-    float surfaceSpecificEnthalpyEquivalentKelvin,
-    GpuMaterialParameters thermodynamicMaterial,
-    GpuMaterialParameters opticalMaterialWithoutPhaseTransition,
-    float liquidSurfaceAlbedo,
-    float solidSurfaceAlbedo,
-    float liquidThermalEmissivity,
-    float solidThermalEmissivity,
-    bool hasFluidColumn,
-    out float surfaceAlbedoOut,
-    out float surfaceThermalEmissivityOut
-) {
-    if (!hasFluidColumn) {
-        surfaceAlbedoOut = 1.0;
-        surfaceThermalEmissivityOut = 0.0;
-        return;
-    }
-    const float latentTemperatureEquivalent = computeLatentTemperatureEquivalentKelvin(thermodynamicMaterial);
-    if (latentTemperatureEquivalent <= 0.0) {
-        surfaceAlbedoOut = computeSurfaceSolarAlbedoGpu(opticalMaterialWithoutPhaseTransition);
-        surfaceThermalEmissivityOut = clamp(opticalMaterialWithoutPhaseTransition.opticalSurfaceAndEmission.w, 0.0, 1.0);
-        return;
-    }
-
-    const float solidusEnthalpy = computeSolidusSpecificEnthalpyEquivalentKelvin(thermodynamicMaterial);
-    const float liquidusEnthalpy = computeLiquidusSpecificEnthalpyEquivalentKelvin(thermodynamicMaterial);
-    const float lockupMeltFraction = 1.0 - kRheologicalLockupSolidFraction;
-    const float enthalpyLockup = solidusEnthalpy + lockupMeltFraction * (liquidusEnthalpy - solidusEnthalpy);
-    const bool isLocked = surfaceSpecificEnthalpyEquivalentKelvin <= enthalpyLockup;
-
-    surfaceAlbedoOut = isLocked ? solidSurfaceAlbedo : liquidSurfaceAlbedo;
-    surfaceThermalEmissivityOut = clamp(isLocked ? solidThermalEmissivity : liquidThermalEmissivity, 0.0, 1.0);
-}
-
-// Limits a Newton enthalpy step so no active reservoir temperature changes by more than 50% per iteration.
+// Limits a Newton enthalpy step asymmetrically (50% cooling to preserve positivity, 100% warming with
+// >= 50 K floor for cold starts) using effective slopes that stay strictly positive on isothermal plateaus.
 float computeNewtonTemperatureDampingFactorGpu(
     float3 newtonStepJoules,
-    float3 temperatureSlopesWithRespectToEnergy,
-    float3 candidateTemperaturesKelvin
+    float3 effectiveDampingSlopesWithRespectToEnergy,
+    float3 candidateTemperaturesKelvin,
+    bool surfaceActive,
+    SurfacePhaseSegmentsGpu surfacePhaseSegments,
+    float currentSurfaceSpecificEnthalpy,
+    float inverseSurfaceColumnHeatCapacity
 ) {
     float dampingFactor = 1.0;
-    const float3 stepTemperatures = abs(newtonStepJoules * temperatureSlopesWithRespectToEnergy);
-    const float3 stepLimits = 0.5 * max(candidateTemperaturesKelvin, float3(25.0, 25.0, 25.0));
-    if (stepTemperatures.x > stepLimits.x) {
-        dampingFactor = min(dampingFactor, stepLimits.x / stepTemperatures.x);
+    const float3 signedStepTemperatures = newtonStepJoules * effectiveDampingSlopesWithRespectToEnergy;
+    const float3 coolingLimits = 0.5 * max(candidateTemperaturesKelvin, float3(25.0, 25.0, 25.0));
+    const float3 warmingLimits = 1.0 * max(candidateTemperaturesKelvin, float3(50.0, 50.0, 50.0));
+    const float3 stepLimits = float3(
+        (signedStepTemperatures.x < 0.0) ? coolingLimits.x : warmingLimits.x,
+        (signedStepTemperatures.y < 0.0) ? coolingLimits.y : warmingLimits.y,
+        (signedStepTemperatures.z < 0.0) ? coolingLimits.z : warmingLimits.z
+    );
+    const float3 stepMagnitudes = abs(signedStepTemperatures);
+    if (stepMagnitudes.x > stepLimits.x) {
+        dampingFactor = min(dampingFactor, stepLimits.x / stepMagnitudes.x);
     }
-    if (stepTemperatures.y > stepLimits.y) {
-        dampingFactor = min(dampingFactor, stepLimits.y / stepTemperatures.y);
+    if (stepMagnitudes.y > stepLimits.y) {
+        dampingFactor = min(dampingFactor, stepLimits.y / stepMagnitudes.y);
     }
-    if (stepTemperatures.z > stepLimits.z) {
-        dampingFactor = min(dampingFactor, stepLimits.z / stepTemperatures.z);
+    if (stepMagnitudes.z > stepLimits.z) {
+        dampingFactor = min(dampingFactor, stepLimits.z / stepMagnitudes.z);
+    }
+
+    // Prevent Newton from jumping completely over an isothermal phase plateau without sampling it.
+    if (surfaceActive && surfacePhaseSegments.hasIsothermalPlateau) {
+        const float fullSurfaceSpecificEnthalpyStep = newtonStepJoules.x * inverseSurfaceColumnHeatCapacity;
+        const float proposedSpecificEnthalpy =
+            currentSurfaceSpecificEnthalpy + dampingFactor * fullSurfaceSpecificEnthalpyStep;
+        const bool jumpsOverPlateauUpward =
+            (currentSurfaceSpecificEnthalpy < surfacePhaseSegments.solidusSpecificEnthalpy) &&
+            (proposedSpecificEnthalpy > surfacePhaseSegments.liquidusSpecificEnthalpy);
+        const bool jumpsOverPlateauDownward =
+            (currentSurfaceSpecificEnthalpy > surfacePhaseSegments.liquidusSpecificEnthalpy) &&
+            (proposedSpecificEnthalpy < surfacePhaseSegments.solidusSpecificEnthalpy);
+        if ((jumpsOverPlateauUpward || jumpsOverPlateauDownward) && abs(fullSurfaceSpecificEnthalpyStep) > 1.0e-12) {
+            const float plateauMidpointSpecificEnthalpy =
+                0.5 * (surfacePhaseSegments.solidusSpecificEnthalpy + surfacePhaseSegments.liquidusSpecificEnthalpy);
+            const float targetFraction =
+                (plateauMidpointSpecificEnthalpy - currentSurfaceSpecificEnthalpy) / fullSurfaceSpecificEnthalpyStep;
+            dampingFactor = min(dampingFactor, clamp(targetFraction, 0.05, 1.0));
+        }
     }
     return dampingFactor;
+}
+
+// Assembles the 3x3 Backward Euler Jacobian (respecting active box-constraint clamps) and solves
+// J * newtonStep = -projectedResidual, returning false on a singular or non-finite solve.
+bool solveTwoLayerBackwardEulerNewtonStepGpu(
+    bool surfaceActive,
+    bool lowerActive,
+    bool upperActive,
+    bool surfaceClamped,
+    bool lowerClamped,
+    bool upperClamped,
+    bool applyLongwaveExchange,
+    float3 candidateTemperaturesKelvin,
+    float3 temperatureSlopesWithRespectToEnergy,
+    float3 longwaveJacobianSurfaceRow,
+    float3 longwaveJacobianLowerRow,
+    float3 longwaveJacobianUpperRow,
+    float sensibleHeatConductance,
+    float convectiveConductance,
+    float exnerPressureRatio,
+    float substepDeltaSeconds,
+    float3 projectedResidual,
+    out float3 newtonStepOut
+) {
+    const float3 radiationSlopes = applyLongwaveExchange
+        ? (4.0 * kStefanBoltzmannConstantWattsPerSquareMeterKelvinFourth * float3(
+              surfaceActive ? (candidateTemperaturesKelvin.x * candidateTemperaturesKelvin.x * candidateTemperaturesKelvin.x) : 0.0,
+              lowerActive ? (candidateTemperaturesKelvin.y * candidateTemperaturesKelvin.y * candidateTemperaturesKelvin.y) : 0.0,
+              upperActive ? (candidateTemperaturesKelvin.z * candidateTemperaturesKelvin.z * candidateTemperaturesKelvin.z) : 0.0))
+        : float3(0.0, 0.0, 0.0);
+    const float3 fluxDerivativeSurfaceRow =
+        longwaveJacobianSurfaceRow * radiationSlopes + float3(sensibleHeatConductance, -sensibleHeatConductance, 0.0);
+    const float3 fluxDerivativeLowerRow =
+        longwaveJacobianLowerRow * radiationSlopes +
+        float3(-sensibleHeatConductance, sensibleHeatConductance + convectiveConductance * exnerPressureRatio, -convectiveConductance);
+    const float3 fluxDerivativeUpperRow =
+        longwaveJacobianUpperRow * radiationSlopes +
+        float3(0.0, -convectiveConductance * exnerPressureRatio, convectiveConductance);
+    const float3 jacobianRow0 = !surfaceClamped
+        ? (float3(1.0, 0.0, 0.0) + substepDeltaSeconds * (fluxDerivativeSurfaceRow * temperatureSlopesWithRespectToEnergy))
+        : float3(1.0, 0.0, 0.0);
+    const float3 jacobianRow1 = !lowerClamped
+        ? (float3(0.0, 1.0, 0.0) + substepDeltaSeconds * (fluxDerivativeLowerRow * temperatureSlopesWithRespectToEnergy))
+        : float3(0.0, 1.0, 0.0);
+    const float3 jacobianRow2 = !upperClamped
+        ? (float3(0.0, 0.0, 1.0) + substepDeltaSeconds * (fluxDerivativeUpperRow * temperatureSlopesWithRespectToEnergy))
+        : float3(0.0, 0.0, 1.0);
+    return solveLinearSystem3x3Gpu(jacobianRow0, jacobianRow1, jacobianRow2, -projectedResidual, newtonStepOut);
 }

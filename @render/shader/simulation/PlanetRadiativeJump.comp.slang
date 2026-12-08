@@ -1,4 +1,4 @@
-// Deep-time planetary cell update. The interval forcing, atmosphere, mantle exchange, and committed material state use a single cell snapshot. (570 lines)
+// Deep-time planetary cell update. The interval forcing, atmosphere, mantle exchange, and committed material state use a single cell snapshot. (573 lines)
 #include "simulation/PlanetMantleLayerState.slang"
 #include "simulation/atmosphere/AtmosphereEnergyAccounting.slang"
 #include "simulation/atmosphere/PlanetAtmosphereCellState.slang"
@@ -85,8 +85,15 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
     const bool applyRadiativeCooling = (uniforms.radiativeCoolingAndCrustSolidus.x > 0.5);
     const bool applySolarInsolation = uniforms.sunDirectionAndSolarConstant.w > 0.0;
     const bool atmosphereEnabled = (atmosphereUniforms.atmosphereFlagsAndThermodynamics.x > 0.5);
-    if (!enableGeothermalExchange && !applyRadiativeCooling && !applySolarInsolation && !atmosphereEnabled) {
-        // With no surface thermal forcing the whole mantle is an insulated reservoir.
+    if (atmosphereEnabled) {
+        consumeAtmosphereOutgassingSourceGpu(atmosphereState);
+    }
+    const float totalAtmosphereColumnMass =
+        max(0.0, atmosphereState.layerColumnMassDoubleSingle.x + atmosphereState.layerColumnMassDoubleSingle.y) +
+        max(0.0, atmosphereState.layerColumnMassDoubleSingle.z + atmosphereState.layerColumnMassDoubleSingle.w);
+    const bool atmosphereActive = atmosphereEnabled && (totalAtmosphereColumnMass > 0.0);
+    if (!enableGeothermalExchange && !applyRadiativeCooling && !applySolarInsolation && !atmosphereActive) {
+        // With no surface thermal forcing or active atmosphere the whole mantle is an insulated reservoir.
         applyRadiogenicMantleHeatingGpu(
             uniforms.interiorReservoirParameters.w,
             cellState.interiorThermalState.x,
@@ -94,6 +101,9 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
             cellState.interiorEnergyLedger.x,
             cellState.interiorEnergyLedger.y
         );
+        if (atmosphereEnabled) {
+            atmosphereState.outgassingSourceAndInstantaneousFluxes.zw = float2(0.0, 0.0);
+        }
         planetCellStatesOutput[cellIndex] = cellState;
         planetMantleLayerStatesOutput[cellIndex] = currentMantleLayer;
         planetAtmosphereCellStatesOutput[cellIndex] = atmosphereState;
@@ -125,13 +135,6 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
     const float maximumEnthalpy = fluidDepthMeters * maximumSpecificEnthalpy;
     float meanAbsorbedSolarFlux = 0.0;
     float continuousIncidentSolarFlux = 0.0;
-    if (atmosphereEnabled) {
-        consumeAtmosphereOutgassingSourceGpu(atmosphereState);
-    }
-    const float totalAtmosphereColumnMass =
-        max(0.0, atmosphereState.layerColumnMassDoubleSingle.x + atmosphereState.layerColumnMassDoubleSingle.y) +
-        max(0.0, atmosphereState.layerColumnMassDoubleSingle.z + atmosphereState.layerColumnMassDoubleSingle.w);
-    const bool atmosphereActive = atmosphereEnabled && (totalAtmosphereColumnMass > 0.0);
 
     if (atmosphereActive) {
         uint liquidOpticalSlot = currentMaterialIndex;

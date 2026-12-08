@@ -2,6 +2,7 @@
 
 #include "simulation/DoubleSingleCommon.slang"
 #include "simulation/atmosphere/AtmosphereEnergyAccounting.slang"
+#include "simulation/atmosphere/AtmosphereSurfacePhaseBridge.slang"
 #include "simulation/interior/StableExponentialAndLogarithm.slang"
 
 // Ideal-gas near-surface air density rho_air = ((m_lower + m_upper) * g) / (R_d * max(T_lower, T_min, 1 K)).
@@ -65,20 +66,24 @@ float computeBulkSensibleHeatConductanceGpu(
            effectiveWindSpeed;
 }
 
-// Exact closed-form exponential bulk sensible heat exchange (Garratt 1992) when radiation is disabled,
-// conserving rho_s * c_p,s * delta(h * theta) + delta(E_lower) == 0 to full 48-bit precision.
+// Exact piecewise-phase closed-form bulk sensible heat exchange (Garratt 1992; Voller & Prakash 1987)
+// when radiation is disabled. Integrates analytically across solid / mush (linear or isothermal) / liquid
+// phase boundaries so isolated 2-reservoir transfer never overshoots thermal equilibrium for arbitrary
+// step durations while conserving rho_s * c_p,s * delta(h * theta) + delta(E_lower) == 0 to 48-bit precision.
 void applyClosedFormSensibleHeatExchangeGpu(
-    float sensibleHeatConductanceWattsPerSquareMeterKelvin,
-    float surfaceTemperatureKelvin,
-    float surfaceTemperatureDerivativeWithRespectToSpecificEnthalpy,
+    GpuMaterialParameters thermodynamicMaterial,
     float surfaceFluidDepthMeters,
-    float surfaceReferenceDensityKilogramsPerCubicMeter,
-    float surfaceSpecificHeatCapacityJoulesPerKilogramKelvin,
-    float surfaceInverseVolumetricHeatCapacity,
     float minimumSurfaceEnthalpy,
     float maximumSurfaceEnthalpy,
-    float lowerLayerHeatCapacityJoulesPerSquareMeterKelvin,
-    float lowerLayerTemperatureKelvin,
+    float lowerLayerMassKilogramsPerSquareMeter,
+    float upperLayerMassKilogramsPerSquareMeter,
+    float3 lowerLayerMomentum,
+    float specificHeatCapacityJoulesPerKilogramKelvin,
+    float specificGasConstantJoulesPerKilogramKelvin,
+    float surfaceGravityMetersPerSecondSquared,
+    float sensibleHeatTransferCoefficient,
+    float minimumSurfaceWindSpeedMetersPerSecond,
+    float configuredMinimumTemperatureKelvin,
     float minimumLowerLayerEnthalpy,
     float maximumLowerLayerEnthalpy,
     float deltaSeconds,
@@ -87,73 +92,150 @@ void applyClosedFormSensibleHeatExchangeGpu(
     inout float lowerLayerEnthalpyHigh,
     inout float lowerLayerEnthalpyLow
 ) {
+    const float surfaceReferenceDensity = thermodynamicMaterial.densityAndThermodynamics.x;
+    const float surfaceSpecificHeatCapacity = thermodynamicMaterial.heatCapacityAndConductivity.x;
+    const float surfaceInverseVolumetricHeatCapacity = thermodynamicMaterial.heatCapacityAndConductivity.y;
+    const float surfaceVolumetricHeatCapacity = surfaceReferenceDensity * surfaceSpecificHeatCapacity;
+    const float lowerLayerHeatCapacity =
+        lowerLayerMassKilogramsPerSquareMeter * specificHeatCapacityJoulesPerKilogramKelvin;
     if (deltaSeconds <= 0.0 ||
-        sensibleHeatConductanceWattsPerSquareMeterKelvin <= 0.0 ||
+        sensibleHeatTransferCoefficient <= 0.0 ||
         surfaceFluidDepthMeters <= 0.0 ||
+        surfaceVolumetricHeatCapacity <= 0.0 ||
         surfaceInverseVolumetricHeatCapacity <= 0.0 ||
-        lowerLayerHeatCapacityJoulesPerSquareMeterKelvin <= 0.0) {
-        return;
-    }
-    const float temperatureDifferenceKelvin = surfaceTemperatureKelvin - lowerLayerTemperatureKelvin;
-    if (temperatureDifferenceKelvin == 0.0) {
+        lowerLayerHeatCapacity <= 0.0) {
         return;
     }
 
-    float requestedSurfaceToLowerJoules = 0.0;
-    if (surfaceTemperatureDerivativeWithRespectToSpecificEnthalpy <= 0.0) {
-        // Isothermal phase plateau: surface temperature stays fixed while latent heat exchanges.
-        const float decayArgument =
-            (sensibleHeatConductanceWattsPerSquareMeterKelvin * deltaSeconds) /
-            lowerLayerHeatCapacityJoulesPerSquareMeterKelvin;
-        requestedSurfaceToLowerJoules =
-            lowerLayerHeatCapacityJoulesPerSquareMeterKelvin *
-            temperatureDifferenceKelvin *
-            computeOneMinusExpMinusXGpu(decayArgument);
-    } else {
-        const float surfaceVolumetricHeatCapacity =
-            surfaceReferenceDensityKilogramsPerCubicMeter * surfaceSpecificHeatCapacityJoulesPerKilogramKelvin;
-        const float surfaceEffectiveHeatCapacity =
-            (surfaceVolumetricHeatCapacity * surfaceFluidDepthMeters) /
-            surfaceTemperatureDerivativeWithRespectToSpecificEnthalpy;
-        const float harmonicHeatCapacity =
-            (surfaceEffectiveHeatCapacity * lowerLayerHeatCapacityJoulesPerSquareMeterKelvin) /
-            (surfaceEffectiveHeatCapacity + lowerLayerHeatCapacityJoulesPerSquareMeterKelvin);
-        const float decayArgument =
-            (sensibleHeatConductanceWattsPerSquareMeterKelvin * deltaSeconds) / harmonicHeatCapacity;
-        requestedSurfaceToLowerJoules =
-            harmonicHeatCapacity * temperatureDifferenceKelvin * computeOneMinusExpMinusXGpu(decayArgument);
-    }
-
-    const float maximumSurfaceDropEnthalpy = max(0.0, (surfaceEnthalpyHigh - minimumSurfaceEnthalpy) + surfaceEnthalpyLow);
-    const float maximumSurfaceGainEnthalpy = max(0.0, (maximumSurfaceEnthalpy - surfaceEnthalpyHigh) - surfaceEnthalpyLow);
-    const float maximumLowerDropJoules = max(0.0, (lowerLayerEnthalpyHigh - minimumLowerLayerEnthalpy) + lowerLayerEnthalpyLow);
-    const float maximumLowerGainJoules = max(0.0, (maximumLowerLayerEnthalpy - lowerLayerEnthalpyHigh) - lowerLayerEnthalpyLow);
-
-    const float requestedSurfaceDepthDeltaTheta = -requestedSurfaceToLowerJoules * surfaceInverseVolumetricHeatCapacity;
-    const float maximumSurfaceDropFromLower = maximumLowerGainJoules * surfaceInverseVolumetricHeatCapacity;
-    const float maximumSurfaceGainFromLower = maximumLowerDropJoules * surfaceInverseVolumetricHeatCapacity;
-
-    const float appliedSurfaceDepthDeltaTheta = clamp(
-        requestedSurfaceDepthDeltaTheta,
-        -min(maximumSurfaceDropEnthalpy, maximumSurfaceDropFromLower),
-        min(maximumSurfaceGainEnthalpy, maximumSurfaceGainFromLower)
+    const float initialSurfaceSpecificEnthalpy = (surfaceEnthalpyHigh + surfaceEnthalpyLow) / surfaceFluidDepthMeters;
+    float initialSurfaceTemperature = 0.0;
+    float ignoredInitialSlope = 0.0;
+    evaluateSurfaceTemperatureAndSlopeFromSpecificEnthalpyGpu(
+        initialSurfaceSpecificEnthalpy, thermodynamicMaterial, initialSurfaceTemperature, ignoredInitialSlope
     );
-    if (appliedSurfaceDepthDeltaTheta == 0.0) {
+    const float initialLowerTemperature = max((lowerLayerEnthalpyHigh + lowerLayerEnthalpyLow) / lowerLayerHeatCapacity, 0.0);
+    const float initialTemperatureDifference = initialSurfaceTemperature - initialLowerTemperature;
+    if (initialTemperatureDifference == 0.0) {
         return;
     }
 
-    addDoubleSingleFastMathSafe(surfaceEnthalpyHigh, surfaceEnthalpyLow, appliedSurfaceDepthDeltaTheta);
-    float exactSurfaceEnergyChangeHigh = 0.0;
-    float exactSurfaceEnergyChangeLow = 0.0;
-    convertSurfaceDepthDeltaThetaToJoulesExactGpu(
-        appliedSurfaceDepthDeltaTheta,
-        surfaceReferenceDensityKilogramsPerCubicMeter,
-        surfaceSpecificHeatCapacityJoulesPerKilogramKelvin,
-        exactSurfaceEnergyChangeHigh,
-        exactSurfaceEnergyChangeLow
-    );
-    addDoubleSingleFastMathSafe(lowerLayerEnthalpyHigh, lowerLayerEnthalpyLow, -exactSurfaceEnergyChangeHigh);
-    if (exactSurfaceEnergyChangeLow != 0.0) {
-        addDoubleSingleFastMathSafe(lowerLayerEnthalpyHigh, lowerLayerEnthalpyLow, -exactSurfaceEnergyChangeLow);
+    const bool coolingSurface = (initialTemperatureDifference > 0.0);
+    const SurfacePhaseSegmentsGpu phaseSegments = computeSurfacePhaseSegmentsGpu(thermodynamicMaterial);
+    const float solidusDepthEnthalpy = surfaceFluidDepthMeters * phaseSegments.solidusSpecificEnthalpy;
+    const float liquidusDepthEnthalpy = surfaceFluidDepthMeters * phaseSegments.liquidusSpecificEnthalpy;
+    const float surfaceReferenceColumnCapacity = surfaceVolumetricHeatCapacity * surfaceFluidDepthMeters;
+
+    int segmentIndex = 2;
+    if (phaseSegments.hasPhaseTransition) {
+        if (coolingSurface) {
+            segmentIndex = (initialSurfaceSpecificEnthalpy > phaseSegments.liquidusSpecificEnthalpy)
+                ? 2
+                : ((initialSurfaceSpecificEnthalpy > phaseSegments.solidusSpecificEnthalpy) ? 1 : 0);
+        } else {
+            segmentIndex = (initialSurfaceSpecificEnthalpy < phaseSegments.solidusSpecificEnthalpy)
+                ? 0
+                : ((initialSurfaceSpecificEnthalpy < phaseSegments.liquidusSpecificEnthalpy) ? 1 : 2);
+        }
+    }
+
+    const uint maximumSegmentCount = phaseSegments.hasPhaseTransition ? 3u : 1u;
+    float remainingSeconds = deltaSeconds;
+    for (uint segmentStep = 0u; segmentStep < maximumSegmentCount && remainingSeconds > 0.0; ++segmentStep) {
+        const float currentSurfaceSpecificEnthalpy = (surfaceEnthalpyHigh + surfaceEnthalpyLow) / surfaceFluidDepthMeters;
+        float currentSurfaceTemperature = 0.0;
+        float ignoredSlope = 0.0;
+        evaluateSurfaceTemperatureAndSlopeFromSpecificEnthalpyGpu(
+            currentSurfaceSpecificEnthalpy, thermodynamicMaterial, currentSurfaceTemperature, ignoredSlope
+        );
+        const float currentLowerTemperature = max((lowerLayerEnthalpyHigh + lowerLayerEnthalpyLow) / lowerLayerHeatCapacity, 0.0);
+        const float signedTemperatureDifference = currentSurfaceTemperature - currentLowerTemperature;
+        if ((coolingSurface && signedTemperatureDifference <= 0.0) ||
+            (!coolingSurface && signedTemperatureDifference >= 0.0)) {
+            break;
+        }
+
+        const float sensibleHeatConductance = computeBulkSensibleHeatConductanceGpu(
+            lowerLayerMassKilogramsPerSquareMeter, upperLayerMassKilogramsPerSquareMeter, lowerLayerMomentum,
+            currentLowerTemperature, specificHeatCapacityJoulesPerKilogramKelvin, specificGasConstantJoulesPerKilogramKelvin,
+            surfaceGravityMetersPerSecondSquared, sensibleHeatTransferCoefficient, minimumSurfaceWindSpeedMetersPerSecond,
+            configuredMinimumTemperatureKelvin
+        );
+        if (sensibleHeatConductance <= 0.0) {
+            break;
+        }
+
+        float segmentSlope = 1.0;
+        float segmentBoundaryDepthEnthalpy = 0.0;
+        bool hasNextPhaseSegment = false;
+        resolveSurfaceSensiblePhaseSegmentGpu(
+            phaseSegments, segmentIndex, coolingSurface, solidusDepthEnthalpy, liquidusDepthEnthalpy,
+            minimumSurfaceEnthalpy, maximumSurfaceEnthalpy,
+            segmentSlope, segmentBoundaryDepthEnthalpy, hasNextPhaseSegment
+        );
+
+        // Unifies sloped segments (C_eff = harmonic(C_ref/slope, C_1)) and isothermal plateaus (slope == 0 -> C_eff = C_1).
+        const float effectiveCoupledHeatCapacity =
+            lowerLayerHeatCapacity / (1.0 + (lowerLayerHeatCapacity / surfaceReferenceColumnCapacity) * segmentSlope);
+        const float segmentEquilibriumTransferJoules =
+            effectiveCoupledHeatCapacity * abs(signedTemperatureDifference);
+        const float decayArgument = (sensibleHeatConductance * remainingSeconds) / effectiveCoupledHeatCapacity;
+        const float fullStepTransferJoules =
+            segmentEquilibriumTransferJoules * computeOneMinusExpMinusXGpu(decayArgument);
+
+        const float availableBoundaryDepthEnthalpy = coolingSurface
+            ? max(0.0, (surfaceEnthalpyHigh - segmentBoundaryDepthEnthalpy) + surfaceEnthalpyLow)
+            : max(0.0, (segmentBoundaryDepthEnthalpy - surfaceEnthalpyHigh) - surfaceEnthalpyLow);
+        const float availableGlobalSurfaceDepthEnthalpy = coolingSurface
+            ? max(0.0, (surfaceEnthalpyHigh - minimumSurfaceEnthalpy) + surfaceEnthalpyLow)
+            : max(0.0, (maximumSurfaceEnthalpy - surfaceEnthalpyHigh) - surfaceEnthalpyLow);
+        const float availableLowerEnthalpyJoules = coolingSurface
+            ? max(0.0, (maximumLowerLayerEnthalpy - lowerLayerEnthalpyHigh) - lowerLayerEnthalpyLow)
+            : max(0.0, (lowerLayerEnthalpyHigh - minimumLowerLayerEnthalpy) + lowerLayerEnthalpyLow);
+        const float maximumGlobalDepthDelta = min(
+            availableGlobalSurfaceDepthEnthalpy,
+            availableLowerEnthalpyJoules * surfaceInverseVolumetricHeatCapacity
+        );
+        const float boundaryTransferJoules = availableBoundaryDepthEnthalpy * surfaceVolumetricHeatCapacity;
+        const bool crossesPhaseBoundary =
+            hasNextPhaseSegment &&
+            (fullStepTransferJoules > boundaryTransferJoules) &&
+            (availableBoundaryDepthEnthalpy < maximumGlobalDepthDelta);
+
+        float desiredDepthDeltaMagnitude = 0.0;
+        if (crossesPhaseBoundary) {
+            const float knotFraction = (segmentEquilibriumTransferJoules > 0.0)
+                ? clamp(boundaryTransferJoules / segmentEquilibriumTransferJoules, 0.0, 1.0)
+                : 0.0;
+            const float timeToBoundarySeconds = min(
+                remainingSeconds,
+                (effectiveCoupledHeatCapacity / sensibleHeatConductance) *
+                    computeNegativeLogarithmOneMinusFractionGpu(knotFraction)
+            );
+            desiredDepthDeltaMagnitude = availableBoundaryDepthEnthalpy;
+            remainingSeconds = max(0.0, remainingSeconds - timeToBoundarySeconds);
+            segmentIndex += coolingSurface ? -1 : 1;
+        } else {
+            desiredDepthDeltaMagnitude = fullStepTransferJoules * surfaceInverseVolumetricHeatCapacity;
+            remainingSeconds = 0.0;
+        }
+
+        const float appliedDepthDeltaMagnitude = clamp(desiredDepthDeltaMagnitude, 0.0, maximumGlobalDepthDelta);
+        const float appliedSurfaceDepthDeltaTheta = coolingSurface ? -appliedDepthDeltaMagnitude : appliedDepthDeltaMagnitude;
+        if (appliedSurfaceDepthDeltaTheta != 0.0) {
+            addDoubleSingleFastMathSafe(surfaceEnthalpyHigh, surfaceEnthalpyLow, appliedSurfaceDepthDeltaTheta);
+            float exactSurfaceEnergyChangeHigh = 0.0;
+            float exactSurfaceEnergyChangeLow = 0.0;
+            convertSurfaceDepthDeltaThetaToJoulesExactGpu(
+                appliedSurfaceDepthDeltaTheta, surfaceReferenceDensity, surfaceSpecificHeatCapacity,
+                exactSurfaceEnergyChangeHigh, exactSurfaceEnergyChangeLow
+            );
+            addDoubleSingleFastMathSafe(lowerLayerEnthalpyHigh, lowerLayerEnthalpyLow, -exactSurfaceEnergyChangeHigh);
+            if (exactSurfaceEnergyChangeLow != 0.0) {
+                addDoubleSingleFastMathSafe(lowerLayerEnthalpyHigh, lowerLayerEnthalpyLow, -exactSurfaceEnergyChangeLow);
+            }
+        }
+        if (!crossesPhaseBoundary) {
+            break;
+        }
     }
 }

@@ -18,7 +18,9 @@ bool verifyPlanetaryAtmosphereRadiation383(const render::device::GraphicsDevice&
     if (!atmosphere::verifyAtmosphereVacuumLimit(graphicsDevice) ||
         !atmosphere::verifyAtmosphereSevenTermClosure(graphicsDevice) ||
         !atmosphere::verifyAtmosphereGreenhouseEquilibrium(graphicsDevice) ||
+        !atmosphere::verifyAtmosphereColdStartEquilibrium(graphicsDevice) ||
         !atmosphere::verifyAtmosphereRestHoldAndSensibleHeat(graphicsDevice) ||
+        !atmosphere::verifyAtmosphereSensiblePhaseCrossing(graphicsDevice) ||
         !atmosphere::verifyAtmosphereDryConvectiveAdjustment(graphicsDevice) ||
         !atmosphere::verifyAtmosphereOutgassingChannel(graphicsDevice)) {
         return false;

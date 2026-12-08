@@ -25,6 +25,7 @@ engine::world::SimulationWorldState createAtmosphereContractWorld(
     worldState.planetConfiguration.initialTemperatureAnomalyKelvin = 0.0;
     worldState.planetConfiguration.initialMeanTemperatureKelvin = options.initialMeanTemperatureKelvin;
     worldState.planetConfiguration.referenceFluidDepthMeters = options.referenceFluidDepthMeters;
+    worldState.planetConfiguration.primaryFluidMaterial = options.primaryFluidMaterial;
     worldState.planetConfiguration.enableRadiativeCoolingToSpace = options.enableRadiativeCoolingToSpace;
     worldState.planetConfiguration.spaceBackgroundTemperatureKelvin = options.spaceBackgroundTemperatureKelvin;
     worldState.planetConfiguration.astronomyConfiguration.enableSolarInsolation = options.enableSolarInsolation;
@@ -50,6 +51,11 @@ engine::world::SimulationWorldState createAtmosphereContractWorld(
     worldState.latestPlanetDiagnostics = simulation::planet::computePlanetDiagnostics(
         worldState.planetGrid, worldState.planetConfiguration, worldState.initialPlanetState
     );
+    if (options.initialEpochYears > 0.0) {
+        engine::world::setWorldSimulationClockSeconds(
+            worldState, options.initialEpochYears * julianYearSeconds, 0.0
+        );
+    }
     return worldState;
 }
 

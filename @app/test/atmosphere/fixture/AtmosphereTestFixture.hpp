@@ -1,5 +1,6 @@
 #pragma once
 
+#include "material/type/MaterialIdentifier.hpp"
 #include "planet/type/PlanetAtmosphereConfiguration.hpp"
 #include "world/type/SimulationWorldState.hpp"
 
@@ -32,6 +33,9 @@ struct AtmosphereWorldOptions {
     double spaceBackgroundTemperatureKelvin = 2.7255;
     double axialObliquityRadians = 0.0;
     double presentSolarConstantWattsPerSquareMeter = 1361.0;
+    double initialEpochYears = 0.0;
+    simulation::material::MaterialIdentifier primaryFluidMaterial =
+        simulation::material::makeMoltenMaterial(simulation::material::MaterialIdentifier::Peridotite);
     simulation::planet::PlanetAtmosphereConfiguration atmosphereConfiguration{};
 };
 
@@ -70,7 +74,9 @@ double computeSurfaceAndAtmosphereNormalizedEnergyResidual(
 bool verifyAtmosphereVacuumLimit(const render::device::GraphicsDevice& graphicsDevice);
 bool verifyAtmosphereSevenTermClosure(const render::device::GraphicsDevice& graphicsDevice);
 bool verifyAtmosphereGreenhouseEquilibrium(const render::device::GraphicsDevice& graphicsDevice);
+bool verifyAtmosphereColdStartEquilibrium(const render::device::GraphicsDevice& graphicsDevice);
 bool verifyAtmosphereRestHoldAndSensibleHeat(const render::device::GraphicsDevice& graphicsDevice);
+bool verifyAtmosphereSensiblePhaseCrossing(const render::device::GraphicsDevice& graphicsDevice);
 bool verifyAtmosphereDryConvectiveAdjustment(const render::device::GraphicsDevice& graphicsDevice);
 bool verifyAtmosphereOutgassingChannel(const render::device::GraphicsDevice& graphicsDevice);
 

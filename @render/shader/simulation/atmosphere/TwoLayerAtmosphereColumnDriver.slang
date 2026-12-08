@@ -1,15 +1,18 @@
 #pragma once
 
+#include "simulation/DoubleSingleCommon.slang"
+#include "simulation/atmosphere/AtmosphereSurfacePhaseBridge.slang"
 #include "simulation/atmosphere/BulkSensibleHeatExchange.slang"
 #include "simulation/atmosphere/DryConvectiveAdjustment.slang"
 #include "simulation/atmosphere/PlanetAtmosphereCellState.slang"
 #include "simulation/atmosphere/PlanetAtmosphereUniforms.slang"
 #include "simulation/atmosphere/TwoLayerAtmosphereLinearSolver.slang"
+#include "simulation/atmosphere/TwoLayerAtmosphereStepSizing.slang"
 #include "simulation/atmosphere/TwoLayerAtmosphereSubstepNewton.slang"
 #include "simulation/atmosphere/TwoLayerGreyRadiation.slang"
 
-// Advances one SCVT column across deltaSeconds with exact closed-form exponential transfer when
-// radiation is disabled, or adaptive-substep implicit 3x3 radiative-convective balance otherwise.
+// Advances one SCVT column across deltaSeconds with exact piecewise-phase closed-form transfer when
+// radiation is disabled, or adaptive reject-and-bisect implicit 3x3 radiative-convective balance otherwise.
 void advanceTwoLayerAtmosphereColumnGpu(
     PlanetAtmosphereUniforms atmosphereUniforms,
     GpuMaterialParameters thermodynamicMaterial,
@@ -80,23 +83,11 @@ void advanceTwoLayerAtmosphereColumnGpu(
 
         for (uint substepIndex = 0u; substepIndex < nonRadiativeSubsteps; ++substepIndex) {
             if (sensibleActive) {
-                float surfaceTemperature = 0.0;
-                float surfaceSlope = 0.0;
-                evaluateSurfaceTemperatureAndSlopeFromSpecificEnthalpyGpu(
-                    (surfaceEnthalpyHigh + surfaceEnthalpyLow) / surfaceFluidDepthMeters,
-                    thermodynamicMaterial, surfaceTemperature, surfaceSlope
-                );
-                const float lowerTemperature = max((lowerLayerEnthalpyHigh + lowerLayerEnthalpyLow) / lowerLayerHeatCapacity, 0.0);
-                const float sensibleHeatConductance = computeBulkSensibleHeatConductanceGpu(
-                    lowerLayerMass, upperLayerMass, atmosphereState.lowerLayerMomentumAndTemperature.xyz,
-                    lowerTemperature, specificHeatCapacity, specificGasConstant, surfaceGravity,
-                    sensibleHeatTransferCoefficient, minimumSurfaceWindSpeed, configuredMinimumTemperature
-                );
                 applyClosedFormSensibleHeatExchangeGpu(
-                    sensibleHeatConductance, surfaceTemperature, surfaceSlope, surfaceFluidDepthMeters,
-                    thermodynamicMaterial.densityAndThermodynamics.x, thermodynamicMaterial.heatCapacityAndConductivity.x,
-                    thermodynamicMaterial.heatCapacityAndConductivity.y, minimumSurfaceEnthalpy, maximumSurfaceEnthalpy,
-                    lowerLayerHeatCapacity, lowerTemperature, minimumLowerEnthalpy, maximumLowerEnthalpy,
+                    thermodynamicMaterial, surfaceFluidDepthMeters, minimumSurfaceEnthalpy, maximumSurfaceEnthalpy,
+                    lowerLayerMass, upperLayerMass, atmosphereState.lowerLayerMomentumAndTemperature.xyz,
+                    specificHeatCapacity, specificGasConstant, surfaceGravity, sensibleHeatTransferCoefficient,
+                    minimumSurfaceWindSpeed, configuredMinimumTemperature, minimumLowerEnthalpy, maximumLowerEnthalpy,
                     substepSeconds, surfaceEnthalpyHigh, surfaceEnthalpyLow, lowerLayerEnthalpyHigh, lowerLayerEnthalpyLow
                 );
             }
@@ -113,14 +104,18 @@ void advanceTwoLayerAtmosphereColumnGpu(
             lowerLayerMass, upperLayerMass, longwaveMassAbsorptionCoefficient, shortwaveMassAbsorptionCoefficient
         );
         const uint clampedMaximumSubsteps = max(maximumSubstepCount, 1u);
+        const uint maximumAdaptiveAttempts = max(clampedMaximumSubsteps * 6u, 48u);
         const float surfaceVolumetricHeatCapacity =
             thermodynamicMaterial.densityAndThermodynamics.x * thermodynamicMaterial.heatCapacityAndConductivity.x;
         const bool hasFluidColumn = (surfaceFluidDepthMeters > 0.0) && (surfaceVolumetricHeatCapacity > 0.0);
 
+        float elapsedSecondsHigh = 0.0;
+        float elapsedSecondsLow = 0.0;
         float remainingSeconds = deltaSeconds;
+        float trialSubstepSeconds = 0.0;
         float totalCreditedSolarJoules = 0.0;
 
-        for (uint substepIndex = 0u; substepIndex < clampedMaximumSubsteps && remainingSeconds > 0.0; ++substepIndex) {
+        for (uint attemptIndex = 0u; attemptIndex < maximumAdaptiveAttempts && remainingSeconds > 0.0; ++attemptIndex) {
             const float currentSurfaceSpecificEnthalpy = hasFluidColumn ? ((surfaceEnthalpyHigh + surfaceEnthalpyLow) / surfaceFluidDepthMeters) : 0.0;
             float surfaceAlbedo = 1.0;
             float surfaceThermalEmissivity = 0.0;
@@ -130,37 +125,25 @@ void advanceTwoLayerAtmosphereColumnGpu(
                 hasFluidColumn, surfaceAlbedo, surfaceThermalEmissivity
             );
 
-            float substepSeconds = remainingSeconds;
-            if (substepIndex + 1u < clampedMaximumSubsteps) {
+            if (trialSubstepSeconds <= 0.0) {
                 float currentSurfaceTemperature = 0.0;
-                float currentSurfaceSlope = 1.0;
+                float ignoredSurfaceSlope = 1.0;
                 if (hasFluidColumn) {
                     evaluateSurfaceTemperatureAndSlopeFromSpecificEnthalpyGpu(
-                        currentSurfaceSpecificEnthalpy, thermodynamicMaterial, currentSurfaceTemperature, currentSurfaceSlope
+                        currentSurfaceSpecificEnthalpy, thermodynamicMaterial, currentSurfaceTemperature, ignoredSurfaceSlope
                     );
                 }
                 const float currentLowerTemperature = (lowerLayerHeatCapacity > 0.0) ? max((lowerLayerEnthalpyHigh + lowerLayerEnthalpyLow) / lowerLayerHeatCapacity, 0.0) : 0.0;
                 const float currentUpperTemperature = (upperLayerHeatCapacity > 0.0) ? max((upperLayerEnthalpyHigh + upperLayerEnthalpyLow) / upperLayerHeatCapacity, 0.0) : 0.0;
-                const float peakTemperature = max(currentSurfaceTemperature, max(currentLowerTemperature, currentUpperTemperature));
-                const float radiativeRateScale = applyLongwaveExchange
-                    ? (4.0 * kStefanBoltzmannConstantWattsPerSquareMeterKelvinFourth * peakTemperature * peakTemperature * peakTemperature)
-                    : 0.0;
-                const float surfaceCapacity = hasFluidColumn ? (surfaceVolumetricHeatCapacity * surfaceFluidDepthMeters) : 0.0;
-                const float minimumCapacity = (lowerLayerHeatCapacity > 0.0 && upperLayerHeatCapacity > 0.0)
-                    ? min(lowerLayerHeatCapacity, upperLayerHeatCapacity)
-                    : max(lowerLayerHeatCapacity, upperLayerHeatCapacity);
-                const float dimensionlessStiffness = (minimumCapacity > 0.0) ? ((radiativeRateScale * remainingSeconds) / minimumCapacity) : 0.0;
-                if (dimensionlessStiffness > 0.25) {
-                    const uint remainingSlots = clampedMaximumSubsteps - substepIndex;
-                    float candidateStep = remainingSeconds / float(remainingSlots);
-                    if (hasFluidColumn && surfaceCapacity > 0.0 && radiativeRateScale > 0.0 && substepIndex < (clampedMaximumSubsteps / 2u)) {
-                        const float surfaceCoolingScale = (0.35 * surfaceCapacity) / radiativeRateScale;
-                        candidateStep = min(candidateStep, max(surfaceCoolingScale, remainingSeconds * 1.0e-3));
-                    }
-                    substepSeconds = min(remainingSeconds, candidateStep);
-                }
+                trialSubstepSeconds = estimateInitialRadiativeSubstepSecondsGpu(
+                    opticalProperties, surfaceAlbedo, surfaceThermalEmissivity, clampedIncidentSolar, applyLongwaveExchange,
+                    spaceBackgroundTemperatureKelvin, currentSurfaceTemperature, currentLowerTemperature, currentUpperTemperature,
+                    hasFluidColumn ? (surfaceVolumetricHeatCapacity * surfaceFluidDepthMeters) : 0.0,
+                    lowerLayerHeatCapacity, upperLayerHeatCapacity, hasFluidColumn, remainingSeconds, clampedMaximumSubsteps
+                );
             }
 
+            const float substepSeconds = min(remainingSeconds, trialSubstepSeconds);
             TwoLayerSubstepContextGpu context;
             context.atmosphereUniforms = atmosphereUniforms;
             context.opticalProperties = opticalProperties;
@@ -178,12 +161,24 @@ void advanceTwoLayerAtmosphereColumnGpu(
             context.lowerLayerMomentum = atmosphereState.lowerLayerMomentumAndTemperature.xyz;
             context.exnerPressureRatio = exnerPressureRatio;
 
-            totalCreditedSolarJoules += advanceTwoLayerAtmosphereCoupledSubstepGpu(
+            float creditedSolarJoules = 0.0;
+            const bool substepConverged = tryAdvanceTwoLayerAtmosphereCoupledSubstepGpu(
                 context, substepSeconds, surfaceEnthalpyHigh, surfaceEnthalpyLow,
                 lowerLayerEnthalpyHigh, lowerLayerEnthalpyLow, upperLayerEnthalpyHigh, upperLayerEnthalpyLow,
-                cumulativeRadiatedHigh, cumulativeRadiatedLow, cumulativeAbsorbedSolarHigh, cumulativeAbsorbedSolarLow
+                cumulativeRadiatedHigh, cumulativeRadiatedLow, cumulativeAbsorbedSolarHigh, cumulativeAbsorbedSolarLow,
+                creditedSolarJoules
             );
-            remainingSeconds = max(0.0, remainingSeconds - substepSeconds);
+            if (substepConverged) {
+                totalCreditedSolarJoules += creditedSolarJoules;
+                addDoubleSingleFastMathSafe(elapsedSecondsHigh, elapsedSecondsLow, substepSeconds);
+                remainingSeconds = max(0.0, (deltaSeconds - elapsedSecondsHigh) - elapsedSecondsLow);
+                trialSubstepSeconds = min(remainingSeconds, substepSeconds * 2.0);
+            } else {
+                trialSubstepSeconds = 0.5 * substepSeconds;
+                if (trialSubstepSeconds <= 1.0e-7 * deltaSeconds) {
+                    break;
+                }
+            }
         }
         meanTopOfAtmosphereAbsorbedShortwaveFluxOut = totalCreditedSolarJoules / deltaSeconds;
     }
