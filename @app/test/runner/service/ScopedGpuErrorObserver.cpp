@@ -86,7 +86,13 @@ ScopedGpuErrorObserver::~ScopedGpuErrorObserver() {
 std::string ScopedGpuErrorObserver::firstGpuError() const {
     ObserverRegistry& registry = observerRegistry();
     std::scoped_lock callbackLock(registry.callbackMutex);
-    return firstGpuError_;
+    return recordedGpuErrors_.empty() ? std::string{} : recordedGpuErrors_.front();
+}
+
+std::vector<std::string> ScopedGpuErrorObserver::recordedGpuErrors() const {
+    ObserverRegistry& registry = observerRegistry();
+    std::scoped_lock callbackLock(registry.callbackMutex);
+    return recordedGpuErrors_;
 }
 
 void SDLCALL ScopedGpuErrorObserver::handleSdlLogMessage(
@@ -95,6 +101,7 @@ void SDLCALL ScopedGpuErrorObserver::handleSdlLogMessage(
     SDL_LogPriority priority,
     const char* message
 ) {
+    constexpr std::size_t maximumRecordedGpuErrors = 1024U;
     ObserverRegistry& registry = observerRegistry();
     SDL_LogOutputFunction forwardCallback = nullptr;
     void* forwardUserData = nullptr;
@@ -106,8 +113,8 @@ void SDLCALL ScopedGpuErrorObserver::handleSdlLogMessage(
                 priority >= SDL_LOG_PRIORITY_ERROR &&
                 message != nullptr &&
                 message[0] != '\0' &&
-                activeObserver->firstGpuError_.empty()) {
-                activeObserver->firstGpuError_ = message;
+                activeObserver->recordedGpuErrors_.size() < maximumRecordedGpuErrors) {
+                activeObserver->recordedGpuErrors_.emplace_back(message);
             }
             if (activeObserver->forwardToPrevious_) {
                 forwardCallback = registry.savedCallback;

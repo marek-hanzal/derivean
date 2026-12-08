@@ -1,83 +1,13 @@
 #include "runner/fn/GpuDeviceFailureDetection.hpp"
 
+#include "runner/fn/GpuDeviceErrorClassification.hpp"
+#include "runner/service/ScopedGpuErrorObserver.hpp"
+
 #include <SDL3/SDL_error.h>
-#include <array>
-#include <cctype>
 #include <cstdio>
 #include <utility>
 
 namespace derivean::application::test {
-namespace {
-
-std::string toLowercaseAscii(std::string_view input) {
-    std::string lowercase;
-    lowercase.reserve(input.size());
-    for (const char character : input) {
-        lowercase.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(character))));
-    }
-    return lowercase;
-}
-
-// Unambiguous device-removal and unrecoverable GPU fault signatures from Microsoft DXGI_ERROR
-// (0x887A0005..0x887A0007, 0x887A0020; docs/credits.md), Vulkan/SDL3 GPU backends, and Metal.
-// Localized or unlisted driver messages are still caught by the failure-path confirmGpuDeviceHealth probe.
-constexpr std::array<std::string_view, 17> unrecoverableGpuErrorTokens{{
-    "dxgi_error_device_removed",
-    "dxgi_error_device_hung",
-    "dxgi_error_device_reset",
-    "dxgi_error_driver_internal_error",
-    "0x887a0005",
-    "0x887a0006",
-    "0x887a0007",
-    "0x887a0020",
-    "device instance has been suspended",
-    "device removed",
-    "device hung",
-    "device reset",
-    "vk_error_device_lost",
-    "device lost",
-    "invalid gpu device",
-    "mtlcommandbuffererror",
-    "kiogpucommandbuffercallbackerror",
-}};
-
-} // namespace
-
-std::string readCurrentSdlError() {
-    const char* currentError = SDL_GetError();
-    if (currentError == nullptr || currentError[0] == '\0') {
-        return {};
-    }
-    return std::string(currentError);
-}
-
-std::string resolveObservedGpuError(
-    const ScopedGpuErrorObserver& errorObserver,
-    std::string_view fallbackError
-) {
-    const std::string loggedGpuError = errorObserver.firstGpuError();
-    if (!loggedGpuError.empty()) {
-        return loggedGpuError;
-    }
-    const std::string sdlError = readCurrentSdlError();
-    if (!sdlError.empty()) {
-        return sdlError;
-    }
-    return std::string(fallbackError);
-}
-
-bool isUnrecoverableGpuErrorMessage(std::string_view errorMessage) {
-    if (errorMessage.empty()) {
-        return false;
-    }
-    const std::string lowercase = toLowercaseAscii(errorMessage);
-    for (const std::string_view token : unrecoverableGpuErrorTokens) {
-        if (lowercase.find(token) != std::string::npos) {
-            return true;
-        }
-    }
-    return false;
-}
 
 GpuDeviceHealthStatus confirmGpuDeviceHealth(
     SDL_GPUDevice* deviceHandle,
@@ -96,6 +26,14 @@ GpuDeviceHealthStatus confirmGpuDeviceHealth(
             resolveObservedGpuError(probeErrorObserver, "SDL_AcquireGPUCommandBuffer returned null"),
         };
     }
+    if (const std::string fatalAcquireError =
+            findFirstUnrecoverableObservedError(probeErrorObserver, readCurrentSdlError());
+        !fatalAcquireError.empty()) {
+        if (operations.cancelCommandBuffer != nullptr) {
+            operations.cancelCommandBuffer(commandBuffer);
+        }
+        return {false, "acquire-command-buffer", fatalAcquireError};
+    }
 
     SDL_ClearError();
     SDL_GPUFence* fence = operations.submitCommandBufferAndAcquireFence(commandBuffer);
@@ -106,16 +44,39 @@ GpuDeviceHealthStatus confirmGpuDeviceHealth(
             resolveObservedGpuError(probeErrorObserver, "SDL_SubmitGPUCommandBufferAndAcquireFence returned null"),
         };
     }
+    if (const std::string fatalSubmitError =
+            findFirstUnrecoverableObservedError(probeErrorObserver, readCurrentSdlError());
+        !fatalSubmitError.empty()) {
+        if (operations.releaseFence != nullptr) {
+            operations.releaseFence(deviceHandle, fence);
+        }
+        return {false, "submit-command-buffer", fatalSubmitError};
+    }
 
     SDL_ClearError();
     const bool completed = operations.waitForFences(deviceHandle, true, &fence, 1U);
+    // SDL3 Metal waitUntilCompleted returns true without inspecting command-buffer error status
+    // (SDL 3.4.20 SDL_gpu_metal.m, docs/credits.md), so evaluate captured GPU errors even on true.
+    const std::string waitSdlError = readCurrentSdlError();
+    const std::string fatalWaitError = findFirstUnrecoverableObservedError(probeErrorObserver, waitSdlError);
     std::string waitError;
     if (!completed) {
         waitError = resolveObservedGpuError(probeErrorObserver, "SDL_WaitForGPUFences returned false");
     }
-    operations.releaseFence(deviceHandle, fence);
+    SDL_ClearError();
+    if (operations.releaseFence != nullptr) {
+        operations.releaseFence(deviceHandle, fence);
+    }
     if (!completed) {
         return {false, "wait-for-fence", waitError};
+    }
+    if (!fatalWaitError.empty()) {
+        return {false, "wait-for-fence", fatalWaitError};
+    }
+    if (const std::string fatalReleaseError =
+            findFirstUnrecoverableObservedError(probeErrorObserver, readCurrentSdlError());
+        !fatalReleaseError.empty()) {
+        return {false, "release-fence", fatalReleaseError};
     }
     return {true, {}, {}};
 }
@@ -125,17 +86,8 @@ GpuDeviceFailureReport evaluateGpuFailureAfterFailedTarget(
     std::string_view targetName,
     std::string_view failurePhase,
     std::string_view observedError,
-    bool failureDirectlyConfirmed,
     const GpuRunnerOperations& operations
 ) {
-    if (failureDirectlyConfirmed) {
-        return {
-            true,
-            std::string(targetName),
-            std::string(failurePhase),
-            observedError.empty() ? "Unrecoverable GPU failure" : std::string(observedError),
-        };
-    }
     if (deviceHandle == nullptr) {
         return {
             true,
@@ -170,11 +122,19 @@ GpuDeviceFailureReport evaluateGpuFailureAfterFailedTarget(
     }
 
     if (!observedError.empty()) {
+        std::string resolvedError(observedError);
+        if (!healthStatus.errorMessage.empty() &&
+            isUnrecoverableGpuErrorMessage(healthStatus.errorMessage) &&
+            healthStatus.errorMessage != observedError) {
+            resolvedError.append(" (confirmed error: ");
+            resolvedError.append(healthStatus.errorMessage);
+            resolvedError.push_back(')');
+        }
         return {
             true,
             std::string(targetName),
             std::move(resolvedPhase),
-            std::string(observedError),
+            std::move(resolvedError),
         };
     }
 

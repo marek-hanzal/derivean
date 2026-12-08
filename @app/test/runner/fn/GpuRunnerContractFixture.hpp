@@ -60,6 +60,55 @@ inline bool recordSecondRunnerSuiteOpaqueDeviceFailure(const GpuContractContext&
     return false;
 }
 
+inline bool recordSecondRunnerSuiteEmptyFailure(const GpuContractContext&) {
+    auto* const counters = activeRunnerContractCounters();
+    ++counters->secondSuiteCalls;
+    counters->executionOrder.push_back(2);
+    return false;
+}
+
+inline bool recordSecondRunnerSuiteMetalInvalidResourceFailure(const GpuContractContext&) {
+    auto* const counters = activeRunnerContractCounters();
+    ++counters->secondSuiteCalls;
+    counters->executionOrder.push_back(2);
+    SDL_LogError(
+        SDL_LOG_CATEGORY_GPU,
+        "Error Domain=MTLCommandBufferErrorDomain Code=9 \"Invalid Resource\" invalidResource"
+    );
+    return false;
+}
+
+inline bool recordSecondRunnerSuiteMetalAccessRevokedFailure(const GpuContractContext&) {
+    auto* const counters = activeRunnerContractCounters();
+    ++counters->secondSuiteCalls;
+    counters->executionOrder.push_back(2);
+    SDL_LogError(
+        SDL_LOG_CATEGORY_GPU,
+        "Error Domain=MTLCommandBufferErrorDomain Code=4 \"Access Revoked\" accessRevoked"
+    );
+    return false;
+}
+
+inline SDL_GPUCommandBuffer* SDLCALL countingAcquireCommandBuffer(SDL_GPUDevice* deviceHandle) {
+    ++activeRunnerContractCounters()->acquireCalls;
+    return SDL_AcquireGPUCommandBuffer(deviceHandle);
+}
+
+inline SDL_GPUFence* SDLCALL countingSubmitCommandBuffer(SDL_GPUCommandBuffer* commandBuffer) {
+    ++activeRunnerContractCounters()->submitCalls;
+    return SDL_SubmitGPUCommandBufferAndAcquireFence(commandBuffer);
+}
+
+inline bool SDLCALL countingWaitForFences(
+    SDL_GPUDevice* deviceHandle,
+    bool waitAll,
+    SDL_GPUFence* const* fences,
+    Uint32 fenceCount
+) {
+    ++activeRunnerContractCounters()->waitCalls;
+    return SDL_WaitForGPUFences(deviceHandle, waitAll, fences, fenceCount);
+}
+
 inline GpuRunnerOperations createIsolatedRunnerOperations(GpuRunnerContractCounters& counters) {
     GpuRunnerOperations operations{};
     operations.forwardObservedGpuLogs = false;

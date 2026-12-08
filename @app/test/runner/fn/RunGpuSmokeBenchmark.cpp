@@ -2,6 +2,7 @@
 
 #include "clock/warp/OrbitalJumpPreview.hpp"
 #include "device/service/GraphicsDevice.hpp"
+#include "runner/fn/GpuDeviceErrorClassification.hpp"
 #include "runner/fn/GpuDeviceFailureDetection.hpp"
 #include "runner/fn/RunGpuContractSuites.hpp"
 #include "runner/service/ScopedGpuErrorObserver.hpp"
@@ -36,7 +37,6 @@ GpuSmokeBenchmarkResult runPlanetBenchmark(
             liveGlobeBenchmarkName,
             "device-handle",
             "GPU device handle is null",
-            true,
             operations
         );
         return result;
@@ -44,7 +44,6 @@ GpuSmokeBenchmarkResult runPlanetBenchmark(
 
     std::string failurePhase;
     std::string observedError;
-    bool failureDirectlyConfirmed = false;
     {
         ScopedGpuErrorObserver errorObserver(operations.forwardObservedGpuLogs);
         SDL_ClearError();
@@ -68,7 +67,6 @@ GpuSmokeBenchmarkResult runPlanetBenchmark(
                     observedError = resolveObservedGpuError(
                         errorObserver, "SDL_AcquireGPUCommandBuffer returned null"
                     );
-                    failureDirectlyConfirmed = true;
                     submittedAllFrames = false;
                     break;
                 }
@@ -100,7 +98,6 @@ GpuSmokeBenchmarkResult runPlanetBenchmark(
                     observedError = resolveObservedGpuError(
                         errorObserver, "SDL_SubmitGPUCommandBufferAndAcquireFence returned null"
                     );
-                    failureDirectlyConfirmed = true;
                     simulation.trackSubmittedFence(nullptr);
                     submittedAllFrames = false;
                     break;
@@ -143,7 +140,6 @@ GpuSmokeBenchmarkResult runPlanetBenchmark(
             liveGlobeBenchmarkName,
             failurePhase,
             observedError,
-            failureDirectlyConfirmed,
             operations
         );
     }

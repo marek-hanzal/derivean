@@ -14,6 +14,7 @@
 #include "clock/radiation/RadiativePhaseBoundaryTests.hpp"
 #include "clock/scheduling/DesktopSchedulerRollbackTests.hpp"
 #include "device/service/GraphicsDevice.hpp"
+#include "runner/fn/GpuDeviceErrorClassification.hpp"
 #include "runner/fn/GpuDeviceFailureDetection.hpp"
 #include "runner/service/ScopedGpuErrorObserver.hpp"
 #include "sky/OrbitalAtmosphereTransportTests.hpp"
@@ -114,7 +115,6 @@ bool executeSelectedGpuContract(
             resolveSuiteTargetName(*suite),
             "device-handle",
             "GPU device handle is null",
-            true,
             operations
         );
         emitGpuDeviceFailureReport(failureReport, operations);
@@ -134,7 +134,6 @@ bool executeSelectedGpuContract(
                 resolveSuiteTargetName(*suite),
                 "suite-execution",
                 observedError,
-                false,
                 operations
             );
             if (failureReport.confirmed) {
@@ -173,7 +172,6 @@ GpuContractResults executeFullGpuContractSuites(
                 resolveSuiteTargetName(suite),
                 "device-handle",
                 "GPU device handle is null",
-                true,
                 operations
             );
             emitGpuDeviceFailureReport(results.deviceFailure, operations);
@@ -214,7 +212,6 @@ GpuContractResults executeFullGpuContractSuites(
             resolveSuiteTargetName(suite),
             "suite-execution",
             observedError,
-            false,
             operations
         );
         if (failureReport.confirmed) {

@@ -149,7 +149,6 @@ bool verifyOrdinaryFailuresAndSelectedAndHealthyRuns(const GpuContractContext& c
             "live-globe-benchmark",
             "readback-verification",
             {},
-            false,
             operations
         );
         const bool passed = report.confirmed &&
