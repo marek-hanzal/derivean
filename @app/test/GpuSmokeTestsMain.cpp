@@ -1,9 +1,10 @@
-// Cohesive native GPU test runner and benchmark harness with --fast, --only <suite> filter, and per-suite timings (689 lines).
+// Cohesive native GPU test runner and benchmark harness with --fast, --only <suite> filter, and per-suite timings (696 lines).
 #include "AblationExperimentDurationContractTests.hpp"
 #include "DepthTargetResizeTests.hpp"
 #include "DesktopMapResizeTests.hpp"
 #include "FlatMapProjectionContractTests.hpp"
 #include "GpuContractTests.hpp"
+#include "HorizonSubdivisionTests.hpp"
 #include "HorizonLithologyContractTests.hpp"
 #include "HorizonSubmissionTests.hpp"
 #include "LandingLithologyTests.hpp"
@@ -164,6 +165,8 @@ int main(int argumentCount, char** argumentValues) {
             ok = application::test::verifySurfaceMaterialFresnel(graphicsDevice);
         } else if (std::strcmp(suiteName, "surface-material-grain") == 0) {
             ok = application::test::verifySurfaceMaterialGrain(graphicsDevice);
+        } else if (std::strcmp(suiteName, "horizon-subdivision") == 0) {
+            ok = application::test::verifyHorizonSubdivisionContinuity(graphicsDevice);
         } else if (std::strcmp(suiteName, "horizon-lithology") == 0) {
             ok = application::test::verifyHorizonLithology(graphicsDevice);
         } else if (std::strcmp(suiteName, "voxel-shadow") == 0) {
@@ -526,6 +529,9 @@ int main(int argumentCount, char** argumentValues) {
     const bool markerReliefVerified = runTimedSuite("markerRelief287", [&]() {
         return application::test::verifyOrbitalPlayerMarkerOnRenderedRelief(graphicsDevice);
     });
+    const bool horizonSubdivisionVerified = runTimedSuite("horizonSubdivision292", [&]() {
+        return application::test::verifyHorizonSubdivisionContinuity(graphicsDevice);
+    });
     const bool compassMarkerVerified = runTimedSuite("compassMarker278", [&]() {
         return application::test::verifyOrbitalPlayerCompassMarker(graphicsDevice);
     });
@@ -629,6 +635,7 @@ int main(int argumentCount, char** argumentValues) {
         starsVerified &&
         skyAndSunVerified &&
         markerReliefVerified &&
+        horizonSubdivisionVerified &&
         compassMarkerVerified &&
         flatMapVerified &&
         desktopMapResizeVerified &&
