@@ -73,12 +73,11 @@ bool verifyFlatMapNavigation(
     }
 
     // The production router can process navigation without initialized HUD or swapchain resources.
-    render::device::GraphicsDevice inputDevice;
     ui::DiagnosticHud inputHud;
     input::DesktopInputState desktopInput{};
     // Simulate width rounding when logical coordinates and backing pixels have different aspect ratios.
     const auto sendEvent = [&](const SDL_Event& event, SDL_Window* window, const Viewport& viewport) {
-        input::handleDesktopEvent(event, window, inputDevice, inputHud, world, desktopInput,
+        input::handleDesktopEvent(event, window, inputHud, world, desktopInput,
                                   viewport.width - 1, viewport.height, 0.0);
     };
     auto& camera = world.cameraState;

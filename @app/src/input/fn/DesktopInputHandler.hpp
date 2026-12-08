@@ -1,6 +1,5 @@
 #pragma once
 
-#include "device/service/GraphicsDevice.hpp"
 #include "input/type/DesktopInputState.hpp"
 #include "ui/service/DiagnosticHud.hpp"
 #include "world/type/SimulationWorldState.hpp"
@@ -17,7 +16,6 @@ void applyViewModePointerCapture(SDL_Window* window, engine::camera::ViewMode vi
 void handleDesktopEvent(
     const SDL_Event& event,
     SDL_Window* mainWindow,
-    render::device::GraphicsDevice& graphicsDevice,
     ui::DiagnosticHud& diagnosticOverlay,
     engine::world::SimulationWorldState& worldState,
     DesktopInputState& inputState,

@@ -1,4 +1,4 @@
-// Cohesive RAII owner for SDL_GPUDevice, swapchain/depth targets, embedded shader/buffer creation, and device-lifetime pipeline caches (389 lines).
+// Cohesive RAII owner for SDL_GPUDevice, swapchain/depth targets, embedded shader/buffer creation, and device-lifetime pipeline caches (398 lines).
 #include "device/service/GraphicsDevice.hpp"
 
 #include "resource/fn/EmbeddedResources.hpp"
@@ -60,11 +60,14 @@ bool GraphicsDevice::initialize(SDL_Window* window) {
     if (window_ != nullptr) {
         SDL_GetWindowSizeInPixels(window_, &pixelWidth, &pixelHeight);
     }
-    ensureDepthTargetSize(
-        static_cast<std::uint32_t>(pixelWidth > 0 ? pixelWidth : 1280),
-        static_cast<std::uint32_t>(pixelHeight > 0 ? pixelHeight : 720)
-    );
-    return depthTexture_ != nullptr;
+    if (prepareDepthTarget(
+            static_cast<std::uint32_t>(pixelWidth > 0 ? pixelWidth : 1280),
+            static_cast<std::uint32_t>(pixelHeight > 0 ? pixelHeight : 720)
+        ) == nullptr) {
+        shutdown();
+        return false;
+    }
+    return true;
 }
 
 void GraphicsDevice::shutdown() noexcept {
@@ -105,17 +108,22 @@ void GraphicsDevice::shutdown() noexcept {
     depthHeightPixels_ = 0;
 }
 
-void GraphicsDevice::ensureDepthTargetSize(std::uint32_t widthPixels, std::uint32_t heightPixels) {
+SDL_GPUTexture* GraphicsDevice::prepareDepthTarget(
+    std::uint32_t widthPixels,
+    std::uint32_t heightPixels,
+    decltype(&SDL_CreateGPUTexture) createTexture
+) {
     if (gpuDevice_ == nullptr || widthPixels == 0 || heightPixels == 0) {
-        return;
+        return nullptr;
     }
     if (depthTexture_ != nullptr && depthWidthPixels_ == widthPixels && depthHeightPixels_ == heightPixels) {
-        return;
+        return depthTexture_;
     }
-    if (depthTexture_ != nullptr) {
-        SDL_ReleaseGPUTexture(gpuDevice_, depthTexture_);
-        depthTexture_ = nullptr;
-    }
+    // Drop the mismatched attachment before allocating so a resize can recover under memory pressure.
+    SDL_ReleaseGPUTexture(gpuDevice_, depthTexture_);
+    depthTexture_ = nullptr;
+    depthWidthPixels_ = 0;
+    depthHeightPixels_ = 0;
 
     SDL_GPUTextureCreateInfo textureInfo{};
     textureInfo.type = SDL_GPU_TEXTURETYPE_2D;
@@ -127,11 +135,12 @@ void GraphicsDevice::ensureDepthTargetSize(std::uint32_t widthPixels, std::uint3
     textureInfo.num_levels = 1;
     textureInfo.sample_count = SDL_GPU_SAMPLECOUNT_1;
 
-    depthTexture_ = SDL_CreateGPUTexture(gpuDevice_, &textureInfo);
+    depthTexture_ = createTexture(gpuDevice_, &textureInfo);
     if (depthTexture_ != nullptr) {
         depthWidthPixels_ = widthPixels;
         depthHeightPixels_ = heightPixels;
     }
+    return depthTexture_;
 }
 
 SDL_GPUShader* GraphicsDevice::createEmbeddedShader(const ShaderLoadSpecification& specification) const {
