@@ -22,6 +22,7 @@ bool verifyElasticSampleInspector(const render::device::GraphicsDevice& graphics
 bool verifyGranularSlopeInspector(const render::device::GraphicsDevice& graphicsDevice);
 bool verifyGranularPileInspector(const render::device::GraphicsDevice& graphicsDevice);
 bool verifyGranularSurfaceInspector(const render::device::GraphicsDevice& graphicsDevice);
+bool verifyThermalColumnPairInspector(const render::device::GraphicsDevice& graphicsDevice);
 bool verifyInclinedShearInspector(const render::device::GraphicsDevice& graphicsDevice);
 bool verifyPlasticShearInspector(const render::device::GraphicsDevice& graphicsDevice);
 bool verifyElasticShearInspector(const render::device::GraphicsDevice& graphicsDevice);

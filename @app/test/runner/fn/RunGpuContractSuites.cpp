@@ -86,6 +86,7 @@ constexpr GpuContractSuite suites[]{
     {"granular-slope-inspector", {}, runDeviceContract<verifyGranularSlopeInspector>},
     {"granular-pile-inspector", {}, runDeviceContract<verifyGranularPileInspector>},
     {"granular-surface-inspector", {}, runDeviceContract<verifyGranularSurfaceInspector>},
+    {"thermal-column-pair-inspector", {}, runDeviceContract<verifyThermalColumnPairInspector>},
     {"inclined-shear-inspector", {}, runDeviceContract<verifyInclinedShearInspector>},
     {"plastic-shear-inspector", {}, runDeviceContract<verifyPlasticShearInspector>},
     {"elastic-shear-inspector", {}, runDeviceContract<verifyElasticShearInspector>},

@@ -43,6 +43,8 @@ bool publishMaterialPreview(DiagnosticHud& inspector, Preview preview, double el
             return inspector.initializeGranularPilePreview();
         case Preview::GranularSurface:
             return inspector.initializeGranularSurfacePreview();
+        case Preview::ThermalColumnPair:
+            return inspector.initializeThermalColumnPairPreview();
         default:
             return false;
     }
