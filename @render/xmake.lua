@@ -1,5 +1,5 @@
 -- Pure C++20 SDL_GPU + Slang hardware renderer (`derivean-render`).
--- Build-time Slang shader compilation embedded via C23 `#embed` (zero runtime shader files).
+-- Slang compiles native Metal libraries and DXIL at build time. C23 `#embed` embeds both formats.
 
 add_requires("libsdl3 3.4.20", {configs = {shared = false}})
 add_requires("glm 1.0.3")
@@ -32,7 +32,8 @@ target("derivean-render")
 
         local targetFormat, targetExtension, targetSubdirectory
         if is_plat("macosx") then
-            targetFormat, targetExtension, targetSubdirectory = "metal", ".msl", "metal"
+            -- Slang invokes the Xcode Metal Toolchain for this native library target.
+            targetFormat, targetExtension, targetSubdirectory = "metallib", ".metallib", "metal"
         else
             targetFormat, targetExtension, targetSubdirectory = "dxil", ".dxil", "dxil"
         end
@@ -41,6 +42,7 @@ target("derivean-render")
         local shaderFiles = os.files(path.join(shaderIncludeDirectory, "**.slang"))
         table.sort(shaderFiles)
         local latestHeaderMtime = os.mtime(sharedWaterViscosity)
+        local compilationRecipeMtime = os.mtime(path.join(renderDirectory, "xmake.lua"))
         for _, candidatePath in ipairs(shaderFiles) do
             local candidateName = path.filename(candidatePath)
             if not candidateName:endswith(".vert.slang") and
@@ -68,7 +70,7 @@ target("derivean-render")
                 local needsCompile = not os.isfile(outputPath)
                 if not needsCompile then
                     local outputMtime = os.mtime(outputPath)
-                    if os.mtime(sourcePath) > outputMtime then
+                    if os.mtime(sourcePath) > outputMtime or compilationRecipeMtime > outputMtime then
                         needsCompile = true
                     elseif latestHeaderMtime > outputMtime and io.readfile(sourcePath):find("#include", 1, true) then
                         needsCompile = true
