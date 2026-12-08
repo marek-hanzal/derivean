@@ -37,6 +37,8 @@ bool publishMaterialPreview(DiagnosticHud& inspector, Preview preview, double el
             return inspector.initializePlasticShearPreview();
         case Preview::InclinedShear:
             return inspector.initializeInclinedShearPreview();
+        case Preview::GranularSlope:
+            return inspector.initializeGranularSlopePreview();
         default:
             return false;
     }

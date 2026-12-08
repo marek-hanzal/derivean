@@ -7,7 +7,7 @@ namespace derivean::application {
 enum class Preview {
     Globe, Segregation, Mixture, CoupledSettling, ClosedSphere, SettledCooling,
     SettlingInterface, CoolingSettlingSphere, ElasticSample, ElasticShear, FlowDrivenShear, PressureDrivenShear,
-    ViscousMomentum, ConnectedLiquidColumns, PlasticShear, InclinedShear,
+    ViscousMomentum, ConnectedLiquidColumns, PlasticShear, InclinedShear, GranularSlope,
 };
 
 struct PreviewWindow {

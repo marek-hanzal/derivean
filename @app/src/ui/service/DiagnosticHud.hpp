@@ -5,6 +5,7 @@
 #include "cooling-settling-inspector/fn/ApplyCoolingSettlingReadings.hpp"
 #include "device/service/GraphicsDevice.hpp"
 #include "elastic-sample-inspector/service/ElasticSampleControls.hpp"
+#include "granular-slope-inspector/service/GranularSlopeControls.hpp"
 #include "inclined-shear-inspector/service/InclinedShearControls.hpp"
 #include "mixture-inspector/fn/ApplyMixtureReadings.hpp"
 #include "mixture-inspector/schema/MixtureHeatControl.hpp"
@@ -71,6 +72,7 @@ public:
     bool initializeConnectedColumnPreview();
     bool initializePlasticShearPreview();
     bool initializeInclinedShearPreview();
+    bool initializeGranularSlopePreview();
     void updateSettlingInterface(const simulation::settlingInterface::SettlingInterfaceCoolingState& state);
     void updateCoupledSettling(const simulation::settlingEnthalpy::CoupledSettlingState& state);
     void renderOverlay(SDL_GPUCommandBuffer* commandBuffer, SDL_GPUTexture* colorTargetTexture);
@@ -133,6 +135,7 @@ private:
     std::unique_ptr<ConnectedColumnControls> connectedColumnControls_;
     std::unique_ptr<PlasticShearControls> plasticShearControls_;
     std::unique_ptr<InclinedShearControls> inclinedShearControls_;
+    std::unique_ptr<GranularSlopeControls> granularSlopeControls_;
     std::vector<std::unique_ptr<TimeControlButtonListener>> timeControlListeners_;
     std::vector<std::unique_ptr<MixtureHeatButtonListener>> mixtureHeatListeners_;
     std::vector<std::unique_ptr<OverlayModeButtonListener>> overlayModeListeners_;

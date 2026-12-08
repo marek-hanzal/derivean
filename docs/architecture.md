@@ -179,6 +179,14 @@ The passage uses the previous liquid viscosity of 10 Pa·s. The steady plane Poi
 
 The inspector tracks gravitational energy, kinetic energy $\rho I Q^2/2$, and cumulative viscous heat. The dissipation power is $RQ^2$. Its integrated work equals the loss of mechanical energy above the equal-level state. The pair stores this work as heat and uses constant thermal properties. The unequal start settles monotonically toward 10 mm on both sides. A pair released from rest with equal heights stays still. The graphic uses a common vertical scale and a horizontal schematic. [Viscous loading references](credits.md#viscous-loading)
 
+### Dry granular slope
+
+Launch `derivean --granular-slope` to redistribute one closed inventory between two equal cells on a flat bed. Each cell owns its granular mass. Its surface height is $h=m/(\rho_{\mathrm{bulk}}A)$ for footprint $A$. The local slope is the angle between the cell-center surfaces, separated by distance $d$. The drawing uses the same scale along both axes. It shows the two cell averages and the line between their centers.
+
+The laboratory fixture uses the mean start and stop angles of aquarium sand from Sauret et al. (2014), 37.9° and 33.7°. It fixes the bulk density at 1585 kg/m³, the midpoint of the reported 1500–1670 kg/m³ range. Both starts contain 1 kg, one of the source's load masses, across two square cells spanning the 138 mm drum bore. The two presets use half and one and a half times the measured starting grade. The fixture uses standard Earth gravity for this laboratory material reference.
+
+Relax checks the starting angle. If the pair exceeds it, one transfer lowers the donor and raises the receiver to the measured stopping grade. With $\Delta h$ the initial height difference and $\Delta h_{\mathrm{stop}}=d\tan\theta_{\mathrm{stop}}$, the transferred mass is $\rho_{\mathrm{bulk}}A(|\Delta h|-\Delta h_{\mathrm{stop}})/2$. The step represents the settled state after one avalanche. It keeps packing fixed and accounts for the gravitational work as frictional dissipation. Integrating the linearly falling head over the transferred mass gives $gm_{\mathrm{moved}}(|\Delta h|+\Delta h_{\mathrm{stop}})/2$. The inspector compares that with the independently measured change in gravitational energy, using each column's center of mass. [Granular transport references](credits.md#dry-granular-transport)
+
 ## Module ownership
 
 | Module | Ownership |

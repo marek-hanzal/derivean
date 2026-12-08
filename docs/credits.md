@@ -28,7 +28,7 @@ References to the retired local surface, shadow cascades, and anchor reprojectio
 
 - **Sauret, A., Balmforth, N. J., Caulfield, C. P., & McElwaine, J. N. (2014).** *Bulldozing of granular material*. Journal of Fluid Mechanics, 748, 143–174. [Article](https://doi.org/10.1017/jfm.2014.181), [Table 1](https://arxiv.org/pdf/1405.0183#page=5).
   - **Informs:** The aquarium sand bulk-density range, grain size and slow-drum start and stop angles in `@simulation/src/granular-material/constant/AquariumSandReference.hpp`. The 138 mm drum bore and 1 kg experimental mass set the scale of the two-cell fixture.
-- **Thompson, A., & Taylor, B. N. (2008).** *Guide for the Use of the International System of Units (SI)*. NIST Special Publication 811. [Appendix B.8](https://www.nist.gov/pml/special-publication-811/nist-guide-si-appendix-b8).
+- **CODATA (2022).** *Standard acceleration of gravity*. NIST Fundamental Physical Constants. [Exact conventional value](https://physics.nist.gov/cgi-bin/cuu/Value?gn=).
   - **Informs:** The conventional standard gravity in `@simulation/src/gravity/constant/StandardGravity.hpp`.
 
 ## Viscous loading
