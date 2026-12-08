@@ -1,7 +1,8 @@
-// Cohesive native GPU test runner and benchmark harness with --fast, --only <suite> filter, and per-suite timings (622 lines).
+// Cohesive native GPU test runner and benchmark harness with --fast, --only <suite> filter, and per-suite timings (625 lines).
 #include "AblationExperimentDurationContractTests.hpp"
 #include "FlatMapProjectionContractTests.hpp"
 #include "GpuContractTests.hpp"
+#include "HorizonLithologyContractTests.hpp"
 #include "HorizonSubmissionTests.hpp"
 #include "LandingLithologyTests.hpp"
 #include "LandingMaterializationRollbackTests.hpp"
@@ -141,6 +142,8 @@ int main(int argumentCount, char** argumentValues) {
             ok = application::test::verifyHorizonSubmissionRecovery(graphicsDevice);
         } else if (std::strcmp(suiteName, "lighting") == 0) {
             ok = application::test::verifySurfaceLightingAndCastShadows(graphicsDevice);
+        } else if (std::strcmp(suiteName, "horizon-lithology") == 0) {
+            ok = application::test::verifyHorizonLithology(graphicsDevice);
         } else if (std::strcmp(suiteName, "voxel-shadow") == 0) {
             ok = application::test::verifyThinVoxelCasterShadows(graphicsDevice);
         } else if (std::strcmp(suiteName, "surface-quad-capacity") == 0) {

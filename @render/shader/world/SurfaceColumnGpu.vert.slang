@@ -25,14 +25,14 @@ VertexOutput vsMain(uint vertexIdentifier : SV_VertexID) {
         VertexOutput degenerateOutput;
         degenerateOutput.clipPosition = float4(0.0, 0.0, 0.0, 0.0);
         degenerateOutput.normalDirection = float3(0.0, 1.0, 0.0);
-        degenerateOutput.temperatureKelvin = 2250.0;
+        degenerateOutput.temperatureKelvinOrHorizonColumnEnthalpy = 2250.0;
         degenerateOutput.elevationOffsetMeters = 0.0;
         degenerateOutput.materialTableIndex = 83.0;
         degenerateOutput.ambientOcclusionFactor = 1.0;
         degenerateOutput.cellCoordinate = float2(0.5, 0.5);
         degenerateOutput.smoothSurfaceFactor = 1.0;
         degenerateOutput.surfaceLocalPosition = float3(0.0, 0.0, 0.0);
-        degenerateOutput.orbitalColorAndEmissivityOrHorizonWeights = float4(0.0, 0.0, 0.0, 0.0);
+        degenerateOutput.orbitalOpticsOrHorizonWeightsAndDepth = float4(0.0, 0.0, 0.0, 0.0);
         degenerateOutput.packedHorizonMaterialIndices = 0u;
         return degenerateOutput;
     }
@@ -91,14 +91,14 @@ VertexOutput vsMain(uint vertexIdentifier : SV_VertexID) {
     VertexOutput output;
     output.clipPosition = mul(uniforms.viewProjectionMatrix, float4(vertexPosition, 1.0));
     output.normalDirection = vertexNormal;
-    output.temperatureKelvin = vertexTemperature;
+    output.temperatureKelvinOrHorizonColumnEnthalpy = vertexTemperature;
     output.elevationOffsetMeters = vertexPosition.y;
     output.materialTableIndex = materialTableIndex;
     output.ambientOcclusionFactor = ambientOcclusionFactor;
     output.cellCoordinate = kQuadTextureCoordinates[cornerIndex];
     output.smoothSurfaceFactor = (faceSlot == 5u) ? 1.0 : smoothSurfaceFactor;
     output.surfaceLocalPosition = vertexPosition;
-    output.orbitalColorAndEmissivityOrHorizonWeights = float4(0.0, 0.0, 0.0, 0.0);
+    output.orbitalOpticsOrHorizonWeightsAndDepth = float4(0.0, 0.0, 0.0, 0.0);
     output.packedHorizonMaterialIndices = 0u;
     return output;
 }

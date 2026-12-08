@@ -3,15 +3,17 @@
 struct VertexOutput {
     float4 clipPosition : SV_Position;
     float3 normalDirection : TEXCOORD0;
-    float temperatureKelvin : TEXCOORD1;
+    // Horizon column enthalpy uses the same homogeneous scale as the depth and weights.
+    float temperatureKelvinOrHorizonColumnEnthalpy : TEXCOORD1;
     float elevationOffsetMeters : TEXCOORD2;
     float materialTableIndex : TEXCOORD3;
     float ambientOcclusionFactor : TEXCOORD4;
     float2 cellCoordinate : TEXCOORD5;
     float smoothSurfaceFactor : TEXCOORD6;
     float3 surfaceLocalPosition : TEXCOORD7;
-    // Horizon draws pass homogeneous Delaunay weights in xyz. Orbital draws pass optics or diagnostics.
-    float4 orbitalColorAndEmissivityOrHorizonWeights : TEXCOORD8;
+    // Horizon draws pass homogeneous Delaunay weights in xyz and column depth in w.
+    // Orbital draws pass albedo and emissivity or a diagnostic scalar.
+    float4 orbitalOpticsOrHorizonWeightsAndDepth : TEXCOORD8;
     nointerpolation uint packedHorizonMaterialIndices : TEXCOORD9;
 };
 
