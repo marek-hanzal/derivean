@@ -20,7 +20,7 @@
     position: fixed;
     top: 14dp;
     left: 14dp;
-    width: 272dp;
+    width: 326dp;
     max-width: 90%;
 }
 

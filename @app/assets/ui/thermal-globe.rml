@@ -15,6 +15,7 @@
             <button id="jump-one-day" class="time-jump-button">+1 d</button>
             <button id="jump-ten-days" class="time-jump-button">+10 d</button>
             <button id="jump-hundred-days" class="time-jump-button">+100 d</button>
+            <button id="jump-ten-years" class="time-jump-button">+10 yr</button>
             <button id="jump-thousand-years" class="time-jump-button">+1000 yr</button>
         </div>
     </div>

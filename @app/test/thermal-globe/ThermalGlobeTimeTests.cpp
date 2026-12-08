@@ -77,6 +77,9 @@ bool verifyThermalGlobeTime(const render::device::GraphicsDevice& graphicsDevice
         time->GetInnerRML() == "100.00 d" && temperature->GetInnerRML() == "3980.5 K" &&
         click("reset-time") && worldState.elapsedSimulationSeconds == 0.0 &&
         time->GetInnerRML() == "0.0 s" && temperature->GetInnerRML() == "4000.0 K" &&
+        click("jump-ten-years") && worldState.elapsedSimulationSeconds == 315'576'000.0 &&
+        time->GetInnerRML() == "10.00 y" && temperature->GetInnerRML() == "3464.3 K" &&
+        click("reset-time") &&
         click("jump-thousand-years") && worldState.elapsedSimulationSeconds == 31'557'600'000.0 &&
         time->GetInnerRML() == "1.00 ky" && temperature->GetInnerRML() == "1052.3 K";
     std::printf("[test] Thermal globe time controls, cooling and reset: %s\n", passed ? "PASS" : "FAIL");
