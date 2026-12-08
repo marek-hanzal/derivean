@@ -1,4 +1,4 @@
-// Cohesive native GPU test runner and benchmark harness with --fast, --only <suite> filter, and per-suite timings (584 lines).
+// Cohesive native GPU test runner and benchmark harness with --fast, --only <suite> filter, and per-suite timings (591 lines).
 #include "FlatMapProjectionContractTests.hpp"
 #include "GpuContractTests.hpp"
 #include "LandingLithologyTests.hpp"
@@ -7,6 +7,7 @@
 #include "ProductionPassPlanContractTests.hpp"
 #include "ShiftHistoryRollbackTests.hpp"
 #include "SurfaceBedrockEditTests.hpp"
+#include "SurfaceEditAnchorTests.hpp"
 #include "SurfaceProbeSamplingTests.hpp"
 #include "SurfaceReadbackRetryTests.hpp"
 
@@ -155,6 +156,8 @@ int main(int argumentCount, char** argumentValues) {
             ok = application::test::verifyBoundedReplayLedger137(graphicsDevice);
         } else if (std::strcmp(suiteName, "surface-bedrock-edit") == 0) {
             ok = application::test::verifySurfaceBedrockEditPreservesWater(graphicsDevice);
+        } else if (std::strcmp(suiteName, "surface-edit-anchor") == 0) {
+            ok = application::test::verifySurfaceEditUsesCommittedAnchor(graphicsDevice);
         } else if (std::strcmp(suiteName, "site-shoreline") == 0) {
             ok = application::test::verifyPersistentSiteShoreline(graphicsDevice);
         } else if (std::strcmp(suiteName, "route") == 0 || std::strcmp(suiteName, "route113") == 0) {
@@ -462,6 +465,9 @@ int main(int argumentCount, char** argumentValues) {
     const bool surfaceBedrockEditVerified = runTimedSuite("surfaceBedrockEdit192", [&]() {
         return application::test::verifySurfaceBedrockEditPreservesWater(graphicsDevice);
     });
+    const bool surfaceEditAnchorVerified = runTimedSuite("surfaceEditAnchor215", [&]() {
+        return application::test::verifySurfaceEditUsesCommittedAnchor(graphicsDevice);
+    });
     const bool probeSamplingVerified = runTimedSuite("probeSampling229", [&]() {
         return application::test::verifySurfaceProbeSampling(graphicsDevice);
     });
@@ -533,6 +539,7 @@ int main(int argumentCount, char** argumentValues) {
         flatMapVerified &&
         geologicalWarpVerified &&
         surfaceBedrockEditVerified &&
+        surfaceEditAnchorVerified &&
         probeSamplingVerified &&
         surfaceLedgerPrecisionVerified &&
         nearSurfaceMotionVerified &&
