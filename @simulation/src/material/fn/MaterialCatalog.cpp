@@ -1,4 +1,4 @@
-// Cohesive 51-material planetary petrology, hydrology, cryosphere, granular, and rheology catalog with explicit source traceability (747 lines).
+// Cohesive 51-material planetary petrology, hydrology, cryosphere, granular, and rheology catalog with explicit source traceability (750 lines).
 #include "material/fn/MaterialCatalog.hpp"
 
 #include "material/fn/LiquidWaterViscosity.hpp"
@@ -530,7 +530,8 @@ constexpr MaterialProperties makeLiquid(
     double latentHeatFusionJoulesPerKilogram,
     double referenceDynamicViscosityPascalSeconds,
     double surfaceTensionNewtonsPerMeter,
-    SilicateMeltVogelFulcherParameters vogelFulcherParameters
+    SilicateMeltVogelFulcherParameters vogelFulcherParameters,
+    double refractiveIndexRelativeToAir = MaterialProperties{}.refractiveIndexRelativeToAir
 ) noexcept {
     MaterialProperties properties{};
     properties.displayName = displayName;
@@ -541,6 +542,7 @@ constexpr MaterialProperties makeLiquid(
     properties.surfaceRoughness = surfaceRoughness;
     properties.thermalEmissivity = thermalEmissivity;
     properties.transparencyFactor = transparencyFactor;
+    properties.refractiveIndexRelativeToAir = refractiveIndexRelativeToAir;
     properties.referenceDensityKilogramsPerCubicMeter = densityKilogramsPerCubicMeter;
     properties.thermalExpansionPerKelvin = (rheologyModel == RheologyModel::NewtonianFluid) ? 2.1e-4 : 3.0e-5;
     properties.frictionAngleDegrees = 0.0;
@@ -598,7 +600,8 @@ constexpr std::array<MaterialProperties, static_cast<std::size_t>(MaterialIdenti
     // 11: Liquid Water at 293.15 K, 101.325 kPa (Wagner & Pruss 2002 IAPWS-95 rho=998 kg/m^3, c_p=4182 J/(kg*K);
     // Feistel 2003 L_f=333.5 kJ/kg near triple point; Kestin et al. 1978 eta=1.002e-3 Pa*s;
     // Vargaftik et al. 1983 sigma=0.0728 N/m at 293.15 K; Salisbury & D'Aria 1992 emissivity 0.96).
-    setEntry(MaterialIdentifier::Water, makeLiquid("Water", RheologyModel::NewtonianFluid, 0x2f939bU, 0.12, 0.96, 0.78, 998.0, 293.15, 0.598, 4182.0, 273.15, 273.15, pureWaterIceLatentHeatFusionJoulesPerKilogram, 1.002e-3, 0.0728, SilicateMeltVogelFulcherParameters{0.0, 0.0, 0.0}));
+    // Visible-light refractive index 1.333 from Pharr, Jakob & Humphreys (2018), section 8.2.
+    setEntry(MaterialIdentifier::Water, makeLiquid("Water", RheologyModel::NewtonianFluid, 0x2f939bU, 0.12, 0.96, 0.78, 998.0, 293.15, 0.598, 4182.0, 273.15, 273.15, pureWaterIceLatentHeatFusionJoulesPerKilogram, 1.002e-3, 0.0728, SilicateMeltVogelFulcherParameters{0.0, 0.0, 0.0}, 1.333));
 
     // Igneous & metamorphic core rocks
     setEntry(MaterialIdentifier::Granite, makeSilicateIgneousRock("Granite", 0x9b948bU, 0.80, 0.92, 2680.0, 160.0, 48.0, 2.9, 790.0, 980.0, 1320.0, felsicSilicateLatentHeatFusionJoulesPerKilogram, vogelFulcherGraniteDry));

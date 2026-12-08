@@ -74,7 +74,7 @@ GpuMaterialParameters packGpuMaterialEntry(
         static_cast<float>(properties.thermalConductivityWattsPerMeterKelvin),
         static_cast<float>(properties.latentHeatFusionJoulesPerKilogram),
         solidSpecificHeatCapacityRatio,
-        0.0f,
+        static_cast<float>(properties.refractiveIndexRelativeToAir),
         0.0f,
         0.0f,
     };

@@ -18,11 +18,13 @@ struct MaterialProperties {
     MaterialOrigin origin = MaterialOrigin::Void;
     RheologyModel rheologyModel = RheologyModel::RigidSolid;
 
-    // Optical appearance (linear reflectance, roughness, thermal emissivity, transparency).
+    // Surface optics. The reference index of 1.5 preserves 4% normal-incidence reflectance
+    // for the rock shading reference and for materials without a specific optical index.
     std::uint32_t drySurfaceColorHex = 0x808080U;
     double surfaceRoughness = 0.85;
     double thermalEmissivity = 0.92;
     double transparencyFactor = 0.0;
+    double refractiveIndexRelativeToAir = 1.5;
 
     // Bulk mechanics & granular friction (Schon 2015; Savage & Hutter 1989).
     double referenceDensityKilogramsPerCubicMeter = 2700.0;
