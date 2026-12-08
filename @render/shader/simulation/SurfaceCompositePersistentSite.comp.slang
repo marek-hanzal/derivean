@@ -1,4 +1,4 @@
-// Reprojecting a persistent site and recording the resulting boundary transfer share one destination sample (#113). (286 lines)
+// Reprojecting a persistent site and recording the resulting boundary transfer share one destination sample (#113). (288 lines)
 #include "simulation/math/AccurateSinc.slang"
 #include "simulation/material/GpuMaterialParameters.slang"
 #include "simulation/material/PhaseEquilibrium.slang"
@@ -9,6 +9,7 @@
 #include "simulation/surface/planetPatch/SamplePlanetDelaunayPatch.slang"
 #include "simulation/SurfaceThermalDepth.slang"
 #include "simulation/SurfaceCellState.slang"
+#include "simulation/SurfaceDomainLedgerCommon.slang"
 
 struct SurfaceCompositeSiteUniforms {
     float4 domainSpacingsMeters;
@@ -260,9 +261,10 @@ void csMain(
 
                 const float cellArea = cellSpacing * cellSpacing;
                 cellDeltaVolume = (depthMeters - previousState.depthMomentumTemperature.x) * cellArea;
-                cellDeltaEnthalpy =
-                    ((resolvedEnthalpyHigh - previousState.enthalpyAndRates.x) +
-                     (resolvedEnthalpyLow - previousState.precisionAndThermodynamics.x)) * cellArea;
+                cellDeltaEnthalpy = differenceOfSurfaceLedgerPairs(
+                    float2(resolvedEnthalpyHigh, resolvedEnthalpyLow),
+                    float2(previousState.enthalpyAndRates.x, previousState.precisionAndThermodynamics.x)
+                ) * cellArea;
             }
         }
     }

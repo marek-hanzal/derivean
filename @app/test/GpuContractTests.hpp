@@ -40,6 +40,7 @@ bool verifyRadiativeCoolingAndDeepTimeJump(
 bool verifyIndependentSolarHeating(const render::device::GraphicsDevice& graphicsDevice);
 bool verifyLivePhaseOptics(const render::device::GraphicsDevice& graphicsDevice);
 bool verifySurfaceLedgerPrecision(const render::device::GraphicsDevice& graphicsDevice);
+bool verifySurfaceEditAndCompositeLedgerPrecision(const render::device::GraphicsDevice& graphicsDevice);
 bool verifyNearSurfaceMotion(const render::device::GraphicsDevice& graphicsDevice);
 bool verifySubmergedLight(const render::device::GraphicsDevice& graphicsDevice);
 

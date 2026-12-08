@@ -1,4 +1,4 @@
-// The surface edit and exact volume and enthalpy ledger use the same per-cell clamp and workgroup reduction (#113). (264 lines)
+// The surface edit and exact volume and enthalpy ledger use the same per-cell clamp and workgroup reduction (#113). (266 lines)
 #include "simulation/math/AccurateSinc.slang"
 #include "simulation/material/GpuMaterialParameters.slang"
 #include "simulation/material/PhaseEquilibrium.slang"
@@ -9,6 +9,7 @@
 #include "simulation/surface/planetPatch/EvaluateAuthoritativeBaseSurface.slang"
 #include "simulation/surface/planetPatch/SamplePlanetDelaunayPatch.slang"
 #include "simulation/SurfaceCellState.slang"
+#include "simulation/SurfaceDomainLedgerCommon.slang"
 
 struct SurfaceModificationUniforms {
     float4 domainSpacingsMeters;
@@ -240,9 +241,10 @@ void csMain(
 
         const float cellArea = cellSpacing * cellSpacing;
         cellDeltaVolume = (updatedDepth - previousDepth) * cellArea;
-        cellDeltaEnthalpy =
-            ((updatedState.enthalpyAndRates.x - previousState.enthalpyAndRates.x) +
-             (updatedState.precisionAndThermodynamics.x - previousState.precisionAndThermodynamics.x)) * cellArea;
+        cellDeltaEnthalpy = differenceOfSurfaceLedgerPairs(
+            float2(updatedState.enthalpyAndRates.x, updatedState.precisionAndThermodynamics.x),
+            float2(previousState.enthalpyAndRates.x, previousState.precisionAndThermodynamics.x)
+        ) * cellArea;
     }
 
     sharedDeltaVolume[groupIndex] = cellDeltaVolume;
