@@ -21,6 +21,8 @@ References to the retired local surface, shadow cascades, and anchor reprojectio
   - **Informs:** The equivalent-stress conversion in `@simulation/src/olivine-shear-reference/constant/OlivineShearReference.hpp`.
 - **Demouchy, S., Thieme, M., Barou, F., Beausir, B., Taupin, V., & Cordier, P. (2023).** *Dislocation and disclination densities in experimentally deformed polycrystalline olivine*. European Journal of Mineralogy, 35, 219–236. [Table 1](https://ejm.copernicus.org/articles/35/219/2023/#T1).
   - **Informs:** The measured differential stress, temperature, confining pressure and strain condition of CMT16-6 SIII for the yield proxy in `@simulation/src/olivine-shear-reference/constant/OlivineShearReference.hpp`.
+- **Ling, S. J., Sanny, J., & Moebs, W. (2016).** *University Physics, Volume 1*. OpenStax. [§6.2 Inclined-plane force components](https://openstax.org/books/university-physics-volume-1/pages/6-2-friction) and [§7.2 Work and kinetic energy](https://openstax.org/books/university-physics-volume-1/pages/7-2-kinetic-energy-and-the-work-energy-theorem).
+  - **Informs:** The gravity component and work balance in `@simulation/src/inclined-shear-release/fn/EvaluateInclinedShearRelease.cpp`. The shear reaction comes from the existing elastic-plastic law.
 
 ## Viscous loading
 
