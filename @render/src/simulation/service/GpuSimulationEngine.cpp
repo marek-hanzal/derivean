@@ -1495,7 +1495,7 @@ void trackSubmittedFenceInternal(
         return;
     }
     commitPendingReplaySubmission(persistence);
-    commitPendingFrameSubmission(persistence);
+    commitPendingFrameSubmission(resources, persistence);
     harvestCompletedReplayTimingSubmissions(resources, persistence, replayTimingObserver, false);
     bool fenceOwned = false;
     if (resources.gpuDevice != nullptr && persistence.replayState.lastDispatchedPhysicsEventCount > 0U) {

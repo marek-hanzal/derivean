@@ -1,4 +1,4 @@
-// Cohesive SDL_GPU buffer/transfer lifecycle, atomic single-pass joint reset uploads, atomic dual-buffer planet+mantle readback mapping, and surface/ledger/interior transfer helpers (770 lines).
+// Cohesive SDL_GPU buffer/transfer lifecycle, atomic single-pass joint reset uploads, atomic dual-buffer planet+mantle readback mapping, and surface/ledger/interior transfer helpers (779 lines).
 #include "simulation/fn/GpuTransferOperations.hpp"
 
 #include <algorithm>
@@ -220,17 +220,26 @@ bool downloadBufferBlocking(
         return false;
     }
     SDL_GPUCommandBuffer* commandBuffer = SDL_AcquireGPUCommandBuffer(gpuDevice);
+    if (commandBuffer == nullptr) {
+        return false;
+    }
     SDL_GPUCopyPass* copyPass = SDL_BeginGPUCopyPass(commandBuffer);
+    if (copyPass == nullptr) {
+        SDL_CancelGPUCommandBuffer(commandBuffer);
+        return false;
+    }
     SDL_GPUBufferRegion sourceRegion{sourceBuffer, 0U, byteCount};
     SDL_GPUTransferBufferLocation destinationLocation{downloadStagingBuffer, 0U};
     SDL_DownloadFromGPUBuffer(copyPass, &sourceRegion, &destinationLocation);
     SDL_EndGPUCopyPass(copyPass);
     SDL_GPUFence* fence = SDL_SubmitGPUCommandBufferAndAcquireFence(commandBuffer);
-    if (fence != nullptr) {
-        SDL_WaitForGPUFences(gpuDevice, true, &fence, 1U);
-        SDL_ReleaseGPUFence(gpuDevice, fence);
-    } else {
-        SDL_WaitForGPUIdle(gpuDevice);
+    if (fence == nullptr) {
+        return false;
+    }
+    const bool completed = SDL_WaitForGPUFences(gpuDevice, true, &fence, 1U);
+    SDL_ReleaseGPUFence(gpuDevice, fence);
+    if (!completed) {
+        return false;
     }
 
     void* mappedPointer = SDL_MapGPUTransferBuffer(gpuDevice, downloadStagingBuffer, false);

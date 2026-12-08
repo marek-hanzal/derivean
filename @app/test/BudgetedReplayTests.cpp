@@ -1,6 +1,7 @@
-// Cohesive GPU contract test suite for #74/#111/#112/#130/#137 frame-budgeted replay, async departing-region capture, transactional Path A-D & live-shift rollback, authoritative GPU origin foot height parity, crosshair separation, deferred reset grounding, and bounded event ledger verification (3802 lines).
+// Cohesive GPU contract test suite for #74/#111/#112/#130/#137 frame-budgeted replay, async departing-region capture, transactional Path A-D & live-shift rollback, authoritative GPU origin foot height parity, crosshair separation, deferred reset grounding, and bounded event ledger verification (3811 lines).
 #include "GpuContractTestHelpers.hpp"
 #include "GpuContractTests.hpp"
+#include "SurfaceHostBoundaryFixture.hpp"
 
 #include "camera/fn/CameraOperations.hpp"
 #include "gpu/fn/BuildGpuInitialBuffers.hpp"
@@ -1437,8 +1438,8 @@ bool verifyBudgetedReplayFrameTime74(const render::device::GraphicsDevice& graph
                 }
             }
 
-            // C5c (#111 review P2 live counterpart of C4): Live +4.0 m East shift on seed-42 0->8 m step
-            // with +120 K synchronous mantle delta while hiding ONLY surfaceAnchorInteriorUploadBuffer.
+            // C5c (#111 review P2 live counterpart of C4): A 4 m eastward shift crossing an SCVT host boundary
+            // over a 0->8 m step, with +120 K in the destination mantle and its upload buffer hidden.
             // Must defer the shift, anchor commit, ledger update, interior upload, and probe dispatch
             // until Frame 2 retry, then match a clean uninterrupted reference run bit-for-bit across
             // GPU interior column, GPU boundary ledger, GPU surface VRAM, probe, and shift history.
@@ -1448,6 +1449,14 @@ bool verifyBudgetedReplayFrameTime74(const render::device::GraphicsDevice& graph
                                                        render::simulation::SurfaceRegionPersistenceState& targetPersistence,
                                                        std::vector<engine::gpu::GpuSurfaceCellState>& initialCellsOut) -> bool {
                     targetWorld = engine::world::createInitialSimulationWorld(42ULL);
+                    targetWorld.surfaceAnchor = anchorBeforeEastwardHostBoundary(targetWorld, 2.0);
+                    const auto shiftedAnchor = engine::voxel::advanceSurfaceAnchorByLocalMeters(
+                        targetWorld.planetGrid, targetWorld.surfaceAnchor, 4.0, 0.0
+                    );
+                    if (shiftedAnchor.hostingPlanetCellIndex == targetWorld.surfaceAnchor.hostingPlanetCellIndex) {
+                        std::fprintf(stderr, "[test-gpu] #111 interior upload fixture did not cross a host boundary\n");
+                        return false;
+                    }
                     targetWorld.isSimulationPaused = true;
                     engine::world::switchActiveViewMode(targetWorld, engine::camera::ViewMode::SurfaceVoxels);
                     if (!render::simulation::initializeGpuSimulationResources(graphicsDevice, targetWorld, targetResources)) {
@@ -1693,7 +1702,7 @@ bool verifyBudgetedReplayFrameTime74(const render::device::GraphicsDevice& graph
                 }
 
                 // C5d (#111 review P2 shift-pipeline failure with both upload buffers valid):
-                // Exact reviewer repro (seed 42, +4.0 m East, 0->8 m step, +120 K mantle delta) hiding ONLY
+                // The same boundary crossing with a 0->8 m step and +120 K mantle delta, hiding only
                 // surfaceFluidShiftPipeline on Frame 1 while both surfacePlanetPatchUploadBuffer and
                 // surfaceAnchorInteriorUploadBuffer remain valid. Verifies zero GPU copy pass is recorded to
                 // surfaceAnchorInteriorBuffer on shift failure (GPU interior column stays bit-identical to
@@ -1960,7 +1969,7 @@ bool verifyBudgetedReplayFrameTime74(const render::device::GraphicsDevice& graph
                 }
 
                 // C5e (#111 review P2 late commit copy-pass failure & scratch-ledger isolation):
-                // Exact reviewer repro (seed 42, +4.0 m East, 0->8 m step, +120 K mantle anomaly) keeping ALL
+                // The same host boundary crossing and mantle anomaly, keeping all
                 // GPU resources valid while recording the shift compute pass + all 4 surfaceLedgerAccumulate
                 // compute passes onto a real command buffer, failing ONLY the final commit copy pass, and then
                 // SUBMITTING that command buffer to the GPU. Verifies that the 4 ledger accumulate passes
