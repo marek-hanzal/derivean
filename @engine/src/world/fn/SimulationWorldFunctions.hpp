@@ -1,5 +1,7 @@
 #pragma once
 
+#include "globe/type/GlobeRaycastHit.hpp"
+
 #include "gpu/type/GpuSurfaceProbeResult.hpp"
 #include "math/type/Vector3Double.hpp"
 #include "world/type/FrameDiagnosticReport.hpp"
@@ -91,7 +93,8 @@ FrameDiagnosticReport buildFrameDiagnosticReport(
     float pointerNormalizedX,
     float pointerNormalizedY,
     double frameRateFramesPerSecond,
-    double framePreparationAndSubmissionMilliseconds = 0.0
+    double framePreparationAndSubmissionMilliseconds = 0.0,
+    const globe::GlobeRaycastHit& orbitalGlobeHit = {}
 ) noexcept;
 
 } // namespace derivean::engine::world
