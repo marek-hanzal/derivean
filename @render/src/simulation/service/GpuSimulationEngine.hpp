@@ -143,6 +143,8 @@ public:
         return resources_.planetMantleLayerBuffers[resources_.activePlanetBufferIndex];
     }
     SDL_GPUBuffer* planetGlobeVertexBuffer() const noexcept { return resources_.planetGlobeVertexBuffer; }
+    SDL_GPUBuffer* orbitalGlobeBoundsBuffer() const noexcept { return resources_.orbitalGlobeBoundsBuffer; }
+    std::uint32_t orbitalGlobeBoundsCount() const noexcept { return resources_.orbitalGlobeBoundsCount; }
     std::uint32_t planetGlobeVertexCount() const noexcept { return resources_.planetGlobeVertexCount; }
     SDL_GPUBuffer* activeSurfaceCellStateBuffer() const noexcept {
         return resources_.surfaceCellStateBuffers[resources_.activeSurfaceBufferIndex];

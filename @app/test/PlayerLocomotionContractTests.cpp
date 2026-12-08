@@ -1,5 +1,5 @@
 // Player interaction fixtures share the production probe and locomotion path for swept collision,
-// ray-bound teleport, buoyancy, and deferred probe readbacks (#110, #127, #172, #204, #221, #230) (2541 lines).
+// ray-bound teleport, buoyancy, and deferred probe readbacks (#110, #127, #172, #204, #221, #230) (2544 lines).
 #include "FineCollisionPatchTests.hpp"
 #include "GpuContractTestHelpers.hpp"
 #include "GpuContractTests.hpp"
@@ -1597,6 +1597,7 @@ bool verifyPlayerLocomotionAndCollision110(const render::device::GraphicsDevice&
                     renderCommandBuffer,
                     colorTexture,
                     depthTexture,
+                    {kOffscreenWidthPixels, kOffscreenHeightPixels},
                     waveEngine,
                     waveWorld,
                     viewProjectionMatrix,
@@ -1840,6 +1841,7 @@ bool verifyPlayerLocomotionAndCollision110(const render::device::GraphicsDevice&
                         renderCommandBuffer,
                         colorTexture,
                         depthTexture,
+                        {kTransitionWidthPixels, kTransitionHeightPixels},
                         waveEngine,
                         waveWorld,
                         viewProjectionMatrix,
@@ -1925,6 +1927,7 @@ bool verifyPlayerLocomotionAndCollision110(const render::device::GraphicsDevice&
                         renderCommandBuffer,
                         colorTexture,
                         depthTexture,
+                        {kTransitionWidthPixels, kTransitionHeightPixels},
                         waveEngine,
                         waveWorld,
                         viewProjectionMatrix,

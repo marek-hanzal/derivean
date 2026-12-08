@@ -1,4 +1,4 @@
-// Cohesive native GPU test runner and benchmark harness with --fast, --only <suite> filter, and per-suite timings (632 lines).
+// Cohesive native GPU test runner and benchmark harness with --fast, --only <suite> filter, and per-suite timings (641 lines).
 #include "AblationExperimentDurationContractTests.hpp"
 #include "FlatMapProjectionContractTests.hpp"
 #include "GpuContractTests.hpp"
@@ -7,6 +7,7 @@
 #include "LandingLithologyTests.hpp"
 #include "LandingMaterializationRollbackTests.hpp"
 #include "OrbitalPlayerCompassContractTests.hpp"
+#include "OrbitalPlayerMarkerReliefTests.hpp"
 #include "ProductionPassPlanContractTests.hpp"
 #include "ShiftHistoryRollbackTests.hpp"
 #include "SurfaceBedrockEditTests.hpp"
@@ -155,6 +156,8 @@ int main(int argumentCount, char** argumentValues) {
             ok = application::test::verifySiderealStarSampling(graphicsDevice);
         } else if (std::strcmp(suiteName, "sky") == 0) {
             ok = application::test::verifySkyDomeAndPhysicalSun126(graphicsDevice);
+        } else if (std::strcmp(suiteName, "marker-relief") == 0) {
+            ok = application::test::verifyOrbitalPlayerMarkerOnRenderedRelief(graphicsDevice);
         } else if (std::strcmp(suiteName, "compass-marker") == 0) {
             ok = application::test::verifyOrbitalPlayerCompassMarker(graphicsDevice);
         } else if (std::strcmp(suiteName, "flat-map") == 0) {
@@ -298,6 +301,7 @@ int main(int argumentCount, char** argumentValues) {
             commandBuffer,
             offscreenColor,
             graphicsDevice.depthTexture(),
+            {colorTargetInfo.width, colorTargetInfo.height},
             gpuSimulationEngine,
             worldState,
             surfaceProjectionMatrix * surfaceViewMatrix,
@@ -339,6 +343,7 @@ int main(int argumentCount, char** argumentValues) {
             globeCommandBuffer,
             offscreenColor,
             graphicsDevice.depthTexture(),
+            {colorTargetInfo.width, colorTargetInfo.height},
             gpuSimulationEngine,
             worldState,
             projectionMatrix * viewMatrix,
@@ -486,6 +491,9 @@ int main(int argumentCount, char** argumentValues) {
     const bool skyAndSunVerified = runTimedSuite("skyAndSun126", [&]() {
         return application::test::verifySkyDomeAndPhysicalSun126(graphicsDevice);
     });
+    const bool markerReliefVerified = runTimedSuite("markerRelief287", [&]() {
+        return application::test::verifyOrbitalPlayerMarkerOnRenderedRelief(graphicsDevice);
+    });
     const bool compassMarkerVerified = runTimedSuite("compassMarker278", [&]() {
         return application::test::verifyOrbitalPlayerCompassMarker(graphicsDevice);
     });
@@ -575,6 +583,7 @@ int main(int argumentCount, char** argumentValues) {
         surfaceQuadCapacityVerified &&
         starsVerified &&
         skyAndSunVerified &&
+        markerReliefVerified &&
         compassMarkerVerified &&
         flatMapVerified &&
         geologicalWarpVerified &&

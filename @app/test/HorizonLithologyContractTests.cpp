@@ -61,7 +61,7 @@ bool captureHorizon(
         return false;
     }
     renderer.drawWorld(
-        commands, colorTarget, depthTarget, simulationEngine, world, viewProjection, cameraPosition, {0.0f, 1.0f, 0.0f}
+        commands, colorTarget, depthTarget, {imageSide, imageSide}, simulationEngine, world, viewProjection, cameraPosition, {0.0f, 1.0f, 0.0f}
     );
     auto* copyPass = SDL_BeginGPUCopyPass(commands);
     if (copyPass == nullptr) {

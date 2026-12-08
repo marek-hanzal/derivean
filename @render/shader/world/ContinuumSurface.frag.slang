@@ -4,7 +4,7 @@
 // rock micro-normal relief, Schlick (1994) grazing Fresnel sheen, Planck (1901) + Wyman, Sloan &
 // Shirley (2013) CIE 1931 380-780 nm blackbody emission, submerged underside Snell-window & Beer-Lambert
 // fluid attenuation (Pope & Fry 1997), Orbital Lit/Unlit + 2:1 Flat Map, and Troy Sobotka AgX (16.5 EV)
-// display transform shared with the sky, and GPU-only Orbital Diagnostic Map Overlays (#97) (852 lines).
+// display transform shared with the sky, and GPU-only Orbital Diagnostic Map Overlays (#97) (844 lines).
 #include "simulation/PlanetSurfaceMaterialCommon.slang"
 #include "world/CameraDisplayTransform.slang"
 #include "world/OrbitalPlayerArrow.slang"
@@ -23,9 +23,8 @@ struct WorldFragmentUniforms {
     float4 skySideRadiance;      // rgb = sunward horizon sky fill, w = submergedFluidMaterialIndex (#127)
     float4 skyAntiRadiance;      // rgb = anti-solar horizon sky fill, w = submergedFluidTemperatureKelvin (#127)
     float4 groundBounceRadiance; // rgb = sunlit ground bounce, w = authoritative solarIrradianceScale (#126)
-    float4 orbitalPlayerAndUnlit; // xyz = player position unit ECEF, w = orbitalUnlitEnabled [0/1]
+    float4 orbitalDisplayFlags;  // x = orbitalUnlitEnabled [0/1], y = display pixel scale
     float4 orbitalFlatParams;    // x = isFlatMap [0/1], y = centerEastLonRad, z = centerLatRad, w = flatZoom
-    float4 orbitalPlayerHeading; // xyz = horizontal player heading in ECEF, w = display pixel scale
     float4 orbitalPlayerFlatPose; // xy = longitude and latitude, zw = heading in chart coordinates
     float4 orbitalDiagnosticParameters; // x = orbitalDiagnosticOverlayMode [0..9]
 };
@@ -540,7 +539,7 @@ float3 evaluateOrbitalGlobeLight(
 float4 fsMain(VertexOutput input, bool isFrontFace : SV_IsFrontFace) : SV_Target {
     const bool isOrbitalGlobeView = (worldFragmentUniforms.viewFlags.x > 0.5);
     const bool isSurfaceHorizonPass = (worldFragmentUniforms.viewFlags.y > 0.5);
-    const bool isOrbitalUnlit = isOrbitalGlobeView && (worldFragmentUniforms.orbitalPlayerAndUnlit.w > 0.5);
+    const bool isOrbitalUnlit = isOrbitalGlobeView && (worldFragmentUniforms.orbitalDisplayFlags.x > 0.5);
     const bool isOrbitalFlatMap = isOrbitalGlobeView && (worldFragmentUniforms.orbitalFlatParams.x > 0.5);
     const uint orbitalDiagnosticOverlayMode =
         isOrbitalGlobeView ? uint(worldFragmentUniforms.orbitalDiagnosticParameters.x + 0.5) : 0u;
@@ -820,31 +819,24 @@ float4 fsMain(VertexOutput input, bool isFrontFace : SV_IsFrontFace) : SV_Target
     linearColor = applyAgxToneMapping(hdrRadiance, worldFragmentUniforms.cameraPositionAndExposure.w);
     }
 
-    if (isOrbitalGlobeView) {
-        // Subtle 30-degree cartographic graticule + crisp border on 2:1 Flat Map.
-        if (isOrbitalFlatMap) {
-            const float lonDeg = degrees(flatMapLongitudeRadians);
-            const float latDeg = degrees(flatMapLatitudeRadians);
-            const float fwLon = max(fwidth(lonDeg), 0.12);
-            const float fwLat = max(fwidth(latDeg), 0.12);
-            const float dLon = abs(frac(lonDeg / 30.0 + 0.5) - 0.5) * 30.0;
-            const float dLat = abs(frac(latDeg / 30.0 + 0.5) - 0.5) * 30.0;
-            const float gridLine = max(1.0 - smoothstep(0.0, fwLon * 1.1, dLon), 1.0 - smoothstep(0.0, fwLat * 1.1, dLat));
-            linearColor = lerp(linearColor, float3(0.45, 0.58, 0.72), gridLine * 0.14);
-        }
-
-        const float3 playerDirection = worldFragmentUniforms.orbitalPlayerAndUnlit.xyz;
-        const float3 playerHeading = worldFragmentUniforms.orbitalPlayerHeading.xyz;
-        const float displayPixelScale = worldFragmentUniforms.orbitalPlayerHeading.w;
-        const float arrowDistance = isOrbitalFlatMap
-            ? flatMapPlayerArrowDistance(
-                float2(flatMapLongitudeRadians, flatMapLatitudeRadians), worldFragmentUniforms.orbitalPlayerFlatPose,
-                displayPixelScale
-            )
-            : globePlayerArrowDistance(
-                input.cellCoordinate.x, orbitalRadialDirection, worldFragmentUniforms.cameraPositionAndExposure.xyz,
-                playerDirection, playerHeading, displayPixelScale
-            );
+    if (isOrbitalFlatMap) {
+        // Subtle 30-degree cartographic graticule on the 2:1 flat map.
+        const float longitudeDegrees = degrees(flatMapLongitudeRadians);
+        const float latitudeDegrees = degrees(flatMapLatitudeRadians);
+        const float longitudeFilter = max(fwidth(longitudeDegrees), 0.12);
+        const float latitudeFilter = max(fwidth(latitudeDegrees), 0.12);
+        const float longitudeDistance = abs(frac(longitudeDegrees / 30.0 + 0.5) - 0.5) * 30.0;
+        const float latitudeDistance = abs(frac(latitudeDegrees / 30.0 + 0.5) - 0.5) * 30.0;
+        const float gridLine = max(
+            1.0 - smoothstep(0.0, longitudeFilter * 1.1, longitudeDistance),
+            1.0 - smoothstep(0.0, latitudeFilter * 1.1, latitudeDistance)
+        );
+        linearColor = lerp(linearColor, float3(0.45, 0.58, 0.72), gridLine * 0.14);
+        const float displayPixelScale = worldFragmentUniforms.orbitalDisplayFlags.y;
+        const float arrowDistance = flatMapPlayerArrowDistance(
+            float2(flatMapLongitudeRadians, flatMapLatitudeRadians), worldFragmentUniforms.orbitalPlayerFlatPose,
+            displayPixelScale
+        );
         linearColor = shadeOrbitalPlayerArrow(linearColor, arrowDistance, displayPixelScale);
     }
 

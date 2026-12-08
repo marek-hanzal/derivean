@@ -1,4 +1,4 @@
-// Cohesive GPU simulation compute pipeline acquisition and initial storage/uniform buffer factory (413 lines).
+// Cohesive GPU simulation compute pipeline acquisition and initial storage/uniform buffer factory (421 lines).
 #include "simulation/fn/GpuResourceFactory.hpp"
 
 #include "gpu/constant/GpuSurfaceDomainConstants.hpp"
@@ -15,6 +15,7 @@
 #include "simulation/type/PlanetMantleDiffusionStencil.hpp"
 #include "simulation/type/SurfaceAnchorInteriorColumn.hpp"
 #include "simulation/type/SurfaceDomainLedgerEntry.hpp"
+#include "world/fn/BuildOrbitalGlobeBounds.hpp"
 
 #include <array>
 #include <cstdio>
@@ -173,6 +174,7 @@ bool initializeGpuSimulationResources(
     const auto initialMantleLayerStates =
         engine::gpu::buildGpuPlanetInitialMantleLayerStates(worldState.initialPlanetState);
     const auto globeVertices = engine::gpu::buildGpuPlanetGlobeVertices(worldState.planetGrid);
+    const auto globeBounds = world::buildOrbitalGlobeBounds(worldState.planetGrid);
     resources.planetLaplacianSpectralBoundPerSquareMeter =
         computePlanetLaplacianSpectralBoundPerSquareMeter(worldState.planetGrid);
     const auto mantleDiffusionStencils = buildPlanetMantleDiffusionStencils(
@@ -182,6 +184,7 @@ bool initializeGpuSimulationResources(
     resources.planetCellCount = static_cast<std::uint32_t>(initialPlanetStates.size());
     resources.planetEdgeCount = static_cast<std::uint32_t>(edgeGeometry.size());
     resources.planetGlobeVertexCount = static_cast<std::uint32_t>(globeVertices.size());
+    resources.orbitalGlobeBoundsCount = static_cast<std::uint32_t>(globeBounds.size());
     resources.planetMantleDiffusionChebyshevCache = PlanetMantleDiffusionChebyshevCache{};
     resources.planetReadbackScratch.resize(resources.planetCellCount);
     resources.planetMantleLayerReadbackScratch.resize(resources.planetCellCount);
@@ -217,6 +220,10 @@ bool initializeGpuSimulationResources(
     resources.planetEdgeBuffer = graphicsDevice.createInitializedStorageBuffer(SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ, edgeGeometry.data(), edgeBytes);
     resources.planetTopologyBuffer = graphicsDevice.createInitializedStorageBuffer(SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ, cellTopology.data(), topologyBytes);
     resources.planetGlobeVertexBuffer = graphicsDevice.createInitializedStorageBuffer(SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ, globeVertices.data(), globeVertexBytes);
+    resources.orbitalGlobeBoundsBuffer = graphicsDevice.createInitializedStorageBuffer(
+        SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ, globeBounds.data(),
+        static_cast<std::uint32_t>(globeBounds.size() * sizeof(world::OrbitalGlobeBoundsNode))
+    );
     resources.planetEdgeFluxBuffer = graphicsDevice.createInitializedStorageBuffer(computeStorageUsage, nullptr, edgeFluxBytes);
     for (std::uint32_t slotIndex = 0U; slotIndex < GpuSimulationResources::kPlanetBufferSlotCount; ++slotIndex) {
         resources.planetCellStateBuffers[slotIndex] =
@@ -343,6 +350,7 @@ bool initializeGpuSimulationResources(
     }
     if (resources.materialTableBuffer == nullptr || resources.planetEdgeBuffer == nullptr ||
         resources.planetTopologyBuffer == nullptr || resources.planetGlobeVertexBuffer == nullptr ||
+        resources.orbitalGlobeBoundsBuffer == nullptr ||
         resources.planetEdgeFluxBuffer == nullptr || !allPlanetStateBuffersCreated ||
         resources.planetMantleDiffusionStencilBuffer == nullptr ||
         resources.planetMantleDiffusionFirstTermBuffer == nullptr ||

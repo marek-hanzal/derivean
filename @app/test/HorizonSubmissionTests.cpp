@@ -49,7 +49,7 @@ bool recordHorizonFrame(
         return false;
     }
     renderer.drawWorld(
-        commandBuffer, targets.color, targets.depth, simulationEngine, worldState,
+        commandBuffer, targets.color, targets.depth, {imageSide, imageSide}, simulationEngine, worldState,
         viewProjection, cameraPosition, {0.0f, 1.0f, 0.0f}
     );
     if (outputColors == nullptr) {

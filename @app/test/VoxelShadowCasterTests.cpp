@@ -129,7 +129,7 @@ bool verifyThinVoxelCasterShadows(const render::device::GraphicsDevice& graphics
             return false;
         }
         renderer.drawWorld(
-            commands, colorTarget.get(), depthTarget.get(), simulationEngine, worldState,
+            commands, colorTarget.get(), depthTarget.get(), {imageWidth, imageHeight}, simulationEngine, worldState,
             viewProjection, eyeMeters, sunDirection
         );
         SDL_GPUCopyPass* copy = SDL_BeginGPUCopyPass(commands);
