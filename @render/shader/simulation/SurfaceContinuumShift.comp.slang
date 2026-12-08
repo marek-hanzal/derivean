@@ -1,6 +1,6 @@
 // Cohesive coordinate-preserving GPU surface domain shift with route-independent differential base-terrain
 // inheritance (#113), 48-bit conservative parent enthalpy handoff, exact GPU Delaunay patch, sphere-anchored
-// crust relief, and shift ledger (624 lines).
+// crust relief, and shift ledger (635 lines).
 #include "simulation/PhaseEquilibriumCommon.slang"
 #include "simulation/SurfaceDelaunayPatchCommon.slang"
 #include "simulation/SurfaceThermalDepth.slang"
@@ -163,17 +163,8 @@ void csMain(
                     weightSouthEast * sampleSouthEast.depthMomentumTemperature.x +
                     weightNorthWest * sampleNorthWest.depthMomentumTemperature.x +
                     weightNorthEast * sampleNorthEast.depthMomentumTemperature.x;
+                const bool parentColumnIsDry = parentDepth <= 0.0;
                 const float safeParentDepth = max(parentDepth, 1.0e-3);
-                const float parentVelocityEast =
-                    (weightSouthWest * sampleSouthWest.depthMomentumTemperature.y +
-                     weightSouthEast * sampleSouthEast.depthMomentumTemperature.y +
-                     weightNorthWest * sampleNorthWest.depthMomentumTemperature.y +
-                     weightNorthEast * sampleNorthEast.depthMomentumTemperature.y) / safeParentDepth;
-                const float parentVelocityNorth =
-                    (weightSouthWest * sampleSouthWest.depthMomentumTemperature.z +
-                     weightSouthEast * sampleSouthEast.depthMomentumTemperature.z +
-                     weightNorthWest * sampleNorthWest.depthMomentumTemperature.z +
-                     weightNorthEast * sampleNorthEast.depthMomentumTemperature.z) / safeParentDepth;
 
                 const SurfaceCellState nearestParentSample =
                     (weightNorth < 0.5)
@@ -183,13 +174,6 @@ void csMain(
                 const uint thermodynamicMaterialIndex = resolveStoredThermodynamicMaterialIndex(
                     nearestParentSample.precisionAndThermodynamics.z, nearestParentMaterialIndex, materialTable
                 );
-                const GpuMaterialParameters thermodynamicMaterial = materialTable[thermodynamicMaterialIndex];
-                const float materialMinimumEnthalpy = computeMinimumSpecificEnthalpyEquivalentKelvin(thermodynamicMaterial);
-                const float effectiveFloorEnthalpy =
-                    (uniforms.planetFallbackPrecision.y > 0.0)
-                        ? min(materialMinimumEnthalpy, uniforms.planetFallbackPrecision.y)
-                        : materialMinimumEnthalpy;
-                const float maximumEnthalpy = computeMaximumSpecificEnthalpyEquivalentKelvin(thermodynamicMaterial);
 
                 const int parentEast0 = clamp(baseEast, 0, 511);
                 const int parentEast1 = clamp(baseEast + 1, 0, 511);
@@ -210,13 +194,20 @@ void csMain(
 
                 const uint patchTriangleCountForParent = uint(uniforms.planetPatchParameters.x + 0.5);
                 const uint planetThermodynamicMaterialIndex = clamp(uint(uniforms.planetFallbackThermodynamics.z + 0.5), 0u, 127u);
+                const bool parentMatchesPlanetThermodynamics = thermodynamicMaterialIndex == planetThermodynamicMaterialIndex;
 
-                float baseTheta =
-                    sampleSouthWest.enthalpyAndRates.x / max(sampleSouthWest.depthMomentumTemperature.x, 1.0e-3);
+                float baseTheta = 0.0;
+                if (!parentColumnIsDry) {
+                    baseTheta =
+                        sampleSouthWest.enthalpyAndRates.x / max(sampleSouthWest.depthMomentumTemperature.x, 1.0e-3);
+                }
                 float parentResidualTheta = 0.0;
                 float resolvedBedrockMeters = 0.0;
                 float resolvedThermalColumnDepth = 0.0;
-                uint resolvedBaseMaterialForNearestParent = nearestParentMaterialIndex;
+                float drySubstrateTemperatureKelvin = nearestParentSample.depthMomentumTemperature.w;
+                float drySubstrateSolidFraction = nearestParentSample.enthalpyAndRates.w;
+                uint drySubstrateMaterialIndex = nearestParentMaterialIndex;
+                bool parentHasCustomSolidMaterial = false;
                 bool hasRouteIndependentChildBase = false;
                 uint childPlanetMaterialIndex = planetThermodynamicMaterialIndex;
 
@@ -296,10 +287,20 @@ void csMain(
                         (weightNorth < 0.5)
                             ? ((weightEast < 0.5) ? parentBaseSouthWest : parentBaseSouthEast)
                             : ((weightEast < 0.5) ? parentBaseNorthWest : parentBaseNorthEast);
-                    resolvedBaseMaterialForNearestParent = nearestParentBase.materialIndex;
+                    parentHasCustomSolidMaterial =
+                        (nearestParentMaterialIndex != nearestParentBase.materialIndex) &&
+                        (nearestParentSample.enthalpyAndRates.w >= kRheologicalLockupSolidFraction);
                     hasRouteIndependentChildBase = true;
 
-                    if (thermodynamicMaterialIndex == planetThermodynamicMaterialIndex) {
+                    if (parentColumnIsDry && parentMatchesPlanetThermodynamics) {
+                        // There is no mobile enthalpy anomaly. Keep the exact destination base
+                        // phase and lithology from the existing patch rule, including solid edits.
+                        drySubstrateTemperatureKelvin = childBase.temperatureKelvin;
+                        drySubstrateSolidFraction = childBase.solidFraction;
+                        drySubstrateMaterialIndex = parentHasCustomSolidMaterial && childBase.isRheologicallyLocked
+                            ? nearestParentMaterialIndex
+                            : childBase.materialIndex;
+                    } else if (parentMatchesPlanetThermodynamics) {
                         baseTheta = childBase.baseTheta;
 
                         // Conservative depth-weighted 48-bit column-enthalpy anomaly (#78, #86, #113):
@@ -341,30 +342,38 @@ void csMain(
                              weightNorthWest * parentAnomalyEnthalpyNorthWest +
                              weightNorthEast * parentAnomalyEnthalpyNorthEast) / safeParentDepth;
                         parentResidualTheta = childBase.residualTheta + parentEnthalpyAnomaly;
-                    } else {
-                        const float residualEnthalpySouthWest = computeDoubleSingleProductResidual(
-                            sampleSouthWest.enthalpyAndRates.x, sampleSouthWest.precisionAndThermodynamics.x,
-                            sampleSouthWest.depthMomentumTemperature.x, baseTheta
-                        );
-                        const float residualEnthalpySouthEast = computeDoubleSingleProductResidual(
-                            sampleSouthEast.enthalpyAndRates.x, sampleSouthEast.precisionAndThermodynamics.x,
-                            sampleSouthEast.depthMomentumTemperature.x, baseTheta
-                        );
-                        const float residualEnthalpyNorthWest = computeDoubleSingleProductResidual(
-                            sampleNorthWest.enthalpyAndRates.x, sampleNorthWest.precisionAndThermodynamics.x,
-                            sampleNorthWest.depthMomentumTemperature.x, baseTheta
-                        );
-                        const float residualEnthalpyNorthEast = computeDoubleSingleProductResidual(
-                            sampleNorthEast.enthalpyAndRates.x, sampleNorthEast.precisionAndThermodynamics.x,
-                            sampleNorthEast.depthMomentumTemperature.x, baseTheta
-                        );
-                        parentResidualTheta =
-                            (weightSouthWest * residualEnthalpySouthWest +
-                             weightSouthEast * residualEnthalpySouthEast +
-                             weightNorthWest * residualEnthalpyNorthWest +
-                             weightNorthEast * residualEnthalpyNorthEast) / safeParentDepth;
                     }
                 } else {
+                    resolvedBedrockMeters =
+                        weightSouthWest * sampleSouthWest.substrateAndMaterial.x +
+                        weightSouthEast * sampleSouthEast.substrateAndMaterial.x +
+                        weightNorthWest * sampleNorthWest.substrateAndMaterial.x +
+                        weightNorthEast * sampleNorthEast.substrateAndMaterial.x;
+                    resolvedThermalColumnDepth = interpolateSurfaceThermalColumnDepthMeters(
+                        float4(
+                            sampleSouthWest.precisionAndThermodynamics.w, sampleSouthEast.precisionAndThermodynamics.w,
+                            sampleNorthWest.precisionAndThermodynamics.w, sampleNorthEast.precisionAndThermodynamics.w
+                        ),
+                        float4(weightSouthWest, weightSouthEast, weightNorthWest, weightNorthEast)
+                    );
+                }
+
+                if (parentColumnIsDry) {
+                    // Reference depths increase outward, so a dry parent also yields a dry child.
+                    // Mobile enthalpy is zero regardless of the substrate's temperature or phase.
+                    resolvedState.depthMomentumTemperature =
+                        float4(0.0, 0.0, 0.0, drySubstrateTemperatureKelvin);
+                    resolvedState.enthalpyAndRates = float4(0.0, 0.0, 0.0, drySubstrateSolidFraction);
+                    resolvedState.substrateAndMaterial = float4(
+                        resolvedBedrockMeters, float(drySubstrateMaterialIndex), nearestParentSample.substrateAndMaterial.z, 0.0
+                    );
+                    resolvedState.precisionAndThermodynamics =
+                        float4(0.0, 0.0, float(thermodynamicMaterialIndex), resolvedThermalColumnDepth);
+                    sampledFromParentDomain = true;
+                    break;
+                }
+
+                if (!hasRouteIndependentChildBase || !parentMatchesPlanetThermodynamics) {
                     const float residualEnthalpySouthWest = computeDoubleSingleProductResidual(
                         sampleSouthWest.enthalpyAndRates.x, sampleSouthWest.precisionAndThermodynamics.x,
                         sampleSouthWest.depthMomentumTemperature.x, baseTheta
@@ -386,20 +395,15 @@ void csMain(
                          weightSouthEast * residualEnthalpySouthEast +
                          weightNorthWest * residualEnthalpyNorthWest +
                          weightNorthEast * residualEnthalpyNorthEast) / safeParentDepth;
-                    resolvedBedrockMeters =
-                        weightSouthWest * sampleSouthWest.substrateAndMaterial.x +
-                        weightSouthEast * sampleSouthEast.substrateAndMaterial.x +
-                        weightNorthWest * sampleNorthWest.substrateAndMaterial.x +
-                        weightNorthEast * sampleNorthEast.substrateAndMaterial.x;
-                    resolvedThermalColumnDepth = interpolateSurfaceThermalColumnDepthMeters(
-                        float4(
-                            sampleSouthWest.precisionAndThermodynamics.w, sampleSouthEast.precisionAndThermodynamics.w,
-                            sampleNorthWest.precisionAndThermodynamics.w, sampleNorthEast.precisionAndThermodynamics.w
-                        ),
-                        float4(weightSouthWest, weightSouthEast, weightNorthWest, weightNorthEast)
-                    );
                 }
 
+                const GpuMaterialParameters thermodynamicMaterial = materialTable[thermodynamicMaterialIndex];
+                const float materialMinimumEnthalpy = computeMinimumSpecificEnthalpyEquivalentKelvin(thermodynamicMaterial);
+                const float effectiveFloorEnthalpy =
+                    (uniforms.planetFallbackPrecision.y > 0.0)
+                        ? min(materialMinimumEnthalpy, uniforms.planetFallbackPrecision.y)
+                        : materialMinimumEnthalpy;
+                const float maximumEnthalpy = computeMaximumSpecificEnthalpyEquivalentKelvin(thermodynamicMaterial);
                 const float parentSpecificEnthalpy = baseTheta + parentResidualTheta;
                 const float clampedSpecificEnthalpy = clamp(parentSpecificEnthalpy, effectiveFloorEnthalpy, maximumEnthalpy);
                 const bool wasClamped =
@@ -419,12 +423,9 @@ void csMain(
                     isRheologicallyLocked
                 );
                 if (hasRouteIndependentChildBase) {
-                    const bool parentHasCustomSolidMaterial =
-                        (nearestParentMaterialIndex != resolvedBaseMaterialForNearestParent) &&
-                        (nearestParentSample.enthalpyAndRates.w >= kRheologicalLockupSolidFraction);
                     if (parentHasCustomSolidMaterial && isRheologicallyLocked) {
                         equilibratedMaterialIndex = nearestParentMaterialIndex;
-                    } else if (thermodynamicMaterialIndex == planetThermodynamicMaterialIndex) {
+                    } else if (parentMatchesPlanetThermodynamics) {
                         equilibratedMaterialIndex = resolvePlanetSurfaceMaterialIndex(
                             childPlanetMaterialIndex, thermodynamicMaterialIndex, equilibratedMaterialIndex,
                             isRheologicallyLocked, materialTable
@@ -449,6 +450,16 @@ void csMain(
                 const float parentReferenceDepth = uniforms.domainReferenceDepthsMeters[parentDomain];
                 // Transfer the depth anomaly between reference columns and allow the reconstructed column to be dry.
                 const float resolvedDepth = max(0.0, targetReferenceDepth + (parentDepth - parentReferenceDepth));
+                const float parentVelocityEast =
+                    (weightSouthWest * sampleSouthWest.depthMomentumTemperature.y +
+                     weightSouthEast * sampleSouthEast.depthMomentumTemperature.y +
+                     weightNorthWest * sampleNorthWest.depthMomentumTemperature.y +
+                     weightNorthEast * sampleNorthEast.depthMomentumTemperature.y) / safeParentDepth;
+                const float parentVelocityNorth =
+                    (weightSouthWest * sampleSouthWest.depthMomentumTemperature.z +
+                     weightSouthEast * sampleSouthEast.depthMomentumTemperature.z +
+                     weightNorthWest * sampleNorthWest.depthMomentumTemperature.z +
+                     weightNorthEast * sampleNorthEast.depthMomentumTemperature.z) / safeParentDepth;
                 const float resolvedVelocityEast = isRheologicallyLocked ? 0.0 : parentVelocityEast;
                 const float resolvedVelocityNorth = isRheologicallyLocked ? 0.0 : parentVelocityNorth;
 

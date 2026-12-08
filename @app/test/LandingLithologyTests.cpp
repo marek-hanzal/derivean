@@ -1,3 +1,4 @@
+// Cohesive GPU fixture for landed, replayed, and nearby-shifted lithology at the same planetary boundary (275 lines).
 #include "LandingLithologyTests.hpp"
 
 #include "GpuContractTestHelpers.hpp"
@@ -88,7 +89,8 @@ bool verifyNearbyBoundary(
     render::simulation::GpuSimulationEngine& simulationEngine,
     engine::world::SimulationWorldState& worldState,
     const math::Vector3Double& boundaryDirection,
-    const math::Vector3Double& graniteVertexDirection
+    const math::Vector3Double& graniteVertexDirection,
+    bool dryParent
 ) {
     constexpr std::uint32_t childDomain = 0U;
     constexpr double spacingMeters = engine::gpu::gpuSurfaceDomainSpacingMeters[childDomain];
@@ -99,8 +101,27 @@ bool verifyNearbyBoundary(
         math::scaleVector(boundaryDirection, std::cos(arcRadians)), math::scaleVector(graniteTangent, std::sin(arcRadians))
     ));
     std::vector<engine::gpu::GpuSurfaceCellState> surfaceStates;
-    if (!landAt(simulationEngine, worldState, startingDirection) ||
-        !landAt(simulationEngine, worldState, boundaryDirection, true) ||
+    if (!landAt(simulationEngine, worldState, startingDirection)) {
+        return false;
+    }
+    if (dryParent) {
+        if (!simulationEngine.downloadActiveSurfaceStates(surfaceStates) ||
+            surfaceStates.size() != engine::gpu::gpuSurfaceTotalCellCount) {
+            return false;
+        }
+        // Keep D0 and D1's canonical substrate metadata but remove the mobile column.
+        for (auto& column : std::span(surfaceStates).first(2U * engine::gpu::gpuSurfaceCellsPerDomain)) {
+            column.fluidDepthMeters = 0.0f;
+            column.depthTemperatureProduct = 0.0f;
+            column.depthTemperatureProductLow = 0.0f;
+            column.momentumEastMetersSquaredPerSecond = 0.0f;
+            column.momentumNorthMetersSquaredPerSecond = 0.0f;
+        }
+        if (!simulationEngine.uploadSurfaceStatesBlocking(surfaceStates)) {
+            return false;
+        }
+    }
+    if (!landAt(simulationEngine, worldState, boundaryDirection, true) ||
         !simulationEngine.downloadActiveSurfaceStates(surfaceStates) ||
         surfaceStates.size() != engine::gpu::gpuSurfaceTotalCellCount) {
         return false;
@@ -114,6 +135,7 @@ bool verifyNearbyBoundary(
     std::uint32_t graniteSamples = 0U;
     std::uint32_t basaltSamples = 0U;
     std::uint32_t mismatches = 0U;
+    std::uint32_t wetSamples = 0U;
     for (std::uint32_t north = 0U; north < engine::gpu::gpuSurfaceDomainDimension; ++north) {
         for (std::uint32_t east = 0U; east < engine::gpu::gpuSurfaceDomainDimension; ++east) {
             const auto direction = engine::voxel::convertLocalOffsetToPlanetDirection(
@@ -133,15 +155,17 @@ bool verifyNearbyBoundary(
             const auto expectedSlot = simulation::material::computeGpuMaterialTableIndex(expected.materialIdentifier);
             graniteSamples += expectedSlot == graniteSlot;
             basaltSamples += expectedSlot == basaltSlot;
-            mismatches += surfaceStates[flatSurfaceIndex(childDomain, east, north)].gpuMaterialIndex !=
-                static_cast<float>(expectedSlot);
+            const auto& column = surfaceStates[flatSurfaceIndex(childDomain, east, north)];
+            mismatches += column.gpuMaterialIndex != static_cast<float>(expectedSlot);
+            wetSamples += column.fluidDepthMeters > 0.0f;
         }
     }
-    const bool matches = graniteSamples > 0U && basaltSamples > 0U && mismatches == 0U;
+    const bool expectedWetness = dryParent ? wetSamples == 0U : wetSamples == graniteSamples + basaltSamples;
+    const bool matches = graniteSamples > 0U && basaltSamples > 0U && mismatches == 0U && expectedWetness;
     std::fprintf(
         matches ? stdout : stderr,
-        "[test-gpu] #235 nearby D0 from D1: granite=%u basalt=%u mismatches=%u (%s)\n",
-        graniteSamples, basaltSamples, mismatches, matches ? "PASS" : "FAIL"
+        "[test-gpu] #235 nearby D0 from %s D1: granite=%u basalt=%u mismatches=%u wet=%u (%s)\n",
+        dryParent ? "dry" : "wet", graniteSamples, basaltSamples, mismatches, wetSamples, matches ? "PASS" : "FAIL"
     );
     return matches;
 }
@@ -235,7 +259,17 @@ bool verifyLandingLithology(const render::device::GraphicsDevice& graphicsDevice
         math::addVectors(math::scaleVector(directions[firstCell], 0.45), math::scaleVector(directions[secondCell], 0.45)),
         math::scaleVector(directions[thirdCell], 0.10)
     ));
-    return replayMatches && verifyNearbyBoundary(simulationEngine, worldState, boundaryDirection, directions[firstCell]);
+    if (!replayMatches ||
+        !verifyNearbyBoundary(simulationEngine, worldState, boundaryDirection, directions[firstCell], false)) {
+        return false;
+    }
+
+    // Both controls must travel into an unvisited target so a cached landing cannot bypass the shift.
+    simulationEngine.shutdown();
+    worldState.surfaceAnchor = engine::voxel::buildSurfaceAnchorAtDirection(grid, {-1.0, 0.0, 0.0});
+    return simulationEngine.initialize(graphicsDevice, worldState) &&
+        simulationEngine.syncCurrentPlanetStateBlocking(worldState) &&
+        verifyNearbyBoundary(simulationEngine, worldState, boundaryDirection, directions[firstCell], true);
 }
 
 } // namespace derivean::application::test
