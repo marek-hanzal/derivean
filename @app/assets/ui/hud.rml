@@ -101,7 +101,7 @@
     </div>
 
     <div class="panel-right">
-        <div id="inspector-heading" class="panel-heading">PLANET CELL INSPECTOR (CURSOR · CLICK TO LAND)</div>
+        <div id="inspector-heading" class="panel-heading">PLANET CELL INSPECTOR (CURSOR)</div>
         <div class="metric-row"><span class="metric-label">Target Location</span><span id="inspect-location" class="metric-value">-</span></div>
         <div class="metric-row"><span class="metric-label">Material &amp; Phase</span><span id="inspect-material" class="metric-warm">-</span></div>
         <div class="metric-row"><span class="metric-label">Layer Depth / Offset</span><span id="inspect-depth" class="metric-value">-</span></div>

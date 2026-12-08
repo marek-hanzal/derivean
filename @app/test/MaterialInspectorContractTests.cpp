@@ -23,6 +23,11 @@ bool verifyMaterialInspectorClearsStaleValues(const render::device::GraphicsDevi
     if (location == nullptr) {
         return false;
     }
+    const auto* heading = document->GetElementById("inspector-heading");
+    const auto headingText = heading != nullptr ? heading->GetInnerRML() : Rml::String{};
+    const bool headingMatches = headingText == "PLANET CELL INSPECTOR (CURSOR)";
+    std::printf("[test-gpu] #381 embedded inspector heading: '%s' (%s)\n",
+                headingText.c_str(), headingMatches ? "PASS" : "FAIL");
 
     constexpr std::array inspectorFields{
         "inspect-material",
@@ -59,7 +64,7 @@ bool verifyMaterialInspectorClearsStaleValues(const render::device::GraphicsDevi
     report.inspectedPlanetCell.cellIndex = 42U;
     report.inspectedPlanetCell.temperatureKelvin = 975.0;
     diagnosticHud.updateTelemetry(report);
-    bool passed = verifyFields("orbit hit fills the inspector", true);
+    bool passed = verifyFields("orbit hit fills the inspector", true) && headingMatches;
 
     report.hasInspectedPlanetCell = false;
     diagnosticHud.updateTelemetry(report);
