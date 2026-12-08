@@ -1,6 +1,9 @@
 // Cohesive sub-2-second GPU physics & mathematics contract loop verifying live conservation, AMR coupling, +100y radiative/solar/interior/isostasy evolution, #95 cap/remelt felsic balance, sky fallback, #110 player collision, #136 production pass-plan parity, #138 East-positive longitude parity, and live scheduler accounting (289 lines).
 #include "GeothermalFluxDiagnosticTests.hpp"
-#include "GpuContractTestHelpers.hpp"
+#include "device/service/GraphicsDevice.hpp"
+#include "gpu/type/GpuSurfaceCellState.hpp"
+#include "simulation/service/GpuSimulationEngine.hpp"
+#include "world/type/SimulationWorldState.hpp"
 #include "GpuContractTests.hpp"
 #include "LiveSimulationSchedulerTests.hpp"
 #include "LongitudeSignContractTests.hpp"

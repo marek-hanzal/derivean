@@ -1,7 +1,12 @@
 // Shoreline cases share the same GPU patch fixture and production locomotion entry point (533 lines).
 #include "GpuContractTests.hpp"
 
-#include "GpuContractTestHelpers.hpp"
+#include "device/service/GraphicsDevice.hpp"
+#include "gpu/constant/GpuSurfaceDomainConstants.hpp"
+#include "gpu/type/GpuSurfaceCellState.hpp"
+#include "simulation/service/GpuSimulationEngine.hpp"
+#include "surface/fixture/SurfaceCellIndex.hpp"
+#include "world/type/SimulationWorldState.hpp"
 #include "material/fn/MaterialCatalog.hpp"
 #include "material/fn/PhaseEquilibrium.hpp"
 #include "planet/fn/InitializePlanetState.hpp"

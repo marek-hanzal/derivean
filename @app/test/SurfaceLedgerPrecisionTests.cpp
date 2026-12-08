@@ -1,4 +1,10 @@
-#include "GpuContractTestHelpers.hpp"
+#include "device/service/GraphicsDevice.hpp"
+#include "gpu/constant/GpuSurfaceDomainConstants.hpp"
+#include "gpu/type/GpuSurfaceCellState.hpp"
+#include "runner/fn/StepDesktopGpuFrame.hpp"
+#include "simulation/fn/ReadSurfaceDomainLedger.hpp"
+#include "simulation/service/GpuSimulationEngine.hpp"
+#include "world/fn/SimulationWorldFunctions.hpp"
 #include "GpuContractTests.hpp"
 
 #include "material/fn/PhaseEquilibrium.hpp"

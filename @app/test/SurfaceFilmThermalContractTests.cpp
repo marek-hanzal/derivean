@@ -1,7 +1,13 @@
 // Cohesive production GPU contracts for thin-film enthalpy, radiative and geothermal exchange, and drainage (386 lines).
 #include "SurfaceFilmThermalContractTests.hpp"
 
-#include "GpuContractTestHelpers.hpp"
+#include "device/service/GraphicsDevice.hpp"
+#include "gpu/constant/GpuSurfaceDomainConstants.hpp"
+#include "gpu/type/GpuSurfaceCellState.hpp"
+#include "simulation/service/GpuSimulationEngine.hpp"
+#include "surface/fixture/SurfaceCellIndex.hpp"
+#include "surface/transport/SurfaceBudgetMeasurements.hpp"
+#include "world/fn/SimulationWorldFunctions.hpp"
 
 #include "material/fn/BlackbodyRadiation.hpp"
 #include "material/fn/MaterialCatalog.hpp"

@@ -1,5 +1,12 @@
 #include "SurfaceBedrockEditTests.hpp"
-#include "GpuContractTestHelpers.hpp"
+#include "device/service/GraphicsDevice.hpp"
+#include "gpu/constant/GpuSurfaceDomainConstants.hpp"
+#include "gpu/type/GpuSurfaceCellState.hpp"
+#include "simulation/fn/ReadSurfaceDomainLedger.hpp"
+#include "simulation/service/GpuSimulationEngine.hpp"
+#include "surface/fixture/SurfaceCellIndex.hpp"
+#include "surface/transport/SurfaceBudgetMeasurements.hpp"
+#include "world/fn/SimulationWorldFunctions.hpp"
 
 #include "material/fn/PhaseEquilibrium.hpp"
 #include "voxel/type/SurfaceLocalModification.hpp"

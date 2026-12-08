@@ -1,6 +1,8 @@
 #include "RadiogenicExchangeTests.hpp"
 
-#include "GpuContractTestHelpers.hpp"
+#include "device/service/GraphicsDevice.hpp"
+#include "simulation/service/GpuSimulationEngine.hpp"
+#include "world/fn/SimulationWorldFunctions.hpp"
 #include "interior/fn/InteriorProperties.hpp"
 #include "material/fn/MaterialCatalog.hpp"
 #include "material/fn/PhaseEquilibrium.hpp"

@@ -1,5 +1,9 @@
 // Cohesive GPU contract tests for #81 (replay-owned historical anchor), #87 (epoch-synced reanchor), #91 (same-frame reset+warp), #120 (derived probe/horizon/flight limits), #138 (East-positive longitude parity), and #159 (horizon flow sampling) (1766 lines).
-#include "GpuContractTestHelpers.hpp"
+#include "device/service/GraphicsDevice.hpp"
+#include "gpu/type/GpuSurfaceCellState.hpp"
+#include "simulation/service/GpuSimulationEngine.hpp"
+#include "surface/fixture/SurfaceCellIndex.hpp"
+#include "world/type/SimulationWorldState.hpp"
 #include "GpuContractTests.hpp"
 #include "LongitudeSignContractTests.hpp"
 

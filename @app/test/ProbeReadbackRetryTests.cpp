@@ -1,6 +1,7 @@
 // One shared GPU fixture covers probe ring mapping, origin publication, and recovery under slot pressure (320 lines).
 #include "GpuContractTests.hpp"
 
+#include "simulation/service/GpuSimulationEngine.hpp"
 #include "simulation/fn/GpuResourceFactory.hpp"
 #include "simulation/fn/GpuTransferOperations.hpp"
 #include "simulation/fn/PlanetComputeDispatch.hpp"

@@ -1,5 +1,11 @@
 // One landing fixture checks reconstructed depth, replay and thermal evolution on the production GPU (329 lines).
-#include "GpuContractTestHelpers.hpp"
+#include "device/service/GraphicsDevice.hpp"
+#include "gpu/constant/GpuSurfaceDomainConstants.hpp"
+#include "gpu/type/GpuSurfaceCellState.hpp"
+#include "simulation/fn/ReadSurfaceDomainLedger.hpp"
+#include "surface/fixture/SurfaceCellIndex.hpp"
+#include "world/fn/SimulationWorldFunctions.hpp"
+#include "world/type/SimulationWorldState.hpp"
 #include "GpuContractTests.hpp"
 
 #include "gpu/fn/BuildGpuInitialBuffers.hpp"

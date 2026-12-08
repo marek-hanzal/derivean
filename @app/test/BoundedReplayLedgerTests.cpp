@@ -1,5 +1,11 @@
 // Cohesive GPU and ledger contract tests for #137 (bounded run-length replay event ledger, complete resident memory accounting, 24h 5.184M-tick & variable-delta bounds, prefix-pruning clock invariance, cancellation rollback, and bit-exact Path A / Path B / #113 GPU replay) (710 lines).
-#include "GpuContractTestHelpers.hpp"
+#include "device/service/GraphicsDevice.hpp"
+#include "gpu/constant/GpuSurfaceDomainConstants.hpp"
+#include "gpu/type/GpuSurfaceCellState.hpp"
+#include "simulation/fn/ReadSurfaceDomainLedger.hpp"
+#include "simulation/service/GpuSimulationEngine.hpp"
+#include "surface/transport/SurfaceBudgetMeasurements.hpp"
+#include "world/type/SimulationWorldState.hpp"
 #include "GpuContractTests.hpp"
 
 #include "material/fn/MaterialCatalog.hpp"

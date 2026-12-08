@@ -1,7 +1,11 @@
 // Cohesive GPU fixture for landed, replayed, and nearby-shifted lithology at the same planetary boundary (275 lines).
 #include "LandingLithologyTests.hpp"
 
-#include "GpuContractTestHelpers.hpp"
+#include "device/service/GraphicsDevice.hpp"
+#include "gpu/constant/GpuSurfaceDomainConstants.hpp"
+#include "gpu/type/GpuSurfaceCellState.hpp"
+#include "surface/fixture/SurfaceCellIndex.hpp"
+#include "world/type/SimulationWorldState.hpp"
 #include "material/fn/MaterialCatalog.hpp"
 #include "math/fn/Vector3DoubleOperations.hpp"
 #include "planet/fn/InitializePlanetState.hpp"

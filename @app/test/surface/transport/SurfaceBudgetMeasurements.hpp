@@ -1,24 +1,16 @@
 #pragma once
 
-#include "device/service/GraphicsDevice.hpp"
-#include "gpu/constant/GpuSurfaceDomainConstants.hpp"
+#include "surface/fixture/SurfaceCellIndex.hpp"
+#include "gpu/type/GpuSurfaceCellState.hpp"
 #include "simulation/fn/ReadSurfaceDomainLedger.hpp"
-#include "simulation/service/GpuSimulationEngine.hpp"
-#include "world/fn/SimulationWorldFunctions.hpp"
-
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdio>
+#include <glm/vec4.hpp>
 #include <vector>
 
 namespace derivean::application::test {
-
-inline std::size_t flatSurfaceIndex(std::uint32_t domainIndex, std::uint32_t eastIndex, std::uint32_t northIndex) noexcept {
-    return static_cast<std::size_t>(domainIndex) * engine::gpu::gpuSurfaceCellsPerDomain +
-           static_cast<std::size_t>(northIndex) * engine::gpu::gpuSurfaceDomainDimension +
-           static_cast<std::size_t>(eastIndex);
-}
 
 inline double readSurfaceGeothermalDepthEnthalpy(const engine::gpu::GpuSurfaceCellState& cell) noexcept {
     return static_cast<double>(cell.cumulativeGeothermalDepthEnthalpyHigh) + cell.cumulativeGeothermalDepthEnthalpyLow;
@@ -164,31 +156,6 @@ inline bool verifyLedgerMatchesIntegratedChange(
         }
     }
     return true;
-}
-
-inline void stepEngineDesktopOrder(
-    const render::device::GraphicsDevice& graphicsDevice,
-    render::simulation::GpuSimulationEngine& simulationEngine,
-    engine::world::SimulationWorldState& worldState,
-    double stepDeltaSeconds
-) {
-    simulationEngine.pollCompletedReadbacks(worldState, false);
-    simulationEngine.preparePendingSurfaceTransition(worldState);
-    const double consumedSeconds = engine::world::consumeFrameSimulationDeltaSeconds(worldState, stepDeltaSeconds);
-    SDL_GPUCommandBuffer* commandBuffer = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
-    simulationEngine.dispatchFrameSimulation(
-        commandBuffer,
-        worldState,
-        consumedSeconds,
-        glm::vec3{0.0f, 2.0f, 0.0f},
-        glm::vec3{0.0f, -0.5f, -0.866f},
-        false
-    );
-    SDL_GPUFence* fence = SDL_SubmitGPUCommandBufferAndAcquireFence(commandBuffer);
-    if (fence != nullptr) {
-        SDL_WaitForGPUFences(graphicsDevice.deviceHandle(), true, &fence, 1U);
-    }
-    simulationEngine.trackSubmittedFence(fence, false);
 }
 
 } // namespace derivean::application::test

@@ -2,7 +2,13 @@
 // (including near the North Pole) and physical-location persistence of local surface modifications
 // across flight beyond D3, orbital cache hit (Path A), LRU eviction (Path B), fresh nearby landing
 // (Path D), elapsed simulation time, orbital macro-warp, rollback, compaction, and repeated revisits without duplication (1288 lines).
-#include "GpuContractTestHelpers.hpp"
+#include "device/service/GraphicsDevice.hpp"
+#include "gpu/type/GpuSurfaceCellState.hpp"
+#include "runner/fn/StepDesktopGpuFrame.hpp"
+#include "simulation/fn/ReadSurfaceDomainLedger.hpp"
+#include "simulation/service/GpuSimulationEngine.hpp"
+#include "surface/fixture/SurfaceCellIndex.hpp"
+#include "world/type/SimulationWorldState.hpp"
 #include "GpuContractTests.hpp"
 
 #include "gpu/constant/GpuSurfaceDomainConstants.hpp"

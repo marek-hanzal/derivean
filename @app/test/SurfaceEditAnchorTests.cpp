@@ -1,7 +1,14 @@
 // Cohesive GPU regression for the edit, live shift, and landing lifecycle (329 lines).
 #include "SurfaceEditAnchorTests.hpp"
 
-#include "GpuContractTestHelpers.hpp"
+#include "simulation/service/GpuSimulationEngine.hpp"
+#include "device/service/GraphicsDevice.hpp"
+#include "gpu/constant/GpuSurfaceDomainConstants.hpp"
+#include "gpu/type/GpuSurfaceCellState.hpp"
+#include "simulation/fn/ReadSurfaceDomainLedger.hpp"
+#include "surface/fixture/SurfaceCellIndex.hpp"
+#include "world/fn/SimulationWorldFunctions.hpp"
+#include "world/type/SimulationWorldState.hpp"
 
 #include "math/fn/Vector3DoubleOperations.hpp"
 #include "simulation/fn/GpuResourceFactory.hpp"
