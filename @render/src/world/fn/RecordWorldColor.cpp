@@ -67,7 +67,7 @@ bool WorldRenderer::recordWorldColor(
     const bool shouldDrawSkyDome =
         (skyDomePipeline_ != nullptr) &&
         !(view.isOrbitalGlobe && worldState.cameraState.orbitalFlatMapEnabled);
-    // A visible water underside uses the same atmospheric and solar radiance as the fullscreen sky.
+    // Orbital surfaces and visible water undersides share the sky transport inputs.
     SkyDomeUniforms skyDomeUniforms{};
     if (shouldDrawSkyDome) {
         skyDomeUniforms = buildSkyDomeUniforms(
@@ -96,7 +96,8 @@ bool WorldRenderer::recordWorldColor(
     fragmentUniforms.groundBounceRadiance = glm::vec4{lighting.skyLight.groundBounce, static_cast<float>(lighting.solarIrradianceScale)};
     const float markerDisplayScale = view.displayPixelScale > 0.0f ? view.displayPixelScale : 1.0f;
     fragmentUniforms.orbitalDisplayFlags = glm::vec4{
-        worldState.cameraState.orbitalUnlitEnabled ? 1.0f : 0.0f, markerDisplayScale, 0.0f, 0.0f,
+        worldState.cameraState.orbitalUnlitEnabled ? 1.0f : 0.0f, markerDisplayScale,
+        engine::globe::orbitalGlobeRenderRadius, 0.0f,
     };
     engine::player::PlayerMapPose playerMapPose{};
     if (view.isOrbitalGlobe) {

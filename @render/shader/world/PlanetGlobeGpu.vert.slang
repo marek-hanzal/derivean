@@ -1,7 +1,7 @@
 // Cohesive watertight dual-Delaunay planetary vertex shader supporting:
 // 1. Adaptive N=48 / N=4 / N=2 / N=1 1:1 surface-to-space horizon sphere (#107, #108),
 // 2. Smooth subdivided watertight 3D Orbital Globe preview with continuous topographic slope normals, smooth material albedo & GPU-only diagnostic overlays (#97),
-// 3. A three-strip equirectangular flat map. All views use the same vertex format and cell attributes (404 lines).
+// 3. A three-strip equirectangular flat map. All views use the same vertex format and cell attributes (405 lines).
 #include "simulation/PlanetMantleLayerState.slang"
 #include "simulation/SurfaceColumnElevation.slang"
 #include "simulation/material/GpuMaterialParameters.slang"
@@ -398,6 +398,7 @@ VertexOutput vsMain(uint vertexIdentifier : SV_VertexID) {
             unitDirection, elevationOffset, uniforms.globeParameters.x, uniforms.globeParameters.z
         );
         output.clipPosition = mul(uniforms.viewProjectionMatrix, float4(globePosition, 1.0));
+        output.surfaceLocalPosition = globePosition;
         output.cellCoordinate = float2(0.5);
     }
     return output;

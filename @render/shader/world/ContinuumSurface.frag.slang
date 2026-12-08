@@ -20,7 +20,7 @@ struct WorldFragmentUniforms {
     float4 skySideRadiance;      // rgb = sunward horizon sky fill, w = submergedFluidMaterialIndex (#127)
     float4 skyAntiRadiance;      // rgb = anti-solar horizon sky fill, w = submergedFluidTemperatureKelvin (#127)
     float4 groundBounceRadiance; // rgb = sunlit ground bounce, w = authoritative solarIrradianceScale (#126)
-    float4 orbitalDisplayFlags;  // x = orbitalUnlitEnabled [0/1], y = display pixel scale
+    float4 orbitalDisplayFlags;  // x = orbitalUnlitEnabled [0/1], y = display pixel scale, z = orbital display radius
     float4 orbitalFlatParams;    // x = isFlatMap [0/1], y = centerEastLonRad, z = centerLatRad, w = flatZoom
     float4 orbitalPlayerFlatPose; // xy = longitude and latitude, zw = heading in chart coordinates
     float4 orbitalDiagnosticParameters; // x = orbitalDiagnosticOverlayMode [0..9], y = inverseLogCrustAgeScale
@@ -36,7 +36,7 @@ struct ShadowFragmentUniforms {
 #ifdef DERIVEAN_DXIL
 ConstantBuffer<WorldFragmentUniforms> worldFragmentUniforms : register(b0, space3);
 ConstantBuffer<ShadowFragmentUniforms> shadowFragmentUniforms : register(b1, space3);
-ConstantBuffer<SkyDomeUniforms> submergedSkyUniforms : register(b2, space3);
+ConstantBuffer<SkyDomeUniforms> worldSkyUniforms : register(b2, space3);
 Sampler2D shadowMap0 : register(t0, space2) : register(s0, space2);
 Sampler2D shadowMap1 : register(t1, space2) : register(s1, space2);
 Sampler2D shadowMap2 : register(t2, space2) : register(s2, space2);
@@ -46,7 +46,7 @@ StructuredBuffer<CameraSubmergenceState> cameraSubmergenceState : register(t5, s
 #else
 ConstantBuffer<WorldFragmentUniforms> worldFragmentUniforms;
 ConstantBuffer<ShadowFragmentUniforms> shadowFragmentUniforms;
-ConstantBuffer<SkyDomeUniforms> submergedSkyUniforms;
+ConstantBuffer<SkyDomeUniforms> worldSkyUniforms;
 Sampler2D shadowMap0;
 Sampler2D shadowMap1;
 Sampler2D shadowMap2;
@@ -76,6 +76,7 @@ static const float rigidSolidRheologyModel = 3.0;
 #include "world/lighting/ContinuumSurfaceReflection.slang"
 
 #include "world/display/OrbitalScientificRelief.slang"
+#include "world/lighting/OrbitalAtmosphericTransport.slang"
 
 [shader("fragment")]
 float4 fsMain(VertexOutput input, bool isFrontFace : SV_IsFrontFace) : SV_Target {
@@ -156,12 +157,12 @@ float4 fsMain(VertexOutput input, bool isFrontFace : SV_IsFrontFace) : SV_Target
             const float3 outwardNormal = faceNormal.y >= 0.0 ? faceNormal : -faceNormal;
             const SubmergedOptics optics = evaluateSubmergedOptics(
                 cameraSubmergenceDepthMeters, authoritativeSubmergence.temperatureKelvin, material,
-                submergedSkyUniforms.skyAmbientIrradiance.xyz, submergedSkyUniforms.sunDirectIrradiance.xyz,
-                submergedSkyUniforms.submergedSunDirection.y
+                worldSkyUniforms.skyAmbientIrradiance.xyz, worldSkyUniforms.sunDirectIrradiance.xyz,
+                worldSkyUniforms.submergedSunDirection.y
             );
             const float3 radiance = evaluateSubmergedWaterInterface(
                 optics, waterRay, waterRayRightPerPixel, waterRayDownPerPixel, outwardNormal, waterPathMeters,
-                material.phaseThermalAndOptical.y, submergedSkyUniforms
+                material.phaseThermalAndOptical.y, worldSkyUniforms
             );
             const float exposure = worldFragmentUniforms.cameraPositionAndExposure.w;
             return float4(encodeLinearToSrgb(applyAgxToneMapping(radiance, exposure)), 1.0);
@@ -215,6 +216,11 @@ float4 fsMain(VertexOutput input, bool isFrontFace : SV_IsFrontFace) : SV_Target
             hdrRadiance = transmitThroughSubmergedMedium(optics, hdrRadiance, viewRangeMeters);
         }
 
+        if (isOrbitalGlobeView && !isOrbitalFlatMap && !isOrbitalUnlit) {
+            hdrRadiance = applyOrbitalAtmosphericTransport(
+                hdrRadiance, input.surfaceLocalPosition, worldFragmentUniforms.orbitalDisplayFlags.z, worldSkyUniforms
+            );
+        }
         linearColor = applyAgxToneMapping(hdrRadiance, worldFragmentUniforms.cameraPositionAndExposure.w);
     }
 
