@@ -93,6 +93,7 @@ int runDesktopWindow(SDL_Window* mainWindow) {
                     case SDLK_1:
                     case SDLK_2:
                     case SDLK_3:
+                    case SDLK_7:
                         break;
                     default:
                         continue;

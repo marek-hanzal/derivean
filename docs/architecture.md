@@ -1,6 +1,6 @@
 # DeRivean architecture
 
-DeRivean is a native desktop voxel physics sandbox. This branch opens a uniform radiating sphere at 2250 K. The Simulation time panel holds the day jumps and reset. Keys 1–3 also advance time. The inspector displays CPU temperature, stored energy, energy transferred out of the system, and outgoing power. The [surface cut archive](surface-cut-reference.md) records historical regression fixtures and layout references.
+DeRivean is a native desktop voxel physics sandbox. This branch opens a uniform radiating sphere at 2250 K. The Simulation time panel holds Reset and the jumps from one day to a thousand Julian years. Keys 1–3 and 7 also advance time. The inspector displays CPU temperature, stored energy, energy transferred out of the system, and outgoing power. The [surface cut archive](surface-cut-reference.md) records historical regression fixtures and layout references.
 
 On macOS, install the Xcode Metal Toolchain with `xcodebuild -downloadComponent MetalToolchain` so Slang can compile native Metal libraries during the build.
 
