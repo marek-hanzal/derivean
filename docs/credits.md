@@ -27,6 +27,10 @@ References to the retired local surface, shadow cascades, and anchor reprojectio
   - **Informs:** The paired impulses for fixed masses in `@simulation/src/viscous-momentum-exchange/fn/AdvanceViscousMomentum.cpp`. Newtonian traction uses the same constant-viscosity law as the Couette fixture.
 - **Mungan, C. E., & Sheldon-Coulson, G. A. (2021).** *Liquid oscillating in a U-tube of variable cross section*. European Journal of Physics, 42(2), 025008. [DOI](https://doi.org/10.1088/1361-6404/abcba0).
   - **Informs:** Incompressible continuity, sectional kinetic energy and the gravitational driving head in `@simulation/src/connected-liquid-columns/fn/AdvanceConnectedLiquidColumns.cpp`. The fixture specializes the one-dimensional approximation to equal vertical sections and one uniform horizontal passage.
+- **Voldman, J. (2007).** *Fluids - B*, lecture 15, slide 7. MIT 6.777J, Design and Fabrication of Microelectromechanical Devices. [Plane Poiseuille fluidic resistance](https://ocw.mit.edu/courses/6-777j-design-and-fabrication-of-microelectromechanical-devices-spring-2007/ecbd3da50020e79e0cbb85a43a9604c1_07lecture15.pdf#page=7).
+  - **Informs:** The linear pressure loss at a fixed flow rate in the connecting passage in `@simulation/src/connected-liquid-columns/fn/AdvanceConnectedLiquidColumns.cpp`, using the existing Poiseuille flow contract.
+- **Ling, S. J., Sanny, J., & Moebs, W. (2016).** *University Physics, Volume 1.* OpenStax. [§15.5 Damped Oscillations](https://openstax.org/books/university-physics-volume-1/pages/15-5-damped-oscillations).
+  - **Informs:** The linear damped oscillator and its three root regimes in `@simulation/src/damped-oscillator/fn/AdvanceDampedOscillator.cpp`.
 
 ## Planetary Geometry & Numerical Methods
 

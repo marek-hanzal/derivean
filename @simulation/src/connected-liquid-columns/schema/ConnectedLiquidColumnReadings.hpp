@@ -10,6 +10,7 @@ struct ConnectedLiquidColumnReadings {
     double gravitationalEnergyJoules;
     double kineticEnergyJoules;
     double undampedPeriodSeconds;
+    double viscousPowerWatts;
 };
 
 } // namespace derivean::simulation::connectedLiquidColumns

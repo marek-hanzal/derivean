@@ -7,7 +7,7 @@
 
 namespace derivean::simulation::connectedLiquidColumns {
 
-// An incompressible, inviscid pair with equal column sections and a passage submerged for the whole motion.
+// An incompressible pair with equal columns. Viscous passage losses accumulate as heat in the pair.
 [[nodiscard]] std::optional<ConnectedLiquidColumnState> advanceConnectedLiquidColumns(
     ConnectedLiquidColumnGeometry geometry, ConnectedLiquidColumnState state, double stepSeconds) noexcept;
 
