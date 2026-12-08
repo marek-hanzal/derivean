@@ -166,6 +166,8 @@ Newly initialized surface domains and exposed shift cells that sample the planet
 
 ## Wet and dry surface coupling
 
+A newly exposed shift column carries the depth anomaly of its parent or the supplied planetary fallback on the destination domain’s reference datum. The reconstructed depth has a zero lower bound. The shift ledger accounts for the incoming and outgoing volume and enthalpy at that depth. It subtracts corresponding high and low enthalpy parts separately so unchanged columns contribute exactly zero.
+
 The surface halo relaxes toward the coarse state only where the facing exterior coarse columns can carry the opposite transfer of volume, enthalpy, and horizontal fluid momentum. At a dry or locked face the exchange is zero. In a wet film the coupling weight tends to zero with the available depth using the coarse halo's 0.05 m reconstruction floor as the transition scale. The fine momentum update applies only the change from advection and relaxation, so a moving fine film retains its momentum in the zero-exchange limit. Dry columns can still gain fluid through the continuum step.
 
 Before the halo changes momentum, one GPU pass sums each exposed coarse ring's mobile volume and mobility-weighted momentum. The ring's velocity is their ratio. Relaxation keeps the direction proposed by the interpolated coarse samples only to the extent that the impulse dissipates relative motion against that actual ring velocity. Each fine cell uses at most its share of the facing mobile column, with a corner limited by both faces. The 16-cell halo at 8:1 spacing gives at most 128 fine cells per coarse face, so the sum of the impulse weights is bounded by the receiving ring's total mobile volume.
