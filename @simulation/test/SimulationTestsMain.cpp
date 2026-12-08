@@ -1,4 +1,5 @@
-// Cohesive pure-CPU simulation unit tests: SCVT sphere geometry, East-positive geography & memoization, MaterialCatalog, Blackbody radiation, InteriorProperties, PhaseEquilibrium, Pass DAG, PlanetaryAstronomy, radiative and conductive cooling, radial segregation, and InitializePlanetState (766 lines).
+// Cohesive pure-CPU simulation unit tests: SCVT sphere geometry, East-positive geography & memoization, MaterialCatalog, Blackbody radiation, InteriorProperties, PhaseEquilibrium, Pass DAG, PlanetaryAstronomy, radiative and conductive cooling, radial segregation, mixture cooling, and InitializePlanetState (768 lines).
+#include "MixtureCoolingTests.hpp"
 #include "PhaseEquilibriumAndDagTests.hpp"
 #include "RadialCoolingTests.hpp"
 #include "RadialSegregationTests.hpp"
@@ -751,6 +752,7 @@ int main() {
     failureCount += derivean::simulation::test::runRadiativeCoolingTests();
     failureCount += derivean::simulation::test::runRadialCoolingTests();
     failureCount += derivean::simulation::test::runRadialSegregationTests();
+    failureCount += derivean::simulation::test::runMixtureCoolingTests();
     testInteriorPropertiesAndInitialPlanetState();
     failureCount += derivean::simulation::test::runPlanetContinuousSampleTests();
     failureCount += derivean::simulation::test::runPhaseEquilibriumAndPassDagTests();
