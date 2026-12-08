@@ -27,6 +27,10 @@
                 <span id="thermal-globe-temperature" class="metric-warm"></span>
             </div>
             <div class="metric-row">
+                <span class="metric-label">Whole-body average</span>
+                <span id="thermal-globe-mean-temperature" class="metric-warm"></span>
+            </div>
+            <div class="metric-row">
                 <span class="metric-label">Body mass</span>
                 <span id="thermal-globe-mass" class="metric-value"></span>
             </div>

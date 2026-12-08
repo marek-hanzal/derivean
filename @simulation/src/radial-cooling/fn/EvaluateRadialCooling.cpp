@@ -44,7 +44,11 @@ RadialCoolingState evaluateRadialCooling(
     double surfaceTemperature = initialTemperature;
     double radiativeFlux = material::computeRadiativeHeatFluxWattsPerSquareMeter(sphere.emissivity, initialTemperature, 0.0);
     if (elapsedSeconds == 0.0 || radiativeFlux == 0.0) {
-        return {{initialTemperature, initialEnergy, 0.0, radiativeFlux}, {observationDepthMeters, initialTemperature, initialTemperature}, 0.0};
+        return {
+            {initialTemperature, initialEnergy, 0.0, radiativeFlux},
+            {observationDepthMeters, initialTemperature, initialTemperature, initialTemperature},
+            0.0,
+        };
     }
 
     // Match the near-boundary resolution to the initial differential radiation resistance, k / (4 epsilon sigma T^3).
@@ -76,6 +80,7 @@ RadialCoolingState evaluateRadialCooling(
             observationDepthMeters,
             initialTemperature - sampleInteriorDrop(shells, initialTemperature - surfaceTemperature, observationDepthMeters),
             initialTemperature - shells.back().temperatureDropKelvin,
+            initialTemperature - interiorLoss / inventory.surfaceEnergyBudget.heatCapacityJoulesPerSquareMeterKelvin,
         },
         interiorLoss,
     };

@@ -71,6 +71,7 @@ int runDesktopWindow(SDL_Window* mainWindow) {
             .isSimulationPaused = worldState.isSimulationPaused,
             .worldElapsedSimulationClock = worldState.elapsedSimulationClock,
             .radiatingBodyMassKilograms = sphere.massKilograms,
+            .radiatingSurfaceTemperatureKelvin = coolingState.surface.temperatureKelvin,
             .interiorTemperatures = coolingState.interior,
             .planetDiagnostics = application::ui::buildCoolingDiagnostics(
                 coolingState, reservoir.initialEnergyJoulesPerSquareMeter, sphere.radiatingAreaSquareMeters

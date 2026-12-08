@@ -170,11 +170,13 @@ void applyTelemetryReportToDocument(
         std::snprintf(formattedText, sizeof(formattedText), "%.4e kg", *massKilograms);
         setDocumentElementText(document, "thermal-globe-mass", formattedText);
     }
-    if (auto* temperature = document.GetElementById("thermal-globe-temperature")) {
-        std::snprintf(formattedText, sizeof(formattedText), "%.1f K", report.planetDiagnostics.meanTemperatureKelvin);
-        temperature->SetInnerRML(formattedText);
+    if (const auto surfaceTemperatureKelvin = report.radiatingSurfaceTemperatureKelvin) {
+        std::snprintf(formattedText, sizeof(formattedText), "%.1f K", *surfaceTemperatureKelvin);
+        setDocumentElementText(document, "thermal-globe-temperature", formattedText);
     }
     if (const auto& interior = report.interiorTemperatures) {
+        std::snprintf(formattedText, sizeof(formattedText), "%.4f K", report.planetDiagnostics.meanTemperatureKelvin);
+        setDocumentElementText(document, "thermal-globe-mean-temperature", formattedText);
         std::snprintf(formattedText, sizeof(formattedText), "%.0f m below surface", interior->observationDepthMeters);
         setDocumentElementText(document, "thermal-globe-probe-label", formattedText);
         std::snprintf(formattedText, sizeof(formattedText), "%.1f K", interior->sampledTemperatureKelvin);

@@ -1,6 +1,6 @@
 # DeRivean architecture
 
-DeRivean is a native desktop voxel physics sandbox. This branch opens a radiating sphere at a uniform initial temperature of 4000 K. The surface cools by radiation, and heat flows through the body by conduction. The Simulation time panel holds Reset and the jumps from one day to a thousand Julian years. Keys 1–3, 5 and 7 also advance time. The inspector shows the temperature at the surface, 10 m below it, and at the center, along with radiative loss and stored energy. The [surface cut archive](surface-cut-reference.md) records historical regression fixtures and layout references.
+DeRivean is a native desktop voxel physics sandbox. This branch opens a radiating sphere at a uniform initial temperature of 4000 K. The surface cools by radiation, and heat flows through the body by conduction. The Simulation time panel holds Reset and the jumps from one day to a thousand Julian years. Keys 1–3, 5 and 7 also advance time. The inspector shows surface temperature, the mass-weighted average, and temperatures at 10 m depth and at the center. The average follows from the thermal energy retained by the body and its constant specific heat capacity. Only visible surface emission contributes to the globe’s brightness. The [surface cut archive](surface-cut-reference.md) records historical regression fixtures and layout references.
 
 On macOS, install the Xcode Metal Toolchain with `xcodebuild -downloadComponent MetalToolchain` so Slang can compile native Metal libraries during the build.
 

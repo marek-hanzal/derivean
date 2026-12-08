@@ -8,7 +8,7 @@ simulation::planet::PlanetDiagnostics buildCoolingDiagnostics(
     double radiatingAreaSquareMeters
 ) noexcept {
     simulation::planet::PlanetDiagnostics diagnostics{};
-    diagnostics.meanTemperatureKelvin = coolingState.surface.temperatureKelvin;
+    diagnostics.meanTemperatureKelvin = coolingState.interior.meanTemperatureKelvin;
     diagnostics.totalThermalEnergyJoules =
         coolingState.surface.storedEnergyJoulesPerSquareMeter * radiatingAreaSquareMeters;
     diagnostics.totalRadiatedEnergyJoules =

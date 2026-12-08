@@ -1,5 +1,6 @@
 #include "GpuContractTests.hpp"
 
+#include "cooling-telemetry/fn/BuildCoolingDiagnostics.hpp"
 #include "input/event/fn/HandleDesktopEvent.hpp"
 #include "input/type/DesktopInputState.hpp"
 #include "input/type/DesktopViewport.hpp"
@@ -46,8 +47,11 @@ bool verifyThermalGlobeTime(const render::device::GraphicsDevice& graphicsDevice
         report.worldElapsedSimulationClock = worldState.elapsedSimulationClock;
         report.isSimulationPaused = worldState.isSimulationPaused;
         report.radiatingBodyMassKilograms = sphere.massKilograms;
-        report.planetDiagnostics.meanTemperatureKelvin = state.surface.temperatureKelvin;
+        report.radiatingSurfaceTemperatureKelvin = state.surface.temperatureKelvin;
         report.interiorTemperatures = state.interior;
+        report.planetDiagnostics = ui::buildCoolingDiagnostics(
+            state, sphere.surfaceEnergyBudget.initialEnergyJoulesPerSquareMeter, sphere.radiatingAreaSquareMeters
+        );
         diagnosticHud.updateTelemetry(report);
     };
     const auto click = [&](const char* identifier) {
@@ -74,13 +78,19 @@ bool verifyThermalGlobeTime(const render::device::GraphicsDevice& graphicsDevice
     publish();
     auto* time = document->GetElementById("simulation-time");
     auto* temperature = document->GetElementById("thermal-globe-temperature");
+    auto* meanTemperature = document->GetElementById("thermal-globe-mean-temperature");
     auto* mass = document->GetElementById("thermal-globe-mass");
     auto* subsurface = document->GetElementById("thermal-globe-probe-temperature");
     auto* center = document->GetElementById("thermal-globe-center-temperature");
     const bool passed = time != nullptr && temperature != nullptr && mass != nullptr &&
-        subsurface != nullptr && center != nullptr &&
+        meanTemperature != nullptr && subsurface != nullptr && center != nullptr &&
         mass->GetInnerRML() == "3.2496e+24 kg" &&
         time->GetInnerRML() == "0.0 s" && temperature->GetInnerRML() == "4000.0 K" &&
+        meanTemperature->GetInnerRML() == "4000.0000 K" &&
+        click("jump-one-day") && worldState.elapsedSimulationSeconds == 86400.0 &&
+        time->GetInnerRML() == "1.00 d" && temperature->GetInnerRML() == "814.3 K" &&
+        meanTemperature->GetInnerRML() == "3999.9994 K" &&
+        click("reset-time") &&
         click("jump-hundred-days") && worldState.elapsedSimulationSeconds == 100.0 * 86400.0 &&
         time->GetInnerRML() == "100.00 d" && temperature->GetInnerRML() == "467.5 K" &&
         click("reset-time") && worldState.elapsedSimulationSeconds == 0.0 &&
