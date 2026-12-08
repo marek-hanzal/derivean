@@ -60,6 +60,7 @@ bool showCompression(Rml::ElementDocument& document, Rml::Element& specimen, dou
         response->shorteningMeters, response->elasticEnergyJoules);
     setDocumentElementNumber(document, "sample-loaded-thickness", "%.5f mm", (lengthMeters - response->shorteningMeters) * 1e3);
     constexpr double referenceStrain = elasticSampleReferenceStressPascals / youngModulus;
+    // The reference load shortens the drawing by 12% of its unloaded height so its effect is visible.
     constexpr double referenceDrawingShorteningPercent = 12.0;
     const double shorteningPercent = referenceDrawingShorteningPercent * response->compressiveStrain / referenceStrain;
     char topPosition[32];

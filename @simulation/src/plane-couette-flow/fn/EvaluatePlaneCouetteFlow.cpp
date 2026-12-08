@@ -17,8 +17,8 @@ std::optional<PlaneCouetteResponse> evaluatePlaneCouetteFlow(PlaneCouetteInput i
     const double stationaryWallForce = shearStress * input.wallAreaSquareMeters;
     // At steady state the drive balances the opposite drag on the moving wall.
     const double drivingWallPower = stationaryWallForce * input.movingWallSpeedMetersPerSecond;
-    const double gapVolume = input.wallAreaSquareMeters * input.gapMeters;
-    const double viscousHeating = input.dynamicViscosityPascalSeconds * (velocityGradient * velocityGradient) * gapVolume;
+    // Integrate stress times velocity gradient over the gap without squaring a tiny gradient.
+    const double viscousHeating = stationaryWallForce * (velocityGradient * input.gapMeters);
     if (!std::isfinite(drivingWallPower) || !std::isfinite(viscousHeating)) {
         return std::nullopt;
     }

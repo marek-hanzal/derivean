@@ -48,10 +48,14 @@ std::optional<MixtureEnthalpyTable> buildMixtureEnthalpyTable(
         MixtureEnthalpyKnot knot{.temperatureKelvin = temperature};
         knot.constituents.reserve(materials.size());
         for (const auto& material : materials) {
-            knot.constituents.push_back({
+            const SpecificEnthalpyLimits limits{
                 computeConstituentSpecificEnthalpyJoulesPerKilogram(material, {temperature, 0.0}, referenceTemperatureKelvin),
                 computeConstituentSpecificEnthalpyJoulesPerKilogram(material, {temperature, 1.0}, referenceTemperatureKelvin),
-            });
+            };
+            if (!std::isfinite(limits.solidSideJoulesPerKilogram) || !std::isfinite(limits.liquidSideJoulesPerKilogram)) {
+                return std::nullopt;
+            }
+            knot.constituents.push_back(limits);
         }
         table.knots.push_back(std::move(knot));
     }

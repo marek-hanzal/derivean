@@ -39,11 +39,7 @@ namespace {
         inwardUnforcedTemperatureKelvin = trial.unforcedTemperatureKelvin;
         inwardResponse = trial.outwardFluxResponseSquareMeterKelvinsPerWatt;
     }
-    const double surfaceAvailable = iteration.front().unforcedTemperatureKelvin;
-    if (!std::isfinite(surfaceAvailable) || surfaceAvailable < 0.0) {
-        return std::nullopt;
-    }
-    return radiatingSurface::solveRadiatingSurfaceTemperature(surfaceAvailable,
+    return radiatingSurface::solveRadiatingSurfaceTemperature(iteration.front().unforcedTemperatureKelvin,
         surfaceResistance + iteration.front().outwardFluxResponseSquareMeterKelvinsPerWatt, emissivity);
 }
 

@@ -56,6 +56,11 @@ int runPlaneCouetteFlowTests() {
     check(stopped && stoppedSample && stopped->drivingWallPowerWatts == 0.0 && stopped->viscousHeatingWatts == 0.0 &&
         stoppedSample->lateralDisplacementMeters == 0.0 && stoppedSample->elasticEnergyJoules == 0.0,
         "Stopping the wall removes both viscous heating and elastic loading");
+    const auto tinyGradient = evaluatePlaneCouetteFlow({1e100, 1e200, 1e200, 1e-100});
+    const auto stoppedWideGap = evaluatePlaneCouetteFlow({1e200, 1e200, 1.0, 0.0});
+    check(tinyGradient && std::abs(tinyGradient->viscousHeatingWatts / 1e100 - 1.0) < 1e-14 &&
+        stoppedWideGap && stoppedWideGap->viscousHeatingWatts == 0.0,
+        "the energy integral handles a tiny gradient and a stopped wall without forming gap volume");
     check(!evaluatePlaneCouetteFlow({0.0, 0.0005, 8.0, 0.01}) &&
         !evaluatePlaneCouetteFlow({0.002, -0.0005, 8.0, 0.01}) &&
         !evaluatePlaneCouetteFlow({0.002, 0.0005, 0.0, 0.01}) &&

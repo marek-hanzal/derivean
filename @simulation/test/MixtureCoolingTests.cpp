@@ -9,6 +9,7 @@
 #include <array>
 #include <cmath>
 #include <cstdio>
+#include <limits>
 
 namespace derivean::simulation::test {
 
@@ -59,6 +60,22 @@ bool verifiesPreparedMixtureEnthalpy() {
         !buildMixtureEnthalpyTable(materials, 250.0);
 }
 
+bool rejectsUnrepresentableEnthalpy() {
+    using namespace mixtureCooling;
+    constexpr double largeFinite = std::numeric_limits<double>::max() / 2.0;
+    constexpr std::array overflowingMaterial{
+        materialEnthalpy::MaterialEnthalpyProperties{4.0, 4.0, {2.0, largeFinite, largeFinite}},
+    };
+    constexpr std::array materials{
+        materialEnthalpy::MaterialEnthalpyProperties{1000.0, 1000.0, {1800.0, 1800.0, 400000.0}},
+    };
+    const auto table = buildMixtureEnthalpyTable(materials, 0.0);
+    constexpr std::array largeMasses{1e303};
+    return !buildMixtureEnthalpyTable(overflowingMaterial, 0.0) && table &&
+        !equilibrateMixtureEnthalpy(*table, largeMasses, largeFinite, 0) &&
+        !equilibrateMixtureEnthalpy(*table, largeMasses, largeFinite, table->knots.size());
+}
+
 } // namespace
 
 int runMixtureCoolingTests() {
@@ -70,6 +87,7 @@ int runMixtureCoolingTests() {
             std::fprintf(stderr, "Mixture cooling: %s\n", message);
         }
     };
+    expect(rejectsUnrepresentableEnthalpy(), "specific and weighted knot overflow is rejected with or without a search hint");
     const auto run = [](double heatRemovedJoules) {
         return evaluateMixtureCooling(referenceIronSilicateMixture, referenceMixtureInitialKelvin,
             referenceMixtureMinimumKelvin, heatRemovedJoules);

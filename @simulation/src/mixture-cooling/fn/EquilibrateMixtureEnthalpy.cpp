@@ -28,6 +28,10 @@ struct WeightedEnthalpyKnot {
     return weighted;
 }
 
+[[nodiscard]] bool hasFiniteEnthalpy(const WeightedEnthalpyKnot& knot) noexcept {
+    return std::isfinite(knot.solidSideJoules) && std::isfinite(knot.liquidSideJoules);
+}
+
 // At a plateau both endpoints retain zero slope. A regular knot belongs to the interval above it.
 [[nodiscard]] bool atOrBelowKnot(double enthalpyJoules, const WeightedEnthalpyKnot& knot) noexcept {
     return enthalpyJoules < knot.liquidSideJoules ||
@@ -63,6 +67,9 @@ std::optional<MixtureEquilibrium> equilibrateMixtureEnthalpy(
     auto lower = reference;
     while (upperIndex > 0) {
         const auto previous = weighKnot(knots[upperIndex - 1], massesKilograms);
+        if (!hasFiniteEnthalpy(previous)) {
+            return std::nullopt;
+        }
         if (!atOrBelowKnot(enthalpyJoules, previous)) {
             lower = previous;
             break;
@@ -71,6 +78,9 @@ std::optional<MixtureEquilibrium> equilibrateMixtureEnthalpy(
     }
     for (; upperIndex < knots.size(); ++upperIndex) {
         const auto upper = weighKnot(knots[upperIndex], massesKilograms);
+        if (!hasFiniteEnthalpy(upper)) {
+            return std::nullopt;
+        }
         if (atOrBelowKnot(enthalpyJoules, upper)) {
             if (upper.liquidSideJoules > upper.solidSideJoules && enthalpyJoules >= upper.solidSideJoules) {
                 const double meltFraction = (enthalpyJoules - upper.solidSideJoules) /

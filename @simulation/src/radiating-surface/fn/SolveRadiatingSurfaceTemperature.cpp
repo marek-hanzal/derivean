@@ -2,11 +2,16 @@
 
 #include "material/fn/BlackbodyRadiation.hpp"
 
+#include <cmath>
 #include <numeric>
 
 namespace derivean::simulation::radiatingSurface {
 
-double solveRadiatingSurfaceTemperature(double availableTemperatureKelvin, double resistance, double emissivity) noexcept {
+std::optional<double> solveRadiatingSurfaceTemperature(double availableTemperatureKelvin, double resistance, double emissivity) noexcept {
+    if (!std::isfinite(availableTemperatureKelvin) || availableTemperatureKelvin < 0.0 ||
+        !std::isfinite(resistance) || resistance < 0.0 || !std::isfinite(emissivity) || emissivity < 0.0) {
+        return std::nullopt;
+    }
     if (emissivity == 0.0 || resistance == 0.0) {
         return availableTemperatureKelvin;
     }

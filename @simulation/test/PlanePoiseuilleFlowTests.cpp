@@ -72,6 +72,11 @@ int runPlanePoiseuilleFlowTests() {
         !evaluatePlanePoiseuilleFlow({0.002, 0.02, 0.01, 0.0, 1200.0}) &&
         !evaluatePlanePoiseuilleFlow({0.002, 0.02, 0.01, 2.0, std::numeric_limits<double>::max()}),
         "The channel rejects invalid dimensions, viscosity and non-finite solutions");
+    const auto tinyGradient = evaluatePlanePoiseuilleFlow({1.0, 1e100, 1e200, 1e200, 1e100});
+    const auto stoppedWideGap = evaluatePlanePoiseuilleFlow({1e200, 1.0, 1e200, 1.0, 0.0});
+    check(tinyGradient && std::abs(tinyGradient->viscousHeatingWatts / (1e100 / 12.0) - 1.0) < 1e-14 &&
+        stoppedWideGap && stoppedWideGap->viscousHeatingWatts == 0.0,
+        "the energy integral handles a tiny gradient and zero pressure without squaring or forming gap volume");
     return failures;
 }
 

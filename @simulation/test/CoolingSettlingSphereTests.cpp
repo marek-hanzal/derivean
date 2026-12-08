@@ -63,6 +63,9 @@ bool verifiesConnectedSolidLayer() {
     shells.front().constituentsPerSquareMeter[1].massKilograms = 300.0;
 
     configuration.carrierEnthalpy.fusion.liquidusKelvin = solidusKelvin;
+    shells[1].equilibrium = {std::nextafter(solidusKelvin, hotKelvin), 1.0};
+    const bool fullyMolten = measuredDepth(coldKelvin) == shellWidthMeters;
+    const bool invalidSurface = measuredDepth(std::numeric_limits<double>::quiet_NaN()) == 0.0;
     shells[1].equilibrium = {solidusKelvin, 0.0};
     const bool solidAtMeltingPoint = measuredDepth(coldKelvin) == radiusMeters;
     shells[1].equilibrium.isothermalMeltFraction = 0.1;
@@ -72,7 +75,7 @@ bool verifiesConnectedSolidLayer() {
     shells.front().equilibrium = {solidusKelvin, 0.1};
     const bool meltingSurface = measuredDepth(coldKelvin) == 0.0;
     return fullAndHot && continuousCrossing && carrierGap && bareSurface &&
-        solidAtMeltingPoint && partlyMolten && mostlyMolten && meltingSurface;
+        solidAtMeltingPoint && partlyMolten && mostlyMolten && fullyMolten && invalidSurface && meltingSurface;
 }
 
 } // namespace

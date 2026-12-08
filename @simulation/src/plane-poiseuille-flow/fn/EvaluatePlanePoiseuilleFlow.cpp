@@ -13,6 +13,10 @@ std::optional<PlanePoiseuilleResponse> evaluatePlanePoiseuilleFlow(PlanePoiseuil
         return std::nullopt;
     }
 
+    if (input.inletMinusOutletPressurePascals == 0.0) {
+        return PlanePoiseuilleResponse{};
+    }
+
     const double openingArea = input.channelWidthMeters * input.gapMeters;
     const double wallArea = input.channelWidthMeters * input.channelLengthMeters;
     const double pressureDropPerMeter = input.inletMinusOutletPressurePascals / input.channelLengthMeters;
@@ -26,8 +30,8 @@ std::optional<PlanePoiseuilleResponse> evaluatePlanePoiseuilleFlow(PlanePoiseuil
     const double pressurePower = input.inletMinusOutletPressurePascals * volumeFlow;
     // The velocity derivative varies linearly from +wallVelocityGradient to its negative.
     // Its mean square across the gap is one third of the wall value squared.
-    const double viscousHeating = input.dynamicViscosityPascalSeconds *
-        (wallVelocityGradient * wallVelocityGradient / 3.0) * (openingArea * input.channelLengthMeters);
+    // Integrate using wall force and the velocity scale across the gap.
+    const double viscousHeating = forceOnEachWall * (centerlineSpeed * (4.0 / 3.0));
     if (!std::isfinite(centerlineSpeed) || !std::isfinite(volumeFlow) || !std::isfinite(wallShearStress) ||
         !std::isfinite(forceOnEachWall) || !std::isfinite(pressureForce) ||
         !std::isfinite(pressurePower) || !std::isfinite(viscousHeating)) {

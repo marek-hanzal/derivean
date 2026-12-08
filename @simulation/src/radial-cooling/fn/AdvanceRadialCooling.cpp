@@ -81,14 +81,14 @@ std::optional<double> advanceRadialCooling(
         }
 
         const double availableTemperatureKelvin = sphere.initialTemperatureKelvin - surfaceShell.unforcedDropKelvin;
-        if (!std::isfinite(availableTemperatureKelvin) || availableTemperatureKelvin < 0.0) {
-            return std::nullopt;
-        }
-        const double surfaceTemperatureKelvin = radiatingSurface::solveRadiatingSurfaceTemperature(
+        const auto surfaceTemperatureKelvin = radiatingSurface::solveRadiatingSurfaceTemperature(
             availableTemperatureKelvin, surfaceResponse + surfaceResistance, sphere.emissivity
         );
+        if (!surfaceTemperatureKelvin) {
+            return std::nullopt;
+        }
         const double surfaceRadiation = material::computeRadiativeHeatFluxWattsPerSquareMeter(
-            sphere.emissivity, surfaceTemperatureKelvin, 0.0
+            sphere.emissivity, *surfaceTemperatureKelvin, 0.0
         );
         bool converged = true;
         const auto updateShell = [&](RadialThermalShell& shell, double outwardContributionKelvin) {
