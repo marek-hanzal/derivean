@@ -25,6 +25,8 @@ References to the retired local surface, shadow cascades, and anchor reprojectio
   - **Informs:** The constant-density pressure difference from reservoir heads in `@simulation/src/hydrostatic-head/fn/ComputeHydrostaticHeadPressure.hpp`.
 - **Ling, S. J., Sanny, J., & Moebs, W. (2016).** *University Physics, Volume 1.* OpenStax. [§9.3 Conservation of Linear Momentum](https://openstax.org/books/university-physics-volume-1/pages/9-3-conservation-of-linear-momentum).
   - **Informs:** The paired impulses for fixed masses in `@simulation/src/viscous-momentum-exchange/fn/AdvanceViscousMomentum.cpp`. Newtonian traction uses the same constant-viscosity law as the Couette fixture.
+- **Mungan, C. E., & Sheldon-Coulson, G. A. (2021).** *Liquid oscillating in a U-tube of variable cross section*. European Journal of Physics, 42(2), 025008. [DOI](https://doi.org/10.1088/1361-6404/abcba0).
+  - **Informs:** Incompressible continuity, sectional kinetic energy and the gravitational driving head in `@simulation/src/connected-liquid-columns/fn/AdvanceConnectedLiquidColumns.cpp`. The fixture specializes the one-dimensional approximation to equal vertical sections and one uniform horizontal passage.
 
 ## Planetary Geometry & Numerical Methods
 
