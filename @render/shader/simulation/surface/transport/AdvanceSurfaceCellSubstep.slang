@@ -6,6 +6,7 @@
 #include "simulation/material/PhaseEquilibrium.slang"
 #include "simulation/DoubleSingleCommon.slang"
 #include "simulation/ContinuumViscosity.slang"
+#include "simulation/math/CoriolisRotation.slang"
 #include "simulation/radiation/RadiativeBudgetArithmetic.slang"
 
 SurfaceCellState advanceSurfaceCellSubstep(
@@ -123,11 +124,11 @@ SurfaceCellState advanceSurfaceCellSubstep(
         updatedMomentumEast = centerState.depthMomentumTemperature.y + stepSeconds * momentumEastRate;
         updatedMomentumNorth = centerState.depthMomentumTemperature.z + stepSeconds * momentumNorthRate;
 
-        // Slice 3: Exact energy-conserving local f-plane Coriolis rotation (f = 2 * Omega * sin(latitude)).
+        // Slice 3: Energy-conserving local f-plane Coriolis rotation (f = 2 * Omega * sin(latitude)).
         if (coriolisParameter != 0.0) {
             const float rotationAngle = coriolisParameter * stepSeconds;
-            const float cosineAngle = cos(rotationAngle);
-            const float sineAngle = sin(rotationAngle);
+            float cosineAngle, sineAngle;
+            computeCoriolisRotationCoefficients(rotationAngle, cosineAngle, sineAngle);
             const float rotatedMomentumEast = cosineAngle * updatedMomentumEast + sineAngle * updatedMomentumNorth;
             const float rotatedMomentumNorth = -sineAngle * updatedMomentumEast + cosineAngle * updatedMomentumNorth;
             updatedMomentumEast = rotatedMomentumEast;
