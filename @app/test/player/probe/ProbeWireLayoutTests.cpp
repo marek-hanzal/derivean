@@ -1,4 +1,4 @@
-#include "clock/replay/BudgetedReplayScenarios.hpp"
+#include "player/probe/ProbeWireLayoutTests.hpp"
 
 #include "device/service/GraphicsDevice.hpp"
 #include "gpu/constant/GpuSurfaceDomainConstants.hpp"

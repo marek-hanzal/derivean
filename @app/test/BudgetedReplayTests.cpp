@@ -1,6 +1,25 @@
 #include "GpuContractTests.hpp"
 
-#include "clock/replay/BudgetedReplayScenarios.hpp"
+#include "player/probe/ArrivalGroundProbeTests.hpp"
+#include "player/probe/ProbeWireLayoutTests.hpp"
+#include "player/probe/ResetGroundProbeRetryTests.hpp"
+#include "player/teleport/ArrivalTeleportProbeTests.hpp"
+#include "surface/landing/LandingInteriorUploadRollbackTests.hpp"
+#include "surface/landing/LandingSpatialUploadRollbackTests.hpp"
+#include "surface/landing/LiveLandingRollbackParityTests.hpp"
+#include "surface/landing/UninitializedLandingRollbackTests.hpp"
+#include "surface/persistence/DepartureCapturePartialOverwriteTests.hpp"
+#include "surface/persistence/DepartureCaptureTimingTests.hpp"
+#include "surface/reanchor/LiveReanchorEvolutionRollbackTests.hpp"
+#include "surface/reanchor/PausedReanchorProbeRollbackTests.hpp"
+#include "surface/reanchor/ReanchorInteriorUploadRollbackTests.hpp"
+#include "surface/reanchor/ReanchorLedgerCommitRollbackTests.hpp"
+#include "surface/reanchor/ReanchorPipelineRollbackTests.hpp"
+#include "surface/replay/DetourReplayTimingTests.hpp"
+#include "surface/replay/LongReplayHistoryPreparationTests.hpp"
+#include "surface/replay/QueuedRedirectTimingTests.hpp"
+#include "surface/replay/ReplayFenceTimingTests.hpp"
+#include "surface/replay/ReplayFrameBudgetTests.hpp"
 
 #include <cstdio>
 

@@ -1,5 +1,5 @@
 // One departure capture and replay fixture measures the budget, then checks the captured snapshot and interrupted landing (274 lines).
-#include "clock/replay/BudgetedReplayScenarios.hpp"
+#include "surface/persistence/DepartureCaptureTimingTests.hpp"
 
 #include "device/service/GraphicsDevice.hpp"
 #include "gpu/constant/GpuSurfaceDomainConstants.hpp"

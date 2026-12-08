@@ -1,5 +1,5 @@
 // The faulted reset probe and a clean reset share the same stepped landing and compare ground publication (276 lines).
-#include "clock/replay/BudgetedReplayScenarios.hpp"
+#include "player/probe/ResetGroundProbeRetryTests.hpp"
 
 #include "simulation/service/GpuSimulationEngine.hpp"
 #include "frame/fn/RecordGpuSimulationFrame.hpp"

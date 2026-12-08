@@ -10,6 +10,5 @@ bool verifyCancelledReplayLedger(const render::device::GraphicsDevice& graphicsD
 
 bool verifyPausedReplayRollback(const render::device::GraphicsDevice& graphicsDevice);
 bool verifyRunningReplayRollback(const render::device::GraphicsDevice& graphicsDevice);
-bool verifyDesktopSchedulerRollback(const render::device::GraphicsDevice& graphicsDevice);
 
 } // namespace derivean::application::test::surface::persistence

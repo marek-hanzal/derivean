@@ -1,4 +1,4 @@
-#include "clock/replay/BudgetedReplayScenarios.hpp"
+#include "surface/replay/ReplayFrameBudgetTests.hpp"
 
 #include "device/service/GraphicsDevice.hpp"
 #include "simulation/service/GpuSimulationEngine.hpp"

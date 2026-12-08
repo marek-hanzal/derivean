@@ -1,5 +1,5 @@
 // One host-boundary crossing verifies all authoritative GPU resources through a single injected failure and retry (469 lines).
-#include "clock/replay/BudgetedReplayScenarios.hpp"
+#include "surface/reanchor/ReanchorLedgerCommitRollbackTests.hpp"
 #include "surface/reanchor/LiveShiftRollbackFixture.hpp"
 
 #include "device/service/GraphicsDevice.hpp"

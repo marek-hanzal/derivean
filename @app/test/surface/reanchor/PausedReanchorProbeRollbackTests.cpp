@@ -1,4 +1,4 @@
-#include "clock/replay/BudgetedReplayScenarios.hpp"
+#include "surface/reanchor/PausedReanchorProbeRollbackTests.hpp"
 #include "surface/reanchor/LiveShiftRollbackFixture.hpp"
 
 #include "device/service/GraphicsDevice.hpp"

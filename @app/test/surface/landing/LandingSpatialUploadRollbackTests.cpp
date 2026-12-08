@@ -1,5 +1,5 @@
 // One nearby landing compares a mandatory spatial upload failure and a clean retry against every committed GPU resource (304 lines).
-#include "clock/replay/BudgetedReplayScenarios.hpp"
+#include "surface/landing/LandingSpatialUploadRollbackTests.hpp"
 
 #include "device/service/GraphicsDevice.hpp"
 #include "gpu/constant/GpuSurfaceDomainConstants.hpp"

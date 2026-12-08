@@ -1,4 +1,4 @@
-#include "clock/replay/BudgetedReplayScenarios.hpp"
+#include "surface/replay/DetourReplayTimingTests.hpp"
 
 #include "device/service/GraphicsDevice.hpp"
 #include "gpu/type/GpuSurfaceCellState.hpp"

@@ -1,5 +1,5 @@
 // The warm-slot fixture verifies a failed slice and replay before testing allocation reuse (258 lines).
-#include "clock/replay/BudgetedReplayScenarios.hpp"
+#include "surface/persistence/DepartureCapturePartialOverwriteTests.hpp"
 
 #include "simulation/service/GpuSimulationEngine.hpp"
 #include "frame/fn/RecordGpuSimulationFrame.hpp"

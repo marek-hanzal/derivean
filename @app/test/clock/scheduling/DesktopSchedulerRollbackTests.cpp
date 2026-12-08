@@ -1,4 +1,4 @@
-#include "surface/persistence/DepartureLedgerScenarios.hpp"
+#include "clock/scheduling/DesktopSchedulerRollbackTests.hpp"
 
 #include "surface/persistence/DepartureLedgerFixture.hpp"
 
@@ -20,7 +20,7 @@
 #include <cstring>
 #include <vector>
 
-namespace derivean::application::test::surface::persistence {
+namespace derivean::application::test::clock::scheduling {
 
 bool verifyDesktopSchedulerRollback(const render::device::GraphicsDevice& graphicsDevice) {
     // Branch 5 (#107 review P2 desktop beginFrameSubmission + micro-step scheduler rollback):
@@ -210,7 +210,7 @@ bool verifyDesktopSchedulerRollback(const render::device::GraphicsDevice& graphi
              cleanSchedulerMantleStates.size() * sizeof(engine::gpu::GpuPlanetMantleLayerState)
          ) == 0);
     if (!schedulerStateExact ||
-        !verifyAllDomainsBitIdentical(
+        !surface::persistence::verifyAllDomainsBitIdentical(
             "desktop scheduler cancelled-submission vs clean run",
             cleanSchedulerSurfaceStates,
             cancelledSchedulerSurfaceStates,
@@ -230,4 +230,4 @@ bool verifyDesktopSchedulerRollback(const render::device::GraphicsDevice& graphi
     return true;
 }
 
-} // namespace derivean::application::test::surface::persistence
+} // namespace derivean::application::test::clock::scheduling
