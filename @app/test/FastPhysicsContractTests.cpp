@@ -4,6 +4,7 @@
 #include "simulation/service/GpuSimulationEngine.hpp"
 #include "world/type/SimulationWorldState.hpp"
 #include "GpuContractTests.hpp"
+#include "GpuRunnerDeviceFailureContractTests.hpp"
 #include "LiveSimulationSchedulerTests.hpp"
 #include "LongitudeSignContractTests.hpp"
 #include "ProductionPassPlanContractTests.hpp"
@@ -28,8 +29,11 @@
 
 namespace derivean::application::test {
 
-bool verifyFastPhysicsAndMathContracts(const render::device::GraphicsDevice& graphicsDevice) {
+bool verifyFastPhysicsAndMathContracts(render::device::GraphicsDevice& graphicsDevice) {
     if (!verifyLiveSimulationScheduler()) {
+        return false;
+    }
+    if (!verifyGpuRunnerDeviceFailureContract(graphicsDevice)) {
         return false;
     }
 

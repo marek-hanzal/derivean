@@ -27,7 +27,7 @@ bool verifyInteriorThermalEngineAndCrustGrowth93(const render::device::GraphicsD
 bool verifySiderealStarSampling(const render::device::GraphicsDevice& graphicsDevice);
 bool verifyGeologicalWarpOverlaysAndAblation97(const render::device::GraphicsDevice& graphicsDevice);
 bool verifyOrbitalWarpWorkBudget(const render::device::GraphicsDevice& graphicsDevice);
-bool verifyFastPhysicsAndMathContracts(const render::device::GraphicsDevice& graphicsDevice);
+bool verifyFastPhysicsAndMathContracts(render::device::GraphicsDevice& graphicsDevice);
 bool verifyPlanetAuthorityAndResetRetry(const render::device::GraphicsDevice& graphicsDevice);
 
 } // namespace derivean::application::test

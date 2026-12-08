@@ -6,30 +6,27 @@
 #include "DesktopMapResizeTests.hpp"
 #include "FlatMapProjectionContractTests.hpp"
 #include "GpuContractTests.hpp"
+#include "GpuRunnerDeviceFailureContractTests.hpp"
 #include "OrbitalGlobePickingTests.hpp"
 #include "ProductionPassPlanContractTests.hpp"
 #include "SmallAngleCoriolisTests.hpp"
 #include "clock/radiation/RadiationClockChecks.hpp"
 #include "clock/radiation/RadiativePhaseBoundaryTests.hpp"
-#include "sky/OrbitalAtmosphereTransportTests.hpp"
 #include "clock/scheduling/DesktopSchedulerRollbackTests.hpp"
+#include "device/service/GraphicsDevice.hpp"
+#include "runner/fn/GpuDeviceFailureDetection.hpp"
+#include "runner/service/ScopedGpuErrorObserver.hpp"
+#include "sky/OrbitalAtmosphereTransportTests.hpp"
 
+#include <SDL3/SDL_error.h>
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
-#include <iterator>
+#include <string>
 #include <string_view>
 
 namespace derivean::application::test {
 namespace {
-
-struct GpuContractSuite {
-    std::string_view selector;
-    const char* fullTimingLabel;
-    bool (*run)(const GpuContractContext&);
-    bool reportInSummary = false;
-    std::string_view selectorAlias{};
-};
 
 template <auto verify>
 bool runDeviceContract(const GpuContractContext& context) {
@@ -41,6 +38,17 @@ bool runWindowContract(const GpuContractContext& context) {
     return verify(context.window);
 }
 
+std::string_view resolveSuiteTargetName(const GpuContractSuite& suite) noexcept {
+    if (!suite.selector.empty()) {
+        return suite.selector;
+    }
+    if (suite.fullTimingLabel != nullptr) {
+        return std::string_view(suite.fullTimingLabel);
+    }
+    return "<unnamed-suite>";
+}
+
+// Full-suite order is preserved for comparison of reports and benchmark receipts.
 constexpr GpuContractSuite suites[]{
     {"depth-target-resize", "depthTargetResize296", runDeviceContract<verifyDepthTargetResize>},
     {"radiative", "radiativeSlice1And76", runDeviceContract<verifyRadiativeCoolingAndDeepTimeJump>, true},
@@ -69,6 +77,7 @@ constexpr GpuContractSuite suites[]{
     {"scheduler-rollback", "schedulerRollback107", runDeviceContract<clock::scheduling::verifyDesktopSchedulerRollback>},
     {"planet-authority", "planetAuthority381", runDeviceContract<verifyPlanetAuthorityAndResetRetry>},
     {"fast", {}, runDeviceContract<verifyFastPhysicsAndMathContracts>},
+    {"gpu-runner-device-failure", {}, runDeviceContract<verifyGpuRunnerDeviceFailureContract>},
     {"live-phase-optics", {}, runDeviceContract<verifyLivePhaseOptics>},
     {"orbital-jump", {}, runDeviceContract<verifyOrbitalWarpWorkBudget>},
     {"hud-clock", {}, runDeviceContract<verifyHudSnapshotClock>},
@@ -79,39 +88,151 @@ constexpr GpuContractSuite suites[]{
 
 } // namespace
 
-bool runSelectedGpuContract(const char* selector, const GpuContractContext& context) {
-    const auto start = std::chrono::steady_clock::now();
-    const std::string_view name(selector);
-    const auto suite = std::find_if(std::begin(suites), std::end(suites), [&](const GpuContractSuite& entry) {
-        return !name.empty() && (name == entry.selector || name == entry.selectorAlias);
+std::span<const GpuContractSuite> productionGpuContractSuites() noexcept {
+    return suites;
+}
+
+bool executeSelectedGpuContract(
+    std::span<const GpuContractSuite> suiteTable,
+    const char* selector,
+    const GpuContractContext& context,
+    const GpuRunnerOperations& operations
+) {
+    const auto startTime = std::chrono::steady_clock::now();
+    const std::string_view requestedName = selector != nullptr ? std::string_view(selector) : std::string_view{};
+    const auto suite = std::find_if(suiteTable.begin(), suiteTable.end(), [&](const GpuContractSuite& entry) {
+        return !requestedName.empty() && (requestedName == entry.selector || requestedName == entry.selectorAlias);
     });
     bool passed = false;
-    if (suite == std::end(suites)) {
-        std::fprintf(stderr, "[test-gpu] unknown --only suite: %s\n", selector);
+    if (suite == suiteTable.end()) {
+        if (operations.emitConsoleProgress) {
+            std::fprintf(stderr, "[test-gpu] unknown --only suite: %s\n", selector != nullptr ? selector : "<null>");
+        }
+    } else if (context.graphicsDevice.deviceHandle() == nullptr) {
+        const GpuDeviceFailureReport failureReport = evaluateGpuFailureAfterFailedTarget(
+            nullptr,
+            resolveSuiteTargetName(*suite),
+            "device-handle",
+            "GPU device handle is null",
+            true,
+            operations
+        );
+        emitGpuDeviceFailureReport(failureReport, operations);
     } else {
-        passed = suite->run(context);
+        std::string observedError;
+        {
+            ScopedGpuErrorObserver errorObserver(operations.forwardObservedGpuLogs);
+            SDL_ClearError();
+            passed = suite->run(context);
+            if (!passed) {
+                observedError = resolveObservedGpuError(errorObserver);
+            }
+        }
+        if (!passed) {
+            const GpuDeviceFailureReport failureReport = evaluateGpuFailureAfterFailedTarget(
+                context.graphicsDevice.deviceHandle(),
+                resolveSuiteTargetName(*suite),
+                "suite-execution",
+                observedError,
+                false,
+                operations
+            );
+            if (failureReport.confirmed) {
+                emitGpuDeviceFailureReport(failureReport, operations);
+            }
+        }
     }
-    const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
-    std::printf("[test-gpu] suite=%s result=%s elapsed=%.2fs\n", selector, passed ? "PASS" : "FAIL", seconds);
+    const double elapsedSeconds =
+        std::chrono::duration<double>(std::chrono::steady_clock::now() - startTime).count();
+    if (operations.emitConsoleProgress) {
+        std::printf(
+            "[test-gpu] suite=%s result=%s elapsed=%.2fs\n",
+            selector != nullptr ? selector : "<null>",
+            passed ? "PASS" : "FAIL",
+            elapsedSeconds
+        );
+    }
     return passed;
 }
 
-GpuContractResults runFullGpuContracts(const GpuContractContext& context) {
+GpuContractResults executeFullGpuContractSuites(
+    std::span<const GpuContractSuite> suiteTable,
+    const GpuContractContext& context,
+    const GpuRunnerOperations& operations
+) {
     GpuContractResults results;
-    for (const auto& suite : suites) {
+    for (const auto& suite : suiteTable) {
         if (suite.fullTimingLabel == nullptr) {
             continue;
         }
-        const auto start = std::chrono::steady_clock::now();
-        const bool passed = suite.run(context);
-        const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
-        std::printf("[test-gpu] timing %-22s = %5.2fs (%s)\n", suite.fullTimingLabel, seconds, passed ? "PASS" : "FAIL");
+        if (context.graphicsDevice.deviceHandle() == nullptr) {
+            results.passed = false;
+            results.abortedByDeviceFailure = true;
+            results.deviceFailure = evaluateGpuFailureAfterFailedTarget(
+                nullptr,
+                resolveSuiteTargetName(suite),
+                "device-handle",
+                "GPU device handle is null",
+                true,
+                operations
+            );
+            emitGpuDeviceFailureReport(results.deviceFailure, operations);
+            break;
+        }
+        const auto startTime = std::chrono::steady_clock::now();
+        bool passed = false;
+        std::string observedError;
+        {
+            ScopedGpuErrorObserver errorObserver(operations.forwardObservedGpuLogs);
+            SDL_ClearError();
+            passed = suite.run(context);
+            if (!passed) {
+                observedError = resolveObservedGpuError(errorObserver);
+            }
+        }
+        const double elapsedSeconds =
+            std::chrono::duration<double>(std::chrono::steady_clock::now() - startTime).count();
+        if (operations.emitConsoleProgress) {
+            std::printf(
+                "[test-gpu] timing %-22s = %5.2fs (%s)\n",
+                suite.fullTimingLabel,
+                elapsedSeconds,
+                passed ? "PASS" : "FAIL"
+            );
+        }
         results.passed &= passed;
         if (suite.reportInSummary) {
             results.summaryResults.emplace_back(suite.fullTimingLabel, passed);
         }
+        if (passed) {
+            continue;
+        }
+
+        // Only probe device health after a suite actually fails; healthy suites remain asynchronous.
+        const GpuDeviceFailureReport failureReport = evaluateGpuFailureAfterFailedTarget(
+            context.graphicsDevice.deviceHandle(),
+            resolveSuiteTargetName(suite),
+            "suite-execution",
+            observedError,
+            false,
+            operations
+        );
+        if (failureReport.confirmed) {
+            results.abortedByDeviceFailure = true;
+            results.deviceFailure = failureReport;
+            emitGpuDeviceFailureReport(results.deviceFailure, operations);
+            break;
+        }
     }
     return results;
+}
+
+bool runSelectedGpuContract(const char* selector, const GpuContractContext& context) {
+    return executeSelectedGpuContract(productionGpuContractSuites(), selector, context);
+}
+
+GpuContractResults runFullGpuContracts(const GpuContractContext& context) {
+    return executeFullGpuContractSuites(productionGpuContractSuites(), context);
 }
 
 void printGpuContractSummary(const GpuContractResults& results) {
