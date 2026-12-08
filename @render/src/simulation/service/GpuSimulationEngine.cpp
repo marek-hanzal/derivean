@@ -1,4 +1,4 @@
-// Cohesive RAII facade coordinating GPU planet/surface steps and live shifts, atomic reset uploads and rollback, split-clock canonical macro-step jumps and frame-budgeted orbital time-warp, 4-slot probe ring, and completion-gated submission integration (1445 lines).
+// Cohesive RAII facade coordinating GPU planet/surface steps and live shifts, atomic reset uploads and rollback, split-clock canonical macro-step jumps and frame-budgeted orbital time-warp, 4-slot probe ring, and completion-gated submission integration (1476 lines).
 #include "simulation/service/GpuSimulationEngine.hpp"
 
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
@@ -381,6 +381,9 @@ void capturePendingFrameSubmissionSnapshot(
     if (snapshot.isValid && snapshot.commandBuffer == commandBuffer && !staleResetSnapshotOnReusedPointer) {
         return;
     }
+    if (resources.failedSurfaceWriteCommandBuffer == commandBuffer) {
+        resources.failedSurfaceWriteCommandBuffer = nullptr;
+    }
     // Both readbacks retain their last recorded copy until this command buffer submits or cancels.
     resources.lastDispatchedIncludedProbe = false;
     resources.recordedPlanetReadback.reset();
@@ -608,6 +611,9 @@ void dispatchRadiativeTimeJumpOnResources(
         return;
     }
     capturePendingFrameSubmissionSnapshot(commandBuffer, resources, persistence, worldState);
+    if (resources.failedSurfaceWriteCommandBuffer == commandBuffer) {
+        return;
+    }
     if (!applyPendingGpuResetsOnCommandBuffer(commandBuffer, resources, persistence, worldState)) {
         return;
     }
@@ -661,6 +667,9 @@ void dispatchRadiativeTimeJumpOnResources(
                 committedJumpEvent.startElapsedClock,
                 committedJumpEvent.deltaSeconds
             );
+            if (resources.failedSurfaceWriteCommandBuffer == commandBuffer) {
+                return;
+            }
         }
         remainingSeconds -= stepSeconds;
     }
@@ -856,7 +865,7 @@ bool GpuSimulationEngine::beginFrameSubmission(
     return simulation::beginFrameSubmission(commandBuffer, resources_, persistence_, worldState);
 }
 
-void GpuSimulationEngine::dispatchTwoWaySurfaceCoupling(SDL_GPUCommandBuffer* commandBuffer) const noexcept {
+void GpuSimulationEngine::dispatchTwoWaySurfaceCoupling(SDL_GPUCommandBuffer* commandBuffer) noexcept {
     simulation::dispatchTwoWaySurfaceCoupling(commandBuffer, resources_);
 }
 
@@ -1070,6 +1079,9 @@ void dispatchFrameSimulation(
     }
 
     capturePendingFrameSubmissionSnapshot(commandBuffer, resources, persistence, worldState, stepDeltaSeconds);
+    if (resources.failedSurfaceWriteCommandBuffer == commandBuffer) {
+        return;
+    }
     if (!applyPendingGpuResetsOnCommandBuffer(commandBuffer, resources, persistence, worldState)) {
         if (stepDeltaSeconds > 0.0) {
             const auto currentWorldClock = engine::world::resolveWorldSimulationClock(worldState);
@@ -1096,6 +1108,9 @@ void dispatchFrameSimulation(
                (std::abs(worldState.pendingGpuShiftEastMeters) > 1.0e-6 ||
                 std::abs(worldState.pendingGpuShiftNorthMeters) > 1.0e-6)) {
         recordPendingLiveSurfaceShift(commandBuffer, resources, persistence, worldState);
+        if (resources.failedSurfaceWriteCommandBuffer == commandBuffer) {
+            return;
+        }
     }
 
     // When a live GPU surface shift fails and remains pending, active GPU surface cells still belong to
@@ -1127,6 +1142,9 @@ void dispatchFrameSimulation(
         const double jumpSeconds = worldState.pendingRadiativeTimeJumpSeconds;
         worldState.pendingRadiativeTimeJumpSeconds = 0.0;
         dispatchRadiativeTimeJumpOnResources(commandBuffer, resources, persistence, worldState, jumpSeconds);
+        if (resources.failedSurfaceWriteCommandBuffer == commandBuffer) {
+            return;
+        }
         forcePlanetDiagnosticsReadback = true;
     }
 
@@ -1161,7 +1179,9 @@ void dispatchFrameSimulation(
                 committedStepEvent.startElapsedClock,
                 committedStepEvent.deltaSeconds
             );
-
+            if (resources.failedSurfaceWriteCommandBuffer == commandBuffer) {
+                return;
+            }
         }
     }
 
@@ -1175,6 +1195,9 @@ void dispatchFrameSimulation(
             persistence.replayStepBudgetPerFrame,
             isPausedReplayFrame
         );
+        if (resources.failedSurfaceWriteCommandBuffer == commandBuffer) {
+            return;
+        }
     }
 
     constexpr auto ringSlotCount = static_cast<std::uint32_t>(GpuSimulationResources::kProbeRingSlotCount);
@@ -1308,6 +1331,14 @@ void trackSubmittedFenceInternal(
     bool includedPlanetDiagnosticsCopy,
     engine::world::SimulationWorldState* worldState
 ) noexcept {
+    const auto* failedSurfaceWriteCommandBuffer = std::exchange(resources.failedSurfaceWriteCommandBuffer, nullptr);
+    if (submittedFence != nullptr && failedSurfaceWriteCommandBuffer != nullptr &&
+        (failedSurfaceWriteCommandBuffer == persistence.pendingFrameSubmissionSnapshot.commandBuffer ||
+         failedSurfaceWriteCommandBuffer == persistence.replayState.pendingSubmissionSnapshot.commandBuffer)) {
+        // A fence covers GPU execution, including a partial recording that must roll back.
+        enqueueOrReleaseRetiredSubmissionFence(resources, submittedFence);
+        submittedFence = nullptr;
+    }
     resources.activeRecordingCommandBuffer = nullptr;
     resources.protectedPreRecordPlanetBufferIndex = GpuSimulationResources::kPlanetBufferSlotCount;
     resources.protectedPreRecordSurfaceBufferIndex = GpuSimulationResources::kSurfaceBufferSlotCount;

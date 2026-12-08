@@ -15,7 +15,7 @@ namespace derivean::render::simulation {
 // Encodes SurfaceApplyModification.comp + 4-domain boundary ledger update onto commandBuffer (#113).
 bool dispatchApplySurfaceLocalModification(
     SDL_GPUCommandBuffer* commandBuffer,
-    const GpuSimulationResources& resources,
+    GpuSimulationResources& resources,
     const derivean::simulation::planet::PlanetConfiguration& planetConfiguration,
     derivean::simulation::material::MaterialIdentifier primaryFluidMaterial,
     const engine::voxel::SurfaceAnchor& activeAnchor,
@@ -26,7 +26,7 @@ bool dispatchApplySurfaceLocalModification(
 // and encodes SurfaceCompositePersistentSite.comp + boundary ledger update onto commandBuffer (#113).
 bool dispatchCompositeSinglePersistentSite(
     SDL_GPUCommandBuffer* commandBuffer,
-    const GpuSimulationResources& resources,
+    GpuSimulationResources& resources,
     const PersistentModifiedSurfaceSite& site,
     const engine::voxel::SurfaceAnchor& activeAnchor,
     double compositeRadiusMeters,

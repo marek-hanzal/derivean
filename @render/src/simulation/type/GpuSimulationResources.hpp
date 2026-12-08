@@ -1,4 +1,4 @@
-// Cohesive POD container for GPU simulation compute pipelines, 3-slot rollback-protected storage buffers, transfer staging buffers, probe ring, and async readback state (255 lines).
+// Cohesive POD container for GPU simulation compute pipelines, 3-slot rollback-protected storage buffers, transfer staging buffers, probe ring, and async readback state (257 lines).
 #pragma once
 
 #include "gpu/constant/GpuSurfaceDomainConstants.hpp"
@@ -152,6 +152,8 @@ struct GpuSimulationResources {
     std::uint32_t protectedPreRecordDomainBoundaryLedgerBufferIndex = kDomainBoundaryLedgerBufferSlotCount;
     std::uint32_t activeSurfaceAnchorInteriorBufferIndex = 0U;
     std::uint32_t protectedPreRecordSurfaceAnchorInteriorBufferIndex = kSurfaceAnchorInteriorBufferSlotCount;
+    // A failed copy preflight invalidates its recording even if SDL submits other passes successfully.
+    SDL_GPUCommandBuffer* failedSurfaceWriteCommandBuffer = nullptr;
     SDL_GPUCommandBuffer* activeRecordingCommandBuffer = nullptr; // Command buffer holding unsubmitted planet writes (#87)
     derivean::simulation::time::SimulationClock preRecordPlanetClock{};
     double preRecordPlanetElapsedSeconds = 0.0;                   // Submitted planet epoch before activeRecordingCommandBuffer

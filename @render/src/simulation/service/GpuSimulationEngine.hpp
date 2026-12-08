@@ -55,7 +55,7 @@ public:
         bool requestPlanetDiagnosticsReadback
     );
 
-    void dispatchTwoWaySurfaceCoupling(SDL_GPUCommandBuffer* commandBuffer) const noexcept;
+    void dispatchTwoWaySurfaceCoupling(SDL_GPUCommandBuffer* commandBuffer) noexcept;
     void dispatchRadiativeTimeJump(
         SDL_GPUCommandBuffer* commandBuffer,
         engine::world::SimulationWorldState& worldState,

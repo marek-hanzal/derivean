@@ -1,4 +1,4 @@
-// Cohesive LRU cache with warm in-place slot reuse, frame-budgeted async departing-region capture, orbital macro-epoch invalidation, epoch-deduplicated vertex snapshot compaction, complete resident replay memory accounting, bounded event ledger compaction, and transactional GPU-initialized landing transitions (1750 lines).
+// Cohesive LRU cache with warm in-place slot reuse, frame-budgeted async departing-region capture, orbital macro-epoch invalidation, epoch-deduplicated vertex snapshot compaction, complete resident replay memory accounting, bounded event ledger compaction, and transactional GPU-initialized landing transitions (1753 lines).
 #include "simulation/fn/SurfaceRegionPersistence.hpp"
 
 #include "gpu/fn/BuildGpuInitialBuffers.hpp"
@@ -1572,6 +1572,9 @@ void preparePendingSurfaceTransition(
                 "[render] Path C persistent site composite failed; rolling back active buffer and pending transition.\n"
             );
             SDL_CancelGPUCommandBuffer(shiftCommandBuffer);
+            if (resources.failedSurfaceWriteCommandBuffer == shiftCommandBuffer) {
+                resources.failedSurfaceWriteCommandBuffer = nullptr;
+            }
             rollbackPathC();
             return;
         }
