@@ -182,6 +182,13 @@ void DiagnosticHud::updateMixtureCooling(const simulation::mixtureCooling::Mixtu
     }
 }
 
+void DiagnosticHud::updateClosedSettling(const simulation::settlingEnthalpy::SettlingRegion& uniform,
+    const simulation::settlingEnthalpy::SettlingRegion& seeded) {
+    if (document_ != nullptr) {
+        applyClosedSettlingComparison(*document_, uniform, seeded);
+    }
+}
+
 void DiagnosticHud::updateCoupledSettling(const simulation::settlingEnthalpy::CoupledSettlingState& state) {
     if (document_ != nullptr) {
         applyCoupledSettlingReadings(*document_, state);

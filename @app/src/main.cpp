@@ -1,3 +1,4 @@
+#include "closed-settling-inspector/fn/PublishClosedSettlingComparison.hpp"
 #include "cooling-telemetry/fn/BuildCoolingDiagnostics.hpp"
 #include "device/service/GraphicsDevice.hpp"
 #include "input/event/fn/HandleDesktopEvent.hpp"
@@ -6,6 +7,7 @@
 #include "input/viewport/fn/DesktopViewportMetrics.hpp"
 #include "mixture-inspector/fn/PublishMixtureCooling.hpp"
 #include "preview-background/fn/ClearInspectorBackground.hpp"
+#include "preview-window/fn/SelectPreview.hpp"
 #include "radial-cooling/constant/ReferenceRadialProbe.hpp"
 #include "radial-cooling/fn/EvaluateRadialCooling.hpp"
 #include "segregation-inspector/fn/PublishSegregationComparison.hpp"
@@ -24,9 +26,10 @@
 
 namespace {
 
-enum class Preview { Globe, Segregation, Mixture, CoupledSettling };
+using derivean::application::Preview;
+using derivean::application::PreviewWindow;
 
-int runDesktopWindow(SDL_Window* mainWindow, Preview preview) {
+int runDesktopWindow(SDL_Window* mainWindow, const PreviewWindow& previewWindow) {
     using namespace derivean;
 
     application::input::DesktopEventQueue desktopEvents;
@@ -45,6 +48,7 @@ int runDesktopWindow(SDL_Window* mainWindow, Preview preview) {
     if (!graphicsDevice.initialize(mainWindow)) {
         return 1;
     }
+    const Preview preview = previewWindow.kind;
     const bool drawGlobe = preview == Preview::Globe;
     auto* thermalPipeline = drawGlobe ? render::world::acquireThermalGlobePipeline(graphicsDevice) : nullptr;
     if (drawGlobe && thermalPipeline == nullptr) {
@@ -61,10 +65,7 @@ int runDesktopWindow(SDL_Window* mainWindow, Preview preview) {
     application::ui::DiagnosticHud diagnosticOverlay;
     if (!diagnosticOverlay.initialize(
             graphicsDevice, viewport.pixelWidth, viewport.pixelHeight,
-            application::input::computeWindowPixelDensity(viewport),
-            preview == Preview::CoupledSettling ? "ui/coupled-settling.rml" :
-                (preview == Preview::Mixture ? "ui/mixture-cooling.rml" :
-                    (preview == Preview::Segregation ? "ui/segregation.rml" : "ui/thermal-globe.rml"))
+            application::input::computeWindowPixelDensity(viewport), previewWindow.documentPath
         )) {
         return 1;
     }
@@ -88,6 +89,9 @@ int runDesktopWindow(SDL_Window* mainWindow, Preview preview) {
         };
         if (!drawGlobe) {
             diagnosticOverlay.updateTelemetry(report);
+            if (preview == Preview::ClosedSphere) {
+                return application::ui::publishClosedSettlingComparison(diagnosticOverlay, worldState.elapsedSimulationSeconds);
+            }
             return preview == Preview::Segregation ?
                 application::ui::publishSegregationComparison(diagnosticOverlay, worldState.elapsedSimulationSeconds) :
                 application::ui::publishCoupledSettling(diagnosticOverlay, worldState.elapsedSimulationSeconds);
@@ -208,9 +212,7 @@ int runDesktopWindow(SDL_Window* mainWindow, Preview preview) {
 
 int main(int argumentCount, char** argumentValues) {
     const std::string_view argument = argumentCount > 1 ? argumentValues[1] : "";
-    const Preview preview = argument == "--coupled-settling" ? Preview::CoupledSettling :
-        (argument == "--mixture" ? Preview::Mixture :
-            (argument == "--segregation" ? Preview::Segregation : Preview::Globe));
+    const auto& preview = derivean::application::selectPreview(argument);
 
     if (!SDL_Init(SDL_INIT_VIDEO)) {
         std::fprintf(stderr, "[application] SDL_Init failed: %s\n", SDL_GetError());
@@ -218,9 +220,7 @@ int main(int argumentCount, char** argumentValues) {
     }
 
     SDL_Window* mainWindow = SDL_CreateWindow(
-        preview == Preview::CoupledSettling ? "DeRivean · Settling and heat" :
-            (preview == Preview::Mixture ? "DeRivean · Mixture cooling" :
-                (preview == Preview::Segregation ? "DeRivean · Metal segregation" : "DeRivean")),
+        preview.title,
         1440,
         900,
         SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY

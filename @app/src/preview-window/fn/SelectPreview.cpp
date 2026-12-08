@@ -1,0 +1,26 @@
+#include "preview-window/fn/SelectPreview.hpp"
+
+namespace derivean::application {
+
+namespace {
+
+constexpr PreviewWindow previewWindows[] = {
+    {Preview::Globe, "", "DeRivean", "ui/thermal-globe.rml"},
+    {Preview::Segregation, "--segregation", "DeRivean · Metal segregation", "ui/segregation.rml"},
+    {Preview::Mixture, "--mixture", "DeRivean · Mixture cooling", "ui/mixture-cooling.rml"},
+    {Preview::CoupledSettling, "--coupled-settling", "DeRivean · Settling and heat", "ui/coupled-settling.rml"},
+    {Preview::ClosedSphere, "--coupled-sphere", "DeRivean · Closed sphere", "ui/closed-settling-sphere.rml"},
+};
+
+} // namespace
+
+const PreviewWindow& selectPreview(std::string_view argument) noexcept {
+    for (const auto& preview : previewWindows) {
+        if (preview.argument == argument) {
+            return preview;
+        }
+    }
+    return previewWindows[0];
+}
+
+} // namespace derivean::application

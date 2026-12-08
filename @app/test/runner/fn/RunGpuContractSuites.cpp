@@ -76,6 +76,7 @@ constexpr GpuContractSuite suites[]{
     {"segregation-inspector", {}, runDeviceContract<verifySegregationInspector>},
     {"mixture-inspector", {}, runDeviceContract<verifyMixtureInspector>},
     {"coupled-settling-inspector", {}, runDeviceContract<verifyCoupledSettlingInspector>},
+    {"closed-settling-inspector", {}, runDeviceContract<verifyClosedSettlingInspector>},
     {"planet-inspection", {}, runDeviceContract<verifyBlockingPlanetInspectionPreservesAsyncSnapshot>},
     {"radiogenic", {}, runDeviceContract<verifyIndependentRadiogenicHeating>},
     {"ablation-submission", {}, runDeviceContract<verifyAblationFrameSubmission282>},

@@ -1,0 +1,16 @@
+#pragma once
+
+#include <string_view>
+
+namespace derivean::application {
+
+enum class Preview { Globe, Segregation, Mixture, CoupledSettling, ClosedSphere };
+
+struct PreviewWindow {
+    Preview kind;
+    std::string_view argument;
+    const char* title;
+    const char* documentPath;
+};
+
+} // namespace derivean::application
