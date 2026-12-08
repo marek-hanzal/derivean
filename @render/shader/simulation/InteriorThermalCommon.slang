@@ -1,7 +1,7 @@
 #pragma once
 // Cohesive Slice 4.1 + 4.2b + 4.3 deep interior mantle reservoir, 4-isotope radiogenic heating, 2-layer emergent Rayleigh-Benard
 // convection & Turing lateral inhibition, heat-pipe, continuous Stefan growth/erosion, piecewise enthalpy-regime geothermal exchange (#141),
-// 3-layer separation, Shaw (1970) & Katz et al. (2003) melt-capped batch melting, felsic conservation & Airy isostasy (1540 lines).
+// 3-layer separation, Shaw (1970) & Katz et al. (2003) melt-capped batch melting, felsic conservation & Airy isostasy (1610 lines).
 // References: Rayleigh (1916); Malkus & Veronis (1958); Chandrasekhar (1961); Turing (1952); Solomatov (1995, 2000); Turcotte & Schubert (2014); Korenaga (2008); Dye (2012); Sleep (1990); Schubert et al. (2001); Moore & Webb (2013); Corless & Jeffrey (2002); Voller, Cross & Markatos (1987); Airy (1855); McKenzie & Bickle (1988); Katz et al. (2003); Shaw (1970); Taylor & McLennan (1985); Hawkesworth & Kemp (2006).
 #include "simulation/PhaseEquilibriumCommon.slang"
 #include "simulation/CrustAge.slang"
@@ -653,6 +653,70 @@ float computePiecewiseGeothermalExchangeJoulesPerSquareMeterGpu(
     return totalExchange;
 }
 
+// Resolve an active mantle floor chronologically. Short substeps keep a floor that is reached and
+// released within the same macro step from being hidden by a final-state donor limit.
+float computeFloorLimitedGeothermalExchangeJoulesPerSquareMeterGpu(
+    GpuMaterialParameters thermodynamicMaterial,
+    uint thermodynamicMaterialIndex,
+    float surfaceDepthMeters,
+    float inverseVolumetricHeatCapacity,
+    float surfaceEnthalpyHigh,
+    float surfaceEnthalpyLow,
+    float minimumSurfaceEnthalpy,
+    float maximumSurfaceEnthalpy,
+    float mantleArealHeatCapacity,
+    float minimumMantleTemperatureKelvin,
+    float initialHeadroomKelvin,
+    float conductance,
+    float deltaSeconds,
+    float radiogenicDeltaKelvin
+) {
+    // Refine only when the minimum could limit the transfer. Each interval can spend only heat
+    // produced by the end of that interval, reserving any dose needed to reach the mantle floor.
+    const int substepCount = 128;
+    const float substepSeconds = deltaSeconds / float(substepCount);
+    const float substepRadiogenicDeltaKelvin = radiogenicDeltaKelvin / float(substepCount);
+    float headroomKelvin = initialHeadroomKelvin;
+    float totalExchangeHigh = 0.0;
+    float totalExchangeLow = 0.0;
+
+    [loop]
+    for (int substepIndex = 0; substepIndex < substepCount; ++substepIndex) {
+        const float specificEnthalpy = (surfaceEnthalpyHigh + surfaceEnthalpyLow) / surfaceDepthMeters;
+        float surfaceTemperatureKelvin = specificEnthalpy;
+        float solidFraction = 0.0;
+        uint surfaceMaterialIndex = thermodynamicMaterialIndex;
+        bool isLocked = false;
+        equilibratePhaseFromEnthalpy(
+            specificEnthalpy, thermodynamicMaterial, thermodynamicMaterialIndex,
+            surfaceTemperatureKelvin, solidFraction, surfaceMaterialIndex, isLocked
+        );
+        const float contrastKelvin = (minimumMantleTemperatureKelvin - surfaceTemperatureKelvin) + max(0.0, headroomKelvin);
+        const float usableSourceKelvin = max(0.0, substepRadiogenicDeltaKelvin - max(0.0, -headroomKelvin));
+        const float exchangeSeconds = headroomKelvin < 0.0 && contrastKelvin >= 0.0
+            ? substepSeconds * (usableSourceKelvin / substepRadiogenicDeltaKelvin)
+            : substepSeconds;
+        const float requestedExchange = exchangeSeconds > 0.0
+            ? computePiecewiseGeothermalExchangeJoulesPerSquareMeterGpu(
+                thermodynamicMaterial, surfaceDepthMeters, inverseVolumetricHeatCapacity,
+                surfaceEnthalpyHigh, surfaceEnthalpyLow, mantleArealHeatCapacity,
+                contrastKelvin, conductance, exchangeSeconds, usableSourceKelvin
+            )
+            : 0.0;
+        headroomKelvin += substepRadiogenicDeltaKelvin;
+        const float maximumMantleLoss = max(0.0, headroomKelvin) * mantleArealHeatCapacity;
+        const float maximumSurfaceGain =
+            max(0.0, (maximumSurfaceEnthalpy - surfaceEnthalpyHigh) - surfaceEnthalpyLow) / inverseVolumetricHeatCapacity;
+        const float maximumSurfaceLoss =
+            max(0.0, (surfaceEnthalpyHigh - minimumSurfaceEnthalpy) + surfaceEnthalpyLow) / inverseVolumetricHeatCapacity;
+        const float exchange = clamp(requestedExchange, -maximumSurfaceLoss, min(maximumSurfaceGain, maximumMantleLoss));
+        addDoubleSingleFastMathSafe(surfaceEnthalpyHigh, surfaceEnthalpyLow, exchange * inverseVolumetricHeatCapacity);
+        addDoubleSingleFastMathSafe(totalExchangeHigh, totalExchangeLow, exchange);
+        headroomKelvin -= exchange / mantleArealHeatCapacity;
+    }
+    return totalExchangeHigh + totalExchangeLow;
+}
+
 // The volumetric source heats the mantle and its ledger even with an insulated surface.
 void applyRadiogenicMantleHeatingGpu(
     float radiogenicDeltaKelvin,
@@ -776,18 +840,24 @@ void advanceInteriorThermalColumnGpu(
     const float initialTemperatureContrastKelvin = isMantleAtMinimumFloor
         ? (minimumMantleTemperature - preSurfaceTemp)
         : ((initialMantleTemperature - preSurfaceTemp) + rawMantleDeltaKelvin);
-    const float requestedExchangeJPerM2 = computePiecewiseGeothermalExchangeJoulesPerSquareMeterGpu(
-        thermoMaterial,
-        surfaceDepthMeters,
-        invVolHeatCap,
-        surfaceEnthalpyHigh,
-        surfaceEnthalpyLow,
-        mantleArealHeatCapacity,
-        initialTemperatureContrastKelvin,
-        conductance,
-        deltaSeconds,
-        radiogenicDeltaKelvin
-    );
+    const float initialHeadroomKelvin = (initialMantleTemperature - minimumMantleTemperature) + rawMantleDeltaKelvin;
+    // The contrast is bounded above by its initial value or the forced equilibrium. At that
+    // equilibrium the mantle still warms, so only the initial flux can deplete the headroom.
+    const float maximumHeadroomLossKelvin =
+        max(0.0, conductance * initialTemperatureContrastKelvin * deltaSeconds / mantleArealHeatCapacity - radiogenicDeltaKelvin);
+    const bool mayReachMantleFloor = radiogenicDeltaKelvin > 0.0 && conductance > 0.0 &&
+        initialHeadroomKelvin < maximumHeadroomLossKelvin;
+    const float requestedExchangeJPerM2 = mayReachMantleFloor
+        ? computeFloorLimitedGeothermalExchangeJoulesPerSquareMeterGpu(
+            thermoMaterial, thermoMaterialIndex, surfaceDepthMeters, invVolHeatCap,
+            surfaceEnthalpyHigh, surfaceEnthalpyLow, minimumSurfaceEnthalpy, maximumSurfaceEnthalpy,
+            mantleArealHeatCapacity, minimumMantleTemperature, initialHeadroomKelvin,
+            conductance, deltaSeconds, radiogenicDeltaKelvin
+        )
+        : computePiecewiseGeothermalExchangeJoulesPerSquareMeterGpu(
+            thermoMaterial, surfaceDepthMeters, invVolHeatCap, surfaceEnthalpyHigh, surfaceEnthalpyLow,
+            mantleArealHeatCapacity, initialTemperatureContrastKelvin, conductance, deltaSeconds, radiogenicDeltaKelvin
+        );
 
     applyRadiogenicMantleHeatingGpu(
         radiogenicDeltaKelvin, mantleDeltaHigh, mantleDeltaLow, cumulativeRadiogenicHigh, cumulativeRadiogenicLow
