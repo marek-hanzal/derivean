@@ -1,3 +1,4 @@
+// Cohesive GPU surface-shift depth, dry material and boundary ledger regressions sharing one fixture (267 lines).
 #include "SurfaceShiftDepthTests.hpp"
 
 #include "GpuContractTestHelpers.hpp"
@@ -163,6 +164,83 @@ bool verifyShiftDepthFixture(renderer::GpuSimulationResources& resources, const 
     return allShiftsPassed;
 }
 
+bool verifyShiftedRadiatedEnthalpy(renderer::GpuSimulationResources& resources) {
+    struct RadiationShiftFixture {
+        std::uint32_t radiatingColumns;
+        float departingResidual;
+    };
+    constexpr std::uint32_t domain = 0U;
+    constexpr double spacingMeters = surface::gpuSurfaceDomainSpacingMeters[domain];
+    constexpr double exposedStripAreaSquareMeters = spacingMeters * spacingMeters * surface::gpuSurfaceDomainDimension;
+    constexpr float columnRadiatedEnthalpy = 1000.0f;
+    constexpr float departingGeothermalEnthalpy = 32.0f;
+    constexpr auto wideStripColumns = surface::gpuSurfaceDomainDimension - 1U;
+    constexpr std::array<RadiationShiftFixture, 4> fixtures = {{
+        {wideStripColumns, 0.0f},
+        {wideStripColumns, 1.0e-5f},
+        {wideStripColumns, -1.0e-5f},
+        {1U, 1.0e-5f},
+    }};
+    constexpr double ledgerToleranceKelvinCubicMeters = 1.0e-8;
+    // The CPU witness subtracts two domain totals. The 512 fractional additions to a
+    // running total below 2^22 can accumulate up to 2^-23 K m^3 of binary64 rounding.
+    constexpr double stateToleranceKelvinCubicMeters = 2.0e-7;
+    std::vector<surface::GpuSurfaceCellState> states;
+    if (!renderer::downloadActiveSurfaceStates(resources, states)) {
+        return false;
+    }
+
+    const float waterMaterialIndex = static_cast<float>(
+        material::computeGpuMaterialTableIndex(material::MaterialIdentifier::Water)
+    );
+    const double waterEnthalpyKelvin = material::computeSpecificEnthalpyEquivalentKelvin(
+        waterTemperatureKelvin, material::MaterialIdentifier::Water
+    );
+    const glm::vec4 fallback{0.0f, waterTemperatureKelvin, waterMaterialIndex, bedrockElevationMeters};
+    bool allCasesPassed = true;
+    for (const auto& fixture : fixtures) {
+        // The wide strip puts high and low differences in separate workgroups. The single-column
+        // strip puts both into the same cell. The residual is smaller than one FP32 step at 1000 K m.
+        for (std::uint32_t north = 0; north < surface::gpuSurfaceDomainDimension; ++north) {
+            for (std::uint32_t east = 0; east < surface::gpuSurfaceDomainDimension; ++east) {
+                auto& column = states[flatSurfaceIndex(domain, east, north)];
+                column.cumulativeRadiatedDepthTemperature =
+                    east < fixture.radiatingColumns ? columnRadiatedEnthalpy : 0.0f;
+                column.cumulativeRadiatedDepthTemperatureLow = east == 0U ? fixture.departingResidual : 0.0f;
+                column.cumulativeGeothermalDepthEnthalpyHigh = east == 0U ? departingGeothermalEnthalpy : 0.0f;
+                column.cumulativeGeothermalDepthEnthalpyLow = 0.0f;
+            }
+        }
+        resources.domainShiftRemainderEastMeters.fill(0.0);
+        resources.domainShiftRemainderNorthMeters.fill(0.0);
+        std::array<renderer::SurfaceDomainLedgerEntry, surface::gpuSurfaceDomainCount> ledger{};
+        const double initialBudget = integrateSurfaceBudgets(states).radiatedEnthalpyKelvinCubicMeters[domain];
+        if (!renderer::uploadActiveSurfaceStatesBlocking(resources, states) ||
+            !renderer::uploadSurfaceBoundaryLedgerBlocking(resources, ledger) ||
+            !submitShift(resources, spacingMeters, fallback, waterEnthalpyKelvin) ||
+            !renderer::downloadActiveSurfaceStates(resources, states) ||
+            !renderer::downloadSurfaceBoundaryLedger(resources, ledger)) {
+            return false;
+        }
+        const double measured = integrateSurfaceBudgets(states).radiatedEnthalpyKelvinCubicMeters[domain] - initialBudget;
+        const double recorded = renderer::readSurfaceShiftedRadiatedEnthalpyKelvinCubicMeters(ledger[domain]);
+        const double recordedGeothermal = renderer::readSurfaceShiftedGeothermalEnthalpyKelvinCubicMeters(ledger[domain]);
+        const double expected =
+            -(static_cast<double>(columnRadiatedEnthalpy) + fixture.departingResidual) * exposedStripAreaSquareMeters;
+        const bool passes = std::abs(measured - expected) <= stateToleranceKelvinCubicMeters &&
+            std::abs(recorded - expected) <= ledgerToleranceKelvinCubicMeters &&
+            recordedGeothermal == -departingGeothermalEnthalpy * exposedStripAreaSquareMeters &&
+            ledger[domain].accountingEventCount == 1.0f;
+        std::fprintf(passes ? stdout : stderr,
+            "[test-gpu] #335 %u radiating columns, departing residual %+.5f K m: "
+            "radiated delta %+.9f/ledger %+.9f/expected %+.9f K m^3, geothermal ledger %+.0f K m^3 (%s)\n",
+            fixture.radiatingColumns, fixture.departingResidual, measured, recorded, expected, recordedGeothermal,
+            passes ? "PASS" : "FAIL");
+        allCasesPassed = allCasesPassed && passes;
+    }
+    return allCasesPassed;
+}
+
 } // namespace
 
 bool verifySurfaceShiftDepth(const render::device::GraphicsDevice& graphicsDevice) {
@@ -183,7 +261,7 @@ bool verifySurfaceShiftDepth(const render::device::GraphicsDevice& graphicsDevic
     for (const auto& fixture : fixtures) {
         passes = verifyShiftDepthFixture(resources.state, fixture) && passes;
     }
-    return passes;
+    return verifyShiftedRadiatedEnthalpy(resources.state) && passes;
 }
 
 } // namespace derivean::application::test

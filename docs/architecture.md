@@ -238,7 +238,7 @@ Newly initialized surface domains and exposed shift cells that sample the planet
 
 ## Wet and dry surface coupling
 
-A newly exposed shift column carries the depth anomaly of its parent or the supplied planetary fallback on the destination domain’s reference datum. The reconstructed depth has a zero lower bound. The shift ledger accounts for the incoming and outgoing volume and enthalpy at that depth. It subtracts corresponding high and low enthalpy parts separately so unchanged columns contribute exactly zero.
+A newly exposed shift column carries the depth anomaly of its parent or the supplied planetary fallback on the destination domain’s reference datum. The reconstructed depth has a zero lower bound. The shift ledger accounts for volume, enthalpy and the cumulative radiative and geothermal transfers. It subtracts corresponding high and low parts separately so unchanged columns contribute exactly zero. Radiative transfers keep both parts through the workgroup and domain reductions and accumulate them into the split boundary ledger.
 
 An exposed column reconstructed from a dry parent without a thermodynamically matching planetary patch retains the nearest parent cell’s stored substrate temperature, solid fraction, and material. A matching patch supplies the phase and lithology at the exact destination, with existing local solid material edits carried over while locked. Terrain elevation and thermal depth still follow the shift reconstruction. Dry columns carry zero mobile enthalpy and momentum.
 

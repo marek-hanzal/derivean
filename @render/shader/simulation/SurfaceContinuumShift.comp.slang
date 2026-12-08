@@ -1,6 +1,6 @@
 // Cohesive coordinate-preserving GPU surface domain shift with route-independent differential base-terrain
 // inheritance (#113), 48-bit conservative parent enthalpy handoff, exact GPU Delaunay patch, sphere-anchored
-// crust relief, and shift ledger (635 lines).
+// crust relief, and shift ledger (638 lines).
 #include "simulation/PhaseEquilibriumCommon.slang"
 #include "simulation/SurfaceDelaunayPatchCommon.slang"
 #include "simulation/SurfaceThermalDepth.slang"
@@ -47,7 +47,7 @@ static const uint kGroupsPerDomain = 64u * 64u;
 
 groupshared float sharedDeltaVolume[64];
 groupshared float sharedDeltaEnthalpy[64];
-groupshared float sharedDeltaRadiatedEnthalpy[64];
+groupshared float2 sharedDeltaRadiatedEnthalpy[64];
 groupshared float sharedDeltaGeothermalEnthalpy[64];
 
 uint computeFlatIndexClamped(uint domainIndex, int eastIndex, int northIndex) {
@@ -92,7 +92,7 @@ float samplePatchCrustMaturityScale(
 // - Never wraps departing cells onto disjoint coordinates; newly exposed cells sample the finest
 //   covering parent domain at their true physical coordinates (or the exact local Delaunay planet
 //   triangulation at Domain 3's edge, #107).
-// - Records exact workgroup-reduced kinematic boundary volume & enthalpy transfer into groupFluxScratch.
+// - Records workgroup totals for boundary volume, enthalpy, radiative and geothermal transfers.
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void csMain(
@@ -604,7 +604,7 @@ void csMain(
         resolvedState.enthalpyAndRates.x, resolvedState.precisionAndThermodynamics.x
     );
     sharedDeltaEnthalpy[groupIndex] = differenceOfSurfaceLedgerPairs(resolvedEnthalpy, previousEnthalpy) * cellArea;
-    sharedDeltaRadiatedEnthalpy[groupIndex] = differenceOfSurfaceLedgerPairs(
+    sharedDeltaRadiatedEnthalpy[groupIndex] = subtractSurfaceLedgerParts(
         float2(resolvedState.substrateAndMaterial.w, resolvedState.precisionAndThermodynamics.y),
         float2(previousDestinationState.substrateAndMaterial.w, previousDestinationState.precisionAndThermodynamics.y)
     ) * cellArea;
@@ -628,8 +628,11 @@ void csMain(
         groupFluxScratch[scratchSlot] = float4(
             sharedDeltaVolume[0],
             sharedDeltaEnthalpy[0],
-            sharedDeltaRadiatedEnthalpy[0],
+            sharedDeltaRadiatedEnthalpy[0].x,
             sharedDeltaGeothermalEnthalpy[0]
         );
+        // The second scratch block carries the radiative residual alongside the four primary totals.
+        groupFluxScratch[4u * kGroupsPerDomain + scratchSlot] =
+            float4(sharedDeltaRadiatedEnthalpy[0].y, 0.0, 0.0, 0.0);
     }
 }
