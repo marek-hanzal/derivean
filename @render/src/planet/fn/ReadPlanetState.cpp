@@ -74,22 +74,17 @@ bool harvestCompletedPlanetReadback(
             PlanetReadbackMetadata resolvedMetadata = resources.pendingPlanetReadback;
             if (resolvedMetadata.includesAtmospherePeakWaveSpeedTelemetry &&
                 resolvedMetadata.atmosphereDynamicsSubstepDurationSeconds > 0.0) {
-                const double downloadedPeakWaveSpeed =
+                resolvedMetadata.observedPeakAtmosphereWaveSpeedMetersPerSecond =
                     readDownloadedAtmospherePeakWaveSpeedMetersPerSecond(resources);
-                resolvedMetadata.observedPeakAtmosphereWaveSpeedMetersPerSecond = std::max(
-                    resolvedMetadata.observedPeakAtmosphereWaveSpeedMetersPerSecond, downloadedPeakWaveSpeed
-                );
+            } else {
+                resolvedMetadata.observedPeakAtmosphereWaveSpeedMetersPerSecond = 0.0;
             }
             if (applyPlanetSnapshotToWorldState(
                     worldState, planetCellSnapshot, mantleLayerSnapshot, atmosphereSnapshot, resolvedMetadata
                 )) {
                 resources.publishedPlanetReadbackGeneration = resources.pendingPlanetReadback.generation;
                 refreshAtmosphereDynamicsSpeedBound(
-                    resources, worldState,
-                    std::max(
-                        resources.observedGpuPeakAtmosphereWaveSpeedMetersPerSecond,
-                        resolvedMetadata.observedPeakAtmosphereWaveSpeedMetersPerSecond
-                    )
+                    resources, worldState, resolvedMetadata.observedPeakAtmosphereWaveSpeedMetersPerSecond
                 );
                 publishedSnapshot = true;
             }
@@ -200,13 +195,14 @@ bool syncCurrentPlanetStateBlocking(
         return false;
     }
     PlanetReadbackMetadata metadata = resolveBlockingPlanetReadbackMetadata(resources, hasUnsubmittedWritesOnCallerBuffer);
-    if (!hasUnsubmittedWritesOnCallerBuffer &&
-        resources.planetAtmospherePeakWaveSpeedTelemetryValid &&
-        metadata.atmosphereDynamicsSubstepDurationSeconds > 0.0) {
-        const double downloadedPeakWaveSpeed = downloadAtmospherePeakWaveSpeedBlocking(resources);
-        metadata.observedPeakAtmosphereWaveSpeedMetersPerSecond = std::max(
-            metadata.observedPeakAtmosphereWaveSpeedMetersPerSecond, downloadedPeakWaveSpeed
-        );
+    if (!hasUnsubmittedWritesOnCallerBuffer) {
+        if (resources.planetAtmospherePeakWaveSpeedTelemetryValid &&
+            metadata.atmosphereDynamicsSubstepDurationSeconds > 0.0) {
+            metadata.observedPeakAtmosphereWaveSpeedMetersPerSecond =
+                downloadAtmospherePeakWaveSpeedBlocking(resources);
+        } else {
+            metadata.observedPeakAtmosphereWaveSpeedMetersPerSecond = 0.0;
+        }
     }
 
     const auto planetCellSnapshot = std::span<const engine::gpu::GpuPlanetCellState>{

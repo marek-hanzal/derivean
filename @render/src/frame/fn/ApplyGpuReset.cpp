@@ -1,8 +1,8 @@
 #include "frame/fn/ApplyGpuReset.hpp"
 #include "gpu/fn/BuildGpuPlanetAtmosphereBuffers.hpp"
 #include "gpu/fn/BuildGpuPlanetBuffers.hpp"
-#include "planet/atmosphere/fn/ComputeAtmosphereDynamicsWaveSpeedBound.hpp"
 #include "planet/fn/RecordPlanetWriteEpoch.hpp"
+#include "planet/fn/TransferAtmosphereWaveSpeedTelemetry.hpp"
 #include "planet/fn/UploadPlanetReset.hpp"
 #include "time/fn/SimulationClockOperations.hpp"
 
@@ -32,7 +32,8 @@ bool applyPendingGpuResetsOnCommandBuffer(
             planetCells,
             mantleLayers,
             atmosphereCells
-        )) {
+        ) ||
+        !clearAtmospherePeakWaveSpeedTelemetryOnCommandBuffer(commandBuffer, resources)) {
         std::fprintf(stderr, "[render] Could not stage the GPU planet reset. It remains pending.\n");
         return false;
     }
@@ -48,13 +49,7 @@ bool applyPendingGpuResetsOnCommandBuffer(
     resources.gpuPlanetCommittedStepCount = worldState.initialPlanetState.completedStepCount;
     resources.planetContinuumStepDurationSeconds = 0.0;
     resources.planetAtmosphereDynamicsSubstepDurationSeconds = 0.0;
-    resources.observedGpuPeakAtmosphereWaveSpeedMetersPerSecond = 0.0;
-    resources.planetAtmospherePeakWaveSpeedTelemetryValid = false;
-    resources.cachedAtmosphereDynamicsSpeedBound =
-        derivean::simulation::planet::computeAtmosphereDynamicsWaveSpeedBound(
-            worldState.planetGrid, worldState.planetConfiguration, worldState.initialPlanetState,
-            worldState.latestPlanetDiagnostics, 0.0
-        );
+    initializeAtmosphereDynamicsSpeedBoundFromInitialState(resources, worldState);
     resources.pendingFrameSubmission.recordedPlanetReset = true;
     resources.deferredPlanetReadbackRequested = true;
     worldState.requiresGpuPlanetReset = false;

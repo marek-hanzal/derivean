@@ -16,6 +16,6 @@ struct PlanetAtmosphereDynamicsUniforms {
     float4 verticalExchangeParameters;
 
     // x = maximumEdgeOutflowDonorFraction, y = minimumRegularizationColumnMassKilogramsPerSquareMeter,
-    // z = adiabaticIndexGamma, w = dynamicsEnabledFlag
+    // z = adiabaticIndexGamma, w = dynamicsStageModeFlag (0 = disabled, 1 = SSP-RK2 stage 1, 2 = SSP-RK2 stage 2)
     float4 numericalStabilityParameters;
 };

@@ -42,6 +42,7 @@ struct GpuSimulationResources {
     SDL_GPUBuffer* orbitalGlobeBoundsBuffer = nullptr;
     SDL_GPUBuffer* planetEdgeFluxBuffer = nullptr;
     SDL_GPUBuffer* planetAtmosphereEdgeFluxBuffer = nullptr;
+    SDL_GPUBuffer* planetAtmosphereStageBuffer = nullptr;
     SDL_GPUBuffer* planetAtmospherePeakWaveSpeedBuffer = nullptr;
     std::array<SDL_GPUBuffer*, kPlanetBufferSlotCount> planetCellStateBuffers{nullptr, nullptr, nullptr};
     std::array<SDL_GPUBuffer*, kPlanetBufferSlotCount> planetMantleLayerBuffers{nullptr, nullptr, nullptr};

@@ -125,11 +125,9 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
     // Upper-layer hydrostatic reconstruction at max(Phi_12_L, Phi_12_R), followed by Audusse-bounded lower-layer
     // slab reconstruction m_1* = min(m_1 * w_1, max(0, m_tot* - m_2*)) between max(Phi_s) and max(Phi_12).
     const float2 interfaceGeopotentialDifferenceDoubleSingle = computeInterfaceGeopotentialDifferenceDoubleSingleGpu(
-        surfaceGeopotentialDifferenceDoubleSingle,
-        firstLowerMassDoubleSingle, firstUpperMassDoubleSingle,
-        secondLowerMassDoubleSingle, secondUpperMassDoubleSingle,
-        edgeLowerTemperatureDoubleSingle, lowerTemperatureDifferenceDoubleSingle,
-        specificGasConstant
+        surfaceGeopotentialDifferenceDoubleSingle, firstLowerMassDoubleSingle, firstUpperMassDoubleSingle,
+        secondLowerMassDoubleSingle, secondUpperMassDoubleSingle, edgeLowerTemperatureDoubleSingle,
+        lowerTemperatureDifferenceDoubleSingle, specificGasConstant
     );
     float2 firstUpperWeightDoubleSingle = float2(1.0, 0.0);
     float2 secondUpperWeightDoubleSingle = float2(1.0, 0.0);
@@ -150,16 +148,12 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
         : float2(0.0, 0.0);
 
     const float2 firstLowerReconstructedMassDoubleSingle = reconstructHydrostaticLowerMassDoubleSingleGpu(
-        firstLowerMassDoubleSingle, firstLowerWeightDoubleSingle,
-        firstTotalReconstructedMassDoubleSingle, firstUpperReconstructedMassDoubleSingle
+        firstLowerMassDoubleSingle, firstLowerWeightDoubleSingle, firstTotalReconstructedMassDoubleSingle, firstUpperReconstructedMassDoubleSingle
     );
     const float2 secondLowerReconstructedMassDoubleSingle = reconstructHydrostaticLowerMassDoubleSingleGpu(
-        secondLowerMassDoubleSingle, secondLowerWeightDoubleSingle,
-        secondTotalReconstructedMassDoubleSingle, secondUpperReconstructedMassDoubleSingle
+        secondLowerMassDoubleSingle, secondLowerWeightDoubleSingle, secondTotalReconstructedMassDoubleSingle, secondUpperReconstructedMassDoubleSingle
     );
-    const float2 lowerMassDifferenceDoubleSingle = subtractDoubleSinglePairGpu(
-        secondLowerReconstructedMassDoubleSingle, firstLowerReconstructedMassDoubleSingle
-    );
+    const float2 lowerMassDifferenceDoubleSingle = subtractDoubleSinglePairGpu(secondLowerReconstructedMassDoubleSingle, firstLowerReconstructedMassDoubleSingle);
 
     const float firstLowerReconstructedMass = max(0.0, firstLowerReconstructedMassDoubleSingle.x + firstLowerReconstructedMassDoubleSingle.y);
     const float secondLowerReconstructedMass = max(0.0, secondLowerReconstructedMassDoubleSingle.x + secondLowerReconstructedMassDoubleSingle.y);
@@ -168,10 +162,9 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
         max(0.0, firstTotalReconstructedMassDoubleSingle.x + firstTotalReconstructedMassDoubleSingle.y) +
         max(0.0, secondTotalReconstructedMassDoubleSingle.x + secondTotalReconstructedMassDoubleSingle.y)
     );
-    const float meanBaroclinicWeight = 0.5 * (
-        computeLowerLayerBaroclinicWeightGpu(firstLowerMass, firstUpperMass) +
-        computeLowerLayerBaroclinicWeightGpu(secondLowerMass, secondUpperMass)
-    );
+    const float firstLowerBaroclinicWeight = computeLowerLayerBaroclinicWeightGpu(firstLowerMass, firstUpperMass);
+    const float secondLowerBaroclinicWeight = computeLowerLayerBaroclinicWeightGpu(secondLowerMass, secondUpperMass);
+    const float meanBaroclinicWeight = 0.5 * (firstLowerBaroclinicWeight + secondLowerBaroclinicWeight);
     const float edgeLowerTemperatureScalar = max(edgeLowerTemperatureDoubleSingle.x + edgeLowerTemperatureDoubleSingle.y, 0.0);
     const float lowerEdgePressureJump = meanLowerReconstructedMass * (
         specificGasConstant * edgeLowerTemperatureScalar *
@@ -193,14 +186,18 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
     const float3 firstUpperVelocity = (firstUpperMass > 0.0) ? (firstAtmosphere.upperLayerMomentumAndTemperature.xyz / max(firstUpperMass, minimumMassRegularization)) : float3(0.0, 0.0, 0.0);
     const float3 secondUpperVelocity = (secondUpperMass > 0.0) ? (secondAtmosphere.upperLayerMomentumAndTemperature.xyz / max(secondUpperMass, minimumMassRegularization)) : float3(0.0, 0.0, 0.0);
 
-    const float2 firstSurfaceGeopotentialDoubleSingle = computeSurfaceGeopotentialDoubleSingleGpu(
-        surfaceGravity, firstCell.substrateAndMaterial.x, firstCell.depthAndMomentum.x
+    const float firstLowerTemperature = max(firstLowerTemperatureDoubleSingle.x + firstLowerTemperatureDoubleSingle.y, 0.0);
+    const float secondLowerTemperature = max(secondLowerTemperatureDoubleSingle.x + secondLowerTemperatureDoubleSingle.y, 0.0);
+    const float firstUpperTemperature = max(firstUpperTemperatureDoubleSingle.x + firstUpperTemperatureDoubleSingle.y, 0.0);
+    const float secondUpperTemperature = max(secondUpperTemperatureDoubleSingle.x + secondUpperTemperatureDoubleSingle.y, 0.0);
+    const float4 firstGeopotentialOffsets = computeTwoLayerGeopotentialOffsetsGpu(
+        surfaceGravity, firstCell.substrateAndMaterial.x, firstCell.depthAndMomentum.x,
+        firstLowerMass, firstUpperMass, firstLowerBaroclinicWeight, specificGasConstant, firstLowerTemperature, firstUpperTemperature
     );
-    const float2 secondSurfaceGeopotentialDoubleSingle = computeSurfaceGeopotentialDoubleSingleGpu(
-        surfaceGravity, secondCell.substrateAndMaterial.x, secondCell.depthAndMomentum.x
+    const float4 secondGeopotentialOffsets = computeTwoLayerGeopotentialOffsetsGpu(
+        surfaceGravity, secondCell.substrateAndMaterial.x, secondCell.depthAndMomentum.x,
+        secondLowerMass, secondUpperMass, secondLowerBaroclinicWeight, specificGasConstant, secondLowerTemperature, secondUpperTemperature
     );
-    const float firstSurfaceGeopotential = firstSurfaceGeopotentialDoubleSingle.x + firstSurfaceGeopotentialDoubleSingle.y;
-    const float secondSurfaceGeopotential = secondSurfaceGeopotentialDoubleSingle.x + secondSurfaceGeopotentialDoubleSingle.y;
 
     AtmosphereLayerEdgeFluxInputGpu lowerInput;
     lowerInput.edgeLengthMeters = edge.edgeLengthMeters;
@@ -214,14 +211,16 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
     lowerInput.firstReconstructedMass = firstLowerReconstructedMass;
     lowerInput.secondReconstructedMass = secondLowerReconstructedMass;
     lowerInput.reconstructedMassDifference = lowerMassDifferenceDoubleSingle.x + lowerMassDifferenceDoubleSingle.y;
-    lowerInput.firstTotalSpecificEnergy = computeLayerSpecificTotalEnergyGpu(firstLowerMass, firstAtmosphere.layerEnthalpyDoubleSingle.xy, firstAtmosphere.lowerLayerMomentumAndTemperature.xyz, firstSurfaceGeopotential);
-    lowerInput.secondTotalSpecificEnergy = computeLayerSpecificTotalEnergyGpu(secondLowerMass, secondAtmosphere.layerEnthalpyDoubleSingle.xy, secondAtmosphere.lowerLayerMomentumAndTemperature.xyz, secondSurfaceGeopotential);
+    lowerInput.firstTotalSpecificEnergy = computeLayerSpecificTotalEnergyGpu(firstLowerMass, firstAtmosphere.layerEnthalpyDoubleSingle.xy, firstLowerVelocity, firstGeopotentialOffsets.x);
+    lowerInput.secondTotalSpecificEnergy = computeLayerSpecificTotalEnergyGpu(secondLowerMass, secondAtmosphere.layerEnthalpyDoubleSingle.xy, secondLowerVelocity, secondGeopotentialOffsets.x);
+    lowerInput.firstPressureWorkSpecificEnergy = firstGeopotentialOffsets.z;
+    lowerInput.secondPressureWorkSpecificEnergy = secondGeopotentialOffsets.z;
     lowerInput.firstVelocity = firstLowerVelocity;
     lowerInput.secondVelocity = secondLowerVelocity;
     lowerInput.outwardFirstTangent = edge.outwardFirst.xyz;
     lowerInput.outwardSecondTangent = edge.outwardSecond.xyz;
-    lowerInput.firstAcousticSpeed = (firstLowerMass > 0.0) ? sqrt(max(adiabaticIndexGamma * specificGasConstant * max(firstLowerTemperatureDoubleSingle.x + firstLowerTemperatureDoubleSingle.y, 0.0), 0.0)) : 0.0;
-    lowerInput.secondAcousticSpeed = (secondLowerMass > 0.0) ? sqrt(max(adiabaticIndexGamma * specificGasConstant * max(secondLowerTemperatureDoubleSingle.x + secondLowerTemperatureDoubleSingle.y, 0.0), 0.0)) : 0.0;
+    lowerInput.firstAcousticSpeed = (firstLowerMass > 0.0) ? sqrt(max(adiabaticIndexGamma * specificGasConstant * firstLowerTemperature, 0.0)) : 0.0;
+    lowerInput.secondAcousticSpeed = (secondLowerMass > 0.0) ? sqrt(max(adiabaticIndexGamma * specificGasConstant * secondLowerTemperature, 0.0)) : 0.0;
     lowerInput.edgePressureJumpNewtonsPerMeter = lowerEdgePressureJump;
 
     AtmosphereLayerEdgeFluxInputGpu upperInput = lowerInput;
@@ -230,12 +229,14 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
     upperInput.firstReconstructedMass = firstUpperReconstructedMass;
     upperInput.secondReconstructedMass = secondUpperReconstructedMass;
     upperInput.reconstructedMassDifference = upperMassDifferenceDoubleSingle.x + upperMassDifferenceDoubleSingle.y;
-    upperInput.firstTotalSpecificEnergy = computeLayerSpecificTotalEnergyGpu(firstUpperMass, firstAtmosphere.layerEnthalpyDoubleSingle.zw, firstAtmosphere.upperLayerMomentumAndTemperature.xyz, firstSurfaceGeopotential);
-    upperInput.secondTotalSpecificEnergy = computeLayerSpecificTotalEnergyGpu(secondUpperMass, secondAtmosphere.layerEnthalpyDoubleSingle.zw, secondAtmosphere.upperLayerMomentumAndTemperature.xyz, secondSurfaceGeopotential);
+    upperInput.firstTotalSpecificEnergy = computeLayerSpecificTotalEnergyGpu(firstUpperMass, firstAtmosphere.layerEnthalpyDoubleSingle.zw, firstUpperVelocity, firstGeopotentialOffsets.y);
+    upperInput.secondTotalSpecificEnergy = computeLayerSpecificTotalEnergyGpu(secondUpperMass, secondAtmosphere.layerEnthalpyDoubleSingle.zw, secondUpperVelocity, secondGeopotentialOffsets.y);
+    upperInput.firstPressureWorkSpecificEnergy = firstGeopotentialOffsets.w;
+    upperInput.secondPressureWorkSpecificEnergy = secondGeopotentialOffsets.w;
     upperInput.firstVelocity = firstUpperVelocity;
     upperInput.secondVelocity = secondUpperVelocity;
-    upperInput.firstAcousticSpeed = (firstUpperMass > 0.0) ? sqrt(max(adiabaticIndexGamma * specificGasConstant * max(firstUpperTemperatureDoubleSingle.x + firstUpperTemperatureDoubleSingle.y, 0.0), 0.0)) : 0.0;
-    upperInput.secondAcousticSpeed = (secondUpperMass > 0.0) ? sqrt(max(adiabaticIndexGamma * specificGasConstant * max(secondUpperTemperatureDoubleSingle.x + secondUpperTemperatureDoubleSingle.y, 0.0), 0.0)) : 0.0;
+    upperInput.firstAcousticSpeed = (firstUpperMass > 0.0) ? sqrt(max(adiabaticIndexGamma * specificGasConstant * firstUpperTemperature, 0.0)) : 0.0;
+    upperInput.secondAcousticSpeed = (secondUpperMass > 0.0) ? sqrt(max(adiabaticIndexGamma * specificGasConstant * secondUpperTemperature, 0.0)) : 0.0;
     upperInput.edgePressureJumpNewtonsPerMeter = upperEdgePressureJump;
 
     PlanetAtmosphereEdgeFlux outputFlux;

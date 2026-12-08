@@ -2,6 +2,8 @@
 
 #include "simulation/DoubleSingleCommon.slang"
 #include "simulation/atmosphere/AtmosphereDoubleSingleMath.slang"
+#include "simulation/atmosphere/AtmosphereGeopotentialAccounting.slang"
+#include "simulation/atmosphere/AtmosphereWellBalancedFlux.slang"
 #include "simulation/atmosphere/BulkSensibleHeatExchange.slang"
 #include "simulation/atmosphere/PlanetAtmosphereDynamicsUniforms.slang"
 #include "simulation/atmosphere/PlanetAtmosphereUniforms.slang"
@@ -10,14 +12,9 @@
 // Applies implicit Garratt (1992) turbulent surface + orographic drag to the lower layer and
 // optional Rayleigh damping to the upper layer (quasi-frictionless when timescale <= 0).
 void applyAtmosphereDragDampingGpu(
-    PlanetAtmosphereDynamicsUniforms dynamicsUniforms,
-    PlanetAtmosphereUniforms atmosphereUniforms,
-    float lowerMass,
-    float upperMass,
-    float2 lowerTotalEnergyDoubleSingle,
-    float surfaceElevationMeters,
-    inout float3 lowerMomentum,
-    inout float3 upperMomentum
+    PlanetAtmosphereDynamicsUniforms dynamicsUniforms, PlanetAtmosphereUniforms atmosphereUniforms,
+    float lowerMass, float upperMass, float2 lowerTotalEnergyDoubleSingle, float surfaceElevationMeters,
+    inout float3 lowerMomentum, inout float3 upperMomentum
 ) {
     const float substepDeltaSeconds = dynamicsUniforms.substepDeltaSeconds;
     const float specificHeatCapacity = max(atmosphereUniforms.atmosphereFlagsAndThermodynamics.y, 0.0);
@@ -61,15 +58,14 @@ void applyAtmosphereDragDampingGpu(
 }
 
 // Conservative vertical mass overturning and turbulent momentum shear mixing closing 3D Hadley/Ferrel/polar cells.
-// Evaluates sigma mass excess in 48-bit double-single so resting hydrostatic mountains have zero vertical drift.
+// Transfers exact dry-static interface enthalpy s_donor - Phi_12 (c_p*T_1 + R_d*T_1*(f(r) - ln(1+r)) on updraft,
+// c_p*T_2 + R_d*T_2 on downdraft; Suarez & Takacs 1995 §2 eq. 9, §3.2 eqs. 16-17) so adiabatic overturning
+// preserves neutral potential temperature without spurious tropical cooling or subtropical heating.
 void applyAtmosphereVerticalExchangeGpu(
-    PlanetAtmosphereDynamicsUniforms dynamicsUniforms,
-    inout float2 lowerMassDoubleSingle,
-    inout float2 upperMassDoubleSingle,
-    inout float2 lowerTotalEnergyDoubleSingle,
-    inout float2 upperTotalEnergyDoubleSingle,
-    inout float3 lowerMomentum,
-    inout float3 upperMomentum
+    PlanetAtmosphereDynamicsUniforms dynamicsUniforms, PlanetAtmosphereUniforms atmosphereUniforms,
+    inout float2 lowerMassDoubleSingle, inout float2 upperMassDoubleSingle,
+    inout float2 lowerTotalEnergyDoubleSingle, inout float2 upperTotalEnergyDoubleSingle,
+    inout float3 lowerMomentum, inout float3 upperMomentum
 ) {
     float lowerMass = max(0.0, lowerMassDoubleSingle.x + lowerMassDoubleSingle.y);
     float upperMass = max(0.0, upperMassDoubleSingle.x + upperMassDoubleSingle.y);
@@ -79,6 +75,9 @@ void applyAtmosphereVerticalExchangeGpu(
 
     const float substepDeltaSeconds = dynamicsUniforms.substepDeltaSeconds;
     const float minimumMassRegularization = max(dynamicsUniforms.numericalStabilityParameters.y, 1.0e-6);
+    const float specificHeatCapacity = max(atmosphereUniforms.atmosphereFlagsAndThermodynamics.y, 0.0);
+    const float specificGasConstant = max(atmosphereUniforms.atmosphereFlagsAndThermodynamics.z, 0.0);
+    const float minimumAtmosphereTemperature = max(atmosphereUniforms.atmosphereConvectionAndBounds.z, 0.0);
     const float verticalMassTimescaleSeconds = dynamicsUniforms.verticalExchangeParameters.y;
     if (verticalMassTimescaleSeconds > 0.0) {
         const float targetLowerFraction = clamp(dynamicsUniforms.verticalExchangeParameters.x, 0.01, 0.99);
@@ -99,9 +98,45 @@ void applyAtmosphereVerticalExchangeGpu(
                 : ((-deltaMassLowerToUpper) / upperMass);
             const float3 transferredMomentum =
                 updraftLowerToUpper ? (donorFraction * lowerMomentum) : (-donorFraction * upperMomentum);
-            const float transferredTotalEnergy = updraftLowerToUpper
-                ? (donorFraction * (lowerTotalEnergyDoubleSingle.x + lowerTotalEnergyDoubleSingle.y))
-                : (-donorFraction * (upperTotalEnergyDoubleSingle.x + upperTotalEnergyDoubleSingle.y));
+            const float donorTotalEnergy = updraftLowerToUpper
+                ? (lowerTotalEnergyDoubleSingle.x + lowerTotalEnergyDoubleSingle.y)
+                : (upperTotalEnergyDoubleSingle.x + upperTotalEnergyDoubleSingle.y);
+            const float donorMass = updraftLowerToUpper ? lowerMass : upperMass;
+            const float donorKineticEnergy = updraftLowerToUpper
+                ? (0.5 * dot(lowerMomentum, lowerMomentum) / lowerMass)
+                : (0.5 * dot(upperMomentum, upperMomentum) / upperMass);
+            const float donorThermalEnthalpy = max(0.0, donorTotalEnergy - donorKineticEnergy);
+            const float donorTemperature = (specificHeatCapacity > 0.0)
+                ? (donorThermalEnthalpy / (donorMass * specificHeatCapacity))
+                : 0.0;
+            float transferredTotalEnergy = 0.0;
+            if (updraftLowerToUpper) {
+                const float midpointLowerMass = lowerMass - 0.5 * deltaMassLowerToUpper;
+                const float midpointUpperMass = upperMass + 0.5 * deltaMassLowerToUpper;
+                const float baroclinicWeight =
+                    computeLowerLayerBaroclinicWeightGpu(midpointLowerMass, midpointUpperMass);
+                const float interfaceThickness = computeInterfaceGeopotentialThicknessGpu(
+                    midpointLowerMass, midpointUpperMass, specificGasConstant, donorTemperature
+                );
+                const float specificThermalTransfer = clamp(
+                    specificHeatCapacity * donorTemperature +
+                        specificGasConstant * donorTemperature * baroclinicWeight - interfaceThickness,
+                    specificHeatCapacity * minimumAtmosphereTemperature,
+                    specificHeatCapacity * donorTemperature
+                );
+                transferredTotalEnergy =
+                    deltaMassLowerToUpper * specificThermalTransfer + donorFraction * donorKineticEnergy;
+            } else {
+                const float transferredMassMagnitude = -deltaMassLowerToUpper;
+                const float remainingUpperMass = upperMass - transferredMassMagnitude;
+                const float maximumThermalTransfer = max(
+                    0.0,
+                    donorThermalEnthalpy - remainingUpperMass * specificHeatCapacity * minimumAtmosphereTemperature
+                );
+                const float rawThermalTransfer =
+                    transferredMassMagnitude * (specificHeatCapacity + specificGasConstant) * donorTemperature;
+                transferredTotalEnergy = -(min(rawThermalTransfer, maximumThermalTransfer) + donorFraction * donorKineticEnergy);
+            }
             addDoubleSingleFastMathSafe(lowerMassDoubleSingle.x, lowerMassDoubleSingle.y, -deltaMassLowerToUpper);
             addDoubleSingleFastMathSafe(upperMassDoubleSingle.x, upperMassDoubleSingle.y, deltaMassLowerToUpper);
             addDoubleSingleFastMathSafe(lowerTotalEnergyDoubleSingle.x, lowerTotalEnergyDoubleSingle.y, -transferredTotalEnergy);
@@ -138,18 +173,47 @@ void applyAtmosphereVerticalExchangeGpu(
     }
 }
 
+// SSP-RK2 convex combination U^{n+1} = 0.5 * (U^n + U^{**}) in 48-bit double-single (Shu & Osher 1988;
+// Gottlieb, Shu & Tadmor 2001). Blending (m, P, E + K) preserves exact mass, total energy, and
+// positivity of both column mass and thermal enthalpy via convexity of |P|^2 / (2m).
+void blendStrongStabilityPreservingStageTwoGpu(
+    PlanetAtmosphereCellState baseState, float3 unitNormal,
+    inout float2 lowerMassDoubleSingle, inout float2 upperMassDoubleSingle,
+    inout float2 lowerEnthalpyPlusKineticDoubleSingle, inout float2 upperEnthalpyPlusKineticDoubleSingle,
+    inout float3 lowerMomentum, inout float3 upperMomentum
+) {
+    const float2 baseLowerMassDoubleSingle = baseState.layerColumnMassDoubleSingle.xy;
+    const float2 baseUpperMassDoubleSingle = baseState.layerColumnMassDoubleSingle.zw;
+    const float baseLowerMass = max(0.0, baseLowerMassDoubleSingle.x + baseLowerMassDoubleSingle.y);
+    const float baseUpperMass = max(0.0, baseUpperMassDoubleSingle.x + baseUpperMassDoubleSingle.y);
+    const float3 baseLowerMomentum = (baseLowerMass > 1.0e-12) ? baseState.lowerLayerMomentumAndTemperature.xyz : float3(0.0, 0.0, 0.0);
+    const float3 baseUpperMomentum = (baseUpperMass > 1.0e-12) ? baseState.upperLayerMomentumAndTemperature.xyz : float3(0.0, 0.0, 0.0);
+    float2 baseLowerTotalEnergyDoubleSingle = baseState.layerEnthalpyDoubleSingle.xy;
+    float2 baseUpperTotalEnergyDoubleSingle = baseState.layerEnthalpyDoubleSingle.zw;
+    if (baseLowerMass > 1.0e-12) {
+        addDoubleSingleFastMathSafe(baseLowerTotalEnergyDoubleSingle.x, baseLowerTotalEnergyDoubleSingle.y, 0.5 * dot(baseLowerMomentum, baseLowerMomentum) / baseLowerMass);
+    }
+    if (baseUpperMass > 1.0e-12) {
+        addDoubleSingleFastMathSafe(baseUpperTotalEnergyDoubleSingle.x, baseUpperTotalEnergyDoubleSingle.y, 0.5 * dot(baseUpperMomentum, baseUpperMomentum) / baseUpperMass);
+    }
+    lowerMassDoubleSingle = scaleDoubleSingleByPowerOfTwoGpu(addDoubleSinglePairGpu(baseLowerMassDoubleSingle, lowerMassDoubleSingle), -1);
+    upperMassDoubleSingle = scaleDoubleSingleByPowerOfTwoGpu(addDoubleSinglePairGpu(baseUpperMassDoubleSingle, upperMassDoubleSingle), -1);
+    lowerEnthalpyPlusKineticDoubleSingle = scaleDoubleSingleByPowerOfTwoGpu(addDoubleSinglePairGpu(baseLowerTotalEnergyDoubleSingle, lowerEnthalpyPlusKineticDoubleSingle), -1);
+    upperEnthalpyPlusKineticDoubleSingle = scaleDoubleSingleByPowerOfTwoGpu(addDoubleSinglePairGpu(baseUpperTotalEnergyDoubleSingle, upperEnthalpyPlusKineticDoubleSingle), -1);
+    lowerMomentum = 0.5 * (baseLowerMomentum + lowerMomentum);
+    upperMomentum = 0.5 * (baseUpperMomentum + upperMomentum);
+    lowerMomentum -= unitNormal * dot(lowerMomentum, unitNormal);
+    upperMomentum -= unitNormal * dot(upperMomentum, unitNormal);
+}
+
 // Recovers 48-bit thermal enthalpy E_new = E_tot_new - K_new with conservative kinetic ceiling so
 // T >= minimumTemperature and E_new + K_new == E_tot_new identically (zero phantom energy injection).
 void finalizeAtmosphereLayerThermodynamicsGpu(
-    float2 layerMassDoubleSingle,
-    float specificHeatCapacity,
-    float minimumAtmosphereTemperature,
-    inout float3 layerMomentum,
-    inout float2 layerTotalEnergyDoubleSingle,
-    out float derivedTemperatureKelvinOut
+    float2 layerMassDoubleSingle, float specificHeatCapacity, float minimumAtmosphereTemperature,
+    inout float3 layerMomentum, inout float2 layerTotalEnergyDoubleSingle, out float derivedTemperatureKelvinOut
 ) {
     const float layerMass = max(0.0, layerMassDoubleSingle.x + layerMassDoubleSingle.y);
-    if (layerMass <= 0.0 || specificHeatCapacity <= 0.0) {
+    if (layerMass <= 1.0e-12 || specificHeatCapacity <= 0.0) {
         layerMomentum = float3(0.0, 0.0, 0.0);
         derivedTemperatureKelvinOut = 0.0;
         return;

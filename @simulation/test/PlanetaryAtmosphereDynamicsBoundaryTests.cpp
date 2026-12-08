@@ -176,12 +176,73 @@ void testWaveSpeedBoundAndSurfaceGeopotentialAccounting() {
     );
 }
 
+void testPerLayerAndThermalFrontWaveSpeedBounds() {
+    planet::PlanetConfiguration configuration{};
+    configuration.targetCellSpacingKilometers = 440.0;
+    configuration.lloydRelaxationIterations = 8U;
+    configuration.initialMeanTemperatureKelvin = 600.0;
+    configuration.initialWaveAmplitudeMeters = 0.0;
+    configuration.initialTemperatureAnomalyKelvin = 0.0;
+    configuration.enableRadiativeCoolingToSpace = false;
+    configuration.astronomyConfiguration.enableSolarInsolation = false;
+    configuration.physicsToggles.enablePlanetaryAtmosphere = true;
+    configuration.atmosphereConfiguration.enableAtmosphericDynamics = true;
+    configuration.atmosphereConfiguration.sensibleHeatTransferCoefficient = 0.0;
+    configuration.atmosphereConfiguration.initialLowerLayerTemperatureKelvin = 600.0;
+    configuration.atmosphereConfiguration.initialUpperLayerTemperatureKelvin = 600.0;
+    configuration.atmosphereConfiguration.maximumAtmosphereTemperatureKelvin = 6000.0;
+
+    const sphere::VoronoiSphereGrid grid = sphere::buildVoronoiSphereGrid(
+        configuration.targetCellSpacingKilometers, configuration.planetRadiusMeters, configuration.lloydRelaxationIterations
+    );
+    const double specificHeat = configuration.atmosphereConfiguration.specificHeatCapacityJoulesPerKilogramKelvin;
+    auto evaluateHemisphericBound = [&](double northLower, double northUpper, double northTemp,
+                                        double southLower, double southUpper, double southTemp) {
+        planet::PlanetState state = planet::initializePlanetState(grid, configuration);
+        for (std::uint32_t cellIndex = 0U; cellIndex < grid.totalCellCount; ++cellIndex) {
+            const bool north = (grid.cellDirections[cellIndex].coordinateY >= 0.0);
+            const double lowerMass = north ? northLower : southLower;
+            const double upperMass = north ? northUpper : southUpper;
+            const double temperature = north ? northTemp : southTemp;
+            state.bedrockElevationMeters[cellIndex] = 0.0;
+            state.fluidDepthMeters[cellIndex] = 10.0;
+            state.atmosphereLowerLayerMassKilogramsPerSquareMeter[cellIndex] = lowerMass;
+            state.atmosphereUpperLayerMassKilogramsPerSquareMeter[cellIndex] = upperMass;
+            state.atmosphereLowerLayerTemperatureKelvin[cellIndex] = (lowerMass > 0.0) ? temperature : 0.0;
+            state.atmosphereUpperLayerTemperatureKelvin[cellIndex] = (upperMass > 0.0) ? temperature : 0.0;
+            state.atmosphereLowerLayerEnthalpyJoulesPerSquareMeter[cellIndex] = lowerMass * specificHeat * temperature;
+            state.atmosphereUpperLayerEnthalpyJoulesPerSquareMeter[cellIndex] = upperMass * specificHeat * temperature;
+        }
+        const auto diagnostics = planet::computePlanetDiagnostics(grid, configuration, state);
+        return planet::computeAtmosphereDynamicsWaveSpeedBound(grid, configuration, state, diagnostics, 0.0);
+    };
+
+    const auto swapBound = evaluateHemisphericBound(2500.0, 0.0, 600.0, 0.0, 2500.0, 600.0);
+    const auto thermalBound = evaluateHemisphericBound(5000.0, 5000.0, 3000.0, 5000.0, 5000.0, 100.0);
+    const auto calmBound = evaluateHemisphericBound(1250.0, 1250.0, 600.0, 1250.0, 1250.0, 600.0);
+
+    const bool passed =
+        swapBound.riemannExpansionWindBoundMetersPerSecond > 2000.0 &&
+        swapBound.requiredWindSpeedAllowanceMetersPerSecond > 2000.0 &&
+        thermalBound.referenceTemperatureKelvin >= 3000.0 &&
+        thermalBound.riemannExpansionWindBoundMetersPerSecond > 2000.0 &&
+        thermalBound.requiredWindSpeedAllowanceMetersPerSecond > 2500.0 &&
+        calmBound.riemannExpansionWindBoundMetersPerSecond < 1.0e-9 &&
+        std::abs(calmBound.requiredWindSpeedAllowanceMetersPerSecond - 100.0) < 1.0e-9;
+
+    requireBoundaryCondition(
+        passed,
+        "#384: Per-layer pressure & thermal front CFL wave-speed bound captures layer-swap and 3000K/100K fronts while keeping calm control at 100 m/s"
+    );
+}
+
 } // namespace
 
 int runPlanetaryAtmosphereDynamicsBoundaryTests() {
     boundaryFailureCount = 0;
     testSubstepPlannerNeverStretchesAboveSafeLimit();
     testWaveSpeedBoundAndSurfaceGeopotentialAccounting();
+    testPerLayerAndThermalFrontWaveSpeedBounds();
     return boundaryFailureCount;
 }
 

@@ -24,7 +24,7 @@ struct alignas(16) PlanetAtmosphereDynamicsUniforms {
     glm::vec4 verticalExchangeParameters{0.5f, 3600.0f, 86400.0f, 0.0f};
 
     // x = maximumEdgeOutflowDonorFraction, y = minimumRegularizationColumnMassKilogramsPerSquareMeter,
-    // z = adiabaticIndexGamma, w = dynamicsEnabledFlag
+    // z = adiabaticIndexGamma, w = dynamicsStageModeFlag (0 = disabled, 1 = SSP-RK2 stage 1, 2 = SSP-RK2 stage 2)
     glm::vec4 numericalStabilityParameters{0.15f, 1.0e-3f, 1.4f, 0.0f};
 };
 

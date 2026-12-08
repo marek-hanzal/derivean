@@ -8,7 +8,6 @@
 #include "gpu/fn/BuildGpuPlanetGlobeVertices.hpp"
 #include "gpu/fn/ReleaseGpuSimulationResources.hpp"
 #include "gpu/type/GpuPlanetAtmosphereEdgeFlux.hpp"
-#include "planet/atmosphere/fn/ComputeAtmosphereDynamicsWaveSpeedBound.hpp"
 #include "planet/fn/TransferAtmosphereWaveSpeedTelemetry.hpp"
 #include "planet/mantle/fn/PlanetMantleDiffusionSchedule.hpp"
 #include "frame/fn/SimulationExecutionPlanDispatch.hpp"
@@ -60,7 +59,7 @@ bool createSimulationPipelines(
     });
     resources.planetAtmosphereCellUpdatePipeline = graphicsDevice.acquireCachedComputePipeline({
         .resourcePath = "shader/simulation/PlanetAtmosphereCellUpdate.comp",
-        .readOnlyStorageBufferCount = 5U, .readWriteStorageBufferCount = 2U, .uniformBufferCount = 2U,
+        .readOnlyStorageBufferCount = 6U, .readWriteStorageBufferCount = 2U, .uniformBufferCount = 2U,
         .threadCountX = 64U, .threadCountY = 1U, .threadCountZ = 1U,
     });
     return resources.planetEdgeFluxPipeline != nullptr &&
@@ -166,6 +165,8 @@ bool initializeGpuSimulationResources(
     resources.planetEdgeFluxBuffer = graphicsDevice.createInitializedStorageBuffer(computeStorageUsage, nullptr, edgeFluxBytes);
     resources.planetAtmosphereEdgeFluxBuffer =
         graphicsDevice.createInitializedStorageBuffer(computeStorageUsage, nullptr, atmosphereEdgeFluxBytes);
+    resources.planetAtmosphereStageBuffer =
+        graphicsDevice.createInitializedStorageBuffer(computeStorageUsage, nullptr, atmosphereStateBytes);
     for (std::uint32_t slotIndex = 0U; slotIndex < GpuSimulationResources::kPlanetBufferSlotCount; ++slotIndex) {
         resources.planetCellStateBuffers[slotIndex] =
             graphicsDevice.createInitializedStorageBuffer(storageUsage, initialPlanetStates.data(), planetStateBytes);
@@ -214,6 +215,7 @@ bool initializeGpuSimulationResources(
         resources.planetGlobeVertexBuffer == nullptr ||
         resources.orbitalGlobeBoundsBuffer == nullptr ||
         resources.planetEdgeFluxBuffer == nullptr || resources.planetAtmosphereEdgeFluxBuffer == nullptr ||
+        resources.planetAtmosphereStageBuffer == nullptr ||
         !allPlanetStateBuffersCreated ||
         resources.planetMantleDiffusionStencilBuffer == nullptr ||
         resources.planetMantleDiffusionFirstTermBuffer == nullptr ||
@@ -231,13 +233,8 @@ bool initializeGpuSimulationResources(
         return false;
     }
 
-    resources.observedGpuPeakAtmosphereWaveSpeedMetersPerSecond = 0.0;
     resources.preRecordObservedGpuPeakAtmosphereWaveSpeedMetersPerSecond = 0.0;
-    resources.cachedAtmosphereDynamicsSpeedBound =
-        derivean::simulation::planet::computeAtmosphereDynamicsWaveSpeedBound(
-            worldState.planetGrid, worldState.planetConfiguration, worldState.initialPlanetState,
-            worldState.latestPlanetDiagnostics, 0.0
-        );
+    initializeAtmosphereDynamicsSpeedBoundFromInitialState(resources, worldState);
     resources.pendingRetiredSubmissionFences.reserve(
         GpuSimulationResources::kMaximumInFlightRetiredSubmissionFences + 1U
     );

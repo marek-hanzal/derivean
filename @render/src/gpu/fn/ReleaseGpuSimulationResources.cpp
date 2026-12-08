@@ -52,6 +52,7 @@ void releaseGpuSimulationResources(GpuSimulationResources& resources) noexcept {
     releaseBufferIfValid(device, resources.orbitalGlobeBoundsBuffer);
     releaseBufferIfValid(device, resources.planetEdgeFluxBuffer);
     releaseBufferIfValid(device, resources.planetAtmosphereEdgeFluxBuffer);
+    releaseBufferIfValid(device, resources.planetAtmosphereStageBuffer);
     releaseBufferIfValid(device, resources.planetAtmospherePeakWaveSpeedBuffer);
     for (SDL_GPUBuffer*& planetCellBuffer : resources.planetCellStateBuffers) {
         releaseBufferIfValid(device, planetCellBuffer);

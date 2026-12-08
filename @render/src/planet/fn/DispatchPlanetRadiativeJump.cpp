@@ -160,6 +160,7 @@ bool dispatchPlanetRadiativeCoolingPass(
     resources.gpuPlanetCommittedStepCount += 1ULL;
     resources.planetContinuumStepDurationSeconds = 0.0;
     resources.planetAtmosphereDynamicsSubstepDurationSeconds = 0.0;
+    resources.planetAtmospherePeakWaveSpeedTelemetryValid = false;
     return true;
 }
 

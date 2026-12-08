@@ -1,6 +1,7 @@
 #include "planet/fn/TransferAtmosphereWaveSpeedTelemetry.hpp"
 
 #include "planet/atmosphere/fn/ComputeAtmosphereDynamicsWaveSpeedBound.hpp"
+#include "planet/diagnostics/fn/ComputePlanetDiagnostics.hpp"
 
 #include <algorithm>
 #include <array>
@@ -158,6 +159,27 @@ double downloadAtmospherePeakWaveSpeedBlocking(
     std::memcpy(&peakBits, mappedPointer, sizeof(peakBits));
     SDL_UnmapGPUTransferBuffer(resources.gpuDevice, downloadBuffer);
     return decodePeakWaveSpeedBits(peakBits);
+}
+
+void initializeAtmosphereDynamicsSpeedBoundFromInitialState(
+    GpuSimulationResources& resources,
+    const engine::world::SimulationWorldState& worldState
+) noexcept {
+    const auto initialPlanetDiagnostics = derivean::simulation::planet::computePlanetDiagnostics(
+        worldState.planetGrid,
+        worldState.planetConfiguration,
+        worldState.initialPlanetState
+    );
+    resources.observedGpuPeakAtmosphereWaveSpeedMetersPerSecond = 0.0;
+    resources.planetAtmospherePeakWaveSpeedTelemetryValid = false;
+    resources.cachedAtmosphereDynamicsSpeedBound =
+        derivean::simulation::planet::computeAtmosphereDynamicsWaveSpeedBound(
+            worldState.planetGrid,
+            worldState.planetConfiguration,
+            worldState.initialPlanetState,
+            initialPlanetDiagnostics,
+            0.0
+        );
 }
 
 void refreshAtmosphereDynamicsSpeedBound(

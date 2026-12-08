@@ -2,14 +2,38 @@
 
 #include "material/constant/ThermodynamicConstants.hpp"
 #include "planet/atmosphere/fn/AtmosphereDynamicsContract.hpp"
-#include "planet/atmosphere/fn/AtmosphereThermodynamics.hpp"
+#include "planet/atmosphere/fn/ComputeAtmospherePressureContrastBound.hpp"
 
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <limits>
+#include <vector>
 
 namespace derivean::simulation::planet {
+
+namespace {
+
+double readNonNegativeScalar(const std::vector<double>& values, std::size_t cellIndex) noexcept {
+    return (cellIndex < values.size()) ? std::max(values[cellIndex], 0.0) : 0.0;
+}
+
+double resolveGeometricScaleTemperature(
+    double minimumLayerTemperature,
+    double maximumLayerTemperature,
+    double fallbackTemperature,
+    double minimumTemperature
+) noexcept {
+    if (maximumLayerTemperature <= 0.0 || minimumLayerTemperature >= std::numeric_limits<double>::max()) {
+        return std::max(fallbackTemperature, minimumTemperature);
+    }
+    if (minimumLayerTemperature == maximumLayerTemperature) {
+        return std::max(minimumLayerTemperature, minimumTemperature);
+    }
+    return std::max(std::sqrt(minimumLayerTemperature * maximumLayerTemperature), minimumTemperature);
+}
+
+} // namespace
 
 AtmosphereDynamicsWaveSpeedBound computeAtmosphereDynamicsWaveSpeedBound(
     const sphere::VoronoiSphereGrid& grid,
@@ -25,36 +49,37 @@ AtmosphereDynamicsWaveSpeedBound computeAtmosphereDynamicsWaveSpeedBound(
         std::max(atmosphereConfiguration.maximumAtmosphereTemperatureKelvin, minimumTemperature);
     const double specificHeatCapacity =
         std::max(atmosphereConfiguration.specificHeatCapacityJoulesPerKilogramKelvin, 0.0);
-    const double specificGasConstant =
-        computeAtmosphereSpecificGasConstantJoulesPerKilogramKelvin(atmosphereConfiguration);
     const double gamma = computeAtmosphereAdiabaticIndexGamma(atmosphereConfiguration);
-    const double gravity = std::max(configuration.surfaceGravityMetersPerSecondSquared, 0.0);
-    const double referenceDatumMeters = configuration.referenceFluidDepthMeters;
-    const double minimumMassDivisor = std::max(
-        atmosphereConfiguration.minimumRegularizationColumnMassKilogramsPerSquareMeter,
-        1.0e-6
-    );
+    const double minimumMassDivisor =
+        std::max(atmosphereConfiguration.minimumRegularizationColumnMassKilogramsPerSquareMeter, 1.0e-6);
     const double configuredAllowance =
         std::max(atmosphereConfiguration.referenceDynamicsWindSpeedAllowanceMetersPerSecond, 0.0);
+    const bool surfaceThermallyCoupled =
+        atmosphereConfiguration.sensibleHeatTransferCoefficient > 0.0 ||
+        configuration.enableRadiativeCoolingToSpace ||
+        configuration.astronomyConfiguration.enableSolarInsolation;
 
     double peakTemperatureKelvin = std::max({
-        configuration.initialMeanTemperatureKelvin,
         atmosphereConfiguration.initialLowerLayerTemperatureKelvin,
         atmosphereConfiguration.initialUpperLayerTemperatureKelvin,
         diagnostics.meanLowerAtmosphereTemperatureKelvin,
         diagnostics.meanUpperAtmosphereTemperatureKelvin,
-        diagnostics.maximumTemperatureKelvin,
         minimumTemperature,
     });
+    if (surfaceThermallyCoupled) {
+        peakTemperatureKelvin = std::max({
+            peakTemperatureKelvin, configuration.initialMeanTemperatureKelvin, diagnostics.maximumTemperatureKelvin,
+        });
+    }
+    double subsolarBlackbodyTemperature = 0.0;
     if (configuration.astronomyConfiguration.enableSolarInsolation) {
         const double solarConstant = std::max(
             diagnostics.solarConstantWattsPerSquareMeter,
             configuration.astronomyConfiguration.presentSolarConstantWattsPerSquareMeter
         );
         if (solarConstant > 0.0 && material::stefanBoltzmannConstantWattsPerSquareMeterKelvinFourth > 0.0) {
-            const double subsolarBlackbodyTemperature = std::pow(
-                solarConstant / material::stefanBoltzmannConstantWattsPerSquareMeterKelvinFourth,
-                0.25
+            subsolarBlackbodyTemperature = std::pow(
+                solarConstant / material::stefanBoltzmannConstantWattsPerSquareMeterKelvinFourth, 0.25
             );
             peakTemperatureKelvin = std::max(peakTemperatureKelvin, subsolarBlackbodyTemperature);
         }
@@ -65,61 +90,56 @@ AtmosphereDynamicsWaveSpeedBound computeAtmosphereDynamicsWaveSpeedBound(
         diagnostics.maximumUpperAtmosphereWindSpeedMetersPerSecond,
         0.0,
     });
-    double minimumThermalTemperature = std::numeric_limits<double>::max();
-    double maximumThermalTemperature = 0.0;
-    double minimumEquivalentColumnMass = std::numeric_limits<double>::max();
-    double maximumEquivalentColumnMass = 0.0;
+    double minimumLowerTemperature = std::numeric_limits<double>::max();
+    double maximumLowerTemperature = 0.0;
+    double minimumUpperTemperature = std::numeric_limits<double>::max();
+    double maximumUpperTemperature = 0.0;
+    double minimumCoupledTemperature = std::numeric_limits<double>::max();
+    double maximumCoupledTemperature = subsolarBlackbodyTemperature;
 
     const std::size_t cellCount = grid.totalCellCount;
     for (std::size_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
-        const double lowerMass = (cellIndex < state.atmosphereLowerLayerMassKilogramsPerSquareMeter.size())
-            ? std::max(state.atmosphereLowerLayerMassKilogramsPerSquareMeter[cellIndex], 0.0)
+        const double lowerMass = readNonNegativeScalar(state.atmosphereLowerLayerMassKilogramsPerSquareMeter, cellIndex);
+        const double upperMass = readNonNegativeScalar(state.atmosphereUpperLayerMassKilogramsPerSquareMeter, cellIndex);
+        const double pendingMass =
+            readNonNegativeScalar(state.atmospherePendingOutgassingMassKilogramsPerSquareMeter, cellIndex);
+        const double pendingEnthalpy =
+            readNonNegativeScalar(state.atmospherePendingOutgassingEnthalpyJoulesPerSquareMeter, cellIndex);
+        const double lowerTemperature = readNonNegativeScalar(state.atmosphereLowerLayerTemperatureKelvin, cellIndex);
+        const double upperTemperature = readNonNegativeScalar(state.atmosphereUpperLayerTemperatureKelvin, cellIndex);
+        const double outgassingTemperature = (pendingMass > 0.0 && specificHeatCapacity > 0.0)
+            ? std::clamp(pendingEnthalpy / (pendingMass * specificHeatCapacity), minimumTemperature, maximumTemperature)
             : 0.0;
-        const double upperMass = (cellIndex < state.atmosphereUpperLayerMassKilogramsPerSquareMeter.size())
-            ? std::max(state.atmosphereUpperLayerMassKilogramsPerSquareMeter[cellIndex], 0.0)
-            : 0.0;
-        const double pendingOutgassingMass =
-            (cellIndex < state.atmospherePendingOutgassingMassKilogramsPerSquareMeter.size())
-                ? std::max(state.atmospherePendingOutgassingMassKilogramsPerSquareMeter[cellIndex], 0.0)
-                : 0.0;
-        const double pendingOutgassingEnthalpy =
-            (cellIndex < state.atmospherePendingOutgassingEnthalpyJoulesPerSquareMeter.size())
-                ? std::max(state.atmospherePendingOutgassingEnthalpyJoulesPerSquareMeter[cellIndex], 0.0)
-                : 0.0;
-        const double surfaceTemperature = (cellIndex < state.temperatureKelvin.size())
-            ? std::max(state.temperatureKelvin[cellIndex], 0.0)
-            : 0.0;
-        const double lowerTemperature = (cellIndex < state.atmosphereLowerLayerTemperatureKelvin.size())
-            ? std::max(state.atmosphereLowerLayerTemperatureKelvin[cellIndex], 0.0)
-            : 0.0;
-        const double upperTemperature = (cellIndex < state.atmosphereUpperLayerTemperatureKelvin.size())
-            ? std::max(state.atmosphereUpperLayerTemperatureKelvin[cellIndex], 0.0)
-            : 0.0;
-
-        double outgassingTemperature = 0.0;
-        if (pendingOutgassingMass > 0.0 && specificHeatCapacity > 0.0) {
-            outgassingTemperature = std::clamp(
-                pendingOutgassingEnthalpy / (pendingOutgassingMass * specificHeatCapacity),
+        const double postLowerMass = lowerMass + pendingMass;
+        if (postLowerMass > 0.0) {
+            const double postLowerTemperature = std::clamp(
+                (lowerMass * lowerTemperature + pendingMass * outgassingTemperature) / postLowerMass,
                 minimumTemperature,
                 maximumTemperature
             );
+            minimumLowerTemperature = std::min(minimumLowerTemperature, postLowerTemperature);
+            maximumLowerTemperature = std::max(maximumLowerTemperature, postLowerTemperature);
+            minimumCoupledTemperature = std::min(minimumCoupledTemperature, postLowerTemperature);
+            maximumCoupledTemperature = std::max(maximumCoupledTemperature, postLowerTemperature);
+            peakTemperatureKelvin = std::max(peakTemperatureKelvin, postLowerTemperature);
         }
-
-        const double cellMaximumTemperature = std::max({
-            surfaceTemperature,
-            lowerTemperature,
-            upperTemperature,
-            outgassingTemperature,
-        });
-        peakTemperatureKelvin = std::max(peakTemperatureKelvin, cellMaximumTemperature);
-        if (cellMaximumTemperature > 0.0) {
-            minimumThermalTemperature = std::min(minimumThermalTemperature, cellMaximumTemperature);
-            maximumThermalTemperature = std::max(maximumThermalTemperature, cellMaximumTemperature);
+        if (upperMass > 0.0) {
+            const double clampedUpper = std::clamp(upperTemperature, minimumTemperature, maximumTemperature);
+            minimumUpperTemperature = std::min(minimumUpperTemperature, clampedUpper);
+            maximumUpperTemperature = std::max(maximumUpperTemperature, clampedUpper);
+            minimumCoupledTemperature = std::min(minimumCoupledTemperature, clampedUpper);
+            maximumCoupledTemperature = std::max(maximumCoupledTemperature, clampedUpper);
+            peakTemperatureKelvin = std::max(peakTemperatureKelvin, clampedUpper);
         }
-
-        if (lowerMass > 0.0 && cellIndex < state.atmosphereLowerLayerMomentumComponentX.size() &&
-            cellIndex < state.atmosphereLowerLayerMomentumComponentY.size() &&
-            cellIndex < state.atmosphereLowerLayerMomentumComponentZ.size()) {
+        if (surfaceThermallyCoupled) {
+            const double surfaceTemperature = readNonNegativeScalar(state.temperatureKelvin, cellIndex);
+            if (surfaceTemperature > 0.0) {
+                peakTemperatureKelvin = std::max(peakTemperatureKelvin, surfaceTemperature);
+                minimumCoupledTemperature = std::min(minimumCoupledTemperature, surfaceTemperature);
+                maximumCoupledTemperature = std::max(maximumCoupledTemperature, surfaceTemperature);
+            }
+        }
+        if (lowerMass > 0.0 && cellIndex < state.atmosphereLowerLayerMomentumComponentZ.size()) {
             const double lowerSpeed = std::hypot(
                 state.atmosphereLowerLayerMomentumComponentX[cellIndex],
                 state.atmosphereLowerLayerMomentumComponentY[cellIndex],
@@ -127,9 +147,7 @@ AtmosphereDynamicsWaveSpeedBound computeAtmosphereDynamicsWaveSpeedBound(
             ) / std::max(lowerMass, minimumMassDivisor);
             observedMaximumWindSpeed = std::max(observedMaximumWindSpeed, lowerSpeed);
         }
-        if (upperMass > 0.0 && cellIndex < state.atmosphereUpperLayerMomentumComponentX.size() &&
-            cellIndex < state.atmosphereUpperLayerMomentumComponentY.size() &&
-            cellIndex < state.atmosphereUpperLayerMomentumComponentZ.size()) {
+        if (upperMass > 0.0 && cellIndex < state.atmosphereUpperLayerMomentumComponentZ.size()) {
             const double upperSpeed = std::hypot(
                 state.atmosphereUpperLayerMomentumComponentX[cellIndex],
                 state.atmosphereUpperLayerMomentumComponentY[cellIndex],
@@ -137,82 +155,63 @@ AtmosphereDynamicsWaveSpeedBound computeAtmosphereDynamicsWaveSpeedBound(
             ) / std::max(upperMass, minimumMassDivisor);
             observedMaximumWindSpeed = std::max(observedMaximumWindSpeed, upperSpeed);
         }
-
-        const double postOutgassingMass = lowerMass + upperMass + pendingOutgassingMass;
-        double equivalentColumnMass = postOutgassingMass;
-        if (postOutgassingMass > 0.0 && gravity > 0.0 && specificGasConstant > 0.0) {
-            const double gpuGravity = static_cast<double>(static_cast<float>(gravity));
-            const double gpuSpecificGasConstant = static_cast<double>(static_cast<float>(specificGasConstant));
-            const double bedrockMeters = (cellIndex < state.bedrockElevationMeters.size())
-                ? static_cast<double>(static_cast<float>(state.bedrockElevationMeters[cellIndex]))
-                : 0.0;
-            const double fluidDepthMeters = (cellIndex < state.fluidDepthMeters.size())
-                ? std::max(static_cast<double>(static_cast<float>(state.fluidDepthMeters[cellIndex])), 0.0)
-                : 0.0;
-            const double columnTemperature = std::max({
-                lowerTemperature,
-                outgassingTemperature,
-                minimumTemperature,
-            });
-            const double exponent = std::clamp(
-                gpuGravity * ((bedrockMeters + fluidDepthMeters) - referenceDatumMeters) /
-                    (gpuSpecificGasConstant * columnTemperature),
-                -60.0,
-                60.0
-            );
-            equivalentColumnMass = postOutgassingMass * std::exp(exponent);
-        }
-        minimumEquivalentColumnMass = std::min(minimumEquivalentColumnMass, equivalentColumnMass);
-        maximumEquivalentColumnMass = std::max(maximumEquivalentColumnMass, equivalentColumnMass);
     }
 
-    const double clampedReferenceTemperature =
-        std::clamp(peakTemperatureKelvin, minimumTemperature, maximumTemperature);
+    const double clampedReferenceTemperature = std::clamp(peakTemperatureKelvin, minimumTemperature, maximumTemperature);
+    const double lowerScaleTemperature = resolveGeometricScaleTemperature(
+        minimumLowerTemperature, maximumLowerTemperature, clampedReferenceTemperature, minimumTemperature
+    );
+    const double upperScaleTemperature = resolveGeometricScaleTemperature(
+        minimumUpperTemperature, maximumUpperTemperature, lowerScaleTemperature, minimumTemperature
+    );
     const double referenceAcousticSpeed =
         computeAtmosphereAcousticWaveSpeedMetersPerSecond(atmosphereConfiguration, clampedReferenceTemperature);
+    const double lowerPeakAcousticSpeed = computeAtmosphereAcousticWaveSpeedMetersPerSecond(
+        atmosphereConfiguration, std::max(maximumLowerTemperature, minimumTemperature)
+    );
+    const double upperPeakAcousticSpeed = computeAtmosphereAcousticWaveSpeedMetersPerSecond(
+        atmosphereConfiguration, std::max(maximumUpperTemperature, minimumTemperature)
+    );
 
-    // Exact 1D compressible Riemann rarefaction speed bound (LeVeque 2002; Cantwell 2022):
-    //   u_max = (2 / (gamma - 1)) * c_0 * (1 - (p_min / p_max)^((gamma - 1) / (2 * gamma))).
-    // Vanishes identically for uniform or hydrostatically balanced atmospheres over arbitrary mountains.
-    double riemannExpansionWindBound = 0.0;
-    if (maximumEquivalentColumnMass > 0.0 && gamma > 1.001) {
-        const double pressureRatio = std::clamp(
-            minimumEquivalentColumnMass / maximumEquivalentColumnMass,
-            0.0,
-            1.0
-        );
-        const double rarefactionExponent = (gamma - 1.0) / (2.0 * gamma);
-        const double pressureContrastFactor = std::max(0.0, 1.0 - std::pow(pressureRatio, rarefactionExponent));
-        riemannExpansionWindBound =
-            (2.0 / (gamma - 1.0)) * referenceAcousticSpeed * pressureContrastFactor;
-    }
+    bool hasAnyAtmosphericMass = false;
+    const double perLayerRiemannBound = computeAtmospherePerLayerRiemannExpansionBound(
+        grid, configuration, state, lowerScaleTemperature, upperScaleTemperature,
+        referenceAcousticSpeed, lowerPeakAcousticSpeed, upperPeakAcousticSpeed, hasAnyAtmosphericMass
+    );
+    const double thermalForcingRiemannBound =
+        (hasAnyAtmosphericMass && maximumCoupledTemperature > minimumCoupledTemperature)
+            ? computeAtmosphereRiemannRarefactionVelocityBound(
+                  minimumCoupledTemperature, maximumCoupledTemperature, referenceAcousticSpeed, gamma
+              )
+            : 0.0;
+    const double riemannExpansionWindBound = std::max(perLayerRiemannBound, thermalForcingRiemannBound);
 
-    double thermalContrastWindBound = 0.0;
-    if (specificGasConstant > 0.0 && maximumThermalTemperature > minimumThermalTemperature &&
-        minimumThermalTemperature < std::numeric_limits<double>::max()) {
-        thermalContrastWindBound =
-            0.5 * std::sqrt(specificGasConstant * (maximumThermalTemperature - minimumThermalTemperature));
-    }
-
-    const double observedWindWithHeadroom = (observedMaximumWindSpeed > 0.0)
-        ? (1.25 * observedMaximumWindSpeed + configuredAllowance)
-        : configuredAllowance;
-    const double externalWindEstimate =
-        std::max(0.0, observedGpuPeakWaveSpeedMetersPerSecond - referenceAcousticSpeed);
-    const double externalWindWithHeadroom = (externalWindEstimate > 0.0)
-        ? (1.25 * externalWindEstimate + 0.5 * configuredAllowance)
+    // Exact Crocco/Bernoulli adiabatic stagnation sound-speed headroom (Toro 2009 §1.1; Cantwell 2022 Ch. 6).
+    const double combinedCharacteristicWind = observedMaximumWindSpeed + riemannExpansionWindBound;
+    const double stagnationAcousticSpeedRise = (combinedCharacteristicWind > 0.0 && gamma > 1.001)
+        ? std::max(
+              0.0,
+              std::sqrt(
+                  referenceAcousticSpeed * referenceAcousticSpeed +
+                  0.5 * (gamma - 1.0) * combinedCharacteristicWind * combinedCharacteristicWind
+              ) - referenceAcousticSpeed
+          )
         : 0.0;
+    const double observedWindWithHeadroom =
+        (observedMaximumWindSpeed > 0.0) ? (1.25 * observedMaximumWindSpeed + configuredAllowance) : configuredAllowance;
+    const double externalWindEstimate = std::max(0.0, observedGpuPeakWaveSpeedMetersPerSecond - referenceAcousticSpeed);
+    const double externalWindWithHeadroom =
+        (externalWindEstimate > 0.0) ? (1.25 * externalWindEstimate + 0.5 * configuredAllowance) : 0.0;
 
     bound.referenceTemperatureKelvin = clampedReferenceTemperature;
     bound.observedMaximumWindSpeedMetersPerSecond = observedMaximumWindSpeed;
     bound.riemannExpansionWindBoundMetersPerSecond = riemannExpansionWindBound;
-    bound.thermalContrastWindBoundMetersPerSecond = thermalContrastWindBound;
+    bound.thermalContrastWindBoundMetersPerSecond = std::max(thermalForcingRiemannBound, stagnationAcousticSpeedRise);
     bound.requiredWindSpeedAllowanceMetersPerSecond = std::max({
         configuredAllowance,
         observedWindWithHeadroom,
         externalWindWithHeadroom,
-        riemannExpansionWindBound,
-        thermalContrastWindBound,
+        combinedCharacteristicWind + stagnationAcousticSpeedRise,
     });
     return bound;
 }

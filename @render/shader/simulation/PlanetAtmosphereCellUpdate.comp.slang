@@ -19,6 +19,7 @@ StructuredBuffer<PlanetEdgeGeometry> planetEdges : register(t1, space0);
 StructuredBuffer<PlanetCellState> planetCellStatesInput : register(t2, space0);
 StructuredBuffer<PlanetAtmosphereCellState> planetAtmosphereCellStatesInput : register(t3, space0);
 StructuredBuffer<PlanetAtmosphereEdgeFlux> planetAtmosphereEdgeFluxesInput : register(t4, space0);
+StructuredBuffer<PlanetAtmosphereCellState> planetAtmosphereBaseCellStatesInput : register(t5, space0);
 RWStructuredBuffer<PlanetAtmosphereCellState> planetAtmosphereCellStatesOutput : register(u0, space1);
 RWStructuredBuffer<uint> planetAtmospherePeakWaveSpeedBits : register(u1, space1);
 #else
@@ -29,6 +30,7 @@ StructuredBuffer<PlanetEdgeGeometry> planetEdges;
 StructuredBuffer<PlanetCellState> planetCellStatesInput;
 StructuredBuffer<PlanetAtmosphereCellState> planetAtmosphereCellStatesInput;
 StructuredBuffer<PlanetAtmosphereEdgeFlux> planetAtmosphereEdgeFluxesInput;
+StructuredBuffer<PlanetAtmosphereCellState> planetAtmosphereBaseCellStatesInput;
 RWStructuredBuffer<PlanetAtmosphereCellState> planetAtmosphereCellStatesOutput;
 RWStructuredBuffer<uint> planetAtmospherePeakWaveSpeedBits;
 #endif
@@ -106,18 +108,28 @@ void csMain(
 
             const float initialLowerMass = max(0.0, lowerMassDoubleSingle.x + lowerMassDoubleSingle.y);
             const float initialUpperMass = max(0.0, upperMassDoubleSingle.x + upperMassDoubleSingle.y);
-            if (initialLowerMass > 0.0) {
+            if (initialLowerMass > 1.0e-12) {
                 addDoubleSingleFastMathSafe(lowerEnthalpyPlusKineticDoubleSingle.x, lowerEnthalpyPlusKineticDoubleSingle.y, 0.5 * dot(lowerMomentum, lowerMomentum) / initialLowerMass);
             } else {
                 lowerMomentum = float3(0.0, 0.0, 0.0);
             }
-            if (initialUpperMass > 0.0) {
+            if (initialUpperMass > 1.0e-12) {
                 addDoubleSingleFastMathSafe(upperEnthalpyPlusKineticDoubleSingle.x, upperEnthalpyPlusKineticDoubleSingle.y, 0.5 * dot(upperMomentum, upperMomentum) / initialUpperMass);
             } else {
                 upperMomentum = float3(0.0, 0.0, 0.0);
             }
 
+            const float specificHeatCapacity = max(atmosphereUniforms.atmosphereFlagsAndThermodynamics.y, 0.0);
+            const float specificGasConstant = max(atmosphereUniforms.atmosphereFlagsAndThermodynamics.z, 0.0);
+            const float minimumAtmosphereTemperature = max(atmosphereUniforms.atmosphereConvectionAndBounds.z, 0.0);
+            const float maximumAtmosphereTemperature = max(atmosphereUniforms.atmosphereConvectionAndBounds.w, minimumAtmosphereTemperature);
+            const float minimumMassRegularization = max(dynamicsUniforms.numericalStabilityParameters.y, 1.0e-6);
+            const float adiabaticIndexGamma = max(dynamicsUniforms.numericalStabilityParameters.z, 1.0);
             const float surfaceGravity = max(atmosphereUniforms.atmosphereGravityAndReserved.x, 0.0);
+            const float initialLowerTemperature = (initialLowerMass > 0.0 && specificHeatCapacity > 0.0)
+                ? max((currentState.layerEnthalpyDoubleSingle.x + currentState.layerEnthalpyDoubleSingle.y) /
+                          (initialLowerMass * specificHeatCapacity), 0.0)
+                : 0.0;
             const float2 surfaceGeopotentialDoubleSingle = computeSurfaceGeopotentialDoubleSingleGpu(
                 surfaceGravity, surfaceCell.substrateAndMaterial.x, surfaceCell.depthAndMomentum.x
             );
@@ -126,26 +138,21 @@ void csMain(
 
             if (accumulatedLowerMassFluxDoubleSingle.x != 0.0 || accumulatedLowerMassFluxDoubleSingle.y != 0.0 ||
                 accumulatedLowerEnergyFluxDoubleSingle.x != 0.0 || accumulatedLowerEnergyFluxDoubleSingle.y != 0.0) {
-                const float2 deltaLowerMassDoubleSingle =
-                    multiplyDoubleSinglePairGpu(timeOverAreaDoubleSingle, accumulatedLowerMassFluxDoubleSingle);
-                const float2 deltaLowerTotalEnergyDoubleSingle =
-                    multiplyDoubleSinglePairGpu(timeOverAreaDoubleSingle, accumulatedLowerEnergyFluxDoubleSingle);
-                const float2 lowerGeopotentialWorkDoubleSingle =
-                    multiplyDoubleSinglePairGpu(deltaLowerMassDoubleSingle, surfaceGeopotentialDoubleSingle);
+                const float2 deltaLowerMassDoubleSingle = multiplyDoubleSinglePairGpu(timeOverAreaDoubleSingle, accumulatedLowerMassFluxDoubleSingle);
+                const float2 deltaLowerTotalEnergyDoubleSingle = multiplyDoubleSinglePairGpu(timeOverAreaDoubleSingle, accumulatedLowerEnergyFluxDoubleSingle);
+                const float2 lowerGeopotentialWorkDoubleSingle = multiplyDoubleSinglePairGpu(deltaLowerMassDoubleSingle, surfaceGeopotentialDoubleSingle);
                 lowerMassDoubleSingle = addDoubleSinglePairGpu(lowerMassDoubleSingle, deltaLowerMassDoubleSingle);
                 lowerEnthalpyPlusKineticDoubleSingle = addDoubleSinglePairGpu(
                     lowerEnthalpyPlusKineticDoubleSingle,
                     subtractDoubleSinglePairGpu(deltaLowerTotalEnergyDoubleSingle, lowerGeopotentialWorkDoubleSingle)
                 );
             }
+            float2 deltaUpperMassDoubleSingle = float2(0.0, 0.0);
             if (accumulatedUpperMassFluxDoubleSingle.x != 0.0 || accumulatedUpperMassFluxDoubleSingle.y != 0.0 ||
                 accumulatedUpperEnergyFluxDoubleSingle.x != 0.0 || accumulatedUpperEnergyFluxDoubleSingle.y != 0.0) {
-                const float2 deltaUpperMassDoubleSingle =
-                    multiplyDoubleSinglePairGpu(timeOverAreaDoubleSingle, accumulatedUpperMassFluxDoubleSingle);
-                const float2 deltaUpperTotalEnergyDoubleSingle =
-                    multiplyDoubleSinglePairGpu(timeOverAreaDoubleSingle, accumulatedUpperEnergyFluxDoubleSingle);
-                const float2 upperGeopotentialWorkDoubleSingle =
-                    multiplyDoubleSinglePairGpu(deltaUpperMassDoubleSingle, surfaceGeopotentialDoubleSingle);
+                deltaUpperMassDoubleSingle = multiplyDoubleSinglePairGpu(timeOverAreaDoubleSingle, accumulatedUpperMassFluxDoubleSingle);
+                const float2 deltaUpperTotalEnergyDoubleSingle = multiplyDoubleSinglePairGpu(timeOverAreaDoubleSingle, accumulatedUpperEnergyFluxDoubleSingle);
+                const float2 upperGeopotentialWorkDoubleSingle = multiplyDoubleSinglePairGpu(deltaUpperMassDoubleSingle, surfaceGeopotentialDoubleSingle);
                 upperMassDoubleSingle = addDoubleSinglePairGpu(upperMassDoubleSingle, deltaUpperMassDoubleSingle);
                 upperEnthalpyPlusKineticDoubleSingle = addDoubleSinglePairGpu(
                     upperEnthalpyPlusKineticDoubleSingle,
@@ -169,42 +176,52 @@ void csMain(
                 upperMomentum = cosineAngle * upperMomentum - sineAngle * cross(unitNormal, upperMomentum);
             }
 
-            applyAtmosphereDragDampingGpu(
-                dynamicsUniforms, atmosphereUniforms, lowerMass, upperMass, lowerEnthalpyPlusKineticDoubleSingle,
-                surfaceCell.substrateAndMaterial.x + max(surfaceCell.depthAndMomentum.x, 0.0), lowerMomentum, upperMomentum
+            applyConservativeInterlayerPressureWorkGpu(
+                initialLowerMass, initialUpperMass, lowerMass, upperMass, deltaUpperMassDoubleSingle,
+                initialLowerTemperature, specificGasConstant, specificHeatCapacity,
+                minimumAtmosphereTemperature, maximumAtmosphereTemperature, lowerMomentum, upperMomentum,
+                lowerEnthalpyPlusKineticDoubleSingle, upperEnthalpyPlusKineticDoubleSingle
             );
-            applyAtmosphereVerticalExchangeGpu(
-                dynamicsUniforms, lowerMassDoubleSingle, upperMassDoubleSingle,
-                lowerEnthalpyPlusKineticDoubleSingle, upperEnthalpyPlusKineticDoubleSingle, lowerMomentum, upperMomentum
-            );
+            const bool isFinalStrongStabilityStage = (dynamicsUniforms.numericalStabilityParameters.w > 1.5);
+            if (isFinalStrongStabilityStage) {
+                blendStrongStabilityPreservingStageTwoGpu(
+                    planetAtmosphereBaseCellStatesInput[cellIndex], unitNormal, lowerMassDoubleSingle,
+                    upperMassDoubleSingle, lowerEnthalpyPlusKineticDoubleSingle, upperEnthalpyPlusKineticDoubleSingle,
+                    lowerMomentum, upperMomentum
+                );
+                const float blendedLowerMass = max(0.0, lowerMassDoubleSingle.x + lowerMassDoubleSingle.y);
+                const float blendedUpperMass = max(0.0, upperMassDoubleSingle.x + upperMassDoubleSingle.y);
+                applyAtmosphereDragDampingGpu(
+                    dynamicsUniforms, atmosphereUniforms, blendedLowerMass, blendedUpperMass,
+                    lowerEnthalpyPlusKineticDoubleSingle,
+                    surfaceCell.substrateAndMaterial.x + max(surfaceCell.depthAndMomentum.x, 0.0),
+                    lowerMomentum, upperMomentum
+                );
+                applyAtmosphereVerticalExchangeGpu(
+                    dynamicsUniforms, atmosphereUniforms, lowerMassDoubleSingle, upperMassDoubleSingle,
+                    lowerEnthalpyPlusKineticDoubleSingle, upperEnthalpyPlusKineticDoubleSingle,
+                    lowerMomentum, upperMomentum
+                );
+            }
 
-            const float specificHeatCapacity = max(atmosphereUniforms.atmosphereFlagsAndThermodynamics.y, 0.0);
-            const float specificGasConstant = max(atmosphereUniforms.atmosphereFlagsAndThermodynamics.z, 0.0);
-            const float minimumAtmosphereTemperature = max(atmosphereUniforms.atmosphereConvectionAndBounds.z, 0.0);
-            const float minimumMassRegularization = max(dynamicsUniforms.numericalStabilityParameters.y, 1.0e-6);
-            const float adiabaticIndexGamma = max(dynamicsUniforms.numericalStabilityParameters.z, 1.0);
             float updatedLowerTemperature = 0.0;
             float updatedUpperTemperature = 0.0;
-            finalizeAtmosphereLayerThermodynamicsGpu(
-                lowerMassDoubleSingle, specificHeatCapacity, minimumAtmosphereTemperature,
-                lowerMomentum, lowerEnthalpyPlusKineticDoubleSingle, updatedLowerTemperature
-            );
-            finalizeAtmosphereLayerThermodynamicsGpu(
-                upperMassDoubleSingle, specificHeatCapacity, minimumAtmosphereTemperature,
-                upperMomentum, upperEnthalpyPlusKineticDoubleSingle, updatedUpperTemperature
-            );
+            finalizeAtmosphereLayerThermodynamicsGpu(lowerMassDoubleSingle, specificHeatCapacity, minimumAtmosphereTemperature, lowerMomentum, lowerEnthalpyPlusKineticDoubleSingle, updatedLowerTemperature);
+            finalizeAtmosphereLayerThermodynamicsGpu(upperMassDoubleSingle, specificHeatCapacity, minimumAtmosphereTemperature, upperMomentum, upperEnthalpyPlusKineticDoubleSingle, updatedUpperTemperature);
 
-            const float finalLowerMass = max(0.0, lowerMassDoubleSingle.x + lowerMassDoubleSingle.y);
-            const float finalUpperMass = max(0.0, upperMassDoubleSingle.x + upperMassDoubleSingle.y);
-            const float lowerWaveSpeed = (finalLowerMass > 0.0)
-                ? (length(lowerMomentum) / max(finalLowerMass, minimumMassRegularization) +
-                   sqrt(max(adiabaticIndexGamma * specificGasConstant * updatedLowerTemperature, 0.0)))
-                : 0.0;
-            const float upperWaveSpeed = (finalUpperMass > 0.0)
-                ? (length(upperMomentum) / max(finalUpperMass, minimumMassRegularization) +
-                   sqrt(max(adiabaticIndexGamma * specificGasConstant * updatedUpperTemperature, 0.0)))
-                : 0.0;
-            localPeakWaveSpeedMetersPerSecond = max(lowerWaveSpeed, upperWaveSpeed);
+            if (isFinalStrongStabilityStage) {
+                const float finalLowerMass = max(0.0, lowerMassDoubleSingle.x + lowerMassDoubleSingle.y);
+                const float finalUpperMass = max(0.0, upperMassDoubleSingle.x + upperMassDoubleSingle.y);
+                const float lowerWaveSpeed = (finalLowerMass > 0.0)
+                    ? (length(lowerMomentum) / max(finalLowerMass, minimumMassRegularization) +
+                       sqrt(max(adiabaticIndexGamma * specificGasConstant * updatedLowerTemperature, 0.0)))
+                    : 0.0;
+                const float upperWaveSpeed = (finalUpperMass > 0.0)
+                    ? (length(upperMomentum) / max(finalUpperMass, minimumMassRegularization) +
+                       sqrt(max(adiabaticIndexGamma * specificGasConstant * updatedUpperTemperature, 0.0)))
+                    : 0.0;
+                localPeakWaveSpeedMetersPerSecond = max(lowerWaveSpeed, upperWaveSpeed);
+            }
 
             PlanetAtmosphereCellState outputState = currentState;
             outputState.layerColumnMassDoubleSingle = float4(lowerMassDoubleSingle, upperMassDoubleSingle);
@@ -220,10 +237,7 @@ void csMain(
     GroupMemoryBarrierWithGroupSync();
     for (uint stride = 32u; stride > 0u; stride >>= 1u) {
         if (localThreadIndex < stride) {
-            sharedMaximumWaveSpeedBits[localThreadIndex] = max(
-                sharedMaximumWaveSpeedBits[localThreadIndex],
-                sharedMaximumWaveSpeedBits[localThreadIndex + stride]
-            );
+            sharedMaximumWaveSpeedBits[localThreadIndex] = max(sharedMaximumWaveSpeedBits[localThreadIndex], sharedMaximumWaveSpeedBits[localThreadIndex + stride]);
         }
         GroupMemoryBarrierWithGroupSync();
     }

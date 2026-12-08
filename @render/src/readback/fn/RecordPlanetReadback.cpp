@@ -60,7 +60,7 @@ void recordPlanetReadback(
         resources.gpuPlanetCommittedStepCount,
         resources.planetContinuumStepDurationSeconds,
         resources.planetAtmosphereDynamicsSubstepDurationSeconds,
-        resources.observedGpuPeakAtmosphereWaveSpeedMetersPerSecond,
+        0.0,
         includesAtmospherePeakWaveSpeedTelemetry,
     };
 }

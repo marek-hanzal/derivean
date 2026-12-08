@@ -2,6 +2,7 @@
 
 #include "device/service/GraphicsDevice.hpp"
 #include "gpu/type/GpuSimulationResources.hpp"
+#include "planet/atmosphere/type/AtmosphereDynamicsSubstepSchedule.hpp"
 #include "world/type/SimulationWorldState.hpp"
 
 #include <SDL3/SDL_gpu.h>
@@ -101,6 +102,17 @@ public:
     const SimulationExecutionDispatchTrace& executionDispatchTrace() const noexcept {
         return resources_.executionDispatchTrace;
     }
+    const derivean::simulation::planet::AtmosphereDynamicsWaveSpeedBound&
+    cachedAtmosphereDynamicsSpeedBound() const noexcept {
+        return resources_.cachedAtmosphereDynamicsSpeedBound;
+    }
+    double observedGpuPeakAtmosphereWaveSpeedMetersPerSecond() const noexcept {
+        return resources_.observedGpuPeakAtmosphereWaveSpeedMetersPerSecond;
+    }
+    derivean::simulation::planet::AtmosphereDynamicsSubstepSchedule planAtmosphereDynamicsChunkSchedule(
+        const engine::world::SimulationWorldState& worldState,
+        double remainingStepDeltaSeconds
+    ) const noexcept;
 private:
     GpuSimulationResources resources_{};
 };

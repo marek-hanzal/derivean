@@ -8,6 +8,13 @@
 
 namespace derivean::render::simulation {
 
+// Initializes cached atmosphere dynamics wave-speed bounds strictly from initialPlanetState
+// and its freshly derived diagnostics (shared identically by engine init and GPU reset, #384).
+void initializeAtmosphereDynamicsSpeedBoundFromInitialState(
+    GpuSimulationResources& resources,
+    const engine::world::SimulationWorldState& worldState
+) noexcept;
+
 // Refreshes cached host/GPU atmosphere dynamics wave-speed bounds from the synchronized world state (#384).
 void refreshAtmosphereDynamicsSpeedBound(
     GpuSimulationResources& resources,

@@ -2,6 +2,7 @@
 #include "frame/fn/RecordGpuSimulationFrame.hpp"
 #include "frame/fn/ResolveGpuFrameSubmission.hpp"
 #include "planet/fn/DispatchOrbitalTimeWarp.hpp"
+#include "planet/fn/DispatchPlanetAtmosphereDynamics.hpp"
 #include "planet/fn/DispatchRadiativeTimeJump.hpp"
 #include "planet/fn/TransferPlanetAtmosphereSnapshot.hpp"
 #include "planet/fn/TransferPlanetSnapshot.hpp"
@@ -157,6 +158,14 @@ void GpuSimulationEngine::pollCompletedReadbacks(engine::world::SimulationWorldS
     harvestCompletedPlanetReadback(resources_, worldState, waitForCompletion);
     retireOrbitalTimeJumpFence(resources_, waitForCompletion);
     retireCompletedSubmissionFences(resources_, waitForCompletion);
+}
+
+derivean::simulation::planet::AtmosphereDynamicsSubstepSchedule
+GpuSimulationEngine::planAtmosphereDynamicsChunkSchedule(
+    const engine::world::SimulationWorldState& worldState,
+    double remainingStepDeltaSeconds
+) const noexcept {
+    return planPlanetAtmosphereDynamicsChunkSchedule(resources_, worldState, remainingStepDeltaSeconds);
 }
 
 } // namespace derivean::render::simulation

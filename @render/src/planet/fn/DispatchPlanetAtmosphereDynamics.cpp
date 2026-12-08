@@ -17,17 +17,34 @@ double resolveReferenceAtmosphereDynamicsTemperatureKelvin(
 ) noexcept {
     const auto& planetConfiguration = worldState.planetConfiguration;
     const auto& atmosphereConfiguration = planetConfiguration.atmosphereConfiguration;
-    const auto& diagnostics = worldState.latestPlanetDiagnostics;
-    return std::max({
-        planetConfiguration.initialMeanTemperatureKelvin,
+    const bool useCachedResetStateOnly = resources.pendingFrameSubmission.recordedPlanetReset;
+    const double minimumTemperature = std::max(atmosphereConfiguration.minimumAtmosphereTemperatureKelvin, 1.0);
+    double referenceTemperature = std::max({
         atmosphereConfiguration.initialLowerLayerTemperatureKelvin,
         atmosphereConfiguration.initialUpperLayerTemperatureKelvin,
-        diagnostics.meanLowerAtmosphereTemperatureKelvin,
-        diagnostics.meanUpperAtmosphereTemperatureKelvin,
-        diagnostics.maximumTemperatureKelvin,
         resources.cachedAtmosphereDynamicsSpeedBound.referenceTemperatureKelvin,
-        300.0,
+        minimumTemperature,
     });
+    if (!useCachedResetStateOnly) {
+        const auto& diagnostics = worldState.latestPlanetDiagnostics;
+        referenceTemperature = std::max({
+            referenceTemperature,
+            diagnostics.meanLowerAtmosphereTemperatureKelvin,
+            diagnostics.meanUpperAtmosphereTemperatureKelvin,
+        });
+        const bool surfaceThermallyCoupled =
+            atmosphereConfiguration.sensibleHeatTransferCoefficient > 0.0 ||
+            planetConfiguration.enableRadiativeCoolingToSpace ||
+            planetConfiguration.astronomyConfiguration.enableSolarInsolation;
+        if (surfaceThermallyCoupled) {
+            referenceTemperature = std::max({
+                referenceTemperature,
+                planetConfiguration.initialMeanTemperatureKelvin,
+                diagnostics.maximumTemperatureKelvin,
+            });
+        }
+    }
+    return referenceTemperature;
 }
 
 double resolveRequiredAtmosphereDynamicsWindAllowanceMetersPerSecond(
@@ -36,9 +53,15 @@ double resolveRequiredAtmosphereDynamicsWindAllowanceMetersPerSecond(
     double referenceTemperatureKelvin
 ) noexcept {
     const auto& atmosphereConfiguration = worldState.planetConfiguration.atmosphereConfiguration;
-    const auto& diagnostics = worldState.latestPlanetDiagnostics;
     const double configuredAllowance =
         std::max(atmosphereConfiguration.referenceDynamicsWindSpeedAllowanceMetersPerSecond, 0.0);
+    if (resources.pendingFrameSubmission.recordedPlanetReset) {
+        return std::max(
+            configuredAllowance,
+            resources.cachedAtmosphereDynamicsSpeedBound.requiredWindSpeedAllowanceMetersPerSecond
+        );
+    }
+    const auto& diagnostics = worldState.latestPlanetDiagnostics;
     const double diagnosticMaximumWind = std::max({
         diagnostics.maximumLowerAtmosphereWindSpeedMetersPerSecond,
         diagnostics.maximumUpperAtmosphereWindSpeedMetersPerSecond,
@@ -62,6 +85,64 @@ double resolveRequiredAtmosphereDynamicsWindAllowanceMetersPerSecond(
         gpuPeakWindAllowance,
         resources.cachedAtmosphereDynamicsSpeedBound.requiredWindSpeedAllowanceMetersPerSecond,
     });
+}
+
+bool dispatchAtmosphereDynamicsStage(
+    SDL_GPUCommandBuffer* commandBuffer,
+    const GpuSimulationResources& resources,
+    SDL_GPUBuffer* activePlanetCellBuffer,
+    SDL_GPUBuffer* stageInputAtmosphereBuffer,
+    SDL_GPUBuffer* baseAtmosphereBuffer,
+    SDL_GPUBuffer* stageOutputAtmosphereBuffer,
+    const PlanetAtmosphereDynamicsUniforms& stageUniforms,
+    const PlanetAtmosphereUniforms& atmosphereUniforms,
+    std::uint32_t edgeWorkgroupCount,
+    std::uint32_t cellWorkgroupCount
+) noexcept {
+    {
+        SDL_GPUStorageBufferReadWriteBinding fluxBinding{resources.planetAtmosphereEdgeFluxBuffer, false};
+        SDL_GPUComputePass* fluxPass = SDL_BeginGPUComputePass(commandBuffer, nullptr, 0U, &fluxBinding, 1U);
+        if (fluxPass == nullptr) {
+            return false;
+        }
+        SDL_BindGPUComputePipeline(fluxPass, resources.planetAtmosphereEdgeFluxPipeline);
+        SDL_GPUBuffer* readOnlyBuffers[4] = {
+            resources.planetEdgeBuffer,
+            resources.planetTopologyBuffer,
+            activePlanetCellBuffer,
+            stageInputAtmosphereBuffer,
+        };
+        SDL_BindGPUComputeStorageBuffers(fluxPass, 0U, readOnlyBuffers, 4U);
+        SDL_PushGPUComputeUniformData(commandBuffer, 0U, &stageUniforms, sizeof(stageUniforms));
+        SDL_PushGPUComputeUniformData(commandBuffer, 1U, &atmosphereUniforms, sizeof(atmosphereUniforms));
+        SDL_DispatchGPUCompute(fluxPass, edgeWorkgroupCount, 1U, 1U);
+        SDL_EndGPUComputePass(fluxPass);
+    }
+    {
+        SDL_GPUStorageBufferReadWriteBinding cellBindings[2] = {
+            SDL_GPUStorageBufferReadWriteBinding{stageOutputAtmosphereBuffer, false},
+            SDL_GPUStorageBufferReadWriteBinding{resources.planetAtmospherePeakWaveSpeedBuffer, false},
+        };
+        SDL_GPUComputePass* cellPass = SDL_BeginGPUComputePass(commandBuffer, nullptr, 0U, cellBindings, 2U);
+        if (cellPass == nullptr) {
+            return false;
+        }
+        SDL_BindGPUComputePipeline(cellPass, resources.planetAtmosphereCellUpdatePipeline);
+        SDL_GPUBuffer* readOnlyBuffers[6] = {
+            resources.planetTopologyBuffer,
+            resources.planetEdgeBuffer,
+            activePlanetCellBuffer,
+            stageInputAtmosphereBuffer,
+            resources.planetAtmosphereEdgeFluxBuffer,
+            baseAtmosphereBuffer,
+        };
+        SDL_BindGPUComputeStorageBuffers(cellPass, 0U, readOnlyBuffers, 6U);
+        SDL_PushGPUComputeUniformData(commandBuffer, 0U, &stageUniforms, sizeof(stageUniforms));
+        SDL_PushGPUComputeUniformData(commandBuffer, 1U, &atmosphereUniforms, sizeof(atmosphereUniforms));
+        SDL_DispatchGPUCompute(cellPass, cellWorkgroupCount, 1U, 1U);
+        SDL_EndGPUComputePass(cellPass);
+    }
+    return true;
 }
 
 } // namespace
@@ -100,6 +181,7 @@ bool dispatchPlanetAtmosphereDynamicsSubsteps(
         resources.planetAtmosphereEdgeFluxPipeline == nullptr ||
         resources.planetAtmosphereCellUpdatePipeline == nullptr ||
         resources.planetAtmosphereEdgeFluxBuffer == nullptr ||
+        resources.planetAtmosphereStageBuffer == nullptr ||
         resources.planetAtmospherePeakWaveSpeedBuffer == nullptr ||
         resources.planetCellCount == 0U ||
         resources.planetEdgeCount == 0U) {
@@ -117,7 +199,7 @@ bool dispatchPlanetAtmosphereDynamicsSubsteps(
         return false;
     }
 
-    const PlanetAtmosphereDynamicsUniforms dynamicsUniforms = buildPlanetAtmosphereDynamicsUniforms(
+    const PlanetAtmosphereDynamicsUniforms stageOneUniforms = buildPlanetAtmosphereDynamicsUniforms(
         resources.planetEdgeCount,
         resources.planetCellCount,
         schedule.substepDeltaSeconds,
@@ -125,65 +207,35 @@ bool dispatchPlanetAtmosphereDynamicsSubsteps(
         worldState.planetConfiguration,
         activeProcessToggles
     );
+    PlanetAtmosphereDynamicsUniforms stageTwoUniforms = stageOneUniforms;
+    if (stageTwoUniforms.numericalStabilityParameters.w > 0.5f) {
+        stageTwoUniforms.numericalStabilityParameters.w = 2.0f;
+    }
     const std::uint32_t edgeWorkgroupCount = (resources.planetEdgeCount + 63U) / 64U;
     const std::uint32_t cellWorkgroupCount = (resources.planetCellCount + 63U) / 64U;
     SDL_GPUBuffer* activePlanetCellBuffer = resources.planetCellStateBuffers[resources.activePlanetBufferIndex];
 
+    // Two-stage SSP-RK2 (Shu & Osher 1988; Gottlieb, Shu & Tadmor 2001) hyperbolic update followed by
+    // implicit drag and vertical overturning on Stage 2, preserving positivity and 48-bit conservation.
     for (std::uint32_t substepIndex = 0U; substepIndex < schedule.substepCount; ++substepIndex) {
-        SDL_GPUBuffer* currentAtmosphereInputBuffer =
+        SDL_GPUBuffer* baseAtmosphereBuffer =
             resources.planetAtmosphereCellStateBuffers[resources.activePlanetAtmosphereBufferIndex];
+        const std::uint32_t nextAtmosphereBufferIndex = selectWritablePlanetAtmosphereBufferIndex(resources);
+        SDL_GPUBuffer* nextAtmosphereBuffer = resources.planetAtmosphereCellStateBuffers[nextAtmosphereBufferIndex];
 
-        // Substep Pass 1: 122,880 SCVT well-balanced 2-layer atmosphere edge fluxes.
-        {
-            SDL_GPUStorageBufferReadWriteBinding fluxBinding{resources.planetAtmosphereEdgeFluxBuffer, false};
-            SDL_GPUComputePass* fluxPass = SDL_BeginGPUComputePass(commandBuffer, nullptr, 0U, &fluxBinding, 1U);
-            if (fluxPass == nullptr) {
-                return false;
-            }
-            SDL_BindGPUComputePipeline(fluxPass, resources.planetAtmosphereEdgeFluxPipeline);
-            SDL_GPUBuffer* readOnlyBuffers[4] = {
-                resources.planetEdgeBuffer,
-                resources.planetTopologyBuffer,
-                activePlanetCellBuffer,
-                currentAtmosphereInputBuffer,
-            };
-            SDL_BindGPUComputeStorageBuffers(fluxPass, 0U, readOnlyBuffers, 4U);
-            SDL_PushGPUComputeUniformData(commandBuffer, 0U, &dynamicsUniforms, sizeof(dynamicsUniforms));
-            SDL_PushGPUComputeUniformData(commandBuffer, 1U, &atmosphereUniforms, sizeof(atmosphereUniforms));
-            SDL_DispatchGPUCompute(fluxPass, edgeWorkgroupCount, 1U, 1U);
-            SDL_EndGPUComputePass(fluxPass);
+        if (!dispatchAtmosphereDynamicsStage(
+                commandBuffer, resources, activePlanetCellBuffer,
+                baseAtmosphereBuffer, baseAtmosphereBuffer, resources.planetAtmosphereStageBuffer,
+                stageOneUniforms, atmosphereUniforms, edgeWorkgroupCount, cellWorkgroupCount
+            ) ||
+            !dispatchAtmosphereDynamicsStage(
+                commandBuffer, resources, activePlanetCellBuffer,
+                resources.planetAtmosphereStageBuffer, baseAtmosphereBuffer, nextAtmosphereBuffer,
+                stageTwoUniforms, atmosphereUniforms, edgeWorkgroupCount, cellWorkgroupCount
+            )) {
+            return false;
         }
-
-        // Substep Pass 2: 40,962 SCVT cell update + peak wave-speed workgroup telemetry.
-        {
-            const std::uint32_t nextAtmosphereBufferIndex = selectWritablePlanetAtmosphereBufferIndex(resources);
-            SDL_GPUStorageBufferReadWriteBinding cellBindings[2] = {
-                SDL_GPUStorageBufferReadWriteBinding{
-                    resources.planetAtmosphereCellStateBuffers[nextAtmosphereBufferIndex], false
-                },
-                SDL_GPUStorageBufferReadWriteBinding{
-                    resources.planetAtmospherePeakWaveSpeedBuffer, false
-                },
-            };
-            SDL_GPUComputePass* cellPass = SDL_BeginGPUComputePass(commandBuffer, nullptr, 0U, cellBindings, 2U);
-            if (cellPass == nullptr) {
-                return false;
-            }
-            SDL_BindGPUComputePipeline(cellPass, resources.planetAtmosphereCellUpdatePipeline);
-            SDL_GPUBuffer* readOnlyBuffers[5] = {
-                resources.planetTopologyBuffer,
-                resources.planetEdgeBuffer,
-                activePlanetCellBuffer,
-                currentAtmosphereInputBuffer,
-                resources.planetAtmosphereEdgeFluxBuffer,
-            };
-            SDL_BindGPUComputeStorageBuffers(cellPass, 0U, readOnlyBuffers, 5U);
-            SDL_PushGPUComputeUniformData(commandBuffer, 0U, &dynamicsUniforms, sizeof(dynamicsUniforms));
-            SDL_PushGPUComputeUniformData(commandBuffer, 1U, &atmosphereUniforms, sizeof(atmosphereUniforms));
-            SDL_DispatchGPUCompute(cellPass, cellWorkgroupCount, 1U, 1U);
-            SDL_EndGPUComputePass(cellPass);
-            resources.activePlanetAtmosphereBufferIndex = nextAtmosphereBufferIndex;
-        }
+        resources.activePlanetAtmosphereBufferIndex = nextAtmosphereBufferIndex;
     }
 
     return true;
