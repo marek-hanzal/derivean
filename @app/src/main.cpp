@@ -4,6 +4,8 @@
 #include "input/service/DesktopEventQueue.hpp"
 #include "input/type/DesktopInputState.hpp"
 #include "input/viewport/fn/DesktopViewportMetrics.hpp"
+#include "mixture-inspector/fn/PublishMixtureCooling.hpp"
+#include "preview-background/fn/ClearInspectorBackground.hpp"
 #include "radial-cooling/constant/ReferenceRadialProbe.hpp"
 #include "radial-cooling/fn/EvaluateRadialCooling.hpp"
 #include "radial-segregation/constant/ReferenceRadialSegregation.hpp"
@@ -22,21 +24,9 @@
 
 namespace {
 
-bool clearInspectorBackground(SDL_GPUCommandBuffer* commandBuffer, SDL_GPUTexture* target) noexcept {
-    SDL_GPUColorTargetInfo colorTarget{};
-    colorTarget.texture = target;
-    colorTarget.clear_color = {0.018f, 0.027f, 0.044f, 1.0f};
-    colorTarget.load_op = SDL_GPU_LOADOP_CLEAR;
-    colorTarget.store_op = SDL_GPU_STOREOP_STORE;
-    auto* clearPass = SDL_BeginGPURenderPass(commandBuffer, &colorTarget, 1, nullptr);
-    if (clearPass == nullptr) {
-        return false;
-    }
-    SDL_EndGPURenderPass(clearPass);
-    return true;
-}
+enum class Preview { Globe, Segregation, Mixture };
 
-int runDesktopWindow(SDL_Window* mainWindow, bool showSegregation) {
+int runDesktopWindow(SDL_Window* mainWindow, Preview preview) {
     using namespace derivean;
 
     application::input::DesktopEventQueue desktopEvents;
@@ -55,8 +45,9 @@ int runDesktopWindow(SDL_Window* mainWindow, bool showSegregation) {
     if (!graphicsDevice.initialize(mainWindow)) {
         return 1;
     }
-    auto* thermalPipeline = showSegregation ? nullptr : render::world::acquireThermalGlobePipeline(graphicsDevice);
-    if (!showSegregation && thermalPipeline == nullptr) {
+    const bool drawGlobe = preview == Preview::Globe;
+    auto* thermalPipeline = drawGlobe ? render::world::acquireThermalGlobePipeline(graphicsDevice) : nullptr;
+    if (drawGlobe && thermalPipeline == nullptr) {
         std::fprintf(stderr, "[application] Could not initialize the thermal globe pipeline: %s\n", SDL_GetError());
         return 1;
     }
@@ -71,7 +62,8 @@ int runDesktopWindow(SDL_Window* mainWindow, bool showSegregation) {
     if (!diagnosticOverlay.initialize(
             graphicsDevice, viewport.pixelWidth, viewport.pixelHeight,
             application::input::computeWindowPixelDensity(viewport),
-            showSegregation ? "ui/segregation.rml" : "ui/thermal-globe.rml"
+            preview == Preview::Mixture ? "ui/mixture-cooling.rml" :
+                (preview == Preview::Segregation ? "ui/segregation.rml" : "ui/thermal-globe.rml")
         )) {
         return 1;
     }
@@ -79,12 +71,21 @@ int runDesktopWindow(SDL_Window* mainWindow, bool showSegregation) {
     application::input::DesktopInputState inputState{};
 
     double surfaceTemperatureKelvin = sphereProperties.initialTemperatureKelvin;
+    double heatRemovedJoules = 0.0;
     const auto publishPreview = [&]() {
+        if (preview == Preview::Mixture) {
+            const auto acceptedHeat = application::ui::publishMixtureCooling(diagnosticOverlay, heatRemovedJoules);
+            if (!acceptedHeat) {
+                return false;
+            }
+            heatRemovedJoules = *acceptedHeat;
+            return true;
+        }
         engine::world::FrameDiagnosticReport report{
             .isSimulationPaused = worldState.isSimulationPaused,
             .worldElapsedSimulationClock = worldState.elapsedSimulationClock,
         };
-        if (showSegregation) {
+        if (preview == Preview::Segregation) {
             using namespace simulation::radialSegregation;
             const auto uniform = evaluateRadialSegregation(referenceRadialSegregation, worldState.elapsedSimulationSeconds);
             const auto seeded = evaluateRadialSegregation(referenceRadialSegregation, worldState.elapsedSimulationSeconds,
@@ -119,9 +120,13 @@ int runDesktopWindow(SDL_Window* mainWindow, bool showSegregation) {
 
     while (inputState.applicationRunning) {
         const double elapsedBeforeInput = worldState.elapsedSimulationSeconds;
+        const double heatBeforeInput = heatRemovedJoules;
         SDL_Event event{};
         while (desktopEvents.poll(event)) {
             if (event.type == SDL_EVENT_KEY_DOWN) {
+                if (preview == Preview::Mixture) {
+                    continue;
+                }
                 switch (event.key.key) {
                     case SDLK_R:
                     case SDLK_1:
@@ -131,7 +136,7 @@ int runDesktopWindow(SDL_Window* mainWindow, bool showSegregation) {
                     case SDLK_F:
                     case SDLK_5:
                     case SDLK_7:
-                        if (showSegregation) {
+                        if (!drawGlobe) {
                             continue;
                         }
                         break;
@@ -148,12 +153,17 @@ int runDesktopWindow(SDL_Window* mainWindow, bool showSegregation) {
                 viewport
             );
             engine::world::applyDirectTimeJump(worldState);
+            if (const auto heatControl = diagnosticOverlay.consumePendingMixtureHeatControl()) {
+                using HeatAction = application::ui::MixtureHeatControl::Action;
+                heatRemovedJoules = heatControl->action == HeatAction::Reset ? 0.0 : heatRemovedJoules + heatControl->removalJoules;
+            }
         }
 
         if (!inputState.applicationRunning) {
             break;
         }
-        if (worldState.elapsedSimulationSeconds != elapsedBeforeInput && !publishPreview()) {
+        const bool changed = worldState.elapsedSimulationSeconds != elapsedBeforeInput || heatRemovedJoules != heatBeforeInput;
+        if (changed && !publishPreview()) {
             std::fprintf(stderr, "[application] Could not compute the simulation preview at %.17g seconds.\n",
                 worldState.elapsedSimulationSeconds);
             return 1;
@@ -174,10 +184,11 @@ int runDesktopWindow(SDL_Window* mainWindow, bool showSegregation) {
             return 1;
         }
         if (swapchainTexture != nullptr) {
-            const bool drewPreview = showSegregation ? clearInspectorBackground(commandBuffer, swapchainTexture) :
-                render::world::drawThermalGlobe(commandBuffer, swapchainTexture, thermalPipeline, worldState.cameraState,
-                    application::input::computeDrawableAspectRatio(swapchainWidth, swapchainHeight),
-                    static_cast<float>(surfaceTemperatureKelvin), static_cast<float>(reservoir.emissivity));
+            const bool drewPreview = drawGlobe ? render::world::drawThermalGlobe(
+                commandBuffer, swapchainTexture, thermalPipeline, worldState.cameraState,
+                application::input::computeDrawableAspectRatio(swapchainWidth, swapchainHeight),
+                static_cast<float>(surfaceTemperatureKelvin), static_cast<float>(reservoir.emissivity)
+            ) : application::ui::clearInspectorBackground(commandBuffer, swapchainTexture);
             if (drewPreview) {
                 diagnosticOverlay.renderOverlay(commandBuffer, swapchainTexture);
             } else {
@@ -201,7 +212,9 @@ int runDesktopWindow(SDL_Window* mainWindow, bool showSegregation) {
 } // namespace
 
 int main(int argumentCount, char** argumentValues) {
-    const bool showSegregation = argumentCount > 1 && std::string_view(argumentValues[1]) == "--segregation";
+    const std::string_view argument = argumentCount > 1 ? argumentValues[1] : "";
+    const Preview preview = argument == "--mixture" ? Preview::Mixture :
+        (argument == "--segregation" ? Preview::Segregation : Preview::Globe);
 
     if (!SDL_Init(SDL_INIT_VIDEO)) {
         std::fprintf(stderr, "[application] SDL_Init failed: %s\n", SDL_GetError());
@@ -209,7 +222,8 @@ int main(int argumentCount, char** argumentValues) {
     }
 
     SDL_Window* mainWindow = SDL_CreateWindow(
-        showSegregation ? "DeRivean · Metal segregation" : "DeRivean",
+        preview == Preview::Mixture ? "DeRivean · Mixture cooling" :
+            (preview == Preview::Segregation ? "DeRivean · Metal segregation" : "DeRivean"),
         1440,
         900,
         SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY
@@ -219,7 +233,7 @@ int main(int argumentCount, char** argumentValues) {
         SDL_Quit();
         return 1;
     }
-    const int exitCode = runDesktopWindow(mainWindow, showSegregation);
+    const int exitCode = runDesktopWindow(mainWindow, preview);
     SDL_DestroyWindow(mainWindow);
     SDL_Quit();
     return exitCode;

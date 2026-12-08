@@ -84,6 +84,10 @@ bool DiagnosticHud::initialize(
     for (const auto& selector : orbitalOverlaySelectors) {
         attachOverlayModeButton(selector.elementIdentifier, selector.overlayMode);
     }
+    using HeatAction = MixtureHeatControl::Action;
+    attachMixtureHeatButton("reset-mixture", {HeatAction::Reset});
+    attachMixtureHeatButton("withdraw-heat-25-kilojoules", {HeatAction::Remove, 25'000.0});
+    attachMixtureHeatButton("withdraw-heat-100-kilojoules", {HeatAction::Remove, 100'000.0});
     document_->Show();
     return true;
 }
@@ -104,6 +108,8 @@ void DiagnosticHud::shutdown() noexcept {
     }
     timeControlListeners_.clear();
     pendingTimeControl_.reset();
+    mixtureHeatListeners_.clear();
+    pendingMixtureHeatControl_.reset();
     observedOrbitalTimeJump_.reset();
     overlayModeListeners_.clear();
     renderBackend_.shutdown();
@@ -167,6 +173,12 @@ void DiagnosticHud::updateSegregation(const simulation::radialSegregation::Radia
     const simulation::radialSegregation::RadialSegregationState& seeded) {
     if (document_ != nullptr) {
         applySegregationComparison(*document_, uniform, seeded);
+    }
+}
+
+void DiagnosticHud::updateMixtureCooling(const simulation::mixtureCooling::MixtureCoolingState& state) {
+    if (document_ != nullptr) {
+        applyMixtureReadings(*document_, state);
     }
 }
 

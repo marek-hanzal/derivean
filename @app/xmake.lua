@@ -108,7 +108,7 @@ target("derivean-gpu-tests")
     set_default(false)
     add_rules("embed-application-resources")
     add_files("test/**.cpp", "src/frame/**.cpp", "src/ui/**.cpp", "src/input/**.cpp", "src/cooling-telemetry/**.cpp",
-        "src/segregation-inspector/**.cpp", "tool/AblationExperimentRunner.cpp", "tool/ablation/**.cpp")
+        "src/segregation-inspector/**.cpp", "src/mixture-inspector/**.cpp", "tool/AblationExperimentRunner.cpp", "tool/ablation/**.cpp")
     remove_files("test/surface/geometry/**.cpp")
     add_includedirs("src", "test", "tool")
     add_deps("derivean-engine", "derivean-render")

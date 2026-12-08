@@ -2,6 +2,8 @@
 
 #include "camera/type/OrbitalDiagnosticOverlayMode.hpp"
 #include "device/service/GraphicsDevice.hpp"
+#include "mixture-inspector/fn/ApplyMixtureReadings.hpp"
+#include "mixture-inspector/schema/MixtureHeatControl.hpp"
 #include "orbit/time/type/DesktopTimeControl.hpp"
 #include "segregation-inspector/fn/ApplySegregationComparison.hpp"
 #include "ui/service/InterfaceFileBackend.hpp"
@@ -43,11 +45,13 @@ public:
     bool processMouseButtonDown(float logicalPositionX, float logicalPositionY, int buttonIndex);
     bool processMouseButtonUp(float logicalPositionX, float logicalPositionY, int buttonIndex);
     std::optional<orbit::DesktopTimeControl> consumePendingTimeControl() noexcept;
+    std::optional<MixtureHeatControl> consumePendingMixtureHeatControl() noexcept;
     std::optional<engine::camera::OrbitalDiagnosticOverlayMode> consumePendingOrbitalDiagnosticOverlayMode() noexcept;
 
     void updateTelemetry(const engine::world::FrameDiagnosticReport& report, double wallClockSeconds = 0.0);
     void updateSegregation(const simulation::radialSegregation::RadialSegregationState& uniform,
         const simulation::radialSegregation::RadialSegregationState& seeded);
+    void updateMixtureCooling(const simulation::mixtureCooling::MixtureCoolingState& state);
     void renderOverlay(SDL_GPUCommandBuffer* commandBuffer, SDL_GPUTexture* colorTargetTexture);
     void finishFrameSubmission(bool wasSubmitted) noexcept;
 
@@ -62,6 +66,17 @@ private:
     private:
         std::optional<orbit::DesktopTimeControl>& pendingControl_;
         orbit::DesktopTimeControl control_;
+    };
+
+    class MixtureHeatButtonListener final : public Rml::EventListener {
+    public:
+        MixtureHeatButtonListener(std::optional<MixtureHeatControl>& pending, MixtureHeatControl control) noexcept
+            : pending_(pending), control_(control) {}
+        void ProcessEvent(Rml::Event&) override;
+
+    private:
+        std::optional<MixtureHeatControl>& pending_;
+        MixtureHeatControl control_;
     };
 
     class OverlayModeButtonListener final : public Rml::EventListener {
@@ -80,6 +95,7 @@ private:
     };
 
     void attachTimeControlButton(const char* elementIdentifier, orbit::DesktopTimeControl control);
+    void attachMixtureHeatButton(const char* elementIdentifier, MixtureHeatControl control);
     void attachOverlayModeButton(
         const char* elementIdentifier,
         engine::camera::OrbitalDiagnosticOverlayMode targetOverlayMode
@@ -92,12 +108,14 @@ private:
     Rml::Context* context_ = nullptr;
     Rml::ElementDocument* document_ = nullptr;
     std::vector<std::unique_ptr<TimeControlButtonListener>> timeControlListeners_;
+    std::vector<std::unique_ptr<MixtureHeatButtonListener>> mixtureHeatListeners_;
     std::vector<std::unique_ptr<OverlayModeButtonListener>> overlayModeListeners_;
     bool interfaceLibraryInitialized_ = false;
     std::uint32_t viewportWidthPixels_ = 1280;
     std::uint32_t viewportHeightPixels_ = 720;
     float displayDensityScale_ = 1.0f;
     std::optional<orbit::DesktopTimeControl> pendingTimeControl_;
+    std::optional<MixtureHeatControl> pendingMixtureHeatControl_;
     std::optional<engine::world::OrbitalTimeJump> observedOrbitalTimeJump_;
     double firstObservedJumpWallSeconds_ = 0.0;
     double firstObservedJumpCompletedSeconds_ = 0.0;

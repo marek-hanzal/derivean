@@ -65,6 +65,14 @@ The local gravitational acceleration follows from the mass enclosed by each inte
 
 Each accepted step computes the gravitational binding energy by integrating the exact spherical enclosed mass of each uniform-density shell. In the terminal-motion approximation, the decrease in gravitational energy becomes dissipated heat. The preview tracks this heat in a separate global inventory. The temperature, phase fractions and convective transport are outside this closed comparison. The balance can be checked against the analytic binding energy of a uniform sphere and a reverse-density experiment where the dispersed liquid floats. [Settling and differentiation sources](credits.md#magma-ocean-physics--material-properties)
 
+### Iron–peridotite mixture cooling
+
+Launch the controlled enthalpy experiment with `derivean --mixture`. It starts with one kilogram of mixture at 2053.15 K, the liquidus of the reference peridotite and the lowest temperature at which both reference components are fully molten. The iron mass fraction is about 25.85%, derived from the radial segregation experiment's 13% iron by volume and its two reference densities. The controls withdraw 25 or 100 kJ of energy, with a saturation limit at the fully solid endpoint (1358.85 K). These controls prescribe heat withdrawal directly, so the preview has no elapsed-time axis.
+
+Each component has a fixed mass and the two share a temperature in local thermal equilibrium. Sum the sensible enthalpy and the latent enthalpy of every component. The solver inverts the sum for temperature and melt fractions. Between phase thresholds the result follows from a linear enthalpy branch. At an isothermal transition, energy withdrawal changes the melt fraction while the temperature stays fixed. If components share exactly the same isothermal transition, the equilibrium model applies the same fraction of each fusion interval. The readings measure sensible energy and latent energy separately from the total heat withdrawn. Remaining enthalpy uses the solid endpoint as its zero.
+
+Peridotite uses the same fixed 1,000 J/(kg·K) sensible heat capacity and linear phase interval as the radial experiment. Pure iron at ambient pressure has a melting point of 1811 K and fusion enthalpy of 13,810 J/mol (247.29 kJ/kg). Its liquid heat capacity is 46.632 J/(mol·K). The solid heat capacity uses the secant between the tabulated 40,176 J/mol at 1350 K and 58,831 J/mol at the solid side of melting, so it spreads the solid-state transition contribution over the experimental interval. The experiment assumes fixed composition, fixed component properties, and additive enthalpy. [Material data](credits.md#magma-ocean-physics--material-properties)
+
 ## Module ownership
 
 | Module | Ownership |

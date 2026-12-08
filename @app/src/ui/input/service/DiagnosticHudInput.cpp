@@ -25,6 +25,22 @@ void DiagnosticHud::attachTimeControlButton(const char* elementIdentifier, orbit
     }
 }
 
+void DiagnosticHud::MixtureHeatButtonListener::ProcessEvent(Rml::Event& /*event*/) {
+    pending_ = control_;
+}
+
+void DiagnosticHud::attachMixtureHeatButton(const char* elementIdentifier, MixtureHeatControl control) {
+    if (Rml::Element* button = document_->GetElementById(elementIdentifier)) {
+        auto listener = std::make_unique<MixtureHeatButtonListener>(pendingMixtureHeatControl_, control);
+        button->AddEventListener(Rml::EventId::Click, listener.get());
+        mixtureHeatListeners_.push_back(std::move(listener));
+    }
+}
+
+std::optional<MixtureHeatControl> DiagnosticHud::consumePendingMixtureHeatControl() noexcept {
+    return std::exchange(pendingMixtureHeatControl_, std::nullopt);
+}
+
 void DiagnosticHud::attachOverlayModeButton(
     const char* elementIdentifier,
     engine::camera::OrbitalDiagnosticOverlayMode targetOverlayMode
