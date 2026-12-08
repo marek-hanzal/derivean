@@ -69,22 +69,22 @@ VertexOutput vsMain(uint vertexIdentifier : SV_VertexID) {
     } else if (faceSlot == 1u) {
         // East wall (+X at maximumEastMeters): 0=bottomSouth, 1=bottomNorth, 2=topNorth, 3=topSouth
         const bool isSmoothSkirt = (quad.normalsAndMeta.y != 0u);
-        vertexNormal = isSmoothSkirt ? unpackNormalXZ16(quad.normalsAndMeta.x & 0xFFFFu) : normalize(float3(0.85, 0.52, 0.0));
+        vertexNormal = isSmoothSkirt ? unpackNormalXZ16(quad.normalsAndMeta.x & 0xFFFFu) : float3(1.0, 0.0, 0.0);
         ambientOcclusionFactor = (isSmoothSkirt || cornerIndex >= 2u) ? topAmbientOcclusion : (topAmbientOcclusion - 0.06);
     } else if (faceSlot == 2u) {
         // West wall (-X at minimumEastMeters): 0=bottomNorth, 1=bottomSouth, 2=topSouth, 3=topNorth
         const bool isSmoothSkirt = (quad.normalsAndMeta.y != 0u);
-        vertexNormal = isSmoothSkirt ? unpackNormalXZ16(quad.normalsAndMeta.x & 0xFFFFu) : normalize(float3(-0.85, 0.52, 0.0));
+        vertexNormal = isSmoothSkirt ? unpackNormalXZ16(quad.normalsAndMeta.x & 0xFFFFu) : float3(-1.0, 0.0, 0.0);
         ambientOcclusionFactor = (isSmoothSkirt || cornerIndex >= 2u) ? topAmbientOcclusion : (topAmbientOcclusion - 0.06);
     } else if (faceSlot == 3u) {
         // North wall (-Z at minimumWorldSouthMeters): 0=bottomEast, 1=bottomWest, 2=topWest, 3=topEast
         const bool isSmoothSkirt = (quad.normalsAndMeta.y != 0u);
-        vertexNormal = isSmoothSkirt ? unpackNormalXZ16(quad.normalsAndMeta.x & 0xFFFFu) : normalize(float3(0.0, 0.52, -0.85));
+        vertexNormal = isSmoothSkirt ? unpackNormalXZ16(quad.normalsAndMeta.x & 0xFFFFu) : float3(0.0, 0.0, -1.0);
         ambientOcclusionFactor = (isSmoothSkirt || cornerIndex >= 2u) ? topAmbientOcclusion : (topAmbientOcclusion - 0.06);
     } else {
         // South wall (+Z at maximumWorldSouthMeters): 0=bottomWest, 1=bottomEast, 2=topEast, 3=topWest
         const bool isSmoothSkirt = (quad.normalsAndMeta.y != 0u);
-        vertexNormal = isSmoothSkirt ? unpackNormalXZ16(quad.normalsAndMeta.x & 0xFFFFu) : normalize(float3(0.0, 0.52, 0.85));
+        vertexNormal = isSmoothSkirt ? unpackNormalXZ16(quad.normalsAndMeta.x & 0xFFFFu) : float3(0.0, 0.0, 1.0);
         ambientOcclusionFactor = (isSmoothSkirt || cornerIndex >= 2u) ? topAmbientOcclusion : (topAmbientOcclusion - 0.06);
     }
 
