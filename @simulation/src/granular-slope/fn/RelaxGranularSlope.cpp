@@ -1,8 +1,8 @@
 #include "granular-slope/fn/RelaxGranularSlope.hpp"
+#include "granular-slope/fn/ComputeGranularMassPerHeight.hpp"
 #include "granular-slope/fn/MeasureGranularSlope.hpp"
 
 #include <cmath>
-#include <numbers>
 
 namespace derivean::simulation::granularSlope {
 
@@ -22,27 +22,19 @@ struct ColumnProfile {
 
 [[nodiscard]] std::optional<ColumnProfile> measureColumnProfile(
     GranularSlopeGeometry geometry, granularMaterial::GranularMaterial material, GranularSlopeState state) noexcept {
-    if (!isNonnegativeFinite(geometry.cellAreaSquareMeters) || geometry.cellAreaSquareMeters == 0.0 ||
-        !isNonnegativeFinite(geometry.centerSpacingMeters) || geometry.centerSpacingMeters == 0.0 ||
-        !isNonnegativeFinite(geometry.gravityMetersPerSecondSquared) ||
-        !isNonnegativeFinite(material.bulkDensityKilogramsPerCubicMeter) || material.bulkDensityKilogramsPerCubicMeter == 0.0 ||
-        !(0.0 <= material.stopAngleRadians && material.stopAngleRadians < material.startAngleRadians &&
-            material.startAngleRadians < std::numbers::pi / 2.0) ||
+    const auto massPerMeter = computeGranularMassPerHeight(geometry, material);
+    if (!massPerMeter ||
         !isNonnegativeFinite(state.leftMassKilograms) || !isNonnegativeFinite(state.rightMassKilograms) ||
         !isNonnegativeFinite(state.dissipatedEnergyJoules)) {
         return std::nullopt;
     }
-    const double massPerMeter = geometry.cellAreaSquareMeters * material.bulkDensityKilogramsPerCubicMeter;
-    if (!isNonnegativeFinite(massPerMeter) || massPerMeter == 0.0) {
-        return std::nullopt;
-    }
-    const double leftHeight = state.leftMassKilograms / massPerMeter;
-    const double rightHeight = state.rightMassKilograms / massPerMeter;
-    const double heightDifference = (state.leftMassKilograms - state.rightMassKilograms) / massPerMeter;
+    const double leftHeight = state.leftMassKilograms / *massPerMeter;
+    const double rightHeight = state.rightMassKilograms / *massPerMeter;
+    const double heightDifference = (state.leftMassKilograms - state.rightMassKilograms) / *massPerMeter;
     if (!std::isfinite(leftHeight) || !std::isfinite(rightHeight)) {
         return std::nullopt;
     }
-    return ColumnProfile{massPerMeter, leftHeight, rightHeight, heightDifference,
+    return ColumnProfile{*massPerMeter, leftHeight, rightHeight, heightDifference,
         std::atan2(heightDifference, geometry.centerSpacingMeters)};
 }
 

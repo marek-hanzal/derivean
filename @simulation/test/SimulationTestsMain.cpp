@@ -51,6 +51,7 @@ int runSimpleShearTests();
 int runElastoplasticShearTests();
 int runInclinedShearReleaseTests();
 int runGranularSlopeTests();
+int runGranularPileTests();
 int runPlaneCouetteFlowTests();
 int runPlanePoiseuilleFlowTests();
 int runViscousMomentumExchangeTests();
@@ -776,6 +777,7 @@ int main() {
     failureCount += derivean::simulation::test::runElastoplasticShearTests();
     failureCount += derivean::simulation::test::runInclinedShearReleaseTests();
     failureCount += derivean::simulation::test::runGranularSlopeTests();
+    failureCount += derivean::simulation::test::runGranularPileTests();
     failureCount += derivean::simulation::test::runPlaneCouetteFlowTests();
     failureCount += derivean::simulation::test::runPlanePoiseuilleFlowTests();
     failureCount += derivean::simulation::test::runViscousMomentumExchangeTests();
