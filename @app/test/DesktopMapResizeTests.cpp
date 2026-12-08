@@ -1,4 +1,4 @@
-// Cohesive SDL desktop resize fixtures for ordered events, picking, dragging, and stationary inspection (361 lines).
+// Cohesive SDL desktop resize fixtures for ordered events, picking, dragging, and stationary inspection (423 lines).
 #include "DesktopMapResizeTests.hpp"
 
 #include "input/viewport/fn/DesktopViewportMetrics.hpp"
@@ -337,6 +337,67 @@ bool verifyFlatMapInspectorOutsideViewport(SDL_Window* window) {
     return shrinkPassed && leavePassed;
 }
 
+bool verifyOrbitalLandingAcrossResize(SDL_Window* window) {
+    constexpr float pointerY = 400.0f;
+    struct OrbitalResizeCase {
+        const char* description;
+        SDL_EventType eventType;
+        int eventWidth;
+        int eventHeight;
+        bool invalidates = true;
+        bool foreignWindow = false;
+    };
+    constexpr std::array cases{
+        OrbitalResizeCase{"window resize", SDL_EVENT_WINDOW_RESIZED, resizedWindowWidth, resizedWindowHeight},
+        OrbitalResizeCase{"drawable resize", SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED, 1501, 1199},
+        OrbitalResizeCase{"display scale", SDL_EVENT_WINDOW_DISPLAY_SCALE_CHANGED, 0, 0},
+        OrbitalResizeCase{"duplicate size", SDL_EVENT_WINDOW_RESIZED, originalWindowSize, originalWindowSize, false},
+        OrbitalResizeCase{"empty drawable", SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED, 0, 0, false},
+        OrbitalResizeCase{"another window", SDL_EVENT_WINDOW_RESIZED, resizedWindowWidth, resizedWindowHeight, false, true},
+    };
+    auto world = engine::world::createInitialSimulationWorld(42ULL);
+    world.activeViewMode = engine::camera::ViewMode::OrbitalGlobe;
+    world.cameraState.orbitalFlatMapEnabled = false;
+    ui::DiagnosticHud diagnosticOverlay;
+    const auto windowIdentifier = SDL_GetWindowID(window);
+    bool passed = true;
+    for (const auto& testCase : cases) {
+        input::DesktopInputState inputState{};
+        input::DesktopViewport viewport{originalWindowSize, originalWindowSize, originalWindowSize, originalWindowSize};
+        const auto dispatch = [&](const SDL_Event& event) {
+            input::handleDesktopEvent(event, window, diagnosticOverlay, world, inputState, viewport, 0.0);
+        };
+        const auto click = [&] {
+            dispatch(leftButtonEvent(SDL_EVENT_MOUSE_BUTTON_DOWN, windowIdentifier, pointerX, pointerY));
+            dispatch(leftButtonEvent(SDL_EVENT_MOUSE_BUTTON_UP, windowIdentifier, pointerX, pointerY));
+        };
+
+        click();
+        const glm::vec2 originalPointer{0.75f, 0.5f};
+        const bool queuedBeforeResize = inputState.orbitalLandingPointer == originalPointer;
+        const auto previousGeneration = inputState.orbitalPointerGeneration;
+        dispatch(windowSizeEvent(testCase.eventType, windowIdentifier + testCase.foreignWindow,
+                                 testCase.eventWidth, testCase.eventHeight));
+        const bool correctInvalidation = testCase.invalidates
+            ? !inputState.orbitalLandingPointer && inputState.orbitalPointerGeneration != previousGeneration
+            : inputState.orbitalLandingPointer == originalPointer && inputState.orbitalPointerGeneration == previousGeneration;
+        const auto resizeGeneration = inputState.orbitalPointerGeneration;
+        click();
+        const glm::vec2 expectedPointer = testCase.invalidates && testCase.eventType == SDL_EVENT_WINDOW_RESIZED
+            ? glm::vec2{0.6f, 0.5f}
+            : originalPointer;
+        const bool queuedAfterResize = inputState.orbitalLandingPointer == expectedPointer &&
+            inputState.orbitalPointerGeneration == resizeGeneration &&
+            !world.pendingSurfaceTransition.pendingRegionSwitch;
+        const bool casePassed = queuedBeforeResize && correctInvalidation && queuedAfterResize;
+        std::printf("[test-gpu] #360 %s: before=%d invalidation=%d after=%d (%s)\n",
+                    testCase.description, queuedBeforeResize, correctInvalidation, queuedAfterResize,
+                    casePassed ? "PASS" : "FAIL");
+        passed &= casePassed;
+    }
+    return passed;
+}
+
 } // namespace
 
 bool verifyDesktopMapResize(SDL_Window* window) {
@@ -351,6 +412,7 @@ bool verifyDesktopMapResize(SDL_Window* window) {
     }
     passed &= verifyQueuedResizeCase(false);
     passed &= verifyQueuedResizeCase(true);
+    passed &= verifyOrbitalLandingAcrossResize(window);
     passed &= verifyStationaryInspectorAfterResize(window, "width only", {1000, 800, 1000U, 800U});
     passed &= verifyStationaryInspectorAfterResize(window, "height only", {800, 1000, 800U, 1000U});
     passed &= verifyStationaryInspectorAfterResize(window, "backing scale changed", {1000, 1000, 1501U, 1499U});
