@@ -1,5 +1,6 @@
 #include "ui/service/DiagnosticHud.hpp"
 
+#include "chronology/fn/CanonicalOrbitalWarpQuantum.hpp"
 #include "orbit/time/constant/DesktopTimeJumpPresets.hpp"
 #include "time/fn/SimulationClockOperations.hpp"
 #include "ui/fn/ApplyHudTelemetry.hpp"
@@ -131,20 +132,28 @@ void DiagnosticHud::updateTelemetry(const engine::world::FrameDiagnosticReport& 
         const double completedSeconds = computeSimulationClockDifferenceSeconds(
             report.worldElapsedSimulationClock, jump->startClock
         );
-        if (!observedOrbitalTimeJump_ ||
-            !areSimulationClocksEqual(jump->startClock, observedOrbitalTimeJump_->startClock) ||
-            !areSimulationClocksEqual(jump->targetClock, observedOrbitalTimeJump_->targetClock)) {
+        const double remainingSeconds = computeSimulationClockDifferenceSeconds(
+            jump->targetClock, report.worldElapsedSimulationClock
+        );
+        using simulation::astronomy::computeCanonicalGeologicalEpochQuantumSeconds;
+        const double targetQuantumSeconds = computeCanonicalGeologicalEpochQuantumSeconds(jump->targetClock);
+        const double currentQuantumSeconds =
+            computeCanonicalGeologicalEpochQuantumSeconds(report.worldElapsedSimulationClock);
+        // Early geological epochs advance at smaller quanta. Their throughput cannot predict a long later epoch.
+        if (remainingSeconds >= targetQuantumSeconds && currentQuantumSeconds < targetQuantumSeconds) {
+            observedOrbitalTimeJump_.reset();
+        } else if (!observedOrbitalTimeJump_ ||
+                   !areSimulationClocksEqual(jump->startClock, observedOrbitalTimeJump_->startClock) ||
+                   !areSimulationClocksEqual(jump->targetClock, observedOrbitalTimeJump_->targetClock)) {
             observedOrbitalTimeJump_ = jump;
             firstObservedJumpCompletedSeconds_ = completedSeconds;
             firstObservedJumpWallSeconds_ = wallClockSeconds;
-        }
-        const double measuredSimulationSeconds = completedSeconds - firstObservedJumpCompletedSeconds_;
-        const double measuredWallSeconds = wallClockSeconds - firstObservedJumpWallSeconds_;
-        if (measuredSimulationSeconds > 0.0 && measuredWallSeconds > 0.0) {
-            const double remainingSeconds = computeSimulationClockDifferenceSeconds(
-                jump->targetClock, report.worldElapsedSimulationClock
-            );
-            estimatedWaitSeconds = remainingSeconds * measuredWallSeconds / measuredSimulationSeconds;
+        } else {
+            const double measuredSimulationSeconds = completedSeconds - firstObservedJumpCompletedSeconds_;
+            const double measuredWallSeconds = wallClockSeconds - firstObservedJumpWallSeconds_;
+            if (measuredSimulationSeconds > 0.0 && measuredWallSeconds > 0.0) {
+                estimatedWaitSeconds = remainingSeconds * measuredWallSeconds / measuredSimulationSeconds;
+            }
         }
     } else {
         observedOrbitalTimeJump_.reset();

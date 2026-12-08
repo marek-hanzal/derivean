@@ -1,4 +1,5 @@
 #include "GpuContractTests.hpp"
+#include "clock/warp/OrbitalJumpPreview.hpp"
 
 #include "time/fn/SimulationClockOperations.hpp"
 #include "world/lifecycle/fn/SimulationWorldLifecycle.hpp"
@@ -44,7 +45,8 @@ std::uint32_t dispatchWarpFrame(
     engine::world::SimulationWorldState& worldState,
     std::uint32_t maximumSteps,
     bool cancel,
-    bool requestPreview = false
+    OrbitalJumpPreview* preview = nullptr,
+    bool requestSnapshot = false
 ) {
     SDL_GPUCommandBuffer* commandBuffer = SDL_AcquireGPUCommandBuffer(device);
     if (commandBuffer == nullptr) {
@@ -55,20 +57,27 @@ std::uint32_t dispatchWarpFrame(
     const std::uint32_t steps = simulationEngine.dispatchOrbitalTimeWarpBudget(
         commandBuffer, worldState, maximumSteps
     );
-    if (requestPreview) {
+    if (requestSnapshot) {
         simulationEngine.dispatchFrameSimulation(
             commandBuffer, worldState, 0.0, {0.0f, 20.0f, 0.0f}, {0.0f, -1.0f, 0.0f}, true
         );
     }
-    if (cancel) {
+    const bool previewRecorded = preview == nullptr || preview->record(commandBuffer, simulationEngine, worldState);
+    if (cancel || !previewRecorded) {
         const bool cancelled = SDL_CancelGPUCommandBuffer(commandBuffer);
+        if (preview != nullptr) {
+            preview->resolve(commandBuffer, false);
+        }
         simulationEngine.trackSubmittedFence(nullptr, false, &worldState);
-        return cancelled ? steps : 0U;
+        return cancelled && previewRecorded ? steps : 0U;
     }
     SDL_GPUFence* fence = SDL_SubmitGPUCommandBufferAndAcquireFence(commandBuffer);
+    if (preview != nullptr) {
+        preview->resolve(commandBuffer, fence != nullptr);
+    }
     const bool completed = fence != nullptr && SDL_WaitForGPUFences(device, true, &fence, 1U);
-    simulationEngine.trackSubmittedFence(fence, requestPreview, &worldState);
-    if (requestPreview) {
+    simulationEngine.trackSubmittedFence(fence, requestSnapshot, &worldState);
+    if (requestSnapshot) {
         simulationEngine.pollCompletedReadbacks(worldState, false);
     }
     if (!completed) {
@@ -80,7 +89,8 @@ std::uint32_t dispatchWarpFrame(
 bool verifyStopAndStartAnotherJump(
     SDL_GPUDevice* device,
     render::simulation::GpuSimulationEngine& simulationEngine,
-    engine::world::SimulationWorldState& worldState
+    engine::world::SimulationWorldState& worldState,
+    OrbitalJumpPreview& preview
 ) {
     using namespace engine::world;
     using namespace simulation::time;
@@ -88,6 +98,19 @@ bool verifyStopAndStartAnotherJump(
     queueOrbitalTimeWarpDuration(worldState, 1'000'000'000.0 * secondsPerJulianYear);
     const auto startClock = readWorldSimulationClock(worldState);
     worldState.isSimulationPaused = false;
+    constexpr std::uint32_t sampleBatchCount = 120U;
+    const auto sampleStart = SDL_GetTicksNS();
+    for (std::uint32_t batch = 0; batch < sampleBatchCount; ++batch) {
+        if (dispatchWarpFrame(device, simulationEngine, worldState, 32U, false, &preview, true) != 1U) {
+            return false;
+        }
+    }
+    const double sampleWallSeconds = static_cast<double>(SDL_GetTicksNS() - sampleStart) * 1.0e-9;
+    std::printf(
+        "[test-gpu] #196 1 Gy sample: %u batches (%g y) in %.3f s; projected %.2f h at sample throughput.\n",
+        sampleBatchCount, sampleBatchCount * canonicalStepYears, sampleWallSeconds,
+        sampleWallSeconds * 1'000'000.0 / (sampleBatchCount * 3600.0)
+    );
     SDL_GPUCommandBuffer* commandBuffer = SDL_AcquireGPUCommandBuffer(device);
     if (commandBuffer == nullptr) {
         return false;
@@ -102,12 +125,15 @@ bool verifyStopAndStartAnotherJump(
         return false;
     }
 
+    const auto stopStart = SDL_GetTicksNS();
     stopOrbitalTimeJump(worldState);
     const auto stoppedClock = readWorldSimulationClock(worldState);
     simulationEngine.pollCompletedReadbacks(worldState, true);
+    const auto stopWaitMilliseconds = static_cast<double>(SDL_GetTicksNS() - stopStart) * 1.0e-6;
     if (!worldState.isSimulationPaused || worldState.orbitalTimeJump ||
         simulationEngine.hasOrbitalTimeJumpBatchInFlight() ||
-        computeSimulationClockDifferenceSeconds(stoppedClock, startClock) != canonicalStepYears * secondsPerJulianYear ||
+        computeSimulationClockDifferenceSeconds(stoppedClock, startClock) !=
+            (sampleBatchCount + 1U) * canonicalStepYears * secondsPerJulianYear ||
         !areSimulationClocksEqual(stoppedClock, worldState.latestPlanetDiagnostics.elapsedSimulationClock) ||
         dispatchWarpFrame(device, simulationEngine, worldState, 32U, false) != 0U) {
         std::fprintf(stderr, "[test-gpu] #196 Stop did not preserve the completed batch.\n");
@@ -116,11 +142,12 @@ bool verifyStopAndStartAnotherJump(
 
     queueOrbitalTimeWarpDuration(worldState, centurySeconds);
     queueOrbitalTimeWarpDuration(worldState, centurySeconds);
-    const bool finished = dispatchWarpFrame(device, simulationEngine, worldState, 32U, false, true) == 1U &&
+    const bool finished = dispatchWarpFrame(device, simulationEngine, worldState, 32U, false, &preview, true) == 1U &&
         !worldState.orbitalTimeJump &&
         computeSimulationClockDifferenceSeconds(readWorldSimulationClock(worldState), stoppedClock) == centurySeconds &&
         areSimulationClocksEqual(readWorldSimulationClock(worldState), worldState.latestPlanetDiagnostics.elapsedSimulationClock);
-    std::printf("[test-gpu] #196 stopped 1 Gy at one batch and reached +100 y from there: %s\n", finished ? "PASS" : "FAIL");
+    std::printf("[test-gpu] #196 Stop waited %.2f ms for final batch; exact +100 y from that clock: %s\n",
+        stopWaitMilliseconds, finished ? "PASS" : "FAIL");
     return finished;
 }
 
@@ -134,6 +161,7 @@ bool haveSameState(const std::vector<State>& first, const std::vector<State>& se
 
 bool verifyOrbitalWarpWorkBudget(const render::device::GraphicsDevice& graphicsDevice) {
     const auto device = graphicsDevice.deviceHandle();
+    OrbitalJumpPreview preview(graphicsDevice);
     auto diffusiveWorld = makeWarpWorld(true);
     auto inlineWorld = makeWarpWorld(false);
     auto controlWorld = makeWarpWorld(true);
@@ -142,7 +170,7 @@ bool verifyOrbitalWarpWorkBudget(const render::device::GraphicsDevice& graphicsD
     render::simulation::GpuSimulationEngine inlineEngine;
     render::simulation::GpuSimulationEngine controlEngine;
     render::simulation::GpuSimulationEngine inlineControlEngine;
-    if (!diffusiveEngine.initialize(graphicsDevice, diffusiveWorld) ||
+    if (!preview.isReady() || !diffusiveEngine.initialize(graphicsDevice, diffusiveWorld) ||
         !inlineEngine.initialize(graphicsDevice, inlineWorld) ||
         !controlEngine.initialize(graphicsDevice, controlWorld) ||
         !inlineControlEngine.initialize(graphicsDevice, inlineControlWorld)) {
@@ -183,13 +211,10 @@ bool verifyOrbitalWarpWorkBudget(const render::device::GraphicsDevice& graphicsD
         totalDiffusiveSteps += steps;
     }
     for (std::uint32_t stepIndex = 0U; stepIndex < queuedStepCount; ++stepIndex) {
-        const bool requestPreview = stepIndex % 3U == 0U;
-        if (dispatchWarpFrame(device, controlEngine, controlWorld, 1U, false, requestPreview) != 1U) {
-            std::fprintf(stderr, "[test-gpu] #140 single-step warp control failed\n");
-            return false;
-        }
-        if (dispatchWarpFrame(device, inlineControlEngine, inlineControlWorld, 1U, false, requestPreview) != 1U) {
-            std::fprintf(stderr, "[test-gpu] #140 single-step warp control failed\n");
+        auto* const selectedPreview = stepIndex % 3U == 0U ? &preview : nullptr;
+        if (dispatchWarpFrame(device, controlEngine, controlWorld, 1U, false, selectedPreview) != 1U ||
+            dispatchWarpFrame(device, inlineControlEngine, inlineControlWorld, 1U, false, selectedPreview) != 1U) {
+            std::fprintf(stderr, "[test-gpu] #140 single-step control or live GPU preview failed\n");
             return false;
         }
     }
@@ -216,7 +241,7 @@ bool verifyOrbitalWarpWorkBudget(const render::device::GraphicsDevice& graphicsD
         completed ? "PASS" : "FAIL", firstDiffusiveSteps, firstInlineSteps, bitIdentical);
     std::printf("[test-gpu] #196 different batch/preview cadence bit-exact=%d, mass and energy conserved=%d\n",
         batchAndPreviewIndependent, conserved);
-    return completed && verifyStopAndStartAnotherJump(device, diffusiveEngine, diffusiveWorld);
+    return completed && verifyStopAndStartAnotherJump(device, diffusiveEngine, diffusiveWorld, preview);
 }
 
 } // namespace derivean::application::test

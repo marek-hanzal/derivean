@@ -105,10 +105,12 @@ void handleDesktopKeyboardEvent(
                 toggleSurfaceLocomotionMode(worldState, inputState);
             }
         }
-        if (worldState.activeViewMode == engine::camera::ViewMode::OrbitalGlobe && keyCode != SDLK_UNKNOWN) {
+        if (keyCode != SDLK_UNKNOWN) {
             for (const auto& preset : orbit::desktopTimeJumpPresets) {
                 if (keyCode == preset.shortcut) {
+                    engine::world::switchActiveViewMode(worldState, engine::camera::ViewMode::OrbitalGlobe);
                     engine::world::queueOrbitalTimeWarpDuration(worldState, preset.durationSeconds);
+                    applyViewModePointerCapture(mainWindow, worldState.activeViewMode);
                     break;
                 }
             }
