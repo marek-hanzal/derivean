@@ -108,8 +108,10 @@ float3 evaluateSignedGeothermalFluxLinearRgb(float heatFluxWattsPerSquareMeter) 
 
 // Evaluates the calibrated linear-RGB scientific colormap for active Slice 4.4 modes (1..5)
 // or a clean neutral zero-field slate baseline for reserved Slice 5 modes (6..9).
-// Geothermal flux uses signed W/m^2. The other active overlays pass a normalized value.
-float3 evaluateOrbitalDiagnosticOverlayLinearRgb(uint overlayModeIndex, float diagnosticValue) {
+// The crust age and geothermal overlays receive physical values after rasterization.
+float3 evaluateOrbitalDiagnosticOverlayLinearRgb(
+    uint overlayModeIndex, float diagnosticValue, float inverseLogCrustAgeScale
+) {
     if (overlayModeIndex == 1u) {
         return evaluateBatlowLinearRgb(diagnosticValue);
     }
@@ -120,7 +122,9 @@ float3 evaluateOrbitalDiagnosticOverlayLinearRgb(uint overlayModeIndex, float di
         return evaluateViridisLinearRgb(diagnosticValue);
     }
     if (overlayModeIndex == 4u) {
-        return evaluatePlasmaLinearRgb(diagnosticValue);
+        const float crustAgeYears = max(0.0, diagnosticValue);
+        const float normalizedAge = log(1.0 + crustAgeYears) * inverseLogCrustAgeScale;
+        return evaluatePlasmaLinearRgb(normalizedAge);
     }
     if (overlayModeIndex == geothermalFluxOverlayMode) {
         return evaluateSignedGeothermalFluxLinearRgb(diagnosticValue);

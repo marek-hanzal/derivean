@@ -1,6 +1,7 @@
-// Cohesive native GPU test runner and benchmark harness with --fast, --only <suite> filter, and per-suite timings (733 lines).
+// Cohesive native GPU test runner and benchmark harness with --fast, --only <suite> filter, and per-suite timings (740 lines).
 #include "AblationExperimentDurationContractTests.hpp"
 #include "CameraSubmergenceTests.hpp"
+#include "CrustAgeOverlayContractTests.hpp"
 #include "DepthTargetResizeTests.hpp"
 #include "DesktopMapResizeTests.hpp"
 #include "DesktopSpaceInputTests.hpp"
@@ -164,6 +165,8 @@ int main(int argumentCount, char** argumentValues) {
             ok = application::test::verifyLiveTemperatureRate(graphicsDevice);
         } else if (std::strcmp(suiteName, "crust-age") == 0) {
             ok = application::test::verifyCrustAgePrecision(graphicsDevice);
+        } else if (std::strcmp(suiteName, "crust-age-overlay") == 0) {
+            ok = application::test::verifyCrustAgeOverlay(graphicsDevice);
         } else if (std::strcmp(suiteName, "depth-target-resize") == 0) {
             ok = application::test::verifyDepthTargetResize(graphicsDevice);
         } else if (std::strcmp(suiteName, "horizon-submission") == 0) {
@@ -564,6 +567,9 @@ int main(int argumentCount, char** argumentValues) {
     const bool flatMapVerified = runTimedSuite("flatMap149", [&]() {
         return application::test::verifyFlatMapProjection(graphicsDevice);
     });
+    const bool crustAgeOverlayVerified = runTimedSuite("crustAgeOverlay327", [&]() {
+        return application::test::verifyCrustAgeOverlay(graphicsDevice);
+    });
     const bool desktopMapResizeVerified = runTimedSuite("desktopMapResize313", [&]() {
         return application::test::verifyDesktopMapResize(hiddenWindow);
     });
@@ -673,6 +679,7 @@ int main(int argumentCount, char** argumentValues) {
         horizonSubdivisionVerified &&
         compassMarkerVerified &&
         flatMapVerified &&
+        crustAgeOverlayVerified &&
         desktopMapResizeVerified &&
         desktopSpaceInputVerified &&
         geologicalWarpVerified &&

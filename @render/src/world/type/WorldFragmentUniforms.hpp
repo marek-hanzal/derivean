@@ -20,7 +20,7 @@ struct alignas(16) WorldFragmentUniforms {
     glm::vec4 orbitalDisplayFlags{0.0f, 1.0f, 0.0f, 0.0f}; // x = orbitalUnlitEnabled [0/1], y = display pixel scale
     glm::vec4 orbitalFlatParams{0.0f, 0.0f, 0.0f, 1.0f};     // x = isFlatMap [0/1], y = centerEastLonRad, z = centerLatRad, w = flatZoom
     glm::vec4 orbitalPlayerFlatPose{0.0f}; // xy = longitude and latitude, zw = heading in chart coordinates
-    glm::vec4 orbitalDiagnosticParameters{0.0f, 0.0f, 0.0f, 0.0f}; // x = orbitalDiagnosticOverlayMode [0..9]
+    glm::vec4 orbitalDiagnosticParameters{0.0f, 0.0f, 0.0f, 0.0f}; // x = orbitalDiagnosticOverlayMode [0..9], y = inverseLogCrustAgeScale
 };
 static_assert(sizeof(WorldFragmentUniforms) == 288U);
 

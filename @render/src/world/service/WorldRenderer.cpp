@@ -1,4 +1,4 @@
-// Records the world render passes together so the globe, local surface, horizon, shadows and sky share the same camera and render targets (1365 lines).
+// Records the world render passes together so the globe, local surface, horizon, shadows and sky share the same camera and render targets (1367 lines).
 #include "world/service/WorldRenderer.hpp"
 
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
@@ -1116,6 +1116,16 @@ bool WorldRenderer::drawWorld(
         0.0f,
         0.0f,
     };
+    if (isOrbitalGlobe &&
+        worldState.cameraState.orbitalDiagnosticOverlayMode == engine::camera::OrbitalDiagnosticOverlayMode::CrustAge) {
+        constexpr double secondsPerJulianYear = 365.25 * 86400.0;
+        const double ageScaleYears = std::max(
+            1.0,
+            std::max(worldState.elapsedSimulationSeconds, worldState.latestPlanetDiagnostics.maximumCrustAgeSeconds) /
+                secondsPerJulianYear
+        );
+        fragmentUniforms.orbitalDiagnosticParameters.y = static_cast<float>(1.0 / std::log1p(ageScaleYears));
+    }
     SDL_PushGPUFragmentUniformData(commandBuffer, 0U, &fragmentUniforms, sizeof(fragmentUniforms));
     SDL_PushGPUFragmentUniformData(commandBuffer, 1U, &shadowPlan.fragmentUniforms, sizeof(shadowPlan.fragmentUniforms));
 
@@ -1154,14 +1164,6 @@ bool WorldRenderer::drawWorld(
                 derivean::simulation::interior::computeUpperMantleInitialReferenceTemperatureKelvin(
                     interiorConfiguration
                 );
-            constexpr double kSecondsPerJulianYear = 365.25 * 86400.0;
-            const double ageScaleYears = std::max(
-                1.0,
-                std::max(
-                    worldState.elapsedSimulationSeconds,
-                    worldState.latestPlanetDiagnostics.maximumCrustAgeSeconds
-                ) / kSecondsPerJulianYear
-            );
 
             GlobeVertexUniforms globeUniforms{};
             globeUniforms.viewProjectionMatrix = viewProjectionMatrix;
@@ -1176,7 +1178,7 @@ bool WorldRenderer::drawWorld(
                 static_cast<float>(static_cast<std::uint32_t>(worldState.cameraState.orbitalDiagnosticOverlayMode)),
                 static_cast<float>(interiorConfiguration.initialMantlePotentialTemperatureKelvin),
                 static_cast<float>(upperMantleReferenceTemperatureKelvin),
-                static_cast<float>(ageScaleYears),
+                0.0f,
             };
             globeUniforms.diagnosticOverlayScaleLimits = glm::vec4{
                 static_cast<float>(interiorConfiguration.maximumChemicalCrustThicknessMeters),
