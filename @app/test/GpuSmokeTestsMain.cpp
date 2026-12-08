@@ -1,4 +1,4 @@
-// Cohesive native GPU test runner and benchmark harness with --fast, --only <suite> filter, and per-suite timings (598 lines).
+// Cohesive native GPU test runner and benchmark harness with --fast, --only <suite> filter, and per-suite timings (604 lines).
 #include "FlatMapProjectionContractTests.hpp"
 #include "GpuContractTests.hpp"
 #include "LandingLithologyTests.hpp"
@@ -139,6 +139,8 @@ int main(int argumentCount, char** argumentValues) {
             ok = application::test::verifySurfaceLightingAndCastShadows(graphicsDevice);
         } else if (std::strcmp(suiteName, "voxel-shadow") == 0) {
             ok = application::test::verifyThinVoxelCasterShadows(graphicsDevice);
+        } else if (std::strcmp(suiteName, "star-sampling") == 0) {
+            ok = application::test::verifySiderealStarSampling(graphicsDevice);
         } else if (std::strcmp(suiteName, "sky") == 0) {
             ok = application::test::verifySkyDomeAndPhysicalSun126(graphicsDevice);
         } else if (std::strcmp(suiteName, "compass-marker") == 0) {
@@ -456,6 +458,9 @@ int main(int argumentCount, char** argumentValues) {
     const bool thinVoxelShadowVerified = runTimedSuite("thinVoxelShadow271", [&]() {
         return application::test::verifyThinVoxelCasterShadows(graphicsDevice);
     });
+    const bool starsVerified = runTimedSuite("siderealStarSampling286", [&]() {
+        return application::test::verifySiderealStarSampling(graphicsDevice);
+    });
     const bool skyAndSunVerified = runTimedSuite("skyAndSun126", [&]() {
         return application::test::verifySkyDomeAndPhysicalSun126(graphicsDevice);
     });
@@ -541,6 +546,7 @@ int main(int argumentCount, char** argumentValues) {
         playerLocomotionVerified &&
         lightingAndShadowsVerified &&
         thinVoxelShadowVerified &&
+        starsVerified &&
         skyAndSunVerified &&
         compassMarkerVerified &&
         flatMapVerified &&
