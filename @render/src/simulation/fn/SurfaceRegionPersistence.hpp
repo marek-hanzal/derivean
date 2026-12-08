@@ -61,7 +61,10 @@ std::size_t computeRetainedShiftHistoryBytes(const SurfaceRegionPersistenceState
 void compactCommittedSimulationEventLedger(SurfaceRegionPersistenceState& persistence) noexcept;
 
 // Finalizes the rollback snapshot and compacts confirmed shift history before pruning replay events.
-void commitPendingFrameSubmission(SurfaceRegionPersistenceState& persistence) noexcept;
+void commitPendingFrameSubmission(
+    const GpuSimulationResources& resources,
+    SurfaceRegionPersistenceState& persistence
+) noexcept;
 
 // Records an incremental kinematic shift (e.g. player walking or flying) into the active region's history.
 void recordActiveRegionShift(

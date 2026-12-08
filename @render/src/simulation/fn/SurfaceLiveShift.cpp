@@ -25,8 +25,11 @@ void recordPendingLiveSurfaceShift(
 ) {
     const double eastwardShiftMeters = worldState.pendingGpuShiftEastMeters;
     const double northwardShiftMeters = worldState.pendingGpuShiftNorthMeters;
+    const auto& anchor = worldState.surfaceAnchor;
+    const bool changesHostingPlanetCell = anchor.hostingPlanetCellIndex !=
+        persistence.activeRegionHistory.currentAnchor.hostingPlanetCellIndex;
 
-    // Only block for a fresh planet snapshot when the outer domain exposes a column (#87).
+    // Sample fresh planetary terrain for new outer columns and fresh interior state when changing hosts.
     constexpr std::size_t outermostDomainIndex = engine::gpu::gpuSurfaceDomainCount - 1U;
     const double outermostSpacingMeters = engine::gpu::gpuSurfaceDomainSpacingMeters[outermostDomainIndex];
     const bool willExposeOutermostColumn =
@@ -34,7 +37,7 @@ void recordPendingLiveSurfaceShift(
             0.5 * outermostSpacingMeters ||
         std::abs(resources.domainShiftRemainderNorthMeters[outermostDomainIndex] + northwardShiftMeters) >=
             0.5 * outermostSpacingMeters;
-    if (willExposeOutermostColumn &&
+    if ((willExposeOutermostColumn || changesHostingPlanetCell) &&
         !hasCurrentPlanetSnapshot(resources, worldState, commandBuffer) &&
         !syncCurrentPlanetStateBlocking(resources, worldState, commandBuffer)) {
         std::fprintf(stderr, "[render] Live surface shift is waiting for a usable planetary snapshot.\n");
@@ -42,7 +45,6 @@ void recordPendingLiveSurfaceShift(
     }
 
     const std::uint64_t planetSnapshotEpoch = resolveCurrentPlanetSnapshotEpoch(persistence, worldState);
-    const auto& anchor = worldState.surfaceAnchor;
     const auto anchorSample = derivean::simulation::planet::samplePlanetContinuousAtDirection(
         worldState.planetGrid,
         worldState.planetConfiguration,
@@ -67,7 +69,10 @@ void recordPendingLiveSurfaceShift(
         )),
         static_cast<float>(anchorSample.bedrockElevationMeters),
     };
-    const SurfaceAnchorInteriorColumn hostInteriorColumn = sampleAuthoritativeHostInteriorColumn(worldState, anchor);
+    SurfaceAnchorInteriorColumn hostInteriorColumn{};
+    if (changesHostingPlanetCell) {
+        hostInteriorColumn = sampleAuthoritativeHostInteriorColumn(worldState, anchor);
+    }
     if (!preparePersistentModifiedSitesForAnchor(resources, persistence, worldState, anchor)) {
         std::fprintf(stderr, "[render] Failed to evolve overlapping persistent modified site before live surface shift.\n");
     }
@@ -86,7 +91,7 @@ void recordPendingLiveSurfaceShift(
             anchorSample.fluidDepthMeters,
             &spatialPatch,
             &crustRelief,
-            &hostInteriorColumn,
+            changesHostingPlanetCell ? &hostInteriorColumn : nullptr,
             fallbackFloorTemperatureKelvin
         )) {
         std::fprintf(stderr, "[render] Live GPU surface shift or interior column upload failed; preserving pending shift for retry.\n");
@@ -107,7 +112,7 @@ void recordPendingLiveSurfaceShift(
         anchorSample.specificEnthalpyEquivalentKelvin,
         anchorSample.fluidDepthMeters,
         hostInteriorColumn,
-        true,
+        changesHostingPlanetCell,
         planetSnapshotEpoch,
         worldState.currentPlanetState.primaryFluidMaterial,
         spatialPatch.hasSpatialSamples,

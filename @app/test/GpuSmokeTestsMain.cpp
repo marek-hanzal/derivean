@@ -1,4 +1,4 @@
-// Cohesive native GPU test runner and benchmark harness with --fast, --only <suite> filter, and per-suite timings (657 lines).
+// Cohesive native GPU test runner and benchmark harness with --fast, --only <suite> filter, and per-suite timings (664 lines).
 #include "AblationExperimentDurationContractTests.hpp"
 #include "DepthTargetResizeTests.hpp"
 #include "FlatMapProjectionContractTests.hpp"
@@ -14,6 +14,7 @@
 #include "SurfaceBedrockEditTests.hpp"
 #include "SurfaceEditAnchorTests.hpp"
 #include "SurfaceFilmThermalContractTests.hpp"
+#include "SurfaceInteriorShiftTests.hpp"
 #include "SurfaceProbeSamplingTests.hpp"
 #include "SurfaceReadbackRetryTests.hpp"
 #include "SurfaceShiftDepthTests.hpp"
@@ -106,6 +107,8 @@ int main(int argumentCount, char** argumentValues) {
             ok = application::test::verifyLocalGameClock(graphicsDevice);
         } else if (std::strcmp(suiteName, "surface-shift-depth") == 0) {
             ok = application::test::verifySurfaceShiftDepth(graphicsDevice);
+        } else if (std::strcmp(suiteName, "surface-interior-shift") == 0) {
+            ok = application::test::verifySurfaceInteriorShift(graphicsDevice);
         } else if (std::strcmp(suiteName, "surface-ledger-precision") == 0) {
             ok = application::test::verifySurfaceLedgerPrecision(graphicsDevice);
         } else if (std::strcmp(suiteName, "near-surface-motion") == 0) {
@@ -529,6 +532,9 @@ int main(int argumentCount, char** argumentValues) {
     const bool surfaceShiftDepthVerified = runTimedSuite("surfaceShiftDepth169", [&]() {
         return application::test::verifySurfaceShiftDepth(graphicsDevice);
     });
+    const bool surfaceInteriorShiftVerified = runTimedSuite("surfaceInteriorShift188", [&]() {
+        return application::test::verifySurfaceInteriorShift(graphicsDevice);
+    });
     const bool surfaceLedgerPrecisionVerified = runTimedSuite("surfaceLedgerPrecision227", [&]() {
         return application::test::verifySurfaceLedgerPrecision(graphicsDevice);
     });
@@ -607,6 +613,7 @@ int main(int argumentCount, char** argumentValues) {
         surfaceEditAnchorVerified &&
         probeSamplingVerified &&
         surfaceShiftDepthVerified &&
+        surfaceInteriorShiftVerified &&
         surfaceLedgerPrecisionVerified &&
         nearSurfaceMotionVerified &&
         routeIndependenceVerified &&

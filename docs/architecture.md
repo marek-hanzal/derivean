@@ -107,7 +107,7 @@ The surface HUD calendar starts at 1 January 2000, 12:00 at the prime meridian a
 
 An open GPU frame appends replay events to the journal. Compaction waits for a successful submission, so a cancelled frame can truncate its appended events and restore the previous tail clock without changing any confirmed event. The retained run limit applies at submission boundaries. The open frame may temporarily add runs for the events it records.
 
-Live anchor shifts append to the region history under the same submission boundary. Successful submission invalidates the previous departure checkpoint and permits compaction of the origin and retained shift prefix. Cancelling leaves the checkpoint, confirmed origin and prefix available for replay.
+Live anchor shifts append to the region history under the same submission boundary. Successful submission invalidates the previous departure checkpoint and permits compaction of the origin and retained shift prefix. When a fully evicting paused tail retains the same host, rebasing snapshots the resident 32-byte GPU interior column at the tail's event index. Failed readback retains the original history for retry. Cancelling leaves the checkpoint, confirmed origin and prefix available for replay. See the [SDL3 credits](credits.md#third-party-libraries--fonts) for the readback fence contract.
 
 ## HUD frame timing
 
@@ -129,7 +129,7 @@ An asynchronous copy records those metadata when both buffers are copied. The re
 
 The headless ablation runner passes every warp batch's submission result to the simulation engine before recording the next one. The engine takes ownership of the SDL fence and closes the frame snapshot on success. A rejected submission goes through the same rollback as a desktop frame. [SDL fence contract](credits.md#third-party-libraries--fonts)
 
-An unvisited landing or a walking shift that exposes a column in the outer surface domain waits for the submitted planetary snapshot before sampling its new terrain. If blocking readback fails, the request stays queued and the published surface keeps its existing anchor and epoch. While a live shift is queued, surface physics still uses the committed anchor and probe publication waits for the shift.
+An unvisited landing or a walking shift that exposes a column in the outer surface domain waits for the submitted planetary snapshot before sampling its new terrain. A live shift within the same hosting SCVT cell retains its evolved GPU interior column. A shift to another host waits for the submitted planetary snapshot and seeds its interior from the continuous sample at the destination. The recorded shift carries that interior replacement decision and payload into replay. If blocking readback fails, the request stays queued and the published surface keeps its existing anchor and epoch. While a live shift is queued, surface physics still uses the committed anchor and probe publication waits for the shift.
 
 The frame diagnostic report carries the live world clock and step count alongside the last published planetary snapshot. The HUD time badge follows the world clock. Planetary measurements display the timestamp and step count of the GPU snapshot they came from.
 

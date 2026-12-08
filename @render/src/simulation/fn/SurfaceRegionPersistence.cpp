@@ -1,4 +1,4 @@
-// Cohesive LRU cache with warm in-place slot reuse, frame-budgeted async departing-region capture, orbital macro-epoch invalidation, epoch-deduplicated vertex snapshot compaction, complete resident replay memory accounting, bounded event ledger compaction, and transactional GPU-initialized landing transitions (1735 lines).
+// Cohesive LRU cache with warm in-place slot reuse, frame-budgeted async departing-region capture, orbital macro-epoch invalidation, epoch-deduplicated vertex snapshot compaction, complete resident replay memory accounting, bounded event ledger compaction, and transactional GPU-initialized landing transitions (1749 lines).
 #include "simulation/fn/SurfaceRegionPersistence.hpp"
 
 #include "gpu/fn/BuildGpuInitialBuffers.hpp"
@@ -274,7 +274,10 @@ bool beginAsyncDepartingRegionCacheCapture(
     return true;
 }
 
-bool compactActiveRegionShiftHistoryIfFullyEvicted(SurfaceRegionPersistenceState& persistence) noexcept {
+bool compactActiveRegionShiftHistoryIfFullyEvicted(
+    SurfaceRegionPersistenceState& persistence,
+    const GpuSimulationResources* resources = nullptr
+) noexcept {
     // Exact same-epoch full-domain eviction compaction (#107): whenever a contiguous tail of shifts
     // at the latest eventIndex (including after prior live simulation steps before pausing) shifts
     // every cell of D3 -> D2 -> D1 -> D0 completely off the grid with zero interleaved simulation
@@ -297,23 +300,22 @@ bool compactActiveRegionShiftHistoryIfFullyEvicted(SurfaceRegionPersistenceState
     }
 
     const bool advancesCreationEvent = (tailEventIndex > history.creationEventIndex);
+    bool needsResidentInteriorCheckpoint = false;
     if (advancesCreationEvent) {
+        const auto committedEventCount = computeCommittedSimulationEventCount(persistence.committedSimulationEvents);
         if (tailEventIndex == 0ULL ||
             tailEventIndex <= persistence.committedSimulationEvents.retainedStartEventIndex ||
-            tailEventIndex > computeCommittedSimulationEventCount(persistence.committedSimulationEvents)) {
+            tailEventIndex > committedEventCount) {
             return false;
         }
-        // Prior simulation events may have evolved the GPU anchor interior column; only advance
-        // creationEventIndex when the same-epoch flight tail explicitly uploads a fresh
-        // host-sampled interior column before any subsequent event can read it.
-        bool tailUpdatesInteriorColumn = false;
-        for (std::size_t k = tailStart; k < shifts.size(); ++k) {
-            if (shifts[k].updatesInteriorColumn) {
-                tailUpdatesInteriorColumn = true;
-                break;
-            }
-        }
-        if (!tailUpdatesInteriorColumn) {
+        // A host replacement supplies its own replay seed. A same-host tail can use the
+        // resident GPU column while it still belongs to this event and the staging slot is free.
+        needsResidentInteriorCheckpoint = std::none_of(
+            shifts.begin() + static_cast<std::ptrdiff_t>(tailStart), shifts.end(),
+            [](const RecordedSurfaceShift& shift) { return shift.updatesInteriorColumn; }
+        );
+        if (needsResidentInteriorCheckpoint && (resources == nullptr || tailEventIndex != committedEventCount ||
+                persistence.pendingAsyncCacheCapture.isActive)) {
             return false;
         }
     }
@@ -394,6 +396,15 @@ bool compactActiveRegionShiftHistoryIfFullyEvicted(SurfaceRegionPersistenceState
                 persistence.committedSimulationEvents,
                 tailEventIndex - 1ULL,
                 lastPrecedingEvent
+            )) {
+            return false;
+        }
+        if (needsResidentInteriorCheckpoint && !downloadBufferBlocking(
+                resources->gpuDevice,
+                activeSurfaceAnchorInteriorBuffer(*resources),
+                resources->surfaceAnchorInteriorDownloadBuffer,
+                &history.creationInteriorColumn,
+                static_cast<std::uint32_t>(sizeof(history.creationInteriorColumn))
             )) {
             return false;
         }
@@ -752,7 +763,10 @@ void compactCommittedSimulationEventLedger(SurfaceRegionPersistenceState& persis
     enforceCommittedSimulationEventLedgerRunBound(persistence.committedSimulationEvents, totalEventCount);
 }
 
-void commitPendingFrameSubmission(SurfaceRegionPersistenceState& persistence) noexcept {
+void commitPendingFrameSubmission(
+    const GpuSimulationResources& resources,
+    SurfaceRegionPersistenceState& persistence
+) noexcept {
     const auto& pendingFrame = persistence.pendingFrameSubmissionSnapshot;
     const bool appendedLiveShift = pendingFrame.isValid &&
         persistence.activeRegionHistory.appliedShifts.size() > pendingFrame.activeRegionAppliedShiftCount;
@@ -763,7 +777,7 @@ void commitPendingFrameSubmission(SurfaceRegionPersistenceState& persistence) no
     // Rebase before pruning events. The new origin can depend on the clock of the last event before the shift.
     if (appendedLiveShift) {
         persistence.activeRegionHistory.hasDepartureBoundaryLedger = false;
-        compactActiveRegionShiftHistoryIfFullyEvicted(persistence);
+        compactActiveRegionShiftHistoryIfFullyEvicted(persistence, &resources);
     }
     compactCommittedSimulationEventLedger(persistence);
 }
