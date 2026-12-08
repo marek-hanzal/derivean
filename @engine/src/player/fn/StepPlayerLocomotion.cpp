@@ -91,9 +91,18 @@ void stepPlayerLocomotion(
     const float waveRiseLeadMeters = computeWaveRiseLatencyLeadMeters(probe);
 
     const PlayerMovementFrame frame{
-        stepDeltaSeconds, forwardDirection, horizontalForwardDirection, rightDirection,
-        eyeHeightMeters, groundHeightMeters, startEastMeters, startNorthMeters, feetHeightMeters,
-        previousEastAxis, previousNorthAxis, waveRiseLeadMeters,
+        .stepDeltaSeconds = stepDeltaSeconds,
+        .forwardDirection = forwardDirection,
+        .horizontalForwardDirection = horizontalForwardDirection,
+        .rightDirection = rightDirection,
+        .eyeHeightMeters = eyeHeightMeters,
+        .groundHeightMeters = groundHeightMeters,
+        .startEastMeters = startEastMeters,
+        .startNorthMeters = startNorthMeters,
+        .feetHeightMeters = feetHeightMeters,
+        .previousEastAxis = previousEastAxis,
+        .previousNorthAxis = previousNorthAxis,
+        .waveRiseLeadMeters = waveRiseLeadMeters,
     };
     if (cameraState.isWalkModeEnabled) {
         stepPlayerOnFoot(worldState, command, frame);

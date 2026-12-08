@@ -58,13 +58,10 @@ float stepPlayerSwimming(
     float sweptSurfaceHeightMeters,
     float solidSupportHeightMeters
 ) noexcept {
-    const auto& [stepDeltaSeconds, forwardDirection, horizontalForwardDirection, rightDirection,
-        eyeHeightMeters, groundHeightMeters, startEastMeters, startNorthMeters, feetHeightMeters,
-        previousEastAxis, previousNorthAxis, waveRiseLeadMeters] = frame;
     const float fluidDensityKilogramsPerCubicMeter = resolveFootFluidDensityKilogramsPerCubicMeter(probe);
     const float densityRatio =
         fluidDensityKilogramsPerCubicMeter / kAvatarReferenceDensityKilogramsPerCubicMeter;
-    const float destinationSubmergeDepthMeters = std::max(0.0f, predictedLiquidSurfaceHeightMeters - feetHeightMeters);
+    const float destinationSubmergeDepthMeters = std::max(0.0f, predictedLiquidSurfaceHeightMeters - frame.feetHeightMeters);
     const float submergedVolumeFraction =
         std::clamp(destinationSubmergeDepthMeters / kAvatarCollisionHeightMeters, 0.0f, 1.0f);
     const float buoyancyAccelerationRatio =
@@ -84,7 +81,7 @@ float stepPlayerSwimming(
         locomotionState.isIntentionallySubmerged = true;
     }
     const float pitchSwim =
-        (locomotionState.isIntentionallySubmerged && command.forwardInput > 0.15f) ? (command.forwardInput * forwardDirection.y) : 0.0f;
+        (locomotionState.isIntentionallySubmerged && command.forwardInput > 0.15f) ? (command.forwardInput * frame.forwardDirection.y) : 0.0f;
     const float verticalInput = std::clamp(command.ascendInput + pitchSwim * 1.15f, -1.0f, 1.0f);
     const bool isIntentionallyDiving =
         (command.ascendInput < -0.05f) || (locomotionState.isIntentionallySubmerged && verticalInput < -0.05f);
@@ -97,24 +94,24 @@ float stepPlayerSwimming(
         const float targetSwimVelocity =
             verticalInput * (command.sprintHeld ? kSwimSprintVerticalSpeedMetersPerSecond : kSwimVerticalSpeedMetersPerSecond);
         locomotionState.verticalVelocityMetersPerSecond +=
-            (targetSwimVelocity - locomotionState.verticalVelocityMetersPerSecond) * std::min(1.0f, stepDeltaSeconds * 8.0f);
+            (targetSwimVelocity - locomotionState.verticalVelocityMetersPerSecond) * std::min(1.0f, frame.stepDeltaSeconds * 8.0f);
     } else {
         const float relativeVerticalVelocity =
             locomotionState.verticalVelocityMetersPerSecond - waveVerticalVelocityMetersPerSecond;
         const float netBuoyancyAcceleration =
             (buoyancyAccelerationRatio - 1.0f) * gravity - verticalDampingPerSecond * relativeVerticalVelocity;
         locomotionState.verticalVelocityMetersPerSecond =
-            std::clamp(locomotionState.verticalVelocityMetersPerSecond + netBuoyancyAcceleration * stepDeltaSeconds, -12.0f, 12.0f);
+            std::clamp(locomotionState.verticalVelocityMetersPerSecond + netBuoyancyAcceleration * frame.stepDeltaSeconds, -12.0f, 12.0f);
     }
 
-    float nextFeetHeightMeters = feetHeightMeters + locomotionState.verticalVelocityMetersPerSecond * stepDeltaSeconds;
+    float nextFeetHeightMeters = frame.feetHeightMeters + locomotionState.verticalVelocityMetersPerSecond * frame.stepDeltaSeconds;
 
     // Restore surface eye clearance whenever the player has NOT intentionally dived with C,
     // even if a wave crest briefly washed above eye level while holding W with downward pitch (#127 P2).
     if (!isIntentionallyDiving && !locomotionState.isIntentionallySubmerged) {
         const float minimumUnintentionalFeetHeightMeters =
-            std::max(predictedLiquidSurfaceHeightMeters, sweptSurfaceHeightMeters + waveRiseLeadMeters) +
-            kCameraSurfaceNearPlaneClearanceMeters - eyeHeightMeters;
+            std::max(predictedLiquidSurfaceHeightMeters, sweptSurfaceHeightMeters + frame.waveRiseLeadMeters) +
+            kCameraSurfaceNearPlaneClearanceMeters - frame.eyeHeightMeters;
         if (nextFeetHeightMeters < minimumUnintentionalFeetHeightMeters) {
             nextFeetHeightMeters = minimumUnintentionalFeetHeightMeters;
             locomotionState.verticalVelocityMetersPerSecond =
@@ -123,7 +120,7 @@ float stepPlayerSwimming(
     }
 
     if (locomotionState.isIntentionallySubmerged && command.ascendInput >= -0.05f &&
-        (nextFeetHeightMeters + eyeHeightMeters) >= (predictedLiquidSurfaceHeightMeters - 0.05f)) {
+        (nextFeetHeightMeters + frame.eyeHeightMeters) >= (predictedLiquidSurfaceHeightMeters - 0.05f)) {
         locomotionState.isIntentionallySubmerged = false;
     }
 

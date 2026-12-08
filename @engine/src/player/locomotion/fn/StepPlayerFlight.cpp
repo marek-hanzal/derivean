@@ -58,33 +58,30 @@ void stepPlayerFlight(
     const PlayerLocomotionCommand& command,
     const PlayerMovementFrame& frame
 ) {
-    const auto& [stepDeltaSeconds, forwardDirection, horizontalForwardDirection, rightDirection,
-        eyeHeightMeters, groundHeightMeters, startEastMeters, startNorthMeters, feetHeightMeters,
-        previousEastAxis, previousNorthAxis, waveRiseLeadMeters] = frame;
     auto& cameraState = worldState.cameraState;
     auto& locomotionState = worldState.playerLocomotion;
     const auto& probe = worldState.latestSurfaceProbeResult;
 
     const float predictedFootSurfaceHeightMeters = std::isfinite(probe.playerFootSurfaceHeightMeters)
-        ? probe.playerFootSurfaceHeightMeters + waveRiseLeadMeters
-        : groundHeightMeters;
+        ? probe.playerFootSurfaceHeightMeters + frame.waveRiseLeadMeters
+        : frame.groundHeightMeters;
     // Original DeRivean 3D flight with swept solid-cliff collision & swept wave-crest clearance (#110, #127).
     locomotionState.verticalVelocityMetersPerSecond = 0.0f;
     locomotionState.isGrounded = false;
     locomotionState.isIntentionallySubmerged = false;
 
     glm::vec3 thrust{0.0f, command.ascendInput, 0.0f};
-    thrust += forwardDirection * command.forwardInput;
-    thrust += rightDirection * command.rightInput;
+    thrust += frame.forwardDirection * command.forwardInput;
+    thrust += frame.rightDirection * command.rightInput;
     const float thrustLength = glm::length(thrust);
 
-    const float altitudeAboveGround = std::max(0.0f, feetHeightMeters - groundHeightMeters);
-    const float safeUnprobedFeetHeightMeters = computeSafeUnprobedFlightFeetElevationMeters(worldState, groundHeightMeters);
+    const float altitudeAboveGround = std::max(0.0f, frame.feetHeightMeters - frame.groundHeightMeters);
+    const float safeUnprobedFeetHeightMeters = computeSafeUnprobedFlightFeetElevationMeters(worldState, frame.groundHeightMeters);
     const float orbitalFlightFeetHeightMeters = std::max(
         safeUnprobedFeetHeightMeters,
         static_cast<float>(gpu::gpuSurfaceLocalDomainsMaxAltitudeMeters)
     );
-    const bool startsAboveTerrainEnvelope = (feetHeightMeters > safeUnprobedFeetHeightMeters);
+    const bool startsAboveTerrainEnvelope = (frame.feetHeightMeters > safeUnprobedFeetHeightMeters);
 
     const float baseCruiseSpeedMetersPerSecond = std::max(kPlayerFlySpeedMetersPerSecond, cameraState.surfaceMoveSpeedMetersPerSecond);
     float speed = baseCruiseSpeedMetersPerSecond;
@@ -102,28 +99,28 @@ void stepPlayerFlight(
         const glm::vec3 normalizedThrust = thrust / std::max(1.0f, thrustLength);
         float perFrameStepCap = kTerrainEnvelopeVerticalStepCapMeters;
         if (startsAboveTerrainEnvelope) {
-            perFrameStepCap = (feetHeightMeters > orbitalFlightFeetHeightMeters)
+            perFrameStepCap = (frame.feetHeightMeters > orbitalFlightFeetHeightMeters)
                 ? kOrbitalFlightStepCapMeters
                 : kHighAltitudeLocalDomainStepCapMeters;
         } else if (altitudeAboveGround < kNearGroundFinePatchHeightMeters) {
             perFrameStepCap = kNearGroundFineStepCapMeters;
         }
-        glm::vec3 displacement = normalizedThrust * std::min(speed * stepDeltaSeconds, perFrameStepCap);
+        glm::vec3 displacement = normalizedThrust * std::min(speed * frame.stepDeltaSeconds, perFrameStepCap);
         float deltaEastMeters = displacement.x;
         float deltaNorthMeters = -displacement.z;
         float deltaUpMeters = displacement.y;
 
         // Leaving verified collision coverage is provably safe ONLY when the entire frame segment
-        // [feetHeightMeters, feetHeightMeters + deltaUpMeters] stays strictly above safeUnprobedFeetHeightMeters (the maximum possible planetary
+        // [frame.feetHeightMeters, frame.feetHeightMeters + deltaUpMeters] stays strictly above safeUnprobedFeetHeightMeters (the maximum possible planetary
         // relief envelope + clearance; planetary curvature bends strictly downward from the anchor).
         // When diving from above into the terrain envelope, clamp arrival to safeUnprobedFeetHeightMeters so the next
         // frame engages verified collision coverage before descending into potential mountain relief (#120).
         const bool requireVerifiedCoverage = !startsAboveTerrainEnvelope;
-        if (startsAboveTerrainEnvelope && (feetHeightMeters + deltaUpMeters) < safeUnprobedFeetHeightMeters) {
-            const float diveFraction = std::clamp((feetHeightMeters - safeUnprobedFeetHeightMeters) / (-deltaUpMeters), 0.0f, 1.0f);
+        if (startsAboveTerrainEnvelope && (frame.feetHeightMeters + deltaUpMeters) < safeUnprobedFeetHeightMeters) {
+            const float diveFraction = std::clamp((frame.feetHeightMeters - safeUnprobedFeetHeightMeters) / (-deltaUpMeters), 0.0f, 1.0f);
             deltaEastMeters *= diveFraction;
             deltaNorthMeters *= diveFraction;
-            deltaUpMeters = safeUnprobedFeetHeightMeters - feetHeightMeters;
+            deltaUpMeters = safeUnprobedFeetHeightMeters - frame.feetHeightMeters;
         }
 
         if (requireVerifiedCoverage) {
@@ -142,25 +139,25 @@ void stepPlayerFlight(
         // capsule test (fine +/-2 m + coarse +/-16 m max-pooled), testing against the lowest elevation
         // reached during the frame so steep dives cannot clip tall cliffs (#110, #120).
         const float lowestSegmentFeetHeightMeters = std::min(
-            feetHeightMeters,
-            std::max(feetHeightMeters + deltaUpMeters, groundHeightMeters + kFlyFloorClearanceMeters)
+            frame.feetHeightMeters,
+            std::max(frame.feetHeightMeters + deltaUpMeters, frame.groundHeightMeters + kFlyFloorClearanceMeters)
         );
         const float flightCliffHeightMeters =
-            (requireVerifiedCoverage ? lowestSegmentFeetHeightMeters : (feetHeightMeters + std::max(0.0f, deltaUpMeters))) +
+            (requireVerifiedCoverage ? lowestSegmentFeetHeightMeters : (frame.feetHeightMeters + std::max(0.0f, deltaUpMeters))) +
             kFlyCliffThresholdAboveFeetMeters;
         CapsuleHeightSample finalSolid{};
         if (requireVerifiedCoverage) {
             sweepCapsuleHorizontal(
-                probe, startEastMeters, startNorthMeters, deltaEastMeters, deltaNorthMeters, flightCliffHeightMeters, true, finalSolid
+                probe, frame.startEastMeters, frame.startNorthMeters, deltaEastMeters, deltaNorthMeters, flightCliffHeightMeters, true, finalSolid
             );
         }
 
-        const float destinationEastMeters = startEastMeters + deltaEastMeters;
-        const float destinationNorthMeters = startNorthMeters + deltaNorthMeters;
+        const float destinationEastMeters = frame.startEastMeters + deltaEastMeters;
+        const float destinationNorthMeters = frame.startNorthMeters + deltaNorthMeters;
         const CapsuleHeightSample sweptWaveSurface = sampleSweptCapsuleWaveHeightPatch(
             probe,
-            startEastMeters,
-            startNorthMeters,
+            frame.startEastMeters,
+            frame.startNorthMeters,
             destinationEastMeters,
             destinationNorthMeters,
             kPlayerCapsuleRadiusMeters,
@@ -175,29 +172,29 @@ void stepPlayerFlight(
             localFloorHeightMeters = std::max(localFloorHeightMeters, sweptWaveSurface.maxHeightMeters);
         }
         const float minimumFlightFeetHeightMeters = localFloorHeightMeters + kFlyFloorClearanceMeters;
-        if (feetHeightMeters + deltaUpMeters < minimumFlightFeetHeightMeters) {
-            deltaUpMeters = minimumFlightFeetHeightMeters - feetHeightMeters;
+        if (frame.feetHeightMeters + deltaUpMeters < minimumFlightFeetHeightMeters) {
+            deltaUpMeters = minimumFlightFeetHeightMeters - frame.feetHeightMeters;
         }
 
         world::moveSurfaceCameraAndReanchor(worldState, deltaEastMeters, deltaNorthMeters, deltaUpMeters);
         cameraState.surfaceYawRadians = reprojectYawAfterAnchorTransport(
             cameraState.surfaceYawRadians,
-            previousEastAxis,
-            previousNorthAxis,
+            frame.previousEastAxis,
+            frame.previousNorthAxis,
             worldState.surfaceAnchor.eastAxis,
             worldState.surfaceAnchor.northAxis
         );
     } else {
         const CapsuleHeightSample hoverSurface = sampleCapsuleSurfacePatch(
-            probe, startEastMeters, startNorthMeters, kPlayerCapsuleRadiusMeters
+            probe, frame.startEastMeters, frame.startNorthMeters, kPlayerCapsuleRadiusMeters
         );
         float hoverFloorHeightMeters = predictedFootSurfaceHeightMeters;
         if (hoverSurface.hasSample) {
-            const float hoverCliffHeightMeters = feetHeightMeters + kFlyCliffThresholdAboveFeetMeters;
+            const float hoverCliffHeightMeters = frame.feetHeightMeters + kFlyCliffThresholdAboveFeetMeters;
             bool useHoverSurfaceHeight = (hoverSurface.maxHeightMeters <= hoverCliffHeightMeters);
             if (!useHoverSurfaceHeight) {
                 const CapsuleHeightSample hoverSolid = sampleCapsuleSolidPatch(
-                    probe, startEastMeters, startNorthMeters, kPlayerCapsuleRadiusMeters, hoverCliffHeightMeters
+                    probe, frame.startEastMeters, frame.startNorthMeters, kPlayerCapsuleRadiusMeters, hoverCliffHeightMeters
                 );
                 const float hoverSolidHeight = hoverSolid.hasSample ? hoverSolid.maxHeightMeters : -1.0e9f;
                 useHoverSurfaceHeight =
@@ -207,8 +204,8 @@ void stepPlayerFlight(
                 hoverFloorHeightMeters = std::max(hoverFloorHeightMeters, hoverSurface.maxHeightMeters);
             }
         }
-        if (feetHeightMeters < hoverFloorHeightMeters + kFlyFloorClearanceMeters) {
-            cameraState.surfacePositionMeters.y = hoverFloorHeightMeters + kFlyFloorClearanceMeters + eyeHeightMeters;
+        if (frame.feetHeightMeters < hoverFloorHeightMeters + kFlyFloorClearanceMeters) {
+            cameraState.surfacePositionMeters.y = hoverFloorHeightMeters + kFlyFloorClearanceMeters + frame.eyeHeightMeters;
         }
     }
 }

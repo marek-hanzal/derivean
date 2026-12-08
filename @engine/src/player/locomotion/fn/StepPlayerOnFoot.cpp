@@ -21,9 +21,6 @@ void stepPlayerOnFoot(
     const PlayerLocomotionCommand& command,
     const PlayerMovementFrame& frame
 ) {
-    const auto& [stepDeltaSeconds, forwardDirection, horizontalForwardDirection, rightDirection,
-        eyeHeightMeters, groundHeightMeters, startEastMeters, startNorthMeters, feetHeightMeters,
-        previousEastAxis, previousNorthAxis, waveRiseLeadMeters] = frame;
     auto& cameraState = worldState.cameraState;
     auto& locomotionState = worldState.playerLocomotion;
     const auto& probe = worldState.latestSurfaceProbeResult;
@@ -32,12 +29,12 @@ void stepPlayerOnFoot(
     // in mobile liquids, Space jumping, 0.28 m step-up & floor-stick, and swept 32x32 capsule collision (#110, #127).
     const float gravity = static_cast<float>(worldState.planetConfiguration.surfaceGravityMetersPerSecondSquared);
     const CapsuleHeightSample startSolid = sampleCapsuleSolidPatch(
-        probe, startEastMeters, startNorthMeters, kPlayerCapsuleRadiusMeters, feetHeightMeters + kPlayerStepUpHeightMeters
+        probe, frame.startEastMeters, frame.startNorthMeters, kPlayerCapsuleRadiusMeters, frame.feetHeightMeters + kPlayerStepUpHeightMeters
     );
     CapsuleHeightSample startSurface = sampleCapsuleSurfacePatch(
-        probe, startEastMeters, startNorthMeters, kPlayerCapsuleRadiusMeters, feetHeightMeters
+        probe, frame.startEastMeters, frame.startNorthMeters, kPlayerCapsuleRadiusMeters, frame.feetHeightMeters
     );
-    refineCapsuleLiquidContact(probe, startEastMeters, startNorthMeters, kPlayerCapsuleRadiusMeters, startSurface, feetHeightMeters);
+    refineCapsuleLiquidContact(probe, frame.startEastMeters, frame.startNorthMeters, kPlayerCapsuleRadiusMeters, startSurface, frame.feetHeightMeters);
     const bool unpositionedProbeHasLiquid = probe.patchValidFlag < 0.5f && probe.footSolidFraction < 0.60f;
     float unpositionedLiquidDepthMeters = 0.0f;
     if (unpositionedProbeHasLiquid) {
@@ -47,21 +44,21 @@ void stepPlayerOnFoot(
                 ? probe.fluidDepthMeters : 4.0f;
         }
         CapsuleHeightSample unpositionedContact{};
-        includeLiquidColumn(unpositionedContact, groundHeightMeters, unpositionedLiquidDepthMeters, feetHeightMeters);
+        includeLiquidColumn(unpositionedContact, frame.groundHeightMeters, unpositionedLiquidDepthMeters, frame.feetHeightMeters);
         startSurface.contactedLiquidSurfaceHeightMeters = std::max(
             startSurface.contactedLiquidSurfaceHeightMeters, unpositionedContact.contactedLiquidSurfaceHeightMeters
         );
     }
     const float currentSurfaceHeightMeters =
         (startSurface.hasSample && startSurface.isFullyCovered
-             ? std::max(groundHeightMeters, startSurface.maxHeightMeters)
-             : groundHeightMeters) +
-        waveRiseLeadMeters;
+             ? std::max(frame.groundHeightMeters, startSurface.maxHeightMeters)
+             : frame.groundHeightMeters) +
+        frame.waveRiseLeadMeters;
     // Horizontal drag and current require contact with measured liquid. The predicted crest below
     // is used for vertical response and clearance while the next GPU probe is pending.
     const bool touchesLiquidAtStart = std::isfinite(startSurface.contactedLiquidSurfaceHeightMeters);
     const float startSubmergeDepthMeters = touchesLiquidAtStart
-        ? startSurface.contactedLiquidSurfaceHeightMeters - feetHeightMeters : 0.0f;
+        ? startSurface.contactedLiquidSurfaceHeightMeters - frame.feetHeightMeters : 0.0f;
     const float liquidDrag = std::max(0.45f, 1.0f - 0.45f * std::min(startSubmergeDepthMeters, 1.4f));
 
     float moveSpeed = command.sprintHeld ? kPlayerSprintSpeedMetersPerSecond : kPlayerWalkSpeedMetersPerSecond;
@@ -70,7 +67,7 @@ void stepPlayerOnFoot(
     }
     moveSpeed *= liquidDrag;
 
-    glm::vec3 wishHorizontal = horizontalForwardDirection * command.forwardInput + rightDirection * command.rightInput;
+    glm::vec3 wishHorizontal = frame.horizontalForwardDirection * command.forwardInput + frame.rightDirection * command.rightInput;
     const float wishLength = glm::length(wishHorizontal);
     if (wishLength > 1.0f) {
         wishHorizontal /= wishLength;
@@ -84,18 +81,18 @@ void stepPlayerOnFoot(
         velocityNorthMetersPerSecond += std::clamp(probe.footFlowVelocityNorthMetersPerSecond * 0.55f, -3.5f, 3.5f);
     }
 
-    float deltaEastMeters = velocityEastMetersPerSecond * stepDeltaSeconds;
-    float deltaNorthMeters = velocityNorthMetersPerSecond * stepDeltaSeconds;
-    const float maximumClimbableHeightMeters = feetHeightMeters + kPlayerStepUpHeightMeters;
+    float deltaEastMeters = velocityEastMetersPerSecond * frame.stepDeltaSeconds;
+    float deltaNorthMeters = velocityNorthMetersPerSecond * frame.stepDeltaSeconds;
+    const float maximumClimbableHeightMeters = frame.feetHeightMeters + kPlayerStepUpHeightMeters;
     const bool hasHorizontalMovement =
         (std::abs(deltaEastMeters) > 1.0e-6f || std::abs(deltaNorthMeters) > 1.0e-6f);
     CapsuleHeightSample finalSolid = startSolid;
     if (hasHorizontalMovement) {
-        sweepCapsuleHorizontal(probe, startEastMeters, startNorthMeters, deltaEastMeters, deltaNorthMeters, maximumClimbableHeightMeters, true, finalSolid);
+        sweepCapsuleHorizontal(probe, frame.startEastMeters, frame.startNorthMeters, deltaEastMeters, deltaNorthMeters, maximumClimbableHeightMeters, true, finalSolid);
     }
 
-    const float destinationEastMeters = startEastMeters + deltaEastMeters;
-    const float destinationNorthMeters = startNorthMeters + deltaNorthMeters;
+    const float destinationEastMeters = frame.startEastMeters + deltaEastMeters;
+    const float destinationNorthMeters = frame.startNorthMeters + deltaNorthMeters;
     const bool movedHorizontally =
         (std::abs(deltaEastMeters) > 1.0e-6f || std::abs(deltaNorthMeters) > 1.0e-6f);
     CapsuleHeightSample finalSurface = startSurface;
@@ -106,8 +103,8 @@ void stepPlayerOnFoot(
     const CapsuleHeightSample sweptWalkWave = movedHorizontally
         ? sampleSweptCapsuleWaveHeightPatch(
               probe,
-              startEastMeters,
-              startNorthMeters,
+              frame.startEastMeters,
+              frame.startNorthMeters,
               destinationEastMeters,
               destinationNorthMeters,
               kPlayerCapsuleRadiusMeters,
@@ -120,28 +117,28 @@ void stepPlayerOnFoot(
         ? finalSurface.liquidDepthMeters : unpositionedLiquidDepthMeters;
     const bool destinationHasMobileLiquid = footprintContainsLiquid || unpositionedProbeHasLiquid;
     const float rawDestinationSurfaceHeightMeters = finalSurface.hasSample
-        ? (finalSurface.isFullyCovered ? finalSurface.maxHeightMeters : std::max(groundHeightMeters, finalSurface.maxHeightMeters))
-        : groundHeightMeters;
+        ? (finalSurface.isFullyCovered ? finalSurface.maxHeightMeters : std::max(frame.groundHeightMeters, finalSurface.maxHeightMeters))
+        : frame.groundHeightMeters;
     const float sweptSurfaceHeightMeters = sweptWalkWave.hasSample
         ? std::max(rawDestinationSurfaceHeightMeters, sweptWalkWave.maxHeightMeters)
         : rawDestinationSurfaceHeightMeters;
     const float predictedLiquidSurfaceHeightMeters = (footprintContainsLiquid
         ? finalSurface.liquidSurfaceHeightMeters
-        : sweptSurfaceHeightMeters) + waveRiseLeadMeters;
+        : sweptSurfaceHeightMeters) + frame.waveRiseLeadMeters;
     const float contactSurfaceHeightMeters = footprintContainsLiquid
         ? predictedLiquidSurfaceHeightMeters
         : std::max(currentSurfaceHeightMeters, predictedLiquidSurfaceHeightMeters);
     const bool inLiquidColumn =
         destinationHasMobileLiquid && (effectiveLiquidDepthMeters > kLiquidSurfaceSeparationThresholdMeters) &&
-        (feetHeightMeters <= contactSurfaceHeightMeters + 0.08f);
+        (frame.feetHeightMeters <= contactSurfaceHeightMeters + 0.08f);
 
-    float nextFeetHeightMeters = feetHeightMeters;
+    float nextFeetHeightMeters = frame.feetHeightMeters;
     if (inLiquidColumn) {
         // The measured liquid height and depth describe the same column at the same instant.
         // Predicting the rising free surface only affects liquid contact and the response to it.
         const float measuredLiquidSurfaceHeightMeters = footprintContainsLiquid
             ? finalSurface.liquidSurfaceHeightMeters
-            : groundHeightMeters;
+            : frame.groundHeightMeters;
         const float measuredBedHeightMeters = measuredLiquidSurfaceHeightMeters - effectiveLiquidDepthMeters;
         const float solidSupportHeightMeters = finalSolid.hasSample && finalSolid.maxHeightMeters <= maximumClimbableHeightMeters
             ? std::max(finalSolid.maxHeightMeters, measuredBedHeightMeters)
@@ -156,7 +153,7 @@ void stepPlayerOnFoot(
         const bool atSampledFootPosition =
             std::abs(destinationEastMeters - probe.patchCenterEastMeters) <= 1.0e-4f &&
             std::abs(destinationNorthMeters - probe.patchCenterNorthMeters) <= 1.0e-4f;
-        float effectiveSolidGroundHeightMeters = groundHeightMeters;
+        float effectiveSolidGroundHeightMeters = frame.groundHeightMeters;
         if (!atSampledFootPosition && finalSolid.hasSample && finalSolid.isFullyCovered &&
             finalSolid.maxHeightMeters <= maximumClimbableHeightMeters) {
             effectiveSolidGroundHeightMeters = finalSolid.maxHeightMeters;
@@ -169,7 +166,7 @@ void stepPlayerOnFoot(
         }
 
         const bool wasGrounded =
-            locomotionState.isGrounded || (feetHeightMeters <= effectiveSolidGroundHeightMeters + 0.08f && locomotionState.verticalVelocityMetersPerSecond <= 0.15f);
+            locomotionState.isGrounded || (frame.feetHeightMeters <= effectiveSolidGroundHeightMeters + 0.08f && locomotionState.verticalVelocityMetersPerSecond <= 0.15f);
 
         bool jumpedThisFrame = false;
         if (command.jumpPressed && wasGrounded) {
@@ -178,14 +175,14 @@ void stepPlayerOnFoot(
             jumpedThisFrame = true;
         }
 
-        if (!jumpedThisFrame && wasGrounded && std::abs(effectiveSolidGroundHeightMeters - feetHeightMeters) <= kPlayerStickToFloorStepDownMeters) {
+        if (!jumpedThisFrame && wasGrounded && std::abs(effectiveSolidGroundHeightMeters - frame.feetHeightMeters) <= kPlayerStickToFloorStepDownMeters) {
             nextFeetHeightMeters = effectiveSolidGroundHeightMeters;
             locomotionState.verticalVelocityMetersPerSecond = 0.0f;
             locomotionState.isGrounded = true;
         } else {
             locomotionState.verticalVelocityMetersPerSecond =
-                std::max(locomotionState.verticalVelocityMetersPerSecond - gravity * stepDeltaSeconds, -65.0f);
-            nextFeetHeightMeters = feetHeightMeters + locomotionState.verticalVelocityMetersPerSecond * stepDeltaSeconds;
+                std::max(locomotionState.verticalVelocityMetersPerSecond - gravity * frame.stepDeltaSeconds, -65.0f);
+            nextFeetHeightMeters = frame.feetHeightMeters + locomotionState.verticalVelocityMetersPerSecond * frame.stepDeltaSeconds;
             if (nextFeetHeightMeters <= effectiveSolidGroundHeightMeters) {
                 nextFeetHeightMeters = effectiveSolidGroundHeightMeters;
                 locomotionState.verticalVelocityMetersPerSecond = 0.0f;
@@ -200,13 +197,13 @@ void stepPlayerOnFoot(
         world::moveSurfaceCameraAndReanchor(worldState, deltaEastMeters, deltaNorthMeters, 0.0f);
         cameraState.surfaceYawRadians = reprojectYawAfterAnchorTransport(
             cameraState.surfaceYawRadians,
-            previousEastAxis,
-            previousNorthAxis,
+            frame.previousEastAxis,
+            frame.previousNorthAxis,
             worldState.surfaceAnchor.eastAxis,
             worldState.surfaceAnchor.northAxis
         );
     }
-    cameraState.surfacePositionMeters.y = nextFeetHeightMeters + eyeHeightMeters;
+    cameraState.surfacePositionMeters.y = nextFeetHeightMeters + frame.eyeHeightMeters;
 }
 
 } // namespace derivean::engine::player
