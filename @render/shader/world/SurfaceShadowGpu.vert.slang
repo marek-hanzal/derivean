@@ -2,21 +2,9 @@
 #include "simulation/SurfaceColumnElevation.slang"
 #include "simulation/SurfaceCellState.slang"
 
-struct HorizonSeamTriangle {
-    float4 dualBasis0AndCell0Bits;
-    float4 dualBasis1AndCell1Bits;
-    float4 dualBasis2AndCell2Bits;
-};
+#include "simulation/surface/HorizonSeamTriangle.slang"
 
-struct PlanetCellState {
-    float4 depthAndMomentum;
-    float4 thermalAndRates;
-    float4 substrateAndMaterial;
-    float4 radiativeBudget;
-    float4 doubleSingleLow;
-    float4 interiorThermalState;
-    float4 interiorEnergyLedger;
-};
+#include "simulation/planet/PlanetCellState.slang"
 
 struct ShadowVertexUniforms {
     float4x4 lightViewProjectionMatrix;

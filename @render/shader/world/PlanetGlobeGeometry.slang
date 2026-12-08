@@ -9,15 +9,7 @@ struct PlanetGlobeVertex {
     uint cellIndex;
 };
 
-struct PlanetCellState {
-    float4 depthAndMomentum;
-    float4 thermalAndRates;
-    float4 substrateAndMaterial;
-    float4 radiativeBudget;
-    float4 doubleSingleLow;
-    float4 interiorThermalState;
-    float4 interiorEnergyLedger;
-};
+#include "simulation/planet/PlanetCellState.slang"
 
 // Exact closed-form integer barycentric subdivision for arbitrary N >= 1 (N * N CCW sub-triangles per Delaunay triangle).
 // Shared triangle edges evaluate identical integer ratios (iu/N, iv/N, iw/N) on both incident triangles (zero cracks, #107, #108).

@@ -3,6 +3,11 @@
 // route-independent base surface evaluation (#113), authoritative material sampling, and Dekker (1971)
 // 48-bit product helpers shared by SurfaceInitializeDomains.comp and SurfaceContinuumShift.comp (359 lines).
 
+#include "simulation/radiation/RadiativeBudgetArithmetic.slang"
+#include "simulation/math/AccurateSinc.slang"
+#include "simulation/material/SpecificEnthalpy.slang"
+#include "simulation/material/PhaseEquilibrium.slang"
+#include "simulation/DoubleSingleCommon.slang"
 #include "simulation/PlanetSurfaceMaterialCommon.slang"
 
 struct PlanetDelaunayTriangle {

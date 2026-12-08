@@ -1,37 +1,26 @@
 // Cohesive SCVT planet continuum update: advection, phase-coupled radiation, 2-layer Rayleigh-Benard mantle convection, Slice 4.3 differentiation/isostasy, equilibration & rheology (610 lines).
 #include "simulation/PlanetMantleLayerState.slang"
 #include "simulation/ContinuumViscosity.slang"
-#include "simulation/InteriorThermalCommon.slang"
+#include "simulation/DoubleSingleCommon.slang"
+#include "simulation/insolation/SolarAngles.slang"
+#include "simulation/interior/CrustDifferentiation.slang"
+#include "simulation/interior/InteriorColumnStep.slang"
+#include "simulation/interior/MantleConvection.slang"
+#include "simulation/interior/MantleEdgeDiffusion.slang"
+#include "simulation/material/GpuMaterialParameters.slang"
+#include "simulation/material/PhaseEquilibrium.slang"
+#include "simulation/material/PhaseMaterialIdentity.slang"
+#include "simulation/material/SpecificEnthalpy.slang"
+#include "simulation/radiation/BackgroundRadiativeExchange.slang"
+#include "simulation/radiation/ColumnRadiativeBalance.slang"
+#include "simulation/radiation/PhaseCoupledRadiativeBalance.slang"
 #include "simulation/PlanetTemperatureRate.slang"
-#include "simulation/SolarInsolationCommon.slang"
 
-struct PlanetCellTopology {
-    float4 directionAndInverseArea;
-    float4 areaAndCounts;
-    uint4 incidentEdgesLow;
-    uint4 incidentEdgesHigh;
-    float4 incidentSignsLow;
-    float4 incidentSignsHigh;
-};
+#include "simulation/planet/PlanetCellTopology.slang"
 
-struct PlanetEdgeGeometry {
-    uint firstCellIndex;
-    uint secondCellIndex;
-    float edgeLengthMeters;
-    float centerDistanceMeters;
-    float4 outwardFirst;
-    float4 outwardSecond;
-};
+#include "simulation/planet/PlanetEdgeGeometry.slang"
 
-struct PlanetCellState {
-    float4 depthAndMomentum;
-    float4 thermalAndRates;
-    float4 substrateAndMaterial;
-    float4 radiativeBudget; // x = cumulativeRadiated high, y = outgoingLongwaveFlux, z = incomingShortwave, w = cumulativeSolar high
-    float4 doubleSingleLow; // x = depth*theta low, y = cumulativeRadiated low, z = cumulativeSolar low, w = thermoMaterialIndex
-    float4 interiorThermalState; // x = mantleDeltaT high, y = mantleDeltaT low, z = crustThicknessMeters, w = basalGeothermalFlux
-    float4 interiorEnergyLedger; // x = cumRadiogenic high, y = low, z = cumGeothermal high, w = low
-};
+#include "simulation/planet/PlanetCellState.slang"
 
 struct PlanetEdgeFlux {
     float4 scalarAndNormalFluxes;

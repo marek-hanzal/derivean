@@ -1,7 +1,8 @@
 #pragma once
 
 #include "material/fn/LiquidWaterViscosity.hpp"
-#include "simulation/PhaseEquilibriumCommon.slang"
+#include "simulation/material/GpuMaterialParameters.slang"
+#include "simulation/material/PhaseMaterialIdentity.slang"
 
 // Roscoe (1952) / Costa et al. (2009) suspension viscosity over the liquid constitutive law.
 float evaluateSuspensionViscosityPascalSeconds(

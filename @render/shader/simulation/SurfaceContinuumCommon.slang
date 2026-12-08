@@ -2,6 +2,10 @@
 // Zalesak (1979) donor total-outflow-sum positivity limiter with exact workgroup CFL fast-path bound (#131), shared
 // tile halo indexers, Coriolis rotation, Savage-Hutter (1989) Coulomb friction, and 48-bit enthalpy cell update
 // shared by single and dual-substep shaders (502 lines, #130, #131, #175, #226, #281).
+#include "simulation/radiation/RadiativeBudgetArithmetic.slang"
+#include "simulation/material/SpecificEnthalpy.slang"
+#include "simulation/material/PhaseEquilibrium.slang"
+#include "simulation/DoubleSingleCommon.slang"
 #include "simulation/ContinuumViscosity.slang"
 #include "simulation/HydrostaticReconstruction.slang"
 

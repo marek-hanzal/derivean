@@ -1,6 +1,8 @@
 #pragma once
 
-#include "simulation/PhaseEquilibriumCommon.slang"
+#include "simulation/material/GpuMaterialParameters.slang"
+#include "simulation/material/SpecificEnthalpy.slang"
+#include "simulation/radiation/RadiativeBudgetArithmetic.slang"
 
 float computePlanetSpecificEnthalpyChange(
     float2 previousColumnEnthalpy,

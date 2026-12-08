@@ -4,7 +4,7 @@
 // 3. A three-strip equirectangular flat map. All views use the same vertex format and cell attributes (404 lines).
 #include "simulation/PlanetMantleLayerState.slang"
 #include "simulation/SurfaceColumnElevation.slang"
-#include "simulation/PhaseEquilibriumCommon.slang"
+#include "simulation/material/GpuMaterialParameters.slang"
 #include "world/PlanetGlobeGeometry.slang"
 #include "world/WorldSurfaceVertex.slang"
 

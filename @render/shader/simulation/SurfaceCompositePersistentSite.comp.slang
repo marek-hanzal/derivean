@@ -1,7 +1,11 @@
 // Reprojects a persistent site into the destination surface and records the resulting boundary transfer (282 lines).
 // Cohesive idempotent sphere-projected compositing of a GPU-evolved canonical persistent modified site
 // onto an arbitrarily oriented active SurfaceAnchor across selected domains D0..D3 (#113, 282 lines).
-#include "simulation/PhaseEquilibriumCommon.slang"
+#include "simulation/math/AccurateSinc.slang"
+#include "simulation/material/GpuMaterialParameters.slang"
+#include "simulation/material/PhaseEquilibrium.slang"
+#include "simulation/material/PhaseMaterialIdentity.slang"
+#include "simulation/radiation/RadiativeBudgetArithmetic.slang"
 #include "simulation/SurfaceDelaunayPatchCommon.slang"
 #include "simulation/SurfaceThermalDepth.slang"
 #include "simulation/SurfaceCellState.slang"

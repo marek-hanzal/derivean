@@ -1,27 +1,18 @@
 // Emits the shared terrain geometry for camera and light frusta, including LOD morphs and watertight risers, with camera normals and submergence sampled from the same GPU columns (1138 lines).
 #include "world/CameraSubmergenceState.slang"
 #include "world/SurfaceGeometryCommon.slang"
-#include "simulation/PhaseEquilibriumCommon.slang"
+#include "simulation/math/AccurateSinc.slang"
+#include "simulation/material/GpuMaterialParameters.slang"
+#include "simulation/material/PhaseMaterialIdentity.slang"
+#include "simulation/material/SpecificEnthalpy.slang"
 #include "simulation/SurfaceColumnElevation.slang"
 #include "world/SurfaceRenderQuadCommon.slang"
 #include "world/SurfaceQuadDrawCommand.slang"
 #include "simulation/SurfaceCellState.slang"
 
-struct HorizonSeamTriangle {
-    float4 dualBasis0AndCell0Bits;
-    float4 dualBasis1AndCell1Bits;
-    float4 dualBasis2AndCell2Bits;
-};
+#include "simulation/surface/HorizonSeamTriangle.slang"
 
-struct PlanetCellState {
-    float4 depthAndMomentum;
-    float4 thermalAndRates;
-    float4 substrateAndMaterial;
-    float4 radiativeBudget;
-    float4 doubleSingleLow;
-    float4 interiorThermalState;
-    float4 interiorEnergyLedger;
-};
+#include "simulation/planet/PlanetCellState.slang"
 
 struct SurfaceCullUniforms {
     float4 frustumPlanes[6];

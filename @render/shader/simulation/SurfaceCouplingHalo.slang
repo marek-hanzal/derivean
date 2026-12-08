@@ -1,3 +1,8 @@
+#include "simulation/radiation/RadiativeBudgetArithmetic.slang"
+#include "simulation/material/SpecificEnthalpy.slang"
+#include "simulation/material/PhaseEquilibrium.slang"
+#include "simulation/DoubleSingleCommon.slang"
+
 // Cohesive fine halo reconstruction, local capacity limits, and relaxation (340 lines).
 // A dry coarse face cannot balance a halo transfer. In a thin film the exchange falls with
 // the available column. Corners are limited by both faces.

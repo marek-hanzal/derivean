@@ -1,6 +1,11 @@
 // Cohesive GPU sphere-anchored local surface modification pass across active D0..D3 domains with per-cell
 // thermodynamic bounds and exact per-workgroup volume/enthalpy ledger reduction (#113, 258 lines).
-#include "simulation/PhaseEquilibriumCommon.slang"
+#include "simulation/math/AccurateSinc.slang"
+#include "simulation/material/GpuMaterialParameters.slang"
+#include "simulation/material/PhaseEquilibrium.slang"
+#include "simulation/material/PhaseMaterialIdentity.slang"
+#include "simulation/material/SpecificEnthalpy.slang"
+#include "simulation/radiation/RadiativeBudgetArithmetic.slang"
 #include "simulation/SurfaceDelaunayPatchCommon.slang"
 #include "simulation/SurfaceCellState.slang"
 

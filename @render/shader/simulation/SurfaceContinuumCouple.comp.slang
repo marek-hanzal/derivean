@@ -1,4 +1,8 @@
 // Cohesive two-way AMR halo coupling and conservative 8x8 restriction shader with 48-bit enthalpy, paired momentum accounting (Berger & Colella 1989 §3), and mandatory phase equilibration (277 lines).
+#include "simulation/radiation/RadiativeBudgetArithmetic.slang"
+#include "simulation/material/SpecificEnthalpy.slang"
+#include "simulation/material/PhaseEquilibrium.slang"
+#include "simulation/DoubleSingleCommon.slang"
 #include "simulation/SurfaceContinuumCommon.slang"
 #include "simulation/SurfaceCouplingRing.slang"
 

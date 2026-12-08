@@ -1,60 +1,29 @@
 // Cohesive ping-pong deep-time planetary radiative + solar + 2-layer Rayleigh-Benard mantle convection + Slice 4.3 differentiation/isostasy shader (538 lines).
 #include "simulation/PlanetMantleLayerState.slang"
-#include "simulation/InteriorThermalCommon.slang"
-#include "simulation/SolarInsolationCommon.slang"
+#include "simulation/DoubleSingleCommon.slang"
+#include "simulation/insolation/SolarArcInsolation.slang"
+#include "simulation/interior/CrustDifferentiation.slang"
+#include "simulation/interior/InteriorColumnStep.slang"
+#include "simulation/interior/MantleConvection.slang"
+#include "simulation/interior/MantleEdgeDiffusion.slang"
+#include "simulation/interior/RadiogenicHeating.slang"
+#include "simulation/material/GpuMaterialParameters.slang"
+#include "simulation/material/PhaseEquilibrium.slang"
+#include "simulation/material/PhaseMaterialIdentity.slang"
+#include "simulation/material/SpecificEnthalpy.slang"
+#include "simulation/radiation/BackgroundRadiativeExchange.slang"
+#include "simulation/radiation/ColumnRadiativeBalance.slang"
+#include "simulation/radiation/PhaseCoupledRadiativeBalance.slang"
 
-struct PlanetCellTopology {
-    float4 directionAndInverseArea;
-    float4 areaAndCounts;
-    uint4 incidentEdgesLow;
-    uint4 incidentEdgesHigh;
-    float4 incidentSignsLow;
-    float4 incidentSignsHigh;
-};
+#include "simulation/planet/PlanetCellTopology.slang"
 
-struct PlanetEdgeGeometry {
-    uint firstCellIndex;
-    uint secondCellIndex;
-    float edgeLengthMeters;
-    float centerDistanceMeters;
-    float4 outwardFirst;
-    float4 outwardSecond;
-};
+#include "simulation/planet/PlanetEdgeGeometry.slang"
 
-struct PlanetCellState {
-    float4 depthAndMomentum;
-    float4 thermalAndRates;
-    float4 substrateAndMaterial;
-    float4 radiativeBudget;
-    float4 doubleSingleLow;
-    float4 interiorThermalState;
-    float4 interiorEnergyLedger;
-};
+#include "simulation/planet/PlanetCellState.slang"
 
-struct RadiativeJumpUniforms {
-    uint elementCount;
-    float jumpDeltaSeconds;
-    float spaceBackgroundTemperatureKelvin;
-    float thermalMixedLayerReferenceDepthMeters;
-    float4 sunDirectionAndSolarConstant;
-    float4 solarArcPhaseParameters;
-    float4 solarArcGeometryParameters;
-    float4 surfaceAnchorDirection;
-    float4 interiorReservoirParameters;
-    float4 interiorCrustParameters;
-    float4 interiorConvectionParameters;
-    float4 surfaceInteriorAnchorState;
-    float4 interiorPlumeParameters;
-    float4 interiorTwoLayerParameters;
-    float4 interiorRayleighBenardParameters;
-    float4 interiorInverseHeatCapacitySplit;
-    float4 interiorRayleighPhysicsParameters;
-    float4 interiorDifferentiationDensityParameters;
-    float4 interiorDifferentiationRateParameters;
-    float4 interiorIsostasyParameters;
-    float4 interiorIsostasyBoundsParameters;
-    uint4 crustAgeDurationWords;
-};
+#define DERIVEAN_PLANET_RADIATIVE_JUMP
+#include "simulation/radiation/RadiativeJumpUniforms.slang"
+#undef DERIVEAN_PLANET_RADIATIVE_JUMP
 
 struct PlanetMantleDiffusionState {
     float4 upperAndLowerDoubleSingle;
