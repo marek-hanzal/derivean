@@ -273,6 +273,20 @@ References to the retired local surface, shadow cascades, and anchor reprojectio
 - **Corless, R. M., & Jeffrey, D. J. (2002).** *The Wright $\omega$ Function.* Artificial Intelligence, Automated Reasoning, and Symbolic Computation (AISC 2002), Lecture Notes in Computer Science, 2385, 76–89. https://doi.org/10.1007/3-540-45470-5_10
   - **Informs:** Closed-form semigroup-exact solution $w + \ln w = r$ (`solveWrightOmegaGpu`) of the continuous Stefan basal thermal-erosion ODE $dD/dt = -\kappa(1/D_{\text{eq}} - 1/D)$ across $d_{\text{eq}} = 0$ in `@render/shader/simulation/interior/ConductiveLid.slang`.
 
+## World authority
+
+- **Robock, A. (2000).** *Volcanic eruptions and climate.* Reviews of Geophysics, 38(2), 191–219. https://doi.org/10.1029/1998RG000054
+  - **Informs:** Transient local shading by tropospheric ash, rapid removal of larger tephra and longer-lived stratospheric sulfate aerosol, with an Earth-like e-folding residence time of about one year. These are distinct stocks and optical terms in the [volcanic carrier contract](world-authority.md#volcanic-carriers-and-atmospheric-contract).
+- **Timmreck, C. (2012).** *Modeling the climatic effects of large explosive volcanic eruptions.* WIREs Climate Change, 3(6), 545–564. https://doi.org/10.1002/wcc.192
+  - **Informs:** Radiative forcing from stratospheric aerosol loading and the sensitivity to aerosol properties, initial climate and transport. The [carrier contract](world-authority.md#volcanic-carriers-and-atmospheric-contract) retains aerosol loading and the attenuated shortwave forcing through preparation and live evolution.
+- **U.S. Geological Survey, Pacific Coastal and Marine Science Center (undated).** *Life of a Tsunami.* https://www.usgs.gov/centers/pcmsc/life-tsunami
+  - **Informs:** Full-depth long-wave celerity, shoaling and coastal run-up in the [deep and shallow water contract](world-authority.md#deep-and-shallow-water). The 4 m fine wave-layer reference cap is a numerical design bound.
+- **International Astronomical Union (1989).** *Recommendations concerning Units (SI Units).* Transactions of the IAU, Vol. XXB. https://iauarchive.eso.org/publications/proceedings_rules/units/
+  - **Informs:** The exact 86,400 s day and 365.25-day Julian year in the [preparation and live clock](world-authority.md#preparation-landing-and-live-time).
+- **SDL Project (SDL 3.2 and later).** *SDL_GPUCommandBuffer.* https://wiki.libsdl.org/SDL3/SDL_GPUCommandBuffer
+  - **Informs:** Submission order and command buffer ownership in the [publication and reader lifetime contract](world-authority.md#publish-one-world-version).
+- **Dekker (1971), Berger and Colella (1989), and Nishita et al. (1993).** The entries above credit split-product arithmetic, flux replacement on a common interface and exponential direct-beam transmittance. These methods inform the [paired ledger](world-authority.md#scale-and-ownership) and [carrier radiative contract](world-authority.md#volcanic-carriers-and-atmospheric-contract).
+
 ## Third-Party Libraries & Fonts
 
 - **SDL3** (`libsdl3`, zlib License) — Native windowing, input, and `SDL_GPU` hardware graphics & compute abstraction. https://libsdl.org/
