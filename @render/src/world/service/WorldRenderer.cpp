@@ -1,4 +1,4 @@
-// Records the world render passes together so the globe, local surface, horizon, shadows and sky share the same camera and render targets (1352 lines).
+// Records the world render passes together so the globe, local surface, horizon, shadows and sky share the same camera and render targets (1350 lines).
 #include "world/service/WorldRenderer.hpp"
 
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
@@ -244,8 +244,8 @@ bool WorldRenderer::initialize(const device::GraphicsDevice& graphicsDevice) {
     surfaceShadowPipeline_ = acquireSurfaceShadowPipeline(
         graphicsDevice, "world/surfaceShadow", "shader/world/SurfaceShadowGpu.vert", 3U
     );
-    voxelShadowPipeline_ = acquireSurfaceShadowPipeline(
-        graphicsDevice, "world/voxelShadow", "shader/world/SurfaceQuadShadow.vert", 1U
+    surfaceQuadShadowPipeline_ = acquireSurfaceShadowPipeline(
+        graphicsDevice, "world/surfaceQuadShadow", "shader/world/SurfaceQuadShadow.vert", 1U
     );
     skyDomePipeline_ = graphicsDevice.acquireCachedGraphicsPipeline(
         "world/skyDome",
@@ -369,7 +369,7 @@ bool WorldRenderer::initialize(const device::GraphicsDevice& graphicsDevice) {
     horizonSeamPatchUploadBuffer_ = SDL_CreateGPUTransferBuffer(gpuDevice_, &seamPatchTransferInfo);
 
     if (orbitalGlobePipeline_ == nullptr || orbitalPlayerMarkerPipeline_ == nullptr || surfaceColumnsPipeline_ == nullptr ||
-        surfaceShadowPipeline_ == nullptr || voxelShadowPipeline_ == nullptr || skyDomePipeline_ == nullptr || !allShadowMapsCreated ||
+        surfaceShadowPipeline_ == nullptr || surfaceQuadShadowPipeline_ == nullptr || skyDomePipeline_ == nullptr || !allShadowMapsCreated ||
         shadowNearestClampSampler_ == nullptr ||
         surfaceEmitQuadsPipeline_ == nullptr || surfaceFinalizeQuadDrawPipeline_ == nullptr || visibleQuadsBuffer_ == nullptr ||
         indirectDrawCommandBuffer_ == nullptr || indirectResetTransferBuffer_ == nullptr ||
@@ -429,7 +429,7 @@ void WorldRenderer::shutdown() noexcept {
     orbitalPlayerMarkerPipeline_ = nullptr;
     surfaceColumnsPipeline_ = nullptr;
     surfaceShadowPipeline_ = nullptr;
-    voxelShadowPipeline_ = nullptr;
+    surfaceQuadShadowPipeline_ = nullptr;
     skyDomePipeline_ = nullptr;
     for (SDL_GPUTexture*& shadowTex : shadowMapTextures_) {
         if (shadowTex != nullptr) {
@@ -923,12 +923,12 @@ bool WorldRenderer::drawWorld(
         );
     }
 
-    // Cascade zero rasterizes the same D0 tops and risers as the color pass, culled from the light.
-    const bool drawVoxelShadowQuads = shadowPlan.shadowsActive && shadowPlan.cascadeDrawCounts[0] > 0U &&
-        shadowPlan.cascadeDraws[0][0].uniforms.domainIndex == 0U;
-    if (drawVoxelShadowQuads && !emitSurfaceQuads(
+    // Culling the rendered D0 and D1 surfaces from the light preserves their cliffs and shared seam.
+    constexpr std::uint32_t nearestCascadeDomainCount = 2U;
+    if (shadowPlan.shadowsActive && !emitSurfaceQuads(
             shadowPlan.fragmentUniforms.lightViewProjectionMatrices[0],
-            glm::vec4{skyLight.sunDirectionEnu, 1.0f}, 1U
+            glm::vec4{skyLight.sunDirectionEnu, 1.0f},
+            nearestCascadeDomainCount
         )) {
         return clearColorTarget();
     }
@@ -939,9 +939,9 @@ bool WorldRenderer::drawWorld(
             horizonSeamPatchBuffer_,
             gpuSimulationEngine.activePlanetCellStateBuffer(),
         };
-        for (std::uint32_t c = 0U; c < kShadowCascadeCount; ++c) {
+        for (std::uint32_t cascadeIndex = 0U; cascadeIndex < kShadowCascadeCount; ++cascadeIndex) {
             SDL_GPUDepthStencilTargetInfo shadowDepthTarget{};
-            shadowDepthTarget.texture = shadowMapTextures_[c];
+            shadowDepthTarget.texture = shadowMapTextures_[cascadeIndex];
             shadowDepthTarget.clear_depth = 1.0f;
             shadowDepthTarget.load_op = SDL_GPU_LOADOP_CLEAR;
             shadowDepthTarget.store_op = SDL_GPU_STOREOP_STORE;
@@ -950,32 +950,30 @@ bool WorldRenderer::drawWorld(
             if (shadowPass == nullptr) {
                 return clearColorTarget();
             }
-            SDL_BindGPUGraphicsPipeline(shadowPass, surfaceShadowPipeline_);
-            SDL_BindGPUVertexStorageBuffers(shadowPass, 0U, shadowVertexBuffers, 3U);
-            for (std::uint32_t d = 0U; d < shadowPlan.cascadeDrawCounts[c]; ++d) {
-                const auto& drawCmd = shadowPlan.cascadeDraws[c][d];
-                if (drawCmd.uniforms.domainIndex == 0U) {
-                    const SurfaceVertexUniforms voxelUniforms{
-                        .viewProjectionMatrix = drawCmd.uniforms.lightViewProjectionMatrix,
-                        .maximumQuadCapacity = kMaximumVisibleQuadCapacity,
-                    };
-                    SDL_BindGPUGraphicsPipeline(shadowPass, voxelShadowPipeline_);
-                    SDL_BindGPUVertexStorageBuffers(shadowPass, 0U, &visibleQuadsBuffer_, 1U);
-                    SDL_PushGPUVertexUniformData(commandBuffer, 0U, &voxelUniforms, sizeof(voxelUniforms));
-                    SDL_DrawGPUPrimitivesIndirect(shadowPass, indirectDrawCommandBuffer_, 0U, 1U);
-                    SDL_BindGPUGraphicsPipeline(shadowPass, surfaceShadowPipeline_);
-                    SDL_BindGPUVertexStorageBuffers(shadowPass, 0U, shadowVertexBuffers, 3U);
-                    continue;
+            if (cascadeIndex == 0U) {
+                const SurfaceVertexUniforms surfaceUniforms{
+                    .viewProjectionMatrix = shadowPlan.fragmentUniforms.lightViewProjectionMatrices[cascadeIndex],
+                    .maximumQuadCapacity = kMaximumVisibleQuadCapacity,
+                };
+                SDL_BindGPUGraphicsPipeline(shadowPass, surfaceQuadShadowPipeline_);
+                SDL_BindGPUVertexStorageBuffers(shadowPass, 0U, &visibleQuadsBuffer_, 1U);
+                SDL_PushGPUVertexUniformData(commandBuffer, 0U, &surfaceUniforms, sizeof(surfaceUniforms));
+                SDL_DrawGPUPrimitivesIndirect(shadowPass, indirectDrawCommandBuffer_, 0U, 1U);
+            } else {
+                SDL_BindGPUGraphicsPipeline(shadowPass, surfaceShadowPipeline_);
+                SDL_BindGPUVertexStorageBuffers(shadowPass, 0U, shadowVertexBuffers, 3U);
+                for (std::uint32_t drawIndex = 0U; drawIndex < shadowPlan.cascadeDrawCounts[cascadeIndex]; ++drawIndex) {
+                    const auto& drawCommand = shadowPlan.cascadeDraws[cascadeIndex][drawIndex];
+                    SDL_PushGPUVertexUniformData(commandBuffer, 0U, &drawCommand.uniforms, sizeof(drawCommand.uniforms));
+                    SDL_DrawGPUPrimitives(shadowPass, drawCommand.vertexCount, 1U, 0U, 0U);
                 }
-                SDL_PushGPUVertexUniformData(commandBuffer, 0U, &drawCmd.uniforms, sizeof(drawCmd.uniforms));
-                SDL_DrawGPUPrimitives(shadowPass, drawCmd.vertexCount, 1U, 0U, 0U);
             }
             SDL_EndGPURenderPass(shadowPass);
         }
     }
 
     if (!isOrbitalGlobe && drawLocalSurfaceDomains && surfaceEmitQuadsPipeline_ != nullptr) {
-        if (drawVoxelShadowQuads) {
+        if (shadowPlan.shadowsActive) {
             // The light pass has consumed its quads. Reuse the same buffers for the visible mesh.
             SDL_GPUCopyPass* resetPass = SDL_BeginGPUCopyPass(commandBuffer);
             if (resetPass == nullptr) {

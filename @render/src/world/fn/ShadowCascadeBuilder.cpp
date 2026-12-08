@@ -1,5 +1,5 @@
 // Builds the texel-snapped orthographic light cascades, caster bounds and depth bias in the same space
-// so the shadow pass and receiver agree across camera movement and surface anchor shifts (318 lines).
+// so the shadow pass and receiver agree across camera movement and surface anchor shifts (322 lines).
 #include "world/fn/ShadowCascadeBuilder.hpp"
 
 #include "gpu/constant/GpuSurfaceDomainConstants.hpp"
@@ -248,8 +248,7 @@ ShadowCascadeDrawPlan buildShadowCascadeDrawPlan(
 
     // Extra sunward caster reach per cascade so tall ridges outside a cascade's inner domain still cast shadows into it.
     constexpr std::array<float, kShadowCascadeCount> kCasterReachMeters = {160.0f, 700.0f, 3600.0f, 4000.0f};
-    constexpr std::array<std::uint32_t, kShadowCascadeCount> kPrimaryStrides = {1U, 1U, 1U, 1U};
-    constexpr std::array<std::uint32_t, kShadowCascadeCount> kOuterStrides = {2U, 2U, 2U, 0U};
+    constexpr std::uint32_t outerDomainStride = 2U;
 
     for (std::uint32_t cascadeIndex = 0U; cascadeIndex < kShadowCascadeCount; ++cascadeIndex) {
         float depthRangeMeters = 1000.0f;
@@ -270,10 +269,15 @@ ShadowCascadeDrawPlan buildShadowCascadeDrawPlan(
         plan.fragmentUniforms.cascadeDepthBiases[cascadeIndex] =
             depthBiasMeters / std::max(depthRangeMeters, 1.0f);
 
+        // The nearest cascade uses the light-culled surface mesh, including D1 cliffs.
+        if (cascadeIndex == 0U) {
+            continue;
+        }
+
         std::uint32_t drawCount = 0U;
         const ShadowDomainDrawCommand primaryDraw = buildDomainShadowDraw(
             cascadeIndex,
-            kPrimaryStrides[cascadeIndex],
+            1U,
             false,
             lightViewProjectionMatrix,
             cameraPositionMeters,
@@ -290,10 +294,10 @@ ShadowCascadeDrawPlan buildShadowCascadeDrawPlan(
             plan.cascadeDraws[cascadeIndex][drawCount++] = primaryDraw;
         }
 
-        if (cascadeIndex + 1U < kShadowCascadeCount && kOuterStrides[cascadeIndex] > 0U) {
+        if (cascadeIndex + 1U < kShadowCascadeCount) {
             const ShadowDomainDrawCommand outerDraw = buildDomainShadowDraw(
                 cascadeIndex + 1U,
-                kOuterStrides[cascadeIndex],
+                outerDomainStride,
                 true,
                 lightViewProjectionMatrix,
                 cameraPositionMeters,

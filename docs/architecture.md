@@ -98,7 +98,7 @@ The sky pass converts the observer from surface tangent coordinates or orbital d
 
 ## Surface shadow geometry
 
-The nearest shadow cascade rasterizes the rendered D0 voxel tops, exposed risers, and morph-ring geometry. The light-facing emission uses the cascade frustum and the same GPU columns, mesh emitter, and vertex geometry as the color pass. After the light draw, the renderer resets the indirect count and reuses the quad storage for camera culling. D1–D3 keep their shared-corner heightfield casters. The nearest cascade's depth bias uses its texel and vertical layer sizes, as described in [Rendering credits](credits.md#thermal-optics-radiative-transfer--gpu-driven-rendering).
+The nearest shadow cascade rasterizes the rendered D0 voxel tops, exposed risers, and morph ring together with the full-resolution D1 surface and cliff faces. The light-facing emission uses the cascade frustum and the same GPU columns, mesh emitter, vertex geometry, and D0/D1 seam clipping as the color pass. After the light draw, the renderer resets the indirect count and reuses the quad storage for camera culling. The farther cascades use shared-corner heightfield casters. The nearest cascade's depth bias uses its texel and vertical layer sizes, as described in [Rendering credits](credits.md#thermal-optics-radiative-transfer--gpu-driven-rendering).
 
 Planar voxel walls carry the outward normal of their face into the color pass. Direct lighting and shadow bias use that normal from the base to the edge of the wall. Smooth terrain skirts retain the slope normal averaged over their four corners. The color pass applies the voxel seam to the surface color near the edge.
 
