@@ -1,4 +1,4 @@
-// Records the world render passes together so the globe, local surface, horizon, shadows and sky share the same camera and render targets (1310 lines).
+// Records the world render passes together so the globe, local surface, horizon, shadows and sky share the same camera and render targets (1317 lines).
 #include "world/service/WorldRenderer.hpp"
 
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
@@ -1031,21 +1031,28 @@ void WorldRenderer::drawWorld(
         };
         if (worldState.cameraState.orbitalFlatMapEnabled) {
             const auto& position = playerMapPose.positionDirection;
+            const auto& heading = playerMapPose.headingDirection;
             const double cosineLatitude = std::hypot(position.coordinateX, position.coordinateZ);
-            const double longitude = cosineLatitude > 1.0e-7
-                ? std::atan2(-position.coordinateZ, position.coordinateX)
-                : 0.0;
-            const double latitude = std::atan2(position.coordinateY, cosineLatitude);
-            const derivean::simulation::math::Vector3Double east{-std::sin(longitude), 0.0, -std::cos(longitude)};
-            const auto north = derivean::simulation::math::computeCrossProduct(position, east);
-            // Common cos(latitude) scale preserves the bearing as longitude stretches toward the pole.
-            fragmentUniforms.orbitalPlayerFlatPose = glm::vec4{
-                static_cast<float>(longitude),
-                static_cast<float>(latitude),
-                static_cast<float>(derivean::simulation::math::computeDotProduct(playerMapPose.headingDirection, east)),
-                static_cast<float>(std::max(cosineLatitude, 1.0e-7) *
-                    derivean::simulation::math::computeDotProduct(playerMapPose.headingDirection, north)),
-            };
+            const bool atPole = cosineLatitude <= 1.0e-7;
+            const double latitude = std::atan2(position.coordinateY, atPole ? 0.0 : cosineLatitude);
+            if (atPole) {
+                // At a pole the tangent heading selects the meridian along which the player will leave.
+                fragmentUniforms.orbitalPlayerFlatPose = glm::vec4{
+                    static_cast<float>(std::atan2(-heading.coordinateZ, heading.coordinateX)),
+                    static_cast<float>(latitude), 0.0f, position.coordinateY > 0.0 ? -1.0f : 1.0f,
+                };
+            } else {
+                const double longitude = std::atan2(-position.coordinateZ, position.coordinateX);
+                const derivean::simulation::math::Vector3Double east{-std::sin(longitude), 0.0, -std::cos(longitude)};
+                const auto north = derivean::simulation::math::computeCrossProduct(position, east);
+                // Common cos(latitude) scale preserves the bearing as longitude stretches toward the pole.
+                fragmentUniforms.orbitalPlayerFlatPose = glm::vec4{
+                    static_cast<float>(longitude),
+                    static_cast<float>(latitude),
+                    static_cast<float>(derivean::simulation::math::computeDotProduct(heading, east)),
+                    static_cast<float>(cosineLatitude * derivean::simulation::math::computeDotProduct(heading, north)),
+                };
+            }
         }
     }
     fragmentUniforms.orbitalFlatParams = glm::vec4{

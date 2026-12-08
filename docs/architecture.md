@@ -17,6 +17,8 @@ The probe fence tracks the last copy recorded in a command buffer. A later pass 
 
 The map arrow uses the surface player position relative to the terrain anchor and the horizontal surface yaw. A landing retains the departing player pose until the authoritative arrival probe permits surface play. The renderer projects the same pose onto the visible globe and the wrapped flat map. The filled compass marker uses logical window pixels and the SDL window display scale, so the outline and silhouette keep their visual size across zoom and HiDPI. See the [SDL3 credits](credits.md#third-party-libraries--fonts) for the display scale contract.
 
+On the flat map a player at either pole faces into the map along the meridian selected by their tangent heading. The compass glyph sits just inside the edge to keep its rear corners and outline visible.
+
 The GPU readback publishes the collision probe to the world. On reanchor the world translates its patch center into the new frame and uses it until a probe for that generation arrives. HUD inspection reads its snapshot without publishing collision data.
 
 ## Day-0 Architectural Invariants
