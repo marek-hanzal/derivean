@@ -519,7 +519,7 @@ float4 fsMain(VertexOutput input, bool isFrontFace : SV_IsFrontFace) : SV_Target
         const uint thermoMaterialIndex = resolveThermodynamicMaterialIndex(materialIndex, materialTable);
         const GpuMaterialParameters thermoMaterial = materialTable[thermoMaterialIndex];
         const float4 horizonWeightsAndDepth = input.orbitalOpticsOrHorizonWeightsAndDepth;
-        // The weights sum to the common radial scale. Apply the inspector's 1 micrometer
+        // The weights sum to the common radial scale. Apply the horizon's 1 micrometer
         // depth guard in that scale so it covers the same physical depth at every LOD.
         const float horizonWeightSum = dot(horizonWeightsAndDepth.xyz, float3(1.0));
         const float supportedDepth = max(horizonWeightsAndDepth.w, 1.0e-6 * horizonWeightSum);
