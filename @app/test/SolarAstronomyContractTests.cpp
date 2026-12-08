@@ -1,7 +1,8 @@
-// Cohesive GPU contract tests for Slice 3 (#79 Water world, Coriolis, & evolving equinox declination), #82 octant terminator, and #109 polar-night radiative stability (728 lines).
+// Cohesive GPU contract tests for Slice 3 (#79 Water world, Coriolis, & evolving equinox declination), #82 octant terminator, and #109 polar-night radiative stability (729 lines).
 #include "GpuContractTestHelpers.hpp"
 #include "GpuContractTests.hpp"
 #include "SignedSolarDayContractTests.hpp"
+#include "SolarPanelCalibrationTests.hpp"
 
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
 #include "material/fn/BlackbodyRadiation.hpp"
@@ -21,7 +22,7 @@
 namespace derivean::application::test {
 
 bool verifySolarAstronomyAndCoriolis79(const render::device::GraphicsDevice& graphicsDevice) {
-    if (!verifySignedSolarDay(graphicsDevice)) {
+    if (!verifySolarPanelCalibration(graphicsDevice) || !verifySignedSolarDay(graphicsDevice)) {
         return false;
     }
 
