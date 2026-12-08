@@ -4,12 +4,14 @@
 // rock micro-normal relief, Schlick (1994) grazing Fresnel sheen, Planck (1901) + Wyman, Sloan &
 // Shirley (2013) CIE 1931 380-780 nm blackbody emission, submerged underside Snell-window & Beer-Lambert
 // fluid attenuation (Pope & Fry 1997), Orbital Lit/Unlit + 2:1 Flat Map, and Troy Sobotka AgX (16.5 EV)
-// display transform shared with the sky, and GPU-only Orbital Diagnostic Map Overlays (#97) (838 lines).
+// display transform shared with the sky, and GPU-only Orbital Diagnostic Map Overlays (#97) (813 lines).
 #include "simulation/PlanetSurfaceMaterialCommon.slang"
 #include "world/CameraDisplayTransform.slang"
+#include "world/CameraSubmergenceState.slang"
 #include "world/OrbitalPlayerArrow.slang"
 #include "world/PhysicalBlackbodyCommon.slang"
 #include "world/ScientificColormapCommon.slang"
+#include "world/SubmergedOpticsCommon.slang"
 #include "world/WorldSurfaceVertex.slang"
 
 struct WorldFragmentUniforms {
@@ -45,7 +47,7 @@ Sampler2D shadowMap1 : register(t1, space2) : register(s1, space2);
 Sampler2D shadowMap2 : register(t2, space2) : register(s2, space2);
 Sampler2D shadowMap3 : register(t3, space2) : register(s3, space2);
 StructuredBuffer<GpuMaterialParameters> materialTable : register(t4, space2);
-StructuredBuffer<float4> cameraSubmergenceState : register(t5, space2);
+StructuredBuffer<CameraSubmergenceState> cameraSubmergenceState : register(t5, space2);
 #else
 ConstantBuffer<WorldFragmentUniforms> worldFragmentUniforms;
 ConstantBuffer<ShadowFragmentUniforms> shadowFragmentUniforms;
@@ -54,7 +56,7 @@ Sampler2D shadowMap1;
 Sampler2D shadowMap2;
 Sampler2D shadowMap3;
 StructuredBuffer<GpuMaterialParameters> materialTable;
-StructuredBuffer<float4> cameraSubmergenceState;
+StructuredBuffer<CameraSubmergenceState> cameraSubmergenceState;
 #endif
 
 static const float kPi = 3.14159265358979323846;
@@ -545,9 +547,9 @@ float4 fsMain(VertexOutput input, bool isFrontFace : SV_IsFrontFace) : SV_Target
         isOrbitalGlobeView ? uint(worldFragmentUniforms.orbitalDiagnosticParameters.x + 0.5) : 0u;
     const float atmosphericWeight = saturate(worldFragmentUniforms.viewFlags.w);
     const bool isSurfaceUnderside = (!isOrbitalGlobeView && !isFrontFace);
-    const float4 authoritativeSubmergence = cameraSubmergenceState[0];
+    const CameraSubmergenceState authoritativeSubmergence = cameraSubmergenceState[0];
     const float cameraSubmergenceDepthMeters =
-        isOrbitalGlobeView ? 0.0 : max(authoritativeSubmergence.x, 0.0);
+        isOrbitalGlobeView ? 0.0 : authoritativeSubmergence.depthMeters;
     if (isOrbitalFlatMap) {
         if (abs(input.cellCoordinate.x) > kPi || abs(input.cellCoordinate.y) > kPi * 0.5) {
             discard;
@@ -757,50 +759,23 @@ float4 fsMain(VertexOutput input, bool isFrontFace : SV_IsFrontFace) : SV_Target
 
     float3 hdrRadiance = (reflectedRadiance + thermalEmissionRadiance) * edgeFactor;
 
-    // Physical submerged optics when viewing the underside of a liquid surface or diving beneath waves (#127):
-    // - Underside faces render either a Snell-window ceiling (n_water ~= 1.333, critical cosine ~= 0.661)
-    //   for translucent liquids or optically dense thermal radiance for molten magma.
-    // - Beer-Lambert bulk spectral extinction (Pope & Fry 1997 for pure water; high opacity for molten rock)
-    //   attenuates distant geometry smoothly into bulk fluid radiance.
-    if (isSurfaceUnderside) {
-        if (rawBlackbody.x > 1.0e-5) {
-            hdrRadiance = max(hdrRadiance * 0.65, thermalEmissionRadiance * 0.85);
-        } else {
-            const float undersideViewCosine = saturate(dot(geometricNormal, viewDir));
-            const float snellWindowFactor = smoothstep(0.58, 0.74, undersideViewCosine);
-            const float3 refractedSkyRadiance =
-                (worldFragmentUniforms.skyAmbientRadiance.xyz * 0.85 +
-                 worldFragmentUniforms.sunDirectRadiance.xyz * 0.25) *
-                exp(-cameraSubmergenceDepthMeters * float3(0.42, 0.14, 0.08));
-            const float3 internalReflectionRadiance =
-                texturedAlbedo * (worldFragmentUniforms.skyAmbientRadiance.xyz * 0.22 + float3(0.008, 0.022, 0.032));
-            hdrRadiance = lerp(internalReflectionRadiance, refractedSkyRadiance, snellWindowFactor);
-        }
+    if (isSurfaceUnderside && rawBlackbody.x > 1.0e-5) {
+        hdrRadiance = max(hdrRadiance * 0.65, thermalEmissionRadiance * 0.85);
     }
-
     if (cameraSubmergenceDepthMeters > 0.0) {
-        const uint submergedMaterialIndex = min(uint(authoritativeSubmergence.y + 0.5), 127u);
-        const GpuMaterialParameters submergedMaterial = materialTable[submergedMaterialIndex];
-        const float submergedTemperatureKelvin = max(authoritativeSubmergence.z, 1.0);
-        const float3 submergedBlackbody =
-            computePhysicalBlackbodyLinearColor(submergedTemperatureKelvin) *
-            submergedMaterial.opticalSurfaceAndEmission.w;
-        const bool isIncandescentFluid = (submergedBlackbody.x > 1.0e-5);
-        // Pure water spectral absorption (Pope & Fry 1997) vs optically dense silicate magma.
-        const float3 spectralExtinctionPerMeter = isIncandescentFluid
-            ? float3(2.8, 3.6, 4.8)
-            : float3(0.42, 0.14, 0.08);
-        const float opticalPathMeters = viewRangeMeters + 0.35 * cameraSubmergenceDepthMeters;
-        const float3 fluidTransmittance = exp(-spectralExtinctionPerMeter * opticalPathMeters);
-        const float3 depthLightAttenuation = exp(-cameraSubmergenceDepthMeters * float3(0.24, 0.09, 0.05));
-        const float3 bulkFluidRadiance = isIncandescentFluid
-            ? (submergedBlackbody * 0.72)
-            : (submergedMaterial.opticalSurfaceAndEmission.xyz *
-                   (worldFragmentUniforms.skyAmbientRadiance.xyz * 0.45 +
-                    worldFragmentUniforms.sunDirectRadiance.xyz * 0.18) *
-                   depthLightAttenuation +
-               float3(0.004, 0.014, 0.022) * depthLightAttenuation);
-        hdrRadiance = hdrRadiance * fluidTransmittance + bulkFluidRadiance * (float3(1.0, 1.0, 1.0) - fluidTransmittance);
+        const uint submergedMaterialIndex = min(uint(authoritativeSubmergence.materialIndex + 0.5), 127u);
+        const float3 skyIrradiance = worldFragmentUniforms.skyAmbientRadiance.xyz;
+        const float3 directSolarIrradiance = worldFragmentUniforms.sunDirectRadiance.xyz;
+        const SubmergedOptics optics = evaluateSubmergedOptics(
+            cameraSubmergenceDepthMeters, authoritativeSubmergence.temperatureKelvin, materialTable[submergedMaterialIndex],
+            skyIrradiance, directSolarIrradiance, worldFragmentUniforms.shadingDirection.w
+        );
+        if (isSurfaceUnderside && materialIndex == submergedMaterialIndex && !optics.incandescent) {
+            hdrRadiance = evaluateSubmergedWaterInterface(
+                -viewDir, rawGeometricNormal, optics.sourceRadiance, skyIrradiance, directSolarIrradiance, sunDirection
+            );
+        }
+        hdrRadiance = transmitThroughSubmergedMedium(optics, hdrRadiance, viewRangeMeters);
     }
 
     linearColor = applyAgxToneMapping(hdrRadiance, worldFragmentUniforms.cameraPositionAndExposure.w);

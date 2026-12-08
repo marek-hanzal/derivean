@@ -1,4 +1,4 @@
-// Cohesive native GPU test runner and benchmark harness with --fast, --only <suite> filter, and per-suite timings (584 lines).
+// Cohesive native GPU test runner and benchmark harness with --fast, --only <suite> filter, and per-suite timings (590 lines).
 #include "FlatMapProjectionContractTests.hpp"
 #include "GpuContractTests.hpp"
 #include "LandingLithologyTests.hpp"
@@ -95,6 +95,8 @@ int main(int argumentCount, char** argumentValues) {
             ok = application::test::verifySurfaceLedgerPrecision(graphicsDevice);
         } else if (std::strcmp(suiteName, "near-surface-motion") == 0) {
             ok = application::test::verifyNearSurfaceMotion(graphicsDevice);
+        } else if (std::strcmp(suiteName, "submerged-light") == 0) {
+            ok = application::test::verifySubmergedLight(graphicsDevice);
         } else if (std::strcmp(suiteName, "readback") == 0) {
             ok = application::test::verifyAsyncPlanetReadbackSurvival(graphicsDevice);
         } else if (std::strcmp(suiteName, "phase") == 0) {
@@ -471,6 +473,9 @@ int main(int argumentCount, char** argumentValues) {
     const bool nearSurfaceMotionVerified = runTimedSuite("nearSurfaceMotion244", [&]() {
         return application::test::verifyNearSurfaceMotion(graphicsDevice);
     });
+    const bool submergedLightVerified = runTimedSuite("submergedLight285", [&]() {
+        return application::test::verifySubmergedLight(graphicsDevice);
+    });
     const bool routeIndependenceVerified = runTimedSuite("routePersistence113", [&]() {
         return application::test::verifyRouteIndependenceAndLocalPersistence113(graphicsDevice);
     });
@@ -536,6 +541,7 @@ int main(int argumentCount, char** argumentValues) {
         probeSamplingVerified &&
         surfaceLedgerPrecisionVerified &&
         nearSurfaceMotionVerified &&
+        submergedLightVerified &&
         routeIndependenceVerified &&
         departureLedgerVerified &&
         productionPassPlanVerified &&

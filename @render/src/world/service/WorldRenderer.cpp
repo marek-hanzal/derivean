@@ -1,4 +1,4 @@
-// Records the world render passes together so the globe, local surface, horizon, shadows and sky share the same camera and render targets (1212 lines).
+// Records the world render passes together so the globe, local surface, horizon, shadows and sky share the same camera and render targets (1214 lines).
 #include "world/service/WorldRenderer.hpp"
 
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
@@ -18,6 +18,7 @@
 #include "voxel/constant/VoxelConstants.hpp"
 #include "world/fn/AtmosphericOpticalDepth.hpp"
 #include "world/fn/BuildSkyDomeUniforms.hpp"
+#include "world/type/CameraSubmergenceState.hpp"
 #include "world/fn/EvaluateSkyLight.hpp"
 #include "world/fn/ShadowCascadeBuilder.hpp"
 #include "world/fn/SimulationWorldFunctions.hpp"
@@ -322,12 +323,12 @@ bool WorldRenderer::initialize(const device::GraphicsDevice& graphicsDevice) {
     };
     SDL_GPUBufferCreateInfo cameraSubmergenceBufferInfo{
         SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE | SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ,
-        static_cast<std::uint32_t>(sizeof(glm::vec4)),
+        static_cast<std::uint32_t>(sizeof(CameraSubmergenceState)),
         0U,
     };
     SDL_GPUTransferBufferCreateInfo cameraSubmergenceResetInfo{
         SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD,
-        static_cast<std::uint32_t>(sizeof(glm::vec4)),
+        static_cast<std::uint32_t>(sizeof(CameraSubmergenceState)),
         0U,
     };
     const std::uint32_t seamPatchBytes =
@@ -524,7 +525,7 @@ void WorldRenderer::drawWorld(
             std::memcpy(mappedReset, &resetCommand, sizeof(resetCommand));
             SDL_UnmapGPUTransferBuffer(gpuDevice_, indirectResetTransferBuffer_);
         }
-        const glm::vec4 zeroSubmergenceState{0.0f, 0.0f, 0.0f, 0.0f};
+        const CameraSubmergenceState zeroSubmergenceState{};
         if (void* mappedSubmergenceReset =
                 SDL_MapGPUTransferBuffer(gpuDevice_, cameraSubmergenceResetTransferBuffer_, true)) {
             std::memcpy(mappedSubmergenceReset, &zeroSubmergenceState, sizeof(zeroSubmergenceState));
@@ -1200,6 +1201,7 @@ void WorldRenderer::drawWorld(
         // cameraSubmergenceBuffer_ written by SurfaceEmitVisibleQuads on this same command buffer (#127).
         skyDomeUniforms.skyAmbientIrradiance = glm::vec4{skyLight.skyAmbient, 0.0f};
         skyDomeUniforms.sunDirectIrradiance = glm::vec4{skyLight.sunDirect, 0.0f};
+        skyDomeUniforms.submergedSunDirection = glm::vec4{skyLight.sunDirectionEnu, 0.0f};
         SDL_BindGPUGraphicsPipeline(renderPass, skyDomePipeline_);
         SDL_PushGPUVertexUniformData(commandBuffer, 0U, &skyDomeUniforms, sizeof(skyDomeUniforms));
         SDL_PushGPUFragmentUniformData(commandBuffer, 0U, &skyDomeUniforms, sizeof(skyDomeUniforms));

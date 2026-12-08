@@ -39,6 +39,7 @@ bool verifyIndependentSolarHeating(const render::device::GraphicsDevice& graphic
 bool verifyLivePhaseOptics(const render::device::GraphicsDevice& graphicsDevice);
 bool verifySurfaceLedgerPrecision(const render::device::GraphicsDevice& graphicsDevice);
 bool verifyNearSurfaceMotion(const render::device::GraphicsDevice& graphicsDevice);
+bool verifySubmergedLight(const render::device::GraphicsDevice& graphicsDevice);
 
 bool verifyHudSnapshotClock(const render::device::GraphicsDevice& graphicsDevice);
 bool verifyLocalGameClock(const render::device::GraphicsDevice& graphicsDevice);

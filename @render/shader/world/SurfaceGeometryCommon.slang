@@ -34,10 +34,10 @@ float averageSharedSurfaceCornerHeightMeters(float4 curvedHeightsMeters) {
     return float((roundedHeights.x + roundedHeights.y) + (roundedHeights.z + roundedHeights.w)) * (0.25 / 16384.0);
 }
 
-float sampleTriangulatedSurfaceHeightMeters(float4 heights, float2 cellFraction) {
+float2 surfaceTriangleHeightDeltasMeters(float4 heights, float2 cellFraction) {
     // SurfaceColumnGpu.vert splits the top along its southwest to northeast diagonal.
     if (cellFraction.y <= cellFraction.x) {
-        return heights.x + cellFraction.x * (heights.y - heights.x) + cellFraction.y * (heights.z - heights.y);
+        return float2(heights.y - heights.x, heights.z - heights.y);
     }
-    return heights.x + cellFraction.x * (heights.z - heights.w) + cellFraction.y * (heights.w - heights.x);
+    return float2(heights.z - heights.w, heights.w - heights.x);
 }
