@@ -132,7 +132,7 @@ void applyTelemetryReportToDocument(
             !report.isLandingTransitionInProgress;
         const auto clockText = showLocalClock
             ? formatLocalGameClock(
-                report.worldElapsedSimulationClock, report.worldSolarDaySeconds, report.playerLongitudeDegrees
+                report.worldElapsedMeanSolarDays, report.playerLongitudeDegrees
             )
             : std::string{};
         localGameClock->SetProperty("display", clockText.empty() ? "none" : "inline-block");

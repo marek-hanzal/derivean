@@ -182,7 +182,9 @@ Every physical equation, reference constant, numerical scheme, and library used 
 ## Planetary Astronomy, Tidal Spin Evolution & Insolation
 
 - **DeRivean, original implementation.** [CalendarFormat.cpp, revision `8dcee47`](https://github.com/marek-hanzal/derivean/blob/8dcee47fee082bc1de42b677c0bea2ba1dd38419/@app/src/calendar/fn/CalendarFormat.cpp)
-  - **Informs:** Mean solar day scaling, longitude bands and the surface HUD date and time format in `@app/src/ui/fn/FormatLocalGameClock.cpp`.
+  - **Informs:** Longitude bands and the surface HUD date and time format in `@app/src/ui/fn/FormatLocalGameClock.cpp`.
+- **U.S. Naval Observatory, Astronomical Applications Department.** *The Equation of Time.* https://aa.usno.navy.mil/faq/eqtime
+  - **Informs:** The mean solar calendar in `@simulation/src/astronomy/fn/PlanetaryAstronomy.cpp`, where the uniform orbit offsets the integrated sidereal rotation.
 - **U.S. Naval Observatory, Astronomical Applications Department.** *Terrestrial Time (TT).* https://aa.usno.navy.mil/faq/TT
   - **Informs:** J2000 noon on 1 January 2000 as the game calendar's epoch.
 - **Hinnant, H. (2021).** *`chrono`-Compatible Low-Level Date Algorithms.* https://howardhinnant.github.io/date_algorithms.html#civil_from_days
