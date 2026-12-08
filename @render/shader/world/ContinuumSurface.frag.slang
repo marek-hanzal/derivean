@@ -4,7 +4,7 @@
 // rock micro-normal relief, Schlick (1994) grazing Fresnel sheen, Planck (1901) + Wyman, Sloan &
 // Shirley (2013) CIE 1931 380-780 nm blackbody emission, submerged underside Snell-window & Beer-Lambert
 // fluid attenuation (Pope & Fry 1997), Orbital Lit/Unlit + 2:1 Flat Map, and Troy Sobotka AgX (16.5 EV)
-// display transform shared with the sky, and GPU-only Orbital Diagnostic Map Overlays (#97) (749 lines).
+// display transform shared with the sky, and GPU-only Orbital Diagnostic Map Overlays (#97) (754 lines).
 #include "simulation/PlanetSurfaceMaterialCommon.slang"
 #include "world/CameraDisplayTransform.slang"
 #include "world/CameraSubmergenceState.slang"
@@ -18,7 +18,7 @@
 struct WorldFragmentUniforms {
     float4 viewFlags;            // x = isOrbitalGlobe [0/1], y = isSurfaceHorizon [0/1], z = domain3ClipHalfSpanMeters, w = atmosphericLightingWeight [0..1]
     float4 shadingDirection;     // xyz = normalized sun direction (ENU on surface, ECEF in orbit), w = sunElevationSine
-    float4 horizonClipCenter;    // xy = (-remEast3, -remNorth3) center of translated D3 footprint
+    float4 horizonClipCenterAndPlanetRadius; // xy = translated D3 footprint center, z = planet radius [m]
     SurfaceGrainUniforms surfaceGrain;
     float4 cameraPositionAndExposure; // xyz = active camera position (m), w = frame AgX exposure
     float4 sunDirectRadiance;    // rgb = Beer-Lambert direct solar irradiance, w = surfaceAtmosphericOpticalDepthScale (P / 101,325 Pa)
@@ -463,7 +463,7 @@ float4 fsMain(VertexOutput input, bool isFrontFace : SV_IsFrontFace) : SV_Target
     }
     if (isSurfaceHorizonPass) {
         const float2 relativeToDomain3Center =
-            input.cellCoordinate - worldFragmentUniforms.horizonClipCenter.xy;
+            input.cellCoordinate - worldFragmentUniforms.horizonClipCenterAndPlanetRadius.xy;
         const float clipHalfSpan = worldFragmentUniforms.viewFlags.z;
         if (abs(relativeToDomain3Center.x) < clipHalfSpan &&
             abs(relativeToDomain3Center.y) < clipHalfSpan) {
@@ -598,8 +598,9 @@ float4 fsMain(VertexOutput input, bool isFrontFace : SV_IsFrontFace) : SV_Target
     const float rheologyModel = material.rheologyParameters.x;
     const bool usesMagmaSkinContrast =
         !isOrbitalGlobeView && rheologyModel == kVogelFulcherMeltRheologyModel;
+    // Crust contrast fades with the surface view, leaving the same Planck emission as the orbital globe.
     const float magmaSkinBlendWeight = usesMagmaSkinContrast
-        ? smoothstep(1.0e-5, 2.0e-3, rawBlackbody.x)
+        ? atmosphericWeight * smoothstep(1.0e-5, 2.0e-3, rawBlackbody.x)
         : 0.0;
 
     const bool usesMineralSurfaceGrain = !isOrbitalGlobeView &&
@@ -691,8 +692,12 @@ float4 fsMain(VertexOutput input, bool isFrontFace : SV_IsFrontFace) : SV_Target
         // under AgX 16.5 EV headroom: preserves dark cooled skin vs incandescent cracks.
         const float exposedIntensity = log(1.0 + rawBlackbody.x * 0.32) * 1.35;
         const float skinContrast = lerp(0.30, 1.35, smoothstep(0.18, 0.82, organicMacroNoise));
-        // Crust relief modulates emission in the local frame independently of incident light.
-        const float slopeContrast = 0.60 + 0.65 * saturate(geometricNormal.y * 0.5 + 0.5);
+        // The horizon origin lies on the sphere, one planet radius above its center in anchor coordinates.
+        const float slopeCosine = isSurfaceHorizonPass
+            ? dot(geometricNormal, normalize(input.surfaceLocalPosition +
+                float3(0.0, worldFragmentUniforms.horizonClipCenterAndPlanetRadius.z, 0.0)))
+            : geometricNormal.y;
+        const float slopeContrast = 0.60 + 0.65 * saturate(slopeCosine * 0.5 + 0.5);
         const float voxelMagmaMod = clamp(1.0 + (surfaceGrainTone - 1.0) * 1.45, 0.55, 1.45);
         const float moltenColorShift = clamp(skinContrast * slopeContrast * voxelMagmaMod, 0.20, 2.4);
         const float3 magmaHue = float3(

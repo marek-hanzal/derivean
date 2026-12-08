@@ -1255,10 +1255,10 @@ bool WorldRenderer::drawWorld(
 
             WorldFragmentUniforms horizonFragmentUniforms = fragmentUniforms;
             horizonFragmentUniforms.viewFlags = glm::vec4{0.0f, 1.0f, clipHalfSpanMeters, atmosphericWeight};
-            horizonFragmentUniforms.horizonClipCenter = glm::vec4{
+            horizonFragmentUniforms.horizonClipCenterAndPlanetRadius = glm::vec4{
                 -remEast.w - static_cast<float>(pendingSurfaceShiftEastMeters),
                 -remNorth.w - static_cast<float>(pendingSurfaceShiftNorthMeters),
-                0.0f,
+                static_cast<float>(worldState.planetConfiguration.planetRadiusMeters),
                 0.0f,
             };
             if (hasPendingSurfaceShift) {
