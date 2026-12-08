@@ -1,4 +1,4 @@
-// Player movement controller (1271 lines). Walking, swimming, flying and teleporting share the
+// Player movement controller (1272 lines). Walking, swimming, flying and teleporting share the
 // surface probe, locomotion state and anchor-relative camera position.
 #include "player/fn/StepPlayerLocomotion.hpp"
 
@@ -967,30 +967,31 @@ void stepPlayerLocomotion(
     const float sweptSurfaceHeightMeters = sweptWalkWave.hasSample
         ? std::max(rawDestinationSurfaceHeightMeters, sweptWalkWave.maxHeightMeters)
         : rawDestinationSurfaceHeightMeters;
-    const float destinationSurfaceY = (footprintContainsLiquid
+    const float predictedLiquidSurfaceHeightMeters = (footprintContainsLiquid
         ? finalSurface.liquidSurfaceHeightMeters
         : sweptSurfaceHeightMeters) + waveRiseLeadMeters;
     const float contactSurfaceHeightMeters = footprintContainsLiquid
-        ? destinationSurfaceY
-        : std::max(currentSurfaceY, destinationSurfaceY);
+        ? predictedLiquidSurfaceHeightMeters
+        : std::max(currentSurfaceY, predictedLiquidSurfaceHeightMeters);
     const bool inLiquidColumn =
         destinationHasMobileLiquid && (effectiveLiquidDepthMeters > kLiquidSurfaceSeparationThresholdMeters) &&
         (feetY <= contactSurfaceHeightMeters + 0.08f);
 
     float newFeetY = feetY;
     if (inLiquidColumn) {
-        // Authoritative continuous density-coupled Archimedes buoyancy & 3D swimming/diving (#110, #127):
-        // liquid surface is NOT a rigid floor; solid clamping occurs at the seabed below the fluid column.
-        const float seabedY = std::max(
-            destinationSurfaceY - effectiveLiquidDepthMeters,
-            (finalSolid.hasSample && finalSolid.maxHeightMeters <= maxClimbableY)
-                ? finalSolid.maxHeightMeters
-                : (destinationSurfaceY - effectiveLiquidDepthMeters)
-        );
+        // The measured liquid height and depth describe the same column at the same instant.
+        // Predicting the rising free surface only affects liquid contact and the response to it.
+        const float measuredLiquidSurfaceHeightMeters = footprintContainsLiquid
+            ? finalSurface.liquidSurfaceHeightMeters
+            : groundY;
+        const float measuredBedHeightMeters = measuredLiquidSurfaceHeightMeters - effectiveLiquidDepthMeters;
+        const float solidSupportHeightMeters = finalSolid.hasSample && finalSolid.maxHeightMeters <= maxClimbableY
+            ? std::max(finalSolid.maxHeightMeters, measuredBedHeightMeters)
+            : measuredBedHeightMeters;
         const float fluidDensityKilogramsPerCubicMeter = resolveFootFluidDensityKilogramsPerCubicMeter(probe);
         const float densityRatio =
             fluidDensityKilogramsPerCubicMeter / kAvatarReferenceDensityKilogramsPerCubicMeter;
-        const float destinationSubmergeDepthMeters = std::max(0.0f, destinationSurfaceY - feetY);
+        const float destinationSubmergeDepthMeters = std::max(0.0f, predictedLiquidSurfaceHeightMeters - feetY);
         const float submergedVolumeFraction =
             std::clamp(destinationSubmergeDepthMeters / kAvatarCollisionHeightMeters, 0.0f, 1.0f);
         const float buoyancyAccelerationRatio =
@@ -1039,7 +1040,7 @@ void stepPlayerLocomotion(
         // even if a wave crest briefly washed above eye level while holding W with downward pitch (#127 P2).
         if (!isIntentionallyDiving && !loco.isIntentionallySubmerged) {
             const float minimumUnintentionalFeetY =
-                std::max(destinationSurfaceY, sweptSurfaceHeightMeters + waveRiseLeadMeters) +
+                std::max(predictedLiquidSurfaceHeightMeters, sweptSurfaceHeightMeters + waveRiseLeadMeters) +
                 kCameraSurfaceNearPlaneClearanceMeters - eyeHeight;
             if (newFeetY < minimumUnintentionalFeetY) {
                 newFeetY = minimumUnintentionalFeetY;
@@ -1049,12 +1050,12 @@ void stepPlayerLocomotion(
         }
 
         if (loco.isIntentionallySubmerged && command.ascendInput >= -0.05f &&
-            (newFeetY + eyeHeight) >= (destinationSurfaceY - 0.05f)) {
+            (newFeetY + eyeHeight) >= (predictedLiquidSurfaceHeightMeters - 0.05f)) {
             loco.isIntentionallySubmerged = false;
         }
 
-        if (newFeetY <= seabedY) {
-            newFeetY = seabedY;
+        if (newFeetY <= solidSupportHeightMeters) {
+            newFeetY = solidSupportHeightMeters;
             loco.verticalVelocityMetersPerSecond = std::max(0.0f, loco.verticalVelocityMetersPerSecond);
             loco.isGrounded = true;
         } else {
