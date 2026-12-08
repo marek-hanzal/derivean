@@ -9,7 +9,6 @@
             <span class="badge">Surface temperature</span>
             <span id="thermal-globe-temperature" class="badge"></span>
         </div>
-        <span class="badge">Drag to orbit · Scroll to zoom · F for map</span>
     </div>
 </body>
 </rml>
