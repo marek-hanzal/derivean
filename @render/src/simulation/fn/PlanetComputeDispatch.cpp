@@ -1,4 +1,4 @@
-// Cohesive GPU planet continuum step, continuous solar/interior/Slice 4.3 jump dispatch, and atomic split-clock async/blocking planet+mantle readback harvest & sync (1131 lines).
+// Cohesive GPU planet continuum step, continuous solar/interior/Slice 4.3 jump dispatch, and atomic split-clock async/blocking planet+mantle readback harvest & sync (1132 lines).
 #include "simulation/fn/PlanetComputeDispatch.hpp"
 
 #include "gpu/fn/GpuCrustAgeEncoding.hpp"
@@ -927,6 +927,7 @@ bool applyPlanetSnapshotToWorldState(
     livePlanet.cumulativeRadiogenicEnergyJoules = worldState.latestPlanetDiagnostics.totalRadiogenicEnergyJoules;
     livePlanet.lastInstantaneousRadiogenicPowerWatts = worldState.latestPlanetDiagnostics.instantaneousRadiogenicPowerWatts;
     livePlanet.lastInstantaneousGeothermalPowerWatts = worldState.latestPlanetDiagnostics.instantaneousGeothermalPowerWatts;
+    livePlanet.lastCourantFriedrichsLewyNumber = worldState.latestPlanetDiagnostics.courantFriedrichsLewyNumber;
     return true;
 }
 
