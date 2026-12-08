@@ -164,7 +164,13 @@ bool verifySurfaceProbeIntersections(const render::device::GraphicsDevice& graph
         }
         simulation.pollCompletedReadbacks(world, true);
         const auto& probe = simulation.latestProbeResult();
-        return probe.hasCrosshairRaySample && probe.hasRayMetadata;
+        const glm::vec3 recordedOrigin{probe.probeRayOriginX, probe.probeRayOriginY, probe.probeRayOriginZ};
+        const glm::vec3 recordedDirection{probe.probeRayDirX, probe.probeRayDirY, probe.probeRayDirZ};
+        constexpr float metadataTolerance = 1.0e-5f;
+        return probe.hasCrosshairRaySample && probe.hasRayMetadata &&
+            probe.probeAnchorGeneration == world.surfaceAnchorGeneration &&
+            glm::length(recordedOrigin - origin) < metadataTolerance &&
+            glm::length(recordedDirection - direction) < metadataTolerance;
     };
 
     constexpr glm::vec3 underWater{0.105f, -1.0f, 0.029f};
