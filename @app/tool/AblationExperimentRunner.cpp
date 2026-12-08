@@ -1,4 +1,4 @@
-// Cohesive headless GPU geological A/B ablation experiment harness: toggle parsing, same-seed GPU evolution, canonical remainder drain (#144), duration/conservation gates, quantile/histogram reporting, and delta comparison (460 lines).
+// Cohesive headless GPU geological A/B ablation experiment harness: toggle parsing, same-seed GPU evolution, canonical remainder drain (#144), duration/conservation gates, quantile/histogram reporting, and delta comparison (468 lines).
 #include "AblationExperimentRunner.hpp"
 
 #include "planet/fn/ComputeElevationHistogram.hpp"
@@ -226,11 +226,19 @@ bool runSingleGeologicalExperimentArm(
                 0.0,
                 kHeadlessWarpBatchSteps
             );
-            executedMacroSteps += executedInBatch;
-            if (!SDL_SubmitGPUCommandBuffer(commandBuffer)) {
+            SDL_GPUFence* submittedFence = SDL_SubmitGPUCommandBufferAndAcquireFence(commandBuffer);
+            const bool submitted = submittedFence != nullptr;
+            gpuSimulationEngine.trackSubmittedFence(submittedFence, false, &worldState);
+            if (!submitted) {
                 gpuSimulationEngine.shutdown();
                 return false;
             }
+            if (gpuSimulationEngine.hasUnresolvedFrameSubmission()) {
+                std::fprintf(stderr, "[diagnostics] Submitted orbital warp batch left an unresolved simulation frame.\n");
+                gpuSimulationEngine.shutdown();
+                return false;
+            }
+            executedMacroSteps += executedInBatch;
             if (executedInBatch == 0U) {
                 break;
             }

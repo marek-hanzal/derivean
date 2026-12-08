@@ -94,6 +94,11 @@ public:
     ) noexcept;
     void pollCompletedReadbacks(engine::world::SimulationWorldState& worldState, bool waitForCompletion);
 
+    bool hasUnresolvedFrameSubmission() const noexcept {
+        return persistence_.pendingFrameSubmissionSnapshot.isValid ||
+            resources_.activeRecordingCommandBuffer != nullptr;
+    }
+
     bool isSurfaceTransitionInProgress() const noexcept { return persistence_.replayState.isActive; }
     bool isAsyncSurfaceCacheCaptureInProgress() const noexcept {
         return persistence_.pendingAsyncCacheCapture.isActive;

@@ -4,6 +4,8 @@
 
 namespace derivean::application::test {
 
+bool verifyAblationFrameSubmission282(const render::device::GraphicsDevice& graphicsDevice);
+
 // Verifies #144: headless A/B ablation duration completion across canonical stepping ladder
 // (100 y, 199 y, 200 y, 10,001 y, 0 y, fractional, and multi-rung spans), explicit elapsed/remainder
 // reporting and duration-completion gate enforcement, conservation closure, and independent
