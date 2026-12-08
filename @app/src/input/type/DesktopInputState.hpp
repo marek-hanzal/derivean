@@ -1,5 +1,6 @@
 #pragma once
 
+#include <glm/vec2.hpp>
 #include <optional>
 
 namespace derivean::application::input {
@@ -12,8 +13,7 @@ struct DesktopInputState {
     bool jumpQueued = false;
     bool zoomHeld = false;
     float globeDragAccumulatedPixels = 0.0f;
-    float pointerNormalizedX = 0.5f;
-    float pointerNormalizedY = 0.5f;
+    std::optional<glm::vec2> pointerPositionInWindow;
     std::optional<double> lastSurfaceSpacePressTimestampSeconds;
 };
 
