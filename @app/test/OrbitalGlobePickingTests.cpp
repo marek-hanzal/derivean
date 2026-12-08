@@ -65,7 +65,7 @@ bool hitsOldSphere(const engine::camera::CameraRay& ray) {
 }
 
 bool captureGlobe(
-    const render::device::GraphicsDevice& graphics, const engine::world::SimulationWorldState& world,
+    const render::device::GraphicsDevice& graphics, engine::world::SimulationWorldState& world,
     CapturedGlobe& output, SDL_GPUTexture* colorTexture, SDL_GPUTexture* depthTexture,
     SDL_GPUTransferBuffer* transfer
 ) {
