@@ -290,6 +290,7 @@ References to the retired local surface, shadow cascades, and anchor reprojectio
   - **Informs:** The exact 86,400 s day and 365.25-day Julian year in the [preparation and live clock](world-authority.md#preparation-landing-and-live-time).
 - **SDL Project (SDL 3.2 and later).** *SDL_GPUCommandBuffer.* https://wiki.libsdl.org/SDL3/SDL_GPUCommandBuffer
   - **Informs:** Submission order and command buffer ownership in the [publication and reader lifetime contract](world-authority.md#publish-one-world-version).
+- **Audusse et al. (2004) and Zalesak (1979).** The entries above credit lake-at-rest hydrostatic reconstruction and multidimensional outflow limiting. They inform the [coarse–fine water boundary](world-authority.md#deep-and-shallow-water) and the [shared donor limit](world-authority.md#shared-donor-limit). Proportional sharing across coarse and fine withdrawals is the world transaction's specified allocation rule.
 - **Dekker (1971), Berger and Colella (1989), and Nishita et al. (1993).** The entries above credit split-product arithmetic, flux replacement on a common interface and exponential direct-beam transmittance. These methods inform the [paired ledger](world-authority.md#scale-and-ownership) and [carrier radiative contract](world-authority.md#volcanic-carriers-and-atmospheric-contract).
 
 ## Third-Party Libraries & Fonts
