@@ -105,6 +105,18 @@ struct PlanetDiagnostics {
     double maximumLowerAtmosphereWindSpeedMetersPerSecond = 0.0;
     double maximumUpperAtmosphereWindSpeedMetersPerSecond = 0.0;
     double atmosphereCourantFriedrichsLewyNumber = 0.0;
+
+    // Issue #385: 2-layer conservative SCVT atmospheric tracer mass, enthalpy, source, and optical-depth telemetry.
+    double totalLowerAtmosphereSuspendedTracerMassKilograms = 0.0;
+    double totalUpperAtmosphereSuspendedTracerMassKilograms = 0.0;
+    double totalLowerAtmosphereDepositedTracerMassKilograms = 0.0;
+    double totalUpperAtmosphereRemovedTracerMassKilograms = 0.0;
+    double totalAtmosphereTracerSourceMassKilograms = 0.0;
+    double relativeAtmosphereTracerMassDrift = 0.0;
+    double totalAtmosphereTracerEnthalpyJoules = 0.0;
+    double totalAtmosphereTracerSourceEnthalpyJoules = 0.0;
+    double relativeAtmosphereTracerEnthalpyDrift = 0.0;
+    double maximumAtmosphereTracerOpticalDepth = 0.0;
 };
 
 } // namespace derivean::simulation::planet

@@ -1,14 +1,18 @@
-// Live planetary cell update. The transport, atmosphere, energy, and final material writes commit together from one immutable input cell. (670 lines)
+// Live planetary cell update. The transport, atmosphere, energy, and final material writes commit together from one immutable input cell. (709 lines)
 #include "simulation/PlanetMantleLayerState.slang"
 #include "simulation/atmosphere/AtmosphereEnergyAccounting.slang"
 #include "simulation/atmosphere/AtmosphereGeopotentialAccounting.slang"
 #include "simulation/atmosphere/PlanetAtmosphereCellState.slang"
+#include "simulation/atmosphere/PlanetAtmosphereTracerCellState.slang"
+#include "simulation/atmosphere/PlanetAtmosphereTracerTransportCommon.slang"
+#include "simulation/atmosphere/PlanetAtmosphereTracerUniforms.slang"
 #include "simulation/atmosphere/PlanetAtmosphereUniforms.slang"
 #include "simulation/atmosphere/TwoLayerAtmosphereColumnDriver.slang"
 #include "simulation/atmosphere/TwoLayerAtmosphereDiagnostics.slang"
 #include "simulation/ContinuumViscosity.slang"
 #include "simulation/math/CoriolisRotation.slang"
 #include "simulation/DoubleSingleCommon.slang"
+#include "simulation/insolation/AerosolSolarAttenuation.slang"
 #include "simulation/insolation/SolarAngles.slang"
 #include "simulation/interior/CrustDifferentiation.slang"
 #include "simulation/interior/InteriorColumnStep.slang"
@@ -70,6 +74,7 @@ struct PlanetMantleDiffusionState {
 #ifdef DERIVEAN_DXIL
 ConstantBuffer<CellUpdateUniforms> uniforms : register(b0, space2);
 ConstantBuffer<PlanetAtmosphereUniforms> atmosphereUniforms : register(b1, space2);
+ConstantBuffer<PlanetAtmosphereTracerUniforms> tracerUniforms : register(b2, space2);
 StructuredBuffer<PlanetCellTopology> planetTopologies : register(t0, space0);
 StructuredBuffer<PlanetEdgeGeometry> planetEdges : register(t1, space0);
 StructuredBuffer<PlanetCellState> planetCellStatesInput : register(t2, space0);
@@ -81,9 +86,12 @@ StructuredBuffer<PlanetAtmosphereCellState> planetAtmosphereCellStatesInput : re
 RWStructuredBuffer<PlanetCellState> planetCellStatesOutput : register(u0, space1);
 RWStructuredBuffer<PlanetMantleLayerState> planetMantleLayerStatesOutput : register(u1, space1);
 RWStructuredBuffer<PlanetAtmosphereCellState> planetAtmosphereCellStatesOutput : register(u2, space1);
+// Bound via u3 strictly read-only (zero writes) to stay within SDL_GPU's 8-readonly storage buffer limit (#385).
+RWStructuredBuffer<PlanetAtmosphereTracerCellState> planetAtmosphereTracerCellStatesReadOnly : register(u3, space1);
 #else
 ConstantBuffer<CellUpdateUniforms> uniforms;
 ConstantBuffer<PlanetAtmosphereUniforms> atmosphereUniforms;
+ConstantBuffer<PlanetAtmosphereTracerUniforms> tracerUniforms;
 StructuredBuffer<PlanetCellTopology> planetTopologies;
 StructuredBuffer<PlanetEdgeGeometry> planetEdges;
 StructuredBuffer<PlanetCellState> planetCellStatesInput;
@@ -95,6 +103,7 @@ StructuredBuffer<PlanetAtmosphereCellState> planetAtmosphereCellStatesInput;
 RWStructuredBuffer<PlanetCellState> planetCellStatesOutput;
 RWStructuredBuffer<PlanetMantleLayerState> planetMantleLayerStatesOutput;
 RWStructuredBuffer<PlanetAtmosphereCellState> planetAtmosphereCellStatesOutput;
+RWStructuredBuffer<PlanetAtmosphereTracerCellState> planetAtmosphereTracerCellStatesReadOnly;
 #endif
 
 [shader("compute")]
@@ -221,13 +230,42 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
         );
         const GpuMaterialParameters liquidOpticalMaterial = materialTable[liquidOpticalMaterialIndex];
         const GpuMaterialParameters solidOpticalMaterial = materialTable[solidOpticalMaterialIndex];
-        const float incidentSolarFlux = (uniforms.sunDirectionAndSolarConstant.w > 0.0)
+        float incidentSolarFlux = (uniforms.sunDirectionAndSolarConstant.w > 0.0)
             ? computeInstantaneousIncidentSolarFluxGpu(
                   unitNormal,
                   uniforms.sunDirectionAndSolarConstant.xyz,
                   uniforms.sunDirectionAndSolarConstant.w
               )
             : 0.0;
+        if (tracerUniforms.tracerFlagsAndTimescales.x > 0.5 && incidentSolarFlux > 0.0) {
+            const PlanetAtmosphereTracerCellState tracerState = planetAtmosphereTracerCellStatesReadOnly[cellIndex];
+            const float lowerAirMass = max(0.0, atmosphereState.layerColumnMassDoubleSingle.x + atmosphereState.layerColumnMassDoubleSingle.y);
+            const float upperAirMass = max(0.0, atmosphereState.layerColumnMassDoubleSingle.z + atmosphereState.layerColumnMassDoubleSingle.w);
+            float2 effectiveLowerTracerMass, effectiveLowerTracerEnthalpy;
+            float2 effectiveUpperTracerMass, effectiveUpperTracerEnthalpy;
+            loadEffectiveSuspendedTracerLayerStateGpu(
+                lowerAirMass, tracerState.lowerSuspendedMassAndEnthalpyDoubleSingle.xy,
+                tracerState.lowerSuspendedMassAndEnthalpyDoubleSingle.zw,
+                tracerState.pendingLayerTracerSources.x, tracerState.pendingLayerTracerSources.y,
+                effectiveLowerTracerMass, effectiveLowerTracerEnthalpy
+            );
+            loadEffectiveSuspendedTracerLayerStateGpu(
+                upperAirMass, tracerState.upperSuspendedMassAndEnthalpyDoubleSingle.xy,
+                tracerState.upperSuspendedMassAndEnthalpyDoubleSingle.zw,
+                tracerState.pendingLayerTracerSources.z, tracerState.pendingLayerTracerSources.w,
+                effectiveUpperTracerMass, effectiveUpperTracerEnthalpy
+            );
+            const float tracerOpticalDepth = computeAtmosphereTracerOpticalDepthGpu(
+                effectiveLowerTracerMass.x + effectiveLowerTracerMass.y,
+                effectiveUpperTracerMass.x + effectiveUpperTracerMass.y,
+                tracerUniforms.tracerOpticsAndBounds.x,
+                tracerUniforms.tracerOpticsAndBounds.y
+            );
+            const float tracerSolarTransmittance = computeBeerLambertSolarTransmittanceGpu(
+                tracerOpticalDepth, tracerUniforms.tracerOpticsAndBounds.w
+            );
+            incidentSolarFlux = applyBeerLambertSolarAttenuationGpu(incidentSolarFlux, tracerSolarTransmittance);
+        }
         const float minimumEnthalpy = updatedDepth * min(spaceSpecificEnthalpy, minimumSpecificEnthalpy);
         const float maximumEnthalpy = updatedDepth * maximumSpecificEnthalpy;
         advanceTwoLayerAtmosphereColumnGpu(
@@ -666,5 +704,6 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
     outputMantleLayer.meltDepletionAndReplenishmentState = meltDepletionAndReplenishmentState;
     outputMantleLayer.replenishedMeltDepletionState = replenishedMeltDepletionState;
     planetMantleLayerStatesOutput[cellIndex] = outputMantleLayer;
+    canonicalizePlanetAtmosphereCellStateGpu(atmosphereState);
     planetAtmosphereCellStatesOutput[cellIndex] = atmosphereState;
 }

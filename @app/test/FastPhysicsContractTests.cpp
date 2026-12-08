@@ -10,6 +10,7 @@
 #include "ProductionPassPlanContractTests.hpp"
 #include "atmosphere/AtmosphereDynamicsContractTests.hpp"
 #include "atmosphere/AtmosphereRadiationContractTests.hpp"
+#include "atmosphere/AtmosphereTracerContractTests.hpp"
 
 #include "camera/fn/CameraOperations.hpp"
 #include "interior/mantle/fn/MantleThermalProperties.hpp"
@@ -213,6 +214,11 @@ bool verifyFastPhysicsAndMathContracts(render::device::GraphicsDevice& graphicsD
 
     // 8. Well-balanced 2-layer atmosphere resting mountain & CFL dynamics closure (#384).
     if (!verifyFastPlanetaryAtmosphereDynamics384(graphicsDevice)) {
+        return false;
+    }
+
+    // 9. Conservative 2-layer SCVT atmospheric tracer advection, source, and optical depth closure (#385).
+    if (!verifyFastPlanetaryAtmosphereTracer385(graphicsDevice)) {
         return false;
     }
 

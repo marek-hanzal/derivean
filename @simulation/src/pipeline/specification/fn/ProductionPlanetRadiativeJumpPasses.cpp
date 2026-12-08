@@ -10,7 +10,7 @@ namespace {
 constexpr std::uint8_t kPlanetJumpMantleDiffusionGroup = 1U;
 constexpr std::uint8_t kPlanetRadiativeJumpGroup = 2U;
 
-constexpr std::array<SimulationPassSpecification, 8> kProductionPlanetRadiativeJumpPasses = {{
+constexpr std::array<SimulationPassSpecification, 9> kProductionPlanetRadiativeJumpPasses = {{
     {
         "planet_radiative_jump_mantle_lateral_diffusion",
         SimulationPassKind::Process,
@@ -48,13 +48,24 @@ constexpr std::array<SimulationPassSpecification, 8> kProductionPlanetRadiativeJ
         "planet_radiative_jump_atmosphere_radiation",
         SimulationPassKind::Process,
         SimulationFieldMask::FluidDepth | SimulationFieldMask::TotalEnthalpy | SimulationFieldMask::RadiativeBudget |
-            SimulationFieldMask::PlanetaryAtmosphere,
+            SimulationFieldMask::PlanetaryAtmosphere | SimulationFieldMask::PlanetaryAtmosphereTracer,
         SimulationFieldMask::TotalEnthalpy | SimulationFieldMask::RadiativeBudget |
             SimulationFieldMask::PlanetaryAtmosphere,
         {},
         SimulationFieldMask::TotalEnthalpy,
         SimulationFieldMask::None,
         SimulationPassIdentifier::PlanetRadiativeJumpAtmosphereRadiation,
+        kPlanetRadiativeJumpGroup,
+    },
+    {
+        "planet_radiative_jump_atmosphere_tracer",
+        SimulationPassKind::Process,
+        SimulationFieldMask::PlanetaryAtmosphere | SimulationFieldMask::PlanetaryAtmosphereTracer,
+        SimulationFieldMask::PlanetaryAtmosphereTracer,
+        {"planet_radiative_jump_atmosphere_radiation"},
+        SimulationFieldMask::None,
+        SimulationFieldMask::None,
+        SimulationPassIdentifier::PlanetRadiativeJumpAtmosphereTracer,
         kPlanetRadiativeJumpGroup,
     },
     {

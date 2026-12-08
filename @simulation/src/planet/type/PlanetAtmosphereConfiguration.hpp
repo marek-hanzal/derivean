@@ -83,6 +83,27 @@ struct PlanetAtmosphereConfiguration {
     double minimumRegularizationColumnMassKilogramsPerSquareMeter = 1.0e-3;
     double referenceDynamicsWindSpeedAllowanceMetersPerSecond = 100.0;
     std::uint32_t maximumDynamicsSubstepsPerDispatch = 1024U;
+
+    // Issue #385: 2-layer conservative SCVT atmospheric tracer carrier (Zalesak 1979; LeVeque 2002;
+    // Robock 2000; Timmreck 2012) prepared for the #362/#364 two-component volcanic carrier
+    // (lower-layer fast-settling tephra + upper-layer slow stratospheric aerosol with Beer-Lambert attenuation).
+    bool enableAtmosphericTracerTransport = true;
+    // False keeps Layer 1 (tephra) and Layer 2 (stratospheric aerosol) species separate across vertical air overturning;
+    // true advects a single passive two-layer tracer across vertical overturning to preserve uniform mixing ratio.
+    bool enableVerticalTracerExchange = false;
+    // Exponential gravitational deposition timescale [s] for lower-layer tracer (<= 0.0 disables sedimentation).
+    // Default 86,400 s (1 day) reflects hours-to-days tropospheric tephra fallout (Robock 2000).
+    double lowerLayerTracerSedimentationTimescaleSeconds = 86400.0;
+    // Exponential stratospheric removal timescale [s] for upper-layer tracer (<= 0.0 disables removal).
+    // Default 31,557,600 s (1 Julian year) reflects stratospheric sulfate aerosol residence time (Robock 2000; Timmreck 2012).
+    double upperLayerTracerRemovalTimescaleSeconds = 31557600.0;
+    // Broadband shortwave Beer-Lambert specific mass extinction cross-sections [m^2/kg] (<= 0.0 disables attenuation).
+    // tau_tracer = kappa_lower * m_lower_suspended + kappa_upper * m_upper_suspended, S_effective = S_0 * exp(-tau_tracer).
+    double lowerLayerTracerShortwaveExtinctionCrossSectionSquareMetersPerKilogram = 50.0;
+    double upperLayerTracerShortwaveExtinctionCrossSectionSquareMetersPerKilogram = 3000.0;
+    // Numerical positivity floor [kg/m^2] and optical-depth ceiling preventing transcendental overflow.
+    double minimumTracerMassRegularizationKilogramsPerSquareMeter = 1.0e-12;
+    double maximumTracerOpticalDepth = 50.0;
 };
 
 } // namespace derivean::simulation::planet

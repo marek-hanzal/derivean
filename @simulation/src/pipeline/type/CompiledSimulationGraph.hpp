@@ -21,6 +21,12 @@ struct CompiledSimulationGraph {
     std::uint64_t enabledPassIdentifierMask = 0ULL;
     std::uint64_t activeDispatchPassIdentifierMask = 0ULL;
 
+    static_assert(
+        sizeof(enabledPassIdentifierMask) * 8U == kMaximumCompiledSimulationGraphPassBitCount &&
+            sizeof(activeDispatchPassIdentifierMask) * 8U == kMaximumCompiledSimulationGraphPassBitCount,
+        "CompiledSimulationGraph pass bitmasks must match kMaximumCompiledSimulationGraphPassBitCount (64)"
+    );
+
     [[nodiscard]] int findPassIndex(std::string_view identifier) const noexcept {
         for (std::size_t index = 0U; index < orderedPasses.size(); ++index) {
             if (orderedPasses[index].identifier == identifier) {

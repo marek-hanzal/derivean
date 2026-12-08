@@ -39,6 +39,8 @@ struct PlanetState {
     double cumulativeOutgassedAtmosphereEnergyJoules = 0.0;
     double cumulativeOutgassedAtmosphereSurfaceGeopotentialEnergyJoules = 0.0;
     double cumulativeAtmosphereSurfaceGeopotentialWorkJoules = 0.0;
+    double initialTotalAtmosphereTracerMassKilograms = 0.0;
+    double initialTotalAtmosphereTracerEnthalpyJoules = 0.0;
 
     std::vector<double> fluidDepthMeters;
     std::vector<double> bedrockElevationMeters;
@@ -111,6 +113,25 @@ struct PlanetState {
     std::vector<double> atmosphereCumulativeOutgassedEnthalpyJoulesPerSquareMeter;
     std::vector<double> atmosphereCumulativeSurfaceGeopotentialWorkJoulesPerSquareMeter;
     std::vector<double> atmosphereCumulativeOutgassedSurfaceGeopotentialJoulesPerSquareMeter;
+
+    // Epic #380 / #385: Authoritative per-cell 2-layer conservative SCVT atmospheric tracer carrier state
+    // (1-to-1 lossless round-trip with GpuPlanetAtmosphereTracerCellState across snapshots and resets).
+    std::vector<double> atmosphereLowerLayerSuspendedTracerMassKilogramsPerSquareMeter;
+    std::vector<double> atmosphereLowerLayerSuspendedTracerEnthalpyJoulesPerSquareMeter;
+    std::vector<double> atmosphereUpperLayerSuspendedTracerMassKilogramsPerSquareMeter;
+    std::vector<double> atmosphereUpperLayerSuspendedTracerEnthalpyJoulesPerSquareMeter;
+    std::vector<double> atmosphereLowerLayerDepositedTracerMassKilogramsPerSquareMeter;
+    std::vector<double> atmosphereLowerLayerDepositedTracerEnthalpyJoulesPerSquareMeter;
+    std::vector<double> atmosphereUpperLayerRemovedTracerMassKilogramsPerSquareMeter;
+    std::vector<double> atmosphereUpperLayerRemovedTracerEnthalpyJoulesPerSquareMeter;
+    std::vector<double> atmospherePendingLowerLayerTracerSourceMassKilogramsPerSquareMeter;
+    std::vector<double> atmospherePendingLowerLayerTracerSourceEnthalpyJoulesPerSquareMeter;
+    std::vector<double> atmospherePendingUpperLayerTracerSourceMassKilogramsPerSquareMeter;
+    std::vector<double> atmospherePendingUpperLayerTracerSourceEnthalpyJoulesPerSquareMeter;
+    std::vector<double> atmosphereCumulativeLowerLayerTracerSourceMassKilogramsPerSquareMeter;
+    std::vector<double> atmosphereCumulativeUpperLayerTracerSourceMassKilogramsPerSquareMeter;
+    std::vector<double> atmosphereCumulativeLowerLayerTracerSourceEnthalpyJoulesPerSquareMeter;
+    std::vector<double> atmosphereCumulativeUpperLayerTracerSourceEnthalpyJoulesPerSquareMeter;
 };
 
 } // namespace derivean::simulation::planet

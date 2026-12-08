@@ -3,6 +3,7 @@
 #include "gpu/type/GpuSimulationResources.hpp"
 #include "pipeline/type/SimulationPlanToggleState.hpp"
 #include "planet/atmosphere/type/AtmosphereDynamicsSubstepSchedule.hpp"
+#include "planet/type/PlanetAtmosphereTracerUniforms.hpp"
 #include "planet/type/PlanetAtmosphereUniforms.hpp"
 #include "world/type/SimulationWorldState.hpp"
 
@@ -18,14 +19,17 @@ derivean::simulation::planet::AtmosphereDynamicsSubstepSchedule planPlanetAtmosp
     double remainingStepDeltaSeconds
 ) noexcept;
 
-// Dispatches deterministic CFL-safe 2-layer SCVT atmosphere dynamics substeps (EdgeFlux -> CellUpdate)
-// ping-ponging across writable atmosphere buffer slots while preserving the protected rollback slot (#384, #299).
+// Dispatches deterministic CFL-safe 2-layer SCVT atmosphere dynamics substeps
+// (EdgeFlux -> [TracerEdgeFlux -> TracerLimiter -> TracerCellUpdate] -> CellUpdate)
+// ping-ponging across writable buffer slots while preserving protected rollback slots (#384, #385, #299).
 bool dispatchPlanetAtmosphereDynamicsSubsteps(
     SDL_GPUCommandBuffer* commandBuffer,
     GpuSimulationResources& resources,
     const engine::world::SimulationWorldState& worldState,
     const derivean::simulation::pipeline::SimulationPlanToggleState& activeProcessToggles,
     const PlanetAtmosphereUniforms& atmosphereUniforms,
+    const PlanetAtmosphereTracerUniforms& tracerUniforms,
+    bool enableHorizontalTracerAdvection,
     const derivean::simulation::planet::AtmosphereDynamicsSubstepSchedule& schedule,
     double signedCoriolisAngularVelocityRadiansPerSecond,
     bool resetPeakWaveSpeedTelemetry

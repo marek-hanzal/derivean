@@ -30,6 +30,9 @@ SimulationPlanToggleState extractSimulationPlanToggleState(
     toggleState.enableAtmosphericDynamics =
         configuration.physicsToggles.enablePlanetaryAtmosphere &&
         configuration.atmosphereConfiguration.enableAtmosphericDynamics;
+    toggleState.enableAtmosphericTracerTransport =
+        configuration.physicsToggles.enablePlanetaryAtmosphere &&
+        configuration.atmosphereConfiguration.enableAtmosphericTracerTransport;
     return toggleState;
 }
 

@@ -33,6 +33,7 @@ struct FrameSubmissionRollbackSnapshot {
 
     std::uint32_t activePlanetBufferIndex = 0U;
     std::uint32_t activePlanetAtmosphereBufferIndex = 0U;
+    std::uint32_t activePlanetAtmosphereTracerBufferIndex = 0U;
     derivean::simulation::time::SimulationClock gpuPlanetCommittedClock{};
     double gpuPlanetCommittedElapsedSeconds = 0.0;
     std::uint64_t gpuPlanetCommittedStepCount = 0ULL;

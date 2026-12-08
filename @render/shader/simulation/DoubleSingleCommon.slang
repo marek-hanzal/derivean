@@ -29,3 +29,41 @@ void addDoubleSingleFastMathSafe(inout float highPart, inout float lowPart, floa
     highPart = normalized.x;
     lowPart = normalized.y;
 }
+
+// Rounds a normalized double-single pair onto the exact IEEE-754 binary64 (53-bit) grid in pure FP32
+// and eliminates -0.0 so GPU -> double -> GPU snapshot round-trips are bit-identical across backends (#385).
+float2 canonicalizeDoubleSingleForDoubleRoundTripGpu(float2 value) {
+    float2 normalized = splitDoubleSingleSum(value.x, value.y);
+    if (normalized.x == 0.0) {
+        return float2(0.0, 0.0);
+    }
+    if (normalized.y == 0.0) {
+        return float2(normalized.x, 0.0);
+    }
+    const uint highBits = asuint(normalized.x);
+    const uint biasedHighExponent = (highBits >> 23u) & 0xFFu;
+    if (biasedHighExponent == 0u || biasedHighExponent == 255u) {
+        return normalized;
+    }
+    const int highExponent = int(biasedHighExponent) - 127;
+    const bool dropsBinade =
+        ((highBits & 0x7FFFFFu) == 0u) && (((highBits ^ asuint(normalized.y)) & 0x80000000u) != 0u);
+    const int biasExponent = highExponent - (dropsBinade ? 30 : 29);
+    if (biasExponent < -126) {
+        return normalized;
+    }
+    const float unitBias = ldexp(1.0, biasExponent);
+    if (abs(normalized.y) < unitBias) {
+        const float signedBias = (normalized.y >= 0.0) ? unitBias : -unitBias;
+        precise float biasedSum = signedBias + normalized.y;
+#ifdef DERIVEAN_DXIL
+        precise float roundedLow = biasedSum - signedBias;
+#else
+        const uint floatSignMask = 0x80000000u;
+        const float oppositeSign = asfloat(asuint(-1.0f) ^ (asuint(signedBias) & floatSignMask));
+        const float roundedLow = fma(oppositeSign, abs(signedBias), biasedSum);
+#endif
+        normalized.y = (roundedLow == 0.0) ? 0.0 : roundedLow;
+    }
+    return normalized;
+}

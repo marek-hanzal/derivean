@@ -3,6 +3,7 @@
 #include "AblationExperimentDurationContractTests.hpp"
 #include "atmosphere/AtmosphereDynamicsContractTests.hpp"
 #include "atmosphere/AtmosphereRadiationContractTests.hpp"
+#include "atmosphere/AtmosphereTracerContractTests.hpp"
 #include "CrustAgeOverlayContractTests.hpp"
 #include "DepthTargetResizeTests.hpp"
 #include "DesktopMapResizeTests.hpp"
@@ -75,11 +76,11 @@ constexpr GpuContractSuite suites[]{
     {"desktop-map-resize", "desktopMapResize313", runWindowContract<verifyDesktopMapResize>},
     {"warp", "geologicalWarp97", runDeviceContract<verifyGeologicalWarpOverlaysAndAblation97>, false, "geological"},
     {"pass-plan", "productionPassPlan136", runDeviceContract<verifyProductionPassPlanContracts136>},
-
     {"scheduler-rollback", "schedulerRollback107", runDeviceContract<clock::scheduling::verifyDesktopSchedulerRollback>},
     {"planet-authority", "planetAuthority381", runDeviceContract<verifyPlanetAuthorityAndResetRetry>},
     {"atmosphere-radiation", "atmosphereRadiation383", runDeviceContract<verifyPlanetaryAtmosphereRadiation383>, true},
     {"atmosphere-dynamics", "atmosphereDynamics384", runDeviceContract<verifyPlanetaryAtmosphereDynamics384>, true},
+    {"atmosphere-tracer", "atmosphereTracer385", runDeviceContract<verifyPlanetaryAtmosphereTracer385>, true},
     {"fast", {}, runDeviceContract<verifyFastPhysicsAndMathContracts>},
     {"gpu-runner-device-failure", {}, runDeviceContract<verifyGpuRunnerDeviceFailureContract>},
     {"live-phase-optics", {}, runDeviceContract<verifyLivePhaseOptics>},

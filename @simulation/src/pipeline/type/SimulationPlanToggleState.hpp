@@ -15,6 +15,7 @@ struct SimulationPlanToggleState {
     bool enableDifferentiationAndIsostasy = true;
     bool enablePlanetaryAtmosphere = false;
     bool enableAtmosphericDynamics = false;
+    bool enableAtmosphericTracerTransport = false;
 
     constexpr bool operator==(const SimulationPlanToggleState&) const noexcept = default;
 };

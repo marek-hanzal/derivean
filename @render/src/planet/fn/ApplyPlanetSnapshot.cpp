@@ -2,6 +2,7 @@
 #include "gpu/fn/GpuCrustAgeEncoding.hpp"
 #include "material/type/MaterialIdentifier.hpp"
 #include "planet/fn/ApplyPlanetAtmosphereSnapshot.hpp"
+#include "planet/fn/ApplyPlanetAtmosphereTracerSnapshot.hpp"
 #include "planet/fn/ComputeGpuPlanetDiagnostics.hpp"
 #include "time/fn/SimulationClockOperations.hpp"
 #include <algorithm>
@@ -24,13 +25,15 @@ bool applyPlanetSnapshotToWorldState(
     std::span<const engine::gpu::GpuPlanetCellState> snapshot,
     std::span<const engine::gpu::GpuPlanetMantleLayerState> mantleLayerSnapshot,
     std::span<const engine::gpu::GpuPlanetAtmosphereCellState> atmosphereSnapshot,
+    std::span<const engine::gpu::GpuPlanetAtmosphereTracerCellState> atmosphereTracerSnapshot,
     const PlanetReadbackMetadata& metadata
 ) {
     const std::size_t cellCount = worldState.planetGrid.totalCellCount;
     if (cellCount == 0U ||
         snapshot.size() != cellCount ||
         mantleLayerSnapshot.size() != cellCount ||
-        (!atmosphereSnapshot.empty() && atmosphereSnapshot.size() != cellCount)) {
+        (!atmosphereSnapshot.empty() && atmosphereSnapshot.size() != cellCount) ||
+        (!atmosphereTracerSnapshot.empty() && atmosphereTracerSnapshot.size() != cellCount)) {
         return false;
     }
     const double capturedElapsedTimeSeconds = derivean::simulation::time::toTotalSeconds(metadata.elapsedClock);
@@ -168,6 +171,9 @@ bool applyPlanetSnapshotToWorldState(
     if (!atmosphereSnapshot.empty()) {
         applyPlanetAtmosphereSnapshotToPlanetState(livePlanet, atmosphereSnapshot, cellCount);
     }
+    if (!atmosphereTracerSnapshot.empty()) {
+        applyPlanetAtmosphereTracerSnapshotToPlanetState(livePlanet, atmosphereTracerSnapshot, cellCount);
+    }
 
     worldState.lastSynchronizedPlanetClock = metadata.elapsedClock;
     worldState.lastSyncedPlanetTimeSeconds = capturedElapsedTimeSeconds;
@@ -179,21 +185,17 @@ bool applyPlanetSnapshotToWorldState(
         worldState.initialPlanetState.initialTotalAtmosphereSurfaceGeopotentialEnergyJoules,
         metadata.atmosphereDynamicsSubstepDurationSeconds,
         metadata.observedPeakAtmosphereWaveSpeedMetersPerSecond,
+        worldState.initialPlanetState.initialTotalAtmosphereTracerMassKilograms,
+        worldState.initialPlanetState.initialTotalAtmosphereTracerEnthalpyJoules,
     };
     worldState.latestPlanetDiagnostics = computeGpuPlanetDiagnostics(
-        worldState.planetGrid,
-        worldState.planetConfiguration,
-        snapshot,
-        mantleLayerSnapshot,
-        atmosphereSnapshot,
+        worldState.planetGrid, worldState.planetConfiguration,
+        snapshot, mantleLayerSnapshot, atmosphereSnapshot, atmosphereTracerSnapshot,
         worldState.initialPlanetState.initialTotalFluidMassKilograms,
         worldState.initialPlanetState.initialTotalThermalEnergyJoules,
         worldState.initialPlanetState.initialTotalMantleEnergyJoules,
-        initialAtmosphereBaseline,
-        metadata.elapsedClock,
-        metadata.completedStepCount,
-        metadata.continuumStepDurationSeconds,
-        worldState.efficiencyThreadPool.get()
+        initialAtmosphereBaseline, metadata.elapsedClock, metadata.completedStepCount,
+        metadata.continuumStepDurationSeconds, worldState.efficiencyThreadPool.get()
     );
     livePlanet.cumulativeRadiatedEnergyJoules = worldState.latestPlanetDiagnostics.totalRadiatedEnergyJoules;
     livePlanet.lastInstantaneousRadiatedPowerWatts = worldState.latestPlanetDiagnostics.instantaneousRadiatedPowerWatts;
@@ -220,14 +222,25 @@ bool applyPlanetSnapshotToWorldState(
     engine::world::SimulationWorldState& worldState,
     std::span<const engine::gpu::GpuPlanetCellState> snapshot,
     std::span<const engine::gpu::GpuPlanetMantleLayerState> mantleLayerSnapshot,
+    std::span<const engine::gpu::GpuPlanetAtmosphereCellState> atmosphereSnapshot,
     const PlanetReadbackMetadata& metadata
 ) {
     return applyPlanetSnapshotToWorldState(
-        worldState,
-        snapshot,
-        mantleLayerSnapshot,
+        worldState, snapshot, mantleLayerSnapshot, atmosphereSnapshot,
+        std::span<const engine::gpu::GpuPlanetAtmosphereTracerCellState>{}, metadata
+    );
+}
+
+bool applyPlanetSnapshotToWorldState(
+    engine::world::SimulationWorldState& worldState,
+    std::span<const engine::gpu::GpuPlanetCellState> snapshot,
+    std::span<const engine::gpu::GpuPlanetMantleLayerState> mantleLayerSnapshot,
+    const PlanetReadbackMetadata& metadata
+) {
+    return applyPlanetSnapshotToWorldState(
+        worldState, snapshot, mantleLayerSnapshot,
         std::span<const engine::gpu::GpuPlanetAtmosphereCellState>{},
-        metadata
+        std::span<const engine::gpu::GpuPlanetAtmosphereTracerCellState>{}, metadata
     );
 }
 

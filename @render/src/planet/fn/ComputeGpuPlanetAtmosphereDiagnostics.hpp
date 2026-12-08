@@ -19,6 +19,8 @@ struct AtmosphereInitialEnergyBaseline {
     double initialTotalAtmosphereSurfaceGeopotentialEnergyJoules = 0.0;
     double lastAtmosphereDynamicsSubstepSeconds = 0.0;
     double observedPeakAtmosphereWaveSpeedMetersPerSecond = 0.0;
+    double initialTotalAtmosphereTracerMassKilograms = 0.0;
+    double initialTotalAtmosphereTracerEnthalpyJoules = 0.0;
 };
 
 // Reduces GPU 2-layer atmosphere state into PlanetDiagnostics and closes the full hydrostatic

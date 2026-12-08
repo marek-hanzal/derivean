@@ -6,6 +6,7 @@
 #include "time/fn/SimulationClockOperations.hpp"
 #include <algorithm>
 #include <cmath>
+#include "planet/fn/BuildPlanetAtmosphereTracerUniforms.hpp"
 #include "planet/fn/BuildPlanetAtmosphereUniforms.hpp"
 #include "planet/fn/BuildRadiativeJumpUniforms.hpp"
 
@@ -35,6 +36,7 @@ bool dispatchPlanetRadiativeCoolingPass(
     bool radiativeCoolingActive = false;
     bool solarInsolationActive = false;
     bool atmosphereRadiationActive = false;
+    bool atmosphereTracerActive = false;
     bool radiogenicHeatingActive = false;
     bool interiorGeothermalActive = false;
     bool equilibrationActive = false;
@@ -65,6 +67,10 @@ bool dispatchPlanetRadiativeCoolingPass(
                 break;
             case derivean::simulation::pipeline::SimulationPassIdentifier::PlanetRadiativeJumpAtmosphereRadiation:
                 atmosphereRadiationActive = true;
+                executedPassMask |= derivean::simulation::pipeline::simulationPassIdentifierBit(passIdentifier);
+                break;
+            case derivean::simulation::pipeline::SimulationPassIdentifier::PlanetRadiativeJumpAtmosphereTracer:
+                atmosphereTracerActive = true;
                 executedPassMask |= derivean::simulation::pipeline::simulationPassIdentifierBit(passIdentifier);
                 break;
             case derivean::simulation::pipeline::SimulationPassIdentifier::PlanetRadiativeJumpRadiogenicHeating:
@@ -100,6 +106,8 @@ bool dispatchPlanetRadiativeCoolingPass(
         resolvedToggleState.enableRadiativeCoolingToSpace = radiativeCoolingActive;
         resolvedToggleState.enableSolarInsolation = solarInsolationActive;
         resolvedToggleState.enablePlanetaryAtmosphere = atmosphereRadiationActive;
+        resolvedToggleState.enableAtmosphericTracerTransport =
+            atmosphereRadiationActive && atmosphereTracerActive;
         resolvedToggleState.enableInteriorGeothermalHeat = interiorGeothermalActive;
         resolvedToggleState.enableRadiogenicDecay = radiogenicHeatingActive;
         resolvedToggleState.enableCrustalGrowth =
@@ -110,17 +118,19 @@ bool dispatchPlanetRadiativeCoolingPass(
         resolvedToggleState.enableDifferentiationAndIsostasy = interiorGeothermalActive && differentiationActive;
         const std::uint32_t nextPlanetIndex = selectWritablePlanetBufferIndex(resources);
         const std::uint32_t nextAtmosphereIndex = selectWritablePlanetAtmosphereBufferIndex(resources);
-        SDL_GPUStorageBufferReadWriteBinding planetBindings[3] = {
+        const std::uint32_t nextTracerIndex = selectWritablePlanetAtmosphereTracerBufferIndex(resources);
+        SDL_GPUStorageBufferReadWriteBinding planetBindings[4] = {
             SDL_GPUStorageBufferReadWriteBinding{resources.planetCellStateBuffers[nextPlanetIndex], false},
             SDL_GPUStorageBufferReadWriteBinding{resources.planetMantleLayerBuffers[nextPlanetIndex], false},
             SDL_GPUStorageBufferReadWriteBinding{resources.planetAtmosphereCellStateBuffers[nextAtmosphereIndex], false},
+            SDL_GPUStorageBufferReadWriteBinding{resources.planetAtmosphereTracerCellStateBuffers[nextTracerIndex], false},
         };
-        SDL_GPUComputePass* jumpPass = SDL_BeginGPUComputePass(commandBuffer, nullptr, 0U, planetBindings, 3U);
+        SDL_GPUComputePass* jumpPass = SDL_BeginGPUComputePass(commandBuffer, nullptr, 0U, planetBindings, 4U);
         if (jumpPass == nullptr) {
             return false;
         }
         SDL_BindGPUComputePipeline(jumpPass, resources.planetRadiativeJumpPipeline);
-        SDL_GPUBuffer* readOnlyBuffers[7] = {
+        SDL_GPUBuffer* readOnlyBuffers[8] = {
             resources.materialTableBuffer,
             resources.planetTopologyBuffer,
             resources.planetEdgeBuffer,
@@ -128,8 +138,9 @@ bool dispatchPlanetRadiativeCoolingPass(
             resources.planetMantleLayerBuffers[resources.activePlanetBufferIndex],
             resources.planetMantleDiffusionAccumulationBuffer,
             resources.planetAtmosphereCellStateBuffers[resources.activePlanetAtmosphereBufferIndex],
+            resources.planetAtmosphereTracerCellStateBuffers[resources.activePlanetAtmosphereTracerBufferIndex],
         };
-        SDL_BindGPUComputeStorageBuffers(jumpPass, 0U, readOnlyBuffers, 7U);
+        SDL_BindGPUComputeStorageBuffers(jumpPass, 0U, readOnlyBuffers, 8U);
 
         RadiativeJumpUniforms jumpUniforms = buildRadiativeJumpUniforms(
             resources.planetCellCount,
@@ -145,12 +156,16 @@ bool dispatchPlanetRadiativeCoolingPass(
         }
         const PlanetAtmosphereUniforms atmosphereUniforms =
             buildPlanetAtmosphereUniforms(worldState.planetConfiguration, resolvedToggleState);
+        const PlanetAtmosphereTracerUniforms tracerUniforms =
+            buildPlanetAtmosphereTracerUniforms(worldState.planetConfiguration, resolvedToggleState);
         SDL_PushGPUComputeUniformData(commandBuffer, 0U, &jumpUniforms, sizeof(jumpUniforms));
         SDL_PushGPUComputeUniformData(commandBuffer, 1U, &atmosphereUniforms, sizeof(atmosphereUniforms));
+        SDL_PushGPUComputeUniformData(commandBuffer, 2U, &tracerUniforms, sizeof(tracerUniforms));
         SDL_DispatchGPUCompute(jumpPass, (resources.planetCellCount + 63U) / 64U, 1U, 1U);
         SDL_EndGPUComputePass(jumpPass);
         resources.activePlanetBufferIndex = nextPlanetIndex;
         resources.activePlanetAtmosphereBufferIndex = nextAtmosphereIndex;
+        resources.activePlanetAtmosphereTracerBufferIndex = nextTracerIndex;
     }
     resources.executionDispatchTrace.lastPlanetRadiativeJumpPassMask = executedPassMask;
     resources.gpuPlanetCommittedClock =

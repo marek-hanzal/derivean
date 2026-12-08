@@ -1,12 +1,16 @@
-// Deep-time planetary cell update. The interval forcing, atmosphere, mantle exchange, and committed material state use a single cell snapshot. (594 lines)
+// Deep-time planetary cell update. The interval forcing, atmosphere, mantle exchange, and committed material state use a single cell snapshot. (663 lines)
 #include "simulation/PlanetMantleLayerState.slang"
 #include "simulation/atmosphere/AtmosphereEnergyAccounting.slang"
 #include "simulation/atmosphere/AtmosphereGeopotentialAccounting.slang"
 #include "simulation/atmosphere/PlanetAtmosphereCellState.slang"
+#include "simulation/atmosphere/PlanetAtmosphereTracerCellState.slang"
+#include "simulation/atmosphere/PlanetAtmosphereTracerTransportCommon.slang"
+#include "simulation/atmosphere/PlanetAtmosphereTracerUniforms.slang"
 #include "simulation/atmosphere/PlanetAtmosphereUniforms.slang"
 #include "simulation/atmosphere/TwoLayerAtmosphereColumnDriver.slang"
 #include "simulation/atmosphere/TwoLayerAtmosphereDiagnostics.slang"
 #include "simulation/DoubleSingleCommon.slang"
+#include "simulation/insolation/AerosolSolarAttenuation.slang"
 #include "simulation/insolation/SolarArcInsolation.slang"
 #include "simulation/interior/CrustDifferentiation.slang"
 #include "simulation/interior/InteriorColumnStep.slang"
@@ -39,6 +43,7 @@ struct PlanetMantleDiffusionState {
 #ifdef DERIVEAN_DXIL
 ConstantBuffer<RadiativeJumpUniforms> uniforms : register(b0, space2);
 ConstantBuffer<PlanetAtmosphereUniforms> atmosphereUniforms : register(b1, space2);
+ConstantBuffer<PlanetAtmosphereTracerUniforms> tracerUniforms : register(b2, space2);
 StructuredBuffer<GpuMaterialParameters> materialTable : register(t0, space0);
 StructuredBuffer<PlanetCellTopology> planetTopology : register(t1, space0);
 StructuredBuffer<PlanetEdgeGeometry> planetEdges : register(t2, space0);
@@ -46,12 +51,15 @@ StructuredBuffer<PlanetCellState> planetCellStatesInput : register(t3, space0);
 StructuredBuffer<PlanetMantleLayerState> planetMantleLayerStatesInput : register(t4, space0);
 StructuredBuffer<PlanetMantleDiffusionState> planetMantleDiffusionIncrements : register(t5, space0);
 StructuredBuffer<PlanetAtmosphereCellState> planetAtmosphereCellStatesInput : register(t6, space0);
+StructuredBuffer<PlanetAtmosphereTracerCellState> planetAtmosphereTracerCellStatesInput : register(t7, space0);
 RWStructuredBuffer<PlanetCellState> planetCellStatesOutput : register(u0, space1);
 RWStructuredBuffer<PlanetMantleLayerState> planetMantleLayerStatesOutput : register(u1, space1);
 RWStructuredBuffer<PlanetAtmosphereCellState> planetAtmosphereCellStatesOutput : register(u2, space1);
+RWStructuredBuffer<PlanetAtmosphereTracerCellState> planetAtmosphereTracerCellStatesOutput : register(u3, space1);
 #else
 ConstantBuffer<RadiativeJumpUniforms> uniforms;
 ConstantBuffer<PlanetAtmosphereUniforms> atmosphereUniforms;
+ConstantBuffer<PlanetAtmosphereTracerUniforms> tracerUniforms;
 StructuredBuffer<GpuMaterialParameters> materialTable;
 StructuredBuffer<PlanetCellTopology> planetTopology;
 StructuredBuffer<PlanetEdgeGeometry> planetEdges;
@@ -59,9 +67,11 @@ StructuredBuffer<PlanetCellState> planetCellStatesInput;
 StructuredBuffer<PlanetMantleLayerState> planetMantleLayerStatesInput;
 StructuredBuffer<PlanetMantleDiffusionState> planetMantleDiffusionIncrements;
 StructuredBuffer<PlanetAtmosphereCellState> planetAtmosphereCellStatesInput;
+StructuredBuffer<PlanetAtmosphereTracerCellState> planetAtmosphereTracerCellStatesInput;
 RWStructuredBuffer<PlanetCellState> planetCellStatesOutput;
 RWStructuredBuffer<PlanetMantleLayerState> planetMantleLayerStatesOutput;
 RWStructuredBuffer<PlanetAtmosphereCellState> planetAtmosphereCellStatesOutput;
+RWStructuredBuffer<PlanetAtmosphereTracerCellState> planetAtmosphereTracerCellStatesOutput;
 #endif
 
 [shader("compute")]
@@ -75,10 +85,12 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
     PlanetCellState cellState = planetCellStatesInput[cellIndex];
     const PlanetMantleLayerState currentMantleLayer = planetMantleLayerStatesInput[cellIndex];
     PlanetAtmosphereCellState atmosphereState = planetAtmosphereCellStatesInput[cellIndex];
+    PlanetAtmosphereTracerCellState tracerState = planetAtmosphereTracerCellStatesInput[cellIndex];
     if (uniforms.jumpDeltaSeconds <= 0.0) {
         planetCellStatesOutput[cellIndex] = cellState;
         planetMantleLayerStatesOutput[cellIndex] = currentMantleLayer;
         planetAtmosphereCellStatesOutput[cellIndex] = atmosphereState;
+        planetAtmosphereTracerCellStatesOutput[cellIndex] = tracerState;
         return;
     }
     const uint interiorFlags = uint(uniforms.interiorConvectionParameters.w + 0.5);
@@ -87,6 +99,7 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
     const bool applySolarInsolation = uniforms.sunDirectionAndSolarConstant.w > 0.0;
     const bool atmosphereEnabled = (atmosphereUniforms.atmosphereFlagsAndThermodynamics.x > 0.5);
     const float atmosphereSurfaceGravity = max(atmosphereUniforms.atmosphereGravityAndReserved.x, 0.0);
+    const bool tracerEnabled = atmosphereEnabled && (tracerUniforms.tracerFlagsAndTimescales.x > 0.5);
     if (atmosphereEnabled) {
         const float pendingOutgassingMass = max(0.0, atmosphereState.outgassingSourceAndInstantaneousFluxes.x);
         consumeAtmosphereOutgassingSourceGpu(atmosphereState);
@@ -99,12 +112,17 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
             );
         }
     }
-    const float totalAtmosphereColumnMass =
-        max(0.0, atmosphereState.layerColumnMassDoubleSingle.x + atmosphereState.layerColumnMassDoubleSingle.y) +
+    const float lowerAtmosphereColumnMass =
+        max(0.0, atmosphereState.layerColumnMassDoubleSingle.x + atmosphereState.layerColumnMassDoubleSingle.y);
+    const float upperAtmosphereColumnMass =
         max(0.0, atmosphereState.layerColumnMassDoubleSingle.z + atmosphereState.layerColumnMassDoubleSingle.w);
+    const float totalAtmosphereColumnMass = lowerAtmosphereColumnMass + upperAtmosphereColumnMass;
     const bool atmosphereActive = atmosphereEnabled && (totalAtmosphereColumnMass > 0.0);
+    if (tracerEnabled) {
+        consumePendingTracerSourcesGpu(lowerAtmosphereColumnMass, upperAtmosphereColumnMass, tracerState);
+    }
     if (!enableGeothermalExchange && !applyRadiativeCooling && !applySolarInsolation && !atmosphereActive) {
-        // With no surface thermal forcing or active atmosphere the whole mantle is an insulated reservoir.
+        // With no surface thermal forcing or active atmosphere the whole mantle is an insulated reservoir (#383 P3).
         applyRadiogenicMantleHeatingGpu(
             uniforms.interiorReservoirParameters.w,
             cellState.interiorThermalState.x,
@@ -118,6 +136,7 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
         planetCellStatesOutput[cellIndex] = cellState;
         planetMantleLayerStatesOutput[cellIndex] = currentMantleLayer;
         planetAtmosphereCellStatesOutput[cellIndex] = atmosphereState;
+        planetAtmosphereTracerCellStatesOutput[cellIndex] = tracerState;
         return;
     }
     const uint currentMaterialIndex = min(uint(cellState.substrateAndMaterial.z + 0.5), 127u);
@@ -166,6 +185,30 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
                 uniforms.solarArcPhaseParameters,
                 uniforms.solarArcGeometryParameters
             );
+            if (tracerEnabled && continuousIncidentSolarFlux > 0.0) {
+                const float initialLowerSuspendedTracerMass = max(
+                    0.0,
+                    tracerState.lowerSuspendedMassAndEnthalpyDoubleSingle.x +
+                        tracerState.lowerSuspendedMassAndEnthalpyDoubleSingle.y
+                );
+                const float initialUpperSuspendedTracerMass = max(
+                    0.0,
+                    tracerState.upperSuspendedMassAndEnthalpyDoubleSingle.x +
+                        tracerState.upperSuspendedMassAndEnthalpyDoubleSingle.y
+                );
+                const float meanSolarTransmittance = computeTimeAveragedBeerLambertSolarTransmittanceGpu(
+                    initialLowerSuspendedTracerMass,
+                    initialUpperSuspendedTracerMass,
+                    tracerUniforms.tracerOpticsAndBounds.x,
+                    tracerUniforms.tracerOpticsAndBounds.y,
+                    tracerUniforms.tracerFlagsAndTimescales.y,
+                    tracerUniforms.tracerFlagsAndTimescales.z,
+                    tracerUniforms.tracerOpticsAndBounds.w,
+                    uniforms.jumpDeltaSeconds
+                );
+                continuousIncidentSolarFlux =
+                    applyBeerLambertSolarAttenuationGpu(continuousIncidentSolarFlux, meanSolarTransmittance);
+            }
         }
         advanceTwoLayerAtmosphereColumnGpu(
             atmosphereUniforms,
@@ -589,6 +632,32 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
     outputMantleLayer.massConservationState = massConservationState;
     outputMantleLayer.meltDepletionAndReplenishmentState = meltDepletionAndReplenishmentState;
     outputMantleLayer.replenishedMeltDepletionState = replenishedMeltDepletionState;
+    if (tracerEnabled) {
+        float2 lowerSuspendedMass = tracerState.lowerSuspendedMassAndEnthalpyDoubleSingle.xy;
+        float2 lowerSuspendedEnthalpy = tracerState.lowerSuspendedMassAndEnthalpyDoubleSingle.zw;
+        float2 upperSuspendedMass = tracerState.upperSuspendedMassAndEnthalpyDoubleSingle.xy;
+        float2 upperSuspendedEnthalpy = tracerState.upperSuspendedMassAndEnthalpyDoubleSingle.zw;
+        float2 lowerDepositedMass = tracerState.lowerDepositedMassAndEnthalpyDoubleSingle.xy;
+        float2 lowerDepositedEnthalpy = tracerState.lowerDepositedMassAndEnthalpyDoubleSingle.zw;
+        float2 upperRemovedMass = tracerState.upperRemovedMassAndEnthalpyDoubleSingle.xy;
+        float2 upperRemovedEnthalpy = tracerState.upperRemovedMassAndEnthalpyDoubleSingle.zw;
+        applyConservativeTracerRemovalGpu(
+            uniforms.jumpDeltaSeconds, tracerUniforms.tracerFlagsAndTimescales.y,
+            lowerSuspendedMass, lowerSuspendedEnthalpy, lowerDepositedMass, lowerDepositedEnthalpy
+        );
+        applyConservativeTracerRemovalGpu(
+            uniforms.jumpDeltaSeconds, tracerUniforms.tracerFlagsAndTimescales.z,
+            upperSuspendedMass, upperSuspendedEnthalpy, upperRemovedMass, upperRemovedEnthalpy
+        );
+        tracerState.lowerSuspendedMassAndEnthalpyDoubleSingle = float4(lowerSuspendedMass, lowerSuspendedEnthalpy);
+        tracerState.upperSuspendedMassAndEnthalpyDoubleSingle = float4(upperSuspendedMass, upperSuspendedEnthalpy);
+        tracerState.lowerDepositedMassAndEnthalpyDoubleSingle = float4(lowerDepositedMass, lowerDepositedEnthalpy);
+        tracerState.upperRemovedMassAndEnthalpyDoubleSingle = float4(upperRemovedMass, upperRemovedEnthalpy);
+    }
+
     planetMantleLayerStatesOutput[cellIndex] = outputMantleLayer;
+    canonicalizePlanetAtmosphereCellStateGpu(atmosphereState);
     planetAtmosphereCellStatesOutput[cellIndex] = atmosphereState;
+    canonicalizePlanetAtmosphereTracerCellStateGpu(tracerState);
+    planetAtmosphereTracerCellStatesOutput[cellIndex] = tracerState;
 }

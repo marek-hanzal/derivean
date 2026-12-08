@@ -3,6 +3,7 @@
 #include "material/fn/BlackbodyRadiation.hpp"
 #include "material/fn/MaterialCatalog.hpp"
 #include "planet/atmosphere/fn/AtmosphereThermodynamics.hpp"
+#include "planet/atmosphere/fn/AtmosphereTracerContract.hpp"
 #include "planet/atmosphere/fn/TwoLayerGreyRadiationContract.hpp"
 
 #include <algorithm>
@@ -38,6 +39,7 @@ void initializePlanetAtmosphere(
     state.atmosphereCumulativeOutgassedEnthalpyJoulesPerSquareMeter.assign(totalCellCount, 0.0);
     state.atmosphereCumulativeSurfaceGeopotentialWorkJoulesPerSquareMeter.assign(totalCellCount, 0.0);
     state.atmosphereCumulativeOutgassedSurfaceGeopotentialJoulesPerSquareMeter.assign(totalCellCount, 0.0);
+    resetPlanetAtmosphereTracerStateVectors(state, totalCellCount);
 
     state.surfaceAtmosphericPressurePascals = 0.0;
     state.initialTotalAtmosphereMassKilograms = 0.0;

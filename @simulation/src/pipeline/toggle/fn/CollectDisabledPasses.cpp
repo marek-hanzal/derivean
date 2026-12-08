@@ -22,7 +22,7 @@ std::vector<std::string_view> collectDisabledProcessesForPlanetStep(
     std::span<const SimulationPassSpecification> passSpecifications
 ) {
     std::vector<std::string_view> disabledIdentifiers;
-    disabledIdentifiers.reserve(10U);
+    disabledIdentifiers.reserve(13U);
     if (!toggleState.enableTwoLayerMantleConvection && containsIdentifier(passSpecifications, "planet_mantle_lateral_diffusion")) {
         disabledIdentifiers.push_back("planet_mantle_lateral_diffusion");
     }
@@ -52,6 +52,20 @@ std::vector<std::string_view> collectDisabledProcessesForPlanetStep(
         containsIdentifier(passSpecifications, "planet_atmosphere_edge_flux")) {
         disabledIdentifiers.push_back("planet_atmosphere_edge_flux");
     }
+    const bool enableHorizontalTracerAdvection =
+        toggleState.enableAtmosphericDynamics && toggleState.enableAtmosphericTracerTransport;
+    if (!enableHorizontalTracerAdvection &&
+        containsIdentifier(passSpecifications, "planet_atmosphere_tracer_edge_flux")) {
+        disabledIdentifiers.push_back("planet_atmosphere_tracer_edge_flux");
+    }
+    if (!enableHorizontalTracerAdvection &&
+        containsIdentifier(passSpecifications, "planet_atmosphere_tracer_limiter")) {
+        disabledIdentifiers.push_back("planet_atmosphere_tracer_limiter");
+    }
+    if (!toggleState.enableAtmosphericTracerTransport &&
+        containsIdentifier(passSpecifications, "planet_atmosphere_tracer_cell_update")) {
+        disabledIdentifiers.push_back("planet_atmosphere_tracer_cell_update");
+    }
     if (!toggleState.enableAtmosphericDynamics &&
         containsIdentifier(passSpecifications, "planet_atmosphere_cell_update")) {
         disabledIdentifiers.push_back("planet_atmosphere_cell_update");
@@ -64,7 +78,7 @@ std::vector<std::string_view> collectDisabledProcessesForPlanetRadiativeJump(
     std::span<const SimulationPassSpecification> passSpecifications
 ) {
     std::vector<std::string_view> disabledIdentifiers;
-    disabledIdentifiers.reserve(7U);
+    disabledIdentifiers.reserve(8U);
     if (!toggleState.enableTwoLayerMantleConvection &&
         containsIdentifier(passSpecifications, "planet_radiative_jump_mantle_lateral_diffusion")) {
         disabledIdentifiers.push_back("planet_radiative_jump_mantle_lateral_diffusion");
@@ -78,6 +92,10 @@ std::vector<std::string_view> collectDisabledProcessesForPlanetRadiativeJump(
     if (!toggleState.enablePlanetaryAtmosphere &&
         containsIdentifier(passSpecifications, "planet_radiative_jump_atmosphere_radiation")) {
         disabledIdentifiers.push_back("planet_radiative_jump_atmosphere_radiation");
+    }
+    if (!toggleState.enableAtmosphericTracerTransport &&
+        containsIdentifier(passSpecifications, "planet_radiative_jump_atmosphere_tracer")) {
+        disabledIdentifiers.push_back("planet_radiative_jump_atmosphere_tracer");
     }
     if (!toggleState.enableRadiogenicDecay && containsIdentifier(passSpecifications, "planet_radiative_jump_radiogenic_heating")) {
         disabledIdentifiers.push_back("planet_radiative_jump_radiogenic_heating");

@@ -131,14 +131,14 @@ bool verifyOrdinaryFailuresAndSelectedAndHealthyRuns(const GpuContractContext& c
         }
     }
 
-    // Healthy full run preserves exact 27-suite production order with zero device-health probes between passing suites.
+    // Healthy full run preserves exact 28-suite production order with zero device-health probes between passing suites.
     {
         constexpr std::array<GpuContractSuite, 3> suites{{
             {"first", "firstLabel", recordFirstRunnerSuitePass, true},
             {"second", "secondLabel", recordSecondRunnerSuitePass, false},
             {"third", "thirdLabel", recordThirdRunnerSuitePass, true},
         }};
-        constexpr std::array<std::string_view, 27> expectedProductionFullLabels{{
+        constexpr std::array<std::string_view, 28> expectedProductionFullLabels{{
             "depthTargetResize296",
             "radiativeSlice1And76",
             "radiativePhaseBoundary352",
@@ -166,6 +166,7 @@ bool verifyOrdinaryFailuresAndSelectedAndHealthyRuns(const GpuContractContext& c
             "planetAuthority381",
             "atmosphereRadiation383",
             "atmosphereDynamics384",
+            "atmosphereTracer385",
         }};
         GpuRunnerContractCounters counters{};
         activeRunnerContractCounters() = &counters;
@@ -194,7 +195,7 @@ bool verifyOrdinaryFailuresAndSelectedAndHealthyRuns(const GpuContractContext& c
             results.summaryResults.size() == 2U &&
             productionOrderMatches;
         if (!passed) {
-            std::fprintf(stderr, "[test-386] FAIL: healthy async order and 27-suite production scope check\n");
+            std::fprintf(stderr, "[test-386] FAIL: healthy async order and 28-suite production scope check\n");
             return false;
         }
     }

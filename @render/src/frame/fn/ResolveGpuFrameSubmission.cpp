@@ -16,6 +16,7 @@ void resolveGpuFrameSubmissionFence(
     resources.activeRecordingCommandBuffer = nullptr;
     resources.protectedPreRecordPlanetBufferIndex = GpuSimulationResources::kPlanetBufferSlotCount;
     resources.protectedPreRecordPlanetAtmosphereBufferIndex = GpuSimulationResources::kPlanetBufferSlotCount;
+    resources.protectedPreRecordPlanetAtmosphereTracerBufferIndex = GpuSimulationResources::kPlanetBufferSlotCount;
     const auto recordedPlanetReadback = std::exchange(resources.recordedPlanetReadback, std::nullopt);
     if (submittedFence == nullptr) {
         const bool retryPlanetReadback =

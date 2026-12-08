@@ -22,12 +22,24 @@ constexpr std::uint64_t kPlanetStepDispatchBindings = dispatchIdentifierRange(
 ) | simulationPassIdentifierBit(SimulationPassIdentifier::PlanetRadiogenicHeating) |
     simulationPassIdentifierBit(SimulationPassIdentifier::PlanetAtmosphereRadiation) |
     simulationPassIdentifierBit(SimulationPassIdentifier::PlanetAtmosphereEdgeFlux) |
-    simulationPassIdentifierBit(SimulationPassIdentifier::PlanetAtmosphereCellUpdate);
+    simulationPassIdentifierBit(SimulationPassIdentifier::PlanetAtmosphereCellUpdate) |
+    simulationPassIdentifierBit(SimulationPassIdentifier::PlanetAtmosphereTracerEdgeFlux) |
+    simulationPassIdentifierBit(SimulationPassIdentifier::PlanetAtmosphereTracerLimiter) |
+    simulationPassIdentifierBit(SimulationPassIdentifier::PlanetAtmosphereTracerCellUpdate);
 constexpr std::uint64_t kPlanetJumpDispatchBindings = dispatchIdentifierRange(
     SimulationPassIdentifier::PlanetRadiativeJumpMantleLateralDiffusion,
     SimulationPassIdentifier::PlanetRadiativeJumpDifferentiationAndIsostasy
 ) | simulationPassIdentifierBit(SimulationPassIdentifier::PlanetRadiativeJumpRadiogenicHeating) |
-    simulationPassIdentifierBit(SimulationPassIdentifier::PlanetRadiativeJumpAtmosphereRadiation);
+    simulationPassIdentifierBit(SimulationPassIdentifier::PlanetRadiativeJumpAtmosphereRadiation) |
+    simulationPassIdentifierBit(SimulationPassIdentifier::PlanetRadiativeJumpAtmosphereTracer);
+static_assert(
+    (kPlanetStepDispatchBindings & kPlanetJumpDispatchBindings) == 0ULL,
+    "PlanetStep and PlanetRadiativeJump must occupy disjoint bits inside the 64-bit CompiledSimulationGraph mask"
+);
+static_assert(
+    (kPlanetStepDispatchBindings | kPlanetJumpDispatchBindings) != 0ULL,
+    "Production pass dispatch bindings must be non-empty"
+);
 std::string findGraphDispatchBindingError(
     const CompiledSimulationGraph& graph,
     std::string_view graphName,

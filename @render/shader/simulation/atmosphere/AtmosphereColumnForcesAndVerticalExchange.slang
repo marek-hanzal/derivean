@@ -32,8 +32,7 @@ void applyAtmosphereDragDampingGpu(
             sqrt(lowerWindSpeed * lowerWindSpeed + minimumSurfaceWindSpeed * minimumSurfaceWindSpeed);
         const float estimatedLowerTemperature = max(
             ((lowerTotalEnergyDoubleSingle.x + lowerTotalEnergyDoubleSingle.y) -
-             0.5 * dot(lowerMomentum, lowerMomentum) / lowerMass) /
-                (lowerMass * specificHeatCapacity),
+             0.5 * dot(lowerMomentum, lowerMomentum) / lowerMass) / (lowerMass * specificHeatCapacity),
             max(minimumAtmosphereTemperature, 1.0)
         );
         const float nearSurfaceAirDensity = computeAtmosphereNearSurfaceAirDensityGpu(
@@ -58,10 +57,30 @@ void applyAtmosphereDragDampingGpu(
     }
 }
 
+// Computes conservative vertical air mass overturning transfer deltaMassLowerToUpper [kg/m^2] in 48-bit
+// double-single so resting hydrostatic columns have zero vertical drift and tracer exchange shares
+// the exact same vertical air transfer (#384, #385).
+float computeAtmosphereVerticalOverturningMassTransferGpu(
+    PlanetAtmosphereDynamicsUniforms dynamicsUniforms, float2 lowerMassDoubleSingle, float2 upperMassDoubleSingle
+) {
+    const float lowerMass = max(0.0, lowerMassDoubleSingle.x + lowerMassDoubleSingle.y);
+    const float upperMass = max(0.0, upperMassDoubleSingle.x + upperMassDoubleSingle.y);
+    const float verticalMassTimescaleSeconds = dynamicsUniforms.verticalExchangeParameters.y;
+    if ((lowerMass <= 0.0 && upperMass <= 0.0) || verticalMassTimescaleSeconds <= 0.0 || dynamicsUniforms.substepDeltaSeconds <= 0.0) {
+        return 0.0;
+    }
+    const float targetLowerFraction = clamp(dynamicsUniforms.verticalExchangeParameters.x, 0.01, 0.99);
+    const float2 massExcessDoubleSingle = subtractDoubleSinglePairGpu(
+        multiplyDoubleSinglePairGpu(float2(1.0 - targetLowerFraction, 0.0), lowerMassDoubleSingle),
+        multiplyDoubleSinglePairGpu(float2(targetLowerFraction, 0.0), upperMassDoubleSingle)
+    );
+    const float relaxationFraction = computeOneMinusExpMinusXGpu(dynamicsUniforms.substepDeltaSeconds / verticalMassTimescaleSeconds);
+    return clamp(relaxationFraction * (massExcessDoubleSingle.x + massExcessDoubleSingle.y), -0.5 * upperMass, 0.5 * lowerMass);
+}
+
 // Conservative vertical mass overturning and turbulent momentum shear mixing closing 3D Hadley/Ferrel/polar cells.
 // Transfers exact dry-static interface enthalpy s_donor - Phi_12 (c_p*T_1 + R_d*T_1*(f(r) - ln(1+r)) on updraft,
-// c_p*T_2 + R_d*T_2 on downdraft; Suarez & Takacs 1995 §2 eq. 9, §3.2 eqs. 16-17) so adiabatic overturning
-// preserves neutral potential temperature without spurious tropical cooling or subtropical heating.
+// c_p*T_2 + R_d*T_2 on downdraft; Suarez & Takacs 1995 §2 eq. 9, §3.2 eqs. 16-17).
 void applyAtmosphereVerticalExchangeGpu(
     PlanetAtmosphereDynamicsUniforms dynamicsUniforms, PlanetAtmosphereUniforms atmosphereUniforms,
     inout float2 lowerMassDoubleSingle, inout float2 upperMassDoubleSingle,
@@ -79,74 +98,53 @@ void applyAtmosphereVerticalExchangeGpu(
     const float specificHeatCapacity = max(atmosphereUniforms.atmosphereFlagsAndThermodynamics.y, 0.0);
     const float specificGasConstant = max(atmosphereUniforms.atmosphereFlagsAndThermodynamics.z, 0.0);
     const float minimumAtmosphereTemperature = max(atmosphereUniforms.atmosphereConvectionAndBounds.z, 0.0);
-    const float verticalMassTimescaleSeconds = dynamicsUniforms.verticalExchangeParameters.y;
-    if (verticalMassTimescaleSeconds > 0.0) {
-        const float targetLowerFraction = clamp(dynamicsUniforms.verticalExchangeParameters.x, 0.01, 0.99);
-        const float2 massExcessDoubleSingle = subtractDoubleSinglePairGpu(
-            multiplyDoubleSinglePairGpu(float2(1.0 - targetLowerFraction, 0.0), lowerMassDoubleSingle),
-            multiplyDoubleSinglePairGpu(float2(targetLowerFraction, 0.0), upperMassDoubleSingle)
-        );
-        const float relaxationFraction = computeOneMinusExpMinusXGpu(substepDeltaSeconds / verticalMassTimescaleSeconds);
-        const float deltaMassLowerToUpper = clamp(
-            relaxationFraction * (massExcessDoubleSingle.x + massExcessDoubleSingle.y),
-            -0.5 * upperMass,
-            0.5 * lowerMass
-        );
-        if (deltaMassLowerToUpper != 0.0) {
-            const bool updraftLowerToUpper = (deltaMassLowerToUpper > 0.0);
-            const float donorFraction = updraftLowerToUpper
-                ? (deltaMassLowerToUpper / lowerMass)
-                : ((-deltaMassLowerToUpper) / upperMass);
-            const float3 transferredMomentum =
-                updraftLowerToUpper ? (donorFraction * lowerMomentum) : (-donorFraction * upperMomentum);
-            const float donorTotalEnergy = updraftLowerToUpper
-                ? (lowerTotalEnergyDoubleSingle.x + lowerTotalEnergyDoubleSingle.y)
-                : (upperTotalEnergyDoubleSingle.x + upperTotalEnergyDoubleSingle.y);
-            const float donorMass = updraftLowerToUpper ? lowerMass : upperMass;
-            const float donorKineticEnergy = updraftLowerToUpper
-                ? (0.5 * dot(lowerMomentum, lowerMomentum) / lowerMass)
-                : (0.5 * dot(upperMomentum, upperMomentum) / upperMass);
-            const float donorThermalEnthalpy = max(0.0, donorTotalEnergy - donorKineticEnergy);
-            const float donorTemperature = (specificHeatCapacity > 0.0)
-                ? (donorThermalEnthalpy / (donorMass * specificHeatCapacity))
-                : 0.0;
-            float transferredTotalEnergy = 0.0;
-            if (updraftLowerToUpper) {
-                const float midpointLowerMass = lowerMass - 0.5 * deltaMassLowerToUpper;
-                const float midpointUpperMass = upperMass + 0.5 * deltaMassLowerToUpper;
-                const float baroclinicWeight =
-                    computeLowerLayerBaroclinicWeightGpu(midpointLowerMass, midpointUpperMass);
-                const float interfaceThickness = computeInterfaceGeopotentialThicknessGpu(
-                    midpointLowerMass, midpointUpperMass, specificGasConstant, donorTemperature
-                );
-                const float specificThermalTransfer = clamp(
-                    specificHeatCapacity * donorTemperature +
-                        specificGasConstant * donorTemperature * baroclinicWeight - interfaceThickness,
-                    specificHeatCapacity * minimumAtmosphereTemperature,
-                    specificHeatCapacity * donorTemperature
-                );
-                transferredTotalEnergy =
-                    deltaMassLowerToUpper * specificThermalTransfer + donorFraction * donorKineticEnergy;
-            } else {
-                const float transferredMassMagnitude = -deltaMassLowerToUpper;
-                const float remainingUpperMass = upperMass - transferredMassMagnitude;
-                const float maximumThermalTransfer = max(
-                    0.0,
-                    donorThermalEnthalpy - remainingUpperMass * specificHeatCapacity * minimumAtmosphereTemperature
-                );
-                const float rawThermalTransfer =
-                    transferredMassMagnitude * (specificHeatCapacity + specificGasConstant) * donorTemperature;
-                transferredTotalEnergy = -(min(rawThermalTransfer, maximumThermalTransfer) + donorFraction * donorKineticEnergy);
-            }
-            addDoubleSingleFastMathSafe(lowerMassDoubleSingle.x, lowerMassDoubleSingle.y, -deltaMassLowerToUpper);
-            addDoubleSingleFastMathSafe(upperMassDoubleSingle.x, upperMassDoubleSingle.y, deltaMassLowerToUpper);
-            addDoubleSingleFastMathSafe(lowerTotalEnergyDoubleSingle.x, lowerTotalEnergyDoubleSingle.y, -transferredTotalEnergy);
-            addDoubleSingleFastMathSafe(upperTotalEnergyDoubleSingle.x, upperTotalEnergyDoubleSingle.y, transferredTotalEnergy);
-            lowerMomentum -= transferredMomentum;
-            upperMomentum += transferredMomentum;
-            lowerMass = max(0.0, lowerMassDoubleSingle.x + lowerMassDoubleSingle.y);
-            upperMass = max(0.0, upperMassDoubleSingle.x + upperMassDoubleSingle.y);
+    const float deltaMassLowerToUpper = computeAtmosphereVerticalOverturningMassTransferGpu(
+        dynamicsUniforms, lowerMassDoubleSingle, upperMassDoubleSingle
+    );
+    if (deltaMassLowerToUpper != 0.0) {
+        const bool updraftLowerToUpper = (deltaMassLowerToUpper > 0.0);
+        const float donorFraction = updraftLowerToUpper ? (deltaMassLowerToUpper / lowerMass) : ((-deltaMassLowerToUpper) / upperMass);
+        const float3 transferredMomentum = updraftLowerToUpper ? (donorFraction * lowerMomentum) : (-donorFraction * upperMomentum);
+        const float donorTotalEnergy = updraftLowerToUpper
+            ? (lowerTotalEnergyDoubleSingle.x + lowerTotalEnergyDoubleSingle.y)
+            : (upperTotalEnergyDoubleSingle.x + upperTotalEnergyDoubleSingle.y);
+        const float donorMass = updraftLowerToUpper ? lowerMass : upperMass;
+        const float donorKineticEnergy = updraftLowerToUpper
+            ? (0.5 * dot(lowerMomentum, lowerMomentum) / lowerMass)
+            : (0.5 * dot(upperMomentum, upperMomentum) / upperMass);
+        const float donorThermalEnthalpy = max(0.0, donorTotalEnergy - donorKineticEnergy);
+        const float donorTemperature = (specificHeatCapacity > 0.0) ? (donorThermalEnthalpy / (donorMass * specificHeatCapacity)) : 0.0;
+        float transferredTotalEnergy = 0.0;
+        if (updraftLowerToUpper) {
+            const float midpointLowerMass = lowerMass - 0.5 * deltaMassLowerToUpper;
+            const float midpointUpperMass = upperMass + 0.5 * deltaMassLowerToUpper;
+            const float baroclinicWeight = computeLowerLayerBaroclinicWeightGpu(midpointLowerMass, midpointUpperMass);
+            const float interfaceThickness = computeInterfaceGeopotentialThicknessGpu(
+                midpointLowerMass, midpointUpperMass, specificGasConstant, donorTemperature
+            );
+            const float specificThermalTransfer = clamp(
+                specificHeatCapacity * donorTemperature + specificGasConstant * donorTemperature * baroclinicWeight - interfaceThickness,
+                specificHeatCapacity * minimumAtmosphereTemperature,
+                specificHeatCapacity * donorTemperature
+            );
+            transferredTotalEnergy = deltaMassLowerToUpper * specificThermalTransfer + donorFraction * donorKineticEnergy;
+        } else {
+            const float transferredMassMagnitude = -deltaMassLowerToUpper;
+            const float remainingUpperMass = upperMass - transferredMassMagnitude;
+            const float maximumThermalTransfer = max(
+                0.0, donorThermalEnthalpy - remainingUpperMass * specificHeatCapacity * minimumAtmosphereTemperature
+            );
+            const float rawThermalTransfer = transferredMassMagnitude * (specificHeatCapacity + specificGasConstant) * donorTemperature;
+            transferredTotalEnergy = -(min(rawThermalTransfer, maximumThermalTransfer) + donorFraction * donorKineticEnergy);
         }
+        addDoubleSingleFastMathSafe(lowerMassDoubleSingle.x, lowerMassDoubleSingle.y, -deltaMassLowerToUpper);
+        addDoubleSingleFastMathSafe(upperMassDoubleSingle.x, upperMassDoubleSingle.y, deltaMassLowerToUpper);
+        addDoubleSingleFastMathSafe(lowerTotalEnergyDoubleSingle.x, lowerTotalEnergyDoubleSingle.y, -transferredTotalEnergy);
+        addDoubleSingleFastMathSafe(upperTotalEnergyDoubleSingle.x, upperTotalEnergyDoubleSingle.y, transferredTotalEnergy);
+        lowerMomentum -= transferredMomentum;
+        upperMomentum += transferredMomentum;
+        lowerMass = max(0.0, lowerMassDoubleSingle.x + lowerMassDoubleSingle.y);
+        upperMass = max(0.0, upperMassDoubleSingle.x + upperMassDoubleSingle.y);
     }
 
     const float verticalMomentumTimescaleSeconds = dynamicsUniforms.verticalExchangeParameters.z;
@@ -162,10 +160,7 @@ void applyAtmosphereVerticalExchangeGpu(
         upperMomentum += deltaMomentumLowerToUpper;
         const float lowerKineticAfterMix = 0.5 * dot(lowerMomentum, lowerMomentum) / lowerMass;
         const float upperKineticAfterMix = 0.5 * dot(upperMomentum, upperMomentum) / upperMass;
-        const float shearDissipationHeat = max(
-            0.0,
-            (lowerKineticBeforeMix + upperKineticBeforeMix) - (lowerKineticAfterMix + upperKineticAfterMix)
-        );
+        const float shearDissipationHeat = max(0.0, (lowerKineticBeforeMix + upperKineticBeforeMix) - (lowerKineticAfterMix + upperKineticAfterMix));
         const float totalEnergyShiftLowerToUpper = (upperKineticAfterMix - upperKineticBeforeMix) + 0.5 * shearDissipationHeat;
         if (totalEnergyShiftLowerToUpper != 0.0) {
             addDoubleSingleFastMathSafe(lowerTotalEnergyDoubleSingle.x, lowerTotalEnergyDoubleSingle.y, -totalEnergyShiftLowerToUpper);
@@ -240,8 +235,7 @@ void finalizeAtmosphereLayerThermodynamicsGpu(
         addDoubleSingleFastMathSafe(layerTotalEnergyDoubleSingle.x, layerTotalEnergyDoubleSingle.y, -kineticEnergy);
     }
     const float2 derivedTemperatureDoubleSingle = divideDoubleSinglePairGpu(
-        layerTotalEnergyDoubleSingle,
-        multiplyDoubleSinglePairGpu(layerMassDoubleSingle, float2(specificHeatCapacity, 0.0))
+        layerTotalEnergyDoubleSingle, multiplyDoubleSinglePairGpu(layerMassDoubleSingle, float2(specificHeatCapacity, 0.0))
     );
     derivedTemperatureKelvinOut = max(derivedTemperatureDoubleSingle.x + derivedTemperatureDoubleSingle.y, 0.0);
 }

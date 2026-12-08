@@ -5,6 +5,7 @@
 #include "planet/fn/DispatchPlanetAtmosphereDynamics.hpp"
 #include "planet/fn/DispatchRadiativeTimeJump.hpp"
 #include "planet/fn/TransferPlanetAtmosphereSnapshot.hpp"
+#include "planet/fn/TransferPlanetAtmosphereTracerSnapshot.hpp"
 #include "planet/fn/TransferPlanetSnapshot.hpp"
 #include "planet/fn/ReadPlanetState.hpp"
 #include "gpu/fn/ReleaseGpuSimulationResources.hpp"
@@ -120,6 +121,28 @@ bool GpuSimulationEngine::downloadActivePlanetAtmosphereStates(
         residentAtmosphereBufferIndex,
         outputPlanetAtmosphereCellStates.data(),
         atmosphereStateByteCount
+    );
+}
+
+bool GpuSimulationEngine::downloadActivePlanetAtmosphereTracerStates(
+    std::vector<engine::gpu::GpuPlanetAtmosphereTracerCellState>& outputPlanetAtmosphereTracerCellStates,
+    SDL_GPUCommandBuffer* unsubmittedCommandBuffer
+) const {
+    if (resources_.gpuDevice == nullptr || resources_.planetCellCount == 0U) {
+        return false;
+    }
+    outputPlanetAtmosphereTracerCellStates.resize(resources_.planetCellCount);
+    const std::uint32_t tracerStateByteCount = resources_.planetCellCount *
+        static_cast<std::uint32_t>(sizeof(engine::gpu::GpuPlanetAtmosphereTracerCellState));
+    const std::uint32_t residentAtmosphereTracerBufferIndex =
+        unsubmittedCommandBuffer != nullptr && unsubmittedCommandBuffer == resources_.activeRecordingCommandBuffer
+            ? resources_.protectedPreRecordPlanetAtmosphereTracerBufferIndex
+            : resources_.activePlanetAtmosphereTracerBufferIndex;
+    return simulation::downloadPlanetAtmosphereTracerStateBlocking(
+        resources_,
+        residentAtmosphereTracerBufferIndex,
+        outputPlanetAtmosphereTracerCellStates.data(),
+        tracerStateByteCount
     );
 }
 

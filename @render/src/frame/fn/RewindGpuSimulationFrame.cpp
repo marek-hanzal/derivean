@@ -79,6 +79,7 @@ bool capturePendingFrameSubmissionSnapshot(
     snapshot.simulationRecordingRejected = false;
     snapshot.activePlanetBufferIndex = resources.activePlanetBufferIndex;
     snapshot.activePlanetAtmosphereBufferIndex = resources.activePlanetAtmosphereBufferIndex;
+    snapshot.activePlanetAtmosphereTracerBufferIndex = resources.activePlanetAtmosphereTracerBufferIndex;
     snapshot.gpuPlanetCommittedClock = resolvedGpuCommittedClock;
     snapshot.gpuPlanetCommittedElapsedSeconds =
         derivean::simulation::time::toTotalSeconds(resolvedGpuCommittedClock);
@@ -110,6 +111,7 @@ void restoreFrameSubmissionStateFromSnapshot(
 
     resources.activePlanetBufferIndex = snapshot.activePlanetBufferIndex;
     resources.activePlanetAtmosphereBufferIndex = snapshot.activePlanetAtmosphereBufferIndex;
+    resources.activePlanetAtmosphereTracerBufferIndex = snapshot.activePlanetAtmosphereTracerBufferIndex;
     resources.gpuPlanetCommittedClock = snapshot.gpuPlanetCommittedClock;
     resources.gpuPlanetCommittedElapsedSeconds = snapshot.gpuPlanetCommittedElapsedSeconds;
     resources.gpuPlanetCommittedStepCount = snapshot.gpuPlanetCommittedStepCount;

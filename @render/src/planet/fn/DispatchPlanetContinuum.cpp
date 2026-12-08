@@ -1,12 +1,14 @@
-// Cohesive planet finite-volume frame dispatch, including its validated pass order, packed uniforms, CFL-chunked atmosphere dynamics substeps, atomic slot restoration, and recorded epoch (409 lines).
+// Cohesive planet finite-volume frame dispatch, including its validated pass order, packed uniforms, CFL-chunked atmosphere dynamics/tracer substeps, atomic slot restoration, and recorded epoch (457 lines).
 #include "planet/fn/DispatchPlanetContinuum.hpp"
 #include "gpu/fn/GpuCrustAgeEncoding.hpp"
 
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
 #include "frame/fn/SimulationExecutionPlanDispatch.hpp"
 #include "pipeline/fn/CompileProductionSimulationPlan.hpp"
+#include "planet/fn/BuildPlanetAtmosphereTracerUniforms.hpp"
 #include "planet/fn/BuildPlanetAtmosphereUniforms.hpp"
 #include "planet/fn/DispatchPlanetAtmosphereDynamics.hpp"
+#include "planet/fn/DispatchPlanetAtmosphereTracer.hpp"
 #include "planet/fn/PackInteriorUniformVectors.hpp"
 #include "planet/fn/RecordPlanetWriteEpoch.hpp"
 #include "planet/mantle/fn/PlanetMantleDiffusionDispatch.hpp"
@@ -36,6 +38,9 @@ struct ResolvedPlanetStepPasses {
     bool solarInsolationActive = false;
     bool atmosphereRadiationActive = false;
     bool atmosphereEdgeFluxActive = false;
+    bool atmosphereTracerEdgeFluxActive = false;
+    bool atmosphereTracerLimiterActive = false;
+    bool atmosphereTracerCellUpdateActive = false;
     bool atmosphereCellUpdateActive = false;
     bool radiogenicHeatingActive = false;
     bool interiorGeothermalActive = false;
@@ -96,6 +101,15 @@ ResolvedPlanetStepPasses resolvePlanetStepPasses(
             case derivean::simulation::pipeline::SimulationPassIdentifier::PlanetAtmosphereEdgeFlux:
                 passes.atmosphereEdgeFluxActive = true;
                 break;
+            case derivean::simulation::pipeline::SimulationPassIdentifier::PlanetAtmosphereTracerEdgeFlux:
+                passes.atmosphereTracerEdgeFluxActive = true;
+                break;
+            case derivean::simulation::pipeline::SimulationPassIdentifier::PlanetAtmosphereTracerLimiter:
+                passes.atmosphereTracerLimiterActive = true;
+                break;
+            case derivean::simulation::pipeline::SimulationPassIdentifier::PlanetAtmosphereTracerCellUpdate:
+                passes.atmosphereTracerCellUpdateActive = true;
+                break;
             case derivean::simulation::pipeline::SimulationPassIdentifier::PlanetAtmosphereCellUpdate:
                 passes.atmosphereCellUpdateActive = true;
                 break;
@@ -119,6 +133,10 @@ void restorePreRecordPlanetResources(GpuSimulationResources& resources) noexcept
     }
     if (resources.protectedPreRecordPlanetAtmosphereBufferIndex < GpuSimulationResources::kPlanetBufferSlotCount) {
         resources.activePlanetAtmosphereBufferIndex = resources.protectedPreRecordPlanetAtmosphereBufferIndex;
+    }
+    if (resources.protectedPreRecordPlanetAtmosphereTracerBufferIndex < GpuSimulationResources::kPlanetBufferSlotCount) {
+        resources.activePlanetAtmosphereTracerBufferIndex =
+            resources.protectedPreRecordPlanetAtmosphereTracerBufferIndex;
     }
     resources.gpuPlanetCommittedClock = resources.preRecordPlanetClock;
     resources.gpuPlanetCommittedElapsedSeconds = resources.preRecordPlanetElapsedSeconds;
@@ -166,6 +184,13 @@ bool dispatchPlanetContinuumStep(
     resolvedToggleState.enablePlanetaryAtmosphere = passes.atmosphereRadiationActive;
     resolvedToggleState.enableAtmosphericDynamics =
         passes.atmosphereRadiationActive && passes.atmosphereEdgeFluxActive && passes.atmosphereCellUpdateActive;
+    resolvedToggleState.enableAtmosphericTracerTransport =
+        passes.atmosphereRadiationActive && passes.atmosphereTracerCellUpdateActive;
+    const bool horizontalTracerAdvectionActive =
+        resolvedToggleState.enableAtmosphericDynamics &&
+        resolvedToggleState.enableAtmosphericTracerTransport &&
+        passes.atmosphereTracerEdgeFluxActive &&
+        passes.atmosphereTracerLimiterActive;
     resolvedToggleState.enableCoriolisForce = passes.coriolisRotationActive;
     resolvedToggleState.enableInteriorGeothermalHeat = passes.interiorGeothermalActive;
     resolvedToggleState.enableRadiogenicDecay = passes.radiogenicHeatingActive;
@@ -204,6 +229,8 @@ bool dispatchPlanetContinuumStep(
     double maximumRealizedDynamicsSubstepSeconds = 0.0;
     const PlanetAtmosphereUniforms atmosphereUniforms =
         buildPlanetAtmosphereUniforms(worldState.planetConfiguration, resolvedToggleState);
+    const PlanetAtmosphereTracerUniforms tracerUniforms =
+        buildPlanetAtmosphereTracerUniforms(worldState.planetConfiguration, resolvedToggleState);
 
     for (std::size_t chunkIndex = 0U; chunkIndex < chunkCount; ++chunkIndex) {
         const double chunkSeconds = dynamicsChunks.empty()
@@ -247,16 +274,21 @@ bool dispatchPlanetContinuumStep(
             orbitConfiguration, derivean::simulation::time::advanceSimulationClock(chunkStartClock, 0.5 * chunkSeconds)
         );
 
-        // Pass B: 40,962 SCVT cell updates + 2-layer atmosphere radiation/convection + 2-layer mantle + rheology.
+        // Pass B: 40,962 SCVT cell updates + 2-layer atmosphere radiation/convection + Beer-Lambert attenuation + mantle.
         {
             const std::uint32_t nextPlanetIndex = selectWritablePlanetBufferIndex(resources);
             const std::uint32_t nextAtmosphereIndex = selectWritablePlanetAtmosphereBufferIndex(resources);
-            SDL_GPUStorageBufferReadWriteBinding cellBindings[3] = {
+            SDL_GPUStorageBufferReadWriteBinding cellBindings[4] = {
                 SDL_GPUStorageBufferReadWriteBinding{resources.planetCellStateBuffers[nextPlanetIndex], false},
                 SDL_GPUStorageBufferReadWriteBinding{resources.planetMantleLayerBuffers[nextPlanetIndex], false},
                 SDL_GPUStorageBufferReadWriteBinding{resources.planetAtmosphereCellStateBuffers[nextAtmosphereIndex], false},
+                // Bound strictly read-only in shader (zero writes) to stay within SDL_GPU's 8-readonly slot cap (#385).
+                SDL_GPUStorageBufferReadWriteBinding{
+                    resources.planetAtmosphereTracerCellStateBuffers[resources.activePlanetAtmosphereTracerBufferIndex],
+                    false
+                },
             };
-            SDL_GPUComputePass* cellPass = SDL_BeginGPUComputePass(commandBuffer, nullptr, 0U, cellBindings, 3U);
+            SDL_GPUComputePass* cellPass = SDL_BeginGPUComputePass(commandBuffer, nullptr, 0U, cellBindings, 4U);
             if (cellPass == nullptr) {
                 if (mutatedCommittedWorkingSlotsOut) {
                     restorePreRecordPlanetResources(resources);
@@ -329,6 +361,7 @@ bool dispatchPlanetContinuumStep(
             }
             SDL_PushGPUComputeUniformData(commandBuffer, 0U, &cellUniforms, sizeof(cellUniforms));
             SDL_PushGPUComputeUniformData(commandBuffer, 1U, &atmosphereUniforms, sizeof(atmosphereUniforms));
+            SDL_PushGPUComputeUniformData(commandBuffer, 2U, &tracerUniforms, sizeof(tracerUniforms));
             SDL_DispatchGPUCompute(cellPass, (resources.planetCellCount + 63U) / 64U, 1U, 1U);
             SDL_EndGPUComputePass(cellPass);
             resources.activePlanetBufferIndex = nextPlanetIndex;
@@ -336,7 +369,7 @@ bool dispatchPlanetContinuumStep(
             mutatedCommittedWorkingSlotsOut = true;
         }
 
-        // Pass C: CFL-safe 2-layer atmosphere wind dynamics substeps for this chunk.
+        // Pass C: CFL-safe 2-layer atmosphere wind dynamics + tracer substeps (or column-only tracer fallback).
         if (resolvedToggleState.enableAtmosphericDynamics) {
             const auto& chunkSchedule = dynamicsChunks[chunkIndex];
             if (!dispatchPlanetAtmosphereDynamicsSubsteps(
@@ -345,6 +378,8 @@ bool dispatchPlanetContinuumStep(
                     worldState,
                     resolvedToggleState,
                     atmosphereUniforms,
+                    tracerUniforms,
+                    horizontalTracerAdvectionActive,
                     chunkSchedule,
                     midAstronomy.spinAngularVelocityRadiansPerSecond,
                     chunkIndex == 0U
@@ -354,6 +389,19 @@ bool dispatchPlanetContinuumStep(
             }
             maximumRealizedDynamicsSubstepSeconds =
                 std::max(maximumRealizedDynamicsSubstepSeconds, chunkSchedule.substepDeltaSeconds);
+        } else if (resolvedToggleState.enableAtmosphericTracerTransport) {
+            if (!dispatchPlanetAtmosphereTracerColumnStep(
+                    commandBuffer,
+                    resources,
+                    worldState,
+                    resolvedToggleState,
+                    atmosphereUniforms,
+                    tracerUniforms,
+                    chunkSeconds
+                )) {
+                restorePreRecordPlanetResources(resources);
+                return false;
+            }
         }
 
         chunkStartClock = derivean::simulation::time::advanceSimulationClock(chunkStartClock, chunkSeconds);

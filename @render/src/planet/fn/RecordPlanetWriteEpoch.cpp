@@ -14,6 +14,8 @@ void beginPlanetWriteOnCommandBuffer(
         );
         resources.protectedPreRecordPlanetBufferIndex = resources.activePlanetBufferIndex;
         resources.protectedPreRecordPlanetAtmosphereBufferIndex = resources.activePlanetAtmosphereBufferIndex;
+        resources.protectedPreRecordPlanetAtmosphereTracerBufferIndex =
+            resources.activePlanetAtmosphereTracerBufferIndex;
         resources.gpuPlanetCommittedClock = committedClock;
         resources.gpuPlanetCommittedElapsedSeconds = derivean::simulation::time::toTotalSeconds(committedClock);
         resources.preRecordPlanetClock = committedClock;

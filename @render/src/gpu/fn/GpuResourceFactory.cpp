@@ -1,11 +1,11 @@
 #include "gpu/fn/GpuResourceFactory.hpp"
 
-
 #include "gpu/fn/BuildGpuMaterialTable.hpp"
 #include "gpu/fn/BuildGpuPlanetAtmosphereBuffers.hpp"
 #include "gpu/fn/BuildGpuPlanetBuffers.hpp"
 #include "gpu/fn/BuildGpuPlanetDelaunayTopology.hpp"
 #include "gpu/fn/BuildGpuPlanetGlobeVertices.hpp"
+#include "gpu/fn/CreatePlanetAtmosphereTracerResources.hpp"
 #include "gpu/fn/ReleaseGpuSimulationResources.hpp"
 #include "gpu/type/GpuPlanetAtmosphereEdgeFlux.hpp"
 #include "planet/fn/TransferAtmosphereWaveSpeedTelemetry.hpp"
@@ -34,12 +34,12 @@ bool createSimulationPipelines(
     });
     resources.planetCellUpdatePipeline = graphicsDevice.acquireCachedComputePipeline({
         .resourcePath = "shader/simulation/PlanetContinuumCellUpdate.comp",
-        .readOnlyStorageBufferCount = 8U, .readWriteStorageBufferCount = 3U, .uniformBufferCount = 2U,
+        .readOnlyStorageBufferCount = 8U, .readWriteStorageBufferCount = 4U, .uniformBufferCount = 3U,
         .threadCountX = 64U, .threadCountY = 1U, .threadCountZ = 1U,
     });
     resources.planetRadiativeJumpPipeline = graphicsDevice.acquireCachedComputePipeline({
         .resourcePath = "shader/simulation/PlanetRadiativeJump.comp",
-        .readOnlyStorageBufferCount = 7U, .readWriteStorageBufferCount = 3U, .uniformBufferCount = 2U,
+        .readOnlyStorageBufferCount = 8U, .readWriteStorageBufferCount = 4U, .uniformBufferCount = 3U,
         .threadCountX = 64U, .threadCountY = 1U, .threadCountZ = 1U,
     });
     resources.planetMantleDiffusionInitializePipeline = graphicsDevice.acquireCachedComputePipeline({
@@ -129,18 +129,12 @@ bool initializeGpuSimulationResources(
     const std::uint32_t topologyBytes = static_cast<std::uint32_t>(cellTopology.size() * sizeof(engine::gpu::GpuPlanetCellTopology));
     const std::uint32_t globeVertexBytes = static_cast<std::uint32_t>(globeVertices.size() * sizeof(engine::gpu::GpuPlanetGlobeVertex));
     const std::uint32_t planetStateBytes = static_cast<std::uint32_t>(initialPlanetStates.size() * sizeof(engine::gpu::GpuPlanetCellState));
-    const std::uint32_t mantleLayerBytes =
-        static_cast<std::uint32_t>(initialMantleLayerStates.size() * sizeof(engine::gpu::GpuPlanetMantleLayerState));
-    const std::uint32_t atmosphereStateBytes = static_cast<std::uint32_t>(
-        initialAtmosphereStates.size() * sizeof(engine::gpu::GpuPlanetAtmosphereCellState)
-    );
-    const std::uint32_t mantleDiffusionStencilBytes =
-        static_cast<std::uint32_t>(mantleDiffusionStencils.size() * sizeof(PlanetMantleDiffusionStencil));
-    const std::uint32_t mantleDiffusionStateBytes =
-        resources.planetCellCount * static_cast<std::uint32_t>(sizeof(PlanetMantleDiffusionState));
+    const std::uint32_t mantleLayerBytes = static_cast<std::uint32_t>(initialMantleLayerStates.size() * sizeof(engine::gpu::GpuPlanetMantleLayerState));
+    const std::uint32_t atmosphereStateBytes = static_cast<std::uint32_t>(initialAtmosphereStates.size() * sizeof(engine::gpu::GpuPlanetAtmosphereCellState));
+    const std::uint32_t mantleDiffusionStencilBytes = static_cast<std::uint32_t>(mantleDiffusionStencils.size() * sizeof(PlanetMantleDiffusionStencil));
+    const std::uint32_t mantleDiffusionStateBytes = resources.planetCellCount * static_cast<std::uint32_t>(sizeof(PlanetMantleDiffusionState));
     const std::uint32_t edgeFluxBytes = resources.planetEdgeCount * kEdgeFluxBytesPerEdge;
-    const std::uint32_t atmosphereEdgeFluxBytes =
-        resources.planetEdgeCount * static_cast<std::uint32_t>(sizeof(engine::gpu::GpuPlanetAtmosphereEdgeFlux));
+    const std::uint32_t atmosphereEdgeFluxBytes = resources.planetEdgeCount * static_cast<std::uint32_t>(sizeof(engine::gpu::GpuPlanetAtmosphereEdgeFlux));
     const SDL_GPUBufferUsageFlags storageUsage =
         SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ | SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE | SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ;
     const SDL_GPUBufferUsageFlags computeStorageUsage =
@@ -235,10 +229,12 @@ bool initializeGpuSimulationResources(
 
     resources.preRecordObservedGpuPeakAtmosphereWaveSpeedMetersPerSecond = 0.0;
     initializeAtmosphereDynamicsSpeedBoundFromInitialState(resources, worldState);
-    resources.pendingRetiredSubmissionFences.reserve(
-        GpuSimulationResources::kMaximumInFlightRetiredSubmissionFences + 1U
-    );
-
+    if (!createPlanetAtmosphereTracerResources(graphicsDevice, worldState, resources)) {
+        std::fprintf(stderr, "[render] Failed to allocate GPU atmospheric tracer resources.\n");
+        releaseGpuSimulationResources(resources);
+        return false;
+    }
+    resources.pendingRetiredSubmissionFences.reserve(GpuSimulationResources::kMaximumInFlightRetiredSubmissionFences + 1U);
     return true;
 }
 

@@ -2,6 +2,7 @@
 
 #include "planet/atmosphere/fn/AtmosphereDiagnosticsClosure.hpp"
 #include "planet/atmosphere/fn/AtmosphereDynamicsContract.hpp"
+#include "planet/diagnostics/fn/ComputePlanetAtmosphereTracerDiagnostics.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -207,6 +208,8 @@ void populatePlanetAtmosphereDiagnostics(
         diagnostics.totalAbsorbedSolarEnergyJoules =
             perCellAbsorbedSolarEnergyJoules + activeAtmosphereAbsorbedSolarEnergyJoules;
     }
+
+    populatePlanetAtmosphereTracerDiagnostics(grid, configuration, state, diagnostics);
 }
 
 } // namespace derivean::simulation::planet

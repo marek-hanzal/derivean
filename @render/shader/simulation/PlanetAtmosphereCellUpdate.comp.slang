@@ -229,6 +229,7 @@ void csMain(
             outputState.lowerLayerMomentumAndTemperature = float4(lowerMomentum, updatedLowerTemperature);
             outputState.upperLayerMomentumAndTemperature = float4(upperMomentum, updatedUpperTemperature);
             outputState.layerEnthalpyDoubleSingle = float4(lowerEnthalpyPlusKineticDoubleSingle, upperEnthalpyPlusKineticDoubleSingle);
+            if (isFinalStrongStabilityStage) { canonicalizePlanetAtmosphereCellStateGpu(outputState); }
             planetAtmosphereCellStatesOutput[cellIndex] = outputState;
         }
     }

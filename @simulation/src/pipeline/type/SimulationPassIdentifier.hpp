@@ -39,14 +39,36 @@ enum class SimulationPassIdentifier : std::uint8_t {
     // Epic #380 / #384: 2-layer SCVT planetary atmosphere finite-volume wind dynamics passes.
     PlanetAtmosphereEdgeFlux = 35U,
     PlanetAtmosphereCellUpdate = 36U,
+
+    // Epic #380 / #385: 2-layer conservative SCVT atmospheric tracer carrier transport & jump passes.
+    PlanetAtmosphereTracerEdgeFlux = 37U,
+    PlanetAtmosphereTracerLimiter = 38U,
+    PlanetAtmosphereTracerCellUpdate = 39U,
+    PlanetRadiativeJumpAtmosphereTracer = 40U,
 };
+
+constexpr std::uint32_t kMaximumCompiledSimulationGraphPassBitCount = 64U;
 
 constexpr std::uint64_t simulationPassIdentifierBit(SimulationPassIdentifier passIdentifier) noexcept {
     const std::uint32_t bitIndex = static_cast<std::uint32_t>(passIdentifier);
-    if (passIdentifier == SimulationPassIdentifier::Custom || bitIndex >= 64U) {
+    if (passIdentifier == SimulationPassIdentifier::Custom ||
+        bitIndex >= kMaximumCompiledSimulationGraphPassBitCount) {
         return 0ULL;
     }
     return 1ULL << bitIndex;
 }
+
+static_assert(
+    static_cast<std::uint32_t>(SimulationPassIdentifier::PlanetRadiativeJumpAtmosphereTracer) <
+        kMaximumCompiledSimulationGraphPassBitCount,
+    "All SimulationPassIdentifier values must fit strictly within the 64-bit CompiledSimulationGraph mask"
+);
+static_assert(
+    simulationPassIdentifierBit(SimulationPassIdentifier::PlanetAtmosphereTracerEdgeFlux) != 0ULL &&
+        simulationPassIdentifierBit(SimulationPassIdentifier::PlanetAtmosphereTracerLimiter) != 0ULL &&
+        simulationPassIdentifierBit(SimulationPassIdentifier::PlanetAtmosphereTracerCellUpdate) != 0ULL &&
+        simulationPassIdentifierBit(SimulationPassIdentifier::PlanetRadiativeJumpAtmosphereTracer) != 0ULL,
+    "Every registered atmospheric tracer pass identifier must map to a valid non-zero 64-bit mask bit"
+);
 
 } // namespace derivean::simulation::pipeline

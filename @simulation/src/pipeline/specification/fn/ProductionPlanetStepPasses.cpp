@@ -11,9 +11,12 @@ constexpr std::uint8_t kPlanetEdgeFluxGroup = 1U;
 constexpr std::uint8_t kPlanetMantleDiffusionGroup = 2U;
 constexpr std::uint8_t kPlanetCellUpdateGroup = 3U;
 constexpr std::uint8_t kPlanetAtmosphereEdgeFluxGroup = 4U;
-constexpr std::uint8_t kPlanetAtmosphereCellUpdateGroup = 5U;
+constexpr std::uint8_t kPlanetAtmosphereTracerEdgeFluxGroup = 5U;
+constexpr std::uint8_t kPlanetAtmosphereTracerLimiterGroup = 6U;
+constexpr std::uint8_t kPlanetAtmosphereTracerCellUpdateGroup = 7U;
+constexpr std::uint8_t kPlanetAtmosphereCellUpdateGroup = 8U;
 
-constexpr std::array<SimulationPassSpecification, 14> kProductionPlanetStepPasses = {{
+constexpr std::array<SimulationPassSpecification, 17> kProductionPlanetStepPasses = {{
     {
         "planet_edge_flux",
         SimulationPassKind::Process,
@@ -74,7 +77,7 @@ constexpr std::array<SimulationPassSpecification, 14> kProductionPlanetStepPasse
         "planet_atmosphere_radiation",
         SimulationPassKind::Process,
         SimulationFieldMask::FluidDepth | SimulationFieldMask::TotalEnthalpy | SimulationFieldMask::RadiativeBudget |
-            SimulationFieldMask::PlanetaryAtmosphere,
+            SimulationFieldMask::PlanetaryAtmosphere | SimulationFieldMask::PlanetaryAtmosphereTracer,
         SimulationFieldMask::TotalEnthalpy | SimulationFieldMask::RadiativeBudget |
             SimulationFieldMask::PlanetaryAtmosphere,
         {"planet_continuum_advection"},
@@ -168,12 +171,45 @@ constexpr std::array<SimulationPassSpecification, 14> kProductionPlanetStepPasse
         kPlanetAtmosphereEdgeFluxGroup,
     },
     {
+        "planet_atmosphere_tracer_edge_flux",
+        SimulationPassKind::Process,
+        SimulationFieldMask::PlanetaryAtmosphere | SimulationFieldMask::PlanetaryAtmosphereTracer,
+        SimulationFieldMask::None,
+        {"planet_atmosphere_edge_flux"},
+        SimulationFieldMask::None,
+        SimulationFieldMask::None,
+        SimulationPassIdentifier::PlanetAtmosphereTracerEdgeFlux,
+        kPlanetAtmosphereTracerEdgeFluxGroup,
+    },
+    {
+        "planet_atmosphere_tracer_limiter",
+        SimulationPassKind::Process,
+        SimulationFieldMask::PlanetaryAtmosphere | SimulationFieldMask::PlanetaryAtmosphereTracer,
+        SimulationFieldMask::None,
+        {"planet_atmosphere_tracer_edge_flux"},
+        SimulationFieldMask::None,
+        SimulationFieldMask::None,
+        SimulationPassIdentifier::PlanetAtmosphereTracerLimiter,
+        kPlanetAtmosphereTracerLimiterGroup,
+    },
+    {
+        "planet_atmosphere_tracer_cell_update",
+        SimulationPassKind::Process,
+        SimulationFieldMask::PlanetaryAtmosphere | SimulationFieldMask::PlanetaryAtmosphereTracer,
+        SimulationFieldMask::PlanetaryAtmosphereTracer,
+        {"planet_crustal_differentiation_and_isostasy", "planet_atmosphere_tracer_limiter"},
+        SimulationFieldMask::None,
+        SimulationFieldMask::None,
+        SimulationPassIdentifier::PlanetAtmosphereTracerCellUpdate,
+        kPlanetAtmosphereTracerCellUpdateGroup,
+    },
+    {
         "planet_atmosphere_cell_update",
         SimulationPassKind::Process,
         SimulationFieldMask::FluidDepth | SimulationFieldMask::BedrockElevation |
             SimulationFieldMask::PlanetaryAtmosphere,
         SimulationFieldMask::PlanetaryAtmosphere,
-        {"planet_atmosphere_edge_flux"},
+        {"planet_atmosphere_edge_flux", "planet_atmosphere_tracer_cell_update"},
         SimulationFieldMask::None,
         SimulationFieldMask::None,
         SimulationPassIdentifier::PlanetAtmosphereCellUpdate,
