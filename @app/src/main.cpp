@@ -1,4 +1,4 @@
-// Cohesive desktop application loop owning fixed 1/60 s split-clock micro-stepping, orbit-only time-warp dispatch, adaptive ground-to-space projection, and SDL_GPU presentation (299 lines).
+// Cohesive desktop application loop owning fixed 1/60 s split-clock micro-stepping, orbit-only time-warp dispatch, adaptive ground-to-space projection, and SDL_GPU presentation (300 lines).
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
 #include "camera/fn/CameraOperations.hpp"
 #include "device/service/GraphicsDevice.hpp"
@@ -269,7 +269,8 @@ int main(int /*argumentCount*/, char** /*argumentValues*/) {
                 worldState,
                 projectionMatrix * viewMatrix,
                 cameraPosition,
-                shadingDirection
+                shadingDirection,
+                SDL_GetWindowDisplayScale(mainWindow)
             );
             diagnosticOverlay.renderOverlay(commandBuffer, swapchainTexture);
 

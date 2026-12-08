@@ -1,7 +1,7 @@
 #include "FlatMapProjectionContractTests.hpp"
+#include "OrbitalFrameCapture.hpp"
 #include "OrbitalPlayerArrowContractTests.hpp"
 
-#include "camera/fn/CameraOperations.hpp"
 #include "device/service/GraphicsDevice.hpp"
 #include "globe/fn/RaycastPlanetGlobe.hpp"
 #include "simulation/service/GpuSimulationEngine.hpp"
@@ -12,7 +12,6 @@
 #include <array>
 #include <cmath>
 #include <cstdio>
-#include <memory>
 #include <numbers>
 #include <vector>
 
@@ -26,7 +25,6 @@ bool verifyFlatMapProjection(const render::device::GraphicsDevice& graphicsDevic
     constexpr std::uint32_t imageBytes = imageWidth * imageHeight * bytesPerPixel;
     constexpr double halfTurn = std::numbers::pi;
     constexpr double quarterTurn = halfTurn * 0.5;
-    const auto device = graphicsDevice.deviceHandle();
     auto world = engine::world::createInitialSimulationWorld(42ULL);
     world.activeViewMode = engine::camera::ViewMode::OrbitalGlobe;
     world.cameraState.orbitalFlatMapEnabled = true;
@@ -39,86 +37,15 @@ bool verifyFlatMapProjection(const render::device::GraphicsDevice& graphicsDevic
         return false;
     }
 
-    SDL_GPUTextureCreateInfo colorInformation{};
-    colorInformation.type = SDL_GPU_TEXTURETYPE_2D;
-    colorInformation.format = graphicsDevice.swapchainFormat();
-    colorInformation.usage = SDL_GPU_TEXTUREUSAGE_COLOR_TARGET;
-    colorInformation.width = imageWidth;
-    colorInformation.height = imageHeight;
-    colorInformation.layer_count_or_depth = 1U;
-    colorInformation.num_levels = 1U;
-    colorInformation.sample_count = SDL_GPU_SAMPLECOUNT_1;
-    auto depthInformation = colorInformation;
-    depthInformation.format = SDL_GPU_TEXTUREFORMAT_D32_FLOAT;
-    depthInformation.usage = SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET;
-
-    const auto releaseTexture = [device](SDL_GPUTexture* texture) { SDL_ReleaseGPUTexture(device, texture); };
-    const std::unique_ptr<SDL_GPUTexture, decltype(releaseTexture)> colorTexture(
-        SDL_CreateGPUTexture(device, &colorInformation), releaseTexture
-    );
-    const std::unique_ptr<SDL_GPUTexture, decltype(releaseTexture)> depthTexture(
-        SDL_CreateGPUTexture(device, &depthInformation), releaseTexture
-    );
-    SDL_GPUTransferBufferCreateInfo transferInformation{};
-    transferInformation.usage = SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD;
-    transferInformation.size = imageBytes;
-    const auto releaseTransferBuffer =
-        [device](SDL_GPUTransferBuffer* transferBuffer) { SDL_ReleaseGPUTransferBuffer(device, transferBuffer); };
-    const std::unique_ptr<SDL_GPUTransferBuffer, decltype(releaseTransferBuffer)> downloadBuffer(
-        SDL_CreateGPUTransferBuffer(device, &transferInformation), releaseTransferBuffer
-    );
-    if (!colorTexture || !depthTexture || !downloadBuffer) {
+    const OrbitalFrameCapture frame(graphicsDevice, imageWidth, imageHeight);
+    if (!frame.isReady()) {
         std::fprintf(stderr, "[test-gpu] flat map render targets failed: %s\n", SDL_GetError());
         return false;
     }
-
     using engine::camera::OrbitalDiagnosticOverlayMode;
     const auto capture = [&](OrbitalDiagnosticOverlayMode overlayMode, std::vector<std::uint8_t>& image) {
         world.cameraState.orbitalDiagnosticOverlayMode = overlayMode;
-        const auto viewProjection = engine::camera::computeReversedZProjectionMatrix(
-            world.cameraState.verticalFieldOfViewRadians, viewportAspect, 0.08f, 400000.0f
-        ) * engine::camera::computeCameraViewMatrix(world.cameraState, world.activeViewMode);
-        const auto cameraPosition = engine::camera::computeActiveCameraPosition(world.cameraState, world.activeViewMode);
-        auto* commandBuffer = SDL_AcquireGPUCommandBuffer(device);
-        if (commandBuffer == nullptr) {
-            return false;
-        }
-        renderer.drawWorld(
-            commandBuffer, colorTexture.get(), depthTexture.get(), simulation, world, viewProjection, cameraPosition,
-            glm::vec3{0.0f, 1.0f, 0.0f}
-        );
-        auto* copyPass = SDL_BeginGPUCopyPass(commandBuffer);
-        if (copyPass == nullptr) {
-            SDL_CancelGPUCommandBuffer(commandBuffer);
-            return false;
-        }
-        SDL_GPUTextureRegion source{};
-        source.texture = colorTexture.get();
-        source.w = imageWidth;
-        source.h = imageHeight;
-        source.d = 1U;
-        SDL_GPUTextureTransferInfo destination{};
-        destination.transfer_buffer = downloadBuffer.get();
-        destination.pixels_per_row = imageWidth;
-        destination.rows_per_layer = imageHeight;
-        SDL_DownloadFromGPUTexture(copyPass, &source, &destination);
-        SDL_EndGPUCopyPass(copyPass);
-        auto* fence = SDL_SubmitGPUCommandBufferAndAcquireFence(commandBuffer);
-        if (fence == nullptr) {
-            return false;
-        }
-        const bool finished = SDL_WaitForGPUFences(device, true, &fence, 1U);
-        SDL_ReleaseGPUFence(device, fence);
-        if (!finished) {
-            return false;
-        }
-        const auto* pixels = static_cast<const std::uint8_t*>(SDL_MapGPUTransferBuffer(device, downloadBuffer.get(), false));
-        if (pixels == nullptr) {
-            return false;
-        }
-        std::copy_n(pixels, imageBytes, image.begin());
-        SDL_UnmapGPUTransferBuffer(device, downloadBuffer.get());
-        return true;
+        return frame.capture(renderer, simulation, world, glm::vec3{0.0f, 1.0f, 0.0f}, 1.0f, image);
     };
 
     struct MapView {

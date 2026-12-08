@@ -573,9 +573,9 @@ bool verifySurfaceLightingAndCastShadows(const render::device::GraphicsDevice& g
         world.cameraState.orbitalFlatMapEnabled = false;
         std::vector<std::uint8_t> orbitPixels;
         const bool orbitOk = renderFrame(flatProj * orbitView, orbitEye, unitSunEcef, orbitPreview, orbitPixels);
-        // Sample just north of the landing-site anchor (clear of the ~7 px cyan marker ring and orthogonal
-        // to the pure-East sun azimuth so the globe patch shares the exact same solar zenith angle).
-        outOrbitStats = measureRectRgb(orbitPixels.data(), kW, kH, isBgra, 315U, 148U, 325U, 166U);
+        // Sample south of the marker. Mirroring across the landing site keeps the same
+        // solar zenith for this east-only sun azimuth without sampling the north-facing compass tip.
+        outOrbitStats = measureRectRgb(orbitPixels.data(), kW, kH, isBgra, 315U, kH - 166U, 325U, kH - 148U);
         return surfaceOk && orbitOk;
     };
 

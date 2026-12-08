@@ -4,7 +4,7 @@
 // rock micro-normal relief, Schlick (1994) grazing Fresnel sheen, Planck (1901) + Wyman, Sloan &
 // Shirley (2013) CIE 1931 380-780 nm blackbody emission, submerged underside Snell-window & Beer-Lambert
 // fluid attenuation (Pope & Fry 1997), Orbital Lit/Unlit + 2:1 Flat Map, and Troy Sobotka AgX (16.5 EV)
-// display transform shared with the sky, and GPU-only Orbital Diagnostic Map Overlays (#97) (836 lines).
+// display transform shared with the sky, and GPU-only Orbital Diagnostic Map Overlays (#97) (838 lines).
 #include "simulation/PlanetSurfaceMaterialCommon.slang"
 #include "world/CameraDisplayTransform.slang"
 #include "world/OrbitalPlayerArrow.slang"
@@ -25,7 +25,7 @@ struct WorldFragmentUniforms {
     float4 groundBounceRadiance; // rgb = sunlit ground bounce, w = authoritative solarIrradianceScale (#126)
     float4 orbitalPlayerAndUnlit; // xyz = player position unit ECEF, w = orbitalUnlitEnabled [0/1]
     float4 orbitalFlatParams;    // x = isFlatMap [0/1], y = centerEastLonRad, z = centerLatRad, w = flatZoom
-    float4 orbitalPlayerHeading; // xyz = horizontal player heading in ECEF
+    float4 orbitalPlayerHeading; // xyz = horizontal player heading in ECEF, w = display pixel scale
     float4 orbitalPlayerFlatPose; // xy = longitude and latitude, zw = heading in chart coordinates
     float4 orbitalDiagnosticParameters; // x = orbitalDiagnosticOverlayMode [0..9]
 };
@@ -821,15 +821,17 @@ float4 fsMain(VertexOutput input, bool isFrontFace : SV_IsFrontFace) : SV_Target
 
         const float3 playerDirection = worldFragmentUniforms.orbitalPlayerAndUnlit.xyz;
         const float3 playerHeading = worldFragmentUniforms.orbitalPlayerHeading.xyz;
+        const float displayPixelScale = worldFragmentUniforms.orbitalPlayerHeading.w;
         const float arrowDistance = isOrbitalFlatMap
             ? flatMapPlayerArrowDistance(
-                float2(flatMapLongitudeRadians, flatMapLatitudeRadians), worldFragmentUniforms.orbitalPlayerFlatPose
+                float2(flatMapLongitudeRadians, flatMapLatitudeRadians), worldFragmentUniforms.orbitalPlayerFlatPose,
+                displayPixelScale
             )
             : globePlayerArrowDistance(
                 input.cellCoordinate.x, orbitalRadialDirection, worldFragmentUniforms.cameraPositionAndExposure.xyz,
-                playerDirection, playerHeading
+                playerDirection, playerHeading, displayPixelScale
             );
-        linearColor = shadeOrbitalPlayerArrow(linearColor, arrowDistance);
+        linearColor = shadeOrbitalPlayerArrow(linearColor, arrowDistance, displayPixelScale);
     }
 
     return float4(encodeLinearToSrgb(linearColor), 1.0);

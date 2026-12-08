@@ -1,4 +1,4 @@
-// Records the world render passes together so the globe, local surface, horizon, shadows and sky share the same camera and render targets (1208 lines).
+// Records the world render passes together so the globe, local surface, horizon, shadows and sky share the same camera and render targets (1209 lines).
 #include "world/service/WorldRenderer.hpp"
 
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
@@ -454,7 +454,8 @@ void WorldRenderer::drawWorld(
     const engine::world::SimulationWorldState& worldState,
     const glm::mat4& viewProjectionMatrix,
     const glm::vec3& cameraPositionMeters,
-    const glm::vec3& shadingDirectionUnit
+    const glm::vec3& shadingDirectionUnit,
+    float displayPixelScale
 ) const {
     if (commandBuffer == nullptr || colorTargetTexture == nullptr || depthTargetTexture == nullptr) {
         return;
@@ -924,7 +925,7 @@ void WorldRenderer::drawWorld(
             static_cast<float>(playerMapPose.headingDirection.coordinateX),
             static_cast<float>(playerMapPose.headingDirection.coordinateY),
             static_cast<float>(playerMapPose.headingDirection.coordinateZ),
-            0.0f,
+            displayPixelScale > 0.0f ? displayPixelScale : 1.0f,
         };
         if (worldState.cameraState.orbitalFlatMapEnabled) {
             const auto& position = playerMapPose.positionDirection;

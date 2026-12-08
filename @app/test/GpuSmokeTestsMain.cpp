@@ -1,8 +1,9 @@
-// Cohesive native GPU test runner and benchmark harness with --fast, --only <suite> filter, and per-suite timings (571 lines).
+// Cohesive native GPU test runner and benchmark harness with --fast, --only <suite> filter, and per-suite timings (578 lines).
 #include "FlatMapProjectionContractTests.hpp"
 #include "GpuContractTests.hpp"
 #include "LandingLithologyTests.hpp"
 #include "LandingMaterializationRollbackTests.hpp"
+#include "OrbitalPlayerCompassContractTests.hpp"
 #include "ProductionPassPlanContractTests.hpp"
 #include "ShiftHistoryRollbackTests.hpp"
 #include "SurfaceBedrockEditTests.hpp"
@@ -134,6 +135,8 @@ int main(int argumentCount, char** argumentValues) {
             ok = application::test::verifySurfaceLightingAndCastShadows(graphicsDevice);
         } else if (std::strcmp(suiteName, "sky") == 0) {
             ok = application::test::verifySkyDomeAndPhysicalSun126(graphicsDevice);
+        } else if (std::strcmp(suiteName, "compass-marker") == 0) {
+            ok = application::test::verifyOrbitalPlayerCompassMarker(graphicsDevice);
         } else if (std::strcmp(suiteName, "flat-map") == 0) {
             ok = application::test::verifyFlatMapProjection(graphicsDevice);
         } else if (std::strcmp(suiteName, "warp") == 0 || std::strcmp(suiteName, "geological") == 0) {
@@ -445,6 +448,9 @@ int main(int argumentCount, char** argumentValues) {
     const bool skyAndSunVerified = runTimedSuite("skyAndSun126", [&]() {
         return application::test::verifySkyDomeAndPhysicalSun126(graphicsDevice);
     });
+    const bool compassMarkerVerified = runTimedSuite("compassMarker278", [&]() {
+        return application::test::verifyOrbitalPlayerCompassMarker(graphicsDevice);
+    });
     const bool flatMapVerified = runTimedSuite("flatMap149", [&]() {
         return application::test::verifyFlatMapProjection(graphicsDevice);
     });
@@ -518,6 +524,7 @@ int main(int argumentCount, char** argumentValues) {
         playerLocomotionVerified &&
         lightingAndShadowsVerified &&
         skyAndSunVerified &&
+        compassMarkerVerified &&
         flatMapVerified &&
         geologicalWarpVerified &&
         surfaceBedrockEditVerified &&
