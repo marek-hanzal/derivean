@@ -1,4 +1,4 @@
-#include "gpu/fn/BuildGpuInitialBuffers.hpp"
+#include "gpu/fn/BuildGpuMaterialTable.hpp"
 
 #include "material/constant/ThermodynamicConstants.hpp"
 #include "material/fn/MaterialCatalog.hpp"

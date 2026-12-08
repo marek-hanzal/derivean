@@ -1,5 +1,5 @@
 // Packs the simulation buffers for the same planetary grid: edge geometry, cell topology and initial surface and interior state (299 lines).
-#include "gpu/fn/BuildGpuInitialBuffers.hpp"
+#include "gpu/fn/BuildGpuPlanetBuffers.hpp"
 
 #include "gpu/fn/GpuCrustAgeEncoding.hpp"
 

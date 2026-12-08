@@ -4,11 +4,11 @@
 #include "gpu/constant/GpuSurfaceDomainConstants.hpp"
 #include "gpu/type/GpuSurfaceCellState.hpp"
 #include "gpu/type/GpuSurfaceProbeResult.hpp"
-#include "simulation/service/ReplayFenceTimingObserver.hpp"
-#include "simulation/type/GpuSimulationResources.hpp"
-#include "simulation/type/ResidentReplayMemoryAccounting.hpp"
-#include "simulation/type/SurfaceDomainLedgerEntry.hpp"
-#include "simulation/type/SurfaceRegionPersistenceState.hpp"
+#include "replay/service/ReplayFenceTimingObserver.hpp"
+#include "gpu/type/GpuSimulationResources.hpp"
+#include "replay/type/ResidentReplayMemoryAccounting.hpp"
+#include "surface/ledger/type/SurfaceDomainLedgerEntry.hpp"
+#include "replay/type/SurfaceRegionPersistenceState.hpp"
 #include "voxel/type/SurfaceLocalModification.hpp"
 #include "world/type/SimulationWorldState.hpp"
 
@@ -187,39 +187,5 @@ private:
     mutable SurfaceRegionPersistenceState persistence_{};
     ReplayFenceTimingObserver replayTimingObserver_{};
 };
-
-// Operations on the GPU simulation state at the command-buffer boundary.
-bool beginFrameSubmission(
-    SDL_GPUCommandBuffer* commandBuffer,
-    GpuSimulationResources& resources,
-    SurfaceRegionPersistenceState& persistence,
-    engine::world::SimulationWorldState& worldState
-);
-
-bool dispatchFrameSimulation(
-    SDL_GPUCommandBuffer* commandBuffer,
-    GpuSimulationResources& resources,
-    SurfaceRegionPersistenceState& persistence,
-    engine::world::SimulationWorldState& worldState,
-    double stepDeltaSeconds,
-    const glm::vec3& cameraRayOriginMeters,
-    const glm::vec3& cameraRayDirectionUnit,
-    bool requestPlanetDiagnosticsReadback
-);
-
-void trackSubmittedFence(
-    GpuSimulationResources& resources,
-    SurfaceRegionPersistenceState& persistence,
-    SDL_GPUFence* submittedFence,
-    bool includedPlanetDiagnosticsCopy,
-    engine::world::SimulationWorldState* worldState = nullptr
-) noexcept;
-
-bool harvestCompletedProbeSlots(
-    GpuSimulationResources& resources,
-    engine::world::SimulationWorldState& worldState,
-    bool waitForCompletion,
-    std::uint32_t singleSlot = static_cast<std::uint32_t>(GpuSimulationResources::kProbeRingSlotCount)
-) noexcept;
 
 } // namespace derivean::render::simulation
