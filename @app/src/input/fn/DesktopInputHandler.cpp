@@ -1,4 +1,4 @@
-// Cohesive SDL3 desktop event router for window metrics, orbital map selection and panning, surface gestures and camera controls, and time-warp shortcuts (476 lines).
+// Cohesive SDL3 desktop event router for window metrics, orbital map selection and panning, surface gestures and camera controls, and time-warp shortcuts (489 lines).
 #include "input/fn/DesktopInputHandler.hpp"
 
 #include "camera/fn/CameraOperations.hpp"
@@ -72,6 +72,19 @@ float computeDrawableAspectRatio(std::uint32_t pixelWidth, std::uint32_t pixelHe
     return static_cast<float>(pixelWidth) / static_cast<float>(std::max(pixelHeight, 1U));
 }
 
+glm::vec2 computeNormalizedDesktopPointerPosition(
+    const DesktopInputState& inputState, const DesktopViewport& viewport
+) noexcept {
+    if (inputState.pointerOutsideWindow) {
+        return glm::vec2{-1.0f, -1.0f};
+    }
+    if (!inputState.pointerPositionInWindow) {
+        return glm::vec2{0.5f, 0.5f};
+    }
+    return *inputState.pointerPositionInWindow /
+        glm::vec2{static_cast<float>(viewport.windowWidth), static_cast<float>(viewport.windowHeight)};
+}
+
 void applyViewModePointerCapture(SDL_Window* window, engine::camera::ViewMode viewMode) noexcept {
     const bool shouldLockPointer = (viewMode == engine::camera::ViewMode::SurfaceVoxels);
     SDL_SetWindowRelativeMouseMode(window, shouldLockPointer);
@@ -103,7 +116,7 @@ void handleDesktopEvent(
     }
 
     if (event.type == SDL_EVENT_WINDOW_MOUSE_LEAVE && event.window.windowID == SDL_GetWindowID(mainWindow)) {
-        inputState.pointerNormalizedX = inputState.pointerNormalizedY = -1.0f;
+        inputState.pointerOutsideWindow = true;
     }
 
     const bool windowSizeChanged = event.type == SDL_EVENT_WINDOW_RESIZED;
@@ -340,8 +353,8 @@ void handleDesktopEvent(
     }
 
     if (event.type == SDL_EVENT_MOUSE_MOTION) {
-        inputState.pointerNormalizedX = event.motion.x / windowWidth;
-        inputState.pointerNormalizedY = event.motion.y / windowHeight;
+        inputState.pointerOutsideWindow = false;
+        inputState.pointerPositionInWindow = glm::vec2{event.motion.x, event.motion.y};
         if (!SDL_GetWindowRelativeMouseMode(mainWindow)) {
             diagnosticOverlay.processMouseMotion(event.motion.x, event.motion.y);
         }
