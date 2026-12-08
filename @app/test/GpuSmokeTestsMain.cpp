@@ -1,4 +1,4 @@
-// Cohesive native GPU test runner and benchmark harness with --fast, --only <suite> filter, and per-suite timings (591 lines).
+// Cohesive native GPU test runner and benchmark harness with --fast, --only <suite> filter, and per-suite timings (598 lines).
 #include "FlatMapProjectionContractTests.hpp"
 #include "GpuContractTests.hpp"
 #include "LandingLithologyTests.hpp"
@@ -10,6 +10,7 @@
 #include "SurfaceEditAnchorTests.hpp"
 #include "SurfaceProbeSamplingTests.hpp"
 #include "SurfaceReadbackRetryTests.hpp"
+#include "VoxelShadowCasterTests.hpp"
 
 #include "camera/fn/CameraOperations.hpp"
 #include "device/service/GraphicsDevice.hpp"
@@ -136,6 +137,8 @@ int main(int argumentCount, char** argumentValues) {
             ok = application::test::verifyCrustAgePrecision(graphicsDevice);
         } else if (std::strcmp(suiteName, "lighting") == 0) {
             ok = application::test::verifySurfaceLightingAndCastShadows(graphicsDevice);
+        } else if (std::strcmp(suiteName, "voxel-shadow") == 0) {
+            ok = application::test::verifyThinVoxelCasterShadows(graphicsDevice);
         } else if (std::strcmp(suiteName, "sky") == 0) {
             ok = application::test::verifySkyDomeAndPhysicalSun126(graphicsDevice);
         } else if (std::strcmp(suiteName, "compass-marker") == 0) {
@@ -450,6 +453,9 @@ int main(int argumentCount, char** argumentValues) {
     const bool lightingAndShadowsVerified = runTimedSuite("lightingShadows", [&]() {
         return application::test::verifySurfaceLightingAndCastShadows(graphicsDevice);
     });
+    const bool thinVoxelShadowVerified = runTimedSuite("thinVoxelShadow271", [&]() {
+        return application::test::verifyThinVoxelCasterShadows(graphicsDevice);
+    });
     const bool skyAndSunVerified = runTimedSuite("skyAndSun126", [&]() {
         return application::test::verifySkyDomeAndPhysicalSun126(graphicsDevice);
     });
@@ -534,6 +540,7 @@ int main(int argumentCount, char** argumentValues) {
         flyFootSupportVerified &&
         playerLocomotionVerified &&
         lightingAndShadowsVerified &&
+        thinVoxelShadowVerified &&
         skyAndSunVerified &&
         compassMarkerVerified &&
         flatMapVerified &&

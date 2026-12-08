@@ -1,4 +1,4 @@
-// Records the world render passes together so the globe, local surface, horizon, shadows and sky share the same camera and render targets (1212 lines).
+// Records the world render passes together so the globe, local surface, horizon, shadows and sky share the same camera and render targets (1279 lines).
 #include "world/service/WorldRenderer.hpp"
 
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
@@ -51,8 +51,60 @@ constexpr std::uint32_t kNearHorizonSubdivN = 48U;
 constexpr std::uint32_t kNearHorizonSubdivMultiplier = kNearHorizonSubdivN * kNearHorizonSubdivN;
 using engine::gpu::GpuHorizonSeamTriangle;
 
-// Gribb & Hartmann (2001) clip-space frustum plane extraction for Reversed-Z (z_ndc in [0, 1]).
-std::array<glm::vec4, 6> extractReversedZFrustumPlanes(const glm::mat4& viewProjectionMatrix) noexcept {
+SDL_GPUGraphicsPipeline* acquireSurfaceShadowPipeline(
+    const device::GraphicsDevice& graphicsDevice,
+    const char* pipelineName,
+    const char* vertexShaderPath,
+    std::uint32_t vertexStorageBufferCount
+) {
+    return graphicsDevice.acquireCachedGraphicsPipeline(
+        pipelineName,
+        SDL_GPU_TEXTUREFORMAT_D32_FLOAT,
+        [&graphicsDevice, vertexShaderPath, vertexStorageBufferCount](SDL_GPUDevice* device) -> SDL_GPUGraphicsPipeline* {
+            SDL_GPUShader* shadowVertexShader = graphicsDevice.createEmbeddedShader(device::ShaderLoadSpecification{
+                .resourcePath = vertexShaderPath,
+                .shaderStage = SDL_GPU_SHADERSTAGE_VERTEX,
+                .samplerCount = 0U,
+                .storageBufferCount = vertexStorageBufferCount,
+                .uniformBufferCount = 1U,
+            });
+            SDL_GPUShader* shadowFragmentShader = graphicsDevice.createEmbeddedShader(device::ShaderLoadSpecification{
+                .resourcePath = "shader/world/SurfaceShadowGpu.frag",
+                .shaderStage = SDL_GPU_SHADERSTAGE_FRAGMENT,
+                .samplerCount = 0U,
+                .storageBufferCount = 0U,
+                .uniformBufferCount = 0U,
+            });
+            SDL_GPUGraphicsPipeline* pipeline = nullptr;
+            if (shadowVertexShader != nullptr && shadowFragmentShader != nullptr) {
+                SDL_GPUGraphicsPipelineCreateInfo shadowPipelineInfo{};
+                shadowPipelineInfo.vertex_shader = shadowVertexShader;
+                shadowPipelineInfo.fragment_shader = shadowFragmentShader;
+                shadowPipelineInfo.vertex_input_state.num_vertex_buffers = 0U;
+                shadowPipelineInfo.vertex_input_state.num_vertex_attributes = 0U;
+                shadowPipelineInfo.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
+                shadowPipelineInfo.rasterizer_state.fill_mode = SDL_GPU_FILLMODE_FILL;
+                shadowPipelineInfo.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
+                shadowPipelineInfo.rasterizer_state.depth_bias_constant_factor = 1.5f;
+                shadowPipelineInfo.rasterizer_state.depth_bias_slope_factor = 2.0f;
+                shadowPipelineInfo.rasterizer_state.enable_depth_bias = true;
+                shadowPipelineInfo.depth_stencil_state.enable_depth_test = true;
+                shadowPipelineInfo.depth_stencil_state.enable_depth_write = true;
+                shadowPipelineInfo.depth_stencil_state.compare_op = SDL_GPU_COMPAREOP_LESS;
+                shadowPipelineInfo.target_info.num_color_targets = 0U;
+                shadowPipelineInfo.target_info.has_depth_stencil_target = true;
+                shadowPipelineInfo.target_info.depth_stencil_format = SDL_GPU_TEXTUREFORMAT_D32_FLOAT;
+                pipeline = SDL_CreateGPUGraphicsPipeline(device, &shadowPipelineInfo);
+            }
+            if (shadowVertexShader != nullptr) SDL_ReleaseGPUShader(device, shadowVertexShader);
+            if (shadowFragmentShader != nullptr) SDL_ReleaseGPUShader(device, shadowFragmentShader);
+            return pipeline;
+        }
+    );
+}
+
+// Gribb & Hartmann (2001) clip-space frustum planes for 0 <= depth <= w, in either depth order.
+std::array<glm::vec4, 6> extractZeroToOneFrustumPlanes(const glm::mat4& viewProjectionMatrix) noexcept {
     const glm::vec4 row0{
         viewProjectionMatrix[0][0], viewProjectionMatrix[1][0], viewProjectionMatrix[2][0], viewProjectionMatrix[3][0]
     };
@@ -71,8 +123,8 @@ std::array<glm::vec4, 6> extractReversedZFrustumPlanes(const glm::mat4& viewProj
         row3 - row0, // Right
         row3 + row1, // Bottom
         row3 - row1, // Top
-        row3 - row2, // Near (Reversed-Z: z <= w)
-        row2,        // Far  (Reversed-Z: z >= 0)
+        row3 - row2, // Upper depth (z <= w)
+        row2,        // Lower depth (z >= 0)
     };
     for (glm::vec4& plane : planes) {
         const float normalLength = glm::length(glm::vec3{plane.x, plane.y, plane.z});
@@ -179,49 +231,11 @@ bool WorldRenderer::initialize(const device::GraphicsDevice& graphicsDevice) {
             return pipeline;
         }
     );
-    surfaceShadowPipeline_ = graphicsDevice.acquireCachedGraphicsPipeline(
-        "world/surfaceShadow",
-        SDL_GPU_TEXTUREFORMAT_D32_FLOAT,
-        [&](SDL_GPUDevice* device) -> SDL_GPUGraphicsPipeline* {
-            SDL_GPUShader* shadowVertexShader = graphicsDevice.createEmbeddedShader(device::ShaderLoadSpecification{
-                .resourcePath = "shader/world/SurfaceShadowGpu.vert",
-                .shaderStage = SDL_GPU_SHADERSTAGE_VERTEX,
-                .samplerCount = 0U,
-                .storageBufferCount = 3U,
-                .uniformBufferCount = 1U,
-            });
-            SDL_GPUShader* shadowFragmentShader = graphicsDevice.createEmbeddedShader(device::ShaderLoadSpecification{
-                .resourcePath = "shader/world/SurfaceShadowGpu.frag",
-                .shaderStage = SDL_GPU_SHADERSTAGE_FRAGMENT,
-                .samplerCount = 0U,
-                .storageBufferCount = 0U,
-                .uniformBufferCount = 0U,
-            });
-            SDL_GPUGraphicsPipeline* pipeline = nullptr;
-            if (shadowVertexShader != nullptr && shadowFragmentShader != nullptr) {
-                SDL_GPUGraphicsPipelineCreateInfo shadowPipelineInfo{};
-                shadowPipelineInfo.vertex_shader = shadowVertexShader;
-                shadowPipelineInfo.fragment_shader = shadowFragmentShader;
-                shadowPipelineInfo.vertex_input_state.num_vertex_buffers = 0U;
-                shadowPipelineInfo.vertex_input_state.num_vertex_attributes = 0U;
-                shadowPipelineInfo.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
-                shadowPipelineInfo.rasterizer_state.fill_mode = SDL_GPU_FILLMODE_FILL;
-                shadowPipelineInfo.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
-                shadowPipelineInfo.rasterizer_state.depth_bias_constant_factor = 1.5f;
-                shadowPipelineInfo.rasterizer_state.depth_bias_slope_factor = 2.0f;
-                shadowPipelineInfo.rasterizer_state.enable_depth_bias = true;
-                shadowPipelineInfo.depth_stencil_state.enable_depth_test = true;
-                shadowPipelineInfo.depth_stencil_state.enable_depth_write = true;
-                shadowPipelineInfo.depth_stencil_state.compare_op = SDL_GPU_COMPAREOP_LESS;
-                shadowPipelineInfo.target_info.num_color_targets = 0U;
-                shadowPipelineInfo.target_info.has_depth_stencil_target = true;
-                shadowPipelineInfo.target_info.depth_stencil_format = SDL_GPU_TEXTUREFORMAT_D32_FLOAT;
-                pipeline = SDL_CreateGPUGraphicsPipeline(device, &shadowPipelineInfo);
-            }
-            if (shadowVertexShader != nullptr) SDL_ReleaseGPUShader(device, shadowVertexShader);
-            if (shadowFragmentShader != nullptr) SDL_ReleaseGPUShader(device, shadowFragmentShader);
-            return pipeline;
-        }
+    surfaceShadowPipeline_ = acquireSurfaceShadowPipeline(
+        graphicsDevice, "world/surfaceShadow", "shader/world/SurfaceShadowGpu.vert", 3U
+    );
+    voxelShadowPipeline_ = acquireSurfaceShadowPipeline(
+        graphicsDevice, "world/voxelShadow", "shader/world/SurfaceQuadShadow.vert", 1U
     );
     skyDomePipeline_ = graphicsDevice.acquireCachedGraphicsPipeline(
         "world/skyDome",
@@ -352,7 +366,7 @@ bool WorldRenderer::initialize(const device::GraphicsDevice& graphicsDevice) {
     horizonSeamPatchUploadBuffer_ = SDL_CreateGPUTransferBuffer(gpuDevice_, &seamPatchTransferInfo);
 
     if (orbitalGlobePipeline_ == nullptr || surfaceColumnsPipeline_ == nullptr ||
-        surfaceShadowPipeline_ == nullptr || skyDomePipeline_ == nullptr || !allShadowMapsCreated ||
+        surfaceShadowPipeline_ == nullptr || voxelShadowPipeline_ == nullptr || skyDomePipeline_ == nullptr || !allShadowMapsCreated ||
         shadowNearestClampSampler_ == nullptr ||
         surfaceEmitQuadsPipeline_ == nullptr || visibleQuadsBuffer_ == nullptr ||
         indirectDrawCommandBuffer_ == nullptr || indirectResetTransferBuffer_ == nullptr ||
@@ -373,6 +387,7 @@ void WorldRenderer::shutdown() noexcept {
     orbitalGlobePipeline_ = nullptr;
     surfaceColumnsPipeline_ = nullptr;
     surfaceShadowPipeline_ = nullptr;
+    voxelShadowPipeline_ = nullptr;
     skyDomePipeline_ = nullptr;
     for (SDL_GPUTexture*& shadowTex : shadowMapTextures_) {
         if (shadowTex != nullptr) {
@@ -517,7 +532,13 @@ void WorldRenderer::drawWorld(
     const double residentGrainOriginNorthMeters =
         worldState.surfaceAnchor.grainOriginNorthMeters - pendingSurfaceShiftNorthMeters;
 
-    // GPU-driven frustum + back-face + exposed-riser culling pass before the surface render pass.
+    const auto resetIndirectQuadDraw = [&](SDL_GPUCopyPass* copyPass) {
+        const SDL_GPUTransferBufferLocation source{indirectResetTransferBuffer_, 0U};
+        const SDL_GPUBufferRegion destination{indirectDrawCommandBuffer_, 0U, sizeof(SDL_GPUIndirectDrawCommand)};
+        SDL_UploadToGPUBuffer(copyPass, &source, &destination, false);
+    };
+
+    // Initialize the indirect draw before either the light-facing or the camera-facing quad pass.
     if (!isOrbitalGlobe && surfaceEmitQuadsPipeline_ != nullptr) {
         const SDL_GPUIndirectDrawCommand resetCommand{0U, 1U, 0U, 0U};
         if (void* mappedReset = SDL_MapGPUTransferBuffer(gpuDevice_, indirectResetTransferBuffer_, true)) {
@@ -531,9 +552,7 @@ void WorldRenderer::drawWorld(
             SDL_UnmapGPUTransferBuffer(gpuDevice_, cameraSubmergenceResetTransferBuffer_);
         }
         SDL_GPUCopyPass* resetPass = SDL_BeginGPUCopyPass(commandBuffer);
-        SDL_GPUTransferBufferLocation resetSource{indirectResetTransferBuffer_, 0U};
-        SDL_GPUBufferRegion resetDestination{indirectDrawCommandBuffer_, 0U, static_cast<std::uint32_t>(sizeof(resetCommand))};
-        SDL_UploadToGPUBuffer(resetPass, &resetSource, &resetDestination, false);
+        resetIndirectQuadDraw(resetPass);
         SDL_GPUTransferBufferLocation submergenceResetSource{cameraSubmergenceResetTransferBuffer_, 0U};
         SDL_GPUBufferRegion submergenceResetDestination{
             cameraSubmergenceBuffer_, 0U, static_cast<std::uint32_t>(sizeof(zeroSubmergenceState))
@@ -719,58 +738,67 @@ void WorldRenderer::drawWorld(
         }
         SDL_EndGPUCopyPass(resetPass);
 
-        if (drawLocalSurfaceDomains) {
-            SDL_GPUStorageBufferReadWriteBinding outputBindings[3] = {
-                SDL_GPUStorageBufferReadWriteBinding{visibleQuadsBuffer_, false},
-                SDL_GPUStorageBufferReadWriteBinding{indirectDrawCommandBuffer_, false},
-                SDL_GPUStorageBufferReadWriteBinding{cameraSubmergenceBuffer_, false},
-            };
-            SDL_GPUComputePass* cullPass = SDL_BeginGPUComputePass(commandBuffer, nullptr, 0U, outputBindings, 3U);
-            SDL_BindGPUComputePipeline(cullPass, surfaceEmitQuadsPipeline_);
-            SDL_GPUBuffer* cullReadBuffers[3] = {
-                gpuSimulationEngine.activeSurfaceCellStateBuffer(),
-                horizonSeamPatchBuffer_,
-                gpuSimulationEngine.activePlanetCellStateBuffer(),
-            };
-            SDL_BindGPUComputeStorageBuffers(cullPass, 0U, cullReadBuffers, 3U);
-
-            SurfaceCullUniforms cullUniforms{};
-            cullUniforms.frustumPlanes = extractReversedZFrustumPlanes(residentSurfaceViewProjectionMatrix);
-            cullUniforms.domainSpacingsMeters = glm::vec4{
-                engine::gpu::gpuSurfaceDomainSpacingMeters[0],
-                engine::gpu::gpuSurfaceDomainSpacingMeters[1],
-                engine::gpu::gpuSurfaceDomainSpacingMeters[2],
-                engine::gpu::gpuSurfaceDomainSpacingMeters[3],
-            };
-            cullUniforms.domainReferenceDepthsMeters = glm::vec4{
-                engine::gpu::gpuSurfaceDomainReferenceDepthMeters[0],
-                engine::gpu::gpuSurfaceDomainReferenceDepthMeters[1],
-                engine::gpu::gpuSurfaceDomainReferenceDepthMeters[2],
-                engine::gpu::gpuSurfaceDomainReferenceDepthMeters[3],
-            };
-            cullUniforms.domainQuantizationMeters = glm::vec4{
-                static_cast<float>(engine::voxel::surfaceLayerStepMeters),
-                0.0625f,
-                0.125f,
-                0.25f,
-            };
-            cullUniforms.domainSealDropsMeters = glm::vec4{2.0f, 8.0f, 32.0f, 128.0f};
-            cullUniforms.domainRemainderEastMeters = gpuSimulationEngine.domainShiftRemainderEastMeters();
-            cullUniforms.domainRemainderNorthMeters = gpuSimulationEngine.domainShiftRemainderNorthMeters();
-            cullUniforms.cameraPositionAndPlanetRadius = glm::vec4{
-                residentSurfaceCameraPositionMeters,
-                static_cast<float>(worldState.planetConfiguration.planetRadiusMeters),
-            };
-            cullUniforms.rigidSurfaceMaterialSlots = rigidSurfaceMaterialSlots;
-            cullUniforms.maximumQuadCapacity = kMaximumVisibleQuadCapacity;
-            cullUniforms.planetReferenceFluidDepthMeters =
-                static_cast<float>(worldState.planetConfiguration.referenceFluidDepthMeters);
-            cullUniforms.horizonSeamTriangleCount = horizonSeamTriangleCount_;
-            SDL_PushGPUComputeUniformData(commandBuffer, 0U, &cullUniforms, sizeof(cullUniforms));
-            SDL_DispatchGPUCompute(cullPass, 64U, 64U, engine::gpu::gpuSurfaceDomainCount);
-            SDL_EndGPUComputePass(cullPass);
-        }
     }
+
+    const auto emitSurfaceQuads = [&](
+        const glm::mat4& drawViewProjectionMatrix,
+        const glm::vec4& shadowLightDirectionAndMode,
+        std::uint32_t domainCount
+    ) {
+        SDL_GPUStorageBufferReadWriteBinding outputBindings[3] = {
+            SDL_GPUStorageBufferReadWriteBinding{visibleQuadsBuffer_, false},
+            SDL_GPUStorageBufferReadWriteBinding{indirectDrawCommandBuffer_, false},
+            SDL_GPUStorageBufferReadWriteBinding{cameraSubmergenceBuffer_, false},
+        };
+        SDL_GPUComputePass* cullPass = SDL_BeginGPUComputePass(commandBuffer, nullptr, 0U, outputBindings, 3U);
+        if (cullPass == nullptr) {
+            return false;
+        }
+        SDL_BindGPUComputePipeline(cullPass, surfaceEmitQuadsPipeline_);
+        SDL_GPUBuffer* cullReadBuffers[3] = {
+            gpuSimulationEngine.activeSurfaceCellStateBuffer(),
+            horizonSeamPatchBuffer_,
+            gpuSimulationEngine.activePlanetCellStateBuffer(),
+        };
+        SDL_BindGPUComputeStorageBuffers(cullPass, 0U, cullReadBuffers, 3U);
+        SurfaceCullUniforms cullUniforms{};
+        cullUniforms.frustumPlanes = extractZeroToOneFrustumPlanes(drawViewProjectionMatrix);
+        cullUniforms.domainSpacingsMeters = glm::vec4{
+            engine::gpu::gpuSurfaceDomainSpacingMeters[0],
+            engine::gpu::gpuSurfaceDomainSpacingMeters[1],
+            engine::gpu::gpuSurfaceDomainSpacingMeters[2],
+            engine::gpu::gpuSurfaceDomainSpacingMeters[3],
+        };
+        cullUniforms.domainReferenceDepthsMeters = glm::vec4{
+            engine::gpu::gpuSurfaceDomainReferenceDepthMeters[0],
+            engine::gpu::gpuSurfaceDomainReferenceDepthMeters[1],
+            engine::gpu::gpuSurfaceDomainReferenceDepthMeters[2],
+            engine::gpu::gpuSurfaceDomainReferenceDepthMeters[3],
+        };
+        cullUniforms.domainQuantizationMeters = glm::vec4{
+            static_cast<float>(engine::voxel::surfaceLayerStepMeters),
+            0.0625f,
+            0.125f,
+            0.25f,
+        };
+        cullUniforms.domainSealDropsMeters = glm::vec4{2.0f, 8.0f, 32.0f, 128.0f};
+        cullUniforms.domainRemainderEastMeters = gpuSimulationEngine.domainShiftRemainderEastMeters();
+        cullUniforms.domainRemainderNorthMeters = gpuSimulationEngine.domainShiftRemainderNorthMeters();
+        cullUniforms.cameraPositionAndPlanetRadius = glm::vec4{
+            residentSurfaceCameraPositionMeters,
+            static_cast<float>(worldState.planetConfiguration.planetRadiusMeters),
+        };
+        cullUniforms.rigidSurfaceMaterialSlots = rigidSurfaceMaterialSlots;
+        cullUniforms.shadowLightDirectionAndMode = shadowLightDirectionAndMode;
+        cullUniforms.maximumQuadCapacity = kMaximumVisibleQuadCapacity;
+        cullUniforms.planetReferenceFluidDepthMeters =
+            static_cast<float>(worldState.planetConfiguration.referenceFluidDepthMeters);
+        cullUniforms.horizonSeamTriangleCount = horizonSeamTriangleCount_;
+        SDL_PushGPUComputeUniformData(commandBuffer, 0U, &cullUniforms, sizeof(cullUniforms));
+        SDL_DispatchGPUCompute(cullPass, 64U, 64U, domainCount);
+        SDL_EndGPUComputePass(cullPass);
+        return true;
+    };
 
     // Evaluate unified pressure-gated and irradiance-coupled atmospheric lighting once per frame so CSM shadows,
     // local surface shading, orbital globe shading, and sky dome rendering share one authoritative astronomy
@@ -808,6 +836,16 @@ void WorldRenderer::drawWorld(
         );
     }
 
+    // Cascade zero rasterizes the same D0 tops and risers as the color pass, culled from the light.
+    const bool drawVoxelShadowQuads = shadowPlan.shadowsActive && shadowPlan.cascadeDrawCounts[0] > 0U &&
+        shadowPlan.cascadeDraws[0][0].uniforms.domainIndex == 0U;
+    if (drawVoxelShadowQuads && !emitSurfaceQuads(
+            shadowPlan.fragmentUniforms.lightViewProjectionMatrices[0],
+            glm::vec4{skyLight.sunDirectionEnu, 1.0f}, 1U
+        )) {
+        return;
+    }
+
     if (shadowPlan.shadowsActive && surfaceShadowPipeline_ != nullptr) {
         SDL_GPUBuffer* shadowVertexBuffers[3] = {
             gpuSimulationEngine.activeSurfaceCellStateBuffer(),
@@ -825,10 +863,22 @@ void WorldRenderer::drawWorld(
             SDL_BindGPUGraphicsPipeline(shadowPass, surfaceShadowPipeline_);
             SDL_BindGPUVertexStorageBuffers(shadowPass, 0U, shadowVertexBuffers, 3U);
             for (std::uint32_t d = 0U; d < shadowPlan.cascadeDrawCounts[c]; ++d) {
-                auto& drawCommand = shadowPlan.cascadeDraws[c][d];
-                drawCommand.uniforms.rigidSurfaceMaterialSlots = rigidSurfaceMaterialSlots;
-                SDL_PushGPUVertexUniformData(commandBuffer, 0U, &drawCommand.uniforms, sizeof(drawCommand.uniforms));
-                SDL_DrawGPUPrimitives(shadowPass, drawCommand.vertexCount, 1U, 0U, 0U);
+                const auto& drawCmd = shadowPlan.cascadeDraws[c][d];
+                if (drawCmd.uniforms.domainIndex == 0U) {
+                    const SurfaceVertexUniforms voxelUniforms{
+                        .viewProjectionMatrix = drawCmd.uniforms.lightViewProjectionMatrix,
+                        .maximumQuadCapacity = kMaximumVisibleQuadCapacity,
+                    };
+                    SDL_BindGPUGraphicsPipeline(shadowPass, voxelShadowPipeline_);
+                    SDL_BindGPUVertexStorageBuffers(shadowPass, 0U, &visibleQuadsBuffer_, 1U);
+                    SDL_PushGPUVertexUniformData(commandBuffer, 0U, &voxelUniforms, sizeof(voxelUniforms));
+                    SDL_DrawGPUPrimitivesIndirect(shadowPass, indirectDrawCommandBuffer_, 0U, 1U);
+                    SDL_BindGPUGraphicsPipeline(shadowPass, surfaceShadowPipeline_);
+                    SDL_BindGPUVertexStorageBuffers(shadowPass, 0U, shadowVertexBuffers, 3U);
+                    continue;
+                }
+                SDL_PushGPUVertexUniformData(commandBuffer, 0U, &drawCmd.uniforms, sizeof(drawCmd.uniforms));
+                SDL_DrawGPUPrimitives(shadowPass, drawCmd.vertexCount, 1U, 0U, 0U);
             }
             SDL_EndGPURenderPass(shadowPass);
         }
@@ -844,6 +894,23 @@ void WorldRenderer::drawWorld(
             SDL_EndGPURenderPass(clearPass);
         }
         shadowMapsInitialized_ = true;
+    }
+
+    if (!isOrbitalGlobe && drawLocalSurfaceDomains && surfaceEmitQuadsPipeline_ != nullptr) {
+        if (drawVoxelShadowQuads) {
+            // The light pass has consumed its quads. Reuse the same buffers for the visible mesh.
+            SDL_GPUCopyPass* resetPass = SDL_BeginGPUCopyPass(commandBuffer);
+            if (resetPass == nullptr) {
+                return;
+            }
+            resetIndirectQuadDraw(resetPass);
+            SDL_EndGPUCopyPass(resetPass);
+        }
+        if (!emitSurfaceQuads(
+                residentSurfaceViewProjectionMatrix, glm::vec4{0.0f}, engine::gpu::gpuSurfaceDomainCount
+            )) {
+            return;
+        }
     }
 
     SDL_GPUColorTargetInfo colorTarget{};

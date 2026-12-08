@@ -1,6 +1,4 @@
-// Cohesive depth-only terrain caster for cascade coverage, shared-corner surface heights, and D3 collar morph.
-// Reads authoritative GPU surface columns for local shadows (266 lines).
-#include "world/SurfaceGeometryCommon.slang"
+// Depth-only CSM shader for coarse D1..D3 shared-corner heightfields and the live D3 Delaunay collar.
 #include "simulation/SurfaceThermalDepth.slang"
 
 struct SurfaceCellState {
@@ -28,8 +26,8 @@ struct PlanetCellState {
 
 struct ShadowVertexUniforms {
     float4x4 lightViewProjectionMatrix;
-    float4 domainParameters;       // x = spacing, y = refDepth, z = verticalQuantization, w = planetRadius
-    float4 remainderAndSeamParams; // x = remEast, y = remNorth, z = planetRefFluidDepth, w = d0HalfSpan
+    float4 domainParameters;       // x = spacing, y = refDepth, w = planetRadius
+    float4 remainderAndSeamParams; // x = remEast, y = remNorth, z = planetRefFluidDepth
     float4 innerExclusionBounds;   // x = minEast, y = maxEast, z = minWorldSouth, w = maxWorldSouth
     uint domainIndex;
     uint cellStride;
@@ -39,7 +37,6 @@ struct ShadowVertexUniforms {
     uint quadCountNorth;
     uint horizonSeamTriangleCount;
     uint innerExclusionEnabled;
-    uint4 rigidSurfaceMaterialSlots;
 };
 
 #ifdef DERIVEAN_DXIL
@@ -119,14 +116,7 @@ float evaluateLivePlanetDelaunayElevationMeters(
     return (cw0 * e0 + cw1 * e1 + cw2 * e2) * invSum;
 }
 
-struct ShadowColumnHeights {
-    float elevation;
-    float continuous;
-    float stepped;
-    bool usesRigidBlocks;
-};
-
-ShadowColumnHeights sampleCellCurvedHeights(int eastCell, int northCell) {
+float sampleColumnCurvedHeight(int eastCell, int northCell) {
     const uint ce = uint(clamp(eastCell, 0, 511));
     const uint cn = uint(clamp(northCell, 0, 511));
     const uint flatIndex = uniforms.domainIndex * kCellsPerDomain + cn * kDomainDimension + ce;
@@ -134,7 +124,6 @@ ShadowColumnHeights sampleCellCurvedHeights(int eastCell, int northCell) {
 
     const float spacing = uniforms.domainParameters.x;
     const float refDepth = uniforms.domainParameters.y;
-    const float quantization = uniforms.domainParameters.z;
     const float planetRadius = uniforms.domainParameters.w;
     const float remEast = uniforms.remainderAndSeamParams.x;
     const float remNorth = uniforms.remainderAndSeamParams.y;
@@ -169,17 +158,8 @@ ShadowColumnHeights sampleCellCurvedHeights(int eastCell, int northCell) {
         }
     }
 
-    const bool usesBlocks = usesRigidSurfaceBlocks(
-        uniforms.domainIndex, state.substrateAndMaterial.y, uniforms.rigidSurfaceMaterialSlots
-    );
-    const float quantizedOffset = surfaceBlockElevationMeters(rawElevationOffset, quantization, usesBlocks);
     const float curvatureDrop = computeCurvatureDropMeters(centerEast, centerNorth, planetRadius);
-    ShadowColumnHeights result;
-    result.elevation = rawElevationOffset;
-    result.continuous = rawElevationOffset - curvatureDrop;
-    result.stepped = quantizedOffset - curvatureDrop;
-    result.usesRigidBlocks = usesBlocks;
-    return result;
+    return rawElevationOffset - curvatureDrop;
 }
 
 struct VertexOutput {
@@ -237,29 +217,10 @@ VertexOutput vsMain(uint vertexIdentifier : SV_VertexID) {
     const int n0 = int(cornerN) - 1;
     const int n1 = int(cornerN);
 
-    const ShadowColumnHeights southwest = sampleCellCurvedHeights(e0, n0);
-    const ShadowColumnHeights southeast = sampleCellCurvedHeights(e1, n0);
-    const ShadowColumnHeights northwest = sampleCellCurvedHeights(e0, n1);
-    const ShadowColumnHeights northeast = sampleCellCurvedHeights(e1, n1);
-    const float4 heights = float4(southwest.continuous, southeast.continuous, northwest.continuous, northeast.continuous);
-
-    float cornerHeight = 0.25 * (heights.x + heights.y + heights.z + heights.w);
-    if (uniforms.domainIndex == 0u) {
-        const bool touchesRigidBlocks = southwest.usesRigidBlocks || southeast.usesRigidBlocks ||
-            northwest.usesRigidBlocks || northeast.usesRigidBlocks;
-        if (touchesRigidBlocks) {
-            const float smoothMorph = surfaceBlockToSharedCornerWeight(
-                float2(worldEast + remEast, worldNorth + remNorth), max(uniforms.remainderAndSeamParams.w, 1.0)
-            );
-            const float steppedMean = 0.25 * (southwest.stepped + southeast.stepped + northwest.stepped + northeast.stepped);
-            cornerHeight = lerp(steppedMean, cornerHeight, smoothMorph);
-        } else {
-            const float4 elevations = float4(southwest.elevation, southeast.elevation, northwest.elevation, northeast.elevation);
-            cornerHeight = canShareSurfaceCorner(elevations, max(2.0, 2.0 * spacing))
-                ? averageSharedSurfaceCornerHeightMeters(heights)
-                : sampleCellCurvedHeights(int(baseCornerE), int(baseCornerN)).continuous;
-        }
-    }
+    const float cornerHeight = 0.25 * (
+        sampleColumnCurvedHeight(e0, n0) + sampleColumnCurvedHeight(e1, n0) +
+        sampleColumnCurvedHeight(e0, n1) + sampleColumnCurvedHeight(e1, n1)
+    );
 
     output.clipPosition = mul(uniforms.lightViewProjectionMatrix, float4(worldEast, cornerHeight, worldSouth, 1.0));
     return output;
