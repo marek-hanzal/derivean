@@ -409,7 +409,7 @@ SurfaceCellState advanceSurfaceCellSubstep(
             currentMaterialIndex,
             centerState.enthalpyAndRates.w,
             updatedMaterialIndex,
-            isRheologicallyLocked
+            isRheologicallyLocked, materialTable
         );
     } else {
         conservedEnthalpyHigh = 0.0;

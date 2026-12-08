@@ -1,6 +1,6 @@
 // Cohesive coordinate-preserving GPU surface domain shift with route-independent differential base-terrain
 // inheritance (#113), 48-bit conservative parent enthalpy handoff, exact GPU Delaunay patch, sphere-anchored
-// crust relief, and shift ledger (638 lines).
+// crust relief, and shift ledger (639 lines).
 #include "simulation/PhaseEquilibriumCommon.slang"
 #include "simulation/SurfaceDelaunayPatchCommon.slang"
 #include "simulation/SurfaceThermalDepth.slang"
@@ -289,7 +289,8 @@ void csMain(
                             : ((weightEast < 0.5) ? parentBaseNorthWest : parentBaseNorthEast);
                     parentHasCustomSolidMaterial =
                         (nearestParentMaterialIndex != nearestParentBase.materialIndex) &&
-                        (nearestParentSample.enthalpyAndRates.w >= kRheologicalLockupSolidFraction);
+                        (nearestParentSample.enthalpyAndRates.w >= kRheologicalLockupSolidFraction) &&
+                        isRetainableSolidMaterialIndex(nearestParentMaterialIndex, materialTable);
                     hasRouteIndependentChildBase = true;
 
                     if (parentColumnIsDry && parentMatchesPlanetThermodynamics) {
@@ -435,7 +436,7 @@ void csMain(
                             nearestParentMaterialIndex,
                             nearestParentSample.enthalpyAndRates.w,
                             equilibratedMaterialIndex,
-                            isRheologicallyLocked
+                            isRheologicallyLocked, materialTable
                         );
                     }
                 } else {
@@ -443,7 +444,7 @@ void csMain(
                         nearestParentMaterialIndex,
                         nearestParentSample.enthalpyAndRates.w,
                         equilibratedMaterialIndex,
-                        isRheologicallyLocked
+                        isRheologicallyLocked, materialTable
                     );
                 }
 

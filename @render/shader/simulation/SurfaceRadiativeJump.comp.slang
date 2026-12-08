@@ -247,7 +247,7 @@ void csMain(
         currentMaterialIndex,
         cellState.enthalpyAndRates.w,
         updatedMaterialIndex,
-        isRheologicallyLocked
+        isRheologicallyLocked, materialTable
     );
 
     const float outgoingFlux = applyRadiativeCooling

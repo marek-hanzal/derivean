@@ -254,7 +254,7 @@ float4 relaxSurfaceHaloCell(uint2 fineCoordinate, uint edgeDistance, inout float
                 fineMaterialIndex,
                 fineState.enthalpyAndRates.w,
                 equilibratedMaterialIndex,
-                isFineLocked
+                isFineLocked, materialTable
             );
 
             const float depthChangeMeters = updatedDepthMeters - previousDepthMeters;

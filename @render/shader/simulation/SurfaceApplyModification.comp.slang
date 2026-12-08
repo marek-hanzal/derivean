@@ -121,16 +121,16 @@ SurfaceCellState updateSurfaceColumnMatter(
         equilibratedMaterialIndex,
         isRheologicallyLocked
     );
-    if (hasMaterialOverride && isRheologicallyLocked) {
-        equilibratedMaterialIndex = currentMaterialIndex;
-    } else if (!hasMaterialOverride) {
-        equilibratedMaterialIndex = preserveDifferentiatedSolidMaterialIndex(
-            currentMaterialIndex,
-            previousState.enthalpyAndRates.w,
-            equilibratedMaterialIndex,
-            isRheologicallyLocked
-        );
-    }
+    const float solidFractionForMaterialRetention = hasMaterialOverride
+        ? equilibratedSolidFraction
+        : previousState.enthalpyAndRates.w;
+    equilibratedMaterialIndex = preserveDifferentiatedSolidMaterialIndex(
+        currentMaterialIndex,
+        solidFractionForMaterialRetention,
+        equilibratedMaterialIndex,
+        isRheologicallyLocked,
+        materialTable
+    );
 
     float updatedEnthalpyHigh = 0.0;
     float updatedEnthalpyLow = 0.0;
