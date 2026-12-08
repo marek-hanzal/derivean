@@ -1,4 +1,4 @@
-// Cohesive native GPU test runner and benchmark harness with --fast, --only <suite> filter, and per-suite timings (733 lines).
+// Cohesive native GPU test runner and benchmark harness with --fast, --only <suite> filter, and per-suite timings (740 lines).
 #include "AblationExperimentDurationContractTests.hpp"
 #include "CameraSubmergenceTests.hpp"
 #include "DepthTargetResizeTests.hpp"
@@ -6,6 +6,7 @@
 #include "DesktopSpaceInputTests.hpp"
 #include "FlatMapProjectionContractTests.hpp"
 #include "GpuContractTests.hpp"
+#include "LandingResetTests.hpp"
 #include "HorizonSubdivisionTests.hpp"
 #include "HorizonLithologyContractTests.hpp"
 #include "HorizonSubmissionTests.hpp"
@@ -89,6 +90,8 @@ int main(int argumentCount, char** argumentValues) {
             ok = application::test::verifyLandingThinFilm(graphicsDevice);
         } else if (std::strcmp(suiteName, "surface-film-thermal") == 0) {
             ok = application::test::verifySurfaceFilmThermalDepth(graphicsDevice);
+        } else if (std::strcmp(suiteName, "landing-reset") == 0) {
+            ok = application::test::verifyResetCancelsLanding(graphicsDevice);
         } else if (std::strcmp(suiteName, "landing-warp") == 0) {
             ok = application::test::verifySurfaceControlWaitsForLanding(graphicsDevice) &&
                 application::test::verifyLandingCancelsOrbitalWarp(graphicsDevice);
@@ -447,6 +450,9 @@ int main(int argumentCount, char** argumentValues) {
         const bool landingVerified = application::test::verifyLandingCancelsOrbitalWarp(graphicsDevice);
         return controlsVerified && replayVerified && landingVerified;
     });
+    const bool landingResetVerified = runTimedSuite("landingReset349", [&]() {
+        return application::test::verifyResetCancelsLanding(graphicsDevice);
+    });
     const bool landingMaterializationVerified = runTimedSuite("landingMaterialization236", [&]() {
         return application::test::verifyLandingMaterializationAcrossFrameRollback(graphicsDevice);
     });
@@ -634,6 +640,7 @@ int main(int argumentCount, char** argumentValues) {
         landingThinFilmVerified &&
         landingLithologyVerified &&
         landingWarpVerified &&
+        landingResetVerified &&
         landingMaterializationVerified &&
         surfaceReadbackVerified &&
         depthTargetResizeVerified &&

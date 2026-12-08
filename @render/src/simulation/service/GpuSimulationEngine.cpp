@@ -1,4 +1,4 @@
-// Cohesive RAII facade coordinating GPU planet/surface steps and live shifts, atomic reset uploads and rollback, split-clock canonical macro-step jumps and frame-budgeted orbital time-warp, 4-slot probe ring, and completion-gated submission integration (1445 lines).
+// Cohesive RAII facade coordinating GPU planet/surface steps and live shifts, atomic reset uploads and rollback, split-clock canonical macro-step jumps and frame-budgeted orbital time-warp, 4-slot probe ring, and completion-gated submission integration (1448 lines).
 #include "simulation/service/GpuSimulationEngine.hpp"
 
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
@@ -833,7 +833,10 @@ void GpuSimulationEngine::shutdown() noexcept {
 
 void GpuSimulationEngine::preparePendingSurfaceTransition(engine::world::SimulationWorldState& worldState) {
     harvestCompletedReplayTimingSubmissions(resources_, persistence_, &replayTimingObserver_, false);
-    simulation::preparePendingSurfaceTransition(resources_, persistence_, worldState);
+    // The CPU reset already cancelled the landing. The GPU reset transaction owns the old replay and caches.
+    if (!worldState.requiresGpuPlanetReset) {
+        simulation::preparePendingSurfaceTransition(resources_, persistence_, worldState);
+    }
 }
 
 bool beginFrameSubmission(
