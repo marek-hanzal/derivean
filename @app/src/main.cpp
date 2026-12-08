@@ -1,4 +1,4 @@
-// Cohesive desktop application loop owning fixed 1/60 s split-clock micro-stepping, orbit-only time-warp dispatch, adaptive ground-to-space projection, and SDL_GPU presentation (310 lines).
+// Cohesive desktop application loop owning fixed 1/60 s split-clock micro-stepping, orbit-only time-warp dispatch, adaptive ground-to-space projection, and SDL_GPU presentation (319 lines).
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
 #include "camera/fn/CameraOperations.hpp"
 #include "device/service/GraphicsDevice.hpp"
@@ -181,6 +181,7 @@ int main(int /*argumentCount*/, char** /*argumentValues*/) {
                 engine::player::resolveSurfaceProbeRayForFrame(worldState, swapchainAspect);
 
             const bool simulationReady = gpuSimulationEngine.beginFrameSubmission(commandBuffer, worldState);
+            const bool singleStepRequested = worldState.pendingSingleStepCount > 0U;
             const std::uint32_t fixedMicroStepCount = simulationReady && !orbitalWarpPending
                 ? engine::world::consumeDeterministicMicroStepCount(worldState)
                 : 0U;
@@ -209,14 +210,22 @@ int main(int /*argumentCount*/, char** /*argumentValues*/) {
                     engine::world::advanceWorldSimulationClock(worldState, engine::world::kCanonicalMicroStepSeconds);
                     worldState.completedSimulationSteps += 1ULL;
                     const bool isLastMicroStep = (microStep + 1U == fixedMicroStepCount);
-                    gpuSimulationEngine.dispatchFrameSimulation(
-                        commandBuffer,
-                        worldState,
-                        engine::world::kCanonicalMicroStepSeconds,
-                        crosshairRay.origin,
-                        crosshairRay.directionUnit,
-                        isLastMicroStep && requestPlanetSnapshot
-                    );
+                    if (!gpuSimulationEngine.dispatchFrameSimulation(
+                            commandBuffer,
+                            worldState,
+                            engine::world::kCanonicalMicroStepSeconds,
+                            crosshairRay.origin,
+                            crosshairRay.directionUnit,
+                            isLastMicroStep && requestPlanetSnapshot
+                        )) {
+                        if (singleStepRequested) {
+                            ++worldState.pendingSingleStepCount;
+                        } else {
+                            worldState.microStepAccumulatorSeconds +=
+                                (fixedMicroStepCount - microStep) * engine::world::kCanonicalMicroStepSeconds;
+                        }
+                        break;
+                    }
                 }
             }
 

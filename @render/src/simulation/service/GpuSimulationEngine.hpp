@@ -46,7 +46,7 @@ public:
         engine::world::SimulationWorldState& worldState
     );
 
-    void dispatchFrameSimulation(
+    bool dispatchFrameSimulation(
         SDL_GPUCommandBuffer* commandBuffer,
         engine::world::SimulationWorldState& worldState,
         double stepDeltaSeconds,
@@ -191,7 +191,7 @@ bool beginFrameSubmission(
     engine::world::SimulationWorldState& worldState
 );
 
-void dispatchFrameSimulation(
+bool dispatchFrameSimulation(
     SDL_GPUCommandBuffer* commandBuffer,
     GpuSimulationResources& resources,
     SurfaceRegionPersistenceState& persistence,

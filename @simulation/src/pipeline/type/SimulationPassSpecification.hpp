@@ -23,6 +23,8 @@ struct SimulationPassSpecification {
     // cross out of a fused GPU execution group, and an equilibration pass inside a group whose
     // non-equilibration passes are all disabled is skipped alongside its GPU kernel.
     std::uint8_t fusedExecutionGroupIdentifier = 0U;
+
+    bool operator==(const SimulationPassSpecification&) const noexcept = default;
 };
 
 } // namespace derivean::simulation::pipeline
