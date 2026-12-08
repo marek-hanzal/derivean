@@ -4,7 +4,7 @@
 // rock micro-normal relief, Schlick (1994) grazing Fresnel sheen, Planck (1901) + Wyman, Sloan &
 // Shirley (2013) CIE 1931 380-780 nm blackbody emission, submerged underside Snell-window & Beer-Lambert
 // fluid attenuation (Pope & Fry 1997), Orbital Lit/Unlit + 2:1 Flat Map, and Troy Sobotka AgX (16.5 EV)
-// display transform shared with the sky, and GPU-only Orbital Diagnostic Map Overlays (#97) (825 lines).
+// display transform shared with the sky, and GPU-only Orbital Diagnostic Map Overlays (#97) (724 lines).
 #include "simulation/PlanetSurfaceMaterialCommon.slang"
 #include "world/CameraDisplayTransform.slang"
 #include "world/CameraSubmergenceState.slang"
@@ -12,13 +12,14 @@
 #include "world/PhysicalBlackbodyCommon.slang"
 #include "world/ScientificColormapCommon.slang"
 #include "world/SubmergedOpticsCommon.slang"
+#include "world/SurfaceGrain.slang"
 #include "world/WorldSurfaceVertex.slang"
 
 struct WorldFragmentUniforms {
     float4 viewFlags;            // x = isOrbitalGlobe [0/1], y = isSurfaceHorizon [0/1], z = domain3ClipHalfSpanMeters, w = atmosphericLightingWeight [0..1]
     float4 shadingDirection;     // xyz = normalized sun direction (ENU on surface, ECEF in orbit), w = sunElevationSine
     float4 horizonClipCenter;    // xy = (-remEast3, -remNorth3) center of translated D3 footprint
-    float4 grainOriginMeters;    // xy = wrapped anchor world (east, north) m for locked per-voxel grain
+    SurfaceGrainUniforms surfaceGrain;
     float4 cameraPositionAndExposure; // xyz = active camera position (m), w = frame AgX exposure
     float4 sunDirectRadiance;    // rgb = Beer-Lambert direct solar irradiance, w = surfaceAtmosphericOpticalDepthScale (P / 101,325 Pa)
     float4 skyAmbientRadiance;   // rgb = zenith hemisphere sky fill, w = cameraSubmergenceDepthMeters (#127)
@@ -61,105 +62,6 @@ StructuredBuffer<CameraSubmergenceState> cameraSubmergenceState;
 static const float kPi = 3.14159265358979323846;
 static const float kInvPi = 0.31830988618379067154;
 static const float kVogelFulcherMeltRheologyModel = 1.0;
-
-// Deterministic world-anchored 3D lattice hash & analytic-gradient value noise (faded via fwidth
-// before Nyquist aliasing) for per-voxel grain and rock micro-normal relief without inventing matter.
-float hash3ToUnit(float3 p) {
-    float3 q = frac(p * float3(0.1031, 0.1030, 0.0973));
-    q += dot(q, q.yxz + 33.33);
-    return frac((q.x + q.y) * q.z);
-}
-
-// Returns float3(value, dValue/dx, dValue/dy) using exact Hermite derivatives with zero extra hashes.
-float3 valueNoise2DWithGrad(float2 p) {
-    const float2 i = floor(p);
-    const float2 f = frac(p);
-    const float2 u = f * f * (3.0 - 2.0 * f);
-    const float2 du = 6.0 * f * (1.0 - f);
-    const float a = hash3ToUnit(float3(i.x, 0.0, i.y));
-    const float b = hash3ToUnit(float3(i.x + 1.0, 0.0, i.y));
-    const float c = hash3ToUnit(float3(i.x, 0.0, i.y + 1.0));
-    const float d = hash3ToUnit(float3(i.x + 1.0, 0.0, i.y + 1.0));
-    const float k0 = b - a;
-    const float k1 = c - a;
-    const float k2 = a - b - c + d;
-    const float val = a + k0 * u.x + k1 * u.y + k2 * u.x * u.y;
-    const float2 grad = du * float2(k0 + k2 * u.y, k1 + k2 * u.x);
-    return float3(val, grad.x, grad.y);
-}
-
-// 37-degree rotation matrix and its transpose break axis-aligned grid artifacts across octaves.
-float2 rotateOctave(float2 p) {
-    return float2(0.7986355 * p.x - 0.6018150 * p.y, 0.6018150 * p.x + 0.7986355 * p.y);
-}
-
-float2 rotateOctaveTranspose(float2 g) {
-    return float2(0.7986355 * g.x + 0.6018150 * g.y, -0.6018150 * g.x + 0.7986355 * g.y);
-}
-
-float evaluateWorldAnchoredSurfaceGrain(
-    float3 worldPosMeters,
-    float3 unitNormal,
-    out float organicMacroOut,
-    out float2 microSlopeXZOut
-) {
-    // 1. Per-voxel 0.125 m lattice tone + subtle bevel seam + sub-voxel mineral specks (original DeRivean trick).
-    const float3 voxelCell = worldPosMeters * 8.0;
-    const float voxelFootprint = max(max(fwidth(voxelCell.x), fwidth(voxelCell.y)), fwidth(voxelCell.z));
-    float tone = 1.0;
-    if (voxelFootprint < 0.70) {
-        const float3 cube = floor(voxelCell);
-        const float own = hash3ToUnit(cube - 2048.0 * floor(cube / 2048.0));
-        const float3 f = frac(voxelCell);
-        const float3 within = min(f, 1.0 - f) + abs(unitNormal);
-        const float seam = smoothstep(0.02, 0.11, min(min(within.x, within.y), within.z));
-        const float voxelFade = 1.0 - smoothstep(0.16, 0.70, voxelFootprint);
-        tone += voxelFade * ((own - 0.5) * 0.22 - (1.0 - seam) * 0.06);
-    }
-    if (voxelFootprint < 0.15) {
-        const float3 c4 = floor(voxelCell * 4.0);
-        const float coarse = hash3ToUnit(c4 - 4096.0 * floor(c4 / 4096.0));
-        const float specks = (coarse - 0.5) * 0.65 + step(0.92, coarse) * 0.45 - step(coarse, 0.08) * 0.45;
-        tone += specks * (1.0 - smoothstep(0.04, 0.15, voxelFootprint)) * 0.14;
-    }
-
-    // 2. Rotated multi-scale Nyquist-filtered organic rock mottling & micro-slope gradients (1.3 m, 7.5 m, 42 m).
-    const float2 xz = worldPosMeters.xz;
-    const float fp1m = max(fwidth(xz.x), fwidth(xz.y));
-    float macroAccum = 0.5;
-    float2 microSlope = float2(0.0, 0.0);
-
-    const float2 p1 = rotateOctave(xz * 0.77 + float2(3.1, 7.4));
-    const float fpA = fp1m * 0.77;
-    if (fpA < 0.80) {
-        const float wA = 1.0 - smoothstep(0.18, 0.80, fpA);
-        const float3 nA = valueNoise2DWithGrad(p1);
-        tone += (nA.x - 0.5) * 0.14 * wA;
-        macroAccum += (nA.x - 0.5) * 0.35 * wA;
-        microSlope += rotateOctaveTranspose(nA.yz) * (0.28 * wA);
-    }
-    const float2 p2 = rotateOctave(rotateOctave(xz * 0.133 + float2(17.3, 9.1)));
-    const float fpB = fp1m * 0.133;
-    if (fpB < 0.80) {
-        const float wB = 1.0 - smoothstep(0.18, 0.80, fpB);
-        const float3 nB = valueNoise2DWithGrad(p2);
-        tone += (nB.x - 0.5) * 0.16 * wB;
-        macroAccum += (nB.x - 0.5) * 0.55 * wB;
-        microSlope += rotateOctaveTranspose(rotateOctaveTranspose(nB.yz)) * (0.24 * wB);
-    }
-    const float2 p3 = rotateOctave(rotateOctave(rotateOctave(xz * 0.024 + float2(43.7, 29.4))));
-    const float fpC = fp1m * 0.024;
-    if (fpC < 0.80) {
-        const float wC = 1.0 - smoothstep(0.18, 0.80, fpC);
-        const float3 nC = valueNoise2DWithGrad(p3);
-        tone += (nC.x - 0.5) * 0.14 * wC;
-        macroAccum += (nC.x - 0.5) * 0.45 * wC;
-        microSlope += rotateOctaveTranspose(rotateOctaveTranspose(rotateOctaveTranspose(nC.yz))) * (0.18 * wC);
-    }
-    organicMacroOut = saturate(macroAccum);
-    microSlopeXZOut = microSlope;
-    return clamp(tone, 0.62, 1.38);
-}
 
 // 4-tap rotated Poisson PCF shadow cascade lookup (Reeves et al. 1987; Zhang et al. 2006).
 // Filter radius scale (1.15 texels) matches kShadowPcfDepthBiasTexelFactor in ShadowCascadeBuilder.cpp
@@ -657,16 +559,13 @@ float4 fsMain(VertexOutput input, bool isFrontFace : SV_IsFrontFace) : SV_Target
         : lerp(voxelEdgeFactor, 1.0, clamp(input.smoothSurfaceFactor, 0.0, 1.0));
 
     // World-anchored per-voxel grain and Nyquist-filtered rock micro-normal relief (never applied on orbital globe).
-    const float3 worldAnchoredPos = input.surfaceLocalPosition + float3(
-        worldFragmentUniforms.grainOriginMeters.x,
-        0.0,
-        -worldFragmentUniforms.grainOriginMeters.y
-    );
     float organicMacroNoise = 0.5;
     float2 microSlopeXZ = float2(0.0, 0.0);
     const float surfaceGrainTone = isOrbitalGlobeView
         ? 1.0
-        : evaluateWorldAnchoredSurfaceGrain(worldAnchoredPos, geometricNormal, organicMacroNoise, microSlopeXZ);
+        : evaluateWorldAnchoredSurfaceGrain(
+            input.surfaceLocalPosition, geometricNormal, worldFragmentUniforms.surfaceGrain, organicMacroNoise, microSlopeXZ
+        );
     const float3 baseAlbedo = isOrbitalGlobeView
         ? input.orbitalOpticsOrHorizonWeightsAndDepth.xyz
         : material.opticalSurfaceAndEmission.xyz;

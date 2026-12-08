@@ -1,4 +1,4 @@
-// Records the world render passes together so the globe, local surface, horizon, shadows and sky share the same camera and render targets (1363 lines).
+// Records the world render passes together so the globe, local surface, horizon, shadows and sky share the same camera and render targets (1345 lines).
 #include "world/service/WorldRenderer.hpp"
 
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
@@ -18,6 +18,7 @@
 #include "voxel/constant/VoxelConstants.hpp"
 #include "world/fn/AtmosphericOpticalDepth.hpp"
 #include "world/fn/BuildSkyDomeUniforms.hpp"
+#include "world/fn/BuildSurfaceGrainUniforms.hpp"
 #include "world/fn/DrawOrbitalPlayerMarker.hpp"
 #include "world/fn/EvaluateSkyLight.hpp"
 #include "world/fn/RecordSurfaceQuadDrawFinalization.hpp"
@@ -999,31 +1000,6 @@ bool WorldRenderer::drawWorld(
         return clearColorTarget();
     }
 
-    const auto wrapGrainCoord = [](double meters) noexcept -> float {
-        constexpr double kRepeat = 4096.0;
-        double wrapped = std::fmod(meters, kRepeat);
-        if (wrapped < 0.0) {
-            wrapped += kRepeat;
-        }
-        return static_cast<float>(wrapped);
-    };
-    const glm::vec4 anchorGrainOrigin{
-        wrapGrainCoord(worldState.surfaceAnchor.grainOriginEastMeters),
-        wrapGrainCoord(worldState.surfaceAnchor.grainOriginNorthMeters),
-        0.0f,
-        0.0f,
-    };
-    // Subtract pending shift AFTER wrapping anchorGrainOrigin so pResident + residentGrainOrigin ==
-    // pAnchor + anchorGrainOrigin even when anchorGrainOrigin just crossed a 4096 m wrap boundary (#127 P2).
-    const glm::vec4 residentGrainOrigin = hasPendingSurfaceShift
-        ? glm::vec4{
-              anchorGrainOrigin.x - static_cast<float>(pendingSurfaceShiftEastMeters),
-              anchorGrainOrigin.y - static_cast<float>(pendingSurfaceShiftNorthMeters),
-              0.0f,
-              0.0f,
-          }
-        : anchorGrainOrigin;
-
     const float spaceBlendT = std::clamp((cameraAltitudeMeters - localDomainsMaxAltitudeMeters) / 80000.0f, 0.0f, 1.0f);
     const float spaceBlendSmooth = spaceBlendT * spaceBlendT * (3.0f - 2.0f * spaceBlendT);
     const float atmosphericWeight = isOrbitalGlobe ? 0.0f : (1.0f - spaceBlendSmooth);
@@ -1049,7 +1025,9 @@ bool WorldRenderer::drawWorld(
         isOrbitalGlobe ? shadingDirectionUnit : skyLight.sunDirectionEnu,
         skyLight.sunElevationSine,
     };
-    fragmentUniforms.grainOriginMeters = residentGrainOrigin;
+    if (!isOrbitalGlobe) {
+        fragmentUniforms.surfaceGrain = buildSurfaceGrainUniforms(residentGrainOriginEastMeters, residentGrainOriginNorthMeters);
+    }
     fragmentUniforms.cameraPositionAndExposure = glm::vec4{residentSurfaceCameraPositionMeters, cameraExposure};
     fragmentUniforms.sunDirectRadiance = glm::vec4{skyLight.sunDirect, surfaceAtmosphericOpticalDepthScale};
     fragmentUniforms.skyAmbientRadiance = glm::vec4{skyLight.skyAmbient, 0.0f};
@@ -1246,7 +1224,11 @@ bool WorldRenderer::drawWorld(
                 0.0f,
                 0.0f,
             };
-            horizonFragmentUniforms.grainOriginMeters = anchorGrainOrigin;
+            if (hasPendingSurfaceShift) {
+                horizonFragmentUniforms.surfaceGrain = buildSurfaceGrainUniforms(
+                    worldState.surfaceAnchor.grainOriginEastMeters, worldState.surfaceAnchor.grainOriginNorthMeters
+                );
+            }
             horizonFragmentUniforms.cameraPositionAndExposure = glm::vec4{cameraPositionMeters, cameraExposure};
             SDL_PushGPUFragmentUniformData(commandBuffer, 0U, &horizonFragmentUniforms, sizeof(horizonFragmentUniforms));
 
