@@ -1,5 +1,7 @@
+// Cohesive GPU planet readback tests for captured step metadata, published diagnostics, and inspection staging (262 lines).
 #include "GpuContractTests.hpp"
 
+#include "planet/fn/InspectPlanetState.hpp"
 #include "simulation/fn/GpuResourceFactory.hpp"
 #include "simulation/fn/GpuTransferOperations.hpp"
 #include "simulation/fn/PlanetComputeDispatch.hpp"
@@ -20,8 +22,15 @@ constexpr double newerStepDurationSeconds = 0.020;
 constexpr glm::vec3 probeRayOriginMeters{0.0f, 2.0f, 0.0f};
 constexpr glm::vec3 probeRayDirectionUnit{0.0f, -1.0f, 0.0f};
 
+double readPublishedPlanetCourantNumber(const engine::world::SimulationWorldState& worldState) {
+    return simulation::planet::computePlanetDiagnostics(
+        worldState.planetGrid, worldState.planetConfiguration, worldState.currentPlanetState
+    ).courantFriedrichsLewyNumber;
+}
+
 bool verifyAsynchronousReadback(const render::device::GraphicsDevice& graphicsDevice) {
     std::array<double, 2> capturedCourantNumbers{};
+    std::array<double, 2> publishedCourantNumbers{};
     bool snapshotsMatch = true;
     for (std::size_t caseIndex = 0U; caseIndex < capturedCourantNumbers.size(); ++caseIndex) {
         auto worldState = engine::world::createInitialSimulationWorld(42ULL);
@@ -56,13 +65,15 @@ bool verifyAsynchronousReadback(const render::device::GraphicsDevice& graphicsDe
         snapshotsMatch = snapshotsMatch && diagnostics.elapsedTimeSeconds == capturedStepDurationSeconds &&
             diagnostics.completedStepCount == 1ULL;
         capturedCourantNumbers[caseIndex] = diagnostics.courantFriedrichsLewyNumber;
+        publishedCourantNumbers[caseIndex] = readPublishedPlanetCourantNumber(worldState);
     }
     const bool passed = snapshotsMatch && capturedCourantNumbers[0] > 0.0 &&
-        capturedCourantNumbers[0] == capturedCourantNumbers[1];
+        capturedCourantNumbers[0] == capturedCourantNumbers[1] && capturedCourantNumbers == publishedCourantNumbers;
     std::fprintf(
         passed ? stdout : stderr,
-        "[test-gpu] #171 async snapshot: %s, immediate Courant=%.9g, delayed Courant=%.9g\n",
-        passed ? "PASS" : "FAIL", capturedCourantNumbers[0], capturedCourantNumbers[1]
+        "[test-gpu] #171/#334 async snapshot: %s, immediate Courant=%.9g/%.9g, delayed Courant=%.9g/%.9g\n",
+        passed ? "PASS" : "FAIL", capturedCourantNumbers[0], publishedCourantNumbers[0],
+        capturedCourantNumbers[1], publishedCourantNumbers[1]
     );
     return passed;
 }
@@ -95,6 +106,7 @@ bool verifyBlockingReadback(const render::device::GraphicsDevice& graphicsDevice
             return false;
         }
         const double committedCourantNumber = worldState.latestPlanetDiagnostics.courantFriedrichsLewyNumber;
+        const double publishedCommittedCourantNumber = readPublishedPlanetCourantNumber(worldState);
         const auto committedDepth = worldState.currentPlanetState.fluidDepthMeters;
         const auto committedEnthalpy = worldState.currentPlanetState.depthTemperatureProduct;
 
@@ -108,7 +120,8 @@ bool verifyBlockingReadback(const render::device::GraphicsDevice& graphicsDevice
                 diagnostics.completedStepCount == 1ULL &&
                 worldState.currentPlanetState.fluidDepthMeters == committedDepth &&
                 worldState.currentPlanetState.depthTemperatureProduct == committedEnthalpy &&
-                committedCourantNumber > 0.0 && diagnostics.courantFriedrichsLewyNumber == committedCourantNumber;
+                diagnostics.courantFriedrichsLewyNumber == committedCourantNumber &&
+                readPublishedPlanetCourantNumber(worldState) == committedCourantNumber;
         };
         recordLiveFrame(openCommandBuffer, newerStepDurationSeconds);
         const bool matchedWhileRecording =
@@ -119,13 +132,17 @@ bool verifyBlockingReadback(const render::device::GraphicsDevice& graphicsDevice
         render::simulation::trackSubmittedFence(resources, persistence, nullptr, false, &worldState);
         const bool matchedAfterRollback = cancelled &&
             render::simulation::syncCurrentPlanetStateBlocking(resources, worldState) && matchesCommittedState();
+        const bool committedMatchesPublished = committedCourantNumber > 0.0 &&
+            committedCourantNumber == publishedCommittedCourantNumber;
+        const bool readbackPassed = committedMatchesPublished && matchedWhileRecording && matchedAfterRollback;
         std::fprintf(
-            matchedWhileRecording && matchedAfterRollback ? stdout : stderr,
-            "[test-gpu] #171 blocking snapshot: recording=%s, rollback=%s, committed Courant=%.9g, read Courant=%.9g\n",
-            matchedWhileRecording ? "PASS" : "FAIL", matchedAfterRollback ? "PASS" : "FAIL",
-            committedCourantNumber, openCommandBufferCourantNumber
+            readbackPassed ? stdout : stderr,
+            "[test-gpu] #171/#334 blocking snapshot: %s, recording=%s, rollback=%s, "
+            "committed Courant=%.9g/%.9g, read Courant=%.9g\n",
+            readbackPassed ? "PASS" : "FAIL", matchedWhileRecording ? "PASS" : "FAIL", matchedAfterRollback ? "PASS" : "FAIL",
+            committedCourantNumber, publishedCommittedCourantNumber, openCommandBufferCourantNumber
         );
-        return matchedWhileRecording && matchedAfterRollback;
+        return readbackPassed;
     }();
     render::simulation::releaseGpuSimulationResources(resources);
     return passed;
