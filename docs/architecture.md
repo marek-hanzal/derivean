@@ -87,6 +87,14 @@ Launch `derivean --coupled-sphere` to see the closed sphere apply the same face 
 
 The profile is plotted against radius from the center. Temperature comes from the current local mixture enthalpy. Dissipated heat measures the accumulated work deposited in that shell, divided by its current mass. The specific heat reading can jump across a composition boundary as neighboring equal-volume shells differ in current mass. Heat deposited earlier can subsequently leave a shell in an enthalpy flux. Whole-sphere constituent masses and independently integrated binding energy verify the closed mass and energy balances.
 
+### Cooling a settled mixture
+
+The cooling comparison starts from the uniform-start experiment's state after 100 days of settling. It holds each shell's constituent masses fixed while conduction and surface radiation evolve its enthalpy. The thermal grid keeps every source boundary and refines toward the surface at the same differential radiation resistance length as the [silicate cooling experiment](#radial-conduction). Each subdivided shell receives the parent masses and enthalpy in proportion to its spherical volume. The reported clock measures cooling time from this snapshot.
+
+A cell's two fixed constituent masses determine its temperature through the shared mixture equilibrium, including the isothermal iron transition. Each interior conductive transfer is shared by both cells. The surface temperature balances conduction from the outer cell and the shared Stefan–Boltzmann loss into space. The solver advances the mixture enthalpy implicitly and verifies the temperature implied by the accepted fluxes before committing a step. Thermal energy lost by the shells and energy integrated from surface radiation are reported independently.
+
+This comparison uses the silicate carrier's reference thermal conductivity of 5 W/(m·K) as the effective conductivity throughout the mixture, and the same ideal radiating surface as the silicate sphere. Conduction is the only interior heat transport during this slice. [Thermal and material references](credits.md#magma-ocean-physics--material-properties)
+
 ## Module ownership
 
 | Module | Ownership |

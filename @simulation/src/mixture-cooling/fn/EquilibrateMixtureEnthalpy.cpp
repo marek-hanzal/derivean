@@ -17,6 +17,7 @@ std::optional<MixtureEquilibrium> equilibrateMixtureEnthalpy(
         referenceTemperatureKelvin < 0.0 || constituents.empty()) {
         return std::nullopt;
     }
+    double solidHeatCapacity = 0.0;
     double liquidHeatCapacity = 0.0;
     for (const auto& constituent : constituents) {
         const auto& material = constituent.enthalpy;
@@ -28,13 +29,14 @@ std::optional<MixtureEquilibrium> equilibrateMixtureEnthalpy(
             material.fusion.fusionEnthalpyJoulesPerKilogram < 0.0) {
             return std::nullopt;
         }
+        solidHeatCapacity += constituent.massKilograms * material.solidSpecificHeatJoulesPerKilogramKelvin;
         liquidHeatCapacity += constituent.massKilograms * material.liquidSpecificHeatJoulesPerKilogramKelvin;
     }
-    if (liquidHeatCapacity <= 0.0 || !std::isfinite(liquidHeatCapacity)) {
+    if (liquidHeatCapacity <= 0.0 || !std::isfinite(liquidHeatCapacity) || !std::isfinite(solidHeatCapacity)) {
         return std::nullopt;
     }
     if (enthalpyJoules == 0.0) {
-        return MixtureEquilibrium{referenceTemperatureKelvin, 0.0};
+        return MixtureEquilibrium{referenceTemperatureKelvin, 0.0, 1.0 / solidHeatCapacity};
     }
 
     double lowerKelvin = referenceTemperatureKelvin;
@@ -47,13 +49,12 @@ std::optional<MixtureEquilibrium> equilibrateMixtureEnthalpy(
         for (double threshold : std::array{fusion.solidusKelvin, fusion.liquidusKelvin}) {
             const double solidSide = computeMixtureEnthalpyJoules(constituents, {threshold, 0.0}, referenceTemperatureKelvin);
             const double liquidSide = computeMixtureEnthalpyJoules(constituents, {threshold, 1.0}, referenceTemperatureKelvin);
-            if (enthalpyJoules >= solidSide && enthalpyJoules <= liquidSide) {
+            if (liquidSide > solidSide && enthalpyJoules >= solidSide && enthalpyJoules <= liquidSide) {
                 // Constituents with the same isothermal transition share the plateau progress.
-                const double meltFraction = solidSide == liquidSide ? 0.0 :
-                    (enthalpyJoules - solidSide) / (liquidSide - solidSide);
+                const double meltFraction = (enthalpyJoules - solidSide) / (liquidSide - solidSide);
                 return MixtureEquilibrium{threshold, meltFraction};
             }
-            if (liquidSide < enthalpyJoules && threshold >= lowerKelvin) {
+            if (liquidSide <= enthalpyJoules && threshold >= lowerKelvin) {
                 lowerKelvin = threshold;
                 lowerEnthalpy = liquidSide;
             }
@@ -65,11 +66,12 @@ std::optional<MixtureEquilibrium> equilibrateMixtureEnthalpy(
     }
     if (!std::isfinite(upperKelvin)) {
         const double temperatureKelvin = lowerKelvin + (enthalpyJoules - lowerEnthalpy) / liquidHeatCapacity;
-        return std::isfinite(temperatureKelvin) ? std::optional{MixtureEquilibrium{temperatureKelvin, 1.0}} : std::nullopt;
+        return std::isfinite(temperatureKelvin) ? std::optional{MixtureEquilibrium{temperatureKelvin, 1.0, 1.0 / liquidHeatCapacity}} : std::nullopt;
     }
     const double progress = (enthalpyJoules - lowerEnthalpy) / (upperEnthalpy - lowerEnthalpy);
     const double temperature = std::lerp(lowerKelvin, upperKelvin, progress);
-    return MixtureEquilibrium{temperature, temperature == lowerKelvin ? 1.0 : 0.0};
+    return MixtureEquilibrium{temperature, temperature == lowerKelvin ? 1.0 : 0.0,
+        (upperKelvin - lowerKelvin) / (upperEnthalpy - lowerEnthalpy)};
 }
 
 } // namespace derivean::simulation::mixtureCooling

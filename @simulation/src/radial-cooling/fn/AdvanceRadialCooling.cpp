@@ -2,32 +2,14 @@
 
 #include "material/fn/BlackbodyRadiation.hpp"
 #include "phase-change/fn/PhaseThermodynamics.hpp"
+#include "radiating-surface/fn/SolveRadiatingSurfaceTemperature.hpp"
 
 #include <cmath>
 #include <limits>
-#include <numeric>
 
 namespace derivean::simulation::radialCooling {
 
 namespace {
-
-double solveSurfaceTemperature(double availableTemperatureKelvin, double resistance, double emissivity) noexcept {
-    double lowerTemperatureKelvin = 0.0;
-    double upperTemperatureKelvin = availableTemperatureKelvin;
-    // The boundary equation is strictly increasing on this interval. Bisection reaches the FP64 bracket.
-    while (true) {
-        const double temperatureKelvin = std::midpoint(lowerTemperatureKelvin, upperTemperatureKelvin);
-        if (temperatureKelvin == lowerTemperatureKelvin || temperatureKelvin == upperTemperatureKelvin) {
-            return temperatureKelvin;
-        }
-        const double flux = material::computeRadiativeHeatFluxWattsPerSquareMeter(emissivity, temperatureKelvin, 0.0);
-        if (temperatureKelvin + resistance * flux > availableTemperatureKelvin) {
-            upperTemperatureKelvin = temperatureKelvin;
-        } else {
-            lowerTemperatureKelvin = temperatureKelvin;
-        }
-    }
-}
 
 double inwardHeatConductance(const RadialThermalShell& shell) noexcept {
     return shell.inwardConductanceWattsPerSquareMeterKelvin + shell.inwardConvectiveConductanceWattsPerSquareMeterKelvin;
@@ -102,7 +84,7 @@ std::optional<double> advanceRadialCooling(
         if (!std::isfinite(availableTemperatureKelvin) || availableTemperatureKelvin < 0.0) {
             return std::nullopt;
         }
-        const double surfaceTemperatureKelvin = solveSurfaceTemperature(
+        const double surfaceTemperatureKelvin = radiatingSurface::solveRadiatingSurfaceTemperature(
             availableTemperatureKelvin, surfaceResponse + surfaceResistance, sphere.emissivity
         );
         const double surfaceRadiation = material::computeRadiativeHeatFluxWattsPerSquareMeter(

@@ -13,7 +13,8 @@ CoupledShellReading readSettlingShell(
     double volumeCubicMeters, double innerRadiusMeters, double outerRadiusMeters
 ) noexcept {
     const auto constituents = shellConstituents(configuration, shell.dispersedVolumeFraction, volumeCubicMeters);
-    const auto [temperature, meltFraction] = shell.equilibrium;
+    const double temperature = shell.equilibrium.temperatureKelvin;
+    const double meltFraction = shell.equilibrium.isothermalMeltFraction;
     return {innerRadiusMeters, outerRadiusMeters, constituents[0].massKilograms, constituents[1].massKilograms,
         temperature,
         materialEnthalpy::equilibriumMeltFraction(constituents[0].enthalpy, temperature, meltFraction),

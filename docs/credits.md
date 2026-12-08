@@ -68,9 +68,9 @@ References to the retired local surface, shadow cascades, and anchor reprojectio
 ## Magma Ocean Physics & Material Properties
 
 - **Fourier, J. (1822).** *Théorie analytique de la chaleur.* Firmin Didot, Paris. https://digitalcollections.hkust.edu.hk/Detail/objects/b458351
-  - **Informs:** Conductive heat flow down a temperature gradient in `@simulation/src/radial-cooling/fn/BuildRadialShells.cpp`.
+  - **Informs:** Conductive heat flow down a temperature gradient in the radial shell builders for the [silicate and settled mixture cooling comparisons](architecture.md#radial-conduction).
 - **Patankar, S. V. (1980).** *Numerical Heat Transfer and Fluid Flow.* Hemisphere Publishing. https://www.routledge.com/Numerical-Heat-Transfer-and-Fluid-Flow/Patankar/p/book/9780891165224
-  - **Informs:** Fully implicit one-dimensional control-volume conduction and elimination of the tridiagonal thermal system in `@simulation/src/radial-cooling/fn/AdvanceRadialCooling.cpp`.
+  - **Informs:** Fully implicit one-dimensional control-volume conduction and elimination of the tridiagonal thermal system in the radial cooling solvers for the [silicate](architecture.md#radial-conduction) and [settled mixture](architecture.md#cooling-a-settled-mixture) comparisons.
 - **Carslaw, H. S., & Jaeger, J. C. (1959).** *Conduction of Heat in Solids* (2nd ed.). Clarendon Press. https://ndlsearch.ndl.go.jp/books/R100000046-I1000165604
   - **Informs:** Independent semi-infinite constant-flux limits in `@simulation/test/RadialCoolingTests.cpp`.
 - **Monteux, J., Qaddah, B., & Andrault, D. (2023).** *Conditions for Segregation of a Crystal-Rich Layer Within a Convective Magma Ocean.* Journal of Geophysical Research: Planets, 128(5), e2023JE007805. https://doi.org/10.1029/2023JE007805
