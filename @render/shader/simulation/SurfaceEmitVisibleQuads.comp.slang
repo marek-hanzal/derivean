@@ -1,7 +1,7 @@
-// Emits the shared terrain geometry for camera and light frusta, including LOD morphs and watertight risers, with camera normals and submergence sampled from the same GPU columns (1226 lines).
+// Emits the shared terrain geometry for camera and light frusta, including LOD morphs and watertight risers, with camera normals and submergence sampled from the same GPU columns (1230 lines).
 #include "world/SurfaceGeometryCommon.slang"
 #include "simulation/RadiativeTransferCommon.slang"
-#include "simulation/SurfaceThermalDepth.slang"
+#include "simulation/SurfaceColumnElevation.slang"
 #include "world/SurfaceRenderQuadCommon.slang"
 struct SurfaceCellState {
     float4 depthMomentumTemperature;
@@ -134,9 +134,15 @@ float evaluateLivePlanetDelaunayElevationMeters(
     const PlanetCellState s0 = planetCellStates[asuint(matched.dualBasis0AndCell0Bits.w)];
     const PlanetCellState s1 = planetCellStates[asuint(matched.dualBasis1AndCell1Bits.w)];
     const PlanetCellState s2 = planetCellStates[asuint(matched.dualBasis2AndCell2Bits.w)];
-    const float e0 = s0.substrateAndMaterial.x + max(s0.depthAndMomentum.x, 1.0e-3) - planetRefDepthMeters;
-    const float e1 = s1.substrateAndMaterial.x + max(s1.depthAndMomentum.x, 1.0e-3) - planetRefDepthMeters;
-    const float e2 = s2.substrateAndMaterial.x + max(s2.depthAndMomentum.x, 1.0e-3) - planetRefDepthMeters;
+    const float e0 = computePlanetarySurfaceColumnElevationMeters(
+        s0.substrateAndMaterial.x, s0.depthAndMomentum.x, planetRefDepthMeters
+    );
+    const float e1 = computePlanetarySurfaceColumnElevationMeters(
+        s1.substrateAndMaterial.x, s1.depthAndMomentum.x, planetRefDepthMeters
+    );
+    const float e2 = computePlanetarySurfaceColumnElevationMeters(
+        s2.substrateAndMaterial.x, s2.depthAndMomentum.x, planetRefDepthMeters
+    );
     return nw0 * e0 + nw1 * e1 + nw2 * e2;
 }
 
@@ -154,12 +160,10 @@ SampledColumnPoint sampleColumnPoint(
     const uint flatIndex = domainIndex * kCellsPerDomain + clampedNorth * kDomainDimension + clampedEast;
     const SurfaceCellState state = surfaceStates[flatIndex];
 
-    const float depthMeters = max(state.depthMomentumTemperature.x, 1.0e-3);
-    const float planetaryFluidOffsetMeters = computePlanetaryFluidElevationOffsetMeters(
-        state.precisionAndThermodynamics.w, uniforms.planetReferenceFluidDepthMeters
+    float rawElevationOffset = computeLocalSurfaceColumnElevationMeters(
+        domainIndex, state.substrateAndMaterial.x, state.depthMomentumTemperature.x,
+        referenceDepthMeters, state.precisionAndThermodynamics.w, uniforms.planetReferenceFluidDepthMeters
     );
-    float rawElevationOffset =
-        state.substrateAndMaterial.x + planetaryFluidOffsetMeters + (depthMeters - referenceDepthMeters);
 
     const float halfSpanMeters = 256.0 * cellSpacingMeters;
     const float domainLocalEastMeters = (float(clampedEast) + 0.5) * cellSpacingMeters - halfSpanMeters;

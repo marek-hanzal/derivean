@@ -817,7 +817,7 @@ FrameDiagnosticReport buildFrameDiagnosticReport(
                             );
                         sample.viscosityPascalSeconds =
                             simulation::material::computeSuspensionDynamicViscosityPascalSeconds(
-                                worldState.currentPlanetState.primaryFluidMaterial,
+                                sample.materialIdentifier,
                                 sample.temperatureKelvin,
                                 sample.solidFraction
                             );

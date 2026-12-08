@@ -1,9 +1,12 @@
 #include "SurfaceProbeSamplingTests.hpp"
 #include "GpuContractTestHelpers.hpp"
 
+#include "material/fn/MaterialCatalog.hpp"
+#include "planet/fn/InitializePlanetState.hpp"
 #include "world/fn/SimulationWorldFunctions.hpp"
 
 #include <SDL3/SDL_gpu.h>
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdio>
@@ -15,6 +18,8 @@ namespace derivean::application::test {
 
 namespace {
 
+using simulation::material::MaterialIdentifier;
+
 struct ProbeSamplingCase {
     const char* name;
     float eastMeters;
@@ -23,7 +28,9 @@ struct ProbeSamplingCase {
     float surfaceHeightMeters;
     float depthMeters;
     float bedrockAnomalyMeters;
+    float depthRateMetersPerSecond;
     bool oblique;
+    MaterialIdentifier shorelineMaterial = MaterialIdentifier::Air;
 };
 
 std::vector<engine::gpu::GpuSurfaceCellState> createProbeSamplingFixture() {
@@ -45,20 +52,36 @@ std::vector<engine::gpu::GpuSurfaceCellState> createProbeSamplingFixture() {
                         if (eastMeters > 32.0f) {
                             cell.fluidDepthMeters = 0.75f;
                             cell.bedrockElevationMeters += 0.5f;
+                            cell.depthRateMetersPerSecond = 4.0f;
                         }
                         if (northIndex >= gpu::gpuSurfaceDomainHalfDimension) {
                             cell.bedrockElevationMeters += 0.25f;
                         }
                     } else {
                         // Flat dry-to-wet shoreline at 40 m, then a cliff at 50 m.
-                        cell.fluidDepthMeters = eastMeters < 40.0f ? 0.0f : 1.0f;
+                        const bool isDry = eastMeters < 40.0f;
+                        cell.fluidDepthMeters = isDry ? 0.0f : 1.0f;
+                        cell.depthRateMetersPerSecond = isDry ? 0.0f : 4.0f;
+                        cell.gpuMaterialIndex = static_cast<float>(simulation::material::computeGpuMaterialTableIndex(
+                            isDry ? MaterialIdentifier::Basalt : MaterialIdentifier::Water
+                        ));
+                        cell.temperatureKelvin = isDry ? 1500.0f : 290.0f;
+                        cell.solidFraction = isDry ? 1.0f : 0.0f;
                         if (eastMeters >= 50.0f) {
                             cell.fluidDepthMeters = 1.5f;
+                            cell.depthRateMetersPerSecond = 8.0f;
                             cell.bedrockElevationMeters += 12.0f;
                         }
                     }
-                } else if (domainIndex > 1 && eastMeters >= 40.0f * spacingMeters) {
-                    cell.fluidDepthMeters = 1.25f;
+                } else if (domainIndex > 1) {
+                    if (eastMeters >= 40.0f * spacingMeters) {
+                        cell.fluidDepthMeters = 1.25f;
+                        cell.depthRateMetersPerSecond = 4.0f;
+                    } else if (domainIndex == 3 && eastMeters < -16256.0f) {
+                        cell.fluidDepthMeters = 0.0f;
+                    } else if (eastMeters < -40.0f * spacingMeters) {
+                        cell.fluidDepthMeters = 0.00025f;
+                    }
                 }
                 cell.momentumEastMetersSquaredPerSecond = 2.0f * cell.fluidDepthMeters;
             }
@@ -105,9 +128,15 @@ bool verifyProbeSamplingCase(
     const auto& column = report.inspectedVoxelColumn;
     const double bedrockAnomalyMeters =
         column.bedrockElevationMeters - engine::gpu::gpuSurfaceDomainReferenceDepthMeters[samplingCase.domainIndex];
-    // Tolerance covers the existing geometry's 1 mm dry-column offset and the oblique ray's
-    // submillimeter curvature correction. It is far below the shore and seam depth variation.
+    // The test columns have no imported planetary depth offset. In the dry D3 collar,
+    // the planet and local columns have the same physical elevation. The tolerance covers
+    // interpolation and subtraction at the fixture's reference depths.
+    constexpr double columnToleranceMeters = 0.00005;
+    const double heightResidualMeters =
+        column.continuousSurfaceHeightMeters - (bedrockAnomalyMeters + column.fluidDepthMeters);
+    // Absolute position comparisons also allow for the oblique ray's curvature and root error.
     constexpr double toleranceMeters = 0.002;
+    const double expectedEastVelocity = samplingCase.depthMeters > 0.0f ? 2.0 : 0.0;
     const bool passed = column.hasValidHit && probe.hasRayMetadata &&
         probe.hitDomainIndex == static_cast<float>(samplingCase.domainIndex) &&
         std::abs(column.localEastMeters - samplingCase.eastMeters) < toleranceMeters &&
@@ -115,13 +144,50 @@ bool verifyProbeSamplingCase(
         std::abs(column.continuousSurfaceHeightMeters - samplingCase.surfaceHeightMeters) < toleranceMeters &&
         std::abs(column.fluidDepthMeters - samplingCase.depthMeters) < toleranceMeters &&
         std::abs(bedrockAnomalyMeters - samplingCase.bedrockAnomalyMeters) < toleranceMeters &&
-        std::abs(column.flowEastMetersPerSecond - 2.0) < 1.0e-5;
+        std::abs(column.depthRateMetersPerSecond - samplingCase.depthRateMetersPerSecond) < 0.001 &&
+        std::abs(heightResidualMeters) < columnToleranceMeters &&
+        std::abs(column.flowEastMetersPerSecond - expectedEastVelocity) < 1.0e-5 &&
+        (samplingCase.shorelineMaterial == MaterialIdentifier::Air ||
+            (column.materialIdentifier == samplingCase.shorelineMaterial &&
+             column.temperatureKelvin == (samplingCase.shorelineMaterial == MaterialIdentifier::Basalt ? 1500.0 : 290.0) &&
+             column.solidFraction == (samplingCase.shorelineMaterial == MaterialIdentifier::Basalt ? 1.0 : 0.0)));
     std::printf(
-        "[test-gpu] #229 %s: D%.0f E=%.5f N=%.5f height=%.5f depth=%.5f bedrock anomaly=%.5f flow=%.5f (%s)\n",
+        "[test-gpu] #283 %s: D%.0f E=%.5f N=%.5f height=%.6f depth=%.6f bedrock anomaly=%.6f "
+        "flow=%.5f dh/dt=%.5f height residual=%+.7f m (%s)\n",
         samplingCase.name, probe.hitDomainIndex, column.localEastMeters, column.localNorthMeters,
         column.continuousSurfaceHeightMeters, column.fluidDepthMeters, bedrockAnomalyMeters,
-        column.flowEastMetersPerSecond, passed ? "PASS" : "FAIL"
+        column.flowEastMetersPerSecond, column.depthRateMetersPerSecond, heightResidualMeters, passed ? "PASS" : "FAIL"
     );
+    return passed;
+}
+
+bool verifyDistantProbeViscosity() {
+    using namespace simulation::material;
+    constexpr double temperatureKelvin = 2250.0;
+    constexpr double altitudeMeters = 60000.0; // Beyond the local voxel rendering ceiling.
+    const auto primaryMelt = makeMoltenMaterial(MaterialIdentifier::Basalt);
+    const auto sampledMelt = makeMoltenMaterial(MaterialIdentifier::Granite);
+    auto world = engine::world::createInitialSimulationWorld(42ULL);
+    world.planetConfiguration.primaryFluidMaterial = primaryMelt;
+    world.planetConfiguration.initialMeanTemperatureKelvin = temperatureKelvin;
+    world.planetConfiguration.initialTemperatureAnomalyKelvin = 0.0;
+    world.planetConfiguration.initialWaveAmplitudeMeters = 0.0;
+    world.currentPlanetState = simulation::planet::initializePlanetState(world.planetGrid, world.planetConfiguration);
+    auto& materials = world.currentPlanetState.cellMaterialIdentifiers;
+    std::fill(materials.begin(), materials.end(), sampledMelt);
+    engine::world::switchActiveViewMode(world, engine::camera::ViewMode::SurfaceVoxels);
+    world.cameraState.surfacePositionMeters = {0.0f, altitudeMeters, 0.0f};
+    world.cameraState.surfacePitchRadians = -1.55f;
+
+    const auto column = engine::world::buildFrameDiagnosticReport(world, {}, 1.0f, 0.5f, 0.5f, 60.0).inspectedVoxelColumn;
+    const double expectedViscosity = computeDynamicViscosityPascalSeconds(sampledMelt, temperatureKelvin);
+    const double primaryViscosity = computeDynamicViscosityPascalSeconds(primaryMelt, temperatureKelvin);
+    const bool passed = column.hasValidHit && column.materialIdentifier == sampledMelt &&
+        std::abs(column.temperatureKelvin - temperatureKelvin) < 0.01 && column.solidFraction == 0.0 &&
+        std::abs(column.viscosityPascalSeconds / expectedViscosity - 1.0) < 0.001 &&
+        std::abs(primaryViscosity / expectedViscosity - 1.0) > 0.1;
+    std::printf("[test-gpu] #283 horizon viscosity %.6f Pa s (expected %.6f, primary material %.6f): %s\n",
+                column.viscosityPascalSeconds, expectedViscosity, primaryViscosity, passed ? "PASS" : "FAIL");
     return passed;
 }
 
@@ -132,6 +198,16 @@ bool verifySurfaceProbeSampling(const render::device::GraphicsDevice& graphicsDe
     worldState.isSimulationPaused = true;
     engine::world::switchActiveViewMode(worldState, engine::camera::ViewMode::SurfaceVoxels);
     worldState.cameraState.isWalkModeEnabled = false;
+    // The local D3 collar and its live planetary morph target are both flat and dry.
+    auto& planet = worldState.initialPlanetState;
+    std::ranges::fill(planet.bedrockElevationMeters, worldState.planetConfiguration.referenceFluidDepthMeters);
+    std::ranges::fill(planet.fluidDepthMeters, 0.0);
+    std::ranges::fill(planet.depthTemperatureProduct, 0.0);
+    std::ranges::fill(planet.depthRateMetersPerSecond, 0.0);
+    std::ranges::fill(planet.momentumComponentX, 0.0);
+    std::ranges::fill(planet.momentumComponentY, 0.0);
+    std::ranges::fill(planet.momentumComponentZ, 0.0);
+    worldState.currentPlanetState = planet;
     render::simulation::GpuSimulationEngine simulationEngine;
     if (!simulationEngine.initialize(graphicsDevice, worldState) ||
         !simulationEngine.uploadSurfaceStatesBlocking(createProbeSamplingFixture())) {
@@ -141,23 +217,26 @@ bool verifySurfaceProbeSampling(const render::device::GraphicsDevice& graphicsDe
     // The D1 shoreline has wet weights 0.4 and 0.6. At the domain seam, 0.75 of the
     // east-side depth and grade combine with 0.75 of the north-side grade.
     constexpr std::array samplingCases{
-        ProbeSamplingCase{"shore dry side vertical", 39.9f, 0.0f, 1, 0.4006f, 0.4f, 0.0f, false},
-        ProbeSamplingCase{"shore wet side vertical", 40.1f, 0.0f, 1, 0.6004f, 0.6f, 0.0f, false},
-        ProbeSamplingCase{"shore dry side oblique", 39.9f, 0.0f, 1, 0.4006f, 0.4f, 0.0f, true},
-        ProbeSamplingCase{"shore wet side oblique", 40.1f, 0.0f, 1, 0.6004f, 0.6f, 0.0f, true},
-        ProbeSamplingCase{"fine side of domain seam", 31.75f, 0.25f, 0, 0.25f, 0.25f, 0.0f, false},
-        ProbeSamplingCase{"coarse side of domain seam", 32.25f, 0.25f, 1, 1.1875f, 0.625f, 0.5625f, false},
-        ProbeSamplingCase{"oblique ray crossing domain seam", 32.25f, 0.25f, 1, 1.1875f, 0.625f, 0.5625f, true},
-        ProbeSamplingCase{"lower side of cliff", 49.75f, 0.0f, 1, 1.0f, 1.0f, 0.0f, false},
-        ProbeSamplingCase{"upper side of cliff", 50.25f, 0.0f, 1, 13.5f, 1.5f, 12.0f, true},
-        ProbeSamplingCase{"D2 smooth column", 322.0f, 0.0f, 2, 1.0f, 1.0f, 0.0f, false},
-        ProbeSamplingCase{"D3 smooth column", 2576.0f, 0.0f, 3, 1.0f, 1.0f, 0.0f, false},
+        ProbeSamplingCase{"shore dry side vertical", 39.9f, 0.0f, 1, 0.4f, 0.4f, 0.0f, 1.6f, false, MaterialIdentifier::Basalt},
+        ProbeSamplingCase{"shore wet side vertical", 40.1f, 0.0f, 1, 0.6f, 0.6f, 0.0f, 2.4f, false, MaterialIdentifier::Water},
+        ProbeSamplingCase{"shore dry side oblique", 39.9f, 0.0f, 1, 0.4f, 0.4f, 0.0f, 1.6f, true, MaterialIdentifier::Basalt},
+        ProbeSamplingCase{"shore wet side oblique", 40.1f, 0.0f, 1, 0.6f, 0.6f, 0.0f, 2.4f, true, MaterialIdentifier::Water},
+        ProbeSamplingCase{"fully dry D1 patch", 39.25f, 0.0f, 1, 0.0f, 0.0f, 0.0f, 0.0f, false, MaterialIdentifier::Basalt},
+        ProbeSamplingCase{"fine side of domain seam", 31.75f, 0.25f, 0, 0.25f, 0.25f, 0.0f, 0.0f, false},
+        ProbeSamplingCase{"coarse side of domain seam", 32.25f, 0.25f, 1, 1.1875f, 0.625f, 0.5625f, 3.0f, false},
+        ProbeSamplingCase{"oblique ray crossing domain seam", 32.25f, 0.25f, 1, 1.1875f, 0.625f, 0.5625f, 3.0f, true},
+        ProbeSamplingCase{"lower side of cliff", 49.75f, 0.0f, 1, 1.0f, 1.0f, 0.0f, 4.0f, false},
+        ProbeSamplingCase{"upper side of cliff", 50.25f, 0.0f, 1, 13.5f, 1.5f, 12.0f, 8.0f, true},
+        ProbeSamplingCase{"D2 smooth column", 322.0f, 0.0f, 2, 1.0f, 1.0f, 0.0f, 3.0f, false},
+        ProbeSamplingCase{"D2 quarter-millimeter film", -336.0f, 0.0f, 2, 0.00025f, 0.00025f, 0.0f, 0.0f, false},
+        ProbeSamplingCase{"D3 smooth column", 2576.0f, 0.0f, 3, 1.0f, 1.0f, 0.0f, 3.0f, false},
+        ProbeSamplingCase{"dry D3 collar at full planetary morph", -16352.0f, 0.0f, 3, 0.0f, 0.0f, 0.0f, 0.0f, false},
     };
     bool passed = true;
     for (const auto& samplingCase : samplingCases) {
         passed = verifyProbeSamplingCase(simulationEngine, worldState, graphicsDevice.deviceHandle(), samplingCase) && passed;
     }
-    return passed;
+    return verifyDistantProbeViscosity() && passed;
 }
 
 } // namespace derivean::application::test
