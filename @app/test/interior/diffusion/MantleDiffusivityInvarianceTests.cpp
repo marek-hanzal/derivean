@@ -1,3 +1,4 @@
+#include "runner/fn/SubmitSimulationFrame.hpp"
 // The same thermal perturbation across mesh sizes and timestep choices checks physical diffusivity and heat conservation (422 lines).
 #include "interior/diffusion/DiffusionChecks.hpp"
 
@@ -12,9 +13,7 @@
 #include "planet/fn/InitializePlanetState.hpp"
 #include "sphere/type/VoronoiSphereGrid.hpp"
 #include "sphere/fn/BuildVoronoiSphereGrid.hpp"
-#include "voxel/fn/SurfaceAnchorFunctions.hpp"
 #include "world/lifecycle/fn/SimulationWorldLifecycle.hpp"
-#include "world/transition/fn/RequestSurfaceTransition.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -47,9 +46,6 @@ bool verifyMantleDiffusivityInvariance(const render::device::GraphicsDevice& gra
                 targetSpacingKilometers,
                 world.planetConfiguration.planetRadiusMeters,
                 world.planetConfiguration.lloydRelaxationIterations
-            );
-            world.surfaceAnchor = engine::voxel::buildSurfaceAnchorAtDirection(
-                world.planetGrid, world.surfaceAnchor.anchorDirection
             );
         }
         world.planetConfiguration.surfaceGravityMetersPerSecondSquared = 0.0;
@@ -94,7 +90,6 @@ bool verifyMantleDiffusivityInvariance(const render::device::GraphicsDevice& gra
         );
         world.currentPlanetState = world.initialPlanetState;
         world.isSimulationPaused = true;
-        engine::world::switchActiveViewMode(world, engine::camera::ViewMode::OrbitalGlobe);
         return world;
     };
 
@@ -143,7 +138,7 @@ bool verifyMantleDiffusivityInvariance(const render::device::GraphicsDevice& gra
         for (std::uint32_t jumpIndex = 0U; jumpIndex < jumpCount; ++jumpIndex) {
             SDL_GPUCommandBuffer* commandBuffer = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
             diffusionEngine.dispatchRadiativeTimeJump(commandBuffer, world, singleJumpDurationSeconds);
-            SDL_SubmitGPUCommandBuffer(commandBuffer);
+            submitSimulationFrame(commandBuffer, diffusionEngine);
         }
         SDL_WaitForGPUIdle(graphicsDevice.deviceHandle());
         const bool synced = diffusionEngine.syncCurrentPlanetStateBlocking(world);

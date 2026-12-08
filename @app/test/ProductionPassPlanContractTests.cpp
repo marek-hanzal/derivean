@@ -1,7 +1,8 @@
+// One production plan fixture verifies toggles, dispatch trace, binding rejection and mandatory phase equilibration (435 lines).
+#include "runner/fn/SubmitSimulationFrame.hpp"
 // Cohesive production-path GPU contract test verifying live GpuSimulationEngine pass-plan parity across
 // toggle combinations, runtime toggle recompilation, post-dispatch GPU phase equilibrium, and rejection of
 // missing or unbound production equilibration passes (#136, 538 lines).
-#include "gpu/type/GpuSurfaceCellState.hpp"
 #include "frame/fn/ResolveGpuFrameSubmission.hpp"
 #include "ProductionPassPlanContractTests.hpp"
 
@@ -10,15 +11,12 @@
 #include "material/fn/PhaseEquilibrium.hpp"
 #include "pipeline/fn/CompileProductionSimulationPlan.hpp"
 #include "planet/type/PlanetConfiguration.hpp"
-#include "replay/fn/CommittedSimulationEventLedger.hpp"
 #include "gpu/fn/GpuResourceFactory.hpp"
 #include "gpu/fn/ReleaseGpuSimulationResources.hpp"
 #include "frame/fn/SimulationExecutionPlanDispatch.hpp"
-#include "replay/fn/ResetSurfaceRegionPersistence.hpp"
 #include "simulation/service/GpuSimulationEngine.hpp"
 #include "frame/fn/RecordGpuSimulationFrame.hpp"
 #include "world/lifecycle/fn/SimulationWorldLifecycle.hpp"
-#include "world/transition/fn/RequestSurfaceTransition.hpp"
 #include "world/time/fn/WorldSimulationClock.hpp"
 #include "world/type/SimulationWorldState.hpp"
 
@@ -121,48 +119,6 @@ bool verifyDownloadedStatesEquilibrated(
         }
     }
 
-    std::vector<engine::gpu::GpuSurfaceCellState> surfaceCells;
-    if (!gpuSimulationEngine.downloadActiveSurfaceStates(surfaceCells) || surfaceCells.empty()) {
-        std::fprintf(stderr, "[test-pass-plan] FAILED (%s): unable to download GPU surface states\n", scenarioLabel);
-        return false;
-    }
-    const std::size_t surfaceStride = std::max<std::size_t>(1U, surfaceCells.size() / 64U);
-    for (std::size_t cellIndex = 0U; cellIndex < surfaceCells.size(); cellIndex += surfaceStride) {
-        const auto& cell = surfaceCells[cellIndex];
-        const double depthMeters = static_cast<double>(cell.fluidDepthMeters);
-        if (depthMeters <= 1.0e-3) {
-            continue;
-        }
-        const double specificEnthalpy =
-            (static_cast<double>(cell.depthTemperatureProduct) +
-             static_cast<double>(cell.depthTemperatureProductLow)) /
-            depthMeters;
-        const std::uint32_t materialSlot =
-            (cell.thermodynamicMaterialIndex >= 0.0f)
-                ? static_cast<std::uint32_t>(std::lround(static_cast<double>(cell.thermodynamicMaterialIndex)))
-                : static_cast<std::uint32_t>(std::lround(static_cast<double>(cell.gpuMaterialIndex)));
-        const auto thermodynamicMaterial = simulation::material::resolveThermodynamicMaterialIdentifier(
-            simulation::material::decodeGpuMaterialTableIndex(materialSlot)
-        );
-        const auto equilibrium = simulation::material::equilibratePhaseFromEnthalpy(
-            specificEnthalpy, thermodynamicMaterial
-        );
-        const double temperatureError =
-            std::abs(static_cast<double>(cell.temperatureKelvin) - equilibrium.temperatureKelvin);
-        const double solidFractionError =
-            std::abs(static_cast<double>(cell.solidFraction) - equilibrium.solidFraction);
-        if (temperatureError > 1.0 || solidFractionError > 1.0e-3) {
-            std::fprintf(
-                stderr,
-                "[test-pass-plan] FAILED (%s): surface cell %zu out of phase equilibrium (dT=%.3f K, dPhi=%.4f)\n",
-                scenarioLabel,
-                cellIndex,
-                temperatureError,
-                solidFractionError
-            );
-            return false;
-        }
-    }
     return true;
 }
 
@@ -187,9 +143,6 @@ bool verifyUnboundPlanetPassDoesNotCommit(
         return false;
     }
     worldState.requiresGpuPlanetReset = false;
-    worldState.requiresGpuSurfaceReset = false;
-    SurfaceRegionPersistenceState persistence{};
-    resetSurfaceRegionPersistence(persistence, worldState, true, &resources);
 
     const auto validPlan = resources.executionPlan;
     const auto planetSpecifications = productionPlanetStepPassSpecifications();
@@ -204,9 +157,7 @@ bool verifyUnboundPlanetPassDoesNotCommit(
     const auto unboundPlan = compileProductionSimulationPlanFromSpecifications(
         validPlan.toggleState,
         unboundSpecifications,
-        productionPlanetRadiativeJumpPassSpecifications(),
-        productionSurfaceStepPassSpecifications(),
-        productionSurfaceRadiativeJumpPassSpecifications()
+        productionPlanetRadiativeJumpPassSpecifications()
     );
 
     // Simulate a bad plan reaching the installer with valid flags from an earlier compilation.
@@ -218,74 +169,63 @@ bool verifyUnboundPlanetPassDoesNotCommit(
         SimulationPassIdentifier::Custom;
     const bool installerAccepted = installValidatedProductionSimulationPlan(resources, malformedCompiledPlan);
     auto disabledEquilibrationPlan = validPlan;
-    auto& surfaceGraph = disabledEquilibrationPlan.surfaceStepGraph;
-    const auto surfaceEquilibrationIndex = static_cast<std::size_t>(
-        surfaceGraph.findPassIndex("surface_thermodynamic_equilibration")
+    auto& planetGraph = disabledEquilibrationPlan.planetStepGraph;
+    const auto planetEquilibrationIndex = static_cast<std::size_t>(
+        planetGraph.findPassIndex("planet_thermodynamic_equilibration")
     );
-    surfaceGraph.activeDispatchFlags[surfaceEquilibrationIndex] = 0U;
-    surfaceGraph.activeDispatchPassIdentifierMask &=
-        ~simulationPassIdentifierBit(SimulationPassIdentifier::SurfaceThermodynamicEquilibration);
+    planetGraph.activeDispatchFlags[planetEquilibrationIndex] = 0U;
+    planetGraph.activeDispatchPassIdentifierMask &=
+        ~simulationPassIdentifierBit(SimulationPassIdentifier::PlanetThermodynamicEquilibration);
     const bool invalidActivationAccepted = installValidatedProductionSimulationPlan(resources, disabledEquilibrationPlan);
     const bool priorBindingPreserved =
         resources.executionPlan.planetStepGraph.orderedPasses[equilibrationIndex].passIdentifier ==
             SimulationPassIdentifier::PlanetThermodynamicEquilibration &&
-        resources.executionPlan.surfaceStepGraph.activeDispatchFlags[surfaceEquilibrationIndex] != 0U;
+        resources.executionPlan.planetStepGraph.activeDispatchFlags[planetEquilibrationIndex] != 0U;
 
     const auto submitLiveStep = [&](bool expectRecordedStep) {
         SDL_GPUCommandBuffer* commands = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
-        if (!beginFrameSubmission(commands, resources, persistence, worldState)) {
+        if (!beginFrameSubmission(commands, resources, worldState)) {
             if (commands != nullptr) {
                 SDL_CancelGPUCommandBuffer(commands);
-                trackSubmittedFence(resources, persistence, nullptr, false, &worldState);
+                resolveGpuFrameSubmissionFence(resources, nullptr);
             }
             return false;
         }
         const double stepSeconds = engine::world::consumeFrameSimulationDeltaSeconds(worldState, 1.0 / 60.0);
         const bool recordedStep = dispatchFrameSimulation(
-            commands, resources, persistence, worldState, stepSeconds, {0.0f, 2.0f, 0.0f}, {0.0f, -1.0f, 0.0f}, false
-        );
+            commands, resources, worldState, stepSeconds, false);
         SDL_GPUFence* fence = SDL_SubmitGPUCommandBufferAndAcquireFence(commands);
         const bool completed = fence != nullptr && SDL_WaitForGPUFences(graphicsDevice.deviceHandle(), true, &fence, 1U);
-        trackSubmittedFence(resources, persistence, fence, false, &worldState);
+        resolveGpuFrameSubmissionFence(resources, fence);
         return completed && stepSeconds > 0.0 && recordedStep == expectRecordedStep;
     };
 
     // Bypass installation to exercise the record/submit defence with an actual successful fence.
     resources.executionPlan = malformedCompiledPlan;
     const auto initialPlanetBufferIndex = resources.activePlanetBufferIndex;
-    const auto initialSurfaceBufferIndex = resources.activeSurfaceBufferIndex;
     const bool frameRejected = submitLiveStep(false) &&
         worldState.elapsedSimulationSeconds == 0.0 && worldState.completedSimulationSteps == 0U &&
         resources.gpuPlanetCommittedElapsedSeconds == 0.0 && resources.gpuPlanetCommittedStepCount == 0U &&
-        resources.activePlanetBufferIndex == initialPlanetBufferIndex &&
-        resources.activeSurfaceBufferIndex == initialSurfaceBufferIndex &&
-        persistence.committedSimulationEvents.totalCommittedEventCount == 0U;
+        resources.activePlanetBufferIndex == initialPlanetBufferIndex;
     const double rejectedWorldSeconds = worldState.elapsedSimulationSeconds;
     const auto rejectedWorldSteps = worldState.completedSimulationSteps;
     const double rejectedPlanetSeconds = resources.gpuPlanetCommittedElapsedSeconds;
     const auto rejectedPlanetSteps = resources.gpuPlanetCommittedStepCount;
-    const auto rejectedReplayEvents = persistence.committedSimulationEvents.totalCommittedEventCount;
 
     const bool retryCommitted = installValidatedProductionSimulationPlan(resources, validPlan) && submitLiveStep(true) &&
         std::abs(worldState.elapsedSimulationSeconds - 1.0 / 60.0) < 1.0e-12 &&
         worldState.elapsedSimulationSeconds == resources.gpuPlanetCommittedElapsedSeconds &&
-        worldState.completedSimulationSteps == 1U && resources.gpuPlanetCommittedStepCount == 1U &&
-        persistence.committedSimulationEvents.totalCommittedEventCount == 1U;
+        worldState.completedSimulationSteps == 1U && resources.gpuPlanetCommittedStepCount == 1U;
 
     constexpr double jumpSeconds = 3600.0;
     const double jumpStartSeconds = worldState.elapsedSimulationSeconds;
     resources.executionPlan = malformedCompiledPlan;
     worldState.pendingRadiativeTimeJumpSeconds = jumpSeconds;
-    CommittedSimulationEvent jumpEvent{};
     const bool jumpCommittedWithoutLiveStep = submitLiveStep(false) &&
         worldState.pendingRadiativeTimeJumpSeconds == 0.0 &&
         std::abs(worldState.elapsedSimulationSeconds - (jumpStartSeconds + jumpSeconds)) < 1.0e-10 &&
         std::abs(worldState.elapsedSimulationSeconds - resources.gpuPlanetCommittedElapsedSeconds) < 1.0e-10 &&
-        worldState.completedSimulationSteps == 2U && resources.gpuPlanetCommittedStepCount == 2U &&
-        persistence.committedSimulationEvents.totalCommittedEventCount == 2U &&
-        readCommittedSimulationEventAt(persistence.committedSimulationEvents, 1U, jumpEvent) &&
-        jumpEvent.isRadiativeCoolingEvent && jumpEvent.deltaSeconds == jumpSeconds &&
-        std::abs(jumpEvent.startElapsedSeconds - jumpStartSeconds) < 1.0e-12;
+        worldState.completedSimulationSteps == 2U && resources.gpuPlanetCommittedStepCount == 2U;
 
     const bool passed =
         !unboundPlan.isValid && !installerAccepted && !invalidActivationAccepted && priorBindingPreserved &&
@@ -293,11 +233,11 @@ bool verifyUnboundPlanetPassDoesNotCommit(
         frameRejected && retryCommitted && jumpCommittedWithoutLiveStep;
     std::printf(
         "[test-pass-plan] #136 unbound equilibration thermal=%s compilerAccepted=%d installerAccepted=%d "
-        "forgedActivationAccepted=%d world=%.9f s/%llu planet=%.9f s/%llu replayEvents=%llu retry=%s jump=%s (%s)\n",
+        "forgedActivationAccepted=%d world=%.9f s/%llu planet=%.9f s/%llu retry=%s jump=%s (%s)\n",
         enableOptionalThermalProcesses ? "on" : "off", unboundPlan.isValid, installerAccepted,
         invalidActivationAccepted, rejectedWorldSeconds, static_cast<unsigned long long>(rejectedWorldSteps),
         rejectedPlanetSeconds, static_cast<unsigned long long>(rejectedPlanetSteps),
-        static_cast<unsigned long long>(rejectedReplayEvents), retryCommitted ? "PASS" : "FAIL",
+        retryCommitted ? "PASS" : "FAIL",
         jumpCommittedWithoutLiveStep ? "PASS" : "FAIL", passed ? "PASS" : "FAIL"
     );
     const bool gpuIdle = SDL_WaitForGPUIdle(graphicsDevice.deviceHandle());
@@ -325,8 +265,6 @@ bool verifyProductionPassPlanContracts136(const render::device::GraphicsDevice& 
     engine::world::SimulationWorldState worldState = engine::world::createInitialSimulationWorld(42ULL);
     worldState.planetConfiguration.enableRadiativeCoolingToSpace = false;
     worldState.planetConfiguration.astronomyConfiguration.enableSolarInsolation = false;
-    engine::world::switchActiveViewMode(worldState, engine::camera::ViewMode::SurfaceVoxels);
-    worldState.cameraState.surfacePitchRadians = -0.35f;
 
     render::simulation::GpuSimulationEngine gpuSimulationEngine;
     if (!gpuSimulationEngine.initialize(graphicsDevice, worldState)) {
@@ -346,8 +284,7 @@ bool verifyProductionPassPlanContracts136(const render::device::GraphicsDevice& 
     }
 
     const auto probeRay = engine::camera::computeCameraRayFromNormalizedScreen(
-        worldState.cameraState, engine::camera::ViewMode::SurfaceVoxels, 16.0f / 10.0f, 0.5f, 0.5f
-    );
+        worldState.cameraState, 16.0f / 10.0f, 0.5f, 0.5f);
 
     const std::array<ToggleScenario, 8> scenarios = {{
         {"all_enabled", true, true, true, true, {true, true, true, false}},
@@ -375,18 +312,15 @@ bool verifyProductionPassPlanContracts136(const render::device::GraphicsDevice& 
             return false;
         }
 
-        // Dispatch a real live frame (PlanetStep + SurfaceStep) followed by a real radiative jump
-        // (PlanetRadiativeJump + SurfaceRadiativeJump) on GPU.
         const double stepDeltaSeconds = engine::world::consumeFrameSimulationDeltaSeconds(worldState, 0.016);
         SDL_GPUCommandBuffer* frameCommandBuffer = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
         gpuSimulationEngine.dispatchFrameSimulation(
-            frameCommandBuffer, worldState, stepDeltaSeconds, probeRay.origin, probeRay.directionUnit, false
-        );
-        SDL_SubmitGPUCommandBuffer(frameCommandBuffer);
+            frameCommandBuffer, worldState, stepDeltaSeconds, false);
+        submitSimulationFrame(frameCommandBuffer, gpuSimulationEngine);
 
         SDL_GPUCommandBuffer* jumpCommandBuffer = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
         gpuSimulationEngine.dispatchRadiativeTimeJump(jumpCommandBuffer, worldState, 3600.0);
-        SDL_SubmitGPUCommandBuffer(jumpCommandBuffer);
+        submitSimulationFrame(jumpCommandBuffer, gpuSimulationEngine);
         SDL_WaitForGPUIdle(graphicsDevice.deviceHandle());
 
         const auto& livePlan = gpuSimulationEngine.compiledExecutionPlan();
@@ -396,24 +330,17 @@ bool verifyProductionPassPlanContracts136(const render::device::GraphicsDevice& 
             livePlan.toggleState == expectedPlan.toggleState &&
             dispatchTrace.lastPlanetStepPassMask == expectedPlan.planetStepGraph.activeDispatchPassIdentifierMask &&
             dispatchTrace.lastPlanetRadiativeJumpPassMask ==
-                expectedPlan.planetRadiativeJumpGraph.activeDispatchPassIdentifierMask &&
-            dispatchTrace.lastSurfaceStepPassMask == expectedPlan.surfaceStepGraph.activeDispatchPassIdentifierMask &&
-            dispatchTrace.lastSurfaceRadiativeJumpPassMask ==
-                expectedPlan.surfaceRadiativeJumpGraph.activeDispatchPassIdentifierMask;
+                expectedPlan.planetRadiativeJumpGraph.activeDispatchPassIdentifierMask;
         if (!masksMatch) {
             std::fprintf(
                 stderr,
                 "[test-pass-plan] FAILED (%s): GPU dispatch mask drifted from compiled graph "
-                "(planet=0x%llx/0x%llx, planetJump=0x%llx/0x%llx, surface=0x%llx/0x%llx, surfaceJump=0x%llx/0x%llx)\n",
+                "(planet=0x%llx/0x%llx, planetJump=0x%llx/0x%llx)\n",
                 scenario.label,
                 static_cast<unsigned long long>(dispatchTrace.lastPlanetStepPassMask),
                 static_cast<unsigned long long>(expectedPlan.planetStepGraph.activeDispatchPassIdentifierMask),
                 static_cast<unsigned long long>(dispatchTrace.lastPlanetRadiativeJumpPassMask),
-                static_cast<unsigned long long>(expectedPlan.planetRadiativeJumpGraph.activeDispatchPassIdentifierMask),
-                static_cast<unsigned long long>(dispatchTrace.lastSurfaceStepPassMask),
-                static_cast<unsigned long long>(expectedPlan.surfaceStepGraph.activeDispatchPassIdentifierMask),
-                static_cast<unsigned long long>(dispatchTrace.lastSurfaceRadiativeJumpPassMask),
-                static_cast<unsigned long long>(expectedPlan.surfaceRadiativeJumpGraph.activeDispatchPassIdentifierMask)
+                static_cast<unsigned long long>(expectedPlan.planetRadiativeJumpGraph.activeDispatchPassIdentifierMask)
             );
             gpuSimulationEngine.shutdown();
             return false;
@@ -431,17 +358,11 @@ bool verifyProductionPassPlanContracts136(const render::device::GraphicsDevice& 
     //    when individual physics processes are disabled.
     const auto planetSpecifications = productionPlanetStepPassSpecifications();
     const auto planetJumpSpecifications = productionPlanetRadiativeJumpPassSpecifications();
-    const auto surfaceSpecifications = productionSurfaceStepPassSpecifications();
-    const auto surfaceJumpSpecifications = productionSurfaceRadiativeJumpPassSpecifications();
 
     const auto mutatedPlanetSpecifications =
         removePassAndRewire(planetSpecifications, "planet_thermodynamic_equilibration");
     const auto mutatedPlanetJumpSpecifications =
         removePassAndRewire(planetJumpSpecifications, "thermodynamic_phase_equilibration");
-    const auto mutatedSurfaceSpecifications =
-        removePassAndRewire(surfaceSpecifications, "surface_radiative_thermodynamic_equilibration");
-    const auto mutatedSurfaceContinuumSpecifications =
-        removePassAndRewire(surfaceSpecifications, "surface_thermodynamic_equilibration");
 
     render::simulation::GpuSimulationResources guardResources{};
     const CompiledProductionSimulationPlan validBaselinePlan =
@@ -463,22 +384,10 @@ bool verifyProductionPassPlanContracts136(const render::device::GraphicsDevice& 
         const CompiledProductionSimulationPlan badPlanetPlan = compileProductionSimulationPlanFromSpecifications(
             toggleState,
             mutatedPlanetSpecifications,
-            planetJumpSpecifications,
-            surfaceSpecifications,
-            surfaceJumpSpecifications
+            planetJumpSpecifications
         );
-        const CompiledProductionSimulationPlan badSurfaceContinuumPlan =
-            compileProductionSimulationPlanFromSpecifications(
-                toggleState,
-                planetSpecifications,
-                planetJumpSpecifications,
-                mutatedSurfaceContinuumSpecifications,
-                surfaceJumpSpecifications
-            );
         if (badPlanetPlan.isValid ||
-            badSurfaceContinuumPlan.isValid ||
-            render::simulation::installValidatedProductionSimulationPlan(guardResources, badPlanetPlan) ||
-            render::simulation::installValidatedProductionSimulationPlan(guardResources, badSurfaceContinuumPlan)) {
+            render::simulation::installValidatedProductionSimulationPlan(guardResources, badPlanetPlan)) {
             std::fprintf(
                 stderr,
                 "[test-pass-plan] FAILED (%s): missing continuum equilibration was not rejected\n",
@@ -493,22 +402,10 @@ bool verifyProductionPassPlanContracts136(const render::device::GraphicsDevice& 
             const CompiledProductionSimulationPlan badJumpPlan = compileProductionSimulationPlanFromSpecifications(
                 toggleState,
                 planetSpecifications,
-                mutatedPlanetJumpSpecifications,
-                surfaceSpecifications,
-                surfaceJumpSpecifications
+                mutatedPlanetJumpSpecifications
             );
-            const CompiledProductionSimulationPlan badSurfaceThermalPlan =
-                compileProductionSimulationPlanFromSpecifications(
-                    toggleState,
-                    planetSpecifications,
-                    planetJumpSpecifications,
-                    mutatedSurfaceSpecifications,
-                    surfaceJumpSpecifications
-                );
             if (badJumpPlan.isValid ||
-                badSurfaceThermalPlan.isValid ||
-                render::simulation::installValidatedProductionSimulationPlan(guardResources, badJumpPlan) ||
-                render::simulation::installValidatedProductionSimulationPlan(guardResources, badSurfaceThermalPlan)) {
+                render::simulation::installValidatedProductionSimulationPlan(guardResources, badJumpPlan)) {
                 std::fprintf(
                     stderr,
                     "[test-pass-plan] FAILED (%s): missing thermal equilibration was not rejected\n",

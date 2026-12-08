@@ -1,3 +1,4 @@
+#include "runner/fn/SubmitSimulationFrame.hpp"
 #include "interior/conduction/ConductionChecks.hpp"
 
 #include "interior/fixture/InteriorWarpFixture.hpp"
@@ -10,7 +11,6 @@
 #include "material/fn/MaterialCatalog.hpp"
 #include "material/fn/PhaseEquilibrium.hpp"
 #include "planet/fn/InitializePlanetState.hpp"
-#include "voxel/fn/SurfaceAnchorFunctions.hpp"
 #include "world/lifecycle/fn/SimulationWorldLifecycle.hpp"
 
 #include <algorithm>
@@ -48,7 +48,7 @@ bool verifyCoolWaterDoesNotMeltCrust(const render::device::GraphicsDevice& graph
         {
             SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
             eng.dispatchRadiativeTimeJump(cmd, w, 10.0 * interiorJulianYearSeconds);
-            SDL_SubmitGPUCommandBuffer(cmd);
+            submitSimulationFrame(cmd, eng);
             SDL_WaitForGPUIdle(graphicsDevice.deviceHandle());
         }
         const bool synced = eng.syncCurrentPlanetStateBlocking(w);

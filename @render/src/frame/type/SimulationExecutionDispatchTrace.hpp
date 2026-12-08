@@ -8,8 +8,6 @@ namespace derivean::render::simulation {
 struct SimulationExecutionDispatchTrace {
     std::uint64_t lastPlanetStepPassMask = 0ULL;
     std::uint64_t lastPlanetRadiativeJumpPassMask = 0ULL;
-    std::uint64_t lastSurfaceStepPassMask = 0ULL;
-    std::uint64_t lastSurfaceRadiativeJumpPassMask = 0ULL;
 };
 
 } // namespace derivean::render::simulation

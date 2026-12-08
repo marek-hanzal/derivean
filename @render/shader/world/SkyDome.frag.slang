@@ -1,18 +1,11 @@
-// Fullscreen sky, sidereal stars, and bulk colour for uncovered underwater rays.
-#include "simulation/material/PhaseMaterialIdentity.slang"
 #include "world/CameraDisplayTransform.slang"
 #include "SiderealStarfield.slang"
-#include "CameraSubmergenceState.slang"
-#include "SubmergedOpticsCommon.slang"
+#include "SkyRadiance.slang"
 
 #ifdef DERIVEAN_DXIL
 ConstantBuffer<SkyDomeUniforms> skyDomeUniforms : register(b0, space3);
-StructuredBuffer<GpuMaterialParameters> materialTable : register(t0, space2);
-StructuredBuffer<CameraSubmergenceState> cameraSubmergenceState : register(t1, space2);
 #else
 ConstantBuffer<SkyDomeUniforms> skyDomeUniforms;
-StructuredBuffer<GpuMaterialParameters> materialTable;
-StructuredBuffer<CameraSubmergenceState> cameraSubmergenceState;
 #endif
 
 struct SkyDomeVertexOutput {
@@ -24,33 +17,6 @@ struct SkyDomeVertexOutput {
 float4 fsMain(SkyDomeVertexOutput input) : SV_Target {
     const float3 viewDirectionUnit = normalize(input.unnormalizedViewRay);
     const float toneMapExposure = max(skyDomeUniforms.atmosphereAndExposure.y, 0.01);
-    const bool isOrbitalGlobeView = skyDomeUniforms.atmosphereAndExposure.z > 0.5;
-    const CameraSubmergenceState authoritativeSubmergence = cameraSubmergenceState[0];
-    const float cameraSubmergenceDepthMeters =
-        isOrbitalGlobeView ? 0.0 : authoritativeSubmergence.depthMeters;
-    if (cameraSubmergenceDepthMeters > 0.0) {
-        const float3 submergedRayRightPerPixel = ddx(viewDirectionUnit);
-        const float3 submergedRayDownPerPixel = ddy(viewDirectionUnit);
-        const uint submergedMaterialIndex = min(uint(authoritativeSubmergence.materialIndex + 0.5), 127u);
-        const GpuMaterialParameters material = materialTable[submergedMaterialIndex];
-        const SubmergedOptics optics = evaluateSubmergedOptics(
-            cameraSubmergenceDepthMeters, authoritativeSubmergence.temperatureKelvin, material,
-            skyDomeUniforms.skyAmbientIrradiance.xyz, skyDomeUniforms.sunDirectIrradiance.xyz,
-            skyDomeUniforms.submergedSunDirection.y
-        );
-        float3 radiance = optics.sourceRadiance;
-        const float3 outwardNormal = authoritativeSubmergence.outwardSurfaceNormal.xyz;
-        const float projectedRay = dot(viewDirectionUnit, outwardNormal);
-        if (submergedMaterialIndex == kWaterMaterialIndex && projectedRay > 0.0) {
-            const float pathMeters = cameraSubmergenceDepthMeters * outwardNormal.y / projectedRay;
-            radiance = evaluateSubmergedWaterInterface(
-                optics, viewDirectionUnit, submergedRayRightPerPixel, submergedRayDownPerPixel,
-                outwardNormal, pathMeters, material.phaseThermalAndOptical.y, skyDomeUniforms
-            );
-        }
-        return float4(encodeLinearToSrgb(applyAgxToneMapping(radiance, toneMapExposure)), 1.0);
-    }
-
     const float3 viewRayRightPerPixel = ddx(input.unnormalizedViewRay);
     const float3 viewRayDownPerPixel = ddy(input.unnormalizedViewRay);
     float solarDiscCoverage;
@@ -58,7 +24,7 @@ float4 fsMain(SkyDomeVertexOutput input) : SV_Target {
     float3 starlightTransmittance;
     float3 photosphereRadiance;
     const float3 skyAndCoronaRadiance = evaluateDirectionalSkyRadiance(
-        viewDirectionUnit, skyDomeUniforms, true, solarDiscCoverage, skyDomeRadiance, starlightTransmittance, photosphereRadiance
+        viewDirectionUnit, skyDomeUniforms, solarDiscCoverage, skyDomeRadiance, starlightTransmittance, photosphereRadiance
     );
 
     // Physical daytime sky luminance suppresses starfield contrast naturally (zero stars in bright 1-bar daylight,

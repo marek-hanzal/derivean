@@ -1,3 +1,4 @@
+#include "runner/fn/SubmitSimulationFrame.hpp"
 #include "interior/differentiation/DifferentiationChecks.hpp"
 
 #include "interior/fixture/InteriorWarpFixture.hpp"
@@ -11,7 +12,6 @@
 #include "material/fn/MaterialCatalog.hpp"
 #include "material/fn/PhaseEquilibrium.hpp"
 #include "planet/fn/InitializePlanetState.hpp"
-#include "voxel/fn/SurfaceAnchorFunctions.hpp"
 #include "world/lifecycle/fn/SimulationWorldLifecycle.hpp"
 
 #include <algorithm>
@@ -84,7 +84,7 @@ bool verifyCrustMassCap(const render::device::GraphicsDevice& graphicsDevice) {
     {
         SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
         capEngine.dispatchRadiativeTimeJump(cmd, capWorld, 10.0 * 86400.0);
-        SDL_SubmitGPUCommandBuffer(cmd);
+        submitSimulationFrame(cmd, capEngine);
         SDL_WaitForGPUIdle(graphicsDevice.deviceHandle());
         if (!capEngine.syncCurrentPlanetStateBlocking(capWorld)) {
             capEngine.shutdown();
@@ -116,7 +116,7 @@ bool verifyCrustMassCap(const render::device::GraphicsDevice& graphicsDevice) {
     for (int stepIdx = 0; stepIdx < 2; ++stepIdx) {
         SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
         capEngine.dispatchRadiativeTimeJump(cmd, capWorld, 20.0 * interiorJulianYearSeconds);
-        SDL_SubmitGPUCommandBuffer(cmd);
+        submitSimulationFrame(cmd, capEngine);
         SDL_WaitForGPUIdle(graphicsDevice.deviceHandle());
         if (!capEngine.syncCurrentPlanetStateBlocking(capWorld)) {
             capEngine.shutdown();
@@ -181,7 +181,7 @@ bool verifyCrustMassCap(const render::device::GraphicsDevice& graphicsDevice) {
     {
         SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
         reextractEngine.dispatchRadiativeTimeJump(cmd, reextractWorld, 30.0 * 86400.0);
-        SDL_SubmitGPUCommandBuffer(cmd);
+        submitSimulationFrame(cmd, reextractEngine);
         SDL_WaitForGPUIdle(graphicsDevice.deviceHandle());
     }
     const bool syncedReextract = reextractEngine.syncCurrentPlanetStateBlocking(reextractWorld);

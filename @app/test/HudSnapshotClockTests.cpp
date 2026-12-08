@@ -7,7 +7,6 @@
 #include "ui/fn/ApplyHudTelemetry.hpp"
 #include "ui/service/DiagnosticHud.hpp"
 #include "world/lifecycle/fn/SimulationWorldLifecycle.hpp"
-#include "world/transition/fn/RequestSurfaceTransition.hpp"
 #include "world/time/fn/WorldSimulationClock.hpp"
 #include "world/time/fn/OrbitalTimeWarp.hpp"
 #include "world/inspection/fn/BuildFrameDiagnosticReport.hpp"
@@ -94,7 +93,6 @@ bool verifySameFrameOrbitalJump(
     constexpr float aspectRatio = 16.0f / 9.0f;
 
     auto worldState = engine::world::createInitialSimulationWorld(42ULL);
-    engine::world::switchActiveViewMode(worldState, engine::camera::ViewMode::OrbitalGlobe);
     worldState.isSimulationPaused = true;
     engine::world::setWorldSimulationClockSeconds(worldState, initialSeconds);
     worldState.initialPlanetState.elapsedTimeSeconds = initialSeconds;
@@ -125,7 +123,7 @@ bool verifySameFrameOrbitalJump(
     const bool snapshotTextMatches = elementTextMatches(document, "planetary-snapshot-time", "12.00 ky · step 0");
 
     SDL_GPUFence* submittedFence = SDL_SubmitGPUCommandBufferAndAcquireFence(commandBuffer);
-    simulationEngine.trackSubmittedFence(submittedFence, true, &worldState);
+    simulationEngine.trackSubmittedFence(submittedFence);
     const bool passed = submittedFence != nullptr && renderSeconds == initialSeconds + jumpSeconds &&
         reportSeconds == renderSeconds && report.worldCompletedSimulationSteps == 1ULL &&
         report.planetDiagnostics.elapsedTimeSeconds == initialSeconds &&
@@ -159,7 +157,6 @@ bool verifyHudSnapshotClock(const render::device::GraphicsDevice& graphicsDevice
     worldState.initialPlanetState = simulation::planet::initializePlanetState(worldState.planetGrid, configuration);
     worldState.currentPlanetState = worldState.initialPlanetState;
     worldState.isSimulationPaused = true;
-    engine::world::switchActiveViewMode(worldState, engine::camera::ViewMode::OrbitalGlobe);
 
     render::simulation::GpuSimulationEngine simulationEngine;
     if (!simulationEngine.initialize(graphicsDevice, worldState) ||
@@ -179,10 +176,9 @@ bool verifyHudSnapshotClock(const render::device::GraphicsDevice& graphicsDevice
     simulationEngine.beginFrameSubmission(commandBuffer, worldState);
     const auto recordedSteps = simulationEngine.dispatchOrbitalTimeWarpBudget(commandBuffer, worldState, 1U);
     simulationEngine.dispatchFrameSimulation(
-        commandBuffer, worldState, 0.0, glm::vec3{0.0f, 2.0f, 0.0f}, glm::vec3{0.0f, -1.0f, 0.0f}, true
-    );
+        commandBuffer, worldState, 0.0, true);
     SDL_GPUFence* submittedFence = SDL_SubmitGPUCommandBufferAndAcquireFence(commandBuffer);
-    simulationEngine.trackSubmittedFence(submittedFence, true, &worldState);
+    simulationEngine.trackSubmittedFence(submittedFence);
     if (submittedFence == nullptr || recordedSteps != 1U) {
         return false;
     }

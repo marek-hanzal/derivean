@@ -24,13 +24,6 @@ constexpr std::uint64_t kPlanetJumpDispatchBindings = dispatchIdentifierRange(
     SimulationPassIdentifier::PlanetRadiativeJumpMantleLateralDiffusion,
     SimulationPassIdentifier::PlanetRadiativeJumpDifferentiationAndIsostasy
 ) | simulationPassIdentifierBit(SimulationPassIdentifier::PlanetRadiativeJumpRadiogenicHeating);
-constexpr std::uint64_t kSurfaceJumpDispatchBindings = dispatchIdentifierRange(
-    SimulationPassIdentifier::SurfaceRadiativeCooling, SimulationPassIdentifier::SurfaceAnchorInteriorEquilibration
-);
-constexpr std::uint64_t kSurfaceStepDispatchBindings = dispatchIdentifierRange(
-    SimulationPassIdentifier::SurfaceContinuumStep, SimulationPassIdentifier::SurfaceRefluxThermodynamicEquilibration
-) | kSurfaceJumpDispatchBindings;
-
 std::string findGraphDispatchBindingError(
     const CompiledSimulationGraph& graph,
     std::string_view graphName,
@@ -85,15 +78,7 @@ std::string findProductionSimulationPlanDispatchBindingError(const CompiledProdu
         ); !error.empty()) {
         return error;
     }
-    if (auto error = findGraphDispatchBindingError(
-            plan.surfaceStepGraph, "SurfaceStep", productionSurfaceStepPassSpecifications(), kSurfaceStepDispatchBindings
-        ); !error.empty()) {
-        return error;
-    }
-    return findGraphDispatchBindingError(
-        plan.surfaceRadiativeJumpGraph, "SurfaceRadiativeJump", productionSurfaceRadiativeJumpPassSpecifications(),
-        kSurfaceJumpDispatchBindings
-    );
+    return {};
 }
 
 } // namespace derivean::simulation::pipeline

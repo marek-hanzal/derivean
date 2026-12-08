@@ -6,7 +6,7 @@
 #include "time/fn/SimulationClockOperations.hpp"
 #include <algorithm>
 #include <cmath>
-#include "thermal/fn/BuildRadiativeJumpUniforms.hpp"
+#include "planet/fn/BuildRadiativeJumpUniforms.hpp"
 
 namespace derivean::render::simulation {
 
@@ -123,10 +123,9 @@ bool dispatchPlanetRadiativeCoolingPass(
         RadiativeJumpUniforms jumpUniforms = buildRadiativeJumpUniforms(
             resources.planetCellCount,
             worldState,
-            worldState.surfaceAnchor,
             startElapsedClock,
             jumpDeltaSeconds,
-            &resolvedToggleState
+            resolvedToggleState
         );
         if (mantleDiffusionAppliedExternally) {
             const std::uint32_t updatedFlags =

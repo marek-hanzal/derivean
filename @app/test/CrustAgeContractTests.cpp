@@ -1,4 +1,4 @@
-// Cohesive crust-age GPU contracts for precision, replay, and differentiation (310 lines).
+// Cohesive crust-age GPU contracts for precision, replay, and differentiation (307 lines).
 #include "GpuContractTests.hpp"
 
 #include "gpu/fn/GpuCrustAgeEncoding.hpp"
@@ -7,7 +7,6 @@
 #include "material/fn/PhaseEquilibrium.hpp"
 #include "planet/fn/InitializePlanetState.hpp"
 #include "world/lifecycle/fn/SimulationWorldLifecycle.hpp"
-#include "world/transition/fn/RequestSurfaceTransition.hpp"
 #include "world/time/fn/WorldSimulationClock.hpp"
 #include "world/time/fn/OrbitalTimeWarp.hpp"
 #include "world/type/SimulationWorldState.hpp"
@@ -47,7 +46,7 @@ bool submitAndWait(
 ) {
     SDL_GPUFence* fence = SDL_SubmitGPUCommandBufferAndAcquireFence(buffer);
     const bool completed = fence != nullptr && SDL_WaitForGPUFences(device, true, &fence, 1U);
-    simulationEngine.trackSubmittedFence(fence, false, &world);
+    simulationEngine.trackSubmittedFence(fence);
     return completed;
 }
 
@@ -55,7 +54,6 @@ engine::world::SimulationWorldState makeCrustAgeWorld(
     double mantleTemperatureKelvin, double volcanicExtractionRate
 ) {
     auto world = engine::world::createInitialSimulationWorld(167ULL);
-    engine::world::switchActiveViewMode(world, engine::camera::ViewMode::OrbitalGlobe);
     world.isSimulationPaused = false;
     auto& configuration = world.planetConfiguration;
     configuration.initialMeanTemperatureKelvin = 1050.0;
@@ -115,8 +113,7 @@ bool runCrustAgeSequence(
         for (unsigned int step = 0U; step < liveStepCount; ++step) {
             const double seconds = engine::world::consumeFrameSimulationDeltaSeconds(world, liveStepSeconds);
             simulationEngine.dispatchFrameSimulation(
-                buffer, world, seconds, glm::vec3{0.0f, 2.0f, 0.0f}, glm::vec3{0.0f, -1.0f, 0.0f}, false
-            );
+                buffer, world, seconds, false);
         }
         return submitAndWait(device, buffer, simulationEngine, world);
     };

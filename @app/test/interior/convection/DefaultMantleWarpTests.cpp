@@ -9,9 +9,7 @@
 #include "material/fn/MaterialCatalog.hpp"
 #include "material/fn/PhaseEquilibrium.hpp"
 #include "planet/fn/InitializePlanetState.hpp"
-#include "voxel/fn/SurfaceAnchorFunctions.hpp"
 #include "world/lifecycle/fn/SimulationWorldLifecycle.hpp"
-#include "world/transition/fn/RequestSurfaceTransition.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -28,7 +26,6 @@ bool verifyDefaultMantleWarp(const render::device::GraphicsDevice& graphicsDevic
 
     engine::world::SimulationWorldState prodWorld = engine::world::createInitialSimulationWorld(42ULL);
     prodWorld.isSimulationPaused = true;
-    engine::world::switchActiveViewMode(prodWorld, engine::camera::ViewMode::OrbitalGlobe);
 
     render::simulation::GpuSimulationEngine prodEngine;
     if (!prodEngine.initialize(graphicsDevice, prodWorld)) {

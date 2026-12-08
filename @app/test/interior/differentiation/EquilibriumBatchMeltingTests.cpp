@@ -1,3 +1,4 @@
+#include "runner/fn/SubmitSimulationFrame.hpp"
 // One analytical reference and pressure fixture compare all equilibrium melt regimes and their semigroup checks (367 lines).
 #include "interior/differentiation/DifferentiationChecks.hpp"
 
@@ -11,9 +12,7 @@
 #include "material/fn/MaterialCatalog.hpp"
 #include "material/fn/PhaseEquilibrium.hpp"
 #include "planet/fn/InitializePlanetState.hpp"
-#include "voxel/fn/SurfaceAnchorFunctions.hpp"
 #include "world/lifecycle/fn/SimulationWorldLifecycle.hpp"
-#include "world/transition/fn/RequestSurfaceTransition.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -171,7 +170,6 @@ bool verifyEquilibriumBatchMelting(const render::device::GraphicsDevice& graphic
         }
         world.currentPlanetState = world.initialPlanetState;
         world.isSimulationPaused = true;
-        engine::world::switchActiveViewMode(world, engine::camera::ViewMode::OrbitalGlobe);
         return world;
     };
 
@@ -184,7 +182,7 @@ bool verifyEquilibriumBatchMelting(const render::device::GraphicsDevice& graphic
     {
         SDL_GPUCommandBuffer* commandBuffer = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
         singleDayEngine.dispatchRadiativeTimeJump(commandBuffer, singleDayWorld, secondsPerDay);
-        SDL_SubmitGPUCommandBuffer(commandBuffer);
+        submitSimulationFrame(commandBuffer, singleDayEngine);
         SDL_WaitForGPUIdle(graphicsDevice.deviceHandle());
     }
     const bool singleDaySynced = singleDayEngine.syncCurrentPlanetStateBlocking(singleDayWorld);
@@ -274,7 +272,7 @@ bool verifyEquilibriumBatchMelting(const render::device::GraphicsDevice& graphic
             for (double stepDurationSeconds : stepDurationsSeconds) {
                 scheduleEngine.dispatchRadiativeTimeJump(commandBuffer, outputWorld, stepDurationSeconds);
             }
-            SDL_SubmitGPUCommandBuffer(commandBuffer);
+            submitSimulationFrame(commandBuffer, scheduleEngine);
             SDL_WaitForGPUIdle(graphicsDevice.deviceHandle());
         }
         const bool synced = scheduleEngine.syncCurrentPlanetStateBlocking(outputWorld);

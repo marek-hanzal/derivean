@@ -1,6 +1,4 @@
-// Cohesive Metal GPU contract suite for Slice 4.4 (#97): rate-independent bit-identical geological time-warp across warp speeds and
-// frame budgets, authoritative GPU diagnostic map overlays (3D globe & 2:1 flat map), area-weighted elevation histogram
-// invariants, same-seed GPU A/B ablation comparison (#144), orbital warp rollback (#107), and Pass 2 macOS arm64 / Metal performance profiling (2177 lines).
+// The geological warp fixture pairs GPU planet conservation with the overlays and histogram derived from the same world (998 lines).
 #include "frame/fn/ResolveGpuFrameSubmission.hpp"
 #include "AblationExperimentDurationContractTests.hpp"
 #include "GpuContractTests.hpp"
@@ -15,7 +13,6 @@
 #include "simulation/service/GpuSimulationEngine.hpp"
 #include "ui/service/DiagnosticHud.hpp"
 #include "world/lifecycle/fn/SimulationWorldLifecycle.hpp"
-#include "world/transition/fn/RequestSurfaceTransition.hpp"
 #include "world/time/fn/OrbitalTimeWarp.hpp"
 #include "world/inspection/fn/BuildFrameDiagnosticReport.hpp"
 #include "world/type/SimulationWorldState.hpp"
@@ -61,7 +58,6 @@ struct AblationArmSnapshot {
 
 engine::world::SimulationWorldState createOrbitalWorldWithSeed(std::uint64_t randomSeed) {
     engine::world::SimulationWorldState worldState = engine::world::createInitialSimulationWorld(randomSeed);
-    engine::world::switchActiveViewMode(worldState, engine::camera::ViewMode::OrbitalGlobe);
     worldState.cameraState.orbitalDistanceUnits = 16.0f;
     worldState.cameraState.orbitalAzimuthRadians = 0.45f;
     worldState.cameraState.orbitalElevationRadians = 0.25f;
@@ -88,10 +84,9 @@ bool advanceDiscreteGeologicalDuration(
             return false;
         }
         const std::uint32_t dispatchedSteps = simulationEngine.dispatchOrbitalTimeWarpBudget(
-            commandBuffer, worldState, maximumMacroStepsPerFrame
-        );
+            commandBuffer, worldState, maximumMacroStepsPerFrame);
         SDL_GPUFence* submittedFence = SDL_SubmitGPUCommandBufferAndAcquireFence(commandBuffer);
-        simulationEngine.trackSubmittedFence(submittedFence, false, &worldState);
+        simulationEngine.trackSubmittedFence(submittedFence);
         if (submittedFence == nullptr) {
             return false;
         }
@@ -237,9 +232,9 @@ bool renderOrbitalOverlayAndSummarize(
         worldState.cameraState.verticalFieldOfViewRadians, aspectRatio, 0.08f, 400000.0f
     );
     const glm::mat4 viewMatrix =
-        engine::camera::computeCameraViewMatrix(worldState.cameraState, engine::camera::ViewMode::OrbitalGlobe);
+        engine::camera::computeCameraViewMatrix(worldState.cameraState);
     const glm::vec3 cameraPosition =
-        engine::camera::computeActiveCameraPosition(worldState.cameraState, engine::camera::ViewMode::OrbitalGlobe);
+        engine::camera::computeActiveCameraPosition(worldState.cameraState);
 
     SDL_GPUCommandBuffer* commandBuffer = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
     if (commandBuffer == nullptr) {
@@ -271,7 +266,6 @@ bool renderOrbitalOverlayAndSummarize(
     SDL_EndGPUCopyPass(copyPass);
 
     SDL_GPUFence* fence = SDL_SubmitGPUCommandBufferAndAcquireFence(commandBuffer);
-    worldRenderer.resolveHorizonSubmission(commandBuffer, fence != nullptr);
     if (fence == nullptr) {
         return false;
     }
@@ -423,7 +417,7 @@ bool runAblationArmForTest(
 
 bool verifyOrbitalTimeWarpSubmissionRollback107(const render::device::GraphicsDevice& graphicsDevice) {
     // 1) Discrete orbital warp (+100y, 8 macro steps per frame): cancel a mid-warp command buffer via
-    // SDL_CancelGPUCommandBuffer + trackSubmittedFence(nullptr, false, &worldState), verify host clock,
+    // SDL_CancelGPUCommandBuffer + trackSubmittedFence(nullptr), verify host clock,
     // jump target, orbitalMacroEpoch, and active GPU planet buffer roll back atomically,
     // then retry and verify bit-identical planet + mantle buffers against a clean uninterrupted warp run.
     {
@@ -448,7 +442,7 @@ bool verifyOrbitalTimeWarpSubmissionRollback107(const render::device::GraphicsDe
             const std::uint32_t executedSteps =
                 cleanDiscreteEngine.dispatchOrbitalTimeWarpBudget(commandBuffer, cleanDiscreteWorld, 8U);
             SDL_GPUFence* submittedFence = SDL_SubmitGPUCommandBufferAndAcquireFence(commandBuffer);
-            cleanDiscreteEngine.trackSubmittedFence(submittedFence, false, &cleanDiscreteWorld);
+            cleanDiscreteEngine.trackSubmittedFence(submittedFence);
             if (executedSteps == 0U || submittedFence == nullptr) {
                 cleanDiscreteEngine.shutdown();
                 cancelledDiscreteEngine.shutdown();
@@ -464,7 +458,6 @@ bool verifyOrbitalTimeWarpSubmissionRollback107(const render::device::GraphicsDe
             const double preBatchElapsedSeconds = cancelledDiscreteWorld.elapsedSimulationSeconds;
             const std::uint64_t preBatchCompletedSteps = cancelledDiscreteWorld.completedSimulationSteps;
             const double preBatchPendingWarpSeconds = engine::world::remainingOrbitalTimeJumpSeconds(cancelledDiscreteWorld);
-            const std::uint64_t preBatchOrbitalMacroEpoch = cancelledDiscreteWorld.orbitalMacroEpoch;
             const SDL_GPUBuffer* preBatchPlanetBuffer = cancelledDiscreteEngine.activePlanetCellStateBuffer();
 
             SDL_GPUCommandBuffer* commandBuffer = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
@@ -472,7 +465,7 @@ bool verifyOrbitalTimeWarpSubmissionRollback107(const render::device::GraphicsDe
                 cancelledDiscreteEngine.dispatchOrbitalTimeWarpBudget(commandBuffer, cancelledDiscreteWorld, 8U);
             if (executedSteps == 0U) {
                 SDL_CancelGPUCommandBuffer(commandBuffer);
-                cancelledDiscreteEngine.trackSubmittedFence(nullptr, false, &cancelledDiscreteWorld);
+                cancelledDiscreteEngine.trackSubmittedFence(nullptr);
                 break;
             }
 
@@ -480,23 +473,21 @@ bool verifyOrbitalTimeWarpSubmissionRollback107(const render::device::GraphicsDe
                 const bool mutatedBeforeCancel =
                     (cancelledDiscreteWorld.completedSimulationSteps > preBatchCompletedSteps) &&
                     (cancelledDiscreteWorld.elapsedSimulationSeconds > preBatchElapsedSeconds) &&
-                    (engine::world::remainingOrbitalTimeJumpSeconds(cancelledDiscreteWorld) < preBatchPendingWarpSeconds) &&
-                    (cancelledDiscreteWorld.orbitalMacroEpoch == preBatchOrbitalMacroEpoch + 1ULL);
+                    (engine::world::remainingOrbitalTimeJumpSeconds(cancelledDiscreteWorld) < preBatchPendingWarpSeconds);
                 SDL_CancelGPUCommandBuffer(commandBuffer);
-                cancelledDiscreteEngine.trackSubmittedFence(nullptr, false, &cancelledDiscreteWorld);
+                cancelledDiscreteEngine.trackSubmittedFence(nullptr);
 
                 const bool rolledBackExact =
                     mutatedBeforeCancel &&
                     (cancelledDiscreteWorld.completedSimulationSteps == preBatchCompletedSteps) &&
                     (std::abs(cancelledDiscreteWorld.elapsedSimulationSeconds - preBatchElapsedSeconds) < 1.0e-12) &&
                     (std::abs(engine::world::remainingOrbitalTimeJumpSeconds(cancelledDiscreteWorld) - preBatchPendingWarpSeconds) < 1.0e-12) &&
-                    (cancelledDiscreteWorld.orbitalMacroEpoch == preBatchOrbitalMacroEpoch) &&
                     (cancelledDiscreteEngine.activePlanetCellStateBuffer() == preBatchPlanetBuffer);
                 if (!rolledBackExact) {
                     std::fprintf(
                         stderr,
                         "[test-gpu] FAILED (#107 orbital warp discrete cancel): mutated=%d steps=%llu/%llu "
-                        "elapsed=%.3f/%.3f pending=%.3f/%.3f epoch=%llu/%llu bufferRestored=%d\n",
+                        "elapsed=%.3f/%.3f pending=%.3f/%.3f bufferRestored=%d\n",
                         mutatedBeforeCancel ? 1 : 0,
                         static_cast<unsigned long long>(cancelledDiscreteWorld.completedSimulationSteps),
                         static_cast<unsigned long long>(preBatchCompletedSteps),
@@ -504,8 +495,6 @@ bool verifyOrbitalTimeWarpSubmissionRollback107(const render::device::GraphicsDe
                         preBatchElapsedSeconds,
                         engine::world::remainingOrbitalTimeJumpSeconds(cancelledDiscreteWorld),
                         preBatchPendingWarpSeconds,
-                        static_cast<unsigned long long>(cancelledDiscreteWorld.orbitalMacroEpoch),
-                        static_cast<unsigned long long>(preBatchOrbitalMacroEpoch),
                         (cancelledDiscreteEngine.activePlanetCellStateBuffer() == preBatchPlanetBuffer) ? 1 : 0
                     );
                     cleanDiscreteEngine.shutdown();
@@ -518,7 +507,7 @@ bool verifyOrbitalTimeWarpSubmissionRollback107(const render::device::GraphicsDe
             }
 
             SDL_GPUFence* submittedFence = SDL_SubmitGPUCommandBufferAndAcquireFence(commandBuffer);
-            cancelledDiscreteEngine.trackSubmittedFence(submittedFence, false, &cancelledDiscreteWorld);
+            cancelledDiscreteEngine.trackSubmittedFence(submittedFence);
             if (submittedFence == nullptr) {
                 cleanDiscreteEngine.shutdown();
                 cancelledDiscreteEngine.shutdown();
@@ -547,7 +536,6 @@ bool verifyOrbitalTimeWarpSubmissionRollback107(const render::device::GraphicsDe
         const bool discreteBitIdentical =
             discreteDownloaded &&
             (cleanDiscreteWorld.completedSimulationSteps == cancelledDiscreteWorld.completedSimulationSteps) &&
-            (cleanDiscreteWorld.orbitalMacroEpoch == cancelledDiscreteWorld.orbitalMacroEpoch) &&
             (std::abs(cleanDiscreteWorld.elapsedSimulationSeconds - cancelledDiscreteWorld.elapsedSimulationSeconds) < 1.0e-9) &&
             (std::abs(engine::world::remainingOrbitalTimeJumpSeconds(cleanDiscreteWorld) - engine::world::remainingOrbitalTimeJumpSeconds(cancelledDiscreteWorld)) < 1.0e-9) &&
             (cleanDiscreteWorld.currentPlanetState.completedStepCount == cancelledDiscreteWorld.currentPlanetState.completedStepCount) &&
@@ -559,21 +547,18 @@ bool verifyOrbitalTimeWarpSubmissionRollback107(const render::device::GraphicsDe
         if (!discreteBitIdentical) {
             std::fprintf(
                 stderr,
-                "[test-gpu] FAILED (#107 orbital warp discrete parity): downloaded=%d steps=%llu/%llu epoch=%llu/%llu elapsed=%.3f/%.3f\n",
+                "[test-gpu] FAILED (#107 orbital warp discrete parity): downloaded=%d steps=%llu/%llu elapsed=%.3f/%.3f\n",
                 discreteDownloaded ? 1 : 0,
                 static_cast<unsigned long long>(cancelledDiscreteWorld.completedSimulationSteps),
                 static_cast<unsigned long long>(cleanDiscreteWorld.completedSimulationSteps),
-                static_cast<unsigned long long>(cancelledDiscreteWorld.orbitalMacroEpoch),
-                static_cast<unsigned long long>(cleanDiscreteWorld.orbitalMacroEpoch),
                 cancelledDiscreteWorld.elapsedSimulationSeconds,
                 cleanDiscreteWorld.elapsedSimulationSeconds
             );
             return false;
         }
         std::printf(
-            "[test-gpu] #107 orbital discrete warp rollback: cancelled=1 steps=%llu epoch=%llu elapsed=%.1fy | planetAndMantleBitExact=1\n",
+            "[test-gpu] #107 orbital discrete warp rollback: cancelled=1 steps=%llu elapsed=%.1fy | planetAndMantleBitExact=1\n",
             static_cast<unsigned long long>(cancelledDiscreteWorld.completedSimulationSteps),
-            static_cast<unsigned long long>(cancelledDiscreteWorld.orbitalMacroEpoch),
             cancelledDiscreteWorld.elapsedSimulationSeconds / kSecondsPerJulianYear
         );
     }
@@ -850,12 +835,10 @@ bool verifyGeologicalWarpOverlaysAndAblation97(
             evolvedWorld.cameraState.orbitalDiagnosticOverlayMode = kTestedOverlayModes[modeIndex];
             const engine::world::FrameDiagnosticReport orbitalReport = engine::world::buildFrameDiagnosticReport(
                 evolvedWorld,
-                evolvedEngine.latestProbeResult(),
                 640.0f / 360.0f,
                 0.5f,
                 0.5f,
-                60.0
-            );
+                60.0);
             diagnosticHud.updateTelemetry(orbitalReport);
         }
         SDL_GPUCommandBuffer* hudCommandBuffer = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
@@ -877,9 +860,9 @@ bool verifyGeologicalWarpOverlaysAndAblation97(
             evolvedWorld.cameraState.verticalFieldOfViewRadians, aspectRatio, 0.08f, 400000.0f
         );
         const glm::mat4 viewMatrix =
-            engine::camera::computeCameraViewMatrix(evolvedWorld.cameraState, engine::camera::ViewMode::OrbitalGlobe);
+            engine::camera::computeCameraViewMatrix(evolvedWorld.cameraState);
         const glm::vec3 cameraPosition =
-            engine::camera::computeActiveCameraPosition(evolvedWorld.cameraState, engine::camera::ViewMode::OrbitalGlobe);
+            engine::camera::computeActiveCameraPosition(evolvedWorld.cameraState);
 
         const auto startClock = std::chrono::steady_clock::now();
         for (std::uint32_t frameIndex = 0U; frameIndex < benchmarkFrames; ++frameIndex) {
@@ -895,7 +878,7 @@ bool verifyGeologicalWarpOverlaysAndAblation97(
                 cameraPosition,
                 glm::normalize(glm::vec3{0.55f, 0.72f, 0.42f})
             );
-            worldRenderer.resolveHorizonSubmission(commandBuffer, SDL_SubmitGPUCommandBuffer(commandBuffer));
+            SDL_SubmitGPUCommandBuffer(commandBuffer);
         }
         SDL_WaitForGPUIdle(graphicsDevice.deviceHandle());
         const auto endClock = std::chrono::steady_clock::now();

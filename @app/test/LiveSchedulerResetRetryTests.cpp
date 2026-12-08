@@ -21,7 +21,6 @@ bool verifyLiveSchedulerResetRetry(const render::device::GraphicsDevice& graphic
 
     auto world = createInitialSimulationWorld(42ULL);
     gpu::GpuSimulationResources resources{};
-    gpu::SurfaceRegionPersistenceState persistence{};
     if (!gpu::initializeGpuSimulationResources(graphicsDevice, world, resources)) {
         return false;
     }
@@ -32,7 +31,7 @@ bool verifyLiveSchedulerResetRetry(const render::device::GraphicsDevice& graphic
         if (commands == nullptr) {
             return false;
         }
-        const bool simulationReady = gpu::beginFrameSubmission(commands, resources, persistence, world);
+        const bool simulationReady = gpu::beginFrameSubmission(commands, resources, world);
         const std::uint32_t scheduledSteps = simulationReady ? consumeDeterministicMicroStepCount(world) : 0U;
         const double stepDeltaSeconds = scheduledSteps > 0U ? kCanonicalMicroStepSeconds : 0.0;
         for (std::uint32_t stepIndex = 0; stepIndex < std::max(scheduledSteps, 1U); ++stepIndex) {
@@ -41,13 +40,11 @@ bool verifyLiveSchedulerResetRetry(const render::device::GraphicsDevice& graphic
                 ++world.completedSimulationSteps;
             }
             gpu::dispatchFrameSimulation(
-                commands, resources, persistence, world, stepDeltaSeconds,
-                glm::vec3{0.0f, 2.0f, 0.0f}, glm::vec3{0.0f, -1.0f, 0.0f}, false
-            );
+                commands, resources, world, stepDeltaSeconds, false);
         }
         SDL_GPUFence* fence = SDL_SubmitGPUCommandBufferAndAcquireFence(commands);
         const bool submitted = fence != nullptr;
-        gpu::trackSubmittedFence(resources, persistence, fence, false, &world);
+        gpu::resolveGpuFrameSubmissionFence(resources, fence);
         SDL_WaitForGPUIdle(graphicsDevice.deviceHandle());
         return submitted;
     };

@@ -114,7 +114,6 @@ bool verifySignedGeothermalOverlay(
         return false;
     }
     engine::world::FrameDiagnosticReport report{};
-    report.activeViewMode = engine::camera::ViewMode::OrbitalGlobe;
     report.activeOrbitalDiagnosticOverlayMode = engine::camera::OrbitalDiagnosticOverlayMode::GeothermalFlux;
     report.planetDiagnostics.meanBasalGeothermalFluxWattsPerSquareMeter = -1.36;
     report.planetDiagnostics.maximumBasalGeothermalFluxWattsPerSquareMeter = 100.0;

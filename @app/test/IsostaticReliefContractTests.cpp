@@ -5,7 +5,6 @@
 #include "gpu/fn/TransferGpuBuffer.hpp"
 #include "simulation/service/GpuSimulationEngine.hpp"
 #include "world/lifecycle/fn/SimulationWorldLifecycle.hpp"
-#include "world/transition/fn/RequestSurfaceTransition.hpp"
 #include "world/time/fn/WorldSimulationClock.hpp"
 
 #include <array>
@@ -56,7 +55,6 @@ bool verifyIsostaticReliefCycle(
         world.initialPlanetState.mantleTemperatureDeltaKelvin[columnIndex] = pulseKelvin[columnIndex];
     }
     world.currentPlanetState = world.initialPlanetState;
-    engine::world::switchActiveViewMode(world, engine::camera::ViewMode::OrbitalGlobe);
 
     render::simulation::GpuSimulationEngine simulationEngine;
     if (!simulationEngine.initialize(graphicsDevice, world)) {
@@ -73,13 +71,12 @@ bool verifyIsostaticReliefCycle(
         if (liveStep) {
             const double stepSeconds = engine::world::consumeFrameSimulationDeltaSeconds(world, 1.0 / 60.0);
             simulationEngine.dispatchFrameSimulation(
-                commandBuffer, world, stepSeconds, glm::vec3{0.0f, 2.0f, 0.0f}, glm::vec3{0.0f, -1.0f, 0.0f}, false
-            );
+                commandBuffer, world, stepSeconds, false);
         } else {
             simulationEngine.dispatchRadiativeTimeJump(commandBuffer, world, 3600.0);
         }
         auto* fence = SDL_SubmitGPUCommandBufferAndAcquireFence(commandBuffer);
-        simulationEngine.trackSubmittedFence(fence, false, &world);
+        simulationEngine.trackSubmittedFence(fence);
         return fence != nullptr && simulationEngine.downloadActivePlanetAndMantleStates(planetCells, mantleCells);
     };
     const auto checkColumns = [&](const char* stage, const auto& expectedBedrock, const auto& expectedOffset) {

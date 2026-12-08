@@ -9,11 +9,10 @@ struct RadiativeJumpUniforms {
     float4 sunDirectionAndSolarConstant;
     float4 solarArcPhaseParameters;
     float4 solarArcGeometryParameters;
-    float4 surfaceAnchorDirection;
+    float4 radiativeCoolingAndCrustSolidus;
     float4 interiorReservoirParameters;
     float4 interiorCrustParameters;
     float4 interiorConvectionParameters;
-    float4 surfaceInteriorAnchorState;
     float4 interiorPlumeParameters;
     float4 interiorTwoLayerParameters;
     float4 interiorRayleighBenardParameters;

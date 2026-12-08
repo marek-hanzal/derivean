@@ -1,12 +1,11 @@
+#include "runner/fn/SubmitSimulationFrame.hpp"
 // The phased thermal exchange fixture shares a budget and independently calculated heat transfer across thermal regimes (608 lines).
 #include "interior/conduction/ConductionChecks.hpp"
 
 #include "interior/fixture/InteriorWarpFixture.hpp"
 
 #include "device/service/GraphicsDevice.hpp"
-#include "gpu/type/GpuSurfaceCellState.hpp"
 #include "simulation/service/GpuSimulationEngine.hpp"
-#include "surface/fixture/SurfaceCellIndex.hpp"
 #include "world/type/SimulationWorldState.hpp"
 
 #include "interior/mantle/fn/MantleThermalProperties.hpp"
@@ -15,9 +14,7 @@
 #include "material/fn/PhaseEquilibrium.hpp"
 #include "planet/fn/InitializePlanetState.hpp"
 #include "sphere/fn/BuildVoronoiSphereGrid.hpp"
-#include "voxel/fn/SurfaceAnchorFunctions.hpp"
 #include "world/lifecycle/fn/SimulationWorldLifecycle.hpp"
-#include "world/transition/fn/RequestSurfaceTransition.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -75,9 +72,6 @@ bool verifyPiecewiseGeothermalExchange(const render::device::GraphicsDevice& gra
             worldState.planetConfiguration.planetRadiusMeters,
             worldState.planetConfiguration.lloydRelaxationIterations
         );
-        worldState.surfaceAnchor = engine::voxel::buildSurfaceAnchorAtDirection(
-            worldState.planetGrid, worldState.surfaceAnchor.anchorDirection
-        );
         worldState.initialPlanetState =
             planet::initializePlanetState(worldState.planetGrid, worldState.planetConfiguration);
 
@@ -109,7 +103,6 @@ bool verifyPiecewiseGeothermalExchange(const render::device::GraphicsDevice& gra
             totalDepthEnthalpyVolume * volumetricHeatCapacity;
         worldState.currentPlanetState = worldState.initialPlanetState;
         worldState.isSimulationPaused = true;
-        engine::world::switchActiveViewMode(worldState, engine::camera::ViewMode::OrbitalGlobe);
         return worldState;
     };
 
@@ -125,7 +118,7 @@ bool verifyPiecewiseGeothermalExchange(const render::device::GraphicsDevice& gra
         for (std::uint32_t stepIndex = 0U; stepIndex < jumpStepCount; ++stepIndex) {
             SDL_GPUCommandBuffer* commandBuffer = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
             simulationEngine.dispatchRadiativeTimeJump(commandBuffer, worldState, singleStepDurationSeconds);
-            SDL_SubmitGPUCommandBuffer(commandBuffer);
+            submitSimulationFrame(commandBuffer, simulationEngine);
         }
         SDL_WaitForGPUIdle(graphicsDevice.deviceHandle());
         const bool synced = simulationEngine.syncCurrentPlanetStateBlocking(worldState);
@@ -162,42 +155,6 @@ bool verifyPiecewiseGeothermalExchange(const render::device::GraphicsDevice& gra
         !runGeothermalJumpSteps(waterTwoHalfMonthWorld, 2U, 0.5 * kJulianMonthSeconds) ||
         !runGeothermalJumpSteps(waterThirtyTwoStepWorld, 32U, kJulianMonthSeconds / 32.0)) {
         return false;
-    }
-
-    // Also verify landed SurfaceVoxels D0 parity on the exact #141 Water plateau fixture.
-    engine::world::SimulationWorldState waterSurfaceWorld = configureIsolatedGeothermalWorld(
-        material::MaterialIdentifier::Water, 1.0, waterHalfIceEnthalpy, 274.0, 200.0, 3.0, -1.0
-    );
-    engine::world::switchActiveViewMode(waterSurfaceWorld, engine::camera::ViewMode::SurfaceVoxels);
-    double surfaceCenterTransferredMegajoulesPerSquareMeter = 0.0;
-    double surfaceCenterSolidFraction = 0.0;
-    double surfaceCenterTemperatureKelvin = 0.0;
-    {
-        render::simulation::GpuSimulationEngine surfaceSimulationEngine;
-        if (!surfaceSimulationEngine.initialize(graphicsDevice, waterSurfaceWorld)) {
-            return false;
-        }
-        {
-            SDL_GPUCommandBuffer* commandBuffer = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
-            surfaceSimulationEngine.dispatchRadiativeTimeJump(commandBuffer, waterSurfaceWorld, kJulianMonthSeconds);
-            SDL_SubmitGPUCommandBuffer(commandBuffer);
-            SDL_WaitForGPUIdle(graphicsDevice.deviceHandle());
-        }
-        std::vector<engine::gpu::GpuSurfaceCellState> surfaceStates;
-        const bool downloaded = surfaceSimulationEngine.downloadActiveSurfaceStates(surfaceStates);
-        surfaceSimulationEngine.shutdown();
-        if (!downloaded) {
-            return false;
-        }
-        const auto& centerCell = surfaceStates[flatSurfaceIndex(0U, 256U, 256U)];
-        const double centerSpecificEnthalpy =
-            (static_cast<double>(centerCell.depthTemperatureProduct) +
-             static_cast<double>(centerCell.depthTemperatureProductLow)) /
-            std::max(static_cast<double>(centerCell.fluidDepthMeters), 1.0e-3);
-        surfaceCenterTransferredMegajoulesPerSquareMeter =
-            ((centerSpecificEnthalpy - waterHalfIceEnthalpy) * waterVolumetricHeatCapacity) * 1.0e-6;
-        surfaceCenterSolidFraction = static_cast<double>(centerCell.solidFraction);
-        surfaceCenterTemperatureKelvin = static_cast<double>(centerCell.temperatureKelvin);
     }
 
     const double defaultMantleArealHeatCapacity =
@@ -239,15 +196,11 @@ bool verifyPiecewiseGeothermalExchange(const render::device::GraphicsDevice& gra
             analyticWaterExchangeMegajoulesPerSquareMeter < 1.0e-4 &&
         std::abs(waterThirtyTwoMegajoules - analyticWaterExchangeMegajoulesPerSquareMeter) /
             analyticWaterExchangeMegajoulesPerSquareMeter < 1.0e-4 &&
-        std::abs(surfaceCenterTransferredMegajoulesPerSquareMeter - analyticWaterExchangeMegajoulesPerSquareMeter) /
-            analyticWaterExchangeMegajoulesPerSquareMeter < 1.0e-4 &&
         std::abs(waterSingleMegajoules - waterThirtyTwoMegajoules) /
             analyticWaterExchangeMegajoulesPerSquareMeter < 1.0e-4 &&
         std::abs(waterSingleIceFraction - analyticWaterRemainingIceFraction) < 1.0e-4 &&
         std::abs(waterThirtyTwoIceFraction - analyticWaterRemainingIceFraction) < 1.0e-4 &&
-        std::abs(surfaceCenterSolidFraction - analyticWaterRemainingIceFraction) < 1.0e-4 &&
         std::abs(waterSingleStepWorld.latestPlanetDiagnostics.meanTemperatureKelvin - 273.15) < 1.0e-3 &&
-        std::abs(surfaceCenterTemperatureKelvin - 273.15) < 1.0e-3 &&
         waterSingleBudgetDrift < 1.0e-10 &&
         waterSingleSurfaceNormalizedDrift < 1.0e-7 &&
         waterThirtyTwoSurfaceNormalizedDrift < 1.0e-7;
@@ -556,14 +509,13 @@ bool verifyPiecewiseGeothermalExchange(const render::device::GraphicsDevice& gra
         waterPlateauPassed && finiteMantlePassed && waterCrossingsPassed && peridotiteMushPassed;
 
     std::printf(
-        "[test-gpu] #141 piecewise geothermal exchange: waterPlateau(1x=%.4f 2x=%.4f 32x=%.4f surf=%.4f analytic=%.4f MJ/m^2 ice=%.3f%% exp=%.3f%% drift=%.2e) | "
+        "[test-gpu] #141 piecewise geothermal exchange: waterPlateau(1x=%.4f 2x=%.4f 32x=%.4f analytic=%.4f MJ/m^2 ice=%.3f%% exp=%.3f%% drift=%.2e) | "
         "finiteMantle(1x=%.4f 20x=%.4f exp=%.4f MJ/m^2 upper=%.4f..%.4f K mean=%.4f K exp=%.4f K) | "
         "waterCross(heat=%.4f/%.4f exp=%.4fK | cool=%.4f/%.4f exp=%.4fK) | "
         "peridotite(mush=%.4f/%.4f exp=%.4fK | heat=%.3f/%.3f exp=%.3fK | cool=%.3f/%.3f exp=%.3fK)\n",
         waterSingleMegajoules,
         waterTwoHalfMegajoules,
         waterThirtyTwoMegajoules,
-        surfaceCenterTransferredMegajoulesPerSquareMeter,
         analyticWaterExchangeMegajoulesPerSquareMeter,
         waterSingleIceFraction * 100.0,
         analyticWaterRemainingIceFraction * 100.0,

@@ -1,4 +1,4 @@
-// Cohesive unit & contract tests for Pass DAG validation, production plan toggle derivation, missing-equilibration rejection, and Slice 2 phase equilibrium invariants (531 lines).
+// The production DAG uses the phase invariant validated by these contract fixtures to order enthalpy writers and equilibration (426 lines).
 #include "PhaseEquilibriumAndDagTests.hpp"
 
 #include "material/fn/MaterialCatalog.hpp"
@@ -82,13 +82,11 @@ void testSimulationPassDagValidation() {
 
     const CompiledSimulationGraph planetGraph = buildCanonicalPlanetStepGraph();
     const CompiledSimulationGraph jumpGraph = buildCanonicalRadiativeJumpGraph();
-    const CompiledSimulationGraph surfaceGraph = buildCanonicalSurfaceStepGraph();
     requireTest(
-        planetGraph.isValid && jumpGraph.isValid && surfaceGraph.isValid &&
+        planetGraph.isValid && jumpGraph.isValid &&
             planetGraph.orderedPasses.size() == productionPlanetStepPassSpecifications().size() &&
-            jumpGraph.orderedPasses.size() == productionPlanetRadiativeJumpPassSpecifications().size() &&
-            surfaceGraph.orderedPasses.size() == productionSurfaceStepPassSpecifications().size(),
-        "Pass DAG: canonical production planet, radiative-jump, and surface step graphs compile cleanly"
+            jumpGraph.orderedPasses.size() == productionPlanetRadiativeJumpPassSpecifications().size(),
+        "Pass DAG: canonical production planet step and radiative-jump graphs compile cleanly"
     );
 
     const std::array<std::string_view, 2> disableOptionalProcesses = {
@@ -256,12 +254,6 @@ void testProductionPlanToggleDerivationAndMissingEquilibrationRejection() {
         solarOnlyPlan.planetRadiativeJumpGraph.isPassIdentifierActiveForDispatch(
             SimulationPassIdentifier::PlanetRadiativeJumpThermodynamicEquilibration
         ) &&
-        solarOnlyPlan.surfaceRadiativeJumpGraph.isPassIdentifierActiveForDispatch(
-            SimulationPassIdentifier::SurfaceSolarInsolation
-        ) &&
-        solarOnlyPlan.surfaceRadiativeJumpGraph.isPassIdentifierActiveForDispatch(
-            SimulationPassIdentifier::SurfaceRadiativeThermodynamicEquilibration
-        ) &&
         radiativeDisabledPlan.planetRadiativeJumpGraph.isPassIdentifierActiveForDispatch(
             SimulationPassIdentifier::PlanetInteriorGeothermalJump
         ) &&
@@ -273,15 +265,6 @@ void testProductionPlanToggleDerivationAndMissingEquilibrationRejection() {
         ) &&
         solarDisabledPlan.planetStepGraph.isPassIdentifierActiveForDispatch(
             SimulationPassIdentifier::PlanetRadiativeCooling
-        ) &&
-        !geothermalDisabledPlan.surfaceStepGraph.isPassIdentifierActiveForDispatch(
-            SimulationPassIdentifier::SurfaceAnchorInteriorStep
-        ) &&
-        !geothermalDisabledPlan.surfaceStepGraph.isPassIdentifierActiveForDispatch(
-            SimulationPassIdentifier::SurfaceAnchorInteriorEquilibration
-        ) &&
-        geothermalDisabledPlan.surfaceStepGraph.isPassIdentifierActiveForDispatch(
-            SimulationPassIdentifier::SurfaceRadiativeThermodynamicEquilibration
         ) &&
         !experimentAPlan.planetStepGraph.isPassIdentifierActiveForDispatch(
             SimulationPassIdentifier::PlanetMantleLateralDiffusion
@@ -296,24 +279,10 @@ void testProductionPlanToggleDerivationAndMissingEquilibrationRejection() {
         !radiogenicOnlyPlan.planetRadiativeJumpGraph.isPassIdentifierActiveForDispatch(
             SimulationPassIdentifier::PlanetRadiativeJumpThermodynamicEquilibration
         ) &&
-        radiogenicOnlyPlan.surfaceRadiativeJumpGraph.activeDispatchPassIdentifierMask == 0ULL &&
         allThermalDisabledPlan.planetStepGraph.isPassIdentifierActiveForDispatch(
             SimulationPassIdentifier::PlanetThermodynamicEquilibration
         ) &&
-        allThermalDisabledPlan.planetRadiativeJumpGraph.activeDispatchPassIdentifierMask == 0ULL &&
-        allThermalDisabledPlan.surfaceRadiativeJumpGraph.activeDispatchPassIdentifierMask == 0ULL &&
-        !allThermalDisabledPlan.surfaceStepGraph.isPassIdentifierActiveForDispatch(
-            SimulationPassIdentifier::SurfaceRadiativeThermodynamicEquilibration
-        ) &&
-        allThermalDisabledPlan.surfaceStepGraph.isPassIdentifierActiveForDispatch(
-            SimulationPassIdentifier::SurfaceThermodynamicEquilibration
-        ) &&
-        allThermalDisabledPlan.surfaceStepGraph.isPassIdentifierActiveForDispatch(
-            SimulationPassIdentifier::SurfaceCouplingThermodynamicEquilibration
-        ) &&
-        allThermalDisabledPlan.surfaceStepGraph.isPassIdentifierActiveForDispatch(
-            SimulationPassIdentifier::SurfaceRefluxThermodynamicEquilibration
-        );
+        allThermalDisabledPlan.planetRadiativeJumpGraph.activeDispatchPassIdentifierMask == 0ULL;
     requireTest(
         toggleActivationMatches,
         "Production Pass Plan (#136): active dispatch passes derive accurately across all toggle combinations"
@@ -321,8 +290,6 @@ void testProductionPlanToggleDerivationAndMissingEquilibrationRejection() {
 
     const auto basePlanetPasses = productionPlanetStepPassSpecifications();
     const auto basePlanetJumpPasses = productionPlanetRadiativeJumpPassSpecifications();
-    const auto baseSurfacePasses = productionSurfaceStepPassSpecifications();
-    const auto baseSurfaceJumpPasses = productionSurfaceRadiativeJumpPassSpecifications();
 
     // Mutate the ACTUAL production PlanetStep plan to drop PlanetThermodynamicEquilibration:
     // must be rejected across ALL toggle states, including when cooling, solar, and geothermal are all OFF
@@ -342,9 +309,7 @@ void testProductionPlanToggleDerivationAndMissingEquilibrationRejection() {
         const CompiledProductionSimulationPlan mutatedPlan = compileProductionSimulationPlanFromSpecifications(
             extractSimulationPlanToggleState(configuration),
             planetWithoutEquilibration,
-            basePlanetJumpPasses,
-            baseSurfacePasses,
-            baseSurfaceJumpPasses
+            basePlanetJumpPasses
         );
         if (mutatedPlan.isValid || !errorMentionsEquilibration(mutatedPlan.errorMessage)) {
             planetMissingEquilibrationRejectedAll = false;
@@ -371,9 +336,7 @@ void testProductionPlanToggleDerivationAndMissingEquilibrationRejection() {
         const CompiledProductionSimulationPlan mutatedPlan = compileProductionSimulationPlanFromSpecifications(
             extractSimulationPlanToggleState(configuration),
             basePlanetPasses,
-            planetJumpWithoutEquilibration,
-            baseSurfacePasses,
-            baseSurfaceJumpPasses
+            planetJumpWithoutEquilibration
         );
         if (mutatedPlan.isValid || !errorMentionsEquilibration(mutatedPlan.errorMessage)) {
             planetJumpMissingEquilibrationRejected = false;
@@ -384,75 +347,7 @@ void testProductionPlanToggleDerivationAndMissingEquilibrationRejection() {
         "Production Pass Plan (#136): dropping RadiativeJump equilibration is rejected when cooling or geothermal is disabled"
     );
 
-    // Mutate the ACTUAL production SurfaceStep plan to drop each mandatory equilibration pass:
-    // - continuum/coupling/reflux equilibrations must fail even when ALL thermal processes are OFF;
-    // - surface radiative equilibration must fail whenever cooling OR geothermal is ON;
-    // - anchor interior equilibration must fail whenever geothermal is ON (even when cooling/solar are OFF).
-    const std::array<std::string_view, 3> alwaysDirtySurfaceEquilibrations = {
-        "surface_thermodynamic_equilibration",
-        "surface_coupling_thermodynamic_equilibration",
-        "surface_reflux_thermodynamic_equilibration",
-    };
-    bool surfaceAlwaysDirtyEquilibrationRejected = true;
-    for (const std::string_view equilibrationIdentifier : alwaysDirtySurfaceEquilibrations) {
-        const auto mutatedSurfacePasses =
-            removePassAndRewireDependencies(baseSurfacePasses, equilibrationIdentifier);
-        for (const auto& configuration : planetConfigurations) {
-            const CompiledProductionSimulationPlan mutatedPlan = compileProductionSimulationPlanFromSpecifications(
-                extractSimulationPlanToggleState(configuration),
-                basePlanetPasses,
-                basePlanetJumpPasses,
-                mutatedSurfacePasses,
-                baseSurfaceJumpPasses
-            );
-            if (mutatedPlan.isValid || !errorMentionsEquilibration(mutatedPlan.errorMessage)) {
-                surfaceAlwaysDirtyEquilibrationRejected = false;
-            }
-        }
-    }
-    const auto surfaceWithoutRadiativeEquilibration =
-        removePassAndRewireDependencies(baseSurfacePasses, "surface_radiative_thermodynamic_equilibration");
-    const auto surfaceJumpWithoutRadiativeEquilibration =
-        removePassAndRewireDependencies(baseSurfaceJumpPasses, "surface_radiative_thermodynamic_equilibration");
-    bool surfaceThermalEquilibrationRejected = true;
-    for (const auto& configuration : activeJumpConfigurations) {
-        const SimulationPlanToggleState toggleState = extractSimulationPlanToggleState(configuration);
-        const CompiledProductionSimulationPlan mutatedStepPlan = compileProductionSimulationPlanFromSpecifications(
-            toggleState,
-            basePlanetPasses,
-            basePlanetJumpPasses,
-            surfaceWithoutRadiativeEquilibration,
-            baseSurfaceJumpPasses
-        );
-        const CompiledProductionSimulationPlan mutatedJumpPlan = compileProductionSimulationPlanFromSpecifications(
-            toggleState,
-            basePlanetPasses,
-            basePlanetJumpPasses,
-            baseSurfacePasses,
-            surfaceJumpWithoutRadiativeEquilibration
-        );
-        if (mutatedStepPlan.isValid || !errorMentionsEquilibration(mutatedStepPlan.errorMessage) ||
-            mutatedJumpPlan.isValid || !errorMentionsEquilibration(mutatedJumpPlan.errorMessage)) {
-            surfaceThermalEquilibrationRejected = false;
-        }
-    }
-    const auto surfaceWithoutAnchorEquilibration =
-        removePassAndRewireDependencies(baseSurfacePasses, "surface_anchor_interior_equilibration");
-    const CompiledProductionSimulationPlan missingAnchorEquilibrationCoolingOff =
-        compileProductionSimulationPlanFromSpecifications(
-            extractSimulationPlanToggleState(radiativeDisabledConfiguration),
-            basePlanetPasses,
-            basePlanetJumpPasses,
-            surfaceWithoutAnchorEquilibration,
-            baseSurfaceJumpPasses
-        );
-    requireTest(
-        surfaceAlwaysDirtyEquilibrationRejected &&
-            surfaceThermalEquilibrationRejected &&
-            !missingAnchorEquilibrationCoolingOff.isValid &&
-            errorMentionsEquilibration(missingAnchorEquilibrationCoolingOff.errorMessage),
-        "Production Pass Plan (#136): dropping any SurfaceStep or SurfaceRadiativeJump equilibration is rejected across disabled processes"
-    );
+
 }
 
 void testSlice2PhaseEquilibriumInvariants() {

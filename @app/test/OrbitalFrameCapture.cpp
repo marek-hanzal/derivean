@@ -54,8 +54,8 @@ bool OrbitalFrameCapture::capture(
 ) const {
     const auto viewProjection = engine::camera::computeReversedZProjectionMatrix(
         world.cameraState.verticalFieldOfViewRadians, static_cast<float>(width_) / height_, 0.08f, 400000.0f
-    ) * engine::camera::computeCameraViewMatrix(world.cameraState, world.activeViewMode);
-    const auto cameraPosition = engine::camera::computeActiveCameraPosition(world.cameraState, world.activeViewMode);
+    ) * engine::camera::computeCameraViewMatrix(world.cameraState);
+    const auto cameraPosition = engine::camera::computeActiveCameraPosition(world.cameraState);
     auto* commandBuffer = SDL_AcquireGPUCommandBuffer(device_);
     if (commandBuffer == nullptr) {
         return false;
@@ -67,7 +67,6 @@ bool OrbitalFrameCapture::capture(
     auto* copyPass = SDL_BeginGPUCopyPass(commandBuffer);
     if (copyPass == nullptr) {
         SDL_CancelGPUCommandBuffer(commandBuffer);
-        renderer.resolveHorizonSubmission(commandBuffer, false);
         return false;
     }
     SDL_GPUTextureRegion source{};
@@ -82,7 +81,6 @@ bool OrbitalFrameCapture::capture(
     SDL_DownloadFromGPUTexture(copyPass, &source, &destination);
     SDL_EndGPUCopyPass(copyPass);
     auto* fence = SDL_SubmitGPUCommandBufferAndAcquireFence(commandBuffer);
-    renderer.resolveHorizonSubmission(commandBuffer, fence != nullptr);
     if (fence == nullptr) {
         return false;
     }

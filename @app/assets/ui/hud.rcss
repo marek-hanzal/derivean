@@ -125,16 +125,6 @@ body {
     color: #d8e5fa;
 }
 
-#local-game-clock {
-    display: none;
-    position: fixed;
-    top: 52dp;
-    left: 14dp;
-    margin-left: 0;
-    white-space: pre;
-    pointer-events: none;
-}
-
 #time-badge,
 #performance-badge {
     display: inline-block;
@@ -303,18 +293,4 @@ body {
     background-color: #243044a0;
     margin-top: 5dp;
     margin-bottom: 5dp;
-}
-
-.crosshair {
-    position: fixed;
-    top: 50%;
-    left: 50%;
-    width: 18dp;
-    height: 18dp;
-    margin-left: -9dp;
-    margin-top: -9dp;
-    text-align: center;
-    font-family: "JetBrains Mono";
-    font-size: 16dp;
-    color: #ffffffc8;
 }

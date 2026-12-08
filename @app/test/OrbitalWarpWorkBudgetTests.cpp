@@ -3,7 +3,6 @@
 
 #include "time/fn/SimulationClockOperations.hpp"
 #include "world/lifecycle/fn/SimulationWorldLifecycle.hpp"
-#include "world/transition/fn/RequestSurfaceTransition.hpp"
 #include "world/time/fn/WorldSimulationClock.hpp"
 #include "world/time/fn/OrbitalTimeWarp.hpp"
 #include "world/type/SimulationWorldState.hpp"
@@ -23,7 +22,6 @@ constexpr std::uint32_t queuedStepCount = 8U;
 
 engine::world::SimulationWorldState makeWarpWorld(bool enableMantleDiffusion) {
     auto worldState = engine::world::createInitialSimulationWorld(42ULL);
-    engine::world::switchActiveViewMode(worldState, engine::camera::ViewMode::OrbitalGlobe);
     worldState.isSimulationPaused = true;
     engine::world::setWorldSimulationClockSeconds(worldState, startYears * secondsPerJulianYear);
     worldState.initialPlanetState.elapsedTimeSeconds = worldState.elapsedSimulationSeconds;
@@ -55,28 +53,24 @@ std::uint32_t dispatchWarpFrame(
     }
     simulationEngine.beginFrameSubmission(commandBuffer, worldState);
     const std::uint32_t steps = simulationEngine.dispatchOrbitalTimeWarpBudget(
-        commandBuffer, worldState, maximumSteps
-    );
+        commandBuffer, worldState, maximumSteps);
     if (requestSnapshot) {
         simulationEngine.dispatchFrameSimulation(
-            commandBuffer, worldState, 0.0, {0.0f, 20.0f, 0.0f}, {0.0f, -1.0f, 0.0f}, true
-        );
+            commandBuffer, worldState, 0.0, true);
     }
     const bool previewRecorded = preview == nullptr || preview->record(commandBuffer, simulationEngine, worldState);
     if (cancel || !previewRecorded) {
         const bool cancelled = SDL_CancelGPUCommandBuffer(commandBuffer);
         if (preview != nullptr) {
-            preview->resolve(commandBuffer, false);
         }
-        simulationEngine.trackSubmittedFence(nullptr, false, &worldState);
+        simulationEngine.trackSubmittedFence(nullptr);
         return cancelled && previewRecorded ? steps : 0U;
     }
     SDL_GPUFence* fence = SDL_SubmitGPUCommandBufferAndAcquireFence(commandBuffer);
     if (preview != nullptr) {
-        preview->resolve(commandBuffer, fence != nullptr);
     }
     const bool completed = fence != nullptr && SDL_WaitForGPUFences(device, true, &fence, 1U);
-    simulationEngine.trackSubmittedFence(fence, requestSnapshot, &worldState);
+    simulationEngine.trackSubmittedFence(fence);
     if (requestSnapshot) {
         simulationEngine.pollCompletedReadbacks(worldState, false);
     }
@@ -117,10 +111,9 @@ bool verifyStopAndStartAnotherJump(
     }
     const auto steps = simulationEngine.dispatchOrbitalTimeWarpBudget(commandBuffer, worldState, 1U);
     simulationEngine.dispatchFrameSimulation(
-        commandBuffer, worldState, 0.0, {0.0f, 20.0f, 0.0f}, {0.0f, -1.0f, 0.0f}, true
-    );
+        commandBuffer, worldState, 0.0, true);
     SDL_GPUFence* fence = SDL_SubmitGPUCommandBufferAndAcquireFence(commandBuffer);
-    simulationEngine.trackSubmittedFence(fence, true, &worldState, true);
+    simulationEngine.trackSubmittedFence(fence, true);
     if (fence == nullptr || steps != 1U || !simulationEngine.hasOrbitalTimeJumpBatchInFlight()) {
         return false;
     }
@@ -184,7 +177,7 @@ bool verifyOrbitalWarpWorkBudget(const render::device::GraphicsDevice& graphicsD
     const bool restoredCancelledFrame = cancelledSteps > 0U &&
         diffusiveWorld.elapsedSimulationSeconds == startYears * secondsPerJulianYear &&
         engine::world::remainingOrbitalTimeJumpSeconds(diffusiveWorld) == requestedSeconds && diffusiveWorld.orbitalTimeJump &&
-        diffusiveWorld.completedSimulationSteps == 0ULL && diffusiveWorld.orbitalMacroEpoch == 0ULL;
+        diffusiveWorld.completedSimulationSteps == 0ULL;
 
     const std::uint32_t firstDiffusiveSteps = dispatchWarpFrame(device, diffusiveEngine, diffusiveWorld, desktopStepLimit, false);
     const std::uint32_t firstInlineSteps = dispatchWarpFrame(device, inlineEngine, inlineWorld, desktopStepLimit, false);

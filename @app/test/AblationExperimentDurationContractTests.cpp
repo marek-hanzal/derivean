@@ -1,4 +1,4 @@
-// Cohesive GPU ablation contracts for submitted batches, elapsed duration, and interactive warp credit (276 lines).
+// Cohesive GPU ablation contracts for submitted batches, elapsed duration, and interactive warp credit (175 lines).
 #include "AblationExperimentDurationContractTests.hpp"
 
 #include "AblationExperimentRunner.hpp"
@@ -7,7 +7,6 @@
 #include "simulation/service/GpuSimulationEngine.hpp"
 #include "sphere/fn/BuildVoronoiSphereGrid.hpp"
 #include "world/lifecycle/fn/SimulationWorldLifecycle.hpp"
-#include "world/transition/fn/RequestSurfaceTransition.hpp"
 #include "world/time/fn/OrbitalTimeWarp.hpp"
 #include "world/type/SimulationWorldState.hpp"
 

@@ -20,7 +20,7 @@ float3 applyOrbitalScientificRelief(
     const float reliefModulation = 0.84 + 0.22 * reliefHillshade;
     const float3 scientificLinearRgb = evaluateOrbitalDiagnosticOverlayLinearRgb(
         orbitalDiagnosticOverlayMode,
-        input.orbitalOpticsOrHorizonWeightsAndDepth.x,
+        input.opticsOrDiagnostic.x,
         worldFragmentUniforms.orbitalDiagnosticParameters.y
     );
     // Keep a given heat flux at the same display color on every slope.

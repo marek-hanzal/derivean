@@ -3,7 +3,6 @@
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
 #include "globe/constant/OrbitalGlobeRenderRadius.hpp"
 #include "lighting/fn/AtmosphericOpticalDepth.hpp"
-#include "lighting/fn/EvaluateSkyLight.hpp"
 #include "world/time/fn/WorldSimulationClock.hpp"
 #include "world/type/SimulationWorldState.hpp"
 
@@ -21,8 +20,7 @@ SkyDomeUniforms buildSkyDomeUniforms(
     const glm::mat4& viewProjectionMatrix,
     const glm::vec3& cameraPositionMeters,
     const glm::vec3& shadingDirectionUnit,
-    float toneMapExposure,
-    bool isOrbitalGlobeView
+    float toneMapExposure
 ) noexcept {
     SkyDomeUniforms uniforms{};
 
@@ -44,27 +42,18 @@ SkyDomeUniforms buildSkyDomeUniforms(
         computeAuthoritativeSolarIrradianceScale(astronomyState.solarConstantWattsPerSquareMeter)
     );
 
-    // Convert orbital display units and the surface tangent frame to planet-centered metres.
+    // Convert orbital display units to planet-centered metres.
     // Keep the render axes so the inverse projection and shading direction still describe the same ray.
     const double planetRadiusMeters = worldState.planetConfiguration.planetRadiusMeters;
-    const glm::dvec3 observerPositionMeters = isOrbitalGlobeView
-        ? glm::dvec3(cameraPositionMeters) * (planetRadiusMeters / engine::globe::orbitalGlobeRenderRadius)
-        : glm::dvec3(cameraPositionMeters) + glm::dvec3{0.0, planetRadiusMeters, 0.0};
+    const glm::dvec3 observerPositionMeters =
+        glm::dvec3(cameraPositionMeters) * (planetRadiusMeters / engine::globe::orbitalGlobeRenderRadius);
     const double surfacePressurePascals = worldState.currentPlanetState.surfaceAtmosphericPressurePascals;
-    const double refractionColumnScale = computeCameraAtmosphericColumnScale(
-        surfacePressurePascals, glm::length(observerPositionMeters) - planetRadiusMeters, isOrbitalGlobeView
-    );
-
     const float shadingDirectionLength = glm::length(shadingDirectionUnit);
     const glm::vec3 geometricSkySunDirection =
         (shadingDirectionLength > 1.0e-6f)
             ? (shadingDirectionUnit / shadingDirectionLength)
             : glm::vec3{0.0f, 1.0f, 0.0f};
-    // Refraction shifts the apparent disc near the observer. The shell still sees the geometric Sun.
-    const glm::vec3 apparentSkySunDirection = (refractionColumnScale > 1.0e-6)
-        ? applyBennettAtmosphericRefractionToDirection(geometricSkySunDirection, refractionColumnScale)
-        : geometricSkySunDirection;
-    uniforms.sunDirectionAndSolarScale = glm::vec4{apparentSkySunDirection, solarLuminosityScale};
+    uniforms.sunDirectionAndSolarScale = glm::vec4{geometricSkySunDirection, solarLuminosityScale};
 
     // Planet rotates eastward around +Y by spinPhaseRadians (PlanetaryAstronomy.cpp); transforming
     // Earth-centered directions into the inertial celestial frame rotates by -spinPhaseRadians so stars
@@ -87,32 +76,11 @@ SkyDomeUniforms buildSkyDomeUniforms(
         };
     };
 
-    if (isOrbitalGlobeView) {
-        uniforms.celestialBasisEastOrAxisX = transformEarthCenteredToCelestialInertial(glm::dvec3{1.0, 0.0, 0.0});
-        uniforms.celestialBasisUpOrAxisY = transformEarthCenteredToCelestialInertial(glm::dvec3{0.0, 1.0, 0.0});
-        uniforms.celestialBasisSouthOrAxisZ = transformEarthCenteredToCelestialInertial(glm::dvec3{0.0, 0.0, 1.0});
-    } else {
-        const glm::dvec3 anchorEast{
-            worldState.surfaceAnchor.eastAxis.coordinateX,
-            worldState.surfaceAnchor.eastAxis.coordinateY,
-            worldState.surfaceAnchor.eastAxis.coordinateZ,
-        };
-        const glm::dvec3 anchorUp{
-            worldState.surfaceAnchor.upAxis.coordinateX,
-            worldState.surfaceAnchor.upAxis.coordinateY,
-            worldState.surfaceAnchor.upAxis.coordinateZ,
-        };
-        const glm::dvec3 anchorSouth{
-            -worldState.surfaceAnchor.northAxis.coordinateX,
-            -worldState.surfaceAnchor.northAxis.coordinateY,
-            -worldState.surfaceAnchor.northAxis.coordinateZ,
-        };
-        uniforms.celestialBasisEastOrAxisX = transformEarthCenteredToCelestialInertial(anchorEast);
-        uniforms.celestialBasisUpOrAxisY = transformEarthCenteredToCelestialInertial(anchorUp);
-        uniforms.celestialBasisSouthOrAxisZ = transformEarthCenteredToCelestialInertial(anchorSouth);
-    }
+    uniforms.celestialBasisEastOrAxisX = transformEarthCenteredToCelestialInertial(glm::dvec3{1.0, 0.0, 0.0});
+    uniforms.celestialBasisUpOrAxisY = transformEarthCenteredToCelestialInertial(glm::dvec3{0.0, 1.0, 0.0});
+    uniforms.celestialBasisSouthOrAxisZ = transformEarthCenteredToCelestialInertial(glm::dvec3{0.0, 0.0, 1.0});
 
-    const bool enableSkyLighting = !(isOrbitalGlobeView && worldState.cameraState.orbitalUnlitEnabled);
+    const bool enableSkyLighting = !worldState.cameraState.orbitalUnlitEnabled;
     const bool enableSunDisc = enableSkyLighting && solarLuminosityScale > 0.0f;
     const double surfacePressureScale = enableSkyLighting
         ? computeSurfaceAtmosphericOpticalDepthScale(surfacePressurePascals) : 0.0;
@@ -120,7 +88,7 @@ SkyDomeUniforms buildSkyDomeUniforms(
     uniforms.atmosphereAndExposure = glm::vec4{
         static_cast<float>(referenceAtmosphericScaleHeightMeters),
         toneMapExposure,
-        isOrbitalGlobeView ? 1.0f : 0.0f,
+        1.0f,
         enableSunDisc ? 1.0f : 0.0f,
     };
     uniforms.atmosphereObserverPositionAndRadius = glm::vec4{

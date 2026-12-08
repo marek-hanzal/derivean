@@ -6,10 +6,8 @@
 #include "material/fn/MaterialCatalog.hpp"
 #include "planet/fn/InitializePlanetState.hpp"
 #include "simulation/service/GpuSimulationEngine.hpp"
-#include "voxel/fn/SurfaceAnchorFunctions.hpp"
 #include "world/lifecycle/fn/SimulationWorldLifecycle.hpp"
 #include "world/service/WorldRenderer.hpp"
-#include "world/transition/fn/RequestSurfaceTransition.hpp"
 #include "world/type/SimulationWorldState.hpp"
 
 #include <SDL3/SDL_timer.h>
@@ -90,8 +88,6 @@ bool verifyOrbitalAtmosphereTransport(const render::device::GraphicsDevice& grap
     std::ranges::fill(initial.bedrockElevationMeters, 0.0);
     std::ranges::fill(initial.cellMaterialIdentifiers, material::MaterialIdentifier::Granite);
     world.currentPlanetState = initial;
-    world.surfaceAnchor = engine::voxel::buildSurfaceAnchorAtDirection(world.planetGrid, {-1.0, 0.0, 0.0});
-    engine::world::switchActiveViewMode(world, engine::camera::ViewMode::OrbitalGlobe);
     auto& camera = world.cameraState;
     camera.orbitalFlatMapEnabled = false;
     camera.orbitalUnlitEnabled = false;

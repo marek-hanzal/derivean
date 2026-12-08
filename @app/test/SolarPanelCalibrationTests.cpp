@@ -1,5 +1,5 @@
 // Production GPU solar panel calibration and analytic polar dose checks share a single configured world,
-// absorbed-dose ledger, dispatch path, and probe set (405 lines).
+// absorbed-dose ledger, dispatch path, and probe set (403 lines).
 #include "SolarPanelCalibrationTests.hpp"
 
 #include "astronomy/solar/fn/ComputeSolarIntervalArc.hpp"
@@ -12,7 +12,6 @@
 #include "simulation/service/GpuSimulationEngine.hpp"
 #include "time/fn/SimulationClockOperations.hpp"
 #include "world/lifecycle/fn/SimulationWorldLifecycle.hpp"
-#include "world/transition/fn/RequestSurfaceTransition.hpp"
 #include "world/time/fn/WorldSimulationClock.hpp"
 #include "math/type/Vector3Double.hpp"
 
@@ -159,7 +158,6 @@ bool verifySolarPanelCalibration(const render::device::GraphicsDevice& graphicsD
 
     world.initialPlanetState = simulation::planet::initializePlanetState(world.planetGrid, configuration);
     world.currentPlanetState = world.initialPlanetState;
-    engine::world::switchActiveViewMode(world, engine::camera::ViewMode::OrbitalGlobe);
     render::simulation::GpuSimulationEngine simulationEngine;
     std::vector<GpuPlanetCellState> before;
     std::vector<GpuPlanetCellState> after;
@@ -253,7 +251,7 @@ bool verifySolarPanelCalibration(const render::device::GraphicsDevice& graphicsD
                 std::chrono::steady_clock::now() - submissionTime
             ).count();
         }
-        simulationEngine.trackSubmittedFence(fence, false, &world);
+        simulationEngine.trackSubmittedFence(fence);
         return fenceCompleted && world.completedSimulationSteps == previousSteps + 1U &&
             simulationEngine.downloadActivePlanetAndMantleStates(after, mantle) &&
             after.size() == directions.size() && before.size() == after.size();

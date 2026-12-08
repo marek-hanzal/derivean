@@ -52,9 +52,7 @@ bool installValidatedProductionSimulationPlan(
     auto canonicalPlan = derivean::simulation::pipeline::compileProductionSimulationPlan(candidatePlan.toggleState);
     if (!canonicalPlan.isValid ||
         !matchesCanonicalDispatch(candidatePlan.planetStepGraph, canonicalPlan.planetStepGraph) ||
-        !matchesCanonicalDispatch(candidatePlan.planetRadiativeJumpGraph, canonicalPlan.planetRadiativeJumpGraph) ||
-        !matchesCanonicalDispatch(candidatePlan.surfaceStepGraph, canonicalPlan.surfaceStepGraph) ||
-        !matchesCanonicalDispatch(candidatePlan.surfaceRadiativeJumpGraph, canonicalPlan.surfaceRadiativeJumpGraph)) {
+        !matchesCanonicalDispatch(candidatePlan.planetRadiativeJumpGraph, canonicalPlan.planetRadiativeJumpGraph)) {
         return false;
     }
     resources.executionPlan = std::move(canonicalPlan);

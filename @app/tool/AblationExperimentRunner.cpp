@@ -7,7 +7,6 @@
 #include "simulation/service/GpuSimulationEngine.hpp"
 #include "sphere/fn/BuildVoronoiSphereGrid.hpp"
 #include "world/lifecycle/fn/SimulationWorldLifecycle.hpp"
-#include "world/transition/fn/RequestSurfaceTransition.hpp"
 #include "world/time/fn/OrbitalTimeWarp.hpp"
 #include "world/type/SimulationWorldState.hpp"
 
@@ -68,7 +67,6 @@ bool runSingleGeologicalExperimentArm(
         worldState.initialPlanetState
     );
     worldState.isSimulationPaused = true;
-    engine::world::switchActiveViewMode(worldState, engine::camera::ViewMode::OrbitalGlobe);
 
     render::simulation::GpuSimulationEngine gpuSimulationEngine;
     if (!gpuSimulationEngine.initialize(graphicsDevice, worldState)) {
@@ -92,7 +90,7 @@ bool runSingleGeologicalExperimentArm(
             );
             SDL_GPUFence* submittedFence = SDL_SubmitGPUCommandBufferAndAcquireFence(commandBuffer);
             const bool submitted = submittedFence != nullptr;
-            gpuSimulationEngine.trackSubmittedFence(submittedFence, false, &worldState);
+            gpuSimulationEngine.trackSubmittedFence(submittedFence);
             if (!submitted) {
                 gpuSimulationEngine.shutdown();
                 return false;

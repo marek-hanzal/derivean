@@ -23,7 +23,7 @@ description = "Build and run sub-5s GPU physics & math contract loop (never link
 run = "([ -f .xmake/macosx/arm64/xmake.conf ] || xmake f -m release -y) && xmake build derivean-gpu-tests && ../.out/app/derivean-gpu-tests --fast"
 
 [tasks.smoke]
-description = "Build and run full GPU endurance, replay benchmark, and visual sanity test binary"
+description = "Build and run full planetary GPU endurance and visual verification suite"
 run = "([ -f .xmake/macosx/arm64/xmake.conf ] || xmake f -m release -y) && xmake build derivean-gpu-tests && ../.out/app/derivean-gpu-tests"
 
 [tasks.verify-single-binary]

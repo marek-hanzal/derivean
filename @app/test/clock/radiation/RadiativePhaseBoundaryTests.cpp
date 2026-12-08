@@ -6,7 +6,6 @@
 #include "planet/fn/InitializePlanetState.hpp"
 #include "simulation/service/GpuSimulationEngine.hpp"
 #include "world/lifecycle/fn/SimulationWorldLifecycle.hpp"
-#include "world/transition/fn/RequestSurfaceTransition.hpp"
 #include "world/type/SimulationWorldState.hpp"
 
 #include <array>
@@ -70,7 +69,6 @@ bool verifyBoundaryCase(
         initial.cellMaterialIdentifiers[cellIndex] = phase.effectiveMaterialIdentifier;
     }
     world.currentPlanetState = initial;
-    engine::world::switchActiveViewMode(world, engine::camera::ViewMode::OrbitalGlobe);
 
     render::simulation::GpuSimulationEngine simulation;
     if (!simulation.initialize(graphicsDevice, world)) {
@@ -83,7 +81,7 @@ bool verifyBoundaryCase(
     const auto previousSteps = world.completedSimulationSteps;
     simulation.dispatchRadiativeTimeJump(commandBuffer, world, fixture.durationSeconds);
     SDL_GPUFence* fence = SDL_SubmitGPUCommandBufferAndAcquireFence(commandBuffer);
-    simulation.trackSubmittedFence(fence, false, &world);
+    simulation.trackSubmittedFence(fence);
     if (fence == nullptr || world.completedSimulationSteps != previousSteps + 1U ||
         !simulation.syncCurrentPlanetStateBlocking(world)) {
         std::fprintf(stderr, "[test-gpu] #352 %s: expected one canonical radiative dispatch with readback\n", fixture.name);

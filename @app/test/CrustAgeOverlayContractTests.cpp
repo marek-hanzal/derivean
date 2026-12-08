@@ -35,7 +35,6 @@ bool verifyCrustAgeOverlay(const render::device::GraphicsDevice& graphicsDevice)
     constexpr double centroidAgeSeconds = oldAgeSeconds / 3.0;
 
     auto world = engine::world::createInitialSimulationWorld(42ULL);
-    world.activeViewMode = engine::camera::ViewMode::OrbitalGlobe;
     world.isSimulationPaused = true;
     world.latestPlanetDiagnostics.maximumCrustAgeSeconds = oldAgeSeconds;
     auto& camera = world.cameraState;

@@ -94,7 +94,7 @@ PlanetContinuousSample interpolateFromDelaunayLocation(
 
     // Interpolate conserved column enthalpy (h * theta) directly so phase boundaries and
     // isothermal latent-heat plateaus never lose or invent thermal energy across handoff (#78).
-    // Sample the actual wet depth and use zero raw specific enthalpy on dry columns, as in the GPU landing patch.
+    // Sample the actual wet depth and use zero raw specific enthalpy on dry columns.
     const double columnEnthalpyEquivalentKelvinMeters = interpolate(state.depthTemperatureProduct);
     const double specificEnthalpyEquivalentKelvin =
         depth > 0.0 ? columnEnthalpyEquivalentKelvinMeters / depth : 0.0;

@@ -111,22 +111,6 @@ PlanetReadbackMetadata resolveBlockingPlanetReadbackMetadata(
 
 } // namespace
 
-bool hasCurrentPlanetSnapshot(
-    const GpuSimulationResources& resources,
-    const engine::world::SimulationWorldState& worldState,
-    SDL_GPUCommandBuffer* unsubmittedCommandBuffer
-) noexcept {
-    using namespace derivean::simulation::time;
-    const auto metadata = resolveBlockingPlanetReadbackMetadata(
-        resources, hasUnsubmittedPlanetWrites(resources, unsubmittedCommandBuffer)
-    );
-    const auto synchronizedClock = resolveSynchronizedSimulationClock(
-        worldState.lastSynchronizedPlanetClock, worldState.lastSyncedPlanetTimeSeconds
-    );
-    return worldState.currentPlanetState.completedStepCount == metadata.completedStepCount &&
-        std::abs(computeSimulationClockDifferenceSeconds(metadata.elapsedClock, synchronizedClock)) <= 1.0e-9;
-}
-
 bool syncCurrentPlanetStateBlocking(
     GpuSimulationResources& resources,
     engine::world::SimulationWorldState& worldState,

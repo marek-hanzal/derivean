@@ -1,9 +1,7 @@
 #include "input/orbit/fn/OrbitalPointerControls.hpp"
 
-#include "input/pointer/fn/ApplyViewModePointerCapture.hpp"
 #include "globe/constant/OrbitalGlobeRenderRadius.hpp"
 #include "globe/fn/RaycastPlanetGlobe.hpp"
-#include "world/transition/fn/RequestSurfaceTransition.hpp"
 #include "world/type/SimulationWorldState.hpp"
 
 #include <algorithm>
@@ -13,7 +11,6 @@
 namespace derivean::application::input {
 
 void invalidateOrbitalPointerPicking(DesktopInputState& inputState) noexcept {
-    inputState.orbitalLandingPointer.reset();
     ++inputState.orbitalPointerGeneration;
 }
 
@@ -24,41 +21,13 @@ void constrainFlatMapLatitude(engine::camera::CameraState& camera, float viewpor
     );
 }
 
-void applyOrbitalLandingClick(
-    engine::world::SimulationWorldState& worldState,
-    DesktopInputState& inputState,
-    SDL_Window* mainWindow,
-    float normalizedX,
-    float normalizedY,
-    float aspectRatio
-) {
-    if (worldState.cameraState.orbitalFlatMapEnabled) {
-        const auto globeHit = engine::globe::raycastOrbitalFlatMap(
-            normalizedX,
-            normalizedY,
-            aspectRatio,
-            worldState.cameraState.orbitalFlatCenterLonRadians,
-            worldState.cameraState.orbitalFlatCenterLatRadians,
-            worldState.cameraState.orbitalFlatZoom
-        );
-        if (globeHit.hasValidHit) {
-            engine::world::landAtPlanetDirection(worldState, globeHit.unitDirection);
-            applyViewModePointerCapture(mainWindow, worldState.activeViewMode);
-        }
-    } else if (normalizedX >= 0.0f && normalizedX < 1.0f && normalizedY >= 0.0f && normalizedY < 1.0f) {
-        inputState.orbitalLandingPointer = glm::vec2{normalizedX, normalizedY};
-    }
-}
-
 void applyOrbitalPointerDrag(
     engine::camera::CameraState& camera,
-    DesktopInputState& inputState,
     const SDL_MouseMotionEvent& motion,
     float windowWidth,
     float windowHeight,
     float aspectRatio
 ) {
-    inputState.globeDragAccumulatedPixels += std::hypot(motion.xrel, motion.yrel);
     if (camera.orbitalFlatMapEnabled) {
         constexpr float halfTurnRadians = std::numbers::pi_v<float>;
         const glm::vec2 projectionScale = engine::globe::computeOrbitalFlatMapScale(

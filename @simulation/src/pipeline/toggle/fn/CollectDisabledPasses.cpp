@@ -77,28 +77,4 @@ std::vector<std::string_view> collectDisabledProcessesForPlanetRadiativeJump(
     return disabledIdentifiers;
 }
 
-std::vector<std::string_view> collectDisabledProcessesForSurface(
-    const SimulationPlanToggleState& toggleState,
-    std::span<const SimulationPassSpecification> passSpecifications
-) {
-    std::vector<std::string_view> disabledIdentifiers;
-    disabledIdentifiers.reserve(5U);
-    if (!toggleState.enableCoriolisForce && containsIdentifier(passSpecifications, "surface_coriolis_rotation")) {
-        disabledIdentifiers.push_back("surface_coriolis_rotation");
-    }
-    if (!toggleState.enableRadiativeCoolingToSpace && containsIdentifier(passSpecifications, "surface_radiative_cooling")) {
-        disabledIdentifiers.push_back("surface_radiative_cooling");
-    }
-    if (!toggleState.enableSolarInsolation && containsIdentifier(passSpecifications, "surface_solar_insolation")) {
-        disabledIdentifiers.push_back("surface_solar_insolation");
-    }
-    if (!toggleState.enableInteriorGeothermalHeat && containsIdentifier(passSpecifications, "surface_interior_geothermal")) {
-        disabledIdentifiers.push_back("surface_interior_geothermal");
-    }
-    if (!toggleState.enableInteriorGeothermalHeat && containsIdentifier(passSpecifications, "surface_anchor_interior_step")) {
-        disabledIdentifiers.push_back("surface_anchor_interior_step");
-    }
-    return disabledIdentifiers;
-}
-
 } // namespace derivean::simulation::pipeline

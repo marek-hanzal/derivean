@@ -16,8 +16,7 @@ SkyDomeUniforms buildSkyDomeUniforms(
     const glm::mat4& viewProjectionMatrix,
     const glm::vec3& cameraPositionMeters,
     const glm::vec3& shadingDirectionUnit,
-    float toneMapExposure,
-    bool isOrbitalGlobeView
+    float toneMapExposure
 ) noexcept;
 
 } // namespace derivean::render::world

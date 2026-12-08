@@ -1,3 +1,4 @@
+#include "runner/fn/SubmitSimulationFrame.hpp"
 // A common near-solidus mantle fixture compares extraction and replenishment paths against the same melt and mass constraints (896 lines).
 #include "interior/differentiation/DifferentiationChecks.hpp"
 
@@ -13,9 +14,7 @@
 #include "material/fn/PhaseEquilibrium.hpp"
 #include "planet/fn/InitializePlanetState.hpp"
 #include "planet/type/PlanetState.hpp"
-#include "voxel/fn/SurfaceAnchorFunctions.hpp"
 #include "world/lifecycle/fn/SimulationWorldLifecycle.hpp"
-#include "world/transition/fn/RequestSurfaceTransition.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -119,7 +118,6 @@ bool verifyNearSolidusMeltSupply(const render::device::GraphicsDevice& graphicsD
         }
         world.currentPlanetState = world.initialPlanetState;
         world.isSimulationPaused = true;
-        engine::world::switchActiveViewMode(world, engine::camera::ViewMode::OrbitalGlobe);
         return world;
     };
 
@@ -134,7 +132,7 @@ bool verifyNearSolidusMeltSupply(const render::device::GraphicsDevice& graphicsD
             for (double stepDurationSeconds : stepDurationsSeconds) {
                 scheduleEngine.dispatchRadiativeTimeJump(commandBuffer, outputWorld, stepDurationSeconds);
             }
-            SDL_SubmitGPUCommandBuffer(commandBuffer);
+            submitSimulationFrame(commandBuffer, scheduleEngine);
             SDL_WaitForGPUIdle(graphicsDevice.deviceHandle());
         }
         const bool synced = scheduleEngine.syncCurrentPlanetStateBlocking(outputWorld);

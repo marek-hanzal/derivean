@@ -11,7 +11,6 @@ namespace derivean::application::input {
 
 void handleDesktopPointerEvent(
     const SDL_Event& event,
-    SDL_Window* mainWindow,
     ui::DiagnosticHud& diagnosticOverlay,
     engine::world::SimulationWorldState& worldState,
     DesktopInputState& inputState,

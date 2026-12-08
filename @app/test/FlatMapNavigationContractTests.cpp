@@ -95,7 +95,7 @@ bool verifyFlatMapNavigation(
             event.window.data1 = viewport.width;
             event.window.data2 = viewport.height;
         }
-        input::handleDesktopEvent(event, window, inputHud, world, desktopInput, inputViewport, 0.0);
+        input::handleDesktopEvent(event, window, inputHud, world, desktopInput, inputViewport);
     };
     auto& camera = world.cameraState;
     camera.orbitalDiagnosticOverlayMode = engine::camera::OrbitalDiagnosticOverlayMode::ThermalState;

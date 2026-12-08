@@ -4,7 +4,6 @@
 #include "interior/radiogenic/RadiogenicChecks.hpp"
 #include "interior/convection/ConvectionChecks.hpp"
 #include "interior/diffusion/DiffusionChecks.hpp"
-#include "interior/spatial/SpatialChecks.hpp"
 #include "interior/differentiation/DifferentiationChecks.hpp"
 
 namespace derivean::application::test {
@@ -19,10 +18,8 @@ bool verifyInteriorThermalEngineAndCrustGrowth93(const render::device::GraphicsD
            interior::diffusion::verifyLateralMantleDiffusion(graphicsDevice) &&
            interior::convection::verifyMantlePlumeCrustRemelt(graphicsDevice) &&
            interior::conduction::verifyCoolWaterDoesNotMeltCrust(graphicsDevice) &&
-           interior::spatial::verifySurfaceInteriorBoundary(graphicsDevice) &&
            interior::convection::verifyDefaultMantleWarp(graphicsDevice) &&
            interior::convection::verifyBasalCrustErosion(graphicsDevice) &&
-           interior::spatial::verifyNearbyInteriorAnchors(graphicsDevice) &&
            interior::convection::verifyMantleConvectionSwitch(graphicsDevice) &&
            interior::differentiation::verifyCrustDifferentiation(graphicsDevice) &&
            interior::differentiation::verifyCrustMassCap(graphicsDevice) &&

@@ -1,4 +1,4 @@
-// One radiation fixture crosses the optical phase threshold and compares the same transition across timestep subdivisions (253 lines).
+// One radiation fixture crosses the optical phase threshold and compares the same transition across timestep subdivisions (251 lines).
 #include "GpuContractTests.hpp"
 
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
@@ -76,12 +76,10 @@ bool runPlanetaryRadiation(
                 worldState, intervalSeconds / static_cast<double>(liveStepCount)
             );
             simulationEngine.dispatchFrameSimulation(
-                commandBuffer, worldState, stepSeconds, glm::vec3{0.0f, 20.0f, 0.0f},
-                glm::vec3{0.0f, -1.0f, 0.0f}, false
-            );
+                commandBuffer, worldState, stepSeconds, false);
         }
         SDL_GPUFence* submittedFence = SDL_SubmitGPUCommandBufferAndAcquireFence(commandBuffer);
-        simulationEngine.trackSubmittedFence(submittedFence, false, &worldState);
+        simulationEngine.trackSubmittedFence(submittedFence);
         if (submittedFence == nullptr) {
             return false;
         }

@@ -9,10 +9,8 @@ namespace derivean::application::input {
 
 void handleDesktopKeyboardEvent(
     const SDL_KeyboardEvent& event,
-    SDL_Window* mainWindow,
     engine::world::SimulationWorldState& worldState,
-    DesktopInputState& inputState,
-    double currentWallClockSeconds
+    DesktopInputState& inputState
 );
 
 } // namespace derivean::application::input

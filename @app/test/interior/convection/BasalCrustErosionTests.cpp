@@ -1,3 +1,4 @@
+#include "runner/fn/SubmitSimulationFrame.hpp"
 #include "interior/convection/ConvectionChecks.hpp"
 
 #include "interior/fixture/InteriorWarpFixture.hpp"
@@ -11,9 +12,7 @@
 #include "material/fn/MaterialCatalog.hpp"
 #include "material/fn/PhaseEquilibrium.hpp"
 #include "planet/fn/InitializePlanetState.hpp"
-#include "voxel/fn/SurfaceAnchorFunctions.hpp"
 #include "world/lifecycle/fn/SimulationWorldLifecycle.hpp"
-#include "world/transition/fn/RequestSurfaceTransition.hpp"
 #include "world/time/fn/OrbitalTimeWarp.hpp"
 
 #include <algorithm>
@@ -77,12 +76,11 @@ bool verifyBasalCrustErosion(const render::device::GraphicsDevice& graphicsDevic
         if (!eng.initialize(graphicsDevice, w)) {
             return false;
         }
-        engine::world::switchActiveViewMode(w, engine::camera::ViewMode::OrbitalGlobe);
         engine::world::queueOrbitalTimeWarpDuration(w, kMonthSeconds);
         while (engine::world::remainingOrbitalTimeJumpSeconds(w) > 1.0e-6) {
             SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
             eng.dispatchOrbitalTimeWarpBudget(cmd, w, 8U);
-            SDL_SubmitGPUCommandBuffer(cmd);
+            submitSimulationFrame(cmd, eng);
         }
         SDL_WaitForGPUIdle(graphicsDevice.deviceHandle());
         const bool synced = eng.syncCurrentPlanetStateBlocking(w);

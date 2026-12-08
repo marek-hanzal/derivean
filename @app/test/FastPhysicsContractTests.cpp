@@ -1,28 +1,22 @@
-// Cohesive sub-2-second GPU physics & mathematics contract loop verifying live conservation, AMR coupling, +100y radiative/solar/interior/isostasy evolution, #95 cap/remelt felsic balance, sky fallback, #110 player collision, #136 production pass-plan parity, #138 East-positive longitude parity, and live scheduler accounting (299 lines).
+#include "runner/fn/SubmitSimulationFrame.hpp"
 #include "GeothermalFluxDiagnosticTests.hpp"
 #include "device/service/GraphicsDevice.hpp"
-#include "gpu/type/GpuSurfaceCellState.hpp"
 #include "simulation/service/GpuSimulationEngine.hpp"
 #include "world/type/SimulationWorldState.hpp"
 #include "GpuContractTests.hpp"
 #include "LiveSimulationSchedulerTests.hpp"
 #include "LongitudeSignContractTests.hpp"
 #include "ProductionPassPlanContractTests.hpp"
-#include "TeleportRayReanchorTests.hpp"
 
 #include "camera/fn/CameraOperations.hpp"
 #include "interior/mantle/fn/MantleThermalProperties.hpp"
 #include "interior/lithosphere/fn/ComputeLithosphereProperties.hpp"
 #include "material/fn/PhaseEquilibrium.hpp"
 #include "planet/fn/InitializePlanetState.hpp"
-#include "planet/inspection/fn/SampleContinuousPlanet.hpp"
 #include "world/lifecycle/fn/SimulationWorldLifecycle.hpp"
-#include "world/transition/fn/RequestSurfaceTransition.hpp"
-#include "world/transition/fn/MoveSurfaceCameraAndReanchor.hpp"
 #include "world/time/fn/WorldSimulationClock.hpp"
 #include "world/time/fn/OrbitalTimeWarp.hpp"
 #include "world/inspection/fn/BuildFrameDiagnosticReport.hpp"
-#include "gpu/type/GpuSurfaceProbeResult.hpp"
 
 #include <SDL3/SDL.h>
 #include <algorithm>
@@ -43,36 +37,28 @@ bool verifyFastPhysicsAndMathContracts(const render::device::GraphicsDevice& gra
     const auto suiteStartTime = std::chrono::steady_clock::now();
     constexpr double kYearSeconds = 365.25 * 86400.0;
 
-    // 1. Live GPU continuum + walk reanchor + mass & 5-term energy budget + AMR coupling (#73) + same-site landing (#72).
+    // 1. Live GPU continuum with mass and five-term energy closure.
     engine::world::SimulationWorldState world = engine::world::createInitialSimulationWorld(42ULL);
-    if (!verifyLongitudeSignFastContracts138(world) || !verifyTeleportRayReanchor()) {
+    if (!verifyLongitudeSignFastContracts138()) {
         return false;
     }
-    engine::world::switchActiveViewMode(world, engine::camera::ViewMode::SurfaceVoxels);
-    world.cameraState.surfacePitchRadians = -0.35f;
 
     render::simulation::GpuSimulationEngine engine;
     if (!engine.initialize(graphicsDevice, world)) {
         return false;
     }
 
-    const auto probeRay = engine::camera::computeCameraRayFromNormalizedScreen(
-        world.cameraState, engine::camera::ViewMode::SurfaceVoxels, 16.0f / 10.0f, 0.5f, 0.5f
-    );
     for (int step = 0; step < 8; ++step) {
-        if (step == 4) {
-            engine::world::moveSurfaceCameraAndReanchor(world, 4.0f, 4.0f, 0.0f);
-        }
         const double dt = engine::world::consumeFrameSimulationDeltaSeconds(world, 0.016);
         SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
         const bool verifyFirstGeothermalReadback = step == 0;
         const bool requestPlanetDiagnostics = verifyFirstGeothermalReadback || step == 7;
-        engine.dispatchFrameSimulation(cmd, world, dt, probeRay.origin, probeRay.directionUnit, requestPlanetDiagnostics);
+        engine.dispatchFrameSimulation(cmd, world, dt, requestPlanetDiagnostics);
         if (requestPlanetDiagnostics) {
             SDL_GPUFence* fence = SDL_SubmitGPUCommandBufferAndAcquireFence(cmd);
-            engine.trackSubmittedFence(fence, true);
+            engine.trackSubmittedFence(fence);
         } else {
-            SDL_SubmitGPUCommandBuffer(cmd);
+            submitSimulationFrame(cmd, engine);
         }
         if (verifyFirstGeothermalReadback) {
             engine.pollCompletedReadbacks(world, true);
@@ -85,90 +71,26 @@ bool verifyFastPhysicsAndMathContracts(const render::device::GraphicsDevice& gra
     SDL_WaitForGPUIdle(graphicsDevice.deviceHandle());
 
     const auto liveDiag = world.latestPlanetDiagnostics;
-    const auto liveProbe = engine.latestProbeResult();
     const bool liveOk =
-        (liveProbe.hitFoundFlag > 0.5f) &&
         (std::abs(liveDiag.relativeMassDrift) < 1.0e-5) &&
         (std::abs(liveDiag.relativeEnergyBudgetDrift) < 1.0e-9);
     if (!liveOk) {
         std::fprintf(
             stderr,
-            "[test-fast] FAILED (live conservation/probe): hit=%.1f massDrift=%.2e energyDrift=%.2e\n",
-            liveProbe.hitFoundFlag, liveDiag.relativeMassDrift, liveDiag.relativeEnergyBudgetDrift
+            "[test-fast] FAILED (live conservation): massDrift=%.2e energyDrift=%.2e\n",
+            liveDiag.relativeMassDrift, liveDiag.relativeEnergyBudgetDrift
         );
         engine.shutdown();
         return false;
-    }
-
-    // Same-site re-landing bit-exactness (#72).
-    std::vector<engine::gpu::GpuSurfaceCellState> beforeReland;
-    std::vector<engine::gpu::GpuSurfaceCellState> afterReland;
-    const bool downloadedBefore = engine.downloadActiveSurfaceStates(beforeReland);
-    const auto savedDir = world.surfaceAnchor.anchorDirection;
-    engine::world::switchActiveViewMode(world, engine::camera::ViewMode::OrbitalGlobe);
-    engine::world::landAtPlanetDirection(world, savedDir);
-    engine.preparePendingSurfaceTransition(world);
-    const bool downloadedAfter = engine.downloadActiveSurfaceStates(afterReland);
-    const bool sameSiteExact =
-        downloadedBefore && downloadedAfter &&
-        beforeReland.size() == afterReland.size() &&
-        std::memcmp(beforeReland.data(), afterReland.data(), beforeReland.size() * sizeof(engine::gpu::GpuSurfaceCellState)) == 0;
-    if (!sameSiteExact) {
-        std::fprintf(stderr, "[test-fast] FAILED (#72 same-site re-landing bit-exactness)\n");
-        engine.shutdown();
-        return false;
-    }
-
-    // Two-way AMR surface coupling determinism & reflux conservation (#73).
-    if (!verifyDeterministicSurfaceCouplingOverlap(graphicsDevice, engine)) {
-        engine.shutdown();
-        return false;
-    }
-
-    // 2. Sky-ray fallback over depression (+0.5 / +0.1 rad -> no hit) & distant horizon hit beyond D3 (#107).
-    {
-        engine::gpu::GpuSurfaceProbeResult missProbe{};
-        const auto startSample = planet::samplePlanetContinuousAtDirection(
-            world.planetGrid, world.planetConfiguration, world.currentPlanetState, world.surfaceAnchor.anchorDirection
-        );
-        world.cameraState.isWalkModeEnabled = false;
-        world.cameraState.surfacePositionMeters =
-            glm::vec3{0.0f, static_cast<float>(startSample.surfaceElevationOffsetMeters) + 1.85f, 0.0f};
-        world.cameraState.surfacePitchRadians = 0.5f;
-        const auto sky05 = engine::world::buildFrameDiagnosticReport(world, missProbe, 16.0f / 10.0f, 0.5f, 0.5f, 60.0);
-        world.cameraState.surfacePitchRadians = 0.1f;
-        const auto sky01 = engine::world::buildFrameDiagnosticReport(world, missProbe, 16.0f / 10.0f, 0.5f, 0.5f, 60.0);
-        world.cameraState.surfacePositionMeters.y = 5000.0f;
-        world.cameraState.surfacePitchRadians = -0.14f;
-        const auto horizonRep =
-            engine::world::buildFrameDiagnosticReport(world, missProbe, 16.0f / 10.0f, 0.5f, 0.5f, 60.0);
-        const double maxHorizCoord = std::max(
-            std::abs(horizonRep.inspectedVoxelColumn.localEastMeters),
-            std::abs(horizonRep.inspectedVoxelColumn.localNorthMeters)
-        );
-        if (sky05.inspectedVoxelColumn.hasValidHit || sky01.inspectedVoxelColumn.hasValidHit ||
-            !horizonRep.inspectedVoxelColumn.hasValidHit || maxHorizCoord < 16300.0) {
-            std::fprintf(
-                stderr,
-                "[test-fast] FAILED (#107 sky/horizon fallback): sky05=%d sky01=%d horiz=%d (%.1f m)\n",
-                sky05.inspectedVoxelColumn.hasValidHit ? 1 : 0,
-                sky01.inspectedVoxelColumn.hasValidHit ? 1 : 0,
-                horizonRep.inspectedVoxelColumn.hasValidHit ? 1 : 0,
-                maxHorizCoord
-            );
-            engine.shutdown();
-            return false;
-        }
     }
 
     // 3. Orbital +100y time-warp on GPU: radiative cooling, solidification lockup (#77), solar insolation (#79),
     //    emergent Rayleigh-Benard plumes (#106), Airy isostasy (#95), and 5-term energy + crust/mantle closure.
-    engine::world::switchActiveViewMode(world, engine::camera::ViewMode::OrbitalGlobe);
     engine::world::queueOrbitalTimeWarpDuration(world, 100.0 * kYearSeconds);
     while (engine::world::remainingOrbitalTimeJumpSeconds(world) > 1.0e-6) {
         SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
         const std::uint32_t dispatchedSteps = engine.dispatchOrbitalTimeWarpBudget(cmd, world, 256U);
-        SDL_SubmitGPUCommandBuffer(cmd);
+        submitSimulationFrame(cmd, engine);
         if (dispatchedSteps == 0U) {
             break;
         }
@@ -240,12 +162,11 @@ bool verifyFastPhysicsAndMathContracts(const render::device::GraphicsDevice& gra
         if (!capEngine.initialize(graphicsDevice, capWorld)) {
             return false;
         }
-        engine::world::switchActiveViewMode(capWorld, engine::camera::ViewMode::OrbitalGlobe);
         for (int s = 0; s < 2; ++s) {
             engine::world::queueOrbitalTimeWarpDuration(capWorld, 10.0 * 86400.0);
             SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
             capEngine.dispatchOrbitalTimeWarpBudget(cmd, capWorld, 64U);
-            SDL_SubmitGPUCommandBuffer(cmd);
+            submitSimulationFrame(cmd, capEngine);
             SDL_WaitForGPUIdle(graphicsDevice.deviceHandle());
         }
         const bool synced = capEngine.syncCurrentPlanetStateBlocking(capWorld);
@@ -274,11 +195,6 @@ bool verifyFastPhysicsAndMathContracts(const render::device::GraphicsDevice& gra
         }
     }
 
-    // 5. Player locomotion & GPU 8-pt capsule collision / 1-voxel cliff / teleport (#110, ~0.9 s).
-    if (!verifyPlayerLocomotionAndCollision110(graphicsDevice)) {
-        return false;
-    }
-
     // 6. Production GPU pass-plan parity across toggle combinations & missing-equilibration rejection (#136).
     if (!verifyProductionPassPlanContracts136(graphicsDevice)) {
         return false;
@@ -287,7 +203,7 @@ bool verifyFastPhysicsAndMathContracts(const render::device::GraphicsDevice& gra
     const double elapsedMilliseconds =
         std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - suiteStartTime).count();
     std::printf(
-        "[test-fast] PASS (%.2f s): live(dM=%+.2e dE=%+.2e) | +100y(T=%.0f..%.0fK relief=%.0fm dE=%+.2e cmDrift=%+.2e) | #72/#73/#77/#79/#95/#106/#107/#110=PASS\n",
+        "[test-fast] PASS (%.2f s): live(dM=%+.2e dE=%+.2e) | +100y(T=%.0f..%.0fK relief=%.0fm dE=%+.2e cmDrift=%+.2e)\n",
         elapsedMilliseconds * 1.0e-3,
         liveDiag.relativeMassDrift, liveDiag.relativeEnergyBudgetDrift,
         warpDiag.minimumTemperatureKelvin, warpDiag.maximumTemperatureKelvin,

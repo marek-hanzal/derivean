@@ -183,9 +183,7 @@ CompiledSimulationGraph compileSimulationGraph(
             if (hasSimulationField(passSpecification.writes, SimulationFieldMask::TotalEnthalpy)) {
                 effectiveDirtyFields = effectiveDirtyFields | SimulationFieldMask::TotalEnthalpy;
             }
-            if (hasSimulationField(passSpecification.writes, SimulationFieldMask::AnchorInteriorEnthalpy)) {
-                effectiveDirtyFields = effectiveDirtyFields | SimulationFieldMask::AnchorInteriorEnthalpy;
-            }
+
         }
 
         const bool passIsActiveForDispatch =

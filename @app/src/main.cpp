@@ -2,13 +2,10 @@
 #include "frame/fn/RecordSimulationAndCaptureTelemetry.hpp"
 #include "frame/presentation/fn/PrepareWorldPresentation.hpp"
 #include "input/viewport/fn/DesktopViewportMetrics.hpp"
-#include "input/pointer/fn/ApplyViewModePointerCapture.hpp"
-#include "input/surface/fn/ApplySurfaceKeyboardMovement.hpp"
 #include "input/event/fn/HandleDesktopEvent.hpp"
 #include "input/type/DesktopInputState.hpp"
 #include "input/service/DesktopEventQueue.hpp"
 #include "input/service/OrbitalPointerPicking.hpp"
-#include "player/teleport/fn/CrosshairTeleport.hpp"
 #include "world/type/SimulationWorldState.hpp"
 #include "simulation/service/GpuSimulationEngine.hpp"
 #include "ui/fn/MeasureFramePreparationAndSubmissionMilliseconds.hpp"
@@ -95,7 +92,6 @@ int runDesktopWindow(SDL_Window* mainWindow) {
         // Harvest completed GPU probe & planet readbacks BEFORE processing input events so
         // Shift+Click teleport and locomotion always consume the latest rendered view's probe (#110).
         gpuSimulationEngine.pollCompletedReadbacks(worldState, false);
-        engine::player::completePendingCrosshairTeleport(worldState);
 
         SDL_Event event{};
         while (desktopEvents.poll(event)) {
@@ -105,8 +101,7 @@ int runDesktopWindow(SDL_Window* mainWindow) {
                 diagnosticOverlay,
                 worldState,
                 inputState,
-                viewport,
-                currentWallClockSeconds
+                viewport
             );
         }
 
@@ -124,15 +119,12 @@ int runDesktopWindow(SDL_Window* mainWindow) {
         previousFrameTicks = currentCounterTicks;
         smoothedFramesPerSecond = smoothedFramesPerSecond * 0.92 + (1.0 / frameDeltaSeconds) * 0.08;
 
-        const auto orbitalHover = orbitalPicking.update(mainWindow, worldState, inputState, viewport);
-        application::input::applySurfaceKeyboardMovement(mainWindow, worldState, inputState, frameDeltaSeconds);
+        const auto orbitalHover = orbitalPicking.update(worldState, inputState, viewport);
 
         const auto framePreparationStartTime = std::chrono::steady_clock::now();
-        const engine::camera::ViewMode viewModeBeforeTransition = worldState.activeViewMode;
         if (const auto requestedOverlayMode = diagnosticOverlay.consumePendingOrbitalDiagnosticOverlayMode()) {
             worldState.cameraState.orbitalDiagnosticOverlayMode = *requestedOverlayMode;
         }
-        gpuSimulationEngine.preparePendingSurfaceTransition(worldState);
 
         SDL_GPUCommandBuffer* commandBuffer = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
         if (commandBuffer == nullptr) {
@@ -162,7 +154,7 @@ int runDesktopWindow(SDL_Window* mainWindow) {
             ), currentWallClockSeconds);
 
             const auto presentation = application::frame::prepareWorldPresentation(
-                worldState, gpuSimulationEngine.latestProbeResult(), swapchainAspect
+                worldState, swapchainAspect
             );
             const bool colorTargetReady = worldRenderer.drawWorld(
                 commandBuffer,
@@ -173,8 +165,7 @@ int runDesktopWindow(SDL_Window* mainWindow) {
                 worldState,
                 presentation.viewProjection,
                 presentation.cameraPosition,
-                presentation.shadingDirection,
-                SDL_GetWindowDisplayScale(mainWindow)
+                presentation.shadingDirection
             );
             if (colorTargetReady) {
                 diagnosticOverlay.renderOverlay(commandBuffer, swapchainTexture);
@@ -186,11 +177,7 @@ int runDesktopWindow(SDL_Window* mainWindow) {
                 {swapchainWidth, swapchainHeight}, presentation.viewProjection, inputState.orbitalPointerGeneration
             );
             diagnosticOverlay.finishFrameSubmission(frameFence != nullptr);
-            worldRenderer.resolveHorizonSubmission(commandBuffer, frameFence != nullptr);
-            gpuSimulationEngine.trackSubmittedFence(frameFence, requestPlanetSnapshot, &worldState, true);
-            if (worldState.activeViewMode != viewModeBeforeTransition) {
-                application::input::applyViewModePointerCapture(mainWindow, worldState.activeViewMode);
-            }
+            gpuSimulationEngine.trackSubmittedFence(frameFence, true);
         } else {
             SDL_SubmitGPUCommandBuffer(commandBuffer);
         }

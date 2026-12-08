@@ -9,7 +9,7 @@
 #include "time/fn/SimulationClockOperations.hpp"
 #include <algorithm>
 #include <cmath>
-#include "thermal/fn/PackInteriorUniformVectors.hpp"
+#include "planet/fn/PackInteriorUniformVectors.hpp"
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
 #include "time/type/SimulationClock.hpp"
 #include "planet/type/PlanetCellUpdateUniforms.hpp"

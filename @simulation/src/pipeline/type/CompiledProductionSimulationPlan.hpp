@@ -14,8 +14,6 @@ struct CompiledProductionSimulationPlan {
     SimulationPlanToggleState toggleState{};
     CompiledSimulationGraph planetStepGraph{};
     CompiledSimulationGraph planetRadiativeJumpGraph{};
-    CompiledSimulationGraph surfaceStepGraph{};
-    CompiledSimulationGraph surfaceRadiativeJumpGraph{};
 };
 
 } // namespace derivean::simulation::pipeline

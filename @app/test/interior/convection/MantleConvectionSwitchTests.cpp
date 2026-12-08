@@ -1,3 +1,4 @@
+#include "runner/fn/SubmitSimulationFrame.hpp"
 #include "interior/convection/ConvectionChecks.hpp"
 
 #include "interior/fixture/InteriorWarpFixture.hpp"
@@ -9,7 +10,6 @@
 #include "material/fn/MaterialCatalog.hpp"
 #include "material/fn/PhaseEquilibrium.hpp"
 #include "planet/fn/InitializePlanetState.hpp"
-#include "voxel/fn/SurfaceAnchorFunctions.hpp"
 #include "world/lifecycle/fn/SimulationWorldLifecycle.hpp"
 
 #include <algorithm>
@@ -33,7 +33,6 @@ bool verifyMantleConvectionSwitch(const render::device::GraphicsDevice& graphics
     zeroGWorld.initialPlanetState =
         derivean::simulation::planet::initializePlanetState(zeroGWorld.planetGrid, zeroGWorld.planetConfiguration);
     zeroGWorld.currentPlanetState = zeroGWorld.initialPlanetState;
-    zeroGWorld.activeViewMode = engine::camera::ViewMode::OrbitalGlobe;
     render::simulation::GpuSimulationEngine zeroGEngine;
     if (!zeroGEngine.initialize(graphicsDevice, zeroGWorld)) {
         return false;
@@ -60,7 +59,6 @@ bool verifyMantleConvectionSwitch(const render::device::GraphicsDevice& graphics
         smallPertWorld.planetGrid, smallPertWorld.planetConfiguration
     );
     smallPertWorld.currentPlanetState = smallPertWorld.initialPlanetState;
-    smallPertWorld.activeViewMode = engine::camera::ViewMode::OrbitalGlobe;
     render::simulation::GpuSimulationEngine smallPertEngine;
     if (!smallPertEngine.initialize(graphicsDevice, smallPertWorld)) {
         return false;
@@ -89,7 +87,6 @@ bool verifyMantleConvectionSwitch(const render::device::GraphicsDevice& graphics
     // (P2) 240 live 60 Hz steps after +100y on full 40,962-cell GPU planet: verify 48-bit broad inhibition
     //      evolves smoothly (>30,000 active cells) without freezing at 0 ULP on Metal while conserving energy.
     engine::world::SimulationWorldState liveWorld = engine::world::createInitialSimulationWorld(42ULL);
-    liveWorld.activeViewMode = engine::camera::ViewMode::OrbitalGlobe;
     render::simulation::GpuSimulationEngine liveEngine;
     if (!liveEngine.initialize(graphicsDevice, liveWorld)) {
         return false;
@@ -109,11 +106,9 @@ bool verifyMantleConvectionSwitch(const render::device::GraphicsDevice& graphics
             liveWorld.elapsedSimulationSeconds += kLiveStepSeconds;
             liveWorld.completedSimulationSteps += 1ULL;
             liveEngine.dispatchFrameSimulation(
-                cmd, liveWorld, kLiveStepSeconds,
-                glm::vec3{0.0f, 10.0f, 0.0f}, glm::vec3{0.0f, -1.0f, 0.0f}, false
-            );
+                cmd, liveWorld, kLiveStepSeconds, false);
         }
-        SDL_SubmitGPUCommandBuffer(cmd);
+        submitSimulationFrame(cmd, liveEngine);
         SDL_WaitForGPUIdle(graphicsDevice.deviceHandle());
     }
     if (!liveEngine.syncCurrentPlanetStateBlocking(liveWorld)) {
