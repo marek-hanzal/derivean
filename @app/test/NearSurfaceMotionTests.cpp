@@ -1,4 +1,4 @@
-// Cohesive offscreen surface regression for material-driven motion, geometry seams, and anchor-stable shading (319 lines).
+// Cohesive offscreen surface regression for material-driven motion, geometry seams, and anchor-stable shading (321 lines).
 #include "GpuContractTests.hpp"
 
 #include "camera/fn/CameraOperations.hpp"
@@ -196,9 +196,11 @@ bool verifyNearSurfaceMotion(const render::device::GraphicsDevice& graphicsDevic
         const std::size_t secondColorChange = countChangedPixels(atSixMillimeters.colors, atTenMillimeters.colors);
         const std::size_t firstDepthChange = countMovedDepthPixels(atOneMillimeter, atSixMillimeters);
         const std::size_t secondDepthChange = countMovedDepthPixels(atSixMillimeters, atTenMillimeters);
-        // Check the rasterized depth separately from lighting, which may respond to slightly changed normals.
-        const bool passed = secondDepthChange > 500U &&
-            (shouldMoveContinuously ? firstDepthChange > 500U && firstColorChange > 500U : firstDepthChange < 50U);
+        // A flat water step can move in depth while keeping the same pixel color.
+        // The sand profile also changes while the light and grain respond to its geometry.
+        const bool sandShadingChanged = materialIdentifier != material::MaterialIdentifier::Sand || firstColorChange > 500U;
+        const bool passed = secondDepthChange > 500U && sandShadingChanged &&
+            (shouldMoveContinuously ? firstDepthChange > 500U : firstDepthChange < 50U);
         std::printf("[test-gpu] #244 %s: %s | changed color %zu/%zu and depth %zu/%zu pixels across 1, 6 and 10 mm\n",
             label, passed ? "PASS" : "FAIL", firstColorChange, secondColorChange, firstDepthChange, secondDepthChange);
         return passed;

@@ -40,6 +40,7 @@ float3 valueNoise2DWithGradient(float2 position, int mask) {
 float evaluateWorldAnchoredSurfaceGrain(
     float3 surfaceLocalPosition,
     float3 unitNormal,
+    float3 surfaceFootprintMeters,
     SurfaceGrainUniforms uniforms,
     out float organicMacroOut,
     out float2 microSlopeOut
@@ -47,8 +48,8 @@ float evaluateWorldAnchoredSurfaceGrain(
     // Per-voxel lattice tone, subtle bevel seams and sub-voxel mineral specks.
     const float3 localVoxelPosition = surfaceLocalPosition * uniforms.voxelLattice.z;
     const float3 voxelPosition = localVoxelPosition + float3(uniforms.voxelLattice.x, 0.0, uniforms.voxelLattice.y);
-    const float3 voxelDerivatives = fwidth(localVoxelPosition);
-    const float voxelFootprint = max(max(voxelDerivatives.x, voxelDerivatives.y), voxelDerivatives.z);
+    const float groundFootprintMeters = max(surfaceFootprintMeters.x, surfaceFootprintMeters.z);
+    const float voxelFootprint = max(groundFootprintMeters, surfaceFootprintMeters.y) * uniforms.voxelLattice.z;
     const int latticeMask = int(uniforms.voxelLattice.w);
     float tone = 1.0;
     if (voxelFootprint < 0.70) {
@@ -71,8 +72,6 @@ float evaluateWorldAnchoredSurfaceGrain(
 
     // Nyquist-filtered organic mottling and rock micro-normals at 1.3 m, 7.5 m and 42 m.
     const float2 localPosition = surfaceLocalPosition.xz;
-    const float2 localDerivatives = fwidth(localPosition);
-    const float groundFootprintMeters = max(localDerivatives.x, localDerivatives.y);
     const float3 toneWeights = float3(0.14, 0.16, 0.14);
     const float3 organicWeights = float3(0.35, 0.55, 0.45);
     const float3 slopeWeights = float3(0.28, 0.24, 0.18);
