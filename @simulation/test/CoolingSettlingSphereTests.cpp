@@ -2,17 +2,80 @@
 
 #include "cooling-settling-sphere/constant/ReferenceCoolingSettlingSphere.hpp"
 #include "cooling-settling-sphere/fn/EvaluateCoolingSettlingSphere.hpp"
+#include "cooling-settling-sphere/fn/MeasureCoolingSettlingSphere.hpp"
 #include "droplet-settling/fn/ComputeSettlingFlux.hpp"
 #include "droplet-settling/fn/ComputeSettlingLaw.hpp"
 #include "gravity/constant/NewtonianGravitationalConstant.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdio>
 #include <limits>
 #include <numbers>
 
 namespace derivean::simulation::test {
+
+namespace {
+
+bool verifiesConnectedSolidLayer() {
+    using namespace coolingSettlingSphere;
+    constexpr double shellWidthMeters = 1.0;
+    constexpr double radiusMeters = 3.0 * shellWidthMeters;
+    constexpr double surfaceArea = 4.0 * std::numbers::pi * radiusMeters * radiusMeters;
+    auto configuration = referenceCoolingSettlingMixture;
+    configuration.sphere.radiusMeters = radiusMeters;
+    const double solidusKelvin = configuration.carrierEnthalpy.fusion.solidusKelvin;
+    const double coldKelvin = solidusKelvin - 100.0;
+    const double hotKelvin = solidusKelvin + 100.0;
+    std::array<mixtureRadialCooling::MixtureCoolingShell, 3> shells{};
+    std::array<CoupledSphereFace, shells.size() + 1> faces{};
+    faces.front().radiusMeters = radiusMeters;
+    for (std::size_t index = 0; index < shells.size(); ++index) {
+        auto& shell = shells[index];
+        shell.midpointDepthMeters = (static_cast<double>(index) + 0.5) * shellWidthMeters;
+        shell.inwardBoundaryDepthMeters = (static_cast<double>(index) + 1.0) * shellWidthMeters;
+        const double outerRadius = faces[index].radiusMeters;
+        const double innerRadius = radiusMeters - shell.inwardBoundaryDepthMeters;
+        faces[index + 1].radiusMeters = innerRadius;
+        shell.volumePerSquareMeter = (outerRadius * outerRadius * outerRadius - innerRadius * innerRadius * innerRadius) /
+            (3.0 * radiusMeters * radiusMeters);
+        shell.constituentsPerSquareMeter = {{
+            {200.0, configuration.dispersedEnthalpy},
+            {300.0, configuration.carrierEnthalpy},
+        }};
+        shell.equilibrium = {coldKelvin, 0.0};
+    }
+
+    const auto measuredDepth = [&](double surfaceTemperatureKelvin) {
+        return readCoolingSettlingSphere(configuration, surfaceArea, surfaceTemperatureKelvin, 0.0, 0.0, 0.0,
+            shells, faces).solidCarrierLayerDepthMeters;
+    };
+    const bool fullAndHot = measuredDepth(coldKelvin) == radiusMeters && measuredDepth(hotKelvin) == 0.0;
+    shells[1].equilibrium.temperatureKelvin = hotKelvin;
+    const bool continuousCrossing = measuredDepth(coldKelvin) == shellWidthMeters;
+    shells[1].equilibrium.temperatureKelvin = coldKelvin;
+    shells[1].constituentsPerSquareMeter[1].massKilograms = 0.0;
+    const bool carrierGap = measuredDepth(coldKelvin) == shellWidthMeters;
+    shells[1].constituentsPerSquareMeter[1].massKilograms = 300.0;
+    shells.front().constituentsPerSquareMeter[1].massKilograms = 0.0;
+    const bool bareSurface = measuredDepth(coldKelvin) == 0.0;
+    shells.front().constituentsPerSquareMeter[1].massKilograms = 300.0;
+
+    configuration.carrierEnthalpy.fusion.liquidusKelvin = solidusKelvin;
+    shells[1].equilibrium = {solidusKelvin, 0.0};
+    const bool solidAtMeltingPoint = measuredDepth(coldKelvin) == radiusMeters;
+    shells[1].equilibrium.isothermalMeltFraction = 0.1;
+    const bool partlyMolten = measuredDepth(coldKelvin) == shellWidthMeters;
+    shells[1].equilibrium.isothermalMeltFraction = 0.9;
+    const bool mostlyMolten = measuredDepth(coldKelvin) == shellWidthMeters;
+    shells.front().equilibrium = {solidusKelvin, 0.1};
+    const bool meltingSurface = measuredDepth(coldKelvin) == 0.0;
+    return fullAndHot && continuousCrossing && carrierGap && bareSurface &&
+        solidAtMeltingPoint && partlyMolten && mostlyMolten && meltingSurface;
+}
+
+} // namespace
 
 int runCoolingSettlingSphereTests() {
     using namespace coolingSettlingSphere;
@@ -26,6 +89,8 @@ int runCoolingSettlingSphereTests() {
             std::fprintf(stderr, "Cooling and settling sphere: %s\n", message);
         }
     };
+    expect(verifiesConnectedSolidLayer(),
+        "connected thickness stops at a carrier gap or a shell with isothermal melt");
     const auto initial = evaluateCoolingSettlingSphere(configuration, 0.0, conductivity, emissivity);
     const auto second = evaluateCoolingSettlingSphere(configuration, 1.0, conductivity, emissivity);
     const auto tenSeconds = evaluateCoolingSettlingSphere(configuration, 10.0, conductivity, emissivity);

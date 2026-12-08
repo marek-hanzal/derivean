@@ -55,6 +55,8 @@ std::optional<MixtureEquilibrium> equilibrateMixtureEnthalpy(
         return std::nullopt;
     }
 
+    // The energy datum is the solid endpoint, including when a transition has no latent heat.
+    const bool aboveReferenceEnthalpy = enthalpyJoules > 0.0;
     const WeightedEnthalpyKnot reference{table.referenceTemperatureKelvin, 0.0, 0.0};
     const auto& knots = table.knots;
     std::size_t upperIndex = std::min(upperKnotHint, knots.size());
@@ -78,14 +80,17 @@ std::optional<MixtureEquilibrium> equilibrateMixtureEnthalpy(
             const double enthalpySpan = upper.solidSideJoules - lower.liquidSideJoules;
             const double progress = (enthalpyJoules - lower.liquidSideJoules) / enthalpySpan;
             const double temperature = std::lerp(lower.temperatureKelvin, upper.temperatureKelvin, progress);
-            return MixtureEquilibrium{temperature, temperature == lower.temperatureKelvin ? 1.0 : 0.0,
+            return MixtureEquilibrium{temperature, aboveReferenceEnthalpy && temperature == lower.temperatureKelvin ? 1.0 : 0.0,
                 (upper.temperatureKelvin - lower.temperatureKelvin) / enthalpySpan, upperIndex};
         }
         lower = upper;
     }
 
     const double temperature = lower.temperatureKelvin + (enthalpyJoules - lower.liquidSideJoules) / liquidHeatCapacity;
-    return std::isfinite(temperature) ? std::optional{MixtureEquilibrium{temperature, 1.0, 1.0 / liquidHeatCapacity, upperIndex}} : std::nullopt;
+    if (!std::isfinite(temperature)) {
+        return std::nullopt;
+    }
+    return MixtureEquilibrium{temperature, aboveReferenceEnthalpy ? 1.0 : 0.0, 1.0 / liquidHeatCapacity, upperIndex};
 }
 
 std::optional<MixtureEquilibrium> equilibrateMixtureEnthalpy(

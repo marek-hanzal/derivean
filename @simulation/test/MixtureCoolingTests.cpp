@@ -138,6 +138,19 @@ int runMixtureCoolingTests() {
     expect(atIsothermalSolidus && atIsothermalSolidus->temperatureKelvin == 1811.0 &&
         atIsothermalSolidus->isothermalMeltFraction == 0.0 && atIsothermalSolidus->temperatureSlopeKelvinPerJoule == 0.0,
         "an enthalpy reference at the start of isothermal melting has zero temperature slope");
+    const auto atColdReference = equilibrateMixtureEnthalpy(pureIron, 0.0, 0.0);
+    expect(atColdReference && atColdReference->temperatureKelvin == 0.0 && atColdReference->isothermalMeltFraction == 0.0 &&
+        near(atColdReference->temperatureSlopeKelvinPerJoule,
+            1.0 / materialEnthalpy::referenceIronLowerSolidHeatCapacityBands.front().specificHeatJoulesPerKilogramKelvin),
+        "zero enthalpy at the cold reference is fully solid with the first sensible-heat slope");
+    auto ironWithoutLatentHeat = pureIron;
+    ironWithoutLatentHeat.front().enthalpy.fusion.fusionEnthalpyJoulesPerKilogram = 0.0;
+    const auto atDegenerateTransition = equilibrateMixtureEnthalpy(ironWithoutLatentHeat, 1811.0, 0.0);
+    expect(atDegenerateTransition && atDegenerateTransition->temperatureKelvin == 1811.0 &&
+        atDegenerateTransition->isothermalMeltFraction == 0.0 &&
+        near(atDegenerateTransition->temperatureSlopeKelvinPerJoule,
+            1.0 / ironWithoutLatentHeat.front().enthalpy.liquidSpecificHeatJoulesPerKilogramKelvin),
+        "a zero-width enthalpy transition starts solid and keeps the warmer-side sensible slope");
     expect(verifiesPreparedMixtureEnthalpy(),
         "the prepared table preserves slopes and plateau endpoints as hints and constituent masses change");
     return failures;
