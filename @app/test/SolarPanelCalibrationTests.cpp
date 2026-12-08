@@ -1,4 +1,4 @@
-// Cohesive #163 production GPU calibration for the seasonal and partial-day solar panels (267 lines).
+// Cohesive #163 production GPU calibration for the seasonal and partial-day solar panels (289 lines).
 #include "SolarPanelCalibrationTests.hpp"
 
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
@@ -38,7 +38,7 @@ struct SolarPanelCase {
     double longitudeSpanRadians;
     double startHourAngleRadians;
     double hourAngleSweepRadians;
-    double tolerance;
+    double normalizedDoseTolerance;
 };
 
 double midpointFraction(int sampleIndex, int sampleCount) {
@@ -163,6 +163,7 @@ bool verifySolarPanelCalibration(const render::device::GraphicsDevice& graphicsD
     }
 
     const auto& directions = world.planetGrid.cellDirections;
+    constexpr std::size_t northPolarProbeIndex = 4U;
     constexpr std::array latitudesDegrees{0.0, 45.0, 60.0, 66.5607, 79.0, -79.0, 89.0};
     std::array<std::size_t, latitudesDegrees.size()> probeIndices{};
     for (std::size_t probe = 0; probe < latitudesDegrees.size(); ++probe) {
@@ -177,28 +178,39 @@ bool verifySolarPanelCalibration(const render::device::GraphicsDevice& graphicsD
     }
 
     const double polarLatitudeCosine = std::hypot(
-        directions[probeIndices[4]].coordinateX, directions[probeIndices[4]].coordinateZ
+        directions[probeIndices[northPolarProbeIndex]].coordinateX, directions[probeIndices[northPolarProbeIndex]].coordinateZ
     );
     const double polarTransitionLongitude = std::asin(polarLatitudeCosine / std::sin(23.4393 * radiansPerDegree));
     constexpr double seasonalBoundary = std::numbers::pi / 3.0;
     constexpr double remainderBoundary = 0.05;
     // The offsets exceed FP32 geometry rounding and force opposite panel counts in the production shader.
     constexpr double boundaryOffset = 0.0001;
+    // Allow backend arithmetic error in addition to the panel approximation. Normalize by
+    // normal-incidence absorbed dose so dark and near-dark cells have meaningful absolute bounds.
+    constexpr double seasonalDoseTolerance = 0.00005;
+    constexpr double remainderDoseTolerance = 0.0015;
     const std::array testCases{
         SolarPanelCase{"season just below 60 degrees", 23.4393, 0.10, seasonalBoundary - boundaryOffset, 0.0,
-                      completeDaysSweepRadians, 0.0008},
+                      completeDaysSweepRadians, seasonalDoseTolerance},
         SolarPanelCase{"season just above 60 degrees", 23.4393, 0.10, seasonalBoundary + boundaryOffset, 0.0,
-                      completeDaysSweepRadians, 0.0008},
+                      completeDaysSweepRadians, seasonalDoseTolerance},
         SolarPanelCase{"season at polar circle and solstice", 30.0, 1.05, seasonalBoundary - boundaryOffset, 0.0,
-                      completeDaysSweepRadians, 0.0008},
+                      completeDaysSweepRadians, seasonalDoseTolerance},
+        SolarPanelCase{"season between 60 and 90 degrees", 30.0, 0.05, 1.54, 0.0,
+                      completeDaysSweepRadians, seasonalDoseTolerance},
+        // Near a high-tilt solstice, even the equatorial daily mean develops a narrow minimum.
+        SolarPanelCase{"season near high-tilt solstice", 75.0, 0.5 * (std::numbers::pi - 1.54), 1.54, 0.0,
+                      completeDaysSweepRadians, seasonalDoseTolerance},
         SolarPanelCase{"season over two orbits and a remainder", 23.4393, -0.40, 2.0 * fullTurnRadians + 0.65, 0.0,
-                      720.0 * fullTurnRadians + 0.0001, 0.0008},
+                      720.0 * fullTurnRadians + 0.0001, seasonalDoseTolerance},
         SolarPanelCase{"partial day below polar panel boundary", 23.4393, polarTransitionLongitude - 0.025,
-                      remainderBoundary - boundaryOffset, 1.7, 2.4, 0.0015},
+                      remainderBoundary - boundaryOffset, 1.7, 2.4, remainderDoseTolerance},
         SolarPanelCase{"partial day above polar panel boundary", 23.4393, polarTransitionLongitude - 0.025,
-                      remainderBoundary + boundaryOffset, 1.7, 2.4, 0.0015},
-        SolarPanelCase{"partial day with slower solar rotation", 30.0, 0.20, 0.31, 0.5, 2.6, 0.0015},
-        SolarPanelCase{"partial day near synchronous high tilt", 60.0, 0.14, 0.65, 1.0, -0.25, 0.0015},
+                      remainderBoundary + boundaryOffset, 1.7, 2.4, remainderDoseTolerance},
+        SolarPanelCase{"partial day just below a 0.10 radian panel", 23.4393, polarTransitionLongitude - 0.05,
+                      0.10 - boundaryOffset, 1.7, 2.4, remainderDoseTolerance},
+        SolarPanelCase{"partial day with slower solar rotation", 30.0, 0.20, 0.31, 0.5, 2.6, remainderDoseTolerance},
+        SolarPanelCase{"partial day near synchronous high tilt", 60.0, 0.14, 0.64, 1.0, -0.25, remainderDoseTolerance},
     };
     const auto water = material::getMaterialProperties(material::MaterialIdentifier::Water);
     const double waterAbsorptivity = 1.0 - material::computeSurfaceSolarAlbedo(water);
@@ -224,40 +236,50 @@ bool verifySolarPanelCalibration(const render::device::GraphicsDevice& graphicsD
             return false;
         }
 
-        const bool seasonalCase = std::abs(testCase.hourAngleSweepRadians) >= fullTurnRadians;
+        const double expectedFullDays = std::floor(std::abs(testCase.hourAngleSweepRadians) / fullTurnRadians);
+        const bool seasonalCase = expectedFullDays > 0.0;
+        const double normalIncidenceDose = arc.solarConstantWattsPerSquareMeter * waterAbsorptivity * intervalSeconds;
         bool casePassed = std::abs(arc.deltaOrbitalLongitudeRadians - testCase.longitudeSpanRadians) < 1.0e-9 &&
             std::abs(arc.totalDeltaHourAngleRadians - testCase.hourAngleSweepRadians) < 1.0e-9 &&
-            (seasonalCase ? arc.fullSolarDayCount >= 1.0 : arc.fullSolarDayCount == 0.0);
-        const double normalIncidenceDose = arc.solarConstantWattsPerSquareMeter * waterAbsorptivity * intervalSeconds;
+            arc.fullSolarDayCount == expectedFullDays && normalIncidenceDose > 0.0;
         double maximumPanelError = 0.0;
         double maximumReferenceDifference = 0.0;
         double maximumTimingModelError = 0.0;
+        double maximumInstantaneousReferenceError = 0.0;
         for (const auto cellIndex : probeIndices) {
             const auto& direction = directions[cellIndex];
             constexpr int fineSampleCount = 1024;
             const double expected = integrateReferenceMean(testCase, direction, fineSampleCount, false);
             const double coarse = integrateReferenceMean(testCase, direction, fineSampleCount / 2, false);
-            const double referenceDifference = std::abs(expected - coarse);
+            double referenceDifference = std::abs(expected - coarse);
             const double observed = (readAbsorbedDepthEnthalpy(after[cellIndex]) -
                 readAbsorbedDepthEnthalpy(before[cellIndex])) * volumetricHeatCapacity / normalIncidenceDose;
             const double reported = after[cellIndex].incomingShortwaveFluxWattsPerSquareMeter *
                 intervalSeconds / normalIncidenceDose;
             const double panelError = std::abs(observed - expected);
             maximumPanelError = std::max(maximumPanelError, panelError);
-            maximumReferenceDifference = std::max(maximumReferenceDifference, referenceDifference);
             if (!seasonalCase) {
                 const double exact = integrateReferenceMean(testCase, direction, fineSampleCount, true);
+                const double coarseExact = integrateReferenceMean(testCase, direction, fineSampleCount / 2, true);
+                referenceDifference = std::max(referenceDifference, std::abs(exact - coarseExact));
                 maximumTimingModelError = std::max(maximumTimingModelError, std::abs(exact - expected));
+                maximumInstantaneousReferenceError = std::max(maximumInstantaneousReferenceError, std::abs(observed - exact));
             }
-            casePassed = casePassed && panelError <= testCase.tolerance &&
+            maximumReferenceDifference = std::max(maximumReferenceDifference, referenceDifference);
+            casePassed = casePassed && panelError <= testCase.normalizedDoseTolerance &&
                 referenceDifference < 0.00001 && std::abs(observed - reported) < 0.00001;
         }
         std::printf(
-            "[test-gpu] #163 %s: normalized dose error %.7f / %.7f, reference delta %.7f, "
-            "linear hour angle model delta %.7f (%s)\n",
-            testCase.name, maximumPanelError, testCase.tolerance, maximumReferenceDifference, maximumTimingModelError,
-            casePassed ? "PASS" : "FAIL"
+            "[test-gpu] #163 %s: normalized dose error %.7f / %.7f, reference delta %.7f",
+            testCase.name, maximumPanelError, testCase.normalizedDoseTolerance, maximumReferenceDifference
         );
+        if (!seasonalCase) {
+            std::printf(
+                ", linear hour angle model delta %.7f, time-resolved error %.7f",
+                maximumTimingModelError, maximumInstantaneousReferenceError
+            );
+        }
+        std::printf(" (%s)\n", casePassed ? "PASS" : "FAIL");
         passed &= casePassed;
         before.swap(after);
     }

@@ -124,6 +124,24 @@ The surface HUD uses the signed longwave rule for both the local probe and the p
 
 The Slice 1 budget above is the pure-background case. Including shortwave, the planetary ledger closes as $E_{\text{thermal}}(t) + E_{\text{radiated}}(t) - E_{\text{absorbed solar}}(t) = E_{\text{thermal}}(0)$ for the radiative step.
 
+## Solar arc panel calibration
+
+The GPU averages complete solar days over ecliptic-longitude panels no wider than `π/3` rad. Each smooth segment costs four daily-mean samples. Four-point Gauss–Legendre integrates polynomials through degree seven, and the polar day and night roots define separate segments across changes in horizon clipping. A bounded panel can have up to two interior roots. Repeated orbital cycles reuse the integral of a symmetric half orbit. The sample count therefore follows the covered orbital geometry instead of the number of solar days. [Quadrature and solar geometry credits](credits.md#planetary-astronomy-tidal-spin-evolution--insolation)
+
+The remaining partial day uses panels no wider than `0.05 rad` in ecliptic longitude. Each segment integrates the lit part of the hour-angle arc analytically with declination at the segment midpoint. The present Earth-like orbit advances about `0.0172 rad` per solar day, so the remainder normally needs one panel before polar splits. For fixed interpolated hour angle, the clipped zenith projection changes by at most the declination change. Since the declination slope with respect to longitude is bounded by the absolute sine of obliquity, the midpoint approximation has a mean normalized error bound of `|sin(obliquity)| × panel width / 4` before floating-point error. At `30°` and `0.05 rad`, this is `0.00625`.
+
+The #163 fixture reads absorbed dose from the production planetary GPU ledger and divides it by irradiance at normal incidence, absorptivity and elapsed time. It holds midpoint irradiance constant while comparing with independent midpoint samples of the NOAA instantaneous zenith projection, checking convergence at two resolutions. Complete-day cases average independent longitude and hour-angle samples. Partial-day cases integrate the evolving declination using the linearly interpolated endpoint hour angles, then sample the same orbit with its evolving right ascension to measure that separate approximation.
+
+The seasonal cases include `23.4393°` and `30°` obliquity, up to two orbits plus a remainder, and a `75°` solstice stress case. Sampled latitudes run from approximately `79°S` to `89°N`. The gates for absolute normalized dose error are `0.00005` for seasonal panels and `0.0015` for remainder panels. Near synchronous rotation can put far more orbital travel into a partial day. At `60°` obliquity, `0.64 rad` of orbital travel and a `−0.25 rad` hour-angle sweep, the remainder uses about 13 panels before polar splits. The measured difference from resolving right ascension throughout the interval is about `0.0104` of normal-incidence dose, while the panel approximation in that case contributes less than `0.00007`.
+
+
+An A/B build on Metal changed only the two maximum widths. For these intervals the wider rule removed one base panel before polar splitting and exceeded the corresponding dose tolerance.
+
+| Case | Production width and absolute normalized error | Wider width and absolute normalized error |
+| --- | --- | --- |
+| `75°` obliquity, `1.54 rad` interval centered on the solstice | `π/3`, `6.4 × 10⁻⁶` | `π/2`, `8.43 × 10⁻⁴` |
+| `23.4393°` obliquity, `0.0999 rad` remainder across the polar transition | `0.05 rad`, `8.12 × 10⁻⁴` | `0.10 rad`, `1.97 × 10⁻³` |
+
 ## Swimming and shoreline contact
 
 The player probe publishes an 8 m liquid contact patch aligned with the actual D0 voxel columns. Each column pairs its mobile depth with its own surface height. The patch records its voxel corner relative to the probe, so changing the local anchor translates both together. CPU probe copies share the immutable liquid patch in heap storage. The controller checks the columns touched by the destination capsule, including when a stationary frame reuses an older probe. Beyond the exact patch, a coarse bin confirms liquid only when all its contributing columns are wet. Mixed coverage without a matching column leaves the medium unknown. An earlier foot sample cannot authorize a swim stroke at an unverified destination. The swept collision surface continues to provide camera clearance above crests crossed during a swim.
