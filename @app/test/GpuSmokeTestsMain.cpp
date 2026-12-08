@@ -1,4 +1,4 @@
-// Cohesive native GPU test runner and benchmark harness with --fast, --only <suite> filter, and per-suite timings (591 lines).
+// Cohesive native GPU test runner and benchmark harness with --fast, --only <suite> filter, and per-suite timings (598 lines).
 #include "FlatMapProjectionContractTests.hpp"
 #include "GpuContractTests.hpp"
 #include "LandingLithologyTests.hpp"
@@ -10,6 +10,7 @@
 #include "SurfaceEditAnchorTests.hpp"
 #include "SurfaceProbeSamplingTests.hpp"
 #include "SurfaceReadbackRetryTests.hpp"
+#include "SurfaceShiftDepthTests.hpp"
 
 #include "camera/fn/CameraOperations.hpp"
 #include "device/service/GraphicsDevice.hpp"
@@ -92,6 +93,8 @@ int main(int argumentCount, char** argumentValues) {
             ok = application::test::verifyHudUploadRecovery(graphicsDevice);
         } else if (std::strcmp(suiteName, "local-game-clock") == 0) {
             ok = application::test::verifyLocalGameClock(graphicsDevice);
+        } else if (std::strcmp(suiteName, "surface-shift-depth") == 0) {
+            ok = application::test::verifySurfaceShiftDepth(graphicsDevice);
         } else if (std::strcmp(suiteName, "surface-ledger-precision") == 0) {
             ok = application::test::verifySurfaceLedgerPrecision(graphicsDevice);
         } else if (std::strcmp(suiteName, "near-surface-motion") == 0) {
@@ -471,6 +474,9 @@ int main(int argumentCount, char** argumentValues) {
     const bool probeSamplingVerified = runTimedSuite("probeSampling229", [&]() {
         return application::test::verifySurfaceProbeSampling(graphicsDevice);
     });
+    const bool surfaceShiftDepthVerified = runTimedSuite("surfaceShiftDepth169", [&]() {
+        return application::test::verifySurfaceShiftDepth(graphicsDevice);
+    });
     const bool surfaceLedgerPrecisionVerified = runTimedSuite("surfaceLedgerPrecision227", [&]() {
         return application::test::verifySurfaceLedgerPrecision(graphicsDevice);
     });
@@ -541,6 +547,7 @@ int main(int argumentCount, char** argumentValues) {
         surfaceBedrockEditVerified &&
         surfaceEditAnchorVerified &&
         probeSamplingVerified &&
+        surfaceShiftDepthVerified &&
         surfaceLedgerPrecisionVerified &&
         nearSurfaceMotionVerified &&
         routeIndependenceVerified &&

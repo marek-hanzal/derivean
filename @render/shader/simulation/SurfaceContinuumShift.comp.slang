@@ -1,6 +1,6 @@
 // Cohesive coordinate-preserving GPU surface domain shift with route-independent differential base-terrain
 // inheritance (#113), 48-bit conservative parent enthalpy handoff, exact GPU Delaunay patch, sphere-anchored
-// crust relief, and shift ledger (617 lines).
+// crust relief, and shift ledger (630 lines).
 #include "simulation/PhaseEquilibriumCommon.slang"
 #include "simulation/SurfaceDelaunayPatchCommon.slang"
 #include "simulation/SurfaceThermalDepth.slang"
@@ -450,7 +450,8 @@ void csMain(
                 }
 
                 const float parentReferenceDepth = uniforms.domainReferenceDepthsMeters[parentDomain];
-                const float resolvedDepth = max(targetReferenceDepth * 0.2, targetReferenceDepth + (parentDepth - parentReferenceDepth));
+                // Transfer the depth anomaly between reference columns and allow the reconstructed column to be dry.
+                const float resolvedDepth = max(0.0, targetReferenceDepth + (parentDepth - parentReferenceDepth));
                 const float resolvedVelocityEast = isRheologicallyLocked ? 0.0 : parentVelocityEast;
                 const float resolvedVelocityNorth = isRheologicallyLocked ? 0.0 : parentVelocityNorth;
 
@@ -496,7 +497,7 @@ void csMain(
         }
 
         if (!sampledFromParentDomain) {
-            const float fallbackDepth = max(targetReferenceDepth * 0.2, targetReferenceDepth + uniforms.planetFallbackState.x);
+            const float fallbackDepth = max(0.0, targetReferenceDepth + uniforms.planetFallbackState.x);
             const uint patchTriangleCount = uint(uniforms.planetPatchParameters.x + 0.5);
             if (patchTriangleCount > 0u) {
                 // Evaluate the exact sphere-intrinsic base surface via shared SurfaceDelaunayPatchCommon (#107, #112, #113).
@@ -588,9 +589,21 @@ void csMain(
     const float cellSpacing = uniforms.domainSpacingsMeters[domainIndex];
     const float cellArea = cellSpacing * cellSpacing;
     sharedDeltaVolume[groupIndex] = (resolvedState.depthMomentumTemperature.x - previousDestinationState.depthMomentumTemperature.x) * cellArea;
-    sharedDeltaEnthalpy[groupIndex] =
-        ((resolvedState.enthalpyAndRates.x - previousDestinationState.enthalpyAndRates.x) +
-         (resolvedState.precisionAndThermodynamics.x - previousDestinationState.precisionAndThermodynamics.x)) * cellArea;
+    const float2 previousEnthalpy = float2(
+        previousDestinationState.enthalpyAndRates.x, previousDestinationState.precisionAndThermodynamics.x
+    );
+    const float2 resolvedEnthalpy = float2(
+        resolvedState.enthalpyAndRates.x, resolvedState.precisionAndThermodynamics.x
+    );
+#if defined(DERIVEAN_DXIL)
+    precise float2 enthalpyDifference = resolvedEnthalpy - previousEnthalpy;
+#else
+    // As in the surface ledger sum, use fma to prevent Metal from reassociating the split parts.
+    const uint floatSignMask = 0x80000000u;
+    const float2 subtractionSigns = asfloat(asuint(float2(-1.0, -1.0)) ^ (asuint(previousEnthalpy) & floatSignMask));
+    const float2 enthalpyDifference = fma(subtractionSigns, abs(previousEnthalpy), resolvedEnthalpy);
+#endif
+    sharedDeltaEnthalpy[groupIndex] = (enthalpyDifference.x + enthalpyDifference.y) * cellArea;
     sharedDeltaRadiatedEnthalpy[groupIndex] =
         ((resolvedState.substrateAndMaterial.w - previousDestinationState.substrateAndMaterial.w) +
          (resolvedState.precisionAndThermodynamics.y - previousDestinationState.precisionAndThermodynamics.y)) * cellArea;
