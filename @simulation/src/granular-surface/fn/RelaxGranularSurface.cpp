@@ -10,18 +10,20 @@ namespace derivean::simulation::granularSurface {
 
 namespace {
 
-[[nodiscard]] double proposeFaceTransfer(double firstMass, double secondMass, double previousTransfer,
-    double startMassDifference, double stopMassDifference) noexcept {
-    const double difference = firstMass - secondMass;
+[[nodiscard]] double proposeFaceTransfer(double firstMass, double secondMass, double bedMassDifference,
+    double previousTransfer, double startMassDifference, double stopMassDifference) noexcept {
+    const double difference = (firstMass - secondMass) + bedMassDifference;
     const double excess = std::abs(difference) - stopMassDifference;
     // Once a face is within roundoff of its stopping grade, there is no resolvable height excess to move.
     constexpr double roundoff = std::numeric_limits<double>::epsilon();
-    const double uncertainty = roundoff * firstMass + roundoff * secondMass + roundoff * stopMassDifference;
+    const double uncertainty = roundoff * firstMass + roundoff * secondMass +
+        roundoff * stopMassDifference + roundoff * std::abs(bedMassDifference);
     const bool slidingDownhill = previousTransfer != 0.0 && std::signbit(previousTransfer) == std::signbit(difference);
     if (excess <= uncertainty || (!slidingDownhill && std::abs(difference) <= startMassDifference)) {
         return 0.0;
     }
-    return std::copysign(0.5 * excess, difference);
+    const double donorMass = difference > 0.0 ? firstMass : secondMass;
+    return std::copysign(std::min(0.5 * excess, donorMass), difference);
 }
 
 [[nodiscard]] double limitStepToStoppingGrade(double currentDifference, double proposedChange,
@@ -37,8 +39,8 @@ namespace {
 
 std::optional<GranularSurfaceState> relaxGranularSurface(
     granularSlope::GranularSlopeGeometry geometry, granularMaterial::GranularMaterial material,
-    std::span<const GranularSurfaceFace> faces, const GranularSurfaceState& state) {
-    if (faces.size() != state.faceTransferKilograms.size() || !measureGranularSurface(geometry, material, state)) {
+    std::span<const GranularSurfaceFace> faces, const GranularSurfaceState& state, std::span<const double> bedElevationsMeters) {
+    if (faces.size() != state.faceTransferKilograms.size() || !measureGranularSurface(geometry, material, state, bedElevationsMeters)) {
         return std::nullopt;
     }
     const double massPerHeight = geometry.cellAreaSquareMeters * material.bulkDensityKilogramsPerCubicMeter;
@@ -49,6 +51,9 @@ std::optional<GranularSurfaceState> relaxGranularSurface(
         return std::nullopt;
     }
 
+    const auto bedMassDifference = [&](std::size_t first, std::size_t second) {
+        return bedElevationsMeters.empty() ? 0.0 : (bedElevationsMeters[first] - bedElevationsMeters[second]) * massPerHeight;
+    };
     GranularSurfaceState next{state.cellMassKilograms, std::vector<double>(faces.size()), state.dissipatedEnergyJoules};
     std::vector<double> proposedMassChanges(state.cellMassKilograms.size());
     std::vector<std::size_t> activeFacesPerCell(state.cellMassKilograms.size());
@@ -63,8 +68,12 @@ std::optional<GranularSurfaceState> relaxGranularSurface(
         if (geometry.gravityMetersPerSecondSquared == 0.0) {
             continue;
         }
+        const double bedDifference = bedMassDifference(first, second);
+        if (!std::isfinite((state.cellMassKilograms[first] - state.cellMassKilograms[second]) + bedDifference)) {
+            return std::nullopt;
+        }
         const double proposal = proposeFaceTransfer(state.cellMassKilograms[first], state.cellMassKilograms[second],
-            previousTransfer, startMassDifference, stopMassDifference);
+            bedDifference, previousTransfer, startMassDifference, stopMassDifference);
         if (proposal == 0.0) {
             continue;
         }
@@ -79,7 +88,7 @@ std::optional<GranularSurfaceState> relaxGranularSurface(
         return next;
     }
 
-    // Averaging at most this many isolated half-gap updates preserves a nonnegative inventory.
+    // Averaging at most this many isolated donor-bounded updates preserves a nonnegative inventory.
     double stepScale = 1.0 / static_cast<double>(maximumActiveFaces);
     for (std::size_t faceIndex = 0; faceIndex < faces.size(); ++faceIndex) {
         if (next.faceTransferKilograms[faceIndex] == 0.0) {
@@ -90,8 +99,17 @@ std::optional<GranularSurfaceState> relaxGranularSurface(
         if (!std::isfinite(proposedChange)) {
             return std::nullopt;
         }
-        stepScale = limitStepToStoppingGrade(state.cellMassKilograms[first] - state.cellMassKilograms[second],
+        const double currentDifference = (state.cellMassKilograms[first] - state.cellMassKilograms[second]) +
+            bedMassDifference(first, second);
+        stepScale = limitStepToStoppingGrade(currentDifference,
             proposedChange, stopMassDifference, stepScale);
+    }
+    // Round down only if summing the face proposals rounded a full withdrawal above the donor's mass.
+    for (std::size_t cellIndex = 0; cellIndex < proposedMassChanges.size(); ++cellIndex) {
+        const double loss = -proposedMassChanges[cellIndex];
+        if (loss * stepScale > state.cellMassKilograms[cellIndex]) {
+            stepScale = std::nextafter(state.cellMassKilograms[cellIndex] / loss, 0.0);
+        }
     }
     for (std::size_t cellIndex = 0; cellIndex < next.cellMassKilograms.size(); ++cellIndex) {
         next.cellMassKilograms[cellIndex] += proposedMassChanges[cellIndex] * stepScale;
@@ -104,13 +122,14 @@ std::optional<GranularSurfaceState> relaxGranularSurface(
         }
         transfer *= stepScale;
         const auto [first, second] = faces[faceIndex];
-        const double initialHead = (state.cellMassKilograms[first] - state.cellMassKilograms[second]) / massPerHeight;
-        const double finalHead = (next.cellMassKilograms[first] - next.cellMassKilograms[second]) / massPerHeight;
+        const double bedDifference = bedMassDifference(first, second);
+        const double initialHead = ((state.cellMassKilograms[first] - state.cellMassKilograms[second]) + bedDifference) / massPerHeight;
+        const double finalHead = ((next.cellMassKilograms[first] - next.cellMassKilograms[second]) + bedDifference) / massPerHeight;
         // Simultaneous proportional transfers make the head linear during the accepted step.
         next.dissipatedEnergyJoules += transfer *
             (geometry.gravityMetersPerSecondSquared * (0.5 * initialHead + 0.5 * finalHead));
     }
-    if (!measureGranularSurface(geometry, material, next)) {
+    if (!measureGranularSurface(geometry, material, next, bedElevationsMeters)) {
         return std::nullopt;
     }
     return next;

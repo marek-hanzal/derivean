@@ -10,10 +10,12 @@
 
 namespace derivean::simulation::granularSurface {
 
-// One simultaneous relaxation step on a flat bed with equal footprints and face distances.
+// One simultaneous relaxation step with equal footprints and horizontal face distances.
+// An empty bed profile represents a flat bed at the zero elevation datum.
 // The topology supplies each shared face once and remains fixed for the lifetime of the state.
 [[nodiscard]] std::optional<GranularSurfaceState> relaxGranularSurface(
     granularSlope::GranularSlopeGeometry geometry, granularMaterial::GranularMaterial material,
-    std::span<const GranularSurfaceFace> faces, const GranularSurfaceState& state);
+    std::span<const GranularSurfaceFace> faces, const GranularSurfaceState& state,
+    std::span<const double> bedElevationsMeters = {});
 
 } // namespace derivean::simulation::granularSurface

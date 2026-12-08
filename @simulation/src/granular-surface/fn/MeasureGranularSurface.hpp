@@ -6,11 +6,12 @@
 #include "granular-surface/schema/GranularSurfaceState.hpp"
 
 #include <optional>
+#include <span>
 
 namespace derivean::simulation::granularSurface {
 
 [[nodiscard]] std::optional<GranularSurfaceReadings> measureGranularSurface(
     granularSlope::GranularSlopeGeometry geometry, granularMaterial::GranularMaterial material,
-    const GranularSurfaceState& state) noexcept;
+    const GranularSurfaceState& state, std::span<const double> bedElevationsMeters = {}) noexcept;
 
 } // namespace derivean::simulation::granularSurface
