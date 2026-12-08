@@ -64,7 +64,7 @@ uint computeFlatIndexClamped(uint domainIndex, int eastIndex, int northIndex) {
     return domainIndex * kCellsPerDomain + clampedNorth * kDomainDimension + clampedEast;
 }
 
-// Evaluates the exact sphere-anchored volcanic crust relief [m] via SurfaceDelaunayPatchCommon (#108, #112).
+// Evaluates the exact sphere-anchored volcanic crust relief [m] via SphereAnchoredCrustRelief.slang (#108, #112).
 float evaluateGlobalCrustRelief(float localEastMeters, float localNorthMeters, float planetRadiusMeters) {
     return evaluateGlobalCrustReliefCommon(
         localEastMeters,
@@ -517,7 +517,7 @@ void csMain(
             const float fallbackDepth = max(0.0, targetReferenceDepth + uniforms.planetFallbackState.x);
             const uint patchTriangleCount = uint(uniforms.planetPatchParameters.x + 0.5);
             if (patchTriangleCount > 0u) {
-                // Evaluate the exact sphere-intrinsic base surface via shared SurfaceDelaunayPatchCommon (#107, #112, #113).
+                // Evaluate the exact sphere-intrinsic base surface via EvaluateAuthoritativeBaseSurface.slang (#107, #112, #113).
                 const uint thermodynamicMaterialIndex = clamp(uint(uniforms.planetFallbackThermodynamics.z + 0.5), 0u, 127u);
                 const GpuMaterialParameters thermodynamicMaterial = materialTable[thermodynamicMaterialIndex];
                 const float materialMinimumEnthalpy = computeMinimumSpecificEnthalpyEquivalentKelvin(thermodynamicMaterial);

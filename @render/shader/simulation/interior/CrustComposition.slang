@@ -37,7 +37,7 @@ float computeAsthenosphereLog10ViscosityGpu(
 //   McKenzie & Bickle 1988; Katz et al. 2003 §4) enters the isentropic decompression energy balance
 //   relating T_p to equilibrium T along an ascending adiabat and must NOT be added to (T_liquidus - T_solidus)
 //   when evaluating F(P, T_u). Surface magma fusion/crystallization latent heat is conserved separately
-//   via fixed-grid total enthalpy theta = T + phi_m * L_f / c_p in PhaseEquilibriumCommon.slang.
+//   via fixed-grid total enthalpy theta = T + phi_m * L_f / c_p in SpecificEnthalpy.slang.
 //
 // Katz et al. (2003) Table 2 constants evaluated at P = 3.5 GPa (X_H2O = 0, M_cpx = 0.15):
 //   T_solidus(3.5 GPa)        = 1085.7 + 132.9*3.5 - 5.1*3.5^2 + 273.15 = 1761.525 K (1488.375 C)

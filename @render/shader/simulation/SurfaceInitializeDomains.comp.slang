@@ -1,4 +1,4 @@
-// GPU-authoritative single-pass 4-domain surface initializer sharing exact PhaseEquilibriumCommon and
+// GPU-authoritative single-pass 4-domain surface initializer sharing PhaseEquilibrium.slang and
 // evaluateAuthoritativeBaseSurfaceSampleCommon rules with SurfaceContinuumShift.comp (#112, #113, #129).
 #include "simulation/material/GpuMaterialParameters.slang"
 #include "simulation/material/PhaseEquilibrium.slang"
